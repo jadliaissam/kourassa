@@ -10,7 +10,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 
 ## Gate (details in ROADMAP.md section 5; G2, G3, G9 done in Round 69)
 - [ ] Replace the GHCR pull credential in CapRover with a `read:packages`-only token
-- [~] G1. GitHub private repo `jadliaissam/kourassa` ✓; branch protection on `main` after the first push (M0-T01)
+- [x] G1. GitHub private repo `jadliaissam/kourassa`; `main` protected with `ci-ok` required
 - [x] G2. Actions secrets `CAPROVER_URL`, `CAPROVER_APP_TOKEN_API`, `CAPROVER_APP_TOKEN_WEB`; variable `PUBLIC_BASE_URL` = https://kourassa-web.captain-3.duckdns.org
 - [x] G3. CapRover captain-3.duckdns.org: `kourassa-db` (Postgres 17, running), `kourassa-api`, `kourassa-web` (HTTPS), WebSocket on, deploy tokens, ghcr.io pull registry
 - [ ] G4. Domain + DNS + HTTPS
@@ -26,8 +26,8 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 ## M0 — Foundation + admin (`pilot-v0.1`)
 | ID | Task | Status |
 |---|---|---|
-| M0-T01 | Repo scaffold + PR checks | todo (H1 recommended first) |
-| M0-T02 ★ | Deploy pipeline (hello world live) | todo |
+| M0-T01 | Repo scaffold + PR checks | done 2026-10-29 (PR #1) |
+| M0-T02 ★ | Deploy pipeline (hello world live) | doing |
 | M0-T03 | DB foundation + RLS pattern | todo |
 | M0-T04 | Auth core (password + sessions) | todo |
 | M0-T05 | Authorization layer + isolation harness | todo |

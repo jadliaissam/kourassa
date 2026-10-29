@@ -205,17 +205,17 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - [ ] A nightly backup is in R2 and a restore to a scratch DB is recorded in `docs/`.
 - [ ] `go test -race`, Vitest, WS protocol tests and the Playwright smoke pass. Bundle is within 200 KB JS / 40 KB CSS.
 
-🔄 **M0-T01 Repo scaffold + PR checks** · Depends: — · Needs: G1, G10, H1
+✅ **M0-T01 Repo scaffold + PR checks** · Depends: — · Needs: G1, G10, H1 — done 2026-10-29 (PR #1)
 - Scope:
   - `git init`, monorepo layout (2.1), Go `/healthz` + `/revision.txt` (sha from the `REVISION` build arg), React shell page showing the sha.
   - Makefile, `docker-compose.dev.yml` (Postgres + MinIO), `.env.example` + config loader + completeness test.
   - ESLint with the custom `data-testid` rule (shell page compliant from the first commit), bundle-budget script.
   - `backend.yml` and `web.yml` PR jobs, `.gitignore` (includes `*.txt` secrets patterns and `.env`).
 - Accept:
-  - CI runs on a PR and is a required check on `main`.
-  - A deliberately failing test turns the PR red (tried once, reverted).
-  - A JSX element without `data-testid` fails lint.
-  - `make dev` runs both apps locally.
+  - [x] CI runs on a PR and is a required check on `main` (`ci-ok`, strict).
+  - [x] A deliberately failing test turns the PR red (tried once, reverted).
+  - [x] A JSX element without `data-testid` fails lint.
+  - [x] `make dev` runs both apps locally.
 
 **M0-T02 ★ Deploy pipeline (hello world live)** · Depends: T01 · Needs: G2, G3 (G4 optional; a CapRover subdomain works)
 - Scope:
@@ -950,7 +950,7 @@ M13-T01 PhD record + minimal co-supervisor (view + comment) · M13-T02 thesis st
 **Status (Round 69):** G2, G3 and G9 are done on CapRover server **captain-3.duckdns.org**; the app is served at **https://kourassa-web.captain-3.duckdns.org** until a domain is bought (CapRover refuses custom subdomains of its own root domain). R2, SMTP and Google values are `CHANGE_ME` placeholders in the `kourassa-api` env. Live status is in `STATUS.md`.
 | # | Item | What to create | Secret goes to | First needed by |
 |---|---|---|---|---|
-| G1 🔄 repo created; branch protection after the M0-T01 PR | GitHub | Private repo, Actions on, branch protection on `main` (required checks), GHCR private | — | M0-T01 |
+| G1 ✅ done 2026-10-29 (`main` protected, `ci-ok` required) | GitHub | Private repo, Actions on, branch protection on `main` (required checks), GHCR private | — | M0-T01 |
 | G2 ✅ done 2026-10-29 (Round 69) | GitHub Actions secrets | `CAPROVER_URL`, `CAPROVER_APP_TOKEN_API`, `CAPROVER_APP_TOKEN_WEB`; variable `PUBLIC_BASE_URL` (GHCR uses `GITHUB_TOKEN`) | GitHub secrets | M0-T02 |
 | G3 ✅ done 2026-10-29 (captain-3; Round 69) | CapRover | TLS-reachable server, **2 GB RAM** (owner decision, Round 67; reviewers recommend 4 GB, see accepted risk 9), apps `kourassa-api`, `kourassa-web`, `kourassa-db` (Postgres 17 + volume), WebSocket support on, app tokens. **No MinIO app.** | Tokens → G2; runtime env in CapRover | M0-T02 |
 | G4 | Domain + DNS | `.ma` or `.app` domain, A/CNAME to CapRover, HTTPS | — | M0-T09 (live mail), M0-T15, M1 entry |
