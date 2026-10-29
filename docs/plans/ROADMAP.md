@@ -217,13 +217,14 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] A JSX element without `data-testid` fails lint.
   - [x] `make dev` runs both apps locally.
 
-**M0-T02 ★ Deploy pipeline (hello world live)** · Depends: T01 · Needs: G2, G3 (G4 optional; a CapRover subdomain works)
+🔄 **M0-T02 ★ Deploy pipeline (hello world live)** · Depends: T01 · Needs: G2, G3 (G4 optional; a CapRover subdomain works)
 - Scope:
   - Dockerfiles (distroless api; nginx web with API/WS proxy, CSP/HSTS, brotli), `captain-definition` per app.
   - Deploy job: GHCR push, `caprover deploy`, `/revision.txt` polling, `scripts/smoke.sh`, failure prints the previous sha.
   - `e2e.yml` skeleton (Playwright opens the shell page by testid).
   - `docs/ops/rollback.md`.
   - Tag `pilot-v0.0`.
+  - Deviation (M0-T02 review): **gzip only, no brotli**; the official nginx image has no brotli module and Alpine's module conflicts with it. Revisit only if transfer sizes matter.
   - From the M0-T01 review: bake the web build's own sha (`VITE_REVISION`) and show both the web and API shas on the shell page, so a failed web deploy is visible; the deploy job builds and deploys both images on every merge to `main`, independent of `ci.yml` path filters.
 - Accept:
   - A merge to `main` deploys both images and the deployed page shows the new sha.
@@ -231,6 +232,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Rollback to the previous sha is performed once and documented.
 
 **M0-T03 DB foundation + RLS pattern** · Depends: T02
+- Carried from the M0-T02 review: (1) goose at startup must not fail when the DB has migrations newer than the binary (rollback redeploys an older sha); (2) add a `kourassa -healthcheck` mode for a Docker HEALTHCHECK on the distroless image; (3) WS handlers must clear the `http.Server` 30 s read/write deadlines, and the WS heartbeat stays under 60 s (CapRover front nginx timeout); (4) CI does not lint workflows/scripts or smoke-test the images on PRs yet — add an `ops` job (actionlint, shellcheck, compose both images + `scripts/smoke.sh`) in M0-T03 or the next task touching CI.
 - Scope:
   - goose runner under an advisory lock at startup, sqlc config + drift check, `internal/testdb`.
   - Tables `orgs`, `accounts`, `org_memberships`, `sessions`, `audit_log`.

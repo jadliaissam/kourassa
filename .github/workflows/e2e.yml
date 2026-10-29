@@ -1,0 +1,62 @@
+# Playwright against the deployed site (vars.PUBLIC_BASE_URL). Runs after
+# each successful CI run on main (which includes the deploy) or manual
+# deploy, nightly, and by hand. Tests live in e2e/, outside web/.
+name: e2e
+
+on:
+  workflow_run:
+    workflows: [ci, deploy]
+    types: [completed]
+    branches: [main]
+  schedule:
+    - cron: "30 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e
+  cancel-in-progress: true
+
+jobs:
+  e2e:
+    # After ci, only when it succeeded for a push (that run deployed) or for
+    # a manual deploy run.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       (github.event.workflow_run.event == 'push' || github.event.workflow_run.name == 'deploy'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: e2e
+    env:
+      PUBLIC_BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
+      # After a CI deploy the page must show that commit; a manual deploy may
+      # be a rollback to another sha, and nightly runs accept any sha.
+      EXPECTED_REVISION: ${{ github.event.workflow_run.name == 'ci' && github.event.workflow_run.head_sha || '' }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+
+      - run: npm ci
+
+      - name: install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: playwright
+        run: npx playwright test
+
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report
+          path: e2e/playwright-report/
+          retention-days: 14

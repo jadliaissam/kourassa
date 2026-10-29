@@ -1,0 +1,222 @@
+# Production deploy to CapRover.
+#
+# - Called by ci.yml on every push to main once `ci-ok` is green: builds BOTH
+#   images for the commit (regardless of ci.yml path filters), pushes them to
+#   GHCR as :<sha> and :main, deploys them.
+# - Run by hand (Actions -> deploy -> Run workflow, or
+#   `gh workflow run deploy.yml -f sha=<full sha>`) to redeploy images that
+#   already exist in GHCR without rebuilding: this is the rollback path
+#   (docs/ops/rollback.md).
+#
+# CapRover pulls the private GHCR images itself (ghcr.io is registered on the
+# server). Repository settings used:
+#   secrets.CAPROVER_URL, secrets.CAPROVER_APP_TOKEN_API, secrets.CAPROVER_APP_TOKEN_WEB
+#   vars.PUBLIC_BASE_URL (public web origin; nginx there proxies the API)
+name: deploy
+
+on:
+  workflow_call:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full 40-character commit sha whose images (already in GHCR) to deploy
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # Manual runs (rollback) only from main: production secrets never run
+    # workflow code from another branch.
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+    # Never two deploys at once (a merge and a manual rollback included).
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      # Empty for the ci.yml call: deploy the pushed commit and build it.
+      SHA: ${{ inputs.sha || github.sha }}
+      BUILD: ${{ !inputs.sha }}
+      BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
+      CAPROVER_URL: ${{ secrets.CAPROVER_URL }}
+      API_TOKEN: ${{ secrets.CAPROVER_APP_TOKEN_API }}
+      WEB_TOKEN: ${{ secrets.CAPROVER_APP_TOKEN_WEB }}
+      CAPROVER_CLI: caprover@2.4.4
+    steps:
+      - name: check inputs and settings
+        id: ref
+        run: |
+          echo "$SHA" | grep -Eq '^[0-9a-f]{40}$' || { echo "::error::sha must be a full 40-character lowercase commit sha, got '$SHA'"; exit 1; }
+          for v in BASE_URL CAPROVER_URL API_TOKEN WEB_TOKEN; do
+            [ -n "${!v}" ] || { echo "::error::$v is not set (see the header of deploy.yml)"; exit 1; }
+          done
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          {
+            echo "api=ghcr.io/$owner/kourassa-api"
+            echo "web=ghcr.io/$owner/kourassa-web"
+            echo "base=${BASE_URL%/}"
+          } >> "$GITHUB_OUTPUT"
+
+      # The deployed sha's own smoke.sh and Dockerfiles.
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
+
+      - name: record the currently deployed shas
+        id: prev
+        env:
+          BASE: ${{ steps.ref.outputs.base }}
+        run: |
+          live() {
+            v=$(curl -fsS --max-time 10 "$BASE/$1" 2>/dev/null | tr -d '[:space:]') || v=
+            echo "$v" | grep -Eq '^[0-9a-f]{7,40}$' && echo "$v" || echo none
+          }
+          api=$(live revision.txt); web=$(live web-revision.txt)
+          echo "previously deployed: api=$api web=$web"
+          { echo "api=$api"; echo "web=$web"; } >> "$GITHUB_OUTPUT"
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/setup-buildx-action@v3
+        if: env.BUILD == 'true'
+
+      - name: build and push the API image
+        if: env.BUILD == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          platforms: linux/amd64
+          push: true
+          build-args: REVISION=${{ env.SHA }}
+          tags: |
+            ${{ steps.ref.outputs.api }}:${{ env.SHA }}
+            ${{ steps.ref.outputs.api }}:main
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ env.SHA }}
+          cache-from: type=gha,scope=kourassa-api
+          cache-to: type=gha,mode=max,scope=kourassa-api
+
+      - name: build and push the web image
+        if: env.BUILD == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: web
+          platforms: linux/amd64
+          push: true
+          build-args: REVISION=${{ env.SHA }}
+          tags: |
+            ${{ steps.ref.outputs.web }}:${{ env.SHA }}
+            ${{ steps.ref.outputs.web }}:main
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ env.SHA }}
+          cache-from: type=gha,scope=kourassa-web
+          cache-to: type=gha,mode=max,scope=kourassa-web
+
+      - name: check both images exist
+        env:
+          API_IMAGE: ${{ steps.ref.outputs.api }}:${{ env.SHA }}
+          WEB_IMAGE: ${{ steps.ref.outputs.web }}:${{ env.SHA }}
+        run: |
+          for img in "$API_IMAGE" "$WEB_IMAGE"; do
+            docker manifest inspect "$img" >/dev/null || { echo "::error::$img not found in GHCR"; exit 1; }
+          done
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      # API first, so the new web never talks to an older API than it was
+      # built with. The CLI returns once CapRover accepted the image; the
+      # containers switch over shortly after, hence the wait below.
+      - name: deploy kourassa-api
+        timeout-minutes: 8
+        env:
+          IMAGE: ${{ steps.ref.outputs.api }}:${{ env.SHA }}
+        run: |
+          npx --yes "$CAPROVER_CLI" deploy --caproverUrl "$CAPROVER_URL" \
+            --appToken "$API_TOKEN" --appName kourassa-api --imageName "$IMAGE"
+
+      - name: deploy kourassa-web
+        timeout-minutes: 8
+        env:
+          IMAGE: ${{ steps.ref.outputs.web }}:${{ env.SHA }}
+        run: |
+          npx --yes "$CAPROVER_CLI" deploy --caproverUrl "$CAPROVER_URL" \
+            --appToken "$WEB_TOKEN" --appName kourassa-web --imageName "$IMAGE"
+
+      - name: wait until both shas are live
+        env:
+          BASE: ${{ steps.ref.outputs.base }}
+        run: |
+          deadline=$((SECONDS + 300))
+          while :; do
+            api=$(curl -fsS --max-time 5 "$BASE/revision.txt" 2>/dev/null | tr -d '[:space:]') || api=
+            web=$(curl -fsS --max-time 5 "$BASE/web-revision.txt" 2>/dev/null | tr -d '[:space:]') || web=
+            if [ "$api" = "$SHA" ] && [ "$web" = "$SHA" ]; then
+              echo "api and web both serve $SHA"
+              break
+            fi
+            if [ "$SECONDS" -ge "$deadline" ]; then
+              echo "::error::not live after 5 minutes: api='${api:-unreachable}' web='${web:-unreachable}', want $SHA"
+              exit 1
+            fi
+            sleep 5
+          done
+
+      - name: smoke test
+        env:
+          BASE: ${{ steps.ref.outputs.base }}
+        run: scripts/smoke.sh "$BASE" "$SHA"
+
+      - name: summary
+        if: success()
+        env:
+          PREV_API: ${{ steps.prev.outputs.api }}
+          PREV_WEB: ${{ steps.prev.outputs.web }}
+        run: |
+          {
+            echo "### Deployed \`$SHA\`"
+            echo "- ${{ env.BUILD == 'true' && 'built and pushed both images' || 'redeployed existing images (no build)' }}"
+            echo "- previous: api \`$PREV_API\`, web \`$PREV_WEB\`"
+            echo "- roll back: \`gh workflow run deploy.yml -f sha=<previous full sha>\` (docs/ops/rollback.md)"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: deploy failed - how to roll back
+        if: failure()
+        env:
+          PREV_API: ${{ steps.prev.outputs.api }}
+          PREV_WEB: ${{ steps.prev.outputs.web }}
+          API_REPO: ${{ steps.ref.outputs.api }}
+          WEB_REPO: ${{ steps.ref.outputs.web }}
+        run: |
+          msg() { echo "$1"; echo "$1" >> "$GITHUB_STEP_SUMMARY"; }
+          echo "::error::deploy of $SHA failed; previously deployed: api=${PREV_API:-unknown} web=${PREV_WEB:-unknown}"
+          msg "### Deploy of \`$SHA\` failed"
+          msg ""
+          msg "Previously deployed: api \`${PREV_API:-unknown}\`, web \`${PREV_WEB:-unknown}\`."
+          msg ""
+          if [ -n "$PREV_API" ] && [ "$PREV_API" != none ] && [ "$PREV_API" = "$PREV_WEB" ]; then
+            msg "Roll back (redeploys both images, no rebuild):"
+            msg ""
+            msg "    gh workflow run deploy.yml --repo $GITHUB_REPOSITORY -f sha=$PREV_API"
+            msg ""
+          fi
+          msg "Or per app with the CapRover CLI (app tokens from CapRover -> app -> Deployment):"
+          msg ""
+          msg "    npx $CAPROVER_CLI deploy --caproverUrl \"\$CAPROVER_URL\" --appToken \"\$CAPROVER_APP_TOKEN_API\" --appName kourassa-api --imageName $API_REPO:${PREV_API:-<sha>}"
+          msg "    npx $CAPROVER_CLI deploy --caproverUrl \"\$CAPROVER_URL\" --appToken \"\$CAPROVER_APP_TOKEN_WEB\" --appName kourassa-web --imageName $WEB_REPO:${PREV_WEB:-<sha>}"
+          msg ""
+          msg "Finding other shas: docs/ops/rollback.md."

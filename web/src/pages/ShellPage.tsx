@@ -1,15 +1,20 @@
 import { useQuery } from '@tanstack/react-query'
 
-/** Deployed git sha, served by the API at /revision.txt. */
-async function fetchRevision(): Promise<string> {
+/** Git sha of this web build, baked in by Vite (`dev` outside an image build). */
+function webRevision(): string {
+  return import.meta.env.VITE_REVISION || 'dev'
+}
+
+/** Deployed API git sha, served by the API at /revision.txt. */
+async function fetchApiRevision(): Promise<string> {
   const res = await fetch('/revision.txt', { cache: 'no-store' })
   if (!res.ok) throw new Error(`revision.txt: HTTP ${res.status}`)
   return (await res.text()).trim()
 }
 
 export function ShellPage() {
-  const revision = useQuery({ queryKey: ['revision'], queryFn: fetchRevision, staleTime: Infinity })
-  const label = revision.isPending ? '…' : revision.isError ? 'unavailable' : revision.data
+  const api = useQuery({ queryKey: ['revision', 'api'], queryFn: fetchApiRevision, staleTime: Infinity })
+  const apiLabel = api.isPending ? '…' : api.isError ? 'unavailable' : api.data
 
   return (
     <main
@@ -19,9 +24,16 @@ export function ShellPage() {
       <h1 data-testid="shell-wordmark" className="text-4xl font-semibold tracking-tight text-brand">
         Kourassa
       </h1>
-      <p data-testid="shell-revision" className="font-mono text-sm text-fg-muted">
-        revision <span data-testid="shell-revision-value">{label}</span>
-      </p>
+      <dl data-testid="shell-revisions" className="grid grid-cols-[auto_1fr] gap-x-2 font-mono text-xs text-fg-muted">
+        <dt data-testid="shell-revision-web-label">web</dt>
+        <dd data-testid="shell-revision-web" className="break-all">
+          {webRevision()}
+        </dd>
+        <dt data-testid="shell-revision-api-label">api</dt>
+        <dd data-testid="shell-revision-api" className="break-all">
+          {apiLabel}
+        </dd>
+      </dl>
     </main>
   )
 }

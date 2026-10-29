@@ -1,6 +1,8 @@
-# The only triggered workflow. backend.yml and web.yml are reusable workflows
-# called here when their paths changed, so a PR that touches one side still
-# gets a result for every check. Branch protection on main requires `ci-ok`.
+# Main CI workflow. backend.yml and web.yml are reusable workflows called here
+# when their paths changed, so a PR that touches one side still gets a result
+# for every check. Branch protection on main requires `ci-ok`. On a push to
+# main, a green `ci-ok` runs deploy.yml; e2e.yml runs after this workflow
+# succeeds on main.
 name: ci
 
 on:
@@ -70,3 +72,16 @@ jobs:
             echo "::error::a CI job failed or was cancelled"
             exit 1
           fi
+
+  # Push to main only, after a green ci-ok (a red CI blocks the deploy).
+  # Builds and deploys both images on every merge, whatever paths changed.
+  deploy:
+    needs: ci-ok
+    # !cancelled() avoids the implicit success(), which would skip the deploy
+    # when a path-filtered backend/web job was skipped upstream of ci-ok.
+    if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.ci-ok.result == 'success' }}
+    permissions:
+      contents: read
+      packages: write
+    uses: ./.github/workflows/deploy.yml
+    secrets: inherit
