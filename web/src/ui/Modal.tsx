@@ -19,12 +19,13 @@ interface ModalProps {
 /** A modal dialog on the native <dialog> element (focus trap and Esc come from the browser). */
 export function Modal({ testId, open, onClose, title, closeLabel, children, footer }: ModalProps) {
   const titleId = useId()
-  const { ref, onBackdropClick } = useDialog(open, onClose)
+  const { ref, onBackdropClick, onBackdropMouseDown } = useDialog(open, onClose)
   return (
     <dialog
       ref={ref}
       data-testid={testId}
       aria-labelledby={titleId}
+      onMouseDown={onBackdropMouseDown}
       onClick={onBackdropClick}
       className="m-auto w-[min(32rem,calc(100%-2rem))] rounded-xl border border-border bg-surface p-0 text-fg shadow-lg open:animate-fade-in"
     >

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { useState } from 'react'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import { Drawer } from './Drawer'
@@ -46,23 +46,78 @@ test('modal opens on the native dialog, shows its parts and closes with the butt
   expect(screen.queryByTestId('demo-modal-body')).not.toBeInTheDocument()
 })
 
-test('modal closes on Escape (native close event) and on a backdrop click, not on a panel click', () => {
+test('modal closes on a backdrop click that also started on the backdrop, not on a panel click', async () => {
   render(<ModalHarness initial />)
   const dialog = screen.getByTestId('demo-modal') as HTMLDialogElement
   expect(dialog.open).toBe(true)
 
+  fireEvent.mouseDown(screen.getByTestId('demo-modal-body'))
   fireEvent.click(screen.getByTestId('demo-modal-body'))
   expect(dialog.open).toBe(true)
 
-  fireEvent.click(dialog) // the backdrop is the <dialog> itself
-  expect(dialog.open).toBe(false)
-
-  fireEvent.click(screen.getByTestId('harness-open'))
+  // Pressed inside the panel (a text selection), released on the backdrop: stays open.
+  fireEvent.mouseDown(screen.getByTestId('demo-modal-body'))
+  fireEvent.click(dialog)
   expect(dialog.open).toBe(true)
+
+  // A click with no mousedown on the backdrop (e.g. synthetic) does not close either.
+  fireEvent.click(dialog)
+  expect(dialog.open).toBe(true)
+
+  fireEvent.mouseDown(dialog) // the backdrop is the <dialog> itself
+  fireEvent.click(dialog)
+  expect(dialog.open).toBe(false)
+  await waitFor(() => expect(screen.queryByTestId('demo-modal-body')).not.toBeInTheDocument())
+})
+
+test('modal closes when the browser closes it (Escape fires the native close event)', async () => {
+  render(<ModalHarness initial />)
+  const dialog = screen.getByTestId('demo-modal') as HTMLDialogElement
   act(() => {
-    dialog.dispatchEvent(new Event('close')) // what the browser fires on Escape
+    dialog.close() // what Escape does; the close event follows in a later task
   })
-  expect(screen.queryByTestId('demo-modal-body')).not.toBeInTheDocument()
+  await waitFor(() => expect(screen.queryByTestId('demo-modal-body')).not.toBeInTheDocument())
+})
+
+// onClose runs once per user close; a parent-driven close must not call it again
+// when the (asynchronous) native close event arrives.
+test('onClose is not called again after the parent closes the modal', async () => {
+  const onClose = vi.fn()
+  function Harness() {
+    const [open, setOpen] = useState(true)
+    return (
+      <Modal
+        testId="demo-modal"
+        open={open}
+        onClose={() => {
+          onClose() // non-idempotent: counts its calls
+          setOpen(false)
+        }}
+        title="Archive?"
+        closeLabel="Close"
+      >
+        <p data-testid="demo-modal-text-b">Are you sure?</p>
+      </Modal>
+    )
+  }
+  render(<Harness />)
+  fireEvent.click(screen.getByTestId('demo-modal-close'))
+  await new Promise((r) => setTimeout(r, 20)) // let the close event fire
+  expect(onClose).toHaveBeenCalledOnce()
+})
+
+test('onClose is not called when the parent closes it without a user action', async () => {
+  const onClose = vi.fn()
+  const modal = (open: boolean) => (
+    <Modal testId="demo-modal" open={open} onClose={onClose} title="Archive?" closeLabel="Close">
+      <p data-testid="demo-modal-text-c">Are you sure?</p>
+    </Modal>
+  )
+  const { rerender } = render(modal(true))
+  rerender(modal(false))
+  await new Promise((r) => setTimeout(r, 20))
+  expect((screen.getByTestId('demo-modal') as HTMLDialogElement).open).toBe(false)
+  expect(onClose).not.toHaveBeenCalled()
 })
 
 test('drawer sits on the requested logical edge', () => {

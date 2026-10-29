@@ -19,12 +19,13 @@ interface DrawerProps {
 /** A side panel on the native <dialog> element; mirrors automatically in RTL. */
 export function Drawer({ testId, open, onClose, title, closeLabel, side = 'end', children }: DrawerProps) {
   const titleId = useId()
-  const { ref, onBackdropClick } = useDialog(open, onClose)
+  const { ref, onBackdropClick, onBackdropMouseDown } = useDialog(open, onClose)
   return (
     <dialog
       ref={ref}
       data-testid={testId}
       aria-labelledby={titleId}
+      onMouseDown={onBackdropMouseDown}
       onClick={onBackdropClick}
       className={cn(
         'm-0 h-dvh max-h-none w-[min(22rem,100%)] max-w-none border-border bg-surface p-0 text-fg shadow-lg open:animate-fade-in',

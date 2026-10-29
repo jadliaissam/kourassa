@@ -1,4 +1,4 @@
-import { useState, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
 import { Button } from '../ui/Button'
 import { cn } from '../ui/cn'
 import { Drawer } from '../ui/Drawer'
@@ -76,7 +76,7 @@ function NavLinks({ testId, nav, activeId, label, onNavigate, layout }: NavLinks
             }}
             className={cn(
               'flex items-center gap-3 rounded-md text-sm font-medium transition-colors duration-100',
-              layout === 'tabs' ? 'flex-col gap-1 px-2 py-2 text-xs' : 'px-3 py-2.5',
+              layout === 'tabs' ? 'min-h-14 flex-col justify-center gap-1 px-2 text-xs' : 'px-3 py-2.5',
               active ? 'bg-brand-subtle text-brand' : 'text-fg-muted hover:bg-surface-muted hover:text-fg',
             )}
           >
@@ -106,6 +106,17 @@ export function AppShell({
     setMenuOpen(false)
     onNavigate?.(item)
   }
+
+  // Tell fixed overlays (the toast viewport) how much room the bottom tab bar
+  // takes: its 3.5rem items, the 1px border and the device safe area.
+  useEffect(() => {
+    if (variant !== 'tabbar') return
+    const root = document.documentElement
+    root.style.setProperty('--bottom-bar-height', 'calc(3.5rem + 1px + env(safe-area-inset-bottom))')
+    return () => {
+      root.style.removeProperty('--bottom-bar-height')
+    }
+  }, [variant])
 
   if (variant === 'tabbar') {
     return (

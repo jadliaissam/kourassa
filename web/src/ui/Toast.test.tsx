@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
-import { ToastProvider } from './ToastProvider'
+import { MAX_TOASTS, ToastProvider } from './ToastProvider'
 import { useToast } from './toast-context'
 
 function Pusher({ kind, durationMs }: { kind?: 'info' | 'success' | 'error'; durationMs?: number }) {
@@ -67,6 +67,57 @@ test('duration 0 keeps the toast until dismissed', () => {
     vi.advanceTimersByTime(60_000)
   })
   expect(screen.getByTestId('demo-toasts-item-1')).toBeInTheDocument()
+})
+
+test('hovering or focusing a toast pauses its countdown until it is left', () => {
+  vi.useFakeTimers()
+  setup()
+  fireEvent.click(screen.getByTestId('harness-push'))
+  const item = screen.getByTestId('demo-toasts-item-1')
+  act(() => {
+    vi.advanceTimersByTime(3000)
+  })
+  fireEvent.mouseEnter(item)
+  act(() => {
+    vi.advanceTimersByTime(60_000)
+  })
+  expect(item).toBeInTheDocument()
+
+  fireEvent.mouseLeave(item) // 2 s were left
+  act(() => {
+    vi.advanceTimersByTime(1999)
+  })
+  expect(screen.getByTestId('demo-toasts-item-1')).toBeInTheDocument()
+  act(() => {
+    vi.advanceTimersByTime(2)
+  })
+  expect(screen.queryByTestId('demo-toasts-item-1')).not.toBeInTheDocument()
+
+  // Keyboard focus pauses too.
+  fireEvent.click(screen.getByTestId('harness-push'))
+  const second = screen.getByTestId('demo-toasts-item-2')
+  fireEvent.focus(second)
+  act(() => {
+    vi.advanceTimersByTime(60_000)
+  })
+  expect(screen.getByTestId('demo-toasts-item-2')).toBeInTheDocument()
+  fireEvent.blur(second)
+  act(() => {
+    vi.advanceTimersByTime(5001)
+  })
+  expect(screen.queryByTestId('demo-toasts-item-2')).not.toBeInTheDocument()
+})
+
+test(`at most ${MAX_TOASTS} toasts show; the oldest is pushed out`, () => {
+  const { container } = setup({ durationMs: 0 })
+  for (let i = 0; i < MAX_TOASTS + 2; i++) fireEvent.click(screen.getByTestId('harness-push'))
+  const shown = [...container.querySelectorAll('[data-testid^="demo-toasts-item-"]')].map((e) => e.getAttribute('data-testid'))
+  expect(shown).toEqual(['demo-toasts-item-3', 'demo-toasts-item-4', 'demo-toasts-item-5'])
+})
+
+test('the viewport leaves room for the student bottom tab bar', () => {
+  setup()
+  expect(screen.getByTestId('demo-toasts')).toHaveClass('bottom-[calc(1rem+var(--bottom-bar-height,0px))]')
 })
 
 test('useToast outside a provider fails loudly', () => {

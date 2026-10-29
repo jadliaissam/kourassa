@@ -8,7 +8,7 @@ export interface SelectOption {
 }
 
 interface SelectProps extends Omit<ComponentProps<'select'>, 'data-testid' | 'id' | 'children'> {
-  /** data-testid of the <select>; options are `${testId}-option-${value}`, plus `-field`, `-label`, `-hint`, `-error`. */
+  /** data-testid of the <select>; options are `${testId}-option-${value}`, the placeholder `${testId}-placeholder`, plus `-field`, `-label`, `-hint`, `-error`. */
   testId: string
   label: string
   options: SelectOption[]
@@ -18,9 +18,19 @@ interface SelectProps extends Omit<ComponentProps<'select'>, 'data-testid' | 'id
   error?: string
 }
 
-export function Select({ testId, label, options, placeholder, hint, error, className, ...rest }: SelectProps) {
+export function Select({
+  testId,
+  label,
+  options,
+  placeholder,
+  hint,
+  error,
+  className,
+  'aria-describedby': describedByProp,
+  ...rest
+}: SelectProps) {
   const id = useId()
-  const describedBy = error ? `${id}-error` : hint ? `${id}-hint` : undefined
+  const describedBy = [describedByProp, error ? `${id}-error` : hint ? `${id}-hint` : undefined].filter(Boolean).join(' ') || undefined
   return (
     <div data-testid={`${testId}-field`} className="flex flex-col gap-1.5">
       <label data-testid={`${testId}-label`} htmlFor={id} className="text-sm font-medium">
@@ -40,7 +50,7 @@ export function Select({ testId, label, options, placeholder, hint, error, class
         )}
       >
         {placeholder !== undefined && (
-          <option data-testid={`${testId}-option-empty`} value="">
+          <option data-testid={`${testId}-placeholder`} value="">
             {placeholder}
           </option>
         )}

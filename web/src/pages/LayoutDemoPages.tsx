@@ -30,9 +30,13 @@ export function AuthDemoPage() {
       subtitle="Use your Kourassa account."
       footer={<ThemeToggle testId="demo-auth-theme" labels={THEME_LABELS} />}
     >
-      <Input testId="demo-auth-email" label="Email" type="email" />
-      <Input testId="demo-auth-password" label="Password" type="password" />
-      <Button testId="demo-auth-submit">Sign in</Button>
+      <form data-testid="demo-auth-form" onSubmit={(e) => e.preventDefault()} className="flex flex-col gap-4">
+        <Input testId="demo-auth-email" label="Email" type="email" autoComplete="username" />
+        <Input testId="demo-auth-password" label="Password" type="password" autoComplete="current-password" />
+        <Button testId="demo-auth-submit" type="submit">
+          Sign in
+        </Button>
+      </form>
     </AuthLayout>
   )
 }

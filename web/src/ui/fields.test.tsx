@@ -49,7 +49,7 @@ test('select renders options with derived ids and reports changes', () => {
   )
   const select = screen.getByLabelText('Language')
   expect(select).toBe(screen.getByTestId('org-locale'))
-  expect(screen.getByTestId('org-locale-option-empty')).toHaveTextContent('Choose…')
+  expect(screen.getByTestId('org-locale-placeholder')).toHaveTextContent('Choose…')
   expect(screen.getByTestId('org-locale-option-ar')).toHaveTextContent('العربية')
   fireEvent.change(select, { target: { value: 'fr' } })
   expect(onChange).toHaveBeenCalledOnce()
@@ -75,4 +75,26 @@ test('checkbox toggles through its label', () => {
   expect(box).toHaveAccessibleDescription('Not on shared devices')
   expectNoDuplicateTestIds(container)
   expectEveryElementHasTestId(container)
+})
+
+test('a caller aria-describedby is kept next to the hint and error ids', () => {
+  render(
+    <>
+      <Input testId="demo-a" label="A" hint="hint a" aria-describedby="external-note" />
+      <Select testId="demo-b" label="B" options={[]} error="bad b" aria-describedby="external-note" />
+      <Checkbox testId="demo-c" label="C" hint="hint c" aria-describedby="external-note" />
+    </>,
+  )
+  expect(screen.getByTestId('demo-a').getAttribute('aria-describedby')).toMatch(/^external-note .+-hint$/)
+  expect(screen.getByTestId('demo-b').getAttribute('aria-describedby')).toMatch(/^external-note .+-error$/)
+  expect(screen.getByTestId('demo-c').getAttribute('aria-describedby')).toMatch(/^external-note .+-hint$/)
+})
+
+test('a real option whose value is "empty" does not collide with the placeholder', () => {
+  const { container } = render(
+    <Select testId="demo-select" label="Pick" placeholder="Choose…" options={[{ value: 'empty', label: 'Nothing' }]} />,
+  )
+  expect(screen.getByTestId('demo-select-placeholder')).toHaveTextContent('Choose…')
+  expect(screen.getByTestId('demo-select-option-empty')).toHaveTextContent('Nothing')
+  expectNoDuplicateTestIds(container)
 })

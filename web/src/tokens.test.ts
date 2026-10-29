@@ -3,6 +3,8 @@
 // a class name) fails the build.
 import { readFileSync, readdirSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import { compile } from '@tailwindcss/node'
+import { contrast } from './test/contrast'
 
 // vitest runs from web/
 const SRC = join(process.cwd(), 'src')
@@ -57,7 +59,7 @@ describe('findRawColors', () => {
 
 test('no source file outside index.css uses a raw color', () => {
   const offenders = walk(SRC)
-    .filter((f) => /\.(ts|tsx|css)$/.test(f) && !/\.test\.tsx?$/.test(f) && !f.endsWith('index.css'))
+    .filter((f) => /\.(ts|tsx|css)$/.test(f) && !/\.test\.tsx?$/.test(f) && !f.includes('/src/test/') && !f.endsWith('index.css'))
     .flatMap((f) => findRawColors(readFileSync(f, 'utf8')).map((c) => `${relative(SRC, f)}: ${c}`))
   expect(offenders).toEqual([])
 })
@@ -96,19 +98,100 @@ describe('index.css', () => {
 
   test('every alias is exposed as a color utility', () => {
     const exposed = block('@theme inline')
-    for (const alias of names(block(':root'))) {
+    for (const alias of names(block(':root')).filter((n) => !n.startsWith('--elevation'))) {
       expect(exposed, alias).toContain(`--color-${alias.slice(2)}: var(${alias});`)
     }
   })
 
-  test('shadows are layered tokens with a dark override', () => {
-    const theme = block('@theme')
+  test('elevation tokens are layered and have a dark override', () => {
+    const light = block(':root')
     const dark = block('.dark')
-    for (const s of ['--shadow-xs', '--shadow-sm', '--shadow-md', '--shadow-lg']) {
-      expect(theme).toContain(`${s}:`)
-      expect(dark).toContain(`${s}:`)
+    for (const s of ['xs', 'sm', 'md', 'lg']) {
+      expect(light).toContain(`--elevation-${s}:`)
+      expect(dark).toContain(`--elevation-${s}:`)
     }
-    expect(theme).toMatch(/--shadow-lg:[^;]*,[^;]*,[^;]*;/)
+    expect(light).toMatch(/--elevation-lg:[^;]*,[^;]*,[^;]*;/)
+  })
+
+  // Behaviour, not text: compile the stylesheet with Tailwind. A shadow utility
+  // that copied the light value would make the dark overrides dead.
+  test('shadow utilities reference the elevation variables, so dark values apply', async () => {
+    const compiler = await compile(css, { base: SRC, onDependency: () => {} })
+    const out = compiler.build(['shadow-xs', 'shadow-sm', 'shadow-md', 'shadow-lg', 'bg-surface'])
+    for (const s of ['xs', 'sm', 'md', 'lg']) {
+      const rule = new RegExp(`\\.shadow-${s} \\{([^}]*)\\}`).exec(out)?.[1] ?? ''
+      expect(rule, `.shadow-${s}`).toContain(`--tw-shadow: var(--elevation-${s});`)
+      expect(rule, `.shadow-${s} must not inline a color`).not.toContain('oklch(')
+    }
+    const darkBlock = /\.dark \{([^}]*)\}/.exec(out)?.[1] ?? ''
+    expect(darkBlock).toContain('--elevation-md: 0 1px 2px oklch(0 0 0')
+    // The semantic colors are references too, so .dark re-points them.
+    expect(/\.bg-surface \{([^}]*)\}/.exec(out)?.[1]).toContain('var(--surface)')
+  })
+
+  test('the stylesheet ignores test fixtures as class sources', async () => {
+    const compiler = await compile(css, { base: SRC, onDependency: () => {} })
+    const sources = compiler.sources as { pattern: string; negated: boolean }[]
+    expect(sources.some((s) => s.negated && s.pattern.includes('.test.'))).toBe(true)
+  })
+
+  describe('contrast (WCAG AA: 4.5:1 for text)', () => {
+    const palette = new Map<string, string>()
+    for (const [, name, value] of block('@theme').matchAll(/^\s*(--color-[\w-]+):\s*(.+);/gm)) {
+      if (name !== '--color-*') palette.set(name!, value!)
+    }
+    const aliasValues = (selector: string) => new Map([...block(selector).matchAll(/^\s*(--[\w-]+):\s*(.+);/gm)].map((m) => [m[1]!, m[2]!]))
+    const resolve = (theme: 'light' | 'dark', name: string): string => {
+      const light = aliasValues(':root')
+      const dark = aliasValues('.dark')
+      let value = (theme === 'dark' ? dark.get(name) : undefined) ?? light.get(name) ?? palette.get(name)
+      while (value && value.startsWith('var(')) {
+        const ref = /^var\((--[\w-]+)\)$/.exec(value)![1]!
+        value = (theme === 'dark' ? dark.get(ref) : undefined) ?? light.get(ref) ?? palette.get(ref)
+      }
+      if (!value) throw new Error(`cannot resolve ${name} in ${theme}`)
+      return value
+    }
+
+    // [foreground, background]: pairs the components actually render.
+    const PAIRS: [string, string][] = [
+      ['--fg', '--canvas'],
+      ['--fg', '--surface'],
+      ['--fg', '--surface-muted'],
+      ['--fg-muted', '--canvas'],
+      ['--fg-muted', '--surface'],
+      ['--fg-muted', '--surface-muted'],
+      ['--brand', '--canvas'],
+      ['--brand', '--surface'],
+      ['--brand', '--surface-muted'],
+      ['--brand', '--brand-subtle'],
+      ['--brand-fg', '--brand'],
+      ['--brand-fg', '--brand-hover'],
+      ['--brand-fg', '--danger'],
+      ['--brand-fg', '--danger-hover'],
+      ['--danger-fg', '--surface'],
+      ['--danger-fg', '--danger-subtle'],
+      ['--success-fg', '--surface'],
+      ['--success-fg', '--success-subtle'],
+      ['--warning-fg', '--surface'],
+      ['--warning-fg', '--warning-subtle'],
+    ]
+
+    test.each(['light', 'dark'] as const)('%s theme text pairs meet 4.5:1', (theme) => {
+      const failures = PAIRS.flatMap(([fg, bg]) => {
+        const ratio = contrast(resolve(theme, fg), resolve(theme, bg))
+        return ratio >= 4.5 ? [] : [`${fg} on ${bg}: ${ratio.toFixed(2)}:1`]
+      })
+      expect(failures).toEqual([])
+    })
+
+    test('the contrast helper matches known WCAG values', () => {
+      expect(contrast('oklch(1 0 0)', 'oklch(0 0 0)')).toBeCloseTo(21, 0)
+      expect(contrast('oklch(0.5 0 0)', 'oklch(0.5 0 0)')).toBeCloseTo(1, 5)
+      // #767676 on white is the classic 4.54:1 AA boundary.
+      expect(contrast('oklch(0.5681 0 0)', 'oklch(1 0 0)')).toBeGreaterThan(4.4)
+      expect(contrast('oklch(0.5681 0 0)', 'oklch(1 0 0)')).toBeLessThan(4.7)
+    })
   })
 
   test('dark mode is class based and motion is reduced on request', () => {

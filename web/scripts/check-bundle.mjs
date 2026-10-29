@@ -57,4 +57,19 @@ for (const f of files.filter((f) => f.endsWith('.js') && !initial.has(f))) {
   console.log(`info lazy ${f}: ${kb(gz(join(assets, f)))} gzip (not budgeted)`)
 }
 
+// Dev-only code (the kit gallery and the layout demos, registered behind
+// import.meta.env.DEV) must not reach production, in any chunk.
+const DEV_ONLY = ['kit-gallery', 'KitGallery', 'LayoutDemo', 'demo-auth', 'student-shell']
+const leaks = []
+for (const f of files.filter((f) => f.endsWith('.js'))) {
+  const text = readFileSync(join(assets, f), 'utf8')
+  for (const needle of DEV_ONLY) if (text.includes(needle)) leaks.push(`${f}: ${needle}`)
+}
+if (leaks.length > 0) {
+  console.log(`FAIL dev-only code in the production bundle: ${leaks.join(', ')}`)
+  failed = true
+} else {
+  console.log(`ok   no dev-only code in the production bundle (${DEV_ONLY.join(', ')})`)
+}
+
 if (failed) process.exit(1)

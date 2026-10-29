@@ -5,9 +5,9 @@ import { AuthLayout } from './AuthLayout'
 import { PageHeader } from './PageHeader'
 
 const NAV: NavItem[] = [
-  { id: 'classes', label: 'Classes', href: '/classes', icon: 'classes' },
-  { id: 'grades', label: 'Grades', href: '/grades', icon: 'grades' },
-  { id: 'me', label: 'Me', href: '/me', icon: 'me' },
+  { id: 'classes', label: 'Classes', href: '#classes', icon: 'classes' },
+  { id: 'grades', label: 'Grades', href: '#grades', icon: 'grades' },
+  { id: 'me', label: 'Me', href: '#me', icon: 'me' },
 ]
 const LABELS = { nav: 'Main', menu: 'Menu', close: 'Close' }
 
@@ -95,7 +95,7 @@ test('a plain click on a nav link is routed, a modified click is left to the bro
     </AppShell>,
   )
   const link = screen.getByTestId('shell-sidebar-nav-item-grades')
-  expect(link).toHaveAttribute('href', '/grades')
+  expect(link).toHaveAttribute('href', '#grades')
   expect(fireEvent.click(link)).toBe(false) // default prevented
   expect(onNavigate).toHaveBeenCalledWith(NAV[1])
 
@@ -104,10 +104,30 @@ test('a plain click on a nav link is routed, a modified click is left to the bro
   expect(onNavigate).not.toHaveBeenCalled()
 })
 
+test('the tab bar publishes its height for overlays and removes it on unmount', () => {
+  const root = document.documentElement
+  const { unmount } = render(
+    <AppShell testId="student" variant="tabbar" brand="Kourassa" nav={NAV} activeId="classes" labels={LABELS}>
+      <p data-testid="student-content">Page</p>
+    </AppShell>,
+  )
+  expect(root.style.getPropertyValue('--bottom-bar-height')).toContain('3.5rem')
+  expect(screen.getByTestId('student-tabbar-item-me')).toHaveClass('min-h-14')
+  unmount()
+  expect(root.style.getPropertyValue('--bottom-bar-height')).toBe('')
+
+  render(
+    <AppShell testId="prof" variant="sidebar" brand="Kourassa" nav={NAV} activeId="classes" labels={LABELS}>
+      <p data-testid="prof-content">Page</p>
+    </AppShell>,
+  )
+  expect(root.style.getPropertyValue('--bottom-bar-height')).toBe('')
+})
+
 test('student shell is a bottom tab bar: Classes, Grades, Me in that order', () => {
   const { container } = render(
     <AppShell testId="student" variant="tabbar" brand="Kourassa" nav={NAV} activeId="classes" labels={LABELS}>
-      <p data-testid="student-content">Page</p>
+      <p data-testid="student-content-b">Page</p>
     </AppShell>,
   )
   const bar = screen.getByTestId('student-tabbar')

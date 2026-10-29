@@ -49,19 +49,44 @@ export function setThemePref(pref: ThemePref) {
   window.dispatchEvent(new Event(CHANGE_EVENT))
 }
 
-function subscribe(onChange: () => void) {
+let stopThemeSync: (() => void) | null = null
+
+/**
+ * Applies the stored preference and keeps <html> in step with it for the life
+ * of the page, whether or not a ThemeToggle is mounted: the system color scheme
+ * changing (while the preference is "system") and another tab changing the
+ * stored preference. Call once at startup (main.tsx); calling again replaces
+ * the previous registration. Returns a function that unregisters.
+ */
+export function initTheme(): () => void {
+  stopThemeSync?.()
   const mq = typeof window.matchMedia === 'function' ? window.matchMedia(DARK_QUERY) : null
-  const onSystem = () => {
+  const onSystemChange = () => {
     if (readThemePref() === 'system') applyTheme('system')
-    onChange()
   }
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === null || e.key === THEME_STORAGE_KEY) applyTheme(readThemePref())
+  }
+  applyTheme(readThemePref())
+  mq?.addEventListener('change', onSystemChange)
+  window.addEventListener('storage', onStorage)
+  const stop = () => {
+    mq?.removeEventListener('change', onSystemChange)
+    window.removeEventListener('storage', onStorage)
+    if (stopThemeSync === stop) stopThemeSync = null
+  }
+  stopThemeSync = stop
+  return stop
+}
+
+// Components re-render when the preference changes here or in another tab; the
+// class on <html> is initTheme's job.
+function subscribe(onChange: () => void) {
   window.addEventListener(CHANGE_EVENT, onChange)
   window.addEventListener('storage', onChange)
-  mq?.addEventListener('change', onSystem)
   return () => {
     window.removeEventListener(CHANGE_EVENT, onChange)
     window.removeEventListener('storage', onChange)
-    mq?.removeEventListener('change', onSystem)
   }
 }
 

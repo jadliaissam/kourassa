@@ -9,7 +9,8 @@ afterEach(() => {
 // jsdom has no scrollTo; the router calls it on navigation.
 window.scrollTo = () => {}
 
-// jsdom has no <dialog> modal support: emulate open/close and the close event.
+// jsdom has no <dialog> modal support: emulate open/close. Like browsers, the
+// `close` event fires in a later task (not synchronously inside close()).
 const dialog = window.HTMLDialogElement.prototype
 if (typeof dialog.showModal !== 'function') {
   dialog.showModal = function showModal(this: HTMLDialogElement) {
@@ -18,7 +19,7 @@ if (typeof dialog.showModal !== 'function') {
   dialog.close = function close(this: HTMLDialogElement) {
     if (!this.hasAttribute('open')) return
     this.removeAttribute('open')
-    this.dispatchEvent(new Event('close'))
+    setTimeout(() => this.dispatchEvent(new Event('close')), 0)
   }
 }
 

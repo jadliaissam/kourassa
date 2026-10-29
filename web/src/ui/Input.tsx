@@ -9,9 +9,9 @@ interface InputProps extends Omit<ComponentProps<'input'>, 'data-testid' | 'id'>
   error?: string
 }
 
-export function Input({ testId, label, hint, error, className, ...rest }: InputProps) {
+export function Input({ testId, label, hint, error, className, 'aria-describedby': describedByProp, ...rest }: InputProps) {
   const id = useId()
-  const describedBy = error ? `${id}-error` : hint ? `${id}-hint` : undefined
+  const describedBy = [describedByProp, error ? `${id}-error` : hint ? `${id}-hint` : undefined].filter(Boolean).join(' ') || undefined
   return (
     <div data-testid={`${testId}-field`} className="flex flex-col gap-1.5">
       <label data-testid={`${testId}-label`} htmlFor={id} className="text-sm font-medium">

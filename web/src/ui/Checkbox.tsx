@@ -8,7 +8,7 @@ interface CheckboxProps extends Omit<ComponentProps<'input'>, 'data-testid' | 'i
   hint?: string
 }
 
-export function Checkbox({ testId, label, hint, className, ...rest }: CheckboxProps) {
+export function Checkbox({ testId, label, hint, className, 'aria-describedby': describedByProp, ...rest }: CheckboxProps) {
   const id = useId()
   return (
     <div data-testid={`${testId}-field`} className="flex items-start gap-2.5">
@@ -17,7 +17,7 @@ export function Checkbox({ testId, label, hint, className, ...rest }: CheckboxPr
         data-testid={testId}
         id={id}
         type="checkbox"
-        aria-describedby={hint ? `${id}-hint` : undefined}
+        aria-describedby={[describedByProp, hint ? `${id}-hint` : undefined].filter(Boolean).join(' ') || undefined}
         className={cn('mt-0.5 size-4 shrink-0 rounded-sm accent-brand disabled:opacity-50', className)}
       />
       <div data-testid={`${testId}-text`} className="flex flex-col gap-0.5">
