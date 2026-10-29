@@ -1233,3 +1233,8 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 ## Round 70 — Progress tracking rule
 - **User:** "everytime a task/step finished update the roadmap to mark it as done"
 - **Decision:** ROADMAP.md is updated as soon as any task or step finishes (✅ heading + date + PR, ticked acceptance and demo items, gate rows marked); in-progress tasks carry 🔄. STATUS.md is updated at the same time. Added to the task process in ROADMAP §2.9.
+
+## Round 71 — Auto-merge, auto-deploy, rules written down
+- **User:** "once a pr is created go ahead and merge it automatically and run deployment action auto"
+- **User:** "write those rules and choices i make in the plan so that you remember them later"
+- **Decisions:** (1) the assistant merges each task PR as soon as `ci-ok` is green (after any PR-only acceptance checks), and the merge deploys automatically; (2) owner rules and choices are written into ROADMAP §2.9 (engineering rules) as they are made, and logged here; the secrets rule is restated with the Round 69 exception. Standing owner rules now in ROADMAP §2.9: task process with roadmap progress marking (R70), auto-merge + auto-deploy (R35, R71), no AI attribution (R3), secrets exception (R69), data-testid on every element (R45).
