@@ -74,3 +74,14 @@ else.
 | Date | From → to | How | Result |
 |---|---|---|---|
 | 2026-10-29 | 435e99d → 11d4137 | `gh workflow run deploy.yml -f sha=11d4137…` (run 40950919029) | both shas live in 50 s; then forward to 435e99d (run 40951087386, 54 s) |
+
+## Changing CapRover app settings by API
+
+`POST /api/v2/user/apps/appDefinitions/update` **replaces** the whole app
+definition: any field left out is reset. Leaving out `appDeployTokenConfig`
+disables the app's deploy token, and the next deploy fails with "Invalid
+credentials" (this happened on 2026-10-29 while adding env vars to
+`kourassa-api`). When scripting an env change, read the current definition and
+send all of it back, then check that the env vars and `appDeployTokenConfig`
+are as expected. If a token was reset, re-enable it and update the matching
+GitHub secret (`CAPROVER_APP_TOKEN_API` / `CAPROVER_APP_TOKEN_WEB`).
