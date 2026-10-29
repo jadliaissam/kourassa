@@ -11,8 +11,9 @@ Code: `backend/internal/auth`. Tenancy side (which role runs the queries, RLS on
 | `POST /app/auth/logout` | `204`, the session row is deleted and the cookie cleared. Harmless without a session. Other devices keep theirs. |
 | `GET /app/me` | `200 {"account": {id, kind, email, display_name, locale, theme, active_org_id}}`, `401 unauthenticated` without a valid session. |
 
-Handlers behind a session are wrapped in `Service.RequireSession` and read the
-actor with `auth.ActorFrom(ctx)`. `Actor.Scope()` is the `db.Scope` for
+Routes are registered through `authz.Registry` (see [`authz.md`](authz.md)),
+which wraps them in `Service.RequireSession`; handlers read the actor with
+`auth.ActorFrom(ctx)`. `Actor.Scope()` is the `db.Scope` for
 `db.InTx`. Only professors and platform admins can log in so far (the lookup
 is `accounts` with `org_id IS NULL`); student login arrives with M1-T04.
 
@@ -32,6 +33,8 @@ is `accounts` with `org_id IS NULL`); student login arrives with M1-T04.
 - A session whose account is no longer `active` is rejected on the next
   request. Logout deletes the row by token hash whatever the account's state, so
   re-enabling an account never revives a session that was logged out. Expired rows are removed by the sweeper (M0-T09).
+- Each request re-checks that a professor is still an active member of the
+  session's org; if not, the actor has no org (as before the org switcher).
 - `sessions.active_org_id` starts as a student's org, or a professor's only
   active membership; a professor with several (or none) starts without one and
   picks through the org switcher (M0-T13).

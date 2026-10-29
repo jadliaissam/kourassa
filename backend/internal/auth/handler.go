@@ -21,16 +21,11 @@ func ActorFrom(ctx context.Context) (Actor, bool) {
 	return a, ok
 }
 
-// Routes registers the auth endpoints:
+// The auth endpoints, registered by the server through authz.Registry:
 //
-//	POST /app/auth/login   {email, password} -> 200 {account} + session cookie
-//	POST /app/auth/logout  -> 204, session ended, cookie cleared
-//	GET  /app/me           -> 200 {account}, 401 without a session
-func (s *Service) Routes(mux *http.ServeMux) {
-	mux.Handle("POST /app/auth/login", httpx.Handle(s.login))
-	mux.Handle("POST /app/auth/logout", httpx.Handle(s.logout))
-	mux.Handle("GET /app/me", httpx.Handle(s.RequireSession(s.me)))
-}
+//	POST /app/auth/login   HandleLogin   {email, password} -> 200 {account} + session cookie
+//	POST /app/auth/logout  HandleLogout  -> 204, session ended, cookie cleared
+//	GET  /app/me           HandleMe      -> 200 {account} (behind RequireSession)
 
 // RequireSession runs next only for a request with a valid session cookie,
 // with the Actor in the context (ActorFrom). The response carries a refreshed
@@ -74,7 +69,8 @@ func viewOf(a Actor) map[string]accountView {
 	}}
 }
 
-func (s *Service) me(w http.ResponseWriter, r *http.Request) error {
+// HandleMe answers with the signed-in account; wrap it in RequireSession.
+func (s *Service) HandleMe(w http.ResponseWriter, r *http.Request) error {
 	a, _ := ActorFrom(r.Context())
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, viewOf(a))
@@ -84,7 +80,8 @@ func (s *Service) me(w http.ResponseWriter, r *http.Request) error {
 // than MaxPasswordLen so a password set under an older rule still works.
 const maxLoginPasswordLen = 1024
 
-func (s *Service) login(w http.ResponseWriter, r *http.Request) error {
+// HandleLogin starts a session from {email, password}.
+func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	ip, haveIP := ClientIP(r, s.cfg.TrustProxyHeaders)
 	key := "unknown"
@@ -120,7 +117,8 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) error {
 	return httpx.JSON(w, http.StatusOK, viewOf(actor))
 }
 
-func (s *Service) logout(w http.ResponseWriter, r *http.Request) error {
+// HandleLogout ends the session in the cookie, if any.
+func (s *Service) HandleLogout(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	if c, err := r.Cookie(CookieName); err == nil {
 		if err := s.EndSession(r.Context(), c.Value); err != nil {

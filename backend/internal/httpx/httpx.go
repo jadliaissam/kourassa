@@ -34,6 +34,9 @@ func Unauthorized(code string) *Error {
 	return &Error{http.StatusUnauthorized, code, "authentication required"}
 }
 
+// Forbidden is a 403 with the given code.
+func Forbidden(code string) *Error { return &Error{http.StatusForbidden, code, "forbidden"} }
+
 // TooManyRequests is a 429 with code "rate_limited".
 func TooManyRequests() *Error {
 	return &Error{http.StatusTooManyRequests, "rate_limited", "too many requests, try again later"}

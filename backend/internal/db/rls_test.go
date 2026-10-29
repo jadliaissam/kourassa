@@ -456,3 +456,81 @@ func TestAccountsGlobalRowsReadableWithoutScope(t *testing.T) {
 		})
 	}
 }
+
+// Writes on accounts (migration 00004): reads stay open for global rows, but a
+// scope may only change itself, its org's students, and (platform admin) global
+// rows; nobody forges an admin or changes id, kind or org_id.
+func TestAccountsWritePolicies(t *testing.T) {
+	pool := testdb.New(t)
+	a, b := testdb.NewTenant(t, pool, "acctw-a"), testdb.NewTenant(t, pool, "acctw-b")
+	admin, err := dbq.New(pool).CreateAccount(ctx, dbq.CreateAccountParams{ID: db.NewID(), Kind: db.RolePlatformAdmin, Email: "root@acctw.test", DisplayName: "Root"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	profA := a.Scope()
+	exec := func(s db.Scope, sql string, args ...any) (int64, error) {
+		var n int64
+		err := db.InTx(ctx, pool, s, func(tx pgx.Tx) error {
+			tag, err := tx.Exec(ctx, sql, args...)
+			n = tag.RowsAffected()
+			return err
+		})
+		return n, err
+	}
+	insert := func(s db.Scope, kind string, org *uuid.UUID) error {
+		_, err := exec(s, `INSERT INTO accounts (id, kind, org_id, email, display_name) VALUES ($1, $2, $3, $4, 'x')`,
+			db.NewID(), kind, org, db.NewID().String()+"@acctw.test")
+		return err
+	}
+
+	// Rows of other accounts are untouchable by a professor.
+	for _, sql := range []string{
+		`UPDATE accounts SET password_hash = 'x' WHERE id = $1`,
+		`UPDATE accounts SET display_name = 'x' WHERE id = $1`,
+		`DELETE FROM accounts WHERE id = $1`,
+	} {
+		for _, victim := range []uuid.UUID{b.Professor.ID, admin.ID} {
+			if n, err := exec(profA, sql, victim); n != 0 || (err != nil && !testdb.IsPermissionDenied(err)) {
+				t.Errorf("professor A: %q on %s: %d rows, %v", sql, victim, n, err)
+			}
+		}
+	}
+	// Its own row: profile columns yes; id, kind, org_id and created_at no.
+	if n, err := exec(profA, `UPDATE accounts SET display_name = 'New name', password_hash = 'h' WHERE id = $1`, a.Professor.ID); n != 1 || err != nil {
+		t.Errorf("own profile update: %d rows, %v", n, err)
+	}
+	for _, col := range []string{"kind = 'platform_admin'", "org_id = '" + b.Org.ID.String() + "'", "id = gen_random_uuid()", "created_at = now()"} {
+		if _, err := exec(profA, `UPDATE accounts SET `+col+` WHERE id = $1`, a.Professor.ID); !testdb.IsPermissionDenied(err) {
+			t.Errorf("own row: SET %s: %v, want a permission error", col, err)
+		}
+	}
+	// Inserts: no admin forgery from a professor or from no scope at all.
+	for name, s := range map[string]db.Scope{"professor": profA, "no scope": {}, "student": {OrgID: a.Org.ID, Role: db.RoleStudent}} {
+		if err := insert(s, db.RolePlatformAdmin, nil); !testdb.IsPermissionDenied(err) {
+			t.Errorf("%s inserts a platform admin: %v", name, err)
+		}
+	}
+	if err := insert(db.Scope{}, db.RoleProfessor, nil); err != nil { // invite acceptance
+		t.Errorf("anonymous professor insert (invite acceptance): %v", err)
+	}
+	if err := insert(profA, db.RoleStudent, &a.Org.ID); err != nil {
+		t.Errorf("student in the scoped org: %v", err)
+	}
+	if err := insert(profA, db.RoleStudent, &b.Org.ID); !testdb.IsPermissionDenied(err) {
+		t.Errorf("student in another org: %v", err)
+	}
+	if err := insert(db.Scope{}, db.RoleStudent, &a.Org.ID); !testdb.IsPermissionDenied(err) {
+		t.Errorf("student without a scope: %v", err)
+	}
+	// The platform admin manages global accounts.
+	adminScope := db.Scope{AccountID: admin.ID, Role: db.RolePlatformAdmin}
+	if err := insert(adminScope, db.RolePlatformAdmin, nil); err != nil {
+		t.Errorf("admin inserts an admin: %v", err)
+	}
+	if n, err := exec(adminScope, `UPDATE accounts SET status = 'disabled' WHERE id = $1`, b.Professor.ID); n != 1 || err != nil {
+		t.Errorf("admin disables a professor: %d rows, %v", n, err)
+	}
+	if n, _ := exec(adminScope, `UPDATE accounts SET status = 'disabled' WHERE org_id IS NOT NULL`); n != 0 {
+		t.Errorf("admin updated %d student rows", n)
+	}
+}

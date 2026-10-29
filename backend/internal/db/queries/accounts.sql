@@ -9,6 +9,7 @@ VALUES (@id, @kind, sqlc.narg(org_id), @email, sqlc.narg(email_verified_at), @pa
 RETURNING *;
 
 -- name: GetAccount :one
+-- scope-exempt: by primary key; RLS limits it to the scope (global rows, the scoped org, the account itself)
 SELECT * FROM accounts WHERE id = @id;
 
 -- Professors and platform admins (org_id NULL). RLS lets these rows through
@@ -17,4 +18,5 @@ SELECT * FROM accounts WHERE id = @id;
 SELECT * FROM accounts WHERE org_id IS NULL AND lower(email) = lower(@email);
 
 -- name: TouchAccountLastSeen :exec
+-- scope-exempt: by primary key; the update policy limits it to the account itself or the scoped org
 UPDATE accounts SET last_seen_at = @at WHERE id = @id;

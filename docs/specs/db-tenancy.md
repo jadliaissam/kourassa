@@ -86,13 +86,23 @@ Policies in place:
   `owner_id = app_account_id()`. Students never read professor-owned rows
   through this policy; the server reads course content for them after
   checking class membership and release rules.
-- **`accounts`** (policy `account_scope`, all commands): visible and writable
-  when `org_id IS NULL` (professors and platform admins, global identities
-  that login looks up with no scope), `org_id = app_org_id()` (a student in its
-  org), or `id = app_account_id()` (the account itself). Student rows are
-  therefore invisible to other orgs and to a scopeless transaction. The login
-  lookup is `GetGlobalAccountByEmail` (`org_id IS NULL`); a student's login
-  (M1-T04) happens inside the org scope fixed by the join link. Session
+- **`accounts`** (migration 00004, one policy per command):
+  - *select*: `org_id IS NULL` (professors and platform admins, global identities
+    that login looks up with no scope), `org_id = app_org_id()` (a student in
+    its org) or `id = app_account_id()`. Student rows are invisible to other
+    orgs and to a scopeless transaction.
+  - *insert*: a global row by the platform admin; a professor row by anyone
+    (invite acceptance, authorized by the invite token in the app); a student
+    row inside the scoped org. Never a `platform_admin` row outside the admin's
+    own scope.
+  - *update / delete*: the account itself, a student of the scoped org, or (platform
+    admin) a global row. A password reset runs in the account's own scope after
+    the reset token is verified.
+  - *column grants*: `kourassa_app` may update profile, credential and status
+    columns only, not `id`, `kind`, `org_id` or `created_at`.
+
+  The login lookup is `GetGlobalAccountByEmail` (`org_id IS NULL`); a student's
+  login (M1-T04) happens inside the org scope fixed by the join link. Session
   resolution reads the session by token hash first (no RLS), then the account
   under `Scope{AccountID, OrgID: sessions.active_org_id}`.
 - **`org_memberships`**: the standard org rule, or `app_role() =
@@ -146,13 +156,17 @@ DELETE on `orgs`.
   pagination. Postgres 17 has no `uuidv7()`; with Postgres 18 it could become
   a column default.
 
+## Query scope lint
+
+Every sqlc query that touches a table with RLS must name `org_id` (or
+`owner_id`) itself, or carry a `-- scope-exempt: <reason>` line: see
+[`authz.md`](authz.md). RLS is the second line of defence, not the only one.
+
 ## Known gaps
 
-- The `accounts` policy lets any scope read professor and admin rows
-  (`org_id IS NULL`) and write them too; who may do so is decided by
-  `authorize()` (M0-T05), not by RLS. Tighten the write side when the
-  professor-invite flow (M0-T12/T13) shows which scopes legitimately write
-  global accounts.
+- Anyone can insert a *professor* account (invite acceptance has no scope yet).
+  The invite flow (M0-T12/T13) checks the token in the app; a professor without
+  an org membership has no power.
 - `CREATE ROLE ... PASSWORD` sends the password in the statement text, so
   Postgres `log_statement = ddl` (or higher) would log it. The production
   database does not set that.

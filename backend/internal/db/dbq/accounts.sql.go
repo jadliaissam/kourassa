@@ -108,6 +108,7 @@ const getAccount = `-- name: GetAccount :one
 SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at FROM accounts WHERE id = $1
 `
 
+// scope-exempt: by primary key; RLS limits it to the scope (global rows, the scoped org, the account itself)
 func (q *Queries) GetAccount(ctx context.Context, id uuid.UUID) (Account, error) {
 	row := q.db.QueryRow(ctx, getAccount, id)
 	var i Account
@@ -171,6 +172,7 @@ type TouchAccountLastSeenParams struct {
 	ID uuid.UUID
 }
 
+// scope-exempt: by primary key; the update policy limits it to the account itself or the scoped org
 func (q *Queries) TouchAccountLastSeen(ctx context.Context, arg TouchAccountLastSeenParams) error {
 	_, err := q.db.Exec(ctx, touchAccountLastSeen, arg.At, arg.ID)
 	return err

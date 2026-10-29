@@ -16,6 +16,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
 )
 
@@ -49,7 +50,9 @@ func newEnv(t *testing.T, mut ...func(*config.Config)) *env {
 	e.svc.now = func() time.Time { return e.now }
 	e.svc.limiter.now = e.svc.now
 	mux := http.NewServeMux()
-	e.svc.Routes(mux)
+	mux.Handle("POST /app/auth/login", httpx.Handle(e.svc.HandleLogin))
+	mux.Handle("POST /app/auth/logout", httpx.Handle(e.svc.HandleLogout))
+	mux.Handle("GET /app/me", httpx.Handle(e.svc.RequireSession(e.svc.HandleMe)))
 	e.h = mux
 	return e
 }
@@ -632,5 +635,55 @@ func TestLoginIgnoresStudents(t *testing.T) {
 	e.account(db.RoleStudent, "s@example.test", testPassword)
 	if rec := e.login("s@example.test", testPassword); rec.Code != http.StatusUnauthorized {
 		t.Errorf("student login: %d, want 401", rec.Code)
+	}
+}
+
+// A professor removed from (or disabled in) the session's org keeps the
+// session but loses the org scope.
+func TestRemovedMembershipDropsOrgScope(t *testing.T) {
+	e := newEnv(t)
+	q := dbq.New(e.owner)
+	prof := e.account(db.RoleProfessor, "p@example.test", testPassword)
+	org, err := q.CreateOrg(context.Background(), dbq.CreateOrgParams{ID: db.NewID(), Name: "O", Slug: "org-m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.AddOrgMembership(context.Background(), dbq.AddOrgMembershipParams{OrgID: org.ID, ProfessorID: prof.ID}); err != nil {
+		t.Fatal(err)
+	}
+	c := sessionCookie(t, e.login("p@example.test", testPassword))
+	active := func() *uuid.UUID {
+		rec := e.me(c)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("me: %d", rec.Code)
+		}
+		var b struct{ Account accountView }
+		if err := json.Unmarshal(rec.Body.Bytes(), &b); err != nil {
+			t.Fatal(err)
+		}
+		return b.Account.ActiveOrgID
+	}
+	if got := active(); got == nil || *got != org.ID {
+		t.Fatalf("active org %v, want %s", got, org.ID)
+	}
+	for _, sql := range []string{
+		`UPDATE org_memberships SET status = 'disabled'`,
+		`DELETE FROM org_memberships`,
+	} {
+		if _, err := e.owner.Exec(context.Background(), sql); err != nil {
+			t.Fatal(err)
+		}
+		if got := active(); got != nil {
+			t.Errorf("after %q the session still has org %s", sql, got)
+		}
+		if _, err := e.owner.Exec(context.Background(), `INSERT INTO org_memberships (org_id, professor_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, org.ID, prof.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.owner.Exec(context.Background(), `UPDATE org_memberships SET status = 'active'`); err != nil {
+			t.Fatal(err)
+		}
+		if got := active(); got == nil {
+			t.Fatal("re-activated membership does not restore the org")
+		}
 	}
 }
