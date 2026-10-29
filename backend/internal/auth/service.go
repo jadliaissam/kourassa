@@ -55,11 +55,18 @@ type Actor struct {
 	// for a professor, the account's org for a student, Nil for a platform
 	// admin or a professor who has not picked an org.
 	ActiveOrgID uuid.UUID
+	// ImpersonatorID is the platform admin behind an impersonation session
+	// (M0-T20), Nil otherwise. The Actor then is the impersonated account, and
+	// the session is read-only (internal/authz).
+	ImpersonatorID uuid.UUID
 }
+
+// Impersonating reports whether a platform admin is acting as this account.
+func (a Actor) Impersonating() bool { return a.ImpersonatorID != uuid.Nil }
 
 // Scope is the transaction scope for db.InTx.
 func (a Actor) Scope() db.Scope {
-	return db.Scope{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Role: a.Kind}
+	return db.Scope{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Role: a.Kind, ReadOnly: a.Impersonating()}
 }
 
 // Client describes the connection a login came from, stored on the session.
@@ -170,16 +177,23 @@ func (s *Service) Login(ctx context.Context, email, password string, c Client) (
 		return Session{}, Actor{}, ErrInvalidCredentials
 	}
 
+	return s.StartSession(ctx, *acct, c)
+}
+
+// StartSession creates a session for an account whose identity the caller has
+// already proven (password here; Google sign-in and the student flows later)
+// and writes the login audit row. It does not check the account's status.
+func (s *Service) StartSession(ctx context.Context, acct dbq.Account, c Client) (Session, Actor, error) {
 	token, hash, err := newToken()
 	if err != nil {
 		return Session{}, Actor{}, err
 	}
 	now := s.now()
 	sess := Session{Token: token, ExpiresAt: now.Add(s.ttl(acct.Kind))}
-	actor := actorOf(*acct, uuid.Nil)
+	actor := actorOf(acct, uuid.Nil)
 	err = db.InTx(ctx, s.pool, db.Scope{AccountID: acct.ID, Role: acct.Kind}, func(tx pgx.Tx) error {
 		q := dbq.New(tx)
-		actor.ActiveOrgID, err = s.initialOrg(ctx, q, *acct)
+		actor.ActiveOrgID, err = s.initialOrg(ctx, q, acct)
 		if err != nil {
 			return err
 		}
@@ -249,8 +263,8 @@ func (s *Service) auditLoginFailure(ctx context.Context, acct *dbq.Account, reas
 // Resolve returns the actor behind a session token, in one transaction. A
 // non-admin session is extended (sliding expiry) at most once per
 // touchInterval; refreshed is then the new expiry, so the caller can reissue
-// the cookie. A platform admin session does not slide: it ends
-// ADMIN_SESSION_TTL after login.
+// the cookie. A platform admin session does not slide (it ends ADMIN_SESSION_TTL
+// after login), nor does an impersonation session.
 func (s *Service) Resolve(ctx context.Context, token string) (a Actor, refreshed *time.Time, err error) {
 	if token == "" {
 		return a, nil, ErrNoSession
@@ -284,8 +298,22 @@ func (s *Service) Resolve(ctx context.Context, token string) (a Actor, refreshed
 			a = actorOf(acct, *sess.ActiveOrgID)
 		}
 		a.SessionID = sess.ID
-		if acct.Kind == db.RolePlatformAdmin {
-			return nil
+		if sess.ImpersonatorID != nil {
+			a.ImpersonatorID = *sess.ImpersonatorID
+		}
+		// A professor removed from (or disabled in) the org keeps the session
+		// but loses the org scope until they pick another one.
+		if acct.Kind == db.RoleProfessor && a.ActiveOrgID != uuid.Nil {
+			member, err := q.IsActiveMember(ctx, dbq.IsActiveMemberParams{OrgID: a.ActiveOrgID, ProfessorID: acct.ID})
+			if err != nil {
+				return err
+			}
+			if !member {
+				a.ActiveOrgID = uuid.Nil
+			}
+		}
+		if acct.Kind == db.RolePlatformAdmin || sess.ImpersonatorID != nil {
+			return nil // fixed lifetime: admin sessions and impersonation never slide
 		}
 		exp, err := q.TouchSession(ctx, dbq.TouchSessionParams{
 			ID: sess.ID, ExpiresAt: now.Add(s.ttl(acct.Kind)), Now: now, TouchBefore: now.Add(-touchInterval),

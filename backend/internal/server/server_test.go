@@ -5,9 +5,13 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
 )
@@ -114,5 +118,49 @@ func TestLivez(t *testing.T) {
 	}
 	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
 		t.Fatalf("cache-control %q", cc)
+	}
+}
+
+// Every production route obeys the access matrix (the checks the authz
+// package runs on test routes, here on the real registry).
+func TestProductionRoutesFollowAccessRules(t *testing.T) {
+	owner, api := testdb.NewAPI(t)
+	svc := auth.New(config.Default(), api)
+	mux := http.NewServeMux()
+	reg := authz.NewRegistry(mux, svc)
+	Routes(reg, config.Default(), api, svc)
+	world := authztest.NewWorld(t, svc, owner)
+	if n := authztest.CheckRegistry(t, mux, world, reg.Routes()); n < 1 {
+		t.Fatalf("checked %d routes", n)
+	}
+	want := map[string]authz.Access{
+		"GET /app/me": authz.Self, "POST /app/auth/login": authz.Public, "POST /app/auth/logout": authz.Public,
+		"GET /healthz": authz.Public, "GET /livez": authz.Public, "GET /revision.txt": authz.Public,
+	}
+	got := map[string]authz.Access{}
+	for _, r := range reg.Routes() {
+		got[r.Pattern()] = r.Access
+	}
+	for p, a := range want {
+		if g, ok := got[p]; !ok || g != a {
+			t.Errorf("%s: access %v (registered %v), want %v", p, g, ok, a)
+		}
+	}
+	if len(got) != len(want) {
+		t.Errorf("registered routes %v; update this list with the new route's access class", got)
+	}
+	// The Origin check covers public mutating routes too (CheckRegistry skips them).
+	for _, p := range []string{"/app/auth/login", "/app/auth/logout"} {
+		rec := authztest.Request(mux, "POST", p, "", nil, "Origin", "https://evil.example")
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "bad_origin") {
+			t.Errorf("POST %s with a foreign Origin: %d %s", p, rec.Code, rec.Body)
+		}
+	}
+	// Logout works under impersonation, and ends that session only.
+	if rec := authztest.Request(mux, "POST", "/app/auth/logout", "", world.ImpersonatingA); rec.Code != http.StatusNoContent {
+		t.Errorf("logout while impersonating: %d", rec.Code)
+	}
+	if rec := authztest.Request(mux, "GET", "/app/me", "", world.ImpersonatingA); rec.Code != http.StatusUnauthorized {
+		t.Errorf("impersonation session after logout: %d", rec.Code)
 	}
 }

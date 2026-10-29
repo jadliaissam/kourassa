@@ -52,6 +52,25 @@ func (q *Queries) DeleteOrgMembership(ctx context.Context, arg DeleteOrgMembersh
 	return result.RowsAffected(), nil
 }
 
+const isActiveMember = `-- name: IsActiveMember :one
+SELECT EXISTS (
+  SELECT 1 FROM org_memberships
+  WHERE org_id = $1 AND professor_id = $2 AND status = 'active'
+) AS active
+`
+
+type IsActiveMemberParams struct {
+	OrgID       uuid.UUID
+	ProfessorID uuid.UUID
+}
+
+func (q *Queries) IsActiveMember(ctx context.Context, arg IsActiveMemberParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isActiveMember, arg.OrgID, arg.ProfessorID)
+	var active bool
+	err := row.Scan(&active)
+	return active, err
+}
+
 const listMembershipsOfProfessor = `-- name: ListMembershipsOfProfessor :many
 SELECT org_id, professor_id, status, created_at FROM org_memberships
 WHERE professor_id = $1
@@ -59,6 +78,7 @@ ORDER BY org_id
 LIMIT 100
 `
 
+// scope-exempt: a professor lists their own memberships for the org switcher; the own_memberships policy limits it
 func (q *Queries) ListMembershipsOfProfessor(ctx context.Context, professorID uuid.UUID) ([]OrgMembership, error) {
 	rows, err := q.db.Query(ctx, listMembershipsOfProfessor, professorID)
 	if err != nil {

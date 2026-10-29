@@ -16,6 +16,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
 )
 
@@ -49,7 +50,9 @@ func newEnv(t *testing.T, mut ...func(*config.Config)) *env {
 	e.svc.now = func() time.Time { return e.now }
 	e.svc.limiter.now = e.svc.now
 	mux := http.NewServeMux()
-	e.svc.Routes(mux)
+	mux.Handle("POST /app/auth/login", httpx.Handle(e.svc.HandleLogin))
+	mux.Handle("POST /app/auth/logout", httpx.Handle(e.svc.HandleLogout))
+	mux.Handle("GET /app/me", httpx.Handle(e.svc.RequireSession(e.svc.HandleMe)))
 	e.h = mux
 	return e
 }
@@ -632,5 +635,92 @@ func TestLoginIgnoresStudents(t *testing.T) {
 	e.account(db.RoleStudent, "s@example.test", testPassword)
 	if rec := e.login("s@example.test", testPassword); rec.Code != http.StatusUnauthorized {
 		t.Errorf("student login: %d, want 401", rec.Code)
+	}
+}
+
+// A professor removed from (or disabled in) the session's org keeps the
+// session but loses the org scope.
+func TestRemovedMembershipDropsOrgScope(t *testing.T) {
+	e := newEnv(t)
+	q := dbq.New(e.owner)
+	prof := e.account(db.RoleProfessor, "p@example.test", testPassword)
+	org, err := q.CreateOrg(context.Background(), dbq.CreateOrgParams{ID: db.NewID(), Name: "O", Slug: "org-m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.AddOrgMembership(context.Background(), dbq.AddOrgMembershipParams{OrgID: org.ID, ProfessorID: prof.ID}); err != nil {
+		t.Fatal(err)
+	}
+	c := sessionCookie(t, e.login("p@example.test", testPassword))
+	active := func() *uuid.UUID {
+		rec := e.me(c)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("me: %d", rec.Code)
+		}
+		var b struct{ Account accountView }
+		if err := json.Unmarshal(rec.Body.Bytes(), &b); err != nil {
+			t.Fatal(err)
+		}
+		return b.Account.ActiveOrgID
+	}
+	if got := active(); got == nil || *got != org.ID {
+		t.Fatalf("active org %v, want %s", got, org.ID)
+	}
+	for _, sql := range []string{
+		`UPDATE org_memberships SET status = 'disabled'`,
+		`DELETE FROM org_memberships`,
+	} {
+		if _, err := e.owner.Exec(context.Background(), sql); err != nil {
+			t.Fatal(err)
+		}
+		if got := active(); got != nil {
+			t.Errorf("after %q the session still has org %s", sql, got)
+		}
+		if _, err := e.owner.Exec(context.Background(), `INSERT INTO org_memberships (org_id, professor_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`, org.ID, prof.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.owner.Exec(context.Background(), `UPDATE org_memberships SET status = 'active'`); err != nil {
+			t.Fatal(err)
+		}
+		if got := active(); got == nil {
+			t.Fatal("re-activated membership does not restore the org")
+		}
+	}
+}
+
+// An impersonation session keeps its fixed lifetime however active it is, and
+// its actor's scope is read-only at the database.
+func TestImpersonationSessionDoesNotSlide(t *testing.T) {
+	e := newEnv(t)
+	prof := e.account(db.RoleProfessor, "p@example.test", testPassword)
+	admin := e.account(db.RolePlatformAdmin, "root@example.test", testPassword)
+	exp := e.now.Add(time.Hour)
+	if _, err := e.owner.Exec(context.Background(), `INSERT INTO sessions (id, account_id, token_hash, expires_at, impersonator_id, impersonation_reason, last_used_at)
+		VALUES ($1, $2, sha256('imp-token'::bytea), $3, $4, 'support', $5)`, db.NewID(), prof.ID, exp, admin.ID, e.now); err != nil {
+		t.Fatal(err)
+	}
+	c := &http.Cookie{Name: CookieName, Value: "imp-token"}
+	e.now = e.now.Add(10 * time.Minute)
+	rec := e.me(c)
+	if rec.Code != http.StatusOK || len(rec.Result().Cookies()) != 0 {
+		t.Fatalf("me: %d cookies %v", rec.Code, rec.Result().Cookies())
+	}
+	var got time.Time
+	if err := e.owner.QueryRow(context.Background(), `SELECT expires_at FROM sessions WHERE token_hash = sha256('imp-token'::bytea)`).Scan(&got); err != nil || !got.Equal(exp) {
+		t.Errorf("expiry %v (err %v), want unchanged %v", got, err, exp)
+	}
+	a, _, err := e.svc.Resolve(context.Background(), "imp-token")
+	if err != nil || !a.Impersonating() || a.ImpersonatorID != admin.ID || a.AccountID != prof.ID {
+		t.Fatalf("actor %+v, %v", a, err)
+	}
+	if !a.Scope().ReadOnly {
+		t.Error("an impersonating actor's scope is not read-only")
+	}
+	if (Actor{Kind: db.RoleProfessor}).Scope().ReadOnly {
+		t.Error("a normal actor's scope is read-only")
+	}
+	e.now = e.now.Add(time.Hour)
+	if rec := e.me(c); rec.Code != http.StatusUnauthorized {
+		t.Errorf("after its fixed lifetime: %d, want 401", rec.Code)
 	}
 }

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 )
@@ -26,13 +27,22 @@ const healthzDBTimeout = 2 * time.Second
 // authn serves the /app auth endpoints; nil leaves them out (health-only tests).
 func New(cfg config.Config, database Pinger, authn *auth.Service) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("GET /livez", httpx.Handle(livez))
-	mux.Handle("GET /healthz", httpx.Handle(healthz(database)))
-	mux.Handle("GET /revision.txt", revision(cfg.Revision))
-	if authn != nil {
-		authn.Routes(mux)
-	}
+	Routes(authz.NewRegistry(mux, authn), cfg, database, authn)
 	return mux
+}
+
+// Routes registers every production route on reg. Tests build their own
+// registry with it to add routes or enumerate them.
+func Routes(reg *authz.Registry, cfg config.Config, database Pinger, authn *auth.Service) {
+	reg.Handle("GET /livez", authz.Public, livez)
+	reg.Handle("GET /healthz", authz.Public, healthz(database))
+	reg.Handle("GET /revision.txt", authz.Public, revision(cfg.Revision))
+	if authn != nil {
+		reg.Handle("POST /app/auth/login", authz.Public, authn.HandleLogin)
+		// Logout works for any session, and for an impersonation session too.
+		reg.Handle("POST /app/auth/logout", authz.Public, authn.HandleLogout)
+		reg.Handle("GET /app/me", authz.Self, authn.HandleMe)
+	}
 }
 
 // livez reports that the process serves HTTP, without touching the database.
@@ -62,11 +72,12 @@ func healthz(database Pinger) httpx.HandlerFunc {
 
 // revision serves the deployed git sha as plain text (one line). The deploy
 // job polls it until the new sha is live.
-func revision(rev string) http.Handler {
+func revision(rev string) httpx.HandlerFunc {
 	body := rev + "\n"
-	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	return func(w http.ResponseWriter, _ *http.Request) error {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
-		_, _ = io.WriteString(w, body)
-	})
+		_, err := io.WriteString(w, body)
+		return err
+	}
 }

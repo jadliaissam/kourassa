@@ -40,7 +40,9 @@ func TestParallelClones(t *testing.T) {
 func TestMain(m *testing.M) { testdb.Main(m) }
 
 // testdb is test support: no production package may import it, and every
-// package whose tests use it drops its template through testdb.Main.
+// package whose tests use it drops its template through testdb.Main. The
+// harness package internal/authz/authztest may import it from non-test
+// files, but no production package may import them.
 func TestImportedOnlyByTests(t *testing.T) {
 	const imp = `"github.com/jadliaissam/kourassa/backend/internal/testdb"`
 	usesMain := map[string]bool{}
@@ -54,8 +56,14 @@ func TestImportedOnlyByTests(t *testing.T) {
 			return err
 		}
 		s, dir := string(src), filepath.Dir(path)
+		if strings.Contains(s, `internal/authz/authztest"`) && !strings.HasSuffix(path, "_test.go") {
+			t.Errorf("%s: non-test file imports the authztest harness", path)
+		}
 		if !strings.Contains(s, imp) {
 			return nil
+		}
+		if filepath.ToSlash(dir) == "../../internal/authz/authztest" && !strings.HasSuffix(path, "_test.go") {
+			return nil // a test-support package, checked below
 		}
 		if !strings.HasSuffix(path, "_test.go") {
 			t.Errorf("%s: non-test file imports internal/testdb", path)
