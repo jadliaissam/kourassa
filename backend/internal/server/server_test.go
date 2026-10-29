@@ -55,3 +55,5 @@ func TestMethodAndPath(t *testing.T) {
 		t.Fatalf("GET /nope: %d", rec.Code)
 	}
 }
+
+func TestDeliberateFailure(t *testing.T) { t.Fatal("deliberate failure to prove CI blocks the PR") }
