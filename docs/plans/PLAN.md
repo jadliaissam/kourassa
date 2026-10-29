@@ -1238,3 +1238,7 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 - **User:** "once a pr is created go ahead and merge it automatically and run deployment action auto"
 - **User:** "write those rules and choices i make in the plan so that you remember them later"
 - **Decisions:** (1) the assistant merges each task PR as soon as `ci-ok` is green (after any PR-only acceptance checks), and the merge deploys automatically; (2) owner rules and choices are written into ROADMAP §2.9 (engineering rules) as they are made, and logged here; the secrets rule is restated with the Round 69 exception. Standing owner rules now in ROADMAP §2.9: task process with roadmap progress marking (R70), auto-merge + auto-deploy (R35, R71), no AI attribution (R3), secrets exception (R69), data-testid on every element (R45).
+
+## Round 72 — Pause after M0-T03
+- **User:** "stop at this milestone and dont start any new tasks after the current tasks are done, merged and deployed"
+- **Status:** M0-T01, M0-T02 (tag `pilot-v0.0`) and M0-T03 are done, merged and deployed (live sha c780384, production DB migrated to version 2). Work is paused; M0-T04 (auth core) is next when the owner resumes, starting with the two M0-T03 review follow-ups recorded under it in ROADMAP.md.

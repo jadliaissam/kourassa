@@ -231,7 +231,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] A red CI blocks the deploy (deploy runs only when `ci-ok` succeeded; proven red on PR #1).
   - [x] Rollback to the previous sha is performed once and documented (2026-10-29: 435e99d → 11d4137 in 50 s, then forward again; `docs/ops/rollback.md`).
 
-🔄 **M0-T03 DB foundation + RLS pattern** · Depends: T02
+✅ **M0-T03 DB foundation + RLS pattern** · Depends: T02 — done 2026-10-29 (PR #5)
 - Carried from the M0-T02 review: (1) goose at startup must not fail when the DB has migrations newer than the binary (rollback redeploys an older sha); (2) add a `kourassa -healthcheck` mode for a Docker HEALTHCHECK on the distroless image; (3) WS handlers must clear the `http.Server` 30 s read/write deadlines, and the WS heartbeat stays under 60 s (CapRover front nginx timeout); (4) CI does not lint workflows/scripts or smoke-test the images on PRs yet — add an `ops` job (actionlint, shellcheck, compose both images + `scripts/smoke.sh`) in M0-T03 or the next task touching CI.
 - Scope:
   - goose runner under an advisory lock at startup, sqlc config + drift check, `internal/testdb`.
@@ -239,9 +239,9 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Transaction helper that sets `app.org_id/app.account_id/app.role` with `SET LOCAL`, RLS enabled on org tables, owner-RLS helper ready for professor-owned tables.
   - `/healthz` DB check.
 - Accept:
-  - Migrations run on deploy.
-  - RLS on/off parity test and cross-tenant skeleton are green.
-  - A query run without `app.org_id` returns no tenant rows.
+  - [x] Migrations run on deploy (production log 2026-10-29: `database migrated`, applied 2, versions 1–2; `/healthz` → db up).
+  - [x] RLS on/off parity test and cross-tenant skeleton are green.
+  - [x] A query run without `app.org_id` returns no tenant rows.
 
 **M0-T04 Auth core (password + sessions)** · Depends: T03 · Needs: G9
 - Carried from the M0-T03 review (decide/do before request-path queries): (1) the request pool must connect as a non-superuser LOGIN role (`kourassa_api`: NOSUPERUSER, NOBYPASSRLS, member of `kourassa_app`) with its own `DATABASE_URL`; the superuser URL is used only for migrations (needs one new CapRover env var, set by the assistant). Until then no string-built SQL and no parameterless `Exec`/`Query` in request code. (2) `accounts` holds org-scoped student PII: enable RLS (`org_id IS NULL OR org_id = app_org_id() OR id = app_account_id()`) with pre-scope login lookups through a narrow `SECURITY DEFINER` function, or extend the org-scope lint to `accounts` (see `docs/specs/db-tenancy.md`, known gaps).
