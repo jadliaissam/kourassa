@@ -23,7 +23,8 @@ jobs:
           --health-cmd "pg_isready -U kourassa -d kourassa"
           --health-interval 2s --health-timeout 5s --health-retries 30
     env:
-      # Not read by the code yet; the DB layer and internal/testdb use it.
+      # internal/testdb clones a database per test on this server; with CI set,
+      # a missing DATABASE_URL fails the tests instead of skipping them.
       DATABASE_URL: postgres://kourassa:kourassa@localhost:5432/kourassa?sslmode=disable
     defaults:
       run:
@@ -34,8 +35,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: backend/go.mod
-          # No dependencies yet, so no go.sum; switch to backend/go.sum when one exists.
-          cache-dependency-path: backend/go.mod
+          cache-dependency-path: backend/go.sum
 
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
@@ -43,13 +43,16 @@ jobs:
       - name: go vet
         run: go vet ./...
 
+      - name: sqlc generated code is up to date
+        run: |
+          docker run --rm -v "$PWD:/src" -w /src sqlc/sqlc:1.29.0 generate
+          git diff --exit-code -- internal/db/dbq
+          test -z "$(git status --porcelain -- internal/db/dbq)" || { git status --porcelain -- internal/db/dbq; echo "::error::untracked sqlc output; run sqlc generate and commit"; exit 1; }
+
       - name: test (race; includes the .env.example completeness test)
         run: go test -race -count=1 ./...
 
       - name: build
         run: CGO_ENABLED=0 go build -trimpath -ldflags "-X github.com/jadliaissam/kourassa/backend/internal/config.BuildRevision=${GITHUB_SHA}" -o /tmp/kourassa ./cmd/kourassa
 
-      # Same Dockerfile the deploy job pushes; not pushed from here.
-      - name: docker image builds
-        working-directory: .
-        run: docker build --build-arg REVISION="$GITHUB_SHA" -t kourassa-api:ci backend
+      # The image itself is built and run by the ops job in ci.yml.

@@ -55,11 +55,53 @@ jobs:
     if: needs.changes.outputs.web == 'true' || github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/web.yml
 
+  # Always runs (cheap enough, and it covers workflows, scripts and both
+  # Dockerfiles whatever changed): lints workflows and shell scripts, builds
+  # both production images and runs them with Postgres 17 the way CapRover
+  # does, then scripts/smoke.sh through nginx (scripts/stack-smoke.sh). This
+  # proves startup migrations, the API HEALTHCHECK and the proxy on every PR.
+  ops:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      # The image bundles shellcheck, so run: blocks are checked too.
+      - name: actionlint
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color
+
+      - name: shellcheck
+        run: shellcheck scripts/*.sh
+
+      - uses: docker/setup-buildx-action@v3
+
+      # Reads the layer cache the deploy job writes on main; never pushes.
+      - name: build the API image
+        uses: docker/build-push-action@v6
+        with:
+          context: backend
+          load: true
+          build-args: REVISION=${{ github.sha }}
+          tags: kourassa-api:ci
+          cache-from: type=gha,scope=kourassa-api
+
+      - name: build the web image
+        uses: docker/build-push-action@v6
+        with:
+          context: web
+          load: true
+          build-args: REVISION=${{ github.sha }}
+          tags: kourassa-web:ci
+          cache-from: type=gha,scope=kourassa-web
+
+      - name: run api + web + postgres, smoke test
+        run: scripts/stack-smoke.sh kourassa-api:ci kourassa-web:ci "$GITHUB_SHA"
+
   # Single required status check: green when every needed job succeeded or
   # was skipped because its paths did not change.
   ci-ok:
     if: always()
-    needs: [changes, backend, web]
+    needs: [changes, backend, web, ops]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
