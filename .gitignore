@@ -1,7 +1,8 @@
-# Secrets: never commit
-*.txt
-!**/revision.txt
-!web/public/**/*.txt
+# Secrets: never commit (credential files kept at the repo root)
+/github_token.txt
+/r2_secret.txt
+/caprover_password.txt
+/*.txt
 .env
 .env.*
 !.env.example

@@ -1,0 +1,11 @@
+@import "tailwindcss";
+
+/* Minimal tokens for the scaffold. The real design system (brand scale,
+   semantic aliases, dark mode, tokens.test.ts) lands with the ui/ kit. */
+@theme {
+  --color-*: initial;
+  --color-canvas: oklch(0.985 0.003 230);
+  --color-fg: oklch(0.21 0.02 240);
+  --color-fg-muted: oklch(0.5 0.02 240);
+  --color-brand: oklch(0.55 0.11 210);
+}

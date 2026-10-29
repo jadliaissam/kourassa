@@ -33,7 +33,7 @@ Performance targets are goals that are reported each milestone. They are not CI 
 ## 2. Architecture baseline (current decisions only)
 
 ### 2.1 Stack and repository
-- **Backend:** Go 1.26 with the stdlib `net/http` mux, pgx/v5, goose migrations (run at startup under an advisory lock), sqlc (`internal/db/queries` → `internal/db/dbq`), argon2id with bounded concurrency, coder/websocket. Entry point `cmd/kourassa`, one package per domain under `internal/<domain>`. Errors go through an `httpx.Handle` wrapper. REST/JSON under `/app/*` uses the cookie session, and `/public/*` holds unauthenticated endpoints.
+- **Backend:** Go 1.27 (`go 1.27.0` in go.mod; local toolchain 1.27.3) with the stdlib `net/http` mux, pgx/v5, goose migrations (run at startup under an advisory lock), sqlc (`internal/db/queries` → `internal/db/dbq`), argon2id with bounded concurrency, coder/websocket. Entry point `cmd/kourassa`, one package per domain under `internal/<domain>`. Errors go through an `httpx.Handle` wrapper. REST/JSON under `/app/*` uses the cookie session, and `/public/*` holds unauthenticated endpoints.
 - **Database:** PostgreSQL 17 is the only infrastructure. Jobs use `FOR UPDATE SKIP LOCKED`, realtime uses LISTEN/NOTIFY, and one sweeper goroutine handles timed work.
 - **Frontend:** React 19 SPA, Vite, TypeScript strict, TanStack Router + Query, Tailwind v4, hand-built `web/src/ui/` kit, npm, Node 22.
 - **Config:** env only. Every variable is listed in `backend/.env.example`, and a test fails if one is missing.
@@ -148,12 +148,12 @@ Performance targets are goals that are reported each milestone. They are not CI 
 | Time | Go tests | org time zone, Morocco's Ramadan shift to UTC+0 (around Feb 2027), session close and quiz deadlines across the change |
 
 ### 2.9 Engineering rules
-1. **Task process:** branch → implementer → reviewer (separate agent with fresh context, runs the task's acceptance checks against the diff) → fixes → PR → CI green → merge to `main` → automatic deploy → verify on the deployed URL → update `STATUS.md`.
+1. **Task process:** branch → implementer → reviewer (separate agent with fresh context, runs the task's acceptance checks against the diff) → fixes → PR → CI green → merge to `main` → automatic deploy → verify on the deployed URL → update `STATUS.md` **and mark the task done in this roadmap** (owner rule, Round 70: every finished task or step is marked here immediately, with the date and PR).
 2. **Every task is ≤ ~1 day, one concern and independently deployable.** `main` stays green and deployable. Inert endpoints or features behind a flag are fine; broken screens are not. Split a task before starting it if it grows.
 3. **Migrations follow expand/contract** and are additive. Nothing needs downtime coordination, and rollback is redeploying the previous sha.
-4. **Merge-to-main deploys automatically** for tasks in this roadmap (Round 35). Ask the owner before changing GitHub secrets, creating or deleting CapRover apps, force-pushing, rewriting history, or doing anything outside the task list.
+4. **Auto-merge and auto-deploy (owner rules, Rounds 35 and 71):** once a task's PR is created and CI (`ci-ok`) is green, the assistant merges it without asking, and the merge to `main` runs the deployment automatically; the assistant then verifies the deployed URL and marks the task done. Every acceptance check that needs the PR (e.g. a deliberately failing test turning it red) is run before merging. `main` is protected: `ci-ok` required, branch up to date, no force pushes or deletions. Still ask the owner before deleting CapRover apps or GitHub resources, force-pushing, rewriting history, or doing anything outside the task list.
 5. **No AI attribution** (no `Co-Authored-By` or similar lines) in commits or PRs. This is the owner's rule from Round 3.
-6. **The assistant never handles secrets.** The owner sets them as GitHub secrets or CapRover env. Code and docs reference variable names only, and secrets are never printed or committed. The assistant never opens `github_token.txt` or `r2_secret.txt`.
+6. **Secrets (owner exception, Round 69):** the owner authorized the assistant to use the credential files at the repo root (`github_token.txt`, `r2_secret.txt`, `caprover_password.txt`) to set up and operate CI/CD, CapRover apps and GitHub/CapRover secrets. Values are passed to APIs without ever being printed, logged or committed; the files are git-ignored by name; generated secrets live in `~/.kourassa/` (mode 600) and in CapRover env. Code and docs reference variable names only.
 7. **Each task adds audit entries** for its sensitive actions (invites, role and membership changes, grade overrides, publishes, exports, impersonation, deletions, attendance corrections) and testids for its UI. Audit is part of the definition of done, not a late task.
 8. Hot paths (check-in, autosave) are one round trip and one transaction. Lists use keyset pagination, there is no N+1, and every list is bounded (a review checklist item).
 9. Default rate limits, all env-configurable: login 10/min/IP, wrong check-in code 5/min/student, verification-code resend 1/min, contact form 3/h/IP.
@@ -189,6 +189,8 @@ The owner's "v1.1 (parked)" bucket is delivered across releases v1.1–v1.8. The
 
 Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gate items, section 5).
 
+**Progress markers (Round 70):** a finished task's heading starts with ✅ and ends with `— done YYYY-MM-DD (PR #n)`; a task in progress starts with 🔄; finished acceptance checks and demo-checklist items are ticked `[x]`. Gate and housekeeping rows get a Status column value.
+
 ### M0 — Foundation + platform-admin console (`pilot-v0.1`)
 
 **Goal:** a secure, deployed, bilingual platform where the owner creates orgs and onboards professors, with CI/CD, RLS, WS, R2 and backups in place.
@@ -203,17 +205,17 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - [ ] A nightly backup is in R2 and a restore to a scratch DB is recorded in `docs/`.
 - [ ] `go test -race`, Vitest, WS protocol tests and the Playwright smoke pass. Bundle is within 200 KB JS / 40 KB CSS.
 
-**M0-T01 Repo scaffold + PR checks** · Depends: — · Needs: G1, G10, H1
+✅ **M0-T01 Repo scaffold + PR checks** · Depends: — · Needs: G1, G10, H1 — done 2026-10-29 (PR #1)
 - Scope:
   - `git init`, monorepo layout (2.1), Go `/healthz` + `/revision.txt` (sha from the `REVISION` build arg), React shell page showing the sha.
   - Makefile, `docker-compose.dev.yml` (Postgres + MinIO), `.env.example` + config loader + completeness test.
   - ESLint with the custom `data-testid` rule (shell page compliant from the first commit), bundle-budget script.
   - `backend.yml` and `web.yml` PR jobs, `.gitignore` (includes `*.txt` secrets patterns and `.env`).
 - Accept:
-  - CI runs on a PR and is a required check on `main`.
-  - A deliberately failing test turns the PR red (tried once, reverted).
-  - A JSX element without `data-testid` fails lint.
-  - `make dev` runs both apps locally.
+  - [x] CI runs on a PR and is a required check on `main` (`ci-ok`, strict).
+  - [x] A deliberately failing test turns the PR red (tried once, reverted).
+  - [x] A JSX element without `data-testid` fails lint.
+  - [x] `make dev` runs both apps locally.
 
 **M0-T02 ★ Deploy pipeline (hello world live)** · Depends: T01 · Needs: G2, G3 (G4 optional; a CapRover subdomain works)
 - Scope:
@@ -222,6 +224,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - `e2e.yml` skeleton (Playwright opens the shell page by testid).
   - `docs/ops/rollback.md`.
   - Tag `pilot-v0.0`.
+  - From the M0-T01 review: bake the web build's own sha (`VITE_REVISION`) and show both the web and API shas on the shell page, so a failed web deploy is visible; the deploy job builds and deploys both images on every merge to `main`, independent of `ci.yml` path filters.
 - Accept:
   - A merge to `main` deploys both images and the deployed page shows the new sha.
   - A red CI blocks the deploy.
@@ -939,24 +942,24 @@ M13-T01 PhD record + minimal co-supervisor (view + comment) · M13-T02 thesis st
 ### Housekeeping (before M0-T01)
 | # | Action |
 |---|---|
-| H1 | Move `github_token.txt` and `r2_secret.txt` **out of the project folder** before `git init` (git-ignoring them is the weaker fallback). These secrets have been sitting in plain files, so consider rotating the GitHub token and the R2 key once they are moved. |
-| H2 | Reconcile `PLAN.md`, `P0.md` and `STATUS.md` with this roadmap (task IDs, MinIO leftovers, "summary v0.5" reference). |
+| H1 🔄 git-ignored 2026-10-29 (files still in the folder; move + rotate pending) | Move `github_token.txt` and `r2_secret.txt` **out of the project folder** before `git init` (git-ignoring them is the weaker fallback). These secrets have been sitting in plain files, so consider rotating the GitHub token and the R2 key once they are moved. |
+| H2 ✅ done 2026-10-29 | Reconcile `PLAN.md`, `P0.md` and `STATUS.md` with this roadmap (task IDs, MinIO leftovers, "summary v0.5" reference). |
 
 ### Credentials checklist (updated for R2)
 
 **Status (Round 69):** G2, G3 and G9 are done on CapRover server **captain-3.duckdns.org**; the app is served at **https://kourassa-web.captain-3.duckdns.org** until a domain is bought (CapRover refuses custom subdomains of its own root domain). R2, SMTP and Google values are `CHANGE_ME` placeholders in the `kourassa-api` env. Live status is in `STATUS.md`.
 | # | Item | What to create | Secret goes to | First needed by |
 |---|---|---|---|---|
-| G1 | GitHub | Private repo, Actions on, branch protection on `main` (required checks), GHCR private | — | M0-T01 |
-| G2 | GitHub Actions secrets | `CAPROVER_URL`, `CAPROVER_APP_TOKEN_API`, `CAPROVER_APP_TOKEN_WEB`; variable `PUBLIC_BASE_URL` (GHCR uses `GITHUB_TOKEN`) | GitHub secrets | M0-T02 |
-| G3 | CapRover | TLS-reachable server, **2 GB RAM** (owner decision, Round 67; reviewers recommend 4 GB, see accepted risk 9), apps `kourassa-api`, `kourassa-web`, `kourassa-db` (Postgres 17 + volume), WebSocket support on, app tokens. **No MinIO app.** | Tokens → G2; runtime env in CapRover | M0-T02 |
+| G1 ✅ done 2026-10-29 (`main` protected, `ci-ok` required) | GitHub | Private repo, Actions on, branch protection on `main` (required checks), GHCR private | — | M0-T01 |
+| G2 ✅ done 2026-10-29 (Round 69) | GitHub Actions secrets | `CAPROVER_URL`, `CAPROVER_APP_TOKEN_API`, `CAPROVER_APP_TOKEN_WEB`; variable `PUBLIC_BASE_URL` (GHCR uses `GITHUB_TOKEN`) | GitHub secrets | M0-T02 |
+| G3 ✅ done 2026-10-29 (captain-3; Round 69) | CapRover | TLS-reachable server, **2 GB RAM** (owner decision, Round 67; reviewers recommend 4 GB, see accepted risk 9), apps `kourassa-api`, `kourassa-web`, `kourassa-db` (Postgres 17 + volume), WebSocket support on, app tokens. **No MinIO app.** | Tokens → G2; runtime env in CapRover | M0-T02 |
 | G4 | Domain + DNS | `.ma` or `.app` domain, A/CNAME to CapRover, HTTPS | — | M0-T09 (live mail), M0-T15, M1 entry |
 | G5 | R2 backup bucket | Bucket + token scoped to it, 30-day lifecycle | CapRover env `BACKUP_S3_*` (+ backup encryption key) | M0-T22 |
 | G6 | R2 files bucket | `kourassa-files` + scoped token + CORS PUT/GET from the app origin | CapRover env `S3_ENDPOINT/BUCKET/ACCESS_KEY_ID/SECRET_ACCESS_KEY` | M0-T21 |
 | G7 | SMTP | Host/port/user/password, sender on the domain, SPF/DKIM/DMARC | CapRover env `SMTP_*`, `MAILER=smtp` | M0-T09 live check, M1 entry |
 | G8 | Google OAuth | Personal GCP project, production consent screen (openid/email/profile), web client with redirect `https://<domain>/app/auth/google/callback` | CapRover env `GOOGLE_CLIENT_ID/SECRET` | M0-T15 |
-| G9 | Seed admin | `SEED_ADMIN_EMAIL`, strong `SEED_ADMIN_PASSWORD`; remove the password after first login | CapRover env | M0-T04 |
-| G10 | Local tooling | Go 1.26, Node 22, Docker, `gh` | local | M0-T01 |
+| G9 ✅ done 2026-10-29 (Round 69) | Seed admin | `SEED_ADMIN_EMAIL`, strong `SEED_ADMIN_PASSWORD`; remove the password after first login | CapRover env | M0-T04 |
+| G10 ✅ done 2026-10-29 (Go 1.27.3, Node 25 local / 22 CI) | Local tooling | Go 1.26, Node 22, Docker, `gh` | local | M0-T01 |
 | G11 | Uptime monitor | Free external monitor on `https://<domain>/healthz` alerting the owner | monitor account | M0-T24 |
 
 Other runtime env (names only): `DATABASE_URL`, `SESSION_TTL`, `ADMIN_SESSION_TTL`, `SESSION_SECRET`/cookie settings, `PUBLIC_BASE_URL`, `UPLOAD_MAX_BYTES`, `UPLOAD_TYPES`, `EMBED_FRAME_SRC`, `QR_STEP_SECONDS`, rate-limit variables. All of them are listed in `.env.example`.
