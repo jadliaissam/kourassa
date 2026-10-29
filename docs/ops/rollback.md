@@ -69,3 +69,8 @@ afterwards, which the shell page and the smoke script will show.
 `main` still contains the bad commit, so the next merge deploys again. Fix
 forward (or revert the commit on `main` through a PR) before merging anything
 else.
+
+## Rollback log
+| Date | From → to | How | Result |
+|---|---|---|---|
+| 2026-10-29 | 435e99d → 11d4137 | `gh workflow run deploy.yml -f sha=11d4137…` (run 40950919029) | both shas live in 50 s; then forward to 435e99d (run 40951087386, 54 s) |

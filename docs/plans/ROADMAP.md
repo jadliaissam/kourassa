@@ -217,7 +217,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] A JSX element without `data-testid` fails lint.
   - [x] `make dev` runs both apps locally.
 
-🔄 **M0-T02 ★ Deploy pipeline (hello world live)** · Depends: T01 · Needs: G2, G3 (G4 optional; a CapRover subdomain works)
+✅ **M0-T02 ★ Deploy pipeline (hello world live)** · Depends: T01 · Needs: G2, G3 (G4 optional; a CapRover subdomain works) — done 2026-10-29 (PRs #2, #3; tag `pilot-v0.0`)
 - Scope:
   - Dockerfiles (distroless api; nginx web with API/WS proxy, CSP/HSTS, brotli), `captain-definition` per app.
   - Deploy job: GHCR push, `caprover deploy`, `/revision.txt` polling, `scripts/smoke.sh`, failure prints the previous sha.
@@ -227,9 +227,9 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Deviation (M0-T02 review): **gzip only, no brotli**; the official nginx image has no brotli module and Alpine's module conflicts with it. Revisit only if transfer sizes matter.
   - From the M0-T01 review: bake the web build's own sha (`VITE_REVISION`) and show both the web and API shas on the shell page, so a failed web deploy is visible; the deploy job builds and deploys both images on every merge to `main`, independent of `ci.yml` path filters.
 - Accept:
-  - A merge to `main` deploys both images and the deployed page shows the new sha.
-  - A red CI blocks the deploy.
-  - Rollback to the previous sha is performed once and documented.
+  - [x] A merge to `main` deploys both images and the deployed page shows the new sha (11d4137, then 435e99d from a docs-only merge).
+  - [x] A red CI blocks the deploy (deploy runs only when `ci-ok` succeeded; proven red on PR #1).
+  - [x] Rollback to the previous sha is performed once and documented (2026-10-29: 435e99d → 11d4137 in 50 s, then forward again; `docs/ops/rollback.md`).
 
 **M0-T03 DB foundation + RLS pattern** · Depends: T02
 - Carried from the M0-T02 review: (1) goose at startup must not fail when the DB has migrations newer than the binary (rollback redeploys an older sha); (2) add a `kourassa -healthcheck` mode for a Docker HEALTHCHECK on the distroless image; (3) WS handlers must clear the `http.Server` 30 s read/write deadlines, and the WS heartbeat stays under 60 s (CapRover front nginx timeout); (4) CI does not lint workflows/scripts or smoke-test the images on PRs yet — add an `ops` job (actionlint, shellcheck, compose both images + `scripts/smoke.sh`) in M0-T03 or the next task touching CI.
