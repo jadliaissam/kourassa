@@ -1,0 +1,124 @@
+# Kourassa — task status
+
+Authoritative build plan: `docs/plans/ROADMAP.md` (milestones, task specs, acceptance checks). Decision history: `docs/plans/PLAN.md` (Interaction Log). Post-pilot milestones M4–M13 are detailed in `M<n>.md` before they start.
+
+Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = release task (tag + release note + demo checklist).
+
+## Housekeeping (before M0-T01)
+- [ ] H1. Move `github_token.txt` and `r2_secret.txt` out of the project folder before `git init` (and rotate both credentials, since they sat in plain files)
+- [x] H2. Reconcile PLAN.md / P0.md / STATUS.md with ROADMAP.md
+
+## Gate (details in ROADMAP.md section 5; G2, G3, G9 done in Round 69)
+- [ ] Replace the GHCR pull credential in CapRover with a `read:packages`-only token
+- [~] G1. GitHub private repo `jadliaissam/kourassa` ✓; branch protection on `main` after the first push (M0-T01)
+- [x] G2. Actions secrets `CAPROVER_URL`, `CAPROVER_APP_TOKEN_API`, `CAPROVER_APP_TOKEN_WEB`; variable `PUBLIC_BASE_URL` = https://kourassa-web.captain-3.duckdns.org
+- [x] G3. CapRover captain-3.duckdns.org: `kourassa-db` (Postgres 17, running), `kourassa-api`, `kourassa-web` (HTTPS), WebSocket on, deploy tokens, ghcr.io pull registry
+- [ ] G4. Domain + DNS + HTTPS
+- [ ] G5. R2 backup bucket + scoped token, 30-day lifecycle (M0-T22) — CapRover env has `CHANGE_ME` placeholders
+- [ ] G6. R2 `kourassa-files` bucket + scoped token + CORS (M0-T21) — CapRover env has `CHANGE_ME` placeholders
+- [ ] G7. SMTP credentials + SPF/DKIM/DMARC
+- [ ] G8. Google OAuth client (M0-T15)
+- [x] G9. Seed admin env in CapRover (`jadliaissam@gmail.com`; password in `~/.kourassa/admin_password`)
+- [x] G10. Local tooling: Go 1.27.3, Node 25 (CI pins 22), Docker 29, `gh`
+- [ ] G11. Uptime monitor on `/healthz` (M0-T24)
+
+
+## M0 — Foundation + admin (`pilot-v0.1`)
+| ID | Task | Status |
+|---|---|---|
+| M0-T01 | Repo scaffold + PR checks | todo (H1 recommended first) |
+| M0-T02 ★ | Deploy pipeline (hello world live) | todo |
+| M0-T03 | DB foundation + RLS pattern | todo |
+| M0-T04 | Auth core (password + sessions) | todo |
+| M0-T05 | Authorization layer + isolation harness | todo |
+| M0-T06 | Design tokens + UI kit base + layouts | todo |
+| M0-T07 | i18n + RTL + Arabic font + time formatting | todo |
+| M0-T08 | Frontend app wiring + login screen | todo |
+| M0-T09 | Jobs queue + sweeper + mailer | todo |
+| M0-T10 | Orgs + org settings (admin) | todo |
+| M0-T11 | Academic years + semesters | todo |
+| M0-T12 | Professor invites (admin) | todo |
+| M0-T13 | Invite acceptance + professor workspace + org switcher | todo |
+| M0-T14 | Password reset + devices | todo |
+| M0-T15 | Google OIDC | todo |
+| M0-T16 | Professor account actions + audit log UI | todo |
+| M0-T17 | WS hub core | todo |
+| M0-T18 | Stored events (class/user topics) | todo |
+| M0-T19 | Frontend socket client | todo |
+| M0-T20 | Read-only impersonation | todo |
+| M0-T21 | Files service (R2) | todo |
+| M0-T22 | Backups + restore drill | todo |
+| M0-T23 | Admin home | todo |
+| M0-T24 ★ | M0 release (`pilot-v0.1`) | todo |
+
+## M1 — Classes + QR attendance (`pilot-v0.2`, checkpoint `pilot-v0.2-rc1` after M1-T15)
+| ID | Task | Status |
+|---|---|---|
+| M1-T01 | Courses (shell) | todo |
+| M1-T02 | Classes + class page shell | todo |
+| M1-T03 | Groups + members + Students tab | todo |
+| M1-T04 | Student accounts and login | todo |
+| M1-T05 | Join flow + approval queue | todo |
+| M1-T06 | Student app shell | todo |
+| M1-T07 | "Me" tab + institutional identity | todo |
+| M1-T08 | Roster import | todo |
+| M1-T09 | Roster matching | todo |
+| M1-T10 | Attendance sessions core | todo |
+| M1-T11 | Check-in core (REST) | todo |
+| M1-T12 | Projector view | todo |
+| M1-T13 | Student check-in UX | todo |
+| M1-T14 | Live roster + phone remote + close | todo |
+| M1-T15 | Check-in load test (gate for the first real class) | todo |
+| M1-T16 | Participation +/− marks | todo |
+| M1-T17 | Corrections, excused, advisory flags | todo |
+| M1-T18 | Attendance tab: sessions list + grid | todo |
+| M1-T19 | Stats + exports + printable sheet | todo |
+| M1-T20 | Student class details page (professor) | todo |
+| M1-T21 | Absence justifications (student upload + professor approval) | todo |
+| M1-T22 | Archive + deactivation effects | todo |
+| M1-T23 | Student data rights (attendance scope) | todo |
+| M1-T24 | Feedback form (professors) | todo |
+| M1-T25 | Landing page + contact form | todo |
+| M1-T26 ★ | M1 release (`pilot-v0.2`) | todo |
+
+## M2 — Courses + materials (`pilot-v0.3`)
+| ID | Task | Status |
+|---|---|---|
+| M2-T01 | Markdown editor + renderer + syllabus | todo |
+| M2-T02 | Sections + chapters | todo |
+| M2-T03 | Page + link items | todo |
+| M2-T04 | File items + images in pages | todo |
+| M2-T05 | Video embeds | todo |
+| M2-T06 | Class release settings | todo |
+| M2-T07 | Student materials reader | todo |
+| M2-T08 | Progress for the professor | todo |
+| M2-T09 | Copy sections between courses | todo |
+| M2-T10 ★ | M2 release (`pilot-v0.3`) | todo |
+
+## M3 — Quizzes + gradebook (`pilot-v1.0`)
+| ID | Task | Status |
+|---|---|---|
+| M3-T01 | Question bank + choice types | todo |
+| M3-T02 | Numeric + short-text types | todo |
+| M3-T03 | Word-bag fill-in-the-blank | todo |
+| M3-T04 | Grade categories + class grading config | todo |
+| M3-T05 | Quiz builder | todo |
+| M3-T06 | Attempt engine | todo |
+| M3-T07 | Student quiz UI | todo |
+| M3-T08 | Autosave over WS + resume + submit | todo |
+| M3-T09 | Scoring + batched auto-submit + results | todo |
+| M3-T10 | Open-quiz badges | todo |
+| M3-T11 | Live progress panel + on-the-spot extension | todo |
+| M3-T12 | Quiz import between classes | todo |
+| M3-T13 | Gradebook engine | todo |
+| M3-T14 | Gradebook grid UI + manual columns + overrides | todo |
+| M3-T15 | Rattrapage column | todo |
+| M3-T16 | Publishing + grade email | todo |
+| M3-T17 | Student Grades tab + stats | todo |
+| M3-T18 | Apogee CSV export | todo |
+| M3-T19 | Data rights, deactivation, purge, audit review | todo |
+| M3-T20 | Quiz load test + exam-day notes | todo |
+| M3-T21 ★ | M3 release (`pilot-v1.0`) | todo |
+
+## M4–M13 (post-pilot)
+Not started. Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.

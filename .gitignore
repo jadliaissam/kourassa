@@ -1,0 +1,23 @@
+# Secrets: never commit
+*.txt
+!**/revision.txt
+!web/public/**/*.txt
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Build output
+/backend/bin/
+/web/dist/
+/web/node_modules/
+node_modules/
+coverage/
+playwright-report/
+test-results/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
