@@ -1,0 +1,60 @@
+// Bundle budget gate (`npm run budget`, after `npm run build`). Roadmap 2.7:
+// the app shell must stay within 200 KB gzip JS and 40 KB gzip CSS.
+// "App shell" = every script dist/index.html loads up front (the entry module
+// plus its modulepreload chunks). Lazy chunks are reported, not budgeted:
+// heavy features live there with their own reported sizes.
+import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { gzipSync } from 'node:zlib'
+import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const KB = 1024
+const LIMIT_JS = 200 * KB
+const LIMIT_CSS = 40 * KB
+const dist = fileURLToPath(new URL('../dist/', import.meta.url))
+const assets = join(dist, 'assets')
+
+if (!existsSync(join(dist, 'index.html'))) {
+  console.error('check-bundle: dist/index.html not found; run `npm run build` first')
+  process.exit(1)
+}
+
+const gz = (file) => gzipSync(readFileSync(file), { level: 9 }).length
+const kb = (n) => `${(n / KB).toFixed(1)} KB`
+
+const html = readFileSync(join(dist, 'index.html'), 'utf8')
+const initial = new Set(
+  [...html.matchAll(/<(?:script[^>]*\ssrc|link[^>]*rel="modulepreload"[^>]*\shref)="\/assets\/([^"]+\.js)"/g)].map(
+    (m) => m[1],
+  ),
+)
+if (initial.size === 0) {
+  console.error('check-bundle: no entry script found in dist/index.html')
+  process.exit(1)
+}
+
+let failed = false
+const check = (label, size, limit) => {
+  const ok = size <= limit
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}: ${kb(size)} gzip (limit ${kb(limit)})`)
+  if (!ok) failed = true
+}
+
+const files = readdirSync(assets)
+let js = 0
+for (const f of initial) {
+  const size = gz(join(assets, f))
+  console.log(`     ${f}: ${kb(size)}`)
+  js += size
+}
+check(`app shell JS (${initial.size} file${initial.size === 1 ? '' : 's'})`, js, LIMIT_JS)
+
+let css = 0
+for (const f of files.filter((f) => f.endsWith('.css'))) css += gz(join(assets, f))
+check('CSS total', css, LIMIT_CSS)
+
+for (const f of files.filter((f) => f.endsWith('.js') && !initial.has(f))) {
+  console.log(`info lazy ${f}: ${kb(gz(join(assets, f)))} gzip (not budgeted)`)
+}
+
+if (failed) process.exit(1)

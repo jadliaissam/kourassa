@@ -1,0 +1,44 @@
+# Local development services only. Every credential below is a throwaway
+# DEV-ONLY value for localhost; production uses CapRover env and Cloudflare R2.
+name: kourassa-dev
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    ports:
+      - "5432:5432"
+    environment:
+      POSTGRES_USER: kourassa # dev only
+      POSTGRES_PASSWORD: kourassa # dev only
+      POSTGRES_DB: kourassa
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U kourassa -d kourassa"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+  # Local S3 stand-in for Cloudflare R2. The upstream minio/minio image is no
+  # longer published; pgsty/minio is the community-maintained build of the
+  # same server (same API, console and `mc`).
+  minio:
+    image: pgsty/minio:RELEASE.2026-08-04T00-00-00Z
+    command: ["server", "/data", "--console-address", ":9001"]
+    ports:
+      - "9000:9000" # S3 API
+      - "9001:9001" # web console
+    environment:
+      MINIO_ROOT_USER: kourassa-dev # dev only
+      MINIO_ROOT_PASSWORD: kourassa-dev-secret # dev only
+    volumes:
+      - miniodata:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fs", "http://localhost:9000/minio/health/live"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  pgdata:
+  miniodata:

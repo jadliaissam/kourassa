@@ -1,0 +1,50 @@
+# Reusable: called by ci.yml when backend/ changes.
+name: backend
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: kourassa
+          POSTGRES_PASSWORD: kourassa # CI-only throwaway database
+          POSTGRES_DB: kourassa
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U kourassa -d kourassa"
+          --health-interval 2s --health-timeout 5s --health-retries 30
+    env:
+      # Not read by the code yet; the DB layer and internal/testdb use it.
+      DATABASE_URL: postgres://kourassa:kourassa@localhost:5432/kourassa?sslmode=disable
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: backend/go.mod
+          # No dependencies yet, so no go.sum; switch to backend/go.sum when one exists.
+          cache-dependency-path: backend/go.mod
+
+      - name: gofmt
+        run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }
+
+      - name: go vet
+        run: go vet ./...
+
+      - name: test (race; includes the .env.example completeness test)
+        run: go test -race -count=1 ./...
+
+      - name: build
+        run: CGO_ENABLED=0 go build -trimpath -ldflags "-X github.com/jadliaissam/kourassa/backend/internal/config.BuildRevision=${GITHUB_SHA}" -o /tmp/kourassa ./cmd/kourassa
