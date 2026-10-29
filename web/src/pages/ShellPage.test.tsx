@@ -8,21 +8,32 @@ function mockFetch(response: Response) {
   return fn
 }
 
-test('shows the wordmark and the deployed revision', async () => {
+test('shows the wordmark and the web and API revisions', async () => {
+  vi.stubEnv('VITE_REVISION', 'web456')
   const fetchMock = mockFetch(new Response('abc123\n', { status: 200 }))
   const { container } = renderApp('/')
 
   expect(await screen.findByTestId('shell-wordmark')).toHaveTextContent('Kourassa')
-  expect(await screen.findByText('abc123')).toHaveAttribute('data-testid', 'shell-revision-value')
+  expect(await screen.findByText('abc123')).toHaveAttribute('data-testid', 'shell-revision-api')
+  expect(screen.getByTestId('shell-revision-web')).toHaveTextContent('web456')
   expect(fetchMock).toHaveBeenCalledWith('/revision.txt', expect.objectContaining({ cache: 'no-store' }))
   expect(screen.getByTestId('shell-page')).toBeInTheDocument()
   expectNoDuplicateTestIds(container)
   expectEveryElementHasTestId(container)
 })
 
-test('says unavailable when the revision cannot be fetched', async () => {
+test('falls back to dev when the web build has no revision', async () => {
+  vi.stubEnv('VITE_REVISION', '')
+  mockFetch(new Response('abc123\n', { status: 200 }))
+  renderApp('/')
+
+  expect(await screen.findByTestId('shell-revision-web')).toHaveTextContent(/^dev$/)
+})
+
+test('says unavailable when the API revision cannot be fetched', async () => {
   mockFetch(new Response('nope', { status: 502 }))
   renderApp('/')
 
-  expect(await screen.findByText('unavailable')).toHaveAttribute('data-testid', 'shell-revision-value')
+  expect(await screen.findByText('unavailable')).toHaveAttribute('data-testid', 'shell-revision-api')
+  expect(screen.getByTestId('shell-revision-web')).toBeInTheDocument()
 })

@@ -1,4 +1,4 @@
-.PHONY: dev backend-dev web-dev test backend-test web-test lint backend-lint web-lint build backend-build web-build db-up db-down
+.PHONY: dev backend-dev web-dev test backend-test web-test lint backend-lint web-lint build backend-build web-build docker-build db-up db-down
 
 # Local dev database (docker-compose.dev.yml; dev-only credentials).
 DEV_DB := postgres://kourassa:kourassa@localhost:5432/kourassa?sslmode=disable
@@ -47,6 +47,12 @@ backend-build:
 
 web-build: web/node_modules
 	cd web && npm run build && npm run budget
+
+# Production images, tagged kourassa-{api,web}:$(REVISION) (the deploy job
+# builds the same Dockerfiles with the full sha).
+docker-build:
+	docker build --build-arg REVISION=$(REVISION) -t kourassa-api:$(REVISION) backend
+	docker build --build-arg REVISION=$(REVISION) -t kourassa-web:$(REVISION) web
 
 db-up:
 	docker compose -f docker-compose.dev.yml up -d --wait

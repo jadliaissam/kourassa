@@ -28,5 +28,6 @@ export default defineConfig({
     css: false,
     restoreMocks: true,
     unstubGlobals: true,
+    unstubEnvs: true,
   },
 })

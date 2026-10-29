@@ -1,0 +1,71 @@
+# Rollback
+
+Production is two CapRover apps, `kourassa-api` and `kourassa-web`, each running
+an image from GHCR tagged with the full git sha of the commit it was built from:
+
+- `ghcr.io/jadliaissam/kourassa-api:<sha>`
+- `ghcr.io/jadliaissam/kourassa-web:<sha>`
+
+Rolling back means redeploying the images of an earlier sha. Nothing is
+rebuilt. Migrations are expand/contract (Roadmap 2.9), so an older API still
+works on the newer schema.
+
+## What is live now
+
+```sh
+curl -s https://kourassa-web.captain-3.duckdns.org/revision.txt      # API sha
+curl -s https://kourassa-web.captain-3.duckdns.org/web-revision.txt  # web sha
+```
+
+The shell page at `/` shows both shas.
+
+## Finding the sha to roll back to
+
+- A failed deploy prints the previously deployed shas and the exact rollback
+  commands in its log and job summary (Actions -> ci -> the failed run ->
+  `deploy / deploy`).
+- Each successful deploy's job summary lists the sha it replaced.
+- Every commit on `main` after the deploy pipeline landed has images:
+  `git log --first-parent --format='%H %cs %s' origin/main`.
+- The GHCR package pages list every pushed tag: GitHub -> jadliaissam ->
+  Packages -> `kourassa-api` / `kourassa-web`, or
+  `gh api /user/packages/container/kourassa-api/versions --jq '.[].metadata.container.tags'`.
+
+## Option 1: redeploy through GitHub Actions (preferred)
+
+Runs the same deploy job as a merge, without the build: it checks that both
+images exist, deploys api then web, waits until both shas are live and runs
+`scripts/smoke.sh`.
+
+```sh
+gh workflow run deploy.yml --repo jadliaissam/kourassa --ref main -f sha=<full 40-char sha>
+gh run watch --repo jadliaissam/kourassa
+```
+
+Or in the browser: Actions -> deploy -> Run workflow -> enter the sha.
+Deploys never overlap: a rollback waits for a running deploy to finish. GitHub keeps only one *pending* run per concurrency group, so a queued rollback can be replaced by a newer merge's deploy (and vice versa): check the Actions tab after triggering one. Manual runs are only allowed from `main`.
+
+## Option 2: CapRover CLI by hand
+
+When GitHub Actions is unavailable. The app tokens are in CapRover (app ->
+Deployment -> App Token) and in the repository secrets
+`CAPROVER_APP_TOKEN_API` / `CAPROVER_APP_TOKEN_WEB`.
+
+```sh
+export CAPROVER_URL=https://captain.captain-3.duckdns.org
+SHA=<full 40-char sha>
+npx caprover@2.4.4 deploy --caproverUrl "$CAPROVER_URL" --appToken "$CAPROVER_APP_TOKEN_API" \
+  --appName kourassa-api --imageName ghcr.io/jadliaissam/kourassa-api:$SHA
+npx caprover@2.4.4 deploy --caproverUrl "$CAPROVER_URL" --appToken "$CAPROVER_APP_TOKEN_WEB" \
+  --appName kourassa-web --imageName ghcr.io/jadliaissam/kourassa-web:$SHA
+scripts/smoke.sh https://kourassa-web.captain-3.duckdns.org "$SHA"
+```
+
+Roll back one app only when only that side is broken; the two shas may differ
+afterwards, which the shell page and the smoke script will show.
+
+## After a rollback
+
+`main` still contains the bad commit, so the next merge deploys again. Fix
+forward (or revert the commit on `main` through a PR) before merging anything
+else.

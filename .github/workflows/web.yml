@@ -39,3 +39,8 @@ jobs:
 
       - name: bundle budget
         run: npm run budget
+
+      # Same Dockerfile the deploy job pushes; not pushed from here.
+      - name: docker image builds
+        working-directory: .
+        run: docker build --build-arg REVISION="$GITHUB_SHA" -t kourassa-web:ci web

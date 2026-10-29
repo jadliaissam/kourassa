@@ -48,3 +48,8 @@ jobs:
 
       - name: build
         run: CGO_ENABLED=0 go build -trimpath -ldflags "-X github.com/jadliaissam/kourassa/backend/internal/config.BuildRevision=${GITHUB_SHA}" -o /tmp/kourassa ./cmd/kourassa
+
+      # Same Dockerfile the deploy job pushes; not pushed from here.
+      - name: docker image builds
+        working-directory: .
+        run: docker build --build-arg REVISION="$GITHUB_SHA" -t kourassa-api:ci backend
