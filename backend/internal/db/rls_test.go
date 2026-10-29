@@ -1,0 +1,396 @@
+package db_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/testdb"
+)
+
+var ctx = context.Background()
+
+func inTx(t *testing.T, pool *pgxpool.Pool, s db.Scope, fn func(q *dbq.Queries, tx pgx.Tx) error) error {
+	t.Helper()
+	return db.InTx(ctx, pool, s, func(tx pgx.Tx) error { return fn(dbq.New(tx), tx) })
+}
+
+func mustInTx(t *testing.T, pool *pgxpool.Pool, s db.Scope, fn func(q *dbq.Queries, tx pgx.Tx) error) {
+	t.Helper()
+	if err := inTx(t, pool, s, fn); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestInTxSetsRoleAndScope(t *testing.T) {
+	pool := testdb.New(t)
+	s := db.Scope{OrgID: db.NewID(), AccountID: db.NewID(), Role: db.RoleProfessor}
+	mustInTx(t, pool, s, func(_ *dbq.Queries, tx pgx.Tx) error {
+		var user, role string
+		var org, acct *uuid.UUID
+		if err := tx.QueryRow(ctx, "SELECT current_user, app_org_id(), app_account_id(), app_role()").
+			Scan(&user, &org, &acct, &role); err != nil {
+			return err
+		}
+		if user != db.AppRole || org == nil || *org != s.OrgID || acct == nil || *acct != s.AccountID || role != s.Role {
+			t.Errorf("in tx: user %s org %v account %v role %s", user, org, acct, role)
+		}
+		return nil
+	})
+}
+
+// The settings are transaction-local: the next user of the same pooled
+// connection is back to the owner role with no scope.
+func TestInTxDoesNotLeakToPooledConnection(t *testing.T) {
+	pool, err := pgxpool.New(ctx, testdb.URL(t)+"&pool_max_conns=1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	var owner string
+	if err := pool.QueryRow(ctx, "SELECT current_user").Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+	mustInTx(t, pool, db.Scope{OrgID: db.NewID(), AccountID: db.NewID(), Role: db.RoleStudent}, func(*dbq.Queries, pgx.Tx) error { return nil })
+	_ = inTx(t, pool, db.Scope{OrgID: db.NewID()}, func(*dbq.Queries, pgx.Tx) error { return errors.New("rolled back") })
+	var user string
+	var org, acct *uuid.UUID
+	var role *string
+	if err := pool.QueryRow(ctx, "SELECT current_user, app_org_id(), app_account_id(), app_role()").
+		Scan(&user, &org, &acct, &role); err != nil {
+		t.Fatal(err)
+	}
+	if user != owner || org != nil || acct != nil || role != nil {
+		t.Fatalf("after tx: user %s (owner %s) org %v account %v role %v", user, owner, org, acct, role)
+	}
+}
+
+func seedAudit(q *dbq.Queries, org *uuid.UUID, action string) (dbq.AuditLog, error) {
+	a := dbq.AuditLog{ID: db.NewID(), OrgID: org, Action: action}
+	return a, q.InsertAudit(ctx, dbq.InsertAuditParams{ID: a.ID, OrgID: org, Action: action, Meta: []byte(`{"n":1}`)})
+}
+
+// The cross-tenant suite for the M0 org-scoped tables. Each later org-scoped
+// table adds a case here (see testdb.CrossTenantCase).
+func TestCrossTenant(t *testing.T) {
+	type membership struct{ org, prof uuid.UUID }
+	testdb.RunCrossTenant(t, []testdb.CrossTenantCase{
+		{
+			Name: "org_memberships",
+			// A second professor of B, so A's professor's own-membership rule
+			// does not apply.
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				p, err := q.CreateAccount(ctx, dbq.CreateAccountParams{ID: db.NewID(), Kind: db.RoleProfessor, Email: "other@b.test", DisplayName: "Other"})
+				if err != nil {
+					return nil, err
+				}
+				_, err = q.AddOrgMembership(ctx, dbq.AddOrgMembershipParams{OrgID: b.Org.ID, ProfessorID: p.ID})
+				return membership{b.Org.ID, p.ID}, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				m := h.(membership)
+				rows, err := dbq.New(tx).ListOrgMemberships(ctx, m.org)
+				return slices.ContainsFunc(rows, func(r dbq.OrgMembership) bool { return r.ProfessorID == m.prof }), err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				p, err := dbq.New(tx).CreateAccount(ctx, dbq.CreateAccountParams{ID: db.NewID(), Kind: db.RoleProfessor, Email: "new@b.test", DisplayName: "New"})
+				if err != nil {
+					return err
+				}
+				_, err = dbq.New(tx).AddOrgMembership(ctx, dbq.AddOrgMembershipParams{OrgID: b.Org.ID, ProfessorID: p.ID})
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				m := h.(membership)
+				return dbq.New(tx).SetOrgMembershipStatus(ctx, dbq.SetOrgMembershipStatusParams{Status: "disabled", OrgID: m.org, ProfessorID: m.prof})
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				m := h.(membership)
+				return dbq.New(tx).DeleteOrgMembership(ctx, dbq.DeleteOrgMembershipParams{OrgID: m.org, ProfessorID: m.prof})
+			},
+		},
+		{
+			Name: "audit_log",
+			Seed: func(_ context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				return seedAudit(q, &b.Org.ID, "test.seed")
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				a := h.(dbq.AuditLog)
+				rows, err := dbq.New(tx).ListOrgAudit(ctx, dbq.ListOrgAuditParams{OrgID: a.OrgID, Lim: 100})
+				return slices.ContainsFunc(rows, func(r dbq.AuditLog) bool { return r.ID == a.ID }), err
+			},
+			Insert: func(_ context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := seedAudit(dbq.New(tx), &b.Org.ID, "test.forged")
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE audit_log SET action = 'x' WHERE id = $1", h.(dbq.AuditLog).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM audit_log WHERE id = $1", h.(dbq.AuditLog).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+	})
+}
+
+// RLS on/off parity: queries that carry their own org filter return the same
+// rows as the owner (RLS bypassed) and as the request role in that org's
+// scope, and the request role without the filter sees exactly the same set.
+func TestRLSParity(t *testing.T) {
+	pool := testdb.New(t)
+	a, b := testdb.NewTenant(t, pool, "parity-a"), testdb.NewTenant(t, pool, "parity-b")
+	owner := dbq.New(pool)
+	for _, tn := range []testdb.Tenant{a, b} {
+		for _, act := range []string{"x.one", "x.two"} {
+			if _, err := seedAudit(owner, &tn.Org.ID, act); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := seedAudit(owner, nil, "platform.event"); err != nil {
+		t.Fatal(err)
+	}
+
+	type query struct {
+		name string
+		run  func(q dbq.DBTX) ([]string, error)
+	}
+	ids := func(q dbq.DBTX, sql string, args ...any) ([]string, error) {
+		rows, err := q.Query(ctx, sql, args...)
+		if err != nil {
+			return nil, err
+		}
+		got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		slices.Sort(got)
+		return got, err
+	}
+	for _, tn := range []testdb.Tenant{a, b} {
+		queries := []query{
+			{"memberships (sqlc)", func(q dbq.DBTX) ([]string, error) {
+				rows, err := dbq.New(q).ListOrgMemberships(ctx, tn.Org.ID)
+				var out []string
+				for _, r := range rows {
+					out = append(out, r.OrgID.String()+"/"+r.ProfessorID.String())
+				}
+				return out, err
+			}},
+			{"audit (sqlc)", func(q dbq.DBTX) ([]string, error) {
+				rows, err := dbq.New(q).ListOrgAudit(ctx, dbq.ListOrgAuditParams{OrgID: &tn.Org.ID, Lim: 100})
+				var out []string
+				for _, r := range rows {
+					out = append(out, r.ID.String())
+				}
+				slices.Sort(out)
+				return out, err
+			}},
+			{"audit (filtered)", func(q dbq.DBTX) ([]string, error) {
+				return ids(q, "SELECT id::text FROM audit_log WHERE org_id = $1", tn.Org.ID)
+			}},
+		}
+		for _, qq := range queries {
+			off, err := qq.run(pool)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(off) == 0 {
+				t.Fatalf("%s: no rows for %s; the parity check would be vacuous", qq.name, tn.Org.Slug)
+			}
+			mustInTx(t, pool, tn.Scope(), func(_ *dbq.Queries, tx pgx.Tx) error {
+				on, err := qq.run(tx)
+				if err != nil {
+					return err
+				}
+				if !slices.Equal(on, off) {
+					t.Errorf("%s %s: RLS on %v, off %v", tn.Org.Slug, qq.name, on, off)
+				}
+				return nil
+			})
+		}
+		// Unfiltered under RLS = filtered by hand without RLS.
+		off, err := ids(pool, "SELECT id::text FROM audit_log WHERE org_id = $1", tn.Org.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		mustInTx(t, pool, tn.Scope(), func(_ *dbq.Queries, tx pgx.Tx) error {
+			on, err := ids(tx, "SELECT id::text FROM audit_log")
+			if !slices.Equal(on, off) {
+				t.Errorf("%s unfiltered audit: RLS %v, owner filtered %v", tn.Org.Slug, on, off)
+			}
+			return err
+		})
+	}
+}
+
+// Without app.org_id no tenant row is returned, whatever the query.
+func TestNoScopeSeesNoTenantRows(t *testing.T) {
+	pool := testdb.New(t)
+	tn := testdb.NewTenant(t, pool, "no-scope")
+	if _, err := seedAudit(dbq.New(pool), &tn.Org.ID, "x.y"); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []db.Scope{{}, {Role: db.RoleProfessor}, {AccountID: db.NewID(), Role: db.RoleStudent}} {
+		mustInTx(t, pool, s, func(_ *dbq.Queries, tx pgx.Tx) error {
+			for _, tbl := range []string{"org_memberships", "audit_log"} {
+				var n int
+				if err := tx.QueryRow(ctx, "SELECT count(*) FROM "+tbl).Scan(&n); err != nil {
+					return err
+				}
+				if n != 0 {
+					t.Errorf("scope %+v: %d %s rows visible", s, n, tbl)
+				}
+			}
+			return nil
+		})
+	}
+}
+
+func TestMembershipPolicies(t *testing.T) {
+	pool := testdb.New(t)
+	a, b := testdb.NewTenant(t, pool, "m-a"), testdb.NewTenant(t, pool, "m-b")
+	// A's professor also joins B: the org switcher must list both orgs.
+	if _, err := dbq.New(pool).AddOrgMembership(ctx, dbq.AddOrgMembershipParams{OrgID: b.Org.ID, ProfessorID: a.Professor.ID}); err != nil {
+		t.Fatal(err)
+	}
+	mustInTx(t, pool, a.Scope(), func(q *dbq.Queries, _ pgx.Tx) error {
+		own, err := q.ListMembershipsOfProfessor(ctx, a.Professor.ID)
+		if err != nil {
+			return err
+		}
+		if len(own) != 2 {
+			t.Errorf("own memberships across orgs: %d, want 2", len(own))
+		}
+		// ...but writes stay in the scoped org.
+		n, err := q.SetOrgMembershipStatus(ctx, dbq.SetOrgMembershipStatusParams{Status: "disabled", OrgID: b.Org.ID, ProfessorID: a.Professor.ID})
+		if n != 0 || err != nil {
+			t.Errorf("own membership in another org updated: %d rows, %v", n, err)
+		}
+		return nil
+	})
+	// The platform admin manages memberships of every org.
+	mustInTx(t, pool, db.Scope{AccountID: db.NewID(), Role: db.RolePlatformAdmin}, func(q *dbq.Queries, _ pgx.Tx) error {
+		for _, tn := range []testdb.Tenant{a, b} {
+			rows, err := q.ListOrgMemberships(ctx, tn.Org.ID)
+			if err != nil || len(rows) == 0 {
+				t.Errorf("admin lists %s memberships: %d rows, %v", tn.Org.Slug, len(rows), err)
+			}
+		}
+		return nil
+	})
+}
+
+func TestAuditLogRules(t *testing.T) {
+	pool := testdb.New(t)
+	tn := testdb.NewTenant(t, pool, "audit")
+	// A platform event (e.g. a failed login) is written without any scope.
+	var platform dbq.AuditLog
+	mustInTx(t, pool, db.Scope{}, func(q *dbq.Queries, _ pgx.Tx) (err error) {
+		platform, err = seedAudit(q, nil, "auth.login_failed")
+		return err
+	})
+	// Only the platform admin reads it back.
+	mustInTx(t, pool, tn.Scope(), func(_ *dbq.Queries, tx pgx.Tx) error {
+		var n int
+		err := tx.QueryRow(ctx, "SELECT count(*) FROM audit_log WHERE id = $1", platform.ID).Scan(&n)
+		if n != 0 {
+			t.Errorf("org scope sees a platform audit row")
+		}
+		return err
+	})
+	mustInTx(t, pool, db.Scope{Role: db.RolePlatformAdmin}, func(_ *dbq.Queries, tx pgx.Tx) error {
+		var n int
+		err := tx.QueryRow(ctx, "SELECT count(*) FROM audit_log WHERE id = $1", platform.ID).Scan(&n)
+		if n != 1 {
+			t.Errorf("admin does not see the platform audit row")
+		}
+		return err
+	})
+	// Append-only even for the owner.
+	for _, sql := range []string{"UPDATE audit_log SET action = 'x'", "DELETE FROM audit_log", "TRUNCATE audit_log"} {
+		if _, err := pool.Exec(ctx, sql); err == nil {
+			t.Errorf("owner %q succeeded", sql)
+		}
+	}
+}
+
+// The helpers future migrations call: app_enable_org_rls for org-scoped
+// tables and app_enable_owner_rls for professor-owned ones.
+func TestRLSHelpers(t *testing.T) {
+	pool := testdb.New(t)
+	for _, sql := range []string{
+		"CREATE TABLE t_org (id int PRIMARY KEY, org_id uuid NOT NULL)",
+		"SELECT app_enable_org_rls('t_org')",
+		"CREATE TABLE t_owned (id int PRIMARY KEY, owner_id uuid NOT NULL)",
+		"SELECT app_enable_owner_rls('t_owned')",
+		"GRANT SELECT, INSERT, UPDATE, DELETE ON t_org, t_owned TO kourassa_app",
+	} {
+		if _, err := pool.Exec(ctx, sql); err != nil {
+			t.Fatalf("%s: %v", sql, err)
+		}
+	}
+	orgA, orgB, profA, profB := db.NewID(), db.NewID(), db.NewID(), db.NewID()
+	if _, err := pool.Exec(ctx, "INSERT INTO t_org VALUES (1, $1), (2, $2)", orgA, orgB); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, "INSERT INTO t_owned VALUES (1, $1), (2, $2)", profA, profB); err != nil {
+		t.Fatal(err)
+	}
+	visible := func(s db.Scope, tbl string) (ids []int) {
+		mustInTx(t, pool, s, func(_ *dbq.Queries, tx pgx.Tx) error {
+			rows, err := tx.Query(ctx, "SELECT id FROM "+tbl+" ORDER BY id")
+			if err != nil {
+				return err
+			}
+			ids, err = pgx.CollectRows(rows, pgx.RowTo[int])
+			return err
+		})
+		return ids
+	}
+	if got := visible(db.Scope{OrgID: orgA}, "t_org"); !slices.Equal(got, []int{1}) {
+		t.Errorf("org rls, scope A: %v", got)
+	}
+	if got := visible(db.Scope{}, "t_org"); len(got) != 0 {
+		t.Errorf("org rls, no scope: %v", got)
+	}
+	if got := visible(db.Scope{AccountID: profB, Role: db.RoleProfessor}, "t_owned"); !slices.Equal(got, []int{2}) {
+		t.Errorf("owner rls, professor B: %v", got)
+	}
+	if got := visible(db.Scope{OrgID: orgA}, "t_owned"); len(got) != 0 {
+		t.Errorf("owner rls, no account: %v", got)
+	}
+	err := inTx(t, pool, db.Scope{AccountID: profA}, func(_ *dbq.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, "INSERT INTO t_owned VALUES (3, $1)", profB)
+		return err
+	})
+	if !testdb.IsPermissionDenied(err) {
+		t.Errorf("owner rls: insert for another owner: %v", err)
+	}
+	// FORCE: a non-superuser owner is subject to the policies too.
+	var forced bool
+	if err := pool.QueryRow(ctx, "SELECT relforcerowsecurity FROM pg_class WHERE relname = 't_owned'").Scan(&forced); err != nil || !forced {
+		t.Errorf("t_owned not forced: %v", err)
+	}
+}
+
+// Orgs are archived, never deleted, by the request role.
+func TestOrgsNotDeletable(t *testing.T) {
+	pool := testdb.New(t)
+	tn := testdb.NewTenant(t, pool, "keep")
+	err := inTx(t, pool, tn.Scope(), func(_ *dbq.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, "DELETE FROM orgs WHERE id = $1", tn.Org.ID)
+		return err
+	})
+	if !testdb.IsPermissionDenied(err) {
+		t.Fatalf("delete org as %s: %v", db.AppRole, err)
+	}
+}
+
+func TestMain(m *testing.M) { testdb.Main(m) }

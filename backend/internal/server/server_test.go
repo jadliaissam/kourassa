@@ -1,25 +1,40 @@
 package server
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/jadliaissam/kourassa/backend/internal/config"
+	"github.com/jadliaissam/kourassa/backend/internal/testdb"
 )
 
-func do(t *testing.T, method, path string) *httptest.ResponseRecorder {
+type pinger func(context.Context) error
+
+func (p pinger) Ping(ctx context.Context) error { return p(ctx) }
+
+var dbUp = pinger(func(context.Context) error { return nil })
+
+func serve(t *testing.T, p Pinger, method, path string) *httptest.ResponseRecorder {
 	t.Helper()
 	cfg := config.Default()
 	cfg.Revision = "abc123"
 	rec := httptest.NewRecorder()
-	New(cfg).ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+	New(cfg, p).ServeHTTP(rec, httptest.NewRequest(method, path, nil))
 	return rec
+}
+
+func do(t *testing.T, method, path string) *httptest.ResponseRecorder {
+	t.Helper()
+	return serve(t, dbUp, method, path)
 }
 
 func TestHealthz(t *testing.T) {
 	rec := do(t, http.MethodGet, "/healthz")
-	if rec.Code != http.StatusOK || rec.Body.String() != "{\"status\":\"ok\"}\n" {
+	if rec.Code != http.StatusOK || rec.Body.String() != "{\"db\":\"up\",\"status\":\"ok\"}\n" {
 		t.Fatalf("%d %q", rec.Code, rec.Body.String())
 	}
 	if ct := rec.Header().Get("Content-Type"); ct != "application/json; charset=utf-8" {
@@ -53,5 +68,51 @@ func TestMethodAndPath(t *testing.T) {
 	}
 	if rec := do(t, http.MethodGet, "/nope"); rec.Code != http.StatusNotFound {
 		t.Fatalf("GET /nope: %d", rec.Code)
+	}
+}
+
+func TestHealthzDBDown(t *testing.T) {
+	down := pinger(func(context.Context) error { return errors.New("connection refused") })
+	rec := serve(t, down, http.MethodGet, "/healthz")
+	if rec.Code != http.StatusServiceUnavailable || rec.Body.String() != "{\"db\":\"down\",\"status\":\"degraded\"}\n" {
+		t.Fatalf("%d %q", rec.Code, rec.Body.String())
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("cache-control %q", cc)
+	}
+}
+
+// A hanging database must not hang /healthz.
+func TestHealthzDBTimeout(t *testing.T) {
+	hang := pinger(func(ctx context.Context) error { <-ctx.Done(); return ctx.Err() })
+	start := time.Now()
+	rec := serve(t, hang, http.MethodGet, "/healthz")
+	if rec.Code != http.StatusServiceUnavailable || time.Since(start) > healthzDBTimeout+time.Second {
+		t.Fatalf("%d after %s", rec.Code, time.Since(start))
+	}
+}
+
+func TestMain(m *testing.M) { testdb.Main(m) }
+
+func TestHealthzRealDB(t *testing.T) {
+	pool := testdb.New(t)
+	if rec := serve(t, pool, http.MethodGet, "/healthz"); rec.Code != http.StatusOK {
+		t.Fatalf("db up: %d %s", rec.Code, rec.Body)
+	}
+	pool.Close()
+	if rec := serve(t, pool, http.MethodGet, "/healthz"); rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("pool closed: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// /livez never depends on the database.
+func TestLivez(t *testing.T) {
+	down := pinger(func(context.Context) error { t.Error("livez pinged the database"); return errors.New("down") })
+	rec := serve(t, down, http.MethodGet, "/livez")
+	if rec.Code != http.StatusOK || rec.Body.String() != "{\"status\":\"ok\"}\n" {
+		t.Fatalf("%d %q", rec.Code, rec.Body.String())
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Fatalf("cache-control %q", cc)
 	}
 }

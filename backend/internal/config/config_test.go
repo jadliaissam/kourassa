@@ -9,15 +9,27 @@ import (
 	"testing"
 )
 
+const testDBURL = "postgres://u:p@db:5432/x"
+
+// setRequired sets every required variable to a valid value.
+func setRequired(t *testing.T) {
+	t.Helper()
+	t.Setenv("DATABASE_URL", testDBURL)
+}
+
 func TestLoadDefaults(t *testing.T) {
+	setRequired(t)
 	t.Setenv("PORT", "")
 	t.Setenv("REVISION", "")
+	t.Setenv("DB_MAX_CONNS", "")
 	c, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c != Default() {
-		t.Fatalf("got %+v, want %+v", c, Default())
+	want := Default()
+	want.DatabaseURL = testDBURL
+	if c != want {
+		t.Fatalf("got %+v, want %+v", c, want)
 	}
 	if c.Addr() != ":8080" || c.Revision != "dev" {
 		t.Fatalf("addr %q revision %q", c.Addr(), c.Revision)
@@ -25,14 +37,36 @@ func TestLoadDefaults(t *testing.T) {
 }
 
 func TestLoadOverrides(t *testing.T) {
+	setRequired(t)
 	t.Setenv("PORT", "9090")
 	t.Setenv("REVISION", "abc123")
+	t.Setenv("DB_MAX_CONNS", "25")
 	c, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Addr() != ":9090" || c.Revision != "abc123" {
+	if c.Addr() != ":9090" || c.Revision != "abc123" || c.DBMaxConns != 25 || c.DatabaseURL != testDBURL {
 		t.Fatalf("got %+v", c)
+	}
+}
+
+func TestLoadRequiresDatabaseURL(t *testing.T) {
+	t.Setenv("DATABASE_URL", "")
+	_, err := Load()
+	if err == nil || !strings.Contains(err.Error(), "DATABASE_URL: required") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestLoadInvalidDBMaxConns(t *testing.T) {
+	for _, v := range []string{"x", "0", "1001"} {
+		t.Run(v, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv("DB_MAX_CONNS", v)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), "DB_MAX_CONNS") {
+				t.Fatalf("err = %v", err)
+			}
+		})
 	}
 }
 
@@ -40,6 +74,7 @@ func TestBuildRevisionWins(t *testing.T) {
 	old := BuildRevision
 	t.Cleanup(func() { BuildRevision = old })
 	BuildRevision = "fromldflags"
+	setRequired(t)
 	t.Setenv("REVISION", "fromenv")
 	c, err := Load()
 	if err != nil {
@@ -53,6 +88,7 @@ func TestBuildRevisionWins(t *testing.T) {
 func TestLoadInvalidPort(t *testing.T) {
 	for _, v := range []string{"abc", "0", "65536", "-1"} {
 		t.Run(v, func(t *testing.T) {
+			setRequired(t)
 			t.Setenv("PORT", v)
 			if _, err := Load(); err == nil || !strings.Contains(err.Error(), "PORT") {
 				t.Fatalf("err = %v", err)
@@ -70,7 +106,7 @@ func TestEnvVars(t *testing.T) {
 		}
 		seen[n] = true
 	}
-	for _, want := range []string{"PORT", "REVISION"} {
+	for _, want := range []string{"PORT", "REVISION", "DATABASE_URL", "DB_MAX_CONNS"} {
 		if !slices.Contains(v, want) {
 			t.Errorf("missing %s", want)
 		}
@@ -100,11 +136,13 @@ func TestEnvExampleComplete(t *testing.T) {
 
 // TestOnlyConfigReadsEnv keeps os.Getenv/LookupEnv inside this package, so
 // EnvVars (and therefore the completeness test) sees every variable.
+// internal/testdb is test support (never linked into the server) and reads
+// DATABASE_URL and CI itself.
 func TestOnlyConfigReadsEnv(t *testing.T) {
 	root := "../.."
 	var offenders []string
 	err := walkGo(root, func(path string, src []byte) {
-		if strings.Contains(path, "internal/config/") || strings.HasSuffix(path, "_test.go") {
+		if strings.Contains(path, "internal/config/") || strings.Contains(path, "internal/testdb/") || strings.HasSuffix(path, "_test.go") {
 			return
 		}
 		s := string(src)

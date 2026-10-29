@@ -1,0 +1,134 @@
+package db_test
+
+import (
+	"context"
+	"slices"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/testdb"
+)
+
+func migrate(t *testing.T, url string) db.MigrateResult {
+	t.Helper()
+	res, err := db.Migrate(context.Background(), url, time.Minute)
+	if err != nil {
+		t.Fatalf("migrate: %v", err)
+	}
+	return res
+}
+
+func TestMigrateIdempotent(t *testing.T) {
+	url := testdb.EmptyURL(t)
+	first := migrate(t, url)
+	if len(first.Applied) == 0 || first.DBVersion != first.Binary || first.DBNewer() {
+		t.Fatalf("first run: %+v", first)
+	}
+	second := migrate(t, url)
+	if len(second.Applied) != 0 || second.DBVersion != first.DBVersion {
+		t.Fatalf("second run applied again: %+v", second)
+	}
+}
+
+// Several instances starting at once must not race: goose's advisory lock
+// serialises them and each migration is applied exactly once.
+func TestMigrateConcurrent(t *testing.T) {
+	url := testdb.EmptyURL(t)
+	const n = 4
+	res := make([]db.MigrateResult, n)
+	errs := make([]error, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() { res[i], errs[i] = db.Migrate(context.Background(), url, time.Minute) })
+	}
+	wg.Wait()
+	var applied []int64
+	for i := range n {
+		if errs[i] != nil {
+			t.Fatalf("migrate %d: %v", i, errs[i])
+		}
+		applied = append(applied, res[i].Applied...)
+	}
+	slices.Sort(applied)
+	var want []int64
+	for v := range res[0].Binary {
+		want = append(want, v+1)
+	}
+	if !slices.Equal(applied, want) {
+		t.Fatalf("applied across instances: %v, want each of %v exactly once", applied, want)
+	}
+	pool := testdb.Pool(t, url)
+	var total, distinct int
+	if err := pool.QueryRow(context.Background(),
+		"SELECT count(*), count(DISTINCT version_id) FROM goose_db_version WHERE version_id > 0").Scan(&total, &distinct); err != nil {
+		t.Fatal(err)
+	}
+	if total != distinct || int64(total) != res[0].Binary {
+		t.Fatalf("goose_db_version: %d rows, %d distinct, binary %d", total, distinct, res[0].Binary)
+	}
+}
+
+// After a rollback the older binary meets a database with migrations it does
+// not know. Startup must continue (with a warning), not fail.
+func TestMigrateToleratesNewerDatabase(t *testing.T) {
+	url := testdb.EmptyURL(t)
+	base := migrate(t, url)
+	pool := testdb.Pool(t, url)
+	future := base.Binary + 1000
+	if _, err := pool.Exec(context.Background(),
+		"INSERT INTO goose_db_version (version_id, is_applied) VALUES ($1, true)", future); err != nil {
+		t.Fatal(err)
+	}
+	res := migrate(t, url)
+	if !res.DBNewer() || res.DBVersion != future || len(res.Applied) != 0 {
+		t.Fatalf("got %+v, want DBNewer with db version %d and nothing applied", res, future)
+	}
+}
+
+// Platform tables deliberately have no RLS (docs/specs/db-tenancy.md). Any
+// other table must have RLS enabled and forced, and every table must grant
+// the request role something (otherwise it is unusable from InTx).
+var platformTables = []string{"orgs", "accounts", "sessions"}
+
+func TestSchemaTenancyRules(t *testing.T) {
+	pool := testdb.New(t)
+	rows, err := pool.Query(context.Background(), `
+		SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity,
+		       has_table_privilege($1, c.oid, 'SELECT')
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND c.relname <> 'goose_db_version'
+		ORDER BY 1`, db.AppRole)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type tbl struct {
+		name                 string
+		rls, forced, select_ bool
+	}
+	got, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (x tbl, err error) {
+		err = r.Scan(&x.name, &x.rls, &x.forced, &x.select_)
+		return x, err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) < 5 {
+		t.Fatalf("only %d tables found", len(got))
+	}
+	for _, x := range got {
+		if !x.select_ {
+			t.Errorf("%s: no SELECT grant for %s", x.name, db.AppRole)
+		}
+		if slices.Contains(platformTables, x.name) {
+			continue
+		}
+		if !x.rls || !x.forced {
+			t.Errorf("%s: row-level security enabled=%v forced=%v; org-scoped tables need both "+
+				"(SELECT app_enable_org_rls(...)), or list it as a platform table", x.name, x.rls, x.forced)
+		}
+	}
+}

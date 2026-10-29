@@ -2,25 +2,57 @@
 package server
 
 import (
+	"context"
 	"io"
+	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 )
 
-// New returns the root handler for cfg.
-func New(cfg config.Config) http.Handler {
+// Pinger checks the database (*pgxpool.Pool implements it).
+type Pinger interface {
+	Ping(ctx context.Context) error
+}
+
+// healthzDBTimeout bounds the database check, so /healthz answers quickly
+// even when the database hangs.
+const healthzDBTimeout = 2 * time.Second
+
+// New returns the root handler for cfg, using database for health checks.
+func New(cfg config.Config, database Pinger) http.Handler {
 	mux := http.NewServeMux()
-	mux.Handle("GET /healthz", httpx.Handle(healthz))
+	mux.Handle("GET /livez", httpx.Handle(livez))
+	mux.Handle("GET /healthz", httpx.Handle(healthz(database)))
 	mux.Handle("GET /revision.txt", revision(cfg.Revision))
 	return mux
 }
 
-// healthz reports liveness. The database check arrives with the DB layer.
-func healthz(w http.ResponseWriter, _ *http.Request) error {
+// livez reports that the process serves HTTP, without touching the database.
+// The Docker HEALTHCHECK (kourassa -healthcheck) uses it: swarm replaces
+// unhealthy containers, and restarting the API does not fix a database
+// outage or a saturated pool.
+func livez(w http.ResponseWriter, _ *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+// healthz reports readiness including the database: 200
+// {"db":"up","status":"ok"} or 503 {"db":"down","status":"degraded"}. The
+// uptime monitor and scripts/smoke.sh use it.
+func healthz(database Pinger) httpx.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		w.Header().Set("Cache-Control", "no-store")
+		ctx, cancel := context.WithTimeout(r.Context(), healthzDBTimeout)
+		defer cancel()
+		if err := database.Ping(ctx); err != nil {
+			slog.WarnContext(r.Context(), "healthz: database ping failed", "err", err)
+			return httpx.JSON(w, http.StatusServiceUnavailable, map[string]string{"status": "degraded", "db": "down"})
+		}
+		return httpx.JSON(w, http.StatusOK, map[string]string{"status": "ok", "db": "up"})
+	}
 }
 
 // revision serves the deployed git sha as plain text (one line). The deploy
