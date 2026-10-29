@@ -8,3 +8,31 @@ afterEach(() => {
 
 // jsdom has no scrollTo; the router calls it on navigation.
 window.scrollTo = () => {}
+
+// jsdom has no <dialog> modal support: emulate open/close and the close event.
+const dialog = window.HTMLDialogElement.prototype
+if (typeof dialog.showModal !== 'function') {
+  dialog.showModal = function showModal(this: HTMLDialogElement) {
+    this.setAttribute('open', '')
+  }
+  dialog.close = function close(this: HTMLDialogElement) {
+    if (!this.hasAttribute('open')) return
+    this.removeAttribute('open')
+    this.dispatchEvent(new Event('close'))
+  }
+}
+
+// jsdom has no matchMedia.
+if (typeof window.matchMedia !== 'function') {
+  window.matchMedia = (query: string) =>
+    ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      addListener: () => {},
+      removeListener: () => {},
+      dispatchEvent: () => false,
+    }) as MediaQueryList
+}

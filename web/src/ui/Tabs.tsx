@@ -1,0 +1,95 @@
+import { useId, useRef, type KeyboardEvent, type ReactNode } from 'react'
+import { cn } from './cn'
+
+export interface TabItem {
+  /** Used in test ids (`${testId}-tab-${id}`, `${testId}-panel-${id}`); kebab-case. */
+  id: string
+  label: string
+  content?: ReactNode
+}
+
+interface TabsProps {
+  /** data-testid of the tab list; panels are `${testId}-panel-${id}`. */
+  testId: string
+  tabs: TabItem[]
+  value: string
+  onChange: (id: string) => void
+  /** Accessible name of the tab list. */
+  label: string
+}
+
+/** Controlled tabs with roving focus; the arrow keys follow the reading direction (mirrored in RTL). */
+export function Tabs({ testId, tabs, value, onChange, label }: TabsProps) {
+  const base = useId()
+  const refs = useRef(new Map<string, HTMLButtonElement>())
+
+  const move = (to: number) => {
+    const next = tabs[(to + tabs.length) % tabs.length]
+    if (!next) return
+    onChange(next.id)
+    refs.current.get(next.id)?.focus()
+  }
+
+  const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    const rtl = getComputedStyle(e.currentTarget).direction === 'rtl'
+    const forward = rtl ? 'ArrowLeft' : 'ArrowRight'
+    const backward = rtl ? 'ArrowRight' : 'ArrowLeft'
+    if (e.key === forward) move(index + 1)
+    else if (e.key === backward) move(index - 1)
+    else if (e.key === 'Home') move(0)
+    else if (e.key === 'End') move(tabs.length - 1)
+    else return
+    e.preventDefault()
+  }
+
+  const active = tabs.find((t) => t.id === value)
+  return (
+    <div data-testid={`${testId}-root`} className="flex flex-col gap-4">
+      <div
+        data-testid={testId}
+        role="tablist"
+        aria-label={label}
+        className="flex gap-1 overflow-x-auto border-b border-border"
+      >
+        {tabs.map((t, i) => {
+          const selected = t.id === value
+          return (
+            <button
+              key={t.id}
+              ref={(el) => {
+                if (el) refs.current.set(t.id, el)
+                else refs.current.delete(t.id)
+              }}
+              data-testid={`${testId}-tab-${t.id}`}
+              id={`${base}-tab-${t.id}`}
+              type="button"
+              role="tab"
+              aria-selected={selected}
+              aria-controls={`${base}-panel-${t.id}`}
+              tabIndex={selected ? 0 : -1}
+              onClick={() => onChange(t.id)}
+              onKeyDown={(e) => onKeyDown(e, i)}
+              className={cn(
+                '-mb-px shrink-0 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors duration-100',
+                selected ? 'border-brand text-brand' : 'border-transparent text-fg-muted hover:text-fg',
+              )}
+            >
+              {t.label}
+            </button>
+          )
+        })}
+      </div>
+      {active?.content !== undefined && (
+        <div
+          data-testid={`${testId}-panel-${active.id}`}
+          id={`${base}-panel-${active.id}`}
+          role="tabpanel"
+          aria-labelledby={`${base}-tab-${active.id}`}
+          tabIndex={0}
+        >
+          {active.content}
+        </div>
+      )}
+    </div>
+  )
+}

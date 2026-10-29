@@ -4,6 +4,7 @@ import {
   createRootRouteWithContext,
   createRoute,
   createRouter,
+  lazyRouteComponent,
   type RouterHistory,
 } from '@tanstack/react-router'
 import { ShellPage } from './pages/ShellPage'
@@ -20,7 +21,34 @@ const indexRoute = createRoute({
   component: ShellPage,
 })
 
-const routeTree = rootRoute.addChildren([indexRoute])
+// Kit gallery and layout demos: dev server only. The condition is a build-time
+// constant, so production bundles contain neither the routes nor the pages.
+const devRoutes = import.meta.env.DEV
+  ? [
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: '/dev/kit',
+        component: lazyRouteComponent(() => import('./pages/KitGalleryPage'), 'KitGalleryPage'),
+      }),
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: '/dev/auth',
+        component: lazyRouteComponent(() => import('./pages/LayoutDemoPages'), 'AuthDemoPage'),
+      }),
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: '/dev/shell',
+        component: lazyRouteComponent(() => import('./pages/LayoutDemoPages'), 'ProfessorShellDemoPage'),
+      }),
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: '/dev/student-shell',
+        component: lazyRouteComponent(() => import('./pages/LayoutDemoPages'), 'StudentShellDemoPage'),
+      }),
+    ]
+  : []
+
+const routeTree = rootRoute.addChildren([indexRoute, ...devRoutes])
 
 function createAppRouter(queryClient: QueryClient, history: RouterHistory) {
   return createRouter({

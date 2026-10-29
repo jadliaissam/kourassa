@@ -1,0 +1,123 @@
+import { fireEvent, render, screen, within } from '@testing-library/react'
+import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
+import { AppShell, type NavItem } from './AppShell'
+import { AuthLayout } from './AuthLayout'
+import { PageHeader } from './PageHeader'
+
+const NAV: NavItem[] = [
+  { id: 'classes', label: 'Classes', href: '/classes', icon: 'classes' },
+  { id: 'grades', label: 'Grades', href: '/grades', icon: 'grades' },
+  { id: 'me', label: 'Me', href: '/me', icon: 'me' },
+]
+const LABELS = { nav: 'Main', menu: 'Menu', close: 'Close' }
+
+test('auth layout renders title, body and footer', () => {
+  const { container } = render(
+    <AuthLayout testId="login" title="Sign in" subtitle="Welcome back" footer={<span data-testid="login-lang">fr</span>}>
+      <input data-testid="login-email" />
+    </AuthLayout>,
+  )
+  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Sign in')
+  expect(screen.getByTestId('login-subtitle')).toHaveTextContent('Welcome back')
+  expect(screen.getByTestId('login-body')).toContainElement(screen.getByTestId('login-email'))
+  expect(screen.getByTestId('login-footer')).toContainElement(screen.getByTestId('login-lang'))
+  expectNoDuplicateTestIds(container)
+  expectEveryElementHasTestId(container)
+})
+
+test('page header renders actions only when given', () => {
+  const { container, rerender } = render(
+    <PageHeader testId="classes-header" title="Classes" description="This semester" actions={<button data-testid="classes-new">New</button>} />,
+  )
+  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Classes')
+  expect(screen.getByTestId('classes-header-description')).toHaveTextContent('This semester')
+  expect(screen.getByTestId('classes-header-actions')).toContainElement(screen.getByTestId('classes-new'))
+  expectNoDuplicateTestIds(container)
+  expectEveryElementHasTestId(container)
+
+  rerender(<PageHeader testId="classes-header" title="Classes" />)
+  expect(screen.queryByTestId('classes-header-actions')).not.toBeInTheDocument()
+})
+
+test('sidebar shell has a sidebar nav, a phone top bar and the page content', () => {
+  const { container } = render(
+    <AppShell
+      testId="shell"
+      variant="sidebar"
+      brand="Kourassa"
+      nav={NAV}
+      activeId="grades"
+      labels={LABELS}
+      sidebarFooter={<span data-testid="shell-footer-content">footer</span>}
+    >
+      <p data-testid="shell-content">Page</p>
+    </AppShell>,
+  )
+  expect(screen.getByTestId('shell-main')).toContainElement(screen.getByTestId('shell-content'))
+  const nav = screen.getByTestId('shell-sidebar-nav')
+  expect(nav).toHaveAttribute('aria-label', 'Main')
+  expect(within(nav).getAllByRole('link')).toHaveLength(3)
+  expect(screen.getByTestId('shell-sidebar-nav-item-grades')).toHaveAttribute('aria-current', 'page')
+  expect(screen.getByTestId('shell-sidebar-nav-item-classes')).not.toHaveAttribute('aria-current')
+  expect(screen.getByTestId('shell-sidebar-footer')).toContainElement(screen.getByTestId('shell-footer-content'))
+  expect(screen.getByTestId('shell-topbar')).toHaveClass('lg:hidden')
+  expect(screen.getByTestId('shell-sidebar')).toHaveClass('hidden', 'lg:flex')
+  expectNoDuplicateTestIds(container)
+  expectEveryElementHasTestId(container)
+})
+
+test('the phone menu opens the nav drawer and picking a link closes it', () => {
+  const onNavigate = vi.fn()
+  const { container } = render(
+    <AppShell testId="shell" variant="sidebar" brand="Kourassa" nav={NAV} activeId="classes" labels={LABELS} onNavigate={onNavigate}>
+      <p data-testid="shell-content-2">Page</p>
+    </AppShell>,
+  )
+  const drawer = screen.getByTestId('shell-drawer') as HTMLDialogElement
+  expect(drawer.open).toBe(false)
+
+  fireEvent.click(screen.getByTestId('shell-menu'))
+  expect(drawer.open).toBe(true)
+  expect(screen.getByRole('button', { name: 'Menu' })).toBe(screen.getByTestId('shell-menu'))
+  expectNoDuplicateTestIds(container)
+  expectEveryElementHasTestId(container)
+
+  fireEvent.click(screen.getByTestId('shell-drawer-nav-item-me'))
+  expect(onNavigate).toHaveBeenCalledWith(NAV[2])
+  expect(drawer.open).toBe(false)
+})
+
+test('a plain click on a nav link is routed, a modified click is left to the browser', () => {
+  const onNavigate = vi.fn()
+  render(
+    <AppShell testId="shell" variant="sidebar" brand="Kourassa" nav={NAV} activeId="classes" labels={LABELS} onNavigate={onNavigate}>
+      <p data-testid="shell-content-3">Page</p>
+    </AppShell>,
+  )
+  const link = screen.getByTestId('shell-sidebar-nav-item-grades')
+  expect(link).toHaveAttribute('href', '/grades')
+  expect(fireEvent.click(link)).toBe(false) // default prevented
+  expect(onNavigate).toHaveBeenCalledWith(NAV[1])
+
+  onNavigate.mockClear()
+  expect(fireEvent.click(link, { ctrlKey: true })).toBe(true)
+  expect(onNavigate).not.toHaveBeenCalled()
+})
+
+test('student shell is a bottom tab bar: Classes, Grades, Me in that order', () => {
+  const { container } = render(
+    <AppShell testId="student" variant="tabbar" brand="Kourassa" nav={NAV} activeId="classes" labels={LABELS}>
+      <p data-testid="student-content">Page</p>
+    </AppShell>,
+  )
+  const bar = screen.getByTestId('student-tabbar')
+  expect(within(bar).getAllByRole('link').map((a) => a.textContent)).toEqual(['Classes', 'Grades', 'Me'])
+  expect(screen.getByTestId('student-tabbar-item-classes')).toHaveAttribute('aria-current', 'page')
+  // Laid out with a flow-column grid, so RTL mirrors the order without extra code.
+  expect(bar).toHaveClass('grid-flow-col')
+  expect(screen.getByTestId('student-tabbar-wrap')).toHaveClass('fixed', 'bottom-0')
+  expect(screen.queryByTestId('student-sidebar')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('student-menu')).not.toBeInTheDocument()
+  expectNoDuplicateTestIds(container)
+  expectEveryElementHasTestId(container)
+})

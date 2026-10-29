@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 
@@ -36,4 +36,14 @@ test('says unavailable when the API revision cannot be fetched', async () => {
 
   expect(await screen.findByText('unavailable')).toHaveAttribute('data-testid', 'shell-revision-api')
   expect(screen.getByTestId('shell-revision-web')).toBeInTheDocument()
+})
+
+test('the theme toggle on the shell switches light and dark', async () => {
+  mockFetch(new Response('abc123\n', { status: 200 }))
+  renderApp('/')
+
+  fireEvent.click(await screen.findByTestId('shell-theme-dark'))
+  expect(document.documentElement).toHaveClass('dark')
+  fireEvent.click(screen.getByTestId('shell-theme-light'))
+  expect(document.documentElement).not.toHaveClass('dark')
 })
