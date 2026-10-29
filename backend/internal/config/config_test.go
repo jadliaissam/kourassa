@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const testDBURL = "postgres://u:p@db:5432/x"
@@ -47,6 +48,68 @@ func TestLoadOverrides(t *testing.T) {
 	}
 	if c.Addr() != ":9090" || c.Revision != "abc123" || c.DBMaxConns != 25 || c.DatabaseURL != testDBURL {
 		t.Fatalf("got %+v", c)
+	}
+}
+
+func TestLoadAuthSettings(t *testing.T) {
+	setRequired(t)
+	t.Setenv("API_DATABASE_URL", "postgres://kourassa_api:pw@db:5432/x")
+	t.Setenv("SESSION_TTL", "24h")
+	t.Setenv("ADMIN_SESSION_TTL", "30m")
+	t.Setenv("COOKIE_SECURE", "false")
+	t.Setenv("TRUST_PROXY_HEADERS", "true")
+	t.Setenv("LOGIN_RATE_PER_MIN", "5")
+	t.Setenv("ARGON2_CONCURRENCY", "4")
+	t.Setenv("SEED_ADMIN_EMAIL", "admin@example.test")
+	t.Setenv("SEED_ADMIN_PASSWORD", "a long password")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := Default()
+	want.DatabaseURL = testDBURL
+	want.APIDatabaseURL = "postgres://kourassa_api:pw@db:5432/x"
+	want.SessionTTL, want.AdminSessionTTL = 24*time.Hour, 30*time.Minute
+	want.CookieSecure, want.TrustProxyHeaders = false, true
+	want.LoginRatePerMin, want.Argon2Concurrency = 5, 4
+	want.SeedAdminEmail, want.SeedAdminPassword = "admin@example.test", "a long password"
+	if c != want {
+		t.Fatalf("got %+v, want %+v", c, want)
+	}
+}
+
+func TestAuthDefaults(t *testing.T) {
+	d := Default()
+	if d.SessionTTL != 168*time.Hour || d.AdminSessionTTL != 12*time.Hour || !d.CookieSecure ||
+		d.TrustProxyHeaders || d.LoginRatePerMin != 10 || d.APIDatabaseURL != "" {
+		t.Fatalf("defaults: %+v", d)
+	}
+}
+
+func TestLoadInvalidAuthSettings(t *testing.T) {
+	for _, c := range []struct{ key, val string }{
+		{"SESSION_TTL", "a week"}, {"SESSION_TTL", "0s"}, {"SESSION_TTL", "-1h"}, {"SESSION_TTL", "90s"}, {"ADMIN_SESSION_TTL", "1m"}, {"ADMIN_SESSION_TTL", "12"},
+		{"COOKIE_SECURE", "maybe"}, {"TRUST_PROXY_HEADERS", "2"},
+		{"LOGIN_RATE_PER_MIN", "0"}, {"ARGON2_CONCURRENCY", "0"}, {"ARGON2_CONCURRENCY", "65"},
+	} {
+		t.Run(c.key+"="+c.val, func(t *testing.T) {
+			setRequired(t)
+			t.Setenv(c.key, c.val)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), c.key) {
+				t.Fatalf("err = %v", err)
+			}
+		})
+	}
+}
+
+func TestSeedAdminNeedsBoth(t *testing.T) {
+	for _, c := range []struct{ email, pw string }{{"a@example.test", ""}, {"", "a long password"}} {
+		setRequired(t)
+		t.Setenv("SEED_ADMIN_EMAIL", c.email)
+		t.Setenv("SEED_ADMIN_PASSWORD", c.pw)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SEED_ADMIN_EMAIL") {
+			t.Fatalf("%+v: err = %v", c, err)
+		}
 	}
 }
 
@@ -106,7 +169,7 @@ func TestEnvVars(t *testing.T) {
 		}
 		seen[n] = true
 	}
-	for _, want := range []string{"PORT", "REVISION", "DATABASE_URL", "DB_MAX_CONNS"} {
+	for _, want := range []string{"PORT", "REVISION", "DATABASE_URL", "DB_MAX_CONNS", "API_DATABASE_URL", "SESSION_TTL", "ADMIN_SESSION_TTL", "COOKIE_SECURE", "TRUST_PROXY_HEADERS", "LOGIN_RATE_PER_MIN", "ARGON2_CONCURRENCY", "SEED_ADMIN_EMAIL", "SEED_ADMIN_PASSWORD"} {
 		if !slices.Contains(v, want) {
 			t.Errorf("missing %s", want)
 		}

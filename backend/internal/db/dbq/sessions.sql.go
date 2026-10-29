@@ -7,14 +7,15 @@ package dbq
 
 import (
 	"context"
+	"net/netip"
 	"time"
 
 	"github.com/google/uuid"
 )
 
 const createSession = `-- name: CreateSession :one
-INSERT INTO sessions (id, account_id, token_hash, expires_at, active_org_id)
-VALUES ($1, $2, $3, $4, $5)
+INSERT INTO sessions (id, account_id, token_hash, expires_at, active_org_id, ip, user_agent, last_used_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason, ip, user_agent, created_at, last_used_at
 `
 
@@ -24,6 +25,9 @@ type CreateSessionParams struct {
 	TokenHash   []byte
 	ExpiresAt   time.Time
 	ActiveOrgID *uuid.UUID
+	Ip          *netip.Addr
+	UserAgent   *string
+	Now         time.Time
 }
 
 func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (Session, error) {
@@ -33,6 +37,9 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 		arg.TokenHash,
 		arg.ExpiresAt,
 		arg.ActiveOrgID,
+		arg.Ip,
+		arg.UserAgent,
+		arg.Now,
 	)
 	var i Session
 	err := row.Scan(
@@ -51,12 +58,48 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 	return i, err
 }
 
-const getSessionByTokenHash = `-- name: GetSessionByTokenHash :one
-SELECT id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason, ip, user_agent, created_at, last_used_at FROM sessions WHERE token_hash = $1 AND expires_at > now()
+const deleteSession = `-- name: DeleteSession :execrows
+DELETE FROM sessions WHERE id = $1
 `
 
-func (q *Queries) GetSessionByTokenHash(ctx context.Context, tokenHash []byte) (Session, error) {
-	row := q.db.QueryRow(ctx, getSessionByTokenHash, tokenHash)
+func (q *Queries) DeleteSession(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteSession, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteSessionByTokenHash = `-- name: DeleteSessionByTokenHash :one
+DELETE FROM sessions WHERE token_hash = $1
+RETURNING id, account_id
+`
+
+type DeleteSessionByTokenHashRow struct {
+	ID        uuid.UUID
+	AccountID uuid.UUID
+}
+
+// Logout by token, regardless of the account's state, so a disabled account's
+// session cannot come back to life when the account is re-enabled.
+func (q *Queries) DeleteSessionByTokenHash(ctx context.Context, tokenHash []byte) (DeleteSessionByTokenHashRow, error) {
+	row := q.db.QueryRow(ctx, deleteSessionByTokenHash, tokenHash)
+	var i DeleteSessionByTokenHashRow
+	err := row.Scan(&i.ID, &i.AccountID)
+	return i, err
+}
+
+const getSessionByTokenHash = `-- name: GetSessionByTokenHash :one
+SELECT id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason, ip, user_agent, created_at, last_used_at FROM sessions WHERE token_hash = $1 AND expires_at > $2
+`
+
+type GetSessionByTokenHashParams struct {
+	TokenHash []byte
+	Now       time.Time
+}
+
+func (q *Queries) GetSessionByTokenHash(ctx context.Context, arg GetSessionByTokenHashParams) (Session, error) {
+	row := q.db.QueryRow(ctx, getSessionByTokenHash, arg.TokenHash, arg.Now)
 	var i Session
 	err := row.Scan(
 		&i.ID,
@@ -72,4 +115,31 @@ func (q *Queries) GetSessionByTokenHash(ctx context.Context, tokenHash []byte) (
 		&i.LastUsedAt,
 	)
 	return i, err
+}
+
+const touchSession = `-- name: TouchSession :one
+UPDATE sessions SET expires_at = $1, last_used_at = $2
+WHERE id = $3 AND last_used_at < $4
+RETURNING expires_at
+`
+
+type TouchSessionParams struct {
+	ExpiresAt   time.Time
+	Now         time.Time
+	ID          uuid.UUID
+	TouchBefore time.Time
+}
+
+// Sliding expiry. Only when last_used_at is older than @touch_before, so a busy
+// client does not write on every request; no row means nothing to refresh.
+func (q *Queries) TouchSession(ctx context.Context, arg TouchSessionParams) (time.Time, error) {
+	row := q.db.QueryRow(ctx, touchSession,
+		arg.ExpiresAt,
+		arg.Now,
+		arg.ID,
+		arg.TouchBefore,
+	)
+	var expires_at time.Time
+	err := row.Scan(&expires_at)
+	return expires_at, err
 }

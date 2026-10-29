@@ -3,5 +3,18 @@ INSERT INTO accounts (id, kind, org_id, email, display_name)
 VALUES (@id, @kind, sqlc.narg(org_id), @email, @display_name)
 RETURNING *;
 
+-- name: CreatePasswordAccount :one
+INSERT INTO accounts (id, kind, org_id, email, email_verified_at, password_hash, display_name)
+VALUES (@id, @kind, sqlc.narg(org_id), @email, sqlc.narg(email_verified_at), @password_hash, @display_name)
+RETURNING *;
+
 -- name: GetAccount :one
 SELECT * FROM accounts WHERE id = @id;
+
+-- Professors and platform admins (org_id NULL). RLS lets these rows through
+-- without a scope, which is what login needs.
+-- name: GetGlobalAccountByEmail :one
+SELECT * FROM accounts WHERE org_id IS NULL AND lower(email) = lower(@email);
+
+-- name: TouchAccountLastSeen :exec
+UPDATE accounts SET last_seen_at = @at WHERE id = @id;

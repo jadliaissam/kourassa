@@ -1,6 +1,9 @@
 // Command kourassa is the Kourassa API server.
 //
 //	kourassa               run the server (migrates the database first)
+//	kourassa seed-admin    migrate, then create the platform admin from
+//	                       SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD if missing
+//	                       (the server does the same at startup when both are set)
 //	kourassa -healthcheck  GET localhost:$PORT/livez; exit 0 when the process
 //	                       answers (the Docker HEALTHCHECK of the distroless
 //	                       image; liveness only, no database check)
@@ -19,6 +22,9 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/server"
@@ -48,7 +54,17 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx); err != nil {
+	var err error
+	switch flag.Arg(0) {
+	case "":
+		err = run(ctx)
+	case "seed-admin":
+		err = runSeedAdmin(ctx)
+	default:
+		fmt.Fprintf(os.Stderr, "unknown command %q\n", flag.Arg(0))
+		os.Exit(2)
+	}
+	if err != nil {
 		slog.Error("kourassa failed", "err", err)
 		os.Exit(1)
 	}
@@ -81,31 +97,104 @@ func checkHealth(ctx context.Context, url string) error {
 	return nil
 }
 
+// startup connects as the DATABASE_URL user (the schema owner), waits for
+// Postgres, migrates and seeds the platform admin when SEED_ADMIN_* is set.
+// The returned pool is the owner's: the caller closes it once startup is done.
+func startup(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error) {
+	owner, err := db.Open(cfg.DatabaseURL, 2)
+	if err != nil {
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	if err := db.WaitReady(ctx, owner, dbReadyTimeout); err != nil {
+		owner.Close()
+		return nil, err
+	}
+	res, err := db.Migrate(ctx, cfg.DatabaseURL, migrateLockTimeout)
+	if err != nil {
+		owner.Close()
+		return nil, err
+	}
+	slog.Info("database migrated", "applied", len(res.Applied), "versions", res.Applied, "db_version", res.DBVersion, "binary_version", res.Binary)
+	if cfg.SeedAdminEmail != "" {
+		created, err := auth.SeedAdmin(ctx, owner, auth.NewHasher(1), cfg.SeedAdminEmail, cfg.SeedAdminPassword)
+		if err != nil {
+			owner.Close()
+			return nil, err
+		}
+		slog.Info("platform admin seeded", "created", created)
+	}
+	return owner, nil
+}
+
+func runSeedAdmin(ctx context.Context) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	if cfg.SeedAdminEmail == "" {
+		return errors.New("SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD are required")
+	}
+	owner, err := startup(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	owner.Close()
+	return nil
+}
+
+// requestPool opens the pool the handlers use. With API_DATABASE_URL it
+// creates that restricted LOGIN role first (as the owner) and refuses to run
+// if the role could bypass RLS; without it the pool uses DATABASE_URL and RLS
+// rests on the per-transaction SET ROLE alone.
+func requestPool(ctx context.Context, cfg config.Config, owner *pgxpool.Pool) (*pgxpool.Pool, error) {
+	url := cfg.DatabaseURL
+	if cfg.APIDatabaseURL != "" {
+		url = cfg.APIDatabaseURL
+		if err := db.EnsureLoginRole(ctx, owner, url); err != nil {
+			return nil, fmt.Errorf("API_DATABASE_URL: %w", err)
+		}
+	} else {
+		slog.Warn("API_DATABASE_URL is not set: requests connect as the DATABASE_URL user")
+	}
+	pool, err := db.Open(url, cfg.DBMaxConns)
+	if err != nil {
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	if err := db.WaitReady(ctx, pool, dbReadyTimeout); err != nil {
+		pool.Close()
+		return nil, err
+	}
+	if cfg.APIDatabaseURL != "" {
+		if err := db.CheckRestricted(ctx, pool); err != nil {
+			pool.Close()
+			return nil, err
+		}
+	}
+	return pool, nil
+}
+
 func run(ctx context.Context) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
-	pool, err := db.Open(cfg.DatabaseURL, cfg.DBMaxConns)
+	owner, err := startup(ctx, cfg)
 	if err != nil {
-		return fmt.Errorf("database: %w", err)
+		return err
+	}
+	pool, err := requestPool(ctx, cfg, owner)
+	owner.Close()
+	if err != nil {
+		return err
 	}
 	defer pool.Close()
-	if err := db.WaitReady(ctx, pool, dbReadyTimeout); err != nil {
-		return err
-	}
-	res, err := db.Migrate(ctx, cfg.DatabaseURL, migrateLockTimeout)
-	if err != nil {
-		return err
-	}
-	slog.Info("database migrated", "applied", len(res.Applied), "versions", res.Applied, "db_version", res.DBVersion, "binary_version", res.Binary)
 
 	ln, err := net.Listen("tcp", cfg.Addr())
 	if err != nil {
 		return err
 	}
 	slog.Info("kourassa starting", "addr", ln.Addr().String(), "revision", cfg.Revision)
-	return serve(ctx, ln, server.New(cfg, pool))
+	return serve(ctx, ln, server.New(cfg, pool, auth.New(cfg, pool)))
 }
 
 // serve runs h on ln until ctx is cancelled, then drains in-flight requests

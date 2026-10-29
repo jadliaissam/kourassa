@@ -6,7 +6,8 @@
 #      liveness via /livez) to report healthy; the API only listens once the
 #      database answered and migrations ran;
 #   2. runs scripts/smoke.sh against nginx (its /healthz check includes the
-#      database);
+#      database; it also logs in as the seeded throwaway admin, with the API
+#      connected as the restricted kourassa_api role);
 #   3. restarts the API on the now-migrated database and checks /healthz
 #      again (startup migrations are idempotent).
 # Containers and the network are removed on exit. Used by the ops job in
@@ -22,6 +23,11 @@ SHA=$3
 PORT=${4:-8088}
 BASE=http://localhost:$PORT
 HERE=$(cd "$(dirname "$0")" && pwd)
+
+# Throwaway admin seeded into the disposable database; smoke.sh logs in with it.
+SMOKE_LOGIN_EMAIL=smoke-admin@example.test
+SMOKE_LOGIN_PASSWORD=smoke-admin-password
+export SMOKE_LOGIN_EMAIL SMOKE_LOGIN_PASSWORD
 
 NET=kourassa-stack-smoke
 DB=srv-captain--kourassa-db
@@ -58,6 +64,9 @@ docker run -d --name "$DB" --network "$NET" \
 start_api() {
   docker run -d --name "$API" --network "$NET" --health-interval 2s \
     -e DATABASE_URL="postgres://kourassa:smoke@$DB:5432/kourassa?sslmode=disable" \
+    -e API_DATABASE_URL="postgres://kourassa_api:smoke-api@$DB:5432/kourassa?sslmode=disable" \
+    -e SEED_ADMIN_EMAIL="$SMOKE_LOGIN_EMAIL" -e SEED_ADMIN_PASSWORD="$SMOKE_LOGIN_PASSWORD" \
+    -e COOKIE_SECURE=false -e TRUST_PROXY_HEADERS=true \
     "$API_IMAGE" >/dev/null
 }
 start_api

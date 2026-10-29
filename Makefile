@@ -13,12 +13,12 @@ web/node_modules: web/package.json web/package-lock.json
 # API). Ctrl-C stops both.
 dev: web/node_modules
 	@trap 'kill 0' INT TERM; \
-	(cd backend && REVISION=$(REVISION) DATABASE_URL='$(DEV_DB)' go run ./cmd/kourassa) & \
+	(cd backend && REVISION=$(REVISION) COOKIE_SECURE=false DATABASE_URL='$(DEV_DB)' go run ./cmd/kourassa) & \
 	(cd web && npm run dev) & \
 	wait
 
 backend-dev:
-	cd backend && REVISION=$(REVISION) DATABASE_URL='$(DEV_DB)' go run ./cmd/kourassa
+	cd backend && REVISION=$(REVISION) COOKIE_SECURE=false DATABASE_URL='$(DEV_DB)' go run ./cmd/kourassa
 
 web-dev: web/node_modules
 	cd web && npm run dev

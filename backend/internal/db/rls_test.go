@@ -117,6 +117,34 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			// Student accounts are org-scoped personal data. The org_id IS NULL
+			// branch of the policy (professors, admins) is covered by
+			// TestAccountsGlobalRowsReadableWithoutScope.
+			Name: "accounts",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				return q.CreateAccount(ctx, dbq.CreateAccountParams{ID: db.NewID(), Kind: db.RoleStudent, OrgID: &b.Org.ID, Email: "student@b.test", DisplayName: "Student B"})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				_, err := dbq.New(tx).GetAccount(ctx, h.(dbq.Account).ID)
+				if errors.Is(err, pgx.ErrNoRows) {
+					return false, nil
+				}
+				return err == nil, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := dbq.New(tx).CreateAccount(ctx, dbq.CreateAccountParams{ID: db.NewID(), Kind: db.RoleStudent, OrgID: &b.Org.ID, Email: "forged@b.test", DisplayName: "Forged"})
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE accounts SET display_name = 'x' WHERE id = $1", h.(dbq.Account).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM accounts WHERE id = $1", h.(dbq.Account).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			Name: "audit_log",
 			Seed: func(_ context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
 				return seedAudit(q, &b.Org.ID, "test.seed")
@@ -394,3 +422,37 @@ func TestOrgsNotDeletable(t *testing.T) {
 }
 
 func TestMain(m *testing.M) { testdb.Main(m) }
+
+// Login looks professors and admins up before any scope exists, so their rows
+// (org_id NULL) stay readable without one, while a student is visible only in
+// its own org or to itself.
+func TestAccountsGlobalRowsReadableWithoutScope(t *testing.T) {
+	pool := testdb.New(t)
+	tn := testdb.NewTenant(t, pool, "acct-a")
+	owner := dbq.New(pool)
+	student, err := owner.CreateAccount(ctx, dbq.CreateAccountParams{ID: db.NewID(), Kind: db.RoleStudent, OrgID: &tn.Org.ID, Email: "s@a.test", DisplayName: "S"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustInTx(t, pool, db.Scope{}, func(q *dbq.Queries, _ pgx.Tx) error {
+		if got, err := q.GetGlobalAccountByEmail(ctx, "PROF@acct-a.test"); err != nil || got.ID != tn.Professor.ID {
+			t.Errorf("global lookup without scope: %v %v", got.ID, err)
+		}
+		if _, err := q.GetGlobalAccountByEmail(ctx, "s@a.test"); !errors.Is(err, pgx.ErrNoRows) {
+			t.Errorf("student found by the global lookup: %v", err)
+		}
+		if _, err := q.GetAccount(ctx, student.ID); !errors.Is(err, pgx.ErrNoRows) {
+			t.Errorf("student visible without scope: %v", err)
+		}
+		return nil
+	})
+	// The student sees itself by account id alone, and its org's scope sees it too.
+	for _, s := range []db.Scope{{AccountID: student.ID}, {OrgID: tn.Org.ID}} {
+		mustInTx(t, pool, s, func(q *dbq.Queries, _ pgx.Tx) error {
+			if _, err := q.GetAccount(ctx, student.ID); err != nil {
+				t.Errorf("student invisible under %+v: %v", s, err)
+			}
+			return nil
+		})
+	}
+}

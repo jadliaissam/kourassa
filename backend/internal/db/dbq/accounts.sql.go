@@ -7,6 +7,7 @@ package dbq
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -31,6 +32,54 @@ func (q *Queries) CreateAccount(ctx context.Context, arg CreateAccountParams) (A
 		arg.Kind,
 		arg.OrgID,
 		arg.Email,
+		arg.DisplayName,
+	)
+	var i Account
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.OrgID,
+		&i.Email,
+		&i.EmailVerifiedAt,
+		&i.PasswordHash,
+		&i.GoogleSub,
+		&i.DisplayName,
+		&i.Locale,
+		&i.Theme,
+		&i.Phone,
+		&i.PhotoFileID,
+		&i.Status,
+		&i.DeletionRequestedAt,
+		&i.LastSeenAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const createPasswordAccount = `-- name: CreatePasswordAccount :one
+INSERT INTO accounts (id, kind, org_id, email, email_verified_at, password_hash, display_name)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at
+`
+
+type CreatePasswordAccountParams struct {
+	ID              uuid.UUID
+	Kind            string
+	OrgID           *uuid.UUID
+	Email           string
+	EmailVerifiedAt *time.Time
+	PasswordHash    *string
+	DisplayName     string
+}
+
+func (q *Queries) CreatePasswordAccount(ctx context.Context, arg CreatePasswordAccountParams) (Account, error) {
+	row := q.db.QueryRow(ctx, createPasswordAccount,
+		arg.ID,
+		arg.Kind,
+		arg.OrgID,
+		arg.Email,
+		arg.EmailVerifiedAt,
+		arg.PasswordHash,
 		arg.DisplayName,
 	)
 	var i Account
@@ -81,4 +130,48 @@ func (q *Queries) GetAccount(ctx context.Context, id uuid.UUID) (Account, error)
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const getGlobalAccountByEmail = `-- name: GetGlobalAccountByEmail :one
+SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at FROM accounts WHERE org_id IS NULL AND lower(email) = lower($1)
+`
+
+// Professors and platform admins (org_id NULL). RLS lets these rows through
+// without a scope, which is what login needs.
+func (q *Queries) GetGlobalAccountByEmail(ctx context.Context, email string) (Account, error) {
+	row := q.db.QueryRow(ctx, getGlobalAccountByEmail, email)
+	var i Account
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.OrgID,
+		&i.Email,
+		&i.EmailVerifiedAt,
+		&i.PasswordHash,
+		&i.GoogleSub,
+		&i.DisplayName,
+		&i.Locale,
+		&i.Theme,
+		&i.Phone,
+		&i.PhotoFileID,
+		&i.Status,
+		&i.DeletionRequestedAt,
+		&i.LastSeenAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const touchAccountLastSeen = `-- name: TouchAccountLastSeen :exec
+UPDATE accounts SET last_seen_at = $1 WHERE id = $2
+`
+
+type TouchAccountLastSeenParams struct {
+	At *time.Time
+	ID uuid.UUID
+}
+
+func (q *Queries) TouchAccountLastSeen(ctx context.Context, arg TouchAccountLastSeenParams) error {
+	_, err := q.db.Exec(ctx, touchAccountLastSeen, arg.At, arg.ID)
+	return err
 }

@@ -4,6 +4,10 @@
 #
 #   scripts/smoke.sh <base-url> <expected-sha>
 #   scripts/smoke.sh https://kourassa-web.captain-3.duckdns.org 0123abc...
+#
+# With SMOKE_LOGIN_EMAIL and SMOKE_LOGIN_PASSWORD set it also logs in through
+# the web origin, reads /app/me and logs out. The deploy job leaves them unset
+# (no credentials in CI); stack-smoke.sh sets throwaway ones.
 set -u
 
 [ $# -eq 2 ] || { echo "usage: $0 <base-url> <expected-sha>" >&2; exit 2; }
@@ -61,6 +65,32 @@ if [ "$CODE" != 000 ] && ! header Content-Type | grep -qi 'text/html'; then
   ok "/app/* reaches the API"
 else
   fail "/app/*: HTTP $CODE, Content-Type '$(header Content-Type)' (expected the API, not the SPA)"
+fi
+
+# Login journey: cookie flags, /app/me with the cookie, logout ends the session.
+if [ -n "${SMOKE_LOGIN_EMAIL:-}" ] && [ -n "${SMOKE_LOGIN_PASSWORD:-}" ]; then
+  CODE=$(printf '{"email":"%s","password":"%s"}' "$SMOKE_LOGIN_EMAIL" "$SMOKE_LOGIN_PASSWORD" |
+    curl -sS --max-time 15 -o "$TMP/body" -D "$TMP/headers" -w '%{http_code}' \
+      -H 'Content-Type: application/json' --data-binary @- "$BASE/app/auth/login") || CODE=000
+  cookie=$(tr -d '\r' < "$TMP/headers" | grep -i '^set-cookie: kourassa_session=' | head -n 1 | cut -d: -f2- | sed 's/^ *//')
+  value=${cookie%%;*}
+  if [ "$CODE" = 200 ] && [ "${value#kourassa_session=}" != "$value" ] && [ "${value#kourassa_session=}" != "" ]; then
+    ok "POST /app/auth/login"
+  else
+    fail "POST /app/auth/login: HTTP $CODE, cookie '${value%%=*}'"
+  fi
+  case $cookie in *HttpOnly*) ok "session cookie is HttpOnly" ;; *) fail "session cookie lacks HttpOnly" ;; esac
+  case $cookie in *SameSite=Lax*) ok "session cookie is SameSite=Lax" ;; *) fail "session cookie lacks SameSite=Lax" ;; esac
+  case $BASE in
+    https://*) case $cookie in *Secure*) ok "session cookie is Secure" ;; *) fail "session cookie lacks Secure" ;; esac ;;
+  esac
+  me() { CODE=$(curl -sS --max-time 15 -o "$TMP/body" -w '%{http_code}' -H "Cookie: $value" "$BASE/app/me") || CODE=000; }
+  me
+  if [ "$CODE" = 200 ] && grep -q '"kind"' "$TMP/body"; then ok "GET /app/me with the session"; else fail "GET /app/me: HTTP $CODE"; fi
+  CODE=$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' -X POST -H "Cookie: $value" "$BASE/app/auth/logout") || CODE=000
+  if [ "$CODE" = 204 ]; then ok "POST /app/auth/logout"; else fail "POST /app/auth/logout: HTTP $CODE"; fi
+  me
+  if [ "$CODE" = 401 ]; then ok "session is dead after logout"; else fail "GET /app/me after logout: HTTP $CODE (want 401)"; fi
 fi
 
 fetch /

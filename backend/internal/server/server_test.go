@@ -23,7 +23,7 @@ func serve(t *testing.T, p Pinger, method, path string) *httptest.ResponseRecord
 	cfg := config.Default()
 	cfg.Revision = "abc123"
 	rec := httptest.NewRecorder()
-	New(cfg, p).ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+	New(cfg, p, nil).ServeHTTP(rec, httptest.NewRequest(method, path, nil))
 	return rec
 }
 
