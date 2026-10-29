@@ -1,0 +1,71 @@
+# Authentication and sessions
+
+Code: `backend/internal/auth`. Tenancy side (which role runs the queries, RLS on
+`accounts`): [`db-tenancy.md`](db-tenancy.md).
+
+## Endpoints
+
+| Route | Behaviour |
+|---|---|
+| `POST /app/auth/login` `{email, password}` | `200 {"account": {...}}` and the session cookie. `401 invalid_credentials` for an unknown email, a wrong password, an account without a password and a disabled account alike. `429 rate_limited` with `Retry-After`. `400 bad_request` unless the body is one `application/json` object (max 64 KiB, no unknown fields). |
+| `POST /app/auth/logout` | `204`, the session row is deleted and the cookie cleared. Harmless without a session. Other devices keep theirs. |
+| `GET /app/me` | `200 {"account": {id, kind, email, display_name, locale, theme, active_org_id}}`, `401 unauthenticated` without a valid session. |
+
+Handlers behind a session are wrapped in `Service.RequireSession` and read the
+actor with `auth.ActorFrom(ctx)`. `Actor.Scope()` is the `db.Scope` for
+`db.InTx`. Only professors and platform admins can log in so far (the lookup
+is `accounts` with `org_id IS NULL`); student login arrives with M1-T04.
+
+## Sessions
+
+- The token is 256 random bits, base64url, set in the cookie `kourassa_session`
+  (`HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain`, `Secure` unless
+  `COOKIE_SECURE=false`). Only its SHA-256 is stored (`sessions.token_hash`),
+  so a database read does not yield usable sessions.
+- **Sliding expiry:** `SESSION_TTL` (168 h) for professors and students,
+  `ADMIN_SESSION_TTL` (12 h) for the platform admin, counted from the last
+  use. A request extends the session and reissues the cookie, at most once a
+  minute. A platform admin who stays active is therefore not cut off at 12 h;
+  an idle one is. (A hard cap for admins can be added with impersonation,
+  M0-T20, which re-authenticates anyway.)
+- A session whose account is no longer `active` is rejected on the next
+  request. Expired rows are removed by the sweeper (M0-T09).
+- `sessions.active_org_id` starts as a student's org, or a professor's only
+  active membership; a professor with several (or none) starts without one and
+  picks through the org switcher (M0-T13).
+- CSRF: `SameSite=Lax` keeps the cookie off cross-site POSTs, and JSON
+  endpoints reject any other content type.
+
+## Passwords
+
+argon2id, 64 MiB, 2 passes, 1 lane, 16-byte salt, PHC string in
+`accounts.password_hash`. Parameters are read from the stored hash, so raising
+them later keeps old passwords valid (with a rehash on login, not done yet).
+At most `ARGON2_CONCURRENCY` (2) hashes run at once; others wait, bounded by
+the request context. A login for an unknown email still spends one hash, so
+timing does not reveal which emails exist. New passwords: 10 to 256 bytes
+(`auth.ValidatePassword`).
+
+## Rate limit and client IP
+
+Login attempts, successful or not, are limited per client IP to
+`LOGIN_RATE_PER_MIN` (10) in a sliding minute, in process memory (lost on
+restart). The client IP is the socket peer, or `X-Real-IP` when
+`TRUST_PROXY_HEADERS=true`: the web nginx sets that header from the real client
+address, so enable it only when the API is reachable solely through that proxy.
+Unset, every user behind the proxy shares one bucket.
+
+## Audit
+
+`auth.login`, `auth.logout`, `auth.login_failed` (meta `{reason}`: `unknown_account`,
+`no_password`, `bad_password`, `inactive`) and `auth.admin_seeded`, all with
+`org_id` NULL. Meta holds IDs and codes only: never the email tried, the
+password or the IP.
+
+## Seeding the platform admin
+
+`SEED_ADMIN_EMAIL` and `SEED_ADMIN_PASSWORD` (both or neither): at startup, and
+with `kourassa seed-admin`, an account of kind `platform_admin` is created if
+none has that email. An existing account is never touched, so a changed
+password in the environment does not reset anything. Password: at least 10
+characters.

@@ -196,3 +196,50 @@ func Pool(t testing.TB, url string) *pgxpool.Pool {
 	t.Cleanup(pool.Close) // registered after the drop, so it runs first
 	return pool
 }
+
+// APIRole is the restricted LOGIN role NewAPI connects as. Roles are
+// cluster-wide, so every test database shares it.
+const (
+	APIRole     = "kourassa_api_test"
+	apiPassword = "kourassa-api-test" // test-only throwaway
+)
+
+var (
+	apiRoleOnce sync.Once
+	apiRoleErr  error
+)
+
+// withUser returns rawURL with its credentials replaced.
+func withUser(rawURL, user, password string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return rawURL
+	}
+	u.User = url.UserPassword(user, password)
+	return u.String()
+}
+
+// NewAPI returns pools on one fresh, migrated database: owner (the schema
+// owner, RLS bypassed; seed with it) and api, which connects as the restricted
+// APIRole exactly like the production request pool (NOSUPERUSER NOBYPASSRLS,
+// member of kourassa_app). Run the code under test on api.
+func NewAPI(t testing.TB) (owner, api *pgxpool.Pool) {
+	t.Helper()
+	dbURL := URL(t)
+	apiRoleOnce.Do(func() {
+		// Lock in the shared base database, so concurrent test binaries do not
+		// race to create the cluster-wide role (advisory locks are per database).
+		ctx := context.Background()
+		base := Pool(t, BaseURL(t))
+		apiRoleErr = db.EnsureLoginRole(ctx, base, withUser(dbURL, APIRole, apiPassword))
+	})
+	if apiRoleErr != nil {
+		t.Fatalf("create %s: %v", APIRole, apiRoleErr)
+	}
+	owner = Pool(t, dbURL)
+	api = Pool(t, withUser(dbURL, APIRole, apiPassword))
+	if err := db.CheckRestricted(context.Background(), api); err != nil {
+		t.Fatal(err)
+	}
+	return owner, api
+}

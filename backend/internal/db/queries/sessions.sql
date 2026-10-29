@@ -1,7 +1,17 @@
 -- name: CreateSession :one
-INSERT INTO sessions (id, account_id, token_hash, expires_at, active_org_id)
-VALUES (@id, @account_id, @token_hash, @expires_at, sqlc.narg(active_org_id))
+INSERT INTO sessions (id, account_id, token_hash, expires_at, active_org_id, ip, user_agent, last_used_at)
+VALUES (@id, @account_id, @token_hash, @expires_at, sqlc.narg(active_org_id), sqlc.narg(ip), sqlc.narg(user_agent), @now)
 RETURNING *;
 
 -- name: GetSessionByTokenHash :one
-SELECT * FROM sessions WHERE token_hash = @token_hash AND expires_at > now();
+SELECT * FROM sessions WHERE token_hash = @token_hash AND expires_at > @now;
+
+-- Sliding expiry. Only when last_used_at is older than @touch_before, so a busy
+-- client does not write on every request; no row means nothing to refresh.
+-- name: TouchSession :one
+UPDATE sessions SET expires_at = @expires_at, last_used_at = @now
+WHERE id = @id AND last_used_at < @touch_before
+RETURNING expires_at;
+
+-- name: DeleteSession :execrows
+DELETE FROM sessions WHERE id = @id;

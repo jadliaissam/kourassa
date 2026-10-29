@@ -5,9 +5,14 @@ package httpx
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 )
+
+// maxJSONBody bounds a request body read by DecodeJSON.
+const maxJSONBody = 1 << 16
 
 // Error is an API error rendered as {"error":{"code":...,"message":...}}.
 type Error struct {
@@ -19,6 +24,19 @@ func (e *Error) Error() string { return e.Code + ": " + e.Message }
 
 // NotFound is a 404 with the given code.
 func NotFound(code string) *Error { return &Error{http.StatusNotFound, code, "not found"} }
+
+// BadRequest is a 400 with the given code and message.
+func BadRequest(code, message string) *Error { return &Error{http.StatusBadRequest, code, message} }
+
+// Unauthorized is a 401 with the given code.
+func Unauthorized(code string) *Error {
+	return &Error{http.StatusUnauthorized, code, "authentication required"}
+}
+
+// TooManyRequests is a 429 with code "rate_limited".
+func TooManyRequests() *Error {
+	return &Error{http.StatusTooManyRequests, "rate_limited", "too many requests, try again later"}
+}
 
 type errBody struct {
 	Error struct {
@@ -54,4 +72,23 @@ func JSON(w http.ResponseWriter, status int, v any) error {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	return json.NewEncoder(w).Encode(v)
+}
+
+// DecodeJSON reads the request body into v. The body must be
+// application/json, at most 64 KiB, hold one object and no unknown fields;
+// otherwise it returns a 400. Requiring the content type also keeps
+// cross-site HTML forms from reaching state-changing endpoints.
+func DecodeJSON(w http.ResponseWriter, r *http.Request, v any) error {
+	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
+		return BadRequest("bad_request", "expected application/json")
+	}
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(v); err != nil {
+		return BadRequest("bad_request", "invalid JSON body")
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return BadRequest("bad_request", "invalid JSON body")
+	}
+	return nil
 }

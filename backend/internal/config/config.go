@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"time"
 )
 
 // BuildRevision is the git sha baked in at build time:
@@ -25,6 +26,21 @@ type Config struct {
 	Revision    string // git sha served at /revision.txt
 	DatabaseURL string // DATABASE_URL: Postgres connection string (required)
 	DBMaxConns  int    // DB_MAX_CONNS: connection pool size
+
+	// APIDatabaseURL (API_DATABASE_URL) is the request pool's connection
+	// string: a non-superuser LOGIN role (created at startup from this URL),
+	// so RLS cannot be bypassed by a stray RESET ROLE. DatabaseURL then serves
+	// migrations and seeding only. Empty: the request pool uses DatabaseURL.
+	APIDatabaseURL string
+
+	SessionTTL        time.Duration // SESSION_TTL: sliding session lifetime (professors, students)
+	AdminSessionTTL   time.Duration // ADMIN_SESSION_TTL: sliding session lifetime (platform admin)
+	CookieSecure      bool          // COOKIE_SECURE: Secure flag on the session cookie (false only for http dev)
+	TrustProxyHeaders bool          // TRUST_PROXY_HEADERS: take the client IP from X-Real-IP (set by the web nginx)
+	LoginRatePerMin   int           // LOGIN_RATE_PER_MIN: login attempts per IP per minute
+	Argon2Concurrency int           // ARGON2_CONCURRENCY: password hashes computed at once (64 MiB each)
+	SeedAdminEmail    string        // SEED_ADMIN_EMAIL: platform admin created at startup when missing
+	SeedAdminPassword string        // SEED_ADMIN_PASSWORD: its password (only used to create the account)
 }
 
 // Addr is the listen address for net/http.
@@ -32,7 +48,11 @@ func (c Config) Addr() string { return ":" + strconv.Itoa(c.Port) }
 
 // Default returns the configuration used when no variable is set.
 func Default() Config {
-	return Config{Port: 8080, Revision: DefaultRevision, DBMaxConns: 10}
+	return Config{
+		Port: 8080, Revision: DefaultRevision, DBMaxConns: 10,
+		SessionTTL: 168 * time.Hour, AdminSessionTTL: 12 * time.Hour,
+		CookieSecure: true, LoginRatePerMin: 10, Argon2Concurrency: 2,
+	}
 }
 
 // Load returns Default() overlaid with the process environment. Empty
@@ -66,6 +86,18 @@ func (l *loader) config() (Config, error) {
 	c.Revision = l.str("REVISION", c.Revision)
 	c.DatabaseURL = l.required("DATABASE_URL", "a Postgres URL such as postgres://user:pass@host:5432/db")
 	c.DBMaxConns = l.intRange("DB_MAX_CONNS", c.DBMaxConns, 1, 1000)
+	c.APIDatabaseURL = l.str("API_DATABASE_URL", c.APIDatabaseURL)
+	c.SessionTTL = l.duration("SESSION_TTL", c.SessionTTL)
+	c.AdminSessionTTL = l.duration("ADMIN_SESSION_TTL", c.AdminSessionTTL)
+	c.CookieSecure = l.boolean("COOKIE_SECURE", c.CookieSecure)
+	c.TrustProxyHeaders = l.boolean("TRUST_PROXY_HEADERS", c.TrustProxyHeaders)
+	c.LoginRatePerMin = l.intRange("LOGIN_RATE_PER_MIN", c.LoginRatePerMin, 1, 10000)
+	c.Argon2Concurrency = l.intRange("ARGON2_CONCURRENCY", c.Argon2Concurrency, 1, 64)
+	c.SeedAdminEmail = l.str("SEED_ADMIN_EMAIL", c.SeedAdminEmail)
+	c.SeedAdminPassword = l.str("SEED_ADMIN_PASSWORD", c.SeedAdminPassword)
+	if (c.SeedAdminEmail == "") != (c.SeedAdminPassword == "") {
+		l.fail("SEED_ADMIN_EMAIL", errors.New("SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD must be set together"))
+	}
 	if BuildRevision != "" {
 		c.Revision = BuildRevision
 	}
@@ -101,6 +133,36 @@ func (l *loader) required(key, hint string) string {
 		l.fail(key, errors.New("required but not set; expected "+hint))
 	}
 	return v
+}
+
+// duration reads a Go duration such as 168h; it must be positive.
+func (l *loader) duration(key string, def time.Duration) time.Duration {
+	v, ok := l.lookup(key)
+	if !ok {
+		return def
+	}
+	d, err := time.ParseDuration(v)
+	if err == nil && d <= 0 {
+		err = errors.New("must be positive")
+	}
+	if err != nil {
+		l.fail(key, err)
+		return def
+	}
+	return d
+}
+
+func (l *loader) boolean(key string, def bool) bool {
+	v, ok := l.lookup(key)
+	if !ok {
+		return def
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		l.fail(key, err)
+		return def
+	}
+	return b
 }
 
 func (l *loader) port(key string, def int) int { return l.intRange(key, def, 1, 65535) }

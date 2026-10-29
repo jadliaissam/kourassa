@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 )
@@ -22,11 +23,15 @@ type Pinger interface {
 const healthzDBTimeout = 2 * time.Second
 
 // New returns the root handler for cfg, using database for health checks.
-func New(cfg config.Config, database Pinger) http.Handler {
+// authn serves the /app auth endpoints; nil leaves them out (health-only tests).
+func New(cfg config.Config, database Pinger, authn *auth.Service) http.Handler {
 	mux := http.NewServeMux()
 	mux.Handle("GET /livez", httpx.Handle(livez))
 	mux.Handle("GET /healthz", httpx.Handle(healthz(database)))
 	mux.Handle("GET /revision.txt", revision(cfg.Revision))
+	if authn != nil {
+		authn.Routes(mux)
+	}
 	return mux
 }
 
