@@ -255,27 +255,29 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] The seeded admin logs in through the deployed API (2026-10-29, `scripts/smoke.sh` with the seeded admin against 9a8f739: login, cookie flags incl. Secure, `/app/me`, logout, dead session). Production runs with `API_DATABASE_URL` (restricted `kourassa_api` role, password in `~/.kourassa/api_db_password`) and `TRUST_PROXY_HEADERS=true`.
   - [x] Tests are green for the login rate limit, cookie flags, sliding expiry and logout invalidation.
 
-**M0-T05 Authorization layer + isolation harness** · Depends: T04
+✅ **M0-T05 Authorization layer + isolation harness** · Depends: T04 — done 2026-10-29 (PR #10)
 - Scope:
   - Roles, `authorize(actor, resource, action)` choke point, platform-admin read-only guard (REST middleware + a reusable guard for WS writes).
   - Route registry that lists mutating routes.
   - IDOR/403 test harness.
   - "Every tenant query has org scope" lint test over the sqlc queries.
 - Carried from the M0-T04 review: (1) the `accounts` RLS policy lets any scope read, insert and update `org_id IS NULL` rows (forging an admin, or changing `kind`/`password_hash` of one's own row): tighten the write side or guard it in `authorize()`; (2) `auth.Resolve` trusts `sessions.active_org_id` without re-checking the professor's active membership, so a removed professor keeps org scope until the session ends; (3) add an Origin check to any future non-JSON mutating endpoint (uploads), since JSON-only content type is the only CSRF defense besides `SameSite=Lax`.
+- Deviations (M0-T05 review): the carried `accounts` item was closed with per-command policies and column grants (migration 00004) instead of only `authorize()`; impersonating actors get `READ ONLY` transactions as a database backstop, and impersonation sessions never slide; the Origin check applies to every mutating route (host comparison).
 - Accept:
-  - A test enumerates mutating routes and proves the admin is denied on academic ones.
-  - The lint test fails on a sample query without org scope.
+  - [x] A test enumerates mutating routes and proves the admin is denied on academic ones (`TestMutatingRoutesAdminDeniedOnAcademic`, `CheckRegistry`; production run 2026-10-29: login still works after migration 00004).
+  - [x] The lint test fails on a sample query without org scope (`TestScopeLintCatchesUnscopedQuery`).
 
-**M0-T06 Design tokens + UI kit base + layouts** · Depends: T01 · *(moved before any screen; see section 8, issue 2)*
+✅ **M0-T06 Design tokens + UI kit base + layouts** · Depends: T01 · *(moved before any screen; see section 8, issue 2)* — done 2026-10-29 (PR #9)
 - Scope:
   - oklch tokens, semantic aliases, shadows, dark mode before first paint, `tokens.test.ts`.
   - Kit: Button, Input, Select, Checkbox, Modal (native `<dialog>`), Drawer, Toast, Badge, Skeleton, Table, Tabs, EmptyState, each with a required `testId` and derived part IDs.
   - `AuthLayout`, `AppShell` (sidebar + bottom-bar variant), `PageHeader`.
   - Kit gallery route available in dev only.
+- Deviations (M0-T06 review): the shell's theme labels are French placeholders until M0-T07; Inter Variable and the Arabic font are not bundled yet (system font fallback); `tailwind-merge` joined the bundle (shell JS 110 KB gzip, CSS 6 KB); dark mode is set by the same-origin `public/theme-init.js` (CSP unchanged); dev-only gallery pages are guarded out of the production bundle by `check-bundle.mjs`.
 - Accept:
-  - Vitest per component, including no duplicate testids.
-  - The theme toggle works on the deployed shell.
-  - The tokens test fails on a raw color.
+  - [x] Vitest per component, including no duplicate testids (149 tests).
+  - [x] The theme toggle works on the deployed shell (2026-10-29, `ec96af6`: `shell-theme` toggle and `/theme-init.js` served, gallery code absent).
+  - [x] The tokens test fails on a raw color.
 
 **M0-T07 i18n + RTL + Arabic font + time formatting** · Depends: T06
 - Scope:
