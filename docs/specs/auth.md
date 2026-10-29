@@ -23,13 +23,15 @@ is `accounts` with `org_id IS NULL`); student login arrives with M1-T04.
   `COOKIE_SECURE=false`). Only its SHA-256 is stored (`sessions.token_hash`),
   so a database read does not yield usable sessions.
 - **Sliding expiry:** `SESSION_TTL` (168 h) for professors and students,
-  `ADMIN_SESSION_TTL` (12 h) for the platform admin, counted from the last
-  use. A request extends the session and reissues the cookie, at most once a
-  minute. A platform admin who stays active is therefore not cut off at 12 h;
-  an idle one is. (A hard cap for admins can be added with impersonation,
-  M0-T20, which re-authenticates anyway.)
+  counted from the last use: a request extends the session and reissues the
+  cookie, at most once a minute. The platform admin does **not** slide:
+  `ADMIN_SESSION_TTL` (12 h) runs from login, so a stolen admin cookie dies
+  after 12 h however it is used. Both TTLs must be at least 2 minutes.
+- Resolving a session is one transaction (session by token hash, then the
+  account under that account's scope, then the touch).
 - A session whose account is no longer `active` is rejected on the next
-  request. Expired rows are removed by the sweeper (M0-T09).
+  request. Logout deletes the row by token hash whatever the account's state, so
+  re-enabling an account never revives a session that was logged out. Expired rows are removed by the sweeper (M0-T09).
 - `sessions.active_org_id` starts as a student's org, or a professor's only
   active membership; a professor with several (or none) starts without one and
   picks through the org switcher (M0-T13).
@@ -48,7 +50,7 @@ timing does not reveal which emails exist. New passwords: 10 to 256 bytes
 
 ## Rate limit and client IP
 
-Login attempts, successful or not, are limited per client IP to
+Login attempts, successful or not, are limited per client IP (IPv6: per /64) to
 `LOGIN_RATE_PER_MIN` (10) in a sliding minute, in process memory (lost on
 restart). The client IP is the socket peer, or `X-Real-IP` when
 `TRUST_PROXY_HEADERS=true`: the web nginx sets that header from the real client
@@ -58,8 +60,8 @@ Unset, every user behind the proxy shares one bucket.
 ## Audit
 
 `auth.login`, `auth.logout`, `auth.login_failed` (meta `{reason}`: `unknown_account`,
-`no_password`, `bad_password`, `inactive`) and `auth.admin_seeded`, all with
-`org_id` NULL. Meta holds IDs and codes only: never the email tried, the
+`no_password`, `bad_hash`, `bad_password`, `inactive`) and `auth.admin_seeded`, all with
+`org_id` NULL. A failed attempt is audited even if the client disconnects mid-request. Meta holds IDs and codes only: never the email tried, the
 password or the IP.
 
 ## Seeding the platform admin

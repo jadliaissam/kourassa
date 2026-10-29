@@ -41,9 +41,20 @@ func EnsureLoginRole(ctx context.Context, owner *pgxpool.Pool, url string) error
 		if me := ""; tx.QueryRow(ctx, `SELECT current_user`).Scan(&me) == nil && me == name {
 			return fmt.Errorf("login role %q is the migrating user; the request role must be a different one", name)
 		}
+		// Never rewrite a role that is not already a plain login role: a wrong
+		// API_DATABASE_URL naming e.g. the superuser must not strip its rights.
+		var exists, super, bypass, login bool
+		err := tx.QueryRow(ctx, `SELECT true, rolsuper, rolbypassrls, rolcanlogin FROM pg_roles WHERE rolname = $1`, name).
+			Scan(&exists, &super, &bypass, &login)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		if exists && (super || bypass || !login) {
+			return fmt.Errorf("role %q exists and is a superuser, bypasses RLS or cannot log in; refusing to change it", name)
+		}
 		// format() quotes the identifier and the password literal server-side.
 		var stmt string
-		err := tx.QueryRow(ctx, `SELECT format(
+		err = tx.QueryRow(ctx, `SELECT format(
 			CASE WHEN EXISTS (SELECT FROM pg_roles WHERE rolname = $1)
 			     THEN 'ALTER ROLE %1$I LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD %2$L'
 			     ELSE 'CREATE ROLE %1$I LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD %2$L'

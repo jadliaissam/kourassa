@@ -1,7 +1,9 @@
 package httpx
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -38,5 +40,19 @@ func TestHandleInternalErrorHidesDetails(t *testing.T) {
 	rec := serve(func(http.ResponseWriter, *http.Request) error { return errors.New("db password leaked") })
 	if rec.Code != http.StatusInternalServerError || strings.Contains(rec.Body.String(), "leaked") {
 		t.Fatalf("%d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestHandleContextErrors(t *testing.T) {
+	// A disconnected client gets nothing; a deadline is a 503, not a logged 500.
+	canceled := serve(func(http.ResponseWriter, *http.Request) error { return fmt.Errorf("wait: %w", context.Canceled) })
+	if canceled.Body.Len() != 0 {
+		t.Errorf("canceled: wrote %q", canceled.Body.String())
+	}
+	deadline := serve(func(http.ResponseWriter, *http.Request) error {
+		return fmt.Errorf("wait: %w", context.DeadlineExceeded)
+	})
+	if deadline.Code != http.StatusServiceUnavailable || !strings.Contains(deadline.Body.String(), `"timeout"`) {
+		t.Errorf("deadline: %d %q", deadline.Code, deadline.Body.String())
 	}
 }

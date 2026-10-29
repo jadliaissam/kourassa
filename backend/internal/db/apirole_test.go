@@ -91,3 +91,22 @@ func TestEnsureLoginRoleRejectsBadInput(t *testing.T) {
 		}
 	}
 }
+
+// A wrong API_DATABASE_URL naming an existing superuser must not strip its
+// rights.
+func TestEnsureLoginRoleRefusesExistingPrivilegedRole(t *testing.T) {
+	url := testdb.URL(t)
+	owner := testdb.Pool(t, url)
+	name := "kourassa_su_" + strings.ReplaceAll(db.NewID().String(), "-", "")[20:]
+	if _, err := owner.Exec(ctx, "CREATE ROLE "+name+" LOGIN SUPERUSER"); err != nil {
+		t.Skipf("cannot create a superuser here: %v", err)
+	}
+	t.Cleanup(func() { _, _ = owner.Exec(context.Background(), "DROP ROLE IF EXISTS "+name) })
+	if err := db.EnsureLoginRole(ctx, owner, roleURL(url, name, "pw")); err == nil {
+		t.Fatal("EnsureLoginRole accepted an existing superuser")
+	}
+	var super bool
+	if err := owner.QueryRow(ctx, `SELECT rolsuper FROM pg_roles WHERE rolname = $1`, name).Scan(&super); err != nil || !super {
+		t.Errorf("superuser attribute changed: %v %v", super, err)
+	}
+}

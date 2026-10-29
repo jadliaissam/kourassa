@@ -11,7 +11,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"sync"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -61,13 +60,19 @@ func ValidatePassword(pw string) error {
 type Hasher struct {
 	slots chan struct{}
 
-	mu    sync.Mutex
-	dummy string // a valid hash of a throwaway password, computed on first use
+	dummy string // a valid hash of a throwaway password, for VerifyDummy
 }
 
 // NewHasher returns a Hasher that runs at most concurrency hashes at once.
 func NewHasher(concurrency int) *Hasher {
-	return &Hasher{slots: make(chan struct{}, max(concurrency, 1))}
+	h := &Hasher{slots: make(chan struct{}, max(concurrency, 1))}
+	// Computed up front, so no login pays for it (a timing signal).
+	d, err := h.Hash(context.Background(), "dummy password for timing")
+	if err != nil {
+		panic("auth: cannot compute the dummy hash: " + err.Error()) // crypto/rand failed
+	}
+	h.dummy = d
+	return h
 }
 
 func (h *Hasher) acquire(ctx context.Context) (release func(), err error) {
@@ -116,18 +121,7 @@ func (h *Hasher) Verify(ctx context.Context, password, encoded string) (bool, er
 // mismatch. Login calls it for unknown or password-less accounts, so response
 // time does not reveal which emails exist.
 func (h *Hasher) VerifyDummy(ctx context.Context, password string) error {
-	h.mu.Lock()
-	if h.dummy == "" {
-		d, err := h.Hash(ctx, "dummy password for timing")
-		if err != nil {
-			h.mu.Unlock()
-			return err
-		}
-		h.dummy = d
-	}
-	dummy := h.dummy
-	h.mu.Unlock()
-	_, err := h.Verify(ctx, password, dummy)
+	_, err := h.Verify(ctx, password, h.dummy)
 	return err
 }
 

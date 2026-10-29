@@ -88,7 +88,7 @@ func TestAuthDefaults(t *testing.T) {
 
 func TestLoadInvalidAuthSettings(t *testing.T) {
 	for _, c := range []struct{ key, val string }{
-		{"SESSION_TTL", "a week"}, {"SESSION_TTL", "0s"}, {"SESSION_TTL", "-1h"}, {"ADMIN_SESSION_TTL", "12"},
+		{"SESSION_TTL", "a week"}, {"SESSION_TTL", "0s"}, {"SESSION_TTL", "-1h"}, {"SESSION_TTL", "90s"}, {"ADMIN_SESSION_TTL", "1m"}, {"ADMIN_SESSION_TTL", "12"},
 		{"COOKIE_SECURE", "maybe"}, {"TRUST_PROXY_HEADERS", "2"},
 		{"LOGIN_RATE_PER_MIN", "0"}, {"ARGON2_CONCURRENCY", "0"}, {"ARGON2_CONCURRENCY", "65"},
 	} {

@@ -89,7 +89,7 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) error {
 	ip, haveIP := ClientIP(r, s.cfg.TrustProxyHeaders)
 	key := "unknown"
 	if haveIP {
-		key = ip.String()
+		key = LimitKey(ip)
 	}
 	if ok, retry := s.limiter.Allow(key); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retry.Seconds()))))
@@ -123,13 +123,7 @@ func (s *Service) login(w http.ResponseWriter, r *http.Request) error {
 func (s *Service) logout(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	if c, err := r.Cookie(CookieName); err == nil {
-		a, _, err := s.Resolve(r.Context(), c.Value)
-		switch {
-		case err == nil:
-			if err := s.Logout(r.Context(), a); err != nil {
-				return err
-			}
-		case !errors.Is(err, ErrNoSession):
+		if err := s.EndSession(r.Context(), c.Value); err != nil {
 			return err
 		}
 	}

@@ -70,6 +70,25 @@ func (q *Queries) DeleteSession(ctx context.Context, id uuid.UUID) (int64, error
 	return result.RowsAffected(), nil
 }
 
+const deleteSessionByTokenHash = `-- name: DeleteSessionByTokenHash :one
+DELETE FROM sessions WHERE token_hash = $1
+RETURNING id, account_id
+`
+
+type DeleteSessionByTokenHashRow struct {
+	ID        uuid.UUID
+	AccountID uuid.UUID
+}
+
+// Logout by token, regardless of the account's state, so a disabled account's
+// session cannot come back to life when the account is re-enabled.
+func (q *Queries) DeleteSessionByTokenHash(ctx context.Context, tokenHash []byte) (DeleteSessionByTokenHashRow, error) {
+	row := q.db.QueryRow(ctx, deleteSessionByTokenHash, tokenHash)
+	var i DeleteSessionByTokenHashRow
+	err := row.Scan(&i.ID, &i.AccountID)
+	return i, err
+}
+
 const getSessionByTokenHash = `-- name: GetSessionByTokenHash :one
 SELECT id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason, ip, user_agent, created_at, last_used_at FROM sessions WHERE token_hash = $1 AND expires_at > $2
 `

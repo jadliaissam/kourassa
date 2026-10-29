@@ -260,6 +260,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Route registry that lists mutating routes.
   - IDOR/403 test harness.
   - "Every tenant query has org scope" lint test over the sqlc queries.
+- Carried from the M0-T04 review: (1) the `accounts` RLS policy lets any scope read, insert and update `org_id IS NULL` rows (forging an admin, or changing `kind`/`password_hash` of one's own row): tighten the write side or guard it in `authorize()`; (2) `auth.Resolve` trusts `sessions.active_org_id` without re-checking the professor's active membership, so a removed professor keeps org scope until the session ends; (3) add an Origin check to any future non-JSON mutating endpoint (uploads), since JSON-only content type is the only CSRF defense besides `SameSite=Lax`.
 - Accept:
   - A test enumerates mutating routes and proves the admin is denied on academic ones.
   - The lint test fails on a sample query without org scope.

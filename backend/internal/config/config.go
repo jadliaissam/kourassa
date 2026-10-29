@@ -89,6 +89,14 @@ func (l *loader) config() (Config, error) {
 	c.APIDatabaseURL = l.str("API_DATABASE_URL", c.APIDatabaseURL)
 	c.SessionTTL = l.duration("SESSION_TTL", c.SessionTTL)
 	c.AdminSessionTTL = l.duration("ADMIN_SESSION_TTL", c.AdminSessionTTL)
+	for _, t := range []struct {
+		key string
+		d   time.Duration
+	}{{"SESSION_TTL", c.SessionTTL}, {"ADMIN_SESSION_TTL", c.AdminSessionTTL}} {
+		if t.d < 2*time.Minute {
+			l.fail(t.key, errors.New("must be at least 2m"))
+		}
+	}
 	c.CookieSecure = l.boolean("COOKIE_SECURE", c.CookieSecure)
 	c.TrustProxyHeaders = l.boolean("TRUST_PROXY_HEADERS", c.TrustProxyHeaders)
 	c.LoginRatePerMin = l.intRange("LOGIN_RATE_PER_MIN", c.LoginRatePerMin, 1, 10000)

@@ -71,6 +71,16 @@ func (l *Limiter) gc(now time.Time) {
 	}
 }
 
+// LimitKey is the rate-limit bucket of ip: the address for IPv4, the /64 for
+// IPv6 (one subscriber typically controls a whole /64, so per-address buckets
+// would be free for an attacker).
+func LimitKey(ip netip.Addr) string {
+	if ip.Is6() {
+		return netip.PrefixFrom(ip, 64).Masked().String()
+	}
+	return ip.String()
+}
+
 // ClientIP is the address the request came from. With trustProxy it is the
 // X-Real-IP set by the web nginx (the only way in), otherwise the socket peer.
 // ok is false when no valid address is found.

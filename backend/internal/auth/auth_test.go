@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -417,20 +418,23 @@ func TestSlidingExpiry(t *testing.T) {
 	}
 }
 
-func TestAdminSessionIsShorter(t *testing.T) {
+// The admin session ends 12 h after login, however active the admin is.
+func TestAdminSessionDoesNotSlide(t *testing.T) {
 	e := newEnv(t)
 	e.account(db.RolePlatformAdmin, "admin@example.test", testPassword)
 	c := sessionCookie(t, e.login("admin@example.test", testPassword))
 	if want := int((12 * time.Hour).Seconds()); c.MaxAge != want {
 		t.Errorf("admin cookie Max-Age %d, want %d", c.MaxAge, want)
 	}
-	e.now = e.now.Add(11 * time.Hour)
-	if rec := e.me(c); rec.Code != http.StatusOK {
-		t.Fatalf("after 11 h: %d", rec.Code)
+	for range 3 { // active every 3 h
+		e.now = e.now.Add(3 * time.Hour)
+		if rec := e.me(c); rec.Code != http.StatusOK || len(rec.Result().Cookies()) != 0 {
+			t.Fatalf("at %s: %d, cookies %v", e.now.Format(time.TimeOnly), rec.Code, rec.Result().Cookies())
+		}
 	}
-	e.now = e.now.Add(13 * time.Hour)
+	e.now = e.now.Add(3*time.Hour + time.Minute) // 12 h 1 min after login
 	if rec := e.me(c); rec.Code != http.StatusUnauthorized {
-		t.Errorf("idle for 13 h: %d, want 401", rec.Code)
+		t.Errorf("after 12 h: %d, want 401", rec.Code)
 	}
 }
 
@@ -465,6 +469,63 @@ func TestLogout(t *testing.T) {
 	for _, ck := range []*http.Cookie{c, nil} {
 		if rec := e.do("POST", "/app/auth/logout", "", withCookie(ck)); rec.Code != http.StatusNoContent {
 			t.Errorf("repeat logout: %d", rec.Code)
+		}
+	}
+}
+
+// Logout deletes the row even when Resolve would refuse the session, so
+// re-enabling the account does not bring the session back.
+func TestLogoutOfDisabledAccountDeletesSession(t *testing.T) {
+	e := newEnv(t)
+	prof := e.account(db.RoleProfessor, "p@example.test", testPassword)
+	c := sessionCookie(t, e.login("p@example.test", testPassword))
+	if _, err := e.owner.Exec(context.Background(), `UPDATE accounts SET status = 'disabled' WHERE id = $1`, prof.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.do("POST", "/app/auth/logout", "", withCookie(c)); rec.Code != http.StatusNoContent {
+		t.Fatalf("logout: %d", rec.Code)
+	}
+	if _, err := e.owner.Exec(context.Background(), `UPDATE accounts SET status = 'active' WHERE id = $1`, prof.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.me(c); rec.Code != http.StatusUnauthorized {
+		t.Errorf("session came back after re-enabling: %d", rec.Code)
+	}
+}
+
+// A client that disconnects mid-login must not make the failed attempt
+// unaudited.
+func TestFailedLoginAuditedAfterClientCancel(t *testing.T) {
+	e := newEnv(t)
+	e.account(db.RoleProfessor, "p@example.test", testPassword)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	e.svc.auditLoginFailure(ctx, nil, "unknown_account")
+	if a := e.auditActions(); len(a) != 1 || a[0] != "auth.login_failed" {
+		t.Errorf("audit after a cancelled context: %v", a)
+	}
+}
+
+// A corrupt stored hash fails like a wrong password instead of a 500.
+func TestMalformedStoredHashIsAFailedLogin(t *testing.T) {
+	e := newEnv(t)
+	prof := e.account(db.RoleProfessor, "p@example.test", testPassword)
+	if _, err := e.owner.Exec(context.Background(), `UPDATE accounts SET password_hash = 'garbage' WHERE id = $1`, prof.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := e.login("p@example.test", testPassword); rec.Code != http.StatusUnauthorized || errorCode(t, rec) != "invalid_credentials" {
+		t.Errorf("malformed hash: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestLimitKey(t *testing.T) {
+	for in, want := range map[string]string{
+		"192.0.2.1":               "192.0.2.1",
+		"2001:db8:1:2:aaaa::1":    "2001:db8:1:2::/64",
+		"2001:db8:1:2:bbbb::ffff": "2001:db8:1:2::/64", // same /64, same bucket
+	} {
+		if got := LimitKey(netip.MustParseAddr(in)); got != want {
+			t.Errorf("LimitKey(%s) = %s, want %s", in, got, want)
 		}
 	}
 }

@@ -148,10 +148,17 @@ func (s *Service) Login(ctx context.Context, email, password string, c Client) (
 		}
 	} else {
 		ok, err := s.hasher.Verify(ctx, password, *acct.PasswordHash)
-		if err != nil {
+		if errors.Is(err, errBadHash) { // corrupt row: fail like any other, after the same work
+			slog.ErrorContext(ctx, "stored password hash is malformed", "account", acct.ID)
+			if err := s.hasher.VerifyDummy(ctx, password); err != nil {
+				return Session{}, Actor{}, err
+			}
+			reason = "bad_hash"
+		} else if err != nil {
 			return Session{}, Actor{}, fmt.Errorf("verify password of %s: %w", acct.ID, err)
 		}
 		switch {
+		case reason != "":
 		case !ok:
 			reason = "bad_password"
 		case acct.Status != "active":
@@ -227,39 +234,44 @@ func (s *Service) auditLoginFailure(ctx context.Context, acct *dbq.Account, reas
 	if acct != nil {
 		target = &acct.ID
 	}
-	err := db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) error {
-		return insertAudit(ctx, dbq.New(tx), nil, "auth.login_failed", target, map[string]any{"reason": reason})
+	// Detached from the request: a client that disconnects mid-login must not
+	// turn a counted attempt into an unaudited one.
+	actx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	err := db.InTx(actx, s.pool, db.Scope{}, func(tx pgx.Tx) error {
+		return insertAudit(actx, dbq.New(tx), nil, "auth.login_failed", target, map[string]any{"reason": reason})
 	})
 	if err != nil {
 		slog.ErrorContext(ctx, "audit login failure", "err", err)
 	}
 }
 
-// Resolve returns the actor behind a session token, extending the session
-// (sliding expiry) at most once per touchInterval. Refreshed is the new
-// expiry when it was extended, so the caller can reissue the cookie.
+// Resolve returns the actor behind a session token, in one transaction. A
+// non-admin session is extended (sliding expiry) at most once per
+// touchInterval; refreshed is then the new expiry, so the caller can reissue
+// the cookie. A platform admin session does not slide: it ends
+// ADMIN_SESSION_TTL after login.
 func (s *Service) Resolve(ctx context.Context, token string) (a Actor, refreshed *time.Time, err error) {
 	if token == "" {
 		return a, nil, ErrNoSession
 	}
 	now := s.now()
-	var sess dbq.Session
-	err = db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) (err error) {
-		sess, err = dbq.New(tx).GetSessionByTokenHash(ctx, dbq.GetSessionByTokenHashParams{TokenHash: hashToken(token), Now: now})
-		return err
-	})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return a, nil, ErrNoSession
-	}
-	if err != nil {
-		return a, nil, err
-	}
-	scope := db.Scope{AccountID: sess.AccountID}
-	if sess.ActiveOrgID != nil {
-		scope.OrgID = *sess.ActiveOrgID
-	}
-	err = db.InTx(ctx, s.pool, scope, func(tx pgx.Tx) error {
+	err = db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) error {
 		q := dbq.New(tx)
+		sess, err := q.GetSessionByTokenHash(ctx, dbq.GetSessionByTokenHashParams{TokenHash: hashToken(token), Now: now})
+		if err != nil {
+			return err
+		}
+		// Narrow the transaction to the session's account before reading it
+		// (the accounts policy admits a student row only by id or org).
+		org := ""
+		if sess.ActiveOrgID != nil {
+			org = sess.ActiveOrgID.String()
+		}
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.org_id', $1, true), set_config('app.account_id', $2, true)`,
+			org, sess.AccountID.String()); err != nil {
+			return err
+		}
 		acct, err := q.GetAccount(ctx, sess.AccountID)
 		if err != nil {
 			return err
@@ -267,8 +279,14 @@ func (s *Service) Resolve(ctx context.Context, token string) (a Actor, refreshed
 		if acct.Status != "active" {
 			return ErrNoSession
 		}
-		a = actorOf(acct, scope.OrgID)
+		a = actorOf(acct, uuid.Nil)
+		if sess.ActiveOrgID != nil {
+			a = actorOf(acct, *sess.ActiveOrgID)
+		}
 		a.SessionID = sess.ID
+		if acct.Kind == db.RolePlatformAdmin {
+			return nil
+		}
 		exp, err := q.TouchSession(ctx, dbq.TouchSessionParams{
 			ID: sess.ID, ExpiresAt: now.Add(s.ttl(acct.Kind)), Now: now, TouchBefore: now.Add(-touchInterval),
 		})
@@ -278,20 +296,28 @@ func (s *Service) Resolve(ctx context.Context, token string) (a Actor, refreshed
 		refreshed = &exp
 		return err
 	})
-	if errors.Is(err, pgx.ErrNoRows) { // the account row is gone or hidden
+	if errors.Is(err, pgx.ErrNoRows) { // no live session, or the account row is hidden
 		return Actor{}, nil, ErrNoSession
 	}
 	return a, refreshed, err
 }
 
-// Logout ends the actor's session.
-func (s *Service) Logout(ctx context.Context, a Actor) error {
-	return db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
+// EndSession deletes the session behind token, whatever the state of its
+// account. An unknown token is not an error.
+func (s *Service) EndSession(ctx context.Context, token string) error {
+	if token == "" {
+		return nil
+	}
+	return db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) error {
 		q := dbq.New(tx)
-		if _, err := q.DeleteSession(ctx, a.SessionID); err != nil {
+		row, err := q.DeleteSessionByTokenHash(ctx, hashToken(token))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil
+		}
+		if err != nil {
 			return err
 		}
-		return insertAudit(ctx, q, &a.AccountID, "auth.logout", &a.AccountID, map[string]any{"session": a.SessionID})
+		return insertAudit(ctx, q, &row.AccountID, "auth.logout", &row.AccountID, map[string]any{"session": row.ID})
 	})
 }
 

@@ -15,3 +15,9 @@ RETURNING expires_at;
 
 -- name: DeleteSession :execrows
 DELETE FROM sessions WHERE id = @id;
+
+-- Logout by token, regardless of the account's state, so a disabled account's
+-- session cannot come back to life when the account is re-enabled.
+-- name: DeleteSessionByTokenHash :one
+DELETE FROM sessions WHERE token_hash = @token_hash
+RETURNING id, account_id;

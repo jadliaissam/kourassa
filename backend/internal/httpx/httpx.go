@@ -3,6 +3,7 @@
 package httpx
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -57,7 +58,13 @@ func Handle(h HandlerFunc) http.Handler {
 			return
 		}
 		var he *Error
-		if !errors.As(err, &he) {
+		switch {
+		case errors.As(err, &he):
+		case errors.Is(err, context.Canceled):
+			return // the client went away; nobody reads a response
+		case errors.Is(err, context.DeadlineExceeded):
+			he = &Error{http.StatusServiceUnavailable, "timeout", "the server is busy, try again"}
+		default:
 			slog.ErrorContext(r.Context(), "handler error", "method", r.Method, "path", r.Pattern, "err", err)
 			he = &Error{http.StatusInternalServerError, "internal", "internal error"}
 		}
