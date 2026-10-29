@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -147,6 +148,13 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 	}
 	if len(got) != len(want) {
 		t.Errorf("registered routes %v; update this list with the new route's access class", got)
+	}
+	// The Origin check covers public mutating routes too (CheckRegistry skips them).
+	for _, p := range []string{"/app/auth/login", "/app/auth/logout"} {
+		rec := authztest.Request(mux, "POST", p, "", nil, "Origin", "https://evil.example")
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "bad_origin") {
+			t.Errorf("POST %s with a foreign Origin: %d %s", p, rec.Code, rec.Body)
+		}
 	}
 	// Logout works under impersonation, and ends that session only.
 	if rec := authztest.Request(mux, "POST", "/app/auth/logout", "", world.ImpersonatingA); rec.Code != http.StatusNoContent {

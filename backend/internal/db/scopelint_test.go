@@ -18,17 +18,48 @@ import (
 // says so with a `-- scope-exempt: <reason>` line right after its `-- name:` line.
 
 var (
-	tableRef    = regexp.MustCompile(`(?i)\b(?:from|join|into|update)\s+(?:only\s+)?([a-z_][a-z0-9_]*)`)
-	sqlComment  = regexp.MustCompile(`--[^\n]*`)
-	exemptMark  = regexp.MustCompile(`(?m)^--\s*scope-exempt:(.*)$`)
-	queryHeader = regexp.MustCompile(`(?m)^--\s*name:\s*(\w+)`)
+	sqlLineComment  = regexp.MustCompile(`--[^\n]*`)
+	sqlBlockComment = regexp.MustCompile(`(?s)/\*.*?\*/`)
+	exemptMark      = regexp.MustCompile(`(?m)^--\s*scope-exempt:(.*)$`)
+	queryHeader     = regexp.MustCompile(`(?m)^--\s*name:\s*(\w+)`)
+	// A FROM list (comma separated), and the other places a table is named.
+	fromList  = regexp.MustCompile(`(?is)\bfrom\b(.*?)(?:\bwhere\b|\bgroup\b|\border\b|\blimit\b|\bjoin\b|\bunion\b|\breturning\b|\bon\b|;|\)|$)`)
+	tableName = regexp.MustCompile(`(?i)^\s*(?:only\s+)?(?:[a-z_][a-z0-9_]*\.)?([a-z_][a-z0-9_]*)`)
+	tableKw   = regexp.MustCompile(`(?i)\b(?:join|into|update|using)\s+(?:only\s+)?(?:[a-z_][a-z0-9_]*\.)?([a-z_][a-z0-9_]*)`)
 )
 
 // scopeColumn maps each RLS table to the column its queries must mention.
 type scopeColumn map[string]string
 
+// touchedTables lists the tables of a (comment-free, unquoted) query body.
+func touchedTables(body string) []string {
+	var out []string
+	for _, m := range fromList.FindAllStringSubmatch(body, -1) {
+		for part := range strings.SplitSeq(m[1], ",") {
+			if t := tableName.FindStringSubmatch(part); t != nil {
+				out = append(out, strings.ToLower(t[1]))
+			}
+		}
+	}
+	for _, m := range tableKw.FindAllStringSubmatch(body, -1) {
+		out = append(out, strings.ToLower(m[1]))
+	}
+	return out
+}
+
+// scopeUses counts the places in body where col scopes a row: compared in a
+// predicate (col =, <>, IN, IS, = ANY) or listed as an INSERT column. A mention
+// in a select list or RETURNING clause does not count.
+func scopeUses(body, col string) int {
+	pred := regexp.MustCompile(`(?i)\b` + col + `\b\s*(?:=|<>|!=|\bin\b|\bis\b)`)
+	insert := regexp.MustCompile(`(?is)\binsert\s+into\s+[\w.]+\s*\([^)]*\b` + col + `\b`)
+	return len(pred.FindAllString(body, -1)) + len(insert.FindAllString(body, -1))
+}
+
 // checkScope returns one message per query in src (the text of a queries
 // file) that touches a scoped table without its scope column or an exemption.
+// A query that touches several scoped tables needs the column at least once
+// per table (it cannot tell which alias each use belongs to).
 func checkScope(file, src string, scoped scopeColumn) []string {
 	idx := queryHeader.FindAllStringSubmatchIndex(src, -1)
 	var out []string
@@ -44,18 +75,20 @@ func checkScope(file, src string, scoped scopeColumn) []string {
 			}
 			continue
 		}
-		body := sqlComment.ReplaceAllString(block, "")
+		body := sqlBlockComment.ReplaceAllString(block, " ")
+		body = strings.ReplaceAll(sqlLineComment.ReplaceAllString(body, ""), `"`, "")
+		byCol := map[string][]string{}
 		seen := map[string]bool{}
-		for _, t := range tableRef.FindAllStringSubmatch(body, -1) {
-			table := strings.ToLower(t[1])
-			col, ok := scoped[table]
-			if !ok || seen[table] {
-				continue
+		for _, table := range touchedTables(body) {
+			if col, ok := scoped[table]; ok && !seen[table] {
+				seen[table] = true
+				byCol[col] = append(byCol[col], table)
 			}
-			seen[table] = true
-			if !regexp.MustCompile(`(?i)\b` + col + `\b`).MatchString(body) {
-				out = append(out, file+": "+name+": touches "+table+" without "+col+
-					" (add the filter, or `-- scope-exempt: <reason>` after the name line)")
+		}
+		for col, tables := range byCol {
+			if scopeUses(body, col) < len(tables) {
+				out = append(out, file+": "+name+": touches "+strings.Join(tables, ", ")+" without filtering or setting "+col+
+					" (add it, or `-- scope-exempt: <reason>` after the name line)")
 			}
 		}
 	}
@@ -134,6 +167,18 @@ func TestScopeLintCatchesUnscopedQuery(t *testing.T) {
 		{"exempt with reason", "-- name: G :one\n-- scope-exempt: by primary key, RLS limits it\nSELECT * FROM classes WHERE id = @id;", 0},
 		{"exempt without reason", "-- name: G :one\n-- scope-exempt:\nSELECT * FROM classes WHERE id = @id;", 1},
 		{"second query in the file is checked", "-- name: A :one\nSELECT * FROM classes WHERE org_id = @o;\n\n-- name: B :one\nSELECT * FROM classes WHERE id = @id;", 1},
+		{"schema-qualified table", "-- name: Q :one\nSELECT * FROM public.classes WHERE id = @id;", 1},
+		{"quoted table", "-- name: Q :one\nSELECT * FROM \"classes\" WHERE id = @id;", 1},
+		{"second table in a FROM list", "-- name: Q :many\nSELECT * FROM sessions, classes WHERE sessions.id = @id;", 1},
+		{"DELETE USING", "-- name: Q :exec\nDELETE FROM sessions USING classes WHERE sessions.id = @id;", 1},
+		{"org_id only selected", "-- name: Q :one\nSELECT org_id FROM classes WHERE id = @id;", 1},
+		{"org_id only returned", "-- name: Q :one\nUPDATE classes SET title = @t WHERE id = @id RETURNING org_id;", 1},
+		{"org_id in a block comment", "-- name: Q :one\n/* org_id */ SELECT * FROM classes WHERE id = @id;", 1},
+		{"one org_id for two scoped tables", "-- name: Q :many\nSELECT * FROM classes c JOIN audit_log a ON a.id = c.id WHERE c.org_id = @o;", 1},
+		{"org_id for each scoped table", "-- name: Q :many\nSELECT * FROM classes c JOIN audit_log a ON a.id = c.id WHERE c.org_id = @o AND a.org_id = @o;", 0},
+		{"org_id = ANY", "-- name: Q :many\nSELECT * FROM classes WHERE org_id IN (@a, @b);", 0},
+		{"CTE body is checked", "-- name: Q :many\nWITH x AS (SELECT id FROM classes WHERE id = @id) SELECT * FROM x;", 1},
+		{"insert select", "-- name: Q :exec\nINSERT INTO sessions (id) SELECT id FROM classes;", 1},
 		{"exemption does not leak to the next query", "-- name: A :one\n-- scope-exempt: reason\nSELECT * FROM classes WHERE id = @id;\n\n-- name: B :one\nSELECT * FROM audit_log WHERE id = @id;", 1},
 	}
 	for _, c := range cases {

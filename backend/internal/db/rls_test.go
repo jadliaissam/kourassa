@@ -8,6 +8,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jadliaissam/kourassa/backend/internal/db"
@@ -504,6 +505,27 @@ func TestAccountsWritePolicies(t *testing.T) {
 			t.Errorf("own row: SET %s: %v, want a permission error", col, err)
 		}
 	}
+	// A student cannot touch a classmate (same org), a professor of the org can.
+	s1, err := dbq.New(pool).CreateAccount(ctx, dbq.CreateAccountParams{ID: db.NewID(), Kind: db.RoleStudent, OrgID: &a.Org.ID, Email: "s1@acctw.test", DisplayName: "S1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := dbq.New(pool).CreateAccount(ctx, dbq.CreateAccountParams{ID: db.NewID(), Kind: db.RoleStudent, OrgID: &a.Org.ID, Email: "s2@acctw.test", DisplayName: "S2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	student2 := db.Scope{OrgID: a.Org.ID, AccountID: s2.ID, Role: db.RoleStudent}
+	for _, sql := range []string{`UPDATE accounts SET password_hash = 'x' WHERE id = $1`, `DELETE FROM accounts WHERE id = $1`} {
+		if n, err := exec(student2, sql, s1.ID); n != 0 || (err != nil && !testdb.IsPermissionDenied(err)) {
+			t.Errorf("student vs classmate: %q: %d rows, %v", sql, n, err)
+		}
+	}
+	if n, err := exec(student2, `UPDATE accounts SET display_name = 'mine' WHERE id = $1`, s2.ID); n != 1 || err != nil {
+		t.Errorf("student updates itself: %d rows, %v", n, err)
+	}
+	if n, err := exec(profA, `UPDATE accounts SET status = 'disabled' WHERE id = $1`, s1.ID); n != 1 || err != nil {
+		t.Errorf("professor updates a student of the org: %d rows, %v", n, err)
+	}
 	// Inserts: no admin forgery from a professor or from no scope at all.
 	for name, s := range map[string]db.Scope{"professor": profA, "no scope": {}, "student": {OrgID: a.Org.ID, Role: db.RoleStudent}} {
 		if err := insert(s, db.RolePlatformAdmin, nil); !testdb.IsPermissionDenied(err) {
@@ -532,5 +554,27 @@ func TestAccountsWritePolicies(t *testing.T) {
 	}
 	if n, _ := exec(adminScope, `UPDATE accounts SET status = 'disabled' WHERE org_id IS NOT NULL`); n != 0 {
 		t.Errorf("admin updated %d student rows", n)
+	}
+}
+
+func TestReadOnlyScope(t *testing.T) {
+	pool := testdb.New(t)
+	tn := testdb.NewTenant(t, pool, "readonly")
+	s := tn.Scope()
+	s.ReadOnly = true
+	err := db.InTx(ctx, pool, s, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `UPDATE accounts SET display_name = 'x' WHERE id = $1`, tn.Professor.ID); err == nil {
+			t.Error("write succeeded in a read-only scope")
+		} else if pe := new(pgconn.PgError); !errors.As(err, &pe) || pe.Code != "25006" {
+			t.Errorf("write error %v, want read_only_sql_transaction (25006)", err)
+		}
+		return nil
+	})
+	_ = err // the transaction is aborted by the failed statement; only the error code matters
+	var n int
+	if err := db.InTx(ctx, pool, s, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM org_memberships WHERE org_id = $1`, tn.Org.ID).Scan(&n)
+	}); err != nil || n != 1 {
+		t.Errorf("read in a read-only scope: %d, %v", n, err)
 	}
 }

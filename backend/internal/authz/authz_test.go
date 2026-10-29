@@ -335,7 +335,8 @@ func TestGuard(t *testing.T) {
 // Every HTTP route must go through authz.Registry, so none can skip the
 // access class, the Origin check or the impersonation guard.
 func TestNoRoutesOutsideRegistry(t *testing.T) {
-	direct := regexp.MustCompile(`\b(mux|http|srv|server|router)\.(Handle|HandleFunc)\(`)
+	// Any Handle/HandleFunc call except httpx.Handle (the adapter) and reg.Handle (the registry).
+	direct := regexp.MustCompile(`\b([A-Za-z_][\w.]*)\.(Handle|HandleFunc)\(`)
 	var offenders []string
 	err := filepath.WalkDir("../..", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
@@ -348,8 +349,10 @@ func TestNoRoutesOutsideRegistry(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if direct.Match(src) {
-			offenders = append(offenders, path)
+		for _, m := range direct.FindAllSubmatch(src, -1) {
+			if r := string(m[1]); r != "httpx" && r != "reg" {
+				offenders = append(offenders, path+": "+string(m[0]))
+			}
 		}
 		return nil
 	})

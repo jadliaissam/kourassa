@@ -48,6 +48,14 @@ registered with `authz.AllowDuringImpersonation()` (none yet; logout is
 read) are writes: a handler that does that must be a mutating route, or call
 `Authorize(..., Update)` before writing.
 
+As a backstop in the database, `Actor.Scope()` sets `db.Scope.ReadOnly` for an
+impersonating actor, so `db.InTx` opens a `READ ONLY` transaction and Postgres
+rejects any write (SQLSTATE 25006), including a "read that writes" that slipped
+past the route classification. Anything legitimately written during
+impersonation (the audit trail of the support session, M0-T20) uses its own
+non-read-only scope. An impersonation session never slides: it ends at its fixed
+expiry.
+
 **WebSocket writes** use the same function: before handling a message that
 writes, call `authz.Guard(actor, authz.Academic, true, false)` (adjust the access
 class), and `authz.Authorize` for the resource. They are evaluated per message,
@@ -92,8 +100,11 @@ membership, the read-only class predicate for student writes).
 ## Query scope lint
 
 `TestQueriesCarryOrgScope` (`internal/db/scopelint_test.go`) reads the sqlc
-query files and fails on any query that touches a table with RLS without naming
-`org_id` (or `owner_id` for professor-owned tables). A query that is safe for
+query files and fails on any query that touches a table with RLS (found through
+FROM lists, JOIN, INTO, UPDATE, USING; schema-qualified and quoted names
+included) without filtering or setting `org_id` (`owner_id` for professor-owned
+tables): a mention in a select list or RETURNING does not count, and a query
+touching several scoped tables needs the column once per table. A query that is safe for
 another reason adds `-- scope-exempt: <reason>` right after its `-- name:` line.
 The test also runs the check on sample queries to prove it can fail.
 

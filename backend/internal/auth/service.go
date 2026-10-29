@@ -66,7 +66,7 @@ func (a Actor) Impersonating() bool { return a.ImpersonatorID != uuid.Nil }
 
 // Scope is the transaction scope for db.InTx.
 func (a Actor) Scope() db.Scope {
-	return db.Scope{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Role: a.Kind}
+	return db.Scope{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Role: a.Kind, ReadOnly: a.Impersonating()}
 }
 
 // Client describes the connection a login came from, stored on the session.
@@ -263,8 +263,8 @@ func (s *Service) auditLoginFailure(ctx context.Context, acct *dbq.Account, reas
 // Resolve returns the actor behind a session token, in one transaction. A
 // non-admin session is extended (sliding expiry) at most once per
 // touchInterval; refreshed is then the new expiry, so the caller can reissue
-// the cookie. A platform admin session does not slide: it ends
-// ADMIN_SESSION_TTL after login.
+// the cookie. A platform admin session does not slide (it ends ADMIN_SESSION_TTL
+// after login), nor does an impersonation session.
 func (s *Service) Resolve(ctx context.Context, token string) (a Actor, refreshed *time.Time, err error) {
 	if token == "" {
 		return a, nil, ErrNoSession
@@ -312,8 +312,8 @@ func (s *Service) Resolve(ctx context.Context, token string) (a Actor, refreshed
 				a.ActiveOrgID = uuid.Nil
 			}
 		}
-		if acct.Kind == db.RolePlatformAdmin {
-			return nil
+		if acct.Kind == db.RolePlatformAdmin || sess.ImpersonatorID != nil {
+			return nil // fixed lifetime: admin sessions and impersonation never slide
 		}
 		exp, err := q.TouchSession(ctx, dbq.TouchSessionParams{
 			ID: sess.ID, ExpiresAt: now.Add(s.ttl(acct.Kind)), Now: now, TouchBefore: now.Add(-touchInterval),

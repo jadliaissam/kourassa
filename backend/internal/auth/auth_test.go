@@ -687,3 +687,40 @@ func TestRemovedMembershipDropsOrgScope(t *testing.T) {
 		}
 	}
 }
+
+// An impersonation session keeps its fixed lifetime however active it is, and
+// its actor's scope is read-only at the database.
+func TestImpersonationSessionDoesNotSlide(t *testing.T) {
+	e := newEnv(t)
+	prof := e.account(db.RoleProfessor, "p@example.test", testPassword)
+	admin := e.account(db.RolePlatformAdmin, "root@example.test", testPassword)
+	exp := e.now.Add(time.Hour)
+	if _, err := e.owner.Exec(context.Background(), `INSERT INTO sessions (id, account_id, token_hash, expires_at, impersonator_id, impersonation_reason, last_used_at)
+		VALUES ($1, $2, sha256('imp-token'::bytea), $3, $4, 'support', $5)`, db.NewID(), prof.ID, exp, admin.ID, e.now); err != nil {
+		t.Fatal(err)
+	}
+	c := &http.Cookie{Name: CookieName, Value: "imp-token"}
+	e.now = e.now.Add(10 * time.Minute)
+	rec := e.me(c)
+	if rec.Code != http.StatusOK || len(rec.Result().Cookies()) != 0 {
+		t.Fatalf("me: %d cookies %v", rec.Code, rec.Result().Cookies())
+	}
+	var got time.Time
+	if err := e.owner.QueryRow(context.Background(), `SELECT expires_at FROM sessions WHERE token_hash = sha256('imp-token'::bytea)`).Scan(&got); err != nil || !got.Equal(exp) {
+		t.Errorf("expiry %v (err %v), want unchanged %v", got, err, exp)
+	}
+	a, _, err := e.svc.Resolve(context.Background(), "imp-token")
+	if err != nil || !a.Impersonating() || a.ImpersonatorID != admin.ID || a.AccountID != prof.ID {
+		t.Fatalf("actor %+v, %v", a, err)
+	}
+	if !a.Scope().ReadOnly {
+		t.Error("an impersonating actor's scope is not read-only")
+	}
+	if (Actor{Kind: db.RoleProfessor}).Scope().ReadOnly {
+		t.Error("a normal actor's scope is read-only")
+	}
+	e.now = e.now.Add(time.Hour)
+	if rec := e.me(c); rec.Code != http.StatusUnauthorized {
+		t.Errorf("after its fixed lifetime: %d, want 401", rec.Code)
+	}
+}

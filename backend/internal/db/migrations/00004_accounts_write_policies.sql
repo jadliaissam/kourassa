@@ -7,7 +7,8 @@
 --           acceptance, authorized by the invite token in the app); inside an
 --           org scope: a student of that org. Never a platform_admin row
 --           unless the scope is the platform admin's.
---   update/delete  the account itself, a student of the scoped org, or (platform
+--   update/delete  the account itself, a student of the scoped org (professor
+--           scope only: a student cannot touch a classmate), or (platform
 --           admin) a global row. A password reset runs in the account's own
 --           scope after the reset token is verified.
 -- Column grants stop an account from changing id, kind, org_id or created_at.
@@ -25,13 +26,13 @@ CREATE POLICY account_insert ON accounts FOR INSERT TO kourassa_app
     OR (org_id IS NOT NULL AND kind = 'student' AND org_id = app_org_id()));
 
 CREATE POLICY account_update ON accounts FOR UPDATE TO kourassa_app
-  USING (id = app_account_id() OR (org_id IS NOT NULL AND org_id = app_org_id())
+  USING (id = app_account_id() OR (org_id IS NOT NULL AND org_id = app_org_id() AND app_role() = 'professor')
          OR (org_id IS NULL AND app_role() = 'platform_admin'))
-  WITH CHECK (id = app_account_id() OR (org_id IS NOT NULL AND org_id = app_org_id())
+  WITH CHECK (id = app_account_id() OR (org_id IS NOT NULL AND org_id = app_org_id() AND app_role() = 'professor')
          OR (org_id IS NULL AND app_role() = 'platform_admin'));
 
 CREATE POLICY account_delete ON accounts FOR DELETE TO kourassa_app
-  USING (id = app_account_id() OR (org_id IS NOT NULL AND org_id = app_org_id())
+  USING (id = app_account_id() OR (org_id IS NOT NULL AND org_id = app_org_id() AND app_role() = 'professor')
          OR (org_id IS NULL AND app_role() = 'platform_admin'));
 
 REVOKE UPDATE ON accounts FROM kourassa_app;

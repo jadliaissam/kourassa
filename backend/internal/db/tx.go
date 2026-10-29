@@ -26,6 +26,10 @@ type Scope struct {
 	OrgID     uuid.UUID // sessions.active_org_id (or the student's org)
 	AccountID uuid.UUID
 	Role      string // one of the Role* constants
+	// ReadOnly runs the transaction as READ ONLY, so Postgres itself rejects any
+	// write (SQLSTATE 25006). Impersonation sessions use it: it backstops the
+	// authz rule for "reads that write".
+	ReadOnly bool
 }
 
 func setting(id uuid.UUID) string {
@@ -44,7 +48,7 @@ func setting(id uuid.UUID) string {
 // Every request-path query runs through InTx. Using the pool directly runs as
 // the owner and bypasses RLS: that is for migrations, startup and tests only.
 func InTx(ctx context.Context, pool *pgxpool.Pool, s Scope, fn func(pgx.Tx) error) error {
-	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{}, func(tx pgx.Tx) error {
+	return pgx.BeginTxFunc(ctx, pool, pgx.TxOptions{AccessMode: accessMode(s.ReadOnly)}, func(tx pgx.Tx) error {
 		// set_config('role', r, true) is SET LOCAL ROLE r.
 		if _, err := tx.Exec(ctx, `SELECT set_config('role', $1, true),
 			set_config('app.org_id', $2, true),
@@ -55,4 +59,11 @@ func InTx(ctx context.Context, pool *pgxpool.Pool, s Scope, fn func(pgx.Tx) erro
 		}
 		return fn(tx)
 	})
+}
+
+func accessMode(readOnly bool) pgx.TxAccessMode {
+	if readOnly {
+		return pgx.ReadOnly
+	}
+	return pgx.ReadWrite
 }

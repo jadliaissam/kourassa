@@ -58,6 +58,8 @@ Rules for the scope:
   `set_config(..., false)`) outlives the transaction and leaks to the next
   user of the pooled connection.
 
+`Scope.ReadOnly` opens the transaction `READ ONLY` (impersonation).
+
 Unset or empty settings read as NULL, and `org_id = NULL` is never true, so
 a transaction without an org scope sees no org-scoped rows and cannot write
 any. Work that happens before a scope exists (login by email, session lookup
@@ -95,8 +97,9 @@ Policies in place:
     (invite acceptance, authorized by the invite token in the app); a student
     row inside the scoped org. Never a `platform_admin` row outside the admin's
     own scope.
-  - *update / delete*: the account itself, a student of the scoped org, or (platform
-    admin) a global row. A password reset runs in the account's own scope after
+  - *update / delete*: the account itself, a student of the scoped org (only from a
+    professor scope: a student cannot touch a classmate), or (platform admin) a
+    global row. A password reset runs in the account's own scope after
     the reset token is verified.
   - *column grants*: `kourassa_app` may update profile, credential and status
     columns only, not `id`, `kind`, `org_id` or `created_at`.

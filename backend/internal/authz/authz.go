@@ -39,7 +39,11 @@ const (
 )
 
 func (a Access) String() string {
-	return [...]string{"public", "self", "platform", "academic", "professor", "student"}[a]
+	names := [...]string{"public", "self", "platform", "academic", "professor", "student"}
+	if a < 0 || int(a) >= len(names) {
+		return "unknown"
+	}
+	return names[a]
 }
 
 // Permits reports whether an account of this kind may use the access class.
