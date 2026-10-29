@@ -29,7 +29,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M0-T01 | Repo scaffold + PR checks | done 2026-10-29 (PR #1) |
 | M0-T02 ★ | Deploy pipeline (hello world live) | done 2026-10-29 (PRs #2, #3; tag `pilot-v0.0`) |
 | M0-T03 | DB foundation + RLS pattern | done 2026-10-29 (PR #5) |
-| M0-T04 | Auth core (password + sessions) | todo |
+| M0-T04 | Auth core (password + sessions) | done 2026-10-29 (PR #7) |
 | M0-T05 | Authorization layer + isolation harness | todo |
 | M0-T06 | Design tokens + UI kit base + layouts | todo |
 | M0-T07 | i18n + RTL + Arabic font + time formatting | todo |

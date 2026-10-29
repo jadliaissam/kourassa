@@ -243,16 +243,17 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] RLS on/off parity test and cross-tenant skeleton are green.
   - [x] A query run without `app.org_id` returns no tenant rows.
 
-**M0-T04 Auth core (password + sessions)** · Depends: T03 · Needs: G9
+✅ **M0-T04 Auth core (password + sessions)** · Depends: T03 · Needs: G9 — done 2026-10-29 (PR #7)
 - Carried from the M0-T03 review (decide/do before request-path queries): (1) the request pool must connect as a non-superuser LOGIN role (`kourassa_api`: NOSUPERUSER, NOBYPASSRLS, member of `kourassa_app`) with its own `DATABASE_URL`; the superuser URL is used only for migrations (needs one new CapRover env var, set by the assistant). Until then no string-built SQL and no parameterless `Exec`/`Query` in request code. (2) `accounts` holds org-scoped student PII: enable RLS (`org_id IS NULL OR org_id = app_org_id() OR id = app_account_id()`) with pre-scope login lookups through a narrow `SECURITY DEFINER` function, or extend the org-scope lint to `accounts` (see `docs/specs/db-tenancy.md`, known gaps).
 - Scope:
   - argon2id with a bounded worker pool, hashed session tokens in an httpOnly Secure SameSite=Lax cookie, 7-day sliding TTL (`SESSION_TTL`); platform-admin sessions `ADMIN_SESSION_TTL=12h`.
   - `POST /app/auth/login|logout`, `GET /app/me`, `RequireSession`, in-process rate limiter.
   - `kourassa seed-admin` command reading `SEED_ADMIN_EMAIL/PASSWORD`.
   - Audit on login failures (IDs only).
+- Deviations (M0-T04 review): the platform-admin session does **not** slide (a fixed 12 h from login); the `accounts` pre-scope lookups use RLS with `org_id IS NULL` visible to every scope instead of a `SECURITY DEFINER` function; `API_DATABASE_URL` is optional (dev falls back to `DATABASE_URL` with a warning).
 - Accept:
-  - The seeded admin logs in through the deployed API.
-  - Tests are green for the login rate limit, cookie flags, sliding expiry and logout invalidation.
+  - [x] The seeded admin logs in through the deployed API (2026-10-29, `scripts/smoke.sh` with the seeded admin against 9a8f739: login, cookie flags incl. Secure, `/app/me`, logout, dead session). Production runs with `API_DATABASE_URL` (restricted `kourassa_api` role, password in `~/.kourassa/api_db_password`) and `TRUST_PROXY_HEADERS=true`.
+  - [x] Tests are green for the login rate limit, cookie flags, sliding expiry and logout invalidation.
 
 **M0-T05 Authorization layer + isolation harness** · Depends: T04
 - Scope:
