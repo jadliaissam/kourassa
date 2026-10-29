@@ -17,4 +17,4 @@
 ## Demo checklist
 - [x] Open the URL: both versions equal the latest `main` sha.
 - [x] Red CI blocks the deploy (the deploy job runs only when `ci-ok` succeeded).
-- [ ] Rollback to the previous sha performed once and recorded in `docs/ops/rollback.md`.
+- [x] Rollback to the previous sha performed once and recorded in `docs/ops/rollback.md`.
