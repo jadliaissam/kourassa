@@ -1,0 +1,212 @@
+import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
+import { Button } from '../ui/Button'
+import { cn } from '../ui/cn'
+import { Drawer } from '../ui/Drawer'
+import { Icon, type IconName } from '../ui/Icon'
+
+export interface NavItem {
+  /** Used in test ids (`...-item-${id}`); kebab-case. */
+  id: string
+  label: string
+  href: string
+  icon?: IconName
+}
+
+interface AppShellProps {
+  /**
+   * data-testid of the root. Sidebar variant: `-sidebar`, `-sidebar-nav`,
+   * `-sidebar-item-${id}`, `-topbar`, `-menu`, `-drawer` (+ `-drawer-item-${id}`),
+   * `-main`. Tabbar variant: `-tabbar`, `-tabbar-item-${id}`, `-main`.
+   */
+  testId: string
+  /**
+   * `sidebar`: sidebar on laptops, top bar with a drawer on phones (professors
+   * and admin). `tabbar`: bottom tab bar on every size (students:
+   * Classes · Grades · Me).
+   */
+  variant: 'sidebar' | 'tabbar'
+  brand: string
+  nav: NavItem[]
+  activeId: string
+  /** Called on a plain click of a nav link; when set, the browser navigation is prevented (SPA routing). */
+  onNavigate?: (item: NavItem) => void
+  /** Accessible names. */
+  labels: { nav: string; menu: string; close: string }
+  /** Bottom of the sidebar / drawer: account menu, language and theme switches. */
+  sidebarFooter?: ReactNode
+  /** Phone top bar, inline end. */
+  topbarActions?: ReactNode
+  children: ReactNode
+}
+
+function isPlainClick(e: MouseEvent) {
+  return e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey
+}
+
+interface NavLinksProps {
+  testId: string
+  nav: NavItem[]
+  activeId: string
+  label: string
+  onNavigate?: (item: NavItem) => void
+  layout: 'list' | 'tabs'
+}
+
+/** The nav links, as a vertical list (sidebar, drawer) or a row of icon tabs (bottom bar). */
+function NavLinks({ testId, nav, activeId, label, onNavigate, layout }: NavLinksProps) {
+  return (
+    <nav
+      data-testid={testId}
+      aria-label={label}
+      className={layout === 'tabs' ? 'grid grid-flow-col auto-cols-fr' : 'flex flex-col gap-1'}
+    >
+      {nav.map((item) => {
+        const active = item.id === activeId
+        return (
+          <a
+            key={item.id}
+            data-testid={`${testId}-item-${item.id}`}
+            href={item.href}
+            aria-current={active ? 'page' : undefined}
+            onClick={(e) => {
+              if (onNavigate && isPlainClick(e)) {
+                e.preventDefault()
+                onNavigate(item)
+              }
+            }}
+            className={cn(
+              'flex items-center gap-3 rounded-md text-sm font-medium transition-colors duration-100',
+              layout === 'tabs' ? 'min-h-14 flex-col justify-center gap-1 px-2 text-xs' : 'px-3 py-2.5',
+              active ? 'bg-brand-subtle text-brand' : 'text-fg-muted hover:bg-surface-muted hover:text-fg',
+            )}
+          >
+            {item.icon && <Icon testId={`${testId}-item-${item.id}-icon`} name={item.icon} />}
+            <span data-testid={`${testId}-item-${item.id}-label`}>{item.label}</span>
+          </a>
+        )
+      })}
+    </nav>
+  )
+}
+
+export function AppShell({
+  testId,
+  variant,
+  brand,
+  nav,
+  activeId,
+  onNavigate,
+  labels,
+  sidebarFooter,
+  topbarActions,
+  children,
+}: AppShellProps) {
+  const [menuOpen, setMenuOpen] = useState(false)
+  const navigate = (item: NavItem) => {
+    setMenuOpen(false)
+    onNavigate?.(item)
+  }
+
+  // Tell fixed overlays (the toast viewport) how much room the bottom tab bar
+  // takes: its 3.5rem items, the 1px border and the device safe area.
+  useEffect(() => {
+    if (variant !== 'tabbar') return
+    const root = document.documentElement
+    root.style.setProperty('--bottom-bar-height', 'calc(3.5rem + 1px + env(safe-area-inset-bottom))')
+    return () => {
+      root.style.removeProperty('--bottom-bar-height')
+    }
+  }, [variant])
+
+  if (variant === 'tabbar') {
+    return (
+      <div data-testid={testId} className="min-h-dvh bg-canvas text-fg">
+        <main data-testid={`${testId}-main`} className="mx-auto w-full max-w-3xl p-4 pb-28">
+          {children}
+        </main>
+        <div
+          data-testid={`${testId}-tabbar-wrap`}
+          className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] shadow-md"
+        >
+          <NavLinks
+            testId={`${testId}-tabbar`}
+            nav={nav}
+            activeId={activeId}
+            label={labels.nav}
+            onNavigate={onNavigate}
+            layout="tabs"
+          />
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div data-testid={testId} className="min-h-dvh bg-canvas text-fg lg:flex">
+      <aside
+        data-testid={`${testId}-sidebar`}
+        className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col gap-6 border-e border-border bg-surface p-4 lg:flex"
+      >
+        <span data-testid={`${testId}-sidebar-brand`} className="px-3 text-xl font-semibold tracking-tight text-brand">
+          {brand}
+        </span>
+        <NavLinks
+          testId={`${testId}-sidebar-nav`}
+          nav={nav}
+          activeId={activeId}
+          label={labels.nav}
+          onNavigate={onNavigate}
+          layout="list"
+        />
+        {sidebarFooter && (
+          <div data-testid={`${testId}-sidebar-footer`} className="mt-auto flex flex-col gap-3">
+            {sidebarFooter}
+          </div>
+        )}
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col" data-testid={`${testId}-column`}>
+        <header
+          data-testid={`${testId}-topbar`}
+          className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-border bg-surface px-3 lg:hidden"
+        >
+          <Button testId={`${testId}-menu`} variant="ghost" size="icon" aria-label={labels.menu} onClick={() => setMenuOpen(true)}>
+            <Icon testId={`${testId}-menu-icon`} name="menu" />
+          </Button>
+          <span data-testid={`${testId}-topbar-brand`} className="flex-1 text-lg font-semibold tracking-tight text-brand">
+            {brand}
+          </span>
+          {topbarActions}
+        </header>
+        <main data-testid={`${testId}-main`} className="mx-auto w-full max-w-6xl flex-1 p-4 lg:p-8">
+          {children}
+        </main>
+      </div>
+
+      <Drawer
+        testId={`${testId}-drawer`}
+        open={menuOpen}
+        onClose={() => setMenuOpen(false)}
+        title={brand}
+        closeLabel={labels.close}
+        side="start"
+      >
+        <div data-testid={`${testId}-drawer-content`} className="flex h-full flex-col gap-6">
+          <NavLinks
+            testId={`${testId}-drawer-nav`}
+            nav={nav}
+            activeId={activeId}
+            label={labels.nav}
+            onNavigate={navigate}
+            layout="list"
+          />
+          {sidebarFooter && (
+            <div data-testid={`${testId}-drawer-footer`} className="mt-auto flex flex-col gap-3">
+              {sidebarFooter}
+            </div>
+          )}
+        </div>
+      </Drawer>
+    </div>
+  )
+}

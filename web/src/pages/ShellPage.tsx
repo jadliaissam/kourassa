@@ -1,4 +1,8 @@
 import { useQuery } from '@tanstack/react-query'
+import { ThemeToggle } from '../ui/ThemeToggle'
+
+// Placeholder copy until the i18n runtime (M0-T07) replaces it.
+const THEME_LABELS = { group: 'Thème', light: 'Clair', dark: 'Sombre', system: 'Système' }
 
 /** Git sha of this web build, baked in by Vite (`dev` outside an image build). */
 function webRevision(): string {
@@ -34,6 +38,7 @@ export function ShellPage() {
           {apiLabel}
         </dd>
       </dl>
+      <ThemeToggle testId="shell-theme" labels={THEME_LABELS} />
     </main>
   )
 }

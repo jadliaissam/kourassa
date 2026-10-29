@@ -1,0 +1,43 @@
+import { cn } from './cn'
+
+// 24x24 stroke icons (Lucide-style geometry), one path each.
+const PATHS = {
+  close: 'M18 6 6 18M6 6l12 12',
+  menu: 'M4 6h16M4 12h16M4 18h16',
+  sun: 'M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41',
+  moon: 'M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z',
+  monitor: 'M3 5h18v11H3ZM8 21h8M12 16v5',
+  check: 'm5 12 5 5L20 7',
+  chevronDown: 'm6 9 6 6 6-6',
+  inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6Z',
+  classes: 'M4 19.5V5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2.5ZM4 19.5A2 2 0 0 1 6 17.5h14',
+  grades: 'M5 21V10M12 21V3M19 21v-7',
+  me: 'M20 21a8 8 0 1 0-16 0M12 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z',
+} as const
+
+export type IconName = keyof typeof PATHS
+
+interface IconProps {
+  testId: string
+  name: IconName
+  className?: string
+}
+
+/** Decorative icon (hidden from assistive tech); the path is `${testId}-path`. */
+export function Icon({ testId, name, className }: IconProps) {
+  return (
+    <svg
+      data-testid={testId}
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={cn('size-5 shrink-0', className)}
+    >
+      <path data-testid={`${testId}-path`} d={PATHS[name]} />
+    </svg>
+  )
+}
