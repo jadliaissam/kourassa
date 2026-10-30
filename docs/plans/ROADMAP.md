@@ -40,7 +40,7 @@ Performance targets are goals that are reported each milestone. They are not CI 
 - **Layout:** `backend/` · `web/` (`web/eslint-rules/` for custom lint) · `scripts/` (`smoke.sh`, `restore-drill.sh`, `loadtest/`) · `docs/{plans,specs,releases}/` · `docker-compose.dev.yml` (Postgres 17 + MinIO as the local S3 stand-in) · `Makefile` · `.github/workflows/` · one `captain-definition` per service.
 
 ### 2.2 Deploy and operations
-- **CapRover on one VPS** (2 GB, owner decision; Round 67) with apps `kourassa-api` (distroless image), `kourassa-web` (nginx: serves the SPA, proxies `/app` and the WS same-origin, strict CSP/HSTS, brotli, immutable hashed assets) and `kourassa-db` (Postgres 17 with a persistent volume). WebSocket support is on for api and web. There is no MinIO on the server.
+- **CapRover on one VPS** (2 GB, owner decision; Round 67; the API runs with `GOMEMLIMIT=400MiB`, Round 74) with apps `kourassa-api` (distroless image), `kourassa-web` (nginx: serves the SPA, proxies `/app` and the WS same-origin, strict CSP/HSTS, brotli, immutable hashed assets) and `kourassa-db` (Postgres 17 with a persistent volume). WebSocket support is on for api and web. There is no MinIO on the server.
 - **CI/CD from day 1.** Every PR runs `backend.yml` (gofmt, vet, sqlc drift, `go test -race` against Postgres, env completeness, image build) and `web.yml` (ESLint `--max-warnings 0` including the testid rule, typecheck, Vitest, build, bundle budget). A merge to `main` pushes `ghcr.io/<owner>/kourassa-{api,web}:<sha>`, runs `caprover deploy --imageName`, polls `/revision.txt` until the new sha is live, then runs `scripts/smoke.sh`. On failure it stops and prints the previous sha. `e2e.yml` runs Playwright against the deployed URL after each deploy and nightly. Required status checks protect `main`.
 - **Rollback:** redeploy the previous image sha. Because migrations are expand/contract, the old binary still works on the new schema.
 - **Storage:** **Cloudflare R2 with two buckets.** `kourassa-files` holds app files under a scoped token, with CORS for PUT/GET from the app origin. The backup bucket has its own restricted token and a 30-day lifecycle. Code reaches files through a Go `Store` interface with one S3-compatible implementation. Uploads use presigned PUT with the signed `Content-Length`/`Content-Type`. Downloads use short-lived presigned GET issued after an authorization check. Allowed: documents, images and archives (env limits, overridable per org). No video upload; videos are embedded only.
@@ -135,7 +135,7 @@ Performance targets are goals that are reported each milestone. They are not CI 
   - The custom ESLint rule in `web/eslint-rules/` flags missing and duplicate literal IDs, and a Vitest helper asserts no duplicates in a rendered screen.
   - The attributes stay in production builds.
   - Playwright selects only with `getByTestId`.
-- **Bundle budget:** 200 KB gzip JS / 40 KB CSS for the app shell, enforced in CI. Heavy features are separate lazy chunks with their own reported sizes: Markdown editor, QR renderer, QR scanner, charts (hand-rolled SVG preferred). Routes are code-split and prefetched on intent.
+- **Bundle budget:** 350 KB gzip JS / 60 KB CSS for the app shell, enforced in CI (raised from 200/40 by the owner, Round 74). Heavy features are separate lazy chunks with their own reported sizes: Markdown editor, QR renderer, QR scanner, charts (hand-rolled SVG preferred). Routes are code-split and prefetched on intent.
 - **Layouts:** `AuthLayout`, `AppShell` (sidebar on laptop; for students a **bottom tab bar Classes · Grades · Me**, mirrored in RTL), `PageHeader`. Skeletons match the final layout. Long lists are virtualized.
 - The UI is optimistic and reconciled by the server ack or event, with no polling.
 
@@ -205,7 +205,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - [ ] Admin home shows backup freshness, R2 usage, DB size, sha, WS connections and pending onboarding, and updates live.
 - [ ] Cross-tenant, RLS parity, IDOR and read-only-admin suites are green. WS reconnect and resume work.
 - [ ] A nightly backup is in R2 and a restore to a scratch DB is recorded in `docs/`.
-- [ ] `go test -race`, Vitest, WS protocol tests and the Playwright smoke pass. Bundle is within 200 KB JS / 40 KB CSS.
+- [ ] `go test -race`, Vitest, WS protocol tests and the Playwright smoke pass. Bundle is within 350 KB JS / 60 KB CSS.
 
 ✅ **M0-T01 Repo scaffold + PR checks** · Depends: — · Needs: G1, G10, H1 — done 2026-10-29 (PR #1)
 - Scope:
