@@ -514,11 +514,11 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] The header shows on every signed-in page in fr/ar, light/dark; the org switcher, theme and language work from it.
   - [x] Collapsing and expanding keeps every page usable; the state survives a reload; Vitest and an e2e cover the toggle (`header.spec.ts`, green on production 2026-10-30).
 
-🔄 **M1-T01b Header order and full-width pages** · Depends: T01a · *(owner rules, Round 81)*
+✅ **M1-T01b Header order and full-width pages** · Depends: T01a · *(owner rules, Round 81)* — done 2026-10-30 (PR #52)
 - Scope: the org switcher moves to the header's start, opposite the language, theme and user controls; the signed-in shells' main area uses the full width (no `max-w-6xl` column), the student shell's too.
 - Accept:
-  - The switcher is in the header's start area, not among the user controls (Vitest).
-  - On a 1280 px window the page fills the width beside the sidebar, expanded or collapsed (e2e `header.spec.ts`).
+  - [x] The switcher is in the header's start area, not among the user controls (Vitest).
+  - [x] On a 1280 px window the page fills the width beside the sidebar, expanded or collapsed (e2e `header.spec.ts`).
 
 **M1-T02 Classes + class page shell** · Depends: T01, M0-T11
 - Scope:
