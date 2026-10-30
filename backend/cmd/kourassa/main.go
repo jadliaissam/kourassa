@@ -36,6 +36,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/adminhome"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
+	"github.com/jadliaissam/kourassa/backend/internal/courses"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/invites"
@@ -248,7 +249,7 @@ func run(ctx context.Context) error {
 	// its own, stop them too.
 	bctx, stopBackground := context.WithCancel(ctx)
 	bgDone := bg.start(bctx)
-	err = serve(ctx, ln, server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool, fs), Files: fs, Academic: academic.New(pool), Invites: invites.New(pool, invites.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, Auth: authn}), Professors: professors.New(pool), Realtime: hub, AdminHome: adminhome.New(pool, cfg.Revision, hub.Connections)}), hub.Shutdown)
+	err = serve(ctx, ln, server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool, fs), Files: fs, Academic: academic.New(pool), Invites: invites.New(pool, invites.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, Auth: authn}), Professors: professors.New(pool), Realtime: hub, AdminHome: adminhome.New(pool, cfg.Revision, hub.Connections), Courses: courses.New(pool)}), hub.Shutdown)
 	stopBackground()
 	select {
 	case <-bgDone:

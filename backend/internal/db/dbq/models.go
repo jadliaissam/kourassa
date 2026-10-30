@@ -51,6 +51,16 @@ type AuditLog struct {
 	Meta           []byte
 }
 
+type Course struct {
+	ID          uuid.UUID
+	OwnerID     uuid.UUID
+	Title       string
+	Description string
+	Language    string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
 type Event struct {
 	ID        uuid.UUID
 	Topic     string

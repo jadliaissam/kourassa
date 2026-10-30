@@ -28,7 +28,8 @@ test('a professor accepts an invite, joins a second org and switches between the
 
   // The admin home, left open, counts the acceptance live (admin.home_changed
   // on the admin's socket; no reload).
-  await expect(page.getByTestId('admin-home-stat-accepted-value')).toHaveText(String(accepted + 1))
+  // At least this acceptance: other journeys may accept invites meanwhile.
+  await expect.poll(async () => Number(await page.getByTestId('admin-home-stat-accepted-value').textContent())).toBeGreaterThan(accepted)
 
   // A second org: the existing professor joins without a password and sees the switcher.
   await prof.goto(`/invite#${await invite(page, orgB, email)}`)

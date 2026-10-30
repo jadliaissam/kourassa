@@ -809,3 +809,66 @@ func TestReadOnlyScope(t *testing.T) {
 		t.Errorf("read in a read-only scope: %d, %v", n, err)
 	}
 }
+
+// Courses (M1-T01) are their owner's only: another professor, a student and
+// the platform admin outside impersonation see nothing, in any org scope;
+// nobody writes a course for another owner, and requests cannot delete one.
+func TestCoursesPolicies(t *testing.T) {
+	pool := testdb.New(t)
+	a, b := testdb.NewTenant(t, pool, "courses-a"), testdb.NewTenant(t, pool, "courses-b")
+	c, err := dbq.New(pool).CreateCourse(ctx, dbq.CreateCourseParams{ID: db.NewID(), OwnerID: a.Professor.ID, Title: "Algo", Language: "fr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	visible := func(s db.Scope) bool {
+		t.Helper()
+		var n int
+		mustInTx(t, pool, s, func(_ *dbq.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, "SELECT count(*) FROM courses WHERE id = $1", c.ID).Scan(&n)
+		})
+		return n == 1
+	}
+	if !visible(a.Scope()) || !visible(db.Scope{AccountID: a.Professor.ID, Role: db.RoleProfessor}) {
+		t.Error("the owner does not see their course")
+	}
+	for name, s := range map[string]db.Scope{
+		"other professor":          b.Scope(),
+		"other professor, A's org": {OrgID: a.Org.ID, AccountID: b.Professor.ID, Role: db.RoleProfessor},
+		"student":                  {OrgID: a.Org.ID, AccountID: db.NewID(), Role: db.RoleStudent},
+		"platform admin":           {AccountID: db.NewID(), Role: db.RolePlatformAdmin},
+		"admin in A's org":         {OrgID: a.Org.ID, AccountID: db.NewID(), Role: db.RolePlatformAdmin},
+		"no scope":                 {},
+	} {
+		if visible(s) {
+			t.Errorf("%s sees A's course", name)
+		}
+	}
+	err = inTx(t, pool, b.Scope(), func(q *dbq.Queries, _ pgx.Tx) error {
+		_, err := q.CreateCourse(ctx, dbq.CreateCourseParams{ID: db.NewID(), OwnerID: a.Professor.ID, Title: "x", Language: "fr"})
+		return err
+	})
+	if !testdb.IsPermissionDenied(err) {
+		t.Errorf("insert for another owner: %v", err)
+	}
+	mustInTx(t, pool, b.Scope(), func(_ *dbq.Queries, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, "UPDATE courses SET title = 'x' WHERE id = $1", c.ID)
+		if err == nil && tag.RowsAffected() != 0 {
+			t.Error("another professor updated A's course")
+		}
+		return err
+	})
+	err = inTx(t, pool, a.Scope(), func(_ *dbq.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, "DELETE FROM courses WHERE id = $1", c.ID)
+		return err
+	})
+	if !testdb.IsPermissionDenied(err) {
+		t.Errorf("delete by the owner: %v", err)
+	}
+	err = inTx(t, pool, a.Scope(), func(_ *dbq.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, "UPDATE courses SET owner_id = $2 WHERE id = $1", c.ID, b.Professor.ID)
+		return err
+	})
+	if !testdb.IsPermissionDenied(err) {
+		t.Errorf("owner change: %v", err)
+	}
+}
