@@ -4,7 +4,6 @@ package professors
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
@@ -15,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jadliaissam/kourassa/backend/internal/adminhome"
 	"github.com/jadliaissam/kourassa/backend/internal/audit"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
@@ -269,26 +269,14 @@ func (s *Service) setStatus(status string) handler {
 			if err := audit.Platform(r.Context(), q, a, action, "account", p.ID, meta); err != nil {
 				return err
 			}
+			// The admin home's professor counters (M0-T23).
+			if err := adminhome.Notify(r.Context(), tx, "professor"); err != nil {
+				return err
+			}
 			p.Status = status
 		}
 		return httpx.JSON(w, http.StatusOK, map[string]Professor{"professor": {p.ID, p.Email, p.DisplayName, p.Status, p.LastSeenAt, p.CreatedAt}})
 	}
-}
-
-// Entry is one row of the audit view. Meta holds IDs, numbers and codes only.
-type Entry struct {
-	ID             uuid.UUID       `json:"id"`
-	At             time.Time       `json:"at"`
-	Action         string          `json:"action"`
-	OrgID          *uuid.UUID      `json:"org_id"`
-	OrgName        *string         `json:"org_name"`
-	ActorID        *uuid.UUID      `json:"actor_id"`
-	ActorEmail     *string         `json:"actor_email"`
-	ActorName      *string         `json:"actor_name"`
-	ImpersonatorID *uuid.UUID      `json:"impersonator_id"`
-	TargetType     *string         `json:"target_type"`
-	TargetID       *uuid.UUID      `json:"target_id"`
-	Meta           json.RawMessage `json:"meta"`
 }
 
 // auditLog answers GET /app/admin/audit?org=&actor=<email>&action=<prefix>&from=&to=&cursor=&limit=.
@@ -346,9 +334,9 @@ func (s *Service) auditLog(w http.ResponseWriter, r *http.Request, _ auth.Actor,
 		p.BeforeAt, p.BeforeID = &at, &id
 	}
 	out := struct {
-		Entries []Entry `json:"entries"`
-		Next    string  `json:"next"`
-	}{Entries: []Entry{}}
+		Entries []audit.Entry `json:"entries"`
+		Next    string        `json:"next"`
+	}{Entries: []audit.Entry{}}
 	if !empty {
 		rows, err := q.ListAuditForAdmin(r.Context(), p)
 		if err != nil {
@@ -360,8 +348,7 @@ func (s *Service) auditLog(w http.ResponseWriter, r *http.Request, _ auth.Actor,
 				out.Next = encodeCursor(prev.At.Format(time.RFC3339Nano), prev.ID.String())
 				break
 			}
-			out.Entries = append(out.Entries, Entry{e.ID, e.At, e.Action, e.OrgID, e.OrgName, e.ActorID, e.ActorEmail, e.ActorName,
-				e.ImpersonatorID, e.TargetType, e.TargetID, json.RawMessage(e.Meta)})
+			out.Entries = append(out.Entries, audit.EntryOf(e))
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")

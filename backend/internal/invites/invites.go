@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jadliaissam/kourassa/backend/internal/adminhome"
 	"github.com/jadliaissam/kourassa/backend/internal/audit"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
@@ -281,6 +282,9 @@ func (s *Service) create(w http.ResponseWriter, x adminReq) error {
 	if err := audit.Org(ctx, x.q, x.actor, x.org.ID, "invite.created", "invite", inv.ID, meta); err != nil {
 		return err
 	}
+	if err := adminhome.Notify(ctx, x.tx, "invite"); err != nil {
+		return err
+	}
 	return httpx.JSON(w, http.StatusCreated, map[string]View{"invite": s.view(inv)})
 }
 
@@ -360,6 +364,9 @@ func (s *Service) resend(w http.ResponseWriter, x adminReq) error {
 	if err := audit.Org(ctx, x.q, x.actor, x.org.ID, "invite.resent", "invite", inv.ID, map[string]any{"replaces": old.ID}); err != nil {
 		return err
 	}
+	if err := adminhome.Notify(ctx, x.tx, "invite"); err != nil {
+		return err
+	}
 	return httpx.JSON(w, http.StatusOK, map[string]View{"invite": s.view(inv)})
 }
 
@@ -373,6 +380,9 @@ func (s *Service) revoke(w http.ResponseWriter, x adminReq) error {
 		return err
 	}
 	if err := audit.Org(ctx, x.q, x.actor, x.org.ID, "invite.revoked", "invite", inv.ID, nil); err != nil {
+		return err
+	}
+	if err := adminhome.Notify(ctx, x.tx, "invite"); err != nil {
 		return err
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]View{"invite": s.view(inv)})
@@ -604,8 +614,12 @@ func (s *Service) HandleAccept(w http.ResponseWriter, r *http.Request) error {
 		if _, err := q.MarkInviteAccepted(ctx, dbq.MarkInviteAcceptedParams{ID: inv.ID, OrgID: f.OrgID}); err != nil {
 			return err
 		}
-		return audit.Org(ctx, q, auth.Actor{AccountID: acct.ID}, f.OrgID, "invite.accepted", "invite", inv.ID,
-			map[string]any{"account": acct.ID, "new_account": hash != ""})
+		if err := audit.Org(ctx, q, auth.Actor{AccountID: acct.ID}, f.OrgID, "invite.accepted", "invite", inv.ID,
+			map[string]any{"account": acct.ID, "new_account": hash != ""}); err != nil {
+			return err
+		}
+		// The admin home's onboarding and activity counters (M0-T23).
+		return adminhome.Notify(ctx, tx, "invite")
 	})
 	if err != nil {
 		return err

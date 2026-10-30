@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/jadliaissam/kourassa/backend/internal/academic"
+	"github.com/jadliaissam/kourassa/backend/internal/adminhome"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
@@ -134,7 +135,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 	svc := auth.New(config.Default(), api)
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, svc)
-	Routes(reg, config.Default(), api, Services{Auth: svc, Orgs: orgs.New(api, files.New(api, nil, files.Limits{})), Files: files.New(api, nil, files.Limits{}), Academic: academic.New(api), Invites: invites.New(api, invites.Config{BaseURL: config.Default().PublicBaseURL, Auth: svc}), Professors: professors.New(api), Realtime: realtime.New(api, svc, nil, realtime.Options{})})
+	Routes(reg, config.Default(), api, Services{Auth: svc, Orgs: orgs.New(api, files.New(api, nil, files.Limits{})), Files: files.New(api, nil, files.Limits{}), Academic: academic.New(api), Invites: invites.New(api, invites.Config{BaseURL: config.Default().PublicBaseURL, Auth: svc}), Professors: professors.New(api), Realtime: realtime.New(api, svc, nil, realtime.Options{}), AdminHome: adminhome.New(api, "test", nil)})
 	world := authztest.NewWorld(t, svc, owner)
 	if n := authztest.CheckRegistry(t, mux, world, reg.Routes()); n < 1 {
 		t.Fatalf("checked %d routes", n)
@@ -166,6 +167,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"GET /app/admin/audit":          authz.Platform,
 		"PUT /app/admin/orgs/{id}/logo": authz.Platform, "DELETE /app/admin/orgs/{id}/logo": authz.Platform,
 		"POST /app/files": authz.Self, "GET /app/files/{id}": authz.Self, "GET /app/admin/files/usage": authz.Platform,
+		"GET /app/admin/home":   authz.Platform,
 		"POST /app/auth/reauth": authz.Self, "POST /app/admin/impersonations": authz.Platform,
 		"POST /app/auth/impersonation/stop": authz.Self,
 		"GET /app/ws":                       authz.Self,

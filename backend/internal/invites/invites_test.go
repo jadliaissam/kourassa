@@ -536,6 +536,12 @@ func TestAcceptNewProfessorThenSecondOrg(t *testing.T) {
 	if err := f.owner.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'invite.accepted'`).Scan(&n); err != nil || n != 2 {
 		t.Errorf("invite.accepted rows: %d %v", n, err)
 	}
+	// The admin home refetches live (M0-T23): each acceptance, like each
+	// create, emits admin.home_changed on the admin's user: topic.
+	if err := f.owner.QueryRow(context.Background(), `SELECT count(*) FROM events WHERE topic = $1 AND type = 'admin.home_changed'`,
+		"user:"+f.world.Admin.ID.String()).Scan(&n); err != nil || n != 4 {
+		t.Errorf("admin.home_changed events: %d %v, want 2 creates + 2 acceptances", n, err)
+	}
 }
 
 func TestAcceptReactivatesAndRefuses(t *testing.T) {

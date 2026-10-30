@@ -4,6 +4,7 @@ package audit
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -41,4 +42,27 @@ func write(ctx context.Context, q *dbq.Queries, a auth.Actor, org *uuid.UUID, ac
 		ID: db.NewID(), OrgID: org, ActorID: &a.AccountID, ImpersonatorID: impersonator, Action: action,
 		TargetType: &targetType, TargetID: &target, Meta: b,
 	})
+}
+
+// Entry is an audit row as the admin console shows it (GET /app/admin/audit
+// and the admin home's recent events). Meta holds IDs, numbers and codes only.
+type Entry struct {
+	ID             uuid.UUID       `json:"id"`
+	At             time.Time       `json:"at"`
+	Action         string          `json:"action"`
+	OrgID          *uuid.UUID      `json:"org_id"`
+	OrgName        *string         `json:"org_name"`
+	ActorID        *uuid.UUID      `json:"actor_id"`
+	ActorEmail     *string         `json:"actor_email"`
+	ActorName      *string         `json:"actor_name"`
+	ImpersonatorID *uuid.UUID      `json:"impersonator_id"`
+	TargetType     *string         `json:"target_type"`
+	TargetID       *uuid.UUID      `json:"target_id"`
+	Meta           json.RawMessage `json:"meta"`
+}
+
+// EntryOf converts a row of the admin's audit query.
+func EntryOf(e dbq.ListAuditForAdminRow) Entry {
+	return Entry{e.ID, e.At, e.Action, e.OrgID, e.OrgName, e.ActorID, e.ActorEmail, e.ActorName,
+		e.ImpersonatorID, e.TargetType, e.TargetID, json.RawMessage(e.Meta)}
 }

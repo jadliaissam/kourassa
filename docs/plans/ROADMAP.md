@@ -452,7 +452,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] Oversize and wrong-type uploads are refused by the storage (production MinIO, 2026-10-30; must pass against R2 before switching, docs/specs/files.md).
   - [x] The download URL expires.
 
-**M0-T22 Backups + restore drill** · Depends: T03, T21 · Needs: G5
+**M0-T22 Backups + restore drill** · Depends: T03, T21 · Needs: G5 · **Deferred by the owner (Round 78)**
 - Scope:
   - Cron container: nightly encrypted `pg_dump` to the backup bucket, `backup_status` row.
   - `scripts/restore-drill.sh` + `docs/ops/restore.md`.
@@ -460,7 +460,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - A backup object appears after the first night.
   - A restore to a scratch DB is performed and recorded, and R2 files are still readable from the restored DB.
 
-**M0-T23 Admin home** · Depends: T19, T21, T22
+🔄 **M0-T23 Admin home** · Depends: T19, T21, T22 (Round 78: built before T22; the backup line shows "not set up" until it lands)
 - Scope:
   - System health (last backup time and size, R2 usage per org and per professor, DB size, app sha, WS connections).
   - Pending onboarding (unaccepted and expired invites with one-click resend; professors with no class, live from M1).

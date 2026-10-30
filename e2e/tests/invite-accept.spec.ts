@@ -7,7 +7,8 @@ test('a professor accepts an invite, joins a second org and switches between the
   test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir)')
 
   await signIn(page, '/admin')
-  await expect(page.getByTestId('admin-home-header')).toBeVisible()
+  await expect(page.getByTestId('admin-home-body')).toBeVisible()
+  const accepted = Number(await page.getByTestId('admin-home-stat-accepted-value').textContent())
   const orgA = await ensureOrg(page, 'e2e-invite-a', 'E2E Invite A')
   const orgB = await ensureOrg(page, 'e2e-invite-b', 'E2E Invite B')
   const email = `prof-${Date.now()}@e2e.test`
@@ -24,6 +25,10 @@ test('a professor accepts an invite, joins a second org and switches between the
   await expect(prof.getByTestId('classes-empty')).toBeVisible()
   await expect(prof).toHaveURL(new RegExp(`/workspace/${orgA}$`))
   await expect(prof.getByTestId('prof-shell-sidebar-org')).toHaveCount(0)
+
+  // The admin home, left open, counts the acceptance live (admin.home_changed
+  // on the admin's socket; no reload).
+  await expect(page.getByTestId('admin-home-stat-accepted-value')).toHaveText(String(accepted + 1))
 
   // A second org: the existing professor joins without a password and sees the switcher.
   await prof.goto(`/invite#${await invite(page, orgB, email)}`)
