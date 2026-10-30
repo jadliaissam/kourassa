@@ -17,7 +17,7 @@ export function LanguageToggle({ testId, labels }: LanguageToggleProps) {
       data-testid={testId}
       role="group"
       aria-label={labels.group}
-      className="inline-flex rounded-lg border border-border bg-surface p-0.5 shadow-xs"
+      className="inline-flex rounded-xl border border-border bg-surface p-0.5 shadow-xs"
     >
       {LOCALES.map((l) => (
         <Button

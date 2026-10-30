@@ -23,7 +23,7 @@ export function ThemeToggle({ testId, labels }: ThemeToggleProps) {
       data-testid={testId}
       role="group"
       aria-label={labels.group}
-      className="inline-flex rounded-lg border border-border bg-surface p-0.5 shadow-xs"
+      className="inline-flex rounded-xl border border-border bg-surface p-0.5 shadow-xs"
     >
       {OPTIONS.map((o) => (
         <Button
@@ -31,12 +31,15 @@ export function ThemeToggle({ testId, labels }: ThemeToggleProps) {
           testId={`${testId}-${o.pref}`}
           variant={pref === o.pref ? 'secondary' : 'ghost'}
           size="icon"
-          className="size-8"
+          className="size-8 rounded-lg"
           aria-label={labels[o.pref]}
           aria-pressed={pref === o.pref}
           onClick={() => setPref(o.pref)}
         >
-          <Icon testId={`${testId}-${o.pref}-icon`} name={o.icon} className="size-4" />
+          <Icon testId={`${testId}-${o.pref}-icon`} name={o.icon}
+            // The chosen icon pops when it becomes active.
+            className={pref === o.pref ? 'size-4 animate-pop-in motion-reduce:animate-none' : 'size-4'}
+          />
         </Button>
       ))}
     </div>

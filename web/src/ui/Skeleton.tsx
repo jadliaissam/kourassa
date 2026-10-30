@@ -12,7 +12,7 @@ export function Skeleton({ testId, className }: SkeletonProps) {
     <div
       data-testid={testId}
       aria-hidden="true"
-      className={cn('animate-pulse-soft rounded-md bg-surface-muted', className ?? 'h-4 w-full')}
+      className={cn('animate-shimmer rounded-md bg-linear-to-r from-surface-muted via-border to-surface-muted bg-size-[200%_100%] motion-reduce:animate-none', className ?? 'h-4 w-full')}
     />
   )
 }

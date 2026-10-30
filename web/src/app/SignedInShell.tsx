@@ -44,8 +44,9 @@ export function SignedInShell({ testId, nav, activeId, children }: SignedInShell
             <span data-testid={`${testId}-${place}-account-label`} className="text-fg-muted">
               {t('session.signedInAs')}
             </span>
-            <span data-testid={`${testId}-${place}-account-email`} className="truncate font-medium" dir="ltr">
-              {me?.email}
+            {/* <bdi>: the address reads left to right but stays aligned with its label in Arabic. */}
+            <span data-testid={`${testId}-${place}-account-email`} className="truncate font-medium">
+              <bdi data-testid={`${testId}-${place}-account-email-text`}>{me?.email}</bdi>
             </span>
           </div>
           <Button

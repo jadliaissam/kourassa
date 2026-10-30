@@ -3,6 +3,7 @@ import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
 import { AuthLayout } from '../layouts/AuthLayout'
 import { Button } from '../ui/Button'
+import { buttonClasses } from '../ui/button-styles'
 
 export function NotFoundPage() {
   const { t } = useI18n()
@@ -11,7 +12,7 @@ export function NotFoundPage() {
       <Link
         data-testid="not-found-home"
         to="/"
-        className="inline-flex h-10 items-center justify-center rounded-md bg-brand px-4 text-sm font-medium text-brand-fg shadow-xs hover:bg-brand-hover"
+        className={buttonClasses('primary', 'md')}
       >
         {t('error.notFound.home')}
       </Link>

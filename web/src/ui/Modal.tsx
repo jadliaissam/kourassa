@@ -27,7 +27,7 @@ export function Modal({ testId, open, onClose, title, closeLabel, children, foot
       aria-labelledby={titleId}
       onMouseDown={onBackdropMouseDown}
       onClick={onBackdropClick}
-      className="m-auto w-[min(32rem,calc(100%-2rem))] rounded-xl border border-border bg-surface p-0 text-fg shadow-lg open:animate-fade-in"
+      className="m-auto w-[min(32rem,calc(100%-2rem))] rounded-2xl border border-border bg-surface p-0 text-fg shadow-lg open:animate-pop-in backdrop:animate-fade-in motion-reduce:open:animate-none motion-reduce:backdrop:animate-none"
     >
       {open && (
         <div data-testid={`${testId}-panel`} className="flex max-h-[85dvh] flex-col">

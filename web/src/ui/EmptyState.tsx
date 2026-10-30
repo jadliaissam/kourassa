@@ -14,7 +14,7 @@ interface EmptyStateProps {
 export function EmptyState({ testId, title, description, icon = 'inbox', action }: EmptyStateProps) {
   return (
     <div data-testid={testId} className="flex flex-col items-center gap-3 px-6 py-12 text-center">
-      <span data-testid={`${testId}-icon`} className="rounded-full bg-surface-muted p-3 text-fg-muted">
+      <span data-testid={`${testId}-icon`} className="animate-pop-in rounded-full bg-brand-subtle p-3 text-accent motion-reduce:animate-none">
         <Icon testId={`${testId}-icon-svg`} name={icon} className="size-6" />
       </span>
       <h2 data-testid={`${testId}-title`} className="text-base font-semibold">

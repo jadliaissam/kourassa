@@ -125,7 +125,7 @@ export function ToastProvider({ testId, dismissLabel, children }: ToastProviderP
             onFocus={pauseAll}
             onBlur={resumeAll}
             className={cn(
-              'pointer-events-auto flex animate-toast-in items-start gap-3 rounded-lg border bg-surface p-3 text-sm shadow-md',
+              'pointer-events-auto flex animate-toast-in items-start gap-3 rounded-xl border bg-surface p-3 text-sm shadow-lg motion-reduce:animate-none',
               KIND_STYLES[t.kind],
             )}
           >
