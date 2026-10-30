@@ -43,7 +43,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M0-T14 | Password reset + devices | done 2026-10-30 (PR #30); students' reset in M1-T04, admin button shipped in M0-T16 |
 | M0-T15 | Google OIDC | blocked (G4 domain, G8 Google OAuth client) |
 | M0-T16 | Professor account actions + audit log UI | done 2026-10-30 (PR #32); owner check on production open |
-| M0-T17 | WS hub core | todo |
+| M0-T17 | WS hub core | done 2026-10-30 (PR #34; flaky sweeper test fixed in PR #35) |
 | M0-T18 | Stored events (class/user topics) | todo |
 | M0-T19 | Frontend socket client | todo |
 | M0-T20 | Read-only impersonation | todo |

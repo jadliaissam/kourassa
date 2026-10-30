@@ -402,13 +402,15 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] Each action appears in the audit view (same test; `TestAuditFilters`; e2e `audit.spec.ts` on production after the deploy of `5edd012`).
 - Class read-only effects are wired in M1-T22.
 
-**M0-T17 WS hub core** · Depends: T05
+✅ **M0-T17 WS hub core** · Depends: T05 — done 2026-10-30 (PR #34)
 - Scope:
   - `GET /app/ws?v=1`, cookie auth at upgrade, origin check, heartbeats.
   - Server-driven subscription registry (recomputed on demand), ephemeral channel publish API.
   - Client-message dispatcher with per-message re-authorization, acks, `ws_dedupe` with a TTL sweeper task, per-connection rate limit, bounded queues with a slow-consumer close code.
   - Connection-count metric.
-- Accept: WS protocol tests (topic authorization, idempotent ack, slow consumer, rate limit) are green on CI.
+- Deviations (M0-T17 review): package `internal/realtime`; close codes 4000 (resync required, slow consumer) and 4401 (session ended); the session is re-checked per message and once a minute on an idle socket without sliding its expiry (`auth.Peek`), so revocations reach an idle socket within about a minute; dedupe claims the message id before running (a concurrent retry gets `in_progress`, never a second run) and stores only final outcomes; graceful shutdown with 1001; M0 topics are `user:{id}` only; `Hub.Connections()` is the metric (shown in M0-T23); no per-account connection cap yet. The smoke checks the upgrade through nginx. Spec: `docs/specs/realtime.md`. Reviewed by a separate agent (nothing blocking; should-fix items fixed before merge). Main CI first failed on a pre-existing racy sweeper test, fixed in PR #35.
+- Accept:
+  - [x] WS protocol tests (topic authorization, idempotent ack, slow consumer, rate limit) are green on CI (`internal/realtime/hub_test.go`; main CI run for `e928cb1`; deploy smoke: `/app/ws` reaches the API on production).
 
 **M0-T18 Stored events (class/user topics)** · Depends: T17, T09
 - Scope:
