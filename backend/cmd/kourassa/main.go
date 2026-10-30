@@ -4,6 +4,9 @@
 //	kourassa seed-admin    migrate, then create the platform admin from
 //	                       SEED_ADMIN_EMAIL / SEED_ADMIN_PASSWORD if missing
 //	                       (the server does the same at startup when both are set)
+//	kourassa send-test-email --to <addr> [--locale fr|ar] [--queue]
+//	                       send a test email through the configured mailer (see
+//	                       sendtest.go, docs/ops/email.md)
 //	kourassa -healthcheck  GET localhost:$PORT/livez; exit 0 when the process
 //	                       answers (the Docker HEALTHCHECK of the distroless
 //	                       image; liveness only, no database check)
@@ -27,6 +30,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/mailer"
 	"github.com/jadliaissam/kourassa/backend/internal/server"
 )
 
@@ -39,6 +43,10 @@ const (
 	// migration run to release the advisory lock.
 	migrateLockTimeout = 5 * time.Minute
 	healthcheckTimeout = 5 * time.Second
+	// backgroundStopTimeout bounds waiting for the worker and the sweeper at
+	// shutdown. The worker returns after its 8 s grace plus 1 s, which fits
+	// Docker's default 10 s stop timeout (docs/ops/email.md).
+	backgroundStopTimeout = 9500 * time.Millisecond
 )
 
 func main() {
@@ -60,6 +68,8 @@ func main() {
 		err = run(ctx)
 	case "seed-admin":
 		err = runSeedAdmin(ctx)
+	case "send-test-email":
+		err = runSendTestEmail(ctx, flag.Args()[1:], os.Stdout)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n", flag.Arg(0))
 		os.Exit(2)
@@ -189,12 +199,42 @@ func run(ctx context.Context) error {
 	}
 	defer pool.Close()
 
+	m, err := mailer.New(cfg)
+	if err != nil {
+		return err
+	}
+	authn := auth.New(cfg, pool)
+	// The sweeper's advisory locks live on their own small pool, so they can
+	// never take connections from requests (docs/specs/jobs.md).
+	lockPool, err := openLockPool(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer lockPool.Close()
+	bg, err := newBackground(pool, lockPool, m, authn)
+	if err != nil {
+		return err
+	}
 	ln, err := net.Listen("tcp", cfg.Addr())
 	if err != nil {
 		return err
 	}
-	slog.Info("kourassa starting", "addr", ln.Addr().String(), "revision", cfg.Revision)
-	return serve(ctx, ln, server.New(cfg, pool, auth.New(cfg, pool)))
+	slog.Info("kourassa starting", "addr", ln.Addr().String(), "revision", cfg.Revision, "mailer", cfg.Mailer)
+
+	// The worker and the sweeper stop with ctx, in parallel with the HTTP
+	// drain; the pool closes only after both are done. If the server fails on
+	// its own, stop them too.
+	bctx, stopBackground := context.WithCancel(ctx)
+	bgDone := bg.start(bctx)
+	err = serve(ctx, ln, server.New(cfg, pool, authn))
+	stopBackground()
+	select {
+	case <-bgDone:
+	case <-time.After(backgroundStopTimeout):
+		// Jobs still running stay leased and run again after the lease.
+		slog.Error("background tasks did not stop in time; exiting anyway", "timeout", backgroundStopTimeout.String())
+	}
+	return err
 }
 
 // serve runs h on ln until ctx is cancelled, then drains in-flight requests

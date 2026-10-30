@@ -724,3 +724,26 @@ func TestImpersonationSessionDoesNotSlide(t *testing.T) {
 		t.Errorf("after its fixed lifetime: %d, want 401", rec.Code)
 	}
 }
+
+// The sweeper's housekeeping removes expired sessions, and only those.
+func TestPurgeExpiredSessions(t *testing.T) {
+	e := newEnv(t)
+	e.account(db.RoleProfessor, "p@example.test", testPassword)
+	e.login("p@example.test", testPassword)
+	e.login("p@example.test", testPassword)
+	count := func() (n int) {
+		if err := e.owner.QueryRow(context.Background(), `SELECT count(*) FROM sessions`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if err := e.svc.PurgeExpiredSessions(context.Background()); err != nil || count() != 2 {
+		t.Fatalf("live sessions purged: %d, %v", count(), err)
+	}
+	if _, err := e.owner.Exec(context.Background(), `UPDATE sessions SET expires_at = $1 WHERE id = (SELECT id FROM sessions LIMIT 1)`, e.now.Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.PurgeExpiredSessions(context.Background()); err != nil || count() != 1 {
+		t.Fatalf("after purge: %d sessions, %v", count(), err)
+	}
+}

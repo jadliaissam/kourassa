@@ -1,0 +1,11 @@
+{{- /*
+  The shared plain-text layout. A template's locale file
+  (templates/<name>/<locale>.txt.tmpl) defines "content" and "footer"; the
+  view is the same as for the HTML layout.
+*/ -}}
+{{define "layout"}}{{template "content" .}}
+
+--
+{{.Brand}}
+{{template "footer" .}}
+{{end}}

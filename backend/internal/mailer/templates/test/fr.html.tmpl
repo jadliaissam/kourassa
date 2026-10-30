@@ -1,0 +1,8 @@
+{{define "title"}}Kourassa : e-mail de test{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">Bonjour{{with .Data.name}} {{.}}{{end}},</p>
+<p style="margin:0;">Ceci est un e-mail de test envoyé par Kourassa. Si vous le lisez, l'envoi des e-mails fonctionne.</p>
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce qu'un administrateur a demandé un e-mail de test. Aucune action n'est nécessaire.
+{{- end}}
