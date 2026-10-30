@@ -140,6 +140,8 @@ test('student shell is a bottom tab bar: Classes, Grades, Me in that order', () 
   // Laid out with a flow-column grid, so RTL mirrors the order without extra code.
   expect(bar).toHaveClass('grid-flow-col')
   expect(screen.getByTestId('student-tabbar-wrap')).toHaveClass('fixed', 'bottom-0')
+  // Owner rule (Round 81): full width here too.
+  expect(screen.getByTestId('student-main').className).not.toMatch(/max-w-|mx-auto/)
   expect(screen.queryByTestId('student-sidebar')).not.toBeInTheDocument()
   expect(screen.queryByTestId('student-menu')).not.toBeInTheDocument()
   expectNoDuplicateTestIds(container)

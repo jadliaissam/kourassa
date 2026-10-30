@@ -250,7 +250,7 @@ export function AppShell({
             {brand}
           </span>
           {headerStart && (
-            <div data-testid={`${testId}-topbar-start`} className="flex min-w-0 items-center">
+            <div data-testid={`${testId}-topbar-start`} className="flex min-w-0 items-center empty:hidden">
               {headerStart}
             </div>
           )}
