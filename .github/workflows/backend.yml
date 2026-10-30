@@ -26,6 +26,9 @@ jobs:
       # internal/testdb clones a database per test on this server; with CI set,
       # a missing DATABASE_URL fails the tests instead of skipping them.
       DATABASE_URL: postgres://kourassa:kourassa@localhost:5432/kourassa?sslmode=disable
+      # MinIO for internal/files (signed size/type enforced by the storage);
+      # same rule: with CI set, a missing endpoint fails those tests.
+      S3_TEST_ENDPOINT: http://localhost:9000
     defaults:
       run:
         working-directory: backend
@@ -36,6 +39,17 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
+
+      # A service container cannot pass MinIO its `server` command, so it is
+      # started here (same image as docker-compose.dev.yml; CI-only
+      # credentials, which internal/files tests default to).
+      - name: start MinIO
+        run: |
+          docker run -d --name minio -p 9000:9000 \
+            -e MINIO_ROOT_USER=kourassa-dev -e MINIO_ROOT_PASSWORD=kourassa-dev-secret \
+            pgsty/minio:RELEASE.2026-08-04T00-00-00Z server /data
+          for _ in $(seq 1 30); do curl -fs http://localhost:9000/minio/health/live && exit 0; sleep 1; done
+          docker logs minio; exit 1
 
       - name: gofmt
         run: test -z "$(gofmt -l .)" || { gofmt -l .; exit 1; }

@@ -184,6 +184,35 @@ func (q *Queries) SetOrgArchived(ctx context.Context, arg SetOrgArchivedParams) 
 	return i, err
 }
 
+const setOrgLogo = `-- name: SetOrgLogo :one
+UPDATE orgs SET logo_file_id = $1 WHERE id = $2
+RETURNING id, name, slug, timezone, locale_default, logo_file_id, upload_max_bytes, upload_types, grade_email_enabled, archived_at, created_at
+`
+
+type SetOrgLogoParams struct {
+	LogoFileID *uuid.UUID
+	ID         uuid.UUID
+}
+
+func (q *Queries) SetOrgLogo(ctx context.Context, arg SetOrgLogoParams) (Org, error) {
+	row := q.db.QueryRow(ctx, setOrgLogo, arg.LogoFileID, arg.ID)
+	var i Org
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.Timezone,
+		&i.LocaleDefault,
+		&i.LogoFileID,
+		&i.UploadMaxBytes,
+		&i.UploadTypes,
+		&i.GradeEmailEnabled,
+		&i.ArchivedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const updateOrgSettings = `-- name: UpdateOrgSettings :one
 UPDATE orgs
 SET name = $1, slug = $2, timezone = $3, locale_default = $4,

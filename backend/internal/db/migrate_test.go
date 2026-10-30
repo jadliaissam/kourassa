@@ -2,7 +2,10 @@ package db_test
 
 import (
 	"context"
+	"io/fs"
 	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -34,6 +37,27 @@ func TestMigrateIdempotent(t *testing.T) {
 	}
 }
 
+// embeddedVersions lists the versions of the embedded migrations, sorted.
+// Numbers may have gaps: tasks built in parallel reserve theirs.
+func embeddedVersions(t *testing.T) []int64 {
+	t.Helper()
+	entries, err := fs.ReadDir(db.Migrations(), ".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []int64
+	for _, e := range entries {
+		num, _, ok := strings.Cut(e.Name(), "_")
+		v, err := strconv.ParseInt(num, 10, 64)
+		if !ok || err != nil || !strings.HasSuffix(e.Name(), ".sql") {
+			t.Fatalf("migration file %q is not <version>_<name>.sql", e.Name())
+		}
+		out = append(out, v)
+	}
+	slices.Sort(out)
+	return out
+}
+
 // Several instances starting at once must not race: goose's advisory lock
 // serialises them and each migration is applied exactly once.
 func TestMigrateConcurrent(t *testing.T) {
@@ -54,10 +78,7 @@ func TestMigrateConcurrent(t *testing.T) {
 		applied = append(applied, res[i].Applied...)
 	}
 	slices.Sort(applied)
-	var want []int64
-	for v := range res[0].Binary {
-		want = append(want, v+1)
-	}
+	want := embeddedVersions(t)
 	if !slices.Equal(applied, want) {
 		t.Fatalf("applied across instances: %v, want each of %v exactly once", applied, want)
 	}
@@ -67,7 +88,7 @@ func TestMigrateConcurrent(t *testing.T) {
 		"SELECT count(*), count(DISTINCT version_id) FROM goose_db_version WHERE version_id > 0").Scan(&total, &distinct); err != nil {
 		t.Fatal(err)
 	}
-	if total != distinct || int64(total) != res[0].Binary {
+	if total != distinct || total != len(want) {
 		t.Fatalf("goose_db_version: %d rows, %d distinct, binary %d", total, distinct, res[0].Binary)
 	}
 }

@@ -17,6 +17,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
+	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
 )
@@ -35,7 +36,7 @@ func newFixture(t *testing.T) fixture {
 	svc := auth.New(config.Default(), api)
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, svc)
-	orgs.New(api).Routes(reg)
+	orgs.New(api, files.New(api, nil, files.Limits{})).Routes(reg)
 	return fixture{h: mux, owner: owner, world: authztest.NewWorld(t, svc, owner)}
 }
 

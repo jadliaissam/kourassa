@@ -4,6 +4,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -29,7 +30,7 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	want := Default()
 	want.DatabaseURL = testDBURL
-	if c != want {
+	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("got %+v, want %+v", c, want)
 	}
 	if c.Addr() != ":8080" || c.Revision != "dev" {
@@ -73,7 +74,7 @@ func TestLoadAuthSettings(t *testing.T) {
 	want.CookieSecure, want.TrustProxyHeaders = false, true
 	want.LoginRatePerMin, want.Argon2Concurrency = 5, 4
 	want.SeedAdminEmail, want.SeedAdminPassword = "admin@example.test", "a long password"
-	if c != want {
+	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("got %+v, want %+v", c, want)
 	}
 }
@@ -362,5 +363,78 @@ func TestMailerDirOnlyLocally(t *testing.T) {
 	t.Setenv("PUBLIC_BASE_URL", "https://kourassa.example.test")
 	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "MAILER") {
 		t.Errorf("dir on a public https site: err = %v, want a MAILER error", err)
+	}
+}
+
+func setS3(t *testing.T, endpoint, bucket, key, secret string) {
+	t.Helper()
+	t.Setenv("S3_ENDPOINT", endpoint)
+	t.Setenv("S3_BUCKET", bucket)
+	t.Setenv("S3_ACCESS_KEY_ID", key)
+	t.Setenv("S3_SECRET_ACCESS_KEY", secret)
+}
+
+func TestLoadFiles(t *testing.T) {
+	setRequired(t)
+	setS3(t, "https://acct.r2.cloudflarestorage.com/", "kourassa-files", "key", "secret")
+	t.Setenv("UPLOAD_MAX_BYTES", "1048576")
+	t.Setenv("UPLOAD_TYPES", " .PDF, png,pdf ,")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.FilesEnabled() || c.S3Endpoint != "https://acct.r2.cloudflarestorage.com" || c.S3Bucket != "kourassa-files" ||
+		c.S3Region != "auto" || c.UploadMaxBytes != 1<<20 || !slices.Equal(c.UploadTypes, []string{"pdf", "png"}) {
+		t.Fatalf("got %+v", c)
+	}
+}
+
+// The production env holds CHANGE_ME placeholders until the R2 bucket exists
+// (gate G6): the API must start, with files off.
+func TestLoadFilesPlaceholders(t *testing.T) {
+	setRequired(t)
+	setS3(t, "CHANGE_ME", "CHANGE_ME", "change_me_key", "CHANGE_ME")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.FilesEnabled() || c.S3Endpoint != "" || c.S3SecretAccessKey != "" {
+		t.Fatalf("placeholders enabled files: %+v", c)
+	}
+	if !slices.Equal(c.UploadTypes, DefaultUploadTypes) || c.UploadMaxBytes != 25<<20 {
+		t.Fatalf("default limits: %d %v", c.UploadMaxBytes, c.UploadTypes)
+	}
+}
+
+func TestLoadFilesInvalid(t *testing.T) {
+	for _, tc := range []struct {
+		name, endpoint, bucket, extraKey, extraVal, want string
+	}{
+		{"partial", "https://acct.r2.cloudflarestorage.com", "", "", "", "S3_ENDPOINT"},
+		{"endpoint path", "https://acct.r2.cloudflarestorage.com/bucket", "b-1", "", "", "S3_ENDPOINT"},
+		{"endpoint scheme", "ftp://acct", "b-1", "", "", "S3_ENDPOINT"},
+		{"bucket", "http://localhost:9000", "Bad_Bucket", "", "", "S3_BUCKET"},
+		{"max bytes", "", "", "UPLOAD_MAX_BYTES", "1073741825", "UPLOAD_MAX_BYTES"},
+		{"types", "", "", "UPLOAD_TYPES", "pdf,p d f", "UPLOAD_TYPES"},
+		{"no types", "", "", "UPLOAD_TYPES", " , ", "UPLOAD_TYPES"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			setRequired(t)
+			key, secret := "", ""
+			if tc.endpoint != "" {
+				key, secret = "key", "secret-value"
+			}
+			setS3(t, tc.endpoint, tc.bucket, key, secret)
+			if tc.extraKey != "" {
+				t.Setenv(tc.extraKey, tc.extraVal)
+			}
+			_, err := Load()
+			if err == nil || !strings.HasPrefix(err.Error(), tc.want+":") {
+				t.Fatalf("err = %v, want %s", err, tc.want)
+			}
+			if strings.Contains(err.Error(), "secret-value") {
+				t.Fatalf("error echoes the secret: %v", err)
+			}
+		})
 	}
 }

@@ -17,13 +17,18 @@ FROM nginx:1.30-alpine
 # /etc/nginx/conf.d at start, substituting only the variables matched by
 # NGINX_ENVSUBST_FILTER (nginx's own $variables survive).
 #   API_UPSTREAM  where /app/, /healthz and /revision.txt are proxied
+#   FILES_ORIGIN  origin of the files bucket (the API's S3_ENDPOINT, e.g.
+#                 https://<account>.r2.cloudflarestorage.com): browsers upload
+#                 to it and load images from it, so the CSP allows it in
+#                 connect-src and img-src. Empty (default): no file storage.
 #   NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 makes the entrypoint export
 #   NGINX_LOCAL_RESOLVERS from /etc/resolv.conf (Docker/swarm DNS).
 # Brotli is not used: the official image has no brotli module and Alpine's
 # package conflicts with it, so responses are gzip-compressed only.
-ENV NGINX_ENVSUBST_FILTER="API_UPSTREAM|NGINX_LOCAL_RESOLVERS" \
+ENV NGINX_ENVSUBST_FILTER="API_UPSTREAM|NGINX_LOCAL_RESOLVERS|FILES_ORIGIN" \
     NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 \
-    API_UPSTREAM=http://srv-captain--kourassa-api:8080
+    API_UPSTREAM=http://srv-captain--kourassa-api:8080 \
+    FILES_ORIGIN=""
 RUN rm -f /etc/nginx/conf.d/default.conf
 COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
 COPY nginx/security.conf nginx/proxy.conf /etc/nginx/snippets/

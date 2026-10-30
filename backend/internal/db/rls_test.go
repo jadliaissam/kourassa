@@ -245,7 +245,102 @@ func TestCrossTenant(t *testing.T) {
 				return dbq.New(tx).DeleteSemester(ctx, dbq.DeleteSemesterParams{ID: sem.ID, OrgID: sem.OrgID, YearID: sem.YearID})
 			},
 		},
+		{
+			Name: "files (org)",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				return seedOrgFile(ctx, q, b)
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				f := h.(dbq.File)
+				_, err := dbq.New(tx).GetOrgFile(ctx, dbq.GetOrgFileParams{ID: f.ID, OrgID: f.OrgID})
+				if errors.Is(err, pgx.ErrNoRows) {
+					return false, nil
+				}
+				return err == nil, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := seedOrgFile(ctx, dbq.New(tx), b)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE files SET ref_count = ref_count + 1 WHERE id = $1", h.(dbq.File).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM files WHERE id = $1", h.(dbq.File).ID)
+				return tag.RowsAffected(), err
+			},
+		},
 	})
+}
+
+func seedOrgFile(ctx context.Context, q *dbq.Queries, tn testdb.Tenant) (dbq.File, error) {
+	id := db.NewID()
+	return q.CreateFile(ctx, dbq.CreateFileParams{ID: id, OwnerKind: "org", OrgID: &tn.Org.ID, OwnerID: tn.Professor.ID,
+		Purpose: "org_logo", ObjectKey: "orgs/" + tn.Org.ID.String() + "/" + id.String(), Name: "logo.png", Mime: "image/png", Size: 10})
+}
+
+func seedProfessorFile(ctx context.Context, q *dbq.Queries, prof uuid.UUID) (dbq.File, error) {
+	id := db.NewID()
+	return q.CreateFile(ctx, dbq.CreateFileParams{ID: id, OwnerKind: "professor", OwnerID: prof,
+		Purpose: "course_item", ObjectKey: "professors/" + prof.String() + "/" + id.String(), Name: "notes.pdf", Mime: "application/pdf", Size: 10})
+}
+
+// Professor files (org_id NULL) are the owner's only, in any org scope; the
+// platform admin reads every file (usage) but writes only in an org scope.
+// Only ref_count and uploaded_at can change.
+func TestFilesPolicies(t *testing.T) {
+	pool := testdb.New(t)
+	a, b := testdb.NewTenant(t, pool, "files-a"), testdb.NewTenant(t, pool, "files-b")
+	owner := dbq.New(pool)
+	pf, err := seedProfessorFile(ctx, owner, a.Professor.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	of, err := seedOrgFile(ctx, owner, b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	visible := func(s db.Scope, id uuid.UUID) bool {
+		t.Helper()
+		var n int
+		mustInTx(t, pool, s, func(_ *dbq.Queries, tx pgx.Tx) error {
+			return tx.QueryRow(ctx, "SELECT count(*) FROM files WHERE id = $1", id).Scan(&n)
+		})
+		return n == 1
+	}
+	if !visible(a.Scope(), pf.ID) || !visible(db.Scope{AccountID: a.Professor.ID, Role: db.RoleProfessor}, pf.ID) {
+		t.Error("the owner does not see their file")
+	}
+	if visible(b.Scope(), pf.ID) || visible(db.Scope{OrgID: a.Org.ID, AccountID: db.NewID(), Role: db.RoleStudent}, pf.ID) {
+		t.Error("another account sees a professor's file")
+	}
+	admin := db.Scope{AccountID: db.NewID(), Role: db.RolePlatformAdmin}
+	if !visible(admin, pf.ID) || !visible(admin, of.ID) {
+		t.Error("the platform admin does not see every file")
+	}
+	// The admin read clause grants no writes: without the org scope, no row.
+	err = inTx(t, pool, admin, func(q *dbq.Queries, tx pgx.Tx) error {
+		_, err := seedOrgFile(ctx, q, b)
+		return err
+	})
+	if !testdb.IsPermissionDenied(err) {
+		t.Errorf("admin insert without org scope: %v", err)
+	}
+	mustInTx(t, pool, admin, func(_ *dbq.Queries, tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, "UPDATE files SET ref_count = 1 WHERE id = $1", of.ID)
+		if err == nil && tag.RowsAffected() != 0 {
+			t.Error("admin updated a file outside an org scope")
+		}
+		return err
+	})
+	err = inTx(t, pool, b.Scope(), func(_ *dbq.Queries, tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, "UPDATE files SET object_key = 'x' WHERE id = $1", of.ID)
+		return err
+	})
+	if !testdb.IsPermissionDenied(err) {
+		t.Errorf("update of object_key: %v, want a permission error", err)
+	}
 }
 
 func seedInvite(ctx context.Context, q *dbq.Queries, tn testdb.Tenant, email string) (dbq.Invite, error) {

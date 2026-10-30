@@ -1,6 +1,7 @@
 // Admin console: institutions (orgs). Server side: backend/internal/orgs.
 import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
+import { usageQuery } from '../api/files'
 
 export interface Org {
   id: string
@@ -13,6 +14,8 @@ export interface Org {
   /** File extensions without the dot; null: the server default. */
   upload_types: string[] | null
   grade_email_enabled: boolean
+  /** The logo, served by fileUrl(id); null: none. */
+  logo_file_id: string | null
   archived_at: string | null
   created_at: string
 }
@@ -77,6 +80,17 @@ export async function updateOrg(queryClient: QueryClient, id: string, settings: 
 export async function setOrgArchived(queryClient: QueryClient, id: string, archived: boolean): Promise<Org> {
   const action = archived ? 'archive' : 'unarchive'
   return remember(queryClient, (await api.post<{ org: Org }>(`/app/admin/orgs/${encodeURIComponent(id)}/${action}`)).org)
+}
+
+/** Makes an uploaded org_logo file the org's logo. */
+export async function setOrgLogo(queryClient: QueryClient, id: string, fileId: string): Promise<Org> {
+  const { org } = await api.put<{ org: Org }>(`/app/admin/orgs/${encodeURIComponent(id)}/logo`, { file_id: fileId })
+  void queryClient.invalidateQueries({ queryKey: usageQuery.queryKey })
+  return remember(queryClient, org)
+}
+
+export async function removeOrgLogo(queryClient: QueryClient, id: string): Promise<Org> {
+  return remember(queryClient, (await api.delete<{ org: Org }>(`/app/admin/orgs/${encodeURIComponent(id)}/logo`)).org)
 }
 
 /**

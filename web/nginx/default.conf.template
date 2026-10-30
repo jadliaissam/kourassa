@@ -1,7 +1,7 @@
 # Rendered at container start by the nginx image entrypoint (envsubst limited
-# to API_UPSTREAM and NGINX_LOCAL_RESOLVERS). proxy_pass uses a variable plus
-# a resolver, so nginx starts even when the API is down and follows the API
-# container's address as it changes across deploys.
+# to API_UPSTREAM, NGINX_LOCAL_RESOLVERS and FILES_ORIGIN). proxy_pass uses a
+# variable plus a resolver, so nginx starts even when the API is down and
+# follows the API container's address as it changes across deploys.
 
 # CapRover's front nginx terminates TLS and sets X-Forwarded-Proto.
 map $http_x_forwarded_proto $fwd_proto {
@@ -32,6 +32,8 @@ server {
 
     resolver ${NGINX_LOCAL_RESOLVERS} valid=10s ipv6=off;
     set $api "${API_UPSTREAM}";
+    # The files bucket's origin, added to the CSP by security.conf.
+    set $files_origin "${FILES_ORIGIN}";
 
     gzip on;
     gzip_vary on;

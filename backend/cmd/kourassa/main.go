@@ -36,6 +36,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/invites"
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
@@ -231,18 +232,22 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	fs, err := newFiles(cfg, pool)
+	if err != nil {
+		return err
+	}
 	ln, err := net.Listen("tcp", cfg.Addr())
 	if err != nil {
 		return err
 	}
-	slog.Info("kourassa starting", "addr", ln.Addr().String(), "revision", cfg.Revision, "mailer", cfg.Mailer)
+	slog.Info("kourassa starting", "addr", ln.Addr().String(), "revision", cfg.Revision, "mailer", cfg.Mailer, "files", cfg.FilesEnabled())
 
 	// The worker and the sweeper stop with ctx, in parallel with the HTTP
 	// drain; the pool closes only after both are done. If the server fails on
 	// its own, stop them too.
 	bctx, stopBackground := context.WithCancel(ctx)
 	bgDone := bg.start(bctx)
-	err = serve(ctx, ln, server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool), Academic: academic.New(pool), Invites: invites.New(pool, invites.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, Auth: authn}), Professors: professors.New(pool), Realtime: hub}), hub.Shutdown)
+	err = serve(ctx, ln, server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool, fs), Files: fs, Academic: academic.New(pool), Invites: invites.New(pool, invites.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, Auth: authn}), Professors: professors.New(pool), Realtime: hub}), hub.Shutdown)
 	stopBackground()
 	select {
 	case <-bgDone:
@@ -251,6 +256,25 @@ func run(ctx context.Context) error {
 		slog.Error("background tasks did not stop in time; exiting anyway", "timeout", backgroundStopTimeout.String())
 	}
 	return err
+}
+
+// newFiles returns the files service: on the S3_* bucket, or without storage
+// (routes answer 503) while the settings are unset or CHANGE_ME placeholders,
+// so a deploy before the R2 bucket exists still starts.
+func newFiles(cfg config.Config, pool *pgxpool.Pool) (*files.Service, error) {
+	limits := files.Limits{MaxBytes: cfg.UploadMaxBytes, Types: cfg.UploadTypes}
+	if !cfg.FilesEnabled() {
+		slog.Warn("S3_* is not set: file uploads and downloads answer 503 files_not_configured")
+		return files.New(pool, nil, limits), nil
+	}
+	store, err := files.NewS3(files.S3Config{
+		Endpoint: cfg.S3Endpoint, Bucket: cfg.S3Bucket, Region: cfg.S3Region,
+		AccessKeyID: cfg.S3AccessKeyID, SecretAccessKey: cfg.S3SecretAccessKey,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return files.New(pool, store, limits), nil
 }
 
 // serve runs h on ln until ctx is cancelled, then drains in-flight requests

@@ -60,6 +60,22 @@ type Event struct {
 	CreatedAt time.Time
 }
 
+type File struct {
+	ID         uuid.UUID
+	OwnerKind  string
+	OrgID      *uuid.UUID
+	OwnerID    uuid.UUID
+	Purpose    string
+	ObjectKey  string
+	Name       string
+	Mime       string
+	Size       int64
+	Sha256     []byte
+	RefCount   int32
+	UploadedAt *time.Time
+	CreatedAt  time.Time
+}
+
 type Invite struct {
 	ID         uuid.UUID
 	OrgID      uuid.UUID
