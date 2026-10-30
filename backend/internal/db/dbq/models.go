@@ -101,6 +101,16 @@ type OrgMembership struct {
 	CreatedAt   time.Time
 }
 
+type PasswordReset struct {
+	ID          uuid.UUID
+	AccountID   uuid.UUID
+	TokenHash   []byte
+	ExpiresAt   time.Time
+	UsedAt      *time.Time
+	RequestedBy *uuid.UUID
+	CreatedAt   time.Time
+}
+
 type Semester struct {
 	ID        uuid.UUID
 	OrgID     uuid.UUID

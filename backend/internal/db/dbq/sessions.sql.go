@@ -58,6 +58,36 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 	return i, err
 }
 
+const deleteAccountSession = `-- name: DeleteAccountSession :execrows
+DELETE FROM sessions WHERE id = $1 AND account_id = $2 AND impersonator_id IS NULL
+`
+
+type DeleteAccountSessionParams struct {
+	ID        uuid.UUID
+	AccountID uuid.UUID
+}
+
+func (q *Queries) DeleteAccountSession(ctx context.Context, arg DeleteAccountSessionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteAccountSession, arg.ID, arg.AccountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteAllAccountSessions = `-- name: DeleteAllAccountSessions :execrows
+DELETE FROM sessions WHERE account_id = $1
+`
+
+// After a password reset: every session of the account ends.
+func (q *Queries) DeleteAllAccountSessions(ctx context.Context, accountID uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteAllAccountSessions, accountID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteExpiredSessions = `-- name: DeleteExpiredSessions :execrows
 DELETE FROM sessions WHERE expires_at <= $1
 `
@@ -66,6 +96,24 @@ DELETE FROM sessions WHERE expires_at <= $1
 // checks expires_at); this only frees the rows.
 func (q *Queries) DeleteExpiredSessions(ctx context.Context, now time.Time) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteExpiredSessions, now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteOtherAccountSessions = `-- name: DeleteOtherAccountSessions :execrows
+DELETE FROM sessions WHERE account_id = $1 AND id <> $2 AND impersonator_id IS NULL
+`
+
+type DeleteOtherAccountSessionsParams struct {
+	AccountID uuid.UUID
+	Keep      uuid.UUID
+}
+
+// "Sign out other devices".
+func (q *Queries) DeleteOtherAccountSessions(ctx context.Context, arg DeleteOtherAccountSessionsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOtherAccountSessions, arg.AccountID, arg.Keep)
 	if err != nil {
 		return 0, err
 	}
@@ -129,6 +177,52 @@ func (q *Queries) GetSessionByTokenHash(ctx context.Context, arg GetSessionByTok
 		&i.LastUsedAt,
 	)
 	return i, err
+}
+
+const listAccountSessions = `-- name: ListAccountSessions :many
+SELECT id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason, ip, user_agent, created_at, last_used_at FROM sessions
+WHERE account_id = $1 AND impersonator_id IS NULL AND expires_at > $2
+ORDER BY last_used_at DESC, id
+LIMIT 50
+`
+
+type ListAccountSessionsParams struct {
+	AccountID uuid.UUID
+	Now       time.Time
+}
+
+// The devices list: the account's own live sessions (an admin's
+// impersonation sessions are not the account's devices).
+func (q *Queries) ListAccountSessions(ctx context.Context, arg ListAccountSessionsParams) ([]Session, error) {
+	rows, err := q.db.Query(ctx, listAccountSessions, arg.AccountID, arg.Now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Session
+	for rows.Next() {
+		var i Session
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.TokenHash,
+			&i.ExpiresAt,
+			&i.ActiveOrgID,
+			&i.ImpersonatorID,
+			&i.ImpersonationReason,
+			&i.Ip,
+			&i.UserAgent,
+			&i.CreatedAt,
+			&i.LastUsedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setSessionActiveOrg = `-- name: SetSessionActiveOrg :execrows

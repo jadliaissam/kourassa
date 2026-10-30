@@ -1,0 +1,11 @@
+{{define "title"}}Réinitialiser votre mot de passe{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">Bonjour,</p>
+<p style="margin:0 0 24px;">Pour choisir un nouveau mot de passe Kourassa, utilisez le bouton ci-dessous.</p>
+<p style="margin:0 0 24px;"><a href="{{.Data.url}}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5b4ee6;color:#ffffff;font-weight:bold;text-decoration:none;">Choisir un nouveau mot de passe</a></p>
+<p style="margin:0 0 8px;font-size:14px;color:#4b5563;">Ce lien fonctionne une seule fois, pendant {{.Data.minutes}} minutes. Toutes vos sessions seront fermées ensuite. S'il ne s'ouvre pas, copiez cette adresse :</p>
+<p style="margin:0;font-size:13px;word-break:break-all;" dir="ltr"><a href="{{.Data.url}}" style="color:#5b4ee6;">{{.Data.url}}</a></p>
+{{- end}}
+{{define "footer" -}}
+Si vous n'avez rien demandé, ignorez ce message : votre mot de passe ne change pas.
+{{- end}}

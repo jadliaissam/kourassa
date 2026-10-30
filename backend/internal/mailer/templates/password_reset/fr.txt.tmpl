@@ -1,0 +1,11 @@
+{{define "content" -}}
+Bonjour,
+
+Pour choisir un nouveau mot de passe Kourassa, ouvrez ce lien :
+{{.Data.url}}
+
+Ce lien fonctionne une seule fois, pendant {{.Data.minutes}} minutes. Toutes vos sessions seront fermées ensuite.
+{{- end}}
+{{define "footer" -}}
+Si vous n'avez rien demandé, ignorez ce message : votre mot de passe ne change pas.
+{{- end}}

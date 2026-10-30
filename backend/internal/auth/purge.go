@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"log/slog"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -16,7 +17,12 @@ import (
 func (s *Service) PurgeExpiredSessions(ctx context.Context) error {
 	var n int64
 	err := db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) (err error) {
-		n, err = dbq.New(tx).DeleteExpiredSessions(ctx, s.now())
+		q := dbq.New(tx)
+		if n, err = q.DeleteExpiredSessions(ctx, s.now()); err != nil {
+			return err
+		}
+		// Reset links a day past their expiry: nothing reads them any more.
+		_, err = q.DeleteOldPasswordResets(ctx, s.now().Add(-24*time.Hour))
 		return err
 	})
 	if err == nil && n > 0 {

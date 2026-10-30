@@ -22,3 +22,7 @@ SELECT * FROM accounts WHERE org_id IS NULL AND lower(email) = lower(@email);
 -- name: TouchAccountLastSeen :exec
 -- scope-exempt: by primary key; the update policy limits it to the account itself or the scoped org
 UPDATE accounts SET last_seen_at = @at WHERE id = @id;
+
+-- name: SetAccountPassword :execrows
+-- scope-exempt: by primary key; RLS (account_update) limits it to the account itself or the platform admin
+UPDATE accounts SET password_hash = @password_hash WHERE id = @id;
