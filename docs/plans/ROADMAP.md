@@ -460,14 +460,16 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - A backup object appears after the first night.
   - A restore to a scratch DB is performed and recorded, and R2 files are still readable from the restored DB.
 
-🔄 **M0-T23 Admin home** · Depends: T19, T21, T22 (Round 78: built before T22; the backup line shows "not set up" until it lands)
+✅ **M0-T23 Admin home** · Depends: T19, T21, T22 (Round 78: built before T22; the backup line shows "not set up" until it lands) — done 2026-10-30 (PR #45)
 - Scope:
   - System health (last backup time and size, R2 usage per org and per professor, DB size, app sha, WS connections).
   - Pending onboarding (unaccepted and expired invites with one-click resend; professors with no class, live from M1).
   - Activity counters for what exists (active professors this week).
   - Recent audit events.
   - Aggregates are cached ~60 s, counts only (no student names), and refresh live via the admin's `user:` topic.
-- Accept: the page renders on the deployed site; the counters change live after an invite is accepted.
+- Accept:
+  - [x] The page renders on the deployed site (production e2e `admin-home.spec.ts`, 2026-10-30).
+  - [x] The counters change live after an invite is accepted (backend event test, Vitest over the mock socket, local e2e with the mail catcher).
 
 **M0-T24 ★ M0 release (`pilot-v0.1`)** · Depends: all of M0 · Needs: G11
 - Scope:

@@ -49,7 +49,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M0-T20 | Read-only impersonation | done 2026-10-30 (PR #40); impersonation e2e needs the mail catcher (skipped in production) |
 | M0-T21 | Files service (R2) | done 2026-10-30 (PR #43); storage is MinIO on CapRover until G6 |
 | M0-T22 | Backups + restore drill | deferred (owner, Round 78; needs G5) |
-| M0-T23 | Admin home | review |
+| M0-T23 | Admin home | done 2026-10-30 (PR #45); backup line waits for M0-T22 |
 | M0-T24 ★ | M0 release (`pilot-v0.1`) | todo |
 
 ## M1 — Classes + QR attendance (`pilot-v0.2`, checkpoint `pilot-v0.2-rc1` after M1-T15)
