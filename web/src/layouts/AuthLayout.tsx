@@ -13,13 +13,22 @@ interface AuthLayoutProps {
 /** Centered card for login, invite acceptance and password reset. */
 export function AuthLayout({ testId, title, subtitle, children, footer }: AuthLayoutProps) {
   return (
-    <div data-testid={testId} className="flex min-h-dvh flex-col items-center justify-center gap-6 bg-canvas p-4 text-fg">
-      <span data-testid={`${testId}-brand`} className="text-3xl font-semibold tracking-tight text-brand">
+    <div
+      data-testid={testId}
+      className="relative isolate flex min-h-dvh flex-col items-center justify-center gap-6 overflow-hidden bg-canvas p-4 text-fg"
+    >
+      {/* Soft brand glow behind the card. */}
+      <div
+        data-testid={`${testId}-glow`}
+        aria-hidden="true"
+        className="pointer-events-none absolute top-1/4 -z-10 size-96 -translate-y-1/2 rounded-full bg-brand/15 blur-3xl"
+      />
+      <span data-testid={`${testId}-brand`} className="animate-fade-in text-3xl font-semibold tracking-tight text-accent motion-reduce:animate-none">
         Kourassa
       </span>
       <main
         data-testid={`${testId}-card`}
-        className="flex w-full max-w-sm flex-col gap-5 rounded-xl border border-border bg-surface p-6 shadow-md"
+        className="flex w-full max-w-sm animate-pop-in flex-col gap-5 rounded-2xl border border-border bg-surface p-6 shadow-md motion-reduce:animate-none sm:p-8"
       >
         <div className="flex flex-col gap-1" data-testid={`${testId}-heading`}>
           <h1 data-testid={`${testId}-title`} className="text-xl font-semibold">
@@ -36,7 +45,7 @@ export function AuthLayout({ testId, title, subtitle, children, footer }: AuthLa
         </div>
       </main>
       {footer && (
-        <div data-testid={`${testId}-footer`} className="flex items-center gap-3">
+        <div data-testid={`${testId}-footer`} className="flex animate-fade-in items-center gap-3 motion-reduce:animate-none">
           {footer}
         </div>
       )}

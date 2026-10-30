@@ -36,7 +36,6 @@ export function LoginPage() {
     <AuthLayout
       testId="login"
       title={t('login.title')}
-      subtitle={t('login.subtitle')}
       footer={
         <div data-testid="login-footer-content" className="flex flex-col items-center gap-4">
           <Preferences testId="login-prefs" />
@@ -45,7 +44,7 @@ export function LoginPage() {
       }
     >
       {search.expired && !signIn.isError && (
-        <p data-testid="login-expired" role="status" className="rounded-md bg-surface-muted p-3 text-sm text-fg-muted">
+        <p data-testid="login-expired" role="status" className="animate-step-in rounded-lg bg-brand-subtle px-3 py-2 text-sm text-accent motion-reduce:animate-none">
           {t('login.sessionExpired')}
         </p>
       )}
@@ -73,7 +72,13 @@ export function LoginPage() {
           onChange={(e) => setPassword(e.target.value)}
         />
         {signIn.isError && (
-          <p data-testid="login-error" role="alert" className="text-sm text-danger-fg">
+          // Keyed by attempt, so the shake replays on every failed sign-in.
+          <p
+            key={signIn.failureCount + signIn.submittedAt}
+            data-testid="login-error"
+            role="alert"
+            className="animate-shake rounded-lg bg-danger-subtle px-3 py-2 text-sm text-danger-fg motion-reduce:animate-none"
+          >
             {t(errorMessageKey(signIn.error, { invalid_credentials: 'login.invalidCredentials' }))}
           </p>
         )}

@@ -25,46 +25,50 @@
 @theme {
   --color-*: initial;
 
-  /* Brand: teal-blue. */
-  --color-brand-50: oklch(0.975 0.015 210);
-  --color-brand-100: oklch(0.945 0.035 210);
-  --color-brand-200: oklch(0.895 0.065 208);
-  --color-brand-300: oklch(0.82 0.1 207);
-  --color-brand-400: oklch(0.73 0.12 205);
-  --color-brand-500: oklch(0.64 0.12 205);
-  --color-brand-600: oklch(0.55 0.11 210);
-  --color-brand-700: oklch(0.47 0.095 213);
-  --color-brand-800: oklch(0.4 0.08 216);
-  --color-brand-900: oklch(0.34 0.065 218);
-  --color-brand-950: oklch(0.24 0.045 220);
+  /* Palette from smsgate (owner requirement, ROADMAP §2.7). */
+  /* Brand: violet-indigo. */
+  --color-brand-50: oklch(0.97 0.018 282);
+  --color-brand-100: oklch(0.942 0.037 281);
+  --color-brand-200: oklch(0.89 0.068 280);
+  --color-brand-300: oklch(0.81 0.11 279);
+  --color-brand-400: oklch(0.71 0.163 278);
+  --color-brand-500: oklch(0.62 0.2 278);
+  --color-brand-600: oklch(0.55 0.22 278);
+  --color-brand-700: oklch(0.48 0.205 278);
+  --color-brand-800: oklch(0.41 0.175 278);
+  --color-brand-900: oklch(0.35 0.14 279);
+  --color-brand-950: oklch(0.25 0.1 280);
 
-  /* Neutral: slightly cool grey. */
-  --color-neutral-50: oklch(0.985 0.003 230);
-  --color-neutral-100: oklch(0.965 0.005 235);
-  --color-neutral-200: oklch(0.925 0.008 235);
-  --color-neutral-300: oklch(0.87 0.011 238);
-  --color-neutral-400: oklch(0.72 0.016 240);
-  --color-neutral-500: oklch(0.58 0.02 240);
-  --color-neutral-600: oklch(0.47 0.022 240);
-  --color-neutral-700: oklch(0.37 0.022 240);
-  --color-neutral-800: oklch(0.28 0.02 240);
-  --color-neutral-900: oklch(0.21 0.02 240);
-  --color-neutral-950: oklch(0.15 0.015 240);
+  /* Ink: cool neutrals for text and surfaces. */
+  --color-ink-50: oklch(0.985 0.003 265);
+  --color-ink-100: oklch(0.967 0.005 265);
+  --color-ink-200: oklch(0.925 0.009 265);
+  --color-ink-300: oklch(0.87 0.013 265);
+  --color-ink-400: oklch(0.71 0.018 265);
+  --color-ink-500: oklch(0.54 0.021 265);
+  --color-ink-600: oklch(0.45 0.021 265);
+  --color-ink-700: oklch(0.37 0.02 265);
+  --color-ink-800: oklch(0.28 0.017 265);
+  --color-ink-850: oklch(0.235 0.015 265);
+  --color-ink-900: oklch(0.205 0.014 265);
+  --color-ink-925: oklch(0.175 0.012 265);
+  --color-ink-950: oklch(0.145 0.01 265);
 
-  /* Status. */
-  --color-red-100: oklch(0.94 0.04 25);
-  --color-red-300: oklch(0.8 0.1 25);
-  --color-red-600: oklch(0.55 0.19 27);
-  --color-red-700: oklch(0.48 0.17 27);
-  --color-red-900: oklch(0.3 0.09 27);
-  --color-green-100: oklch(0.945 0.05 155);
-  --color-green-300: oklch(0.82 0.12 155);
-  --color-green-700: oklch(0.47 0.12 156);
-  --color-green-900: oklch(0.3 0.07 156);
-  --color-amber-100: oklch(0.955 0.06 90);
-  --color-amber-300: oklch(0.86 0.13 88);
-  --color-amber-700: oklch(0.5 0.1 70);
-  --color-amber-900: oklch(0.32 0.06 70);
+  /* Status: emerald (success), amber (warning), rose (danger). */
+  --color-emerald-50: oklch(0.979 0.021 166);
+  --color-emerald-300: oklch(0.845 0.143 165);
+  --color-emerald-700: oklch(0.508 0.118 165.6);
+  --color-emerald-800: oklch(0.432 0.095 167);
+  --color-emerald-950: oklch(0.262 0.051 172.5);
+  --color-amber-50: oklch(0.987 0.022 95);
+  --color-amber-300: oklch(0.879 0.169 91.6);
+  --color-amber-800: oklch(0.473 0.137 46.2);
+  --color-amber-950: oklch(0.279 0.077 45.6);
+  --color-rose-50: oklch(0.969 0.015 12.4);
+  --color-rose-300: oklch(0.81 0.117 11.6);
+  --color-rose-600: oklch(0.586 0.253 17.6);
+  --color-rose-700: oklch(0.514 0.222 16.9);
+  --color-rose-950: oklch(0.271 0.105 12.1);
 
   --color-white: oklch(1 0 0);
   --color-black: oklch(0 0 0);
@@ -80,90 +84,165 @@
   --font-sans: "Inter Variable", "Kourassa Arabic", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
-  --ease-snappy: cubic-bezier(0.2, 0, 0, 1);
-  --animate-toast-in: toast-in 160ms var(--ease-snappy);
-  --animate-fade-in: fade-in 120ms var(--ease-snappy);
-  --animate-pulse-soft: pulse-soft 1.6s ease-in-out infinite;
+  /* Motion. Animations are Tailwind only (ROADMAP §2.7): keyframes and
+     --animate-* tokens live here, components use the utilities. Keep them
+     short; every use is paired with a motion-reduce: reset (motion.test.ts). */
+  --ease-snappy: cubic-bezier(0.16, 1, 0.3, 1);
+  --animate-fade-in: fade-in 200ms var(--ease-out) both;
+  --animate-pop-in: pop-in 200ms var(--ease-snappy) both;
+  --animate-slide-in-start: slide-in-start 250ms var(--ease-snappy) both;
+  --animate-slide-in-end: slide-in-end 250ms var(--ease-snappy) both;
+  --animate-toast-in: toast-in 220ms var(--ease-snappy) both;
+  --animate-step-in: step-in 280ms var(--ease-snappy) both;
+  --animate-success-pop: success-pop 420ms var(--ease-snappy) both;
+  --animate-shake: shake 320ms var(--ease-out) both;
+  --animate-shimmer: shimmer 1.6s ease-in-out infinite;
+  --animate-flash: flash 1.8s var(--ease-out) both;
 
-  @keyframes toast-in {
-    from {
-      opacity: 0;
-      transform: translateY(0.5rem);
-    }
-  }
   @keyframes fade-in {
     from {
       opacity: 0;
     }
   }
-  @keyframes pulse-soft {
-    50% {
-      opacity: 0.5;
+  @keyframes pop-in {
+    from {
+      opacity: 0;
+      transform: translateY(8px) scale(0.96);
+    }
+  }
+  /* Logical: the start edge is the left in French and the right in Arabic. */
+  @keyframes slide-in-start {
+    from {
+      transform: translateX(calc(-100% * var(--dir-sign, 1)));
+    }
+  }
+  @keyframes slide-in-end {
+    from {
+      transform: translateX(calc(100% * var(--dir-sign, 1)));
+    }
+  }
+  @keyframes toast-in {
+    from {
+      opacity: 0;
+      transform: translateY(12px) scale(0.96);
+    }
+  }
+  @keyframes step-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+  @keyframes success-pop {
+    from {
+      opacity: 0;
+      transform: scale(0.3);
+    }
+    60% {
+      opacity: 1;
+      transform: scale(1.08);
+    }
+    to {
+      transform: scale(1);
+    }
+  }
+  @keyframes shake {
+    20%,
+    60% {
+      transform: translateX(-4px);
+    }
+    40%,
+    80% {
+      transform: translateX(4px);
+    }
+  }
+  @keyframes shimmer {
+    from {
+      background-position: 100% 0;
+    }
+    to {
+      background-position: -100% 0;
+    }
+  }
+  @keyframes flash {
+    from {
+      background-color: var(--brand-subtle);
     }
   }
 }
 
 /* Semantic aliases: components use these names (bg-canvas, text-fg, ...), never
-   the palette steps, so a theme is one block of variables. */
+   the palette steps, so a theme is one block of variables. `brand` is the fill
+   of primary controls (white text on it in both themes); `accent` is
+   brand-colored text and icons on surfaces. */
 :root {
-  --canvas: var(--color-neutral-50);
+  --canvas: var(--color-ink-50);
   --surface: var(--color-white);
-  --surface-muted: var(--color-neutral-100);
-  --border: var(--color-neutral-200);
-  --border-strong: var(--color-neutral-300);
-  --fg: var(--color-neutral-900);
-  --fg-muted: var(--color-neutral-600);
-  --brand: var(--color-brand-700);
+  --surface-muted: var(--color-ink-100);
+  --border: var(--color-ink-200);
+  --border-strong: var(--color-ink-300);
+  --fg: var(--color-ink-950);
+  --fg-muted: oklch(0.48 0.021 265);
+  --brand: var(--color-brand-600);
+  --brand-strong: var(--color-brand-700);
   --brand-hover: var(--color-brand-800);
   --brand-subtle: var(--color-brand-50);
   --brand-fg: var(--color-white);
+  --accent: var(--color-brand-600);
   --ring: var(--color-brand-500);
-  --danger: var(--color-red-600);
-  --danger-hover: var(--color-red-700);
-  --danger-subtle: var(--color-red-100);
-  --danger-fg: var(--color-red-700);
-  --success-subtle: var(--color-green-100);
-  --success-fg: var(--color-green-700);
-  --warning-subtle: var(--color-amber-100);
-  --warning-fg: var(--color-amber-700);
-  --scrim: oklch(0.15 0.015 240 / 0.5);
+  --danger: var(--color-rose-600);
+  --danger-hover: var(--color-rose-700);
+  --danger-subtle: var(--color-rose-50);
+  --danger-fg: var(--color-rose-700);
+  --success-subtle: var(--color-emerald-50);
+  --success-fg: var(--color-emerald-800);
+  --warning-subtle: var(--color-amber-50);
+  --warning-fg: var(--color-amber-800);
+  --scrim: oklch(0.2 0.02 265 / 0.4);
 
-  /* Layered shadows: a tight contact shadow plus one or two soft ones. */
-  --elevation-xs: 0 1px 1px oklch(0.2 0.02 240 / 0.05);
-  --elevation-sm: 0 1px 1px oklch(0.2 0.02 240 / 0.04), 0 1px 3px oklch(0.2 0.02 240 / 0.08);
-  --elevation-md: 0 1px 2px oklch(0.2 0.02 240 / 0.05), 0 4px 8px oklch(0.2 0.02 240 / 0.07),
-    0 8px 16px oklch(0.2 0.02 240 / 0.04);
-  --elevation-lg: 0 2px 4px oklch(0.2 0.02 240 / 0.05), 0 8px 16px oklch(0.2 0.02 240 / 0.08),
-    0 20px 40px oklch(0.2 0.02 240 / 0.1);
+  /* Layered soft shadows (smsgate): a top highlight, a contact shadow and
+     one or two soft ones. */
+  --elevation-xs: 0 1px 2px 0 oklch(0.25 0.03 265 / 0.06);
+  --elevation-sm: inset 0 1px 0 0 oklch(1 0 0 / 0.7), 0 1px 2px 0 oklch(0.25 0.03 265 / 0.06),
+    0 1px 3px 0 oklch(0.25 0.03 265 / 0.04);
+  --elevation-md: inset 0 1px 0 0 oklch(1 0 0 / 0.7), 0 2px 4px -1px oklch(0.25 0.03 265 / 0.06),
+    0 8px 16px -4px oklch(0.25 0.03 265 / 0.1), 0 16px 32px -8px oklch(0.25 0.03 265 / 0.04);
+  --elevation-lg: 0 0 0 1px oklch(0.25 0.03 265 / 0.06), 0 12px 24px -6px oklch(0.25 0.03 265 / 0.1),
+    0 32px 64px -12px oklch(0.25 0.03 265 / 0.18);
+  --elevation-glow: 0 0 0 1px oklch(0.62 0.2 278 / 0.25), 0 8px 24px -6px oklch(0.55 0.22 278 / 0.45);
 }
 
 .dark {
-  --canvas: var(--color-neutral-950);
-  --surface: var(--color-neutral-900);
-  --surface-muted: var(--color-neutral-800);
-  --border: var(--color-neutral-800);
-  --border-strong: var(--color-neutral-700);
-  --fg: var(--color-neutral-50);
-  --fg-muted: var(--color-neutral-400);
-  --brand: var(--color-brand-400);
-  --brand-hover: var(--color-brand-300);
+  --canvas: var(--color-ink-950);
+  --surface: var(--color-ink-925);
+  --surface-muted: var(--color-ink-850);
+  --border: oklch(1 0 0 / 0.08);
+  --border-strong: oklch(1 0 0 / 0.14);
+  --fg: var(--color-ink-50);
+  --fg-muted: var(--color-ink-400);
+  --brand: var(--color-brand-600);
+  --brand-strong: var(--color-brand-700);
+  --brand-hover: var(--color-brand-800);
   --brand-subtle: var(--color-brand-950);
-  --brand-fg: var(--color-neutral-950);
+  --brand-fg: var(--color-white);
+  --accent: var(--color-brand-300);
   --ring: var(--color-brand-400);
-  --danger: var(--color-red-300);
-  --danger-hover: var(--color-red-100);
-  --danger-subtle: var(--color-red-900);
-  --danger-fg: var(--color-red-300);
-  --success-subtle: var(--color-green-900);
-  --success-fg: var(--color-green-300);
-  --warning-subtle: var(--color-amber-900);
+  --danger: var(--color-rose-600);
+  --danger-hover: var(--color-rose-700);
+  --danger-subtle: var(--color-rose-950);
+  --danger-fg: var(--color-rose-300);
+  --success-subtle: var(--color-emerald-950);
+  --success-fg: var(--color-emerald-300);
+  --warning-subtle: var(--color-amber-950);
   --warning-fg: var(--color-amber-300);
-  --scrim: oklch(0 0 0 / 0.65);
+  --scrim: oklch(0.08 0.01 265 / 0.6);
 
-  --elevation-xs: 0 1px 1px oklch(0 0 0 / 0.3);
-  --elevation-sm: 0 1px 1px oklch(0 0 0 / 0.25), 0 1px 3px oklch(0 0 0 / 0.35);
-  --elevation-md: 0 1px 2px oklch(0 0 0 / 0.3), 0 4px 8px oklch(0 0 0 / 0.35), 0 8px 16px oklch(0 0 0 / 0.25);
-  --elevation-lg: 0 2px 4px oklch(0 0 0 / 0.3), 0 8px 16px oklch(0 0 0 / 0.4), 0 20px 40px oklch(0 0 0 / 0.45);
+  --elevation-xs: 0 1px 2px 0 oklch(0 0 0 / 0.3);
+  --elevation-sm: inset 0 1px 0 0 oklch(1 0 0 / 0.05), 0 1px 2px 0 oklch(0 0 0 / 0.3), 0 1px 3px 0 oklch(0 0 0 / 0.2);
+  --elevation-md: inset 0 1px 0 0 oklch(1 0 0 / 0.05), 0 2px 4px -1px oklch(0 0 0 / 0.3),
+    0 8px 16px -4px oklch(0 0 0 / 0.4), 0 16px 32px -8px oklch(0 0 0 / 0.2);
+  --elevation-lg: 0 0 0 1px oklch(1 0 0 / 0.08), 0 12px 24px -6px oklch(0 0 0 / 0.4), 0 32px 64px -12px oklch(0 0 0 / 0.55);
+  --elevation-glow: 0 0 0 1px oklch(0.62 0.2 278 / 0.3), 0 8px 24px -6px oklch(0.55 0.22 278 / 0.55);
 }
 
 @theme inline {
@@ -175,9 +254,11 @@
   --color-fg: var(--fg);
   --color-fg-muted: var(--fg-muted);
   --color-brand: var(--brand);
+  --color-brand-strong: var(--brand-strong);
   --color-brand-hover: var(--brand-hover);
   --color-brand-subtle: var(--brand-subtle);
   --color-brand-fg: var(--brand-fg);
+  --color-accent: var(--accent);
   --color-ring: var(--ring);
   --color-danger: var(--danger);
   --color-danger-hover: var(--danger-hover);
@@ -195,17 +276,29 @@
   --shadow-sm: var(--elevation-sm);
   --shadow-md: var(--elevation-md);
   --shadow-lg: var(--elevation-lg);
+  --shadow-glow: var(--elevation-glow);
 }
 
 @layer base {
   html {
+    /* Sign of the inline direction, for the logical slide keyframes. */
+    --dir-sign: 1;
     font-family: var(--font-sans);
+    font-feature-settings: "cv11", "ss01";
     background-color: var(--canvas);
     color: var(--fg);
     -webkit-text-size-adjust: 100%;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  html[dir="rtl"] {
+    --dir-sign: -1;
   }
   body {
     min-height: 100dvh;
+  }
+  ::selection {
+    background-color: oklch(0.62 0.2 278 / 0.25);
   }
   :focus-visible {
     outline: 2px solid var(--ring);

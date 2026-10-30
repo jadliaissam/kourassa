@@ -14,7 +14,7 @@ const COLOR_FN = /\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color|color-mix)\(/
 // Tailwind color utilities that name a palette step or a default-palette color
 // instead of a semantic alias (bg-surface, text-fg-muted, ...).
 const PALETTE_CLASS =
-  /(?<![\w-])(?:bg|text|border|ring|fill|stroke|from|to|via|outline|divide|accent|shadow|decoration|caret|placeholder)-(?:(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|brand)-\d{2,3}|white|black)(?![\w-])/
+  /(?<![\w-])(?:bg|text|border|ring|fill|stroke|from|to|via|outline|divide|accent|shadow|decoration|caret|placeholder)-(?:(?:slate|gray|zinc|neutral|stone|red|orange|amber|yellow|lime|green|emerald|teal|cyan|sky|blue|indigo|violet|purple|fuchsia|pink|rose|brand|ink)-\d{2,3}|white|black)(?![\w-])/
 
 /** Raw color usages found in a source file's text. */
 function findRawColors(source: string): string[] {
@@ -117,14 +117,14 @@ describe('index.css', () => {
   // that copied the light value would make the dark overrides dead.
   test('shadow utilities reference the elevation variables, so dark values apply', async () => {
     const compiler = await compile(css, { base: SRC, onDependency: () => {} })
-    const out = compiler.build(['shadow-xs', 'shadow-sm', 'shadow-md', 'shadow-lg', 'bg-surface'])
-    for (const s of ['xs', 'sm', 'md', 'lg']) {
+    const out = compiler.build(['shadow-xs', 'shadow-sm', 'shadow-md', 'shadow-lg', 'shadow-glow', 'bg-surface'])
+    for (const s of ['xs', 'sm', 'md', 'lg', 'glow']) {
       const rule = new RegExp(`\\.shadow-${s} \\{([^}]*)\\}`).exec(out)?.[1] ?? ''
       expect(rule, `.shadow-${s}`).toContain(`--tw-shadow: var(--elevation-${s});`)
       expect(rule, `.shadow-${s} must not inline a color`).not.toContain('oklch(')
     }
     const darkBlock = /\.dark \{([^}]*)\}/.exec(out)?.[1] ?? ''
-    expect(darkBlock).toContain('--elevation-md: 0 1px 2px oklch(0 0 0')
+    expect(darkBlock).toContain('--elevation-md: inset 0 1px 0 0 oklch(1 0 0 / 0.05)')
     // The semantic colors are references too, so .dark re-points them.
     expect(/\.bg-surface \{([^}]*)\}/.exec(out)?.[1]).toContain('var(--surface)')
   })
@@ -161,10 +161,10 @@ describe('index.css', () => {
       ['--fg-muted', '--canvas'],
       ['--fg-muted', '--surface'],
       ['--fg-muted', '--surface-muted'],
-      ['--brand', '--canvas'],
-      ['--brand', '--surface'],
-      ['--brand', '--surface-muted'],
-      ['--brand', '--brand-subtle'],
+      ['--accent', '--canvas'],
+      ['--accent', '--surface'],
+      ['--accent', '--surface-muted'],
+      ['--accent', '--brand-subtle'],
       ['--brand-fg', '--brand'],
       ['--brand-fg', '--brand-hover'],
       ['--brand-fg', '--danger'],

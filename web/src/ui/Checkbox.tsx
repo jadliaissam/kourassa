@@ -18,7 +18,7 @@ export function Checkbox({ testId, label, hint, className, 'aria-describedby': d
         id={id}
         type="checkbox"
         aria-describedby={[describedByProp, hint ? `${id}-hint` : undefined].filter(Boolean).join(' ') || undefined}
-        className={cn('mt-0.5 size-4 shrink-0 rounded-sm accent-brand disabled:opacity-50', className)}
+        className={cn('mt-0.5 size-4 shrink-0 rounded-sm accent-brand transition-transform duration-150 motion-safe:active:scale-90 disabled:opacity-50 motion-reduce:transition-none', className)}
       />
       <div data-testid={`${testId}-text`} className="flex flex-col gap-0.5">
         <label data-testid={`${testId}-label`} htmlFor={id} className="text-sm font-medium">

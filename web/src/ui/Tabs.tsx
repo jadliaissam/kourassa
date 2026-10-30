@@ -70,8 +70,8 @@ export function Tabs({ testId, tabs, value, onChange, label }: TabsProps) {
               onClick={() => onChange(t.id)}
               onKeyDown={(e) => onKeyDown(e, i)}
               className={cn(
-                '-mb-px shrink-0 border-b-2 px-4 py-2.5 text-sm font-medium transition-colors duration-100 focus-visible:outline-offset-[-2px]',
-                selected ? 'border-brand text-brand' : 'border-transparent text-fg-muted hover:text-fg',
+                '-mb-px shrink-0 border-b-2 px-4 py-2.5 text-sm font-medium transition-[color,border-color] duration-150 ease-out focus-visible:outline-offset-[-2px] motion-reduce:transition-none',
+                selected ? 'border-brand text-accent' : 'border-transparent text-fg-muted hover:text-fg',
               )}
             >
               {t.label}
@@ -81,7 +81,9 @@ export function Tabs({ testId, tabs, value, onChange, label }: TabsProps) {
       </div>
       {active?.content !== undefined && (
         <div
+          key={active.id}
           data-testid={`${testId}-panel-${active.id}`}
+          className="animate-step-in motion-reduce:animate-none"
           id={`${base}-panel-${active.id}`}
           role="tabpanel"
           aria-labelledby={`${base}-tab-${active.id}`}

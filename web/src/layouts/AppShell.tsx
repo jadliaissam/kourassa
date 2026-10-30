@@ -79,12 +79,19 @@ function NavLinks({ testId, nav, activeId, label, onNavigate, layout }: NavLinks
               }
             }}
             className={cn(
-              'flex items-center gap-3 rounded-md text-sm font-medium transition-colors duration-100',
+              'flex items-center gap-3 rounded-lg text-sm font-medium',
+              'transition-[background-color,color,scale] duration-150 ease-out motion-safe:active:scale-[0.98] motion-reduce:transition-none',
               layout === 'tabs' ? 'min-h-14 flex-col justify-center gap-1 px-2 text-xs' : 'px-3 py-2.5',
-              active ? 'bg-brand-subtle text-brand' : 'text-fg-muted hover:bg-surface-muted hover:text-fg',
+              active ? 'bg-brand-subtle text-accent' : 'text-fg-muted hover:bg-surface-muted hover:text-fg',
             )}
           >
-            {item.icon && <Icon testId={`${testId}-item-${item.id}-icon`} name={item.icon} />}
+            {item.icon && (
+              <Icon
+                testId={`${testId}-item-${item.id}-icon`}
+                name={item.icon}
+                className={active ? 'animate-pop-in motion-reduce:animate-none' : undefined}
+              />
+            )}
             <span data-testid={`${testId}-item-${item.id}-label`}>{item.label}</span>
           </a>
         )
@@ -126,7 +133,7 @@ export function AppShell({
   if (variant === 'tabbar') {
     return (
       <div data-testid={testId} className="min-h-dvh bg-canvas text-fg">
-        <main data-testid={`${testId}-main`} className="mx-auto w-full max-w-3xl p-4 pb-28">
+        <main data-testid={`${testId}-main`} className="mx-auto w-full max-w-3xl animate-step-in p-4 pb-28 motion-reduce:animate-none">
           {children}
         </main>
         <div
@@ -152,7 +159,7 @@ export function AppShell({
         data-testid={`${testId}-sidebar`}
         className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col gap-6 border-e border-border bg-surface p-4 lg:flex"
       >
-        <span data-testid={`${testId}-sidebar-brand`} className="px-3 text-xl font-semibold tracking-tight text-brand">
+        <span data-testid={`${testId}-sidebar-brand`} className="px-3 text-xl font-semibold tracking-tight text-accent">
           {brand}
         </span>
         <NavLinks
@@ -178,12 +185,12 @@ export function AppShell({
           <Button testId={`${testId}-menu`} variant="ghost" size="icon" aria-label={labels.menu} onClick={() => setMenuOpen(true)}>
             <Icon testId={`${testId}-menu-icon`} name="menu" />
           </Button>
-          <span data-testid={`${testId}-topbar-brand`} className="flex-1 text-lg font-semibold tracking-tight text-brand">
+          <span data-testid={`${testId}-topbar-brand`} className="flex-1 text-lg font-semibold tracking-tight text-accent">
             {brand}
           </span>
           {topbarActions}
         </header>
-        <main data-testid={`${testId}-main`} className="mx-auto w-full max-w-6xl flex-1 p-4 lg:p-8">
+        <main data-testid={`${testId}-main`} className="mx-auto w-full max-w-6xl flex-1 animate-step-in p-4 motion-reduce:animate-none lg:p-8">
           {children}
         </main>
       </div>

@@ -34,7 +34,7 @@ export function Table<T>({ testId, columns, rows, rowKey, caption, empty }: Tabl
     )
   }
   return (
-    <div data-testid={`${testId}-scroll`} className="overflow-x-auto rounded-lg border border-border bg-surface shadow-xs">
+    <div data-testid={`${testId}-scroll`} className="overflow-x-auto rounded-xl border border-border bg-surface shadow-sm">
       <table data-testid={testId} className="w-full border-collapse text-sm">
         <caption data-testid={`${testId}-caption`} className="sr-only">
           {caption}
@@ -57,7 +57,7 @@ export function Table<T>({ testId, columns, rows, rowKey, caption, empty }: Tabl
           {rows.map((row) => {
             const id = rowKey(row)
             return (
-              <tr key={id} data-testid={`${testId}-row-${id}`} className="border-t border-border hover:bg-surface-muted">
+              <tr key={id} data-testid={`${testId}-row-${id}`} className="border-t border-border transition-colors duration-100 hover:bg-surface-muted motion-reduce:transition-none">
                 {columns.map((c) => (
                   <td
                     key={c.key}

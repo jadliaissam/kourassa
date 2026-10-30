@@ -43,7 +43,7 @@ export function Select({
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy}
         className={cn(
-          'h-10 w-full rounded-md border bg-surface px-3 text-sm text-fg shadow-xs',
+          'h-10 w-full rounded-lg border bg-surface px-3 text-sm text-fg shadow-xs transition-[border-color,box-shadow] duration-150 ease-out hover:border-fg-muted/40 focus-visible:border-ring focus-visible:shadow-glow focus-visible:outline-none motion-reduce:transition-none',
           'disabled:cursor-not-allowed disabled:opacity-50',
           error ? 'border-danger' : 'border-border-strong',
           className,
@@ -61,7 +61,7 @@ export function Select({
         ))}
       </select>
       {error ? (
-        <p data-testid={`${testId}-error`} id={`${id}-error`} role="alert" className="text-sm text-danger-fg">
+        <p data-testid={`${testId}-error`} id={`${id}-error`} role="alert" className="animate-step-in text-sm text-danger-fg motion-reduce:animate-none">
           {error}
         </p>
       ) : hint ? (

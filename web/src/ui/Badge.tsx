@@ -5,7 +5,7 @@ type Tone = 'neutral' | 'brand' | 'success' | 'warning' | 'danger'
 
 const TONES: Record<Tone, string> = {
   neutral: 'bg-surface-muted text-fg-muted',
-  brand: 'bg-brand-subtle text-brand',
+  brand: 'bg-brand-subtle text-accent',
   success: 'bg-success-subtle text-success-fg',
   warning: 'bg-warning-subtle text-warning-fg',
   danger: 'bg-danger-subtle text-danger-fg',
