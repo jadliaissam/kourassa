@@ -10,7 +10,7 @@ import {
   type ParsedLocation,
   type RouterHistory,
 } from '@tanstack/react-router'
-import { isApiError, isUnauthenticated } from './api/client'
+import { api, isApiError, isUnauthenticated } from './api/client'
 import { myOrgsQuery, switchOrg } from './workspace/workspace-api'
 import { forgetSession, homePath, meQuery, safeReturnTo, type Account, type AccountKind } from './auth/session'
 import type { InviteFilter } from './admin/invites-api'
@@ -20,6 +20,7 @@ import { AdminHomePage } from './pages/AdminHomePage'
 import { ErrorPage, NotFoundPage } from './pages/ErrorPages'
 import { HomePage } from './pages/HomePage'
 import { LoginPage } from './pages/LoginPage'
+import { SocketClient, type SocketClientOptions } from './realtime/socket'
 
 export interface RouterContext {
   queryClient: QueryClient
@@ -343,25 +344,30 @@ declare module '@tanstack/react-router' {
 export interface AppInstance {
   router: AppRouter
   queryClient: QueryClient
+  socket: SocketClient
 }
 
 interface CreateAppOptions {
   history?: RouterHistory
   /** Retry transient query failures (off in tests). */
   retry?: boolean
+  /** Socket transport and timings (a mock socket in tests). */
+  socket?: Pick<SocketClientOptions, 'createSocket' | 'random' | 'backoff'>
 }
 
-/** Wires the QueryClient and router together (one instance per app/test). */
-export function createApp({ history = createBrowserHistory(), retry = true }: CreateAppOptions = {}): AppInstance {
-  // A 401 from any call but /me means the session ended (expired, signed out
-  // elsewhere, account disabled): forget it and send the visitor to login,
-  // back to the current page afterwards.
-  const onError = (err: unknown) => {
-    if (!isUnauthenticated(err)) return
+/** Wires the QueryClient, router and socket together (one instance per app/test). */
+export function createApp({ history = createBrowserHistory(), retry = true, socket: socketOptions }: CreateAppOptions = {}): AppInstance {
+  // The session ended (expired, signed out elsewhere, account disabled):
+  // forget it and send the visitor to login, back to the current page
+  // afterwards. Seen as a 401 from any call but /me, or a 4401 socket close.
+  const endSession = () => {
     forgetSession(queryClient)
     const { location } = router.state
     if (location.pathname === '/login') return
     void router.navigate({ to: '/login', search: { returnTo: location.href, expired: true } })
+  }
+  const onError = (err: unknown) => {
+    if (isUnauthenticated(err)) endSession()
   }
   const queryClient: QueryClient = new QueryClient({
     queryCache: new QueryCache({ onError }),
@@ -374,5 +380,19 @@ export function createApp({ history = createBrowserHistory(), retry = true }: Cr
     },
   })
   const router: AppRouter = createAppRouter(queryClient, history)
-  return { router, queryClient }
+  const socket = new SocketClient({
+    ...socketOptions,
+    queryClient,
+    onSessionEnded: endSession,
+    // Not through meQuery: a null there would stop the socket before endSession runs.
+    checkSession: () =>
+      api.get('/app/me').then(
+        () => true,
+        (err: unknown) => {
+          if (isUnauthenticated(err)) return false
+          throw err
+        },
+      ),
+  })
+  return { router, queryClient, socket }
 }

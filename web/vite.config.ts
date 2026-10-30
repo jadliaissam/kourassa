@@ -5,7 +5,8 @@ import tailwindcss from '@tailwindcss/vite'
 // Same-origin in every environment: the SPA calls relative URLs and the dev
 // server forwards the backend paths (nginx does the same in production).
 const apiTarget = process.env.VITE_API_PROXY ?? 'http://localhost:8080'
-const backend = { target: apiTarget, changeOrigin: false }
+// ws: the socket (GET /app/ws?v=1) is proxied too.
+const backend = { target: apiTarget, changeOrigin: false, ws: true }
 // Whole path segments only (keys starting with ^ are regexes), so an SPA
 // route such as /applications is not swallowed by the /app prefix.
 const proxy = {
