@@ -131,6 +131,24 @@ func (q *Queries) GetSessionByTokenHash(ctx context.Context, arg GetSessionByTok
 	return i, err
 }
 
+const setSessionActiveOrg = `-- name: SetSessionActiveOrg :execrows
+UPDATE sessions SET active_org_id = $1 WHERE id = $2
+`
+
+type SetSessionActiveOrgParams struct {
+	ActiveOrgID *uuid.UUID
+	ID          uuid.UUID
+}
+
+// The org switcher: the caller has checked the membership.
+func (q *Queries) SetSessionActiveOrg(ctx context.Context, arg SetSessionActiveOrgParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setSessionActiveOrg, arg.ActiveOrgID, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const touchSession = `-- name: TouchSession :one
 UPDATE sessions SET expires_at = $1, last_used_at = $2
 WHERE id = $3 AND last_used_at < $4

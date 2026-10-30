@@ -26,3 +26,7 @@ RETURNING id, account_id;
 -- checks expires_at); this only frees the rows.
 -- name: DeleteExpiredSessions :execrows
 DELETE FROM sessions WHERE expires_at <= @now;
+
+-- The org switcher: the caller has checked the membership.
+-- name: SetSessionActiveOrg :execrows
+UPDATE sessions SET active_org_id = @active_org_id WHERE id = @id;

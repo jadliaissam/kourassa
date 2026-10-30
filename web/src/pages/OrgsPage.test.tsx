@@ -214,8 +214,8 @@ test('a professor never reaches the orgs pages', async () => {
   const { calls } = orgsBackend([UH2], PROFESSOR)
   const { app } = renderApp('/admin/orgs/org-a')
 
-  await screen.findByTestId('home-header')
-  expect(app.router.state.location.pathname).toBe('/home')
+  await screen.findByTestId('workspace-no-org')
+  expect(app.router.state.location.pathname).toBe('/workspace')
   await act(async () => {})
   expect(calls('GET /app/admin/orgs/org-a')).toHaveLength(0)
 })

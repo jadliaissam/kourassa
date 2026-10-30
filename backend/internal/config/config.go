@@ -55,6 +55,7 @@ type Config struct {
 	SMTPUsername string // SMTP_USERNAME: optional, set together with SMTP_PASSWORD
 	SMTPPassword string // SMTP_PASSWORD
 	SMTPFrom     string // SMTP_FROM: sender address, "name@host" or "Name <name@host>"; required when MAILER=smtp
+	MailerDir    string // MAILER_DIR: where MAILER=dir writes each email as a JSON file (development and e2e only)
 
 	// PublicBaseURL (PUBLIC_BASE_URL) is the site's address as users reach it
 	// (scheme and host, no trailing slash), for links in emails.
@@ -65,6 +66,9 @@ type Config struct {
 const (
 	MailerLog  = "log"
 	MailerSMTP = "smtp"
+	// MailerDir writes emails as files: a local mail catcher for development
+	// and the end-to-end tests, which read invite links from it.
+	MailerDir = "dir"
 )
 
 // Addr is the listen address for net/http.
@@ -141,8 +145,9 @@ func (l *loader) config() (Config, error) {
 	c.SMTPUsername = l.str("SMTP_USERNAME", c.SMTPUsername)
 	c.SMTPPassword = l.str("SMTP_PASSWORD", c.SMTPPassword)
 	c.SMTPFrom = l.str("SMTP_FROM", c.SMTPFrom)
-	l.checkMailer(&c)
+	c.MailerDir = l.str("MAILER_DIR", c.MailerDir)
 	c.PublicBaseURL = strings.TrimRight(l.str("PUBLIC_BASE_URL", c.PublicBaseURL), "/")
+	l.checkMailer(&c)
 	l.checkPublicBaseURL(&c)
 	if BuildRevision != "" {
 		c.Revision = BuildRevision
@@ -174,8 +179,16 @@ func (l *loader) checkMailer(c *Config) {
 				l.fail("SMTP_FROM", errors.New("must be an email address such as no-reply@example.test or Name <no-reply@example.test>"))
 			}
 		}
+	case MailerDir:
+		if c.MailerDir == "" {
+			l.fail("MAILER_DIR", errors.New("required when MAILER=dir"))
+		}
+		// A file catcher on a public site would silently swallow real emails.
+		if u, err := url.Parse(strings.TrimRight(c.PublicBaseURL, "/")); err == nil && u.Scheme == "https" && !isLocalHost(u.Hostname()) {
+			l.fail("MAILER", errors.New("dir is for development and tests, not a public https site"))
+		}
 	default:
-		l.fail("MAILER", fmt.Errorf("must be %q or %q", MailerLog, MailerSMTP))
+		l.fail("MAILER", fmt.Errorf("must be %q, %q or %q", MailerLog, MailerSMTP, MailerDir))
 	}
 }
 
@@ -191,11 +204,14 @@ func (l *loader) checkPublicBaseURL(c *Config) {
 		return
 	}
 	if c.Mailer == MailerSMTP {
-		host := u.Hostname()
-		if u.Scheme != "https" || host == "localhost" || strings.HasSuffix(host, ".localhost") || host == "127.0.0.1" || host == "::1" {
+		if u.Scheme != "https" || isLocalHost(u.Hostname()) {
 			l.fail("PUBLIC_BASE_URL", errors.New("must be the public https address when MAILER=smtp (links in emails)"))
 		}
 	}
+}
+
+func isLocalHost(host string) bool {
+	return host == "localhost" || strings.HasSuffix(host, ".localhost") || host == "127.0.0.1" || host == "::1"
 }
 
 // lookup returns the raw value; empty means unset.

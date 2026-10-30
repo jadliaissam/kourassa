@@ -57,9 +57,10 @@ export function forgetSession(queryClient: QueryClient) {
   queryClient.setQueryData(meQuery.queryKey, null)
 }
 
-/** Landing page per role. Professors and students get their workspaces in M0-T13 and M1. */
-export function homePath(kind: AccountKind): '/admin' | '/home' {
-  return kind === 'platform_admin' ? '/admin' : '/home'
+/** Landing page per role. Students get their workspace in M1. */
+export function homePath(kind: AccountKind): '/admin' | '/workspace' | '/home' {
+  if (kind === 'platform_admin') return '/admin'
+  return kind === 'professor' ? '/workspace' : '/home'
 }
 
 /**

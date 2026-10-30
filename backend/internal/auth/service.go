@@ -117,6 +117,15 @@ func newToken() (token string, hash []byte, err error) {
 	return token, hashToken(token), nil
 }
 
+// HashPassword checks a new password against the rules (ValidatePassword) and
+// hashes it with the bounded argon2id pool.
+func (s *Service) HashPassword(ctx context.Context, password string) (string, error) {
+	if err := ValidatePassword(password); err != nil {
+		return "", err
+	}
+	return s.hasher.Hash(ctx, password)
+}
+
 // hashToken is SHA-256: the token is 256 random bits, so no slow hash or salt
 // is needed, and the lookup stays an indexed equality.
 func hashToken(token string) []byte {
@@ -184,6 +193,17 @@ func (s *Service) Login(ctx context.Context, email, password string, c Client) (
 // already proven (password here; Google sign-in and the student flows later)
 // and writes the login audit row. It does not check the account's status.
 func (s *Service) StartSession(ctx context.Context, acct dbq.Account, c Client) (Session, Actor, error) {
+	return s.startSession(ctx, acct, c, uuid.Nil)
+}
+
+// StartSessionInOrg is StartSession with org as the session's active org when
+// the professor is an active member of it (invite acceptance lands there),
+// else the usual initial org.
+func (s *Service) StartSessionInOrg(ctx context.Context, acct dbq.Account, c Client, org uuid.UUID) (Session, Actor, error) {
+	return s.startSession(ctx, acct, c, org)
+}
+
+func (s *Service) startSession(ctx context.Context, acct dbq.Account, c Client, prefer uuid.UUID) (Session, Actor, error) {
 	token, hash, err := newToken()
 	if err != nil {
 		return Session{}, Actor{}, err
@@ -196,6 +216,15 @@ func (s *Service) StartSession(ctx context.Context, acct dbq.Account, c Client) 
 		actor.ActiveOrgID, err = s.initialOrg(ctx, q, acct)
 		if err != nil {
 			return err
+		}
+		if prefer != uuid.Nil && acct.Kind == db.RoleProfessor {
+			member, err := q.IsActiveMember(ctx, dbq.IsActiveMemberParams{OrgID: prefer, ProfessorID: acct.ID})
+			if err != nil {
+				return err
+			}
+			if member {
+				actor.ActiveOrgID = prefer
+			}
 		}
 		row, err := q.CreateSession(ctx, dbq.CreateSessionParams{
 			ID: db.NewID(), AccountID: acct.ID, TokenHash: hash, ExpiresAt: sess.ExpiresAt,

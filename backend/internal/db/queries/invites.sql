@@ -28,3 +28,8 @@ FOR UPDATE;
 UPDATE invites SET revoked_at = now()
 WHERE id = @id AND org_id = @org_id AND accepted_at IS NULL AND revoked_at IS NULL
 RETURNING *;
+
+-- name: MarkInviteAccepted :one
+UPDATE invites SET accepted_at = now()
+WHERE id = @id AND org_id = @org_id AND accepted_at IS NULL AND revoked_at IS NULL
+RETURNING *;

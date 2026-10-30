@@ -41,6 +41,18 @@ is `accounts` with `org_id IS NULL`); student login arrives with M1-T04.
 - CSRF: `SameSite=Lax` keeps the cookie off cross-site POSTs, and JSON
   endpoints reject any other content type.
 
+## Org switcher (M0-T13)
+
+| Route | Behaviour |
+|---|---|
+| `GET /app/me/orgs` (Professor) | `{orgs: [{id, name, slug, timezone}]}`: the professor's **active** memberships in orgs that are not archived, by name (at most 100). |
+| `POST /app/me/active-org` `{org_id}` (Professor) | Sets `sessions.active_org_id` after checking an active membership and that the org is not archived; `404 not_found` otherwise (another org's id is not confirmed). Answers like `GET /app/me`. Refused while impersonating (a write). |
+
+- A login starts in the professor's only active org; with several (or none) the session has no active org until one is chosen.
+- `StartSessionInOrg` starts a session in a given org when the professor is an active member of it (invite acceptance lands there).
+- Every request still re-checks the membership of the session's org (`Resolve`), so a removed professor loses the org scope at once.
+- Web: `/workspace` picks the active org (or the only one; with several and none chosen, a picker; with none, an explanation); `/workspace/$orgId` switches the session when it is not the active org (a deep link into another org of the professor), and a refused switch is the not-found page. The switcher (a select in the sidebar footer) shows only with two or more orgs; switching drops every cached query except `me`.
+
 ## Passwords
 
 argon2id, 64 MiB, 2 passes, 1 lane, 16-byte salt, PHC string in

@@ -21,6 +21,6 @@ test.each([
 
 test('each role lands on its own home', () => {
   expect(homePath('platform_admin')).toBe('/admin')
-  expect(homePath('professor')).toBe('/home')
+  expect(homePath('professor')).toBe('/workspace')
   expect(homePath('student')).toBe('/home')
 })

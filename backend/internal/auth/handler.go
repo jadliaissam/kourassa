@@ -130,6 +130,12 @@ func (s *Service) HandleLogout(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// SetSessionCookie sets the session cookie for sess (sign-in outside this
+// package: invite acceptance).
+func (s *Service) SetSessionCookie(w http.ResponseWriter, sess Session) {
+	s.setCookie(w, sess.Token, sess.ExpiresAt)
+}
+
 func (s *Service) setCookie(w http.ResponseWriter, token string, expires time.Time) {
 	http.SetCookie(w, &http.Cookie{
 		Name: CookieName, Value: token, Path: "/",

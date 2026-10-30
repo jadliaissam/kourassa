@@ -57,8 +57,9 @@ func (q *Queries) CreateAccount(ctx context.Context, arg CreateAccountParams) (A
 }
 
 const createPasswordAccount = `-- name: CreatePasswordAccount :one
-INSERT INTO accounts (id, kind, org_id, email, email_verified_at, password_hash, display_name)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO accounts (id, kind, org_id, email, email_verified_at, password_hash, display_name, locale)
+VALUES ($1, $2, $3, $4, $5, $6, $7,
+        coalesce($8::text, 'fr'))
 RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at
 `
 
@@ -70,8 +71,10 @@ type CreatePasswordAccountParams struct {
 	EmailVerifiedAt *time.Time
 	PasswordHash    *string
 	DisplayName     string
+	Locale          *string
 }
 
+// locale NULL keeps the column default (fr).
 func (q *Queries) CreatePasswordAccount(ctx context.Context, arg CreatePasswordAccountParams) (Account, error) {
 	row := q.db.QueryRow(ctx, createPasswordAccount,
 		arg.ID,
@@ -81,6 +84,7 @@ func (q *Queries) CreatePasswordAccount(ctx context.Context, arg CreatePasswordA
 		arg.EmailVerifiedAt,
 		arg.PasswordHash,
 		arg.DisplayName,
+		arg.Locale,
 	)
 	var i Account
 	err := row.Scan(

@@ -348,3 +348,19 @@ func TestPublicBaseURL(t *testing.T) {
 		t.Errorf("smtp with a public https URL: %v", err)
 	}
 }
+
+func TestMailerDirOnlyLocally(t *testing.T) {
+	setRequired(t)
+	t.Setenv("MAILER", "dir")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "MAILER_DIR") {
+		t.Errorf("dir without MAILER_DIR: %v", err)
+	}
+	t.Setenv("MAILER_DIR", t.TempDir())
+	if c, err := Load(); err != nil || c.Mailer != MailerDir {
+		t.Errorf("dir locally: %+v %v", c.Mailer, err)
+	}
+	t.Setenv("PUBLIC_BASE_URL", "https://kourassa.example.test")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "MAILER") {
+		t.Errorf("dir on a public https site: err = %v, want a MAILER error", err)
+	}
+}
