@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -42,6 +44,9 @@ type Config struct {
 	BaseURL string
 	// TrustProxyHeaders: take the client IP from X-Real-IP (see auth.ClientIP).
 	TrustProxyHeaders bool
+	// Auth hashes new passwords and signs in a professor who accepts (nil:
+	// acceptance is not served, as in tests of the admin routes only).
+	Auth *auth.Service
 }
 
 // Service serves the invite routes on the request pool.
@@ -71,6 +76,9 @@ func (s *Service) Routes(reg *authz.Registry) {
 	// POST with the token in the body, not in the URL: links carry it in the
 	// fragment (/invite#<token>), so it never reaches access logs or Referer.
 	reg.Handle("POST /public/invites/lookup", authz.Public, s.HandleLookup)
+	if s.cfg.Auth != nil {
+		reg.Handle("POST /public/invites/accept", authz.Public, s.HandleAccept)
+	}
 }
 
 // Status of an invite, derived from its timestamps.
@@ -378,6 +386,9 @@ type Link struct {
 	Email     string    `json:"email"`
 	Locale    string    `json:"locale"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// HasAccount: the address already has a Kourassa account, so acceptance
+	// asks for no password (the professor signs in as usual).
+	HasAccount bool `json:"has_account"`
 }
 
 // errLink is how an unusable link is answered: 404 for a token that was never
@@ -431,6 +442,14 @@ func Lookup(ctx context.Context, q dbq.DBTX, token string, now time.Time) (Found
 	if orgArchived {
 		return f, errLink("invite_org_archived")
 	}
+	// Global accounts are readable without a scope (accounts RLS).
+	_, err = dbq.New(q).GetGlobalAccountByEmail(ctx, f.Link.Email)
+	switch {
+	case err == nil:
+		f.Link.HasAccount = true
+	case !errors.Is(err, pgx.ErrNoRows):
+		return f, err
+	}
 	return f, nil
 }
 
@@ -438,13 +457,8 @@ func Lookup(ctx context.Context, q dbq.DBTX, token string, now time.Time) (Found
 // page shows before acceptance. Rate-limited per client IP.
 func (s *Service) HandleLookup(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
-	key := "unknown"
-	if ip, ok := auth.ClientIP(r, s.cfg.TrustProxyHeaders); ok {
-		key = auth.LimitKey(ip)
-	}
-	if ok, retry := s.limiter.Allow(key); !ok {
-		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retry.Seconds()))))
-		return httpx.TooManyRequests()
+	if err := s.limit(w, r); err != nil {
+		return err
 	}
 	var in struct {
 		Token string `json:"token"`
@@ -461,4 +475,144 @@ func (s *Service) HandleLookup(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]Link{"invite": f.Link})
+}
+
+// limit applies the per-IP limit shared by lookup and accept.
+func (s *Service) limit(w http.ResponseWriter, r *http.Request) error {
+	key := "unknown"
+	if ip, ok := auth.ClientIP(r, s.cfg.TrustProxyHeaders); ok {
+		key = auth.LimitKey(ip)
+	}
+	if ok, retry := s.limiter.Allow(key); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retry.Seconds()))))
+		return httpx.TooManyRequests()
+	}
+	return nil
+}
+
+// Accept results.
+const (
+	// AcceptedSignedIn: a new professor account was created and signed in.
+	AcceptedSignedIn = "signed_in"
+	// AcceptedSignIn: an existing professor joined the org and signs in as usual.
+	AcceptedSignIn = "sign_in"
+)
+
+type acceptBody struct {
+	Token       string `json:"token"`
+	DisplayName string `json:"display_name"`
+	Password    string `json:"password"`
+}
+
+// HandleAccept answers POST /public/invites/accept {token, display_name?,
+// password?}. A new address gets a professor account (its email counts as
+// verified: the link reached it) and is signed in with the invite's org
+// active; an existing professor gets the membership (a disabled one is
+// re-activated) and signs in as usual. Rate-limited like the lookup.
+func (s *Service) HandleAccept(w http.ResponseWriter, r *http.Request) error {
+	w.Header().Set("Cache-Control", "no-store")
+	if err := s.limit(w, r); err != nil {
+		return err
+	}
+	var in acceptBody
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	ctx := r.Context()
+	// A first look, read-only, to know the org and whether a password is
+	// needed; everything is checked again under a lock below.
+	var first Found
+	err := db.InTx(ctx, s.pool, db.Scope{ReadOnly: true}, func(tx pgx.Tx) (err error) {
+		first, err = Lookup(ctx, tx, in.Token, s.now())
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	var hash string
+	if !first.Link.HasAccount {
+		in.DisplayName = strings.TrimSpace(in.DisplayName)
+		if in.DisplayName == "" || utf8.RuneCountInString(in.DisplayName) > 100 || strings.ContainsFunc(in.DisplayName, unicode.IsControl) {
+			return httpx.BadRequest("invalid_display_name", "a name of 1 to 100 characters is required")
+		}
+		// Hashed outside the transaction: argon2id is slow on purpose.
+		if hash, err = s.cfg.Auth.HashPassword(ctx, in.Password); err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return err
+			}
+			return httpx.BadRequest("invalid_password", err.Error())
+		}
+	}
+
+	var acct dbq.Account
+	scope := db.Scope{OrgID: first.OrgID, Role: db.RoleProfessor}
+	err = db.InTx(ctx, s.pool, scope, func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		f, err := Lookup(ctx, tx, in.Token, s.now())
+		if err != nil {
+			return err
+		}
+		inv, err := q.GetInviteForUpdate(ctx, dbq.GetInviteForUpdateParams{ID: f.ID, OrgID: f.OrgID})
+		if err != nil {
+			return notFound(err)
+		}
+		switch status(inv.AcceptedAt, inv.RevokedAt, inv.ExpiresAt, s.now()) {
+		case StatusAccepted:
+			return errLink("invite_used")
+		case StatusRevoked:
+			return errLink("invite_revoked")
+		case StatusExpired:
+			return errLink("invite_expired")
+		}
+		acct, err = q.GetGlobalAccountByEmail(ctx, inv.Email)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			if hash == "" {
+				// The account went away between the two looks.
+				return httpx.Conflict("account_changed", "reload the invite page")
+			}
+			now := s.now()
+			acct, err = q.CreatePasswordAccount(ctx, dbq.CreatePasswordAccountParams{
+				ID: db.NewID(), Kind: db.RoleProfessor, Email: inv.Email, EmailVerifiedAt: &now,
+				PasswordHash: &hash, DisplayName: in.DisplayName,
+			})
+			if err != nil {
+				return err
+			}
+		case err != nil:
+			return err
+		case hash != "":
+			// An account appeared since the first look: no password is set
+			// over it; the page reloads and offers to sign in.
+			return httpx.Conflict("account_changed", "reload the invite page")
+		case acct.Kind != db.RoleProfessor:
+			return httpx.Conflict("not_a_professor", "this address belongs to an account that is not a professor")
+		case acct.Status != "active":
+			return httpx.Conflict("account_disabled", "this professor's account is disabled")
+		}
+		if err := q.UpsertActiveMembership(ctx, dbq.UpsertActiveMembershipParams{OrgID: f.OrgID, ProfessorID: acct.ID}); err != nil {
+			return err
+		}
+		if _, err := q.MarkInviteAccepted(ctx, dbq.MarkInviteAcceptedParams{ID: inv.ID, OrgID: f.OrgID}); err != nil {
+			return err
+		}
+		return audit.Org(ctx, q, auth.Actor{AccountID: acct.ID}, f.OrgID, "invite.accepted", "invite", inv.ID,
+			map[string]any{"account": acct.ID, "new_account": hash != ""})
+	})
+	if err != nil {
+		return err
+	}
+	if hash == "" {
+		return httpx.JSON(w, http.StatusOK, map[string]any{"result": AcceptedSignIn, "org_id": first.OrgID})
+	}
+	c := auth.Client{UserAgent: r.UserAgent()}
+	if ip, ok := auth.ClientIP(r, s.cfg.TrustProxyHeaders); ok {
+		c.IP = &ip
+	}
+	sess, _, err := s.cfg.Auth.StartSessionInOrg(ctx, acct, c, first.OrgID)
+	if err != nil {
+		return err
+	}
+	s.cfg.Auth.SetSessionCookie(w, sess)
+	return httpx.JSON(w, http.StatusOK, map[string]any{"result": AcceptedSignedIn, "org_id": first.OrgID})
 }

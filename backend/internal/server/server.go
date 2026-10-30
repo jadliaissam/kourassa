@@ -53,6 +53,8 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 		// Logout works for any session, and for an impersonation session too.
 		reg.Handle("POST /app/auth/logout", authz.Public, authn.HandleLogout)
 		reg.Handle("GET /app/me", authz.Self, authn.HandleMe)
+		reg.Handle("GET /app/me/orgs", authz.Professor, authn.HandleMyOrgs)
+		reg.Handle("POST /app/me/active-org", authz.Professor, authn.HandleSwitchOrg)
 	}
 	if svc.Orgs != nil {
 		svc.Orgs.Routes(reg)

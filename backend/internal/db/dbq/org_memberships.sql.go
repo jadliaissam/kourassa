@@ -104,6 +104,49 @@ func (q *Queries) ListMembershipsOfProfessor(ctx context.Context, professorID uu
 	return items, nil
 }
 
+const listMyOrgs = `-- name: ListMyOrgs :many
+SELECT o.id, o.name, o.slug, o.timezone
+FROM org_memberships m JOIN orgs o ON o.id = m.org_id
+WHERE m.professor_id = $1 AND m.status = 'active' AND o.archived_at IS NULL
+ORDER BY lower(o.name), o.id
+LIMIT 100
+`
+
+type ListMyOrgsRow struct {
+	ID       uuid.UUID
+	Name     string
+	Slug     string
+	Timezone string
+}
+
+// The org switcher's list: the professor's active memberships in orgs that are
+// not archived, by name.
+// scope-exempt: a professor lists their own memberships; the own_memberships policy limits it
+func (q *Queries) ListMyOrgs(ctx context.Context, professorID uuid.UUID) ([]ListMyOrgsRow, error) {
+	rows, err := q.db.Query(ctx, listMyOrgs, professorID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMyOrgsRow
+	for rows.Next() {
+		var i ListMyOrgsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Slug,
+			&i.Timezone,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listOrgMemberships = `-- name: ListOrgMemberships :many
 SELECT org_id, professor_id, status, created_at FROM org_memberships
 WHERE org_id = $1
@@ -153,4 +196,20 @@ func (q *Queries) SetOrgMembershipStatus(ctx context.Context, arg SetOrgMembersh
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const upsertActiveMembership = `-- name: UpsertActiveMembership :exec
+INSERT INTO org_memberships (org_id, professor_id) VALUES ($1, $2)
+ON CONFLICT (org_id, professor_id) DO UPDATE SET status = 'active'
+`
+
+type UpsertActiveMembershipParams struct {
+	OrgID       uuid.UUID
+	ProfessorID uuid.UUID
+}
+
+// Invite acceptance: a new membership, or a disabled one made active again.
+func (q *Queries) UpsertActiveMembership(ctx context.Context, arg UpsertActiveMembershipParams) error {
+	_, err := q.db.Exec(ctx, upsertActiveMembership, arg.OrgID, arg.ProfessorID)
+	return err
 }

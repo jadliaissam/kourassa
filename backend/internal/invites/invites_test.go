@@ -39,9 +39,13 @@ func newFixture(t *testing.T) *fixture {
 	authn := auth.New(config.Default(), api)
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, authn)
-	f := &fixture{h: mux, svc: invites.New(api, invites.Config{BaseURL: base + "/"}), owner: owner, world: authztest.NewWorld(t, authn, owner), now: time.Now()}
+	f := &fixture{h: mux, svc: invites.New(api, invites.Config{BaseURL: base + "/", Auth: authn}), owner: owner, world: authztest.NewWorld(t, authn, owner), now: time.Now()}
 	f.svc.SetClock(func() time.Time { return f.now })
 	f.svc.Routes(reg)
+	reg.Handle("POST /app/auth/login", authz.Public, authn.HandleLogin)
+	reg.Handle("GET /app/me", authz.Self, authn.HandleMe)
+	reg.Handle("GET /app/me/orgs", authz.Professor, authn.HandleMyOrgs)
+	reg.Handle("POST /app/me/active-org", authz.Professor, authn.HandleSwitchOrg)
 	return f
 }
 
@@ -397,5 +401,175 @@ func TestConcurrentCreatesForOneAddress(t *testing.T) {
 	}
 	if n := len(f.emails(t)); n != 1 {
 		t.Errorf("%d emails queued, want 1", n)
+	}
+}
+
+func (f *fixture) accept(token, name, password string) *httptest.ResponseRecorder {
+	b, _ := json.Marshal(map[string]string{"token": token, "display_name": name, "password": password})
+	return f.as(nil, "POST", "/public/invites/accept", string(b))
+}
+
+func sessionCookie(t *testing.T, rec *httptest.ResponseRecorder) *http.Cookie {
+	t.Helper()
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == auth.CookieName && c.Value != "" {
+			return &http.Cookie{Name: c.Name, Value: c.Value}
+		}
+	}
+	t.Fatalf("no session cookie in %v", rec.Result().Cookies())
+	return nil
+}
+
+type me struct {
+	Account struct {
+		ID          uuid.UUID
+		Kind        string
+		Email       string
+		DisplayName string     `json:"display_name"`
+		ActiveOrgID *uuid.UUID `json:"active_org_id"`
+	}
+}
+
+type orgList struct {
+	Orgs []struct {
+		ID   uuid.UUID
+		Name string
+	}
+}
+
+func decodeAs[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
+	t.Helper()
+	var v T
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatalf("decode %d %q: %v", rec.Code, rec.Body.String(), err)
+	}
+	return v
+}
+
+// The task's acceptance path: a new professor accepts, is signed in in the
+// invite's org; a second org's invite for the same professor adds a
+// membership, and the switcher lists both and switches.
+func TestAcceptNewProfessorThenSecondOrg(t *testing.T) {
+	f := newFixture(t)
+	a, b := f.world.A.Org, f.world.B.Org
+
+	f.admin("POST", path(a.ID), `{"email":"newprof@univ.test"}`)
+	tokA := f.token(t)
+	link := decodeAs[struct{ Invite invites.Link }](t, f.check(tokA)).Invite
+	if link.HasAccount {
+		t.Fatal("a new address reported as having an account")
+	}
+	for _, c := range []struct{ name, pw, code string }{
+		{"", "long-enough-pw", "invalid_display_name"},
+		{"Prof", "short", "invalid_password"},
+	} {
+		if rec := f.accept(tokA, c.name, c.pw); errCode(rec) != c.code {
+			t.Errorf("accept %q/%q: %d %s, want %s", c.name, c.pw, rec.Code, rec.Body, c.code)
+		}
+	}
+	rec := f.accept(tokA, " Nouvelle Prof ", "long-enough-pw")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), invites.AcceptedSignedIn) {
+		t.Fatalf("accept: %d %s", rec.Code, rec.Body)
+	}
+	cookie := sessionCookie(t, rec)
+	m := decodeAs[me](t, f.as(cookie, "GET", "/app/me", ""))
+	if m.Account.Kind != "professor" || m.Account.Email != "newprof@univ.test" || m.Account.DisplayName != "Nouvelle Prof" ||
+		m.Account.ActiveOrgID == nil || *m.Account.ActiveOrgID != a.ID {
+		t.Fatalf("signed in as %+v", m.Account)
+	}
+	if rec := f.accept(tokA, "Again", "long-enough-pw"); errCode(rec) != "invite_used" {
+		t.Errorf("reuse: %d %s", rec.Code, rec.Body)
+	}
+
+	// Second org: the professor exists, so no password is asked.
+	f.admin("POST", path(b.ID), `{"email":"NewProf@univ.test"}`)
+	tokB := f.token(t)
+	if !decodeAs[struct{ Invite invites.Link }](t, f.check(tokB)).Invite.HasAccount {
+		t.Error("an existing professor reported as new")
+	}
+	rec = f.accept(tokB, "", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), invites.AcceptedSignIn) {
+		t.Fatalf("accept second org: %d %s", rec.Code, rec.Body)
+	}
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == auth.CookieName {
+			t.Error("an existing professor was signed in by the invite link")
+		}
+	}
+
+	// A fresh login with two orgs starts without an active org; the
+	// switcher lists both and switches.
+	rec = f.as(nil, "POST", "/app/auth/login", `{"email":"newprof@univ.test","password":"long-enough-pw"}`)
+	login := sessionCookie(t, rec)
+	if m := decodeAs[me](t, f.as(login, "GET", "/app/me", "")); m.Account.ActiveOrgID != nil {
+		t.Errorf("two orgs: active org %v, want none until chosen", m.Account.ActiveOrgID)
+	}
+	orgs := decodeAs[orgList](t, f.as(login, "GET", "/app/me/orgs", "")).Orgs
+	if len(orgs) != 2 {
+		t.Fatalf("my orgs: %+v", orgs)
+	}
+	rec = f.as(login, "POST", "/app/me/active-org", `{"org_id":"`+b.ID.String()+`"}`)
+	if m := decodeAs[me](t, rec); rec.Code != http.StatusOK || m.Account.ActiveOrgID == nil || *m.Account.ActiveOrgID != b.ID {
+		t.Fatalf("switch: %d %s", rec.Code, rec.Body)
+	}
+	if m := decodeAs[me](t, f.as(login, "GET", "/app/me", "")); m.Account.ActiveOrgID == nil || *m.Account.ActiveOrgID != b.ID {
+		t.Errorf("the switch did not stick: %+v", m.Account)
+	}
+	// Not a member, unknown, or archived: 404.
+	other := testdb.NewTenant(t, f.owner, "other-org").Org.ID
+	for _, id := range []uuid.UUID{other, uuid.New()} {
+		if rec := f.as(login, "POST", "/app/me/active-org", `{"org_id":"`+id.String()+`"}`); rec.Code != http.StatusNotFound {
+			t.Errorf("switch to %s: %d, want 404", id, rec.Code)
+		}
+	}
+	if _, err := f.owner.Exec(context.Background(), `UPDATE orgs SET archived_at = now() WHERE id = $1`, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.as(login, "POST", "/app/me/active-org", `{"org_id":"`+a.ID.String()+`"}`); rec.Code != http.StatusNotFound {
+		t.Errorf("switch to an archived org: %d, want 404", rec.Code)
+	}
+	if orgs := decodeAs[orgList](t, f.as(login, "GET", "/app/me/orgs", "")).Orgs; len(orgs) != 1 || orgs[0].ID != b.ID {
+		t.Errorf("my orgs leave out the archived one: %+v", orgs)
+	}
+
+	var n int
+	if err := f.owner.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'invite.accepted'`).Scan(&n); err != nil || n != 2 {
+		t.Errorf("invite.accepted rows: %d %v", n, err)
+	}
+}
+
+func TestAcceptReactivatesAndRefuses(t *testing.T) {
+	f := newFixture(t)
+	a := f.world.A
+	ctx := context.Background()
+	// A's professor had been disabled in A: an invite re-activates the membership.
+	if _, err := f.owner.Exec(ctx, `UPDATE org_memberships SET status = 'disabled' WHERE org_id = $1 AND professor_id = $2`, a.Org.ID, a.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
+	f.admin("POST", path(a.Org.ID), `{"email":"`+a.Professor.Email+`"}`)
+	if rec := f.accept(f.token(t), "", ""); rec.Code != http.StatusOK {
+		t.Fatalf("accept: %d %s", rec.Code, rec.Body)
+	}
+	var status string
+	if err := f.owner.QueryRow(ctx, `SELECT status FROM org_memberships WHERE org_id = $1 AND professor_id = $2`, a.Org.ID, a.Professor.ID).Scan(&status); err != nil || status != "active" {
+		t.Errorf("membership %q %v, want active", status, err)
+	}
+
+	// Revoked and expired links cannot be accepted.
+	inv := view(t, f.admin("POST", path(a.Org.ID), `{"email":"r@univ.test"}`))
+	tok := f.token(t)
+	f.admin("POST", path(a.Org.ID)+"/"+inv.ID.String()+"/revoke", "")
+	if rec := f.accept(tok, "R", "long-enough-pw"); errCode(rec) != "invite_revoked" {
+		t.Errorf("accept revoked: %d %s", rec.Code, rec.Body)
+	}
+	f.admin("POST", path(a.Org.ID), `{"email":"x@univ.test"}`)
+	tok = f.token(t)
+	f.now = f.now.Add(invites.TTL + time.Minute)
+	if rec := f.accept(tok, "X", "long-enough-pw"); errCode(rec) != "invite_expired" {
+		t.Errorf("accept expired: %d %s", rec.Code, rec.Body)
+	}
+	var n int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM accounts WHERE email IN ('r@univ.test', 'x@univ.test')`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("refused acceptances created %d accounts (%v)", n, err)
 	}
 }

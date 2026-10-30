@@ -131,7 +131,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 	svc := auth.New(config.Default(), api)
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, svc)
-	Routes(reg, config.Default(), api, Services{Auth: svc, Orgs: orgs.New(api), Academic: academic.New(api), Invites: invites.New(api, invites.Config{BaseURL: config.Default().PublicBaseURL})})
+	Routes(reg, config.Default(), api, Services{Auth: svc, Orgs: orgs.New(api), Academic: academic.New(api), Invites: invites.New(api, invites.Config{BaseURL: config.Default().PublicBaseURL, Auth: svc})})
 	world := authztest.NewWorld(t, svc, owner)
 	if n := authztest.CheckRegistry(t, mux, world, reg.Routes()); n < 1 {
 		t.Fatalf("checked %d routes", n)
@@ -152,6 +152,8 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"POST /app/admin/orgs/{orgId}/invites/{inviteId}/resend": authz.Platform,
 		"POST /app/admin/orgs/{orgId}/invites/{inviteId}/revoke": authz.Platform,
 		"POST /public/invites/lookup":                            authz.Public,
+		"GET /app/me/orgs":                                       authz.Professor, "POST /app/me/active-org": authz.Professor,
+		"POST /public/invites/accept": authz.Public,
 	}
 	got := map[string]authz.Access{}
 	for _, r := range reg.Routes() {
