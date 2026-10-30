@@ -1,0 +1,265 @@
+package adminhome_test
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jadliaissam/kourassa/backend/internal/adminhome"
+	"github.com/jadliaissam/kourassa/backend/internal/audit"
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
+	"github.com/jadliaissam/kourassa/backend/internal/config"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/invites"
+	"github.com/jadliaissam/kourassa/backend/internal/professors"
+	"github.com/jadliaissam/kourassa/backend/internal/testdb"
+)
+
+func TestMain(m *testing.M) { testdb.Main(m) }
+
+type fixture struct {
+	h     http.Handler
+	owner *pgxpool.Pool
+	world *authztest.World
+	home  *adminhome.Service
+	now   *time.Time
+}
+
+// newFixture serves the admin home with the invite and professor routes
+// (the writes that notify it), on a clock the test moves.
+func newFixture(t *testing.T) fixture {
+	t.Helper()
+	owner, api := testdb.NewAPI(t)
+	svc := auth.New(config.Default(), api)
+	mux := http.NewServeMux()
+	reg := authz.NewRegistry(mux, svc)
+	now := time.Now().Truncate(time.Second)
+	home := adminhome.New(api, "abc123", func() int { return 3 })
+	home.SetClock(func() time.Time { return now })
+	home.Routes(reg)
+	invites.New(api, invites.Config{BaseURL: "http://localhost:5173"}).Routes(reg)
+	professors.New(api).Routes(reg)
+	return fixture{h: mux, owner: owner, world: authztest.NewWorld(t, svc, owner), home: home, now: &now}
+}
+
+func (f fixture) get(t *testing.T) adminhome.Home {
+	t.Helper()
+	rec := authztest.Request(f.h, "GET", "/app/admin/home", "", f.world.AdminC)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("home: %d %s", rec.Code, rec.Body)
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != "no-store" {
+		t.Errorf("Cache-Control %q", cc)
+	}
+	var h adminhome.Home
+	if err := json.Unmarshal(rec.Body.Bytes(), &h); err != nil {
+		t.Fatal(err)
+	}
+	return h
+}
+
+func (f fixture) exec(t *testing.T, sql string, args ...any) {
+	t.Helper()
+	if _, err := f.owner.Exec(context.Background(), sql, args...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// invite inserts an open invite of org that expires at exp.
+func (f fixture) invite(t *testing.T, org uuid.UUID, email string, exp time.Time) uuid.UUID {
+	t.Helper()
+	id := db.NewID()
+	f.exec(t, `INSERT INTO invites (id, org_id, email, locale, token_hash, expires_at, invited_by, created_at)
+		VALUES ($1, $2, $3, 'fr', sha256($7::bytea), $4, $5, $6)`, id, org, email, exp, f.world.Admin.ID, exp.Add(-7*24*time.Hour), id.String())
+	return id
+}
+
+// file inserts an uploaded file: an org file when org is set, else the owner's own.
+func (f fixture) file(t *testing.T, org *uuid.UUID, owner uuid.UUID, size int64) {
+	t.Helper()
+	id := db.NewID()
+	kind := "professor"
+	if org != nil {
+		kind = "org"
+	}
+	f.exec(t, `INSERT INTO files (id, owner_kind, org_id, owner_id, purpose, object_key, name, mime, size, uploaded_at)
+		VALUES ($1, $2, $3, $4, 'test', $6, 'f.pdf', 'application/pdf', $5, now())`, id, kind, org, owner, size, id.String())
+}
+
+func TestAccess(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	for name, c := range map[string]*http.Cookie{"professor": w.ProfA, "student": w.StudentAC, "impersonation": w.ImpersonatingA} {
+		if rec := authztest.Request(f.h, "GET", "/app/admin/home", "", c); rec.Code != http.StatusForbidden {
+			t.Errorf("%s: %d", name, rec.Code)
+		}
+	}
+	if rec := authztest.Request(f.h, "GET", "/app/admin/home", "", nil); rec.Code != http.StatusUnauthorized {
+		t.Errorf("anonymous: %d", rec.Code)
+	}
+}
+
+func TestHomeContents(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	now := *f.now
+	// Professor A was seen this week, B two weeks ago.
+	f.exec(t, `UPDATE accounts SET last_seen_at = $1 WHERE id = $2`, now.Add(-time.Hour), w.A.Professor.ID)
+	f.exec(t, `UPDATE accounts SET last_seen_at = $1 WHERE id = $2`, now.Add(-14*24*time.Hour), w.B.Professor.ID)
+	pendingA := f.invite(t, w.A.Org.ID, "new-a@univ.test", now.Add(48*time.Hour))
+	expiredB := f.invite(t, w.B.Org.ID, "late-b@univ.test", now.Add(-time.Hour))
+	accepted := f.invite(t, w.A.Org.ID, "done@univ.test", now.Add(time.Hour))
+	f.exec(t, `UPDATE invites SET accepted_at = $1 WHERE id = $2`, now.Add(-time.Hour), accepted)
+	revoked := f.invite(t, w.A.Org.ID, "gone@univ.test", now.Add(time.Hour))
+	f.exec(t, `UPDATE invites SET revoked_at = $1 WHERE id = $2`, now, revoked)
+	// An archived org's invite counts nowhere.
+	archived := testdb.NewTenant(t, f.owner, "archived")
+	f.exec(t, `UPDATE orgs SET archived_at = now() WHERE id = $1`, archived.Org.ID)
+	f.invite(t, archived.Org.ID, "x@univ.test", now.Add(time.Hour))
+	f.file(t, &w.A.Org.ID, w.Admin.ID, 300)
+	f.file(t, &w.B.Org.ID, w.Admin.ID, 100)
+	f.file(t, &w.B.Org.ID, w.Admin.ID, 100)
+	f.file(t, nil, w.A.Professor.ID, 50)
+	f.exec(t, `INSERT INTO files (id, owner_kind, org_id, owner_id, purpose, object_key, name, mime, size)
+		VALUES ($1, 'org', $2, $3, 'test', 'never-arrived', 'f.pdf', 'application/pdf', 999)`, db.NewID(), w.A.Org.ID, w.Admin.ID)
+
+	h := f.get(t)
+	if h.System.Revision != "abc123" || h.System.WSConnections != 3 || h.System.Backup != nil {
+		t.Errorf("system: %+v", h.System)
+	}
+	st := h.System.Storage
+	if st.DBBytes <= 0 || st.Files != 4 || st.FileBytes != 550 {
+		t.Errorf("storage: %+v", st)
+	}
+	if len(st.TopOrgs) != 2 || st.TopOrgs[0].OrgID != w.A.Org.ID || st.TopOrgs[0].Bytes != 300 || st.TopOrgs[0].OrgName != w.A.Org.Name ||
+		st.TopOrgs[1].Files != 2 || st.TopOrgs[1].Bytes != 200 {
+		t.Errorf("top orgs: %+v", st.TopOrgs)
+	}
+	if len(st.TopProfs) != 1 || st.TopProfs[0].AccountID != w.A.Professor.ID || st.TopProfs[0].Bytes != 50 || st.TopProfs[0].DisplayName == "" {
+		t.Errorf("top professors: %+v", st.TopProfs)
+	}
+
+	o := h.Onboarding
+	if o.Pending != 1 || o.Expired != 1 || len(o.Invites) != 2 {
+		t.Fatalf("onboarding: %+v", o)
+	}
+	// Expired first: it needs a resend.
+	if o.Invites[0].ID != expiredB || o.Invites[0].Status != "expired" || o.Invites[0].OrgID != w.B.Org.ID || o.Invites[0].OrgName != w.B.Org.Name ||
+		o.Invites[1].ID != pendingA || o.Invites[1].Status != "pending" || o.Invites[1].Email != "new-a@univ.test" {
+		t.Errorf("invites: %+v", o.Invites)
+	}
+
+	// Orgs A and B (archived excluded); professors A, B and the archived tenant's.
+	a := h.Activity
+	if a.Orgs != 2 || a.Professors != 3 || a.SeenThisWeek != 1 || a.AcceptedThisWeek != 1 {
+		t.Errorf("activity: %+v", a)
+	}
+	if h.Audit == nil || !h.GeneratedAt.Equal(now) {
+		t.Errorf("audit %v, generated_at %v", h.Audit, h.GeneratedAt)
+	}
+}
+
+func TestRecentAudit(t *testing.T) {
+	f := newFixture(t)
+	for i := range 10 {
+		f.exec(t, `INSERT INTO audit_log (id, org_id, actor_id, action, meta, at) VALUES ($1, $2, $3, 'test.event', '{}', now() - make_interval(mins => $4))`,
+			db.NewID(), f.world.A.Org.ID, f.world.Admin.ID, i)
+	}
+	h := f.get(t)
+	if len(h.Audit) != 8 {
+		t.Fatalf("audit entries: %d", len(h.Audit))
+	}
+	if !slices.IsSortedFunc(h.Audit, func(a, b audit.Entry) int { return b.At.Compare(a.At) }) || h.Audit[0].OrgName == nil || *h.Audit[0].OrgName != f.world.A.Org.Name {
+		t.Errorf("audit order or join: %+v", h.Audit[0])
+	}
+}
+
+// The storage aggregates are reused for CacheTTL; the counters are not.
+func TestStorageCachedCountersLive(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	f.file(t, &w.A.Org.ID, w.Admin.ID, 10)
+	first := f.get(t)
+	f.file(t, &w.A.Org.ID, w.Admin.ID, 10)
+	f.invite(t, w.A.Org.ID, "live@univ.test", f.now.Add(time.Hour))
+
+	*f.now = f.now.Add(adminhome.CacheTTL - time.Second)
+	h := f.get(t)
+	if h.System.Storage.Files != 1 || !h.System.Storage.MeasuredAt.Equal(first.System.Storage.MeasuredAt) {
+		t.Errorf("storage measured again within the TTL: %+v", h.System.Storage)
+	}
+	if h.Onboarding.Pending != 1 {
+		t.Errorf("pending invites not live: %d", h.Onboarding.Pending)
+	}
+
+	*f.now = f.now.Add(2 * time.Second)
+	if h := f.get(t); h.System.Storage.Files != 2 || h.System.Storage.FileBytes != 20 {
+		t.Errorf("storage not measured again after the TTL: %+v", h.System.Storage)
+	}
+}
+
+type event struct {
+	Topic, Type string
+	Payload     map[string]string
+}
+
+func (f fixture) events(t *testing.T) []event {
+	t.Helper()
+	rows, _ := f.owner.Query(context.Background(), `SELECT topic, type, payload FROM events ORDER BY topic, seq`)
+	evs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[event])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return evs
+}
+
+// Every active platform admin's user: topic gets admin.home_changed when an
+// invite is created, resent or revoked, or a professor is deactivated.
+func TestNotify(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	second, disabled := db.NewID(), db.NewID()
+	f.exec(t, `INSERT INTO accounts (id, kind, email, display_name, status) VALUES
+		($1, 'platform_admin', 'second-admin@kourassa.test', 'Second', 'active'),
+		($2, 'platform_admin', 'disabled-admin@kourassa.test', 'Disabled', 'disabled')`, second, disabled)
+
+	rec := authztest.Request(f.h, "POST", "/app/admin/orgs/"+w.A.Org.ID.String()+"/invites", `{"email":"n@univ.test"}`, w.AdminC)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create invite: %d %s", rec.Code, rec.Body)
+	}
+	want := []string{"user:" + w.Admin.ID.String(), "user:" + second.String()}
+	slices.Sort(want)
+	evs := f.events(t)
+	var got []string
+	for _, e := range evs {
+		if e.Type != adminhome.ChangedEvent || e.Payload["kind"] != "invite" {
+			t.Errorf("event %+v", e)
+		}
+		got = append(got, e.Topic)
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("topics %v, want %v", got, want)
+	}
+
+	if rec := authztest.Request(f.h, "POST", "/app/admin/professors/"+w.B.Professor.ID.String()+"/deactivate", "", w.AdminC); rec.Code != http.StatusOK {
+		t.Fatalf("deactivate: %d %s", rec.Code, rec.Body)
+	}
+	if evs := f.events(t); len(evs) != 4 || evs[1].Payload["kind"] != "professor" {
+		t.Errorf("after deactivate: %+v", evs)
+	}
+
+	// A refused write emits nothing (rolled back with it).
+	authztest.Request(f.h, "POST", "/app/admin/orgs/"+w.A.Org.ID.String()+"/invites", `{"email":"n@univ.test"}`, w.AdminC)
+	if evs := f.events(t); len(evs) != 4 {
+		t.Errorf("a refused invite emitted: %d events", len(evs))
+	}
+}

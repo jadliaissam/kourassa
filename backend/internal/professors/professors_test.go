@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jadliaissam/kourassa/backend/internal/audit"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
@@ -157,7 +158,7 @@ func TestDetailShowsOrgsAndOpenInvites(t *testing.T) {
 }
 
 type auditPage struct {
-	Entries []professors.Entry
+	Entries []audit.Entry
 	Next    string
 }
 

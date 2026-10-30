@@ -1268,3 +1268,7 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 - **User (asked):** use the CapRover MinIO for now → **Decision:** production files live on MinIO on CapRover (`https://kourassa-minio.captain-3.duckdns.org`) until R2 exists (G6); R2 stays the target. The presigned size/type tests passed against the production MinIO on 2026-10-30. `kourassa-api` got the four `S3_*` values and `kourassa-web` got `FILES_ORIGIN` (definitions read in full and sent back, only those keys changed; smoke green after the restart). Before switching to R2, its signed-length check is a hard gate (docs/specs/files.md).
 - **User:** "go back to work task by task, every task should be merged and deployed before starting new one" → **Decision:** Round 76's parallel builds end; a task is merged, deployed, verified and marked done before the next one is merged or started (ROADMAP §2.9 rule 10). M0-T19 had already merged (PR #39); M0-T20 and M0-T21 follow in that order.
 
+## Round 78 — Backups deferred
+- **User:** "delay backups for now" (asked for the R2 backup bucket, G5, or where backups should go).
+- **Decision:** M0-T22 is deferred. M0-T23 (admin home) is built before it; its backup line says "not set up" (`backup: null`) until T22 lands. Backups on the same server's MinIO were not proposed: that is not an off-site copy. M0-T24 (release) still needs T22.
+
