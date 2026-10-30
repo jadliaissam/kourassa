@@ -165,11 +165,14 @@ const devRoutes = import.meta.env.DEV
 const routeTree = rootRoute.addChildren([
   indexRoute,
   loginRoute,
-  adminRoute.addChildren([adminHomeRoute, adminOrgsRoute.addChildren([
+  adminRoute.addChildren([
+    adminHomeRoute,
+    adminOrgsRoute.addChildren([
       adminOrgsListRoute,
       adminOrgRoute,
       adminYearsRoute.addChildren([adminYearsListRoute, adminYearRoute, adminSemesterRoute]),
-    ])]),
+    ]),
+  ]),
   homeRoute,
   ...devRoutes,
 ])

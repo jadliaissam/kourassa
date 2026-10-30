@@ -7,10 +7,12 @@ WHERE org_id = @org_id
 ORDER BY starts_on DESC, id
 LIMIT 100;
 
+-- Newest first, like the years: if the cap is ever reached, the oldest
+-- years' semesters are the ones left out (the service sorts by date).
 -- name: ListSemesters :many
 SELECT * FROM semesters
 WHERE org_id = @org_id
-ORDER BY starts_on, id
+ORDER BY starts_on DESC, id
 LIMIT 1000;
 
 -- name: GetAcademicYearForUpdate :one

@@ -74,9 +74,10 @@ function YearDetail({ orgId, year }: { orgId: string; year: Year }) {
   // Owner rule: after a delete, the list without filters.
   const remove = useMutation({
     mutationFn: () => deleteYear(queryClient, orgId, year.id),
-    onSuccess: () => {
+    onSuccess: async (finish) => {
       toast.push({ kind: 'success', message: t('year.deleted') })
-      void navigate({ to: '/admin/orgs/$orgId/years', params: { orgId } })
+      await navigate({ to: '/admin/orgs/$orgId/years', params: { orgId } })
+      finish()
     },
     onError: (err) => {
       setConfirmDelete(false)
@@ -163,6 +164,7 @@ function YearDetail({ orgId, year }: { orgId: string; year: Year }) {
         body={t(year.semesters.length ? 'period.error.year_has_semesters' : 'year.delete.body')}
         confirmLabel={t('common.delete')}
         pending={remove.isPending}
+        disabled={year.semesters.length > 0}
         onConfirm={() => remove.mutate()}
         onClose={() => setConfirmDelete(false)}
       />

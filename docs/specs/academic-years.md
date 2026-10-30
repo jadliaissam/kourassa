@@ -24,3 +24,7 @@ Audit: `academic_year.created|updated|deleted`, `semester.created|updated|delete
 - `/admin/orgs/$orgId/years/$yearId`: year form (save → stays on the year), delete (disabled while editing; refused with a message while it has semesters) → years list; semesters table, create dialog → stays on the year page (their list).
 - `/admin/orgs/$orgId/years/$yearId/semesters/$semesterId`: semester form (save → stays), delete → the year page.
 - Dates use native date inputs and are shown with the org-zone formatter as calendar days.
+- After a delete the page navigates first and only then drops the item from the cache (no "not found" flash). Delete is disabled while the form has unsaved edits, and a year's delete confirmation is disabled while it has semesters.
+
+## E2E
+`e2e/tests/years.spec.ts` runs in its own fixed production org, slug `e2e-years` ("E2E Years"), created through the API on the first run and kept (so it does not interfere with the orgs journey archiving `e2e-org`). It clears any `E2E…` year a stopped run left, then creates, edits and deletes a year and a semester, leaving nothing behind except about five audit rows per run.

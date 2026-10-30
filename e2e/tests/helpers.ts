@@ -36,6 +36,11 @@ export async function ensureOrg(page: Page, slug: string, name: string): Promise
   const id = await findOrgId(page, slug)
   if (id) return id
   const res = await page.request.post('/app/admin/orgs', { data: { name, slug } })
+  // Two runs at once (a deploy during the nightly run) may both create it.
+  if (res.status() === 409) {
+    const again = await findOrgId(page, slug)
+    if (again) return again
+  }
   expect(res.status()).toBe(201)
   return ((await res.json()) as { org: { id: string } }).org.id
 }

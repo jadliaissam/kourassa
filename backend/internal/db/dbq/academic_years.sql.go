@@ -206,10 +206,12 @@ func (q *Queries) ListAcademicYears(ctx context.Context, orgID uuid.UUID) ([]Aca
 const listSemesters = `-- name: ListSemesters :many
 SELECT id, org_id, year_id, label, starts_on, ends_on, created_at FROM semesters
 WHERE org_id = $1
-ORDER BY starts_on, id
+ORDER BY starts_on DESC, id
 LIMIT 1000
 `
 
+// Newest first, like the years: if the cap is ever reached, the oldest
+// years' semesters are the ones left out (the service sorts by date).
 func (q *Queries) ListSemesters(ctx context.Context, orgID uuid.UUID) ([]Semester, error) {
 	rows, err := q.db.Query(ctx, listSemesters, orgID)
 	if err != nil {

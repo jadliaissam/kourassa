@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -103,7 +104,7 @@ func invalid(field, message string) error { return httpx.BadRequest("invalid_"+f
 // code (invalid_name, invalid_slug, ...), so the form can show them inline.
 func (s *Settings) normalize() error {
 	s.Name = strings.TrimSpace(s.Name)
-	if s.Name == "" || utf8.RuneCountInString(s.Name) > maxNameLen {
+	if s.Name == "" || utf8.RuneCountInString(s.Name) > maxNameLen || strings.ContainsFunc(s.Name, unicode.IsControl) {
 		return invalid("name", "name is required, at most 200 characters")
 	}
 	s.Slug = strings.ToLower(strings.TrimSpace(s.Slug))

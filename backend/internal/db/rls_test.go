@@ -206,6 +206,13 @@ func TestCrossTenant(t *testing.T) {
 				rows, err := dbq.New(tx).ListSemesters(ctx, sem.OrgID)
 				return slices.ContainsFunc(rows, func(r dbq.Semester) bool { return r.ID == sem.ID }), err
 			},
+			// Under A's scope, a semester with B's org_id: the row-level
+			// WITH CHECK refuses it before any foreign key is looked at.
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO semesters (id, org_id, year_id, label, starts_on, ends_on)
+					VALUES ($1, $2, $3, 'Forged', '2025-10-01', '2025-10-31')`, db.NewID(), b.Org.ID, db.NewID())
+				return err
+			},
 			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
 				tag, err := tx.Exec(ctx, "UPDATE semesters SET label = 'hijack' WHERE id = $1", h.(dbq.Semester).ID)
 				return tag.RowsAffected(), err
@@ -242,6 +249,18 @@ func TestRLSParity(t *testing.T) {
 	if _, err := seedAudit(owner, nil, "platform.event"); err != nil {
 		t.Fatal(err)
 	}
+	yearOf := map[uuid.UUID]uuid.UUID{}
+	for _, tn := range []testdb.Tenant{a, b} {
+		y, err := seedYear(ctx, owner, tn.Org.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		yearOf[tn.Org.ID] = y.ID
+		if _, err := owner.CreateSemester(ctx, dbq.CreateSemesterParams{ID: db.NewID(), OrgID: tn.Org.ID, YearID: y.ID, Label: "S1",
+			StartsOn: date(2025, 9, 15), EndsOn: date(2026, 1, 31)}); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	type query struct {
 		name string
@@ -277,6 +296,30 @@ func TestRLSParity(t *testing.T) {
 			}},
 			{"audit (filtered)", func(q dbq.DBTX) ([]string, error) {
 				return ids(q, "SELECT id::text FROM audit_log WHERE org_id = $1", tn.Org.ID)
+			}},
+			{"academic years (sqlc)", func(q dbq.DBTX) ([]string, error) {
+				rows, err := dbq.New(q).ListAcademicYears(ctx, tn.Org.ID)
+				var out []string
+				for _, r := range rows {
+					out = append(out, r.ID.String())
+				}
+				return out, err
+			}},
+			{"semesters (sqlc)", func(q dbq.DBTX) ([]string, error) {
+				rows, err := dbq.New(q).ListSemesters(ctx, tn.Org.ID)
+				var out []string
+				for _, r := range rows {
+					out = append(out, r.ID.String())
+				}
+				return out, err
+			}},
+			{"semesters of a year (sqlc)", func(q dbq.DBTX) ([]string, error) {
+				rows, err := dbq.New(q).ListSemestersOfYear(ctx, dbq.ListSemestersOfYearParams{OrgID: tn.Org.ID, YearID: yearOf[tn.Org.ID]})
+				var out []string
+				for _, r := range rows {
+					out = append(out, r.ID.String())
+				}
+				return out, err
 			}},
 		}
 		for _, qq := range queries {

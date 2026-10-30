@@ -54,8 +54,21 @@ export const createYear = (qc: QueryClient, orgId: string, p: Period) =>
 export const updateYear = (qc: QueryClient, orgId: string, yearId: string, p: Period) =>
   after(qc, orgId, api.put<{ year: Year }>(`${base(orgId)}/${encodeURIComponent(yearId)}`, p).then((r) => r.year))
 
+/**
+ * Deletes, then returns `finish`, which drops the item from the cache and
+ * refetches in the background. The caller navigates away first and calls
+ * `finish` after, so the deleted item's page never re-renders as "not found".
+ */
+async function afterDelete(queryClient: QueryClient, orgId: string, p: Promise<unknown>, drop: (years: Year[]) => Year[]) {
+  await p
+  return () => {
+    queryClient.setQueryData<Year[]>(yearKeys.list(orgId), (old) => (old ? drop(old) : old))
+    void queryClient.invalidateQueries({ queryKey: yearKeys.list(orgId) })
+  }
+}
+
 export const deleteYear = (qc: QueryClient, orgId: string, yearId: string) =>
-  after(qc, orgId, api.delete<undefined>(`${base(orgId)}/${encodeURIComponent(yearId)}`))
+  afterDelete(qc, orgId, api.delete<undefined>(`${base(orgId)}/${encodeURIComponent(yearId)}`), (ys) => ys.filter((y) => y.id !== yearId))
 
 const semBase = (orgId: string, yearId: string) => `${base(orgId)}/${encodeURIComponent(yearId)}/semesters`
 
@@ -66,7 +79,9 @@ export const updateSemester = (qc: QueryClient, orgId: string, yearId: string, s
   after(qc, orgId, api.put<{ semester: Semester }>(`${semBase(orgId, yearId)}/${encodeURIComponent(semesterId)}`, p).then((r) => r.semester))
 
 export const deleteSemester = (qc: QueryClient, orgId: string, yearId: string, semesterId: string) =>
-  after(qc, orgId, api.delete<undefined>(`${semBase(orgId, yearId)}/${encodeURIComponent(semesterId)}`))
+  afterDelete(qc, orgId, api.delete<undefined>(`${semBase(orgId, yearId)}/${encodeURIComponent(semesterId)}`), (ys) =>
+    ys.map((y) => (y.id === yearId ? { ...y, semesters: y.semesters.filter((s) => s.id !== semesterId) } : y)),
+  )
 
 export type PeriodField = 'label' | 'dates'
 

@@ -117,12 +117,13 @@ func TestYearCRUDAndOverlap(t *testing.T) {
 	next := f.createYear(t, org, "2026-2027", "2026-09-01", "2027-08-31")
 
 	for body, code := range map[string]string{
-		period("Clash", "2026-08-31", "2027-01-01"): "year_overlap", // shares one day (inclusive)
-		period("", "2028-09-01", "2029-08-31"):      "invalid_label",
-		period("X", "2028-09-01", "2028-09-01"):     "invalid_dates",
-		period("X", "2029-09-01", "2028-09-01"):     "invalid_dates",
-		period("X", "2028-02-30", "2028-09-01"):     "invalid_dates",
-		period("X", "2028-09-01", "2031-09-01"):     "period_too_long",
+		period("Clash", "2026-08-31", "2027-01-01"):                            "year_overlap", // shares one day (inclusive)
+		period("", "2028-09-01", "2029-08-31"):                                 "invalid_label",
+		period("X", "2028-09-01", "2028-09-01"):                                "invalid_dates",
+		period("X", "2029-09-01", "2028-09-01"):                                "invalid_dates",
+		period("X", "2028-02-30", "2028-09-01"):                                "invalid_dates",
+		period("X", "2028-09-01", "2031-09-01"):                                "period_too_long",
+		`{"label":"A\u0000B","starts_on":"2028-09-01","ends_on":"2029-08-31"}`: "invalid_label",
 	} {
 		if rec := f.admin("POST", yearsPath(org), body); errCode(rec) != code {
 			t.Errorf("%s: %d %s, want %s", body, rec.Code, rec.Body, code)
@@ -132,6 +133,10 @@ func TestYearCRUDAndOverlap(t *testing.T) {
 	rec := f.admin("PUT", yearsPath(org)+"/"+next.ID.String(), period("2026/2027", "2026-09-15", "2027-07-31"))
 	if rec.Code != http.StatusOK || decode[struct{ Year academic.Year }](t, rec).Year.StartsOn != "2026-09-15" {
 		t.Fatalf("update: %d %s", rec.Code, rec.Body)
+	}
+	// The same values again: no change, no audit row.
+	if rec := f.admin("PUT", yearsPath(org)+"/"+next.ID.String(), period("2026/2027", "2026-09-15", "2027-07-31")); rec.Code != http.StatusOK {
+		t.Fatalf("no-op update: %d %s", rec.Code, rec.Body)
 	}
 	if rec := f.admin("PUT", yearsPath(org)+"/"+next.ID.String(), period("2026/2027", "2026-08-01", "2027-07-31")); errCode(rec) != "year_overlap" {
 		t.Errorf("update into another year: %d %s", rec.Code, rec.Body)

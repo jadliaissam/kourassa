@@ -62,9 +62,10 @@ function SemesterDetail({ orgId, year, semester }: { orgId: string; year: Year; 
   // Owner rule: after a delete, the list (the year page, where semesters are listed).
   const remove = useMutation({
     mutationFn: () => deleteSemester(queryClient, orgId, year.id, semester.id),
-    onSuccess: () => {
+    onSuccess: async (finish) => {
       toast.push({ kind: 'success', message: t('semester.deleted') })
-      void navigate({ to: '/admin/orgs/$orgId/years/$yearId', params: { orgId, yearId: year.id } })
+      await navigate({ to: '/admin/orgs/$orgId/years/$yearId', params: { orgId, yearId: year.id } })
+      finish()
     },
     onError: (err) => {
       setConfirmDelete(false)

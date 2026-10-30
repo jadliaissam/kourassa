@@ -6,8 +6,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -43,13 +45,13 @@ func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
 // Routes registers the admin CRUD and the professors' read endpoint.
 func (s *Service) Routes(reg *authz.Registry) {
 	const years = "/app/admin/orgs/{orgId}/years"
-	reg.Handle("GET "+years, authz.Platform, s.adminRead(s.list))
-	reg.Handle("POST "+years, authz.Platform, s.adminWrite(s.createYear))
-	reg.Handle("PUT "+years+"/{yearId}", authz.Platform, s.adminWrite(s.updateYear))
-	reg.Handle("DELETE "+years+"/{yearId}", authz.Platform, s.adminWrite(s.deleteYear))
-	reg.Handle("POST "+years+"/{yearId}/semesters", authz.Platform, s.adminWrite(s.createSemester))
-	reg.Handle("PUT "+years+"/{yearId}/semesters/{semesterId}", authz.Platform, s.adminWrite(s.updateSemester))
-	reg.Handle("DELETE "+years+"/{yearId}/semesters/{semesterId}", authz.Platform, s.adminWrite(s.deleteSemester))
+	reg.Handle("GET "+years, authz.Platform, s.admin(authz.Read, 0, s.list))
+	reg.Handle("POST "+years, authz.Platform, s.admin(authz.Create, maxYearDays, s.createYear))
+	reg.Handle("PUT "+years+"/{yearId}", authz.Platform, s.admin(authz.Update, maxYearDays, s.updateYear))
+	reg.Handle("DELETE "+years+"/{yearId}", authz.Platform, s.admin(authz.Delete, 0, s.deleteYear))
+	reg.Handle("POST "+years+"/{yearId}/semesters", authz.Platform, s.admin(authz.Create, maxSemesterDays, s.createSemester))
+	reg.Handle("PUT "+years+"/{yearId}/semesters/{semesterId}", authz.Platform, s.admin(authz.Update, maxSemesterDays, s.updateSemester))
+	reg.Handle("DELETE "+years+"/{yearId}/semesters/{semesterId}", authz.Platform, s.admin(authz.Delete, 0, s.deleteSemester))
 	reg.Handle("GET /app/years", authz.Professor, s.HandleProfessorList)
 }
 
@@ -101,7 +103,7 @@ type Period struct {
 // parse trims and validates p; maxDays bounds its length.
 func (p *Period) parse(maxDays int) error {
 	p.Label = strings.TrimSpace(p.Label)
-	if p.Label == "" || utf8.RuneCountInString(p.Label) > maxLabelLen {
+	if p.Label == "" || utf8.RuneCountInString(p.Label) > maxLabelLen || strings.ContainsFunc(p.Label, unicode.IsControl) {
 		return httpx.BadRequest("invalid_label", "label is required, at most 100 characters")
 	}
 	var err1, err2 error
@@ -160,14 +162,18 @@ type adminReq struct {
 	actor auth.Actor
 	org   uuid.UUID
 	q     *dbq.Queries
+	// p is the decoded, validated body of a create or update.
+	p Period
 }
 
 type adminHandler func(w http.ResponseWriter, x adminReq) error
 
 // admin runs h in a transaction scoped to the org in the URL: the platform
 // admin manages one org's years at a time, and RLS (org_id = app_org_id())
-// holds for this transaction like for any other.
-func (s *Service) admin(act authz.Action, h adminHandler) httpx.HandlerFunc {
+// holds for this transaction like for any other. With maxDays > 0 the body
+// is a Period, decoded and validated before the transaction starts, so a slow
+// or invalid request never holds a connection or a lock.
+func (s *Service) admin(act authz.Action, maxDays int, h adminHandler) httpx.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		a, _ := auth.ActorFrom(r.Context())
 		if err := authz.Authorize(a, authz.Resource{Category: authz.PlatformData}, act); err != nil {
@@ -177,19 +183,25 @@ func (s *Service) admin(act authz.Action, h adminHandler) httpx.HandlerFunc {
 		if err != nil {
 			return err
 		}
-		scope := db.Scope{OrgID: org, AccountID: a.AccountID, Role: db.RolePlatformAdmin}
+		var p Period
+		if maxDays > 0 {
+			if err := httpx.DecodeJSON(w, r, &p); err != nil {
+				return err
+			}
+			if err := p.parse(maxDays); err != nil {
+				return err
+			}
+		}
+		scope := db.Scope{OrgID: org, AccountID: a.AccountID, Role: db.RolePlatformAdmin, ReadOnly: !act.IsWrite()}
 		return db.InTx(r.Context(), s.pool, scope, func(tx pgx.Tx) error {
 			q := dbq.New(tx)
 			if _, err := q.GetOrg(r.Context(), org); err != nil {
 				return notFound(err)
 			}
-			return h(w, adminReq{r: r, actor: a, org: org, q: q})
+			return h(w, adminReq{r: r, actor: a, org: org, q: q, p: p})
 		})
 	}
 }
-
-func (s *Service) adminRead(h adminHandler) httpx.HandlerFunc  { return s.admin(authz.Read, h) }
-func (s *Service) adminWrite(h adminHandler) httpx.HandlerFunc { return s.admin(authz.Update, h) }
 
 // listYears loads every year of the org with its semesters (two bounded
 // queries, no N+1).
@@ -202,6 +214,8 @@ func listYears(ctx context.Context, q *dbq.Queries, org uuid.UUID) ([]Year, erro
 	if err != nil {
 		return nil, err
 	}
+	// Fetched newest first (see the query); shown in date order.
+	slices.Reverse(sems)
 	out := make([]Year, 0, len(years))
 	for _, y := range years {
 		out = append(out, yearView(y, sems))
@@ -226,7 +240,9 @@ func (s *Service) HandleProfessorList(w http.ResponseWriter, r *http.Request) er
 		return err
 	}
 	var years []Year
-	err := db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) (err error) {
+	scope := a.Scope()
+	scope.ReadOnly = true
+	err := db.InTx(r.Context(), s.pool, scope, func(tx pgx.Tx) (err error) {
 		years, err = listYears(r.Context(), dbq.New(tx), a.ActiveOrgID)
 		return err
 	})
@@ -237,19 +253,8 @@ func (s *Service) HandleProfessorList(w http.ResponseWriter, r *http.Request) er
 	return httpx.JSON(w, http.StatusOK, map[string][]Year{"years": years})
 }
 
-func decodePeriod(w http.ResponseWriter, x adminReq, maxDays int) (Period, error) {
-	var p Period
-	if err := httpx.DecodeJSON(w, x.r, &p); err != nil {
-		return p, err
-	}
-	return p, p.parse(maxDays)
-}
-
 func (s *Service) createYear(w http.ResponseWriter, x adminReq) error {
-	p, err := decodePeriod(w, x, maxYearDays)
-	if err != nil {
-		return err
-	}
+	p := x.p
 	y, err := x.q.CreateAcademicYear(x.r.Context(), dbq.CreateAcademicYearParams{
 		ID: db.NewID(), OrgID: x.org, Label: p.Label, StartsOn: p.start, EndsOn: p.end,
 	})
@@ -282,10 +287,7 @@ func (s *Service) updateYear(w http.ResponseWriter, x adminReq) error {
 	if err != nil {
 		return err
 	}
-	p, err := decodePeriod(w, x, maxYearDays)
-	if err != nil {
-		return err
-	}
+	p := x.p
 	ctx := x.r.Context()
 	// The lock serializes this with semester writes of the same year.
 	before, err := x.q.GetAcademicYearForUpdate(ctx, dbq.GetAcademicYearForUpdateParams{ID: id, OrgID: x.org})
@@ -361,10 +363,7 @@ func (s *Service) createSemester(w http.ResponseWriter, x adminReq) error {
 	if err != nil {
 		return err
 	}
-	p, err := decodePeriod(w, x, maxSemesterDays)
-	if err != nil {
-		return err
-	}
+	p := x.p
 	if !inside(p.start, p.end, y.StartsOn, y.EndsOn) {
 		return outsideYear()
 	}
@@ -390,10 +389,7 @@ func (s *Service) updateSemester(w http.ResponseWriter, x adminReq) error {
 	if err != nil {
 		return err
 	}
-	p, err := decodePeriod(w, x, maxSemesterDays)
-	if err != nil {
-		return err
-	}
+	p := x.p
 	ctx := x.r.Context()
 	before, err := x.q.GetSemesterForUpdate(ctx, dbq.GetSemesterForUpdateParams{ID: id, OrgID: x.org, YearID: y.ID})
 	if err != nil {

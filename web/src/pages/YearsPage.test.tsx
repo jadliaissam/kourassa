@@ -93,6 +93,7 @@ test('creating a year stays on the list; an overlap is shown under the dates', a
   const { app } = renderApp('/admin/orgs/org-a/years')
 
   fireEvent.click(await screen.findByTestId('years-new'))
+  expectNoDuplicateTestIds(document.body)
   fill('year-create', 'clash', '2026-01-01', '2026-12-31')
   fireEvent.click(screen.getByTestId('year-create-submit'))
   expect(await screen.findByTestId('year-create-ends-error')).toHaveTextContent('chevauchent une autre année')
@@ -124,18 +125,18 @@ test('editing a year stays on its page; deleting it returns to the list', async 
   fireEvent.click(screen.getByTestId('year-delete'))
   fireEvent.click(within(screen.getByTestId('year-delete-confirm')).getByTestId('year-delete-confirm-submit'))
   expect(await screen.findByTestId('years-empty')).toBeInTheDocument()
+  expect(screen.queryByTestId('year-missing')).not.toBeInTheDocument()
   expect(app.router.state.location.pathname).toBe('/admin/orgs/org-a/years')
   expect(app.router.state.location.search).toEqual({})
 })
 
-test('a year with semesters cannot be deleted: the reason is shown and the page stays', async () => {
+test('a year with semesters cannot be deleted: the reason is shown and the button is off', async () => {
   yearsBackend([Y2526])
   const { app } = renderApp('/admin/orgs/org-a/years/y-a')
 
   fireEvent.click(await screen.findByTestId('year-delete'))
   expect(screen.getByTestId('year-delete-confirm-message')).toHaveTextContent("Supprimez d'abord les semestres")
-  fireEvent.click(screen.getByTestId('year-delete-confirm-submit'))
-  expect(await screen.findByText("Supprimez d'abord les semestres de cette année.", { selector: 'p[data-testid^="toasts-message"]' })).toBeInTheDocument()
+  expect(screen.getByTestId('year-delete-confirm-submit')).toBeDisabled()
   expect(app.router.state.location.pathname).toBe('/admin/orgs/org-a/years/y-a')
 })
 
@@ -144,6 +145,7 @@ test('semesters: create returns to the year page, edit stays on the semester, de
   const { app, container } = renderApp('/admin/orgs/org-a/years/y-a')
 
   fireEvent.click(await screen.findByTestId('semesters-new'))
+  expectNoDuplicateTestIds(container)
   fill('semester-create', 'S2', '2026-02-01', '2026-06-30')
   fireEvent.click(screen.getByTestId('semester-create-submit'))
   expect(await screen.findByText('S2', { selector: 'a' })).toBeInTheDocument()
@@ -164,7 +166,7 @@ test('semesters: create returns to the year page, edit stays on the semester, de
   fireEvent.click(screen.getByTestId('semester-delete-confirm-submit'))
   await screen.findByTestId('year-form')
   expect(app.router.state.location.pathname).toBe('/admin/orgs/org-a/years/y-a')
-  expect(screen.queryByTestId('semesters-link-s-a')).not.toBeInTheDocument()
+  await waitFor(() => expect(screen.queryByTestId('semesters-link-s-a')).not.toBeInTheDocument())
 })
 
 test('an unknown year or semester says so', async () => {

@@ -162,7 +162,16 @@ function OrgSettingsForm({ org }: { org: Org }) {
         actions={
           <>
             {org.archived_at && <Badge testId="org-badge-archived">{t('orgs.badge.archived')}</Badge>}
-            <Link data-testid="org-years" to="/admin/orgs/$orgId/years" params={{ orgId: org.id }} className={buttonClasses('secondary', 'md')}>
+            <Link
+              data-testid="org-years"
+              to="/admin/orgs/$orgId/years"
+              params={{ orgId: org.id }}
+              // Leaving would drop the unsaved draft, like archiving.
+              disabled={dirty}
+              aria-disabled={dirty || undefined}
+              title={dirty ? t('org.saveFirst') : undefined}
+              className={buttonClasses('secondary', 'md', dirty ? 'pointer-events-none opacity-50' : undefined)}
+            >
               <Icon testId="org-years-icon" name="calendar" className="size-4" />
               {t('years.title')}
             </Link>

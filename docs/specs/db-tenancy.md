@@ -131,6 +131,13 @@ lists (orgs, professors, invites, audit, usage, feedback). Academic tables use
 the standard org policy only; the admin reaches them through read-only
 impersonation, which sets the impersonated org's scope.
 
+Org configuration the admin manages (academic years and semesters, M0-T11)
+also uses the standard org policy, with no admin clause: an admin request
+runs with `Role: platform_admin` and `OrgID` set to the org named in the URL
+(`/app/admin/orgs/{orgId}/…`), so each transaction reaches that one org.
+That scope is built from the URL by the admin route itself, after the
+`Platform` access check; it never comes from a session or an impersonation.
+
 Orgs are archived (`archived_at`), never deleted: `kourassa_app` has no
 DELETE on `orgs`.
 

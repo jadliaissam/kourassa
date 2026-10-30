@@ -9,7 +9,7 @@ import { Modal } from '../ui/Modal'
 import type { Period, PeriodField } from './years-api'
 
 interface PeriodFieldsProps {
-  /** Parts: `-label`, `-starts`, `-ends` (Input test ids). */
+  /** Prefix: the wrapper is `-fields`, the inputs `-label`, `-starts`, `-ends` (a dialog may share the prefix). */
   testId: string
   value: Period
   onChange: (p: Period) => void
@@ -21,7 +21,7 @@ interface PeriodFieldsProps {
 export function PeriodFields({ testId, value, onChange, labelHint, error }: PeriodFieldsProps) {
   const { t } = useI18n()
   return (
-    <div data-testid={testId} className="grid gap-4 sm:grid-cols-2">
+    <div data-testid={`${testId}-fields`} className="grid gap-4 sm:grid-cols-2">
       <div data-testid={`${testId}-label-wrap`} className="sm:col-span-2">
         <Input
           testId={`${testId}-label`}
@@ -85,12 +85,14 @@ interface ConfirmModalProps {
   body: string
   confirmLabel: string
   pending: boolean
+  /** The action cannot succeed now (the message says why). */
+  disabled?: boolean
   onConfirm: () => void
   onClose: () => void
 }
 
 /** A destructive action's confirmation; parts `-cancel`, `-submit`, `-message`. */
-export function ConfirmModal({ testId, open, title, body, confirmLabel, pending, onConfirm, onClose }: ConfirmModalProps) {
+export function ConfirmModal({ testId, open, title, body, confirmLabel, pending, disabled, onConfirm, onClose }: ConfirmModalProps) {
   const { t } = useI18n()
   return (
     <Modal
@@ -104,7 +106,7 @@ export function ConfirmModal({ testId, open, title, body, confirmLabel, pending,
           <Button testId={`${testId}-cancel`} variant="ghost" onClick={onClose}>
             {t('common.cancel')}
           </Button>
-          <Button testId={`${testId}-submit`} variant="danger" loading={pending} onClick={onConfirm}>
+          <Button testId={`${testId}-submit`} variant="danger" disabled={disabled} loading={pending} onClick={onConfirm}>
             {confirmLabel}
           </Button>
         </>
