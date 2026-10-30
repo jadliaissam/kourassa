@@ -125,7 +125,9 @@ Performance targets are goals that are reported each milestone. They are not CI 
 - Class stats (average, median, distribution) are hidden when fewer than 5 grades exist.
 
 ### 2.7 Frontend conventions
-- **Tokens:** oklch teal/blue `brand` scale under `@theme` with `--color-*: initial`, semantic aliases (canvas/surface/border/fg) and layered shadow tokens. `tokens.test.ts` fails the build on raw palette colors. Dark mode is class-based and set before first paint. Animations are snappy and honor `prefers-reduced-motion`.
+- **Look and feel (owner requirement, Round 73):** modern and elegant, with the look and feel of **smsgate** (`../smsgate/web`) and **its color palette**: violet-indigo `brand` (hue 278), cool `ink` neutrals, emerald success, amber warning, rose danger, and its layered soft shadows (card / raised / overlay / glow). **Many small animations** make the UI feel snappy and responsive: press feedback on buttons, hover and focus transitions, pop-in for dialogs and menus, slide-in drawers, toast enter/exit, skeleton shimmer, content that steps in on navigation, success pops and value flashes after a save. Durations stay short (120–300 ms, `--ease-snappy`).
+- **Animations are handled entirely by Tailwind (owner rule, Round 73):** keyframes and `--animate-*` tokens live in `@theme` in `index.css`; components use only Tailwind utilities (`animate-*`, `transition-*`, `duration-*`, `ease-*`, `hover:`/`active:`/`focus-visible:`/`open:`/`starting:`/`group-*` variants). No JS animation library, no inline `style` animation, no per-component CSS. Every animation honors `prefers-reduced-motion` (`motion-safe:` / `motion-reduce:`).
+- **Tokens:** oklch scales under `@theme` with `--color-*: initial`, semantic aliases (canvas/surface/border/fg) and layered shadow tokens. `tokens.test.ts` fails the build on raw palette colors. Dark mode is class-based and set before first paint.
 - **i18n:** a small in-house runtime with one dictionary file per language (fr, ar). French is drafted first and the Arabic draft is reviewed by the owner. `dir` switches to RTL. **Logical CSS only** (`ms-*`, `me-*`, `ps-*`…), enforced by lint. Arabic font: a self-hosted woff2 subset (~30–60 KB) loaded only in Arabic (default IBM Plex Sans Arabic; final pick at M0-T07). Latin uses Inter Variable. Dates and times are formatted in the **org time zone**, not the browser's, and `time/tzdata` is embedded in the Go binary.
 - **`data-testid` on every rendered element** (Round 45):
   - Naming is kebab-case `<screen>-<element>[-<variant>]`, and row IDs go inside the testid (for example `roster-row-<memberId>`).
@@ -288,20 +290,33 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Deviations (M0-T07 review): Latin digits and the Gregorian calendar in both languages (`fr`, `ar-MA` for Moroccan month names); the logical-CSS check is `web/scripts/logical-css.mjs`, run by `npm run lint` and by Vitest, because it also scans `.css`; the default Arabic font is IBM Plex Sans Arabic and swapping it means copying a subset into `web/src/fonts/` and editing two imports and `ARABIC_FACES` (steps in `docs/specs/i18n.md`); Casablanca offsets depend on the engine's tzdata (the Go binary embeds its own), so tests pin only Ramadan 2026; the `theme.system` label reads "تلقائي".
 - Accept:
   - [x] Language toggle on the deployed shell (2026-10-30, `6180ea9`: `shell-language` ids and the Inter font served; Arabic font fetched only in Arabic in headless Chromium; the Playwright test `e2e/tests/shell.spec.ts` covers `lang`/`dir`).
-  - [ ] fr/ar × light/dark × phone/laptop screenshots reviewed by the owner, and the Arabic font picked from `docs/specs/i18n-fonts/index.html`. Open.
+  - [ ] fr/ar × light/dark × phone/laptop screenshots reviewed by the owner. Open (to be redone after M0-T08a's visual refresh).
+  - [x] Arabic font picked by the owner: **Cairo** (2026-10-30, PR #17; variable 400–700, one 19 KB subset).
   - [x] The lint fails on `ml-*` (297 tests; shell JS 112 KB gzip, CSS 6.2 KB).
   - [x] A Vitest check fails on a missing `ar` key.
 
-**M0-T08 Frontend app wiring + login screen** · Depends: T04, T07
+✅ **M0-T08 Frontend app wiring + login screen** · Depends: T04, T07 — done 2026-10-30 (PR #16)
 - Scope:
   - TanStack Router/Query, typed API client with error mapping, `/me` bootstrap, guarded routes per role.
   - Login screen (email+password; Google button inert until T15) with the language/theme switch.
   - Session-expiry redirect that keeps a `returnTo`.
   - Admin landing placeholder.
+- Deviations (M0-T08 review): the shell page is gone; the web/API revisions and the switches moved to the login page (e2e ids `login-revision-*`, `login-prefs-*`); professors and students land on a `/home` placeholder; a wrong role is redirected to its own home instead of a 403 page; `accounts.locale`/`theme` are not applied or saved yet (cookie and localStorage stay the source until account settings exist); `returnTo` is checked in three places because TanStack Router merges `validateSearch` over the raw query (an open-redirect bug found and fixed before merge). Spec: `docs/specs/web-app.md`. The separate reviewer-agent step was skipped for this task.
 - Accept:
-  - The admin logs in and out on the deployed site.
-  - Playwright login journey.
-  - `returnTo` is honored after login.
+  - [x] The admin logs in and out on the deployed site (2026-10-30, `345984a`: e2e run after deploy, 4/4 passed).
+  - [x] Playwright login journey (`e2e/tests/login.spec.ts`; secrets `E2E_ADMIN_EMAIL`/`E2E_ADMIN_PASSWORD`).
+  - [x] `returnTo` is honored after login (Vitest + Playwright: `/admin?from=e2e` → login → back).
+
+**M0-T08a Visual refresh: smsgate look, palette and motion** · Depends: T06, T08 · *(owner requirement, Round 73)*
+- Scope:
+  - Palette and shadows from smsgate (`../smsgate/web/src/index.css`) behind the existing semantic aliases, light and dark; contrast tests still pass.
+  - Motion tokens and keyframes in `@theme` (fade, pop, slide, toast, shimmer, step-in, success-pop, flash); kit components get press, hover, focus and enter/exit animations through Tailwind utilities only, with reduced-motion resets.
+  - Login and admin screens polished to the new look; the login subtitle is removed (owner request).
+  - A Vitest guard: no JS animation library, no inline `style` animation, and every motion utility has a reduced-motion counterpart.
+- Accept:
+  - Owner reviews the deployed login and admin pages in light and dark.
+  - Motion guard and tokens test fail on a deliberate violation (tried once, reverted).
+  - Bundle stays within budget.
 
 ✅ **M0-T09 Jobs queue + sweeper + mailer** · Depends: T03 · Needs: G7 + G4 for the live check (log mailer until then) — done 2026-10-30 (PRs #13, #14)
 - Scope:
@@ -1017,7 +1032,8 @@ Items 1–2 carry the legal and reputational weight.
 | Stack identical to smsgate; Postgres only | 2b, 2d |
 | Priorities: speed, footprint, snappy UI; perf targets are goals, not gates | 2c, 13b, 14 |
 | WebSocket-first, event-driven | 10b |
-| fr + ar (RTL); calm teal/blue look; dark mode | 1, 12 |
+| fr + ar (RTL); dark mode | 1, 12 |
+| smsgate look and palette (violet-indigo), many small snappy animations, animations by Tailwind only | 73 (replaces the teal/blue look of 12) |
 | Arabic font: self-hosted subset, pick at M0 | 14, 33 |
 | Platform admin creates orgs and invites professors; no org admin | 3, 10 |
 | Professors global, students per org; login routing by identity + picker | 16, 17 |
