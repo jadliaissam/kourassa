@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import { SignedInShell } from '../app/SignedInShell'
+import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { cn } from '../ui/cn'
 import { Icon } from '../ui/Icon'
@@ -32,7 +33,9 @@ export function ProfessorShell({ orgId, active, children }: { orgId: string; act
 function useOrgSwitch() {
   const navigate = useNavigate()
   const orgs = useQuery(myOrgsQuery).data ?? []
-  return { orgs, go: (id: string) => void navigate({ to: '/workspace/$orgId', params: { orgId: id } }) }
+  // A read-only impersonation cannot switch orgs (the server refuses): no switcher.
+  const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
+  return { orgs: impersonating ? [] : orgs, go: (id: string) => void navigate({ to: '/workspace/$orgId', params: { orgId: id } }) }
 }
 
 /** The header's compact switcher (tablets and laptops), shown only with two or more orgs. */

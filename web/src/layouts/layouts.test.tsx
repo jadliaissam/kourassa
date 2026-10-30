@@ -157,9 +157,9 @@ test('the sidebar collapses to icons and remembers it', () => {
       nav={NAV}
       activeId="classes"
       labels={{ ...LABELS, collapse: 'Collapse', expand: 'Expand' }}
-      sidebarFooter={<span data-testid="shell-footer-content">footer</span>}
+      sidebarFooter={<span data-testid="collapse-footer-content">footer</span>}
     >
-      <p data-testid="shell-content">Page</p>
+      <p data-testid="collapse-content">Page</p>
     </AppShell>
   )
   const { container, unmount } = render(shell())

@@ -8,7 +8,10 @@ test('initials: first and last word, else the address', () => {
   expect(initials({ display_name: 'Aissam Jadli', email: 'a@x.test' })).toBe('AJ')
   expect(initials({ display_name: 'Nouvelle  Prof  Test', email: 'a@x.test' })).toBe('NT')
   expect(initials({ display_name: 'admin', email: 'a@x.test' })).toBe('A')
-  expect(initials({ display_name: 'عصام الجدلي', email: 'a@x.test' })).toBe('عا')
+  // The Arabic article is skipped; whole graphemes, composed.
+  expect(initials({ display_name: 'عصام الجدلي', email: 'a@x.test' })).toBe('عج')
+  expect(initials({ display_name: '👩🏽‍🏫 Prof', email: 'a@x.test' })).toBe('👩🏽‍🏫P')
+  expect(initials({ display_name: 'e\u0301lodie Martin', email: 'a@x.test' })).toBe('ÉM')
   expect(initials({ display_name: '  ', email: 'zoe@x.test' })).toBe('Z')
 })
 

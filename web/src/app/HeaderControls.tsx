@@ -20,7 +20,6 @@ export function LanguageSwitch({ testId }: { testId: string }) {
     <button
       type="button"
       data-testid={testId}
-      lang={other}
       aria-label={t('header.switchLanguage', { language: name })}
       title={t('header.switchLanguage', { language: name })}
       onClick={() => setLocale(other)}
@@ -29,7 +28,9 @@ export function LanguageSwitch({ testId }: { testId: string }) {
         'hover:bg-surface-muted hover:text-fg focus-visible:shadow-glow focus-visible:outline-hidden motion-safe:active:scale-95',
       )}
     >
-      {name}
+      <span data-testid={`${testId}-name`} lang={other}>
+        {name}
+      </span>
     </button>
   )
 }
@@ -94,7 +95,21 @@ export function UserMenu({ testId, account, onSignOut }: { testId: string; accou
     >
       {(close) => (
         <>
-          <Link data-testid={`${testId}-account`} to="/account" role="menuitem" tabIndex={-1} onClick={close} className={menuItemClass}>
+          <Link
+            data-testid={`${testId}-account`}
+            to="/account"
+            role="menuitem"
+            tabIndex={-1}
+            onClick={close}
+            // A menu item answers Space like Enter.
+            onKeyDown={(e) => {
+              if (e.key === ' ') {
+                e.preventDefault()
+                e.currentTarget.click()
+              }
+            }}
+            className={menuItemClass}
+          >
             <Icon testId={`${testId}-account-icon`} name="me" className="size-4" />
             {t('header.account')}
           </Link>

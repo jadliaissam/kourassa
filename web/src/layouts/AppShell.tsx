@@ -194,7 +194,9 @@ export function AppShell({
       <aside
         data-testid={`${testId}-sidebar`}
         className={cn(
-          'sticky top-0 hidden h-dvh shrink-0 flex-col gap-6 border-e border-border bg-surface py-4 lg:flex',
+          // Below the impersonation banner when it shows (--banner-h); z-10 keeps the
+          // collapsed tooltips above the page, under the header (z-20).
+          'sticky top-[var(--banner-h,0px)] hidden h-[calc(100dvh-var(--banner-h,0px))] shrink-0 flex-col gap-6 border-e border-border bg-surface py-4 lg:z-10 lg:flex',
           'transition-[width,padding] duration-200 ease-out motion-reduce:transition-none',
           collapsed ? 'w-16 items-center px-3' : 'w-64 px-4',
         )}
@@ -236,7 +238,7 @@ export function AppShell({
       <div className="flex min-w-0 flex-1 flex-col" data-testid={`${testId}-column`}>
         <header
           data-testid={`${testId}-topbar`}
-          className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-border bg-surface/85 px-3 backdrop-blur lg:px-6"
+          className="sticky top-[var(--banner-h,0px)] z-20 flex h-14 items-center gap-2 border-b border-border bg-surface/85 px-3 backdrop-blur lg:px-6"
         >
           <Button testId={`${testId}-menu`} variant="ghost" size="icon" className="lg:hidden" aria-label={labels.menu} onClick={() => setMenuOpen(true)}>
             <Icon testId={`${testId}-menu-icon`} name="menu" />

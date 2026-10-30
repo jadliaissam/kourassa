@@ -89,6 +89,9 @@ export function Menu({ testId, label, trigger, triggerClassName, align = 'end', 
           if (e.key === 'ArrowDown' && !open) {
             e.preventDefault()
             setOpen(true)
+          } else if (e.key === 'Escape' && open) {
+            e.preventDefault()
+            setOpen(false)
           }
         }}
         className={cn(
@@ -100,11 +103,9 @@ export function Menu({ testId, label, trigger, triggerClassName, align = 'end', 
         {trigger}
       </button>
       {open && (
+        // The header (a name, an address) sits outside role="menu": a menu holds items only.
         <div
-          id={id}
-          data-testid={`${testId}-menu`}
-          role="menu"
-          aria-label={label}
+          data-testid={`${testId}-popover`}
           onKeyDown={onKeyDown}
           className={cn(
             'absolute top-full z-40 mt-2 min-w-52 animate-pop-in rounded-xl border border-border bg-surface p-1 text-sm shadow-lg motion-reduce:animate-none',
@@ -116,7 +117,9 @@ export function Menu({ testId, label, trigger, triggerClassName, align = 'end', 
               {header}
             </div>
           )}
-          {children(() => close(true))}
+          <div id={id} data-testid={`${testId}-menu`} role="menu" aria-label={label}>
+            {children(() => close(true))}
+          </div>
         </div>
       )}
     </div>

@@ -12,15 +12,18 @@ Code: `web/src/layouts/AppShell.tsx` (sidebar variant), `web/src/app/SignedInShe
   - **Theme** (`-topbar-theme`): an icon of the current choice opening a menu of light / dark / system (`menuitemradio`, the current one checked).
   - **Account** (`-topbar-user`): a round avatar with up to two initials (first and last word of the display name; the address's first letter otherwise), opening a menu with the name and address, "Mon compte" (`/account`) and "Se déconnecter".
 - The sidebar footer (account, logout, language, theme) is gone; the auth pages keep their `Preferences` switches.
+- Under the impersonation banner: the banner publishes its height as `--banner-h` on `<html>`, and the header and the sidebar stick below it (`top-[var(--banner-h,0px)]`). A read-only impersonation gets no org switcher (the server refuses a switch).
+- Initials take whole graphemes (`Intl.Segmenter`, NFC), skip the Arabic article (الجدلي → ج).
 
 ## Sidebar (laptops)
 - A toggle at its top (`-sidebar-toggle`, `aria-expanded`, named "Réduire le menu" / "Développer le menu", panel icon mirrored in Arabic) switches between 16 rem and 4 rem (`data-sidebar="expanded|collapsed"` on the shell root). Width animates through Tailwind (`transition-[width,padding]`, 200 ms), none with reduced motion.
+- The sidebar is `z-10` (above the page, under the header) so the tooltips are not painted over by positioned page content.
 - Collapsed: icons only; each label becomes a tooltip beside its icon on hover and keyboard focus, and stays the link's accessible name. The brand and the footer hide.
 - The choice is kept per browser in `localStorage` (`kourassa.sidebar` = `collapsed|expanded`; private mode keeps it until the reload).
 - Phones keep the drawer (unchanged).
 
 ## Menu (ui kit)
-`Menu` (button + `role="menu"` list) and `MenuItem`: opens on click or ArrowDown, focuses the first item; ArrowUp/Down, Home, End move; Escape closes and returns focus to the button; Tab, an outside click or an outside focus closes. Items close the menu, then act. `menuItemClass` styles router links used as items.
+`Menu` (button + popover; the optional header — a name, an address — sits outside the `role="menu"` list) and `MenuItem`: opens on click or ArrowDown, focuses the first item; ArrowUp/Down, Home, End move; Escape closes and returns focus to the button; Tab, an outside click or an outside focus closes. Items close the menu, then act. `menuItemClass` styles router links used as items.
 
 ## Tests
 - `layouts.test.tsx`: the top bar shows on every size (only its menu button is phone-only); collapse/expand, accessible names, tooltips, footer hidden, persistence across a remount.
