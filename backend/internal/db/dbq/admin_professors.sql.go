@@ -193,7 +193,8 @@ func (q *Queries) ListProfessors(ctx context.Context, arg ListProfessorsParams) 
 }
 
 const setProfessorStatus = `-- name: SetProfessorStatus :execrows
-UPDATE accounts SET status = $1 WHERE id = $2 AND org_id IS NULL AND kind = 'professor'
+UPDATE accounts SET status = $1
+WHERE id = $2 AND org_id IS NULL AND kind = 'professor' AND status <> $1 AND status <> 'pending_deletion'
 `
 
 type SetProfessorStatusParams struct {
@@ -201,6 +202,8 @@ type SetProfessorStatusParams struct {
 	ID     uuid.UUID
 }
 
+// A change only: no row when the account already has that status or is
+// being deleted (the caller re-reads to tell which).
 func (q *Queries) SetProfessorStatus(ctx context.Context, arg SetProfessorStatusParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setProfessorStatus, arg.Status, arg.ID)
 	if err != nil {

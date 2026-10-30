@@ -51,6 +51,27 @@ export function isValidTimeZone(tz: string): boolean {
   }
 }
 
+/** The instant a YYYY-MM-DD day starts in a time zone (`plusDays` shifts the day first); undefined if malformed. */
+export function zonedDayStart(day: string, timeZone: string, plusDays = 0): Date | undefined {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(day)
+  if (!m) return undefined
+  const [y, mo, d] = m.slice(1).map(Number) as [number, number, number]
+  const wall = Date.UTC(y, mo - 1, d + plusDays)
+  const offset = (at: number) => {
+    const parts: Record<string, number> = Object.fromEntries(
+      new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+        .formatToParts(at)
+        .map((p) => [p.type, +p.value]),
+    )
+    const n = (k: string) => parts[k] ?? NaN
+    return Date.UTC(n('year'), n('month') - 1, n('day'), n('hour'), n('minute'), n('second')) - at
+  }
+  // Twice: the offset at the first guess may differ across a DST change.
+  let at = wall - offset(wall)
+  at = wall - offset(at)
+  return Number.isNaN(at) ? undefined : new Date(at)
+}
+
 const dateTimeFormats = new Map<string, Intl.DateTimeFormat>()
 const numberFormats = new Map<string, Intl.NumberFormat>()
 const relativeFormats = new Map<string, Intl.RelativeTimeFormat>()

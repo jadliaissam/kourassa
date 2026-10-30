@@ -3,6 +3,7 @@ package professors_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -18,6 +19,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/professors"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
 )
@@ -26,6 +28,7 @@ func TestMain(m *testing.M) { testdb.Main(m) }
 
 type fixture struct {
 	h     http.Handler
+	authn *auth.Service
 	owner *pgxpool.Pool
 	world *authztest.World
 }
@@ -41,7 +44,7 @@ func newFixture(t *testing.T) fixture {
 	professors.New(api).Routes(reg)
 	reg.Handle("POST /app/auth/login", authz.Public, authn.HandleLogin)
 	reg.Handle("GET /app/me", authz.Self, authn.HandleMe)
-	return fixture{h: mux, owner: owner, world: authztest.NewWorld(t, authn, owner)}
+	return fixture{h: mux, authn: authn, owner: owner, world: authztest.NewWorld(t, authn, owner)}
 }
 
 func (f fixture) as(c *http.Cookie, method, path string) *httptest.ResponseRecorder {
@@ -114,8 +117,8 @@ func TestDirectory(t *testing.T) {
 		}
 		cursor = p.Next
 	}
-	if !slices.Equal(walked, got) && len(walked) != len(all) {
-		t.Errorf("paged %v, want %d rows", walked, len(all))
+	if !slices.Equal(walked, got) {
+		t.Errorf("paged %v, want %v", walked, got)
 	}
 	if !slices.IsSortedFunc(walked, func(a, b string) int { return strings.Compare(strings.ToLower(a), strings.ToLower(b)) }) {
 		t.Errorf("not in email order: %v", walked)
@@ -135,12 +138,7 @@ func TestDetailShowsOrgsAndOpenInvites(t *testing.T) {
 		VALUES ($1, $2, upper($3), 'fr', $4, now() + interval '1 day', $5)`, db.NewID(), b.Org.ID, a.Professor.Email, []byte(db.NewID().String()), f.world.Admin.ID); err != nil {
 		t.Fatal(err)
 	}
-	var d struct {
-		Professor professors.Professor
-		Orgs      []professors.Membership
-		Invites   []professors.PendingInvite
-	}
-	d = decode[struct {
+	d := decode[struct {
 		Professor professors.Professor
 		Orgs      []professors.Membership
 		Invites   []professors.PendingInvite
@@ -199,11 +197,23 @@ func TestDeactivateAndReactivate(t *testing.T) {
 			t.Fatalf("deactivate: %d %s", rec.Code, rec.Body)
 		}
 	}
-	if rec := f.as(f.world.ProfA, "GET", "/app/me"); rec.Code != http.StatusUnauthorized {
-		t.Errorf("an existing session survived: %d", rec.Code)
+	for name, c := range map[string]*http.Cookie{"own": f.world.ProfA, "impersonation": f.world.ImpersonatingA} {
+		if rec := f.as(c, "GET", "/app/me"); rec.Code != http.StatusUnauthorized {
+			t.Errorf("an existing %s session survived: %d", name, rec.Code)
+		}
 	}
 	if code := login(); code != http.StatusUnauthorized {
 		t.Errorf("a disabled professor logged in: %d", code)
+	}
+	// A login that read the account before the deactivation committed (the
+	// slow password check) still cannot start a session.
+	stale, err := dbq.New(f.owner).GetAccount(context.Background(), prof.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.Status = "active"
+	if _, _, err := f.authn.StartSession(context.Background(), stale, auth.Client{}); !errors.Is(err, auth.ErrAccountInactive) {
+		t.Errorf("session start for a disabled account: %v", err)
 	}
 
 	rec := f.admin("POST", path+"/reactivate")
@@ -221,6 +231,10 @@ func TestDeactivateAndReactivate(t *testing.T) {
 	got := f.actions(t, "action=professor.")
 	if !slices.Equal(got, []string{"professor.reactivated", "professor.deactivated"}) {
 		t.Errorf("audit (newest first, no repeats): %v", got)
+	}
+	off := decode[auditPage](t, f.admin("GET", "/app/admin/audit?action=professor.deactivated")).Entries
+	if len(off) != 1 || off[0].OrgID != nil || off[0].TargetID == nil || *off[0].TargetID != prof.ID || !strings.Contains(string(off[0].Meta), `"sessions_ended":2`) {
+		t.Errorf("deactivation entry: %+v meta %s", off, off[0].Meta)
 	}
 	for _, c := range []*http.Cookie{f.world.ProfB, f.world.StudentAC} {
 		if rec := f.as(c, "POST", path+"/deactivate"); rec.Code != http.StatusForbidden {

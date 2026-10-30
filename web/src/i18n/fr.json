@@ -29,7 +29,7 @@
   "audit.col.at": "Date",
   "audit.col.details": "Détails",
   "audit.col.org": "Établissement",
-  "audit.description": "Les actions sensibles, les plus récentes d'abord. Aucune donnée personnelle n'y figure, seulement des identifiants.",
+  "audit.description": "Les actions sensibles, les plus récentes d'abord. Les détails ne contiennent que des identifiants, des nombres et des codes.",
   "audit.empty": "Aucune entrée pour ces filtres",
   "audit.family.academic_year": "Années universitaires",
   "audit.family.auth": "Connexion et mots de passe",

@@ -618,6 +618,9 @@ func (s *Service) HandleAccept(w http.ResponseWriter, r *http.Request) error {
 		c.IP = &ip
 	}
 	sess, _, err := s.cfg.Auth.StartSessionInOrg(ctx, acct, c, first.OrgID)
+	if errors.Is(err, auth.ErrAccountInactive) {
+		return httpx.Conflict("account_disabled", "this professor's account is disabled")
+	}
 	if err != nil {
 		return err
 	}

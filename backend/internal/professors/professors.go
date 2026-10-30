@@ -125,7 +125,11 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.Actor, q *
 	if err != nil {
 		return err
 	}
-	p := dbq.ListProfessorsParams{Status: status, Pattern: likePattern(qs.Get("q")), Lim: int32(lim + 1)}
+	search := qs.Get("q")
+	if len([]rune(search)) > 100 {
+		return httpx.BadRequest("bad_q", "q is at most 100 characters")
+	}
+	p := dbq.ListProfessorsParams{Status: status, Pattern: likePattern(search), Lim: int32(lim + 1)}
 	if c := qs.Get("cursor"); c != "" {
 		parts, err := decodeCursor(c, 2)
 		if err != nil {
@@ -232,20 +236,27 @@ func (s *Service) setStatus(status string) handler {
 		if err != nil {
 			return err
 		}
-		if p.Status == "pending_deletion" {
-			return httpx.Conflict("pending_deletion", "this account is being deleted")
+		// One conditional update: concurrent requests change the status (and
+		// audit) once, and never overwrite pending_deletion.
+		n, err := q.SetProfessorStatus(r.Context(), dbq.SetProfessorStatusParams{ID: p.ID, Status: status})
+		if err != nil {
+			return err
 		}
-		if p.Status != status {
-			if _, err := q.SetProfessorStatus(r.Context(), dbq.SetProfessorStatusParams{ID: p.ID, Status: status}); err != nil {
+		if n == 0 {
+			if p, err = s.professor(r, q); err != nil {
 				return err
 			}
+			if p.Status == "pending_deletion" {
+				return httpx.Conflict("pending_deletion", "this account is being deleted")
+			}
+		} else {
 			meta := map[string]any{}
 			if status == "disabled" {
-				n, err := q.DeleteAllAccountSessions(r.Context(), p.ID)
+				ended, err := q.DeleteAllAccountSessions(r.Context(), p.ID)
 				if err != nil {
 					return err
 				}
-				meta["sessions_ended"] = n
+				meta["sessions_ended"] = ended
 			}
 			if err := audit.Platform(r.Context(), q, a, action, "account", p.ID, meta); err != nil {
 				return err

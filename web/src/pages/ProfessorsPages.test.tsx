@@ -7,7 +7,7 @@ import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/t
 const P1: Professor = { id: 'p1', email: 'ali@univ.test', display_name: 'Ali Prof', status: 'active', last_seen_at: null, created_at: '2026-10-01T10:00:00Z' }
 const P2: Professor = { id: 'p2', email: 'sara@univ.test', display_name: 'Sara Prof', status: 'disabled', last_seen_at: '2026-10-29T10:00:00Z', created_at: '2026-10-02T10:00:00Z' }
 
-function professorsBackend() {
+function professorsBackend({ bare = false } = {}) {
   const profs = [structuredClone(P1), structuredClone(P2)]
   const calls: string[] = []
   fakeApi({
@@ -23,8 +23,8 @@ function professorsBackend() {
         const p = profs.find((p) => p.id === url.pathname.split('/').pop())!
         return json(200, {
           professor: p,
-          orgs: [{ org_id: 'org-a', org_name: 'UH2', org_archived: false, status: 'active', since: '2026-10-01T10:00:00Z' }],
-          invites: [{ id: 'inv-1', org_id: 'org-b', org_name: 'UM5', expires_at: '2026-11-06T10:00:00Z', expired: false }],
+          orgs: bare ? [] : [{ org_id: 'org-a', org_name: 'UH2', org_archived: false, status: 'active', since: '2026-10-01T10:00:00Z' }],
+          invites: bare ? [] : [{ id: 'inv-1', org_id: 'org-b', org_name: 'UM5', expires_at: '2026-11-06T10:00:00Z', expired: false }],
         })
       },
       'POST /app/admin/professors/*/deactivate': (_init, url) => {
@@ -99,10 +99,27 @@ test('the professor page deactivates (after confirming) and stays; reactivates; 
   expect(calls.filter((c) => !c.startsWith('list'))).toEqual(['deactivate', 'reactivate', 'reset', 'resend /app/admin/orgs/org-b/invites/inv-1/resend'])
 })
 
+test('a professor with no orgs and no invites: empty states, unique testids', async () => {
+  professorsBackend({ bare: true })
+  const { container } = renderApp('/admin/professors/p1')
+  expect(await screen.findByTestId('professor-orgs-none')).toBeInTheDocument()
+  expect(screen.getByTestId('professor-invites-none')).toBeInTheDocument()
+  expectNoDuplicateTestIds(container)
+  expectEveryElementHasTestId(container)
+})
+
+test('back/forward resets the search box to the URL', async () => {
+  professorsBackend()
+  const { app } = renderApp('/admin/professors?q=sara')
+  expect(await screen.findByTestId('professors-search')).toHaveValue('sara')
+  await app.router.navigate({ to: '/admin/professors', search: {} })
+  await waitFor(() => expect(screen.getByTestId('professors-search')).toHaveValue(''))
+})
+
 describe('audit log', () => {
   const entry = (id: string, action: string): AuditEntry => ({
     id, at: '2026-10-30T10:00:00Z', action, org_id: 'org-a', org_name: 'UH2', actor_id: 'a1', actor_email: 'admin@x.test',
-    actor_name: 'Admin', impersonator_id: null, target_type: 'org', target_id: 'abcdef12-0000', meta: { fields: ['name'] },
+    actor_name: 'Admin', impersonator_id: null, target_type: 'org', target_id: 'abcdef12-0000', meta: { fields: ['name'], reason: 'bad_password', by: '0b6f9a2e-1c3d-4e5f-8a9b-0c1d2e3f4a5b' },
   })
 
   function auditBackend() {
@@ -126,7 +143,7 @@ describe('audit log', () => {
     const queries = auditBackend()
     const { container } = renderApp('/admin/audit')
     expect(await screen.findByTestId('audit-row-action-e1')).toHaveTextContent('org.updated')
-    expect(screen.getByTestId('audit-row-meta-e1')).toHaveTextContent('org:abcdef12 fields=["name"]')
+    expect(screen.getByTestId('audit-row-meta-e1')).toHaveTextContent('org:abcdef12 fields=["name"] reason=bad_password by=0b6f9a2e')
     expectNoDuplicateTestIds(container)
     expectEveryElementHasTestId(container)
 
@@ -144,8 +161,9 @@ describe('audit log', () => {
     const q = queries.at(-1)!
     expect(q.get('actor')).toBe('admin@x.test')
     expect(q.get('action')).toBe('invite.')
-    // The "to" day is inclusive: the bound is the next day's start.
-    expect(new Date(q.get('to')!).getTime() - new Date(q.get('from')!).getTime()).toBe(31 * 24 * 3600 * 1000)
+    // Days of the app's zone (Africa/Casablanca, UTC+1); the "to" day is included.
+    expect(q.get('from')).toBe('2026-09-30T23:00:00.000Z')
+    expect(q.get('to')).toBe('2026-10-31T23:00:00.000Z')
 
     fireEvent.click(screen.getByTestId('audit-clear'))
     await waitFor(() => expect(queries.at(-1)!.get('org')).toBeNull())

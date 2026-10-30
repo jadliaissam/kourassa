@@ -6,7 +6,8 @@ import { FormError } from '../admin/period-ui'
 import { auditQuery, type AuditEntry, type AuditFilters } from '../admin/professors-api'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
-import { useFormat } from '../i18n/time-zone'
+import { zonedDayStart } from '../i18n/format'
+import { useFormat, useTimeZone } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
 import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
@@ -28,30 +29,29 @@ interface Draft {
 
 const EMPTY: Draft = { org: '', actor: '', action: '', from: '', to: '' }
 
-/** A YYYY-MM-DD day's start (or the next day's start, for an inclusive "to"), in the browser's zone. */
-function dayStart(day: string, next = false): string | undefined {
-  if (!day) return undefined
-  const d = new Date(`${day}T00:00:00`)
-  if (Number.isNaN(d.getTime())) return undefined
-  if (next) d.setDate(d.getDate() + 1)
-  return d.toISOString()
-}
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
-function filtersOf(d: Draft): AuditFilters {
+/** IDs shortened to their first 8 characters; codes and numbers in full. */
+const short = (v: unknown) => (typeof v === 'string' ? (UUID.test(v) ? v.slice(0, 8) : v) : JSON.stringify(v))
+
+/** Days are those of the zone the rows are shown in; the "to" day is included (the bound is the next day's start). */
+function filtersOf(d: Draft, timeZone: string): AuditFilters {
   return {
     org: d.org || undefined,
     actor: d.actor.trim() || undefined,
     action: d.action || undefined,
-    from: dayStart(d.from),
-    to: dayStart(d.to, true),
+    from: zonedDayStart(d.from, timeZone)?.toISOString(),
+    to: zonedDayStart(d.to, timeZone, 1)?.toISOString(),
   }
 }
 
 export function AuditPage() {
   const { t } = useI18n()
   const fmt = useFormat()
+  const timeZone = useTimeZone()
   const [draft, setDraft] = useState(EMPTY)
   const [applied, setApplied] = useState<AuditFilters>({})
+  // The first page of orgs (50) only: enough for now; a searchable picker can come later.
   const orgs = useInfiniteQuery(orgsListQuery('all')).data?.pages.flatMap((p) => p.orgs) ?? []
   const log = useInfiniteQuery(auditQuery(applied))
   const rows = useMemo(() => log.data?.pages.flatMap((p) => p.entries) ?? [], [log.data])
@@ -59,7 +59,7 @@ export function AuditPage() {
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    setApplied(filtersOf(draft))
+    setApplied(filtersOf(draft, timeZone))
   }
 
   return (
@@ -133,7 +133,7 @@ export function AuditPage() {
               header: t('audit.col.details'),
               cell: (e) => (
                 <code data-testid={`audit-row-meta-${e.id}`} dir="ltr" className="font-mono text-xs break-all text-fg-muted">
-                  {[e.target_type && `${e.target_type}:${e.target_id?.slice(0, 8)}`, ...Object.entries(e.meta).map(([k, v]) => `${k}=${typeof v === 'string' ? v.slice(0, 8) : JSON.stringify(v)}`)]
+                  {[e.target_type && `${e.target_type}:${e.target_id?.slice(0, 8)}`, ...Object.entries(e.meta).map(([k, v]) => `${k}=${short(v)}`)]
                     .filter(Boolean)
                     .join(' ')}
                 </code>

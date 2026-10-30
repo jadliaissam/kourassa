@@ -41,6 +41,12 @@ function StatusBadge({ testId, status }: { testId: string; status: Professor['st
 }
 
 export function ProfessorsPage() {
+  const { q } = listRoute.useSearch()
+  // Keyed on the URL's search: back/forward resets the search box.
+  return <ProfessorsDirectory key={q ?? ''} />
+}
+
+function ProfessorsDirectory() {
   const { t } = useI18n()
   const fmt = useFormat()
   const search = listRoute.useSearch()
@@ -220,7 +226,7 @@ function ProfessorDetail({ data }: { data: { professor: Professor; orgs: Members
         caption={t('professor.orgs')}
         rows={data.orgs}
         rowKey={(m) => m.org_id}
-        empty={<EmptyState testId="professor-orgs-empty" icon="building" title={t('professor.noOrgs')} />}
+        empty={<EmptyState testId="professor-orgs-none" icon="building" title={t('professor.noOrgs')} />}
         columns={[
           {
             key: 'org',
@@ -252,7 +258,7 @@ function ProfessorDetail({ data }: { data: { professor: Professor; orgs: Members
         caption={t('professor.invites')}
         rows={data.invites}
         rowKey={(i) => i.id}
-        empty={<EmptyState testId="professor-invites-empty" icon="inbox" title={t('invites.empty.open')} />}
+        empty={<EmptyState testId="professor-invites-none" icon="inbox" title={t('invites.empty.open')} />}
         columns={[
           { key: 'org', header: t('orgs.col.name'), cell: (i) => i.org_name },
           {
@@ -274,6 +280,7 @@ function ProfessorDetail({ data }: { data: { professor: Professor; orgs: Members
                 testId={`professor-invite-resend-${i.id}`}
                 variant="secondary"
                 size="sm"
+                disabled={!active}
                 loading={resend.isPending && resend.variables?.id === i.id}
                 onClick={() => resend.mutate(i)}
               >

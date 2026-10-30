@@ -167,6 +167,20 @@ func (q *Queries) GetGlobalAccountByEmail(ctx context.Context, email string) (Ac
 	return i, err
 }
 
+const lockAccountStatus = `-- name: LockAccountStatus :one
+SELECT status FROM accounts WHERE id = $1 FOR SHARE
+`
+
+// Session start: the account's status under a share lock, so a concurrent
+// deactivation (which updates the row) is ordered before or after it.
+// scope-exempt: by primary key, the session's own account (RLS: account_update via app_account_id)
+func (q *Queries) LockAccountStatus(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, lockAccountStatus, id)
+	var status string
+	err := row.Scan(&status)
+	return status, err
+}
+
 const setAccountPassword = `-- name: SetAccountPassword :execrows
 UPDATE accounts SET password_hash = $1 WHERE id = $2
 `

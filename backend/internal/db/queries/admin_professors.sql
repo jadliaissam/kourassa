@@ -14,8 +14,11 @@ LIMIT @lim;
 -- name: GetProfessor :one
 SELECT * FROM accounts WHERE id = @id AND org_id IS NULL AND kind = 'professor';
 
+-- A change only: no row when the account already has that status or is
+-- being deleted (the caller re-reads to tell which).
 -- name: SetProfessorStatus :execrows
-UPDATE accounts SET status = @status WHERE id = @id AND org_id IS NULL AND kind = 'professor';
+UPDATE accounts SET status = @status
+WHERE id = @id AND org_id IS NULL AND kind = 'professor' AND status <> @status AND status <> 'pending_deletion';
 
 -- name: ListProfessorOrgs :many
 -- scope-exempt: the platform admin reads a professor's memberships across orgs (org_memberships admin clause)
