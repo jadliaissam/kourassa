@@ -13,10 +13,11 @@ interface Env {
   systemDark: boolean
   storageThrows?: boolean
   cookie?: string
+  cookieThrows?: boolean
   languages?: string[]
 }
 
-function run({ stored = null, systemDark, storageThrows = false, cookie = '', languages = [] }: Env) {
+function run({ stored = null, systemDark, storageThrows = false, cookie = '', cookieThrows = false, languages = [] }: Env) {
   const keysRead: string[] = []
   const toggles: [string, boolean][] = []
   const style = { colorScheme: '' }
@@ -34,7 +35,13 @@ function run({ stored = null, systemDark, storageThrows = false, cookie = '', la
     lang: '',
     dir: '',
   }
-  const document = { documentElement, cookie }
+  const document = {
+    documentElement,
+    get cookie(): string {
+      if (cookieThrows) throw new Error('blocked')
+      return cookie
+    },
+  }
   const navigator = { languages, language: languages[0] ?? 'en-US' }
   new Function('window', 'document', 'localStorage', 'navigator', SCRIPT)(window, document, localStorage, navigator)
   return { keysRead, toggles, colorScheme: style.colorScheme, lang: documentElement.lang, dir: documentElement.dir }
@@ -79,6 +86,18 @@ describe('lang and dir', () => {
   test.each(cases)('cookie "$cookie" with languages $languages gives $lang/$dir', ({ cookie, languages, lang, dir }) => {
     const r = run({ systemDark: false, cookie, languages })
     expect([r.lang, r.dir]).toEqual([lang, dir])
+  })
+
+  test('blocked cookies fall back to the browser language, in the script and in detectLocale', () => {
+    const r = run({ systemDark: false, cookieThrows: true, languages: ['ar-MA'] })
+    expect([r.lang, r.dir]).toEqual(['ar', 'rtl'])
+    expect(run({ systemDark: false, cookieThrows: true, languages: ['en-US'] }).lang).toBe('fr')
+
+    vi.spyOn(document, 'cookie', 'get').mockImplementation(() => {
+      throw new Error('blocked')
+    })
+    vi.spyOn(navigator, 'languages', 'get').mockReturnValue(['ar-MA'])
+    expect(detectLocale()).toBe('ar')
   })
 
   test.each(cases)('src/i18n/locale.ts agrees: cookie "$cookie" with languages $languages', ({ cookie, languages, lang }) => {

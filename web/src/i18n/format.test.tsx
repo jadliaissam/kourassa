@@ -1,7 +1,7 @@
 import { fireEvent, render, renderHook, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { LanguageToggle } from '../ui/LanguageToggle'
-import { createFormatters, DEFAULT_TIME_ZONE, isValidTimeZone } from './format'
+import { createFormatters, DEFAULT_TIME_ZONE, isValidTimeZone, PLACEHOLDER } from './format'
 import { I18nProvider } from './I18nProvider'
 import { TimeZoneProvider } from './TimeZoneProvider'
 import { useFormat, useTimeZone } from './time-zone'
@@ -53,22 +53,22 @@ describe('DST boundaries', () => {
   })
 
   // Morocco is on UTC+1 all year except during Ramadan, when it is UTC+0.
-  test('Africa/Casablanca drops to UTC+0 for Ramadan 2027 (2027-02-07 02:00 UTC)', () => {
+  test('Africa/Casablanca drops to UTC+0 for Ramadan 2026 (2026-02-15 02:00 UTC)', () => {
     const f = createFormatters('fr', 'Africa/Casablanca')
-    expect(f.time('2027-02-07T01:59:00Z')).toBe('02:59')
-    expect(f.time('2027-02-07T02:00:00Z')).toBe('02:00')
+    expect(f.time('2026-02-15T01:59:00Z')).toBe('02:59')
+    expect(f.time('2026-02-15T02:00:00Z')).toBe('02:00')
   })
 
-  test('Africa/Casablanca returns to UTC+1 after Ramadan (2027-03-14 02:00 UTC)', () => {
+  test('Africa/Casablanca returns to UTC+1 after Ramadan 2026 (2026-03-22 02:00 UTC)', () => {
     const f = createFormatters('fr', 'Africa/Casablanca')
-    expect(f.time('2027-03-14T01:59:00Z')).toBe('01:59')
-    expect(f.time('2027-03-14T02:00:00Z')).toBe('03:00')
+    expect(f.time('2026-03-22T01:59:00Z')).toBe('01:59')
+    expect(f.time('2026-03-22T02:00:00Z')).toBe('03:00')
   })
 
   test('a class at 08:00 local keeps its wall-clock time on both sides of the change', () => {
     const f = createFormatters('fr', 'Africa/Casablanca')
-    expect(f.time('2027-02-06T07:00:00Z')).toBe('08:00') // UTC+1
-    expect(f.time('2027-02-08T08:00:00Z')).toBe('08:00') // UTC+0
+    expect(f.time('2026-02-14T07:00:00Z')).toBe('08:00') // UTC+1
+    expect(f.time('2026-02-16T08:00:00Z')).toBe('08:00') // UTC+0
   })
 
   test('relative days are counted on the org calendar across a 23-hour day', () => {
@@ -77,6 +77,69 @@ describe('DST boundaries', () => {
     // later, but two calendar days, not "demain".
     expect(f.relative('2026-03-29T22:30:00Z', '2026-03-28T22:30:00Z')).toBe('après-demain')
     expect(f.relative('2026-03-31T10:00:00Z', '2026-03-28T11:00:00Z')).toBe('dans 3 jours')
+  })
+})
+
+describe('invalid input renders the placeholder instead of throwing', () => {
+  const f = createFormatters('fr', 'Africa/Casablanca')
+  const bad: [string, unknown][] = [
+    ['garbage', 'not a date'],
+    ['empty string', ''],
+    ['undefined', undefined],
+    ['null', null],
+    ['NaN', NaN],
+    ['Infinity', Infinity],
+    ['Invalid Date', new Date('x')],
+    ['out of range', 1e20],
+    ['impossible calendar date', '2026-02-30'],
+  ]
+
+  test.each(bad)('%s', (_name, value) => {
+    const v = value as string
+    expect(f.date(v)).toBe(PLACEHOLDER)
+    expect(f.date(v, 'long')).toBe(PLACEHOLDER)
+    expect(f.time(v)).toBe(PLACEHOLDER)
+    expect(f.dateTime(v)).toBe(PLACEHOLDER)
+    expect(f.relative(v, '2026-10-30T13:05:00Z')).toBe(PLACEHOLDER)
+  })
+
+  // (an undefined `now` means "now", like leaving it out)
+  test.each(bad.filter(([name]) => name !== 'undefined'))('relative with an invalid now: %s', (_name, value) => {
+    expect(f.relative('2026-10-30T13:05:00Z', value as string)).toBe(PLACEHOLDER)
+  })
+
+  test('the Arabic formatters too', () => {
+    const ar = createFormatters('ar', 'Africa/Casablanca')
+    expect(ar.date(null as unknown as string)).toBe(PLACEHOLDER)
+    expect(ar.relative('x')).toBe(PLACEHOLDER)
+  })
+})
+
+describe('bare calendar dates (no time, no zone)', () => {
+  test.each(['America/New_York', 'Pacific/Kiritimati', 'Africa/Casablanca', 'UTC'])('render as that date in %s', (zone) => {
+    const f = createFormatters('fr', zone)
+    expect(f.date('2026-10-30', 'long')).toBe('30 octobre 2026')
+    expect(f.date('2026-10-30', 'short')).toBe('30/10/2026')
+    expect(f.dateTime('2026-10-30')).toBe('30 oct. 2026')
+  })
+
+  test('have no time of day', () => {
+    expect(createFormatters('fr').time('2026-10-30')).toBe(PLACEHOLDER)
+  })
+
+  test('relative counts calendar days against the org-zone today', () => {
+    const f = createFormatters('fr', 'America/New_York')
+    // 2026-10-30 03:00 UTC is still 29 Oct 23:00 in New York.
+    const now = '2026-10-30T03:00:00Z'
+    expect(f.relative('2026-10-29', now)).toBe('aujourd’hui')
+    expect(f.relative('2026-10-30', now)).toBe('demain')
+    expect(f.relative('2026-10-28', now)).toBe('hier')
+    expect(f.relative('2026-12-25', now)).toBe('25 déc. 2026')
+  })
+
+  test('an instant with an offset is still an instant', () => {
+    // 23:30 UTC on the 30th is the 31st in Casablanca.
+    expect(createFormatters('fr', 'Africa/Casablanca').date('2026-10-30T23:30:00Z', 'long')).toBe('31 octobre 2026')
   })
 })
 
@@ -158,7 +221,7 @@ describe('time zone provider and useFormat', () => {
   test('default org zone is Africa/Casablanca', () => {
     const { result } = renderHook(() => useFormat(), { wrapper: wrapper() })
     expect(result.current.timeZone).toBe('Africa/Casablanca')
-    expect(result.current.time('2027-02-07T02:00:00Z')).toBe('02:00')
+    expect(result.current.time('2026-02-15T02:00:00Z')).toBe('02:00')
   })
 
   test('an org zone from the provider is used', () => {

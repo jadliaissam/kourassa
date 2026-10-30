@@ -17,7 +17,13 @@
   root.style.colorScheme = dark ? 'dark' : 'light'
 
   var lang = ''
-  var saved = /(?:^|;\s*)kourassa-locale=(fr|ar)(?:;|$)/.exec(document.cookie)
+  var jar = ''
+  try {
+    jar = document.cookie
+  } catch {
+    // cookies blocked: fall back to the browser's languages
+  }
+  var saved = /(?:^|;\s*)kourassa-locale=(fr|ar)(?:;|$)/.exec(jar)
   if (saved) {
     lang = saved[1]
   } else {

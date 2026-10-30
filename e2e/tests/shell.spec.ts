@@ -18,3 +18,23 @@ test('the shell page shows the deployed web and API revisions', async ({ page })
     await expect(page.getByTestId('shell-revision-api')).toHaveText(expected)
   }
 })
+
+test('the language toggle switches the shell to Arabic (rtl) and back, and survives a reload', async ({ page }) => {
+  await page.goto('/')
+  const html = page.locator('html')
+  await expect(page.getByTestId('shell-page')).toBeVisible()
+
+  await page.getByTestId('shell-language-ar').click()
+  await expect(html).toHaveAttribute('lang', 'ar')
+  await expect(html).toHaveAttribute('dir', 'rtl')
+  await expect(page.getByTestId('shell-language-ar')).toHaveAttribute('aria-pressed', 'true')
+
+  // The choice is a cookie: a reload keeps it, and lang/dir are set before first paint.
+  await page.reload()
+  await expect(html).toHaveAttribute('dir', 'rtl')
+  await expect(page.getByTestId('shell-language-ar')).toHaveAttribute('aria-pressed', 'true')
+
+  await page.getByTestId('shell-language-fr').click()
+  await expect(html).toHaveAttribute('lang', 'fr')
+  await expect(html).toHaveAttribute('dir', 'ltr')
+})

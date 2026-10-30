@@ -9,7 +9,13 @@ export const LOCALE_COOKIE = 'kourassa-locale'
 const ONE_YEAR_S = 365 * 24 * 60 * 60
 
 export function readLocaleCookie(): Locale | null {
-  for (const part of document.cookie.split(';')) {
+  let jar = ''
+  try {
+    jar = document.cookie
+  } catch {
+    // cookies blocked (sandboxed frame): treat as none saved
+  }
+  for (const part of jar.split(';')) {
     const eq = part.indexOf('=')
     if (eq !== -1 && part.slice(0, eq).trim() === LOCALE_COOKIE) {
       const v = part.slice(eq + 1).trim()
@@ -22,7 +28,11 @@ export function readLocaleCookie(): Locale | null {
 /** SameSite=Lax, Path=/, one year; not HttpOnly (the SPA sets it); Secure on https. */
 export function writeLocaleCookie(locale: Locale) {
   const secure = window.location.protocol === 'https:' ? '; Secure' : ''
-  document.cookie = `${LOCALE_COOKIE}=${locale}; Path=/; Max-Age=${ONE_YEAR_S}; SameSite=Lax${secure}`
+  try {
+    document.cookie = `${LOCALE_COOKIE}=${locale}; Path=/; Max-Age=${ONE_YEAR_S}; SameSite=Lax${secure}`
+  } catch {
+    // cookies blocked: the choice still applies until reload
+  }
 }
 
 /** First supported language in the browser's preference list (`ar-MA` counts as `ar`). */
