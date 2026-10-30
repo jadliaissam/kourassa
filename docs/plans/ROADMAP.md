@@ -362,13 +362,14 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] Expired and revoked tokens are refused (`TestExpiredRevokedAndUsedLinksAreRefused`).
   - [x] A resend invalidates the old link (`TestResendInvalidatesTheOldLink`).
 
-**M0-T13 Invite acceptance + professor workspace + org switcher** · Depends: T12
+✅ **M0-T13 Invite acceptance + professor workspace + org switcher** · Depends: T12 — done 2026-10-30 (PR #28)
 - Scope:
   - Accept-invite page (set password), empty professor workspace (Classes and Courses empty states).
   - Org switcher shown only with 2+ orgs; `sessions.active_org_id`; auto-switch on a deep link after an authorization check.
+- Deviations (M0-T13 review): acceptance is `POST /public/invites/accept` (new address → account with the invite's language, verified email, signed in; existing professor → membership added or re-activated, account never touched, signs in as usual); switcher endpoints `GET /app/me/orgs`, `POST /app/me/active-org`; the workspace lives at `/workspace/$orgId` (no switch on link preload); `/home` is students only; `MAILER=dir` (file mail catcher, refused for a public https site) lets the Playwright invite journey read links locally — in CI against production it is skipped (real SMTP). Google acceptance is M0-T15. Specs: `docs/specs/invites.md`, `docs/specs/auth.md`. Reviewed by a separate agent (nothing blocking; should-fix items fixed before merge). The first automatic deploy of `1b3e653` failed its smoke check while CapRover was still swapping the web container; a re-run of the deploy for the same sha passed (smoke + e2e 6/6).
 - Accept:
-  - A professor completes the flow on the deployed site.
-  - A second-org invite for the same professor adds a membership and shows the switcher (Playwright).
+  - [x] A professor completes the flow on the deployed site (2026-10-30, `1b3e653`: production invite to the owner's mailbox, account created and signed in, confirmed by the owner).
+  - [x] A second-org invite for the same professor adds a membership and shows the switcher (Playwright `e2e/tests/invite-accept.spec.ts`, run locally with `MAILER=dir` + `E2E_MAIL_DIR`: 7/7 on 2026-10-30; Go `TestAcceptNewProfessorThenSecondOrg`).
 
 **M0-T14 Password reset + devices** · Depends: T09, T13
 - Scope:
