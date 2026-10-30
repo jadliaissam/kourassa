@@ -371,12 +371,16 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] A professor completes the flow on the deployed site (2026-10-30, `1b3e653`: production invite to the owner's mailbox, account created and signed in, confirmed by the owner).
   - [x] A second-org invite for the same professor adds a membership and shows the switcher (Playwright `e2e/tests/invite-accept.spec.ts`, run locally with `MAILER=dir` + `E2E_MAIL_DIR`: 7/7 on 2026-10-30; Go `TestAcceptNewProfessorThenSecondOrg`).
 
-**M0-T14 Password reset + devices** · Depends: T09, T13
+✅ **M0-T14 Password reset + devices** · Depends: T09, T13 — done 2026-10-30 (PR #30)
 - Scope:
   - Self-service "forgot password" (email link, 30 min, single use, throttled) for all account kinds.
   - Signed-in devices list and "sign out other devices".
   - Admin-triggered reset email for a professor.
-- Accept: the reset flow works end to end; old sessions are revoked after a reset; there is no account-enumeration leak (same response either way).
+- Deviations (M0-T14 review): self-service reset covers global accounts (professors, the admin); students reset with their per-org accounts in M1-T04; the admin's reset button comes with the professor list (M0-T16; the endpoint exists); forgot answers never before 250 ms; a reset and "sign out other devices" also end impersonation sessions the account started; `RESET_RATE_PER_MIN` (5). The e2e reset journey runs with the `MAILER=dir` catcher (skipped against production). Spec: `docs/specs/auth.md`. Reviewed by a separate agent (nothing blocking; should-fix items fixed before merge).
+- Accept:
+  - [x] The reset flow works end to end (2026-10-30, `fa2552d`: the owner reset the professor account's password on production; `TestResetEndToEnd`; e2e `reset.spec.ts` locally).
+  - [x] Old sessions are revoked after a reset (`TestResetEndToEnd`, including impersonation; the owner's other browser was signed out).
+  - [x] No account-enumeration leak (`TestForgotDoesNotRevealAccounts`: same status, body and headers, 250 ms floor).
 
 **M0-T15 Google OIDC** · Depends: T13 · Needs: G4, G8
 - Scope:
