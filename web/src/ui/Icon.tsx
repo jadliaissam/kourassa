@@ -12,6 +12,7 @@ const PATHS = {
   inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6Z',
   classes: 'M4 19.5V5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2.5ZM4 19.5A2 2 0 0 1 6 17.5h14',
   grades: 'M5 21V10M12 21V3M19 21v-7',
+  home: 'M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3Z',
   me: 'M20 21a8 8 0 1 0-16 0M12 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z',
 } as const
 

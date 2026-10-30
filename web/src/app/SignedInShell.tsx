@@ -1,0 +1,66 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
+import type { ReactNode } from 'react'
+import { logout, meQuery } from '../auth/session'
+import { useI18n } from '../i18n/i18n-context'
+import { AppShell, type NavItem } from '../layouts/AppShell'
+import { Button } from '../ui/Button'
+import { Preferences } from './Preferences'
+
+interface SignedInShellProps {
+  /**
+   * Root data-testid; see AppShell for the parts. The footer adds
+   * `-{sidebar|drawer}-account`, `-account-email`, `-logout` and `-prefs-*`.
+   */
+  testId: string
+  nav: NavItem[]
+  activeId: string
+  children: ReactNode
+}
+
+/** AppShell (sidebar variant) with the account, logout and preference switches in the sidebar footer. */
+export function SignedInShell({ testId, nav, activeId, children }: SignedInShellProps) {
+  const { t } = useI18n()
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const me = useQuery(meQuery).data
+  const signOut = useMutation({
+    mutationFn: () => logout(queryClient),
+    onSettled: () => navigate({ to: '/login' }),
+  })
+
+  return (
+    <AppShell
+      testId={testId}
+      variant="sidebar"
+      brand="Kourassa"
+      nav={nav}
+      activeId={activeId}
+      onNavigate={(item) => void navigate({ to: item.href })}
+      labels={{ nav: t('nav.main'), menu: t('nav.menu'), close: t('nav.close') }}
+      sidebarFooter={(place) => (
+        <>
+          <div data-testid={`${testId}-${place}-account`} className="flex flex-col gap-0.5 px-3 text-sm">
+            <span data-testid={`${testId}-${place}-account-label`} className="text-fg-muted">
+              {t('session.signedInAs')}
+            </span>
+            <span data-testid={`${testId}-${place}-account-email`} className="truncate font-medium" dir="ltr">
+              {me?.email}
+            </span>
+          </div>
+          <Button
+            testId={`${testId}-${place}-logout`}
+            variant="secondary"
+            loading={signOut.isPending}
+            onClick={() => signOut.mutate()}
+          >
+            {t('session.logout')}
+          </Button>
+          <Preferences testId={`${testId}-${place}-prefs`} />
+        </>
+      )}
+    >
+      {children}
+    </AppShell>
+  )
+}
