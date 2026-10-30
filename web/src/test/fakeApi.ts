@@ -19,12 +19,13 @@ export const json = (status: number, body: unknown, headers: Record<string, stri
 export const apiError = (status: number, code: string, headers?: Record<string, string>) =>
   json(status, { error: { code, message: code } }, headers)
 
-type Handler = (init: RequestInit | undefined) => Response | Promise<Response>
+type Handler = (init: RequestInit | undefined, url: URL) => Response | Promise<Response>
 
 /**
  * Stubs fetch with a tiny in-memory API: `account` is the signed-in account
  * (null = anonymous); login, logout and /me act on it. `routes` override or
- * add `"METHOD /path"` handlers.
+ * add `"METHOD /path"` handlers; a key may end in `/*` to match any last
+ * segment (`"GET /app/admin/orgs/*"`).
  */
 export function fakeApi({ account = null, routes = {} }: { account?: Account | null; routes?: Record<string, Handler> } = {}) {
   const state = { account }
@@ -39,9 +40,11 @@ export function fakeApi({ account = null, routes = {} }: { account?: Account | n
   const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
     const url = new URL(String(input), 'http://localhost')
     const key = `${init?.method ?? 'GET'} ${url.pathname}`
-    const handler = routes[key] ?? defaults[key]
+    const wildcard = key.replace(/\/[^/]+$/, '/*')
+    const wildcardParent = key.replace(/\/[^/]+\/[^/]+$/, '/*/') + key.split('/').pop()
+    const handler = routes[key] ?? defaults[key] ?? routes[wildcard] ?? routes[wildcardParent]
     if (!handler) return apiError(404, 'not_found')
-    return handler(init)
+    return handler(init, url)
   })
   vi.stubGlobal('fetch', fetchMock)
   return { state, fetchMock, calls: (key: string) => fetchMock.mock.calls.filter(([i, init]) => `${init?.method ?? 'GET'} ${new URL(String(i), 'http://localhost').pathname}` === key) }
