@@ -11,6 +11,15 @@ import (
 	"github.com/google/uuid"
 )
 
+type AcademicYear struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	Label     string
+	StartsOn  time.Time
+	EndsOn    time.Time
+	CreatedAt time.Time
+}
+
 type Account struct {
 	ID                  uuid.UUID
 	Kind                string
@@ -76,6 +85,16 @@ type OrgMembership struct {
 	ProfessorID uuid.UUID
 	Status      string
 	CreatedAt   time.Time
+}
+
+type Semester struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	YearID    uuid.UUID
+	Label     string
+	StartsOn  time.Time
+	EndsOn    time.Time
+	CreatedAt time.Time
 }
 
 type Session struct {

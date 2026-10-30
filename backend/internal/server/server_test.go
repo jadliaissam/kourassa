@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jadliaissam/kourassa/backend/internal/academic"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
@@ -129,7 +130,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 	svc := auth.New(config.Default(), api)
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, svc)
-	Routes(reg, config.Default(), api, Services{Auth: svc, Orgs: orgs.New(api)})
+	Routes(reg, config.Default(), api, Services{Auth: svc, Orgs: orgs.New(api), Academic: academic.New(api)})
 	world := authztest.NewWorld(t, svc, owner)
 	if n := authztest.CheckRegistry(t, mux, world, reg.Routes()); n < 1 {
 		t.Fatalf("checked %d routes", n)
@@ -140,6 +141,12 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"GET /app/admin/orgs": authz.Platform, "POST /app/admin/orgs": authz.Platform,
 		"GET /app/admin/orgs/{id}": authz.Platform, "PUT /app/admin/orgs/{id}": authz.Platform,
 		"POST /app/admin/orgs/{id}/archive": authz.Platform, "POST /app/admin/orgs/{id}/unarchive": authz.Platform,
+		"GET /app/admin/orgs/{orgId}/years": authz.Platform, "POST /app/admin/orgs/{orgId}/years": authz.Platform,
+		"PUT /app/admin/orgs/{orgId}/years/{yearId}": authz.Platform, "DELETE /app/admin/orgs/{orgId}/years/{yearId}": authz.Platform,
+		"POST /app/admin/orgs/{orgId}/years/{yearId}/semesters":                authz.Platform,
+		"PUT /app/admin/orgs/{orgId}/years/{yearId}/semesters/{semesterId}":    authz.Platform,
+		"DELETE /app/admin/orgs/{orgId}/years/{yearId}/semesters/{semesterId}": authz.Platform,
+		"GET /app/years": authz.Professor,
 	}
 	got := map[string]authz.Access{}
 	for _, r := range reg.Routes() {

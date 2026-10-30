@@ -140,10 +140,11 @@ function CreateOrgModal({ open, onClose }: { open: boolean; onClose: () => void 
 
   const create = useMutation({
     mutationFn: () => createOrg(queryClient, { name: name.trim(), slug: slug.trim(), timezone, locale_default: locale }),
-    onSuccess: (org) => {
+    // Owner rule: after a create, the list without filters.
+    onSuccess: () => {
       toast.push({ kind: 'success', message: t('org.create.done') })
       close()
-      void navigate({ to: '/admin/orgs/$orgId', params: { orgId: org.id } })
+      void navigate({ to: '/admin/orgs', search: {} })
     },
   })
   const error = orgSaveError(create.error)

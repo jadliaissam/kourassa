@@ -19,13 +19,22 @@ export const json = (status: number, body: unknown, headers: Record<string, stri
 export const apiError = (status: number, code: string, headers?: Record<string, string>) =>
   json(status, { error: { code, message: code } }, headers)
 
+// Whether a route pattern (a `*` segment matches any one segment) matches a
+// concrete "METHOD /path" key, segment by segment.
+function matches(pattern: string, key: string): boolean {
+  const p = pattern.split('/')
+  const k = key.split('/')
+  return p.length === k.length && p.every((seg, i) => seg === '*' || seg === k[i])
+}
+
 type Handler = (init: RequestInit | undefined, url: URL) => Response | Promise<Response>
 
 /**
  * Stubs fetch with a tiny in-memory API: `account` is the signed-in account
  * (null = anonymous); login, logout and /me act on it. `routes` override or
- * add `"METHOD /path"` handlers; a key may end in `/*` to match any last
- * segment (`"GET /app/admin/orgs/*"`).
+ * add `"METHOD /path"` handlers. A path segment that is just an asterisk
+ * matches any one segment (orgs, then the asterisk, then years); an exact key
+ * wins over a pattern.
  */
 export function fakeApi({ account = null, routes = {} }: { account?: Account | null; routes?: Record<string, Handler> } = {}) {
   const state = { account }
@@ -40,9 +49,7 @@ export function fakeApi({ account = null, routes = {} }: { account?: Account | n
   const fetchMock = vi.fn<typeof fetch>(async (input, init) => {
     const url = new URL(String(input), 'http://localhost')
     const key = `${init?.method ?? 'GET'} ${url.pathname}`
-    const wildcard = key.replace(/\/[^/]+$/, '/*')
-    const wildcardParent = key.replace(/\/[^/]+\/[^/]+$/, '/*/') + key.split('/').pop()
-    const handler = routes[key] ?? defaults[key] ?? routes[wildcard] ?? routes[wildcardParent]
+    const handler = routes[key] ?? defaults[key] ?? routes[Object.keys(routes).find((k) => matches(k, key)) ?? '']
     if (!handler) return apiError(404, 'not_found')
     return handler(init, url)
   })

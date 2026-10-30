@@ -52,7 +52,7 @@ Performance targets are goals that are reported each milestone. They are not CI 
 - **Org-scoped data** (classes, members, groups, roster, attendance, marks, assessments, attempts, grades, org files, feedback) carries `org_id`, with composite FKs `(class_id, org_id)`. **RLS is on** for all of these tables. Each request transaction runs `SET LOCAL app.org_id` (from `sessions.active_org_id`) plus `app.account_id` and `app.role`.
 - **Professor-owned data** (courses, sections, items, questions, professor files) has **no `org_id`**. It is owned by `owner_id` and protected by an owner-based RLS policy. A student reads course content only through a class they belong to, and the class's release rules are evaluated on the server.
 - **One authorization choke point:** `authorize(actor, resource, action)`, plus an IDOR test per endpoint.
-- **Platform admin:** trusted, and documented as such. Admin DB access covers only org, professor, invite, audit, usage and feedback tables. Academic data is reachable **only inside read-only impersonation** (reason required, banner, audit). A REST and WS write allow-list blocks every write, including "reads that write" such as lazily starting an attempt or marking something read.
+- **Platform admin:** trusted, and documented as such. Admin DB access covers only org, professor, invite, audit, usage and feedback tables, plus each org's configuration: academic years and semesters (M0-T11), which the admin manages in a scope set to the org named in the URL (never inherited from an impersonation). Academic data is reachable **only inside read-only impersonation** (reason required, banner, audit). A REST and WS write allow-list blocks every write, including "reads that write" such as lazily starting an attempt or marking something read.
 - **Read-only class predicate** (one function, used by every student write path): `class.archived_at IS NOT NULL OR owner.status = 'disabled'`.
 - Audit log: append-only, `meta` holds IDs and numbers only (no PII), never pruned by the sweeper.
 
@@ -138,6 +138,7 @@ Performance targets are goals that are reported each milestone. They are not CI 
 - **Bundle budget:** 350 KB gzip JS / 60 KB CSS for the app shell, enforced in CI (raised from 200/40 by the owner, Round 74). Heavy features are separate lazy chunks with their own reported sizes: Markdown editor, QR renderer, QR scanner, charts (hand-rolled SVG preferred). Routes are code-split and prefetched on intent.
 - **Layouts:** `AuthLayout`, `AppShell` (sidebar on laptop; for students a **bottom tab bar Classes · Grades · Me**, mirrored in RTL), `PageHeader`. Skeletons match the final layout. Long lists are virtualized.
 - The UI is optimistic and reconciled by the server ack or event, with no polling.
+- **Navigation after management actions (owner rule, Round 75; applies to every management CRUD screen unless a task says otherwise):** after **editing** an item, show that item's detail page; after **creating** an item, go to its list **without filters**; after **deleting** an item, go to its list **without filters**. A child item listed on its parent's page (semesters on their year's page) treats that page as its list.
 
 ### 2.8 Testing strategy
 | Layer | Tool | Must cover |

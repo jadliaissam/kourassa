@@ -5,7 +5,6 @@ package orgs
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"regexp"
@@ -13,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jadliaissam/kourassa/backend/internal/audit"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
@@ -103,7 +104,7 @@ func invalid(field, message string) error { return httpx.BadRequest("invalid_"+f
 // code (invalid_name, invalid_slug, ...), so the form can show them inline.
 func (s *Settings) normalize() error {
 	s.Name = strings.TrimSpace(s.Name)
-	if s.Name == "" || utf8.RuneCountInString(s.Name) > maxNameLen {
+	if s.Name == "" || utf8.RuneCountInString(s.Name) > maxNameLen || strings.ContainsFunc(s.Name, unicode.IsControl) {
 		return invalid("name", "name is required, at most 200 characters")
 	}
 	s.Slug = strings.ToLower(strings.TrimSpace(s.Slug))
@@ -187,23 +188,6 @@ func slugTaken(err error) error {
 		return httpx.Conflict("slug_taken", "another org already uses this slug")
 	}
 	return err
-}
-
-// audit writes an org event (org_id set). meta holds IDs, codes and field
-// names only (ROADMAP 2.3), never names or values typed by the admin.
-func audit(ctx context.Context, q *dbq.Queries, a auth.Actor, action string, org uuid.UUID, meta map[string]any) error {
-	if meta == nil {
-		meta = map[string]any{}
-	}
-	b, err := json.Marshal(meta)
-	if err != nil {
-		return err
-	}
-	target := "org"
-	return q.InsertAudit(ctx, dbq.InsertAuditParams{
-		ID: db.NewID(), OrgID: &org, ActorID: &a.AccountID, Action: action,
-		TargetType: &target, TargetID: &org, Meta: b,
-	})
 }
 
 type listResponse struct {
@@ -299,7 +283,7 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return slugTaken(err)
 		}
-		return audit(r.Context(), q, a, "org.created", org.ID, nil)
+		return audit.Org(r.Context(), q, a, org.ID, "org.created", "org", org.ID, nil)
 	})
 	if err != nil {
 		return err
@@ -378,7 +362,7 @@ func (s *Service) HandleUpdate(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return slugTaken(err)
 		}
-		return audit(r.Context(), q, a, "org.updated", id, map[string]any{"fields": fields})
+		return audit.Org(r.Context(), q, a, id, "org.updated", "org", id, map[string]any{"fields": fields})
 	})
 	if err != nil {
 		return err
@@ -412,7 +396,7 @@ func (s *Service) handleSetArchived(archived bool) httpx.HandlerFunc {
 			if org, err = q.SetOrgArchived(r.Context(), dbq.SetOrgArchivedParams{ID: id, Archived: archived}); err != nil {
 				return err
 			}
-			return audit(r.Context(), q, a, action, id, nil)
+			return audit.Org(r.Context(), q, a, id, action, "org", id, nil)
 		})
 		if err != nil {
 			return err

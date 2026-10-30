@@ -94,9 +94,9 @@ test('an empty list says so', async () => {
   expect(await screen.findByTestId('orgs-empty-title')).toHaveTextContent('Aucun établissement')
 })
 
-test('creating an org suggests a slug, posts it and opens the new org', async () => {
-  const { bodies } = orgsBackend([UH2])
-  const { app } = renderApp('/admin/orgs')
+test('creating an org suggests a slug, posts it and goes back to the unfiltered list', async () => {
+  const { bodies } = orgsBackend([UH2, OLD])
+  const { app } = renderApp('/admin/orgs?status=archived')
 
   fireEvent.click(await screen.findByTestId('orgs-new'))
   fireEvent.change(screen.getByTestId('org-create-name'), { target: { value: 'Université Mohammed V – Rabat' } })
@@ -104,11 +104,14 @@ test('creating an org suggests a slug, posts it and opens the new org', async ()
   fireEvent.change(screen.getByTestId('org-create-locale'), { target: { value: 'ar' } })
   fireEvent.click(screen.getByTestId('org-create-submit'))
 
-  expect(await screen.findByTestId('org-header-title')).toHaveTextContent('Université Mohammed V – Rabat')
+  // Owner rule: after a create, the list without filters.
+  expect(await screen.findByTestId('orgs-link-universite-mohammed-v-rabat')).toHaveTextContent('Université Mohammed V – Rabat')
+  expect(app.router.state.location.pathname).toBe('/admin/orgs')
+  expect(app.router.state.location.search).toEqual({})
+  expect(screen.getByTestId('orgs-status')).toHaveValue('active')
   expect(bodies.create).toEqual([
     { name: 'Université Mohammed V – Rabat', slug: 'universite-mohammed-v-rabat', timezone: 'Africa/Casablanca', locale_default: 'ar' },
   ])
-  expect(app.router.state.location.pathname).toBe('/admin/orgs/org-2')
   expect(screen.getByText('Établissement créé.')).toBeInTheDocument()
 })
 
