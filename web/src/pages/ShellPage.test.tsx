@@ -34,7 +34,7 @@ test('says unavailable when the API revision cannot be fetched', async () => {
   mockFetch(new Response('nope', { status: 502 }))
   renderApp('/')
 
-  expect(await screen.findByText('unavailable')).toHaveAttribute('data-testid', 'shell-revision-api')
+  expect(await screen.findByText('indisponible')).toHaveAttribute('data-testid', 'shell-revision-api')
   expect(screen.getByTestId('shell-revision-web')).toBeInTheDocument()
 })
 
@@ -46,4 +46,32 @@ test('the theme toggle on the shell switches light and dark', async () => {
   expect(document.documentElement).toHaveClass('dark')
   fireEvent.click(screen.getByTestId('shell-theme-light'))
   expect(document.documentElement).not.toHaveClass('dark')
+})
+
+describe('language', () => {
+  afterEach(() => {
+    document.cookie = 'kourassa-locale=; Max-Age=0; Path=/'
+  })
+
+  test('the shell starts in French and the toggle switches it to Arabic (rtl) and back', async () => {
+    mockFetch(new Response('nope', { status: 502 }))
+    const { container } = renderApp('/')
+
+    expect(await screen.findByText('indisponible')).toBeInTheDocument()
+    expect(screen.getByTestId('shell-theme-dark')).toHaveAccessibleName('Sombre')
+    expect(document.documentElement).toHaveAttribute('dir', 'ltr')
+
+    fireEvent.click(screen.getByTestId('shell-language-ar'))
+    expect(screen.getByTestId('shell-revision-api')).toHaveTextContent('غير متاح')
+    expect(screen.getByTestId('shell-theme-dark')).toHaveAccessibleName('داكن')
+    expect(screen.getByRole('group', { name: 'المظهر' })).toBeInTheDocument()
+    expect(document.documentElement).toHaveAttribute('lang', 'ar')
+    expect(document.documentElement).toHaveAttribute('dir', 'rtl')
+    expectNoDuplicateTestIds(container)
+    expectEveryElementHasTestId(container)
+
+    fireEvent.click(screen.getByTestId('shell-language-fr'))
+    expect(screen.getByTestId('shell-revision-api')).toHaveTextContent('indisponible')
+    expect(document.documentElement).toHaveAttribute('dir', 'ltr')
+  })
 })

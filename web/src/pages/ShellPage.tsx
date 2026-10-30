@@ -1,8 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
+import { useI18n } from '../i18n/i18n-context'
+import { LanguageToggle } from '../ui/LanguageToggle'
 import { ThemeToggle } from '../ui/ThemeToggle'
-
-// Placeholder copy until the i18n runtime (M0-T07) replaces it.
-const THEME_LABELS = { group: 'Thème', light: 'Clair', dark: 'Sombre', system: 'Système' }
 
 /** Git sha of this web build, baked in by Vite (`dev` outside an image build). */
 function webRevision(): string {
@@ -17,18 +16,23 @@ async function fetchApiRevision(): Promise<string> {
 }
 
 export function ShellPage() {
+  const { t } = useI18n()
   const api = useQuery({ queryKey: ['revision', 'api'], queryFn: fetchApiRevision, staleTime: Infinity })
-  const apiLabel = api.isPending ? '…' : api.isError ? 'unavailable' : api.data
+  const apiLabel = api.isPending ? '…' : api.isError ? t('shell.revisionUnavailable') : api.data
 
   return (
     <main
       data-testid="shell-page"
-      className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-canvas text-fg"
+      className="flex min-h-dvh flex-col items-center justify-center gap-3 bg-canvas p-4 text-center text-fg"
     >
       <h1 data-testid="shell-wordmark" className="text-4xl font-semibold tracking-tight text-brand">
         Kourassa
       </h1>
-      <dl data-testid="shell-revisions" className="grid grid-cols-[auto_1fr] gap-x-2 font-mono text-xs text-fg-muted">
+      <p data-testid="shell-tagline" className="text-fg-muted">
+        {t('shell.tagline')}
+      </p>
+      {/* Build shas are technical text: always left to right. */}
+      <dl data-testid="shell-revisions" dir="ltr" className="grid grid-cols-[auto_1fr] gap-x-2 font-mono text-xs text-fg-muted">
         <dt data-testid="shell-revision-web-label">web</dt>
         <dd data-testid="shell-revision-web" className="break-all">
           {webRevision()}
@@ -38,7 +42,21 @@ export function ShellPage() {
           {apiLabel}
         </dd>
       </dl>
-      <ThemeToggle testId="shell-theme" labels={THEME_LABELS} />
+      <div data-testid="shell-switches" className="flex flex-wrap items-center justify-center gap-3">
+        <LanguageToggle
+          testId="shell-language"
+          labels={{ group: t('language.group'), fr: t('language.fr'), ar: t('language.ar') }}
+        />
+        <ThemeToggle
+          testId="shell-theme"
+          labels={{
+            group: t('theme.group'),
+            light: t('theme.light'),
+            dark: t('theme.dark'),
+            system: t('theme.system'),
+          }}
+        />
+      </div>
     </main>
   )
 }
