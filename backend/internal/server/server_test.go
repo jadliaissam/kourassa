@@ -162,8 +162,10 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"POST /app/admin/professors/{accountId}/password-reset": authz.Platform,
 		"GET /app/admin/professors":                             authz.Platform, "GET /app/admin/professors/{id}": authz.Platform,
 		"POST /app/admin/professors/{id}/deactivate": authz.Platform, "POST /app/admin/professors/{id}/reactivate": authz.Platform,
-		"GET /app/admin/audit": authz.Platform,
-		"GET /app/ws":          authz.Self,
+		"GET /app/admin/audit":  authz.Platform,
+		"POST /app/auth/reauth": authz.Self, "POST /app/admin/impersonations": authz.Platform,
+		"POST /app/auth/impersonation/stop": authz.Self,
+		"GET /app/ws":                       authz.Self,
 	}
 	got := map[string]authz.Access{}
 	for _, r := range reg.Routes() {

@@ -14,12 +14,14 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
@@ -227,6 +229,57 @@ func TestTopicAuthorization(t *testing.T) {
 	}
 	if n := f.hub.Publish("class:"+uuid.NewString(), "test.ping", nil); n != 0 {
 		t.Errorf("a topic nobody holds reached %d", n)
+	}
+}
+
+// The impersonation suite on a live socket: every registered write type is
+// refused (read_only_impersonation) unless allow-listed, reads run, and a
+// "read that writes" is stopped by the read-only transaction.
+func TestImpersonationRefusesEveryWriteType(t *testing.T) {
+	var api *pgxpool.Pool
+	noop := func(context.Context, auth.Actor, json.RawMessage) (any, error) { return nil, nil }
+	f := newFixture(t, nil, realtime.Options{}, func(h *realtime.Hub) {
+		h.Register("t.read", realtime.Handler{Access: authz.Academic, Run: noop})
+		h.Register("t.write", realtime.Handler{Access: authz.Academic, Write: true, Run: noop})
+		h.Register("t.prof", realtime.Handler{Access: authz.Professor, Write: true, Run: noop})
+		h.Register("t.self", realtime.Handler{Access: authz.Self, Write: true, Run: noop})
+		h.Register("t.dedupe", realtime.Handler{Access: authz.Academic, Write: true, Dedupe: true, Run: noop})
+		h.Register("t.allowed", realtime.Handler{Access: authz.Self, Write: true, ImpersonationWrite: true, Run: noop})
+		// Declared a read, but writes: the impersonation's READ ONLY scope refuses it.
+		h.Register("t.sneaky", realtime.Handler{Access: authz.Academic, Run: func(ctx context.Context, a auth.Actor, _ json.RawMessage) (any, error) {
+			return nil, db.InTx(ctx, api, a.Scope(), func(tx pgx.Tx) error {
+				_, err := tx.Exec(ctx, `INSERT INTO ws_dedupe (account_id, msg_id) VALUES ($1, 'sneaky')`, a.AccountID)
+				return err
+			})
+		}})
+	})
+	api = f.api
+	imp := f.connect(t, f.world.ImpersonatingA)
+	var writes int
+	for typ, hd := range f.hub.Handlers() {
+		e := ack(t, imp, "m-"+typ, typ, nil)
+		switch {
+		case typ == "t.sneaky":
+			if *e.OK || code(e) != authz.CodeReadOnlyImpersonation {
+				t.Errorf("a read that writes during impersonation: %+v", e)
+			}
+		case hd.Write && !hd.ImpersonationWrite:
+			writes++
+			if *e.OK || code(e) != authz.CodeReadOnlyImpersonation {
+				t.Errorf("%s during impersonation: %+v", typ, e)
+			}
+		default:
+			if !*e.OK {
+				t.Errorf("%s (read or allow-listed) during impersonation: %+v", typ, e)
+			}
+		}
+	}
+	if writes != 4 {
+		t.Errorf("%d write types checked", writes)
+	}
+	// The same read that writes runs for the professor's own session.
+	if e := ack(t, f.connect(t, f.world.ProfA), "s1", "t.sneaky", nil); !*e.OK {
+		t.Errorf("professor: %+v", e)
 	}
 }
 

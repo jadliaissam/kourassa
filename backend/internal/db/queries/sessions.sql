@@ -20,7 +20,7 @@ DELETE FROM sessions WHERE id = @id;
 -- session cannot come back to life when the account is re-enabled.
 -- name: DeleteSessionByTokenHash :one
 DELETE FROM sessions WHERE token_hash = @token_hash
-RETURNING id, account_id;
+RETURNING id, account_id, impersonator_id, active_org_id;
 
 -- Housekeeping (sweeper): expired sessions are already unusable (the lookup
 -- checks expires_at); this only frees the rows.
@@ -52,3 +52,27 @@ WHERE id <> @keep AND ((account_id = @account_id AND impersonator_id IS NULL) OR
 -- impersonation it started.
 -- name: DeleteAllAccountSessions :execrows
 DELETE FROM sessions WHERE account_id = @account_id OR impersonator_id = @account_id;
+
+-- Re-authentication (password now, Google later): the account proved its
+-- identity again on this session. Not on an impersonation session.
+-- name: MarkSessionReauthenticated :execrows
+UPDATE sessions SET reauthenticated_at = @at
+WHERE id = @id AND impersonator_id IS NULL;
+
+-- Spends a re-authentication newer than @since (one per impersonation start):
+-- no row means none is fresh.
+-- name: SpendSessionReauth :one
+UPDATE sessions SET reauthenticated_at = NULL
+WHERE id = @id AND impersonator_id IS NULL AND reauthenticated_at > @since
+RETURNING expires_at;
+
+-- name: CreateImpersonationSession :one
+INSERT INTO sessions (id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason,
+                      ip, user_agent, last_used_at)
+VALUES (@id, @account_id, @token_hash, @expires_at, @active_org_id, @impersonator_id, @reason,
+        sqlc.narg(ip), sqlc.narg(user_agent), @now)
+RETURNING *;
+
+-- Stop: only an impersonation session.
+-- name: DeleteImpersonationSession :execrows
+DELETE FROM sessions WHERE id = @id AND impersonator_id IS NOT NULL;

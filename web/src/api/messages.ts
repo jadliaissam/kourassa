@@ -11,5 +11,6 @@ export function errorMessageKey(err: unknown, byCode: Partial<Record<string, Mes
   if (own) return own
   if (err.code === NETWORK_ERROR) return 'errors.network'
   if (err.code === 'rate_limited') return 'errors.rateLimited'
+  if (err.code === 'read_only_impersonation') return 'errors.readOnlyImpersonation'
   return 'errors.generic'
 }
