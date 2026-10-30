@@ -2,7 +2,7 @@
 -- admin's scope (the admin read policies of invites, files and audit_log).
 -- Counts and IDs only, never student data.
 
--- Open invites count in active orgs only, like the list below.
+-- Invites count in active orgs only, like the list below.
 -- name: AdminHomeCounts :one
 -- scope-exempt: the platform admin counts across orgs (invites admin read; professors are global accounts)
 SELECT
@@ -14,7 +14,8 @@ SELECT
      AND o.archived_at IS NULL AND i.expires_at > sqlc.arg(now)::timestamptz) AS invites_pending,
   (SELECT count(*) FROM invites i JOIN orgs o ON o.id = i.org_id WHERE i.accepted_at IS NULL AND i.revoked_at IS NULL
      AND o.archived_at IS NULL AND i.expires_at <= sqlc.arg(now)::timestamptz) AS invites_expired,
-  (SELECT count(*) FROM invites i WHERE i.accepted_at >= sqlc.arg(since)::timestamptz) AS invites_accepted;
+  (SELECT count(*) FROM invites i JOIN orgs o ON o.id = i.org_id
+     WHERE o.archived_at IS NULL AND i.accepted_at >= sqlc.arg(since)::timestamptz) AS invites_accepted;
 
 -- Open invites (neither accepted nor revoked) of active orgs: expired ones
 -- first (they need a resend), then pending, newest first in each.

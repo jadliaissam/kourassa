@@ -23,7 +23,8 @@ SELECT
      AND o.archived_at IS NULL AND i.expires_at > $2::timestamptz) AS invites_pending,
   (SELECT count(*) FROM invites i JOIN orgs o ON o.id = i.org_id WHERE i.accepted_at IS NULL AND i.revoked_at IS NULL
      AND o.archived_at IS NULL AND i.expires_at <= $2::timestamptz) AS invites_expired,
-  (SELECT count(*) FROM invites i WHERE i.accepted_at >= $1::timestamptz) AS invites_accepted
+  (SELECT count(*) FROM invites i JOIN orgs o ON o.id = i.org_id
+     WHERE o.archived_at IS NULL AND i.accepted_at >= $1::timestamptz) AS invites_accepted
 `
 
 type AdminHomeCountsParams struct {
@@ -43,7 +44,7 @@ type AdminHomeCountsRow struct {
 // The platform admin's home (M0-T23): counts across orgs, read in the
 // admin's scope (the admin read policies of invites, files and audit_log).
 // Counts and IDs only, never student data.
-// Open invites count in active orgs only, like the list below.
+// Invites count in active orgs only, like the list below.
 // scope-exempt: the platform admin counts across orgs (invites admin read; professors are global accounts)
 func (q *Queries) AdminHomeCounts(ctx context.Context, arg AdminHomeCountsParams) (AdminHomeCountsRow, error) {
 	row := q.db.QueryRow(ctx, adminHomeCounts, arg.Since, arg.Now)

@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -125,6 +127,8 @@ func TestHomeContents(t *testing.T) {
 	archived := testdb.NewTenant(t, f.owner, "archived")
 	f.exec(t, `UPDATE orgs SET archived_at = now() WHERE id = $1`, archived.Org.ID)
 	f.invite(t, archived.Org.ID, "x@univ.test", now.Add(time.Hour))
+	archivedAccepted := f.invite(t, archived.Org.ID, "y@univ.test", now.Add(time.Hour))
+	f.exec(t, `UPDATE invites SET accepted_at = $1 WHERE id = $2`, now.Add(-time.Hour), archivedAccepted)
 	f.file(t, &w.A.Org.ID, w.Admin.ID, 300)
 	f.file(t, &w.B.Org.ID, w.Admin.ID, 100)
 	f.file(t, &w.B.Org.ID, w.Admin.ID, 100)
@@ -214,7 +218,7 @@ type event struct {
 
 func (f fixture) events(t *testing.T) []event {
 	t.Helper()
-	rows, _ := f.owner.Query(context.Background(), `SELECT topic, type, payload FROM events ORDER BY topic, seq`)
+	rows, _ := f.owner.Query(context.Background(), `SELECT topic, type, payload FROM events ORDER BY created_at, id`)
 	evs, err := pgx.CollectRows(rows, pgx.RowToStructByPos[event])
 	if err != nil {
 		t.Fatal(err)
@@ -231,35 +235,80 @@ func TestNotify(t *testing.T) {
 	f.exec(t, `INSERT INTO accounts (id, kind, email, display_name, status) VALUES
 		($1, 'platform_admin', 'second-admin@kourassa.test', 'Second', 'active'),
 		($2, 'platform_admin', 'disabled-admin@kourassa.test', 'Disabled', 'disabled')`, second, disabled)
-
-	rec := authztest.Request(f.h, "POST", "/app/admin/orgs/"+w.A.Org.ID.String()+"/invites", `{"email":"n@univ.test"}`, w.AdminC)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("create invite: %d %s", rec.Code, rec.Body)
-	}
+	// Each write emits once per active admin, in sorted topic order.
 	want := []string{"user:" + w.Admin.ID.String(), "user:" + second.String()}
 	slices.Sort(want)
-	evs := f.events(t)
-	var got []string
-	for _, e := range evs {
-		if e.Type != adminhome.ChangedEvent || e.Payload["kind"] != "invite" {
-			t.Errorf("event %+v", e)
+	seen := 0
+	expect := func(what, kind string, n int) {
+		t.Helper()
+		evs := f.events(t)
+		if len(evs) != seen+n*len(want) {
+			t.Fatalf("%s: %d events, want %d", what, len(evs), seen+n*len(want))
 		}
-		got = append(got, e.Topic)
+		for i, e := range evs[seen:] {
+			if e.Type != adminhome.ChangedEvent || e.Payload["kind"] != kind || e.Topic != want[i%len(want)] {
+				t.Errorf("%s: event %d %+v", what, i, e)
+			}
+		}
+		seen = len(evs)
 	}
-	if !slices.Equal(got, want) {
-		t.Errorf("topics %v, want %v", got, want)
+	post := func(path string, code int) {
+		t.Helper()
+		body := ""
+		if strings.HasSuffix(path, "/invites") {
+			body = `{"email":"n@univ.test"}`
+		}
+		if rec := authztest.Request(f.h, "POST", path, body, w.AdminC); rec.Code != code {
+			t.Fatalf("POST %s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	invitesPath := "/app/admin/orgs/" + w.A.Org.ID.String() + "/invites"
+	newest := func() uuid.UUID {
+		t.Helper()
+		var id uuid.UUID
+		if err := f.owner.QueryRow(context.Background(), `SELECT id FROM invites WHERE revoked_at IS NULL ORDER BY created_at DESC, id LIMIT 1`).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
 	}
 
-	if rec := authztest.Request(f.h, "POST", "/app/admin/professors/"+w.B.Professor.ID.String()+"/deactivate", "", w.AdminC); rec.Code != http.StatusOK {
-		t.Fatalf("deactivate: %d %s", rec.Code, rec.Body)
-	}
-	if evs := f.events(t); len(evs) != 4 || evs[1].Payload["kind"] != "professor" {
-		t.Errorf("after deactivate: %+v", evs)
-	}
+	post(invitesPath, http.StatusCreated)
+	expect("create", "invite", 1)
+	post(invitesPath+"/"+newest().String()+"/resend", http.StatusOK)
+	expect("resend", "invite", 1)
+	post(invitesPath+"/"+newest().String()+"/revoke", http.StatusOK)
+	expect("revoke", "invite", 1)
+
+	prof := "/app/admin/professors/" + w.B.Professor.ID.String()
+	post(prof+"/deactivate", http.StatusOK)
+	expect("deactivate", "professor", 1)
+	post(prof+"/deactivate", http.StatusOK) // already disabled: nothing changes
+	expect("repeated deactivate", "professor", 0)
+	post(prof+"/reactivate", http.StatusOK)
+	expect("reactivate", "professor", 1)
 
 	// A refused write emits nothing (rolled back with it).
-	authztest.Request(f.h, "POST", "/app/admin/orgs/"+w.A.Org.ID.String()+"/invites", `{"email":"n@univ.test"}`, w.AdminC)
-	if evs := f.events(t); len(evs) != 4 {
-		t.Errorf("a refused invite emitted: %d events", len(evs))
+	post(invitesPath, http.StatusCreated)
+	expect("second create", "invite", 1)
+	post(invitesPath, http.StatusConflict)
+	expect("refused create", "invite", 0)
+}
+
+// Concurrent requests share one measurement and all get the page.
+func TestConcurrentRequests(t *testing.T) {
+	f := newFixture(t)
+	var wg sync.WaitGroup
+	errs := make(chan string, 8)
+	for range 8 {
+		wg.Go(func() {
+			if rec := authztest.Request(f.h, "GET", "/app/admin/home", "", f.world.AdminC); rec.Code != http.StatusOK {
+				errs <- rec.Body.String()
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for e := range errs {
+		t.Error(e)
 	}
 }

@@ -46,9 +46,10 @@ type Service struct {
 	connections func() int
 	now         func() time.Time
 
-	mu       sync.Mutex
-	storage  *Storage
-	cachedAt time.Time
+	mu        sync.Mutex
+	storage   *Storage
+	cachedAt  time.Time
+	measuring chan struct{} // closed when the measurement in flight ends; nil when none
 }
 
 // New returns a Service. connections counts the open sockets (Hub.Connections;
@@ -200,14 +201,44 @@ func (s *Service) HandleHome(w http.ResponseWriter, r *http.Request) error {
 }
 
 // cachedStorage returns the storage aggregates, measured again when older
-// than CacheTTL. One measurement runs at a time; concurrent requests wait
-// for it rather than repeating it.
+// than CacheTTL. One measurement runs at a time, outside the lock: other
+// requests wait for it (or for their own context) rather than repeat it, and
+// retry if it failed.
 func (s *Service) cachedStorage(ctx context.Context, a auth.Actor, now time.Time) (Storage, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.storage != nil && now.Sub(s.cachedAt) < CacheTTL && !now.Before(s.cachedAt) {
-		return *s.storage, nil
+	for {
+		s.mu.Lock()
+		if s.storage != nil && (now.Sub(s.cachedAt)).Abs() < CacheTTL {
+			st := *s.storage
+			s.mu.Unlock()
+			return st, nil
+		}
+		if wait := s.measuring; wait != nil {
+			s.mu.Unlock()
+			select {
+			case <-wait:
+				continue
+			case <-ctx.Done():
+				return Storage{}, ctx.Err()
+			}
+		}
+		done := make(chan struct{})
+		s.measuring = done
+		s.mu.Unlock()
+
+		st, err := s.measure(ctx, a, now)
+		s.mu.Lock()
+		if err == nil {
+			s.storage, s.cachedAt = &st, now
+		}
+		s.measuring = nil
+		close(done)
+		s.mu.Unlock()
+		return st, err
 	}
+}
+
+// measure reads the storage aggregates in the admin's read-only scope.
+func (s *Service) measure(ctx context.Context, a auth.Actor, now time.Time) (Storage, error) {
 	st := Storage{MeasuredAt: now, TopOrgs: []OrgUsage{}, TopProfs: []ProfUsage{}}
 	scope := a.Scope()
 	scope.ReadOnly = true
@@ -238,7 +269,6 @@ func (s *Service) cachedStorage(ctx context.Context, a auth.Actor, now time.Time
 	if err != nil {
 		return Storage{}, err
 	}
-	s.storage, s.cachedAt = &st, now
 	return st, nil
 }
 
@@ -246,7 +276,9 @@ func (s *Service) cachedStorage(ctx context.Context, a auth.Actor, now time.Time
 // topic, in tx, the transaction that changes what the home counts (invites
 // now; classes and students from M1). The payload says what changed (a
 // kind, no IDs). Emit locks each topic until the commit, so call it last in
-// the transaction; the topics are taken in sorted order.
+// the transaction; the topics are taken in sorted order. It must be the
+// transaction's only emitter: one that also emits other topics (M1) has to
+// take all of them, these included, in one sorted pass instead.
 func Notify(ctx context.Context, tx pgx.Tx, kind string) error {
 	ids, err := dbq.New(tx).ListPlatformAdminIDs(ctx)
 	if err != nil {
