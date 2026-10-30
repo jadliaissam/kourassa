@@ -13,6 +13,10 @@
 package main
 
 import (
+	// Embedded IANA zones (ROADMAP 2.7): org time zones validate and format the
+	// same on every host, whatever zoneinfo the image has.
+	_ "time/tzdata"
+
 	"context"
 	"errors"
 	"flag"

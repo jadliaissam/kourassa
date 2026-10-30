@@ -44,8 +44,7 @@ export function OrgPage() {
           {t(errorMessageKey(org.error))}
         </p>
       ) : (
-        // Keyed by the saved values: after a save the form restarts from them.
-        <OrgSettingsForm key={JSON.stringify(org.data)} org={org.data} />
+        <OrgSettingsForm key={org.data.id} org={org.data} />
       )}
     </AdminShell>
   )
@@ -69,14 +68,17 @@ function formOf(o: Org): FormState {
     slug: o.slug,
     timezone: o.timezone,
     locale: o.locale_default,
-    uploadMb: o.upload_max_bytes == null ? '' : String(Math.round(o.upload_max_bytes / MB)),
+    // Up to two decimals, so a size set in bytes is shown (and kept) closely.
+    uploadMb: o.upload_max_bytes == null ? '' : String(Math.round((o.upload_max_bytes / MB) * 100) / 100),
     uploadTypes: o.upload_types?.join(', ') ?? '',
     gradeEmail: o.grade_email_enabled,
   }
 }
 
-function settingsOf(f: FormState): OrgSettings {
+function settingsOf(f: FormState, saved: Org): OrgSettings {
   const mb = f.uploadMb.trim()
+  // Untouched size: send the stored bytes back, not the rounded MB shown.
+  const sizeUntouched = f.uploadMb === formOf(saved).uploadMb
   const types = f.uploadTypes
     .split(/[\s,;]+/)
     .map((s) => s.trim())
@@ -88,7 +90,13 @@ function settingsOf(f: FormState): OrgSettings {
     locale_default: f.locale,
     // An unparsable size is sent as is (NaN → null would silently clear it);
     // the server answers invalid_upload_max_bytes.
-    upload_max_bytes: mb === '' ? null : Number.isFinite(Number(mb)) ? Math.round(Number(mb) * MB) : -1,
+    upload_max_bytes: sizeUntouched
+      ? saved.upload_max_bytes
+      : mb === ''
+        ? null
+        : Number.isFinite(Number(mb))
+          ? Math.round(Number(mb) * MB)
+          : -1,
     upload_types: types.length ? types : null,
     grade_email_enabled: f.gradeEmail,
   }
@@ -112,6 +120,9 @@ function OrgSettingsForm({ org }: { org: Org }) {
   const fmt = useFormat()
   const queryClient = useQueryClient()
   const toast = useToast()
+  // The form is the admin's draft; `initial` follows the cached org, so a
+  // refetch (focus, another admin's save) never throws the draft away, and
+  // Save stays enabled only while the draft differs from what is stored.
   const initial = formOf(org)
   const [form, setForm] = useState(initial)
   const [confirmArchive, setConfirmArchive] = useState(false)
@@ -119,8 +130,11 @@ function OrgSettingsForm({ org }: { org: Org }) {
   const dirty = JSON.stringify(form) !== JSON.stringify(initial)
 
   const save = useMutation({
-    mutationFn: () => updateOrg(queryClient, org.id, settingsOf(form)),
-    onSuccess: () => toast.push({ kind: 'success', message: t('org.saved') }),
+    mutationFn: () => updateOrg(queryClient, org.id, settingsOf(form, org)),
+    onSuccess: (saved) => {
+      setForm(formOf(saved))
+      toast.push({ kind: 'success', message: t('org.saved') })
+    },
   })
   const archive = useMutation({
     mutationFn: (archived: boolean) => setOrgArchived(queryClient, org.id, archived),
@@ -148,11 +162,24 @@ function OrgSettingsForm({ org }: { org: Org }) {
           <>
             {org.archived_at && <Badge testId="org-badge-archived">{t('orgs.badge.archived')}</Badge>}
             {org.archived_at ? (
-              <Button testId="org-unarchive" variant="secondary" loading={archive.isPending} onClick={() => archive.mutate(false)}>
+              <Button
+                testId="org-unarchive"
+                variant="secondary"
+                disabled={dirty}
+                title={dirty ? t('org.saveFirst') : undefined}
+                loading={archive.isPending}
+                onClick={() => archive.mutate(false)}
+              >
                 {t('org.unarchive')}
               </Button>
             ) : (
-              <Button testId="org-archive" variant="secondary" onClick={() => setConfirmArchive(true)}>
+              <Button
+                testId="org-archive"
+                variant="secondary"
+                disabled={dirty}
+                title={dirty ? t('org.saveFirst') : undefined}
+                onClick={() => setConfirmArchive(true)}
+              >
                 {t('org.archive')}
               </Button>
             )}
@@ -208,8 +235,9 @@ function OrgSettingsForm({ org }: { org: Org }) {
             hint={t('org.field.uploadMaxHint')}
             type="number"
             inputMode="numeric"
-            min={1}
+            min={0.01}
             max={MAX_UPLOAD_BYTES / MB}
+            step="any"
             dir="ltr"
             value={form.uploadMb}
             error={fieldError('upload_max_bytes')}

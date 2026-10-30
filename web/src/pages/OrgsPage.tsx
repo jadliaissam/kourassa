@@ -152,6 +152,8 @@ function CreateOrgModal({ open, onClose }: { open: boolean; onClose: () => void 
     setName('')
     setSlug('')
     setSlugEdited(false)
+    setTimezone('Africa/Casablanca')
+    setLocale('fr')
     create.reset()
     onClose()
   }

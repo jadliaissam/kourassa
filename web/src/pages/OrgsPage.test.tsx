@@ -180,6 +180,27 @@ test('archiving asks for confirmation, then the org can be restored', async () =
   expect(screen.queryByTestId('org-badge-archived')).not.toBeInTheDocument()
 })
 
+test('an untouched size keeps its exact bytes, and archiving waits for unsaved edits', async () => {
+  const odd = org({ id: 'org-c', name: 'Odd', slug: 'odd', upload_max_bytes: 1_572_864 + 7 }) // 1.5 MB and 7 bytes
+  const { bodies, orgs } = orgsBackend([odd])
+  const { app } = renderApp('/admin/orgs/org-c')
+
+  expect(await screen.findByTestId('org-upload-max')).toHaveValue(1.5)
+  fireEvent.change(screen.getByTestId('org-name'), { target: { value: 'Odd renamed' } })
+  expect(screen.getByTestId('org-archive')).toBeDisabled()
+
+  // A refetch (another admin's change) does not throw the draft away.
+  orgs[0]!.timezone = 'Europe/Paris'
+  await act(() => app.queryClient.invalidateQueries())
+  await waitFor(() => expect(screen.getByTestId('org-timezone')).toHaveValue('Africa/Casablanca'))
+  expect(screen.getByTestId('org-name')).toHaveValue('Odd renamed')
+
+  fireEvent.click(screen.getByTestId('org-save'))
+  await screen.findByText('Modifications enregistrées.')
+  expect((bodies.update![0] as { upload_max_bytes: number }).upload_max_bytes).toBe(1_572_864 + 7)
+  await waitFor(() => expect(screen.getByTestId('org-archive')).toBeEnabled())
+})
+
 test('an unknown org shows an error, not a crash', async () => {
   orgsBackend([UH2])
   renderApp('/admin/orgs/nope')

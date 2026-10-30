@@ -270,6 +270,8 @@ func TestListPagination(t *testing.T) {
 	for _, n := range []string{"delta", "Alpha", "charlie", "Bravo", "echo"} {
 		f.create(t, n, "p-"+strings.ToLower(n))
 	}
+	// Equal under lower(): the id breaks the tie, across a page boundary too.
+	f.create(t, "alpha", "p-alpha-2")
 	var names []string
 	cursor := ""
 	for page := 0; ; page++ {
@@ -297,7 +299,8 @@ func TestListPagination(t *testing.T) {
 		cursor = b.Next
 	}
 	// The world's two tenants ("Org world-a", "Org world-b") are listed too.
-	want := []string{"Alpha", "Bravo", "charlie", "delta", "echo", "Org world-a", "Org world-b"}
+	want := []string{"Alpha", "alpha", "Bravo", "charlie", "delta", "echo", "Org world-a", "Org world-b"}
+	// The two alphas come in id (creation) order.
 	if !slices.Equal(names, want) {
 		t.Errorf("paged names %v, want %v (case-insensitive order, no repeats)", names, want)
 	}

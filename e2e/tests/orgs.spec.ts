@@ -13,6 +13,21 @@ test.beforeAll(() => {
   if (!email || !password) throw new Error('set E2E_ADMIN_EMAIL and E2E_ADMIN_PASSWORD to the seeded admin')
 })
 
+/** The org's id, found through the API across every page of the list (null if absent). */
+async function findOrgId(page: Page, slug: string): Promise<string | null> {
+  let cursor = ''
+  for (let i = 0; i < 100; i++) {
+    const res = await page.request.get(`/app/admin/orgs?status=all${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''}`)
+    expect(res.ok()).toBeTruthy()
+    const body = (await res.json()) as { orgs: { id: string; slug: string }[]; next: string }
+    const found = body.orgs.find((o) => o.slug === slug)
+    if (found) return found.id
+    if (!body.next) return null
+    cursor = body.next
+  }
+  throw new Error('orgs list does not end')
+}
+
 async function signIn(page: Page, returnTo: string) {
   await page.goto(`/login?returnTo=${encodeURIComponent(returnTo)}`)
   await page.getByTestId('login-email').fill(email!)
@@ -21,17 +36,19 @@ async function signIn(page: Page, returnTo: string) {
 }
 
 test('the admin creates (or reopens) an org, edits it, archives and restores it', async ({ page }) => {
-  await signIn(page, '/admin/orgs?status=all')
+  await signIn(page, '/admin/orgs')
   await expect(page.getByTestId('orgs-header')).toBeVisible()
-  await expect(page.getByTestId('orgs-loading')).toHaveCount(0)
 
-  if ((await page.getByTestId(`orgs-link-${SLUG}`).count()) === 0) {
+  // Looked up through the API, not the first page of the list, which stops
+  // showing it once production has more orgs than one page.
+  const id = await findOrgId(page, SLUG)
+  if (id === null) {
     await page.getByTestId('orgs-new').click()
     await page.getByTestId('org-create-name').fill('E2E Org')
     await page.getByTestId('org-create-slug').fill(SLUG)
     await page.getByTestId('org-create-submit').click()
   } else {
-    await page.getByTestId(`orgs-link-${SLUG}`).click()
+    await page.goto(`/admin/orgs/${id}`)
   }
   await expect(page.getByTestId('org-form')).toBeVisible()
 
@@ -60,5 +77,6 @@ test('the admin creates (or reopens) an org, edits it, archives and restores it'
   await expect(page.getByTestId('org-archive')).toBeVisible()
 
   await page.getByTestId('org-back').click()
-  await expect(page.getByTestId(`orgs-link-${SLUG}`)).toHaveText(name)
+  await expect(page.getByTestId('orgs-header')).toBeVisible()
+  expect(await findOrgId(page, SLUG)).not.toBeNull()
 })

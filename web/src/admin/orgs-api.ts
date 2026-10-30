@@ -81,13 +81,14 @@ export async function setOrgArchived(queryClient: QueryClient, id: string, archi
 
 /**
  * A slug suggested from a name: ASCII letters and digits, accents dropped,
- * runs of anything else turned into one hyphen (same rule as the server).
+ * runs of anything else turned into one hyphen, so it passes the server's
+ * slug check.
  * Arabic-only names give an empty suggestion; the admin types one.
  */
 export function slugify(name: string): string {
   return name
     .normalize('NFD')
-    .replace(/[̀-ͯ]/g, '')
+    .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '')

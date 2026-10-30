@@ -62,6 +62,7 @@
   "org.field.uploadTypes": "Types de fichiers autorisés",
   "org.field.uploadTypesHint": "Extensions séparées par des virgules (pdf, docx, png). Vide : valeur par défaut.",
   "org.save": "Enregistrer",
+  "org.saveFirst": "Enregistrez ou annulez vos modifications d'abord.",
   "org.saved": "Modifications enregistrées.",
   "org.section.general": "Général",
   "org.section.notifications": "Notifications",

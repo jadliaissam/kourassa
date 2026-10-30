@@ -62,6 +62,7 @@
   "org.field.uploadTypes": "أنواع الملفات المسموح بها",
   "org.field.uploadTypesHint": "امتدادات مفصولة بفواصل (pdf, docx, png). فارغ: القيمة الافتراضية.",
   "org.save": "حفظ",
+  "org.saveFirst": "احفظ تعديلاتك أو ألغها أولا.",
   "org.saved": "تم حفظ التعديلات.",
   "org.section.general": "عام",
   "org.section.notifications": "الإشعارات",
