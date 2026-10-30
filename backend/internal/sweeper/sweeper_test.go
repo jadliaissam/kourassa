@@ -214,9 +214,7 @@ func TestTwoReplicasRunATaskOnce(t *testing.T) {
 	release := make(chan struct{})
 	task := Task{Name: "once", Interval: time.Second, Run: func(context.Context) error {
 		runs.Add(1)
-		if n := running.Add(1); n > max.Load() {
-			max.Store(n)
-		}
+		raise(&max, running.Add(1))
 		<-release
 		running.Add(-1)
 		return nil
@@ -252,9 +250,7 @@ func TestConcurrencyIsCapped(t *testing.T) {
 	for _, name := range []string{"a", "b", "c", "d"} {
 		_ = s.Register(Task{Name: name, Interval: time.Hour, Run: func(context.Context) error {
 			runs.Add(1)
-			if n := running.Add(1); n > max.Load() {
-				max.Store(n)
-			}
+			raise(&max, running.Add(1))
 			<-gate
 			running.Add(-1)
 			return nil
@@ -262,7 +258,8 @@ func TestConcurrencyIsCapped(t *testing.T) {
 	}
 	s.tick(ctx, t0)
 	s.tick(ctx, t0.Add(time.Second))
-	for runs.Load() < 2 {
+	// Both started tasks have recorded themselves once max reaches 2.
+	for deadline := time.Now().Add(5 * time.Second); max.Load() < 2 && time.Now().Before(deadline); {
 		time.Sleep(time.Millisecond)
 	}
 	if runs.Load() != 2 || max.Load() != 2 {
@@ -279,5 +276,16 @@ func TestConcurrencyIsCapped(t *testing.T) {
 	}
 	if New(Options{}).opts.MaxConcurrent != DefaultMaxConcurrent {
 		t.Error("default cap not applied")
+	}
+}
+
+// raise sets max to n if n is larger. A CAS loop: a plain load-then-store
+// lets a smaller value win when two tasks start together.
+func raise(max *atomic.Int32, n int32) {
+	for {
+		m := max.Load()
+		if n <= m || max.CompareAndSwap(m, n) {
+			return
+		}
 	}
 }
