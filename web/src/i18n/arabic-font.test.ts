@@ -37,7 +37,8 @@ test('registers the self-hosted faces once, for Arabic script only', async () =>
   loadArabicFont()
   loadArabicFont()
 
-  expect(FakeFontFace.created).toHaveLength(2)
+  expect(FakeFontFace.created).toHaveLength(1)
+  expect(FakeFontFace.created[0]!.descriptors.weight).toBe('400 700')
   expect(added).toEqual(FakeFontFace.created)
   for (const face of FakeFontFace.created) {
     expect(face.family).toBe(ARABIC_FAMILY)

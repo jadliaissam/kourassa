@@ -7,9 +7,9 @@
     <!--
       Static page, open it straight from disk (file://); no server or build needed.
       Subsets (modern Arabic block + punctuation + digits, woff2) of three OFL fonts:
-        IBM Plex Sans Arabic  400/600 static   web/src/fonts/        (the current default)
+        IBM Plex Sans Arabic  400/600 static   ./ibm-plex-sans-arabic-*.woff2
         Noto Sans Arabic      wght 400-700 var  ./noto-sans-arabic.woff2
-        Cairo                 wght 400-700 var  ./cairo.woff2
+        Cairo                 wght 400-700 var  ./cairo.woff2  (in use: web/src/fonts/cairo-arabic-wght.woff2)
       Latin text uses Inter Variable (web/src/fonts/), as in the app.
     -->
     <style>
@@ -21,13 +21,13 @@
       @font-face {
         font-family: "Plex";
         font-weight: 400 500;
-        src: url("../../../web/src/fonts/ibm-plex-sans-arabic-400.woff2") format("woff2");
+        src: url("./ibm-plex-sans-arabic-400.woff2") format("woff2");
         unicode-range: U+0600-06FF, U+200B-200F;
       }
       @font-face {
         font-family: "Plex";
         font-weight: 600 700;
-        src: url("../../../web/src/fonts/ibm-plex-sans-arabic-600.woff2") format("woff2");
+        src: url("./ibm-plex-sans-arabic-600.woff2") format("woff2");
         unicode-range: U+0600-06FF, U+200B-200F;
       }
       @font-face {
@@ -84,7 +84,7 @@
       <p class="note" dir="ltr">
         Same copy, three fonts, at the sizes the app uses. Look at: letter shapes and joins, diacritics, the weight
         steps (400 to 700), how Arabic sits next to Latin digits and words (Inter), line height, and the file size
-        (subset woff2, loaded only in Arabic). Default is IBM Plex Sans Arabic; switching is a change in
+        (subset woff2, loaded only in Arabic). The app uses Cairo (owner's pick, 2026-10-30); switching is a change in
         <code>web/src/i18n/arabic-font.ts</code>.
       </p>
 
