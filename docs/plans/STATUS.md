@@ -39,7 +39,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M0-T10 | Orgs + org settings (admin) | done 2026-10-30 (PR #22) |
 | M0-T11 | Academic years + semesters | done 2026-10-30 (PR #24) |
 | M0-T12 | Professor invites (admin) | done 2026-10-30 (PR #26) |
-| M0-T13 | Invite acceptance + professor workspace + org switcher | todo |
+| M0-T13 | Invite acceptance + professor workspace + org switcher | done 2026-10-30 (PR #28) |
 | M0-T14 | Password reset + devices | todo |
 | M0-T15 | Google OIDC | todo |
 | M0-T16 | Professor account actions + audit log UI | todo |
