@@ -69,7 +69,7 @@ func (e *env) account(kind, email, password string) dbq.Account {
 	}
 	var org *uuid.UUID
 	if kind == db.RoleStudent {
-		o, err := dbq.New(e.owner).CreateOrg(context.Background(), dbq.CreateOrgParams{ID: db.NewID(), Name: "O", Slug: "o-" + uuid.NewString()[:8]})
+		o, err := dbq.New(e.owner).CreateOrg(context.Background(), dbq.CreateOrgParams{ID: db.NewID(), Name: "O", Slug: "o-" + uuid.NewString()[:8], Timezone: "Africa/Casablanca", LocaleDefault: "fr"})
 		if err != nil {
 			e.t.Fatal(err)
 		}
@@ -560,7 +560,7 @@ func TestActiveOrgFromMemberships(t *testing.T) {
 	two := e.account(db.RoleProfessor, "two@example.test", testPassword)
 	var orgs []dbq.Org
 	for _, slug := range []string{"org-a", "org-b"} {
-		o, err := q.CreateOrg(context.Background(), dbq.CreateOrgParams{ID: db.NewID(), Name: slug, Slug: slug})
+		o, err := q.CreateOrg(context.Background(), dbq.CreateOrgParams{ID: db.NewID(), Name: slug, Slug: slug, Timezone: "Africa/Casablanca", LocaleDefault: "fr"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -644,7 +644,7 @@ func TestRemovedMembershipDropsOrgScope(t *testing.T) {
 	e := newEnv(t)
 	q := dbq.New(e.owner)
 	prof := e.account(db.RoleProfessor, "p@example.test", testPassword)
-	org, err := q.CreateOrg(context.Background(), dbq.CreateOrgParams{ID: db.NewID(), Name: "O", Slug: "org-m"})
+	org, err := q.CreateOrg(context.Background(), dbq.CreateOrgParams{ID: db.NewID(), Name: "O", Slug: "org-m", Timezone: "Africa/Casablanca", LocaleDefault: "fr"})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -34,6 +34,9 @@ func Unauthorized(code string) *Error {
 	return &Error{http.StatusUnauthorized, code, "authentication required"}
 }
 
+// Conflict is a 409 with the given code and message (a unique value taken).
+func Conflict(code, message string) *Error { return &Error{http.StatusConflict, code, message} }
+
 // Forbidden is a 403 with the given code.
 func Forbidden(code string) *Error { return &Error{http.StatusForbidden, code, "forbidden"} }
 

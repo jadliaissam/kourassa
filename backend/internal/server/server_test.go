@@ -13,6 +13,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
+	"github.com/jadliaissam/kourassa/backend/internal/orgs"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
 )
 
@@ -27,7 +28,7 @@ func serve(t *testing.T, p Pinger, method, path string) *httptest.ResponseRecord
 	cfg := config.Default()
 	cfg.Revision = "abc123"
 	rec := httptest.NewRecorder()
-	New(cfg, p, nil).ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+	New(cfg, p, Services{}).ServeHTTP(rec, httptest.NewRequest(method, path, nil))
 	return rec
 }
 
@@ -128,7 +129,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 	svc := auth.New(config.Default(), api)
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, svc)
-	Routes(reg, config.Default(), api, svc)
+	Routes(reg, config.Default(), api, Services{Auth: svc, Orgs: orgs.New(api)})
 	world := authztest.NewWorld(t, svc, owner)
 	if n := authztest.CheckRegistry(t, mux, world, reg.Routes()); n < 1 {
 		t.Fatalf("checked %d routes", n)
@@ -136,6 +137,9 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 	want := map[string]authz.Access{
 		"GET /app/me": authz.Self, "POST /app/auth/login": authz.Public, "POST /app/auth/logout": authz.Public,
 		"GET /healthz": authz.Public, "GET /livez": authz.Public, "GET /revision.txt": authz.Public,
+		"GET /app/admin/orgs": authz.Platform, "POST /app/admin/orgs": authz.Platform,
+		"GET /app/admin/orgs/{id}": authz.Platform, "PUT /app/admin/orgs/{id}": authz.Platform,
+		"POST /app/admin/orgs/{id}/archive": authz.Platform, "POST /app/admin/orgs/{id}/unarchive": authz.Platform,
 	}
 	got := map[string]authz.Access{}
 	for _, r := range reg.Routes() {

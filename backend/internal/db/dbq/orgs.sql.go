@@ -12,19 +12,27 @@ import (
 )
 
 const createOrg = `-- name: CreateOrg :one
-INSERT INTO orgs (id, name, slug)
-VALUES ($1, $2, $3)
+INSERT INTO orgs (id, name, slug, timezone, locale_default)
+VALUES ($1, $2, $3, $4, $5)
 RETURNING id, name, slug, timezone, locale_default, logo_file_id, upload_max_bytes, upload_types, grade_email_enabled, archived_at, created_at
 `
 
 type CreateOrgParams struct {
-	ID   uuid.UUID
-	Name string
-	Slug string
+	ID            uuid.UUID
+	Name          string
+	Slug          string
+	Timezone      string
+	LocaleDefault string
 }
 
 func (q *Queries) CreateOrg(ctx context.Context, arg CreateOrgParams) (Org, error) {
-	row := q.db.QueryRow(ctx, createOrg, arg.ID, arg.Name, arg.Slug)
+	row := q.db.QueryRow(ctx, createOrg,
+		arg.ID,
+		arg.Name,
+		arg.Slug,
+		arg.Timezone,
+		arg.LocaleDefault,
+	)
 	var i Org
 	err := row.Scan(
 		&i.ID,
@@ -48,6 +56,165 @@ SELECT id, name, slug, timezone, locale_default, logo_file_id, upload_max_bytes,
 
 func (q *Queries) GetOrg(ctx context.Context, id uuid.UUID) (Org, error) {
 	row := q.db.QueryRow(ctx, getOrg, id)
+	var i Org
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.Timezone,
+		&i.LocaleDefault,
+		&i.LogoFileID,
+		&i.UploadMaxBytes,
+		&i.UploadTypes,
+		&i.GradeEmailEnabled,
+		&i.ArchivedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const getOrgForUpdate = `-- name: GetOrgForUpdate :one
+SELECT id, name, slug, timezone, locale_default, logo_file_id, upload_max_bytes, upload_types, grade_email_enabled, archived_at, created_at FROM orgs WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) GetOrgForUpdate(ctx context.Context, id uuid.UUID) (Org, error) {
+	row := q.db.QueryRow(ctx, getOrgForUpdate, id)
+	var i Org
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.Timezone,
+		&i.LocaleDefault,
+		&i.LogoFileID,
+		&i.UploadMaxBytes,
+		&i.UploadTypes,
+		&i.GradeEmailEnabled,
+		&i.ArchivedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const listOrgs = `-- name: ListOrgs :many
+SELECT id, name, slug, timezone, locale_default, logo_file_id, upload_max_bytes, upload_types, grade_email_enabled, archived_at, created_at FROM orgs
+WHERE ($1::text = 'all' OR ($1::text = 'archived') = (archived_at IS NOT NULL))
+  AND ($2::uuid IS NULL OR (lower(name), id) > (lower($3::text), $2::uuid))
+ORDER BY lower(name), id
+LIMIT $4
+`
+
+type ListOrgsParams struct {
+	Status    string
+	AfterID   *uuid.UUID
+	AfterName *string
+	Lim       int32
+}
+
+// ListOrgs is keyset-paginated on (lower(name), id). status: 'active',
+// 'archived' or 'all'. after_name/after_id: the last row of the previous page
+// (its name as stored; lowered here, like the sort key), both NULL for the
+// first page.
+func (q *Queries) ListOrgs(ctx context.Context, arg ListOrgsParams) ([]Org, error) {
+	rows, err := q.db.Query(ctx, listOrgs,
+		arg.Status,
+		arg.AfterID,
+		arg.AfterName,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Org
+	for rows.Next() {
+		var i Org
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Slug,
+			&i.Timezone,
+			&i.LocaleDefault,
+			&i.LogoFileID,
+			&i.UploadMaxBytes,
+			&i.UploadTypes,
+			&i.GradeEmailEnabled,
+			&i.ArchivedAt,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setOrgArchived = `-- name: SetOrgArchived :one
+UPDATE orgs
+SET archived_at = CASE WHEN $1::boolean THEN coalesce(archived_at, now()) ELSE NULL END
+WHERE id = $2
+RETURNING id, name, slug, timezone, locale_default, logo_file_id, upload_max_bytes, upload_types, grade_email_enabled, archived_at, created_at
+`
+
+type SetOrgArchivedParams struct {
+	Archived bool
+	ID       uuid.UUID
+}
+
+// Archiving keeps the first archive time; unarchiving clears it.
+func (q *Queries) SetOrgArchived(ctx context.Context, arg SetOrgArchivedParams) (Org, error) {
+	row := q.db.QueryRow(ctx, setOrgArchived, arg.Archived, arg.ID)
+	var i Org
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Slug,
+		&i.Timezone,
+		&i.LocaleDefault,
+		&i.LogoFileID,
+		&i.UploadMaxBytes,
+		&i.UploadTypes,
+		&i.GradeEmailEnabled,
+		&i.ArchivedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
+const updateOrgSettings = `-- name: UpdateOrgSettings :one
+UPDATE orgs
+SET name = $1, slug = $2, timezone = $3, locale_default = $4,
+    upload_max_bytes = $5, upload_types = $6::text[],
+    grade_email_enabled = $7
+WHERE id = $8
+RETURNING id, name, slug, timezone, locale_default, logo_file_id, upload_max_bytes, upload_types, grade_email_enabled, archived_at, created_at
+`
+
+type UpdateOrgSettingsParams struct {
+	Name              string
+	Slug              string
+	Timezone          string
+	LocaleDefault     string
+	UploadMaxBytes    *int64
+	UploadTypes       []string
+	GradeEmailEnabled bool
+	ID                uuid.UUID
+}
+
+func (q *Queries) UpdateOrgSettings(ctx context.Context, arg UpdateOrgSettingsParams) (Org, error) {
+	row := q.db.QueryRow(ctx, updateOrgSettings,
+		arg.Name,
+		arg.Slug,
+		arg.Timezone,
+		arg.LocaleDefault,
+		arg.UploadMaxBytes,
+		arg.UploadTypes,
+		arg.GradeEmailEnabled,
+		arg.ID,
+	)
 	var i Org
 	err := row.Scan(
 		&i.ID,

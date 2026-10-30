@@ -11,6 +11,7 @@ import {
 } from '@tanstack/react-router'
 import { isApiError, isUnauthenticated } from './api/client'
 import { forgetSession, homePath, meQuery, safeReturnTo, type Account, type AccountKind } from './auth/session'
+import type { OrgStatus } from './admin/orgs-api'
 import { AdminHomePage } from './pages/AdminHomePage'
 import { ErrorPage, NotFoundPage } from './pages/ErrorPages'
 import { HomePage } from './pages/HomePage'
@@ -63,13 +64,43 @@ export const loginRoute = createRoute({
   component: LoginPage,
 })
 
+// The admin console: one guard for every page under /admin.
 const adminRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/admin',
   beforeLoad: async ({ context, location }) => ({
     account: await requireAccount(context.queryClient, location, ['platform_admin']),
   }),
+})
+
+const adminHomeRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: '/',
   component: AdminHomePage,
+})
+
+const ORG_STATUSES: OrgStatus[] = ['active', 'archived', 'all']
+
+const adminOrgsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'orgs',
+})
+
+const adminOrgsListRoute = createRoute({
+  getParentRoute: () => adminOrgsRoute,
+  path: '/',
+  // Every key is returned (see the login route): the router merges this over the raw query.
+  validateSearch: (search: Record<string, unknown>): { status?: OrgStatus } => ({
+    status: ORG_STATUSES.includes(search.status as OrgStatus) ? (search.status as OrgStatus) : undefined,
+  }),
+  // Admin screens are lazy chunks, prefetched on intent (ROADMAP 2.7).
+  component: lazyRouteComponent(() => import('./pages/OrgsPage'), 'OrgsPage'),
+})
+
+const adminOrgRoute = createRoute({
+  getParentRoute: () => adminOrgsRoute,
+  path: '$orgId',
+  component: lazyRouteComponent(() => import('./pages/OrgPage'), 'OrgPage'),
 })
 
 const homeRoute = createRoute({
@@ -108,7 +139,13 @@ const devRoutes = import.meta.env.DEV
     ]
   : []
 
-const routeTree = rootRoute.addChildren([indexRoute, loginRoute, adminRoute, homeRoute, ...devRoutes])
+const routeTree = rootRoute.addChildren([
+  indexRoute,
+  loginRoute,
+  adminRoute.addChildren([adminHomeRoute, adminOrgsRoute.addChildren([adminOrgsListRoute, adminOrgRoute])]),
+  homeRoute,
+  ...devRoutes,
+])
 
 function createAppRouter(queryClient: QueryClient, history: RouterHistory) {
   return createRouter({
