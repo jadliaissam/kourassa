@@ -1,0 +1,11 @@
+{{define "title"}}إعادة تعيين كلمة المرور{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">مرحبًا،</p>
+<p style="margin:0 0 24px;">لاختيار كلمة مرور جديدة على Kourassa، استعمل الزر أدناه.</p>
+<p style="margin:0 0 24px;"><a href="{{.Data.url}}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5b4ee6;color:#ffffff;font-weight:bold;text-decoration:none;">اختيار كلمة مرور جديدة</a></p>
+<p style="margin:0 0 8px;font-size:14px;color:#4b5563;">يعمل هذا الرابط مرة واحدة فقط، لمدة {{.Data.minutes}} دقيقة. ستُغلق بعدها كل جلساتك. إذا لم يُفتح، انسخ هذا العنوان:</p>
+<p style="margin:0;font-size:13px;word-break:break-all;" dir="ltr"><a href="{{.Data.url}}" style="color:#5b4ee6;">{{.Data.url}}</a></p>
+{{- end}}
+{{define "footer" -}}
+إذا لم تطلب ذلك، تجاهل هذه الرسالة: لن تتغير كلمة مرورك.
+{{- end}}

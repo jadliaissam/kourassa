@@ -15,7 +15,7 @@ const seen = new Set<string>()
 /** The token of a new invite email to `to` (one not read before), waiting for the worker to send it. */
 async function inviteToken(to: string): Promise<string> {
   for (let i = 0; i < 50; i++) {
-    for (const f of readdirSync(mailDir!).filter((f) => f.endsWith('.json') && !seen.has(f)).sort()) {
+    for (const f of readdirSync(mailDir!).filter((f) => f.endsWith('.json') && !f.startsWith('.') && !seen.has(f)).sort()) {
       const mail = JSON.parse(readFileSync(join(mailDir!, f), 'utf8')) as { to: string; template: string; text: string }
       const m = /\/invite#([A-Za-z0-9_-]+)/.exec(mail.text)
       if (mail.to === to && mail.template === 'invite' && m) {

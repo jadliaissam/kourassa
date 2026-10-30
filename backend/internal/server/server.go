@@ -55,6 +55,12 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 		reg.Handle("GET /app/me", authz.Self, authn.HandleMe)
 		reg.Handle("GET /app/me/orgs", authz.Professor, authn.HandleMyOrgs)
 		reg.Handle("POST /app/me/active-org", authz.Professor, authn.HandleSwitchOrg)
+		reg.Handle("GET /app/me/sessions", authz.Self, authn.HandleDevices)
+		reg.Handle("DELETE /app/me/sessions/{id}", authz.Self, authn.HandleRevokeDevice)
+		reg.Handle("POST /app/me/sessions/revoke-others", authz.Self, authn.HandleRevokeOtherDevices)
+		reg.Handle("POST /public/password/forgot", authz.Public, authn.HandleForgot)
+		reg.Handle("POST /public/password/reset", authz.Public, authn.HandleReset)
+		reg.Handle("POST /app/admin/professors/{accountId}/password-reset", authz.Platform, authn.HandleAdminReset)
 	}
 	if svc.Orgs != nil {
 		svc.Orgs.Routes(reg)

@@ -92,7 +92,7 @@ func TestMigrateToleratesNewerDatabase(t *testing.T) {
 // Platform tables deliberately have no RLS (docs/specs/db-tenancy.md). Any
 // other table must have RLS enabled and forced, and every table must grant
 // the request role something (otherwise it is unusable from InTx).
-var platformTables = []string{"orgs", "sessions", "jobs"}
+var platformTables = []string{"orgs", "sessions", "jobs", "password_resets"}
 
 func TestSchemaTenancyRules(t *testing.T) {
 	pool := testdb.New(t)

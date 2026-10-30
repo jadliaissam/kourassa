@@ -88,7 +88,9 @@ type Service struct {
 	pool    *pgxpool.Pool
 	hasher  *Hasher
 	limiter *Limiter
-	now     func() time.Time
+	// resetLimiter bounds forgot-password and reset requests per client IP.
+	resetLimiter *Limiter
+	now          func() time.Time
 }
 
 // New returns a Service on pool, the request pool (every query runs through
@@ -96,8 +98,9 @@ type Service struct {
 func New(cfg config.Config, pool *pgxpool.Pool) *Service {
 	return &Service{
 		cfg: cfg, pool: pool, now: time.Now,
-		hasher:  NewHasher(cfg.Argon2Concurrency),
-		limiter: NewLimiter(cfg.LoginRatePerMin, time.Minute),
+		hasher:       NewHasher(cfg.Argon2Concurrency),
+		limiter:      NewLimiter(cfg.LoginRatePerMin, time.Minute),
+		resetLimiter: NewLimiter(cfg.ResetRatePerMin, time.Minute),
 	}
 }
 
@@ -408,6 +411,9 @@ func userAgent(ua string) *string {
 // insertAudit writes a platform-level audit row (org_id NULL). meta holds IDs
 // and numbers only, never emails or names.
 func insertAudit(ctx context.Context, q *dbq.Queries, actor *uuid.UUID, action string, target *uuid.UUID, meta map[string]any) error {
+	if meta == nil {
+		meta = map[string]any{} // audit_log.meta must be an object
+	}
 	b, err := json.Marshal(meta)
 	if err != nil {
 		return err

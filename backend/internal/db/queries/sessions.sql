@@ -30,3 +30,25 @@ DELETE FROM sessions WHERE expires_at <= @now;
 -- The org switcher: the caller has checked the membership.
 -- name: SetSessionActiveOrg :execrows
 UPDATE sessions SET active_org_id = @active_org_id WHERE id = @id;
+
+-- The devices list: the account's own live sessions (an admin's
+-- impersonation sessions are not the account's devices).
+-- name: ListAccountSessions :many
+SELECT * FROM sessions
+WHERE account_id = @account_id AND impersonator_id IS NULL AND expires_at > @now
+ORDER BY last_used_at DESC, id
+LIMIT 50;
+
+-- name: DeleteAccountSession :execrows
+DELETE FROM sessions WHERE id = @id AND account_id = @account_id AND impersonator_id IS NULL;
+
+-- "Sign out other devices": the account's other sessions, and the
+-- impersonation sessions it started (an admin's).
+-- name: DeleteOtherAccountSessions :execrows
+DELETE FROM sessions
+WHERE id <> @keep AND ((account_id = @account_id AND impersonator_id IS NULL) OR impersonator_id = @account_id);
+
+-- After a password reset: every session of the account ends, and every
+-- impersonation it started.
+-- name: DeleteAllAccountSessions :execrows
+DELETE FROM sessions WHERE account_id = @account_id OR impersonator_id = @account_id;

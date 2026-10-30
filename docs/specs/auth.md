@@ -53,6 +53,29 @@ is `accounts` with `org_id IS NULL`); student login arrives with M1-T04.
 - Every request still re-checks the membership of the session's org (`Resolve`), so a removed professor loses the org scope at once.
 - Web: `/workspace` picks the active org (or the only one; with several and none chosen, a picker; with none, an explanation); `/workspace/$orgId` switches the session when it is not the active org (a deep link into another org of the professor), and a refused switch is the not-found page. The switcher (a select in the sidebar footer) shows only with two or more orgs; switching drops every cached query except `me`.
 
+## Password reset (M0-T14)
+
+| Route | Behaviour |
+|---|---|
+| `POST /public/password/forgot` `{email}` | Always `202` with no body, whether or not the address has an account (no enumeration). An email goes only to an **active global** account (professors, the admin), in its language, at most once per minute per account (`ResetCooldown`). Audit `auth.password_reset_requested`. |
+| `POST /public/password/reset` `{token, password}` | `204`: the password is replaced, every open reset link of the account is spent, and **every session of the account ends** (including impersonations); audit `auth.password_reset` (meta `sessions_ended`). `404 reset_not_found`, `410 reset_expired`, `410 reset_used`, `400 invalid_password`. The link is checked before the slow hash and again under a lock. |
+| `POST /app/admin/professors/{accountId}/password-reset` (Platform) | `202`: the admin sends a reset link to an active professor (no cooldown); audit `auth.password_reset_sent`. The console button comes with the professor list (M0-T16). |
+
+- Table `password_resets` (migration 00008, platform table, no RLS like `sessions`): SHA-256 of a 256-bit token, 30-minute expiry (`ResetTTL`), single use, `requested_by` (the admin, or NULL). Rows are deleted a day after expiry by the hourly session purge.
+- Email `password_reset` (fr/ar): link `PUBLIC_BASE_URL/reset#<token>` (fragment, never in a log).
+- Both public endpoints share a limit of 5 requests per minute per client IP (`RESET_RATE_PER_MIN`). The forgot answer never comes before 250 ms (`ForgotMinDuration`), so a known address cannot be told from an unknown one by timing.
+- Students: their accounts are per org (M1-T04); their reset flow is designed there.
+
+## Devices (M0-T14)
+
+| Route | Behaviour |
+|---|---|
+| `GET /app/me/sessions` (Self) | `{sessions: [{id, current, user_agent, ip, created_at, last_used_at}]}`: the account's live sessions, most recent first, at most 50; impersonation sessions are not listed. |
+| `DELETE /app/me/sessions/{id}` (Self) | `204`: ends one other session (`400 current_session` for this one: use logout; another account's id is `404`). Audit `auth.session_revoked`. |
+| `POST /app/me/sessions/revoke-others` (Self) | `{revoked: n}`: every other session ends. Audit `auth.sessions_revoked` (meta `count`). |
+
+Writes are refused while impersonating; an impersonating admin can read the professor's device list (User-Agents and IPs), an audited read like the rest of the impersonation. A password reset and "sign out other devices" also end the impersonation sessions the account itself started (an admin's). Web: `/account` (any signed-in account, reached from the email in the sidebar) lists the devices (browser and system from the User-Agent, last activity, IP) with "Déconnecter" and "Déconnecter les autres appareils"; `/forgot` and `/reset#<token>` are public, and the login page links to `/forgot` and confirms a reset.
+
 ## Passwords
 
 argon2id, 64 MiB, 2 passes, 1 lane, 16-byte salt, PHC string in

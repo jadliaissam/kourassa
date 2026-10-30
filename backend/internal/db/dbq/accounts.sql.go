@@ -167,6 +167,24 @@ func (q *Queries) GetGlobalAccountByEmail(ctx context.Context, email string) (Ac
 	return i, err
 }
 
+const setAccountPassword = `-- name: SetAccountPassword :execrows
+UPDATE accounts SET password_hash = $1 WHERE id = $2
+`
+
+type SetAccountPasswordParams struct {
+	PasswordHash *string
+	ID           uuid.UUID
+}
+
+// scope-exempt: by primary key; RLS (account_update) limits it to the account itself or the platform admin
+func (q *Queries) SetAccountPassword(ctx context.Context, arg SetAccountPasswordParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setAccountPassword, arg.PasswordHash, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const touchAccountLastSeen = `-- name: TouchAccountLastSeen :exec
 UPDATE accounts SET last_seen_at = $1 WHERE id = $2
 `

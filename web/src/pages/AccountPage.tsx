@@ -1,0 +1,133 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
+import { ConfirmModal, FormError } from '../admin/period-ui'
+import { errorMessageKey } from '../api/messages'
+import { SignedInShell } from '../app/SignedInShell'
+import { describeAgent, devicesQuery, revokeDevice, revokeOtherDevices, type Device } from '../auth/password-api'
+import { homePath, meQuery } from '../auth/session'
+import { useI18n } from '../i18n/i18n-context'
+import { useFormat } from '../i18n/time-zone'
+import { PageHeader } from '../layouts/PageHeader'
+import { Badge } from '../ui/Badge'
+import { Button } from '../ui/Button'
+import { SkeletonText } from '../ui/Skeleton'
+import { useToast } from '../ui/toast-context'
+
+/** /account: the signed-in devices, with sign-out of one or all the others. */
+export function AccountPage() {
+  const { t } = useI18n()
+  const me = useQuery(meQuery).data
+  const devices = useQuery(devicesQuery)
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const [confirmAll, setConfirmAll] = useState(false)
+  const refresh = () => queryClient.invalidateQueries({ queryKey: devicesQuery.queryKey })
+
+  const one = useMutation({
+    mutationFn: (id: string) => revokeDevice(id),
+    onSuccess: () => toast.push({ kind: 'success', message: t('account.devices.revoked') }),
+    onError: (err) => toast.push({ kind: 'error', message: t(errorMessageKey(err)) }),
+    onSettled: refresh,
+  })
+  const others = useMutation({
+    mutationFn: revokeOtherDevices,
+    onSuccess: (r) => {
+      setConfirmAll(false)
+      toast.push({ kind: 'success', message: t('account.devices.revokedOthers', { count: r.revoked }) })
+    },
+    onError: (err) => {
+      setConfirmAll(false)
+      toast.push({ kind: 'error', message: t(errorMessageKey(err)) })
+    },
+    onSettled: refresh,
+  })
+  const otherCount = devices.data?.filter((d) => !d.current).length ?? 0
+
+  return (
+    <SignedInShell
+      testId="account-shell"
+      nav={[
+        { id: 'home', label: t('nav.home'), href: me ? homePath(me.kind) : '/', icon: 'home' },
+        { id: 'account', label: t('nav.account'), href: '/account', icon: 'me' },
+      ]}
+      activeId="account"
+    >
+      <PageHeader
+        testId="account-header"
+        title={t('account.title')}
+        description={me?.email}
+      />
+      <section data-testid="account-devices" className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+        <div data-testid="account-devices-heading" className="mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div data-testid="account-devices-text">
+            <h2 data-testid="account-devices-title" className="text-base font-semibold">
+              {t('account.devices.title')}
+            </h2>
+            <p data-testid="account-devices-hint" className="text-sm text-fg-muted">
+              {t('account.devices.hint')}
+            </p>
+          </div>
+          <Button testId="account-revoke-others" variant="secondary" disabled={otherCount === 0} onClick={() => setConfirmAll(true)}>
+            {t('account.devices.revokeOthers')}
+          </Button>
+        </div>
+        {devices.isPending ? (
+          <SkeletonText testId="account-devices-loading" lines={3} />
+        ) : devices.isError ? (
+          <FormError testId="account-devices-error" message={t(errorMessageKey(devices.error))} />
+        ) : (
+          <ul data-testid="account-devices-list" className="divide-y divide-border">
+            {devices.data.map((d) => (
+              <DeviceRow key={d.id} device={d} pending={one.isPending && one.variables === d.id} onRevoke={() => one.mutate(d.id)} />
+            ))}
+          </ul>
+        )}
+      </section>
+      <ConfirmModal
+        testId="account-revoke-confirm"
+        open={confirmAll}
+        title={t('account.devices.confirmTitle')}
+        body={t('account.devices.confirmBody', { count: otherCount })}
+        confirmLabel={t('account.devices.revokeOthers')}
+        pending={others.isPending}
+        onConfirm={() => others.mutate()}
+        onClose={() => setConfirmAll(false)}
+      />
+    </SignedInShell>
+  )
+}
+
+function DeviceRow({ device, pending, onRevoke }: { device: Device; pending: boolean; onRevoke: () => void }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const { browser, os } = describeAgent(device.user_agent)
+  const name = [browser, os].filter(Boolean).join(' · ') || t('account.devices.unknown')
+  return (
+    <li data-testid={`account-device-${device.id}`} className="flex flex-wrap items-center justify-between gap-3 py-3">
+      <div data-testid={`account-device-${device.id}-text`} className="min-w-0">
+        <p data-testid={`account-device-${device.id}-name`} className="flex items-center gap-2 font-medium">
+          {name}
+          {device.current && (
+            <Badge testId={`account-device-${device.id}-current`} tone="success">
+              {t('account.devices.current')}
+            </Badge>
+          )}
+        </p>
+        <p data-testid={`account-device-${device.id}-meta`} className="text-sm text-fg-muted">
+          {t('account.devices.lastUsed', { when: fmt.relative(device.last_used_at) })}
+          {device.ip && (
+            <>
+              {' · '}
+              <bdi data-testid={`account-device-${device.id}-ip`}>{device.ip}</bdi>
+            </>
+          )}
+        </p>
+      </div>
+      {!device.current && (
+        <Button testId={`account-device-${device.id}-revoke`} variant="ghost" size="sm" loading={pending} onClick={onRevoke}>
+          {t('account.devices.revoke')}
+        </Button>
+      )}
+    </li>
+  )
+}
