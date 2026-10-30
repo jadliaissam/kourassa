@@ -42,6 +42,11 @@ type conn struct {
 	refill time.Time
 
 	topics map[string]struct{} // guarded by hub.mu
+
+	// seqMu orders stored-event delivery: seqs is the last seq sent per
+	// stored topic (events.go).
+	seqMu sync.Mutex
+	seqs  map[string]int64
 }
 
 func (c *conn) actor() auth.Actor {
@@ -164,7 +169,7 @@ func (c *conn) revalidate(ctx context.Context, force bool) bool {
 	if err != nil {
 		return true
 	}
-	if c.hub.setTopics(c, topics) {
+	if changed, _ := c.subscribe(ctx, topics); changed {
 		c.sendSubscribed(topics)
 	}
 	return true
@@ -227,6 +232,17 @@ func (c *conn) readLoop() {
 		}
 		if m.ID == "" || m.Type == "" {
 			c.fail(m.ID, "bad_message", "a message is a JSON text frame {id, type, data} with an id of 1 to 64 characters")
+			continue
+		}
+		if m.Type == "resume" {
+			ctx, cancel := context.WithTimeout(c.ctx, c.hub.opts.HandlerTimeout)
+			if c.revalidate(ctx, false) {
+				c.resume(ctx, m.ID, m.Data)
+			}
+			cancel()
+			if c.isClosed() {
+				return
+			}
 			continue
 		}
 		hd, known := c.hub.handlers[m.Type]

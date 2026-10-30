@@ -51,6 +51,15 @@ type AuditLog struct {
 	Meta           []byte
 }
 
+type Event struct {
+	ID        uuid.UUID
+	Topic     string
+	Seq       int64
+	Type      string
+	Payload   []byte
+	CreatedAt time.Time
+}
+
 type Invite struct {
 	ID         uuid.UUID
 	OrgID      uuid.UUID
@@ -133,6 +142,11 @@ type Session struct {
 	UserAgent           *string
 	CreatedAt           time.Time
 	LastUsedAt          time.Time
+}
+
+type TopicSeq struct {
+	Topic   string
+	LastSeq int64
 }
 
 type WsDedupe struct {

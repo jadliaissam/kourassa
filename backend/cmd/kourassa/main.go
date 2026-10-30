@@ -29,6 +29,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jadliaissam/kourassa/backend/internal/academic"
@@ -221,7 +222,12 @@ func run(ctx context.Context) error {
 	}
 	defer lockPool.Close()
 	hub := realtime.New(pool, authn, nil, realtime.Options{})
-	bg, err := newBackground(pool, lockPool, m, authn, hub)
+	// The stored-event listener holds one dedicated connection (LISTEN), as
+	// the request pool's user.
+	listen := func(ctx context.Context) (*pgx.Conn, error) {
+		return pgx.ConnectConfig(ctx, pool.Config().ConnConfig.Copy())
+	}
+	bg, err := newBackground(pool, lockPool, m, authn, hub, listen)
 	if err != nil {
 		return err
 	}

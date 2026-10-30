@@ -1,6 +1,6 @@
-# Realtime: the WebSocket hub (M0-T17)
+# Realtime: the WebSocket hub (M0-T17) and stored events (M0-T18)
 
-Code: `backend/internal/realtime` (hub.go, conn.go), migration `00010_ws_dedupe.sql`, route in `internal/server`, wiring in `cmd/kourassa`. ROADMAP 2.5 is the design; stored events (`events`, `topic_seq`, resume) come in M0-T18 and the browser client in M0-T19.
+Code: `backend/internal/realtime` (hub.go, conn.go, events.go), migrations `00010_ws_dedupe.sql` and `00011_events.sql`, route in `internal/server`, wiring in `cmd/kourassa`. ROADMAP 2.5 is the design; the browser client comes in M0-T19.
 
 ## Connection
 - `GET /app/ws?v=1`, registered as `authz.Self` in the route registry: the session cookie is resolved before the upgrade (401 without one). A refreshed cookie rides on the 101 response.
@@ -23,6 +23,15 @@ Server-driven only: `Topics(ctx, actor)` computes them at connect, on `Hub.Resub
 
 `Hub.Publish(topic, type, data)` sends an ephemeral message (never stored) and returns the number of connections it was queued for.
 
+## Stored events (M0-T18)
+Only `user:{id}` and `class:{id}` topics keep events; everything else is ephemeral (`Publish`).
+- **Emit:** `realtime.Emit(ctx, tx, topic, type, payload)` inside the service transaction that makes the change. It allocates the topic's next `seq` in `topic_seq` (an upsert: the row lock serialises the topic, so its commits happen in seq order and readers see no gap) and inserts the `events` row. A rollback drops both. Payloads hold IDs and kinds only; the client refetches over REST. A non-stored topic is an error.
+- **One NOTIFY per transaction:** each Emit adds its topic once to the transaction-local setting `app.event_topics`. A deferred constraint trigger on `events` calls `pg_notify('events', <that list>)` at commit for every row; the payloads are identical, so Postgres delivers one notification per transaction. Over 7900 bytes the payload is `*` (every topic).
+- **Listener:** `Hub.Listen` holds one dedicated connection (`LISTEN events`, the request pool's user; reconnects with backoff from 100 ms to 10 s). Per notification, each named topic with subscribers is loaded once (500 per page), from the lowest seq among its subscribers, and every connection takes the events past its own seq, in order. After every (re)connect it catches up all subscribed topics, so events committed during a LISTEN outage are delivered, not lost.
+- **Connection seqs:** a connection starts each stored topic at the topic's current seq (read while its delivery lock is held, so a concurrent event is delivered rather than skipped) and tracks the last seq sent. A hole (events pruned while it lagged) sends `resync`.
+- **Resume:** the client sends `{id, type:"resume", data:{topics:{topic: last_seq}}}`. For each topic the connection is subscribed to, the server replays the events after `last_seq`, in order, then acks `{replayed, resync, ignored}`. Topics the connection does not hold are ignored (a client cannot widen its topics). When `last_seq` is beyond the replay window (older than the oldest stored event) or ahead of the server (after a restore), it sends `{type:"resync", topic, seq}` instead: the client refetches that topic over REST and continues from `seq`. Events: `{v, type, topic, seq, id, ts, data}`.
+- **Prune:** the sweeper task `events.prune` (hourly) deletes events older than 7 days; `topic_seq` keeps the counter.
+
 ## Client messages
 `Hub.Register(type, Handler{Access, Write, ImpersonationWrite, Dedupe, Run})`. Per message, in order (messages of one connection run one at a time):
 0. Once the server has started closing the socket, arriving frames are not run.
@@ -39,4 +48,4 @@ Each connection has a bounded send queue (64 messages). A publish that finds it 
 `Hub.Connections()` is the number of open sockets (the admin home shows it, M0-T23).
 
 ## Tests
-`internal/realtime/hub_test.go`: upgrade rules, topic authorization, per-message re-authorization (student, impersonation refused and allow-listed, ended session → 4401), idempotent ack across reconnects and accounts plus the TTL prune, a concurrent duplicate running once, a non-final outcome retried, rate limit, slow consumer (4000, others unaffected), resubscribe and idle revalidation without sliding the session, 1009, the server deadlines cleared (fixture server with 300 ms deadlines), shutdown (1001, waits, late sockets turned away). `scripts/smoke.sh` checks the upgrade through the proxy (401 without a session, 101 with one).
+`internal/realtime/events_test.go`: one notification per transaction (each topic once; none after a rollback), live delivery in order and only to subscribers, resume (replay, ignored topics, no repeats afterwards), resume gap or ahead → resync, no lost events across a listener restart, prune. `internal/realtime/hub_test.go`: upgrade rules, topic authorization, per-message re-authorization (student, impersonation refused and allow-listed, ended session → 4401), idempotent ack across reconnects and accounts plus the TTL prune, a concurrent duplicate running once, a non-final outcome retried, rate limit, slow consumer (4000, others unaffected), resubscribe and idle revalidation without sliding the session, 1009, the server deadlines cleared (fixture server with 300 ms deadlines), shutdown (1001, waits, late sockets turned away). `scripts/smoke.sh` checks the upgrade through the proxy (401 without a session, 101 with one).
