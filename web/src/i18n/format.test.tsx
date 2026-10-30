@@ -10,7 +10,9 @@ import { useFormat, useTimeZone } from './time-zone'
 const ARABIC_INDIC_DIGITS = /[٠-٩۰-۹]/
 
 describe('the org time zone, not the browser one', () => {
-  // 23:30 UTC on 30 Oct 2026 is already 31 Oct 00:30 in Casablanca (UTC+1).
+  // Zones with fixed, long-stable rules, so the expectations hold on any ICU/tzdata build
+  // (Morocco's rules differ between tzdata releases; see the Casablanca DST tests below).
+  // 23:30 UTC on 30 Oct 2026 is already 31 Oct 05:00 in Asia/Kolkata (UTC+5:30, no DST).
   const instant = '2026-10-30T23:30:00Z'
   const originalTZ = process.env.TZ
 
@@ -21,8 +23,8 @@ describe('the org time zone, not the browser one', () => {
 
   test.each(['UTC', 'America/Los_Angeles', 'Pacific/Kiritimati'])('browser zone %s changes nothing', (browserZone) => {
     process.env.TZ = browserZone
-    const f = createFormatters('fr', 'Africa/Casablanca')
-    expect(f.time(instant)).toBe('00:30')
+    const f = createFormatters('fr', 'Asia/Kolkata')
+    expect(f.time(instant)).toBe('05:00')
     expect(f.date(instant, 'long')).toBe('31 octobre 2026')
     expect(f.date(instant, 'short')).toBe('31/10/2026')
   })
@@ -52,7 +54,9 @@ describe('DST boundaries', () => {
     expect(f.time('2026-10-25T02:00:00Z')).toBe('03:00')
   })
 
-  // Morocco is on UTC+1 all year except during Ramadan, when it is UTC+0.
+  // Morocco is on UTC+1 except during Ramadan, when it is UTC+0. Only the Ramadan 2026 transitions
+  // are asserted: every tzdata release agrees on them, while later rules do not (tzdata 2026e, in
+  // Node 22's ICU, puts Casablanca on UTC+0 from 2026-09-20; 2025b keeps UTC+1).
   test('Africa/Casablanca drops to UTC+0 for Ramadan 2026 (2026-02-15 02:00 UTC)', () => {
     const f = createFormatters('fr', 'Africa/Casablanca')
     expect(f.time('2026-02-15T01:59:00Z')).toBe('02:59')
@@ -138,14 +142,14 @@ describe('bare calendar dates (no time, no zone)', () => {
   })
 
   test('an instant with an offset is still an instant', () => {
-    // 23:30 UTC on the 30th is the 31st in Casablanca.
-    expect(createFormatters('fr', 'Africa/Casablanca').date('2026-10-30T23:30:00Z', 'long')).toBe('31 octobre 2026')
+    // 23:30 UTC on the 30th is the 31st in Kolkata.
+    expect(createFormatters('fr', 'Asia/Kolkata').date('2026-10-30T23:30:00Z', 'long')).toBe('31 octobre 2026')
   })
 })
 
 describe('French', () => {
-  const f = createFormatters('fr', 'Africa/Casablanca')
-  const instant = '2026-10-30T13:05:00Z' // 14:05 in Casablanca
+  const f = createFormatters('fr', 'Europe/Paris')
+  const instant = '2026-10-30T13:05:00Z' // 14:05 in Paris (CET, UTC+1)
 
   test('dates and times', () => {
     expect(f.date(instant, 'short')).toBe('30/10/2026')
@@ -181,7 +185,7 @@ describe('French', () => {
   })
 
   test('days follow the org calendar, not 24-hour blocks', () => {
-    // Casablanca is UTC+1: 21:00 on the 28th to 03:00 on the 30th is 30 hours but two calendar days.
+    // Paris is UTC+1 after 25 Oct: 21:00 on the 28th to 03:00 on the 30th is 30 hours but two calendar days.
     expect(f.relative('2026-10-28T20:00:00Z', '2026-10-30T02:00:00Z')).toBe('avant-hier')
     // 24 hours earlier is one calendar day (00:30 on the 29th and on the 30th).
     expect(f.relative('2026-10-28T23:30:00Z', '2026-10-29T23:30:00Z')).toBe('hier')
@@ -189,8 +193,8 @@ describe('French', () => {
 })
 
 describe('Arabic', () => {
-  const f = createFormatters('ar', 'Africa/Casablanca')
-  const instant = '2026-10-30T13:05:00Z'
+  const f = createFormatters('ar', 'Europe/Paris')
+  const instant = '2026-10-30T13:05:00Z' // 14:05 in Paris
 
   test('Gregorian dates with Moroccan month names and Latin digits', () => {
     expect(f.date(instant, 'long')).toBe('30 أكتوبر 2026')
