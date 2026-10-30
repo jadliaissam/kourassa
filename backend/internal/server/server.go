@@ -12,6 +12,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/orgs"
 )
 
 // Pinger checks the database (*pgxpool.Pool implements it).
@@ -23,25 +24,34 @@ type Pinger interface {
 // even when the database hangs.
 const healthzDBTimeout = 2 * time.Second
 
+// Services are the domain services whose routes the API serves. A nil one
+// leaves its routes out (health-only tests use the zero value).
+type Services struct {
+	Auth *auth.Service
+	Orgs *orgs.Service
+}
+
 // New returns the root handler for cfg, using database for health checks.
-// authn serves the /app auth endpoints; nil leaves them out (health-only tests).
-func New(cfg config.Config, database Pinger, authn *auth.Service) http.Handler {
+func New(cfg config.Config, database Pinger, svc Services) http.Handler {
 	mux := http.NewServeMux()
-	Routes(authz.NewRegistry(mux, authn), cfg, database, authn)
+	Routes(authz.NewRegistry(mux, svc.Auth), cfg, database, svc)
 	return mux
 }
 
 // Routes registers every production route on reg. Tests build their own
 // registry with it to add routes or enumerate them.
-func Routes(reg *authz.Registry, cfg config.Config, database Pinger, authn *auth.Service) {
+func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Services) {
 	reg.Handle("GET /livez", authz.Public, livez)
 	reg.Handle("GET /healthz", authz.Public, healthz(database))
 	reg.Handle("GET /revision.txt", authz.Public, revision(cfg.Revision))
-	if authn != nil {
+	if authn := svc.Auth; authn != nil {
 		reg.Handle("POST /app/auth/login", authz.Public, authn.HandleLogin)
 		// Logout works for any session, and for an impersonation session too.
 		reg.Handle("POST /app/auth/logout", authz.Public, authn.HandleLogout)
 		reg.Handle("GET /app/me", authz.Self, authn.HandleMe)
+	}
+	if svc.Orgs != nil {
+		svc.Orgs.Routes(reg)
 	}
 }
 

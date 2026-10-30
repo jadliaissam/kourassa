@@ -30,7 +30,7 @@ func NewTenant(t testing.TB, pool *pgxpool.Pool, slug string) Tenant {
 	t.Helper()
 	ctx := context.Background()
 	q := dbq.New(pool)
-	org, err := q.CreateOrg(ctx, dbq.CreateOrgParams{ID: db.NewID(), Name: "Org " + slug, Slug: slug})
+	org, err := q.CreateOrg(ctx, dbq.CreateOrgParams{ID: db.NewID(), Name: "Org " + slug, Slug: slug, Timezone: "Africa/Casablanca", LocaleDefault: "fr"})
 	if err != nil {
 		t.Fatalf("seed org %s: %v", slug, err)
 	}
