@@ -314,7 +314,7 @@ func (c *conn) dispatch(m clientMsg, hd Handler) bool {
 		final = true
 	)
 	res, err := hd.Run(ctx, a, m.Data)
-	if err != nil {
+	if err = authz.ReadOnlyRefusal(ctx, a, m.Type, err); err != nil {
 		aerr, final = errorOf(ctx, m.Type, err)
 	} else if res != nil {
 		if data, err = json.Marshal(res); err != nil {

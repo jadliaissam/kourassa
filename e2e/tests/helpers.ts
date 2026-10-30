@@ -1,4 +1,6 @@
 import { expect, type Page } from '@playwright/test'
+import { readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 
 // The seeded platform admin (CapRover SEED_ADMIN_*), given to CI as secrets.
 export const adminEmail = process.env.E2E_ADMIN_EMAIL
@@ -43,4 +45,35 @@ export async function ensureOrg(page: Page, slug: string, name: string): Promise
   }
   expect(res.status()).toBe(201)
   return ((await res.json()) as { org: { id: string } }).org.id
+}
+
+// The invite link travels by email, so journeys that create a professor need a
+// mail catcher: the API with MAILER=dir and E2E_MAIL_DIR pointing at its
+// MAILER_DIR (local runs, docs/specs/invites.md). Against production (real
+// SMTP) they are skipped.
+export const mailDir = process.env.E2E_MAIL_DIR
+
+const seen = new Set<string>()
+
+/** The token of a new invite email to `to` (one not read before), waiting for the worker to send it. */
+async function inviteToken(to: string): Promise<string> {
+  for (let i = 0; i < 50; i++) {
+    for (const f of readdirSync(mailDir!).filter((f) => f.endsWith('.json') && !f.startsWith('.') && !seen.has(f)).sort()) {
+      const mail = JSON.parse(readFileSync(join(mailDir!, f), 'utf8')) as { to: string; template: string; text: string }
+      const m = /\/invite#([A-Za-z0-9_-]+)/.exec(mail.text)
+      if (mail.to === to && mail.template === 'invite' && m) {
+        seen.add(f)
+        return m[1]!
+      }
+    }
+    await new Promise((r) => setTimeout(r, 200))
+  }
+  throw new Error(`no new invite email to ${to}`)
+}
+
+/** Invites `email` to the org as the signed-in admin; resolves to the token from the email. */
+export async function invite(admin: Page, orgId: string, email: string) {
+  const res = await admin.request.post(`/app/admin/orgs/${orgId}/invites`, { data: { email, locale: 'fr' } })
+  expect(res.status()).toBe(201)
+  return inviteToken(email)
 }

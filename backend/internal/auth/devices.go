@@ -63,6 +63,11 @@ func (s *Service) HandleRevokeDevice(w http.ResponseWriter, r *http.Request) err
 	}
 	err = db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
 		q := dbq.New(tx)
+		// Impersonations it parents end with it; rolled back below if the
+		// session is not the account's.
+		if _, err := EndImpersonations(r.Context(), tx, dbq.DeleteImpersonationsEndingParams{ParentID: &id}, "revoked"); err != nil {
+			return err
+		}
 		n, err := q.DeleteAccountSession(r.Context(), dbq.DeleteAccountSessionParams{ID: id, AccountID: a.AccountID})
 		if err != nil {
 			return err
@@ -86,9 +91,14 @@ func (s *Service) HandleRevokeOtherDevices(w http.ResponseWriter, r *http.Reques
 	var n int64
 	err := db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) (err error) {
 		q := dbq.New(tx)
+		imps, err := EndImpersonations(r.Context(), tx, dbq.DeleteImpersonationsEndingParams{ImpersonatorID: &a.AccountID}, "revoked")
+		if err != nil {
+			return err
+		}
 		if n, err = q.DeleteOtherAccountSessions(r.Context(), dbq.DeleteOtherAccountSessionsParams{AccountID: a.AccountID, Keep: a.SessionID}); err != nil {
 			return err
 		}
+		n += int64(imps)
 		return insertAudit(r.Context(), q, &a.AccountID, "auth.sessions_revoked", &a.AccountID, map[string]any{"count": n})
 	})
 	if err != nil {

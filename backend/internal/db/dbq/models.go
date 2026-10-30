@@ -76,6 +76,16 @@ type File struct {
 	CreatedAt  time.Time
 }
 
+type Impersonation struct {
+	ID        uuid.UUID
+	AdminID   uuid.UUID
+	AccountID uuid.UUID
+	OrgID     uuid.UUID
+	SessionID uuid.UUID
+	Reason    string
+	StartedAt time.Time
+}
+
 type Invite struct {
 	ID         uuid.UUID
 	OrgID      uuid.UUID
@@ -158,6 +168,8 @@ type Session struct {
 	UserAgent           *string
 	CreatedAt           time.Time
 	LastUsedAt          time.Time
+	ReauthenticatedAt   *time.Time
+	ParentSessionID     *uuid.UUID
 }
 
 type TopicSeq struct {

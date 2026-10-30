@@ -62,6 +62,8 @@ type Actor struct {
 	// (M0-T20), Nil otherwise. The Actor then is the impersonated account, and
 	// the session is read-only (internal/authz).
 	ImpersonatorID uuid.UUID
+	// ExpiresAt is when the session ends (as of this request).
+	ExpiresAt time.Time
 }
 
 // Impersonating reports whether a platform admin is acting as this account.
@@ -93,7 +95,10 @@ type Service struct {
 	limiter *Limiter
 	// resetLimiter bounds forgot-password and reset requests per client IP.
 	resetLimiter *Limiter
-	now          func() time.Time
+	// reauthFails counts failed re-authentications per session; the one past
+	// the limit ends the session (HandleReauth).
+	reauthFails *Limiter
+	now         func() time.Time
 }
 
 // New returns a Service on pool, the request pool (every query runs through
@@ -104,6 +109,7 @@ func New(cfg config.Config, pool *pgxpool.Pool) *Service {
 		hasher:       NewHasher(cfg.Argon2Concurrency),
 		limiter:      NewLimiter(cfg.LoginRatePerMin, time.Minute),
 		resetLimiter: NewLimiter(cfg.ResetRatePerMin, time.Minute),
+		reauthFails:  NewLimiter(MaxReauthFailures-1, ReauthFailureWindow),
 	}
 }
 
@@ -248,12 +254,12 @@ func (s *Service) startSession(ctx context.Context, acct dbq.Account, c Client, 
 		}
 		row, err := q.CreateSession(ctx, dbq.CreateSessionParams{
 			ID: db.NewID(), AccountID: acct.ID, TokenHash: hash, ExpiresAt: sess.ExpiresAt,
-			ActiveOrgID: orgPtr(actor.ActiveOrgID), Ip: c.IP, UserAgent: userAgent(c.UserAgent), Now: now,
+			ActiveOrgID: uuidPtr(actor.ActiveOrgID), Ip: c.IP, UserAgent: userAgent(c.UserAgent), Now: now,
 		})
 		if err != nil {
 			return err
 		}
-		actor.SessionID = row.ID
+		actor.SessionID, actor.ExpiresAt = row.ID, row.ExpiresAt
 		if err := q.TouchAccountLastSeen(ctx, dbq.TouchAccountLastSeenParams{ID: acct.ID, At: &now}); err != nil {
 			return err
 		}
@@ -358,7 +364,7 @@ func (s *Service) resolve(ctx context.Context, token string, touch bool) (a Acto
 		if sess.ActiveOrgID != nil {
 			a = actorOf(acct, *sess.ActiveOrgID)
 		}
-		a.SessionID = sess.ID
+		a.SessionID, a.ExpiresAt = sess.ID, sess.ExpiresAt
 		if sess.ImpersonatorID != nil {
 			a.ImpersonatorID = *sess.ImpersonatorID
 		}
@@ -383,6 +389,7 @@ func (s *Service) resolve(ctx context.Context, token string, touch bool) (a Acto
 			return nil // not due yet
 		}
 		refreshed = &exp
+		a.ExpiresAt = exp
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) { // no live session, or the account row is hidden
@@ -399,12 +406,20 @@ func (s *Service) EndSession(ctx context.Context, token string) error {
 	}
 	return db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) error {
 		q := dbq.New(tx)
+		// The impersonations this session parents end with it (an admin's
+		// logout), each audited.
+		if _, err := EndImpersonations(ctx, tx, dbq.DeleteImpersonationsEndingParams{ParentTokenHash: hashToken(token)}, "logout"); err != nil {
+			return err
+		}
 		row, err := q.DeleteSessionByTokenHash(ctx, hashToken(token))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
 		if err != nil {
 			return err
+		}
+		if row.ImpersonatorID != nil {
+			return auditImpersonationEnd(ctx, tx, dbq.DeleteImpersonationsEndingRow(row), "logout")
 		}
 		return insertAudit(ctx, q, &row.AccountID, "auth.logout", &row.AccountID, map[string]any{"session": row.ID})
 	})
@@ -420,7 +435,7 @@ func actorOf(a dbq.Account, activeOrg uuid.UUID) Actor {
 	}
 }
 
-func orgPtr(id uuid.UUID) *uuid.UUID {
+func uuidPtr(id uuid.UUID) *uuid.UUID {
 	if id == uuid.Nil {
 		return nil
 	}

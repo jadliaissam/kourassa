@@ -16,6 +16,7 @@ import { forgetSession, homePath, meQuery, safeReturnTo, type Account, type Acco
 import type { InviteFilter } from './admin/invites-api'
 import type { OrgStatus } from './admin/orgs-api'
 import type { ProfessorFilter } from './admin/professors-api'
+import { RootLayout } from './app/ImpersonationBanner'
 import { AdminHomePage } from './pages/AdminHomePage'
 import { ErrorPage, NotFoundPage } from './pages/ErrorPages'
 import { HomePage } from './pages/HomePage'
@@ -35,6 +36,7 @@ async function requireAccount(queryClient: QueryClient, location: ParsedLocation
 }
 
 const rootRoute = createRootRouteWithContext<RouterContext>()({
+  component: RootLayout,
   notFoundComponent: NotFoundPage,
   errorComponent: ErrorPage,
 })

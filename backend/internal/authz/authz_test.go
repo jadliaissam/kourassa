@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
@@ -361,5 +362,33 @@ func TestNoRoutesOutsideRegistry(t *testing.T) {
 	}
 	if len(offenders) > 0 {
 		t.Fatalf("register routes through authz.Registry, not the mux directly: %v", offenders)
+	}
+}
+
+// A GET route that writes (a "read that writes" the route classification
+// missed) is still refused under impersonation: the actor's scope opens a
+// READ ONLY transaction, and the refusal is the impersonation 403, not a 500.
+func TestReadThatWritesRefusedDuringImpersonation(t *testing.T) {
+	owner, api := testdb.NewAPI(t)
+	svc := auth.New(config.Default(), api)
+	mux := http.NewServeMux()
+	authz.NewRegistry(mux, svc).Handle("GET /app/t/sneaky", authz.Academic, func(w http.ResponseWriter, r *http.Request) error {
+		a, _ := auth.ActorFrom(r.Context())
+		err := db.InTx(r.Context(), api, a.Scope(), func(tx pgx.Tx) error {
+			_, err := tx.Exec(r.Context(), `INSERT INTO ws_dedupe (account_id, msg_id) VALUES ($1, $2)`, a.AccountID, uuid.NewString())
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		return ok(w, r)
+	})
+	w := authztest.NewWorld(t, svc, owner)
+	if rec := authztest.Request(mux, "GET", "/app/t/sneaky", "", w.ProfA); rec.Code != http.StatusOK {
+		t.Errorf("professor: %d %s", rec.Code, rec.Body)
+	}
+	rec := authztest.Request(mux, "GET", "/app/t/sneaky", "", w.ImpersonatingA)
+	if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), authz.CodeReadOnlyImpersonation) {
+		t.Errorf("impersonation: %d %s", rec.Code, rec.Body)
 	}
 }
