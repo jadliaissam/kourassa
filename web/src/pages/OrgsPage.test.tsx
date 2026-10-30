@@ -290,13 +290,16 @@ test('a logo of the wrong type or size is refused before any upload', async () =
   expect(await screen.findByTestId('org-logo-error')).toHaveTextContent('Type de fichier non autorisé.')
   fireEvent.change(screen.getByTestId('org-logo-input'), { target: { files: [png(2 * 1024 * 1024 + 1)] } })
   expect(await screen.findByText('Fichier trop volumineux.')).toBeInTheDocument()
+  fireEvent.change(screen.getByTestId('org-logo-input'), { target: { files: [png(0)] } })
+  expect(await screen.findByText('Le fichier est vide.')).toBeInTheDocument()
   expect(signed).toHaveLength(0)
 })
 
-test('upload failures are explained: storage not configured, refused by the bucket', async () => {
+test('upload failures are explained: storage not configured, refused by the bucket, archived org', async () => {
   let configured = false
+  let archived = false
   logoBackend({
-    sign: () => (configured ? json(201, signedLogo) : apiError(503, 'files_not_configured')),
+    sign: () => (archived ? apiError(409, 'org_archived') : configured ? json(201, signedLogo) : apiError(503, 'files_not_configured')),
     bucket: () => new Response('<Error><Code>SignatureDoesNotMatch</Code></Error>', { status: 403 }),
   })
   renderApp('/admin/orgs/org-a')
@@ -307,5 +310,9 @@ test('upload failures are explained: storage not configured, refused by the buck
   configured = true
   fireEvent.change(screen.getByTestId('org-logo-input'), { target: { files: [png()] } })
   expect(await screen.findByText('Le stockage a refusé le fichier. Réessayez.')).toBeInTheDocument()
+
+  archived = true
+  fireEvent.change(screen.getByTestId('org-logo-input'), { target: { files: [png()] } })
+  expect(await screen.findByText("Restaurez l'établissement avant de changer son logo.")).toBeInTheDocument()
   expect(screen.queryByTestId('org-logo-image')).not.toBeInTheDocument()
 })

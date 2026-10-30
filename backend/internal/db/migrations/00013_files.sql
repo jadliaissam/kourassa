@@ -46,8 +46,9 @@ CREATE POLICY owner_isolation ON files TO kourassa_app
 CREATE POLICY admin_read ON files FOR SELECT TO kourassa_app
   USING (app_role() = 'platform_admin');
 
--- Rows are never edited except for the reference count and the upload check.
-GRANT SELECT, INSERT, DELETE ON files TO kourassa_app;
+-- Rows are never edited except for the reference count and the upload check,
+-- and never deleted by requests (the later retention job gets its own grant).
+GRANT SELECT, INSERT ON files TO kourassa_app;
 GRANT UPDATE (ref_count, uploaded_at) ON files TO kourassa_app;
 
 -- The columns waiting for this table (migration 00002).

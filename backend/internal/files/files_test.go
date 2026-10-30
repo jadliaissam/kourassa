@@ -330,6 +330,82 @@ func TestNotConfigured(t *testing.T) {
 	}
 }
 
+// uploadLogo signs and uploads a logo for org (not set yet).
+func (f fixture) uploadLogo(t *testing.T, org uuid.UUID) created {
+	t.Helper()
+	up := f.sign(t, org, "logo.png", len(png))
+	if code := send(t, up.Upload, png); code != http.StatusOK {
+		t.Fatalf("upload: HTTP %d", code)
+	}
+	return up
+}
+
+func (f fixture) setArchived(t *testing.T, org uuid.UUID, archived bool) {
+	t.Helper()
+	action := map[bool]string{true: "archive", false: "unarchive"}[archived]
+	if rec := authztest.Request(f.h, "POST", "/app/admin/orgs/"+org.String()+"/"+action, "", f.world.AdminC); rec.Code != http.StatusOK {
+		t.Fatalf("%s: %d %s", action, rec.Code, rec.Body)
+	}
+}
+
+// An archived org gets no new logo (like no new invite) until it is
+// restored; its current logo can still be removed.
+func TestArchivedOrgLogo(t *testing.T) {
+	f := newFixture(t, files.TestStore(t))
+	w := f.world
+	orgA := w.A.Org.ID
+	up := f.uploadLogo(t, orgA)
+	f.setArchived(t, orgA, true)
+
+	if rec := authztest.Request(f.h, "POST", "/app/files", logoBody(orgA, "b.png", 4), w.AdminC); rec.Code != http.StatusConflict || errCode(rec) != "org_archived" {
+		t.Errorf("sign for an archived org: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.setLogo(w.AdminC, orgA, up.File.ID); rec.Code != http.StatusConflict || errCode(rec) != "org_archived" {
+		t.Errorf("set on an archived org: %d %s", rec.Code, rec.Body)
+	}
+
+	f.setArchived(t, orgA, false)
+	if rec := f.setLogo(w.AdminC, orgA, up.File.ID); rec.Code != http.StatusOK {
+		t.Fatalf("set after restore: %d %s", rec.Code, rec.Body)
+	}
+	f.setArchived(t, orgA, true)
+	rec := authztest.Request(f.h, "DELETE", "/app/admin/orgs/"+orgA.String()+"/logo", "", w.AdminC)
+	if rec.Code != http.StatusOK || decode[orgBody](t, rec).Org.LogoFileID != nil {
+		t.Errorf("remove on an archived org: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// Read-only impersonation (the admin acting as A's professor) sees the
+// org's logo but cannot sign, set or remove one.
+func TestLogoDuringImpersonation(t *testing.T) {
+	f := newFixture(t, files.TestStore(t))
+	w := f.world
+	orgA := w.A.Org.ID
+	up := f.uploadLogo(t, orgA)
+	if rec := f.setLogo(w.AdminC, orgA, up.File.ID); rec.Code != http.StatusOK {
+		t.Fatalf("set: %d %s", rec.Code, rec.Body)
+	}
+
+	w.EnsureImpersonation(t)
+	if rec := download(t, f.h, up.File.ID, w.ImpersonatingA); rec.Code != http.StatusFound {
+		t.Errorf("read during impersonation: %d %s", rec.Code, rec.Body)
+	}
+	if rec := authztest.Request(f.h, "POST", "/app/files", logoBody(orgA, "b.png", 4), w.ImpersonatingA); rec.Code != http.StatusForbidden ||
+		errCode(rec) != authz.CodeReadOnlyImpersonation {
+		t.Errorf("sign during impersonation: %d %s", rec.Code, rec.Body)
+	}
+	// The admin routes are not reachable as the impersonated professor at all.
+	if rec := f.setLogo(w.ImpersonatingA, orgA, up.File.ID); rec.Code != http.StatusForbidden {
+		t.Errorf("set during impersonation: %d %s", rec.Code, rec.Body)
+	}
+	if rec := authztest.Request(f.h, "DELETE", "/app/admin/orgs/"+orgA.String()+"/logo", "", w.ImpersonatingA); rec.Code != http.StatusForbidden {
+		t.Errorf("remove during impersonation: %d %s", rec.Code, rec.Body)
+	}
+	if n := f.refCount(t, up.File.ID); n != 1 {
+		t.Errorf("ref_count %d after refused writes", n)
+	}
+}
+
 func TestRoutesFollowAccessRules(t *testing.T) {
 	owner, api := testdb.NewAPI(t)
 	svc := auth.New(config.Default(), api)

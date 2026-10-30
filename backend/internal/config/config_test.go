@@ -394,15 +394,36 @@ func TestLoadFiles(t *testing.T) {
 func TestLoadFilesPlaceholders(t *testing.T) {
 	setRequired(t)
 	setS3(t, "CHANGE_ME", "CHANGE_ME", "change_me_key", "CHANGE_ME")
+	t.Setenv("S3_REGION", "CHANGE_ME")
 	c, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.FilesEnabled() || c.S3Endpoint != "" || c.S3SecretAccessKey != "" {
+	if c.FilesEnabled() || c.S3Endpoint != "" || c.S3SecretAccessKey != "" || c.S3Region != "auto" {
 		t.Fatalf("placeholders enabled files: %+v", c)
 	}
 	if !slices.Equal(c.UploadTypes, DefaultUploadTypes) || c.UploadMaxBytes != 25<<20 {
 		t.Fatalf("default limits: %d %v", c.UploadMaxBytes, c.UploadTypes)
+	}
+}
+
+// One spelling of the endpoint origin: it is signed into every URL and must
+// match FILES_ORIGIN in the web CSP.
+func TestLoadFilesEndpointNormalized(t *testing.T) {
+	for in, want := range map[string]string{
+		"https://Kourassa-MinIO.Captain-3.duckdns.org:443": "https://kourassa-minio.captain-3.duckdns.org",
+		"HTTP://LocalHost:80/":                             "http://localhost",
+		"http://localhost:9000":                            "http://localhost:9000",
+		"https://acct.r2.cloudflarestorage.com:8443":       "https://acct.r2.cloudflarestorage.com:8443",
+		"https://[::1]:443":                                "https://[::1]",
+	} {
+		setRequired(t)
+		setS3(t, in, "kourassa-files", "key", "secret")
+		t.Setenv("S3_REGION", "us-east-1")
+		c, err := Load()
+		if err != nil || c.S3Endpoint != want || c.S3Region != "us-east-1" {
+			t.Errorf("%s: %q region %q, %v; want %q", in, c.S3Endpoint, c.S3Region, err, want)
+		}
 	}
 }
 

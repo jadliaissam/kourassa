@@ -43,6 +43,10 @@ const FILE_ERRORS: Partial<Record<string, MessageKey>> = {
   files_not_configured: 'files.error.files_not_configured',
   upload_refused: 'files.error.upload_refused',
   upload_missing: 'files.error.upload_missing',
+  upload_mismatch: 'files.error.upload_mismatch',
+  invalid_size: 'files.error.invalid_size',
+  invalid_name: 'files.error.invalid_name',
+  org_archived: 'org.logo.archived',
 }
 
 export function OrgPage() {
@@ -384,6 +388,7 @@ function OrgLogo({ org }: { org: Org }) {
     upload.reset()
     const ext = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : ''
     if (!LOGO_TYPES.includes(ext)) return setPickError('files.error.type_not_allowed')
+    if (file.size === 0) return setPickError('files.error.invalid_size')
     if (file.size > LOGO_MAX_BYTES) return setPickError('files.error.file_too_large')
     setPickError(null)
     upload.mutate(file)

@@ -110,6 +110,10 @@ type Limits struct {
 // (production before the R2 bucket exists).
 var ErrNotConfigured = &httpx.Error{Status: http.StatusServiceUnavailable, Code: "files_not_configured", Message: "file storage is not configured"}
 
+// ErrOrgArchived refuses a new logo for an archived org, like a new invite
+// (restore the org first); removing the current logo is still allowed.
+var ErrOrgArchived = httpx.Conflict("org_archived", "restore the org before changing its logo")
+
 // Service serves /app/files and the admin usage view on the request pool.
 type Service struct {
 	pool     *pgxpool.Pool
@@ -246,6 +250,9 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 				return httpx.NotFound("not_found")
 			} else if err != nil {
 				return err
+			}
+			if o.ArchivedAt != nil {
+				return ErrOrgArchived
 			}
 			l := s.OrgLimits(o)
 			l.MaxBytes = min(l.MaxBytes, LogoMaxBytes)

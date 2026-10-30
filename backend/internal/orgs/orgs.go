@@ -442,8 +442,12 @@ func (s *Service) HandleSetLogo(w http.ResponseWriter, r *http.Request) error {
 	a := actor(r)
 	var f dbq.File
 	err = s.orgTx(r.Context(), a, id, authz.Read, func(q *dbq.Queries) error {
-		if _, err := q.GetOrg(r.Context(), id); err != nil {
+		o, err := q.GetOrg(r.Context(), id)
+		if err != nil {
 			return notFoundIfNoRows(err)
+		}
+		if o.ArchivedAt != nil {
+			return files.ErrOrgArchived
 		}
 		f, err = q.GetOrgFile(r.Context(), dbq.GetOrgFileParams{ID: in.FileID, OrgID: &id})
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && f.Purpose != files.PurposeOrgLogo) {
@@ -463,6 +467,9 @@ func (s *Service) HandleSetLogo(w http.ResponseWriter, r *http.Request) error {
 		before, err := q.GetOrgForUpdate(r.Context(), id)
 		if err != nil {
 			return notFoundIfNoRows(err)
+		}
+		if before.ArchivedAt != nil { // archived since the check above
+			return files.ErrOrgArchived
 		}
 		if before.LogoFileID != nil && *before.LogoFileID == f.ID {
 			org = before

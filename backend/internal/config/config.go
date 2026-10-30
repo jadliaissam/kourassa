@@ -73,7 +73,7 @@ type Config struct {
 	S3Bucket          string // S3_BUCKET
 	S3AccessKeyID     string // S3_ACCESS_KEY_ID
 	S3SecretAccessKey string // S3_SECRET_ACCESS_KEY
-	S3Region          string // S3_REGION: SigV4 region; "auto" for R2 (default)
+	S3Region          string // S3_REGION: SigV4 region; "auto" (default) for R2 and for MinIO without MINIO_REGION
 
 	UploadMaxBytes int64    // UPLOAD_MAX_BYTES: per-file size limit (1 B..1 GiB) unless the org overrides it
 	UploadTypes    []string // UPLOAD_TYPES: allowed file extensions, comma-separated, unless the org overrides them
@@ -184,7 +184,10 @@ func (l *loader) config() (Config, error) {
 	c.S3Bucket = l.secretOrPlaceholder("S3_BUCKET")
 	c.S3AccessKeyID = l.secretOrPlaceholder("S3_ACCESS_KEY_ID")
 	c.S3SecretAccessKey = l.secretOrPlaceholder("S3_SECRET_ACCESS_KEY")
-	c.S3Region = l.str("S3_REGION", c.S3Region)
+	// Placeholder-aware too: a CHANGE_ME region must never be signed with.
+	if r := l.secretOrPlaceholder("S3_REGION"); r != "" {
+		c.S3Region = r
+	}
 	c.UploadMaxBytes = int64(l.intRange("UPLOAD_MAX_BYTES", int(c.UploadMaxBytes), 1, MaxUploadBytes))
 	c.UploadTypes = l.extensions("UPLOAD_TYPES", c.UploadTypes)
 	l.checkMailer(&c)
@@ -272,6 +275,17 @@ func (l *loader) checkS3(c *Config) {
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil ||
 		u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
 		l.fail("S3_ENDPOINT", errors.New("must be an http(s) origin such as https://<account>.r2.cloudflarestorage.com"))
+	} else {
+		// The host is signed (SigV4) and compared with FILES_ORIGIN by the
+		// browser's CSP: keep one spelling, lowercase without a default port.
+		host := strings.ToLower(u.Host)
+		if (u.Scheme == "https" && u.Port() == "443") || (u.Scheme == "http" && u.Port() == "80") {
+			host = strings.ToLower(u.Hostname())
+			if strings.Contains(host, ":") {
+				host = "[" + host + "]" // IPv6 literal
+			}
+		}
+		c.S3Endpoint = u.Scheme + "://" + host
 	}
 	if !bucketRe.MatchString(c.S3Bucket) {
 		l.fail("S3_BUCKET", errors.New("must be a bucket name: 3-63 lowercase letters, digits, dots and hyphens"))
