@@ -16,6 +16,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/invites"
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
+	"github.com/jadliaissam/kourassa/backend/internal/professors"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
 )
 
@@ -131,7 +132,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 	svc := auth.New(config.Default(), api)
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, svc)
-	Routes(reg, config.Default(), api, Services{Auth: svc, Orgs: orgs.New(api), Academic: academic.New(api), Invites: invites.New(api, invites.Config{BaseURL: config.Default().PublicBaseURL, Auth: svc})})
+	Routes(reg, config.Default(), api, Services{Auth: svc, Orgs: orgs.New(api), Academic: academic.New(api), Invites: invites.New(api, invites.Config{BaseURL: config.Default().PublicBaseURL, Auth: svc}), Professors: professors.New(api)})
 	world := authztest.NewWorld(t, svc, owner)
 	if n := authztest.CheckRegistry(t, mux, world, reg.Routes()); n < 1 {
 		t.Fatalf("checked %d routes", n)
@@ -158,6 +159,9 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"POST /app/me/sessions/revoke-others": authz.Self,
 		"POST /public/password/forgot":        authz.Public, "POST /public/password/reset": authz.Public,
 		"POST /app/admin/professors/{accountId}/password-reset": authz.Platform,
+		"GET /app/admin/professors":                             authz.Platform, "GET /app/admin/professors/{id}": authz.Platform,
+		"POST /app/admin/professors/{id}/deactivate": authz.Platform, "POST /app/admin/professors/{id}/reactivate": authz.Platform,
+		"GET /app/admin/audit": authz.Platform,
 	}
 	got := map[string]authz.Access{}
 	for _, r := range reg.Routes() {

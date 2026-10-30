@@ -38,6 +38,9 @@ var (
 	// ErrInvalidCredentials covers an unknown email, a wrong password and an
 	// inactive account alike, so the response never says which.
 	ErrInvalidCredentials = errors.New("invalid credentials")
+	// ErrAccountInactive: the account stopped being active before its session
+	// could start (deactivated during a login or an invite acceptance).
+	ErrAccountInactive = errors.New("account is not active")
 	// ErrNoSession means the token matches no live session of an active account.
 	ErrNoSession = errors.New("no valid session")
 )
@@ -189,7 +192,12 @@ func (s *Service) Login(ctx context.Context, email, password string, c Client) (
 		return Session{}, Actor{}, ErrInvalidCredentials
 	}
 
-	return s.StartSession(ctx, *acct, c)
+	sess, a, err := s.StartSession(ctx, *acct, c)
+	if errors.Is(err, ErrAccountInactive) {
+		s.auditLoginFailure(ctx, acct, "inactive")
+		return Session{}, Actor{}, ErrInvalidCredentials
+	}
+	return sess, a, err
 }
 
 // StartSession creates a session for an account whose identity the caller has
@@ -216,6 +224,15 @@ func (s *Service) startSession(ctx context.Context, acct dbq.Account, c Client, 
 	actor := actorOf(acct, uuid.Nil)
 	err = db.InTx(ctx, s.pool, db.Scope{AccountID: acct.ID, Role: acct.Kind}, func(tx pgx.Tx) error {
 		q := dbq.New(tx)
+		// Re-checked under a share lock: a deactivation committed since the
+		// caller read the account (during the slow password check) wins.
+		status, err := q.LockAccountStatus(ctx, acct.ID)
+		if err != nil {
+			return err
+		}
+		if status != "active" {
+			return ErrAccountInactive
+		}
 		actor.ActiveOrgID, err = s.initialOrg(ctx, q, acct)
 		if err != nil {
 			return err

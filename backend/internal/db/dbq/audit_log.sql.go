@@ -7,6 +7,7 @@ package dbq
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -42,6 +43,93 @@ func (q *Queries) InsertAudit(ctx context.Context, arg InsertAuditParams) error 
 		arg.Meta,
 	)
 	return err
+}
+
+const listAuditForAdmin = `-- name: ListAuditForAdmin :many
+SELECT l.id, l.at, l.org_id, l.actor_id, l.impersonator_id, l.action, l.target_type, l.target_id, l.meta,
+       o.name AS org_name, a.email AS actor_email, a.display_name AS actor_name
+FROM audit_log l
+LEFT JOIN orgs o ON o.id = l.org_id
+LEFT JOIN accounts a ON a.id = l.actor_id
+WHERE ($1::uuid IS NULL OR l.org_id = $1::uuid)
+  AND ($2::uuid IS NULL OR l.actor_id = $2::uuid)
+  AND ($3::text IS NULL OR starts_with(l.action, $3::text))
+  AND ($4::timestamptz IS NULL OR l.at >= $4::timestamptz)
+  AND ($5::timestamptz IS NULL OR l.at < $5::timestamptz)
+  AND ($6::uuid IS NULL OR (l.at, l.id) < ($7::timestamptz, $6::uuid))
+ORDER BY l.at DESC, l.id DESC
+LIMIT $8
+`
+
+type ListAuditForAdminParams struct {
+	OrgID        *uuid.UUID
+	ActorID      *uuid.UUID
+	ActionPrefix *string
+	Since        *time.Time
+	Until        *time.Time
+	BeforeID     *uuid.UUID
+	BeforeAt     *time.Time
+	Lim          int32
+}
+
+type ListAuditForAdminRow struct {
+	ID             uuid.UUID
+	At             time.Time
+	OrgID          *uuid.UUID
+	ActorID        *uuid.UUID
+	ImpersonatorID *uuid.UUID
+	Action         string
+	TargetType     *string
+	TargetID       *uuid.UUID
+	Meta           []byte
+	OrgName        *string
+	ActorEmail     *string
+	ActorName      *string
+}
+
+// The admin's audit view: newest first, keyset on (at, id); every filter is
+// optional. action_prefix matches "invite." as well as "invite.created".
+// scope-exempt: the platform admin reads across orgs (audit_log admin clause); the org filter is optional
+func (q *Queries) ListAuditForAdmin(ctx context.Context, arg ListAuditForAdminParams) ([]ListAuditForAdminRow, error) {
+	rows, err := q.db.Query(ctx, listAuditForAdmin,
+		arg.OrgID,
+		arg.ActorID,
+		arg.ActionPrefix,
+		arg.Since,
+		arg.Until,
+		arg.BeforeID,
+		arg.BeforeAt,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAuditForAdminRow
+	for rows.Next() {
+		var i ListAuditForAdminRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.At,
+			&i.OrgID,
+			&i.ActorID,
+			&i.ImpersonatorID,
+			&i.Action,
+			&i.TargetType,
+			&i.TargetID,
+			&i.Meta,
+			&i.OrgName,
+			&i.ActorEmail,
+			&i.ActorName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listOrgAudit = `-- name: ListOrgAudit :many

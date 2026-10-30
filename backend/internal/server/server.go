@@ -15,6 +15,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/invites"
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
+	"github.com/jadliaissam/kourassa/backend/internal/professors"
 )
 
 // Pinger checks the database (*pgxpool.Pool implements it).
@@ -29,10 +30,11 @@ const healthzDBTimeout = 2 * time.Second
 // Services are the domain services whose routes the API serves. A nil one
 // leaves its routes out (health-only tests use the zero value).
 type Services struct {
-	Auth     *auth.Service
-	Orgs     *orgs.Service
-	Academic *academic.Service
-	Invites  *invites.Service
+	Auth       *auth.Service
+	Orgs       *orgs.Service
+	Academic   *academic.Service
+	Invites    *invites.Service
+	Professors *professors.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -70,6 +72,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Invites != nil {
 		svc.Invites.Routes(reg)
+	}
+	if svc.Professors != nil {
+		svc.Professors.Routes(reg)
 	}
 }
 
