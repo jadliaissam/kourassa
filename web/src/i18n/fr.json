@@ -226,6 +226,7 @@
   "period.error.year_overlap": "Ces dates chevauchent une autre année universitaire.",
   "period.label": "Libellé",
   "period.starts": "Début",
+  "professor.col.actions": "Actions",
   "professor.created": "Compte créé le",
   "professor.deactivate": "Désactiver",
   "professor.deactivate.body": "Il ne pourra plus se connecter et toutes ses sessions seront fermées immédiatement. Vous pourrez le réactiver.",

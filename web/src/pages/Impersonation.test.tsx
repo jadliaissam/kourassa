@@ -101,6 +101,14 @@ test('signing out during an impersonation clears the banner', async () => {
   expect(screen.queryByTestId('impersonation-banner')).not.toBeInTheDocument()
 })
 
+test('a public page asks nothing for the banner', async () => {
+  const api = fakeApi()
+  renderApp('/forgot')
+  expect(await screen.findByTestId('forgot-form')).toBeInTheDocument()
+  expect(api.calls('GET /app/me')).toHaveLength(0)
+  expect(screen.queryByTestId('impersonation-banner')).not.toBeInTheDocument()
+})
+
 test('no banner on a professor session of their own', async () => {
   fakeApi({ account: { ...PROFESSOR, active_org_id: 'org-a' } })
   renderApp('/workspace/org-a')

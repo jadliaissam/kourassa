@@ -29,6 +29,7 @@ type impFixture struct {
 	h     http.Handler
 	reg   *authz.Registry
 	hub   *realtime.Hub
+	svc   *auth.Service
 	owner *pgxpool.Pool
 	world *authztest.World
 }
@@ -52,7 +53,7 @@ func newImpFixture(t *testing.T) impFixture {
 	if _, err := owner.Exec(context.Background(), `UPDATE accounts SET password_hash = $1 WHERE id = $2`, hash, world.Admin.ID); err != nil {
 		t.Fatal(err)
 	}
-	return impFixture{h: mux, reg: reg, hub: hub, owner: owner, world: world}
+	return impFixture{h: mux, reg: reg, hub: hub, svc: svc, owner: owner, world: world}
 }
 
 // req sends a request with any number of cookies.
@@ -273,12 +274,35 @@ func TestImpersonationSuite(t *testing.T) {
 	}
 	// Every WS write type is refused (the dispatcher runs the same Guard; the
 	// hub tests prove it on a live socket).
+	// Production allow-lists no WS write; while it registers no type at all
+	// (M0), test types stand in so the loop always asserts.
 	imper := auth.Actor{Kind: "professor", ImpersonatorID: w.Admin.ID}
 	for typ, hd := range f.hub.Handlers() {
-		err := authz.Guard(imper, hd.Access, hd.Write, hd.ImpersonationWrite)
-		if hd.Write && (err == nil || hd.ImpersonationWrite) {
-			t.Errorf("WS type %s: a write allowed during impersonation", typ)
+		if hd.Write && hd.ImpersonationWrite {
+			t.Errorf("WS type %s is allow-listed during impersonation", typ)
 		}
+	}
+	if len(f.hub.Handlers()) == 0 {
+		noop := func(context.Context, auth.Actor, json.RawMessage) (any, error) { return nil, nil }
+		f.hub.Register("t.write", realtime.Handler{Access: authz.Academic, Write: true, Run: noop})
+		f.hub.Register("t.self", realtime.Handler{Access: authz.Self, Write: true, Run: noop})
+		f.hub.Register("t.read", realtime.Handler{Access: authz.Academic, Run: noop})
+	}
+	var wsWrites int
+	for typ, hd := range f.hub.Handlers() {
+		err := authz.Guard(imper, hd.Access, hd.Write, hd.ImpersonationWrite)
+		switch {
+		case hd.Write:
+			wsWrites++
+			if err == nil {
+				t.Errorf("WS type %s: a write allowed during impersonation", typ)
+			}
+		case err != nil:
+			t.Errorf("WS read type %s refused during impersonation: %v", typ, err)
+		}
+	}
+	if wsWrites == 0 {
+		t.Fatal("no WS write type checked")
 	}
 
 	// Stop: the impersonation ends and the admin's own session comes back.

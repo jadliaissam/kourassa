@@ -95,7 +95,10 @@ type Service struct {
 	limiter *Limiter
 	// resetLimiter bounds forgot-password and reset requests per client IP.
 	resetLimiter *Limiter
-	now          func() time.Time
+	// reauthFails counts failed re-authentications per session; the one past
+	// the limit ends the session (HandleReauth).
+	reauthFails *Limiter
+	now         func() time.Time
 }
 
 // New returns a Service on pool, the request pool (every query runs through
@@ -106,6 +109,7 @@ func New(cfg config.Config, pool *pgxpool.Pool) *Service {
 		hasher:       NewHasher(cfg.Argon2Concurrency),
 		limiter:      NewLimiter(cfg.LoginRatePerMin, time.Minute),
 		resetLimiter: NewLimiter(cfg.ResetRatePerMin, time.Minute),
+		reauthFails:  NewLimiter(MaxReauthFailures-1, ReauthFailureWindow),
 	}
 }
 
@@ -250,7 +254,7 @@ func (s *Service) startSession(ctx context.Context, acct dbq.Account, c Client, 
 		}
 		row, err := q.CreateSession(ctx, dbq.CreateSessionParams{
 			ID: db.NewID(), AccountID: acct.ID, TokenHash: hash, ExpiresAt: sess.ExpiresAt,
-			ActiveOrgID: orgPtr(actor.ActiveOrgID), Ip: c.IP, UserAgent: userAgent(c.UserAgent), Now: now,
+			ActiveOrgID: uuidPtr(actor.ActiveOrgID), Ip: c.IP, UserAgent: userAgent(c.UserAgent), Now: now,
 		})
 		if err != nil {
 			return err
@@ -402,6 +406,11 @@ func (s *Service) EndSession(ctx context.Context, token string) error {
 	}
 	return db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) error {
 		q := dbq.New(tx)
+		// The impersonations this session parents end with it (an admin's
+		// logout), each audited.
+		if _, err := EndImpersonations(ctx, tx, dbq.DeleteImpersonationsEndingParams{ParentTokenHash: hashToken(token)}, "logout"); err != nil {
+			return err
+		}
 		row, err := q.DeleteSessionByTokenHash(ctx, hashToken(token))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
@@ -409,8 +418,8 @@ func (s *Service) EndSession(ctx context.Context, token string) error {
 		if err != nil {
 			return err
 		}
-		if row.ImpersonatorID != nil && row.ActiveOrgID != nil {
-			return auditImpersonationEnd(ctx, tx, *row.ImpersonatorID, *row.ActiveOrgID, row.AccountID, row.ID, "logout")
+		if row.ImpersonatorID != nil {
+			return auditImpersonationEnd(ctx, tx, dbq.DeleteImpersonationsEndingRow(row), "logout")
 		}
 		return insertAudit(ctx, q, &row.AccountID, "auth.logout", &row.AccountID, map[string]any{"session": row.ID})
 	})
@@ -426,7 +435,7 @@ func actorOf(a dbq.Account, activeOrg uuid.UUID) Actor {
 	}
 }
 
-func orgPtr(id uuid.UUID) *uuid.UUID {
+func uuidPtr(id uuid.UUID) *uuid.UUID {
 	if id == uuid.Nil {
 		return nil
 	}

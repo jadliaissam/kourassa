@@ -18,7 +18,9 @@ export function ImpersonationBanner() {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const toast = useToast()
-  const me = useQuery(meQuery).data
+  // Observe only: signed-in routes load /me in their guards, and public pages
+  // (login, invite, reset) must not pay a request for a banner they never show.
+  const me = useQuery({ ...meQuery, enabled: false }).data
   const stop = useMutation({
     // The impersonated account's id is read before /me changes.
     mutationFn: async (professorId: string) => ({ admin: await stopImpersonation(queryClient), professorId }),

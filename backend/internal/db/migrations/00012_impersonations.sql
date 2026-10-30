@@ -4,6 +4,10 @@
 -- identity again (password now, Google later); starting an impersonation
 -- needs one within the last 5 minutes and spends it.
 --
+-- sessions.parent_session_id: an impersonation session's parent is the
+-- admin's own session; deleting the parent (logout, device revoke, reset,
+-- the sweeper's expiry purge) deletes the impersonation with it.
+--
 -- impersonations: one row per started impersonation, kept for good like the
 -- audit log (no foreign keys, so deleting an account never touches it). The
 -- reason is free text typed by the admin, which audit_log.meta must not hold
@@ -12,6 +16,8 @@
 
 -- +goose Up
 ALTER TABLE sessions ADD COLUMN reauthenticated_at timestamptz;
+ALTER TABLE sessions ADD COLUMN parent_session_id uuid REFERENCES sessions (id) ON DELETE CASCADE;
+CREATE INDEX sessions_parent_idx ON sessions (parent_session_id) WHERE parent_session_id IS NOT NULL;
 
 CREATE TABLE impersonations (
   id         uuid PRIMARY KEY,
@@ -33,4 +39,5 @@ CREATE POLICY admin_only ON impersonations TO kourassa_app
 
 -- +goose Down
 DROP TABLE impersonations;
+ALTER TABLE sessions DROP COLUMN parent_session_id;
 ALTER TABLE sessions DROP COLUMN reauthenticated_at;

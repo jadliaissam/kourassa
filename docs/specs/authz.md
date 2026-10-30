@@ -53,7 +53,8 @@ As a backstop in the database, `Actor.Scope()` sets `db.Scope.ReadOnly` for an
 impersonating actor, so `db.InTx` opens a `READ ONLY` transaction and Postgres
 rejects any write (SQLSTATE 25006), including a "read that writes" that slipped
 past the route classification; `httpx.Handle` and the WS dispatcher answer it
-`403 read_only_impersonation` (logged as an error). Anything legitimately written during
+`403 read_only_impersonation` through `authz.ReadOnlyRefusal` (logged as an error;
+the neutral `403 read_only` for an actor that is not impersonating). Anything legitimately written during
 impersonation (the audit trail of the support session, M0-T20) uses its own
 non-read-only scope. An impersonation session never slides: it ends at its fixed
 expiry.

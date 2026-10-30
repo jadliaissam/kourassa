@@ -252,7 +252,7 @@ function ProfessorDetail({ data }: { data: { professor: Professor; orgs: Members
           { key: 'since', header: t('professor.since'), cell: (m) => fmt.date(m.since, 'medium') },
           {
             key: 'actions',
-            header: t('invites.col.actions'),
+            header: t('professor.col.actions'),
             align: 'end',
             // Read-only impersonation: the only way to see the professor's academic data.
             cell: (m) =>

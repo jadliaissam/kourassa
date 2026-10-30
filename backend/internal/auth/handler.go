@@ -68,7 +68,7 @@ type accountView struct {
 func viewOf(a Actor) map[string]accountView {
 	return map[string]accountView{"account": {
 		ID: a.AccountID, Kind: a.Kind, Email: a.Email, DisplayName: a.DisplayName,
-		Locale: a.Locale, Theme: a.Theme, ActiveOrgID: orgPtr(a.ActiveOrgID), ImpersonatorID: orgPtr(a.ImpersonatorID),
+		Locale: a.Locale, Theme: a.Theme, ActiveOrgID: uuidPtr(a.ActiveOrgID), ImpersonatorID: uuidPtr(a.ImpersonatorID),
 	}}
 }
 
