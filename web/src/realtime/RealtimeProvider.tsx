@@ -31,10 +31,16 @@ export function RealtimeProvider({ socket, children }: { socket: SocketClient; c
   )
 }
 
+// The live region stays mounted and only the pill comes and goes: screen
+// readers announce content inserted into an existing region, not a new one.
 function OfflineBannerSlot() {
   const { status } = useSocketState()
-  // Remounted (timer restarted) every time the socket goes offline again.
-  return status === 'offline' ? <OfflineBanner /> : null
+  return (
+    <div data-testid="offline-status" role="status" className="pointer-events-none fixed inset-x-0 top-2 z-50 flex justify-center px-4">
+      {/* Remounted (timer restarted) every time the socket goes offline again. */}
+      {status === 'offline' && <OfflineBanner />}
+    </div>
+  )
 }
 
 /** "Offline — reconnecting…": a thin pill at the top of the screen, after OFFLINE_BANNER_DELAY_MS. */
@@ -49,18 +55,12 @@ function OfflineBanner() {
 
   if (!shown) return null
   return (
-    <div
+    <p
       data-testid="offline-banner"
-      role="status"
-      className="pointer-events-none fixed inset-x-0 top-2 z-50 flex justify-center px-4"
+      className="flex animate-fade-in items-center gap-2 rounded-full border border-warning-fg/30 bg-warning-subtle px-3 py-1 text-xs font-medium text-warning-fg shadow-md motion-reduce:animate-none"
     >
-      <p
-        data-testid="offline-banner-text"
-        className="flex animate-fade-in items-center gap-2 rounded-full border border-warning-fg/30 bg-warning-subtle px-3 py-1 text-xs font-medium text-warning-fg shadow-md motion-reduce:animate-none"
-      >
-        <span data-testid="offline-banner-dot" aria-hidden="true" className="size-2 rounded-full bg-warning-fg" />
-        {t('realtime.offline')}
-      </p>
-    </div>
+      <span data-testid="offline-banner-dot" aria-hidden="true" className="size-2 rounded-full bg-warning-fg" />
+      <span data-testid="offline-banner-text">{t('realtime.offline')}</span>
+    </p>
   )
 }

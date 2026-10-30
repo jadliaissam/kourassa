@@ -46,3 +46,23 @@ test('a refused write puts the previous value back and refetches', async () => {
   expect(queryClient.getQueryData(['answers'])).toEqual({ q1: 'a' })
   expect(invalidate).toHaveBeenCalledWith({ queryKey: ['answers'] })
 })
+
+test('a refusal while another write on the key is pending keeps the cache and only refetches', async () => {
+  const { socket, sockets, queryClient } = setup()
+  const invalidate = vi.spyOn(queryClient, 'invalidateQueries')
+  const first = sendOptimistic(socket, queryClient, write('b')).catch((e: unknown) => e)
+  const second = sendOptimistic(socket, queryClient, write('c'))
+  await vi.waitFor(() => expect(sockets.last.sent).toHaveLength(2))
+  expect(queryClient.getQueryData(['answers'])).toEqual({ q1: 'c' })
+
+  // The first is refused: its snapshot ({q1: 'a'}) would undo the second write.
+  sockets.last.receive({ type: 'ack', id: 'm1', ok: false, error: { code: 'forbidden' } })
+  expect(await first).toMatchObject({ code: 'forbidden' })
+  expect(queryClient.getQueryData(['answers'])).toEqual({ q1: 'c' })
+  expect(invalidate).toHaveBeenCalledWith({ queryKey: ['answers'] })
+
+  // The second, refused too and now alone, rolls back to its own snapshot.
+  sockets.last.receive({ type: 'ack', id: 'm2', ok: false, error: { code: 'forbidden' } })
+  await expect(second).rejects.toMatchObject({ code: 'forbidden' })
+  expect(queryClient.getQueryData(['answers'])).toEqual({ q1: 'b' })
+})

@@ -88,6 +88,14 @@ interface Pending {
   resolve: (data: unknown) => void
   reject: (err: SocketError) => void
   timer?: ReturnType<typeof setTimeout>
+  /** A resend asked for by an `in_progress` or `rate_limited` ack. */
+  retryTimer?: ReturnType<typeof setTimeout>
+}
+
+interface ClientMessage {
+  id: string
+  type: string
+  data: unknown
 }
 
 interface ServerMessage {
@@ -101,8 +109,15 @@ interface ServerMessage {
   error?: { code?: unknown; message?: unknown } | null
 }
 
-/** Wait before resending a message whose first copy still runs (`in_progress`). */
-const IN_PROGRESS_RETRY_MS = 1000
+/** Wait before resending a message whose first copy still runs (`in_progress`) or that hit the rate limit. */
+const RETRY_MS = 1000
+
+/**
+ * Outgoing pace, under the server's per-connection limit (burst 20, then
+ * 10/s; the resume counts too): a burst of 15, then one message per 100 ms.
+ */
+const SEND_BURST = 15
+const SEND_INTERVAL_MS = 100
 
 function defaultUrl(): string {
   const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
@@ -124,10 +139,10 @@ export class SocketClient {
   private listeners = new Set<() => void>()
 
   private ws: WebSocketLike | null = null
+  /** Bumped by start and stop: async results of an earlier run (checkSession) are dropped. */
+  private run = 0
   /** The current socket got its first `subscribed`. */
   private subscribed = false
-  /** The socket reached `online` at least once since start: later connects refetch what they cannot resume. */
-  private everOnline = false
   private attempt = 0
   private reconnectTimer?: ReturnType<typeof setTimeout>
 
@@ -139,6 +154,11 @@ export class SocketClient {
   private resume: { id: string; topics: Set<string> } | null = null
 
   private pending = new Map<string, Pending>()
+  /** Messages waiting for a send token, and the token bucket (per connection, like the server's). */
+  private outbox: ClientMessage[] = []
+  private tokens = SEND_BURST
+  private refilledAt = 0
+  private flushTimer?: ReturnType<typeof setTimeout>
 
   constructor(opts: SocketClientOptions) {
     this.queryClient = opts.queryClient
@@ -175,6 +195,7 @@ export class SocketClient {
   /** Connects (signed-in); a no-op while already running. */
   start() {
     if (this.state.status !== 'idle' && this.state.status !== 'ended') return
+    this.run++
     this.setState({ status: 'connecting' })
     window.addEventListener('online', this.onBrowserOnline)
     this.connect()
@@ -182,16 +203,21 @@ export class SocketClient {
 
   /** Disconnects and forgets everything (sign-out, account change). Pending messages fail with `stopped`. */
   stop() {
+    this.run++
+    this.halt('stopped')
+    this.attempt = 0
+    this.failAll('stopped', 'the socket was stopped')
+    this.setState({ status: 'idle' })
+  }
+
+  /** No more retries: closes the socket if any and forgets the seqs. */
+  private halt(reason: string) {
     window.removeEventListener('online', this.onBrowserOnline)
     clearTimeout(this.reconnectTimer)
     const ws = this.ws
     this.detach()
-    ws?.close(1000, 'stopped')
+    ws?.close(1000, reason)
     this.seqs.clear()
-    this.everOnline = false
-    this.attempt = 0
-    this.failAll('stopped', 'the socket was stopped')
-    this.setState({ status: 'idle' })
   }
 
   private detach() {
@@ -200,10 +226,14 @@ export class SocketClient {
     this.subscribed = false
     this.resume = null
     this.topics.clear()
+    this.outbox = []
+    clearTimeout(this.flushTimer)
+    this.flushTimer = undefined
   }
 
   private connect() {
     clearTimeout(this.reconnectTimer)
+    if (this.state.status === 'idle' || this.state.status === 'ended') return
     let opened = false
     let ws: WebSocketLike
     try {
@@ -236,9 +266,11 @@ export class SocketClient {
     // An upgrade refused with 401 never opens and carries no code we can
     // see: ask the API whether the session is still there.
     if (!opened && this.checkSession) {
+      const run = this.run
       this.checkSession().then(
         (valid) => {
-          if (!valid && this.state.status === 'offline') this.endSession()
+          // Not after a stop or a restart (account switch), and not once back online.
+          if (!valid && run === this.run && this.state.status === 'offline') this.endSession()
         },
         () => {}, // offline too: keep retrying
       )
@@ -246,10 +278,8 @@ export class SocketClient {
   }
 
   private endSession() {
-    window.removeEventListener('online', this.onBrowserOnline)
-    clearTimeout(this.reconnectTimer)
-    this.seqs.clear()
-    this.everOnline = false
+    // A retry socket may be in flight (the checkSession path): close it too.
+    this.halt('session ended')
     this.failAll('session_ended', 'the session ended')
     this.setState({ status: 'ended' })
     this.onSessionEnded()
@@ -309,6 +339,14 @@ export class SocketClient {
     this.registry.apply(event, this.queryClient)
   }
 
+  /** Refetches over REST; topics no longer subscribed are left out. */
+  private refetch(topics: string[]) {
+    this.registry.refetch(
+      topics.filter((t) => this.topics.has(t)),
+      this.queryClient,
+    )
+  }
+
   private onSubscribed(data: unknown) {
     const list = (data as { topics?: unknown } | null)?.topics
     const topics = Array.isArray(list) ? list.filter((t): t is string => typeof t === 'string') : []
@@ -319,40 +357,38 @@ export class SocketClient {
     if (this.subscribed) {
       // Topics changed on an open connection: the new ones start at the
       // server's current seq, so their data is refetched.
-      this.registry.refetch(
-        topics.filter((t) => !previous.has(t)),
-        this.queryClient,
-      )
+      this.refetch(topics.filter((t) => !previous.has(t)))
       return
     }
 
     this.subscribed = true
     this.attempt = 0
+    this.tokens = SEND_BURST
+    this.refilledAt = Date.now()
     const resumable = topics.filter((t) => isStoredTopic(t) && this.seqs.has(t))
     if (resumable.length > 0) {
       const id = this.newId()
       this.resume = { id, topics: new Set(resumable) }
       this.write({ id, type: 'resume', data: { topics: Object.fromEntries(resumable.map((t) => [t, this.seqs.get(t)!])) } })
     }
-    // After a drop, what cannot be resumed (ephemeral topics, stored ones
-    // with no event seen yet) may have changed meanwhile: refetch it.
-    if (this.everOnline) {
-      this.registry.refetch(
-        topics.filter((t) => !resumable.includes(t)),
-        this.queryClient,
-      )
-    }
-    this.everOnline = true
     // Unacked messages go again with their ids; the server's dedupe runs each once.
-    for (const [id, p] of this.pending) this.write({ id, type: p.type, data: p.data })
+    for (const [id, p] of this.pending) {
+      clearTimeout(p.retryTimer)
+      this.write({ id, type: p.type, data: p.data })
+    }
     this.setState({ status: 'online' })
+    // What cannot be resumed (ephemeral topics, stored ones with no event
+    // seen yet) may have changed since it was loaded or since the drop,
+    // including between a page's REST load and this subscribe: refetch it
+    // (only active queries actually reload).
+    this.refetch(topics.filter((t) => !resumable.includes(t)))
   }
 
   private onResync(topic: string, seq: number) {
     // Before the resume ack, the resume decides where the topic restarts.
     if (this.resume?.topics.has(topic)) return
     this.seqs.set(topic, seq)
-    this.registry.refetch([topic], this.queryClient)
+    this.refetch([topic])
   }
 
   private onAck(id: string, ok: boolean, data: unknown, error: ServerMessage['error']) {
@@ -360,25 +396,32 @@ export class SocketClient {
       const resumed = this.resume.topics
       this.resume = null
       if (ok) {
-        const ignored = (data as { ignored?: unknown } | null)?.ignored
-        if (Array.isArray(ignored)) for (const t of ignored) if (typeof t === 'string') this.seqs.delete(t)
-        // Topics listed in `resync` get a resync message next, with their seq.
+        // Ignored topics were not replayed: forget their seq and refetch the
+        // ones still subscribed. Topics listed in `resync` get a resync
+        // message next, with their seq.
+        const list = (data as { ignored?: unknown } | null)?.ignored
+        const ignored = Array.isArray(list) ? list.filter((t): t is string => typeof t === 'string') : []
+        for (const t of ignored) this.seqs.delete(t)
+        this.refetch(ignored)
       } else {
         // The resume failed (rate limit, database error): the topics went
         // on from the server's current seq; refetch them and follow live.
         for (const t of resumed) this.seqs.delete(t)
-        this.registry.refetch([...resumed], this.queryClient)
+        this.refetch([...resumed])
       }
       return
     }
     const p = this.pending.get(id)
     if (!p) return
     const code = typeof error?.code === 'string' ? error.code : 'internal'
-    if (!ok && code === 'in_progress') {
-      // The first copy (sent before a reconnect) is still running: ask again.
-      setTimeout(() => {
+    if (!ok && (code === 'in_progress' || code === 'rate_limited')) {
+      // The first copy (sent before a reconnect) is still running, or the
+      // server's bucket was empty: ask again until the message times out.
+      // While offline, the reconnect resends it anyway.
+      clearTimeout(p.retryTimer)
+      p.retryTimer = setTimeout(() => {
         if (this.pending.get(id) === p && this.subscribed) this.write({ id, type: p.type, data: p.data })
-      }, IN_PROGRESS_RETRY_MS)
+      }, RETRY_MS)
       return
     }
     this.settle(id)
@@ -417,23 +460,49 @@ export class SocketClient {
     const p = this.pending.get(id)
     if (!p) return
     clearTimeout(p.timer)
+    clearTimeout(p.retryTimer)
     this.pending.delete(id)
     this.setState({ pending: this.pending.size })
   }
 
   private failAll(code: string, message: string) {
     const all = [...this.pending.values()]
-    for (const p of all) clearTimeout(p.timer)
+    for (const p of all) {
+      clearTimeout(p.timer)
+      clearTimeout(p.retryTimer)
+    }
     this.pending.clear()
     this.setState({ pending: 0 })
     for (const p of all) p.reject(new SocketError(code, message))
   }
 
-  private write(msg: { id: string; type: string; data: unknown }) {
-    try {
-      this.ws?.send(JSON.stringify(msg))
-    } catch {
-      // Closing: the message stays pending and goes again on reconnect.
+  /** Queues a message for the current connection; `flush` sends it when the bucket allows. */
+  private write(msg: ClientMessage) {
+    if (!this.ws || this.outbox.some((m) => m.id === msg.id)) return
+    this.outbox.push(msg)
+    this.flush()
+  }
+
+  private flush() {
+    const now = Date.now()
+    this.tokens = Math.min(SEND_BURST, this.tokens + (now - this.refilledAt) / SEND_INTERVAL_MS)
+    this.refilledAt = now
+    while (this.outbox.length > 0 && this.tokens >= 1) {
+      const msg = this.outbox.shift()!
+      // Settled (timed out) while it waited: nothing to send.
+      if (msg.type !== 'resume' && !this.pending.has(msg.id)) continue
+      this.tokens--
+      try {
+        this.ws?.send(JSON.stringify(msg))
+      } catch {
+        // Closing: the message stays pending and goes again on reconnect.
+      }
+    }
+    if (this.outbox.length > 0 && this.flushTimer === undefined) {
+      this.flushTimer = setTimeout(() => {
+        this.flushTimer = undefined
+        this.flush()
+      }, SEND_INTERVAL_MS)
     }
   }
 }

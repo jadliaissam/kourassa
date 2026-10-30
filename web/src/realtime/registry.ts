@@ -42,9 +42,14 @@ export class EventRegistry {
     return () => this.refetches.delete(prefix)
   }
 
-  /** Applies one event; a type nobody registered is ignored (its seq still counts). */
+  /**
+   * Applies one event; a type nobody registered is ignored (its seq still
+   * counts). A handler that throws is logged: one bad patch must not stop the
+   * socket from following the other events.
+   */
   apply(event: SocketEvent, queryClient: QueryClient) {
-    this.patches.get(event.type)?.(event, queryClient)
+    const patch = this.patches.get(event.type)
+    if (patch) guarded(`event ${event.type}`, () => patch(event, queryClient))
   }
 
   /** Refetches topics, one call per handler (the fallback runs once for all unclaimed topics). */
@@ -56,7 +61,15 @@ export class EventRegistry {
       for (const [prefix, fn] of this.refetches) if (topic.startsWith(prefix)) handler = fn
       byHandler.set(handler, [...(byHandler.get(handler) ?? []), topic])
     }
-    for (const [handler, group] of byHandler) handler(group, queryClient)
+    for (const [handler, group] of byHandler) guarded(`refetch ${group.join(',')}`, () => handler(group, queryClient))
+  }
+}
+
+function guarded(what: string, fn: () => void) {
+  try {
+    fn()
+  } catch (err) {
+    console.error(`realtime: ${what} failed`, err)
   }
 }
 

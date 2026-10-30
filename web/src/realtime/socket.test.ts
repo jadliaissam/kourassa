@@ -82,7 +82,10 @@ test('a dropped connection goes offline, reconnects with backoff and resumes fro
   client.start()
   sockets.last.accept([USER, CLASS, SESSION])
   sockets.last.receive(event(USER, 10))
-  expect(refetched).toEqual([]) // nothing to refetch on the first connect
+  // Nothing to resume on the first connect: everything is refetched, in
+  // case it changed between the page's REST load and the subscribe.
+  expect(refetched).toEqual([[USER, CLASS, SESSION]])
+  refetched.length = 0
 
   sockets.last.drop()
   expect(client.getState().status).toBe('offline')
@@ -142,6 +145,7 @@ test('a resync message refetches the topic and continues from its seq', () => {
   client.start()
   const ws = sockets.last
   ws.accept([USER])
+  refetched.length = 0
   ws.receive(event(USER, 2))
   ws.receive({ type: 'resync', topic: USER, seq: 40 })
   expect(refetched).toEqual([[USER]])
@@ -155,6 +159,7 @@ test('a resume beyond the window: the resync that follows the ack sets the seq',
   client.start()
   sockets.last.accept([USER])
   sockets.last.receive(event(USER, 2))
+  refetched.length = 0
   sockets.last.drop()
   vi.runOnlyPendingTimers()
   const ws = sockets.last
@@ -176,19 +181,23 @@ test('topics the server ignored or refused to resume are refetched and no longer
   sockets.last.accept([USER, CLASS])
   sockets.last.receive(event(USER, 1))
   sockets.last.receive(event(CLASS, 1))
+  refetched.length = 0
 
   sockets.last.drop()
   vi.runOnlyPendingTimers()
   sockets.last.accept([USER, CLASS])
-  sockets.last.receive({ type: 'ack', id: 'm1', ok: true, data: { resync: [], ignored: [CLASS] } })
+  expect(refetched).toEqual([])
+  sockets.last.receive({ type: 'ack', id: 'm1', ok: true, data: { resync: [], ignored: [CLASS, 'class:99'] } })
+  // Ignored and still subscribed: refetched (class:99 is not ours).
+  expect(refetched).toEqual([[CLASS]])
 
   sockets.last.drop()
   vi.runOnlyPendingTimers()
   sockets.last.accept([USER, CLASS])
   expect(sockets.last.lastSent('resume')?.data).toEqual({ topics: { [USER]: 1 } })
-  expect(refetched).toEqual([[CLASS]])
+  expect(refetched).toEqual([[CLASS], [CLASS]])
   sockets.last.receive({ type: 'ack', id: 'm2', ok: false, error: { code: 'internal', message: 'boom' } })
-  expect(refetched).toEqual([[CLASS], [USER]])
+  expect(refetched).toEqual([[CLASS], [CLASS], [USER]])
 
   sockets.last.drop()
   vi.runOnlyPendingTimers()
@@ -200,6 +209,7 @@ test('topics changed on an open connection: new ones are refetched, dropped ones
   const { client, sockets, refetched } = setup()
   client.start()
   sockets.last.accept([USER, CLASS])
+  refetched.length = 0
   sockets.last.receive(event(CLASS, 3))
   sockets.last.receive({ type: 'subscribed', data: { topics: [USER, 'class:8'] } })
   expect(refetched).toEqual([['class:8']])
@@ -227,6 +237,7 @@ test('close 4000 reconnects at the first backoff step, resumes and refetches the
   client.start()
   sockets.last.accept([USER, SESSION])
   sockets.last.receive(event(USER, 1))
+  refetched.length = 0
   sockets.last.drop(CLOSE_RESYNC)
   expect(client.getState().status).toBe('offline')
   vi.advanceTimersByTime(100)
@@ -357,5 +368,106 @@ test('junk frames are ignored', () => {
   ws.receive({ type: 'thing.changed' }) // no topic
   ws.receive({ type: 'ack' }) // no id
   expect(applied).toEqual([])
+  expect(client.getState().status).toBe('online')
+})
+
+test('a resend after a reconnect is paced under the server limit, and rate_limited is asked again', async () => {
+  const { client, sockets } = setup()
+  client.start()
+  sockets.last.accept([USER])
+  sockets.last.receive(event(USER, 1))
+  sockets.last.drop()
+  const writes = Array.from({ length: 20 }, (_, i) => client.send('a', i, { timeoutMs: 10_000 }).catch((e: unknown) => e))
+  vi.advanceTimersByTime(100)
+  const ws = sockets.last
+  ws.accept([USER])
+  // The resume first, then the burst: 15 messages in all.
+  expect(ws.sent).toHaveLength(15)
+  expect(ws.sent[0]!.type).toBe('resume')
+  vi.advanceTimersByTime(100)
+  expect(ws.sent).toHaveLength(16)
+  vi.advanceTimersByTime(500)
+  expect(ws.sent).toHaveLength(21)
+  vi.advanceTimersByTime(1000)
+  expect(ws.sent).toHaveLength(21)
+
+  // The server refused two for its rate: they go again after a pause.
+  const [first, second] = [ws.sent[1]!, ws.sent[2]!]
+  ws.receive({ type: 'ack', id: first.id, ok: false, error: { code: 'rate_limited' } })
+  ws.receive({ type: 'ack', id: second.id, ok: false, error: { code: 'rate_limited' } })
+  vi.advanceTimersByTime(999)
+  expect(ws.sent).toHaveLength(21)
+  vi.advanceTimersByTime(1)
+  expect(ws.sent.slice(21)).toEqual([first, second])
+  ws.receive({ type: 'ack', id: first.id, ok: true, data: 'ok' })
+  await expect(writes[0]).resolves.toBe('ok')
+
+  // Refused until its timeout: then it fails with timeout and is not sent again.
+  for (let i = 0; i < 8; i++) {
+    ws.receive({ type: 'ack', id: second.id, ok: false, error: { code: 'rate_limited' } })
+    vi.advanceTimersByTime(1000)
+  }
+  expect(await writes[1]).toMatchObject({ code: 'timeout' })
+  const sent = ws.sent.length
+  vi.advanceTimersByTime(5000)
+  expect(ws.sent.slice(sent)).toEqual([])
+})
+
+test('a lost session found while a retry socket is in flight closes it and never reconnects', async () => {
+  let answer!: (valid: boolean) => void
+  const { client, sockets, onSessionEnded } = setup({ checkSession: () => new Promise((r) => (answer = r)) })
+  client.start()
+  sockets.last.drop() // never opened: the session is checked
+  vi.advanceTimersByTime(100)
+  expect(sockets.sockets).toHaveLength(2)
+  answer(false)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(client.getState().status).toBe('ended')
+  expect(onSessionEnded).toHaveBeenCalledOnce()
+  expect(sockets.last.closed).toEqual({ code: 1000, reason: 'session ended' })
+  sockets.last.drop() // its close arrives late: ignored
+  window.dispatchEvent(new Event('online'))
+  vi.advanceTimersByTime(60_000)
+  expect(sockets.sockets).toHaveLength(2)
+})
+
+test('a session check from before a restart cannot end the new run', async () => {
+  let answer!: (valid: boolean) => void
+  const { client, sockets, onSessionEnded } = setup({ checkSession: () => new Promise((r) => (answer = r)) })
+  client.start()
+  sockets.last.drop()
+  const stale = answer
+  client.stop()
+  client.start() // another account
+  sockets.last.drop()
+  stale(false)
+  await vi.advanceTimersByTimeAsync(0)
+  expect(client.getState().status).toBe('offline')
+  expect(onSessionEnded).not.toHaveBeenCalled()
+})
+
+test('a throwing handler is logged; the socket goes on, online before the refetch handlers run', () => {
+  const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+  const sockets = mockSockets()
+  const registry = new EventRegistry()
+  const applied: number[] = []
+  registry.on('bad', () => {
+    throw new Error('bad patch')
+  })
+  registry.on('good', (e) => applied.push(e.seq!))
+  let seenOnRefetch: { status: string; sent: number } | undefined
+  registry.onRefetch('user:', () => {
+    seenOnRefetch = { status: client.getState().status, sent: sockets.last.sent.length }
+    throw new Error('bad refetch')
+  })
+  const client = new SocketClient({ queryClient: new QueryClient(), registry, createSocket: sockets.create, newId: () => 'm1' })
+  client.start()
+  void client.send('a', 1).catch(() => {})
+  sockets.last.accept([USER])
+  expect(seenOnRefetch).toEqual({ status: 'online', sent: 1 })
+  sockets.last.receive({ type: 'bad', topic: USER, seq: 1 })
+  sockets.last.receive({ type: 'good', topic: USER, seq: 2 })
+  expect(applied).toEqual([2])
+  expect(error).toHaveBeenCalledTimes(2)
   expect(client.getState().status).toBe('online')
 })

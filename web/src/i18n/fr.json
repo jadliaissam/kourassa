@@ -240,7 +240,7 @@
   "professors.status.pending_deletion": "Suppression en cours",
   "professors.title": "Professeurs",
   "realtime.offline": "Hors ligne — reconnexion…",
-  "reset.again":"Demander un nouveau lien",
+  "reset.again": "Demander un nouveau lien",
   "reset.error.expired": "Ce lien a expiré (30 minutes). Demandez un nouveau lien.",
   "reset.error.not_found": "Ce lien n'est pas valide. Demandez un nouveau lien.",
   "reset.error.used": "Ce lien a déjà servi. Demandez un nouveau lien si besoin.",

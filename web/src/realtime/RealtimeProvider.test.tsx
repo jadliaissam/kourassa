@@ -36,15 +36,18 @@ test('a dropped connection shows the offline banner; the reconnect hides it and 
     await waitFor(() => expect(sockets.sockets.length).toBeGreaterThan(1))
     act(() => sockets.last.drop())
     const banner = await screen.findByTestId('offline-banner', {}, { timeout: OFFLINE_BANNER_DELAY_MS + 1000 })
-    expect(banner).toHaveAttribute('role', 'status')
+    const region = screen.getByTestId('offline-status')
+    expect(region).toHaveAttribute('role', 'status')
+    expect(region).toContainElement(banner)
     expect(banner).toHaveTextContent('Hors ligne — reconnexion…')
-    expectEveryElementHasTestId(banner)
+    expectEveryElementHasTestId(region)
 
     // The server is back for the retry in flight.
     const ws = sockets.last
     expect(ws.closed).toBeNull()
     act(() => ws.accept([TOPIC]))
     expect(screen.queryByTestId('offline-banner')).not.toBeInTheDocument()
+    expect(screen.getByTestId('offline-status')).toBeEmptyDOMElement()
     const resume = ws.lastSent('resume')!
     expect(resume.data).toEqual({ topics: { [TOPIC]: 5 } })
     act(() => {
@@ -81,4 +84,12 @@ test('signing out closes the socket', async () => {
   await screen.findByTestId('login-form')
   expect(sockets.last.closed).toEqual({ code: 1000, reason: 'stopped' })
   expect(sockets.sockets).toHaveLength(1)
+})
+
+test('under StrictMode exactly one socket stays open', async () => {
+  fakeApi({ account: ADMIN })
+  const { sockets } = renderApp('/admin', { strict: true })
+  await screen.findByTestId('admin-shell')
+  await waitFor(() => expect(sockets.sockets.length).toBeGreaterThan(0))
+  expect(sockets.sockets.filter((s) => !s.closed)).toHaveLength(1)
 })
