@@ -155,14 +155,16 @@ func TestLoadInvalidMailer(t *testing.T) {
 		"smtp without host":     {map[string]string{"MAILER": "smtp", "SMTP_FROM": "a@example.test"}, "SMTP_HOST"},
 		"smtp without from":     {map[string]string{"MAILER": "smtp", "SMTP_HOST": "h"}, "SMTP_FROM"},
 		"username only":         {map[string]string{"MAILER": "smtp", "SMTP_HOST": "h", "SMTP_FROM": "a@example.test", "SMTP_USERNAME": "u"}, "SMTP_USERNAME"},
-		"password only":         {map[string]string{"SMTP_PASSWORD": "p"}, "SMTP_USERNAME"},
-		"bad from":              {map[string]string{"SMTP_FROM": "not an address"}, "SMTP_FROM"},
-		"from with newline":     {map[string]string{"SMTP_FROM": "a@example.test\nBcc: x@example.test"}, "SMTP_FROM"},
-		"host with a slash":     {map[string]string{"SMTP_HOST": "smtp://h"}, "SMTP_HOST"},
+		"password only":         {map[string]string{"MAILER": "smtp", "SMTP_HOST": "h", "SMTP_FROM": "a@example.test", "SMTP_PASSWORD": "p"}, "SMTP_USERNAME"},
+		"bad from":              {map[string]string{"MAILER": "smtp", "SMTP_HOST": "h", "SMTP_FROM": "not an address"}, "SMTP_FROM"},
+		"from with newline":     {map[string]string{"MAILER": "smtp", "SMTP_HOST": "h", "SMTP_FROM": "a@example.test\nBcc: x@example.test"}, "SMTP_FROM"},
+		"host with a slash":     {map[string]string{"MAILER": "smtp", "SMTP_HOST": "smtp://h", "SMTP_FROM": "a@example.test"}, "SMTP_HOST"},
 		"port out of range":     {map[string]string{"SMTP_PORT": "70000"}, "SMTP_PORT"},
 		"port not a number":     {map[string]string{"SMTP_PORT": "smtp"}, "SMTP_PORT"},
 		"smtp settings are ok":  {smtp, ""},
 		"log with junk is fine": {map[string]string{"MAILER": "log", "SMTP_HOST": "h"}, ""},
+		// Production had SMTP_USERNAME set alone (no mailer yet); the default log mailer must start.
+		"log ignores half-set credentials": {map[string]string{"SMTP_USERNAME": "u", "SMTP_HOST": "smtp://h", "SMTP_FROM": "not an address"}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			setRequired(t)

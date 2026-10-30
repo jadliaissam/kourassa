@@ -155,19 +155,19 @@ func (l *loader) checkMailer(c *Config) {
 		if c.SMTPFrom == "" {
 			l.fail("SMTP_FROM", errors.New("required when MAILER=smtp"))
 		}
+		if strings.ContainsAny(c.SMTPHost, " \t\r\n/@") {
+			l.fail("SMTP_HOST", errors.New("must be a host name or IP address"))
+		}
+		if (c.SMTPUsername == "") != (c.SMTPPassword == "") {
+			l.fail("SMTP_USERNAME", errors.New("SMTP_USERNAME and SMTP_PASSWORD must be set together"))
+		}
+		if c.SMTPFrom != "" {
+			if _, err := mail.ParseAddress(c.SMTPFrom); err != nil || strings.ContainsAny(c.SMTPFrom, "\r\n") {
+				l.fail("SMTP_FROM", errors.New("must be an email address such as no-reply@example.test or Name <no-reply@example.test>"))
+			}
+		}
 	default:
 		l.fail("MAILER", fmt.Errorf("must be %q or %q", MailerLog, MailerSMTP))
-	}
-	if strings.ContainsAny(c.SMTPHost, " \t\r\n/@") {
-		l.fail("SMTP_HOST", errors.New("must be a host name or IP address"))
-	}
-	if (c.SMTPUsername == "") != (c.SMTPPassword == "") {
-		l.fail("SMTP_USERNAME", errors.New("SMTP_USERNAME and SMTP_PASSWORD must be set together"))
-	}
-	if c.SMTPFrom != "" {
-		if _, err := mail.ParseAddress(c.SMTPFrom); err != nil || strings.ContainsAny(c.SMTPFrom, "\r\n") {
-			l.fail("SMTP_FROM", errors.New("must be an email address such as no-reply@example.test or Name <no-reply@example.test>"))
-		}
 	}
 }
 
