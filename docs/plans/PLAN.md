@@ -1250,3 +1250,7 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 - **User:** "remove this on login screen Cours, présence et notes pour votre établissement."
 - **Decisions:** the teal/blue look (Round 12) is replaced by smsgate's palette (violet-indigo brand, cool ink neutrals, emerald/amber/rose) and shadows; many small animations (120–300 ms); animations only through Tailwind (`@theme` keyframes + utilities, no JS animation library, no inline style animation), reduced motion honored. **Applied to ROADMAP.md:** §2.7 look-and-feel and animation rules; new task M0-T08a (visual refresh) before M0-T10; traceability row; M0-T07 font item ticked.
 
+## Round 74 — Looser size and memory limits
+- **User:** "ease the bundles limit for backend and frontend"; answers: frontend **350 KB JS / 60 KB CSS** gzip for the app shell (was 200/40), backend **`GOMEMLIMIT` 400MiB** (was 200MiB). The backend had no bundle or binary-size gate; its only limit was the Go memory limit.
+- **Done:** `web/scripts/check-bundle.mjs` and ROADMAP §2.7/§2.2 updated; `GOMEMLIMIT=400MiB` set on CapRover `kourassa-api` on 2026-10-30 (full definition read and sent back; the other 28 env vars and the deploy token checked unchanged; API healthy within seconds).
+
