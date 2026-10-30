@@ -88,6 +88,18 @@ test('a professor already signed in as the invited address goes straight to the 
   expect(app.router.state.location.pathname).toBe('/workspace/org-a')
 })
 
+test('signed in as another account: sign out first, then join as the invited address', async () => {
+  const other: Account = { ...PROFESSOR, email: 'someone.else@univ.test', active_org_id: 'org-a' }
+  const { bodies } = inviteBackend(() => json(200, { invite: link({ has_account: true }) }), { result: 'sign_in', account: other })
+  renderApp('/invite#tok-9')
+
+  expect(await screen.findByTestId('invite-other-message')).toHaveTextContent('someone.else@univ.test')
+  expect(screen.queryByTestId('invite-submit')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('invite-other-logout'))
+  expect(await screen.findByTestId('invite-existing')).toBeInTheDocument()
+  expect(bodies).toEqual([])
+})
+
 test.each([
   ['invite_expired', 410, 'a expiré'],
   ['invite_revoked', 410, 'annulée ou remplacée'],
@@ -163,6 +175,15 @@ describe('workspace and org switcher', () => {
     workspaceBackend([ORG_A], 'org-a')
     renderApp('/workspace/org-x')
     expect(await screen.findByTestId('not-found-title')).toBeInTheDocument()
+  })
+
+  test('hovering a link to another org does not switch it', async () => {
+    const switches = workspaceBackend([ORG_A, ORG_B], null)
+    renderApp('/workspace')
+    fireEvent.mouseEnter(await screen.findByTestId('workspace-pick-um5'))
+    fireEvent.focus(screen.getByTestId('workspace-pick-um5'))
+    await new Promise((r) => setTimeout(r, 100))
+    expect(switches).toEqual([])
   })
 
   test('two orgs and none chosen: the professor picks one', async () => {

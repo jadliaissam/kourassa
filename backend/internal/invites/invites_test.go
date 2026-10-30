@@ -573,3 +573,71 @@ func TestAcceptReactivatesAndRefuses(t *testing.T) {
 		t.Errorf("refused acceptances created %d accounts (%v)", n, err)
 	}
 }
+
+// The key property: a link for an address that already has an account never
+// sets a password on it, whatever the request carries.
+func TestAcceptNeverTouchesAnExistingAccount(t *testing.T) {
+	f := newFixture(t)
+	a, b := f.world.A, f.world.B
+	ctx := context.Background()
+	var before string
+	if err := f.owner.QueryRow(ctx, `SELECT coalesce(password_hash, '') FROM accounts WHERE id = $1`, b.Professor.ID).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	f.admin("POST", path(a.Org.ID), `{"email":"`+b.Professor.Email+`"}`)
+	rec := f.accept(f.token(t), "Attacker", "attacker-password-123")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), invites.AcceptedSignIn) {
+		t.Fatalf("accept: %d %s", rec.Code, rec.Body)
+	}
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == auth.CookieName && c.Value != "" {
+			t.Error("a session was started for an existing account")
+		}
+	}
+	var after, name string
+	if err := f.owner.QueryRow(ctx, `SELECT coalesce(password_hash, ''), display_name FROM accounts WHERE id = $1`, b.Professor.ID).Scan(&after, &name); err != nil {
+		t.Fatal(err)
+	}
+	if after != before || name == "Attacker" {
+		t.Errorf("the existing account changed: hash changed %v, name %q", after != before, name)
+	}
+	if rec := f.as(nil, "POST", "/app/auth/login", `{"email":"`+b.Professor.Email+`","password":"attacker-password-123"}`); rec.Code == http.StatusOK {
+		t.Error("the password sent with the invite logs in")
+	}
+}
+
+func TestAcceptRefusesNonProfessorsAndDisabled(t *testing.T) {
+	f := newFixture(t)
+	a, b := f.world.A, f.world.B
+	ctx := context.Background()
+	// Invited while active, then disabled before accepting.
+	f.admin("POST", path(a.Org.ID), `{"email":"`+b.Professor.Email+`"}`)
+	tok := f.token(t)
+	if _, err := f.owner.Exec(ctx, `UPDATE accounts SET status = 'disabled' WHERE id = $1`, b.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.accept(tok, "", ""); errCode(rec) != "account_disabled" {
+		t.Errorf("disabled: %d %s", rec.Code, rec.Body)
+	}
+	// An invite created for an address that later became the admin's.
+	f.admin("POST", path(a.Org.ID), `{"email":"future-admin@univ.test"}`)
+	tok = f.token(t)
+	if _, err := f.owner.Exec(ctx, `UPDATE accounts SET email = 'future-admin@univ.test' WHERE id = $1`, f.world.Admin.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.accept(tok, "", ""); errCode(rec) != "not_a_professor" {
+		t.Errorf("admin address: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestNewAccountTakesTheInviteLanguage(t *testing.T) {
+	f := newFixture(t)
+	f.admin("POST", path(f.world.A.Org.ID), `{"email":"arabe@univ.test","locale":"ar"}`)
+	if rec := f.accept(f.token(t), "أستاذة", "long-enough-pw"); rec.Code != http.StatusOK {
+		t.Fatalf("accept: %d %s", rec.Code, rec.Body)
+	}
+	var locale string
+	if err := f.owner.QueryRow(context.Background(), `SELECT locale FROM accounts WHERE email = 'arabe@univ.test'`).Scan(&locale); err != nil || locale != "ar" {
+		t.Errorf("account locale %q %v, want ar", locale, err)
+	}
+}

@@ -4,7 +4,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { Preferences } from '../app/Preferences'
-import { meQuery } from '../auth/session'
+import { logout, meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { readLocaleCookie } from '../i18n/locale'
 import type { MessageKey } from '../i18n/messages'
@@ -13,6 +13,7 @@ import { Button } from '../ui/Button'
 import { Input } from '../ui/Input'
 import { MIN_PASSWORD } from '../workspace/password'
 import { acceptInvite, lookupInvite, type AcceptResult, type InviteLink } from '../workspace/invite-api'
+import { myOrgsQuery } from '../workspace/workspace-api'
 
 const LINK_ERRORS: Record<string, MessageKey> = {
   invite_not_found: 'inviteAccept.error.not_found',
@@ -87,6 +88,7 @@ function InviteForm({ token, link }: { token: string; link: InviteLink }) {
     mutationFn: () => acceptInvite(token, name.trim(), password),
     onSuccess: async (r: AcceptResult) => {
       const to = `/workspace/${r.org_id}`
+      void queryClient.invalidateQueries({ queryKey: myOrgsQuery.queryKey })
       if (r.result === 'signed_in') {
         await queryClient.invalidateQueries({ queryKey: meQuery.queryKey })
         void navigate({ to: '/workspace/$orgId', params: { orgId: r.org_id }, replace: true })
@@ -97,7 +99,10 @@ function InviteForm({ token, link }: { token: string; link: InviteLink }) {
       }
     },
   })
+  const signOut = useMutation({ mutationFn: () => logout(queryClient) })
   const err = accept.error
+  // Signed in as another account: joining must happen as the invited address.
+  const otherAccount = me && me.email.toLowerCase() !== link.email.toLowerCase() ? me : null
   const fieldErr = (code: string) => (isApiError(err) && err.code === code ? t(linkError(err)) : undefined)
 
   const submit = (e: FormEvent) => {
@@ -108,6 +113,19 @@ function InviteForm({ token, link }: { token: string; link: InviteLink }) {
     }
     setMismatch(false)
     if (!accept.isPending) accept.mutate()
+  }
+
+  if (otherAccount) {
+    return (
+      <div data-testid="invite-other" className="flex flex-col gap-4">
+        <p data-testid="invite-other-message" className="text-sm">
+          {t('inviteAccept.otherAccount', { org: link.org_name, other: `\u2068${otherAccount.email}\u2069`, email: `\u2068${link.email}\u2069` })}
+        </p>
+        <Button testId="invite-other-logout" loading={signOut.isPending} onClick={() => signOut.mutate()}>
+          {t('inviteAccept.signOutFirst')}
+        </Button>
+      </div>
+    )
   }
 
   return (

@@ -545,7 +545,10 @@ func (s *Service) HandleAccept(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	var acct dbq.Account
-	scope := db.Scope{OrgID: first.OrgID, Role: db.RoleProfessor}
+	// The invite's org only: org isolation covers the invite, membership and
+	// audit rows, and accounts allow inserting a global professor from any
+	// scope. No role, so no role-based policy (student accounts) applies.
+	scope := db.Scope{OrgID: first.OrgID}
 	err = db.InTx(ctx, s.pool, scope, func(tx pgx.Tx) error {
 		q := dbq.New(tx)
 		f, err := Lookup(ctx, tx, in.Token, s.now())
@@ -574,8 +577,13 @@ func (s *Service) HandleAccept(w http.ResponseWriter, r *http.Request) error {
 			now := s.now()
 			acct, err = q.CreatePasswordAccount(ctx, dbq.CreatePasswordAccountParams{
 				ID: db.NewID(), Kind: db.RoleProfessor, Email: inv.Email, EmailVerifiedAt: &now,
-				PasswordHash: &hash, DisplayName: in.DisplayName,
+				PasswordHash: &hash, DisplayName: in.DisplayName, Locale: &inv.Locale,
 			})
+			var pe *pgconn.PgError
+			if errors.As(err, &pe) && pe.Code == "23505" {
+				// The same address accepted another org's invite at the same moment.
+				return httpx.Conflict("account_changed", "reload the invite page")
+			}
 			if err != nil {
 				return err
 			}

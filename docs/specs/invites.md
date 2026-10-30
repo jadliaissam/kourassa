@@ -30,7 +30,22 @@ Org page → "Professeurs invités" → `/admin/orgs/$orgId/invites`: filter ope
 ## Production check
 There is no Playwright journey that creates invites: each one sends a real email through the production SMTP account, after every deploy and nightly. The flow is covered by the Go tests (email queued, link states, resend/revoke) and Vitest; delivery was checked by hand once (see ROADMAP M0-T12).
 
-## For M0-T13 (acceptance)
+## Acceptance (M0-T13)
+`POST /public/invites/accept {token, display_name?, password?}` (Public, rate-limited with the lookup, 30/min per IP). The lookup also returns `has_account` (the address already has a global account).
+- A first read-only lookup gives the org and whether a password is needed; a new password is hashed **outside** the transaction (argon2id is slow on purpose).
+- The write transaction runs in the invite's org scope (`Role: professor`, no account): it looks the token up again, locks the row with `GetInviteForUpdate` and re-derives the status, then:
+  - **no account:** creates a professor account (`email_verified_at` = now: the link reached the inbox; name 1–100 characters, password per `auth.ValidatePassword`), adds the membership, signs the professor in with that org active (`StartSessionInOrg`, session cookie) → `{result: "signed_in", org_id}`;
+  - **existing professor:** never touches the account (no password is set over it); adds the membership or re-activates a disabled one (upsert) → `{result: "sign_in", org_id}`; they sign in as usual;
+  - non-professor or disabled account → `409 not_a_professor` / `account_disabled`; an account that appeared or vanished between the two looks → `409 account_changed`;
+  - marks the invite accepted; audit `invite.accepted` (meta: account id, `new_account`).
+- Errors of the link itself are those of the lookup (`404`, `410 invite_expired|invite_revoked|invite_used|invite_org_archived`).
+
+Web: `/invite#<token>` (public) reads the token from the fragment, adopts the invite's language when the visitor has not chosen one, then shows a name + password form (new address) or a "Rejoindre" button (existing account). After accepting, a new professor lands in `/workspace/<org>` signed in; an existing one goes there if already signed in as that address, else to `/login?returnTo=/workspace/<org>`.
+
+## Testing with a mail catcher
+`MAILER=dir` with `MAILER_DIR=<dir>` writes each email as a JSON file (mode 0600) instead of sending it: for development and the end-to-end tests only. `e2e/tests/invite-accept.spec.ts` (accept, join a second org, switch) reads the invite links from it and runs only when `E2E_MAIL_DIR` points at that directory; against production (real SMTP) it is skipped, and the acceptance is checked by hand with a real mailbox.
+
+## Notes kept from M0-T12 for the acceptance
 - Call `invites.Lookup(ctx, tx, token, now)` inside the acceptance's write transaction, then lock the row with `GetInviteForUpdate` in the scope of the returned org and re-derive its status there; a lookup's result is valid only for its own transaction.
 - Accepting for an existing professor adds the membership, or re-activates a `disabled` one (an upsert on `(org_id, professor_id)`), and sets `accepted_at`. Rate-limit the acceptance POST like the lookup.
 

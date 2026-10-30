@@ -45,7 +45,8 @@ test('a professor accepts an invite, joins a second org and switches between the
 
   // A new professor, in a separate browser (no admin session).
   const prof = await (await browser.newContext()).newPage()
-  await prof.goto(`/invite#${await invite(page, orgA, email)}`)
+  const firstToken = await invite(page, orgA, email)
+  await prof.goto(`/invite#${firstToken}`)
   await expect(prof.getByTestId('invite-intro')).toContainText('E2E Invite A')
   await prof.getByTestId('invite-name').fill('E2E Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
@@ -66,7 +67,7 @@ test('a professor accepts an invite, joins a second org and switches between the
   await expect(prof).toHaveURL(new RegExp(`/workspace/${orgA}$`))
   await expect(prof.getByTestId('classes-header-description')).toHaveText('E2E Invite A')
 
-  // The used link no longer works.
-  await prof.goto('/invite#not-a-real-token')
-  await expect(prof.getByTestId('invite-error')).toBeVisible()
+  // The first link, once used, no longer works.
+  await prof.goto(`/invite#${firstToken}`)
+  await expect(prof.getByTestId('invite-error')).toContainText('déjà été acceptée')
 })

@@ -25,5 +25,6 @@ export async function switchOrg(queryClient: QueryClient, orgId: string): Promis
   const { account } = await api.post<{ account: Account }>('/app/me/active-org', { org_id: orgId })
   queryClient.removeQueries({ predicate: (q) => q.queryKey[0] !== 'me' })
   queryClient.setQueryData(meQuery.queryKey, account)
+  void queryClient.invalidateQueries({ queryKey: myOrgsQuery.queryKey })
   return account
 }

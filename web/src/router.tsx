@@ -183,12 +183,14 @@ const workspaceIndexRoute = createRoute({
 const workspaceOrgRoute = createRoute({
   getParentRoute: () => workspaceRoute,
   path: '$orgId',
-  beforeLoad: async ({ context, params }) => {
-    if (context.account.active_org_id === params.orgId) return
+  beforeLoad: async ({ context, params, preload }) => {
+    // Never on a preload (hovering a link): only a real navigation switches.
+    if (preload || context.account.active_org_id === params.orgId) return
     try {
       await switchOrg(context.queryClient, params.orgId)
     } catch (err) {
-      if (isApiError(err) && err.status === 404) throw notFound()
+      // 404: not my org; 403: a read-only impersonation cannot switch.
+      if (isApiError(err) && (err.status === 404 || err.status === 403)) throw notFound()
       throw err
     }
   },
