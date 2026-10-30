@@ -1,8 +1,9 @@
 // public/theme-init.js is a classic script that runs before first paint, so it
-// cannot import src/theme.ts. This test evaluates it against stubs and pins
-// the two to the same storage key and the same decision.
+// cannot import src/theme.ts or src/i18n/locale.ts. This test evaluates it
+// against stubs and pins it to the same storage key, cookie name and decisions.
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { detectLocale, LOCALE_COOKIE } from './i18n/locale'
 import { THEME_STORAGE_KEY } from './theme'
 
 const SCRIPT = readFileSync(join(process.cwd(), 'public', 'theme-init.js'), 'utf8')
@@ -11,9 +12,11 @@ interface Env {
   stored?: string | null
   systemDark: boolean
   storageThrows?: boolean
+  cookie?: string
+  languages?: string[]
 }
 
-function run({ stored = null, systemDark, storageThrows = false }: Env) {
+function run({ stored = null, systemDark, storageThrows = false, cookie = '', languages = [] }: Env) {
   const keysRead: string[] = []
   const toggles: [string, boolean][] = []
   const style = { colorScheme: '' }
@@ -25,14 +28,16 @@ function run({ stored = null, systemDark, storageThrows = false }: Env) {
     },
   }
   const window = { matchMedia: (q: string) => ({ matches: q.includes('dark') && systemDark }) }
-  const document = {
-    documentElement: {
-      classList: { toggle: (name: string, on: boolean) => void toggles.push([name, on]) },
-      style,
-    },
+  const documentElement = {
+    classList: { toggle: (name: string, on: boolean) => void toggles.push([name, on]) },
+    style,
+    lang: '',
+    dir: '',
   }
-  new Function('window', 'document', 'localStorage', SCRIPT)(window, document, localStorage)
-  return { keysRead, toggles, colorScheme: style.colorScheme }
+  const document = { documentElement, cookie }
+  const navigator = { languages, language: languages[0] ?? 'en-US' }
+  new Function('window', 'document', 'localStorage', 'navigator', SCRIPT)(window, document, localStorage, navigator)
+  return { keysRead, toggles, colorScheme: style.colorScheme, lang: documentElement.lang, dir: documentElement.dir }
 }
 
 test('reads the same storage key as src/theme.ts', () => {
@@ -58,4 +63,28 @@ test.each([
 test('falls back to the system preference when storage is blocked', () => {
   expect(run({ storageThrows: true, systemDark: true }).toggles).toEqual([['dark', true]])
   expect(run({ storageThrows: true, systemDark: false }).toggles).toEqual([['dark', false]])
+})
+
+describe('lang and dir', () => {
+  const cases = [
+    { cookie: `${LOCALE_COOKIE}=ar`, languages: ['fr-FR'], lang: 'ar', dir: 'rtl' },
+    { cookie: `theme=x; ${LOCALE_COOKIE}=fr; a=b`, languages: ['ar-MA'], lang: 'fr', dir: 'ltr' },
+    { cookie: '', languages: ['en-US', 'ar-MA', 'fr'], lang: 'ar', dir: 'rtl' },
+    { cookie: '', languages: ['en-US', 'fr-CA'], lang: 'fr', dir: 'ltr' },
+    { cookie: `${LOCALE_COOKIE}=de`, languages: ['ar'], lang: 'ar', dir: 'rtl' },
+    { cookie: '', languages: ['en-US', 'de'], lang: 'fr', dir: 'ltr' },
+    { cookie: '', languages: [], lang: 'fr', dir: 'ltr' },
+  ]
+
+  test.each(cases)('cookie "$cookie" with languages $languages gives $lang/$dir', ({ cookie, languages, lang, dir }) => {
+    const r = run({ systemDark: false, cookie, languages })
+    expect([r.lang, r.dir]).toEqual([lang, dir])
+  })
+
+  test.each(cases)('src/i18n/locale.ts agrees: cookie "$cookie" with languages $languages', ({ cookie, languages, lang }) => {
+    document.cookie = `${LOCALE_COOKIE}=; Max-Age=0; Path=/`
+    if (cookie) document.cookie = cookie.split(';').find((c) => c.includes(LOCALE_COOKIE))!.trim()
+    vi.spyOn(navigator, 'languages', 'get').mockReturnValue(languages)
+    expect(detectLocale()).toBe(lang)
+  })
 })

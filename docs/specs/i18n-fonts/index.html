@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Kourassa: Arabic font comparison</title>
+    <!--
+      Static page, open it straight from disk (file://); no server or build needed.
+      Subsets (modern Arabic block + punctuation + digits, woff2) of three OFL fonts:
+        IBM Plex Sans Arabic  400/600 static   web/src/fonts/        (the current default)
+        Noto Sans Arabic      wght 400-700 var  ./noto-sans-arabic.woff2
+        Cairo                 wght 400-700 var  ./cairo.woff2
+      Latin text uses Inter Variable (web/src/fonts/), as in the app.
+    -->
+    <style>
+      @font-face {
+        font-family: "Inter Variable";
+        font-weight: 100 900;
+        src: url("../../../web/src/fonts/inter-latin-wght.woff2") format("woff2");
+      }
+      @font-face {
+        font-family: "Plex";
+        font-weight: 400 500;
+        src: url("../../../web/src/fonts/ibm-plex-sans-arabic-400.woff2") format("woff2");
+        unicode-range: U+0600-06FF, U+200B-200F;
+      }
+      @font-face {
+        font-family: "Plex";
+        font-weight: 600 700;
+        src: url("../../../web/src/fonts/ibm-plex-sans-arabic-600.woff2") format("woff2");
+        unicode-range: U+0600-06FF, U+200B-200F;
+      }
+      @font-face {
+        font-family: "Noto";
+        font-weight: 400 700;
+        src: url("./noto-sans-arabic.woff2") format("woff2");
+        unicode-range: U+0600-06FF, U+200B-200F;
+      }
+      @font-face {
+        font-family: "Cairo";
+        font-weight: 400 700;
+        src: url("./cairo.woff2") format("woff2");
+        unicode-range: U+0600-06FF, U+200B-200F;
+      }
+      :root {
+        color-scheme: light dark;
+        --bg: #f8fafb;
+        --card: #fff;
+        --fg: #14191d;
+        --muted: #596168;
+        --line: #dde2e6;
+        --brand: #00677a;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root { --bg: #0a0e12; --card: #12181d; --fg: #f4f7f9; --muted: #98a2ab; --line: #232b32; --brand: #3cc3d6; }
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; padding: 2rem 1rem 4rem; background: var(--bg); color: var(--fg); font-family: "Inter Variable", system-ui, sans-serif; }
+      main { max-width: 72rem; margin: 0 auto; }
+      h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+      .note { color: var(--muted); font-size: .875rem; margin: 0 0 2rem; max-width: 60rem; line-height: 1.6; }
+      .grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); }
+      section { background: var(--card); border: 1px solid var(--line); border-radius: .75rem; padding: 1.25rem; }
+      section > h2 { font: 600 .8125rem "Inter Variable", sans-serif; direction: ltr; text-align: start; color: var(--brand); margin: 0 0 1rem; letter-spacing: .02em; }
+      section > h2 small { color: var(--muted); font-weight: 400; }
+      .plex { font-family: "Inter Variable", "Plex", sans-serif; }
+      .noto { font-family: "Inter Variable", "Noto", sans-serif; }
+      .cairo { font-family: "Inter Variable", "Cairo", sans-serif; }
+      .title { font-size: 1.75rem; font-weight: 600; margin: 0 0 .5rem; line-height: 1.4; }
+      .body { font-size: 1rem; line-height: 1.7; margin: 0 0 1rem; }
+      .small { font-size: .875rem; color: var(--muted); line-height: 1.6; margin: 0 0 1rem; }
+      .ui { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 1rem; }
+      .ui span { border: 1px solid var(--line); border-radius: .5rem; padding: .375rem .75rem; font-size: .875rem; }
+      .ui .primary { background: var(--brand); color: var(--card); border-color: var(--brand); font-weight: 500; }
+      .weights p { margin: .125rem 0; font-size: 1.125rem; }
+      table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+      th, td { text-align: start; padding: .4rem .5rem; border-bottom: 1px solid var(--line); }
+      th { font-weight: 600; color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1 dir="ltr">Arabic font comparison for Kourassa</h1>
+      <p class="note" dir="ltr">
+        Same copy, three fonts, at the sizes the app uses. Look at: letter shapes and joins, diacritics, the weight
+        steps (400 to 700), how Arabic sits next to Latin digits and words (Inter), line height, and the file size
+        (subset woff2, loaded only in Arabic). Default is IBM Plex Sans Arabic; switching is a change in
+        <code>web/src/i18n/arabic-font.ts</code>.
+      </p>
+
+      <div class="grid">
+        <section class="plex">
+          <h2>IBM Plex Sans Arabic <small>· 2 static cuts, 21.7 + 23.4 KB (45 KB)</small></h2>
+          <p class="title">المقررات والحضور والنقط لمؤسستك</p>
+          <p class="body">يمكن للأستاذ تسجيل الحضور بمسح رمز QR خلال ثوانٍ، ثم نشر النقط للطلبة بعد المراجعة. تُحتسب النقطة النهائية على 20 بدقة رقمين عشريين.</p>
+          <p class="small">آخر تحديث: 30 أكتوبر 2026 في 14:05 · الحصة القادمة غدًا الساعة 08:00</p>
+          <div class="ui"><span class="primary">حفظ التغييرات</span><span>إلغاء</span><span>المظهر: داكن</span><span>Français</span></div>
+          <div class="weights">
+            <p style="font-weight:400">400 عادي: الحمد لله رب العالمين</p>
+            <p style="font-weight:500">500 متوسط: الحمد لله رب العالمين</p>
+            <p style="font-weight:600">600 شبه عريض: الحمد لله رب العالمين</p>
+            <p style="font-weight:700">700 عريض: الحمد لله رب العالمين</p>
+          </div>
+        </section>
+
+        <section class="noto">
+          <h2>Noto Sans Arabic <small>· variable 400-700, 36.4 KB</small></h2>
+          <p class="title">المقررات والحضور والنقط لمؤسستك</p>
+          <p class="body">يمكن للأستاذ تسجيل الحضور بمسح رمز QR خلال ثوانٍ، ثم نشر النقط للطلبة بعد المراجعة. تُحتسب النقطة النهائية على 20 بدقة رقمين عشريين.</p>
+          <p class="small">آخر تحديث: 30 أكتوبر 2026 في 14:05 · الحصة القادمة غدًا الساعة 08:00</p>
+          <div class="ui"><span class="primary">حفظ التغييرات</span><span>إلغاء</span><span>المظهر: داكن</span><span>Français</span></div>
+          <div class="weights">
+            <p style="font-weight:400">400 عادي: الحمد لله رب العالمين</p>
+            <p style="font-weight:500">500 متوسط: الحمد لله رب العالمين</p>
+            <p style="font-weight:600">600 شبه عريض: الحمد لله رب العالمين</p>
+            <p style="font-weight:700">700 عريض: الحمد لله رب العالمين</p>
+          </div>
+        </section>
+
+        <section class="cairo">
+          <h2>Cairo <small>· variable 400-700, 19.4 KB</small></h2>
+          <p class="title">المقررات والحضور والنقط لمؤسستك</p>
+          <p class="body">يمكن للأستاذ تسجيل الحضور بمسح رمز QR خلال ثوانٍ، ثم نشر النقط للطلبة بعد المراجعة. تُحتسب النقطة النهائية على 20 بدقة رقمين عشريين.</p>
+          <p class="small">آخر تحديث: 30 أكتوبر 2026 في 14:05 · الحصة القادمة غدًا الساعة 08:00</p>
+          <div class="ui"><span class="primary">حفظ التغييرات</span><span>إلغاء</span><span>المظهر: داكن</span><span>Français</span></div>
+          <div class="weights">
+            <p style="font-weight:400">400 عادي: الحمد لله رب العالمين</p>
+            <p style="font-weight:500">500 متوسط: الحمد لله رب العالمين</p>
+            <p style="font-weight:600">600 شبه عريض: الحمد لله رب العالمين</p>
+            <p style="font-weight:700">700 عريض: الحمد لله رب العالمين</p>
+          </div>
+        </section>
+      </div>
+
+      <h1 dir="ltr" style="margin-top:2rem;font-size:1.125rem">Dense UI: a roster table (Plex, Noto, Cairo)</h1>
+      <div class="grid">
+        <section class="plex"><h2>IBM Plex Sans Arabic</h2><table>
+          <thead><tr><th>الاسم</th><th>الحالة</th><th>النقطة</th><th>آخر دخول</th></tr></thead>
+          <tbody>
+            <tr><td>سلمى بنعلي</td><td>حاضر</td><td>14,50 / 20</td><td>30/10/2026</td></tr>
+            <tr><td>يوسف الإدريسي</td><td>متأخر</td><td>12,00 / 20</td><td>29/10/2026</td></tr>
+            <tr><td>Imane El Amrani</td><td>غائب</td><td>16,25 / 20</td><td>28/10/2026</td></tr>
+          </tbody></table></section>
+        <section class="noto"><h2>Noto Sans Arabic</h2><table>
+          <thead><tr><th>الاسم</th><th>الحالة</th><th>النقطة</th><th>آخر دخول</th></tr></thead>
+          <tbody>
+            <tr><td>سلمى بنعلي</td><td>حاضر</td><td>14,50 / 20</td><td>30/10/2026</td></tr>
+            <tr><td>يوسف الإدريسي</td><td>متأخر</td><td>12,00 / 20</td><td>29/10/2026</td></tr>
+            <tr><td>Imane El Amrani</td><td>غائب</td><td>16,25 / 20</td><td>28/10/2026</td></tr>
+          </tbody></table></section>
+        <section class="cairo"><h2>Cairo</h2><table>
+          <thead><tr><th>الاسم</th><th>الحالة</th><th>النقطة</th><th>آخر دخول</th></tr></thead>
+          <tbody>
+            <tr><td>سلمى بنعلي</td><td>حاضر</td><td>14,50 / 20</td><td>30/10/2026</td></tr>
+            <tr><td>يوسف الإدريسي</td><td>متأخر</td><td>12,00 / 20</td><td>29/10/2026</td></tr>
+            <tr><td>Imane El Amrani</td><td>غائب</td><td>16,25 / 20</td><td>28/10/2026</td></tr>
+          </tbody></table></section>
+      </div>
+    </main>
+  </body>
+</html>
