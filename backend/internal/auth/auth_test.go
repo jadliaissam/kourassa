@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -745,5 +746,27 @@ func TestPurgeExpiredSessions(t *testing.T) {
 	}
 	if err := e.svc.PurgeExpiredSessions(context.Background()); err != nil || count() != 1 {
 		t.Fatalf("after purge: %d sessions, %v", count(), err)
+	}
+}
+
+// Sign-ins of one account at the same moment (two tabs, parallel e2e
+// workers) all succeed: the account lock then the last_seen_at update used
+// to deadlock when two transactions held a share lock on the row.
+func TestConcurrentSignInsOfOneAccount(t *testing.T) {
+	e := newEnv(t)
+	acct := e.account(db.RoleProfessor, "busy@univ.test", "")
+	var wg sync.WaitGroup
+	errs := make(chan error, 40)
+	for range 40 {
+		wg.Go(func() {
+			if _, _, err := e.svc.StartSession(context.Background(), acct, Client{}); err != nil {
+				errs <- err
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Error(err)
 	}
 }

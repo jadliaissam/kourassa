@@ -168,11 +168,15 @@ func (q *Queries) GetGlobalAccountByEmail(ctx context.Context, email string) (Ac
 }
 
 const lockAccountStatus = `-- name: LockAccountStatus :one
-SELECT status FROM accounts WHERE id = $1 FOR SHARE
+SELECT status FROM accounts WHERE id = $1 FOR NO KEY UPDATE
 `
 
 // Session start: the account's status under a share lock, so a concurrent
 // deactivation (which updates the row) is ordered before or after it.
+// FOR NO KEY UPDATE, not FOR SHARE: the same transaction then updates the
+// row (last_seen_at), and two share holders upgrading at once deadlock (two
+// sign-ins of one account at the same moment). Concurrent sign-ins now take
+// turns; a deactivation still waits for them, and they for it.
 // scope-exempt: by primary key, the session's own account (RLS: account_update via app_account_id)
 func (q *Queries) LockAccountStatus(ctx context.Context, id uuid.UUID) (string, error) {
 	row := q.db.QueryRow(ctx, lockAccountStatus, id)

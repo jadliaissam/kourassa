@@ -29,6 +29,10 @@ UPDATE accounts SET password_hash = @password_hash WHERE id = @id;
 
 -- Session start: the account's status under a share lock, so a concurrent
 -- deactivation (which updates the row) is ordered before or after it.
+-- FOR NO KEY UPDATE, not FOR SHARE: the same transaction then updates the
+-- row (last_seen_at), and two share holders upgrading at once deadlock (two
+-- sign-ins of one account at the same moment). Concurrent sign-ins now take
+-- turns; a deactivation still waits for them, and they for it.
 -- name: LockAccountStatus :one
 -- scope-exempt: by primary key, the session's own account (RLS: account_update via app_account_id)
-SELECT status FROM accounts WHERE id = @id FOR SHARE;
+SELECT status FROM accounts WHERE id = @id FOR NO KEY UPDATE;
