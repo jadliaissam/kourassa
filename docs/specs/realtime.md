@@ -1,6 +1,6 @@
 # Realtime: the WebSocket hub (M0-T17) and stored events (M0-T18)
 
-Code: `backend/internal/realtime` (hub.go, conn.go, events.go), migrations `00010_ws_dedupe.sql` and `00011_events.sql`, route in `internal/server`, wiring in `cmd/kourassa`. ROADMAP 2.5 is the design; the browser client comes in M0-T19.
+Code: `backend/internal/realtime` (hub.go, conn.go, events.go), migrations `00010_ws_dedupe.sql` and `00011_events.sql`, route in `internal/server`, wiring in `cmd/kourassa`. ROADMAP 2.5 is the design; the browser client is in [`socket-client.md`](socket-client.md) (M0-T19).
 
 ## Connection
 - `GET /app/ws?v=1`, registered as `authz.Self` in the route registry: the session cookie is resolved before the upgrade (401 without one). A refreshed cookie rides on the 101 response.
