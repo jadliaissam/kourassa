@@ -276,20 +276,21 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Deviations (M0-T06 review): the shell's theme labels are French placeholders until M0-T07; Inter Variable and the Arabic font are not bundled yet (system font fallback); `tailwind-merge` joined the bundle (shell JS 110 KB gzip, CSS 6 KB); dark mode is set by the same-origin `public/theme-init.js` (CSP unchanged); dev-only gallery pages are guarded out of the production bundle by `check-bundle.mjs`.
 - Accept:
   - [x] Vitest per component, including no duplicate testids (149 tests).
-  - [x] The theme toggle works on the deployed shell (2026-10-29, `ec96af6`: `shell-theme` toggle and `/theme-init.js` served, gallery code absent).
+  - [x] The theme toggle works on the deployed shell (2026-10-29, `ec96af6`: `shell-theme` toggle and `/theme-init.js` served, gallery code absent; 2026-10-30: owner confirmed dark mode in a browser on CapRover).
   - [x] The tokens test fails on a raw color.
 
-**M0-T07 i18n + RTL + Arabic font + time formatting** · Depends: T06
+✅ **M0-T07 i18n + RTL + Arabic font + time formatting** · Depends: T06 — done 2026-10-30 (PR #12)
 - Scope:
   - Small i18n runtime, `fr.json`/`ar.json` (French copy, first Arabic draft), `dir` switching, logical-CSS lint rule.
   - Arabic font chosen by a visual comparison of IBM Plex Sans Arabic, Noto Sans Arabic and Cairo, subset and lazy-loaded.
   - Formatting helpers in the org time zone.
   - Locale preference saved for the anonymous visitor (cookie).
+- Deviations (M0-T07 review): Latin digits and the Gregorian calendar in both languages (`fr`, `ar-MA` for Moroccan month names); the logical-CSS check is `web/scripts/logical-css.mjs`, run by `npm run lint` and by Vitest, because it also scans `.css`; the default Arabic font is IBM Plex Sans Arabic and swapping it means copying a subset into `web/src/fonts/` and editing two imports and `ARABIC_FACES` (steps in `docs/specs/i18n.md`); Casablanca offsets depend on the engine's tzdata (the Go binary embeds its own), so tests pin only Ramadan 2026; the `theme.system` label reads "تلقائي".
 - Accept:
-  - Language toggle on the deployed shell.
-  - fr/ar × light/dark × phone/laptop screenshots reviewed by the owner.
-  - The lint fails on `ml-*`.
-  - A Vitest check fails on a missing `ar` key.
+  - [x] Language toggle on the deployed shell (2026-10-30, `6180ea9`: `shell-language` ids and the Inter font served; Arabic font fetched only in Arabic in headless Chromium; the Playwright test `e2e/tests/shell.spec.ts` covers `lang`/`dir`).
+  - [ ] fr/ar × light/dark × phone/laptop screenshots reviewed by the owner, and the Arabic font picked from `docs/specs/i18n-fonts/index.html`. Open.
+  - [x] The lint fails on `ml-*` (297 tests; shell JS 112 KB gzip, CSS 6.2 KB).
+  - [x] A Vitest check fails on a missing `ar` key.
 
 **M0-T08 Frontend app wiring + login screen** · Depends: T04, T07
 - Scope:
@@ -302,14 +303,15 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Playwright login journey.
   - `returnTo` is honored after login.
 
-**M0-T09 Jobs queue + sweeper + mailer** · Depends: T03 · Needs: G7 + G4 for the live check (log mailer until then)
+✅ **M0-T09 Jobs queue + sweeper + mailer** · Depends: T03 · Needs: G7 + G4 for the live check (log mailer until then) — done 2026-10-30 (PRs #13, #14)
 - Scope:
   - `jobs` table, `SKIP LOCKED` worker with retries/backoff, sweeper goroutine (registrable timed tasks, ≤ 1 s tick).
   - `MAILER=smtp|log`, fr/ar HTML+text templates in the recipient's locale.
   - `docs/ops/email.md` (SPF/DKIM/DMARC checklist).
+- Deviations (M0-T09 review): migration 00005; `jobs` has extra columns (`max_attempts`, `locked_by`, `last_error`, timestamps) and finished jobs are deleted; `DB_MAX_CONNS` must be at least 6 (sweeper locks use their own 2-connection pool); `kourassa send-test-email --to <addr>` sends directly, `--queue` enqueues; SMTP settings are checked only when `MAILER=smtp` (PR #14: the first deploy crash-looped on production's lone `SMTP_USERNAME`, so the old API kept serving until the fix).
 - Accept:
-  - A test email from the deployed app reaches the owner's mailbox and a university inbox.
-  - The job retry test is green.
+  - [ ] A test email from the deployed app reaches the owner's mailbox and a university inbox. Open: needs G4 and G7; the production mailer is `log`.
+  - [x] The job retry test is green (`TestRetryWithBackoffThenSuccess`, `TestDeadAfterMaxAttempts`; `-race -count=10` clean). Deployed 2026-10-30 at `d0aebf7`: migration 5 applied, worker and sweeper start with `mailer=log`.
 
 **M0-T10 Orgs + org settings (admin)** · Depends: T05, T08
 - Scope:
