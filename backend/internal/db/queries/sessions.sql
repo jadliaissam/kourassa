@@ -68,11 +68,26 @@ RETURNING expires_at;
 
 -- name: CreateImpersonationSession :one
 INSERT INTO sessions (id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason,
-                      ip, user_agent, last_used_at)
+                      parent_session_id, ip, user_agent, last_used_at)
 VALUES (@id, @account_id, @token_hash, @expires_at, @active_org_id, @impersonator_id, @reason,
-        sqlc.narg(ip), sqlc.narg(user_agent), @now)
+        @parent_session_id, sqlc.narg(ip), sqlc.narg(user_agent), @now)
 RETURNING *;
 
--- Stop: only an impersonation session.
--- name: DeleteImpersonationSession :execrows
-DELETE FROM sessions WHERE id = @id AND impersonator_id IS NOT NULL;
+-- Stop: only an impersonation session. The row says which org and admin
+-- (the request's actor may have lost the org scope meanwhile).
+-- name: DeleteImpersonationSession :one
+DELETE FROM sessions WHERE id = @id AND impersonator_id IS NOT NULL
+RETURNING id, account_id, impersonator_id, active_org_id;
+
+-- The impersonation sessions a session end takes with it, deleted first so
+-- each can be audited (the parent's ON DELETE CASCADE would end them
+-- silently): children of a parent session (by id or token hash), those an
+-- admin started, or those acting as an account. NULL criteria match nothing.
+-- name: DeleteImpersonationsEnding :many
+DELETE FROM sessions s
+WHERE s.impersonator_id IS NOT NULL AND (
+     s.parent_session_id = sqlc.narg(parent_id)
+  OR s.parent_session_id IN (SELECT p.id FROM sessions p WHERE p.token_hash = sqlc.narg(parent_token_hash))
+  OR s.impersonator_id = sqlc.narg(impersonator_id)
+  OR s.account_id = sqlc.narg(account_id))
+RETURNING s.id, s.account_id, s.impersonator_id, s.active_org_id;

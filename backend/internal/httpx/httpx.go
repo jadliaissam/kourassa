@@ -47,14 +47,15 @@ func TooManyRequests() *Error {
 	return &Error{http.StatusTooManyRequests, "rate_limited", "too many requests, try again later"}
 }
 
-// CodeReadOnly is the code of a write refused by a READ ONLY transaction; it
-// equals authz.CodeReadOnlyImpersonation (impersonation is what opens them).
-const CodeReadOnly = "read_only_impersonation"
+// CodeReadOnly is the neutral code of a write refused by a READ ONLY
+// transaction. Under impersonation authz answers read_only_impersonation
+// instead (authz.ReadOnlyRefusal).
+const CodeReadOnly = "read_only"
 
 // IsReadOnlyTx reports a write Postgres refused because the transaction is
-// READ ONLY (SQLSTATE 25006): under impersonation, a "read that writes" that
-// slipped past the route classification. It is a bug to fix, so it is
-// logged, but the client gets the same 403 as a refused write route.
+// READ ONLY (SQLSTATE 25006): a "read that writes" that slipped past the
+// route classification. It is a bug to fix, so it is logged, and answered 403
+// rather than 500.
 func IsReadOnlyTx(err error) bool {
 	var pe *pgconn.PgError
 	return errors.As(err, &pe) && pe.Code == "25006"

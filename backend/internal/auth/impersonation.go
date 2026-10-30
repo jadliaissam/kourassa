@@ -45,6 +45,14 @@ const ReauthWindow = 5 * time.Minute
 
 const maxReasonLen = 500
 
+// A session that fails MaxReauthFailures re-authentications within
+// ReauthFailureWindow is ended: a stolen session cookie cannot be used to
+// guess the password at the login rate.
+const (
+	MaxReauthFailures   = 5
+	ReauthFailureWindow = 15 * time.Minute
+)
+
 // MarkReauthenticated records that a's account proved its identity again on
 // this session (now). The password route calls it; Google sign-in (M0-T15)
 // calls it after an OIDC round trip with a fresh auth_time. Not for an
@@ -71,6 +79,8 @@ func (s *Service) MarkReauthenticated(ctx context.Context, a Actor, method strin
 // HandleReauth answers POST /app/auth/reauth {password}: the signed-in account
 // confirms its password. A wrong one is 403 wrong_password (not 401: the
 // session itself is fine) and audited; attempts share the login rate limit.
+// The MaxReauthFailures-th failure within ReauthFailureWindow ends the
+// session instead: 401 reauth_locked, audit auth.reauth_locked.
 func (s *Service) HandleReauth(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	a, _ := ActorFrom(r.Context())
@@ -106,14 +116,38 @@ func (s *Service) HandleReauth(w http.ResponseWriter, r *http.Request) error {
 		return fmt.Errorf("reauth: verify password of %s: %w", acct.ID, err)
 	}
 	if !ok {
-		s.auditReauthFailure(ctx, a)
-		return httpx.Forbidden("wrong_password")
+		if allowed, _ := s.reauthFails.Allow(a.SessionID.String()); allowed {
+			s.auditReauthFailure(ctx, a)
+			return httpx.Forbidden("wrong_password")
+		}
+		if err := s.lockSession(ctx, a); err != nil {
+			return err
+		}
+		s.clearCookie(w)
+		return httpx.Unauthorized("reauth_locked")
 	}
 	if err := s.MarkReauthenticated(ctx, a, "password"); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// lockSession ends a's session after too many failed re-authentications,
+// with the impersonations it parents (audited as stopped, via "locked").
+func (s *Service) lockSession(ctx context.Context, a Actor) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	return db.InTx(ctx, s.pool, db.Scope{AccountID: a.AccountID, Role: a.Kind}, func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		if _, err := EndImpersonations(ctx, tx, dbq.DeleteImpersonationsEndingParams{ParentID: &a.SessionID}, "locked"); err != nil {
+			return err
+		}
+		if _, err := q.DeleteSession(ctx, a.SessionID); err != nil {
+			return err
+		}
+		return insertAudit(ctx, q, &a.AccountID, "auth.reauth_locked", &a.AccountID, map[string]any{"session": a.SessionID})
+	})
 }
 
 func (s *Service) auditReauthFailure(ctx context.Context, a Actor) {
@@ -208,7 +242,7 @@ func (s *Service) HandleStartImpersonation(w http.ResponseWriter, r *http.Reques
 		}
 		p := dbq.CreateImpersonationSessionParams{
 			ID: db.NewID(), AccountID: prof.ID, TokenHash: hash, ExpiresAt: adminExp, ActiveOrgID: &org.ID,
-			ImpersonatorID: &a.AccountID, Reason: &reason, UserAgent: userAgent(r.UserAgent()), Now: now,
+			ImpersonatorID: &a.AccountID, Reason: &reason, ParentSessionID: &a.SessionID, UserAgent: userAgent(r.UserAgent()), Now: now,
 		}
 		if haveIP {
 			p.Ip = &ip
@@ -253,12 +287,17 @@ func (s *Service) HandleStopImpersonation(w http.ResponseWriter, r *http.Request
 		return httpx.Conflict("not_impersonating", "this session is not an impersonation")
 	}
 	ctx := r.Context()
-	err := db.InTx(ctx, s.pool, adminScope(a.ImpersonatorID, a.ActiveOrgID), func(tx pgx.Tx) error {
-		n, err := dbq.New(tx).DeleteImpersonationSession(ctx, a.SessionID)
-		if err != nil || n == 0 {
-			return err // already ended (a concurrent stop or logout): nothing to audit
+	// The org comes from the session row: the actor loses its org scope when
+	// the professor's membership is removed meanwhile.
+	err := db.InTx(ctx, s.pool, db.Scope{AccountID: a.ImpersonatorID, Role: db.RolePlatformAdmin}, func(tx pgx.Tx) error {
+		row, err := dbq.New(tx).DeleteImpersonationSession(ctx, a.SessionID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil // already ended (a concurrent stop or logout): nothing to audit
 		}
-		return auditImpersonationEnd(ctx, tx, a.ImpersonatorID, a.ActiveOrgID, a.AccountID, a.SessionID, "stop")
+		if err != nil {
+			return err
+		}
+		return auditImpersonationEnd(ctx, tx, dbq.DeleteImpersonationsEndingRow(row), "stop")
 	})
 	if err != nil {
 		return err
@@ -287,23 +326,53 @@ func (s *Service) clearAdminCookie(w http.ResponseWriter) {
 	})
 }
 
-// adminScope is the writable scope the support session's own records use:
-// the impersonating admin, in the impersonated org (audit_log admits an org
-// row from the admin role). Never used to serve the impersonation's reads.
-func adminScope(admin, org uuid.UUID) db.Scope {
-	return db.Scope{OrgID: org, AccountID: admin, Role: db.RolePlatformAdmin}
+// EndImpersonations deletes the impersonation sessions p matches (before the
+// session end that would cascade to them) and audits each as
+// impersonation.stopped with via: logout, revoked, reset, deactivated,
+// locked. It returns how many ended. Every path that ends sessions calls it,
+// except the sweeper's purge of expired ones (an impersonation ends with its
+// parent, so a start without a stop in the log means it expired).
+func EndImpersonations(ctx context.Context, tx pgx.Tx, p dbq.DeleteImpersonationsEndingParams, via string) (int, error) {
+	rows, err := dbq.New(tx).DeleteImpersonationsEnding(ctx, p)
+	if err != nil {
+		return 0, err
+	}
+	for _, row := range rows {
+		if err := auditImpersonationEnd(ctx, tx, row, via); err != nil {
+			return 0, err
+		}
+	}
+	return len(rows), nil
 }
 
-// auditImpersonationEnd writes impersonation.stopped in tx, as the admin.
-// via says how it ended (stop, logout). The transaction may run with another
-// scope (logout has none), so it switches to adminScope first.
-func auditImpersonationEnd(ctx context.Context, tx pgx.Tx, admin, org, account, session uuid.UUID, via string) error {
-	if _, err := tx.Exec(ctx, `SELECT set_config('app.org_id', $1, true), set_config('app.account_id', $2, true),
-		set_config('app.role', $3, true)`, org.String(), admin.String(), db.RolePlatformAdmin); err != nil {
+// auditImpersonationEnd writes impersonation.stopped in tx, as the admin, in
+// the impersonated org. The transaction may run in another scope (logout has
+// none, a device revoke the account's own), and audit_log admits an org row
+// from the admin role only, so the scope is switched for the insert and put
+// back after it: the support session's records never borrow the reading
+// scope, nor the reverse.
+func auditImpersonationEnd(ctx context.Context, tx pgx.Tx, row dbq.DeleteImpersonationsEndingRow, via string) error {
+	if row.ImpersonatorID == nil || row.ActiveOrgID == nil {
+		return nil // not an impersonation (start always sets both)
+	}
+	var org, acct, role string
+	if err := tx.QueryRow(ctx, `SELECT current_setting('app.org_id', true), current_setting('app.account_id', true),
+		current_setting('app.role', true)`).Scan(&org, &acct, &role); err != nil {
 		return err
 	}
-	return insertOrgAudit(ctx, dbq.New(tx), admin, org, "impersonation.stopped", account,
-		map[string]any{"session": session, "via": via})
+	set := func(o, a, r string) error {
+		_, err := tx.Exec(ctx, `SELECT set_config('app.org_id', $1, true), set_config('app.account_id', $2, true),
+			set_config('app.role', $3, true)`, o, a, r)
+		return err
+	}
+	if err := set(row.ActiveOrgID.String(), row.ImpersonatorID.String(), db.RolePlatformAdmin); err != nil {
+		return err
+	}
+	if err := insertOrgAudit(ctx, dbq.New(tx), *row.ImpersonatorID, *row.ActiveOrgID, "impersonation.stopped", row.AccountID,
+		map[string]any{"session": row.ID, "via": via}); err != nil {
+		return err
+	}
+	return set(org, acct, role)
 }
 
 // insertOrgAudit writes an audit row of org by actor about an account.

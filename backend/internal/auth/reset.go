@@ -212,11 +212,15 @@ func (s *Service) HandleReset(w http.ResponseWriter, r *http.Request) error {
 		if err := q.SpendPasswordResets(ctx, dbq.SpendPasswordResetsParams{AccountID: pr.AccountID, Now: &now}); err != nil {
 			return err
 		}
+		imps, err := EndImpersonations(ctx, tx, dbq.DeleteImpersonationsEndingParams{AccountID: &pr.AccountID, ImpersonatorID: &pr.AccountID}, "reset")
+		if err != nil {
+			return err
+		}
 		n, err := q.DeleteAllAccountSessions(ctx, pr.AccountID)
 		if err != nil {
 			return err
 		}
-		return insertAudit(ctx, q, &pr.AccountID, "auth.password_reset", &pr.AccountID, map[string]any{"sessions_ended": n})
+		return insertAudit(ctx, q, &pr.AccountID, "auth.password_reset", &pr.AccountID, map[string]any{"sessions_ended": n + int64(imps)})
 	})
 	if err != nil {
 		return err

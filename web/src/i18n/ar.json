@@ -234,6 +234,7 @@
   "period.error.year_overlap": "هذه التواريخ تتداخل مع سنة جامعية أخرى.",
   "period.label": "التسمية",
   "period.starts": "البداية",
+  "professor.col.actions": "الإجراءات",
   "professor.created": "أُنشئ الحساب في",
   "professor.deactivate": "تعطيل",
   "professor.deactivate.body": "لن يتمكن من تسجيل الدخول وستُغلق كل جلساته فورا. يمكنك إعادة تفعيله.",
