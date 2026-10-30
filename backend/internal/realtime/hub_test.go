@@ -20,6 +20,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
 )
@@ -46,9 +47,18 @@ func newFixture(t *testing.T, topics realtime.Topics, opts realtime.Options, reg
 	}
 	mux := http.NewServeMux()
 	authz.NewRegistry(mux, authn).Handle("GET /app/ws", authz.Self, hub.Serve)
-	srv := httptest.NewServer(mux)
-	t.Cleanup(func() { hub.Shutdown(); srv.Close() })
+	// The production server's deadlines, shortened: the hub must clear them.
+	srv := httptest.NewUnstartedServer(mux)
+	srv.Config.ReadTimeout, srv.Config.WriteTimeout = 300*time.Millisecond, 300*time.Millisecond
+	srv.Start()
+	t.Cleanup(func() { shutdown(hub); srv.Close() })
 	return fixture{srv: srv, hub: hub, owner: owner, world: authztest.NewWorld(t, authn, owner)}
+}
+
+func shutdown(h *realtime.Hub) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	h.Shutdown(ctx)
 }
 
 func (f fixture) dial(t *testing.T, c *http.Cookie, header http.Header) (*websocket.Conn, *http.Response, error) {
@@ -226,6 +236,7 @@ func TestPerMessageAuthorization(t *testing.T) {
 			calls.Add(1)
 			return map[string]string{"by": a.AccountID.String()}, nil
 		}})
+		h.Register("test.allowed", realtime.Handler{Access: authz.Professor, Write: true, ImpersonationWrite: true, Run: func(context.Context, auth.Actor, json.RawMessage) (any, error) { return nil, nil }})
 	})
 	prof := f.connect(t, f.world.ProfA)
 	if e := ack(t, prof, "w1", "test.write", nil); !*e.OK || !strings.Contains(string(e.Data), f.world.A.Professor.ID.String()) {
@@ -234,8 +245,12 @@ func TestPerMessageAuthorization(t *testing.T) {
 	if e := ack(t, f.connect(t, f.world.StudentAC), "w1", "test.write", nil); *e.OK || code(e) != authz.CodeForbidden {
 		t.Errorf("student write: %+v", e)
 	}
-	if e := ack(t, f.connect(t, f.world.ImpersonatingA), "w1", "test.write", nil); *e.OK || code(e) != authz.CodeReadOnlyImpersonation {
+	imp := f.connect(t, f.world.ImpersonatingA)
+	if e := ack(t, imp, "w1", "test.write", nil); *e.OK || code(e) != authz.CodeReadOnlyImpersonation {
 		t.Errorf("impersonation write: %+v", e)
+	}
+	if e := ack(t, imp, "w2", "test.allowed", nil); !*e.OK {
+		t.Errorf("an allow-listed write during impersonation: %+v", e)
 	}
 	if e := ack(t, prof, "bad", "", nil); *e.OK || code(e) != "bad_message" {
 		t.Errorf("message without a type: %+v", e)
@@ -263,7 +278,7 @@ func TestIdempotentAck(t *testing.T) {
 	first := ack(t, ws, "same-id", "test.count", nil)
 	// A retry (here on a new connection, as after a reconnect) gets the same ack.
 	again := ack(t, f.connect(t, f.world.ProfA), "same-id", "test.count", nil)
-	if string(first.Data) != `{"n":1}` || compact(t, again.Data) != `{"n":1}` || calls.Load() != 1 {
+	if string(first.Data) != `{"n":1}` || string(again.Data) != `{"n":1}` || again.TS != first.TS || calls.Load() != 1 {
 		t.Errorf("first %s, retry %s, %d runs", first.Data, again.Data, calls.Load())
 	}
 	if e := ack(t, ws, "other-id", "test.count", nil); string(e.Data) != `{"n":2}` {
@@ -286,14 +301,61 @@ func TestIdempotentAck(t *testing.T) {
 	}
 }
 
-func compact(t *testing.T, b json.RawMessage) string {
-	t.Helper()
-	var v any
-	if err := json.Unmarshal(b, &v); err != nil {
-		t.Fatal(err)
+// A duplicate that arrives while the first copy runs (a retry on a new
+// connection) does not run: it gets in_progress, then the stored ack.
+func TestConcurrentDuplicateRunsOnce(t *testing.T) {
+	var calls atomic.Int32
+	release := make(chan struct{})
+	f := newFixture(t, nil, realtime.Options{}, func(h *realtime.Hub) {
+		h.Register("test.slow", realtime.Handler{Access: authz.Academic, Write: true, Dedupe: true, Run: func(context.Context, auth.Actor, json.RawMessage) (any, error) {
+			calls.Add(1)
+			<-release
+			return map[string]bool{"done": true}, nil
+		}})
+	})
+	first := f.connect(t, f.world.ProfA)
+	send(t, first, "dup", "test.slow", nil)
+	waitFor(t, func() bool { return calls.Load() == 1 })
+	second := f.connect(t, f.world.ProfA)
+	if e := ack(t, second, "dup", "test.slow", nil); *e.OK || code(e) != "in_progress" {
+		t.Errorf("concurrent duplicate: %+v", e)
 	}
-	out, _ := json.Marshal(v)
-	return string(out)
+	close(release)
+	if e := read(t, first); e.Type != "ack" || !*e.OK {
+		t.Errorf("first copy: %+v", e)
+	}
+	if e := ack(t, second, "dup", "test.slow", nil); !*e.OK || string(e.Data) != `{"done":true}` {
+		t.Errorf("retry after the first finished: %+v", e)
+	}
+	if n := calls.Load(); n != 1 {
+		t.Errorf("ran %d times", n)
+	}
+}
+
+// A non-final outcome (an unexpected error) is not stored: a retry runs.
+func TestNonFinalOutcomeIsRetried(t *testing.T) {
+	var calls atomic.Int32
+	f := newFixture(t, nil, realtime.Options{}, func(h *realtime.Hub) {
+		h.Register("test.flaky", realtime.Handler{Access: authz.Academic, Write: true, Dedupe: true, Run: func(context.Context, auth.Actor, json.RawMessage) (any, error) {
+			if calls.Add(1) == 1 {
+				return nil, errors.New("database hiccup")
+			}
+			return nil, httpx.Conflict("closed", "the session is closed")
+		}})
+	})
+	ws := f.connect(t, f.world.ProfA)
+	if e := ack(t, ws, "f1", "test.flaky", nil); code(e) != "internal" {
+		t.Errorf("first try: %+v", e)
+	}
+	// A 4xx-style error is final: stored, and replayed.
+	for range 2 {
+		if e := ack(t, ws, "f1", "test.flaky", nil); code(e) != "closed" {
+			t.Errorf("retry: %+v", e)
+		}
+	}
+	if n := calls.Load(); n != 2 {
+		t.Errorf("ran %d times, want 2", n)
+	}
 }
 
 func TestRateLimit(t *testing.T) {
@@ -375,8 +437,64 @@ func TestResubscribeAndRevalidation(t *testing.T) {
 func TestShutdownClosesSockets(t *testing.T) {
 	f := newFixture(t, nil, realtime.Options{}, nil)
 	ws := f.connect(t, f.world.ProfA)
-	f.hub.Shutdown()
-	if c := closedWith(t, ws); c != websocket.StatusGoingAway {
+	// The client reads (as a browser does), so it answers the close handshake.
+	got := make(chan websocket.StatusCode, 1)
+	go func() { got <- closedWith(t, ws) }()
+	shutdown(f.hub) // waits for the socket to end
+	if n := f.hub.Connections(); n != 0 {
+		t.Errorf("%d connections after shutdown", n)
+	}
+	if c := <-got; c != websocket.StatusGoingAway {
 		t.Errorf("close code %d, want going away", c)
+	}
+	// A socket opened after the shutdown started is closed at once.
+	late, _, err := f.dial(t, f.world.ProfB, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := closedWith(t, late); c != websocket.StatusGoingAway {
+		t.Errorf("late socket: close code %d", c)
+	}
+}
+
+// The server's read/write deadlines (300 ms in the fixture, 30 s in
+// production) are cleared: a socket outlives them, and a message still runs.
+func TestSocketOutlivesServerDeadlines(t *testing.T) {
+	f := newFixture(t, nil, realtime.Options{Heartbeat: 50 * time.Millisecond}, func(h *realtime.Hub) {
+		h.Register("test.read", realtime.Handler{Access: authz.Self, Run: func(context.Context, auth.Actor, json.RawMessage) (any, error) { return nil, nil }})
+	})
+	ws := f.connect(t, f.world.ProfA)
+	time.Sleep(time.Second)
+	if e := ack(t, ws, "late", "test.read", nil); !*e.OK {
+		t.Errorf("after the deadlines: %+v", e)
+	}
+}
+
+func TestOversizedMessage(t *testing.T) {
+	f := newFixture(t, nil, realtime.Options{MaxMessageBytes: 1024}, nil)
+	ws := f.connect(t, f.world.ProfA)
+	send(t, ws, "big", "test.read", strings.Repeat("x", 4096))
+	if c := closedWith(t, ws); c != websocket.StatusMessageTooBig {
+		t.Errorf("close code %d, want 1009", c)
+	}
+}
+
+// An open socket re-checks its session without sliding the expiry: only
+// requests that can reissue the cookie (REST, the upgrade) extend it.
+func TestRevalidationDoesNotSlideTheSession(t *testing.T) {
+	f := newFixture(t, nil, realtime.Options{Heartbeat: 50 * time.Millisecond, Revalidate: time.Millisecond}, nil)
+	ctx := context.Background()
+	f.connect(t, f.world.ProfA)
+	// Due for a touch: a sliding resolve would move expires_at now.
+	if _, err := f.owner.Exec(ctx, `UPDATE sessions SET last_used_at = now() - interval '1 hour' WHERE account_id = $1`, f.world.A.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
+	var before time.Time
+	_ = f.owner.QueryRow(ctx, `SELECT max(expires_at) FROM sessions WHERE account_id = $1`, f.world.A.Professor.ID).Scan(&before)
+	time.Sleep(400 * time.Millisecond)
+	var after time.Time
+	_ = f.owner.QueryRow(ctx, `SELECT max(expires_at) FROM sessions WHERE account_id = $1`, f.world.A.Professor.ID).Scan(&after)
+	if !after.Equal(before) {
+		t.Errorf("the socket slid the session: %v -> %v", before, after)
 	}
 }

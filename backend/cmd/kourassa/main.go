@@ -249,7 +249,10 @@ func run(ctx context.Context) error {
 
 // serve runs h on ln until ctx is cancelled, then drains in-flight requests
 // for up to shutdownTimeout.
-func serve(ctx context.Context, ln net.Listener, h http.Handler, onShutdown func()) error {
+// onShutdown (the WebSocket hub's) runs after the server stops accepting
+// requests, with the same deadline: hijacked connections are not tracked by
+// http.Server.
+func serve(ctx context.Context, ln net.Listener, h http.Handler, onShutdown func(context.Context)) error {
 	// The 30 s read/write deadlines apply to every connection, hijacked ones
 	// included: the WebSocket hub (internal/realtime) clears them before the
 	// upgrade and pings every 25 s, under the CapRover front nginx's 60 s.
@@ -259,10 +262,6 @@ func serve(ctx context.Context, ln net.Listener, h http.Handler, onShutdown func
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       120 * time.Second,
-	}
-	// Shutdown neither closes nor waits for hijacked (WebSocket) connections.
-	if onShutdown != nil {
-		srv.RegisterOnShutdown(onShutdown)
 	}
 	errc := make(chan error, 1)
 	go func() { errc <- srv.Serve(ln) }()
@@ -275,7 +274,11 @@ func serve(ctx context.Context, ln net.Listener, h http.Handler, onShutdown func
 	slog.Info("shutting down")
 	sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(sctx); err != nil {
+	err := srv.Shutdown(sctx)
+	if onShutdown != nil {
+		onShutdown(sctx)
+	}
+	if err != nil {
 		return fmt.Errorf("shutdown: %w", err)
 	}
 	if err := <-errc; !errors.Is(err, http.ErrServerClosed) {

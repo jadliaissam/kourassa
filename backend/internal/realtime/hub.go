@@ -103,9 +103,11 @@ type Handler struct {
 	Access             authz.Access
 	Write              bool
 	ImpersonationWrite bool
-	// Dedupe stores the ack under (account, message id) for DedupeTTL, so a
-	// retried message gets the same ack without running again. Use it when
-	// the write has no natural idempotency key.
+	// Dedupe claims (account, message id) before running and keeps the ack
+	// for DedupeTTL: a retry, even a concurrent one, never runs again (it gets
+	// the stored ack, or in_progress while the first copy runs). Use it when
+	// the write has no natural idempotency key. Ids must be random per
+	// message (the key has no type). Acks hold IDs and codes only.
 	Dedupe bool
 	Run    func(ctx context.Context, a auth.Actor, data json.RawMessage) (any, error)
 }
@@ -120,7 +122,10 @@ type Hub struct {
 
 	handlers map[string]Handler
 
+	serving sync.WaitGroup // Serve calls past the upgrade
+
 	mu      sync.RWMutex
+	closing bool // Shutdown started: new sockets are closed at once
 	conns   map[*conn]struct{}
 	byTopic map[string]map[*conn]struct{}
 	count   atomic.Int64
@@ -225,18 +230,26 @@ func (h *Hub) Resubscribe(ctx context.Context, accountID uuid.UUID) {
 	}
 }
 
-// Shutdown closes every connection ("going away"); clients reconnect to the
-// next instance. Register it with http.Server.RegisterOnShutdown: Shutdown
-// does not wait for hijacked connections.
-func (h *Hub) Shutdown() {
-	h.mu.RLock()
+// Shutdown closes every connection ("going away"), and any that arrives
+// later, then waits until they have ended or ctx does; clients reconnect to
+// the next instance. Call it after http.Server.Shutdown, which neither closes
+// nor waits for hijacked connections.
+func (h *Hub) Shutdown(ctx context.Context) {
+	h.mu.Lock()
+	h.closing = true
 	all := make([]*conn, 0, len(h.conns))
 	for c := range h.conns {
 		all = append(all, c)
 	}
-	h.mu.RUnlock()
+	h.mu.Unlock()
 	for _, c := range all {
 		c.close(websocket.StatusGoingAway, "server restarting")
+	}
+	done := make(chan struct{})
+	go func() { h.serving.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
 	}
 }
 
@@ -282,6 +295,19 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return nil // Accept has answered the request
 	}
+	// Counted under mu, so no Add races Shutdown's Wait; a socket upgraded
+	// after Shutdown started is turned away at once.
+	h.mu.Lock()
+	closing := h.closing
+	if !closing {
+		h.serving.Add(1)
+	}
+	h.mu.Unlock()
+	if closing {
+		_ = ws.Close(websocket.StatusGoingAway, "server restarting")
+		return nil
+	}
+	defer h.serving.Done()
 	ws.SetReadLimit(h.opts.MaxMessageBytes)
 
 	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
@@ -313,6 +339,9 @@ func (h *Hub) add(c *conn, topics []string) {
 	h.conns[c] = struct{}{}
 	h.setTopicsLocked(c, topics)
 	h.count.Add(1)
+	if h.closing {
+		c.close(websocket.StatusGoingAway, "server restarting")
+	}
 }
 
 func (h *Hub) remove(c *conn) {
@@ -369,7 +398,7 @@ func errorOf(ctx context.Context, typ string, err error) (e *AckError, final boo
 	switch {
 	case errors.As(err, &he):
 		return &AckError{Code: he.Code, Message: he.Message}, true
-	case errors.Is(err, context.DeadlineExceeded):
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return &AckError{Code: "timeout", Message: "the server is busy, try again"}, false
 	default:
 		slog.ErrorContext(ctx, "realtime: handler error", "type", typ, "err", err)

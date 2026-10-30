@@ -12,6 +12,27 @@ import (
 	"github.com/google/uuid"
 )
 
+const claimWSDedupe = `-- name: ClaimWSDedupe :execrows
+INSERT INTO ws_dedupe (account_id, msg_id) VALUES ($1, $2)
+ON CONFLICT DO NOTHING
+`
+
+type ClaimWSDedupeParams struct {
+	AccountID uuid.UUID
+	MsgID     string
+}
+
+// A message claims its id before running; no row back means it is a
+// duplicate (the caller reads the stored ack).
+// scope-exempt: platform table keyed by the connection's own account
+func (q *Queries) ClaimWSDedupe(ctx context.Context, arg ClaimWSDedupeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, claimWSDedupe, arg.AccountID, arg.MsgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getWSDedupe = `-- name: GetWSDedupe :one
 SELECT result FROM ws_dedupe WHERE account_id = $1 AND msg_id = $2
 `
@@ -21,6 +42,7 @@ type GetWSDedupeParams struct {
 	MsgID     string
 }
 
+// NULL while the first copy still runs.
 // scope-exempt: platform table keyed by the connection's own account
 func (q *Queries) GetWSDedupe(ctx context.Context, arg GetWSDedupeParams) ([]byte, error) {
 	row := q.db.QueryRow(ctx, getWSDedupe, arg.AccountID, arg.MsgID)
@@ -42,23 +64,34 @@ func (q *Queries) PruneWSDedupe(ctx context.Context, before time.Time) (int64, e
 	return result.RowsAffected(), nil
 }
 
-const putWSDedupe = `-- name: PutWSDedupe :execrows
-INSERT INTO ws_dedupe (account_id, msg_id, result) VALUES ($1, $2, $3)
-ON CONFLICT DO NOTHING
+const releaseWSDedupe = `-- name: ReleaseWSDedupe :exec
+DELETE FROM ws_dedupe WHERE account_id = $1 AND msg_id = $2 AND result IS NULL
 `
 
-type PutWSDedupeParams struct {
+type ReleaseWSDedupeParams struct {
 	AccountID uuid.UUID
 	MsgID     string
-	Result    []byte
 }
 
-// A concurrent duplicate keeps the first ack (the caller re-reads it).
+// A non-final outcome (timeout, internal error) frees the id for a retry.
 // scope-exempt: platform table keyed by the connection's own account
-func (q *Queries) PutWSDedupe(ctx context.Context, arg PutWSDedupeParams) (int64, error) {
-	result, err := q.db.Exec(ctx, putWSDedupe, arg.AccountID, arg.MsgID, arg.Result)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) ReleaseWSDedupe(ctx context.Context, arg ReleaseWSDedupeParams) error {
+	_, err := q.db.Exec(ctx, releaseWSDedupe, arg.AccountID, arg.MsgID)
+	return err
+}
+
+const setWSDedupeResult = `-- name: SetWSDedupeResult :exec
+UPDATE ws_dedupe SET result = $1 WHERE account_id = $2 AND msg_id = $3
+`
+
+type SetWSDedupeResultParams struct {
+	Result    []byte
+	AccountID uuid.UUID
+	MsgID     string
+}
+
+// scope-exempt: platform table keyed by the connection's own account
+func (q *Queries) SetWSDedupeResult(ctx context.Context, arg SetWSDedupeResultParams) error {
+	_, err := q.db.Exec(ctx, setWSDedupeResult, arg.Result, arg.AccountID, arg.MsgID)
+	return err
 }

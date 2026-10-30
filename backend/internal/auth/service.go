@@ -315,6 +315,18 @@ func (s *Service) auditLoginFailure(ctx context.Context, acct *dbq.Account, reas
 // the cookie. A platform admin session does not slide (it ends ADMIN_SESSION_TTL
 // after login), nor does an impersonation session.
 func (s *Service) Resolve(ctx context.Context, token string) (a Actor, refreshed *time.Time, err error) {
+	return s.resolve(ctx, token, true)
+}
+
+// Peek is Resolve without the sliding expiry: for a long-lived connection
+// re-checking its session (the WebSocket hub), which must not keep an idle
+// session alive or move the expiry without a cookie to carry it.
+func (s *Service) Peek(ctx context.Context, token string) (Actor, error) {
+	a, _, err := s.resolve(ctx, token, false)
+	return a, err
+}
+
+func (s *Service) resolve(ctx context.Context, token string, touch bool) (a Actor, refreshed *time.Time, err error) {
 	if token == "" {
 		return a, nil, ErrNoSession
 	}
@@ -361,8 +373,8 @@ func (s *Service) Resolve(ctx context.Context, token string) (a Actor, refreshed
 				a.ActiveOrgID = uuid.Nil
 			}
 		}
-		if acct.Kind == db.RolePlatformAdmin || sess.ImpersonatorID != nil {
-			return nil // fixed lifetime: admin sessions and impersonation never slide
+		if !touch || acct.Kind == db.RolePlatformAdmin || sess.ImpersonatorID != nil {
+			return nil // a peek, or fixed lifetime: admin sessions and impersonation never slide
 		}
 		exp, err := q.TouchSession(ctx, dbq.TouchSessionParams{
 			ID: sess.ID, ExpiresAt: now.Add(s.ttl(acct.Kind)), Now: now, TouchBefore: now.Add(-touchInterval),
