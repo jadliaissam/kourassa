@@ -1,0 +1,95 @@
+import { useMutation, useQueryClient } from '@tanstack/react-query'
+import { getRouteApi, useNavigate } from '@tanstack/react-router'
+import { useState, type FormEvent } from 'react'
+import { errorMessageKey } from '../api/messages'
+import { Preferences } from '../app/Preferences'
+import { Revisions } from '../app/Revisions'
+import { homePath, login, safeReturnTo } from '../auth/session'
+import { useI18n } from '../i18n/i18n-context'
+import { AuthLayout } from '../layouts/AuthLayout'
+import { Button } from '../ui/Button'
+import { Input } from '../ui/Input'
+
+const route = getRouteApi('/login')
+
+export function LoginPage() {
+  const { t } = useI18n()
+  const search = route.useSearch()
+  // Checked again here: an open redirect must not depend on one validator alone.
+  const returnTo = safeReturnTo(search.returnTo)
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+
+  const signIn = useMutation({
+    mutationFn: () => login(queryClient, email.trim(), password),
+    onSuccess: (account) => navigate({ href: returnTo ?? homePath(account.kind), replace: true }),
+  })
+
+  const onSubmit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!signIn.isPending) signIn.mutate()
+  }
+
+  return (
+    <AuthLayout
+      testId="login"
+      title={t('login.title')}
+      subtitle={t('login.subtitle')}
+      footer={
+        <div data-testid="login-footer-content" className="flex flex-col items-center gap-4">
+          <Preferences testId="login-prefs" />
+          <Revisions testId="login-revision" />
+        </div>
+      }
+    >
+      {search.expired && !signIn.isError && (
+        <p data-testid="login-expired" role="status" className="rounded-md bg-surface-muted p-3 text-sm text-fg-muted">
+          {t('login.sessionExpired')}
+        </p>
+      )}
+      <form data-testid="login-form" onSubmit={onSubmit} className="flex flex-col gap-4">
+        <Input
+          testId="login-email"
+          label={t('login.email')}
+          type="email"
+          name="email"
+          autoComplete="username"
+          dir="ltr"
+          required
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+        />
+        <Input
+          testId="login-password"
+          label={t('login.password')}
+          type="password"
+          name="password"
+          autoComplete="current-password"
+          dir="ltr"
+          required
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+        />
+        {signIn.isError && (
+          <p data-testid="login-error" role="alert" className="text-sm text-danger-fg">
+            {t(errorMessageKey(signIn.error, { invalid_credentials: 'login.invalidCredentials' }))}
+          </p>
+        )}
+        <Button testId="login-submit" type="submit" loading={signIn.isPending}>
+          {t('login.submit')}
+        </Button>
+      </form>
+      <div data-testid="login-divider" className="flex items-center gap-3 text-xs text-fg-muted">
+        <span data-testid="login-divider-start" className="h-px flex-1 bg-border" />
+        <span data-testid="login-divider-label">{t('login.or')}</span>
+        <span data-testid="login-divider-end" className="h-px flex-1 bg-border" />
+      </div>
+      {/* Inert until Google sign-in ships (M0-T15). */}
+      <Button testId="login-google" variant="secondary" disabled title={t('login.googleSoon')}>
+        {t('login.google')}
+      </Button>
+    </AuthLayout>
+  )
+}

@@ -1,6 +1,7 @@
 // Locale preference for the anonymous visitor: a client-set cookie, so a later
-// server-rendered or emailed page can read it too. Signed-in users will carry
-// their account locale (M0-T08). public/theme-init.js reads the same cookie
+// server-rendered or emailed page can read it too. Signed-in users keep the
+// cookie too until account settings can save `accounts.locale` (see
+// docs/specs/web-app.md). public/theme-init.js reads the same cookie
 // before first paint to set <html lang dir>; keep the two in sync.
 import { loadArabicFont } from './arabic-font'
 import { DEFAULT_LOCALE, DIRECTION, isLocale, type Locale } from './messages'

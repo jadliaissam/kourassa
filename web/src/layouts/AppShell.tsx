@@ -32,8 +32,12 @@ interface AppShellProps {
   onNavigate?: (item: NavItem) => void
   /** Accessible names. */
   labels: { nav: string; menu: string; close: string }
-  /** Bottom of the sidebar / drawer: account menu, language and theme switches. */
-  sidebarFooter?: ReactNode
+  /**
+   * Bottom of the sidebar / drawer: account menu, language and theme switches.
+   * Both can be in the DOM at once (the sidebar is only hidden on phones), so
+   * pass a function to give each place its own test ids.
+   */
+  sidebarFooter?: ReactNode | ((place: 'sidebar' | 'drawer') => ReactNode)
   /** Phone top bar, inline end. */
   topbarActions?: ReactNode
   children: ReactNode
@@ -102,6 +106,7 @@ export function AppShell({
   children,
 }: AppShellProps) {
   const [menuOpen, setMenuOpen] = useState(false)
+  const footer = (place: 'sidebar' | 'drawer') => (typeof sidebarFooter === 'function' ? sidebarFooter(place) : sidebarFooter)
   const navigate = (item: NavItem) => {
     setMenuOpen(false)
     onNavigate?.(item)
@@ -160,7 +165,7 @@ export function AppShell({
         />
         {sidebarFooter && (
           <div data-testid={`${testId}-sidebar-footer`} className="mt-auto flex flex-col gap-3">
-            {sidebarFooter}
+            {footer('sidebar')}
           </div>
         )}
       </aside>
@@ -202,7 +207,7 @@ export function AppShell({
           />
           {sidebarFooter && (
             <div data-testid={`${testId}-drawer-footer`} className="mt-auto flex flex-col gap-3">
-              {sidebarFooter}
+              {footer('drawer')}
             </div>
           )}
         </div>
