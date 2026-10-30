@@ -505,13 +505,13 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] Playwright creates a course (`courses.spec.ts`, run locally with the mail catcher; skipped in production e2e, which has admin credentials only).
 - *(Moved from M2 because a class requires a course at creation; issue 3.)*
 
-🔄 **M1-T01a App header + collapsible sidebar** · Depends: M0-T08a · *(owner requirement, Round 80)*
+✅ **M1-T01a App header + collapsible sidebar** · Depends: M0-T08a · *(owner requirement, Round 80)* — done 2026-10-30 (PR #50)
 - Scope:
   - A slim header at the top of the signed-in shells (professor, admin; student shell when it exists) with the org switcher, the theme switch, the language switch and the current user as a round avatar with initials (menu: account, sign out).
   - The sidebar collapses to icons only with a toggle button, like claude.ai: labels hidden, tooltips on the icons, the choice remembered per browser, phone layout unchanged (drawer). RTL mirrors it. Animations through Tailwind only, reduced motion honoured.
 - Accept:
-  - The header shows on every signed-in page in fr/ar, light/dark; the org switcher, theme and language work from it.
-  - Collapsing and expanding keeps every page usable; the state survives a reload; Vitest and an e2e cover the toggle.
+  - [x] The header shows on every signed-in page in fr/ar, light/dark; the org switcher, theme and language work from it.
+  - [x] Collapsing and expanding keeps every page usable; the state survives a reload; Vitest and an e2e cover the toggle (`header.spec.ts`, green on production 2026-10-30).
 
 **M1-T02 Classes + class page shell** · Depends: T01, M0-T11
 - Scope:
