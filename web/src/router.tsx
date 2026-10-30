@@ -5,11 +5,13 @@ import {
   createRoute,
   createRouter,
   lazyRouteComponent,
+  notFound,
   redirect,
   type ParsedLocation,
   type RouterHistory,
 } from '@tanstack/react-router'
 import { isApiError, isUnauthenticated } from './api/client'
+import { myOrgsQuery, switchOrg } from './workspace/workspace-api'
 import { forgetSession, homePath, meQuery, safeReturnTo, type Account, type AccountKind } from './auth/session'
 import type { InviteFilter } from './admin/invites-api'
 import type { OrgStatus } from './admin/orgs-api'
@@ -137,13 +139,71 @@ const adminSemesterRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/SemesterPage'), 'SemesterPage'),
 })
 
+// Students' placeholder until their workspace (M1).
 const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/home',
   beforeLoad: async ({ context, location }) => ({
-    account: await requireAccount(context.queryClient, location, ['professor', 'student']),
+    account: await requireAccount(context.queryClient, location, ['student']),
   }),
   component: HomePage,
+})
+
+// The invite email's link: public, the token is in the fragment.
+const inviteRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/invite',
+  component: lazyRouteComponent(() => import('./pages/InvitePage'), 'InvitePage'),
+})
+
+// The professor workspace. One guard for every page under /workspace.
+const workspaceRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/workspace',
+  beforeLoad: async ({ context, location }) => ({
+    account: await requireAccount(context.queryClient, location, ['professor']),
+  }),
+})
+
+// No org in the URL: the active org, else the only org; with several (and
+// none chosen yet) or none, the page lets the professor pick or explains.
+const workspaceIndexRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: '/',
+  beforeLoad: async ({ context, context: { account } }) => {
+    if (account.active_org_id) throw redirect({ to: '/workspace/$orgId', params: { orgId: account.active_org_id } })
+    const orgs = await context.queryClient.ensureQueryData(myOrgsQuery)
+    if (orgs.length === 1) throw redirect({ to: '/workspace/$orgId', params: { orgId: orgs[0]!.id } })
+  },
+  component: lazyRouteComponent(() => import('./pages/WorkspacePages'), 'WorkspaceHomePage'),
+})
+
+// A link into another org switches to it (ROADMAP 2.4), after the server's
+// membership check; a refusal is a not-found page.
+const workspaceOrgRoute = createRoute({
+  getParentRoute: () => workspaceRoute,
+  path: '$orgId',
+  beforeLoad: async ({ context, params }) => {
+    if (context.account.active_org_id === params.orgId) return
+    try {
+      await switchOrg(context.queryClient, params.orgId)
+    } catch (err) {
+      if (isApiError(err) && err.status === 404) throw notFound()
+      throw err
+    }
+  },
+})
+
+const workspaceClassesRoute = createRoute({
+  getParentRoute: () => workspaceOrgRoute,
+  path: '/',
+  component: lazyRouteComponent(() => import('./pages/WorkspacePages'), 'ClassesPage'),
+})
+
+const workspaceCoursesRoute = createRoute({
+  getParentRoute: () => workspaceOrgRoute,
+  path: 'courses',
+  component: lazyRouteComponent(() => import('./pages/WorkspacePages'), 'CoursesPage'),
 })
 
 // Kit gallery and layout demos: dev server only. The condition is a build-time
@@ -186,6 +246,11 @@ const routeTree = rootRoute.addChildren([
     ]),
   ]),
   homeRoute,
+  inviteRoute,
+  workspaceRoute.addChildren([
+    workspaceIndexRoute,
+    workspaceOrgRoute.addChildren([workspaceClassesRoute, workspaceCoursesRoute]),
+  ]),
   ...devRoutes,
 ])
 

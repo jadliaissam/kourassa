@@ -56,6 +56,8 @@ func New(cfg config.Config) (Mailer, error) {
 	switch cfg.Mailer {
 	case config.MailerLog:
 		return Log{}, nil
+	case config.MailerDir:
+		return NewDir(cfg.MailerDir)
 	case config.MailerSMTP:
 		return NewSMTP(SMTPConfig{
 			Host: cfg.SMTPHost, Port: cfg.SMTPPort, Username: cfg.SMTPUsername,

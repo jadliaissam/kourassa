@@ -41,6 +41,7 @@ export function fakeApi({ account = null, routes = {} }: { account?: Account | n
   const defaults: Record<string, Handler> = {
     'GET /revision.txt': () => new Response('abc123\n', { status: 200 }),
     'GET /app/me': () => (state.account ? json(200, { account: state.account }) : apiError(401, 'unauthenticated')),
+    'GET /app/me/orgs': () => json(200, { orgs: [] }),
     'POST /app/auth/logout': () => {
       state.account = null
       return new Response(null, { status: 204 })

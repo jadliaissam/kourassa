@@ -55,6 +55,7 @@ type Config struct {
 	SMTPUsername string // SMTP_USERNAME: optional, set together with SMTP_PASSWORD
 	SMTPPassword string // SMTP_PASSWORD
 	SMTPFrom     string // SMTP_FROM: sender address, "name@host" or "Name <name@host>"; required when MAILER=smtp
+	MailerDir    string // MAILER_DIR: where MAILER=dir writes each email as a JSON file (development and e2e only)
 
 	// PublicBaseURL (PUBLIC_BASE_URL) is the site's address as users reach it
 	// (scheme and host, no trailing slash), for links in emails.
@@ -65,6 +66,9 @@ type Config struct {
 const (
 	MailerLog  = "log"
 	MailerSMTP = "smtp"
+	// MailerDir writes emails as files: a local mail catcher for development
+	// and the end-to-end tests, which read invite links from it.
+	MailerDir = "dir"
 )
 
 // Addr is the listen address for net/http.
@@ -141,6 +145,7 @@ func (l *loader) config() (Config, error) {
 	c.SMTPUsername = l.str("SMTP_USERNAME", c.SMTPUsername)
 	c.SMTPPassword = l.str("SMTP_PASSWORD", c.SMTPPassword)
 	c.SMTPFrom = l.str("SMTP_FROM", c.SMTPFrom)
+	c.MailerDir = l.str("MAILER_DIR", c.MailerDir)
 	l.checkMailer(&c)
 	c.PublicBaseURL = strings.TrimRight(l.str("PUBLIC_BASE_URL", c.PublicBaseURL), "/")
 	l.checkPublicBaseURL(&c)
@@ -174,8 +179,12 @@ func (l *loader) checkMailer(c *Config) {
 				l.fail("SMTP_FROM", errors.New("must be an email address such as no-reply@example.test or Name <no-reply@example.test>"))
 			}
 		}
+	case MailerDir:
+		if c.MailerDir == "" {
+			l.fail("MAILER_DIR", errors.New("required when MAILER=dir"))
+		}
 	default:
-		l.fail("MAILER", fmt.Errorf("must be %q or %q", MailerLog, MailerSMTP))
+		l.fail("MAILER", fmt.Errorf("must be %q, %q or %q", MailerLog, MailerSMTP, MailerDir))
 	}
 }
 

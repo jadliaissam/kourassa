@@ -117,8 +117,8 @@ test('each role is kept to its own pages', async () => {
   fakeApi({ account: PROFESSOR })
   const { app } = renderApp('/admin')
 
-  await screen.findByTestId('home-header')
-  expect(app.router.state.location.pathname).toBe('/home')
+  await screen.findByTestId('workspace-no-org')
+  expect(app.router.state.location.pathname).toBe('/workspace')
   expect(screen.queryByTestId('admin-shell')).not.toBeInTheDocument()
 })
 

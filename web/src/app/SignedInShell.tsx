@@ -15,11 +15,13 @@ interface SignedInShellProps {
   testId: string
   nav: NavItem[]
   activeId: string
+  /** Above the account in the sidebar footer (the professor's org switcher); `place` keeps test ids unique. */
+  footerExtra?: (place: 'sidebar' | 'drawer') => ReactNode
   children: ReactNode
 }
 
 /** AppShell (sidebar variant) with the account, logout and preference switches in the sidebar footer. */
-export function SignedInShell({ testId, nav, activeId, children }: SignedInShellProps) {
+export function SignedInShell({ testId, nav, activeId, footerExtra, children }: SignedInShellProps) {
   const { t } = useI18n()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -40,6 +42,7 @@ export function SignedInShell({ testId, nav, activeId, children }: SignedInShell
       labels={{ nav: t('nav.main'), menu: t('nav.menu'), close: t('nav.close') }}
       sidebarFooter={(place) => (
         <>
+          {footerExtra?.(place)}
           <div data-testid={`${testId}-${place}-account`} className="flex flex-col gap-0.5 px-3 text-sm">
             <span data-testid={`${testId}-${place}-account-label`} className="text-fg-muted">
               {t('session.signedInAs')}
