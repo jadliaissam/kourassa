@@ -13,6 +13,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
+	"github.com/jadliaissam/kourassa/backend/internal/courses"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/invites"
@@ -41,6 +42,7 @@ type Services struct {
 	Professors *professors.Service
 	Realtime   *realtime.Hub
 	AdminHome  *adminhome.Service
+	Courses    *courses.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -89,6 +91,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Professors != nil {
 		svc.Professors.Routes(reg)
+	}
+	if svc.Courses != nil {
+		svc.Courses.Routes(reg)
 	}
 	if svc.AdminHome != nil {
 		svc.AdminHome.Routes(reg)

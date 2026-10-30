@@ -64,16 +64,3 @@ export function ClassesPage() {
     </ProfessorShell>
   )
 }
-
-export function CoursesPage() {
-  const { t } = useI18n()
-  const { orgId } = orgRoute.useParams()
-  return (
-    <ProfessorShell orgId={orgId} active="courses">
-      <PageHeader testId="courses-header" title={t('workspace.courses.title')} description={t('workspace.courses.description')} />
-      <div data-testid="courses-card" className="rounded-2xl border border-border bg-surface shadow-sm">
-        <EmptyState testId="courses-empty" icon="grades" title={t('workspace.courses.empty')} description={t('workspace.courses.emptyHint')} />
-      </div>
-    </ProfessorShell>
-  )
-}

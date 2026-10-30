@@ -1272,3 +1272,11 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 - **User:** "delay backups for now" (asked for the R2 backup bucket, G5, or where backups should go).
 - **Decision:** M0-T22 is deferred. M0-T23 (admin home) is built before it; its backup line says "not set up" (`backup: null`) until T22 lands. Backups on the same server's MinIO were not proposed: that is not an off-site copy. M0-T24 (release) still needs T22.
 
+## Round 79 — M1 starts before M0 closes
+- **User:** "go ahead with remaining tasks" (after being told every remaining M0 task waits on a gate: T15 on G4/G8, T22 deferred, T24 on all of M0).
+- **Decision:** the login deadlock fix (PR #47) is merged and deployed, and M1 starts at M1-T01 (courses) while M0-T15, T22 and T24 stay open. The M1 entry rule (`pilot-v0.1` tagged, G4/G7/G8 live) is waived for building; the M1 release still needs them.
+
+## Round 80 — App header and collapsible sidebar
+- **User:** "add a small header in the top which contains org switcher, theme switcher and language switch current user as icon with initials. the side bar can colapse leaving only icons with a toggle button (same ui experience as claude.ai website)"
+- **Decision:** new task M1-T01a (ROADMAP), built right after M1-T01 under the one-task-at-a-time rule.
+

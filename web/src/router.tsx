@@ -268,7 +268,18 @@ const workspaceClassesRoute = createRoute({
 const workspaceCoursesRoute = createRoute({
   getParentRoute: () => workspaceOrgRoute,
   path: 'courses',
-  component: lazyRouteComponent(() => import('./pages/WorkspacePages'), 'CoursesPage'),
+})
+
+const workspaceCoursesListRoute = createRoute({
+  getParentRoute: () => workspaceCoursesRoute,
+  path: '/',
+  component: lazyRouteComponent(() => import('./pages/CoursesPages'), 'CoursesPage'),
+})
+
+const workspaceCourseRoute = createRoute({
+  getParentRoute: () => workspaceCoursesRoute,
+  path: '$courseId',
+  component: lazyRouteComponent(() => import('./pages/CoursesPages'), 'CoursePage'),
 })
 
 // Kit gallery and layout demos: dev server only. The condition is a build-time
@@ -319,7 +330,7 @@ const routeTree = rootRoute.addChildren([
   accountRoute,
   workspaceRoute.addChildren([
     workspaceIndexRoute,
-    workspaceOrgRoute.addChildren([workspaceClassesRoute, workspaceCoursesRoute]),
+    workspaceOrgRoute.addChildren([workspaceClassesRoute, workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute])]),
   ]),
   ...devRoutes,
 ])
