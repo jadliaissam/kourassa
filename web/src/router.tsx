@@ -103,6 +103,29 @@ const adminOrgRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/OrgPage'), 'OrgPage'),
 })
 
+const adminYearsRoute = createRoute({
+  getParentRoute: () => adminOrgsRoute,
+  path: '$orgId/years',
+})
+
+const adminYearsListRoute = createRoute({
+  getParentRoute: () => adminYearsRoute,
+  path: '/',
+  component: lazyRouteComponent(() => import('./pages/YearsPage'), 'YearsPage'),
+})
+
+const adminYearRoute = createRoute({
+  getParentRoute: () => adminYearsRoute,
+  path: '$yearId',
+  component: lazyRouteComponent(() => import('./pages/YearPage'), 'YearPage'),
+})
+
+const adminSemesterRoute = createRoute({
+  getParentRoute: () => adminYearsRoute,
+  path: '$yearId/semesters/$semesterId',
+  component: lazyRouteComponent(() => import('./pages/SemesterPage'), 'SemesterPage'),
+})
+
 const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/home',
@@ -142,7 +165,11 @@ const devRoutes = import.meta.env.DEV
 const routeTree = rootRoute.addChildren([
   indexRoute,
   loginRoute,
-  adminRoute.addChildren([adminHomeRoute, adminOrgsRoute.addChildren([adminOrgsListRoute, adminOrgRoute])]),
+  adminRoute.addChildren([adminHomeRoute, adminOrgsRoute.addChildren([
+      adminOrgsListRoute,
+      adminOrgRoute,
+      adminYearsRoute.addChildren([adminYearsListRoute, adminYearRoute, adminSemesterRoute]),
+    ])]),
   homeRoute,
   ...devRoutes,
 ])

@@ -1254,3 +1254,7 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 - **User:** "ease the bundles limit for backend and frontend"; answers: frontend **350 KB JS / 60 KB CSS** gzip for the app shell (was 200/40), backend **`GOMEMLIMIT` 400MiB** (was 200MiB). The backend had no bundle or binary-size gate; its only limit was the Go memory limit.
 - **Done:** `web/scripts/check-bundle.mjs` and ROADMAP §2.7/§2.2 updated; `GOMEMLIMIT=400MiB` set on CapRover `kourassa-api` on 2026-10-30 (full definition read and sent back; the other 28 env vars and the deploy token checked unchanged; API healthy within seconds).
 
+## Round 75 — Where management screens go after a change
+- **User:** "after editing an item you must redirect to the details page of that item, use ths as a global rule for all management CRUs untless it stated otherwise, also afterr creating a new itemm user should be redirect to the list with no filters, if you create an element you should redirect to list without filters and if you delete an item redirect to list without filters"
+- **Decision:** edit → the item's detail page; create → its list without filters; delete → its list without filters; for every management CRUD screen unless a task says otherwise. **Applied:** ROADMAP §2.7; org creation now returns to the unfiltered orgs list (it opened the new org); academic years and semesters follow it (M0-T11).
+

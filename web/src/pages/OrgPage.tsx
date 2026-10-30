@@ -9,6 +9,7 @@ import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
+import { buttonClasses } from '../ui/button-styles'
 import { Button } from '../ui/Button'
 import { Checkbox } from '../ui/Checkbox'
 import { Icon } from '../ui/Icon'
@@ -161,6 +162,10 @@ function OrgSettingsForm({ org }: { org: Org }) {
         actions={
           <>
             {org.archived_at && <Badge testId="org-badge-archived">{t('orgs.badge.archived')}</Badge>}
+            <Link data-testid="org-years" to="/admin/orgs/$orgId/years" params={{ orgId: org.id }} className={buttonClasses('secondary', 'md')}>
+              <Icon testId="org-years-icon" name="calendar" className="size-4" />
+              {t('years.title')}
+            </Link>
             {org.archived_at ? (
               <Button
                 testId="org-unarchive"

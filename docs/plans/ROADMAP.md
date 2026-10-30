@@ -138,6 +138,7 @@ Performance targets are goals that are reported each milestone. They are not CI 
 - **Bundle budget:** 350 KB gzip JS / 60 KB CSS for the app shell, enforced in CI (raised from 200/40 by the owner, Round 74). Heavy features are separate lazy chunks with their own reported sizes: Markdown editor, QR renderer, QR scanner, charts (hand-rolled SVG preferred). Routes are code-split and prefetched on intent.
 - **Layouts:** `AuthLayout`, `AppShell` (sidebar on laptop; for students a **bottom tab bar Classes · Grades · Me**, mirrored in RTL), `PageHeader`. Skeletons match the final layout. Long lists are virtualized.
 - The UI is optimistic and reconciled by the server ack or event, with no polling.
+- **Navigation after management actions (owner rule, Round 75; applies to every management CRUD screen unless a task says otherwise):** after **editing** an item, show that item's detail page; after **creating** an item, go to its list **without filters**; after **deleting** an item, go to its list **without filters**. A child item listed on its parent's page (semesters on their year's page) treats that page as its list.
 
 ### 2.8 Testing strategy
 | Layer | Tool | Must cover |
