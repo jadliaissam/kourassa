@@ -1,11 +1,23 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link } from '@tanstack/react-router'
-import { useState, type FormEvent, type ReactNode } from 'react'
+import { useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { AdminShell } from '../admin/AdminShell'
 import { orgSaveError } from '../admin/org-form'
-import { MAX_UPLOAD_BYTES, orgQuery, setOrgArchived, timeZones, updateOrg, type Org, type OrgSettings } from '../admin/orgs-api'
+import {
+  MAX_UPLOAD_BYTES,
+  orgQuery,
+  removeOrgLogo,
+  setOrgArchived,
+  setOrgLogo,
+  timeZones,
+  updateOrg,
+  type Org,
+  type OrgSettings,
+} from '../admin/orgs-api'
+import { fileUrl, uploadFile, usageQuery } from '../api/files'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
+import type { MessageKey } from '../i18n/messages'
 import { useFormat } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
@@ -21,6 +33,21 @@ import { useToast } from '../ui/toast-context'
 
 const route = getRouteApi('/admin/orgs/$orgId')
 const MB = 1024 * 1024
+/** The server's logo limits (files.LogoMaxBytes, files.LogoTypes), checked here first. */
+const LOGO_MAX_BYTES = 2 * MB
+const LOGO_TYPES = ['png', 'jpg', 'jpeg', 'webp']
+
+const FILE_ERRORS: Partial<Record<string, MessageKey>> = {
+  file_too_large: 'files.error.file_too_large',
+  type_not_allowed: 'files.error.type_not_allowed',
+  files_not_configured: 'files.error.files_not_configured',
+  upload_refused: 'files.error.upload_refused',
+  upload_missing: 'files.error.upload_missing',
+  upload_mismatch: 'files.error.upload_mismatch',
+  invalid_size: 'files.error.invalid_size',
+  invalid_name: 'files.error.invalid_name',
+  org_archived: 'org.logo.archived',
+}
 
 export function OrgPage() {
   const { t } = useI18n()
@@ -212,6 +239,7 @@ function OrgSettingsForm({ org }: { org: Org }) {
           </>
         }
       />
+      <OrgLogo org={org} />
       <form data-testid="org-form" onSubmit={submit} className="flex flex-col gap-5">
         <Section testId="org-general" title={t('org.section.general')}>
           <Input
@@ -323,5 +351,121 @@ function OrgSettingsForm({ org }: { org: Org }) {
         </p>
       </Modal>
     </>
+  )
+}
+
+/**
+ * The logo card: saved as soon as a file is picked (not part of the settings
+ * form). The file goes straight to the bucket; the org then points at it.
+ */
+function OrgLogo({ org }: { org: Org }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const usage = useQuery(usageQuery)
+  const input = useRef<HTMLInputElement>(null)
+  const [pickError, setPickError] = useState<MessageKey | null>(null)
+
+  const upload = useMutation({
+    mutationFn: async (file: File) => {
+      const f = await uploadFile({ purpose: 'org_logo', org_id: org.id, file })
+      return setOrgLogo(queryClient, org.id, f.id)
+    },
+    onSuccess: () => toast.push({ kind: 'success', message: t('org.logo.saved') }),
+  })
+  const remove = useMutation({
+    mutationFn: () => removeOrgLogo(queryClient, org.id),
+    onSuccess: () => toast.push({ kind: 'success', message: t('org.logo.removed') }),
+    onError: (err) => toast.push({ kind: 'error', message: t(errorMessageKey(err)) }),
+  })
+
+  const pick = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0]
+    // Cleared so that picking the same file again fires a change.
+    e.target.value = ''
+    if (!file) return
+    upload.reset()
+    const ext = file.name.includes('.') ? file.name.split('.').pop()!.toLowerCase() : ''
+    if (!LOGO_TYPES.includes(ext)) return setPickError('files.error.type_not_allowed')
+    if (file.size === 0) return setPickError('files.error.invalid_size')
+    if (file.size > LOGO_MAX_BYTES) return setPickError('files.error.file_too_large')
+    setPickError(null)
+    upload.mutate(file)
+  }
+  const error = pickError ?? (upload.error ? errorMessageKey(upload.error, FILE_ERRORS) : null)
+  const used = usage.data?.orgs.find((u) => u.org_id === org.id)?.bytes ?? 0
+
+  return (
+    <section data-testid="org-logo" className="mb-5 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+      <h2 data-testid="org-logo-title" className="mb-4 text-sm font-semibold tracking-tight text-fg-muted">
+        {t('org.section.logo')}
+      </h2>
+      <div data-testid="org-logo-body" className="flex flex-wrap items-center gap-5">
+        <div
+          data-testid="org-logo-preview"
+          className="grid size-20 shrink-0 place-items-center overflow-hidden rounded-xl border border-border bg-canvas"
+        >
+          {org.logo_file_id ? (
+            <img
+              key={org.logo_file_id}
+              data-testid="org-logo-image"
+              src={fileUrl(org.logo_file_id)}
+              alt={t('org.logo.alt', { name: org.name })}
+              className="size-full object-contain motion-safe:animate-pop-in"
+            />
+          ) : (
+            <Icon testId="org-logo-placeholder" name="building" className="size-8 text-fg-muted" />
+          )}
+        </div>
+        <div data-testid="org-logo-actions" className="flex min-w-0 flex-1 flex-col gap-2">
+          <div data-testid="org-logo-buttons" className="flex flex-wrap gap-2">
+            <input
+              ref={input}
+              data-testid="org-logo-input"
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              className="sr-only"
+              tabIndex={-1}
+              aria-hidden="true"
+              onChange={pick}
+            />
+            <Button
+              testId="org-logo-choose"
+              variant="secondary"
+              loading={upload.isPending}
+              disabled={remove.isPending}
+              onClick={() => input.current?.click()}
+            >
+              {t(org.logo_file_id ? 'org.logo.replace' : 'org.logo.choose')}
+            </Button>
+            {org.logo_file_id && (
+              <Button
+                testId="org-logo-remove"
+                variant="ghost"
+                loading={remove.isPending}
+                disabled={upload.isPending}
+                onClick={() => remove.mutate()}
+              >
+                {t('org.logo.remove')}
+              </Button>
+            )}
+          </div>
+          <p data-testid="org-logo-hint" className="text-xs text-fg-muted">
+            {t('org.logo.hint')}
+          </p>
+          {error && (
+            <p data-testid="org-logo-error" role="alert" className="animate-shake text-sm text-danger-fg motion-reduce:animate-none">
+              {t(error)}
+            </p>
+          )}
+          {usage.isSuccess && (
+            <p data-testid="org-logo-usage" className="text-xs text-fg-muted">
+              {t('org.logo.usage', { size: fmt.number(used / MB, { style: 'unit', unit: 'megabyte', maximumFractionDigits: 2 }) })}
+            </p>
+          )}
+        </div>
+      </div>
+    </section>
   )
 }

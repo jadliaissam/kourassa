@@ -1,0 +1,74 @@
+// Files service (backend/internal/files, docs/specs/files.md). The API signs
+// an upload; the browser sends the bytes straight to the bucket (R2, MinIO in
+// development), which refuses any other size or type than the signed ones.
+import { queryOptions } from '@tanstack/react-query'
+import { api, ApiError, NETWORK_ERROR } from './client'
+
+export interface FileView {
+  id: string
+  purpose: string
+  name: string
+  mime: string
+  size: number
+  /** The download route: a short-lived redirect to the bucket. */
+  url: string
+  created_at: string
+}
+
+interface Presigned {
+  method: 'PUT'
+  url: string
+  /** Sent verbatim; the browser adds Content-Length from the body. */
+  headers: Record<string, string>
+  expires_at: string
+}
+
+/** Error code of an upload the bucket refused (a size or type other than signed). */
+export const UPLOAD_REFUSED = 'upload_refused'
+
+export interface UploadInput {
+  purpose: string
+  /** For org files (an org logo). */
+  org_id?: string
+  file: File
+}
+
+/**
+ * Signs and uploads `file`; resolves to the recorded file, which a consumer
+ * route (the org logo) then takes. Rejects with ApiError: the API's checks
+ * (`file_too_large`, `type_not_allowed`, `files_not_configured`…), or
+ * `upload_refused` when the bucket says no.
+ */
+export async function uploadFile({ purpose, org_id, file }: UploadInput, signal?: AbortSignal): Promise<FileView> {
+  const { file: created, upload } = await api.post<{ file: FileView; upload: Presigned }>(
+    '/app/files',
+    { purpose, org_id, name: file.name, size: file.size },
+    { signal },
+  )
+  let res: Response
+  try {
+    // Cross-origin, without cookies: the URL is the credential.
+    res = await fetch(upload.url, { method: upload.method, headers: upload.headers, body: file, credentials: 'omit', signal })
+  } catch (err) {
+    if (signal?.aborted) throw err
+    throw new ApiError(0, NETWORK_ERROR, err instanceof Error ? err.message : 'network error')
+  }
+  if (!res.ok) throw new ApiError(res.status, UPLOAD_REFUSED, `the storage refused the upload (HTTP ${res.status})`)
+  return created
+}
+
+/** Where a file is shown or downloaded from (`<img src>`, a link). */
+export const fileUrl = (id: string) => `/app/files/${encodeURIComponent(id)}`
+
+/** Storage taken by one org or one professor (GET /app/admin/files/usage). */
+export interface Usage {
+  org_id?: string
+  account_id?: string
+  files: number
+  bytes: number
+}
+
+export const usageQuery = queryOptions({
+  queryKey: ['admin', 'files', 'usage'] as const,
+  queryFn: ({ signal }) => api.get<{ orgs: Usage[]; professors: Usage[] }>('/app/admin/files/usage', { signal }),
+})

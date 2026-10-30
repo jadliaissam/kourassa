@@ -34,3 +34,7 @@ UPDATE orgs
 SET archived_at = CASE WHEN @archived::boolean THEN coalesce(archived_at, now()) ELSE NULL END
 WHERE id = @id
 RETURNING *;
+
+-- name: SetOrgLogo :one
+UPDATE orgs SET logo_file_id = sqlc.narg(logo_file_id) WHERE id = @id
+RETURNING *;

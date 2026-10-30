@@ -16,6 +16,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
+	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/invites"
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
 	"github.com/jadliaissam/kourassa/backend/internal/professors"
@@ -44,7 +45,8 @@ func newImpFixture(t *testing.T) impFixture {
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, svc)
 	hub := realtime.New(api, svc, nil, realtime.Options{})
-	Routes(reg, cfg, api, Services{Auth: svc, Orgs: orgs.New(api), Academic: academic.New(api), Invites: invites.New(api, invites.Config{BaseURL: cfg.PublicBaseURL, Auth: svc}), Professors: professors.New(api), Realtime: hub})
+	fs := files.New(api, nil, files.Limits{})
+	Routes(reg, cfg, api, Services{Auth: svc, Orgs: orgs.New(api, fs), Files: fs, Academic: academic.New(api), Invites: invites.New(api, invites.Config{BaseURL: cfg.PublicBaseURL, Auth: svc}), Professors: professors.New(api), Realtime: hub})
 	world := authztest.NewWorld(t, svc, owner)
 	hash, err := svc.HashPassword(context.Background(), adminPassword)
 	if err != nil {

@@ -1,0 +1,412 @@
+// Package files is the files service: uploads and downloads go straight
+// between the browser and the bucket (Cloudflare R2; MinIO in development)
+// with presigned URLs, and the API signs them after its checks. Size and
+// type are signed into the upload, so the storage enforces them. See
+// docs/specs/files.md.
+package files
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"mime"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+)
+
+// Owner kinds (files.owner_kind).
+const (
+	OwnerOrg       = "org"
+	OwnerProfessor = "professor"
+)
+
+// Purposes. Each consumer task adds its own, with who may upload and read.
+const (
+	// PurposeOrgLogo is an org's logo, set by the platform admin in the org
+	// settings and shown to the org's members.
+	PurposeOrgLogo = "org_logo"
+)
+
+const (
+	// LogoMaxBytes caps a logo whatever the org's limit.
+	LogoMaxBytes = 2 << 20
+	// uploadTTL is how long a signed upload stays usable.
+	uploadTTL = 15 * time.Minute
+	// downloadTTL is how long a signed download URL works; the redirect to it
+	// may be cached for downloadCache.
+	downloadTTL   = 5 * time.Minute
+	downloadCache = time.Minute
+	maxNameLen    = 255
+)
+
+// LogoTypes are the extensions a logo may have: raster images browsers show
+// everywhere (no SVG: it can carry script).
+var LogoTypes = []string{"png", "jpg", "jpeg", "webp"}
+
+// contentTypes maps an extension to the Content-Type signed into its upload.
+// It does not decide what is allowed (the limits do); an extension missing
+// here is stored as application/octet-stream.
+var contentTypes = map[string]string{
+	"pdf":  "application/pdf",
+	"doc":  "application/msword",
+	"docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	"xls":  "application/vnd.ms-excel",
+	"xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+	"ppt":  "application/vnd.ms-powerpoint",
+	"pptx": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+	"odt":  "application/vnd.oasis.opendocument.text",
+	"ods":  "application/vnd.oasis.opendocument.spreadsheet",
+	"odp":  "application/vnd.oasis.opendocument.presentation",
+	"rtf":  "application/rtf",
+	"txt":  "text/plain",
+	"csv":  "text/csv",
+	"md":   "text/markdown",
+	"png":  "image/png",
+	"jpg":  "image/jpeg",
+	"jpeg": "image/jpeg",
+	"gif":  "image/gif",
+	"webp": "image/webp",
+	"zip":  "application/zip",
+	"7z":   "application/x-7z-compressed",
+	"rar":  "application/vnd.rar",
+	"tar":  "application/x-tar",
+	"gz":   "application/gzip",
+}
+
+// ContentType returns the Content-Type an extension is stored with.
+func ContentType(ext string) string {
+	if ct, ok := contentTypes[ext]; ok {
+		return ct
+	}
+	return "application/octet-stream"
+}
+
+// inline lists the types a browser may show in place; everything else is
+// downloaded (Content-Disposition: attachment).
+var inline = []string{"image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf"}
+
+// Limits are the per-file size cap and the allowed extensions.
+type Limits struct {
+	MaxBytes int64
+	Types    []string
+}
+
+// ErrNotConfigured is the answer of every file route while S3_* is unset
+// (production before the R2 bucket exists).
+var ErrNotConfigured = &httpx.Error{Status: http.StatusServiceUnavailable, Code: "files_not_configured", Message: "file storage is not configured"}
+
+// ErrOrgArchived refuses a new logo for an archived org, like a new invite
+// (restore the org first); removing the current logo is still allowed.
+var ErrOrgArchived = httpx.Conflict("org_archived", "restore the org before changing its logo")
+
+// Service serves /app/files and the admin usage view on the request pool.
+type Service struct {
+	pool     *pgxpool.Pool
+	store    Store // nil: not configured
+	defaults Limits
+}
+
+// New returns the service. store nil means file storage is not configured:
+// the routes answer 503 files_not_configured. defaults are the env limits
+// (UPLOAD_MAX_BYTES, UPLOAD_TYPES).
+func New(pool *pgxpool.Pool, store Store, defaults Limits) *Service {
+	return &Service{pool: pool, store: store, defaults: defaults}
+}
+
+// Routes registers the file routes. Who may upload or read a file depends on
+// its purpose and owner, so the routes are open to any signed-in account and
+// each handler authorizes.
+func (s *Service) Routes(reg *authz.Registry) {
+	reg.Handle("POST /app/files", authz.Self, s.HandleCreate)
+	reg.Handle("GET /app/files/{id}", authz.Self, s.HandleDownload)
+	reg.Handle("GET /app/admin/files/usage", authz.Platform, s.HandleUsage)
+}
+
+// View is a file as the API returns it. URL is the download route.
+type View struct {
+	ID        uuid.UUID `json:"id"`
+	Purpose   string    `json:"purpose"`
+	Name      string    `json:"name"`
+	Mime      string    `json:"mime"`
+	Size      int64     `json:"size"`
+	URL       string    `json:"url"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// ViewOf returns the API view of f.
+func ViewOf(f dbq.File) View {
+	return View{ID: f.ID, Purpose: f.Purpose, Name: f.Name, Mime: f.Mime, Size: f.Size, URL: "/app/files/" + f.ID.String(), CreatedAt: f.CreatedAt}
+}
+
+// OrgLimits returns the limits for an org's files: its overrides, or the env
+// defaults.
+func (s *Service) OrgLimits(o dbq.Org) Limits {
+	l := s.defaults
+	if o.UploadMaxBytes != nil {
+		l.MaxBytes = *o.UploadMaxBytes
+	}
+	if o.UploadTypes != nil {
+		l.Types = o.UploadTypes
+	}
+	return l
+}
+
+// check validates an upload of size bytes named with extension ext.
+func (l Limits) check(ext string, size int64) error {
+	if !slices.Contains(l.Types, ext) {
+		return httpx.BadRequest("type_not_allowed", "allowed file types: "+strings.Join(l.Types, ", "))
+	}
+	if size > l.MaxBytes {
+		return httpx.BadRequest("file_too_large", "the file is larger than "+strconv.FormatInt(l.MaxBytes, 10)+" bytes")
+	}
+	return nil
+}
+
+// cleanName returns the file name to store (path parts dropped, trimmed)
+// and its lowercased extension.
+func cleanName(name string) (string, string, error) {
+	if i := strings.LastIndexAny(name, `/\`); i >= 0 {
+		name = name[i+1:]
+	}
+	name = strings.TrimSpace(name)
+	if name == "" || !utf8.ValidString(name) || utf8.RuneCountInString(name) > maxNameLen || strings.ContainsFunc(name, unicode.IsControl) {
+		return "", "", httpx.BadRequest("invalid_name", "name is required, at most 255 characters")
+	}
+	dot := strings.LastIndexByte(name, '.')
+	if dot < 0 {
+		return name, "", nil
+	}
+	return name, strings.ToLower(name[dot+1:]), nil
+}
+
+type createRequest struct {
+	Purpose string     `json:"purpose"`
+	OrgID   *uuid.UUID `json:"org_id"`
+	Name    string     `json:"name"`
+	Size    int64      `json:"size"`
+}
+
+type createResponse struct {
+	File   View      `json:"file"`
+	Upload Presigned `json:"upload"`
+}
+
+func actor(r *http.Request) auth.Actor {
+	a, _ := auth.ActorFrom(r.Context())
+	return a
+}
+
+// HandleCreate answers POST /app/files {purpose, org_id?, name, size}: after
+// the purpose's checks it records the file and returns 201 {file, upload},
+// where upload is the presigned PUT the browser sends the bytes with. The
+// file is usable once a consumer route (the org logo) has checked it in the
+// bucket.
+func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
+	if s.store == nil {
+		return ErrNotConfigured
+	}
+	var in createRequest
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	name, ext, err := cleanName(in.Name)
+	if err != nil {
+		return err
+	}
+	if in.Size < 1 {
+		return httpx.BadRequest("invalid_size", "size must be a positive number of bytes")
+	}
+	a := actor(r)
+	var f dbq.File
+	switch in.Purpose {
+	case PurposeOrgLogo:
+		if in.OrgID == nil {
+			return httpx.BadRequest("invalid_org_id", "org_id is required for an org logo")
+		}
+		if err := authz.Authorize(a, authz.Resource{Category: authz.PlatformData}, authz.Create); err != nil {
+			return err
+		}
+		org := *in.OrgID
+		scope := db.Scope{OrgID: org, AccountID: a.AccountID, Role: db.RolePlatformAdmin}
+		err = db.InTx(r.Context(), s.pool, scope, func(tx pgx.Tx) error {
+			q := dbq.New(tx)
+			o, err := q.GetOrg(r.Context(), org)
+			if errors.Is(err, pgx.ErrNoRows) {
+				return httpx.NotFound("not_found")
+			} else if err != nil {
+				return err
+			}
+			if o.ArchivedAt != nil {
+				return ErrOrgArchived
+			}
+			l := s.OrgLimits(o)
+			l.MaxBytes = min(l.MaxBytes, LogoMaxBytes)
+			l.Types = LogoTypes
+			if err := l.check(ext, in.Size); err != nil {
+				return err
+			}
+			id := db.NewID()
+			f, err = q.CreateFile(r.Context(), dbq.CreateFileParams{
+				ID: id, OwnerKind: OwnerOrg, OrgID: &org, OwnerID: a.AccountID, Purpose: PurposeOrgLogo,
+				ObjectKey: "orgs/" + org.String() + "/" + id.String(), Name: name, Mime: ContentType(ext), Size: in.Size,
+			})
+			return err
+		})
+	default:
+		return httpx.BadRequest("invalid_purpose", "unknown purpose")
+	}
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusCreated, createResponse{File: ViewOf(f), Upload: s.store.PresignPut(f.ObjectKey, f.Size, f.Mime, uploadTTL)})
+}
+
+// authorizeRead decides whether a may download f, from the row's own org or
+// owner (authz.Authorize: 404 for another tenant's file).
+func authorizeRead(a auth.Actor, f dbq.File) error {
+	switch {
+	case f.OwnerKind == OwnerOrg && f.OrgID != nil:
+		// An org logo is org settings, which the platform admin manages.
+		if f.Purpose == PurposeOrgLogo && a.Kind == db.RolePlatformAdmin {
+			return authz.Authorize(a, authz.Resource{Category: authz.PlatformData}, authz.Read)
+		}
+		return authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: *f.OrgID}, authz.Read)
+	case f.OwnerKind == OwnerProfessor:
+		return authz.Authorize(a, authz.Resource{Category: authz.OwnedData, OwnerID: f.OwnerID}, authz.Read)
+	}
+	return httpx.NotFound("not_found")
+}
+
+// disposition is the Content-Disposition of a download: images and PDFs
+// inline, anything else as an attachment, with the stored name (an ASCII
+// fallback plus the UTF-8 form, RFC 6266).
+func disposition(f dbq.File) string {
+	kind := "attachment"
+	if slices.Contains(inline, f.Mime) {
+		kind = "inline"
+	}
+	ascii := strings.Map(func(r rune) rune {
+		if r < 0x20 || r > 0x7e || r == '"' || r == '\\' {
+			return '_'
+		}
+		return r
+	}, f.Name)
+	return kind + `; filename="` + ascii + `"; filename*=UTF-8''` + uriEncode(f.Name, true)
+}
+
+// HandleDownload answers GET /app/files/{id} with a 302 to a presigned GET
+// that expires after downloadTTL. A file that is not the caller's, or not
+// uploaded yet, is 404.
+func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
+	if s.store == nil {
+		return ErrNotConfigured
+	}
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		return httpx.NotFound("not_found")
+	}
+	a := actor(r)
+	var f dbq.File
+	err = db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
+		f, err = dbq.New(tx).GetFile(r.Context(), id)
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.NotFound("not_found")
+	} else if err != nil {
+		return err
+	}
+	if err := authorizeRead(a, f); err != nil {
+		return err
+	}
+	if f.UploadedAt == nil {
+		return httpx.NotFound("not_found")
+	}
+	w.Header().Set("Cache-Control", fmt.Sprintf("private, max-age=%d", int(downloadCache/time.Second)))
+	http.Redirect(w, r, s.store.PresignGet(f.ObjectKey, downloadTTL, disposition(f)), http.StatusFound)
+	return nil
+}
+
+// CheckUploaded makes sure f's object is in the bucket with the signed size
+// and type. Consumers call it before taking the first reference to a file
+// (outside their transaction: it is a network round trip); an already
+// checked file is not looked up again.
+func (s *Service) CheckUploaded(ctx context.Context, f dbq.File) error {
+	if f.UploadedAt != nil {
+		return nil
+	}
+	if s.store == nil {
+		return ErrNotConfigured
+	}
+	obj, err := s.store.Stat(ctx, f.ObjectKey)
+	if errors.Is(err, ErrNotFound) {
+		return httpx.Conflict("upload_missing", "the file has not been uploaded")
+	} else if err != nil {
+		return err
+	}
+	mt, _, _ := mime.ParseMediaType(obj.ContentType)
+	if obj.Size != f.Size || mt != f.Mime {
+		// Cannot happen through a signed upload; refuse rather than trust it.
+		return httpx.Conflict("upload_mismatch", "the stored file does not match the upload")
+	}
+	return nil
+}
+
+// Usage is the storage taken by one org or one professor (uploaded files).
+type Usage struct {
+	OrgID     *uuid.UUID `json:"org_id,omitempty"`
+	AccountID *uuid.UUID `json:"account_id,omitempty"`
+	Files     int64      `json:"files"`
+	Bytes     int64      `json:"bytes"`
+}
+
+type usageResponse struct {
+	Orgs       []Usage `json:"orgs"`
+	Professors []Usage `json:"professors"`
+}
+
+// HandleUsage answers GET /app/admin/files/usage: bytes and file counts per
+// org (org files) and per professor (professor files), largest first. Works
+// without storage configured (it reads the database only).
+func (s *Service) HandleUsage(w http.ResponseWriter, r *http.Request) error {
+	a := actor(r)
+	if err := authz.Authorize(a, authz.Resource{Category: authz.PlatformData}, authz.Read); err != nil {
+		return err
+	}
+	resp := usageResponse{Orgs: []Usage{}, Professors: []Usage{}}
+	err := db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		orgs, err := q.OrgUsage(r.Context())
+		if err != nil {
+			return err
+		}
+		for _, o := range orgs {
+			resp.Orgs = append(resp.Orgs, Usage{OrgID: &o.OrgID, Files: o.Files, Bytes: o.Bytes})
+		}
+		profs, err := q.ProfessorUsage(r.Context())
+		for _, p := range profs {
+			resp.Professors = append(resp.Professors, Usage{AccountID: &p.AccountID, Files: p.Files, Bytes: p.Bytes})
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, resp)
+}

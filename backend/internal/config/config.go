@@ -8,6 +8,8 @@ import (
 	"net/mail"
 	"net/url"
 	"os"
+	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -61,6 +63,34 @@ type Config struct {
 	// PublicBaseURL (PUBLIC_BASE_URL) is the site's address as users reach it
 	// (scheme and host, no trailing slash), for links in emails.
 	PublicBaseURL string
+
+	// File storage (docs/specs/files.md): an S3-compatible bucket, Cloudflare
+	// R2 in production and MinIO in development. The files service is off
+	// (its routes answer 503 files_not_configured) until all four of
+	// endpoint, bucket, key id and secret are set; a value starting with
+	// CHANGE_ME counts as unset, so a placeholder env still starts.
+	S3Endpoint        string // S3_ENDPOINT: http(s) origin of the S3 API, e.g. https://<account>.r2.cloudflarestorage.com
+	S3Bucket          string // S3_BUCKET
+	S3AccessKeyID     string // S3_ACCESS_KEY_ID
+	S3SecretAccessKey string // S3_SECRET_ACCESS_KEY
+	S3Region          string // S3_REGION: SigV4 region; "auto" (default) for R2 and for MinIO without MINIO_REGION
+
+	UploadMaxBytes int64    // UPLOAD_MAX_BYTES: per-file size limit (1 B..1 GiB) unless the org overrides it
+	UploadTypes    []string // UPLOAD_TYPES: allowed file extensions, comma-separated, unless the org overrides them
+}
+
+// FilesEnabled reports whether the S3 settings are complete.
+func (c Config) FilesEnabled() bool { return c.S3Endpoint != "" }
+
+// MaxUploadBytes is the upper bound of UPLOAD_MAX_BYTES and of the per-org
+// override (1 GiB): documents, images and archives only, no video.
+const MaxUploadBytes = 1 << 30
+
+// DefaultUploadTypes are the extensions allowed when UPLOAD_TYPES is unset:
+// documents, images and archives (ROADMAP 2.2), no video.
+var DefaultUploadTypes = []string{
+	"pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "odt", "ods", "odp", "rtf", "txt", "csv", "md",
+	"png", "jpg", "jpeg", "gif", "webp", "zip", "7z", "rar", "tar", "gz",
 }
 
 // Mailer values.
@@ -83,6 +113,7 @@ func Default() Config {
 		CookieSecure: true, LoginRatePerMin: 10, ResetRatePerMin: 5, Argon2Concurrency: 2,
 		Mailer: MailerLog, SMTPPort: 587,
 		PublicBaseURL: "http://localhost:5173",
+		S3Region:      "auto", UploadMaxBytes: 25 << 20, UploadTypes: DefaultUploadTypes,
 	}
 }
 
@@ -149,8 +180,19 @@ func (l *loader) config() (Config, error) {
 	c.SMTPFrom = l.str("SMTP_FROM", c.SMTPFrom)
 	c.MailerDir = l.str("MAILER_DIR", c.MailerDir)
 	c.PublicBaseURL = strings.TrimRight(l.str("PUBLIC_BASE_URL", c.PublicBaseURL), "/")
+	c.S3Endpoint = strings.TrimRight(l.secretOrPlaceholder("S3_ENDPOINT"), "/")
+	c.S3Bucket = l.secretOrPlaceholder("S3_BUCKET")
+	c.S3AccessKeyID = l.secretOrPlaceholder("S3_ACCESS_KEY_ID")
+	c.S3SecretAccessKey = l.secretOrPlaceholder("S3_SECRET_ACCESS_KEY")
+	// Placeholder-aware too: a CHANGE_ME region must never be signed with.
+	if r := l.secretOrPlaceholder("S3_REGION"); r != "" {
+		c.S3Region = r
+	}
+	c.UploadMaxBytes = int64(l.intRange("UPLOAD_MAX_BYTES", int(c.UploadMaxBytes), 1, MaxUploadBytes))
+	c.UploadTypes = l.extensions("UPLOAD_TYPES", c.UploadTypes)
 	l.checkMailer(&c)
 	l.checkPublicBaseURL(&c)
+	l.checkS3(&c)
 	if BuildRevision != "" {
 		c.Revision = BuildRevision
 	}
@@ -212,6 +254,52 @@ func (l *loader) checkPublicBaseURL(c *Config) {
 	}
 }
 
+// checkS3 validates the file storage settings: all of endpoint, bucket and
+// key pair, or none (the files service is then off). Error messages never
+// echo the secret.
+func (l *loader) checkS3(c *Config) {
+	set := 0
+	for _, v := range []string{c.S3Endpoint, c.S3Bucket, c.S3AccessKeyID, c.S3SecretAccessKey} {
+		if v != "" {
+			set++
+		}
+	}
+	if set == 0 {
+		return
+	}
+	if set != 4 {
+		l.fail("S3_ENDPOINT", errors.New("S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set together"))
+		return
+	}
+	u, err := url.Parse(c.S3Endpoint)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil ||
+		u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		l.fail("S3_ENDPOINT", errors.New("must be an http(s) origin such as https://<account>.r2.cloudflarestorage.com"))
+	} else {
+		// The host is signed (SigV4) and compared with FILES_ORIGIN by the
+		// browser's CSP: keep one spelling, lowercase without a default port.
+		host := strings.ToLower(u.Host)
+		if (u.Scheme == "https" && u.Port() == "443") || (u.Scheme == "http" && u.Port() == "80") {
+			host = strings.ToLower(u.Hostname())
+			if strings.Contains(host, ":") {
+				host = "[" + host + "]" // IPv6 literal
+			}
+		}
+		c.S3Endpoint = u.Scheme + "://" + host
+	}
+	if !bucketRe.MatchString(c.S3Bucket) {
+		l.fail("S3_BUCKET", errors.New("must be a bucket name: 3-63 lowercase letters, digits, dots and hyphens"))
+	}
+	if c.S3Region == "" || strings.ContainsAny(c.S3Region, " /") {
+		l.fail("S3_REGION", errors.New("must be a region name such as auto or us-east-1"))
+	}
+}
+
+var (
+	bucketRe    = regexp.MustCompile(`^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$`)
+	extensionRe = regexp.MustCompile(`^[a-z0-9]{1,10}$`)
+)
+
 func isLocalHost(host string) bool {
 	return host == "localhost" || strings.HasSuffix(host, ".localhost") || host == "127.0.0.1" || host == "::1"
 }
@@ -236,6 +324,48 @@ func (l *loader) str(key, def string) string {
 		return v
 	}
 	return def
+}
+
+// placeholderPrefix marks a value that is not filled in yet (the CapRover env
+// carries CHANGE_ME values until the owner provides the real ones).
+const placeholderPrefix = "CHANGE_ME"
+
+// secretOrPlaceholder is str with no default, where a CHANGE_ME placeholder
+// reads as unset.
+func (l *loader) secretOrPlaceholder(key string) string {
+	v, _ := l.lookup(key)
+	if strings.HasPrefix(strings.ToUpper(v), placeholderPrefix) {
+		return ""
+	}
+	return v
+}
+
+// extensions reads a comma-separated list of file extensions (a leading dot
+// and case are dropped, duplicates removed).
+func (l *loader) extensions(key string, def []string) []string {
+	v, ok := l.lookup(key)
+	if !ok {
+		return def
+	}
+	var out []string
+	for e := range strings.SplitSeq(v, ",") {
+		e = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(e)), ".")
+		if e == "" {
+			continue
+		}
+		if !extensionRe.MatchString(e) {
+			l.fail(key, fmt.Errorf("%q is not a file extension such as pdf", e))
+			return def
+		}
+		if !slices.Contains(out, e) {
+			out = append(out, e)
+		}
+	}
+	if len(out) == 0 {
+		l.fail(key, errors.New("must list at least one extension"))
+		return def
+	}
+	return out
 }
 
 // required is str for a variable that has no default: unset fails Load.

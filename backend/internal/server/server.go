@@ -12,6 +12,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
+	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/invites"
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
@@ -33,6 +34,7 @@ const healthzDBTimeout = 2 * time.Second
 type Services struct {
 	Auth       *auth.Service
 	Orgs       *orgs.Service
+	Files      *files.Service
 	Academic   *academic.Service
 	Invites    *invites.Service
 	Professors *professors.Service
@@ -73,6 +75,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Orgs != nil {
 		svc.Orgs.Routes(reg)
+	}
+	if svc.Files != nil {
+		svc.Files.Routes(reg)
 	}
 	if svc.Academic != nil {
 		svc.Academic.Routes(reg)

@@ -10,6 +10,7 @@ Code: `backend/internal/orgs`, queries in `internal/db/queries/orgs.sql`; web `w
 | `GET /app/admin/orgs/{id}` | `200 {org}`; unknown or malformed id `404`. |
 | `PUT /app/admin/orgs/{id}` | The whole settings object (`name, slug, timezone, locale_default, upload_max_bytes, upload_types, grade_email_enabled`). `200 {org}`. An archived org can still be edited. |
 | `POST /app/admin/orgs/{id}/archive`, `/unarchive` | `200 {org}`; idempotent (a repeat changes nothing and is not audited). |
+| `PUT /app/admin/orgs/{id}/logo` `{file_id}`, `DELETE /app/admin/orgs/{id}/logo` | Set or remove the logo (M0-T21, [`files.md`](files.md)). `200 {org}`; `org.logo_file_id` is in every org response. |
 
 Validation errors are `400 invalid_<field>` (`invalid_name`, `invalid_slug`, `invalid_timezone`, `invalid_locale_default`, `invalid_upload_max_bytes`, `invalid_upload_types`); a slug already in use is `409 slug_taken`. The web form shows each under its field.
 
@@ -18,7 +19,7 @@ Validation errors are `400 invalid_<field>` (`invalid_name`, `invalid_slug`, `in
 - **Archive** sets `archived_at` (first archive time kept); nothing else changes yet. What an archived org blocks (logins, invites) is decided by the tasks that add those features.
 
 ## Audit
-`org.created`, `org.updated` (meta `{fields: [...]}`: the names of the changed settings, never their values), `org.archived`, `org.unarchived`; `org_id` and `target_id` are the org, `target_type` `org`. A save that changes nothing writes no row.
+`org.created`, `org.updated` (meta `{fields: [...]}`: the names of the changed settings, never their values), `org.archived`, `org.unarchived`, `org.logo_set`, `org.logo_removed` (meta `{file_id}`); `org_id` and `target_id` are the org, `target_type` `org`. A save that changes nothing writes no row.
 
 ## Web
 - `/admin/orgs` (status filter in `?status=`, "Afficher plus" pages), create dialog (the slug follows the name until edited; accents dropped; after creating, back to the list without filters, owner rule Round 75), `/admin/orgs/$orgId` settings form (size in MB, extensions comma-separated, empty = default; Save is enabled only when something changed) and archive with confirmation / restore. Both pages are lazy chunks.

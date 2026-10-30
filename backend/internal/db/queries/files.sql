@@ -1,0 +1,46 @@
+-- Files (RLS: org_isolation, owner_isolation, admin_read). Org files carry
+-- org_id; professor files have org_id NULL and are scoped by owner_id.
+
+-- name: CreateFile :one
+INSERT INTO files (id, owner_kind, org_id, owner_id, purpose, object_key, name, mime, size)
+VALUES (@id, @owner_kind, sqlc.narg(org_id), @owner_id, @purpose, @object_key, @name, @mime, @size)
+RETURNING *;
+
+-- GetFile loads a file by id for the download route, which then calls
+-- authz.Authorize with the row's own org or owner.
+-- name: GetFile :one
+-- scope-exempt: access is decided by authz.Authorize on the row's org_id/owner_id; RLS backs it
+SELECT * FROM files WHERE id = @id;
+
+-- name: GetOrgFile :one
+SELECT * FROM files WHERE id = @id AND org_id = @org_id;
+
+-- MarkFileUploaded records that the object was found in the bucket with the
+-- signed size and type (the first time only).
+-- name: MarkFileUploaded :exec
+UPDATE files SET uploaded_at = coalesce(uploaded_at, now())
+WHERE id = @id AND org_id = @org_id;
+
+-- AddOrgFileRef moves the reference count of an uploaded org file by delta
+-- (+1 or -1); it never goes below zero (CHECK).
+-- name: AddOrgFileRef :execrows
+UPDATE files SET ref_count = ref_count + @delta::integer
+WHERE id = @id AND org_id = @org_id AND uploaded_at IS NOT NULL;
+
+-- Usage counts uploaded files only: a signed upload that never arrived
+-- takes no space.
+-- name: OrgUsage :many
+SELECT org_id::uuid AS org_id, count(*) AS files, sum(size)::bigint AS bytes
+FROM files
+WHERE org_id IS NOT NULL AND uploaded_at IS NOT NULL
+GROUP BY org_id
+ORDER BY bytes DESC, org_id
+LIMIT 1000;
+
+-- name: ProfessorUsage :many
+SELECT owner_id AS account_id, count(*) AS files, sum(size)::bigint AS bytes
+FROM files
+WHERE org_id IS NULL AND uploaded_at IS NOT NULL
+GROUP BY owner_id
+ORDER BY bytes DESC, owner_id
+LIMIT 1000;

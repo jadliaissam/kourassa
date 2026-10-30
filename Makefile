@@ -2,6 +2,8 @@
 
 # Local dev database (docker-compose.dev.yml; dev-only credentials).
 DEV_DB := postgres://kourassa:kourassa@localhost:5432/kourassa?sslmode=disable
+# Local MinIO (docker-compose.dev.yml; dev-only credentials) as the files bucket.
+DEV_S3 := S3_ENDPOINT=http://localhost:9000 S3_BUCKET=kourassa-files S3_ACCESS_KEY_ID=kourassa-dev S3_SECRET_ACCESS_KEY=kourassa-dev-secret
 REVISION ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/jadliaissam/kourassa/backend/internal/config.BuildRevision=$(REVISION)
 
@@ -13,12 +15,12 @@ web/node_modules: web/package.json web/package-lock.json
 # API). Ctrl-C stops both.
 dev: web/node_modules
 	@trap 'kill 0' INT TERM; \
-	(cd backend && REVISION=$(REVISION) COOKIE_SECURE=false DATABASE_URL='$(DEV_DB)' go run ./cmd/kourassa) & \
+	(cd backend && REVISION=$(REVISION) COOKIE_SECURE=false DATABASE_URL='$(DEV_DB)' $(DEV_S3) go run ./cmd/kourassa) & \
 	(cd web && npm run dev) & \
 	wait
 
 backend-dev:
-	cd backend && REVISION=$(REVISION) COOKIE_SECURE=false DATABASE_URL='$(DEV_DB)' go run ./cmd/kourassa
+	cd backend && REVISION=$(REVISION) COOKIE_SECURE=false DATABASE_URL='$(DEV_DB)' $(DEV_S3) go run ./cmd/kourassa
 
 web-dev: web/node_modules
 	cd web && npm run dev
@@ -26,7 +28,7 @@ web-dev: web/node_modules
 test: backend-test web-test
 
 backend-test:
-	cd backend && DATABASE_URL='$(DEV_DB)' go test -race ./...
+	cd backend && DATABASE_URL='$(DEV_DB)' S3_TEST_ENDPOINT=http://localhost:9000 go test -race ./...
 
 web-test: web/node_modules
 	cd web && npm test
@@ -62,8 +64,11 @@ stack-smoke: docker-build
 sqlc:
 	cd backend && docker run --rm -v "$$PWD:/src" -w /src sqlc/sqlc:1.29.0 generate
 
+# Postgres and MinIO, plus the dev files bucket.
 db-up:
 	docker compose -f docker-compose.dev.yml up -d --wait
+	docker compose -f docker-compose.dev.yml exec -T minio sh -c \
+	  'mc alias set local http://localhost:9000 kourassa-dev kourassa-dev-secret >/dev/null && mc mb --ignore-existing local/kourassa-files'
 
 db-down:
 	docker compose -f docker-compose.dev.yml down

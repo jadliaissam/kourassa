@@ -11,6 +11,7 @@ function org(over: Partial<Org> & Pick<Org, 'id' | 'name' | 'slug'>): Org {
     upload_max_bytes: null,
     upload_types: null,
     grade_email_enabled: true,
+    logo_file_id: null,
     archived_at: null,
     created_at: '2026-10-30T08:00:00Z',
     ...over,
@@ -218,4 +219,100 @@ test('a professor never reaches the orgs pages', async () => {
   expect(app.router.state.location.pathname).toBe('/workspace')
   await act(async () => {})
   expect(calls('GET /app/admin/orgs/org-a')).toHaveLength(0)
+})
+
+const signedLogo = {
+  file: { id: 'file-1', purpose: 'org_logo', name: 'logo.png', mime: 'image/png', size: 4, url: '/app/files/file-1', created_at: '' },
+  upload: {
+    method: 'PUT',
+    url: 'https://bucket.example/kourassa-files/orgs/org-a/file-1?X-Amz-Signature=x',
+    headers: { 'Content-Type': 'image/png' },
+    expires_at: '',
+  },
+}
+
+/** One org (UH2) plus the files routes: sign, the bucket PUT, set/remove the logo, usage. */
+function logoBackend(opts: { sign?: () => Response; bucket?: () => Response } = {}) {
+  const orgs = [{ ...UH2 }]
+  const signed: unknown[] = []
+  const api = fakeApi({
+    account: ADMIN,
+    routes: {
+      'GET /app/admin/orgs/*': () => json(200, { org: orgs[0] }),
+      'GET /app/admin/files/usage': () => json(200, { orgs: [{ org_id: 'org-a', files: 1, bytes: 1_572_864 }], professors: [] }),
+      'POST /app/files': (init) => {
+        signed.push(JSON.parse(String(init?.body)))
+        return opts.sign?.() ?? json(201, signedLogo)
+      },
+      'PUT /kourassa-files/orgs/org-a/file-1': () => opts.bucket?.() ?? new Response(null, { status: 200 }),
+      'PUT /app/admin/orgs/org-a/logo': (init) => {
+        orgs[0]!.logo_file_id = (JSON.parse(String(init?.body)) as { file_id: string }).file_id
+        return json(200, { org: orgs[0] })
+      },
+      'DELETE /app/admin/orgs/org-a/logo': () => {
+        orgs[0]!.logo_file_id = null
+        return json(200, { org: orgs[0] })
+      },
+    },
+  })
+  return { ...api, signed, orgs }
+}
+
+const png = (size = 4, name = 'logo.png') => new File([new Uint8Array(size)], name, { type: 'image/png' })
+
+test('a picked logo is signed, sent to the bucket with the signed headers, then set', async () => {
+  const { signed, fetchMock, orgs } = logoBackend()
+  const { container } = renderApp('/admin/orgs/org-a')
+
+  expect(await screen.findByTestId('org-logo-placeholder')).toBeInTheDocument()
+  expect(await screen.findByTestId('org-logo-usage')).toHaveTextContent('1,5')
+  fireEvent.change(screen.getByTestId('org-logo-input'), { target: { files: [png()] } })
+
+  expect(await screen.findByTestId('org-logo-image')).toHaveAttribute('src', '/app/files/file-1')
+  expect(await screen.findByText('Logo enregistré.')).toBeInTheDocument()
+  expect(signed).toEqual([{ purpose: 'org_logo', org_id: 'org-a', name: 'logo.png', size: 4 }])
+  const put = fetchMock.mock.calls.find(([u]) => String(u).startsWith('https://bucket.example/'))!
+  expect(put[1]).toMatchObject({ method: 'PUT', headers: { 'Content-Type': 'image/png' }, credentials: 'omit' })
+  expect(orgs[0]!.logo_file_id).toBe('file-1')
+  expectNoDuplicateTestIds(container)
+  expectEveryElementHasTestId(container)
+
+  fireEvent.click(screen.getByTestId('org-logo-remove'))
+  expect(await screen.findByTestId('org-logo-placeholder')).toBeInTheDocument()
+  expect(orgs[0]!.logo_file_id).toBeNull()
+})
+
+test('a logo of the wrong type or size is refused before any upload', async () => {
+  const { signed } = logoBackend()
+  renderApp('/admin/orgs/org-a')
+
+  fireEvent.change(await screen.findByTestId('org-logo-input'), { target: { files: [png(4, 'logo.svg')] } })
+  expect(await screen.findByTestId('org-logo-error')).toHaveTextContent('Type de fichier non autorisé.')
+  fireEvent.change(screen.getByTestId('org-logo-input'), { target: { files: [png(2 * 1024 * 1024 + 1)] } })
+  expect(await screen.findByText('Fichier trop volumineux.')).toBeInTheDocument()
+  fireEvent.change(screen.getByTestId('org-logo-input'), { target: { files: [png(0)] } })
+  expect(await screen.findByText('Le fichier est vide.')).toBeInTheDocument()
+  expect(signed).toHaveLength(0)
+})
+
+test('upload failures are explained: storage not configured, refused by the bucket, archived org', async () => {
+  let configured = false
+  let archived = false
+  logoBackend({
+    sign: () => (archived ? apiError(409, 'org_archived') : configured ? json(201, signedLogo) : apiError(503, 'files_not_configured')),
+    bucket: () => new Response('<Error><Code>SignatureDoesNotMatch</Code></Error>', { status: 403 }),
+  })
+  renderApp('/admin/orgs/org-a')
+
+  fireEvent.change(await screen.findByTestId('org-logo-input'), { target: { files: [png()] } })
+  expect(await screen.findByTestId('org-logo-error')).toHaveTextContent("Le stockage des fichiers n'est pas encore configuré.")
+
+  configured = true
+  fireEvent.change(screen.getByTestId('org-logo-input'), { target: { files: [png()] } })
+  expect(await screen.findByText('Le stockage a refusé le fichier. Réessayez.')).toBeInTheDocument()
+
+  archived = true
+  fireEvent.change(screen.getByTestId('org-logo-input'), { target: { files: [png()] } })
+  expect(await screen.findByText("Restaurez l'établissement avant de changer son logo.")).toBeInTheDocument()
+  expect(screen.queryByTestId('org-logo-image')).not.toBeInTheDocument()
 })

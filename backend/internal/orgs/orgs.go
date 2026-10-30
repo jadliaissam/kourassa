@@ -1,11 +1,12 @@
 // Package orgs is the platform admin's management of institutions (orgs):
-// create, edit settings, archive. Every route is authz.Platform.
+// create, edit settings, set the logo, archive. Every route is authz.Platform.
 package orgs
 
 import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
@@ -25,6 +26,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 )
 
@@ -48,11 +50,12 @@ var (
 
 // Service serves the /app/admin/orgs routes on the request pool.
 type Service struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	files *files.Service
 }
 
-// New returns a Service on pool, the request pool.
-func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
+// New returns a Service on pool, the request pool. fs checks logo uploads.
+func New(pool *pgxpool.Pool, fs *files.Service) *Service { return &Service{pool: pool, files: fs} }
 
 // Routes registers the admin org routes.
 func (s *Service) Routes(reg *authz.Registry) {
@@ -62,27 +65,31 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PUT /app/admin/orgs/{id}", authz.Platform, s.HandleUpdate)
 	reg.Handle("POST /app/admin/orgs/{id}/archive", authz.Platform, s.handleSetArchived(true))
 	reg.Handle("POST /app/admin/orgs/{id}/unarchive", authz.Platform, s.handleSetArchived(false))
+	reg.Handle("PUT /app/admin/orgs/{id}/logo", authz.Platform, s.HandleSetLogo)
+	reg.Handle("DELETE /app/admin/orgs/{id}/logo", authz.Platform, s.HandleRemoveLogo)
 }
 
 // View is an org as the admin console sees it.
 type View struct {
-	ID                uuid.UUID  `json:"id"`
-	Name              string     `json:"name"`
-	Slug              string     `json:"slug"`
-	Timezone          string     `json:"timezone"`
-	LocaleDefault     string     `json:"locale_default"`
-	UploadMaxBytes    *int64     `json:"upload_max_bytes"`
-	UploadTypes       []string   `json:"upload_types"`
-	GradeEmailEnabled bool       `json:"grade_email_enabled"`
-	ArchivedAt        *time.Time `json:"archived_at"`
-	CreatedAt         time.Time  `json:"created_at"`
+	ID                uuid.UUID `json:"id"`
+	Name              string    `json:"name"`
+	Slug              string    `json:"slug"`
+	Timezone          string    `json:"timezone"`
+	LocaleDefault     string    `json:"locale_default"`
+	UploadMaxBytes    *int64    `json:"upload_max_bytes"`
+	UploadTypes       []string  `json:"upload_types"`
+	GradeEmailEnabled bool      `json:"grade_email_enabled"`
+	// LogoFileID is the logo, served by GET /app/files/{id}; null: none.
+	LogoFileID *uuid.UUID `json:"logo_file_id"`
+	ArchivedAt *time.Time `json:"archived_at"`
+	CreatedAt  time.Time  `json:"created_at"`
 }
 
 func viewOf(o dbq.Org) View {
 	return View{
 		ID: o.ID, Name: o.Name, Slug: o.Slug, Timezone: o.Timezone, LocaleDefault: o.LocaleDefault,
 		UploadMaxBytes: o.UploadMaxBytes, UploadTypes: o.UploadTypes, GradeEmailEnabled: o.GradeEmailEnabled,
-		ArchivedAt: o.ArchivedAt, CreatedAt: o.CreatedAt,
+		LogoFileID: o.LogoFileID, ArchivedAt: o.ArchivedAt, CreatedAt: o.CreatedAt,
 	}
 }
 
@@ -403,4 +410,132 @@ func (s *Service) handleSetArchived(archived bool) httpx.HandlerFunc {
 		}
 		return httpx.JSON(w, http.StatusOK, map[string]View{"org": viewOf(org)})
 	}
+}
+
+// orgTx runs fn in the admin's scope for org id (app.org_id set, so the org's
+// files are visible and writable), after the PlatformData check.
+func (s *Service) orgTx(ctx context.Context, a auth.Actor, id uuid.UUID, act authz.Action, fn func(*dbq.Queries) error) error {
+	if err := authz.Authorize(a, authz.Resource{Category: authz.PlatformData}, act); err != nil {
+		return err
+	}
+	scope := db.Scope{OrgID: id, AccountID: a.AccountID, Role: db.RolePlatformAdmin, ReadOnly: !act.IsWrite()}
+	return db.InTx(ctx, s.pool, scope, func(tx pgx.Tx) error { return fn(dbq.New(tx)) })
+}
+
+type logoRequest struct {
+	FileID uuid.UUID `json:"file_id"`
+}
+
+// HandleSetLogo answers PUT /app/admin/orgs/{id}/logo {file_id}: file_id is an
+// org_logo file of this org (POST /app/files) whose upload is done. The file
+// is checked in the bucket on first use, gains a reference and the previous
+// logo loses one. Setting the current logo again changes nothing.
+func (s *Service) HandleSetLogo(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	var in logoRequest
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	a := actor(r)
+	var f dbq.File
+	err = s.orgTx(r.Context(), a, id, authz.Read, func(q *dbq.Queries) error {
+		o, err := q.GetOrg(r.Context(), id)
+		if err != nil {
+			return notFoundIfNoRows(err)
+		}
+		if o.ArchivedAt != nil {
+			return files.ErrOrgArchived
+		}
+		f, err = q.GetOrgFile(r.Context(), dbq.GetOrgFileParams{ID: in.FileID, OrgID: &id})
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && f.Purpose != files.PurposeOrgLogo) {
+			return httpx.BadRequest("invalid_file_id", "file_id is not a logo uploaded for this org")
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	// Outside the transactions: a round trip to the bucket.
+	if err := s.files.CheckUploaded(r.Context(), f); err != nil {
+		return err
+	}
+	var org dbq.Org
+	err = s.orgTx(r.Context(), a, id, authz.Update, func(q *dbq.Queries) error {
+		before, err := q.GetOrgForUpdate(r.Context(), id)
+		if err != nil {
+			return notFoundIfNoRows(err)
+		}
+		if before.ArchivedAt != nil { // archived since the check above
+			return files.ErrOrgArchived
+		}
+		if before.LogoFileID != nil && *before.LogoFileID == f.ID {
+			org = before
+			return nil
+		}
+		if err := q.MarkFileUploaded(r.Context(), dbq.MarkFileUploadedParams{ID: f.ID, OrgID: &id}); err != nil {
+			return err
+		}
+		if err := addRef(r.Context(), q, f.ID, id, 1); err != nil {
+			return err
+		}
+		if before.LogoFileID != nil {
+			if err := addRef(r.Context(), q, *before.LogoFileID, id, -1); err != nil {
+				return err
+			}
+		}
+		if org, err = q.SetOrgLogo(r.Context(), dbq.SetOrgLogoParams{ID: id, LogoFileID: &f.ID}); err != nil {
+			return err
+		}
+		return audit.Org(r.Context(), q, a, id, "org.logo_set", "org", id, map[string]any{"file_id": f.ID})
+	})
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]View{"org": viewOf(org)})
+}
+
+// HandleRemoveLogo answers DELETE /app/admin/orgs/{id}/logo; idempotent (a
+// repeat changes nothing and is not audited). The file stays in the bucket
+// with one reference less.
+func (s *Service) HandleRemoveLogo(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	a := actor(r)
+	var org dbq.Org
+	err = s.orgTx(r.Context(), a, id, authz.Update, func(q *dbq.Queries) error {
+		before, err := q.GetOrgForUpdate(r.Context(), id)
+		if err != nil {
+			return notFoundIfNoRows(err)
+		}
+		if before.LogoFileID == nil {
+			org = before
+			return nil
+		}
+		if err := addRef(r.Context(), q, *before.LogoFileID, id, -1); err != nil {
+			return err
+		}
+		if org, err = q.SetOrgLogo(r.Context(), dbq.SetOrgLogoParams{ID: id}); err != nil {
+			return err
+		}
+		return audit.Org(r.Context(), q, a, id, "org.logo_removed", "org", id, map[string]any{"file_id": *before.LogoFileID})
+	})
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]View{"org": viewOf(org)})
+}
+
+// addRef moves an org file's reference count by delta; the file must be an
+// uploaded file of the org.
+func addRef(ctx context.Context, q *dbq.Queries, file, org uuid.UUID, delta int32) error {
+	n, err := q.AddOrgFileRef(ctx, dbq.AddOrgFileRefParams{ID: file, OrgID: &org, Delta: delta})
+	if err == nil && n != 1 {
+		err = fmt.Errorf("orgs: file %s of org %s: reference not updated", file, org)
+	}
+	return err
 }
