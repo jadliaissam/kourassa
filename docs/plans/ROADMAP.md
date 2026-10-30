@@ -342,9 +342,13 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] A professor or student is denied (403) (`TestOnlyThePlatformAdmin`, `TestProductionRoutesFollowAccessRules`).
   - [x] Playwright journey (`e2e/tests/orgs.spec.ts`).
 
-**M0-T11 Academic years + semesters** · Depends: T10
+✅ **M0-T11 Academic years + semesters** · Depends: T10 — done 2026-10-30 (PR #24)
 - Scope: admin CRUD under org settings (dates validated, no overlap within a year), read endpoint for professors.
-- Accept: CRUD works on the deployed site; overlap is rejected; a professor can read but not write.
+- Deviations (M0-T11 review): years of one org do not overlap either (both rules enforced by `btree_gist` exclusion constraints, inclusive ranges); a semester must lie inside its year, a year cannot shrink past its semesters or be deleted while it has any; the admin works in a scope set to the org in the URL (ROADMAP 2.3 and `db-tenancy.md` updated); professors read through `GET /app/years`; screens follow the owner navigation rule (Round 75); the e2e uses a second fixed production org, `e2e-years`. Spec: `docs/specs/academic-years.md`. Reviewed by a separate agent (nothing blocking; should-fix items fixed before merge).
+- Accept:
+  - [x] CRUD works on the deployed site (2026-10-30, `5b768c6`: migration 6 applied; post-deploy e2e `years.spec.ts` created, edited and deleted a year and a semester; 6/6).
+  - [x] Overlap is rejected (`TestYearCRUDAndOverlap`, `TestSemesters`, and the e2e journey on production).
+  - [x] A professor can read but not write (`TestProfessorReadsButCannotWrite`, `TestProductionRoutesFollowAccessRules`).
 
 **M0-T12 Professor invites (admin)** · Depends: T09, T10
 - Scope:
