@@ -37,6 +37,9 @@ jobs:
       # After a CI deploy the page must show that commit; a manual deploy may
       # be a rollback to another sha, and nightly runs accept any sha.
       EXPECTED_REVISION: ${{ github.event.workflow_run.name == 'ci' && github.event.workflow_run.head_sha || '' }}
+      # The seeded platform admin, for the login journey.
+      E2E_ADMIN_EMAIL: ${{ secrets.E2E_ADMIN_EMAIL }}
+      E2E_ADMIN_PASSWORD: ${{ secrets.E2E_ADMIN_PASSWORD }}
     steps:
       - uses: actions/checkout@v4
 

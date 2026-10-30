@@ -1,24 +1,84 @@
-import { QueryClient } from '@tanstack/react-query'
+import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query'
 import {
   createBrowserHistory,
   createRootRouteWithContext,
   createRoute,
   createRouter,
   lazyRouteComponent,
+  redirect,
+  type ParsedLocation,
   type RouterHistory,
 } from '@tanstack/react-router'
-import { ShellPage } from './pages/ShellPage'
+import { isApiError, isUnauthenticated } from './api/client'
+import { forgetSession, homePath, meQuery, safeReturnTo, type Account, type AccountKind } from './auth/session'
+import { AdminHomePage } from './pages/AdminHomePage'
+import { ErrorPage, NotFoundPage } from './pages/ErrorPages'
+import { HomePage } from './pages/HomePage'
+import { LoginPage } from './pages/LoginPage'
 
 export interface RouterContext {
   queryClient: QueryClient
 }
 
-const rootRoute = createRootRouteWithContext<RouterContext>()()
+/** Signed-in account of one of `kinds`; otherwise redirects to login (keeping `returnTo`) or to the account's own home. */
+async function requireAccount(queryClient: QueryClient, location: ParsedLocation, kinds: AccountKind[]): Promise<Account> {
+  const me = await queryClient.ensureQueryData(meQuery)
+  if (!me) throw redirect({ to: '/login', search: { returnTo: location.href } })
+  if (!kinds.includes(me.kind)) throw redirect({ to: homePath(me.kind) })
+  return me
+}
+
+const rootRoute = createRootRouteWithContext<RouterContext>()({
+  notFoundComponent: NotFoundPage,
+  errorComponent: ErrorPage,
+})
 
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
-  component: ShellPage,
+  beforeLoad: async ({ context }) => {
+    const me = await context.queryClient.ensureQueryData(meQuery)
+    throw redirect({ to: me ? homePath(me.kind) : '/login' })
+  },
+})
+
+export interface LoginSearch {
+  returnTo?: string
+  /** Set when a 401 ended the session mid-use: the page says so. */
+  expired?: true
+}
+
+export const loginRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/login',
+  validateSearch: (search: Record<string, unknown>): LoginSearch => {
+    // Every key is returned, even when undefined: the router merges this over
+    // the raw query, so an omitted key would keep its unchecked value.
+    return { returnTo: safeReturnTo(search.returnTo), expired: search.expired === true ? true : undefined }
+  },
+  beforeLoad: async ({ context, search }) => {
+    const me = await context.queryClient.ensureQueryData(meQuery)
+    if (me) throw redirect({ href: safeReturnTo(search.returnTo) ?? homePath(me.kind) })
+  },
+  component: LoginPage,
+})
+
+const adminRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/admin',
+  beforeLoad: async ({ context, location }) => ({
+    account: await requireAccount(context.queryClient, location, ['platform_admin']),
+  }),
+  component: AdminHomePage,
+})
+
+const homeRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/home',
+  beforeLoad: async ({ context, location }) => ({
+    account: await requireAccount(context.queryClient, location, ['professor', 'student']),
+  }),
+  component: HomePage,
 })
 
 // Kit gallery and layout demos: dev server only. The condition is a build-time
@@ -48,7 +108,7 @@ const devRoutes = import.meta.env.DEV
     ]
   : []
 
-const routeTree = rootRoute.addChildren([indexRoute, ...devRoutes])
+const routeTree = rootRoute.addChildren([indexRoute, loginRoute, adminRoute, homeRoute, ...devRoutes])
 
 function createAppRouter(queryClient: QueryClient, history: RouterHistory) {
   return createRouter({
@@ -82,6 +142,26 @@ interface CreateAppOptions {
 
 /** Wires the QueryClient and router together (one instance per app/test). */
 export function createApp({ history = createBrowserHistory(), retry = true }: CreateAppOptions = {}): AppInstance {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: retry ? 2 : false } } })
-  return { router: createAppRouter(queryClient, history), queryClient }
+  // A 401 from any call but /me means the session ended (expired, signed out
+  // elsewhere, account disabled): forget it and send the visitor to login,
+  // back to the current page afterwards.
+  const onError = (err: unknown) => {
+    if (!isUnauthenticated(err)) return
+    forgetSession(queryClient)
+    const { location } = router.state
+    if (location.pathname === '/login') return
+    void router.navigate({ to: '/login', search: { returnTo: location.href, expired: true } })
+  }
+  const queryClient: QueryClient = new QueryClient({
+    queryCache: new QueryCache({ onError }),
+    mutationCache: new MutationCache({ onError }),
+    defaultOptions: {
+      queries: {
+        // 4xx answers are final; retry only network errors and 5xx.
+        retry: (failures, err) => retry && failures < 2 && !(isApiError(err) && err.status >= 400 && err.status < 500),
+      },
+    },
+  })
+  const router: AppRouter = createAppRouter(queryClient, history)
+  return { router, queryClient }
 }

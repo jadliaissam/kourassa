@@ -1,0 +1,75 @@
+// The signed-in account: the `/app/me` query is the single source, read by the
+// route guards (beforeLoad) and the screens. `null` means anonymous.
+import { queryOptions, type QueryClient } from '@tanstack/react-query'
+import { api, isUnauthenticated } from '../api/client'
+
+export type AccountKind = 'platform_admin' | 'professor' | 'student'
+
+export interface Account {
+  id: string
+  kind: AccountKind
+  email: string
+  display_name: string
+  locale: 'fr' | 'ar'
+  theme: 'system' | 'light' | 'dark'
+  active_org_id: string | null
+}
+
+interface AccountResponse {
+  account: Account
+}
+
+/** The current account, or null without a valid session (a 401 is an answer, not an error). */
+export const meQuery = queryOptions({
+  queryKey: ['me'],
+  queryFn: async ({ signal }): Promise<Account | null> => {
+    try {
+      return (await api.get<AccountResponse>('/app/me', { signal })).account
+    } catch (err) {
+      if (isUnauthenticated(err)) return null
+      throw err
+    }
+  },
+  // Changed only by login, logout and a 401 elsewhere, which all update it.
+  staleTime: Infinity,
+})
+
+export async function login(queryClient: QueryClient, email: string, password: string): Promise<Account> {
+  const { account } = await api.post<AccountResponse>('/app/auth/login', { email, password })
+  // Nothing cached under the previous identity may leak into the new one.
+  queryClient.clear()
+  queryClient.setQueryData(meQuery.queryKey, account)
+  return account
+}
+
+export async function logout(queryClient: QueryClient): Promise<void> {
+  try {
+    await api.post<undefined>('/app/auth/logout')
+  } finally {
+    // Signed out locally even if the request failed (offline): the server session then lasts until its TTL.
+    forgetSession(queryClient)
+  }
+}
+
+/** Drops every cached query and marks the visitor anonymous. */
+export function forgetSession(queryClient: QueryClient) {
+  queryClient.clear()
+  queryClient.setQueryData(meQuery.queryKey, null)
+}
+
+/** Landing page per role. Professors and students get their workspaces in M0-T13 and M1. */
+export function homePath(kind: AccountKind): '/admin' | '/home' {
+  return kind === 'platform_admin' ? '/admin' : '/home'
+}
+
+/**
+ * A `returnTo` value we are willing to navigate to: a same-origin path
+ * (`/x…`), not protocol-relative (`//host`, `/\host`) and not the login page.
+ */
+export function safeReturnTo(value: unknown): string | undefined {
+  if (typeof value !== 'string' || !value.startsWith('/')) return undefined
+  if (value.startsWith('//') || value.startsWith('/\\')) return undefined
+  if ([...value].some((c) => c.charCodeAt(0) < 0x20 || c === '\u007f')) return undefined
+  if (value === '/login' || value.startsWith('/login?') || value.startsWith('/login#')) return undefined
+  return value
+}
