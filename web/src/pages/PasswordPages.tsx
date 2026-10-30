@@ -1,6 +1,6 @@
 import { useMutation } from '@tanstack/react-query'
 import { Link, useNavigate, useRouterState } from '@tanstack/react-router'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { Preferences } from '../app/Preferences'
@@ -91,7 +91,12 @@ const RESET_ERRORS: Record<string, MessageKey> = {
 export function ResetPage() {
   const { t } = useI18n()
   const navigate = useNavigate()
-  const token = useRouterState({ select: (s) => s.location.hash }).replace(/^#/, '')
+  // Read once, then dropped from the address bar and the history entry.
+  const hash = useRouterState({ select: (s) => s.location.hash }).replace(/^#/, '')
+  const [token] = useState(hash)
+  useEffect(() => {
+    if (window.location.hash) window.history.replaceState(window.history.state, '', window.location.pathname)
+  }, [])
   const [password, setPassword] = useState('')
   const [confirm, setConfirm] = useState('')
   const [mismatch, setMismatch] = useState(false)

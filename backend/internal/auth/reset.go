@@ -24,8 +24,10 @@ const (
 	// ResetCooldown: at most one self-service reset email per account in this
 	// window, whatever the number of requests.
 	ResetCooldown = time.Minute
-	// ResetRatePerMin bounds forgot-password and reset requests per client IP.
-	ResetRatePerMin = 5
+	// ForgotMinDuration: the forgot answer never comes sooner, so a known
+	// address (a row, a job and an audit insert) cannot be told from an
+	// unknown one by timing.
+	ForgotMinDuration = 250 * time.Millisecond
 )
 
 // limitReset applies the per-IP limit of the reset endpoints.
@@ -86,6 +88,7 @@ func (s *Service) HandleForgot(w http.ResponseWriter, r *http.Request) error {
 		return httpx.BadRequest("invalid_email", "an email address is required")
 	}
 	ctx := r.Context()
+	start := time.Now()
 	err := db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) error {
 		q := dbq.New(tx)
 		acct, err := q.GetGlobalAccountByEmail(ctx, email)
@@ -105,10 +108,18 @@ func (s *Service) HandleForgot(w http.ResponseWriter, r *http.Request) error {
 		if err := s.issueReset(ctx, tx, acct, nil); err != nil {
 			return err
 		}
-		return insertAudit(ctx, q, &acct.ID, "auth.password_reset_requested", &acct.ID, nil)
+		// Anonymous request: no actor, the account is the target.
+		return insertAudit(ctx, q, nil, "auth.password_reset_requested", &acct.ID, nil)
 	})
 	if err != nil {
 		return err
+	}
+	if wait := ForgotMinDuration - time.Since(start); wait > 0 {
+		select {
+		case <-time.After(wait):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
 	}
 	w.WriteHeader(http.StatusAccepted)
 	return nil
@@ -197,7 +208,8 @@ func (s *Service) HandleReset(w http.ResponseWriter, r *http.Request) error {
 			}
 			return err
 		}
-		if err := q.SpendPasswordResets(ctx, pr.AccountID); err != nil {
+		now := s.now()
+		if err := q.SpendPasswordResets(ctx, dbq.SpendPasswordResetsParams{AccountID: pr.AccountID, Now: &now}); err != nil {
 			return err
 		}
 		n, err := q.DeleteAllAccountSessions(ctx, pr.AccountID)

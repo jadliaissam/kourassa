@@ -100,7 +100,7 @@ func New(cfg config.Config, pool *pgxpool.Pool) *Service {
 		cfg: cfg, pool: pool, now: time.Now,
 		hasher:       NewHasher(cfg.Argon2Concurrency),
 		limiter:      NewLimiter(cfg.LoginRatePerMin, time.Minute),
-		resetLimiter: NewLimiter(ResetRatePerMin, time.Minute),
+		resetLimiter: NewLimiter(cfg.ResetRatePerMin, time.Minute),
 	}
 }
 

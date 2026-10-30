@@ -44,10 +44,11 @@ type Config struct {
 	AdminSessionTTL   time.Duration // ADMIN_SESSION_TTL: sliding session lifetime (platform admin)
 	CookieSecure      bool          // COOKIE_SECURE: Secure flag on the session cookie (false only for http dev)
 	TrustProxyHeaders bool          // TRUST_PROXY_HEADERS: take the client IP from X-Real-IP (set by the web nginx)
-	LoginRatePerMin   int           // LOGIN_RATE_PER_MIN: login attempts per IP per minute
-	Argon2Concurrency int           // ARGON2_CONCURRENCY: password hashes computed at once (64 MiB each)
-	SeedAdminEmail    string        // SEED_ADMIN_EMAIL: platform admin created at startup when missing
-	SeedAdminPassword string        // SEED_ADMIN_PASSWORD: its password (only used to create the account)
+	LoginRatePerMin   int
+	ResetRatePerMin   int    // RESET_RATE_PER_MIN: forgot-password and reset requests per client IP per minute           // LOGIN_RATE_PER_MIN: login attempts per IP per minute
+	Argon2Concurrency int    // ARGON2_CONCURRENCY: password hashes computed at once (64 MiB each)
+	SeedAdminEmail    string // SEED_ADMIN_EMAIL: platform admin created at startup when missing
+	SeedAdminPassword string // SEED_ADMIN_PASSWORD: its password (only used to create the account)
 
 	Mailer       string // MAILER: "log" (default; logs recipient domain and template, sends nothing) or "smtp"
 	SMTPHost     string // SMTP_HOST: required when MAILER=smtp
@@ -79,7 +80,7 @@ func Default() Config {
 	return Config{
 		Port: 8080, Revision: DefaultRevision, DBMaxConns: 10,
 		SessionTTL: 168 * time.Hour, AdminSessionTTL: 12 * time.Hour,
-		CookieSecure: true, LoginRatePerMin: 10, Argon2Concurrency: 2,
+		CookieSecure: true, LoginRatePerMin: 10, ResetRatePerMin: 5, Argon2Concurrency: 2,
 		Mailer: MailerLog, SMTPPort: 587,
 		PublicBaseURL: "http://localhost:5173",
 	}
@@ -134,6 +135,7 @@ func (l *loader) config() (Config, error) {
 	c.TrustProxyHeaders = l.boolean("TRUST_PROXY_HEADERS", c.TrustProxyHeaders)
 	c.LoginRatePerMin = l.intRange("LOGIN_RATE_PER_MIN", c.LoginRatePerMin, 1, 10000)
 	c.Argon2Concurrency = l.intRange("ARGON2_CONCURRENCY", c.Argon2Concurrency, 1, 64)
+	c.ResetRatePerMin = l.intRange("RESET_RATE_PER_MIN", c.ResetRatePerMin, 1, 10000)
 	c.SeedAdminEmail = l.str("SEED_ADMIN_EMAIL", c.SeedAdminEmail)
 	c.SeedAdminPassword = l.str("SEED_ADMIN_PASSWORD", c.SeedAdminPassword)
 	if (c.SeedAdminEmail == "") != (c.SeedAdminPassword == "") {

@@ -14,7 +14,7 @@ SELECT * FROM password_resets WHERE token_hash = @token_hash FOR UPDATE;
 
 -- Using one link spends every open link of the account.
 -- name: SpendPasswordResets :exec
-UPDATE password_resets SET used_at = now() WHERE account_id = @account_id AND used_at IS NULL;
+UPDATE password_resets SET used_at = @now WHERE account_id = @account_id AND used_at IS NULL;
 
 -- Housekeeping (sweeper): a day after expiry nothing reads them.
 -- name: DeleteOldPasswordResets :execrows

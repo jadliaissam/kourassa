@@ -35,6 +35,22 @@ type World struct {
 	// ImpersonatingA is an admin impersonating A's professor: the acting
 	// account is the professor, the session is read-only.
 	ImpersonatingA *http.Cookie
+
+	owner *pgxpool.Pool
+}
+
+const impersonationToken = "impersonation-session-token-for-tests"
+
+// EnsureImpersonation (re)creates the ImpersonatingA session: a route that
+// signs the admin's other sessions out ends it too.
+func (w *World) EnsureImpersonation(t testing.TB) {
+	t.Helper()
+	_, err := w.owner.Exec(context.Background(), `INSERT INTO sessions (id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason)
+		VALUES ($1, $2, sha256($3::bytea), now() + interval '1 hour', $4, $5, 'test') ON CONFLICT (token_hash) DO NOTHING`,
+		db.NewID(), w.A.Professor.ID, impersonationToken, w.A.Org.ID, w.Admin.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func cookie(token string) *http.Cookie { return &http.Cookie{Name: auth.CookieName, Value: token} }
@@ -44,7 +60,7 @@ func NewWorld(t *testing.T, svc *auth.Service, owner *pgxpool.Pool) *World {
 	t.Helper()
 	ctx := context.Background()
 	q := dbq.New(owner)
-	w := &World{A: testdb.NewTenant(t, owner, "world-a"), B: testdb.NewTenant(t, owner, "world-b")}
+	w := &World{A: testdb.NewTenant(t, owner, "world-a"), B: testdb.NewTenant(t, owner, "world-b"), owner: owner}
 	var err error
 	if w.Admin, err = q.CreateAccount(ctx, dbq.CreateAccountParams{ID: db.NewID(), Kind: db.RolePlatformAdmin, Email: "admin@world.test", DisplayName: "Admin"}); err != nil {
 		t.Fatal(err)
@@ -61,14 +77,8 @@ func NewWorld(t *testing.T, svc *auth.Service, owner *pgxpool.Pool) *World {
 	}
 	w.AdminC, w.ProfA, w.ProfB, w.StudentAC = start(w.Admin), start(w.A.Professor), start(w.B.Professor), start(w.StudentA)
 
-	const token = "impersonation-session-token-for-tests"
-	_, err = owner.Exec(ctx, `INSERT INTO sessions (id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason)
-		VALUES ($1, $2, sha256($3::bytea), now() + interval '1 hour', $4, $5, 'test')`,
-		db.NewID(), w.A.Professor.ID, token, w.A.Org.ID, w.Admin.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	w.ImpersonatingA = cookie(token)
+	w.EnsureImpersonation(t)
+	w.ImpersonatingA = cookie(impersonationToken)
 	return w
 }
 
@@ -145,6 +155,7 @@ func CheckRegistry(t *testing.T, h http.Handler, w *World, routes []authz.Route)
 			}
 		}
 		// Impersonating A's professor: a professor-kind caller, read-only.
+		w.EnsureImpersonation(t)
 		rec := Request(h, rt.Method, path, "", w.ImpersonatingA)
 		switch {
 		case !rt.Access.Permits(db.RoleProfessor):

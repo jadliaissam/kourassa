@@ -42,10 +42,13 @@ LIMIT 50;
 -- name: DeleteAccountSession :execrows
 DELETE FROM sessions WHERE id = @id AND account_id = @account_id AND impersonator_id IS NULL;
 
--- "Sign out other devices".
+-- "Sign out other devices": the account's other sessions, and the
+-- impersonation sessions it started (an admin's).
 -- name: DeleteOtherAccountSessions :execrows
-DELETE FROM sessions WHERE account_id = @account_id AND id <> @keep AND impersonator_id IS NULL;
+DELETE FROM sessions
+WHERE id <> @keep AND ((account_id = @account_id AND impersonator_id IS NULL) OR impersonator_id = @account_id);
 
--- After a password reset: every session of the account ends.
+-- After a password reset: every session of the account ends, and every
+-- impersonation it started.
 -- name: DeleteAllAccountSessions :execrows
-DELETE FROM sessions WHERE account_id = @account_id;
+DELETE FROM sessions WHERE account_id = @account_id OR impersonator_id = @account_id;

@@ -99,11 +99,16 @@ func (q *Queries) RecentPasswordReset(ctx context.Context, arg RecentPasswordRes
 }
 
 const spendPasswordResets = `-- name: SpendPasswordResets :exec
-UPDATE password_resets SET used_at = now() WHERE account_id = $1 AND used_at IS NULL
+UPDATE password_resets SET used_at = $1 WHERE account_id = $2 AND used_at IS NULL
 `
 
+type SpendPasswordResetsParams struct {
+	Now       *time.Time
+	AccountID uuid.UUID
+}
+
 // Using one link spends every open link of the account.
-func (q *Queries) SpendPasswordResets(ctx context.Context, accountID uuid.UUID) error {
-	_, err := q.db.Exec(ctx, spendPasswordResets, accountID)
+func (q *Queries) SpendPasswordResets(ctx context.Context, arg SpendPasswordResetsParams) error {
+	_, err := q.db.Exec(ctx, spendPasswordResets, arg.Now, arg.AccountID)
 	return err
 }

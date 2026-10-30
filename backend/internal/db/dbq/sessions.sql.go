@@ -76,10 +76,11 @@ func (q *Queries) DeleteAccountSession(ctx context.Context, arg DeleteAccountSes
 }
 
 const deleteAllAccountSessions = `-- name: DeleteAllAccountSessions :execrows
-DELETE FROM sessions WHERE account_id = $1
+DELETE FROM sessions WHERE account_id = $1 OR impersonator_id = $1
 `
 
-// After a password reset: every session of the account ends.
+// After a password reset: every session of the account ends, and every
+// impersonation it started.
 func (q *Queries) DeleteAllAccountSessions(ctx context.Context, accountID uuid.UUID) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteAllAccountSessions, accountID)
 	if err != nil {
@@ -103,17 +104,19 @@ func (q *Queries) DeleteExpiredSessions(ctx context.Context, now time.Time) (int
 }
 
 const deleteOtherAccountSessions = `-- name: DeleteOtherAccountSessions :execrows
-DELETE FROM sessions WHERE account_id = $1 AND id <> $2 AND impersonator_id IS NULL
+DELETE FROM sessions
+WHERE id <> $1 AND ((account_id = $2 AND impersonator_id IS NULL) OR impersonator_id = $2)
 `
 
 type DeleteOtherAccountSessionsParams struct {
-	AccountID uuid.UUID
 	Keep      uuid.UUID
+	AccountID uuid.UUID
 }
 
-// "Sign out other devices".
+// "Sign out other devices": the account's other sessions, and the
+// impersonation sessions it started (an admin's).
 func (q *Queries) DeleteOtherAccountSessions(ctx context.Context, arg DeleteOtherAccountSessionsParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteOtherAccountSessions, arg.AccountID, arg.Keep)
+	result, err := q.db.Exec(ctx, deleteOtherAccountSessions, arg.Keep, arg.AccountID)
 	if err != nil {
 		return 0, err
 	}

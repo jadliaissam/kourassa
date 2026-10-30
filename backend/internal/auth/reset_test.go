@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -142,6 +143,10 @@ func TestResetEndToEnd(t *testing.T) {
 	if rec := f.req(f.world.ProfA, "GET", "/app/me", ""); rec.Code != http.StatusUnauthorized {
 		t.Errorf("an old session survived the reset: %d", rec.Code)
 	}
+	// Including an admin's impersonation of this professor.
+	if rec := f.req(f.world.ImpersonatingA, "GET", "/app/me", ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("an impersonation session survived the reset: %d", rec.Code)
+	}
 	if rec := f.login(prof.Email, "brand-new-password"); rec.Code != http.StatusOK {
 		t.Errorf("login with the new password: %d %s", rec.Code, rec.Body)
 	}
@@ -204,17 +209,22 @@ func TestForgotDoesNotRevealAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	var bodies []string
-	for _, email := range []string{f.world.A.Professor.Email, "nobody@univ.test", f.world.B.Professor.Email} {
+	// A student's (per-org) address gets nothing either: students reset in M1-T04.
+	for _, email := range []string{f.world.A.Professor.Email, "nobody@univ.test", f.world.B.Professor.Email, f.world.StudentA.Email} {
+		start := time.Now()
 		rec := f.forgot(email)
+		if d := time.Since(start); d < auth.ForgotMinDuration {
+			t.Errorf("%s answered in %v, before the %v floor", email, d, auth.ForgotMinDuration)
+		}
 		if rec.Code != http.StatusAccepted {
 			t.Errorf("%s: %d", email, rec.Code)
 		}
 		bodies = append(bodies, rec.Body.String()+rec.Header().Get("Content-Type"))
 	}
-	if bodies[0] != bodies[1] || bodies[1] != bodies[2] {
+	if bodies[0] != bodies[1] || bodies[1] != bodies[2] || bodies[2] != bodies[3] {
 		t.Errorf("answers differ: %q", bodies)
 	}
-	if len(f.resetTokens(t, "nobody@univ.test"))+len(f.resetTokens(t, f.world.B.Professor.Email)) != 0 {
+	if len(f.resetTokens(t, "nobody@univ.test"))+len(f.resetTokens(t, f.world.B.Professor.Email))+len(f.resetTokens(t, f.world.StudentA.Email)) != 0 {
 		t.Error("an email went to an unknown or disabled address")
 	}
 }
@@ -222,7 +232,7 @@ func TestForgotDoesNotRevealAccounts(t *testing.T) {
 func TestResetRateLimitPerIP(t *testing.T) {
 	f := newResetFixture(t)
 	var last *httptest.ResponseRecorder
-	for range auth.ResetRatePerMin + 1 {
+	for range config.Default().ResetRatePerMin + 1 {
 		r := httptest.NewRequest("POST", "/public/password/forgot", strings.NewReader(`{"email":"x@univ.test"}`))
 		r.RemoteAddr = "198.51.100.7:1234"
 		r.Header.Set("Content-Type", "application/json")
@@ -230,7 +240,7 @@ func TestResetRateLimitPerIP(t *testing.T) {
 		f.h.ServeHTTP(last, r)
 	}
 	if last.Code != http.StatusTooManyRequests {
-		t.Errorf("request %d from one IP: %d, want 429", auth.ResetRatePerMin+1, last.Code)
+		t.Errorf("request %d from one IP: %d, want 429", config.Default().ResetRatePerMin+1, last.Code)
 	}
 }
 
@@ -248,6 +258,12 @@ func TestAdminSendsAResetLink(t *testing.T) {
 		if rec := f.req(c, "POST", path, ""); rec.Code != http.StatusForbidden {
 			t.Errorf("non-admin: %d, want 403", rec.Code)
 		}
+	}
+	if _, err := f.owner.Exec(context.Background(), `UPDATE accounts SET status = 'disabled' WHERE id = $1`, f.world.B.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.req(f.world.AdminC, "POST", "/app/admin/professors/"+f.world.B.Professor.ID.String()+"/password-reset", ""); code(rec) != "account_disabled" {
+		t.Errorf("disabled professor: %d %s", rec.Code, rec.Body)
 	}
 	for _, id := range []string{f.world.Admin.ID.String(), f.world.StudentA.ID.String(), "not-a-uuid"} {
 		if rec := f.req(f.world.AdminC, "POST", "/app/admin/professors/"+id+"/password-reset", ""); rec.Code != http.StatusNotFound {

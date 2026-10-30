@@ -43,8 +43,10 @@ test('reset: a new password, then back to login with a notice', async () => {
       },
     },
   })
+  window.history.replaceState(null, '', '/reset#tok-1')
   const { app } = renderApp('/reset#tok-1')
   fireEvent.change(await screen.findByTestId('reset-password'), { target: { value: 'brand-new-password' } })
+  expect(window.location.hash).toBe('')
   fireEvent.change(screen.getByTestId('reset-confirm'), { target: { value: 'something-else' } })
   fireEvent.click(screen.getByTestId('reset-submit'))
   expect(await screen.findByTestId('reset-confirm-error')).toHaveTextContent('pas identiques')

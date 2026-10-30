@@ -63,7 +63,7 @@ is `accounts` with `org_id IS NULL`); student login arrives with M1-T04.
 
 - Table `password_resets` (migration 00008, platform table, no RLS like `sessions`): SHA-256 of a 256-bit token, 30-minute expiry (`ResetTTL`), single use, `requested_by` (the admin, or NULL). Rows are deleted a day after expiry by the hourly session purge.
 - Email `password_reset` (fr/ar): link `PUBLIC_BASE_URL/reset#<token>` (fragment, never in a log).
-- Both public endpoints share a limit of 5 requests per minute per client IP (`ResetRatePerMin`).
+- Both public endpoints share a limit of 5 requests per minute per client IP (`RESET_RATE_PER_MIN`). The forgot answer never comes before 250 ms (`ForgotMinDuration`), so a known address cannot be told from an unknown one by timing.
 - Students: their accounts are per org (M1-T04); their reset flow is designed there.
 
 ## Devices (M0-T14)
@@ -74,7 +74,7 @@ is `accounts` with `org_id IS NULL`); student login arrives with M1-T04.
 | `DELETE /app/me/sessions/{id}` (Self) | `204`: ends one other session (`400 current_session` for this one: use logout; another account's id is `404`). Audit `auth.session_revoked`. |
 | `POST /app/me/sessions/revoke-others` (Self) | `{revoked: n}`: every other session ends. Audit `auth.sessions_revoked` (meta `count`). |
 
-Writes are refused while impersonating. Web: `/account` (any signed-in account, reached from the email in the sidebar) lists the devices (browser and system from the User-Agent, last activity, IP) with "Déconnecter" and "Déconnecter les autres appareils"; `/forgot` and `/reset#<token>` are public, and the login page links to `/forgot` and confirms a reset.
+Writes are refused while impersonating; an impersonating admin can read the professor's device list (User-Agents and IPs), an audited read like the rest of the impersonation. A password reset and "sign out other devices" also end the impersonation sessions the account itself started (an admin's). Web: `/account` (any signed-in account, reached from the email in the sidebar) lists the devices (browser and system from the User-Agent, last activity, IP) with "Déconnecter" and "Déconnecter les autres appareils"; `/forgot` and `/reset#<token>` are public, and the login page links to `/forgot` and confirms a reset.
 
 ## Passwords
 
