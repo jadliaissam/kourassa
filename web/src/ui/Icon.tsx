@@ -9,6 +9,8 @@ const PATHS = {
   monitor: 'M3 5h18v11H3ZM8 21h8M12 16v5',
   check: 'm5 12 5 5L20 7',
   chevronDown: 'm6 9 6 6 6-6',
+  sidebar: 'M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2ZM9 3v18',
+  logout: 'M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9',
   inbox: 'M22 12h-6l-2 3h-4l-2-3H2M5.5 5h13L22 12v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-6Z',
   classes: 'M4 19.5V5a2 2 0 0 1 2-2h14v16H6a2 2 0 0 0-2 2.5ZM4 19.5A2 2 0 0 1 6 17.5h14',
   grades: 'M5 21V10M12 21V3M19 21v-7',

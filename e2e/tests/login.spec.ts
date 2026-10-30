@@ -29,12 +29,15 @@ test('the admin opens a guarded page, signs in, comes back to it, and signs out'
 
   await expect(page.getByTestId('admin-home-header')).toBeVisible()
   await expect(page).toHaveURL(/\/admin\?from=e2e$/)
-  await expect(page.getByTestId('admin-shell-sidebar-account-email')).toHaveText(email!, { ignoreCase: true })
+  await page.getByTestId('admin-shell-topbar-user').click()
+  await expect(page.getByTestId('admin-shell-topbar-user-email')).toHaveText(email!, { ignoreCase: true })
+  await page.keyboard.press('Escape')
 
   // The session survives a reload (cookie), then logout ends it.
   await page.reload()
   await expect(page.getByTestId('admin-home-header')).toBeVisible()
-  await page.getByTestId('admin-shell-sidebar-logout').click()
+  await page.getByTestId('admin-shell-topbar-user').click()
+  await page.getByTestId('admin-shell-topbar-user-logout').click()
   await expect(page.getByTestId('login-form')).toBeVisible()
 
   await page.goto('/admin')
