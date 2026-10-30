@@ -11,12 +11,21 @@ test('the sidebar collapses to icons and stays so; the header switches theme and
   await signIn(page, '/admin')
   await expect(page.getByTestId('admin-home-header')).toBeVisible()
   const sidebar = page.getByTestId('admin-shell-sidebar')
+
+  // Owner rule (Round 81): the page fills the width beside the sidebar.
+  const fill = async () => {
+    const s = (await sidebar.boundingBox())!
+    const m = (await page.getByTestId('admin-shell-main').boundingBox())!
+    return m.width / (1280 - s.width)
+  }
+  await expect.poll(fill).toBeGreaterThan(0.98)
   const toggle = page.getByTestId('admin-shell-sidebar-toggle')
 
   // Collapse: icons only, the label shows as a tooltip on hover.
   await toggle.click()
   await expect(page.getByTestId('admin-shell')).toHaveAttribute('data-sidebar', 'collapsed')
   await expect.poll(async () => (await sidebar.boundingBox())?.width).toBeLessThan(80)
+  await expect.poll(fill).toBeGreaterThan(0.98)
   const orgs = page.getByTestId('admin-shell-sidebar-nav-item-orgs')
   await orgs.hover()
   await expect(page.getByTestId('admin-shell-sidebar-nav-item-orgs-label')).toHaveCSS('opacity', '1')

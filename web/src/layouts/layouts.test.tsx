@@ -63,6 +63,8 @@ test('sidebar shell has a sidebar nav, a top bar and the page content', () => {
   // The top bar shows on every size; only its menu button is for phones.
   expect(screen.getByTestId('shell-topbar')).not.toHaveClass('lg:hidden')
   expect(screen.getByTestId('shell-menu')).toHaveClass('lg:hidden')
+  // Owner rule (Round 81): the page uses the full width, no centred column.
+  expect(screen.getByTestId('shell-main').className).not.toMatch(/max-w-|mx-auto/)
   expect(screen.getByTestId('shell-sidebar')).toHaveClass('hidden', 'lg:flex')
   expectNoDuplicateTestIds(container)
   expectEveryElementHasTestId(container)
@@ -138,6 +140,8 @@ test('student shell is a bottom tab bar: Classes, Grades, Me in that order', () 
   // Laid out with a flow-column grid, so RTL mirrors the order without extra code.
   expect(bar).toHaveClass('grid-flow-col')
   expect(screen.getByTestId('student-tabbar-wrap')).toHaveClass('fixed', 'bottom-0')
+  // Owner rule (Round 81): full width here too.
+  expect(screen.getByTestId('student-main').className).not.toMatch(/max-w-|mx-auto/)
   expect(screen.queryByTestId('student-sidebar')).not.toBeInTheDocument()
   expect(screen.queryByTestId('student-menu')).not.toBeInTheDocument()
   expectNoDuplicateTestIds(container)

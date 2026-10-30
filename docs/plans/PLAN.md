@@ -1280,3 +1280,7 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 - **User:** "add a small header in the top which contains org switcher, theme switcher and language switch current user as icon with initials. the side bar can colapse leaving only icons with a toggle button (same ui experience as claude.ai website)"
 - **Decision:** new task M1-T01a (ROADMAP), built right after M1-T01 under the one-task-at-a-time rule.
 
+## Round 81 — Header order and full-width pages
+- **User:** "the org switch need to be on the opposite side than theme swtich and user icon" and "also always use the full with of the page, dont leave big empty spaces on the sides"
+- **Decision:** owner rules written into ROADMAP §2.7 (page layout): the org switcher at the header's start, the user controls at its end; pages use the full width (the 72 rem centred column is gone). Built as M1-T01b.
+

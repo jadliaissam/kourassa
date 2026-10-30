@@ -160,6 +160,9 @@ describe('workspace and org switcher', () => {
 
     const select = await screen.findByTestId('prof-shell-topbar-org')
     expect(select).toHaveValue('org-a')
+    // Owner rule (Round 81): the switcher sits at the header's start, opposite the user controls.
+    expect(screen.getByTestId('prof-shell-topbar-start')).toContainElement(select)
+    expect(screen.getByTestId('prof-shell-topbar-actions')).not.toContainElement(select)
     fireEvent.change(select, { target: { value: 'org-b' } })
     await waitFor(() => expect(app.router.state.location.pathname).toBe('/workspace/org-b'))
     expect(await screen.findByTestId('classes-header-description')).toHaveTextContent('UM5')

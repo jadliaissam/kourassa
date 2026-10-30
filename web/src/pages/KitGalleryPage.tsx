@@ -63,7 +63,7 @@ export function KitGalleryPage() {
 
   return (
     <ToastProvider testId="kit-toasts" dismissLabel="Dismiss">
-      <div data-testid="kit-gallery" className="mx-auto flex max-w-4xl flex-col gap-8 bg-canvas p-4 pb-16 text-fg lg:p-8">
+      <div data-testid="kit-gallery" className="flex w-full flex-col gap-8 bg-canvas p-4 pb-16 text-fg lg:p-8">
         <PageHeader
           testId="kit-header"
           title="UI kit"
