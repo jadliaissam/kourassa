@@ -46,9 +46,7 @@ func runSendTestEmail(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("config: %w", err)
 	}
-	if cfg.Mailer == config.MailerLog {
-		fmt.Fprintln(out, "MAILER=log: nothing will be delivered (the log line shows the recipient's domain only). Set MAILER=smtp and SMTP_* to test delivery.")
-	}
+	logOnly := cfg.Mailer == config.MailerLog
 	p := mailer.Payload{Template: "test", To: *to, Locale: *locale}
 
 	if *queue {
@@ -71,6 +69,10 @@ func runSendTestEmail(ctx context.Context, args []string, out io.Writer) error {
 		if err != nil {
 			return err
 		}
+		if logOnly {
+			fmt.Fprintf(out, "queued job %s. MAILER=log: the running server's worker only logs it (recipient domain, template, locale) and nothing is delivered. Set MAILER=smtp and SMTP_* to test delivery.\n", id)
+			return nil
+		}
 		fmt.Fprintf(out, "queued job %s; the running server's worker sends it within a few seconds (a failure shows in its log and, after retries, as a dead job: docs/ops/email.md)\n", id)
 		return nil
 	}
@@ -89,6 +91,10 @@ func runSendTestEmail(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return fmt.Errorf("send failed: %w", err)
 	}
-	fmt.Fprintf(out, "accepted by the mailer (%s), %s version; check the mailbox and its spam folder\n", cfg.Mailer, *locale)
+	if logOnly {
+		fmt.Fprintln(out, "MAILER=log: nothing was delivered; the log line shows the recipient's domain, template and locale only. Set MAILER=smtp and SMTP_* to test delivery.")
+		return nil
+	}
+	fmt.Fprintf(out, "accepted by the SMTP server, %s version; check the mailbox and its spam folder\n", *locale)
 	return nil
 }

@@ -27,7 +27,7 @@ func TestMain(m *testing.M) { testdb.Main(m) }
 func TestBackgroundRunsAndStops(t *testing.T) {
 	owner, api := testdb.NewAPI(t)
 	ctx := context.Background()
-	bg, err := newBackground(api, mailer.Log{}, auth.New(config.Default(), api))
+	bg, err := newBackground(api, api, mailer.Log{}, auth.New(config.Default(), api))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestSendTestEmailCommand(t *testing.T) {
 	t.Run("log mailer says nothing is delivered", func(t *testing.T) {
 		t.Setenv("MAILER", "log")
 		out, err := run("--to", "a@example.test")
-		if err != nil || !strings.Contains(out, "nothing will be delivered") {
+		if err != nil || !strings.Contains(out, "nothing was delivered") || strings.Contains(out, "accepted") {
 			t.Fatalf("out %q, err %v", out, err)
 		}
 	})
@@ -170,7 +170,7 @@ func TestSendTestEmailCommand(t *testing.T) {
 		t.Setenv("SMTP_PORT", strconv.Itoa(srv.ln.Addr().(*net.TCPAddr).Port))
 		t.Setenv("SMTP_FROM", "Kourassa <no-reply@example.test>")
 		out, err := run("--to", "a@example.test", "--locale", "ar")
-		if err != nil || strings.Contains(out, "nothing will be delivered") {
+		if err != nil || strings.Contains(out, "nothing was delivered") || !strings.Contains(out, "accepted by the SMTP server") {
 			t.Fatalf("out %q, err %v", out, err)
 		}
 		srv.mu.Lock()

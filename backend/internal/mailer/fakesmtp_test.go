@@ -36,6 +36,7 @@ type fakeSMTP struct {
 	tlsCfg   *tls.Config // non-nil: STARTTLS is offered (or implicit TLS when implicit)
 	implicit bool
 	rcpt     string // reply to RCPT TO, default "250 ok"
+	mailFrom string // reply to MAIL FROM, default "250 ok"
 
 	mu       sync.Mutex
 	sessions []*session
@@ -49,7 +50,7 @@ func newFakeSMTP(t *testing.T, cert *tls.Certificate, implicit bool) *fakeSMTP {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &fakeSMTP{t: t, ln: ln, implicit: implicit, rcpt: "250 ok"}
+	f := &fakeSMTP{t: t, ln: ln, implicit: implicit, rcpt: "250 ok", mailFrom: "250 ok"}
 	if cert != nil {
 		f.tlsCfg = &tls.Config{Certificates: []tls.Certificate{*cert}}
 	}
@@ -123,7 +124,7 @@ func (f *fakeSMTP) serve(conn net.Conn) {
 			reply(conn, "235 ok")
 		case "MAIL":
 			s.From = angle(rest)
-			reply(conn, "250 ok")
+			reply(conn, f.mailFrom)
 		case "RCPT":
 			if strings.HasPrefix(f.rcpt, "250") {
 				f.mu.Lock()

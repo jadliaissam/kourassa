@@ -83,8 +83,23 @@ func isLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// Send implements Mailer.
+// Send implements Mailer. A failure that happens because ctx ended (shutdown)
+// is reported as ctx's error, so the job queue releases the job instead of
+// counting a failed attempt. Server replies often repeat the recipient's
+// address; it is redacted from every returned error, because errors end up in
+// logs and jobs.last_error.
 func (m *SMTP) Send(ctx context.Context, msg Message) error {
+	err := m.send(ctx, msg)
+	if err == nil {
+		return nil
+	}
+	if ctx.Err() != nil {
+		return fmt.Errorf("smtp: %w", ctx.Err())
+	}
+	return redactRecipient(err, msg.To)
+}
+
+func (m *SMTP) send(ctx context.Context, msg Message) error {
 	to, err := ParseRecipient(msg.To)
 	if err != nil {
 		return &PermanentError{err}
@@ -152,14 +167,10 @@ func (m *SMTP) Send(ctx context.Context, msg Message) error {
 		}
 	}
 	if err := c.Mail(m.from.Address); err != nil {
-		return fmt.Errorf("smtp mail from: %w", err)
+		return rejected("smtp mail from", err)
 	}
 	if err := c.Rcpt(to); err != nil {
-		var te *textproto.Error
-		if errors.As(err, &te) && te.Code >= 500 {
-			return &PermanentError{fmt.Errorf("smtp rcpt to: %w", err)}
-		}
-		return fmt.Errorf("smtp rcpt to: %w", err)
+		return rejected("smtp rcpt to", err)
 	}
 	w, err := c.Data()
 	if err != nil {
@@ -173,6 +184,68 @@ func (m *SMTP) Send(ctx context.Context, msg Message) error {
 	}
 	_ = c.Quit()
 	return nil
+}
+
+// rejected wraps a failed envelope command: a 5xx reply (the sender or the
+// recipient is refused for good) is permanent, anything else is retried. A 5xx
+// after DATA is not treated this way: by then the message content, not the
+// envelope, is in question.
+func rejected(what string, err error) error {
+	var te *textproto.Error
+	if errors.As(err, &te) && te.Code >= 500 {
+		return &PermanentError{fmt.Errorf("%s: %w", what, err)}
+	}
+	return fmt.Errorf("%s: %w", what, err)
+}
+
+// redactedError carries the message with the recipient removed, and still
+// unwraps to the original so errors.As finds *PermanentError and
+// *textproto.Error.
+type redactedError struct {
+	msg string
+	err error
+}
+
+func (e *redactedError) Error() string { return e.msg }
+func (e *redactedError) Unwrap() error { return e.err }
+
+// redactRecipient replaces the address (and its local part) in err's text with
+// "<redacted>@domain" / "<redacted>".
+func redactRecipient(err error, to string) error {
+	at := strings.LastIndexByte(to, '@')
+	if at <= 0 {
+		return err
+	}
+	local, domain := to[:at], to[at+1:]
+	msg := replaceFold(err.Error(), to, "<redacted>@"+domain)
+	if len(local) >= 3 {
+		msg = replaceFold(msg, local, "<redacted>")
+	}
+	if msg == err.Error() {
+		return err
+	}
+	return &redactedError{msg, err}
+}
+
+// replaceFold replaces every case-insensitive occurrence of old in s.
+func replaceFold(s, old, repl string) string {
+	if old == "" {
+		return s
+	}
+	ls, lo := strings.ToLower(s), strings.ToLower(old)
+	if len(ls) != len(s) { // case folding changed byte lengths: fall back to exact matching
+		return strings.ReplaceAll(s, old, repl)
+	}
+	var b strings.Builder
+	for {
+		i := strings.Index(ls, lo)
+		if i < 0 {
+			b.WriteString(s)
+			return b.String()
+		}
+		b.WriteString(s[:i] + repl)
+		s, ls = s[i+len(old):], ls[i+len(old):]
+	}
 }
 
 // helloName is the EHLO argument: the sender's domain.

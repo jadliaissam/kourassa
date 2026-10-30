@@ -188,8 +188,23 @@ func TestLoadRequiresDatabaseURL(t *testing.T) {
 	}
 }
 
+func TestDBMaxConnsMinimum(t *testing.T) {
+	setRequired(t)
+	t.Setenv("DB_MAX_CONNS", "6")
+	if c, err := Load(); err != nil || c.DBMaxConns != 6 {
+		t.Fatalf("6 connections: %+v, %v", c, err)
+	}
+	if Default().DBMaxConns < MinDBMaxConns {
+		t.Fatal("the default is below the minimum")
+	}
+	t.Setenv("DB_MAX_CONNS", "3")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "6..1000") {
+		t.Fatalf("err = %v, want the range in the message", err)
+	}
+}
+
 func TestLoadInvalidDBMaxConns(t *testing.T) {
-	for _, v := range []string{"x", "0", "1001"} {
+	for _, v := range []string{"x", "0", "1", "2", "3", "5", "1001"} {
 		t.Run(v, func(t *testing.T) {
 			setRequired(t)
 			t.Setenv("DB_MAX_CONNS", v)

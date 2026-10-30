@@ -24,6 +24,10 @@ const (
 	MaxTick = time.Second
 	// DefaultTimeout bounds one run of a task that sets no Timeout.
 	DefaultTimeout = time.Minute
+	// DefaultMaxConcurrent caps tasks running at once. Each running task may
+	// hold a lock connection and a database transaction, so the cap bounds how
+	// many connections the sweeper can take (docs/specs/jobs.md).
+	DefaultMaxConcurrent = 2
 	// logEvery rate-limits repeated failure logs of one task, so a task that
 	// fails every second (database down) does not flood the log.
 	logEvery = time.Minute
@@ -46,9 +50,10 @@ type Locker interface {
 
 // Options tunes a Sweeper.
 type Options struct {
-	Tick   time.Duration    // default and maximum MaxTick
-	Locker Locker           // nil: tasks are exclusive within this process only
-	Now    func() time.Time // clock (tests)
+	Tick          time.Duration    // default and maximum MaxTick
+	Locker        Locker           // nil: tasks are exclusive within this process only
+	MaxConcurrent int              // tasks running at once; default DefaultMaxConcurrent. A due task waits for a free slot.
+	Now           func() time.Time // clock (tests)
 }
 
 type state struct {
@@ -64,14 +69,18 @@ type Sweeper struct {
 	opts Options
 	mu   sync.Mutex
 	// tasks keeps registration order, so due tasks start in a stable order.
-	tasks []*state
-	wg    sync.WaitGroup
+	tasks  []*state
+	active int // tasks running now
+	wg     sync.WaitGroup
 }
 
 // New returns a sweeper.
 func New(opts Options) *Sweeper {
 	if opts.Tick <= 0 || opts.Tick > MaxTick {
 		opts.Tick = MaxTick
+	}
+	if opts.MaxConcurrent <= 0 {
+		opts.MaxConcurrent = DefaultMaxConcurrent
 	}
 	if opts.Now == nil {
 		opts.Now = time.Now
@@ -130,7 +139,11 @@ func (s *Sweeper) tick(ctx context.Context, now time.Time) {
 		if t.running || now.Before(t.next) {
 			continue // not due, or the previous run is still going: skip this tick
 		}
+		if s.active >= s.opts.MaxConcurrent {
+			break // no free slot: the task stays due and starts on a later tick
+		}
 		t.running = true
+		s.active++
 		t.next = now.Add(t.Interval)
 		s.wg.Go(func() { s.runTask(ctx, t) })
 	}
@@ -140,6 +153,7 @@ func (s *Sweeper) runTask(ctx context.Context, t *state) {
 	defer func() {
 		s.mu.Lock()
 		t.running = false
+		s.active--
 		s.mu.Unlock()
 	}()
 	tctx, cancel := context.WithTimeout(ctx, t.Timeout)
@@ -147,7 +161,9 @@ func (s *Sweeper) runTask(ctx context.Context, t *state) {
 	if s.opts.Locker != nil {
 		unlock, ok, err := s.opts.Locker.TryLock(tctx, t.Name)
 		if err != nil {
-			s.fail(tctx, t, fmt.Errorf("lock: %w", err))
+			if ctx.Err() == nil { // not just shutdown cancelling the lock query
+				s.fail(tctx, t, fmt.Errorf("lock: %w", err))
+			}
 			return
 		}
 		if !ok {

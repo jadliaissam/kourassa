@@ -43,6 +43,10 @@ const (
 	// migration run to release the advisory lock.
 	migrateLockTimeout = 5 * time.Minute
 	healthcheckTimeout = 5 * time.Second
+	// backgroundStopTimeout bounds waiting for the worker and the sweeper at
+	// shutdown. The worker returns after its 8 s grace plus 1 s, which fits
+	// Docker's default 10 s stop timeout (docs/ops/email.md).
+	backgroundStopTimeout = 9500 * time.Millisecond
 )
 
 func main() {
@@ -200,7 +204,14 @@ func run(ctx context.Context) error {
 		return err
 	}
 	authn := auth.New(cfg, pool)
-	bg, err := newBackground(pool, m, authn)
+	// The sweeper's advisory locks live on their own small pool, so they can
+	// never take connections from requests (docs/specs/jobs.md).
+	lockPool, err := openLockPool(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer lockPool.Close()
+	bg, err := newBackground(pool, lockPool, m, authn)
 	if err != nil {
 		return err
 	}
@@ -217,7 +228,12 @@ func run(ctx context.Context) error {
 	bgDone := bg.start(bctx)
 	err = serve(ctx, ln, server.New(cfg, pool, authn))
 	stopBackground()
-	<-bgDone
+	select {
+	case <-bgDone:
+	case <-time.After(backgroundStopTimeout):
+		// Jobs still running stay leased and run again after the lease.
+		slog.Error("background tasks did not stop in time; exiting anyway", "timeout", backgroundStopTimeout.String())
+	}
 	return err
 }
 

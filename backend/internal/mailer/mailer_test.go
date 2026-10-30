@@ -12,12 +12,15 @@ import (
 )
 
 func TestParseRecipient(t *testing.T) {
-	for _, ok := range []string{"a@example.test", "first.last+tag@sub.example.test", "x_y-z@e.co", "a@b"} {
+	for _, ok := range []string{"a@example.test", "first.last+tag@sub.example.test", "x_y-z@e.co", "a@b.co", "u@x-y.example.test", "u@xn--p1ai.test", "u@123.example.test"} {
 		if got, err := ParseRecipient(ok); err != nil || got != ok {
 			t.Errorf("ParseRecipient(%q) = %q, %v", ok, got, err)
 		}
 	}
-	for _, bad := range []string{"", "a", "@example.test", "a@", "A B <a@example.test>", "a@example.test\n", " a@example.test", "a@example.test ", strings.Repeat("a", 250) + "@e.test"} {
+	for _, bad := range []string{"", "a", "@example.test", "a@", "A B <a@example.test>", "a@example.test\n", " a@example.test", "a@example.test ", strings.Repeat("a", 250) + "@e.test",
+		"a@b", "a@localhost", "a@[127.0.0.1]", "a@127.0.0.1]", "a@exa_mple.test", "a@-x.test", "a@x-.test", "a@x..test", "a@x.test.", "a@.x.test",
+		"a@exa%mple.test", "a@ex|ample.test", "a@ex/ample.test", "a@ex!ample.test", "a@" + strings.Repeat("x", 64) + ".test",
+		"a@" + strings.Repeat("x.", 130) + "test"} {
 		if _, err := ParseRecipient(bad); err == nil {
 			t.Errorf("ParseRecipient(%q) accepted", bad)
 		}

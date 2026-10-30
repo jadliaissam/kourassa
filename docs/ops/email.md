@@ -76,6 +76,21 @@ docker exec "$C" /kourassa send-test-email --to you@example.test --queue      # 
   a line `email not sent (MAILER=log)` with `to_domain`, `template` and
   `locale`; the address and body are deliberately never logged.
 
+## Deploys and shutdown
+
+On SIGTERM the API stops accepting work, lets running jobs finish for up to
+8 s, then cancels them (a job cancelled mid-send is released with its attempt
+given back and sent again by the next instance), and exits about 9 s after the
+signal at the latest. This assumes the stop timeout of the container is the
+Docker default of **10 s** (check the service's stop grace period if it was changed); with a shorter one a job may be
+killed mid-flight, which is safe: its lease (5 minutes) expires and another
+worker takes it over, at the price of a possible duplicate email. The HTTP
+drain still allows up to 15 s for slow requests, so the effective limit on a
+slow deploy is the container's stop timeout.
+
+`DB_MAX_CONNS` must be at least 6 (the API refuses lower values); the worker
+and the sweeper share that pool with requests.
+
 ## Watching the queue
 
 All queries are for `psql` as the database owner on `kourassa-db` (payloads may
@@ -95,7 +110,10 @@ WHERE state = 'queued' AND attempts > 0 ORDER BY run_at;
 ```
 
 `last_error` holds the first 500 bytes of the last error (for SMTP, the server's
-reply, for example `550 5.1.1 ... user unknown`). Dead jobs are deleted after
+reply, for example `550 5.1.1 <redacted>@example.test: Recipient address
+rejected`). The recipient's address is redacted from SMTP errors before they are
+stored or logged; the recipient is still in the job's `payload` until the job is
+deleted. Dead jobs are deleted after
 30 days. To retry a dead job once the cause is fixed:
 
 ```sql

@@ -12,10 +12,12 @@ import (
 	"os"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -28,12 +30,19 @@ const (
 	DefaultConcurrency   = 2
 	DefaultLease         = 5 * time.Minute
 	DefaultPollInterval  = time.Second
-	DefaultShutdownGrace = 10 * time.Second
+	DefaultShutdownGrace = 8 * time.Second
 	DefaultBackoffBase   = 30 * time.Second
 	DefaultBackoffMax    = time.Hour
 
 	// maxErrorLen bounds last_error (bytes).
 	maxErrorLen = 500
+	// shutdownMargin is how long Run waits past ShutdownGrace for handlers to
+	// return and record their result before it gives up on them. The default
+	// grace plus the margin fits Docker's default 10 s stop timeout.
+	shutdownMargin = time.Second
+	// claimLogEvery rate-limits the log of repeated claim failures (database
+	// down), per worker.
+	claimLogEvery = time.Minute
 	// settleTimeout bounds recording a job's result, which must happen even
 	// when shutdown has cancelled the worker's context.
 	settleTimeout = 10 * time.Second
@@ -101,6 +110,11 @@ type Worker struct {
 	id       string
 	mu       sync.RWMutex
 	handlers map[string]Handler
+
+	flightMu   sync.Mutex
+	inflight   map[uuid.UUID]string // job id -> kind, for the abandon log
+	lastLogged time.Time
+	suppressed int
 }
 
 // NewWorker returns a worker on pool, the request pool: every query runs
@@ -110,7 +124,7 @@ func NewWorker(pool *pgxpool.Pool, opts Options) *Worker {
 	_, _ = rand.Read(b[:])
 	host, _ := os.Hostname()
 	return &Worker{
-		pool: pool, opts: opts.withDefaults(), handlers: map[string]Handler{},
+		pool: pool, opts: opts.withDefaults(), handlers: map[string]Handler{}, inflight: map[uuid.UUID]string{},
 		id: fmt.Sprintf("%s/%d/%s", host, os.Getpid(), hex.EncodeToString(b[:])),
 	}
 }
@@ -129,7 +143,10 @@ func (w *Worker) Register(kind string, h Handler) {
 // Run claims and runs jobs with Concurrency goroutines until ctx ends, then
 // waits for in-flight handlers: they get ShutdownGrace to finish, after which
 // their context is cancelled and the job is released unharmed (the attempt is
-// given back). Run returns nil after a clean stop.
+// given back). A handler that ignores its context does not hold Run up: it
+// returns after ShutdownGrace plus a short margin and logs the abandoned jobs,
+// which stay `running` until their lease expires and then run again. Run
+// returns nil after a stop.
 func (w *Worker) Run(ctx context.Context) error {
 	var wg sync.WaitGroup
 	for range w.opts.Concurrency {
@@ -137,7 +154,7 @@ func (w *Worker) Run(ctx context.Context) error {
 			for ctx.Err() == nil {
 				ran, err := w.RunOnce(ctx)
 				if err != nil && ctx.Err() == nil {
-					slog.ErrorContext(ctx, "jobs: claim failed", "worker", w.id, "err", err)
+					w.logClaimFailure(ctx, err)
 				}
 				if !ran {
 					sleep(ctx, w.opts.PollInterval)
@@ -145,8 +162,42 @@ func (w *Worker) Run(ctx context.Context) error {
 			}
 		})
 	}
-	wg.Wait()
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+	}
+	t := time.NewTimer(w.opts.ShutdownGrace + shutdownMargin)
+	defer t.Stop()
+	select {
+	case <-done:
+	case <-t.C:
+		w.flightMu.Lock()
+		for id, kind := range w.inflight {
+			slog.Error("jobs: handler did not stop at shutdown, abandoned until its lease expires", "worker", w.id, "job", id, "kind", kind)
+		}
+		w.flightMu.Unlock()
+	}
 	return nil
+}
+
+// logClaimFailure logs a failed claim, at most once a minute.
+func (w *Worker) logClaimFailure(ctx context.Context, err error) {
+	now := time.Now()
+	w.flightMu.Lock()
+	quiet := !w.lastLogged.IsZero() && now.Sub(w.lastLogged) < claimLogEvery
+	suppressed := w.suppressed
+	if quiet {
+		w.suppressed++
+	} else {
+		w.lastLogged, w.suppressed = now, 0
+	}
+	w.flightMu.Unlock()
+	if !quiet {
+		slog.ErrorContext(ctx, "jobs: claim failed", "worker", w.id, "err", err, "similar_suppressed", suppressed)
+	}
 }
 
 func sleep(ctx context.Context, d time.Duration) {
@@ -190,6 +241,14 @@ func (w *Worker) RunOnce(ctx context.Context) (bool, error) {
 
 // process runs h and records the outcome.
 func (w *Worker) process(ctx context.Context, j Job, h Handler) {
+	w.flightMu.Lock()
+	w.inflight[j.ID] = j.Kind
+	w.flightMu.Unlock()
+	defer func() {
+		w.flightMu.Lock()
+		delete(w.inflight, j.ID)
+		w.flightMu.Unlock()
+	}()
 	// The handler is not cancelled with ctx: shutdown lets it finish for
 	// ShutdownGrace first. It ends at the latest when the lease expires.
 	hctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.opts.Lease)
@@ -263,7 +322,12 @@ func safely(ctx context.Context, h Handler, j Job) (err error) {
 	return h(ctx, j)
 }
 
+// truncate prepares an error message for last_error: Postgres text rejects
+// NUL and invalid UTF-8 (an insert error would leave the job stuck running
+// until its lease expires), so both are replaced first. It then cuts to
+// maxErrorLen bytes without splitting a rune.
 func truncate(s string) string {
+	s = strings.ReplaceAll(strings.ToValidUTF8(s, "?"), "\x00", "")
 	if len(s) <= maxErrorLen {
 		return s
 	}

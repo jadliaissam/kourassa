@@ -10,6 +10,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/config"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/jobs"
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
 	"github.com/jadliaissam/kourassa/backend/internal/sweeper"
@@ -29,12 +31,35 @@ type background struct {
 }
 
 // newBackground registers the job handlers and the sweeper tasks.
-func newBackground(pool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service) (*background, error) {
+// lockPoolConns is the size of the sweeper's lock pool: one connection per
+// task that may run at once.
+const lockPoolConns = sweeper.DefaultMaxConcurrent
+
+// openLockPool opens the small pool for the sweeper's advisory locks, as the
+// same restricted user as the request pool.
+func openLockPool(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error) {
+	url := cfg.DatabaseURL
+	if cfg.APIDatabaseURL != "" {
+		url = cfg.APIDatabaseURL
+	}
+	p, err := db.Open(url, lockPoolConns)
+	if err != nil {
+		return nil, fmt.Errorf("database: %w", err)
+	}
+	if err := db.WaitReady(ctx, p, dbReadyTimeout); err != nil {
+		p.Close()
+		return nil, err
+	}
+	return p, nil
+}
+
+func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service) (*background, error) {
 	w := jobs.NewWorker(pool, jobs.Options{})
 	w.Register(mailer.KindSendEmail, mailer.Handler(m))
 
-	// PGLocker makes each task single-run across API replicas.
-	s := sweeper.New(sweeper.Options{Locker: sweeper.PGLocker{Pool: pool}})
+	// PGLocker makes each task single-run across API replicas; its connections
+	// come from lockPool, at most MaxConcurrent of them.
+	s := sweeper.New(sweeper.Options{Locker: sweeper.PGLocker{Pool: lockPool}, MaxConcurrent: lockPoolConns})
 	for _, t := range []sweeper.Task{
 		{Name: "sessions.purge_expired", Interval: time.Hour, Run: authn.PurgeExpiredSessions},
 		{Name: "jobs.bury_expired", Interval: time.Minute, Run: func(ctx context.Context) error {

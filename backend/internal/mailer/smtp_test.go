@@ -11,6 +11,7 @@ import (
 	"mime/quotedprintable"
 	"net"
 	"net/mail"
+	"net/textproto"
 	"strings"
 	"testing"
 	"time"
@@ -231,6 +232,81 @@ func TestRejectedRecipient(t *testing.T) {
 		if err == nil || errors.As(err, &pe) != permanent {
 			t.Errorf("%q: err = %v, permanent = %v, want %v", reply, err, errors.As(err, &pe), permanent)
 		}
+	}
+}
+
+// A 5xx at MAIL FROM (the sender is refused) is permanent too; 4xx is retried.
+func TestRejectedSender(t *testing.T) {
+	for reply, permanent := range map[string]bool{
+		"553 5.7.1 sender not allowed": true,
+		"550 5.7.0 relay denied":       true,
+		"451 4.3.0 try again":          false,
+	} {
+		srv := newFakeSMTP(t, nil, false)
+		srv.mailFrom = reply
+		err := newTestSMTP(t, srv, SMTPConfig{}).Send(ctx, sampleMessage())
+		var pe *PermanentError
+		if err == nil || errors.As(err, &pe) != permanent {
+			t.Errorf("%q: err = %v, permanent = %v, want %v", reply, err, errors.As(err, &pe), permanent)
+		}
+	}
+}
+
+// Server replies repeat the recipient; the address must not reach the error
+// text (logs, jobs.last_error), while the error keeps its type.
+func TestRecipientIsRedactedFromErrors(t *testing.T) {
+	srv := newFakeSMTP(t, nil, false)
+	srv.rcpt = "550 5.1.1 <Student@Example.test>: Recipient address rejected: user student unknown (STUDENT@example.test)"
+	msg := sampleMessage()
+	msg.To = "student@example.test"
+	err := newTestSMTP(t, srv, SMTPConfig{}).Send(ctx, msg)
+	var pe *PermanentError
+	var te *textproto.Error
+	if !errors.As(err, &pe) || !errors.As(err, &te) || te.Code != 550 {
+		t.Fatalf("error lost its type: %v", err)
+	}
+	if low := strings.ToLower(err.Error()); strings.Contains(low, "student") || !strings.Contains(low, "example.test") || !strings.Contains(low, "<redacted>@example.test") {
+		t.Fatalf("recipient not redacted: %q", err)
+	}
+
+	// A reply that does not mention the recipient is left alone.
+	srv = newFakeSMTP(t, nil, false)
+	srv.rcpt = "554 5.7.1 blocked"
+	if err := newTestSMTP(t, srv, SMTPConfig{}).Send(ctx, msg); err == nil || !strings.Contains(err.Error(), "5.7.1 blocked") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+// When the context ends (shutdown) mid-send, the error is the context's, so the
+// job queue releases the job instead of counting a failure.
+func TestSendFailureAfterCancelIsACancel(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			_, _ = c.Write([]byte("220 hello\r\n")) // then silence
+		}
+	}()
+	m, err := NewSMTP(SMTPConfig{Host: "127.0.0.1", Port: ln.Addr().(*net.TCPAddr).Port, From: fixedFrom})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cctx, cancel := context.WithCancel(ctx)
+	time.AfterFunc(100*time.Millisecond, cancel)
+	err = m.Send(cctx, sampleMessage())
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want it to wrap context.Canceled", err)
+	}
+	var pe *PermanentError
+	if errors.As(err, &pe) {
+		t.Fatal("a cancel must not be permanent")
 	}
 }
 

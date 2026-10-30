@@ -103,7 +103,7 @@ func TestNoOverlap(t *testing.T) {
 }
 
 func TestPanicAndErrorDoNotStopTheSweeper(t *testing.T) {
-	s := New(Options{})
+	s := New(Options{MaxConcurrent: 3})
 	var panics, errs, ok atomic.Int32
 	_ = s.Register(Task{Name: "panics", Interval: time.Second, Run: func(context.Context) error { panics.Add(1); panic("boom") }})
 	_ = s.Register(Task{Name: "errors", Interval: time.Second, Run: func(context.Context) error { errs.Add(1); return errors.New("failed") }})
@@ -194,6 +194,19 @@ func TestPGLocker(t *testing.T) {
 	u()
 }
 
+// countingLocker signals after every TryLock attempt, so a test knows when
+// both replicas have tried without sleeping.
+type countingLocker struct {
+	Locker
+	tried chan struct{}
+}
+
+func (l countingLocker) TryLock(ctx context.Context, name string) (func(), bool, error) {
+	unlock, ok, err := l.Locker.TryLock(ctx, name)
+	l.tried <- struct{}{}
+	return unlock, ok, err
+}
+
 // Two replicas (two sweepers on one database) never run a task at once.
 func TestTwoReplicasRunATaskOnce(t *testing.T) {
 	pool := testdb.New(t)
@@ -208,16 +221,63 @@ func TestTwoReplicasRunATaskOnce(t *testing.T) {
 		running.Add(-1)
 		return nil
 	}}
-	a, b := New(Options{Locker: PGLocker{pool}}), New(Options{Locker: PGLocker{pool}})
+	tried := make(chan struct{}, 2)
+	a := New(Options{Locker: countingLocker{PGLocker{pool}, tried}})
+	b := New(Options{Locker: countingLocker{PGLocker{pool}, tried}})
 	_ = a.Register(task)
 	_ = b.Register(task)
 	a.tick(ctx, t0)
 	b.tick(ctx, t0)
-	time.Sleep(200 * time.Millisecond) // both have tried the lock by now
+	for range 2 { // both replicas have attempted the lock (one got it, one skipped)
+		select {
+		case <-tried:
+		case <-time.After(10 * time.Second):
+			t.Fatal("a replica never tried the lock")
+		}
+	}
 	close(release)
 	a.wg.Wait()
 	b.wg.Wait()
 	if runs.Load() != 1 || max.Load() != 1 {
 		t.Fatalf("task ran %d times, %d at once; want 1", runs.Load(), max.Load())
+	}
+}
+
+// At most MaxConcurrent tasks run at once; the others stay due and start when
+// a slot frees up.
+func TestConcurrencyIsCapped(t *testing.T) {
+	s := New(Options{MaxConcurrent: 2})
+	var running, max, runs atomic.Int32
+	gate := make(chan struct{})
+	for _, name := range []string{"a", "b", "c", "d"} {
+		_ = s.Register(Task{Name: name, Interval: time.Hour, Run: func(context.Context) error {
+			runs.Add(1)
+			if n := running.Add(1); n > max.Load() {
+				max.Store(n)
+			}
+			<-gate
+			running.Add(-1)
+			return nil
+		}})
+	}
+	s.tick(ctx, t0)
+	s.tick(ctx, t0.Add(time.Second))
+	for runs.Load() < 2 {
+		time.Sleep(time.Millisecond)
+	}
+	if runs.Load() != 2 || max.Load() != 2 {
+		t.Fatalf("%d started, %d at once; want 2", runs.Load(), max.Load())
+	}
+	close(gate) // all runs finish at once from here on
+	s.wg.Wait()
+	s.tick(ctx, t0.Add(2*time.Second))
+	s.wg.Wait()
+	s.tick(ctx, t0.Add(3*time.Second))
+	s.wg.Wait()
+	if runs.Load() != 4 || max.Load() > 2 {
+		t.Fatalf("%d runs, max %d at once; want 4 runs, never above 2", runs.Load(), max.Load())
+	}
+	if New(Options{}).opts.MaxConcurrent != DefaultMaxConcurrent {
+		t.Error("default cap not applied")
 	}
 }

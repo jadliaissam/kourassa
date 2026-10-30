@@ -520,3 +520,67 @@ func TestGracefulShutdown(t *testing.T) {
 		t.Errorf("interrupted job not released: %+v", r)
 	}
 }
+
+// An error text Postgres would refuse (invalid UTF-8, NUL) must not make
+// recording the result fail and leave the job stuck in running.
+func TestErrorTextIsSanitizedForLastError(t *testing.T) {
+	owner, api := setup(t)
+	w := newWorker(api, newClock(), jobs.Options{})
+	w.Register("badtext", func(_ context.Context, j jobs.Job) error {
+		if j.Attempt == 1 {
+			return errors.New("550 caf\xe9 refus\xe9")
+		}
+		return jobs.Permanent(errors.New("nul\x00inside " + strings.Repeat("é", 400)))
+	})
+	w.Register("nulpanic", func(context.Context, jobs.Job) error { panic("boom\x00\xff") })
+	id := enqueue(t, api, "badtext")
+	runOnce(t, w)
+	r, _ := get(t, owner, id)
+	if r.State != "queued" || r.LastError == nil || *r.LastError != "550 caf? refus?" {
+		t.Fatalf("invalid UTF-8: %+v (last_error %v)", r, r.LastError)
+	}
+	clk := newClock()
+	clk.Advance(time.Hour)
+	w2 := newWorker(api, clk, jobs.Options{})
+	w2.Register("badtext", func(context.Context, jobs.Job) error {
+		return jobs.Permanent(errors.New("nul\x00inside " + strings.Repeat("é", 400)))
+	})
+	runOnce(t, w2)
+	r, _ = get(t, owner, id)
+	if r.State != "dead" || r.LastError == nil || strings.Contains(*r.LastError, "\x00") || len(*r.LastError) > 500 || !strings.HasPrefix(*r.LastError, "nulinside é") {
+		t.Fatalf("NUL / long message: %+v (last_error %v)", r, r.LastError)
+	}
+	pid := enqueue(t, api, "nulpanic")
+	runOnce(t, w)
+	if r, _ := get(t, owner, pid); r.State != "queued" || r.LastError == nil || !strings.HasPrefix(*r.LastError, "panic: boom") {
+		t.Fatalf("NUL panic: %+v", r)
+	}
+}
+
+// A handler that ignores its context cannot hold shutdown up: Run returns
+// after the grace plus a margin, and the job stays running until its lease.
+func TestRunReturnsWhenHandlerIgnoresContext(t *testing.T) {
+	owner, api := setup(t)
+	started, release := make(chan struct{}), make(chan struct{})
+	defer close(release)
+	w := jobs.NewWorker(api, jobs.Options{Concurrency: 1, PollInterval: 10 * time.Millisecond, ShutdownGrace: 100 * time.Millisecond})
+	w.Register("deaf", func(context.Context, jobs.Job) error { close(started); <-release; return nil })
+	id := enqueue(t, api, "deaf")
+	rctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { _ = w.Run(rctx); close(done) }()
+	<-started
+	cancel()
+	begin := time.Now()
+	select {
+	case <-done:
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not return although the handler ignores its context")
+	}
+	if d := time.Since(begin); d > 5*time.Second {
+		t.Fatalf("Run took %v", d)
+	}
+	if r, _ := get(t, owner, id); r.State != "running" {
+		t.Fatalf("abandoned job: %+v", r)
+	}
+}

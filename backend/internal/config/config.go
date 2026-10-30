@@ -22,12 +22,16 @@ var BuildRevision string
 // DefaultRevision is reported when neither a build value nor REVISION is set.
 const DefaultRevision = "dev"
 
+// MinDBMaxConns is the smallest DB_MAX_CONNS: the pool also serves the job
+// worker and the sweeper.
+const MinDBMaxConns = 6
+
 // Config holds every tunable of the service. Build it with Load.
 type Config struct {
 	Port        int    // PORT: TCP port to listen on
 	Revision    string // git sha served at /revision.txt
 	DatabaseURL string // DATABASE_URL: Postgres connection string (required)
-	DBMaxConns  int    // DB_MAX_CONNS: connection pool size
+	DBMaxConns  int    // DB_MAX_CONNS: connection pool size (MinDBMaxConns..1000)
 
 	// APIDatabaseURL (API_DATABASE_URL) is the request pool's connection
 	// string: a non-superuser LOGIN role (created at startup from this URL),
@@ -101,7 +105,10 @@ func (l *loader) config() (Config, error) {
 	c.Port = l.port("PORT", c.Port)
 	c.Revision = l.str("REVISION", c.Revision)
 	c.DatabaseURL = l.required("DATABASE_URL", "a Postgres URL such as postgres://user:pass@host:5432/db")
-	c.DBMaxConns = l.intRange("DB_MAX_CONNS", c.DBMaxConns, 1, 1000)
+	// At least MinDBMaxConns: the job worker (2 claims) and the sweeper (2 tasks)
+	// can each hold a connection for a moment, and requests and /healthz need
+	// connections left over (docs/specs/jobs.md).
+	c.DBMaxConns = l.intRange("DB_MAX_CONNS", c.DBMaxConns, MinDBMaxConns, 1000)
 	c.APIDatabaseURL = l.str("API_DATABASE_URL", c.APIDatabaseURL)
 	c.SessionTTL = l.duration("SESSION_TTL", c.SessionTTL)
 	c.AdminSessionTTL = l.duration("ADMIN_SESSION_TTL", c.AdminSessionTTL)

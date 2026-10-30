@@ -85,7 +85,30 @@ func ParseRecipient(s string) (string, error) {
 	if strings.ContainsAny(s[:at], `"(),:;<>[\]`) || strings.IndexByte(s, '@') != at {
 		return "", errors.New("recipient is not a plain email address")
 	}
+	if !validDomain(s[at+1:]) {
+		return "", errors.New("recipient domain is not a valid host name")
+	}
 	return s, nil
+}
+
+// validDomain accepts a dotted host name: labels of letters, digits and inner
+// hyphens, at most 63 bytes each, 253 in total, at least two labels. IP
+// literals, brackets, underscores and other punctuation are refused.
+func validDomain(d string) bool {
+	if len(d) > 253 || !strings.Contains(d, ".") {
+		return false
+	}
+	for label := range strings.SplitSeq(d, ".") {
+		if label == "" || len(label) > 63 || label[0] == '-' || label[len(label)-1] == '-' {
+			return false
+		}
+		for _, c := range []byte(label) {
+			if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-') {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // cleanSubject rejects a subject that could break out of its header line.
