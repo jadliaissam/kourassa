@@ -50,6 +50,8 @@ export interface LoginSearch {
   returnTo?: string
   /** Set when a 401 ended the session mid-use: the page says so. */
   expired?: true
+  /** Set after a password reset: the page says the new password works. */
+  reset?: true
 }
 
 export const loginRoute = createRoute({
@@ -58,7 +60,11 @@ export const loginRoute = createRoute({
   validateSearch: (search: Record<string, unknown>): LoginSearch => {
     // Every key is returned, even when undefined: the router merges this over
     // the raw query, so an omitted key would keep its unchecked value.
-    return { returnTo: safeReturnTo(search.returnTo), expired: search.expired === true ? true : undefined }
+    return {
+      returnTo: safeReturnTo(search.returnTo),
+      expired: search.expired === true ? true : undefined,
+      reset: search.reset === true ? true : undefined,
+    }
   },
   beforeLoad: async ({ context, search }) => {
     const me = await context.queryClient.ensureQueryData(meQuery)
@@ -147,6 +153,29 @@ const homeRoute = createRoute({
     account: await requireAccount(context.queryClient, location, ['student']),
   }),
   component: HomePage,
+})
+
+const forgotRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/forgot',
+  component: lazyRouteComponent(() => import('./pages/PasswordPages'), 'ForgotPage'),
+})
+
+// The reset email's link: public, the token is in the fragment.
+const resetRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/reset',
+  component: lazyRouteComponent(() => import('./pages/PasswordPages'), 'ResetPage'),
+})
+
+// Any signed-in account: its devices.
+const accountRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/account',
+  beforeLoad: async ({ context, location }) => ({
+    account: await requireAccount(context.queryClient, location, ['platform_admin', 'professor', 'student']),
+  }),
+  component: lazyRouteComponent(() => import('./pages/AccountPage'), 'AccountPage'),
 })
 
 // The invite email's link: public, the token is in the fragment.
@@ -249,6 +278,9 @@ const routeTree = rootRoute.addChildren([
   ]),
   homeRoute,
   inviteRoute,
+  forgotRoute,
+  resetRoute,
+  accountRoute,
   workspaceRoute.addChildren([
     workspaceIndexRoute,
     workspaceOrgRoute.addChildren([workspaceClassesRoute, workspaceCoursesRoute]),

@@ -63,3 +63,9 @@ test('401 is recognised as unauthenticated; screen codes override the shared mes
   expect(errorMessageKey(err, { invalid_credentials: 'login.invalidCredentials' })).toBe('login.invalidCredentials')
   expect(errorMessageKey(new Error('boom'))).toBe('errors.generic')
 })
+
+test('an empty 202 resolves to undefined', async () => {
+  stubFetch(async () => new Response(null, { status: 202 }))
+  await expect(api.post('/public/password/forgot', { email: 'x@univ.test' })).resolves.toBeUndefined()
+})
+

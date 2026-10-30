@@ -77,8 +77,11 @@ export async function request<T>(method: Method, path: string, { body, signal }:
   }
   if (!res.ok) throw await errorFrom(res)
   if (res.status === 204) return undefined as T
+  // A body-less answer (202 Accepted, for one) is undefined too.
+  const text = await res.text()
+  if (text === '') return undefined as T
   try {
-    return (await res.json()) as T
+    return JSON.parse(text) as T
   } catch {
     throw new ApiError(res.status, 'bad_response', 'response is not JSON')
   }

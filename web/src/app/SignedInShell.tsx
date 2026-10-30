@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import { logout, meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
@@ -48,9 +48,14 @@ export function SignedInShell({ testId, nav, activeId, footerExtra, children }: 
               {t('session.signedInAs')}
             </span>
             {/* <bdi>: the address reads left to right but stays aligned with its label in Arabic. */}
-            <span data-testid={`${testId}-${place}-account-email`} className="truncate font-medium">
+            {/* The account page: devices and sign-out of the others. */}
+            <Link
+              data-testid={`${testId}-${place}-account-email`}
+              to="/account"
+              className="truncate font-medium transition-colors duration-150 hover:text-accent motion-reduce:transition-none"
+            >
               <bdi data-testid={`${testId}-${place}-account-email-text`}>{me?.email}</bdi>
-            </span>
+            </Link>
           </div>
           <Button
             testId={`${testId}-${place}-logout`}

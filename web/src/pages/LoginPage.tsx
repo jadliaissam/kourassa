@@ -1,5 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
-import { getRouteApi, useNavigate } from '@tanstack/react-router'
+import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { useState, type FormEvent } from 'react'
 import { errorMessageKey } from '../api/messages'
 import { Preferences } from '../app/Preferences'
@@ -43,6 +43,11 @@ export function LoginPage() {
         </div>
       }
     >
+      {search.reset && !signIn.isError && (
+        <p data-testid="login-reset-done" role="status" className="animate-step-in rounded-lg bg-success-subtle px-3 py-2 text-sm text-success-fg motion-reduce:animate-none">
+          {t('login.resetDone')}
+        </p>
+      )}
       {search.expired && !signIn.isError && (
         <p data-testid="login-expired" role="status" className="animate-step-in rounded-lg bg-brand-subtle px-3 py-2 text-sm text-accent motion-reduce:animate-none">
           {t('login.sessionExpired')}
@@ -84,6 +89,13 @@ export function LoginPage() {
         <Button testId="login-submit" type="submit" loading={signIn.isPending}>
           {t('login.submit')}
         </Button>
+        <Link
+          data-testid="login-forgot"
+          to="/forgot"
+          className="self-center text-sm text-fg-muted transition-colors duration-150 hover:text-accent motion-reduce:transition-none"
+        >
+          {t('login.forgot')}
+        </Link>
       </form>
       <div data-testid="login-divider" className="flex items-center gap-3 text-xs text-fg-muted">
         <span data-testid="login-divider-start" className="h-px flex-1 bg-border" />
