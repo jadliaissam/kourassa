@@ -36,6 +36,11 @@ func Enqueue(ctx context.Context, q dbq.DBTX, p Payload, opts ...jobs.EnqueueOpt
 	if _, err := ParseRecipient(p.To); err != nil {
 		return uuid.Nil, fmt.Errorf("mailer: %w", err)
 	}
+	for _, k := range RequiredData[p.Template] {
+		if p.Data[k] == "" {
+			return uuid.Nil, fmt.Errorf("mailer: template %q needs data %q", p.Template, k)
+		}
+	}
 	p.Locale = NormalizeLocale(p.Locale)
 	return jobs.Enqueue(ctx, q, KindSendEmail, p, opts...)
 }

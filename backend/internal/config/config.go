@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -54,6 +55,10 @@ type Config struct {
 	SMTPUsername string // SMTP_USERNAME: optional, set together with SMTP_PASSWORD
 	SMTPPassword string // SMTP_PASSWORD
 	SMTPFrom     string // SMTP_FROM: sender address, "name@host" or "Name <name@host>"; required when MAILER=smtp
+
+	// PublicBaseURL (PUBLIC_BASE_URL) is the site's address as users reach it
+	// (scheme and host, no trailing slash), for links in emails.
+	PublicBaseURL string
 }
 
 // Mailer values.
@@ -72,6 +77,7 @@ func Default() Config {
 		SessionTTL: 168 * time.Hour, AdminSessionTTL: 12 * time.Hour,
 		CookieSecure: true, LoginRatePerMin: 10, Argon2Concurrency: 2,
 		Mailer: MailerLog, SMTPPort: 587,
+		PublicBaseURL: "http://localhost:5173",
 	}
 }
 
@@ -136,6 +142,10 @@ func (l *loader) config() (Config, error) {
 	c.SMTPPassword = l.str("SMTP_PASSWORD", c.SMTPPassword)
 	c.SMTPFrom = l.str("SMTP_FROM", c.SMTPFrom)
 	l.checkMailer(&c)
+	c.PublicBaseURL = strings.TrimRight(l.str("PUBLIC_BASE_URL", c.PublicBaseURL), "/")
+	if u, err := url.Parse(c.PublicBaseURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
+		l.fail("PUBLIC_BASE_URL", errors.New("must be an http(s) origin such as https://kourassa.example"))
+	}
 	if BuildRevision != "" {
 		c.Revision = BuildRevision
 	}

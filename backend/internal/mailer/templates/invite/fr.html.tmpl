@@ -1,0 +1,11 @@
+{{define "title"}}Invitation à rejoindre {{.Data.org}}{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">Bonjour,</p>
+<p style="margin:0 0 24px;">Vous êtes invité(e) à rejoindre <strong>{{.Data.org}}</strong> sur Kourassa en tant que professeur.</p>
+<p style="margin:0 0 24px;"><a href="{{.Data.url}}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5b4ee6;color:#ffffff;font-weight:bold;text-decoration:none;">Accepter l'invitation</a></p>
+<p style="margin:0 0 8px;font-size:14px;color:#4b5563;">Ce lien est valable jusqu'au {{.Data.expires}}. S'il ne s'ouvre pas, copiez cette adresse dans votre navigateur :</p>
+<p style="margin:0;font-size:13px;word-break:break-all;" dir="ltr"><a href="{{.Data.url}}" style="color:#5b4ee6;">{{.Data.url}}</a></p>
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce qu'un administrateur de Kourassa vous a invité(e). Si vous ne vous y attendiez pas, ignorez-le : rien ne se passera.
+{{- end}}

@@ -46,7 +46,15 @@ func TestEveryTemplateExistsInEveryLocale(t *testing.T) {
 		}
 		// And each renders, in each locale, with no leftover placeholder.
 		for _, loc := range Locales {
-			r, err := Render(name, loc, map[string]string{"name": "Test"})
+			keys, ok := RequiredData[name]
+			if !ok {
+				t.Fatalf("template %q has no RequiredData entry", name)
+			}
+			data := map[string]string{"name": "Test"}
+			for _, k := range keys {
+				data[k] = "sample-" + k
+			}
+			r, err := Render(name, loc, data)
 			if err != nil {
 				t.Errorf("%s/%s: %v", name, loc, err)
 				continue

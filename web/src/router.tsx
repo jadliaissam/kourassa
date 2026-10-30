@@ -11,6 +11,7 @@ import {
 } from '@tanstack/react-router'
 import { isApiError, isUnauthenticated } from './api/client'
 import { forgetSession, homePath, meQuery, safeReturnTo, type Account, type AccountKind } from './auth/session'
+import type { InviteFilter } from './admin/invites-api'
 import type { OrgStatus } from './admin/orgs-api'
 import { AdminHomePage } from './pages/AdminHomePage'
 import { ErrorPage, NotFoundPage } from './pages/ErrorPages'
@@ -103,6 +104,16 @@ const adminOrgRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/OrgPage'), 'OrgPage'),
 })
 
+const adminInvitesRoute = createRoute({
+  getParentRoute: () => adminOrgsRoute,
+  path: '$orgId/invites',
+  // Every key is returned (see the login route): the router merges this over the raw query.
+  validateSearch: (search: Record<string, unknown>): { status?: InviteFilter } => ({
+    status: search.status === 'open' || search.status === 'all' ? search.status : undefined,
+  }),
+  component: lazyRouteComponent(() => import('./pages/InvitesPage'), 'InvitesPage'),
+})
+
 const adminYearsRoute = createRoute({
   getParentRoute: () => adminOrgsRoute,
   path: '$orgId/years',
@@ -170,6 +181,7 @@ const routeTree = rootRoute.addChildren([
     adminOrgsRoute.addChildren([
       adminOrgsListRoute,
       adminOrgRoute,
+      adminInvitesRoute,
       adminYearsRoute.addChildren([adminYearsListRoute, adminYearRoute, adminSemesterRoute]),
     ]),
   ]),

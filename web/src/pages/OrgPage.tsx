@@ -163,6 +163,18 @@ function OrgSettingsForm({ org }: { org: Org }) {
           <>
             {org.archived_at && <Badge testId="org-badge-archived">{t('orgs.badge.archived')}</Badge>}
             <Link
+              data-testid="org-invites"
+              to="/admin/orgs/$orgId/invites"
+              params={{ orgId: org.id }}
+              disabled={dirty}
+              aria-disabled={dirty || undefined}
+              title={dirty ? t('org.saveFirst') : undefined}
+              className={buttonClasses('secondary', 'md', dirty ? 'pointer-events-none opacity-50' : undefined)}
+            >
+              <Icon testId="org-invites-icon" name="me" className="size-4" />
+              {t('invites.title')}
+            </Link>
+            <Link
               data-testid="org-years"
               to="/admin/orgs/$orgId/years"
               params={{ orgId: org.id }}

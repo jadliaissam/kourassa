@@ -1,0 +1,13 @@
+{{define "content" -}}
+Bonjour,
+
+Vous êtes invité(e) à rejoindre {{.Data.org}} sur Kourassa en tant que professeur.
+
+Pour accepter l'invitation, ouvrez ce lien :
+{{.Data.url}}
+
+Ce lien est valable jusqu'au {{.Data.expires}}.
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce qu'un administrateur de Kourassa vous a invité(e). Si vous ne vous y attendiez pas, ignorez-le : rien ne se passera.
+{{- end}}
