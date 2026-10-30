@@ -46,11 +46,14 @@ test('the admin logs in, lands on the admin console and logs out', async () => {
 
   expect(await screen.findByTestId('admin-home-header-title')).toHaveTextContent("Console d'administration")
   expect(app.router.state.location.pathname).toBe('/admin')
-  expect(screen.getByTestId('admin-shell-sidebar-account-email')).toHaveTextContent('admin@example.com')
+  // The account is the header's avatar: initials, then name and address in its menu.
+  expect(screen.getByTestId('admin-shell-topbar-user-initials')).toHaveTextContent('A')
+  fireEvent.click(screen.getByTestId('admin-shell-topbar-user'))
+  expect(await screen.findByTestId('admin-shell-topbar-user-email')).toHaveTextContent('admin@example.com')
   expectNoDuplicateTestIds(container)
   expectEveryElementHasTestId(container)
 
-  fireEvent.click(screen.getByTestId('admin-shell-sidebar-logout'))
+  fireEvent.click(screen.getByTestId('admin-shell-topbar-user-logout'))
   expect(await screen.findByTestId('login-form')).toBeInTheDocument()
   expect(calls('POST /app/auth/logout')).toHaveLength(1)
   expect(app.queryClient.getQueryData(meQuery.queryKey)).toBeNull()

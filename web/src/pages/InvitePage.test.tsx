@@ -149,7 +149,7 @@ describe('workspace and org switcher', () => {
     const { app, container } = renderApp('/workspace')
     expect(await screen.findByTestId('classes-header-description')).toHaveTextContent('UH2')
     expect(app.router.state.location.pathname).toBe('/workspace/org-a')
-    expect(screen.queryByTestId('prof-shell-sidebar-org')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('prof-shell-topbar-org')).not.toBeInTheDocument()
     expectNoDuplicateTestIds(container)
     expectEveryElementHasTestId(container)
   })
@@ -158,7 +158,7 @@ describe('workspace and org switcher', () => {
     const switches = workspaceBackend([ORG_A, ORG_B], 'org-a')
     const { app } = renderApp('/workspace/org-a/courses')
 
-    const select = await screen.findByTestId('prof-shell-sidebar-org')
+    const select = await screen.findByTestId('prof-shell-topbar-org')
     expect(select).toHaveValue('org-a')
     fireEvent.change(select, { target: { value: 'org-b' } })
     await waitFor(() => expect(app.router.state.location.pathname).toBe('/workspace/org-b'))

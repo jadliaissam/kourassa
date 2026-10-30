@@ -24,7 +24,7 @@ test('a professor accepts an invite, joins a second org and switches between the
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-empty')).toBeVisible()
   await expect(prof).toHaveURL(new RegExp(`/workspace/${orgA}$`))
-  await expect(prof.getByTestId('prof-shell-sidebar-org')).toHaveCount(0)
+  await expect(prof.getByTestId('prof-shell-topbar-org')).toHaveCount(0)
 
   // The admin home, left open, counts the acceptance live (admin.home_changed
   // on the admin's socket; no reload).
@@ -36,7 +36,7 @@ test('a professor accepts an invite, joins a second org and switches between the
   await expect(prof.getByTestId('invite-existing')).toBeVisible()
   await prof.getByTestId('invite-submit').click()
   await expect(prof).toHaveURL(new RegExp(`/workspace/${orgB}$`))
-  const switcher = prof.getByTestId('prof-shell-sidebar-org')
+  const switcher = prof.getByTestId('prof-shell-topbar-org')
   await expect(switcher).toBeVisible()
   await switcher.selectOption(orgA)
   await expect(prof).toHaveURL(new RegExp(`/workspace/${orgA}$`))

@@ -134,10 +134,11 @@ describe('account devices', () => {
     expect(calls).toEqual(['delete d2', 'others'])
   })
 
-  test('the email in the sidebar opens the account page', async () => {
+  test('the account entry of the header user menu opens the account page', async () => {
     devicesBackend()
     renderApp('/admin')
-    fireEvent.click(await screen.findByTestId('admin-shell-sidebar-account-email'))
+    fireEvent.click(await screen.findByTestId('admin-shell-topbar-user'))
+    fireEvent.click(await screen.findByTestId('admin-shell-topbar-user-account'))
     expect(await screen.findByTestId('account-header-title')).toHaveTextContent('Mon compte')
   })
 })

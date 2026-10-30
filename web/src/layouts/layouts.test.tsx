@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
-import { AppShell, type NavItem } from './AppShell'
+import { AppShell, SIDEBAR_KEY, type NavItem } from './AppShell'
 import { AuthLayout } from './AuthLayout'
 import { PageHeader } from './PageHeader'
 
@@ -39,7 +39,7 @@ test('page header renders actions only when given', () => {
   expect(screen.queryByTestId('classes-header-actions')).not.toBeInTheDocument()
 })
 
-test('sidebar shell has a sidebar nav, a phone top bar and the page content', () => {
+test('sidebar shell has a sidebar nav, a top bar and the page content', () => {
   const { container } = render(
     <AppShell
       testId="shell"
@@ -60,7 +60,9 @@ test('sidebar shell has a sidebar nav, a phone top bar and the page content', ()
   expect(screen.getByTestId('shell-sidebar-nav-item-grades')).toHaveAttribute('aria-current', 'page')
   expect(screen.getByTestId('shell-sidebar-nav-item-classes')).not.toHaveAttribute('aria-current')
   expect(screen.getByTestId('shell-sidebar-footer')).toContainElement(screen.getByTestId('shell-footer-content'))
-  expect(screen.getByTestId('shell-topbar')).toHaveClass('lg:hidden')
+  // The top bar shows on every size; only its menu button is for phones.
+  expect(screen.getByTestId('shell-topbar')).not.toHaveClass('lg:hidden')
+  expect(screen.getByTestId('shell-menu')).toHaveClass('lg:hidden')
   expect(screen.getByTestId('shell-sidebar')).toHaveClass('hidden', 'lg:flex')
   expectNoDuplicateTestIds(container)
   expectEveryElementHasTestId(container)
@@ -140,4 +142,49 @@ test('student shell is a bottom tab bar: Classes, Grades, Me in that order', () 
   expect(screen.queryByTestId('student-menu')).not.toBeInTheDocument()
   expectNoDuplicateTestIds(container)
   expectEveryElementHasTestId(container)
+})
+
+// The sidebar collapses to icons (claude.ai style): the labels become
+// tooltips but stay the links' accessible names, the footer hides, and the
+// choice survives a remount (it is kept in localStorage).
+test('the sidebar collapses to icons and remembers it', () => {
+  localStorage.removeItem(SIDEBAR_KEY)
+  const shell = () => (
+    <AppShell
+      testId="shell"
+      variant="sidebar"
+      brand="Kourassa"
+      nav={NAV}
+      activeId="classes"
+      labels={{ ...LABELS, collapse: 'Collapse', expand: 'Expand' }}
+      sidebarFooter={<span data-testid="collapse-footer-content">footer</span>}
+    >
+      <p data-testid="collapse-content">Page</p>
+    </AppShell>
+  )
+  const { container, unmount } = render(shell())
+  const toggle = screen.getByTestId('shell-sidebar-toggle')
+  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  expect(toggle).toHaveAccessibleName('Collapse')
+  expect(screen.getByTestId('shell-sidebar')).toHaveClass('w-64')
+
+  fireEvent.click(toggle)
+  expect(screen.getByTestId('shell')).toHaveAttribute('data-sidebar', 'collapsed')
+  expect(screen.getByTestId('shell-sidebar')).toHaveClass('w-16')
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(toggle).toHaveAccessibleName('Expand')
+  expect(screen.queryByTestId('shell-sidebar-brand')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('shell-sidebar-footer')).not.toBeInTheDocument()
+  expect(screen.getByTestId('shell-sidebar-nav-item-me')).toHaveAccessibleName('Me')
+  expect(screen.getByTestId('shell-sidebar-nav-item-me-label')).toHaveClass('opacity-0', 'group-hover:opacity-100')
+  expect(localStorage.getItem(SIDEBAR_KEY)).toBe('collapsed')
+  expectNoDuplicateTestIds(container)
+  expectEveryElementHasTestId(container)
+
+  unmount()
+  render(shell())
+  expect(screen.getByTestId('shell')).toHaveAttribute('data-sidebar', 'collapsed')
+  fireEvent.click(screen.getByTestId('shell-sidebar-toggle'))
+  expect(screen.getByTestId('shell-sidebar-brand')).toBeInTheDocument()
+  expect(localStorage.getItem(SIDEBAR_KEY)).toBe('expanded')
 })

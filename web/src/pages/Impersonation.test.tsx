@@ -96,7 +96,8 @@ test('signing out during an impersonation clears the banner', async () => {
   fakeApi({ account: IMPERSONATED })
   const { app } = renderApp('/workspace/org-a')
   expect(await screen.findByTestId('impersonation-banner')).toBeInTheDocument()
-  fireEvent.click(screen.getByTestId('prof-shell-sidebar-logout'))
+  fireEvent.click(screen.getByTestId('prof-shell-topbar-user'))
+  fireEvent.click(await screen.findByTestId('prof-shell-topbar-user-logout'))
   await waitFor(() => expect(app.router.state.location.pathname).toBe('/login'))
   expect(screen.queryByTestId('impersonation-banner')).not.toBeInTheDocument()
 })
@@ -114,4 +115,19 @@ test('no banner on a professor session of their own', async () => {
   renderApp('/workspace/org-a')
   expect(await screen.findByTestId('prof-shell')).toBeInTheDocument()
   expect(screen.queryByTestId('impersonation-banner')).not.toBeInTheDocument()
+})
+
+// The header sticks below the banner (--banner-h), and a read-only
+// impersonation is offered no org switcher (the server refuses a switch).
+test('during an impersonation the header sits below the banner and has no org switcher', async () => {
+  const orgs = [
+    { id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' },
+    { id: 'org-b', name: 'UM5', slug: 'um5', timezone: 'Africa/Casablanca' },
+  ]
+  fakeApi({ account: IMPERSONATED, routes: { 'GET /app/me/orgs': () => json(200, { orgs }) } })
+  renderApp('/workspace/org-a')
+  expect(await screen.findByTestId('impersonation-banner')).toBeInTheDocument()
+  await waitFor(() => expect(document.documentElement.style.getPropertyValue('--banner-h')).toMatch(/px$/))
+  expect(screen.getByTestId('prof-shell-topbar')).toHaveClass('top-[var(--banner-h,0px)]')
+  expect(screen.queryByTestId('prof-shell-topbar-org')).not.toBeInTheDocument()
 })

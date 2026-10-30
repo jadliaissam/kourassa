@@ -14,9 +14,10 @@ export interface NavItem {
 
 interface AppShellProps {
   /**
-   * data-testid of the root. Sidebar variant: `-sidebar`, `-sidebar-nav`,
-   * `-sidebar-item-${id}`, `-topbar`, `-menu`, `-drawer` (+ `-drawer-item-${id}`),
-   * `-main`. Tabbar variant: `-tabbar`, `-tabbar-item-${id}`, `-main`.
+   * data-testid of the root. Sidebar variant: `-sidebar`, `-sidebar-toggle`,
+   * `-sidebar-nav`, `-sidebar-nav-item-${id}`, `-topbar`, `-topbar-actions`,
+   * `-menu`, `-drawer` (+ `-drawer-nav-item-${id}`), `-main`. Tabbar variant:
+   * `-tabbar`, `-tabbar-item-${id}`, `-main`.
    */
   testId: string
   /**
@@ -30,17 +31,28 @@ interface AppShellProps {
   activeId: string
   /** Called on a plain click of a nav link; when set, the browser navigation is prevented (SPA routing). */
   onNavigate?: (item: NavItem) => void
-  /** Accessible names. */
-  labels: { nav: string; menu: string; close: string }
+  /** Accessible names; `collapse` / `expand` name the sidebar toggle. */
+  labels: { nav: string; menu: string; close: string; collapse?: string; expand?: string }
   /**
-   * Bottom of the sidebar / drawer: account menu, language and theme switches.
-   * Both can be in the DOM at once (the sidebar is only hidden on phones), so
-   * pass a function to give each place its own test ids.
+   * Bottom of the sidebar (expanded only) and of the phone drawer. Both can be
+   * in the DOM at once (the sidebar is only hidden on phones), so pass a
+   * function to give each place its own test ids.
    */
   sidebarFooter?: ReactNode | ((place: 'sidebar' | 'drawer') => ReactNode)
-  /** Phone top bar, inline end. */
-  topbarActions?: ReactNode
+  /** The header's end: org switcher, language, theme, the user's menu. On every size. */
+  headerActions?: ReactNode
   children: ReactNode
+}
+
+/** Where the sidebar's collapsed state is kept, per browser. */
+export const SIDEBAR_KEY = 'kourassa.sidebar'
+
+function readCollapsed(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_KEY) === 'collapsed'
+  } catch {
+    return false
+  }
 }
 
 function isPlainClick(e: MouseEvent) {
@@ -54,10 +66,12 @@ interface NavLinksProps {
   label: string
   onNavigate?: (item: NavItem) => void
   layout: 'list' | 'tabs'
+  /** List layout with icons only: the label becomes a tooltip (still the link's accessible name). */
+  collapsed?: boolean
 }
 
 /** The nav links, as a vertical list (sidebar, drawer) or a row of icon tabs (bottom bar). */
-function NavLinks({ testId, nav, activeId, label, onNavigate, layout }: NavLinksProps) {
+function NavLinks({ testId, nav, activeId, label, onNavigate, layout, collapsed = false }: NavLinksProps) {
   return (
     <nav
       data-testid={testId}
@@ -79,9 +93,9 @@ function NavLinks({ testId, nav, activeId, label, onNavigate, layout }: NavLinks
               }
             }}
             className={cn(
-              'flex items-center gap-3 rounded-lg text-sm font-medium',
+              'group relative flex items-center gap-3 rounded-lg text-sm font-medium',
               'transition-[background-color,color,scale] duration-150 ease-out motion-safe:active:scale-[0.98] motion-reduce:transition-none',
-              layout === 'tabs' ? 'min-h-14 flex-col justify-center gap-1 px-2 text-xs' : 'px-3 py-2.5',
+              layout === 'tabs' ? 'min-h-14 flex-col justify-center gap-1 px-2 text-xs' : collapsed ? 'size-10 justify-center' : 'px-3 py-2.5',
               active ? 'bg-brand-subtle text-accent' : 'text-fg-muted hover:bg-surface-muted hover:text-fg',
             )}
           >
@@ -92,7 +106,17 @@ function NavLinks({ testId, nav, activeId, label, onNavigate, layout }: NavLinks
                 className={active ? 'animate-pop-in motion-reduce:animate-none' : undefined}
               />
             )}
-            <span data-testid={`${testId}-item-${item.id}-label`}>{item.label}</span>
+            <span
+              data-testid={`${testId}-item-${item.id}-label`}
+              className={
+                collapsed
+                  ? // A tooltip beside the icon, on hover and keyboard focus.
+                    'pointer-events-none absolute start-full z-30 ms-3 whitespace-nowrap rounded-md bg-fg px-2 py-1 text-xs text-canvas opacity-0 shadow-md transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none'
+                  : undefined
+              }
+            >
+              {item.label}
+            </span>
           </a>
         )
       })}
@@ -109,10 +133,21 @@ export function AppShell({
   onNavigate,
   labels,
   sidebarFooter,
-  topbarActions,
+  headerActions,
   children,
 }: AppShellProps) {
   const [menuOpen, setMenuOpen] = useState(false)
+  const [collapsed, setCollapsed] = useState(readCollapsed)
+  const toggle = () => {
+    setCollapsed((c) => {
+      try {
+        localStorage.setItem(SIDEBAR_KEY, c ? 'expanded' : 'collapsed')
+      } catch {
+        // Private mode: the choice lasts until the reload.
+      }
+      return !c
+    })
+  }
   const footer = (place: 'sidebar' | 'drawer') => (typeof sidebarFooter === 'function' ? sidebarFooter(place) : sidebarFooter)
   const navigate = (item: NavItem) => {
     setMenuOpen(false)
@@ -153,15 +188,37 @@ export function AppShell({
     )
   }
 
+  const toggleLabel = collapsed ? (labels.expand ?? labels.menu) : (labels.collapse ?? labels.close)
   return (
-    <div data-testid={testId} className="min-h-dvh bg-canvas text-fg lg:flex">
+    <div data-testid={testId} data-sidebar={collapsed ? 'collapsed' : 'expanded'} className="min-h-dvh bg-canvas text-fg lg:flex">
       <aside
         data-testid={`${testId}-sidebar`}
-        className="sticky top-0 hidden h-dvh w-64 shrink-0 flex-col gap-6 border-e border-border bg-surface p-4 lg:flex"
+        className={cn(
+          // Below the impersonation banner when it shows (--banner-h); z-10 keeps the
+          // collapsed tooltips above the page, under the header (z-20).
+          'sticky top-[var(--banner-h,0px)] hidden h-[calc(100dvh-var(--banner-h,0px))] shrink-0 flex-col gap-6 border-e border-border bg-surface py-4 lg:z-10 lg:flex',
+          'transition-[width,padding] duration-200 ease-out motion-reduce:transition-none',
+          collapsed ? 'w-16 items-center px-3' : 'w-64 px-4',
+        )}
       >
-        <span data-testid={`${testId}-sidebar-brand`} className="px-3 text-xl font-semibold tracking-tight text-accent">
-          {brand}
-        </span>
+        <div data-testid={`${testId}-sidebar-head`} className={cn('flex h-10 items-center', collapsed ? 'justify-center' : 'justify-between gap-2')}>
+          {!collapsed && (
+            <span data-testid={`${testId}-sidebar-brand`} className="animate-fade-in px-3 text-xl font-semibold tracking-tight text-accent motion-reduce:animate-none">
+              {brand}
+            </span>
+          )}
+          <Button
+            testId={`${testId}-sidebar-toggle`}
+            variant="ghost"
+            size="icon"
+            aria-label={toggleLabel}
+            title={toggleLabel}
+            aria-expanded={!collapsed}
+            onClick={toggle}
+          >
+            <Icon testId={`${testId}-sidebar-toggle-icon`} name="sidebar" className="size-5 rtl:-scale-x-100" />
+          </Button>
+        </div>
         <NavLinks
           testId={`${testId}-sidebar-nav`}
           nav={nav}
@@ -169,8 +226,9 @@ export function AppShell({
           label={labels.nav}
           onNavigate={onNavigate}
           layout="list"
+          collapsed={collapsed}
         />
-        {sidebarFooter && (
+        {sidebarFooter && !collapsed && (
           <div data-testid={`${testId}-sidebar-footer`} className="mt-auto flex flex-col gap-3">
             {footer('sidebar')}
           </div>
@@ -180,15 +238,17 @@ export function AppShell({
       <div className="flex min-w-0 flex-1 flex-col" data-testid={`${testId}-column`}>
         <header
           data-testid={`${testId}-topbar`}
-          className="sticky top-0 z-20 flex h-14 items-center gap-2 border-b border-border bg-surface px-3 lg:hidden"
+          className="sticky top-[var(--banner-h,0px)] z-20 flex h-14 items-center gap-2 border-b border-border bg-surface/85 px-3 backdrop-blur lg:px-6"
         >
-          <Button testId={`${testId}-menu`} variant="ghost" size="icon" aria-label={labels.menu} onClick={() => setMenuOpen(true)}>
+          <Button testId={`${testId}-menu`} variant="ghost" size="icon" className="lg:hidden" aria-label={labels.menu} onClick={() => setMenuOpen(true)}>
             <Icon testId={`${testId}-menu-icon`} name="menu" />
           </Button>
-          <span data-testid={`${testId}-topbar-brand`} className="flex-1 text-lg font-semibold tracking-tight text-accent">
+          <span data-testid={`${testId}-topbar-brand`} className="text-lg font-semibold tracking-tight text-accent lg:hidden">
             {brand}
           </span>
-          {topbarActions}
+          <div data-testid={`${testId}-topbar-actions`} className="ms-auto flex items-center gap-1.5 sm:gap-2">
+            {headerActions}
+          </div>
         </header>
         <main data-testid={`${testId}-main`} className="mx-auto w-full max-w-6xl flex-1 animate-step-in p-4 motion-reduce:animate-none lg:p-8">
           {children}

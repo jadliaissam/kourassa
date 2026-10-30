@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useLayoutEffect, useRef } from 'react'
 import { Outlet, useNavigate } from '@tanstack/react-router'
 import { errorMessageKey } from '../api/messages'
 import { stopImpersonation } from '../auth/impersonation-api'
@@ -30,9 +31,26 @@ export function ImpersonationBanner() {
     },
     onError: (err) => toast.push({ kind: 'error', message: t(errorMessageKey(err)) }),
   })
+  const ref = useRef<HTMLDivElement>(null)
+  const shown = Boolean(me?.impersonator_id)
+  // The sticky app header and sidebar sit below the banner: publish its height.
+  useLayoutEffect(() => {
+    const el = ref.current
+    const root = document.documentElement
+    if (!shown || !el) return
+    const publish = () => root.style.setProperty('--banner-h', `${el.offsetHeight}px`)
+    publish()
+    const ro = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(publish)
+    ro?.observe(el)
+    return () => {
+      ro?.disconnect()
+      root.style.removeProperty('--banner-h')
+    }
+  }, [shown])
   if (!me?.impersonator_id) return null
   return (
     <div
+      ref={ref}
       data-testid="impersonation-banner"
       role="status"
       className="sticky top-0 z-40 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-b border-warning-fg/20 bg-warning-subtle px-4 py-2 text-sm text-warning-fg motion-safe:animate-step-in"
