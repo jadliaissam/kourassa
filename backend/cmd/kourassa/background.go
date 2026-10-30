@@ -24,11 +24,14 @@ const (
 	deadJobRetention = 30 * 24 * time.Hour
 )
 
-// background is the job worker and the sweeper, running next to the HTTP
-// server in the API process on the request pool.
+// background is the job worker, the sweeper and the stored-event listener,
+// running next to the HTTP server in the API process (the first two on the
+// request pool, the listener on its own connection).
 type background struct {
 	worker  *jobs.Worker
 	sweeper *sweeper.Sweeper
+	hub     *realtime.Hub
+	listen  realtime.Connect
 }
 
 // newBackground registers the job handlers and the sweeper tasks.
@@ -54,7 +57,8 @@ func openLockPool(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error)
 	return p, nil
 }
 
-func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub) (*background, error) {
+// listen opens the listener's connection (nil: no listener, in tests).
+func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, listen realtime.Connect) (*background, error) {
 	w := jobs.NewWorker(pool, jobs.Options{})
 	w.Register(mailer.KindSendEmail, mailer.Handler(m))
 
@@ -71,6 +75,7 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 			return err
 		}},
 		{Name: "ws.dedupe_prune", Interval: time.Hour, Run: hub.PruneDedupe},
+		{Name: "events.prune", Interval: time.Hour, Run: hub.PruneEvents},
 		{Name: "jobs.prune_dead", Interval: time.Hour, Run: func(ctx context.Context) error {
 			n, err := jobs.PruneDead(ctx, pool, time.Now().Add(-deadJobRetention))
 			if n > 0 {
@@ -83,7 +88,7 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 			return nil, fmt.Errorf("sweeper: %w", err)
 		}
 	}
-	return &background{worker: w, sweeper: s}, nil
+	return &background{worker: w, sweeper: s, hub: hub, listen: listen}, nil
 }
 
 // start runs the worker and the sweeper until ctx ends. The returned channel
@@ -93,6 +98,9 @@ func (b *background) start(ctx context.Context) <-chan struct{} {
 	var wg sync.WaitGroup
 	wg.Go(func() { _ = b.worker.Run(ctx) })
 	wg.Go(func() { _ = b.sweeper.Run(ctx) })
+	if b.listen != nil {
+		wg.Go(func() { b.hub.Listen(ctx, b.listen) })
+	}
 	done := make(chan struct{})
 	go func() { wg.Wait(); close(done) }()
 	return done

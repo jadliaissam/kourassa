@@ -29,7 +29,7 @@ func TestBackgroundRunsAndStops(t *testing.T) {
 	owner, api := testdb.NewAPI(t)
 	ctx := context.Background()
 	authn := auth.New(config.Default(), api)
-	bg, err := newBackground(api, api, mailer.Log{}, authn, realtime.New(api, authn, nil, realtime.Options{}))
+	bg, err := newBackground(api, api, mailer.Log{}, authn, realtime.New(api, authn, nil, realtime.Options{}), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

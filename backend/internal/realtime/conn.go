@@ -27,6 +27,10 @@ type conn struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 	send   chan []byte
+	// stored carries stored events and resume acks from the pump (events.go)
+	// to writeLoop, at the socket's pace.
+	stored chan []byte
+	wake   chan struct{}
 
 	// revalMu serialises revalidations (heartbeat, dispatch, Resubscribe), so
 	// an older session read never overwrites a newer one's actor and topics.
@@ -42,6 +46,12 @@ type conn struct {
 	refill time.Time
 
 	topics map[string]struct{} // guarded by hub.mu
+
+	// seqMu guards the connection's stored-topic positions and the resume
+	// acks the pump sends next (events.go).
+	seqMu  sync.Mutex
+	seqs   map[string]*topicState
+	outbox [][]byte
 }
 
 func (c *conn) actor() auth.Actor {
@@ -100,15 +110,26 @@ func (c *conn) writeLoop() {
 		case <-c.ctx.Done():
 			return
 		case b := <-c.send:
-			ctx, cancel := context.WithTimeout(c.ctx, c.hub.opts.WriteTimeout)
-			err := c.ws.Write(ctx, websocket.MessageText, b)
-			cancel()
-			if err != nil {
-				c.close(websocket.StatusGoingAway, "write failed")
+			if !c.write(b) {
+				return
+			}
+		case b := <-c.stored:
+			if !c.write(b) {
 				return
 			}
 		}
 	}
+}
+
+func (c *conn) write(b []byte) bool {
+	ctx, cancel := context.WithTimeout(c.ctx, c.hub.opts.WriteTimeout)
+	err := c.ws.Write(ctx, websocket.MessageText, b)
+	cancel()
+	if err != nil {
+		c.close(websocket.StatusGoingAway, "write failed")
+		return false
+	}
+	return true
 }
 
 func (c *conn) heartbeat() {
@@ -164,7 +185,13 @@ func (c *conn) revalidate(ctx context.Context, force bool) bool {
 	if err != nil {
 		return true
 	}
-	if c.hub.setTopics(c, topics) {
+	changed, err := c.subscribe(ctx, topics)
+	if err != nil {
+		// The new topics' seqs are unknown: reconnect and resume.
+		c.close(CloseResync, "resync required")
+		return false
+	}
+	if changed {
 		c.sendSubscribed(topics)
 	}
 	return true
@@ -227,6 +254,17 @@ func (c *conn) readLoop() {
 		}
 		if m.ID == "" || m.Type == "" {
 			c.fail(m.ID, "bad_message", "a message is a JSON text frame {id, type, data} with an id of 1 to 64 characters")
+			continue
+		}
+		if m.Type == "resume" {
+			ctx, cancel := context.WithTimeout(c.ctx, c.hub.opts.HandlerTimeout)
+			if c.revalidate(ctx, false) {
+				c.resume(ctx, m.ID, m.Data)
+			}
+			cancel()
+			if c.isClosed() {
+				return
+			}
 			continue
 		}
 		hd, known := c.hub.handlers[m.Type]

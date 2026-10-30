@@ -147,7 +147,7 @@ func New(pool *pgxpool.Pool, authn *auth.Service, topics Topics, opts Options) *
 // Register adds the handler for a client message type. Register every
 // handler before serving.
 func (h *Hub) Register(typ string, hd Handler) {
-	if _, dup := h.handlers[typ]; dup || typ == "" || hd.Run == nil {
+	if _, dup := h.handlers[typ]; dup || typ == "" || typ == "resume" || hd.Run == nil {
 		panic(fmt.Sprintf("realtime: bad or duplicate handler %q", typ))
 	}
 	if hd.Access == authz.Public {
@@ -314,17 +314,27 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request) error {
 	c := &conn{
 		hub: h, ws: ws, token: cookie.Value, ctx: ctx, cancel: cancel,
 		send:    make(chan []byte, h.opts.SendQueue),
+		stored:  make(chan []byte),
+		wake:    make(chan struct{}, 1),
+		seqs:    map[string]*topicState{},
 		tokens:  float64(h.opts.Burst),
 		refill:  h.now(),
 		checked: h.now(),
 	}
 	c.setActor(a)
-	h.add(c, topics)
+	h.add(c)
 	defer h.remove(c)
+	if _, err := c.subscribe(ctx, topics); err != nil {
+		slog.ErrorContext(ctx, "realtime: subscribe", "err", err)
+		_ = ws.Close(websocket.StatusInternalError, "try again")
+		cancel()
+		return nil
+	}
 	c.sendSubscribed(topics)
 
 	var wg sync.WaitGroup
 	wg.Go(c.writeLoop)
+	wg.Go(c.pump)
 	wg.Go(c.heartbeat)
 	c.readLoop()
 	cancel()
@@ -333,11 +343,10 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (h *Hub) add(c *conn, topics []string) {
+func (h *Hub) add(c *conn) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.conns[c] = struct{}{}
-	h.setTopicsLocked(c, topics)
 	h.count.Add(1)
 	if h.closing {
 		c.close(websocket.StatusGoingAway, "server restarting")

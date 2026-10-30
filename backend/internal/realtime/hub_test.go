@@ -31,6 +31,7 @@ type fixture struct {
 	srv   *httptest.Server
 	hub   *realtime.Hub
 	owner *pgxpool.Pool
+	api   *pgxpool.Pool
 	world *authztest.World
 }
 
@@ -52,7 +53,7 @@ func newFixture(t *testing.T, topics realtime.Topics, opts realtime.Options, reg
 	srv.Config.ReadTimeout, srv.Config.WriteTimeout = 300*time.Millisecond, 300*time.Millisecond
 	srv.Start()
 	t.Cleanup(func() { shutdown(hub); srv.Close() })
-	return fixture{srv: srv, hub: hub, owner: owner, world: authztest.NewWorld(t, authn, owner)}
+	return fixture{srv: srv, hub: hub, owner: owner, api: api, world: authztest.NewWorld(t, authn, owner)}
 }
 
 func shutdown(h *realtime.Hub) {

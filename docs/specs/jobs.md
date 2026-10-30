@@ -139,8 +139,10 @@ claim commits before the handler runs, so a handler holds no connection) and 2
 sweeper task transactions. With the minimum of 6 that leaves at least 2
 connections for requests, so `/healthz` (2 s database timeout) cannot be
 starved by background work. The sweeper's lock connections come from their own
-pool of 2, on top of `DB_MAX_CONNS`. Total connections per API instance:
-`DB_MAX_CONNS + 2` (plus 2 for the startup owner pool, closed after startup).
+pool of 2, on top of `DB_MAX_CONNS`, and the stored-event listener holds one
+LISTEN connection (`docs/specs/realtime.md`). Total connections per API
+instance: `DB_MAX_CONNS + 3` (plus 2 for the startup owner pool, closed after
+startup).
 
 Tasks registered now (`cmd/kourassa/background.go`):
 
@@ -149,9 +151,10 @@ Tasks registered now (`cmd/kourassa/background.go`):
 | `sessions.purge_expired` | 1 h | `DELETE FROM sessions WHERE expires_at <= now` |
 | `jobs.bury_expired` | 1 min | dead-letter jobs whose last attempt's lease expired |
 | `jobs.prune_dead` | 1 h | delete dead jobs older than 30 days |
+| `events.prune` | 1 h | delete stored events older than the 7-day replay window (`docs/specs/realtime.md`) |
 | `ws.dedupe_prune` | 1 h | delete WebSocket dedupe acks older than 24 h (`docs/specs/realtime.md`) |
 
-Later tasks (ROADMAP: event pruning, attendance auto-close,
+Later tasks (ROADMAP: attendance auto-close,
 quiz auto-submit) register here. A task that touches org-scoped tables must
 open its own `db.InTx` with the right scope per org; the sweeper itself has no
 scope.
