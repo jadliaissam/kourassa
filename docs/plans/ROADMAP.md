@@ -139,6 +139,7 @@ Performance targets are goals that are reported each milestone. They are not CI 
 - **Layouts:** `AuthLayout`, `AppShell` (sidebar on laptop; for students a **bottom tab bar Classes · Grades · Me**, mirrored in RTL), `PageHeader`. Skeletons match the final layout. Long lists are virtualized.
 - The UI is optimistic and reconciled by the server ack or event, with no polling.
 - **Navigation after management actions (owner rule, Round 75; applies to every management CRUD screen unless a task says otherwise):** after **editing** an item, show that item's detail page; after **creating** an item, go to its list **without filters**; after **deleting** an item, go to its list **without filters**. A child item listed on its parent's page (semesters on their year's page) treats that page as its list.
+- **Page layout (owner rule, Round 81):** pages always use the full width beside the sidebar (no centred max-width column, no wide empty margins); only small controls and the sign-in card keep a width cap. In the app header the org switcher sits at the start, opposite the language, theme and user controls at the end.
 
 ### 2.8 Testing strategy
 | Layer | Tool | Must cover |
@@ -512,6 +513,12 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept:
   - [x] The header shows on every signed-in page in fr/ar, light/dark; the org switcher, theme and language work from it.
   - [x] Collapsing and expanding keeps every page usable; the state survives a reload; Vitest and an e2e cover the toggle (`header.spec.ts`, green on production 2026-10-30).
+
+🔄 **M1-T01b Header order and full-width pages** · Depends: T01a · *(owner rules, Round 81)*
+- Scope: the org switcher moves to the header's start, opposite the language, theme and user controls; the signed-in shells' main area uses the full width (no `max-w-6xl` column), the student shell's too.
+- Accept:
+  - The switcher is in the header's start area, not among the user controls (Vitest).
+  - On a 1280 px window the page fills the width beside the sidebar, expanded or collapsed (e2e `header.spec.ts`).
 
 **M1-T02 Classes + class page shell** · Depends: T01, M0-T11
 - Scope:

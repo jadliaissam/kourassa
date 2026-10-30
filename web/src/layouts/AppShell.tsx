@@ -15,7 +15,7 @@ export interface NavItem {
 interface AppShellProps {
   /**
    * data-testid of the root. Sidebar variant: `-sidebar`, `-sidebar-toggle`,
-   * `-sidebar-nav`, `-sidebar-nav-item-${id}`, `-topbar`, `-topbar-actions`,
+   * `-sidebar-nav`, `-sidebar-nav-item-${id}`, `-topbar`, `-topbar-start`, `-topbar-actions`,
    * `-menu`, `-drawer` (+ `-drawer-nav-item-${id}`), `-main`. Tabbar variant:
    * `-tabbar`, `-tabbar-item-${id}`, `-main`.
    */
@@ -39,7 +39,9 @@ interface AppShellProps {
    * function to give each place its own test ids.
    */
   sidebarFooter?: ReactNode | ((place: 'sidebar' | 'drawer') => ReactNode)
-  /** The header's end: org switcher, language, theme, the user's menu. On every size. */
+  /** The header's start, after the phone brand: the org switcher (owner rule, Round 81: opposite the user controls). */
+  headerStart?: ReactNode
+  /** The header's end: language, theme, the user's menu. On every size. */
   headerActions?: ReactNode
   children: ReactNode
 }
@@ -133,6 +135,7 @@ export function AppShell({
   onNavigate,
   labels,
   sidebarFooter,
+  headerStart,
   headerActions,
   children,
 }: AppShellProps) {
@@ -168,7 +171,7 @@ export function AppShell({
   if (variant === 'tabbar') {
     return (
       <div data-testid={testId} className="min-h-dvh bg-canvas text-fg">
-        <main data-testid={`${testId}-main`} className="mx-auto w-full max-w-3xl animate-step-in p-4 pb-28 motion-reduce:animate-none">
+        <main data-testid={`${testId}-main`} className="w-full animate-step-in p-4 pb-28 motion-reduce:animate-none sm:px-6">
           {children}
         </main>
         <div
@@ -246,11 +249,17 @@ export function AppShell({
           <span data-testid={`${testId}-topbar-brand`} className="text-lg font-semibold tracking-tight text-accent lg:hidden">
             {brand}
           </span>
+          {headerStart && (
+            <div data-testid={`${testId}-topbar-start`} className="flex min-w-0 items-center">
+              {headerStart}
+            </div>
+          )}
           <div data-testid={`${testId}-topbar-actions`} className="ms-auto flex items-center gap-1.5 sm:gap-2">
             {headerActions}
           </div>
         </header>
-        <main data-testid={`${testId}-main`} className="mx-auto w-full max-w-6xl flex-1 animate-step-in p-4 motion-reduce:animate-none lg:p-8">
+        {/* Owner rule (Round 81): pages use the full width, no centred column. */}
+        <main data-testid={`${testId}-main`} className="w-full flex-1 animate-step-in p-4 motion-reduce:animate-none lg:px-8 lg:py-6">
           {children}
         </main>
       </div>

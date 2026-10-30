@@ -15,15 +15,15 @@ interface SignedInShellProps {
   testId: string
   nav: NavItem[]
   activeId: string
-  /** At the header's start of the actions (the professor's org switcher, laptops and tablets). */
-  headerExtra?: ReactNode
+  /** The header's start, opposite the user controls (the professor's org switcher, tablets and laptops). */
+  headerStart?: ReactNode
   /** In the phone drawer, where the header has no room (the org switcher again). */
   drawerExtra?: ReactNode
   children: ReactNode
 }
 
 /** AppShell (sidebar variant) with the header's language, theme and account menu. */
-export function SignedInShell({ testId, nav, activeId, headerExtra, drawerExtra, children }: SignedInShellProps) {
+export function SignedInShell({ testId, nav, activeId, headerStart, drawerExtra, children }: SignedInShellProps) {
   const { t } = useI18n()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -43,9 +43,9 @@ export function SignedInShell({ testId, nav, activeId, headerExtra, drawerExtra,
       onNavigate={(item) => void navigate({ to: item.href })}
       labels={{ nav: t('nav.main'), menu: t('nav.menu'), close: t('nav.close'), collapse: t('nav.collapse'), expand: t('nav.expand') }}
       sidebarFooter={drawerExtra ? (place) => (place === 'drawer' ? drawerExtra : null) : undefined}
+      headerStart={headerStart}
       headerActions={
         <>
-          {headerExtra}
           <LanguageSwitch testId={`${testId}-topbar-language`} />
           <ThemeMenu testId={`${testId}-topbar-theme`} />
           {me && <UserMenu testId={`${testId}-topbar-user`} account={me} onSignOut={() => signOut.mutate()} />}

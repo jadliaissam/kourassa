@@ -22,7 +22,7 @@ export function ProfessorShell({ orgId, active, children }: { orgId: string; act
         { id: 'courses', label: t('nav.courses'), href: `/workspace/${orgId}/courses`, icon: 'grades' },
       ]}
       activeId={active}
-      headerExtra={<HeaderOrgSwitcher testId="prof-shell-topbar-org" orgId={orgId} />}
+      headerStart={<HeaderOrgSwitcher testId="prof-shell-topbar-org" orgId={orgId} />}
       drawerExtra={<OrgSwitcher testId="prof-shell-drawer-org" orgId={orgId} />}
     >
       {children}
@@ -44,7 +44,7 @@ function HeaderOrgSwitcher({ testId, orgId }: { testId: string; orgId: string })
   const { orgs, go } = useOrgSwitch()
   if (orgs.length < 2) return null
   return (
-    <label data-testid={`${testId}-wrap`} className="relative me-1 hidden items-center sm:flex">
+    <label data-testid={`${testId}-wrap`} className="relative hidden min-w-0 items-center sm:flex">
       <Icon testId={`${testId}-icon`} name="building" className="pointer-events-none absolute start-2.5 size-4 text-fg-muted" />
       <select
         data-testid={testId}

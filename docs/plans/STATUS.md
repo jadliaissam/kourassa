@@ -57,6 +57,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 |---|---|---|
 | M1-T01 | Courses (shell) | done 2026-10-30 (PR #48) |
 | M1-T01a | App header + collapsible sidebar (Round 80) | done 2026-10-30 (PR #50) |
+| M1-T01b | Header order + full-width pages (Round 81) | review |
 | M1-T02 | Classes + class page shell | todo |
 | M1-T03 | Groups + members + Students tab | todo |
 | M1-T04 | Student accounts and login | todo |
