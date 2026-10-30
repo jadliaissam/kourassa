@@ -16,7 +16,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 - [ ] G4. Domain + DNS + HTTPS
 - [ ] G5. R2 backup bucket + scoped token, 30-day lifecycle (M0-T22) — CapRover env has `CHANGE_ME` placeholders
 - [ ] G6. R2 `kourassa-files` bucket + scoped token + CORS (M0-T21) — CapRover env has `CHANGE_ME` placeholders
-- [ ] G7. SMTP credentials + SPF/DKIM/DMARC
+- [ ] G7. SMTP credentials + SPF/DKIM/DMARC — partly: production sends through the owner's Gmail (`MAILER=smtp`, smtp.gmail.com:465, since 2026-10-30; password in `~/.kourassa/smtp_password`); a domain sender with SPF/DKIM/DMARC waits for G4
 - [ ] G8. Google OAuth client (M0-T15)
 - [x] G9. Seed admin env in CapRover (`jadliaissam@gmail.com`; password in `~/.kourassa/admin_password`)
 - [x] G10. Local tooling: Go 1.27.3, Node 25 (CI pins 22), Docker 29, `gh`
@@ -38,7 +38,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M0-T09 | Jobs queue + sweeper + mailer | done 2026-10-30 (PRs #13, #14); live delivery check waits for G4 + G7 |
 | M0-T10 | Orgs + org settings (admin) | done 2026-10-30 (PR #22) |
 | M0-T11 | Academic years + semesters | done 2026-10-30 (PR #24) |
-| M0-T12 | Professor invites (admin) | todo |
+| M0-T12 | Professor invites (admin) | done 2026-10-30 (PR #26) |
 | M0-T13 | Invite acceptance + professor workspace + org switcher | todo |
 | M0-T14 | Password reset + devices | todo |
 | M0-T15 | Google OIDC | todo |
