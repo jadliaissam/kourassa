@@ -15,6 +15,7 @@ import { myOrgsQuery, switchOrg } from './workspace/workspace-api'
 import { forgetSession, homePath, meQuery, safeReturnTo, type Account, type AccountKind } from './auth/session'
 import type { InviteFilter } from './admin/invites-api'
 import type { OrgStatus } from './admin/orgs-api'
+import type { ProfessorFilter } from './admin/professors-api'
 import { AdminHomePage } from './pages/AdminHomePage'
 import { ErrorPage, NotFoundPage } from './pages/ErrorPages'
 import { HomePage } from './pages/HomePage'
@@ -120,6 +121,36 @@ const adminInvitesRoute = createRoute({
     status: search.status === 'open' || search.status === 'all' ? search.status : undefined,
   }),
   component: lazyRouteComponent(() => import('./pages/InvitesPage'), 'InvitesPage'),
+})
+
+const PROFESSOR_FILTERS: ProfessorFilter[] = ['all', 'active', 'disabled']
+
+const adminProfessorsRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'professors',
+})
+
+const adminProfessorsListRoute = createRoute({
+  getParentRoute: () => adminProfessorsRoute,
+  path: '/',
+  // Every key is returned (see the login route): the router merges this over the raw query.
+  validateSearch: (search: Record<string, unknown>): { q?: string; status?: ProfessorFilter } => ({
+    q: typeof search.q === 'string' && search.q.trim() ? search.q.trim().slice(0, 100) : undefined,
+    status: PROFESSOR_FILTERS.includes(search.status as ProfessorFilter) ? (search.status as ProfessorFilter) : undefined,
+  }),
+  component: lazyRouteComponent(() => import('./pages/ProfessorsPages'), 'ProfessorsPage'),
+})
+
+const adminProfessorRoute = createRoute({
+  getParentRoute: () => adminProfessorsRoute,
+  path: '$professorId',
+  component: lazyRouteComponent(() => import('./pages/ProfessorsPages'), 'ProfessorPage'),
+})
+
+const adminAuditRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'audit',
+  component: lazyRouteComponent(() => import('./pages/AuditPage'), 'AuditPage'),
 })
 
 const adminYearsRoute = createRoute({
@@ -275,6 +306,8 @@ const routeTree = rootRoute.addChildren([
       adminInvitesRoute,
       adminYearsRoute.addChildren([adminYearsListRoute, adminYearRoute, adminSemesterRoute]),
     ]),
+    adminProfessorsRoute.addChildren([adminProfessorsListRoute, adminProfessorRoute]),
+    adminAuditRoute,
   ]),
   homeRoute,
   inviteRoute,
