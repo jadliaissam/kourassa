@@ -1242,3 +1242,11 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 ## Round 72 — Pause after M0-T03
 - **User:** "stop at this milestone and dont start any new tasks after the current tasks are done, merged and deployed"
 - **Status:** M0-T01, M0-T02 (tag `pilot-v0.0`) and M0-T03 are done, merged and deployed (live sha c780384, production DB migrated to version 2). Work is paused; M0-T04 (auth core) is next when the owner resumes, starting with the two M0-T03 review follow-ups recorded under it in ROADMAP.md.
+
+## Round 73 — Look and feel like smsgate; Tailwind-only animations; Arabic font
+- **User:** "use cairo wolf as arabic font" → **Cairo** (variable woff2 subset) replaces IBM Plex Sans Arabic (PR #17).
+- **User:** "add as requirement for frontend to have a look modern, elegant with a look and feel similar to smsgate with same color palette and have a lot of small animations that make ui feel snappy and responsive"
+- **User:** "animations should be handled entirely by tailwind"
+- **User:** "remove this on login screen Cours, présence et notes pour votre établissement."
+- **Decisions:** the teal/blue look (Round 12) is replaced by smsgate's palette (violet-indigo brand, cool ink neutrals, emerald/amber/rose) and shadows; many small animations (120–300 ms); animations only through Tailwind (`@theme` keyframes + utilities, no JS animation library, no inline style animation), reduced motion honored. **Applied to ROADMAP.md:** §2.7 look-and-feel and animation rules; new task M0-T08a (visual refresh) before M0-T10; traceability row; M0-T07 font item ticked.
+
