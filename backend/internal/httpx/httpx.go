@@ -10,6 +10,8 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // maxJSONBody bounds a request body read by DecodeJSON.
@@ -45,6 +47,19 @@ func TooManyRequests() *Error {
 	return &Error{http.StatusTooManyRequests, "rate_limited", "too many requests, try again later"}
 }
 
+// CodeReadOnly is the code of a write refused by a READ ONLY transaction; it
+// equals authz.CodeReadOnlyImpersonation (impersonation is what opens them).
+const CodeReadOnly = "read_only_impersonation"
+
+// IsReadOnlyTx reports a write Postgres refused because the transaction is
+// READ ONLY (SQLSTATE 25006): under impersonation, a "read that writes" that
+// slipped past the route classification. It is a bug to fix, so it is
+// logged, but the client gets the same 403 as a refused write route.
+func IsReadOnlyTx(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && pe.Code == "25006"
+}
+
 type errBody struct {
 	Error struct {
 		Code    string `json:"code"`
@@ -70,6 +85,9 @@ func Handle(h HandlerFunc) http.Handler {
 			return // the client went away; nobody reads a response
 		case errors.Is(err, context.DeadlineExceeded):
 			he = &Error{http.StatusServiceUnavailable, "timeout", "the server is busy, try again"}
+		case IsReadOnlyTx(err):
+			slog.ErrorContext(r.Context(), "write in a read-only transaction", "method", r.Method, "path", r.Pattern, "err", err)
+			he = Forbidden(CodeReadOnly)
 		default:
 			slog.ErrorContext(r.Context(), "handler error", "method", r.Method, "path", r.Pattern, "err", err)
 			he = &Error{http.StatusInternalServerError, "internal", "internal error"}

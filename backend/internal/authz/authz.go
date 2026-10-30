@@ -15,7 +15,7 @@ import (
 // Error codes returned by the guards.
 const (
 	CodeForbidden             = "forbidden"
-	CodeReadOnlyImpersonation = "read_only_impersonation"
+	CodeReadOnlyImpersonation = httpx.CodeReadOnly
 )
 
 // Access says which accounts a route (or a WebSocket message) is for.

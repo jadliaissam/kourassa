@@ -1,0 +1,62 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Outlet, useNavigate } from '@tanstack/react-router'
+import { errorMessageKey } from '../api/messages'
+import { stopImpersonation } from '../auth/impersonation-api'
+import { meQuery } from '../auth/session'
+import { useI18n } from '../i18n/i18n-context'
+import { Button } from '../ui/Button'
+import { useToast } from '../ui/toast-context'
+
+/**
+ * Above every page while a platform admin impersonates an account
+ * (`impersonator_id` on /me): read-only, and the way back. Stopping returns
+ * to the professor's admin page, or to login when the admin's own session
+ * ended meanwhile.
+ */
+export function ImpersonationBanner() {
+  const { t } = useI18n()
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const me = useQuery(meQuery).data
+  const stop = useMutation({
+    // The impersonated account's id is read before /me changes.
+    mutationFn: async (professorId: string) => ({ admin: await stopImpersonation(queryClient), professorId }),
+    onSuccess: ({ admin, professorId }) => {
+      if (!admin) return void navigate({ to: '/login' })
+      void navigate({ to: '/admin/professors/$professorId', params: { professorId } })
+    },
+    onError: (err) => toast.push({ kind: 'error', message: t(errorMessageKey(err)) }),
+  })
+  if (!me?.impersonator_id) return null
+  return (
+    <div
+      data-testid="impersonation-banner"
+      role="status"
+      className="sticky top-0 z-40 flex flex-wrap items-center justify-center gap-x-4 gap-y-2 border-b border-warning-fg/20 bg-warning-subtle px-4 py-2 text-sm text-warning-fg motion-safe:animate-step-in"
+    >
+      <p data-testid="impersonation-banner-text">
+        <span data-testid="impersonation-banner-title" className="font-semibold">
+          {t('impersonation.banner.title')}
+        </span>{' '}
+        {/* <bdi>: a Latin name stays whole inside the Arabic sentence. */}
+        <span data-testid="impersonation-banner-who">
+          {t('impersonation.banner.who')} <bdi data-testid="impersonation-banner-name">{me.display_name}</bdi>
+        </span>
+      </p>
+      <Button testId="impersonation-banner-stop" variant="secondary" size="sm" loading={stop.isPending} onClick={() => stop.mutate(me.id)}>
+        {t('impersonation.stop')}
+      </Button>
+    </div>
+  )
+}
+
+/** The root route's layout: every page sits under the banner (shown only while impersonating). */
+export function RootLayout() {
+  return (
+    <>
+      <ImpersonationBanner />
+      <Outlet />
+    </>
+  )
+}

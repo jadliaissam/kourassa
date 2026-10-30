@@ -62,6 +62,8 @@ type Actor struct {
 	// (M0-T20), Nil otherwise. The Actor then is the impersonated account, and
 	// the session is read-only (internal/authz).
 	ImpersonatorID uuid.UUID
+	// ExpiresAt is when the session ends (as of this request).
+	ExpiresAt time.Time
 }
 
 // Impersonating reports whether a platform admin is acting as this account.
@@ -253,7 +255,7 @@ func (s *Service) startSession(ctx context.Context, acct dbq.Account, c Client, 
 		if err != nil {
 			return err
 		}
-		actor.SessionID = row.ID
+		actor.SessionID, actor.ExpiresAt = row.ID, row.ExpiresAt
 		if err := q.TouchAccountLastSeen(ctx, dbq.TouchAccountLastSeenParams{ID: acct.ID, At: &now}); err != nil {
 			return err
 		}
@@ -358,7 +360,7 @@ func (s *Service) resolve(ctx context.Context, token string, touch bool) (a Acto
 		if sess.ActiveOrgID != nil {
 			a = actorOf(acct, *sess.ActiveOrgID)
 		}
-		a.SessionID = sess.ID
+		a.SessionID, a.ExpiresAt = sess.ID, sess.ExpiresAt
 		if sess.ImpersonatorID != nil {
 			a.ImpersonatorID = *sess.ImpersonatorID
 		}
@@ -383,6 +385,7 @@ func (s *Service) resolve(ctx context.Context, token string, touch bool) (a Acto
 			return nil // not due yet
 		}
 		refreshed = &exp
+		a.ExpiresAt = exp
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) { // no live session, or the account row is hidden
@@ -405,6 +408,9 @@ func (s *Service) EndSession(ctx context.Context, token string) error {
 		}
 		if err != nil {
 			return err
+		}
+		if row.ImpersonatorID != nil && row.ActiveOrgID != nil {
+			return auditImpersonationEnd(ctx, tx, *row.ImpersonatorID, *row.ActiveOrgID, row.AccountID, row.ID, "logout")
 		}
 		return insertAudit(ctx, q, &row.AccountID, "auth.logout", &row.AccountID, map[string]any{"session": row.ID})
 	})

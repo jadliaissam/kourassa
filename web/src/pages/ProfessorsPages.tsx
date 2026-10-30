@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { getRouteApi, Link } from '@tanstack/react-router'
+import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { useState, type FormEvent } from 'react'
 import { AdminShell } from '../admin/AdminShell'
 import { resendInvite } from '../admin/invites-api'
@@ -16,6 +16,7 @@ import {
   type ProfessorFilter,
 } from '../admin/professors-api'
 import { errorMessageKey } from '../api/messages'
+import { startImpersonation } from '../auth/impersonation-api'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
@@ -23,6 +24,7 @@ import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
 import { Input } from '../ui/Input'
+import { Modal } from '../ui/Modal'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
 import { Table } from '../ui/Table'
@@ -152,6 +154,7 @@ function ProfessorDetail({ data }: { data: { professor: Professor; orgs: Members
   const toast = useToast()
   const p = data.professor
   const [confirmOff, setConfirmOff] = useState(false)
+  const [impersonateIn, setImpersonateIn] = useState<Membership | null>(null)
   const fail = (err: unknown) => toast.push({ kind: 'error', message: t(errorMessageKey(err)) })
 
   // Owner rule: an edit stays on the item's page.
@@ -247,6 +250,18 @@ function ProfessorDetail({ data }: { data: { professor: Professor; orgs: Members
             ),
           },
           { key: 'since', header: t('professor.since'), cell: (m) => fmt.date(m.since, 'medium') },
+          {
+            key: 'actions',
+            header: t('invites.col.actions'),
+            align: 'end',
+            // Read-only impersonation: the only way to see the professor's academic data.
+            cell: (m) =>
+              active && m.status === 'active' && !m.org_archived ? (
+                <Button testId={`professor-impersonate-${m.org_id}`} variant="secondary" size="sm" onClick={() => setImpersonateIn(m)}>
+                  {t('impersonation.start')}
+                </Button>
+              ) : null,
+          },
         ]}
       />
 
@@ -291,6 +306,7 @@ function ProfessorDetail({ data }: { data: { professor: Professor; orgs: Members
         ]}
       />
 
+      <ImpersonateModal professor={p} membership={impersonateIn} onClose={() => setImpersonateIn(null)} />
       <ConfirmModal
         testId="professor-deactivate-confirm"
         open={confirmOff}
@@ -302,5 +318,92 @@ function ProfessorDetail({ data }: { data: { professor: Professor; orgs: Members
         onClose={() => setConfirmOff(false)}
       />
     </>
+  )
+}
+
+/**
+ * Starts a read-only impersonation of the professor in one org: a reason
+ * (kept with the audit trail) and the admin's password (re-authentication,
+ * Round 66). Lands in the professor's workspace under the banner.
+ */
+function ImpersonateModal({ professor, membership, onClose }: { professor: Professor; membership: Membership | null; onClose: () => void }) {
+  const { t } = useI18n()
+  const navigate = useNavigate()
+  const queryClient = useQueryClient()
+  const [reason, setReason] = useState('')
+  const [password, setPassword] = useState('')
+  const close = () => {
+    setReason('')
+    setPassword('')
+    start.reset()
+    onClose()
+  }
+  const start = useMutation({
+    mutationFn: (m: Membership) =>
+      startImpersonation(queryClient, password, { account_id: professor.id, org_id: m.org_id, reason: reason.trim() }),
+    onSuccess: (_account, m) => void navigate({ to: '/workspace/$orgId', params: { orgId: m.org_id } }),
+  })
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (membership && reason.trim() && password) start.mutate(membership)
+  }
+  return (
+    <Modal
+      testId="impersonate"
+      open={membership !== null}
+      onClose={close}
+      title={t('impersonation.start.title')}
+      closeLabel={t('common.close')}
+      footer={
+        <>
+          <Button testId="impersonate-cancel" variant="ghost" onClick={close}>
+            {t('common.cancel')}
+          </Button>
+          <Button testId="impersonate-submit" type="submit" form="impersonate-form" loading={start.isPending} disabled={!reason.trim() || !password}>
+            {t('impersonation.start')}
+          </Button>
+        </>
+      }
+    >
+      <form id="impersonate-form" data-testid="impersonate-form" className="flex flex-col gap-4" onSubmit={submit}>
+        <p data-testid="impersonate-message" className="text-sm text-fg-muted">
+          {t('impersonation.start.body')} <bdi data-testid="impersonate-org">{membership?.org_name}</bdi>
+        </p>
+        <Input
+          testId="impersonate-reason"
+          label={t('impersonation.reason')}
+          hint={t('impersonation.reason.hint')}
+          value={reason}
+          maxLength={500}
+          required
+          onChange={(e) => setReason(e.target.value)}
+        />
+        <Input
+          testId="impersonate-password"
+          label={t('impersonation.password')}
+          hint={t('impersonation.password.hint')}
+          type="password"
+          autoComplete="current-password"
+          dir="ltr"
+          value={password}
+          required
+          onChange={(e) => setPassword(e.target.value)}
+        />
+        {start.isError && (
+          <FormError
+            testId="impersonate-error"
+            message={t(
+              errorMessageKey(start.error, {
+                wrong_password: 'impersonation.error.wrongPassword',
+                reauth_required: 'impersonation.error.reauth',
+                invalid_reason: 'impersonation.error.reason',
+                not_found: 'impersonation.error.unavailable',
+                account_disabled: 'impersonation.error.unavailable',
+              }),
+            )}
+          />
+        )}
+      </form>
+    </Modal>
   )
 }
