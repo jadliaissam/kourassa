@@ -327,7 +327,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - `docs/ops/email.md` (SPF/DKIM/DMARC checklist).
 - Deviations (M0-T09 review): migration 00005; `jobs` has extra columns (`max_attempts`, `locked_by`, `last_error`, timestamps) and finished jobs are deleted; `DB_MAX_CONNS` must be at least 6 (sweeper locks use their own 2-connection pool); `kourassa send-test-email --to <addr>` sends directly, `--queue` enqueues; SMTP settings are checked only when `MAILER=smtp` (PR #14: the first deploy crash-looped on production's lone `SMTP_USERNAME`, so the old API kept serving until the fix).
 - Accept:
-  - [ ] A test email from the deployed app reaches the owner's mailbox and a university inbox. Open: needs G4 and G7; the production mailer is `log`.
+  - [ ] A test email from the deployed app reaches the owner's mailbox and a university inbox. Owner's mailbox: done 2026-10-30 (production invite email through Gmail SMTP, confirmed by the owner). University inbox: open (needs an address to test with; a domain sender waits for G4/G7).
   - [x] The job retry test is green (`TestRetryWithBackoffThenSuccess`, `TestDeadAfterMaxAttempts`; `-race -count=10` clean). Deployed 2026-10-30 at `d0aebf7`: migration 5 applied, worker and sweeper start with `mailer=log`.
 
 ✅ **M0-T10 Orgs + org settings (admin)** · Depends: T05, T08 — done 2026-10-30 (PR #22)
@@ -350,16 +350,17 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] Overlap is rejected (`TestYearCRUDAndOverlap`, `TestSemesters`, and the e2e journey on production).
   - [x] A professor can read but not write (`TestProfessorReadsButCannotWrite`, `TestProductionRoutesFollowAccessRules`).
 
-**M0-T12 Professor invites (admin)** · Depends: T09, T10
+✅ **M0-T12 Professor invites (admin)** · Depends: T09, T10 — done 2026-10-30 (PR #26)
 - Scope:
   - `invites` table; invite by email (7 days); resend creates a new token and revokes the old one; revoke.
   - Inviting an existing professor adds an org membership on acceptance.
   - Invite email in fr/ar, invite dialog and pending list in the admin console.
   - Audit.
+- Deviations (M0-T12 review): acceptance itself (account creation, membership) is M0-T13; this task ships the link check `POST /public/invites/lookup` (the token travels in the link fragment, `/invite#<token>`, never in a URL path) and `invites.Lookup` for T13; non-professor, disabled and already-member accounts are refused, an expired invite is replaced on re-invite; `PUBLIC_BASE_URL` added (public https required when `MAILER=smtp`); nginx/Vite proxy `/public/`; no production Playwright journey creates invites (each sends a real email). Spec: `docs/specs/invites.md`. Reviewed by a separate agent (nothing blocking; should-fix items fixed before merge).
 - Accept:
-  - An invite email arrives.
-  - Expired and revoked tokens are refused.
-  - A resend invalidates the old link (tests).
+  - [x] An invite email arrives (2026-10-30, `dec6e06`: production invite to the owner's address via Gmail SMTP, received and confirmed by the owner; the invite was then revoked).
+  - [x] Expired and revoked tokens are refused (`TestExpiredRevokedAndUsedLinksAreRefused`).
+  - [x] A resend invalidates the old link (`TestResendInvalidatesTheOldLink`).
 
 **M0-T13 Invite acceptance + professor workspace + org switcher** · Depends: T12
 - Scope:
