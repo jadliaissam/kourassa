@@ -15,7 +15,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 - [x] G3. CapRover captain-3.duckdns.org: `kourassa-db` (Postgres 17, running), `kourassa-api`, `kourassa-web` (HTTPS), WebSocket on, deploy tokens, ghcr.io pull registry
 - [ ] G4. Domain + DNS + HTTPS
 - [ ] G5. R2 backup bucket + scoped token, 30-day lifecycle (M0-T22) — CapRover env has `CHANGE_ME` placeholders
-- [ ] G6. R2 `kourassa-files` bucket + scoped token + CORS (M0-T21) — CapRover env has `CHANGE_ME` placeholders
+- [ ] G6. R2 `kourassa-files` bucket + scoped token + CORS (M0-T21) — interim: production files on CapRover MinIO `kourassa-minio` (Round 77, scoped key `kourassa-api`, root credentials in `~/.kourassa/`); switching to R2 needs the presigned tests to pass against it
 - [ ] G7. SMTP credentials + SPF/DKIM/DMARC — partly: production sends through the owner's Gmail (`MAILER=smtp`, smtp.gmail.com:465, since 2026-10-30; password in `~/.kourassa/smtp_password`); a domain sender with SPF/DKIM/DMARC waits for G4
 - [ ] G8. Google OAuth client (M0-T15)
 - [x] G9. Seed admin env in CapRover (`jadliaissam@gmail.com`; password in `~/.kourassa/admin_password`)
@@ -47,7 +47,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M0-T18 | Stored events (class/user topics) | done 2026-10-30 (PR #37) |
 | M0-T19 | Frontend socket client | done 2026-10-30 (PR #39) |
 | M0-T20 | Read-only impersonation | done 2026-10-30 (PR #40); impersonation e2e needs the mail catcher (skipped in production) |
-| M0-T21 | Files service (R2) | doing (production waits for G6) |
+| M0-T21 | Files service (R2) | done 2026-10-30 (PR #43); storage is MinIO on CapRover until G6 |
 | M0-T22 | Backups + restore drill | todo |
 | M0-T23 | Admin home | todo |
 | M0-T24 ★ | M0 release (`pilot-v0.1`) | todo |

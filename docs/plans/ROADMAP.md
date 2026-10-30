@@ -40,7 +40,7 @@ Performance targets are goals that are reported each milestone. They are not CI 
 - **Layout:** `backend/` · `web/` (`web/eslint-rules/` for custom lint) · `scripts/` (`smoke.sh`, `restore-drill.sh`, `loadtest/`) · `docs/{plans,specs,releases}/` · `docker-compose.dev.yml` (Postgres 17 + MinIO as the local S3 stand-in) · `Makefile` · `.github/workflows/` · one `captain-definition` per service.
 
 ### 2.2 Deploy and operations
-- **CapRover on one VPS** (2 GB, owner decision; Round 67; the API runs with `GOMEMLIMIT=400MiB`, Round 74) with apps `kourassa-api` (distroless image), `kourassa-web` (nginx: serves the SPA, proxies `/app` and the WS same-origin, strict CSP/HSTS, brotli, immutable hashed assets) and `kourassa-db` (Postgres 17 with a persistent volume). WebSocket support is on for api and web. There is no MinIO on the server.
+- **CapRover on one VPS** (2 GB, owner decision; Round 67; the API runs with `GOMEMLIMIT=400MiB`, Round 74) with apps `kourassa-api` (distroless image), `kourassa-web` (nginx: serves the SPA, proxies `/app` and the WS same-origin, strict CSP/HSTS, brotli, immutable hashed assets) and `kourassa-db` (Postgres 17 with a persistent volume). WebSocket support is on for api and web. Interim (owner decision, Round 77): `kourassa-minio` holds production files until R2 exists (G6).
 - **CI/CD from day 1.** Every PR runs `backend.yml` (gofmt, vet, sqlc drift, `go test -race` against Postgres, env completeness, image build) and `web.yml` (ESLint `--max-warnings 0` including the testid rule, typecheck, Vitest, build, bundle budget). A merge to `main` pushes `ghcr.io/<owner>/kourassa-{api,web}:<sha>`, runs `caprover deploy --imageName`, polls `/revision.txt` until the new sha is live, then runs `scripts/smoke.sh`. On failure it stops and prints the previous sha. `e2e.yml` runs Playwright against the deployed URL after each deploy and nightly. Required status checks protect `main`.
 - **Rollback:** redeploy the previous image sha. Because migrations are expand/contract, the old binary still works on the new schema.
 - **Storage:** **Cloudflare R2 with two buckets.** `kourassa-files` holds app files under a scoped token, with CORS for PUT/GET from the app origin. The backup bucket has its own restricted token and a 30-day lifecycle. Code reaches files through a Go `Store` interface with one S3-compatible implementation. Uploads use presigned PUT with the signed `Content-Length`/`Content-Type`. Downloads use short-lived presigned GET issued after an authorization check. Allowed: documents, images and archives (env limits, overridable per org). No video upload; videos are embedded only.
@@ -440,7 +440,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] Outside impersonation, academic reads return 403/404.
   - [x] The banner is visible.
 
-**M0-T21 Files service (R2)** · Depends: T05 · Needs: G6
+✅ **M0-T21 Files service (R2)** · Depends: T05 · Needs: G6 — done 2026-10-30 (PR #43; production storage is MinIO on CapRover until G6, Round 77)
 - Scope:
   - `Store` interface + S3 implementation (R2 in prod, MinIO in dev).
   - `files` table (`owner_kind`, `ref_count`).
@@ -448,9 +448,9 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Usage per org and per professor.
   - First consumer: org logo upload in the admin org settings.
 - Accept:
-  - A logo uploads and displays on the deployed site.
-  - Oversize and wrong-type uploads are refused by R2.
-  - The download URL expires.
+  - [x] A logo uploads and displays on the deployed site (production e2e `logo.spec.ts`, 2026-10-30).
+  - [x] Oversize and wrong-type uploads are refused by the storage (production MinIO, 2026-10-30; must pass against R2 before switching, docs/specs/files.md).
+  - [x] The download URL expires.
 
 **M0-T22 Backups + restore drill** · Depends: T03, T21 · Needs: G5
 - Scope:
@@ -995,10 +995,10 @@ M13-T01 PhD record + minimal co-supervisor (view + comment) · M13-T02 thesis st
 |---|---|---|---|---|
 | G1 ✅ done 2026-10-29 (`main` protected, `ci-ok` required) | GitHub | Private repo, Actions on, branch protection on `main` (required checks), GHCR private | — | M0-T01 |
 | G2 ✅ done 2026-10-29 (Round 69) | GitHub Actions secrets | `CAPROVER_URL`, `CAPROVER_APP_TOKEN_API`, `CAPROVER_APP_TOKEN_WEB`; variable `PUBLIC_BASE_URL` (GHCR uses `GITHUB_TOKEN`) | GitHub secrets | M0-T02 |
-| G3 ✅ done 2026-10-29 (captain-3; Round 69) | CapRover | TLS-reachable server, **2 GB RAM** (owner decision, Round 67; reviewers recommend 4 GB, see accepted risk 9), apps `kourassa-api`, `kourassa-web`, `kourassa-db` (Postgres 17 + volume), WebSocket support on, app tokens. **No MinIO app.** | Tokens → G2; runtime env in CapRover | M0-T02 |
+| G3 ✅ done 2026-10-29 (captain-3; Round 69) | CapRover | TLS-reachable server, **2 GB RAM** (owner decision, Round 67; reviewers recommend 4 GB, see accepted risk 9), apps `kourassa-api`, `kourassa-web`, `kourassa-db` (Postgres 17 + volume), WebSocket support on, app tokens. **No MinIO app** (exception, Round 77: `kourassa-minio` serves files until G6). | Tokens → G2; runtime env in CapRover | M0-T02 |
 | G4 | Domain + DNS | `.ma` or `.app` domain, A/CNAME to CapRover, HTTPS | — | M0-T09 (live mail), M0-T15, M1 entry |
 | G5 | R2 backup bucket | Bucket + token scoped to it, 30-day lifecycle | CapRover env `BACKUP_S3_*` (+ backup encryption key) | M0-T22 |
-| G6 | R2 files bucket | `kourassa-files` + scoped token + CORS PUT/GET from the app origin | CapRover env `S3_ENDPOINT/BUCKET/ACCESS_KEY_ID/SECRET_ACCESS_KEY` | M0-T21 |
+| G6 (interim: CapRover MinIO, Round 77) | R2 files bucket | `kourassa-files` + scoped token + CORS PUT/GET from the app origin | CapRover env `S3_ENDPOINT/BUCKET/ACCESS_KEY_ID/SECRET_ACCESS_KEY` | M0-T21 |
 | G7 | SMTP | Host/port/user/password, sender on the domain, SPF/DKIM/DMARC | CapRover env `SMTP_*`, `MAILER=smtp` | M0-T09 live check, M1 entry |
 | G8 | Google OAuth | Personal GCP project, production consent screen (openid/email/profile), web client with redirect `https://<domain>/app/auth/google/callback` | CapRover env `GOOGLE_CLIENT_ID/SECRET` | M0-T15 |
 | G9 ✅ done 2026-10-29 (Round 69) | Seed admin | `SEED_ADMIN_EMAIL`, strong `SEED_ADMIN_PASSWORD`; remove the password after first login | CapRover env | M0-T04 |
