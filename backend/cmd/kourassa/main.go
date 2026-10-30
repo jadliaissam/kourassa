@@ -31,6 +31,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jadliaissam/kourassa/backend/internal/academic"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
@@ -231,7 +232,7 @@ func run(ctx context.Context) error {
 	// its own, stop them too.
 	bctx, stopBackground := context.WithCancel(ctx)
 	bgDone := bg.start(bctx)
-	err = serve(ctx, ln, server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool)}))
+	err = serve(ctx, ln, server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool), Academic: academic.New(pool)}))
 	stopBackground()
 	select {
 	case <-bgDone:

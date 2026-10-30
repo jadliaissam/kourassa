@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -168,7 +169,60 @@ func TestCrossTenant(t *testing.T) {
 				return tag.RowsAffected(), err
 			},
 		},
+		{
+			Name: "academic_years",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				return seedYear(ctx, q, b.Org.ID)
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				y := h.(dbq.AcademicYear)
+				rows, err := dbq.New(tx).ListAcademicYears(ctx, y.OrgID)
+				return slices.ContainsFunc(rows, func(r dbq.AcademicYear) bool { return r.ID == y.ID }), err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := seedYear(ctx, dbq.New(tx), b.Org.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE academic_years SET label = 'hijack' WHERE id = $1", h.(dbq.AcademicYear).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				return dbq.New(tx).DeleteAcademicYear(ctx, dbq.DeleteAcademicYearParams{ID: h.(dbq.AcademicYear).ID, OrgID: h.(dbq.AcademicYear).OrgID})
+			},
+		},
+		{
+			Name: "semesters",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				y, err := seedYear(ctx, q, b.Org.ID)
+				if err != nil {
+					return nil, err
+				}
+				return q.CreateSemester(ctx, dbq.CreateSemesterParams{ID: db.NewID(), OrgID: b.Org.ID, YearID: y.ID, Label: "S1",
+					StartsOn: date(2025, 9, 15), EndsOn: date(2026, 1, 31)})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				sem := h.(dbq.Semester)
+				rows, err := dbq.New(tx).ListSemesters(ctx, sem.OrgID)
+				return slices.ContainsFunc(rows, func(r dbq.Semester) bool { return r.ID == sem.ID }), err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE semesters SET label = 'hijack' WHERE id = $1", h.(dbq.Semester).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				sem := h.(dbq.Semester)
+				return dbq.New(tx).DeleteSemester(ctx, dbq.DeleteSemesterParams{ID: sem.ID, OrgID: sem.OrgID, YearID: sem.YearID})
+			},
+		},
 	})
+}
+
+func date(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC) }
+
+func seedYear(ctx context.Context, q *dbq.Queries, org uuid.UUID) (dbq.AcademicYear, error) {
+	return q.CreateAcademicYear(ctx, dbq.CreateAcademicYearParams{ID: db.NewID(), OrgID: org, Label: "2025-2026",
+		StartsOn: date(2025, 9, 1), EndsOn: date(2026, 8, 31)})
 }
 
 // RLS on/off parity: queries that carry their own org filter return the same

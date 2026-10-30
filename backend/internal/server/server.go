@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/jadliaissam/kourassa/backend/internal/academic"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
@@ -27,8 +28,9 @@ const healthzDBTimeout = 2 * time.Second
 // Services are the domain services whose routes the API serves. A nil one
 // leaves its routes out (health-only tests use the zero value).
 type Services struct {
-	Auth *auth.Service
-	Orgs *orgs.Service
+	Auth     *auth.Service
+	Orgs     *orgs.Service
+	Academic *academic.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -52,6 +54,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Orgs != nil {
 		svc.Orgs.Routes(reg)
+	}
+	if svc.Academic != nil {
+		svc.Academic.Routes(reg)
 	}
 }
 
