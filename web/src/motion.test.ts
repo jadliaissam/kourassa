@@ -22,19 +22,28 @@ const code = sources.filter((s) => !s.file.endsWith('.css'))
 /** Animation libraries the app must not depend on. */
 const BANNED_PACKAGES = /^(?:framer-motion|motion|react-spring|@react-spring\/.*|gsap|animejs|react-transition-group|@formkit\/auto-animate|react-motion)$/
 
-/** Inline style objects that animate (`style={{ transition: ... }}`), and the Web Animations API. */
-const INLINE_MOTION = /style=\{\{[^}]*\b(?:animation|transition|transform)\w*\s*:/
-const WEB_ANIMATIONS = /\.animate\(\s*[[{]/
+/** Inline style objects that animate (`style={{ transition: ... }}` or `{{ transform }}`). */
+const INLINE_MOTION = /style=\{\{[^}]*\b(?:animation|transition|transform)\w*\b/
+/** Motion driven from script: Web Animations API, direct style writes. */
+const SCRIPT_MOTION = [
+  /\.animate\(/,
+  /new (?:KeyframeEffect|Animation)\(/,
+  /\.style\.(?:transform|transition|animation)\w*\s*=/,
+  /\.style\.setProperty\(\s*['"`](?:transform|transition|animation)/,
+]
+/** A class name built at runtime cannot be checked (or seen by Tailwind's scanner). */
+const DYNAMIC_ANIMATE = /animate-\$\{/
 
 // Tokens already gated by motion-safe: or that are motion-reduce: resets do
 // not count as motion use.
 const withoutGated = (src: string) => src.replace(/[^\s'"`]*motion-(?:reduce|safe):[^\s'"`]+/g, '')
 
-// A reset like motion-reduce:scale-none cannot beat a pseudo-class transform
+// A reset like motion-reduce:scale-none cannot beat a state-variant transform
 // such as active:scale-[0.97] (higher specificity), so transforms on
-// hover/active/focus/group-*/peer-* must be gated with motion-safe: instead.
+// hover/active/focus/open/checked/aria-*/data-*/group-*/peer-* must be gated
+// with motion-safe: instead.
 const PSEUDO_TRANSFORM =
-  /(?:^|[\s'"`])((?:[\w-]+:)*(?:hover|active|focus|focus-visible|focus-within|group-[\w-]+|peer-[\w-]+):(?:[\w-]+:)*-?(?:translate-[xyz]|scale|rotate)-[^\s'"`]+)/g
+  /(?:^|[\s'"`])((?:[\w-]+:)*(?:hover|active|focus|focus-visible|focus-within|open|checked|aria-[\w-]+|data-[\w-]+|group-[\w-]+|peer-[\w-]+):(?:[\w-]+:)*-?(?:translate-[xyz]|scale|rotate)-[^\s'"`]+)/g
 const ungatedPseudoTransforms = (src: string) =>
   [...src.matchAll(PSEUDO_TRANSFORM)].map((m) => m[1]!).filter((t) => !t.includes('motion-safe:'))
 
@@ -53,14 +62,21 @@ const RULES: { name: string; use: RegExp; reset: RegExp }[] = [
   },
 ]
 
+/** String literals: each class list is checked on its own. */
+const LITERAL = /'[^'\n]*'|"[^"\n]*"|`[^`]*`/g
+
 /** Every way a source file breaks the motion rules; empty means it complies. */
 export function motionProblems(src: string): string[] {
   const problems: string[] = []
   if (INLINE_MOTION.test(src)) problems.push('inline style animation')
-  if (WEB_ANIMATIONS.test(src)) problems.push('Web Animations API (element.animate)')
-  const ungated = withoutGated(src)
-  for (const r of RULES) {
-    if (r.use.test(ungated) && !r.reset.test(src)) problems.push(`${r.name} without a motion-reduce: reset`)
+  if (SCRIPT_MOTION.some((re) => re.test(src))) problems.push('motion driven from script')
+  if (DYNAMIC_ANIMATE.test(src)) problems.push('animate-* class built at runtime')
+  // Per literal, so one reset cannot cover every class list in the file.
+  for (const [literal] of src.matchAll(LITERAL)) {
+    const ungated = withoutGated(literal)
+    for (const r of RULES) {
+      if (r.use.test(ungated) && !r.reset.test(literal)) problems.push(`${r.name} without a motion-reduce: reset in ${literal}`)
+    }
   }
   for (const t of ungatedPseudoTransforms(src)) problems.push(`${t} must be gated with motion-safe:`)
   return problems
@@ -75,6 +91,13 @@ describe('motionProblems', () => {
     ['an inline style animation', '<div style={{ transition: "opacity 1s" }} />'],
     ['an inline transform', '<div style={{ transform: `translateX(${x}px)` }} />'],
     ['the Web Animations API', 'el.animate([{ opacity: 0 }], 200)'],
+    ['the Web Animations API with a variable', 'el.animate(frames, opts)'],
+    ['a shorthand inline style', '<div style={{ transition }} />'],
+    ['a style write', 'node.style.transform = `scale(${s})`'],
+    ['a KeyframeEffect', 'new KeyframeEffect(el, frames, 200)'],
+    ['a runtime animate class', 'cn(`animate-${name}`)'],
+    ['one reset covering another class list', "cn('animate-pop-in motion-reduce:animate-none'); cn('animate-fade-in')"],
+    ['an ungated open: transform', '<dialog className="open:scale-100 motion-reduce:transition-none" />'],
   ])('flags %s', (_name, src) => {
     expect(motionProblems(src)).not.toEqual([])
   })

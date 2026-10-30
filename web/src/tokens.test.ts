@@ -166,6 +166,7 @@ describe('index.css', () => {
       ['--accent', '--surface-muted'],
       ['--accent', '--brand-subtle'],
       ['--brand-fg', '--brand'],
+      ['--brand-fg', '--brand-strong'],
       ['--brand-fg', '--brand-hover'],
       ['--brand-fg', '--danger'],
       ['--brand-fg', '--danger-hover'],

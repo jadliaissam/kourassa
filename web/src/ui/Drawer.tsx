@@ -28,8 +28,10 @@ export function Drawer({ testId, open, onClose, title, closeLabel, side = 'end',
       onMouseDown={onBackdropMouseDown}
       onClick={onBackdropClick}
       className={cn(
-        'm-0 h-dvh max-h-none w-[min(22rem,100%)] max-w-none border-border bg-surface p-0 text-fg shadow-lg backdrop:animate-fade-in motion-reduce:open:animate-none motion-reduce:backdrop:animate-none',
-        side === 'end' ? 'ms-auto border-s open:animate-slide-in-end' : 'me-auto border-e open:animate-slide-in-start',
+        'm-0 h-dvh max-h-none w-[min(22rem,100%)] max-w-none border-border bg-surface p-0 text-fg shadow-lg backdrop:animate-fade-in motion-reduce:backdrop:animate-none',
+        side === 'end'
+          ? 'ms-auto border-s open:animate-slide-in-end motion-reduce:open:animate-none'
+          : 'me-auto border-e open:animate-slide-in-start motion-reduce:open:animate-none',
       )}
     >
       {open && (

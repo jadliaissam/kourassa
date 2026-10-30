@@ -86,18 +86,21 @@
 
   /* Motion. Animations are Tailwind only (ROADMAP §2.7): keyframes and
      --animate-* tokens live here, components use the utilities. Keep them
-     short; every use is paired with a motion-reduce: reset (motion.test.ts). */
+     short; every use is paired with a motion-reduce: reset (motion.test.ts).
+     Enter animations fill `backwards`, never `forwards`/`both`: a finished
+     animation must not keep its element a stacking context or the containing
+     block of fixed descendants. */
   --ease-snappy: cubic-bezier(0.16, 1, 0.3, 1);
-  --animate-fade-in: fade-in 200ms var(--ease-out) both;
-  --animate-pop-in: pop-in 200ms var(--ease-snappy) both;
-  --animate-slide-in-start: slide-in-start 250ms var(--ease-snappy) both;
-  --animate-slide-in-end: slide-in-end 250ms var(--ease-snappy) both;
-  --animate-toast-in: toast-in 220ms var(--ease-snappy) both;
-  --animate-step-in: step-in 280ms var(--ease-snappy) both;
-  --animate-success-pop: success-pop 420ms var(--ease-snappy) both;
-  --animate-shake: shake 320ms var(--ease-out) both;
+  --animate-fade-in: fade-in 200ms var(--ease-out) backwards;
+  --animate-pop-in: pop-in 200ms var(--ease-snappy) backwards;
+  --animate-slide-in-start: slide-in-start 250ms var(--ease-snappy) backwards;
+  --animate-slide-in-end: slide-in-end 250ms var(--ease-snappy) backwards;
+  --animate-toast-in: toast-in 220ms var(--ease-snappy) backwards;
+  --animate-step-in: step-in 280ms var(--ease-snappy) backwards;
+  --animate-success-pop: success-pop 420ms var(--ease-snappy) backwards;
+  --animate-shake: shake 320ms var(--ease-out);
   --animate-shimmer: shimmer 1.6s ease-in-out infinite;
-  --animate-flash: flash 1.8s var(--ease-out) both;
+  --animate-flash: flash 1.8s var(--ease-out) backwards;
 
   @keyframes fade-in {
     from {

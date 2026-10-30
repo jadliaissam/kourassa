@@ -72,9 +72,8 @@ export function LoginPage() {
           onChange={(e) => setPassword(e.target.value)}
         />
         {signIn.isError && (
-          // Keyed by attempt, so the shake replays on every failed sign-in.
+          // Remounted after each attempt (hidden while pending), so the shake replays.
           <p
-            key={signIn.failureCount + signIn.submittedAt}
             data-testid="login-error"
             role="alert"
             className="animate-shake rounded-lg bg-danger-subtle px-3 py-2 text-sm text-danger-fg motion-reduce:animate-none"
