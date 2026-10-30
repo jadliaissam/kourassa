@@ -160,6 +160,7 @@ Performance targets are goals that are reported each milestone. They are not CI 
 7. **Each task adds audit entries** for its sensitive actions (invites, role and membership changes, grade overrides, publishes, exports, impersonation, deletions, attendance corrections) and testids for its UI. Audit is part of the definition of done, not a late task.
 8. Hot paths (check-in, autosave) are one round trip and one transaction. Lists use keyset pagination, there is no N+1, and every list is bounded (a review checklist item).
 9. Default rate limits, all env-configurable: login 10/min/IP, wrong check-in code 5/min/student, verification-code resend 1/min, contact form 3/h/IP.
+10. **One task at a time (owner rule, Round 77):** a task is merged, deployed, verified on the deployed URL and marked done before the next task is started or merged. No parallel builds and no batched merges.
 
 ---
 
@@ -420,13 +421,13 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept:
   - [x] Protocol tests (resume, gap → resync, NOTIFY coalescing, no lost events across a listener restart) are green (`internal/realtime/events_test.go`, plus bursts larger than the send queue, live hole, concurrent emitters, `*`; main CI run for `7c5c2e9`, deployed).
 
-**M0-T19 Frontend socket client** · Depends: T18, T08
+✅ **M0-T19 Frontend socket client** · Depends: T18, T08 — done 2026-10-30 (PR #39)
 - Scope:
   - Single socket client with reconnect (backoff + jitter), resume with last seqs, event → TanStack Query cache patch registry.
   - Offline banner, ack/pending helper for optimistic writes.
 - Accept:
-  - Killing the server connection shows the banner, and on reconnect state is resumed.
-  - Vitest with a mock socket.
+  - [x] Killing the server connection shows the banner, and on reconnect state is resumed.
+  - [x] Vitest with a mock socket.
 
 **M0-T20 Read-only impersonation** · Depends: T16, T17
 - Scope:
