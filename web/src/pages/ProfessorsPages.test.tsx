@@ -1,5 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { AuditEntry, Professor } from '../admin/professors-api'
+import { DEFAULT_TIME_ZONE, zonedDayStart } from '../i18n/format'
 import { ADMIN, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
@@ -161,9 +162,9 @@ describe('audit log', () => {
     const q = queries.at(-1)!
     expect(q.get('actor')).toBe('admin@x.test')
     expect(q.get('action')).toBe('invite.')
-    // Days of the app's zone (Africa/Casablanca, UTC+1); the "to" day is included.
-    expect(q.get('from')).toBe('2026-09-30T23:00:00.000Z')
-    expect(q.get('to')).toBe('2026-10-31T23:00:00.000Z')
+    // Days of the app's zone; the "to" day is included (the next day's start).
+    expect(q.get('from')).toBe(zonedDayStart('2026-10-01', DEFAULT_TIME_ZONE)!.toISOString())
+    expect(q.get('to')).toBe(zonedDayStart('2026-11-01', DEFAULT_TIME_ZONE)!.toISOString())
 
     fireEvent.click(screen.getByTestId('audit-clear'))
     await waitFor(() => expect(queries.at(-1)!.get('org')).toBeNull())
