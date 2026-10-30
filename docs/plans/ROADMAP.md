@@ -329,16 +329,17 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [ ] A test email from the deployed app reaches the owner's mailbox and a university inbox. Open: needs G4 and G7; the production mailer is `log`.
   - [x] The job retry test is green (`TestRetryWithBackoffThenSuccess`, `TestDeadAfterMaxAttempts`; `-race -count=10` clean). Deployed 2026-10-30 at `d0aebf7`: migration 5 applied, worker and sweeper start with `mailer=log`.
 
-**M0-T10 Orgs + org settings (admin)** · Depends: T05, T08
+✅ **M0-T10 Orgs + org settings (admin)** · Depends: T05, T08 — done 2026-10-30 (PR #22)
 - Scope:
   - Org create, edit and archive.
   - Settings: name, slug, time zone, default language, upload limits override, grade-email on/off.
   - Admin console orgs list and detail.
   - Audit.
+- Deviations (M0-T10 review): admin routes under `/app/admin/orgs` (list keyset-paginated, 50 per page; whole-object `PUT` for settings; archive/unarchive idempotent and reversible); upload overrides are per-org size (1 B–1 GiB) and file extensions, `null` = server default; archiving only hides the org from the active list for now (what it blocks is decided by the tasks that add logins and invites); `time/tzdata` is now embedded (it was not before); the e2e reuses one production org, `e2e-org`, and adds three audit rows per run. Spec: `docs/specs/orgs.md`. Reviewed by a separate agent (nothing blocking; should-fix items fixed before merge).
 - Accept:
-  - The admin creates and edits an org on the deployed site.
-  - A professor or student is denied (403).
-  - Playwright journey.
+  - [x] The admin creates and edits an org on the deployed site (2026-10-30, `38c7c89`: post-deploy e2e `orgs.spec.ts` created `e2e-org`, edited, archived and restored it; 5/5).
+  - [x] A professor or student is denied (403) (`TestOnlyThePlatformAdmin`, `TestProductionRoutesFollowAccessRules`).
+  - [x] Playwright journey (`e2e/tests/orgs.spec.ts`).
 
 **M0-T11 Academic years + semesters** · Depends: T10
 - Scope: admin CRUD under org settings (dates validated, no overlap within a year), read endpoint for professors.

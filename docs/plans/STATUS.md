@@ -36,7 +36,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M0-T08 | Frontend app wiring + login screen | done 2026-10-30 (PR #16) |
 | M0-T08a | Visual refresh: smsgate look, palette and motion | done 2026-10-30 (PR #19); owner review of the deployed pages open |
 | M0-T09 | Jobs queue + sweeper + mailer | done 2026-10-30 (PRs #13, #14); live delivery check waits for G4 + G7 |
-| M0-T10 | Orgs + org settings (admin) | todo |
+| M0-T10 | Orgs + org settings (admin) | done 2026-10-30 (PR #22) |
 | M0-T11 | Academic years + semesters | todo |
 | M0-T12 | Professor invites (admin) | todo |
 | M0-T13 | Invite acceptance + professor workspace + org switcher | todo |
