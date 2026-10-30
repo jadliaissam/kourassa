@@ -13,6 +13,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/invites"
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
 )
 
@@ -31,6 +32,7 @@ type Services struct {
 	Auth     *auth.Service
 	Orgs     *orgs.Service
 	Academic *academic.Service
+	Invites  *invites.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -57,6 +59,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Academic != nil {
 		svc.Academic.Routes(reg)
+	}
+	if svc.Invites != nil {
+		svc.Invites.Routes(reg)
 	}
 }
 

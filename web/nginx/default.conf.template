@@ -54,6 +54,14 @@ server {
         proxy_pass $api;
     }
 
+    # Unauthenticated API endpoints (invite link lookup, later the contact
+    # form). Whole path segment only, like /app.
+    location /public/ {
+        include /etc/nginx/snippets/security.conf;
+        include /etc/nginx/snippets/proxy.conf;
+        proxy_pass $api;
+    }
+
     # The multiplexed WebSocket (GET /app/ws?v=1). Heartbeats keep it alive;
     # the long timeouts only bound a silent connection.
     location = /app/ws {

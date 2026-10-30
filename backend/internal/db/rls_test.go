@@ -170,6 +170,29 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			Name: "invites",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				return seedInvite(ctx, q, b, "victim@b.test")
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				i := h.(dbq.Invite)
+				rows, err := dbq.New(tx).ListInvites(ctx, dbq.ListInvitesParams{OrgID: i.OrgID})
+				return slices.ContainsFunc(rows, func(r dbq.Invite) bool { return r.ID == i.ID }), err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := seedInvite(ctx, dbq.New(tx), b, "forged@b.test")
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE invites SET email = 'hijack@a.test' WHERE id = $1", h.(dbq.Invite).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM invites WHERE id = $1", h.(dbq.Invite).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			Name: "academic_years",
 			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
 				return seedYear(ctx, q, b.Org.ID)
@@ -225,6 +248,11 @@ func TestCrossTenant(t *testing.T) {
 	})
 }
 
+func seedInvite(ctx context.Context, q *dbq.Queries, tn testdb.Tenant, email string) (dbq.Invite, error) {
+	return q.CreateInvite(ctx, dbq.CreateInviteParams{ID: db.NewID(), OrgID: tn.Org.ID, Email: email, Locale: "fr",
+		TokenHash: []byte(db.NewID().String()), ExpiresAt: time.Now().Add(time.Hour), InvitedBy: tn.Professor.ID})
+}
+
 func date(y int, m time.Month, d int) time.Time { return time.Date(y, m, d, 0, 0, 0, 0, time.UTC) }
 
 func seedYear(ctx context.Context, q *dbq.Queries, org uuid.UUID) (dbq.AcademicYear, error) {
@@ -256,6 +284,9 @@ func TestRLSParity(t *testing.T) {
 			t.Fatal(err)
 		}
 		yearOf[tn.Org.ID] = y.ID
+		if _, err := seedInvite(ctx, owner, tn, "parity@"+tn.Org.Slug+".test"); err != nil {
+			t.Fatal(err)
+		}
 		if _, err := owner.CreateSemester(ctx, dbq.CreateSemesterParams{ID: db.NewID(), OrgID: tn.Org.ID, YearID: y.ID, Label: "S1",
 			StartsOn: date(2025, 9, 15), EndsOn: date(2026, 1, 31)}); err != nil {
 			t.Fatal(err)
@@ -296,6 +327,14 @@ func TestRLSParity(t *testing.T) {
 			}},
 			{"audit (filtered)", func(q dbq.DBTX) ([]string, error) {
 				return ids(q, "SELECT id::text FROM audit_log WHERE org_id = $1", tn.Org.ID)
+			}},
+			{"invites (sqlc)", func(q dbq.DBTX) ([]string, error) {
+				rows, err := dbq.New(q).ListInvites(ctx, dbq.ListInvitesParams{OrgID: tn.Org.ID})
+				var out []string
+				for _, r := range rows {
+					out = append(out, r.ID.String())
+				}
+				return out, err
 			}},
 			{"academic years (sqlc)", func(q dbq.DBTX) ([]string, error) {
 				rows, err := dbq.New(q).ListAcademicYears(ctx, tn.Org.ID)

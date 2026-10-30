@@ -51,6 +51,20 @@ type AuditLog struct {
 	Meta           []byte
 }
 
+type Invite struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	Email      string
+	Locale     string
+	TokenHash  []byte
+	ExpiresAt  time.Time
+	AcceptedAt *time.Time
+	RevokedAt  *time.Time
+	InvitedBy  uuid.UUID
+	Replaces   *uuid.UUID
+	CreatedAt  time.Time
+}
+
 type Job struct {
 	ID          uuid.UUID
 	Kind        string

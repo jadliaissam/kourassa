@@ -15,6 +15,7 @@ repo. Documented with defaults in `backend/.env.example`.
 | `MAILER` | `log` | `log` or `smtp`. `log` logs the recipient's domain, template and locale, and sends nothing. |
 | `SMTP_HOST` | | required with `MAILER=smtp` |
 | `SMTP_PORT` | `587` | `465`: implicit TLS. Any other port: STARTTLS is required (a non-loopback server that does not offer it is refused). |
+| `PUBLIC_BASE_URL` | `http://localhost:5173` | The site's address for links in emails (invites). Must be the public `https://` origin when `MAILER=smtp`, or the API refuses to start. |
 | `SMTP_USERNAME`, `SMTP_PASSWORD` | | optional login (AUTH PLAIN, sent only over TLS); both or neither |
 | `SMTP_FROM` | | required with `MAILER=smtp`: `no-reply@example.test` or `Kourassa <no-reply@example.test>`; the domain is the sender domain below |
 

@@ -131,6 +131,15 @@ func Names() []string {
 	return names
 }
 
+// RequiredData lists the Data keys each template prints. Enqueue refuses a
+// job that lacks one, so a missing value fails in the caller instead of
+// reaching a recipient as "<no value>"; the template test renders each
+// template with exactly these keys.
+var RequiredData = map[string][]string{
+	"test":   {},
+	"invite": {"org", "url", "expires"},
+}
+
 // HasTemplate reports whether name exists.
 func HasTemplate(name string) bool {
 	compileOnce.Do(compileAll)

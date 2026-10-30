@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/mail"
+	"net/url"
 	"os"
 	"strconv"
 	"strings"
@@ -54,6 +55,10 @@ type Config struct {
 	SMTPUsername string // SMTP_USERNAME: optional, set together with SMTP_PASSWORD
 	SMTPPassword string // SMTP_PASSWORD
 	SMTPFrom     string // SMTP_FROM: sender address, "name@host" or "Name <name@host>"; required when MAILER=smtp
+
+	// PublicBaseURL (PUBLIC_BASE_URL) is the site's address as users reach it
+	// (scheme and host, no trailing slash), for links in emails.
+	PublicBaseURL string
 }
 
 // Mailer values.
@@ -72,6 +77,7 @@ func Default() Config {
 		SessionTTL: 168 * time.Hour, AdminSessionTTL: 12 * time.Hour,
 		CookieSecure: true, LoginRatePerMin: 10, Argon2Concurrency: 2,
 		Mailer: MailerLog, SMTPPort: 587,
+		PublicBaseURL: "http://localhost:5173",
 	}
 }
 
@@ -136,6 +142,8 @@ func (l *loader) config() (Config, error) {
 	c.SMTPPassword = l.str("SMTP_PASSWORD", c.SMTPPassword)
 	c.SMTPFrom = l.str("SMTP_FROM", c.SMTPFrom)
 	l.checkMailer(&c)
+	c.PublicBaseURL = strings.TrimRight(l.str("PUBLIC_BASE_URL", c.PublicBaseURL), "/")
+	l.checkPublicBaseURL(&c)
 	if BuildRevision != "" {
 		c.Revision = BuildRevision
 	}
@@ -168,6 +176,25 @@ func (l *loader) checkMailer(c *Config) {
 		}
 	default:
 		l.fail("MAILER", fmt.Errorf("must be %q or %q", MailerLog, MailerSMTP))
+	}
+}
+
+// checkPublicBaseURL validates PUBLIC_BASE_URL: an origin (scheme and host,
+// no path, query or credentials). When real email goes out (MAILER=smtp) it
+// must be https and not a local address, so a forgotten variable cannot send
+// links to http://localhost.
+func (l *loader) checkPublicBaseURL(c *Config) {
+	u, err := url.Parse(c.PublicBaseURL)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil ||
+		u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		l.fail("PUBLIC_BASE_URL", errors.New("must be an http(s) origin such as https://kourassa.example"))
+		return
+	}
+	if c.Mailer == MailerSMTP {
+		host := u.Hostname()
+		if u.Scheme != "https" || host == "localhost" || strings.HasSuffix(host, ".localhost") || host == "127.0.0.1" || host == "::1" {
+			l.fail("PUBLIC_BASE_URL", errors.New("must be the public https address when MAILER=smtp (links in emails)"))
+		}
 	}
 }
 

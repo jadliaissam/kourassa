@@ -1,0 +1,36 @@
+# Professor invites (M0-T12)
+
+Code: `backend/internal/invites`, migration `00007_invites.sql`, queries `internal/db/queries/invites.sql`, email template `internal/mailer/templates/invite/`; web `web/src/admin/invites-api.ts`, `web/src/pages/InvitesPage.tsx`. Accepting an invite (account creation, membership) is M0-T13.
+
+## Data
+- `invites(id, org_id, email, locale, token_hash, expires_at, accepted_at, revoked_at, invited_by, replaces, created_at)`; standard org RLS. The admin works in a scope set to the org in the URL (like academic years).
+- The link token is 256 random bits (base64url); only its SHA-256 is stored. Links expire after 7 days (`invites.TTL`).
+- At most one **open** invite (neither accepted nor revoked) per org and address (`invites_open_email_key`, case-insensitive). An expired open invite is replaced when the address is invited again.
+- The person opening a link has no session: `app_invite_by_token(p_hash)` is a `SECURITY DEFINER` function (`search_path = pg_catalog, public, pg_temp`) that returns that one invite and its org's name; `EXECUTE` is granted to `kourassa_app` only. It runs as the table owner, which a superuser is anyway; the `invite_token_lookup` policy (`FOR SELECT TO` the migrating role) keeps it working if the owner is ever a plain role, since FORCE RLS applies to the owner.
+
+## API
+| Route | Access | Behaviour |
+|---|---|---|
+| `GET /app/admin/orgs/{orgId}/invites?status=open\|all` | Platform | Newest first, at most 200. `status` per row: `pending`, `expired`, `accepted`, `revoked`. No token is ever returned. |
+| `POST …/invites` `{email, locale?}` | Platform | `201`. Sends the email (job queued in the same transaction). Language: the professor's own if they have an account, else `locale`, else the org's default. |
+| `POST …/invites/{id}/resend` | Platform | Revokes the invite and creates a new one with a new token (`replaces` = old id), sends the email again: **the old link stops working**. |
+| `POST …/invites/{id}/revoke` | Platform | Revokes; the link stops working. |
+| `POST /public/invites/lookup` `{token}` | Public | `200 {invite: {org_name, email, locale, expires_at}}`; `404 invite_not_found`; `410 invite_expired`, `invite_revoked`, `invite_used`, `invite_org_archived`. `no-store`. At most 30 lookups per minute per client IP (`429 rate_limited`). Proxied by nginx and Vite under `/public/` (`scripts/smoke.sh` checks it). |
+
+Errors on create: `400 invalid_email` (a plain address), `400 invalid_locale`, `409 already_member` (an active member of this org), `409 not_a_professor` (the address is the platform admin's or another non-professor global account), `409 account_disabled` (a professor account that is not active), `409 invite_pending` (a live open invite exists: resend it), `409 org_archived`. Resend runs the same account checks and picks the account's current language. Resend/revoke of an accepted or revoked invite: `409 invite_closed`.
+
+Audit: `invite.created` (meta `existing_account`, `replaces` when an expired invite was replaced), `invite.resent` (meta `replaces`), `invite.revoked`. No address in meta.
+
+## Email
+Template `invite` (fr/ar, HTML + text): org name, an "Accepter l'invitation" button to `PUBLIC_BASE_URL/invite#<token>` (the token is in the fragment, so it never reaches an access log or a `Referer`; the page posts it to the lookup), the expiry (org time zone, `dd/mm/yyyy HH:MM`). `PUBLIC_BASE_URL` must be the public https origin when `MAILER=smtp`. The mailer now refuses to enqueue a template whose `mailer.RequiredData` keys are missing, so no email can go out with `<no value>`. The token sits in the job payload until the email is sent (jobs are deleted when done; a dead job keeps it until `PruneDead` removes it).
+
+## Web (owner navigation rule)
+Org page → "Professeurs invités" → `/admin/orgs/$orgId/invites`: filter open/all, invite dialog (the org's default language preselected) → the list without filters; per open row: Resend (stays), Revoke with confirmation → the list without filters.
+
+## Production check
+There is no Playwright journey that creates invites: each one sends a real email through the production SMTP account, after every deploy and nightly. The flow is covered by the Go tests (email queued, link states, resend/revoke) and Vitest; delivery was checked by hand once (see ROADMAP M0-T12).
+
+## For M0-T13 (acceptance)
+- Call `invites.Lookup(ctx, tx, token, now)` inside the acceptance's write transaction, then lock the row with `GetInviteForUpdate` in the scope of the returned org and re-derive its status there; a lookup's result is valid only for its own transaction.
+- Accepting for an existing professor adds the membership, or re-activates a `disabled` one (an upsert on `(org_id, professor_id)`), and sets `accepted_at`. Rate-limit the acceptance POST like the lookup.
+

@@ -135,18 +135,20 @@ func TestLoadSMTP(t *testing.T) {
 	t.Setenv("SMTP_USERNAME", "user")
 	t.Setenv("SMTP_PASSWORD", "pw")
 	t.Setenv("SMTP_FROM", "Kourassa <no-reply@example.test>")
+	t.Setenv("PUBLIC_BASE_URL", "https://kourassa.example.test/")
 	c, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.Mailer != MailerSMTP || c.SMTPHost != "mail.example.test" || c.SMTPPort != 465 ||
-		c.SMTPUsername != "user" || c.SMTPPassword != "pw" || c.SMTPFrom != "Kourassa <no-reply@example.test>" {
+		c.SMTPUsername != "user" || c.SMTPPassword != "pw" || c.SMTPFrom != "Kourassa <no-reply@example.test>" ||
+		c.PublicBaseURL != "https://kourassa.example.test" {
 		t.Fatalf("got %+v", c)
 	}
 }
 
 func TestLoadInvalidMailer(t *testing.T) {
-	smtp := map[string]string{"MAILER": "smtp", "SMTP_HOST": "mail.example.test", "SMTP_FROM": "no-reply@example.test"}
+	smtp := map[string]string{"MAILER": "smtp", "SMTP_HOST": "mail.example.test", "SMTP_FROM": "no-reply@example.test", "PUBLIC_BASE_URL": "https://kourassa.example.test"}
 	for name, c := range map[string]struct {
 		env map[string]string
 		key string
@@ -317,4 +319,32 @@ func walkGo(root string, fn func(path string, src []byte)) error {
 		fn(filepath.ToSlash(path), src)
 		return nil
 	})
+}
+
+func TestPublicBaseURL(t *testing.T) {
+	setRequired(t)
+	if c, err := Load(); err != nil || c.PublicBaseURL != "http://localhost:5173" {
+		t.Fatalf("default: %q %v", c.PublicBaseURL, err)
+	}
+	for _, bad := range []string{"kourassa.example.test", "ftp://kourassa.example.test", "https://kourassa.example.test/app",
+		"https://user:pw@kourassa.example.test", "https://kourassa.example.test?x=1", "https://"} {
+		t.Setenv("PUBLIC_BASE_URL", bad)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "PUBLIC_BASE_URL") {
+			t.Errorf("%q: err = %v, want a PUBLIC_BASE_URL error", bad, err)
+		}
+	}
+	// With real email, links must be public https.
+	t.Setenv("MAILER", "smtp")
+	t.Setenv("SMTP_HOST", "mail.example.test")
+	t.Setenv("SMTP_FROM", "no-reply@example.test")
+	for _, bad := range []string{"", "http://kourassa.example.test", "https://localhost:5173", "https://127.0.0.1"} {
+		t.Setenv("PUBLIC_BASE_URL", bad)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "PUBLIC_BASE_URL") {
+			t.Errorf("smtp with %q: err = %v, want a PUBLIC_BASE_URL error", bad, err)
+		}
+	}
+	t.Setenv("PUBLIC_BASE_URL", "https://kourassa.example.test")
+	if _, err := Load(); err != nil {
+		t.Errorf("smtp with a public https URL: %v", err)
+	}
 }

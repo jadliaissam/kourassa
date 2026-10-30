@@ -10,6 +10,7 @@ const backend = { target: apiTarget, changeOrigin: false }
 // route such as /applications is not swallowed by the /app prefix.
 const proxy = {
   '^/app(/|\\?|$)': backend,
+  '^/public/': backend,
   '^/healthz(\\?|$)': backend,
   '^/revision\\.txt(\\?|$)': backend,
 }
