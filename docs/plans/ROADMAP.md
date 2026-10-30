@@ -391,14 +391,15 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - "Sign in with Google" works with the owner's client on the deployed domain.
   - An unverified email is never linked (test).
 
-**M0-T16 Professor account actions + audit log UI** · Depends: T14
+✅ **M0-T16 Professor account actions + audit log UI** · Depends: T14 — done 2026-10-30 (PR #32)
 - Scope:
   - Deactivate (status disabled + revoke sessions) and reactivate.
   - Resend invite and admin reset from the professor detail page.
   - Audit log view with filters (org, actor, action, date) and keyset pagination.
+- Deviations (M0-T16 review): a global professor directory (`/admin/professors`, search + status filter) leads to the detail page; deactivation also ends impersonation sessions of the professor; reactivation does not revive ended sessions; a session start re-reads the account status under a share lock, so a login or invite acceptance racing a deactivation starts no session; the audit actor filter takes an email; the date filter uses days of the app's time zone, the "to" day included; the org filter offers the first 50 orgs. Migration 00009 adds an admin read policy on invites and an audit actor index. Spec: `docs/specs/professors.md`. Reviewed by a separate agent (nothing blocking; should-fix items fixed before merge). Owner check on production still open.
 - Accept:
-  - A deactivated professor cannot log in, and existing sessions die.
-  - Each action appears in the audit view.
+  - [x] A deactivated professor cannot log in, and existing sessions die (`TestDeactivateAndReactivate`: own and impersonation sessions get 401, login refused, a stale session start refused).
+  - [x] Each action appears in the audit view (same test; `TestAuditFilters`; e2e `audit.spec.ts` on production after the deploy of `5edd012`).
 - Class read-only effects are wired in M1-T22.
 
 **M0-T17 WS hub core** · Depends: T05

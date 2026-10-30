@@ -40,9 +40,9 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M0-T11 | Academic years + semesters | done 2026-10-30 (PR #24) |
 | M0-T12 | Professor invites (admin) | done 2026-10-30 (PR #26) |
 | M0-T13 | Invite acceptance + professor workspace + org switcher | done 2026-10-30 (PR #28) |
-| M0-T14 | Password reset + devices | done 2026-10-30 (PR #30); students' reset in M1-T04, admin button in M0-T16 |
-| M0-T15 | Google OIDC | todo |
-| M0-T16 | Professor account actions + audit log UI | todo |
+| M0-T14 | Password reset + devices | done 2026-10-30 (PR #30); students' reset in M1-T04, admin button shipped in M0-T16 |
+| M0-T15 | Google OIDC | blocked (G4 domain, G8 Google OAuth client) |
+| M0-T16 | Professor account actions + audit log UI | done 2026-10-30 (PR #32); owner check on production open |
 | M0-T17 | WS hub core | todo |
 | M0-T18 | Stored events (class/user topics) | todo |
 | M0-T19 | Frontend socket client | todo |
