@@ -39,6 +39,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
 	"github.com/jadliaissam/kourassa/backend/internal/professors"
+	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 	"github.com/jadliaissam/kourassa/backend/internal/server"
 )
 
@@ -219,7 +220,8 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer lockPool.Close()
-	bg, err := newBackground(pool, lockPool, m, authn)
+	hub := realtime.New(pool, authn, nil, realtime.Options{})
+	bg, err := newBackground(pool, lockPool, m, authn, hub)
 	if err != nil {
 		return err
 	}
@@ -234,7 +236,7 @@ func run(ctx context.Context) error {
 	// its own, stop them too.
 	bctx, stopBackground := context.WithCancel(ctx)
 	bgDone := bg.start(bctx)
-	err = serve(ctx, ln, server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool), Academic: academic.New(pool), Invites: invites.New(pool, invites.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, Auth: authn}), Professors: professors.New(pool)}))
+	err = serve(ctx, ln, server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool), Academic: academic.New(pool), Invites: invites.New(pool, invites.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, Auth: authn}), Professors: professors.New(pool), Realtime: hub}), hub.Shutdown)
 	stopBackground()
 	select {
 	case <-bgDone:
@@ -247,12 +249,13 @@ func run(ctx context.Context) error {
 
 // serve runs h on ln until ctx is cancelled, then drains in-flight requests
 // for up to shutdownTimeout.
-func serve(ctx context.Context, ln net.Listener, h http.Handler) error {
+// onShutdown (the WebSocket hub's) runs after the server stops accepting
+// requests, with the same deadline: hijacked connections are not tracked by
+// http.Server.
+func serve(ctx context.Context, ln net.Listener, h http.Handler, onShutdown func(context.Context)) error {
 	// The 30 s read/write deadlines apply to every connection, hijacked ones
-	// included: WebSocket handlers (M0 realtime task) must clear them on the
-	// hijacked conn (http.ResponseController SetReadDeadline/SetWriteDeadline
-	// with time.Time{}) and keep the heartbeat under 60 s, the CapRover front
-	// nginx proxy timeout.
+	// included: the WebSocket hub (internal/realtime) clears them before the
+	// upgrade and pings every 25 s, under the CapRover front nginx's 60 s.
 	srv := &http.Server{
 		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
@@ -271,7 +274,11 @@ func serve(ctx context.Context, ln net.Listener, h http.Handler) error {
 	slog.Info("shutting down")
 	sctx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := srv.Shutdown(sctx); err != nil {
+	err := srv.Shutdown(sctx)
+	if onShutdown != nil {
+		onShutdown(sctx)
+	}
+	if err != nil {
 		return fmt.Errorf("shutdown: %w", err)
 	}
 	if err := <-errc; !errors.Is(err, http.ErrServerClosed) {

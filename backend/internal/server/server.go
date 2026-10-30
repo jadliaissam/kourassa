@@ -16,6 +16,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/invites"
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
 	"github.com/jadliaissam/kourassa/backend/internal/professors"
+	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 )
 
 // Pinger checks the database (*pgxpool.Pool implements it).
@@ -35,6 +36,7 @@ type Services struct {
 	Academic   *academic.Service
 	Invites    *invites.Service
 	Professors *professors.Service
+	Realtime   *realtime.Hub
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -75,6 +77,10 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Professors != nil {
 		svc.Professors.Routes(reg)
+	}
+	if svc.Realtime != nil {
+		// Any signed-in account; the hub guards each client message itself.
+		reg.Handle("GET /app/ws", authz.Self, svc.Realtime.Serve)
 	}
 }
 

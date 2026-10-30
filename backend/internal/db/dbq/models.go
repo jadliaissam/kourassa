@@ -134,3 +134,10 @@ type Session struct {
 	CreatedAt           time.Time
 	LastUsedAt          time.Time
 }
+
+type WsDedupe struct {
+	AccountID uuid.UUID
+	MsgID     string
+	Result    []byte
+	CreatedAt time.Time
+}

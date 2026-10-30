@@ -27,7 +27,7 @@ func TestServeGracefulShutdown(t *testing.T) {
 	})
 	ctx, cancel := context.WithCancel(context.Background())
 	served := make(chan error, 1)
-	go func() { served <- serve(ctx, ln, h) }()
+	go func() { served <- serve(ctx, ln, h, nil) }()
 
 	got := make(chan string, 1)
 	go func() {

@@ -76,6 +76,21 @@ else
   fail "/app/*: HTTP $CODE, Content-Type '$(header Content-Type)' (expected the API, not the SPA)"
 fi
 
+# ws_upgrade [COOKIE]: the status line of a WebSocket upgrade of /app/ws -> $CODE.
+# A 101 leaves the socket open, so curl is cut off after a few seconds.
+ws_upgrade() {
+  : > "$TMP/headers"
+  curl -sS --http1.1 --max-time 4 -o /dev/null -D "$TMP/headers" \
+    -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+    -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' ${1:+-H "Cookie: $1"} "$BASE/app/ws?v=1" 2>/dev/null || true
+  CODE=$(tr -d '\r' < "$TMP/headers" | grep '^HTTP/' | tail -n 1 | cut -d' ' -f2)
+  CODE=${CODE:-000}
+}
+
+# The socket reaches the API through the proxy: without a session, 401.
+ws_upgrade
+if [ "$CODE" = 401 ]; then ok "/app/ws reaches the API (401 without a session)"; else fail "/app/ws without a session: HTTP $CODE (want 401)"; fi
+
 # Login journey: cookie flags, /app/me with the cookie, logout ends the session.
 if [ -n "${SMOKE_LOGIN_EMAIL:-}" ] && [ -n "${SMOKE_LOGIN_PASSWORD:-}" ]; then
   CODE=$(printf '{"email":"%s","password":"%s"}' "$SMOKE_LOGIN_EMAIL" "$SMOKE_LOGIN_PASSWORD" |
@@ -96,6 +111,8 @@ if [ -n "${SMOKE_LOGIN_EMAIL:-}" ] && [ -n "${SMOKE_LOGIN_PASSWORD:-}" ]; then
   me() { CODE=$(curl -sS --max-time 15 -o "$TMP/body" -w '%{http_code}' -H "Cookie: $value" "$BASE/app/me") || CODE=000; }
   me
   if [ "$CODE" = 200 ] && grep -q '"kind"' "$TMP/body"; then ok "GET /app/me with the session"; else fail "GET /app/me: HTTP $CODE"; fi
+  ws_upgrade "$value"
+  if [ "$CODE" = 101 ]; then ok "/app/ws upgrades with the session"; else fail "/app/ws with the session: HTTP $CODE (want 101)"; fi
   CODE=$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' -X POST -H "Cookie: $value" "$BASE/app/auth/logout") || CODE=000
   if [ "$CODE" = 204 ]; then ok "POST /app/auth/logout"; else fail "POST /app/auth/logout: HTTP $CODE"; fi
   me
