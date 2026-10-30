@@ -50,6 +50,7 @@ func TestEveryTemplateExistsInEveryLocale(t *testing.T) {
 			if !ok {
 				t.Fatalf("template %q has no RequiredData entry", name)
 			}
+			// Exactly the declared keys (plus "name", which the test template prints if present).
 			data := map[string]string{"name": "Test"}
 			for _, k := range keys {
 				data[k] = "sample-" + k

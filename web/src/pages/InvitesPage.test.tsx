@@ -123,3 +123,16 @@ test('the org page links to its invites', async () => {
   fireEvent.click(await screen.findByTestId('org-invites'))
   expect(await screen.findByTestId('invites-header-title')).toHaveTextContent('Professeurs invités')
 })
+
+test("expiry dates are shown in the org's time zone", async () => {
+  const zone = ORG.timezone
+  ORG.timezone = 'Asia/Kolkata' // UTC+5:30, no DST
+  try {
+    invitesBackend([PENDING]) // expires 2026-11-06T10:00:00Z
+    renderApp('/admin/orgs/org-a/invites')
+    expect(await screen.findByTestId('invites-expires-p1')).toHaveTextContent('15:30')
+  } finally {
+    ORG.timezone = zone
+  }
+})
+

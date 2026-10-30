@@ -32,16 +32,21 @@ CREATE INDEX invites_org_created ON invites (org_id, created_at DESC);
 
 SELECT app_enable_org_rls('invites');
 GRANT SELECT, INSERT, UPDATE ON invites TO kourassa_app;
+-- The definer function runs as the table owner. A superuser owner bypasses
+-- RLS anyway; this policy keeps the lookup working if the owner is ever a
+-- plain role (FORCE subjects the owner to the policies, which otherwise only
+-- name kourassa_app). It grants the owner nothing it does not already own.
+CREATE POLICY invite_token_lookup ON invites FOR SELECT TO CURRENT_USER USING (true);
 
 -- +goose StatementBegin
-CREATE FUNCTION app_invite_by_token(hash bytea)
+CREATE FUNCTION app_invite_by_token(p_hash bytea)
 RETURNS TABLE (id uuid, org_id uuid, email text, locale text, expires_at timestamptz,
                accepted_at timestamptz, revoked_at timestamptz, org_name text, org_archived boolean)
-LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
   SELECT i.id, i.org_id, i.email, i.locale, i.expires_at, i.accepted_at, i.revoked_at,
          o.name, o.archived_at IS NOT NULL
   FROM invites i JOIN orgs o ON o.id = i.org_id
-  WHERE i.token_hash = hash
+  WHERE i.token_hash = p_hash
 $$;
 -- +goose StatementEnd
 REVOKE ALL ON FUNCTION app_invite_by_token(bytea) FROM PUBLIC;

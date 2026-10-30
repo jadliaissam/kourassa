@@ -24,6 +24,7 @@ SELECT * FROM invites
 WHERE org_id = @org_id AND lower(email) = lower(@email) AND accepted_at IS NULL AND revoked_at IS NULL
 FOR UPDATE;
 
--- name: RevokeInvite :execrows
+-- name: RevokeInvite :one
 UPDATE invites SET revoked_at = now()
-WHERE id = @id AND org_id = @org_id AND accepted_at IS NULL AND revoked_at IS NULL;
+WHERE id = @id AND org_id = @org_id AND accepted_at IS NULL AND revoked_at IS NULL
+RETURNING *;

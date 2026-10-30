@@ -143,9 +143,7 @@ func (l *loader) config() (Config, error) {
 	c.SMTPFrom = l.str("SMTP_FROM", c.SMTPFrom)
 	l.checkMailer(&c)
 	c.PublicBaseURL = strings.TrimRight(l.str("PUBLIC_BASE_URL", c.PublicBaseURL), "/")
-	if u, err := url.Parse(c.PublicBaseURL); err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || (u.Path != "" && u.Path != "/") || u.RawQuery != "" {
-		l.fail("PUBLIC_BASE_URL", errors.New("must be an http(s) origin such as https://kourassa.example"))
-	}
+	l.checkPublicBaseURL(&c)
 	if BuildRevision != "" {
 		c.Revision = BuildRevision
 	}
@@ -178,6 +176,25 @@ func (l *loader) checkMailer(c *Config) {
 		}
 	default:
 		l.fail("MAILER", fmt.Errorf("must be %q or %q", MailerLog, MailerSMTP))
+	}
+}
+
+// checkPublicBaseURL validates PUBLIC_BASE_URL: an origin (scheme and host,
+// no path, query or credentials). When real email goes out (MAILER=smtp) it
+// must be https and not a local address, so a forgotten variable cannot send
+// links to http://localhost.
+func (l *loader) checkPublicBaseURL(c *Config) {
+	u, err := url.Parse(c.PublicBaseURL)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil ||
+		u.Path != "" || u.RawQuery != "" || u.Fragment != "" {
+		l.fail("PUBLIC_BASE_URL", errors.New("must be an http(s) origin such as https://kourassa.example"))
+		return
+	}
+	if c.Mailer == MailerSMTP {
+		host := u.Hostname()
+		if u.Scheme != "https" || host == "localhost" || strings.HasSuffix(host, ".localhost") || host == "127.0.0.1" || host == "::1" {
+			l.fail("PUBLIC_BASE_URL", errors.New("must be the public https address when MAILER=smtp (links in emails)"))
+		}
 	}
 }
 

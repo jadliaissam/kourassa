@@ -166,9 +166,10 @@ func (q *Queries) ListInvites(ctx context.Context, arg ListInvitesParams) ([]Inv
 	return items, nil
 }
 
-const revokeInvite = `-- name: RevokeInvite :execrows
+const revokeInvite = `-- name: RevokeInvite :one
 UPDATE invites SET revoked_at = now()
 WHERE id = $1 AND org_id = $2 AND accepted_at IS NULL AND revoked_at IS NULL
+RETURNING id, org_id, email, locale, token_hash, expires_at, accepted_at, revoked_at, invited_by, replaces, created_at
 `
 
 type RevokeInviteParams struct {
@@ -176,10 +177,21 @@ type RevokeInviteParams struct {
 	OrgID uuid.UUID
 }
 
-func (q *Queries) RevokeInvite(ctx context.Context, arg RevokeInviteParams) (int64, error) {
-	result, err := q.db.Exec(ctx, revokeInvite, arg.ID, arg.OrgID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) RevokeInvite(ctx context.Context, arg RevokeInviteParams) (Invite, error) {
+	row := q.db.QueryRow(ctx, revokeInvite, arg.ID, arg.OrgID)
+	var i Invite
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.Email,
+		&i.Locale,
+		&i.TokenHash,
+		&i.ExpiresAt,
+		&i.AcceptedAt,
+		&i.RevokedAt,
+		&i.InvitedBy,
+		&i.Replaces,
+		&i.CreatedAt,
+	)
+	return i, err
 }

@@ -39,7 +39,7 @@ func newFixture(t *testing.T) *fixture {
 	authn := auth.New(config.Default(), api)
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, authn)
-	f := &fixture{h: mux, svc: invites.New(api, base+"/"), owner: owner, world: authztest.NewWorld(t, authn, owner), now: time.Now()}
+	f := &fixture{h: mux, svc: invites.New(api, invites.Config{BaseURL: base + "/"}), owner: owner, world: authztest.NewWorld(t, authn, owner), now: time.Now()}
 	f.svc.SetClock(func() time.Time { return f.now })
 	f.svc.Routes(reg)
 	return f
@@ -109,14 +109,16 @@ func (f *fixture) token(t *testing.T) string {
 		t.Fatal("no invite email queued")
 	}
 	url := e[len(e)-1].Data["url"]
-	if !strings.HasPrefix(url, base+"/invite/") {
+	// The token is in the fragment, so it never reaches a server log.
+	if !strings.HasPrefix(url, base+"/invite#") {
 		t.Fatalf("invite url %q", url)
 	}
-	return strings.TrimPrefix(url, base+"/invite/")
+	return strings.TrimPrefix(url, base+"/invite#")
 }
 
 func (f *fixture) check(token string) *httptest.ResponseRecorder {
-	return f.as(nil, "GET", "/public/invites/"+token, "")
+	b, _ := json.Marshal(map[string]string{"token": token})
+	return f.as(nil, "POST", "/public/invites/lookup", string(b))
 }
 
 func (f *fixture) audit(t *testing.T, org uuid.UUID) []string {
@@ -333,5 +335,67 @@ func TestOrgIsolationAndAccess(t *testing.T) {
 	}
 	if got := f.emails(t); len(got) != 1 || !slices.ContainsFunc(got, func(e email) bool { return e.To == "b-only@univ.test" }) {
 		t.Errorf("emails: %+v", got)
+	}
+}
+
+func TestEligibilityAlsoOnResend(t *testing.T) {
+	f := newFixture(t)
+	a, b := f.world.A, f.world.B
+	ctx := context.Background()
+	// A disabled professor account cannot be invited.
+	if _, err := f.owner.Exec(ctx, `UPDATE accounts SET status = 'disabled' WHERE id = $1`, b.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.admin("POST", path(a.Org.ID), `{"email":"`+b.Professor.Email+`"}`); errCode(rec) != "account_disabled" {
+		t.Errorf("disabled account: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE accounts SET status = 'active' WHERE id = $1`, b.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
+	inv := view(t, f.admin("POST", path(a.Org.ID), `{"email":"`+b.Professor.Email+`"}`))
+	// The professor's language changes, then they join the org another way:
+	// a resend re-checks and refuses.
+	if _, err := f.owner.Exec(ctx, `UPDATE accounts SET locale = 'ar' WHERE id = $1`, b.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.admin("POST", path(a.Org.ID)+"/"+inv.ID.String()+"/resend", "")
+	if rec.Code != http.StatusOK || view(t, rec).Locale != "ar" {
+		t.Fatalf("resend picks the account's current language: %d %s", rec.Code, rec.Body)
+	}
+	inv = view(t, rec)
+	if _, err := f.owner.Exec(ctx, `INSERT INTO org_memberships (org_id, professor_id) VALUES ($1, $2)`, a.Org.ID, b.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.admin("POST", path(a.Org.ID)+"/"+inv.ID.String()+"/resend", ""); errCode(rec) != "already_member" {
+		t.Errorf("resend to a member: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestLookupIsRateLimited(t *testing.T) {
+	f := newFixture(t)
+	var last *httptest.ResponseRecorder
+	for range invites.LookupRatePerMin + 1 {
+		last = f.check("nope")
+	}
+	if last.Code != http.StatusTooManyRequests || last.Header().Get("Retry-After") == "" {
+		t.Errorf("lookup %d: %d, want 429 with Retry-After", invites.LookupRatePerMin+1, last.Code)
+	}
+}
+
+// Two admins invite the same address at once: one invite, one 409.
+func TestConcurrentCreatesForOneAddress(t *testing.T) {
+	f := newFixture(t)
+	org := f.world.A.Org.ID
+	codes := make(chan int, 2)
+	for range 2 {
+		go func() { codes <- f.admin("POST", path(org), `{"email":"race@univ.test"}`).Code }()
+	}
+	got := []int{<-codes, <-codes}
+	slices.Sort(got)
+	if !slices.Equal(got, []int{http.StatusCreated, http.StatusConflict}) {
+		t.Errorf("concurrent creates: %v, want one 201 and one 409", got)
+	}
+	if n := len(f.emails(t)); n != 1 {
+		t.Errorf("%d emails queued, want 1", n)
 	}
 }

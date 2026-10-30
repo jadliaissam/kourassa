@@ -59,6 +59,15 @@ check_html() { # PATH
 check_html /
 check_html /smoke/deep/link
 
+# /public/* reaches the API (not the SPA): an unknown invite token is a JSON 404.
+CODE=$(curl -sS --max-time 15 -o "$TMP/body" -D "$TMP/headers" -w '%{http_code}' -X POST \
+  -H 'Content-Type: application/json' --data '{"token":"smoke-not-a-token"}' "$BASE/public/invites/lookup") || CODE=000
+if [ "$CODE" = 404 ] && grep -q '"invite_not_found"' "$TMP/body"; then
+  ok "/public/ reaches the API"
+else
+  fail "POST /public/invites/lookup: HTTP $CODE, body: $(head -c 120 "$TMP/body")"
+fi
+
 # /app/* must reach the API (JSON 404), never fall through to the SPA.
 fetch /app/smoke-not-found
 if [ "$CODE" != 000 ] && ! header Content-Type | grep -qi 'text/html'; then

@@ -166,6 +166,7 @@ func TestSendTestEmailCommand(t *testing.T) {
 	t.Run("smtp", func(t *testing.T) {
 		srv := newMiniSMTP(t)
 		t.Setenv("MAILER", "smtp")
+		t.Setenv("PUBLIC_BASE_URL", "https://kourassa.example.test")
 		t.Setenv("SMTP_HOST", "127.0.0.1")
 		t.Setenv("SMTP_PORT", strconv.Itoa(srv.ln.Addr().(*net.TCPAddr).Port))
 		t.Setenv("SMTP_FROM", "Kourassa <no-reply@example.test>")

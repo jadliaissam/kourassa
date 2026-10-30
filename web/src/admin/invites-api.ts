@@ -31,10 +31,13 @@ export const invitesQuery = (orgId: string, filter: InviteFilter) =>
     queryFn: async ({ signal }) => (await api.get<{ invites: Invite[] }>(`${base(orgId)}?status=${filter}`, { signal })).invites,
   })
 
+/** Refetches the lists after an action, even a failed one (a row may have changed in another tab). */
 async function after<T>(qc: QueryClient, orgId: string, p: Promise<T>): Promise<T> {
-  const out = await p
-  await qc.invalidateQueries({ queryKey: inviteKeys.all(orgId) })
-  return out
+  try {
+    return await p
+  } finally {
+    await qc.invalidateQueries({ queryKey: inviteKeys.all(orgId) })
+  }
 }
 
 export const createInvite = (qc: QueryClient, orgId: string, email: string, locale: 'fr' | 'ar') =>

@@ -7,6 +7,7 @@ import { orgQuery } from '../admin/orgs-api'
 import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
+import { TimeZoneProvider } from '../i18n/TimeZoneProvider'
 import { useFormat } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
@@ -26,7 +27,6 @@ const TONE = { pending: 'brand', expired: 'warning', accepted: 'success', revoke
 
 export function InvitesPage() {
   const { t } = useI18n()
-  const fmt = useFormat()
   const { orgId } = route.useParams()
   const filter: InviteFilter = route.useSearch().status ?? 'open'
   const navigate = useNavigate()
@@ -91,55 +91,59 @@ export function InvitesPage() {
       ) : invites.isError ? (
         <FormError testId="invites-error" message={t(errorMessageKey(invites.error))} />
       ) : (
-        <Table<Invite>
-          testId="invites-table"
-          caption={t('invites.title')}
-          rows={invites.data}
-          rowKey={(i) => i.id}
-          empty={<EmptyState testId="invites-empty" icon="me" title={t(filter === 'open' ? 'invites.empty.open' : 'invites.empty.all')} />}
-          columns={[
-            { key: 'email', header: t('invites.col.email'), cell: (i) => <bdi data-testid={`invites-email-${i.id}`}>{i.email}</bdi> },
-            {
-              key: 'status',
-              header: t('invites.col.status'),
-              cell: (i) => (
-                <Badge testId={`invites-badge-${i.id}`} tone={TONE[i.status]}>
-                  {t(`invite.status.${i.status}`)}
-                </Badge>
-              ),
-            },
-            { key: 'expires', header: t('invites.col.expires'), cell: (i) => fmt.dateTime(i.expires_at) },
-            {
-              key: 'actions',
-              header: t('invites.col.actions'),
-              align: 'end',
-              cell: (i) =>
-                i.status === 'pending' || i.status === 'expired' ? (
-                  <div data-testid={`invites-actions-${i.id}`} className="flex justify-end gap-2">
-                    <Button
-                      testId={`invites-resend-${i.id}`}
-                      variant="secondary"
-                      size="sm"
-                      loading={resend.isPending && resend.variables === i.id}
-                      onClick={() => resend.mutate(i.id)}
-                    >
-                      {t('invite.resend')}
-                    </Button>
-                    <Button testId={`invites-revoke-${i.id}`} variant="ghost" size="sm" onClick={() => setRevoking(i)}>
-                      {t('invite.revoke')}
-                    </Button>
-                  </div>
-                ) : null,
-            },
-          ]}
-        />
+        // Expiry in the org's time zone, as in the email.
+        <TimeZoneProvider timeZone={org.data?.timezone}>
+          <Table<Invite>
+            testId="invites-table"
+            caption={t('invites.title')}
+            rows={invites.data}
+            rowKey={(i) => i.id}
+            empty={<EmptyState testId="invites-empty" icon="me" title={t(filter === 'open' ? 'invites.empty.open' : 'invites.empty.all')} />}
+            columns={[
+              { key: 'email', header: t('invites.col.email'), cell: (i) => <bdi data-testid={`invites-email-${i.id}`}>{i.email}</bdi> },
+              {
+                key: 'status',
+                header: t('invites.col.status'),
+                cell: (i) => (
+                  <Badge testId={`invites-badge-${i.id}`} tone={TONE[i.status]}>
+                    {t(`invite.status.${i.status}`)}
+                  </Badge>
+                ),
+              },
+              { key: 'expires', header: t('invites.col.expires'), cell: (i) => <Expires testId={`invites-expires-${i.id}`} at={i.expires_at} /> },
+              {
+                key: 'actions',
+                header: t('invites.col.actions'),
+                align: 'end',
+                cell: (i) =>
+                  (i.status === 'pending' || i.status === 'expired') && !org.data?.archived_at ? (
+                    <div data-testid={`invites-actions-${i.id}`} className="flex justify-end gap-2">
+                      <Button
+                        testId={`invites-resend-${i.id}`}
+                        variant="secondary"
+                        size="sm"
+                        loading={resend.isPending && resend.variables === i.id}
+                        onClick={() => resend.mutate(i.id)}
+                      >
+                        {t('invite.resend')}
+                      </Button>
+                      <Button testId={`invites-revoke-${i.id}`} variant="ghost" size="sm" onClick={() => setRevoking(i)}>
+                        {t('invite.revoke')}
+                      </Button>
+                    </div>
+                  ) : null,
+              },
+            ]}
+          />
+        </TimeZoneProvider>
       )}
       <InviteModal orgId={orgId} defaultLocale={org.data?.locale_default ?? 'fr'} open={inviting} onClose={() => setInviting(false)} />
       <ConfirmModal
         testId="invite-revoke-confirm"
         open={revoking !== null}
         title={t('invite.revoke.title')}
-        body={t('invite.revoke.body', { email: revoking?.email ?? '' })}
+        // First-strong isolation: the address keeps its order in Arabic.
+        body={t('invite.revoke.body', { email: `\u2068${revoking?.email ?? ''}\u2069` })}
         confirmLabel={t('invite.revoke')}
         pending={revoke.isPending}
         onConfirm={() => revoking && revoke.mutate(revoking.id)}
@@ -147,6 +151,11 @@ export function InvitesPage() {
       />
     </AdminShell>
   )
+}
+
+function Expires({ testId, at }: { testId: string; at: string }) {
+  const fmt = useFormat()
+  return <span data-testid={testId}>{fmt.dateTime(at)}</span>
 }
 
 function InviteModal({ orgId, defaultLocale, open, onClose }: { orgId: string; defaultLocale: 'fr' | 'ar'; open: boolean; onClose: () => void }) {

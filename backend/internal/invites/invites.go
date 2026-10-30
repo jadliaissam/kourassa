@@ -9,7 +9,9 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"errors"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -30,17 +32,30 @@ import (
 // TTL is how long an invite link works (ROADMAP 2.4: 7 days).
 const TTL = 7 * 24 * time.Hour
 
+// LookupRatePerMin bounds link lookups per client IP: tokens cannot be
+// guessed, but each lookup costs a transaction.
+const LookupRatePerMin = 30
+
+// Config is what the service needs from the process configuration.
+type Config struct {
+	// BaseURL is PUBLIC_BASE_URL, the origin of the links in the emails.
+	BaseURL string
+	// TrustProxyHeaders: take the client IP from X-Real-IP (see auth.ClientIP).
+	TrustProxyHeaders bool
+}
+
 // Service serves the invite routes on the request pool.
 type Service struct {
 	pool    *pgxpool.Pool
-	baseURL string
+	cfg     Config
+	limiter *auth.Limiter
 	now     func() time.Time
 }
 
-// New returns a Service; baseURL is PUBLIC_BASE_URL, the origin of the links
-// in the emails.
-func New(pool *pgxpool.Pool, baseURL string) *Service {
-	return &Service{pool: pool, baseURL: strings.TrimRight(baseURL, "/"), now: time.Now}
+// New returns a Service on pool, the request pool.
+func New(pool *pgxpool.Pool, cfg Config) *Service {
+	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
+	return &Service{pool: pool, cfg: cfg, limiter: auth.NewLimiter(LookupRatePerMin, time.Minute), now: time.Now}
 }
 
 // SetClock replaces the clock (tests).
@@ -53,7 +68,9 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST "+base, authz.Platform, s.admin(authz.Create, s.create))
 	reg.Handle("POST "+base+"/{inviteId}/resend", authz.Platform, s.admin(authz.Update, s.resend))
 	reg.Handle("POST "+base+"/{inviteId}/revoke", authz.Platform, s.admin(authz.Update, s.revoke))
-	reg.Handle("GET /public/invites/{token}", authz.Public, s.HandleCheck)
+	// POST with the token in the body, not in the URL: links carry it in the
+	// fragment (/invite#<token>), so it never reaches access logs or Referer.
+	reg.Handle("POST /public/invites/lookup", authz.Public, s.HandleLookup)
 }
 
 // Status of an invite, derived from its timestamps.
@@ -190,16 +207,16 @@ func (s *Service) issue(ctx context.Context, x adminReq, email, locale string, r
 		}
 		return dbq.Invite{}, err
 	}
-	expires := inv.ExpiresAt
-	if loc, err := time.LoadLocation(x.org.Timezone); err == nil {
-		expires = expires.In(loc)
+	loc, err := time.LoadLocation(x.org.Timezone)
+	if err != nil {
+		return dbq.Invite{}, err
 	}
 	_, err = mailer.Enqueue(ctx, x.tx, mailer.Payload{
 		Template: "invite", To: email, Locale: locale,
 		Data: map[string]string{
 			"org":     x.org.Name,
-			"url":     s.baseURL + "/invite/" + token,
-			"expires": expires.Format("02/01/2006"),
+			"url":     s.cfg.BaseURL + "/invite#" + token,
+			"expires": inv.ExpiresAt.In(loc).Format("02/01/2006 15:04"),
 		},
 	})
 	return inv, err
@@ -224,30 +241,11 @@ func (s *Service) create(w http.ResponseWriter, x adminReq) error {
 	}
 	ctx := x.r.Context()
 	if x.org.ArchivedAt != nil {
-		return httpx.Conflict("org_archived", "restore the org before inviting professors")
+		return orgArchived()
 	}
-	// The email goes out in the professor's own language when they already
-	// have an account, else the admin's choice, else the org's default.
-	locale := in.Locale
-	if locale == "" {
-		locale = x.org.LocaleDefault
-	}
-	acct, err := x.q.GetGlobalAccountByEmail(ctx, email)
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-	case err != nil:
+	locale, existing, err := eligible(ctx, x, email, in.Locale)
+	if err != nil {
 		return err
-	case acct.Kind != db.RoleProfessor:
-		return httpx.Conflict("not_a_professor", "this address belongs to an account that is not a professor")
-	default:
-		member, err := x.q.IsActiveMember(ctx, dbq.IsActiveMemberParams{OrgID: x.org.ID, ProfessorID: acct.ID})
-		if err != nil {
-			return err
-		}
-		if member {
-			return httpx.Conflict("already_member", "this professor is already a member of the org")
-		}
-		locale = acct.Locale
 	}
 	// An expired invite for the same address is replaced; a live one is not.
 	var replaces *uuid.UUID
@@ -268,7 +266,7 @@ func (s *Service) create(w http.ResponseWriter, x adminReq) error {
 	if err != nil {
 		return err
 	}
-	meta := map[string]any{"existing_account": acct.ID != uuid.Nil}
+	meta := map[string]any{"existing_account": existing}
 	if replaces != nil {
 		meta["replaces"] = *replaces
 	}
@@ -276,6 +274,40 @@ func (s *Service) create(w http.ResponseWriter, x adminReq) error {
 		return err
 	}
 	return httpx.JSON(w, http.StatusCreated, map[string]View{"invite": s.view(inv)})
+}
+
+func orgArchived() error {
+	return httpx.Conflict("org_archived", "restore the org before inviting professors")
+}
+
+// eligible checks that email may be invited into the org and picks the
+// email's language: the professor's own when they already have an account,
+// else requested, else the org's default. Create and resend both use it, so a
+// resend re-checks an address whose account changed since the first invite.
+func eligible(ctx context.Context, x adminReq, email, requested string) (locale string, existing bool, err error) {
+	locale = requested
+	if locale == "" {
+		locale = x.org.LocaleDefault
+	}
+	acct, err := x.q.GetGlobalAccountByEmail(ctx, email)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return locale, false, nil
+	case err != nil:
+		return "", false, err
+	case acct.Kind != db.RoleProfessor:
+		return "", true, httpx.Conflict("not_a_professor", "this address belongs to an account that is not a professor")
+	case acct.Status != "active":
+		return "", true, httpx.Conflict("account_disabled", "this professor's account is disabled")
+	}
+	member, err := x.q.IsActiveMember(ctx, dbq.IsActiveMemberParams{OrgID: x.org.ID, ProfessorID: acct.ID})
+	if err != nil {
+		return "", true, err
+	}
+	if member {
+		return "", true, httpx.Conflict("already_member", "this professor is already a member of the org")
+	}
+	return acct.Locale, true, nil
 }
 
 // openInvite locks the invite in the URL and requires it to be neither
@@ -303,13 +335,17 @@ func (s *Service) resend(w http.ResponseWriter, x adminReq) error {
 		return err
 	}
 	if x.org.ArchivedAt != nil {
-		return httpx.Conflict("org_archived", "restore the org before inviting professors")
+		return orgArchived()
 	}
 	ctx := x.r.Context()
+	locale, _, err := eligible(ctx, x, old.Email, old.Locale)
+	if err != nil {
+		return err
+	}
 	if _, err := x.q.RevokeInvite(ctx, dbq.RevokeInviteParams{ID: old.ID, OrgID: x.org.ID}); err != nil {
 		return err
 	}
-	inv, err := s.issue(ctx, x, old.Email, old.Locale, &old.ID)
+	inv, err := s.issue(ctx, x, old.Email, locale, &old.ID)
 	if err != nil {
 		return err
 	}
@@ -325,14 +361,12 @@ func (s *Service) revoke(w http.ResponseWriter, x adminReq) error {
 		return err
 	}
 	ctx := x.r.Context()
-	if _, err := x.q.RevokeInvite(ctx, dbq.RevokeInviteParams{ID: inv.ID, OrgID: x.org.ID}); err != nil {
+	if inv, err = x.q.RevokeInvite(ctx, dbq.RevokeInviteParams{ID: inv.ID, OrgID: x.org.ID}); err != nil {
 		return err
 	}
 	if err := audit.Org(ctx, x.q, x.actor, x.org.ID, "invite.revoked", "invite", inv.ID, nil); err != nil {
 		return err
 	}
-	now := s.now()
-	inv.RevokedAt = &now
 	return httpx.JSON(w, http.StatusOK, map[string]View{"invite": s.view(inv)})
 }
 
@@ -355,52 +389,76 @@ func errLink(code string) error {
 	return &httpx.Error{Status: http.StatusGone, Code: code, Message: "this invite link no longer works"}
 }
 
-// Check resolves a token to its invite: expired, revoked and used tokens, and
-// invites of an archived org, are refused. M0-T13's acceptance builds on it.
-func (s *Service) Check(ctx context.Context, token string) (uuid.UUID, uuid.UUID, Link, error) {
+// Found is an invite found by its token.
+type Found struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+	Link  Link
+}
+
+// Lookup resolves a token in the caller's transaction (any scope: the definer
+// function needs none). Expired, revoked and used tokens, and invites of an
+// archived org, are refused. Acceptance (M0-T13) must call it inside its write
+// transaction and then lock the row with GetInviteForUpdate in the scope of
+// the returned org, re-deriving the status there: the result is only valid
+// for the transaction it was read in.
+func Lookup(ctx context.Context, q dbq.DBTX, token string, now time.Time) (Found, error) {
 	var (
-		id, org           uuid.UUID
-		l                 Link
+		f                 Found
 		accepted, revoked *time.Time
 		orgArchived       bool
 	)
 	if token == "" || len(token) > 100 {
-		return id, org, l, errLink("invite_not_found")
+		return f, errLink("invite_not_found")
 	}
-	// No session and no org: the token is the credential. The definer
-	// function returns this one invite only (migration 00007).
-	err := db.InTx(ctx, s.pool, db.Scope{ReadOnly: true}, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT id, org_id, email, locale, expires_at, accepted_at, revoked_at, org_name, org_archived
-			FROM app_invite_by_token($1)`, hashToken(token)).
-			Scan(&id, &org, &l.Email, &l.Locale, &l.ExpiresAt, &accepted, &revoked, &l.OrgName, &orgArchived)
-	})
+	err := q.QueryRow(ctx, `SELECT id, org_id, email, locale, expires_at, accepted_at, revoked_at, org_name, org_archived
+		FROM app_invite_by_token($1)`, hashToken(token)).
+		Scan(&f.ID, &f.OrgID, &f.Link.Email, &f.Link.Locale, &f.Link.ExpiresAt, &accepted, &revoked, &f.Link.OrgName, &orgArchived)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
-		return id, org, l, errLink("invite_not_found")
+		return f, errLink("invite_not_found")
 	case err != nil:
-		return id, org, l, err
+		return f, err
 	}
-	switch status(accepted, revoked, l.ExpiresAt, s.now()) {
+	switch status(accepted, revoked, f.Link.ExpiresAt, now) {
 	case StatusAccepted:
-		return id, org, l, errLink("invite_used")
+		return f, errLink("invite_used")
 	case StatusRevoked:
-		return id, org, l, errLink("invite_revoked")
+		return f, errLink("invite_revoked")
 	case StatusExpired:
-		return id, org, l, errLink("invite_expired")
+		return f, errLink("invite_expired")
 	}
 	if orgArchived {
-		return id, org, l, errLink("invite_org_archived")
+		return f, errLink("invite_org_archived")
 	}
-	return id, org, l, nil
+	return f, nil
 }
 
-// HandleCheck answers GET /public/invites/{token}.
-func (s *Service) HandleCheck(w http.ResponseWriter, r *http.Request) error {
+// HandleLookup answers POST /public/invites/lookup {token}: what the invite
+// page shows before acceptance. Rate-limited per client IP.
+func (s *Service) HandleLookup(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
-	w.Header().Set("Referrer-Policy", "no-referrer")
-	_, _, l, err := s.Check(r.Context(), r.PathValue("token"))
+	key := "unknown"
+	if ip, ok := auth.ClientIP(r, s.cfg.TrustProxyHeaders); ok {
+		key = auth.LimitKey(ip)
+	}
+	if ok, retry := s.limiter.Allow(key); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retry.Seconds()))))
+		return httpx.TooManyRequests()
+	}
+	var in struct {
+		Token string `json:"token"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	var f Found
+	err := db.InTx(r.Context(), s.pool, db.Scope{ReadOnly: true}, func(tx pgx.Tx) (err error) {
+		f, err = Lookup(r.Context(), tx, in.Token, s.now())
+		return err
+	})
 	if err != nil {
 		return err
 	}
-	return httpx.JSON(w, http.StatusOK, map[string]Link{"invite": l})
+	return httpx.JSON(w, http.StatusOK, map[string]Link{"invite": f.Link})
 }
