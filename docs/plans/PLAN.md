@@ -1261,3 +1261,10 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 ## Round 76 — Tasks in parallel
 - **User:** "start in parallel" (after asking whether M0-T19 depends on M0-T18 — it does — and about M0-T20/T21).
 - **Decision:** M0-T19, M0-T20 and M0-T21 are built at the same time, each by its own agent in its own git worktree; review, PR, merge and deploy stay one task at a time, in order. Migrations are numbered up front per task (00012 for M0-T20, 00013 for M0-T21). M0-T21 is built and tested against MinIO; its production checks wait for G6.
+
+## Round 77 — Interim MinIO for files; one task at a time
+- **User:** "continue started tasks and any tasks that doesnt depend on other tasks, mergoe and deploy any finished tasks in a batch of 3"
+- **Found:** every remaining M0 task depends on M0-T19/T20/T21 or waits on a gate (G4, G5, G8, G11); M1 depends on M0. The M0-T21 agent had created a CapRover app `kourassa-minio` (persistent volume, console off, CORS for the site, scoped user `kourassa-api` limited to `kourassa-files`) against Round 37.
+- **User (asked):** use the CapRover MinIO for now → **Decision:** production files live on MinIO on CapRover (`https://kourassa-minio.captain-3.duckdns.org`) until R2 exists (G6); R2 stays the target. The presigned size/type tests passed against the production MinIO on 2026-10-30. `kourassa-api` got the four `S3_*` values and `kourassa-web` got `FILES_ORIGIN` (definitions read in full and sent back, only those keys changed; smoke green after the restart). Before switching to R2, its signed-length check is a hard gate (docs/specs/files.md).
+- **User:** "go back to work task by task, every task should be merged and deployed before starting new one" → **Decision:** Round 76's parallel builds end; a task is merged, deployed, verified and marked done before the next one is merged or started (ROADMAP §2.9 rule 10). M0-T19 had already merged (PR #39); M0-T20 and M0-T21 follow in that order.
+
