@@ -42,6 +42,21 @@ type AuditLog struct {
 	Meta           []byte
 }
 
+type Job struct {
+	ID          uuid.UUID
+	Kind        string
+	Payload     []byte
+	State       string
+	RunAt       time.Time
+	Attempts    int32
+	MaxAttempts int32
+	LockedUntil *time.Time
+	LockedBy    *string
+	LastError   *string
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
 type Org struct {
 	ID                uuid.UUID
 	Name              string

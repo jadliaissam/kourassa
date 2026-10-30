@@ -5,8 +5,10 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/mail"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -41,7 +43,20 @@ type Config struct {
 	Argon2Concurrency int           // ARGON2_CONCURRENCY: password hashes computed at once (64 MiB each)
 	SeedAdminEmail    string        // SEED_ADMIN_EMAIL: platform admin created at startup when missing
 	SeedAdminPassword string        // SEED_ADMIN_PASSWORD: its password (only used to create the account)
+
+	Mailer       string // MAILER: "log" (default; logs recipient domain and template, sends nothing) or "smtp"
+	SMTPHost     string // SMTP_HOST: required when MAILER=smtp
+	SMTPPort     int    // SMTP_PORT: 465 is implicit TLS, any other port uses STARTTLS
+	SMTPUsername string // SMTP_USERNAME: optional, set together with SMTP_PASSWORD
+	SMTPPassword string // SMTP_PASSWORD
+	SMTPFrom     string // SMTP_FROM: sender address, "name@host" or "Name <name@host>"; required when MAILER=smtp
 }
+
+// Mailer values.
+const (
+	MailerLog  = "log"
+	MailerSMTP = "smtp"
+)
 
 // Addr is the listen address for net/http.
 func (c Config) Addr() string { return ":" + strconv.Itoa(c.Port) }
@@ -52,6 +67,7 @@ func Default() Config {
 		Port: 8080, Revision: DefaultRevision, DBMaxConns: 10,
 		SessionTTL: 168 * time.Hour, AdminSessionTTL: 12 * time.Hour,
 		CookieSecure: true, LoginRatePerMin: 10, Argon2Concurrency: 2,
+		Mailer: MailerLog, SMTPPort: 587,
 	}
 }
 
@@ -106,10 +122,46 @@ func (l *loader) config() (Config, error) {
 	if (c.SeedAdminEmail == "") != (c.SeedAdminPassword == "") {
 		l.fail("SEED_ADMIN_EMAIL", errors.New("SEED_ADMIN_EMAIL and SEED_ADMIN_PASSWORD must be set together"))
 	}
+	c.Mailer = l.str("MAILER", c.Mailer)
+	c.SMTPHost = l.str("SMTP_HOST", c.SMTPHost)
+	c.SMTPPort = l.port("SMTP_PORT", c.SMTPPort)
+	c.SMTPUsername = l.str("SMTP_USERNAME", c.SMTPUsername)
+	c.SMTPPassword = l.str("SMTP_PASSWORD", c.SMTPPassword)
+	c.SMTPFrom = l.str("SMTP_FROM", c.SMTPFrom)
+	l.checkMailer(&c)
 	if BuildRevision != "" {
 		c.Revision = BuildRevision
 	}
 	return c, l.err
+}
+
+// checkMailer validates the mailer settings. SMTP_* are only required (and
+// only checked for consistency) when MAILER=smtp, so the default log mailer
+// needs none of them. Error messages never echo SMTP_PASSWORD.
+func (l *loader) checkMailer(c *Config) {
+	switch c.Mailer {
+	case MailerLog:
+	case MailerSMTP:
+		if c.SMTPHost == "" {
+			l.fail("SMTP_HOST", errors.New("required when MAILER=smtp"))
+		}
+		if c.SMTPFrom == "" {
+			l.fail("SMTP_FROM", errors.New("required when MAILER=smtp"))
+		}
+	default:
+		l.fail("MAILER", fmt.Errorf("must be %q or %q", MailerLog, MailerSMTP))
+	}
+	if strings.ContainsAny(c.SMTPHost, " \t\r\n/@") {
+		l.fail("SMTP_HOST", errors.New("must be a host name or IP address"))
+	}
+	if (c.SMTPUsername == "") != (c.SMTPPassword == "") {
+		l.fail("SMTP_USERNAME", errors.New("SMTP_USERNAME and SMTP_PASSWORD must be set together"))
+	}
+	if c.SMTPFrom != "" {
+		if _, err := mail.ParseAddress(c.SMTPFrom); err != nil || strings.ContainsAny(c.SMTPFrom, "\r\n") {
+			l.fail("SMTP_FROM", errors.New("must be an email address such as no-reply@example.test or Name <no-reply@example.test>"))
+		}
+	}
 }
 
 // lookup returns the raw value; empty means unset.

@@ -113,6 +113,73 @@ func TestSeedAdminNeedsBoth(t *testing.T) {
 	}
 }
 
+func TestMailerDefaultsToLog(t *testing.T) {
+	setRequired(t)
+	for _, k := range []string{"MAILER", "SMTP_HOST", "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM"} {
+		t.Setenv(k, "")
+	}
+	c, err := Load()
+	if err != nil {
+		t.Fatalf("no mail variables at all must load (scripts/stack-smoke.sh sets none): %v", err)
+	}
+	if c.Mailer != MailerLog || c.SMTPPort != 587 {
+		t.Fatalf("mailer %q port %d", c.Mailer, c.SMTPPort)
+	}
+}
+
+func TestLoadSMTP(t *testing.T) {
+	setRequired(t)
+	t.Setenv("MAILER", "smtp")
+	t.Setenv("SMTP_HOST", "mail.example.test")
+	t.Setenv("SMTP_PORT", "465")
+	t.Setenv("SMTP_USERNAME", "user")
+	t.Setenv("SMTP_PASSWORD", "pw")
+	t.Setenv("SMTP_FROM", "Kourassa <no-reply@example.test>")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Mailer != MailerSMTP || c.SMTPHost != "mail.example.test" || c.SMTPPort != 465 ||
+		c.SMTPUsername != "user" || c.SMTPPassword != "pw" || c.SMTPFrom != "Kourassa <no-reply@example.test>" {
+		t.Fatalf("got %+v", c)
+	}
+}
+
+func TestLoadInvalidMailer(t *testing.T) {
+	smtp := map[string]string{"MAILER": "smtp", "SMTP_HOST": "mail.example.test", "SMTP_FROM": "no-reply@example.test"}
+	for name, c := range map[string]struct {
+		env map[string]string
+		key string
+	}{
+		"unknown mailer":        {map[string]string{"MAILER": "sendmail"}, "MAILER"},
+		"smtp without host":     {map[string]string{"MAILER": "smtp", "SMTP_FROM": "a@example.test"}, "SMTP_HOST"},
+		"smtp without from":     {map[string]string{"MAILER": "smtp", "SMTP_HOST": "h"}, "SMTP_FROM"},
+		"username only":         {map[string]string{"MAILER": "smtp", "SMTP_HOST": "h", "SMTP_FROM": "a@example.test", "SMTP_USERNAME": "u"}, "SMTP_USERNAME"},
+		"password only":         {map[string]string{"SMTP_PASSWORD": "p"}, "SMTP_USERNAME"},
+		"bad from":              {map[string]string{"SMTP_FROM": "not an address"}, "SMTP_FROM"},
+		"from with newline":     {map[string]string{"SMTP_FROM": "a@example.test\nBcc: x@example.test"}, "SMTP_FROM"},
+		"host with a slash":     {map[string]string{"SMTP_HOST": "smtp://h"}, "SMTP_HOST"},
+		"port out of range":     {map[string]string{"SMTP_PORT": "70000"}, "SMTP_PORT"},
+		"port not a number":     {map[string]string{"SMTP_PORT": "smtp"}, "SMTP_PORT"},
+		"smtp settings are ok":  {smtp, ""},
+		"log with junk is fine": {map[string]string{"MAILER": "log", "SMTP_HOST": "h"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			setRequired(t)
+			for k, v := range c.env {
+				t.Setenv(k, v)
+			}
+			_, err := Load()
+			switch {
+			case c.key == "" && err != nil:
+				t.Fatal(err)
+			case c.key != "" && (err == nil || !strings.Contains(err.Error(), c.key)):
+				t.Fatalf("err = %v, want it to name %s", err, c.key)
+			}
+		})
+	}
+}
+
 func TestLoadRequiresDatabaseURL(t *testing.T) {
 	t.Setenv("DATABASE_URL", "")
 	_, err := Load()
@@ -169,7 +236,7 @@ func TestEnvVars(t *testing.T) {
 		}
 		seen[n] = true
 	}
-	for _, want := range []string{"PORT", "REVISION", "DATABASE_URL", "DB_MAX_CONNS", "API_DATABASE_URL", "SESSION_TTL", "ADMIN_SESSION_TTL", "COOKIE_SECURE", "TRUST_PROXY_HEADERS", "LOGIN_RATE_PER_MIN", "ARGON2_CONCURRENCY", "SEED_ADMIN_EMAIL", "SEED_ADMIN_PASSWORD"} {
+	for _, want := range []string{"PORT", "REVISION", "DATABASE_URL", "DB_MAX_CONNS", "API_DATABASE_URL", "SESSION_TTL", "ADMIN_SESSION_TTL", "COOKIE_SECURE", "TRUST_PROXY_HEADERS", "LOGIN_RATE_PER_MIN", "ARGON2_CONCURRENCY", "SEED_ADMIN_EMAIL", "SEED_ADMIN_PASSWORD", "MAILER", "SMTP_HOST", "SMTP_PORT", "SMTP_USERNAME", "SMTP_PASSWORD", "SMTP_FROM"} {
 		if !slices.Contains(v, want) {
 			t.Errorf("missing %s", want)
 		}

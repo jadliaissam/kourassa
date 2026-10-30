@@ -1,0 +1,167 @@
+package mailer
+
+import (
+	"io/fs"
+	"regexp"
+	"strings"
+	"testing"
+)
+
+var arabicLetters = regexp.MustCompile(`\p{Arabic}`)
+
+// Every template directory must have its subject, text and HTML in every
+// locale, so a new email cannot ship in French only.
+func TestEveryTemplateExistsInEveryLocale(t *testing.T) {
+	entries, err := fs.ReadDir(templateFS, "templates")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var dirs []string
+	for _, e := range entries {
+		if e.IsDir() {
+			dirs = append(dirs, e.Name())
+		}
+	}
+	if len(dirs) == 0 {
+		t.Fatal("no templates")
+	}
+	for _, name := range dirs {
+		files, err := fs.ReadDir(templateFS, "templates/"+name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		have := map[string]bool{}
+		for _, f := range files {
+			have[f.Name()] = true
+		}
+		for _, loc := range Locales {
+			for _, kind := range []string{"subject", "txt", "html"} {
+				if f := loc + "." + kind + ".tmpl"; !have[f] {
+					t.Errorf("template %q is missing %s", name, f)
+				}
+			}
+		}
+		if want := len(Locales) * 3; len(files) != want {
+			t.Errorf("template %q has %d files, want %d (unexpected locale or kind?)", name, len(files), want)
+		}
+		// And each renders, in each locale, with no leftover placeholder.
+		for _, loc := range Locales {
+			r, err := Render(name, loc, map[string]string{"name": "Test"})
+			if err != nil {
+				t.Errorf("%s/%s: %v", name, loc, err)
+				continue
+			}
+			for part, s := range map[string]string{"subject": r.Subject, "text": r.Text, "html": r.HTML} {
+				if strings.TrimSpace(s) == "" || strings.Contains(s, "<no value>") {
+					t.Errorf("%s/%s %s: empty or has <no value>: %q", name, loc, part, s)
+				}
+			}
+		}
+	}
+	if !HasTemplate("test") || !strings.Contains(strings.Join(Names(), ","), "test") {
+		t.Errorf("the test template is missing: %v", Names())
+	}
+}
+
+func TestRenderFrench(t *testing.T) {
+	r, err := Render("test", "fr", map[string]string{"name": "Aïcha"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.HTML, `lang="fr"`) || !strings.Contains(r.HTML, `dir="ltr"`) || strings.Contains(r.HTML, `dir="rtl"`) {
+		t.Errorf("fr html direction:\n%s", r.HTML)
+	}
+	if !strings.Contains(r.HTML, "Bonjour Aïcha,") || !strings.Contains(r.Text, "Bonjour Aïcha,") {
+		t.Errorf("greeting missing:\n%s\n%s", r.HTML, r.Text)
+	}
+	if arabicLetters.MatchString(r.Subject + r.Text + r.HTML) {
+		t.Error("Arabic text in the French email")
+	}
+	if !strings.Contains(r.Text, "Kourassa") || strings.Contains(r.Text, "<") {
+		t.Errorf("text part:\n%s", r.Text)
+	}
+	if !strings.Contains(r.HTML, "<title>Kourassa : e-mail de test</title>") {
+		t.Errorf("title:\n%s", r.HTML)
+	}
+}
+
+func TestRenderArabicIsRTL(t *testing.T) {
+	r, err := Render("test", "ar", map[string]string{"name": "أحمد"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(r.HTML, `lang="ar"`) || !strings.Contains(r.HTML, `<html lang="ar" dir="rtl">`) || strings.Contains(r.HTML, `dir="ltr"`) {
+		t.Errorf("ar html direction:\n%s", r.HTML)
+	}
+	if !strings.Contains(r.HTML, "text-align:right") || strings.Contains(r.HTML, "text-align:left") {
+		t.Errorf("ar html alignment:\n%s", r.HTML)
+	}
+	for part, s := range map[string]string{"subject": r.Subject, "text": r.Text, "html": r.HTML} {
+		if !arabicLetters.MatchString(s) {
+			t.Errorf("no Arabic in the %s part: %q", part, s)
+		}
+	}
+	if !strings.Contains(r.Text, "أحمد") {
+		t.Errorf("name missing:\n%s", r.Text)
+	}
+}
+
+func TestRenderEscapesDataInHTMLOnly(t *testing.T) {
+	name := `<script>alert("x")</script> & co`
+	r, err := Render("test", "fr", map[string]string{"name": name})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(r.HTML, "<script>") || !strings.Contains(r.HTML, "&lt;script&gt;") {
+		t.Errorf("HTML part is not escaped:\n%s", r.HTML)
+	}
+	if !strings.Contains(r.Text, name) {
+		t.Errorf("text part should carry the value as is:\n%s", r.Text)
+	}
+}
+
+func TestRenderLocaleFallbackAndUnknownTemplate(t *testing.T) {
+	fr, _ := Render("test", "fr", nil)
+	for _, loc := range []string{"", "en", "de-DE", "xx", "FR", " fr_FR "} {
+		r, err := Render("test", loc, nil)
+		if err != nil || r != fr {
+			t.Errorf("locale %q did not fall back to French (err %v)", loc, err)
+		}
+	}
+	ar, _ := Render("test", "ar", nil)
+	for _, loc := range []string{"ar", "AR", "ar-MA", "ar_MA"} {
+		if r, err := Render("test", loc, nil); err != nil || r != ar {
+			t.Errorf("locale %q did not select Arabic (err %v)", loc, err)
+		}
+	}
+	for _, name := range []string{"nope", "", "../layout", "test/../test", "layout"} {
+		if _, err := Render(name, "fr", nil); err == nil {
+			t.Errorf("template %q rendered", name)
+		}
+		if HasTemplate(name) {
+			t.Errorf("HasTemplate(%q)", name)
+		}
+	}
+}
+
+func TestNormalizeLocale(t *testing.T) {
+	for in, want := range map[string]string{"ar": "ar", "ar-MA": "ar", "fr": "fr", "fr-FR": "fr", "en": "fr", "": "fr", "AR": "ar"} {
+		if got := NormalizeLocale(in); got != want {
+			t.Errorf("NormalizeLocale(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestOneLine(t *testing.T) {
+	for in, want := range map[string]string{
+		"a\nb":           "a b",
+		"  a \r\n\t b  ": "a b",
+		"a b":            "a b",
+		"plain":          "plain",
+		"":               "",
+	} {
+		if got := oneLine(in); got != want {
+			t.Errorf("oneLine(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

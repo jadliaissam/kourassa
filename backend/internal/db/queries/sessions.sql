@@ -21,3 +21,8 @@ DELETE FROM sessions WHERE id = @id;
 -- name: DeleteSessionByTokenHash :one
 DELETE FROM sessions WHERE token_hash = @token_hash
 RETURNING id, account_id;
+
+-- Housekeeping (sweeper): expired sessions are already unusable (the lookup
+-- checks expires_at); this only frees the rows.
+-- name: DeleteExpiredSessions :execrows
+DELETE FROM sessions WHERE expires_at <= @now;

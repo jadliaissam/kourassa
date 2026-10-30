@@ -1,0 +1,36 @@
+{{- /*
+  The shared HTML layout of every email. A template's locale file
+  (templates/<name>/<locale>.html.tmpl) defines three blocks:
+
+    "title"    the document title (plain text)
+    "content"  the body: paragraphs, links, buttons
+    "footer"   the small print under the body
+
+  The view is {Lang, Dir, Align, Brand, Data}: Dir is "rtl" for Arabic and
+  Align the matching text-align, so one layout serves both. Styles are inline
+  because mail clients drop <style> blocks. Values are escaped by html/template.
+*/ -}}
+{{define "layout"}}<!DOCTYPE html>
+<html lang="{{.Lang}}" dir="{{.Dir}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{template "title" .}}</title>
+</head>
+<body style="margin:0;padding:0;background:#f4f5f7;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f4f5f7;">
+<tr><td align="center" style="padding:24px 12px;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:560px;background:#ffffff;border-radius:8px;">
+<tr><td dir="{{.Dir}}" style="padding:20px 28px;border-bottom:1px solid #e5e7eb;font-family:Arial,Helvetica,sans-serif;font-size:20px;font-weight:bold;color:#111827;text-align:{{.Align}};">{{.Brand}}</td></tr>
+<tr><td dir="{{.Dir}}" style="padding:28px;font-family:Arial,Helvetica,sans-serif;font-size:16px;line-height:1.6;color:#111827;text-align:{{.Align}};">
+{{template "content" .}}
+</td></tr>
+<tr><td dir="{{.Dir}}" style="padding:16px 28px 24px;border-top:1px solid #e5e7eb;font-family:Arial,Helvetica,sans-serif;font-size:12px;line-height:1.5;color:#6b7280;text-align:{{.Align}};">
+{{template "footer" .}}
+</td></tr>
+</table>
+</td></tr>
+</table>
+</body>
+</html>
+{{end}}
