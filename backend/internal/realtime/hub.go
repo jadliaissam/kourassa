@@ -314,7 +314,9 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request) error {
 	c := &conn{
 		hub: h, ws: ws, token: cookie.Value, ctx: ctx, cancel: cancel,
 		send:    make(chan []byte, h.opts.SendQueue),
-		seqs:    map[string]int64{},
+		stored:  make(chan []byte),
+		wake:    make(chan struct{}, 1),
+		seqs:    map[string]*topicState{},
 		tokens:  float64(h.opts.Burst),
 		refill:  h.now(),
 		checked: h.now(),
@@ -324,12 +326,15 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request) error {
 	defer h.remove(c)
 	if _, err := c.subscribe(ctx, topics); err != nil {
 		slog.ErrorContext(ctx, "realtime: subscribe", "err", err)
-		c.close(websocket.StatusInternalError, "try again")
+		_ = ws.Close(websocket.StatusInternalError, "try again")
+		cancel()
+		return nil
 	}
 	c.sendSubscribed(topics)
 
 	var wg sync.WaitGroup
 	wg.Go(c.writeLoop)
+	wg.Go(c.pump)
 	wg.Go(c.heartbeat)
 	c.readLoop()
 	cancel()

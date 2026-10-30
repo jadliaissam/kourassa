@@ -6,6 +6,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -154,18 +155,18 @@ func TestResume(t *testing.T) {
 	ws = f.connect(t, f.world.ProfA)
 	other := realtime.UserTopic(f.world.B.Professor.ID)
 	send(t, ws, "r1", "resume", map[string]any{"topics": map[string]int64{topic: 2, other: 0}})
-	if got := readStored(t, ws, 2); !slices.Equal(got, []string{"x.c@" + topic + "#3", "x.d@" + topic + "#4"}) {
-		t.Errorf("replay: %v", got)
-	}
+	// The ack first, then the replay.
 	e := read(t, ws)
 	var d struct {
-		Replayed int
-		Resync   []string
-		Ignored  []string
+		Resync  []string
+		Ignored []string
 	}
 	_ = json.Unmarshal(e.Data, &d)
-	if e.Type != "ack" || d.Replayed != 2 || len(d.Resync) != 0 || !slices.Equal(d.Ignored, []string{other}) {
+	if e.Type != "ack" || e.ID != "r1" || len(d.Resync) != 0 || !slices.Equal(d.Ignored, []string{other}) {
 		t.Errorf("resume ack: %+v %s", e, e.Data)
+	}
+	if got := readStored(t, ws, 2); !slices.Equal(got, []string{"x.c@" + topic + "#3", "x.d@" + topic + "#4"}) {
+		t.Errorf("replay: %v", got)
 	}
 	// Live events continue after the replayed ones, without repeats.
 	f.emit(t, [2]string{topic, "x.e"})
@@ -197,10 +198,12 @@ func TestResumeGapGetsResync(t *testing.T) {
 		{3, []string{"x@" + topic + "#4", "x@" + topic + "#5"}},
 	} {
 		send(t, ws, "g"+itoa(tc.from), "resume", map[string]any{"topics": map[string]int64{topic: tc.from}})
+		if e := read(t, ws); e.Type != "ack" {
+			t.Fatalf("resume from %d: want the ack first, got %+v", tc.from, e)
+		}
 		if got := readStored(t, ws, len(tc.want)); !slices.Equal(got, tc.want) {
 			t.Errorf("resume from %d: %v, want %v", tc.from, got, tc.want)
 		}
-		read(t, ws) // the ack
 	}
 }
 
@@ -236,6 +239,121 @@ func TestNoLostEventsAcrossListenerRestart(t *testing.T) {
 	close(gate)
 	if got := readStored(t, ws, 2); !slices.Equal(got, []string{"x.during1@" + topic + "#2", "x.during2@" + topic + "#3"}) {
 		t.Errorf("after the restart: %v", got)
+	}
+}
+
+// More events than the send queue holds, live (one transaction) or replayed
+// (offline), arrive in order without closing the socket.
+func TestBurstsLargerThanTheSendQueue(t *testing.T) {
+	f := newFixture(t, nil, realtime.Options{SendQueue: 8}, nil)
+	f.listen(t, f.connectConfig)
+	topic := realtime.UserTopic(f.world.A.Professor.ID)
+	ws := f.connect(t, f.world.ProfA)
+	burst := func(n int) {
+		events := make([][2]string, n)
+		for i := range events {
+			events[i] = [2]string{topic, "x"}
+		}
+		f.emit(t, events...)
+	}
+	want := func(from, to int64) []string {
+		var w []string
+		for s := from; s <= to; s++ {
+			w = append(w, "x@"+topic+"#"+itoa(s))
+		}
+		return w
+	}
+	burst(700) // past maxPending and past one page
+	if got := readStored(t, ws, 700); !slices.Equal(got, want(1, 700)) {
+		t.Fatalf("live burst: %d events, first %v", len(got), got[:min(3, len(got))])
+	}
+	_ = ws.Close(websocket.StatusNormalClosure, "")
+
+	burst(600)
+	ws = f.connect(t, f.world.ProfA)
+	send(t, ws, "r", "resume", map[string]any{"topics": map[string]int64{topic: 700}})
+	if got := readStored(t, ws, 600); !slices.Equal(got, want(701, 1300)) {
+		t.Fatalf("replay: %d events, first %v", len(got), got[:min(3, len(got))])
+	}
+}
+
+// Concurrent transactions on one topic reach a subscriber in seq order, none
+// skipped.
+func TestConcurrentEmittersInOrder(t *testing.T) {
+	f := newFixture(t, nil, realtime.Options{}, nil)
+	f.listen(t, f.connectConfig)
+	topic := realtime.UserTopic(f.world.A.Professor.ID)
+	ws := f.connect(t, f.world.ProfA)
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			for range 25 {
+				f.emit(t, [2]string{topic, "x"})
+			}
+		})
+	}
+	got := readStored(t, ws, 200)
+	wg.Wait()
+	for i, g := range got {
+		if w := "x@" + topic + "#" + itoa(int64(i+1)); g != w {
+			t.Fatalf("event %d: %s, want %s", i, g, w)
+		}
+	}
+}
+
+// Events pruned before the listener delivered them leave a hole: the
+// subscriber gets a resync, then the events after it.
+func TestLiveHoleGetsResync(t *testing.T) {
+	f := newFixture(t, nil, realtime.Options{}, nil)
+	var connects atomic.Int32
+	gate := make(chan struct{})
+	f.listen(t, func(ctx context.Context) (*pgx.Conn, error) {
+		if connects.Add(1) > 1 {
+			select {
+			case <-gate:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+		return f.connectConfig(ctx)
+	})
+	topic := realtime.UserTopic(f.world.A.Professor.ID)
+	ws := f.connect(t, f.world.ProfA)
+	f.emit(t, [2]string{topic, "x"})
+	readStored(t, ws, 1)
+	ctx := context.Background()
+	if _, err := f.owner.Exec(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+		WHERE datname = current_database() AND query = 'LISTEN events' AND pid <> pg_backend_pid()`); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, func() bool { return connects.Load() > 1 })
+	for range 3 {
+		f.emit(t, [2]string{topic, "x"})
+	}
+	if _, err := f.owner.Exec(ctx, `DELETE FROM events WHERE topic = $1 AND seq IN (2, 3)`, topic); err != nil {
+		t.Fatal(err)
+	}
+	close(gate)
+	if got := readStored(t, ws, 2); !slices.Equal(got, []string{"resync@" + topic + "#3", "x@" + topic + "#4"}) {
+		t.Errorf("after the hole: %v", got)
+	}
+}
+
+// A transaction whose topic list does not fit a notification announces "*":
+// subscribers still get their events.
+func TestOversizedNotificationCatchesUpAll(t *testing.T) {
+	f := newFixture(t, nil, realtime.Options{}, nil)
+	f.listen(t, f.connectConfig)
+	topic := realtime.UserTopic(f.world.A.Professor.ID)
+	ws := f.connect(t, f.world.ProfA)
+	events := [][2]string{}
+	for i := range 250 {
+		events = append(events, [2]string{"class:" + strings.Repeat("c", 30) + itoa(int64(i)), "x"})
+	}
+	events = append(events, [2]string{topic, "x.mine"})
+	f.emit(t, events...)
+	if got := readStored(t, ws, 1); !slices.Equal(got, []string{"x.mine@" + topic + "#1"}) {
+		t.Errorf("got %v", got)
 	}
 }
 

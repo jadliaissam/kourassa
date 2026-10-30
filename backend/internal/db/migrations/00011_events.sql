@@ -25,7 +25,9 @@ CREATE TABLE events (
   seq        bigint NOT NULL,
   type       text NOT NULL,
   payload    jsonb NOT NULL DEFAULT '{}',
-  created_at timestamptz NOT NULL DEFAULT now(),
+  -- clock_timestamp(): taken after the topic_seq lock, so per topic it grows
+  -- with seq and the prune leaves a contiguous tail.
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
   UNIQUE (topic, seq)
 );
 CREATE INDEX events_created ON events (created_at);
