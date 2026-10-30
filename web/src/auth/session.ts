@@ -64,6 +64,9 @@ export function forgetSession(queryClient: QueryClient) {
  */
 export function switchIdentity(queryClient: QueryClient, account: Account | null) {
   queryClient.getMutationCache().clear()
+  // A /me fetch still in flight belongs to the old identity: it must not
+  // land on top of the new value (and bring a signed-out account back).
+  void queryClient.cancelQueries({ queryKey: meQuery.queryKey, exact: true })
   // Exactly ['me']: ['me', 'orgs'], ['me', 'sessions']… belong to the old identity.
   queryClient.removeQueries({ predicate: (q) => !(q.queryKey.length === 1 && q.queryKey[0] === meQuery.queryKey[0]) })
   queryClient.setQueryData(meQuery.queryKey, account)
