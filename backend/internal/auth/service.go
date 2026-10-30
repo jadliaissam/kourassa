@@ -230,7 +230,7 @@ func (s *Service) startSession(ctx context.Context, acct dbq.Account, c Client, 
 	actor := actorOf(acct, uuid.Nil)
 	err = db.InTx(ctx, s.pool, db.Scope{AccountID: acct.ID, Role: acct.Kind}, func(tx pgx.Tx) error {
 		q := dbq.New(tx)
-		// Re-checked under a share lock: a deactivation committed since the
+		// Re-checked under a row lock: a deactivation committed since the
 		// caller read the account (during the slow password check) wins.
 		status, err := q.LockAccountStatus(ctx, acct.ID)
 		if err != nil {
