@@ -57,6 +57,24 @@ for (const f of files.filter((f) => f.endsWith('.js') && !initial.has(f))) {
   console.log(`info lazy ${f}: ${kb(gz(join(assets, f)))} gzip (not budgeted)`)
 }
 
+// Fonts are separate assets, reported but not budgeted. The CSS may only pull
+// in the Latin font: the Arabic one is registered from JS in Arabic sessions
+// (src/i18n/arabic-font.ts), so a French session never downloads it.
+const fonts = files.filter((f) => f.endsWith('.woff2'))
+for (const f of fonts) console.log(`info font ${f}: ${kb(readFileSync(join(assets, f)).length)} (woff2)`)
+const cssText = files
+  .filter((f) => f.endsWith('.css'))
+  .map((f) => readFileSync(join(assets, f), 'utf8'))
+  .join('\n')
+const cssFonts = [...cssText.matchAll(/url\(([^)]*\.woff2?)\)/g)].map((m) => m[1])
+const stray = cssFonts.filter((u) => !/\/inter-[^/]*$/.test(u))
+if (stray.length > 0 || /U\+06/i.test(cssText)) {
+  console.log(`FAIL the CSS must only load Inter (Arabic is loaded from JS): ${stray.join(', ') || 'Arabic unicode-range found'}`)
+  failed = true
+} else {
+  console.log(`ok   CSS loads only Latin fonts (${cssFonts.length}); Arabic is JS-loaded in Arabic only`)
+}
+
 // Dev-only code (the kit gallery and the layout demos, registered behind
 // import.meta.env.DEV) must not reach production, in any chunk.
 const DEV_ONLY = ['kit-gallery', 'KitGallery', 'LayoutDemo', 'demo-auth', 'student-shell']
