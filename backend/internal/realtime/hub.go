@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -155,6 +156,10 @@ func (h *Hub) Register(typ string, hd Handler) {
 	}
 	h.handlers[typ] = hd
 }
+
+// Handlers lists the registered message types and their handlers (a copy),
+// so the impersonation suite can check every write type.
+func (h *Hub) Handlers() map[string]Handler { return maps.Clone(h.handlers) }
 
 // Connections is the number of open sockets (the connection-count metric).
 func (h *Hub) Connections() int { return int(h.count.Load()) }
@@ -409,6 +414,9 @@ func errorOf(ctx context.Context, typ string, err error) (e *AckError, final boo
 		return &AckError{Code: he.Code, Message: he.Message}, true
 	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, context.Canceled):
 		return &AckError{Code: "timeout", Message: "the server is busy, try again"}, false
+	case httpx.IsReadOnlyTx(err):
+		slog.ErrorContext(ctx, "realtime: write in a read-only transaction", "type", typ, "err", err)
+		return &AckError{Code: httpx.CodeReadOnly, Message: "forbidden"}, true
 	default:
 		slog.ErrorContext(ctx, "realtime: handler error", "type", typ, "err", err)
 		return &AckError{Code: "internal", Message: "internal error"}, false

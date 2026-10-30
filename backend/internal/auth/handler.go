@@ -60,12 +60,15 @@ type accountView struct {
 	Locale      string     `json:"locale"`
 	Theme       string     `json:"theme"`
 	ActiveOrgID *uuid.UUID `json:"active_org_id"`
+	// ImpersonatorID is set during a read-only impersonation: the web app
+	// shows the banner (M0-T20).
+	ImpersonatorID *uuid.UUID `json:"impersonator_id"`
 }
 
 func viewOf(a Actor) map[string]accountView {
 	return map[string]accountView{"account": {
 		ID: a.AccountID, Kind: a.Kind, Email: a.Email, DisplayName: a.DisplayName,
-		Locale: a.Locale, Theme: a.Theme, ActiveOrgID: orgPtr(a.ActiveOrgID),
+		Locale: a.Locale, Theme: a.Theme, ActiveOrgID: uuidPtr(a.ActiveOrgID), ImpersonatorID: uuidPtr(a.ImpersonatorID),
 	}}
 }
 
@@ -117,15 +120,19 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) error {
 	return httpx.JSON(w, http.StatusOK, viewOf(actor))
 }
 
-// HandleLogout ends the session in the cookie, if any.
+// HandleLogout ends the session in the cookie, if any. Signing out during
+// an impersonation also ends the admin's own session parked beside it.
 func (s *Service) HandleLogout(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
-	if c, err := r.Cookie(CookieName); err == nil {
-		if err := s.EndSession(r.Context(), c.Value); err != nil {
-			return err
+	for _, name := range []string{CookieName, AdminCookieName} {
+		if c, err := r.Cookie(name); err == nil {
+			if err := s.EndSession(r.Context(), c.Value); err != nil {
+				return err
+			}
 		}
 	}
 	s.clearCookie(w)
+	s.clearAdminCookie(w)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

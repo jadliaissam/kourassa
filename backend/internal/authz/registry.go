@@ -75,7 +75,7 @@ func (g *Registry) wrap(rt Route, h httpx.HandlerFunc) httpx.HandlerFunc {
 			if err := Guard(a, rt.Access, rt.Mutates, rt.ImpersonationWrite); err != nil {
 				return err
 			}
-			return h(w, r)
+			return ReadOnlyRefusal(r.Context(), a, rt.Pattern(), h(w, r))
 		}
 		inner = g.authn.RequireSession(guarded)
 	}

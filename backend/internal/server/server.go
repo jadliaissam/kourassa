@@ -65,6 +65,11 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 		reg.Handle("POST /public/password/forgot", authz.Public, authn.HandleForgot)
 		reg.Handle("POST /public/password/reset", authz.Public, authn.HandleReset)
 		reg.Handle("POST /app/admin/professors/{accountId}/password-reset", authz.Platform, authn.HandleAdminReset)
+		// Read-only impersonation (M0-T20): stop is the one write an
+		// impersonation session may make.
+		reg.Handle("POST /app/auth/reauth", authz.Self, authn.HandleReauth)
+		reg.Handle("POST /app/admin/impersonations", authz.Platform, authn.HandleStartImpersonation)
+		reg.Handle("POST /app/auth/impersonation/stop", authz.Self, authn.HandleStopImpersonation, authz.AllowDuringImpersonation())
 	}
 	if svc.Orgs != nil {
 		svc.Orgs.Routes(reg)

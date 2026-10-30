@@ -8,8 +8,9 @@ Code: `backend/internal/auth`. Tenancy side (which role runs the queries, RLS on
 | Route | Behaviour |
 |---|---|
 | `POST /app/auth/login` `{email, password}` | `200 {"account": {...}}` and the session cookie. `401 invalid_credentials` for an unknown email, a wrong password, an account without a password and a disabled account alike. `429 rate_limited` with `Retry-After`. `400 bad_request` unless the body is one `application/json` object (max 64 KiB, no unknown fields). |
-| `POST /app/auth/logout` | `204`, the session row is deleted and the cookie cleared. Harmless without a session. Other devices keep theirs. |
-| `GET /app/me` | `200 {"account": {id, kind, email, display_name, locale, theme, active_org_id}}`, `401 unauthenticated` without a valid session. |
+| `POST /app/auth/logout` | `204`, the session row is deleted and the cookie cleared. Harmless without a session. Other devices keep theirs. During an impersonation it also ends the admin's parked session ([`impersonation.md`](impersonation.md)). |
+| `GET /app/me` | `200 {"account": {id, kind, email, display_name, locale, theme, active_org_id, impersonator_id}}`, `401 unauthenticated` without a valid session. `impersonator_id` is null outside an impersonation. |
+| `POST /app/auth/reauth`, `POST /app/auth/impersonation/stop` | Re-authentication and the end of an impersonation: [`impersonation.md`](impersonation.md). |
 
 Routes are registered through `authz.Registry` (see [`authz.md`](authz.md)),
 which wraps them in `Service.RequireSession`; handlers read the actor with
@@ -98,8 +99,9 @@ Unset, every user behind the proxy shares one bucket.
 ## Audit
 
 `auth.login`, `auth.logout`, `auth.login_failed` (meta `{reason}`: `unknown_account`,
-`no_password`, `bad_hash`, `bad_password`, `inactive`) and `auth.admin_seeded`, all with
-`org_id` NULL. A failed attempt is audited even if the client disconnects mid-request. Meta holds IDs and codes only: never the email tried, the
+`no_password`, `bad_hash`, `bad_password`, `inactive`), `auth.reauthenticated`,
+`auth.reauth_failed` and `auth.admin_seeded`, all with `org_id` NULL
+(`impersonation.*` rows carry the org). A failed attempt is audited even if the client disconnects mid-request. Meta holds IDs and codes only: never the email tried, the
 password or the IP.
 
 ## Seeding the platform admin

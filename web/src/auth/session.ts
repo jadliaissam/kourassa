@@ -13,6 +13,8 @@ export interface Account {
   locale: 'fr' | 'ar'
   theme: 'system' | 'light' | 'dark'
   active_org_id: string | null
+  /** Set during a read-only impersonation: the platform admin behind it (the banner shows). */
+  impersonator_id?: string | null
 }
 
 interface AccountResponse {
@@ -36,9 +38,7 @@ export const meQuery = queryOptions({
 
 export async function login(queryClient: QueryClient, email: string, password: string): Promise<Account> {
   const { account } = await api.post<AccountResponse>('/app/auth/login', { email, password })
-  // Nothing cached under the previous identity may leak into the new one.
-  queryClient.clear()
-  queryClient.setQueryData(meQuery.queryKey, account)
+  switchIdentity(queryClient, account)
   return account
 }
 
@@ -53,8 +53,23 @@ export async function logout(queryClient: QueryClient): Promise<void> {
 
 /** Drops every cached query and marks the visitor anonymous. */
 export function forgetSession(queryClient: QueryClient) {
-  queryClient.clear()
-  queryClient.setQueryData(meQuery.queryKey, null)
+  switchIdentity(queryClient, null)
+}
+
+/**
+ * Nothing cached under the previous identity may leak into the new one
+ * (login, logout, impersonation start and stop). The /me query is updated in
+ * place rather than dropped: components that stay mounted across the switch
+ * (the impersonation banner above every page) keep observing it.
+ */
+export function switchIdentity(queryClient: QueryClient, account: Account | null) {
+  queryClient.getMutationCache().clear()
+  // A /me fetch still in flight belongs to the old identity: it must not
+  // land on top of the new value (and bring a signed-out account back).
+  void queryClient.cancelQueries({ queryKey: meQuery.queryKey, exact: true })
+  // Exactly ['me']: ['me', 'orgs'], ['me', 'sessions']… belong to the old identity.
+  queryClient.removeQueries({ predicate: (q) => !(q.queryKey.length === 1 && q.queryKey[0] === meQuery.queryKey[0]) })
+  queryClient.setQueryData(meQuery.queryKey, account)
 }
 
 /** Landing page per role. Students get their workspace in M1. */

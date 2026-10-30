@@ -44,7 +44,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/admin/audit", authz.Platform, s.read(s.auditLog))
 }
 
-type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error
+type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error
 
 func (s *Service) run(act authz.Action, h handler) httpx.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) error {
@@ -54,7 +54,7 @@ func (s *Service) run(act authz.Action, h handler) httpx.HandlerFunc {
 		}
 		scope := a.Scope()
 		scope.ReadOnly = !act.IsWrite()
-		return db.InTx(r.Context(), s.pool, scope, func(tx pgx.Tx) error { return h(w, r, a, dbq.New(tx)) })
+		return db.InTx(r.Context(), s.pool, scope, func(tx pgx.Tx) error { return h(w, r, a, tx) })
 	}
 }
 
@@ -112,7 +112,8 @@ func limit(r *http.Request) (int, error) {
 }
 
 // list answers GET /app/admin/professors?q=&status=active|disabled|all&cursor=&limit=.
-func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.Actor, q *dbq.Queries) error {
+func (s *Service) list(w http.ResponseWriter, r *http.Request, _ auth.Actor, tx pgx.Tx) error {
+	q := dbq.New(tx)
 	qs := r.URL.Query()
 	status := qs.Get("status")
 	if status == "" {
@@ -193,7 +194,8 @@ func (s *Service) professor(r *http.Request, q *dbq.Queries) (dbq.Account, error
 
 // get answers GET /app/admin/professors/{id}: the professor, their orgs and
 // the open invites for their address.
-func (s *Service) get(w http.ResponseWriter, r *http.Request, _ auth.Actor, q *dbq.Queries) error {
+func (s *Service) get(w http.ResponseWriter, r *http.Request, _ auth.Actor, tx pgx.Tx) error {
+	q := dbq.New(tx)
 	p, err := s.professor(r, q)
 	if err != nil {
 		return err
@@ -231,7 +233,8 @@ func (s *Service) setStatus(status string) handler {
 	if status == "disabled" {
 		action = "professor.deactivated"
 	}
-	return func(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	return func(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+		q := dbq.New(tx)
 		p, err := s.professor(r, q)
 		if err != nil {
 			return err
@@ -252,11 +255,16 @@ func (s *Service) setStatus(status string) handler {
 		} else {
 			meta := map[string]any{}
 			if status == "disabled" {
+				// Impersonations of the professor end too, each audited.
+				imps, err := auth.EndImpersonations(r.Context(), tx, dbq.DeleteImpersonationsEndingParams{AccountID: &p.ID}, "deactivated")
+				if err != nil {
+					return err
+				}
 				ended, err := q.DeleteAllAccountSessions(r.Context(), p.ID)
 				if err != nil {
 					return err
 				}
-				meta["sessions_ended"] = ended
+				meta["sessions_ended"] = ended + int64(imps)
 			}
 			if err := audit.Platform(r.Context(), q, a, action, "account", p.ID, meta); err != nil {
 				return err
@@ -286,7 +294,8 @@ type Entry struct {
 // auditLog answers GET /app/admin/audit?org=&actor=<email>&action=<prefix>&from=&to=&cursor=&limit=.
 // from/to are RFC 3339 instants (the console sends the bounds of the chosen
 // days); an unknown actor email gives an empty page.
-func (s *Service) auditLog(w http.ResponseWriter, r *http.Request, _ auth.Actor, q *dbq.Queries) error {
+func (s *Service) auditLog(w http.ResponseWriter, r *http.Request, _ auth.Actor, tx pgx.Tx) error {
+	q := dbq.New(tx)
 	qs := r.URL.Query()
 	lim, err := limit(r)
 	if err != nil {

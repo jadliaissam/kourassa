@@ -13,10 +13,65 @@ import (
 	"github.com/google/uuid"
 )
 
+const createImpersonationSession = `-- name: CreateImpersonationSession :one
+INSERT INTO sessions (id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason,
+                      parent_session_id, ip, user_agent, last_used_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7,
+        $8, $9, $10, $11)
+RETURNING id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason, ip, user_agent, created_at, last_used_at, reauthenticated_at, parent_session_id
+`
+
+type CreateImpersonationSessionParams struct {
+	ID              uuid.UUID
+	AccountID       uuid.UUID
+	TokenHash       []byte
+	ExpiresAt       time.Time
+	ActiveOrgID     *uuid.UUID
+	ImpersonatorID  *uuid.UUID
+	Reason          *string
+	ParentSessionID *uuid.UUID
+	Ip              *netip.Addr
+	UserAgent       *string
+	Now             time.Time
+}
+
+func (q *Queries) CreateImpersonationSession(ctx context.Context, arg CreateImpersonationSessionParams) (Session, error) {
+	row := q.db.QueryRow(ctx, createImpersonationSession,
+		arg.ID,
+		arg.AccountID,
+		arg.TokenHash,
+		arg.ExpiresAt,
+		arg.ActiveOrgID,
+		arg.ImpersonatorID,
+		arg.Reason,
+		arg.ParentSessionID,
+		arg.Ip,
+		arg.UserAgent,
+		arg.Now,
+	)
+	var i Session
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.TokenHash,
+		&i.ExpiresAt,
+		&i.ActiveOrgID,
+		&i.ImpersonatorID,
+		&i.ImpersonationReason,
+		&i.Ip,
+		&i.UserAgent,
+		&i.CreatedAt,
+		&i.LastUsedAt,
+		&i.ReauthenticatedAt,
+		&i.ParentSessionID,
+	)
+	return i, err
+}
+
 const createSession = `-- name: CreateSession :one
 INSERT INTO sessions (id, account_id, token_hash, expires_at, active_org_id, ip, user_agent, last_used_at)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-RETURNING id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason, ip, user_agent, created_at, last_used_at
+RETURNING id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason, ip, user_agent, created_at, last_used_at, reauthenticated_at, parent_session_id
 `
 
 type CreateSessionParams struct {
@@ -54,6 +109,8 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (S
 		&i.UserAgent,
 		&i.CreatedAt,
 		&i.LastUsedAt,
+		&i.ReauthenticatedAt,
+		&i.ParentSessionID,
 	)
 	return i, err
 }
@@ -103,6 +160,90 @@ func (q *Queries) DeleteExpiredSessions(ctx context.Context, now time.Time) (int
 	return result.RowsAffected(), nil
 }
 
+const deleteImpersonationSession = `-- name: DeleteImpersonationSession :one
+DELETE FROM sessions WHERE id = $1 AND impersonator_id IS NOT NULL
+RETURNING id, account_id, impersonator_id, active_org_id
+`
+
+type DeleteImpersonationSessionRow struct {
+	ID             uuid.UUID
+	AccountID      uuid.UUID
+	ImpersonatorID *uuid.UUID
+	ActiveOrgID    *uuid.UUID
+}
+
+// Stop: only an impersonation session. The row says which org and admin
+// (the request's actor may have lost the org scope meanwhile).
+func (q *Queries) DeleteImpersonationSession(ctx context.Context, id uuid.UUID) (DeleteImpersonationSessionRow, error) {
+	row := q.db.QueryRow(ctx, deleteImpersonationSession, id)
+	var i DeleteImpersonationSessionRow
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.ImpersonatorID,
+		&i.ActiveOrgID,
+	)
+	return i, err
+}
+
+const deleteImpersonationsEnding = `-- name: DeleteImpersonationsEnding :many
+DELETE FROM sessions s
+WHERE s.impersonator_id IS NOT NULL AND (
+     s.parent_session_id = $1
+  OR s.parent_session_id IN (SELECT p.id FROM sessions p WHERE p.token_hash = $2)
+  OR s.impersonator_id = $3
+  OR s.account_id = $4)
+RETURNING s.id, s.account_id, s.impersonator_id, s.active_org_id
+`
+
+type DeleteImpersonationsEndingParams struct {
+	ParentID        *uuid.UUID
+	ParentTokenHash []byte
+	ImpersonatorID  *uuid.UUID
+	AccountID       *uuid.UUID
+}
+
+type DeleteImpersonationsEndingRow struct {
+	ID             uuid.UUID
+	AccountID      uuid.UUID
+	ImpersonatorID *uuid.UUID
+	ActiveOrgID    *uuid.UUID
+}
+
+// The impersonation sessions a session end takes with it, deleted first so
+// each can be audited (the parent's ON DELETE CASCADE would end them
+// silently): children of a parent session (by id or token hash), those an
+// admin started, or those acting as an account. NULL criteria match nothing.
+func (q *Queries) DeleteImpersonationsEnding(ctx context.Context, arg DeleteImpersonationsEndingParams) ([]DeleteImpersonationsEndingRow, error) {
+	rows, err := q.db.Query(ctx, deleteImpersonationsEnding,
+		arg.ParentID,
+		arg.ParentTokenHash,
+		arg.ImpersonatorID,
+		arg.AccountID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DeleteImpersonationsEndingRow
+	for rows.Next() {
+		var i DeleteImpersonationsEndingRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.ImpersonatorID,
+			&i.ActiveOrgID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteOtherAccountSessions = `-- name: DeleteOtherAccountSessions :execrows
 DELETE FROM sessions
 WHERE id <> $1 AND ((account_id = $2 AND impersonator_id IS NULL) OR impersonator_id = $2)
@@ -137,12 +278,14 @@ func (q *Queries) DeleteSession(ctx context.Context, id uuid.UUID) (int64, error
 
 const deleteSessionByTokenHash = `-- name: DeleteSessionByTokenHash :one
 DELETE FROM sessions WHERE token_hash = $1
-RETURNING id, account_id
+RETURNING id, account_id, impersonator_id, active_org_id
 `
 
 type DeleteSessionByTokenHashRow struct {
-	ID        uuid.UUID
-	AccountID uuid.UUID
+	ID             uuid.UUID
+	AccountID      uuid.UUID
+	ImpersonatorID *uuid.UUID
+	ActiveOrgID    *uuid.UUID
 }
 
 // Logout by token, regardless of the account's state, so a disabled account's
@@ -150,12 +293,17 @@ type DeleteSessionByTokenHashRow struct {
 func (q *Queries) DeleteSessionByTokenHash(ctx context.Context, tokenHash []byte) (DeleteSessionByTokenHashRow, error) {
 	row := q.db.QueryRow(ctx, deleteSessionByTokenHash, tokenHash)
 	var i DeleteSessionByTokenHashRow
-	err := row.Scan(&i.ID, &i.AccountID)
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.ImpersonatorID,
+		&i.ActiveOrgID,
+	)
 	return i, err
 }
 
 const getSessionByTokenHash = `-- name: GetSessionByTokenHash :one
-SELECT id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason, ip, user_agent, created_at, last_used_at FROM sessions WHERE token_hash = $1 AND expires_at > $2
+SELECT id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason, ip, user_agent, created_at, last_used_at, reauthenticated_at, parent_session_id FROM sessions WHERE token_hash = $1 AND expires_at > $2
 `
 
 type GetSessionByTokenHashParams struct {
@@ -178,12 +326,14 @@ func (q *Queries) GetSessionByTokenHash(ctx context.Context, arg GetSessionByTok
 		&i.UserAgent,
 		&i.CreatedAt,
 		&i.LastUsedAt,
+		&i.ReauthenticatedAt,
+		&i.ParentSessionID,
 	)
 	return i, err
 }
 
 const listAccountSessions = `-- name: ListAccountSessions :many
-SELECT id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason, ip, user_agent, created_at, last_used_at FROM sessions
+SELECT id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason, ip, user_agent, created_at, last_used_at, reauthenticated_at, parent_session_id FROM sessions
 WHERE account_id = $1 AND impersonator_id IS NULL AND expires_at > $2
 ORDER BY last_used_at DESC, id
 LIMIT 50
@@ -217,6 +367,8 @@ func (q *Queries) ListAccountSessions(ctx context.Context, arg ListAccountSessio
 			&i.UserAgent,
 			&i.CreatedAt,
 			&i.LastUsedAt,
+			&i.ReauthenticatedAt,
+			&i.ParentSessionID,
 		); err != nil {
 			return nil, err
 		}
@@ -226,6 +378,26 @@ func (q *Queries) ListAccountSessions(ctx context.Context, arg ListAccountSessio
 		return nil, err
 	}
 	return items, nil
+}
+
+const markSessionReauthenticated = `-- name: MarkSessionReauthenticated :execrows
+UPDATE sessions SET reauthenticated_at = $1
+WHERE id = $2 AND impersonator_id IS NULL
+`
+
+type MarkSessionReauthenticatedParams struct {
+	At *time.Time
+	ID uuid.UUID
+}
+
+// Re-authentication (password now, Google later): the account proved its
+// identity again on this session. Not on an impersonation session.
+func (q *Queries) MarkSessionReauthenticated(ctx context.Context, arg MarkSessionReauthenticatedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markSessionReauthenticated, arg.At, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setSessionActiveOrg = `-- name: SetSessionActiveOrg :execrows
@@ -244,6 +416,26 @@ func (q *Queries) SetSessionActiveOrg(ctx context.Context, arg SetSessionActiveO
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const spendSessionReauth = `-- name: SpendSessionReauth :one
+UPDATE sessions SET reauthenticated_at = NULL
+WHERE id = $1 AND impersonator_id IS NULL AND reauthenticated_at > $2
+RETURNING expires_at
+`
+
+type SpendSessionReauthParams struct {
+	ID    uuid.UUID
+	Since *time.Time
+}
+
+// Spends a re-authentication newer than @since (one per impersonation start):
+// no row means none is fresh.
+func (q *Queries) SpendSessionReauth(ctx context.Context, arg SpendSessionReauthParams) (time.Time, error) {
+	row := q.db.QueryRow(ctx, spendSessionReauth, arg.ID, arg.Since)
+	var expires_at time.Time
+	err := row.Scan(&expires_at)
+	return expires_at, err
 }
 
 const touchSession = `-- name: TouchSession :one

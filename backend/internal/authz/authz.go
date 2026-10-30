@@ -5,6 +5,9 @@
 package authz
 
 import (
+	"context"
+	"log/slog"
+
 	"github.com/google/uuid"
 
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
@@ -76,6 +79,19 @@ func Guard(a auth.Actor, access Access, write, impersonationWrite bool) error {
 		return httpx.Forbidden(CodeReadOnlyImpersonation)
 	}
 	return nil
+}
+
+// ReadOnlyRefusal turns a write Postgres refused in an impersonation's READ
+// ONLY transaction (httpx.IsReadOnlyTx) into the impersonation 403, logged as
+// the bug it is; any other error, or another actor, is returned unchanged
+// (httpx then answers the neutral read_only). The registry and the WebSocket
+// dispatcher both run it on their handler's error.
+func ReadOnlyRefusal(ctx context.Context, a auth.Actor, where string, err error) error {
+	if err == nil || !a.Impersonating() || !httpx.IsReadOnlyTx(err) {
+		return err
+	}
+	slog.ErrorContext(ctx, "write in an impersonation's read-only transaction", "where", where, "err", err)
+	return httpx.Forbidden(CodeReadOnlyImpersonation)
 }
 
 // Category is what kind of data a resource is, which decides who owns it.

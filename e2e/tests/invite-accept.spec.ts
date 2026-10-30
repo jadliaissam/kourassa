@@ -1,38 +1,7 @@
-import { expect, test, type Page } from '@playwright/test'
-import { readdirSync, readFileSync } from 'node:fs'
-import { join } from 'node:path'
-import { ensureOrg, requireAdminEnv, signIn } from './helpers'
-
-// The invite link travels by email, so this journey needs a mail catcher: the
-// API with MAILER=dir and E2E_MAIL_DIR pointing at its MAILER_DIR (local runs,
-// docs/specs/invites.md). Against production (real SMTP) it is skipped.
-const mailDir = process.env.E2E_MAIL_DIR
+import { expect, test } from '@playwright/test'
+import { ensureOrg, invite, mailDir, requireAdminEnv, signIn } from './helpers'
 
 test.beforeAll(requireAdminEnv)
-
-const seen = new Set<string>()
-
-/** The token of a new invite email to `to` (one not read before), waiting for the worker to send it. */
-async function inviteToken(to: string): Promise<string> {
-  for (let i = 0; i < 50; i++) {
-    for (const f of readdirSync(mailDir!).filter((f) => f.endsWith('.json') && !f.startsWith('.') && !seen.has(f)).sort()) {
-      const mail = JSON.parse(readFileSync(join(mailDir!, f), 'utf8')) as { to: string; template: string; text: string }
-      const m = /\/invite#([A-Za-z0-9_-]+)/.exec(mail.text)
-      if (mail.to === to && mail.template === 'invite' && m) {
-        seen.add(f)
-        return m[1]!
-      }
-    }
-    await new Promise((r) => setTimeout(r, 200))
-  }
-  throw new Error(`no new invite email to ${to}`)
-}
-
-async function invite(admin: Page, orgId: string, email: string) {
-  const res = await admin.request.post(`/app/admin/orgs/${orgId}/invites`, { data: { email, locale: 'fr' } })
-  expect(res.status()).toBe(201)
-  return inviteToken(email)
-}
 
 test('a professor accepts an invite, joins a second org and switches between them', async ({ page, browser }) => {
   test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir)')

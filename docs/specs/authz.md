@@ -43,15 +43,18 @@ An impersonation session (`sessions.impersonator_id` set, M0-T20) resolves to an
 `auth.Actor` of the **impersonated** account with `ImpersonatorID` set
 (`Actor.Impersonating()`). `Guard` and `Authorize` refuse every write for such an
 actor with `403 read_only_impersonation`; the only exceptions are routes
-registered with `authz.AllowDuringImpersonation()` (none yet; logout is
-`Public`). "Reads that write" (lazily starting an attempt, marking something
+registered with `authz.AllowDuringImpersonation()` (only
+`POST /app/auth/impersonation/stop`; logout is `Public`). Start, stop, the
+re-authentication and the banner: `docs/specs/impersonation.md`. "Reads that write" (lazily starting an attempt, marking something
 read) are writes: a handler that does that must be a mutating route, or call
 `Authorize(..., Update)` before writing.
 
 As a backstop in the database, `Actor.Scope()` sets `db.Scope.ReadOnly` for an
 impersonating actor, so `db.InTx` opens a `READ ONLY` transaction and Postgres
 rejects any write (SQLSTATE 25006), including a "read that writes" that slipped
-past the route classification. Anything legitimately written during
+past the route classification; `httpx.Handle` and the WS dispatcher answer it
+`403 read_only_impersonation` through `authz.ReadOnlyRefusal` (logged as an error;
+the neutral `403 read_only` for an actor that is not impersonating). Anything legitimately written during
 impersonation (the audit trail of the support session, M0-T20) uses its own
 non-read-only scope. An impersonation session never slides: it ends at its fixed
 expiry.
