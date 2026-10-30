@@ -149,8 +149,9 @@ Tasks registered now (`cmd/kourassa/background.go`):
 | `sessions.purge_expired` | 1 h | `DELETE FROM sessions WHERE expires_at <= now` |
 | `jobs.bury_expired` | 1 min | dead-letter jobs whose last attempt's lease expired |
 | `jobs.prune_dead` | 1 h | delete dead jobs older than 30 days |
+| `ws.dedupe_prune` | 1 h | delete WebSocket dedupe acks older than 24 h (`docs/specs/realtime.md`) |
 
-Later tasks (ROADMAP: `ws_dedupe` TTL, event pruning, attendance auto-close,
+Later tasks (ROADMAP: event pruning, attendance auto-close,
 quiz auto-submit) register here. A task that touches org-scoped tables must
 open its own `db.InTx` with the right scope per org; the sweeper itself has no
 scope.

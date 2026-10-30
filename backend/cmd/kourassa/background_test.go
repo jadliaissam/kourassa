@@ -17,6 +17,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
+	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
 )
 
@@ -27,7 +28,8 @@ func TestMain(m *testing.M) { testdb.Main(m) }
 func TestBackgroundRunsAndStops(t *testing.T) {
 	owner, api := testdb.NewAPI(t)
 	ctx := context.Background()
-	bg, err := newBackground(api, api, mailer.Log{}, auth.New(config.Default(), api))
+	authn := auth.New(config.Default(), api)
+	bg, err := newBackground(api, api, mailer.Log{}, authn, realtime.New(api, authn, nil, realtime.Options{}))
 	if err != nil {
 		t.Fatal(err)
 	}
