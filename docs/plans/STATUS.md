@@ -34,7 +34,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M0-T06 | Design tokens + UI kit base + layouts | done 2026-10-29 (PR #9) |
 | M0-T07 | i18n + RTL + Arabic font + time formatting | done 2026-10-30 (PR #12); Arabic font Cairo picked (PR #17); owner review of the Arabic copy and screenshots still open |
 | M0-T08 | Frontend app wiring + login screen | done 2026-10-30 (PR #16) |
-| M0-T08a | Visual refresh: smsgate look, palette and motion | todo |
+| M0-T08a | Visual refresh: smsgate look, palette and motion | done 2026-10-30 (PR #19); owner review of the deployed pages open |
 | M0-T09 | Jobs queue + sweeper + mailer | done 2026-10-30 (PRs #13, #14); live delivery check waits for G4 + G7 |
 | M0-T10 | Orgs + org settings (admin) | todo |
 | M0-T11 | Academic years + semesters | todo |

@@ -307,16 +307,17 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] Playwright login journey (`e2e/tests/login.spec.ts`; secrets `E2E_ADMIN_EMAIL`/`E2E_ADMIN_PASSWORD`).
   - [x] `returnTo` is honored after login (Vitest + Playwright: `/admin?from=e2e` → login → back).
 
-**M0-T08a Visual refresh: smsgate look, palette and motion** · Depends: T06, T08 · *(owner requirement, Round 73)*
+✅ **M0-T08a Visual refresh: smsgate look, palette and motion** · Depends: T06, T08 · *(owner requirement, Round 73)* — done 2026-10-30 (PR #19)
 - Scope:
   - Palette and shadows from smsgate (`../smsgate/web/src/index.css`) behind the existing semantic aliases, light and dark; contrast tests still pass.
   - Motion tokens and keyframes in `@theme` (fade, pop, slide, toast, shimmer, step-in, success-pop, flash); kit components get press, hover, focus and enter/exit animations through Tailwind utilities only, with reduced-motion resets.
   - Login and admin screens polished to the new look; the login subtitle is removed (owner request).
   - A Vitest guard: no JS animation library, no inline `style` animation, and every motion utility has a reduced-motion counterpart.
+- Deviations (M0-T08a review): new aliases `brand-strong` (gradient end) and `accent` (brand-colored text; `brand` is now the fill in both themes); status scales named `emerald`/`amber`/`rose`; enter animations fill `backwards`; the motion guard checks each class string on its own; `success-pop` and `flash` are defined for later screens; links styled as buttons share `ui/button-styles.ts`. Spec: `docs/specs/design.md`. Reviewed by a separate agent (nothing blocking; should-fix items fixed before merge).
 - Accept:
-  - Owner reviews the deployed login and admin pages in light and dark.
-  - Motion guard and tokens test fail on a deliberate violation (tried once, reverted).
-  - Bundle stays within budget.
+  - [ ] Owner reviews the deployed login and admin pages in light and dark. Open.
+  - [x] Motion guard and tokens test fail on a deliberate violation (2026-10-30: `animate-pop-in bg-ink-500` in Badge turned both red; reverted).
+  - [x] Bundle stays within budget (shell JS 118.4 KB, CSS 7.9 KB gzip). Deployed 2026-10-30 at `367cf70`; e2e 4/4.
 
 ✅ **M0-T09 Jobs queue + sweeper + mailer** · Depends: T03 · Needs: G7 + G4 for the live check (log mailer until then) — done 2026-10-30 (PRs #13, #14)
 - Scope:
