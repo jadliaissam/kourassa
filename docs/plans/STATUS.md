@@ -55,7 +55,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 ## M1 — Classes + QR attendance (`pilot-v0.2`, checkpoint `pilot-v0.2-rc1` after M1-T15)
 | ID | Task | Status |
 |---|---|---|
-| M1-T01 | Courses (shell) | review |
+| M1-T01 | Courses (shell) | done 2026-10-30 (PR #48) |
 | M1-T01a | App header + collapsible sidebar (Round 80) | todo |
 | M1-T02 | Classes + class page shell | todo |
 | M1-T03 | Groups + members + Students tab | todo |

@@ -496,13 +496,13 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - [ ] Student self-service export and deletion request (7-day grace). Professors send feedback. The landing page is live.
 - [ ] 300-simultaneous check-in load test recorded. Ramadan time-zone tests green.
 
-🔄 **M1-T01 Courses (shell)** · Depends: M0 (Round 79: started while M0-T15/T22/T24 wait on the owner)
+✅ **M1-T01 Courses (shell)** · Depends: M0 (Round 79: started while M0-T15/T22/T24 wait on the owner) — done 2026-10-30 (PR #48)
 - Scope:
   - `courses` (professor-owned, owner-RLS): title, description, language.
   - Courses screen (list, create, edit) next to Classes.
 - Accept:
-  - Owner RLS test: another professor and the admin outside impersonation can't read it.
-  - Playwright creates a course.
+  - [x] Owner RLS test: another professor and the admin outside impersonation can't read it.
+  - [x] Playwright creates a course (`courses.spec.ts`, run locally with the mail catcher; skipped in production e2e, which has admin credentials only).
 - *(Moved from M2 because a class requires a course at creation; issue 3.)*
 
 **M1-T01a App header + collapsible sidebar** · Depends: M0-T08a · *(owner requirement, Round 80)*
