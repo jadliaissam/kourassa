@@ -46,7 +46,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M0-T17 | WS hub core | done 2026-10-30 (PR #34; flaky sweeper test fixed in PR #35) |
 | M0-T18 | Stored events (class/user topics) | done 2026-10-30 (PR #37) |
 | M0-T19 | Frontend socket client | done 2026-10-30 (PR #39) |
-| M0-T20 | Read-only impersonation | doing |
+| M0-T20 | Read-only impersonation | done 2026-10-30 (PR #40); impersonation e2e needs the mail catcher (skipped in production) |
 | M0-T21 | Files service (R2) | doing (production waits for G6) |
 | M0-T22 | Backups + restore drill | todo |
 | M0-T23 | Admin home | todo |

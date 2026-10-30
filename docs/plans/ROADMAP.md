@@ -429,16 +429,16 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] Killing the server connection shows the banner, and on reconnect state is resumed.
   - [x] Vitest with a mock socket.
 
-**M0-T20 Read-only impersonation** · Depends: T16, T17
+✅ **M0-T20 Read-only impersonation** · Depends: T16, T17 — done 2026-10-30 (PR #40)
 - Scope:
   - Start with a required reason and a fresh re-authentication (password or Google, within the last 5 minutes; Round 66), and stop.
   - Impersonation session flag; REST + WS write allow-list (blocks "reads that write"); banner in the UI.
   - Academic reads are allowed only inside impersonation.
   - Audit start and stop.
 - Accept:
-  - The impersonation suite proves every mutating REST route and WS write type is rejected.
-  - Outside impersonation, academic reads return 403/404.
-  - The banner is visible.
+  - [x] The impersonation suite proves every mutating REST route and WS write type is rejected.
+  - [x] Outside impersonation, academic reads return 403/404.
+  - [x] The banner is visible.
 
 **M0-T21 Files service (R2)** · Depends: T05 · Needs: G6
 - Scope:
