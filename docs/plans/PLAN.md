@@ -1258,3 +1258,6 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 - **User:** "after editing an item you must redirect to the details page of that item, use ths as a global rule for all management CRUs untless it stated otherwise, also afterr creating a new itemm user should be redirect to the list with no filters, if you create an element you should redirect to list without filters and if you delete an item redirect to list without filters"
 - **Decision:** edit → the item's detail page; create → its list without filters; delete → its list without filters; for every management CRUD screen unless a task says otherwise. **Applied:** ROADMAP §2.7; org creation now returns to the unfiltered orgs list (it opened the new org); academic years and semesters follow it (M0-T11).
 
+## Round 76 — Tasks in parallel
+- **User:** "start in parallel" (after asking whether M0-T19 depends on M0-T18 — it does — and about M0-T20/T21).
+- **Decision:** M0-T19, M0-T20 and M0-T21 are built at the same time, each by its own agent in its own git worktree; review, PR, merge and deploy stay one task at a time, in order. Migrations are numbered up front per task (00012 for M0-T20, 00013 for M0-T21). M0-T21 is built and tested against MinIO; its production checks wait for G6.

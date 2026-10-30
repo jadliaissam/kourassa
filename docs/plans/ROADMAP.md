@@ -412,11 +412,13 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept:
   - [x] WS protocol tests (topic authorization, idempotent ack, slow consumer, rate limit) are green on CI (`internal/realtime/hub_test.go`; main CI run for `e928cb1`; deploy smoke: `/app/ws` reaches the API on production).
 
-**M0-T18 Stored events (class/user topics)** · Depends: T17, T09
+✅ **M0-T18 Stored events (class/user topics)** · Depends: T17, T09 — done 2026-10-30 (PR #37)
 - Scope:
   - `events` + `topic_seq`, outbox helper used inside service transactions, one coalesced `NOTIFY` per transaction.
   - Listener with resync after a LISTEN outage, resume from `last_seq`, `resync` beyond the window, 7-day prune task.
-- Accept: protocol tests (resume, gap → resync, NOTIFY coalescing, no lost events across a listener restart) are green.
+- Deviations (M0-T18 review): the NOTIFY carries the transaction's topic names (or `*` past 7900 bytes), not event ids (§2.5); after a LISTEN outage the listener catches up every subscribed topic instead of sending resync; each connection has a pump that sends stored events at the socket's pace and reads a burst over 256 events (or a lagging topic) from the database itself, so bursts never close the socket with 4000; resume acks `{resync, ignored}` first, then replays (client rule in `docs/specs/realtime.md`); `Emit` holds the topic's row lock until commit, so services emit last and in sorted topic order; `events.created_at` is `clock_timestamp()`. Migration 00011. Reviewed by a separate agent (one blocking item — bursts over the send queue closed the socket — and the should-fix items fixed before merge).
+- Accept:
+  - [x] Protocol tests (resume, gap → resync, NOTIFY coalescing, no lost events across a listener restart) are green (`internal/realtime/events_test.go`, plus bursts larger than the send queue, live hole, concurrent emitters, `*`; main CI run for `7c5c2e9`, deployed).
 
 **M0-T19 Frontend socket client** · Depends: T18, T08
 - Scope:
