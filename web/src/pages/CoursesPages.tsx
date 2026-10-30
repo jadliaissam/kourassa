@@ -2,6 +2,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { useState, type FormEvent } from 'react'
 import { BackLink, FormError } from '../admin/period-ui'
+import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
@@ -228,7 +229,11 @@ export function CoursePage() {
       {course.isPending ? (
         <SkeletonText testId="course-loading" lines={4} />
       ) : course.isError ? (
-        <EmptyState testId="course-missing" icon="grades" title={t('course.missing')} />
+        isApiError(course.error) && course.error.status === 404 ? (
+          <EmptyState testId="course-missing" icon="grades" title={t('course.missing')} />
+        ) : (
+          <FormError testId="course-error" message={t(errorMessageKey(course.error))} />
+        )
       ) : (
         <CourseDetail key={course.data.id} course={course.data} />
       )}

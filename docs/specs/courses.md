@@ -4,7 +4,7 @@ Code: `backend/internal/courses`, migration `00014_courses.sql`, queries `intern
 
 ## Data
 - `courses(id, owner_id, title, description, language, created_at, updated_at)`: professor-owned, no `org_id` (ROADMAP 2.2). One course feeds classes in any of the professor's orgs (M1-T02 links them). `syllabus_md` comes with M2.
-- Title 1–200 characters (trimmed, no control characters); description up to 5000 (newlines allowed, CRLF stored as LF); `language` is the teaching language: `fr`, `ar` or `en`.
+- Title 1–200 characters (trimmed, no control or format characters such as bidi overrides); description up to 5000 (newlines allowed, CRLF and CR stored as LF); `language` is the teaching language: `fr`, `ar` or `en`.
 - **Owner RLS** (`app_enable_owner_rls`): only `owner_id = app_account_id()` reads or writes. Another professor, a student and the platform admin (in any scope) see nothing; the admin reads a course only by impersonating its owner. `kourassa_app` has `SELECT, INSERT` and `UPDATE (title, description, language, updated_at)`: no delete, no owner change.
 
 ## API (Professor)

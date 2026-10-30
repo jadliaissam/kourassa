@@ -58,6 +58,7 @@
   "audit.empty": "Aucune entrée pour ces filtres",
   "audit.family.academic_year": "Années universitaires",
   "audit.family.auth": "Connexion et mots de passe",
+  "audit.family.course": "Cours",
   "audit.family.impersonation": "Consultations en lecture seule",
   "audit.family.invite": "Invitations",
   "audit.family.org": "Établissements",

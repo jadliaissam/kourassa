@@ -66,6 +66,7 @@
   "audit.empty": "لا توجد أي مدخلات لهذه المرشحات",
   "audit.family.academic_year": "السنوات الجامعية",
   "audit.family.auth": "الدخول وكلمات المرور",
+  "audit.family.course": "المقررات",
   "audit.family.impersonation": "التصفح للقراءة فقط",
   "audit.family.invite": "الدعوات",
   "audit.family.org": "المؤسسات",

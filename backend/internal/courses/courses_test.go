@@ -91,18 +91,19 @@ func TestCourseJourney(t *testing.T) {
 	for _, c := range []struct{ body, code string }{
 		{`{"title":"  ","language":"fr"}`, "invalid_title"},
 		{`{"title":"Algo","language":"de"}`, "invalid_language"},
+		{`{"title":"Algo\u202e","language":"fr"}`, "invalid_title"},
 		{fmt.Sprintf(`{"title":"Algo","language":"fr","description":%q}`, strings.Repeat("a", 5001)), "invalid_description"},
 	} {
 		if rec := f.do("POST", "/app/courses", c.body, a); rec.Code != http.StatusBadRequest || errCode(rec) != c.code {
 			t.Errorf("%s: %d %s", c.code, rec.Code, rec.Body)
 		}
 	}
-	rec := f.do("POST", "/app/courses", `{"title":" Algorithmique ","description":"Tri\r\net graphes","language":"fr"}`, a)
+	rec := f.do("POST", "/app/courses", `{"title":" Algorithmique ","description":"Tri\r\net\rgraphes","language":"fr"}`, a)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body)
 	}
 	c := decode[one](t, rec).Course
-	if c.Title != "Algorithmique" || c.Description != "Tri\net graphes" || c.Language != "fr" {
+	if c.Title != "Algorithmique" || c.Description != "Tri\net\ngraphes" || c.Language != "fr" {
 		t.Errorf("created: %+v", c)
 	}
 	if got := decode[one](t, f.do("GET", "/app/courses/"+c.ID.String(), "", a)).Course; got.ID != c.ID {
@@ -110,8 +111,8 @@ func TestCourseJourney(t *testing.T) {
 	}
 
 	// Unchanged: no write, no audit row.
-	f.do("PUT", "/app/courses/"+c.ID.String(), `{"title":"Algorithmique","description":"Tri\net graphes","language":"fr"}`, a)
-	rec = f.do("PUT", "/app/courses/"+c.ID.String(), `{"title":"Algorithmique 2","description":"Tri\net graphes","language":"ar"}`, a)
+	f.do("PUT", "/app/courses/"+c.ID.String(), `{"title":"Algorithmique","description":"Tri\net\ngraphes","language":"fr"}`, a)
+	rec = f.do("PUT", "/app/courses/"+c.ID.String(), `{"title":"Algorithmique 2","description":"Tri\net\ngraphes","language":"ar"}`, a)
 	if rec.Code != http.StatusOK || decode[one](t, rec).Course.Language != "ar" {
 		t.Fatalf("update: %d %s", rec.Code, rec.Body)
 	}

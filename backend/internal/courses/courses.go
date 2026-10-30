@@ -93,10 +93,13 @@ type input struct {
 
 func (in *input) normalize() error {
 	in.Title = strings.TrimSpace(in.Title)
-	if in.Title == "" || utf8.RuneCountInString(in.Title) > maxTitleLen || strings.ContainsFunc(in.Title, unicode.IsControl) {
+	// Control and format characters (bidi overrides such as U+202E) are
+	// refused: a title is one line shown in lists.
+	if in.Title == "" || utf8.RuneCountInString(in.Title) > maxTitleLen ||
+		strings.ContainsFunc(in.Title, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
 		return httpx.BadRequest("invalid_title", "a title of 1 to 200 characters is required")
 	}
-	in.Description = strings.TrimSpace(strings.ReplaceAll(in.Description, "\r\n", "\n"))
+	in.Description = strings.TrimSpace(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(in.Description))
 	if utf8.RuneCountInString(in.Description) > maxDescription ||
 		strings.ContainsFunc(in.Description, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' }) {
 		return httpx.BadRequest("invalid_description", "the description has at most 5000 characters")

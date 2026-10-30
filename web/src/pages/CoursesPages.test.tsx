@@ -99,3 +99,10 @@ test('a course that is not mine is a not-found message', async () => {
   renderApp('/workspace/org-a/courses/nope')
   expect(await screen.findByTestId('course-missing')).toHaveTextContent("Ce cours n'existe pas")
 })
+
+test('a server error on the course page is not a not-found message', async () => {
+  fakeApi({ account: PROF, routes: { 'GET /app/me/orgs': () => json(200, { orgs: ORGS }), 'GET /app/courses/*': () => apiError(500, 'internal') } })
+  renderApp('/workspace/org-a/courses/a')
+  expect(await screen.findByTestId('course-error')).toBeInTheDocument()
+  expect(screen.queryByTestId('course-missing')).not.toBeInTheDocument()
+})
