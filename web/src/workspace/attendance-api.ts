@@ -4,6 +4,7 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api, isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import type { MessageKey } from '../i18n/messages'
+import { attendanceKeys } from '../attendance/session-event'
 import { events } from '../realtime/registry'
 import { SocketError, type SocketClient } from '../realtime/socket'
 import type { GroupKind } from './class-members-api'
@@ -36,26 +37,13 @@ export interface SessionInput {
 
 const base = (classId: string) => `/app/classes/${encodeURIComponent(classId)}/attendance/sessions`
 
-// Under the class: switching org drops them with the rest of 'classes'.
-export const attendanceKeys = {
-  current: (classId: string) => ['classes', 'attendance', classId] as const,
-}
+export { attendanceKeys }
 
 export const currentSessionsQuery = (classId: string) =>
   queryOptions({
     queryKey: attendanceKeys.current(classId),
     queryFn: async ({ signal }) => (await api.get<{ sessions: AttendanceSession[] }>(base(classId), { signal })).sessions,
   })
-
-// A session started, planned, changed, opened, closed or deleted on another
-// screen (the professor's phone, the sweeper's auto-close): refetch the list.
-events.on('attendance.session', (event, queryClient) => {
-  const classId = event.topic.startsWith('class:') ? event.topic.slice('class:'.length) : ''
-  if (classId) void queryClient.invalidateQueries({ queryKey: attendanceKeys.current(classId) })
-  // The projector shows the session's status (closed by hand or at its end).
-  const sessionId = (event.data as { session?: string } | undefined)?.session
-  if (sessionId) void queryClient.invalidateQueries({ queryKey: projectorKey(sessionId) })
-})
 
 const refresh = (qc: QueryClient, classId: string) => qc.invalidateQueries({ queryKey: attendanceKeys.current(classId) })
 
@@ -163,7 +151,7 @@ export interface ProjectorState {
 
 const TICKER_LEN = 30
 
-export const projectorKey = (sessionId: string) => ['attendance', 'projector', sessionId] as const
+export const projectorKey = attendanceKeys.projector
 
 /**
  * The projector's state. The page refreshes it when its code's step ends

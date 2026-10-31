@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"net/http"
 	"slices"
 	"sync"
 	"time"
@@ -21,12 +22,14 @@ import (
 // conn is one socket. readLoop handles client messages in order, one at a
 // time; writeLoop owns writes; heartbeat pings and revalidates the session.
 type conn struct {
-	hub    *Hub
-	ws     *websocket.Conn
-	token  string // the session cookie, to re-resolve the session
-	ctx    context.Context
-	cancel context.CancelFunc
-	send   chan []byte
+	hub   *Hub
+	ws    *websocket.Conn
+	token string // the session cookie, to re-resolve the session
+	// upgrade is the upgrade request's address and headers (Request).
+	upgrade *http.Request
+	ctx     context.Context
+	cancel  context.CancelFunc
+	send    chan []byte
 	// stored carries stored events and resume acks from the pump (events.go)
 	// to writeLoop, at the socket's pace.
 	stored chan []byte

@@ -39,6 +39,7 @@ Code: `web/src/{api,auth,app,pages}`, routes in `web/src/router.tsx`.
 - Class page (`pages/StudentAppPages.tsx`, lazy, with Grades): back link, header (title, professor, status), groups, then the sections Présence, Supports, Notes as "Bientôt disponible" until M1-T13, M2 and M3 fill them. A pending request shows only the header and a note. Not theirs (`404`): "Classe introuvable"; a removal while on the page turns it into that live (`membership.changed` refetches the `['me', 'classes']` prefix).
 - Grades: an empty state until M3.
 - Data: `GET /app/me/classes` and `GET /app/me/classes/{id}` (`docs/specs/class-members.md`).
+- The class page's Présence section is the student's check-in (M1-T13, `docs/specs/attendance.md`); the QR deep link `/c/<session>#t=` is a public page.
 - Tests: `layouts.test.tsx` (phone tab bar), `StudentAppPages.test.tsx`; e2e `students.spec.ts` walks the class page, Grades and Me, and with `E2E_SHOTS=<dir>` saves phone and laptop screenshots in fr and ar.
 
 ## Not done yet

@@ -593,6 +593,79 @@ func (q *Queries) ListCurrentAttendanceSessions(ctx context.Context, arg ListCur
 	return items, nil
 }
 
+const myOpenSessions = `-- name: MyOpenSessions :many
+SELECT s.id, s.opened_at, s.ends_at, s.late_after_minutes,
+       coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind,
+       r.status AS record_status, r.checked_in_at AS record_checked_in_at, r.source AS record_source
+FROM class_members m
+JOIN attendance_sessions s ON s.class_id = m.class_id AND s.org_id = m.org_id
+LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
+LEFT JOIN attendance_records r ON r.session_id = s.id AND r.member_id = m.id AND r.org_id = m.org_id
+WHERE m.org_id = $1 AND m.class_id = $2 AND m.account_id = $3 AND m.status = 'active'
+  AND s.status = 'open' AND s.ends_at > $4::timestamptz
+  AND (s.group_id IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id))
+ORDER BY s.opened_at, s.id
+LIMIT 10
+`
+
+type MyOpenSessionsParams struct {
+	OrgID     uuid.UUID
+	ClassID   uuid.UUID
+	AccountID uuid.UUID
+	Now       time.Time
+}
+
+type MyOpenSessionsRow struct {
+	ID                uuid.UUID
+	OpenedAt          *time.Time
+	EndsAt            time.Time
+	LateAfterMinutes  int32
+	GroupName         string
+	GroupKind         string
+	RecordStatus      *string
+	RecordCheckedInAt *time.Time
+	RecordSource      *string
+}
+
+// A student's open sessions in one class (M1-T13): the sessions of their
+// groups (or of the whole class) that are open and not past their end, with
+// their own record when they have one. Only an active member gets any.
+func (q *Queries) MyOpenSessions(ctx context.Context, arg MyOpenSessionsParams) ([]MyOpenSessionsRow, error) {
+	rows, err := q.db.Query(ctx, myOpenSessions,
+		arg.OrgID,
+		arg.ClassID,
+		arg.AccountID,
+		arg.Now,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MyOpenSessionsRow
+	for rows.Next() {
+		var i MyOpenSessionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OpenedAt,
+			&i.EndsAt,
+			&i.LateAfterMinutes,
+			&i.GroupName,
+			&i.GroupKind,
+			&i.RecordStatus,
+			&i.RecordCheckedInAt,
+			&i.RecordSource,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const openAttendanceSession = `-- name: OpenAttendanceSession :one
 UPDATE attendance_sessions SET status = 'open', opened_at = $1::timestamptz,
   ends_at = $1::timestamptz + (ends_at - planned_for), updated_at = now()

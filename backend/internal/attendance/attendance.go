@@ -92,6 +92,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/classes/{id}/attendance/sessions/{sessionId}/open", authz.Professor, s.run(authz.Update, s.open))
 	reg.Handle("POST /app/classes/{id}/attendance/sessions/{sessionId}/close", authz.Professor, s.run(authz.Update, s.close))
 	reg.Handle("DELETE /app/classes/{id}/attendance/sessions/{sessionId}", authz.Professor, s.run(authz.Delete, s.delete))
+	reg.Handle("GET /app/me/classes/{id}/attendance", authz.Student, s.run(authz.Read, s.mine))
 	s.checkInRoutes(reg)
 }
 
