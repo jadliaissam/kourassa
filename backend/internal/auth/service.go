@@ -64,6 +64,9 @@ type Actor struct {
 	ImpersonatorID uuid.UUID
 	// ExpiresAt is when the session ends (as of this request).
 	ExpiresAt time.Time
+	// EmailVerified: the account's address is confirmed (a student must
+	// verify it before joining a class, M1-T04a).
+	EmailVerified bool
 }
 
 // Impersonating reports whether a platform admin is acting as this account.
@@ -95,6 +98,9 @@ type Service struct {
 	limiter *Limiter
 	// resetLimiter bounds forgot-password and reset requests per client IP.
 	resetLimiter *Limiter
+	// signupLimiter bounds the anonymous student routes per client IP
+	// (class lookup, signup, verification link): LOGIN_RATE_PER_MIN.
+	signupLimiter *Limiter
 	// reauthFails counts failed re-authentications per session; the one past
 	// the limit ends the session (HandleReauth).
 	reauthFails *Limiter
@@ -106,10 +112,11 @@ type Service struct {
 func New(cfg config.Config, pool *pgxpool.Pool) *Service {
 	return &Service{
 		cfg: cfg, pool: pool, now: time.Now,
-		hasher:       NewHasher(cfg.Argon2Concurrency),
-		limiter:      NewLimiter(cfg.LoginRatePerMin, time.Minute),
-		resetLimiter: NewLimiter(cfg.ResetRatePerMin, time.Minute),
-		reauthFails:  NewLimiter(MaxReauthFailures-1, ReauthFailureWindow),
+		hasher:        NewHasher(cfg.Argon2Concurrency),
+		limiter:       NewLimiter(cfg.LoginRatePerMin, time.Minute),
+		resetLimiter:  NewLimiter(cfg.ResetRatePerMin, time.Minute),
+		signupLimiter: NewLimiter(cfg.LoginRatePerMin, time.Minute),
+		reauthFails:   NewLimiter(MaxReauthFailures-1, ReauthFailureWindow),
 	}
 }
 
@@ -146,9 +153,11 @@ func hashToken(token string) []byte {
 }
 
 // Login checks the email and password of a professor or platform admin and,
-// on success, starts a session. Every failure returns ErrInvalidCredentials
-// after the same amount of hashing work, and is audited (IDs only).
-func (s *Service) Login(ctx context.Context, email, password string, c Client) (Session, Actor, error) {
+// on success, starts a session; an address with no such account is checked
+// against the students' accounts (loginStudent; org picks one of several).
+// Every failure returns ErrInvalidCredentials after hashing work, and is
+// audited (IDs only).
+func (s *Service) Login(ctx context.Context, email, password string, org uuid.UUID, c Client) (Session, Actor, error) {
 	email = strings.TrimSpace(email)
 	var acct *dbq.Account
 	err := db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) error {
@@ -163,10 +172,11 @@ func (s *Service) Login(ctx context.Context, email, password string, c Client) (
 		return Session{}, Actor{}, fmt.Errorf("find account: %w", err)
 	}
 
+	if acct == nil {
+		return s.loginStudent(ctx, email, password, org, c)
+	}
 	reason := ""
 	switch {
-	case acct == nil:
-		reason = "unknown_account"
 	case acct.PasswordHash == nil:
 		reason = "no_password"
 	}
@@ -431,7 +441,7 @@ func actorOf(a dbq.Account, activeOrg uuid.UUID) Actor {
 	}
 	return Actor{
 		AccountID: a.ID, Kind: a.Kind, Email: a.Email, DisplayName: a.DisplayName,
-		Locale: a.Locale, Theme: a.Theme, ActiveOrgID: activeOrg,
+		Locale: a.Locale, Theme: a.Theme, ActiveOrgID: activeOrg, EmailVerified: a.EmailVerifiedAt != nil,
 	}
 }
 

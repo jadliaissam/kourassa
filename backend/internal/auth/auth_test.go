@@ -629,13 +629,16 @@ func TestSeedAdmin(t *testing.T) {
 	}
 }
 
-// Students are org-scoped (M1 adds their login); the global-only lookup must
-// never find them, so a student cannot sign in through the professor endpoint.
-func TestLoginIgnoresStudents(t *testing.T) {
+// Students log in through the same endpoint (M1-T04a): an address without a
+// global account is checked against its student accounts.
+func TestLoginStudent(t *testing.T) {
 	e := newEnv(t)
 	e.account(db.RoleStudent, "s@example.test", testPassword)
-	if rec := e.login("s@example.test", testPassword); rec.Code != http.StatusUnauthorized {
-		t.Errorf("student login: %d, want 401", rec.Code)
+	if rec := e.login("s@example.test", testPassword); rec.Code != http.StatusOK {
+		t.Errorf("student login: %d, want 200", rec.Code)
+	}
+	if rec := e.login("s@example.test", "not the password"); rec.Code != http.StatusUnauthorized {
+		t.Errorf("wrong student password: %d, want 401", rec.Code)
 	}
 }
 

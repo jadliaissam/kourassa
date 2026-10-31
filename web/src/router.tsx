@@ -234,7 +234,30 @@ const joinRoute = createRoute({
     const code = typeof search.code === 'string' ? search.code.trim().toUpperCase() : ''
     return { code: /^[A-HJ-NP-Z2-9]{8}$/.test(code) ? code : undefined }
   },
-  component: lazyRouteComponent(() => import('./pages/JoinPage'), 'JoinPage'),
+  component: lazyRouteComponent(() => import('./pages/StudentPages'), 'JoinPage'),
+})
+
+// A student's signup from a join code (M1-T04a): public; a signed-in visitor
+// goes back to the join page.
+const signupRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/signup',
+  validateSearch: (search: Record<string, unknown>): { code?: string } => {
+    const code = typeof search.code === 'string' ? search.code.trim().toUpperCase() : ''
+    return { code: /^[A-HJ-NP-Z2-9]{8}$/.test(code) ? code : undefined }
+  },
+  beforeLoad: async ({ context, search }) => {
+    if (await context.queryClient.ensureQueryData(meQuery)) throw redirect({ to: '/join', search: { code: search.code } })
+  },
+  component: lazyRouteComponent(() => import('./pages/StudentPages'), 'SignupPage'),
+})
+
+// Email verification: the code (signed in) or the emailed link (#token).
+const verifyEmailRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/verify-email',
+  validateSearch: (search: Record<string, unknown>): { returnTo?: string } => ({ returnTo: safeReturnTo(search.returnTo) }),
+  component: lazyRouteComponent(() => import('./pages/StudentPages'), 'VerifyEmailPage'),
 })
 
 // The professor workspace. One guard for every page under /workspace.
@@ -364,6 +387,8 @@ const routeTree = rootRoute.addChildren([
   homeRoute,
   inviteRoute,
   joinRoute,
+  signupRoute,
+  verifyEmailRoute,
   forgotRoute,
   resetRoute,
   accountRoute,

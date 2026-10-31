@@ -1,7 +1,7 @@
 // The signed-in account: the `/app/me` query is the single source, read by the
 // route guards (beforeLoad) and the screens. `null` means anonymous.
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
-import { api, isUnauthenticated } from '../api/client'
+import { api, isApiError, isUnauthenticated } from '../api/client'
 
 export type AccountKind = 'platform_admin' | 'professor' | 'student'
 
@@ -15,6 +15,8 @@ export interface Account {
   active_org_id: string | null
   /** Set during a read-only impersonation: the platform admin behind it (the banner shows). */
   impersonator_id?: string | null
+  /** The address is confirmed (a student verifies it before joining a class). */
+  email_verified?: boolean
 }
 
 interface AccountResponse {
@@ -36,8 +38,21 @@ export const meQuery = queryOptions({
   staleTime: Infinity,
 })
 
-export async function login(queryClient: QueryClient, email: string, password: string): Promise<Account> {
-  const { account } = await api.post<AccountResponse>('/app/auth/login', { email, password })
+/** One of a student's institutions, offered when a password matched accounts in several (`choose_org`). */
+export interface OrgChoice {
+  id: string
+  name: string
+}
+
+/** The institutions of a `choose_org` answer, or null for any other error. */
+export function orgChoices(err: unknown): OrgChoice[] | null {
+  if (!isApiError(err) || err.code !== 'choose_org') return null
+  const orgs = (err.body as { orgs?: unknown } | undefined)?.orgs
+  return Array.isArray(orgs) ? (orgs as OrgChoice[]) : null
+}
+
+export async function login(queryClient: QueryClient, email: string, password: string, orgId?: string): Promise<Account> {
+  const { account } = await api.post<AccountResponse>('/app/auth/login', { email, password, org_id: orgId })
   switchIdentity(queryClient, account)
   return account
 }

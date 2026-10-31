@@ -1,0 +1,13 @@
+{{define "content" -}}
+Bonjour,
+
+Votre code de confirmation : {{.Data.code}}
+
+Ou ouvrez ce lien pour confirmer votre adresse :
+{{.Data.url}}
+
+Le code et le lien sont valables {{.Data.minutes}} minutes.
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce qu'un compte étudiant Kourassa vient d'être créé avec cette adresse. Si ce n'est pas vous, ignorez-le.
+{{- end}}

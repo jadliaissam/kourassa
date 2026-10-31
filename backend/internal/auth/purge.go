@@ -23,6 +23,10 @@ func (s *Service) PurgeExpiredSessions(ctx context.Context) error {
 		}
 		// Reset links a day past their expiry: nothing reads them any more.
 		_, err = q.DeleteOldPasswordResets(ctx, s.now().Add(-24*time.Hour))
+		if err != nil {
+			return err
+		}
+		_, err = q.DeleteOldEmailVerifications(ctx, s.now().Add(-24*time.Hour))
 		return err
 	})
 	if err == nil && n > 0 {

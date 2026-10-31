@@ -78,6 +78,12 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 		reg.Handle("POST /app/me/sessions/revoke-others", authz.Self, authn.HandleRevokeOtherDevices)
 		reg.Handle("POST /public/password/forgot", authz.Public, authn.HandleForgot)
 		reg.Handle("POST /public/password/reset", authz.Public, authn.HandleReset)
+		// Student accounts (M1-T04a).
+		reg.Handle("POST /public/classes/lookup", authz.Public, authn.HandleJoinLookup)
+		reg.Handle("POST /public/students/signup", authz.Public, authn.HandleSignup)
+		reg.Handle("POST /public/email/verify", authz.Public, authn.HandleVerifyLink)
+		reg.Handle("POST /app/me/email/verify", authz.Self, authn.HandleVerifyCode)
+		reg.Handle("POST /app/me/email/resend", authz.Self, authn.HandleVerifyResend)
 		reg.Handle("POST /app/admin/professors/{accountId}/password-reset", authz.Platform, authn.HandleAdminReset)
 		// Read-only impersonation (M0-T20): stop is the one write an
 		// impersonation session may make.

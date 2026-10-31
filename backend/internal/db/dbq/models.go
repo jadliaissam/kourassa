@@ -138,6 +138,17 @@ type Course struct {
 	UpdatedAt   time.Time
 }
 
+type EmailVerification struct {
+	ID        uuid.UUID
+	AccountID uuid.UUID
+	CodeHash  []byte
+	TokenHash []byte
+	Attempts  int32
+	ExpiresAt time.Time
+	UsedAt    *time.Time
+	CreatedAt time.Time
+}
+
 type Event struct {
 	ID        uuid.UUID
 	Topic     string

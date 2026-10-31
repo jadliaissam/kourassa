@@ -69,9 +69,9 @@ func (s *Service) issueReset(ctx context.Context, tx pgx.Tx, acct dbq.Account, r
 
 // HandleForgot answers POST /public/password/forgot {email}. The answer is
 // the same 202 whether or not the address has an account (no enumeration);
-// an email goes out only to an active global account (professors and the
-// admin; students log in per org from M1-T04), at most once per
-// ResetCooldown.
+// an email goes out to the active global account (professors and the admin)
+// or, without one, to each active student account of the address (one per
+// org, M1-T04a), at most once per ResetCooldown each.
 func (s *Service) HandleForgot(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	if err := s.limitReset(w, r); err != nil {
@@ -93,7 +93,7 @@ func (s *Service) HandleForgot(w http.ResponseWriter, r *http.Request) error {
 		q := dbq.New(tx)
 		acct, err := q.GetGlobalAccountByEmail(ctx, email)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return nil
+			return s.forgotStudents(ctx, tx, email)
 		}
 		if err != nil {
 			return err
@@ -125,6 +125,43 @@ func (s *Service) HandleForgot(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+// forgotStudents sends a reset link to each active student account of email.
+func (s *Service) forgotStudents(ctx context.Context, tx pgx.Tx, email string) error {
+	q := dbq.New(tx)
+	rows, err := q.StudentLogins(ctx, email)
+	if err != nil {
+		return err
+	}
+	for _, r := range rows {
+		if r.Status != "active" {
+			continue
+		}
+		// The account's own scope, to read it and write its reset and audit.
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.account_id', $1, true), set_config('app.org_id', $2, true)`,
+			r.ID.String(), r.OrgID.String()); err != nil {
+			return err
+		}
+		recent, err := q.RecentPasswordReset(ctx, dbq.RecentPasswordResetParams{AccountID: r.ID, Since: s.now().Add(-ResetCooldown)})
+		if err != nil {
+			return err
+		}
+		if recent {
+			continue
+		}
+		acct, err := q.GetAccount(ctx, r.ID)
+		if err != nil {
+			return err
+		}
+		if err := s.issueReset(ctx, tx, acct, nil); err != nil {
+			return err
+		}
+		if err := insertAudit(ctx, q, nil, "auth.password_reset_requested", &acct.ID, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func errReset(code string) error {
 	if code == "reset_not_found" {
 		return httpx.NotFound(code)
@@ -151,7 +188,8 @@ func (s *Service) HandleReset(w http.ResponseWriter, r *http.Request) error {
 		return errReset("reset_not_found")
 	}
 	ctx := r.Context()
-	check := func(q *dbq.Queries) (dbq.PasswordReset, dbq.Account, error) {
+	check := func(tx pgx.Tx) (dbq.PasswordReset, dbq.Account, error) {
+		q := dbq.New(tx)
 		pr, err := q.GetPasswordResetForUpdate(ctx, hashToken(in.Token))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return pr, dbq.Account{}, errReset("reset_not_found")
@@ -165,6 +203,11 @@ func (s *Service) HandleReset(w http.ResponseWriter, r *http.Request) error {
 		case !s.now().Before(pr.ExpiresAt):
 			return pr, dbq.Account{}, errReset("reset_expired")
 		}
+		// The link names the account: read it in its own scope (a student's
+		// row is visible only to itself or its org).
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.account_id', $1, true)`, pr.AccountID.String()); err != nil {
+			return pr, dbq.Account{}, err
+		}
 		acct, err := q.GetAccount(ctx, pr.AccountID)
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && acct.Status != "active") {
 			return pr, acct, errReset("reset_not_found")
@@ -175,7 +218,7 @@ func (s *Service) HandleReset(w http.ResponseWriter, r *http.Request) error {
 	var acct dbq.Account
 	// Not read-only: the check locks the row (released at once).
 	err := db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) (err error) {
-		_, acct, err = check(dbq.New(tx))
+		_, acct, err = check(tx)
 		return err
 	})
 	if err != nil {
@@ -195,7 +238,7 @@ func (s *Service) HandleReset(w http.ResponseWriter, r *http.Request) error {
 	}
 	err = db.InTx(ctx, s.pool, scope, func(tx pgx.Tx) error {
 		q := dbq.New(tx)
-		pr, a, err := check(q)
+		pr, a, err := check(tx)
 		if err != nil {
 			return err
 		}
