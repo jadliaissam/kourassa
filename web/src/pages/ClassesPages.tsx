@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
@@ -44,11 +44,25 @@ type ClassTab = (typeof CLASS_TABS)[number]
 
 type FieldError = ReturnType<typeof classError>
 
+type NumField = 'default_session_minutes' | 'default_late_after_minutes' | 'qr_step_seconds'
+
+/** The settings' number fields, their bounds (the server's) and messages. */
+const NUM_FIELDS = {
+  default_session_minutes: { min: 10, max: 480, error: 'class.error.sessionMinutes' },
+  default_late_after_minutes: { min: 0, max: 120, error: 'class.error.lateAfter' },
+  qr_step_seconds: { min: 10, max: 120, error: 'class.error.qrStep' },
+} as const
+
 /** Title, course and semester: the create dialog and the settings form share them. */
 function LinkFields({ testId, value, onChange, error }: { testId: string; value: ClassSettings; onChange: (v: ClassSettings) => void; error: FieldError }) {
   const { t } = useI18n()
   const courses = useInfiniteQuery(coursesQuery)
   const years = useQuery(orgYearsQuery)
+  // Every course is offered (a professor has few): the next pages load in turn.
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = courses
+  useEffect(() => {
+    if (hasNextPage && !isFetchingNextPage) void fetchNextPage()
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
   const fieldError = (f: keyof ClassSettings) => (error?.field === f ? t(error.key) : undefined)
   const courseOptions = (courses.data?.pages.flatMap((p) => p.courses) ?? []).map((c) => ({ value: c.id, label: c.title }))
   const semesterOptions = (years.data ?? []).flatMap((y) => y.semesters.map((s) => ({ value: s.id, label: `${y.label} · ${s.label}` })))
@@ -363,28 +377,43 @@ function SettingsForm({ cls }: { cls: SchoolClass }) {
     mutationFn: () => updateClass(queryClient, cls.id, draft),
     onSuccess: (c) => {
       setDraft(settingsOf(c))
+      setNumText({})
       toast.push({ kind: 'success', message: t('class.saved') })
     },
   })
   const err = classError(save.error)
-  const fieldError = (f: keyof ClassSettings) => (err?.field === f ? t(err.key) : undefined)
-  const num = (f: 'default_session_minutes' | 'default_late_after_minutes' | 'qr_step_seconds', min: number, max: number) => (
+  // The number fields as typed: an emptied field is an error, never a silent 0.
+  const [numText, setNumText] = useState<Partial<Record<NumField, string>>>({})
+  const [numError, setNumError] = useState<NumField | null>(null)
+  const fieldError = (f: keyof ClassSettings) =>
+    numError === f ? t(NUM_FIELDS[f as NumField].error) : err?.field === f ? t(err.key) : undefined
+  const num = (f: NumField) => (
     <Input
       testId={`class-${f.replaceAll('_', '-')}`}
       label={t(`class.field.${f}`)}
       type="number"
       inputMode="numeric"
-      min={min}
-      max={max}
+      min={NUM_FIELDS[f].min}
+      max={NUM_FIELDS[f].max}
       required
-      value={String(draft[f])}
+      value={numText[f] ?? String(draft[f])}
       error={fieldError(f)}
-      onChange={(e) => setDraft({ ...draft, [f]: e.target.valueAsNumber || 0 })}
+      onChange={(e) => {
+        const text = e.target.value
+        setNumText({ ...numText, [f]: text })
+        setNumError(null)
+        if (/^\d+$/.test(text)) setDraft({ ...draft, [f]: Number(text) })
+      }}
     />
   )
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
+    const bad = (Object.keys(NUM_FIELDS) as NumField[]).find((f) => {
+      const text = numText[f]
+      return text !== undefined && (!/^\d+$/.test(text) || Number(text) < NUM_FIELDS[f].min || Number(text) > NUM_FIELDS[f].max)
+    })
+    if (bad) return setNumError(bad)
     if (dirty && !save.isPending) save.mutate()
   }
 
@@ -412,9 +441,9 @@ function SettingsForm({ cls }: { cls: SchoolClass }) {
           {t('class.attendanceSettings')}
         </legend>
         <div data-testid="class-attendance-numbers" className="grid gap-4 sm:grid-cols-3">
-          {num('default_session_minutes', 10, 480)}
-          {num('default_late_after_minutes', 0, 120)}
-          {num('qr_step_seconds', 10, 120)}
+          {num('default_session_minutes')}
+          {num('default_late_after_minutes')}
+          {num('qr_step_seconds')}
         </div>
         <Checkbox
           testId="class-projector-show-names"
@@ -435,7 +464,16 @@ function SettingsForm({ cls }: { cls: SchoolClass }) {
       />
       {err && err.field === null && <FormError testId="class-save-error" message={t(err.key)} />}
       <div data-testid="class-actions" className="flex justify-end gap-2">
-        <Button testId="class-reset" variant="ghost" disabled={!dirty || save.isPending} onClick={() => setDraft(saved)}>
+        <Button
+          testId="class-reset"
+          variant="ghost"
+          disabled={!dirty || save.isPending}
+          onClick={() => {
+            setDraft(saved)
+            setNumText({})
+            setNumError(null)
+          }}
+        >
           {t('common.cancel')}
         </Button>
         <Button testId="class-save" type="submit" disabled={!dirty} loading={save.isPending}>

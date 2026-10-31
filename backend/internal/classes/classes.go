@@ -275,10 +275,12 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 			out.Next = cursor(rows[i-1].CreatedAt, rows[i-1].ID)
 			break
 		}
+		// Every column of the row, so the view and ReadOnlyReason see a whole class.
 		cl := dbq.Class{ID: c.ID, OrgID: c.OrgID, CourseID: c.CourseID, SemesterID: c.SemesterID, OwnerID: c.OwnerID, Title: c.Title,
 			JoinCode: c.JoinCode, JoinEnabled: c.JoinEnabled, JoinAutoApprove: c.JoinAutoApprove, ProjectorShowNames: c.ProjectorShowNames,
 			DefaultSessionMinutes: c.DefaultSessionMinutes, DefaultLateAfterMinutes: c.DefaultLateAfterMinutes, QrStepSeconds: c.QrStepSeconds,
-			GradeRelease: c.GradeRelease, ArchivedAt: c.ArchivedAt, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt}
+			GradeRelease: c.GradeRelease, GradingConfig: c.GradingConfig, ArchivedAt: c.ArchivedAt, PurgeAt: c.PurgeAt,
+			CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt}
 		out.Classes = append(out.Classes, view(cl, c.CourseTitle, c.SemesterLabel))
 	}
 	w.Header().Set("Cache-Control", "no-store")

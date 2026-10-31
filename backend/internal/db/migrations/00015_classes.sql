@@ -28,7 +28,7 @@ CREATE TABLE classes (
   purge_at                   timestamptz,
   created_at                 timestamptz NOT NULL DEFAULT now(),
   updated_at                 timestamptz NOT NULL DEFAULT now(),
-  FOREIGN KEY (semester_id, org_id) REFERENCES semesters (id, org_id),
+  CONSTRAINT classes_semester_fkey FOREIGN KEY (semester_id, org_id) REFERENCES semesters (id, org_id),
   UNIQUE (id, org_id)
 );
 -- The owner's classes in an org, newest first (keyset on created_at, id).

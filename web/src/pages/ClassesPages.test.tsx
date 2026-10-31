@@ -135,3 +135,21 @@ test('an archived class refuses a save; an unknown class is not found', async ()
   renderApp('/workspace/org-a/classes/nope')
   expect(await screen.findByTestId('class-missing')).toBeInTheDocument()
 })
+
+test('an emptied number field is an error, not a silent 0', async () => {
+  const { calls } = classesBackend([cls({ id: 'k', title: 'L3' })])
+  renderApp('/workspace/org-a/classes/k')
+  const late = await screen.findByTestId('class-default-late-after-minutes')
+  fireEvent.change(late, { target: { value: '' } })
+  fireEvent.change(screen.getByTestId('class-title'), { target: { value: 'L3 bis' } })
+  // The field stays empty (not 0) and the form is not sent (the browser's
+  // required check, then ours for values it lets through).
+  expect(late).toHaveValue(null)
+  fireEvent.click(screen.getByTestId('class-save'))
+  await new Promise((r) => setTimeout(r, 50))
+  expect(calls('PUT /app/classes/k')).toHaveLength(0)
+  fireEvent.change(late, { target: { value: '0' } })
+  fireEvent.click(screen.getByTestId('class-save'))
+  await waitFor(() => expect(calls('PUT /app/classes/k')).toHaveLength(1))
+  expect(JSON.parse(String(calls('PUT /app/classes/k')[0]![1]!.body))).toMatchObject({ title: 'L3 bis', default_late_after_minutes: 0 })
+})

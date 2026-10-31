@@ -425,7 +425,7 @@ func (s *Service) deleteSemester(w http.ResponseWriter, x adminReq) error {
 	}
 	n, err := x.q.DeleteSemester(x.r.Context(), dbq.DeleteSemesterParams{ID: id, OrgID: x.org, YearID: y.ID})
 	var pe *pgconn.PgError
-	if errors.As(err, &pe) && pe.Code == "23503" {
+	if errors.As(err, &pe) && pe.Code == "23503" && pe.ConstraintName == "classes_semester_fkey" {
 		// A class (M1-T02) points at it.
 		return httpx.Conflict("semester_has_classes", "classes use this semester")
 	}

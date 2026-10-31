@@ -78,7 +78,7 @@
   "class.error.course": "Choisissez un de vos cours.",
   "class.error.lateAfter": "Entre 0 et 120 minutes.",
   "class.error.qrStep": "Entre 10 et 120 secondes.",
-  "class.error.readOnly": "Cette classe est en lecture seule (archivée).",
+  "class.error.readOnly": "Cette classe est en lecture seule (classe ou établissement archivé, ou compte désactivé).",
   "class.error.semester": "Choisissez un semestre de cet établissement.",
   "class.error.sessionMinutes": "Entre 10 et 480 minutes.",
   "class.error.title": "Un nom de 1 à 200 caractères est requis.",
