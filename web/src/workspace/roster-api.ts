@@ -1,6 +1,6 @@
 // A class's official list (roster) imported from CSV or XLSX (backend:
 // internal/roster, docs/specs/roster.md): upload, map columns, preview, commit.
-import { infiniteQueryOptions, type QueryClient } from '@tanstack/react-query'
+import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import { uploadFile } from '../api/files'
 import type { GroupKind } from './class-members-api'
@@ -107,3 +107,66 @@ export async function commitImport(qc: QueryClient, classId: string, importId: s
 }
 
 export const discardImport = (classId: string, importId: string) => api.post(`${importPath(classId, importId)}/discard`)
+
+// Roster matching and ID reviews (M1-T09; backend internal/roster/match.go).
+
+export interface MatchMember {
+  id: string
+  account_id: string
+  display_name: string
+  email: string
+  institutional_id: string | null
+  institutional_email: string | null
+}
+
+export interface Match {
+  member: MatchMember
+  entry: { id: string; name: string; institutional_id: string | null; email: string | null; groups: RosterEntry['groups'] }
+  by: 'id' | 'email'
+}
+
+export interface IdentityReview {
+  id: string
+  member_id: string
+  account_id: string
+  display_name: string
+  email: string
+  old_institutional_id: string
+  /** null: the student asks to remove the ID. */
+  new_institutional_id: string | null
+  created_at: string
+}
+
+export const matchKeys = {
+  matches: (classId: string) => ['classes', 'matches', classId] as const,
+  reviews: (classId: string) => ['classes', 'identity-reviews', classId] as const,
+}
+
+export const matchesQuery = (classId: string) =>
+  queryOptions({
+    queryKey: matchKeys.matches(classId),
+    queryFn: ({ signal }) => api.get<{ matches: Match[]; unmatched: MatchMember[]; truncated: boolean }>(`${base(classId)}/matches`, { signal }),
+  })
+
+export const reviewsQuery = (classId: string) =>
+  queryOptions({
+    queryKey: matchKeys.reviews(classId),
+    queryFn: async ({ signal }) => (await api.get<{ reviews: IdentityReview[] }>(`${base(classId)}/identity-reviews`, { signal })).reviews,
+  })
+
+/** Confirms a suggestion: the entry is claimed and its groups become the student's. */
+export async function confirmMatch(qc: QueryClient, classId: string, memberId: string, entryId: string) {
+  await api.post(`${base(classId)}/matches/confirm`, { member_id: memberId, entry_id: entryId })
+  await Promise.all([
+    qc.invalidateQueries({ queryKey: matchKeys.matches(classId) }),
+    qc.invalidateQueries({ queryKey: rosterKeys.list(classId) }),
+    qc.invalidateQueries({ queryKey: memberKeys.groups(classId) }),
+    qc.invalidateQueries({ queryKey: memberKeys.members(classId) }),
+  ])
+}
+
+/** Decides the request as shown (its created_at: 409 review_changed if the student asked again since). */
+export async function decideReview(qc: QueryClient, classId: string, review: IdentityReview, decision: 'approve' | 'reject') {
+  await api.post(`${base(classId)}/identity-reviews/${encodeURIComponent(review.id)}/${decision}`, { created_at: review.created_at })
+  await Promise.all([qc.invalidateQueries({ queryKey: matchKeys.reviews(classId) }), qc.invalidateQueries({ queryKey: matchKeys.matches(classId) })])
+}

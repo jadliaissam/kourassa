@@ -17,7 +17,7 @@ Code: `backend/internal/classes/members.go` and `join.go`, migrations `00016_cla
 | `DELETE /app/classes/{id}/groups/{groupId}` | `204`; its members leave the group, not the class. |
 | `GET /app/classes/{id}/members?status=&group=&cursor=&limit=` | `{members: [{id, account_id, display_name, email, status, joined_at, groups}], next}` by name (keyset on Postgres `lower(display_name)`, id; the cursor carries the database's value), 50 per page at most. `status` `active` (default), `pending` or `removed`; `group` a group id or `unassigned`. |
 | `POST /app/classes/{id}/members/move` `{member_ids, group_id}` or `{member_ids, kind}` | Up to 500 members in one request and one statement: into `group_id` (leaving their other group of that kind), or out of their `kind` group. All or nothing: an id that is not a live member of the class fails the whole request, checked before the move and again by its row count. `200 {moved}`. |
-| `POST /app/classes/{id}/members/{memberId}/remove` | `204`; status `removed`, groups dropped. Removing a removed member changes nothing. |
+| `POST /app/classes/{id}/members/{memberId}/remove` | `204`; status `removed`, groups dropped, roster claim released (M1-T09). Removing a removed member changes nothing. |
 
 Errors: `400 invalid_group_kind`, `invalid_group_name`, `invalid_members`, `invalid_group`, `bad_status`, `bad_group`, `bad_cursor`, `bad_limit`; `409 group_exists`, `class_read_only` (writes lock the class like its settings do); `404` for another professor's class, another class's group or member. Admin and students `403`; an impersonation reads and is refused writes.
 

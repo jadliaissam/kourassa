@@ -46,6 +46,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/classes/{id}/roster-imports/{importId}/commit", authz.Professor, s.run(authz.Update, s.commit))
 	reg.Handle("POST /app/classes/{id}/roster-imports/{importId}/discard", authz.Professor, s.run(authz.Update, s.discard))
 	reg.Handle("GET /app/classes/{id}/roster", authz.Professor, s.run(authz.Read, s.list))
+	s.matchRoutes(reg)
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error
