@@ -46,11 +46,11 @@ type Config struct {
 	AdminSessionTTL   time.Duration // ADMIN_SESSION_TTL: sliding session lifetime (platform admin)
 	CookieSecure      bool          // COOKIE_SECURE: Secure flag on the session cookie (false only for http dev)
 	TrustProxyHeaders bool          // TRUST_PROXY_HEADERS: take the client IP from X-Real-IP (set by the web nginx)
-	LoginRatePerMin   int
+	LoginRatePerMin   int           // LOGIN_RATE_PER_MIN: login attempts per IP per minute
+	ResetRatePerMin   int           // RESET_RATE_PER_MIN: forgot-password and reset requests per client IP per minute
 	// CheckinWrongRatePerMin (CHECKIN_WRONG_RATE_PER_MIN): a student's refused
 	// check-ins (wrong or expired code) per minute.
 	CheckinWrongRatePerMin int
-	ResetRatePerMin        int    // RESET_RATE_PER_MIN: forgot-password and reset requests per client IP per minute           // LOGIN_RATE_PER_MIN: login attempts per IP per minute
 	Argon2Concurrency      int    // ARGON2_CONCURRENCY: password hashes computed at once (64 MiB each)
 	SeedAdminEmail         string // SEED_ADMIN_EMAIL: platform admin created at startup when missing
 	SeedAdminPassword      string // SEED_ADMIN_PASSWORD: its password (only used to create the account)

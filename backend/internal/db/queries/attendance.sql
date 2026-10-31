@@ -86,7 +86,8 @@ SELECT s.id, s.class_id, s.group_id, s.status, s.opened_at, s.ends_at, s.late_af
 FROM attendance_sessions s
 JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
 JOIN orgs o ON o.id = s.org_id
-JOIN accounts a ON a.id = c.owner_id AND a.org_id IS NULL -- a professor's account is global
+-- Not an org filter: a professor's account is global (org_id NULL), readable from any scope.
+JOIN accounts a ON a.id = c.owner_id AND a.org_id IS NULL
 LEFT JOIN org_memberships om ON om.org_id = s.org_id AND om.professor_id = c.owner_id
 LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
 LEFT JOIN class_members m ON m.class_id = s.class_id AND m.org_id = s.org_id AND m.account_id = @account_id
@@ -94,21 +95,19 @@ WHERE s.id = @id AND s.org_id = @org_id
 FOR SHARE OF s;
 
 -- A check-in writes the record once: a second one (or a record the
--- professor wrote first) returns nothing and the caller reads the record.
+-- professor wrote first) changes nothing and returns the record as it is,
+-- in the same statement (the no-op update is what makes RETURNING see it).
 -- name: CheckIn :one
 INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, checked_in_at, source, check_in_ip, check_in_user_agent)
 VALUES (@session_id, @member_id, @class_id, @org_id, @status, @checked_in_at, @source, sqlc.narg(check_in_ip), sqlc.narg(check_in_user_agent))
-ON CONFLICT (session_id, member_id) DO NOTHING
+ON CONFLICT (session_id, member_id) DO UPDATE SET status = attendance_records.status
 RETURNING *;
-
--- name: GetAttendanceRecord :one
-SELECT * FROM attendance_records WHERE org_id = @org_id AND session_id = @session_id AND member_id = @member_id;
 
 -- The pre-login ticket's token check (SECURITY DEFINER, migration 00019):
 -- an open session by id, across orgs.
 -- name: CheckInSession :one
-SELECT d.org_id::uuid AS org_id, d.ends_at::timestamptz AS ends_at, d.secret::bytea AS secret, d.qr_step_seconds::integer AS qr_step_seconds
-FROM app_check_in_session(@id::uuid) AS d (org_id, ends_at, secret, qr_step_seconds);
+SELECT d.ends_at::timestamptz AS ends_at, d.secret::bytea AS secret, d.qr_step_seconds::integer AS qr_step_seconds
+FROM app_check_in_session(@id::uuid) AS d (ends_at, secret, qr_step_seconds);
 
 -- The professor's projector code (M1-T12 streams it).
 -- name: GetAttendanceSession :one

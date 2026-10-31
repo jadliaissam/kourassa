@@ -15,9 +15,9 @@ ALTER TABLE attendance_records
 -- The session's id is in the QR code; the token is what proves presence.
 -- +goose StatementBegin
 CREATE FUNCTION app_check_in_session(p_id uuid)
-RETURNS TABLE (org_id uuid, ends_at timestamptz, secret bytea, qr_step_seconds integer)
+RETURNS TABLE (ends_at timestamptz, secret bytea, qr_step_seconds integer)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
-  SELECT s.org_id, s.ends_at, s.secret, c.qr_step_seconds
+  SELECT s.ends_at, s.secret, c.qr_step_seconds
   FROM attendance_sessions s
   JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
   WHERE s.id = p_id AND s.status = 'open'

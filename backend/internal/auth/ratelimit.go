@@ -57,6 +57,16 @@ func (l *Limiter) Blocked(key string) (blocked bool, retryAfter time.Duration) {
 	return false, 0
 }
 
+// Release gives back key's latest event: an Allow taken up front for an
+// attempt that turned out not to count.
+func (l *Limiter) Release(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if h := l.hits[key]; len(h) > 0 {
+		l.hits[key] = h[:len(h)-1]
+	}
+}
+
 func (l *Limiter) prune(key string, now time.Time) []time.Time {
 	h := l.hits[key]
 	cut := now.Add(-l.window)

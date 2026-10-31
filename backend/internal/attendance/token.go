@@ -131,7 +131,8 @@ func ParseTicket(secret []byte, session uuid.UUID, now time.Time, ticket string)
 		return time.Time{}, false, false
 	}
 	issued = time.Unix(u, 0).UTC()
-	if now.Sub(issued) > TicketTTL || issued.After(now.Add(time.Minute)) {
+	// This server issued it on its own clock: a future scan time is not ours.
+	if now.Sub(issued) > TicketTTL || issued.After(now) {
 		return issued, false, true
 	}
 	return issued, true, false

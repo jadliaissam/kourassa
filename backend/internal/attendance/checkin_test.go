@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -369,5 +370,70 @@ func TestTicketAfterLogin(t *testing.T) {
 		if rec := authztest.Request(f.h, "POST", "/public/attendance/tickets", b.body, nil); rec.Code != b.code {
 			t.Errorf("%s: %d %s", b.body, rec.Code, rec.Body)
 		}
+	}
+}
+
+func TestConcurrentCheckIns(t *testing.T) {
+	f := newFixture(t)
+	class, _, _ := f.class(t, 0, 0)
+	x := f.start(t, class, `{}`)
+	code := f.code(t, class, x.ID).Code.Code
+
+	// One student, five check-ins at once (the throttle's limit: each holds a
+	// slot while it runs): one record, five identical answers.
+	st, _ := f.student(t, class, uuid.Nil, "active")
+	bodies := make([]string, 5)
+	var wg sync.WaitGroup
+	for i := range bodies {
+		wg.Go(func() {
+			rec := f.checkIn(st, x.ID, "code", code, "User-Agent", "caf\xe9")
+			bodies[i] = fmt.Sprint(rec.Code, " ", rec.Body.String())
+		})
+	}
+	wg.Wait()
+	for _, b := range bodies[1:] {
+		if b != bodies[0] || !strings.HasPrefix(b, "200 ") {
+			t.Fatalf("answers differ: %q vs %q", b, bodies[0])
+		}
+	}
+
+	// Check-ins racing the close: a student who got 200 is present, one who
+	// got session_closed is absent, and nobody has another record.
+	var students []*http.Cookie
+	for range 20 {
+		c, _ := f.student(t, class, uuid.Nil, "active")
+		students = append(students, c)
+	}
+	var mu sync.Mutex
+	answers := map[string]int{}
+	for _, c := range students {
+		wg.Go(func() {
+			rec := f.checkIn(c, x.ID, "code", code)
+			mu.Lock()
+			answers[fmt.Sprint(rec.Code, errCode(rec))]++
+			mu.Unlock()
+		})
+	}
+	wg.Go(func() {
+		if rec := f.do("POST", sessionsPath(class)+"/"+x.ID.String()+"/close", "", f.world.ProfA); rec.Code != http.StatusOK {
+			t.Errorf("close: %d %s", rec.Code, rec.Body)
+		}
+	})
+	wg.Wait()
+	r := f.records(t, x.ID)
+	if answers["200"]+answers["409session_closed"] != 20 || r["present/code"] != answers["200"]+1 || r["absent/auto_close"] != answers["409session_closed"] || len(r) > 2 {
+		t.Errorf("answers %v, records %v", answers, r)
+	}
+}
+
+func TestFutureTicketRefused(t *testing.T) {
+	secret := make([]byte, 32)
+	id := uuid.New()
+	now := time.Unix(1_800_000_000, 0)
+	if _, ok, _ := attendance.ParseTicket(secret, id, now, attendance.NewTicket(secret, id, now.Add(time.Second))); ok {
+		t.Error("a ticket from the future was accepted")
+	}
+	if issued, ok, _ := attendance.ParseTicket(secret, id, now, attendance.NewTicket(secret, id, now)); !ok || !issued.Equal(now) {
+		t.Error("a ticket of now was refused")
 	}
 }

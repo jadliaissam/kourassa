@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/netip"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -134,7 +135,8 @@ func (s *Service) client(r *http.Request) (*netip.Addr, *string) {
 	if a, ok := auth.ClientIP(r, s.cfg.TrustProxyHeaders); ok {
 		ip = &a
 	}
-	ua := r.UserAgent()
+	// Header bytes need not be UTF-8; the column is text.
+	ua := strings.ToValidUTF8(r.UserAgent(), "")
 	if ua == "" {
 		return ip, nil
 	}
@@ -166,8 +168,10 @@ func (s *Service) checkIn(w http.ResponseWriter, r *http.Request) error {
 	if in.SessionID == uuid.Nil || n != 1 {
 		return httpx.BadRequest("invalid_check_in", "session_id and one of token, code or ticket are required")
 	}
+	// The attempt takes a slot of the wrong-code limit up front, so parallel
+	// requests cannot all pass the check; one that is not refused gives it back.
 	key := a.AccountID.String()
-	if blocked, wait := s.wrong.Blocked(key); blocked {
+	if ok, wait := s.wrong.Allow(key); !ok {
 		return retryAfter(w, wait)
 	}
 	ip, ua := s.client(r)
@@ -177,11 +181,8 @@ func (s *Service) checkIn(w http.ResponseWriter, r *http.Request) error {
 		out, err = s.record(r.Context(), dbq.New(tx), a, in, ip, ua)
 		return err
 	})
-	if isWrong(err) {
-		if ok, wait := s.wrong.Allow(key); !ok {
-			return retryAfter(w, wait)
-		}
-		return err
+	if !isWrong(err) {
+		s.wrong.Release(key)
 	}
 	if err != nil {
 		return err
@@ -221,12 +222,9 @@ func (s *Service) record(ctx context.Context, q *dbq.Queries, a auth.Actor, in c
 	if at.After(x.OpenedAt.Add(time.Duration(x.LateAfterMinutes) * time.Minute)) {
 		status = "late"
 	}
+	// Already checked in (or marked by the professor): the record as it is.
 	rec, err := q.CheckIn(ctx, dbq.CheckInParams{SessionID: x.ID, MemberID: *x.MemberID, ClassID: x.ClassID, OrgID: a.ActiveOrgID,
 		Status: status, CheckedInAt: &at, Source: source, CheckInIp: ip, CheckInUserAgent: ua})
-	if errors.Is(err, pgx.ErrNoRows) {
-		// Already checked in (or marked by the professor): the same answer.
-		rec, err = q.GetAttendanceRecord(ctx, dbq.GetAttendanceRecordParams{OrgID: a.ActiveOrgID, SessionID: x.ID, MemberID: *x.MemberID})
-	}
 	if err != nil {
 		return CheckIn{}, err
 	}
@@ -244,7 +242,7 @@ type Ticket struct {
 // token scanned before login is checked on arrival and becomes a ticket
 // that check-in accepts for TicketTTL, so a login longer than the token's
 // life does not lose it. The ticket is bound to the session, not to a
-// student: relaying it is no worse than relaying the QR code.
+// student: anyone holding it checks in for 3 minutes (accepted, Round 66).
 func (s *Service) ticket(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		SessionID uuid.UUID `json:"session_id"`
