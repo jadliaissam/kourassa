@@ -520,14 +520,17 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] The switcher is in the header's start area, not among the user controls (Vitest).
   - [x] On a 1280 px window the page fills the width beside the sidebar, expanded or collapsed (e2e `header.spec.ts`).
 
-🔄 **M1-T02 Classes + class page shell** · Depends: T01, M0-T11
+✅ **M1-T02 Classes + class page shell** · Depends: T01, M0-T11 — done 2026-10-31 (PR #54)
 - Scope:
   - `classes` (org-scoped, course link required, semester, settings from 2.6), create and edit forms, professor class list.
   - Class page: Overview + tabs strip (Students, Attendance, Materials, Quizzes, Grades with empty states; tabs scroll on phone).
   - Join code generate and regenerate.
   - Read-only predicate helper (with tests, used from T11 on).
   - Course link cannot change once the class has a released section or a quiz (assumption, issue 18).
-- Accept: cross-tenant and IDOR tests; the class is visible only in the active org.
+- Accept:
+  - [x] Cross-tenant and IDOR tests (RLS harness; `internal/classes` `TestAccess`).
+  - [x] The class is visible only in the active org.
+- Deviation: the course link stays changeable until M2/M3 bring released sections and quizzes (issue 18); spec `docs/specs/classes.md`.
 
 **M1-T03 Groups + members + Students tab** · Depends: T02
 - Scope:
