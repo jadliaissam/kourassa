@@ -47,7 +47,7 @@ Code: `web/src/{api,auth,app,pages}`, routes in `web/src/router.tsx`.
 - `accounts.locale` and `accounts.theme` are not applied or saved: the cookie and `localStorage` stay the source until account settings get an update endpoint.
 
 ## E2E
-`e2e/tests/login.spec.ts` needs `E2E_ADMIN_EMAIL` and `E2E_ADMIN_PASSWORD` (the seeded admin; Actions secrets in CI). Locally, against a production build:
+Locally, `make e2e-local` (`scripts/e2e-local.sh`; `ARGS="tests/students.spec.ts"` for one file) runs the whole suite, mail-catcher journeys included, against a fresh `kourassa_e2e` database, the API with `MAILER=dir` on port 8090 and the production web build on 4190, leaving any running dev server alone. `e2e/tests/login.spec.ts` needs `E2E_ADMIN_EMAIL` and `E2E_ADMIN_PASSWORD` (the seeded admin; Actions secrets in CI). By hand, against a production build:
 ```
 make db-up
 SEED_ADMIN_EMAIL=e2e-admin@example.com SEED_ADMIN_PASSWORD=e2e-admin-password COOKIE_SECURE=false make backend-dev
