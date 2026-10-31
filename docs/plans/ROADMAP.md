@@ -582,7 +582,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] Phone and laptop screenshots in fr/ar reviewed (`students.spec.ts` with `E2E_SHOTS`).
   - [x] Bundle within budget (app shell 163 KB gzip of 350 KB; student pages a 1.1 KB lazy chunk).
 
-🔄 **M1-T07a "Me" tab: profile + institutional identity** · Depends: T06, M0-T21 · *(split from M1-T07 before starting, rule 2.9.2; Round 91)*
+✅ **M1-T07a "Me" tab: profile + institutional identity** · Depends: T06, M0-T21 · *(split from M1-T07 before starting, rule 2.9.2; Round 91)* — done 2026-10-31 (PR #72)
 - Scope:
   - Profile: name, optional photo (client-side resize → R2) and phone.
   - Apogee ID and institutional email (code-verified; never a login identifier; unique per org among verified values).
