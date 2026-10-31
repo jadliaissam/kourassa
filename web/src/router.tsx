@@ -150,6 +150,12 @@ const adminProfessorRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/ProfessorsPages'), 'ProfessorPage'),
 })
 
+const adminFeedbackRoute = createRoute({
+  getParentRoute: () => adminRoute,
+  path: 'feedback',
+  component: lazyRouteComponent(() => import('./pages/FeedbackPage'), 'FeedbackPage'),
+})
+
 const adminAuditRoute = createRoute({
   getParentRoute: () => adminRoute,
   path: 'audit',
@@ -353,6 +359,7 @@ const routeTree = rootRoute.addChildren([
     ]),
     adminProfessorsRoute.addChildren([adminProfessorsListRoute, adminProfessorRoute]),
     adminAuditRoute,
+    adminFeedbackRoute,
   ]),
   homeRoute,
   inviteRoute,

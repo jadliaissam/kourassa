@@ -1,0 +1,14 @@
+{{define "content" -}}
+أرسل {{.Data.author}} <{{.Data.author_email}}> ({{.Data.org}}) ملاحظة.
+
+الصفحة: {{.Data.page}}
+الإصدار: {{.Data.app_sha}}
+لقطة شاشة: {{if eq .Data.screenshot "yes"}}نعم{{else}}لا{{end}}
+
+{{.Data.body}}
+
+كل الملاحظات: {{.Data.url}}
+{{- end}}
+{{define "footer" -}}
+تتلقى هذه الرسالة لأنك تدير Kourassa.
+{{- end}}

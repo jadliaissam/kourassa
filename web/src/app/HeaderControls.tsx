@@ -66,7 +66,8 @@ export function ThemeMenu({ testId }: { testId: string }) {
 }
 
 /** The signed-in account as a round avatar with initials, opening: name and address, account, sign out. */
-export function UserMenu({ testId, account, onSignOut }: { testId: string; account: Account; onSignOut: () => void }) {
+/** The account menu; `onFeedback` adds "Send feedback" (professors, M1-T24). */
+export function UserMenu({ testId, account, onSignOut, onFeedback }: { testId: string; account: Account; onSignOut: () => void; onFeedback?: () => void }) {
   const { t } = useI18n()
   return (
     <Menu
@@ -113,6 +114,12 @@ export function UserMenu({ testId, account, onSignOut }: { testId: string; accou
             <Icon testId={`${testId}-account-icon`} name="me" className="size-4" />
             {t('header.account')}
           </Link>
+          {onFeedback && (
+            <MenuItem testId={`${testId}-feedback`} close={close} onSelect={onFeedback}>
+              <Icon testId={`${testId}-feedback-icon`} name="message" className="size-4" />
+              {t('feedback.menu')}
+            </MenuItem>
+          )}
           <MenuItem testId={`${testId}-logout`} close={close} onSelect={onSignOut}>
             <Icon testId={`${testId}-logout-icon`} name="logout" className="size-4 rtl:-scale-x-100" />
             {t('session.logout')}

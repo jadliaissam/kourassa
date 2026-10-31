@@ -1,0 +1,12 @@
+{{define "title"}}ملاحظة من {{.Data.author}}{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">أرسل <strong><bdi>{{.Data.author}}</bdi></strong> &lt;<span dir="ltr">{{.Data.author_email}}</span>&gt; (<bdi>{{.Data.org}}</bdi>) ملاحظة.</p>
+<p style="margin:0 0 4px;font-size:14px;color:#4b5563;">الصفحة: <span dir="ltr">{{.Data.page}}</span></p>
+<p style="margin:0 0 4px;font-size:14px;color:#4b5563;">الإصدار: <span dir="ltr">{{.Data.app_sha}}</span></p>
+<p style="margin:0 0 16px;font-size:14px;color:#4b5563;">لقطة شاشة: {{if eq .Data.screenshot "yes"}}نعم{{else}}لا{{end}}</p>
+<p style="margin:0 0 24px;white-space:pre-wrap;" dir="auto">{{.Data.body}}</p>
+<p style="margin:0;"><a href="{{.Data.url}}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5b4ee6;color:#ffffff;font-weight:bold;text-decoration:none;">عرض كل الملاحظات</a></p>
+{{- end}}
+{{define "footer" -}}
+تتلقى هذه الرسالة لأنك تدير Kourassa.
+{{- end}}

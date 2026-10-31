@@ -474,6 +474,30 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			Name: "feedback",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				return q.CreateFeedback(ctx, dbq.CreateFeedbackParams{ID: db.NewID(), OrgID: b.Org.ID, AccountID: b.Professor.ID, Page: "/p", Body: "x"})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM feedback WHERE id = $1", h.(dbq.Feedback).ID).Scan(&n)
+				return n > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := dbq.New(tx).CreateFeedback(ctx, dbq.CreateFeedbackParams{ID: db.NewID(), OrgID: b.Org.ID, AccountID: b.Professor.ID, Page: "/p", Body: "x"})
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE feedback SET handled_at = now(), handled_by = account_id WHERE id = $1", h.(dbq.Feedback).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				// kourassa_app has no DELETE on feedback: 0 rows or a refusal.
+				tag, err := tx.Exec(ctx, "DELETE FROM feedback WHERE id = $1", h.(dbq.Feedback).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			Name: "files (org)",
 			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
 				return seedOrgFile(ctx, q, b)

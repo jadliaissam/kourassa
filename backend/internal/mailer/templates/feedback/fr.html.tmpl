@@ -1,0 +1,12 @@
+{{define "title"}}Retour de {{.Data.author}}{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;"><strong><bdi>{{.Data.author}}</bdi></strong> &lt;<span dir="ltr">{{.Data.author_email}}</span>&gt; (<bdi>{{.Data.org}}</bdi>) a envoyé un retour.</p>
+<p style="margin:0 0 4px;font-size:14px;color:#4b5563;">Page : <span dir="ltr">{{.Data.page}}</span></p>
+<p style="margin:0 0 4px;font-size:14px;color:#4b5563;">Version : <span dir="ltr">{{.Data.app_sha}}</span></p>
+<p style="margin:0 0 16px;font-size:14px;color:#4b5563;">Capture d'écran : {{if eq .Data.screenshot "yes"}}oui{{else}}non{{end}}</p>
+<p style="margin:0 0 24px;white-space:pre-wrap;" dir="auto">{{.Data.body}}</p>
+<p style="margin:0;"><a href="{{.Data.url}}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5b4ee6;color:#ffffff;font-weight:bold;text-decoration:none;">Voir tous les retours</a></p>
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce que vous administrez Kourassa.
+{{- end}}
