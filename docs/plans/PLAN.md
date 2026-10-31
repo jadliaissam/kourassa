@@ -1335,3 +1335,9 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 ## Round 93 — Stop after M1-T09
 - **User:** "stop when you finish current task" (while M1-T09 was deploying).
 - **Decision:** M1-T09 marked done; work stops until the owner says to continue. Next: M1-T07b (account and security, saved preferences) or M1-T13 (student check-in UX, now unblocked by the student shell).
+
+## Round 94 — M1-T13 student check-in
+- **User:** "continue", then "stop when current task finish". **Decision:** M1-T13 built (deep link with pre-login ticket, class-page check-in with lazy scanner and typed code, socket check-in with REST fallback, full-screen confirmation), reviewed (nothing blocking; should-fix fixed), merged (PR #76), deployed and verified at `02274ed`.
+
+## Round 95 — Faster delivery
+- **User:** asked how to deliver faster with the same reliability, then "use all your suggestions". **Decision:** ROADMAP 2.9 rules 1 and 10: the done mark rides on the next task's PR; the reviewer agent only for risky tasks; lean records; `make e2e-local`; tiny neighbouring tasks may share a PR; `gh pr merge` allowed without a prompt (rule 4 already authorizes it).

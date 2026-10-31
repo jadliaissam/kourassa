@@ -71,7 +71,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M1-T10 | Attendance sessions core | done 2026-10-31 (PR #58) |
 | M1-T11 | Check-in core (REST) | done 2026-10-31 (PR #60) |
 | M1-T12 | Projector view | done 2026-10-31 (PR #62) |
-| M1-T13 | Student check-in UX | todo |
+| M1-T13 | Student check-in UX | done 2026-10-31 (PR #76) |
 | M1-T14 | Live roster + phone remote + close | todo |
 | M1-T15 | Check-in load test (gate for the first real class) | todo |
 | M1-T16 | Participation +/− marks | todo |

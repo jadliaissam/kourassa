@@ -1,4 +1,4 @@
-.PHONY: dev backend-dev web-dev test backend-test web-test lint backend-lint web-lint build backend-build web-build docker-build stack-smoke sqlc db-up db-down
+.PHONY: e2e-local dev backend-dev web-dev test backend-test web-test lint backend-lint web-lint build backend-build web-build docker-build stack-smoke sqlc db-up db-down
 
 # Local dev database (docker-compose.dev.yml; dev-only credentials).
 DEV_DB := postgres://kourassa:kourassa@localhost:5432/kourassa?sslmode=disable
@@ -60,6 +60,10 @@ docker-build:
 # the ops job in ci.yml runs on every PR). Uses host port 8088.
 stack-smoke: docker-build
 	scripts/stack-smoke.sh kourassa-api:$(REVISION) kourassa-web:$(REVISION) $(REVISION)
+
+# The whole Playwright suite against an isolated local stack (ROADMAP 2.9).
+e2e-local:
+	ARGS='$(ARGS)' scripts/e2e-local.sh
 
 sqlc:
 	cd backend && docker run --rm -v "$$PWD:/src" -w /src sqlc/sqlc:1.29.0 generate

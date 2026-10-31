@@ -152,7 +152,11 @@ Performance targets are goals that are reported each milestone. They are not CI 
 | Time | Go tests | org time zone, Morocco's Ramadan shift to UTC+0 (around Feb 2027), session close and quiz deadlines across the change |
 
 ### 2.9 Engineering rules
-1. **Task process:** branch → implementer → reviewer (separate agent with fresh context, runs the task's acceptance checks against the diff) → fixes → PR → CI green → merge to `main` → automatic deploy → verify on the deployed URL → update `STATUS.md` **and mark the task done in this roadmap** (owner rule, Round 70: every finished task or step is marked here immediately, with the date and PR).
+1. **Task process:** branch → implementer → reviewer when the task needs one (below) → fixes → PR → CI green → merge to `main` → automatic deploy → verify on the deployed URL → mark the task done in this roadmap and `STATUS.md` with the date and PR (owner rule, Round 70).
+   - **Done mark rides on the next PR (owner rule, Round 95):** once task N is verified on the deployed URL, its done mark (roadmap, STATUS, the PLAN round) is the first commit of task N+1's PR, not a PR of its own. Only when work stops after N (or N is the last task before a release) does it go in a small docs PR.
+   - **Reviewer agent only where it pays (Round 95):** a separate fresh-context reviewer runs for tasks that touch security, authz, tenancy, data or migrations, realtime, money/grades, or hot paths. UI-only, copy, docs and tooling tasks get the implementer's own check of the acceptance list instead; the PR says which.
+   - **Lean records (Round 95):** the PLAN round is one or two lines (what the owner said, what was decided); the roadmap's "Deviations" line points to the spec rather than repeating it; STATUS is the table row. At the start of a task, read STATUS and that task's section, not the whole roadmap.
+   - **Local e2e in one command (Round 95):** `make e2e-local` runs the whole Playwright suite (including the mail-catcher journeys) against an isolated database, API and production web build; see `scripts/e2e-local.sh`.
 2. **Every task is ≤ ~1 day, one concern and independently deployable.** `main` stays green and deployable. Inert endpoints or features behind a flag are fine; broken screens are not. Split a task before starting it if it grows.
 3. **Migrations follow expand/contract** and are additive. Nothing needs downtime coordination, and rollback is redeploying the previous sha.
 4. **Auto-merge and auto-deploy (owner rules, Rounds 35 and 71):** once a task's PR is created and CI (`ci-ok`) is green, the assistant merges it without asking, and the merge to `main` runs the deployment automatically; the assistant then verifies the deployed URL and marks the task done. Every acceptance check that needs the PR (e.g. a deliberately failing test turning it red) is run before merging. `main` is protected: `ci-ok` required, branch up to date, no force pushes or deletions. Still ask the owner before deleting CapRover apps or GitHub resources, force-pushing, rewriting history, or doing anything outside the task list.
@@ -161,7 +165,7 @@ Performance targets are goals that are reported each milestone. They are not CI 
 7. **Each task adds audit entries** for its sensitive actions (invites, role and membership changes, grade overrides, publishes, exports, impersonation, deletions, attendance corrections) and testids for its UI. Audit is part of the definition of done, not a late task.
 8. Hot paths (check-in, autosave) are one round trip and one transaction. Lists use keyset pagination, there is no N+1, and every list is bounded (a review checklist item).
 9. Default rate limits, all env-configurable: login 10/min/IP, wrong check-in code 5/min/student, verification-code resend 1/min, contact form 3/h/IP.
-10. **One task at a time (owner rule, Round 77; refined in Round 86):** a task is merged, deployed, verified on the deployed URL and marked done before the next task is merged. The next task may start once the previous one is merged, while it deploys. No parallel builds and no batched merges.
+10. **One task at a time (owner rule, Round 77; refined in Rounds 86 and 95):** a task is merged, deployed and verified on the deployed URL before the next task is merged (its done mark then rides on the next PR, rule 1). The next task may start once the previous one is merged, while it deploys. No parallel builds. **Grouping (Round 95):** tiny neighbouring tasks that touch different code (a small follow-up, the docs part of a release) may share one PR as one task, with each task's acceptance checked and marked.
 
 ---
 
@@ -655,15 +659,16 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] The ticker updates within one frame of the event (`ProjectorPage.test.tsx`, asserted after a 16 ms frame).
 - Deviations (review): the projector asks over the socket each step (`attendance.projector`; the ack, to that connection only, carries the token, code and counts) and is attached to the ephemeral `session:{id}:projector` channel by the handler (`realtime.Attach`; dropped on org change, detached when the page closes); check-ins are pushed there after commit, in process (one API instance); the refresh runs from an absolute deadline (a `refetchInterval` would be restarted by every push); a read-only class or a planned session shows why there is no code; the ticker initial skips an article (ال, El-, Al-); "Télécommande" opens the class's Présence tab on the phone until M1-T14. Production check: deploy smoke (`/revision.txt` = `/web-revision.txt` = `cf5fba6`) and the post-deploy e2e passed; the projector e2e step needs the mail catcher (run locally). Spec: `docs/specs/attendance.md`.
 
-**M1-T13 Student check-in UX** · Depends: T11, T06
+✅ **M1-T13 Student check-in UX** · Depends: T11, T06 — done 2026-10-31 (PR #76)
 - Scope:
   - Deep-link landing → (login via ticket) → full-screen confirmation (class, group, exact time; green, orange if late; stays until dismissed).
   - In the class page, a "Check in" button only while a session of the student's group is open, with the lazy QR scanner and the typed-code field.
   - WS `attendance.check_in` with REST fallback.
   - "No connection, try again" and "Code expired" states.
 - Accept:
-  - Playwright deep-link check-in and typed-code check-in on a phone viewport.
-  - The scanner chunk is not in the main bundle.
+  - [x] Playwright deep-link check-in and typed-code check-in on a phone viewport (`e2e/tests/students.spec.ts`, mail catcher: local run 17/17; production e2e 11 passed, 6 skipped at `02274ed`).
+  - [x] The scanner chunk is not in the main bundle (`npm run budget`: "QR scanner is lazy").
+- Deviations (review): socket `attendance.check_in` throttle answers `too_many_attempts`; student list `GET /app/me/classes/{id}/attendance`; a signed-out deep link keeps a ticket in `sessionStorage` and the login redeems it. Spec: `docs/specs/attendance.md` (Student check-in).
 
 **M1-T14 Live roster + phone remote + close** · Depends: T12, T13
 - Scope:
