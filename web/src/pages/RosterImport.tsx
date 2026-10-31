@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQueryClient } from '@tanstack/react-query'
-import { useState, type ChangeEvent } from 'react'
+import { useRef, useState, type ChangeEvent } from 'react'
 import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
@@ -40,6 +40,7 @@ const IMPORT_ERRORS: Record<string, MessageKey> = {
   roster_too_large: 'roster.error.tooLarge',
   invalid_mapping: 'roster.error.mapping',
   import_closed: 'roster.error.closed',
+  unknown_groups: 'roster.error.unknownGroups',
   class_read_only: 'class.error.readOnly',
 }
 
@@ -61,6 +62,13 @@ export function RosterImportModal({ classId, open, onClose }: { classId: string;
   const [createGroups, setCreateGroups] = useState(false)
   const [pickError, setPickError] = useState<MessageKey | null>(null)
 
+  // Bumped on close: an upload that finishes after it is a stale draft.
+  const session = useRef(0)
+  // A confirmation of new groups belongs to one preview.
+  const clearPreview = () => {
+    setPreview(null)
+    setCreateGroups(false)
+  }
   const reset = () => {
     setDraft(null)
     setMapping(null)
@@ -69,6 +77,7 @@ export function RosterImportModal({ classId, open, onClose }: { classId: string;
     setPickError(null)
   }
   const close = () => {
+    session.current++
     if (draft && !commit.isSuccess) void discardImport(classId, draft.id).catch(() => {})
     reset()
     start.reset()
@@ -78,8 +87,16 @@ export function RosterImportModal({ classId, open, onClose }: { classId: string;
   }
 
   const start = useMutation({
-    mutationFn: (file: File) => startImport(classId, file),
-    onSuccess: (d) => {
+    mutationFn: async (file: File) => {
+      const started = session.current
+      return { draft: await startImport(classId, file), session: started }
+    },
+    onSuccess: ({ draft: d, session: started }) => {
+      if (started !== session.current) {
+        // Closed while uploading: drop the draft nobody will see.
+        void discardImport(classId, d.id).catch(() => {})
+        return
+      }
       setDraft(d)
       setMapping(d.mapping)
     },
@@ -112,7 +129,7 @@ export function RosterImportModal({ classId, open, onClose }: { classId: string;
 
   const step = !draft ? 'file' : !preview ? 'map' : 'preview'
   const setField = (f: keyof RosterMapping, v: string) => {
-    setPreview(null)
+    clearPreview()
     setMapping((m) => {
       if (!m) return m
       if (f === 'name') return m
@@ -148,7 +165,7 @@ export function RosterImportModal({ classId, open, onClose }: { classId: string;
           </Button>
         ) : step === 'preview' ? (
           <>
-            <Button testId="roster-import-back" variant="ghost" onClick={() => setPreview(null)}>
+            <Button testId="roster-import-back" variant="ghost" onClick={() => clearPreview()}>
               {t('roster.back')}
             </Button>
             <Button
@@ -196,7 +213,7 @@ export function RosterImportModal({ classId, open, onClose }: { classId: string;
                 placeholder="—"
                 value={mapping.name[0] !== undefined ? String(mapping.name[0]) : ''}
                 onChange={(e) => {
-                  setPreview(null)
+                  clearPreview()
                   setName(0, e.target.value)
                 }}
                 options={options(draft.headers)}
@@ -208,7 +225,7 @@ export function RosterImportModal({ classId, open, onClose }: { classId: string;
                 disabled={mapping.name.length === 0}
                 value={mapping.name[1] !== undefined ? String(mapping.name[1]) : ''}
                 onChange={(e) => {
-                  setPreview(null)
+                  clearPreview()
                   setName(1, e.target.value)
                 }}
                 options={options(draft.headers)}

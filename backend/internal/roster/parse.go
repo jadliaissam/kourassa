@@ -28,6 +28,8 @@ const (
 	maxPart = 16 << 20
 	// maxShared caps the shared strings table.
 	maxShared = 100_000
+	// maxTableBytes caps the kept cells, which every preview reloads.
+	maxTableBytes = 2 << 20
 )
 
 // Table is a parsed sheet: the header row and the data rows (empty rows
@@ -68,6 +70,7 @@ func Parse(r io.Reader, ext string) (Table, error) {
 // toTable cleans cells, drops empty rows and splits off the header.
 func toTable(rows [][]string) (Table, error) {
 	var out [][]string
+	total := 0
 	for _, row := range rows {
 		for i, c := range row {
 			row[i] = cell(c)
@@ -79,6 +82,12 @@ func toTable(rows [][]string) (Table, error) {
 			continue
 		}
 		if len(row) > MaxCols || len(out) > MaxRows {
+			return Table{}, errTooLarge
+		}
+		for _, c := range row {
+			total += len(c)
+		}
+		if total > maxTableBytes {
 			return Table{}, errTooLarge
 		}
 		out = append(out, row)
@@ -227,6 +236,65 @@ func decodePart(f *zip.File, v any) error {
 	return d.Decode(v)
 }
 
+// maxElements caps the XML elements one part may hold (cells, runs, rows):
+// a few hundred thousand is far beyond any class list, and walking them
+// stays cheap. Every element counts, empty or not.
+const maxElements = 500_000
+
+// walker reads a part's tokens with an element budget.
+type walker struct {
+	d      *xml.Decoder
+	budget int
+}
+
+func (w *walker) next() (xml.Token, error) {
+	tok, err := w.d.Token()
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := tok.(xml.StartElement); ok {
+		if w.budget--; w.budget < 0 {
+			return nil, errTooLarge
+		}
+	}
+	return tok, nil
+}
+
+// text collects, until the end of the element just opened, the character
+// data of its <t> descendants (into t) and of its <v> descendants (into v),
+// each kept to maxCell runes' worth of bytes.
+func (w *walker) text() (t, v string, err error) {
+	var tb, vb strings.Builder
+	depth, in := 1, ""
+	for depth > 0 {
+		tok, err := w.next()
+		if err != nil {
+			return "", "", xmlErr(err)
+		}
+		switch e := tok.(type) {
+		case xml.StartElement:
+			depth++
+			if e.Name.Local == "t" || e.Name.Local == "v" {
+				in = e.Name.Local
+			}
+		case xml.EndElement:
+			depth--
+			in = ""
+		case xml.CharData:
+			b := &tb
+			if in == "v" {
+				b = &vb
+			} else if in != "t" {
+				continue
+			}
+			if room := maxCell*4 - b.Len(); room > 0 {
+				b.Write(e[:min(len(e), room)])
+			}
+		}
+	}
+	return tb.String(), vb.String(), nil
+}
+
 // sharedStrings reads the table one <si> at a time (rich text runs joined).
 func sharedStrings(f *zip.File) ([]string, error) {
 	d, done, err := open(f)
@@ -234,118 +302,108 @@ func sharedStrings(f *zip.File) ([]string, error) {
 		return nil, err
 	}
 	defer done()
+	w := &walker{d: d, budget: maxElements}
 	var out []string
 	for {
-		tok, err := d.Token()
+		tok, err := w.next()
 		if err == io.EOF {
 			return out, nil
 		}
 		if err != nil {
 			return nil, xmlErr(err)
 		}
-		se, ok := tok.(xml.StartElement)
-		if !ok || se.Name.Local != "si" {
+		if se, ok := tok.(xml.StartElement); !ok || se.Name.Local != "si" {
 			continue
 		}
-		var si struct {
-			T []string `xml:"t"`
-			R []struct {
-				T string `xml:"t"`
-			} `xml:"r"`
-		}
-		if err := d.DecodeElement(&si, &se); err != nil {
-			return nil, xmlErr(err)
-		}
-		s := strings.Join(si.T, "")
-		for _, r := range si.R {
-			s += r.T
+		t, _, err := w.text()
+		if err != nil {
+			return nil, err
 		}
 		if len(out) >= maxShared {
 			return nil, errTooLarge
 		}
-		out = append(out, s)
+		out = append(out, t)
 	}
 }
 
-// sheetRows streams the sheet's <row> elements into rows of cells, placed by
-// their reference (B3) so skipped cells stay empty.
+// sheetRows streams the sheet's rows into cells, placed by their reference
+// (B3) so skipped cells stay empty. Rows with no value (formatting only, as
+// Excel writes far below the data) are dropped and not counted.
 func sheetRows(f *zip.File, shared []string) ([][]string, error) {
 	d, done, err := open(f)
 	if err != nil {
 		return nil, err
 	}
 	defer done()
+	w := &walker{d: d, budget: maxElements}
 	var rows [][]string
+	var row []string
+	inRow, next := false, 0
 	for {
-		tok, err := d.Token()
+		tok, err := w.next()
 		if err == io.EOF {
 			return rows, nil
 		}
 		if err != nil {
 			return nil, xmlErr(err)
 		}
-		se, ok := tok.(xml.StartElement)
-		if !ok || se.Name.Local != "row" {
-			continue
-		}
-		var row struct {
-			C []struct {
-				R  string `xml:"r,attr"`
-				T  string `xml:"t,attr"`
-				V  string `xml:"v"`
-				IS struct {
-					T []string `xml:"t"`
-					R []struct {
-						T string `xml:"t"`
-					} `xml:"r"`
-				} `xml:"is"`
-			} `xml:"c"`
-		}
-		if err := d.DecodeElement(&row, &se); err != nil {
-			return nil, xmlErr(err)
-		}
-		if len(rows) > MaxRows+1 {
-			return nil, errTooLarge
-		}
-		var out []string
-		for i, c := range row.C {
-			col := i
-			if c.R != "" {
-				if col = column(c.R); col < 0 {
-					return nil, errUnreadable
+		switch e := tok.(type) {
+		case xml.StartElement:
+			switch {
+			case e.Name.Local == "row":
+				inRow, row, next = true, nil, 0
+			case e.Name.Local == "c" && inRow:
+				col, typ := next, ""
+				for _, a := range e.Attr {
+					switch a.Name.Local {
+					case "r":
+						if col = column(a.Value); col < 0 {
+							return nil, errUnreadable
+						}
+					case "t":
+						typ = a.Value
+					}
 				}
-			}
-			if col >= MaxCols {
-				// Only a problem when it holds something (toTable checks).
-				if strings.TrimSpace(c.V) == "" && len(c.IS.T) == 0 {
+				next = col + 1
+				t, v, err := w.text()
+				if err != nil {
+					return nil, err
+				}
+				switch typ {
+				case "s":
+					n, err := strconv.Atoi(strings.TrimSpace(v))
+					if err != nil || n < 0 || n >= len(shared) {
+						return nil, errUnreadable
+					}
+					v = shared[n]
+				case "inlineStr":
+					v = t
+				case "n", "":
+					v = number(v)
+				}
+				if strings.TrimSpace(v) == "" {
 					continue
 				}
-				return nil, errTooLarge
-			}
-			var v string
-			switch c.T {
-			case "s":
-				n, err := strconv.Atoi(c.V)
-				if err != nil || n < 0 || n >= len(shared) {
-					return nil, errUnreadable
+				if col >= MaxCols {
+					return nil, errTooLarge
 				}
-				v = shared[n]
-			case "inlineStr":
-				v = strings.Join(c.IS.T, "")
-				for _, r := range c.IS.R {
-					v += r.T
+				for len(row) <= col {
+					row = append(row, "")
 				}
-			case "n", "":
-				v = number(c.V)
-			default: // str (formula text), b, e
-				v = c.V
+				row[col] = v
 			}
-			for len(out) <= col {
-				out = append(out, "")
+		case xml.EndElement:
+			if e.Name.Local == "row" && inRow {
+				inRow = false
+				if len(row) == 0 {
+					continue
+				}
+				if len(rows) > MaxRows {
+					return nil, errTooLarge
+				}
+				rows = append(rows, row)
 			}
-			out[col] = v
 		}
-		rows = append(rows, out)
 	}
 }
 

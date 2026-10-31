@@ -1287,3 +1287,7 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 ## Round 82 — A QR code to join a class
 - **User:** "add a qr code for joning class which leads to joining using url with code builtin"
 - **Decision:** the class's join card shows a QR code of the join link `/join?code=<CODE>` (the code built in), with "copy link" and an enlarged view for the projector; the QR renderer is a lazy chunk. Built with M1-T03 (spec `docs/specs/classes.md`). `/join` is public and shows the code until the join flow (M1-T05) turns it into the confirmation screen; M1-T05's "link" is this URL.
+
+## Round 83 — Ship M1-T03 and M1-T08, then stop
+- **User:** "stop when current task finish merge and deploy" (while M1-T08 was in review and M1-T10 had not started).
+- **Decision:** M1-T03 (with the join QR, Round 82) and M1-T08 ship as one PR (two tasks, not the usual three of Round 77), merged on green CI and deployed; work then stops until the owner says to continue. M1-T04 is blocked on M0-T15; M1-T10 is next.

@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 )
@@ -151,6 +152,11 @@ func TestSuggest(t *testing.T) {
 	if fmt.Sprint(m.Name) != "[0]" || *m.InstitutionalID != 1 {
 		t.Errorf("%+v", m)
 	}
+	// Whole words: "Candidat" holds no ID, "Économie" no name; a phone number is no ID.
+	m = Suggest([]string{"Candidat", "Économie", "رقم الهاتف", "Nom et prénom", "Nom du groupe", "N° Apogée"})
+	if fmt.Sprint(m.Name) != "[3]" || *m.InstitutionalID != 5 || *m.TD != 4 {
+		t.Errorf("%+v", m)
+	}
 }
 
 func TestReadFlagsMalformedRows(t *testing.T) {
@@ -171,5 +177,49 @@ func TestReadFlagsMalformedRows(t *testing.T) {
 	}
 	if rows[0].Status != "" || rows[0].Groups["td"] != "TD1" || rows[0].Line != 2 {
 		t.Errorf("%+v", rows[0])
+	}
+}
+
+// Hostile workbooks fail fast, in bounded memory: a row of millions of
+// empty cells, a shared string of a million runs.
+func TestParseXLSXHostile(t *testing.T) {
+	sheet := func(body string) map[string]string {
+		return map[string]string{"xl/worksheets/liste.xml": `<worksheet><sheetData>` + body + `</sheetData></worksheet>`}
+	}
+	cases := map[string]map[string]string{
+		"wide row":  sheet(`<row r="1">` + strings.Repeat("<c/>", 3_000_000) + `</row>`),
+		"many runs": {"xl/sharedStrings.xml": `<sst><si>` + strings.Repeat("<r><t>x</t></r>", 1_000_000) + `</si></sst>`},
+	}
+	for name, parts := range cases {
+		b := XLSX([][]string{{"Nom"}, {"x"}}, parts)
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		start := time.Now()
+		_, err := Parse(bytes.NewReader(b), "xlsx")
+		runtime.ReadMemStats(&after)
+		if code(err) != "roster_too_large" {
+			t.Errorf("%s: %v", name, err)
+		}
+		if d := time.Since(start); d > 3*time.Second {
+			t.Errorf("%s took %v", name, d)
+		}
+		if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 400<<20 {
+			t.Errorf("%s allocated %d MiB", name, alloc>>20)
+		}
+	}
+}
+
+// Rows of formatting only (Excel styles far below the data) are not rows.
+func TestParseXLSXIgnoresStyledEmptyRows(t *testing.T) {
+	var body strings.Builder
+	body.WriteString(`<row r="1"><c r="A1" t="inlineStr"><is><t>Nom</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>Ali</t></is></c></row>`)
+	for r := 3; r <= 3000; r++ {
+		fmt.Fprintf(&body, `<row r="%d"><c r="A%d" s="1"/></row>`, r, r)
+	}
+	b := XLSX(nil, map[string]string{"xl/worksheets/liste.xml": `<worksheet><sheetData>` + body.String() + `</sheetData></worksheet>`})
+	tb, err := Parse(bytes.NewReader(b), "xlsx")
+	if err != nil || len(tb.Rows) != 1 {
+		t.Fatalf("%v %+v", err, tb)
 	}
 }

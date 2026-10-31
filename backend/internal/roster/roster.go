@@ -216,7 +216,7 @@ func draft(ctx context.Context, q *dbq.Queries, a auth.Actor, r *http.Request, l
 
 // evaluate applies m to the import: row statuses against the class's
 // entries, and the groups the rows name.
-func evaluate(ctx context.Context, q *dbq.Queries, c dbq.Class, t Table, m Mapping) (Preview, map[int]uuid.UUID, error) {
+func evaluate(ctx context.Context, q *dbq.Queries, c dbq.Class, t Table, m Mapping) (Preview, map[int]dbq.ListRosterKeysRow, error) {
 	if err := m.check(len(t.Headers)); err != nil {
 		return Preview{}, nil, err
 	}
@@ -225,16 +225,19 @@ func evaluate(ctx context.Context, q *dbq.Queries, c dbq.Class, t Table, m Mappi
 	if err != nil {
 		return Preview{}, nil, err
 	}
-	byID, byEmail := map[string]uuid.UUID{}, map[string]uuid.UUID{}
-	for _, k := range keys {
+	byID, byEmail := map[string]int{}, map[string]int{}
+	for i, k := range keys {
 		if k.InstitutionalID != nil {
-			byID[*k.InstitutionalID] = k.ID
+			byID[strings.ToUpper(*k.InstitutionalID)] = i
 		}
 		if k.Email != nil {
-			byEmail[strings.ToLower(*k.Email)] = k.ID
+			byEmail[strings.ToLower(*k.Email)] = i
 		}
 	}
-	existing := map[int]uuid.UUID{}
+	existing := map[int]dbq.ListRosterKeysRow{}
+	// An entry is updated by one row at most: a second row reaching it
+	// (by ID or by email) would silently overwrite the first.
+	taken := map[int]bool{}
 	p := Preview{Rows: rows, Counts: map[string]int{"new": 0, "update": 0, "error": 0}, UnknownGroups: []GroupRef{}}
 	for i := range rows {
 		row := &rows[i]
@@ -243,15 +246,23 @@ func evaluate(ctx context.Context, q *dbq.Queries, c dbq.Class, t Table, m Mappi
 			emHit, okEm := byEmail[row.Email]
 			okID = okID && row.InstitutionalID != ""
 			okEm = okEm && row.Email != ""
+			hit := -1
 			switch {
 			case okID && okEm && idHit != emHit:
 				// The ID is one entry's and the email another's.
+				hit = -2
+			case okID:
+				hit = idHit
+			case okEm:
+				hit = emHit
+			}
+			switch {
+			case hit == -2 || (hit >= 0 && taken[hit]):
 				row.Errors = append(row.Errors, "conflicting_entry")
 				row.Status = "error"
-			case okID:
-				existing[i], row.Status = idHit, "update"
-			case okEm:
-				existing[i], row.Status = emHit, "update"
+			case hit >= 0:
+				taken[hit] = true
+				existing[i], row.Status = keys[hit], "update"
 			default:
 				row.Status = "new"
 			}
@@ -353,8 +364,9 @@ func (s *Service) commit(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 	if err != nil {
 		return err
 	}
-	gid := map[string]uuid.UUID{}
+	gid, kindOf := map[string]uuid.UUID{}, map[uuid.UUID]string{}
 	for _, g := range groups {
+		kindOf[g.ID] = g.Kind
 		k := g.Kind + "\x00" + strings.ToLower(g.Name)
 		if _, dup := gid[k]; !dup {
 			gid[k] = g.ID
@@ -371,8 +383,14 @@ func (s *Service) commit(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 			}
 		}
 		instID, email := optional(row.InstitutionalID), optional(row.Email)
-		if id, ok := existing[i]; ok {
-			err = q.UpdateRosterEntry(ctx, dbq.UpdateRosterEntryParams{ID: id, OrgID: c.OrgID, ClassID: c.ID, ImportID: &imp.ID,
+		if e, ok := existing[i]; ok {
+			// Keep the entry's groups of the kinds this row leaves empty.
+			for _, g := range e.GroupIds {
+				if k, ok := kindOf[g]; ok && row.Groups[k] == "" {
+					ids = append(ids, g)
+				}
+			}
+			err = q.UpdateRosterEntry(ctx, dbq.UpdateRosterEntryParams{ID: e.ID, OrgID: c.OrgID, ClassID: c.ID, ImportID: &imp.ID,
 				InstitutionalID: instID, Name: row.Name, Email: email, GroupIds: ids})
 			sum.Updated++
 		} else {

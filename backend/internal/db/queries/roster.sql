@@ -21,7 +21,7 @@ WHERE id = @id AND org_id = @org_id AND class_id = @class_id;
 
 -- The class's entries, to tell new rows from updates.
 -- name: ListRosterKeys :many
-SELECT id, institutional_id, email, claimed_by FROM roster_entries
+SELECT id, institutional_id, email, group_ids, claimed_by FROM roster_entries
 WHERE org_id = @org_id AND class_id = @class_id
 LIMIT 20000;
 
@@ -29,9 +29,10 @@ LIMIT 20000;
 INSERT INTO roster_entries (id, org_id, class_id, import_id, institutional_id, name, email, group_ids)
 VALUES (@id, @org_id, @class_id, @import_id, sqlc.narg(institutional_id), @name, sqlc.narg(email), @group_ids);
 
+-- An update keeps the ID and email the file leaves empty.
 -- name: UpdateRosterEntry :exec
-UPDATE roster_entries SET import_id = @import_id, institutional_id = sqlc.narg(institutional_id), name = @name,
-  email = sqlc.narg(email), group_ids = @group_ids, state = 'active', updated_at = now()
+UPDATE roster_entries SET import_id = @import_id, institutional_id = coalesce(sqlc.narg(institutional_id), institutional_id), name = @name,
+  email = coalesce(sqlc.narg(email), email), group_ids = @group_ids, state = 'active', updated_at = now()
 WHERE id = @id AND org_id = @org_id AND class_id = @class_id;
 
 -- A page of the class's active entries by name, with their groups; keyset on

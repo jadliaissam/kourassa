@@ -421,6 +421,7 @@
   "roster.error.mapping": "Choisissez la colonne du nom et celle du numéro ou de l'e-mail.",
   "roster.error.tooLarge": "La feuille dépasse 2000 lignes ou 20 colonnes.",
   "roster.error.type": "Choisissez un fichier CSV ou XLSX.",
+  "roster.error.unknownGroups": "Le fichier cite de nouveaux groupes : cochez « Créer ces groupes ».",
   "roster.error.unreadable": "Ce fichier ne peut pas être lu. Enregistrez-le en XLSX ou CSV et réessayez.",
   "roster.errorLine": "Ligne {line} : {errors}",
   "roster.errorsTitle": "Ces lignes ne seront pas importées :",

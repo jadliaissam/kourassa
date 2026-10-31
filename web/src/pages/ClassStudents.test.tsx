@@ -203,3 +203,33 @@ test('a file of the wrong type is refused before any upload', async () => {
   expect(await screen.findByTestId('roster-import-error')).toHaveTextContent('CSV ou XLSX')
   expect(calls('POST /app/files')).toHaveLength(0)
 })
+
+test('closing the import while the file uploads discards the late draft', async () => {
+  let finish: (r: Response) => void = () => {}
+  const { calls } = fakeApi({
+    account: PROF,
+    routes: {
+      'GET /app/classes/k': () => json(200, { class: CLASS }),
+      'GET /app/classes/k/groups': () => json(200, { groups: [] }),
+      'GET /app/classes/k/members': () => json(200, { members: [], next: '' }),
+      'POST /app/files': () =>
+        json(201, {
+          file: { id: 'f1', purpose: 'roster', name: 'l.csv', mime: 'text/csv', size: 3, url: '', created_at: '' },
+          upload: { method: 'PUT', url: 'http://bucket.test/orgs/f1', headers: {}, expires_at: '' },
+        }),
+      'PUT /orgs/f1': () => new Response(null, { status: 200 }),
+      'POST /app/classes/k/roster-imports': () => new Promise<Response>((r) => (finish = r)),
+      'POST /app/classes/k/roster-imports/late/discard': () => new Response(null, { status: 204 }),
+    },
+  })
+  renderApp('/workspace/org-a/classes/k?tab=students')
+  fireEvent.click(await screen.findByTestId('students-import'))
+  fireEvent.change(await screen.findByTestId('roster-import-file'), { target: { files: [new File(['a,b'], 'l.csv')] } })
+  await waitFor(() => expect(calls('POST /app/classes/k/roster-imports')).toHaveLength(1))
+  fireEvent.click(screen.getByTestId('roster-import-close'))
+  finish(json(201, { import: { id: 'late', file_name: 'l.csv', headers: ['Nom'], row_count: 1, sample: [], mapping: { institutional_id: null, name: [0], email: null, cours: null, td: null, tp: null } } }))
+  await waitFor(() => expect(calls('POST /app/classes/k/roster-imports/late/discard')).toHaveLength(1))
+  // Reopening starts from the file step.
+  fireEvent.click(screen.getByTestId('students-import'))
+  expect(await screen.findByTestId('roster-import-file')).toBeInTheDocument()
+})

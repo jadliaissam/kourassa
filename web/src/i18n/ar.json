@@ -445,6 +445,7 @@
   "roster.error.mapping": "اختر عمود الاسم وعمود الرقم أو البريد الإلكتروني.",
   "roster.error.tooLarge": "تتجاوز الورقة 2000 سطر أو 20 عمودًا.",
   "roster.error.type": "اختر ملف CSV أو XLSX.",
+  "roster.error.unknownGroups": "يذكر الملف مجموعات جديدة: حدّد «إنشاء هذه المجموعات».",
   "roster.error.unreadable": "تعذرت قراءة هذا الملف. احفظه بصيغة XLSX أو CSV وأعد المحاولة.",
   "roster.errorLine": "السطر {line}: {errors}",
   "roster.errorsTitle": "لن تُستورد هذه الأسطر:",

@@ -61,16 +61,24 @@ func fold(s string) string {
 	return out
 }
 
-// Suggest guesses a mapping from the headers (fr, ar and en names).
+// words splits a folded header into words (letters and digits).
+func words(s string) []string {
+	return strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+}
+
+// Suggest guesses a mapping from the headers (fr, ar and en names), word by
+// word: "id" is a word, not part of "Candidat"; a phone column is never an ID.
 func Suggest(headers []string) Mapping {
 	var m Mapping
 	var last, first, full *int
 	for i, h := range headers {
-		f := fold(h)
-		has := func(words ...string) bool {
-			for _, w := range words {
-				if strings.Contains(f, w) {
-					return true
+		ws := words(fold(h))
+		has := func(any ...string) bool {
+			for _, w := range ws {
+				for _, a := range any {
+					if w == a {
+						return true
+					}
 				}
 			}
 			return false
@@ -81,22 +89,24 @@ func Suggest(headers []string) Mapping {
 			}
 		}
 		switch {
-		case has("mail", "courriel", "البريد"):
+		case has("tel", "telephone", "phone", "mobile", "gsm", "portable", "هاتف", "الهاتف"):
+			// Never the ID, even when it says "numéro" or "رقم".
+		case has("mail", "email", "courriel", "البريد", "الإلكتروني"):
 			set(&m.Email)
-		case has("apogee", "cne", "matricule", "code etudiant", "code massar", "massar", "رقم", "id"):
-			set(&m.InstitutionalID)
-		case has("prenom", "first", "الاسم الشخصي"):
-			set(&first)
-		case has("nom complet", "nom et prenom", "full name", "etudiant", "الاسم الكامل"):
-			set(&full)
-		case has("nom", "name", "last", "النسب", "الاسم"):
-			set(&last)
-		case f == "tp" || has("groupe tp", "group tp"):
+		case has("tp"):
 			set(&m.TP)
-		case f == "td" || has("groupe td", "group td", "groupe", "group"):
+		case has("td", "groupe", "group", "المجموعة"):
 			set(&m.TD)
-		case has("cours", "section", "amphi"):
+		case has("cours", "section", "amphi", "المحاضرة"):
 			set(&m.Cours)
+		case has("apogee", "cne", "matricule", "massar", "id", "رقم", "الرقم") || (has("code") && !has("postal")):
+			set(&m.InstitutionalID)
+		case has("complet", "fullname", "etudiant", "student", "الكامل") || (has("nom") && has("prenom")):
+			set(&full)
+		case has("prenom", "first", "firstname", "الشخصي"):
+			set(&first)
+		case has("nom", "name", "last", "lastname", "surname", "النسب", "الاسم", "العائلي"):
+			set(&last)
 		}
 	}
 	switch {
@@ -146,7 +156,8 @@ func read(t Table, m Mapping) []Row {
 			}
 		}
 		r.Name = strings.Join(parts, " ")
-		r.InstitutionalID = at(raw, m.InstitutionalID)
+		// IDs compare without case (ab12 is AB12).
+		r.InstitutionalID = strings.ToUpper(at(raw, m.InstitutionalID))
 		r.Email = strings.ToLower(at(raw, m.Email))
 		for kind, p := range m.groupCols() {
 			if v := at(raw, p); v != "" {

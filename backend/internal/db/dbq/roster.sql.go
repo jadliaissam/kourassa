@@ -276,7 +276,7 @@ func (q *Queries) ListRosterEntries(ctx context.Context, arg ListRosterEntriesPa
 }
 
 const listRosterKeys = `-- name: ListRosterKeys :many
-SELECT id, institutional_id, email, claimed_by FROM roster_entries
+SELECT id, institutional_id, email, group_ids, claimed_by FROM roster_entries
 WHERE org_id = $1 AND class_id = $2
 LIMIT 20000
 `
@@ -290,6 +290,7 @@ type ListRosterKeysRow struct {
 	ID              uuid.UUID
 	InstitutionalID *string
 	Email           *string
+	GroupIds        []uuid.UUID
 	ClaimedBy       *uuid.UUID
 }
 
@@ -307,6 +308,7 @@ func (q *Queries) ListRosterKeys(ctx context.Context, arg ListRosterKeysParams) 
 			&i.ID,
 			&i.InstitutionalID,
 			&i.Email,
+			&i.GroupIds,
 			&i.ClaimedBy,
 		); err != nil {
 			return nil, err
@@ -320,8 +322,8 @@ func (q *Queries) ListRosterKeys(ctx context.Context, arg ListRosterKeysParams) 
 }
 
 const updateRosterEntry = `-- name: UpdateRosterEntry :exec
-UPDATE roster_entries SET import_id = $1, institutional_id = $2, name = $3,
-  email = $4, group_ids = $5, state = 'active', updated_at = now()
+UPDATE roster_entries SET import_id = $1, institutional_id = coalesce($2, institutional_id), name = $3,
+  email = coalesce($4, email), group_ids = $5, state = 'active', updated_at = now()
 WHERE id = $6 AND org_id = $7 AND class_id = $8
 `
 
@@ -336,6 +338,7 @@ type UpdateRosterEntryParams struct {
 	ClassID         uuid.UUID
 }
 
+// An update keeps the ID and email the file leaves empty.
 func (q *Queries) UpdateRosterEntry(ctx context.Context, arg UpdateRosterEntryParams) error {
 	_, err := q.db.Exec(ctx, updateRosterEntry,
 		arg.ImportID,

@@ -269,13 +269,32 @@ func TestImportJourney(t *testing.T) {
 	if s := decode[struct{ Summary roster.Summary }](t, rec).Summary; s != (roster.Summary{Created: 1, Updated: 1}) {
 		t.Errorf("second summary %+v", s)
 	}
+	// A file with only IDs and names keeps the entries' emails and groups.
+	partial := f.start(t, w.ProfA, "noms.csv", []byte("Code;Nom\n20000000;Renommé\n"))
+	rec = f.do("POST", base+"/roster-imports/"+partial.ID.String()+"/commit", `{"mapping":`+mappingJSON(partial.Mapping)+`}`, w.ProfA)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("partial: %d %s", rec.Code, rec.Body)
+	}
+	var email string
+	var groupCount int
+	if err := f.owner.QueryRow(context.Background(), `SELECT email, cardinality(group_ids) FROM roster_entries WHERE institutional_id = '20000000'`).Scan(&email, &groupCount); err != nil || email != "e000@uh2.ma" || groupCount != 2 {
+		t.Errorf("after a partial import: %q, %d groups, %v", email, groupCount, err)
+	}
+	// Two rows reaching one entry (by ID, then by its email): the second is a conflict.
+	both := f.start(t, w.ProfA, "both.csv", []byte("Code;Nom;Email\n20000001;X;nouveau@uh2.ma\n29999998;Y;e001@uh2.ma\n"))
+	p = decode[previewView](t, f.do("POST", base+"/roster-imports/"+both.ID.String()+"/preview", `{"mapping":`+mappingJSON(both.Mapping)+`}`, w.ProfA)).Preview
+	if p.Rows[0].Status != "update" || fmt.Sprint(p.Rows[1].Errors) != "[conflicting_entry]" {
+		t.Errorf("same entry twice: %+v", p.Rows)
+	}
+	f.do("POST", base+"/roster-imports/"+both.ID.String()+"/discard", "", w.ProfA)
+
 	if rows, _ := f.owner.Query(context.Background(), `SELECT action FROM audit_log WHERE action = 'class.roster_imported'`); rows != nil {
 		k := 0
 		for rows.Next() {
 			k++
 		}
 		rows.Close()
-		if k != 2 {
+		if k != 3 {
 			t.Errorf("%d roster_imported audits", k)
 		}
 	}
