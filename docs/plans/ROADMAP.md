@@ -582,15 +582,21 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] Phone and laptop screenshots in fr/ar reviewed (`students.spec.ts` with `E2E_SHOTS`).
   - [x] Bundle within budget (app shell 163 KB gzip of 350 KB; student pages a 1.1 KB lazy chunk).
 
-**M1-T07 "Me" tab + institutional identity** · Depends: T06, M0-T21
+🔄 **M1-T07a "Me" tab: profile + institutional identity** · Depends: T06, M0-T21 · *(split from M1-T07 before starting, rule 2.9.2; Round 91)*
 - Scope:
   - Profile: name, optional photo (client-side resize → R2) and phone.
   - Apogee ID and institutional email (code-verified; never a login identifier; unique per org among verified values).
-  - Account and security: linked Google, password, devices, sign out others.
-  - Language and theme saved on the account.
+  - Changing a confirmed ID opens a review request (the professor reviews it in M1-T09).
 - Accept:
-  - The institutional email cannot be used to log in (test).
-  - Changing a confirmed ID creates a review request instead of an overwrite.
+  - [x] The institutional email cannot be used to log in (`TestInstitutionalEmailIsNotALogin`).
+  - [x] Changing a confirmed ID creates a review request instead of an overwrite (`TestConfirmedIDChangeOpensReview`).
+- Spec: `docs/specs/profiles.md`.
+
+**M1-T07b Account and security + saved preferences** · Depends: T07a · *(split from M1-T07, Round 91)*
+- Scope:
+  - Account and security on the Me tab: password change (current password required; other sessions signed out), devices (already there), linked Google once M1-T04b exists.
+  - Language and theme saved on the account and applied at sign-in (`accounts.locale`, `accounts.theme`; web-app.md "Not done yet").
+- Accept: a language picked on one device is the language on the next sign-in elsewhere (test); a password change signs the other sessions out (test).
 
 ✅ **M1-T08 Roster import** · Depends: T03 — done 2026-10-31 (PR #56)
 - Scope:
@@ -602,9 +608,10 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] Malformed rows are reported in the preview, not committed (`TestImportJourney`).
 - Spec: `docs/specs/roster.md`. The XLSX reader is our own (zip + XML, streamed sheet, 16 MiB per part, 2 000 rows, 20 columns); CSV must be UTF-8.
 
-**M1-T09 Roster matching** · Depends: T07, T08
+**M1-T09 Roster matching** · Depends: T07a, T08
 - Scope:
   - Match a student's institutional ID or verified institutional email against `roster_entries` → suggested match on the professor's Students tab → confirm → groups applied, `claimed_by` set.
+  - The professor reviews students' requests to change a confirmed ID (`identity_reviews`, M1-T07a): approve (the new ID becomes the confirmed one) or reject.
   - Unmatched students are listed.
 - Accept: a match needs professor confirmation; one roster entry cannot be claimed twice (test).
 
@@ -704,7 +711,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Grades section reserved for M3.
 - Accept: the note and marks are never returned to the student (test).
 
-**M1-T21 Absence justifications (student upload + professor approval)** · Depends: T17, T07 · *(kept in the pilot, Round 67)*
+**M1-T21 Absence justifications (student upload + professor approval)** · Depends: T17, T07a · *(kept in the pilot, Round 67)*
 - Scope:
   - The student submits a justification (file via R2 + note) for an absent or late record from their class page.
   - The professor approves (→ excused) or rejects from the details page and Attendance tab.

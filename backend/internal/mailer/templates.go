@@ -136,13 +136,14 @@ func Names() []string {
 // reaching a recipient as "<no value>"; the template test renders each
 // template with exactly these keys.
 var RequiredData = map[string][]string{
-	"test":           {},
-	"invite":         {"org", "url", "expires"},
-	"password_reset": {"url", "minutes"},
-	"verify_email":   {"code", "url", "minutes"},
-	"join_approved":  {"class", "professor", "url"},
-	"join_rejected":  {"class", "professor", "url"},
-	"feedback":       {"org", "author", "author_email", "page", "app_sha", "body", "screenshot", "url"},
+	"test":                {},
+	"invite":              {"org", "url", "expires"},
+	"password_reset":      {"url", "minutes"},
+	"verify_email":        {"code", "url", "minutes"},
+	"join_approved":       {"class", "professor", "url"},
+	"institutional_email": {"code", "minutes"},
+	"join_rejected":       {"class", "professor", "url"},
+	"feedback":            {"org", "author", "author_email", "page", "app_sha", "body", "screenshot", "url"},
 }
 
 // HasTemplate reports whether name exists.

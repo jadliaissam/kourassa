@@ -1,0 +1,10 @@
+{{define "title"}}أكِّد عنوانك المؤسسي{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">مرحبًا،</p>
+<p style="margin:0 0 8px;">لإضافة هذا العنوان إلى ملفك على Kourassa، أدخل هذا الرمز:</p>
+<p style="margin:0 0 24px;font-size:32px;font-weight:bold;letter-spacing:8px;color:#5b4ee6;" dir="ltr">{{.Data.code}}</p>
+<p style="margin:0;font-size:14px;color:#4b5563;">الرمز صالح لمدة {{.Data.minutes}} دقيقة.</p>
+{{- end}}
+{{define "footer" -}}
+تتلقى هذه الرسالة لأن طالبًا أضاف هذا العنوان إلى ملفه على Kourassa. إن لم تكن أنت، فتجاهلها: لن يُضاف العنوان.
+{{- end}}

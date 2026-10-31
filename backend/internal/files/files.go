@@ -49,6 +49,9 @@ const (
 	// feedback (M1-T24), in the active org. The uploader and the platform
 	// admin (who reads feedback) read it.
 	PurposeFeedbackScreenshot = "feedback_screenshot"
+	// PurposeProfilePhoto is a student's profile photo (M1-T07a), resized in
+	// the browser first; readable by the student and the org's professors.
+	PurposeProfilePhoto = "profile_photo"
 )
 
 const (
@@ -62,6 +65,10 @@ const (
 	downloadCache = time.Minute
 	maxNameLen    = 255
 )
+
+// PhotoMaxBytes caps a profile photo whatever the org's limit: the browser
+// sends a 512 px image of a few dozen KB.
+const PhotoMaxBytes = 1 << 20
 
 // RosterMaxBytes caps a roster file whatever the org's limit: a class list
 // of a few hundred rows is tens of kilobytes.
@@ -286,19 +293,23 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			})
 			return err
 		})
-	case PurposeRoster, PurposeFeedbackScreenshot:
+	case PurposeRoster, PurposeFeedbackScreenshot, PurposeProfilePhoto:
 		if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Create); err != nil {
 			return err
 		}
-		if a.Kind != db.RoleProfessor {
+		// A photo is a student's (M1-T07a); rosters and screenshots are professors'.
+		if (in.Purpose == PurposeProfilePhoto) != (a.Kind == db.RoleStudent) || (a.Kind != db.RoleStudent && a.Kind != db.RoleProfessor) {
 			return httpx.Forbidden(authz.CodeForbidden)
 		}
 		if in.OrgID != nil && *in.OrgID != a.ActiveOrgID {
 			return httpx.BadRequest("invalid_org_id", "this file belongs to the active org")
 		}
 		purpose, maxBytes, types := PurposeRoster, int64(RosterMaxBytes), RosterTypes
-		if in.Purpose == PurposeFeedbackScreenshot {
+		switch in.Purpose {
+		case PurposeFeedbackScreenshot:
 			purpose, maxBytes, types = PurposeFeedbackScreenshot, ScreenshotMaxBytes, LogoTypes
+		case PurposeProfilePhoto:
+			purpose, maxBytes, types = PurposeProfilePhoto, PhotoMaxBytes, LogoTypes
 		}
 		org := a.ActiveOrgID
 		err = db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
@@ -352,6 +363,12 @@ func authorizeRead(a auth.Actor, f dbq.File) error {
 			if f.OwnerID != a.AccountID {
 				return httpx.NotFound("not_found")
 			}
+		}
+		// A student's photo: the student, and the org's professors (not
+		// classmates), while it is the student's photo (a removed or replaced
+		// one has no reference left).
+		if f.Purpose == PurposeProfilePhoto && f.OwnerID != a.AccountID && (a.Kind != db.RoleProfessor || f.RefCount == 0) {
+			return httpx.NotFound("not_found")
 		}
 		return authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: *f.OrgID}, authz.Read)
 	case f.OwnerKind == OwnerProfessor:

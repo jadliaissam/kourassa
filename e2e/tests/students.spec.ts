@@ -70,19 +70,33 @@ test('a student signs up from a join link, verifies the address and logs in agai
   await expect(student.getByTestId('grades-empty')).toBeVisible()
   await student.getByTestId('grades-shell-tabbar-item-me').click()
   await expect(student.getByTestId('account-header')).toBeVisible()
+
+  // The Me tab's institutional identity (M1-T07a): the ID, then an
+  // institutional address confirmed with the emailed code.
+  await student.getByTestId('profile-id').fill('r130 045')
+  await student.getByTestId('profile-id-save').click()
+  await expect(student.getByTestId('profile-id')).toHaveValue('R130045')
+  const institutional = `inst-${Date.now()}@uni.e2e.test`
+  await student.getByTestId('profile-email-input').fill(institutional)
+  await student.getByTestId('profile-email-send').click()
+  await expect(student.getByTestId('profile-email-sent')).toContainText(institutional)
+  const instMail = await findMail(institutional, 'institutional_email', '')
+  await student.getByTestId('profile-email-code').fill(/\b(\d{6})\b/.exec(instMail.text)![1]!)
+  await student.getByTestId('profile-email-verify').click()
+  await expect(student.getByTestId('profile-email-value')).toHaveText(institutional)
   if (shots) {
     for (const locale of ['fr', 'ar']) {
       for (const [size, viewport] of [['phone', { width: 390, height: 844 }], ['laptop', { width: 1280, height: 800 }]] as const) {
         await student.setViewportSize(viewport)
-        for (const [name, path] of [['classes', '/home'], ['class', `/home/classes/${created.id}`], ['grades', '/home/grades']] as const) {
+        for (const [name, path] of [['classes', '/home'], ['class', `/home/classes/${created.id}`], ['grades', '/home/grades'], ['me', '/account']] as const) {
           await student.goto(path)
           await student.waitForLoadState('networkidle')
           await student.screenshot({ path: `${shots}/student-${name}-${size}-${locale}.png` })
         }
       }
-      if (locale === 'fr') await student.getByTestId('grades-shell-topbar-language').click()
+      if (locale === 'fr') await student.getByTestId(/-shell-topbar-language$/).click()
     }
-    await student.getByTestId('grades-shell-topbar-language').click()
+    await student.getByTestId(/-shell-topbar-language$/).click()
   }
 
   // Signed out, then back in with email and password.

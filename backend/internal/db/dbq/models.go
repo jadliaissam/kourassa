@@ -187,6 +187,18 @@ type File struct {
 	CreatedAt  time.Time
 }
 
+type IdentityReview struct {
+	ID                 uuid.UUID
+	OrgID              uuid.UUID
+	AccountID          uuid.UUID
+	OldInstitutionalID string
+	NewInstitutionalID *string
+	Status             string
+	DecidedBy          *uuid.UUID
+	DecidedAt          *time.Time
+	CreatedAt          time.Time
+}
+
 type Impersonation struct {
 	ID        uuid.UUID
 	AdminID   uuid.UUID
@@ -195,6 +207,18 @@ type Impersonation struct {
 	SessionID uuid.UUID
 	Reason    string
 	StartedAt time.Time
+}
+
+type InstitutionalEmailCode struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Email     string
+	CodeHash  []byte
+	Attempts  int32
+	ExpiresAt time.Time
+	UsedAt    *time.Time
+	CreatedAt time.Time
 }
 
 type Invite struct {
@@ -319,6 +343,16 @@ type Session struct {
 	LastUsedAt          time.Time
 	ReauthenticatedAt   *time.Time
 	ParentSessionID     *uuid.UUID
+}
+
+type StudentProfile struct {
+	AccountID                    uuid.UUID
+	OrgID                        uuid.UUID
+	InstitutionalID              *string
+	InstitutionalIDConfirmedAt   *time.Time
+	InstitutionalEmail           *string
+	InstitutionalEmailVerifiedAt *time.Time
+	UpdatedAt                    time.Time
 }
 
 type TopicSeq struct {

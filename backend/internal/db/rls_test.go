@@ -326,6 +326,90 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			Name: "student_profiles",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				st, err := seedStudent(ctx, q, b, "profile@b.test")
+				if err != nil {
+					return nil, err
+				}
+				return st, q.EnsureStudentProfile(ctx, dbq.EnsureStudentProfileParams{AccountID: st.ID, OrgID: b.Org.ID})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM student_profiles WHERE account_id = $1", h.(dbq.Account).ID).Scan(&n)
+				return n > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, "INSERT INTO student_profiles (account_id, org_id) VALUES ($1, $2)", db.NewID(), b.Org.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE student_profiles SET institutional_id = 'X1' WHERE account_id = $1", h.(dbq.Account).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM student_profiles WHERE account_id = $1", h.(dbq.Account).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			Name: "identity_reviews",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				st, err := seedStudent(ctx, q, b, "review@b.test")
+				if err != nil {
+					return nil, err
+				}
+				id := "B2"
+				return q.UpsertIdentityReview(ctx, dbq.UpsertIdentityReviewParams{ID: db.NewID(), OrgID: b.Org.ID, AccountID: st.ID, OldInstitutionalID: "B1", NewInstitutionalID: &id})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM identity_reviews WHERE id = $1", h.(dbq.IdentityReview).ID).Scan(&n)
+				return n > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, "INSERT INTO identity_reviews (id, org_id, account_id, old_institutional_id) VALUES ($1, $2, $3, 'A1')", db.NewID(), b.Org.ID, b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE identity_reviews SET status = 'rejected' WHERE id = $1", h.(dbq.IdentityReview).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM identity_reviews WHERE id = $1", h.(dbq.IdentityReview).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			Name: "institutional_email_codes",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				st, err := seedStudent(ctx, q, b, "code@b.test")
+				if err != nil {
+					return nil, err
+				}
+				return st, q.CreateInstitutionalEmailCode(ctx, dbq.CreateInstitutionalEmailCodeParams{ID: db.NewID(), OrgID: b.Org.ID, AccountID: st.ID,
+					Email: "x@uni.test", CodeHash: []byte{1}, ExpiresAt: time.Now().Add(time.Hour)})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM institutional_email_codes WHERE account_id = $1", h.(dbq.Account).ID).Scan(&n)
+				return n > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, "INSERT INTO institutional_email_codes (id, org_id, account_id, email, code_hash, expires_at) VALUES ($1, $2, $3, 'x@b.test', '\\x01', now())",
+					db.NewID(), b.Org.ID, b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE institutional_email_codes SET attempts = 9 WHERE account_id = $1", h.(dbq.Account).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM institutional_email_codes WHERE account_id = $1", h.(dbq.Account).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			Name: "member_groups",
 			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
 				m, g, err := seedMember(ctx, q, b)
@@ -1206,4 +1290,9 @@ func joinCode() string {
 		panic(err)
 	}
 	return c
+}
+
+// seedStudent is a student account of b.
+func seedStudent(ctx context.Context, q *dbq.Queries, b testdb.Tenant, email string) (dbq.Account, error) {
+	return q.CreateAccount(ctx, dbq.CreateAccountParams{ID: db.NewID(), Kind: db.RoleStudent, OrgID: &b.Org.ID, Email: email, DisplayName: "Student"})
 }

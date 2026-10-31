@@ -4,6 +4,7 @@ import { ConfirmModal, FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { SignedInShell } from '../app/SignedInShell'
 import { StudentShell } from '../app/StudentShell'
+import { StudentProfile } from './StudentProfile'
 import { describeAgent, devicesQuery, revokeDevice, revokeOtherDevices, type Device } from '../auth/password-api'
 import { homePath, meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
@@ -51,6 +52,7 @@ export function AccountPage() {
         title={t('account.title')}
         description={me?.email}
       />
+      {me?.kind === 'student' && <StudentProfile />}
       <section data-testid="account-devices" className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
         <div data-testid="account-devices-heading" className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div data-testid="account-devices-text">
@@ -92,7 +94,7 @@ export function AccountPage() {
 
   return (
     me?.kind === 'student' ? (
-      // The student's Me tab until M1-T07 adds the profile (M1-T06).
+      // The student's Me tab (M1-T06): the profile, then the devices (M1-T07a).
       <StudentShell testId="account-shell" activeId="me">
         {content}
       </StudentShell>
