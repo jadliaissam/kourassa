@@ -1,0 +1,113 @@
+// Professor workspace: the professor's classes in the active org (backend:
+// internal/classes) and the org's semesters to pick from (GET /app/years).
+import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/react-query'
+import type { Year } from '../admin/years-api'
+import { api, isApiError } from '../api/client'
+import { errorMessageKey } from '../api/messages'
+import type { MessageKey } from '../i18n/messages'
+
+export interface ClassSettings {
+  title: string
+  course_id: string
+  semester_id: string
+  join_enabled: boolean
+  join_auto_approve: boolean
+  projector_show_names: boolean
+  default_session_minutes: number
+  default_late_after_minutes: number
+  qr_step_seconds: number
+  grade_release: 'manual' | 'auto'
+}
+
+export interface SchoolClass extends ClassSettings {
+  id: string
+  course_title: string
+  semester_label: string
+  join_code: string
+  archived_at: string | null
+  created_at: string
+  updated_at: string
+}
+
+/** The settings a new class starts with (ROADMAP 2.6), as the server's. */
+export const CLASS_DEFAULTS: Omit<ClassSettings, 'title' | 'course_id' | 'semester_id'> = {
+  join_enabled: true,
+  join_auto_approve: false,
+  projector_show_names: true,
+  default_session_minutes: 120,
+  default_late_after_minutes: 10,
+  qr_step_seconds: 20,
+  grade_release: 'manual',
+}
+
+export const settingsOf = (c: ClassSettings): ClassSettings => ({
+  title: c.title,
+  course_id: c.course_id,
+  semester_id: c.semester_id,
+  join_enabled: c.join_enabled,
+  join_auto_approve: c.join_auto_approve,
+  projector_show_names: c.projector_show_names,
+  default_session_minutes: c.default_session_minutes,
+  default_late_after_minutes: c.default_late_after_minutes,
+  qr_step_seconds: c.qr_step_seconds,
+  grade_release: c.grade_release,
+})
+
+// Under the org: switching org drops these (switchOrg keeps only 'me' queries).
+export const classKeys = {
+  all: ['classes'] as const,
+  list: ['classes', 'list'] as const,
+  detail: (id: string) => ['classes', 'detail', id] as const,
+}
+
+export const classesQuery = infiniteQueryOptions({
+  queryKey: classKeys.list,
+  queryFn: ({ pageParam, signal }) =>
+    api.get<{ classes: SchoolClass[]; next: string }>(`/app/classes${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ''}`, { signal }),
+  initialPageParam: '',
+  getNextPageParam: (last) => last.next || undefined,
+})
+
+export const classQuery = (id: string) =>
+  queryOptions({
+    queryKey: classKeys.detail(id),
+    queryFn: async ({ signal }) => (await api.get<{ class: SchoolClass }>(`/app/classes/${encodeURIComponent(id)}`, { signal })).class,
+  })
+
+/** The active org's years and semesters, newest year first. */
+export const orgYearsQuery = queryOptions({
+  queryKey: ['years', 'org'],
+  queryFn: async ({ signal }) => (await api.get<{ years: Year[] }>('/app/years', { signal })).years,
+})
+
+async function saved(qc: QueryClient, c: SchoolClass): Promise<SchoolClass> {
+  qc.setQueryData(classKeys.detail(c.id), c)
+  await qc.invalidateQueries({ queryKey: classKeys.list })
+  return c
+}
+
+export const createClass = async (qc: QueryClient, input: ClassSettings) =>
+  saved(qc, (await api.post<{ class: SchoolClass }>('/app/classes', input)).class)
+
+export const updateClass = async (qc: QueryClient, id: string, input: ClassSettings) =>
+  saved(qc, (await api.put<{ class: SchoolClass }>(`/app/classes/${encodeURIComponent(id)}`, input)).class)
+
+export const regenerateJoinCode = async (qc: QueryClient, id: string) =>
+  saved(qc, (await api.post<{ class: SchoolClass }>(`/app/classes/${encodeURIComponent(id)}/join-code`)).class)
+
+const FIELD_ERRORS: Record<string, { key: MessageKey; field: keyof ClassSettings }> = {
+  invalid_title: { key: 'class.error.title', field: 'title' },
+  invalid_course: { key: 'class.error.course', field: 'course_id' },
+  invalid_semester: { key: 'class.error.semester', field: 'semester_id' },
+  invalid_session_minutes: { key: 'class.error.sessionMinutes', field: 'default_session_minutes' },
+  invalid_late_after_minutes: { key: 'class.error.lateAfter', field: 'default_late_after_minutes' },
+  invalid_qr_step_seconds: { key: 'class.error.qrStep', field: 'qr_step_seconds' },
+}
+
+/** The message for a failed save, with the field it belongs to (null: the whole form). */
+export function classError(err: unknown): { key: MessageKey; field: keyof ClassSettings | null } | null {
+  if (!err) return null
+  if (isApiError(err) && err.code === 'class_read_only') return { key: 'class.error.readOnly', field: null }
+  const known = isApiError(err) ? FIELD_ERRORS[err.code] : undefined
+  return known ?? { key: errorMessageKey(err), field: null }
+}

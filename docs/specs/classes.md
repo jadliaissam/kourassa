@@ -1,0 +1,40 @@
+# Classes and the class page shell (M1-T02)
+
+Code: `backend/internal/classes`, migration `00015_classes.sql`, queries `internal/db/queries/classes.sql`; web `web/src/workspace/classes-api.ts`, `web/src/pages/ClassesPages.tsx`.
+
+## Data
+- `classes(id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at)` (ROADMAP 2.6).
+- Org-scoped, **org RLS** (`app_enable_org_rls`). The class belongs to the professor who created it (`owner_id`); every query filters `org_id` and `owner_id`, so a class shows only to its owner, only while its org is the session's active org. Another org's professor and another professor of the same org get `404`.
+- `course_id` must be one of the owner's courses (owner RLS on `courses` and an `owner_id` filter); `semester_id` a semester of the same org (composite FK `(semester_id, org_id)`; migration 00015 adds `UNIQUE (id, org_id)` on `semesters`). An admin deleting a semester that classes use gets `409 semester_has_classes`.
+- Defaults (2.6): joins enabled, approval required, names on the projector, 120-minute sessions, late after 10 minutes, QR step 20 s, manual grade release. `grading_config` keeps its defaults (`{scale 20, pass_mark 10, rattrapage_rule best_of_two, final_rounding 0.25}`) and is edited from M3.
+- `join_code`: 8 characters from `ABCDEFGHJKLMNPQRSTUVWXYZ23456789` (no 0/O, 1/I), unique platform-wide (a code alone finds the class and its org in M1-T05); a collision is retried in a savepoint.
+- `kourassa_app`: `SELECT, INSERT`, column `UPDATE` (no `org_id`/`owner_id` change), no `DELETE` (archive is M1-T22).
+
+## API (Professor, active org)
+| Route | Behaviour |
+|---|---|
+| `GET /app/classes?cursor=&limit=` | The owner's classes in the active org with `course_title` and `semester_label`, newest first, 50 per page (keyset). |
+| `POST /app/classes` | Body: `title`, `course_id`, `semester_id` and any settings (the rest take the defaults). `201 {class}` with its join code. |
+| `GET /app/classes/{id}` | `{class}`. |
+| `PUT /app/classes/{id}` | Partial body over the current settings; an unchanged save writes nothing. |
+| `POST /app/classes/{id}/join-code` | A new code; the old code stops working at once. |
+
+Errors: `400 invalid_title`, `invalid_course`, `invalid_semester`, `invalid_session_minutes` (10–480), `invalid_late_after_minutes` (0–120), `invalid_qr_step_seconds` (10–120), `invalid_grade_release`; `409 class_read_only`. Admin and students `403`; an impersonation reads and is refused writes.
+
+Audit (org set): `class.created` (meta course, semester), `class.updated` (changed field names), `class.join_code_regenerated`.
+
+**Course link (ROADMAP issue 18):** changeable for now; from M2 it is fixed once the class has a released section or a quiz (neither exists yet).
+
+## Read-only predicate
+`classes.ReadOnlyReason(class, org, ownerStatus)` → `class_archived`, `org_archived`, `owner_inactive` or `""` (`ReadOnly` is its boolean). Every write on a class checks it from M1-T11 (check-in, join, justification…); the professor's own edits and new join codes already do (`409 class_read_only`). Students keep read access (M1-T22).
+
+## Web
+- `/workspace/$orgId` (Classes): table (name → its page, course, semester, join code), "Nouvelle classe" dialog (name, course, semester; the settings come later on the class page), back to the list after a create. With no course yet the page says a class needs a course and links to Courses ("Nouvelle classe" disabled).
+- `/workspace/$orgId/classes/$classId[?tab=…]`: header (name, course · semester), tabs Aperçu · Étudiants · Présence · Supports · Quiz · Notes (the strip scrolls on phones; the tab is in the URL, Aperçu by default). Aperçu: the join code (large, copy, "Nouveau code" after a confirmation) and the settings form (name, course, semester; enrolment; attendance numbers and projector names; grade release), saved in place (owner rule). The other tabs are empty states until their tasks.
+- The admin audit filter has a "Classes" family.
+
+## Tests
+- `internal/db/rls_test.go`: classes in the cross-tenant harness (read, insert into another org, update, delete).
+- `internal/classes/classes_test.go`: validation, defaults, partial update and audit, new join code, archived class refused, pages, IDOR (other org 404, same-org professor 404, owner in another active org 404), admin/student 403, impersonation read-only; the read-only predicate; join code alphabet.
+- `internal/academic/academic_test.go`: a semester with classes cannot be deleted.
+- `web/src/pages/ClassesPages.test.tsx`; `e2e/tests/classes.spec.ts` (mail catcher: an invited professor creates a course and a class, edits it, renews the code, opens a tab).

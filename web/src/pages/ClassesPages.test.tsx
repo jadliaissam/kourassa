@@ -1,0 +1,137 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import type { Account } from '../auth/session'
+import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
+import { renderApp } from '../test/renderApp'
+import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
+import type { SchoolClass } from '../workspace/classes-api'
+
+const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
+const ORGS = [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }]
+const COURSES = [{ id: 'algo', title: 'Algorithmique', description: '', language: 'fr', created_at: '2026-10-30T10:00:00Z', updated_at: '2026-10-30T10:00:00Z' }]
+const YEARS = [
+  { id: 'y1', label: '2025-2026', starts_on: '2025-09-01', ends_on: '2026-08-31', semesters: [{ id: 's1', year_id: 'y1', label: 'S1', starts_on: '2025-09-01', ends_on: '2026-01-31' }] },
+]
+
+const cls = (over: Partial<SchoolClass> & Pick<SchoolClass, 'id' | 'title'>): SchoolClass => ({
+  course_id: 'algo', semester_id: 's1', course_title: 'Algorithmique', semester_label: 'S1', join_code: 'ABCD2345',
+  join_enabled: true, join_auto_approve: false, projector_show_names: true, default_session_minutes: 120,
+  default_late_after_minutes: 10, qr_step_seconds: 20, grade_release: 'manual', archived_at: null,
+  created_at: '2026-10-30T10:00:00Z', updated_at: '2026-10-30T10:00:00Z', ...over,
+})
+
+function classesBackend(initial: SchoolClass[], { courses = COURSES } = {}) {
+  const classes = structuredClone(initial)
+  const bodies: unknown[] = []
+  let n = 0
+  const id = (url: URL) => url.pathname.split('/')[3]!
+  const api = fakeApi({
+    account: PROF,
+    routes: {
+      'GET /app/me/orgs': () => json(200, { orgs: ORGS }),
+      'GET /app/courses': () => json(200, { courses, next: '' }),
+      'GET /app/years': () => json(200, { years: YEARS }),
+      'GET /app/classes': () => json(200, { classes, next: '' }),
+      'POST /app/classes': (init) => {
+        const b = JSON.parse(String(init!.body)) as SchoolClass
+        bodies.push(b)
+        const c = cls({ ...b, id: `c${++n}`, course_title: 'Algorithmique', semester_label: 'S1' })
+        classes.unshift(c)
+        return json(201, { class: c })
+      },
+      'GET /app/classes/*': (_init, url) => {
+        const c = classes.find((x) => x.id === id(url))
+        return c ? json(200, { class: c }) : apiError(404, 'not_found')
+      },
+      'PUT /app/classes/*': (init, url) => {
+        const c = classes.find((x) => x.id === id(url))!
+        if (c.archived_at) return apiError(409, 'class_read_only')
+        Object.assign(c, JSON.parse(String(init!.body)))
+        return json(200, { class: c })
+      },
+      'POST /app/classes/*/join-code': (_init, url) => {
+        const c = classes.find((x) => x.id === id(url))!
+        c.join_code = 'NEWC0DE9'.replace('0', 'Q')
+        return json(200, { class: c })
+      },
+    },
+  })
+  return { ...api, classes, bodies }
+}
+
+test('with no course yet, the classes page points to the courses', async () => {
+  classesBackend([], { courses: [] })
+  renderApp('/workspace/org-a')
+  expect(await screen.findByTestId('classes-empty-description')).toHaveTextContent("créez d'abord un cours")
+  expect(screen.getByTestId('classes-to-courses')).toHaveAttribute('href', '/workspace/org-a/courses')
+  await waitFor(() => expect(screen.getByTestId('classes-new')).toBeDisabled())
+})
+
+test('a new class (course, semester) returns to the list', async () => {
+  const { bodies } = classesBackend([cls({ id: 'old', title: 'M1 Info' })])
+  const { container } = renderApp('/workspace/org-a')
+  expect(await screen.findByTestId('classes-link-old')).toHaveTextContent('M1 Info')
+  expect(screen.getByTestId('classes-header-description')).toHaveTextContent('UH2')
+  expect(screen.getByTestId('classes-code-old')).toHaveTextContent('ABCD2345')
+  expectEveryElementHasTestId(container)
+
+  fireEvent.click(screen.getByTestId('classes-new'))
+  fireEvent.change(await screen.findByTestId('class-new-title'), { target: { value: 'L3 Info' } })
+  await waitFor(() => expect(screen.getByTestId('class-new-course-option-algo')).toBeInTheDocument())
+  fireEvent.change(screen.getByTestId('class-new-course'), { target: { value: 'algo' } })
+  await waitFor(() => expect(screen.getByTestId('class-new-semester-option-s1')).toHaveTextContent('2025-2026 · S1'))
+  fireEvent.change(screen.getByTestId('class-new-semester'), { target: { value: 's1' } })
+  expectNoDuplicateTestIds(document.body)
+  fireEvent.click(screen.getByTestId('class-create-submit'))
+  expect(await screen.findByText('Classe créée.')).toBeInTheDocument()
+  expect(await screen.findByTestId('classes-link-c1')).toHaveTextContent('L3 Info')
+  expect(bodies[0]).toMatchObject({ title: 'L3 Info', course_id: 'algo', semester_id: 's1', join_enabled: true, default_session_minutes: 120 })
+})
+
+test('the class page: tabs in the URL, settings saved in place, a new join code', async () => {
+  const { calls } = classesBackend([cls({ id: 'k', title: 'L3 Info' })])
+  const { app, container } = renderApp('/workspace/org-a/classes/k')
+  expect(await screen.findByTestId('class-header')).toHaveTextContent('L3 Info')
+  expect(screen.getByTestId('class-header-description')).toHaveTextContent('Algorithmique · S1')
+  const tabs = within(screen.getByTestId('class-tabs')).getAllByRole('tab')
+  expect(tabs.map((t) => t.textContent)).toEqual(['Aperçu', 'Étudiants', 'Présence', 'Supports', 'Quiz', 'Notes'])
+  expect(screen.getByTestId('class-join-code')).toHaveTextContent('ABCD2345')
+  expect(screen.getByTestId('class-join-state')).toHaveTextContent('avec validation')
+  await screen.findByTestId('class-course-option-algo')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  // Settings: saved on this page (owner rule).
+  expect(screen.getByTestId('class-save')).toBeDisabled()
+  fireEvent.click(screen.getByTestId('class-join-auto-approve'))
+  fireEvent.change(screen.getByTestId('class-qr-step-seconds'), { target: { value: '30' } })
+  fireEvent.click(screen.getByTestId('class-save'))
+  expect(await screen.findByText('Classe enregistrée.')).toBeInTheDocument()
+  expect(screen.getByTestId('class-join-state')).toHaveTextContent('sans validation')
+  expect(JSON.parse(String(calls('PUT /app/classes/k')[0]![1]!.body))).toMatchObject({ join_auto_approve: true, qr_step_seconds: 30 })
+  expect(app.router.state.location.pathname).toBe('/workspace/org-a/classes/k')
+
+  // A new join code, after a confirmation.
+  fireEvent.click(screen.getByTestId('class-join-regenerate'))
+  fireEvent.click(await screen.findByTestId('class-join-confirm-submit'))
+  expect(await screen.findByText("Nouveau code créé ; l'ancien ne fonctionne plus.")).toBeInTheDocument()
+  expect(screen.getByTestId('class-join-code')).toHaveTextContent('NEWCQDE9')
+
+  // Tabs: the URL keeps the tab; the others are empty for now.
+  fireEvent.click(screen.getByTestId('class-tabs-tab-attendance'))
+  await waitFor(() => expect(app.router.state.location.search).toEqual({ tab: 'attendance' }))
+  expect(screen.getByTestId('class-attendance-empty')).toHaveTextContent('arrive bientôt')
+  fireEvent.click(screen.getByTestId('class-tabs-tab-overview'))
+  await waitFor(() => expect(app.router.state.location.search).toEqual({}))
+})
+
+test('an archived class refuses a save; an unknown class is not found', async () => {
+  classesBackend([cls({ id: 'k', title: 'L3', archived_at: '2026-10-30T12:00:00Z' })])
+  const { unmount } = renderApp('/workspace/org-a/classes/k?tab=overview')
+  fireEvent.change(await screen.findByTestId('class-title'), { target: { value: 'L3 bis' } })
+  fireEvent.click(screen.getByTestId('class-save'))
+  expect(await screen.findByTestId('class-save-error')).toHaveTextContent('lecture seule')
+  unmount()
+
+  renderApp('/workspace/org-a/classes/nope')
+  expect(await screen.findByTestId('class-missing')).toBeInTheDocument()
+})

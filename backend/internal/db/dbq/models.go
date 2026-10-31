@@ -51,6 +51,28 @@ type AuditLog struct {
 	Meta           []byte
 }
 
+type Class struct {
+	ID                      uuid.UUID
+	OrgID                   uuid.UUID
+	CourseID                uuid.UUID
+	SemesterID              uuid.UUID
+	OwnerID                 uuid.UUID
+	Title                   string
+	JoinCode                string
+	JoinEnabled             bool
+	JoinAutoApprove         bool
+	ProjectorShowNames      bool
+	DefaultSessionMinutes   int32
+	DefaultLateAfterMinutes int32
+	QrStepSeconds           int32
+	GradeRelease            string
+	GradingConfig           []byte
+	ArchivedAt              *time.Time
+	PurgeAt                 *time.Time
+	CreatedAt               time.Time
+	UpdatedAt               time.Time
+}
+
 type Course struct {
 	ID          uuid.UUID
 	OwnerID     uuid.UUID

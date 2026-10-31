@@ -42,6 +42,10 @@ export function fakeApi({ account = null, routes = {} }: { account?: Account | n
     'GET /revision.txt': () => new Response('abc123\n', { status: 200 }),
     'GET /app/me': () => (state.account ? json(200, { account: state.account }) : apiError(401, 'unauthenticated')),
     'GET /app/me/orgs': () => json(200, { orgs: [] }),
+    // The professor workspace's lists, empty unless a test overrides them.
+    'GET /app/classes': () => json(200, { classes: [], next: '' }),
+    'GET /app/courses': () => json(200, { courses: [], next: '' }),
+    'GET /app/years': () => json(200, { years: [] }),
     'POST /app/auth/logout': () => {
       state.account = null
       return new Response(null, { status: 204 })
