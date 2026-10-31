@@ -1,0 +1,314 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { getRouteApi, Link, useNavigate, useRouterState } from '@tanstack/react-router'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { isApiError } from '../api/client'
+import { errorMessageKey } from '../api/messages'
+import { Preferences } from '../app/Preferences'
+import { homePath, meQuery, safeReturnTo } from '../auth/session'
+import { joinClassQuery, resendCode, signup, verifyCode, verifyLink, type JoinClass } from '../auth/student-api'
+import { useI18n } from '../i18n/i18n-context'
+import type { MessageKey } from '../i18n/messages'
+import { AuthLayout } from '../layouts/AuthLayout'
+import { Button } from '../ui/Button'
+import { buttonClasses } from '../ui/button-styles'
+import { Input } from '../ui/Input'
+import { SkeletonText } from '../ui/Skeleton'
+import { MIN_PASSWORD } from '../workspace/password'
+
+// Student accounts (M1-T04a): the join page's start, signup from a join code
+// and the email verification (code or link). Joining itself is M1-T05.
+// Spec: docs/specs/auth.md.
+
+const joinRoute = getRouteApi('/join')
+const signupRoute = getRouteApi('/signup')
+const verifyRoute = getRouteApi('/verify-email')
+
+function Notice({ testId, tone, children }: { testId: string; tone: 'ok' | 'error' | 'info'; children: string }) {
+  const cls = {
+    ok: 'bg-success-subtle text-success-fg',
+    error: 'bg-danger-subtle text-danger-fg',
+    info: 'bg-brand-subtle text-accent',
+  }[tone]
+  return (
+    <p data-testid={testId} role={tone === 'error' ? 'alert' : 'status'} className={`animate-step-in rounded-lg px-3 py-2 text-sm motion-reduce:animate-none ${cls}`}>
+      {children}
+    </p>
+  )
+}
+
+/** The class a join code opens: title, professor, institution. */
+function ClassCard({ testId, cls }: { testId: string; cls: JoinClass }) {
+  const { t } = useI18n()
+  return (
+    <div data-testid={testId} className="rounded-xl border border-border bg-surface-muted px-4 py-3">
+      <p data-testid={`${testId}-title`} className="font-semibold">
+        {cls.class_title}
+      </p>
+      <p data-testid={`${testId}-meta`} className="text-sm text-fg-muted">
+        {t('student.classBy', { professor: cls.professor_name, org: cls.org_name })}
+      </p>
+    </div>
+  )
+}
+
+/**
+ * /join?code=: where the class's QR code and link lead. Anonymous: the class
+ * and "create an account" / "log in", both coming back here. Signed in: the
+ * join itself comes with M1-T05 (an unverified student is asked to verify).
+ */
+export function JoinPage() {
+  const { t } = useI18n()
+  const { code } = joinRoute.useSearch()
+  const me = useQuery(meQuery).data
+  const cls = useQuery({ ...joinClassQuery(code ?? ''), enabled: Boolean(code) })
+  const back = code ? `/join?code=${code}` : '/join'
+  return (
+    <AuthLayout testId="join" title={t('join.title')} subtitle={code ? undefined : t('join.noCode')} footer={<Preferences testId="join-prefs" />}>
+      {code && (
+        <p data-testid="join-code" dir="ltr" className="text-center font-mono text-3xl font-semibold tracking-[0.3em] text-accent">
+          {code}
+        </p>
+      )}
+      {code && cls.isPending && <SkeletonText testId="join-loading" lines={2} />}
+      {code && cls.isError && (
+        <Notice testId="join-invalid" tone="error">
+          {t(isApiError(cls.error) && cls.error.code === 'invalid_code' ? 'student.invalidCode' : errorMessageKey(cls.error))}
+        </Notice>
+      )}
+      {cls.data && <ClassCard testId="join-class" cls={cls.data} />}
+      {cls.data && !me && (
+        <div data-testid="join-actions" className="flex flex-col gap-2">
+          <Link data-testid="join-signup" to="/signup" search={{ code }} className={buttonClasses('primary', 'md')}>
+            {t('student.createAccount')}
+          </Link>
+          <Link data-testid="join-login" to="/login" search={{ returnTo: back }} className="text-center text-sm text-accent hover:text-fg">
+            {t('student.haveAccount')}
+          </Link>
+        </div>
+      )}
+      {cls.data && me && me.kind === 'student' && !me.email_verified && (
+        <Link data-testid="join-verify" to="/verify-email" search={{ returnTo: back }} className="text-center text-sm font-medium text-accent hover:text-fg">
+          {t('student.verifyFirst')}
+        </Link>
+      )}
+      {cls.data && me && (me.kind !== 'student' || me.email_verified) && (
+        <Notice testId="join-soon" tone="info">
+          {t('join.soon')}
+        </Notice>
+      )}
+    </AuthLayout>
+  )
+}
+
+const SIGNUP_ERRORS: Record<string, MessageKey> = {
+  invalid_code: 'student.invalidCode',
+  invalid_name: 'student.error.name',
+  invalid_email: 'student.error.email',
+  weak_password: 'student.error.password',
+  email_taken: 'student.error.emailTaken',
+}
+
+/** /signup?code=: a student account in the institution of the class the code opens. */
+export function SignupPage() {
+  const { t, locale } = useI18n()
+  const { code } = signupRoute.useSearch()
+  const navigate = useNavigate()
+  const qc = useQueryClient()
+  const cls = useQuery({ ...joinClassQuery(code ?? ''), enabled: Boolean(code) })
+  const [name, setName] = useState('')
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const create = useMutation({
+    mutationFn: () => signup(qc, { code: code!, name: name.trim(), email: email.trim(), password, locale }),
+    onSuccess: () => void navigate({ to: '/verify-email', search: { returnTo: `/join?code=${code}` }, replace: true }),
+  })
+  const err = create.error ? ((isApiError(create.error) && SIGNUP_ERRORS[create.error.code]) || errorMessageKey(create.error)) : null
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!create.isPending) create.mutate()
+  }
+
+  return (
+    <AuthLayout testId="signup" title={t('student.signupTitle')} subtitle={t('student.signupSubtitle')} footer={<Preferences testId="signup-prefs" />}>
+      {!code ? (
+        <Notice testId="signup-no-code" tone="info">
+          {t('student.needCode')}
+        </Notice>
+      ) : cls.isPending ? (
+        <SkeletonText testId="signup-loading" lines={2} />
+      ) : cls.isError ? (
+        <Notice testId="signup-invalid" tone="error">
+          {t('student.invalidCode')}
+        </Notice>
+      ) : (
+        <>
+          <ClassCard testId="signup-class" cls={cls.data} />
+          <form data-testid="signup-form" onSubmit={submit} className="flex flex-col gap-4">
+            <Input testId="signup-name" label={t('student.name')} autoComplete="name" required maxLength={200} value={name} onChange={(e) => setName(e.target.value)} />
+            <Input
+              testId="signup-email"
+              label={t('login.email')}
+              type="email"
+              autoComplete="email"
+              dir="ltr"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+            <Input
+              testId="signup-password"
+              label={t('login.password')}
+              type="password"
+              autoComplete="new-password"
+              dir="ltr"
+              required
+              minLength={MIN_PASSWORD}
+              hint={t('student.passwordHint', { count: MIN_PASSWORD })}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+            {err && (
+              <Notice testId="signup-error" tone="error">
+                {t(err)}
+              </Notice>
+            )}
+            <Button testId="signup-submit" type="submit" loading={create.isPending}>
+              {t('student.createAccount')}
+            </Button>
+          </form>
+          <Link data-testid="signup-login" to="/login" search={{ returnTo: `/join?code=${code}` }} className="self-center text-sm text-accent hover:text-fg">
+            {t('student.haveAccount')}
+          </Link>
+        </>
+      )}
+    </AuthLayout>
+  )
+}
+
+const VERIFY_ERRORS: Record<string, MessageKey> = {
+  wrong_code: 'student.error.wrongCode',
+  verify_expired: 'student.error.codeExpired',
+  verify_not_found: 'student.error.linkInvalid',
+  rate_limited: 'student.error.resendWait',
+  verify_locked: 'student.error.locked',
+}
+
+/**
+ * /verify-email: the 6-digit code for the signed-in account, or (with
+ * #token) the emailed link, which works in any browser.
+ */
+export function VerifyEmailPage() {
+  const { t } = useI18n()
+  const { returnTo: rawReturnTo } = verifyRoute.useSearch()
+  const returnTo = safeReturnTo(rawReturnTo)
+  const navigate = useNavigate()
+  const qc = useQueryClient()
+  const hash = useRouterState({ select: (s) => s.location.hash })
+  const me = useQuery(meQuery).data
+  const [code, setCode] = useState('')
+  const link = useMutation({ mutationFn: (token: string) => verifyLink(qc, token) })
+  const started = useRef(false)
+  useEffect(() => {
+    if (hash && !started.current) {
+      started.current = true
+      link.mutate(hash)
+    }
+  }, [hash, link])
+  const check = useMutation({
+    mutationFn: () => verifyCode(qc, code),
+    onSuccess: (acct) => void navigate({ href: returnTo ?? homePath(acct.kind), replace: true }),
+  })
+  const resend = useMutation({ mutationFn: resendCode })
+  const keyOf = (e: unknown) => (isApiError(e) && VERIFY_ERRORS[e.code]) || errorMessageKey(e)
+  const next = returnTo ?? (me ? homePath(me.kind) : '/login')
+
+  if (hash) {
+    return (
+      <AuthLayout testId="verify" title={t('student.verifyTitle')} footer={<Preferences testId="verify-prefs" />}>
+        {link.isError ? (
+          <Notice testId="verify-link-error" tone="error">
+            {t(keyOf(link.error))}
+          </Notice>
+        ) : link.isSuccess ? (
+          <Notice testId="verify-link-done" tone="ok">
+            {t('student.verified')}
+          </Notice>
+        ) : (
+          <SkeletonText testId="verify-link-loading" lines={1} />
+        )}
+        {(link.isSuccess || link.isError) && (
+          <Link data-testid="verify-continue" to={next} className="text-center text-sm font-medium text-accent hover:text-fg">
+            {t('student.continue')}
+          </Link>
+        )}
+      </AuthLayout>
+    )
+  }
+
+  return (
+    <AuthLayout
+      testId="verify"
+      title={t('student.verifyTitle')}
+      subtitle={me && !me.email_verified ? t('student.verifySubtitle', { email: me.email }) : undefined}
+      footer={<Preferences testId="verify-prefs" />}
+    >
+      {!me ? (
+        <Link data-testid="verify-login" to="/login" search={{ returnTo: returnTo ? `/verify-email?returnTo=${encodeURIComponent(returnTo)}` : '/verify-email' }} className="text-center text-sm text-accent hover:text-fg">
+          {t('student.loginToVerify')}
+        </Link>
+      ) : me.email_verified ? (
+        <>
+          <Notice testId="verify-already" tone="ok">
+            {t('student.verified')}
+          </Notice>
+          <Link data-testid="verify-already-continue" to={next} className="text-center text-sm font-medium text-accent hover:text-fg">
+            {t('student.continue')}
+          </Link>
+        </>
+      ) : (
+        <form
+          data-testid="verify-form"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (!check.isPending) check.mutate()
+          }}
+          className="flex flex-col gap-4"
+        >
+          <Input
+            testId="verify-code"
+            label={t('student.code')}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            dir="ltr"
+            required
+            maxLength={7}
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            className="font-mono tracking-[0.3em]"
+          />
+          {check.isError && (
+            <Notice testId="verify-error" tone="error">
+              {t(keyOf(check.error))}
+            </Notice>
+          )}
+          {resend.isSuccess && (
+            <Notice testId="verify-resent" tone="ok">
+              {t('student.resent')}
+            </Notice>
+          )}
+          {resend.isError && (
+            <Notice testId="verify-resend-error" tone="error">
+              {t(keyOf(resend.error))}
+            </Notice>
+          )}
+          <Button testId="verify-submit" type="submit" loading={check.isPending}>
+            {t('student.verifySubmit')}
+          </Button>
+          <Button testId="verify-resend" variant="ghost" loading={resend.isPending} onClick={() => resend.mutate()}>
+            {t('student.resend')}
+          </Button>
+        </form>
+      )}
+    </AuthLayout>
+  )
+}

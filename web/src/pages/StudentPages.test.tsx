@@ -1,0 +1,119 @@
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import type { Account } from '../auth/session'
+import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
+import { renderApp } from '../test/renderApp'
+import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
+
+const CLASS = { class_title: 'L3 Info', org_name: 'UH2', professor_name: 'Nadia Prof' }
+const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amina@etu.test', display_name: 'Amina', active_org_id: 'org-a', email_verified: false }
+
+test('an anonymous visitor on a join link sees the class and can create an account, then verify with the code', async () => {
+  let me: Account | null = null
+  const { calls, state } = fakeApi({
+    account: null,
+    routes: {
+      'POST /public/classes/lookup': () => json(200, { class: CLASS }),
+      'POST /public/students/signup': () => {
+        me = { ...STUDENT }
+        state.account = me
+        return json(201, { account: me })
+      },
+      'POST /app/me/email/verify': (init) =>
+        JSON.parse(String(init!.body)).code === '123456' ? json(200, { account: { ...me!, email_verified: true } }) : apiError(400, 'wrong_code'),
+    },
+  })
+  const { container } = renderApp('/join?code=ABCD2345')
+  expect(await screen.findByTestId('join-class-title')).toHaveTextContent('L3 Info')
+  expect(screen.getByTestId('join-class-meta')).toHaveTextContent('Nadia Prof · UH2')
+  expect(screen.getByTestId('join-login')).toHaveAttribute('href', '/login?returnTo=%2Fjoin%3Fcode%3DABCD2345')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  fireEvent.click(screen.getByTestId('join-signup'))
+  await screen.findByTestId('signup-form')
+  fireEvent.change(screen.getByTestId('signup-name'), { target: { value: ' Amina Benali ' } })
+  fireEvent.change(screen.getByTestId('signup-email'), { target: { value: 'amina@etu.test' } })
+  fireEvent.change(screen.getByTestId('signup-password'), { target: { value: 'a long password' } })
+  fireEvent.click(screen.getByTestId('signup-submit'))
+  expect(await screen.findByTestId('verify-form')).toBeInTheDocument()
+  expect(JSON.parse(String(calls('POST /public/students/signup')[0]![1]!.body))).toEqual({
+    code: 'ABCD2345', name: 'Amina Benali', email: 'amina@etu.test', password: 'a long password', locale: 'fr',
+  })
+  expect(screen.getByTestId('verify-subtitle')).toHaveTextContent('amina@etu.test')
+
+  fireEvent.change(screen.getByTestId('verify-code'), { target: { value: '000000' } })
+  fireEvent.click(screen.getByTestId('verify-submit'))
+  expect(await screen.findByTestId('verify-error')).toHaveTextContent('Ce n’est pas le code envoyé.')
+  fireEvent.change(screen.getByTestId('verify-code'), { target: { value: '123456' } })
+  fireEvent.click(screen.getByTestId('verify-submit'))
+  // Back on the join page, verified (joining itself is M1-T05).
+  expect(await screen.findByTestId('join-soon')).toBeInTheDocument()
+})
+
+test('signup errors: a taken address, an invalid code', async () => {
+  fakeApi({
+    account: null,
+    routes: {
+      'POST /public/classes/lookup': (init) => (JSON.parse(String(init!.body)).code === 'ABCD2345' ? json(200, { class: CLASS }) : apiError(404, 'invalid_code')),
+      'POST /public/students/signup': () => apiError(409, 'email_taken'),
+    },
+  })
+  const { unmount } = renderApp('/signup?code=ABCD2345')
+  fireEvent.change(await screen.findByTestId('signup-name'), { target: { value: 'A' } })
+  fireEvent.change(screen.getByTestId('signup-email'), { target: { value: 'a@etu.test' } })
+  fireEvent.change(screen.getByTestId('signup-password'), { target: { value: 'a long password' } })
+  fireEvent.click(screen.getByTestId('signup-submit'))
+  expect(await screen.findByTestId('signup-error')).toHaveTextContent('connectez-vous')
+  unmount()
+  renderApp('/signup?code=WXYZ6789')
+  expect(await screen.findByTestId('signup-invalid')).toHaveTextContent('ne correspond à aucune classe')
+})
+
+test('the emailed link verifies without a session', async () => {
+  const { calls } = fakeApi({ account: null, routes: { 'POST /public/email/verify': () => new Response(null, { status: 204 }) } })
+  renderApp('/verify-email#tok123')
+  expect(await screen.findByTestId('verify-link-done')).toHaveTextContent('Votre adresse est confirmée.')
+  expect(JSON.parse(String(calls('POST /public/email/verify')[0]![1]!.body))).toEqual({ token: 'tok123' })
+  expect(screen.getByTestId('verify-continue')).toHaveAttribute('href', '/login')
+})
+
+test('a resend too soon is explained', async () => {
+  fakeApi({ account: STUDENT, routes: { 'POST /app/me/email/resend': () => apiError(429, 'rate_limited') } })
+  renderApp('/verify-email')
+  fireEvent.click(await screen.findByTestId('verify-resend'))
+  expect(await screen.findByTestId('verify-resend-error')).toHaveTextContent('attendez une minute')
+})
+
+test('an unverified student is reminded on the home page', async () => {
+  fakeApi({ account: STUDENT })
+  renderApp('/home')
+  expect(await screen.findByTestId('home-verify')).toBeInTheDocument()
+  expect(screen.getByTestId('home-verify-link')).toHaveAttribute('href', '/verify-email')
+})
+
+test('a password matching accounts in two institutions: the student picks one', async () => {
+  const { calls, state } = fakeApi({
+    account: null,
+    routes: {
+      'POST /app/auth/login': (init) => {
+        const b = JSON.parse(String(init!.body)) as { org_id?: string }
+        if (!b.org_id) {
+          return new Response(JSON.stringify({ error: { code: 'choose_org', message: '' }, orgs: [{ id: 'org-a', name: 'UH2' }, { id: 'org-b', name: 'UIZ' }] }), {
+            status: 409, headers: { 'Content-Type': 'application/json' },
+          })
+        }
+        state.account = { ...STUDENT, email_verified: true, active_org_id: b.org_id }
+        return json(200, { account: state.account })
+      },
+    },
+  })
+  renderApp('/login')
+  fireEvent.change(await screen.findByTestId('login-email'), { target: { value: 'amina@etu.test' } })
+  fireEvent.change(screen.getByTestId('login-password'), { target: { value: 'a long password' } })
+  fireEvent.click(screen.getByTestId('login-submit'))
+  fireEvent.click(await screen.findByTestId('login-org-org-b'))
+  await waitFor(() => expect(calls('POST /app/auth/login')).toHaveLength(2))
+  expect(JSON.parse(String(calls('POST /app/auth/login')[1]![1]!.body))).toMatchObject({ org_id: 'org-b' })
+  expect(await screen.findByTestId('home-header')).toBeInTheDocument()
+  expect(screen.queryByTestId('login-error')).not.toBeInTheDocument()
+})

@@ -63,12 +63,14 @@ type accountView struct {
 	// ImpersonatorID is set during a read-only impersonation: the web app
 	// shows the banner (M0-T20).
 	ImpersonatorID *uuid.UUID `json:"impersonator_id"`
+	EmailVerified  bool       `json:"email_verified"`
 }
 
 func viewOf(a Actor) map[string]accountView {
 	return map[string]accountView{"account": {
 		ID: a.AccountID, Kind: a.Kind, Email: a.Email, DisplayName: a.DisplayName,
 		Locale: a.Locale, Theme: a.Theme, ActiveOrgID: uuidPtr(a.ActiveOrgID), ImpersonatorID: uuidPtr(a.ImpersonatorID),
+		EmailVerified: a.EmailVerified,
 	}}
 }
 
@@ -98,6 +100,8 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		Email    string `json:"email"`
 		Password string `json:"password"`
+		// OrgID picks one of a student's accounts (after a choose_org answer).
+		OrgID uuid.UUID `json:"org_id"`
 	}
 	if err := httpx.DecodeJSON(w, r, &in); err != nil {
 		return err
@@ -109,9 +113,17 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) error {
 	if haveIP {
 		c.IP = &ip
 	}
-	sess, actor, err := s.Login(r.Context(), in.Email, in.Password, c)
+	sess, actor, err := s.Login(r.Context(), in.Email, in.Password, in.OrgID, c)
 	if errors.Is(err, ErrInvalidCredentials) {
 		return &httpx.Error{Status: http.StatusUnauthorized, Code: "invalid_credentials", Message: "wrong email or password"}
+	}
+	var choose *ChooseOrgError
+	if errors.As(err, &choose) {
+		// The password matched several accounts: the student picks one.
+		return httpx.JSON(w, http.StatusConflict, map[string]any{
+			"error": map[string]string{"code": "choose_org", "message": "this address has accounts in several institutions"},
+			"orgs":  choose.Orgs,
+		})
 	}
 	if err != nil {
 		return err

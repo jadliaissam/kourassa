@@ -1307,3 +1307,8 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 ## Round 87 — Student accounts without Google; Poppins
 - **User:** "make students can create account/login with only email and password, linking gmail account is optional and links to the same account, or vice versa (signup with google and add password later)"; then "use font poppins in all system".
 - **Decision:** M1-T04 is split: email + password signup and login for students ship now (unblocked); linking Google to the same account (and adding a password to a Google account) comes with M0-T15 when G8 exists. Poppins replaces Inter for Latin text everywhere; Arabic keeps Cairo (Poppins has no Arabic glyphs). Order: finish M1-T24, then Poppins (small), then M1-T04.
+
+## Round 88 — Student signup starts from a class code
+- **Question:** each student account belongs to one institution; where does signup learn which one?
+- **User:** "From a class link or code (Recommended)".
+- **Decision:** signup starts from a class's join link or code (the class fixes the org); there is no public institution list. M1-T04 split into M1-T04a (email + password, now) and M1-T04b (Google and linking, with M0-T15). Poppins shipped (PR #65, deployed at `59708f1`).

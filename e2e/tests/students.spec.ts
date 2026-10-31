@@ -1,0 +1,55 @@
+import { expect, test } from '@playwright/test'
+import { ensureOrg, ensureSemester, findMail, invite, mailDir, requireAdminEnv, signIn } from './helpers'
+
+test.beforeAll(requireAdminEnv)
+
+// A student (M1-T04a) opens a class's join link, creates an account with email
+// and password, confirms the address with the emailed code, signs out and
+// signs back in. The professor and the verification code come from the mail
+// catcher.
+test('a student signs up from a join link, verifies the address and logs in again', async ({ page, browser }) => {
+  test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir)')
+
+  await signIn(page, '/admin')
+  await expect(page.getByTestId('admin-home-header')).toBeVisible()
+  const orgId = await ensureOrg(page, 'e2e-students', 'E2E Students')
+  await ensureSemester(page, orgId)
+  const prof = await (await browser.newContext()).newPage()
+  await prof.goto(`/invite#${await invite(page, orgId, `students-prof-${Date.now()}@e2e.test`)}`)
+  await prof.getByTestId('invite-name').fill('E2E Students Prof')
+  await prof.getByTestId('invite-password').fill('e2e-prof-password')
+  await prof.getByTestId('invite-confirm').fill('e2e-prof-password')
+  await prof.getByTestId('invite-submit').click()
+  await expect(prof.getByTestId('classes-to-courses')).toBeVisible()
+  const course = (await (await prof.request.post('/app/courses', { data: { title: 'Algo', language: 'fr' } })).json()) as { course: { id: string } }
+  const years = (await (await page.request.get(`/app/admin/orgs/${orgId}/years`)).json()) as { years: { semesters: { id: string }[] }[] }
+  const res = await prof.request.post('/app/classes', { data: { title: 'L3 Étudiants', course_id: course.course.id, semester_id: years.years[0]!.semesters[0]!.id } })
+  expect(res.status()).toBe(201)
+  const code = ((await res.json()) as { class: { join_code: string } }).class.join_code
+
+  // The student, on a phone, from the join link.
+  const student = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage()
+  const email = `student-${Date.now()}@e2e.test`
+  await student.goto(`/join?code=${code}`)
+  await expect(student.getByTestId('join-class-title')).toHaveText('L3 Étudiants')
+  await student.getByTestId('join-signup').click()
+  await student.getByTestId('signup-name').fill('Amina Benali')
+  await student.getByTestId('signup-email').fill(email)
+  await student.getByTestId('signup-password').fill('e2e-student-password')
+  await student.getByTestId('signup-submit').click()
+  await expect(student.getByTestId('verify-form')).toBeVisible()
+  const mail = await findMail(email, 'verify_email', '')
+  const sent = /\b(\d{6})\b/.exec(mail.text)![1]!
+  await student.getByTestId('verify-code').fill(sent)
+  await student.getByTestId('verify-submit').click()
+  await expect(student.getByTestId('join-soon')).toBeVisible()
+
+  // Signed out, then back in with email and password.
+  await student.request.post('/app/auth/logout')
+  await student.goto('/login')
+  await student.getByTestId('login-email').fill(email)
+  await student.getByTestId('login-password').fill('e2e-student-password')
+  await student.getByTestId('login-submit').click()
+  await expect(student.getByTestId('home-header')).toBeVisible()
+  await expect(student.getByTestId('home-verify')).toHaveCount(0)
+})

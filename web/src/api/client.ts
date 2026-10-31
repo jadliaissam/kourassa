@@ -12,13 +12,16 @@ export class ApiError extends Error {
   readonly code: string
   /** Seconds from `Retry-After`, on 429 and 503. */
   readonly retryAfter?: number
+  /** The whole JSON body, for errors that carry more than a code (`choose_org`'s `orgs`). */
+  readonly body?: unknown
 
-  constructor(status: number, code: string, message: string, retryAfter?: number) {
+  constructor(status: number, code: string, message: string, retryAfter?: number, body?: unknown) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
     this.retryAfter = retryAfter
+    this.body = body
   }
 }
 
@@ -47,15 +50,16 @@ function parseRetryAfter(header: string | null): number | undefined {
 async function errorFrom(res: Response): Promise<ApiError> {
   let code = `http_${res.status}`
   let message = res.statusText || code
+  let body: unknown
   try {
-    const body: unknown = await res.json()
+    body = await res.json()
     const err = (body as { error?: { code?: unknown; message?: unknown } } | null)?.error
     if (typeof err?.code === 'string') code = err.code
     if (typeof err?.message === 'string') message = err.message
   } catch {
     // not JSON (proxy error page): keep the status-based code
   }
-  return new ApiError(res.status, code, message, parseRetryAfter(res.headers.get('Retry-After')))
+  return new ApiError(res.status, code, message, parseRetryAfter(res.headers.get('Retry-After')), body)
 }
 
 /** Sends one request; resolves to the decoded JSON body (`undefined` for 204), rejects with ApiError. */

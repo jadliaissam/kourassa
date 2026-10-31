@@ -1,23 +1,8 @@
-import { expect, test, type Page } from '@playwright/test'
-import { adminEmail, ensureOrg, findMail, invite, mailDir, requireAdminEnv, signIn } from './helpers'
+import { expect, test } from '@playwright/test'
+import { adminEmail, ensureOrg, ensureSemester, findMail, invite, mailDir, requireAdminEnv, signIn } from './helpers'
 
 test.beforeAll(requireAdminEnv)
 
-/** A semester of the org, created through the admin API when the org has none. */
-async function ensureSemester(admin: Page, orgId: string) {
-  const base = `/app/admin/orgs/${orgId}/years`
-  const { years } = (await (await admin.request.get(base)).json()) as { years: { id: string; semesters: unknown[] }[] }
-  let year = years[0]
-  if (!year) {
-    const res = await admin.request.post(base, { data: { label: '2025-2026', starts_on: '2025-09-01', ends_on: '2026-08-31' } })
-    expect(res.status()).toBe(201)
-    year = ((await res.json()) as { year: { id: string; semesters: unknown[] } }).year
-  }
-  if (year.semesters.length === 0) {
-    const res = await admin.request.post(`${base}/${year.id}/semesters`, { data: { label: 'S1', starts_on: '2025-09-01', ends_on: '2026-01-31' } })
-    expect(res.status()).toBe(201)
-  }
-}
 
 // A professor creates a course and a class, edits it on its page, gets a
 // new join code (M1-T02) and runs an attendance session (M1-T10) with its

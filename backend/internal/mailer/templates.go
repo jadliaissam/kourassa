@@ -139,6 +139,7 @@ var RequiredData = map[string][]string{
 	"test":           {},
 	"invite":         {"org", "url", "expires"},
 	"password_reset": {"url", "minutes"},
+	"verify_email":   {"code", "url", "minutes"},
 	"feedback":       {"org", "author", "author_email", "page", "app_sha", "body", "screenshot", "url"},
 }
 

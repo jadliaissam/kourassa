@@ -24,6 +24,7 @@ type resetFixture struct {
 	h     http.Handler
 	owner *pgxpool.Pool
 	world *authztest.World
+	svc   *auth.Service
 	ip    int
 }
 
@@ -44,7 +45,7 @@ func newResetFixture(t *testing.T) *resetFixture {
 	reg.Handle("POST /public/password/forgot", authz.Public, svc.HandleForgot)
 	reg.Handle("POST /public/password/reset", authz.Public, svc.HandleReset)
 	reg.Handle("POST /app/admin/professors/{accountId}/password-reset", authz.Platform, svc.HandleAdminReset)
-	f := &resetFixture{h: mux, owner: owner, world: authztest.NewWorld(t, svc, owner)}
+	f := &resetFixture{h: mux, owner: owner, svc: svc, world: authztest.NewWorld(t, svc, owner)}
 	// A known password for A's professor.
 	if _, err := owner.Exec(context.Background(), `UPDATE accounts SET password_hash = NULL WHERE id = $1`, f.world.A.Professor.ID); err != nil {
 		t.Fatal(err)
@@ -209,7 +210,7 @@ func TestForgotDoesNotRevealAccounts(t *testing.T) {
 		t.Fatal(err)
 	}
 	var bodies []string
-	// A student's (per-org) address gets nothing either: students reset in M1-T04.
+	// A student's address (M1-T04a) gets its link like a professor's.
 	for _, email := range []string{f.world.A.Professor.Email, "nobody@univ.test", f.world.B.Professor.Email, f.world.StudentA.Email} {
 		start := time.Now()
 		rec := f.forgot(email)
@@ -224,8 +225,11 @@ func TestForgotDoesNotRevealAccounts(t *testing.T) {
 	if bodies[0] != bodies[1] || bodies[1] != bodies[2] || bodies[2] != bodies[3] {
 		t.Errorf("answers differ: %q", bodies)
 	}
-	if len(f.resetTokens(t, "nobody@univ.test"))+len(f.resetTokens(t, f.world.B.Professor.Email))+len(f.resetTokens(t, f.world.StudentA.Email)) != 0 {
+	if len(f.resetTokens(t, "nobody@univ.test"))+len(f.resetTokens(t, f.world.B.Professor.Email)) != 0 {
 		t.Error("an email went to an unknown or disabled address")
+	}
+	if len(f.resetTokens(t, f.world.StudentA.Email)) != 1 {
+		t.Error("the student got no reset link")
 	}
 }
 

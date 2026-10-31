@@ -1,0 +1,354 @@
+package auth_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/testdb"
+)
+
+// studentFixture is the reset fixture plus the student routes and a class
+// (join code) in each of the world's two orgs.
+type studentFixture struct {
+	*resetFixture
+	codeA, codeB string
+}
+
+func newStudentFixture(t *testing.T) studentFixture {
+	t.Helper()
+	f := newResetFixture(t)
+	reg := authz.NewRegistry(f.h.(*http.ServeMux), f.svc)
+	reg.Handle("POST /public/classes/lookup", authz.Public, f.svc.HandleJoinLookup)
+	reg.Handle("POST /public/students/signup", authz.Public, f.svc.HandleSignup)
+	reg.Handle("POST /public/email/verify", authz.Public, f.svc.HandleVerifyLink)
+	reg.Handle("POST /app/me/email/verify", authz.Self, f.svc.HandleVerifyCode)
+	reg.Handle("POST /app/me/email/resend", authz.Self, f.svc.HandleVerifyResend)
+	return studentFixture{f, newClass(t, f, f.world.A, "ABCD2345"), newClass(t, f, f.world.B, "WXYZ6789")}
+}
+
+func newClass(t *testing.T, f *resetFixture, tn testdb.Tenant, code string) string {
+	t.Helper()
+	ctx := context.Background()
+	q := dbq.New(f.owner)
+	start := time.Date(2025, 9, 1, 0, 0, 0, 0, time.UTC)
+	y, err := q.CreateAcademicYear(ctx, dbq.CreateAcademicYearParams{ID: db.NewID(), OrgID: tn.Org.ID, Label: "2025-2026", StartsOn: start, EndsOn: start.AddDate(1, 0, -1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sem, err := q.CreateSemester(ctx, dbq.CreateSemesterParams{ID: db.NewID(), OrgID: tn.Org.ID, YearID: y.ID, Label: "S1", StartsOn: start, EndsOn: start.AddDate(0, 4, 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	co, err := q.CreateCourse(ctx, dbq.CreateCourseParams{ID: db.NewID(), OwnerID: tn.Professor.ID, Title: "Algo", Language: "fr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.CreateClass(ctx, dbq.CreateClassParams{ID: db.NewID(), OrgID: tn.Org.ID, CourseID: co.ID, SemesterID: sem.ID, OwnerID: tn.Professor.ID,
+		Title: "L3 " + code, JoinCode: code, JoinEnabled: true, DefaultSessionMinutes: 120, DefaultLateAfterMinutes: 10, QrStepSeconds: 20, GradeRelease: "manual"}); err != nil {
+		t.Fatal(err)
+	}
+	return code
+}
+
+func (f studentFixture) signup(code, name, email, password string) *httptest.ResponseRecorder {
+	b, _ := json.Marshal(map[string]string{"code": code, "name": name, "email": email, "password": password, "locale": "ar"})
+	return f.req(nil, "POST", "/public/students/signup", string(b))
+}
+
+// verifyMail is the latest verification email to `to`: its code and token.
+func (f studentFixture) verifyMail(t *testing.T, to string) (code, token string, n int) {
+	t.Helper()
+	rows, err := f.owner.Query(context.Background(), `SELECT payload FROM jobs WHERE kind = 'send_email' AND payload->>'template' = 'verify_email' AND payload->>'to' = $1 ORDER BY created_at, id`, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p struct {
+			Locale string
+			Data   map[string]string
+		}
+		if err := rows.Scan(&p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Locale != "ar" || !strings.HasPrefix(p.Data["url"], resetBase+"/verify-email#") {
+			t.Fatalf("verify email %+v", p)
+		}
+		code, token, n = p.Data["code"], strings.TrimPrefix(p.Data["url"], resetBase+"/verify-email#"), n+1
+	}
+	return code, token, n
+}
+
+func sessionCookie(rec *httptest.ResponseRecorder) *http.Cookie {
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == "kourassa_session" && c.Value != "" {
+			return c
+		}
+	}
+	return nil
+}
+
+type meView struct {
+	Account struct {
+		Kind          string `json:"kind"`
+		EmailVerified bool   `json:"email_verified"`
+		ActiveOrgID   string `json:"active_org_id"`
+		DisplayName   string `json:"display_name"`
+	} `json:"account"`
+}
+
+func decodeMe(t *testing.T, rec *httptest.ResponseRecorder) meView {
+	t.Helper()
+	var v meView
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	return v
+}
+
+func TestStudentSignupVerifyLogin(t *testing.T) {
+	f := newStudentFixture(t)
+	w := f.world
+	// The signup page's lookup.
+	rec := f.req(nil, "POST", "/public/classes/lookup", `{"code":"abcd2345"}`)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"class_title":"L3 ABCD2345"`) || !strings.Contains(rec.Body.String(), w.A.Org.Name) {
+		t.Fatalf("lookup: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.req(nil, "POST", "/public/classes/lookup", `{"code":"AAAAAAAA"}`); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown code: %d", rec.Code)
+	}
+
+	rec = f.signup("ABCD2345", "  Amina   Benali ", "amina@etu.test", "a long password")
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("signup: %d %s", rec.Code, rec.Body)
+	}
+	me := decodeMe(t, rec)
+	if me.Account.Kind != "student" || me.Account.EmailVerified || me.Account.ActiveOrgID != w.A.Org.ID.String() || me.Account.DisplayName != "Amina Benali" {
+		t.Errorf("signed up: %+v", me)
+	}
+	cookie := sessionCookie(rec)
+	if cookie == nil {
+		t.Fatal("no session cookie")
+	}
+	code, _, n := f.verifyMail(t, "amina@etu.test")
+	if n != 1 || len(code) != 6 {
+		t.Fatalf("verify email: %q %d", code, n)
+	}
+	// Same address in the same org: taken.
+	if rec := f.signup("ABCD2345", "Other", "AMINA@etu.test", "a long password"); rec.Code != http.StatusConflict || code0(rec) != "email_taken" {
+		t.Errorf("taken: %d %s", rec.Code, rec.Body)
+	}
+
+	// A wrong code counts; the right one verifies.
+	wrong := "000000"
+	if code == wrong {
+		wrong = "111111"
+	}
+	if rec := f.req(cookie, "POST", "/app/me/email/verify", `{"code":"`+wrong+`"}`); rec.Code != http.StatusBadRequest || code0(rec) != "wrong_code" {
+		t.Errorf("wrong code: %d %s", rec.Code, rec.Body)
+	}
+	rec = f.req(cookie, "POST", "/app/me/email/verify", `{"code":"`+code[:3]+` `+code[3:]+`"}`)
+	if rec.Code != http.StatusOK || !decodeMe(t, rec).Account.EmailVerified {
+		t.Fatalf("verify: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.req(cookie, "GET", "/app/me", ""); !decodeMe(t, rec).Account.EmailVerified {
+		t.Errorf("/app/me after verifying: %s", rec.Body)
+	}
+	if rec := f.req(cookie, "POST", "/app/me/email/resend", ""); rec.Code != http.StatusConflict {
+		t.Errorf("resend when verified: %d", rec.Code)
+	}
+
+	// Login with email and password; then the same address in a second org:
+	// with one matching password, the login picks it; with two, a picker.
+	if rec := f.login("amina@etu.test", "a long password"); rec.Code != http.StatusOK {
+		t.Fatalf("login: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.signup("WXYZ6789", "Amina B", "amina@etu.test", "another password"); rec.Code != http.StatusCreated {
+		t.Fatalf("second org signup: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.login("amina@etu.test", "another password"); rec.Code != http.StatusOK || decodeMe(t, rec).Account.ActiveOrgID != w.B.Org.ID.String() {
+		t.Errorf("login to org B: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := f.owner.Exec(context.Background(), `UPDATE accounts SET password_hash = (SELECT password_hash FROM accounts WHERE lower(email) = 'amina@etu.test' AND org_id = $1) WHERE lower(email) = 'amina@etu.test'`, w.A.Org.ID); err != nil {
+		t.Fatal(err)
+	}
+	rec = f.login("amina@etu.test", "a long password")
+	var pick struct {
+		Error struct{ Code string }
+		Orgs  []struct{ ID, Name string }
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &pick)
+	if rec.Code != http.StatusConflict || pick.Error.Code != "choose_org" || len(pick.Orgs) != 2 || sessionCookie(rec) != nil {
+		t.Fatalf("picker: %d %s", rec.Code, rec.Body)
+	}
+	b, _ := json.Marshal(map[string]string{"email": "amina@etu.test", "password": "a long password", "org_id": w.B.Org.ID.String()})
+	if rec := f.req(nil, "POST", "/app/auth/login", string(b)); rec.Code != http.StatusOK || decodeMe(t, rec).Account.ActiveOrgID != w.B.Org.ID.String() {
+		t.Errorf("picked org B: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.login("amina@etu.test", "wrong password!"); rec.Code != http.StatusUnauthorized {
+		t.Errorf("wrong password: %d", rec.Code)
+	}
+	// An org_id with no account of the address: refused, after hashing work.
+	b, _ = json.Marshal(map[string]string{"email": "amina@etu.test", "password": "a long password", "org_id": "00000000-0000-0000-0000-00000000abcd"})
+	start := time.Now()
+	if rec := f.req(nil, "POST", "/app/auth/login", string(b)); rec.Code != http.StatusUnauthorized {
+		t.Errorf("unknown org_id: %d", rec.Code)
+	}
+	if d := time.Since(start); d < 5*time.Millisecond {
+		t.Errorf("unknown org_id answered in %v: no hashing work", d)
+	}
+}
+
+func code0(rec *httptest.ResponseRecorder) string {
+	var b struct{ Error struct{ Code string } }
+	_ = json.Unmarshal(rec.Body.Bytes(), &b)
+	return b.Error.Code
+}
+
+func TestVerifyLinkResendAndAttempts(t *testing.T) {
+	f := newStudentFixture(t)
+	rec := f.signup("ABCD2345", "Yassine", "y@etu.test", "a long password")
+	cookie := sessionCookie(rec)
+	_, firstToken, _ := f.verifyMail(t, "y@etu.test")
+	// Resend at once: throttled; a minute later: a new code, the old link spent.
+	if rec := f.req(cookie, "POST", "/app/me/email/resend", ""); rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+		t.Errorf("resend at once: %d", rec.Code)
+	}
+	if _, err := f.owner.Exec(context.Background(), `UPDATE email_verifications SET created_at = now() - interval '2 minutes'`); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.req(cookie, "POST", "/app/me/email/resend", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("resend: %d %s", rec.Code, rec.Body)
+	}
+	code, token, n := f.verifyMail(t, "y@etu.test")
+	if n != 2 || token == firstToken {
+		t.Fatalf("resent: %d", n)
+	}
+	if rec := f.req(nil, "POST", "/public/email/verify", `{"token":"`+firstToken+`"}`); rec.Code != http.StatusGone {
+		t.Errorf("old link: %d %s", rec.Code, rec.Body)
+	}
+	// Five wrong codes spend the code.
+	wrong := "000000"
+	if code == wrong {
+		wrong = "111111"
+	}
+	for range 5 {
+		f.req(cookie, "POST", "/app/me/email/verify", `{"code":"`+wrong+`"}`)
+	}
+	if rec := f.req(cookie, "POST", "/app/me/email/verify", `{"code":"`+code+`"}`); rec.Code != http.StatusGone || code0(rec) != "verify_expired" {
+		t.Errorf("after 5 wrong codes: %d %s", rec.Code, rec.Body)
+	}
+	// The link still works, without a session (another browser).
+	if rec := f.req(nil, "POST", "/public/email/verify", `{"token":"`+token+`"}`); rec.Code != http.StatusNoContent {
+		t.Fatalf("link: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.req(cookie, "GET", "/app/me", ""); !decodeMe(t, rec).Account.EmailVerified {
+		t.Error("not verified after the link")
+	}
+	if rec := f.req(nil, "POST", "/public/email/verify", `{"token":"`+token+`"}`); rec.Code != http.StatusGone {
+		t.Errorf("link twice: %d", rec.Code)
+	}
+	if rec := f.req(nil, "POST", "/public/email/verify", `{"token":"nope"}`); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown link: %d", rec.Code)
+	}
+	// A day's cap on wrong codes, across resends.
+	rec = f.signup("ABCD2345", "Guess", "guess@etu.test", "a long password")
+	guess := sessionCookie(rec)
+	if _, err := f.owner.Exec(context.Background(), `UPDATE email_verifications SET attempts = 4 WHERE account_id = (SELECT id FROM accounts WHERE email = 'guess@etu.test')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(context.Background(), `INSERT INTO email_verifications (id, account_id, code_hash, token_hash, attempts, expires_at, used_at)
+		SELECT gen_random_uuid(), id, '\x00', decode(md5(random()::text) || md5(random()::text), 'hex'), 16, now(), now() FROM accounts WHERE email = 'guess@etu.test'`); err != nil {
+		t.Fatal(err)
+	}
+	guessCode, _, _ := f.verifyMail(t, "guess@etu.test")
+	if rec := f.req(guess, "POST", "/app/me/email/verify", `{"code":"`+guessCode+`"}`); rec.Code != http.StatusTooManyRequests || code0(rec) != "verify_locked" {
+		t.Errorf("daily cap: %d %s", rec.Code, rec.Body)
+	}
+	// An expired code.
+	rec = f.signup("ABCD2345", "Late", "late@etu.test", "a long password")
+	late := sessionCookie(rec)
+	lateCode, _, _ := f.verifyMail(t, "late@etu.test")
+	if _, err := f.owner.Exec(context.Background(), `UPDATE email_verifications SET expires_at = now() - interval '1 second' WHERE used_at IS NULL`); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.req(late, "POST", "/app/me/email/verify", `{"code":"`+lateCode+`"}`); rec.Code != http.StatusGone {
+		t.Errorf("expired code: %d", rec.Code)
+	}
+}
+
+func TestSignupRefusals(t *testing.T) {
+	f := newStudentFixture(t)
+	ctx := context.Background()
+	for name, tc := range map[string]struct{ code, name, email, pw, want string }{
+		"unknown code": {"AAAAAAAA", "N", "a@etu.test", "a long password", "invalid_code"},
+		"short code":   {"ABC", "N", "a@etu.test", "a long password", "invalid_code"},
+		"no name":      {"ABCD2345", "   ", "a@etu.test", "a long password", "invalid_name"},
+		"bad email":    {"ABCD2345", "N", "not an email", "a long password", "invalid_email"},
+		"weak":         {"ABCD2345", "N", "a@etu.test", "short", "weak_password"},
+	} {
+		if rec := f.signup(tc.code, tc.name, tc.email, tc.pw); code0(rec) != tc.want {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	// Joining closed, or the class archived: the code no longer opens it.
+	for _, q := range []string{`UPDATE classes SET join_enabled = false WHERE join_code = 'ABCD2345'`,
+		`UPDATE classes SET join_enabled = true, archived_at = now() WHERE join_code = 'ABCD2345'`} {
+		if _, err := f.owner.Exec(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+		if rec := f.signup("ABCD2345", "N", "a@etu.test", "a long password"); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: %d", q, rec.Code)
+		}
+	}
+	// A professor's address can also have a student account (separate): its
+	// own password reaches it, and forgot-password sends both links.
+	if rec := f.signup("WXYZ6789", "Prof", f.world.A.Professor.Email, "a student password"); rec.Code != http.StatusCreated {
+		t.Errorf("professor's address: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.login(f.world.A.Professor.Email, "a student password"); rec.Code != http.StatusOK || decodeMe(t, rec).Account.Kind != "student" {
+		t.Errorf("student login on a professor's address: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.login(f.world.A.Professor.Email, "neither password"); rec.Code != http.StatusUnauthorized {
+		t.Errorf("wrong password on a professor's address: %d", rec.Code)
+	}
+	// The per-IP limit.
+	var last *httptest.ResponseRecorder
+	for i := range 12 {
+		b := fmt.Sprintf(`{"code":"WXYZ6789","name":"N","email":"r%d@etu.test","password":"x"}`, i)
+		r := httptest.NewRequest("POST", "/public/students/signup", strings.NewReader(b))
+		r.RemoteAddr = "198.51.100.7:1"
+		r.Header.Set("Content-Type", "application/json")
+		last = httptest.NewRecorder()
+		f.h.ServeHTTP(last, r)
+	}
+	if last.Code != http.StatusTooManyRequests {
+		t.Errorf("rate limit: %d", last.Code)
+	}
+}
+
+func TestStudentPasswordReset(t *testing.T) {
+	f := newStudentFixture(t)
+	f.signup("ABCD2345", "Sara", "sara@etu.test", "a long password")
+	f.forgot("sara@etu.test")
+	tokens := f.resetTokens(t, "sara@etu.test")
+	if len(tokens) != 1 {
+		t.Fatalf("%d reset links", len(tokens))
+	}
+	if rec := f.reset(tokens[0], "a brand new password"); rec.Code != http.StatusNoContent {
+		t.Fatalf("reset: %d %s", rec.Code, rec.Body)
+	}
+	rec := f.login("sara@etu.test", "a brand new password")
+	if rec.Code != http.StatusOK || !decodeMe(t, rec).Account.EmailVerified {
+		t.Errorf("login with the new password (and the address now verified): %d %s", rec.Code, rec.Body)
+	}
+}
