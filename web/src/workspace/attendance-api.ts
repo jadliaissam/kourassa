@@ -195,3 +195,109 @@ events.on('attendance.checked_in', (event, queryClient) => {
     },
   )
 })
+
+// --- Live roster (M1-T14) ---
+// The laptop and the phone remote ask for the roster over the socket, which
+// attaches the connection to the session's staff channel: each new record
+// (a check-in, a manual mark) is pushed there and patches the row.
+
+export type RecordStatus = 'present' | 'late' | 'absent' | 'excused'
+
+export interface RosterRow {
+  member_id: string
+  name: string
+  status: RecordStatus | null
+  checked_in_at: string | null
+  source: string | null
+}
+
+export interface RosterState {
+  session_id: string
+  class_id: string
+  class_title: string
+  group_name: string
+  status: 'planned' | 'open' | 'closed'
+  opened_at: string | null
+  ends_at: string
+  late_after_minutes: number
+  read_only?: string
+  members: RosterRow[]
+  now: string
+}
+
+export const rosterKey = attendanceKeys.roster
+
+// Pushes that arrive while a roster ask is in flight, by session: the
+// server attaches before it reads, so a record committed after its read can
+// be pushed ahead of the answer. They are merged into the answer (a record
+// never changes once written, so a pushed one wins over an empty row).
+const inflight = new Map<string, Partial<RosterRow>[]>()
+
+function merge(state: RosterState, pushed: Partial<RosterRow>[]): RosterState {
+  if (pushed.length === 0) return state
+  const byId = new Map(pushed.map((p) => [p.member_id, p]))
+  return { ...state, members: state.members.map((m) => (m.status === null && byId.has(m.member_id) ? { ...m, ...byId.get(m.member_id), name: m.name } : m)) }
+}
+
+/**
+ * The roster, asked on every mount (refetchOnMount 'always'): an ask is what
+ * attaches the connection, and a page shown again from the cache after a
+ * leave (back from the projector, another session) would otherwise get no
+ * pushes.
+ */
+export const rosterQuery = (socket: SocketClient, sessionId: string) =>
+  queryOptions({
+    queryKey: rosterKey(sessionId),
+    queryFn: async () => {
+      cancelLeave()
+      const pushed: Partial<RosterRow>[] = []
+      inflight.set(sessionId, pushed)
+      try {
+        return merge(await socket.send<RosterState>('attendance.roster', { session_id: sessionId }, { timeoutMs: 10_000 }), pushed)
+      } finally {
+        if (inflight.get(sessionId) === pushed) inflight.delete(sessionId)
+      }
+    },
+    retry: (failures, err) => failures < 2 && !(err instanceof SocketError && err.code === 'not_found'),
+    staleTime: Infinity,
+    refetchOnMount: 'always',
+  })
+
+// The leave waits a tick and a remount cancels it: StrictMode's mount,
+// cleanup, mount would otherwise detach the channel the first mount's ask
+// attached (the hub runs one connection's messages in order).
+let leaveTimer: ReturnType<typeof setTimeout> | undefined
+
+export function cancelLeave() {
+  clearTimeout(leaveTimer)
+  leaveTimer = undefined
+}
+
+/** Tells the server the roster page is gone (unless it comes back at once): its staff channel detaches. */
+export function leaveRoster(socket: SocketClient) {
+  cancelLeave()
+  leaveTimer = setTimeout(() => {
+    leaveTimer = undefined
+    socket.send('attendance.roster_leave', {}, { timeoutMs: 5_000 }).catch(() => undefined)
+  }, 0)
+}
+
+function patchRow(queryClient: QueryClient, sessionId: string, row: Partial<RosterRow> & { member_id: string }) {
+  queryClient.setQueryData<RosterState>(rosterKey(sessionId), (prev) =>
+    prev && { ...prev, members: prev.members.map((m) => (m.member_id === row.member_id ? { ...m, ...row, name: m.name } : m)) },
+  )
+}
+
+// A new record on the staff channel: that student's row, at once.
+events.on('attendance.roster_update', (event, queryClient) => {
+  const { session_id: sessionId, ...row } = event.data as RosterRow & { session_id: string }
+  inflight.get(sessionId)?.push(row)
+  patchRow(queryClient, sessionId, row)
+})
+
+/** Marks an expected student present (source manual); the answer is the record, even one the student had already. */
+export async function markPresent(qc: QueryClient, classId: string, sessionId: string, memberId: string): Promise<RosterRow> {
+  const { record } = await api.post<{ record: RosterRow }>(`${base(classId)}/${encodeURIComponent(sessionId)}/mark`, { member_id: memberId })
+  patchRow(qc, sessionId, record)
+  return record
+}

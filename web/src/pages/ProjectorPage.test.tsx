@@ -141,7 +141,7 @@ test('hidden names, a closed session and the remote QR code', async () => {
   expect(screen.getByTestId('projector-names-hidden')).toBeInTheDocument()
   fireEvent.click(screen.getByTestId('projector-remote'))
   const modal = await screen.findByTestId('projector-remote-modal')
-  expect(await within(modal).findByTestId('projector-remote-qr')).toHaveAttribute('data-value', 'http://localhost:3000/workspace/org-a/classes/k?tab=attendance')
+  expect(await within(modal).findByTestId('projector-remote-qr')).toHaveAttribute('data-value', 'http://localhost:3000/workspace/org-a/classes/k/sessions/s1/live')
 })
 
 test('another professor’s session is not found', async () => {

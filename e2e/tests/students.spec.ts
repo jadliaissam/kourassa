@@ -120,8 +120,24 @@ test('a student signs up from a join link, verifies the address and logs in agai
   await student.getByTestId(`${card}-check-in`).click()
   const typed = ((await (await prof.request.get(`${sessions}/${whole}/code`)).json()) as { code: { code: string } }).code.code
   await student.getByTestId(`${card}-panel-code`).fill(`${typed.slice(0, 3).toLowerCase()} ${typed.slice(3)}`)
+  // The professor's screens (M1-T14): the projector and the live roster on
+  // the laptop, and the roster on a phone signed in to the same account.
+  const live = `/workspace/${orgId}/classes/${created.id}/sessions/${whole}`
+  const projector = await prof.context().newPage()
+  await projector.goto(`${live}/projector`)
+  await expect(projector.getByTestId('projector-code')).toBeVisible()
+  await prof.goto(`${live}/live`)
+  const remote = await (await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, storageState: await prof.context().storageState() })).newPage()
+  await remote.goto(`${live}/live`)
+  const row = /^live-row-.*-status$/
+  for (const p of [prof, remote]) await expect(p.getByTestId('live-count-missing-value')).toHaveText('1')
   await student.getByTestId(`${card}-panel-submit`).click()
   await expect(student.getByTestId('checkin-confirmation')).toHaveAttribute('data-status', 'present')
+  // Within 1 s of the confirmation on every screen (the Go test TestLiveRoster
+  // times it from the check-in).
+  await expect(projector.getByTestId('projector-present-count')).toHaveText('1', { timeout: 1000 })
+  for (const p of [prof, remote]) await expect(p.getByTestId(row)).toContainText('Présent', { timeout: 1000 })
+  await projector.close()
   await expect(student.getByTestId('checkin-confirmation-class')).toHaveText('L3 Étudiants')
   await student.getByTestId('checkin-confirmation-dismiss').click()
   await expect(student.getByTestId(`${card}-status`)).toContainText('Présent')

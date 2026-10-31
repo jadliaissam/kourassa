@@ -9,6 +9,8 @@ export const attendanceKeys = {
   current: (classId: string) => ['classes', 'attendance', classId] as const,
   /** The projector's state (M1-T12). */
   projector: (sessionId: string) => ['attendance', 'projector', sessionId] as const,
+  /** The live roster of a session (M1-T14). */
+  roster: (sessionId: string) => ['attendance', 'roster', sessionId] as const,
   /** The student's open sessions in a class (under the student's classes: membership.changed refetches it too). */
   mine: (classId: string) => ['me', 'classes', classId, 'attendance'] as const,
 }
@@ -22,6 +24,9 @@ const off = events.on('attendance.session', (event, queryClient) => {
     void queryClient.invalidateQueries({ queryKey: attendanceKeys.mine(classId) })
   }
   const sessionId = (event.data as { session?: string } | undefined)?.session
-  if (sessionId) void queryClient.invalidateQueries({ queryKey: attendanceKeys.projector(sessionId) })
+  if (sessionId) {
+    void queryClient.invalidateQueries({ queryKey: attendanceKeys.projector(sessionId) })
+    void queryClient.invalidateQueries({ queryKey: attendanceKeys.roster(sessionId) })
+  }
 })
 import.meta.hot?.dispose(off)
