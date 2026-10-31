@@ -148,6 +148,52 @@ test('student shell is a bottom tab bar: Classes, Grades, Me in that order', () 
   expectEveryElementHasTestId(container)
 })
 
+// Students (M1-T06): the sidebar on laptops, the bottom tab bar on phones
+// instead of the menu button and its drawer.
+test('phoneTabbar: the sidebar for laptops, a phone tab bar instead of the drawer', () => {
+  const root = document.documentElement
+  const { container, unmount } = render(
+    <AppShell testId="stu" variant="sidebar" phoneTabbar brand="Kourassa" nav={NAV} activeId="grades" labels={LABELS}>
+      <p data-testid="stu-content">Page</p>
+    </AppShell>,
+  )
+  expect(screen.getByTestId('stu-sidebar')).toHaveClass('hidden', 'lg:flex')
+  expect(within(screen.getByTestId('stu-sidebar-nav')).getAllByRole('link').map((a) => a.textContent)).toEqual(['Classes', 'Grades', 'Me'])
+  expect(screen.getByTestId('stu-tabbar-wrap')).toHaveClass('fixed', 'bottom-0', 'lg:hidden')
+  expect(screen.getByTestId('stu-tabbar-item-grades')).toHaveAttribute('aria-current', 'page')
+  expect(screen.getByTestId('stu-tabbar')).toHaveClass('grid-flow-col')
+  expect(screen.queryByTestId('stu-menu')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('stu-drawer')).not.toBeInTheDocument()
+  // Room for the bar on phones only; overlays told its height (no matchMedia in jsdom: a phone).
+  expect(screen.getByTestId('stu-main')).toHaveClass('pb-28', 'lg:pb-6')
+  expect(root.style.getPropertyValue('--bottom-bar-height')).toContain('3.5rem')
+  expectNoDuplicateTestIds(container)
+  expectEveryElementHasTestId(container)
+  unmount()
+  expect(root.style.getPropertyValue('--bottom-bar-height')).toBe('')
+})
+
+test('phoneTabbar on a laptop: overlays are not lifted for the hidden bar', () => {
+  const listeners: (() => void)[] = []
+  const mql = { matches: true, addEventListener: (_: string, f: () => void) => listeners.push(f), removeEventListener: vi.fn() }
+  vi.stubGlobal('matchMedia', vi.fn(() => mql))
+  const root = document.documentElement
+  try {
+    render(
+      <AppShell testId="stu2" variant="sidebar" phoneTabbar brand="Kourassa" nav={NAV} activeId="classes" labels={LABELS}>
+        <p data-testid="stu2-content">Page</p>
+      </AppShell>,
+    )
+    expect(root.style.getPropertyValue('--bottom-bar-height')).toBe('')
+    // Narrowed to a phone: the bar shows, overlays move up.
+    mql.matches = false
+    listeners.forEach((f) => f())
+    expect(root.style.getPropertyValue('--bottom-bar-height')).toContain('3.5rem')
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 // The sidebar collapses to icons (claude.ai style): the labels become
 // tooltips but stay the links' accessible names, the footer hides, and the
 // choice survives a remount (it is kept in localStorage).

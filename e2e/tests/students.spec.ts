@@ -8,6 +8,9 @@ test.beforeAll(requireAdminEnv)
 // signs back in; it joins the class and the professor approves it (M1-T05),
 // which the student sees live. The professor and the verification code come from the mail
 // catcher.
+// Where E2E_SHOTS asks for screenshots (local review only).
+const shots = process.env.E2E_SHOTS
+
 test('a student signs up from a join link, verifies the address and logs in again', async ({ page, browser }) => {
   test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir)')
 
@@ -56,6 +59,31 @@ test('a student signs up from a join link, verifies the address and logs in agai
   await prof.getByTestId('join-queue-approve').click()
   await expect(prof.getByTestId('join-queue')).toHaveCount(0)
   await expect(student.getByTestId(`home-class-status-${created.id}`)).toHaveText('Inscrit')
+
+  // The student shell (M1-T06): the class page, then the Grades and Me tabs
+  // from the bottom bar. E2E_SHOTS saves phone and laptop screenshots in
+  // French and Arabic for review.
+  await student.getByTestId(`home-class-link-${created.id}`).click()
+  await expect(student.getByTestId('student-class-header-title')).toHaveText('L3 Étudiants')
+  await expect(student.getByTestId('student-class-sections')).toBeVisible()
+  await student.getByTestId('student-class-shell-tabbar-item-grades').click()
+  await expect(student.getByTestId('grades-empty')).toBeVisible()
+  await student.getByTestId('grades-shell-tabbar-item-me').click()
+  await expect(student.getByTestId('account-header')).toBeVisible()
+  if (shots) {
+    for (const locale of ['fr', 'ar']) {
+      for (const [size, viewport] of [['phone', { width: 390, height: 844 }], ['laptop', { width: 1280, height: 800 }]] as const) {
+        await student.setViewportSize(viewport)
+        for (const [name, path] of [['classes', '/home'], ['class', `/home/classes/${created.id}`], ['grades', '/home/grades']] as const) {
+          await student.goto(path)
+          await student.waitForLoadState('networkidle')
+          await student.screenshot({ path: `${shots}/student-${name}-${size}-${locale}.png` })
+        }
+      }
+      if (locale === 'fr') await student.getByTestId('grades-shell-topbar-language').click()
+    }
+    await student.getByTestId('grades-shell-topbar-language').click()
+  }
 
   // Signed out, then back in with email and password.
   await student.request.post('/app/auth/logout')

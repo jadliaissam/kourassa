@@ -122,7 +122,7 @@ const VERIFIED: Account = { ...STUDENT, email_verified: true }
 
 test('a verified student joins: pending, then approved live on the home page', async () => {
   let status: 'pending' | 'active' = 'pending'
-  const mine = () => ({ member_id: 'm1', class_id: 'k', title: 'L3 Info', professor_name: 'Nadia Prof', status, joined_at: '2026-10-31T10:00:00Z' })
+  const mine = () => ({ member_id: 'm1', class_id: 'k', title: 'L3 Info', professor_name: 'Nadia Prof', status, joined_at: '2026-10-31T10:00:00Z', groups: [] })
   const { calls } = fakeApi({
     account: VERIFIED,
     routes: {

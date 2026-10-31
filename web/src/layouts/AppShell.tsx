@@ -26,6 +26,13 @@ interface AppShellProps {
    * Classes · Grades · Me).
    */
   variant: 'sidebar' | 'tabbar'
+  /**
+   * Sidebar variant only: on phones, a bottom tab bar (`-tabbar`,
+   * `-tabbar-item-${id}`) replaces the menu button and its drawer; laptops
+   * keep the sidebar (students, M1-T06). There is no drawer then, so the
+   * drawer copy of `sidebarFooter` is not rendered on phones.
+   */
+  phoneTabbar?: boolean
   brand: string
   nav: NavItem[]
   activeId: string
@@ -45,6 +52,9 @@ interface AppShellProps {
   headerActions?: ReactNode
   children: ReactNode
 }
+
+/** Laptops (Tailwind `lg`): the sidebar shows, a phone tab bar hides. */
+const LAPTOP = '(min-width: 64rem)'
 
 /** Where the sidebar's collapsed state is kept, per browser. */
 export const SIDEBAR_KEY = 'kourassa.sidebar'
@@ -129,6 +139,7 @@ function NavLinks({ testId, nav, activeId, label, onNavigate, layout, collapsed 
 export function AppShell({
   testId,
   variant,
+  phoneTabbar = false,
   brand,
   nav,
   activeId,
@@ -159,14 +170,35 @@ export function AppShell({
 
   // Tell fixed overlays (the toast viewport) how much room the bottom tab bar
   // takes: its 3.5rem items, the 1px border and the device safe area.
+  // A phone tab bar only while it shows (below lg).
+  const tabbar = variant === 'tabbar' || phoneTabbar
   useEffect(() => {
-    if (variant !== 'tabbar') return
+    if (!tabbar) return
     const root = document.documentElement
-    root.style.setProperty('--bottom-bar-height', 'calc(3.5rem + 1px + env(safe-area-inset-bottom))')
+    const laptop = variant === 'tabbar' ? null : window.matchMedia?.(LAPTOP)
+    const apply = () => {
+      if (laptop?.matches) root.style.removeProperty('--bottom-bar-height')
+      else root.style.setProperty('--bottom-bar-height', 'calc(3.5rem + 1px + env(safe-area-inset-bottom))')
+    }
+    apply()
+    laptop?.addEventListener('change', apply)
     return () => {
+      laptop?.removeEventListener('change', apply)
       root.style.removeProperty('--bottom-bar-height')
     }
-  }, [variant])
+  }, [tabbar, variant])
+
+  const bottomBar = (
+    <div
+      data-testid={`${testId}-tabbar-wrap`}
+      className={cn(
+        'fixed inset-x-0 bottom-0 z-30 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] shadow-md',
+        phoneTabbar && 'lg:hidden',
+      )}
+    >
+      <NavLinks testId={`${testId}-tabbar`} nav={nav} activeId={activeId} label={labels.nav} onNavigate={onNavigate} layout="tabs" />
+    </div>
+  )
 
   if (variant === 'tabbar') {
     return (
@@ -174,19 +206,7 @@ export function AppShell({
         <main data-testid={`${testId}-main`} className="w-full animate-step-in p-4 pb-28 motion-reduce:animate-none sm:px-6">
           {children}
         </main>
-        <div
-          data-testid={`${testId}-tabbar-wrap`}
-          className="fixed inset-x-0 bottom-0 z-30 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] shadow-md"
-        >
-          <NavLinks
-            testId={`${testId}-tabbar`}
-            nav={nav}
-            activeId={activeId}
-            label={labels.nav}
-            onNavigate={onNavigate}
-            layout="tabs"
-          />
-        </div>
+        {bottomBar}
       </div>
     )
   }
@@ -243,9 +263,11 @@ export function AppShell({
           data-testid={`${testId}-topbar`}
           className="sticky top-[var(--banner-h,0px)] z-20 flex h-14 items-center gap-2 border-b border-border bg-surface/85 px-3 backdrop-blur lg:px-6"
         >
-          <Button testId={`${testId}-menu`} variant="ghost" size="icon" className="lg:hidden" aria-label={labels.menu} onClick={() => setMenuOpen(true)}>
-            <Icon testId={`${testId}-menu-icon`} name="menu" />
-          </Button>
+          {!phoneTabbar && (
+            <Button testId={`${testId}-menu`} variant="ghost" size="icon" className="lg:hidden" aria-label={labels.menu} onClick={() => setMenuOpen(true)}>
+              <Icon testId={`${testId}-menu-icon`} name="menu" />
+            </Button>
+          )}
           <span data-testid={`${testId}-topbar-brand`} className="text-lg font-semibold tracking-tight text-accent lg:hidden">
             {brand}
           </span>
@@ -259,35 +281,42 @@ export function AppShell({
           </div>
         </header>
         {/* Owner rule (Round 81): pages use the full width, no centred column. */}
-        <main data-testid={`${testId}-main`} className="w-full flex-1 animate-step-in p-4 motion-reduce:animate-none lg:px-8 lg:py-6">
+        <main
+          data-testid={`${testId}-main`}
+          className={cn('w-full flex-1 animate-step-in p-4 motion-reduce:animate-none lg:px-8 lg:py-6', phoneTabbar && 'pb-28 lg:pb-6')}
+        >
           {children}
         </main>
       </div>
 
-      <Drawer
-        testId={`${testId}-drawer`}
-        open={menuOpen}
-        onClose={() => setMenuOpen(false)}
-        title={brand}
-        closeLabel={labels.close}
-        side="start"
-      >
-        <div data-testid={`${testId}-drawer-content`} className="flex h-full flex-col gap-6">
-          <NavLinks
-            testId={`${testId}-drawer-nav`}
-            nav={nav}
-            activeId={activeId}
-            label={labels.nav}
-            onNavigate={navigate}
-            layout="list"
-          />
-          {sidebarFooter && (
-            <div data-testid={`${testId}-drawer-footer`} className="mt-auto flex flex-col gap-3">
-              {footer('drawer')}
-            </div>
-          )}
-        </div>
-      </Drawer>
+      {phoneTabbar && bottomBar}
+
+      {!phoneTabbar && (
+        <Drawer
+          testId={`${testId}-drawer`}
+          open={menuOpen}
+          onClose={() => setMenuOpen(false)}
+          title={brand}
+          closeLabel={labels.close}
+          side="start"
+        >
+          <div data-testid={`${testId}-drawer-content`} className="flex h-full flex-col gap-6">
+            <NavLinks
+              testId={`${testId}-drawer-nav`}
+              nav={nav}
+              activeId={activeId}
+              label={labels.nav}
+              onNavigate={navigate}
+              layout="list"
+            />
+            {sidebarFooter && (
+              <div data-testid={`${testId}-drawer-footer`} className="mt-auto flex flex-col gap-3">
+                {footer('drawer')}
+              </div>
+            )}
+          </div>
+        </Drawer>
+      )}
     </div>
   )
 }

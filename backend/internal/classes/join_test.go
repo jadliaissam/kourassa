@@ -392,3 +392,46 @@ func TestApprovalSubscribesLive(t *testing.T) {
 		t.Fatalf("after approval %+v %s", e, e.Data)
 	}
 }
+
+// The student's classes carry their groups; the class page reads one of
+// them (M1-T06) and nobody else's.
+func TestMyClassPage(t *testing.T) {
+	f, svc := joinFixture(t)
+	w := f.world
+	c := f.create(t, w.ProfA, body("L3", f.course(t, w.ProfA, "Algo"), f.semA, `,"join_auto_approve":true`))
+	path := "/app/classes/" + c.ID.String()
+	st, _ := f.verifiedStudent(t, svc, w.A.Org.ID, true)
+	m := decode[joined](t, f.joinReq(st, c.JoinCode)).Class
+	if m.Groups == nil {
+		t.Errorf("join answers groups as a list: %+v", m)
+	}
+	g := decode[struct{ Group struct{ ID uuid.UUID } }](t, f.do("POST", path+"/groups", `{"kind":"td","name":"TD2"}`, w.ProfA)).Group.ID
+	if rec := f.do("POST", path+"/members/move", `{"member_ids":`+idsJSON([]uuid.UUID{m.MemberID})+`,"group_id":"`+g.String()+`"}`, w.ProfA); rec.Code != http.StatusOK {
+		t.Fatal(rec.Body)
+	}
+	mine := decode[struct{ Classes []classes.MyClass }](t, f.do("GET", "/app/me/classes", "", st)).Classes
+	if len(mine) != 1 || len(mine[0].Groups) != 1 || mine[0].Groups[0].Name != "TD2" || mine[0].Groups[0].Kind != "td" {
+		t.Errorf("classes with groups %+v", mine)
+	}
+	rec := f.do("GET", "/app/me/classes/"+c.ID.String(), "", st)
+	if got := decode[joined](t, rec).Class; rec.Code != http.StatusOK || got.ClassID != c.ID || got.Status != "active" || len(got.Groups) != 1 {
+		t.Errorf("class page: %d %s", rec.Code, rec.Body)
+	}
+	// Another student, a class the student is not in, a malformed id: 404.
+	other, _ := f.verifiedStudent(t, svc, w.A.Org.ID, true)
+	for name, req := range map[string]struct {
+		ck   *http.Cookie
+		path string
+	}{
+		"another student": {other, "/app/me/classes/" + c.ID.String()},
+		"unknown class":   {st, "/app/me/classes/" + uuid.NewString()},
+		"malformed id":    {st, "/app/me/classes/nope"},
+	} {
+		if rec := f.do("GET", req.path, "", req.ck); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: %d", name, rec.Code)
+		}
+	}
+	if rec := f.do("GET", "/app/me/classes/"+c.ID.String(), "", w.ProfA); rec.Code != http.StatusForbidden {
+		t.Errorf("professor: %d", rec.Code)
+	}
+}
