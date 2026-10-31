@@ -387,6 +387,24 @@ func (q *Queries) MoveMembersToGroup(ctx context.Context, arg MoveMembersToGroup
 	return result.RowsAffected(), nil
 }
 
+const releaseRosterClaim = `-- name: ReleaseRosterClaim :exec
+UPDATE roster_entries SET claimed_by = NULL, updated_at = now()
+WHERE org_id = $1 AND class_id = $2 AND claimed_by = $3
+`
+
+type ReleaseRosterClaimParams struct {
+	OrgID    uuid.UUID
+	ClassID  uuid.UUID
+	MemberID *uuid.UUID
+}
+
+// A removed member's roster claim is released (M1-T09): the entry can be
+// matched to the right student.
+func (q *Queries) ReleaseRosterClaim(ctx context.Context, arg ReleaseRosterClaimParams) error {
+	_, err := q.db.Exec(ctx, releaseRosterClaim, arg.OrgID, arg.ClassID, arg.MemberID)
+	return err
+}
+
 const renameClassGroup = `-- name: RenameClassGroup :one
 UPDATE class_groups SET name = $1 WHERE id = $2 AND org_id = $3 AND class_id = $4
 RETURNING id, org_id, class_id, kind, name, created_at

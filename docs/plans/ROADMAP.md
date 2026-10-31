@@ -608,7 +608,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] Malformed rows are reported in the preview, not committed (`TestImportJourney`).
 - Spec: `docs/specs/roster.md`. The XLSX reader is our own (zip + XML, streamed sheet, 16 MiB per part, 2 000 rows, 20 columns); CSV must be UTF-8.
 
-**M1-T09 Roster matching** · Depends: T07a, T08
+🔄 **M1-T09 Roster matching** · Depends: T07a, T08
 - Scope:
   - Match a student's institutional ID or verified institutional email against `roster_entries` → suggested match on the professor's Students tab → confirm → groups applied, `claimed_by` set.
   - The professor reviews students' requests to change a confirmed ID (`identity_reviews`, M1-T07a): approve (the new ID becomes the confirmed one) or reject.

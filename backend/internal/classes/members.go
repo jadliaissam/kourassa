@@ -450,6 +450,9 @@ func (s *Service) removeMember(w http.ResponseWriter, r *http.Request, a auth.Ac
 		if err := q.DeleteMemberGroups(ctx, dbq.DeleteMemberGroupsParams{MemberID: m.ID, OrgID: c.OrgID}); err != nil {
 			return err
 		}
+		if err := q.ReleaseRosterClaim(ctx, dbq.ReleaseRosterClaimParams{OrgID: c.OrgID, ClassID: c.ID, MemberID: &m.ID}); err != nil {
+			return err
+		}
 		if _, err := q.SetClassMemberStatus(ctx, dbq.SetClassMemberStatusParams{ID: m.ID, OrgID: c.OrgID, ClassID: c.ID, Status: "removed"}); err != nil {
 			return err
 		}

@@ -34,7 +34,7 @@ Purpose `profile_photo` (`docs/specs/files.md`): students only, png/jpg/jpeg/web
 The Me tab (`/account` in the student shell) shows, above the devices: a Profile card (photo or initials, Ajouter/Changer/Retirer, name, phone, Enregistrer) and an Institutional identity card (the ID with "Confirmé par votre professeur" or the pending review; the institutional email: address → "Envoyer un code" → code → Vérifier, with Renvoyer and Annuler; once verified, Changer and Retirer).
 
 ## Not here
-- The professor's view of reviews and their approval: M1-T09 (roster matching).
+- The professor's view of reviews and their approval, and the roster match that confirms an ID: M1-T09 (`docs/specs/roster.md`, Matching).
 - Password change, language and theme saved on the account, linked Google: M1-T07b.
 
 ## Tests

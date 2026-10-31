@@ -85,3 +85,9 @@ SELECT c.id FROM classes c
 WHERE c.org_id = sqlc.arg(org_id)::uuid AND c.owner_id = sqlc.arg(account_id)::uuid AND c.archived_at IS NULL
 ORDER BY 1
 LIMIT 500;
+
+-- A removed member's roster claim is released (M1-T09): the entry can be
+-- matched to the right student.
+-- name: ReleaseRosterClaim :exec
+UPDATE roster_entries SET claimed_by = NULL, updated_at = now()
+WHERE org_id = @org_id AND class_id = @class_id AND claimed_by = @member_id;

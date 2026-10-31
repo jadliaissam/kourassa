@@ -1,0 +1,195 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import type { ReactNode } from 'react'
+import { FormError } from '../admin/period-ui'
+import { isApiError } from '../api/client'
+import { errorMessageKey } from '../api/messages'
+import { useI18n } from '../i18n/i18n-context'
+import { Badge } from '../ui/Badge'
+import { Button } from '../ui/Button'
+import { EmptyState } from '../ui/EmptyState'
+import { Icon } from '../ui/Icon'
+import { SkeletonText } from '../ui/Skeleton'
+import { useToast } from '../ui/toast-context'
+import { confirmMatch, decideReview, matchesQuery, reviewsQuery, type IdentityReview, type Match } from '../workspace/roster-api'
+
+// The Students tab's "Correspondances" view (M1-T09): the students' requests
+// to change a confirmed ID, the suggested roster matches to confirm, and the
+// students with no match. Spec: docs/specs/roster.md.
+
+const ERRORS = {
+  entry_claimed: 'matches.error.entryClaimed',
+  member_claimed: 'matches.error.memberClaimed',
+  no_match: 'matches.error.noMatch',
+  review_changed: 'matches.error.reviewChanged',
+} as const
+
+function errorKey(err: unknown) {
+  return (isApiError(err) && ERRORS[err.code as keyof typeof ERRORS]) || errorMessageKey(err)
+}
+
+function Section({ testId, title, count, children }: { testId: string; title: string; count: number; children: ReactNode }) {
+  return (
+    <section data-testid={testId} className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-4 shadow-sm sm:p-5">
+      <h3 data-testid={`${testId}-title`} className="flex items-center gap-2 font-semibold">
+        {title}
+        <Badge testId={`${testId}-count`}>{String(count)}</Badge>
+      </h3>
+      {children}
+    </section>
+  )
+}
+
+const idText = (id: string | null) => id ?? '—'
+
+export function RosterMatches({ classId }: { classId: string }) {
+  const { t } = useI18n()
+  const matches = useQuery(matchesQuery(classId))
+  const reviews = useQuery(reviewsQuery(classId))
+  if (matches.isPending || reviews.isPending) return <SkeletonText testId="matches-loading" lines={4} />
+  if (matches.isError || reviews.isError) {
+    return <FormError testId="matches-error" message={t(errorMessageKey(matches.error ?? reviews.error))} />
+  }
+  const { matches: suggested, unmatched, truncated } = matches.data
+  if (suggested.length === 0 && unmatched.length === 0 && reviews.data.length === 0) {
+    return (
+      <div data-testid="matches-empty-card" className="rounded-lg border border-border bg-surface">
+        <EmptyState testId="matches-empty" icon="check" title={t('matches.emptyTitle')} description={t('matches.emptyHint')} />
+      </div>
+    )
+  }
+  return (
+    <div data-testid="matches" className="flex flex-col gap-4">
+      {truncated && (
+        <p data-testid="matches-truncated" role="status" className="rounded-lg bg-warning-subtle px-3 py-2 text-sm text-warning-fg">
+          {t('matches.truncated')}
+        </p>
+      )}
+      {reviews.data.length > 0 && (
+        <Section testId="matches-reviews" title={t('matches.reviews')} count={reviews.data.length}>
+          <ul data-testid="matches-reviews-list" className="divide-y divide-border">
+            {reviews.data.map((r) => (
+              <ReviewRow key={r.id} classId={classId} review={r} />
+            ))}
+          </ul>
+        </Section>
+      )}
+      <Section testId="matches-suggested" title={t('matches.suggested')} count={suggested.length}>
+        {suggested.length === 0 ? (
+          <p data-testid="matches-suggested-none" className="text-sm text-fg-muted">
+            {t('matches.noSuggestion')}
+          </p>
+        ) : (
+          <ul data-testid="matches-suggested-list" className="divide-y divide-border">
+            {suggested.map((m) => (
+              <MatchRow key={`${m.member.id}-${m.entry.id}`} classId={classId} match={m} />
+            ))}
+          </ul>
+        )}
+      </Section>
+      {unmatched.length > 0 && (
+        <Section testId="matches-unmatched" title={t('matches.unmatched')} count={unmatched.length}>
+          <p data-testid="matches-unmatched-hint" className="text-sm text-fg-muted">
+            {t('matches.unmatchedHint')}
+          </p>
+          <ul data-testid="matches-unmatched-list" className="flex flex-col gap-1">
+            {unmatched.map((m) => (
+              <li key={m.id} data-testid={`matches-unmatched-${m.id}`} className="flex flex-wrap items-baseline gap-x-2 text-sm">
+                <span data-testid={`matches-unmatched-${m.id}-name`} className="font-medium">
+                  {m.display_name}
+                </span>
+                <span data-testid={`matches-unmatched-${m.id}-id`} dir="ltr" className="text-fg-muted">
+                  {m.institutional_id ?? t('matches.noId')}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </Section>
+      )}
+    </div>
+  )
+}
+
+function MatchRow({ classId, match: m }: { classId: string; match: Match }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const key = `matches-row-${m.member.id}-${m.entry.id}`
+  const confirm = useMutation({
+    mutationFn: () => confirmMatch(qc, classId, m.member.id, m.entry.id),
+    onSuccess: () => toast.push({ kind: 'success', message: t('matches.confirmed', { name: m.member.display_name }) }),
+    onError: (err) => {
+      toast.push({ kind: 'error', message: t(errorKey(err)) })
+      void qc.invalidateQueries({ queryKey: matchesQuery(classId).queryKey })
+    },
+  })
+  return (
+    <li data-testid={key} className="flex flex-wrap items-center gap-3 py-3">
+      <div data-testid={`${key}-member`} className="min-w-0 flex-1">
+        <p data-testid={`${key}-member-name`} className="font-medium">
+          {m.member.display_name}
+        </p>
+        <p data-testid={`${key}-member-key`} dir="ltr" className="truncate text-sm text-fg-muted">
+          {m.by === 'id' ? idText(m.member.institutional_id) : m.member.institutional_email}
+        </p>
+      </div>
+      <Icon testId={`${key}-arrow`} name="arrowBack" className="size-4 shrink-0 rotate-180 text-fg-muted rtl:rotate-0" />
+      <div data-testid={`${key}-entry`} className="min-w-0 flex-1">
+        <p data-testid={`${key}-entry-name`} className="font-medium">
+          {m.entry.name}
+        </p>
+        <p data-testid={`${key}-entry-key`} dir="ltr" className="truncate text-sm text-fg-muted">
+          {[m.entry.institutional_id, m.entry.email].filter(Boolean).join(' · ')}
+        </p>
+        {m.entry.groups.length > 0 && (
+          <p data-testid={`${key}-entry-groups`} className="text-xs text-fg-muted">
+            {m.entry.groups.map((g) => g.name).join(', ')}
+          </p>
+        )}
+      </div>
+      <Badge testId={`${key}-by`} tone="neutral">
+        {t(m.by === 'id' ? 'matches.byId' : 'matches.byEmail')}
+      </Badge>
+      <Button testId={`${key}-confirm`} size="sm" loading={confirm.isPending} onClick={() => confirm.mutate()}>
+        {t('matches.confirm')}
+      </Button>
+    </li>
+  )
+}
+
+function ReviewRow({ classId, review: r }: { classId: string; review: IdentityReview }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const key = `matches-review-${r.id}`
+  const decide = useMutation({
+    mutationFn: (decision: 'approve' | 'reject') => decideReview(qc, classId, r, decision),
+    onSuccess: (_v, decision) => toast.push({ kind: 'success', message: t(decision === 'approve' ? 'matches.reviewApproved' : 'matches.reviewRejected') }),
+    // Changed or decided elsewhere meanwhile: show the request as it is now.
+    onError: (err) => {
+      toast.push({ kind: 'error', message: t(errorKey(err)) })
+      void qc.invalidateQueries({ queryKey: reviewsQuery(classId).queryKey })
+    },
+  })
+  return (
+    <li data-testid={key} className="flex flex-wrap items-center gap-3 py-3">
+      <div data-testid={`${key}-who`} className="min-w-0 flex-1">
+        <p data-testid={`${key}-name`} className="font-medium">
+          {r.display_name}
+        </p>
+        <p data-testid={`${key}-change`} className="text-sm text-fg-muted">
+          {r.new_institutional_id
+            ? t('matches.reviewChange', { from: r.old_institutional_id, to: r.new_institutional_id })
+            : t('matches.reviewRemoval', { from: r.old_institutional_id })}
+        </p>
+      </div>
+      <div data-testid={`${key}-actions`} className="flex gap-2">
+        <Button testId={`${key}-reject`} variant="ghost" size="sm" disabled={decide.isPending} onClick={() => decide.mutate('reject')}>
+          {t('matches.reject')}
+        </Button>
+        <Button testId={`${key}-approve`} size="sm" loading={decide.isPending && decide.variables === 'approve'} onClick={() => decide.mutate('approve')}>
+          {t('matches.approve')}
+        </Button>
+      </div>
+    </li>
+  )
+}

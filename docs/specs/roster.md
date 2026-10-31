@@ -1,4 +1,4 @@
-# Roster import (M1-T08)
+# Roster import (M1-T08) and matching (M1-T09)
 
 Code: `backend/internal/roster` (`parse.go` CSV/XLSX reader, `mapping.go` mapping, suggestion and row checks, `roster.go` routes), migration `00017_roster.sql`, queries `internal/db/queries/roster.sql`; files purpose `roster` and `Store.Open` in `internal/files`; web `web/src/workspace/roster-api.ts`, `web/src/pages/RosterImport.tsx` (wizard and list), Students tab in `web/src/pages/ClassStudents.tsx`.
 
@@ -39,6 +39,27 @@ Errors: `400 invalid_file_id` (not a roster file this professor uploaded), `rost
 
 ## Web
 Students tab: a switch "Inscrits" / "Liste officielle" and "Importer une liste". The wizard: file → columns (the suggested mapping prefilled, columns shown as `A · N° Apogée`) → "Vérifier" (counts, the rows that will not be imported with their reasons, the groups to create with a "Créer ces groupes" box that the import button waits for) → "Importer N étudiants" → toast with the counts. Closing before the import discards the draft. The list shows each entry's ID, email, groups and whether a student account claimed it (M1-T09).
+
+## Matching (M1-T09)
+Code: `backend/internal/roster/match.go`, queries `internal/db/queries/match.sql`; web `web/src/pages/RosterMatches.tsx` (the Students tab's third view, "Correspondances"), `roster-api.ts`.
+
+- **Suggestions** are computed on each read (no table): every active member of the class without a claimed entry, with the unclaimed active entries whose ID equals the student's profile ID (both reduced to letters and digits in upper case, so `R13-0045` matches `R130045`) or whose email equals the student's **verified** institutional email (`docs/specs/profiles.md`); a member can have one suggestion by ID and another by email. Members with none are **unmatched**. Suggesting changes nothing: a match needs the professor's confirmation.
+- **Confirm**, under the class lock: the member must be active and claim no entry (`409 member_claimed`), the entry be active and unclaimed (`409 entry_claimed`; the unique index on `claimed_by` backs it), and the match still hold (`409 no_match`). The student's profile is locked first, so the compared ID and email cannot change meanwhile. Then `claimed_by` is set, the entry's groups become the member's (one per kind, replacing theirs, in one statement), and when the entry has an ID, that ID (reduced) becomes the student's **confirmed** ID, overwriting an unconfirmed one (the roster is authoritative). An ID that another roster already confirmed and that differs stays (the answer says `confirmed_id_kept: true` and so does the audit): changing a confirmed ID goes through a review. An email-only entry leaves the student's ID as it was.
+- **Removal** of a member (M1-T03's remove) releases its claim, so the entry can be matched to the right student.
+- **ID reviews**: the professor of a class whose roster the student is matched to (an active member with a claimed entry) sees the student's pending requests (`identity_reviews`, M1-T07a) and approves (the new ID, or none, becomes the confirmed one) or rejects; a class without that match has no basis to judge and does not see them (Round 92). A student matched in two classes appears in both; the first decision closes it. The decision carries the request's `created_at` as shown: if the student asked again since, `409 review_changed`. Existing claims stay after an approved change.
+
+| Route (Professor, the class's owner) | Behaviour |
+|---|---|
+| `GET /app/classes/{id}/matches` | `{matches: [{member: {id, account_id, display_name, email, institutional_id, institutional_email}, entry: {id, name, institutional_id, email, groups}, by: "id"\|"email"}], unmatched: [member]}`, by name; at most 1000 rows, a member never split, with `truncated: true` when more remain (the rest show once these are confirmed). |
+| `POST /app/classes/{id}/matches/confirm` `{member_id, entry_id}` | `200 {matched: {member_id, entry_id}}`; `404` for a member or entry not in the class; `409 class_read_only` as other writes. |
+| `GET /app/classes/{id}/identity-reviews` | `{reviews: [{id, member_id, account_id, display_name, email, old_institutional_id, new_institutional_id, created_at}]}`, oldest first, 200 at most. |
+| `POST /app/classes/{id}/identity-reviews/{reviewId}/approve` \| `/reject` `{created_at}` | `204`; `404` for a review that is not pending or not of a student matched to this class's roster; `409 review_changed`. |
+
+Audit (org set, target the class): `class.roster_matched` (meta member, entry, account, by, groups, confirmed_id_kept), `class.identity_review_approved`, `class.identity_review_rejected` (meta review, account).
+
+Not live: the student's card and page show the new groups on the next load (no event on group changes, as for bulk moves).
+
+Tests: `internal/roster/match_test.go` (`TestMatchJourney`: suggestions by ID and by email, unmatched, nothing claimed before a confirmation, groups and confirmed ID, an entry claimed twice, no match, an email-only entry, a member with two entries, access and impersonation; `TestIdentityReviews`); `web/src/pages/RosterMatches.test.tsx`; e2e `students.spec.ts` imports a one-line roster with the student's ID and confirms the suggestion.
 
 ## Tests
 - `internal/roster/parse_test.go`: CSV (BOM, `;`, quotes, folding, Latin-1 refused, empty, too many rows, tabs), XLSX (shared/inline/number cells, gaps, bidi characters dropped, garbage, zip bomb, too wide), the 400-row memory check, suggestion, row checks.

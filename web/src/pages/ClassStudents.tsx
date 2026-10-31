@@ -1,5 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
+import { RosterMatches } from './RosterMatches'
 import { ConfirmModal, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
@@ -45,7 +46,7 @@ export function StudentsTab({ classId }: { classId: string }) {
   const { t } = useI18n()
   const [filter, setFilter] = useState<MemberFilter>('all')
   const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [view, setView] = useState<'members' | 'roster'>('members')
+  const [view, setView] = useState<'members' | 'roster' | 'matches'>('members')
   const [importing, setImporting] = useState(false)
   const groups = useQuery(groupsQuery(classId))
   const members = useInfiniteQuery(membersQuery(classId, filter))
@@ -72,7 +73,7 @@ export function StudentsTab({ classId }: { classId: string }) {
       <section data-testid="students-list" aria-label={t('students.title')} className="flex min-w-0 flex-col gap-4">
         <div data-testid="students-toolbar" className="flex flex-wrap items-center justify-between gap-2">
           <div data-testid="students-views" role="group" aria-label={t('students.views')} className="inline-flex rounded-lg border border-border p-0.5">
-            {(['members', 'roster'] as const).map((v) => (
+            {(['members', 'roster', 'matches'] as const).map((v) => (
               <button
                 key={v}
                 type="button"
@@ -101,6 +102,8 @@ export function StudentsTab({ classId }: { classId: string }) {
         />
         {view === 'roster' ? (
           <RosterList classId={classId} />
+        ) : view === 'matches' ? (
+          <RosterMatches classId={classId} />
         ) : (
           <>
             {picked.length > 0 && <BulkBar classId={classId} groups={groups.data ?? []} ids={picked} onDone={() => setSelected(new Set())} />}

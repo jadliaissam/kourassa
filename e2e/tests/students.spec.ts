@@ -84,6 +84,30 @@ test('a student signs up from a join link, verifies the address and logs in agai
   await student.getByTestId('profile-email-code').fill(/\b(\d{6})\b/.exec(instMail.text)![1]!)
   await student.getByTestId('profile-email-verify').click()
   await expect(student.getByTestId('profile-email-value')).toHaveText(institutional)
+
+  // Roster matching (M1-T09): the professor imports an official list with
+  // the student's ID (another form of it), sees the suggestion and confirms
+  // it; the student lands in the list's TD group.
+  const csv = Buffer.from('Nom;N° Apogée;Groupe TD\nBenali Amina;R13-0045;TD1\n')
+  const signed = (await (await prof.request.post('/app/files', { data: { purpose: 'roster', name: 'liste.csv', size: csv.length } })).json()) as {
+    file: { id: string }
+    upload: { url: string; headers: Record<string, string> }
+  }
+  expect((await prof.request.put(signed.upload.url, { headers: signed.upload.headers, data: csv })).ok()).toBeTruthy()
+  const draft = await prof.request.post(`/app/classes/${created.id}/roster-imports`, { data: { file_id: signed.file.id } })
+  expect(draft.status()).toBe(201)
+  const importId = ((await draft.json()) as { import: { id: string } }).import.id
+  const mapping = { name: [0], institutional_id: 1, email: null, cours: null, td: 2, tp: null }
+  const commit = await prof.request.post(`/app/classes/${created.id}/roster-imports/${importId}/commit`, { data: { mapping, create_groups: true } })
+  expect(commit.status()).toBe(200)
+  await prof.goto(`/workspace/${orgId}/classes/${created.id}?tab=students`)
+  await prof.getByTestId('students-view-matches').click()
+  const suggestion = prof.getByTestId(/^matches-row-.*-confirm$/)
+  await expect(suggestion).toHaveCount(1)
+  await suggestion.click()
+  await expect(prof.getByTestId('matches-empty')).toBeVisible()
+  await prof.getByTestId('students-view-members').click()
+  await expect(prof.getByTestId('students-table')).toContainText('TD1')
   if (shots) {
     for (const locale of ['fr', 'ar']) {
       for (const [size, viewport] of [['phone', { width: 390, height: 844 }], ['laptop', { width: 1280, height: 800 }]] as const) {

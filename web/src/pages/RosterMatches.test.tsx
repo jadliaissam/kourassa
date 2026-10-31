@@ -1,0 +1,91 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import type { Account } from '../auth/session'
+import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
+import { renderApp } from '../test/renderApp'
+import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
+import type { IdentityReview, Match, MatchMember } from '../workspace/roster-api'
+import type { SchoolClass } from '../workspace/classes-api'
+
+// The Students tab's "Correspondances" view (M1-T09).
+
+const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
+const CLASS: SchoolClass = {
+  id: 'k', title: 'L3 Info', course_id: 'algo', semester_id: 's1', course_title: 'Algorithmique', semester_label: 'S1', join_code: 'ABCD2345',
+  join_enabled: true, join_auto_approve: false, projector_show_names: true, default_session_minutes: 120, default_late_after_minutes: 10,
+  qr_step_seconds: 20, grade_release: 'manual', archived_at: null, created_at: '2026-10-30T10:00:00Z', updated_at: '2026-10-30T10:00:00Z',
+}
+const mem = (id: string, name: string, inst: string | null): MatchMember => ({
+  id, account_id: `a-${id}`, display_name: name, email: `${id}@gmail.test`, institutional_id: inst, institutional_email: null,
+})
+
+function backend(opts: { confirm?: () => Response } = {}) {
+  let matches: Match[] = [
+    { member: mem('m1', 'Amina', 'R130045'), entry: { id: 'e1', name: 'Benali Amina', institutional_id: 'R13-0045', email: null, groups: [{ id: 'td1', kind: 'td', name: 'TD1' }] }, by: 'id' },
+  ]
+  let unmatched = [mem('m2', 'Youssef', null)]
+  let reviews: IdentityReview[] = [
+    { id: 'r1', member_id: 'm3', account_id: 'a-m3', display_name: 'Nora', email: 'n@gmail.test', old_institutional_id: 'A1000', new_institutional_id: 'B2000', created_at: '2026-10-31T10:00:00Z' },
+  ]
+  const api = fakeApi({
+    account: PROF,
+    routes: {
+      'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
+      'GET /app/classes/k': () => json(200, { class: CLASS }),
+      'GET /app/classes/k/groups': () => json(200, { groups: [] }),
+      'GET /app/classes/k/members': () => json(200, { members: [], next: '' }),
+      'GET /app/classes/k/matches': () => json(200, { matches, unmatched }),
+      'GET /app/classes/k/identity-reviews': () => json(200, { reviews }),
+      'POST /app/classes/k/matches/confirm': () => {
+        if (opts.confirm) return opts.confirm()
+        matches = []
+        return json(200, { matched: { member_id: 'm1', entry_id: 'e1' } })
+      },
+      'POST /app/classes/k/identity-reviews/r1/approve': () => {
+        reviews = []
+        return new Response(null, { status: 204 })
+      },
+    },
+  })
+  return { ...api, clearAll: () => ((matches = []), (unmatched = []), (reviews = [])) }
+}
+
+test('suggestions, unmatched students and ID reviews; confirming and approving', async () => {
+  const { calls } = backend()
+  const { container } = renderApp('/workspace/org-a/classes/k?tab=students')
+  fireEvent.click(await screen.findByTestId('students-view-matches'))
+  const row = await screen.findByTestId('matches-row-m1-e1')
+  expect(within(row).getByTestId('matches-row-m1-e1-member-key')).toHaveTextContent('R130045')
+  expect(within(row).getByTestId('matches-row-m1-e1-entry-key')).toHaveTextContent('R13-0045')
+  expect(within(row).getByTestId('matches-row-m1-e1-entry-groups')).toHaveTextContent('TD1')
+  expect(within(row).getByTestId('matches-row-m1-e1-by')).toHaveTextContent('par code')
+  expect(screen.getByTestId('matches-unmatched-m2-id')).toHaveTextContent('sans code')
+  expect(screen.getByTestId('matches-review-r1-change')).toHaveTextContent('Code A1000 → B2000')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  fireEvent.click(screen.getByTestId('matches-row-m1-e1-confirm'))
+  expect(await screen.findByTestId('matches-suggested-none')).toBeInTheDocument()
+  expect(JSON.parse(String(calls('POST /app/classes/k/matches/confirm')[0]![1]!.body))).toEqual({ member_id: 'm1', entry_id: 'e1' })
+
+  fireEvent.click(screen.getByTestId('matches-review-r1-approve'))
+  await waitFor(() => expect(screen.queryByTestId('matches-reviews')).not.toBeInTheDocument())
+  // Sent as shown: the request's date.
+  expect(JSON.parse(String(calls('POST /app/classes/k/identity-reviews/r1/approve')[0]![1]!.body))).toEqual({ created_at: '2026-10-31T10:00:00Z' })
+})
+
+test('a suggestion taken meanwhile is explained and the list refetched', async () => {
+  const { calls } = backend({ confirm: () => apiError(409, 'entry_claimed') })
+  renderApp('/workspace/org-a/classes/k?tab=students')
+  fireEvent.click(await screen.findByTestId('students-view-matches'))
+  fireEvent.click(await screen.findByTestId('matches-row-m1-e1-confirm'))
+  expect(await screen.findByText('Un autre étudiant est déjà rattaché à cette ligne de la liste.')).toBeInTheDocument()
+  await waitFor(() => expect(calls('GET /app/classes/k/matches').length).toBeGreaterThan(1))
+})
+
+test('nothing to match: an empty state', async () => {
+  const b = backend()
+  b.clearAll()
+  renderApp('/workspace/org-a/classes/k?tab=students')
+  fireEvent.click(await screen.findByTestId('students-view-matches'))
+  expect(await screen.findByTestId('matches-empty-title')).toHaveTextContent('Tout est rattaché')
+})
