@@ -1,0 +1,590 @@
+// Package attendance serves a class's attendance sessions (M1-T10): start
+// one now for a group, plan one for a date and time and open it later,
+// change its end or late window, close it by hand, and the sweeper's
+// auto-close at its end. Closing writes an absent record for every active
+// member of the group who has none. Check-in comes with M1-T11. Spec:
+// docs/specs/attendance.md.
+package attendance
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jadliaissam/kourassa/backend/internal/audit"
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/classes"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/realtime"
+)
+
+const (
+	// SessionChanged is the stored event on the class: topic when one of its
+	// sessions starts, is planned, changes, opens, closes or is deleted.
+	SessionChanged = "attendance.session"
+	// plannedLayout is a planned session's start as the professor picks it:
+	// a wall-clock date and time in the org's time zone.
+	plannedLayout = "2006-01-02T15:04"
+	// dueBatch bounds one auto-close run; the sweeper runs every closeEvery.
+	dueBatch = 200
+	// CloseEvery is the auto-close task's interval: a session closes at most
+	// this long after its end (ROADMAP: ≤ 1 min).
+	CloseEvery = 15 * time.Second
+	secretLen  = 32
+)
+
+// Service serves the session routes on the request pool.
+type Service struct {
+	pool *pgxpool.Pool
+	now  func() time.Time
+}
+
+// New returns a Service on pool, the request pool.
+func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool, now: time.Now} }
+
+// SetClock replaces the clock (tests).
+func (s *Service) SetClock(now func() time.Time) { s.now = now }
+
+// Routes registers the professor's session routes under a class.
+func (s *Service) Routes(reg *authz.Registry) {
+	reg.Handle("GET /app/classes/{id}/attendance/sessions", authz.Professor, s.run(authz.Read, s.list))
+	reg.Handle("POST /app/classes/{id}/attendance/sessions", authz.Professor, s.run(authz.Create, s.create))
+	reg.Handle("PUT /app/classes/{id}/attendance/sessions/{sessionId}", authz.Professor, s.run(authz.Update, s.update))
+	reg.Handle("POST /app/classes/{id}/attendance/sessions/{sessionId}/open", authz.Professor, s.run(authz.Update, s.open))
+	reg.Handle("POST /app/classes/{id}/attendance/sessions/{sessionId}/close", authz.Professor, s.run(authz.Update, s.close))
+	reg.Handle("DELETE /app/classes/{id}/attendance/sessions/{sessionId}", authz.Professor, s.run(authz.Delete, s.delete))
+}
+
+type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error
+
+// run authorizes act on the active org's data and runs h in one transaction.
+func (s *Service) run(act authz.Action, h handler) httpx.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		a, _ := auth.ActorFrom(r.Context())
+		if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, act); err != nil {
+			return err
+		}
+		scope := a.Scope()
+		scope.ReadOnly = !act.IsWrite()
+		return db.InTx(r.Context(), s.pool, scope, func(tx pgx.Tx) error { return h(w, r, a, tx) })
+	}
+}
+
+// Counts are a session's records by status.
+type Counts struct {
+	Present int64 `json:"present"`
+	Late    int64 `json:"late"`
+	Absent  int64 `json:"absent"`
+	Excused int64 `json:"excused"`
+}
+
+// Session is a session as the API returns it (never its secret).
+type Session struct {
+	ID               uuid.UUID  `json:"id"`
+	GroupID          *uuid.UUID `json:"group_id"`
+	GroupName        string     `json:"group_name"`
+	GroupKind        string     `json:"group_kind"`
+	Status           string     `json:"status"`
+	PlannedFor       *time.Time `json:"planned_for"`
+	OpenedAt         *time.Time `json:"opened_at"`
+	EndsAt           time.Time  `json:"ends_at"`
+	LateAfterMinutes int32      `json:"late_after_minutes"`
+	ClosedAt         *time.Time `json:"closed_at"`
+	Counts
+}
+
+func pathID(r *http.Request, name string) (uuid.UUID, error) {
+	id, err := uuid.Parse(r.PathValue(name))
+	if err != nil {
+		return uuid.Nil, httpx.NotFound("not_found")
+	}
+	return id, nil
+}
+
+func notFound(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.NotFound("not_found")
+	}
+	return err
+}
+
+// view loads what a session's view adds to its row: its group and counts.
+func view(ctx context.Context, q *dbq.Queries, x dbq.AttendanceSession) (Session, error) {
+	v := Session{ID: x.ID, GroupID: x.GroupID, Status: x.Status, PlannedFor: x.PlannedFor, OpenedAt: x.OpenedAt, EndsAt: x.EndsAt,
+		LateAfterMinutes: x.LateAfterMinutes, ClosedAt: x.ClosedAt}
+	if x.GroupID != nil {
+		g, err := q.GetClassGroup(ctx, dbq.GetClassGroupParams{ID: *x.GroupID, OrgID: x.OrgID, ClassID: x.ClassID})
+		if err != nil {
+			return v, err
+		}
+		v.GroupName, v.GroupKind = g.Name, g.Kind
+	}
+	counts, err := q.CountAttendanceRecords(ctx, dbq.CountAttendanceRecordsParams{OrgID: x.OrgID, SessionID: x.ID})
+	if err != nil {
+		return v, err
+	}
+	for _, c := range counts {
+		switch c.Status {
+		case "present":
+			v.Present = c.Count
+		case "late":
+			v.Late = c.Count
+		case "absent":
+			v.Absent = c.Count
+		case "excused":
+			v.Excused = c.Count
+		}
+	}
+	return v, nil
+}
+
+// list answers GET .../attendance/sessions: the class's open sessions, then
+// its planned ones by date. Closed sessions are listed by the Attendance tab
+// (M1-T18).
+func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+	cid, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	q := dbq.New(tx)
+	c, err := classes.Owned(ctx, q, a, cid)
+	if err != nil {
+		return err
+	}
+	rows, err := q.ListCurrentAttendanceSessions(ctx, dbq.ListCurrentAttendanceSessionsParams{OrgID: c.OrgID, ClassID: c.ID})
+	if err != nil {
+		return err
+	}
+	out := make([]Session, 0, len(rows))
+	for _, x := range rows {
+		out = append(out, Session{x.ID, x.GroupID, x.GroupName, x.GroupKind, x.Status, x.PlannedFor, x.OpenedAt, x.EndsAt,
+			x.LateAfterMinutes, x.ClosedAt, Counts{x.Present, x.Late, x.Absent, x.Excused}})
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, map[string][]Session{"sessions": out})
+}
+
+// body is a session's create or update body. On an update an absent field
+// keeps its value; group_id null is the whole class.
+type body struct {
+	GroupID          json.RawMessage `json:"group_id"`
+	Minutes          *int32          `json:"minutes"`
+	LateAfterMinutes *int32          `json:"late_after_minutes"`
+	PlannedFor       *string         `json:"planned_for"`
+}
+
+func validMinutes(m int32) error {
+	if m < 10 || m > 480 {
+		return httpx.BadRequest("invalid_minutes", "minutes must be 10 to 480")
+	}
+	return nil
+}
+
+func validLate(m int32) error {
+	if m < 0 || m > 120 {
+		return httpx.BadRequest("invalid_late_after_minutes", "late_after_minutes must be 0 to 120")
+	}
+	return nil
+}
+
+// group reads group_id: absent (ok false), null (the whole class) or a group
+// of the class.
+func group(ctx context.Context, q *dbq.Queries, c dbq.Class, raw json.RawMessage) (id *uuid.UUID, ok bool, err error) {
+	if len(raw) == 0 {
+		return nil, false, nil
+	}
+	if string(raw) == "null" {
+		return nil, true, nil
+	}
+	bad := httpx.BadRequest("invalid_group", "group_id is not a group of this class")
+	var gid uuid.UUID
+	if err := json.Unmarshal(raw, &gid); err != nil {
+		return nil, false, bad
+	}
+	if _, err := q.GetClassGroup(ctx, dbq.GetClassGroupParams{ID: gid, OrgID: c.OrgID, ClassID: c.ID}); errors.Is(err, pgx.ErrNoRows) {
+		return nil, false, bad
+	} else if err != nil {
+		return nil, false, err
+	}
+	return &gid, true, nil
+}
+
+// plannedStart reads a wall-clock start in the org's time zone (the
+// embedded tzdata, so the Ramadan shifts are the build's) and wants it in
+// the future.
+func plannedStart(ctx context.Context, q *dbq.Queries, c dbq.Class, local string, now time.Time) (time.Time, error) {
+	org, err := q.GetOrg(ctx, c.OrgID)
+	if err != nil {
+		return time.Time{}, err
+	}
+	loc, err := time.LoadLocation(org.Timezone)
+	if err != nil {
+		return time.Time{}, err
+	}
+	t, err := time.ParseInLocation(plannedLayout, local, loc)
+	if err != nil {
+		return time.Time{}, httpx.BadRequest("invalid_planned_for", "planned_for must be a local date and time, YYYY-MM-DDTHH:MM")
+	}
+	if !t.After(now) {
+		return time.Time{}, httpx.BadRequest("planned_in_past", "planned_for must be in the future")
+	}
+	return t, nil
+}
+
+func newSecret() ([]byte, error) {
+	b := make([]byte, secretLen)
+	_, err := rand.Read(b)
+	return b, err
+}
+
+// alreadyOpen turns the one-open-session index's violation into a 409.
+func alreadyOpen(err error) error {
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && pe.Code == "23505" && pe.ConstraintName == "attendance_sessions_one_open" {
+		return httpx.Conflict("session_open", "this group already has an open session")
+	}
+	return err
+}
+
+// emit tells the class's connections that a session changed; last in the
+// transaction (realtime.Emit).
+func emit(ctx context.Context, tx pgx.Tx, x dbq.AttendanceSession) error {
+	_, err := realtime.Emit(ctx, tx, classes.ClassTopic(x.ClassID), SessionChanged, map[string]any{"session": x.ID, "status": x.Status})
+	return err
+}
+
+// create answers POST .../attendance/sessions: without planned_for the
+// session opens now and ends after minutes (the class default); with it, it
+// is planned for that local date and time.
+func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+	cid, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	var in body
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	ctx := r.Context()
+	q := dbq.New(tx)
+	c, err := classes.Locked(ctx, q, a, cid)
+	if err != nil {
+		return err
+	}
+	minutes, late := c.DefaultSessionMinutes, c.DefaultLateAfterMinutes
+	if in.Minutes != nil {
+		minutes = *in.Minutes
+	}
+	if in.LateAfterMinutes != nil {
+		late = *in.LateAfterMinutes
+	}
+	if err := validMinutes(minutes); err != nil {
+		return err
+	}
+	if err := validLate(late); err != nil {
+		return err
+	}
+	gid, _, err := group(ctx, q, c, in.GroupID)
+	if err != nil {
+		return err
+	}
+	secret, err := newSecret()
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	p := dbq.CreateAttendanceSessionParams{ID: db.NewID(), OrgID: c.OrgID, ClassID: c.ID, GroupID: gid, LateAfterMinutes: late,
+		Secret: secret, CreatedBy: a.AccountID}
+	action := "attendance.session_started"
+	if in.PlannedFor != nil {
+		start, err := plannedStart(ctx, q, c, *in.PlannedFor, now)
+		if err != nil {
+			return err
+		}
+		p.Status, p.PlannedFor, p.EndsAt = "planned", &start, start.Add(time.Duration(minutes)*time.Minute)
+		action = "attendance.session_planned"
+	} else {
+		p.Status, p.OpenedAt, p.EndsAt = "open", &now, now.Add(time.Duration(minutes)*time.Minute)
+	}
+	x, err := q.CreateAttendanceSession(ctx, p)
+	if err != nil {
+		return alreadyOpen(err)
+	}
+	if err := audit.Org(ctx, q, a, c.OrgID, action, "class", c.ID, map[string]any{"session": x.ID, "group": x.GroupID}); err != nil {
+		return err
+	}
+	v, err := view(ctx, q, x)
+	if err != nil {
+		return err
+	}
+	if err := emit(ctx, tx, x); err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusCreated, map[string]Session{"session": v})
+}
+
+// locked loads the actor's class (refusing a read-only one) and one of its
+// sessions, both locked until the commit.
+func locked(ctx context.Context, q *dbq.Queries, a auth.Actor, r *http.Request) (dbq.Class, dbq.AttendanceSession, error) {
+	cid, err := pathID(r, "id")
+	if err != nil {
+		return dbq.Class{}, dbq.AttendanceSession{}, err
+	}
+	sid, err := pathID(r, "sessionId")
+	if err != nil {
+		return dbq.Class{}, dbq.AttendanceSession{}, err
+	}
+	c, err := classes.Locked(ctx, q, a, cid)
+	if err != nil {
+		return c, dbq.AttendanceSession{}, err
+	}
+	x, err := q.GetAttendanceSessionForUpdate(ctx, dbq.GetAttendanceSessionForUpdateParams{ID: sid, OrgID: c.OrgID, ClassID: c.ID})
+	return c, x, notFound(err)
+}
+
+func sessionClosed() error { return httpx.Conflict("session_closed", "this session is closed") }
+
+// update answers PUT .../sessions/{sessionId}: minutes (the length from the
+// start, so the end) and late_after_minutes before or during the session;
+// planned_for and group_id while it is planned. An unchanged save writes
+// nothing.
+func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+	var in body
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	ctx := r.Context()
+	q := dbq.New(tx)
+	c, x, err := locked(ctx, q, a, r)
+	if err != nil {
+		return err
+	}
+	if x.Status == "closed" {
+		return sessionClosed()
+	}
+	planned := x.Status == "planned"
+	if !planned && (in.PlannedFor != nil || len(in.GroupID) > 0) {
+		return httpx.Conflict("session_not_planned", "only a planned session changes its group or start")
+	}
+	now := s.now()
+	start := x.PlannedFor
+	if !planned {
+		start = x.OpenedAt
+	}
+	p := dbq.UpdateAttendanceSessionParams{ID: x.ID, OrgID: c.OrgID, ClassID: c.ID, GroupID: x.GroupID, PlannedFor: x.PlannedFor,
+		LateAfterMinutes: x.LateAfterMinutes}
+	length := x.EndsAt.Sub(*start)
+	var fields []string
+	if in.Minutes != nil {
+		if err := validMinutes(*in.Minutes); err != nil {
+			return err
+		}
+		length = time.Duration(*in.Minutes) * time.Minute
+	}
+	if in.LateAfterMinutes != nil {
+		if err := validLate(*in.LateAfterMinutes); err != nil {
+			return err
+		}
+		p.LateAfterMinutes = *in.LateAfterMinutes
+	}
+	if gid, ok, err := group(ctx, q, c, in.GroupID); err != nil {
+		return err
+	} else if ok {
+		p.GroupID = gid
+	}
+	if in.PlannedFor != nil {
+		t, err := plannedStart(ctx, q, c, *in.PlannedFor, now)
+		if err != nil {
+			return err
+		}
+		p.PlannedFor, start = &t, &t
+	}
+	p.EndsAt = start.Add(length)
+	if !planned && !p.EndsAt.After(now) {
+		return httpx.BadRequest("ends_in_past", "an open session must end after now: close it instead")
+	}
+	add := func(diff bool, name string) {
+		if diff {
+			fields = append(fields, name)
+		}
+	}
+	add(!p.EndsAt.Equal(x.EndsAt), "ends_at")
+	add(p.LateAfterMinutes != x.LateAfterMinutes, "late_after_minutes")
+	add(!sameID(p.GroupID, x.GroupID), "group_id")
+	add(planned && !p.PlannedFor.Equal(*x.PlannedFor), "planned_for")
+	if len(fields) > 0 {
+		if x, err = q.UpdateAttendanceSession(ctx, p); err != nil {
+			return err
+		}
+		if err := audit.Org(ctx, q, a, c.OrgID, "attendance.session_updated", "class", c.ID, map[string]any{"session": x.ID, "fields": fields}); err != nil {
+			return err
+		}
+	}
+	v, err := view(ctx, q, x)
+	if err != nil {
+		return err
+	}
+	if len(fields) > 0 {
+		if err := emit(ctx, tx, x); err != nil {
+			return err
+		}
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]Session{"session": v})
+}
+
+func sameID(a, b *uuid.UUID) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
+}
+
+// open answers POST .../open: a planned session opens now and keeps its
+// length.
+func (s *Service) open(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+	ctx := r.Context()
+	q := dbq.New(tx)
+	c, x, err := locked(ctx, q, a, r)
+	if err != nil {
+		return err
+	}
+	if x.Status != "planned" {
+		return httpx.Conflict("session_not_planned", "this session is already open or closed")
+	}
+	if x, err = q.OpenAttendanceSession(ctx, dbq.OpenAttendanceSessionParams{Now: s.now(), ID: x.ID, OrgID: c.OrgID, ClassID: c.ID}); err != nil {
+		return alreadyOpen(err)
+	}
+	if err := audit.Org(ctx, q, a, c.OrgID, "attendance.session_opened", "class", c.ID, map[string]any{"session": x.ID}); err != nil {
+		return err
+	}
+	v, err := view(ctx, q, x)
+	if err != nil {
+		return err
+	}
+	if err := emit(ctx, tx, x); err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]Session{"session": v})
+}
+
+// closeSession closes an open session and writes the absent records, once:
+// it reports false when the session was not open (or, dueOnly, not yet due).
+// It emits, so it is the transaction's last write.
+func closeSession(ctx context.Context, tx pgx.Tx, id, org uuid.UUID, by *uuid.UUID, now time.Time, dueOnly bool,
+	before func(dbq.AttendanceSession, int64) error) (dbq.AttendanceSession, bool, error) {
+	q := dbq.New(tx)
+	x, err := q.CloseAttendanceSession(ctx, dbq.CloseAttendanceSessionParams{Now: now, ClosedBy: by, ID: id, OrgID: org, DueOnly: dueOnly})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return x, false, nil
+	} else if err != nil {
+		return x, false, err
+	}
+	n, err := q.WriteAbsentRecords(ctx, dbq.WriteAbsentRecordsParams{SessionID: x.ID, OrgID: x.OrgID, ClassID: x.ClassID, GroupID: x.GroupID})
+	if err != nil {
+		return x, false, err
+	}
+	if before != nil {
+		if err := before(x, n); err != nil {
+			return x, false, err
+		}
+	}
+	return x, true, emit(ctx, tx, x)
+}
+
+// close answers POST .../close: the professor ends an open session before
+// its end; absentees get their records as at the auto-close.
+func (s *Service) close(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+	ctx := r.Context()
+	q := dbq.New(tx)
+	c, x, err := locked(ctx, q, a, r)
+	if err != nil {
+		return err
+	}
+	switch x.Status {
+	case "planned":
+		return httpx.Conflict("session_not_open", "a planned session is deleted, not closed")
+	case "closed":
+		return sessionClosed()
+	}
+	var v Session
+	x, _, err = closeSession(ctx, tx, x.ID, c.OrgID, &a.AccountID, s.now(), false, func(x dbq.AttendanceSession, absent int64) (err error) {
+		if err := audit.Org(ctx, q, a, c.OrgID, "attendance.session_closed", "class", c.ID, map[string]any{"session": x.ID, "absent": absent}); err != nil {
+			return err
+		}
+		v, err = view(ctx, q, x)
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]Session{"session": v})
+}
+
+// delete answers DELETE .../sessions/{sessionId}: only a planned session.
+func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+	ctx := r.Context()
+	q := dbq.New(tx)
+	c, x, err := locked(ctx, q, a, r)
+	if err != nil {
+		return err
+	}
+	if x.Status != "planned" {
+		return httpx.Conflict("session_not_planned", "only a planned session can be deleted")
+	}
+	if _, err := q.DeletePlannedAttendanceSession(ctx, dbq.DeletePlannedAttendanceSessionParams{ID: x.ID, OrgID: c.OrgID, ClassID: c.ID}); err != nil {
+		return err
+	}
+	if err := audit.Org(ctx, q, a, c.OrgID, "attendance.session_deleted", "class", c.ID, map[string]any{"session": x.ID}); err != nil {
+		return err
+	}
+	x.Status = "deleted"
+	if err := emit(ctx, tx, x); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// CloseDue is the sweeper's auto-close: every open session past its end
+// closes, each in its own transaction in its org's scope, with absent
+// records for its absentees. It is idempotent: a session closes once,
+// whether two replicas, a retry or the professor race it. It returns the
+// first error after trying every due session.
+func (s *Service) CloseDue(ctx context.Context) error {
+	now := s.now()
+	var due []dbq.DueAttendanceSessionsRow
+	if err := db.InTx(ctx, s.pool, db.Scope{ReadOnly: true}, func(tx pgx.Tx) (err error) {
+		due, err = dbq.New(tx).DueAttendanceSessions(ctx, dbq.DueAttendanceSessionsParams{Now: now, Lim: dueBatch})
+		return err
+	}); err != nil {
+		return err
+	}
+	var first error
+	closed := 0
+	for _, d := range due {
+		err := db.InTx(ctx, s.pool, db.Scope{OrgID: d.OrgID}, func(tx pgx.Tx) error {
+			_, ok, err := closeSession(ctx, tx, d.ID, d.OrgID, nil, now, true, nil)
+			if ok {
+				closed++
+			}
+			return err
+		})
+		if err != nil && first == nil {
+			first = err
+		}
+	}
+	if closed > 0 {
+		slog.InfoContext(ctx, "attendance: auto-closed sessions", "count", closed)
+	}
+	return first
+}

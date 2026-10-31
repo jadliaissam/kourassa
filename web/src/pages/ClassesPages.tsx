@@ -34,6 +34,7 @@ import {
   type SchoolClass,
 } from '../workspace/classes-api'
 import { coursesQuery } from '../workspace/courses-api'
+import { AttendanceTab, StartSessionButton } from './ClassAttendance'
 import { StudentsTab } from './ClassStudents'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { myOrgsQuery } from '../workspace/workspace-api'
@@ -44,7 +45,7 @@ const QrCode = lazy(() => import('../ui/QrCode'))
 const listRoute = getRouteApi('/workspace/$orgId/')
 const detailRoute = getRouteApi('/workspace/$orgId/classes/$classId')
 
-/** The class page's tabs, in order; the overview (M1-T02) and students (M1-T03) have content. */
+/** The class page's tabs, in order; the overview (M1-T02), students (M1-T03) and attendance (M1-T10) have content. */
 const CLASS_TABS = ['overview', 'students', 'attendance', 'materials', 'quizzes', 'grades'] as const
 type ClassTab = (typeof CLASS_TABS)[number]
 
@@ -278,7 +279,18 @@ export function ClassPage() {
         )
       ) : (
         <>
-          <PageHeader testId="class-header" title={cls.data.title} description={`${cls.data.course_title} · ${cls.data.semester_label}`} />
+          <PageHeader
+            testId="class-header"
+            title={cls.data.title}
+            description={`${cls.data.course_title} · ${cls.data.semester_label}`}
+            actions={
+              // Owner rule: after a create, the list without filters: the Attendance tab's sessions.
+              <StartSessionButton
+                cls={cls.data}
+                onStarted={() => void navigate({ to: '/workspace/$orgId/classes/$classId', params: { orgId, classId }, search: { tab: 'attendance' }, replace: true })}
+              />
+            }
+          />
           <Tabs
             testId="class-tabs"
             label={t('class.tabs')}
@@ -294,6 +306,8 @@ export function ClassPage() {
                   <Overview key={cls.data.id} cls={cls.data} />
                 ) : id === 'students' ? (
                   <StudentsTab key={cls.data.id} classId={cls.data.id} />
+                ) : id === 'attendance' ? (
+                  <AttendanceTab key={cls.data.id} cls={cls.data} />
                 ) : (
                   <div data-testid={`class-${id}-card`} className="rounded-2xl border border-border bg-surface shadow-sm">
                     <EmptyState testId={`class-${id}-empty`} icon="inbox" title={t(`class.tab.${id}`)} description={t('class.tabSoon')} />

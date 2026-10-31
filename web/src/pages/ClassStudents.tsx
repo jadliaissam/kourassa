@@ -35,6 +35,7 @@ import {
 const GROUP_ERRORS: Record<string, MessageKey> = {
   group_exists: 'students.error.groupExists',
   invalid_group_name: 'students.error.groupName',
+  group_has_sessions: 'students.error.groupHasSessions',
 }
 
 const groupError = (err: unknown): MessageKey => (isApiError(err) && GROUP_ERRORS[err.code]) || errorMessageKey(err)

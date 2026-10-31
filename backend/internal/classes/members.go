@@ -232,7 +232,8 @@ func (s *Service) renameGroup(w http.ResponseWriter, r *http.Request, a auth.Act
 	return httpx.JSON(w, http.StatusOK, map[string]Group{"group": {g.ID, g.Kind, g.Name, 0}})
 }
 
-// deleteGroup removes a group; its members stay in the class, without it.
+// deleteGroup removes a group; its members stay in the class, without it. A
+// group with attendance sessions stays (409 group_has_sessions).
 func (s *Service) deleteGroup(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
 	gid, err := pathID(r, "groupId")
 	if err != nil {
@@ -245,7 +246,11 @@ func (s *Service) deleteGroup(w http.ResponseWriter, r *http.Request, a auth.Act
 		return err
 	}
 	n, err := q.DeleteClassGroup(ctx, dbq.DeleteClassGroupParams{ID: gid, OrgID: c.OrgID, ClassID: c.ID})
-	if err != nil {
+	var pe *pgconn.PgError
+	if errors.As(err, &pe) && pe.Code == "23503" && pe.TableName == "attendance_sessions" {
+		// Its attendance history names it (M1-T10).
+		return httpx.Conflict("group_has_sessions", "this group has attendance sessions")
+	} else if err != nil {
 		return err
 	}
 	if n == 0 {
