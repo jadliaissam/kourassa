@@ -207,6 +207,36 @@ type PasswordReset struct {
 	CreatedAt   time.Time
 }
 
+type RosterEntry struct {
+	ID              uuid.UUID
+	OrgID           uuid.UUID
+	ClassID         uuid.UUID
+	ImportID        *uuid.UUID
+	InstitutionalID *string
+	Name            string
+	Email           *string
+	GroupIds        []uuid.UUID
+	ClaimedBy       *uuid.UUID
+	State           string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+type RosterImport struct {
+	ID          uuid.UUID
+	OrgID       uuid.UUID
+	ClassID     uuid.UUID
+	FileID      uuid.UUID
+	CreatedBy   uuid.UUID
+	State       string
+	Headers     []byte
+	Rows        []byte
+	Mapping     []byte
+	Summary     []byte
+	CreatedAt   time.Time
+	CommittedAt *time.Time
+}
+
 type Semester struct {
 	ID        uuid.UUID
 	OrgID     uuid.UUID

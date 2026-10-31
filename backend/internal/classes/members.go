@@ -72,6 +72,19 @@ func owned(ctx context.Context, q *dbq.Queries, a auth.Actor, r *http.Request) (
 	return c, notFoundIfNoRows(err)
 }
 
+// Owned loads the actor's own class in the active org for a read (404
+// otherwise); for packages that hang routes under a class (roster).
+func Owned(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID) (dbq.Class, error) {
+	c, err := q.GetClass(ctx, dbq.GetClassParams{ID: id, OrgID: a.ActiveOrgID, OwnerID: a.AccountID})
+	return c, notFoundIfNoRows(err)
+}
+
+// Locked loads the actor's own class for a change, locked until the commit,
+// and refuses a read-only one (409 class_read_only).
+func Locked(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID) (dbq.Class, error) {
+	return locked(ctx, q, a, id)
+}
+
 // lockedFrom is locked() with the class id from the path.
 func lockedFrom(ctx context.Context, q *dbq.Queries, a auth.Actor, r *http.Request) (dbq.Class, error) {
 	id, err := classID(r)

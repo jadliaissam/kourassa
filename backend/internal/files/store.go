@@ -28,6 +28,9 @@ type Store interface {
 	PresignGet(key string, ttl time.Duration, disposition string) string
 	// Stat returns the stored object's size and type, or ErrNotFound.
 	Stat(ctx context.Context, key string) (Object, error)
+	// Open streams the object's bytes to the API (a file the server parses,
+	// such as a roster), or ErrNotFound.
+	Open(ctx context.Context, key string) (io.ReadCloser, error)
 }
 
 // Presigned is a request the browser sends as is: Headers must be set
@@ -126,6 +129,27 @@ func (s *S3) Stat(ctx context.Context, key string) (Object, error) {
 		return Object{}, ErrNotFound
 	}
 	return Object{}, fmt.Errorf("files: stat: HTTP %d", resp.StatusCode)
+}
+
+// Open implements Store with a presigned GET; the caller closes the body.
+func (s *S3) Open(ctx context.Context, key string) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, s.presign(http.MethodGet, key, s.now(), time.Minute, nil, nil), nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("files: open: %w", err)
+	}
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return resp.Body, nil
+	case http.StatusNotFound:
+		resp.Body.Close()
+		return nil, ErrNotFound
+	}
+	resp.Body.Close()
+	return nil, fmt.Errorf("files: open: HTTP %d", resp.StatusCode)
 }
 
 // presign builds a SigV4 query-signed URL for method on key (the bucket

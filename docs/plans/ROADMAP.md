@@ -583,14 +583,15 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - The institutional email cannot be used to log in (test).
   - Changing a confirmed ID creates a review request instead of an overwrite.
 
-**M1-T08 Roster import** · Depends: T03
+🔄 **M1-T08 Roster import** · Depends: T03
 - Scope:
   - CSV/XLSX upload (server-side streaming parse with a memory cap).
   - Column mapping (ID, name, email, cours/TD/TP groups) → preview with errors → commit; unknown groups are created on confirmation.
   - `roster_imports`, `roster_entries`.
 - Accept:
-  - A 400-row XLSX imports within the memory cap.
-  - Malformed rows are reported in the preview, not committed.
+  - [x] A 400-row XLSX imports within the memory cap (`TestFourHundredRowsWithinMemoryCap`, `TestImportJourney`).
+  - [x] Malformed rows are reported in the preview, not committed (`TestImportJourney`).
+- Spec: `docs/specs/roster.md`. The XLSX reader is our own (zip + XML, streamed sheet, 16 MiB per part, 2 000 rows, 20 columns); CSV must be UTF-8.
 
 **M1-T09 Roster matching** · Depends: T07, T08
 - Scope:

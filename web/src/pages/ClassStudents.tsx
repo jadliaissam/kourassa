@@ -16,6 +16,7 @@ import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
 import { Table } from '../ui/Table'
 import { useToast } from '../ui/toast-context'
+import { RosterImportModal, RosterList } from './RosterImport'
 import {
   createGroup,
   deleteGroup,
@@ -43,6 +44,8 @@ export function StudentsTab({ classId }: { classId: string }) {
   const { t } = useI18n()
   const [filter, setFilter] = useState<MemberFilter>('all')
   const [selected, setSelected] = useState<Set<string>>(new Set())
+  const [view, setView] = useState<'members' | 'roster'>('members')
+  const [importing, setImporting] = useState(false)
   const groups = useQuery(groupsQuery(classId))
   const members = useInfiniteQuery(membersQuery(classId, filter))
   const rows = members.data?.pages.flatMap((p) => p.members) ?? []
@@ -66,98 +69,133 @@ export function StudentsTab({ classId }: { classId: string }) {
     <div data-testid="students" className="grid gap-6 xl:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
       <GroupsPanel classId={classId} groups={groups.data ?? []} loading={groups.isPending} filter={filter} onFilter={pick} />
       <section data-testid="students-list" aria-label={t('students.title')} className="flex min-w-0 flex-col gap-4">
-        {picked.length > 0 && <BulkBar classId={classId} groups={groups.data ?? []} ids={picked} onDone={() => setSelected(new Set())} />}
-        {members.isPending ? (
-          <SkeletonText testId="students-loading" lines={4} />
-        ) : members.isError ? (
-          <FormError testId="students-error" message={t(errorMessageKey(members.error))} />
-        ) : (
-          <Table<Member>
-            testId="students-table"
-            caption={t('students.title')}
-            rows={rows}
-            rowKey={(m) => m.id}
-            empty={
-              <EmptyState
-                testId="students-empty"
-                icon="me"
-                title={filter === 'all' ? t('students.empty') : t('students.emptyFilter')}
-                description={filter === 'all' ? t('students.emptyHint') : undefined}
-              />
-            }
-            columns={[
-              {
-                key: 'select',
-                header: '',
-                cell: (m) => (
-                  <input
-                    type="checkbox"
-                    data-testid={`students-select-${m.id}`}
-                    aria-label={t('students.select', { name: m.display_name })}
-                    checked={selected.has(m.id)}
-                    onChange={(e) => toggle(m.id, e.target.checked)}
-                    className="size-4 accent-accent"
-                  />
-                ),
-              },
-              {
-                key: 'name',
-                header: t('students.name'),
-                cell: (m) => (
-                  <div data-testid={`students-person-${m.id}`} className="flex flex-col">
-                    <span data-testid={`students-name-${m.id}`} className="font-medium">
-                      {m.display_name}
-                    </span>
-                    <span data-testid={`students-email-${m.id}`} dir="ltr" className="text-start text-xs text-fg-muted">
-                      {m.email}
-                    </span>
-                  </div>
-                ),
-              },
-              {
-                key: 'groups',
-                header: t('students.groups'),
-                cell: (m) =>
-                  m.groups.length === 0 ? (
-                    <span data-testid={`students-groups-${m.id}`} className="text-xs text-fg-muted">
-                      {t('students.unassigned')}
-                    </span>
-                  ) : (
-                    <span data-testid={`students-groups-${m.id}`} className="flex flex-wrap gap-1">
-                      {m.groups.map((g) => (
-                        <Badge key={g.id} testId={`students-chip-${m.id}-${g.id}`} tone="brand">
-                          {g.name}
-                        </Badge>
-                      ))}
-                    </span>
-                  ),
-              },
-              {
-                key: 'actions',
-                header: '',
-                align: 'end',
-                cell: (m) => <RemoveButton classId={classId} member={m} />,
-              },
-            ]}
-          />
-        )}
-        {rows.length > 0 && (
-          <div data-testid="students-footer" className="flex flex-wrap items-center justify-between gap-2">
-            <Button testId="students-select-all" variant="ghost" size="sm" onClick={() => setSelected(allOn ? new Set() : new Set(rows.map((m) => m.id)))}>
-              {allOn ? t('students.selectNone') : t('students.selectAll')}
-            </Button>
-            {members.hasNextPage && (
-              <Button
-                testId="students-load-more"
-                variant="secondary"
-                size="sm"
-                loading={members.isFetchingNextPage}
-                onClick={() => void members.fetchNextPage()}
+        <div data-testid="students-toolbar" className="flex flex-wrap items-center justify-between gap-2">
+          <div data-testid="students-views" role="group" aria-label={t('students.views')} className="inline-flex rounded-lg border border-border p-0.5">
+            {(['members', 'roster'] as const).map((v) => (
+              <button
+                key={v}
+                type="button"
+                data-testid={`students-view-${v}`}
+                aria-pressed={view === v}
+                onClick={() => setView(v)}
+                className={cn(
+                  'rounded-md px-3 py-1 text-sm transition-colors duration-150 motion-reduce:transition-none',
+                  view === v ? 'bg-accent/10 font-medium text-accent' : 'text-fg-muted hover:text-fg',
+                )}
               >
-                {t('orgs.loadMore')}
-              </Button>
-            )}
+                {t(`students.view.${v}`)}
+              </button>
+            ))}
           </div>
+          <Button testId="students-import" variant="secondary" size="sm" onClick={() => setImporting(true)}>
+            {t('roster.import')}
+          </Button>
+        </div>
+        <RosterImportModal
+          classId={classId}
+          open={importing}
+          onClose={() => {
+            setImporting(false)
+          }}
+        />
+        {view === 'roster' ? (
+          <RosterList classId={classId} />
+        ) : (
+          <>
+            {picked.length > 0 && <BulkBar classId={classId} groups={groups.data ?? []} ids={picked} onDone={() => setSelected(new Set())} />}
+            {members.isPending ? (
+              <SkeletonText testId="students-loading" lines={4} />
+            ) : members.isError ? (
+              <FormError testId="students-error" message={t(errorMessageKey(members.error))} />
+            ) : (
+              <Table<Member>
+                testId="students-table"
+                caption={t('students.title')}
+                rows={rows}
+                rowKey={(m) => m.id}
+                empty={
+                  <EmptyState
+                    testId="students-empty"
+                    icon="me"
+                    title={filter === 'all' ? t('students.empty') : t('students.emptyFilter')}
+                    description={filter === 'all' ? t('students.emptyHint') : undefined}
+                  />
+                }
+                columns={[
+                  {
+                    key: 'select',
+                    header: '',
+                    cell: (m) => (
+                      <input
+                        type="checkbox"
+                        data-testid={`students-select-${m.id}`}
+                        aria-label={t('students.select', { name: m.display_name })}
+                        checked={selected.has(m.id)}
+                        onChange={(e) => toggle(m.id, e.target.checked)}
+                        className="size-4 accent-accent"
+                      />
+                    ),
+                  },
+                  {
+                    key: 'name',
+                    header: t('students.name'),
+                    cell: (m) => (
+                      <div data-testid={`students-person-${m.id}`} className="flex flex-col">
+                        <span data-testid={`students-name-${m.id}`} className="font-medium">
+                          {m.display_name}
+                        </span>
+                        <span data-testid={`students-email-${m.id}`} dir="ltr" className="text-start text-xs text-fg-muted">
+                          {m.email}
+                        </span>
+                      </div>
+                    ),
+                  },
+                  {
+                    key: 'groups',
+                    header: t('students.groups'),
+                    cell: (m) =>
+                      m.groups.length === 0 ? (
+                        <span data-testid={`students-groups-${m.id}`} className="text-xs text-fg-muted">
+                          {t('students.unassigned')}
+                        </span>
+                      ) : (
+                        <span data-testid={`students-groups-${m.id}`} className="flex flex-wrap gap-1">
+                          {m.groups.map((g) => (
+                            <Badge key={g.id} testId={`students-chip-${m.id}-${g.id}`} tone="brand">
+                              {g.name}
+                            </Badge>
+                          ))}
+                        </span>
+                      ),
+                  },
+                  {
+                    key: 'actions',
+                    header: '',
+                    align: 'end',
+                    cell: (m) => <RemoveButton classId={classId} member={m} />,
+                  },
+                ]}
+              />
+            )}
+            {rows.length > 0 && (
+              <div data-testid="students-footer" className="flex flex-wrap items-center justify-between gap-2">
+                <Button testId="students-select-all" variant="ghost" size="sm" onClick={() => setSelected(allOn ? new Set() : new Set(rows.map((m) => m.id)))}>
+                  {allOn ? t('students.selectNone') : t('students.selectAll')}
+                </Button>
+                {members.hasNextPage && (
+                  <Button
+                    testId="students-load-more"
+                    variant="secondary"
+                    size="sm"
+                    loading={members.isFetchingNextPage}
+                    onClick={() => void members.fetchNextPage()}
+                  >
+                    {t('orgs.loadMore')}
+                  </Button>
+                )}
+              </div>
+            )}
+          </>
         )}
       </section>
     </div>

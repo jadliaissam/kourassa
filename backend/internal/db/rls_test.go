@@ -355,6 +355,65 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			Name: "roster_imports",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				return seedRosterImport(ctx, q, b)
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				i := h.(dbq.RosterImport)
+				_, err := dbq.New(tx).GetRosterImport(ctx, dbq.GetRosterImportParams{ID: i.ID, OrgID: i.OrgID, ClassID: i.ClassID})
+				if errors.Is(err, pgx.ErrNoRows) {
+					return false, nil
+				}
+				return err == nil, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO roster_imports (id, org_id, class_id, file_id, created_by, headers, rows)
+					VALUES ($1, $2, $3, $4, $5, '[]', '[]')`, db.NewID(), b.Org.ID, db.NewID(), db.NewID(), b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE roster_imports SET state = 'discarded' WHERE id = $1", h.(dbq.RosterImport).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM roster_imports WHERE id = $1", h.(dbq.RosterImport).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			Name: "roster_entries",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				g, err := seedGroup(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				id, name := "R"+g.ID.String()[:8], "Victim Entry"
+				if err := q.CreateRosterEntry(ctx, dbq.CreateRosterEntryParams{ID: db.NewID(), OrgID: b.Org.ID, ClassID: g.ClassID, InstitutionalID: &id, Name: name, GroupIds: []uuid.UUID{g.ID}}); err != nil {
+					return nil, err
+				}
+				return g, nil
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				g := h.(dbq.ClassGroup)
+				rows, err := dbq.New(tx).ListRosterEntries(ctx, dbq.ListRosterEntriesParams{OrgID: g.OrgID, ClassID: g.ClassID, Lim: 10})
+				return len(rows) > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO roster_entries (id, org_id, class_id, institutional_id, name) VALUES ($1, $2, $3, 'X1', 'Forged')`,
+					db.NewID(), b.Org.ID, db.NewID())
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE roster_entries SET name = 'hijack' WHERE class_id = $1", h.(dbq.ClassGroup).ClassID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM roster_entries WHERE class_id = $1", h.(dbq.ClassGroup).ClassID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			Name: "files (org)",
 			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
 				return seedOrgFile(ctx, q, b)
@@ -980,6 +1039,21 @@ func TestCoursesPolicies(t *testing.T) {
 	if !testdb.IsPermissionDenied(err) {
 		t.Errorf("owner change: %v", err)
 	}
+}
+
+// seedRosterImport is a draft import of a new class of tn, on a roster file.
+func seedRosterImport(ctx context.Context, q *dbq.Queries, tn testdb.Tenant) (dbq.RosterImport, error) {
+	c, err := seedClass(ctx, q, tn)
+	if err != nil {
+		return dbq.RosterImport{}, err
+	}
+	fid := db.NewID()
+	if _, err := q.CreateFile(ctx, dbq.CreateFileParams{ID: fid, OwnerKind: "org", OrgID: &tn.Org.ID, OwnerID: tn.Professor.ID, Purpose: "roster",
+		ObjectKey: "orgs/" + tn.Org.ID.String() + "/" + fid.String(), Name: "l.csv", Mime: "text/csv", Size: 10}); err != nil {
+		return dbq.RosterImport{}, err
+	}
+	return q.CreateRosterImport(ctx, dbq.CreateRosterImportParams{ID: db.NewID(), OrgID: tn.Org.ID, ClassID: c.ID, FileID: fid, CreatedBy: tn.Professor.ID,
+		Headers: []byte(`["Nom"]`), Rows: []byte(`[["Victim"]]`)})
 }
 
 // seedGroup is a TD group of a new class of tn.
