@@ -66,7 +66,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M1-T07 | "Me" tab + institutional identity | todo |
 | M1-T08 | Roster import | done 2026-10-31 (PR #56) |
 | M1-T09 | Roster matching | todo |
-| M1-T10 | Attendance sessions core | todo |
+| M1-T10 | Attendance sessions core | done 2026-10-31 (PR #58) |
 | M1-T11 | Check-in core (REST) | todo |
 | M1-T12 | Projector view | todo |
 | M1-T13 | Student check-in UX | todo |

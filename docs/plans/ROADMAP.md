@@ -599,7 +599,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Unmatched students are listed.
 - Accept: a match needs professor confirmation; one roster entry cannot be claimed twice (test).
 
-**M1-T10 Attendance sessions core** · Depends: T03
+✅ **M1-T10 Attendance sessions core** · Depends: T03 — done 2026-10-31 (PR #58)
 - Scope:
   - `attendance_sessions` and `attendance_records`.
   - "Start now" for a group (`ends_at` = start + class default 2 h, editable before or during) and planned sessions for a date and time (opened by the professor).
@@ -607,7 +607,10 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Manual close, plus a sweeper auto-close at `ends_at` (≤ 1 min) that writes `absent` rows for every roster member of the group without a record.
   - Embedded `time/tzdata`; Ramadan shift tests.
   - "Start session" button in the class header.
-- Accept: auto-close writes absent rows exactly once (idempotent test); a session spanning the time-zone change closes at the right UTC instant.
+- Accept:
+  - [x] Auto-close writes absent rows exactly once (`internal/attendance` `TestAutoCloseWritesAbsentOnce`: four concurrent runs and a fifth).
+  - [x] A session spanning the time-zone change closes at the right UTC instant (`TestRamadanShift`, the 2026-03-22 shift with the embedded tzdata).
+- Deviations (review): the sweeper's auto-close writes no audit row (no actor; `closed_by` NULL records it); planned sessions never open or expire by themselves (M1-T18 lists past ones); a session can also cover the whole class (`group_id` NULL); a group with sessions cannot be deleted (`409 group_has_sessions`). Spec: `docs/specs/attendance.md`.
 
 **M1-T11 Check-in core (REST)** · Depends: T10
 - Scope:
@@ -1058,7 +1061,7 @@ Other runtime env (names only): `DATABASE_URL`, `SESSION_TTL`, `ADMIN_SESSION_TT
 
 Items 1–2 carry the legal and reputational weight.
 
-**Schedule risk (new):** Morocco moves to UTC+0 for Ramadan around mid-February 2027, while the pilot is running. The tzdata embedded in the Go build must include it, and the M1-T10 and M3-T06 tests cover it. Rebuild with current Go/tzdata before February 2027.
+**Schedule risk (updated Round 84):** the tzdata embedded in Go 1.27 has Casablanca on permanent UTC+0 since 2026-09-20, so no Ramadan shift is expected in 2027. Keep rebuilding with current Go/tzdata (Morocco may change its clock again); the M1-T10 and M3-T06 tests use the last recorded shift (2026-03-22). Browsers with older ICU data still show +01 after 2026-09-20 until they update: the server's times are the reference.
 
 ### Open items
 - Domain name (blocks M0-T15 and the M1 entry).

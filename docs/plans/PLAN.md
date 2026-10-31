@@ -1291,3 +1291,7 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 ## Round 83 — Ship M1-T03 and M1-T08, then stop
 - **User:** "stop when current task finish merge and deploy" (while M1-T08 was in review and M1-T10 had not started).
 - **Decision:** M1-T03 (with the join QR, Round 82) and M1-T08 ship as one PR (two tasks, not the usual three of Round 77), merged on green CI and deployed; work then stops until the owner says to continue. M1-T04 is blocked on M0-T15; M1-T10 is next.
+
+## Round 84 — M1-T10 attendance sessions
+- **User:** "continue" (after Round 83's stop).
+- **Decision:** M1-T10 built, reviewed by a separate agent (nothing blocking; should-fix items fixed), merged (PR #58), deployed and verified. Found: Go 1.27's tzdata puts Casablanca on permanent +00 since 2026-09-20, so the February 2027 Ramadan risk no longer holds (ROADMAP schedule risk updated); the Ramadan tests use the 2026-03-22 shift. For the owner to confirm: the auto-close is not audited (no actor; `closed_by` NULL records it). M1-T11 (check-in core) is next.
