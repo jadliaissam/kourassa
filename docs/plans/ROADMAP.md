@@ -544,15 +544,15 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] The join QR encodes the join link with the code; a new code changes it (Vitest).
 - Spec: `docs/specs/class-members.md`; QR in `docs/specs/classes.md`.
 
-**M1-T04a Student accounts: email + password** · Depends: M1-T03 · *(owner rule, Round 87: split from M1-T04; Round 88: signup from a join link or code)*
+✅ **M1-T04a Student accounts: email + password** · Depends: M1-T03 · *(owner rule, Round 87: split from M1-T04; Round 88: signup from a join link or code)* — done 2026-10-31 (PR #67)
 - Scope:
   - Student signup from a class's join link or code (the class fixes the org) with email + password and verification (6-digit code + link, 30 min, throttled resend).
   - Login with email + password; a picker when the password matches accounts in several orgs.
   - Students' password reset.
   - `returnTo` survives signup and verification. Verified status is required to join (enforced by M1-T05).
 - Accept:
-  - A student signs up from a join link, verifies and logs in again (e2e with the mail catcher).
-  - The same address in two orgs gets the picker (test).
+  - [x] A student signs up from a join link, verifies and logs in again (e2e with the mail catcher, `students.spec.ts`).
+  - [x] The same address in two orgs gets the picker (test).
 
 **M1-T04b Student Google sign-in + linking** · Depends: M1-T04a, M0-T15 · Needs: G4, G8
 - Scope:
@@ -562,7 +562,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - A student signs up with Google on the deployed site, and adds a password; another links Google to a password account.
   - The same Google identity in two orgs gets the picker.
 
-**M1-T05 Join flow + approval queue** · Depends: T03, T04a
+🔄 **M1-T05 Join flow + approval queue** · Depends: T03, T04a
 - Scope:
   - Link/code → confirmation screen (class name, professor) → pending, or active when auto-approve is on. The link is `/join?code=<CODE>`, the join QR's target (Round 82).
   - Professor queue on the Overview tab with bulk approve and reject; approve/reject emails.

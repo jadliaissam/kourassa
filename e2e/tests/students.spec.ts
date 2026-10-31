@@ -5,7 +5,8 @@ test.beforeAll(requireAdminEnv)
 
 // A student (M1-T04a) opens a class's join link, creates an account with email
 // and password, confirms the address with the emailed code, signs out and
-// signs back in. The professor and the verification code come from the mail
+// signs back in; it joins the class and the professor approves it (M1-T05),
+// which the student sees live. The professor and the verification code come from the mail
 // catcher.
 test('a student signs up from a join link, verifies the address and logs in again', async ({ page, browser }) => {
   test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir)')
@@ -25,7 +26,8 @@ test('a student signs up from a join link, verifies the address and logs in agai
   const years = (await (await page.request.get(`/app/admin/orgs/${orgId}/years`)).json()) as { years: { semesters: { id: string }[] }[] }
   const res = await prof.request.post('/app/classes', { data: { title: 'L3 Étudiants', course_id: course.course.id, semester_id: years.years[0]!.semesters[0]!.id } })
   expect(res.status()).toBe(201)
-  const code = ((await res.json()) as { class: { join_code: string } }).class.join_code
+  const created = ((await res.json()) as { class: { id: string; join_code: string } }).class
+  const code = created.join_code
 
   // The student, on a phone, from the join link.
   const student = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage()
@@ -42,7 +44,18 @@ test('a student signs up from a join link, verifies the address and logs in agai
   const sent = /\b(\d{6})\b/.exec(mail.text)![1]!
   await student.getByTestId('verify-code').fill(sent)
   await student.getByTestId('verify-submit').click()
-  await expect(student.getByTestId('join-soon')).toBeVisible()
+
+  // Joins (M1-T05): pending until the professor approves on the class's
+  // overview; the student's home turns active live, without a reload.
+  await student.getByTestId('join-submit').click()
+  await expect(student.getByTestId('join-status')).toContainText('E2E Students Prof')
+  await student.getByTestId('join-home').click()
+  await expect(student.getByTestId(`home-class-status-${created.id}`)).toHaveText('En attente')
+  await prof.goto(`/workspace/${orgId}/classes/${created.id}`)
+  await expect(prof.getByTestId('join-queue-list')).toContainText('Amina Benali')
+  await prof.getByTestId('join-queue-approve').click()
+  await expect(prof.getByTestId('join-queue')).toHaveCount(0)
+  await expect(student.getByTestId(`home-class-status-${created.id}`)).toHaveText('Inscrit')
 
   // Signed out, then back in with email and password.
   await student.request.post('/app/auth/logout')

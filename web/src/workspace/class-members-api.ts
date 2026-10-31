@@ -2,6 +2,7 @@
 // internal/classes/members.go).
 import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
+import { events } from '../realtime/registry'
 
 export const GROUP_KINDS = ['cours', 'td', 'tp'] as const
 export type GroupKind = (typeof GROUP_KINDS)[number]
@@ -33,6 +34,7 @@ export const memberKeys = {
   groups: (classId: string) => ['classes', 'groups', classId] as const,
   members: (classId: string) => ['classes', 'members', classId] as const,
   list: (classId: string, filter: MemberFilter) => ['classes', 'members', classId, filter] as const,
+  pending: (classId: string) => ['classes', 'members', classId, 'pending'] as const,
 }
 
 export const groupsQuery = (classId: string) =>
@@ -59,6 +61,21 @@ export const membersQuery = (classId: string, filter: MemberFilter) =>
     initialPageParam: '',
     getNextPageParam: (last) => last.next || undefined,
   })
+
+/** The join requests awaiting a decision (M1-T05), oldest first; the queue shows the first page. */
+export const pendingQuery = (classId: string) =>
+  queryOptions({
+    queryKey: memberKeys.pending(classId),
+    queryFn: async ({ signal }) => await api.get<{ members: Member[]; next: string }>(`${base(classId)}/members?status=pending`, { signal }),
+  })
+
+// Live: a student asked to join one of the professor's classes (join.requested
+// on the professor's user: topic, data {class}).
+const off = events.on('join.requested', (event, queryClient) => {
+  const classId = (event.data as { class?: string } | undefined)?.class
+  if (classId) void queryClient.invalidateQueries({ queryKey: memberKeys.members(classId) })
+})
+import.meta.hot?.dispose(off)
 
 /** After any change: group counts and every filtered list. */
 const refresh = (qc: QueryClient, classId: string) =>
@@ -92,4 +109,11 @@ export async function moveMembers(qc: QueryClient, classId: string, memberIds: s
 export async function removeMember(qc: QueryClient, classId: string, memberId: string) {
   await api.post(`${base(classId)}/members/${encodeURIComponent(memberId)}/remove`)
   await refresh(qc, classId)
+}
+
+/** Approves or rejects pending join requests at once; resolves to how many were still pending. */
+export async function decideJoins(qc: QueryClient, classId: string, memberIds: string[], decision: 'approve' | 'reject') {
+  const { decided } = await api.post<{ decided: number }>(`${base(classId)}/members/${decision}`, { member_ids: memberIds })
+  await refresh(qc, classId)
+  return decided
 }

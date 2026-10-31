@@ -1,0 +1,235 @@
+package classes
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/jadliaissam/kourassa/backend/internal/audit"
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/mailer"
+	"github.com/jadliaissam/kourassa/backend/internal/realtime"
+)
+
+// The join flow (M1-T05): a verified student asks to join a class with its
+// code (pending, or active when the class approves automatically); the
+// professor approves or rejects pending requests in bulk. A rejected student
+// may ask again; a removed one may not. Spec: docs/specs/class-members.md.
+
+// JoinRequested is the stored event on the professor's user: topic when a
+// request arrives (the Overview tab's queue refetches).
+const JoinRequested = "join.requested"
+
+// MyClass is one of a student's classes.
+type MyClass struct {
+	MemberID      uuid.UUID `json:"member_id"`
+	ClassID       uuid.UUID `json:"class_id"`
+	Title         string    `json:"title"`
+	ProfessorName string    `json:"professor_name"`
+	Status        string    `json:"status"`
+	JoinedAt      time.Time `json:"joined_at"`
+}
+
+// JoinRoutes registers the student's join and classes and the professor's
+// decisions.
+func (s *Service) joinRoutes(reg *authz.Registry) {
+	reg.Handle("POST /app/join", authz.Student, s.run(authz.Create, s.join))
+	reg.Handle("GET /app/me/classes", authz.Student, s.run(authz.Read, s.myClasses))
+	reg.Handle("POST /app/classes/{id}/members/approve", authz.Professor, s.run(authz.Update, s.decide("active")))
+	reg.Handle("POST /app/classes/{id}/members/reject", authz.Professor, s.run(authz.Update, s.decide("rejected")))
+}
+
+// join answers POST /app/join {code}: 200 {class: MyClass}. The student's
+// address must be verified (403 email_not_verified); the code must open a
+// class of the student's org whose joining is open (404 invalid_code; another
+// org's class: 409 other_org, an account there is needed); a read-only class
+// refuses (409 class_read_only); a removed member may not come back (409
+// member_removed). An active or pending member gets their membership back
+// unchanged, except a pending one once the class approves automatically.
+func (s *Service) join(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+	if !a.EmailVerified {
+		return httpx.Forbidden("email_not_verified")
+	}
+	var in struct {
+		Code string `json:"code"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	ctx := r.Context()
+	q := dbq.New(tx)
+	// Lock first, then read in a second statement: a join or decision that
+	// held the lock before is visible (two taps at once, a reject meanwhile).
+	id, err := q.LockJoinClass(ctx, dbq.LockJoinClassParams{Code: in.Code, OrgID: a.ActiveOrgID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return notHere(ctx, q, in.Code)
+	} else if err != nil {
+		return err
+	}
+	c, err := q.GetJoinClass(ctx, dbq.GetJoinClassParams{AccountID: a.AccountID, ClassID: id, OrgID: a.ActiveOrgID})
+	if err != nil {
+		return err
+	}
+	if !c.JoinEnabled {
+		return httpx.NotFound("invalid_code")
+	}
+	if reason := ReadOnlyReason(dbq.Class{ArchivedAt: c.ArchivedAt}, dbq.Org{ArchivedAt: c.OrgArchivedAt}, c.OwnerStatus); reason != "" {
+		return ErrReadOnly(reason)
+	}
+	status := "pending"
+	if c.JoinAutoApprove {
+		status = "active"
+	}
+	var m dbq.ClassMember
+	switch {
+	case c.MemberStatus == "active" || (c.MemberStatus == "pending" && status == "pending"):
+		return httpx.JSON(w, http.StatusOK, map[string]MyClass{"class": {MemberID: *c.MemberID, ClassID: c.ID, Title: c.Title,
+			ProfessorName: c.ProfessorName, Status: c.MemberStatus, JoinedAt: *c.MemberJoinedAt}})
+	case c.MemberStatus == "removed":
+		return httpx.Conflict("member_removed", "the professor removed you from this class")
+	case c.MemberStatus == "pending" || c.MemberStatus == "rejected":
+		// Asks again; a pending request is let in once auto-approve is on.
+		m, err = q.RequestAgain(ctx, dbq.RequestAgainParams{Status: status, ID: *c.MemberID, OrgID: c.OrgID, ClassID: c.ID})
+	default:
+		m, err = q.CreateClassMember(ctx, dbq.CreateClassMemberParams{ID: db.NewID(), OrgID: c.OrgID, ClassID: c.ID, AccountID: a.AccountID, Status: status})
+	}
+	if err != nil {
+		return err
+	}
+	action := "class.join_requested"
+	if status == "active" {
+		action = "class.joined"
+	}
+	if err := audit.Org(ctx, q, a, c.OrgID, action, "class", c.ID, map[string]any{"member": m.ID}); err != nil {
+		return err
+	}
+	// Last, in sorted topic order (realtime.Emit): the professor's queue, and
+	// the student's own topic (their other tabs; when active, the class:
+	// topic is subscribed at once).
+	topics := []string{realtime.UserTopic(c.OwnerID), realtime.UserTopic(a.AccountID)}
+	slices.Sort(topics)
+	for _, t := range topics {
+		typ, data := JoinRequested, map[string]any{"class": c.ID}
+		if t == realtime.UserTopic(a.AccountID) {
+			typ, data = MembershipChanged, map[string]any{"class": c.ID, "status": status}
+		}
+		if _, err := realtime.Emit(ctx, tx, t, typ, data); err != nil {
+			return err
+		}
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]MyClass{"class": {MemberID: m.ID, ClassID: c.ID, Title: c.Title,
+		ProfessorName: c.ProfessorName, Status: status, JoinedAt: m.JoinedAt}})
+}
+
+// notHere tells a code of another org's class (409 other_org, with its
+// name: the student needs an account there) from an unknown one. It reads
+// through the SECURITY DEFINER lookup on the request's own transaction.
+func notHere(ctx context.Context, q *dbq.Queries, code string) error {
+	c, err := q.ClassByJoinCode(ctx, code)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.NotFound("invalid_code")
+	} else if err != nil {
+		return err
+	}
+	return httpx.Conflict("other_org", "this class belongs to "+c.OrgName+": create an account there")
+}
+
+// myClasses answers GET /app/me/classes: the student's pending and active
+// classes, newest first.
+func (s *Service) myClasses(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+	rows, err := dbq.New(tx).MyClasses(r.Context(), dbq.MyClassesParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID})
+	if err != nil {
+		return err
+	}
+	out := make([]MyClass, 0, len(rows))
+	for _, x := range rows {
+		out = append(out, MyClass{MemberID: x.MemberID, ClassID: x.ClassID, Title: x.Title, ProfessorName: x.ProfessorName, Status: x.Status, JoinedAt: x.JoinedAt})
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, map[string][]MyClass{"classes": out})
+}
+
+// decide answers POST /app/classes/{id}/members/approve|reject {member_ids}:
+// the pending requests among them become active (or rejected), in one
+// transaction; the others are left alone. 200 {decided: n}. Each student is
+// emailed and their user: topic told (an approved one subscribes to the
+// class at once).
+func (s *Service) decide(to string) handler {
+	return func(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+		var in struct {
+			MemberIDs []uuid.UUID `json:"member_ids"`
+		}
+		if err := httpx.DecodeJSON(w, r, &in); err != nil {
+			return err
+		}
+		ids := dedupe(in.MemberIDs)
+		if len(ids) == 0 || len(ids) > MaxBulk {
+			return httpx.BadRequest("invalid_members", "member_ids must hold 1 to 500 members")
+		}
+		ctx := r.Context()
+		q := dbq.New(tx)
+		c, err := lockedFrom(ctx, q, a, r)
+		if err != nil {
+			return err
+		}
+		done, err := q.DecideJoinRequests(ctx, dbq.DecideJoinRequestsParams{NewStatus: to, OrgID: c.OrgID, ClassID: c.ID, Ids: ids})
+		if err != nil {
+			return err
+		}
+		action, template := "class.join_approved", "join_approved"
+		if to == "rejected" {
+			action, template = "class.join_rejected", "join_rejected"
+		}
+		prof, err := q.GetAccount(ctx, a.AccountID)
+		if err != nil {
+			return err
+		}
+		// One audit row for the decision (like class.members_moved).
+		if len(done) > 0 {
+			members, accounts := make([]uuid.UUID, len(done)), make([]uuid.UUID, len(done))
+			for i, d := range done {
+				members[i], accounts[i] = d.ID, d.AccountID
+			}
+			if err := audit.Org(ctx, q, a, c.OrgID, action, "class", c.ID, map[string]any{"count": len(done), "members": members, "accounts": accounts}); err != nil {
+				return err
+			}
+		}
+		for _, d := range done {
+			if _, err := mailer.Enqueue(ctx, tx, mailer.Payload{Template: template, To: d.Email, Locale: d.Locale, Data: map[string]string{
+				"class": c.Title, "professor": prof.DisplayName, "url": s.baseURL + "/home",
+			}}); err != nil {
+				return err
+			}
+		}
+		// Last, in sorted topic order.
+		slices.SortFunc(done, func(x, y dbq.DecideJoinRequestsRow) int {
+			return compareStrings(realtime.UserTopic(x.AccountID), realtime.UserTopic(y.AccountID))
+		})
+		for _, d := range done {
+			if _, err := realtime.Emit(ctx, tx, realtime.UserTopic(d.AccountID), MembershipChanged,
+				map[string]any{"class": c.ID, "status": to}); err != nil {
+				return err
+			}
+		}
+		return httpx.JSON(w, http.StatusOK, map[string]int{"decided": len(done)})
+	}
+}
+
+func compareStrings(a, b string) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return 0
+}

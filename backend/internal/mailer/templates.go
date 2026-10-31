@@ -140,6 +140,8 @@ var RequiredData = map[string][]string{
 	"invite":         {"org", "url", "expires"},
 	"password_reset": {"url", "minutes"},
 	"verify_email":   {"code", "url", "minutes"},
+	"join_approved":  {"class", "professor", "url"},
+	"join_rejected":  {"class", "professor", "url"},
 	"feedback":       {"org", "author", "author_email", "page", "app_sha", "body", "screenshot", "url"},
 }
 

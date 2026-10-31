@@ -45,11 +45,11 @@ LIMIT @lim;
 INSERT INTO class_members (id, org_id, class_id, account_id, status) VALUES (@id, @org_id, @class_id, @account_id, @status)
 RETURNING *;
 
--- How many of ids are members of the class that are not removed (a bulk
+-- How many of ids are pending or active members of the class (a bulk
 -- action is all or nothing).
 -- name: CountLiveClassMembers :one
 SELECT count(*) FROM class_members
-WHERE org_id = @org_id AND class_id = @class_id AND id = ANY(@ids::uuid[]) AND status <> 'removed';
+WHERE org_id = @org_id AND class_id = @class_id AND id = ANY(@ids::uuid[]) AND status IN ('pending', 'active');
 
 -- One statement for any number of members (M1-T03 accept: one request, one
 -- transaction): each joins the group, leaving its other group of that kind.
@@ -57,7 +57,7 @@ WHERE org_id = @org_id AND class_id = @class_id AND id = ANY(@ids::uuid[]) AND s
 INSERT INTO member_groups (member_id, group_id, class_id, org_id, kind)
 SELECT m.id, @group_id, m.class_id, m.org_id, @kind
 FROM class_members m
-WHERE m.org_id = @org_id AND m.class_id = @class_id AND m.id = ANY(@ids::uuid[]) AND m.status <> 'removed'
+WHERE m.org_id = @org_id AND m.class_id = @class_id AND m.id = ANY(@ids::uuid[]) AND m.status IN ('pending', 'active')
 ON CONFLICT (member_id, kind) DO UPDATE SET group_id = EXCLUDED.group_id;
 
 -- name: UnassignMembers :execrows

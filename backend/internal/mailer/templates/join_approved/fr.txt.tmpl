@@ -1,0 +1,10 @@
+{{define "content" -}}
+Bonjour,
+
+{{.Data.professor}} a accepté votre demande : vous faites partie de la classe {{.Data.class}}.
+
+Ouvrir Kourassa : {{.Data.url}}
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce que vous avez demandé à rejoindre cette classe.
+{{- end}}

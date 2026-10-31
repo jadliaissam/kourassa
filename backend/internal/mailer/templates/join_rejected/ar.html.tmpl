@@ -1,0 +1,9 @@
+{{define "title"}}لم يُقبل طلبك{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">مرحبًا،</p>
+<p style="margin:0 0 24px;">لم يقبل <bdi>{{.Data.professor}}</bdi> طلبك للانضمام إلى القسم <strong><bdi>{{.Data.class}}</bdi></strong>. إن كان ذلك خطأ، فتواصل مع أستاذك: يمكنك إعادة الطلب برمز القسم.</p>
+<p style="margin:0;"><a href="{{.Data.url}}" style="color:#5b4ee6;">افتح Kourassa</a></p>
+{{- end}}
+{{define "footer" -}}
+تتلقى هذه الرسالة لأنك طلبت الانضمام إلى هذا القسم.
+{{- end}}

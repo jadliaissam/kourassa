@@ -176,6 +176,6 @@ test('the join link: the code from the query, normalized; a bad one is explained
   expect(await screen.findByTestId('join-code')).toHaveTextContent('ABCD2345')
   unmount()
   renderApp('/join?code=O0O0')
-  expect(await screen.findByTestId('join-subtitle')).toHaveTextContent('pas de code valide')
+  expect(await screen.findByTestId('join-subtitle')).toHaveTextContent('Saisissez le code')
   expect(screen.queryByTestId('join-code')).not.toBeInTheDocument()
 })

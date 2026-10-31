@@ -1,0 +1,394 @@
+package classes_test
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/classes"
+	"github.com/jadliaissam/kourassa/backend/internal/config"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/realtime"
+	"github.com/jadliaissam/kourassa/backend/internal/testdb"
+)
+
+type joined struct {
+	Class classes.MyClass `json:"class"`
+}
+
+// verifiedStudent is a new student of org with a verified address, signed in.
+func (f fixture) verifiedStudent(t *testing.T, svc *auth.Service, org uuid.UUID, verified bool) (*http.Cookie, uuid.UUID) {
+	t.Helper()
+	ctx := context.Background()
+	acct, err := dbq.New(f.owner).CreateAccount(ctx, dbq.CreateAccountParams{ID: db.NewID(), Kind: db.RoleStudent, OrgID: &org,
+		Email: uuid.NewString() + "@etu.test", DisplayName: "Étudiant"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verified {
+		if _, err := f.owner.Exec(ctx, `UPDATE accounts SET email_verified_at = now() WHERE id = $1`, acct.ID); err != nil {
+			t.Fatal(err)
+		}
+		acct.EmailVerifiedAt = new(time.Time)
+	}
+	sess, _, err := svc.StartSession(ctx, acct, auth.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &http.Cookie{Name: auth.CookieName, Value: sess.Token}, acct.ID
+}
+
+func (f fixture) joinReq(c *http.Cookie, code string) *httptest.ResponseRecorder {
+	return f.do("POST", "/app/join", fmt.Sprintf(`{"code":%q}`, code), c)
+}
+
+// eventCount counts stored events of type on topic.
+func (f fixture) eventCount(t *testing.T, topic, typ string) int {
+	t.Helper()
+	var n int
+	if err := f.owner.QueryRow(context.Background(), `SELECT count(*) FROM events WHERE topic = $1 AND type = $2`, topic, typ).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+func joinFixture(t *testing.T) (fixture, *auth.Service) {
+	t.Helper()
+	owner, api := testdb.NewAPI(t)
+	svc := auth.New(config.Default(), api)
+	return newFixtureWith(t, owner, api, svc), svc
+}
+
+func TestJoinJourney(t *testing.T) {
+	f, svc := joinFixture(t)
+	w := f.world
+	c := f.create(t, w.ProfA, body("L3", f.course(t, w.ProfA, "Algo"), f.semA, ""))
+	path := "/app/classes/" + c.ID.String()
+
+	// Unverified: refused.
+	unverified, _ := f.verifiedStudent(t, svc, w.A.Org.ID, false)
+	if rec := f.joinReq(unverified, c.JoinCode); rec.Code != http.StatusForbidden || errCode(rec) != "email_not_verified" {
+		t.Errorf("unverified: %d %s", rec.Code, rec.Body)
+	}
+
+	// Pending, then listed for the professor and the student; the professor's
+	// user: topic is told.
+	st, acct := f.verifiedStudent(t, svc, w.A.Org.ID, true)
+	rec := f.joinReq(st, strings.ToLower(c.JoinCode))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("join: %d %s", rec.Code, rec.Body)
+	}
+	got := decode[joined](t, rec).Class
+	if got.Status != "pending" || got.Title != "L3" || got.ClassID != c.ID || got.ProfessorName == "" {
+		t.Errorf("joined %+v", got)
+	}
+	if n := f.eventCount(t, realtime.UserTopic(w.A.Professor.ID), classes.JoinRequested); n != 1 {
+		t.Errorf("%d join.requested events", n)
+	}
+	if again := decode[joined](t, f.joinReq(st, c.JoinCode)).Class; again.Status != "pending" || again.MemberID != got.MemberID {
+		t.Errorf("join twice: %+v", again)
+	}
+	pending := decode[memberPage](t, f.do("GET", path+"/members?status=pending", "", w.ProfA)).Members
+	if len(pending) != 1 || pending[0].AccountID != acct {
+		t.Fatalf("pending list %+v", pending)
+	}
+	mine := decode[struct{ Classes []classes.MyClass }](t, f.do("GET", "/app/me/classes", "", st)).Classes
+	if len(mine) != 1 || mine[0].Status != "pending" {
+		t.Errorf("my classes %+v", mine)
+	}
+
+	// Approve: active, emailed, the student's topic told; a second approve does nothing.
+	ids := `{"member_ids":` + idsJSON([]uuid.UUID{got.MemberID}) + `}`
+	if rec := f.do("POST", path+"/members/approve", ids, w.ProfA); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"decided":1`) {
+		t.Fatalf("approve: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("POST", path+"/members/approve", ids, w.ProfA); !strings.Contains(rec.Body.String(), `"decided":0`) {
+		t.Errorf("approve twice: %s", rec.Body)
+	}
+	// One on the request (the student's other tabs), one on the approval.
+	if n := f.eventCount(t, realtime.UserTopic(acct), classes.MembershipChanged); n != 2 {
+		t.Errorf("%d membership events", n)
+	}
+	var mails int
+	if err := f.owner.QueryRow(context.Background(), `SELECT count(*) FROM jobs WHERE payload->>'template' = 'join_approved'`).Scan(&mails); err != nil || mails != 1 {
+		t.Errorf("%d approve emails %v", mails, err)
+	}
+	if mine := decode[struct{ Classes []classes.MyClass }](t, f.do("GET", "/app/me/classes", "", st)).Classes; mine[0].Status != "active" {
+		t.Errorf("after approval %+v", mine)
+	}
+
+	// Reject, then ask again; removed cannot come back.
+	other, otherAcct := f.verifiedStudent(t, svc, w.A.Org.ID, true)
+	m2 := decode[joined](t, f.joinReq(other, c.JoinCode)).Class.MemberID
+	if rec := f.do("POST", path+"/members/reject", `{"member_ids":`+idsJSON([]uuid.UUID{m2})+`}`, w.ProfA); !strings.Contains(rec.Body.String(), `"decided":1`) {
+		t.Fatalf("reject: %d %s", rec.Code, rec.Body)
+	}
+	if mine := decode[struct{ Classes []classes.MyClass }](t, f.do("GET", "/app/me/classes", "", other)).Classes; len(mine) != 0 {
+		t.Errorf("a rejected request is not listed: %+v", mine)
+	}
+	if again := decode[joined](t, f.joinReq(other, c.JoinCode)).Class; again.Status != "pending" || again.MemberID != m2 {
+		t.Errorf("ask again: %+v", again)
+	}
+	if rec := f.do("POST", path+"/members/"+got.MemberID.String()+"/remove", "", w.ProfA); rec.Code != http.StatusNoContent {
+		t.Fatal(rec.Body)
+	}
+	if rec := f.joinReq(st, c.JoinCode); rec.Code != http.StatusConflict || errCode(rec) != "member_removed" {
+		t.Errorf("removed: %d %s", rec.Code, rec.Body)
+	}
+	if n := len(f.audits(t, "class.join_requested")); n != 3 {
+		t.Errorf("%d join_requested audits", n)
+	}
+	if n := len(f.audits(t, "class.join_approved")) + len(f.audits(t, "class.join_rejected")); n != 2 {
+		t.Errorf("%d decision audits", n)
+	}
+	_ = otherAcct
+}
+
+func TestJoinRefusals(t *testing.T) {
+	f, svc := joinFixture(t)
+	w := f.world
+	ctx := context.Background()
+	c := f.create(t, w.ProfA, body("L3", f.course(t, w.ProfA, "Algo"), f.semA, `,"join_auto_approve":true`))
+	st, acct := f.verifiedStudent(t, svc, w.A.Org.ID, true)
+
+	// Auto-approve: active at once, subscribed (membership event).
+	if got := decode[joined](t, f.joinReq(st, c.JoinCode)).Class; got.Status != "active" {
+		t.Errorf("auto-approve: %+v", got)
+	}
+	if n := f.eventCount(t, realtime.UserTopic(acct), classes.MembershipChanged); n != 1 {
+		t.Errorf("%d membership events", n)
+	}
+
+	// A regenerated code: the old one opens nothing.
+	old := c.JoinCode
+	rec := f.do("POST", "/app/classes/"+c.ID.String()+"/join-code", "", w.ProfA)
+	fresh := decode[struct{ Class classes.View }](t, rec).Class.JoinCode
+	s2, _ := f.verifiedStudent(t, svc, w.A.Org.ID, true)
+	if rec := f.joinReq(s2, old); rec.Code != http.StatusNotFound || errCode(rec) != "invalid_code" {
+		t.Errorf("old code: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.joinReq(s2, fresh); rec.Code != http.StatusOK {
+		t.Errorf("new code: %d %s", rec.Code, rec.Body)
+	}
+
+	// Another org's class: other_org; joining closed: invalid_code;
+	// archived or the owner deactivated: class_read_only.
+	cb := f.create(t, w.ProfB, body("L3B", f.course(t, w.ProfB, "Algo"), f.semB, ""))
+	s3, _ := f.verifiedStudent(t, svc, w.A.Org.ID, true)
+	if rec := f.joinReq(s3, cb.JoinCode); rec.Code != http.StatusConflict || errCode(rec) != "other_org" || !strings.Contains(rec.Body.String(), w.B.Org.Name) {
+		t.Errorf("other org: %d %s", rec.Code, rec.Body)
+	}
+	for _, tc := range []struct{ set, reset string }{
+		{`UPDATE classes SET archived_at = now() WHERE id = $1`, `UPDATE classes SET archived_at = NULL WHERE id = $1`},
+		{`UPDATE accounts SET status = 'disabled' WHERE id = (SELECT owner_id FROM classes WHERE id = $1)`,
+			`UPDATE accounts SET status = 'active' WHERE id = (SELECT owner_id FROM classes WHERE id = $1)`},
+	} {
+		if _, err := f.owner.Exec(ctx, tc.set, c.ID); err != nil {
+			t.Fatal(err)
+		}
+		if rec := f.joinReq(s3, fresh); rec.Code != http.StatusConflict || errCode(rec) != "class_read_only" {
+			t.Errorf("%s: %d %s", tc.set, rec.Code, rec.Body)
+		}
+		if _, err := f.owner.Exec(ctx, tc.reset, c.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE classes SET join_enabled = false WHERE id = $1`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.joinReq(s3, fresh); rec.Code != http.StatusNotFound {
+		t.Errorf("joining closed: %d", rec.Code)
+	}
+
+	// Access: professors and the admin cannot join; students cannot decide;
+	// another professor's class is not found; an impersonation cannot write.
+	for name, ck := range map[string]*http.Cookie{"professor": w.ProfA, "admin": w.AdminC, "impersonation": w.ImpersonatingA} {
+		if rec := f.joinReq(ck, fresh); rec.Code != http.StatusForbidden {
+			t.Errorf("%s joins: %d", name, rec.Code)
+		}
+	}
+	ids := `{"member_ids":` + idsJSON([]uuid.UUID{uuid.New()}) + `}`
+	if rec := f.do("POST", "/app/classes/"+c.ID.String()+"/members/approve", ids, st); rec.Code != http.StatusForbidden {
+		t.Errorf("student approves: %d", rec.Code)
+	}
+	if rec := f.do("POST", "/app/classes/"+c.ID.String()+"/members/approve", ids, w.ProfB); rec.Code != http.StatusNotFound {
+		t.Errorf("another professor approves: %d", rec.Code)
+	}
+	if rec := f.do("POST", "/app/classes/"+c.ID.String()+"/members/approve", `{"member_ids":[]}`, w.ProfA); rec.Code != http.StatusBadRequest {
+		t.Errorf("empty ids: %d", rec.Code)
+	}
+
+	// RLS: a student's scope writes no classmate's membership.
+	err := db.InTx(ctx, f.api, db.Scope{OrgID: w.A.Org.ID, AccountID: acct, Role: db.RoleStudent}, func(tx pgx.Tx) error {
+		_, err := dbq.New(tx).CreateClassMember(ctx, dbq.CreateClassMemberParams{ID: db.NewID(), OrgID: w.A.Org.ID, ClassID: c.ID, AccountID: w.StudentA.ID, Status: "active"})
+		return err
+	})
+	if err == nil || !testdb.IsPermissionDenied(err) {
+		t.Errorf("a student inserts a classmate's membership: %v", err)
+	}
+}
+
+func TestJoinEdges(t *testing.T) {
+	f, svc := joinFixture(t)
+	w := f.world
+	ctx := context.Background()
+	c := f.create(t, w.ProfA, body("L3", f.course(t, w.ProfA, "Algo"), f.semA, ""))
+	path := "/app/classes/" + c.ID.String()
+
+	// Two joins at once by the same student (a double tap): both answer, one row.
+	st, acct := f.verifiedStudent(t, svc, w.A.Org.ID, true)
+	var wg sync.WaitGroup
+	codes := make([]int, 4)
+	for i := range codes {
+		wg.Go(func() { codes[i] = f.joinReq(st, c.JoinCode).Code })
+	}
+	wg.Wait()
+	for i, code := range codes {
+		if code != http.StatusOK {
+			t.Errorf("join %d: %d", i, code)
+		}
+	}
+	var rows int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM class_members WHERE class_id = $1 AND account_id = $2`, c.ID, acct).Scan(&rows); err != nil || rows != 1 {
+		t.Errorf("%d memberships %v", rows, err)
+	}
+	m := decode[joined](t, f.joinReq(st, c.JoinCode)).Class
+	if m.JoinedAt.IsZero() {
+		t.Errorf("a repeat join keeps its date: %+v", m)
+	}
+
+	// A decision touches only this class's pending requests: another class's
+	// pending member and an active member are left alone.
+	c2 := f.create(t, w.ProfA, body("L2", f.course(t, w.ProfA, "BD"), f.semA, ""))
+	s2, _ := f.verifiedStudent(t, svc, w.A.Org.ID, true)
+	other := decode[joined](t, f.joinReq(s2, c2.JoinCode)).Class.MemberID
+	if rec := f.do("POST", path+"/members/approve", `{"member_ids":`+idsJSON([]uuid.UUID{other})+`}`, w.ProfA); !strings.Contains(rec.Body.String(), `"decided":0`) {
+		t.Errorf("another class's request: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("POST", path+"/members/approve", `{"member_ids":`+idsJSON([]uuid.UUID{m.MemberID})+`}`, w.ProfA); !strings.Contains(rec.Body.String(), `"decided":1`) {
+		t.Fatalf("approve: %s", rec.Body)
+	}
+	if rec := f.do("POST", path+"/members/reject", `{"member_ids":`+idsJSON([]uuid.UUID{m.MemberID})+`}`, w.ProfA); !strings.Contains(rec.Body.String(), `"decided":0`) {
+		t.Errorf("reject an active member: %s", rec.Body)
+	}
+	var status string
+	if err := f.owner.QueryRow(ctx, `SELECT status FROM class_members WHERE id = $1`, other).Scan(&status); err != nil || status != "pending" {
+		t.Errorf("another class's request is %q %v", status, err)
+	}
+	if a := f.audits(t, "class.join_approved"); len(a) != 1 {
+		t.Errorf("one audit row per decision: %v", a)
+	}
+
+	// RLS: a student's scope updates no classmate's membership (the
+	// restrictive policy hides the row).
+	s3, acct3 := f.verifiedStudent(t, svc, w.A.Org.ID, true)
+	pend := decode[joined](t, f.joinReq(s3, c.JoinCode)).Class.MemberID
+	err := db.InTx(ctx, f.api, db.Scope{OrgID: w.A.Org.ID, AccountID: acct, Role: db.RoleStudent}, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE class_members SET status = 'active' WHERE id = $1`, pend)
+		if err == nil && tag.RowsAffected() != 0 {
+			t.Errorf("a student updated a classmate's membership")
+		}
+		return err
+	})
+	if err != nil {
+		t.Errorf("update: %v", err)
+	}
+
+	// A rejected request is not a member a bulk move can place in a group.
+	if rec := f.do("POST", path+"/members/reject", `{"member_ids":`+idsJSON([]uuid.UUID{pend})+`}`, w.ProfA); !strings.Contains(rec.Body.String(), `"decided":1`) {
+		t.Fatal(rec.Body)
+	}
+	g := decode[struct{ Group struct{ ID uuid.UUID } }](t, f.do("POST", path+"/groups", `{"kind":"td","name":"TD1"}`, w.ProfA)).Group.ID
+	if rec := f.do("POST", path+"/members/move", `{"member_ids":`+idsJSON([]uuid.UUID{pend})+`,"group_id":"`+g.String()+`"}`, w.ProfA); rec.Code != http.StatusBadRequest {
+		t.Errorf("move a rejected request: %d %s", rec.Code, rec.Body)
+	}
+
+	// Auto-approve turned on later lets a pending request in when it asks again.
+	if rec := f.joinReq(s3, c.JoinCode); decode[joined](t, rec).Class.Status != "pending" {
+		t.Fatalf("ask again: %s", rec.Body)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE classes SET join_auto_approve = true WHERE id = $1`, c.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := decode[joined](t, f.joinReq(s3, c.JoinCode)).Class; got.Status != "active" || got.MemberID != pend {
+		t.Errorf("pending, then auto-approve: %+v", got)
+	}
+	_ = acct3
+
+	// An archived org refuses joins.
+	s4, _ := f.verifiedStudent(t, svc, w.A.Org.ID, true)
+	if _, err := f.owner.Exec(ctx, `UPDATE orgs SET archived_at = now() WHERE id = $1`, w.A.Org.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.joinReq(s4, c.JoinCode); rec.Code != http.StatusConflict || errCode(rec) != "class_read_only" {
+		t.Errorf("archived org: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// The acceptance check, live: an approved student's socket subscribes to the
+// class at once.
+func TestApprovalSubscribesLive(t *testing.T) {
+	owner, api := testdb.NewAPI(t)
+	cfg := config.Default()
+	cfg.CookieSecure = false
+	authn := auth.New(cfg, api)
+	hub := realtime.New(api, authn, classes.Topics(api), realtime.Options{})
+	mux := http.NewServeMux()
+	reg := authz.NewRegistry(mux, authn)
+	reg.Handle("GET /app/ws", authz.Self, hub.Serve)
+	srv := httptest.NewServer(mux)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		hub.Listen(ctx, func(ctx context.Context) (*pgx.Conn, error) {
+			return pgx.ConnectConfig(ctx, api.Config().ConnConfig.Copy())
+		})
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer scancel()
+		hub.Shutdown(sctx)
+		srv.Close()
+	})
+	f := newFixtureWith(t, owner, api, authn)
+	w := f.world
+	c := f.create(t, w.ProfA, body("L3", f.course(t, w.ProfA, "Algo"), f.semA, ""))
+	st, _ := f.verifiedStudent(t, authn, w.A.Org.ID, true)
+	m := decode[joined](t, f.joinReq(st, c.JoinCode)).Class.MemberID
+
+	prof := dial(t, srv.URL, w.ProfA)
+	readWS(t, prof) // subscribed
+	ws := dial(t, srv.URL, st)
+	if e := readWS(t, ws); e.Type != "subscribed" || strings.Contains(string(e.Data), classes.ClassTopic(c.ID)) {
+		t.Fatalf("pending student %+v %s", e, e.Data)
+	}
+	// A second request reaches the professor live.
+	s2, _ := f.verifiedStudent(t, authn, w.A.Org.ID, true)
+	f.joinReq(s2, c.JoinCode)
+	if e := readWS(t, prof); e.Type != classes.JoinRequested {
+		t.Errorf("professor got %+v", e)
+	}
+	if rec := f.do("POST", "/app/classes/"+c.ID.String()+"/members/approve", `{"member_ids":`+idsJSON([]uuid.UUID{m})+`}`, w.ProfA); rec.Code != http.StatusOK {
+		t.Fatal(rec.Body)
+	}
+	if e := readWS(t, ws); e.Type != classes.MembershipChanged {
+		t.Fatalf("got %+v", e)
+	}
+	if e := readWS(t, ws); e.Type != "subscribed" || !strings.Contains(string(e.Data), classes.ClassTopic(c.ID)) {
+		t.Fatalf("after approval %+v %s", e, e.Data)
+	}
+}
