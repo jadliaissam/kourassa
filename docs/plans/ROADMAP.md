@@ -612,13 +612,20 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] A session spanning the time-zone change closes at the right UTC instant (`TestRamadanShift`, the 2026-03-22 shift with the embedded tzdata).
 - Deviations (review): the sweeper's auto-close writes no audit row (no actor; `closed_by` NULL records it); planned sessions never open or expire by themselves (M1-T18 lists past ones); a session can also cover the whole class (`group_id` NULL); a group with sessions cannot be deleted (`409 group_has_sessions`). Spec: `docs/specs/attendance.md`.
 
-**M1-T11 Check-in core (REST)** · Depends: T10
+✅ **M1-T11 Check-in core (REST)** · Depends: T10 — done 2026-10-31 (PR #60)
 - Scope:
   - Per-session HMAC secret, 20 s time step, 1-step grace, 6-character code from an unambiguous alphabet, deep-link URL `https://<domain>/c/<session>#t=<token>`.
   - `POST /app/attendance/check-in` with the roster gate (active member of the session's group), present/late by time, idempotent on the PK, wrong-code throttle 5/min, read-only predicate.
   - Pre-login check-in ticket (assumption, issue 1): a valid token presented before login yields a signed 3-minute ticket redeemed after login.
   - Advisory IP/device notes recorded.
-- Accept: tests for token expiry and grace, roster gate, double check-in returns the same result, throttle, archived class refusal, and a ticket redeemed after a 2-minute login.
+- Accept:
+  - [x] Token expiry and grace (`internal/attendance` `TestTokenExpiryAndGrace`, step boundaries).
+  - [x] Roster gate (`TestCheckInRosterGate`).
+  - [x] Double check-in returns the same result, also concurrently (`TestCheckInJourney`, `TestConcurrentCheckIns`).
+  - [x] Throttle (`TestWrongCodeThrottle`).
+  - [x] Archived class refusal (`TestCheckInRefusals`, also a deactivated owner).
+  - [x] A ticket redeemed after a 2-minute login (`TestTicketAfterLogin`).
+- Deviations (review): routes `POST /app/attendance/check-in`, `POST /public/attendance/tickets` (failures limited to 60/min/IP), and the professor's `GET …/sessions/{id}/code` for the projector (an impersonation can read it, as every read); token 16 base64url characters, code 6 of `ABCDEFGHJKMNPQRSTUVWXYZ23456789`; the step is the class's `qr_step_seconds`; a recent code answers `code_expired`, and expired codes count toward the throttle (`CHECKIN_WRONG_RATE_PER_MIN`); the ticket is not bound to a student (anyone holding it checks in for 3 minutes, at the scan time); advisory notes are the IP and user agent; no audit row or event per check-in (M1-T12/T14 add the stream). Production check: the routes answer on the deployed site; a full student check-in there waits for student signup (M1-T04). Spec: `docs/specs/attendance.md`.
 
 **M1-T12 Projector view** · Depends: T11, M0-T19
 - Scope:
