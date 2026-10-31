@@ -1295,3 +1295,7 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 ## Round 84 — M1-T10 attendance sessions
 - **User:** "continue" (after Round 83's stop).
 - **Decision:** M1-T10 built, reviewed by a separate agent (nothing blocking; should-fix items fixed), merged (PR #58), deployed and verified. Found: Go 1.27's tzdata puts Casablanca on permanent +00 since 2026-09-20, so the February 2027 Ramadan risk no longer holds (ROADMAP schedule risk updated); the Ramadan tests use the 2026-03-22 shift. For the owner to confirm: the auto-close is not audited (no actor; `closed_by` NULL records it). M1-T11 (check-in core) is next.
+
+## Round 85 — M1-T11 check-in core
+- **User:** "continue".
+- **Decision:** M1-T11 built, reviewed by a separate agent (nothing blocking; should-fix items fixed: non-UTF-8 user agents, parallel wrong codes slipping past the throttle, the repeat answered in one statement, future-dated tickets, concurrency tests), merged (PR #60), deployed and verified (routes live; a production student check-in waits for M1-T04). For the owner to confirm: a pre-login ticket is bound to the session, not the student (Round 66's accepted relay risk, now 3 minutes instead of 40 s); expired codes count toward the 5/min throttle. M1-T12 (projector view) is next.
