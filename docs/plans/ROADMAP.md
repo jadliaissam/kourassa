@@ -717,11 +717,14 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - M3-T19 extends both to quiz and grade data.
 - Accept: after the grace period no PII remains (test over all tables); class stats are unchanged; cancellation works.
 
-**M1-T24 Feedback form (professors)** · Depends: M0-T21
+✅ **M1-T24 Feedback form (professors)** · Depends: M0-T21 — done 2026-10-31 (PR #64)
 - Scope:
   - In-app form (page, app sha, text, optional screenshot), stored and emailed to the owner, rate-limited.
   - Admin list with a "handled" toggle.
-- Accept: students do not see it; a submission arrives by email.
+- Accept:
+  - [x] Students do not see it (`internal/feedback` `TestSendRefusals`, `FeedbackPage.test.tsx`; restrictive RLS keeps students and other professors off the rows).
+  - [x] A submission arrives by email (`TestSendAndEmail`; `e2e/tests/classes.spec.ts` reads the delivered email from the mail catcher, run locally; on production it goes to the platform admin's address through the owner's Gmail).
+- Deviations (review): "Envoyer un retour" sits in the account menu (the header order is fixed by Round 81); the email goes to every active platform admin; the screenshot is a `feedback_screenshot` org file (png/jpg/webp ≤ 5 MiB) read by its uploader and the platform admin; `FEEDBACK_RATE_PER_HOUR` (10), only stored feedback counts; handled/reopened are audited and written in the row's org scope. Production check: deploy smoke at `b912e18` and the post-deploy e2e passed. Spec: `docs/specs/feedback.md`.
 
 **M1-T25 Landing page + contact form** · Depends: M0-T09 · Needs: G4, G7 · *(moved from M0; issue 4)*
 - Scope:
