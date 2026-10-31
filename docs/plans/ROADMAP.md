@@ -562,16 +562,16 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - A student signs up with Google on the deployed site, and adds a password; another links Google to a password account.
   - The same Google identity in two orgs gets the picker.
 
-🔄 **M1-T05 Join flow + approval queue** · Depends: T03, T04a
+✅ **M1-T05 Join flow + approval queue** · Depends: T03, T04a — done 2026-10-31 (PR #68)
 - Scope:
   - Link/code → confirmation screen (class name, professor) → pending, or active when auto-approve is on. The link is `/join?code=<CODE>`, the join QR's target (Round 82).
   - Professor queue on the Overview tab with bulk approve and reject; approve/reject emails.
   - `join.requested` to the professor's `user:` topic (live), membership event to the student.
   - Archived or read-only classes refuse joins.
 - Accept:
-  - Playwright: join → professor approves → the student sees the class live without a refresh.
-  - Auto-approve joins instantly.
-  - A regenerated code invalidates the old one.
+  - [x] Playwright: join → professor approves → the student sees the class live without a refresh (`students.spec.ts`; needs the mail catcher, so it runs locally, skipped on production).
+  - [x] Auto-approve joins instantly (`TestJoinRefusals`).
+  - [x] A regenerated code invalidates the old one (`TestJoinRefusals`).
 
 **M1-T06 Student app shell** · Depends: T05
 - Scope:
