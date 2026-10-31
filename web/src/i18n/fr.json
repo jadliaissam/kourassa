@@ -249,8 +249,13 @@
   "header.account": "Mon compte",
   "header.switchLanguage": "Passer en {language}",
   "header.userMenu": "Compte de {name}",
+  "home.classActive": "Inscrit",
+  "home.classPending": "En attente",
   "home.emptyDescription": "Les classes et les cours seront disponibles ici.",
   "home.emptyTitle": "Votre espace arrive bientôt",
+  "home.join": "Rejoindre une classe",
+  "home.noClasses": "Aucune classe pour l'instant",
+  "home.noClassesHint": "Scannez le QR code de votre professeur ou saisissez le code de la classe.",
   "home.title": "Accueil",
   "impersonation.banner.title": "Lecture seule.",
   "impersonation.banner.who": "Vous consultez l'espace de",
@@ -321,9 +326,41 @@
   "invites.filter.open": "En attente",
   "invites.new": "Inviter un professeur",
   "invites.title": "Professeurs invités",
-  "join.noCode": "Ce lien ne contient pas de code valide. Demandez le code à votre professeur.",
-  "join.soon": "L'inscription en ligne arrive bientôt. Gardez ce code : votre professeur vous le redemandera.",
+  "join.active": "Vous faites partie de la classe.",
+  "join.codeLabel": "Code de la classe",
+  "join.error.otherOrg": "Cette classe appartient à un autre établissement : créez un compte avec son lien.",
+  "join.error.readOnly": "Cette classe n'accepte plus d'inscriptions.",
+  "join.error.removed": "Le professeur vous a retiré de cette classe : demandez-lui de vous réintégrer.",
+  "join.myClasses": "Mes classes",
+  "join.noCode": "Saisissez le code d'inscription donné par votre professeur.",
+  "join.notStudent": "Seul un compte étudiant peut rejoindre une classe.",
+  "join.pending": "Demande envoyée : {professor} doit la valider. Vous serez prévenu par e-mail.",
+  "join.submit": "Rejoindre la classe",
   "join.title": "Rejoindre une classe",
+  "joinQueue.approve": "Accepter",
+  "joinQueue.approveAll": "Tout accepter",
+  "joinQueue.approveSelected": {
+    "one": "Accepter ({count})",
+    "other": "Accepter ({count})"
+  },
+  "joinQueue.approved": {
+    "one": "{count} étudiant accepté.",
+    "other": "{count} étudiants acceptés."
+  },
+  "joinQueue.reject": "Refuser",
+  "joinQueue.rejectSelected": {
+    "one": "Refuser ({count})",
+    "other": "Refuser ({count})"
+  },
+  "joinQueue.rejected": {
+    "one": "{count} demande refusée.",
+    "other": "{count} demandes refusées."
+  },
+  "joinQueue.selectAll": "Tout sélectionner",
+  "joinQueue.title": {
+    "one": "{count} demande d'inscription",
+    "other": "{count} demandes d'inscription"
+  },
   "language.ar": "العربية",
   "language.fr": "Français",
   "language.group": "Langue",

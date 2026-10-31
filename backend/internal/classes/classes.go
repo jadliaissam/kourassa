@@ -41,12 +41,17 @@ const (
 // Service serves the class routes on the request pool.
 type Service struct {
 	pool *pgxpool.Pool
+	// baseURL (PUBLIC_BASE_URL) builds the links in the join emails.
+	baseURL string
 }
 
 // New returns a Service on pool, the request pool.
 func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
 
-// Routes registers the professor's class routes.
+// WithBaseURL sets the site's address for the links in emails.
+func (s *Service) WithBaseURL(u string) *Service { s.baseURL = u; return s }
+
+// Routes registers the professor's class routes and the join flow's.
 func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/classes", authz.Professor, s.run(authz.Read, s.list))
 	reg.Handle("POST /app/classes", authz.Professor, s.run(authz.Create, s.create))
@@ -61,6 +66,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/classes/{id}/members", authz.Professor, s.run(authz.Read, s.listMembers))
 	reg.Handle("POST /app/classes/{id}/members/move", authz.Professor, s.run(authz.Update, s.moveMembers))
 	reg.Handle("POST /app/classes/{id}/members/{memberId}/remove", authz.Professor, s.run(authz.Update, s.removeMember))
+	s.joinRoutes(reg)
 }
 
 // Settings are the class's editable settings (ROADMAP 2.6).

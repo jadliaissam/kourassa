@@ -5,6 +5,7 @@ import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { Preferences } from '../app/Preferences'
 import { homePath, meQuery, safeReturnTo } from '../auth/session'
+import { joinClass } from '../auth/student-classes-api'
 import { joinClassQuery, resendCode, signup, verifyCode, verifyLink, type JoinClass } from '../auth/student-api'
 import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
@@ -16,7 +17,7 @@ import { SkeletonText } from '../ui/Skeleton'
 import { MIN_PASSWORD } from '../workspace/password'
 
 // Student accounts (M1-T04a): the join page's start, signup from a join code
-// and the email verification (code or link). Joining itself is M1-T05.
+// and the email verification (code or link); the join itself (M1-T05).
 // Spec: docs/specs/auth.md.
 
 const joinRoute = getRouteApi('/join')
@@ -53,8 +54,10 @@ function ClassCard({ testId, cls }: { testId: string; cls: JoinClass }) {
 
 /**
  * /join?code=: where the class's QR code and link lead. Anonymous: the class
- * and "create an account" / "log in", both coming back here. Signed in: the
- * join itself comes with M1-T05 (an unverified student is asked to verify).
+ * and "create an account" / "log in", both coming back here. An unverified
+ * student is asked to verify; a verified one confirms and joins (pending, or
+ * active when the class approves automatically). Without a code: a field to
+ * type one.
  */
 export function JoinPage() {
   const { t } = useI18n()
@@ -64,6 +67,7 @@ export function JoinPage() {
   const back = code ? `/join?code=${code}` : '/join'
   return (
     <AuthLayout testId="join" title={t('join.title')} subtitle={code ? undefined : t('join.noCode')} footer={<Preferences testId="join-prefs" />}>
+      {!code && <CodeForm />}
       {code && (
         <p data-testid="join-code" dir="ltr" className="text-center font-mono text-3xl font-semibold tracking-[0.3em] text-accent">
           {code}
@@ -86,17 +90,89 @@ export function JoinPage() {
           </Link>
         </div>
       )}
+      {cls.data && me && me.kind !== 'student' && (
+        <Notice testId="join-not-student" tone="info">
+          {t('join.notStudent')}
+        </Notice>
+      )}
       {cls.data && me && me.kind === 'student' && !me.email_verified && (
         <Link data-testid="join-verify" to="/verify-email" search={{ returnTo: back }} className="text-center text-sm font-medium text-accent hover:text-fg">
           {t('student.verifyFirst')}
         </Link>
       )}
-      {cls.data && me && (me.kind !== 'student' || me.email_verified) && (
-        <Notice testId="join-soon" tone="info">
-          {t('join.soon')}
+      {cls.data && code && me?.kind === 'student' && me.email_verified && <JoinConfirm code={code} professor={cls.data.professor_name} />}
+    </AuthLayout>
+  )
+}
+
+const JOIN_ERRORS: Record<string, MessageKey> = {
+  invalid_code: 'student.invalidCode',
+  other_org: 'join.error.otherOrg',
+  class_read_only: 'join.error.readOnly',
+  member_removed: 'join.error.removed',
+  email_not_verified: 'student.verifyBanner',
+}
+
+/** The verified student's confirmation, then where the join stands. */
+function JoinConfirm({ code, professor }: { code: string; professor: string }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const join = useMutation({ mutationFn: () => joinClass(qc, code) })
+  const err = join.error ? ((isApiError(join.error) && JOIN_ERRORS[join.error.code]) || errorMessageKey(join.error)) : null
+  if (join.data) {
+    return (
+      <div data-testid="join-done" className="flex flex-col gap-3">
+        <Notice testId="join-status" tone={join.data.status === 'active' ? 'ok' : 'info'}>
+          {join.data.status === 'active' ? t('join.active') : t('join.pending', { professor })}
+        </Notice>
+        <Link data-testid="join-home" to="/home" className={buttonClasses('primary', 'md')}>
+          {t('join.myClasses')}
+        </Link>
+      </div>
+    )
+  }
+  return (
+    <div data-testid="join-confirm" className="flex flex-col gap-3">
+      {err && (
+        <Notice testId="join-error" tone="error">
+          {t(err)}
         </Notice>
       )}
-    </AuthLayout>
+      <Button testId="join-submit" loading={join.isPending} onClick={() => !join.isPending && join.mutate()}>
+        {t('join.submit')}
+      </Button>
+    </div>
+  )
+}
+
+/** /join without a code: type the one the professor gave. */
+function CodeForm() {
+  const { t } = useI18n()
+  const navigate = useNavigate()
+  const [value, setValue] = useState('')
+  const code = value.replace(/[\s-]/g, '').toUpperCase()
+  const valid = /^[A-HJ-NP-Z2-9]{8}$/.test(code)
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (valid) void navigate({ to: '/join', search: { code } })
+  }
+  return (
+    <form data-testid="join-code-form" onSubmit={submit} className="flex flex-col gap-4">
+      <Input
+        testId="join-code-input"
+        label={t('join.codeLabel')}
+        autoComplete="off"
+        autoCapitalize="characters"
+        spellCheck={false}
+        maxLength={12}
+        dir="ltr"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+      />
+      <Button testId="join-code-submit" type="submit" disabled={!valid}>
+        {t('student.continue')}
+      </Button>
+    </form>
   )
 }
 

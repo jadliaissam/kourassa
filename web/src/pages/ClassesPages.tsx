@@ -36,6 +36,7 @@ import {
 import { coursesQuery } from '../workspace/courses-api'
 import { AttendanceTab, StartSessionButton } from './ClassAttendance'
 import { StudentsTab } from './ClassStudents'
+import { JoinQueue } from './JoinQueue'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { myOrgsQuery } from '../workspace/workspace-api'
 
@@ -324,6 +325,7 @@ export function ClassPage() {
 function Overview({ cls }: { cls: SchoolClass }) {
   return (
     <div data-testid="class-overview" className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+      <JoinQueue classId={cls.id} />
       <JoinCodeCard cls={cls} />
       <SettingsForm cls={cls} />
     </div>

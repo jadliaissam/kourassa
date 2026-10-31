@@ -30,6 +30,7 @@ func TestMain(m *testing.M) { testdb.Main(m) }
 type fixture struct {
 	h          http.Handler
 	owner      *pgxpool.Pool
+	api        *pgxpool.Pool
 	world      *authztest.World
 	semA, semB uuid.UUID // a semester of org A, of org B
 }
@@ -49,7 +50,7 @@ func newFixtureWith(t *testing.T, owner, api *pgxpool.Pool, svc *auth.Service) f
 	courses.New(api).Routes(reg)
 	academic.New(api).Routes(reg)
 	w := authztest.NewWorld(t, svc, owner)
-	return fixture{h: mux, owner: owner, world: w, semA: semester(t, owner, w.A.Org.ID), semB: semester(t, owner, w.B.Org.ID)}
+	return fixture{h: mux, owner: owner, api: api, world: w, semA: semester(t, owner, w.A.Org.ID), semB: semester(t, owner, w.B.Org.ID)}
 }
 
 func semester(t *testing.T, owner *pgxpool.Pool, org uuid.UUID) uuid.UUID {

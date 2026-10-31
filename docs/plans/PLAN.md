@@ -1312,3 +1312,7 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 - **Question:** each student account belongs to one institution; where does signup learn which one?
 - **User:** "From a class link or code (Recommended)".
 - **Decision:** signup starts from a class's join link or code (the class fixes the org); there is no public institution list. M1-T04 split into M1-T04a (email + password, now) and M1-T04b (Google and linking, with M0-T15). Poppins shipped (PR #65, deployed at `59708f1`).
+
+## Round 89 — M1-T04a shipped; M1-T05 join flow
+- **User:** "continue".
+- **Decision:** M1-T04a merged (PR #67), deployed and verified (CI and the production e2e run green); marked done. M1-T05 (join flow + approval queue) built: `POST /app/join` (verified students only; pending, or active with auto-approve), the professor's queue on Aperçu with bulk approve/reject and emails, `join.requested` live to the professor, `membership.changed` to the student. A rejected student may ask again; a removed one may not (new status `rejected`). Spec in `docs/specs/class-members.md`. Next: M1-T06 (student app shell).

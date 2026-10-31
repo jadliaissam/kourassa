@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
@@ -46,8 +46,8 @@ test('an anonymous visitor on a join link sees the class and can create an accou
   expect(await screen.findByTestId('verify-error')).toHaveTextContent('Ce n’est pas le code envoyé.')
   fireEvent.change(screen.getByTestId('verify-code'), { target: { value: '123456' } })
   fireEvent.click(screen.getByTestId('verify-submit'))
-  // Back on the join page, verified (joining itself is M1-T05).
-  expect(await screen.findByTestId('join-soon')).toBeInTheDocument()
+  // Back on the join page, verified: the join itself.
+  expect(await screen.findByTestId('join-submit')).toBeInTheDocument()
 })
 
 test('signup errors: a taken address, an invalid code', async () => {
@@ -116,4 +116,66 @@ test('a password matching accounts in two institutions: the student picks one', 
   expect(JSON.parse(String(calls('POST /app/auth/login')[1]![1]!.body))).toMatchObject({ org_id: 'org-b' })
   expect(await screen.findByTestId('home-header')).toBeInTheDocument()
   expect(screen.queryByTestId('login-error')).not.toBeInTheDocument()
+})
+
+const VERIFIED: Account = { ...STUDENT, email_verified: true }
+
+test('a verified student joins: pending, then approved live on the home page', async () => {
+  let status: 'pending' | 'active' = 'pending'
+  const mine = () => ({ member_id: 'm1', class_id: 'k', title: 'L3 Info', professor_name: 'Nadia Prof', status, joined_at: '2026-10-31T10:00:00Z' })
+  const { calls } = fakeApi({
+    account: VERIFIED,
+    routes: {
+      'POST /public/classes/lookup': () => json(200, { class: CLASS }),
+      'POST /app/join': () => json(200, { class: mine() }),
+      'GET /app/me/classes': () => json(200, { classes: [mine()] }),
+    },
+  })
+  const { container, sockets } = renderApp('/join?code=ABCD2345')
+  fireEvent.click(await screen.findByTestId('join-submit'))
+  expect(await screen.findByTestId('join-status')).toHaveTextContent('Nadia Prof doit la valider')
+  expect(JSON.parse(String(calls('POST /app/join')[0]![1]!.body))).toEqual({ code: 'ABCD2345' })
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  fireEvent.click(screen.getByTestId('join-home'))
+  expect(await screen.findByTestId('home-class-status-k')).toHaveTextContent('En attente')
+  await waitFor(() => expect(sockets.sockets).toHaveLength(1))
+  act(() => sockets.last.accept(['user:s1']))
+  status = 'active'
+  act(() => sockets.last.receive({ type: 'membership.changed', topic: 'user:s1', seq: 1, data: { class: 'k', status: 'active' } }))
+  await waitFor(() => expect(screen.getByTestId('home-class-status-k')).toHaveTextContent('Inscrit'))
+})
+
+test('join refusals are explained: another institution, a read-only class, a removed member', async () => {
+  let code = 'other_org'
+  fakeApi({
+    account: VERIFIED,
+    routes: {
+      'POST /public/classes/lookup': () => json(200, { class: CLASS }),
+      'POST /app/join': () => apiError(409, code),
+    },
+  })
+  for (const [c, text] of [['other_org', 'autre établissement'], ['class_read_only', 'n’accepte plus'], ['member_removed', 'vous a retiré']] as const) {
+    code = c
+    const { unmount } = renderApp('/join?code=ABCD2345')
+    fireEvent.click(await screen.findByTestId('join-submit'))
+    expect(await screen.findByTestId('join-error')).toHaveTextContent(text.replace('’', "'"))
+    unmount()
+  }
+})
+
+test('without a code: the student types one; a professor cannot join', async () => {
+  fakeApi({ account: VERIFIED, routes: { 'POST /public/classes/lookup': () => json(200, { class: CLASS }), 'GET /app/me/classes': () => json(200, { classes: [] }) } })
+  const { unmount } = renderApp('/home')
+  expect(await screen.findByTestId('home-classes-empty-title')).toHaveTextContent('Aucune classe')
+  fireEvent.click(screen.getByTestId('home-join'))
+  fireEvent.change(await screen.findByTestId('join-code-input'), { target: { value: 'abcd-2345' } })
+  fireEvent.click(screen.getByTestId('join-code-submit'))
+  expect(await screen.findByTestId('join-submit')).toBeInTheDocument()
+  expect(screen.getByTestId('join-code')).toHaveTextContent('ABCD2345')
+  unmount()
+  fakeApi({ account: PROFESSOR, routes: { 'POST /public/classes/lookup': () => json(200, { class: CLASS }) } })
+  renderApp('/join?code=ABCD2345')
+  expect(await screen.findByTestId('join-not-student')).toBeInTheDocument()
 })

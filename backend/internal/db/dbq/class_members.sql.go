@@ -51,7 +51,7 @@ func (q *Queries) ClassTopicsFor(ctx context.Context, arg ClassTopicsForParams) 
 
 const countLiveClassMembers = `-- name: CountLiveClassMembers :one
 SELECT count(*) FROM class_members
-WHERE org_id = $1 AND class_id = $2 AND id = ANY($3::uuid[]) AND status <> 'removed'
+WHERE org_id = $1 AND class_id = $2 AND id = ANY($3::uuid[]) AND status IN ('pending', 'active')
 `
 
 type CountLiveClassMembersParams struct {
@@ -60,7 +60,7 @@ type CountLiveClassMembersParams struct {
 	Ids     []uuid.UUID
 }
 
-// How many of ids are members of the class that are not removed (a bulk
+// How many of ids are pending or active members of the class (a bulk
 // action is all or nothing).
 func (q *Queries) CountLiveClassMembers(ctx context.Context, arg CountLiveClassMembersParams) (int64, error) {
 	row := q.db.QueryRow(ctx, countLiveClassMembers, arg.OrgID, arg.ClassID, arg.Ids)
@@ -359,7 +359,7 @@ const moveMembersToGroup = `-- name: MoveMembersToGroup :execrows
 INSERT INTO member_groups (member_id, group_id, class_id, org_id, kind)
 SELECT m.id, $1, m.class_id, m.org_id, $2
 FROM class_members m
-WHERE m.org_id = $3 AND m.class_id = $4 AND m.id = ANY($5::uuid[]) AND m.status <> 'removed'
+WHERE m.org_id = $3 AND m.class_id = $4 AND m.id = ANY($5::uuid[]) AND m.status IN ('pending', 'active')
 ON CONFLICT (member_id, kind) DO UPDATE SET group_id = EXCLUDED.group_id
 `
 

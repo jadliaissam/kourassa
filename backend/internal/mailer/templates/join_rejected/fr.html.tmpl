@@ -1,0 +1,9 @@
+{{define "title"}}Demande non acceptée{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">Bonjour,</p>
+<p style="margin:0 0 24px;"><bdi>{{.Data.professor}}</bdi> n'a pas accepté votre demande pour rejoindre la classe <strong><bdi>{{.Data.class}}</bdi></strong>. Si c'est une erreur, contactez votre professeur : vous pourrez refaire la demande avec le code de la classe.</p>
+<p style="margin:0;"><a href="{{.Data.url}}" style="color:#5b4ee6;">Ouvrir Kourassa</a></p>
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce que vous avez demandé à rejoindre cette classe.
+{{- end}}

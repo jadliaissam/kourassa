@@ -1,0 +1,9 @@
+{{define "title"}}Vous avez rejoint {{.Data.class}}{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">Bonjour,</p>
+<p style="margin:0 0 24px;"><bdi>{{.Data.professor}}</bdi> a accepté votre demande : vous faites partie de la classe <strong><bdi>{{.Data.class}}</bdi></strong>.</p>
+<p style="margin:0;"><a href="{{.Data.url}}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5b4ee6;color:#ffffff;font-weight:bold;text-decoration:none;">Ouvrir Kourassa</a></p>
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce que vous avez demandé à rejoindre cette classe.
+{{- end}}
