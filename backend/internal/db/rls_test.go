@@ -276,6 +276,144 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			Name: "class_groups",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				return seedGroup(ctx, q, b)
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				g := h.(dbq.ClassGroup)
+				rows, err := dbq.New(tx).ListClassGroups(ctx, dbq.ListClassGroupsParams{OrgID: g.OrgID, ClassID: g.ClassID})
+				return slices.ContainsFunc(rows, func(r dbq.ListClassGroupsRow) bool { return r.ID == g.ID }), err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO class_groups (id, org_id, class_id, kind, name) VALUES ($1, $2, $3, 'td', 'Forged')`,
+					db.NewID(), b.Org.ID, db.NewID())
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE class_groups SET name = 'hijack' WHERE id = $1", h.(dbq.ClassGroup).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM class_groups WHERE id = $1", h.(dbq.ClassGroup).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			Name: "class_members",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				m, _, err := seedMember(ctx, q, b)
+				return m, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				m := h.(dbq.ClassMember)
+				rows, err := dbq.New(tx).ListClassMembers(ctx, dbq.ListClassMembersParams{OrgID: m.OrgID, ClassID: m.ClassID, Status: m.Status, Lim: 100})
+				return slices.ContainsFunc(rows, func(r dbq.ListClassMembersRow) bool { return r.ID == m.ID }), err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO class_members (id, org_id, class_id, account_id) VALUES ($1, $2, $3, $4)`,
+					db.NewID(), b.Org.ID, db.NewID(), b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE class_members SET status = 'removed' WHERE id = $1", h.(dbq.ClassMember).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				// kourassa_app has no DELETE on class_members: 0 rows or a refusal.
+				tag, err := tx.Exec(ctx, "DELETE FROM class_members WHERE id = $1", h.(dbq.ClassMember).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			Name: "member_groups",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				m, g, err := seedMember(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				_, err = q.MoveMembersToGroup(ctx, dbq.MoveMembersToGroupParams{GroupID: g.ID, Kind: g.Kind, OrgID: m.OrgID, ClassID: m.ClassID, Ids: []uuid.UUID{m.ID}})
+				return m, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM member_groups WHERE member_id = $1", h.(dbq.ClassMember).ID).Scan(&n)
+				return n > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO member_groups (member_id, group_id, class_id, org_id, kind) VALUES ($1, $2, $3, $4, 'td')`,
+					db.NewID(), db.NewID(), db.NewID(), b.Org.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE member_groups SET group_id = group_id WHERE member_id = $1", h.(dbq.ClassMember).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM member_groups WHERE member_id = $1", h.(dbq.ClassMember).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			Name: "roster_imports",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				return seedRosterImport(ctx, q, b)
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				i := h.(dbq.RosterImport)
+				_, err := dbq.New(tx).GetRosterImport(ctx, dbq.GetRosterImportParams{ID: i.ID, OrgID: i.OrgID, ClassID: i.ClassID})
+				if errors.Is(err, pgx.ErrNoRows) {
+					return false, nil
+				}
+				return err == nil, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO roster_imports (id, org_id, class_id, file_id, created_by, headers, rows)
+					VALUES ($1, $2, $3, $4, $5, '[]', '[]')`, db.NewID(), b.Org.ID, db.NewID(), db.NewID(), b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE roster_imports SET state = 'discarded' WHERE id = $1", h.(dbq.RosterImport).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM roster_imports WHERE id = $1", h.(dbq.RosterImport).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			Name: "roster_entries",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				g, err := seedGroup(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				id, name := "R"+g.ID.String()[:8], "Victim Entry"
+				if err := q.CreateRosterEntry(ctx, dbq.CreateRosterEntryParams{ID: db.NewID(), OrgID: b.Org.ID, ClassID: g.ClassID, InstitutionalID: &id, Name: name, GroupIds: []uuid.UUID{g.ID}}); err != nil {
+					return nil, err
+				}
+				return g, nil
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				g := h.(dbq.ClassGroup)
+				rows, err := dbq.New(tx).ListRosterEntries(ctx, dbq.ListRosterEntriesParams{OrgID: g.OrgID, ClassID: g.ClassID, Lim: 10})
+				return len(rows) > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO roster_entries (id, org_id, class_id, institutional_id, name) VALUES ($1, $2, $3, 'X1', 'Forged')`,
+					db.NewID(), b.Org.ID, db.NewID())
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE roster_entries SET name = 'hijack' WHERE class_id = $1", h.(dbq.ClassGroup).ClassID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM roster_entries WHERE class_id = $1", h.(dbq.ClassGroup).ClassID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			Name: "files (org)",
 			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
 				return seedOrgFile(ctx, q, b)
@@ -901,6 +1039,45 @@ func TestCoursesPolicies(t *testing.T) {
 	if !testdb.IsPermissionDenied(err) {
 		t.Errorf("owner change: %v", err)
 	}
+}
+
+// seedRosterImport is a draft import of a new class of tn, on a roster file.
+func seedRosterImport(ctx context.Context, q *dbq.Queries, tn testdb.Tenant) (dbq.RosterImport, error) {
+	c, err := seedClass(ctx, q, tn)
+	if err != nil {
+		return dbq.RosterImport{}, err
+	}
+	fid := db.NewID()
+	if _, err := q.CreateFile(ctx, dbq.CreateFileParams{ID: fid, OwnerKind: "org", OrgID: &tn.Org.ID, OwnerID: tn.Professor.ID, Purpose: "roster",
+		ObjectKey: "orgs/" + tn.Org.ID.String() + "/" + fid.String(), Name: "l.csv", Mime: "text/csv", Size: 10}); err != nil {
+		return dbq.RosterImport{}, err
+	}
+	return q.CreateRosterImport(ctx, dbq.CreateRosterImportParams{ID: db.NewID(), OrgID: tn.Org.ID, ClassID: c.ID, FileID: fid, CreatedBy: tn.Professor.ID,
+		Headers: []byte(`["Nom"]`), Rows: []byte(`[["Victim"]]`)})
+}
+
+// seedGroup is a TD group of a new class of tn.
+func seedGroup(ctx context.Context, q *dbq.Queries, tn testdb.Tenant) (dbq.ClassGroup, error) {
+	c, err := seedClass(ctx, q, tn)
+	if err != nil {
+		return dbq.ClassGroup{}, err
+	}
+	return q.CreateClassGroup(ctx, dbq.CreateClassGroupParams{ID: db.NewID(), OrgID: c.OrgID, ClassID: c.ID, Kind: "td", Name: "TD1"})
+}
+
+// seedMember is an active student of the tenant's org in a class with a TD group.
+func seedMember(ctx context.Context, q *dbq.Queries, tn testdb.Tenant) (dbq.ClassMember, dbq.ClassGroup, error) {
+	g, err := seedGroup(ctx, q, tn)
+	if err != nil {
+		return dbq.ClassMember{}, g, err
+	}
+	s, err := q.CreateAccount(ctx, dbq.CreateAccountParams{ID: db.NewID(), Kind: db.RoleStudent, OrgID: &tn.Org.ID,
+		Email: "student-" + g.ID.String() + "@test", DisplayName: "Student"})
+	if err != nil {
+		return dbq.ClassMember{}, g, err
+	}
+	m, err := q.CreateClassMember(ctx, dbq.CreateClassMemberParams{ID: db.NewID(), OrgID: tn.Org.ID, ClassID: g.ClassID, AccountID: s.ID, Status: "active"})
+	return m, g, err
 }
 
 // seedClass creates a class of tn's professor in tn's org, with its course,

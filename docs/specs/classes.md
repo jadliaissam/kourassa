@@ -30,8 +30,10 @@ Audit (org set): `class.created` (meta course, semester), `class.updated` (chang
 
 ## Web
 - `/workspace/$orgId` (Classes): table (name → its page, course, semester, join code), "Nouvelle classe" dialog (name, course, semester; the settings come later on the class page), back to the list after a create. With no course yet the page says a class needs a course and links to Courses ("Nouvelle classe" disabled).
-- `/workspace/$orgId/classes/$classId[?tab=…]`: header (name, course · semester), tabs Aperçu · Étudiants · Présence · Supports · Quiz · Notes (the strip scrolls on phones; the tab is in the URL, Aperçu by default). Aperçu: the join code (large, copy, "Nouveau code" after a confirmation) and the settings form (name, course, semester; enrolment; attendance numbers and projector names; grade release), saved in place (owner rule). The other tabs are empty states until their tasks.
+- `/workspace/$orgId/classes/$classId[?tab=…]`: header (name, course · semester), tabs Aperçu · Étudiants · Présence · Supports · Quiz · Notes (the strip scrolls on phones; the tab is in the URL, Aperçu by default). Aperçu: the join code (large, copy, "Nouveau code" after a confirmation), its QR code and "Copier le lien" (owner request, Round 82; below) and the settings form (name, course, semester; enrolment; attendance numbers and projector names; grade release), saved in place (owner rule). The other tabs are empty states until their tasks.
 - The admin audit filter has a "Classes" family.
+- **Join QR code and link (Round 82):** the join card shows a QR code of the join link `<origin>/join?code=<CODE>`, with the code built in, and copies that link. Clicking the QR enlarges it (with the code and the link) to show on a projector. The renderer (`web/src/ui/QrCode.tsx`, `uqr`) is a lazy chunk (ROADMAP 2.7); the code is always dark on white (tokens `qr-light`, `qr-dark`). A new code changes the QR and the link: the old ones stop working.
+- `/join?code=` is public: it normalizes the code (upper case, the join alphabet, 8 characters) and, until the join flow (M1-T05), shows the code to keep; a missing or malformed code is explained.
 
 ## Tests
 - `internal/db/rls_test.go`: classes in the cross-tenant harness (read, insert into another org, update, delete).

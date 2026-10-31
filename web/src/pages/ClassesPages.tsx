@@ -1,10 +1,11 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
-import { useEffect, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react'
 import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
+import type { MessageKey } from '../i18n/messages'
 import { PageHeader } from '../layouts/PageHeader'
 import { buttonClasses } from '../ui/button-styles'
 import { Button } from '../ui/Button'
@@ -14,7 +15,7 @@ import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { Modal } from '../ui/Modal'
 import { Select } from '../ui/Select'
-import { SkeletonText } from '../ui/Skeleton'
+import { Skeleton, SkeletonText } from '../ui/Skeleton'
 import { Table } from '../ui/Table'
 import { Tabs } from '../ui/Tabs'
 import { useToast } from '../ui/toast-context'
@@ -24,6 +25,7 @@ import {
   classesQuery,
   classQuery,
   createClass,
+  joinUrl,
   orgYearsQuery,
   regenerateJoinCode,
   settingsOf,
@@ -32,13 +34,17 @@ import {
   type SchoolClass,
 } from '../workspace/classes-api'
 import { coursesQuery } from '../workspace/courses-api'
+import { StudentsTab } from './ClassStudents'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { myOrgsQuery } from '../workspace/workspace-api'
+
+// The QR renderer is a lazy chunk (ROADMAP 2.7).
+const QrCode = lazy(() => import('../ui/QrCode'))
 
 const listRoute = getRouteApi('/workspace/$orgId/')
 const detailRoute = getRouteApi('/workspace/$orgId/classes/$classId')
 
-/** The class page's tabs, in order; only the overview has content in M1-T02. */
+/** The class page's tabs, in order; the overview (M1-T02) and students (M1-T03) have content. */
 const CLASS_TABS = ['overview', 'students', 'attendance', 'materials', 'quizzes', 'grades'] as const
 type ClassTab = (typeof CLASS_TABS)[number]
 
@@ -286,6 +292,8 @@ export function ClassPage() {
               content:
                 id === 'overview' ? (
                   <Overview key={cls.data.id} cls={cls.data} />
+                ) : id === 'students' ? (
+                  <StudentsTab key={cls.data.id} classId={cls.data.id} />
                 ) : (
                   <div data-testid={`class-${id}-card`} className="rounded-2xl border border-border bg-surface shadow-sm">
                     <EmptyState testId={`class-${id}-empty`} icon="inbox" title={t(`class.tab.${id}`)} description={t('class.tabSoon')} />
@@ -324,10 +332,12 @@ function JoinCodeCard({ cls }: { cls: SchoolClass }) {
       toast.push({ kind: 'error', message: t(classError(err)!.key) })
     },
   })
-  const copy = async () => {
+  const [enlarged, setEnlarged] = useState(false)
+  const link = joinUrl(cls.join_code)
+  const copy = async (text: string, done: MessageKey) => {
     try {
-      await navigator.clipboard.writeText(cls.join_code)
-      toast.push({ kind: 'success', message: t('class.joinCodeCopied') })
+      await navigator.clipboard.writeText(text)
+      toast.push({ kind: 'success', message: t(done) })
     } catch {
       toast.push({ kind: 'error', message: t('class.joinCodeCopyFailed') })
     }
@@ -340,12 +350,26 @@ function JoinCodeCard({ cls }: { cls: SchoolClass }) {
       <p data-testid="class-join-code" dir="ltr" className="text-center font-mono text-3xl font-semibold tracking-[0.3em] text-accent">
         {cls.join_code}
       </p>
+      <button
+        type="button"
+        data-testid="class-join-qr-open"
+        aria-label={t('class.joinQrEnlarge')}
+        onClick={() => setEnlarged(true)}
+        className="mx-auto rounded-xl border border-border bg-qr-light p-2 transition hover:shadow-md focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none"
+      >
+        <Suspense fallback={<Skeleton testId="class-join-qr-loading" className="size-40" />}>
+          <QrCode testId="class-join-qr" value={link} label={t('class.joinQrLabel')} className="size-40" />
+        </Suspense>
+      </button>
       <p data-testid="class-join-state" className="text-sm text-fg-muted">
         {cls.join_enabled ? (cls.join_auto_approve ? t('class.joinOpenAuto') : t('class.joinOpen')) : t('class.joinClosed')}
       </p>
       <div data-testid="class-join-actions" className="flex flex-wrap gap-2">
-        <Button testId="class-join-copy" variant="secondary" size="sm" onClick={() => void copy()}>
+        <Button testId="class-join-copy" variant="secondary" size="sm" onClick={() => void copy(cls.join_code, 'class.joinCodeCopied')}>
           {t('class.joinCodeCopy')}
+        </Button>
+        <Button testId="class-join-copy-link" variant="secondary" size="sm" onClick={() => void copy(link, 'class.joinLinkCopied')}>
+          {t('class.joinLinkCopy')}
         </Button>
         <Button testId="class-join-regenerate" variant="ghost" size="sm" onClick={() => setConfirming(true)}>
           {t('class.joinCodeRegenerate')}
@@ -361,6 +385,21 @@ function JoinCodeCard({ cls }: { cls: SchoolClass }) {
         onConfirm={() => regenerate.mutate()}
         onClose={() => setConfirming(false)}
       />
+      <Modal testId="class-join-qr-modal" open={enlarged} onClose={() => setEnlarged(false)} title={t('class.joinQrTitle')} closeLabel={t('common.close')}>
+        <div data-testid="class-join-qr-modal-body" className="flex flex-col items-center gap-4 p-5">
+          <div data-testid="class-join-qr-modal-frame" className="w-full max-w-sm rounded-xl bg-qr-light p-3">
+            <Suspense fallback={<Skeleton testId="class-join-qr-modal-loading" className="aspect-square w-full" />}>
+              <QrCode testId="class-join-qr-large" value={link} label={t('class.joinQrLabel')} className="aspect-square w-full" />
+            </Suspense>
+          </div>
+          <p data-testid="class-join-qr-modal-code" dir="ltr" className="font-mono text-3xl font-semibold tracking-[0.3em] text-accent">
+            {cls.join_code}
+          </p>
+          <p data-testid="class-join-link" dir="ltr" className="break-all text-center text-sm text-fg-muted">
+            {link}
+          </p>
+        </div>
+      </Modal>
     </section>
   )
 }

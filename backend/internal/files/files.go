@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"mime"
 	"net/http"
 	"slices"
@@ -40,6 +41,10 @@ const (
 	// PurposeOrgLogo is an org's logo, set by the platform admin in the org
 	// settings and shown to the org's members.
 	PurposeOrgLogo = "org_logo"
+	// PurposeRoster is a class roster (CSV or XLSX) a professor uploads in
+	// the active org for the API to parse (M1-T08). Only the uploader reads it:
+	// it lists students' names and IDs.
+	PurposeRoster = "roster"
 )
 
 const (
@@ -53,6 +58,13 @@ const (
 	downloadCache = time.Minute
 	maxNameLen    = 255
 )
+
+// RosterMaxBytes caps a roster file whatever the org's limit: a class list
+// of a few hundred rows is tens of kilobytes.
+const RosterMaxBytes = 2 << 20
+
+// RosterTypes are the extensions a roster may have.
+var RosterTypes = []string{"csv", "xlsx"}
 
 // LogoTypes are the extensions a logo may have: raster images browsers show
 // everywhere (no SVG: it can carry script).
@@ -267,6 +279,36 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			})
 			return err
 		})
+	case PurposeRoster:
+		if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Create); err != nil {
+			return err
+		}
+		if a.Kind != db.RoleProfessor {
+			return httpx.Forbidden(authz.CodeForbidden)
+		}
+		if in.OrgID != nil && *in.OrgID != a.ActiveOrgID {
+			return httpx.BadRequest("invalid_org_id", "a roster belongs to the active org")
+		}
+		org := a.ActiveOrgID
+		err = db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
+			q := dbq.New(tx)
+			o, err := q.GetOrg(r.Context(), org)
+			if err != nil {
+				return err
+			}
+			l := s.OrgLimits(o)
+			l.MaxBytes = min(l.MaxBytes, RosterMaxBytes)
+			l.Types = RosterTypes
+			if err := l.check(ext, in.Size); err != nil {
+				return err
+			}
+			id := db.NewID()
+			f, err = q.CreateFile(r.Context(), dbq.CreateFileParams{
+				ID: id, OwnerKind: OwnerOrg, OrgID: &org, OwnerID: a.AccountID, Purpose: PurposeRoster,
+				ObjectKey: "orgs/" + org.String() + "/" + id.String(), Name: name, Mime: ContentType(ext), Size: in.Size,
+			})
+			return err
+		})
 	default:
 		return httpx.BadRequest("invalid_purpose", "unknown purpose")
 	}
@@ -284,6 +326,11 @@ func authorizeRead(a auth.Actor, f dbq.File) error {
 		// An org logo is org settings, which the platform admin manages.
 		if f.Purpose == PurposeOrgLogo && a.Kind == db.RolePlatformAdmin {
 			return authz.Authorize(a, authz.Resource{Category: authz.PlatformData}, authz.Read)
+		}
+		// A roster lists students: its uploader only (an impersonation of
+		// them reads it too).
+		if f.Purpose == PurposeRoster && f.OwnerID != a.AccountID {
+			return httpx.NotFound("not_found")
 		}
 		return authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: *f.OrgID}, authz.Read)
 	case f.OwnerKind == OwnerProfessor:
@@ -365,6 +412,25 @@ func (s *Service) CheckUploaded(ctx context.Context, f dbq.File) error {
 		return httpx.Conflict("upload_mismatch", "the stored file does not match the upload")
 	}
 	return nil
+}
+
+// Open checks f in the bucket (CheckUploaded) and streams it, cut at its
+// signed size: a consumer that parses a file on the server (a roster) reads
+// at most that many bytes.
+func (s *Service) Open(ctx context.Context, f dbq.File) (io.ReadCloser, error) {
+	if err := s.CheckUploaded(ctx, f); err != nil {
+		return nil, err
+	}
+	rc, err := s.store.Open(ctx, f.ObjectKey)
+	if errors.Is(err, ErrNotFound) {
+		return nil, httpx.Conflict("upload_missing", "the file has not been uploaded")
+	} else if err != nil {
+		return nil, err
+	}
+	return struct {
+		io.Reader
+		io.Closer
+	}{io.LimitReader(rc, f.Size), rc}, nil
 }
 
 // Usage is the storage taken by one org or one professor (uploaded files).

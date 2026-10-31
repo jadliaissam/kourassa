@@ -92,6 +92,13 @@ export const createClass = async (qc: QueryClient, input: ClassSettings) =>
 export const updateClass = async (qc: QueryClient, id: string, input: ClassSettings) =>
   saved(qc, (await api.put<{ class: SchoolClass }>(`/app/classes/${encodeURIComponent(id)}`, input)).class)
 
+/**
+ * The link a student opens to join the class, with the code built in: the
+ * join card's QR code and "copy link" share it. /join (public) reads the code
+ * from the query; the join flow behind it is M1-T05.
+ */
+export const joinUrl = (code: string, origin: string = window.location.origin) => new URL(`/join?code=${encodeURIComponent(code)}`, origin).href
+
 export const regenerateJoinCode = async (qc: QueryClient, id: string) =>
   saved(qc, (await api.post<{ class: SchoolClass }>(`/app/classes/${encodeURIComponent(id)}/join-code`)).class)
 

@@ -21,6 +21,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
 	"github.com/jadliaissam/kourassa/backend/internal/professors"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
+	"github.com/jadliaissam/kourassa/backend/internal/roster"
 )
 
 // Pinger checks the database (*pgxpool.Pool implements it).
@@ -45,6 +46,7 @@ type Services struct {
 	AdminHome  *adminhome.Service
 	Courses    *courses.Service
 	Classes    *classes.Service
+	Roster     *roster.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -93,6 +95,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Professors != nil {
 		svc.Professors.Routes(reg)
+	}
+	if svc.Roster != nil {
+		svc.Roster.Routes(reg)
 	}
 	if svc.Classes != nil {
 		svc.Classes.Routes(reg)

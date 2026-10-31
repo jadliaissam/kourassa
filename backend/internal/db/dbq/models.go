@@ -73,6 +73,27 @@ type Class struct {
 	UpdatedAt               time.Time
 }
 
+type ClassGroup struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	ClassID   uuid.UUID
+	Kind      string
+	Name      string
+	CreatedAt time.Time
+}
+
+type ClassMember struct {
+	ID            uuid.UUID
+	OrgID         uuid.UUID
+	ClassID       uuid.UUID
+	AccountID     uuid.UUID
+	Role          string
+	Status        string
+	ProfessorNote *string
+	JoinedAt      time.Time
+	UpdatedAt     time.Time
+}
+
 type Course struct {
 	ID          uuid.UUID
 	OwnerID     uuid.UUID
@@ -147,6 +168,14 @@ type Job struct {
 	UpdatedAt   time.Time
 }
 
+type MemberGroup struct {
+	MemberID uuid.UUID
+	GroupID  uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+	Kind     string
+}
+
 type Org struct {
 	ID                uuid.UUID
 	Name              string
@@ -176,6 +205,36 @@ type PasswordReset struct {
 	UsedAt      *time.Time
 	RequestedBy *uuid.UUID
 	CreatedAt   time.Time
+}
+
+type RosterEntry struct {
+	ID              uuid.UUID
+	OrgID           uuid.UUID
+	ClassID         uuid.UUID
+	ImportID        *uuid.UUID
+	InstitutionalID *string
+	Name            string
+	Email           *string
+	GroupIds        []uuid.UUID
+	ClaimedBy       *uuid.UUID
+	State           string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+type RosterImport struct {
+	ID          uuid.UUID
+	OrgID       uuid.UUID
+	ClassID     uuid.UUID
+	FileID      uuid.UUID
+	CreatedBy   uuid.UUID
+	State       string
+	Headers     []byte
+	Rows        []byte
+	Mapping     []byte
+	Summary     []byte
+	CreatedAt   time.Time
+	CommittedAt *time.Time
 }
 
 type Semester struct {

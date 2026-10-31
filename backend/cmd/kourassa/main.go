@@ -45,6 +45,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
 	"github.com/jadliaissam/kourassa/backend/internal/professors"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
+	"github.com/jadliaissam/kourassa/backend/internal/roster"
 	"github.com/jadliaissam/kourassa/backend/internal/server"
 )
 
@@ -225,7 +226,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer lockPool.Close()
-	hub := realtime.New(pool, authn, nil, realtime.Options{})
+	hub := realtime.New(pool, authn, classes.Topics(pool), realtime.Options{})
 	// The stored-event listener holds one dedicated connection (LISTEN), as
 	// the request pool's user.
 	listen := func(ctx context.Context) (*pgx.Conn, error) {
@@ -250,7 +251,7 @@ func run(ctx context.Context) error {
 	// its own, stop them too.
 	bctx, stopBackground := context.WithCancel(ctx)
 	bgDone := bg.start(bctx)
-	err = serve(ctx, ln, server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool, fs), Files: fs, Academic: academic.New(pool), Invites: invites.New(pool, invites.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, Auth: authn}), Professors: professors.New(pool), Realtime: hub, AdminHome: adminhome.New(pool, cfg.Revision, hub.Connections), Courses: courses.New(pool), Classes: classes.New(pool)}), hub.Shutdown)
+	err = serve(ctx, ln, server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool, fs), Files: fs, Academic: academic.New(pool), Invites: invites.New(pool, invites.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, Auth: authn}), Professors: professors.New(pool), Realtime: hub, AdminHome: adminhome.New(pool, cfg.Revision, hub.Connections), Courses: courses.New(pool), Classes: classes.New(pool), Roster: roster.New(pool, fs)}), hub.Shutdown)
 	stopBackground()
 	select {
 	case <-bgDone:

@@ -552,3 +552,26 @@ func TestRevalidationDoesNotSlideTheSession(t *testing.T) {
 		t.Errorf("the socket slid the session: %v -> %v", before, after)
 	}
 }
+
+// A membership change whose new topics cannot be read closes the socket for a
+// resync: keeping the old topics could keep a removed member subscribed.
+func TestMembershipChangeWithoutTopicsResyncs(t *testing.T) {
+	var fail atomic.Bool
+	topics := func(_ context.Context, a auth.Actor) ([]string, error) {
+		if fail.Load() {
+			return nil, errors.New("database down")
+		}
+		return []string{realtime.UserTopic(a.AccountID), "class:one"}, nil
+	}
+	f := newFixture(t, topics, realtime.Options{}, nil)
+	f.listen(t, f.connectConfig)
+	ws := f.connect(t, f.world.ProfA)
+	fail.Store(true)
+	f.emit(t, [2]string{realtime.UserTopic(f.world.A.Professor.ID), realtime.MembershipChanged})
+	if e := read(t, ws); e.Type != realtime.MembershipChanged {
+		t.Fatalf("got %+v", e)
+	}
+	if c := closedWith(t, ws); c != realtime.CloseResync {
+		t.Errorf("close code %d, want %d", c, realtime.CloseResync)
+	}
+}

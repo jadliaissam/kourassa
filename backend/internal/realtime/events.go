@@ -409,8 +409,13 @@ func (c *conn) pumpOnce() (more bool, err error) {
 			return false, nil
 		}
 	}
+	resubscribe := false
+	own := UserTopic(c.actor().AccountID)
 	for _, o := range out {
 		var b []byte
+		if !o.resync && o.e.Type == MembershipChanged && o.topic == own {
+			resubscribe = true
+		}
 		if o.resync {
 			b, _ = json.Marshal(Envelope{V: ProtocolVersion, Type: "resync", Topic: o.topic, Seq: o.e.Seq, TS: c.hub.now().UTC()})
 		} else {
@@ -419,6 +424,15 @@ func (c *conn) pumpOnce() (more bool, err error) {
 		if !c.sendStored(b) {
 			return false, nil
 		}
+	}
+	if resubscribe {
+		// After the event went out; not on the pump goroutine, which a
+		// resubscription waits on.
+		go func() {
+			ctx, cancel := context.WithTimeout(c.ctx, c.hub.opts.HandlerTimeout)
+			defer cancel()
+			c.revalidate(ctx, true)
+		}()
 	}
 	if topic == "" {
 		return false, nil

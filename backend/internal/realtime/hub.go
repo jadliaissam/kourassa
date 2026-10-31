@@ -93,6 +93,12 @@ func UserTopics(_ context.Context, a auth.Actor) ([]string, error) {
 	return []string{UserTopic(a.AccountID)}, nil
 }
 
+// MembershipChanged is the stored event type, on an account's user: topic,
+// that makes its connections recompute their topics (a class membership
+// changed: removed, joined, approved). It travels like any stored event, so
+// every instance's connections see it.
+const MembershipChanged = "membership.changed"
+
 // UserTopic is the topic of one account's own events.
 func UserTopic(id uuid.UUID) string { return "user:" + id.String() }
 

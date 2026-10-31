@@ -37,7 +37,11 @@ type fixture struct {
 func newFixture(t *testing.T) fixture {
 	t.Helper()
 	owner, api := testdb.NewAPI(t)
-	svc := auth.New(config.Default(), api)
+	return newFixtureWith(t, owner, api, auth.New(config.Default(), api))
+}
+
+func newFixtureWith(t *testing.T, owner, api *pgxpool.Pool, svc *auth.Service) fixture {
+	t.Helper()
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, svc)
 	reg.Handle("POST /app/me/active-org", authz.Professor, svc.HandleSwitchOrg)

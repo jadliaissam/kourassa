@@ -179,4 +179,18 @@ func TestPresignedGetAndExpiry(t *testing.T) {
 	if _, err := s.Stat(context.Background(), key+"-missing"); !errors.Is(err, ErrNotFound) {
 		t.Errorf("stat of a missing key: %v", err)
 	}
+
+	// The API reads an object itself (a roster).
+	rc, err := s.Open(context.Background(), key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, _ := io.ReadAll(rc)
+	rc.Close()
+	if string(got) != string(body) {
+		t.Errorf("open read %q", got)
+	}
+	if _, err := s.Open(context.Background(), key+"-missing"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("open of a missing key: %v", err)
+	}
 }

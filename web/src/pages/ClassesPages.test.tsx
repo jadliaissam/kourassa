@@ -96,6 +96,8 @@ test('the class page: tabs in the URL, settings saved in place, a new join code'
   expect(tabs.map((t) => t.textContent)).toEqual(['Aperçu', 'Étudiants', 'Présence', 'Supports', 'Quiz', 'Notes'])
   expect(screen.getByTestId('class-join-code')).toHaveTextContent('ABCD2345')
   expect(screen.getByTestId('class-join-state')).toHaveTextContent('avec validation')
+  // The join QR code: the join link with the code built in (lazy chunk).
+  expect(await screen.findByTestId('class-join-qr')).toHaveAttribute('data-value', `${location.origin}/join?code=ABCD2345`)
   await screen.findByTestId('class-course-option-algo')
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
@@ -152,4 +154,28 @@ test('an emptied number field is an error, not a silent 0', async () => {
   fireEvent.click(screen.getByTestId('class-save'))
   await waitFor(() => expect(calls('PUT /app/classes/k')).toHaveLength(1))
   expect(JSON.parse(String(calls('PUT /app/classes/k')[0]![1]!.body))).toMatchObject({ title: 'L3 bis', default_late_after_minutes: 0 })
+})
+
+test('the join QR code enlarges, and the join link copies', async () => {
+  classesBackend([cls({ id: 'k', title: 'L3 Info' })])
+  const writeText = vi.fn<(s: string) => Promise<void>>(async () => {})
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true })
+  renderApp('/workspace/org-a/classes/k')
+  fireEvent.click(await screen.findByTestId('class-join-qr-open'))
+  expect(await screen.findByTestId('class-join-qr-large')).toHaveAttribute('data-value', `${location.origin}/join?code=ABCD2345`)
+  expect(screen.getByTestId('class-join-link')).toHaveTextContent('/join?code=ABCD2345')
+  fireEvent.click(screen.getByTestId('class-join-qr-modal-close'))
+  fireEvent.click(screen.getByTestId('class-join-copy-link'))
+  expect(await screen.findByText('Lien copié.')).toBeInTheDocument()
+  expect(writeText).toHaveBeenCalledWith(`${location.origin}/join?code=ABCD2345`)
+})
+
+test('the join link: the code from the query, normalized; a bad one is explained', async () => {
+  fakeApi()
+  const { unmount } = renderApp('/join?code=abcd2345')
+  expect(await screen.findByTestId('join-code')).toHaveTextContent('ABCD2345')
+  unmount()
+  renderApp('/join?code=O0O0')
+  expect(await screen.findByTestId('join-subtitle')).toHaveTextContent('pas de code valide')
+  expect(screen.queryByTestId('join-code')).not.toBeInTheDocument()
 })
