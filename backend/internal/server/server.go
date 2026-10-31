@@ -22,6 +22,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/invites"
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
 	"github.com/jadliaissam/kourassa/backend/internal/professors"
+	"github.com/jadliaissam/kourassa/backend/internal/profiles"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 	"github.com/jadliaissam/kourassa/backend/internal/roster"
 )
@@ -51,6 +52,7 @@ type Services struct {
 	Roster     *roster.Service
 	Attendance *attendance.Service
 	Feedback   *feedback.Service
+	Profiles   *profiles.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -108,6 +110,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Feedback != nil {
 		svc.Feedback.Routes(reg)
+	}
+	if svc.Profiles != nil {
+		svc.Profiles.Routes(reg)
 	}
 	if svc.Roster != nil {
 		svc.Roster.Routes(reg)

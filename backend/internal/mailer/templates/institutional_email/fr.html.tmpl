@@ -1,0 +1,10 @@
+{{define "title"}}Confirmez votre adresse institutionnelle{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">Bonjour,</p>
+<p style="margin:0 0 8px;">Pour ajouter cette adresse à votre profil Kourassa, saisissez ce code :</p>
+<p style="margin:0 0 24px;font-size:32px;font-weight:bold;letter-spacing:8px;color:#5b4ee6;" dir="ltr">{{.Data.code}}</p>
+<p style="margin:0;font-size:14px;color:#4b5563;">Le code est valable {{.Data.minutes}} minutes.</p>
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce qu'un étudiant a ajouté cette adresse à son profil Kourassa. Si ce n'est pas vous, ignorez-le : l'adresse ne sera pas ajoutée.
+{{- end}}
