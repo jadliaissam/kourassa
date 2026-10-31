@@ -262,7 +262,19 @@ const workspaceOrgRoute = createRoute({
 const workspaceClassesRoute = createRoute({
   getParentRoute: () => workspaceOrgRoute,
   path: '/',
-  component: lazyRouteComponent(() => import('./pages/WorkspacePages'), 'ClassesPage'),
+  component: lazyRouteComponent(() => import('./pages/ClassesPages'), 'ClassesPage'),
+})
+
+const CLASS_TABS = ['overview', 'students', 'attendance', 'materials', 'quizzes', 'grades'] as const
+type ClassTabSearch = (typeof CLASS_TABS)[number]
+
+const workspaceClassRoute = createRoute({
+  getParentRoute: () => workspaceOrgRoute,
+  path: 'classes/$classId',
+  validateSearch: (search: Record<string, unknown>): { tab?: ClassTabSearch } => ({
+    tab: CLASS_TABS.includes(search.tab as ClassTabSearch) && search.tab !== 'overview' ? (search.tab as ClassTabSearch) : undefined,
+  }),
+  component: lazyRouteComponent(() => import('./pages/ClassesPages'), 'ClassPage'),
 })
 
 const workspaceCoursesRoute = createRoute({
@@ -330,7 +342,7 @@ const routeTree = rootRoute.addChildren([
   accountRoute,
   workspaceRoute.addChildren([
     workspaceIndexRoute,
-    workspaceOrgRoute.addChildren([workspaceClassesRoute, workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute])]),
+    workspaceOrgRoute.addChildren([workspaceClassesRoute, workspaceClassRoute, workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute])]),
   ]),
   ...devRoutes,
 ])

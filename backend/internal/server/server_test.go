@@ -14,6 +14,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
+	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/courses"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
@@ -136,7 +137,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 	svc := auth.New(config.Default(), api)
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, svc)
-	Routes(reg, config.Default(), api, Services{Auth: svc, Orgs: orgs.New(api, files.New(api, nil, files.Limits{})), Files: files.New(api, nil, files.Limits{}), Academic: academic.New(api), Invites: invites.New(api, invites.Config{BaseURL: config.Default().PublicBaseURL, Auth: svc}), Professors: professors.New(api), Realtime: realtime.New(api, svc, nil, realtime.Options{}), AdminHome: adminhome.New(api, "test", nil), Courses: courses.New(api)})
+	Routes(reg, config.Default(), api, Services{Auth: svc, Orgs: orgs.New(api, files.New(api, nil, files.Limits{})), Files: files.New(api, nil, files.Limits{}), Academic: academic.New(api), Invites: invites.New(api, invites.Config{BaseURL: config.Default().PublicBaseURL, Auth: svc}), Professors: professors.New(api), Realtime: realtime.New(api, svc, nil, realtime.Options{}), AdminHome: adminhome.New(api, "test", nil), Courses: courses.New(api), Classes: classes.New(api)})
 	world := authztest.NewWorld(t, svc, owner)
 	if n := authztest.CheckRegistry(t, mux, world, reg.Routes()); n < 1 {
 		t.Fatalf("checked %d routes", n)
@@ -171,7 +172,10 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"GET /app/admin/home": authz.Platform,
 		"GET /app/courses":    authz.Professor, "POST /app/courses": authz.Professor,
 		"GET /app/courses/{id}": authz.Professor, "PUT /app/courses/{id}": authz.Professor,
-		"POST /app/auth/reauth": authz.Self, "POST /app/admin/impersonations": authz.Platform,
+		"GET /app/classes": authz.Professor, "POST /app/classes": authz.Professor,
+		"GET /app/classes/{id}": authz.Professor, "PUT /app/classes/{id}": authz.Professor,
+		"POST /app/classes/{id}/join-code": authz.Professor,
+		"POST /app/auth/reauth":            authz.Self, "POST /app/admin/impersonations": authz.Platform,
 		"POST /app/auth/impersonation/stop": authz.Self,
 		"GET /app/ws":                       authz.Self,
 	}

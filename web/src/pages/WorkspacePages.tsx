@@ -1,15 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
-import { getRouteApi, Link } from '@tanstack/react-router'
+import { Link } from '@tanstack/react-router'
 import { SignedInShell } from '../app/SignedInShell'
 import { useI18n } from '../i18n/i18n-context'
 import { PageHeader } from '../layouts/PageHeader'
 import { buttonClasses } from '../ui/button-styles'
 import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
-import { ProfessorShell } from '../workspace/ProfessorShell'
 import { myOrgsQuery } from '../workspace/workspace-api'
-
-const orgRoute = getRouteApi('/workspace/$orgId')
 
 /**
  * /workspace when no org is active yet: the professor belongs to several (pick
@@ -45,22 +42,5 @@ export function WorkspaceHomePage() {
         </>
       )}
     </SignedInShell>
-  )
-}
-
-function useOrgName(orgId: string): string | undefined {
-  return useQuery(myOrgsQuery).data?.find((o) => o.id === orgId)?.name
-}
-
-export function ClassesPage() {
-  const { t } = useI18n()
-  const { orgId } = orgRoute.useParams()
-  return (
-    <ProfessorShell orgId={orgId} active="classes">
-      <PageHeader testId="classes-header" title={t('workspace.classes.title')} description={useOrgName(orgId)} />
-      <div data-testid="classes-card" className="rounded-2xl border border-border bg-surface shadow-sm">
-        <EmptyState testId="classes-empty" icon="classes" title={t('workspace.classes.empty')} description={t('workspace.classes.emptyHint')} />
-      </div>
-    </ProfessorShell>
   )
 }

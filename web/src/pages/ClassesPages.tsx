@@ -1,0 +1,485 @@
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
+import { useEffect, useState, type FormEvent } from 'react'
+import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
+import { isApiError } from '../api/client'
+import { errorMessageKey } from '../api/messages'
+import { useI18n } from '../i18n/i18n-context'
+import { PageHeader } from '../layouts/PageHeader'
+import { buttonClasses } from '../ui/button-styles'
+import { Button } from '../ui/Button'
+import { Checkbox } from '../ui/Checkbox'
+import { EmptyState } from '../ui/EmptyState'
+import { Icon } from '../ui/Icon'
+import { Input } from '../ui/Input'
+import { Modal } from '../ui/Modal'
+import { Select } from '../ui/Select'
+import { SkeletonText } from '../ui/Skeleton'
+import { Table } from '../ui/Table'
+import { Tabs } from '../ui/Tabs'
+import { useToast } from '../ui/toast-context'
+import {
+  CLASS_DEFAULTS,
+  classError,
+  classesQuery,
+  classQuery,
+  createClass,
+  orgYearsQuery,
+  regenerateJoinCode,
+  settingsOf,
+  updateClass,
+  type ClassSettings,
+  type SchoolClass,
+} from '../workspace/classes-api'
+import { coursesQuery } from '../workspace/courses-api'
+import { ProfessorShell } from '../workspace/ProfessorShell'
+import { myOrgsQuery } from '../workspace/workspace-api'
+
+const listRoute = getRouteApi('/workspace/$orgId/')
+const detailRoute = getRouteApi('/workspace/$orgId/classes/$classId')
+
+/** The class page's tabs, in order; only the overview has content in M1-T02. */
+const CLASS_TABS = ['overview', 'students', 'attendance', 'materials', 'quizzes', 'grades'] as const
+type ClassTab = (typeof CLASS_TABS)[number]
+
+type FieldError = ReturnType<typeof classError>
+
+type NumField = 'default_session_minutes' | 'default_late_after_minutes' | 'qr_step_seconds'
+
+/** The settings' number fields, their bounds (the server's) and messages. */
+const NUM_FIELDS = {
+  default_session_minutes: { min: 10, max: 480, error: 'class.error.sessionMinutes' },
+  default_late_after_minutes: { min: 0, max: 120, error: 'class.error.lateAfter' },
+  qr_step_seconds: { min: 10, max: 120, error: 'class.error.qrStep' },
+} as const
+
+/** Title, course and semester: the create dialog and the settings form share them. */
+function LinkFields({ testId, value, onChange, error }: { testId: string; value: ClassSettings; onChange: (v: ClassSettings) => void; error: FieldError }) {
+  const { t } = useI18n()
+  const courses = useInfiniteQuery(coursesQuery)
+  const years = useQuery(orgYearsQuery)
+  // Every course is offered (a professor has few): the next pages load in turn.
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = courses
+  useEffect(() => {
+    if (hasNextPage && !isFetchingNextPage) void fetchNextPage()
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
+  const fieldError = (f: keyof ClassSettings) => (error?.field === f ? t(error.key) : undefined)
+  const courseOptions = (courses.data?.pages.flatMap((p) => p.courses) ?? []).map((c) => ({ value: c.id, label: c.title }))
+  const semesterOptions = (years.data ?? []).flatMap((y) => y.semesters.map((s) => ({ value: s.id, label: `${y.label} · ${s.label}` })))
+  return (
+    <>
+      <Input
+        testId={`${testId}-title`}
+        label={t('class.field.title')}
+        hint={t('class.field.titleHint')}
+        required
+        maxLength={200}
+        value={value.title}
+        error={fieldError('title')}
+        onChange={(e) => onChange({ ...value, title: e.target.value })}
+      />
+      <Select
+        testId={`${testId}-course`}
+        label={t('class.field.course')}
+        required
+        placeholder={t('class.field.coursePick')}
+        value={value.course_id}
+        error={fieldError('course_id')}
+        onChange={(e) => onChange({ ...value, course_id: e.target.value })}
+        options={courseOptions}
+      />
+      <Select
+        testId={`${testId}-semester`}
+        label={t('class.field.semester')}
+        hint={semesterOptions.length === 0 && years.isSuccess ? t('class.field.noSemester') : undefined}
+        required
+        placeholder={t('class.field.semesterPick')}
+        value={value.semester_id}
+        error={fieldError('semester_id')}
+        onChange={(e) => onChange({ ...value, semester_id: e.target.value })}
+        options={semesterOptions}
+      />
+    </>
+  )
+}
+
+export function ClassesPage() {
+  const { t } = useI18n()
+  const { orgId } = listRoute.useParams()
+  const classes = useInfiniteQuery(classesQuery)
+  const courses = useInfiniteQuery(coursesQuery)
+  const orgName = useQuery(myOrgsQuery).data?.find((o) => o.id === orgId)?.name
+  const [creating, setCreating] = useState(false)
+  const rows = classes.data?.pages.flatMap((p) => p.classes) ?? []
+  // A class needs a course: until one exists, the page points to the courses.
+  const noCourse = courses.isSuccess && courses.data.pages[0]?.courses.length === 0
+
+  return (
+    <ProfessorShell orgId={orgId} active="classes">
+      <PageHeader
+        testId="classes-header"
+        title={t('workspace.classes.title')}
+        description={orgName}
+        actions={
+          <Button testId="classes-new" disabled={noCourse} onClick={() => setCreating(true)}>
+            <Icon testId="classes-new-icon" name="plus" className="size-4" />
+            {t('class.new')}
+          </Button>
+        }
+      />
+      {classes.isPending ? (
+        <SkeletonText testId="classes-loading" lines={4} />
+      ) : classes.isError ? (
+        <FormError testId="classes-error" message={t(errorMessageKey(classes.error))} />
+      ) : (
+        <Table<SchoolClass>
+          testId="classes-table"
+          caption={t('workspace.classes.title')}
+          rows={rows}
+          rowKey={(c) => c.id}
+          empty={
+            <EmptyState
+              testId="classes-empty"
+              icon="classes"
+              title={t('workspace.classes.empty')}
+              description={noCourse ? t('class.needCourse') : t('workspace.classes.emptyHint')}
+              action={
+                noCourse ? (
+                  <Link data-testid="classes-to-courses" to="/workspace/$orgId/courses" params={{ orgId }} className={buttonClasses('secondary', 'sm')}>
+                    {t('course.new')}
+                  </Link>
+                ) : undefined
+              }
+            />
+          }
+          columns={[
+            {
+              key: 'title',
+              header: t('class.field.title'),
+              cell: (c) => (
+                <Link
+                  data-testid={`classes-link-${c.id}`}
+                  to="/workspace/$orgId/classes/$classId"
+                  params={{ orgId, classId: c.id }}
+                  className="font-medium text-fg transition-colors duration-150 hover:text-accent motion-reduce:transition-none"
+                >
+                  {c.title}
+                </Link>
+              ),
+            },
+            { key: 'course', header: t('class.field.course'), cell: (c) => <span data-testid={`classes-course-${c.id}`}>{c.course_title}</span> },
+            { key: 'semester', header: t('class.field.semester'), cell: (c) => <span data-testid={`classes-semester-${c.id}`}>{c.semester_label}</span> },
+            {
+              key: 'code',
+              header: t('class.joinCode'),
+              cell: (c) => (
+                <code data-testid={`classes-code-${c.id}`} dir="ltr" className="font-mono text-sm tracking-widest">
+                  {c.join_code}
+                </code>
+              ),
+            },
+          ]}
+        />
+      )}
+      {classes.hasNextPage && (
+        <div data-testid="classes-more" className="mt-4 flex justify-center">
+          <Button testId="classes-load-more" variant="secondary" loading={classes.isFetchingNextPage} onClick={() => void classes.fetchNextPage()}>
+            {t('orgs.loadMore')}
+          </Button>
+        </div>
+      )}
+      <CreateClassModal orgId={orgId} open={creating} onClose={() => setCreating(false)} />
+    </ProfessorShell>
+  )
+}
+
+function CreateClassModal({ orgId, open, onClose }: { orgId: string; open: boolean; onClose: () => void }) {
+  const { t } = useI18n()
+  const queryClient = useQueryClient()
+  const navigate = useNavigate()
+  const toast = useToast()
+  const blank = (): ClassSettings => ({ title: '', course_id: '', semester_id: '', ...CLASS_DEFAULTS })
+  const [draft, setDraft] = useState<ClassSettings>(blank)
+  const create = useMutation({
+    mutationFn: () => createClass(queryClient, draft),
+    // Owner rule: after a create, the list without filters.
+    onSuccess: () => {
+      toast.push({ kind: 'success', message: t('class.created') })
+      close()
+      void navigate({ to: '/workspace/$orgId', params: { orgId } })
+    },
+  })
+  const err = classError(create.error)
+
+  function close() {
+    setDraft(blank())
+    create.reset()
+    onClose()
+  }
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (!create.isPending) create.mutate()
+  }
+
+  return (
+    <Modal
+      testId="class-create"
+      open={open}
+      onClose={close}
+      title={t('class.new')}
+      closeLabel={t('common.close')}
+      footer={
+        <>
+          <Button testId="class-create-cancel" variant="ghost" onClick={close}>
+            {t('common.cancel')}
+          </Button>
+          <Button testId="class-create-submit" type="submit" form="class-create-form" loading={create.isPending}>
+            {t('common.create')}
+          </Button>
+        </>
+      }
+    >
+      <form id="class-create-form" data-testid="class-create-form" onSubmit={submit} className="flex flex-col gap-4">
+        <LinkFields testId="class-new" value={draft} onChange={setDraft} error={err} />
+        <p data-testid="class-create-hint" className="text-sm text-fg-muted">
+          {t('class.createHint')}
+        </p>
+        {err && err.field === null && <FormError testId="class-create-error" message={t(err.key)} />}
+      </form>
+    </Modal>
+  )
+}
+
+export function ClassPage() {
+  const { t } = useI18n()
+  const { orgId, classId } = detailRoute.useParams()
+  const tab: ClassTab = detailRoute.useSearch().tab ?? 'overview'
+  const navigate = useNavigate()
+  const cls = useQuery(classQuery(classId))
+  return (
+    <ProfessorShell orgId={orgId} active="classes">
+      <BackLink testId="class-back" to="/workspace/$orgId" params={{ orgId }}>
+        {t('workspace.classes.title')}
+      </BackLink>
+      {cls.isPending ? (
+        <SkeletonText testId="class-loading" lines={4} />
+      ) : cls.isError ? (
+        isApiError(cls.error) && cls.error.status === 404 ? (
+          <EmptyState testId="class-missing" icon="classes" title={t('class.missing')} />
+        ) : (
+          <FormError testId="class-error" message={t(errorMessageKey(cls.error))} />
+        )
+      ) : (
+        <>
+          <PageHeader testId="class-header" title={cls.data.title} description={`${cls.data.course_title} · ${cls.data.semester_label}`} />
+          <Tabs
+            testId="class-tabs"
+            label={t('class.tabs')}
+            value={tab}
+            onChange={(id) =>
+              void navigate({ to: '/workspace/$orgId/classes/$classId', params: { orgId, classId }, search: { tab: id === 'overview' ? undefined : (id as ClassTab) }, replace: true })
+            }
+            tabs={CLASS_TABS.map((id) => ({
+              id,
+              label: t(`class.tab.${id}`),
+              content:
+                id === 'overview' ? (
+                  <Overview key={cls.data.id} cls={cls.data} />
+                ) : (
+                  <div data-testid={`class-${id}-card`} className="rounded-2xl border border-border bg-surface shadow-sm">
+                    <EmptyState testId={`class-${id}-empty`} icon="inbox" title={t(`class.tab.${id}`)} description={t('class.tabSoon')} />
+                  </div>
+                ),
+            }))}
+          />
+        </>
+      )}
+    </ProfessorShell>
+  )
+}
+
+function Overview({ cls }: { cls: SchoolClass }) {
+  return (
+    <div data-testid="class-overview" className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+      <JoinCodeCard cls={cls} />
+      <SettingsForm cls={cls} />
+    </div>
+  )
+}
+
+function JoinCodeCard({ cls }: { cls: SchoolClass }) {
+  const { t } = useI18n()
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const [confirming, setConfirming] = useState(false)
+  const regenerate = useMutation({
+    mutationFn: () => regenerateJoinCode(queryClient, cls.id),
+    onSuccess: () => {
+      setConfirming(false)
+      toast.push({ kind: 'success', message: t('class.joinCodeRegenerated') })
+    },
+    onError: (err) => {
+      setConfirming(false)
+      toast.push({ kind: 'error', message: t(classError(err)!.key) })
+    },
+  })
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(cls.join_code)
+      toast.push({ kind: 'success', message: t('class.joinCodeCopied') })
+    } catch {
+      toast.push({ kind: 'error', message: t('class.joinCodeCopyFailed') })
+    }
+  }
+  return (
+    <section data-testid="class-join" aria-labelledby="class-join-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm">
+      <h2 id="class-join-title" data-testid="class-join-title" className="text-base font-semibold">
+        {t('class.joinCode')}
+      </h2>
+      <p data-testid="class-join-code" dir="ltr" className="text-center font-mono text-3xl font-semibold tracking-[0.3em] text-accent">
+        {cls.join_code}
+      </p>
+      <p data-testid="class-join-state" className="text-sm text-fg-muted">
+        {cls.join_enabled ? (cls.join_auto_approve ? t('class.joinOpenAuto') : t('class.joinOpen')) : t('class.joinClosed')}
+      </p>
+      <div data-testid="class-join-actions" className="flex flex-wrap gap-2">
+        <Button testId="class-join-copy" variant="secondary" size="sm" onClick={() => void copy()}>
+          {t('class.joinCodeCopy')}
+        </Button>
+        <Button testId="class-join-regenerate" variant="ghost" size="sm" onClick={() => setConfirming(true)}>
+          {t('class.joinCodeRegenerate')}
+        </Button>
+      </div>
+      <ConfirmModal
+        testId="class-join-confirm"
+        open={confirming}
+        title={t('class.joinCodeRegenerate')}
+        body={t('class.joinCodeRegenerateBody')}
+        confirmLabel={t('class.joinCodeRegenerate')}
+        pending={regenerate.isPending}
+        onConfirm={() => regenerate.mutate()}
+        onClose={() => setConfirming(false)}
+      />
+    </section>
+  )
+}
+
+function SettingsForm({ cls }: { cls: SchoolClass }) {
+  const { t } = useI18n()
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const saved = settingsOf(cls)
+  const [draft, setDraft] = useState(saved)
+  const dirty = JSON.stringify(draft) !== JSON.stringify(saved)
+  // Owner rule: after an edit, the item's detail page (this one).
+  const save = useMutation({
+    mutationFn: () => updateClass(queryClient, cls.id, draft),
+    onSuccess: (c) => {
+      setDraft(settingsOf(c))
+      setNumText({})
+      toast.push({ kind: 'success', message: t('class.saved') })
+    },
+  })
+  const err = classError(save.error)
+  // The number fields as typed: an emptied field is an error, never a silent 0.
+  const [numText, setNumText] = useState<Partial<Record<NumField, string>>>({})
+  const [numError, setNumError] = useState<NumField | null>(null)
+  const fieldError = (f: keyof ClassSettings) =>
+    numError === f ? t(NUM_FIELDS[f as NumField].error) : err?.field === f ? t(err.key) : undefined
+  const num = (f: NumField) => (
+    <Input
+      testId={`class-${f.replaceAll('_', '-')}`}
+      label={t(`class.field.${f}`)}
+      type="number"
+      inputMode="numeric"
+      min={NUM_FIELDS[f].min}
+      max={NUM_FIELDS[f].max}
+      required
+      value={numText[f] ?? String(draft[f])}
+      error={fieldError(f)}
+      onChange={(e) => {
+        const text = e.target.value
+        setNumText({ ...numText, [f]: text })
+        setNumError(null)
+        if (/^\d+$/.test(text)) setDraft({ ...draft, [f]: Number(text) })
+      }}
+    />
+  )
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    const bad = (Object.keys(NUM_FIELDS) as NumField[]).find((f) => {
+      const text = numText[f]
+      return text !== undefined && (!/^\d+$/.test(text) || Number(text) < NUM_FIELDS[f].min || Number(text) > NUM_FIELDS[f].max)
+    })
+    if (bad) return setNumError(bad)
+    if (dirty && !save.isPending) save.mutate()
+  }
+
+  return (
+    <form data-testid="class-form" onSubmit={submit} className="flex flex-col gap-5 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+      <h2 data-testid="class-form-title" className="text-base font-semibold">
+        {t('class.settings')}
+      </h2>
+      <LinkFields testId="class" value={draft} onChange={setDraft} error={err} />
+      <fieldset data-testid="class-join-settings" className="flex flex-col gap-3">
+        <legend data-testid="class-join-settings-legend" className="mb-2 text-sm font-medium">
+          {t('class.joinSettings')}
+        </legend>
+        <Checkbox testId="class-join-enabled" label={t('class.field.join_enabled')} checked={draft.join_enabled} onChange={(e) => setDraft({ ...draft, join_enabled: e.target.checked })} />
+        <Checkbox
+          testId="class-join-auto-approve"
+          label={t('class.field.join_auto_approve')}
+          hint={t('class.field.join_auto_approveHint')}
+          checked={draft.join_auto_approve}
+          onChange={(e) => setDraft({ ...draft, join_auto_approve: e.target.checked })}
+        />
+      </fieldset>
+      <fieldset data-testid="class-attendance-settings" className="flex flex-col gap-3">
+        <legend data-testid="class-attendance-settings-legend" className="mb-2 text-sm font-medium">
+          {t('class.attendanceSettings')}
+        </legend>
+        <div data-testid="class-attendance-numbers" className="grid gap-4 sm:grid-cols-3">
+          {num('default_session_minutes')}
+          {num('default_late_after_minutes')}
+          {num('qr_step_seconds')}
+        </div>
+        <Checkbox
+          testId="class-projector-show-names"
+          label={t('class.field.projector_show_names')}
+          checked={draft.projector_show_names}
+          onChange={(e) => setDraft({ ...draft, projector_show_names: e.target.checked })}
+        />
+      </fieldset>
+      <Select
+        testId="class-grade-release"
+        label={t('class.field.grade_release')}
+        value={draft.grade_release}
+        onChange={(e) => setDraft({ ...draft, grade_release: e.target.value as ClassSettings['grade_release'] })}
+        options={[
+          { value: 'manual', label: t('class.gradeRelease.manual') },
+          { value: 'auto', label: t('class.gradeRelease.auto') },
+        ]}
+      />
+      {err && err.field === null && <FormError testId="class-save-error" message={t(err.key)} />}
+      <div data-testid="class-actions" className="flex justify-end gap-2">
+        <Button
+          testId="class-reset"
+          variant="ghost"
+          disabled={!dirty || save.isPending}
+          onClick={() => {
+            setDraft(saved)
+            setNumText({})
+            setNumError(null)
+          }}
+        >
+          {t('common.cancel')}
+        </Button>
+        <Button testId="class-save" type="submit" disabled={!dirty} loading={save.isPending}>
+          {t('common.save')}
+        </Button>
+      </div>
+    </form>
+  )
+}

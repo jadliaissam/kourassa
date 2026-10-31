@@ -1,0 +1,480 @@
+// Package classes serves a professor's classes in their active org (M1-T02):
+// the class (linked to one of their courses and a semester of the org), its
+// settings, its join code, and the read-only predicate later write paths
+// share. Spec: docs/specs/classes.md.
+package classes
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jadliaissam/kourassa/backend/internal/audit"
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+)
+
+const (
+	// PageSize bounds one page of the list.
+	PageSize    = 50
+	maxTitleLen = 200
+	// JoinCodeAlphabet has no 0/O, 1/I: codes are typed from a projector.
+	JoinCodeAlphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+	joinCodeLen      = 8
+)
+
+// Service serves the class routes on the request pool.
+type Service struct {
+	pool *pgxpool.Pool
+}
+
+// New returns a Service on pool, the request pool.
+func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
+
+// Routes registers the professor's class routes.
+func (s *Service) Routes(reg *authz.Registry) {
+	reg.Handle("GET /app/classes", authz.Professor, s.run(authz.Read, s.list))
+	reg.Handle("POST /app/classes", authz.Professor, s.run(authz.Create, s.create))
+	reg.Handle("GET /app/classes/{id}", authz.Professor, s.run(authz.Read, s.get))
+	reg.Handle("PUT /app/classes/{id}", authz.Professor, s.run(authz.Update, s.update))
+	reg.Handle("POST /app/classes/{id}/join-code", authz.Professor, s.run(authz.Update, s.regenerate))
+}
+
+// Settings are the class's editable settings (ROADMAP 2.6).
+type Settings struct {
+	Title                   string    `json:"title"`
+	CourseID                uuid.UUID `json:"course_id"`
+	SemesterID              uuid.UUID `json:"semester_id"`
+	JoinEnabled             bool      `json:"join_enabled"`
+	JoinAutoApprove         bool      `json:"join_auto_approve"`
+	ProjectorShowNames      bool      `json:"projector_show_names"`
+	DefaultSessionMinutes   int32     `json:"default_session_minutes"`
+	DefaultLateAfterMinutes int32     `json:"default_late_after_minutes"`
+	QrStepSeconds           int32     `json:"qr_step_seconds"`
+	GradeRelease            string    `json:"grade_release"`
+}
+
+// View is a class as the API returns it.
+type View struct {
+	ID uuid.UUID `json:"id"`
+	Settings
+	CourseTitle   string     `json:"course_title"`
+	SemesterLabel string     `json:"semester_label"`
+	JoinCode      string     `json:"join_code"`
+	ArchivedAt    *time.Time `json:"archived_at"`
+	CreatedAt     time.Time  `json:"created_at"`
+	UpdatedAt     time.Time  `json:"updated_at"`
+}
+
+func settingsOf(c dbq.Class) Settings {
+	return Settings{c.Title, c.CourseID, c.SemesterID, c.JoinEnabled, c.JoinAutoApprove, c.ProjectorShowNames,
+		c.DefaultSessionMinutes, c.DefaultLateAfterMinutes, c.QrStepSeconds, c.GradeRelease}
+}
+
+func view(c dbq.Class, course, semester string) View {
+	return View{c.ID, settingsOf(c), course, semester, c.JoinCode, c.ArchivedAt, c.CreatedAt, c.UpdatedAt}
+}
+
+// Defaults are the settings a new class starts with (ROADMAP 2.6).
+func Defaults() Settings {
+	return Settings{JoinEnabled: true, ProjectorShowNames: true, DefaultSessionMinutes: 120, DefaultLateAfterMinutes: 10,
+		QrStepSeconds: 20, GradeRelease: "manual"}
+}
+
+// ReadOnlyReason says why a class refuses changes, or "" when it accepts
+// them: an archived class (M1-T22), an archived org, or an owner who is no
+// longer active (deactivated professor). Every write path on a class (join,
+// check-in, justification, materials, quizzes) checks it from M1-T11 on;
+// students keep read access.
+func ReadOnlyReason(c dbq.Class, org dbq.Org, ownerStatus string) string {
+	switch {
+	case c.ArchivedAt != nil:
+		return "class_archived"
+	case org.ArchivedAt != nil:
+		return "org_archived"
+	case ownerStatus != "active":
+		return "owner_inactive"
+	}
+	return ""
+}
+
+// ReadOnly is ReadOnlyReason != "".
+func ReadOnly(c dbq.Class, org dbq.Org, ownerStatus string) bool {
+	return ReadOnlyReason(c, org, ownerStatus) != ""
+}
+
+// ErrReadOnly is the refusal of a write on a read-only class.
+func ErrReadOnly(reason string) error {
+	return httpx.Conflict("class_read_only", "this class is read-only ("+reason+")")
+}
+
+type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error
+
+// run checks that the actor works in an active org, then runs h in its
+// scope (read-only for reads). Org RLS backs the org_id filter every query
+// carries; ownership is the owner_id filter.
+func (s *Service) run(act authz.Action, h handler) httpx.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		a, _ := auth.ActorFrom(r.Context())
+		if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, act); err != nil {
+			return err
+		}
+		scope := a.Scope()
+		scope.ReadOnly = !act.IsWrite()
+		return db.InTx(r.Context(), s.pool, scope, func(tx pgx.Tx) error { return h(w, r, a, tx) })
+	}
+}
+
+func (in *Settings) normalize() error {
+	in.Title = strings.TrimSpace(in.Title)
+	if in.Title == "" || utf8.RuneCountInString(in.Title) > maxTitleLen ||
+		strings.ContainsFunc(in.Title, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
+		return httpx.BadRequest("invalid_title", "a title of 1 to 200 characters is required")
+	}
+	switch {
+	case in.DefaultSessionMinutes < 10 || in.DefaultSessionMinutes > 480:
+		return httpx.BadRequest("invalid_session_minutes", "default_session_minutes must be 10 to 480")
+	case in.DefaultLateAfterMinutes < 0 || in.DefaultLateAfterMinutes > 120:
+		return httpx.BadRequest("invalid_late_after_minutes", "default_late_after_minutes must be 0 to 120")
+	case in.QrStepSeconds < 10 || in.QrStepSeconds > 120:
+		return httpx.BadRequest("invalid_qr_step_seconds", "qr_step_seconds must be 10 to 120")
+	case in.GradeRelease != "manual" && in.GradeRelease != "auto":
+		return httpx.BadRequest("invalid_grade_release", "grade_release must be manual or auto")
+	}
+	return nil
+}
+
+// links checks the course (the actor's own; owner RLS backs it) and the
+// semester (of the active org) and returns their names.
+func links(ctx context.Context, q *dbq.Queries, a auth.Actor, in Settings) (course, semester string, err error) {
+	c, err := q.GetCourse(ctx, dbq.GetCourseParams{ID: in.CourseID, OwnerID: a.AccountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", httpx.BadRequest("invalid_course", "course_id is not one of your courses")
+	} else if err != nil {
+		return "", "", err
+	}
+	sem, err := q.GetSemesterInOrg(ctx, dbq.GetSemesterInOrgParams{ID: in.SemesterID, OrgID: a.ActiveOrgID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", "", httpx.BadRequest("invalid_semester", "semester_id is not a semester of this org")
+	} else if err != nil {
+		return "", "", err
+	}
+	return c.Title, sem.Label, nil
+}
+
+// NewJoinCode returns a random code of JoinCodeAlphabet.
+func NewJoinCode() (string, error) {
+	b := make([]byte, joinCodeLen)
+	if _, err := rand.Read(b); err != nil {
+		return "", err
+	}
+	for i := range b {
+		b[i] = JoinCodeAlphabet[int(b[i])%len(JoinCodeAlphabet)] // 256 is a multiple of 32: no bias
+	}
+	return string(b), nil
+}
+
+// withFreshCode runs write with new codes until one is not taken (a unique
+// violation on join_code), in a savepoint so the transaction survives.
+func withFreshCode(ctx context.Context, tx pgx.Tx, write func(q *dbq.Queries, code string) (dbq.Class, error)) (dbq.Class, error) {
+	for range 5 {
+		code, err := NewJoinCode()
+		if err != nil {
+			return dbq.Class{}, err
+		}
+		sp, err := tx.Begin(ctx)
+		if err != nil {
+			return dbq.Class{}, err
+		}
+		c, err := write(dbq.New(sp), code)
+		var pe *pgconn.PgError
+		if errors.As(err, &pe) && pe.Code == "23505" && pe.ConstraintName == "classes_join_code_key" {
+			if rerr := sp.Rollback(ctx); rerr != nil {
+				return dbq.Class{}, rerr
+			}
+			continue
+		}
+		if err != nil {
+			_ = sp.Rollback(ctx)
+			return dbq.Class{}, err
+		}
+		return c, sp.Commit(ctx)
+	}
+	return dbq.Class{}, errors.New("classes: no free join code after 5 tries")
+}
+
+func cursor(created time.Time, id uuid.UUID) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(created.Format(time.RFC3339Nano) + " " + id.String()))
+}
+
+func parseCursor(c string) (*time.Time, *uuid.UUID, error) {
+	bad := httpx.BadRequest("bad_cursor", "invalid cursor")
+	b, err := base64.RawURLEncoding.DecodeString(c)
+	if err != nil {
+		return nil, nil, bad
+	}
+	at, id, ok := strings.Cut(string(b), " ")
+	if !ok {
+		return nil, nil, bad
+	}
+	t, err := time.Parse(time.RFC3339Nano, at)
+	if err != nil {
+		return nil, nil, bad
+	}
+	u, err := uuid.Parse(id)
+	if err != nil {
+		return nil, nil, bad
+	}
+	return &t, &u, nil
+}
+
+// list answers GET /app/classes?cursor=&limit=: the actor's classes in the
+// active org, newest first.
+func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+	qs := r.URL.Query()
+	lim := PageSize
+	if l := qs.Get("limit"); l != "" {
+		n, err := strconv.Atoi(l)
+		if err != nil || n < 1 || n > PageSize {
+			return httpx.BadRequest("bad_limit", "limit must be between 1 and 50")
+		}
+		lim = n
+	}
+	p := dbq.ListClassesParams{OrgID: a.ActiveOrgID, OwnerID: a.AccountID, Lim: int32(lim + 1)}
+	if c := qs.Get("cursor"); c != "" {
+		var err error
+		if p.BeforeAt, p.BeforeID, err = parseCursor(c); err != nil {
+			return err
+		}
+	}
+	rows, err := dbq.New(tx).ListClasses(r.Context(), p)
+	if err != nil {
+		return err
+	}
+	out := struct {
+		Classes []View `json:"classes"`
+		Next    string `json:"next"`
+	}{Classes: []View{}}
+	for i, c := range rows {
+		if i == lim {
+			out.Next = cursor(rows[i-1].CreatedAt, rows[i-1].ID)
+			break
+		}
+		// Every column of the row, so the view and ReadOnlyReason see a whole class.
+		cl := dbq.Class{ID: c.ID, OrgID: c.OrgID, CourseID: c.CourseID, SemesterID: c.SemesterID, OwnerID: c.OwnerID, Title: c.Title,
+			JoinCode: c.JoinCode, JoinEnabled: c.JoinEnabled, JoinAutoApprove: c.JoinAutoApprove, ProjectorShowNames: c.ProjectorShowNames,
+			DefaultSessionMinutes: c.DefaultSessionMinutes, DefaultLateAfterMinutes: c.DefaultLateAfterMinutes, QrStepSeconds: c.QrStepSeconds,
+			GradeRelease: c.GradeRelease, GradingConfig: c.GradingConfig, ArchivedAt: c.ArchivedAt, PurgeAt: c.PurgeAt,
+			CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt}
+		out.Classes = append(out.Classes, view(cl, c.CourseTitle, c.SemesterLabel))
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, out)
+}
+
+// decode reads a class body over the defaults, so a client may send only
+// some settings.
+func decode(w http.ResponseWriter, r *http.Request, base Settings) (Settings, error) {
+	in := base
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return in, err
+	}
+	return in, in.normalize()
+}
+
+func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+	in, err := decode(w, r, Defaults())
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	q := dbq.New(tx)
+	course, semester, err := links(ctx, q, a, in)
+	if err != nil {
+		return err
+	}
+	id := db.NewID()
+	c, err := withFreshCode(ctx, tx, func(q *dbq.Queries, code string) (dbq.Class, error) {
+		return q.CreateClass(ctx, dbq.CreateClassParams{
+			ID: id, OrgID: a.ActiveOrgID, CourseID: in.CourseID, SemesterID: in.SemesterID, OwnerID: a.AccountID, Title: in.Title,
+			JoinCode: code, JoinEnabled: in.JoinEnabled, JoinAutoApprove: in.JoinAutoApprove, ProjectorShowNames: in.ProjectorShowNames,
+			DefaultSessionMinutes: in.DefaultSessionMinutes, DefaultLateAfterMinutes: in.DefaultLateAfterMinutes,
+			QrStepSeconds: in.QrStepSeconds, GradeRelease: in.GradeRelease,
+		})
+	})
+	if err != nil {
+		return err
+	}
+	if err := audit.Org(ctx, q, a, a.ActiveOrgID, "class.created", "class", c.ID, map[string]any{"course": c.CourseID, "semester": c.SemesterID}); err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusCreated, map[string]View{"class": view(c, course, semester)})
+}
+
+func classID(r *http.Request) (uuid.UUID, error) {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		return uuid.Nil, httpx.NotFound("not_found")
+	}
+	return id, nil
+}
+
+func notFoundIfNoRows(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.NotFound("not_found")
+	}
+	return err
+}
+
+// names loads the course title and semester label of c.
+func names(ctx context.Context, q *dbq.Queries, a auth.Actor, c dbq.Class) (string, string, error) {
+	course, err := q.GetCourse(ctx, dbq.GetCourseParams{ID: c.CourseID, OwnerID: a.AccountID})
+	if err != nil {
+		return "", "", err
+	}
+	sem, err := q.GetSemesterInOrg(ctx, dbq.GetSemesterInOrgParams{ID: c.SemesterID, OrgID: c.OrgID})
+	if err != nil {
+		return "", "", err
+	}
+	return course.Title, sem.Label, nil
+}
+
+func (s *Service) get(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+	id, err := classID(r)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	q := dbq.New(tx)
+	c, err := q.GetClass(ctx, dbq.GetClassParams{ID: id, OrgID: a.ActiveOrgID, OwnerID: a.AccountID})
+	if err != nil {
+		return notFoundIfNoRows(err)
+	}
+	course, semester, err := names(ctx, q, a, c)
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, map[string]View{"class": view(c, course, semester)})
+}
+
+// locked loads the actor's class for a change and refuses a read-only one.
+func locked(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID) (dbq.Class, error) {
+	c, err := q.GetClassForUpdate(ctx, dbq.GetClassForUpdateParams{ID: id, OrgID: a.ActiveOrgID, OwnerID: a.AccountID})
+	if err != nil {
+		return c, notFoundIfNoRows(err)
+	}
+	org, err := q.GetOrg(ctx, c.OrgID)
+	if err != nil {
+		return c, err
+	}
+	// The owner is the actor, active by construction of the session.
+	if reason := ReadOnlyReason(c, org, "active"); reason != "" {
+		return c, ErrReadOnly(reason)
+	}
+	return c, nil
+}
+
+// update answers PUT /app/classes/{id}; a save that changes nothing writes
+// nothing. The course link can change for now: from M2 it is fixed once the
+// class has a released section or a quiz (ROADMAP issue 18).
+func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+	id, err := classID(r)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	q := dbq.New(tx)
+	before, err := locked(ctx, q, a, id)
+	if err != nil {
+		return err
+	}
+	in, err := decode(w, r, settingsOf(before))
+	if err != nil {
+		return err
+	}
+	course, semester, err := links(ctx, q, a, in)
+	if err != nil {
+		return err
+	}
+	fields := changed(settingsOf(before), in)
+	c := before
+	if len(fields) > 0 {
+		if c, err = q.UpdateClass(ctx, dbq.UpdateClassParams{
+			ID: id, OrgID: a.ActiveOrgID, OwnerID: a.AccountID, CourseID: in.CourseID, SemesterID: in.SemesterID, Title: in.Title,
+			JoinEnabled: in.JoinEnabled, JoinAutoApprove: in.JoinAutoApprove, ProjectorShowNames: in.ProjectorShowNames,
+			DefaultSessionMinutes: in.DefaultSessionMinutes, DefaultLateAfterMinutes: in.DefaultLateAfterMinutes,
+			QrStepSeconds: in.QrStepSeconds, GradeRelease: in.GradeRelease,
+		}); err != nil {
+			return err
+		}
+		if err := audit.Org(ctx, q, a, a.ActiveOrgID, "class.updated", "class", id, map[string]any{"fields": fields}); err != nil {
+			return err
+		}
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]View{"class": view(c, course, semester)})
+}
+
+// changed lists the JSON names of the settings that differ.
+func changed(a, b Settings) []string {
+	var out []string
+	add := func(diff bool, name string) {
+		if diff {
+			out = append(out, name)
+		}
+	}
+	add(a.Title != b.Title, "title")
+	add(a.CourseID != b.CourseID, "course_id")
+	add(a.SemesterID != b.SemesterID, "semester_id")
+	add(a.JoinEnabled != b.JoinEnabled, "join_enabled")
+	add(a.JoinAutoApprove != b.JoinAutoApprove, "join_auto_approve")
+	add(a.ProjectorShowNames != b.ProjectorShowNames, "projector_show_names")
+	add(a.DefaultSessionMinutes != b.DefaultSessionMinutes, "default_session_minutes")
+	add(a.DefaultLateAfterMinutes != b.DefaultLateAfterMinutes, "default_late_after_minutes")
+	add(a.QrStepSeconds != b.QrStepSeconds, "qr_step_seconds")
+	add(a.GradeRelease != b.GradeRelease, "grade_release")
+	return out
+}
+
+// regenerate answers POST /app/classes/{id}/join-code: a new code; the old
+// one stops working at once.
+func (s *Service) regenerate(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+	id, err := classID(r)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	q := dbq.New(tx)
+	if _, err := locked(ctx, q, a, id); err != nil {
+		return err
+	}
+	c, err := withFreshCode(ctx, tx, func(q *dbq.Queries, code string) (dbq.Class, error) {
+		return q.SetClassJoinCode(ctx, dbq.SetClassJoinCodeParams{ID: id, OrgID: a.ActiveOrgID, OwnerID: a.AccountID, JoinCode: code})
+	})
+	if err != nil {
+		return err
+	}
+	if err := audit.Org(ctx, q, a, a.ActiveOrgID, "class.join_code_regenerated", "class", id, nil); err != nil {
+		return err
+	}
+	course, semester, err := names(ctx, q, a, c)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]View{"class": view(c, course, semester)})
+}

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
@@ -243,6 +244,35 @@ func TestCrossTenant(t *testing.T) {
 			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
 				sem := h.(dbq.Semester)
 				return dbq.New(tx).DeleteSemester(ctx, dbq.DeleteSemesterParams{ID: sem.ID, OrgID: sem.OrgID, YearID: sem.YearID})
+			},
+		},
+		{
+			Name: "classes",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				return seedClass(ctx, q, b)
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				c := h.(dbq.Class)
+				_, err := dbq.New(tx).GetClass(ctx, dbq.GetClassParams{ID: c.ID, OrgID: c.OrgID, OwnerID: c.OwnerID})
+				if errors.Is(err, pgx.ErrNoRows) {
+					return false, nil
+				}
+				return err == nil, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				// The class row itself, into the victim's org: refused by RLS
+				// (WITH CHECK runs before the foreign keys).
+				_, err := tx.Exec(ctx, `INSERT INTO classes (id, org_id, course_id, semester_id, owner_id, title, join_code)
+					VALUES ($1, $2, $3, $4, $5, 'x', $6)`, db.NewID(), b.Org.ID, db.NewID(), db.NewID(), b.Professor.ID, joinCode())
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE classes SET title = 'hijack' WHERE id = $1", h.(dbq.Class).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM classes WHERE id = $1", h.(dbq.Class).ID)
+				return tag.RowsAffected(), err
 			},
 		},
 		{
@@ -871,4 +901,33 @@ func TestCoursesPolicies(t *testing.T) {
 	if !testdb.IsPermissionDenied(err) {
 		t.Errorf("owner change: %v", err)
 	}
+}
+
+// seedClass creates a class of tn's professor in tn's org, with its course,
+// year and semester, as the owner (RLS bypassed).
+func seedClass(ctx context.Context, owner *dbq.Queries, tn testdb.Tenant) (dbq.Class, error) {
+	course, err := owner.CreateCourse(ctx, dbq.CreateCourseParams{ID: db.NewID(), OwnerID: tn.Professor.ID, Title: "Algo", Language: "fr"})
+	if err != nil {
+		return dbq.Class{}, err
+	}
+	y, err := seedYear(ctx, owner, tn.Org.ID)
+	if err != nil {
+		return dbq.Class{}, err
+	}
+	sem, err := owner.CreateSemester(ctx, dbq.CreateSemesterParams{ID: db.NewID(), OrgID: tn.Org.ID, YearID: y.ID, Label: "S1",
+		StartsOn: y.StartsOn, EndsOn: y.StartsOn.AddDate(0, 3, 0)})
+	if err != nil {
+		return dbq.Class{}, err
+	}
+	return owner.CreateClass(ctx, dbq.CreateClassParams{ID: db.NewID(), OrgID: tn.Org.ID, CourseID: course.ID, SemesterID: sem.ID,
+		OwnerID: tn.Professor.ID, Title: "L3 Info", JoinCode: joinCode(), JoinEnabled: true, ProjectorShowNames: true,
+		DefaultSessionMinutes: 120, DefaultLateAfterMinutes: 10, QrStepSeconds: 20, GradeRelease: "manual"})
+}
+
+func joinCode() string {
+	c, err := classes.NewJoinCode()
+	if err != nil {
+		panic(err)
+	}
+	return c
 }

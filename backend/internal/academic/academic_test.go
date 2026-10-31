@@ -17,6 +17,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
 )
 
@@ -270,5 +271,26 @@ func TestProfessorReadsButCannotWrite(t *testing.T) {
 	}
 	if got := decode[struct{ Years []academic.Year }](t, f.admin("GET", yearsPath(a), "")).Years; len(got) != 1 || got[0].Label != "A year" {
 		t.Errorf("A's years changed by a denied request: %+v", got)
+	}
+}
+
+// A semester that classes use cannot be deleted (M1-T02): 409, not a 500.
+func TestSemesterWithClasses(t *testing.T) {
+	f := newFixture(t)
+	org := f.world.A.Org.ID
+	y := f.createYear(t, org, "2025-2026", "2025-09-01", "2026-08-31")
+	s := f.createSemester(t, org, y, "S1", "2025-09-01", "2026-01-31")
+	ctx := context.Background()
+	course := db.NewID()
+	if _, err := f.owner.Exec(ctx, `INSERT INTO courses (id, owner_id, title, language) VALUES ($1, $2, 'Algo', 'fr')`, course, f.world.A.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `INSERT INTO classes (id, org_id, course_id, semester_id, owner_id, title, join_code)
+		VALUES ($1, $2, $3, $4, $5, 'L3', 'ABCDEFGH')`, db.NewID(), org, course, s.ID, f.world.A.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.admin("DELETE", yearsPath(org)+"/"+y.ID.String()+"/semesters/"+s.ID.String(), "")
+	if rec.Code != http.StatusConflict || errCode(rec) != "semester_has_classes" {
+		t.Errorf("delete a used semester: %d %s", rec.Code, rec.Body)
 	}
 }
