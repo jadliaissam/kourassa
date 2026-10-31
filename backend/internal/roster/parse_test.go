@@ -201,7 +201,9 @@ func TestParseXLSXHostile(t *testing.T) {
 		if code(err) != "roster_too_large" {
 			t.Errorf("%s: %v", name, err)
 		}
-		if d := time.Since(start); d > 3*time.Second {
+		// Linear work takes well under a second (several on CI under -race);
+		// the quadratic join this guards against took about a minute.
+		if d := time.Since(start); d > 20*time.Second {
 			t.Errorf("%s took %v", name, d)
 		}
 		if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 400<<20 {
