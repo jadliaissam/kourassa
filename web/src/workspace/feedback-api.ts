@@ -10,17 +10,23 @@ export const SCREENSHOT_TYPES = ['png', 'jpg', 'jpeg', 'webp']
 export const SCREENSHOT_MAX_BYTES = 5 << 20
 export const BODY_MAX = 4000
 
+export const PAGE_MAX = 500
+
 export interface FeedbackInput {
   page: string
   body: string
-  screenshot?: File | null
+  /** An uploaded screenshot's id (`uploadScreenshot`), kept across retries. */
+  fileId?: string
 }
 
-/** Uploads the screenshot (if any), then sends the feedback with this build's revision. */
-export async function sendFeedback({ page, body, screenshot }: FeedbackInput): Promise<void> {
-  let file_id: string | undefined
-  if (screenshot) file_id = (await uploadFile({ purpose: 'feedback_screenshot', file: screenshot })).id
-  await api.post('/app/feedback', { page, body, app_sha: import.meta.env.VITE_REVISION || 'dev', file_id })
+/** Uploads a screenshot; its id is then sent with the feedback. */
+export async function uploadScreenshot(file: File): Promise<string> {
+  return (await uploadFile({ purpose: 'feedback_screenshot', file })).id
+}
+
+/** Sends the feedback with this build's revision (the page cut to the server's 500 characters). */
+export async function sendFeedback({ page, body, fileId }: FeedbackInput): Promise<void> {
+  await api.post('/app/feedback', { page: page.slice(0, PAGE_MAX), body, app_sha: import.meta.env.VITE_REVISION || 'dev', file_id: fileId })
 }
 
 export interface FeedbackItem {

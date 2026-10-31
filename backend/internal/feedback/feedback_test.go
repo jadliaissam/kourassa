@@ -14,12 +14,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/feedback"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
@@ -64,6 +66,7 @@ func (s *memStore) Open(_ context.Context, key string) (io.ReadCloser, error) {
 type fixture struct {
 	h     http.Handler
 	owner *pgxpool.Pool
+	api   *pgxpool.Pool
 	world *authztest.World
 	store *memStore
 }
@@ -78,7 +81,7 @@ func newFixture(t *testing.T, perHour int) fixture {
 	fs := files.New(api, store, files.Limits{MaxBytes: 25 << 20, Types: config.DefaultUploadTypes})
 	fs.Routes(reg)
 	feedback.New(api, fs, feedback.Config{BaseURL: "https://kourassa.test", PerHour: perHour}).Routes(reg)
-	return fixture{h: mux, owner: owner, world: authztest.NewWorld(t, svc, owner), store: store}
+	return fixture{h: mux, owner: owner, api: api, world: authztest.NewWorld(t, svc, owner), store: store}
 }
 
 func (f fixture) do(method, path, body string, c *http.Cookie) *httptest.ResponseRecorder {
@@ -184,6 +187,41 @@ func TestSendAndEmail(t *testing.T) {
 	if rec := f.do("GET", "/app/files/"+shot.String(), "", w.ProfB); rec.Code != http.StatusNotFound {
 		t.Errorf("other professor screenshot: %d", rec.Code)
 	}
+	// Same org: a student does not reach it either (the file's owner check).
+	if rec := f.do("GET", "/app/files/"+shot.String(), "", w.StudentAC); rec.Code != http.StatusNotFound {
+		t.Errorf("same-org student screenshot: %d", rec.Code)
+	}
+
+	// RLS: in org A's scope, a student or another account reads and changes
+	// no feedback; the author reads their own.
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		account uuid.UUID
+		role    string
+		want    int
+	}{
+		"author":  {w.A.Professor.ID, db.RoleProfessor, 1},
+		"student": {w.StudentA.ID, db.RoleStudent, 0},
+		"other":   {uuid.New(), db.RoleProfessor, 0},
+	} {
+		err := db.InTx(ctx, f.api, db.Scope{OrgID: w.A.Org.ID, AccountID: tc.account, Role: tc.role}, func(tx pgx.Tx) error {
+			var n int
+			if err := tx.QueryRow(ctx, "SELECT count(*) FROM feedback").Scan(&n); err != nil {
+				return err
+			}
+			tag, err := tx.Exec(ctx, "UPDATE feedback SET handled_at = now(), handled_by = $1", tc.account)
+			if err != nil {
+				return err
+			}
+			if n != tc.want || tag.RowsAffected() != 0 {
+				t.Errorf("%s: reads %d (want %d), updated %d", name, n, tc.want, tag.RowsAffected())
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
 }
 
 func TestSendRefusals(t *testing.T) {
@@ -229,6 +267,12 @@ func TestSendRefusals(t *testing.T) {
 
 	// The rate limit: 3 per hour here, per professor (a fresh fixture).
 	f2 := newFixture(t, 3)
+	// Refused sends (a bad screenshot) do not count.
+	for range 4 {
+		if rec := f2.do("POST", "/app/feedback", `{"page":"/p","app_sha":"dev","body":"x","file_id":"`+uuid.NewString()+`"}`, f2.world.ProfA); errCode(rec) != "invalid_file_id" {
+			t.Fatalf("bad screenshot: %d %s", rec.Code, rec.Body)
+		}
+	}
 	for i := range 3 {
 		if rec := f2.do("POST", "/app/feedback", ok, f2.world.ProfA); rec.Code != http.StatusCreated {
 			t.Fatalf("send %d: %d %s", i, rec.Code, rec.Body)

@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"log/slog"
 	"math"
 	"net/http"
 	"regexp"
@@ -102,11 +103,23 @@ func (s *Service) send(w http.ResponseWriter, r *http.Request) error {
 	if !appSHA.MatchString(in.AppSHA) {
 		return httpx.BadRequest("invalid_app_sha", "app_sha is not a revision")
 	}
-	if ok, wait := s.limiter.Allow(a.AccountID.String()); !ok {
+	key := a.AccountID.String()
+	if ok, wait := s.limiter.Allow(key); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
 		return httpx.TooManyRequests()
 	}
-	ctx := r.Context()
+	fb, err := s.store(r.Context(), a, in)
+	if err != nil {
+		// Only feedback actually sent counts against the limit.
+		s.limiter.Release(key)
+		return err
+	}
+	return httpx.JSON(w, http.StatusCreated, map[string]any{"feedback": map[string]any{"id": fb.ID, "created_at": fb.CreatedAt}})
+}
+
+// store checks the screenshot, then records the feedback and queues its
+// emails in one transaction.
+func (s *Service) store(ctx context.Context, a auth.Actor, in sendBody) (dbq.Feedback, error) {
 	var file *dbq.File
 	if in.FileID != nil {
 		err := db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
@@ -118,11 +131,11 @@ func (s *Service) send(w http.ResponseWriter, r *http.Request) error {
 			return err
 		})
 		if err != nil {
-			return err
+			return dbq.Feedback{}, err
 		}
 		// A round trip to the bucket, outside the transaction.
 		if err := s.files.CheckUploaded(ctx, *file); err != nil {
-			return err
+			return dbq.Feedback{}, err
 		}
 	}
 	var fb dbq.Feedback
@@ -144,10 +157,7 @@ func (s *Service) send(w http.ResponseWriter, r *http.Request) error {
 		}
 		return s.notify(ctx, tx, q, a, fb)
 	})
-	if err != nil {
-		return err
-	}
-	return httpx.JSON(w, http.StatusCreated, map[string]any{"feedback": map[string]any{"id": fb.ID, "created_at": fb.CreatedAt}})
+	return fb, err
 }
 
 // notify queues the email to each active platform admin, in the same
@@ -160,6 +170,9 @@ func (s *Service) notify(ctx context.Context, tx pgx.Tx, q *dbq.Queries, a auth.
 	admins, err := q.PlatformAdminRecipients(ctx)
 	if err != nil {
 		return err
+	}
+	if len(admins) == 0 {
+		slog.WarnContext(ctx, "feedback: no active platform admin to email", "feedback", fb.ID)
 	}
 	shot, sha := "no", fb.AppSha
 	if fb.FileID != nil {

@@ -26,6 +26,14 @@ CREATE INDEX feedback_open_idx ON feedback (created_at DESC, id DESC) WHERE hand
 SELECT app_enable_org_rls('feedback');
 CREATE POLICY feedback_admin_read ON feedback FOR SELECT TO kourassa_app
   USING (app_role() = 'platform_admin');
+-- Within the org, a row is its author's or the platform admin's: students
+-- and other professors neither read nor write it (the routes already say so;
+-- RLS backs them). Only the platform admin changes the handled state.
+CREATE POLICY feedback_own ON feedback AS RESTRICTIVE TO kourassa_app
+  USING (account_id = app_account_id() OR app_role() = 'platform_admin')
+  WITH CHECK (account_id = app_account_id() OR app_role() = 'platform_admin');
+CREATE POLICY feedback_handled_admin ON feedback AS RESTRICTIVE FOR UPDATE TO kourassa_app
+  USING (app_role() = 'platform_admin');
 
 -- Never deleted by requests; only the handled state changes.
 GRANT SELECT, INSERT ON feedback TO kourassa_app;

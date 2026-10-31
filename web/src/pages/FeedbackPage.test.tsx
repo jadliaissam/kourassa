@@ -54,7 +54,44 @@ test('the rate limit is explained', async () => {
   expect(await within(dialog).findByTestId('feedback-error')).toHaveTextContent('réessayez dans une heure')
 })
 
-test('the admin and students have no feedback item', async () => {
+test.each([
+  ['a student', { ...PROFESSOR, kind: 'student' as const, active_org_id: 'org-a' }, '/home', 'home-shell'],
+  ['an impersonated professor', { ...PROF, impersonator_id: 'admin-1' }, '/workspace/org-a', 'prof-shell'],
+])('%s has no feedback item', async (_who, account, path, shell) => {
+  fakeApi({ account: account as Account })
+  renderApp(path)
+  fireEvent.click(await screen.findByTestId(`${shell}-topbar-user`))
+  await screen.findByTestId(`${shell}-topbar-user-logout`)
+  expect(screen.queryByTestId(`${shell}-topbar-user-feedback`)).not.toBeInTheDocument()
+})
+
+test('a refused send is retried with the same screenshot upload', async () => {
+  let sends = 0
+  const { calls } = fakeApi({
+    account: PROF,
+    routes: {
+      'POST /app/files': () =>
+        json(201, {
+          file: { id: 'f1', purpose: 'feedback_screenshot', name: 'e.png', mime: 'image/png', size: 4, url: '', created_at: '' },
+          upload: { method: 'PUT', url: 'http://bucket.test/orgs/f1', headers: {}, expires_at: '' },
+        }),
+      'PUT /orgs/f1': () => new Response(null, { status: 200 }),
+      'POST /app/feedback': () => (++sends === 1 ? apiError(500, 'internal') : json(201, { feedback: { id: 'fb1', created_at: '' } })),
+    },
+  })
+  renderApp('/workspace/org-a')
+  const dialog = await openDialog()
+  fireEvent.change(within(dialog).getByTestId('feedback-body'), { target: { value: 'x' } })
+  fireEvent.change(within(dialog).getByTestId('feedback-screenshot-input'), { target: { files: [new File(['png!'], 'e.png', { type: 'image/png' })] } })
+  fireEvent.click(within(dialog).getByTestId('feedback-submit'))
+  await within(dialog).findByTestId('feedback-error')
+  fireEvent.click(within(dialog).getByTestId('feedback-submit'))
+  expect(await screen.findByText('Merci, votre retour a été envoyé.')).toBeInTheDocument()
+  expect(calls('POST /app/files')).toHaveLength(1)
+  expect(calls('POST /app/feedback')).toHaveLength(2)
+})
+
+test('the admin has no feedback item', async () => {
   fakeApi({ account: ADMIN, routes: { 'GET /app/admin/feedback': () => json(200, { feedback: [], next_cursor: '' }) } })
   renderApp('/admin/feedback')
   fireEvent.click(await screen.findByTestId('admin-shell-topbar-user'))

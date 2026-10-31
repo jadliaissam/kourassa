@@ -10,7 +10,7 @@ import { Button } from '../ui/Button'
 import { Modal } from '../ui/Modal'
 import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
-import { BODY_MAX, SCREENSHOT_MAX_BYTES, SCREENSHOT_TYPES, sendFeedback } from '../workspace/feedback-api'
+import { BODY_MAX, SCREENSHOT_MAX_BYTES, SCREENSHOT_TYPES, sendFeedback, uploadScreenshot } from '../workspace/feedback-api'
 
 // The professor's feedback form (M1-T24), from the account menu: the text,
 // an optional screenshot, and (sent along, shown) the current page.
@@ -24,6 +24,7 @@ const ERRORS: Record<string, MessageKey> = {
   upload_refused: 'files.error.upload_refused',
   upload_missing: 'files.error.upload_missing',
   upload_mismatch: 'files.error.upload_mismatch',
+  invalid_name: 'files.error.invalid_name',
 }
 
 export function FeedbackDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -33,16 +34,28 @@ export function FeedbackDialog({ open, onClose }: { open: boolean; onClose: () =
   const [body, setBody] = useState('')
   const [shot, setShot] = useState<File | null>(null)
   const [pickError, setPickError] = useState<MessageKey | null>(null)
+  // The uploaded screenshot's id: a retry after a refused send reuses it.
+  const uploaded = useRef<{ file: File; id: string } | null>(null)
   const input = useRef<HTMLInputElement>(null)
   const send = useMutation({
-    mutationFn: () => sendFeedback({ page, body: body.trim(), screenshot: shot }),
+    mutationFn: async () => {
+      if (shot && uploaded.current?.file !== shot) uploaded.current = { file: shot, id: await uploadScreenshot(shot) }
+      await sendFeedback({ page, body: body.trim(), fileId: shot ? uploaded.current!.id : undefined })
+    },
     onSuccess: () => {
       toast.push({ kind: 'success', message: t('feedback.sent') })
       setBody('')
       setShot(null)
-      onClose()
+      uploaded.current = null
+      close()
     },
   })
+  // Closing forgets the errors (the text and screenshot stay for next time).
+  const close = () => {
+    send.reset()
+    setPickError(null)
+    onClose()
+  }
   const err = send.error ? ((isApiError(send.error) && ERRORS[send.error.code]) || errorMessageKey(send.error)) : null
 
   const pick = (e: ChangeEvent<HTMLInputElement>) => {
@@ -64,12 +77,12 @@ export function FeedbackDialog({ open, onClose }: { open: boolean; onClose: () =
     <Modal
       testId="feedback-modal"
       open={open}
-      onClose={onClose}
+      onClose={close}
       title={t('feedback.title')}
       closeLabel={t('common.close')}
       footer={
         <>
-          <Button testId="feedback-cancel" variant="ghost" onClick={onClose}>
+          <Button testId="feedback-cancel" variant="ghost" onClick={close}>
             {t('common.cancel')}
           </Button>
           <Button testId="feedback-submit" type="submit" form="feedback-form" loading={send.isPending} disabled={!body.trim()}>
