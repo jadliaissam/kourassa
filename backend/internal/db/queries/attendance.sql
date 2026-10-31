@@ -70,3 +70,48 @@ FROM app_due_attendance_sessions(@now::timestamptz, @lim::integer) AS d (id, org
 
 -- name: CountAttendanceRecords :many
 SELECT status, count(*) FROM attendance_records WHERE org_id = @org_id AND session_id = @session_id GROUP BY status ORDER BY status;
+
+-- Check-in (M1-T11): the session (share-locked, so a close waits for the
+-- check-in and the check-in for the close), its class's read-only inputs and
+-- the student's membership, in one round trip. member_id is NULL when the
+-- account is not a member of the class.
+-- name: GetCheckInContext :one
+SELECT s.id, s.class_id, s.group_id, s.status, s.opened_at, s.ends_at, s.late_after_minutes, s.secret,
+       c.title AS class_title, c.qr_step_seconds, coalesce(g.name, '')::text AS group_name,
+       c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
+       (CASE WHEN a.status <> 'active' THEN a.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
+       m.id AS member_id, coalesce(m.status, '')::text AS member_status,
+       (s.group_id IS NULL OR EXISTS (
+         SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = s.org_id AND mg.group_id = s.group_id))::boolean AS in_group
+FROM attendance_sessions s
+JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+JOIN orgs o ON o.id = s.org_id
+JOIN accounts a ON a.id = c.owner_id AND a.org_id IS NULL -- a professor's account is global
+LEFT JOIN org_memberships om ON om.org_id = s.org_id AND om.professor_id = c.owner_id
+LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
+LEFT JOIN class_members m ON m.class_id = s.class_id AND m.org_id = s.org_id AND m.account_id = @account_id
+WHERE s.id = @id AND s.org_id = @org_id
+FOR SHARE OF s;
+
+-- A check-in writes the record once: a second one (or a record the
+-- professor wrote first) returns nothing and the caller reads the record.
+-- name: CheckIn :one
+INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, checked_in_at, source, check_in_ip, check_in_user_agent)
+VALUES (@session_id, @member_id, @class_id, @org_id, @status, @checked_in_at, @source, sqlc.narg(check_in_ip), sqlc.narg(check_in_user_agent))
+ON CONFLICT (session_id, member_id) DO NOTHING
+RETURNING *;
+
+-- name: GetAttendanceRecord :one
+SELECT * FROM attendance_records WHERE org_id = @org_id AND session_id = @session_id AND member_id = @member_id;
+
+-- The pre-login ticket's token check (SECURITY DEFINER, migration 00019):
+-- an open session by id, across orgs.
+-- name: CheckInSession :one
+SELECT d.org_id::uuid AS org_id, d.ends_at::timestamptz AS ends_at, d.secret::bytea AS secret, d.qr_step_seconds::integer AS qr_step_seconds
+FROM app_check_in_session(@id::uuid) AS d (org_id, ends_at, secret, qr_step_seconds);
+
+-- The professor's projector code (M1-T12 streams it).
+-- name: GetAttendanceSession :one
+SELECT s.*, c.qr_step_seconds FROM attendance_sessions s
+JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+WHERE s.id = @id AND s.org_id = @org_id AND s.class_id = @class_id;

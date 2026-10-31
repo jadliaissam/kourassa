@@ -7,10 +7,89 @@ package dbq
 
 import (
 	"context"
+	"net/netip"
 	"time"
 
 	"github.com/google/uuid"
 )
+
+const checkIn = `-- name: CheckIn :one
+INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, checked_in_at, source, check_in_ip, check_in_user_agent)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+ON CONFLICT (session_id, member_id) DO NOTHING
+RETURNING session_id, member_id, class_id, org_id, status, checked_in_at, source, corrected_by, correction_reason, created_at, updated_at, check_in_ip, check_in_user_agent
+`
+
+type CheckInParams struct {
+	SessionID        uuid.UUID
+	MemberID         uuid.UUID
+	ClassID          uuid.UUID
+	OrgID            uuid.UUID
+	Status           string
+	CheckedInAt      *time.Time
+	Source           string
+	CheckInIp        *netip.Addr
+	CheckInUserAgent *string
+}
+
+// A check-in writes the record once: a second one (or a record the
+// professor wrote first) returns nothing and the caller reads the record.
+func (q *Queries) CheckIn(ctx context.Context, arg CheckInParams) (AttendanceRecord, error) {
+	row := q.db.QueryRow(ctx, checkIn,
+		arg.SessionID,
+		arg.MemberID,
+		arg.ClassID,
+		arg.OrgID,
+		arg.Status,
+		arg.CheckedInAt,
+		arg.Source,
+		arg.CheckInIp,
+		arg.CheckInUserAgent,
+	)
+	var i AttendanceRecord
+	err := row.Scan(
+		&i.SessionID,
+		&i.MemberID,
+		&i.ClassID,
+		&i.OrgID,
+		&i.Status,
+		&i.CheckedInAt,
+		&i.Source,
+		&i.CorrectedBy,
+		&i.CorrectionReason,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CheckInIp,
+		&i.CheckInUserAgent,
+	)
+	return i, err
+}
+
+const checkInSession = `-- name: CheckInSession :one
+SELECT d.org_id::uuid AS org_id, d.ends_at::timestamptz AS ends_at, d.secret::bytea AS secret, d.qr_step_seconds::integer AS qr_step_seconds
+FROM app_check_in_session($1::uuid) AS d (org_id, ends_at, secret, qr_step_seconds)
+`
+
+type CheckInSessionRow struct {
+	OrgID         uuid.UUID
+	EndsAt        time.Time
+	Secret        []byte
+	QrStepSeconds int32
+}
+
+// The pre-login ticket's token check (SECURITY DEFINER, migration 00019):
+// an open session by id, across orgs.
+func (q *Queries) CheckInSession(ctx context.Context, id uuid.UUID) (CheckInSessionRow, error) {
+	row := q.db.QueryRow(ctx, checkInSession, id)
+	var i CheckInSessionRow
+	err := row.Scan(
+		&i.OrgID,
+		&i.EndsAt,
+		&i.Secret,
+		&i.QrStepSeconds,
+	)
+	return i, err
+}
 
 const closeAttendanceSession = `-- name: CloseAttendanceSession :one
 UPDATE attendance_sessions SET status = 'closed', closed_at = $1::timestamptz, closed_by = $2, updated_at = now()
@@ -205,6 +284,93 @@ func (q *Queries) DueAttendanceSessions(ctx context.Context, arg DueAttendanceSe
 	return items, nil
 }
 
+const getAttendanceRecord = `-- name: GetAttendanceRecord :one
+SELECT session_id, member_id, class_id, org_id, status, checked_in_at, source, corrected_by, correction_reason, created_at, updated_at, check_in_ip, check_in_user_agent FROM attendance_records WHERE org_id = $1 AND session_id = $2 AND member_id = $3
+`
+
+type GetAttendanceRecordParams struct {
+	OrgID     uuid.UUID
+	SessionID uuid.UUID
+	MemberID  uuid.UUID
+}
+
+func (q *Queries) GetAttendanceRecord(ctx context.Context, arg GetAttendanceRecordParams) (AttendanceRecord, error) {
+	row := q.db.QueryRow(ctx, getAttendanceRecord, arg.OrgID, arg.SessionID, arg.MemberID)
+	var i AttendanceRecord
+	err := row.Scan(
+		&i.SessionID,
+		&i.MemberID,
+		&i.ClassID,
+		&i.OrgID,
+		&i.Status,
+		&i.CheckedInAt,
+		&i.Source,
+		&i.CorrectedBy,
+		&i.CorrectionReason,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CheckInIp,
+		&i.CheckInUserAgent,
+	)
+	return i, err
+}
+
+const getAttendanceSession = `-- name: GetAttendanceSession :one
+SELECT s.id, s.org_id, s.class_id, s.group_id, s.status, s.planned_for, s.opened_at, s.ends_at, s.late_after_minutes, s.secret, s.created_by, s.closed_by, s.closed_at, s.created_at, s.updated_at, c.qr_step_seconds FROM attendance_sessions s
+JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+WHERE s.id = $1 AND s.org_id = $2 AND s.class_id = $3
+`
+
+type GetAttendanceSessionParams struct {
+	ID      uuid.UUID
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+}
+
+type GetAttendanceSessionRow struct {
+	ID               uuid.UUID
+	OrgID            uuid.UUID
+	ClassID          uuid.UUID
+	GroupID          *uuid.UUID
+	Status           string
+	PlannedFor       *time.Time
+	OpenedAt         *time.Time
+	EndsAt           time.Time
+	LateAfterMinutes int32
+	Secret           []byte
+	CreatedBy        uuid.UUID
+	ClosedBy         *uuid.UUID
+	ClosedAt         *time.Time
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	QrStepSeconds    int32
+}
+
+// The professor's projector code (M1-T12 streams it).
+func (q *Queries) GetAttendanceSession(ctx context.Context, arg GetAttendanceSessionParams) (GetAttendanceSessionRow, error) {
+	row := q.db.QueryRow(ctx, getAttendanceSession, arg.ID, arg.OrgID, arg.ClassID)
+	var i GetAttendanceSessionRow
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.ClassID,
+		&i.GroupID,
+		&i.Status,
+		&i.PlannedFor,
+		&i.OpenedAt,
+		&i.EndsAt,
+		&i.LateAfterMinutes,
+		&i.Secret,
+		&i.CreatedBy,
+		&i.ClosedBy,
+		&i.ClosedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.QrStepSeconds,
+	)
+	return i, err
+}
+
 const getAttendanceSessionForUpdate = `-- name: GetAttendanceSessionForUpdate :one
 SELECT id, org_id, class_id, group_id, status, planned_for, opened_at, ends_at, late_after_minutes, secret, created_by, closed_by, closed_at, created_at, updated_at FROM attendance_sessions WHERE id = $1 AND org_id = $2 AND class_id = $3 FOR NO KEY UPDATE
 `
@@ -234,6 +400,80 @@ func (q *Queries) GetAttendanceSessionForUpdate(ctx context.Context, arg GetAtte
 		&i.ClosedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getCheckInContext = `-- name: GetCheckInContext :one
+SELECT s.id, s.class_id, s.group_id, s.status, s.opened_at, s.ends_at, s.late_after_minutes, s.secret,
+       c.title AS class_title, c.qr_step_seconds, coalesce(g.name, '')::text AS group_name,
+       c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
+       (CASE WHEN a.status <> 'active' THEN a.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
+       m.id AS member_id, coalesce(m.status, '')::text AS member_status,
+       (s.group_id IS NULL OR EXISTS (
+         SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = s.org_id AND mg.group_id = s.group_id))::boolean AS in_group
+FROM attendance_sessions s
+JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+JOIN orgs o ON o.id = s.org_id
+JOIN accounts a ON a.id = c.owner_id AND a.org_id IS NULL -- a professor's account is global
+LEFT JOIN org_memberships om ON om.org_id = s.org_id AND om.professor_id = c.owner_id
+LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
+LEFT JOIN class_members m ON m.class_id = s.class_id AND m.org_id = s.org_id AND m.account_id = $1
+WHERE s.id = $2 AND s.org_id = $3
+FOR SHARE OF s
+`
+
+type GetCheckInContextParams struct {
+	AccountID uuid.UUID
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+}
+
+type GetCheckInContextRow struct {
+	ID               uuid.UUID
+	ClassID          uuid.UUID
+	GroupID          *uuid.UUID
+	Status           string
+	OpenedAt         *time.Time
+	EndsAt           time.Time
+	LateAfterMinutes int32
+	Secret           []byte
+	ClassTitle       string
+	QrStepSeconds    int32
+	GroupName        string
+	ClassArchivedAt  *time.Time
+	OrgArchivedAt    *time.Time
+	OwnerStatus      string
+	MemberID         *uuid.UUID
+	MemberStatus     string
+	InGroup          bool
+}
+
+// Check-in (M1-T11): the session (share-locked, so a close waits for the
+// check-in and the check-in for the close), its class's read-only inputs and
+// the student's membership, in one round trip. member_id is NULL when the
+// account is not a member of the class.
+func (q *Queries) GetCheckInContext(ctx context.Context, arg GetCheckInContextParams) (GetCheckInContextRow, error) {
+	row := q.db.QueryRow(ctx, getCheckInContext, arg.AccountID, arg.ID, arg.OrgID)
+	var i GetCheckInContextRow
+	err := row.Scan(
+		&i.ID,
+		&i.ClassID,
+		&i.GroupID,
+		&i.Status,
+		&i.OpenedAt,
+		&i.EndsAt,
+		&i.LateAfterMinutes,
+		&i.Secret,
+		&i.ClassTitle,
+		&i.QrStepSeconds,
+		&i.GroupName,
+		&i.ClassArchivedAt,
+		&i.OrgArchivedAt,
+		&i.OwnerStatus,
+		&i.MemberID,
+		&i.MemberStatus,
+		&i.InGroup,
 	)
 	return i, err
 }

@@ -43,6 +43,7 @@ type fixture struct {
 	owner *pgxpool.Pool
 	world *authztest.World
 	svc   *attendance.Service
+	authn *auth.Service
 	clock *clock
 	sem   uuid.UUID // a semester of org A
 }
@@ -56,7 +57,7 @@ func newFixture(t *testing.T) fixture {
 	classes.New(api).Routes(reg)
 	courses.New(api).Routes(reg)
 	academic.New(api).Routes(reg)
-	svc := attendance.New(api)
+	svc := attendance.New(api, attendance.Config{BaseURL: "https://kourassa.test"})
 	// Hours in the past: app_due_attendance_sessions lists only sessions due by
 	// the database's own clock, so the tests move this one within it.
 	clk := &clock{t: time.Now().Add(-3 * time.Hour).Truncate(time.Second)}
@@ -74,7 +75,7 @@ func newFixture(t *testing.T) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return fixture{h: mux, owner: owner, world: w, svc: svc, clock: clk, sem: sem.ID}
+	return fixture{h: mux, owner: owner, world: w, svc: svc, authn: authn, clock: clk, sem: sem.ID}
 }
 
 func (f fixture) do(method, path, body string, c *http.Cookie) *httptest.ResponseRecorder {
@@ -498,6 +499,7 @@ func TestSessionAccess(t *testing.T) {
 		{Name: "open", Method: "POST", Path: s + "/open"},
 		{Name: "close", Method: "POST", Path: s + "/close"},
 		{Name: "delete", Method: "DELETE", Path: s},
+		{Name: "code", Method: "GET", Path: s + "/code"},
 	}
 	authztest.RunIDOR(t, f.h, w.ProfB, cases)
 	authztest.RunIDOR(t, f.h, w.StudentAC, cases)

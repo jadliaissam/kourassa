@@ -1,0 +1,321 @@
+package attendance
+
+import (
+	"context"
+	"errors"
+	"math"
+	"net/http"
+	"net/netip"
+	"strconv"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/classes"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+)
+
+const (
+	// expiredWindow is how far back a wrong token or code is still
+	// recognized, to answer code_expired rather than wrong_code.
+	expiredWindow = 10 * time.Minute
+	// ticketFailuresPerMin bounds the anonymous ticket requests with a wrong
+	// or expired token per client IP. A class shares one campus IP, so only
+	// failures count; the token is 96 bits, this only keeps junk away.
+	ticketFailuresPerMin = 60
+	userAgentMax         = 300
+)
+
+// checkInRoutes registers the student's check-in, the pre-login ticket and
+// the professor's projector code.
+func (s *Service) checkInRoutes(reg *authz.Registry) {
+	reg.Handle("POST /app/attendance/check-in", authz.Student, s.checkIn)
+	reg.Handle("POST /public/attendance/tickets", authz.Public, s.ticket)
+	reg.Handle("GET /app/classes/{id}/attendance/sessions/{sessionId}/code", authz.Professor, s.run(authz.Read, s.code))
+}
+
+// CheckIn is a student's record as the check-in answers it: what the
+// confirmation screen shows.
+type CheckIn struct {
+	SessionID   uuid.UUID  `json:"session_id"`
+	ClassID     uuid.UUID  `json:"class_id"`
+	ClassTitle  string     `json:"class_title"`
+	GroupName   string     `json:"group_name"`
+	Status      string     `json:"status"`
+	CheckedInAt *time.Time `json:"checked_in_at"`
+	Source      string     `json:"source"`
+}
+
+type checkInBody struct {
+	SessionID uuid.UUID `json:"session_id"`
+	Token     string    `json:"token"`
+	Code      string    `json:"code"`
+	Ticket    string    `json:"ticket"`
+}
+
+func wrongCode() error { return httpx.BadRequest("wrong_code", "this code is not the session's") }
+func codeExpired() error {
+	return httpx.BadRequest("code_expired", "this code has expired: scan or type the current one")
+}
+
+// recentlyValid reports whether a credential gen made in the last
+// expiredWindow is want: a wrong one is then an expired one.
+func recentlyValid(gen func([]byte, uuid.UUID, int64) string, secret []byte, session uuid.UUID, stepSeconds int32, now time.Time, want string) bool {
+	n := step(now, stepSeconds)
+	for k := n - 2; k >= n-int64(expiredWindow/time.Second)/int64(stepSeconds); k-- {
+		if gen(secret, session, k) == want {
+			return true
+		}
+	}
+	return false
+}
+
+// verify checks the body's one credential against the session's secret and
+// returns when the student was in the room (the ticket's scan time, or now)
+// and the record's source.
+func verify(in checkInBody, secret []byte, stepSeconds int32, now time.Time) (time.Time, string, error) {
+	switch {
+	case in.Token != "":
+		if ValidToken(secret, in.SessionID, stepSeconds, now, in.Token) {
+			return now, "qr", nil
+		}
+		if recentlyValid(tokenAt, secret, in.SessionID, stepSeconds, now, in.Token) {
+			return now, "", codeExpired()
+		}
+	case in.Code != "":
+		if ValidCode(secret, in.SessionID, stepSeconds, now, in.Code) {
+			return now, "code", nil
+		}
+		if recentlyValid(codeAt, secret, in.SessionID, stepSeconds, now, NormalizeCode(in.Code)) {
+			return now, "", codeExpired()
+		}
+	default:
+		issued, ok, expired := ParseTicket(secret, in.SessionID, now, in.Ticket)
+		if ok {
+			return issued, "qr", nil
+		}
+		if expired {
+			return now, "", httpx.BadRequest("ticket_expired", "this check-in link has expired: scan the QR code again")
+		}
+		return now, "", httpx.BadRequest("invalid_ticket", "this check-in ticket is not valid")
+	}
+	return now, "", wrongCode()
+}
+
+// isWrong reports whether err is a refused credential (counted by the
+// wrong-code throttle).
+func isWrong(err error) bool {
+	var he *httpx.Error
+	if !errors.As(err, &he) {
+		return false
+	}
+	switch he.Code {
+	case "wrong_code", "code_expired", "invalid_ticket", "ticket_expired":
+		return true
+	}
+	return false
+}
+
+func retryAfter(w http.ResponseWriter, d time.Duration) error {
+	w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(d.Seconds()))))
+	return httpx.TooManyRequests()
+}
+
+// client is the request's advisory notes: IP and user agent (cut to
+// userAgentMax bytes on a character boundary).
+func (s *Service) client(r *http.Request) (*netip.Addr, *string) {
+	var ip *netip.Addr
+	if a, ok := auth.ClientIP(r, s.cfg.TrustProxyHeaders); ok {
+		ip = &a
+	}
+	ua := r.UserAgent()
+	if ua == "" {
+		return ip, nil
+	}
+	if len(ua) > userAgentMax {
+		ua = ua[:userAgentMax]
+		for !utf8.ValidString(ua) {
+			ua = ua[:len(ua)-1]
+		}
+	}
+	return ip, &ua
+}
+
+// checkIn answers POST /app/attendance/check-in {session_id, token | code |
+// ticket}: an active member of the session's group (of the class when it
+// has none) gets a present record, or late past the late window. One
+// transaction; a repeat returns the record already written.
+func (s *Service) checkIn(w http.ResponseWriter, r *http.Request) error {
+	a, _ := auth.ActorFrom(r.Context())
+	var in checkInBody
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	n := 0
+	for _, v := range []string{in.Token, in.Code, in.Ticket} {
+		if v != "" {
+			n++
+		}
+	}
+	if in.SessionID == uuid.Nil || n != 1 {
+		return httpx.BadRequest("invalid_check_in", "session_id and one of token, code or ticket are required")
+	}
+	key := a.AccountID.String()
+	if blocked, wait := s.wrong.Blocked(key); blocked {
+		return retryAfter(w, wait)
+	}
+	ip, ua := s.client(r)
+	var out CheckIn
+	err := db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
+		var err error
+		out, err = s.record(r.Context(), dbq.New(tx), a, in, ip, ua)
+		return err
+	})
+	if isWrong(err) {
+		if ok, wait := s.wrong.Allow(key); !ok {
+			return retryAfter(w, wait)
+		}
+		return err
+	}
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, map[string]CheckIn{"check_in": out})
+}
+
+func (s *Service) record(ctx context.Context, q *dbq.Queries, a auth.Actor, in checkInBody, ip *netip.Addr, ua *string) (CheckIn, error) {
+	x, err := q.GetCheckInContext(ctx, dbq.GetCheckInContextParams{ID: in.SessionID, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
+	if err != nil {
+		return CheckIn{}, notFound(err)
+	}
+	now := s.now()
+	switch {
+	case x.Status == "planned":
+		return CheckIn{}, httpx.Conflict("session_not_open", "this session has not started")
+	case x.Status == "closed" || !x.EndsAt.After(now):
+		return CheckIn{}, sessionClosed()
+	}
+	if reason := classes.ReadOnlyReason(dbq.Class{ArchivedAt: x.ClassArchivedAt}, dbq.Org{ArchivedAt: x.OrgArchivedAt}, x.OwnerStatus); reason != "" {
+		return CheckIn{}, classes.ErrReadOnly(reason)
+	}
+	at, source, err := verify(in, x.Secret, x.QrStepSeconds, now)
+	if err != nil {
+		return CheckIn{}, err
+	}
+	switch {
+	case x.MemberID == nil || x.MemberStatus == "removed":
+		return CheckIn{}, httpx.Forbidden("not_on_roster")
+	case x.MemberStatus == "pending":
+		return CheckIn{}, httpx.Forbidden("membership_pending")
+	case !x.InGroup:
+		return CheckIn{}, httpx.Forbidden("not_in_group")
+	}
+	status := "present"
+	if at.After(x.OpenedAt.Add(time.Duration(x.LateAfterMinutes) * time.Minute)) {
+		status = "late"
+	}
+	rec, err := q.CheckIn(ctx, dbq.CheckInParams{SessionID: x.ID, MemberID: *x.MemberID, ClassID: x.ClassID, OrgID: a.ActiveOrgID,
+		Status: status, CheckedInAt: &at, Source: source, CheckInIp: ip, CheckInUserAgent: ua})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// Already checked in (or marked by the professor): the same answer.
+		rec, err = q.GetAttendanceRecord(ctx, dbq.GetAttendanceRecordParams{OrgID: a.ActiveOrgID, SessionID: x.ID, MemberID: *x.MemberID})
+	}
+	if err != nil {
+		return CheckIn{}, err
+	}
+	return CheckIn{SessionID: x.ID, ClassID: x.ClassID, ClassTitle: x.ClassTitle, GroupName: x.GroupName, Status: rec.Status,
+		CheckedInAt: rec.CheckedInAt, Source: rec.Source}, nil
+}
+
+// Ticket is a pre-login check-in ticket.
+type Ticket struct {
+	Ticket    string    `json:"ticket"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+// ticket answers POST /public/attendance/tickets {session_id, token}: a
+// token scanned before login is checked on arrival and becomes a ticket
+// that check-in accepts for TicketTTL, so a login longer than the token's
+// life does not lose it. The ticket is bound to the session, not to a
+// student: relaying it is no worse than relaying the QR code.
+func (s *Service) ticket(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		SessionID uuid.UUID `json:"session_id"`
+		Token     string    `json:"token"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	if in.SessionID == uuid.Nil || in.Token == "" {
+		return httpx.BadRequest("invalid_check_in", "session_id and token are required")
+	}
+	key := "unknown"
+	if ip, ok := auth.ClientIP(r, s.cfg.TrustProxyHeaders); ok {
+		key = auth.LimitKey(ip)
+	}
+	if blocked, wait := s.ticketFails.Blocked(key); blocked {
+		return retryAfter(w, wait)
+	}
+	var x dbq.CheckInSessionRow
+	err := db.InTx(r.Context(), s.pool, db.Scope{ReadOnly: true}, func(tx pgx.Tx) (err error) {
+		x, err = dbq.New(tx).CheckInSession(r.Context(), in.SessionID)
+		return err
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = httpx.NotFound("not_found")
+	} else if err != nil {
+		return err
+	}
+	now := s.now()
+	if err == nil && !x.EndsAt.After(now) {
+		err = sessionClosed()
+	}
+	if err == nil {
+		if _, _, err = verify(checkInBody{SessionID: in.SessionID, Token: in.Token}, x.Secret, x.QrStepSeconds, now); err == nil {
+			w.Header().Set("Cache-Control", "no-store")
+			return httpx.JSON(w, http.StatusOK, Ticket{Ticket: NewTicket(x.Secret, in.SessionID, now), ExpiresAt: now.Add(TicketTTL).Truncate(time.Second)})
+		}
+	}
+	if ok, wait := s.ticketFails.Allow(key); !ok {
+		return retryAfter(w, wait)
+	}
+	return err
+}
+
+// code answers GET .../sessions/{sessionId}/code: an open session's current
+// token, code and deep link, for the projector (M1-T12 streams them). A
+// read-only impersonation sees it too, as every read.
+func (s *Service) code(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+	cid, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	sid, err := pathID(r, "sessionId")
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	q := dbq.New(tx)
+	c, err := classes.Owned(ctx, q, a, cid)
+	if err != nil {
+		return err
+	}
+	x, err := q.GetAttendanceSession(ctx, dbq.GetAttendanceSessionParams{ID: sid, OrgID: c.OrgID, ClassID: c.ID})
+	if err != nil {
+		return notFound(err)
+	}
+	now := s.now()
+	if x.Status != "open" || !x.EndsAt.After(now) {
+		return httpx.Conflict("session_not_open", "this session is not open")
+	}
+	code := CurrentCode(x.Secret, x.ID, x.QrStepSeconds, now)
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, map[string]any{"code": code, "url": s.cfg.BaseURL + "/c/" + x.ID.String() + "#t=" + code.Token})
+}
