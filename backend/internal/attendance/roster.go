@@ -195,10 +195,9 @@ func (s *Service) markTx(r *http.Request, a auth.Actor, q *dbq.Queries, member u
 		if err := audit.Org(ctx, q, a, c.OrgID, "attendance.marked_present", "class", c.ID, map[string]any{"session": x.ID, "member": m.ID}); err != nil {
 			return RosterRow{}, uuid.Nil, nil, err
 		}
+		// The projector counts it but does not announce the name: the room
+		// did not see this student scan.
 		push = &Tick{Status: rec.Status, At: now, member: m.ID, source: rec.Source}
-		if m.ProjectorShowNames {
-			push.Name = TickerName(m.DisplayName)
-		}
 	}
 	return RosterRow{MemberID: m.ID, Name: m.DisplayName, Status: &rec.Status, CheckedInAt: rec.CheckedInAt, Source: &rec.Source}, x.ID, push, nil
 }

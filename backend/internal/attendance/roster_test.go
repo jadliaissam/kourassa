@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -125,8 +126,9 @@ func TestLiveRoster(t *testing.T) {
 	if got := decode[struct{ Record attendance.RosterRow }](t, rec).Record; *got.Status != "present" || *got.Source != "manual" {
 		t.Errorf("mark answer: %+v", got)
 	}
-	if tick := nextWithin(t, proj, attendance.ProjectorCheckedIn, time.Second); !json.Valid(tick.Data) {
-		t.Errorf("projector push: %s", tick.raw)
+	// The projector counts it, without the name (names are shown in this class).
+	if tick := nextWithin(t, proj, attendance.ProjectorCheckedIn, time.Second); strings.Contains(tick.raw, `"name"`) {
+		t.Errorf("a manual mark announced a name: %s", tick.raw)
 	}
 	for _, ws := range []*websocket.Conn{laptop, phone} {
 		if r := rosterRow(t, nextWithin(t, ws, attendance.RosterUpdate, time.Second)); r.MemberID != omarID || *r.Source != "manual" {

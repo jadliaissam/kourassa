@@ -15,7 +15,7 @@ import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
-import { closeSession, leaveRoster, markPresent, rosterQuery, sessionError, type RosterRow } from '../workspace/attendance-api'
+import { cancelLeave, closeSession, leaveRoster, markPresent, rosterQuery, sessionError, type RosterRow } from '../workspace/attendance-api'
 
 // The live roster (M1-T14): the session's expected students with their
 // status as it happens, "Marquer présent" in one tap, and the close. The
@@ -64,7 +64,11 @@ export function LiveRosterPage() {
     const id = setTimeout(() => void refetch(), 5_000)
     return () => clearTimeout(id)
   }, [query.isError, query.errorUpdatedAt, refetch])
-  useEffect(() => () => leaveRoster(socket), [socket])
+  // Leaving (or another session) detaches; a remount cancels the leave.
+  useEffect(() => {
+    cancelLeave()
+    return () => leaveRoster(socket)
+  }, [socket, sessionId])
 
   const [filter, setFilter] = useState<Filter>('all')
   const [search, setSearch] = useState('')
@@ -221,6 +225,7 @@ export function LiveRosterPage() {
                         size="sm"
                         variant="secondary"
                         loading={mark.isPending && mark.variables === m.member_id}
+                        disabled={mark.isPending}
                         onClick={() => mark.mutate(m.member_id)}
                       >
                         <Icon testId={`${id}-mark-icon`} name="check" className="size-4" />

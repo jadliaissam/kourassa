@@ -133,7 +133,8 @@ test('a student signs up from a join link, verifies the address and logs in agai
   for (const p of [prof, remote]) await expect(p.getByTestId('live-count-missing-value')).toHaveText('1')
   await student.getByTestId(`${card}-panel-submit`).click()
   await expect(student.getByTestId('checkin-confirmation')).toHaveAttribute('data-status', 'present')
-  // Within 1 s on every screen.
+  // Within 1 s of the confirmation on every screen (the Go test TestLiveRoster
+  // times it from the check-in).
   await expect(projector.getByTestId('projector-present-count')).toHaveText('1', { timeout: 1000 })
   for (const p of [prof, remote]) await expect(p.getByTestId(row)).toContainText('Présent', { timeout: 1000 })
   await projector.close()

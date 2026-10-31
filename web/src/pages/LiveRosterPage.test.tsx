@@ -119,3 +119,37 @@ test('the close elsewhere (stored event) and a reconnect ask again; leaving deta
   await open({}, { error: 'not_found' })
   expect(await screen.findByTestId('live-not-found')).toHaveTextContent('Séance introuvable')
 })
+
+test('back from the projector, the roster is asked again (the channel re-attaches)', async () => {
+  const { sockets, app } = await open()
+  await screen.findByTestId('live-title')
+  fireEvent.click(screen.getByTestId('live-project'))
+  await waitFor(() => expect(sockets.last.lastSent('attendance.roster_leave')).toBeDefined())
+  await act(() => app.router.history.back())
+  await waitFor(() => expect(sockets.last.sent.filter((m) => m.type === 'attendance.roster')).toHaveLength(2))
+})
+
+test('a push that arrives before the answer is kept', async () => {
+  fakeApi({ account: PROF, routes: { 'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }) } })
+  const r = renderApp(PATH)
+  await waitFor(() => expect(r.sockets.sockets).toHaveLength(1))
+  act(() => r.sockets.last.accept(['user:p', 'class:k']))
+  await waitFor(() => expect(r.sockets.last.lastSent('attendance.roster')).toBeDefined())
+  act(() =>
+    r.sockets.last.receive({ type: 'attendance.roster_update', topic: 'session:s1:staff', data: { session_id: 's1', member_id: 'm2', status: 'present', checked_in_at: '2026-01-15T09:03:00Z', source: 'qr' } }),
+  )
+  await answer(r.sockets.last, STATE)
+  expect(await screen.findByTestId('live-row-m2-status')).toHaveTextContent('Présent · 10:03')
+})
+
+test('in StrictMode the channel stays attached (no leave after the ask)', async () => {
+  fakeApi({ account: PROF, routes: { 'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }) } })
+  const r = renderApp(PATH, { strict: true })
+  await waitFor(() => expect(r.sockets.sockets.length).toBeGreaterThan(0))
+  act(() => r.sockets.last.accept(['user:p', 'class:k']))
+  await answer(r.sockets.last, STATE)
+  await screen.findByTestId('live-title')
+  await new Promise((res) => setTimeout(res, 20))
+  const sent = r.sockets.last.sent.map((m) => m.type).filter((t) => t.startsWith('attendance.roster'))
+  expect(sent.at(-1)).toBe('attendance.roster')
+})

@@ -227,17 +227,59 @@ export interface RosterState {
 
 export const rosterKey = attendanceKeys.roster
 
+// Pushes that arrive while a roster ask is in flight, by session: the
+// server attaches before it reads, so a record committed after its read can
+// be pushed ahead of the answer. They are merged into the answer (a record
+// never changes once written, so a pushed one wins over an empty row).
+const inflight = new Map<string, Partial<RosterRow>[]>()
+
+function merge(state: RosterState, pushed: Partial<RosterRow>[]): RosterState {
+  if (pushed.length === 0) return state
+  const byId = new Map(pushed.map((p) => [p.member_id, p]))
+  return { ...state, members: state.members.map((m) => (m.status === null && byId.has(m.member_id) ? { ...m, ...byId.get(m.member_id), name: m.name } : m)) }
+}
+
+/**
+ * The roster, asked on every mount (refetchOnMount 'always'): an ask is what
+ * attaches the connection, and a page shown again from the cache after a
+ * leave (back from the projector, another session) would otherwise get no
+ * pushes.
+ */
 export const rosterQuery = (socket: SocketClient, sessionId: string) =>
   queryOptions({
     queryKey: rosterKey(sessionId),
-    queryFn: () => socket.send<RosterState>('attendance.roster', { session_id: sessionId }, { timeoutMs: 10_000 }),
+    queryFn: async () => {
+      cancelLeave()
+      const pushed: Partial<RosterRow>[] = []
+      inflight.set(sessionId, pushed)
+      try {
+        return merge(await socket.send<RosterState>('attendance.roster', { session_id: sessionId }, { timeoutMs: 10_000 }), pushed)
+      } finally {
+        if (inflight.get(sessionId) === pushed) inflight.delete(sessionId)
+      }
+    },
     retry: (failures, err) => failures < 2 && !(err instanceof SocketError && err.code === 'not_found'),
     staleTime: Infinity,
+    refetchOnMount: 'always',
   })
 
-/** Tells the server the roster page is gone: its staff channel detaches. */
+// The leave waits a tick and a remount cancels it: StrictMode's mount,
+// cleanup, mount would otherwise detach the channel the first mount's ask
+// attached (the hub runs one connection's messages in order).
+let leaveTimer: ReturnType<typeof setTimeout> | undefined
+
+export function cancelLeave() {
+  clearTimeout(leaveTimer)
+  leaveTimer = undefined
+}
+
+/** Tells the server the roster page is gone (unless it comes back at once): its staff channel detaches. */
 export function leaveRoster(socket: SocketClient) {
-  socket.send('attendance.roster_leave', {}, { timeoutMs: 5_000 }).catch(() => undefined)
+  cancelLeave()
+  leaveTimer = setTimeout(() => {
+    leaveTimer = undefined
+    socket.send('attendance.roster_leave', {}, { timeoutMs: 5_000 }).catch(() => undefined)
+  }, 0)
 }
 
 function patchRow(queryClient: QueryClient, sessionId: string, row: Partial<RosterRow> & { member_id: string }) {
@@ -249,6 +291,7 @@ function patchRow(queryClient: QueryClient, sessionId: string, row: Partial<Rost
 // A new record on the staff channel: that student's row, at once.
 events.on('attendance.roster_update', (event, queryClient) => {
   const { session_id: sessionId, ...row } = event.data as RosterRow & { session_id: string }
+  inflight.get(sessionId)?.push(row)
   patchRow(queryClient, sessionId, row)
 })
 
