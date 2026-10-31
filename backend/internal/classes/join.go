@@ -2,6 +2,7 @@ package classes
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -37,6 +38,8 @@ type MyClass struct {
 	ProfessorName string    `json:"professor_name"`
 	Status        string    `json:"status"`
 	JoinedAt      time.Time `json:"joined_at"`
+	// Groups are the student's groups in the class (cours, TD, TP).
+	Groups []MemberGroup `json:"groups"`
 }
 
 // JoinRoutes registers the student's join and classes and the professor's
@@ -44,6 +47,7 @@ type MyClass struct {
 func (s *Service) joinRoutes(reg *authz.Registry) {
 	reg.Handle("POST /app/join", authz.Student, s.run(authz.Create, s.join))
 	reg.Handle("GET /app/me/classes", authz.Student, s.run(authz.Read, s.myClasses))
+	reg.Handle("GET /app/me/classes/{id}", authz.Student, s.run(authz.Read, s.myClass))
 	reg.Handle("POST /app/classes/{id}/members/approve", authz.Professor, s.run(authz.Update, s.decide("active")))
 	reg.Handle("POST /app/classes/{id}/members/reject", authz.Professor, s.run(authz.Update, s.decide("rejected")))
 }
@@ -93,7 +97,7 @@ func (s *Service) join(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	switch {
 	case c.MemberStatus == "active" || (c.MemberStatus == "pending" && status == "pending"):
 		return httpx.JSON(w, http.StatusOK, map[string]MyClass{"class": {MemberID: *c.MemberID, ClassID: c.ID, Title: c.Title,
-			ProfessorName: c.ProfessorName, Status: c.MemberStatus, JoinedAt: *c.MemberJoinedAt}})
+			ProfessorName: c.ProfessorName, Status: c.MemberStatus, JoinedAt: *c.MemberJoinedAt, Groups: []MemberGroup{}}})
 	case c.MemberStatus == "removed":
 		return httpx.Conflict("member_removed", "the professor removed you from this class")
 	case c.MemberStatus == "pending" || c.MemberStatus == "rejected":
@@ -127,7 +131,7 @@ func (s *Service) join(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 		}
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]MyClass{"class": {MemberID: m.ID, ClassID: c.ID, Title: c.Title,
-		ProfessorName: c.ProfessorName, Status: status, JoinedAt: m.JoinedAt}})
+		ProfessorName: c.ProfessorName, Status: status, JoinedAt: m.JoinedAt, Groups: []MemberGroup{}}})
 }
 
 // notHere tells a code of another org's class (409 other_org, with its
@@ -144,18 +148,49 @@ func notHere(ctx context.Context, q *dbq.Queries, code string) error {
 }
 
 // myClasses answers GET /app/me/classes: the student's pending and active
-// classes, newest first.
+// classes, newest first, with their groups.
 func (s *Service) myClasses(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
-	rows, err := dbq.New(tx).MyClasses(r.Context(), dbq.MyClassesParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID})
+	out, err := listMine(r.Context(), dbq.New(tx), a, nil)
 	if err != nil {
 		return err
 	}
-	out := make([]MyClass, 0, len(rows))
-	for _, x := range rows {
-		out = append(out, MyClass{MemberID: x.MemberID, ClassID: x.ClassID, Title: x.Title, ProfessorName: x.ProfessorName, Status: x.Status, JoinedAt: x.JoinedAt})
-	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string][]MyClass{"classes": out})
+}
+
+// myClass answers GET /app/me/classes/{id}: one of the student's pending or
+// active classes (the student's class page, M1-T06); 404 otherwise.
+func (s *Service) myClass(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		return httpx.NotFound("not_found")
+	}
+	out, err := listMine(r.Context(), dbq.New(tx), a, &id)
+	if err != nil {
+		return err
+	}
+	if len(out) == 0 {
+		return httpx.NotFound("not_found")
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, map[string]MyClass{"class": out[0]})
+}
+
+func listMine(ctx context.Context, q *dbq.Queries, a auth.Actor, classID *uuid.UUID) ([]MyClass, error) {
+	rows, err := q.MyClasses(ctx, dbq.MyClassesParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, ClassID: classID})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]MyClass, 0, len(rows))
+	for _, x := range rows {
+		groups := []MemberGroup{}
+		if err := json.Unmarshal(x.Groups, &groups); err != nil {
+			return nil, err
+		}
+		out = append(out, MyClass{MemberID: x.MemberID, ClassID: x.ClassID, Title: x.Title, ProfessorName: x.ProfessorName,
+			Status: x.Status, JoinedAt: x.JoinedAt, Groups: groups})
+	}
+	return out, nil
 }
 
 // decide answers POST /app/classes/{id}/members/approve|reject {member_ids}:

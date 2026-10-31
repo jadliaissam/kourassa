@@ -573,7 +573,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] Auto-approve joins instantly (`TestJoinRefusals`).
   - [x] A regenerated code invalidates the old one (`TestJoinRefusals`).
 
-**M1-T06 Student app shell** · Depends: T05
+🔄 **M1-T06 Student app shell** · Depends: T05
 - Scope:
   - Bottom tab bar Classes · Grades (empty state) · Me (mirrored in RTL), sidebar on laptop.
   - Classes home (class cards with group, "+ Join a class").

@@ -185,7 +185,7 @@ const adminSemesterRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/SemesterPage'), 'SemesterPage'),
 })
 
-// Students' placeholder until their workspace (M1).
+// The student app (M1-T06): the Classes tab, eager (the students' landing).
 const homeRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/home',
@@ -193,6 +193,24 @@ const homeRoute = createRoute({
     account: await requireAccount(context.queryClient, location, ['student']),
   }),
   component: HomePage,
+})
+
+const gradesRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/home/grades',
+  beforeLoad: async ({ context, location }) => ({
+    account: await requireAccount(context.queryClient, location, ['student']),
+  }),
+  component: lazyRouteComponent(() => import('./pages/StudentAppPages'), 'GradesPage'),
+})
+
+const studentClassRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/home/classes/$classId',
+  beforeLoad: async ({ context, location }) => ({
+    account: await requireAccount(context.queryClient, location, ['student']),
+  }),
+  component: lazyRouteComponent(() => import('./pages/StudentAppPages'), 'StudentClassPage'),
 })
 
 const forgotRoute = createRoute({
@@ -385,6 +403,8 @@ const routeTree = rootRoute.addChildren([
     adminFeedbackRoute,
   ]),
   homeRoute,
+  gradesRoute,
+  studentClassRoute,
   inviteRoute,
   joinRoute,
   signupRoute,

@@ -63,7 +63,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M1-T04a | Student accounts: email + password (Round 87) | done 2026-10-31 (PR #67) |
 | M1-T04b | Student Google sign-in + linking | blocked (M0-T15: G4 domain, G8 Google OAuth client) |
 | M1-T05 | Join flow + approval queue | done 2026-10-31 (PR #68) |
-| M1-T06 | Student app shell | todo |
+| M1-T06 | Student app shell | review |
 | M1-T07 | "Me" tab + institutional identity | todo |
 | M1-T08 | Roster import | done 2026-10-31 (PR #56) |
 | M1-T09 | Roster matching | todo |

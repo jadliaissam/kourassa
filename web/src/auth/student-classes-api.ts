@@ -11,6 +11,8 @@ export interface MyClass {
   professor_name: string
   status: 'pending' | 'active'
   joined_at: string
+  /** The student's groups in the class (M1-T06). */
+  groups: { id: string; kind: 'cours' | 'td' | 'tp'; name: string }[]
 }
 
 export const myClassesKey = ['me', 'classes'] as const
@@ -19,6 +21,13 @@ export const myClassesQuery = queryOptions({
   queryKey: myClassesKey,
   queryFn: async ({ signal }) => (await api.get<{ classes: MyClass[] }>('/app/me/classes', { signal })).classes,
 })
+
+/** One of the student's classes (the class page, M1-T06); 404 when it is not theirs. */
+export const myClassQuery = (classId: string) =>
+  queryOptions({
+    queryKey: [...myClassesKey, classId],
+    queryFn: async ({ signal }) => (await api.get<{ class: MyClass }>(`/app/me/classes/${encodeURIComponent(classId)}`, { signal })).class,
+  })
 
 /** Asks to join the class the code opens: pending, or active when the class approves automatically. */
 export async function joinClass(qc: QueryClient, code: string): Promise<MyClass> {
@@ -29,6 +38,7 @@ export async function joinClass(qc: QueryClient, code: string): Promise<MyClass>
 
 // Live: the professor approved, rejected or removed the student, or an
 // auto-approved join landed (membership.changed on the student's user: topic).
+// The prefix also refetches an open class page.
 const off = events.on('membership.changed', (_event, queryClient) => {
   void queryClient.invalidateQueries({ queryKey: myClassesKey })
 })

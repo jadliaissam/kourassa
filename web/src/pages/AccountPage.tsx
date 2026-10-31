@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { ConfirmModal, FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { SignedInShell } from '../app/SignedInShell'
+import { StudentShell } from '../app/StudentShell'
 import { describeAgent, devicesQuery, revokeDevice, revokeOtherDevices, type Device } from '../auth/password-api'
 import { homePath, meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
@@ -43,15 +44,8 @@ export function AccountPage() {
   })
   const otherCount = devices.data?.filter((d) => !d.current).length ?? 0
 
-  return (
-    <SignedInShell
-      testId="account-shell"
-      nav={[
-        { id: 'home', label: t('nav.home'), href: me ? homePath(me.kind) : '/', icon: 'home' },
-        { id: 'account', label: t('nav.account'), href: '/account', icon: 'me' },
-      ]}
-      activeId="account"
-    >
+  const content = (
+    <>
       <PageHeader
         testId="account-header"
         title={t('account.title')}
@@ -93,7 +87,27 @@ export function AccountPage() {
         onConfirm={() => others.mutate()}
         onClose={() => setConfirmAll(false)}
       />
-    </SignedInShell>
+    </>
+  )
+
+  return (
+    me?.kind === 'student' ? (
+      // The student's Me tab until M1-T07 adds the profile (M1-T06).
+      <StudentShell testId="account-shell" activeId="me">
+        {content}
+      </StudentShell>
+    ) : (
+      <SignedInShell
+        testId="account-shell"
+        nav={[
+          { id: 'home', label: t('nav.home'), href: me ? homePath(me.kind) : '/', icon: 'home' },
+          { id: 'account', label: t('nav.account'), href: '/account', icon: 'me' },
+        ]}
+        activeId="account"
+      >
+        {content}
+      </SignedInShell>
+    )
   )
 }
 

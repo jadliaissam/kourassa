@@ -23,14 +23,19 @@ LEFT JOIN org_memberships om ON om.org_id = c.org_id AND om.professor_id = c.own
 LEFT JOIN class_members m ON m.class_id = c.id AND m.org_id = c.org_id AND m.account_id = @account_id
 WHERE c.id = @class_id AND c.org_id = @org_id;
 
--- A student's classes (pending and active), newest first.
+-- A student's classes (pending and active), newest first, with their groups;
+-- class_id narrows it to one (the student's class page, M1-T06).
 -- name: MyClasses :many
-SELECT m.id AS member_id, m.status, m.joined_at, c.id AS class_id, c.title, a.display_name AS professor_name
+SELECT m.id AS member_id, m.status, m.joined_at, c.id AS class_id, c.title, a.display_name AS professor_name,
+       coalesce((SELECT jsonb_agg(jsonb_build_object('id', g.id, 'kind', g.kind, 'name', g.name) ORDER BY g.kind, g.name)
+                 FROM member_groups mg JOIN class_groups g ON g.id = mg.group_id AND g.org_id = mg.org_id
+                 WHERE mg.member_id = m.id AND mg.org_id = m.org_id), '[]')::jsonb AS groups
 FROM class_members m
 JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
 -- Not an org filter: a professor's account is global (org_id NULL).
 JOIN accounts a ON a.id = c.owner_id AND a.org_id IS NULL
 WHERE m.org_id = @org_id AND m.account_id = @account_id AND m.status IN ('pending', 'active')
+  AND (sqlc.narg(class_id)::uuid IS NULL OR c.id = sqlc.narg(class_id)::uuid)
 ORDER BY m.joined_at DESC, m.id
 LIMIT 200;
 

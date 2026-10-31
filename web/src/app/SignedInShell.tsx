@@ -20,11 +20,13 @@ interface SignedInShellProps {
   headerStart?: ReactNode
   /** In the phone drawer, where the header has no room (the org switcher again). */
   drawerExtra?: ReactNode
+  /** Students (M1-T06): a bottom tab bar on phones instead of the drawer. */
+  phoneTabbar?: boolean
   children: ReactNode
 }
 
 /** AppShell (sidebar variant) with the header's language, theme and account menu. */
-export function SignedInShell({ testId, nav, activeId, headerStart, drawerExtra, children }: SignedInShellProps) {
+export function SignedInShell({ testId, nav, activeId, headerStart, drawerExtra, phoneTabbar, children }: SignedInShellProps) {
   const { t } = useI18n()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -41,6 +43,7 @@ export function SignedInShell({ testId, nav, activeId, headerStart, drawerExtra,
     <AppShell
       testId={testId}
       variant="sidebar"
+      phoneTabbar={phoneTabbar}
       brand="Kourassa"
       nav={nav}
       activeId={activeId}

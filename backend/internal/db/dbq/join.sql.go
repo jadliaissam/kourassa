@@ -151,11 +151,15 @@ func (q *Queries) LockJoinClass(ctx context.Context, arg LockJoinClassParams) (u
 }
 
 const myClasses = `-- name: MyClasses :many
-SELECT m.id AS member_id, m.status, m.joined_at, c.id AS class_id, c.title, a.display_name AS professor_name
+SELECT m.id AS member_id, m.status, m.joined_at, c.id AS class_id, c.title, a.display_name AS professor_name,
+       coalesce((SELECT jsonb_agg(jsonb_build_object('id', g.id, 'kind', g.kind, 'name', g.name) ORDER BY g.kind, g.name)
+                 FROM member_groups mg JOIN class_groups g ON g.id = mg.group_id AND g.org_id = mg.org_id
+                 WHERE mg.member_id = m.id AND mg.org_id = m.org_id), '[]')::jsonb AS groups
 FROM class_members m
 JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
 JOIN accounts a ON a.id = c.owner_id AND a.org_id IS NULL
 WHERE m.org_id = $1 AND m.account_id = $2 AND m.status IN ('pending', 'active')
+  AND ($3::uuid IS NULL OR c.id = $3::uuid)
 ORDER BY m.joined_at DESC, m.id
 LIMIT 200
 `
@@ -163,6 +167,7 @@ LIMIT 200
 type MyClassesParams struct {
 	OrgID     uuid.UUID
 	AccountID uuid.UUID
+	ClassID   *uuid.UUID
 }
 
 type MyClassesRow struct {
@@ -172,12 +177,14 @@ type MyClassesRow struct {
 	ClassID       uuid.UUID
 	Title         string
 	ProfessorName string
+	Groups        []byte
 }
 
-// A student's classes (pending and active), newest first.
+// A student's classes (pending and active), newest first, with their groups;
+// class_id narrows it to one (the student's class page, M1-T06).
 // Not an org filter: a professor's account is global (org_id NULL).
 func (q *Queries) MyClasses(ctx context.Context, arg MyClassesParams) ([]MyClassesRow, error) {
-	rows, err := q.db.Query(ctx, myClasses, arg.OrgID, arg.AccountID)
+	rows, err := q.db.Query(ctx, myClasses, arg.OrgID, arg.AccountID, arg.ClassID)
 	if err != nil {
 		return nil, err
 	}
@@ -192,6 +199,7 @@ func (q *Queries) MyClasses(ctx context.Context, arg MyClassesParams) ([]MyClass
 			&i.ClassID,
 			&i.Title,
 			&i.ProfessorName,
+			&i.Groups,
 		); err != nil {
 			return nil, err
 		}

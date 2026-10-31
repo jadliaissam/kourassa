@@ -19,7 +19,8 @@ Code: `web/src/{api,auth,app,pages}`, routes in `web/src/router.tsx`.
 | `/` | anyone | redirects to the account's home, or `/login` |
 | `/login?returnTo=` | anonymous | a signed-in visitor is redirected to `returnTo` or their home |
 | `/admin` | `platform_admin` | admin landing (placeholder until M0-T10) |
-| `/home` | `professor`, `student` | placeholder until the workspaces (M0-T13, M1) |
+| `/home` | `student` | the student's Classes tab (M1-T06); professors have `/workspace` |
+| `/home/grades`, `/home/classes/$classId` | `student` | the Grades tab and the student's class page (M1-T06) |
 | anything else | anyone | not-found page |
 
 - Guards run in `beforeLoad` (`requireAccount(kinds)`): no session → `/login?returnTo=<href>`; wrong role → that role's own home (`homePath`), never a 403 page.
@@ -31,7 +32,17 @@ Code: `web/src/{api,auth,app,pages}`, routes in `web/src/router.tsx`.
 - Login (`AuthLayout`): email + password, inline error (`login-error`), Google button disabled until M0-T15, language/theme switches (`login-prefs-*`) and the web/API revisions (`login-revision-web|api`, used by the deploy e2e check).
 - Signed-in pages use `app/SignedInShell` (AppShell sidebar variant). The sidebar footer (account email, logout, switches) is rendered in both the sidebar and the phone drawer, so its ids carry the place: `admin-shell-sidebar-logout`, `admin-shell-drawer-logout`.
 
+## Student app shell (M1-T06)
+- `app/StudentShell`: `SignedInShell` with `phoneTabbar`. On phones a bottom tab bar Classes · Grades · Me replaces the menu button and the drawer (AppShell `-tabbar`, `-tabbar-item-<id>`); on laptops (`lg`) the same items are in the sidebar. The bar is a flow-column grid, so RTL mirrors it. `--bottom-bar-height` (toasts) is set only while the bar shows (`matchMedia`). The header keeps the language, theme and account menu.
+- Tabs: Classes `/home`, Grades `/home/grades`, Me `/account` (the account page renders the student shell for students until M1-T07 adds the profile there).
+- Classes (`pages/HomePage.tsx`, eager): class cards (title, status, professor, the student's group chips with the kind as title) that open the class page; "+ Rejoindre une classe" in the header, or the empty state's action.
+- Class page (`pages/StudentAppPages.tsx`, lazy, with Grades): back link, header (title, professor, status), groups, then the sections Présence, Supports, Notes as "Bientôt disponible" until M1-T13, M2 and M3 fill them. A pending request shows only the header and a note. Not theirs (`404`): "Classe introuvable"; a removal while on the page turns it into that live (`membership.changed` refetches the `['me', 'classes']` prefix).
+- Grades: an empty state until M3.
+- Data: `GET /app/me/classes` and `GET /app/me/classes/{id}` (`docs/specs/class-members.md`).
+- Tests: `layouts.test.tsx` (phone tab bar), `StudentAppPages.test.tsx`; e2e `students.spec.ts` walks the class page, Grades and Me, and with `E2E_SHOTS=<dir>` saves phone and laptop screenshots in fr and ar.
+
 ## Not done yet
+- A student's class card and page do not update live when the professor moves them to another group (no event on moves); they refresh on the next load.
 - `accounts.locale` and `accounts.theme` are not applied or saved: the cookie and `localStorage` stay the source until account settings get an update endpoint.
 
 ## E2E
