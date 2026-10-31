@@ -58,13 +58,15 @@ export function StudentsTab({ classId }: { classId: string }) {
       else next.delete(id)
       return next
     })
-  const allOn = rows.length > 0 && rows.every((m) => selected.has(m.id))
+  // Only members still listed: a removed or refetched-away member is not sent.
+  const picked = rows.filter((m) => selected.has(m.id)).map((m) => m.id)
+  const allOn = rows.length > 0 && picked.length === rows.length
 
   return (
     <div data-testid="students" className="grid gap-6 xl:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
       <GroupsPanel classId={classId} groups={groups.data ?? []} loading={groups.isPending} filter={filter} onFilter={pick} />
       <section data-testid="students-list" aria-label={t('students.title')} className="flex min-w-0 flex-col gap-4">
-        {selected.size > 0 && <BulkBar classId={classId} groups={groups.data ?? []} ids={[...selected]} onDone={() => setSelected(new Set())} />}
+        {picked.length > 0 && <BulkBar classId={classId} groups={groups.data ?? []} ids={picked} onDone={() => setSelected(new Set())} />}
         {members.isPending ? (
           <SkeletonText testId="students-loading" lines={4} />
         ) : members.isError ? (
@@ -368,8 +370,8 @@ function BulkBar({ classId, groups, ids, onDone }: { classId: string; groups: Cl
   const [target, setTarget] = useState('')
   const move = useMutation({
     mutationFn: () => {
-      const leave = target.startsWith('leave:') ? (target.slice(6) as GroupKind) : null
-      const group = groups.find((g) => g.id === target)
+      const leave = value.startsWith('leave:') ? (value.slice(6) as GroupKind) : null
+      const group = groups.find((g) => g.id === value)
       return moveMembers(queryClient, classId, ids, leave ? { leave } : { group: group! })
     },
     onSuccess: () => {
@@ -396,6 +398,8 @@ function BulkBar({ classId, groups, ids, onDone }: { classId: string; groups: Cl
       label: t('students.leaveKind', { kind: t(`students.kind.${k}`) }),
     })),
   ]
+  // A target whose group was deleted meanwhile is no choice.
+  const value = options.some((o) => o.value === target) ? target : ''
   return (
     <div
       data-testid="students-bulk"
@@ -416,11 +420,11 @@ function BulkBar({ classId, groups, ids, onDone }: { classId: string; groups: Cl
             testId="students-bulk-target"
             label={t('students.moveLabel')}
             placeholder={t('students.movePlaceholder')}
-            value={target}
+            value={value}
             onChange={(e) => setTarget(e.target.value)}
             options={options}
           />
-          <Button testId="students-bulk-apply" size="sm" disabled={!target} loading={move.isPending} onClick={() => move.mutate()}>
+          <Button testId="students-bulk-apply" size="sm" disabled={!value} loading={move.isPending} onClick={() => move.mutate()}>
             {t('students.apply')}
           </Button>
         </>

@@ -276,7 +276,7 @@ func (q *Queries) ListClassGroups(ctx context.Context, arg ListClassGroupsParams
 }
 
 const listClassMembers = `-- name: ListClassMembers :many
-SELECT m.id, m.account_id, m.status, m.joined_at, a.display_name, a.email,
+SELECT m.id, m.account_id, m.status, m.joined_at, a.display_name, a.email, lower(a.display_name)::text AS sort_name,
        coalesce((SELECT jsonb_agg(jsonb_build_object('id', g.id, 'kind', g.kind, 'name', g.name) ORDER BY g.kind, g.name)
                  FROM member_groups mg JOIN class_groups g ON g.id = mg.group_id AND g.org_id = mg.org_id
                  WHERE mg.member_id = m.id AND mg.org_id = m.org_id), '[]')::jsonb AS groups
@@ -310,6 +310,7 @@ type ListClassMembersRow struct {
 	JoinedAt    time.Time
 	DisplayName string
 	Email       string
+	SortName    string
 	Groups      []byte
 }
 
@@ -341,6 +342,7 @@ func (q *Queries) ListClassMembers(ctx context.Context, arg ListClassMembersPara
 			&i.JoinedAt,
 			&i.DisplayName,
 			&i.Email,
+			&i.SortName,
 			&i.Groups,
 		); err != nil {
 			return nil, err

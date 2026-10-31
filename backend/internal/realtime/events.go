@@ -428,7 +428,11 @@ func (c *conn) pumpOnce() (more bool, err error) {
 	if resubscribe {
 		// After the event went out; not on the pump goroutine, which a
 		// resubscription waits on.
-		go c.revalidate(c.ctx, true)
+		go func() {
+			ctx, cancel := context.WithTimeout(c.ctx, c.hub.opts.HandlerTimeout)
+			defer cancel()
+			c.revalidate(ctx, true)
+		}()
 	}
 	if topic == "" {
 		return false, nil

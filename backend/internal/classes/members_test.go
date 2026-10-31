@@ -338,3 +338,38 @@ func readWS(t *testing.T, ws *websocket.Conn) wsEnv {
 	}
 	return e
 }
+
+// The cursor follows Postgres's lower(), so accented capitals page without
+// skipping or repeating anyone.
+func TestMemberPagesWithAccents(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	c := f.create(t, w.ProfA, body("L3", f.course(t, w.ProfA, "Algo"), f.semA, ""))
+	q := dbq.New(f.owner)
+	names := []string{"Émilie", "emma", "Éric", "zoé", "Ünal", "ali"}
+	for i, n := range names {
+		acct, err := q.CreateAccount(context.Background(), dbq.CreateAccountParams{ID: db.NewID(), Kind: db.RoleStudent, OrgID: &w.A.Org.ID,
+			Email: fmt.Sprintf("acc%d@test", i), DisplayName: n})
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.member(t, w.A.Org.ID, c.ID, acct.ID)
+	}
+	seen := map[uuid.UUID]bool{}
+	cursor := ""
+	for range len(names) + 1 {
+		p := decode[memberPage](t, f.do("GET", "/app/classes/"+c.ID.String()+"/members?limit=1&cursor="+cursor, "", w.ProfA))
+		for _, m := range p.Members {
+			if seen[m.ID] {
+				t.Fatalf("%s repeated", m.DisplayName)
+			}
+			seen[m.ID] = true
+		}
+		if cursor = p.Next; cursor == "" {
+			break
+		}
+	}
+	if len(seen) != len(names) {
+		t.Errorf("paged %d of %d members", len(seen), len(names))
+	}
+}

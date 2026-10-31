@@ -183,6 +183,12 @@ func (c *conn) revalidate(ctx context.Context, force bool) bool {
 	}
 	topics, err := c.hub.topics(ctx, a)
 	if err != nil {
+		if force {
+			// A membership changed and the new topics are unknown: keeping
+			// the old ones could keep a removed member subscribed. Reconnect.
+			c.close(CloseResync, "resync required")
+			return false
+		}
 		return true
 	}
 	changed, err := c.subscribe(ctx, topics)

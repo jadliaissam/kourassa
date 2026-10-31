@@ -246,7 +246,8 @@ func (s *Service) deleteGroup(w http.ResponseWriter, r *http.Request, a auth.Act
 }
 
 func memberCursor(m dbq.ListClassMembersRow) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(m.ID.String() + strings.ToLower(m.DisplayName)))
+	// Postgres's lower(), as the query sorts: Go's ToLower can differ by collation.
+	return base64.RawURLEncoding.EncodeToString([]byte(m.ID.String() + m.SortName))
 }
 
 func parseMemberCursor(c string) (*uuid.UUID, *string, error) {
@@ -368,8 +369,13 @@ func (s *Service) moveMembers(w http.ResponseWriter, r *http.Request, a auth.Act
 		} else if err != nil {
 			return err
 		}
-		if _, err := q.MoveMembersToGroup(ctx, dbq.MoveMembersToGroupParams{GroupID: g.ID, Kind: g.Kind, OrgID: c.OrgID, ClassID: c.ID, Ids: ids}); err != nil {
+		n, err := q.MoveMembersToGroup(ctx, dbq.MoveMembersToGroupParams{GroupID: g.ID, Kind: g.Kind, OrgID: c.OrgID, ClassID: c.ID, Ids: ids})
+		if err != nil {
 			return err
+		}
+		if n != int64(len(ids)) {
+			// A member left between the count and the move: all or nothing.
+			return httpx.BadRequest("invalid_members", "every member_id must be a member of this class")
 		}
 		meta["group"] = g.ID
 	} else {

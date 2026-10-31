@@ -92,13 +92,21 @@ test('the Students tab: group chips, the unassigned filter, a bulk move in one r
 test('removing a student asks first; a new group with a taken name is refused', async () => {
   const { calls } = studentsBackend()
   renderApp('/workspace/org-a/classes/k?tab=students')
-  fireEvent.click(await screen.findByTestId('students-remove-m3'))
+  fireEvent.click(await screen.findByTestId('students-select-m3'))
+  fireEvent.click(screen.getByTestId('students-select-m2'))
+  fireEvent.click(screen.getByTestId('students-remove-m3'))
   const dialog = await screen.findByTestId('students-remove-confirm-m3')
   expect(within(dialog).getByTestId('students-remove-confirm-m3-title')).toHaveTextContent('Retirer Youssef')
   fireEvent.click(within(dialog).getByTestId('students-remove-confirm-m3-submit'))
   expect(await screen.findByText('Youssef a été retiré de la classe.')).toBeInTheDocument()
   expect(calls('POST /app/classes/k/members/m3/remove')).toHaveLength(1)
   await waitFor(() => expect(screen.queryByTestId('students-name-m3')).not.toBeInTheDocument())
+  // The removed student left the selection: the next move sends only Salma.
+  expect(screen.getByTestId('students-bulk-count')).toHaveTextContent('1 étudiant sélectionné')
+  fireEvent.change(screen.getByTestId('students-bulk-target'), { target: { value: 'td1' } })
+  fireEvent.click(screen.getByTestId('students-bulk-apply'))
+  await waitFor(() => expect(calls('POST /app/classes/k/members/move')).toHaveLength(1))
+  expect(JSON.parse(String(calls('POST /app/classes/k/members/move')[0]![1]!.body))).toEqual({ member_ids: ['m2'], group_id: 'td1' })
 
   fireEvent.click(screen.getByTestId('students-group-new'))
   fireEvent.change(await screen.findByTestId('students-group-name'), { target: { value: 'TD1' } })

@@ -982,8 +982,7 @@ func TestCoursesPolicies(t *testing.T) {
 	}
 }
 
-// seedClass creates a class of tn's professor in tn's org, with its course,
-// year and semester, as the owner (RLS bypassed).
+// seedGroup is a TD group of a new class of tn.
 func seedGroup(ctx context.Context, q *dbq.Queries, tn testdb.Tenant) (dbq.ClassGroup, error) {
 	c, err := seedClass(ctx, q, tn)
 	if err != nil {
@@ -1007,6 +1006,8 @@ func seedMember(ctx context.Context, q *dbq.Queries, tn testdb.Tenant) (dbq.Clas
 	return m, g, err
 }
 
+// seedClass creates a class of tn's professor in tn's org, with its course,
+// year and semester, as the owner (RLS bypassed).
 func seedClass(ctx context.Context, owner *dbq.Queries, tn testdb.Tenant) (dbq.Class, error) {
 	course, err := owner.CreateCourse(ctx, dbq.CreateCourseParams{ID: db.NewID(), OwnerID: tn.Professor.ID, Title: "Algo", Language: "fr"})
 	if err != nil {
