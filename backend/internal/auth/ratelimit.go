@@ -43,6 +43,30 @@ func (l *Limiter) Allow(key string) (ok bool, retryAfter time.Duration) {
 	return true, 0
 }
 
+// Blocked reports, without recording an event, whether key is at its limit
+// (and how long until it is not): for limits that count failures only, the
+// caller checks first and records with Allow when the attempt fails.
+func (l *Limiter) Blocked(key string) (blocked bool, retryAfter time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	now := l.now()
+	h := l.prune(key, now)
+	if len(h) >= l.limit {
+		return true, h[0].Add(l.window).Sub(now)
+	}
+	return false, 0
+}
+
+// Release gives back key's latest event: an Allow taken up front for an
+// attempt that turned out not to count.
+func (l *Limiter) Release(key string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if h := l.hits[key]; len(h) > 0 {
+		l.hits[key] = h[:len(h)-1]
+	}
+}
+
 func (l *Limiter) prune(key string, now time.Time) []time.Time {
 	h := l.hits[key]
 	cut := now.Add(-l.window)

@@ -2,7 +2,8 @@
 // one now for a group, plan one for a date and time and open it later,
 // change its end or late window, close it by hand, and the sweeper's
 // auto-close at its end. Closing writes an absent record for every active
-// member of the group who has none. Check-in comes with M1-T11. Spec:
+// member of the group who has none. Students check in (M1-T11, checkin.go)
+// with the projector's rotating token or code. Spec:
 // docs/specs/attendance.md.
 package attendance
 
@@ -47,19 +48,41 @@ const (
 	secretLen  = 32
 )
 
-// Service serves the session routes on the request pool.
+// Config is what check-in needs from the server's configuration.
+type Config struct {
+	// BaseURL is the site's address (PUBLIC_BASE_URL), for the QR deep link.
+	BaseURL string
+	// TrustProxyHeaders: take the client IP from X-Real-IP (see auth.ClientIP).
+	TrustProxyHeaders bool
+	// WrongCodePerMin bounds a student's refused check-ins per minute
+	// (CHECKIN_WRONG_RATE_PER_MIN; 0 is the default, 5).
+	WrongCodePerMin int
+}
+
+// Service serves the session and check-in routes on the request pool.
 type Service struct {
 	pool *pgxpool.Pool
+	cfg  Config
 	now  func() time.Time
+	// wrong counts a student's refused check-ins (wrong or expired code,
+	// token or ticket); ticketFails the anonymous ticket failures per IP.
+	wrong, ticketFails *auth.Limiter
 }
 
 // New returns a Service on pool, the request pool.
-func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool, now: time.Now} }
+func New(pool *pgxpool.Pool, cfg Config) *Service {
+	if cfg.WrongCodePerMin <= 0 {
+		cfg.WrongCodePerMin = 5
+	}
+	return &Service{pool: pool, cfg: cfg, now: time.Now, wrong: auth.NewLimiter(cfg.WrongCodePerMin, time.Minute),
+		ticketFails: auth.NewLimiter(ticketFailuresPerMin, time.Minute)}
+}
 
 // SetClock replaces the clock (tests).
 func (s *Service) SetClock(now func() time.Time) { s.now = now }
 
-// Routes registers the professor's session routes under a class.
+// Routes registers the professor's session routes under a class and the
+// check-in routes.
 func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/classes/{id}/attendance/sessions", authz.Professor, s.run(authz.Read, s.list))
 	reg.Handle("POST /app/classes/{id}/attendance/sessions", authz.Professor, s.run(authz.Create, s.create))
@@ -67,6 +90,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/classes/{id}/attendance/sessions/{sessionId}/open", authz.Professor, s.run(authz.Update, s.open))
 	reg.Handle("POST /app/classes/{id}/attendance/sessions/{sessionId}/close", authz.Professor, s.run(authz.Update, s.close))
 	reg.Handle("DELETE /app/classes/{id}/attendance/sessions/{sessionId}", authz.Professor, s.run(authz.Delete, s.delete))
+	s.checkInRoutes(reg)
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error

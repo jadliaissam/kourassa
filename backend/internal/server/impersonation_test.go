@@ -51,7 +51,7 @@ func newImpFixture(t *testing.T) impFixture {
 	reg := authz.NewRegistry(mux, svc)
 	hub := realtime.New(api, svc, nil, realtime.Options{})
 	fs := files.New(api, nil, files.Limits{})
-	Routes(reg, cfg, api, Services{Auth: svc, Orgs: orgs.New(api, fs), Files: fs, Academic: academic.New(api), Invites: invites.New(api, invites.Config{BaseURL: cfg.PublicBaseURL, Auth: svc}), Professors: professors.New(api), Realtime: hub, AdminHome: adminhome.New(api, cfg.Revision, hub.Connections), Courses: courses.New(api), Classes: classes.New(api), Roster: roster.New(api, fs), Attendance: attendance.New(api)})
+	Routes(reg, cfg, api, Services{Auth: svc, Orgs: orgs.New(api, fs), Files: fs, Academic: academic.New(api), Invites: invites.New(api, invites.Config{BaseURL: cfg.PublicBaseURL, Auth: svc}), Professors: professors.New(api), Realtime: hub, AdminHome: adminhome.New(api, cfg.Revision, hub.Connections), Courses: courses.New(api), Classes: classes.New(api), Roster: roster.New(api, fs), Attendance: attendance.New(api, attendance.Config{})})
 	world := authztest.NewWorld(t, svc, owner)
 	hash, err := svc.HashPassword(context.Background(), adminPassword)
 	if err != nil {

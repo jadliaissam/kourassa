@@ -51,6 +51,8 @@ type AttendanceRecord struct {
 	CorrectionReason *string
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	CheckInIp        *netip.Addr
+	CheckInUserAgent *string
 }
 
 type AttendanceSession struct {

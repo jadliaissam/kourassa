@@ -233,7 +233,7 @@ func run(ctx context.Context) error {
 	listen := func(ctx context.Context) (*pgx.Conn, error) {
 		return pgx.ConnectConfig(ctx, pool.Config().ConnConfig.Copy())
 	}
-	att := attendance.New(pool)
+	att := attendance.New(pool, attendance.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, WrongCodePerMin: cfg.CheckinWrongRatePerMin})
 	bg, err := newBackground(pool, lockPool, m, authn, hub, att, listen)
 	if err != nil {
 		return err
