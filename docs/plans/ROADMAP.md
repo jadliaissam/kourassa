@@ -532,7 +532,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] The class is visible only in the active org.
 - Deviation: the course link stays changeable until M2/M3 bring released sections and quizzes (issue 18); spec `docs/specs/classes.md`.
 
-🔄 **M1-T03 Groups + members + Students tab** · Depends: T02
+✅ **M1-T03 Groups + members + Students tab** · Depends: T02 — done 2026-10-31 (PR #56)
 - Scope:
   - `class_groups` (cours/TD/TP), `class_members`, `member_groups`.
   - Students tab: list with group chips, "unassigned" filter, multi-select bulk move ("Move to TD2"), remove student.
@@ -583,7 +583,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - The institutional email cannot be used to log in (test).
   - Changing a confirmed ID creates a review request instead of an overwrite.
 
-🔄 **M1-T08 Roster import** · Depends: T03
+✅ **M1-T08 Roster import** · Depends: T03 — done 2026-10-31 (PR #56)
 - Scope:
   - CSV/XLSX upload (server-side streaming parse with a memory cap).
   - Column mapping (ID, name, email, cours/TD/TP groups) → preview with errors → commit; unknown groups are created on confirmation.
