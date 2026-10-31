@@ -12,7 +12,7 @@ import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
 import { Modal } from '../ui/Modal'
 import { Skeleton } from '../ui/Skeleton'
-import { projectorQuery, type ProjectorState } from '../workspace/attendance-api'
+import { leaveProjector, nextRefreshMs, projectorQuery, type ProjectorState } from '../workspace/attendance-api'
 
 // The projector (M1-T12): full screen, for the classroom. The QR code and
 // the typed code rotate every step (the query refetches at the step's end),
@@ -25,16 +25,32 @@ const QrCode = lazy(() => import('../ui/QrCode'))
 const route = getRouteApi('/workspace/$orgId/classes/$classId/sessions/$sessionId/projector')
 
 /** Seconds until the late window ends, on the server's clock; ticks every second. */
-function useLateCountdown(p: ProjectorState | undefined, fetchedAt: number): number | null {
+function useLateCountdown(p: ProjectorState | undefined): number | null {
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const id = setInterval(() => setNow(Date.now()), 1_000)
     return () => clearInterval(id)
   }, [])
   if (!p?.opened_at) return null
-  const skew = Date.parse(p.now) - fetchedAt
+  // Measured once per answer: a pushed check-in does not move it.
+  const skew = Date.parse(p.now) - p.fetched_at
   const lateAt = Date.parse(p.opened_at) + p.late_after_minutes * 60_000
   return Math.max(0, Math.ceil((lateAt - (now + skew)) / 1_000))
+}
+
+/** Stable keys: a pushed tick does not remount (and re-animate) the others. */
+function tickerKeys(ticker: ProjectorState['ticker']): [ProjectorState['ticker'][number], string][] {
+  const seen = new Map<string, number>()
+  // Counted from the oldest, so a new tick at the head changes no other key.
+  return ticker
+    .toReversed()
+    .map((tick): [ProjectorState['ticker'][number], string] => {
+      const base = `${tick.at}|${tick.status}|${tick.name ?? ''}`
+      const n = (seen.get(base) ?? 0) + 1
+      seen.set(base, n)
+      return [tick, `${base}|${n}`]
+    })
+    .toReversed()
 }
 
 function mmss(seconds: number): string {
@@ -54,20 +70,38 @@ export function ProjectorPage() {
   // topic, so the socket's refetch skips it): ask again, which attaches.
   const { status } = useSocketState()
   const { refetch } = query
+  // The next code: a little after the step ends. Keyed on the answer, so
+  // pushed check-ins (cache patches) leave the timer alone.
+  const refreshIn = p ? nextRefreshMs(p) : null
+  useEffect(() => {
+    if (refreshIn === null) return
+    const id = setTimeout(() => void refetch(), refreshIn)
+    return () => clearTimeout(id)
+  }, [p?.fetched_at, refetch]) // eslint-disable-line react-hooks/exhaustive-deps -- once per answer
+  // A failed ask (timeout, retries spent) is asked again a little later.
+  useEffect(() => {
+    if (!query.isError) return
+    const id = setTimeout(() => void refetch(), 5_000)
+    return () => clearTimeout(id)
+  }, [query.isError, query.errorUpdatedAt, refetch])
+  // Leaving the page detaches the projector channel.
+  useEffect(() => () => leaveProjector(socket), [socket])
   const seenOnline = useRef(false)
   useEffect(() => {
     if (status !== 'online') return
     if (seenOnline.current) void refetch()
     seenOnline.current = true
   }, [status, refetch])
-  const lateIn = useLateCountdown(p, query.dataUpdatedAt)
+  const lateIn = useLateCountdown(p)
   const [remote, setRemote] = useState(false)
   const remoteUrl = `${window.location.origin}/workspace/${orgId}/classes/${classId}?tab=attendance`
   const open = p?.status === 'open' && p.code && p.url
+  const why = !p ? 'projector.closed' : p.read_only ? 'projector.readOnly' : p.status === 'planned' ? 'projector.notStarted' : 'projector.closed'
 
   const fullscreen = () => {
-    if (document.fullscreenElement) void document.exitFullscreen()
-    else void document.documentElement.requestFullscreen?.()
+    // Refused (a policy, an iframe): the page stays as it is.
+    if (document.fullscreenElement) document.exitFullscreen().catch(() => undefined)
+    else document.documentElement.requestFullscreen?.().catch(() => undefined)
   }
 
   return (
@@ -105,7 +139,7 @@ export function ProjectorPage() {
 
       {query.isPending ? (
         <Skeleton testId="projector-loading" className="mx-auto aspect-square w-full max-w-md" />
-      ) : query.isError ? (
+      ) : query.isError && !p ? (
         <EmptyState
           testId="projector-error"
           icon="calendar"
@@ -132,7 +166,7 @@ export function ProjectorPage() {
                 </p>
               </>
             ) : (
-              <EmptyState testId="projector-closed" icon="calendar" title={t('projector.closed')} />
+              <EmptyState testId="projector-closed" icon="calendar" title={t(why)} />
             )}
           </section>
 
@@ -174,9 +208,9 @@ export function ProjectorPage() {
                 </p>
               ) : (
                 <ul data-testid="projector-ticker-list" aria-live="polite" className="flex flex-wrap gap-2 overflow-hidden">
-                  {p!.ticker.map((tick, i) => (
+                  {tickerKeys(p!.ticker).map(([tick, key], i) => (
                     <li
-                      key={`${tick.at}-${i}-${p!.ticker.length}`}
+                      key={key}
                       data-testid={`projector-tick-${i}`}
                       className={cn(
                         'rounded-full px-3 py-1 text-lg font-medium motion-safe:animate-fade-in',

@@ -583,6 +583,9 @@ func TestAttachChannel(t *testing.T) {
 			_ = json.Unmarshal(data, &topic)
 			return nil, realtime.Attach(ctx, "slot", topic)
 		}})
+		h.Register("t.detach", realtime.Handler{Access: authz.Professor, Run: func(ctx context.Context, _ auth.Actor, _ json.RawMessage) (any, error) {
+			return nil, realtime.Detach(ctx, "slot")
+		}})
 	})
 	ws := f.connect(t, f.world.ProfA)
 	other := f.connect(t, f.world.ProfB)
@@ -613,6 +616,11 @@ func TestAttachChannel(t *testing.T) {
 		t.Errorf("new channel: %d", n)
 	}
 	read(t, ws)
+	// Detach empties the slot.
+	ack(t, ws, "a4", "t.detach", nil)
+	if n := f.hub.Publish("session:y:projector", "t.push", 5); n != 0 {
+		t.Errorf("detached channel still published to %d", n)
+	}
 	// A stored topic is never attached.
 	if e := ack(t, ws, "a3", "t.attach", "class:"+uuid.NewString()); *e.OK || e.Error.Code != "internal" {
 		t.Errorf("stored topic: %+v", e)

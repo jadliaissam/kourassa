@@ -327,7 +327,7 @@ func (c *conn) dispatch(m clientMsg, hd Handler) bool {
 		aerr  *AckError
 		final = true
 	)
-	res, err := hd.Run(context.WithValue(ctx, connKey{}, c), a, m.Data)
+	res, err := hd.Run(context.WithValue(ctx, connKey{}, granted{c, a.ActiveOrgID}), a, m.Data)
 	if err = authz.ReadOnlyRefusal(ctx, a, m.Type, err); err != nil {
 		aerr, final = errorOf(ctx, m.Type, err)
 	} else if res != nil {

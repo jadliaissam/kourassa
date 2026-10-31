@@ -420,30 +420,51 @@ func (h *Hub) setTopicsLocked(c *conn, topics []string) bool {
 
 type connKey struct{}
 
+// granted is the connection running a client message and the org its actor
+// had when the message was authorized.
+type granted struct {
+	c   *conn
+	org uuid.UUID
+}
+
 // Attach subscribes the connection running the current client message
 // (ctx is the handler's) to an ephemeral topic, in a named slot: attaching
 // another topic to the slot replaces it. The handler authorizes the topic
 // first: clients still never pick topics, a handler grants one. A channel
-// lasts as long as the socket and is dropped when its actor's org changes;
+// lasts as long as the socket and is dropped when its actor's org changes
+// (one granted in an org the connection has meanwhile left is not attached);
 // it is never stored, so a reconnecting client asks again.
 func Attach(ctx context.Context, slot, topic string) error {
-	c, _ := ctx.Value(connKey{}).(*conn)
-	if c == nil {
-		return errors.New("realtime: Attach outside a client message")
-	}
 	if IsStored(topic) {
 		return fmt.Errorf("realtime: Attach: %s is a stored topic", topic)
 	}
-	h := c.hub
+	return setChannel(ctx, slot, topic)
+}
+
+// Detach empties a slot of the connection running the current client message.
+func Detach(ctx context.Context, slot string) error { return setChannel(ctx, slot, "") }
+
+func setChannel(ctx context.Context, slot, topic string) error {
+	g, ok := ctx.Value(connKey{}).(granted)
+	if !ok {
+		return errors.New("realtime: channel outside a client message")
+	}
+	c, h := g.c, g.c.hub
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if _, live := h.conns[c]; !live {
+	// setActor runs before dropChannels takes h.mu: an org switch since the
+	// grant is seen here.
+	if _, live := h.conns[c]; !live || (topic != "" && c.actor().ActiveOrgID != g.org) {
 		return nil
 	}
-	if c.channels == nil {
-		c.channels = map[string]string{}
+	if topic == "" {
+		delete(c.channels, slot)
+	} else {
+		if c.channels == nil {
+			c.channels = map[string]string{}
+		}
+		c.channels[slot] = topic
 	}
-	c.channels[slot] = topic
 	h.setTopicsLocked(c, c.computed)
 	return nil
 }

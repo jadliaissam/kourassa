@@ -119,7 +119,8 @@ WHERE s.id = @id AND s.org_id = @org_id AND s.class_id = @class_id;
 -- The projector (M1-T12): the owner's session with its class and group.
 -- name: GetProjectorSession :one
 SELECT s.id, s.class_id, s.status, s.opened_at, s.ends_at, s.late_after_minutes, s.secret,
-       c.title AS class_title, c.qr_step_seconds, c.projector_show_names, coalesce(g.name, '')::text AS group_name
+       c.title AS class_title, c.qr_step_seconds, c.projector_show_names, coalesce(g.name, '')::text AS group_name,
+       c.archived_at AS class_archived_at
 FROM attendance_sessions s
 JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
 LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id

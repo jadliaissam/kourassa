@@ -12,6 +12,7 @@ import (
 
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
@@ -28,6 +29,7 @@ const (
 	// ProjectorMessage is the client message and ProjectorCheckedIn the
 	// channel's push.
 	ProjectorMessage   = "attendance.projector"
+	ProjectorLeave     = "attendance.projector_leave"
 	ProjectorCheckedIn = "attendance.checked_in"
 	tickerLen          = 30
 )
@@ -45,10 +47,16 @@ func ProjectorTopic(session uuid.UUID) string { return "session:" + session.Stri
 func (s *Service) Socket(h *realtime.Hub) {
 	s.pub = h
 	h.Register(ProjectorMessage, realtime.Handler{Access: authz.Professor, Run: s.projector})
+	// Leaving the projector page detaches its channel.
+	h.Register(ProjectorLeave, realtime.Handler{Access: authz.Professor, Run: func(ctx context.Context, _ auth.Actor, _ json.RawMessage) (any, error) {
+		return nil, realtime.Detach(ctx, "projector")
+	}})
 }
 
 // TickerName is how the projector shows a student: the first name and the
-// last name's initial ("Amina B."), so the room never reads a full name.
+// last name's initial ("Amina B."), so the room never reads a full name. The
+// initial skips an article ("El Idrissi" → "I.", "العلوي" → "ع."), or every
+// such name would look the same.
 func TickerName(display string) string {
 	f := strings.Fields(display)
 	switch len(f) {
@@ -57,7 +65,16 @@ func TickerName(display string) string {
 	case 1:
 		return f[0]
 	}
-	r, _ := utf8.DecodeRuneInString(f[len(f)-1])
+	last := f[len(f)-1]
+	if rest, ok := strings.CutPrefix(last, "ال"); ok && rest != "" {
+		last = rest
+	}
+	for _, art := range []string{"El-", "Al-", "el-", "al-"} {
+		if rest, ok := strings.CutPrefix(last, art); ok && rest != "" {
+			last = rest
+		}
+	}
+	r, _ := utf8.DecodeRuneInString(last)
 	return f[0] + " " + string(r) + "."
 }
 
@@ -79,8 +96,11 @@ type Projector struct {
 	EndsAt           time.Time  `json:"ends_at"`
 	LateAfterMinutes int32      `json:"late_after_minutes"`
 	ShowNames        bool       `json:"show_names"`
-	Present          int64      `json:"present"`
-	Late             int64      `json:"late"`
+	// ReadOnly is why the class refuses check-ins (archived, owner
+	// inactive), or empty; no code is shown then.
+	ReadOnly string `json:"read_only,omitempty"`
+	Present  int64  `json:"present"`
+	Late     int64  `json:"late"`
 	// Ticker is the latest check-ins, newest first (names only when shown).
 	Ticker []Tick `json:"ticker"`
 	Code   *Code  `json:"code,omitempty"`
@@ -138,7 +158,13 @@ func (s *Service) projector(ctx context.Context, a auth.Actor, data json.RawMess
 			}
 			out.Ticker = append(out.Ticker, t)
 		}
-		if out.Status == "open" {
+		org, err := q.GetOrg(ctx, a.ActiveOrgID)
+		if err != nil {
+			return err
+		}
+		// The owner is the actor, active by construction of the session.
+		out.ReadOnly = classes.ReadOnlyReason(dbq.Class{ArchivedAt: x.ClassArchivedAt}, org, "active")
+		if out.Status == "open" && out.ReadOnly == "" {
 			c := CurrentCode(x.Secret, x.ID, x.QrStepSeconds, now)
 			out.Code, out.URL = &c, s.deepLink(x.ID, c.Token)
 		}
@@ -148,7 +174,8 @@ func (s *Service) projector(ctx context.Context, a auth.Actor, data json.RawMess
 		return nil, err
 	}
 	// Attached after the read: a check-in committed between the two can be
-	// counted twice on the projector until its next request (one step).
+	// counted twice, or missed, on the projector until its next request (one
+	// step).
 	if err := realtime.Attach(ctx, "projector", ProjectorTopic(out.SessionID)); err != nil {
 		return nil, err
 	}

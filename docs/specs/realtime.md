@@ -23,7 +23,7 @@ Server-driven only: `Topics(ctx, actor)` computes them at connect, on `Hub.Resub
 
 `Hub.Publish(topic, type, data)` sends an ephemeral message (never stored) and returns the number of connections it was queued for.
 
-**Attached channels (M1-T12):** a client message handler may call `realtime.Attach(ctx, slot, topic)` to subscribe its own connection to an ephemeral topic after authorizing it (the projector's `session:{id}:projector`). Clients still never name topics; the handler grants one. A slot holds one topic (attaching another replaces it); channels survive topic recomputations, are dropped when the actor's org changes and end with the socket; they are not listed in `subscribed`, so a client asks again after a reconnect. A stored topic cannot be attached.
+**Attached channels (M1-T12):** a client message handler may call `realtime.Attach(ctx, slot, topic)` to subscribe its own connection to an ephemeral topic after authorizing it (the projector's `session:{id}:projector`). Clients still never name topics; the handler grants one. A slot holds one topic (attaching another replaces it; `realtime.Detach(ctx, slot)` empties it); channels survive topic recomputations, are dropped when the actor's org changes (a grant made in an org the connection has meanwhile left is not attached) and end with the socket; they are not listed in `subscribed`, so a client asks again after a reconnect. A stored topic cannot be attached.
 
 ## Stored events (M0-T18)
 Only `user:{id}` and `class:{id}` topics keep events; everything else is ephemeral (`Publish`).

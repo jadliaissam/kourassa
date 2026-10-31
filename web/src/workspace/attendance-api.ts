@@ -5,7 +5,7 @@ import { api, isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import type { MessageKey } from '../i18n/messages'
 import { events } from '../realtime/registry'
-import type { SocketClient } from '../realtime/socket'
+import { SocketError, type SocketClient } from '../realtime/socket'
 import type { GroupKind } from './class-members-api'
 
 export interface AttendanceSession {
@@ -147,6 +147,8 @@ export interface ProjectorState {
   ends_at: string
   late_after_minutes: number
   show_names: boolean
+  /** Why the class refuses check-ins (no code then): `class_archived`, `org_archived`. */
+  read_only?: string
   present: number
   late: number
   /** Newest first. */
@@ -155,25 +157,42 @@ export interface ProjectorState {
   url?: string
   /** The server's clock when it answered. */
   now: string
+  /** Client only: Date.now() when the answer arrived (with `now`, the clock skew). */
+  fetched_at: number
 }
 
 const TICKER_LEN = 30
 
 export const projectorKey = (sessionId: string) => ['attendance', 'projector', sessionId] as const
 
-/** The projector's state; refreshed when its code's step ends. */
+/**
+ * The projector's state. The page refreshes it when its code's step ends
+ * (`nextRefreshMs`): not a refetchInterval, which every pushed check-in
+ * (a cache update) would restart.
+ */
 export const projectorQuery = (socket: SocketClient, sessionId: string) =>
   queryOptions({
     queryKey: projectorKey(sessionId),
-    queryFn: () => socket.send<ProjectorState>('attendance.projector', { session_id: sessionId }, { timeoutMs: 10_000 }),
-    refetchInterval: (query) => {
-      const code = query.state.data?.code
-      // A little after the step's end, so the new code is the server's current one.
-      return code ? Math.max(1_000, Date.parse(code.valid_until) - Date.parse(query.state.data!.now) + 250) : false
-    },
-    refetchIntervalInBackground: true,
+    queryFn: async () => ({
+      ...(await socket.send<Omit<ProjectorState, 'fetched_at'>>('attendance.projector', { session_id: sessionId }, { timeoutMs: 10_000 })),
+      fetched_at: Date.now(),
+    }),
+    // Not found is final; a timeout or a dropped socket is asked again.
+    retry: (failures, err) => failures < 2 && !(err instanceof SocketError && err.code === 'not_found'),
     staleTime: Infinity,
   })
+
+/** Milliseconds from now until a little after the code's step ends, on the server's clock. */
+export function nextRefreshMs(p: ProjectorState, now = Date.now()): number | null {
+  if (!p.code) return null
+  const serverNow = Date.parse(p.now) + (now - p.fetched_at)
+  return Math.max(1_000, Date.parse(p.code.valid_until) - serverNow + 250)
+}
+
+/** Tells the server the projector page is gone: its channel detaches. */
+export function leaveProjector(socket: SocketClient) {
+  socket.send('attendance.projector_leave', {}, { timeoutMs: 5_000 }).catch(() => undefined)
+}
 
 // A new check-in on a projector channel: count it and put it at the head of
 // the ticker, at once (the projector's "within one frame").

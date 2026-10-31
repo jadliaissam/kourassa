@@ -15,7 +15,7 @@ const STATE: ProjectorState = {
   opened_at: '2026-10-31T09:00:00Z', ends_at: '2026-10-31T11:00:00Z', late_after_minutes: 10, show_names: true,
   present: 3, late: 0, ticker: [{ status: 'present', at: '2026-10-31T09:01:00Z', name: 'Salma K.' }],
   code: { token: 'tok_tok_tok_tok_', code: 'K7P2QX', valid_until: '2026-10-31T09:02:20Z', step_seconds: 20 },
-  url: 'https://kourassa.test/c/s1#t=tok_tok_tok_tok_', now: '2026-10-31T09:02:05Z',
+  url: 'https://kourassa.test/c/s1#t=tok_tok_tok_tok_', now: '2026-10-31T09:02:05Z', fetched_at: 0,
 }
 
 function backend() {
@@ -23,7 +23,7 @@ function backend() {
 }
 
 /** Answers the page's projector request with state (or an error code). */
-async function answer(socket: MockSocket, reply: ProjectorState | { error: string }) {
+async function answer(socket: MockSocket, reply: Omit<ProjectorState, 'fetched_at'> | { error: string }) {
   await waitFor(() => expect(socket.lastSent('attendance.projector')).toBeDefined())
   const msg = socket.lastSent('attendance.projector')!
   expect(msg.data).toEqual({ session_id: 's1' })
@@ -76,13 +76,22 @@ test('a check-in pushed on the projector channel shows in the same render: count
   expect(screen.getByTestId('projector-present-count')).toHaveTextContent('3')
 })
 
-test('the code refreshes when its step ends', async () => {
+test('the code refreshes when its step ends, even with check-ins pushed meanwhile; the countdown holds', async () => {
   const { sockets } = await open()
   await screen.findByTestId('projector-qr')
   const first = sockets.last.lastSent('attendance.projector')!.id
-  await act(() => vi.advanceTimersByTimeAsync(16_000))
+  // Pushes every 4 s (a busy room) neither delay the refresh nor move the countdown.
+  for (let i = 0; i < 3; i++) {
+    await act(() => vi.advanceTimersByTimeAsync(4_000))
+    act(() => sockets.last.receive({ type: 'attendance.checked_in', topic: TOPIC, data: { session_id: 's1', tick: { status: 'present', at: STATE.now, name: `S${i}` } } }))
+  }
+  await act(() => vi.advanceTimersByTimeAsync(16))
+  expect(screen.getByTestId('projector-countdown')).toHaveTextContent(/^Retard dans 7:4[2-4]$/)
+  expect(sockets.last.lastSent('attendance.projector')!.id).toBe(first)
+  // The step ends at 09:02:20 (15 s after the answer): asked again by then.
+  await act(() => vi.advanceTimersByTimeAsync(4_000))
   await waitFor(() => expect(sockets.last.lastSent('attendance.projector')!.id).not.toBe(first))
-  await answer(sockets.last, { ...STATE, code: { ...STATE.code!, code: 'M9R3TW' }, now: '2026-10-31T09:02:20Z', valid_until: undefined } as ProjectorState)
+  await answer(sockets.last, { ...STATE, code: { ...STATE.code!, code: 'M9R3TW', valid_until: '2026-10-31T09:02:40Z' }, now: '2026-10-31T09:02:20Z' })
   expect(await screen.findByText('M9R3TW')).toBeInTheDocument()
 })
 
@@ -95,6 +104,33 @@ test('after a reconnect the projector asks again (its channel went with the old 
   act(() => sockets.last.accept(['user:p']))
   await answer(sockets.last, { ...STATE, present: 9 })
   await waitFor(() => expect(screen.getByTestId('projector-present-count')).toHaveTextContent('9'))
+})
+
+test('leaving the page detaches the projector channel', async () => {
+  const { sockets, app } = await open()
+  await screen.findByTestId('projector-qr')
+  await act(() => app.router.navigate({ to: '/workspace/$orgId/classes/$classId', params: { orgId: 'org-a', classId: 'k' } }))
+  await waitFor(() => expect(sockets.last.lastSent('attendance.projector_leave')).toBeDefined())
+})
+
+test('a failed refresh keeps the last state on screen', async () => {
+  const { sockets } = await open()
+  await screen.findByTestId('projector-qr')
+  await act(() => vi.advanceTimersByTimeAsync(15_300))
+  await answer(sockets.last, { error: 'internal' })
+  await act(() => vi.advanceTimersByTimeAsync(1_100))
+  expect(screen.getByTestId('projector-code')).toHaveTextContent('K7P2QX')
+  expect(screen.queryByTestId('projector-error')).not.toBeInTheDocument()
+})
+
+test('a planned session has not started', async () => {
+  await open({ ...STATE, status: 'planned', opened_at: null, code: undefined, url: undefined })
+  expect(await screen.findByTestId('projector-closed')).toHaveTextContent('Cette séance n’a pas encore commencé.')
+})
+
+test('a read-only class shows why there is no code', async () => {
+  await open({ ...STATE, read_only: 'class_archived', code: undefined, url: undefined })
+  expect(await screen.findByTestId('projector-closed')).toHaveTextContent('Cette classe est en lecture seule')
 })
 
 test('hidden names, a closed session and the remote QR code', async () => {

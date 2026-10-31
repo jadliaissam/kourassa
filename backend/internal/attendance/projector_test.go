@@ -14,6 +14,9 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/jadliaissam/kourassa/backend/internal/attendance"
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 )
 
@@ -66,6 +69,25 @@ func ask(t *testing.T, ws *websocket.Conn, session uuid.UUID) wsMsg {
 		}
 		if m.Type == "ack" && m.ID == id {
 			return m
+		}
+	}
+}
+
+// leave sends the projector's leave message and waits for its ack.
+func leave(t *testing.T, ws *websocket.Conn) {
+	t.Helper()
+	id := uuid.NewString()
+	b, _ := json.Marshal(map[string]any{"id": id, "type": attendance.ProjectorLeave, "data": map[string]any{}})
+	if err := ws.Write(context.Background(), websocket.MessageText, b); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		m, err := readWS(ws, 5*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Type == "ack" && m.ID == id {
+			return
 		}
 	}
 }
@@ -169,6 +191,72 @@ func TestProjectorStream(t *testing.T) {
 		t.Errorf("%d stored events carry the token or code (%v)", leaks, err)
 	}
 
+	// Another professor of the same org gets not found and no channel; an
+	// impersonation of the owner reads it.
+	q := dbq.New(f.owner)
+	ctx := context.Background()
+	prof2, err := q.CreateAccount(ctx, dbq.CreateAccountParams{ID: db.NewID(), Kind: db.RoleProfessor, Email: "prof2@test", DisplayName: "Prof Two"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.AddOrgMembership(ctx, dbq.AddOrgMembershipParams{OrgID: w.A.Org.ID, ProfessorID: prof2.ID}); err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := f.authn.StartSession(ctx, prof2, auth.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2 := f.socket(t, srv, &http.Cookie{Name: auth.CookieName, Value: sess.Token})
+	if m := ask(t, p2, x.ID); m.OK == nil || *m.OK || m.Error.Code != "not_found" {
+		t.Errorf("same-org professor: %s", m.raw)
+	}
+	third, _ := f.student(t, class, td1, "active")
+	f.checkIn(third, x.ID, "code", f.code(t, class, x.ID).Code.Code)
+	next(t, proj, attendance.ProjectorCheckedIn)
+	if m, err := readWS(p2, 300*time.Millisecond); err == nil {
+		t.Errorf("same-org professor got %s", m.raw)
+	}
+	w.EnsureImpersonation(t)
+	if m := ask(t, f.socket(t, srv, w.ImpersonatingA), x.ID); m.OK == nil || !*m.OK {
+		t.Errorf("impersonation read: %s", m.raw)
+	}
+
+	// Leaving detaches: the next check-in is not pushed.
+	leave(t, proj)
+	fourth, _ := f.student(t, class, td1, "active")
+	f.checkIn(fourth, x.ID, "code", f.code(t, class, x.ID).Code.Code)
+	// (A timed-out read would close the socket: the leave ack's successor,
+	// a new request, must come with no push before it.)
+	id := uuid.NewString()
+	req, _ := json.Marshal(map[string]any{"id": id, "type": attendance.ProjectorMessage, "data": map[string]any{"session_id": x.ID}})
+	if err := proj.Write(ctx, websocket.MessageText, req); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		m, err := readWS(proj, 5*time.Second)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if m.Type == attendance.ProjectorCheckedIn {
+			t.Errorf("pushed after leaving: %s", m.raw)
+		}
+		if m.Type == "ack" && m.ID == id {
+			break
+		}
+	}
+
+	// An archived class: no code (check-ins are refused).
+	if _, err := f.owner.Exec(ctx, `UPDATE classes SET archived_at = now() WHERE id = $1`, class); err != nil {
+		t.Fatal(err)
+	}
+	m = ask(t, proj, x.ID)
+	if strings.Contains(m.raw, `"code"`) || !strings.Contains(m.raw, `"read_only":"class_archived"`) {
+		t.Errorf("archived class: %s", m.raw)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE classes SET archived_at = NULL WHERE id = $1`, class); err != nil {
+		t.Fatal(err)
+	}
+
 	// Another org's professor gets not found; a closed session has no code.
 	b := f.socket(t, srv, w.ProfB)
 	if m := ask(t, b, x.ID); m.OK == nil || *m.OK || m.Error.Code != "not_found" {
@@ -184,7 +272,7 @@ func TestProjectorStream(t *testing.T) {
 }
 
 func TestTickerName(t *testing.T) {
-	for in, want := range map[string]string{"Amina Benali": "Amina B.", "  Youssef  El Idrissi ": "Youssef I.", "Salma": "Salma", "": "", "Ali Ébrahim": "Ali É.", "سارة العلوي": "سارة ا."} {
+	for in, want := range map[string]string{"Amina Benali": "Amina B.", "  Youssef  El Idrissi ": "Youssef I.", "Salma": "Salma", "": "", "Ali Ébrahim": "Ali É.", "سارة العلوي": "سارة ع.", "Omar El-Fassi": "Omar F.", "Nadia Al": "Nadia A."} {
 		if got := attendance.TickerName(in); got != want {
 			t.Errorf("%q: %q, want %q", in, got, want)
 		}
