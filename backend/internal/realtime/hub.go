@@ -371,6 +371,7 @@ func (h *Hub) remove(c *conn) {
 		return
 	}
 	delete(h.conns, c)
+	c.channels = nil
 	h.setTopicsLocked(c, nil)
 	h.count.Add(-1)
 }
@@ -385,9 +386,15 @@ func (h *Hub) setTopics(c *conn, topics []string) bool {
 	return h.setTopicsLocked(c, topics)
 }
 
+// setTopicsLocked subscribes c to topics (its computed set) and to the
+// ephemeral channels a handler attached it to (Attach).
 func (h *Hub) setTopicsLocked(c *conn, topics []string) bool {
-	next := make(map[string]struct{}, len(topics))
+	c.computed = topics
+	next := make(map[string]struct{}, len(topics)+len(c.channels))
 	for _, t := range topics {
+		next[t] = struct{}{}
+	}
+	for _, t := range c.channels {
 		next[t] = struct{}{}
 	}
 	changed := len(next) != len(c.topics)
@@ -409,6 +416,47 @@ func (h *Hub) setTopicsLocked(c *conn, topics []string) bool {
 	}
 	c.topics = next
 	return changed
+}
+
+type connKey struct{}
+
+// Attach subscribes the connection running the current client message
+// (ctx is the handler's) to an ephemeral topic, in a named slot: attaching
+// another topic to the slot replaces it. The handler authorizes the topic
+// first: clients still never pick topics, a handler grants one. A channel
+// lasts as long as the socket and is dropped when its actor's org changes;
+// it is never stored, so a reconnecting client asks again.
+func Attach(ctx context.Context, slot, topic string) error {
+	c, _ := ctx.Value(connKey{}).(*conn)
+	if c == nil {
+		return errors.New("realtime: Attach outside a client message")
+	}
+	if IsStored(topic) {
+		return fmt.Errorf("realtime: Attach: %s is a stored topic", topic)
+	}
+	h := c.hub
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, live := h.conns[c]; !live {
+		return nil
+	}
+	if c.channels == nil {
+		c.channels = map[string]string{}
+	}
+	c.channels[slot] = topic
+	h.setTopicsLocked(c, c.computed)
+	return nil
+}
+
+// dropChannels ends c's attached channels (its org changed).
+func (h *Hub) dropChannels(c *conn) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if _, live := h.conns[c]; !live || len(c.channels) == 0 {
+		return
+	}
+	c.channels = nil
+	h.setTopicsLocked(c, c.computed)
 }
 
 // errorOf maps a handler error to the ack error (REST codes); an unexpected

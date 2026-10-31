@@ -5,6 +5,7 @@ import { api, isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import type { MessageKey } from '../i18n/messages'
 import { events } from '../realtime/registry'
+import type { SocketClient } from '../realtime/socket'
 import type { GroupKind } from './class-members-api'
 
 export interface AttendanceSession {
@@ -51,6 +52,9 @@ export const currentSessionsQuery = (classId: string) =>
 events.on('attendance.session', (event, queryClient) => {
   const classId = event.topic.startsWith('class:') ? event.topic.slice('class:'.length) : ''
   if (classId) void queryClient.invalidateQueries({ queryKey: attendanceKeys.current(classId) })
+  // The projector shows the session's status (closed by hand or at its end).
+  const sessionId = (event.data as { session?: string } | undefined)?.session
+  if (sessionId) void queryClient.invalidateQueries({ queryKey: projectorKey(sessionId) })
 })
 
 const refresh = (qc: QueryClient, classId: string) => qc.invalidateQueries({ queryKey: attendanceKeys.current(classId) })
@@ -119,3 +123,68 @@ export function sessionMinutes(s: AttendanceSession): number {
   const start = s.opened_at ?? s.planned_for
   return start ? Math.round((Date.parse(s.ends_at) - Date.parse(start)) / 60_000) : 0
 }
+
+// --- Projector (M1-T12) ---
+// The projector asks for its session over the socket every step: the answer
+// (to this connection only) carries the token, code and counts, and attaches
+// the connection to the session's projector channel, where each new check-in
+// is pushed. The token never goes through the cache of any other screen.
+
+export interface ProjectorTick {
+  status: 'present' | 'late'
+  at: string
+  /** First name and last initial; absent when the class hides names. */
+  name?: string
+}
+
+export interface ProjectorState {
+  session_id: string
+  class_id: string
+  class_title: string
+  group_name: string
+  status: 'planned' | 'open' | 'closed'
+  opened_at: string | null
+  ends_at: string
+  late_after_minutes: number
+  show_names: boolean
+  present: number
+  late: number
+  /** Newest first. */
+  ticker: ProjectorTick[]
+  code?: { token: string; code: string; valid_until: string; step_seconds: number }
+  url?: string
+  /** The server's clock when it answered. */
+  now: string
+}
+
+const TICKER_LEN = 30
+
+export const projectorKey = (sessionId: string) => ['attendance', 'projector', sessionId] as const
+
+/** The projector's state; refreshed when its code's step ends. */
+export const projectorQuery = (socket: SocketClient, sessionId: string) =>
+  queryOptions({
+    queryKey: projectorKey(sessionId),
+    queryFn: () => socket.send<ProjectorState>('attendance.projector', { session_id: sessionId }, { timeoutMs: 10_000 }),
+    refetchInterval: (query) => {
+      const code = query.state.data?.code
+      // A little after the step's end, so the new code is the server's current one.
+      return code ? Math.max(1_000, Date.parse(code.valid_until) - Date.parse(query.state.data!.now) + 250) : false
+    },
+    refetchIntervalInBackground: true,
+    staleTime: Infinity,
+  })
+
+// A new check-in on a projector channel: count it and put it at the head of
+// the ticker, at once (the projector's "within one frame").
+events.on('attendance.checked_in', (event, queryClient) => {
+  const { session_id: sessionId, tick } = event.data as { session_id: string; tick: ProjectorTick }
+  queryClient.setQueryData<ProjectorState>(projectorKey(sessionId), (prev) =>
+    prev && {
+      ...prev,
+      present: prev.present + (tick.status === 'present' ? 1 : 0),
+      late: prev.late + (tick.status === 'late' ? 1 : 0),
+      ticker: [tick, ...prev.ticker].slice(0, TICKER_LEN),
+    },
+  )
+})

@@ -23,6 +23,8 @@ Server-driven only: `Topics(ctx, actor)` computes them at connect, on `Hub.Resub
 
 `Hub.Publish(topic, type, data)` sends an ephemeral message (never stored) and returns the number of connections it was queued for.
 
+**Attached channels (M1-T12):** a client message handler may call `realtime.Attach(ctx, slot, topic)` to subscribe its own connection to an ephemeral topic after authorizing it (the projector's `session:{id}:projector`). Clients still never name topics; the handler grants one. A slot holds one topic (attaching another replaces it); channels survive topic recomputations, are dropped when the actor's org changes and end with the socket; they are not listed in `subscribed`, so a client asks again after a reconnect. A stored topic cannot be attached.
+
 ## Stored events (M0-T18)
 Only `user:{id}` and `class:{id}` topics keep events; everything else is ephemeral (`Publish`).
 - **Emit:** `realtime.Emit(ctx, tx, topic, type, payload)` inside the service transaction that makes the change. It allocates the topic's next `seq` in `topic_seq` (an upsert: the row lock serialises the topic, so its commits happen in seq order and readers see no gap) and inserts the `events` row. A rollback drops both. Payloads hold IDs and kinds only; the client refetches over REST. A non-stored topic is an error. The row lock lasts until the commit: emit last in the transaction and, across several topics, in sorted topic order (two transactions taking the same topics in opposite orders deadlock). `created_at` is `clock_timestamp()`, taken after the lock, so per topic it grows with seq.

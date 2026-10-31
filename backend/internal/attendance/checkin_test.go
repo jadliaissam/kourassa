@@ -23,11 +23,16 @@ import (
 // Nil, and signs them in.
 func (f fixture) student(t *testing.T, class, group uuid.UUID, status string) (*http.Cookie, uuid.UUID) {
 	t.Helper()
+	return f.namedStudent(t, class, group, status, "Checker")
+}
+
+func (f fixture) namedStudent(t *testing.T, class, group uuid.UUID, status, name string) (*http.Cookie, uuid.UUID) {
+	t.Helper()
 	ctx := context.Background()
 	q := dbq.New(f.owner)
 	w := f.world
 	acct, err := q.CreateAccount(ctx, dbq.CreateAccountParams{ID: db.NewID(), Kind: db.RoleStudent, OrgID: &w.A.Org.ID,
-		Email: uuid.NewString() + "@test", DisplayName: "Checker"})
+		Email: uuid.NewString() + "@test", DisplayName: name})
 	if err != nil {
 		t.Fatal(err)
 	}

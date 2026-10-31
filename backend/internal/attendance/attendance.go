@@ -67,6 +67,8 @@ type Service struct {
 	// wrong counts a student's refused check-ins (wrong or expired code,
 	// token or ticket); ticketFails the anonymous ticket failures per IP.
 	wrong, ticketFails *auth.Limiter
+	// pub pushes check-ins to the projectors (Socket); nil without a hub.
+	pub Publisher
 }
 
 // New returns a Service on pool, the request pool.

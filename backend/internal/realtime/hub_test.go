@@ -575,3 +575,46 @@ func TestMembershipChangeWithoutTopicsResyncs(t *testing.T) {
 		t.Errorf("close code %d, want %d", c, realtime.CloseResync)
 	}
 }
+
+func TestAttachChannel(t *testing.T) {
+	f := newFixture(t, nil, realtime.Options{}, func(h *realtime.Hub) {
+		h.Register("t.attach", realtime.Handler{Access: authz.Professor, Run: func(ctx context.Context, _ auth.Actor, data json.RawMessage) (any, error) {
+			var topic string
+			_ = json.Unmarshal(data, &topic)
+			return nil, realtime.Attach(ctx, "slot", topic)
+		}})
+	})
+	ws := f.connect(t, f.world.ProfA)
+	other := f.connect(t, f.world.ProfB)
+	if e := ack(t, ws, "a1", "t.attach", "session:x:projector"); !*e.OK {
+		t.Fatalf("attach: %+v", e)
+	}
+	if n := f.hub.Publish("session:x:projector", "t.push", 1); n != 1 {
+		t.Fatalf("published to %d connections, want 1", n)
+	}
+	if e := read(t, ws); e.Type != "t.push" || e.Topic != "session:x:projector" {
+		t.Fatalf("push: %+v", e)
+	}
+	if e, err := tryRead(other, 200*time.Millisecond); err == nil {
+		t.Errorf("another connection got %+v", e)
+	}
+	// The channel outlives a recomputation of the topics...
+	f.hub.Resubscribe(context.Background(), f.world.A.Professor.ID)
+	if n := f.hub.Publish("session:x:projector", "t.push", 2); n != 1 {
+		t.Errorf("after resubscribe: %d", n)
+	}
+	read(t, ws)
+	// ...and the slot holds one topic.
+	ack(t, ws, "a2", "t.attach", "session:y:projector")
+	if n := f.hub.Publish("session:x:projector", "t.push", 3); n != 0 {
+		t.Errorf("replaced channel still published to %d", n)
+	}
+	if n := f.hub.Publish("session:y:projector", "t.push", 4); n != 1 {
+		t.Errorf("new channel: %d", n)
+	}
+	read(t, ws)
+	// A stored topic is never attached.
+	if e := ack(t, ws, "a3", "t.attach", "class:"+uuid.NewString()); *e.OK || e.Error.Code != "internal" {
+		t.Errorf("stored topic: %+v", e)
+	}
+}

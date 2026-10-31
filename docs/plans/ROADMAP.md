@@ -161,7 +161,7 @@ Performance targets are goals that are reported each milestone. They are not CI 
 7. **Each task adds audit entries** for its sensitive actions (invites, role and membership changes, grade overrides, publishes, exports, impersonation, deletions, attendance corrections) and testids for its UI. Audit is part of the definition of done, not a late task.
 8. Hot paths (check-in, autosave) are one round trip and one transaction. Lists use keyset pagination, there is no N+1, and every list is bounded (a review checklist item).
 9. Default rate limits, all env-configurable: login 10/min/IP, wrong check-in code 5/min/student, verification-code resend 1/min, contact form 3/h/IP.
-10. **One task at a time (owner rule, Round 77):** a task is merged, deployed, verified on the deployed URL and marked done before the next task is started or merged. No parallel builds and no batched merges.
+10. **One task at a time (owner rule, Round 77; refined in Round 86):** a task is merged, deployed, verified on the deployed URL and marked done before the next task is merged. The next task may start once the previous one is merged, while it deploys. No parallel builds and no batched merges.
 
 ---
 

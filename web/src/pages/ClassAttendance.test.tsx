@@ -72,6 +72,8 @@ test('starting a session from the class header: the group and the class defaults
   expect(within(row).getByTestId('attendance-session-s1-group')).toHaveTextContent('TD1')
   expect(within(row).getByTestId('attendance-session-s1-status')).toHaveTextContent('En cours')
   expect(within(row).getByTestId('attendance-session-s1-when')).toHaveTextContent('De 10:00 à 11:30 · retard après 10 min')
+  // An open session can be projected (M1-T12).
+  expect(within(row).getByTestId('attendance-session-s1-project')).toHaveAttribute('href', '/workspace/org-a/classes/k/sessions/s1/projector')
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 

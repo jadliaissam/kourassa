@@ -24,6 +24,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/courses"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
 )
 
@@ -63,6 +64,14 @@ func newFixture(t *testing.T) fixture {
 	clk := &clock{t: time.Now().Add(-3 * time.Hour).Truncate(time.Second)}
 	svc.SetClock(clk.now)
 	svc.Routes(reg)
+	hub := realtime.New(api, authn, classes.Topics(api), realtime.Options{})
+	svc.Socket(hub)
+	reg.Handle("GET /app/ws", authz.Self, hub.Serve)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		hub.Shutdown(ctx)
+	})
 	w := authztest.NewWorld(t, authn, owner)
 	ctx := context.Background()
 	q := dbq.New(owner)

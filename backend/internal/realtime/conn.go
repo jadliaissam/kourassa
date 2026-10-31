@@ -45,7 +45,11 @@ type conn struct {
 	tokens float64
 	refill time.Time
 
-	topics map[string]struct{} // guarded by hub.mu
+	// Guarded by hub.mu: the subscribed topics, the computed ones among them
+	// and the ephemeral channels handlers attached (slot → topic, Attach).
+	topics   map[string]struct{}
+	computed []string
+	channels map[string]string
 
 	// seqMu guards the connection's stored-topic positions and the resume
 	// acks the pump sends next (events.go).
@@ -180,6 +184,10 @@ func (c *conn) revalidate(ctx context.Context, force bool) bool {
 	c.setActor(a)
 	if !force && before.ActiveOrgID == a.ActiveOrgID {
 		return true
+	}
+	if before.ActiveOrgID != a.ActiveOrgID {
+		// A channel was granted in the old org.
+		c.hub.dropChannels(c)
 	}
 	topics, err := c.hub.topics(ctx, a)
 	if err != nil {
@@ -319,7 +327,7 @@ func (c *conn) dispatch(m clientMsg, hd Handler) bool {
 		aerr  *AckError
 		final = true
 	)
-	res, err := hd.Run(ctx, a, m.Data)
+	res, err := hd.Run(context.WithValue(ctx, connKey{}, c), a, m.Data)
 	if err = authz.ReadOnlyRefusal(ctx, a, m.Type, err); err != nil {
 		aerr, final = errorOf(ctx, m.Type, err)
 	} else if res != nil {

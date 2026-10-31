@@ -289,6 +289,13 @@ const workspaceClassRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/ClassesPages'), 'ClassPage'),
 })
 
+// The projector (M1-T12): full screen, outside the workspace shell.
+const workspaceProjectorRoute = createRoute({
+  getParentRoute: () => workspaceOrgRoute,
+  path: 'classes/$classId/sessions/$sessionId/projector',
+  component: lazyRouteComponent(() => import('./pages/ProjectorPage'), 'ProjectorPage'),
+})
+
 const workspaceCoursesRoute = createRoute({
   getParentRoute: () => workspaceOrgRoute,
   path: 'courses',
@@ -355,7 +362,7 @@ const routeTree = rootRoute.addChildren([
   accountRoute,
   workspaceRoute.addChildren([
     workspaceIndexRoute,
-    workspaceOrgRoute.addChildren([workspaceClassesRoute, workspaceClassRoute, workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute])]),
+    workspaceOrgRoute.addChildren([workspaceClassesRoute, workspaceClassRoute, workspaceProjectorRoute, workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute])]),
   ]),
   ...devRoutes,
 ])

@@ -20,8 +20,8 @@ async function ensureSemester(admin: Page, orgId: string) {
 }
 
 // A professor creates a course and a class, edits it on its page, gets a
-// new join code (M1-T02) and runs an attendance session (M1-T10). The
-// professor comes from an invite: mail catcher.
+// new join code (M1-T02) and runs an attendance session (M1-T10) with its
+// projector (M1-T12). The professor comes from an invite: mail catcher.
 test('a professor creates a class, edits it, regenerates its join code and runs a session', async ({ page, browser }) => {
   test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir) to create the professor')
 
@@ -77,6 +77,12 @@ test('a professor creates a class, edits it, regenerates its join code and runs 
   await expect(prof).toHaveURL(/tab=attendance$/)
   const session = prof.locator('[data-testid^="attendance-session-"][data-testid$="-status"]')
   await expect(session).toHaveText('En cours')
+  // The projector (M1-T12): the QR code and the typed code over the socket.
+  await prof.locator('[data-testid^="attendance-session-"][data-testid$="-project"]').click()
+  await expect(prof.getByTestId('projector-code')).toHaveText(/^[A-HJ-NP-Z2-9]{6}$/)
+  await expect(prof.getByTestId('projector-qr')).toHaveAttribute('data-value', /\/c\/[0-9a-f-]{36}#t=[\w-]{16}$/)
+  await prof.getByTestId('projector-back').click()
+  await expect(prof).toHaveURL(/tab=attendance$/)
   await prof.locator('[data-testid^="attendance-session-"][data-testid$="-close"]').click()
   await prof.locator('[data-testid^="attendance-session-"][data-testid$="-confirm-submit"]').click()
   await expect(prof.getByTestId('attendance-empty')).toBeVisible()
