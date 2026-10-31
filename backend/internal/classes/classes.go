@@ -53,6 +53,14 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/classes/{id}", authz.Professor, s.run(authz.Read, s.get))
 	reg.Handle("PUT /app/classes/{id}", authz.Professor, s.run(authz.Update, s.update))
 	reg.Handle("POST /app/classes/{id}/join-code", authz.Professor, s.run(authz.Update, s.regenerate))
+	// Groups and members (M1-T03).
+	reg.Handle("GET /app/classes/{id}/groups", authz.Professor, s.run(authz.Read, s.listGroups))
+	reg.Handle("POST /app/classes/{id}/groups", authz.Professor, s.run(authz.Create, s.createGroup))
+	reg.Handle("PUT /app/classes/{id}/groups/{groupId}", authz.Professor, s.run(authz.Update, s.renameGroup))
+	reg.Handle("DELETE /app/classes/{id}/groups/{groupId}", authz.Professor, s.run(authz.Delete, s.deleteGroup))
+	reg.Handle("GET /app/classes/{id}/members", authz.Professor, s.run(authz.Read, s.listMembers))
+	reg.Handle("POST /app/classes/{id}/members/move", authz.Professor, s.run(authz.Update, s.moveMembers))
+	reg.Handle("POST /app/classes/{id}/members/{memberId}/remove", authz.Professor, s.run(authz.Update, s.removeMember))
 }
 
 // Settings are the class's editable settings (ROADMAP 2.6).

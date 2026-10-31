@@ -219,6 +219,18 @@ const inviteRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/InvitePage'), 'InvitePage'),
 })
 
+// The class's join QR code and link: public, the code is in the query.
+const joinRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/join',
+  // Every key is returned (see the login route): the router merges this over the raw query.
+  validateSearch: (search: Record<string, unknown>): { code?: string } => {
+    const code = typeof search.code === 'string' ? search.code.trim().toUpperCase() : ''
+    return { code: /^[A-HJ-NP-Z2-9]{8}$/.test(code) ? code : undefined }
+  },
+  component: lazyRouteComponent(() => import('./pages/JoinPage'), 'JoinPage'),
+})
+
 // The professor workspace. One guard for every page under /workspace.
 const workspaceRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -337,6 +349,7 @@ const routeTree = rootRoute.addChildren([
   ]),
   homeRoute,
   inviteRoute,
+  joinRoute,
   forgotRoute,
   resetRoute,
   accountRoute,

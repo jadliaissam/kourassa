@@ -72,6 +72,9 @@
 
   --color-white: oklch(1 0 0);
   --color-black: oklch(0 0 0);
+  /* QR codes: dark modules on white in both themes (phone scanners expect it). */
+  --color-qr-light: oklch(1 0 0);
+  --color-qr-dark: oklch(0 0 0);
 
   --radius-sm: 0.375rem;
   --radius-md: 0.5rem;

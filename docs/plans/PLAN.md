@@ -1284,3 +1284,6 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 - **User:** "the org switch need to be on the opposite side than theme swtich and user icon" and "also always use the full with of the page, dont leave big empty spaces on the sides"
 - **Decision:** owner rules written into ROADMAP §2.7 (page layout): the org switcher at the header's start, the user controls at its end; pages use the full width (the 72 rem centred column is gone). Built as M1-T01b.
 
+## Round 82 — A QR code to join a class
+- **User:** "add a qr code for joning class which leads to joining using url with code builtin"
+- **Decision:** the class's join card shows a QR code of the join link `/join?code=<CODE>` (the code built in), with "copy link" and an enlarged view for the projector; the QR renderer is a lazy chunk. Built with M1-T03 (spec `docs/specs/classes.md`). `/join` is public and shows the code until the join flow (M1-T05) turns it into the confirmation screen; M1-T05's "link" is this URL.

@@ -532,12 +532,17 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] The class is visible only in the active org.
 - Deviation: the course link stays changeable until M2/M3 bring released sections and quizzes (issue 18); spec `docs/specs/classes.md`.
 
-**M1-T03 Groups + members + Students tab** · Depends: T02
+🔄 **M1-T03 Groups + members + Students tab** · Depends: T02
 - Scope:
   - `class_groups` (cours/TD/TP), `class_members`, `member_groups`.
   - Students tab: list with group chips, "unassigned" filter, multi-select bulk move ("Move to TD2"), remove student.
   - Membership change emits a `user:` event that triggers a WS resubscribe.
-- Accept: bulk move of 50 members is one request and one transaction; removal revokes topic access live (WS test).
+  - *(Owner request, Round 82)* Join QR code on the class's join card: the join link `/join?code=<CODE>` with the code built in, copy link, enlarged view; `/join` public, filled by T05.
+- Accept:
+  - [x] Bulk move of 50 members is one request and one transaction (`internal/classes` `TestBulkMove`).
+  - [x] Removal revokes topic access live (WS test `TestRemovalRevokesTopicLive`).
+  - [x] The join QR encodes the join link with the code; a new code changes it (Vitest).
+- Spec: `docs/specs/class-members.md`; QR in `docs/specs/classes.md`.
 
 **M1-T04 Student accounts and login** · Depends: M0-T15
 - Scope:
@@ -552,7 +557,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 
 **M1-T05 Join flow + approval queue** · Depends: T03, T04
 - Scope:
-  - Link/code → confirmation screen (class name, professor) → pending, or active when auto-approve is on.
+  - Link/code → confirmation screen (class name, professor) → pending, or active when auto-approve is on. The link is `/join?code=<CODE>`, the join QR's target (Round 82).
   - Professor queue on the Overview tab with bulk approve and reject; approve/reject emails.
   - `join.requested` to the professor's `user:` topic (live), membership event to the student.
   - Archived or read-only classes refuse joins.

@@ -225,7 +225,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 	defer lockPool.Close()
-	hub := realtime.New(pool, authn, nil, realtime.Options{})
+	hub := realtime.New(pool, authn, classes.Topics(pool), realtime.Options{})
 	// The stored-event listener holds one dedicated connection (LISTEN), as
 	// the request pool's user.
 	listen := func(ctx context.Context) (*pgx.Conn, error) {

@@ -73,6 +73,27 @@ type Class struct {
 	UpdatedAt               time.Time
 }
 
+type ClassGroup struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	ClassID   uuid.UUID
+	Kind      string
+	Name      string
+	CreatedAt time.Time
+}
+
+type ClassMember struct {
+	ID            uuid.UUID
+	OrgID         uuid.UUID
+	ClassID       uuid.UUID
+	AccountID     uuid.UUID
+	Role          string
+	Status        string
+	ProfessorNote *string
+	JoinedAt      time.Time
+	UpdatedAt     time.Time
+}
+
 type Course struct {
 	ID          uuid.UUID
 	OwnerID     uuid.UUID
@@ -145,6 +166,14 @@ type Job struct {
 	LastError   *string
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+}
+
+type MemberGroup struct {
+	MemberID uuid.UUID
+	GroupID  uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+	Kind     string
 }
 
 type Org struct {
