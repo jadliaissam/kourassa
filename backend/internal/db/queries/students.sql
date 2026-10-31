@@ -31,8 +31,15 @@ SELECT * FROM email_verifications
 WHERE account_id = @account_id AND used_at IS NULL AND expires_at > @now
 ORDER BY created_at DESC LIMIT 1 FOR UPDATE;
 
+-- Wrong codes of the account since @since, across its codes (the daily cap).
+-- name: EmailVerificationAttemptsSince :one
+SELECT coalesce(sum(attempts), 0)::integer FROM email_verifications WHERE account_id = @account_id AND created_at > @since;
+
 -- name: CountEmailVerificationAttempt :exec
 UPDATE email_verifications SET attempts = attempts + 1 WHERE id = @id;
+
+-- name: EmailVerificationByToken :one
+SELECT * FROM email_verifications WHERE token_hash = @token_hash;
 
 -- name: EmailVerificationByTokenForUpdate :one
 SELECT * FROM email_verifications WHERE token_hash = @token_hash FOR UPDATE;

@@ -197,6 +197,15 @@ func TestStudentSignupVerifyLogin(t *testing.T) {
 	if rec := f.login("amina@etu.test", "wrong password!"); rec.Code != http.StatusUnauthorized {
 		t.Errorf("wrong password: %d", rec.Code)
 	}
+	// An org_id with no account of the address: refused, after hashing work.
+	b, _ = json.Marshal(map[string]string{"email": "amina@etu.test", "password": "a long password", "org_id": "00000000-0000-0000-0000-00000000abcd"})
+	start := time.Now()
+	if rec := f.req(nil, "POST", "/app/auth/login", string(b)); rec.Code != http.StatusUnauthorized {
+		t.Errorf("unknown org_id: %d", rec.Code)
+	}
+	if d := time.Since(start); d < 5*time.Millisecond {
+		t.Errorf("unknown org_id answered in %v: no hashing work", d)
+	}
 }
 
 func code0(rec *httptest.ResponseRecorder) string {
@@ -251,6 +260,20 @@ func TestVerifyLinkResendAndAttempts(t *testing.T) {
 	if rec := f.req(nil, "POST", "/public/email/verify", `{"token":"nope"}`); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown link: %d", rec.Code)
 	}
+	// A day's cap on wrong codes, across resends.
+	rec = f.signup("ABCD2345", "Guess", "guess@etu.test", "a long password")
+	guess := sessionCookie(rec)
+	if _, err := f.owner.Exec(context.Background(), `UPDATE email_verifications SET attempts = 4 WHERE account_id = (SELECT id FROM accounts WHERE email = 'guess@etu.test')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(context.Background(), `INSERT INTO email_verifications (id, account_id, code_hash, token_hash, attempts, expires_at, used_at)
+		SELECT gen_random_uuid(), id, '\x00', decode(md5(random()::text) || md5(random()::text), 'hex'), 16, now(), now() FROM accounts WHERE email = 'guess@etu.test'`); err != nil {
+		t.Fatal(err)
+	}
+	guessCode, _, _ := f.verifyMail(t, "guess@etu.test")
+	if rec := f.req(guess, "POST", "/app/me/email/verify", `{"code":"`+guessCode+`"}`); rec.Code != http.StatusTooManyRequests || code0(rec) != "verify_locked" {
+		t.Errorf("daily cap: %d %s", rec.Code, rec.Body)
+	}
 	// An expired code.
 	rec = f.signup("ABCD2345", "Late", "late@etu.test", "a long password")
 	late := sessionCookie(rec)
@@ -287,10 +310,16 @@ func TestSignupRefusals(t *testing.T) {
 			t.Errorf("%s: %d", q, rec.Code)
 		}
 	}
-	// A professor's address can still sign up as a student (separate account),
-	// but the login stays the professor's.
-	if rec := f.signup("WXYZ6789", "Prof", f.world.A.Professor.Email, "a long password"); rec.Code != http.StatusCreated {
+	// A professor's address can also have a student account (separate): its
+	// own password reaches it, and forgot-password sends both links.
+	if rec := f.signup("WXYZ6789", "Prof", f.world.A.Professor.Email, "a student password"); rec.Code != http.StatusCreated {
 		t.Errorf("professor's address: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.login(f.world.A.Professor.Email, "a student password"); rec.Code != http.StatusOK || decodeMe(t, rec).Account.Kind != "student" {
+		t.Errorf("student login on a professor's address: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.login(f.world.A.Professor.Email, "neither password"); rec.Code != http.StatusUnauthorized {
+		t.Errorf("wrong password on a professor's address: %d", rec.Code)
 	}
 	// The per-IP limit.
 	var last *httptest.ResponseRecorder
@@ -318,7 +347,8 @@ func TestStudentPasswordReset(t *testing.T) {
 	if rec := f.reset(tokens[0], "a brand new password"); rec.Code != http.StatusNoContent {
 		t.Fatalf("reset: %d %s", rec.Code, rec.Body)
 	}
-	if rec := f.login("sara@etu.test", "a brand new password"); rec.Code != http.StatusOK {
-		t.Errorf("login with the new password: %d", rec.Code)
+	rec := f.login("sara@etu.test", "a brand new password")
+	if rec.Code != http.StatusOK || !decodeMe(t, rec).Account.EmailVerified {
+		t.Errorf("login with the new password (and the address now verified): %d %s", rec.Code, rec.Body)
 	}
 }

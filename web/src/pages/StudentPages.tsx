@@ -190,6 +190,7 @@ const VERIFY_ERRORS: Record<string, MessageKey> = {
   verify_expired: 'student.error.codeExpired',
   verify_not_found: 'student.error.linkInvalid',
   rate_limited: 'student.error.resendWait',
+  verify_locked: 'student.error.locked',
 }
 
 /**
@@ -235,7 +236,7 @@ export function VerifyEmailPage() {
         ) : (
           <SkeletonText testId="verify-link-loading" lines={1} />
         )}
-        {!link.isPending && (
+        {(link.isSuccess || link.isError) && (
           <Link data-testid="verify-continue" to={next} className="text-center text-sm font-medium text-accent hover:text-fg">
             {t('student.continue')}
           </Link>
@@ -252,7 +253,7 @@ export function VerifyEmailPage() {
       footer={<Preferences testId="verify-prefs" />}
     >
       {!me ? (
-        <Link data-testid="verify-login" to="/login" search={{ returnTo: '/verify-email' }} className="text-center text-sm text-accent hover:text-fg">
+        <Link data-testid="verify-login" to="/login" search={{ returnTo: returnTo ? `/verify-email?returnTo=${encodeURIComponent(returnTo)}` : '/verify-email' }} className="text-center text-sm text-accent hover:text-fg">
           {t('student.loginToVerify')}
         </Link>
       ) : me.email_verified ? (

@@ -173,7 +173,7 @@ func (s *Service) Login(ctx context.Context, email, password string, org uuid.UU
 	}
 
 	if acct == nil {
-		return s.loginStudent(ctx, email, password, org, c)
+		return s.loginStudent(ctx, email, password, org, c, false)
 	}
 	reason := ""
 	switch {
@@ -201,6 +201,14 @@ func (s *Service) Login(ctx context.Context, email, password string, org uuid.UU
 			reason = "bad_password"
 		case acct.Status != "active":
 			reason = "inactive"
+		}
+	}
+	if reason == "bad_password" || reason == "no_password" {
+		// The address may also have student accounts (a professor who signed
+		// up as a student): their password is a different one.
+		sess, a, err := s.loginStudent(ctx, email, password, org, c, true)
+		if !errors.Is(err, ErrInvalidCredentials) {
+			return sess, a, err
 		}
 	}
 	if reason != "" {

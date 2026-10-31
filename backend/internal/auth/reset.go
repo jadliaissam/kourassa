@@ -99,7 +99,14 @@ func (s *Service) HandleForgot(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		if acct.Status != "active" {
-			return nil
+			return s.forgotStudents(ctx, tx, email)
+		}
+		// The address may also have student accounts: they get their links too.
+		if err := s.forgotStudents(ctx, tx, email); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `SELECT set_config('app.account_id', '', true), set_config('app.org_id', '', true)`); err != nil {
+			return err
 		}
 		recent, err := q.RecentPasswordReset(ctx, dbq.RecentPasswordResetParams{AccountID: acct.ID, Since: s.now().Add(-ResetCooldown)})
 		if err != nil || recent {
@@ -253,6 +260,10 @@ func (s *Service) HandleReset(w http.ResponseWriter, r *http.Request) error {
 		}
 		now := s.now()
 		if err := q.SpendPasswordResets(ctx, dbq.SpendPasswordResetsParams{AccountID: pr.AccountID, Now: &now}); err != nil {
+			return err
+		}
+		// The link came to the address: it is the account holder's.
+		if _, err := q.MarkEmailVerified(ctx, dbq.MarkEmailVerifiedParams{Now: &now, ID: pr.AccountID}); err != nil {
 			return err
 		}
 		imps, err := EndImpersonations(ctx, tx, dbq.DeleteImpersonationsEndingParams{AccountID: &pr.AccountID, ImpersonatorID: &pr.AccountID}, "reset")

@@ -40,7 +40,7 @@ REVOKE ALL ON FUNCTION app_class_by_join_code(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION app_class_by_join_code(text) TO kourassa_app;
 
 -- Login knows only an address: app_student_logins() returns the student
--- accounts with it (at most 10, active orgs), for the password check. Like
+-- accounts with it (at most 5, active orgs), for the password check. Like
 -- GetGlobalAccountByEmail for professors, it runs before any session.
 -- +goose StatementBegin
 CREATE FUNCTION app_student_logins(p_email text)
@@ -51,13 +51,16 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_te
   JOIN orgs o ON o.id = a.org_id
   WHERE a.kind = 'student' AND lower(a.email) = lower(p_email) AND o.archived_at IS NULL
   ORDER BY o.name, a.id
-  LIMIT 10
+  LIMIT 5
 $$;
 -- +goose StatementEnd
 REVOKE ALL ON FUNCTION app_student_logins(text) FROM PUBLIC;
+-- The student lookup by address across orgs (login, forgot password).
+CREATE INDEX accounts_student_email_idx ON accounts (lower(email)) WHERE org_id IS NOT NULL;
 GRANT EXECUTE ON FUNCTION app_student_logins(text) TO kourassa_app;
 
 -- +goose Down
+DROP INDEX accounts_student_email_idx;
 DROP FUNCTION app_student_logins(text);
 DROP FUNCTION app_class_by_join_code(text);
 DROP TABLE email_verifications;

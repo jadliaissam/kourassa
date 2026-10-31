@@ -65,7 +65,11 @@ export function LoginPage() {
           dir="ltr"
           required
           value={email}
-          onChange={(e) => setEmail(e.target.value)}
+          onChange={(e) => {
+            setEmail(e.target.value)
+            // Another address: the institutions offered no longer apply.
+            if (choices) signIn.reset()
+          }}
         />
         <Input
           testId="login-password"

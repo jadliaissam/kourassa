@@ -39,6 +39,9 @@ const (
 	VerifyResendCooldown = time.Minute
 	// verifyMaxAttempts wrong codes spend a code: ask for a new one.
 	verifyMaxAttempts = 5
+	// verifyDailyAttempts caps wrong codes per account per day, across
+	// resends: without it, a code a minute makes guessing practical.
+	verifyDailyAttempts = 20
 	// maxStudentLogins bounds the password checks one login can cause.
 	maxStudentLogins = 5
 	maxNameLen       = 200
@@ -57,10 +60,12 @@ type ChooseOrgError struct{ Orgs []OrgChoice }
 
 func (e *ChooseOrgError) Error() string { return "choose an org" }
 
-// loginStudent is Login for an address without a global account: its student
-// accounts (at most maxStudentLogins) are checked, and the active ones whose
-// password matches are the candidates; org picks one.
-func (s *Service) loginStudent(ctx context.Context, email, password string, org uuid.UUID, c Client) (Session, Actor, error) {
+// loginStudent is Login for an address without a global account (or whose
+// global password did not match: fallback, which leaves the failure's audit
+// to the caller): its student accounts (at most maxStudentLogins) are
+// checked, and the active ones whose password matches are the candidates;
+// org picks one.
+func (s *Service) loginStudent(ctx context.Context, email, password string, org uuid.UUID, c Client, fallback bool) (Session, Actor, error) {
 	var rows []dbq.StudentLoginsRow
 	if err := db.InTx(ctx, s.pool, db.Scope{ReadOnly: true}, func(tx pgx.Tx) (err error) {
 		rows, err = dbq.New(tx).StudentLogins(ctx, email)
@@ -72,6 +77,9 @@ func (s *Service) loginStudent(ctx context.Context, email, password string, org 
 		rows = rows[:maxStudentLogins]
 	}
 	if len(rows) == 0 {
+		if fallback {
+			return Session{}, Actor{}, ErrInvalidCredentials
+		}
 		// The same work as a real check: no account enumeration by timing.
 		if err := s.hasher.VerifyDummy(ctx, password); err != nil {
 			return Session{}, Actor{}, err
@@ -80,6 +88,7 @@ func (s *Service) loginStudent(ctx context.Context, email, password string, org 
 		return Session{}, Actor{}, ErrInvalidCredentials
 	}
 	var match []dbq.StudentLoginsRow
+	checked := 0
 	for _, r := range rows {
 		if org != uuid.Nil && r.OrgID != org {
 			continue
@@ -87,6 +96,7 @@ func (s *Service) loginStudent(ctx context.Context, email, password string, org 
 		if r.PasswordHash == "" {
 			continue // a Google-only account (M1-T04b)
 		}
+		checked++
 		ok, err := s.hasher.Verify(ctx, password, r.PasswordHash)
 		if errors.Is(err, errBadHash) {
 			slog.ErrorContext(ctx, "stored password hash is malformed", "account", r.ID)
@@ -98,9 +108,18 @@ func (s *Service) loginStudent(ctx context.Context, email, password string, org 
 			match = append(match, r)
 		}
 	}
+	if checked == 0 {
+		// An org_id matching none of the accounts: the same work as an
+		// unknown address, so the answer's timing tells nothing.
+		if err := s.hasher.VerifyDummy(ctx, password); err != nil {
+			return Session{}, Actor{}, err
+		}
+	}
 	switch len(match) {
 	case 0:
-		s.auditLoginFailure(ctx, &dbq.Account{ID: rows[0].ID}, "bad_password")
+		if !fallback {
+			s.auditLoginFailure(ctx, &dbq.Account{ID: rows[0].ID}, "bad_password")
+		}
 		return Session{}, Actor{}, ErrInvalidCredentials
 	case 1:
 	default:
@@ -347,6 +366,13 @@ func (s *Service) HandleVerifyCode(w http.ResponseWriter, r *http.Request) error
 	wrong := false
 	err := db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
 		q := dbq.New(tx)
+		tries, err := q.EmailVerificationAttemptsSince(ctx, dbq.EmailVerificationAttemptsSinceParams{AccountID: a.AccountID, Since: s.now().Add(-24 * time.Hour)})
+		if err != nil {
+			return err
+		}
+		if tries >= verifyDailyAttempts {
+			return &httpx.Error{Status: http.StatusTooManyRequests, Code: "verify_locked", Message: "too many wrong codes today: use the link in the email or try tomorrow"}
+		}
 		v, err := q.OpenEmailVerificationForUpdate(ctx, dbq.OpenEmailVerificationForUpdateParams{AccountID: a.AccountID, Now: s.now()})
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && v.Attempts >= verifyMaxAttempts) {
 			return errVerify("verify_expired")
@@ -388,9 +414,10 @@ func (s *Service) HandleVerifyLink(w http.ResponseWriter, r *http.Request) error
 		return errVerify("verify_not_found")
 	}
 	ctx := r.Context()
+	// A first read finds the account; the second, in its scope, locks the row.
 	var v dbq.EmailVerification
-	err := db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) (err error) {
-		v, err = dbq.New(tx).EmailVerificationByTokenForUpdate(ctx, hashToken(in.Token))
+	err := db.InTx(ctx, s.pool, db.Scope{ReadOnly: true}, func(tx pgx.Tx) (err error) {
+		v, err = dbq.New(tx).EmailVerificationByToken(ctx, hashToken(in.Token))
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -407,6 +434,9 @@ func (s *Service) HandleVerifyLink(w http.ResponseWriter, r *http.Request) error
 		if err != nil {
 			return err
 		}
+		if acct.Status != "active" {
+			return errVerify("verify_not_found")
+		}
 		if _, err := tx.Exec(ctx, `SELECT set_config('app.org_id', $1, true)`, orgString(acct.OrgID)); err != nil {
 			return err
 		}
@@ -415,12 +445,14 @@ func (s *Service) HandleVerifyLink(w http.ResponseWriter, r *http.Request) error
 		if err != nil {
 			return err
 		}
-		if cur.UsedAt != nil {
+		if cur.UsedAt != nil || !cur.ExpiresAt.After(s.now()) {
 			return errVerify("verify_expired")
 		}
 		return s.markVerified(ctx, tx, v.AccountID)
 	})
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) { // pruned between the two reads
+		return errVerify("verify_not_found")
+	} else if err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

@@ -100,6 +100,43 @@ func (q *Queries) DeleteOldEmailVerifications(ctx context.Context, before time.T
 	return result.RowsAffected(), nil
 }
 
+const emailVerificationAttemptsSince = `-- name: EmailVerificationAttemptsSince :one
+SELECT coalesce(sum(attempts), 0)::integer FROM email_verifications WHERE account_id = $1 AND created_at > $2
+`
+
+type EmailVerificationAttemptsSinceParams struct {
+	AccountID uuid.UUID
+	Since     time.Time
+}
+
+// Wrong codes of the account since @since, across its codes (the daily cap).
+func (q *Queries) EmailVerificationAttemptsSince(ctx context.Context, arg EmailVerificationAttemptsSinceParams) (int32, error) {
+	row := q.db.QueryRow(ctx, emailVerificationAttemptsSince, arg.AccountID, arg.Since)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const emailVerificationByToken = `-- name: EmailVerificationByToken :one
+SELECT id, account_id, code_hash, token_hash, attempts, expires_at, used_at, created_at FROM email_verifications WHERE token_hash = $1
+`
+
+func (q *Queries) EmailVerificationByToken(ctx context.Context, tokenHash []byte) (EmailVerification, error) {
+	row := q.db.QueryRow(ctx, emailVerificationByToken, tokenHash)
+	var i EmailVerification
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.CodeHash,
+		&i.TokenHash,
+		&i.Attempts,
+		&i.ExpiresAt,
+		&i.UsedAt,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const emailVerificationByTokenForUpdate = `-- name: EmailVerificationByTokenForUpdate :one
 SELECT id, account_id, code_hash, token_hash, attempts, expires_at, used_at, created_at FROM email_verifications WHERE token_hash = $1 FOR UPDATE
 `
