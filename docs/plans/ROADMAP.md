@@ -670,12 +670,15 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] The scanner chunk is not in the main bundle (`npm run budget`: "QR scanner is lazy").
 - Deviations (review): socket `attendance.check_in` throttle answers `too_many_attempts`; student list `GET /app/me/classes/{id}/attendance`; a signed-out deep link keeps a ticket in `sessionStorage` and the login redeems it. Spec: `docs/specs/attendance.md` (Student check-in).
 
-**M1-T14 Live roster + phone remote + close** · Depends: T12, T13
+✅ **M1-T14 Live roster + phone remote + close** · Depends: T12, T13 — done 2026-10-31 (PR #78)
 - Scope:
   - Staff stream on `session:{id}`: roster with live status, filter, one-tap "mark present" (`source=manual`, audited), close session.
   - The phone remote is a second professor connection with the same actions.
   - Both screens stay in sync.
-- Accept: a check-in on one device shows on the projector, laptop roster and phone within 1 s; a manual mark is audited.
+- Accept:
+  - [x] A check-in on one device shows on the projector, laptop roster and phone within 1 s (Go `TestLiveRoster`; e2e `students.spec.ts`, local 17/17; production e2e 11 passed, 6 skipped at `7dff343`).
+  - [x] A manual mark is audited (`attendance.marked_present`, once).
+- Deviations (review): a manual mark is counted on the projector without the name; the roster is asked on every mount. Spec: `docs/specs/attendance.md` (Live roster and phone remote).
 
 **M1-T15 Check-in load test (gate for the first real class)** · Depends: T14
 - Scope:

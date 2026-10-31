@@ -1341,3 +1341,6 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 
 ## Round 95 — Faster delivery
 - **User:** asked how to deliver faster with the same reliability, then "use all your suggestions". **Decision:** ROADMAP 2.9 rules 1 and 10: the done mark rides on the next task's PR; the reviewer agent only for risky tasks; lean records; `make e2e-local`; tiny neighbouring tasks may share a PR; `gh pr merge` allowed without a prompt (rule 4 already authorizes it).
+
+## Round 96 — M1-T14 live roster
+- **User:** "continue". **Decision:** M1-T14 built, reviewed (blocking: a roster shown from the cache had no channel; fixed with should-fix items), merged (PR #78), verified at `7dff343`. A manual mark is counted on the projector without the name (not in the spec; the cautious choice, owner to confirm).
