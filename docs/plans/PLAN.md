@@ -1299,3 +1299,11 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 ## Round 85 — M1-T11 check-in core
 - **User:** "continue".
 - **Decision:** M1-T11 built, reviewed by a separate agent (nothing blocking; should-fix items fixed: non-UTF-8 user agents, parallel wrong codes slipping past the throttle, the repeat answered in one statement, future-dated tickets, concurrency tests), merged (PR #60), deployed and verified (routes live; a production student check-in waits for M1-T04). For the owner to confirm: a pre-login ticket is bound to the session, not the student (Round 66's accepted relay risk, now 3 minutes instead of 40 s); expired codes count toward the 5/min throttle. M1-T12 (projector view) is next.
+
+## Round 86 — M1-T12 projector; next tasks may start after a merge
+- **User:** "continue"; then "one task at a time, but during deployment you can always start next task after merge".
+- **Decision:** ROADMAP §2.9 rule 10 refined: a task may start once the previous one is merged, while it deploys; it is still verified and marked done before the next merge. M1-T12 built, reviewed by a separate agent (blocking: pushed check-ins restarted the refresh interval, so a busy room could stop the code rotating; fixed with an absolute deadline; should-fix items fixed), merged (PR #62), deployed and verified. M1-T13 needs the student shell (M1-T06 ← T05 ← T04, blocked on Google), so M1-T24 (feedback form) is next.
+
+## Round 87 — Student accounts without Google; Poppins
+- **User:** "make students can create account/login with only email and password, linking gmail account is optional and links to the same account, or vice versa (signup with google and add password later)"; then "use font poppins in all system".
+- **Decision:** M1-T04 is split: email + password signup and login for students ship now (unblocked); linking Google to the same account (and adding a password to a Google account) comes with M0-T15 when G8 exists. Poppins replaces Inter for Latin text everywhere; Arabic keeps Cairo (Poppins has no Arabic glyphs). Order: finish M1-T24, then Poppins (small), then M1-T04.
