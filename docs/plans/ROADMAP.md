@@ -573,12 +573,14 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] Auto-approve joins instantly (`TestJoinRefusals`).
   - [x] A regenerated code invalidates the old one (`TestJoinRefusals`).
 
-🔄 **M1-T06 Student app shell** · Depends: T05
+✅ **M1-T06 Student app shell** · Depends: T05 — done 2026-10-31 (PR #70)
 - Scope:
   - Bottom tab bar Classes · Grades (empty state) · Me (mirrored in RTL), sidebar on laptop.
   - Classes home (class cards with group, "+ Join a class").
   - Student class page skeleton (header, sections to be filled by later tasks).
-- Accept: phone and laptop screenshots in fr/ar reviewed; bundle within budget.
+- Accept:
+  - [x] Phone and laptop screenshots in fr/ar reviewed (`students.spec.ts` with `E2E_SHOTS`).
+  - [x] Bundle within budget (app shell 163 KB gzip of 350 KB; student pages a 1.1 KB lazy chunk).
 
 **M1-T07 "Me" tab + institutional identity** · Depends: T06, M0-T21
 - Scope:
