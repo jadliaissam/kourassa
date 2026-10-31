@@ -10,13 +10,28 @@
         IBM Plex Sans Arabic  400/600 static   ./ibm-plex-sans-arabic-*.woff2
         Noto Sans Arabic      wght 400-700 var  ./noto-sans-arabic.woff2
         Cairo                 wght 400-700 var  ./cairo.woff2  (in use: web/src/fonts/cairo-arabic-wght.woff2)
-      Latin text uses Inter Variable (web/src/fonts/), as in the app.
+      Latin text uses Poppins (web/src/fonts/), as in the app (Round 87; the Arabic pick was made next to Inter).
     -->
     <style>
       @font-face {
-        font-family: "Inter Variable";
-        font-weight: 100 900;
-        src: url("../../../web/src/fonts/inter-latin-wght.woff2") format("woff2");
+        font-family: "Poppins";
+        font-weight: 400;
+        src: url("../../../web/src/fonts/poppins-latin-400.woff2") format("woff2");
+      }
+      @font-face {
+        font-family: "Poppins";
+        font-weight: 500;
+        src: url("../../../web/src/fonts/poppins-latin-500.woff2") format("woff2");
+      }
+      @font-face {
+        font-family: "Poppins";
+        font-weight: 600;
+        src: url("../../../web/src/fonts/poppins-latin-600.woff2") format("woff2");
+      }
+      @font-face {
+        font-family: "Poppins";
+        font-weight: 700;
+        src: url("../../../web/src/fonts/poppins-latin-700.woff2") format("woff2");
       }
       @font-face {
         font-family: "Plex";
@@ -55,17 +70,17 @@
         :root { --bg: #0a0e12; --card: #12181d; --fg: #f4f7f9; --muted: #98a2ab; --line: #232b32; --brand: #3cc3d6; }
       }
       * { box-sizing: border-box; }
-      body { margin: 0; padding: 2rem 1rem 4rem; background: var(--bg); color: var(--fg); font-family: "Inter Variable", system-ui, sans-serif; }
+      body { margin: 0; padding: 2rem 1rem 4rem; background: var(--bg); color: var(--fg); font-family: "Poppins", system-ui, sans-serif; }
       main { max-width: 72rem; margin: 0 auto; }
       h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
       .note { color: var(--muted); font-size: .875rem; margin: 0 0 2rem; max-width: 60rem; line-height: 1.6; }
       .grid { display: grid; gap: 1rem; grid-template-columns: repeat(auto-fit, minmax(20rem, 1fr)); }
       section { background: var(--card); border: 1px solid var(--line); border-radius: .75rem; padding: 1.25rem; }
-      section > h2 { font: 600 .8125rem "Inter Variable", sans-serif; direction: ltr; text-align: start; color: var(--brand); margin: 0 0 1rem; letter-spacing: .02em; }
+      section > h2 { font: 600 .8125rem "Poppins", sans-serif; direction: ltr; text-align: start; color: var(--brand); margin: 0 0 1rem; letter-spacing: .02em; }
       section > h2 small { color: var(--muted); font-weight: 400; }
-      .plex { font-family: "Inter Variable", "Plex", sans-serif; }
-      .noto { font-family: "Inter Variable", "Noto", sans-serif; }
-      .cairo { font-family: "Inter Variable", "Cairo", sans-serif; }
+      .plex { font-family: "Poppins", "Plex", sans-serif; }
+      .noto { font-family: "Poppins", "Noto", sans-serif; }
+      .cairo { font-family: "Poppins", "Cairo", sans-serif; }
       .title { font-size: 1.75rem; font-weight: 600; margin: 0 0 .5rem; line-height: 1.4; }
       .body { font-size: 1rem; line-height: 1.7; margin: 0 0 1rem; }
       .small { font-size: .875rem; color: var(--muted); line-height: 1.6; margin: 0 0 1rem; }
@@ -83,7 +98,7 @@
       <h1 dir="ltr">Arabic font comparison for Kourassa</h1>
       <p class="note" dir="ltr">
         Same copy, three fonts, at the sizes the app uses. Look at: letter shapes and joins, diacritics, the weight
-        steps (400 to 700), how Arabic sits next to Latin digits and words (Inter), line height, and the file size
+        steps (400 to 700), how Arabic sits next to Latin digits and words (Poppins), line height, and the file size
         (subset woff2, loaded only in Arabic). The app uses Cairo (owner's pick, 2026-10-30); switching is a change in
         <code>web/src/i18n/arabic-font.ts</code>.
       </p>

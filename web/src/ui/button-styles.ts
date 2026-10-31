@@ -21,7 +21,7 @@ const SIZES: Record<ButtonSize, string> = {
 /** Button look, shared by <Button> and links styled as buttons (router <Link>). */
 export function buttonClasses(variant: ButtonVariant = 'primary', size: ButtonSize = 'md', className?: string): string {
   return cn(
-    'inline-flex shrink-0 select-none items-center justify-center font-medium',
+    'inline-flex shrink-0 select-none items-center justify-center font-medium whitespace-nowrap',
     // Press feedback: a quick shrink on click (motion-safe only).
     'transition-[background-color,border-color,color,box-shadow,scale,--tw-gradient-to] duration-150 ease-out motion-safe:active:scale-[0.97] motion-reduce:transition-none',
     'disabled:pointer-events-none disabled:opacity-50',

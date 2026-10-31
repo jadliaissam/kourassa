@@ -69,8 +69,8 @@ const cssText = files
   .join('\n')
 const cssFonts = [...cssText.matchAll(/url\(([^)]*\.woff2?)\)/g)].map((m) => m[1])
 const stray = cssFonts.filter((u) => !/\/poppins-latin-[^/]*$/.test(u))
-if (stray.length > 0 || /U\+06/i.test(cssText)) {
-  console.log(`FAIL the CSS must only load Poppins (Arabic is loaded from JS): ${stray.join(', ') || 'Arabic unicode-range found'}`)
+if (stray.length > 0 || cssFonts.length !== 4 || /U\+06/i.test(cssText)) {
+  console.log(`FAIL the CSS must load the four Poppins weights and nothing else (Arabic is loaded from JS): ${stray.join(', ') || (cssFonts.length !== 4 ? `${cssFonts.length} fonts` : 'Arabic unicode-range found')}`)
   failed = true
 } else {
   console.log(`ok   CSS loads only Latin fonts (${cssFonts.length}); Arabic is JS-loaded in Arabic only`)
