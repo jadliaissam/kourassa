@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useState, type FormEvent } from 'react'
 import { ConfirmModal, FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { SignedInShell } from '../app/SignedInShell'
@@ -14,6 +14,11 @@ import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
+import { Input } from '../ui/Input'
+import { changePassword } from '../auth/account-api'
+import { isApiError } from '../api/client'
+import type { MessageKey } from '../i18n/messages'
+import { MIN_PASSWORD } from '../workspace/password'
 
 /** /account: the signed-in devices, with sign-out of one or all the others. */
 export function AccountPage() {
@@ -53,6 +58,7 @@ export function AccountPage() {
         description={me?.email}
       />
       {me?.kind === 'student' && <StudentProfile />}
+      {me && !me.impersonator_id && <PasswordSection email={me.email} onChanged={refresh} />}
       <section data-testid="account-devices" className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
         <div data-testid="account-devices-heading" className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div data-testid="account-devices-text">
@@ -145,5 +151,84 @@ function DeviceRow({ device, pending, onRevoke }: { device: Device; pending: boo
         </Button>
       )}
     </li>
+  )
+}
+
+const PASSWORD_ERRORS: Record<string, MessageKey> = {
+  wrong_password: 'account.password.wrong',
+  invalid_password: 'account.password.invalid',
+  reauth_locked: 'account.password.locked',
+  password_changed: 'account.password.changedElsewhere',
+  no_password: 'account.password.none',
+}
+
+/** Account and security (M1-T07b): a new password; the other devices are signed out. */
+function PasswordSection({ email, onChanged }: { email: string; onChanged: () => void }) {
+  const { t } = useI18n()
+  const toast = useToast()
+  const [current, setCurrent] = useState('')
+  const [next, setNext] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const save = useMutation({
+    mutationFn: () => changePassword(current, next),
+    onSuccess: (r) => {
+      setCurrent('')
+      setNext('')
+      setConfirm('')
+      toast.push({ kind: 'success', message: r.sessions_ended === 0 ? t('account.password.changedAlone') : t('account.password.changed', { count: r.sessions_ended }) })
+      onChanged()
+    },
+  })
+  const tooShort = next.length > 0 && next.length < MIN_PASSWORD
+  const mismatch = confirm.length > 0 && confirm !== next
+  const valid = current.length > 0 && next.length >= MIN_PASSWORD && confirm === next
+  const err = save.error ? ((isApiError(save.error) && PASSWORD_ERRORS[save.error.code]) || errorMessageKey(save.error)) : null
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (valid && !save.isPending) save.mutate()
+  }
+  return (
+    <section data-testid="account-password" className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+      <h2 data-testid="account-password-title" className="text-base font-semibold">
+        {t('account.password.title')}
+      </h2>
+      <p data-testid="account-password-hint" className="mb-4 text-sm text-fg-muted">
+        {t('account.password.hint')}
+      </p>
+      <form data-testid="account-password-form" onSubmit={submit} onChange={() => save.error && save.reset()} className="grid gap-4 sm:grid-cols-3">
+        {/* For password managers: which entry this form updates. */}
+        <input data-testid="account-password-username" type="email" autoComplete="username" value={email} readOnly hidden />
+        <Input testId="account-password-current" type="password" autoComplete="current-password" label={t('account.password.current')} value={current} onChange={(e) => setCurrent(e.target.value)} />
+        <Input
+          testId="account-password-new"
+          type="password"
+          autoComplete="new-password"
+          label={t('account.password.new')}
+          hint={t('account.password.rule', { min: MIN_PASSWORD })}
+          error={tooShort ? t('account.password.tooShort') : undefined}
+          value={next}
+          onChange={(e) => setNext(e.target.value)}
+        />
+        <Input
+          testId="account-password-confirm"
+          type="password"
+          autoComplete="new-password"
+          label={t('account.password.confirm')}
+          error={mismatch ? t('account.password.mismatch') : undefined}
+          value={confirm}
+          onChange={(e) => setConfirm(e.target.value)}
+        />
+        {err && (
+          <div data-testid="account-password-error-wrap" className="sm:col-span-3">
+            <FormError testId="account-password-error" message={t(err)} />
+          </div>
+        )}
+        <div data-testid="account-password-actions" className="sm:col-span-3">
+          <Button testId="account-password-submit" type="submit" disabled={!valid} loading={save.isPending}>
+            {t('account.password.submit')}
+          </Button>
+        </div>
+      </form>
+    </section>
   )
 }

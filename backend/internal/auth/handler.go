@@ -64,13 +64,15 @@ type accountView struct {
 	// shows the banner (M0-T20).
 	ImpersonatorID *uuid.UUID `json:"impersonator_id"`
 	EmailVerified  bool       `json:"email_verified"`
+	// PrefsSaved: locale and theme were saved by the account (M1-T07b).
+	PrefsSaved bool `json:"prefs_saved"`
 }
 
 func viewOf(a Actor) map[string]accountView {
 	return map[string]accountView{"account": {
 		ID: a.AccountID, Kind: a.Kind, Email: a.Email, DisplayName: a.DisplayName,
 		Locale: a.Locale, Theme: a.Theme, ActiveOrgID: uuidPtr(a.ActiveOrgID), ImpersonatorID: uuidPtr(a.ImpersonatorID),
-		EmailVerified: a.EmailVerified,
+		EmailVerified: a.EmailVerified, PrefsSaved: a.PrefsSaved,
 	}}
 }
 

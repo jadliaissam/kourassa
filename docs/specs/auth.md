@@ -122,3 +122,12 @@ with `kourassa seed-admin`, an account of kind `platform_admin` is created if
 none has that email. An existing account is never touched, so a changed
 password in the environment does not reset anything. Password: at least 10
 characters.
+
+## Account and security (M1-T07b)
+Code: `internal/auth/account.go`. Both routes are `Self` (every account kind); an impersonation is refused (read-only).
+| Route | Behaviour |
+|---|---|
+| `POST /app/me/password` `{current_password, new_password}` | The current password is checked; a wrong one is a failed re-authentication, as `POST /app/auth/reauth`: `403 wrong_password` and audited `auth.reauth_failed`, and the `MaxReauthFailures`-th (5) within the window ends the session (`401 reauth_locked`, audited). Attempts share the re-authentication limit per account (`reauth:<id>`, `LOGIN_RATE_PER_MIN`, `429`). `400 no_password` for an account without one; the new one follows the password rule (`400 invalid_password`, 10–256). The write is guarded by the hash the current password was checked against (`409 password_changed` if a reset landed meanwhile). The account's other sessions end, the impersonations it started and an admin's impersonations of it stop (audited `impersonation.stopped`, via `password_changed`); this session stays, with the same token. `200 {sessions_ended}`. Audit `auth.password_changed` `{sessions_ended}`. A student's accounts in other institutions (same address) keep their own passwords. |
+| `PUT /app/me/preferences` `{locale?, theme?}` | Saves `accounts.locale` (`fr`, `ar`) and `accounts.theme` (`system`, `light`, `dark`) and sets `prefs_saved_at` (migration 00024); a field left out keeps its value (`400 invalid_locale`, `invalid_theme`). `200 {account}` as `/app/me`, which also says `prefs_saved` (false until the first save: the device's choice then wins and is saved). The login and `/app/me` answer with them, and the web app applies them at sign-in (`docs/specs/web-app.md`). |
+
+Tests: `internal/auth/account_test.go` (`TestChangePassword`: wrong, short and missing current; after an outside change; the other sessions, the fixture's included, end and this one stays; old and new passwords; audit; impersonation and anonymous refused. `TestPasswordChangeLockout`: the 5th wrong current password ends the session, 4 failures audited, the password unchanged. `TestPreferences`: set on one device, the next login elsewhere answers with them; invalid values; a professor; an impersonation refused); `web/src/pages/AccountSecurity.test.tsx`.

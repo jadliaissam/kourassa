@@ -12,10 +12,31 @@ import (
 	"github.com/google/uuid"
 )
 
+const changeAccountPassword = `-- name: ChangeAccountPassword :execrows
+UPDATE accounts SET password_hash = $1 WHERE id = $2 AND password_hash = $3
+`
+
+type ChangeAccountPasswordParams struct {
+	NewHash *string
+	ID      uuid.UUID
+	OldHash *string
+}
+
+// The password change (M1-T07b): only if the hash is still the one the
+// current password was checked against (a reset in between wins).
+// scope-exempt: by primary key; RLS (account_update) limits it to the account itself or the platform admin
+func (q *Queries) ChangeAccountPassword(ctx context.Context, arg ChangeAccountPasswordParams) (int64, error) {
+	result, err := q.db.Exec(ctx, changeAccountPassword, arg.NewHash, arg.ID, arg.OldHash)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const createAccount = `-- name: CreateAccount :one
 INSERT INTO accounts (id, kind, org_id, email, display_name)
 VALUES ($1, $2, $3, $4, $5)
-RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at
+RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at
 `
 
 type CreateAccountParams struct {
@@ -52,6 +73,7 @@ func (q *Queries) CreateAccount(ctx context.Context, arg CreateAccountParams) (A
 		&i.DeletionRequestedAt,
 		&i.LastSeenAt,
 		&i.CreatedAt,
+		&i.PrefsSavedAt,
 	)
 	return i, err
 }
@@ -60,7 +82,7 @@ const createPasswordAccount = `-- name: CreatePasswordAccount :one
 INSERT INTO accounts (id, kind, org_id, email, email_verified_at, password_hash, display_name, locale)
 VALUES ($1, $2, $3, $4, $5, $6, $7,
         coalesce($8::text, 'fr'))
-RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at
+RETURNING id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at
 `
 
 type CreatePasswordAccountParams struct {
@@ -104,12 +126,13 @@ func (q *Queries) CreatePasswordAccount(ctx context.Context, arg CreatePasswordA
 		&i.DeletionRequestedAt,
 		&i.LastSeenAt,
 		&i.CreatedAt,
+		&i.PrefsSavedAt,
 	)
 	return i, err
 }
 
 const getAccount = `-- name: GetAccount :one
-SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at FROM accounts WHERE id = $1
+SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at FROM accounts WHERE id = $1
 `
 
 // scope-exempt: by primary key; RLS limits it to the scope (global rows, the scoped org, the account itself)
@@ -133,12 +156,13 @@ func (q *Queries) GetAccount(ctx context.Context, id uuid.UUID) (Account, error)
 		&i.DeletionRequestedAt,
 		&i.LastSeenAt,
 		&i.CreatedAt,
+		&i.PrefsSavedAt,
 	)
 	return i, err
 }
 
 const getGlobalAccountByEmail = `-- name: GetGlobalAccountByEmail :one
-SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at FROM accounts WHERE org_id IS NULL AND lower(email) = lower($1)
+SELECT id, kind, org_id, email, email_verified_at, password_hash, google_sub, display_name, locale, theme, phone, photo_file_id, status, deletion_requested_at, last_seen_at, created_at, prefs_saved_at FROM accounts WHERE org_id IS NULL AND lower(email) = lower($1)
 `
 
 // Professors and platform admins (org_id NULL). RLS lets these rows through
@@ -163,6 +187,7 @@ func (q *Queries) GetGlobalAccountByEmail(ctx context.Context, email string) (Ac
 		&i.DeletionRequestedAt,
 		&i.LastSeenAt,
 		&i.CreatedAt,
+		&i.PrefsSavedAt,
 	)
 	return i, err
 }
@@ -201,6 +226,33 @@ func (q *Queries) SetAccountPassword(ctx context.Context, arg SetAccountPassword
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const setAccountPreferences = `-- name: SetAccountPreferences :one
+UPDATE accounts SET locale = coalesce($1, locale), theme = coalesce($2, theme), prefs_saved_at = now()
+WHERE id = $3
+RETURNING locale, theme
+`
+
+type SetAccountPreferencesParams struct {
+	Locale *string
+	Theme  *string
+	ID     uuid.UUID
+}
+
+type SetAccountPreferencesRow struct {
+	Locale string
+	Theme  string
+}
+
+// The account's language and theme (M1-T07b): saved on the account, applied
+// at every sign-in. A NULL argument keeps the value.
+// scope-exempt: by primary key; RLS (account_update) limits it to the account itself or the platform admin
+func (q *Queries) SetAccountPreferences(ctx context.Context, arg SetAccountPreferencesParams) (SetAccountPreferencesRow, error) {
+	row := q.db.QueryRow(ctx, setAccountPreferences, arg.Locale, arg.Theme, arg.ID)
+	var i SetAccountPreferencesRow
+	err := row.Scan(&i.Locale, &i.Theme)
+	return i, err
 }
 
 const touchAccountLastSeen = `-- name: TouchAccountLastSeen :exec

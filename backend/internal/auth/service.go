@@ -67,6 +67,9 @@ type Actor struct {
 	// EmailVerified: the account's address is confirmed (a student must
 	// verify it before joining a class, M1-T04a).
 	EmailVerified bool
+	// PrefsSaved: the account has saved its language and theme (M1-T07b);
+	// until then the device's choice wins at sign-in.
+	PrefsSaved bool
 }
 
 // Impersonating reports whether a platform admin is acting as this account.
@@ -450,6 +453,7 @@ func actorOf(a dbq.Account, activeOrg uuid.UUID) Actor {
 	return Actor{
 		AccountID: a.ID, Kind: a.Kind, Email: a.Email, DisplayName: a.DisplayName,
 		Locale: a.Locale, Theme: a.Theme, ActiveOrgID: activeOrg, EmailVerified: a.EmailVerifiedAt != nil,
+		PrefsSaved: a.PrefsSavedAt != nil,
 	}
 }
 

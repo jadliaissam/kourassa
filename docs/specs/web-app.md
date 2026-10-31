@@ -39,12 +39,13 @@ Code: `web/src/{api,auth,app,pages}`, routes in `web/src/router.tsx`.
 - Class page (`pages/StudentAppPages.tsx`, lazy, with Grades): back link, header (title, professor, status), groups, then the sections Présence, Supports, Notes as "Bientôt disponible" until M1-T13, M2 and M3 fill them. A pending request shows only the header and a note. Not theirs (`404`): "Classe introuvable"; a removal while on the page turns it into that live (`membership.changed` refetches the `['me', 'classes']` prefix).
 - Grades: an empty state until M3.
 - Data: `GET /app/me/classes` and `GET /app/me/classes/{id}` (`docs/specs/class-members.md`).
+- **Language and theme follow the account (M1-T07b):** `PreferencesSync` (in the root layout; it reads the account from the cache only, so a public page asks nothing). When an account signs in to the page: its saved values apply, or, if it never saved any (`prefs_saved` false: every account before M1-T07b, a new one), this device's are saved. Afterwards a change on this device saves the changed field only, and a newer value from the server (another device or tab, on a refetch of the account) applies here instead of being overwritten. It compares with the values last in sync, so StrictMode's double effect saves nothing stale. Signed out, the cookie and `localStorage` stay the source; an impersonation neither applies nor saves.
+- **Password change (M1-T07b)** on `/account` for every account (hidden during an impersonation): current, new (10+), confirm, and a hidden username field for password managers; a success says how many other devices were signed out (or just "changed") and refreshes the devices list; an error clears on the next edit.
 - The class page's Présence section is the student's check-in (M1-T13, `docs/specs/attendance.md`); the QR deep link `/c/<session>#t=` is a public page.
 - Tests: `layouts.test.tsx` (phone tab bar), `StudentAppPages.test.tsx`; e2e `students.spec.ts` walks the class page, Grades and Me, and with `E2E_SHOTS=<dir>` saves phone and laptop screenshots in fr and ar.
 
 ## Not done yet
 - A student's class card and page do not update live when the professor moves them to another group (no event on moves); they refresh on the next load.
-- `accounts.locale` and `accounts.theme` are not applied or saved: the cookie and `localStorage` stay the source until account settings get an update endpoint.
 
 ## E2E
 Locally, `make e2e-local` (`scripts/e2e-local.sh`; `ARGS="tests/students.spec.ts"` for one file) runs the whole suite, mail-catcher journeys included, against a fresh `kourassa_e2e` database, the API with `MAILER=dir` on port 8090 and the production web build on 4190, leaving any running dev server alone. `e2e/tests/login.spec.ts` needs `E2E_ADMIN_EMAIL` and `E2E_ADMIN_PASSWORD` (the seeded admin; Actions secrets in CI). By hand, against a production build:

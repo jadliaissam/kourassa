@@ -1344,3 +1344,9 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 
 ## Round 96 — M1-T14 live roster
 - **User:** "continue". **Decision:** M1-T14 built, reviewed (blocking: a roster shown from the cache had no channel; fixed with should-fix items), merged (PR #78), verified at `7dff343`. A manual mark is counted on the projector without the name (not in the spec; the cautious choice, owner to confirm).
+
+## Round 97 — M1-T15 load test; pilot-v0.2-rc1
+- **User:** "continue". **Decision:** `make loadtest-checkin`: 300 students within 20 s and 2 s on a staging-sized local stack, no errors or lost check-ins, p95 8–18 ms, ~100 MB RSS (PR #79); tag `pilot-v0.2-rc1` on `692bab8` (M1-T04b blocked, M1-T07b open). Open for the owner: a run on the real 2 GB server (300 throwaway accounts there) and the per-IP login limit for a lecture hall.
+
+## Round 98 — M1-T07b account and security
+- **User:** "continue". **Decision:** M1-T07b next (the checkpoint's open task): password change and language/theme saved on the account.
