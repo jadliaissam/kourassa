@@ -68,9 +68,9 @@ const cssText = files
   .map((f) => readFileSync(join(assets, f), 'utf8'))
   .join('\n')
 const cssFonts = [...cssText.matchAll(/url\(([^)]*\.woff2?)\)/g)].map((m) => m[1])
-const stray = cssFonts.filter((u) => !/\/inter-[^/]*$/.test(u))
+const stray = cssFonts.filter((u) => !/\/poppins-latin-[^/]*$/.test(u))
 if (stray.length > 0 || /U\+06/i.test(cssText)) {
-  console.log(`FAIL the CSS must only load Inter (Arabic is loaded from JS): ${stray.join(', ') || 'Arabic unicode-range found'}`)
+  console.log(`FAIL the CSS must only load Poppins (Arabic is loaded from JS): ${stray.join(', ') || 'Arabic unicode-range found'}`)
   failed = true
 } else {
   console.log(`ok   CSS loads only Latin fonts (${cssFonts.length}); Arabic is JS-loaded in Arabic only`)
