@@ -94,7 +94,7 @@ export function ProjectorPage() {
   }, [status, refetch])
   const lateIn = useLateCountdown(p)
   const [remote, setRemote] = useState(false)
-  const remoteUrl = `${window.location.origin}/workspace/${orgId}/classes/${classId}?tab=attendance`
+  const remoteUrl = `${window.location.origin}/workspace/${orgId}/classes/${classId}/sessions/${sessionId}/live`
   const open = p?.status === 'open' && p.code && p.url
   const why = !p ? 'projector.closed' : p.read_only ? 'projector.readOnly' : p.status === 'planned' ? 'projector.notStarted' : 'projector.closed'
 

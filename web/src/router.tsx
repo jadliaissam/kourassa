@@ -351,6 +351,14 @@ const workspaceProjectorRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/ProjectorPage'), 'ProjectorPage'),
 })
 
+// The live roster (M1-T14): the laptop's and the phone remote's, full width,
+// outside the workspace shell like the projector.
+const workspaceLiveRoute = createRoute({
+  getParentRoute: () => workspaceOrgRoute,
+  path: 'classes/$classId/sessions/$sessionId/live',
+  component: lazyRouteComponent(() => import('./pages/LiveRosterPage'), 'LiveRosterPage'),
+})
+
 const workspaceCoursesRoute = createRoute({
   getParentRoute: () => workspaceOrgRoute,
   path: 'courses',
@@ -423,7 +431,7 @@ const routeTree = rootRoute.addChildren([
   accountRoute,
   workspaceRoute.addChildren([
     workspaceIndexRoute,
-    workspaceOrgRoute.addChildren([workspaceClassesRoute, workspaceClassRoute, workspaceProjectorRoute, workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute])]),
+    workspaceOrgRoute.addChildren([workspaceClassesRoute, workspaceClassRoute, workspaceProjectorRoute, workspaceLiveRoute, workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute])]),
   ]),
   ...devRoutes,
 ])

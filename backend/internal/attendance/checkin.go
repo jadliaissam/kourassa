@@ -242,7 +242,7 @@ func (s *Service) doCheckIn(ctx context.Context, a auth.Actor, in checkInBody, i
 		return CheckIn{}, 0, err
 	}
 	if push != nil {
-		s.publishCheckIn(out.SessionID, push.Status, push.At, push.Name)
+		s.publishCheckIn(out.SessionID, *push)
 	}
 	return out, 0, nil
 }
@@ -287,7 +287,7 @@ func (s *Service) record(ctx context.Context, q *dbq.Queries, a auth.Actor, in c
 	// Only a new record reaches the projector (after the commit).
 	var push *Tick
 	if rec.Inserted {
-		push = &Tick{Status: rec.Status, At: at}
+		push = &Tick{Status: rec.Status, At: at, member: *x.MemberID, source: rec.Source}
 		if x.ProjectorShowNames {
 			push.Name = TickerName(a.DisplayName)
 		}

@@ -51,6 +51,7 @@ func (s *Service) Socket(h *realtime.Hub) {
 	// dedupe is needed for a resend.
 	h.Register(CheckInMessage, realtime.Handler{Access: authz.Student, Write: true, Run: s.socketCheckIn})
 	// Leaving the projector page detaches its channel.
+	s.rosterSocket(h)
 	h.Register(ProjectorLeave, realtime.Handler{Access: authz.Professor, Run: func(ctx context.Context, _ auth.Actor, _ json.RawMessage) (any, error) {
 		return nil, realtime.Detach(ctx, "projector")
 	}})
@@ -86,6 +87,9 @@ type Tick struct {
 	Status string    `json:"status"`
 	At     time.Time `json:"at"`
 	Name   string    `json:"name,omitempty"`
+	// For the staff channel (M1-T14), not in the projector's push.
+	member uuid.UUID
+	source string
 }
 
 // Projector is the projector's state; Code and URL only while it is open.
@@ -189,10 +193,13 @@ func (s *Service) deepLink(session uuid.UUID, token string) string {
 	return s.cfg.BaseURL + "/c/" + session.String() + "#t=" + token
 }
 
-// publishCheckIn pushes a new check-in to the session's projectors.
-func (s *Service) publishCheckIn(session uuid.UUID, status string, at time.Time, name string) {
+// publishCheckIn pushes a new record to the session's projectors (the count
+// and ticker) and to its staff screens (the roster row).
+func (s *Service) publishCheckIn(session uuid.UUID, t Tick) {
 	if s.pub == nil {
 		return
 	}
-	s.pub.Publish(ProjectorTopic(session), ProjectorCheckedIn, map[string]any{"session_id": session, "tick": Tick{Status: status, At: at, Name: name}})
+	at := t.At
+	s.pub.Publish(ProjectorTopic(session), ProjectorCheckedIn, map[string]any{"session_id": session, "tick": Tick{Status: t.Status, At: t.At, Name: t.Name}})
+	s.pub.Publish(StaffTopic(session), RosterUpdate, RosterRow{MemberID: t.member, Status: &t.Status, CheckedInAt: &at, Source: &t.source, SessionID: session})
 }

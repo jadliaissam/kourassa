@@ -151,6 +151,16 @@ function SessionRow({ cls, session: s }: { cls: SchoolClass; session: Attendance
             {t('projector.open')}
           </Link>
         )}
+        {open && (
+          <Link
+            data-testid={`attendance-session-${id}-live`}
+            to="/workspace/$orgId/classes/$classId/sessions/$sessionId/live"
+            params={{ orgId, classId: cls.id, sessionId: s.id }}
+            className={buttonClasses('secondary', 'sm')}
+          >
+            {t('live.open')}
+          </Link>
+        )}
         <Button testId={`attendance-session-${id}-edit`} variant="secondary" size="sm" onClick={() => setEditing(true)}>
           {t('common.edit')}
         </Button>

@@ -154,3 +154,29 @@ WHERE m.org_id = @org_id AND m.class_id = @class_id AND m.account_id = @account_
     SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id))
 ORDER BY s.opened_at, s.id
 LIMIT 10;
+
+-- The live roster (M1-T14): the session's expected students (active members
+-- of its group, or of the class) with their record, by name (bounded).
+-- name: SessionRoster :many
+SELECT m.id AS member_id, a.display_name, r.status, r.checked_in_at, r.source
+FROM attendance_sessions s
+JOIN class_members m ON m.class_id = s.class_id AND m.org_id = s.org_id AND m.status = 'active'
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
+LEFT JOIN attendance_records r ON r.session_id = s.id AND r.member_id = m.id AND r.org_id = s.org_id
+WHERE s.id = @session_id AND s.org_id = @org_id
+  AND (s.group_id IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = s.org_id AND mg.group_id = s.group_id))
+ORDER BY a.display_name, m.id
+LIMIT 2000;
+
+-- One member as the professor's manual mark sees it (M1-T14): whether it is
+-- expected in the session.
+-- name: GetSessionMember :one
+SELECT m.id, m.status, a.display_name, c.projector_show_names,
+       (s.group_id IS NULL OR EXISTS (
+         SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = s.org_id AND mg.group_id = s.group_id))::boolean AS in_group
+FROM attendance_sessions s
+JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+JOIN class_members m ON m.class_id = s.class_id AND m.org_id = s.org_id
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
+WHERE s.id = @session_id AND s.org_id = @org_id AND m.id = @member_id;
