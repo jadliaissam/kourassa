@@ -1,0 +1,28 @@
+{
+  "when": "2026-10-31T23:10:27.376118Z",
+  "base": "http://localhost:8091",
+  "students": 300,
+  "window_seconds": 2,
+  "over_socket": 270,
+  "over_rest": 30,
+  "confirmed": 300,
+  "errors": 0,
+  "retries_code_expired": 0,
+  "records_in_db": 300,
+  "roster_pushes": 300,
+  "projector_pushes": 300,
+  "confirm_latency_ms": {
+    "P50": 4.102,
+    "P95": 11.535,
+    "P99": 24.004,
+    "Max": 32.845,
+    "Mean": 5.241866666666663
+  },
+  "api_rss_max_mb": 101,
+  "api_rss_before_mb": 86.1875,
+  "db_lock_waits_max": 0,
+  "db_active_max": 4,
+  "db_deadlocks": 0,
+  "p95_under_300ms": true,
+  "pass": true
+}
