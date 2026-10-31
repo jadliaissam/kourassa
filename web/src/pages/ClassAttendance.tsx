@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { getRouteApi, Link } from '@tanstack/react-router'
 import { useState, type FormEvent } from 'react'
 import { ConfirmModal, FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
@@ -6,6 +7,7 @@ import { useI18n } from '../i18n/i18n-context'
 import { useFormat, useTimeZone } from '../i18n/time-zone'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { buttonClasses } from '../ui/button-styles'
 import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
@@ -31,8 +33,9 @@ import { groupsQuery } from '../workspace/class-members-api'
 import type { SchoolClass } from '../workspace/classes-api'
 
 // Attendance sessions (M1-T10): the class header's "Start a session" and the
-// Attendance tab's open and planned sessions. Check-in, the projector and the
-// live roster come with M1-T11…T14; the sessions list and grid with M1-T18.
+// Attendance tab's open and planned sessions, with "Projeter" for an open
+// one (ProjectorPage, M1-T12). The live roster comes with M1-T14; the
+// sessions list and grid with M1-T18.
 
 /** The class header's button: starts a session now or plans one. */
 export function StartSessionButton({ cls, onStarted }: { cls: SchoolClass; onStarted: () => void }) {
@@ -82,7 +85,10 @@ export function AttendanceTab({ cls }: { cls: SchoolClass }) {
   )
 }
 
+const classRoute = getRouteApi('/workspace/$orgId/classes/$classId')
+
 function SessionRow({ cls, session: s }: { cls: SchoolClass; session: AttendanceSession }) {
+  const { orgId } = classRoute.useParams()
   const { t } = useI18n()
   const fmt = useFormat()
   const queryClient = useQueryClient()
@@ -133,6 +139,17 @@ function SessionRow({ cls, session: s }: { cls: SchoolClass; session: Attendance
           <Button testId={`attendance-session-${id}-open`} size="sm" loading={act.isPending && act.variables === 'open'} onClick={() => act.mutate('open')}>
             {t('attendance.openNow')}
           </Button>
+        )}
+        {open && (
+          <Link
+            data-testid={`attendance-session-${id}-project`}
+            to="/workspace/$orgId/classes/$classId/sessions/$sessionId/projector"
+            params={{ orgId, classId: cls.id, sessionId: s.id }}
+            className={buttonClasses('primary', 'sm')}
+          >
+            <Icon testId={`attendance-session-${id}-project-icon`} name="monitor" className="size-4" />
+            {t('projector.open')}
+          </Link>
         )}
         <Button testId={`attendance-session-${id}-edit`} variant="secondary" size="sm" onClick={() => setEditing(true)}>
           {t('common.edit')}

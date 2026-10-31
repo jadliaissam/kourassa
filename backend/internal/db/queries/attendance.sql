@@ -77,7 +77,7 @@ SELECT status, count(*) FROM attendance_records WHERE org_id = @org_id AND sessi
 -- account is not a member of the class.
 -- name: GetCheckInContext :one
 SELECT s.id, s.class_id, s.group_id, s.status, s.opened_at, s.ends_at, s.late_after_minutes, s.secret,
-       c.title AS class_title, c.qr_step_seconds, coalesce(g.name, '')::text AS group_name,
+       c.title AS class_title, c.qr_step_seconds, c.projector_show_names, coalesce(g.name, '')::text AS group_name,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN a.status <> 'active' THEN a.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
        m.id AS member_id, coalesce(m.status, '')::text AS member_status,
@@ -97,11 +97,12 @@ FOR SHARE OF s;
 -- A check-in writes the record once: a second one (or a record the
 -- professor wrote first) changes nothing and returns the record as it is,
 -- in the same statement (the no-op update is what makes RETURNING see it).
+-- inserted is false then (an updated row has an xmax).
 -- name: CheckIn :one
 INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, checked_in_at, source, check_in_ip, check_in_user_agent)
 VALUES (@session_id, @member_id, @class_id, @org_id, @status, @checked_in_at, @source, sqlc.narg(check_in_ip), sqlc.narg(check_in_user_agent))
 ON CONFLICT (session_id, member_id) DO UPDATE SET status = attendance_records.status
-RETURNING *;
+RETURNING *, (xmax = 0)::boolean AS inserted;
 
 -- The pre-login ticket's token check (SECURITY DEFINER, migration 00019):
 -- an open session by id, across orgs.
@@ -114,3 +115,24 @@ FROM app_check_in_session(@id::uuid) AS d (ends_at, secret, qr_step_seconds);
 SELECT s.*, c.qr_step_seconds FROM attendance_sessions s
 JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
 WHERE s.id = @id AND s.org_id = @org_id AND s.class_id = @class_id;
+
+-- The projector (M1-T12): the owner's session with its class and group.
+-- name: GetProjectorSession :one
+SELECT s.id, s.class_id, s.status, s.opened_at, s.ends_at, s.late_after_minutes, s.secret,
+       c.title AS class_title, c.qr_step_seconds, c.projector_show_names, coalesce(g.name, '')::text AS group_name,
+       c.archived_at AS class_archived_at
+FROM attendance_sessions s
+JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
+WHERE s.id = @id AND s.org_id = @org_id AND c.owner_id = @owner_id;
+
+-- The projector's ticker: the latest check-ins with the student's name
+-- (bounded), and the counts.
+-- name: ProjectorCheckIns :many
+SELECT r.status, r.checked_in_at, a.display_name
+FROM attendance_records r
+JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id
+JOIN accounts a ON a.id = m.account_id AND a.org_id = r.org_id
+WHERE r.org_id = @org_id AND r.session_id = @session_id AND r.status IN ('present', 'late') AND r.checked_in_at IS NOT NULL
+ORDER BY r.checked_in_at DESC, r.member_id
+LIMIT 30;

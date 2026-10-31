@@ -17,7 +17,7 @@ const checkIn = `-- name: CheckIn :one
 INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, checked_in_at, source, check_in_ip, check_in_user_agent)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT (session_id, member_id) DO UPDATE SET status = attendance_records.status
-RETURNING session_id, member_id, class_id, org_id, status, checked_in_at, source, corrected_by, correction_reason, created_at, updated_at, check_in_ip, check_in_user_agent
+RETURNING session_id, member_id, class_id, org_id, status, checked_in_at, source, corrected_by, correction_reason, created_at, updated_at, check_in_ip, check_in_user_agent, (xmax = 0)::boolean AS inserted
 `
 
 type CheckInParams struct {
@@ -32,10 +32,28 @@ type CheckInParams struct {
 	CheckInUserAgent *string
 }
 
+type CheckInRow struct {
+	SessionID        uuid.UUID
+	MemberID         uuid.UUID
+	ClassID          uuid.UUID
+	OrgID            uuid.UUID
+	Status           string
+	CheckedInAt      *time.Time
+	Source           string
+	CorrectedBy      *uuid.UUID
+	CorrectionReason *string
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	CheckInIp        *netip.Addr
+	CheckInUserAgent *string
+	Inserted         bool
+}
+
 // A check-in writes the record once: a second one (or a record the
 // professor wrote first) changes nothing and returns the record as it is,
 // in the same statement (the no-op update is what makes RETURNING see it).
-func (q *Queries) CheckIn(ctx context.Context, arg CheckInParams) (AttendanceRecord, error) {
+// inserted is false then (an updated row has an xmax).
+func (q *Queries) CheckIn(ctx context.Context, arg CheckInParams) (CheckInRow, error) {
 	row := q.db.QueryRow(ctx, checkIn,
 		arg.SessionID,
 		arg.MemberID,
@@ -47,7 +65,7 @@ func (q *Queries) CheckIn(ctx context.Context, arg CheckInParams) (AttendanceRec
 		arg.CheckInIp,
 		arg.CheckInUserAgent,
 	)
-	var i AttendanceRecord
+	var i CheckInRow
 	err := row.Scan(
 		&i.SessionID,
 		&i.MemberID,
@@ -62,6 +80,7 @@ func (q *Queries) CheckIn(ctx context.Context, arg CheckInParams) (AttendanceRec
 		&i.UpdatedAt,
 		&i.CheckInIp,
 		&i.CheckInUserAgent,
+		&i.Inserted,
 	)
 	return i, err
 }
@@ -370,7 +389,7 @@ func (q *Queries) GetAttendanceSessionForUpdate(ctx context.Context, arg GetAtte
 
 const getCheckInContext = `-- name: GetCheckInContext :one
 SELECT s.id, s.class_id, s.group_id, s.status, s.opened_at, s.ends_at, s.late_after_minutes, s.secret,
-       c.title AS class_title, c.qr_step_seconds, coalesce(g.name, '')::text AS group_name,
+       c.title AS class_title, c.qr_step_seconds, c.projector_show_names, coalesce(g.name, '')::text AS group_name,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN a.status <> 'active' THEN a.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
        m.id AS member_id, coalesce(m.status, '')::text AS member_status,
@@ -394,23 +413,24 @@ type GetCheckInContextParams struct {
 }
 
 type GetCheckInContextRow struct {
-	ID               uuid.UUID
-	ClassID          uuid.UUID
-	GroupID          *uuid.UUID
-	Status           string
-	OpenedAt         *time.Time
-	EndsAt           time.Time
-	LateAfterMinutes int32
-	Secret           []byte
-	ClassTitle       string
-	QrStepSeconds    int32
-	GroupName        string
-	ClassArchivedAt  *time.Time
-	OrgArchivedAt    *time.Time
-	OwnerStatus      string
-	MemberID         *uuid.UUID
-	MemberStatus     string
-	InGroup          bool
+	ID                 uuid.UUID
+	ClassID            uuid.UUID
+	GroupID            *uuid.UUID
+	Status             string
+	OpenedAt           *time.Time
+	EndsAt             time.Time
+	LateAfterMinutes   int32
+	Secret             []byte
+	ClassTitle         string
+	QrStepSeconds      int32
+	ProjectorShowNames bool
+	GroupName          string
+	ClassArchivedAt    *time.Time
+	OrgArchivedAt      *time.Time
+	OwnerStatus        string
+	MemberID           *uuid.UUID
+	MemberStatus       string
+	InGroup            bool
 }
 
 // Check-in (M1-T11): the session (share-locked, so a close waits for the
@@ -432,6 +452,7 @@ func (q *Queries) GetCheckInContext(ctx context.Context, arg GetCheckInContextPa
 		&i.Secret,
 		&i.ClassTitle,
 		&i.QrStepSeconds,
+		&i.ProjectorShowNames,
 		&i.GroupName,
 		&i.ClassArchivedAt,
 		&i.OrgArchivedAt,
@@ -439,6 +460,58 @@ func (q *Queries) GetCheckInContext(ctx context.Context, arg GetCheckInContextPa
 		&i.MemberID,
 		&i.MemberStatus,
 		&i.InGroup,
+	)
+	return i, err
+}
+
+const getProjectorSession = `-- name: GetProjectorSession :one
+SELECT s.id, s.class_id, s.status, s.opened_at, s.ends_at, s.late_after_minutes, s.secret,
+       c.title AS class_title, c.qr_step_seconds, c.projector_show_names, coalesce(g.name, '')::text AS group_name,
+       c.archived_at AS class_archived_at
+FROM attendance_sessions s
+JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
+WHERE s.id = $1 AND s.org_id = $2 AND c.owner_id = $3
+`
+
+type GetProjectorSessionParams struct {
+	ID      uuid.UUID
+	OrgID   uuid.UUID
+	OwnerID uuid.UUID
+}
+
+type GetProjectorSessionRow struct {
+	ID                 uuid.UUID
+	ClassID            uuid.UUID
+	Status             string
+	OpenedAt           *time.Time
+	EndsAt             time.Time
+	LateAfterMinutes   int32
+	Secret             []byte
+	ClassTitle         string
+	QrStepSeconds      int32
+	ProjectorShowNames bool
+	GroupName          string
+	ClassArchivedAt    *time.Time
+}
+
+// The projector (M1-T12): the owner's session with its class and group.
+func (q *Queries) GetProjectorSession(ctx context.Context, arg GetProjectorSessionParams) (GetProjectorSessionRow, error) {
+	row := q.db.QueryRow(ctx, getProjectorSession, arg.ID, arg.OrgID, arg.OwnerID)
+	var i GetProjectorSessionRow
+	err := row.Scan(
+		&i.ID,
+		&i.ClassID,
+		&i.Status,
+		&i.OpenedAt,
+		&i.EndsAt,
+		&i.LateAfterMinutes,
+		&i.Secret,
+		&i.ClassTitle,
+		&i.QrStepSeconds,
+		&i.ProjectorShowNames,
+		&i.GroupName,
+		&i.ClassArchivedAt,
 	)
 	return i, err
 }
@@ -561,6 +634,49 @@ func (q *Queries) OpenAttendanceSession(ctx context.Context, arg OpenAttendanceS
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const projectorCheckIns = `-- name: ProjectorCheckIns :many
+SELECT r.status, r.checked_in_at, a.display_name
+FROM attendance_records r
+JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id
+JOIN accounts a ON a.id = m.account_id AND a.org_id = r.org_id
+WHERE r.org_id = $1 AND r.session_id = $2 AND r.status IN ('present', 'late') AND r.checked_in_at IS NOT NULL
+ORDER BY r.checked_in_at DESC, r.member_id
+LIMIT 30
+`
+
+type ProjectorCheckInsParams struct {
+	OrgID     uuid.UUID
+	SessionID uuid.UUID
+}
+
+type ProjectorCheckInsRow struct {
+	Status      string
+	CheckedInAt *time.Time
+	DisplayName string
+}
+
+// The projector's ticker: the latest check-ins with the student's name
+// (bounded), and the counts.
+func (q *Queries) ProjectorCheckIns(ctx context.Context, arg ProjectorCheckInsParams) ([]ProjectorCheckInsRow, error) {
+	rows, err := q.db.Query(ctx, projectorCheckIns, arg.OrgID, arg.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ProjectorCheckInsRow
+	for rows.Next() {
+		var i ProjectorCheckInsRow
+		if err := rows.Scan(&i.Status, &i.CheckedInAt, &i.DisplayName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const updateAttendanceSession = `-- name: UpdateAttendanceSession :one

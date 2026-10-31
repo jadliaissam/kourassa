@@ -3,8 +3,10 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -281,15 +283,16 @@ func TestImpersonationSuite(t *testing.T) {
 	}
 	// Every WS write type is refused (the dispatcher runs the same Guard; the
 	// hub tests prove it on a live socket).
-	// Production allow-lists no WS write; while it registers no type at all
-	// (M0), test types stand in so the loop always asserts.
+	// Production allow-lists no WS write; while it registers no write type
+	// (only the projector's read, M1-T12), test types stand in so the loop
+	// always asserts.
 	imper := auth.Actor{Kind: "professor", ImpersonatorID: w.Admin.ID}
 	for typ, hd := range f.hub.Handlers() {
 		if hd.Write && hd.ImpersonationWrite {
 			t.Errorf("WS type %s is allow-listed during impersonation", typ)
 		}
 	}
-	if len(f.hub.Handlers()) == 0 {
+	if !slices.ContainsFunc(slices.Collect(maps.Values(f.hub.Handlers())), func(hd realtime.Handler) bool { return hd.Write }) {
 		noop := func(context.Context, auth.Actor, json.RawMessage) (any, error) { return nil, nil }
 		f.hub.Register("t.write", realtime.Handler{Access: authz.Academic, Write: true, Run: noop})
 		f.hub.Register("t.self", realtime.Handler{Access: authz.Self, Write: true, Run: noop})

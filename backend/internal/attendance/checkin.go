@@ -175,10 +175,13 @@ func (s *Service) checkIn(w http.ResponseWriter, r *http.Request) error {
 		return retryAfter(w, wait)
 	}
 	ip, ua := s.client(r)
-	var out CheckIn
+	var (
+		out  CheckIn
+		push *Tick
+	)
 	err := db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
 		var err error
-		out, err = s.record(r.Context(), dbq.New(tx), a, in, ip, ua)
+		out, push, err = s.record(r.Context(), dbq.New(tx), a, in, ip, ua)
 		return err
 	})
 	if !isWrong(err) {
@@ -187,36 +190,39 @@ func (s *Service) checkIn(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if push != nil {
+		s.publishCheckIn(out.SessionID, push.Status, push.At, push.Name)
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string]CheckIn{"check_in": out})
 }
 
-func (s *Service) record(ctx context.Context, q *dbq.Queries, a auth.Actor, in checkInBody, ip *netip.Addr, ua *string) (CheckIn, error) {
+func (s *Service) record(ctx context.Context, q *dbq.Queries, a auth.Actor, in checkInBody, ip *netip.Addr, ua *string) (CheckIn, *Tick, error) {
 	x, err := q.GetCheckInContext(ctx, dbq.GetCheckInContextParams{ID: in.SessionID, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
 	if err != nil {
-		return CheckIn{}, notFound(err)
+		return CheckIn{}, nil, notFound(err)
 	}
 	now := s.now()
 	switch {
 	case x.Status == "planned":
-		return CheckIn{}, httpx.Conflict("session_not_open", "this session has not started")
+		return CheckIn{}, nil, httpx.Conflict("session_not_open", "this session has not started")
 	case x.Status == "closed" || !x.EndsAt.After(now):
-		return CheckIn{}, sessionClosed()
+		return CheckIn{}, nil, sessionClosed()
 	}
 	if reason := classes.ReadOnlyReason(dbq.Class{ArchivedAt: x.ClassArchivedAt}, dbq.Org{ArchivedAt: x.OrgArchivedAt}, x.OwnerStatus); reason != "" {
-		return CheckIn{}, classes.ErrReadOnly(reason)
+		return CheckIn{}, nil, classes.ErrReadOnly(reason)
 	}
 	at, source, err := verify(in, x.Secret, x.QrStepSeconds, now)
 	if err != nil {
-		return CheckIn{}, err
+		return CheckIn{}, nil, err
 	}
 	switch {
 	case x.MemberID == nil || x.MemberStatus == "removed":
-		return CheckIn{}, httpx.Forbidden("not_on_roster")
+		return CheckIn{}, nil, httpx.Forbidden("not_on_roster")
 	case x.MemberStatus == "pending":
-		return CheckIn{}, httpx.Forbidden("membership_pending")
+		return CheckIn{}, nil, httpx.Forbidden("membership_pending")
 	case !x.InGroup:
-		return CheckIn{}, httpx.Forbidden("not_in_group")
+		return CheckIn{}, nil, httpx.Forbidden("not_in_group")
 	}
 	status := "present"
 	if at.After(x.OpenedAt.Add(time.Duration(x.LateAfterMinutes) * time.Minute)) {
@@ -226,10 +232,18 @@ func (s *Service) record(ctx context.Context, q *dbq.Queries, a auth.Actor, in c
 	rec, err := q.CheckIn(ctx, dbq.CheckInParams{SessionID: x.ID, MemberID: *x.MemberID, ClassID: x.ClassID, OrgID: a.ActiveOrgID,
 		Status: status, CheckedInAt: &at, Source: source, CheckInIp: ip, CheckInUserAgent: ua})
 	if err != nil {
-		return CheckIn{}, err
+		return CheckIn{}, nil, err
+	}
+	// Only a new record reaches the projector (after the commit).
+	var push *Tick
+	if rec.Inserted {
+		push = &Tick{Status: rec.Status, At: at}
+		if x.ProjectorShowNames {
+			push.Name = TickerName(a.DisplayName)
+		}
 	}
 	return CheckIn{SessionID: x.ID, ClassID: x.ClassID, ClassTitle: x.ClassTitle, GroupName: x.GroupName, Status: rec.Status,
-		CheckedInAt: rec.CheckedInAt, Source: rec.Source}, nil
+		CheckedInAt: rec.CheckedInAt, Source: rec.Source}, push, nil
 }
 
 // Ticket is a pre-login check-in ticket.

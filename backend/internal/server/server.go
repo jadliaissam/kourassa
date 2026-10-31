@@ -113,6 +113,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	if svc.AdminHome != nil {
 		svc.AdminHome.Routes(reg)
 	}
+	if svc.Realtime != nil && svc.Attendance != nil {
+		svc.Attendance.Socket(svc.Realtime)
+	}
 	if svc.Realtime != nil {
 		// Any signed-in account; the hub guards each client message itself.
 		reg.Handle("GET /app/ws", authz.Self, svc.Realtime.Serve)
