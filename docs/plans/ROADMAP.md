@@ -627,14 +627,15 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] A ticket redeemed after a 2-minute login (`TestTicketAfterLogin`).
 - Deviations (review): routes `POST /app/attendance/check-in`, `POST /public/attendance/tickets` (failures limited to 60/min/IP), and the professor's `GET …/sessions/{id}/code` for the projector (an impersonation can read it, as every read); token 16 base64url characters, code 6 of `ABCDEFGHJKMNPQRSTUVWXYZ23456789`; the step is the class's `qr_step_seconds`; a recent code answers `code_expired`, and expired codes count toward the throttle (`CHECKIN_WRONG_RATE_PER_MIN`); the ticket is not bound to a student (anyone holding it checks in for 3 minutes, at the scan time); advisory notes are the IP and user agent; no audit row or event per check-in (M1-T12/T14 add the stream). Production check: the routes answer on the deployed site; a full student check-in there waits for student signup (M1-T04). Spec: `docs/specs/attendance.md`.
 
-**M1-T12 Projector view** · Depends: T11, M0-T19
+✅ **M1-T12 Projector view** · Depends: T11, M0-T19 — done 2026-10-31 (PR #62)
 - Scope:
   - Full-screen projector page: QR (lazy renderer) refreshed from the `session:{id}` projector stream (token sent only to this connection), typed code, late countdown, live count.
   - Names ticker (first name + last initial, checked-in only; hidden when `projector_show_names=false`).
   - "Remote" button showing a QR for the professor's phone.
 - Accept:
-  - The token never appears on student connections or in `events` (test).
-  - The ticker updates within one frame of the event.
+  - [x] The token never appears on student connections or in `events` (`internal/attendance` `TestProjectorStream`).
+  - [x] The ticker updates within one frame of the event (`ProjectorPage.test.tsx`, asserted after a 16 ms frame).
+- Deviations (review): the projector asks over the socket each step (`attendance.projector`; the ack, to that connection only, carries the token, code and counts) and is attached to the ephemeral `session:{id}:projector` channel by the handler (`realtime.Attach`; dropped on org change, detached when the page closes); check-ins are pushed there after commit, in process (one API instance); the refresh runs from an absolute deadline (a `refetchInterval` would be restarted by every push); a read-only class or a planned session shows why there is no code; the ticker initial skips an article (ال, El-, Al-); "Télécommande" opens the class's Présence tab on the phone until M1-T14. Production check: deploy smoke (`/revision.txt` = `/web-revision.txt` = `cf5fba6`) and the post-deploy e2e passed; the projector e2e step needs the mail catcher (run locally). Spec: `docs/specs/attendance.md`.
 
 **M1-T13 Student check-in UX** · Depends: T11, T06
 - Scope:
