@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jadliaissam/kourassa/backend/internal/attendance"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
@@ -58,7 +59,7 @@ func openLockPool(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error)
 }
 
 // listen opens the listener's connection (nil: no listener, in tests).
-func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, listen realtime.Connect) (*background, error) {
+func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, att *attendance.Service, listen realtime.Connect) (*background, error) {
 	w := jobs.NewWorker(pool, jobs.Options{})
 	w.Register(mailer.KindSendEmail, mailer.Handler(m))
 
@@ -74,6 +75,8 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 			}
 			return err
 		}},
+		// Open attendance sessions close at their end, with absent records (M1-T10).
+		{Name: "attendance.close_due", Interval: attendance.CloseEvery, Run: att.CloseDue},
 		{Name: "ws.dedupe_prune", Interval: time.Hour, Run: hub.PruneDedupe},
 		{Name: "events.prune", Interval: time.Hour, Run: hub.PruneEvents},
 		{Name: "jobs.prune_dead", Interval: time.Hour, Run: func(ctx context.Context) error {

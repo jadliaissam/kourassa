@@ -39,6 +39,38 @@ type Account struct {
 	CreatedAt           time.Time
 }
 
+type AttendanceRecord struct {
+	SessionID        uuid.UUID
+	MemberID         uuid.UUID
+	ClassID          uuid.UUID
+	OrgID            uuid.UUID
+	Status           string
+	CheckedInAt      *time.Time
+	Source           string
+	CorrectedBy      *uuid.UUID
+	CorrectionReason *string
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+}
+
+type AttendanceSession struct {
+	ID               uuid.UUID
+	OrgID            uuid.UUID
+	ClassID          uuid.UUID
+	GroupID          *uuid.UUID
+	Status           string
+	PlannedFor       *time.Time
+	OpenedAt         *time.Time
+	EndsAt           time.Time
+	LateAfterMinutes int32
+	Secret           []byte
+	CreatedBy        uuid.UUID
+	ClosedBy         *uuid.UUID
+	ClosedAt         *time.Time
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+}
+
 type AuditLog struct {
 	ID             uuid.UUID
 	At             time.Time

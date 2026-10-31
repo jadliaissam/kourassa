@@ -414,6 +414,66 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			Name: "attendance_sessions",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				x, _, err := seedAttendance(ctx, q, b)
+				return x, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				x := h.(dbq.AttendanceSession)
+				rows, err := dbq.New(tx).ListCurrentAttendanceSessions(ctx, dbq.ListCurrentAttendanceSessionsParams{OrgID: x.OrgID, ClassID: x.ClassID})
+				return len(rows) > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO attendance_sessions (id, org_id, class_id, status, opened_at, ends_at, late_after_minutes, secret, created_by)
+					VALUES ($1, $2, $3, 'open', now(), now() + interval '1 hour', 10, decode(repeat('00', 32), 'hex'), $4)`, db.NewID(), b.Org.ID, db.NewID(), b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE attendance_sessions SET ends_at = ends_at + interval '1 hour' WHERE id = $1", h.(dbq.AttendanceSession).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM attendance_sessions WHERE id = $1", h.(dbq.AttendanceSession).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			Name: "attendance_records",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				x, _, err := seedAttendance(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				// Closing writes the member's absent record.
+				_, err = q.CloseAttendanceSession(ctx, dbq.CloseAttendanceSessionParams{Now: time.Now(), ID: x.ID, OrgID: x.OrgID})
+				if err != nil {
+					return nil, err
+				}
+				_, err = q.WriteAbsentRecords(ctx, dbq.WriteAbsentRecordsParams{SessionID: x.ID, OrgID: x.OrgID, ClassID: x.ClassID, GroupID: x.GroupID})
+				return x, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				x := h.(dbq.AttendanceSession)
+				rows, err := dbq.New(tx).CountAttendanceRecords(ctx, dbq.CountAttendanceRecordsParams{OrgID: x.OrgID, SessionID: x.ID})
+				return len(rows) > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, source) VALUES ($1, $2, $3, $4, 'present', 'manual')`,
+					db.NewID(), db.NewID(), db.NewID(), b.Org.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE attendance_records SET status = 'present' WHERE session_id = $1", h.(dbq.AttendanceSession).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				// kourassa_app has no DELETE on attendance_records: 0 rows or a refusal.
+				tag, err := tx.Exec(ctx, "DELETE FROM attendance_records WHERE session_id = $1", h.(dbq.AttendanceSession).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			Name: "files (org)",
 			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
 				return seedOrgFile(ctx, q, b)
@@ -1078,6 +1138,21 @@ func seedMember(ctx context.Context, q *dbq.Queries, tn testdb.Tenant) (dbq.Clas
 	}
 	m, err := q.CreateClassMember(ctx, dbq.CreateClassMemberParams{ID: db.NewID(), OrgID: tn.Org.ID, ClassID: g.ClassID, AccountID: s.ID, Status: "active"})
 	return m, g, err
+}
+
+// seedAttendance is an open session of a member's TD group, as the owner.
+func seedAttendance(ctx context.Context, q *dbq.Queries, tn testdb.Tenant) (dbq.AttendanceSession, dbq.ClassMember, error) {
+	m, g, err := seedMember(ctx, q, tn)
+	if err != nil {
+		return dbq.AttendanceSession{}, m, err
+	}
+	if _, err := q.MoveMembersToGroup(ctx, dbq.MoveMembersToGroupParams{GroupID: g.ID, Kind: g.Kind, OrgID: m.OrgID, ClassID: m.ClassID, Ids: []uuid.UUID{m.ID}}); err != nil {
+		return dbq.AttendanceSession{}, m, err
+	}
+	now := time.Now()
+	x, err := q.CreateAttendanceSession(ctx, dbq.CreateAttendanceSessionParams{ID: db.NewID(), OrgID: m.OrgID, ClassID: m.ClassID, GroupID: &g.ID,
+		Status: "open", OpenedAt: &now, EndsAt: now.Add(time.Hour), LateAfterMinutes: 10, Secret: make([]byte, 32), CreatedBy: tn.Professor.ID})
+	return x, m, err
 }
 
 // seedClass creates a class of tn's professor in tn's org, with its course,

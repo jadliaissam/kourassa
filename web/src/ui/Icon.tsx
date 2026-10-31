@@ -20,6 +20,7 @@ const PATHS = {
   arrowBack: 'M19 12H5M11 18l-6-6 6-6',
   home: 'M3 10.5 12 3l9 7.5V21h-6v-6H9v6H3Z',
   me: 'M20 21a8 8 0 1 0-16 0M12 13a4 4 0 1 0 0-8 4 4 0 0 0 0 8Z',
+  play: 'M7 4v16l13-8Z',
 } as const
 
 export type IconName = keyof typeof PATHS

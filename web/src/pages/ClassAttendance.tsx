@@ -1,0 +1,341 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState, type FormEvent } from 'react'
+import { ConfirmModal, FormError } from '../admin/period-ui'
+import { errorMessageKey } from '../api/messages'
+import { useI18n } from '../i18n/i18n-context'
+import { useFormat, useTimeZone } from '../i18n/time-zone'
+import { Badge } from '../ui/Badge'
+import { Button } from '../ui/Button'
+import { EmptyState } from '../ui/EmptyState'
+import { Icon } from '../ui/Icon'
+import { Input } from '../ui/Input'
+import { Modal } from '../ui/Modal'
+import { Select } from '../ui/Select'
+import { SkeletonText } from '../ui/Skeleton'
+import { useToast } from '../ui/toast-context'
+import {
+  closeSession,
+  currentSessionsQuery,
+  deleteSession,
+  openSession,
+  sessionError,
+  sessionMinutes,
+  startSession,
+  updateSession,
+  wallClock,
+  type AttendanceSession,
+  type SessionField,
+  type SessionInput,
+} from '../workspace/attendance-api'
+import { groupsQuery } from '../workspace/class-members-api'
+import type { SchoolClass } from '../workspace/classes-api'
+
+// Attendance sessions (M1-T10): the class header's "Start a session" and the
+// Attendance tab's open and planned sessions. Check-in, the projector and the
+// live roster come with M1-T11…T14; the sessions list and grid with M1-T18.
+
+/** The class header's button: starts a session now or plans one. */
+export function StartSessionButton({ cls, onStarted }: { cls: SchoolClass; onStarted: () => void }) {
+  const { t } = useI18n()
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Button testId="attendance-start" disabled={cls.archived_at !== null} onClick={() => setOpen(true)}>
+        <Icon testId="attendance-start-icon" name="play" className="size-4" />
+        {t('attendance.start')}
+      </Button>
+      {open && <SessionModal cls={cls} onClose={() => setOpen(false)} onSaved={onStarted} />}
+    </>
+  )
+}
+
+/** The Attendance tab: the class's open sessions, then its planned ones. */
+export function AttendanceTab({ cls }: { cls: SchoolClass }) {
+  const { t } = useI18n()
+  const sessions = useQuery(currentSessionsQuery(cls.id))
+  const [starting, setStarting] = useState(false)
+  return (
+    <section data-testid="attendance" aria-labelledby="attendance-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm">
+      <div data-testid="attendance-head" className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="attendance-title" data-testid="attendance-title" className="text-base font-semibold">
+          {t('attendance.current')}
+        </h2>
+        <Button testId="attendance-plan" variant="secondary" size="sm" disabled={cls.archived_at !== null} onClick={() => setStarting(true)}>
+          {t('attendance.startOrPlan')}
+        </Button>
+      </div>
+      {sessions.isPending ? (
+        <SkeletonText testId="attendance-loading" lines={3} />
+      ) : sessions.isError ? (
+        <FormError testId="attendance-error" message={t(errorMessageKey(sessions.error))} />
+      ) : sessions.data.length === 0 ? (
+        <EmptyState testId="attendance-empty" icon="calendar" title={t('attendance.none')} description={t('attendance.noneHint')} />
+      ) : (
+        <ul data-testid="attendance-list" className="flex flex-col divide-y divide-border">
+          {sessions.data.map((s) => (
+            <SessionRow key={s.id} cls={cls} session={s} />
+          ))}
+        </ul>
+      )}
+      {starting && <SessionModal cls={cls} onClose={() => setStarting(false)} onSaved={() => undefined} />}
+    </section>
+  )
+}
+
+function SessionRow({ cls, session: s }: { cls: SchoolClass; session: AttendanceSession }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const [editing, setEditing] = useState(false)
+  const [confirming, setConfirming] = useState<'close' | 'delete' | null>(null)
+  const id = s.id
+  const act = useMutation({
+    mutationFn: (what: 'open' | 'close' | 'delete') =>
+      what === 'open' ? openSession(queryClient, cls.id, id) : what === 'close' ? closeSession(queryClient, cls.id, id) : deleteSession(queryClient, cls.id, id),
+    onSuccess: (_, what) => {
+      setConfirming(null)
+      toast.push({ kind: 'success', message: t(`attendance.done.${what}`) })
+    },
+    onError: (err) => {
+      setConfirming(null)
+      toast.push({ kind: 'error', message: t(sessionError(err)!.key) })
+    },
+  })
+  const group = s.group_id ? s.group_name : t('attendance.wholeClass')
+  const open = s.status === 'open'
+  return (
+    <li data-testid={`attendance-session-${id}`} className="flex flex-wrap items-center justify-between gap-3 py-3">
+      <div data-testid={`attendance-session-${id}-text`} className="flex min-w-0 flex-col gap-1">
+        <div data-testid={`attendance-session-${id}-title`} className="flex flex-wrap items-center gap-2">
+          <span data-testid={`attendance-session-${id}-group`} className="font-medium">
+            {group}
+          </span>
+          <Badge testId={`attendance-session-${id}-status`} tone={open ? 'success' : 'brand'}>
+            {t(`attendance.status.${s.status}`)}
+          </Badge>
+        </div>
+        <p data-testid={`attendance-session-${id}-when`} className="text-sm text-fg-muted">
+          {open
+            ? t('attendance.openWhen', { start: fmt.time(s.opened_at!), end: fmt.time(s.ends_at) })
+            : t('attendance.plannedWhen', { start: fmt.dateTime(s.planned_for!), minutes: fmt.number(sessionMinutes(s)) })}
+          {' · '}
+          {t('attendance.lateAfter', { minutes: fmt.number(s.late_after_minutes) })}
+        </p>
+        {open && (
+          <p data-testid={`attendance-session-${id}-counts`} className="text-sm text-fg-muted">
+            {t('attendance.counts', { present: fmt.number(s.present), late: fmt.number(s.late) })}
+          </p>
+        )}
+      </div>
+      <div data-testid={`attendance-session-${id}-actions`} className="flex flex-wrap gap-2">
+        {!open && (
+          <Button testId={`attendance-session-${id}-open`} size="sm" loading={act.isPending && act.variables === 'open'} onClick={() => act.mutate('open')}>
+            {t('attendance.openNow')}
+          </Button>
+        )}
+        <Button testId={`attendance-session-${id}-edit`} variant="secondary" size="sm" onClick={() => setEditing(true)}>
+          {t('common.edit')}
+        </Button>
+        <Button testId={`attendance-session-${id}-${open ? 'close' : 'delete'}`} variant="ghost" size="sm" onClick={() => setConfirming(open ? 'close' : 'delete')}>
+          {open ? t('attendance.close') : t('common.delete')}
+        </Button>
+      </div>
+      <ConfirmModal
+        testId={`attendance-session-${id}-confirm`}
+        open={confirming !== null}
+        title={confirming === 'close' ? t('attendance.close') : t('attendance.deleteTitle')}
+        body={confirming === 'close' ? t('attendance.closeBody') : t('attendance.deleteBody')}
+        confirmLabel={confirming === 'close' ? t('attendance.close') : t('common.delete')}
+        pending={act.isPending}
+        onConfirm={() => confirming && act.mutate(confirming)}
+        onClose={() => setConfirming(null)}
+      />
+      {editing && <SessionModal cls={cls} session={s} onClose={() => setEditing(false)} onSaved={() => undefined} />}
+    </li>
+  )
+}
+
+interface Draft {
+  group: string // '' = the whole class
+  when: 'now' | 'planned'
+  plannedFor: string
+  minutes: string
+  late: string
+}
+
+/**
+ * Starts or plans a session (no session), or edits one: the end and the
+ * late window while open, and also the group and start while planned. Its
+ * callers mount it only while it is open: one form in the page at a time,
+ * and each opening starts from the current values.
+ */
+function SessionModal({ cls, session, onClose, onSaved }: { cls: SchoolClass; session?: AttendanceSession; onClose: () => void; onSaved: () => void }) {
+  const { t } = useI18n()
+  const timeZone = useTimeZone()
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const groups = useQuery(groupsQuery(cls.id))
+  const blank = (): Draft =>
+    session
+      ? {
+          group: session.group_id ?? '',
+          when: session.status === 'planned' ? 'planned' : 'now',
+          plannedFor: session.planned_for ? wallClock(session.planned_for, timeZone) : '',
+          minutes: String(sessionMinutes(session)),
+          late: String(session.late_after_minutes),
+        }
+      : { group: '', when: 'now', plannedFor: '', minutes: String(cls.default_session_minutes), late: String(cls.default_late_after_minutes) }
+  const [draft, setDraft] = useState<Draft>(blank)
+  const [local, setLocal] = useState<SessionField | null>(null)
+  const isOpen = session?.status === 'open'
+  const save = useMutation({
+    mutationFn: () => {
+      if (!session) {
+        const input: SessionInput = { group_id: draft.group || null, minutes: Number(draft.minutes), late_after_minutes: Number(draft.late) }
+        if (draft.when === 'planned') input.planned_for = draft.plannedFor
+        return startSession(queryClient, cls.id, input)
+      }
+      // Only what changed: a resent start would be read again in the org's zone,
+      // and this browser's tzdata may differ from the server's.
+      const was = blank()
+      const input: SessionInput = {}
+      if (draft.minutes !== was.minutes) input.minutes = Number(draft.minutes)
+      if (draft.late !== was.late) input.late_after_minutes = Number(draft.late)
+      if (!isOpen && draft.group !== was.group) input.group_id = draft.group || null
+      if (!isOpen && draft.plannedFor !== was.plannedFor) input.planned_for = draft.plannedFor
+      return updateSession(queryClient, cls.id, session.id, input)
+    },
+    onSuccess: (s) => {
+      toast.push({ kind: 'success', message: t(session ? 'attendance.saved' : s.status === 'open' ? 'attendance.started' : 'attendance.planned') })
+      close()
+      onSaved()
+    },
+  })
+  const err = sessionError(save.error)
+
+  function close() {
+    save.reset()
+    onClose()
+  }
+
+  const fieldError = (f: SessionField) =>
+    local === f ? t(LOCAL_ERRORS[f]) : err?.field === f ? t(err.key) : undefined
+
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    const bad: SessionField | null = !inRange(draft.minutes, 10, 480)
+      ? 'minutes'
+      : !inRange(draft.late, 0, 120)
+        ? 'late_after_minutes'
+        : draft.when === 'planned' && !draft.plannedFor
+          ? 'planned_for'
+          : null
+    setLocal(bad)
+    if (!bad && !save.isPending) save.mutate()
+  }
+
+  const groupOptions = [{ value: '', label: t('attendance.wholeClass') }, ...(groups.data ?? []).map((g) => ({ value: g.id, label: `${t(`students.kind.${g.kind}`)} · ${g.name}` }))]
+  const title = session ? t('attendance.editTitle') : t('attendance.start')
+  return (
+    <Modal
+      testId="attendance-modal"
+      open
+      onClose={close}
+      title={title}
+      closeLabel={t('common.close')}
+      footer={
+        <>
+          <Button testId="attendance-modal-cancel" variant="ghost" onClick={close}>
+            {t('common.cancel')}
+          </Button>
+          <Button testId="attendance-modal-submit" type="submit" form="attendance-form" loading={save.isPending}>
+            {session ? t('common.save') : draft.when === 'now' ? t('attendance.startNow') : t('attendance.plan')}
+          </Button>
+        </>
+      }
+    >
+      <form id="attendance-form" data-testid="attendance-form" onSubmit={submit} className="flex flex-col gap-4">
+        {!isOpen && (
+          <Select
+            testId="attendance-group"
+            label={t('attendance.group')}
+            value={draft.group}
+            error={fieldError('group_id')}
+            onChange={(e) => setDraft({ ...draft, group: e.target.value })}
+            options={groupOptions}
+          />
+        )}
+        {!session && (
+          <fieldset data-testid="attendance-when" className="flex flex-col gap-2">
+            <legend data-testid="attendance-when-legend" className="mb-1 text-sm font-medium">
+              {t('attendance.when')}
+            </legend>
+            {(['now', 'planned'] as const).map((w) => (
+              <label key={w} data-testid={`attendance-when-${w}-label`} className="flex items-center gap-2 text-sm">
+                <input
+                  type="radio"
+                  name="attendance-when"
+                  data-testid={`attendance-when-${w}`}
+                  checked={draft.when === w}
+                  onChange={() => setDraft({ ...draft, when: w })}
+                  className="size-4 accent-accent"
+                />
+                {t(`attendance.when.${w}`)}
+              </label>
+            ))}
+          </fieldset>
+        )}
+        {draft.when === 'planned' && (
+          <Input
+            testId="attendance-planned-for"
+            label={t('attendance.plannedFor')}
+            hint={t('attendance.plannedForHint', { zone: timeZone })}
+            type="datetime-local"
+            required
+            value={draft.plannedFor}
+            error={fieldError('planned_for')}
+            onChange={(e) => setDraft({ ...draft, plannedFor: e.target.value })}
+          />
+        )}
+        <div data-testid="attendance-numbers" className="grid gap-4 sm:grid-cols-2">
+          <Input
+            testId="attendance-minutes"
+            label={t('attendance.minutes')}
+            hint={isOpen ? t('attendance.minutesOpenHint') : undefined}
+            type="number"
+            inputMode="numeric"
+            min={10}
+            max={480}
+            required
+            value={draft.minutes}
+            error={fieldError('minutes')}
+            onChange={(e) => setDraft({ ...draft, minutes: e.target.value })}
+          />
+          <Input
+            testId="attendance-late"
+            label={t('class.field.default_late_after_minutes')}
+            type="number"
+            inputMode="numeric"
+            min={0}
+            max={120}
+            required
+            value={draft.late}
+            error={fieldError('late_after_minutes')}
+            onChange={(e) => setDraft({ ...draft, late: e.target.value })}
+          />
+        </div>
+        {err && err.field === null && <FormError testId="attendance-form-error" message={t(err.key)} />}
+      </form>
+    </Modal>
+  )
+}
+
+const LOCAL_ERRORS = {
+  group_id: 'attendance.error.group',
+  minutes: 'class.error.sessionMinutes',
+  late_after_minutes: 'class.error.lateAfter',
+  planned_for: 'attendance.error.plannedFor',
+} as const
+
+const inRange = (text: string, min: number, max: number) => /^\d+$/.test(text) && Number(text) >= min && Number(text) <= max

@@ -19,9 +19,10 @@ async function ensureSemester(admin: Page, orgId: string) {
   }
 }
 
-// A professor creates a course and a class, edits it on its page and gets a
-// new join code (M1-T02). The professor comes from an invite: mail catcher.
-test('a professor creates a class, edits it and regenerates its join code', async ({ page, browser }) => {
+// A professor creates a course and a class, edits it on its page, gets a
+// new join code (M1-T02) and runs an attendance session (M1-T10). The
+// professor comes from an invite: mail catcher.
+test('a professor creates a class, edits it, regenerates its join code and runs a session', async ({ page, browser }) => {
   test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir) to create the professor')
 
   await signIn(page, '/admin')
@@ -64,7 +65,19 @@ test('a professor creates a class, edits it and regenerates its join code', asyn
 
   await prof.getByTestId('class-tabs-tab-students').click()
   await expect(prof).toHaveURL(/tab=students$/)
-  await expect(prof.getByTestId('class-students-empty')).toBeVisible()
+  await expect(prof.getByTestId('students-empty')).toBeVisible()
   await prof.reload()
-  await expect(prof.getByTestId('class-students-empty')).toBeVisible()
+  await expect(prof.getByTestId('students-empty')).toBeVisible()
+
+  // An attendance session (M1-T10): started from the header for the whole
+  // class, listed on the Attendance tab, then closed.
+  await prof.getByTestId('attendance-start').click()
+  await expect(prof.getByTestId('attendance-minutes')).toHaveValue('120')
+  await prof.getByTestId('attendance-modal-submit').click()
+  await expect(prof).toHaveURL(/tab=attendance$/)
+  const session = prof.locator('[data-testid^="attendance-session-"][data-testid$="-status"]')
+  await expect(session).toHaveText('En cours')
+  await prof.locator('[data-testid^="attendance-session-"][data-testid$="-close"]').click()
+  await prof.locator('[data-testid^="attendance-session-"][data-testid$="-confirm-submit"]').click()
+  await expect(prof.getByTestId('attendance-empty')).toBeVisible()
 })

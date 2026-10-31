@@ -1,0 +1,121 @@
+// A class's attendance sessions (backend: internal/attendance): the open and
+// planned ones, start now or plan, change the end, open, close, delete.
+import { queryOptions, type QueryClient } from '@tanstack/react-query'
+import { api, isApiError } from '../api/client'
+import { errorMessageKey } from '../api/messages'
+import type { MessageKey } from '../i18n/messages'
+import { events } from '../realtime/registry'
+import type { GroupKind } from './class-members-api'
+
+export interface AttendanceSession {
+  id: string
+  /** null: the whole class. */
+  group_id: string | null
+  group_name: string
+  group_kind: GroupKind | ''
+  status: 'planned' | 'open' | 'closed'
+  planned_for: string | null
+  opened_at: string | null
+  ends_at: string
+  late_after_minutes: number
+  closed_at: string | null
+  present: number
+  late: number
+  absent: number
+  excused: number
+}
+
+/** A start or an update: planned_for is a wall-clock `YYYY-MM-DDTHH:MM` in the org's zone. */
+export interface SessionInput {
+  group_id?: string | null
+  minutes?: number
+  late_after_minutes?: number
+  planned_for?: string
+}
+
+const base = (classId: string) => `/app/classes/${encodeURIComponent(classId)}/attendance/sessions`
+
+// Under the class: switching org drops them with the rest of 'classes'.
+export const attendanceKeys = {
+  current: (classId: string) => ['classes', 'attendance', classId] as const,
+}
+
+export const currentSessionsQuery = (classId: string) =>
+  queryOptions({
+    queryKey: attendanceKeys.current(classId),
+    queryFn: async ({ signal }) => (await api.get<{ sessions: AttendanceSession[] }>(base(classId), { signal })).sessions,
+  })
+
+// A session started, planned, changed, opened, closed or deleted on another
+// screen (the professor's phone, the sweeper's auto-close): refetch the list.
+events.on('attendance.session', (event, queryClient) => {
+  const classId = event.topic.startsWith('class:') ? event.topic.slice('class:'.length) : ''
+  if (classId) void queryClient.invalidateQueries({ queryKey: attendanceKeys.current(classId) })
+})
+
+const refresh = (qc: QueryClient, classId: string) => qc.invalidateQueries({ queryKey: attendanceKeys.current(classId) })
+
+export async function startSession(qc: QueryClient, classId: string, input: SessionInput) {
+  const { session } = await api.post<{ session: AttendanceSession }>(base(classId), input)
+  await refresh(qc, classId)
+  return session
+}
+
+export async function updateSession(qc: QueryClient, classId: string, sessionId: string, input: SessionInput) {
+  const { session } = await api.put<{ session: AttendanceSession }>(`${base(classId)}/${encodeURIComponent(sessionId)}`, input)
+  await refresh(qc, classId)
+  return session
+}
+
+export async function openSession(qc: QueryClient, classId: string, sessionId: string) {
+  await api.post(`${base(classId)}/${encodeURIComponent(sessionId)}/open`)
+  await refresh(qc, classId)
+}
+
+export async function closeSession(qc: QueryClient, classId: string, sessionId: string) {
+  await api.post(`${base(classId)}/${encodeURIComponent(sessionId)}/close`)
+  await refresh(qc, classId)
+}
+
+export async function deleteSession(qc: QueryClient, classId: string, sessionId: string) {
+  await api.delete(`${base(classId)}/${encodeURIComponent(sessionId)}`)
+  await refresh(qc, classId)
+}
+
+export type SessionField = 'group_id' | 'minutes' | 'late_after_minutes' | 'planned_for'
+
+const ERRORS: Record<string, { key: MessageKey; field: SessionField | null }> = {
+  invalid_group: { key: 'attendance.error.group', field: 'group_id' },
+  invalid_minutes: { key: 'attendance.error.minutes', field: 'minutes' },
+  ends_in_past: { key: 'attendance.error.endsInPast', field: 'minutes' },
+  invalid_late_after_minutes: { key: 'class.error.lateAfter', field: 'late_after_minutes' },
+  invalid_planned_for: { key: 'attendance.error.plannedFor', field: 'planned_for' },
+  planned_in_past: { key: 'attendance.error.plannedInPast', field: 'planned_for' },
+  session_open: { key: 'attendance.error.alreadyOpen', field: null },
+  session_closed: { key: 'attendance.error.closed', field: null },
+  session_not_planned: { key: 'attendance.error.notPlanned', field: null },
+  session_not_open: { key: 'attendance.error.notOpen', field: null },
+  class_read_only: { key: 'class.error.readOnly', field: null },
+}
+
+export function sessionError(err: unknown): { key: MessageKey; field: SessionField | null } | null {
+  if (!err) return null
+  const known = isApiError(err) ? ERRORS[err.code] : undefined
+  return known ?? { key: errorMessageKey(err), field: null }
+}
+
+/** An instant as the wall-clock `YYYY-MM-DDTHH:MM` of timeZone (a datetime-local value). */
+export function wallClock(at: string | Date, timeZone: string): string {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+      .formatToParts(new Date(at))
+      .map((p) => [p.type, p.value]),
+  )
+  return `${parts.year}-${parts.month}-${parts.day}T${parts.hour}:${parts.minute}`
+}
+
+/** A session's length in whole minutes (from its start, opened or planned, to its end). */
+export function sessionMinutes(s: AttendanceSession): number {
+  const start = s.opened_at ?? s.planned_for
+  return start ? Math.round((Date.parse(s.ends_at) - Date.parse(start)) / 60_000) : 0
+}

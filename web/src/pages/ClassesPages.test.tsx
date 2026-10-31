@@ -119,9 +119,9 @@ test('the class page: tabs in the URL, settings saved in place, a new join code'
   expect(screen.getByTestId('class-join-code')).toHaveTextContent('NEWCQDE9')
 
   // Tabs: the URL keeps the tab; the others are empty for now.
-  fireEvent.click(screen.getByTestId('class-tabs-tab-attendance'))
-  await waitFor(() => expect(app.router.state.location.search).toEqual({ tab: 'attendance' }))
-  expect(screen.getByTestId('class-attendance-empty')).toHaveTextContent('arrive bientôt')
+  fireEvent.click(screen.getByTestId('class-tabs-tab-materials'))
+  await waitFor(() => expect(app.router.state.location.search).toEqual({ tab: 'materials' }))
+  expect(screen.getByTestId('class-materials-empty')).toHaveTextContent('arrive bientôt')
   fireEvent.click(screen.getByTestId('class-tabs-tab-overview'))
   await waitFor(() => expect(app.router.state.location.search).toEqual({}))
 })
