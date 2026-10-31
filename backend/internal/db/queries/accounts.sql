@@ -41,6 +41,12 @@ SELECT status FROM accounts WHERE id = @id FOR NO KEY UPDATE;
 -- at every sign-in. A NULL argument keeps the value.
 -- name: SetAccountPreferences :one
 -- scope-exempt: by primary key; RLS (account_update) limits it to the account itself or the platform admin
-UPDATE accounts SET locale = coalesce(sqlc.narg(locale), locale), theme = coalesce(sqlc.narg(theme), theme)
+UPDATE accounts SET locale = coalesce(sqlc.narg(locale), locale), theme = coalesce(sqlc.narg(theme), theme), prefs_saved_at = now()
 WHERE id = @id
 RETURNING locale, theme;
+
+-- The password change (M1-T07b): only if the hash is still the one the
+-- current password was checked against (a reset in between wins).
+-- name: ChangeAccountPassword :execrows
+-- scope-exempt: by primary key; RLS (account_update) limits it to the account itself or the platform admin
+UPDATE accounts SET password_hash = @new_hash WHERE id = @id AND password_hash = @old_hash;

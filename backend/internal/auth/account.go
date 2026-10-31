@@ -19,13 +19,17 @@ import (
 
 // HandleChangePassword answers POST /app/me/password {current_password,
 // new_password} (Self; an impersonation is refused by the registry): the
-// current password is required; the account's other sessions and the
-// impersonations it started end, this one stays. Attempts share the login
-// rate limit, per account; a wrong current password is 403 wrong_password.
+// current password is required; the account's other sessions, the
+// impersonations it started and an admin's impersonations of it end, this
+// one stays. A wrong current password counts as a failed re-authentication
+// (HandleReauth): 403 wrong_password and audited, and the
+// MaxReauthFailures-th ends the session (401 reauth_locked). Attempts share
+// the re-authentication rate limit per account. A student's accounts in
+// other institutions keep their own passwords.
 func (s *Service) HandleChangePassword(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
 	a, _ := ActorFrom(r.Context())
-	if ok, retry := s.limiter.Allow("password:" + a.AccountID.String()); !ok {
+	if ok, retry := s.limiter.Allow("reauth:" + a.AccountID.String()); !ok {
 		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retry.Seconds()))))
 		return httpx.TooManyRequests()
 	}
@@ -60,7 +64,15 @@ func (s *Service) HandleChangePassword(w http.ResponseWriter, r *http.Request) e
 		return fmt.Errorf("change password: verify %s: %w", acct.ID, err)
 	}
 	if !ok {
-		return httpx.Forbidden("wrong_password")
+		if allowed, _ := s.reauthFails.Allow(a.SessionID.String()); allowed {
+			s.auditReauthFailure(ctx, a)
+			return httpx.Forbidden("wrong_password")
+		}
+		if err := s.lockSession(ctx, a); err != nil {
+			return err
+		}
+		s.clearCookie(w)
+		return httpx.Unauthorized("reauth_locked")
 	}
 	hash, err := s.hasher.Hash(ctx, in.New)
 	if err != nil {
@@ -69,13 +81,13 @@ func (s *Service) HandleChangePassword(w http.ResponseWriter, r *http.Request) e
 	var ended int64
 	err = db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
 		q := dbq.New(tx)
-		if n, err := q.SetAccountPassword(ctx, dbq.SetAccountPasswordParams{ID: a.AccountID, PasswordHash: &hash}); err != nil || n != 1 {
-			if err == nil {
-				err = errors.New("password not updated")
-			}
+		// A reset (or another change) between the check and here wins.
+		if n, err := q.ChangeAccountPassword(ctx, dbq.ChangeAccountPasswordParams{ID: a.AccountID, NewHash: &hash, OldHash: acct.PasswordHash}); err != nil {
 			return err
+		} else if n != 1 {
+			return httpx.Conflict("password_changed", "the password changed meanwhile: sign in again")
 		}
-		imps, err := EndImpersonations(ctx, tx, dbq.DeleteImpersonationsEndingParams{ImpersonatorID: &a.AccountID}, "password_changed")
+		imps, err := EndImpersonations(ctx, tx, dbq.DeleteImpersonationsEndingParams{AccountID: &a.AccountID, ImpersonatorID: &a.AccountID}, "password_changed")
 		if err != nil {
 			return err
 		}
@@ -113,11 +125,15 @@ func (s *Service) HandlePreferences(w http.ResponseWriter, r *http.Request) erro
 	ctx := r.Context()
 	err := db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
 		row, err := dbq.New(tx).SetAccountPreferences(ctx, dbq.SetAccountPreferencesParams{ID: a.AccountID, Locale: in.Locale, Theme: in.Theme})
-		a.Locale, a.Theme = row.Locale, row.Theme
-		return err
+		if err != nil {
+			return err
+		}
+		a.Locale, a.Theme, a.PrefsSaved = row.Locale, row.Theme, true
+		return nil
 	})
 	if err != nil {
 		return err
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, viewOf(a))
 }

@@ -96,8 +96,14 @@ func TestChangePassword(t *testing.T) {
 	if rec := f.login(st.Email, "new-password-1"); rec.Code != http.StatusOK {
 		t.Errorf("the new password: %d", rec.Code)
 	}
+	// After an outside change (a reset), the then-current password is the one
+	// checked (the write is guarded by the hash it was checked against).
+	f.setPassword(t, st.ID, "reset-password-1")
+	if rec := f.req(me, "POST", "/app/me/password", `{"current_password":"reset-password-1","new_password":"another-password-1"}`); rec.Code != http.StatusOK {
+		t.Errorf("after an outside change, with the current password: %d %s", rec.Code, rec.Body)
+	}
 	var n int
-	if err := f.owner.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'auth.password_changed' AND actor_id = $1`, st.ID).Scan(&n); err != nil || n != 1 {
+	if err := f.owner.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'auth.password_changed' AND actor_id = $1`, st.ID).Scan(&n); err != nil || n != 2 {
 		t.Errorf("audit: %d %v", n, err)
 	}
 	// An impersonation cannot change the professor's password.
@@ -109,19 +115,32 @@ func TestChangePassword(t *testing.T) {
 	}
 }
 
-// TestPasswordChangeRateLimit: wrong current passwords share the login limit
-// per account.
-func TestPasswordChangeRateLimit(t *testing.T) {
+// TestPasswordChangeLockout: a wrong current password is a failed
+// re-authentication: audited, and the MaxReauthFailures-th ends the session
+// (no guessing from a borrowed session).
+func TestPasswordChangeLockout(t *testing.T) {
 	f := newResetFixture(t)
 	st := f.world.StudentA
 	f.setPassword(t, st.ID, "old-password-1")
 	me := f.signIn(t, st.Email, "old-password-1", 1)[0]
-	var last int
-	for range 12 {
-		last = f.req(me, "POST", "/app/me/password", `{"current_password":"wrong-password","new_password":"new-password-1"}`).Code
+	wrong := `{"current_password":"wrong-password","new_password":"new-password-1"}`
+	for i := range auth.MaxReauthFailures - 1 {
+		if rec := f.req(me, "POST", "/app/me/password", wrong); rec.Code != http.StatusForbidden || code(rec) != "wrong_password" {
+			t.Fatalf("wrong %d: %d %s", i, rec.Code, rec.Body)
+		}
 	}
-	if last != http.StatusTooManyRequests {
-		t.Errorf("after 12 wrong: %d", last)
+	if rec := f.req(me, "POST", "/app/me/password", wrong); rec.Code != http.StatusUnauthorized || code(rec) != "reauth_locked" {
+		t.Errorf("locked: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.req(me, "GET", "/app/me", ""); rec.Code != http.StatusUnauthorized {
+		t.Errorf("session after the lockout: %d", rec.Code)
+	}
+	var n int
+	if err := f.owner.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'auth.reauth_failed' AND actor_id = $1`, st.ID).Scan(&n); err != nil || n != auth.MaxReauthFailures-1 {
+		t.Errorf("failures audited: %d %v", n, err)
+	}
+	if rec := f.login(st.Email, "old-password-1"); rec.Code != http.StatusOK {
+		t.Errorf("the password is unchanged: %d", rec.Code)
 	}
 }
 
@@ -133,12 +152,19 @@ func TestPreferences(t *testing.T) {
 	f.setPassword(t, st.ID, "pref-password-1")
 	phone := f.signIn(t, st.Email, "pref-password-1", 1)[0]
 	type acct struct {
-		Account struct{ Locale, Theme string } `json:"account"`
+		Account struct {
+			Locale, Theme string
+			PrefsSaved    bool `json:"prefs_saved"`
+		} `json:"account"`
+	}
+	var a acct
+	_ = json.Unmarshal(f.req(phone, "GET", "/app/me", "").Body.Bytes(), &a)
+	if a.Account.PrefsSaved {
+		t.Errorf("a new account has saved nothing: %+v", a)
 	}
 	rec := f.req(phone, "PUT", "/app/me/preferences", `{"locale":"ar"}`)
-	var a acct
 	_ = json.Unmarshal(rec.Body.Bytes(), &a)
-	if rec.Code != http.StatusOK || a.Account.Locale != "ar" || a.Account.Theme != "system" {
+	if rec.Code != http.StatusOK || a.Account.Locale != "ar" || a.Account.Theme != "system" || !a.Account.PrefsSaved {
 		t.Fatalf("set locale: %d %s", rec.Code, rec.Body)
 	}
 	if rec := f.req(phone, "PUT", "/app/me/preferences", `{"theme":"dark"}`); rec.Code != http.StatusOK {
@@ -147,7 +173,7 @@ func TestPreferences(t *testing.T) {
 	// Another device: the login answers with them, as does /app/me.
 	rec = f.login(st.Email, "pref-password-1")
 	_ = json.Unmarshal(rec.Body.Bytes(), &a)
-	if a.Account.Locale != "ar" || a.Account.Theme != "dark" {
+	if a.Account.Locale != "ar" || a.Account.Theme != "dark" || !a.Account.PrefsSaved {
 		t.Errorf("login on another device: %s", rec.Body)
 	}
 	for name, body := range map[string]string{"locale": `{"locale":"en"}`, "theme": `{"theme":"blue"}`} {

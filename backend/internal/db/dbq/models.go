@@ -37,6 +37,7 @@ type Account struct {
 	DeletionRequestedAt *time.Time
 	LastSeenAt          *time.Time
 	CreatedAt           time.Time
+	PrefsSavedAt        *time.Time
 }
 
 type AttendanceRecord struct {

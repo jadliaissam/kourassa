@@ -21,12 +21,12 @@ test("the sign-in applies the account's language and theme, and saves nothing ba
   const api = fakeApi({
     routes: {
       'POST /app/auth/login': () => {
-        api.state.account = { ...PROFESSOR, active_org_id: 'org-a', ...saved }
+        api.state.account = { ...PROFESSOR, active_org_id: 'org-a', ...saved, prefs_saved: true }
         return json(200, { account: api.state.account })
       },
     },
   })
-  renderApp('/login')
+  renderApp('/login', { strict: true })
   fireEvent.change(await screen.findByTestId('login-email'), { target: { value: 'prof@example.com' } })
   fireEvent.change(screen.getByTestId('login-password'), { target: { value: 'secret-password' } })
   fireEvent.click(screen.getByTestId('login-submit'))
@@ -40,7 +40,7 @@ test("the sign-in applies the account's language and theme, and saves nothing ba
 test('a language or theme picked while signed in is saved on the account', async () => {
   const bodies: unknown[] = []
   const api = fakeApi({
-    account: { ...PROFESSOR, active_org_id: 'org-a' },
+    account: { ...PROFESSOR, active_org_id: 'org-a', prefs_saved: true },
     routes: {
       'PUT /app/me/preferences': (init) => {
         const b = JSON.parse(String(init?.body)) as Partial<Account>
@@ -52,10 +52,36 @@ test('a language or theme picked while signed in is saved on the account', async
   })
   renderApp('/account')
   fireEvent.click(await screen.findByTestId('account-shell-topbar-language'))
-  await waitFor(() => expect(bodies).toEqual([{ locale: 'ar', theme: 'system' }]))
+  await waitFor(() => expect(bodies).toEqual([{ locale: 'ar' }]))
   fireEvent.click(screen.getByTestId('account-shell-topbar-theme'))
   fireEvent.click(screen.getByTestId('account-shell-topbar-theme-dark'))
-  await waitFor(() => expect(bodies).toEqual([{ locale: 'ar', theme: 'system' }, { locale: 'ar', theme: 'dark' }]))
+  await waitFor(() => expect(bodies).toEqual([{ locale: 'ar' }, { theme: 'dark' }]))
+})
+
+test('an account that never saved takes this device\'s choice and saves it', async () => {
+  localStorage.setItem(THEME_STORAGE_KEY, 'dark')
+  document.cookie = 'kourassa-locale=ar; Path=/'
+  const bodies: unknown[] = []
+  fakeApi({
+    account: { ...PROFESSOR, active_org_id: 'org-a', prefs_saved: false },
+    routes: { 'PUT /app/me/preferences': (init) => (bodies.push(JSON.parse(String(init?.body))), json(200, { account: { ...PROFESSOR, locale: 'ar', theme: 'dark', prefs_saved: true } })) },
+  })
+  renderApp('/account')
+  await waitFor(() => expect(bodies).toEqual([{ locale: 'ar', theme: 'dark' }]))
+  expect(document.documentElement).toHaveAttribute('dir', 'rtl')
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
+})
+
+test('a newer choice from another device applies here and is not overwritten', async () => {
+  const api = fakeApi({ account: { ...PROFESSOR, active_org_id: 'org-a', prefs_saved: true } })
+  const { app } = renderApp('/account')
+  await screen.findByTestId('account-shell-topbar-language')
+  // The phone saved Arabic; this tab refetches the account.
+  api.state.account = { ...api.state.account!, locale: 'ar' }
+  await app.queryClient.invalidateQueries({ queryKey: ['me'] })
+  await waitFor(() => expect(document.documentElement).toHaveAttribute('dir', 'rtl'))
+  await new Promise((r) => setTimeout(r, 20))
+  expect(api.calls('PUT /app/me/preferences')).toHaveLength(0)
 })
 
 test('an impersonation neither applies nor saves the account preferences', async () => {
@@ -68,7 +94,7 @@ test('an impersonation neither applies nor saves the account preferences', async
 })
 
 test('the password change: rules, a wrong current password, then success signs the other devices out', async () => {
-  const answers = [() => apiError(403, 'wrong_password'), () => json(200, { sessions_ended: 2 })]
+  const answers = [() => apiError(403, 'wrong_password'), () => json(200, { sessions_ended: 2 }), () => json(200, { sessions_ended: 0 })]
   let n = 0
   const api = fakeApi({
     account: STUDENT,
@@ -100,4 +126,17 @@ test('the password change: rules, a wrong current password, then success signs t
   expect(screen.getByTestId('account-password-current')).toHaveValue('')
   await waitFor(() => expect(api.calls('GET /app/me/sessions').length).toBeGreaterThan(sessionsBefore))
   expect(JSON.parse(String(api.calls('POST /app/me/password')[1]![1]!.body))).toEqual({ current_password: 'old-password-1', new_password: 'new-password-1' })
+  // Alone on this device: no count.
+  for (const [id, v] of [['current', 'new-password-1'], ['new', 'new-password-2'], ['confirm', 'new-password-2']]) {
+    fireEvent.change(screen.getByTestId(`account-password-${id}`), { target: { value: v } })
+  }
+  fireEvent.click(screen.getByTestId('account-password-submit'))
+  expect(await screen.findByText('Mot de passe changé.')).toBeInTheDocument()
+})
+
+test('no password section during an impersonation', async () => {
+  fakeApi({ account: { ...PROFESSOR, active_org_id: 'org-a', impersonator_id: 'admin-1' } })
+  renderApp('/account')
+  await screen.findByTestId('account-devices')
+  expect(screen.queryByTestId('account-password')).not.toBeInTheDocument()
 })

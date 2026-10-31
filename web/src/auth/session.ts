@@ -17,6 +17,8 @@ export interface Account {
   impersonator_id?: string | null
   /** The address is confirmed (a student verifies it before joining a class). */
   email_verified?: boolean
+  /** The account has saved its language and theme (M1-T07b); until then the device's choice wins at sign-in. */
+  prefs_saved?: boolean
 }
 
 interface AccountResponse {

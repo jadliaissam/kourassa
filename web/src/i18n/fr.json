@@ -20,9 +20,13 @@
     "one": "Mot de passe changé ; {count} autre appareil a été déconnecté.",
     "other": "Mot de passe changé ; {count} autres appareils ont été déconnectés."
   },
+  "account.password.changedAlone": "Mot de passe changé.",
+  "account.password.changedElsewhere": "Le mot de passe vient d’être changé ailleurs : reconnectez-vous.",
   "account.password.confirm": "Confirmer le nouveau mot de passe",
   "account.password.current": "Mot de passe actuel",
   "account.password.hint": "Le changer déconnecte vos autres appareils ; celui-ci reste connecté.",
+  "account.password.invalid": "Le nouveau mot de passe ne respecte pas la règle (10 à 256 caractères).",
+  "account.password.locked": "Trop d’essais : vous avez été déconnecté. Reconnectez-vous.",
   "account.password.mismatch": "Les deux mots de passe ne correspondent pas.",
   "account.password.new": "Nouveau mot de passe",
   "account.password.none": "Ce compte n’a pas de mot de passe.",

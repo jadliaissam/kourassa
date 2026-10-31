@@ -58,7 +58,7 @@ export function AccountPage() {
         description={me?.email}
       />
       {me?.kind === 'student' && <StudentProfile />}
-      <PasswordSection onChanged={refresh} />
+      {me && !me.impersonator_id && <PasswordSection email={me.email} onChanged={refresh} />}
       <section data-testid="account-devices" className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
         <div data-testid="account-devices-heading" className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div data-testid="account-devices-text">
@@ -156,12 +156,14 @@ function DeviceRow({ device, pending, onRevoke }: { device: Device; pending: boo
 
 const PASSWORD_ERRORS: Record<string, MessageKey> = {
   wrong_password: 'account.password.wrong',
-  invalid_password: 'account.password.tooShort',
+  invalid_password: 'account.password.invalid',
+  reauth_locked: 'account.password.locked',
+  password_changed: 'account.password.changedElsewhere',
   no_password: 'account.password.none',
 }
 
 /** Account and security (M1-T07b): a new password; the other devices are signed out. */
-function PasswordSection({ onChanged }: { onChanged: () => void }) {
+function PasswordSection({ email, onChanged }: { email: string; onChanged: () => void }) {
   const { t } = useI18n()
   const toast = useToast()
   const [current, setCurrent] = useState('')
@@ -173,7 +175,7 @@ function PasswordSection({ onChanged }: { onChanged: () => void }) {
       setCurrent('')
       setNext('')
       setConfirm('')
-      toast.push({ kind: 'success', message: t('account.password.changed', { count: r.sessions_ended }) })
+      toast.push({ kind: 'success', message: r.sessions_ended === 0 ? t('account.password.changedAlone') : t('account.password.changed', { count: r.sessions_ended }) })
       onChanged()
     },
   })
@@ -193,7 +195,9 @@ function PasswordSection({ onChanged }: { onChanged: () => void }) {
       <p data-testid="account-password-hint" className="mb-4 text-sm text-fg-muted">
         {t('account.password.hint')}
       </p>
-      <form data-testid="account-password-form" onSubmit={submit} className="grid gap-4 sm:grid-cols-3">
+      <form data-testid="account-password-form" onSubmit={submit} onChange={() => save.error && save.reset()} className="grid gap-4 sm:grid-cols-3">
+        {/* For password managers: which entry this form updates. */}
+        <input data-testid="account-password-username" type="email" autoComplete="username" value={email} readOnly hidden />
         <Input testId="account-password-current" type="password" autoComplete="current-password" label={t('account.password.current')} value={current} onChange={(e) => setCurrent(e.target.value)} />
         <Input
           testId="account-password-new"
