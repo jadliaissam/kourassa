@@ -45,7 +45,7 @@ export interface CheckIn {
 export type Credential = { token: string } | { code: string } | { ticket: string }
 
 /** Socket failures after which REST is tried (the message may not have run; a check-in is idempotent). */
-const FALLBACK = new Set(['timeout', 'not_started', 'stopped', 'session_ended', 'internal', 'in_progress'])
+const FALLBACK = new Set(['timeout', 'not_started', 'stopped', 'session_ended', 'internal', 'in_progress', 'unknown_type'])
 
 /**
  * Checks in over the socket when it is online, else (or when the socket
@@ -67,8 +67,14 @@ export async function checkIn(socket: SocketClient, qc: QueryClient, sessionId: 
     }
   }
   result ??= (await api.post<{ check_in: CheckIn }>('/app/attendance/check-in', body)).check_in
-  await qc.invalidateQueries({ queryKey: attendanceKeys.mine(result.class_id) })
-  return result
+  // The record at once, then a refetch in the background: the confirmation
+  // waits for no second round trip.
+  const done = result
+  qc.setQueryData<MySession[]>(attendanceKeys.mine(done.class_id), (prev) =>
+    prev?.map((s) => (s.id === done.session_id ? { ...s, check_in: { status: done.status, checked_in_at: done.checked_in_at, source: done.source } } : s)),
+  )
+  void qc.invalidateQueries({ queryKey: attendanceKeys.mine(done.class_id) })
+  return done
 }
 
 // --- Pre-login ticket (the QR deep link opened while signed out) ---
@@ -90,13 +96,13 @@ export async function requestTicket(sessionId: string, token: string): Promise<v
   }
 }
 
-/** The kept, unexpired ticket of a session, if any (read only: dropTicket once used). */
-export function peekTicket(sessionId: string, now = Date.now()): string | null {
+/** The kept ticket of a session, if any (read only: dropTicket once used). Its expiry is the server's to judge (ticket_expired): a phone's clock may be off. */
+export function peekTicket(sessionId: string): string | null {
   try {
     const raw = sessionStorage.getItem(ticketKey(sessionId))
     const t = raw ? (JSON.parse(raw) as Partial<StoredTicket>) : null
     if (!t || typeof t.ticket !== 'string' || typeof t.expires_at !== 'string') return null
-    return Date.parse(t.expires_at) > now ? t.ticket : null
+    return t.ticket
   } catch {
     return null
   }

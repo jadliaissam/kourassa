@@ -132,9 +132,11 @@ test('a student signs up from a join link, verifies the address and logs in agai
   const td1 = mine.class.groups.find((g) => g.name === 'TD1')!.id
   const tdSession = ((await (await prof.request.post(sessions, { data: { group_id: td1 } })).json()) as { session: { id: string } }).session.id
   const { url } = (await (await prof.request.get(`${sessions}/${tdSession}/code`)).json()) as { url: string }
-  const phone = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage()
+  const phone = await (await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage()
   await phone.goto(new URL(url).pathname + new URL(url).hash)
   await expect(phone.getByTestId('login-form')).toBeVisible()
+  // The token never stays in the address.
+  expect(new URL(phone.url()).hash).toBe('')
   await phone.getByTestId('login-email').fill(email)
   await phone.getByTestId('login-password').fill('e2e-student-password')
   await phone.getByTestId('login-submit').click()

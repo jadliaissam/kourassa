@@ -160,7 +160,7 @@
   "checkIn.scanAgainSignedIn": "لم يعد هذا الرابط يحمل رمزًا صالحًا: امسح رمز QR مرة أخرى، أو أدخل الرمز من صفحة القسم.",
   "checkIn.scanHint": "وجّه الكاميرا نحو رمز QR الذي يعرضه الأستاذ.",
   "checkIn.status.absent": "غائب",
-  "checkIn.status.excused": "معذور",
+  "checkIn.status.excused": "غياب مبرَّر",
   "checkIn.status.late": "متأخر",
   "checkIn.status.present": "حاضر",
   "checkIn.stopScan": "إيقاف الكاميرا",

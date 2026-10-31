@@ -19,6 +19,7 @@ import {
   type Credential,
   type MySession,
 } from '../auth/student-attendance-api'
+import { useDialog } from '../ui/useDialog'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
 import { AuthLayout } from '../layouts/AuthLayout'
@@ -43,15 +44,18 @@ export function CheckInConfirmation({ result, onDismiss }: { result: CheckIn; on
   const fmt = useFormat()
   const late = result.status === 'late'
   const ok = useRef<HTMLButtonElement>(null)
+  // A native modal <dialog> (the page behind is inert, Esc dismisses it).
+  const { ref } = useDialog(true, onDismiss)
   useEffect(() => ok.current?.focus(), [])
   return (
-    <div
+    <dialog
+      ref={ref}
       data-testid="checkin-confirmation"
       data-status={result.status}
       role="alertdialog"
-      aria-modal="true"
       aria-labelledby="checkin-confirmation-title"
-      className={`fixed inset-0 z-50 flex animate-fade-in flex-col items-center justify-center gap-6 p-6 text-center motion-reduce:animate-none ${
+      aria-describedby="checkin-confirmation-details"
+      className={`m-0 h-dvh max-h-none w-screen max-w-none animate-fade-in flex-col items-center justify-center gap-6 p-6 text-center open:flex motion-reduce:animate-none ${
         late ? 'bg-warning-subtle text-warning-fg' : 'bg-success-subtle text-success-fg'
       }`}
     >
@@ -83,7 +87,7 @@ export function CheckInConfirmation({ result, onDismiss }: { result: CheckIn; on
       <Button testId="checkin-confirmation-dismiss" ref={ok} variant="secondary" className="min-w-40" onClick={onDismiss}>
         {t('checkIn.dismiss')}
       </Button>
-    </div>
+    </dialog>
   )
 }
 
@@ -123,7 +127,7 @@ export function CheckInPage() {
 
   let body
   if (me.isPending) body = <SkeletonText testId="checkin-loading" lines={3} />
-  else if (me.isError) body = <FormError testId="checkin-me-error" message={t(errorMessageKey(me.error))} />
+  else if (me.isError && me.data === undefined) body = <FormError testId="checkin-me-error" message={t(errorMessageKey(me.error))} />
   else if (!me.data) body = <SignedOut sessionId={sessionId} token={token} />
   else if (me.data.kind !== 'student')
     body = (
@@ -247,10 +251,19 @@ function SignedIn({ sessionId, token }: { sessionId: string; token: string | nul
 export function StudentAttendance({ classId }: { classId: string }) {
   const { t } = useI18n()
   const sessions = useQuery(mySessionsQuery(classId))
-  if (sessions.isPending) return <SkeletonText testId="student-attendance-loading" lines={2} />
-  if (sessions.isError) return <FormError testId="student-attendance-error" message={t(errorMessageKey(sessions.error))} />
-  if (sessions.data.length === 0) {
-    return (
+  // Here, outside the list: the confirmation stays until dismissed even when
+  // the session closes or the list refetches.
+  const [result, setResult] = useState<CheckIn | null>(null)
+  const top = useRef<HTMLDivElement>(null)
+  let body
+  if (sessions.data === undefined) {
+    body = sessions.isError ? (
+      <FormError testId="student-attendance-error" message={t(errorMessageKey(sessions.error))} />
+    ) : (
+      <SkeletonText testId="student-attendance-loading" lines={2} />
+    )
+  } else if (sessions.data.length === 0) {
+    body = (
       <p data-testid="student-attendance-none" className="flex flex-col items-center gap-3 py-6 text-center text-sm text-fg-muted">
         <span data-testid="student-attendance-none-icon-wrap" className="grid size-12 place-items-center rounded-full bg-brand-subtle text-accent">
           <Icon testId="student-attendance-none-icon" name="calendar" />
@@ -258,25 +271,37 @@ export function StudentAttendance({ classId }: { classId: string }) {
         {t('checkIn.noSession')}
       </p>
     )
+  } else {
+    body = (
+      <ul data-testid="student-attendance-sessions" className="flex flex-col gap-3">
+        {sessions.data.map((s) => (
+          <SessionCard key={s.id} session={s} onDone={setResult} />
+        ))}
+      </ul>
+    )
   }
   return (
-    <ul data-testid="student-attendance-sessions" className="flex flex-col gap-3">
-      {sessions.data.map((s) => (
-        <SessionCard key={s.id} session={s} />
-      ))}
-    </ul>
+    <div data-testid="student-attendance" ref={top} tabIndex={-1} className="outline-none">
+      {body}
+      {result && (
+        <CheckInConfirmation
+          result={result}
+          onDismiss={() => {
+            setResult(null)
+            top.current?.focus()
+          }}
+        />
+      )}
+    </div>
   )
 }
 
 const STATUS_TONE = { present: 'success', late: 'warning', excused: 'brand', absent: 'danger' } as const
 
-function SessionCard({ session: s }: { session: MySession }) {
+function SessionCard({ session: s, onDone }: { session: MySession; onDone: (r: CheckIn) => void }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const [open, setOpen] = useState(false)
-  // Here, not in the panel: the refetched record replaces the panel, and the
-  // confirmation stays until dismissed.
-  const [result, setResult] = useState<CheckIn | null>(null)
   const id = `student-attendance-session-${s.id}`
   return (
     <li data-testid={id} className="flex animate-step-in flex-col gap-3 rounded-xl border border-border bg-surface-muted p-3 motion-reduce:animate-none">
@@ -304,8 +329,7 @@ function SessionCard({ session: s }: { session: MySession }) {
           )
         )}
       </div>
-      {!s.check_in && open && <CheckInPanel testId={`${id}-panel`} sessionId={s.id} onCancel={() => setOpen(false)} onDone={setResult} />}
-      {result && <CheckInConfirmation result={result} onDismiss={() => setResult(null)} />}
+      {!s.check_in && open && <CheckInPanel testId={`${id}-panel`} sessionId={s.id} onCancel={() => setOpen(false)} onDone={onDone} />}
     </li>
   )
 }
@@ -342,7 +366,7 @@ function CheckInPanel({ testId, sessionId, onCancel, onDone }: { testId: string;
   }
   const onScan = (text: string) => {
     const link = parseCheckInUrl(text)
-    if (!link) {
+    if (!link || link.sessionId !== sessionId) {
       setForeign(true)
       return
     }

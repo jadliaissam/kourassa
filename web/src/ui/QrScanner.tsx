@@ -52,12 +52,17 @@ export default function QrScanner({ testId, onScan, onUnavailable, label }: QrSc
 
     async function start() {
       if (!navigator.mediaDevices?.getUserMedia) throw new Error('no camera')
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
-      if (stopped) return
+      const s = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
+      stream = s
+      // Closed while the browser asked for the camera: let it go at once.
       const v = video.current
-      if (!v) return
-      v.srcObject = stream
+      if (stopped || !v) {
+        s.getTracks().forEach((t) => t.stop())
+        return
+      }
+      v.srcObject = s
       await v.play()
+      if (stopped) return
       setReady(true)
       const detector = await nativeDetector()
       const jsQR = detector ? null : (await import('jsqr')).default

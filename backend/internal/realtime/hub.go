@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -324,7 +325,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request) error {
 	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
 	c := &conn{
 		hub: h, ws: ws, token: cookie.Value, ctx: ctx, cancel: cancel,
-		upgrade: &http.Request{RemoteAddr: r.RemoteAddr, Header: r.Header.Clone()},
+		upgrade: upgradeInfo(r),
 		send:    make(chan []byte, h.opts.SendQueue),
 		stored:  make(chan []byte),
 		wake:    make(chan struct{}, 1),
@@ -426,6 +427,18 @@ type connKey struct{}
 type granted struct {
 	c   *conn
 	org uuid.UUID
+}
+
+// upgradeInfo keeps the upgrade request's address and the headers that
+// advisory notes read (auth.ClientIP, the user agent); never the cookie.
+func upgradeInfo(r *http.Request) *http.Request {
+	h := http.Header{}
+	for _, k := range []string{"User-Agent", "X-Real-Ip", "X-Forwarded-For", "Forwarded"} {
+		if v := r.Header.Values(k); len(v) > 0 {
+			h[k] = slices.Clone(v)
+		}
+	}
+	return &http.Request{RemoteAddr: r.RemoteAddr, Header: h}
 }
 
 // Request is the upgrade request of the connection running the current

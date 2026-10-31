@@ -210,3 +210,32 @@ test('scanned links and typed codes', () => {
   expect(parseCheckInUrl(`https://kourassa.test/c/${SID}#t=short`)).toBeNull()
   expect(normalizeCode(' k7p-2qx ')).toBe('K7P2QX')
 })
+
+test('the confirmation stays when the session closes meanwhile, and Esc dismisses it', async () => {
+  let sessions: unknown[] = [OPEN]
+  classBackend(() => sessions, { 'POST /app/attendance/check-in': () => json(200, { check_in: DONE }) })
+  const r = renderApp('/home/classes/k1')
+  await waitFor(() => expect(r.sockets.sockets).toHaveLength(1))
+  act(() => r.sockets.last.accept(['user:s1', 'class:k1']))
+  const card = `student-attendance-session-${SID}`
+  fireEvent.click(await screen.findByTestId(`${card}-check-in`))
+  fireEvent.change(screen.getByTestId(`${card}-panel-code`), { target: { value: 'K7P2QX' } })
+  fireEvent.click(screen.getByTestId(`${card}-panel-submit`))
+  await waitFor(() => expect(r.sockets.last.lastSent('attendance.check_in')).toBeDefined())
+  const msg = r.sockets.last.lastSent('attendance.check_in')!
+  sessions = [{ ...OPEN, check_in: { status: 'present', checked_in_at: DONE.checked_in_at, source: 'code' } }]
+  act(() => r.sockets.last.receive({ type: 'ack', id: msg.id, ok: true, data: { check_in: DONE } }))
+  const dialog = await screen.findByTestId('checkin-confirmation')
+  // The record is in the list at once (no second round trip).
+  expect(screen.getByTestId(`${card}-status`)).toHaveTextContent('Présent')
+
+  sessions = []
+  act(() => r.sockets.last.receive({ type: 'attendance.session', topic: 'class:k1', seq: 1, data: { session: SID, status: 'closed' } }))
+  expect(await screen.findByTestId('student-attendance-none')).toBeInTheDocument()
+  expect(screen.getByTestId('checkin-confirmation')).toBe(dialog)
+  act(() => {
+    dialog.dispatchEvent(new Event('close'))
+  })
+  await waitFor(() => expect(screen.queryByTestId('checkin-confirmation')).not.toBeInTheDocument())
+  expect(screen.getByTestId('student-attendance')).toHaveFocus()
+})
