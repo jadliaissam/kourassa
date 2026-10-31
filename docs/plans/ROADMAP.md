@@ -680,12 +680,16 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] A manual mark is audited (`attendance.marked_present`, once).
 - Deviations (review): a manual mark is counted on the projector without the name; the roster is asked on every mount. Spec: `docs/specs/attendance.md` (Live roster and phone remote).
 
-**M1-T15 Check-in load test (gate for the first real class)** · Depends: T14
+✅ **M1-T15 Check-in load test (gate for the first real class)** · Depends: T14 — done 2026-11-01 (PR #79; tag `pilot-v0.2-rc1`)
 - Scope:
   - `scripts/loadtest/checkin`: 300 clients connect and check in within 20 s against a staging-sized deploy.
   - Measure p95 confirm latency, memory and DB locks; fix hot spots; record results in `docs/perf/`.
   - Tag `pilot-v0.2-rc1`.
-- Accept: no errors, no lost check-ins, p95 confirm < 300 ms (goal; recorded either way), RSS within budget.
+- Accept:
+  - [x] No errors, no lost check-ins (300/300 in each of three runs).
+  - [x] p95 confirm < 300 ms (8–18 ms).
+  - [x] RSS within budget (~100 MB; budget proposed at ≤ 256 MB, none was set).
+- Deviations: run on a staging-sized local stack (a laptop), not the real 2 GB server (accepted risk 9, owner decision pending); no hot spots, no code change. Results: `docs/perf/checkin.md`.
 
 **M1-T16 Participation +/− marks** · Depends: T14
 - Scope:
