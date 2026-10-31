@@ -47,6 +47,9 @@ func ProjectorTopic(session uuid.UUID) string { return "session:" + session.Stri
 func (s *Service) Socket(h *realtime.Hub) {
 	s.pub = h
 	h.Register(ProjectorMessage, realtime.Handler{Access: authz.Professor, Run: s.projector})
+	// The student's check-in (M1-T13): idempotent on the record's key, so no
+	// dedupe is needed for a resend.
+	h.Register(CheckInMessage, realtime.Handler{Access: authz.Student, Write: true, Run: s.socketCheckIn})
 	// Leaving the projector page detaches its channel.
 	h.Register(ProjectorLeave, realtime.Handler{Access: authz.Professor, Run: func(ctx context.Context, _ auth.Actor, _ json.RawMessage) (any, error) {
 		return nil, realtime.Detach(ctx, "projector")

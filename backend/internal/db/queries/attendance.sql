@@ -136,3 +136,21 @@ JOIN accounts a ON a.id = m.account_id AND a.org_id = r.org_id
 WHERE r.org_id = @org_id AND r.session_id = @session_id AND r.status IN ('present', 'late') AND r.checked_in_at IS NOT NULL
 ORDER BY r.checked_in_at DESC, r.member_id
 LIMIT 30;
+
+-- A student's open sessions in one class (M1-T13): the sessions of their
+-- groups (or of the whole class) that are open and not past their end, with
+-- their own record when they have one. Only an active member gets any.
+-- name: MyOpenSessions :many
+SELECT s.id, s.opened_at, s.ends_at, s.late_after_minutes,
+       coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind,
+       r.status AS record_status, r.checked_in_at AS record_checked_in_at, r.source AS record_source
+FROM class_members m
+JOIN attendance_sessions s ON s.class_id = m.class_id AND s.org_id = m.org_id
+LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
+LEFT JOIN attendance_records r ON r.session_id = s.id AND r.member_id = m.id AND r.org_id = m.org_id
+WHERE m.org_id = @org_id AND m.class_id = @class_id AND m.account_id = @account_id AND m.status = 'active'
+  AND s.status = 'open' AND s.ends_at > @now::timestamptz
+  AND (s.group_id IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id))
+ORDER BY s.opened_at, s.id
+LIMIT 10;

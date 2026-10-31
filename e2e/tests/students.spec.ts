@@ -6,8 +6,9 @@ test.beforeAll(requireAdminEnv)
 // A student (M1-T04a) opens a class's join link, creates an account with email
 // and password, confirms the address with the emailed code, signs out and
 // signs back in; it joins the class and the professor approves it (M1-T05),
-// which the student sees live. The professor and the verification code come from the mail
-// catcher.
+// which the student sees live; it checks in with the typed code and with
+// the QR deep link (M1-T13). The professor and the verification code come
+// from the mail catcher.
 // Where E2E_SHOTS asks for screenshots (local review only).
 const shots = process.env.E2E_SHOTS
 
@@ -108,6 +109,42 @@ test('a student signs up from a join link, verifies the address and logs in agai
   await expect(prof.getByTestId('matches-empty')).toBeVisible()
   await prof.getByTestId('students-view-members').click()
   await expect(prof.getByTestId('students-table')).toContainText('TD1')
+
+  // Check-in (M1-T13), on the phone. A session for the whole class: the
+  // class page shows it live, and the typed code checks in.
+  const sessions = `/app/classes/${created.id}/attendance/sessions`
+  await student.goto(`/home/classes/${created.id}`)
+  await expect(student.getByTestId('student-attendance-none')).toBeVisible()
+  const whole = ((await (await prof.request.post(sessions, { data: {} })).json()) as { session: { id: string } }).session.id
+  const card = `student-attendance-session-${whole}`
+  await student.getByTestId(`${card}-check-in`).click()
+  const typed = ((await (await prof.request.get(`${sessions}/${whole}/code`)).json()) as { code: { code: string } }).code.code
+  await student.getByTestId(`${card}-panel-code`).fill(`${typed.slice(0, 3).toLowerCase()} ${typed.slice(3)}`)
+  await student.getByTestId(`${card}-panel-submit`).click()
+  await expect(student.getByTestId('checkin-confirmation')).toHaveAttribute('data-status', 'present')
+  await expect(student.getByTestId('checkin-confirmation-class')).toHaveText('L3 Étudiants')
+  await student.getByTestId('checkin-confirmation-dismiss').click()
+  await expect(student.getByTestId(`${card}-status`)).toContainText('Présent')
+
+  // A TD1 session's QR deep link, opened signed out on another phone: the
+  // token becomes a ticket, the login comes back and checks in.
+  const mine = (await (await student.request.get(`/app/me/classes/${created.id}`)).json()) as { class: { groups: { id: string; name: string }[] } }
+  const td1 = mine.class.groups.find((g) => g.name === 'TD1')!.id
+  const tdSession = ((await (await prof.request.post(sessions, { data: { group_id: td1 } })).json()) as { session: { id: string } }).session.id
+  const { url } = (await (await prof.request.get(`${sessions}/${tdSession}/code`)).json()) as { url: string }
+  const phone = await (await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true })).newPage()
+  await phone.goto(new URL(url).pathname + new URL(url).hash)
+  await expect(phone.getByTestId('login-form')).toBeVisible()
+  // The token never stays in the address.
+  expect(new URL(phone.url()).hash).toBe('')
+  await phone.getByTestId('login-email').fill(email)
+  await phone.getByTestId('login-password').fill('e2e-student-password')
+  await phone.getByTestId('login-submit').click()
+  await expect(phone.getByTestId('checkin-confirmation')).toHaveAttribute('data-status', 'present')
+  await expect(phone.getByTestId('checkin-confirmation-group')).toHaveText('TD1')
+  await phone.getByTestId('checkin-confirmation-dismiss').click()
+  await expect(phone.getByTestId(`student-attendance-session-${tdSession}-status`)).toContainText('Présent')
+  for (const id of [whole, tdSession]) expect((await prof.request.post(`${sessions}/${id}/close`)).status()).toBe(200)
   if (shots) {
     for (const locale of ['fr', 'ar']) {
       for (const [size, viewport] of [['phone', { width: 390, height: 844 }], ['laptop', { width: 1280, height: 800 }]] as const) {

@@ -12,6 +12,7 @@ import { EmptyState } from '../ui/EmptyState'
 import { Icon, type IconName } from '../ui/Icon'
 import { SkeletonText } from '../ui/Skeleton'
 import { GroupChips } from './HomePage'
+import { StudentAttendance } from './StudentCheckIn'
 
 // The student app's other screens (M1-T06): the Grades tab and the student's
 // class page. Spec: docs/specs/web-app.md.
@@ -29,7 +30,7 @@ export function GradesPage() {
   )
 }
 
-/** The sections later tasks fill: attendance (M1-T13), materials (M2), grades (M3). */
+/** The sections: attendance (M1-T13); materials (M2) and grades (M3) come later. */
 const SECTIONS: { id: 'attendance' | 'materials' | 'grades'; icon: IconName }[] = [
   { id: 'attendance', icon: 'calendar' },
   { id: 'materials', icon: 'classes' },
@@ -91,12 +92,18 @@ export function StudentClassPage() {
                   <h2 data-testid={`student-class-section-${s.id}-title`} className="border-b border-border px-4 py-3 font-semibold">
                     {t(`studentClass.section.${s.id}`)}
                   </h2>
-                  <p data-testid={`student-class-section-${s.id}-soon`} className="flex flex-col items-center gap-3 px-4 py-10 text-sm text-fg-muted">
-                    <span data-testid={`student-class-section-${s.id}-icon-wrap`} className="grid size-12 place-items-center rounded-full bg-brand-subtle text-accent">
-                      <Icon testId={`student-class-section-${s.id}-icon`} name={s.icon} />
-                    </span>
-                    {t('studentClass.soon')}
-                  </p>
+                  {s.id === 'attendance' ? (
+                    <div data-testid="student-class-section-attendance-body" className="p-4">
+                      <StudentAttendance classId={classId} />
+                    </div>
+                  ) : (
+                    <p data-testid={`student-class-section-${s.id}-soon`} className="flex flex-col items-center gap-3 px-4 py-10 text-sm text-fg-muted">
+                      <span data-testid={`student-class-section-${s.id}-icon-wrap`} className="grid size-12 place-items-center rounded-full bg-brand-subtle text-accent">
+                        <Icon testId={`student-class-section-${s.id}-icon`} name={s.icon} />
+                      </span>
+                      {t('studentClass.soon')}
+                    </p>
+                  )}
                 </section>
               ))}
             </div>

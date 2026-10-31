@@ -213,6 +213,14 @@ const studentClassRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/StudentAppPages'), 'StudentClassPage'),
 })
 
+// The projector's QR deep link (M1-T13): public (signed out, the token
+// becomes a ticket and the login comes back); the token is in the fragment.
+const checkInRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/c/$sessionId',
+  component: lazyRouteComponent(() => import('./pages/StudentCheckIn'), 'CheckInPage'),
+})
+
 const forgotRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/forgot',
@@ -409,6 +417,7 @@ const routeTree = rootRoute.addChildren([
   joinRoute,
   signupRoute,
   verifyEmailRoute,
+  checkInRoute,
   forgotRoute,
   resetRoute,
   accountRoute,

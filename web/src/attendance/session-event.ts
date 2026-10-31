@@ -1,0 +1,27 @@
+// The attendance.session stored event (class: topic) concerns three screens:
+// the professor's sessions list, the projector and the student's class page
+// (M1-T13). The registry takes one handler per event type, so it lives here,
+// imported by both sides.
+import { events } from '../realtime/registry'
+
+export const attendanceKeys = {
+  /** The professor's open and planned sessions of a class (under 'classes': an org switch drops them). */
+  current: (classId: string) => ['classes', 'attendance', classId] as const,
+  /** The projector's state (M1-T12). */
+  projector: (sessionId: string) => ['attendance', 'projector', sessionId] as const,
+  /** The student's open sessions in a class (under the student's classes: membership.changed refetches it too). */
+  mine: (classId: string) => ['me', 'classes', classId, 'attendance'] as const,
+}
+
+// A session started, planned, changed, opened, closed or deleted (by the
+// professor on any screen, or the sweeper's auto-close): refetch what shows it.
+const off = events.on('attendance.session', (event, queryClient) => {
+  const classId = event.topic.startsWith('class:') ? event.topic.slice('class:'.length) : ''
+  if (classId) {
+    void queryClient.invalidateQueries({ queryKey: attendanceKeys.current(classId) })
+    void queryClient.invalidateQueries({ queryKey: attendanceKeys.mine(classId) })
+  }
+  const sessionId = (event.data as { session?: string } | undefined)?.session
+  if (sessionId) void queryClient.invalidateQueries({ queryKey: attendanceKeys.projector(sessionId) })
+})
+import.meta.hot?.dispose(off)

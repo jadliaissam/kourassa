@@ -91,4 +91,20 @@ if (leaks.length > 0) {
   console.log(`ok   no dev-only code in the production bundle (${DEV_ONLY.join(', ')})`)
 }
 
+// The QR scanner (camera + jsQR) is a lazy chunk (ROADMAP 2.7, M1-T13): no
+// script of the app shell may hold it.
+const SCANNER = ['getUserMedia', 'inversionAttempts']
+const inShell = []
+for (const f of initial) {
+  const text = readFileSync(join(assets, f), 'utf8')
+  for (const needle of SCANNER) if (text.includes(needle)) inShell.push(`${f}: ${needle}`)
+}
+const scannerChunks = files.filter((f) => f.endsWith('.js') && !initial.has(f) && readFileSync(join(assets, f), 'utf8').includes('getUserMedia'))
+if (inShell.length > 0 || scannerChunks.length === 0) {
+  console.log(`FAIL the QR scanner must be a lazy chunk: ${inShell.join(', ') || 'no lazy chunk holds it'}`)
+  failed = true
+} else {
+  console.log(`ok   QR scanner is lazy (${scannerChunks.join(', ')})`)
+}
+
 if (failed) process.exit(1)

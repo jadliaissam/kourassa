@@ -2,6 +2,7 @@ package attendance
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"math"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 )
 
 const (
@@ -123,6 +125,13 @@ func isWrong(err error) bool {
 	return false
 }
 
+// tooManyAttempts is the socket's throttle refusal; the message carries the
+// seconds to wait (an ack has no header).
+func tooManyAttempts(wait time.Duration) error {
+	return &httpx.Error{Status: http.StatusTooManyRequests, Code: "too_many_attempts",
+		Message: strconv.Itoa(int(math.Ceil(wait.Seconds())))}
+}
+
 func retryAfter(w http.ResponseWriter, d time.Duration) error {
 	w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(d.Seconds()))))
 	return httpx.TooManyRequests()
@@ -159,6 +168,49 @@ func (s *Service) checkIn(w http.ResponseWriter, r *http.Request) error {
 	if err := httpx.DecodeJSON(w, r, &in); err != nil {
 		return err
 	}
+	ip, ua := s.client(r)
+	out, wait, err := s.doCheckIn(r.Context(), a, in, ip, ua)
+	if wait > 0 {
+		return retryAfter(w, wait)
+	}
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, map[string]CheckIn{"check_in": out})
+}
+
+// CheckInMessage is the student's check-in over the socket (M1-T13): the
+// same body and answer as the REST route, the advisory notes taken from the
+// socket's upgrade request. The throttle answers too_many_attempts (not
+// rate_limited, which the socket client resends by itself).
+const CheckInMessage = "attendance.check_in"
+
+func (s *Service) socketCheckIn(ctx context.Context, a auth.Actor, data json.RawMessage) (any, error) {
+	var in checkInBody
+	if err := json.Unmarshal(data, &in); err != nil {
+		return nil, httpx.BadRequest("invalid_check_in", "session_id and one of token, code or ticket are required")
+	}
+	var (
+		ip *netip.Addr
+		ua *string
+	)
+	if r := realtime.Request(ctx); r != nil {
+		ip, ua = s.client(r)
+	}
+	out, wait, err := s.doCheckIn(ctx, a, in, ip, ua)
+	if wait > 0 {
+		return nil, tooManyAttempts(wait)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return map[string]CheckIn{"check_in": out}, nil
+}
+
+// doCheckIn is the check-in of both transports. wait > 0 means the
+// student's wrong-code throttle refused it.
+func (s *Service) doCheckIn(ctx context.Context, a auth.Actor, in checkInBody, ip *netip.Addr, ua *string) (CheckIn, time.Duration, error) {
 	n := 0
 	for _, v := range []string{in.Token, in.Code, in.Ticket} {
 		if v != "" {
@@ -166,35 +218,33 @@ func (s *Service) checkIn(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	if in.SessionID == uuid.Nil || n != 1 {
-		return httpx.BadRequest("invalid_check_in", "session_id and one of token, code or ticket are required")
+		return CheckIn{}, 0, httpx.BadRequest("invalid_check_in", "session_id and one of token, code or ticket are required")
 	}
 	// The attempt takes a slot of the wrong-code limit up front, so parallel
 	// requests cannot all pass the check; one that is not refused gives it back.
 	key := a.AccountID.String()
 	if ok, wait := s.wrong.Allow(key); !ok {
-		return retryAfter(w, wait)
+		return CheckIn{}, max(wait, time.Second), nil
 	}
-	ip, ua := s.client(r)
 	var (
 		out  CheckIn
 		push *Tick
 	)
-	err := db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
+	err := db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
 		var err error
-		out, push, err = s.record(r.Context(), dbq.New(tx), a, in, ip, ua)
+		out, push, err = s.record(ctx, dbq.New(tx), a, in, ip, ua)
 		return err
 	})
 	if !isWrong(err) {
 		s.wrong.Release(key)
 	}
 	if err != nil {
-		return err
+		return CheckIn{}, 0, err
 	}
 	if push != nil {
 		s.publishCheckIn(out.SessionID, push.Status, push.At, push.Name)
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string]CheckIn{"check_in": out})
+	return out, 0, nil
 }
 
 func (s *Service) record(ctx context.Context, q *dbq.Queries, a auth.Actor, in checkInBody, ip *netip.Addr, ua *string) (CheckIn, *Tick, error) {
