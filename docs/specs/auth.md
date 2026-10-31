@@ -122,3 +122,12 @@ with `kourassa seed-admin`, an account of kind `platform_admin` is created if
 none has that email. An existing account is never touched, so a changed
 password in the environment does not reset anything. Password: at least 10
 characters.
+
+## Account and security (M1-T07b)
+Code: `internal/auth/account.go`. Both routes are `Self` (every account kind); an impersonation is refused (read-only).
+| Route | Behaviour |
+|---|---|
+| `POST /app/me/password` `{current_password, new_password}` | The current password is checked (`403 wrong_password`; `400 no_password` for an account without one); the new one follows the password rule (`400 invalid_password`, 10+ characters). The password changes, the account's other sessions end and the impersonations it started stop (audited `impersonation.stopped`, via `password_changed`); this session stays. `200 {sessions_ended}`. Attempts share the login limit per account (`password:<id>`, `LOGIN_RATE_PER_MIN`): `429` with `Retry-After`. Audit `auth.password_changed` `{sessions_ended}`. |
+| `PUT /app/me/preferences` `{locale?, theme?}` | Saves `accounts.locale` (`fr`, `ar`) and `accounts.theme` (`system`, `light`, `dark`); a field left out keeps its value (`400 invalid_locale`, `invalid_theme`). `200 {account}` as `/app/me`. The login and `/app/me` answer with them, and the web app applies them at sign-in (`docs/specs/web-app.md`). |
+
+Tests: `internal/auth/account_test.go` (`TestChangePassword`: wrong, short and missing current; the other sessions, the fixture's included, end and this one stays; old and new passwords; audit; impersonation and anonymous refused. `TestPasswordChangeRateLimit`. `TestPreferences`: set on one device, the next login elsewhere answers with them; invalid values; a professor; an impersonation refused); `web/src/pages/AccountSecurity.test.tsx`.

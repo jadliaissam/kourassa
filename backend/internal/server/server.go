@@ -78,6 +78,8 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 		reg.Handle("GET /app/me/sessions", authz.Self, authn.HandleDevices)
 		reg.Handle("DELETE /app/me/sessions/{id}", authz.Self, authn.HandleRevokeDevice)
 		reg.Handle("POST /app/me/sessions/revoke-others", authz.Self, authn.HandleRevokeOtherDevices)
+		reg.Handle("POST /app/me/password", authz.Self, authn.HandleChangePassword)
+		reg.Handle("PUT /app/me/preferences", authz.Self, authn.HandlePreferences)
 		reg.Handle("POST /public/password/forgot", authz.Public, authn.HandleForgot)
 		reg.Handle("POST /public/password/reset", authz.Public, authn.HandleReset)
 		// Student accounts (M1-T04a).

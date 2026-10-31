@@ -7,6 +7,7 @@ import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { Button } from '../ui/Button'
 import { useToast } from '../ui/toast-context'
+import { PreferencesSync } from './PreferencesSync'
 
 /**
  * Above every page while a platform admin impersonates an account
@@ -76,6 +77,7 @@ export function RootLayout() {
   return (
     <>
       <ImpersonationBanner />
+      <PreferencesSync />
       <Outlet />
     </>
   )

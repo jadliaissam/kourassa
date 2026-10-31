@@ -203,6 +203,33 @@ func (q *Queries) SetAccountPassword(ctx context.Context, arg SetAccountPassword
 	return result.RowsAffected(), nil
 }
 
+const setAccountPreferences = `-- name: SetAccountPreferences :one
+UPDATE accounts SET locale = coalesce($1, locale), theme = coalesce($2, theme)
+WHERE id = $3
+RETURNING locale, theme
+`
+
+type SetAccountPreferencesParams struct {
+	Locale *string
+	Theme  *string
+	ID     uuid.UUID
+}
+
+type SetAccountPreferencesRow struct {
+	Locale string
+	Theme  string
+}
+
+// The account's language and theme (M1-T07b): saved on the account, applied
+// at every sign-in. A NULL argument keeps the value.
+// scope-exempt: by primary key; RLS (account_update) limits it to the account itself or the platform admin
+func (q *Queries) SetAccountPreferences(ctx context.Context, arg SetAccountPreferencesParams) (SetAccountPreferencesRow, error) {
+	row := q.db.QueryRow(ctx, setAccountPreferences, arg.Locale, arg.Theme, arg.ID)
+	var i SetAccountPreferencesRow
+	err := row.Scan(&i.Locale, &i.Theme)
+	return i, err
+}
+
 const touchAccountLastSeen = `-- name: TouchAccountLastSeen :exec
 UPDATE accounts SET last_seen_at = $1 WHERE id = $2
 `

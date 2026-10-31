@@ -1,0 +1,123 @@
+package auth
+
+import (
+	"errors"
+	"fmt"
+	"math"
+	"net/http"
+	"strconv"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+)
+
+// Account and security on the Me page (M1-T07b): a password change and the
+// language and theme saved on the account. Spec: docs/specs/auth.md.
+
+// HandleChangePassword answers POST /app/me/password {current_password,
+// new_password} (Self; an impersonation is refused by the registry): the
+// current password is required; the account's other sessions and the
+// impersonations it started end, this one stays. Attempts share the login
+// rate limit, per account; a wrong current password is 403 wrong_password.
+func (s *Service) HandleChangePassword(w http.ResponseWriter, r *http.Request) error {
+	w.Header().Set("Cache-Control", "no-store")
+	a, _ := ActorFrom(r.Context())
+	if ok, retry := s.limiter.Allow("password:" + a.AccountID.String()); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retry.Seconds()))))
+		return httpx.TooManyRequests()
+	}
+	var in struct {
+		Current string `json:"current_password"`
+		New     string `json:"new_password"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	if in.Current == "" || len(in.Current) > maxLoginPasswordLen {
+		return httpx.BadRequest("bad_request", "current_password is required")
+	}
+	if err := ValidatePassword(in.New); err != nil {
+		return httpx.BadRequest("invalid_password", err.Error())
+	}
+	ctx := r.Context()
+	var acct dbq.Account
+	scope := a.Scope()
+	scope.ReadOnly = true
+	if err := db.InTx(ctx, s.pool, scope, func(tx pgx.Tx) (err error) {
+		acct, err = dbq.New(tx).GetAccount(ctx, a.AccountID)
+		return err
+	}); err != nil {
+		return fmt.Errorf("change password: read account: %w", err)
+	}
+	if acct.PasswordHash == nil {
+		return httpx.BadRequest("no_password", "this account has no password")
+	}
+	ok, err := s.hasher.Verify(ctx, in.Current, *acct.PasswordHash)
+	if err != nil && !errors.Is(err, errBadHash) {
+		return fmt.Errorf("change password: verify %s: %w", acct.ID, err)
+	}
+	if !ok {
+		return httpx.Forbidden("wrong_password")
+	}
+	hash, err := s.hasher.Hash(ctx, in.New)
+	if err != nil {
+		return err
+	}
+	var ended int64
+	err = db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		if n, err := q.SetAccountPassword(ctx, dbq.SetAccountPasswordParams{ID: a.AccountID, PasswordHash: &hash}); err != nil || n != 1 {
+			if err == nil {
+				err = errors.New("password not updated")
+			}
+			return err
+		}
+		imps, err := EndImpersonations(ctx, tx, dbq.DeleteImpersonationsEndingParams{ImpersonatorID: &a.AccountID}, "password_changed")
+		if err != nil {
+			return err
+		}
+		n, err := q.DeleteOtherAccountSessions(ctx, dbq.DeleteOtherAccountSessionsParams{AccountID: a.AccountID, Keep: a.SessionID})
+		if err != nil {
+			return err
+		}
+		ended = n + int64(imps)
+		return insertAudit(ctx, q, &a.AccountID, "auth.password_changed", &a.AccountID, map[string]any{"sessions_ended": ended})
+	})
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]int64{"sessions_ended": ended})
+}
+
+// HandlePreferences answers PUT /app/me/preferences {locale?, theme?} (Self):
+// saved on the account and applied at every sign-in; the answer is the
+// account as /app/me gives it.
+func (s *Service) HandlePreferences(w http.ResponseWriter, r *http.Request) error {
+	a, _ := ActorFrom(r.Context())
+	var in struct {
+		Locale *string `json:"locale"`
+		Theme  *string `json:"theme"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	if in.Locale != nil && *in.Locale != "fr" && *in.Locale != "ar" {
+		return httpx.BadRequest("invalid_locale", "locale is fr or ar")
+	}
+	if in.Theme != nil && *in.Theme != "system" && *in.Theme != "light" && *in.Theme != "dark" {
+		return httpx.BadRequest("invalid_theme", "theme is system, light or dark")
+	}
+	ctx := r.Context()
+	err := db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
+		row, err := dbq.New(tx).SetAccountPreferences(ctx, dbq.SetAccountPreferencesParams{ID: a.AccountID, Locale: in.Locale, Theme: in.Theme})
+		a.Locale, a.Theme = row.Locale, row.Theme
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, viewOf(a))
+}

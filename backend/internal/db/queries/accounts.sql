@@ -36,3 +36,11 @@ UPDATE accounts SET password_hash = @password_hash WHERE id = @id;
 -- name: LockAccountStatus :one
 -- scope-exempt: by primary key, the session's own account (RLS: account_update via app_account_id)
 SELECT status FROM accounts WHERE id = @id FOR NO KEY UPDATE;
+
+-- The account's language and theme (M1-T07b): saved on the account, applied
+-- at every sign-in. A NULL argument keeps the value.
+-- name: SetAccountPreferences :one
+-- scope-exempt: by primary key; RLS (account_update) limits it to the account itself or the platform admin
+UPDATE accounts SET locale = coalesce(sqlc.narg(locale), locale), theme = coalesce(sqlc.narg(theme), theme)
+WHERE id = @id
+RETURNING locale, theme;
