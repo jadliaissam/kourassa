@@ -1,9 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import type { ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import { logout, meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { AppShell, type NavItem } from '../layouts/AppShell'
+import { FeedbackDialog } from './FeedbackDialog'
 import { LanguageSwitch, ThemeMenu, UserMenu } from './HeaderControls'
 
 interface SignedInShellProps {
@@ -28,6 +29,9 @@ export function SignedInShell({ testId, nav, activeId, headerStart, drawerExtra,
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const me = useQuery(meQuery).data
+  // Feedback is the professors' (M1-T24); an impersonation cannot write.
+  const [feedback, setFeedback] = useState(false)
+  const canFeedback = me?.kind === 'professor' && !me.impersonator_id
   const signOut = useMutation({
     mutationFn: () => logout(queryClient),
     onSettled: () => navigate({ to: '/login' }),
@@ -48,11 +52,19 @@ export function SignedInShell({ testId, nav, activeId, headerStart, drawerExtra,
         <>
           <LanguageSwitch testId={`${testId}-topbar-language`} />
           <ThemeMenu testId={`${testId}-topbar-theme`} />
-          {me && <UserMenu testId={`${testId}-topbar-user`} account={me} onSignOut={() => signOut.mutate()} />}
+          {me && (
+            <UserMenu
+              testId={`${testId}-topbar-user`}
+              account={me}
+              onSignOut={() => signOut.mutate()}
+              onFeedback={canFeedback ? () => setFeedback(true) : undefined}
+            />
+          )}
         </>
       }
     >
       {children}
+      {canFeedback && <FeedbackDialog open={feedback} onClose={() => setFeedback(false)} />}
     </AppShell>
   )
 }

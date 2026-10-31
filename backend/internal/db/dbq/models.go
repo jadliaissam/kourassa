@@ -147,6 +147,19 @@ type Event struct {
 	CreatedAt time.Time
 }
 
+type Feedback struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Page      string
+	AppSha    string
+	Body      string
+	FileID    *uuid.UUID
+	CreatedAt time.Time
+	HandledAt *time.Time
+	HandledBy *uuid.UUID
+}
+
 type File struct {
 	ID         uuid.UUID
 	OwnerKind  string

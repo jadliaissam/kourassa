@@ -71,6 +71,21 @@ async function inviteToken(to: string): Promise<string> {
   throw new Error(`no new invite email to ${to}`)
 }
 
+/** The data of a new email with `template` to `to` whose text contains `marker`, waiting for the worker. */
+export async function findMail(to: string, template: string, marker: string): Promise<{ subject: string; text: string }> {
+  for (let i = 0; i < 50; i++) {
+    for (const f of readdirSync(mailDir!).filter((f) => f.endsWith('.json') && !f.startsWith('.') && !seen.has(f)).sort()) {
+      const mail = JSON.parse(readFileSync(join(mailDir!, f), 'utf8')) as { to: string; template: string; subject: string; text: string }
+      if (mail.to === to && mail.template === template && mail.text.includes(marker)) {
+        seen.add(f)
+        return mail
+      }
+    }
+    await new Promise((r) => setTimeout(r, 200))
+  }
+  throw new Error(`no new ${template} email to ${to}`)
+}
+
 /** Invites `email` to the org as the signed-in admin; resolves to the token from the email. */
 export async function invite(admin: Page, orgId: string, email: string) {
   const res = await admin.request.post(`/app/admin/orgs/${orgId}/invites`, { data: { email, locale: 'fr' } })

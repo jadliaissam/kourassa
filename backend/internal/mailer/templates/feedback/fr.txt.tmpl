@@ -1,0 +1,14 @@
+{{define "content" -}}
+{{.Data.author}} <{{.Data.author_email}}> ({{.Data.org}}) a envoyé un retour.
+
+Page : {{.Data.page}}
+Version : {{.Data.app_sha}}
+Capture d'écran : {{if eq .Data.screenshot "yes"}}oui{{else}}non{{end}}
+
+{{.Data.body}}
+
+Tous les retours : {{.Data.url}}
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce que vous administrez Kourassa.
+{{- end}}

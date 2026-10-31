@@ -45,6 +45,10 @@ const (
 	// the active org for the API to parse (M1-T08). Only the uploader reads it:
 	// it lists students' names and IDs.
 	PurposeRoster = "roster"
+	// PurposeFeedbackScreenshot is the optional screenshot of a professor's
+	// feedback (M1-T24), in the active org. The uploader and the platform
+	// admin (who reads feedback) read it.
+	PurposeFeedbackScreenshot = "feedback_screenshot"
 )
 
 const (
@@ -62,6 +66,9 @@ const (
 // RosterMaxBytes caps a roster file whatever the org's limit: a class list
 // of a few hundred rows is tens of kilobytes.
 const RosterMaxBytes = 2 << 20
+
+// ScreenshotMaxBytes caps a feedback screenshot whatever the org's limit.
+const ScreenshotMaxBytes = 5 << 20
 
 // RosterTypes are the extensions a roster may have.
 var RosterTypes = []string{"csv", "xlsx"}
@@ -279,7 +286,7 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			})
 			return err
 		})
-	case PurposeRoster:
+	case PurposeRoster, PurposeFeedbackScreenshot:
 		if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Create); err != nil {
 			return err
 		}
@@ -287,7 +294,11 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			return httpx.Forbidden(authz.CodeForbidden)
 		}
 		if in.OrgID != nil && *in.OrgID != a.ActiveOrgID {
-			return httpx.BadRequest("invalid_org_id", "a roster belongs to the active org")
+			return httpx.BadRequest("invalid_org_id", "this file belongs to the active org")
+		}
+		purpose, maxBytes, types := PurposeRoster, int64(RosterMaxBytes), RosterTypes
+		if in.Purpose == PurposeFeedbackScreenshot {
+			purpose, maxBytes, types = PurposeFeedbackScreenshot, ScreenshotMaxBytes, LogoTypes
 		}
 		org := a.ActiveOrgID
 		err = db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
@@ -297,14 +308,14 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 			l := s.OrgLimits(o)
-			l.MaxBytes = min(l.MaxBytes, RosterMaxBytes)
-			l.Types = RosterTypes
+			l.MaxBytes = min(l.MaxBytes, maxBytes)
+			l.Types = types
 			if err := l.check(ext, in.Size); err != nil {
 				return err
 			}
 			id := db.NewID()
 			f, err = q.CreateFile(r.Context(), dbq.CreateFileParams{
-				ID: id, OwnerKind: OwnerOrg, OrgID: &org, OwnerID: a.AccountID, Purpose: PurposeRoster,
+				ID: id, OwnerKind: OwnerOrg, OrgID: &org, OwnerID: a.AccountID, Purpose: purpose,
 				ObjectKey: "orgs/" + org.String() + "/" + id.String(), Name: name, Mime: ContentType(ext), Size: in.Size,
 			})
 			return err
@@ -331,6 +342,16 @@ func authorizeRead(a auth.Actor, f dbq.File) error {
 		// them reads it too).
 		if f.Purpose == PurposeRoster && f.OwnerID != a.AccountID {
 			return httpx.NotFound("not_found")
+		}
+		// A feedback screenshot: its uploader, and the platform admin who
+		// reads the feedback (M1-T24).
+		if f.Purpose == PurposeFeedbackScreenshot {
+			if a.Kind == db.RolePlatformAdmin {
+				return authz.Authorize(a, authz.Resource{Category: authz.PlatformData}, authz.Read)
+			}
+			if f.OwnerID != a.AccountID {
+				return httpx.NotFound("not_found")
+			}
 		}
 		return authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: *f.OrgID}, authz.Read)
 	case f.OwnerKind == OwnerProfessor:

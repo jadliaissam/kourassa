@@ -18,6 +18,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/courses"
+	"github.com/jadliaissam/kourassa/backend/internal/feedback"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/invites"
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
@@ -139,7 +140,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 	svc := auth.New(config.Default(), api)
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, svc)
-	Routes(reg, config.Default(), api, Services{Auth: svc, Orgs: orgs.New(api, files.New(api, nil, files.Limits{})), Files: files.New(api, nil, files.Limits{}), Academic: academic.New(api), Invites: invites.New(api, invites.Config{BaseURL: config.Default().PublicBaseURL, Auth: svc}), Professors: professors.New(api), Realtime: realtime.New(api, svc, nil, realtime.Options{}), AdminHome: adminhome.New(api, "test", nil), Courses: courses.New(api), Classes: classes.New(api), Roster: roster.New(api, files.New(api, nil, files.Limits{})), Attendance: attendance.New(api, attendance.Config{})})
+	Routes(reg, config.Default(), api, Services{Auth: svc, Orgs: orgs.New(api, files.New(api, nil, files.Limits{})), Files: files.New(api, nil, files.Limits{}), Academic: academic.New(api), Invites: invites.New(api, invites.Config{BaseURL: config.Default().PublicBaseURL, Auth: svc}), Professors: professors.New(api), Realtime: realtime.New(api, svc, nil, realtime.Options{}), AdminHome: adminhome.New(api, "test", nil), Courses: courses.New(api), Classes: classes.New(api), Roster: roster.New(api, files.New(api, nil, files.Limits{})), Attendance: attendance.New(api, attendance.Config{}), Feedback: feedback.New(api, files.New(api, nil, files.Limits{}), feedback.Config{})})
 	world := authztest.NewWorld(t, svc, owner)
 	if n := authztest.CheckRegistry(t, mux, world, reg.Routes()); n < 1 {
 		t.Fatalf("checked %d routes", n)
@@ -189,7 +190,8 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"POST /app/classes/{id}/attendance/sessions/{sessionId}/open": authz.Professor, "POST /app/classes/{id}/attendance/sessions/{sessionId}/close": authz.Professor,
 		"GET /app/classes/{id}/attendance/sessions/{sessionId}/code": authz.Professor, "POST /app/attendance/check-in": authz.Student,
 		"POST /public/attendance/tickets": authz.Public,
-		"POST /app/auth/reauth":           authz.Self, "POST /app/admin/impersonations": authz.Platform,
+		"POST /app/feedback":              authz.Professor, "GET /app/admin/feedback": authz.Platform, "PUT /app/admin/feedback/{id}/handled": authz.Platform,
+		"POST /app/auth/reauth": authz.Self, "POST /app/admin/impersonations": authz.Platform,
 		"POST /app/auth/impersonation/stop": authz.Self,
 		"GET /app/ws":                       authz.Self,
 	}

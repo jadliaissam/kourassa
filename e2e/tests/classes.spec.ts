@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { ensureOrg, invite, mailDir, requireAdminEnv, signIn } from './helpers'
+import { adminEmail, ensureOrg, findMail, invite, mailDir, requireAdminEnv, signIn } from './helpers'
 
 test.beforeAll(requireAdminEnv)
 
@@ -21,7 +21,8 @@ async function ensureSemester(admin: Page, orgId: string) {
 
 // A professor creates a course and a class, edits it on its page, gets a
 // new join code (M1-T02) and runs an attendance session (M1-T10) with its
-// projector (M1-T12). The professor comes from an invite: mail catcher.
+// projector (M1-T12), then sends feedback (M1-T24). The professor comes
+// from an invite: mail catcher.
 test('a professor creates a class, edits it, regenerates its join code and runs a session', async ({ page, browser }) => {
   test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir) to create the professor')
 
@@ -86,4 +87,16 @@ test('a professor creates a class, edits it, regenerates its join code and runs 
   await prof.locator('[data-testid^="attendance-session-"][data-testid$="-close"]').click()
   await prof.locator('[data-testid^="attendance-session-"][data-testid$="-confirm-submit"]').click()
   await expect(prof.getByTestId('attendance-empty')).toBeVisible()
+
+  // Feedback (M1-T24): from the account menu, emailed to the admin, listed for them.
+  const marker = `e2e feedback ${Date.now()}`
+  await prof.getByTestId('prof-shell-topbar-user').click()
+  await prof.getByTestId('prof-shell-topbar-user-feedback').click()
+  await prof.getByTestId('feedback-body').fill(marker)
+  await prof.getByTestId('feedback-submit').click()
+  await expect(prof.getByText('Merci, votre retour a été envoyé.')).toBeVisible()
+  const mail = await findMail(adminEmail!, 'feedback', marker)
+  expect(mail.subject).toContain('E2E Classes Prof')
+  await page.goto('/admin/feedback')
+  await expect(page.locator('[data-testid^="feedback-"][data-testid$="-body"]', { hasText: marker })).toBeVisible()
 })
