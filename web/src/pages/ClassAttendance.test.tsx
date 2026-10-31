@@ -38,6 +38,11 @@ function attendanceBackend() {
         sessions.push(s)
         return json(201, { session: s })
       },
+      'PUT /app/classes/k/attendance/sessions/*': (init, url) => {
+        const s = sessions.find((x) => x.id === url.pathname.split('/')[6])!
+        Object.assign(s, JSON.parse(String(init!.body)))
+        return json(200, { session: s })
+      },
       'POST /app/classes/k/attendance/sessions/*/close': (_init, url) => {
         const s = sessions.find((x) => x.id === url.pathname.split('/')[6])!
         s.status = 'closed'
@@ -101,6 +106,14 @@ test('planning a session sends a local date and time; a second open session of a
   expect(within(row).getByTestId('attendance-session-s1-group')).toHaveTextContent('Toute la classe')
   expect(within(row).getByTestId('attendance-session-s1-open')).toBeInTheDocument()
 
+  // Editing sends only what changed: never the start read back through this browser's tzdata.
+  fireEvent.click(within(row).getByTestId('attendance-session-s1-edit'))
+  dialog = await screen.findByTestId('attendance-modal')
+  fireEvent.change(within(dialog).getByTestId('attendance-late'), { target: { value: '5' } })
+  fireEvent.click(within(dialog).getByTestId('attendance-modal-submit'))
+  expect(await screen.findByText('Séance enregistrée.')).toBeInTheDocument()
+  expect(JSON.parse(String(calls('PUT /app/classes/k/attendance/sessions/s1')[0]![1]!.body))).toEqual({ late_after_minutes: 5 })
+
   // Two open sessions for the whole class: the server refuses the second.
   for (let i = 0; i < 2; i++) {
     fireEvent.click(screen.getByTestId('attendance-plan'))
@@ -108,7 +121,7 @@ test('planning a session sends a local date and time; a second open session of a
     fireEvent.click(within(dialog).getByTestId('attendance-modal-submit'))
     if (i === 0) expect(await screen.findByText('Séance démarrée.')).toBeInTheDocument()
   }
-  expect(await within(dialog).findByTestId('attendance-form-error')).toHaveTextContent('Ce groupe a déjà une séance en cours')
+  expect(await within(dialog).findByTestId('attendance-form-error')).toHaveTextContent('Une séance est déjà en cours')
 })
 
 test('an attendance.session event on a class topic refetches that class sessions', () => {

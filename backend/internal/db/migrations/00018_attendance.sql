@@ -85,7 +85,9 @@ CREATE FUNCTION app_due_attendance_sessions(p_now timestamptz, p_limit integer)
 RETURNS TABLE (id uuid, org_id uuid)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
   SELECT s.id, s.org_id FROM attendance_sessions s
-  WHERE s.status = 'open' AND s.ends_at <= p_now
+  -- p_now is the caller's clock (tests move it) but never more than a minute
+  -- ahead of the database's: the function lists only sessions that are due.
+  WHERE s.status = 'open' AND s.ends_at <= least(p_now, now() + interval '1 minute')
   ORDER BY s.ends_at
   LIMIT least(greatest(p_limit, 0), 1000)
 $$;

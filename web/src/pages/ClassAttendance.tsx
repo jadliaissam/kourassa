@@ -191,10 +191,20 @@ function SessionModal({ cls, session, onClose, onSaved }: { cls: SchoolClass; se
   const isOpen = session?.status === 'open'
   const save = useMutation({
     mutationFn: () => {
-      const input: SessionInput = { minutes: Number(draft.minutes), late_after_minutes: Number(draft.late) }
-      if (!isOpen) input.group_id = draft.group || null
-      if (draft.when === 'planned') input.planned_for = draft.plannedFor
-      return session ? updateSession(queryClient, cls.id, session.id, input) : startSession(queryClient, cls.id, input)
+      if (!session) {
+        const input: SessionInput = { group_id: draft.group || null, minutes: Number(draft.minutes), late_after_minutes: Number(draft.late) }
+        if (draft.when === 'planned') input.planned_for = draft.plannedFor
+        return startSession(queryClient, cls.id, input)
+      }
+      // Only what changed: a resent start would be read again in the org's zone,
+      // and this browser's tzdata may differ from the server's.
+      const was = blank()
+      const input: SessionInput = {}
+      if (draft.minutes !== was.minutes) input.minutes = Number(draft.minutes)
+      if (draft.late !== was.late) input.late_after_minutes = Number(draft.late)
+      if (!isOpen && draft.group !== was.group) input.group_id = draft.group || null
+      if (!isOpen && draft.plannedFor !== was.plannedFor) input.planned_for = draft.plannedFor
+      return updateSession(queryClient, cls.id, session.id, input)
     },
     onSuccess: (s) => {
       toast.push({ kind: 'success', message: t(session ? 'attendance.saved' : s.status === 'open' ? 'attendance.started' : 'attendance.planned') })

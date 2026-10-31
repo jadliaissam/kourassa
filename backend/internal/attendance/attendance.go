@@ -14,6 +14,8 @@ import (
 	"log/slog"
 	"net/http"
 	"time"
+	// The Ramadan shifts are the build's, in tests too (cmd/kourassa embeds it as well).
+	_ "time/tzdata"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -200,32 +202,31 @@ func validLate(m int32) error {
 	return nil
 }
 
-// group reads group_id: absent (ok false), null (the whole class) or a group
-// of the class.
-func group(ctx context.Context, q *dbq.Queries, c dbq.Class, raw json.RawMessage) (id *uuid.UUID, ok bool, err error) {
-	if len(raw) == 0 {
-		return nil, false, nil
-	}
-	if string(raw) == "null" {
-		return nil, true, nil
+// group reads group_id: absent or null (the whole class; an update checks
+// presence itself) or a group of the class, which it returns.
+func group(ctx context.Context, q *dbq.Queries, c dbq.Class, raw json.RawMessage) (id *uuid.UUID, g dbq.ClassGroup, err error) {
+	if len(raw) == 0 || string(raw) == "null" {
+		return nil, g, nil
 	}
 	bad := httpx.BadRequest("invalid_group", "group_id is not a group of this class")
 	var gid uuid.UUID
 	if err := json.Unmarshal(raw, &gid); err != nil {
-		return nil, false, bad
+		return nil, g, bad
 	}
-	if _, err := q.GetClassGroup(ctx, dbq.GetClassGroupParams{ID: gid, OrgID: c.OrgID, ClassID: c.ID}); errors.Is(err, pgx.ErrNoRows) {
-		return nil, false, bad
+	g, err = q.GetClassGroup(ctx, dbq.GetClassGroupParams{ID: gid, OrgID: c.OrgID, ClassID: c.ID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, g, bad
 	} else if err != nil {
-		return nil, false, err
+		return nil, g, err
 	}
-	return &gid, true, nil
+	return &gid, g, nil
 }
 
 // plannedStart reads a wall-clock start in the org's time zone (the
 // embedded tzdata, so the Ramadan shifts are the build's) and wants it in
 // the future.
-func plannedStart(ctx context.Context, q *dbq.Queries, c dbq.Class, local string, now time.Time) (time.Time, error) {
+// keep is a start already stored, accepted even in the past.
+func plannedStart(ctx context.Context, q *dbq.Queries, c dbq.Class, local string, now time.Time, keep time.Time) (time.Time, error) {
 	org, err := q.GetOrg(ctx, c.OrgID)
 	if err != nil {
 		return time.Time{}, err
@@ -238,7 +239,7 @@ func plannedStart(ctx context.Context, q *dbq.Queries, c dbq.Class, local string
 	if err != nil {
 		return time.Time{}, httpx.BadRequest("invalid_planned_for", "planned_for must be a local date and time, YYYY-MM-DDTHH:MM")
 	}
-	if !t.After(now) {
+	if !t.After(now) && !t.Equal(keep) {
 		return time.Time{}, httpx.BadRequest("planned_in_past", "planned_for must be in the future")
 	}
 	return t, nil
@@ -297,7 +298,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 	if err := validLate(late); err != nil {
 		return err
 	}
-	gid, _, err := group(ctx, q, c, in.GroupID)
+	gid, g, err := group(ctx, q, c, in.GroupID)
 	if err != nil {
 		return err
 	}
@@ -310,7 +311,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 		Secret: secret, CreatedBy: a.AccountID}
 	action := "attendance.session_started"
 	if in.PlannedFor != nil {
-		start, err := plannedStart(ctx, q, c, *in.PlannedFor, now)
+		start, err := plannedStart(ctx, q, c, *in.PlannedFor, now, time.Time{})
 		if err != nil {
 			return err
 		}
@@ -326,10 +327,9 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 	if err := audit.Org(ctx, q, a, c.OrgID, action, "class", c.ID, map[string]any{"session": x.ID, "group": x.GroupID}); err != nil {
 		return err
 	}
-	v, err := view(ctx, q, x)
-	if err != nil {
-		return err
-	}
+	// A new session: its group is known and it has no records.
+	v := Session{ID: x.ID, GroupID: x.GroupID, GroupName: g.Name, GroupKind: g.Kind, Status: x.Status, PlannedFor: x.PlannedFor,
+		OpenedAt: x.OpenedAt, EndsAt: x.EndsAt, LateAfterMinutes: x.LateAfterMinutes}
 	if err := emit(ctx, tx, x); err != nil {
 		return err
 	}
@@ -400,20 +400,24 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 		}
 		p.LateAfterMinutes = *in.LateAfterMinutes
 	}
-	if gid, ok, err := group(ctx, q, c, in.GroupID); err != nil {
-		return err
-	} else if ok {
+	if len(in.GroupID) > 0 {
+		gid, _, err := group(ctx, q, c, in.GroupID)
+		if err != nil {
+			return err
+		}
 		p.GroupID = gid
 	}
 	if in.PlannedFor != nil {
-		t, err := plannedStart(ctx, q, c, *in.PlannedFor, now)
+		// An unchanged start is kept even once it has passed.
+		t, err := plannedStart(ctx, q, c, *in.PlannedFor, now, *x.PlannedFor)
 		if err != nil {
 			return err
 		}
 		p.PlannedFor, start = &t, &t
 	}
 	p.EndsAt = start.Add(length)
-	if !planned && !p.EndsAt.After(now) {
+	// 3: only a new end must be in the future (the sweeper may not have closed a due session yet).
+	if !planned && !p.EndsAt.Equal(x.EndsAt) && !p.EndsAt.After(now) {
 		return httpx.BadRequest("ends_in_past", "an open session must end after now: close it instead")
 	}
 	add := func(diff bool, name string) {
@@ -579,8 +583,11 @@ func (s *Service) CloseDue(ctx context.Context) error {
 			}
 			return err
 		})
-		if err != nil && first == nil {
-			first = err
+		if err != nil {
+			slog.ErrorContext(ctx, "attendance: auto-close failed", "session", d.ID, "err", err)
+			if first == nil {
+				first = err
+			}
 		}
 	}
 	if closed > 0 {

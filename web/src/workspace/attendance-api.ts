@@ -94,7 +94,7 @@ const ERRORS: Record<string, { key: MessageKey; field: SessionField | null }> = 
   session_open: { key: 'attendance.error.alreadyOpen', field: null },
   session_closed: { key: 'attendance.error.closed', field: null },
   session_not_planned: { key: 'attendance.error.notPlanned', field: null },
-  session_not_open: { key: 'attendance.error.notPlanned', field: null },
+  session_not_open: { key: 'attendance.error.notOpen', field: null },
   class_read_only: { key: 'class.error.readOnly', field: null },
 }
 

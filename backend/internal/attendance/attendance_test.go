@@ -57,7 +57,9 @@ func newFixture(t *testing.T) fixture {
 	courses.New(api).Routes(reg)
 	academic.New(api).Routes(reg)
 	svc := attendance.New(api)
-	clk := &clock{t: time.Now().Truncate(time.Second)}
+	// Hours in the past: app_due_attendance_sessions lists only sessions due by
+	// the database's own clock, so the tests move this one within it.
+	clk := &clock{t: time.Now().Add(-3 * time.Hour).Truncate(time.Second)}
 	svc.SetClock(clk.now)
 	svc.Routes(reg)
 	w := authztest.NewWorld(t, authn, owner)
@@ -348,6 +350,14 @@ func TestPlannedSession(t *testing.T) {
 	if rec := f.do("POST", sessionsPath(class)+"/"+p1.ID.String()+"/open", "", w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "session_open" {
 		t.Errorf("open while TD1 has one open: %d %s", rec.Code, rec.Body)
 	}
+	// Its start passed and it was not opened: resending the same start still saves.
+	f.clock.set(time.Date(2026, 3, 26, 9, 30, 0, 0, time.UTC))
+	if rec := f.do("PUT", sessionsPath(class)+"/"+p1.ID.String(), `{"planned_for":"2026-03-26T08:00","late_after_minutes":5}`, w.ProfA); rec.Code != http.StatusOK {
+		t.Errorf("edit a planned session past its start: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("PUT", sessionsPath(class)+"/"+p1.ID.String(), `{"planned_for":"2026-03-26T08:30"}`, w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != "planned_in_past" {
+		t.Errorf("move a planned session into the past: %d %s", rec.Code, rec.Body)
+	}
 	if rec := f.do("DELETE", sessionsPath(class)+"/"+p1.ID.String(), "", w.ProfA); rec.Code != http.StatusNoContent {
 		t.Errorf("delete planned: %d %s", rec.Code, rec.Body)
 	}
@@ -384,6 +394,21 @@ func TestAutoCloseWritesAbsentOnce(t *testing.T) {
 	}
 
 	f.clock.set(now.Add(10 * time.Minute))
+	// Due but not yet swept: the late window still changes; a new end in the past does not.
+	path := sessionsPath(class) + "/" + x.ID.String()
+	if rec := f.do("PUT", path, `{"minutes":10,"late_after_minutes":5}`, f.world.ProfA); rec.Code != http.StatusOK {
+		t.Errorf("late window of a due session: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("PUT", path, `{"minutes":11}`, f.world.ProfA); rec.Code != http.StatusOK {
+		t.Errorf("extend a due session: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("PUT", path, `{"minutes":10}`, f.world.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != "ends_in_past" {
+		t.Errorf("end moved back to now: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := f.owner.Exec(context.Background(), `UPDATE attendance_sessions SET ends_at = $2 WHERE id = $1`, x.ID, now.Add(10*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	events = f.events(t, class)
 	var wg sync.WaitGroup
 	errs := make(chan error, 4)
 	for range 4 { // replicas, retries
