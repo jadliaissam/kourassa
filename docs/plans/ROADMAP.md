@@ -156,6 +156,7 @@ Performance targets are goals that are reported each milestone. They are not CI 
    - **Done mark rides on the next PR (owner rule, Round 95):** once task N is verified on the deployed URL, its done mark (roadmap, STATUS, the PLAN round) is the first commit of task N+1's PR, not a PR of its own. Only when work stops after N (or N is the last task before a release) does it go in a small docs PR.
    - **Reviewer agent only where it pays (Round 95):** a separate fresh-context reviewer runs for tasks that touch security, authz, tenancy, data or migrations, realtime, money/grades, or hot paths. UI-only, copy, docs and tooling tasks get the implementer's own check of the acceptance list instead; the PR says which.
    - **Lean records (Round 95):** the PLAN round is one or two lines (what the owner said, what was decided); the roadmap's "Deviations" line points to the spec rather than repeating it; STATUS is the table row. At the start of a task, read STATUS and that task's section, not the whole roadmap.
+   - **Keep going (owner, Round 101):** once a task is merged and verified on the deployed URL, the next task starts at once, without waiting for approval (until the owner says stop).
    - **Local e2e in one command (Round 95):** `make e2e-local` runs the whole Playwright suite (including the mail-catcher journeys) against an isolated database, API and production web build; see `scripts/e2e-local.sh`.
 2. **Every task is ≤ ~1 day, one concern and independently deployable.** `main` stays green and deployable. Inert endpoints or features behind a flag are fine; broken screens are not. Split a task before starting it if it grows.
 3. **Migrations follow expand/contract** and are additive. Nothing needs downtime coordination, and rollback is redeploying the previous sha.
@@ -705,11 +706,14 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] Undo removes the row (`TestMarksJourney`, web `Participation.test.tsx`).
 - Deviations (review): a mark's session is an opened one; the history shows the latest 50, deleted without a confirm; the student class details page's dialog comes with M1-T20. Spec: `docs/specs/participation.md`.
 
-**M1-T17 Corrections, excused, advisory flags** · Depends: T14
+✅ **M1-T17 Corrections, excused, advisory flags** · Depends: T14 — done 2026-11-01 (PR #82)
 - Scope:
   - Professor changes any record (present/late/absent/excused) with a required reason (audited).
   - Advisory flags on the session (many check-ins from one IP or device, timing outliers) shown to the professor.
-- Accept: a correction after close works; flags never block a check-in.
+- Accept:
+  - [x] A correction after close works (`TestCorrections`, web `Corrections.test.tsx`).
+  - [x] Flags never block a check-in (`TestFlagsNeverBlock`).
+- Deviations (review): the reason stays on the record, not in the audit; `same_device` uses a per-browser id (hashed, migration 00026); `other_network` only when the room's network has half the check-ins. Spec: `docs/specs/attendance.md` (Corrections and advisory flags).
 
 **M1-T18 Attendance tab: sessions list + grid** · Depends: T17
 - Scope:

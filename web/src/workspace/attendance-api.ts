@@ -334,3 +334,68 @@ export const flagsQuery = (classId: string, sessionId: string, live: boolean) =>
     queryFn: async ({ signal }) =>
       (await api.get<{ flags: Flag[] }>(`${base(classId)}/${encodeURIComponent(sessionId)}/flags`, { signal })).flags,
   })
+
+// --- History and grid (M1-T18) ---
+
+/** One page of past (closed) sessions, newest first; `next` is the cursor. */
+export async function fetchPast(classId: string, groupId: string, before: string, signal?: AbortSignal) {
+  const q = new URLSearchParams()
+  if (groupId) q.set('group_id', groupId)
+  if (before) q.set('before', before)
+  return api.get<{ sessions: AttendanceSession[]; next: string }>(`/app/classes/${encodeURIComponent(classId)}/attendance/past?${q}`, { signal })
+}
+
+export const pastKey = (classId: string, groupId: string) => [...attendanceKeys.current(classId), 'past', groupId] as const
+
+export interface GridSession {
+  id: string
+  group_id: string | null
+  group_name: string
+  group_kind: string
+  status: 'open' | 'closed'
+  opened_at: string
+}
+
+/** cells: one character per session: P present, L late, A absent, E excused, - expected (no record yet), . not in that session. */
+export interface GridRow {
+  member_id: string
+  name: string
+  cells: string
+}
+
+export interface Grid {
+  sessions: GridSession[]
+  students: GridRow[]
+  truncated: { sessions: boolean; students: boolean }
+}
+
+export const gridKey = (classId: string, groupId: string) => [...attendanceKeys.current(classId), 'grid', groupId] as const
+
+// Under the sessions list's key: a session event (start, close…) refetches them too.
+export const gridQuery = (classId: string, groupId: string) =>
+  queryOptions({
+    queryKey: gridKey(classId, groupId),
+    // Up to 2000 × 60 cells: not refetched on every tab focus.
+    staleTime: 30_000,
+    queryFn: ({ signal }) =>
+      api.get<Grid>(`/app/classes/${encodeURIComponent(classId)}/attendance/grid${groupId ? `?group_id=${encodeURIComponent(groupId)}` : ''}`, { signal }),
+  })
+
+export const CELL: Record<string, RecordStatus | null> = { P: 'present', L: 'late', A: 'absent', E: 'excused', '-': null }
+const LETTER: Record<RecordStatus, string> = { present: 'P', late: 'L', absent: 'A', excused: 'E' }
+
+/** Patches one cell in every cached grid of the class (a correction), then refetches the lists' counts. */
+export function patchGridCell(qc: QueryClient, classId: string, sessionId: string, memberId: string, status: RecordStatus) {
+  // A refetch in flight would bring the cell back as it was.
+  void qc.cancelQueries({ queryKey: [...attendanceKeys.current(classId), 'grid'] })
+  qc.setQueriesData<Grid>({ queryKey: [...attendanceKeys.current(classId), 'grid'] }, (g) => {
+    if (!g) return g
+    const col = g.sessions.findIndex((s) => s.id === sessionId)
+    if (col < 0) return g
+    return {
+      ...g,
+      students: g.students.map((r) => (r.member_id === memberId ? { ...r, cells: r.cells.slice(0, col) + LETTER[status] + r.cells.slice(col + 1) } : r)),
+    }
+  })
+  void qc.invalidateQueries({ queryKey: [...attendanceKeys.current(classId), 'past'] })
+}

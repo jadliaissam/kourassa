@@ -109,6 +109,45 @@ func (q *Queries) CheckInSession(ctx context.Context, id uuid.UUID) (CheckInSess
 	return i, err
 }
 
+const classMemberGroups = `-- name: ClassMemberGroups :many
+SELECT mg.member_id, mg.group_id FROM member_groups mg
+JOIN class_members m ON m.id = mg.member_id AND m.org_id = mg.org_id
+WHERE mg.org_id = $1 AND m.class_id = $2 AND m.status = 'active'
+LIMIT 10000
+`
+
+type ClassMemberGroupsParams struct {
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+}
+
+type ClassMemberGroupsRow struct {
+	MemberID uuid.UUID
+	GroupID  uuid.UUID
+}
+
+// The active members' groups (who is expected in an open group session),
+// bounded like the grid's rows (a member is in a few groups).
+func (q *Queries) ClassMemberGroups(ctx context.Context, arg ClassMemberGroupsParams) ([]ClassMemberGroupsRow, error) {
+	rows, err := q.db.Query(ctx, classMemberGroups, arg.OrgID, arg.ClassID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClassMemberGroupsRow
+	for rows.Next() {
+		var i ClassMemberGroupsRow
+		if err := rows.Scan(&i.MemberID, &i.GroupID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const closeAttendanceSession = `-- name: CloseAttendanceSession :one
 UPDATE attendance_sessions SET status = 'closed', closed_at = $1::timestamptz, closed_by = $2, updated_at = now()
 WHERE id = $3 AND org_id = $4 AND status = 'open' AND (NOT $5::boolean OR ends_at <= $1::timestamptz)
@@ -643,6 +682,152 @@ func (q *Queries) GetSessionMember(ctx context.Context, arg GetSessionMemberPara
 	return i, err
 }
 
+const gridRecords = `-- name: GridRecords :many
+SELECT session_id, member_id, status FROM attendance_records
+WHERE org_id = $1 AND class_id = $2 AND session_id = ANY($3::uuid[])
+`
+
+type GridRecordsParams struct {
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	SessionIds []uuid.UUID
+}
+
+type GridRecordsRow struct {
+	SessionID uuid.UUID
+	MemberID  uuid.UUID
+	Status    string
+}
+
+// The grid's cells: the records of the given sessions.
+func (q *Queries) GridRecords(ctx context.Context, arg GridRecordsParams) ([]GridRecordsRow, error) {
+	rows, err := q.db.Query(ctx, gridRecords, arg.OrgID, arg.ClassID, arg.SessionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GridRecordsRow
+	for rows.Next() {
+		var i GridRecordsRow
+		if err := rows.Scan(&i.SessionID, &i.MemberID, &i.Status); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const gridSessions = `-- name: GridSessions :many
+SELECT s.id, s.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, s.status, s.opened_at
+FROM attendance_sessions s
+LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
+WHERE s.org_id = $1 AND s.class_id = $2 AND s.status <> 'planned'
+  AND ($3::uuid IS NULL OR s.group_id = $3::uuid OR s.group_id IS NULL)
+ORDER BY s.opened_at DESC, s.id DESC
+LIMIT $4
+`
+
+type GridSessionsParams struct {
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+	GroupID *uuid.UUID
+	Lim     int32
+}
+
+type GridSessionsRow struct {
+	ID        uuid.UUID
+	GroupID   *uuid.UUID
+	GroupName string
+	GroupKind string
+	Status    string
+	OpenedAt  *time.Time
+}
+
+// The grid's columns (M1-T18): the latest opened sessions (open or closed).
+func (q *Queries) GridSessions(ctx context.Context, arg GridSessionsParams) ([]GridSessionsRow, error) {
+	rows, err := q.db.Query(ctx, gridSessions,
+		arg.OrgID,
+		arg.ClassID,
+		arg.GroupID,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GridSessionsRow
+	for rows.Next() {
+		var i GridSessionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.GroupID,
+			&i.GroupName,
+			&i.GroupKind,
+			&i.Status,
+			&i.OpenedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const gridStudents = `-- name: GridStudents :many
+SELECT m.id AS member_id, a.display_name
+FROM class_members m
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
+WHERE m.org_id = $1 AND m.class_id = $2 AND m.status = 'active'
+  AND ($3::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = $3::uuid))
+ORDER BY a.display_name, m.id
+LIMIT $4
+`
+
+type GridStudentsParams struct {
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+	GroupID *uuid.UUID
+	Lim     int32
+}
+
+type GridStudentsRow struct {
+	MemberID    uuid.UUID
+	DisplayName string
+}
+
+// The grid's rows: the class's active students (of a group), by name.
+func (q *Queries) GridStudents(ctx context.Context, arg GridStudentsParams) ([]GridStudentsRow, error) {
+	rows, err := q.db.Query(ctx, gridStudents,
+		arg.OrgID,
+		arg.ClassID,
+		arg.GroupID,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GridStudentsRow
+	for rows.Next() {
+		var i GridStudentsRow
+		if err := rows.Scan(&i.MemberID, &i.DisplayName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCurrentAttendanceSessions = `-- name: ListCurrentAttendanceSessions :many
 SELECT s.id, s.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, s.status, s.planned_for, s.opened_at, s.ends_at,
        s.late_after_minutes, s.closed_at, s.created_at,
@@ -693,6 +878,102 @@ func (q *Queries) ListCurrentAttendanceSessions(ctx context.Context, arg ListCur
 	var items []ListCurrentAttendanceSessionsRow
 	for rows.Next() {
 		var i ListCurrentAttendanceSessionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.GroupID,
+			&i.GroupName,
+			&i.GroupKind,
+			&i.Status,
+			&i.PlannedFor,
+			&i.OpenedAt,
+			&i.EndsAt,
+			&i.LateAfterMinutes,
+			&i.ClosedAt,
+			&i.CreatedAt,
+			&i.Present,
+			&i.Late,
+			&i.Absent,
+			&i.Excused,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPastAttendanceSessions = `-- name: ListPastAttendanceSessions :many
+SELECT p.id, p.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, p.status, p.planned_for, p.opened_at, p.ends_at,
+       p.late_after_minutes, p.closed_at, p.created_at, c.present, c.late, c.absent, c.excused
+FROM (
+  SELECT s.id, s.org_id, s.class_id, s.group_id, s.status, s.planned_for, s.opened_at, s.ends_at, s.late_after_minutes, s.secret, s.created_by, s.closed_by, s.closed_at, s.created_at, s.updated_at FROM attendance_sessions s
+  WHERE s.org_id = $1 AND s.class_id = $2 AND s.status = 'closed'
+    AND ($3::uuid IS NULL OR s.group_id = $3::uuid OR s.group_id IS NULL)
+    AND ($4::timestamptz IS NULL OR (s.opened_at, s.id) < ($4::timestamptz, $5::uuid))
+  ORDER BY s.opened_at DESC, s.id DESC
+  LIMIT $6
+) p
+LEFT JOIN class_groups g ON g.id = p.group_id AND g.org_id = p.org_id
+CROSS JOIN LATERAL (
+  SELECT count(*) FILTER (WHERE r.status = 'present') AS present,
+         count(*) FILTER (WHERE r.status = 'late') AS late,
+         count(*) FILTER (WHERE r.status = 'absent') AS absent,
+         count(*) FILTER (WHERE r.status = 'excused') AS excused
+  FROM attendance_records r WHERE r.session_id = p.id AND r.org_id = p.org_id
+) c
+ORDER BY p.opened_at DESC, p.id DESC
+`
+
+type ListPastAttendanceSessionsParams struct {
+	OrgID    uuid.UUID
+	ClassID  uuid.UUID
+	GroupID  *uuid.UUID
+	BeforeAt *time.Time
+	BeforeID *uuid.UUID
+	Lim      int32
+}
+
+type ListPastAttendanceSessionsRow struct {
+	ID               uuid.UUID
+	GroupID          *uuid.UUID
+	GroupName        string
+	GroupKind        string
+	Status           string
+	PlannedFor       *time.Time
+	OpenedAt         *time.Time
+	EndsAt           time.Time
+	LateAfterMinutes int32
+	ClosedAt         *time.Time
+	CreatedAt        time.Time
+	Present          int64
+	Late             int64
+	Absent           int64
+	Excused          int64
+}
+
+// The Attendance tab's past sessions (M1-T18): closed ones, newest first,
+// keyset by (opened_at, id); with a group, that group's and the whole
+// class's sessions. The page is chosen first, then counted (only its
+// sessions' records are read).
+func (q *Queries) ListPastAttendanceSessions(ctx context.Context, arg ListPastAttendanceSessionsParams) ([]ListPastAttendanceSessionsRow, error) {
+	rows, err := q.db.Query(ctx, listPastAttendanceSessions,
+		arg.OrgID,
+		arg.ClassID,
+		arg.GroupID,
+		arg.BeforeAt,
+		arg.BeforeID,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPastAttendanceSessionsRow
+	for rows.Next() {
+		var i ListPastAttendanceSessionsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.GroupID,

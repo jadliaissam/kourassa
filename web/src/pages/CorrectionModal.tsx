@@ -25,16 +25,41 @@ const ERRORS: Record<string, MessageKey> = {
   class_read_only: 'class.error.readOnly',
 }
 
-export function CorrectionModal({ classId, sessionId, row, onClose }: { classId: string; sessionId: string; row: RosterRow | null; onClose: () => void }) {
+export function CorrectionModal({
+  classId,
+  sessionId,
+  row,
+  onClose,
+  onSaved,
+}: {
+  classId: string
+  sessionId: string
+  row: RosterRow | null
+  onClose: () => void
+  /** After a save (the grid patches its cell, M1-T18). */
+  onSaved?: (status: RecordStatus) => void
+}) {
   const { t } = useI18n()
   return (
     <Modal testId="correction" open={row !== null} onClose={onClose} title={row ? t('correction.title', { name: row.name }) : ''} closeLabel={t('common.close')}>
-      {row && <CorrectionForm key={row.member_id} classId={classId} sessionId={sessionId} row={row} onClose={onClose} />}
+      {row && <CorrectionForm key={`${sessionId}-${row.member_id}`} classId={classId} sessionId={sessionId} row={row} onClose={onClose} onSaved={onSaved} />}
     </Modal>
   )
 }
 
-function CorrectionForm({ classId, sessionId, row, onClose }: { classId: string; sessionId: string; row: RosterRow; onClose: () => void }) {
+function CorrectionForm({
+  classId,
+  sessionId,
+  row,
+  onClose,
+  onSaved,
+}: {
+  classId: string
+  sessionId: string
+  row: RosterRow
+  onClose: () => void
+  onSaved?: (status: RecordStatus) => void
+}) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const toast = useToast()
@@ -43,6 +68,7 @@ function CorrectionForm({ classId, sessionId, row, onClose }: { classId: string;
   const save = useMutation({
     mutationFn: () => correctRecord(qc, classId, sessionId, row.member_id, status, reason.trim()),
     onSuccess: () => {
+      onSaved?.(status)
       toast.push({ kind: 'success', message: t('correction.saved', { name: row.name, status: t(`checkIn.status.${status}`) }) })
       onClose()
     },
