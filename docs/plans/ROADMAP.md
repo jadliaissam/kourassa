@@ -596,11 +596,14 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] Changing a confirmed ID creates a review request instead of an overwrite (`TestConfirmedIDChangeOpensReview`).
 - Spec: `docs/specs/profiles.md`.
 
-**M1-T07b Account and security + saved preferences** · Depends: T07a · *(split from M1-T07, Round 91)*
+✅ **M1-T07b Account and security + saved preferences** · Depends: T07a · *(split from M1-T07, Round 91)* — done 2026-11-01 (PR #80)
 - Scope:
   - Account and security on the Me tab: password change (current password required; other sessions signed out), devices (already there), linked Google once M1-T04b exists.
   - Language and theme saved on the account and applied at sign-in (`accounts.locale`, `accounts.theme`; web-app.md "Not done yet").
-- Accept: a language picked on one device is the language on the next sign-in elsewhere (test); a password change signs the other sessions out (test).
+- Accept:
+  - [x] A language picked on one device is the language on the next sign-in elsewhere (Go `TestPreferences`, web `AccountSecurity.test.tsx`).
+  - [x] A password change signs the other sessions out (`TestChangePassword`).
+- Deviations (review): a wrong current password counts as a failed re-authentication (the 5th ends the session); `prefs_saved_at` (migration 00024) lets an account that never saved keep the device's choice; the current session's token is not rotated. Linked Google waits for M1-T04b. Spec: `docs/specs/auth.md` (Account and security).
 
 ✅ **M1-T08 Roster import** · Depends: T03 — done 2026-10-31 (PR #56)
 - Scope:

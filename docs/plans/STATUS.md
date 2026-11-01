@@ -65,7 +65,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M1-T05 | Join flow + approval queue | done 2026-10-31 (PR #68) |
 | M1-T06 | Student app shell | done 2026-10-31 (PR #70) |
 | M1-T07a | "Me" tab: profile + institutional identity (split, Round 91) | done 2026-10-31 (PR #72) |
-| M1-T07b | Account and security + saved preferences (split, Round 91) | todo |
+| M1-T07b | Account and security + saved preferences (split, Round 91) | done 2026-11-01 (PR #80) |
 | M1-T08 | Roster import | done 2026-10-31 (PR #56) |
 | M1-T09 | Roster matching (+ ID reviews, Round 91) | done 2026-10-31 (PR #74) |
 | M1-T10 | Attendance sessions core | done 2026-10-31 (PR #58) |
