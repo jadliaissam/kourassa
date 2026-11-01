@@ -1363,3 +1363,4 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 ## Round 101 — M1-T18 attendance tab
 - **User:** "continue". **Decision:** M1-T18 next.
 - **User:** "after each task continue start the new one without waiting for approval". **Decision:** ROADMAP 2.9 rule 1: the next task starts as soon as the previous one is verified.
+- M1-T18 built, reviewed (nothing blocking; should-fix fixed), merged (PR #83), deployed at `8af066c`. The post-deploy e2e failed on `header.spec`: a race in M1-T07b's preferences sync (an older save's answer brought back older values on a slow network); fixed in a hotfix PR before M1-T19.

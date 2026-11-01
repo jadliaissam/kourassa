@@ -76,7 +76,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M1-T15 | Check-in load test (gate for the first real class) | done 2026-11-01 (PR #79; tag `pilot-v0.2-rc1`); the real-server run waits for the owner |
 | M1-T16 | Participation +/− marks | done 2026-11-01 (PR #81) |
 | M1-T17 | Corrections, excused, advisory flags | done 2026-11-01 (PR #82) |
-| M1-T18 | Attendance tab: sessions list + grid | todo |
+| M1-T18 | Attendance tab: sessions list + grid | done 2026-11-01 (PR #83) |
 | M1-T19 | Stats + exports + printable sheet | todo |
 | M1-T20 | Student class details page (professor) | todo |
 | M1-T21 | Absence justifications (student upload + professor approval) | todo |
