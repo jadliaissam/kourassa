@@ -1365,3 +1365,4 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 - **User:** "after each task continue start the new one without waiting for approval". **Decision:** ROADMAP 2.9 rule 1: the next task starts as soon as the previous one is verified.
 - M1-T18 built, reviewed (nothing blocking; should-fix fixed), merged (PR #83), deployed at `8af066c`. The post-deploy e2e failed on `header.spec`: a race in M1-T07b's preferences sync (an older save's answer brought back older values on a slow network); fixed in a hotfix PR before M1-T19.
 - M1-T19 built, reviewed (blocking: CSV formula injection through a student's name; fixed with should-fix items), merged (PR #85), verified at `7af624f`. M1-T20 next.
+- M1-T20 built, reviewed (nothing blocking; should-fix fixed), merged (PR #86), verified at `0c75534` (the deploy job timed out on a slow web rollout again; rerun green). M1-T21 next.

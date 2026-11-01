@@ -733,13 +733,15 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] The print preview is readable in fr and ar (e2e `students.spec.ts` in print media; screenshots checked).
 - Deviations (review): rates over closed sessions, a group's over its own and the whole class's sessions; CSV text never starts a formula; a cut export is flagged. Spec: `docs/specs/attendance.md` (Stats, exports and the sign-in sheet).
 
-**M1-T20 Student class details page (professor)** · Depends: T16, T18, T09
+✅ **M1-T20 Student class details page (professor)** · Depends: T16, T18, T09 — done 2026-11-01 (PR #86)
 - Scope:
   - Attendance history (status, justifications, rate per group), +/− history with net count.
   - Profile and identity (emails, IDs, groups, roster match, join date).
   - Private professor note (≤ 2,000).
   - Grades section reserved for M3.
-- Accept: the note and marks are never returned to the student (test).
+- Accept:
+  - [x] The note and marks are never returned to the student (`TestMemberDetails`).
+- Deviations (review): the phone is not shown; group rates as M1-T19 (by group id, with whole-class sessions); justifications on the page with M1-T21. Spec: `docs/specs/class-members.md`.
 
 **M1-T21 Absence justifications (student upload + professor approval)** · Depends: T17, T07a · *(kept in the pilot, Round 67)*
 - Scope:
