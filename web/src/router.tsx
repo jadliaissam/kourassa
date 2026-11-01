@@ -359,6 +359,13 @@ const workspaceLiveRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/LiveRosterPage'), 'LiveRosterPage'),
 })
 
+// A student of a class, the professor's page (M1-T20).
+const workspaceStudentRoute = createRoute({
+  getParentRoute: () => workspaceOrgRoute,
+  path: 'classes/$classId/students/$memberId',
+  component: lazyRouteComponent(() => import('./pages/StudentDetailsPage'), 'StudentDetailsPage'),
+})
+
 // The printable sign-in sheet (M1-T19): outside the workspace shell.
 const workspaceSheetRoute = createRoute({
   getParentRoute: () => workspaceOrgRoute,
@@ -439,7 +446,7 @@ const routeTree = rootRoute.addChildren([
   accountRoute,
   workspaceRoute.addChildren([
     workspaceIndexRoute,
-    workspaceOrgRoute.addChildren([workspaceClassesRoute, workspaceClassRoute, workspaceProjectorRoute, workspaceLiveRoute, workspaceSheetRoute, workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute])]),
+    workspaceOrgRoute.addChildren([workspaceClassesRoute, workspaceClassRoute, workspaceProjectorRoute, workspaceLiveRoute, workspaceSheetRoute, workspaceStudentRoute, workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute])]),
   ]),
   ...devRoutes,
 ])

@@ -1,4 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { getRouteApi, Link } from '@tanstack/react-router'
 import { useState, type FormEvent } from 'react'
 import { RosterMatches } from './RosterMatches'
 import { ConfirmModal, FormError } from '../admin/period-ui'
@@ -42,7 +43,10 @@ const GROUP_ERRORS: Record<string, MessageKey> = {
 const groupError = (err: unknown): MessageKey => (isApiError(err) && GROUP_ERRORS[err.code]) || errorMessageKey(err)
 
 /** The class page's Students tab (M1-T03): groups, the member list, bulk moves and removal. */
+const classRoute = getRouteApi('/workspace/$orgId/classes/$classId')
+
 export function StudentsTab({ classId }: { classId: string }) {
+  const { orgId } = classRoute.useParams()
   const { t } = useI18n()
   const [filter, setFilter] = useState<MemberFilter>('all')
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -145,9 +149,14 @@ export function StudentsTab({ classId }: { classId: string }) {
                     header: t('students.name'),
                     cell: (m) => (
                       <div data-testid={`students-person-${m.id}`} className="flex flex-col">
-                        <span data-testid={`students-name-${m.id}`} className="font-medium">
+                        <Link
+                          data-testid={`students-name-${m.id}`}
+                          to="/workspace/$orgId/classes/$classId/students/$memberId"
+                          params={{ orgId, classId, memberId: m.id }}
+                          className="font-medium hover:text-accent"
+                        >
                           {m.display_name}
-                        </span>
+                        </Link>
                         <span data-testid={`students-email-${m.id}`} dir="ltr" className="text-start text-xs text-fg-muted">
                           {m.email}
                         </span>

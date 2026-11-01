@@ -67,6 +67,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/classes/{id}/members/move", authz.Professor, s.run(authz.Update, s.moveMembers))
 	reg.Handle("POST /app/classes/{id}/members/{memberId}/remove", authz.Professor, s.run(authz.Update, s.removeMember))
 	s.joinRoutes(reg)
+	s.detailRoutes(reg)
 }
 
 // Settings are the class's editable settings (ROADMAP 2.6).

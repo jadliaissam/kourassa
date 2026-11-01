@@ -260,6 +260,15 @@ type MemberGroup struct {
 	Kind     string
 }
 
+type MemberNote struct {
+	MemberID  uuid.UUID
+	OrgID     uuid.UUID
+	ClassID   uuid.UUID
+	Body      string
+	UpdatedBy uuid.UUID
+	UpdatedAt time.Time
+}
+
 type Org struct {
 	ID                uuid.UUID
 	Name              string

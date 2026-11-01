@@ -588,6 +588,37 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			Name: "member_notes",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				m, _, err := seedMember(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				return q.UpsertMemberNote(ctx, dbq.UpsertMemberNoteParams{MemberID: m.ID, OrgID: m.OrgID, ClassID: m.ClassID, Body: "note", UpdatedBy: b.Professor.ID})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				n := h.(dbq.MemberNote)
+				_, err := dbq.New(tx).GetMemberNote(ctx, dbq.GetMemberNoteParams{MemberID: n.MemberID, OrgID: n.OrgID, ClassID: n.ClassID})
+				if errors.Is(err, pgx.ErrNoRows) {
+					return false, nil
+				}
+				return err == nil, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO member_notes (member_id, org_id, class_id, body, updated_by) VALUES ($1, $2, $3, 'x', $4)`,
+					db.NewID(), b.Org.ID, db.NewID(), b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE member_notes SET body = 'y' WHERE member_id = $1", h.(dbq.MemberNote).MemberID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM member_notes WHERE member_id = $1", h.(dbq.MemberNote).MemberID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			Name: "feedback",
 			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
 				return q.CreateFeedback(ctx, dbq.CreateFeedbackParams{ID: db.NewID(), OrgID: b.Org.ID, AccountID: b.Professor.ID, Page: "/p", Body: "x"})
