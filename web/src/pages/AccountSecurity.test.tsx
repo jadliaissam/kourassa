@@ -140,3 +140,42 @@ test('no password section during an impersonation', async () => {
   await screen.findByTestId('account-devices')
   expect(screen.queryByTestId('account-password')).not.toBeInTheDocument()
 })
+
+test('quick changes with slow answers: an older answer never brings back older values', async () => {
+  // Answers held until released, as on a slow network.
+  const held: { body: Partial<Account>; release: () => void }[] = []
+  let saved: Account = { ...PROFESSOR, active_org_id: 'org-a', prefs_saved: true }
+  fakeApi({
+    account: saved,
+    routes: {
+      'PUT /app/me/preferences': (init) =>
+        new Promise<Response>((resolve) => {
+          const body = JSON.parse(String(init?.body)) as Partial<Account>
+          saved = { ...saved, ...body }
+          const answer = { ...saved }
+          held.push({ body, release: () => resolve(json(200, { account: answer })) })
+        }),
+    },
+  })
+  renderApp('/account')
+  fireEvent.click(await screen.findByTestId('account-shell-topbar-theme'))
+  fireEvent.click(screen.getByTestId('account-shell-topbar-theme-dark'))
+  await waitFor(() => expect(held).toHaveLength(1))
+  fireEvent.click(screen.getByTestId('account-shell-topbar-theme'))
+  fireEvent.click(screen.getByTestId('account-shell-topbar-theme-system'))
+  await waitFor(() => expect(held).toHaveLength(2))
+  fireEvent.click(screen.getByTestId('account-shell-topbar-language'))
+  await waitFor(() => expect(held).toHaveLength(3))
+  await waitFor(() => expect(document.documentElement).toHaveAttribute('dir', 'rtl'))
+  // The first (oldest) answer lands: nothing goes back.
+  held[0]!.release()
+  await new Promise((r) => setTimeout(r, 20))
+  expect(document.documentElement).toHaveAttribute('dir', 'rtl')
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('system')
+  held[1]!.release()
+  held[2]!.release()
+  await new Promise((r) => setTimeout(r, 20))
+  expect(document.documentElement).toHaveAttribute('dir', 'rtl')
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('system')
+  expect(held.map((h) => h.body)).toEqual([{ theme: 'dark' }, { theme: 'system' }, { locale: 'ar' }])
+})
