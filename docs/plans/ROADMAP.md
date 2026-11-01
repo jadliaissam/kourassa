@@ -705,11 +705,14 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] Undo removes the row (`TestMarksJourney`, web `Participation.test.tsx`).
 - Deviations (review): a mark's session is an opened one; the history shows the latest 50, deleted without a confirm; the student class details page's dialog comes with M1-T20. Spec: `docs/specs/participation.md`.
 
-**M1-T17 Corrections, excused, advisory flags** · Depends: T14
+✅ **M1-T17 Corrections, excused, advisory flags** · Depends: T14 — done 2026-11-01 (PR #82)
 - Scope:
   - Professor changes any record (present/late/absent/excused) with a required reason (audited).
   - Advisory flags on the session (many check-ins from one IP or device, timing outliers) shown to the professor.
-- Accept: a correction after close works; flags never block a check-in.
+- Accept:
+  - [x] A correction after close works (`TestCorrections`, web `Corrections.test.tsx`).
+  - [x] Flags never block a check-in (`TestFlagsNeverBlock`).
+- Deviations (review): the reason stays on the record, not in the audit; `same_device` uses a per-browser id (hashed, migration 00026); `other_network` only when the room's network has half the check-ins. Spec: `docs/specs/attendance.md` (Corrections and advisory flags).
 
 **M1-T18 Attendance tab: sessions list + grid** · Depends: T17
 - Scope:
