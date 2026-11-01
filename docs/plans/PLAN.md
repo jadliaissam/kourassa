@@ -1354,3 +1354,7 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 
 ## Round 99 — M1-T16 participation marks
 - **User:** "continue". **Decision:** M1-T16 next.
+- M1-T16 built, reviewed (nothing blocking; should-fix fixed), merged (PR #81), verified at `cdd4f96`.
+
+## Round 100 — M1-T17 corrections and flags
+- **User:** "continue". **Decision:** M1-T17 next.

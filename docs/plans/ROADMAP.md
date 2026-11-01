@@ -694,13 +694,16 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] RSS within budget (~100 MB; budget proposed at ≤ 256 MB, none was set).
 - Deviations: run on a staging-sized local stack (a laptop), not the real 2 GB server (accepted risk 9, owner decision pending); no hot spots, no code change. Results: `docs/perf/checkin.md`.
 
-**M1-T16 Participation +/− marks** · Depends: T14
+✅ **M1-T16 Participation +/− marks** · Depends: T14 — done 2026-11-01 (PR #81)
 - Scope:
   - `participation_marks`: +1 or −1 with a quick tag and optional note (≤ 200).
   - Given from the live roster (tap student → + / −) and from the student class details page (no session).
   - Undo in the toast; delete from history.
   - Professor-only (never in student APIs); audited.
-- Accept: student endpoints never expose marks (test); undo removes the row.
+- Accept:
+  - [x] Student endpoints never expose marks (`TestStudentsNeverSeeMarks`).
+  - [x] Undo removes the row (`TestMarksJourney`, web `Participation.test.tsx`).
+- Deviations (review): a mark's session is an opened one; the history shows the latest 50, deleted without a confirm; the student class details page's dialog comes with M1-T20. Spec: `docs/specs/participation.md`.
 
 **M1-T17 Corrections, excused, advisory flags** · Depends: T14
 - Scope:
