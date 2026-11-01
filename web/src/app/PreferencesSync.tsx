@@ -29,6 +29,9 @@ export function PreferencesSync() {
   const synced = useRef<(Prefs & { id: string }) | null>(null)
   // Values this component asked for and that are not in effect yet.
   const awaiting = useRef<Prefs | null>(null)
+  // Saves not answered yet. While one is pending, the cached account is
+  // older than this device's choice: it is not taken for another device's.
+  const pending = useRef(0)
   const account = me && !me.impersonator_id ? me : null
 
   useEffect(() => {
@@ -42,6 +45,19 @@ export function PreferencesSync() {
       if (locale !== p.locale) setLocale(p.locale)
       if (theme !== p.theme) setTheme(p.theme)
     }
+    const save = (prefs: Partial<Prefs>) => {
+      pending.current++
+      savePreferences(prefs).then(
+        (acc) => {
+          pending.current--
+          // Only the last answer: it has every change (earlier ones are older).
+          if (pending.current === 0) qc.setQueryData(meQuery.queryKey, acc)
+        },
+        () => {
+          pending.current-- // best effort: the device keeps its choice
+        },
+      )
+    }
     const s = synced.current
     if (!s || s.id !== account.id) {
       if (account.prefs_saved) {
@@ -49,7 +65,7 @@ export function PreferencesSync() {
         apply(account)
       } else {
         synced.current = { id: account.id, locale, theme }
-        savePreferences(qc, { locale, theme }).catch(() => undefined)
+        save({ locale, theme })
       }
       return
     }
@@ -57,8 +73,9 @@ export function PreferencesSync() {
       if (locale !== awaiting.current.locale || theme !== awaiting.current.theme) return
       awaiting.current = null
     }
-    // A newer value from the server while this device kept the synced one.
-    const fromServer: Prefs = {
+    // A newer value from the server while this device kept the synced one
+    // (never while a save of this device is pending).
+    const fromServer: Prefs = pending.current > 0 ? { locale, theme } : {
       locale: account.locale !== s.locale && locale === s.locale ? account.locale : locale,
       theme: account.theme !== s.theme && theme === s.theme ? account.theme : theme,
     }
@@ -73,8 +90,7 @@ export function PreferencesSync() {
     if (theme !== s.theme) changed.theme = theme
     if (changed.locale === undefined && changed.theme === undefined) return
     synced.current = { id: account.id, locale, theme }
-    // Best effort: on failure the device keeps its choice.
-    savePreferences(qc, changed).catch(() => undefined)
+    save(changed)
   }, [me, account, locale, theme, qc, setLocale, setTheme])
 
   return null

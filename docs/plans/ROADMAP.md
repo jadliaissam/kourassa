@@ -715,11 +715,14 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] Flags never block a check-in (`TestFlagsNeverBlock`).
 - Deviations (review): the reason stays on the record, not in the audit; `same_device` uses a per-browser id (hashed, migration 00026); `other_network` only when the room's network has half the check-ins. Spec: `docs/specs/attendance.md` (Corrections and advisory flags).
 
-**M1-T18 Attendance tab: sessions list + grid** · Depends: T17
+✅ **M1-T18 Attendance tab: sessions list + grid** · Depends: T17 — done 2026-11-01 (PR #83)
 - Scope:
   - Sessions list (date, group, counts) ⇄ students × sessions grid (virtualized), group filter, click a cell to correct.
   - Planned sessions are listed and editable.
-- Accept: a grid with 300 students × 30 sessions scrolls smoothly; a cell edit updates the counts live.
+- Accept:
+  - [x] A grid with 300 students × 30 sessions scrolls smoothly (web `AttendanceHistory.test.tsx`: a window of rows, row-boundary updates, memoized rows).
+  - [x] A cell edit updates the counts live (same test).
+- Deviations (review): a closed session's empty cell is "not concerned"; table semantics; check-ins reach an open grid at the next refetch. Spec: `docs/specs/attendance.md` (History).
 
 **M1-T19 Stats + exports + printable sheet** · Depends: T18
 - Scope:

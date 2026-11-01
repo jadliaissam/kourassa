@@ -10,6 +10,9 @@ test.use({ viewport: { width: 1280, height: 800 } })
 test('the sidebar collapses to icons and stays so; the header switches theme and language', async ({ page }) => {
   await signIn(page, '/admin')
   await expect(page.getByTestId('admin-home-header')).toBeVisible()
+  // The language is saved on the account (M1-T07b): start from French.
+  if ((await page.locator('html').getAttribute('dir')) === 'rtl') await page.getByTestId('admin-shell-topbar-language').click()
+  await expect(page.locator('html')).toHaveAttribute('dir', 'ltr')
   const sidebar = page.getByTestId('admin-shell-sidebar')
 
   // Owner rule (Round 81): the page fills the width beside the sidebar.
