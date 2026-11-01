@@ -30,6 +30,7 @@ type fixture struct {
 	h     http.Handler
 	owner *pgxpool.Pool
 	world *authztest.World
+	authn *auth.Service
 }
 
 var defaults = files.Limits{MaxBytes: 25 << 20, Types: config.DefaultUploadTypes}
@@ -45,7 +46,7 @@ func newFixture(t *testing.T, store files.Store) fixture {
 	fs := files.New(api, store, defaults)
 	fs.Routes(reg)
 	orgs.New(api, fs).Routes(reg)
-	return fixture{h: mux, owner: owner, world: authztest.NewWorld(t, svc, owner)}
+	return fixture{h: mux, owner: owner, world: authztest.NewWorld(t, svc, owner), authn: svc}
 }
 
 func decode[T any](t *testing.T, rec *httptest.ResponseRecorder) T {

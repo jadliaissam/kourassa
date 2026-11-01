@@ -619,6 +619,39 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			Name: "absence_justifications",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				x, m, err := seedAttendance(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				if _, err := q.CheckIn(ctx, dbq.CheckInParams{SessionID: x.ID, MemberID: m.ID, ClassID: m.ClassID, OrgID: m.OrgID, Status: "late", Source: "manual"}); err != nil {
+					return nil, err
+				}
+				note := "x"
+				return q.CreateJustification(ctx, dbq.CreateJustificationParams{ID: db.NewID(), OrgID: m.OrgID, ClassID: m.ClassID, SessionID: x.ID, MemberID: m.ID, Note: &note})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				j := h.(dbq.AbsenceJustification)
+				rows, err := dbq.New(tx).ListJustifications(ctx, dbq.ListJustificationsParams{OrgID: j.OrgID, ClassID: j.ClassID})
+				return len(rows) > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO absence_justifications (id, org_id, class_id, session_id, member_id, note) VALUES ($1, $2, $3, $4, $5, 'x')`,
+					db.NewID(), b.Org.ID, db.NewID(), db.NewID(), db.NewID())
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE absence_justifications SET status = 'rejected', decided_at = now() WHERE id = $1", h.(dbq.AbsenceJustification).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				// kourassa_app has no DELETE on absence_justifications: 0 rows or a refusal.
+				tag, err := tx.Exec(ctx, "DELETE FROM absence_justifications WHERE id = $1", h.(dbq.AbsenceJustification).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			Name: "feedback",
 			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
 				return q.CreateFeedback(ctx, dbq.CreateFeedbackParams{ID: db.NewID(), OrgID: b.Org.ID, AccountID: b.Professor.ID, Page: "/p", Body: "x"})

@@ -18,6 +18,7 @@ import { memberDetailsQuery, NOTE_MAX, saveNote, type MemberDetails } from '../w
 import { marksQuery } from '../workspace/participation-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { ParticipationModal } from './ParticipationModal'
+import { JustificationsPanel } from './Justifications'
 
 // The professor's page for one student of a class (M1-T20): identity and
 // profile, attendance with rates, participation (net, history, +/− without a
@@ -128,6 +129,8 @@ function Details({ classId, d }: { classId: string; d: MemberDetails }) {
             </p>
           </section>
         </div>
+        <div data-testid="student-details-main" className="flex flex-col gap-6">
+        <JustificationsPanel classId={classId} memberId={m.member_id} />
         <section data-testid="student-details-attendance" aria-labelledby="student-details-attendance-title" className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
           <h2 data-testid="student-details-attendance-title" id="student-details-attendance-title" className="mb-3 text-base font-semibold">
             {t('details.attendance')}
@@ -177,6 +180,7 @@ function Details({ classId, d }: { classId: string; d: MemberDetails }) {
             </ul>
           )}
         </section>
+        </div>
       </div>
       <ParticipationModal
         classId={classId}

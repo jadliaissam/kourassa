@@ -32,6 +32,7 @@ import {
   pastKey,
 } from '../workspace/attendance-api'
 import { AttendanceGrid } from './AttendanceGrid'
+import { JustificationsPanel } from './Justifications'
 import { AttendanceStats } from './AttendanceStats'
 import { groupsQuery } from '../workspace/class-members-api'
 import type { SchoolClass } from '../workspace/classes-api'
@@ -96,6 +97,7 @@ export function AttendanceTab({ cls }: { cls: SchoolClass }) {
         </section>
       ) : (
         <>
+          <JustificationsPanel classId={cls.id} readOnly={cls.archived_at !== null} />
           <CurrentSessions cls={cls} />
           <PastSessions cls={cls} groupId={groupId} />
         </>

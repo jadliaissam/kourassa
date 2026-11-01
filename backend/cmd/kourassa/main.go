@@ -245,6 +245,7 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	att.WithFiles(fs)
 	ln, err := net.Listen("tcp", cfg.Addr())
 	if err != nil {
 		return err

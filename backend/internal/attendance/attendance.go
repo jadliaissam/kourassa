@@ -29,6 +29,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 )
@@ -69,7 +70,12 @@ type Service struct {
 	wrong, ticketFails *auth.Limiter
 	// pub pushes check-ins to the projectors (Socket); nil without a hub.
 	pub Publisher
+	// files confirms a justification's upload (M1-T21); nil: none accepted.
+	files *files.Service
 }
+
+// WithFiles lets students attach a file to a justification (M1-T21).
+func (s *Service) WithFiles(f *files.Service) *Service { s.files = f; return s }
 
 // New returns a Service on pool, the request pool.
 func New(pool *pgxpool.Pool, cfg Config) *Service {
@@ -98,6 +104,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	s.correctionRoutes(reg)
 	s.historyRoutes(reg)
 	s.statsRoutes(reg)
+	s.justificationRoutes(reg)
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error

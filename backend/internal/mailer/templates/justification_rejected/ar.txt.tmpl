@@ -1,0 +1,12 @@
+{{define "content" -}}
+مرحبًا،
+
+لم يقبل {{.Data.professor}} مبرر غيابك في القسم {{.Data.class}}. يمكنك إرسال مبرر آخر من صفحة القسم.
+{{if .Data.note}}
+ملاحظة الأستاذ: {{.Data.note}}
+{{end}}
+افتح Kourassa: {{.Data.url}}
+{{- end}}
+{{define "footer" -}}
+تتلقى هذه الرسالة لأنك أرسلت مبررًا في هذا القسم.
+{{- end}}

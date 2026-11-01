@@ -32,7 +32,7 @@ func (f fixture) namedStudent(t *testing.T, class, group uuid.UUID, status, name
 	q := dbq.New(f.owner)
 	w := f.world
 	acct, err := q.CreateAccount(ctx, dbq.CreateAccountParams{ID: db.NewID(), Kind: db.RoleStudent, OrgID: &w.A.Org.ID,
-		Email: uuid.NewString() + "@test", DisplayName: name})
+		Email: uuid.NewString() + "@students.kourassa.test", DisplayName: name})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,10 @@
+{{define "title"}}لم يُقبل المبرر{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">مرحبًا،</p>
+<p style="margin:0 0 16px;">لم يقبل <bdi>{{.Data.professor}}</bdi> مبرر غيابك في القسم <strong><bdi>{{.Data.class}}</bdi></strong>. يمكنك إرسال مبرر آخر من صفحة القسم.</p>
+{{if .Data.note}}<p style="margin:0 0 24px;">ملاحظة الأستاذ: <bdi>{{.Data.note}}</bdi></p>{{end}}
+<p style="margin:0;"><a href="{{.Data.url}}" style="color:#5b4ee6;">افتح Kourassa</a></p>
+{{- end}}
+{{define "footer" -}}
+تتلقى هذه الرسالة لأنك أرسلت مبررًا في هذا القسم.
+{{- end}}
