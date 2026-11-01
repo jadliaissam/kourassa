@@ -399,3 +399,39 @@ export function patchGridCell(qc: QueryClient, classId: string, sessionId: strin
   })
   void qc.invalidateQueries({ queryKey: [...attendanceKeys.current(classId), 'past'] })
 }
+
+// --- Stats and exports (M1-T19) ---
+
+export interface StudentStats {
+  member_id: string
+  name: string
+  present: number
+  late: number
+  absent: number
+  excused: number
+  /** (present + late) / (present + late + absent); null without any. */
+  rate: number | null
+}
+
+export interface Stats {
+  students: StudentStats[]
+  groups: { group_id: string; kind: string; name: string; rate: number | null }[]
+  class: { rate: number | null }
+  /** The latest closed sessions, oldest first. */
+  trend: { session_id: string; opened_at: string; group_name: string; absent: number; counted: number }[]
+}
+
+export const statsQuery = (classId: string, groupId: string) =>
+  queryOptions({
+    queryKey: [...attendanceKeys.current(classId), 'stats', groupId] as const,
+    staleTime: 30_000,
+    queryFn: ({ signal }) =>
+      api.get<Stats>(`/app/classes/${encodeURIComponent(classId)}/attendance/stats${groupId ? `?group_id=${encodeURIComponent(groupId)}` : ''}`, { signal }),
+  })
+
+/** The grid as a file (CSV or XLSX), in the page's language; a plain link (the cookie goes with it). */
+export function exportUrl(classId: string, format: 'csv' | 'xlsx', groupId: string, lang: string): string {
+  const q = new URLSearchParams({ format, lang })
+  if (groupId) q.set('group_id', groupId)
+  return `/app/classes/${encodeURIComponent(classId)}/attendance/export?${q}`
+}

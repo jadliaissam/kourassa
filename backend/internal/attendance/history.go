@@ -139,19 +139,36 @@ func (s *Service) grid(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	if err != nil {
 		return err
 	}
-	if err := checkGroup(ctx, q, c, group); err != nil {
-		return err
-	}
-	sessions, err := q.GridSessions(ctx, dbq.GridSessionsParams{OrgID: c.OrgID, ClassID: c.ID, GroupID: group, Lim: gridSessions + 1})
+	g, err := buildGrid(ctx, q, c, group, gridSessions)
 	if err != nil {
 		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, map[string]any{"sessions": g.cols, "students": g.rows, "truncated": g.truncated})
+}
+
+type builtGrid struct {
+	cols      []GridSession
+	rows      []GridRow
+	truncated map[string]bool
+}
+
+// buildGrid is the grid of the class (of a group) over its latest
+// maxSessions opened sessions: the screen's and the export's.
+func buildGrid(ctx context.Context, q *dbq.Queries, c dbq.Class, group *uuid.UUID, maxSessions int32) (builtGrid, error) {
+	if err := checkGroup(ctx, q, c, group); err != nil {
+		return builtGrid{}, err
+	}
+	sessions, err := q.GridSessions(ctx, dbq.GridSessionsParams{OrgID: c.OrgID, ClassID: c.ID, GroupID: group, Lim: maxSessions + 1})
+	if err != nil {
+		return builtGrid{}, err
 	}
 	students, err := q.GridStudents(ctx, dbq.GridStudentsParams{OrgID: c.OrgID, ClassID: c.ID, GroupID: group, Lim: gridStudents + 1})
 	if err != nil {
-		return err
+		return builtGrid{}, err
 	}
-	truncated := map[string]bool{"sessions": len(sessions) > gridSessions, "students": len(students) > gridStudents}
-	sessions, students = sessions[:min(len(sessions), gridSessions)], students[:min(len(students), gridStudents)]
+	truncated := map[string]bool{"sessions": len(sessions) > int(maxSessions), "students": len(students) > gridStudents}
+	sessions, students = sessions[:min(len(sessions), int(maxSessions))], students[:min(len(students), gridStudents)]
 	// Oldest first, left to right.
 	cols := make([]GridSession, len(sessions))
 	ids := make([]uuid.UUID, len(sessions))
@@ -164,11 +181,11 @@ func (s *Service) grid(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	}
 	records, err := q.GridRecords(ctx, dbq.GridRecordsParams{OrgID: c.OrgID, ClassID: c.ID, SessionIds: ids})
 	if err != nil {
-		return err
+		return builtGrid{}, err
 	}
 	memberships, err := q.ClassMemberGroups(ctx, dbq.ClassMemberGroupsParams{OrgID: c.OrgID, ClassID: c.ID})
 	if err != nil {
-		return err
+		return builtGrid{}, err
 	}
 	inGroup := map[[2]uuid.UUID]bool{}
 	for _, m := range memberships {
@@ -198,8 +215,7 @@ func (s *Service) grid(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	for i := range rows {
 		rows[i].Cells = string(grid[i])
 	}
-	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string]any{"sessions": cols, "students": rows, "truncated": truncated})
+	return builtGrid{cols, rows, truncated}, nil
 }
 
 // checkGroup refuses a group that is not one of the class's.
