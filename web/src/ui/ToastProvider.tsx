@@ -88,7 +88,8 @@ export function ToastProvider({ testId, dismissLabel, children }: ToastProviderP
       }
       itemsRef.current = next.slice(-MAX_TOASTS)
       setItems(itemsRef.current)
-      const ms = durationMs ?? (kind === 'error' ? 8000 : 5000)
+      // An action (an undo) stays longer, so a keyboard user can reach it.
+      const ms = durationMs ?? (action ? 15000 : kind === 'error' ? 8000 : 5000)
       if (ms > 0) {
         timers.current.set(id, { handle: null, remaining: ms, startedAt: 0 })
         start(id)

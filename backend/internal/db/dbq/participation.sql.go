@@ -212,7 +212,7 @@ func (q *Queries) ParticipationTotals(ctx context.Context, arg ParticipationTota
 }
 
 const sessionOfClass = `-- name: SessionOfClass :one
-SELECT id FROM attendance_sessions WHERE id = $1 AND class_id = $2 AND org_id = $3
+SELECT id FROM attendance_sessions WHERE id = $1 AND class_id = $2 AND org_id = $3 AND status <> 'planned'
 `
 
 type SessionOfClassParams struct {
@@ -221,6 +221,7 @@ type SessionOfClassParams struct {
 	OrgID   uuid.UUID
 }
 
+// An opened session of the class (a planned one could still be deleted).
 func (q *Queries) SessionOfClass(ctx context.Context, arg SessionOfClassParams) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, sessionOfClass, arg.ID, arg.ClassID, arg.OrgID)
 	var id uuid.UUID

@@ -12,12 +12,14 @@ CREATE TABLE participation_marks (
   member_id   uuid NOT NULL,
   session_id  uuid,
   value       smallint NOT NULL CHECK (value IN (-1, 1)),
-  tag         text CHECK (tag IN ('answer', 'question', 'help', 'board', 'chatter', 'phone', 'unprepared', 'disruption')),
+  tag         text CHECK (tag IS NULL OR (value = 1 AND tag IN ('answer', 'question', 'help', 'board'))
+                      OR (value = -1 AND tag IN ('chatter', 'phone', 'unprepared', 'disruption'))),
   note        text CHECK (length(note) BETWEEN 1 AND 200),
   created_by  uuid NOT NULL REFERENCES accounts (id),
   created_at  timestamptz NOT NULL DEFAULT now(),
   FOREIGN KEY (class_id, org_id) REFERENCES classes (id, org_id),
   FOREIGN KEY (member_id, class_id, org_id) REFERENCES class_members (id, class_id, org_id),
+  -- An opened session (never planned, so never deleted: the API checks it).
   FOREIGN KEY (session_id, class_id, org_id) REFERENCES attendance_sessions (id, class_id, org_id)
 );
 CREATE INDEX participation_marks_member_idx ON participation_marks (member_id, created_at DESC, id DESC);

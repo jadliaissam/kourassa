@@ -20,7 +20,7 @@ const OLD = { id: 'p0', member_id: 'm1', session_id: null, value: -1, tag: 'phon
 async function open() {
   const posted: unknown[] = []
   const deleted: string[] = []
-  let marks = [OLD]
+  let marks: Record<string, unknown>[] = [OLD]
   const api = fakeApi({
     account: PROF,
     routes: {
@@ -32,7 +32,7 @@ async function open() {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>
         posted.push(body)
         const m = { id: `p${posted.length}`, member_id: 'm1', session_id: 's1', value: body.value, tag: body.tag ?? null, note: body.note ?? null, created_at: '2026-01-15T09:06:00Z' }
-        marks = [m as typeof OLD, ...marks]
+        marks = [m, ...marks]
         return json(201, { mark: m })
       },
       'DELETE /app/classes/k/participation/*': (_init, url) => {
@@ -59,19 +59,24 @@ test('a tagged +1 from the roster, with the note and the session; undo in the to
   const dialog = await screen.findByTestId('participation')
   expect(within(dialog).getByTestId('participation-title')).toHaveTextContent('Participation — Amina Benali')
   expect(await within(dialog).findByTestId('participation-mark-p0-note')).toHaveTextContent('Encore')
+  // Marks stay left to right in Arabic ("+1", not "1+").
+  expect(within(dialog).getByTestId('participation-plus-bare-text')).toHaveAttribute('dir', 'ltr')
+  expect(within(dialog).getByTestId('participation-mark-p0-value-text')).toHaveAttribute('dir', 'ltr')
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 
   fireEvent.change(screen.getByTestId('participation-note'), { target: { value: '  Très bonne démo ' } })
   fireEvent.click(screen.getByTestId('participation-plus-tag-answer'))
   await waitFor(() => expect(posted).toEqual([{ member_id: 'm1', value: 1, tag: 'answer', note: 'Très bonne démo', session_id: 's1' }]))
-  expect(await screen.findByText('+1 pour Amina Benali · Bonne réponse')).toBeInTheDocument()
-  await waitFor(() => expect(screen.queryByTestId('participation')).not.toBeInTheDocument())
+  expect(await screen.findByText('\u2066+1\u2069 pour Amina Benali · Bonne réponse')).toBeInTheDocument()
+  // The dialog closes and gives the focus back to the student's name.
+  await waitFor(() => expect(screen.getByTestId('participation')).not.toHaveAttribute('open'))
+  expect(screen.getByTestId('live-row-m1-participation')).toBeInTheDocument()
   await waitFor(() => expect(screen.getByTestId('live-row-m1-participation')).toHaveTextContent('+1 −1'))
 
   fireEvent.click(screen.getByText('Annuler'))
   await waitFor(() => expect(deleted).toEqual(['p1']))
-  expect(await screen.findByText('Note annulée.')).toBeInTheDocument()
+  expect(await screen.findByText('Point annulé.')).toBeInTheDocument()
   await waitFor(() => expect(screen.getByTestId('live-row-m1-participation')).toHaveTextContent(/^−1$/))
 })
 
@@ -83,6 +88,20 @@ test('a bare −1, then a delete from the history', async () => {
   fireEvent.click(screen.getByTestId('live-row-m1-name'))
   fireEvent.click(await screen.findByTestId('participation-mark-p0-delete'))
   await waitFor(() => expect(deleted).toEqual(['p0']))
-  expect(await screen.findByText('Note supprimée.')).toBeInTheDocument()
+  expect(await screen.findByText('Point supprimé.')).toBeInTheDocument()
   await waitFor(() => expect(screen.queryByTestId('participation-mark-p0')).not.toBeInTheDocument())
+})
+
+test('undo after the mark was already deleted elsewhere still says undone', async () => {
+  const api = await open()
+  fireEvent.click(await screen.findByTestId('live-row-m1-name'))
+  fireEvent.click(await screen.findByTestId('participation-plus-bare'))
+  await waitFor(() => expect(api.posted).toHaveLength(1))
+  // Deleted from another screen first.
+  await api.app.queryClient.cancelQueries()
+  api.deleted.push('elsewhere')
+  const route = api.api.fetchMock
+  route.mockImplementationOnce(async () => new Response(JSON.stringify({ error: { code: 'not_found', message: 'not_found' } }), { status: 404, headers: { 'Content-Type': 'application/json' } }))
+  fireEvent.click(screen.getByText('Annuler'))
+  expect(await screen.findByText('Point annulé.')).toBeInTheDocument()
 })

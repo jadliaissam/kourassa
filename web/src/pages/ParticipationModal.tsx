@@ -26,7 +26,30 @@ const ERRORS: Record<string, MessageKey> = {
   class_read_only: 'class.error.readOnly',
 }
 
+/** Mounted with the page and opened for a student (null: closed), so the browser gives the focus back to the row on close. */
 export function ParticipationModal({
+  classId,
+  sessionId,
+  member,
+  onClose,
+}: {
+  classId: string
+  sessionId?: string
+  member: { id: string; name: string } | null
+  onClose: () => void
+}) {
+  const { t } = useI18n()
+  return (
+    <Modal testId="participation" open={member !== null} onClose={onClose} title={member ? t('participation.title', { name: member.name }) : ''} closeLabel={t('common.close')}>
+      {member && <ParticipationBody key={member.id} classId={classId} sessionId={sessionId} member={member} onClose={onClose} />}
+    </Modal>
+  )
+}
+
+/** A mark as written, kept left to right in Arabic too ("+1", not "1+"). */
+const markText = (value: 1 | -1) => (value === 1 ? '+1' : '−1')
+
+function ParticipationBody({
   classId,
   sessionId,
   member,
@@ -51,13 +74,18 @@ export function ParticipationModal({
       onClose()
       toast.push({
         kind: 'success',
-        message: t('participation.added', { mark: m.value === 1 ? '+1' : '−1', name: member.name, tag: m.tag ? ` · ${tagLabel(m.tag)}` : '' }),
+        // U+2066…U+2069 keep the mark left to right inside an Arabic sentence.
+        message: t('participation.added', { mark: `\u2066${markText(m.value)}\u2069`, name: member.name, tag: m.tag ? ` · ${tagLabel(m.tag)}` : '' }),
         action: {
           label: t('participation.undo'),
           onClick: () =>
             void deleteMark(qc, classId, m.id).then(
               () => toast.push({ kind: 'info', message: t('participation.undone') }),
-              (err: unknown) => toast.push({ kind: 'error', message: t(errorMessageKey(err)) }),
+              // Already deleted (from the history, another screen): undone all the same.
+              (err: unknown) =>
+                isApiError(err) && err.status === 404
+                  ? toast.push({ kind: 'info', message: t('participation.undone') })
+                  : toast.push({ kind: 'error', message: t(errorMessageKey(err)) }),
             ),
         },
       })
@@ -76,12 +104,17 @@ export function ParticipationModal({
     return (
       <div data-testid={`participation-${sign}`} className="flex flex-col gap-2">
         <Button testId={`participation-${sign}-bare`} variant={value === 1 ? 'primary' : 'danger'} disabled={busy} onClick={() => add.mutate({ value })}>
-          {value === 1 ? '+1' : '−1'}
+          <bdi data-testid={`participation-${sign}-bare-text`} dir="ltr">
+            {markText(value)}
+          </bdi>
         </Button>
         <div data-testid={`participation-${sign}-tags`} className="flex flex-wrap gap-1.5">
           {tags.map((tag) => (
             <Button key={tag} testId={`participation-${sign}-tag-${tag}`} size="sm" variant="secondary" disabled={busy} onClick={() => add.mutate({ value, tag })}>
-              {value === 1 ? '+' : '−'} {tagLabel(tag)}
+              <bdi data-testid={`participation-${sign}-tag-${tag}-sign`} dir="ltr">
+                {value === 1 ? '+' : '−'}
+              </bdi>{' '}
+              {tagLabel(tag)}
             </Button>
           ))}
         </div>
@@ -90,7 +123,6 @@ export function ParticipationModal({
   }
 
   return (
-    <Modal testId="participation" open onClose={onClose} title={t('participation.title', { name: member.name })} closeLabel={t('common.close')}>
       <div data-testid="participation-content" className="flex flex-col gap-4">
         <div data-testid="participation-actions" className="grid gap-4 sm:grid-cols-2">
           {group(1, PLUS_TAGS)}
@@ -124,7 +156,9 @@ export function ParticipationModal({
                 <li key={m.id} data-testid={`participation-mark-${m.id}`} className="flex items-start justify-between gap-3 py-2">
                   <div data-testid={`participation-mark-${m.id}-text`} className="min-w-0 text-sm">
                     <Badge testId={`participation-mark-${m.id}-value`} tone={m.value === 1 ? 'success' : 'danger'}>
-                      {m.value === 1 ? '+1' : '−1'}
+                      <bdi data-testid={`participation-mark-${m.id}-value-text`} dir="ltr">
+                        {markText(m.value)}
+                      </bdi>
                       {m.tag && ` · ${tagLabel(m.tag)}`}
                     </Badge>
                     <span data-testid={`participation-mark-${m.id}-when`} className="ms-2 text-fg-muted">
@@ -152,6 +186,5 @@ export function ParticipationModal({
           )}
         </section>
       </div>
-    </Modal>
   )
 }

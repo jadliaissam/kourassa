@@ -227,7 +227,11 @@ export function LiveRosterPage() {
                       type="button"
                       data-testid={`${id}-name`}
                       onClick={() => setMarking({ id: m.member_id, name: m.name })}
-                      aria-label={t('participation.open', { name: m.name })}
+                      aria-label={
+                        totals.get(m.member_id)
+                          ? t('participation.openWithTotals', { name: m.name, totals: totals.get(m.member_id)! })
+                          : t('participation.open', { name: m.name })
+                      }
                       className="flex min-w-0 items-center gap-2 rounded-md text-start font-medium hover:text-accent focus-visible:outline-2 focus-visible:outline-ring"
                     >
                       <span data-testid={`${id}-name-text`} className="truncate">
@@ -270,9 +274,7 @@ export function LiveRosterPage() {
           )}
         </>
       )}
-      {marking && (
-        <ParticipationModal classId={classId} sessionId={r?.status === 'open' ? sessionId : undefined} member={marking} onClose={() => setMarking(null)} />
-      )}
+      <ParticipationModal classId={classId} sessionId={sessionId} member={marking} onClose={() => setMarking(null)} />
       <ConfirmModal
         testId="live-confirm"
         open={confirming}

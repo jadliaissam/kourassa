@@ -56,12 +56,12 @@ export async function addMark(
   input: { member_id: string; value: 1 | -1; tag?: Tag; note?: string; session_id?: string },
 ): Promise<Mark> {
   const { mark } = await api.post<{ mark: Mark }>(base(classId), input)
-  await refresh(qc, classId)
+  void refresh(qc, classId)
   return mark
 }
 
 /** The undo in the toast and the delete from the history. */
 export async function deleteMark(qc: QueryClient, classId: string, markId: string) {
   await api.delete(`${base(classId)}/${encodeURIComponent(markId)}`)
-  await refresh(qc, classId)
+  void refresh(qc, classId)
 }

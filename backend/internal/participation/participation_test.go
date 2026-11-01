@@ -32,6 +32,7 @@ type fixture struct {
 	world *authztest.World
 	authn *auth.Service
 	class uuid.UUID
+	sem   uuid.UUID
 }
 
 func newFixture(t *testing.T) fixture {
@@ -57,9 +58,16 @@ func newFixture(t *testing.T) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	course := decode[struct{ Course struct{ ID uuid.UUID } }](t, f.do("POST", "/app/courses", `{"title":"Algo","language":"fr"}`, w.ProfA)).Course.ID
-	f.class = decode[struct{ Class struct{ ID uuid.UUID } }](t, f.do("POST", "/app/classes", fmt.Sprintf(`{"title":"L3","course_id":%q,"semester_id":%q}`, course, sem.ID), w.ProfA)).Class.ID
+	f.sem = sem.ID
+	f.class = f.newClass(t, w.ProfA)
 	return f
+}
+
+// newClass creates a class of the professor of c (in org A).
+func (f fixture) newClass(t *testing.T, c *http.Cookie) uuid.UUID {
+	t.Helper()
+	course := decode[struct{ Course struct{ ID uuid.UUID } }](t, f.do("POST", "/app/courses", `{"title":"Algo","language":"fr"}`, c)).Course.ID
+	return decode[struct{ Class struct{ ID uuid.UUID } }](t, f.do("POST", "/app/classes", fmt.Sprintf(`{"title":"L3","course_id":%q,"semester_id":%q}`, course, f.sem), c)).Class.ID
 }
 
 func (f fixture) do(method, path, body string, c *http.Cookie) *httptest.ResponseRecorder {
@@ -126,6 +134,8 @@ func TestMarksJourney(t *testing.T) {
 	_, member := f.student(t, "active")
 	_, pending := f.student(t, "pending")
 	sess := decode[struct{ Session struct{ ID uuid.UUID } }](t, f.do("POST", "/app/classes/"+f.class.String()+"/attendance/sessions", `{}`, w.ProfA)).Session.ID
+	planned := decode[struct{ Session struct{ ID uuid.UUID } }](t, f.do("POST", "/app/classes/"+f.class.String()+"/attendance/sessions",
+		`{"planned_for":"`+time.Now().Add(72*time.Hour).UTC().Format("2006-01-02T15:04")+`"}`, w.ProfA)).Session.ID
 
 	// From the live roster (with the session), a tag and a note.
 	rec := f.do("POST", f.path(""), fmt.Sprintf(`{"member_id":%q,"value":1,"tag":"answer","note":"  bonne démo  ","session_id":%q}`, member, sess), w.ProfA)
@@ -181,10 +191,17 @@ func TestMarksJourney(t *testing.T) {
 		"pending":               {fmt.Sprintf(`{"member_id":%q,"value":1}`, pending), "invalid_member"},
 		"unknown":               {fmt.Sprintf(`{"member_id":%q,"value":1}`, uuid.New()), "invalid_member"},
 		"other session":         {fmt.Sprintf(`{"member_id":%q,"value":1,"session_id":%q}`, member, uuid.New()), "invalid_session"},
+		"planned":               {fmt.Sprintf(`{"member_id":%q,"value":1,"session_id":%q}`, member, planned), "invalid_session"},
+		"nul in note":           {fmt.Sprintf(`{"member_id":%q,"value":1,"note":"a\u0000b"}`, member), "invalid_note"},
 	} {
 		if rec := f.do("POST", f.path(""), tc.body, w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != tc.code {
 			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
 		}
+	}
+	// The database keeps a tag with its sign too.
+	if _, err := f.owner.Exec(context.Background(), `INSERT INTO participation_marks (id, org_id, class_id, member_id, value, tag, created_by)
+		VALUES ($1, $2, $3, $4, -1, 'answer', $5)`, uuid.New(), w.A.Org.ID, f.class, member, w.A.Professor.ID); err == nil {
+		t.Error("a minus mark with a plus tag was stored")
 	}
 	// A note of exactly 200 characters is fine.
 	if rec := f.do("POST", f.path(""), fmt.Sprintf(`{"member_id":%q,"value":1,"note":%q}`, member, strings.Repeat("é", 200)), w.ProfA); rec.Code != http.StatusCreated {
@@ -222,8 +239,8 @@ func TestStudentsNeverSeeMarks(t *testing.T) {
 	}
 }
 
-// TestMarksAccess: another org's professor, another professor's class, the
-// admin, and an impersonation (reads, no writes).
+// TestMarksAccess: another org's professor, another professor of the same
+// org and their class, the admin, and an impersonation (reads, no writes).
 func TestMarksAccess(t *testing.T) {
 	f := newFixture(t)
 	w := f.world
@@ -238,6 +255,40 @@ func TestMarksAccess(t *testing.T) {
 				t.Errorf("%s %s %s: %d", name, r.method, r.path, rec.Code)
 			}
 		}
+	}
+	// Another professor of org A, with a class of their own.
+	ctx := context.Background()
+	q := dbq.New(f.owner)
+	prof2, err := q.CreateAccount(ctx, dbq.CreateAccountParams{ID: db.NewID(), Kind: db.RoleProfessor, Email: "prof2@part.test", DisplayName: "Prof Two"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.AddOrgMembership(ctx, dbq.AddOrgMembershipParams{OrgID: w.A.Org.ID, ProfessorID: prof2.ID}); err != nil {
+		t.Fatal(err)
+	}
+	s2, _, err := f.authn.StartSession(ctx, prof2, auth.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2 := &http.Cookie{Name: auth.CookieName, Value: s2.Token}
+	class2 := f.newClass(t, p2)
+	for _, r := range []struct{ method, path string }{
+		{"GET", f.path("/totals")}, {"GET", f.path("?member_id=" + member.String())}, {"POST", f.path("")}, {"DELETE", f.path("/" + mark.ID.String())},
+	} {
+		if rec := f.do(r.method, r.path, body, p2); rec.Code != http.StatusNotFound {
+			t.Errorf("same-org professor %s %s: %d", r.method, r.path, rec.Code)
+		}
+	}
+	// Their own class: A's mark is not found there, and A's student is not theirs.
+	other := "/app/classes/" + class2.String() + "/participation"
+	if rec := f.do("DELETE", other+"/"+mark.ID.String(), "", p2); rec.Code != http.StatusNotFound {
+		t.Errorf("delete through another class: %d", rec.Code)
+	}
+	if rec := f.do("POST", other, body, p2); rec.Code != http.StatusBadRequest || errCode(rec) != "invalid_member" {
+		t.Errorf("another class's member: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("GET", f.path("?member_id="+member.String()), "", w.ProfB); rec.Code != http.StatusNotFound {
+		t.Errorf("other org list: %d", rec.Code)
 	}
 	if rec := f.do("GET", f.path("/totals"), "", w.AdminC); rec.Code != http.StatusForbidden {
 		t.Errorf("admin: %d", rec.Code)

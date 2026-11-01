@@ -120,7 +120,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 		switch {
 		case n == "":
 			in.Note = nil
-		case !utf8.ValidString(n) || utf8.RuneCountInString(n) > noteMax:
+		case !utf8.ValidString(n) || strings.ContainsRune(n, 0) || utf8.RuneCountInString(n) > noteMax:
 			return httpx.BadRequest("invalid_note", "the note is at most 200 characters")
 		default:
 			in.Note = &n
@@ -143,7 +143,7 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 	}
 	if in.SessionID != nil {
 		if _, err := q.SessionOfClass(ctx, dbq.SessionOfClassParams{ID: *in.SessionID, ClassID: c.ID, OrgID: c.OrgID}); errors.Is(err, pgx.ErrNoRows) {
-			return httpx.BadRequest("invalid_session", "this session is not one of the class's")
+			return httpx.BadRequest("invalid_session", "this session is not an opened session of the class")
 		} else if err != nil {
 			return err
 		}
