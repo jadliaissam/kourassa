@@ -99,8 +99,8 @@ FOR SHARE OF s;
 -- in the same statement (the no-op update is what makes RETURNING see it).
 -- inserted is false then (an updated row has an xmax).
 -- name: CheckIn :one
-INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, checked_in_at, source, check_in_ip, check_in_user_agent)
-VALUES (@session_id, @member_id, @class_id, @org_id, @status, @checked_in_at, @source, sqlc.narg(check_in_ip), sqlc.narg(check_in_user_agent))
+INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, checked_in_at, source, check_in_ip, check_in_user_agent, check_in_device)
+VALUES (@session_id, @member_id, @class_id, @org_id, @status, @checked_in_at, @source, sqlc.narg(check_in_ip), sqlc.narg(check_in_user_agent), sqlc.narg(check_in_device))
 ON CONFLICT (session_id, member_id) DO UPDATE SET status = attendance_records.status
 RETURNING *, (xmax = 0)::boolean AS inserted;
 
@@ -180,3 +180,26 @@ JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
 JOIN class_members m ON m.class_id = s.class_id AND m.org_id = s.org_id
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
 WHERE s.id = @session_id AND s.org_id = @org_id AND m.id = @member_id;
+
+-- A student's record in a session, if any (M1-T17: the correction's "from").
+-- name: GetAttendanceRecord :one
+SELECT * FROM attendance_records WHERE session_id = @session_id AND member_id = @member_id AND org_id = @org_id;
+
+-- The professor's correction (M1-T17): any status, with the reason; a
+-- student without a record gets one (source manual, no check-in time).
+-- name: CorrectAttendanceRecord :one
+INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, source, corrected_by, correction_reason)
+VALUES (@session_id, @member_id, @class_id, @org_id, @status, 'manual', @corrected_by, @reason)
+ON CONFLICT (session_id, member_id) DO UPDATE
+SET status = excluded.status, corrected_by = excluded.corrected_by, correction_reason = excluded.correction_reason, updated_at = now()
+RETURNING *;
+
+-- The advisory notes of a session's check-ins (M1-T17 flags), in time order.
+-- name: SessionCheckInNotes :many
+SELECT r.member_id, a.display_name, r.check_in_ip AS ip, r.check_in_device AS device, r.checked_in_at
+FROM attendance_records r
+JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id
+JOIN accounts a ON a.id = m.account_id AND a.org_id = r.org_id
+WHERE r.org_id = @org_id AND r.session_id = @session_id AND r.source IN ('qr', 'code') AND r.status IN ('present', 'late') AND r.checked_in_at IS NOT NULL
+ORDER BY r.checked_in_at, r.member_id
+LIMIT 2000;

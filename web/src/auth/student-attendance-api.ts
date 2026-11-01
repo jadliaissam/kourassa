@@ -52,8 +52,30 @@ const FALLBACK = new Set(['timeout', 'not_started', 'stopped', 'session_ended', 
  * gives no answer) over REST. Errors are ApiErrors either way; the socket's
  * throttle (`too_many_attempts`, the wait in its message) carries retryAfter.
  */
+/**
+ * This browser's random id, kept in localStorage and sent with each check-in
+ * (M1-T17): the professor's "same device" flag groups students who checked in
+ * from one browser. Advisory only; the server stores its hash.
+ */
+export function deviceId(): string | undefined {
+  try {
+    let id = localStorage.getItem(DEVICE_KEY)
+    if (!id || !/^[A-Za-z0-9_-]{16,64}$/.test(id)) {
+      const b = new Uint8Array(16)
+      crypto.getRandomValues(b)
+      id = btoa(String.fromCharCode(...b)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '')
+      localStorage.setItem(DEVICE_KEY, id)
+    }
+    return id
+  } catch {
+    return undefined // storage blocked: no id, no flag
+  }
+}
+
+const DEVICE_KEY = 'kourassa-device'
+
 export async function checkIn(socket: SocketClient, qc: QueryClient, sessionId: string, credential: Credential): Promise<CheckIn> {
-  const body = { session_id: sessionId, ...credential }
+  const body = { session_id: sessionId, ...credential, device: deviceId() }
   let result: CheckIn | undefined
   if (socket.getState().status === 'online') {
     try {

@@ -43,6 +43,8 @@ export function CheckInConfirmation({ result, onDismiss }: { result: CheckIn; on
   const { t } = useI18n()
   const fmt = useFormat()
   const late = result.status === 'late'
+  // The professor already set the record (absent, excused): it stands.
+  const set = result.status === 'absent' || result.status === 'excused'
   const ok = useRef<HTMLButtonElement>(null)
   // A native modal <dialog> (the page behind is inert, Esc dismisses it).
   const { ref } = useDialog(true, onDismiss)
@@ -56,19 +58,19 @@ export function CheckInConfirmation({ result, onDismiss }: { result: CheckIn; on
       aria-labelledby="checkin-confirmation-title"
       aria-describedby="checkin-confirmation-details"
       className={`m-0 h-dvh max-h-none w-screen max-w-none animate-fade-in flex-col items-center justify-center gap-6 p-6 text-center open:flex motion-reduce:animate-none ${
-        late ? 'bg-warning-subtle text-warning-fg' : 'bg-success-subtle text-success-fg'
+        set ? 'bg-surface-muted text-fg' : late ? 'bg-warning-subtle text-warning-fg' : 'bg-success-subtle text-success-fg'
       }`}
     >
       <span
         data-testid="checkin-confirmation-icon-wrap"
         className={`grid size-28 animate-success-pop place-items-center rounded-full motion-reduce:animate-none ${
-          late ? 'bg-warning-fg text-warning-subtle' : 'bg-success-fg text-success-subtle'
+          set ? 'bg-fg-muted text-surface' : late ? 'bg-warning-fg text-warning-subtle' : 'bg-success-fg text-success-subtle'
         }`}
       >
-        <Icon testId="checkin-confirmation-icon" name={late ? 'clock' : 'check'} className="size-14" />
+        <Icon testId="checkin-confirmation-icon" name={set ? 'calendar' : late ? 'clock' : 'check'} className="size-14" />
       </span>
       <h1 data-testid="checkin-confirmation-title" id="checkin-confirmation-title" className="text-3xl font-semibold">
-        {late ? t('checkIn.doneLate') : t('checkIn.donePresent')}
+        {set ? t('checkIn.setByProfessor', { status: t(`checkIn.status.${result.status}`) }) : late ? t('checkIn.doneLate') : t('checkIn.donePresent')}
       </h1>
       <div data-testid="checkin-confirmation-details" className="flex flex-col gap-1 text-lg">
         <p data-testid="checkin-confirmation-class" className="font-semibold">

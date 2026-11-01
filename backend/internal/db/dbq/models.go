@@ -54,6 +54,7 @@ type AttendanceRecord struct {
 	UpdatedAt        time.Time
 	CheckInIp        *netip.Addr
 	CheckInUserAgent *string
+	CheckInDevice    []byte
 }
 
 type AttendanceSession struct {

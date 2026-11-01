@@ -301,3 +301,36 @@ export async function markPresent(qc: QueryClient, classId: string, sessionId: s
   patchRow(qc, sessionId, record)
   return record
 }
+
+// --- Corrections and advisory flags (M1-T17) ---
+
+/** Sets a student's record (any status) with a reason; the answer is the record. */
+export async function correctRecord(qc: QueryClient, classId: string, sessionId: string, memberId: string, status: RecordStatus, reason: string): Promise<RosterRow> {
+  const { record } = await api.put<{ record: RosterRow }>(
+    `${base(classId)}/${encodeURIComponent(sessionId)}/records/${encodeURIComponent(memberId)}`,
+    { status, reason },
+  )
+  patchRow(qc, sessionId, record)
+  return record
+}
+
+export interface Flag {
+  kind: 'same_device' | 'other_network' | 'late_outlier'
+  members: { member_id: string; name: string }[]
+}
+
+export const flagsKey = (sessionId: string) => ['attendance', 'flags', sessionId] as const
+
+/**
+ * Advisory flags on the session's check-ins (never block one). Polled every
+ * 20 s while the session is open, not refetched on each pushed check-in (a
+ * burst of 300 would ask 300 times).
+ */
+export const flagsQuery = (classId: string, sessionId: string, live: boolean) =>
+  queryOptions({
+    queryKey: flagsKey(sessionId),
+    staleTime: 20_000,
+    refetchInterval: live ? 20_000 : false,
+    queryFn: async ({ signal }) =>
+      (await api.get<{ flags: Flag[] }>(`${base(classId)}/${encodeURIComponent(sessionId)}/flags`, { signal })).flags,
+  })

@@ -14,10 +14,10 @@ import (
 )
 
 const checkIn = `-- name: CheckIn :one
-INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, checked_in_at, source, check_in_ip, check_in_user_agent)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, checked_in_at, source, check_in_ip, check_in_user_agent, check_in_device)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 ON CONFLICT (session_id, member_id) DO UPDATE SET status = attendance_records.status
-RETURNING session_id, member_id, class_id, org_id, status, checked_in_at, source, corrected_by, correction_reason, created_at, updated_at, check_in_ip, check_in_user_agent, (xmax = 0)::boolean AS inserted
+RETURNING session_id, member_id, class_id, org_id, status, checked_in_at, source, corrected_by, correction_reason, created_at, updated_at, check_in_ip, check_in_user_agent, check_in_device, (xmax = 0)::boolean AS inserted
 `
 
 type CheckInParams struct {
@@ -30,6 +30,7 @@ type CheckInParams struct {
 	Source           string
 	CheckInIp        *netip.Addr
 	CheckInUserAgent *string
+	CheckInDevice    []byte
 }
 
 type CheckInRow struct {
@@ -46,6 +47,7 @@ type CheckInRow struct {
 	UpdatedAt        time.Time
 	CheckInIp        *netip.Addr
 	CheckInUserAgent *string
+	CheckInDevice    []byte
 	Inserted         bool
 }
 
@@ -64,6 +66,7 @@ func (q *Queries) CheckIn(ctx context.Context, arg CheckInParams) (CheckInRow, e
 		arg.Source,
 		arg.CheckInIp,
 		arg.CheckInUserAgent,
+		arg.CheckInDevice,
 	)
 	var i CheckInRow
 	err := row.Scan(
@@ -80,6 +83,7 @@ func (q *Queries) CheckIn(ctx context.Context, arg CheckInParams) (CheckInRow, e
 		&i.UpdatedAt,
 		&i.CheckInIp,
 		&i.CheckInUserAgent,
+		&i.CheckInDevice,
 		&i.Inserted,
 	)
 	return i, err
@@ -147,6 +151,56 @@ func (q *Queries) CloseAttendanceSession(ctx context.Context, arg CloseAttendanc
 		&i.ClosedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const correctAttendanceRecord = `-- name: CorrectAttendanceRecord :one
+INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, source, corrected_by, correction_reason)
+VALUES ($1, $2, $3, $4, $5, 'manual', $6, $7)
+ON CONFLICT (session_id, member_id) DO UPDATE
+SET status = excluded.status, corrected_by = excluded.corrected_by, correction_reason = excluded.correction_reason, updated_at = now()
+RETURNING session_id, member_id, class_id, org_id, status, checked_in_at, source, corrected_by, correction_reason, created_at, updated_at, check_in_ip, check_in_user_agent, check_in_device
+`
+
+type CorrectAttendanceRecordParams struct {
+	SessionID   uuid.UUID
+	MemberID    uuid.UUID
+	ClassID     uuid.UUID
+	OrgID       uuid.UUID
+	Status      string
+	CorrectedBy *uuid.UUID
+	Reason      *string
+}
+
+// The professor's correction (M1-T17): any status, with the reason; a
+// student without a record gets one (source manual, no check-in time).
+func (q *Queries) CorrectAttendanceRecord(ctx context.Context, arg CorrectAttendanceRecordParams) (AttendanceRecord, error) {
+	row := q.db.QueryRow(ctx, correctAttendanceRecord,
+		arg.SessionID,
+		arg.MemberID,
+		arg.ClassID,
+		arg.OrgID,
+		arg.Status,
+		arg.CorrectedBy,
+		arg.Reason,
+	)
+	var i AttendanceRecord
+	err := row.Scan(
+		&i.SessionID,
+		&i.MemberID,
+		&i.ClassID,
+		&i.OrgID,
+		&i.Status,
+		&i.CheckedInAt,
+		&i.Source,
+		&i.CorrectedBy,
+		&i.CorrectionReason,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CheckInIp,
+		&i.CheckInUserAgent,
+		&i.CheckInDevice,
 	)
 	return i, err
 }
@@ -296,6 +350,39 @@ func (q *Queries) DueAttendanceSessions(ctx context.Context, arg DueAttendanceSe
 		return nil, err
 	}
 	return items, nil
+}
+
+const getAttendanceRecord = `-- name: GetAttendanceRecord :one
+SELECT session_id, member_id, class_id, org_id, status, checked_in_at, source, corrected_by, correction_reason, created_at, updated_at, check_in_ip, check_in_user_agent, check_in_device FROM attendance_records WHERE session_id = $1 AND member_id = $2 AND org_id = $3
+`
+
+type GetAttendanceRecordParams struct {
+	SessionID uuid.UUID
+	MemberID  uuid.UUID
+	OrgID     uuid.UUID
+}
+
+// A student's record in a session, if any (M1-T17: the correction's "from").
+func (q *Queries) GetAttendanceRecord(ctx context.Context, arg GetAttendanceRecordParams) (AttendanceRecord, error) {
+	row := q.db.QueryRow(ctx, getAttendanceRecord, arg.SessionID, arg.MemberID, arg.OrgID)
+	var i AttendanceRecord
+	err := row.Scan(
+		&i.SessionID,
+		&i.MemberID,
+		&i.ClassID,
+		&i.OrgID,
+		&i.Status,
+		&i.CheckedInAt,
+		&i.Source,
+		&i.CorrectedBy,
+		&i.CorrectionReason,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CheckInIp,
+		&i.CheckInUserAgent,
+		&i.CheckInDevice,
+	)
+	return i, err
 }
 
 const getAttendanceSession = `-- name: GetAttendanceSession :one
@@ -782,6 +869,56 @@ func (q *Queries) ProjectorCheckIns(ctx context.Context, arg ProjectorCheckInsPa
 	for rows.Next() {
 		var i ProjectorCheckInsRow
 		if err := rows.Scan(&i.Status, &i.CheckedInAt, &i.DisplayName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sessionCheckInNotes = `-- name: SessionCheckInNotes :many
+SELECT r.member_id, a.display_name, r.check_in_ip AS ip, r.check_in_device AS device, r.checked_in_at
+FROM attendance_records r
+JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id
+JOIN accounts a ON a.id = m.account_id AND a.org_id = r.org_id
+WHERE r.org_id = $1 AND r.session_id = $2 AND r.source IN ('qr', 'code') AND r.status IN ('present', 'late') AND r.checked_in_at IS NOT NULL
+ORDER BY r.checked_in_at, r.member_id
+LIMIT 2000
+`
+
+type SessionCheckInNotesParams struct {
+	OrgID     uuid.UUID
+	SessionID uuid.UUID
+}
+
+type SessionCheckInNotesRow struct {
+	MemberID    uuid.UUID
+	DisplayName string
+	Ip          *netip.Addr
+	Device      []byte
+	CheckedInAt *time.Time
+}
+
+// The advisory notes of a session's check-ins (M1-T17 flags), in time order.
+func (q *Queries) SessionCheckInNotes(ctx context.Context, arg SessionCheckInNotesParams) ([]SessionCheckInNotesRow, error) {
+	rows, err := q.db.Query(ctx, sessionCheckInNotes, arg.OrgID, arg.SessionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SessionCheckInNotesRow
+	for rows.Next() {
+		var i SessionCheckInNotesRow
+		if err := rows.Scan(
+			&i.MemberID,
+			&i.DisplayName,
+			&i.Ip,
+			&i.Device,
+			&i.CheckedInAt,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

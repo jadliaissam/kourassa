@@ -95,6 +95,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/classes/{id}/attendance/sessions/{sessionId}/mark", authz.Professor, s.mark)
 	reg.Handle("GET /app/me/classes/{id}/attendance", authz.Student, s.run(authz.Read, s.mine))
 	s.checkInRoutes(reg)
+	s.correctionRoutes(reg)
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error

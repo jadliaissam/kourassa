@@ -17,7 +17,8 @@ import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
 import { totalsQuery } from '../workspace/participation-api'
 import { ParticipationModal } from './ParticipationModal'
-import { cancelLeave, closeSession, leaveRoster, markPresent, rosterQuery, sessionError, type RosterRow } from '../workspace/attendance-api'
+import { CorrectionModal } from './CorrectionModal'
+import { cancelLeave, closeSession, flagsQuery, leaveRoster, markPresent, rosterQuery, sessionError, type RosterRow } from '../workspace/attendance-api'
 
 // The live roster (M1-T14): the session's expected students with their
 // status as it happens, "Marquer présent" in one tap, and the close. The
@@ -44,7 +45,7 @@ function matches(row: RosterRow, filter: Filter): boolean {
 const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
 export function LiveRosterPage() {
-  const { t } = useI18n()
+  const { t, locale } = useI18n()
   const fmt = useFormat()
   const { orgId, classId, sessionId } = route.useParams()
   const socket = useSocket()
@@ -119,6 +120,11 @@ export function LiveRosterPage() {
   }, [r, filter, search])
 
   const open = r?.status === 'open' && !r.read_only
+  // Corrections (M1-T17): open or closed, not read-only.
+  const correctable = !!r && r.status !== 'planned' && !r.read_only
+  const [correcting, setCorrecting] = useState<RosterRow | null>(null)
+  const flags = useQuery({ ...flagsQuery(classId, sessionId, r?.status === 'open'), enabled: !!r && r.status !== 'planned' }).data ?? []
+  const list = (names: string[]) => new Intl.ListFormat(locale, { style: 'long', type: 'conjunction' }).format(names)
   const notFound = query.error instanceof SocketError && query.error.code === 'not_found'
 
   return (
@@ -194,6 +200,23 @@ export function LiveRosterPage() {
               </div>
             ))}
           </dl>
+          {flags.length > 0 && (
+            <section data-testid="live-flags" aria-labelledby="live-flags-title" className="rounded-xl border border-warning-fg/30 bg-warning-subtle p-3 text-sm text-warning-fg">
+              <h2 data-testid="live-flags-title" id="live-flags-title" className="font-semibold">
+                {t('flags.title')}
+              </h2>
+              <p data-testid="live-flags-hint" className="mb-2 text-xs">
+                {t('flags.hint')}
+              </p>
+              <ul data-testid="live-flags-list" className="flex flex-col gap-1">
+                {flags.map((f, i) => (
+                  <li key={`${f.kind}-${i}`} data-testid={`live-flag-${i}`}>
+                    {t('flags.line', { kind: t(`flags.kind.${f.kind}`), names: list(f.members.map((m) => m.name)) })}
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
           <div data-testid="live-tools" className="flex flex-col gap-3 sm:flex-row sm:items-end">
             <div data-testid="live-filters" role="group" aria-label={t('live.filter')} className="flex flex-wrap gap-1">
               {FILTERS.map((f) => (
@@ -243,30 +266,37 @@ export function LiveRosterPage() {
                         </span>
                       )}
                     </button>
-                    {m.status ? (
-                      <Badge testId={`${id}-status`} tone={TONE[m.status]}>
-                        {m.checked_in_at
-                          ? t('checkIn.recordAt', { status: t(`checkIn.status.${m.status}`), time: fmt.time(m.checked_in_at) })
-                          : t(`checkIn.status.${m.status}`)}
-                        {m.source === 'manual' && ` · ${t('live.manual')}`}
-                      </Badge>
-                    ) : open ? (
-                      <Button
-                        testId={`${id}-mark`}
-                        size="sm"
-                        variant="secondary"
-                        loading={mark.isPending && mark.variables === m.member_id}
-                        disabled={mark.isPending}
-                        onClick={() => mark.mutate(m.member_id)}
-                      >
-                        <Icon testId={`${id}-mark-icon`} name="check" className="size-4" />
-                        {t('live.markPresent')}
-                      </Button>
-                    ) : (
-                      <Badge testId={`${id}-status`} tone="neutral">
-                        {t('live.notYet')}
-                      </Badge>
-                    )}
+                    <div data-testid={`${id}-actions`} className="flex shrink-0 items-center gap-1">
+                      {m.status ? (
+                        <Badge testId={`${id}-status`} tone={TONE[m.status]}>
+                          {m.checked_in_at
+                            ? t('checkIn.recordAt', { status: t(`checkIn.status.${m.status}`), time: fmt.time(m.checked_in_at) })
+                            : t(`checkIn.status.${m.status}`)}
+                          {m.source === 'manual' && ` · ${t('live.manual')}`}
+                        </Badge>
+                      ) : open ? (
+                        <Button
+                          testId={`${id}-mark`}
+                          size="sm"
+                          variant="secondary"
+                          loading={mark.isPending && mark.variables === m.member_id}
+                          disabled={mark.isPending}
+                          onClick={() => mark.mutate(m.member_id)}
+                        >
+                          <Icon testId={`${id}-mark-icon`} name="check" className="size-4" />
+                          {t('live.markPresent')}
+                        </Button>
+                      ) : (
+                        <Badge testId={`${id}-status`} tone="neutral">
+                          {t('live.notYet')}
+                        </Badge>
+                      )}
+                      {correctable && (
+                        <Button testId={`${id}-correct`} size="sm" variant="ghost" aria-label={t('correction.open', { name: m.name })} onClick={() => setCorrecting(m)}>
+                          {t('correction.action')}
+                        </Button>
+                      )}
+                    </div>
                   </li>
                 )
               })}
@@ -274,6 +304,7 @@ export function LiveRosterPage() {
           )}
         </>
       )}
+      <CorrectionModal classId={classId} sessionId={sessionId} row={correcting} onClose={() => setCorrecting(null)} />
       <ParticipationModal classId={classId} sessionId={sessionId} member={marking} onClose={() => setMarking(null)} />
       <ConfirmModal
         testId="live-confirm"
