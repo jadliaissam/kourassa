@@ -203,3 +203,55 @@ JOIN accounts a ON a.id = m.account_id AND a.org_id = r.org_id
 WHERE r.org_id = @org_id AND r.session_id = @session_id AND r.source IN ('qr', 'code') AND r.status IN ('present', 'late') AND r.checked_in_at IS NOT NULL
 ORDER BY r.checked_in_at, r.member_id
 LIMIT 2000;
+
+-- The Attendance tab's past sessions (M1-T18): closed ones, newest first,
+-- keyset by (opened_at, id); with a group, that group's and the whole
+-- class's sessions.
+-- name: ListPastAttendanceSessions :many
+SELECT s.id, s.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, s.status, s.planned_for, s.opened_at, s.ends_at,
+       s.late_after_minutes, s.closed_at, s.created_at,
+       count(r.member_id) FILTER (WHERE r.status = 'present') AS present,
+       count(r.member_id) FILTER (WHERE r.status = 'late') AS late,
+       count(r.member_id) FILTER (WHERE r.status = 'absent') AS absent,
+       count(r.member_id) FILTER (WHERE r.status = 'excused') AS excused
+FROM attendance_sessions s
+LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
+LEFT JOIN attendance_records r ON r.session_id = s.id AND r.org_id = s.org_id
+WHERE s.org_id = @org_id AND s.class_id = @class_id AND s.status = 'closed'
+  AND (sqlc.narg(group_id)::uuid IS NULL OR s.group_id = sqlc.narg(group_id)::uuid OR s.group_id IS NULL)
+  AND (sqlc.narg(before_at)::timestamptz IS NULL OR (s.opened_at, s.id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_id)::uuid))
+GROUP BY s.id, g.name, g.kind
+ORDER BY s.opened_at DESC, s.id DESC
+LIMIT @lim;
+
+-- The grid's columns (M1-T18): the latest opened sessions (open or closed).
+-- name: GridSessions :many
+SELECT s.id, s.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, s.status, s.opened_at
+FROM attendance_sessions s
+LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
+WHERE s.org_id = @org_id AND s.class_id = @class_id AND s.status <> 'planned'
+  AND (sqlc.narg(group_id)::uuid IS NULL OR s.group_id = sqlc.narg(group_id)::uuid OR s.group_id IS NULL)
+ORDER BY s.opened_at DESC, s.id DESC
+LIMIT @lim;
+
+-- The grid's rows: the class's active students (of a group), by name.
+-- name: GridStudents :many
+SELECT m.id AS member_id, a.display_name
+FROM class_members m
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
+WHERE m.org_id = @org_id AND m.class_id = @class_id AND m.status = 'active'
+  AND (sqlc.narg(group_id)::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = sqlc.narg(group_id)::uuid))
+ORDER BY a.display_name, m.id
+LIMIT @lim;
+
+-- The grid's cells: the records of the given sessions.
+-- name: GridRecords :many
+SELECT session_id, member_id, status FROM attendance_records
+WHERE org_id = @org_id AND class_id = @class_id AND session_id = ANY(@session_ids::uuid[]);
+
+-- The class's group memberships (who is expected in a group's session).
+-- name: ClassMemberGroups :many
+SELECT mg.member_id, mg.group_id FROM member_groups mg
+JOIN class_members m ON m.id = mg.member_id AND m.org_id = mg.org_id
+WHERE mg.org_id = @org_id AND m.class_id = @class_id;
