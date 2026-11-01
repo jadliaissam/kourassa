@@ -173,7 +173,8 @@ function AbsenceTrend({ trend }: { trend: Stats['trend'] }) {
           <svg data-testid="attendance-trend-chart" role="img" aria-label={t('stats.trendLabel', { count: trend.length })} viewBox={`0 0 ${width} ${H + 1}`} width={width} height={H + 1}>
             <line data-testid="attendance-trend-baseline" x1={0} x2={width} y1={H + 0.5} y2={H + 0.5} className="stroke-border" strokeWidth={1} />
             {trend.map((p, i) => {
-              const h = Math.max(p.absent > 0 ? 3 : 0, (p.absent / max) * (H - 4))
+              // At least the corner radius: a shorter bar would dip below the baseline.
+              const h = Math.max(p.absent > 0 ? 4 : 0, (p.absent / max) * (H - 4))
               const x = i * (BAR + GAP)
               return (
                 <g key={p.session_id} data-testid={`attendance-trend-bar-${p.session_id}`}>

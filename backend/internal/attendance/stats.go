@@ -5,6 +5,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -178,10 +179,20 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 			tz = time.UTC
 		}
 		return audit.Org(ctx, q, a, c.OrgID, "attendance.exported", "class", c.ID,
-			map[string]any{"format": format, "group": group, "students": len(g.rows), "sessions": len(g.cols)})
+			map[string]any{"format": format, "group": group, "students": len(g.rows), "sessions": len(g.cols),
+				"truncated": g.truncated["sessions"] || g.truncated["students"]})
 	})
 	if err != nil {
 		return err
+	}
+	// Free text (names, groups) never starts a CSV formula: a student sets
+	// their own display name. Fixed cells (letters, numbers) are left as they
+	// are; XLSX cells are inline strings, never formulas.
+	text := func(v string) string {
+		if format == "csv" && v != "" && strings.ContainsRune("=+-@\t\r", rune(v[0])) {
+			return "'" + v
+		}
+		return v
 	}
 	header := []string{L.student}
 	for _, col := range g.cols {
@@ -189,12 +200,12 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 		if name == "" {
 			name = L.whole
 		}
-		header = append(header, col.OpenedAt.In(tz).Format("02/01/2006 15:04")+" · "+name)
+		header = append(header, text(col.OpenedAt.In(tz).Format("02/01/2006 15:04")+" · "+name))
 	}
 	header = append(header, L.present, L.late, L.absent, L.excused, L.rate)
 	line := func(row GridRow) []string {
 		out := make([]string, 0, len(header))
-		out = append(out, row.Name)
+		out = append(out, text(row.Name))
 		var p, l, ab, ex int32
 		for i := 0; i < len(row.Cells); i++ {
 			c := row.Cells[i]
@@ -217,6 +228,13 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 		return append(out, strconv.Itoa(int(p)), strconv.Itoa(int(l)), strconv.Itoa(int(ab)), strconv.Itoa(int(ex)), rate)
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	if g.truncated["sessions"] || g.truncated["students"] {
+		// The latest 500 sessions and the first 2000 students; the totals
+		// cover the exported sessions only.
+		w.Header().Set("X-Truncated", "true")
+	}
+	// A large file on a slow link outlasts the server's write timeout.
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
 	if format == "csv" {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", `attachment; filename="presences.csv"`)
@@ -225,7 +243,10 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 		cw.Comma = ';'
 		_ = cw.Write(header)
 		for _, row := range g.rows {
-			_ = cw.Write(line(row))
+			// A client gone: stop formatting.
+			if err := cw.Write(line(row)); err != nil {
+				return nil
+			}
 		}
 		cw.Flush()
 		return nil
@@ -236,9 +257,13 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return nil // headers are out: nothing else to answer
 	}
-	_ = x.Write(header)
+	if err := x.Write(header); err != nil {
+		return nil
+	}
 	for _, row := range g.rows {
-		_ = x.Write(line(row))
+		if err := x.Write(line(row)); err != nil {
+			return nil // a client gone: stop formatting
+		}
 	}
 	_ = x.Close()
 	return nil

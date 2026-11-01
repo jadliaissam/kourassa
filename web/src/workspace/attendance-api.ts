@@ -398,6 +398,7 @@ export function patchGridCell(qc: QueryClient, classId: string, sessionId: strin
     }
   })
   void qc.invalidateQueries({ queryKey: [...attendanceKeys.current(classId), 'past'] })
+  void qc.invalidateQueries({ queryKey: [...attendanceKeys.current(classId), 'stats'] })
 }
 
 // --- Stats and exports (M1-T19) ---

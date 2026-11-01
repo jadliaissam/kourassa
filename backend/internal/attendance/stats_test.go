@@ -48,6 +48,12 @@ func TestStatsAndExport(t *testing.T) {
 	f.checkIn(a1, s2.ID, "code", f.code(t, class, s2.ID).Code.Code)
 	f.correct(class, s2.ID, b1ID, `{"status":"excused","reason":"Certificat"}`, w.ProfA)
 	closeIt(s2.ID)
+	// A student who names themself as a formula; an open session (its
+	// check-in counts at the close only).
+	_, evilID := f.namedStudent(t, class, td1, "active", `=HYPERLINK("x")`)
+	f.clock.set(base.Add(2 * time.Hour))
+	s3 := f.start(t, class, fmt.Sprintf(`{"group_id":%q}`, td1))
+	f.checkIn(a1, s3.ID, "code", f.code(t, class, s3.ID).Code.Code)
 
 	st := decode[statsResp](t, f.do("GET", "/app/classes/"+class.String()+"/attendance/stats", "", w.ProfA))
 	byID := map[uuid.UUID]attendance.StudentStats{}
@@ -59,6 +65,9 @@ func TestStatsAndExport(t *testing.T) {
 	}
 	if b := byID[b1ID]; b.Absent != 1 || b.Excused != 1 || *b.Rate != 0 {
 		t.Errorf("Badr (excused left out): %+v", b)
+	}
+	if e := byID[evilID]; e.Rate != nil {
+		t.Errorf("a newcomer with no closed session has no rate: %+v", e)
 	}
 	if st.Class.Rate == nil || *st.Class.Rate != 0.667 {
 		t.Errorf("class rate: %v", st.Class.Rate)
@@ -79,7 +88,7 @@ func TestStatsAndExport(t *testing.T) {
 		}
 		return rec.Body.Bytes()
 	}
-	check := func(name string, header []string, rows [][]string, letters map[byte]string) {
+	check := func(name string, header []string, rows [][]string, letters map[byte]string, csvText bool) {
 		t.Helper()
 		// Student, one column per grid session (same order), 5 totals.
 		if len(header) != 1+len(g.Sessions)+5 {
@@ -89,7 +98,11 @@ func TestStatsAndExport(t *testing.T) {
 			t.Fatalf("%s rows: %d", name, len(rows))
 		}
 		for i, r := range g.Students {
-			if rows[i][0] != r.Name {
+			want := r.Name
+			if csvText && strings.HasPrefix(want, "=") {
+				want = "'" + want // never a formula in a CSV
+			}
+			if rows[i][0] != want {
 				t.Errorf("%s row %d: %v", name, i, rows[i])
 			}
 			for j := range g.Sessions {
@@ -110,7 +123,7 @@ func TestStatsAndExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check("csv", all[0], all[1:], fr)
+	check("csv", all[0], all[1:], fr, true)
 	if all[0][0] != "Étudiant" || !strings.HasSuffix(all[0][1], "· TD1") || all[0][len(all[0])-1] != "Taux (%)" {
 		t.Errorf("csv header: %v", all[0])
 	}
@@ -124,7 +137,7 @@ func TestStatsAndExport(t *testing.T) {
 		t.Fatalf("xlsx: %v", err)
 	}
 	ar := map[byte]string{'P': "ح", 'L': "م", 'A': "غ", 'E': "ع", '-': "-", '.': ""}
-	check("xlsx", tbl.Headers, tbl.Rows, ar)
+	check("xlsx", tbl.Headers, tbl.Rows, ar, false)
 	if tbl.Headers[0] != "الطالب" {
 		t.Errorf("xlsx header: %v", tbl.Headers)
 	}

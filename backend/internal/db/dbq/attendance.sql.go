@@ -889,7 +889,8 @@ SELECT g.id AS group_id, g.kind, g.name,
 FROM class_groups g
 LEFT JOIN member_groups mg ON mg.group_id = g.id AND mg.org_id = g.org_id
 LEFT JOIN class_members m ON m.id = mg.member_id AND m.org_id = mg.org_id AND m.status = 'active'
-LEFT JOIN attendance_records r ON r.member_id = m.id AND r.org_id = g.org_id
+LEFT JOIN (attendance_records r JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id AND s.status = 'closed')
+  ON r.member_id = m.id AND r.org_id = g.org_id AND (s.group_id = g.id OR s.group_id IS NULL)
 WHERE g.org_id = $1 AND g.class_id = $2
 GROUP BY g.id, g.kind, g.name
 ORDER BY g.kind, g.name, g.id
@@ -909,7 +910,8 @@ type GroupAttendanceTotalsRow struct {
 	Absent  int32
 }
 
-// Per group of the class: its active members' records' counts.
+// Per group of the class: its active members' records at the group's own
+// closed sessions and the whole class's.
 func (q *Queries) GroupAttendanceTotals(ctx context.Context, arg GroupAttendanceTotalsParams) ([]GroupAttendanceTotalsRow, error) {
 	rows, err := q.db.Query(ctx, groupAttendanceTotals, arg.OrgID, arg.ClassID)
 	if err != nil {
@@ -1380,19 +1382,21 @@ SELECT m.id AS member_id, a.display_name,
        count(r.member_id) FILTER (WHERE r.status = 'excused')::int AS excused
 FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
-LEFT JOIN attendance_records r ON r.member_id = m.id AND r.org_id = m.org_id
-WHERE m.org_id = $1 AND m.class_id = $2 AND m.status = 'active'
-  AND ($3::uuid IS NULL OR EXISTS (
-    SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = $3::uuid))
+LEFT JOIN (attendance_records r JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id AND s.status = 'closed'
+           AND ($1::uuid IS NULL OR s.group_id = $1::uuid OR s.group_id IS NULL))
+  ON r.member_id = m.id AND r.org_id = m.org_id
+WHERE m.org_id = $2 AND m.class_id = $3 AND m.status = 'active'
+  AND ($1::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = $1::uuid))
 GROUP BY m.id, a.display_name
 ORDER BY a.display_name, m.id
 LIMIT 2000
 `
 
 type StudentAttendanceTotalsParams struct {
+	GroupID *uuid.UUID
 	OrgID   uuid.UUID
 	ClassID uuid.UUID
-	GroupID *uuid.UUID
 }
 
 type StudentAttendanceTotalsRow struct {
@@ -1405,9 +1409,11 @@ type StudentAttendanceTotalsRow struct {
 }
 
 // Attendance stats (M1-T19): per active student of the class (of a group),
-// their records' counts over all the class's sessions.
+// their records' counts over the closed sessions (an open one has no absent
+// records yet) of the class, or, with a group, of that group and the whole
+// class (as the grid).
 func (q *Queries) StudentAttendanceTotals(ctx context.Context, arg StudentAttendanceTotalsParams) ([]StudentAttendanceTotalsRow, error) {
-	rows, err := q.db.Query(ctx, studentAttendanceTotals, arg.OrgID, arg.ClassID, arg.GroupID)
+	rows, err := q.db.Query(ctx, studentAttendanceTotals, arg.GroupID, arg.OrgID, arg.ClassID)
 	if err != nil {
 		return nil, err
 	}

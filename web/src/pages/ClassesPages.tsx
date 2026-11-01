@@ -327,10 +327,11 @@ export function ClassPage() {
 function Overview({ cls }: { cls: SchoolClass }) {
   return (
     <div data-testid="class-overview" className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-      <ClassAttendanceRate classId={cls.id} />
       <JoinQueue classId={cls.id} />
       <JoinCodeCard cls={cls} />
       <SettingsForm cls={cls} />
+      {/* Last: the other cards keep their places. */}
+      <ClassAttendanceRate classId={cls.id} />
     </div>
   )
 }
