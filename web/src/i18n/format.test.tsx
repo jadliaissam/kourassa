@@ -256,3 +256,10 @@ describe('time zone provider and useFormat', () => {
     expect(screen.getByTestId('time')).toHaveTextContent('30 أكتوبر 2026')
   })
 })
+
+test('dayMonth: day and month only, in both languages (never a cut short date)', () => {
+  const at = '2026-11-15T09:00:00Z'
+  expect(createFormatters('fr').dayMonth(at)).toBe('15/11')
+  const ar = createFormatters('ar').dayMonth(at)
+  expect(ar.replace(/[^\d/]/g, '')).toBe('15/11')
+})

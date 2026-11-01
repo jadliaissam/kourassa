@@ -206,23 +206,28 @@ LIMIT 2000;
 
 -- The Attendance tab's past sessions (M1-T18): closed ones, newest first,
 -- keyset by (opened_at, id); with a group, that group's and the whole
--- class's sessions.
+-- class's sessions. The page is chosen first, then counted (only its
+-- sessions' records are read).
 -- name: ListPastAttendanceSessions :many
-SELECT s.id, s.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, s.status, s.planned_for, s.opened_at, s.ends_at,
-       s.late_after_minutes, s.closed_at, s.created_at,
-       count(r.member_id) FILTER (WHERE r.status = 'present') AS present,
-       count(r.member_id) FILTER (WHERE r.status = 'late') AS late,
-       count(r.member_id) FILTER (WHERE r.status = 'absent') AS absent,
-       count(r.member_id) FILTER (WHERE r.status = 'excused') AS excused
-FROM attendance_sessions s
-LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
-LEFT JOIN attendance_records r ON r.session_id = s.id AND r.org_id = s.org_id
-WHERE s.org_id = @org_id AND s.class_id = @class_id AND s.status = 'closed'
-  AND (sqlc.narg(group_id)::uuid IS NULL OR s.group_id = sqlc.narg(group_id)::uuid OR s.group_id IS NULL)
-  AND (sqlc.narg(before_at)::timestamptz IS NULL OR (s.opened_at, s.id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_id)::uuid))
-GROUP BY s.id, g.name, g.kind
-ORDER BY s.opened_at DESC, s.id DESC
-LIMIT @lim;
+SELECT p.id, p.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, p.status, p.planned_for, p.opened_at, p.ends_at,
+       p.late_after_minutes, p.closed_at, p.created_at, c.present, c.late, c.absent, c.excused
+FROM (
+  SELECT s.* FROM attendance_sessions s
+  WHERE s.org_id = @org_id AND s.class_id = @class_id AND s.status = 'closed'
+    AND (sqlc.narg(group_id)::uuid IS NULL OR s.group_id = sqlc.narg(group_id)::uuid OR s.group_id IS NULL)
+    AND (sqlc.narg(before_at)::timestamptz IS NULL OR (s.opened_at, s.id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_id)::uuid))
+  ORDER BY s.opened_at DESC, s.id DESC
+  LIMIT @lim
+) p
+LEFT JOIN class_groups g ON g.id = p.group_id AND g.org_id = p.org_id
+CROSS JOIN LATERAL (
+  SELECT count(*) FILTER (WHERE r.status = 'present') AS present,
+         count(*) FILTER (WHERE r.status = 'late') AS late,
+         count(*) FILTER (WHERE r.status = 'absent') AS absent,
+         count(*) FILTER (WHERE r.status = 'excused') AS excused
+  FROM attendance_records r WHERE r.session_id = p.id AND r.org_id = p.org_id
+) c
+ORDER BY p.opened_at DESC, p.id DESC;
 
 -- The grid's columns (M1-T18): the latest opened sessions (open or closed).
 -- name: GridSessions :many
@@ -250,8 +255,10 @@ LIMIT @lim;
 SELECT session_id, member_id, status FROM attendance_records
 WHERE org_id = @org_id AND class_id = @class_id AND session_id = ANY(@session_ids::uuid[]);
 
--- The class's group memberships (who is expected in a group's session).
+-- The active members' groups (who is expected in an open group session),
+-- bounded like the grid's rows (a member is in a few groups).
 -- name: ClassMemberGroups :many
 SELECT mg.member_id, mg.group_id FROM member_groups mg
 JOIN class_members m ON m.id = mg.member_id AND m.org_id = mg.org_id
-WHERE mg.org_id = @org_id AND m.class_id = @class_id;
+WHERE mg.org_id = @org_id AND m.class_id = @class_id AND m.status = 'active'
+LIMIT 10000;

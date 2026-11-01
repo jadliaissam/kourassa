@@ -82,7 +82,7 @@ test('the grid: 300 × 30 renders only the visible rows, scrolls, and a cell edi
   fireEvent.click(await screen.findByTestId('attendance-view-grid'))
   const scroller = await screen.findByTestId('attendance-grid-scroller')
   // Virtualized: a window of rows (600 px fallback / 36 px + overscan), not 300.
-  const rendered = () => within(scroller).getAllByRole('row').length - 1
+  const rendered = () => within(scroller).getAllByRole('row').length - 1 // minus the header
   expect(rendered()).toBeLessThan(40)
   expect(screen.getByTestId('attendance-grid-body')).toHaveStyle({ height: `${300 * ROW_HEIGHT}px` })
   expect(screen.queryByTestId('attendance-grid-row-m200')).not.toBeInTheDocument()
@@ -93,6 +93,12 @@ test('the grid: 300 × 30 renders only the visible rows, scrolls, and a cell edi
   fireEvent.scroll(scroller)
   expect(await screen.findByTestId('attendance-grid-row-m200')).toBeInTheDocument()
   expect(rendered()).toBeLessThan(40)
+  // The focused row stays rendered when it scrolls away.
+  screen.getByTestId('attendance-grid-cell-m200-g1').focus()
+  scroller.scrollTop = 0
+  fireEvent.scroll(scroller)
+  expect(screen.getByTestId('attendance-grid-cell-m200-g1')).toHaveFocus()
+  screen.getByTestId('attendance-grid-cell-m200-g1').blur()
   scroller.scrollTop = 0
   fireEvent.scroll(scroller)
 
@@ -107,4 +113,6 @@ test('the grid: 300 × 30 renders only the visible rows, scrolls, and a cell edi
   await waitFor(() => expect(puts).toEqual([{ path: '/app/classes/k/attendance/sessions/g0/records/m0', body: { status: 'present', reason: 'Oubli de pointage' } }]))
   await waitFor(() => expect(screen.getByTestId('attendance-grid-cell-m0-g0')).toHaveAttribute('data-cell', 'P'))
   expect(screen.getByTestId('attendance-grid-col-g0-count')).toHaveTextContent('291/300')
+  // Day and month in the header (not a cut short date).
+  expect(screen.getByTestId('attendance-grid-col-g0-date')).toHaveTextContent('01/01')
 })

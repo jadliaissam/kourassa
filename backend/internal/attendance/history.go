@@ -1,6 +1,8 @@
 package attendance
 
 import (
+	"context"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
@@ -73,6 +75,9 @@ func (s *Service) past(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	if err != nil {
 		return err
 	}
+	if err := checkGroup(ctx, q, c, group); err != nil {
+		return err
+	}
 	p.OrgID, p.ClassID = c.OrgID, c.ID
 	rows, err := q.ListPastAttendanceSessions(ctx, p)
 	if err != nil {
@@ -105,7 +110,9 @@ type GridSession struct {
 
 // GridRow is a student and one character per column: P present, L late,
 // A absent, E excused, - expected without a record yet (an open session),
-// . not in that session (another group's).
+// . not in that session (another group's, or a closed session without a
+// record: the student was not expected then, since the close writes an
+// absent record for everyone expected).
 type GridRow struct {
 	MemberID uuid.UUID `json:"member_id"`
 	Name     string    `json:"name"`
@@ -130,6 +137,9 @@ func (s *Service) grid(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	q := dbq.New(tx)
 	c, err := classes.Owned(ctx, q, a, cid)
 	if err != nil {
+		return err
+	}
+	if err := checkGroup(ctx, q, c, group); err != nil {
 		return err
 	}
 	sessions, err := q.GridSessions(ctx, dbq.GridSessionsParams{OrgID: c.OrgID, ClassID: c.ID, GroupID: group, Lim: gridSessions + 1})
@@ -171,7 +181,7 @@ func (s *Service) grid(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 		cells := make([]byte, len(cols))
 		grid[i] = cells
 		for j, x := range cols {
-			if x.GroupID == nil || inGroup[[2]uuid.UUID{st.MemberID, *x.GroupID}] {
+			if x.Status == "open" && (x.GroupID == nil || inGroup[[2]uuid.UUID{st.MemberID, *x.GroupID}]) {
 				cells[j] = '-'
 			} else {
 				cells[j] = '.'
@@ -190,4 +200,17 @@ func (s *Service) grid(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string]any{"sessions": cols, "students": rows, "truncated": truncated})
+}
+
+// checkGroup refuses a group that is not one of the class's.
+func checkGroup(ctx context.Context, q *dbq.Queries, c dbq.Class, group *uuid.UUID) error {
+	if group == nil {
+		return nil
+	}
+	if _, err := q.GetClassGroup(ctx, dbq.GetClassGroupParams{ID: *group, OrgID: c.OrgID, ClassID: c.ID}); errors.Is(err, pgx.ErrNoRows) {
+		return httpx.BadRequest("invalid_group", "this group is not one of the class's")
+	} else if err != nil {
+		return err
+	}
+	return nil
 }

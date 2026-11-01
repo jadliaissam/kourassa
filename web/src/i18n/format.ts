@@ -25,6 +25,8 @@ export interface Formatters {
   timeZone: string
   /** `30/10/2026`, `30 oct. 2026`, `30 octobre 2026`. */
   date: (d: DateInput, style?: DateStyle) => string
+  /** Day and month only, for narrow columns: `15/11`. */
+  dayMonth: (d: DateInput) => string
   /** 24-hour clock: `14:05`. A bare calendar date has no time: placeholder. */
   time: (d: DateInput) => string
   /** Date and time: `30 oct. 2026, 14:05`. A bare calendar date renders as a date only. */
@@ -135,6 +137,10 @@ export function createFormatters(locale: Locale, timeZone: string = DEFAULT_TIME
     const p = parse(d)
     return valid(p) ? dtf({ dateStyle: style }, p.dateOnly ? 'UTC' : timeZone).format(p.ms) : PLACEHOLDER
   }
+  const dayMonth: Formatters['dayMonth'] = (d) => {
+    const p = parse(d)
+    return valid(p) ? dtf({ day: '2-digit', month: '2-digit' }, p.dateOnly ? 'UTC' : timeZone).format(p.ms) : PLACEHOLDER
+  }
   const time: Formatters['time'] = (d) => {
     const p = parse(d)
     return valid(p) && !p.dateOnly
@@ -167,6 +173,7 @@ export function createFormatters(locale: Locale, timeZone: string = DEFAULT_TIME
     locale,
     timeZone,
     date,
+    dayMonth,
     time,
     dateTime,
     relative,

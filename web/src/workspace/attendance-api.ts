@@ -375,6 +375,8 @@ export const gridKey = (classId: string, groupId: string) => [...attendanceKeys.
 export const gridQuery = (classId: string, groupId: string) =>
   queryOptions({
     queryKey: gridKey(classId, groupId),
+    // Up to 2000 × 60 cells: not refetched on every tab focus.
+    staleTime: 30_000,
     queryFn: ({ signal }) =>
       api.get<Grid>(`/app/classes/${encodeURIComponent(classId)}/attendance/grid${groupId ? `?group_id=${encodeURIComponent(groupId)}` : ''}`, { signal }),
   })
@@ -384,6 +386,8 @@ const LETTER: Record<RecordStatus, string> = { present: 'P', late: 'L', absent: 
 
 /** Patches one cell in every cached grid of the class (a correction), then refetches the lists' counts. */
 export function patchGridCell(qc: QueryClient, classId: string, sessionId: string, memberId: string, status: RecordStatus) {
+  // A refetch in flight would bring the cell back as it was.
+  void qc.cancelQueries({ queryKey: [...attendanceKeys.current(classId), 'grid'] })
   qc.setQueriesData<Grid>({ queryKey: [...attendanceKeys.current(classId), 'grid'] }, (g) => {
     if (!g) return g
     const col = g.sessions.findIndex((s) => s.id === sessionId)

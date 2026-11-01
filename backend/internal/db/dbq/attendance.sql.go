@@ -112,7 +112,8 @@ func (q *Queries) CheckInSession(ctx context.Context, id uuid.UUID) (CheckInSess
 const classMemberGroups = `-- name: ClassMemberGroups :many
 SELECT mg.member_id, mg.group_id FROM member_groups mg
 JOIN class_members m ON m.id = mg.member_id AND m.org_id = mg.org_id
-WHERE mg.org_id = $1 AND m.class_id = $2
+WHERE mg.org_id = $1 AND m.class_id = $2 AND m.status = 'active'
+LIMIT 10000
 `
 
 type ClassMemberGroupsParams struct {
@@ -125,7 +126,8 @@ type ClassMemberGroupsRow struct {
 	GroupID  uuid.UUID
 }
 
-// The class's group memberships (who is expected in a group's session).
+// The active members' groups (who is expected in an open group session),
+// bounded like the grid's rows (a member is in a few groups).
 func (q *Queries) ClassMemberGroups(ctx context.Context, arg ClassMemberGroupsParams) ([]ClassMemberGroupsRow, error) {
 	rows, err := q.db.Query(ctx, classMemberGroups, arg.OrgID, arg.ClassID)
 	if err != nil {
@@ -904,21 +906,25 @@ func (q *Queries) ListCurrentAttendanceSessions(ctx context.Context, arg ListCur
 }
 
 const listPastAttendanceSessions = `-- name: ListPastAttendanceSessions :many
-SELECT s.id, s.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, s.status, s.planned_for, s.opened_at, s.ends_at,
-       s.late_after_minutes, s.closed_at, s.created_at,
-       count(r.member_id) FILTER (WHERE r.status = 'present') AS present,
-       count(r.member_id) FILTER (WHERE r.status = 'late') AS late,
-       count(r.member_id) FILTER (WHERE r.status = 'absent') AS absent,
-       count(r.member_id) FILTER (WHERE r.status = 'excused') AS excused
-FROM attendance_sessions s
-LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
-LEFT JOIN attendance_records r ON r.session_id = s.id AND r.org_id = s.org_id
-WHERE s.org_id = $1 AND s.class_id = $2 AND s.status = 'closed'
-  AND ($3::uuid IS NULL OR s.group_id = $3::uuid OR s.group_id IS NULL)
-  AND ($4::timestamptz IS NULL OR (s.opened_at, s.id) < ($4::timestamptz, $5::uuid))
-GROUP BY s.id, g.name, g.kind
-ORDER BY s.opened_at DESC, s.id DESC
-LIMIT $6
+SELECT p.id, p.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, p.status, p.planned_for, p.opened_at, p.ends_at,
+       p.late_after_minutes, p.closed_at, p.created_at, c.present, c.late, c.absent, c.excused
+FROM (
+  SELECT s.id, s.org_id, s.class_id, s.group_id, s.status, s.planned_for, s.opened_at, s.ends_at, s.late_after_minutes, s.secret, s.created_by, s.closed_by, s.closed_at, s.created_at, s.updated_at FROM attendance_sessions s
+  WHERE s.org_id = $1 AND s.class_id = $2 AND s.status = 'closed'
+    AND ($3::uuid IS NULL OR s.group_id = $3::uuid OR s.group_id IS NULL)
+    AND ($4::timestamptz IS NULL OR (s.opened_at, s.id) < ($4::timestamptz, $5::uuid))
+  ORDER BY s.opened_at DESC, s.id DESC
+  LIMIT $6
+) p
+LEFT JOIN class_groups g ON g.id = p.group_id AND g.org_id = p.org_id
+CROSS JOIN LATERAL (
+  SELECT count(*) FILTER (WHERE r.status = 'present') AS present,
+         count(*) FILTER (WHERE r.status = 'late') AS late,
+         count(*) FILTER (WHERE r.status = 'absent') AS absent,
+         count(*) FILTER (WHERE r.status = 'excused') AS excused
+  FROM attendance_records r WHERE r.session_id = p.id AND r.org_id = p.org_id
+) c
+ORDER BY p.opened_at DESC, p.id DESC
 `
 
 type ListPastAttendanceSessionsParams struct {
@@ -950,7 +956,8 @@ type ListPastAttendanceSessionsRow struct {
 
 // The Attendance tab's past sessions (M1-T18): closed ones, newest first,
 // keyset by (opened_at, id); with a group, that group's and the whole
-// class's sessions.
+// class's sessions. The page is chosen first, then counted (only its
+// sessions' records are read).
 func (q *Queries) ListPastAttendanceSessions(ctx context.Context, arg ListPastAttendanceSessionsParams) ([]ListPastAttendanceSessionsRow, error) {
 	rows, err := q.db.Query(ctx, listPastAttendanceSessions,
 		arg.OrgID,

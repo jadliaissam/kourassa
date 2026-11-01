@@ -78,6 +78,23 @@ func TestHistoryAndGrid(t *testing.T) {
 	if len(g1.Sessions) != 2 || len(g1.Students) != 2 {
 		t.Errorf("TD1 grid: %+v", g1)
 	}
+	// A student who joined after the closes is not concerned by them (".",
+	// not counted as expected), only by the open session of their group.
+	_, lateID := f.namedStudent(t, class, td2, "active", "Zineb Late")
+	g = decode[gridResp](t, f.do("GET", "/app/classes/"+class.String()+"/attendance/grid", "", w.ProfA))
+	for _, r := range g.Students {
+		if r.MemberID == lateID && r.Cells != "..-" {
+			t.Errorf("a newcomer's cells: %s", r.Cells)
+		}
+	}
+	// A group of another class is refused.
+	other, otherGroup, _ := f.class(t, 0, 0)
+	_ = other
+	for _, p := range []string{"/past", "/grid"} {
+		if rec := f.do("GET", "/app/classes/"+class.String()+"/attendance"+p+"?group_id="+otherGroup.String(), "", w.ProfA); rec.Code != http.StatusBadRequest {
+			t.Errorf("another class's group %s: %d", p, rec.Code)
+		}
+	}
 	// A cell edit is a correction; the grid follows.
 	if rec := f.correct(class, td1s.ID, b1ID, `{"status":"excused","reason":"Certificat"}`, w.ProfA); rec.Code != http.StatusOK {
 		t.Fatalf("correct: %d %s", rec.Code, rec.Body)
@@ -110,13 +127,14 @@ func TestHistoryAndGrid(t *testing.T) {
 	}
 }
 
-// TestPastPages: 51 closed sessions come in two pages.
+// TestPastPages: 51 closed sessions come in two pages, without a gap or a
+// repeat although they all opened at the same instant (the keyset ties on
+// the id).
 func TestPastPages(t *testing.T) {
 	f := newFixture(t)
 	class, _, _ := f.class(t, 0, 0)
-	base := f.clock.now().Add(-2 * time.Hour)
+	f.clock.set(f.clock.now().Add(-2 * time.Hour))
 	for i := range 51 {
-		f.clock.set(base.Add(time.Duration(i) * time.Minute))
 		x := f.start(t, class, `{}`)
 		if rec := f.do("POST", sessionsPath(class)+"/"+x.ID.String()+"/close", "", f.world.ProfA); rec.Code != http.StatusOK {
 			t.Fatalf("close %d: %d", i, rec.Code)
@@ -128,8 +146,18 @@ func TestPastPages(t *testing.T) {
 		t.Fatalf("page 1: %d %q", len(p1.Sessions), p1.Next)
 	}
 	p2 := decode[pastResp](t, f.do("GET", path+"?before="+p1.Next, "", f.world.ProfA))
-	if len(p2.Sessions) != 1 || p2.Next != "" || p2.Sessions[0].ID == p1.Sessions[49].ID {
+	if len(p2.Sessions) != 1 || p2.Next != "" {
 		t.Errorf("page 2: %+v", p2)
+	}
+	seen := map[uuid.UUID]bool{}
+	for _, x := range append(p1.Sessions, p2.Sessions...) {
+		if seen[x.ID] {
+			t.Errorf("repeated: %s", x.ID)
+		}
+		seen[x.ID] = true
+	}
+	if len(seen) != 51 {
+		t.Errorf("sessions seen: %d", len(seen))
 	}
 	if rec := f.do("GET", path+"?before=x", "", f.world.ProfA); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad cursor: %d", rec.Code)
