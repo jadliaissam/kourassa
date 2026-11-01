@@ -13,6 +13,60 @@ import (
 	"github.com/google/uuid"
 )
 
+const absenceTrend = `-- name: AbsenceTrend :many
+SELECT s.id, s.opened_at, coalesce(g.name, '')::text AS group_name,
+       (SELECT count(*) FROM attendance_records r WHERE r.session_id = s.id AND r.org_id = s.org_id AND r.status = 'absent')::int AS absent,
+       (SELECT count(*) FROM attendance_records r WHERE r.session_id = s.id AND r.org_id = s.org_id AND r.status <> 'excused')::int AS counted
+FROM attendance_sessions s
+LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
+WHERE s.org_id = $1 AND s.class_id = $2 AND s.status = 'closed'
+  AND ($3::uuid IS NULL OR s.group_id = $3::uuid OR s.group_id IS NULL)
+ORDER BY s.opened_at DESC, s.id DESC
+LIMIT 30
+`
+
+type AbsenceTrendParams struct {
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+	GroupID *uuid.UUID
+}
+
+type AbsenceTrendRow struct {
+	ID        uuid.UUID
+	OpenedAt  *time.Time
+	GroupName string
+	Absent    int32
+	Counted   int32
+}
+
+// The absence trend: the latest closed sessions (of a group, with the
+// whole class's), with their absences and records.
+func (q *Queries) AbsenceTrend(ctx context.Context, arg AbsenceTrendParams) ([]AbsenceTrendRow, error) {
+	rows, err := q.db.Query(ctx, absenceTrend, arg.OrgID, arg.ClassID, arg.GroupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AbsenceTrendRow
+	for rows.Next() {
+		var i AbsenceTrendRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OpenedAt,
+			&i.GroupName,
+			&i.Absent,
+			&i.Counted,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const checkIn = `-- name: CheckIn :one
 INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, checked_in_at, source, check_in_ip, check_in_user_agent, check_in_device)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -828,6 +882,62 @@ func (q *Queries) GridStudents(ctx context.Context, arg GridStudentsParams) ([]G
 	return items, nil
 }
 
+const groupAttendanceTotals = `-- name: GroupAttendanceTotals :many
+SELECT g.id AS group_id, g.kind, g.name,
+       count(r.member_id) FILTER (WHERE r.status IN ('present', 'late'))::int AS came,
+       count(r.member_id) FILTER (WHERE r.status = 'absent')::int AS absent
+FROM class_groups g
+LEFT JOIN member_groups mg ON mg.group_id = g.id AND mg.org_id = g.org_id
+LEFT JOIN class_members m ON m.id = mg.member_id AND m.org_id = mg.org_id AND m.status = 'active'
+LEFT JOIN (attendance_records r JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id AND s.status = 'closed')
+  ON r.member_id = m.id AND r.org_id = g.org_id AND (s.group_id = g.id OR s.group_id IS NULL)
+WHERE g.org_id = $1 AND g.class_id = $2
+GROUP BY g.id, g.kind, g.name
+ORDER BY g.kind, g.name, g.id
+LIMIT 200
+`
+
+type GroupAttendanceTotalsParams struct {
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+}
+
+type GroupAttendanceTotalsRow struct {
+	GroupID uuid.UUID
+	Kind    string
+	Name    string
+	Came    int32
+	Absent  int32
+}
+
+// Per group of the class: its active members' records at the group's own
+// closed sessions and the whole class's.
+func (q *Queries) GroupAttendanceTotals(ctx context.Context, arg GroupAttendanceTotalsParams) ([]GroupAttendanceTotalsRow, error) {
+	rows, err := q.db.Query(ctx, groupAttendanceTotals, arg.OrgID, arg.ClassID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GroupAttendanceTotalsRow
+	for rows.Next() {
+		var i GroupAttendanceTotalsRow
+		if err := rows.Scan(
+			&i.GroupID,
+			&i.Kind,
+			&i.Name,
+			&i.Came,
+			&i.Absent,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCurrentAttendanceSessions = `-- name: ListCurrentAttendanceSessions :many
 SELECT s.id, s.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, s.status, s.planned_for, s.opened_at, s.ends_at,
        s.late_after_minutes, s.closed_at, s.created_at,
@@ -1253,6 +1363,71 @@ func (q *Queries) SessionRoster(ctx context.Context, arg SessionRosterParams) ([
 			&i.Status,
 			&i.CheckedInAt,
 			&i.Source,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const studentAttendanceTotals = `-- name: StudentAttendanceTotals :many
+SELECT m.id AS member_id, a.display_name,
+       count(r.member_id) FILTER (WHERE r.status = 'present')::int AS present,
+       count(r.member_id) FILTER (WHERE r.status = 'late')::int AS late,
+       count(r.member_id) FILTER (WHERE r.status = 'absent')::int AS absent,
+       count(r.member_id) FILTER (WHERE r.status = 'excused')::int AS excused
+FROM class_members m
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
+LEFT JOIN (attendance_records r JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id AND s.status = 'closed'
+           AND ($1::uuid IS NULL OR s.group_id = $1::uuid OR s.group_id IS NULL))
+  ON r.member_id = m.id AND r.org_id = m.org_id
+WHERE m.org_id = $2 AND m.class_id = $3 AND m.status = 'active'
+  AND ($1::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = $1::uuid))
+GROUP BY m.id, a.display_name
+ORDER BY a.display_name, m.id
+LIMIT 2000
+`
+
+type StudentAttendanceTotalsParams struct {
+	GroupID *uuid.UUID
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+}
+
+type StudentAttendanceTotalsRow struct {
+	MemberID    uuid.UUID
+	DisplayName string
+	Present     int32
+	Late        int32
+	Absent      int32
+	Excused     int32
+}
+
+// Attendance stats (M1-T19): per active student of the class (of a group),
+// their records' counts over the closed sessions (an open one has no absent
+// records yet) of the class, or, with a group, of that group and the whole
+// class (as the grid).
+func (q *Queries) StudentAttendanceTotals(ctx context.Context, arg StudentAttendanceTotalsParams) ([]StudentAttendanceTotalsRow, error) {
+	rows, err := q.db.Query(ctx, studentAttendanceTotals, arg.GroupID, arg.OrgID, arg.ClassID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StudentAttendanceTotalsRow
+	for rows.Next() {
+		var i StudentAttendanceTotalsRow
+		if err := rows.Scan(
+			&i.MemberID,
+			&i.DisplayName,
+			&i.Present,
+			&i.Late,
+			&i.Absent,
+			&i.Excused,
 		); err != nil {
 			return nil, err
 		}

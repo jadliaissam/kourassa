@@ -35,6 +35,8 @@ import {
 } from '../workspace/classes-api'
 import { coursesQuery } from '../workspace/courses-api'
 import { AttendanceTab, StartSessionButton } from './ClassAttendance'
+import { useRate } from '../attendance/rate'
+import { statsQuery } from '../workspace/attendance-api'
 import { StudentsTab } from './ClassStudents'
 import { JoinQueue } from './JoinQueue'
 import { ProfessorShell } from '../workspace/ProfessorShell'
@@ -328,6 +330,26 @@ function Overview({ cls }: { cls: SchoolClass }) {
       <JoinQueue classId={cls.id} />
       <JoinCodeCard cls={cls} />
       <SettingsForm cls={cls} />
+      {/* Last: the other cards keep their places. */}
+      <ClassAttendanceRate classId={cls.id} />
+    </div>
+  )
+}
+
+/** The class's attendance rate (M1-T19), on the Overview. */
+function ClassAttendanceRate({ classId }: { classId: string }) {
+  const { t } = useI18n()
+  const rate = useRate()
+  const stats = useQuery(statsQuery(classId, ''))
+  if (!stats.data || stats.data.class.rate === null) return null
+  return (
+    <div data-testid="class-overview-rate" className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
+      <p data-testid="class-overview-rate-label" className="text-sm text-fg-muted">
+        {t('stats.classRate')}
+      </p>
+      <p data-testid="class-overview-rate-value" className="text-3xl font-semibold tabular-nums">
+        {rate(stats.data.class.rate)}
+      </p>
     </div>
   )
 }

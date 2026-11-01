@@ -97,6 +97,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	s.checkInRoutes(reg)
 	s.correctionRoutes(reg)
 	s.historyRoutes(reg)
+	s.statsRoutes(reg)
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error

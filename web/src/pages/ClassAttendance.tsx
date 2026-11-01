@@ -32,6 +32,7 @@ import {
   pastKey,
 } from '../workspace/attendance-api'
 import { AttendanceGrid } from './AttendanceGrid'
+import { AttendanceStats } from './AttendanceStats'
 import { groupsQuery } from '../workspace/class-members-api'
 import type { SchoolClass } from '../workspace/classes-api'
 
@@ -62,14 +63,14 @@ export function StartSessionButton({ cls, onStarted }: { cls: SchoolClass; onSta
  */
 export function AttendanceTab({ cls }: { cls: SchoolClass }) {
   const { t } = useI18n()
-  const [view, setView] = useState<'sessions' | 'grid'>('sessions')
+  const [view, setView] = useState<'sessions' | 'grid' | 'stats'>('sessions')
   const [groupId, setGroupId] = useState('')
   const groups = useQuery(groupsQuery(cls.id)).data ?? []
   return (
     <div data-testid="attendance-tab" className="flex flex-col gap-4">
       <div data-testid="attendance-toolbar" className="flex flex-wrap items-end justify-between gap-3">
         <div data-testid="attendance-views" role="group" aria-label={t('attendance.view')} className="inline-flex rounded-xl border border-border bg-surface p-0.5 shadow-xs">
-          {(['sessions', 'grid'] as const).map((v) => (
+          {(['sessions', 'grid', 'stats'] as const).map((v) => (
             <Button key={v} testId={`attendance-view-${v}`} size="sm" variant={view === v ? 'secondary' : 'ghost'} aria-pressed={view === v} onClick={() => setView(v)}>
               {t(`attendance.view.${v}`)}
             </Button>
@@ -85,7 +86,11 @@ export function AttendanceTab({ cls }: { cls: SchoolClass }) {
           />
         </div>
       </div>
-      {view === 'grid' ? (
+      {view === 'stats' ? (
+        <section data-testid="attendance-stats-section" aria-label={t('attendance.view.stats')} className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
+          <AttendanceStats classId={cls.id} groupId={groupId} />
+        </section>
+      ) : view === 'grid' ? (
         <section data-testid="attendance-grid-section" aria-label={t('attendance.view.grid')} className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
           <AttendanceGrid classId={cls.id} groupId={groupId} readOnly={cls.archived_at !== null} />
         </section>

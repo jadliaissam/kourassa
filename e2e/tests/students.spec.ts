@@ -110,6 +110,27 @@ test('a student signs up from a join link, verifies the address and logs in agai
   await prof.getByTestId('students-view-members').click()
   await expect(prof.getByTestId('students-table')).toContainText('TD1')
 
+  // The sign-in sheet (M1-T19), as printed, in French and in Arabic.
+  const sheet = `/workspace/${orgId}/classes/${created.id}/sheet`
+  await prof.goto(sheet)
+  await prof.emulateMedia({ media: 'print' })
+  await expect(prof.getByTestId('sheet-table')).toContainText('Amina Benali')
+  await expect(prof.getByTestId('sheet-th-signature')).toHaveText('Signature')
+  await expect(prof.getByTestId('sheet-actions')).toBeHidden()
+  await prof.emulateMedia({ media: 'screen' })
+  await prof.goto(`/workspace/${orgId}/classes/${created.id}`)
+  await prof.getByTestId(/-shell-topbar-language$/).click()
+  await expect(prof.locator('html')).toHaveAttribute('dir', 'rtl')
+  await prof.goto(sheet)
+  await prof.emulateMedia({ media: 'print' })
+  await expect(prof.getByTestId('sheet-th-signature')).toHaveText('التوقيع')
+  await expect(prof.getByTestId('sheet-table')).toContainText('Amina Benali')
+  if (shots) await prof.screenshot({ path: `${shots}/sheet-ar-print.png`, fullPage: true })
+  await prof.emulateMedia({ media: 'screen' })
+  await prof.goto(`/workspace/${orgId}/classes/${created.id}`)
+  await prof.getByTestId(/-shell-topbar-language$/).click()
+  await expect(prof.locator('html')).toHaveAttribute('dir', 'ltr')
+
   // Check-in (M1-T13), on the phone. A session for the whole class: the
   // class page shows it live, and the typed code checks in.
   const sessions = `/app/classes/${created.id}/attendance/sessions`
@@ -161,6 +182,12 @@ test('a student signs up from a join link, verifies the address and logs in agai
   await phone.getByTestId('checkin-confirmation-dismiss').click()
   await expect(phone.getByTestId(`student-attendance-session-${tdSession}-status`)).toContainText('Présent')
   for (const id of [whole, tdSession]) expect((await prof.request.post(`${sessions}/${id}/close`)).status()).toBe(200)
+  if (shots) {
+    await prof.goto(`/workspace/${orgId}/classes/${created.id}?tab=attendance`)
+    await prof.getByTestId('attendance-view-stats').click()
+    await expect(prof.getByTestId('attendance-trend-chart')).toBeVisible()
+    await prof.screenshot({ path: `${shots}/stats-fr.png`, fullPage: true })
+  }
   if (shots) {
     for (const locale of ['fr', 'ar']) {
       for (const [size, viewport] of [['phone', { width: 390, height: 844 }], ['laptop', { width: 1280, height: 800 }]] as const) {

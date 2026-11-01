@@ -262,3 +262,54 @@ SELECT mg.member_id, mg.group_id FROM member_groups mg
 JOIN class_members m ON m.id = mg.member_id AND m.org_id = mg.org_id
 WHERE mg.org_id = @org_id AND m.class_id = @class_id AND m.status = 'active'
 LIMIT 10000;
+
+-- Attendance stats (M1-T19): per active student of the class (of a group),
+-- their records' counts over the closed sessions (an open one has no absent
+-- records yet) of the class, or, with a group, of that group and the whole
+-- class (as the grid).
+-- name: StudentAttendanceTotals :many
+SELECT m.id AS member_id, a.display_name,
+       count(r.member_id) FILTER (WHERE r.status = 'present')::int AS present,
+       count(r.member_id) FILTER (WHERE r.status = 'late')::int AS late,
+       count(r.member_id) FILTER (WHERE r.status = 'absent')::int AS absent,
+       count(r.member_id) FILTER (WHERE r.status = 'excused')::int AS excused
+FROM class_members m
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
+LEFT JOIN (attendance_records r JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id AND s.status = 'closed'
+           AND (sqlc.narg(group_id)::uuid IS NULL OR s.group_id = sqlc.narg(group_id)::uuid OR s.group_id IS NULL))
+  ON r.member_id = m.id AND r.org_id = m.org_id
+WHERE m.org_id = @org_id AND m.class_id = @class_id AND m.status = 'active'
+  AND (sqlc.narg(group_id)::uuid IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = sqlc.narg(group_id)::uuid))
+GROUP BY m.id, a.display_name
+ORDER BY a.display_name, m.id
+LIMIT 2000;
+
+-- Per group of the class: its active members' records at the group's own
+-- closed sessions and the whole class's.
+-- name: GroupAttendanceTotals :many
+SELECT g.id AS group_id, g.kind, g.name,
+       count(r.member_id) FILTER (WHERE r.status IN ('present', 'late'))::int AS came,
+       count(r.member_id) FILTER (WHERE r.status = 'absent')::int AS absent
+FROM class_groups g
+LEFT JOIN member_groups mg ON mg.group_id = g.id AND mg.org_id = g.org_id
+LEFT JOIN class_members m ON m.id = mg.member_id AND m.org_id = mg.org_id AND m.status = 'active'
+LEFT JOIN (attendance_records r JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id AND s.status = 'closed')
+  ON r.member_id = m.id AND r.org_id = g.org_id AND (s.group_id = g.id OR s.group_id IS NULL)
+WHERE g.org_id = @org_id AND g.class_id = @class_id
+GROUP BY g.id, g.kind, g.name
+ORDER BY g.kind, g.name, g.id
+LIMIT 200;
+
+-- The absence trend: the latest closed sessions (of a group, with the
+-- whole class's), with their absences and records.
+-- name: AbsenceTrend :many
+SELECT s.id, s.opened_at, coalesce(g.name, '')::text AS group_name,
+       (SELECT count(*) FROM attendance_records r WHERE r.session_id = s.id AND r.org_id = s.org_id AND r.status = 'absent')::int AS absent,
+       (SELECT count(*) FROM attendance_records r WHERE r.session_id = s.id AND r.org_id = s.org_id AND r.status <> 'excused')::int AS counted
+FROM attendance_sessions s
+LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
+WHERE s.org_id = @org_id AND s.class_id = @class_id AND s.status = 'closed'
+  AND (sqlc.narg(group_id)::uuid IS NULL OR s.group_id = sqlc.narg(group_id)::uuid OR s.group_id IS NULL)
+ORDER BY s.opened_at DESC, s.id DESC
+LIMIT 30;
