@@ -48,7 +48,12 @@ export const marksQuery = (classId: string, memberId: string) =>
       (await api.get<{ marks: Mark[]; next: string }>(`${base(classId)}?member_id=${encodeURIComponent(memberId)}`, { signal })).marks,
   })
 
-const refresh = (qc: QueryClient, classId: string) => qc.invalidateQueries({ queryKey: participationKeys.all(classId) })
+// The marks, and the student page's totals (M1-T20).
+const refresh = (qc: QueryClient, classId: string) =>
+  Promise.all([
+    qc.invalidateQueries({ queryKey: participationKeys.all(classId) }),
+    qc.invalidateQueries({ queryKey: ['classes', 'member', classId] }),
+  ])
 
 export async function addMark(
   qc: QueryClient,

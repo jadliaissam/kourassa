@@ -9,9 +9,11 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 )
 
 type details struct {
@@ -46,6 +48,7 @@ func TestMemberDetails(t *testing.T) {
 	}
 	class := newClass("L3")
 	td1 := f.group(t, w.ProfA, class, "td", "TD1")
+	tp1 := f.group(t, w.ProfA, class, "tp", "TD1") // the same name, another kind
 	st := w.StudentA
 	member := f.member(t, w.A.Org.ID, class, st.ID)
 	ex := func(sql string, args ...any) {
@@ -78,6 +81,8 @@ func TestMemberDetails(t *testing.T) {
 	record(s2, "absent", "auto_close")
 	s3 := session("closed", &td1.ID, base.Add(48*time.Hour))
 	record(s3, "excused", "manual")
+	s5 := session("closed", &tp1.ID, base.Add(60*time.Hour))
+	record(s5, "absent", "auto_close")
 	s4 := session("open", &td1.ID, time.Now())
 	record(s4, "present", "code")
 	note := "secret-note-" + uuid.NewString()[:8]
@@ -92,14 +97,18 @@ func TestMemberDetails(t *testing.T) {
 	}
 	// Closed sessions: present (TD1), absent (whole class), excused (left
 	// out); the open one does not count yet.
-	if len(d.Attendance.Records) != 4 || d.Attendance.Records[0].SessionID != s4 || *d.Attendance.Rate != 0.5 {
+	// present (TD1), absent (whole class), excused (left out), absent (TP)
+	// and the open one: 1 came of 3.
+	if len(d.Attendance.Records) != 5 || d.Attendance.Records[0].SessionID != s4 || *d.Attendance.Rate != 0.333 {
 		t.Errorf("attendance: %+v", d.Attendance)
 	}
-	rates := map[string]*float64{}
+	// Per group, with the whole class's sessions (M1-T19); two groups named
+	// alike stay apart.
+	rates := map[uuid.UUID]*float64{}
 	for _, g := range d.Attendance.Groups {
-		rates[g.GroupName] = g.Rate
+		rates[g.GroupID] = g.Rate
 	}
-	if *rates["TD1"] != 1 || *rates[""] != 0 {
+	if len(rates) != 2 || *rates[td1.ID] != 0.5 || *rates[tp1.ID] != 0 {
 		t.Errorf("group rates: %+v", d.Attendance.Groups)
 	}
 	if d.Participation.Plus != 2 || d.Participation.Minus != 1 || d.Participation.Net != 1 || d.Note != nil {
@@ -133,6 +142,21 @@ func TestMemberDetails(t *testing.T) {
 	// Access.
 	if rec := f.do("GET", path, "", w.ProfB); rec.Code != http.StatusNotFound {
 		t.Errorf("other org: %d", rec.Code)
+	}
+	prof2, err := dbq.New(f.owner).CreateAccount(ctx, dbq.CreateAccountParams{ID: db.NewID(), Kind: db.RoleProfessor, Email: "p2@details.test", DisplayName: "P2"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ex(`INSERT INTO org_memberships (org_id, professor_id) VALUES ($1, $2)`, w.A.Org.ID, prof2.ID)
+	s2c, _, err := f.authn.StartSession(ctx, prof2, auth.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p2 := &http.Cookie{Name: auth.CookieName, Value: s2c.Token}
+	for _, r := range []struct{ method, path, body string }{{"GET", path, ""}, {"PUT", path + "/note", `{"body":"x"}`}} {
+		if rec := f.do(r.method, r.path, r.body, p2); rec.Code != http.StatusNotFound {
+			t.Errorf("same-org professor %s: %d", r.method, rec.Code)
+		}
 	}
 	if rec := f.do("GET", "/app/classes/"+class.String()+"/members/"+uuid.NewString(), "", w.ProfA); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown member: %d", rec.Code)

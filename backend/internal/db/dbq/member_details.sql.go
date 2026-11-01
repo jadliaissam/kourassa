@@ -118,7 +118,7 @@ func (q *Queries) MemberAttendance(ctx context.Context, arg MemberAttendancePara
 
 const memberDetails = `-- name: MemberDetails :one
 
-SELECT m.id AS member_id, m.status, m.joined_at, a.display_name, a.email, a.phone,
+SELECT m.id AS member_id, m.status, m.joined_at, a.display_name, a.email,
        p.institutional_id, p.institutional_id_confirmed_at, p.institutional_email, p.institutional_email_verified_at,
        EXISTS (SELECT 1 FROM roster_entries e WHERE e.claimed_by = m.id AND e.org_id = m.org_id AND e.class_id = m.class_id AND e.state = 'active')::boolean AS roster_matched
 FROM class_members m
@@ -139,7 +139,6 @@ type MemberDetailsRow struct {
 	JoinedAt                     time.Time
 	DisplayName                  string
 	Email                        string
-	Phone                        *string
 	InstitutionalID              *string
 	InstitutionalIDConfirmedAt   *time.Time
 	InstitutionalEmail           *string
@@ -158,7 +157,6 @@ func (q *Queries) MemberDetails(ctx context.Context, arg MemberDetailsParams) (M
 		&i.JoinedAt,
 		&i.DisplayName,
 		&i.Email,
-		&i.Phone,
 		&i.InstitutionalID,
 		&i.InstitutionalIDConfirmedAt,
 		&i.InstitutionalEmail,
@@ -227,6 +225,60 @@ func (q *Queries) MemberParticipationTotals(ctx context.Context, arg MemberParti
 	var i MemberParticipationTotalsRow
 	err := row.Scan(&i.Plus, &i.Minus)
 	return i, err
+}
+
+const memberRates = `-- name: MemberRates :many
+SELECT s.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind,
+       count(*) FILTER (WHERE r.status IN ('present', 'late'))::int AS came,
+       count(*) FILTER (WHERE r.status = 'absent')::int AS absent
+FROM attendance_records r
+JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id AND s.status = 'closed'
+LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
+WHERE r.member_id = $1 AND r.org_id = $2 AND r.class_id = $3
+GROUP BY s.group_id, g.name, g.kind
+ORDER BY g.kind NULLS FIRST, g.name
+`
+
+type MemberRatesParams struct {
+	MemberID uuid.UUID
+	OrgID    uuid.UUID
+	ClassID  uuid.UUID
+}
+
+type MemberRatesRow struct {
+	GroupID   *uuid.UUID
+	GroupName string
+	GroupKind string
+	Came      int32
+	Absent    int32
+}
+
+// The student's counts at closed sessions, per session group (NULL: the
+// whole class), for the page's rates (as M1-T19).
+func (q *Queries) MemberRates(ctx context.Context, arg MemberRatesParams) ([]MemberRatesRow, error) {
+	rows, err := q.db.Query(ctx, memberRates, arg.MemberID, arg.OrgID, arg.ClassID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MemberRatesRow
+	for rows.Next() {
+		var i MemberRatesRow
+		if err := rows.Scan(
+			&i.GroupID,
+			&i.GroupName,
+			&i.GroupKind,
+			&i.Came,
+			&i.Absent,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const upsertMemberNote = `-- name: UpsertMemberNote :one

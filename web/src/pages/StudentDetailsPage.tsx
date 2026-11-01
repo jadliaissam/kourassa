@@ -14,7 +14,8 @@ import { EmptyState } from '../ui/EmptyState'
 import { SkeletonText } from '../ui/Skeleton'
 import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
-import { memberDetailsKey, memberDetailsQuery, NOTE_MAX, saveNote, type MemberDetails } from '../workspace/member-details-api'
+import { memberDetailsQuery, NOTE_MAX, saveNote, type MemberDetails } from '../workspace/member-details-api'
+import { marksQuery } from '../workspace/participation-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { ParticipationModal } from './ParticipationModal'
 
@@ -55,7 +56,6 @@ function Details({ classId, d }: { classId: string; d: MemberDetails }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const rate = useRate()
-  const qc = useQueryClient()
   const m = d.member
   const [marking, setMarking] = useState<{ id: string; name: string } | null>(null)
   return (
@@ -81,7 +81,6 @@ function Details({ classId, d }: { classId: string; d: MemberDetails }) {
                 [
                   ['id', m.institutional_id ? `${m.institutional_id} · ${t(m.institutional_id_confirmed ? 'details.confirmed' : 'details.unconfirmed')}` : '–'],
                   ['instEmail', m.institutional_email ?? '–'],
-                  ['phone', m.phone ?? '–'],
                   ['groups', m.groups.length ? m.groups.map((g) => `${t(`students.kind.${g.kind}`)} ${g.name}`).join(', ') : '–'],
                   ['roster', t(m.roster_matched ? 'details.rosterMatched' : 'details.rosterNone')],
                   ['joined', fmt.date(m.joined_at, 'long')],
@@ -91,7 +90,7 @@ function Details({ classId, d }: { classId: string; d: MemberDetails }) {
                   <dt data-testid={`student-details-${k}-label`} className="text-fg-muted">
                     {t(`details.field.${k}`)}
                   </dt>
-                  <dd data-testid={`student-details-${k}-value`} className="break-words" dir={k === 'instEmail' || k === 'phone' ? 'ltr' : undefined}>
+                  <dd data-testid={`student-details-${k}-value`} className="break-words" dir={k === 'instEmail' ? 'ltr' : undefined}>
                     {v}
                   </dd>
                 </div>
@@ -103,9 +102,11 @@ function Details({ classId, d }: { classId: string; d: MemberDetails }) {
               <h2 data-testid="student-details-participation-title" id="student-details-participation-title" className="text-base font-semibold">
                 {t('details.participation')}
               </h2>
-              <Button testId="student-details-participation-open" size="sm" variant="secondary" onClick={() => setMarking({ id: m.member_id, name: m.name })}>
-                {t('details.giveMark')}
-              </Button>
+              {m.status === 'active' && (
+                <Button testId="student-details-participation-open" size="sm" variant="secondary" onClick={() => setMarking({ id: m.member_id, name: m.name })}>
+                  {t('details.giveMark')}
+                </Button>
+              )}
             </div>
             <p data-testid="student-details-participation-totals" className="text-sm">
               <bdi data-testid="student-details-participation-net" dir="ltr" className="text-2xl font-semibold tabular-nums">
@@ -115,8 +116,9 @@ function Details({ classId, d }: { classId: string; d: MemberDetails }) {
                 {t('details.split', { plus: d.participation.plus, minus: d.participation.minus })}
               </span>
             </p>
+            <LatestMarks classId={classId} memberId={m.member_id} />
           </section>
-          <NoteSection classId={classId} memberId={m.member_id} note={d.note} />
+          <NoteSection key={d.note?.updated_at ?? 'none'} classId={classId} memberId={m.member_id} note={d.note} />
           <section data-testid="student-details-grades" aria-labelledby="student-details-grades-title" className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
             <h2 data-testid="student-details-grades-title" id="student-details-grades-title" className="text-base font-semibold">
               {t('details.grades')}
@@ -140,9 +142,9 @@ function Details({ classId, d }: { classId: string; d: MemberDetails }) {
               </dd>
             </div>
             {d.attendance.groups.map((g, i) => (
-              <div key={i} data-testid={`student-details-rate-${i}`} className="rounded-xl border border-border px-3 py-2">
+              <div key={g.group_id} data-testid={`student-details-rate-${i}`} className="rounded-xl border border-border px-3 py-2">
                 <dt data-testid={`student-details-rate-${i}-label`} className="text-xs text-fg-muted">
-                  {g.group_name ? `${t(`students.kind.${g.group_kind as 'cours' | 'td' | 'tp'}`)} ${g.group_name}` : t('attendance.wholeClass')}
+                  {`${t(`students.kind.${g.group_kind as 'cours' | 'td' | 'tp'}`)} ${g.group_name}`}
                 </dt>
                 <dd data-testid={`student-details-rate-${i}-value`} className="text-lg font-semibold tabular-nums">
                   {rate(g.rate)}
@@ -179,12 +181,35 @@ function Details({ classId, d }: { classId: string; d: MemberDetails }) {
       <ParticipationModal
         classId={classId}
         member={marking}
-        onClose={() => {
-          setMarking(null)
-          void qc.invalidateQueries({ queryKey: memberDetailsKey(classId, m.member_id) })
-        }}
+        onClose={() => setMarking(null)}
       />
     </>
+  )
+}
+
+/** The latest marks (the page shows 5; the dialog has the history with delete). */
+function LatestMarks({ classId, memberId }: { classId: string; memberId: string }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const marks = useQuery(marksQuery(classId, memberId)).data ?? []
+  if (marks.length === 0) return null
+  return (
+    <ul data-testid="student-details-marks" className="mt-3 flex flex-col gap-1 text-sm">
+      {marks.slice(0, 5).map((mk) => (
+        <li key={mk.id} data-testid={`student-details-mark-${mk.id}`} className="flex flex-wrap items-baseline gap-2">
+          <bdi data-testid={`student-details-mark-${mk.id}-value`} dir="ltr" className={mk.value === 1 ? 'font-semibold text-success-fg' : 'font-semibold text-danger-fg'}>
+            {mk.value === 1 ? '+1' : '−1'}
+          </bdi>
+          <span data-testid={`student-details-mark-${mk.id}-text`}>
+            {mk.tag ? t(`participation.tag.${mk.tag}`) : ''}
+            {mk.note ? `${mk.tag ? ' · ' : ''}${mk.note}` : ''}
+          </span>
+          <span data-testid={`student-details-mark-${mk.id}-when`} className="text-xs text-fg-muted">
+            {fmt.dateTime(mk.created_at)}
+          </span>
+        </li>
+      ))}
+    </ul>
   )
 }
 

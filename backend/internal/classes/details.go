@@ -42,11 +42,13 @@ type MemberRecord struct {
 	CorrectionReason *string    `json:"correction_reason"`
 }
 
-// GroupRate is the student's rate at one group's sessions ("" whole class).
+// GroupRate is the student's rate at one group's closed sessions and the
+// whole class's (M1-T19's definition).
 type GroupRate struct {
-	GroupName string   `json:"group_name"`
-	GroupKind string   `json:"group_kind"`
-	Rate      *float64 `json:"rate"`
+	GroupID   uuid.UUID `json:"group_id"`
+	GroupName string    `json:"group_name"`
+	GroupKind string    `json:"group_kind"`
+	Rate      *float64  `json:"rate"`
 }
 
 // rate is (present+late)/(present+late+absent), as M1-T19's.
@@ -89,37 +91,27 @@ func (s *Service) memberDetails(w http.ResponseWriter, r *http.Request, a auth.A
 		return err
 	}
 	records := make([]MemberRecord, 0, len(recs))
-	type tally struct {
-		kind         string
-		came, absent int
-	}
-	byGroup := map[string]*tally{}
-	var order []string
-	came, absent := 0, 0
 	for _, x := range recs {
 		records = append(records, MemberRecord{x.SessionID, x.OpenedAt, x.SessionStatus, x.GroupName, x.GroupKind, x.Status, x.Source, x.CheckedInAt, x.CorrectionReason})
-		if x.SessionStatus != "closed" {
-			continue // an open session counts at its close (M1-T19)
-		}
-		t, ok := byGroup[x.GroupName]
-		if !ok {
-			t = &tally{kind: x.GroupKind}
-			byGroup[x.GroupName] = t
-			order = append(order, x.GroupName)
-		}
-		switch x.Status {
-		case "present", "late":
-			t.came++
-			came++
-		case "absent":
-			t.absent++
-			absent++
+	}
+	// Rates over closed sessions (an open one counts at its close), counted
+	// in SQL (not capped like the history).
+	counts, err := q.MemberRates(ctx, dbq.MemberRatesParams{MemberID: m.MemberID, OrgID: c.OrgID, ClassID: c.ID})
+	if err != nil {
+		return err
+	}
+	var came, absent, wholeCame, wholeAbsent int32
+	for _, x := range counts {
+		came, absent = came+x.Came, absent+x.Absent
+		if x.GroupID == nil {
+			wholeCame, wholeAbsent = x.Came, x.Absent
 		}
 	}
-	rates := make([]GroupRate, 0, len(order))
-	for _, name := range order {
-		t := byGroup[name]
-		rates = append(rates, GroupRate{name, t.kind, rate(t.came, t.absent)})
+	rates := make([]GroupRate, 0, len(counts))
+	for _, x := range counts {
+		if x.GroupID != nil {
+			rates = append(rates, GroupRate{*x.GroupID, x.GroupName, x.GroupKind, rate(int(x.Came+wholeCame), int(x.Absent+wholeAbsent))})
+		}
 	}
 	pt, err := q.MemberParticipationTotals(ctx, dbq.MemberParticipationTotalsParams{MemberID: m.MemberID, OrgID: c.OrgID, ClassID: c.ID})
 	if err != nil {
@@ -134,11 +126,11 @@ func (s *Service) memberDetails(w http.ResponseWriter, r *http.Request, a auth.A
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string]any{
 		"member": map[string]any{
-			"member_id": m.MemberID, "name": m.DisplayName, "email": m.Email, "phone": m.Phone, "status": m.Status, "joined_at": m.JoinedAt,
+			"member_id": m.MemberID, "name": m.DisplayName, "email": m.Email, "status": m.Status, "joined_at": m.JoinedAt,
 			"institutional_id": m.InstitutionalID, "institutional_id_confirmed": m.InstitutionalIDConfirmedAt != nil,
 			"institutional_email": verifiedEmail(m), "roster_matched": m.RosterMatched, "groups": gs,
 		},
-		"attendance":    map[string]any{"rate": rate(came, absent), "groups": rates, "records": records},
+		"attendance":    map[string]any{"rate": rate(int(came), int(absent)), "groups": rates, "records": records},
 		"participation": map[string]any{"plus": pt.Plus, "minus": pt.Minus, "net": pt.Plus - pt.Minus},
 		"note":          note,
 	})
@@ -185,6 +177,7 @@ func (s *Service) setNote(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 		}
 		return httpx.JSON(w, http.StatusOK, map[string]any{"note": nil})
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	n, err := q.UpsertMemberNote(ctx, dbq.UpsertMemberNoteParams{MemberID: mid, OrgID: c.OrgID, ClassID: c.ID, Body: body, UpdatedBy: a.AccountID})
 	if err != nil {
 		return err

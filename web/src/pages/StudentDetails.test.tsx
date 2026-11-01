@@ -10,13 +10,13 @@ import type { MemberDetails } from '../workspace/member-details-api'
 const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
 const D: MemberDetails = {
   member: {
-    member_id: 'm1', name: 'Amina Benali', email: 'amina@etu.test', phone: '0612345678', status: 'active', joined_at: '2026-01-10T10:00:00Z',
+    member_id: 'm1', name: 'Amina Benali', email: 'amina@etu.test', status: 'active', joined_at: '2026-01-10T10:00:00Z',
     institutional_id: 'R130045', institutional_id_confirmed: true, institutional_email: 'amina@uni.test', roster_matched: true,
     groups: [{ id: 'td1', kind: 'td', name: 'TD1' }],
   },
   attendance: {
     rate: 0.5,
-    groups: [{ group_name: 'TD1', group_kind: 'td', rate: 1 }, { group_name: '', group_kind: '', rate: 0 }],
+    groups: [{ group_id: 'td1', group_name: 'TD1', group_kind: 'td', rate: 0.5 }, { group_id: 'tp1', group_name: 'TD1', group_kind: 'tp', rate: 0 }],
     records: [
       { session_id: 's2', opened_at: '2026-01-16T09:00:00Z', session_status: 'closed', group_name: '', group_kind: '', status: 'excused', source: 'manual', checked_in_at: null, correction_reason: 'Certificat' },
       { session_id: 's1', opened_at: '2026-01-15T09:00:00Z', session_status: 'closed', group_name: 'TD1', group_kind: 'td', status: 'present', source: 'qr', checked_in_at: '2026-01-15T09:02:00Z', correction_reason: null },
@@ -39,7 +39,8 @@ test('identity, attendance with rates, participation and the private note', asyn
         notes.push(b)
         return json(200, { note: { body: b.body.trim(), updated_at: '2026-01-17T10:00:00Z' } })
       },
-      'GET /app/classes/k/participation': () => json(200, { marks: [], next: '' }),
+      'GET /app/classes/k/participation': () =>
+        json(200, { marks: [{ id: 'p0', member_id: 'm1', session_id: null, value: -1, tag: 'phone', note: 'Encore', created_at: '2026-01-14T10:00:00Z' }], next: '' }),
       'GET /app/classes/k/participation/totals': () => json(200, { totals: [] }),
       'POST /app/classes/k/participation': (init) => {
         marks.push(JSON.parse(String(init?.body)))
@@ -54,10 +55,15 @@ test('identity, attendance with rates, participation and the private note', asyn
   expect(screen.getByTestId('student-details-groups-value')).toHaveTextContent('TD TD1')
   expect(screen.getByTestId('student-details-roster-value')).toHaveTextContent('Rapproché')
   expect(screen.getByTestId('student-details-rate-value')).toHaveTextContent(/50\s?%/)
-  expect(screen.getByTestId('student-details-rate-1-label')).toHaveTextContent('Toute la classe')
+  // Two groups named alike stay apart.
+  expect(screen.getByTestId('student-details-rate-0-label')).toHaveTextContent('TD TD1')
+  expect(screen.getByTestId('student-details-rate-1-label')).toHaveTextContent('TP TD1')
+  expect(screen.queryByTestId('student-details-phone')).not.toBeInTheDocument()
   expect(screen.getByTestId('student-details-record-s2-reason')).toHaveTextContent('Motif : Certificat')
   expect(screen.getByTestId('student-details-participation-net')).toHaveTextContent('+1')
   expect(screen.getByTestId('student-details-participation-split')).toHaveTextContent('(+2 / −1)')
+  // The latest marks, on the page.
+  expect(await screen.findByTestId('student-details-mark-p0-text')).toHaveTextContent('Téléphone · Encore')
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 

@@ -8,7 +8,6 @@ export interface MemberDetails {
     member_id: string
     name: string
     email: string
-    phone: string | null
     status: 'pending' | 'active' | 'removed' | 'rejected'
     joined_at: string
     institutional_id: string | null
@@ -19,7 +18,8 @@ export interface MemberDetails {
   }
   attendance: {
     rate: number | null
-    groups: { group_name: string; group_kind: string; rate: number | null }[]
+    /** Each group's rate over its closed sessions and the whole class's (as M1-T19). */
+    groups: { group_id: string; group_name: string; group_kind: string; rate: number | null }[]
     records: {
       session_id: string
       opened_at: string

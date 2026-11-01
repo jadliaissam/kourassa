@@ -2,7 +2,7 @@
 -- carries the org.
 
 -- name: MemberDetails :one
-SELECT m.id AS member_id, m.status, m.joined_at, a.display_name, a.email, a.phone,
+SELECT m.id AS member_id, m.status, m.joined_at, a.display_name, a.email,
        p.institutional_id, p.institutional_id_confirmed_at, p.institutional_email, p.institutional_email_verified_at,
        EXISTS (SELECT 1 FROM roster_entries e WHERE e.claimed_by = m.id AND e.org_id = m.org_id AND e.class_id = m.class_id AND e.state = 'active')::boolean AS roster_matched
 FROM class_members m
@@ -42,3 +42,16 @@ RETURNING *;
 
 -- name: DeleteMemberNote :execrows
 DELETE FROM member_notes WHERE member_id = @member_id AND org_id = @org_id AND class_id = @class_id;
+
+-- The student's counts at closed sessions, per session group (NULL: the
+-- whole class), for the page's rates (as M1-T19).
+-- name: MemberRates :many
+SELECT s.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind,
+       count(*) FILTER (WHERE r.status IN ('present', 'late'))::int AS came,
+       count(*) FILTER (WHERE r.status = 'absent')::int AS absent
+FROM attendance_records r
+JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id AND s.status = 'closed'
+LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
+WHERE r.member_id = @member_id AND r.org_id = @org_id AND r.class_id = @class_id
+GROUP BY s.group_id, g.name, g.kind
+ORDER BY g.kind NULLS FIRST, g.name;
