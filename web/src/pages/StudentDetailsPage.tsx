@@ -1,0 +1,258 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { getRouteApi } from '@tanstack/react-router'
+import { useState, type FormEvent } from 'react'
+import { BackLink, FormError } from '../admin/period-ui'
+import { isApiError } from '../api/client'
+import { errorMessageKey } from '../api/messages'
+import { useRate } from '../attendance/rate'
+import { useI18n } from '../i18n/i18n-context'
+import { useFormat } from '../i18n/time-zone'
+import { PageHeader } from '../layouts/PageHeader'
+import { Badge } from '../ui/Badge'
+import { Button } from '../ui/Button'
+import { EmptyState } from '../ui/EmptyState'
+import { SkeletonText } from '../ui/Skeleton'
+import { Textarea } from '../ui/Textarea'
+import { useToast } from '../ui/toast-context'
+import { memberDetailsQuery, NOTE_MAX, saveNote, type MemberDetails } from '../workspace/member-details-api'
+import { marksQuery } from '../workspace/participation-api'
+import { ProfessorShell } from '../workspace/ProfessorShell'
+import { ParticipationModal } from './ParticipationModal'
+
+// The professor's page for one student of a class (M1-T20): identity and
+// profile, attendance with rates, participation (net, history, +/− without a
+// session) and a private note. Grades come with M3. Spec:
+// docs/specs/class-members.md.
+
+const route = getRouteApi('/workspace/$orgId/classes/$classId/students/$memberId')
+
+const TONE = { present: 'success', late: 'warning', absent: 'danger', excused: 'brand' } as const
+
+export function StudentDetailsPage() {
+  const { t } = useI18n()
+  const { orgId, classId, memberId } = route.useParams()
+  const details = useQuery(memberDetailsQuery(classId, memberId))
+  return (
+    <ProfessorShell orgId={orgId} active="classes">
+      <BackLink testId="student-details-back" to="/workspace/$orgId/classes/$classId" params={{ orgId, classId }} search={{ tab: 'students' }}>
+        {t('details.back')}
+      </BackLink>
+      {details.isPending ? (
+        <SkeletonText testId="student-details-loading" lines={6} />
+      ) : details.isError ? (
+        isApiError(details.error) && details.error.status === 404 ? (
+          <EmptyState testId="student-details-missing" icon="me" title={t('details.missing')} />
+        ) : (
+          <FormError testId="student-details-error" message={t(errorMessageKey(details.error))} />
+        )
+      ) : (
+        <Details classId={classId} d={details.data} />
+      )}
+    </ProfessorShell>
+  )
+}
+
+function Details({ classId, d }: { classId: string; d: MemberDetails }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const rate = useRate()
+  const m = d.member
+  const [marking, setMarking] = useState<{ id: string; name: string } | null>(null)
+  return (
+    <>
+      <PageHeader
+        testId="student-details-header"
+        title={m.name}
+        description={m.email}
+        actions={
+          <Badge testId="student-details-status" tone={m.status === 'active' ? 'success' : 'warning'}>
+            {t(`details.status.${m.status}`)}
+          </Badge>
+        }
+      />
+      <div data-testid="student-details-grid" className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
+        <div data-testid="student-details-side" className="flex flex-col gap-6">
+          <section data-testid="student-details-identity" aria-labelledby="student-details-identity-title" className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
+            <h2 data-testid="student-details-identity-title" id="student-details-identity-title" className="mb-3 text-base font-semibold">
+              {t('details.identity')}
+            </h2>
+            <dl data-testid="student-details-identity-list" className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
+              {(
+                [
+                  ['id', m.institutional_id ? `${m.institutional_id} · ${t(m.institutional_id_confirmed ? 'details.confirmed' : 'details.unconfirmed')}` : '–'],
+                  ['instEmail', m.institutional_email ?? '–'],
+                  ['groups', m.groups.length ? m.groups.map((g) => `${t(`students.kind.${g.kind}`)} ${g.name}`).join(', ') : '–'],
+                  ['roster', t(m.roster_matched ? 'details.rosterMatched' : 'details.rosterNone')],
+                  ['joined', fmt.date(m.joined_at, 'long')],
+                ] as const
+              ).map(([k, v]) => (
+                <div key={k} data-testid={`student-details-${k}`} className="contents">
+                  <dt data-testid={`student-details-${k}-label`} className="text-fg-muted">
+                    {t(`details.field.${k}`)}
+                  </dt>
+                  <dd data-testid={`student-details-${k}-value`} className="break-words" dir={k === 'instEmail' ? 'ltr' : undefined}>
+                    {v}
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </section>
+          <section data-testid="student-details-participation" aria-labelledby="student-details-participation-title" className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
+            <div data-testid="student-details-participation-head" className="mb-2 flex items-center justify-between gap-2">
+              <h2 data-testid="student-details-participation-title" id="student-details-participation-title" className="text-base font-semibold">
+                {t('details.participation')}
+              </h2>
+              {m.status === 'active' && (
+                <Button testId="student-details-participation-open" size="sm" variant="secondary" onClick={() => setMarking({ id: m.member_id, name: m.name })}>
+                  {t('details.giveMark')}
+                </Button>
+              )}
+            </div>
+            <p data-testid="student-details-participation-totals" className="text-sm">
+              <bdi data-testid="student-details-participation-net" dir="ltr" className="text-2xl font-semibold tabular-nums">
+                {d.participation.net > 0 ? `+${d.participation.net}` : d.participation.net < 0 ? `−${-d.participation.net}` : '0'}
+              </bdi>{' '}
+              <span data-testid="student-details-participation-split" className="text-fg-muted">
+                {t('details.split', { plus: d.participation.plus, minus: d.participation.minus })}
+              </span>
+            </p>
+            <LatestMarks classId={classId} memberId={m.member_id} />
+          </section>
+          <NoteSection key={d.note?.updated_at ?? 'none'} classId={classId} memberId={m.member_id} note={d.note} />
+          <section data-testid="student-details-grades" aria-labelledby="student-details-grades-title" className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
+            <h2 data-testid="student-details-grades-title" id="student-details-grades-title" className="text-base font-semibold">
+              {t('details.grades')}
+            </h2>
+            <p data-testid="student-details-grades-soon" className="text-sm text-fg-muted">
+              {t('studentClass.soon')}
+            </p>
+          </section>
+        </div>
+        <section data-testid="student-details-attendance" aria-labelledby="student-details-attendance-title" className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
+          <h2 data-testid="student-details-attendance-title" id="student-details-attendance-title" className="mb-3 text-base font-semibold">
+            {t('details.attendance')}
+          </h2>
+          <dl data-testid="student-details-rates" className="mb-4 flex flex-wrap gap-3">
+            <div data-testid="student-details-rate" className="rounded-xl bg-surface-muted px-3 py-2">
+              <dt data-testid="student-details-rate-label" className="text-xs text-fg-muted">
+                {t('details.rate')}
+              </dt>
+              <dd data-testid="student-details-rate-value" className="text-xl font-semibold tabular-nums">
+                {rate(d.attendance.rate)}
+              </dd>
+            </div>
+            {d.attendance.groups.map((g, i) => (
+              <div key={g.group_id} data-testid={`student-details-rate-${i}`} className="rounded-xl border border-border px-3 py-2">
+                <dt data-testid={`student-details-rate-${i}-label`} className="text-xs text-fg-muted">
+                  {`${t(`students.kind.${g.group_kind as 'cours' | 'td' | 'tp'}`)} ${g.group_name}`}
+                </dt>
+                <dd data-testid={`student-details-rate-${i}-value`} className="text-lg font-semibold tabular-nums">
+                  {rate(g.rate)}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          {d.attendance.records.length === 0 ? (
+            <p data-testid="student-details-records-empty" className="text-sm text-fg-muted">
+              {t('details.noRecords')}
+            </p>
+          ) : (
+            <ul data-testid="student-details-records" className="flex flex-col divide-y divide-border">
+              {d.attendance.records.map((r) => (
+                <li key={r.session_id} data-testid={`student-details-record-${r.session_id}`} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                  <span data-testid={`student-details-record-${r.session_id}-when`}>
+                    {fmt.dateTime(r.opened_at)} · {r.group_name || t('attendance.wholeClass')}
+                    {r.correction_reason && (
+                      <span data-testid={`student-details-record-${r.session_id}-reason`} className="block text-xs text-fg-muted">
+                        {t('details.reason', { reason: r.correction_reason })}
+                      </span>
+                    )}
+                  </span>
+                  <Badge testId={`student-details-record-${r.session_id}-status`} tone={TONE[r.status]}>
+                    {t(`checkIn.status.${r.status}`)}
+                    {r.session_status === 'open' && ` · ${t('attendance.status.open')}`}
+                  </Badge>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+      </div>
+      <ParticipationModal
+        classId={classId}
+        member={marking}
+        onClose={() => setMarking(null)}
+      />
+    </>
+  )
+}
+
+/** The latest marks (the page shows 5; the dialog has the history with delete). */
+function LatestMarks({ classId, memberId }: { classId: string; memberId: string }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const marks = useQuery(marksQuery(classId, memberId)).data ?? []
+  if (marks.length === 0) return null
+  return (
+    <ul data-testid="student-details-marks" className="mt-3 flex flex-col gap-1 text-sm">
+      {marks.slice(0, 5).map((mk) => (
+        <li key={mk.id} data-testid={`student-details-mark-${mk.id}`} className="flex flex-wrap items-baseline gap-2">
+          <bdi data-testid={`student-details-mark-${mk.id}-value`} dir="ltr" className={mk.value === 1 ? 'font-semibold text-success-fg' : 'font-semibold text-danger-fg'}>
+            {mk.value === 1 ? '+1' : '−1'}
+          </bdi>
+          <span data-testid={`student-details-mark-${mk.id}-text`}>
+            {mk.tag ? t(`participation.tag.${mk.tag}`) : ''}
+            {mk.note ? `${mk.tag ? ' · ' : ''}${mk.note}` : ''}
+          </span>
+          <span data-testid={`student-details-mark-${mk.id}-when`} className="text-xs text-fg-muted">
+            {fmt.dateTime(mk.created_at)}
+          </span>
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+function NoteSection({ classId, memberId, note }: { classId: string; memberId: string; note: MemberDetails['note'] }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const [body, setBody] = useState(note?.body ?? '')
+  const save = useMutation({
+    mutationFn: () => saveNote(qc, classId, memberId, body),
+    onSuccess: () => toast.push({ kind: 'success', message: t('details.noteSaved') }),
+  })
+  const changed = body.trim() !== (note?.body ?? '')
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (changed && !save.isPending) save.mutate()
+  }
+  return (
+    <section data-testid="student-details-note" aria-labelledby="student-details-note-title" className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
+      <h2 data-testid="student-details-note-title" id="student-details-note-title" className="text-base font-semibold">
+        {t('details.note')}
+      </h2>
+      <p data-testid="student-details-note-hint" className="mb-3 text-xs text-fg-muted">
+        {t('details.noteHint')}
+      </p>
+      <form data-testid="student-details-note-form" onSubmit={submit} className="flex flex-col gap-3">
+        <Textarea
+          testId="student-details-note-body"
+          label={t('details.note')}
+          hint={note ? t('details.noteUpdated', { when: fmt.relative(note.updated_at) }) : t('details.noteMax', { max: NOTE_MAX })}
+          maxLength={NOTE_MAX}
+          rows={5}
+          value={body}
+          onChange={(e) => setBody(e.target.value)}
+        />
+        {save.isError && <FormError testId="student-details-note-error" message={t(errorMessageKey(save.error))} />}
+        <div data-testid="student-details-note-actions" className="flex justify-end">
+          <Button testId="student-details-note-save" type="submit" disabled={!changed} loading={save.isPending}>
+            {t('common.save')}
+          </Button>
+        </div>
+      </form>
+    </section>
+  )
+}

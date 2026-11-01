@@ -724,11 +724,14 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] A cell edit updates the counts live (same test).
 - Deviations (review): a closed session's empty cell is "not concerned"; table semantics; check-ins reach an open grid at the next refetch. Spec: `docs/specs/attendance.md` (History).
 
-**M1-T19 Stats + exports + printable sheet** · Depends: T18
+✅ **M1-T19 Stats + exports + printable sheet** · Depends: T18 — done 2026-11-01 (PR #85)
 - Scope:
   - Per-student totals and rate per group; class average on Overview; absence trend (hand-rolled SVG).
   - CSV/XLSX streaming export; print stylesheet for the sign-in sheet.
-- Accept: export columns match the grid; the print preview is readable in fr and ar.
+- Accept:
+  - [x] Export columns match the grid (`TestStatsAndExport`, CSV fr and XLSX ar).
+  - [x] The print preview is readable in fr and ar (e2e `students.spec.ts` in print media; screenshots checked).
+- Deviations (review): rates over closed sessions, a group's over its own and the whole class's sessions; CSV text never starts a formula; a cut export is flagged. Spec: `docs/specs/attendance.md` (Stats, exports and the sign-in sheet).
 
 **M1-T20 Student class details page (professor)** · Depends: T16, T18, T09
 - Scope:
