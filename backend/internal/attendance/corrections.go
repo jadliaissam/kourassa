@@ -3,6 +3,7 @@ package attendance
 import (
 	"errors"
 	"net/http"
+	"net/netip"
 	"slices"
 	"sort"
 	"strings"
@@ -101,7 +102,9 @@ func (s *Service) correct(w http.ResponseWriter, r *http.Request) error {
 			from = prev.Status
 		}
 		if err := audit.Org(ctx, q, a, c.OrgID, "attendance.record_corrected", "class", c.ID,
-			map[string]any{"session": x.ID, "member": m.ID, "from": from, "to": rec.Status, "reason": in.Reason}); err != nil {
+			// IDs and statuses only (ROADMAP 2.3): the reason, free text that
+			// can be health data, stays on the record.
+			map[string]any{"session": x.ID, "member": m.ID, "from": from, "to": rec.Status}); err != nil {
 			return err
 		}
 		session = x.ID
@@ -121,9 +124,10 @@ func (s *Service) correct(w http.ResponseWriter, r *http.Request) error {
 
 // Flag is one advisory signal on a session's check-ins.
 type Flag struct {
-	// Kind: same_device (two or more students checked in from one IP and
-	// browser), other_network (three or more from one IP other than the
-	// session's usual one), late_outlier (a check-in long after most).
+	// Kind: same_device (two or more students checked in from one browser),
+	// other_network (three or more from one network other than the room's,
+	// when one network clearly is the room's), late_outlier (a check-in long
+	// after most).
 	Kind    string       `json:"kind"`
 	Members []FlagMember `json:"members"`
 }
@@ -135,16 +139,33 @@ type FlagMember struct {
 }
 
 const (
-	// otherNetworkMin: students from one IP other than the usual one.
+	// otherNetworkMin: students from one network other than the room's.
 	otherNetworkMin = 3
+	// The room's network: the most common one, if it has at least this share
+	// of the check-ins (else no network stands out: mobile data, CGNAT).
+	roomNetworkShare = 0.5
 	// outlierAfter: a check-in this long after the median one is an outlier
 	// (with at least outlierMinCheckIns check-ins to judge).
 	outlierAfter       = 15 * time.Minute
 	outlierMinCheckIns = 5
 )
 
-// Flags computes the advisory flags from the check-ins in time order. The
-// IPs and user agents only group students: they are not returned.
+// network groups an address: itself for IPv4, its /64 for IPv6 (privacy
+// addresses change within a network).
+func network(ip netip.Addr) string {
+	if ip.Is4() || ip.Is4In6() {
+		return ip.Unmap().String()
+	}
+	p, err := ip.Prefix(64)
+	if err != nil {
+		return ip.String()
+	}
+	return p.String()
+}
+
+// Flags computes the advisory flags from the present and late check-ins in
+// time order. The devices and networks only group students: they are not
+// returned.
 func Flags(rows []dbq.SessionCheckInNotesRow) []Flag {
 	out := []Flag{}
 	member := func(r dbq.SessionCheckInNotesRow) FlagMember {
@@ -152,40 +173,42 @@ func Flags(rows []dbq.SessionCheckInNotesRow) []Flag {
 	}
 	byDevice := map[string][]FlagMember{}
 	var devices []string
-	byIP := map[string][]FlagMember{}
+	byNet := map[string][]FlagMember{}
+	withNet := 0
 	for _, r := range rows {
-		if r.Ip == "" {
-			continue
+		if len(r.Device) > 0 {
+			key := string(r.Device)
+			if _, ok := byDevice[key]; !ok {
+				devices = append(devices, key)
+			}
+			byDevice[key] = append(byDevice[key], member(r))
 		}
-		byIP[r.Ip] = append(byIP[r.Ip], member(r))
-		if r.UserAgent == "" {
-			continue
+		if r.Ip != nil {
+			n := network(*r.Ip)
+			byNet[n] = append(byNet[n], member(r))
+			withNet++
 		}
-		key := r.Ip + "\x00" + r.UserAgent
-		if _, ok := byDevice[key]; !ok {
-			devices = append(devices, key)
-		}
-		byDevice[key] = append(byDevice[key], member(r))
 	}
 	for _, d := range devices {
 		if len(byDevice[d]) >= 2 {
 			out = append(out, Flag{Kind: "same_device", Members: byDevice[d]})
 		}
 	}
-	// The usual network: the IP most check-ins came from.
-	ips := make([]string, 0, len(byIP))
-	for ip := range byIP {
-		ips = append(ips, ip)
+	nets := make([]string, 0, len(byNet))
+	for n := range byNet {
+		nets = append(nets, n)
 	}
-	sort.Slice(ips, func(i, j int) bool {
-		if len(byIP[ips[i]]) != len(byIP[ips[j]]) {
-			return len(byIP[ips[i]]) > len(byIP[ips[j]])
+	sort.Slice(nets, func(i, j int) bool {
+		if len(byNet[nets[i]]) != len(byNet[nets[j]]) {
+			return len(byNet[nets[i]]) > len(byNet[nets[j]])
 		}
-		return ips[i] < ips[j]
+		return nets[i] < nets[j]
 	})
-	for i, ip := range ips {
-		if i > 0 && len(byIP[ip]) >= otherNetworkMin {
-			out = append(out, Flag{Kind: "other_network", Members: byIP[ip]})
+	if len(nets) > 0 && float64(len(byNet[nets[0]])) >= roomNetworkShare*float64(withNet) {
+		for _, n := range nets[1:] {
+			if len(byNet[n]) >= otherNetworkMin {
+				out = append(out, Flag{Kind: "other_network", Members: byNet[n]})
+			}
 		}
 	}
 	if len(rows) >= outlierMinCheckIns {

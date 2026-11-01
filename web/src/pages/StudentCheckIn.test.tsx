@@ -55,7 +55,7 @@ test('the class page: no open session, then one opens live; the typed code check
   fireEvent.click(screen.getByTestId(`${panel}-submit`))
   await waitFor(() => expect(r.sockets.last.lastSent('attendance.check_in')).toBeDefined())
   const msg = r.sockets.last.lastSent('attendance.check_in')!
-  expect(msg.data).toEqual({ session_id: SID, code: 'K7P2QX' })
+  expect(msg.data).toEqual({ session_id: SID, code: 'K7P2QX', device: expect.stringMatching(/^[\w-]{16,64}$/) })
 
   sessions = [{ ...OPEN, check_in: { status: 'present', checked_in_at: DONE.checked_in_at, source: 'code' } }]
   act(() => r.sockets.last.receive({ type: 'ack', id: msg.id, ok: true, data: { check_in: DONE } }))
@@ -90,7 +90,7 @@ test('without a socket the check-in goes over REST; a late one is orange', async
   fireEvent.click(screen.getByTestId(`${card}-panel-submit`))
   expect(await screen.findByTestId('checkin-confirmation')).toHaveAttribute('data-status', 'late')
   expect(screen.getByTestId('checkin-confirmation-title')).toHaveTextContent('Enregistré en retard')
-  expect(posted).toEqual([{ session_id: SID, code: 'K7P2QX' }])
+  expect(posted).toEqual([{ session_id: SID, code: 'K7P2QX', device: expect.stringMatching(/^[\w-]{16,64}$/) }])
 })
 
 test('errors: a wrong code, an expired one, the throttle with its wait, and no connection with a retry', async () => {
@@ -148,7 +148,7 @@ test('the deep link, signed in: checks in with the token, drops it from the addr
   })
   const r = renderApp(`/c/${SID}#t=${TOKEN}`)
   expect(await screen.findByTestId('checkin-confirmation')).toHaveAttribute('data-status', 'present')
-  expect(posted).toEqual([{ session_id: SID, token: TOKEN }])
+  expect(posted).toEqual([{ session_id: SID, token: TOKEN, device: expect.stringMatching(/^[\w-]{16,64}$/) }])
   expect(r.app.router.state.location.hash).toBe('')
   fireEvent.click(screen.getByTestId('checkin-confirmation-dismiss'))
   expect(await screen.findByTestId('student-class-header-title')).toHaveTextContent('L3 Info')
@@ -182,7 +182,7 @@ test('the deep link, signed out: the token becomes a ticket, the login comes bac
   fireEvent.change(screen.getByTestId('login-password'), { target: { value: 'correct horse' } })
   fireEvent.click(screen.getByTestId('login-submit'))
   expect(await screen.findByTestId('checkin-confirmation', {}, { timeout: 3000 })).toBeInTheDocument()
-  expect(posted).toEqual([{ session_id: SID, ticket: '1730365200.mac' }])
+  expect(posted).toEqual([{ session_id: SID, ticket: '1730365200.mac', device: expect.stringMatching(/^[\w-]{16,64}$/) }])
   expect(peekTicket(SID)).toBeNull()
 })
 
@@ -238,4 +238,15 @@ test('the confirmation stays when the session closes meanwhile, and Esc dismisse
   })
   await waitFor(() => expect(screen.queryByTestId('checkin-confirmation')).not.toBeInTheDocument())
   expect(screen.getByTestId('student-attendance')).toHaveFocus()
+})
+
+test('a record the professor already set (excused) is shown as it stands, not "Présent"', async () => {
+  classBackend(() => [OPEN], { 'POST /app/attendance/check-in': () => json(200, { check_in: { ...DONE, status: 'excused', source: 'manual' } }) })
+  renderApp('/home/classes/k1')
+  const card = `student-attendance-session-${SID}`
+  fireEvent.click(await screen.findByTestId(`${card}-check-in`))
+  fireEvent.change(screen.getByTestId(`${card}-panel-code`), { target: { value: 'K7P2QX' } })
+  fireEvent.click(screen.getByTestId(`${card}-panel-submit`))
+  expect(await screen.findByTestId('checkin-confirmation')).toHaveAttribute('data-status', 'excused')
+  expect(screen.getByTestId('checkin-confirmation-title')).toHaveTextContent('fixée par l’enseignant : Excusé')
 })

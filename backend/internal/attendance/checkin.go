@@ -2,6 +2,7 @@ package attendance
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"math"
@@ -60,6 +61,24 @@ type checkInBody struct {
 	Token     string    `json:"token"`
 	Code      string    `json:"code"`
 	Ticket    string    `json:"ticket"`
+	// Device is the browser's random id (M1-T17 flags): advisory, stored
+	// hashed, ignored when malformed.
+	Device string `json:"device"`
+}
+
+// deviceHash is the stored form of a check-in's device id: the SHA-256 of a
+// 16–64 character base64url id, or nil (none, or malformed: never refused).
+func deviceHash(id string) []byte {
+	if len(id) < 16 || len(id) > 64 {
+		return nil
+	}
+	for _, c := range id {
+		if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+			return nil
+		}
+	}
+	h := sha256.Sum256([]byte(id))
+	return h[:]
 }
 
 func wrongCode() error { return httpx.BadRequest("wrong_code", "this code is not the session's") }
@@ -280,7 +299,7 @@ func (s *Service) record(ctx context.Context, q *dbq.Queries, a auth.Actor, in c
 	}
 	// Already checked in (or marked by the professor): the record as it is.
 	rec, err := q.CheckIn(ctx, dbq.CheckInParams{SessionID: x.ID, MemberID: *x.MemberID, ClassID: x.ClassID, OrgID: a.ActiveOrgID,
-		Status: status, CheckedInAt: &at, Source: source, CheckInIp: ip, CheckInUserAgent: ua})
+		Status: status, CheckedInAt: &at, Source: source, CheckInIp: ip, CheckInUserAgent: ua, CheckInDevice: deviceHash(in.Device)})
 	if err != nil {
 		return CheckIn{}, nil, err
 	}

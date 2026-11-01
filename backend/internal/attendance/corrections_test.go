@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +14,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/jadliaissam/kourassa/backend/internal/attendance"
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 )
 
@@ -76,7 +80,8 @@ func TestCorrections(t *testing.T) {
 	}
 	var m map[string]any
 	_ = json.Unmarshal([]byte(meta), &m)
-	if m["from"] != "absent" || m["to"] != "late" || m["reason"] != "Arrivé après la fermeture" {
+	// IDs and statuses only: the reason (maybe health data) stays on the record.
+	if _, has := m["reason"]; m["from"] != "absent" || m["to"] != "late" || has {
 		t.Errorf("audit: %s", meta)
 	}
 	if n := f.audits(t, "attendance.record_corrected"); n != 2 {
@@ -110,6 +115,16 @@ func TestCorrections(t *testing.T) {
 	if rec := f.correct(class, x.ID, goneID, `{"status":"present","reason":"x"}`, w.ProfB); rec.Code != http.StatusNotFound {
 		t.Errorf("other org: %d", rec.Code)
 	}
+	p2 := f.otherProfessor(t)
+	if rec := f.correct(class, x.ID, goneID, `{"status":"present","reason":"x"}`, p2); rec.Code != http.StatusNotFound {
+		t.Errorf("same-org professor: %d", rec.Code)
+	}
+	if rec := f.do("GET", sessionsPath(class)+"/"+x.ID.String()+"/flags", "", p2); rec.Code != http.StatusNotFound {
+		t.Errorf("same-org professor flags: %d", rec.Code)
+	}
+	if rec := f.correct(class, x.ID, goneID, `{"status":"present","reason":"x"}`, came); rec.Code != http.StatusForbidden {
+		t.Errorf("student: %d", rec.Code)
+	}
 	planned := f.start(t, class, fmt.Sprintf(`{"group_id":%q,"planned_for":%q}`, td1, f.clock.now().Add(72*time.Hour).UTC().Format("2006-01-02T15:04")))
 	if rec := f.correct(class, planned.ID, goneID, `{"status":"present","reason":"x"}`, w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "session_not_open" {
 		t.Errorf("planned: %d %s", rec.Code, rec.Body)
@@ -123,32 +138,65 @@ func TestCorrections(t *testing.T) {
 	}
 }
 
-func note(id int, ip, ua string, at time.Time) dbq.SessionCheckInNotesRow {
+func note(id int, ip, device string, at time.Time) dbq.SessionCheckInNotesRow {
 	t := at
-	return dbq.SessionCheckInNotesRow{MemberID: uuid.NewSHA1(uuid.Nil, []byte{byte(id)}), DisplayName: fmt.Sprint("S", id), Ip: ip, UserAgent: ua, CheckedInAt: &t}
+	r := dbq.SessionCheckInNotesRow{MemberID: uuid.NewSHA1(uuid.Nil, []byte{byte(id)}), DisplayName: fmt.Sprint("S", id), CheckedInAt: &t}
+	if ip != "" {
+		a := netip.MustParseAddr(ip)
+		r.Ip = &a
+	}
+	if device != "" {
+		r.Device = []byte(device)
+	}
+	return r
+}
+
+func flagNames(flags []attendance.Flag) map[string]string {
+	got := map[string]string{}
+	for _, f := range flags {
+		var names []string
+		for _, m := range f.Members {
+			names = append(names, m.Name)
+		}
+		got[f.Kind] += fmt.Sprint(names)
+	}
+	return got
 }
 
 func TestFlagRules(t *testing.T) {
 	t0 := time.Date(2026, 1, 15, 9, 0, 0, 0, time.UTC)
+	campus := "10.0.0.1"
 	rows := []dbq.SessionCheckInNotesRow{
-		note(1, "10.0.0.1", "PhoneA", t0), note(2, "10.0.0.1", "PhoneB", t0.Add(time.Second)),
-		note(3, "10.0.0.1", "PhoneA", t0.Add(2*time.Second)), // same device as 1
-		note(4, "10.0.0.1", "PhoneC", t0.Add(3*time.Second)), note(5, "10.0.0.1", "PhoneD", t0.Add(4*time.Second)),
-		note(6, "203.0.113.9", "Home1", t0.Add(5*time.Second)), note(7, "203.0.113.9", "Home2", t0.Add(6*time.Second)),
-		note(8, "203.0.113.9", "Home3", t0.Add(30*time.Minute)), // another network, and late
+		note(1, campus, "dev-a", t0), note(2, campus, "dev-b", t0.Add(time.Second)),
+		note(3, campus, "dev-a", t0.Add(2*time.Second)), // the same browser as 1
+		note(4, campus, "dev-c", t0.Add(3*time.Second)), note(5, campus, "dev-d", t0.Add(4*time.Second)),
+		note(6, "203.0.113.9", "dev-e", t0.Add(5*time.Second)), note(7, "203.0.113.9", "dev-f", t0.Add(6*time.Second)),
+		note(8, "203.0.113.9", "dev-g", t0.Add(30*time.Minute)), // another network, and late
+		note(9, campus, "", t0.Add(7*time.Second)),              // no device id: never grouped
 	}
-	flags := attendance.Flags(rows)
-	got := map[string][]string{}
-	for _, f := range flags {
-		for _, m := range f.Members {
-			got[f.Kind] = append(got[f.Kind], m.Name)
-		}
-	}
-	if fmt.Sprint(got["same_device"]) != "[S1 S3]" || fmt.Sprint(got["other_network"]) != "[S6 S7 S8]" || fmt.Sprint(got["late_outlier"]) != "[S8]" || len(flags) != 3 {
+	got := flagNames(attendance.Flags(rows))
+	if got["same_device"] != "[S1 S3]" || got["other_network"] != "[S6 S7 S8]" || got["late_outlier"] != "[S8]" || len(got) != 3 {
 		t.Errorf("flags: %v", got)
 	}
-	if b, _ := json.Marshal(flags); strings.Contains(string(b), "203.0.113.9") || strings.Contains(string(b), "PhoneA") {
-		t.Errorf("flags carry IPs or user agents: %s", b)
+	if b, _ := json.Marshal(attendance.Flags(rows)); strings.Contains(string(b), "203.0.113.9") || strings.Contains(string(b), "dev-a") {
+		t.Errorf("flags carry networks or devices: %s", b)
+	}
+	// Mobile data: no network is the room's (none has half), so none stands out.
+	mixed := []dbq.SessionCheckInNotesRow{
+		note(1, "100.64.0.1", "", t0), note(2, "100.64.0.1", "", t0), note(3, "100.64.0.1", "", t0),
+		note(4, "100.64.9.9", "", t0), note(5, "100.64.9.9", "", t0), note(6, "100.64.9.9", "", t0),
+		note(7, "10.0.0.1", "", t0), note(8, "10.0.0.2", "", t0),
+	}
+	if got := flagNames(attendance.Flags(mixed)); len(got) != 0 {
+		t.Errorf("mobile data: %v", got)
+	}
+	// IPv6 privacy addresses of one network count as one network.
+	v6 := []dbq.SessionCheckInNotesRow{
+		note(1, campus, "", t0), note(2, campus, "", t0), note(3, campus, "", t0), note(4, campus, "", t0),
+		note(5, "2001:db8:1:2::a", "", t0), note(6, "2001:db8:1:2::b", "", t0), note(7, "2001:db8:1:2:abcd::1", "", t0),
+	}
+	if got := flagNames(attendance.Flags(v6)); got["other_network"] != "[S5 S6 S7]" {
+		t.Errorf("ipv6 /64: %v", got)
 	}
 	// Few check-ins: no outlier; nothing at all: no flag.
 	if f := attendance.Flags(rows[:3]); len(f) != 1 || f[0].Kind != "same_device" {
@@ -166,11 +214,18 @@ func TestFlagsNeverBlock(t *testing.T) {
 	w := f.world
 	class, td1, _ := f.class(t, 0, 0)
 	x := f.start(t, class, fmt.Sprintf(`{"group_id":%q}`, td1))
-	for i := range 3 {
+	// Three students sign in in turn on one phone (one device id); a fourth
+	// sends a malformed id: all check in.
+	for i, device := range []string{"phone-device-0001", "phone-device-0001", "phone-device-0001", "bad id!"} {
 		st, _ := f.namedStudent(t, class, td1, "active", fmt.Sprint("Copain ", i))
-		if rec := f.checkIn(st, x.ID, "code", f.code(t, class, x.ID).Code.Code, "User-Agent", "SharedPhone/1.0"); rec.Code != http.StatusOK {
+		body := fmt.Sprintf(`{"session_id":%q,"code":%q,"device":%q}`, x.ID, f.code(t, class, x.ID).Code.Code, device)
+		if rec := authztest.Request(f.h, "POST", "/app/attendance/check-in", body, st); rec.Code != http.StatusOK {
 			t.Fatalf("check-in %d on a shared phone: %d %s", i, rec.Code, rec.Body)
 		}
+	}
+	var stored int
+	if err := f.owner.QueryRow(context.Background(), `SELECT count(DISTINCT check_in_device) FROM attendance_records WHERE session_id = $1 AND length(check_in_device) = 32`, x.ID).Scan(&stored); err != nil || stored != 1 {
+		t.Errorf("device hashes stored: %d %v", stored, err)
 	}
 	path := sessionsPath(class) + "/" + x.ID.String() + "/flags"
 	rec := f.do("GET", path, "", w.ProfA)
@@ -187,4 +242,23 @@ func TestFlagsNeverBlock(t *testing.T) {
 	if rec := f.do("GET", path, "", w.ImpersonatingA); rec.Code != http.StatusOK {
 		t.Errorf("impersonation reads: %d", rec.Code)
 	}
+}
+
+// otherProfessor is a second professor of org A, signed in.
+func (f fixture) otherProfessor(t *testing.T) *http.Cookie {
+	t.Helper()
+	ctx := context.Background()
+	q := dbq.New(f.owner)
+	p, err := q.CreateAccount(ctx, dbq.CreateAccountParams{ID: db.NewID(), Kind: db.RoleProfessor, Email: uuid.NewString() + "@prof.test", DisplayName: "Prof Two"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.AddOrgMembership(ctx, dbq.AddOrgMembershipParams{OrgID: f.world.A.Org.ID, ProfessorID: p.ID}); err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := f.authn.StartSession(ctx, p, auth.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &http.Cookie{Name: auth.CookieName, Value: sess.Token}
 }

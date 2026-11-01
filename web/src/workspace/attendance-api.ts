@@ -293,8 +293,6 @@ events.on('attendance.roster_update', (event, queryClient) => {
   const { session_id: sessionId, ...row } = event.data as RosterRow & { session_id: string }
   inflight.get(sessionId)?.push(row)
   patchRow(queryClient, sessionId, row)
-  // A new check-in may raise a flag (M1-T17).
-  void queryClient.invalidateQueries({ queryKey: flagsKey(sessionId) })
 })
 
 /** Marks an expected student present (source manual); the answer is the record, even one the student had already. */
@@ -323,10 +321,16 @@ export interface Flag {
 
 export const flagsKey = (sessionId: string) => ['attendance', 'flags', sessionId] as const
 
-/** Advisory flags on the session's check-ins (never block one). */
-export const flagsQuery = (classId: string, sessionId: string) =>
+/**
+ * Advisory flags on the session's check-ins (never block one). Polled every
+ * 20 s while the session is open, not refetched on each pushed check-in (a
+ * burst of 300 would ask 300 times).
+ */
+export const flagsQuery = (classId: string, sessionId: string, live: boolean) =>
   queryOptions({
     queryKey: flagsKey(sessionId),
+    staleTime: 20_000,
+    refetchInterval: live ? 20_000 : false,
     queryFn: async ({ signal }) =>
       (await api.get<{ flags: Flag[] }>(`${base(classId)}/${encodeURIComponent(sessionId)}/flags`, { signal })).flags,
   })

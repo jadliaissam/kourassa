@@ -14,10 +14,10 @@ import (
 )
 
 const checkIn = `-- name: CheckIn :one
-INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, checked_in_at, source, check_in_ip, check_in_user_agent)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, checked_in_at, source, check_in_ip, check_in_user_agent, check_in_device)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 ON CONFLICT (session_id, member_id) DO UPDATE SET status = attendance_records.status
-RETURNING session_id, member_id, class_id, org_id, status, checked_in_at, source, corrected_by, correction_reason, created_at, updated_at, check_in_ip, check_in_user_agent, (xmax = 0)::boolean AS inserted
+RETURNING session_id, member_id, class_id, org_id, status, checked_in_at, source, corrected_by, correction_reason, created_at, updated_at, check_in_ip, check_in_user_agent, check_in_device, (xmax = 0)::boolean AS inserted
 `
 
 type CheckInParams struct {
@@ -30,6 +30,7 @@ type CheckInParams struct {
 	Source           string
 	CheckInIp        *netip.Addr
 	CheckInUserAgent *string
+	CheckInDevice    []byte
 }
 
 type CheckInRow struct {
@@ -46,6 +47,7 @@ type CheckInRow struct {
 	UpdatedAt        time.Time
 	CheckInIp        *netip.Addr
 	CheckInUserAgent *string
+	CheckInDevice    []byte
 	Inserted         bool
 }
 
@@ -64,6 +66,7 @@ func (q *Queries) CheckIn(ctx context.Context, arg CheckInParams) (CheckInRow, e
 		arg.Source,
 		arg.CheckInIp,
 		arg.CheckInUserAgent,
+		arg.CheckInDevice,
 	)
 	var i CheckInRow
 	err := row.Scan(
@@ -80,6 +83,7 @@ func (q *Queries) CheckIn(ctx context.Context, arg CheckInParams) (CheckInRow, e
 		&i.UpdatedAt,
 		&i.CheckInIp,
 		&i.CheckInUserAgent,
+		&i.CheckInDevice,
 		&i.Inserted,
 	)
 	return i, err
@@ -156,7 +160,7 @@ INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status,
 VALUES ($1, $2, $3, $4, $5, 'manual', $6, $7)
 ON CONFLICT (session_id, member_id) DO UPDATE
 SET status = excluded.status, corrected_by = excluded.corrected_by, correction_reason = excluded.correction_reason, updated_at = now()
-RETURNING session_id, member_id, class_id, org_id, status, checked_in_at, source, corrected_by, correction_reason, created_at, updated_at, check_in_ip, check_in_user_agent
+RETURNING session_id, member_id, class_id, org_id, status, checked_in_at, source, corrected_by, correction_reason, created_at, updated_at, check_in_ip, check_in_user_agent, check_in_device
 `
 
 type CorrectAttendanceRecordParams struct {
@@ -196,6 +200,7 @@ func (q *Queries) CorrectAttendanceRecord(ctx context.Context, arg CorrectAttend
 		&i.UpdatedAt,
 		&i.CheckInIp,
 		&i.CheckInUserAgent,
+		&i.CheckInDevice,
 	)
 	return i, err
 }
@@ -348,7 +353,7 @@ func (q *Queries) DueAttendanceSessions(ctx context.Context, arg DueAttendanceSe
 }
 
 const getAttendanceRecord = `-- name: GetAttendanceRecord :one
-SELECT session_id, member_id, class_id, org_id, status, checked_in_at, source, corrected_by, correction_reason, created_at, updated_at, check_in_ip, check_in_user_agent FROM attendance_records WHERE session_id = $1 AND member_id = $2 AND org_id = $3
+SELECT session_id, member_id, class_id, org_id, status, checked_in_at, source, corrected_by, correction_reason, created_at, updated_at, check_in_ip, check_in_user_agent, check_in_device FROM attendance_records WHERE session_id = $1 AND member_id = $2 AND org_id = $3
 `
 
 type GetAttendanceRecordParams struct {
@@ -375,6 +380,7 @@ func (q *Queries) GetAttendanceRecord(ctx context.Context, arg GetAttendanceReco
 		&i.UpdatedAt,
 		&i.CheckInIp,
 		&i.CheckInUserAgent,
+		&i.CheckInDevice,
 	)
 	return i, err
 }
@@ -874,11 +880,11 @@ func (q *Queries) ProjectorCheckIns(ctx context.Context, arg ProjectorCheckInsPa
 }
 
 const sessionCheckInNotes = `-- name: SessionCheckInNotes :many
-SELECT r.member_id, a.display_name, coalesce(host(r.check_in_ip), '')::text AS ip, coalesce(r.check_in_user_agent, '')::text AS user_agent, r.checked_in_at
+SELECT r.member_id, a.display_name, r.check_in_ip AS ip, r.check_in_device AS device, r.checked_in_at
 FROM attendance_records r
 JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id
 JOIN accounts a ON a.id = m.account_id AND a.org_id = r.org_id
-WHERE r.org_id = $1 AND r.session_id = $2 AND r.source IN ('qr', 'code') AND r.checked_in_at IS NOT NULL
+WHERE r.org_id = $1 AND r.session_id = $2 AND r.source IN ('qr', 'code') AND r.status IN ('present', 'late') AND r.checked_in_at IS NOT NULL
 ORDER BY r.checked_in_at, r.member_id
 LIMIT 2000
 `
@@ -891,8 +897,8 @@ type SessionCheckInNotesParams struct {
 type SessionCheckInNotesRow struct {
 	MemberID    uuid.UUID
 	DisplayName string
-	Ip          string
-	UserAgent   string
+	Ip          *netip.Addr
+	Device      []byte
 	CheckedInAt *time.Time
 }
 
@@ -910,7 +916,7 @@ func (q *Queries) SessionCheckInNotes(ctx context.Context, arg SessionCheckInNot
 			&i.MemberID,
 			&i.DisplayName,
 			&i.Ip,
-			&i.UserAgent,
+			&i.Device,
 			&i.CheckedInAt,
 		); err != nil {
 			return nil, err

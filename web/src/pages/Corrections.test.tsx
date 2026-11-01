@@ -69,8 +69,7 @@ test('the flags are shown as advisory', async () => {
     'GET /app/classes/k/attendance/sessions/s1/flags': () =>
       json(200, { flags: [{ kind: 'same_device', members: [{ member_id: 'm1', name: 'Amina Benali' }, { member_id: 'm2', name: 'Omar Idrissi' }] }] }),
   })
-  expect(await screen.findByTestId('live-flag-0-kind')).toHaveTextContent('Même appareil')
-  expect(screen.getByTestId('live-flag-0-names')).toHaveTextContent('Amina Benali, Omar Idrissi')
+  expect(await screen.findByTestId('live-flag-0')).toHaveTextContent('Même appareil : Amina Benali et Omar Idrissi')
   expect(screen.getByTestId('live-flags-hint')).toHaveTextContent('ne bloquent aucun pointage')
 })
 
@@ -78,4 +77,13 @@ test('a read-only class offers no correction', async () => {
   await open({ ...STATE, read_only: 'class_archived' })
   await screen.findByTestId('live-row-m1')
   expect(screen.queryByTestId('live-row-m1-correct')).not.toBeInTheDocument()
+})
+
+test('a status already set is not "corrected" again with only a new reason', async () => {
+  await open()
+  fireEvent.click(await screen.findByTestId('live-row-m2-correct'))
+  fireEvent.change(await screen.findByTestId('correction-reason'), { target: { value: 'Motif' } })
+  expect(screen.getByTestId('correction-submit')).toBeDisabled()
+  fireEvent.change(screen.getByTestId('correction-status'), { target: { value: 'excused' } })
+  expect(screen.getByTestId('correction-submit')).toBeEnabled()
 })

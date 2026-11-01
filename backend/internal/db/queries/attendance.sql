@@ -99,8 +99,8 @@ FOR SHARE OF s;
 -- in the same statement (the no-op update is what makes RETURNING see it).
 -- inserted is false then (an updated row has an xmax).
 -- name: CheckIn :one
-INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, checked_in_at, source, check_in_ip, check_in_user_agent)
-VALUES (@session_id, @member_id, @class_id, @org_id, @status, @checked_in_at, @source, sqlc.narg(check_in_ip), sqlc.narg(check_in_user_agent))
+INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, checked_in_at, source, check_in_ip, check_in_user_agent, check_in_device)
+VALUES (@session_id, @member_id, @class_id, @org_id, @status, @checked_in_at, @source, sqlc.narg(check_in_ip), sqlc.narg(check_in_user_agent), sqlc.narg(check_in_device))
 ON CONFLICT (session_id, member_id) DO UPDATE SET status = attendance_records.status
 RETURNING *, (xmax = 0)::boolean AS inserted;
 
@@ -196,10 +196,10 @@ RETURNING *;
 
 -- The advisory notes of a session's check-ins (M1-T17 flags), in time order.
 -- name: SessionCheckInNotes :many
-SELECT r.member_id, a.display_name, coalesce(host(r.check_in_ip), '')::text AS ip, coalesce(r.check_in_user_agent, '')::text AS user_agent, r.checked_in_at
+SELECT r.member_id, a.display_name, r.check_in_ip AS ip, r.check_in_device AS device, r.checked_in_at
 FROM attendance_records r
 JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id
 JOIN accounts a ON a.id = m.account_id AND a.org_id = r.org_id
-WHERE r.org_id = @org_id AND r.session_id = @session_id AND r.source IN ('qr', 'code') AND r.checked_in_at IS NOT NULL
+WHERE r.org_id = @org_id AND r.session_id = @session_id AND r.source IN ('qr', 'code') AND r.status IN ('present', 'late') AND r.checked_in_at IS NOT NULL
 ORDER BY r.checked_in_at, r.member_id
 LIMIT 2000;

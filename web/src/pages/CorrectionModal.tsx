@@ -47,7 +47,8 @@ function CorrectionForm({ classId, sessionId, row, onClose }: { classId: string;
       onClose()
     },
   })
-  const valid = reason.trim().length > 0
+  // A correction changes the status (the reason alone is not a correction).
+  const valid = reason.trim().length > 0 && status !== row.status
   const err = save.error ? ((isApiError(save.error) && ERRORS[save.error.code]) || errorMessageKey(save.error)) : null
   const submit = (e: FormEvent) => {
     e.preventDefault()
