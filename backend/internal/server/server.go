@@ -21,6 +21,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/invites"
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
+	"github.com/jadliaissam/kourassa/backend/internal/participation"
 	"github.com/jadliaissam/kourassa/backend/internal/professors"
 	"github.com/jadliaissam/kourassa/backend/internal/profiles"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
@@ -39,20 +40,21 @@ const healthzDBTimeout = 2 * time.Second
 // Services are the domain services whose routes the API serves. A nil one
 // leaves its routes out (health-only tests use the zero value).
 type Services struct {
-	Auth       *auth.Service
-	Orgs       *orgs.Service
-	Files      *files.Service
-	Academic   *academic.Service
-	Invites    *invites.Service
-	Professors *professors.Service
-	Realtime   *realtime.Hub
-	AdminHome  *adminhome.Service
-	Courses    *courses.Service
-	Classes    *classes.Service
-	Roster     *roster.Service
-	Attendance *attendance.Service
-	Feedback   *feedback.Service
-	Profiles   *profiles.Service
+	Auth          *auth.Service
+	Orgs          *orgs.Service
+	Files         *files.Service
+	Academic      *academic.Service
+	Invites       *invites.Service
+	Professors    *professors.Service
+	Realtime      *realtime.Hub
+	AdminHome     *adminhome.Service
+	Courses       *courses.Service
+	Classes       *classes.Service
+	Roster        *roster.Service
+	Attendance    *attendance.Service
+	Participation *participation.Service
+	Feedback      *feedback.Service
+	Profiles      *profiles.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -124,6 +126,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Attendance != nil {
 		svc.Attendance.Routes(reg)
+	}
+	if svc.Participation != nil {
+		svc.Participation.Routes(reg)
 	}
 	if svc.Courses != nil {
 		svc.Courses.Routes(reg)

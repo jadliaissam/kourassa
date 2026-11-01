@@ -280,6 +280,19 @@ type OrgMembership struct {
 	CreatedAt   time.Time
 }
 
+type ParticipationMark struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	ClassID   uuid.UUID
+	MemberID  uuid.UUID
+	SessionID *uuid.UUID
+	Value     int16
+	Tag       *string
+	Note      *string
+	CreatedBy uuid.UUID
+	CreatedAt time.Time
+}
+
 type PasswordReset struct {
 	ID          uuid.UUID
 	AccountID   uuid.UUID

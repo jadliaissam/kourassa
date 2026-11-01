@@ -15,6 +15,8 @@ import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
+import { totalsQuery } from '../workspace/participation-api'
+import { ParticipationModal } from './ParticipationModal'
 import { cancelLeave, closeSession, leaveRoster, markPresent, rosterQuery, sessionError, type RosterRow } from '../workspace/attendance-api'
 
 // The live roster (M1-T14): the session's expected students with their
@@ -89,6 +91,18 @@ export function LiveRosterPage() {
       if (isApiError(err) && err.status === 409) void refetch()
     },
   })
+
+  // Participation (M1-T16): tap a name for +1 / −1; the row shows the totals.
+  const [marking, setMarking] = useState<{ id: string; name: string } | null>(null)
+  const totalsData = useQuery(totalsQuery(classId)).data
+  const totals = useMemo(() => {
+    const byMember = new Map<string, string>()
+    for (const x of totalsData ?? []) {
+      const parts = [x.plus ? `+${x.plus}` : '', x.minus ? `−${x.minus}` : ''].filter(Boolean)
+      if (parts.length) byMember.set(x.member_id, parts.join(' '))
+    }
+    return byMember
+  }, [totalsData])
 
   const counts = useMemo(() => {
     const c = { present: 0, late: 0, missing: 0 }
@@ -209,9 +223,22 @@ export function LiveRosterPage() {
                 const id = `live-row-${m.member_id}`
                 return (
                   <li key={m.member_id} data-testid={id} className="flex items-center justify-between gap-3 px-3 py-2.5">
-                    <span data-testid={`${id}-name`} className="min-w-0 truncate font-medium">
-                      {m.name}
-                    </span>
+                    <button
+                      type="button"
+                      data-testid={`${id}-name`}
+                      onClick={() => setMarking({ id: m.member_id, name: m.name })}
+                      aria-label={t('participation.open', { name: m.name })}
+                      className="flex min-w-0 items-center gap-2 rounded-md text-start font-medium hover:text-accent focus-visible:outline-2 focus-visible:outline-ring"
+                    >
+                      <span data-testid={`${id}-name-text`} className="truncate">
+                        {m.name}
+                      </span>
+                      {totals.get(m.member_id) && (
+                        <span data-testid={`${id}-participation`} className="shrink-0 text-xs font-normal text-fg-muted tabular-nums" dir="ltr">
+                          {totals.get(m.member_id)}
+                        </span>
+                      )}
+                    </button>
                     {m.status ? (
                       <Badge testId={`${id}-status`} tone={TONE[m.status]}>
                         {m.checked_in_at
@@ -242,6 +269,9 @@ export function LiveRosterPage() {
             </ul>
           )}
         </>
+      )}
+      {marking && (
+        <ParticipationModal classId={classId} sessionId={r?.status === 'open' ? sessionId : undefined} member={marking} onClose={() => setMarking(null)} />
       )}
       <ConfirmModal
         testId="live-confirm"

@@ -11,6 +11,7 @@ interface ToastItem {
   id: string
   kind: ToastKind
   message: string
+  action?: ToastInput['action']
 }
 
 interface Timer {
@@ -26,7 +27,7 @@ const KIND_STYLES: Record<ToastKind, string> = {
 }
 
 interface ToastProviderProps {
-  /** data-testid of the viewport; toasts are `${testId}-item-${id}` with `-message-${id}` and `-dismiss-${id}`. */
+  /** data-testid of the viewport; toasts are `${testId}-item-${id}` with `-message-${id}`, `-action-${id}` and `-dismiss-${id}`. */
   testId: string
   /** Accessible name of each dismiss button. */
   dismissLabel: string
@@ -77,9 +78,9 @@ export function ToastProvider({ testId, dismissLabel, children }: ToastProviderP
   }, [start])
 
   const push = useCallback(
-    ({ message, kind = 'info', durationMs }: ToastInput) => {
+    ({ message, kind = 'info', durationMs, action }: ToastInput) => {
       const id = String(++counter.current)
-      const next = [...itemsRef.current, { id, kind, message }]
+      const next = [...itemsRef.current, { id, kind, message, action }]
       for (const dropped of next.slice(0, Math.max(next.length - MAX_TOASTS, 0))) {
         const t = timers.current.get(dropped.id)
         if (t?.handle) clearTimeout(t.handle)
@@ -132,6 +133,19 @@ export function ToastProvider({ testId, dismissLabel, children }: ToastProviderP
             <p data-testid={`${testId}-message-${t.id}`} className="flex-1 py-1.5">
               {t.message}
             </p>
+            {t.action && (
+              <Button
+                testId={`${testId}-action-${t.id}`}
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  t.action!.onClick()
+                  dismiss(t.id)
+                }}
+              >
+                {t.action.label}
+              </Button>
+            )}
             <Button
               testId={`${testId}-dismiss-${t.id}`}
               variant="ghost"

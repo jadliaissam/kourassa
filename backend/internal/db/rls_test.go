@@ -558,6 +558,36 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			Name: "participation_marks",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				x, m, err := seedAttendance(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				return q.CreateParticipationMark(ctx, dbq.CreateParticipationMarkParams{ID: db.NewID(), OrgID: m.OrgID, ClassID: m.ClassID, MemberID: m.ID,
+					SessionID: &x.ID, Value: 1, CreatedBy: b.Professor.ID})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				m := h.(dbq.ParticipationMark)
+				rows, err := dbq.New(tx).ParticipationTotals(ctx, dbq.ParticipationTotalsParams{OrgID: m.OrgID, ClassID: m.ClassID})
+				return len(rows) > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO participation_marks (id, org_id, class_id, member_id, value, created_by) VALUES ($1, $2, $3, $4, 1, $5)`,
+					db.NewID(), b.Org.ID, db.NewID(), db.NewID(), b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				// kourassa_app has no UPDATE on participation_marks: 0 rows or a refusal.
+				tag, err := tx.Exec(ctx, "UPDATE participation_marks SET value = -1 WHERE id = $1", h.(dbq.ParticipationMark).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM participation_marks WHERE id = $1", h.(dbq.ParticipationMark).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			Name: "feedback",
 			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
 				return q.CreateFeedback(ctx, dbq.CreateFeedbackParams{ID: db.NewID(), OrgID: b.Org.ID, AccountID: b.Professor.ID, Page: "/p", Body: "x"})
