@@ -77,7 +77,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M1-T16 | Participation +/− marks | done 2026-11-01 (PR #81) |
 | M1-T17 | Corrections, excused, advisory flags | done 2026-11-01 (PR #82) |
 | M1-T18 | Attendance tab: sessions list + grid | done 2026-11-01 (PR #83) |
-| M1-T19 | Stats + exports + printable sheet | todo |
+| M1-T19 | Stats + exports + printable sheet | done 2026-11-01 (PR #85) |
 | M1-T20 | Student class details page (professor) | todo |
 | M1-T21 | Absence justifications (student upload + professor approval) | todo |
 | M1-T22 | Archive + deactivation effects | todo |
