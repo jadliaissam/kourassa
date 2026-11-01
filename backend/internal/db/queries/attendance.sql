@@ -180,3 +180,26 @@ JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
 JOIN class_members m ON m.class_id = s.class_id AND m.org_id = s.org_id
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
 WHERE s.id = @session_id AND s.org_id = @org_id AND m.id = @member_id;
+
+-- A student's record in a session, if any (M1-T17: the correction's "from").
+-- name: GetAttendanceRecord :one
+SELECT * FROM attendance_records WHERE session_id = @session_id AND member_id = @member_id AND org_id = @org_id;
+
+-- The professor's correction (M1-T17): any status, with the reason; a
+-- student without a record gets one (source manual, no check-in time).
+-- name: CorrectAttendanceRecord :one
+INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, source, corrected_by, correction_reason)
+VALUES (@session_id, @member_id, @class_id, @org_id, @status, 'manual', @corrected_by, @reason)
+ON CONFLICT (session_id, member_id) DO UPDATE
+SET status = excluded.status, corrected_by = excluded.corrected_by, correction_reason = excluded.correction_reason, updated_at = now()
+RETURNING *;
+
+-- The advisory notes of a session's check-ins (M1-T17 flags), in time order.
+-- name: SessionCheckInNotes :many
+SELECT r.member_id, a.display_name, coalesce(host(r.check_in_ip), '')::text AS ip, coalesce(r.check_in_user_agent, '')::text AS user_agent, r.checked_in_at
+FROM attendance_records r
+JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id
+JOIN accounts a ON a.id = m.account_id AND a.org_id = r.org_id
+WHERE r.org_id = @org_id AND r.session_id = @session_id AND r.source IN ('qr', 'code') AND r.checked_in_at IS NOT NULL
+ORDER BY r.checked_in_at, r.member_id
+LIMIT 2000;

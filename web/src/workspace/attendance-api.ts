@@ -293,6 +293,8 @@ events.on('attendance.roster_update', (event, queryClient) => {
   const { session_id: sessionId, ...row } = event.data as RosterRow & { session_id: string }
   inflight.get(sessionId)?.push(row)
   patchRow(queryClient, sessionId, row)
+  // A new check-in may raise a flag (M1-T17).
+  void queryClient.invalidateQueries({ queryKey: flagsKey(sessionId) })
 })
 
 /** Marks an expected student present (source manual); the answer is the record, even one the student had already. */
@@ -301,3 +303,30 @@ export async function markPresent(qc: QueryClient, classId: string, sessionId: s
   patchRow(qc, sessionId, record)
   return record
 }
+
+// --- Corrections and advisory flags (M1-T17) ---
+
+/** Sets a student's record (any status) with a reason; the answer is the record. */
+export async function correctRecord(qc: QueryClient, classId: string, sessionId: string, memberId: string, status: RecordStatus, reason: string): Promise<RosterRow> {
+  const { record } = await api.put<{ record: RosterRow }>(
+    `${base(classId)}/${encodeURIComponent(sessionId)}/records/${encodeURIComponent(memberId)}`,
+    { status, reason },
+  )
+  patchRow(qc, sessionId, record)
+  return record
+}
+
+export interface Flag {
+  kind: 'same_device' | 'other_network' | 'late_outlier'
+  members: { member_id: string; name: string }[]
+}
+
+export const flagsKey = (sessionId: string) => ['attendance', 'flags', sessionId] as const
+
+/** Advisory flags on the session's check-ins (never block one). */
+export const flagsQuery = (classId: string, sessionId: string) =>
+  queryOptions({
+    queryKey: flagsKey(sessionId),
+    queryFn: async ({ signal }) =>
+      (await api.get<{ flags: Flag[] }>(`${base(classId)}/${encodeURIComponent(sessionId)}/flags`, { signal })).flags,
+  })
