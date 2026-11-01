@@ -1350,3 +1350,7 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 
 ## Round 98 — M1-T07b account and security
 - **User:** "continue". **Decision:** M1-T07b next (the checkpoint's open task): password change and language/theme saved on the account.
+- M1-T07b built, reviewed (blocking: unlimited current-password guessing; fixed with the re-authentication lockout; should-fix items fixed), merged (PR #80), verified at `8d3b68a`.
+
+## Round 99 — M1-T16 participation marks
+- **User:** "continue". **Decision:** M1-T16 next.
