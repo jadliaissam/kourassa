@@ -57,6 +57,7 @@ LEFT JOIN files f ON f.id = j.file_id AND f.org_id = j.org_id
 WHERE j.org_id = @org_id AND j.class_id = @class_id
   AND (sqlc.narg(status)::text IS NULL OR j.status = sqlc.narg(status)::text)
   AND (sqlc.narg(member_id)::uuid IS NULL OR j.member_id = sqlc.narg(member_id)::uuid)
+  AND (sqlc.narg(session_id)::uuid IS NULL OR j.session_id = sqlc.narg(session_id)::uuid)
 ORDER BY j.status <> 'pending', j.created_at DESC, j.id DESC
 LIMIT 200;
 

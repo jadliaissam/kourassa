@@ -207,7 +207,7 @@ type Justification struct {
 	DecidedAt    *time.Time `json:"decided_at"`
 }
 
-// listJustifications answers GET /app/classes/{id}/justifications?status=&member_id=:
+// listJustifications answers GET /app/classes/{id}/justifications?status=&member_id=&session_id=:
 // {justifications}, pending first, 200 at most.
 func (s *Service) listJustifications(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
 	cid, err := pathID(r, "id")
@@ -227,6 +227,13 @@ func (s *Service) listJustifications(w http.ResponseWriter, r *http.Request, a a
 			return httpx.BadRequest("invalid_member", "member_id is not an id")
 		}
 		p.MemberID = &id
+	}
+	if v := r.URL.Query().Get("session_id"); v != "" {
+		id, err := uuid.Parse(v)
+		if err != nil {
+			return httpx.BadRequest("invalid_session", "session_id is not an id")
+		}
+		p.SessionID = &id
 	}
 	ctx := r.Context()
 	q := dbq.New(tx)

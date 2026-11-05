@@ -153,3 +153,23 @@ test('in StrictMode the channel stays attached (no leave after the ask)', async 
   const sent = r.sockets.last.sent.map((m) => m.type).filter((t) => t.startsWith('attendance.roster'))
   expect(sent.at(-1)).toBe('attendance.roster')
 })
+
+test("the session's page lists its justifications, a decided one included", async () => {
+  const { api } = await open({
+    'GET /app/classes/k/justifications': () =>
+      json(200, {
+        justifications: [
+          {
+            id: 'j1', member_id: 'm2', name: 'Élodie Martin', session_id: 's1', opened_at: '2026-01-15T09:00:00Z', group_name: 'TD1', record_status: 'excused',
+            note: 'Grippe', file_name: null, file_url: null, status: 'approved', decision_note: 'Bon rétablissement', created_at: '', decided_at: '2026-01-16T09:00:00Z',
+          },
+        ],
+      }),
+  })
+  expect(await screen.findByTestId('justifications-session')).toBeInTheDocument()
+  expect(screen.getByTestId('justification-j1-what')).toHaveTextContent('Élodie Martin')
+  expect(screen.getByTestId('justification-j1-what')).not.toHaveTextContent('TD1')
+  expect(screen.getByTestId('justification-j1-status')).toHaveTextContent('Justificatif accepté')
+  expect(screen.getByTestId('justification-j1-decision')).toHaveTextContent('Bon rétablissement')
+  expect(api.calls('GET /app/classes/k/justifications')[0]![0]).toContain('session_id=s1')
+})

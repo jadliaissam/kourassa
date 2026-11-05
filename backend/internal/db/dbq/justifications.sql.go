@@ -188,15 +188,17 @@ LEFT JOIN files f ON f.id = j.file_id AND f.org_id = j.org_id
 WHERE j.org_id = $1 AND j.class_id = $2
   AND ($3::text IS NULL OR j.status = $3::text)
   AND ($4::uuid IS NULL OR j.member_id = $4::uuid)
+  AND ($5::uuid IS NULL OR j.session_id = $5::uuid)
 ORDER BY j.status <> 'pending', j.created_at DESC, j.id DESC
 LIMIT 200
 `
 
 type ListJustificationsParams struct {
-	OrgID    uuid.UUID
-	ClassID  uuid.UUID
-	Status   *string
-	MemberID *uuid.UUID
+	OrgID     uuid.UUID
+	ClassID   uuid.UUID
+	Status    *string
+	MemberID  *uuid.UUID
+	SessionID *uuid.UUID
 }
 
 type ListJustificationsRow struct {
@@ -227,6 +229,7 @@ func (q *Queries) ListJustifications(ctx context.Context, arg ListJustifications
 		arg.ClassID,
 		arg.Status,
 		arg.MemberID,
+		arg.SessionID,
 	)
 	if err != nil {
 		return nil, err

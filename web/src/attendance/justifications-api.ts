@@ -56,19 +56,33 @@ export interface Justification {
   decided_at: string | null
 }
 
-// Under the class (an org switch drops them).
-export const justificationsKey = (classId: string, memberId: string) => ['classes', 'justifications', classId, memberId] as const
+/**
+ * Which of the class's justifications: one student's (their page), one
+ * session's (its page, decided ones included), or the pending ones (the
+ * Présence tab: a decided one moves to its session's page).
+ */
+export interface JustificationFilter {
+  memberId?: string
+  sessionId?: string
+  status?: 'pending'
+}
 
-export const justificationsQuery = (classId: string, memberId = '') =>
+// Under the class (an org switch drops them; a decision refetches them all).
+export const justificationsKey = (classId: string, f: JustificationFilter) =>
+  ['classes', 'justifications', classId, f.memberId ?? '', f.sessionId ?? '', f.status ?? ''] as const
+
+export const justificationsQuery = (classId: string, f: JustificationFilter = {}) =>
   queryOptions({
-    queryKey: justificationsKey(classId, memberId),
-    queryFn: async ({ signal }) =>
-      (
-        await api.get<{ justifications: Justification[] }>(
-          `/app/classes/${encodeURIComponent(classId)}/justifications${memberId ? `?member_id=${encodeURIComponent(memberId)}` : ''}`,
-          { signal },
-        )
-      ).justifications,
+    queryKey: justificationsKey(classId, f),
+    queryFn: async ({ signal }) => {
+      const q = new URLSearchParams()
+      if (f.memberId) q.set('member_id', f.memberId)
+      if (f.sessionId) q.set('session_id', f.sessionId)
+      if (f.status) q.set('status', f.status)
+      const qs = q.toString()
+      return (await api.get<{ justifications: Justification[] }>(`/app/classes/${encodeURIComponent(classId)}/justifications${qs ? `?${qs}` : ''}`, { signal }))
+        .justifications
+    },
   })
 
 /** Approves (the record becomes excused) or rejects; the student is emailed. */

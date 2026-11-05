@@ -18,6 +18,7 @@ import { useToast } from '../ui/toast-context'
 import { totalsQuery } from '../workspace/participation-api'
 import { ParticipationModal } from './ParticipationModal'
 import { CorrectionModal } from './CorrectionModal'
+import { JustificationsPanel } from './Justifications'
 import { cancelLeave, closeSession, flagsQuery, leaveRoster, markPresent, rosterQuery, sessionError, type RosterRow } from '../workspace/attendance-api'
 
 // The live roster (M1-T14): the session's expected students with their
@@ -304,6 +305,10 @@ export function LiveRosterPage() {
           )}
         </>
       )}
+      {/* The session's justifications, decided ones included (they leave the Présence tab once decided). */}
+      <div data-testid="live-justifications" className="mt-6 empty:hidden">
+        <JustificationsPanel classId={classId} sessionId={sessionId} readOnly={!!r?.read_only} />
+      </div>
       <CorrectionModal classId={classId} sessionId={sessionId} row={correcting} onClose={() => setCorrecting(null)} />
       <ParticipationModal classId={classId} sessionId={sessionId} member={marking} onClose={() => setMarking(null)} />
       <ConfirmModal

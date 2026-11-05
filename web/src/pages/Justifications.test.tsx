@@ -93,9 +93,9 @@ test('the professor approves a justification with a message, from the Attendance
       'GET /app/classes/k/groups': () => json(200, { groups: [] }),
       'GET /app/classes/k/attendance/sessions': () => json(200, { sessions: [] }),
       'GET /app/classes/k/attendance/past': () => json(200, { sessions: [], next: '' }),
-      'GET /app/classes/k/justifications': () =>
+      'GET /app/classes/k/justifications': (_init, url) =>
         json(200, {
-          justifications: [
+          justifications: url.searchParams.get('status') === 'pending' && status !== 'pending' ? [] : [
             {
               id: 'j1', member_id: 'm1', name: 'Amina Benali', session_id: 's1', opened_at: '2026-01-15T09:00:00Z', group_name: 'TD1', record_status: 'absent',
               note: 'Grippe', file_name: 'certificat.pdf', file_url: '/app/files/f1', status, decision_note: null, created_at: '', decided_at: null,
@@ -116,6 +116,6 @@ test('the professor approves a justification with a message, from the Attendance
   fireEvent.change(await screen.findByTestId('justifications-class-decide-note'), { target: { value: 'Bon rétablissement' } })
   fireEvent.click(screen.getByTestId('justifications-class-decide-submit'))
   await waitFor(() => expect(decisions).toEqual([{ note: 'Bon rétablissement' }]))
-  expect(await screen.findByTestId('justification-j1-status')).toHaveTextContent('Justificatif accepté')
-  expect(screen.queryByTestId('justification-j1-approve')).not.toBeInTheDocument()
+  // Decided, it leaves the Présence tab (its session's page keeps it).
+  await waitFor(() => expect(screen.queryByTestId('justifications-class')).not.toBeInTheDocument())
 })
