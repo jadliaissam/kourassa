@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -24,6 +27,7 @@ func TestMain(m *testing.M) { testdb.Main(m) }
 type fixture struct {
 	h     http.Handler
 	owner *pgxpool.Pool
+	api   *pgxpool.Pool
 	world *authztest.World
 }
 
@@ -34,7 +38,7 @@ func newFixture(t *testing.T) fixture {
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, svc)
 	courses.New(api).Routes(reg)
-	return fixture{h: mux, owner: owner, world: authztest.NewWorld(t, svc, owner)}
+	return fixture{h: mux, owner: owner, api: api, world: authztest.NewWorld(t, svc, owner)}
 }
 
 func (f fixture) do(method, path, body string, c *http.Cookie) *httptest.ResponseRecorder {
@@ -233,6 +237,151 @@ func TestSyllabus(t *testing.T) {
 	for name, c := range map[string]*http.Cookie{"another professor": w.ProfB, "a student": w.StudentAC, "an impersonation": w.ImpersonatingA} {
 		if rec := f.do("PUT", path, `{"syllabus_md":"x"}`, c); rec.Code != http.StatusNotFound && rec.Code != http.StatusForbidden {
 			t.Errorf("%s: %d", name, rec.Code)
+		}
+	}
+}
+
+type outlineResp struct {
+	Sections []courses.Section `json:"sections"`
+}
+
+// TestSections (M2-T02 acceptance): sections and one level of chapters,
+// created last, renamed, reordered (exactly the siblings), deleted (the
+// chapters with it, the gap closed); a chapter under a chapter is refused by
+// the API and by the database; owner RLS keeps them from anyone else.
+func TestSections(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	ctx := context.Background()
+	newCourse := func(c *http.Cookie, title string) string {
+		return decode[one](t, f.do("POST", "/app/courses", fmt.Sprintf(`{"title":%q,"language":"fr"}`, title), c)).Course.ID.String()
+	}
+	course := newCourse(w.ProfA, "Algo")
+	path := "/app/courses/" + course + "/sections"
+	create := func(title string, parent *uuid.UUID) (int, courses.Section, string) {
+		body := fmt.Sprintf(`{"title":%q}`, title)
+		if parent != nil {
+			body = fmt.Sprintf(`{"title":%q,"parent_id":%q}`, title, *parent)
+		}
+		rec := f.do("POST", path, body, w.ProfA)
+		if rec.Code != http.StatusCreated {
+			return rec.Code, courses.Section{}, errCode(rec)
+		}
+		return rec.Code, decode[struct{ Section courses.Section }](t, rec).Section, ""
+	}
+	_, a, _ := create(" Introduction ", nil)
+	_, b, _ := create("Tris", nil)
+	_, c, _ := create("Graphes", nil)
+	_, a1, _ := create("Histoire", &a.ID)
+	_, a2, _ := create("Notation", &a.ID)
+	if a.Title != "Introduction" || a.Position != 0 || c.Position != 2 || a2.Position != 1 || a2.ParentID == nil || *a2.ParentID != a.ID {
+		t.Fatalf("created: %+v %+v %+v", a, c, a2)
+	}
+	// One nesting level: a chapter's chapter, another course's section, an unknown one.
+	other := newCourse(w.ProfA, "Réseaux")
+	otherSec := decode[struct{ Section courses.Section }](t, f.do("POST", "/app/courses/"+other+"/sections", `{"title":"X"}`, w.ProfA)).Section
+	for name, parent := range map[string]uuid.UUID{"a chapter": a1.ID, "another course's": otherSec.ID, "unknown": uuid.New()} {
+		if code, _, e := create("Trop profond", &parent); code != http.StatusBadRequest || e != "invalid_parent" {
+			t.Errorf("parent %s: %d %s", name, code, e)
+		}
+	}
+	// The database refuses it too, whatever the code does.
+	if _, err := f.owner.Exec(ctx, `INSERT INTO course_sections (id, course_id, owner_id, parent_id, title, position) VALUES ($1, $2, $3, $4, 'x', 9)`,
+		uuid.New(), course, w.A.Professor.ID, a1.ID); err == nil {
+		t.Error("the database took a chapter under a chapter")
+	}
+	if _, err := f.owner.Exec(ctx, `INSERT INTO course_sections (id, course_id, owner_id, title, position) VALUES ($1, $2, $3, 'x', 9)`,
+		uuid.New(), course, w.B.Professor.ID); err == nil {
+		t.Error("the database took a section owned by someone else in this course")
+	}
+	for name, body := range map[string]string{"empty": `{"title":"  "}`, "bidi": `{"title":"a\u202eb"}`} {
+		if rec := f.do("POST", path, body, w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != "invalid_title" {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+
+	// Rename; reorder the sections, then a section's chapters.
+	if rec := f.do("PUT", path+"/"+b.ID.String(), `{"title":"Algorithmes de tri"}`, w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("rename: %d %s", rec.Code, rec.Body)
+	}
+	order := func(parent *uuid.UUID, ids ...uuid.UUID) *httptest.ResponseRecorder {
+		p := "null"
+		if parent != nil {
+			p = fmt.Sprintf("%q", *parent)
+		}
+		js := make([]string, len(ids))
+		for i, id := range ids {
+			js[i] = fmt.Sprintf("%q", id)
+		}
+		return f.do("PUT", path+"/order", fmt.Sprintf(`{"parent_id":%s,"ids":[%s]}`, p, strings.Join(js, ",")), w.ProfA)
+	}
+	for name, ids := range map[string][]uuid.UUID{"missing": {c.ID, a.ID}, "extra": {c.ID, a.ID, b.ID, a1.ID}, "twice": {c.ID, a.ID, a.ID}} {
+		if rec := order(nil, ids...); rec.Code != http.StatusBadRequest || errCode(rec) != "invalid_order" {
+			t.Errorf("order %s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	rec := order(nil, c.ID, a.ID, b.ID)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("order: %d %s", rec.Code, rec.Body)
+	}
+	if rec := order(&a.ID, a2.ID, a1.ID); rec.Code != http.StatusOK {
+		t.Fatalf("order chapters: %d %s", rec.Code, rec.Body)
+	}
+	got := decode[outlineResp](t, f.do("GET", path, "", w.ProfA)).Sections
+	names := func(xs []courses.Section) string {
+		out := []string{}
+		for _, x := range xs {
+			out = append(out, fmt.Sprintf("%s@%d", x.Title, x.Position))
+		}
+		return strings.Join(out, ",")
+	}
+	if names(got) != "Graphes@0,Introduction@1,Algorithmes de tri@2" || names(got[1].Chapters) != "Notation@0,Histoire@1" || len(got[0].Chapters) != 0 {
+		t.Errorf("outline: %s / %s", names(got), names(got[1].Chapters))
+	}
+
+	// Delete Introduction: its chapters go, the next section moves up.
+	if rec := f.do("DELETE", path+"/"+a.ID.String(), "", w.ProfA); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d %s", rec.Code, rec.Body)
+	}
+	got = decode[outlineResp](t, f.do("GET", path, "", w.ProfA)).Sections
+	var n int
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM course_sections WHERE course_id = $1`, course).Scan(&n)
+	if names(got) != "Graphes@0,Algorithmes de tri@1" || n != 2 {
+		t.Errorf("after the delete: %s (%d rows)", names(got), n)
+	}
+	for _, action := range []string{"course.section_created", "course.section_renamed", "course.sections_reordered", "course.section_deleted"} {
+		if len(f.audits(t, action)) == 0 {
+			t.Errorf("no %s audit", action)
+		}
+	}
+
+	// Access: another professor and the admin get nothing; a student and an
+	// impersonation cannot write.
+	for name, req := range map[string]struct {
+		c      *http.Cookie
+		method string
+		code   int
+	}{
+		"another professor reads":  {w.ProfB, "GET", http.StatusNotFound},
+		"another professor writes": {w.ProfB, "POST", http.StatusNotFound},
+		"a student":                {w.StudentAC, "GET", http.StatusForbidden},
+		"the admin":                {w.AdminC, "GET", http.StatusForbidden},
+		"an impersonation writes":  {w.ImpersonatingA, "POST", http.StatusForbidden},
+	} {
+		if rec := f.do(req.method, path, `{"title":"x"}`, req.c); rec.Code != req.code {
+			t.Errorf("%s: %d", name, rec.Code)
+		}
+	}
+	// Owner RLS itself: B's and the admin's scopes see none of A's rows.
+	for name, scope := range map[string]db.Scope{
+		"professor B": {AccountID: w.B.Professor.ID, Role: db.RoleProfessor},
+		"the admin":   {AccountID: w.Admin.ID, Role: db.RolePlatformAdmin},
+	} {
+		var seen int
+		if err := db.InTx(ctx, f.api, scope, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM course_sections`).Scan(&seen)
+		}); err != nil || seen != 0 {
+			t.Errorf("%s sees %d sections (%v)", name, seen, err)
 		}
 	}
 }

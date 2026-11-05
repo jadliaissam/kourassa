@@ -161,6 +161,19 @@ type Course struct {
 	SyllabusMd  string
 }
 
+type CourseSection struct {
+	ID          uuid.UUID
+	CourseID    uuid.UUID
+	OwnerID     uuid.UUID
+	ParentID    *uuid.UUID
+	Depth       *int16
+	ParentDepth *int16
+	Title       string
+	Position    int32
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
 type EmailVerification struct {
 	ID        uuid.UUID
 	AccountID uuid.UUID

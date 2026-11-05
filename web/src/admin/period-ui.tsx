@@ -87,12 +87,14 @@ interface ConfirmModalProps {
   pending: boolean
   /** The action cannot succeed now (the message says why). */
   disabled?: boolean
+  /** Why the last attempt failed, shown under the message. */
+  error?: string
   onConfirm: () => void
   onClose: () => void
 }
 
 /** A destructive action's confirmation; parts `-cancel`, `-submit`, `-message`. */
-export function ConfirmModal({ testId, open, title, body, confirmLabel, pending, disabled, onConfirm, onClose }: ConfirmModalProps) {
+export function ConfirmModal({ testId, open, title, body, confirmLabel, pending, disabled, error, onConfirm, onClose }: ConfirmModalProps) {
   const { t } = useI18n()
   return (
     <Modal
@@ -115,6 +117,7 @@ export function ConfirmModal({ testId, open, title, body, confirmLabel, pending,
       <p data-testid={`${testId}-message`} className="text-sm text-fg-muted">
         {body}
       </p>
+      {error && <FormError testId={`${testId}-error`} message={error} />}
     </Modal>
   )
 }

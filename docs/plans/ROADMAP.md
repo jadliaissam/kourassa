@@ -832,6 +832,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - `sections` (one nesting level), create, rename, reorder (keyboard-accessible), delete.
   - Deleting a section that any class released asks for confirmation and lists those classes.
 - Accept: owner-RLS tests; nesting deeper than one level is rejected.
+- Deviations: reorder is up/down buttons sending the whole sibling order; the delete confirmation lists the releasing classes from M2-T06 (no releases yet). Spec: `docs/specs/courses.md`.
 
 **M2-T03 Page + link items** · Depends: T02
 - Scope: `items` of kind page (Markdown) and link; reorder within a section.

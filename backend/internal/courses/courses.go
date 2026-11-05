@@ -52,6 +52,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/courses/{id}", authz.Professor, s.run(authz.Read, s.get))
 	reg.Handle("PUT /app/courses/{id}", authz.Professor, s.run(authz.Update, s.update))
 	reg.Handle("PUT /app/courses/{id}/syllabus", authz.Professor, s.run(authz.Update, s.setSyllabus))
+	s.sectionRoutes(reg)
 }
 
 // View is a course as the API returns it.
