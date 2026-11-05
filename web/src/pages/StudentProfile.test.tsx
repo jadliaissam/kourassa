@@ -171,7 +171,7 @@ test('deleting the account: the password, the email typed, then the login page s
 
   fireEvent.change(screen.getByTestId('profile-delete-password'), { target: { value: 'bon-mot' } })
   fireEvent.click(screen.getByTestId('profile-delete-submit'))
-  expect(await screen.findByTestId('login-deleted')).toHaveTextContent('Connectez-vous avant pour annuler')
+  expect(await screen.findByTestId('login-deleted')).toHaveTextContent('réinitialisez votre mot de passe')
   expect(body(calls('POST /app/me/deletion')[0]![1])).toEqual({ confirm: 'AMINA@gmail.test' })
   await waitFor(() => expect(app.router.state.location.pathname).toBe('/login'))
 })

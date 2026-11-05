@@ -352,3 +352,72 @@ func TestStudentPasswordReset(t *testing.T) {
 		t.Errorf("login with the new password (and the address now verified): %d %s", rec.Code, rec.Body)
 	}
 }
+
+// TestPasswordResetCancelsDeletion (M1-T23b, owner's decision): a student
+// frozen for deletion gets a reset link and the reset gives the account
+// back, within the 7 days; after them, no link, and an earlier link no
+// longer works (the purge may have begun).
+func TestPasswordResetCancelsDeletion(t *testing.T) {
+	f := newStudentFixture(t)
+	ctx := context.Background()
+	freeze := func(email, ago string) {
+		t.Helper()
+		if _, err := f.owner.Exec(ctx, `UPDATE accounts SET status = 'pending_deletion', deletion_requested_at = now() - $2::interval WHERE email = $1 AND kind = 'student'`, email, ago); err != nil {
+			t.Fatal(err)
+		}
+	}
+	status := func(email string) string {
+		t.Helper()
+		var s string
+		if err := f.owner.QueryRow(ctx, `SELECT status FROM accounts WHERE email = $1 AND kind = 'student'`, email).Scan(&s); err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+
+	f.signup("ABCD2345", "Sara", "sara@etu.test", "a long password")
+	freeze("sara@etu.test", "1 day")
+	f.forgot("sara@etu.test")
+	tokens := f.resetTokens(t, "sara@etu.test")
+	if len(tokens) != 1 {
+		t.Fatalf("%d reset links for a frozen student", len(tokens))
+	}
+	if rec := f.reset(tokens[0], "a brand new password"); rec.Code != http.StatusNoContent {
+		t.Fatalf("reset: %d %s", rec.Code, rec.Body)
+	}
+	var cancelled int
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'student.deletion_cancelled' AND meta->>'by' = 'password_reset'`).Scan(&cancelled)
+	if s := status("sara@etu.test"); s != "active" || cancelled != 1 {
+		t.Errorf("after the reset: %s, %d audit", s, cancelled)
+	}
+	if rec := f.login("sara@etu.test", "a brand new password"); rec.Code != http.StatusOK {
+		t.Errorf("login: %d %s", rec.Code, rec.Body)
+	}
+
+	// A link asked within the 7 days, used after them: refused, still frozen.
+	f.signup("ABCD2345", "Nora", "nora@etu.test", "a long password")
+	freeze("nora@etu.test", "6 days")
+	f.forgot("nora@etu.test")
+	tokens = f.resetTokens(t, "nora@etu.test")
+	if len(tokens) != 1 {
+		t.Fatalf("%d reset links for Nora", len(tokens))
+	}
+	freeze("nora@etu.test", "7 days 30 seconds")
+	if rec := f.reset(tokens[0], "a brand new password"); rec.Code != http.StatusNotFound {
+		t.Errorf("a reset after the 7 days: %d %s", rec.Code, rec.Body)
+	}
+	if s := status("nora@etu.test"); s != "pending_deletion" {
+		t.Errorf("Nora after a late reset: %s", s)
+	}
+	// Past the 7 days, no new link.
+	if _, err := f.owner.Exec(ctx, `DELETE FROM jobs`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `DELETE FROM password_resets`); err != nil {
+		t.Fatal(err)
+	}
+	f.forgot("nora@etu.test")
+	if tokens := f.resetTokens(t, "nora@etu.test"); len(tokens) != 0 {
+		t.Errorf("%d links after the 7 days", len(tokens))
+	}
+}

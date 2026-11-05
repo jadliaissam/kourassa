@@ -21,9 +21,10 @@ import (
 )
 
 const (
-	// Grace is how long a deletion waits; logging in meanwhile cancels it.
-	// The purge function checks the same 7 days on the database's clock.
-	Grace = 7 * 24 * time.Hour
+	// Grace is how long a deletion waits; signing in or resetting the
+	// password meanwhile cancels it. The purge function checks the same 7
+	// days (and a minute) on the database's clock.
+	Grace = auth.DeletionGrace
 	// PurgeEvery is the sweeper's period for due deletions.
 	PurgeEvery = 10 * time.Minute
 	purgeBatch = 50
