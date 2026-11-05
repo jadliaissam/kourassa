@@ -100,6 +100,16 @@ func TestJustifications(t *testing.T) {
 		Scan(&status, &reason); err != nil || status != "excused" || reason != "Justificatif accepté" {
 		t.Errorf("approved record: %s %q %v", status, reason, err)
 	}
+	// By session (the session's page): s1 holds Amina's, decided; s2 none.
+	if js := decode[struct{ Justifications []attendance.Justification }](t, f.do("GET", path+"?session_id="+s1.ID.String(), "", w.ProfA)).Justifications; len(js) != 1 || js[0].Status != "approved" {
+		t.Errorf("s1's justifications: %+v", js)
+	}
+	if js := decode[struct{ Justifications []attendance.Justification }](t, f.do("GET", path+"?session_id="+s2.ID.String(), "", w.ProfA)).Justifications; len(js) != 0 {
+		t.Errorf("s2's justifications: %+v", js)
+	}
+	if rec := f.do("GET", path+"?session_id=x", "", w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != "invalid_session" {
+		t.Errorf("a bad session id: %d %s", rec.Code, rec.Body)
+	}
 	if n := f.audits(t, "attendance.justification_approved"); n != 1 {
 		t.Errorf("audit: %d", n)
 	}

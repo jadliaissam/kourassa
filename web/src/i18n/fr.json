@@ -519,6 +519,7 @@
   "justify.note": "Explication (facultative)",
   "justify.noteHint": "Un fichier ou une explication ; {max} caractères au plus.",
   "justify.panel": "Justificatifs",
+  "justify.panelPending": "Justificatifs à traiter",
   "justify.reject": "Refuser",
   "justify.rejectEffect": "La présence reste telle quelle ; l’étudiant reçoit un e-mail et peut en envoyer un autre.",
   "justify.rejectTitle": "Refuser le justificatif de {name}",

@@ -157,21 +157,25 @@ function JustifyForm({ classId, record, onDone }: { classId: string; record: MyJ
   )
 }
 
-/** The professor's justifications of the class (of one student), pending first, with approve / reject. */
-export function JustificationsPanel({ classId, memberId = '', readOnly = false }: { classId: string; memberId?: string; readOnly?: boolean }) {
+/**
+ * The professor's justifications, pending first, with approve / reject: the
+ * class's pending ones (the Présence tab), one student's (their page) or one
+ * session's (its page, where the decided ones stay).
+ */
+export function JustificationsPanel({ classId, memberId = '', sessionId = '', readOnly = false }: { classId: string; memberId?: string; sessionId?: string; readOnly?: boolean }) {
   const { t } = useI18n()
-  const list = useQuery(justificationsQuery(classId, memberId)).data ?? []
+  const scope = memberId ? 'member' : sessionId ? 'session' : 'class'
+  const list = useQuery(justificationsQuery(classId, scope === 'member' ? { memberId } : scope === 'session' ? { sessionId } : { status: 'pending' })).data ?? []
   const [deciding, setDeciding] = useState<{ j: Justification; to: 'approve' | 'reject' } | null>(null)
-  const scope = memberId ? 'member' : 'class'
   if (list.length === 0) return null
   return (
     <section data-testid={`justifications-${scope}`} aria-labelledby={`justifications-${scope}-title`} className="flex flex-col gap-2 rounded-2xl border border-border bg-surface p-5 shadow-sm">
       <h2 data-testid={`justifications-${scope}-title`} id={`justifications-${scope}-title`} className="text-base font-semibold">
-        {t('justify.panel')}
+        {t(scope === 'class' ? 'justify.panelPending' : 'justify.panel')}
       </h2>
       <ul data-testid={`justifications-${scope}-list`} className="flex flex-col divide-y divide-border">
         {list.map((j) => (
-          <JustificationRow key={j.id} j={j} showName={!memberId} readOnly={readOnly} onDecide={(to) => setDeciding({ j, to })} />
+          <JustificationRow key={j.id} j={j} showName={scope !== 'member'} showSession={scope !== 'session'} readOnly={readOnly} onDecide={(to) => setDeciding({ j, to })} />
         ))}
       </ul>
       <Modal
@@ -187,7 +191,19 @@ export function JustificationsPanel({ classId, memberId = '', readOnly = false }
   )
 }
 
-function JustificationRow({ j, showName, readOnly, onDecide }: { j: Justification; showName: boolean; readOnly: boolean; onDecide: (to: 'approve' | 'reject') => void }) {
+function JustificationRow({
+  j,
+  showName,
+  showSession,
+  readOnly,
+  onDecide,
+}: {
+  j: Justification
+  showName: boolean
+  showSession: boolean
+  readOnly: boolean
+  onDecide: (to: 'approve' | 'reject') => void
+}) {
   const { t } = useI18n()
   const fmt = useFormat()
   const id = `justification-${j.id}`
@@ -195,8 +211,7 @@ function JustificationRow({ j, showName, readOnly, onDecide }: { j: Justificatio
     <li data-testid={id} className="flex flex-col gap-2 py-3 text-sm">
       <div data-testid={`${id}-head`} className="flex flex-wrap items-center justify-between gap-2">
         <span data-testid={`${id}-what`} className="font-medium">
-          {showName && `${j.name} · `}
-          {fmt.dateTime(j.opened_at)} · {j.group_name || t('attendance.wholeClass')}
+          {[showName && j.name, showSession && `${fmt.dateTime(j.opened_at)} · ${j.group_name || t('attendance.wholeClass')}`].filter(Boolean).join(' · ')}
         </span>
         <Badge testId={`${id}-status`} tone={J_TONE[j.status]}>
           {t(`justify.status.${j.status}`)}

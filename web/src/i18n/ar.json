@@ -555,6 +555,7 @@
   "justify.note": "توضيح (اختياري)",
   "justify.noteHint": "ملف أو توضيح؛ {max} حرف على الأكثر.",
   "justify.panel": "المبررات",
+  "justify.panelPending": "مبررات في انتظار القرار",
   "justify.reject": "رفض",
   "justify.rejectEffect": "يبقى الحضور كما هو؛ يتلقى الطالب بريدًا إلكترونيًا ويمكنه إرسال مبرر آخر.",
   "justify.rejectTitle": "رفض مبرر {name}",
