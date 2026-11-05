@@ -46,13 +46,3 @@ LEFT JOIN files f ON f.id = j.file_id AND f.org_id = j.org_id
 WHERE j.org_id = @org_id AND m.account_id = @account_id
 ORDER BY j.created_at, j.id
 LIMIT @lim;
-
--- name: ExportParticipation :many
--- Not the professor's note on the mark (Round 102, like the private note).
-SELECT c.title AS class_title, p.value, p.tag, p.created_at
-FROM participation_marks p
-JOIN class_members m ON m.id = p.member_id AND m.org_id = p.org_id
-JOIN classes c ON c.id = p.class_id AND c.org_id = p.org_id
-WHERE p.org_id = @org_id AND m.account_id = @account_id
-ORDER BY p.created_at, p.id
-LIMIT @lim;

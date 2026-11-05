@@ -7,7 +7,6 @@ import (
 	"archive/zip"
 	"encoding/csv"
 	"encoding/json"
-	"fmt"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -42,15 +41,14 @@ func (s *Service) Routes(reg *authz.Registry) {
 }
 
 // Export is the export's data.json: everything the CSV files hold, and the
-// account. No professor-written note is in it: neither the private note
-// nor a participation mark's note (Round 102).
+// account. No professor-written note and no participation mark is in it
+// (Round 102).
 type Export struct {
 	GeneratedAt    time.Time       `json:"generated_at"`
 	Account        Account         `json:"account"`
 	Classes        []Class         `json:"classes"`
 	Attendance     []Attendance    `json:"attendance"`
 	Justifications []Justification `json:"justifications"`
-	Participation  []Participation `json:"participation"`
 	// Truncated names the lists cut at rowLimit rows.
 	Truncated []string `json:"truncated"`
 }
@@ -107,14 +105,6 @@ type Justification struct {
 	DecisionNote *string    `json:"decision_note"`
 }
 
-// Participation is one of the student's participation marks.
-type Participation struct {
-	Class     string    `json:"class"`
-	Value     int16     `json:"value"`
-	Tag       *string   `json:"tag"`
-	CreatedAt time.Time `json:"created_at"`
-}
-
 // export answers GET /app/me/export: a zip of data.json and one CSV per
 // list, of the student's own data in their org, streamed at once (bounded:
 // no job, no stored file). Audited (student.data_exported, counts only). An
@@ -132,8 +122,7 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		return audit.Org(r.Context(), dbq.New(tx), a, a.ActiveOrgID, "student.data_exported", "account", a.AccountID, map[string]any{
-			"classes": len(out.Classes), "attendance": len(out.Attendance), "justifications": len(out.Justifications),
-			"participation": len(out.Participation), "truncated": len(out.Truncated) > 0,
+			"classes": len(out.Classes), "attendance": len(out.Attendance), "justifications": len(out.Justifications), "truncated": len(out.Truncated) > 0,
 		})
 	})
 	if err != nil {
@@ -208,17 +197,6 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.Justifications = append(out.Justifications, Justification{j.ClassTitle, j.OpenedAt, j.Note, j.FileName, j.Status, j.CreatedAt, j.DecidedAt, j.DecisionNote})
 	}
 
-	ps, err := q.ExportParticipation(ctx, dbq.ExportParticipationParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
-	if err != nil {
-		return out, err
-	}
-	if cut("participation", len(ps)) {
-		ps = ps[:rowLimit]
-	}
-	out.Participation = make([]Participation, 0, len(ps))
-	for _, p := range ps {
-		out.Participation = append(out.Participation, Participation{p.ClassTitle, p.Value, p.Tag, p.CreatedAt})
-	}
 	return out, nil
 }
 
@@ -246,12 +224,11 @@ func at(t *time.Time) string {
 
 const readme = `Kourassa — export de vos données / تصدير بياناتك
 
-data.json : toutes vos données (compte, profil, classes, présences,
-justificatifs, participation). Les fichiers CSV en reprennent les listes
+data.json : vos données (compte, profil, classes, présences,
+justificatifs). Les fichiers CSV en reprennent les listes
 (UTF-8, séparateur virgule). Les dates sont en UTC (ISO 8601).
 
-data.json: جميع بياناتك (الحساب، الملف الشخصي، الأقسام، الحضور، المبررات،
-المشاركة). ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC.
+data.json: بياناتك (الحساب، الملف الشخصي، الأقسام، الحضور، المبررات). ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC.
 `
 
 // writeZip writes the archive: README.txt, data.json and the CSV files.
@@ -329,13 +306,6 @@ func writeZip(w http.ResponseWriter, e Export) error {
 		rows = append(rows, []string{cell(j.Class), at(j.SessionAt), str(j.Note), str(j.File), j.Status, at(&j.CreatedAt), at(j.DecidedAt), str(j.DecisionNote)})
 	}
 	if err := table("justifications.csv", []string{"class", "session_at", "note", "file", "status", "created_at", "decided_at", "decision_note"}, rows); err != nil {
-		return err
-	}
-	rows = make([][]string, 0, len(e.Participation))
-	for _, p := range e.Participation {
-		rows = append(rows, []string{cell(p.Class), fmt.Sprintf("%+d", p.Value), str(p.Tag), at(&p.CreatedAt)})
-	}
-	if err := table("participation.csv", []string{"class", "value", "tag", "created_at"}, rows); err != nil {
 		return err
 	}
 	return z.Close()

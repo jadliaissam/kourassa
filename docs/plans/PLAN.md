@@ -1370,4 +1370,5 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 ## Round 102 — M1-T21, M1-T22, M1-T23 split
 - **User:** "continue". M1-T21 finished (review fixes), merged (PR #87), verified at `2b6ecae`. M1-T22 built, reviewed (nothing blocking; five findings fixed), merged (PR #88), verified at `9190e24`.
 - M1-T23 is two concerns over a day: split into **M1-T23a** export and **M1-T23b** deletion (rule 12). T23a streams the zip synchronously (one student's org data is bounded): no job, stored file or 24 h link (lean, priority 4).
-- **User (asked):** the export excludes the professor's private notes. **Decision:** the M1-T20 promise ("jamais par l'étudiant") stands; a participation mark's note is left out too (the marks themselves, +1/−1 and tag, are in).
+- **User (asked):** the export excludes the professor's private notes. **Decision:** the M1-T20 promise ("jamais par l'étudiant") stands; a participation mark's note is left out too.
+- **User:** "do not include participations and marks". **Decision:** the export holds no participation marks at all (follow-up PR to #89).

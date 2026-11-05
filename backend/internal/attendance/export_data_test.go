@@ -18,7 +18,8 @@ import (
 
 // TestStudentExport (M1-T23a acceptance; here for the attendance fixture):
 // the export holds the student's own data in their org, never another
-// student's, nor the professor's private note (Round 102); CSV text never
+// student's, nor the professor's private note or participation marks
+// (Round 102); CSV text never
 // starts a formula; audited; a student route only.
 func TestStudentExport(t *testing.T) {
 	f := newFixture(t)
@@ -70,7 +71,7 @@ func TestStudentExport(t *testing.T) {
 		files[zf.Name] = string(b)
 		all.Write(b)
 	}
-	for _, name := range []string{"README.txt", "data.json", "account.csv", "classes.csv", "attendance.csv", "justifications.csv", "participation.csv"} {
+	for _, name := range []string{"README.txt", "data.json", "account.csv", "classes.csv", "attendance.csv", "justifications.csv"} {
 		if _, ok := files[name]; !ok {
 			t.Errorf("missing %s (have %v)", name, len(files))
 		}
@@ -81,21 +82,21 @@ func TestStudentExport(t *testing.T) {
 	}
 	if e.Account.DisplayName != "=Amina" || e.Account.Organization != w.A.Org.Name || len(e.Classes) != 1 || len(e.Attendance) != 1 ||
 		e.Attendance[0].Status != "absent" || len(e.Justifications) != 1 || *e.Justifications[0].Note != "Malade" ||
-		len(e.Participation) != 1 || e.Participation[0].Value != 1 || len(e.Truncated) != 0 {
+		len(e.Truncated) != 0 {
 		t.Errorf("data.json: %+v", e)
 	}
-	// No professor-written note (Round 102): the private note (both stores)
-	// nor a mark's; nothing of Badr's.
-	for _, leak := range []string{"PRIVATE-NOTE", "LEGACY-NOTE", "Bonne réponse", "Badr-Secret", "BADR-MARK"} {
+	// No professor-written note nor participation mark (Round 102); nothing
+	// of Badr's.
+	if _, ok := files["participation.csv"]; ok {
+		t.Error("participation.csv is in the export")
+	}
+	for _, leak := range []string{"PRIVATE-NOTE", "LEGACY-NOTE", "Bonne réponse", "answer", "Badr-Secret", "BADR-MARK"} {
 		if strings.Contains(all.String(), leak) {
 			t.Errorf("the export holds %q", leak)
 		}
 	}
 	if !strings.Contains(files["account.csv"], "display_name,'=Amina") {
 		t.Errorf("formula not neutralized: %q", files["account.csv"])
-	}
-	if !strings.Contains(files["participation.csv"], "+1,answer,") {
-		t.Errorf("participation.csv: %q", files["participation.csv"])
 	}
 	if n := f.audits(t, "student.data_exported"); n != 1 {
 		t.Errorf("audit: %d", n)
