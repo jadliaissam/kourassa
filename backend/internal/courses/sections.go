@@ -1,0 +1,271 @@
+package courses
+
+import (
+	"errors"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/jadliaissam/kourassa/backend/internal/audit"
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+)
+
+// Bounds of a course's outline (M2-T02).
+const (
+	MaxSections = 100 // sections per course
+	MaxChapters = 50  // chapters per section
+)
+
+// sectionRoutes registers the outline routes (M2-T02).
+func (s *Service) sectionRoutes(reg *authz.Registry) {
+	reg.Handle("GET /app/courses/{id}/sections", authz.Professor, s.run(authz.Read, s.listSections))
+	reg.Handle("POST /app/courses/{id}/sections", authz.Professor, s.run(authz.Create, s.createSection))
+	reg.Handle("PUT /app/courses/{id}/sections/order", authz.Professor, s.run(authz.Update, s.reorderSections))
+	reg.Handle("PUT /app/courses/{id}/sections/{sid}", authz.Professor, s.run(authz.Update, s.renameSection))
+	reg.Handle("DELETE /app/courses/{id}/sections/{sid}", authz.Professor, s.run(authz.Delete, s.deleteSection))
+}
+
+// Section is a section or a chapter as the API returns it; a section lists
+// its chapters in order (a chapter's Chapters is absent).
+type Section struct {
+	ID        uuid.UUID  `json:"id"`
+	ParentID  *uuid.UUID `json:"parent_id"`
+	Title     string     `json:"title"`
+	Position  int32      `json:"position"`
+	UpdatedAt time.Time  `json:"updated_at"`
+	Chapters  []Section  `json:"chapters,omitempty"`
+}
+
+func sectionView(x dbq.CourseSection) Section {
+	return Section{ID: x.ID, ParentID: x.ParentID, Title: x.Title, Position: x.Position, UpdatedAt: x.UpdatedAt}
+}
+
+// outline groups the rows (sections, then chapters, each in order).
+func outline(rows []dbq.CourseSection) []Section {
+	out := []Section{}
+	index := map[uuid.UUID]int{}
+	for _, x := range rows {
+		if x.ParentID == nil {
+			v := sectionView(x)
+			v.Chapters = []Section{}
+			index[x.ID] = len(out)
+			out = append(out, v)
+		} else if i, ok := index[*x.ParentID]; ok {
+			out[i].Chapters = append(out[i].Chapters, sectionView(x))
+		}
+	}
+	return out
+}
+
+func sectionTitle(t string) (string, error) {
+	t = strings.TrimSpace(t)
+	if t == "" || utf8.RuneCountInString(t) > maxTitleLen ||
+		strings.ContainsFunc(t, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
+		return "", httpx.BadRequest("invalid_title", "a title of 1 to 200 characters is required")
+	}
+	return t, nil
+}
+
+func pathUUID(r *http.Request, name string) (uuid.UUID, error) {
+	id, err := uuid.Parse(r.PathValue(name))
+	if err != nil {
+		return uuid.Nil, httpx.NotFound("not_found")
+	}
+	return id, nil
+}
+
+// lockedCourse loads the actor's course for a change to its outline: the
+// course row lock orders concurrent creates and reorders.
+func lockedCourse(r *http.Request, a auth.Actor, q *dbq.Queries) (dbq.Course, error) {
+	id, err := courseID(r)
+	if err != nil {
+		return dbq.Course{}, err
+	}
+	c, err := q.GetCourseForUpdate(r.Context(), dbq.GetCourseForUpdateParams{ID: id, OwnerID: a.AccountID})
+	return c, notFoundIfNoRows(err)
+}
+
+// listSections answers GET /app/courses/{id}/sections: {sections}, each with
+// its chapters, in order.
+func (s *Service) listSections(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	id, err := courseID(r)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	if _, err := q.GetCourse(ctx, dbq.GetCourseParams{ID: id, OwnerID: a.AccountID}); err != nil {
+		return notFoundIfNoRows(err)
+	}
+	rows, err := q.ListSections(ctx, dbq.ListSectionsParams{CourseID: id, OwnerID: a.AccountID})
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, map[string][]Section{"sections": outline(rows)})
+}
+
+// createSection answers POST /app/courses/{id}/sections {title, parent_id?}:
+// 201 {section}, last among its siblings. With parent_id, a chapter of that
+// section: a chapter's id is 400 invalid_parent (one nesting level), as is
+// another course's section. 409 too_many past MaxSections / MaxChapters.
+func (s *Service) createSection(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	var in struct {
+		Title    string     `json:"title"`
+		ParentID *uuid.UUID `json:"parent_id"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	title, err := sectionTitle(in.Title)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	c, err := lockedCourse(r, a, q)
+	if err != nil {
+		return err
+	}
+	limit := MaxSections
+	if in.ParentID != nil {
+		p, err := q.GetSectionForUpdate(ctx, dbq.GetSectionForUpdateParams{ID: *in.ParentID, CourseID: c.ID, OwnerID: a.AccountID})
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && p.ParentID != nil) {
+			return httpx.BadRequest("invalid_parent", "a chapter belongs to a section of this course (one level)")
+		} else if err != nil {
+			return err
+		}
+		limit = MaxChapters
+	}
+	n, err := q.CountSiblings(ctx, dbq.CountSiblingsParams{CourseID: c.ID, OwnerID: a.AccountID, ParentID: in.ParentID})
+	if err != nil {
+		return err
+	}
+	if int(n) >= limit {
+		return httpx.Conflict("too_many", "this course has too many sections, or this section too many chapters")
+	}
+	x, err := q.CreateSection(ctx, dbq.CreateSectionParams{ID: db.NewID(), CourseID: c.ID, OwnerID: a.AccountID, ParentID: in.ParentID, Title: title, Position: n})
+	if err != nil {
+		return err
+	}
+	if err := audit.Platform(ctx, q, a, "course.section_created", "course", c.ID, map[string]any{"section": x.ID, "chapter": in.ParentID != nil}); err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusCreated, map[string]Section{"section": sectionView(x)})
+}
+
+// renameSection answers PUT /app/courses/{id}/sections/{sid} {title}.
+func (s *Service) renameSection(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	sid, err := pathUUID(r, "sid")
+	if err != nil {
+		return err
+	}
+	var in struct {
+		Title string `json:"title"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	title, err := sectionTitle(in.Title)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	c, err := lockedCourse(r, a, q)
+	if err != nil {
+		return err
+	}
+	x, err := q.GetSectionForUpdate(ctx, dbq.GetSectionForUpdateParams{ID: sid, CourseID: c.ID, OwnerID: a.AccountID})
+	if err != nil {
+		return notFoundIfNoRows(err)
+	}
+	if x.Title != title {
+		if x, err = q.RenameSection(ctx, dbq.RenameSectionParams{ID: sid, CourseID: c.ID, OwnerID: a.AccountID, Title: title}); err != nil {
+			return err
+		}
+		if err := audit.Platform(ctx, q, a, "course.section_renamed", "course", c.ID, map[string]any{"section": sid}); err != nil {
+			return err
+		}
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]Section{"section": sectionView(x)})
+}
+
+// reorderSections answers PUT /app/courses/{id}/sections/order {parent_id,
+// ids}: the sections (parent_id null) or one section's chapters in that
+// order. ids must be exactly those siblings (400 invalid_order): a list
+// read before another change is refused, never half-applied. 200
+// {sections}, the outline.
+func (s *Service) reorderSections(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	var in struct {
+		ParentID *uuid.UUID  `json:"parent_id"`
+		IDs      []uuid.UUID `json:"ids"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	ctx := r.Context()
+	c, err := lockedCourse(r, a, q)
+	if err != nil {
+		return err
+	}
+	current, err := q.SiblingIDs(ctx, dbq.SiblingIDsParams{CourseID: c.ID, OwnerID: a.AccountID, ParentID: in.ParentID})
+	if err != nil {
+		return err
+	}
+	given := slices.Clone(in.IDs)
+	slices.SortFunc(given, func(x, y uuid.UUID) int { return strings.Compare(x.String(), y.String()) })
+	have := slices.Clone(current)
+	slices.SortFunc(have, func(x, y uuid.UUID) int { return strings.Compare(x.String(), y.String()) })
+	if len(given) == 0 || !slices.Equal(given, have) {
+		return httpx.BadRequest("invalid_order", "ids must be exactly the sections (or the section's chapters), each once")
+	}
+	n, err := q.ReorderSections(ctx, dbq.ReorderSectionsParams{Ids: in.IDs, CourseID: c.ID, OwnerID: a.AccountID})
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		if err := audit.Platform(ctx, q, a, "course.sections_reordered", "course", c.ID, map[string]any{"parent": in.ParentID, "moved": n}); err != nil {
+			return err
+		}
+	}
+	rows, err := q.ListSections(ctx, dbq.ListSectionsParams{CourseID: c.ID, OwnerID: a.AccountID})
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string][]Section{"sections": outline(rows)})
+}
+
+// deleteSection answers DELETE /app/courses/{id}/sections/{sid}: the section
+// and its chapters go; the siblings after it move up. 204. The web app asks
+// first; from M2-T06 the confirmation names the classes that released it.
+func (s *Service) deleteSection(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	sid, err := pathUUID(r, "sid")
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	c, err := lockedCourse(r, a, q)
+	if err != nil {
+		return err
+	}
+	gone, err := q.DeleteSection(ctx, dbq.DeleteSectionParams{ID: sid, CourseID: c.ID, OwnerID: a.AccountID})
+	if err != nil {
+		return notFoundIfNoRows(err)
+	}
+	if err := q.CloseSectionGap(ctx, dbq.CloseSectionGapParams{CourseID: c.ID, OwnerID: a.AccountID, ParentID: gone.ParentID, Position: gone.Position}); err != nil {
+		return err
+	}
+	if err := audit.Platform(ctx, q, a, "course.section_deleted", "course", c.ID, map[string]any{"section": sid, "chapter": gone.ParentID != nil}); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}

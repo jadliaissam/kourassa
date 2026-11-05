@@ -19,6 +19,7 @@ import { Table } from '../ui/Table'
 import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
 import { ProfessorShell } from '../workspace/ProfessorShell'
+import { CourseOutline } from './CourseOutline'
 import {
   COURSE_LANGUAGES,
   courseError,
@@ -283,6 +284,7 @@ function CourseDetail({ course }: { course: Course }) {
           </Button>
         </div>
       </form>
+      <CourseOutline courseId={course.id} />
       <SyllabusCard course={course} />
     </>
   )

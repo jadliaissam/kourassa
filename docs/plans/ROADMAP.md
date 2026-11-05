@@ -817,13 +817,14 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - [ ] Editing the course updates both classes live. Deleting a released section warns and lists the affected classes.
 - [ ] A section is copied from one course to another.
 
-**M2-T01 Markdown editor + renderer + syllabus** · Depends: M1-T01
+✅ **M2-T01 Markdown editor + renderer + syllabus** · Depends: M1-T01 — done 2026-11-05 (PR #98)
 - Scope:
   - Lazy chunk: `<textarea>` + small toolbar (bold, list, link, code) + live preview.
   - Small Markdown parser (GFM tables, fenced code highlighting on render only), vetted sanitizer, `dir="auto"` per block.
   - Testid on the rendered container only (assumption, issue 19).
   - Course syllabus edited with it and shown to students in every linked class (always visible; assumption, issue 17).
-- Accept: XSS test corpus is sanitized; the editor is not in the main bundle; mixed fr/ar paragraphs render with the right direction.
+- Accept:
+  - [x] XSS test corpus is sanitized; the editor is not in the main bundle (budget gate); mixed fr/ar paragraphs render with the right direction (`render.test.ts`).
 - Deviations: marked + DOMPurify + highlight.js (pinned) rather than a home-made parser, for a vetted sanitizer; raw HTML is escaped; images only from `/app/files/`; the student reads the syllabus when the page opens (live updates with M2-T07). Spec: `docs/specs/markdown.md`, `docs/specs/courses.md`.
 
 **M2-T02 Sections + chapters** · Depends: T01
@@ -831,6 +832,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - `sections` (one nesting level), create, rename, reorder (keyboard-accessible), delete.
   - Deleting a section that any class released asks for confirmation and lists those classes.
 - Accept: owner-RLS tests; nesting deeper than one level is rejected.
+- Deviations: reorder is up/down buttons sending the whole sibling order; the delete confirmation lists the releasing classes from M2-T06 (no releases yet). Spec: `docs/specs/courses.md`.
 
 **M2-T03 Page + link items** · Depends: T02
 - Scope: `items` of kind page (Markdown) and link; reorder within a section.
