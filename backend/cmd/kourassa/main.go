@@ -238,11 +238,12 @@ func run(ctx context.Context) error {
 		return pgx.ConnectConfig(ctx, pool.Config().ConnConfig.Copy())
 	}
 	att := attendance.New(pool, attendance.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, WrongCodePerMin: cfg.CheckinWrongRatePerMin})
-	bg, err := newBackground(pool, lockPool, m, authn, hub, att, listen)
+	fs, err := newFiles(cfg, pool)
 	if err != nil {
 		return err
 	}
-	fs, err := newFiles(cfg, pool)
+	dr := datarights.New(pool, datarights.Config{Store: fs.Store(), Auth: authn, BaseURL: cfg.PublicBaseURL})
+	bg, err := newBackground(pool, lockPool, m, authn, hub, att, dr, listen)
 	if err != nil {
 		return err
 	}
@@ -258,7 +259,7 @@ func run(ctx context.Context) error {
 	// its own, stop them too.
 	bctx, stopBackground := context.WithCancel(ctx)
 	bgDone := bg.start(bctx)
-	err = serve(ctx, ln, server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool, fs), Files: fs, Academic: academic.New(pool), Invites: invites.New(pool, invites.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, Auth: authn}), Professors: professors.New(pool), Realtime: hub, AdminHome: adminhome.New(pool, cfg.Revision, hub.Connections), Courses: courses.New(pool), Classes: classes.New(pool).WithBaseURL(cfg.PublicBaseURL), Roster: roster.New(pool, fs), Attendance: att, Participation: participation.New(pool), Feedback: feedback.New(pool, fs, feedback.Config{BaseURL: cfg.PublicBaseURL, PerHour: cfg.FeedbackRatePerHour}), Profiles: profiles.New(pool, fs), DataRights: datarights.New(pool)}), hub.Shutdown)
+	err = serve(ctx, ln, server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool, fs), Files: fs, Academic: academic.New(pool), Invites: invites.New(pool, invites.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, Auth: authn}), Professors: professors.New(pool), Realtime: hub, AdminHome: adminhome.New(pool, cfg.Revision, hub.Connections), Courses: courses.New(pool), Classes: classes.New(pool).WithBaseURL(cfg.PublicBaseURL), Roster: roster.New(pool, fs), Attendance: att, Participation: participation.New(pool), Feedback: feedback.New(pool, fs, feedback.Config{BaseURL: cfg.PublicBaseURL, PerHour: cfg.FeedbackRatePerHour}), Profiles: profiles.New(pool, fs), DataRights: dr}), hub.Shutdown)
 	stopBackground()
 	select {
 	case <-bgDone:

@@ -62,6 +62,12 @@ func (s *memStore) Open(_ context.Context, key string) (io.ReadCloser, error) {
 	}
 	return io.NopCloser(bytes.NewReader(o.b)), nil
 }
+func (s *memStore) Delete(_ context.Context, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.objs, key)
+	return nil
+}
 
 type fixture struct {
 	h     http.Handler

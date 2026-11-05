@@ -144,9 +144,10 @@ var RequiredData = map[string][]string{
 	"institutional_email": {"code", "minutes"},
 	"join_rejected":       {"class", "professor", "url"},
 	// note is optional (the professor's decision note).
-	"justification_approved": {"class", "professor", "url"},
-	"justification_rejected": {"class", "professor", "url"},
-	"feedback":               {"org", "author", "author_email", "page", "app_sha", "body", "screenshot", "url"},
+	"justification_approved":     {"class", "professor", "url"},
+	"justification_rejected":     {"class", "professor", "url"},
+	"feedback":                   {"org", "author", "author_email", "page", "app_sha", "body", "screenshot", "url"},
+	"account_deletion_requested": {"org", "date", "url"},
 }
 
 // HasTemplate reports whether name exists.

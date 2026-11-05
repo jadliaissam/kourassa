@@ -763,9 +763,10 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 
 **M1-T23 Student data rights (attendance scope)** · Depends: T20 · *(moved earlier from P3; issue 13)* — split into T23a and T23b (Round 102)
 
-**M1-T23a Student data export** · Depends: T20
+✅ **M1-T23a Student data export** · Depends: T20 — done 2026-11-05 (PR #89, #90)
 - Scope: self-service export, a JSON + CSV zip: account and profile, classes, attendance, justifications. Not the professor's private notes nor participation marks (Round 102).
-- Accept: the export holds the student's own data only, in their org; another student's data never appears (test).
+- Accept:
+  - [x] The export holds the student's own data only, in their org; another student's data never appears (`TestStudentExport`).
 - Deviations: streamed at once (no job, stored file or 24 h link); the files' bytes are not in the zip. Spec: `docs/specs/data-rights.md`.
 
 **M1-T23b Student account deletion** · Depends: T23a
@@ -774,6 +775,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Warning that professors keep anonymized results.
   - M3-T19 extends both to quiz and grade data.
 - Accept: after the grace period no PII remains (test over all tables); class stats are unchanged; cancellation works.
+- Deviations: the request is re-auth + the email typed; the purge is one SECURITY DEFINER function (no new write grants); the professor's imported roster row stays, unclaimed; a password reset does not cancel (signing in does). Spec: `docs/specs/data-rights.md`.
 
 ✅ **M1-T24 Feedback form (professors)** · Depends: M0-T21 — done 2026-10-31 (PR #64)
 - Scope:

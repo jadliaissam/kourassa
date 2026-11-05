@@ -1,0 +1,319 @@
+package attendance_test
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/jadliaissam/kourassa/backend/internal/attendance"
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/datarights"
+	"github.com/jadliaissam/kourassa/backend/internal/files"
+)
+
+// deletedStore records the purge's deletes (the other methods are unused).
+type deletedStore struct {
+	mu   sync.Mutex
+	keys []string
+}
+
+func (s *deletedStore) PresignPut(string, int64, string, time.Duration) files.Presigned {
+	return files.Presigned{}
+}
+func (s *deletedStore) PresignGet(string, time.Duration, string) string { return "" }
+func (s *deletedStore) Stat(context.Context, string) (files.Object, error) {
+	return files.Object{}, files.ErrNotFound
+}
+func (s *deletedStore) Open(context.Context, string) (io.ReadCloser, error) {
+	return nil, files.ErrNotFound
+}
+func (s *deletedStore) Delete(_ context.Context, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.keys = append(s.keys, key)
+	return nil
+}
+
+type statsBody struct {
+	Students []attendance.StudentStats `json:"students"`
+	Groups   []attendance.GroupStats   `json:"groups"`
+	Class    struct {
+		Rate *float64 `json:"rate"`
+	} `json:"class"`
+	Trend []attendance.TrendPoint `json:"trend"`
+}
+
+// TestStudentDeletion (M1-T23b acceptance): a student asks (re-auth and
+// their email typed), is frozen (sessions end), and logging in cancels; asked
+// again and 7 days later, the purge leaves no PII in any table (a scan of
+// every text column), the files leave the storage, and the class's stats
+// are unchanged ("Ancien étudiant #1" in place of the name).
+func TestStudentDeletion(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	ctx := context.Background()
+	class, td1, _ := f.class(t, 0, 0)
+	amina, aminaID := f.namedStudent(t, class, td1, "active", "Amina-PII")
+	badr, _ := f.namedStudent(t, class, td1, "active", "Badr")
+	var acct uuid.UUID
+	var email string
+	if err := f.owner.QueryRow(ctx, `SELECT a.id, a.email FROM class_members m JOIN accounts a ON a.id = m.account_id WHERE m.id = $1`, aminaID).Scan(&acct, &email); err != nil {
+		t.Fatal(err)
+	}
+	hash, err := f.authn.HashPassword(ctx, "motdepasse-amina")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fileID := uuid.New()
+	for _, q := range []string{
+		`UPDATE accounts SET password_hash = $2, phone = '+212600000777' WHERE id = $1`,
+		`INSERT INTO student_profiles (account_id, org_id, institutional_id, institutional_email, institutional_email_verified_at) SELECT $1, org_id, 'PIIX12345', 'amina.pii@uni.test', now() FROM accounts WHERE id = $1`,
+	} {
+		args := []any{acct}
+		if strings.Contains(q, "$2") {
+			args = append(args, hash)
+		}
+		if _, err := f.owner.Exec(ctx, q, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.owner.Exec(ctx, `INSERT INTO files (id, owner_kind, org_id, owner_id, purpose, object_key, name, mime, size)
+		VALUES ($1::uuid, 'org', $2, $3, 'profile_photo', 'orgs/x/' || $1::uuid::text, 'pii-photo.webp', 'image/webp', 10)`, fileID, w.A.Org.ID, acct); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE accounts SET photo_file_id = $2 WHERE id = $1`, acct, fileID); err != nil {
+		t.Fatal(err)
+	}
+
+	// s1: both absent (Amina justifies, the professor corrects with a
+	// reason); s2: Amina checks in (IP, browser); marks and notes.
+	s1 := f.start(t, class, fmt.Sprintf(`{"group_id":%q}`, td1))
+	if rec := f.do("POST", sessionsPath(class)+"/"+s1.ID.String()+"/close", "", w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("close: %d", rec.Code)
+	}
+	if rec := f.do("POST", "/app/me/classes/"+class.String()+"/justifications", fmt.Sprintf(`{"session_id":%q,"note":"PII-JUSTIF"}`, s1.ID), amina); rec.Code != http.StatusCreated {
+		t.Fatalf("justify: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.correct(class, s1.ID, aminaID, `{"status":"late","reason":"PII-CORR"}`, w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("correct: %d %s", rec.Code, rec.Body)
+	}
+	f.clock.set(f.clock.now().Add(time.Hour))
+	s2 := f.start(t, class, fmt.Sprintf(`{"group_id":%q}`, td1))
+	if rec := f.checkIn(amina, s2.ID, "code", f.code(t, class, s2.ID).Code.Code, "User-Agent", "PII-UA/1.0"); rec.Code != http.StatusOK {
+		t.Fatalf("check-in: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("POST", sessionsPath(class)+"/"+s2.ID.String()+"/close", "", w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("close s2: %d", rec.Code)
+	}
+	for _, q := range []string{
+		`INSERT INTO participation_marks (id, org_id, class_id, member_id, value, tag, note, created_by) VALUES (gen_random_uuid(), $1, $2, $3, 1, 'answer', 'PII-MARK', $4)`,
+		`INSERT INTO member_notes (member_id, org_id, class_id, body, updated_by) VALUES ($3, $1, $2, 'PII-NOTE', $4)`,
+		`UPDATE class_members SET professor_note = 'PII-LEGACY' WHERE id = $3 AND org_id = $1 AND class_id = $2 AND $4::uuid IS NOT NULL`,
+	} {
+		if _, err := f.owner.Exec(ctx, q, w.A.Org.ID, class, aminaID, w.A.Professor.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A pending request in another class (it goes, not to a "former"
+	// student), a device fingerprint, and a code email queued to the
+	// institutional address.
+	class2, _, _ := f.class(t, 0, 0)
+	var pending uuid.UUID
+	if err := f.owner.QueryRow(ctx, `INSERT INTO class_members (id, org_id, class_id, account_id, status) VALUES (gen_random_uuid(), $1, $2, $3, 'pending') RETURNING id`,
+		w.A.Org.ID, class2, acct).Scan(&pending); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE attendance_records SET check_in_device = 'PII-DEV'::bytea WHERE session_id = $1 AND member_id = $2`, s2.ID, aminaID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `INSERT INTO jobs (id, kind, payload, run_at) VALUES (gen_random_uuid(), 'send_email', jsonb_build_object('template', 'institutional_email', 'to', 'Amina.PII@uni.test'), now() + interval '1 day')`); err != nil {
+		t.Fatal(err)
+	}
+
+	// The PII scan: every text, json, network and uuid column of every
+	// table (the audit log's actor and target ids aside: IDs and numbers
+	// only by design). It returns how many columns hold m.
+	markers := []string{email, "Amina-PII", "+212600000777", "PIIX12345", "amina.pii@uni.test", "pii-photo.webp",
+		"PII-JUSTIF", "PII-CORR", "PII-MARK", "PII-NOTE", "PII-LEGACY", "PII-UA", acct.String()}
+	rows, err := f.owner.Query(ctx, `SELECT table_name, column_name FROM information_schema.columns c
+		JOIN information_schema.tables t USING (table_schema, table_name)
+		WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE'
+		  AND c.data_type IN ('text', 'character varying', 'jsonb', 'json', 'inet', 'uuid', 'ARRAY')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cols [][2]string
+	for rows.Next() {
+		var tb, col string
+		_ = rows.Scan(&tb, &col)
+		cols = append(cols, [2]string{tb, col})
+	}
+	rows.Close()
+	if len(cols) < 50 {
+		t.Fatalf("only %d columns scanned", len(cols))
+	}
+	scan := func(m string) int {
+		t.Helper()
+		found := 0
+		for _, c := range cols {
+			if c[0] == "audit_log" && (c[1] == "actor_id" || c[1] == "target_id") {
+				continue
+			}
+			var n int
+			q := fmt.Sprintf(`SELECT count(*) FROM %s WHERE %s::text ILIKE '%%' || $1 || '%%'`, pgx.Identifier{c[0]}.Sanitize(), pgx.Identifier{c[1]}.Sanitize())
+			if err := f.owner.QueryRow(ctx, q, m).Scan(&n); err != nil {
+				t.Fatalf("%s.%s: %v", c[0], c[1], err)
+			}
+			if n > 0 {
+				found++
+				if testing.Verbose() {
+					t.Logf("%q in %s.%s", m, c[0], c[1])
+				}
+			}
+		}
+		return found
+	}
+	// The scan sees the data before the purge.
+	for _, m := range markers {
+		if scan(m) == 0 {
+			t.Errorf("before the purge, %q is nowhere: the scan proves nothing", m)
+		}
+	}
+
+	stats := func() statsBody {
+		t.Helper()
+		b := decode[statsBody](t, f.do("GET", "/app/classes/"+class.String()+"/attendance/stats", "", w.ProfA))
+		for i := range b.Students {
+			b.Students[i].Name = ""
+		}
+		return b
+	}
+	before := stats()
+
+	// Asking: the email typed, after a re-authentication on this session.
+	ask := func(c *http.Cookie, confirm string) (int, string) {
+		rec := f.do("POST", "/app/me/deletion", fmt.Sprintf(`{"confirm":%q}`, confirm), c)
+		return rec.Code, errCode(rec)
+	}
+	reauth := func() {
+		if _, err := f.owner.Exec(ctx, `UPDATE sessions SET reauthenticated_at = now() WHERE account_id = $1`, acct); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if code, e := ask(amina, email); code != http.StatusForbidden || e != "reauth_required" {
+		t.Errorf("without a re-authentication: %d %s", code, e)
+	}
+	reauth()
+	if code, e := ask(amina, "someone@else.test"); code != http.StatusBadRequest || e != "confirm_mismatch" {
+		t.Errorf("another email: %d %s", code, e)
+	}
+	if code, e := ask(w.ProfA, email); code != http.StatusForbidden {
+		t.Errorf("a professor: %d %s", code, e)
+	}
+	rec := f.do("POST", "/app/me/deletion", fmt.Sprintf(`{"confirm":%q}`, strings.ToUpper(" "+email+" ")), amina)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("ask: %d %s", rec.Code, rec.Body)
+	}
+	if c := rec.Result().Cookies(); len(c) != 1 || c[0].MaxAge >= 0 {
+		t.Errorf("cookie not cleared: %v", c)
+	}
+	if rec := f.do("GET", "/app/me/classes", "", amina); rec.Code != http.StatusUnauthorized {
+		t.Errorf("frozen: the session still works (%d)", rec.Code)
+	}
+	var mails int
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE payload->>'template' = 'account_deletion_requested' AND payload->>'to' = $1`, email).Scan(&mails)
+	if mails != 1 || f.audits(t, "student.deletion_requested") != 1 {
+		t.Errorf("email %d, audit %d", mails, f.audits(t, "student.deletion_requested"))
+	}
+
+	// Logging in cancels.
+	if _, _, err := f.authn.Login(ctx, email, "motdepasse-amina", uuid.Nil, auth.Client{}); err != nil {
+		t.Fatalf("login during the grace: %v", err)
+	}
+	var status string
+	if err := f.owner.QueryRow(ctx, `SELECT status FROM accounts WHERE id = $1`, acct).Scan(&status); err != nil || status != "active" || f.audits(t, "student.deletion_cancelled") != 1 {
+		t.Fatalf("cancelled: %s %v", status, err)
+	}
+
+	// Asked again; not purged before the 7 days, purged after.
+	sess, _, err := f.authn.Login(ctx, email, "motdepasse-amina", uuid.Nil, auth.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	amina = &http.Cookie{Name: auth.CookieName, Value: sess.Token}
+	reauth()
+	if code, e := ask(amina, email); code != http.StatusAccepted {
+		t.Fatalf("ask again: %d %s", code, e)
+	}
+	store := &deletedStore{}
+	dr := datarights.New(f.api, datarights.Config{Store: store})
+	if err := dr.PurgeDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.owner.QueryRow(ctx, `SELECT status FROM accounts WHERE id = $1`, acct).Scan(&status); err != nil || status != "pending_deletion" {
+		t.Fatalf("purged before the 7 days: %s %v", status, err)
+	}
+	// Past the 7 days, a login no longer cancels (the purge may have
+	// started deleting the files).
+	if _, err := f.owner.Exec(ctx, `UPDATE accounts SET deletion_requested_at = now() - interval '7 days 30 seconds' WHERE id = $1`, acct); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := f.authn.Login(ctx, email, "motdepasse-amina", uuid.Nil, auth.Client{}); err == nil {
+		t.Error("a login after the 7 days cancelled")
+	}
+	if err := f.owner.QueryRow(ctx, `SELECT status FROM accounts WHERE id = $1`, acct).Scan(&status); err != nil || status != "pending_deletion" {
+		t.Fatalf("after a late login: %s %v", status, err)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE accounts SET deletion_requested_at = now() - interval '7 days 2 minutes' WHERE id = $1`, acct); err != nil {
+		t.Fatal(err)
+	}
+	if err := dr.PurgeDue(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.owner.QueryRow(ctx, `SELECT status FROM accounts WHERE id = $1`, acct).Scan(&status); err != pgx.ErrNoRows {
+		t.Fatalf("the account is still there: %s %v", status, err)
+	}
+	if len(store.keys) != 1 || !strings.HasSuffix(store.keys[0], fileID.String()) {
+		t.Errorf("storage deletes: %v", store.keys)
+	}
+
+	for _, m := range markers {
+		if n := scan(m); n > 0 {
+			t.Errorf("%q is still in %d column(s)", m, n)
+		}
+	}
+	var ip, ua *string
+	var device []byte
+	if err := f.owner.QueryRow(ctx, `SELECT host(check_in_ip), check_in_user_agent, check_in_device FROM attendance_records WHERE session_id = $1 AND member_id = $2`, s2.ID, aminaID).Scan(&ip, &ua, &device); err != nil || ip != nil || ua != nil || device != nil {
+		t.Errorf("check-in traces: %v %v %v %v", ip, ua, device, err)
+	}
+	var n int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM class_members WHERE id = $1`, pending).Scan(&n); err != nil || n != 0 {
+		t.Errorf("the pending request is still there: %d %v", n, err)
+	}
+
+	// The class: stats unchanged, the member now "Ancien étudiant #1".
+	if after := stats(); !reflect.DeepEqual(before, after) {
+		t.Errorf("stats changed:\n%+v\n%+v", before, after)
+	}
+	var name string
+	if err := f.owner.QueryRow(ctx, `SELECT a.display_name FROM class_members m JOIN accounts a ON a.id = m.account_id WHERE m.id = $1`, aminaID).Scan(&name); err != nil || name != "Ancien étudiant #1" {
+		t.Errorf("the member: %q %v", name, err)
+	}
+	if f.audits(t, "student.deleted") != 1 {
+		t.Error("purge not audited")
+	}
+	// Badr is untouched.
+	if rec := f.do("GET", "/app/me/classes", "", badr); rec.Code != http.StatusOK {
+		t.Errorf("Badr: %d", rec.Code)
+	}
+}

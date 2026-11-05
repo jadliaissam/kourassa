@@ -31,6 +31,9 @@ type Store interface {
 	// Open streams the object's bytes to the API (a file the server parses,
 	// such as a roster), or ErrNotFound.
 	Open(ctx context.Context, key string) (io.ReadCloser, error)
+	// Delete removes the object; a missing one is no error (M1-T23b: a
+	// purge retried after a partial run).
+	Delete(ctx context.Context, key string) error
 }
 
 // Presigned is a request the browser sends as is: Headers must be set
@@ -150,6 +153,26 @@ func (s *S3) Open(ctx context.Context, key string) (io.ReadCloser, error) {
 	}
 	resp.Body.Close()
 	return nil, fmt.Errorf("files: open: HTTP %d", resp.StatusCode)
+}
+
+// Delete implements Store with a presigned DELETE (S3 answers 204, also for
+// a missing key).
+func (s *S3) Delete(ctx context.Context, key string) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, s.presign(http.MethodDelete, key, s.now(), time.Minute, nil, nil), nil)
+	if err != nil {
+		return err
+	}
+	resp, err := s.client.Do(req)
+	if err != nil {
+		return fmt.Errorf("files: delete: %w", err)
+	}
+	defer resp.Body.Close()
+	_, _ = io.Copy(io.Discard, resp.Body)
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusNoContent, http.StatusNotFound:
+		return nil
+	}
+	return fmt.Errorf("files: delete: HTTP %d", resp.StatusCode)
 }
 
 // presign builds a SigV4 query-signed URL for method on key (the bucket
