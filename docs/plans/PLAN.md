@@ -1372,3 +1372,5 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 - M1-T23 is two concerns over a day: split into **M1-T23a** export and **M1-T23b** deletion (rule 12). T23a streams the zip synchronously (one student's org data is bounded): no job, stored file or 24 h link (lean, priority 4).
 - **User (asked):** the export excludes the professor's private notes. **Decision:** the M1-T20 promise ("jamais par l'étudiant") stands; a participation mark's note is left out too.
 - **User:** "do not include participations and marks". **Decision:** the export holds no participation marks at all (follow-up PR to #89).
+- M1-T23a merged (PR #89; #90 removed the marks), verified at `45094f4`. M1-T23b built, reviewed (nothing blocking; fixes applied), merged (PR #91), verified at `08b65b5`.
+- **User:** "password reset success should cancel deletion". **Decision:** within the 7 days, "mot de passe oublié" reaches a frozen student and a successful reset cancels the deletion (follow-up PR to #91).

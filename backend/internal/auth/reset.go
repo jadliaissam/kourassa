@@ -132,7 +132,24 @@ func (s *Service) HandleForgot(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// forgotStudents sends a reset link to each active student account of email.
+// DeletionGrace is how long a student's account stays frozen for deletion
+// (M1-T23b); signing in or resetting the password meanwhile cancels it.
+const DeletionGrace = 7 * 24 * time.Hour
+
+// resettable reports whether acct may reset its password: active, or a
+// student frozen for deletion within DeletionGrace (the reset cancels it).
+func resettable(acct dbq.Account, now time.Time) bool {
+	switch acct.Status {
+	case "active":
+		return true
+	case "pending_deletion":
+		return acct.Kind == db.RoleStudent && acct.DeletionRequestedAt != nil && now.Sub(*acct.DeletionRequestedAt) < DeletionGrace
+	}
+	return false
+}
+
+// forgotStudents sends a reset link to each active student account of email,
+// and to one frozen for deletion within its grace (M1-T23b).
 func (s *Service) forgotStudents(ctx context.Context, tx pgx.Tx, email string) error {
 	q := dbq.New(tx)
 	rows, err := q.StudentLogins(ctx, email)
@@ -140,7 +157,7 @@ func (s *Service) forgotStudents(ctx context.Context, tx pgx.Tx, email string) e
 		return err
 	}
 	for _, r := range rows {
-		if r.Status != "active" {
+		if r.Status != "active" && r.Status != "pending_deletion" {
 			continue
 		}
 		// The account's own scope, to read it and write its reset and audit.
@@ -158,6 +175,9 @@ func (s *Service) forgotStudents(ctx context.Context, tx pgx.Tx, email string) e
 		acct, err := q.GetAccount(ctx, r.ID)
 		if err != nil {
 			return err
+		}
+		if !resettable(acct, s.now()) {
+			continue
 		}
 		if err := s.issueReset(ctx, tx, acct, nil); err != nil {
 			return err
@@ -216,7 +236,7 @@ func (s *Service) HandleReset(w http.ResponseWriter, r *http.Request) error {
 			return pr, dbq.Account{}, err
 		}
 		acct, err := q.GetAccount(ctx, pr.AccountID)
-		if errors.Is(err, pgx.ErrNoRows) || (err == nil && acct.Status != "active") {
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && !resettable(acct, s.now())) {
 			return pr, acct, errReset("reset_not_found")
 		}
 		return pr, acct, err
@@ -273,6 +293,21 @@ func (s *Service) HandleReset(w http.ResponseWriter, r *http.Request) error {
 		n, err := q.DeleteAllAccountSessions(ctx, pr.AccountID)
 		if err != nil {
 			return err
+		}
+		// A student frozen for deletion gets the account back (M1-T23b), on
+		// the database's clock like a login; past the grace, the purge may
+		// have begun: the link no longer works.
+		if a.Status == "pending_deletion" {
+			c, err := q.CancelStudentDeletion(ctx, dbq.CancelStudentDeletionParams{ID: a.ID, OrgID: a.OrgID})
+			if err != nil {
+				return err
+			}
+			if c == 0 {
+				return errReset("reset_not_found")
+			}
+			if err := insertAudit(ctx, q, &pr.AccountID, "student.deletion_cancelled", &pr.AccountID, map[string]any{"by": "password_reset"}); err != nil {
+				return err
+			}
 		}
 		return insertAudit(ctx, q, &pr.AccountID, "auth.password_reset", &pr.AccountID, map[string]any{"sessions_ended": n + int64(imps)})
 	})
