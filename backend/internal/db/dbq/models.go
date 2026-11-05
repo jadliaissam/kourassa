@@ -145,6 +145,11 @@ type ClassMember struct {
 	UpdatedAt     time.Time
 }
 
+type ContactDaily struct {
+	Day    time.Time
+	Emails int32
+}
+
 type Course struct {
 	ID          uuid.UUID
 	OwnerID     uuid.UUID

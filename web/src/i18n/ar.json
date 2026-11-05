@@ -567,6 +567,7 @@
   "justify.submit": "إرسال",
   "justify.title": "تبرير غياب",
   "landing.contact.email": "بريدك الإلكتروني",
+  "landing.contact.error.daily": "تلقّى النموذج رسائل كثيرة اليوم: أعد المحاولة غدًا.",
   "landing.contact.error.email": "بريد إلكتروني غير صالح.",
   "landing.contact.error.message": "اكتب رسالة (2000 حرف على الأكثر).",
   "landing.contact.error.name": "اكتب اسمك (200 حرف على الأكثر).",

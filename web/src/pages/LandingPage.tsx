@@ -157,6 +157,7 @@ const FIELD_ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_email: 'landing.contact.error.email',
   invalid_message: 'landing.contact.error.message',
   invalid_role: 'errors.generic',
+  contact_daily_limit: 'landing.contact.error.daily',
 }
 
 function ContactForm({ role, onRole }: { role: Role; onRole: (r: Role) => void }) {

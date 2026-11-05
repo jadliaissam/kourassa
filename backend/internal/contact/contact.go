@@ -5,6 +5,7 @@ package contact
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"math"
 	"net/http"
@@ -33,6 +34,7 @@ const (
 // Config is what the service needs besides the pool.
 type Config struct {
 	PerHour           int  // CONTACT_RATE_PER_HOUR: messages per client IP per hour
+	MaxPerDay         int  // CONTACT_MAX_PER_DAY: emails sent per day, all visitors together
 	TrustProxyHeaders bool // the client IP from X-Real-IP (behind the web nginx)
 }
 
@@ -41,14 +43,30 @@ type Service struct {
 	pool    *pgxpool.Pool
 	cfg     Config
 	limiter *auth.Limiter
+	now     func() time.Time
 }
+
+// day is the calendar the daily cap counts on.
+var day = func() *time.Location {
+	loc, err := time.LoadLocation("Africa/Casablanca")
+	if err != nil {
+		return time.UTC
+	}
+	return loc
+}()
+
+// ErrDailyLimit refuses a message once the day's emails are spent.
+var ErrDailyLimit = &httpx.Error{Status: http.StatusTooManyRequests, Code: "contact_daily_limit", Message: "the contact form takes no more messages today"}
 
 // New returns a Service.
 func New(pool *pgxpool.Pool, cfg Config) *Service {
 	if cfg.PerHour <= 0 {
 		cfg.PerHour = 3
 	}
-	return &Service{pool: pool, cfg: cfg, limiter: auth.NewLimiter(cfg.PerHour, time.Hour)}
+	if cfg.MaxPerDay <= 0 {
+		cfg.MaxPerDay = 100
+	}
+	return &Service{pool: pool, cfg: cfg, limiter: auth.NewLimiter(cfg.PerHour, time.Hour), now: time.Now}
 }
 
 // Routes registers the public route.
@@ -127,15 +145,29 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-// send queues the email to each active platform admin.
+// send queues the email to each active platform admin, counted against the
+// day's cap in the same transaction (429 contact_daily_limit past it).
 func (s *Service) send(ctx context.Context, data map[string]string) error {
 	return db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) error {
-		admins, err := dbq.New(tx).PlatformAdminRecipients(ctx)
+		q := dbq.New(tx)
+		admins, err := q.PlatformAdminRecipients(ctx)
 		if err != nil {
 			return err
 		}
 		if len(admins) == 0 {
 			slog.WarnContext(ctx, "contact: no active platform admin to email")
+			return nil
+		}
+		today := s.now().In(day)
+		d := time.Date(today.Year(), today.Month(), today.Day(), 0, 0, 0, 0, time.UTC)
+		if len(admins) > s.cfg.MaxPerDay {
+			return ErrDailyLimit
+		}
+		if _, err := q.CountContactEmails(ctx, dbq.CountContactEmailsParams{Day: d, N: int32(len(admins)), Max: int32(s.cfg.MaxPerDay)}); errors.Is(err, pgx.ErrNoRows) {
+			slog.WarnContext(ctx, "contact: the day's cap is reached", "max", s.cfg.MaxPerDay)
+			return ErrDailyLimit
+		} else if err != nil {
+			return err
 		}
 		for _, ad := range admins {
 			if _, err := mailer.Enqueue(ctx, tx, mailer.Payload{Template: "contact", To: ad.Email, Locale: ad.Locale, Data: data}); err != nil {

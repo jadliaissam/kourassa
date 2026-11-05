@@ -1375,3 +1375,5 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 - M1-T23a merged (PR #89; #90 removed the marks), verified at `45094f4`. M1-T23b built, reviewed (nothing blocking; fixes applied), merged (PR #91), verified at `08b65b5`.
 - **User:** "password reset success should cancel deletion". **Decision:** within the 7 days, "mot de passe oublié" reaches a frozen student and a successful reset cancels the deletion (follow-up PR to #91).
 - **User:** "after deciding on justifications, they should not appear directly in the presence tab, instead, they should appear in session details page". **Decision:** the Présence tab lists the pending ones only; the session's page (the live roster page) lists that session's, decided ones included (`?session_id=`).
+- M1-T25 merged (PR #94, #95: the e2e opened `/` as the login page; a meta description and robots.txt).
+- **User:** "make it send max a number of emails per day (100 configured by env variable)". **Decision:** `CONTACT_MAX_PER_DAY` (default 100) contact emails a day, counted in the database (`contact_daily`); past it, `429 contact_daily_limit`.
