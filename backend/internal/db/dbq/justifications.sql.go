@@ -333,11 +333,16 @@ func (q *Queries) MyJustifiableRecords(ctx context.Context, arg MyJustifiableRec
 
 const ownRecordForJustification = `-- name: OwnRecordForJustification :one
 
-SELECT r.session_id, r.member_id, r.status, s.opened_at, c.title AS class_title, c.owner_id
+SELECT r.session_id, r.member_id, r.status, s.opened_at, c.title AS class_title, c.owner_id,
+       c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
+       (CASE WHEN a.status <> 'active' THEN a.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status
 FROM attendance_records r
 JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id
 JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id
 JOIN classes c ON c.id = r.class_id AND c.org_id = r.org_id
+JOIN orgs o ON o.id = r.org_id
+JOIN accounts a ON a.id = c.owner_id AND a.org_id IS NULL
+LEFT JOIN org_memberships om ON om.org_id = r.org_id AND om.professor_id = c.owner_id
 WHERE r.session_id = $1 AND r.class_id = $2 AND r.org_id = $3
   AND m.account_id = $4 AND m.status = 'active'
 `
@@ -350,17 +355,21 @@ type OwnRecordForJustificationParams struct {
 }
 
 type OwnRecordForJustificationRow struct {
-	SessionID  uuid.UUID
-	MemberID   uuid.UUID
-	Status     string
-	OpenedAt   *time.Time
-	ClassTitle string
-	OwnerID    uuid.UUID
+	SessionID       uuid.UUID
+	MemberID        uuid.UUID
+	Status          string
+	OpenedAt        *time.Time
+	ClassTitle      string
+	OwnerID         uuid.UUID
+	ClassArchivedAt *time.Time
+	OrgArchivedAt   *time.Time
+	OwnerStatus     string
 }
 
 // Absence justifications (M1-T21). Every query carries the org.
 // The student's own record in a session of the class (their membership is
 // the actor's): what may be justified.
+// Not an org filter: a professor's account is global (org_id NULL), readable from any scope.
 func (q *Queries) OwnRecordForJustification(ctx context.Context, arg OwnRecordForJustificationParams) (OwnRecordForJustificationRow, error) {
 	row := q.db.QueryRow(ctx, ownRecordForJustification,
 		arg.SessionID,
@@ -376,6 +385,9 @@ func (q *Queries) OwnRecordForJustification(ctx context.Context, arg OwnRecordFo
 		&i.OpenedAt,
 		&i.ClassTitle,
 		&i.OwnerID,
+		&i.ClassArchivedAt,
+		&i.OrgArchivedAt,
+		&i.OwnerStatus,
 	)
 	return i, err
 }

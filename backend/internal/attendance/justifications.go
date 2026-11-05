@@ -37,8 +37,8 @@ func (s *Service) justificationRoutes(reg *authz.Registry) {
 	reg.Handle("GET /app/me/classes/{id}/justifications", authz.Student, s.run(authz.Read, s.myJustifiable))
 	reg.Handle("POST /app/me/classes/{id}/justifications", authz.Student, s.justify)
 	reg.Handle("GET /app/classes/{id}/justifications", authz.Professor, s.run(authz.Read, s.listJustifications))
-	reg.Handle("POST /app/classes/{id}/justifications/{jid}/approve", authz.Professor, s.run(authz.Update, s.decide("approved")))
-	reg.Handle("POST /app/classes/{id}/justifications/{jid}/reject", authz.Professor, s.run(authz.Update, s.decide("rejected")))
+	reg.Handle("POST /app/classes/{id}/justifications/{jid}/approve", authz.Professor, s.decide("approved"))
+	reg.Handle("POST /app/classes/{id}/justifications/{jid}/reject", authz.Professor, s.decide("rejected"))
 }
 
 // cleanText trims s and checks it is at most max characters (no NUL); ""
@@ -49,7 +49,7 @@ func cleanText(s string, max int, code string) (*string, error) {
 		return nil, nil
 	}
 	if !utf8.ValidString(s) || strings.ContainsRune(s, 0) || utf8.RuneCountInString(s) > max {
-		return nil, httpx.BadRequest(code, "too long")
+		return nil, httpx.BadRequest(code, "invalid text or too long")
 	}
 	return &s, nil
 }
@@ -157,6 +157,11 @@ func (s *Service) justify(w http.ResponseWriter, r *http.Request) error {
 		} else if err != nil {
 			return err
 		}
+		// A read-only class (archived, its org archived, its owner gone)
+		// cannot be decided on: no justification either.
+		if reason := classes.ReadOnlyReason(dbq.Class{ArchivedAt: rec.ClassArchivedAt}, dbq.Org{ArchivedAt: rec.OrgArchivedAt}, rec.OwnerStatus); reason != "" {
+			return classes.ErrReadOnly(reason)
+		}
 		if rec.Status != "absent" && rec.Status != "late" {
 			return httpx.Conflict("not_justifiable", "only an absent or late record can be justified")
 		}
@@ -242,6 +247,11 @@ func (s *Service) listJustifications(w http.ResponseWriter, r *http.Request, a a
 			u := "/app/files/" + x.FileID.String()
 			j.FileURL = &u
 		}
+		// Health data stays with the professor: an impersonating admin sees
+		// that a justification exists, not its note or file.
+		if a.Impersonating() {
+			j.Note, j.FileName, j.FileURL = nil, nil, nil
+		}
 		out = append(out, j)
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -252,8 +262,12 @@ func (s *Service) listJustifications(w http.ResponseWriter, r *http.Request, a a
 // pending one only (409 justification_decided). Approval sets the record to
 // excused as a correction (reason: the justification). Audited; the student
 // is emailed.
-func (s *Service) decide(to string) handler {
-	return func(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+func (s *Service) decide(to string) httpx.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		a, _ := auth.ActorFrom(r.Context())
+		if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Update); err != nil {
+			return err
+		}
 		var in struct {
 			Note string `json:"note"`
 		}
@@ -264,54 +278,94 @@ func (s *Service) decide(to string) handler {
 		if err != nil {
 			return err
 		}
-		cid, err := pathID(r, "id")
+		var pushRow *RosterRow
+		var out map[string]any
+		err = db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
+			var err error
+			out, pushRow, err = s.decideTx(r, a, tx, to, note)
+			return err
+		})
 		if err != nil {
 			return err
 		}
-		jid, err := pathID(r, "jid")
-		if err != nil {
-			return err
+		if pushRow != nil {
+			s.pub.Publish(StaffTopic(pushRow.SessionID), RosterUpdate, *pushRow)
 		}
-		ctx := r.Context()
-		q := dbq.New(tx)
-		c, err := classes.Locked(ctx, q, a, cid)
-		if err != nil {
-			return err
-		}
-		j, err := q.GetJustificationForUpdate(ctx, dbq.GetJustificationForUpdateParams{ID: jid, ClassID: c.ID, OrgID: c.OrgID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return httpx.NotFound("not_found")
-		} else if err != nil {
-			return err
-		}
-		if j.Status != "pending" {
-			return httpx.Conflict("justification_decided", "this justification is already decided")
-		}
-		if _, err := q.DecideJustification(ctx, dbq.DecideJustificationParams{Status: to, DecidedBy: &a.AccountID, DecisionNote: note, ID: j.ID, OrgID: c.OrgID}); err != nil {
-			return err
-		}
-		if to == "approved" {
-			reason := "Justificatif accepté"
-			if _, err := q.CorrectAttendanceRecord(ctx, dbq.CorrectAttendanceRecordParams{SessionID: j.SessionID, MemberID: j.MemberID, ClassID: c.ID, OrgID: c.OrgID,
-				Status: "excused", CorrectedBy: &a.AccountID, Reason: &reason}); err != nil {
-				return err
-			}
-		}
-		if err := audit.Org(ctx, q, a, c.OrgID, "attendance.justification_"+to, "class", c.ID,
-			map[string]any{"justification": j.ID, "session": j.SessionID, "member": j.MemberID}); err != nil {
-			return err
-		}
-		prof, err := q.GetAccount(ctx, a.AccountID)
-		if err != nil {
-			return err
-		}
-		data := map[string]string{"class": c.Title, "professor": prof.DisplayName, "url": s.cfg.BaseURL + "/home/classes/" + c.ID.String()}
-		if note != nil {
-			data["note"] = *note
-		}
-		if _, err := mailer.Enqueue(ctx, tx, mailer.Payload{Template: "justification_" + to, To: j.Email, Locale: j.Locale, Data: data}); err != nil {
-			return err
-		}
-		return httpx.JSON(w, http.StatusOK, map[string]any{"justification": map[string]any{"id": j.ID, "status": to}})
+		return httpx.JSON(w, http.StatusOK, out)
 	}
+}
+
+// decideTx is decide's transaction: the decision, the correction on an
+// approval, the audit and the email; pushRow gets the roster row to push.
+func (s *Service) decideTx(r *http.Request, a auth.Actor, tx pgx.Tx, to string, note *string) (map[string]any, *RosterRow, error) {
+	var pushRow *RosterRow
+	cid, err := pathID(r, "id")
+	if err != nil {
+		return nil, nil, err
+	}
+	jid, err := pathID(r, "jid")
+	if err != nil {
+		return nil, nil, err
+	}
+	ctx := r.Context()
+	q := dbq.New(tx)
+	c, err := classes.Locked(ctx, q, a, cid)
+	if err != nil {
+		return nil, nil, err
+	}
+	j, err := q.GetJustificationForUpdate(ctx, dbq.GetJustificationForUpdateParams{ID: jid, ClassID: c.ID, OrgID: c.OrgID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, httpx.NotFound("not_found")
+	} else if err != nil {
+		return nil, nil, err
+	}
+	if j.Status != "pending" {
+		return nil, nil, httpx.Conflict("justification_decided", "this justification is already decided")
+	}
+	rec, err := q.GetAttendanceRecord(ctx, dbq.GetAttendanceRecordParams{SessionID: j.SessionID, MemberID: j.MemberID, OrgID: c.OrgID})
+	if err != nil {
+		return nil, nil, err
+	}
+	// The professor may have corrected the record meanwhile (present):
+	// an approval would overwrite it. A rejection is still possible.
+	if to == "approved" && rec.Status != "absent" && rec.Status != "late" {
+		return nil, nil, httpx.Conflict("not_justifiable", "the record is no longer absent or late")
+	}
+	if _, err := q.DecideJustification(ctx, dbq.DecideJustificationParams{Status: to, DecidedBy: &a.AccountID, DecisionNote: note, ID: j.ID, OrgID: c.OrgID}); err != nil {
+		return nil, nil, err
+	}
+	if to == "approved" {
+		reason := "Justificatif accepté"
+		upd, err := q.CorrectAttendanceRecord(ctx, dbq.CorrectAttendanceRecordParams{SessionID: j.SessionID, MemberID: j.MemberID, ClassID: c.ID, OrgID: c.OrgID,
+			Status: "excused", CorrectedBy: &a.AccountID, Reason: &reason})
+		if err != nil {
+			return nil, nil, err
+		}
+		// As any correction (M1-T17): audited with from/to, pushed to the
+		// live roster after the commit.
+		if err := audit.Org(ctx, q, a, c.OrgID, "attendance.record_corrected", "class", c.ID,
+			map[string]any{"session": j.SessionID, "member": j.MemberID, "from": rec.Status, "to": upd.Status}); err != nil {
+			return nil, nil, err
+		}
+		if s.pub != nil {
+			st, src := upd.Status, upd.Source
+			pushRow = &RosterRow{SessionID: j.SessionID, MemberID: j.MemberID, Status: &st, CheckedInAt: upd.CheckedInAt, Source: &src}
+		}
+	}
+	if err := audit.Org(ctx, q, a, c.OrgID, "attendance.justification_"+to, "class", c.ID,
+		map[string]any{"justification": j.ID, "session": j.SessionID, "member": j.MemberID}); err != nil {
+		return nil, nil, err
+	}
+	prof, err := q.GetAccount(ctx, a.AccountID)
+	if err != nil {
+		return nil, nil, err
+	}
+	data := map[string]string{"class": c.Title, "professor": prof.DisplayName, "url": s.cfg.BaseURL + "/home/classes/" + c.ID.String()}
+	if note != nil {
+		data["note"] = *note
+	}
+	if _, err := mailer.Enqueue(ctx, tx, mailer.Payload{Template: "justification_" + to, To: j.Email, Locale: j.Locale, Data: data}); err != nil {
+		return nil, nil, err
+	}
+	return map[string]any{"justification": map[string]any{"id": j.ID, "status": to}}, pushRow, nil
 }

@@ -81,6 +81,11 @@ func TestJustifications(t *testing.T) {
 		t.Fatalf("professor's list: %+v", js)
 	}
 	jid := js[0].ID
+	// An impersonating admin sees that it exists, not the note (health data).
+	ij := decode[struct{ Justifications []attendance.Justification }](t, f.do("GET", path, "", w.ImpersonatingA)).Justifications
+	if len(ij) != 1 || ij[0].Note != nil || ij[0].FileURL != nil {
+		t.Errorf("impersonated list: %+v", ij)
+	}
 	if rec := f.do("POST", path+"/"+jid.String()+"/approve", `{}`, w.ImpersonatingA); rec.Code != http.StatusForbidden || errCode(rec) != authz.CodeReadOnlyImpersonation {
 		t.Errorf("impersonation: %d %s", rec.Code, rec.Body)
 	}
@@ -125,6 +130,31 @@ func TestJustifications(t *testing.T) {
 	if code, e := justify(badr, s1.ID, `,"note":"Attestation de la RATP"`); code != http.StatusCreated {
 		t.Errorf("a new one after a rejection: %d %s", code, e)
 	}
+	// The professor marks Badr present meanwhile: approving would overwrite
+	// it (409); rejecting is still possible.
+	js = decode[struct{ Justifications []attendance.Justification }](t, f.do("GET", path+"?status=pending", "", w.ProfA)).Justifications
+	if len(js) != 1 {
+		t.Fatalf("pending again: %+v", js)
+	}
+	if rec := f.correct(class, s1.ID, badrID, `{"status":"present","reason":"Erreur de saisie"}`, w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("correct: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("POST", path+"/"+js[0].ID.String()+"/approve", `{}`, w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "not_justifiable" {
+		t.Errorf("approve a corrected record: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("POST", path+"/"+js[0].ID.String()+"/reject", `{}`, w.ProfA); rec.Code != http.StatusOK {
+		t.Errorf("reject a corrected record: %d %s", rec.Code, rec.Body)
+	}
+	// A read-only class takes no new justification (Badr's s2 absence).
+	if _, err := f.owner.Exec(context.Background(), `UPDATE classes SET archived_at = now() WHERE id = $1`, class); err != nil {
+		t.Fatal(err)
+	}
+	if code, e := justify(badr, s2.ID, `,"note":"x"`); code != http.StatusConflict || e != "class_read_only" {
+		t.Errorf("archived class: %d %s", code, e)
+	}
+	if _, err := f.owner.Exec(context.Background(), `UPDATE classes SET archived_at = NULL WHERE id = $1`, class); err != nil {
+		t.Fatal(err)
+	}
 	// The emails: approved to Amina, rejected (with the note) to Badr.
 	var mails []string
 	rows, err := f.owner.Query(context.Background(), `SELECT payload->>'template' || ':' || coalesce(payload->'data'->>'note', '') FROM jobs WHERE kind = 'send_email' AND payload->>'template' LIKE 'justification_%' ORDER BY created_at`)
@@ -136,7 +166,7 @@ func TestJustifications(t *testing.T) {
 		_ = rows.Scan(&m)
 		mails = append(mails, m)
 	}
-	if fmt.Sprint(mails) != "[justification_approved: justification_rejected:Pas de justificatif officiel]" {
+	if fmt.Sprint(mails) != "[justification_approved: justification_rejected:Pas de justificatif officiel justification_rejected:]" {
 		t.Errorf("emails: %v", mails)
 	}
 

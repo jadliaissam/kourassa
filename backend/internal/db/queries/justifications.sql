@@ -3,11 +3,17 @@
 -- The student's own record in a session of the class (their membership is
 -- the actor's): what may be justified.
 -- name: OwnRecordForJustification :one
-SELECT r.session_id, r.member_id, r.status, s.opened_at, c.title AS class_title, c.owner_id
+SELECT r.session_id, r.member_id, r.status, s.opened_at, c.title AS class_title, c.owner_id,
+       c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
+       (CASE WHEN a.status <> 'active' THEN a.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status
 FROM attendance_records r
 JOIN class_members m ON m.id = r.member_id AND m.org_id = r.org_id
 JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id
 JOIN classes c ON c.id = r.class_id AND c.org_id = r.org_id
+JOIN orgs o ON o.id = r.org_id
+-- Not an org filter: a professor's account is global (org_id NULL), readable from any scope.
+JOIN accounts a ON a.id = c.owner_id AND a.org_id IS NULL
+LEFT JOIN org_memberships om ON om.org_id = r.org_id AND om.professor_id = c.owner_id
 WHERE r.session_id = @session_id AND r.class_id = @class_id AND r.org_id = @org_id
   AND m.account_id = @account_id AND m.status = 'active';
 

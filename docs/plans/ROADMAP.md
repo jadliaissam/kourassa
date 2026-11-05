@@ -749,6 +749,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - The professor approves (→ excused) or rejects from the details page and Attendance tab.
   - Email to the student on the decision.
 - Accept: only the student's own records can be justified; approval sets excused and is audited.
+- Deviations (review): a read-only class takes no justification; approval refused once the record was corrected; an impersonating admin sees no note or file; approval is pushed to the live roster. Spec: `docs/specs/attendance.md`.
 
 **M1-T22 Archive + deactivation effects** · Depends: T14
 - Scope:
