@@ -83,3 +83,6 @@ The API needs the four `S3_*` values; the browser talks to the storage directly,
 - `internal/db/rls_test.go`: cross-tenant case for org files; professor-file and admin-read policies; column grants.
 - `internal/files/files_test.go` also covers the archived-org refusal and impersonation (read allowed, writes refused).
 - `e2e/tests/logo.spec.ts`: upload, display (image loaded from the bucket), remove, on the fixed `e2e-org`; skipped while the deployment answers `503 files_not_configured`. Each run leaves one small unreferenced object in the bucket.
+
+## Justifications (M1-T21)
+Purpose `justification`: a student's absence justification (PDF, PNG, JPG, WebP; 5 MB at most), in the active org. Read by the student who uploaded it and by the professor who owns the class of the justification that references it (checked in `HandleDownload` through `absence_justifications`); never by the org's other professors or the platform admin. See `docs/specs/attendance.md` (Absence justifications).

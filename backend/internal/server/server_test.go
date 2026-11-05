@@ -183,7 +183,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"GET /app/classes/{id}/groups":     authz.Professor, "POST /app/classes/{id}/groups": authz.Professor,
 		"PUT /app/classes/{id}/groups/{groupId}": authz.Professor, "DELETE /app/classes/{id}/groups/{groupId}": authz.Professor,
 		"GET /app/classes/{id}/members": authz.Professor, "POST /app/classes/{id}/members/move": authz.Professor,
-		"POST /app/classes/{id}/members/{memberId}/remove": authz.Professor, "GET /app/classes/{id}/members/{memberId}": authz.Professor, "PUT /app/classes/{id}/members/{memberId}/note": authz.Professor,
+		"POST /app/classes/{id}/members/{memberId}/remove": authz.Professor, "GET /app/classes/{id}/members/{memberId}": authz.Professor, "PUT /app/classes/{id}/members/{memberId}/note": authz.Professor, "GET /app/me/classes/{id}/justifications": authz.Student, "POST /app/me/classes/{id}/justifications": authz.Student, "GET /app/classes/{id}/justifications": authz.Professor, "POST /app/classes/{id}/justifications/{jid}/approve": authz.Professor, "POST /app/classes/{id}/justifications/{jid}/reject": authz.Professor,
 		"POST /app/classes/{id}/roster-imports": authz.Professor, "POST /app/classes/{id}/roster-imports/{importId}/preview": authz.Professor,
 		"POST /app/classes/{id}/roster-imports/{importId}/commit": authz.Professor, "POST /app/classes/{id}/roster-imports/{importId}/discard": authz.Professor,
 		"GET /app/classes/{id}/roster":              authz.Professor,

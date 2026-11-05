@@ -52,6 +52,11 @@ const (
 	// PurposeProfilePhoto is a student's profile photo (M1-T07a), resized in
 	// the browser first; readable by the student and the org's professors.
 	PurposeProfilePhoto = "profile_photo"
+	// PurposeJustification is a student's absence justification (M1-T21):
+	// a certificate, often health data. Readable by the student who uploaded
+	// it and the professor who owns the class it was submitted to, nobody
+	// else (not the org's other professors, not the platform admin).
+	PurposeJustification = "justification"
 )
 
 const (
@@ -76,6 +81,12 @@ const RosterMaxBytes = 2 << 20
 
 // ScreenshotMaxBytes caps a feedback screenshot whatever the org's limit.
 const ScreenshotMaxBytes = 5 << 20
+
+// JustificationMaxBytes caps a justification (a phone photo or a PDF).
+const JustificationMaxBytes = 5 << 20
+
+// JustificationTypes are the extensions a justification may have.
+var JustificationTypes = []string{"pdf", "png", "jpg", "jpeg", "webp"}
 
 // RosterTypes are the extensions a roster may have.
 var RosterTypes = []string{"csv", "xlsx"}
@@ -293,12 +304,14 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			})
 			return err
 		})
-	case PurposeRoster, PurposeFeedbackScreenshot, PurposeProfilePhoto:
+	case PurposeRoster, PurposeFeedbackScreenshot, PurposeProfilePhoto, PurposeJustification:
 		if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Create); err != nil {
 			return err
 		}
-		// A photo is a student's (M1-T07a); rosters and screenshots are professors'.
-		if (in.Purpose == PurposeProfilePhoto) != (a.Kind == db.RoleStudent) || (a.Kind != db.RoleStudent && a.Kind != db.RoleProfessor) {
+		// A photo and a justification are a student's (M1-T07a, M1-T21);
+		// rosters and screenshots are professors'.
+		studentFile := in.Purpose == PurposeProfilePhoto || in.Purpose == PurposeJustification
+		if studentFile != (a.Kind == db.RoleStudent) || (a.Kind != db.RoleStudent && a.Kind != db.RoleProfessor) {
 			return httpx.Forbidden(authz.CodeForbidden)
 		}
 		if in.OrgID != nil && *in.OrgID != a.ActiveOrgID {
@@ -310,6 +323,8 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			purpose, maxBytes, types = PurposeFeedbackScreenshot, ScreenshotMaxBytes, LogoTypes
 		case PurposeProfilePhoto:
 			purpose, maxBytes, types = PurposeProfilePhoto, PhotoMaxBytes, LogoTypes
+		case PurposeJustification:
+			purpose, maxBytes, types = PurposeJustification, JustificationMaxBytes, JustificationTypes
 		}
 		org := a.ActiveOrgID
 		err = db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
@@ -407,14 +422,25 @@ func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
 	}
 	a := actor(r)
 	var f dbq.File
+	classOwner := false
 	err = db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
-		f, err = dbq.New(tx).GetFile(r.Context(), id)
+		q := dbq.New(tx)
+		if f, err = q.GetFile(r.Context(), id); err != nil {
+			return err
+		}
+		// A justification: also the professor who owns its class.
+		if f.Purpose == PurposeJustification && f.OwnerID != a.AccountID && a.Kind == db.RoleProfessor && f.OrgID != nil {
+			classOwner, err = q.JustificationFileReader(r.Context(), dbq.JustificationFileReaderParams{FileID: &f.ID, OrgID: *f.OrgID, AccountID: a.AccountID})
+		}
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return httpx.NotFound("not_found")
 	} else if err != nil {
 		return err
+	}
+	if f.Purpose == PurposeJustification && f.OwnerID != a.AccountID && !classOwner {
+		return httpx.NotFound("not_found")
 	}
 	if err := authorizeRead(a, f); err != nil {
 		return err

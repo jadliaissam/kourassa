@@ -11,6 +11,21 @@ import (
 	"github.com/google/uuid"
 )
 
+type AbsenceJustification struct {
+	ID           uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	SessionID    uuid.UUID
+	MemberID     uuid.UUID
+	FileID       *uuid.UUID
+	Note         *string
+	Status       string
+	DecidedBy    *uuid.UUID
+	DecidedAt    *time.Time
+	DecisionNote *string
+	CreatedAt    time.Time
+}
+
 type AcademicYear struct {
 	ID        uuid.UUID
 	OrgID     uuid.UUID

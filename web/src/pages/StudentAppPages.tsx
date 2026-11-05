@@ -13,6 +13,7 @@ import { Icon, type IconName } from '../ui/Icon'
 import { SkeletonText } from '../ui/Skeleton'
 import { GroupChips } from './HomePage'
 import { StudentAttendance } from './StudentCheckIn'
+import { MyAbsences } from './Justifications'
 
 // The student app's other screens (M1-T06): the Grades tab and the student's
 // class page. Spec: docs/specs/web-app.md.
@@ -95,6 +96,7 @@ export function StudentClassPage() {
                   {s.id === 'attendance' ? (
                     <div data-testid="student-class-section-attendance-body" className="p-4">
                       <StudentAttendance classId={classId} />
+                      <MyAbsences classId={classId} />
                     </div>
                   ) : (
                     <p data-testid={`student-class-section-${s.id}-soon`} className="flex flex-col items-center gap-3 px-4 py-10 text-sm text-fg-muted">
