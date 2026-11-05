@@ -48,3 +48,6 @@ RETURNING parent_id, position;
 -- name: CloseSectionGap :exec
 UPDATE course_sections SET position = position - 1
 WHERE course_id = @course_id AND owner_id = @owner_id AND parent_id IS NOT DISTINCT FROM sqlc.narg(parent_id)::uuid AND position > @position;
+
+-- name: GetSection :one
+SELECT * FROM course_sections WHERE id = @id AND course_id = @course_id AND owner_id = @owner_id;

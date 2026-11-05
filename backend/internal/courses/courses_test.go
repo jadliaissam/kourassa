@@ -335,8 +335,8 @@ func TestSections(t *testing.T) {
 		}
 		return strings.Join(out, ",")
 	}
-	if names(got) != "Graphes@0,Introduction@1,Algorithmes de tri@2" || names(got[1].Chapters) != "Notation@0,Histoire@1" || len(got[0].Chapters) != 0 {
-		t.Errorf("outline: %s / %s", names(got), names(got[1].Chapters))
+	if names(got) != "Graphes@0,Introduction@1,Algorithmes de tri@2" || names(*got[1].Chapters) != "Notation@0,Histoire@1" || len(*got[0].Chapters) != 0 {
+		t.Errorf("outline: %s / %s", names(got), names(*got[1].Chapters))
 	}
 
 	// Delete Introduction: its chapters go, the next section moves up.
@@ -383,5 +383,133 @@ func TestSections(t *testing.T) {
 		}); err != nil || seen != 0 {
 			t.Errorf("%s sees %d sections (%v)", name, seen, err)
 		}
+	}
+}
+
+type itemResp struct {
+	Item courses.Item `json:"item"`
+}
+
+// TestItems (M2-T03): pages and links in a section or chapter: created last,
+// read (a page with its body; the list without), updated (kind fixed),
+// reordered, deleted; URLs are http(s) only; deleting a section deletes its
+// items; owner RLS and access as for sections.
+func TestItems(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	ctx := context.Background()
+	course := decode[one](t, f.do("POST", "/app/courses", `{"title":"Algo","language":"fr"}`, w.ProfA)).Course.ID.String()
+	sec := decode[struct{ Section courses.Section }](t, f.do("POST", "/app/courses/"+course+"/sections", `{"title":"Tris"}`, w.ProfA)).Section
+	base := "/app/courses/" + course
+	items := base + "/sections/" + sec.ID.String() + "/items"
+	create := func(body string) (int, courses.Item, string) {
+		rec := f.do("POST", items, body, w.ProfA)
+		if rec.Code != http.StatusCreated {
+			return rec.Code, courses.Item{}, errCode(rec)
+		}
+		return rec.Code, decode[itemResp](t, rec).Item, ""
+	}
+	_, page, _ := create(`{"kind":"page","title":"Tri fusion","body_md":"# Tri fusion\r\n\r\nDiviser pour régner.\r\n"}`)
+	_, link, _ := create(`{"kind":"link","title":"Visualgo","url":" https://visualgo.net/fr/sorting "}`)
+	if page.Position != 0 || link.Position != 1 || page.BodyMD == nil || *page.BodyMD != "# Tri fusion\n\nDiviser pour régner." || *link.URL != "https://visualgo.net/fr/sorting" || link.BodyMD != nil {
+		t.Fatalf("created: %+v %+v", page, link)
+	}
+	for name, tc := range map[string]struct{ body, code string }{
+		"javascript url": {`{"kind":"link","title":"x","url":"javascript:alert(1)"}`, "invalid_url"},
+		"no host":        {`{"kind":"link","title":"x","url":"https://"}`, "invalid_url"},
+		"credentials":    {`{"kind":"link","title":"x","url":"https://u:p@evil.test"}`, "invalid_url"},
+		"spaces":         {`{"kind":"link","title":"x","url":"https://a.test/b c"}`, "invalid_url"},
+		"ftp":            {`{"kind":"link","title":"x","url":"ftp://a.test"}`, "invalid_url"},
+		"kind":           {`{"kind":"video","title":"x"}`, "invalid_kind"},
+		"title":          {`{"kind":"page","title":" "}`, "invalid_title"},
+		"long page":      {fmt.Sprintf(`{"kind":"page","title":"x","body_md":%q}`, strings.Repeat("é", 100001)), "invalid_body"},
+	} {
+		if code, _, e := create(tc.body); code != http.StatusBadRequest || e != tc.code {
+			t.Errorf("%s: %d %s", name, code, e)
+		}
+	}
+	// The list leaves the bodies out; one item has it.
+	if body := f.do("GET", items, "", w.ProfA).Body.String(); strings.Contains(body, "Diviser") || !strings.Contains(body, "visualgo") {
+		t.Errorf("list: %s", body)
+	}
+	if got := decode[itemResp](t, f.do("GET", base+"/items/"+page.ID.String(), "", w.ProfA)).Item; got.BodyMD == nil || !strings.Contains(*got.BodyMD, "Diviser") {
+		t.Errorf("get: %+v", got)
+	}
+	// An upper-case scheme (a phone keyboard) is stored lower case.
+	if code, l, e := create(`{"kind":"link","title":"Moodle","url":"HTTPS://moodle.test/c/1"}`); code != http.StatusCreated || *l.URL != "https://moodle.test/c/1" {
+		t.Errorf("upper-case scheme: %d %s %+v", code, e, l)
+	} else {
+		f.do("DELETE", base+"/items/"+l.ID.String(), "", w.ProfA)
+	}
+	// A title-only update keeps the page's body.
+	if got := decode[itemResp](t, f.do("PUT", base+"/items/"+page.ID.String(), `{"title":"Le tri fusion"}`, w.ProfA)).Item; got.BodyMD == nil || !strings.Contains(*got.BodyMD, "Diviser") {
+		t.Errorf("title-only update: %+v", got)
+	}
+	// Update: the body; the kind stays.
+	if rec := f.do("PUT", base+"/items/"+page.ID.String(), `{"title":"Tri fusion","body_md":"Nouveau"}`, w.ProfA); rec.Code != http.StatusOK || *decode[itemResp](t, rec).Item.BodyMD != "Nouveau" {
+		t.Errorf("update: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("PUT", base+"/items/"+page.ID.String(), `{"kind":"link","title":"x","url":"https://a.test"}`, w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != "invalid_kind" {
+		t.Errorf("kind change: %d %s", rec.Code, rec.Body)
+	}
+	// Reorder: exactly the items.
+	if rec := f.do("PUT", items+"/order", fmt.Sprintf(`{"ids":[%q]}`, page.ID), w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != "invalid_order" {
+		t.Errorf("partial order: %d", rec.Code)
+	}
+	rec := f.do("PUT", items+"/order", fmt.Sprintf(`{"ids":[%q,%q]}`, link.ID, page.ID), w.ProfA)
+	if got := decode[struct{ Items []courses.Item }](t, rec).Items; rec.Code != http.StatusOK || len(got) != 2 || got[0].ID != link.ID || got[1].Position != 1 {
+		t.Errorf("order: %d %+v", rec.Code, got)
+	}
+	// The outline counts them.
+	if o := decode[outlineResp](t, f.do("GET", base+"/sections", "", w.ProfA)).Sections; len(o) != 1 || o[0].Items != 2 {
+		t.Errorf("outline count: %+v", o)
+	}
+	// Delete one: the other moves up; delete the section: its items go.
+	if rec := f.do("DELETE", base+"/items/"+link.ID.String(), "", w.ProfA); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d", rec.Code)
+	}
+	if got := decode[itemResp](t, f.do("GET", base+"/items/"+page.ID.String(), "", w.ProfA)).Item; got.Position != 0 {
+		t.Errorf("gap: %+v", got)
+	}
+	f.do("DELETE", base+"/sections/"+sec.ID.String(), "", w.ProfA)
+	var n int
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM course_items WHERE course_id = $1`, course).Scan(&n)
+	if n != 0 {
+		t.Errorf("items left after the section's delete: %d", n)
+	}
+	for _, action := range []string{"course.item_created", "course.item_updated", "course.items_reordered", "course.item_deleted"} {
+		if len(f.audits(t, action)) == 0 {
+			t.Errorf("no %s audit", action)
+		}
+	}
+	// Access and owner RLS.
+	sec2 := decode[struct{ Section courses.Section }](t, f.do("POST", base+"/sections", `{"title":"Graphes"}`, w.ProfA)).Section
+	_, p2, _ := func() (int, courses.Item, string) {
+		rec := f.do("POST", base+"/sections/"+sec2.ID.String()+"/items", `{"kind":"page","title":"BFS","body_md":"x"}`, w.ProfA)
+		return rec.Code, decode[itemResp](t, rec).Item, ""
+	}()
+	for name, req := range map[string]struct {
+		c            *http.Cookie
+		method, path string
+		code         int
+	}{
+		"another professor reads":  {w.ProfB, "GET", base + "/items/" + p2.ID.String(), http.StatusNotFound},
+		"another professor writes": {w.ProfB, "POST", base + "/sections/" + sec2.ID.String() + "/items", http.StatusNotFound},
+		"a student":                {w.StudentAC, "GET", base + "/items/" + p2.ID.String(), http.StatusForbidden},
+		"an impersonation writes":  {w.ImpersonatingA, "PUT", base + "/items/" + p2.ID.String(), http.StatusForbidden},
+	} {
+		if rec := f.do(req.method, req.path, `{"kind":"page","title":"x"}`, req.c); rec.Code != req.code {
+			t.Errorf("%s: %d", name, rec.Code)
+		}
+	}
+	var seen int
+	if err := db.InTx(ctx, f.api, db.Scope{AccountID: w.B.Professor.ID, Role: db.RoleProfessor}, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM course_items`).Scan(&seen)
+	}); err != nil || seen != 0 {
+		t.Errorf("professor B sees %d items (%v)", seen, err)
+	}
+	// The database keeps a link's URL http(s), whatever the code does.
+	if _, err := f.owner.Exec(ctx, `UPDATE course_items SET kind = 'link', body_md = '', url = 'javascript:alert(1)' WHERE id = $1`, p2.ID); err == nil {
+		t.Error("the database took a javascript: link")
 	}
 }

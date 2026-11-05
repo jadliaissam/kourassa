@@ -64,3 +64,34 @@ Audit (org_id NULL: the course is not an org's): `course.created`, `course.updat
   - Move up or down with buttons: keyboard-accessible, and the focus stays on the moved row.
   - Delete after a confirmation that says how many chapters go with it. The list of the classes that released it comes with M2-T06.
 - Tests: `internal/courses/courses_test.go` `TestSections` covers create, the depth rule refused by the API and by the database, another owner refused by the database, titles, rename, reorder (missing, extra and duplicate ids refused), delete with cascade and gap, audits, access, and owner RLS for professor B's and the admin's scopes. Also `web/src/pages/CourseOutline.test.tsx`.
+
+## Items: pages and links (M2-T03)
+- `course_items(id, course_id, owner_id, section_id, kind, title, body_md, url, position, created_at, updated_at)` (migration 00036): the content of a section or a chapter. It has owner RLS, like the outline.
+  - `(section_id, course_id)` references `course_sections (id, course_id)` (a new unique key) with `ON DELETE CASCADE`, so deleting a section or a chapter deletes its items.
+  - `kind`: `page` (`body_md`, at most 100,000 characters, rendered and sanitized in the browser, `docs/specs/markdown.md`) or `link` (`url`). M2-T04 and M2-T05 add files and videos.
+  - The database keeps a link's URL `^https?://` (at most 2,000 characters), a link without a body, and a page without a URL.
+  - `kourassa_app` may change only `title, body_md, url, position, updated_at`: no owner, course, section or kind change.
+- **Bounds:**
+  - 200 items per section or chapter (`409 too_many`).
+  - Titles are as for sections.
+  - A link's URL is trimmed and must parse as http(s) with a host. Credentials, spaces, and control or format characters are refused (`400 invalid_url`). The scheme is stored lower case: `HTTPS://…` from a phone keyboard is kept as `https://…`.
+  - A page is normalized like the syllabus (`400 invalid_body`). Bodies up to 512 KB are accepted.
+
+| Route (Professor, owner) | Behaviour |
+|---|---|
+| `GET /app/courses/{id}/sections/{sid}/items` | `{items}` in order, **without** the page bodies; `404` for a section not in the course. |
+| `POST /app/courses/{id}/sections/{sid}/items` `{kind, title, body_md?, url?}` | `201 {item}`, last in its section. |
+| `GET /app/courses/{id}/items/{iid}` | `{item}`, a page with `body_md`. |
+| `PUT /app/courses/{id}/items/{iid}` `{title, body_md?, url?}` | The kind stays (`400 invalid_kind` if another is sent). A page update without `body_md` keeps the body. An unchanged save writes nothing. |
+| `PUT /app/courses/{id}/sections/{sid}/items/order` `{ids}` | Exactly the section's items (`400 invalid_order`). `200 {items}`. |
+| `DELETE /app/courses/{id}/items/{iid}` | `204`; the items after it move up. |
+
+- Each write takes the course lock. Audits: `course.item_created` (`item`, `section`, `kind`), `course.item_updated`, `course.items_reordered`, `course.item_deleted`, with IDs only.
+- The outline (`GET …/sections`) gives each section and chapter its `items` count. A section always carries `chapters` (possibly empty); a chapter never does.
+- **Web:** in a section, one move at a time: every move button waits for the pending one (each sends the whole order).
+- **Web:**
+  - Each outline row has "Contenu (n)", which shows the section's items.
+  - A **page** opens its editor at `/workspace/$orgId/courses/$courseId/items/$itemId`: the title and the Markdown editor with its preview. It is saved in place, by owner rule.
+  - A **link** is edited in place and opens in a new tab with `rel="noopener noreferrer"`.
+  - Add a page (title; then written on its page) or a link (title and URL); move up/down; delete after a confirmation.
+- Tests: `internal/courses/courses_test.go` `TestItems` covers create, the list without bodies, get, update, a kind change refused, URL refusals (javascript:, no host, credentials, spaces, ftp), reorder, the outline counts, delete with its gap, the cascade with the section, audits, access, owner RLS, and the database's URL check. Also `web/src/pages/SectionItems.test.tsx` (the content, link attributes, move, delete, the page editor).

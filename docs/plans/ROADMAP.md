@@ -839,6 +839,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 **M2-T03 Page + link items** · Depends: T02
 - Scope: `items` of kind page (Markdown) and link; reorder within a section.
 - Accept: CRUD works on the deployed site; links open with `rel=noopener`.
+- Deviations: verified on the local stack (owner rule 11, Round 102) until the next deploy; items stay in their section (no move between sections in M2). Spec: `docs/specs/courses.md`.
 
 **M2-T04 File items + images in pages** · Depends: T03, M0-T21
 - Scope:

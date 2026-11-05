@@ -1,0 +1,321 @@
+package courses
+
+import (
+	"errors"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/jadliaissam/kourassa/backend/internal/audit"
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+)
+
+// Bounds of a section's content (M2-T03).
+const (
+	MaxItems   = 200    // items per section or chapter
+	MaxPageMD  = 100000 // characters of a page
+	MaxURLLen  = 2000
+	itemsLimit = 512 << 10 // body bytes: 100,000 Arabic characters are ~200 KB
+)
+
+// ItemKinds are the kinds of course items so far (files and videos come
+// with M2-T04 and M2-T05).
+var ItemKinds = []string{"page", "link"}
+
+// itemRoutes registers the item routes (M2-T03).
+func (s *Service) itemRoutes(reg *authz.Registry) {
+	reg.Handle("GET /app/courses/{id}/sections/{sid}/items", authz.Professor, s.run(authz.Read, s.listItems))
+	reg.Handle("POST /app/courses/{id}/sections/{sid}/items", authz.Professor, s.run(authz.Create, s.createItem))
+	reg.Handle("PUT /app/courses/{id}/sections/{sid}/items/order", authz.Professor, s.run(authz.Update, s.reorderItems))
+	reg.Handle("GET /app/courses/{id}/items/{iid}", authz.Professor, s.run(authz.Read, s.getItem))
+	reg.Handle("PUT /app/courses/{id}/items/{iid}", authz.Professor, s.run(authz.Update, s.updateItem))
+	reg.Handle("DELETE /app/courses/{id}/items/{iid}", authz.Professor, s.run(authz.Delete, s.deleteItem))
+}
+
+// Item is a course item as the API returns it. BodyMD is on one item's
+// answers only (the list leaves the page bodies out).
+type Item struct {
+	ID        uuid.UUID `json:"id"`
+	SectionID uuid.UUID `json:"section_id"`
+	Kind      string    `json:"kind"`
+	Title     string    `json:"title"`
+	URL       *string   `json:"url"`
+	Position  int32     `json:"position"`
+	UpdatedAt time.Time `json:"updated_at"`
+	BodyMD    *string   `json:"body_md,omitempty"`
+}
+
+func itemView(x dbq.CourseItem) Item {
+	v := Item{ID: x.ID, SectionID: x.SectionID, Kind: x.Kind, Title: x.Title, URL: x.Url, Position: x.Position, UpdatedAt: x.UpdatedAt}
+	if x.Kind == "page" {
+		v.BodyMD = &x.BodyMd
+	}
+	return v
+}
+
+// itemInput is the body of a create or an update: kind on create only.
+type itemInput struct {
+	Kind  string `json:"kind"`
+	Title string `json:"title"`
+	// BodyMD nil: on an update, the page keeps its body.
+	BodyMD *string `json:"body_md"`
+	URL    string  `json:"url"`
+	body   string  // the normalized body
+}
+
+// normalize checks the fields for kind and returns the URL to store (nil for
+// a page).
+func (in *itemInput) normalize(kind string) (*string, error) {
+	t, err := sectionTitle(in.Title)
+	if err != nil {
+		return nil, err
+	}
+	in.Title = t
+	switch kind {
+	case "page":
+		raw := ""
+		if in.BodyMD != nil {
+			raw = *in.BodyMD
+		}
+		md := strings.TrimRight(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(raw), " \t\n")
+		if !utf8.ValidString(md) || utf8.RuneCountInString(md) > MaxPageMD ||
+			strings.ContainsFunc(md, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' }) {
+			return nil, httpx.BadRequest("invalid_body", "a page has at most 100000 characters")
+		}
+		in.body = md
+		return nil, nil
+	case "link":
+		in.body = ""
+		u := strings.TrimSpace(in.URL)
+		p, err := url.Parse(u)
+		if err != nil || len(u) > MaxURLLen || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" || p.User != nil ||
+			strings.ContainsFunc(u, func(r rune) bool { return unicode.IsControl(r) || unicode.IsSpace(r) || unicode.Is(unicode.Cf, r) }) {
+			return nil, httpx.BadRequest("invalid_url", "an http(s) address of at most 2000 characters is required")
+		}
+		// The scheme as stored is lower case ("HTTPS://" from a phone keyboard).
+		u = p.Scheme + u[len(p.Scheme):]
+		return &u, nil
+	}
+	return nil, httpx.BadRequest("invalid_kind", "kind is page or link")
+}
+
+// sectionOf loads one of the course's sections or chapters (404 otherwise).
+func sectionOf(r *http.Request, a auth.Actor, q *dbq.Queries, course uuid.UUID) (dbq.CourseSection, error) {
+	sid, err := pathUUID(r, "sid")
+	if err != nil {
+		return dbq.CourseSection{}, err
+	}
+	x, err := q.GetSectionForUpdate(r.Context(), dbq.GetSectionForUpdateParams{ID: sid, CourseID: course, OwnerID: a.AccountID})
+	return x, notFoundIfNoRows(err)
+}
+
+// listItems answers GET /app/courses/{id}/sections/{sid}/items: {items} in
+// order, without the page bodies.
+func (s *Service) listItems(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	id, err := courseID(r)
+	if err != nil {
+		return err
+	}
+	sid, err := pathUUID(r, "sid")
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	if _, err := q.GetSection(ctx, dbq.GetSectionParams{ID: sid, CourseID: id, OwnerID: a.AccountID}); err != nil {
+		return notFoundIfNoRows(err)
+	}
+	rows, err := q.ListItems(ctx, dbq.ListItemsParams{SectionID: sid, CourseID: id, OwnerID: a.AccountID})
+	if err != nil {
+		return err
+	}
+	out := make([]Item, 0, len(rows))
+	for _, x := range rows {
+		out = append(out, Item{ID: x.ID, SectionID: x.SectionID, Kind: x.Kind, Title: x.Title, URL: x.Url, Position: x.Position, UpdatedAt: x.UpdatedAt})
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, map[string][]Item{"items": out})
+}
+
+// createItem answers POST /app/courses/{id}/sections/{sid}/items {kind,
+// title, body_md?, url?}: 201 {item}, last in its section. 409 too_many past
+// MaxItems.
+func (s *Service) createItem(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	var in itemInput
+	if err := httpx.DecodeJSONLimit(w, r, &in, itemsLimit); err != nil {
+		return err
+	}
+	if !slices.Contains(ItemKinds, in.Kind) {
+		return httpx.BadRequest("invalid_kind", "kind is page or link")
+	}
+	u, err := in.normalize(in.Kind)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	c, err := lockedCourse(r, a, q)
+	if err != nil {
+		return err
+	}
+	sec, err := sectionOf(r, a, q, c.ID)
+	if err != nil {
+		return err
+	}
+	n, err := q.CountSectionItems(ctx, dbq.CountSectionItemsParams{SectionID: sec.ID, CourseID: c.ID, OwnerID: a.AccountID})
+	if err != nil {
+		return err
+	}
+	if int(n) >= MaxItems {
+		return httpx.Conflict("too_many", "this section has too many items")
+	}
+	x, err := q.CreateItem(ctx, dbq.CreateItemParams{ID: db.NewID(), CourseID: c.ID, OwnerID: a.AccountID, SectionID: sec.ID,
+		Kind: in.Kind, Title: in.Title, BodyMd: in.body, Url: u, Position: n})
+	if err != nil {
+		return err
+	}
+	if err := audit.Platform(ctx, q, a, "course.item_created", "course", c.ID, map[string]any{"item": x.ID, "section": sec.ID, "kind": x.Kind}); err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusCreated, map[string]Item{"item": itemView(x)})
+}
+
+// getItem answers GET /app/courses/{id}/items/{iid}: {item}, a page with
+// its body.
+func (s *Service) getItem(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	id, err := courseID(r)
+	if err != nil {
+		return err
+	}
+	iid, err := pathUUID(r, "iid")
+	if err != nil {
+		return err
+	}
+	x, err := q.GetItem(r.Context(), dbq.GetItemParams{ID: iid, CourseID: id, OwnerID: a.AccountID})
+	if err != nil {
+		return notFoundIfNoRows(err)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, map[string]Item{"item": itemView(x)})
+}
+
+// updateItem answers PUT /app/courses/{id}/items/{iid} {title, body_md?,
+// url?}: the item's kind stays; an unchanged save writes nothing.
+func (s *Service) updateItem(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	iid, err := pathUUID(r, "iid")
+	if err != nil {
+		return err
+	}
+	var in itemInput
+	if err := httpx.DecodeJSONLimit(w, r, &in, itemsLimit); err != nil {
+		return err
+	}
+	ctx := r.Context()
+	c, err := lockedCourse(r, a, q)
+	if err != nil {
+		return err
+	}
+	x, err := q.GetItemForUpdate(ctx, dbq.GetItemForUpdateParams{ID: iid, CourseID: c.ID, OwnerID: a.AccountID})
+	if err != nil {
+		return notFoundIfNoRows(err)
+	}
+	if in.Kind != "" && in.Kind != x.Kind {
+		return httpx.BadRequest("invalid_kind", "an item's kind does not change")
+	}
+	if x.Kind == "page" && in.BodyMD == nil {
+		in.BodyMD = &x.BodyMd // an update without the body keeps it
+	}
+	u, err := in.normalize(x.Kind)
+	if err != nil {
+		return err
+	}
+	same := in.Title == x.Title && in.body == x.BodyMd && ((u == nil && x.Url == nil) || (u != nil && x.Url != nil && *u == *x.Url))
+	if !same {
+		if x, err = q.UpdateItem(ctx, dbq.UpdateItemParams{ID: iid, CourseID: c.ID, OwnerID: a.AccountID, Title: in.Title, BodyMd: in.body, Url: u}); err != nil {
+			return err
+		}
+		if err := audit.Platform(ctx, q, a, "course.item_updated", "course", c.ID, map[string]any{"item": iid}); err != nil {
+			return err
+		}
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]Item{"item": itemView(x)})
+}
+
+// reorderItems answers PUT /app/courses/{id}/sections/{sid}/items/order
+// {ids}: the section's items in that order; ids must be exactly them (400
+// invalid_order). 200 {items}.
+func (s *Service) reorderItems(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	var in struct {
+		IDs []uuid.UUID `json:"ids"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	ctx := r.Context()
+	c, err := lockedCourse(r, a, q)
+	if err != nil {
+		return err
+	}
+	sec, err := sectionOf(r, a, q, c.ID)
+	if err != nil {
+		return err
+	}
+	current, err := q.SectionItemIDs(ctx, dbq.SectionItemIDsParams{SectionID: sec.ID, CourseID: c.ID, OwnerID: a.AccountID})
+	if err != nil {
+		return err
+	}
+	given, have := slices.Clone(in.IDs), slices.Clone(current)
+	cmp := func(x, y uuid.UUID) int { return strings.Compare(x.String(), y.String()) }
+	slices.SortFunc(given, cmp)
+	slices.SortFunc(have, cmp)
+	if len(given) == 0 || !slices.Equal(given, have) {
+		return httpx.BadRequest("invalid_order", "ids must be exactly the section's items, each once")
+	}
+	n, err := q.ReorderItems(ctx, dbq.ReorderItemsParams{Ids: in.IDs, CourseID: c.ID, OwnerID: a.AccountID})
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		if err := audit.Platform(ctx, q, a, "course.items_reordered", "course", c.ID, map[string]any{"section": sec.ID, "moved": n}); err != nil {
+			return err
+		}
+	}
+	return s.listItems(w, r, a, q)
+}
+
+// deleteItem answers DELETE /app/courses/{id}/items/{iid}: 204; the items
+// after it move up.
+func (s *Service) deleteItem(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	iid, err := pathUUID(r, "iid")
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	c, err := lockedCourse(r, a, q)
+	if err != nil {
+		return err
+	}
+	gone, err := q.DeleteItem(ctx, dbq.DeleteItemParams{ID: iid, CourseID: c.ID, OwnerID: a.AccountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.NotFound("not_found")
+	} else if err != nil {
+		return err
+	}
+	if err := q.CloseItemGap(ctx, dbq.CloseItemGapParams{SectionID: gone.SectionID, CourseID: c.ID, OwnerID: a.AccountID, Position: gone.Position}); err != nil {
+		return err
+	}
+	if err := audit.Platform(ctx, q, a, "course.item_deleted", "course", c.ID, map[string]any{"item": iid}); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}

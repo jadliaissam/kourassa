@@ -161,6 +161,20 @@ type Course struct {
 	SyllabusMd  string
 }
 
+type CourseItem struct {
+	ID        uuid.UUID
+	CourseID  uuid.UUID
+	OwnerID   uuid.UUID
+	SectionID uuid.UUID
+	Kind      string
+	Title     string
+	BodyMd    string
+	Url       *string
+	Position  int32
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
 type CourseSection struct {
 	ID          uuid.UUID
 	CourseID    uuid.UUID

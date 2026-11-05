@@ -28,7 +28,7 @@ function outlineBackend() {
         const b = JSON.parse(String(init!.body)) as { title: string; parent_id?: string }
         if (!b.title.trim()) return apiError(400, 'invalid_title')
         const parent = b.parent_id ?? null
-        const s: Section = { id: `s${++n}`, parent_id: parent, title: b.title.trim(), position: rows.filter((r) => r.parent_id === parent).length, updated_at: '' }
+        const s: Section = { id: `s${++n}`, parent_id: parent, title: b.title.trim(), items: 0, position: rows.filter((r) => r.parent_id === parent).length, updated_at: '' }
         rows.push(s)
         return json(201, { section: s })
       },
@@ -94,8 +94,8 @@ test('the outline: sections and chapters added, moved with the keyboard, renamed
 
 test('a stale order refetches the outline; deleting what is already gone says so', async () => {
   const sections: Section[] = [
-    { id: 'a', parent_id: null, title: 'A', position: 0, updated_at: '', chapters: [] },
-    { id: 'b', parent_id: null, title: 'B', position: 1, updated_at: '', chapters: [] },
+    { id: 'a', parent_id: null, title: 'A', items: 0, position: 0, updated_at: '', chapters: [] },
+    { id: 'b', parent_id: null, title: 'B', items: 0, position: 1, updated_at: '', chapters: [] },
   ]
   const { calls } = fakeApi({
     account: PROF,

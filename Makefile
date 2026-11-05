@@ -22,10 +22,10 @@ dev: web/node_modules
 # Local data (needs `make db-up`): a realistic pilot to work against; the
 # logins are printed. seed-reset empties the local database first.
 seed:
-	cd backend && DATABASE_URL='$(DEV_DB)' go run ./cmd/seed
+	cd backend && go run ./cmd/seed -db '$(DEV_DB)'
 
 seed-reset:
-	cd backend && DATABASE_URL='$(DEV_DB)' go run ./cmd/seed -reset
+	cd backend && go run ./cmd/seed -db '$(DEV_DB)' -reset
 
 backend-dev:
 	cd backend && REVISION=$(REVISION) COOKIE_SECURE=false DATABASE_URL='$(DEV_DB)' $(DEV_S3) go run ./cmd/kourassa

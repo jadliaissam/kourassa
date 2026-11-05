@@ -1,0 +1,102 @@
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import type { Account } from '../auth/session'
+import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
+import { renderApp } from '../test/renderApp'
+import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
+import type { Item } from '../workspace/items-api'
+
+// Page and link items (M2-T03): in the outline, and a page's editor.
+
+const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
+const COURSE = { id: 'c1', title: 'Algo', description: '', language: 'fr', created_at: '', updated_at: '', syllabus_md: '' }
+const SECTION = { id: 's1', parent_id: null, title: 'Tris', position: 0, updated_at: '', items: 0, chapters: [] }
+
+function backend() {
+  let items: Item[] = []
+  let n = 0
+  const api = fakeApi({
+    account: PROF,
+    routes: {
+      'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
+      'GET /app/courses/c1': () => json(200, { course: COURSE }),
+      'GET /app/courses/c1/sections': () => json(200, { sections: [{ ...SECTION, items: items.length }] }),
+      'GET /app/courses/c1/sections/s1/items': () => json(200, { items: [...items].sort((a, b) => a.position - b.position) }),
+      'POST /app/courses/c1/sections/s1/items': (init) => {
+        const b = JSON.parse(String(init!.body)) as { kind: 'page' | 'link'; title: string; url?: string }
+        if (b.kind === 'link' && !/^https?:\/\/./.test(b.url ?? '')) return apiError(400, 'invalid_url')
+        const item: Item = { id: `i${++n}`, section_id: 's1', kind: b.kind, title: b.title, url: b.url ?? null, position: items.length, updated_at: '' }
+        items.push(item)
+        return json(201, { item })
+      },
+      'PUT /app/courses/c1/sections/s1/items/order': (init) => {
+        const { ids } = JSON.parse(String(init!.body)) as { ids: string[] }
+        ids.forEach((id, i) => (items.find((x) => x.id === id)!.position = i))
+        return json(200, { items: [...items].sort((a, b) => a.position - b.position) })
+      },
+      'GET /app/courses/c1/items/*': (_init, url) => {
+        const item = items.find((x) => x.id === url.pathname.split('/').pop())
+        return item ? json(200, { item: { ...item, body_md: item.kind === 'page' ? '' : undefined } }) : apiError(404, 'not_found')
+      },
+      'PUT /app/courses/c1/items/*': (init, url) => {
+        const item = items.find((x) => x.id === url.pathname.split('/').pop())!
+        const b = JSON.parse(String(init!.body)) as { title: string; body_md?: string }
+        Object.assign(item, { title: b.title })
+        return json(200, { item: { ...item, body_md: b.body_md } })
+      },
+      'DELETE /app/courses/c1/items/*': (_init, url) => {
+        items = items.filter((x) => x.id !== url.pathname.split('/').pop())
+        return new Response(null, { status: 204 })
+      },
+    },
+  })
+  return api
+}
+
+test("a section's content: a page and a link added, the link opens a new tab without opener, moved and deleted", async () => {
+  const { calls } = backend()
+  const { container } = renderApp('/workspace/org-a/courses/c1')
+  fireEvent.click(await screen.findByTestId('outline-item-s1-content'))
+  expect(await screen.findByTestId('items-s1-empty')).toBeInTheDocument()
+
+  fireEvent.click(screen.getByTestId('items-s1-add-page'))
+  fireEvent.change(screen.getByTestId('items-s1-add-title'), { target: { value: 'Tri fusion' } })
+  fireEvent.click(screen.getByTestId('items-s1-add-submit'))
+  expect(await screen.findByTestId('item-i1-open')).toHaveAttribute('href', '/workspace/org-a/courses/c1/items/i1')
+
+  fireEvent.click(screen.getByTestId('items-s1-add-link'))
+  fireEvent.change(screen.getByTestId('items-s1-add-title'), { target: { value: 'Visualgo' } })
+  fireEvent.change(screen.getByTestId('items-s1-add-url'), { target: { value: 'ftp://x' } })
+  fireEvent.click(screen.getByTestId('items-s1-add-submit'))
+  expect(await screen.findByTestId('items-s1-add-error')).toHaveTextContent('adresse http(s)')
+  fireEvent.change(screen.getByTestId('items-s1-add-url'), { target: { value: 'https://visualgo.net' } })
+  fireEvent.click(screen.getByTestId('items-s1-add-submit'))
+  const link = await screen.findByTestId('item-i2-open')
+  expect(link).toHaveAttribute('href', 'https://visualgo.net')
+  expect(link).toHaveAttribute('target', '_blank')
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  await waitFor(() => expect(screen.getByTestId('outline-item-s1-content')).toHaveTextContent('Contenu (2)'))
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  fireEvent.click(screen.getByTestId('item-i2-up'))
+  await waitFor(() => expect(JSON.parse(String(calls('PUT /app/courses/c1/sections/s1/items/order')[0]![1]!.body))).toEqual({ ids: ['i2', 'i1'] }))
+  fireEvent.click(screen.getByTestId('item-i1-delete'))
+  fireEvent.click(await screen.findByTestId('items-s1-delete-submit'))
+  await waitFor(() => expect(screen.queryByTestId('item-i1')).not.toBeInTheDocument())
+})
+
+test("a page's editor: the title and the Markdown with its preview, saved in place", async () => {
+  const { calls } = backend()
+  renderApp('/workspace/org-a/courses/c1')
+  fireEvent.click(await screen.findByTestId('outline-item-s1-content'))
+  fireEvent.click(await screen.findByTestId('items-s1-add-page'))
+  fireEvent.change(screen.getByTestId('items-s1-add-title'), { target: { value: 'Tri fusion' } })
+  fireEvent.click(screen.getByTestId('items-s1-add-submit'))
+  fireEvent.click(await screen.findByTestId('item-i1-open'))
+  const body = await screen.findByTestId('item-body')
+  fireEvent.change(body, { target: { value: '## Principe\n\nDiviser pour régner.' } })
+  expect(screen.getByTestId('item-body-preview').querySelector('h2')).toHaveTextContent('Principe')
+  fireEvent.click(screen.getByTestId('item-save'))
+  expect(await screen.findByText('Page enregistrée.')).toBeInTheDocument()
+  expect(JSON.parse(String(calls('PUT /app/courses/c1/items/i1')[0]![1]!.body))).toEqual({ title: 'Tri fusion', body_md: '## Principe\n\nDiviser pour régner.' })
+})

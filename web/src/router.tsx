@@ -397,6 +397,13 @@ const workspaceCourseRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/CoursesPages'), 'CoursePage'),
 })
 
+// A page item's editor (M2-T03).
+const workspaceCourseItemRoute = createRoute({
+  getParentRoute: () => workspaceCoursesRoute,
+  path: '$courseId/items/$itemId',
+  component: lazyRouteComponent(() => import('./pages/CourseItemPage'), 'CourseItemPage'),
+})
+
 // Kit gallery and layout demos: dev server only. The condition is a build-time
 // constant, so production bundles contain neither the routes nor the pages.
 const devRoutes = import.meta.env.DEV
@@ -452,7 +459,7 @@ const routeTree = rootRoute.addChildren([
   accountRoute,
   workspaceRoute.addChildren([
     workspaceIndexRoute,
-    workspaceOrgRoute.addChildren([workspaceClassesRoute, workspaceClassRoute, workspaceProjectorRoute, workspaceLiveRoute, workspaceSheetRoute, workspaceStudentRoute, workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute])]),
+    workspaceOrgRoute.addChildren([workspaceClassesRoute, workspaceClassRoute, workspaceProjectorRoute, workspaceLiveRoute, workspaceSheetRoute, workspaceStudentRoute, workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute, workspaceCourseItemRoute])]),
   ]),
   ...devRoutes,
 ])

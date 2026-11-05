@@ -9,6 +9,8 @@ export interface Section {
   title: string
   position: number
   updated_at: string
+  /** How many items it holds (M2-T03). */
+  items: number
   /** A section's chapters, in order (absent on a chapter). */
   chapters?: Section[]
 }

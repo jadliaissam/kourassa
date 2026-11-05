@@ -116,6 +116,34 @@ func (q *Queries) DeleteSection(ctx context.Context, arg DeleteSectionParams) (D
 	return i, err
 }
 
+const getSection = `-- name: GetSection :one
+SELECT id, course_id, owner_id, parent_id, depth, parent_depth, title, position, created_at, updated_at FROM course_sections WHERE id = $1 AND course_id = $2 AND owner_id = $3
+`
+
+type GetSectionParams struct {
+	ID       uuid.UUID
+	CourseID uuid.UUID
+	OwnerID  uuid.UUID
+}
+
+func (q *Queries) GetSection(ctx context.Context, arg GetSectionParams) (CourseSection, error) {
+	row := q.db.QueryRow(ctx, getSection, arg.ID, arg.CourseID, arg.OwnerID)
+	var i CourseSection
+	err := row.Scan(
+		&i.ID,
+		&i.CourseID,
+		&i.OwnerID,
+		&i.ParentID,
+		&i.Depth,
+		&i.ParentDepth,
+		&i.Title,
+		&i.Position,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getSectionForUpdate = `-- name: GetSectionForUpdate :one
 
 SELECT id, course_id, owner_id, parent_id, depth, parent_depth, title, position, created_at, updated_at FROM course_sections WHERE id = $1 AND course_id = $2 AND owner_id = $3 FOR UPDATE

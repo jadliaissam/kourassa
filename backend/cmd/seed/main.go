@@ -5,7 +5,7 @@
 // mixed attendance, justifications, participation marks, and one session
 // open now. It writes as the database owner, like the migrations.
 //
-//	cd backend && DATABASE_URL=postgres://kourassa:kourassa@localhost:5432/kourassa?sslmode=disable go run ./cmd/seed [-reset]
+//	make seed   (or: cd backend && go run ./cmd/seed -db postgres://kourassa:kourassa@localhost:5432/kourassa?sslmode=disable [-reset])
 //
 // -reset drops every table first (local hosts only). Without it, a seeded
 // database is left alone. Every account's password is in the output.
@@ -19,7 +19,6 @@ import (
 	"log"
 	"math/big"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -49,10 +48,11 @@ var lastNames = []string{"Benali", "El Amrani", "Idrissi", "Alaoui", "Bennani", 
 
 func main() {
 	reset := flag.Bool("reset", false, "drop every table first (local databases only)")
+	dsnFlag := flag.String("db", "", "the local database URL (make seed passes it)")
 	flag.Parse()
-	dsn := os.Getenv("DATABASE_URL")
+	dsn := *dsnFlag
 	if dsn == "" {
-		log.Fatal("seed: set DATABASE_URL to the local database")
+		log.Fatal("seed: pass -db with the local database URL (or run make seed)")
 	}
 	u, err := url.Parse(dsn)
 	if err != nil || (u.Hostname() != "localhost" && u.Hostname() != "127.0.0.1") {
@@ -203,8 +203,14 @@ func (s *seeder) run() (err error) {
 		for i, sec := range outline {
 			sid := uuid.New()
 			s.exec(`INSERT INTO course_sections (id, course_id, owner_id, title, position) VALUES ($1, $2, $3, $4, $5)`, sid, id, owner, sec[0], i)
+			// The section's own content: a link; each chapter: a page.
+			s.exec(`INSERT INTO course_items (id, course_id, owner_id, section_id, kind, title, url, position) VALUES ($1, $2, $3, $4, 'link', $5, 'https://fr.wikipedia.org/wiki/Algorithmique', 0)`,
+				uuid.New(), id, owner, sid, "Pour aller plus loin : "+sec[0])
 			for j, ch := range sec[1:] {
-				s.exec(`INSERT INTO course_sections (id, course_id, owner_id, parent_id, title, position) VALUES ($1, $2, $3, $4, $5, $6)`, uuid.New(), id, owner, sid, ch, j)
+				cid := uuid.New()
+				s.exec(`INSERT INTO course_sections (id, course_id, owner_id, parent_id, title, position) VALUES ($1, $2, $3, $4, $5, $6)`, cid, id, owner, sid, ch, j)
+				s.exec(`INSERT INTO course_items (id, course_id, owner_id, section_id, kind, title, body_md, position) VALUES ($1, $2, $3, $4, 'page', $5, $6, 0)`,
+					uuid.New(), id, owner, cid, ch, "## "+ch+"\n\nNotes de cours. Les exercices sont en fin de page.\n\n- Point 1\n- Point 2\n\n> À retenir : relisez le chapitre précédent.")
 			}
 		}
 		return id

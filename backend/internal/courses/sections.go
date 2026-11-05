@@ -43,25 +43,32 @@ type Section struct {
 	Title     string     `json:"title"`
 	Position  int32      `json:"position"`
 	UpdatedAt time.Time  `json:"updated_at"`
-	Chapters  []Section  `json:"chapters,omitempty"`
+	// Items is how many items it holds (M2-T03).
+	Items int32 `json:"items"`
+	// Chapters: always on a section (possibly empty), never on a chapter.
+	Chapters *[]Section `json:"chapters,omitempty"`
 }
 
 func sectionView(x dbq.CourseSection) Section {
 	return Section{ID: x.ID, ParentID: x.ParentID, Title: x.Title, Position: x.Position, UpdatedAt: x.UpdatedAt}
 }
 
-// outline groups the rows (sections, then chapters, each in order).
-func outline(rows []dbq.CourseSection) []Section {
+// outline groups the rows (sections, then chapters, each in order), with
+// their item counts.
+func outline(rows []dbq.CourseSection, counts map[uuid.UUID]int32) []Section {
 	out := []Section{}
 	index := map[uuid.UUID]int{}
 	for _, x := range rows {
 		if x.ParentID == nil {
 			v := sectionView(x)
-			v.Chapters = []Section{}
+			v.Items = counts[x.ID]
+			v.Chapters = &[]Section{}
 			index[x.ID] = len(out)
 			out = append(out, v)
 		} else if i, ok := index[*x.ParentID]; ok {
-			out[i].Chapters = append(out[i].Chapters, sectionView(x))
+			v := sectionView(x)
+			v.Items = counts[x.ID]
+			*out[i].Chapters = append(*out[i].Chapters, v)
 		}
 	}
 	return out
@@ -106,12 +113,12 @@ func (s *Service) listSections(w http.ResponseWriter, r *http.Request, a auth.Ac
 	if _, err := q.GetCourse(ctx, dbq.GetCourseParams{ID: id, OwnerID: a.AccountID}); err != nil {
 		return notFoundIfNoRows(err)
 	}
-	rows, err := q.ListSections(ctx, dbq.ListSectionsParams{CourseID: id, OwnerID: a.AccountID})
+	out, err := loadOutline(r, q, id, a.AccountID)
 	if err != nil {
 		return err
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string][]Section{"sections": outline(rows)})
+	return httpx.JSON(w, http.StatusOK, map[string][]Section{"sections": out})
 }
 
 // createSection answers POST /app/courses/{id}/sections {title, parent_id?}:
@@ -236,11 +243,11 @@ func (s *Service) reorderSections(w http.ResponseWriter, r *http.Request, a auth
 			return err
 		}
 	}
-	rows, err := q.ListSections(ctx, dbq.ListSectionsParams{CourseID: c.ID, OwnerID: a.AccountID})
+	out, err := loadOutline(r, q, c.ID, a.AccountID)
 	if err != nil {
 		return err
 	}
-	return httpx.JSON(w, http.StatusOK, map[string][]Section{"sections": outline(rows)})
+	return httpx.JSON(w, http.StatusOK, map[string][]Section{"sections": out})
 }
 
 // deleteSection answers DELETE /app/courses/{id}/sections/{sid}: the section
@@ -268,4 +275,22 @@ func (s *Service) deleteSection(w http.ResponseWriter, r *http.Request, a auth.A
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// loadOutline reads the course's outline with each section's item count.
+func loadOutline(r *http.Request, q *dbq.Queries, course, owner uuid.UUID) ([]Section, error) {
+	ctx := r.Context()
+	rows, err := q.ListSections(ctx, dbq.ListSectionsParams{CourseID: course, OwnerID: owner})
+	if err != nil {
+		return nil, err
+	}
+	counts, err := q.CountItemsBySection(ctx, dbq.CountItemsBySectionParams{CourseID: course, OwnerID: owner})
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[uuid.UUID]int32, len(counts))
+	for _, c := range counts {
+		byID[c.SectionID] = c.Items
+	}
+	return outline(rows, byID), nil
 }
