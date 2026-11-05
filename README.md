@@ -23,6 +23,8 @@ Needs Go (version in `backend/go.mod`), Node 22+ (`.nvmrc`) and Docker.
 
 ```sh
 make db-up   # Postgres + MinIO; the API and the backend tests need Postgres
+make seed    # a realistic local pilot (admin, 2 orgs, professors, classes, students, sessions); prints the logins
+           # make seed-reset empties the local database first
 make dev     # API on :8080, web on http://localhost:5173 (proxies /app, /healthz, /revision.txt)
 make lint test build
 make sqlc    # regenerate backend/internal/db/dbq after editing queries or migrations

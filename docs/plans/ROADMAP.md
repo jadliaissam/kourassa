@@ -167,6 +167,7 @@ Performance targets are goals that are reported each milestone. They are not CI 
 8. Hot paths (check-in, autosave) are one round trip and one transaction. Lists use keyset pagination, there is no N+1, and every list is bounded (a review checklist item).
 9. Default rate limits, all env-configurable: login 10/min/IP, wrong check-in code 5/min/student, verification-code resend 1/min, contact form 3/h/IP.
 10. **One task at a time (owner rule, Round 77; refined in Rounds 86 and 95):** a task is merged, deployed and verified on the deployed URL before the next task is merged (its done mark then rides on the next PR, rule 1). The next task may start once the previous one is merged, while it deploys. No parallel builds. **Grouping (Round 95):** tiny neighbouring tasks that touch different code (a small follow-up, the docs part of a release) may share one PR as one task, with each task's acceptance checked and marked.
+11. **Local-first (owner rule, Round 102; supersedes rule 4's auto-push for now):** work happens on the local stack (`make db-up`, `make seed`, `make dev`: API :8080, web :5173, seeded data, logins printed by the seed). Tasks are committed locally, one branch per task merged into the local `main`. Nothing is pushed, no PR is opened and nothing deploys until the owner says "deploy"; then the local commits go up together, CI runs and the deploy is verified as before. Local verification replaces the deployed-URL check: unit tests, `make e2e-local` for the touched journeys, and the running local app.
 
 ---
 
@@ -827,11 +828,12 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] XSS test corpus is sanitized; the editor is not in the main bundle (budget gate); mixed fr/ar paragraphs render with the right direction (`render.test.ts`).
 - Deviations: marked + DOMPurify + highlight.js (pinned) rather than a home-made parser, for a vetted sanitizer; raw HTML is escaped; images only from `/app/files/`; the student reads the syllabus when the page opens (live updates with M2-T07). Spec: `docs/specs/markdown.md`, `docs/specs/courses.md`.
 
-**M2-T02 Sections + chapters** · Depends: T01
+✅ **M2-T02 Sections + chapters** · Depends: T01 — done 2026-11-05 (PR #99)
 - Scope:
   - `sections` (one nesting level), create, rename, reorder (keyboard-accessible), delete.
   - Deleting a section that any class released asks for confirmation and lists those classes.
-- Accept: owner-RLS tests; nesting deeper than one level is rejected.
+- Accept:
+  - [x] Owner-RLS tests; nesting deeper than one level is rejected (API and database; `TestSections`).
 - Deviations: reorder is up/down buttons sending the whole sibling order; the delete confirmation lists the releasing classes from M2-T06 (no releases yet). Spec: `docs/specs/courses.md`.
 
 **M2-T03 Page + link items** · Depends: T02

@@ -1379,3 +1379,5 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 - **User:** "make it send max a number of emails per day (100 configured by env variable)". **Decision:** `CONTACT_MAX_PER_DAY` (default 100) contact emails a day, counted in the database (`contact_daily`); past it, `429 contact_daily_limit`.
 - M1-T26 merged (PR #97): admin counters, the release note with the exit checklist; the `pilot-v0.2` tag waits for the owner's checks (Arabic copy, real contact and feedback emails, the server load test).
 - **User:** "next task". **Decision:** M2-T01 starts while the `pilot-v0.2` tag waits for the owner, as M1 started while M0's release waited (Round 79).
+- M2-T01 (PR #98) and M2-T02 (PR #99) merged and deployed.
+- **User:** "we dont need to push after every change, let's spin a local server and populate the local db and keep implementing and working solely on local until i tell you to deploy". **Decision:** ROADMAP 2.9 rule 11 (local-first): `make seed` (`backend/cmd/seed`) fills the local database with a realistic pilot; `make dev` serves it; tasks are committed locally; nothing is pushed or deployed until the owner says so.

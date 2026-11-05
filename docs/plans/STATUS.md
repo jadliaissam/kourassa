@@ -91,7 +91,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | ID | Task | Status |
 |---|---|---|
 | M2-T01 | Markdown editor + renderer + syllabus | done 2026-11-05 (PR #98) |
-| M2-T02 | Sections + chapters | todo |
+| M2-T02 | Sections + chapters | done 2026-11-05 (PR #99) |
 | M2-T03 | Page + link items | todo |
 | M2-T04 | File items + images in pages | todo |
 | M2-T05 | Video embeds | todo |
