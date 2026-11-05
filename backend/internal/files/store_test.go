@@ -194,3 +194,28 @@ func TestPresignedGetAndExpiry(t *testing.T) {
 		t.Errorf("open of a missing key: %v", err)
 	}
 }
+
+// TestDelete: a deleted object is gone (Stat, and its presigned GET); a
+// second delete of the same key is no error (M1-T23b purge retries).
+func TestDelete(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	key := randomKey(t)
+	body := []byte("bonjour")
+	p := s.PresignPut(key, int64(len(body)), "text/plain", time.Minute)
+	if r := do(t, p.Method, p.URL, body, p.Headers); r.StatusCode != http.StatusOK {
+		t.Fatalf("upload: HTTP %d %s", r.StatusCode, r.body)
+	}
+	if err := s.Delete(ctx, key); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Stat(ctx, key); !errors.Is(err, ErrNotFound) {
+		t.Errorf("stat after delete: %v", err)
+	}
+	if r := do(t, http.MethodGet, s.PresignGet(key, time.Minute, ""), nil, nil); r.StatusCode != http.StatusNotFound {
+		t.Errorf("get after delete: HTTP %d", r.StatusCode)
+	}
+	if err := s.Delete(ctx, key); err != nil {
+		t.Errorf("second delete: %v", err)
+	}
+}

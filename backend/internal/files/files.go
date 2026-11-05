@@ -165,6 +165,10 @@ func New(pool *pgxpool.Pool, store Store, defaults Limits) *Service {
 	return &Service{pool: pool, store: store, defaults: defaults}
 }
 
+// Store is the file storage (nil: not configured), for a service that
+// removes files (the student purge, M1-T23b).
+func (s *Service) Store() Store { return s.store }
+
 // Routes registers the file routes. Who may upload or read a file depends on
 // its purpose and owner, so the routes are open to any signed-in account and
 // each handler authorizes.

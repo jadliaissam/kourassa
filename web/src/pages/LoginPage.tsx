@@ -50,6 +50,11 @@ export function LoginPage() {
           {t('login.resetDone')}
         </p>
       )}
+      {search.deleted && !signIn.isError && (
+        <p data-testid="login-deleted" role="status" className="animate-step-in rounded-lg bg-warning-subtle px-3 py-2 text-sm text-warning-fg motion-reduce:animate-none">
+          {t('login.deletionRequested')}
+        </p>
+      )}
       {search.expired && !signIn.isError && (
         <p data-testid="login-expired" role="status" className="animate-step-in rounded-lg bg-brand-subtle px-3 py-2 text-sm text-accent motion-reduce:animate-none">
           {t('login.sessionExpired')}

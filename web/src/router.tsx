@@ -56,6 +56,8 @@ export interface LoginSearch {
   expired?: true
   /** Set after a password reset: the page says the new password works. */
   reset?: true
+  /** Set after a deletion request (M1-T23b): signing in cancels it. */
+  deleted?: true
 }
 
 export const loginRoute = createRoute({
@@ -68,6 +70,7 @@ export const loginRoute = createRoute({
       returnTo: safeReturnTo(search.returnTo),
       expired: search.expired === true ? true : undefined,
       reset: search.reset === true ? true : undefined,
+      deleted: search.deleted === true ? true : undefined,
     }
   },
   beforeLoad: async ({ context, search }) => {

@@ -99,7 +99,7 @@ test('the password change: rules, a wrong current password, then success signs t
   const api = fakeApi({
     account: STUDENT,
     routes: {
-      'GET /app/me/profile': () => json(200, { profile: { display_name: 'Amina', phone: '', photo_url: null, institutional_id: '', institutional_id_confirmed: false, institutional_email: null, pending_email: null, pending_review: null } }),
+      'GET /app/me/profile': () => json(200, { profile: { display_name: 'Amina', email: 'amina@etu.test', phone: '', photo_url: null, institutional_id: '', institutional_id_confirmed: false, institutional_email: null, pending_email: null, pending_review: null } }),
       'GET /app/me/sessions': () => json(200, { sessions: [] }),
       'POST /app/me/password': () => answers[n++]!(),
     },

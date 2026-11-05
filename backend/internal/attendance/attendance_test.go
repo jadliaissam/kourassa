@@ -43,6 +43,7 @@ func (c *clock) set(t time.Time) { c.mu.Lock(); c.t = t; c.mu.Unlock() }
 type fixture struct {
 	h     http.Handler
 	owner *pgxpool.Pool
+	api   *pgxpool.Pool
 	world *authztest.World
 	svc   *attendance.Service
 	authn *auth.Service
@@ -59,7 +60,7 @@ func newFixture(t *testing.T) fixture {
 	classes.New(api).Routes(reg)
 	courses.New(api).Routes(reg)
 	academic.New(api).Routes(reg)
-	datarights.New(api).Routes(reg)
+	datarights.New(api, datarights.Config{Auth: authn}).Routes(reg)
 	svc := attendance.New(api, attendance.Config{BaseURL: "https://kourassa.test"})
 	// Hours in the past: app_due_attendance_sessions lists only sessions due by
 	// the database's own clock, so the tests move this one within it.
@@ -86,7 +87,7 @@ func newFixture(t *testing.T) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return fixture{h: mux, owner: owner, world: w, svc: svc, authn: authn, clock: clk, sem: sem.ID}
+	return fixture{h: mux, owner: owner, api: api, world: w, svc: svc, authn: authn, clock: clk, sem: sem.ID}
 }
 
 func (f fixture) do(method, path, body string, c *http.Cookie) *httptest.ResponseRecorder {

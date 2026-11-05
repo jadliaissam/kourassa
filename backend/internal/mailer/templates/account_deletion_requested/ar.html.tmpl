@@ -1,0 +1,11 @@
+{{define "title"}}حذف حسابك{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">مرحبًا،</p>
+<p style="margin:0 0 16px;">طلبت حذف حسابك في Kourassa (<bdi>{{.Data.org}}</bdi>). تم تجميده ابتداءً من الآن وسيُحذف نهائيًا يوم <strong>{{.Data.date}}</strong>.</p>
+<p style="margin:0 0 16px;">غيّرت رأيك؟ سجّل الدخول قبل هذا التاريخ وسيُلغى الحذف.</p>
+<p style="margin:0 0 24px;">يحتفظ أساتذتك بنتائجك بشكل مجهول («طالب سابق»).</p>
+<p style="margin:0;"><a href="{{.Data.url}}" style="color:#5b4ee6;">تسجيل الدخول</a></p>
+{{- end}}
+{{define "footer" -}}
+تتلقى هذه الرسالة لأنه طُلب حذف هذا الحساب.
+{{- end}}

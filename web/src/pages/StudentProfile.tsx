@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useNavigate } from '@tanstack/react-router'
 import { useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
@@ -16,13 +17,16 @@ import {
   sendInstitutionalCode,
   verifyInstitutionalEmail,
   type Profile,
+  requestDeletion,
 } from '../auth/profile-api'
+import { forgetSession } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { Badge } from '../ui/Badge'
 import { buttonClasses } from '../ui/button-styles'
 import { Button } from '../ui/Button'
 import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
+import { Modal } from '../ui/Modal'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
 
@@ -61,6 +65,7 @@ export function StudentProfile() {
       <ContactCard p={profile.data} />
       <IdentityCard p={profile.data} />
       <DataCard />
+      <DeletionCard email={profile.data.email} />
     </div>
   )
 }
@@ -393,6 +398,101 @@ function DataCard() {
           {t('profile.dataExport')}
         </a>
       </div>
+    </Card>
+  )
+}
+
+/**
+ * Account deletion (M1-T23b): the password (a re-authentication), then the
+ * email typed; the account is frozen 7 days, signing in cancels.
+ */
+function DeletionCard({ email }: { email: string }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const navigate = useNavigate()
+  const [open, setOpen] = useState(false)
+  const [password, setPassword] = useState('')
+  const [confirm, setConfirm] = useState('')
+  const matches = confirm.trim().toLowerCase() === email.toLowerCase()
+  const remove = useMutation({
+    mutationFn: () => requestDeletion(password, confirm),
+    onSuccess: () => {
+      forgetSession(qc)
+      void navigate({ to: '/login', search: { deleted: true } })
+    },
+  })
+  const close = () => {
+    setOpen(false)
+    setPassword('')
+    setConfirm('')
+    remove.reset()
+  }
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (password && matches && !remove.isPending) remove.mutate()
+  }
+  return (
+    <Card testId="profile-delete" title={t('profile.delete')} hint={t('profile.deleteHint')}>
+      <div data-testid="profile-delete-actions" className="flex justify-end">
+        <Button testId="profile-delete-open" variant="danger" size="sm" onClick={() => setOpen(true)}>
+          {t('profile.delete')}
+        </Button>
+      </div>
+      <Modal
+        testId="profile-delete-dialog"
+        open={open}
+        onClose={close}
+        title={t('profile.delete')}
+        closeLabel={t('common.close')}
+        footer={
+          <>
+            <Button testId="profile-delete-cancel" variant="ghost" onClick={close}>
+              {t('common.cancel')}
+            </Button>
+            <Button testId="profile-delete-submit" variant="danger" type="submit" form="profile-delete-form" loading={remove.isPending} disabled={!password || !matches}>
+              {t('profile.deleteConfirm')}
+            </Button>
+          </>
+        }
+      >
+        <form id="profile-delete-form" data-testid="profile-delete-form" className="flex flex-col gap-4" onSubmit={submit}>
+          <p data-testid="profile-delete-warning" className="text-sm text-fg-muted">
+            {t('profile.deleteWarning')}
+          </p>
+          <Input
+            testId="profile-delete-password"
+            label={t('profile.deletePassword')}
+            type="password"
+            autoComplete="current-password"
+            dir="ltr"
+            value={password}
+            required
+            onChange={(e) => setPassword(e.target.value)}
+          />
+          <Input
+            testId="profile-delete-email"
+            label={t('profile.deleteEmail', { email })}
+            type="email"
+            autoComplete="off"
+            dir="ltr"
+            value={confirm}
+            required
+            onChange={(e) => setConfirm(e.target.value)}
+          />
+          {remove.isError && (
+            <FormError
+              testId="profile-delete-error"
+              message={t(
+                errorMessageKey(remove.error, {
+                  wrong_password: 'profile.deleteWrongPassword',
+                  reauth_required: 'profile.deleteWrongPassword',
+                  confirm_mismatch: 'profile.deleteEmailMismatch',
+                }),
+              )}
+            />
+          )}
+        </form>
+      </Modal>
     </Card>
   )
 }

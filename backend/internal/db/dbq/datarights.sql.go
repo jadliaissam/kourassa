@@ -12,10 +12,61 @@ import (
 	"github.com/google/uuid"
 )
 
+const cancelStudentDeletion = `-- name: CancelStudentDeletion :execrows
+UPDATE accounts SET status = 'active', deletion_requested_at = NULL
+WHERE id = $1 AND org_id = $2 AND kind = 'student' AND status = 'pending_deletion'
+  AND deletion_requested_at > now() - interval '7 days'
+`
+
+type CancelStudentDeletionParams struct {
+	ID    uuid.UUID
+	OrgID *uuid.UUID
+}
+
+// A login during the 7 days cancels; after them (the purge starts a minute
+// later, and deletes the files first) it no longer can, and the login fails.
+func (q *Queries) CancelStudentDeletion(ctx context.Context, arg CancelStudentDeletionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, cancelStudentDeletion, arg.ID, arg.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const dueStudentDeletions = `-- name: DueStudentDeletions :many
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id
+FROM app_due_student_deletions($1::integer) AS d (id, org_id)
+`
+
+type DueStudentDeletionsRow struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) DueStudentDeletions(ctx context.Context, lim int32) ([]DueStudentDeletionsRow, error) {
+	rows, err := q.db.Query(ctx, dueStudentDeletions, lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DueStudentDeletionsRow
+	for rows.Next() {
+		var i DueStudentDeletionsRow
+		if err := rows.Scan(&i.ID, &i.OrgID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const exportAccount = `-- name: ExportAccount :one
 
 SELECT a.email, a.email_verified_at, a.display_name, a.locale, a.theme, a.phone, a.photo_file_id, a.created_at, a.last_seen_at,
-       o.name AS org_name,
+       o.name AS org_name, o.timezone AS org_timezone,
        p.institutional_id, p.institutional_id_confirmed_at, p.institutional_email, p.institutional_email_verified_at
 FROM accounts a
 JOIN orgs o ON o.id = a.org_id
@@ -39,6 +90,7 @@ type ExportAccountRow struct {
 	CreatedAt                    time.Time
 	LastSeenAt                   *time.Time
 	OrgName                      string
+	OrgTimezone                  string
 	InstitutionalID              *string
 	InstitutionalIDConfirmedAt   *time.Time
 	InstitutionalEmail           *string
@@ -62,6 +114,7 @@ func (q *Queries) ExportAccount(ctx context.Context, arg ExportAccountParams) (E
 		&i.CreatedAt,
 		&i.LastSeenAt,
 		&i.OrgName,
+		&i.OrgTimezone,
 		&i.InstitutionalID,
 		&i.InstitutionalIDConfirmedAt,
 		&i.InstitutionalEmail,
@@ -236,6 +289,68 @@ func (q *Queries) ExportJustifications(ctx context.Context, arg ExportJustificat
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const purgeStudent = `-- name: PurgeStudent :one
+SELECT coalesce(app_purge_student($1::uuid), '00000000-0000-0000-0000-000000000000'::uuid)::uuid AS former
+`
+
+func (q *Queries) PurgeStudent(ctx context.Context, accountID uuid.UUID) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, purgeStudent, accountID)
+	var former uuid.UUID
+	err := row.Scan(&former)
+	return former, err
+}
+
+const requestStudentDeletion = `-- name: RequestStudentDeletion :one
+
+UPDATE accounts SET status = 'pending_deletion', deletion_requested_at = now()
+WHERE id = $1 AND org_id = $2 AND kind = 'student' AND status = 'active'
+RETURNING deletion_requested_at
+`
+
+type RequestStudentDeletionParams struct {
+	ID    uuid.UUID
+	OrgID *uuid.UUID
+}
+
+// Account deletion (M1-T23b).
+// The student asks: frozen for 7 days (no session; logging in cancels).
+func (q *Queries) RequestStudentDeletion(ctx context.Context, arg RequestStudentDeletionParams) (*time.Time, error) {
+	row := q.db.QueryRow(ctx, requestStudentDeletion, arg.ID, arg.OrgID)
+	var deletion_requested_at *time.Time
+	err := row.Scan(&deletion_requested_at)
+	return deletion_requested_at, err
+}
+
+const studentFileKeys = `-- name: StudentFileKeys :many
+SELECT object_key FROM files WHERE owner_id = $1 AND org_id = $2
+`
+
+type StudentFileKeysParams struct {
+	AccountID uuid.UUID
+	OrgID     *uuid.UUID
+}
+
+// The objects to remove from storage before the purge.
+func (q *Queries) StudentFileKeys(ctx context.Context, arg StudentFileKeysParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, studentFileKeys, arg.AccountID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var object_key string
+		if err := rows.Scan(&object_key); err != nil {
+			return nil, err
+		}
+		items = append(items, object_key)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

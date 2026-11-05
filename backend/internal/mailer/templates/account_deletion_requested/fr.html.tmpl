@@ -1,0 +1,11 @@
+{{define "title"}}Suppression de votre compte{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">Bonjour,</p>
+<p style="margin:0 0 16px;">Vous avez demandé la suppression de votre compte Kourassa (<bdi>{{.Data.org}}</bdi>). Il est gelé dès maintenant et sera supprimé définitivement le <strong>{{.Data.date}}</strong>.</p>
+<p style="margin:0 0 16px;">Vous avez changé d'avis ? Connectez-vous avant cette date : la suppression sera annulée.</p>
+<p style="margin:0 0 24px;">Vos professeurs gardent vos résultats sous une forme anonyme (« Ancien étudiant »).</p>
+<p style="margin:0;"><a href="{{.Data.url}}" style="color:#5b4ee6;">Se connecter</a></p>
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce que la suppression de ce compte a été demandée.
+{{- end}}

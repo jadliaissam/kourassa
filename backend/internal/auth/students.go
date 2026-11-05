@@ -104,7 +104,8 @@ func (s *Service) loginStudent(ctx context.Context, email, password string, org 
 		} else if err != nil {
 			return Session{}, Actor{}, fmt.Errorf("verify password of %s: %w", r.ID, err)
 		}
-		if ok && r.Status == "active" {
+		// A student who asked for deletion (M1-T23b) signs in to cancel it.
+		if ok && (r.Status == "active" || r.Status == "pending_deletion") {
 			match = append(match, r)
 		}
 	}
@@ -129,8 +130,15 @@ func (s *Service) loginStudent(ctx context.Context, email, password string, org 
 		}
 		return Session{}, Actor{}, &ChooseOrgError{Orgs: orgs}
 	}
+	if match[0].Status == "pending_deletion" {
+		if err := s.cancelDeletion(ctx, match[0].ID, match[0].OrgID); err != nil {
+			return Session{}, Actor{}, err
+		}
+	}
 	acct, err := s.studentAccount(ctx, match[0].ID, match[0].OrgID)
-	if err != nil {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Session{}, Actor{}, ErrInvalidCredentials // purged meanwhile
+	} else if err != nil {
 		return Session{}, Actor{}, err
 	}
 	sess, a, err := s.StartSession(ctx, acct, c)
@@ -139,6 +147,20 @@ func (s *Service) loginStudent(ctx context.Context, email, password string, org 
 		return Session{}, Actor{}, ErrInvalidCredentials
 	}
 	return sess, a, err
+}
+
+// cancelDeletion gives back a student's account frozen for deletion (M1-T23b):
+// the password just proved it is theirs. The purge locks the row too; if it
+// ran first, nothing is left to cancel and the login fails.
+func (s *Service) cancelDeletion(ctx context.Context, id, org uuid.UUID) error {
+	return db.InTx(ctx, s.pool, db.Scope{OrgID: org, AccountID: id, Role: db.RoleStudent}, func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		n, err := q.CancelStudentDeletion(ctx, dbq.CancelStudentDeletionParams{ID: id, OrgID: &org})
+		if err != nil || n == 0 {
+			return err
+		}
+		return insertAudit(ctx, q, &id, "student.deletion_cancelled", &id, nil)
+	})
 }
 
 // studentAccount reads a student's account in its own scope.

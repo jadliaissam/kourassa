@@ -21,6 +21,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/files"
 )
 
 // rowLimit bounds each list of the export; a cut list says so (truncated).
@@ -28,16 +29,29 @@ const rowLimit = 10000
 
 // Service serves the data rights routes on the request pool.
 type Service struct {
-	pool *pgxpool.Pool
-	now  func() time.Time
+	pool    *pgxpool.Pool
+	store   files.Store // nil: file storage not configured
+	authn   *auth.Service
+	baseURL string
+	now     func() time.Time
+}
+
+// Config is what a Service needs besides the pool.
+type Config struct {
+	Store   files.Store   // where the purge removes the student's files
+	Auth    *auth.Service // clears the cookie of a deletion request
+	BaseURL string        // links in the emails
 }
 
 // New returns a Service.
-func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool, now: time.Now} }
+func New(pool *pgxpool.Pool, c Config) *Service {
+	return &Service{pool: pool, store: c.Store, authn: c.Auth, baseURL: c.BaseURL, now: time.Now}
+}
 
 // Routes registers the student's data rights routes.
 func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/me/export", authz.Student, s.export)
+	reg.Handle("POST /app/me/deletion", authz.Student, s.requestDeletion)
 }
 
 // Export is the export's data.json: everything the CSV files hold, and the
