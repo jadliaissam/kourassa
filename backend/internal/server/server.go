@@ -15,6 +15,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
+	"github.com/jadliaissam/kourassa/backend/internal/contact"
 	"github.com/jadliaissam/kourassa/backend/internal/courses"
 	"github.com/jadliaissam/kourassa/backend/internal/datarights"
 	"github.com/jadliaissam/kourassa/backend/internal/feedback"
@@ -57,6 +58,7 @@ type Services struct {
 	Feedback      *feedback.Service
 	Profiles      *profiles.Service
 	DataRights    *datarights.Service
+	Contact       *contact.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -122,6 +124,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.DataRights != nil {
 		svc.DataRights.Routes(reg)
+	}
+	if svc.Contact != nil {
+		svc.Contact.Routes(reg)
 	}
 	if svc.Roster != nil {
 		svc.Roster.Routes(reg)

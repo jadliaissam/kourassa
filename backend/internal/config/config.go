@@ -54,9 +54,12 @@ type Config struct {
 	// FeedbackRatePerHour (FEEDBACK_RATE_PER_HOUR): feedback a professor may
 	// send per hour.
 	FeedbackRatePerHour int
-	Argon2Concurrency   int    // ARGON2_CONCURRENCY: password hashes computed at once (64 MiB each)
-	SeedAdminEmail      string // SEED_ADMIN_EMAIL: platform admin created at startup when missing
-	SeedAdminPassword   string // SEED_ADMIN_PASSWORD: its password (only used to create the account)
+	// ContactRatePerHour (CONTACT_RATE_PER_HOUR): messages the landing
+	// page's contact form takes per client IP per hour (M1-T25).
+	ContactRatePerHour int
+	Argon2Concurrency  int    // ARGON2_CONCURRENCY: password hashes computed at once (64 MiB each)
+	SeedAdminEmail     string // SEED_ADMIN_EMAIL: platform admin created at startup when missing
+	SeedAdminPassword  string // SEED_ADMIN_PASSWORD: its password (only used to create the account)
 
 	Mailer       string // MAILER: "log" (default; logs recipient domain and template, sends nothing) or "smtp"
 	SMTPHost     string // SMTP_HOST: required when MAILER=smtp
@@ -116,7 +119,7 @@ func Default() Config {
 	return Config{
 		Port: 8080, Revision: DefaultRevision, DBMaxConns: 10,
 		SessionTTL: 168 * time.Hour, AdminSessionTTL: 12 * time.Hour,
-		CookieSecure: true, LoginRatePerMin: 10, ResetRatePerMin: 5, CheckinWrongRatePerMin: 5, FeedbackRatePerHour: 10, Argon2Concurrency: 2,
+		CookieSecure: true, LoginRatePerMin: 10, ResetRatePerMin: 5, CheckinWrongRatePerMin: 5, FeedbackRatePerHour: 10, ContactRatePerHour: 3, Argon2Concurrency: 2,
 		Mailer: MailerLog, SMTPPort: 587,
 		PublicBaseURL: "http://localhost:5173",
 		S3Region:      "auto", UploadMaxBytes: 25 << 20, UploadTypes: DefaultUploadTypes,
@@ -175,6 +178,7 @@ func (l *loader) config() (Config, error) {
 	c.ResetRatePerMin = l.intRange("RESET_RATE_PER_MIN", c.ResetRatePerMin, 1, 10000)
 	c.CheckinWrongRatePerMin = l.intRange("CHECKIN_WRONG_RATE_PER_MIN", c.CheckinWrongRatePerMin, 1, 10000)
 	c.FeedbackRatePerHour = l.intRange("FEEDBACK_RATE_PER_HOUR", c.FeedbackRatePerHour, 1, 10000)
+	c.ContactRatePerHour = l.intRange("CONTACT_RATE_PER_HOUR", c.ContactRatePerHour, 1, 10000)
 	c.SeedAdminEmail = l.str("SEED_ADMIN_EMAIL", c.SeedAdminEmail)
 	c.SeedAdminPassword = l.str("SEED_ADMIN_PASSWORD", c.SeedAdminPassword)
 	if (c.SeedAdminEmail == "") != (c.SeedAdminPassword == "") {

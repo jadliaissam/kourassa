@@ -1,0 +1,9 @@
+{{define "title"}}Message de {{.Data.name}}{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;"><strong><bdi>{{.Data.name}}</bdi></strong> &lt;<span dir="ltr">{{.Data.email}}</span>&gt; ({{if eq .Data.role "professor"}}professeur{{else if eq .Data.role "student"}}étudiant{{else}}autre{{end}}) a écrit depuis la page d'accueil :</p>
+<p style="margin:0 0 24px;white-space:pre-wrap;" dir="auto">{{.Data.message}}</p>
+<p style="margin:0;"><a href="mailto:{{.Data.email}}" style="color:#5b4ee6;">Répondre</a></p>
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce que vous administrez Kourassa.
+{{- end}}

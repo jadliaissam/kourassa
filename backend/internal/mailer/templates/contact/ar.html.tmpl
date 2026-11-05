@@ -1,0 +1,9 @@
+{{define "title"}}رسالة من {{.Data.name}}{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">كتب <strong><bdi>{{.Data.name}}</bdi></strong> &lt;<span dir="ltr">{{.Data.email}}</span>&gt; ({{if eq .Data.role "professor"}}أستاذ{{else if eq .Data.role "student"}}طالب{{else}}آخر{{end}}) من الصفحة الرئيسية:</p>
+<p style="margin:0 0 24px;white-space:pre-wrap;" dir="auto">{{.Data.message}}</p>
+<p style="margin:0;"><a href="mailto:{{.Data.email}}" style="color:#5b4ee6;">الرد</a></p>
+{{- end}}
+{{define "footer" -}}
+تتلقى هذه الرسالة لأنك تدير Kourassa.
+{{- end}}

@@ -20,6 +20,7 @@ import { RootLayout } from './app/ImpersonationBanner'
 import { AdminHomePage } from './pages/AdminHomePage'
 import { ErrorPage, NotFoundPage } from './pages/ErrorPages'
 import { HomePage } from './pages/HomePage'
+import { LandingPage } from './pages/LandingPage'
 import { LoginPage } from './pages/LoginPage'
 import { SocketClient, type SocketClientOptions } from './realtime/socket'
 
@@ -41,13 +42,15 @@ const rootRoute = createRootRouteWithContext<RouterContext>()({
   errorComponent: ErrorPage,
 })
 
+// The landing page for visitors (M1-T25); a signed-in account goes home.
 const indexRoute = createRoute({
   getParentRoute: () => rootRoute,
   path: '/',
   beforeLoad: async ({ context }) => {
     const me = await context.queryClient.ensureQueryData(meQuery)
-    throw redirect({ to: me ? homePath(me.kind) : '/login' })
+    if (me) throw redirect({ to: homePath(me.kind) })
   },
+  component: LandingPage,
 })
 
 export interface LoginSearch {

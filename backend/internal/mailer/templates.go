@@ -148,6 +148,7 @@ var RequiredData = map[string][]string{
 	"justification_rejected":     {"class", "professor", "url"},
 	"feedback":                   {"org", "author", "author_email", "page", "app_sha", "body", "screenshot", "url"},
 	"account_deletion_requested": {"org", "date", "url"},
+	"contact":                    {"name", "email", "role", "message"},
 }
 
 // HasTemplate reports whether name exists.

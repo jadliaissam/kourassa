@@ -82,7 +82,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M1-T21 | Absence justifications (student upload + professor approval) | done 2026-11-05 (PR #87) |
 | M1-T22 | Archive + deactivation effects | done 2026-11-05 (PR #88) |
 | M1-T23a | Student data export | done 2026-11-05 (PR #89, #90) |
-| M1-T23b | Student account deletion | todo |
+| M1-T23b | Student account deletion | done 2026-11-05 (PR #91, #92) |
 | M1-T24 | Feedback form (professors) | done 2026-10-31 (PR #64); owner check of a real feedback email on production open |
 | M1-T25 | Landing page + contact form | todo |
 | M1-T26 ★ | M1 release (`pilot-v0.2`) | todo |
