@@ -531,6 +531,7 @@
   "justify.submit": "Envoyer",
   "justify.title": "Justifier une absence",
   "landing.contact.email": "Votre adresse e-mail",
+  "landing.contact.error.daily": "Le formulaire a reçu trop de messages aujourd’hui : réessayez demain.",
   "landing.contact.error.email": "Adresse e-mail invalide.",
   "landing.contact.error.message": "Écrivez un message (2 000 caractères au plus).",
   "landing.contact.error.name": "Indiquez votre nom (200 caractères au plus).",

@@ -80,3 +80,35 @@ func TestContact(t *testing.T) {
 		t.Errorf("4th from one IP: %d", code)
 	}
 }
+
+// TestContactDailyCap (owner, Round 102): at most CONTACT_MAX_PER_DAY emails
+// a day, all visitors together; counted in the database, so a restart (a
+// new service) does not reset it; the honeypot does not count.
+func TestContactDailyCap(t *testing.T) {
+	owner, api := testdb.NewAPI(t)
+	svc := auth.New(config.Default(), api)
+	authztest.NewWorld(t, svc, owner) // one platform admin: one email per message
+	newMux := func() *http.ServeMux {
+		mux := http.NewServeMux()
+		contact.New(api, contact.Config{PerHour: 100, MaxPerDay: 2, TrustProxyHeaders: true}).Routes(authz.NewRegistry(mux, svc))
+		return mux
+	}
+	mux := newMux()
+	ip := 0
+	send := func(m *http.ServeMux, website string) int {
+		ip++
+		body := fmt.Sprintf(`{"name":"Nadia","email":"nadia@univ.test","role":"professor","message":"Bonjour","website":%q}`, website)
+		return authztest.Request(m, "POST", "/public/contact", body, nil, "X-Real-IP", fmt.Sprintf("203.0.113.%d", ip)).Code
+	}
+	if send(mux, "") != http.StatusAccepted || send(mux, "http://spam.test") != http.StatusAccepted || send(mux, "") != http.StatusAccepted {
+		t.Fatal("the first two messages (and a robot's)")
+	}
+	rec := authztest.Request(newMux(), "POST", "/public/contact", `{"name":"Nadia","email":"nadia@univ.test","role":"professor","message":"Bonjour","website":""}`, nil, "X-Real-IP", "198.51.100.77")
+	if rec.Code != http.StatusTooManyRequests || !strings.Contains(rec.Body.String(), "contact_daily_limit") {
+		t.Errorf("the third, after a restart: %d %s", rec.Code, rec.Body)
+	}
+	var n int
+	if err := owner.QueryRow(context.Background(), `SELECT count(*) FROM jobs WHERE payload->>'template' = 'contact'`).Scan(&n); err != nil || n != 2 {
+		t.Errorf("emails queued: %d %v", n, err)
+	}
+}
