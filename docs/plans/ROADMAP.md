@@ -787,11 +787,14 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] A submission arrives by email (`TestSendAndEmail`; `e2e/tests/classes.spec.ts` reads the delivered email from the mail catcher, run locally; on production it goes to the platform admin's address through the owner's Gmail).
 - Deviations (review): "Envoyer un retour" sits in the account menu (the header order is fixed by Round 81); the email goes to every active platform admin; the screenshot is a `feedback_screenshot` org file (png/jpg/webp ≤ 5 MiB) read by its uploader and the platform admin; `FEEDBACK_RATE_PER_HOUR` (10), only stored feedback counts; handled/reopened are audited and written in the row's org scope. Production check: deploy smoke at `b912e18` and the post-deploy e2e passed. Spec: `docs/specs/feedback.md`.
 
-**M1-T25 Landing page + contact form** · Depends: M0-T09 · Needs: G4, G7 · *(moved from M0; issue 4)*
+✅ **M1-T25 Landing page + contact form** · Depends: M0-T09 · Needs: G4, G7 · *(moved from M0; issue 4)* — done 2026-11-05 (PR #94, #95, #96)
 - Scope:
   - Static fr/ar page (professors and students sections, separate calls to action, wordmark).
   - Honeypot + rate-limited `POST /public/contact` → email to the owner.
-- Accept: live at the domain root; the form delivers; Lighthouse recorded.
+- Accept:
+  - [ ] Live at the domain root: waits for G4 (live at the CapRover URL's root meanwhile).
+  - [ ] The form delivers: owner check of a real message on production open.
+  - [x] Lighthouse recorded (`docs/perf/landing.md`).
 - Deviations: live at the CapRover URL's root until the domain (G4); professors' call to action is "Demander un accès" (the contact form), as they are invited; contact messages are not stored (the email is the record). Spec: `docs/specs/landing.md`.
 
 **M1-T26 ★ M1 release (`pilot-v0.2`)** · Depends: all of M1
