@@ -769,12 +769,13 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] The export holds the student's own data only, in their org; another student's data never appears (`TestStudentExport`).
 - Deviations: streamed at once (no job, stored file or 24 h link); the files' bytes are not in the zip. Spec: `docs/specs/data-rights.md`.
 
-**M1-T23b Student account deletion** · Depends: T23a
+✅ **M1-T23b Student account deletion** · Depends: T23a — done 2026-11-05 (PR #91, #92)
 - Scope:
   - Deletion: re-authentication + typed confirmation → 7-day grace, account frozen (logging in cancels) → account, profile, photo, phone, emails, R2 files and sessions deleted; memberships and records re-pointed to "Former student #n".
   - Warning that professors keep anonymized results.
   - M3-T19 extends both to quiz and grade data.
-- Accept: after the grace period no PII remains (test over all tables); class stats are unchanged; cancellation works.
+- Accept:
+  - [x] After the grace period no PII remains (`TestStudentDeletion` scans every table); class stats are unchanged; cancellation works (login or password reset).
 - Deviations: the request is re-auth + the email typed; the purge is one SECURITY DEFINER function (no new write grants); the professor's imported roster row stays, unclaimed; signing in or a password reset within the 7 days cancels (Round 102). Spec: `docs/specs/data-rights.md`.
 
 ✅ **M1-T24 Feedback form (professors)** · Depends: M0-T21 — done 2026-10-31 (PR #64)
