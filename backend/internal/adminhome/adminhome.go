@@ -138,7 +138,9 @@ type OpenInvite struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// Activity counts what exists so far; M1 adds classes and students.
+// Activity counts what exists: orgs, professors, and (M1-T26) classes,
+// students and sessions. Read when the home loads; no push on these (a
+// check-in would have to emit to the admins).
 type Activity struct {
 	Orgs int64 `json:"orgs"`
 	// Professors is the active professor accounts; SeenThisWeek those who
@@ -146,6 +148,15 @@ type Activity struct {
 	Professors       int64 `json:"professors"`
 	SeenThisWeek     int64 `json:"professors_seen_this_week"`
 	AcceptedThisWeek int64 `json:"invites_accepted_this_week"`
+	// Classes is the classes in use (not archived, their org not archived);
+	// Students the active student accounts of active orgs.
+	Classes  int64 `json:"classes"`
+	Students int64 `json:"students"`
+	// SessionsThisWeek is the attendance sessions opened within
+	// ActivityWindow; ProfessorsWithoutClass the active professors with no
+	// class in use (onboarding: who has not started).
+	SessionsThisWeek       int64 `json:"sessions_this_week"`
+	ProfessorsWithoutClass int64 `json:"professors_without_class"`
 }
 
 // HandleHome answers GET /app/admin/home.
@@ -175,7 +186,12 @@ func (s *Service) HandleHome(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		out.Onboarding.Pending, out.Onboarding.Expired = c.InvitesPending, c.InvitesExpired
-		out.Activity = Activity{Orgs: c.Orgs, Professors: c.Professors, SeenThisWeek: c.ProfessorsSeen, AcceptedThisWeek: c.InvitesAccepted}
+		m1, err := q.AdminHomeActivity(ctx, now.Add(-ActivityWindow))
+		if err != nil {
+			return err
+		}
+		out.Activity = Activity{Orgs: c.Orgs, Professors: c.Professors, SeenThisWeek: c.ProfessorsSeen, AcceptedThisWeek: c.InvitesAccepted,
+			Classes: m1.Classes, Students: m1.Students, SessionsThisWeek: m1.SessionsWeek, ProfessorsWithoutClass: m1.ProfessorsWithoutClass}
 		invites, err := q.AdminHomeOpenInvites(ctx, dbq.AdminHomeOpenInvitesParams{Now: now, Lim: maxInvites})
 		if err != nil {
 			return err

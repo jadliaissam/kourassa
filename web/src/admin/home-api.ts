@@ -27,7 +27,17 @@ export interface AdminHome {
     /** Expired first, then pending; at most 10. */
     invites: { id: string; org_id: string; org_name: string; email: string; status: 'pending' | 'expired'; expires_at: string; created_at: string }[]
   }
-  activity: { orgs: number; professors: number; professors_seen_this_week: number; invites_accepted_this_week: number }
+  activity: {
+    orgs: number
+    professors: number
+    professors_seen_this_week: number
+    invites_accepted_this_week: number
+    /** M1-T26: classes in use, active students, sessions opened in 7 days, professors without a class. */
+    classes: number
+    students: number
+    sessions_this_week: number
+    professors_without_class: number
+  }
   audit: AuditEntry[]
 }
 

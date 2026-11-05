@@ -312,3 +312,41 @@ func TestConcurrentRequests(t *testing.T) {
 		t.Error(e)
 	}
 }
+
+// TestM1Counters (M1-T26): classes in use, active students, sessions opened
+// this week and professors without a class, across orgs; archived classes
+// and orgs, disabled students and older sessions do not count.
+func TestM1Counters(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	now := *f.now
+	year, sem, course := db.NewID(), db.NewID(), db.NewID()
+	f.exec(t, `INSERT INTO academic_years (id, org_id, label, starts_on, ends_on) VALUES ($1, $2, '2026-2027', '2026-09-01', '2027-08-31')`, year, w.A.Org.ID)
+	f.exec(t, `INSERT INTO semesters (id, org_id, year_id, label, starts_on, ends_on) VALUES ($1, $2, $3, 'S1', '2026-09-01', '2027-01-31')`, sem, w.A.Org.ID, year)
+	f.exec(t, `INSERT INTO courses (id, owner_id, title, language) VALUES ($1, $2, 'Algo', 'fr')`, course, w.A.Professor.ID)
+	class := func(code string, archived bool) uuid.UUID {
+		id := db.NewID()
+		f.exec(t, `INSERT INTO classes (id, org_id, course_id, semester_id, owner_id, title, join_code) VALUES ($1, $2, $3, $4, $5, 'L3', $6)`,
+			id, w.A.Org.ID, course, sem, w.A.Professor.ID, code)
+		if archived {
+			f.exec(t, `UPDATE classes SET archived_at = now() WHERE id = $1`, id)
+		}
+		return id
+	}
+	k := class("ABCDEFGH", false)
+	class("ABCDEFGJ", true)
+	session := func(opened time.Time) {
+		f.exec(t, `INSERT INTO attendance_sessions (id, org_id, class_id, status, opened_at, ends_at, closed_at, late_after_minutes, secret, created_by)
+			VALUES ($1, $2, $3, 'closed', $4, $4::timestamptz + interval '2 hours', $4::timestamptz + interval '2 hours', 10, decode(repeat('ab', 32), 'hex'), $5)`, db.NewID(), w.A.Org.ID, k, opened, w.A.Professor.ID)
+	}
+	session(now.Add(-24 * time.Hour))
+	session(now.Add(-10 * 24 * time.Hour))
+	// A disabled student does not count (the world has one active student).
+	f.exec(t, `INSERT INTO accounts (id, kind, org_id, email, display_name, status) VALUES ($1, 'student', $2, 'off@etu.test', 'Off', 'disabled')`, db.NewID(), w.A.Org.ID)
+
+	a := f.get(t).Activity
+	// Professor A has a class; B and the others none.
+	if a.Classes != 1 || a.Students != 1 || a.SessionsThisWeek != 1 || a.ProfessorsWithoutClass != a.Professors-1 {
+		t.Errorf("M1 counters: %+v", a)
+	}
+}

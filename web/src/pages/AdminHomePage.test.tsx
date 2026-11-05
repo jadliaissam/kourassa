@@ -31,7 +31,7 @@ function home(over: Partial<AdminHome['activity']> = {}, pending = 1): AdminHome
         { id: 'inv-new', org_id: 'org-a', org_name: 'UH2', email: 'new@univ.test', status: 'pending', expires_at: '2026-11-05T10:00:00Z', created_at: '2026-10-29T10:00:00Z' },
       ],
     },
-    activity: { orgs: 2, professors: 5, professors_seen_this_week: 3, invites_accepted_this_week: 1, ...over },
+    activity: { orgs: 2, professors: 5, professors_seen_this_week: 3, invites_accepted_this_week: 1, classes: 4, students: 120, sessions_this_week: 9, professors_without_class: 2, ...over },
     audit: [
       {
         id: 'e1', at: '2026-10-30T11:58:00Z', action: 'invite.created', org_id: 'org-a', org_name: 'UH2', actor_id: ADMIN.id, actor_email: ADMIN.email,
@@ -50,6 +50,10 @@ test('the admin home shows health, storage, onboarding, activity and recent audi
   expect(screen.getByTestId('admin-home-stat-professors-value')).toHaveTextContent('5')
   expect(screen.getByTestId('admin-home-stat-seen-value')).toHaveTextContent('3')
   expect(screen.getByTestId('admin-home-stat-accepted-value')).toHaveTextContent('1')
+  expect(screen.getByTestId('admin-home-stat-classes-value')).toHaveTextContent('4')
+  expect(screen.getByTestId('admin-home-stat-students-value')).toHaveTextContent('120')
+  expect(screen.getByTestId('admin-home-stat-sessions-value')).toHaveTextContent('9')
+  expect(screen.getByTestId('admin-home-stat-no-class-value')).toHaveTextContent('2')
 
   expect(screen.getByTestId('admin-home-backup-none')).toHaveTextContent('Pas encore configurées')
   expect(screen.getByTestId('admin-home-db-value')).toHaveTextContent(/12,5\s?Mo/)
