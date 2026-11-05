@@ -761,9 +761,15 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] The read-only predicate is covered for join, check-in and justification (tests); reactivation restores writes.
 - Deviations: the sweeper closes a read-only class's open sessions (≤ ~15 s, migration `00030`), also on an org archive or a disabled membership; the student's class carries `read_only`. Spec: `docs/specs/classes.md`.
 
-**M1-T23 Student data rights (attendance scope)** · Depends: T20 · *(moved earlier from P3; issue 13)*
+**M1-T23 Student data rights (attendance scope)** · Depends: T20 · *(moved earlier from P3; issue 13)* — split into T23a and T23b (Round 102)
+
+**M1-T23a Student data export** · Depends: T20
+- Scope: self-service export, a JSON + CSV zip: account and profile, classes, attendance, justifications, participation marks. Not the professor's private notes (Round 102).
+- Accept: the export holds the student's own data only, in their org; another student's data never appears (test).
+- Deviations: streamed at once (no job, stored file or 24 h link); the files' bytes are not in the zip. Spec: `docs/specs/data-rights.md`.
+
+**M1-T23b Student account deletion** · Depends: T23a
 - Scope:
-  - Self-service export (job → JSON + CSV zip: profile, classes, attendance, justifications, participation marks, professor notes; link valid 24 h).
   - Deletion: re-authentication + typed confirmation → 7-day grace, account frozen (logging in cancels) → account, profile, photo, phone, emails, R2 files and sessions deleted; memberships and records re-pointed to "Former student #n".
   - Warning that professors keep anonymized results.
   - M3-T19 extends both to quiz and grade data.

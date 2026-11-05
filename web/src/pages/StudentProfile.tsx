@@ -19,6 +19,7 @@ import {
 } from '../auth/profile-api'
 import { useI18n } from '../i18n/i18n-context'
 import { Badge } from '../ui/Badge'
+import { buttonClasses } from '../ui/button-styles'
 import { Button } from '../ui/Button'
 import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
@@ -59,6 +60,7 @@ export function StudentProfile() {
     <div data-testid="profile" className="mb-4 grid gap-4 xl:grid-cols-2">
       <ContactCard p={profile.data} />
       <IdentityCard p={profile.data} />
+      <DataCard />
     </div>
   )
 }
@@ -377,5 +379,20 @@ function EmailField({ p }: { p: Profile }) {
       )}
       {error != null && <FormError testId="profile-email-error" message={errorText(error)} />}
     </div>
+  )
+}
+
+/** The student's data export (M1-T23a): a zip of their own data, at once. */
+function DataCard() {
+  const { t } = useI18n()
+  return (
+    <Card testId="profile-data" title={t('profile.data')} hint={t('profile.dataHint')}>
+      <div data-testid="profile-data-actions" className="flex justify-end">
+        <a data-testid="profile-data-export" href="/app/me/export" download className={buttonClasses('secondary', 'sm')}>
+          <Icon testId="profile-data-export-icon" name="archive" className="size-4" />
+          {t('profile.dataExport')}
+        </a>
+      </div>
+    </Card>
   )
 }
