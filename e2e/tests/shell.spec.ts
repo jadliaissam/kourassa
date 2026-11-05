@@ -4,8 +4,17 @@ test.beforeAll(() => {
   if (!process.env.PUBLIC_BASE_URL) throw new Error('set PUBLIC_BASE_URL to the deployed site')
 })
 
-test('the login page shows the deployed web and API revisions', async ({ page }) => {
+test('a visitor at / sees the landing page (M1-T25), and its login link opens the login page', async ({ page }) => {
   await page.goto('/')
+  await expect(page.getByTestId('landing-title')).toBeVisible()
+  await expect(page.getByTestId('landing-contact-form')).toBeVisible()
+  await page.getByTestId('landing-login').click()
+  await expect(page).toHaveURL(/\/login$/)
+  await expect(page.getByTestId('login-form')).toBeVisible()
+})
+
+test('the login page shows the deployed web and API revisions', async ({ page }) => {
+  await page.goto('/login')
 
   await expect(page.getByTestId('login-form')).toBeVisible()
   const web = page.getByTestId('login-revision-web')

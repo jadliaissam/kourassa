@@ -1,0 +1,8 @@
+# Kourassa: the landing page is public; the app itself is behind a sign-in.
+User-agent: *
+Allow: /$
+Disallow: /app/
+Disallow: /public/
+Disallow: /admin
+Disallow: /workspace
+Disallow: /home
