@@ -1,0 +1,90 @@
+// The Markdown editor (M2-T01): a textarea, a small toolbar (bold, list,
+// link, code) and a live preview. A lazy chunk with the renderer: import it
+// with React.lazy, never from the app shell.
+import { useRef, useState } from 'react'
+import { useI18n } from '../i18n/i18n-context'
+import { Button } from '../ui/Button'
+import { Textarea } from '../ui/Textarea'
+import { applyEdit, type EditKind } from './edit'
+import { PROSE } from './prose'
+import { renderMarkdown } from './render'
+
+interface MarkdownEditorProps {
+  /** Parts: the textarea is `${testId}`, then `-toolbar`, `-bold`, `-list`, `-link`, `-code`, `-preview`. */
+  testId: string
+  label: string
+  hint?: string
+  error?: string
+  value: string
+  maxLength: number
+  onChange: (value: string) => void
+}
+
+export default function MarkdownEditor({ testId, label, hint, error, value, maxLength, onChange }: MarkdownEditorProps) {
+  const { t } = useI18n()
+  const area = useRef<HTMLTextAreaElement>(null)
+  const [previewing, setPreviewing] = useState(false)
+  const edit = (kind: EditKind) => {
+    const el = area.current
+    if (!el) return
+    const next = applyEdit(value, el.selectionStart, el.selectionEnd, kind)
+    onChange(next.value)
+    requestAnimationFrame(() => {
+      el.focus()
+      el.setSelectionRange(next.start, next.end)
+    })
+  }
+  const tools: { kind: EditKind; label: string; text: string }[] = [
+    { kind: 'bold', label: t('markdown.bold'), text: 'B' },
+    { kind: 'list', label: t('markdown.list'), text: '•' },
+    { kind: 'link', label: t('markdown.link'), text: '🔗' },
+    { kind: 'code', label: t('markdown.code'), text: '</>' },
+  ]
+  return (
+    <div data-testid={`${testId}-editor`} className="flex flex-col gap-3">
+      <div data-testid={`${testId}-toolbar`} role="toolbar" aria-label={t('markdown.toolbar')} className="flex flex-wrap items-center gap-1">
+        {tools.map((tool) => (
+          <Button key={tool.kind} testId={`${testId}-${tool.kind}`} variant="ghost" size="sm" aria-label={tool.label} title={tool.label} onClick={() => edit(tool.kind)}>
+            <span data-testid={`${testId}-${tool.kind}-glyph`} aria-hidden="true" className={tool.kind === 'bold' ? 'font-bold' : 'font-mono'}>
+              {tool.text}
+            </span>
+          </Button>
+        ))}
+        {/* Small screens: one pane at a time; large ones show both side by side. */}
+        <Button testId={`${testId}-toggle`} variant="secondary" size="sm" className="ms-auto lg:hidden" aria-pressed={previewing} onClick={() => setPreviewing((p) => !p)}>
+          {previewing ? t('markdown.write') : t('markdown.preview')}
+        </Button>
+      </div>
+      <div data-testid={`${testId}-panes`} className="grid gap-4 lg:grid-cols-2">
+        <div data-testid={`${testId}-write`} className={previewing ? 'hidden lg:block' : undefined}>
+          <Textarea
+            ref={area}
+            testId={testId}
+            label={label}
+            hint={hint}
+            error={error}
+            rows={16}
+            dir="auto"
+            maxLength={maxLength}
+            value={value}
+            className="font-mono"
+            onChange={(e) => onChange(e.target.value)}
+          />
+        </div>
+        <section
+          data-testid={`${testId}-preview-pane`}
+          aria-label={t('markdown.preview')}
+          className={`${previewing ? '' : 'hidden lg:block'} min-w-0 rounded-lg border border-border bg-canvas p-4`}
+        >
+          {value.trim() ? (
+            <div data-testid={`${testId}-preview`} data-user-content="" className={PROSE} dangerouslySetInnerHTML={{ __html: renderMarkdown(value) }} />
+          ) : (
+            <p data-testid={`${testId}-preview-empty`} className="text-sm text-fg-muted">
+              {t('markdown.empty')}
+            </p>
+          )}
+        </section>
+      </div>
+    </div>
+  )
+}

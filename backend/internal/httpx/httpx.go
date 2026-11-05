@@ -111,10 +111,16 @@ func JSON(w http.ResponseWriter, status int, v any) error {
 // otherwise it returns a 400. Requiring the content type also keeps
 // cross-site HTML forms from reaching state-changing endpoints.
 func DecodeJSON(w http.ResponseWriter, r *http.Request, v any) error {
+	return DecodeJSONLimit(w, r, v, maxJSONBody)
+}
+
+// DecodeJSONLimit is DecodeJSON with another size cap, for a body that holds
+// a long text (a course syllabus or page: M2). A body over max is a 400.
+func DecodeJSONLimit(w http.ResponseWriter, r *http.Request, v any, max int64) error {
 	if mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type")); err != nil || mt != "application/json" {
 		return BadRequest("bad_request", "expected application/json")
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJSONBody))
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, max))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(v); err != nil {
 		return BadRequest("bad_request", "invalid JSON body")

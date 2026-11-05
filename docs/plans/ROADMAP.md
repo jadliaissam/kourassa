@@ -824,6 +824,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Testid on the rendered container only (assumption, issue 19).
   - Course syllabus edited with it and shown to students in every linked class (always visible; assumption, issue 17).
 - Accept: XSS test corpus is sanitized; the editor is not in the main bundle; mixed fr/ar paragraphs render with the right direction.
+- Deviations: marked + DOMPurify + highlight.js (pinned) rather than a home-made parser, for a vetted sanitizer; raw HTML is escaped; images only from `/app/files/`; the student reads the syllabus when the page opens (live updates with M2-T07). Spec: `docs/specs/markdown.md`, `docs/specs/courses.md`.
 
 **M2-T02 Sections + chapters** · Depends: T01
 - Scope:

@@ -31,6 +31,19 @@ export const myClassQuery = (classId: string) =>
     queryFn: async ({ signal }) => (await api.get<{ class: MyClass }>(`/app/me/classes/${encodeURIComponent(classId)}`, { signal })).class,
   })
 
+/** The class's course syllabus (M2-T01), for an active member: always visible. */
+export interface Syllabus {
+  course_title: string
+  syllabus_md: string
+  updated_at: string
+}
+
+export const mySyllabusQuery = (classId: string) =>
+  queryOptions({
+    queryKey: [...myClassesKey, classId, 'syllabus'],
+    queryFn: async ({ signal }) => (await api.get<{ syllabus: Syllabus }>(`/app/me/classes/${encodeURIComponent(classId)}/syllabus`, { signal })).syllabus,
+  })
+
 /** Asks to join the class the code opens: pending, or active when the class approves automatically. */
 export async function joinClass(qc: QueryClient, code: string): Promise<MyClass> {
   const { class: cls } = await api.post<{ class: MyClass }>('/app/join', { code })

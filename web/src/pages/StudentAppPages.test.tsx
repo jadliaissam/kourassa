@@ -116,3 +116,22 @@ test('a professor on the account page keeps the professor shell', async () => {
   expect(screen.queryByTestId('account-shell-tabbar')).not.toBeInTheDocument()
   expect(screen.getByTestId('account-shell-menu')).toBeInTheDocument()
 })
+
+test("the class page shows the course syllabus, rendered (M2-T01)", async () => {
+  fakeApi({
+    account: STUDENT,
+    routes: {
+      'GET /app/me/classes/k1': () => json(200, { class: { ...ACTIVE, read_only: false } }),
+      'GET /app/me/classes/k1/syllabus': () =>
+        json(200, { syllabus: { course_title: 'Algo', syllabus_md: '## Semaine 1\n\n[Moodle](https://moodle.test) <script>alert(1)</script>', updated_at: '' } }),
+      'GET /app/me/classes/k1/attendance': () => json(200, { sessions: [] }),
+      'GET /app/me/classes/k1/justifications': () => json(200, { records: [] }),
+    },
+  })
+  const { container } = renderApp('/home/classes/k1')
+  const content = await screen.findByTestId('student-class-syllabus-content')
+  expect(content.querySelector('h2')).toHaveTextContent('Semaine 1')
+  expect(content.querySelector('a')).toHaveAttribute('rel', 'noopener noreferrer')
+  expect(content.querySelector('script')).toBeNull()
+  expectEveryElementHasTestId(container)
+})

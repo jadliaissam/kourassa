@@ -192,3 +192,47 @@ func TestAccess(t *testing.T) {
 }
 
 func cut(m string) (string, string, bool) { return strings.Cut(m, " ") }
+
+// TestSyllabus (M2-T01): the professor saves the syllabus (CRLF as LF,
+// trailing blanks trimmed), audited once with its length only; limits and
+// control characters refused; one course's answer carries it, the list does
+// not; another professor, a student and an impersonation cannot write it.
+func TestSyllabus(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	rec := f.do("POST", "/app/courses", `{"title":"Algo","language":"fr"}`, w.ProfA)
+	id := decode[one](t, rec).Course.ID
+	path := "/app/courses/" + id.String() + "/syllabus"
+	md := "# Programme\r\n\r\n| Semaine | Thème |\r\n|---|---|\r\n| 1 | Tri |\r\n\r\nالأسبوع الأول: الترتيب\r\n\r\n"
+	rec = f.do("PUT", path, fmt.Sprintf(`{"syllabus_md":%q}`, md), w.ProfA)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("save: %d %s", rec.Code, rec.Body)
+	}
+	want := "# Programme\n\n| Semaine | Thème |\n|---|---|\n| 1 | Tri |\n\nالأسبوع الأول: الترتيب"
+	if got := decode[one](t, rec).Course.SyllabusMD; got == nil || *got != want {
+		t.Fatalf("saved: %v", got)
+	}
+	f.do("PUT", path, fmt.Sprintf(`{"syllabus_md":%q}`, want), w.ProfA) // unchanged: no audit
+	if got := f.audits(t, "course.syllabus_updated"); len(got) != 1 || !strings.Contains(got[0], `"length": `) || strings.Contains(got[0], "Programme") {
+		t.Errorf("audit: %v", got)
+	}
+	if got := decode[one](t, f.do("GET", "/app/courses/"+id.String(), "", w.ProfA)).Course.SyllabusMD; got == nil || *got != want {
+		t.Errorf("get: %v", got)
+	}
+	if strings.Contains(f.do("GET", "/app/courses", "", w.ProfA).Body.String(), "syllabus_md") {
+		t.Error("the list carries the syllabus")
+	}
+	for name, body := range map[string]string{
+		"too long":  fmt.Sprintf(`{"syllabus_md":%q}`, strings.Repeat("é", 50001)),
+		"a control": `{"syllabus_md":"a\u0007b"}`,
+	} {
+		if rec := f.do("PUT", path, body, w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != "invalid_syllabus" {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	for name, c := range map[string]*http.Cookie{"another professor": w.ProfB, "a student": w.StudentAC, "an impersonation": w.ImpersonatingA} {
+		if rec := f.do("PUT", path, `{"syllabus_md":"x"}`, c); rec.Code != http.StatusNotFound && rec.Code != http.StatusForbidden {
+			t.Errorf("%s: %d", name, rec.Code)
+		}
+	}
+}

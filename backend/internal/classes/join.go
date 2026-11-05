@@ -51,6 +51,7 @@ func (s *Service) joinRoutes(reg *authz.Registry) {
 	reg.Handle("POST /app/join", authz.Student, s.run(authz.Create, s.join))
 	reg.Handle("GET /app/me/classes", authz.Student, s.run(authz.Read, s.myClasses))
 	reg.Handle("GET /app/me/classes/{id}", authz.Student, s.run(authz.Read, s.myClass))
+	reg.Handle("GET /app/me/classes/{id}/syllabus", authz.Student, s.run(authz.Read, s.mySyllabus))
 	reg.Handle("POST /app/classes/{id}/members/approve", authz.Professor, s.run(authz.Update, s.decide("active")))
 	reg.Handle("POST /app/classes/{id}/members/reject", authz.Professor, s.run(authz.Update, s.decide("rejected")))
 }
@@ -177,6 +178,30 @@ func (s *Service) myClass(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string]MyClass{"class": out[0]})
+}
+
+// Syllabus is a class's course syllabus as a student reads it (M2-T01).
+type Syllabus struct {
+	CourseTitle string    `json:"course_title"`
+	SyllabusMD  string    `json:"syllabus_md"`
+	UpdatedAt   time.Time `json:"updated_at"`
+}
+
+// mySyllabus answers GET /app/me/classes/{id}/syllabus: the syllabus of the
+// class's course, for an active member (always visible, ROADMAP issue 17;
+// a read-only class too). 404 otherwise. The course is owner-RLS:
+// app_class_syllabus checks the membership.
+func (s *Service) mySyllabus(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		return httpx.NotFound("not_found")
+	}
+	row, err := dbq.New(tx).ClassSyllabus(r.Context(), dbq.ClassSyllabusParams{ClassID: id, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
+	if err != nil {
+		return notFoundIfNoRows(err)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, map[string]Syllabus{"syllabus": {row.CourseTitle, row.SyllabusMd, row.UpdatedAt}})
 }
 
 func listMine(ctx context.Context, q *dbq.Queries, a auth.Actor, classID *uuid.UUID) ([]MyClass, error) {

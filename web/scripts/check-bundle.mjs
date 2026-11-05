@@ -107,4 +107,20 @@ if (inShell.length > 0 || scannerChunks.length === 0) {
   console.log(`ok   QR scanner is lazy (${scannerChunks.join(', ')})`)
 }
 
+// The Markdown editor and renderer (marked, DOMPurify, highlight.js; M2-T01)
+// are a lazy chunk too: no script of the app shell may hold them.
+const MARKDOWN = ['DOMPurify', 'registerLanguage']
+const mdInShell = []
+for (const f of initial) {
+  const text = readFileSync(join(assets, f), 'utf8')
+  for (const needle of MARKDOWN) if (text.includes(needle)) mdInShell.push(`${f}: ${needle}`)
+}
+const mdChunks = files.filter((f) => f.endsWith('.js') && !initial.has(f) && readFileSync(join(assets, f), 'utf8').includes('DOMPurify'))
+if (mdInShell.length > 0 || mdChunks.length === 0) {
+  console.log(`FAIL the Markdown editor must be a lazy chunk: ${mdInShell.join(', ') || 'no lazy chunk holds it'}`)
+  failed = true
+} else {
+  console.log(`ok   Markdown editor is lazy (${mdChunks.join(', ')})`)
+}
+
 if (failed) process.exit(1)

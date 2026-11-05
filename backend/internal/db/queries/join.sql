@@ -59,3 +59,9 @@ WITH done AS (
 )
 SELECT done.id, done.account_id, a.email, a.locale
 FROM done JOIN accounts a ON a.id = done.account_id AND a.org_id IS NOT NULL; -- the members are the org's students
+
+-- The syllabus of a class's course for the student (M2-T01): the function
+-- checks the active membership (SECURITY DEFINER, migration 00034).
+-- name: ClassSyllabus :one
+SELECT d.course_title::text AS course_title, d.syllabus_md::text AS syllabus_md, d.updated_at::timestamptz AS updated_at
+FROM app_class_syllabus(@class_id::uuid, @org_id::uuid, @account_id::uuid) AS d (course_title, syllabus_md, updated_at);
