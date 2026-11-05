@@ -40,6 +40,9 @@ type MyClass struct {
 	JoinedAt      time.Time `json:"joined_at"`
 	// Groups are the student's groups in the class (cours, TD, TP).
 	Groups []MemberGroup `json:"groups"`
+	// ReadOnly: archived, its org archived or its professor deactivated
+	// (M1-T22); the student reads, but no longer justifies or checks in.
+	ReadOnly bool `json:"read_only"`
 }
 
 // JoinRoutes registers the student's join and classes and the professor's
@@ -188,7 +191,8 @@ func listMine(ctx context.Context, q *dbq.Queries, a auth.Actor, classID *uuid.U
 			return nil, err
 		}
 		out = append(out, MyClass{MemberID: x.MemberID, ClassID: x.ClassID, Title: x.Title, ProfessorName: x.ProfessorName,
-			Status: x.Status, JoinedAt: x.JoinedAt, Groups: groups})
+			Status: x.Status, JoinedAt: x.JoinedAt, Groups: groups,
+			ReadOnly: ReadOnly(dbq.Class{ArchivedAt: x.ClassArchivedAt}, dbq.Org{ArchivedAt: x.OrgArchivedAt}, x.OwnerStatus)})
 	}
 	return out, nil
 }

@@ -58,6 +58,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/classes/{id}", authz.Professor, s.run(authz.Read, s.get))
 	reg.Handle("PUT /app/classes/{id}", authz.Professor, s.run(authz.Update, s.update))
 	reg.Handle("POST /app/classes/{id}/join-code", authz.Professor, s.run(authz.Update, s.regenerate))
+	reg.Handle("POST /app/classes/{id}/archive", authz.Professor, s.run(authz.Update, s.setArchived(true)))
+	reg.Handle("POST /app/classes/{id}/unarchive", authz.Professor, s.run(authz.Update, s.setArchived(false)))
 	// Groups and members (M1-T03).
 	reg.Handle("GET /app/classes/{id}/groups", authz.Professor, s.run(authz.Read, s.listGroups))
 	reg.Handle("POST /app/classes/{id}/groups", authz.Professor, s.run(authz.Create, s.createGroup))
@@ -92,6 +94,7 @@ type View struct {
 	SemesterLabel string     `json:"semester_label"`
 	JoinCode      string     `json:"join_code"`
 	ArchivedAt    *time.Time `json:"archived_at"`
+	PurgeAt       *time.Time `json:"purge_at"`
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
 }
@@ -102,7 +105,7 @@ func settingsOf(c dbq.Class) Settings {
 }
 
 func view(c dbq.Class, course, semester string) View {
-	return View{c.ID, settingsOf(c), course, semester, c.JoinCode, c.ArchivedAt, c.CreatedAt, c.UpdatedAt}
+	return View{c.ID, settingsOf(c), course, semester, c.JoinCode, c.ArchivedAt, c.PurgeAt, c.CreatedAt, c.UpdatedAt}
 }
 
 // Defaults are the settings a new class starts with (ROADMAP 2.6).
@@ -492,4 +495,50 @@ func (s *Service) regenerate(w http.ResponseWriter, r *http.Request, a auth.Acto
 		return err
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]View{"class": view(c, course, semester)})
+}
+
+// setArchived answers POST /app/classes/{id}/archive|unarchive (M1-T22).
+// Archiving makes the class read-only (every write refuses with 409
+// class_read_only; students keep reading) and sets purge_at a year later;
+// the sweeper closes its open sessions within seconds. Unarchiving clears
+// both; it is refused while the org is archived (archiving is not). Archiving an archived
+// class (or the reverse) changes nothing. Audited.
+func (s *Service) setArchived(archive bool) handler {
+	action := "class.unarchived"
+	if archive {
+		action = "class.archived"
+	}
+	return func(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+		id, err := classID(r)
+		if err != nil {
+			return err
+		}
+		ctx := r.Context()
+		q := dbq.New(tx)
+		c, err := q.GetClassForUpdate(ctx, dbq.GetClassForUpdateParams{ID: id, OrgID: a.ActiveOrgID, OwnerID: a.AccountID})
+		if err != nil {
+			return notFoundIfNoRows(err)
+		}
+		org, err := q.GetOrg(ctx, c.OrgID)
+		if err != nil {
+			return err
+		}
+		if !archive && org.ArchivedAt != nil {
+			return ErrReadOnly("org_archived")
+		}
+		if (c.ArchivedAt != nil) != archive {
+			// The database's clock: purge_at is a year after archived_at.
+			if c, err = q.SetClassArchived(ctx, dbq.SetClassArchivedParams{Archive: archive, ID: id, OrgID: a.ActiveOrgID, OwnerID: a.AccountID}); err != nil {
+				return err
+			}
+			if err := audit.Org(ctx, q, a, a.ActiveOrgID, action, "class", id, nil); err != nil {
+				return err
+			}
+		}
+		course, semester, err := names(ctx, q, a, c)
+		if err != nil {
+			return err
+		}
+		return httpx.JSON(w, http.StatusOK, map[string]View{"class": view(c, course, semester)})
+	}
 }

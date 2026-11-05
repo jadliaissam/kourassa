@@ -598,31 +598,59 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 }
 
 // CloseDue is the sweeper's auto-close: every open session past its end
-// closes, each in its own transaction in its org's scope, with absent
-// records for its absentees. It is idempotent: a session closes once,
-// whether two replicas, a retry or the professor race it. It returns the
-// first error after trying every due session.
+// closes, and every open session of a read-only class (archived, its org
+// archived, its owner deactivated; M1-T22) closes at once; each in its own
+// transaction in its org's scope, with absent records for its absentees.
+// It is idempotent: a session closes once, whether two replicas, a retry or
+// the professor race it. It returns the first error after trying every
+// session.
 func (s *Service) CloseDue(ctx context.Context) error {
 	now := s.now()
-	var due []dbq.DueAttendanceSessionsRow
-	if err := db.InTx(ctx, s.pool, db.Scope{ReadOnly: true}, func(tx pgx.Tx) (err error) {
-		due, err = dbq.New(tx).DueAttendanceSessions(ctx, dbq.DueAttendanceSessionsParams{Now: now, Lim: dueBatch})
-		return err
+	type item struct {
+		id, org uuid.UUID
+		dueOnly bool
+	}
+	var batch []item
+	if err := db.InTx(ctx, s.pool, db.Scope{ReadOnly: true}, func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		due, err := q.DueAttendanceSessions(ctx, dbq.DueAttendanceSessionsParams{Now: now, Lim: dueBatch})
+		if err != nil {
+			return err
+		}
+		for _, d := range due {
+			batch = append(batch, item{d.ID, d.OrgID, true})
+		}
+		ro, err := q.ReadOnlyOpenSessions(ctx, dueBatch)
+		if err != nil {
+			return err
+		}
+		for _, d := range ro {
+			batch = append(batch, item{d.ID, d.OrgID, false})
+		}
+		return nil
 	}); err != nil {
 		return err
 	}
 	var first error
 	closed := 0
-	for _, d := range due {
-		err := db.InTx(ctx, s.pool, db.Scope{OrgID: d.OrgID}, func(tx pgx.Tx) error {
-			_, ok, err := closeSession(ctx, tx, d.ID, d.OrgID, nil, now, true, nil)
+	for _, d := range batch {
+		err := db.InTx(ctx, s.pool, db.Scope{OrgID: d.org}, func(tx pgx.Tx) error {
+			if !d.dueOnly {
+				ro, err := dbq.New(tx).SessionClassReadOnly(ctx, dbq.SessionClassReadOnlyParams{ID: d.id, OrgID: d.org})
+				if errors.Is(err, pgx.ErrNoRows) || (err == nil && !ro) {
+					return nil // gone, or writable again since the batch was read
+				} else if err != nil {
+					return err
+				}
+			}
+			_, ok, err := closeSession(ctx, tx, d.id, d.org, nil, now, d.dueOnly, nil)
 			if ok {
 				closed++
 			}
 			return err
 		})
 		if err != nil {
-			slog.ErrorContext(ctx, "attendance: auto-close failed", "session", d.ID, "err", err)
+			slog.ErrorContext(ctx, "attendance: auto-close failed", "session", d.id, "err", err)
 			if first == nil {
 				first = err
 			}

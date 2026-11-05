@@ -180,6 +180,8 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"GET /app/classes": authz.Professor, "POST /app/classes": authz.Professor,
 		"GET /app/classes/{id}": authz.Professor, "PUT /app/classes/{id}": authz.Professor,
 		"POST /app/classes/{id}/join-code": authz.Professor,
+		"POST /app/classes/{id}/archive":   authz.Professor,
+		"POST /app/classes/{id}/unarchive": authz.Professor,
 		"GET /app/classes/{id}/groups":     authz.Professor, "POST /app/classes/{id}/groups": authz.Professor,
 		"PUT /app/classes/{id}/groups/{groupId}": authz.Professor, "DELETE /app/classes/{id}/groups/{groupId}": authz.Professor,
 		"GET /app/classes/{id}/members": authz.Professor, "POST /app/classes/{id}/members/move": authz.Professor,

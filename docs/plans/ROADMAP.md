@@ -758,6 +758,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Archived and deactivated-owner classes are read-only on every student write path; students keep read access.
   - Deactivating a professor closes their open sessions.
 - Accept: the read-only predicate is covered for join, check-in and justification (tests); reactivation restores writes.
+- Deviations: the sweeper closes a read-only class's open sessions (≤ ~15 s, migration `00030`), also on an org archive or a disabled membership; the student's class carries `read_only`. Spec: `docs/specs/classes.md`.
 
 **M1-T23 Student data rights (attendance scope)** · Depends: T20 · *(moved earlier from P3; issue 13)*
 - Scope:

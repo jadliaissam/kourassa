@@ -10,7 +10,7 @@ import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/t
 // out (ticket, then login), and the confirmation.
 
 const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amina@etu.test', display_name: 'Amina', active_org_id: 'org-a', email_verified: true }
-const CLASS = { member_id: 'm1', class_id: 'k1', title: 'L3 Info', professor_name: 'Nadia Prof', status: 'active', joined_at: '2026-10-31T10:00:00Z', groups: [] }
+const CLASS = { member_id: 'm1', class_id: 'k1', title: 'L3 Info', professor_name: 'Nadia Prof', status: 'active', joined_at: '2026-10-31T10:00:00Z', groups: [], read_only: false }
 const SID = '0b8f6c2e-1d3a-4c5b-9e7f-0123456789ab'
 const OPEN = { id: SID, group_name: 'TD1', group_kind: 'td', opened_at: '2026-01-15T09:00:00Z', ends_at: '2026-01-15T11:00:00Z', late_after_minutes: 10, check_in: null }
 const DONE = { session_id: SID, class_id: 'k1', class_title: 'L3 Info', group_name: 'TD1', status: 'present', checked_in_at: '2026-01-15T09:04:00Z', source: 'code' }

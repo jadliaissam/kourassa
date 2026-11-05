@@ -68,6 +68,27 @@ DELETE FROM attendance_sessions WHERE id = @id AND org_id = @org_id AND class_id
 SELECT d.id::uuid AS id, d.org_id::uuid AS org_id
 FROM app_due_attendance_sessions(@now::timestamptz, @lim::integer) AS d (id, org_id);
 
+-- The sweeper's other batch (M1-T22): open sessions of read-only classes,
+-- across orgs (SECURITY DEFINER, migration 00030).
+-- name: ReadOnlyOpenSessions :many
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id
+FROM app_read_only_open_sessions(@lim::integer) AS d (id, org_id);
+
+-- Re-checks, in the close's transaction, that the session's class is still
+-- read-only (a class unarchived or an owner reactivated since the batch was
+-- read keeps its session open). FOR SHARE orders it with an archive or
+-- unarchive, which lock the class for update.
+-- name: SessionClassReadOnly :one
+SELECT (c.archived_at IS NOT NULL OR o.archived_at IS NOT NULL OR a.status <> 'active' OR om.status IS DISTINCT FROM 'active')::boolean AS read_only
+FROM attendance_sessions s
+JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+JOIN orgs o ON o.id = s.org_id
+-- Not an org filter: a professor's account is global (org_id NULL).
+JOIN accounts a ON a.id = c.owner_id AND a.org_id IS NULL
+LEFT JOIN org_memberships om ON om.org_id = s.org_id AND om.professor_id = c.owner_id
+WHERE s.id = @id AND s.org_id = @org_id
+FOR SHARE OF c;
+
 -- name: CountAttendanceRecords :many
 SELECT status, count(*) FROM attendance_records WHERE org_id = @org_id AND session_id = @session_id GROUP BY status ORDER BY status;
 

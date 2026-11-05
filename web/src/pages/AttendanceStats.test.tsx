@@ -12,7 +12,7 @@ const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
 const CLASS: SchoolClass = {
   id: 'k', title: 'L3 Info', course_id: 'algo', semester_id: 's1', course_title: 'Algorithmique', semester_label: 'S1', join_code: 'ABCD2345',
   join_enabled: true, join_auto_approve: false, projector_show_names: true, default_session_minutes: 120, default_late_after_minutes: 10,
-  qr_step_seconds: 20, grade_release: 'manual', archived_at: null, created_at: '2026-10-30T10:00:00Z', updated_at: '2026-10-30T10:00:00Z',
+  qr_step_seconds: 20, grade_release: 'manual', archived_at: null, purge_at: null, created_at: '2026-10-30T10:00:00Z', updated_at: '2026-10-30T10:00:00Z',
 }
 const STATS: Stats = {
   students: [

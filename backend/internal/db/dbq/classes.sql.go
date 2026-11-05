@@ -272,6 +272,53 @@ func (q *Queries) ListClasses(ctx context.Context, arg ListClassesParams) ([]Lis
 	return items, nil
 }
 
+const setClassArchived = `-- name: SetClassArchived :one
+UPDATE classes SET archived_at = CASE WHEN $1::boolean THEN now() END,
+  purge_at = CASE WHEN $1::boolean THEN now() + interval '1 year' END, updated_at = now()
+WHERE id = $2 AND org_id = $3 AND owner_id = $4
+RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at
+`
+
+type SetClassArchivedParams struct {
+	Archive bool
+	ID      uuid.UUID
+	OrgID   uuid.UUID
+	OwnerID uuid.UUID
+}
+
+// Archive (purge a year later, M3-T19) or unarchive the owner's class (M1-T22).
+func (q *Queries) SetClassArchived(ctx context.Context, arg SetClassArchivedParams) (Class, error) {
+	row := q.db.QueryRow(ctx, setClassArchived,
+		arg.Archive,
+		arg.ID,
+		arg.OrgID,
+		arg.OwnerID,
+	)
+	var i Class
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.CourseID,
+		&i.SemesterID,
+		&i.OwnerID,
+		&i.Title,
+		&i.JoinCode,
+		&i.JoinEnabled,
+		&i.JoinAutoApprove,
+		&i.ProjectorShowNames,
+		&i.DefaultSessionMinutes,
+		&i.DefaultLateAfterMinutes,
+		&i.QrStepSeconds,
+		&i.GradeRelease,
+		&i.GradingConfig,
+		&i.ArchivedAt,
+		&i.PurgeAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const setClassJoinCode = `-- name: SetClassJoinCode :one
 UPDATE classes SET join_code = $1, updated_at = now()
 WHERE id = $2 AND org_id = $3 AND owner_id = $4

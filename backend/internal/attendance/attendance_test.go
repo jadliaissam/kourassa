@@ -494,6 +494,58 @@ func TestRamadanShift(t *testing.T) {
 	}
 }
 
+// TestReadOnlyClassSessionsClose (M1-T22): archiving a class (or its org)
+// or deactivating its owner (or their membership) closes its open sessions
+// at the sweeper's next run, before their end, absentees recorded; another
+// class's session stays open when only one class is archived.
+func TestReadOnlyClassSessionsClose(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	other, _, _ := f.class(t, 1, 0)
+	kept := f.start(t, other, `{}`)
+	for _, tc := range []struct{ name, set, reset string }{
+		{"class archived", `UPDATE classes SET archived_at = now() WHERE id = $1`, `UPDATE classes SET archived_at = NULL WHERE id = $1`},
+		{"org archived", `UPDATE orgs SET archived_at = now() WHERE id = (SELECT org_id FROM classes WHERE id = $1)`,
+			`UPDATE orgs SET archived_at = NULL WHERE id = (SELECT org_id FROM classes WHERE id = $1)`},
+		{"owner deactivated", `UPDATE accounts SET status = 'disabled' WHERE id = (SELECT owner_id FROM classes WHERE id = $1)`,
+			`UPDATE accounts SET status = 'active' WHERE id = (SELECT owner_id FROM classes WHERE id = $1)`},
+		{"membership disabled", `UPDATE org_memberships SET status = 'disabled' WHERE professor_id = (SELECT owner_id FROM classes WHERE id = $1)`,
+			`UPDATE org_memberships SET status = 'active' WHERE professor_id = (SELECT owner_id FROM classes WHERE id = $1)`},
+	} {
+		if tc.name == "org archived" {
+			// Archiving only a class left the other class's session open.
+			var status string
+			if err := f.owner.QueryRow(ctx, `SELECT status FROM attendance_sessions WHERE id = $1`, kept.ID).Scan(&status); err != nil || status != "open" {
+				t.Errorf("another class's session: %s %v", status, err)
+			}
+		}
+		class, _, members := f.class(t, 2, 0)
+		x := f.start(t, class, `{}`)
+		if err := f.svc.CloseDue(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if r := f.records(t, x.ID); len(r) != 0 {
+			t.Fatalf("%s: closed before: %v", tc.name, r)
+		}
+		if _, err := f.owner.Exec(ctx, tc.set, class); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.svc.CloseDue(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var status string
+		if err := f.owner.QueryRow(ctx, `SELECT status FROM attendance_sessions WHERE id = $1`, x.ID).Scan(&status); err != nil || status != "closed" {
+			t.Errorf("%s: session %s %v", tc.name, status, err)
+		}
+		if r := f.records(t, x.ID); r["absent/auto_close"] != len(members) {
+			t.Errorf("%s: records %v", tc.name, r)
+		}
+		if _, err := f.owner.Exec(ctx, tc.reset, class); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
 func TestSessionAccess(t *testing.T) {
 	f := newFixture(t)
 	w := f.world

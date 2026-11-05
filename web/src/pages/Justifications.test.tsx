@@ -9,7 +9,7 @@ import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/t
 
 const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amina@etu.test', display_name: 'Amina', active_org_id: 'org-a', email_verified: true }
 const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
-const CLASS = { member_id: 'm1', class_id: 'k1', title: 'L3 Info', professor_name: 'Nadia Prof', status: 'active', joined_at: '2026-01-10T10:00:00Z', groups: [] }
+const CLASS = { member_id: 'm1', class_id: 'k1', title: 'L3 Info', professor_name: 'Nadia Prof', status: 'active', joined_at: '2026-01-10T10:00:00Z', groups: [], read_only: false }
 
 test('the student justifies an absence with a file and a note', async () => {
   const calls: { path: string; body?: unknown }[] = []
@@ -59,6 +59,22 @@ test('the student justifies an absence with a file and a note', async () => {
   expect(screen.queryByTestId('my-absence-s1-justify')).not.toBeInTheDocument()
 })
 
+test('a read-only class (archived): the student reads, with no "Justifier"', async () => {
+  fakeApi({
+    account: STUDENT,
+    routes: {
+      'GET /app/me/classes/k1': () => json(200, { class: { ...CLASS, read_only: true } }),
+      'GET /app/me/classes/k1/attendance': () => json(200, { sessions: [] }),
+      'GET /app/me/classes/k1/justifications': () =>
+        json(200, { records: [{ session_id: 's1', opened_at: '2026-01-15T09:00:00Z', group_name: 'TD1', status: 'absent', justification: null }] }),
+    },
+  })
+  renderApp('/home/classes/k1')
+  expect(await screen.findByTestId('my-absence-s1')).toBeInTheDocument()
+  expect(screen.getByTestId('student-class-read-only')).toHaveTextContent('lecture seule')
+  expect(screen.queryByTestId('my-absence-s1-justify')).not.toBeInTheDocument()
+})
+
 test('the professor approves a justification with a message, from the Attendance tab', async () => {
   const decisions: unknown[] = []
   let status = 'pending'
@@ -71,7 +87,7 @@ test('the professor approves a justification with a message, from the Attendance
           class: {
             id: 'k', title: 'L3 Info', course_id: 'algo', semester_id: 's1', course_title: 'Algo', semester_label: 'S1', join_code: 'ABCD2345', join_enabled: true,
             join_auto_approve: false, projector_show_names: true, default_session_minutes: 120, default_late_after_minutes: 10, qr_step_seconds: 20,
-            grade_release: 'manual', archived_at: null, created_at: '', updated_at: '',
+            grade_release: 'manual', archived_at: null, purge_at: null, created_at: '', updated_at: '',
           },
         }),
       'GET /app/classes/k/groups': () => json(200, { groups: [] }),

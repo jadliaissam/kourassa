@@ -42,7 +42,7 @@ const SUBMIT_ERRORS: Record<string, MessageKey> = {
 }
 
 /** The student's absent and late records in the class, each with "Justifier" or its justification's status. */
-export function MyAbsences({ classId }: { classId: string }) {
+export function MyAbsences({ classId, readOnly = false }: { classId: string; readOnly?: boolean }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const records = useQuery(myJustifiableQuery(classId)).data ?? []
@@ -56,7 +56,7 @@ export function MyAbsences({ classId }: { classId: string }) {
       <ul data-testid="my-absences-list" className="flex flex-col divide-y divide-border">
         {records.map((r) => {
           const id = `my-absence-${r.session_id}`
-          const canJustify = (r.status === 'absent' || r.status === 'late') && r.justification?.status !== 'pending'
+          const canJustify = !readOnly && (r.status === 'absent' || r.status === 'late') && r.justification?.status !== 'pending'
           return (
             <li key={r.session_id} data-testid={id} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
               <div data-testid={`${id}-text`} className="min-w-0">

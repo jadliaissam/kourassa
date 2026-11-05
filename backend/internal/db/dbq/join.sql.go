@@ -154,10 +154,14 @@ const myClasses = `-- name: MyClasses :many
 SELECT m.id AS member_id, m.status, m.joined_at, c.id AS class_id, c.title, a.display_name AS professor_name,
        coalesce((SELECT jsonb_agg(jsonb_build_object('id', g.id, 'kind', g.kind, 'name', g.name) ORDER BY g.kind, g.name)
                  FROM member_groups mg JOIN class_groups g ON g.id = mg.group_id AND g.org_id = mg.org_id
-                 WHERE mg.member_id = m.id AND mg.org_id = m.org_id), '[]')::jsonb AS groups
+                 WHERE mg.member_id = m.id AND mg.org_id = m.org_id), '[]')::jsonb AS groups,
+       c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
+       (CASE WHEN a.status <> 'active' THEN a.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status
 FROM class_members m
 JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
+JOIN orgs o ON o.id = m.org_id
 JOIN accounts a ON a.id = c.owner_id AND a.org_id IS NULL
+LEFT JOIN org_memberships om ON om.org_id = m.org_id AND om.professor_id = c.owner_id
 WHERE m.org_id = $1 AND m.account_id = $2 AND m.status IN ('pending', 'active')
   AND ($3::uuid IS NULL OR c.id = $3::uuid)
 ORDER BY m.joined_at DESC, m.id
@@ -171,13 +175,16 @@ type MyClassesParams struct {
 }
 
 type MyClassesRow struct {
-	MemberID      uuid.UUID
-	Status        string
-	JoinedAt      time.Time
-	ClassID       uuid.UUID
-	Title         string
-	ProfessorName string
-	Groups        []byte
+	MemberID        uuid.UUID
+	Status          string
+	JoinedAt        time.Time
+	ClassID         uuid.UUID
+	Title           string
+	ProfessorName   string
+	Groups          []byte
+	ClassArchivedAt *time.Time
+	OrgArchivedAt   *time.Time
+	OwnerStatus     string
 }
 
 // A student's classes (pending and active), newest first, with their groups;
@@ -200,6 +207,9 @@ func (q *Queries) MyClasses(ctx context.Context, arg MyClassesParams) ([]MyClass
 			&i.Title,
 			&i.ProfessorName,
 			&i.Groups,
+			&i.ClassArchivedAt,
+			&i.OrgArchivedAt,
+			&i.OwnerStatus,
 		); err != nil {
 			return nil, err
 		}
