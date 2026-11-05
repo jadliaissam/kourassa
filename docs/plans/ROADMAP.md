@@ -792,6 +792,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Static fr/ar page (professors and students sections, separate calls to action, wordmark).
   - Honeypot + rate-limited `POST /public/contact` → email to the owner.
 - Accept: live at the domain root; the form delivers; Lighthouse recorded.
+- Deviations: live at the CapRover URL's root until the domain (G4); professors' call to action is "Demander un accès" (the contact form), as they are invited; contact messages are not stored (the email is the record). Spec: `docs/specs/landing.md`.
 
 **M1-T26 ★ M1 release (`pilot-v0.2`)** · Depends: all of M1
 - Scope:

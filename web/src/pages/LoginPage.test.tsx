@@ -17,9 +17,9 @@ afterEach(() => {
   document.cookie = 'kourassa-locale=; Max-Age=0; Path=/'
 })
 
-test('an anonymous visitor at / lands on the login screen', async () => {
+test('an anonymous visitor opens the login screen (/ is the landing page, M1-T25)', async () => {
   fakeApi()
-  const { app, container } = renderApp('/')
+  const { app, container } = renderApp('/login')
 
   expect(await screen.findByTestId('login-form')).toBeInTheDocument()
   expect(app.router.state.location.pathname).toBe('/login')
