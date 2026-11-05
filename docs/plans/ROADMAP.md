@@ -803,6 +803,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Playwright journeys (join + approve, deep-link check-in).
   - Release note, Arabic copy reviewed by the owner, tag.
 - Accept: the M1 exit checklist passes on the deployed site.
+- Deviations: the counters are read on load (no push); the join + approve and deep-link check-in journeys are `students.spec` (they need the mail catcher, so they run locally, not against production); the tag waits for the owner's checks. Release note: `docs/releases/pilot-v0.2.md`.
 
 ### M2 — Courses + materials (`pilot-v0.3`)
 

@@ -12,6 +12,32 @@ import (
 	"github.com/google/uuid"
 )
 
+const adminHomeActivity = `-- name: AdminHomeActivity :one
+SELECT d.classes::bigint AS classes, d.students::bigint AS students, d.sessions_week::bigint AS sessions_week,
+       d.professors_without_class::bigint AS professors_without_class
+FROM app_admin_activity($1::timestamptz) AS d (classes, students, sessions_week, professors_without_class)
+`
+
+type AdminHomeActivityRow struct {
+	Classes                int64
+	Students               int64
+	SessionsWeek           int64
+	ProfessorsWithoutClass int64
+}
+
+// The M1 counters (M1-T26), across orgs (SECURITY DEFINER, migration 00033).
+func (q *Queries) AdminHomeActivity(ctx context.Context, since time.Time) (AdminHomeActivityRow, error) {
+	row := q.db.QueryRow(ctx, adminHomeActivity, since)
+	var i AdminHomeActivityRow
+	err := row.Scan(
+		&i.Classes,
+		&i.Students,
+		&i.SessionsWeek,
+		&i.ProfessorsWithoutClass,
+	)
+	return i, err
+}
+
 const adminHomeCounts = `-- name: AdminHomeCounts :one
 
 SELECT

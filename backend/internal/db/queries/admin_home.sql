@@ -64,3 +64,9 @@ SELECT pg_database_size(current_database())::bigint AS bytes;
 SELECT id FROM accounts
 WHERE kind = 'platform_admin' AND status = 'active' AND org_id IS NULL
 ORDER BY id;
+
+-- The M1 counters (M1-T26), across orgs (SECURITY DEFINER, migration 00033).
+-- name: AdminHomeActivity :one
+SELECT d.classes::bigint AS classes, d.students::bigint AS students, d.sessions_week::bigint AS sessions_week,
+       d.professors_without_class::bigint AS professors_without_class
+FROM app_admin_activity(@since::timestamptz) AS d (classes, students, sessions_week, professors_without_class);

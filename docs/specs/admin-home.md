@@ -12,6 +12,7 @@ Code: `backend/internal/adminhome` (route, cache, `Notify`), queries in `interna
 | `system.storage` | DB size (`pg_database_size`), uploaded files (count, bytes), top 5 orgs and top 5 professors by bytes, `measured_at` | Cached `CacheTTL` (60 s) per process; one measurement at a time, outside the lock |
 | `onboarding` | Open invites (neither accepted nor revoked) of active orgs: `pending` and `expired` counts, and the first 10, expired first then newest | Live |
 | `activity` | Active orgs, active professors, professors seen in the last 7 days (`last_seen_at`, set at sign-in), invites of active orgs accepted in the last 7 days | Live |
+| `activity` (M1-T26) | `classes` (not archived, in active orgs), `students` (active accounts of active orgs), `sessions_this_week` (opened in the last 7 days), `professors_without_class` (active professors with no class in use). Read through `app_admin_activity` (SECURITY DEFINER, numbers only, migration 00033): the admin's scope reads no org's rows. | On load (no push: a check-in or a class write would have to emit to the admins) |
 | `audit` | The 8 newest audit entries (same shape as `GET /app/admin/audit`) | Live |
 
 Counts and names of orgs and professors only; no student data. Only the costly aggregates are cached: the counters are cheap indexed counts, and a refetch after `admin.home_changed` must see the change that caused it.
