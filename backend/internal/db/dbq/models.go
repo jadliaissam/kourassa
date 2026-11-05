@@ -158,6 +158,7 @@ type Course struct {
 	Language    string
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+	SyllabusMd  string
 }
 
 type EmailVerification struct {

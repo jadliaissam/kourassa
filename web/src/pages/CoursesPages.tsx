@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
-import { useState, type FormEvent } from 'react'
+import { lazy, Suspense, useState, type FormEvent } from 'react'
 import { BackLink, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
@@ -25,10 +25,15 @@ import {
   courseQuery,
   coursesQuery,
   createCourse,
+  saveSyllabus,
+  SYLLABUS_MAX,
   updateCourse,
   type Course,
   type CourseInput,
 } from '../workspace/courses-api'
+
+// The Markdown editor is a lazy chunk (never in the app shell).
+const MarkdownEditor = lazy(() => import('../markdown/MarkdownEditor'))
 
 const listRoute = getRouteApi('/workspace/$orgId/courses/')
 const detailRoute = getRouteApi('/workspace/$orgId/courses/$courseId')
@@ -278,6 +283,58 @@ function CourseDetail({ course }: { course: Course }) {
           </Button>
         </div>
       </form>
+      <SyllabusCard course={course} />
     </>
+  )
+}
+
+/** The syllabus (M2-T01): edited in Markdown; every linked class's students read it. */
+function SyllabusCard({ course }: { course: Course }) {
+  const { t } = useI18n()
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const saved = course.syllabus_md ?? ''
+  const [draft, setDraft] = useState(saved)
+  const dirty = draft !== saved
+  const save = useMutation({
+    mutationFn: () => saveSyllabus(queryClient, course.id, draft),
+    onSuccess: (c) => {
+      setDraft(c.syllabus_md ?? '')
+      toast.push({ kind: 'success', message: t('syllabus.saved') })
+    },
+  })
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (dirty && !save.isPending) save.mutate()
+  }
+  return (
+    <form data-testid="syllabus-form" onSubmit={submit} className="mt-6 flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+      <div data-testid="syllabus-heading">
+        <h2 data-testid="syllabus-title" className="text-base font-semibold">
+          {t('syllabus.title')}
+        </h2>
+        <p data-testid="syllabus-hint" className="text-sm text-fg-muted">
+          {t('syllabus.hint')}
+        </p>
+      </div>
+      <Suspense fallback={<SkeletonText testId="syllabus-loading" lines={6} />}>
+        <MarkdownEditor
+          testId="syllabus"
+          label={t('syllabus.label')}
+          value={draft}
+          maxLength={SYLLABUS_MAX}
+          error={save.isError ? t(errorMessageKey(save.error, { invalid_syllabus: 'syllabus.error' })) : undefined}
+          onChange={setDraft}
+        />
+      </Suspense>
+      <div data-testid="syllabus-actions" className="flex justify-end gap-2">
+        <Button testId="syllabus-reset" variant="ghost" disabled={!dirty || save.isPending} onClick={() => setDraft(saved)}>
+          {t('common.cancel')}
+        </Button>
+        <Button testId="syllabus-save" type="submit" disabled={!dirty} loading={save.isPending}>
+          {t('common.save')}
+        </Button>
+      </div>
+    </form>
   )
 }

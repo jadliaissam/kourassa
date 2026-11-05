@@ -15,7 +15,12 @@ export interface Course {
   language: CourseLanguage
   created_at: string
   updated_at: string
+  /** The syllabus (M2-T01), Markdown: on one course's answers, not in the list. */
+  syllabus_md?: string
 }
+
+/** The longest syllabus, in characters (the server's limit). */
+export const SYLLABUS_MAX = 50000
 
 export type CourseInput = Pick<Course, 'title' | 'description' | 'language'>
 
@@ -49,6 +54,13 @@ export async function updateCourse(qc: QueryClient, id: string, input: CourseInp
   const { course } = await api.put<{ course: Course }>(`/app/courses/${encodeURIComponent(id)}`, input)
   qc.setQueryData(courseKeys.detail(id), course)
   await qc.invalidateQueries({ queryKey: courseKeys.list })
+  return course
+}
+
+/** Saves the syllabus (M2-T01); the course page shows the answer. */
+export async function saveSyllabus(qc: QueryClient, id: string, syllabus: string): Promise<Course> {
+  const { course } = await api.put<{ course: Course }>(`/app/courses/${encodeURIComponent(id)}/syllabus`, { syllabus_md: syllabus })
+  qc.setQueryData(courseKeys.detail(id), course)
   return course
 }
 

@@ -442,3 +442,54 @@ func TestMyClassPage(t *testing.T) {
 		t.Errorf("professor: %d", rec.Code)
 	}
 }
+
+// TestStudentSyllabus (M2-T01): an active member reads the class's course
+// syllabus (an archived class too); a pending member, another student and an
+// unknown class get 404; the professor's edit shows at once.
+func TestStudentSyllabus(t *testing.T) {
+	f, svc := joinFixture(t)
+	w := f.world
+	course := f.course(t, w.ProfA, "Algo")
+	if rec := f.do("PUT", "/app/courses/"+course.String()+"/syllabus", `{"syllabus_md":"# Programme\n\nSemaine 1"}`, w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("save: %d %s", rec.Code, rec.Body)
+	}
+	auto := f.create(t, w.ProfA, body("L3", course, f.semA, `,"join_auto_approve":true`))
+	manual := f.create(t, w.ProfA, body("L2", course, f.semA, ""))
+	st, _ := f.verifiedStudent(t, svc, w.A.Org.ID, true)
+	f.joinReq(st, auto.JoinCode)
+	f.joinReq(st, manual.JoinCode) // pending
+	read := func(c *http.Cookie, class string) (int, classes.Syllabus) {
+		rec := f.do("GET", "/app/me/classes/"+class+"/syllabus", "", c)
+		if rec.Code != http.StatusOK {
+			return rec.Code, classes.Syllabus{}
+		}
+		return rec.Code, decode[struct{ Syllabus classes.Syllabus }](t, rec).Syllabus
+	}
+	if code, s := read(st, auto.ID.String()); code != http.StatusOK || s.CourseTitle != "Algo" || s.SyllabusMD != "# Programme\n\nSemaine 1" {
+		t.Fatalf("active member: %d %+v", code, s)
+	}
+	other, _ := f.verifiedStudent(t, svc, w.A.Org.ID, true)
+	for name, req := range map[string]struct {
+		c     *http.Cookie
+		class string
+	}{
+		"pending":         {st, manual.ID.String()},
+		"another student": {other, auto.ID.String()},
+		"unknown class":   {st, uuid.NewString()},
+	} {
+		if code, _ := read(req.c, req.class); code != http.StatusNotFound {
+			t.Errorf("%s: %d", name, code)
+		}
+	}
+	if rec := f.do("GET", "/app/me/classes/"+auto.ID.String()+"/syllabus", "", w.ProfA); rec.Code != http.StatusForbidden {
+		t.Errorf("a professor on the student route: %d", rec.Code)
+	}
+	// Edited: the student reads the new one; archived: still readable.
+	f.do("PUT", "/app/courses/"+course.String()+"/syllabus", `{"syllabus_md":"# Programme v2"}`, w.ProfA)
+	if _, err := f.owner.Exec(context.Background(), `UPDATE classes SET archived_at = now() WHERE id = $1`, auto.ID); err != nil {
+		t.Fatal(err)
+	}
+	if code, s := read(st, auto.ID.String()); code != http.StatusOK || s.SyllabusMD != "# Programme v2" {
+		t.Errorf("after the edit, archived: %d %+v", code, s)
+	}
+}

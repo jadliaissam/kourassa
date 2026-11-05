@@ -37,6 +37,11 @@ function coursesBackend(initial: Course[]) {
         const c = courses.find((x) => x.id === url.pathname.split('/')[3])
         return c ? json(200, { course: c }) : apiError(404, 'not_found')
       },
+      'PUT /app/courses/*/syllabus': (init, url) => {
+        const c = courses.find((x) => x.id === url.pathname.split('/')[3])!
+        Object.assign(c, JSON.parse(String(init!.body)))
+        return json(200, { course: c })
+      },
       'PUT /app/courses/*': (init, url) => {
         const c = courses.find((x) => x.id === url.pathname.split('/')[3])!
         Object.assign(c, JSON.parse(String(init!.body)), { updated_at: '2026-10-30T11:00:00Z' })
@@ -105,4 +110,28 @@ test('a server error on the course page is not a not-found message', async () =>
   renderApp('/workspace/org-a/courses/a')
   expect(await screen.findByTestId('course-error')).toBeInTheDocument()
   expect(screen.queryByTestId('course-missing')).not.toBeInTheDocument()
+})
+
+test('the syllabus: written in Markdown with the toolbar and a live preview, then saved (M2-T01)', async () => {
+  const { calls } = coursesBackend([course({ id: 'c1', title: 'Algo', syllabus_md: '' })])
+  const { container } = renderApp('/workspace/org-a/courses/c1')
+  const area = await screen.findByTestId('syllabus')
+  expect(screen.getByTestId('syllabus-preview-empty')).toBeInTheDocument()
+  expect(screen.getByTestId('syllabus-save')).toBeDisabled()
+  fireEvent.change(area, { target: { value: '# Programme\n\nالأسبوع 1 : tri\n\n```python\ndef f(): pass\n```' } })
+  const preview = screen.getByTestId('syllabus-preview')
+  expect(preview.querySelector('h1')).toHaveTextContent('Programme')
+  expect(preview.querySelector('p')).toHaveAttribute('dir', 'auto')
+  expect(preview.querySelector('.hljs-keyword')).toHaveTextContent('def')
+  // The toolbar wraps the selection.
+  ;(area as HTMLTextAreaElement).setSelectionRange(2, 11)
+  fireEvent.click(screen.getByTestId('syllabus-bold'))
+  expect(area).toHaveValue('# **Programme**\n\nالأسبوع 1 : tri\n\n```python\ndef f(): pass\n```')
+  expectEveryElementHasTestId(container)
+  fireEvent.click(screen.getByTestId('syllabus-save'))
+  expect(await screen.findByText('Programme enregistré.')).toBeInTheDocument()
+  expect(JSON.parse(String(calls('PUT /app/courses/c1/syllabus')[0]![1]!.body))).toEqual({
+    syllabus_md: '# **Programme**\n\nالأسبوع 1 : tri\n\n```python\ndef f(): pass\n```',
+  })
+  await waitFor(() => expect(screen.getByTestId('syllabus-save')).toBeDisabled())
 })

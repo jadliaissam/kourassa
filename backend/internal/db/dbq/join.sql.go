@@ -12,6 +12,34 @@ import (
 	"github.com/google/uuid"
 )
 
+const classSyllabus = `-- name: ClassSyllabus :one
+
+SELECT d.course_title::text AS course_title, d.syllabus_md::text AS syllabus_md, d.updated_at::timestamptz AS updated_at
+FROM app_class_syllabus($1::uuid, $2::uuid, $3::uuid) AS d (course_title, syllabus_md, updated_at)
+`
+
+type ClassSyllabusParams struct {
+	ClassID   uuid.UUID
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+}
+
+type ClassSyllabusRow struct {
+	CourseTitle string
+	SyllabusMd  string
+	UpdatedAt   time.Time
+}
+
+// the members are the org's students
+// The syllabus of a class's course for the student (M2-T01): the function
+// checks the active membership (SECURITY DEFINER, migration 00034).
+func (q *Queries) ClassSyllabus(ctx context.Context, arg ClassSyllabusParams) (ClassSyllabusRow, error) {
+	row := q.db.QueryRow(ctx, classSyllabus, arg.ClassID, arg.OrgID, arg.AccountID)
+	var i ClassSyllabusRow
+	err := row.Scan(&i.CourseTitle, &i.SyllabusMd, &i.UpdatedAt)
+	return i, err
+}
+
 const decideJoinRequests = `-- name: DecideJoinRequests :many
 WITH done AS (
   UPDATE class_members m SET status = $1::text, updated_at = now()

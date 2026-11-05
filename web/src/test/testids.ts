@@ -1,9 +1,14 @@
 import { expect } from 'vitest'
 
-/** Asserts that every rendered element carries a data-testid (Roadmap 2.7). */
+/**
+ * Asserts that every rendered element carries a data-testid (Roadmap 2.7).
+ * The nodes inside a `[data-user-content]` container (rendered Markdown, M2)
+ * come from a person's text: the container carries the testid, they are
+ * exempt (ROADMAP issue 19).
+ */
 export function expectEveryElementHasTestId(container: ParentNode) {
   const missing = [...container.querySelectorAll('*')]
-    .filter((el) => !el.hasAttribute('data-testid'))
+    .filter((el) => !el.hasAttribute('data-testid') && !el.parentElement?.closest('[data-user-content]'))
     .map((el) => `<${el.tagName.toLowerCase()}>`)
   expect(missing, 'elements without data-testid').toEqual([])
 }

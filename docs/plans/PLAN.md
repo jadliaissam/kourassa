@@ -1377,3 +1377,5 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 - **User:** "after deciding on justifications, they should not appear directly in the presence tab, instead, they should appear in session details page". **Decision:** the Présence tab lists the pending ones only; the session's page (the live roster page) lists that session's, decided ones included (`?session_id=`).
 - M1-T25 merged (PR #94, #95: the e2e opened `/` as the login page; a meta description and robots.txt).
 - **User:** "make it send max a number of emails per day (100 configured by env variable)". **Decision:** `CONTACT_MAX_PER_DAY` (default 100) contact emails a day, counted in the database (`contact_daily`); past it, `429 contact_daily_limit`.
+- M1-T26 merged (PR #97): admin counters, the release note with the exit checklist; the `pilot-v0.2` tag waits for the owner's checks (Arabic copy, real contact and feedback emails, the server load test).
+- **User:** "next task". **Decision:** M2-T01 starts while the `pilot-v0.2` tag waits for the owner, as M1 started while M0's release waited (Round 79).

@@ -51,6 +51,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/courses", authz.Professor, s.run(authz.Create, s.create))
 	reg.Handle("GET /app/courses/{id}", authz.Professor, s.run(authz.Read, s.get))
 	reg.Handle("PUT /app/courses/{id}", authz.Professor, s.run(authz.Update, s.update))
+	reg.Handle("PUT /app/courses/{id}/syllabus", authz.Professor, s.run(authz.Update, s.setSyllabus))
 }
 
 // View is a course as the API returns it.
@@ -61,10 +62,20 @@ type View struct {
 	Language    string    `json:"language"`
 	CreatedAt   time.Time `json:"created_at"`
 	UpdatedAt   time.Time `json:"updated_at"`
+	// SyllabusMD is the syllabus (M2-T01), Markdown: on one course's
+	// answers, not in the list.
+	SyllabusMD *string `json:"syllabus_md,omitempty"`
 }
 
 func view(c dbq.Course) View {
-	return View{c.ID, c.Title, c.Description, c.Language, c.CreatedAt, c.UpdatedAt}
+	return View{ID: c.ID, Title: c.Title, Description: c.Description, Language: c.Language, CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt}
+}
+
+// full is view with the syllabus.
+func full(c dbq.Course) View {
+	v := view(c)
+	v.SyllabusMD = &c.SyllabusMd
+	return v
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error
@@ -219,7 +230,7 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, a auth.Actor, q *d
 		return notFoundIfNoRows(err)
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string]View{"course": view(c)})
+	return httpx.JSON(w, http.StatusOK, map[string]View{"course": full(c)})
 }
 
 // update answers PUT /app/courses/{id}; a save that changes nothing writes
@@ -262,5 +273,46 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 			return err
 		}
 	}
-	return httpx.JSON(w, http.StatusOK, map[string]View{"course": view(c)})
+	return httpx.JSON(w, http.StatusOK, map[string]View{"course": full(c)})
+}
+
+// MaxSyllabus bounds a syllabus, in characters.
+const MaxSyllabus = 50000
+
+// setSyllabus answers PUT /app/courses/{id}/syllabus {syllabus_md} (M2-T01):
+// Markdown up to MaxSyllabus characters (CRLF stored as LF; no NUL or other
+// control character but newline and tab). Rendering and sanitizing happen in
+// the browser. A save that changes nothing writes nothing; a change is
+// audited (course.syllabus_updated, its length only).
+func (s *Service) setSyllabus(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	id, err := courseID(r)
+	if err != nil {
+		return err
+	}
+	var in struct {
+		SyllabusMD string `json:"syllabus_md"`
+	}
+	// 50,000 characters of Arabic are ~100 KB of UTF-8: room for that.
+	if err := httpx.DecodeJSONLimit(w, r, &in, 256<<10); err != nil {
+		return err
+	}
+	md := strings.TrimRight(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(in.SyllabusMD), " \t\n")
+	if !utf8.ValidString(md) || utf8.RuneCountInString(md) > MaxSyllabus ||
+		strings.ContainsFunc(md, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' }) {
+		return httpx.BadRequest("invalid_syllabus", "the syllabus has at most 50000 characters")
+	}
+	ctx := r.Context()
+	c, err := q.GetCourseForUpdate(ctx, dbq.GetCourseForUpdateParams{ID: id, OwnerID: a.AccountID})
+	if err != nil {
+		return notFoundIfNoRows(err)
+	}
+	if c.SyllabusMd != md {
+		if c, err = q.SetCourseSyllabus(ctx, dbq.SetCourseSyllabusParams{ID: id, OwnerID: a.AccountID, SyllabusMd: md}); err != nil {
+			return err
+		}
+		if err := audit.Platform(ctx, q, a, "course.syllabus_updated", "course", id, map[string]any{"length": utf8.RuneCountInString(md)}); err != nil {
+			return err
+		}
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]View{"course": full(c)})
 }

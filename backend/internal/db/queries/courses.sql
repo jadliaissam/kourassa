@@ -23,3 +23,8 @@ LIMIT @lim;
 UPDATE courses SET title = @title, description = @description, language = @language, updated_at = now()
 WHERE id = @id AND owner_id = @owner_id
 RETURNING *;
+
+-- name: SetCourseSyllabus :one
+UPDATE courses SET syllabus_md = @syllabus_md, updated_at = now()
+WHERE id = @id AND owner_id = @owner_id
+RETURNING *;
