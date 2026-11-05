@@ -732,7 +732,7 @@
   "profile.codeSent": "Code envoyé à {email}. Saisissez-le pour confirmer l’adresse.",
   "profile.data": "Mes données",
   "profile.dataExport": "Télécharger mes données",
-  "profile.dataHint": "Téléchargez une copie de vos données dans cet établissement (profil, classes, présences, justificatifs, participation) : une archive ZIP avec des fichiers JSON et CSV.",
+  "profile.dataHint": "Téléchargez une copie de vos données dans cet établissement (profil, classes, présences, justificatifs) : une archive ZIP avec des fichiers JSON et CSV.",
   "profile.email": "Adresse institutionnelle",
   "profile.emailHint": "Un code de confirmation y sera envoyé.",
   "profile.emailVerified": "Vérifiée",
