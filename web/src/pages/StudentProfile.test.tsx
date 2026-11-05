@@ -80,6 +80,9 @@ test('name, phone and photo', async () => {
   // The profile sits above the devices, in the student shell.
   expect(screen.getByTestId('account-devices')).toBeInTheDocument()
   expect(screen.getByTestId('account-shell-tabbar-item-me')).toHaveAttribute('aria-current', 'page')
+  // The data export (M1-T23a): a plain download of the zip.
+  expect(screen.getByTestId('profile-data-export')).toHaveAttribute('href', '/app/me/export')
+  expect(screen.getByTestId('profile-data-export')).toHaveAttribute('download')
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 

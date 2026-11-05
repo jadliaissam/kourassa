@@ -752,17 +752,24 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] Only the student's own records can be justified; approval sets excused and is audited (`TestJustifications`).
 - Deviations (review): a read-only class takes no justification; approval refused once the record was corrected; an impersonating admin sees no note or file; approval is pushed to the live roster. Spec: `docs/specs/attendance.md`.
 
-**M1-T22 Archive + deactivation effects** · Depends: T14
+✅ **M1-T22 Archive + deactivation effects** · Depends: T14 — done 2026-11-05 (PR #88)
 - Scope:
   - Archive and unarchive a class (`purge_at` = archive + 1 year; purge job in M3-T19).
   - Archived and deactivated-owner classes are read-only on every student write path; students keep read access.
   - Deactivating a professor closes their open sessions.
-- Accept: the read-only predicate is covered for join, check-in and justification (tests); reactivation restores writes.
+- Accept:
+  - [x] The read-only predicate is covered for join, check-in and justification (tests); reactivation restores writes.
 - Deviations: the sweeper closes a read-only class's open sessions (≤ ~15 s, migration `00030`), also on an org archive or a disabled membership; the student's class carries `read_only`. Spec: `docs/specs/classes.md`.
 
-**M1-T23 Student data rights (attendance scope)** · Depends: T20 · *(moved earlier from P3; issue 13)*
+**M1-T23 Student data rights (attendance scope)** · Depends: T20 · *(moved earlier from P3; issue 13)* — split into T23a and T23b (Round 102)
+
+**M1-T23a Student data export** · Depends: T20
+- Scope: self-service export, a JSON + CSV zip: account and profile, classes, attendance, justifications, participation marks. Not the professor's private notes (Round 102).
+- Accept: the export holds the student's own data only, in their org; another student's data never appears (test).
+- Deviations: streamed at once (no job, stored file or 24 h link); the files' bytes are not in the zip. Spec: `docs/specs/data-rights.md`.
+
+**M1-T23b Student account deletion** · Depends: T23a
 - Scope:
-  - Self-service export (job → JSON + CSV zip: profile, classes, attendance, justifications, participation marks, professor notes; link valid 24 h).
   - Deletion: re-authentication + typed confirmation → 7-day grace, account frozen (logging in cancels) → account, profile, photo, phone, emails, R2 files and sessions deleted; memberships and records re-pointed to "Former student #n".
   - Warning that professors keep anonymized results.
   - M3-T19 extends both to quiz and grade data.
