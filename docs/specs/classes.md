@@ -18,15 +18,18 @@ Code: `backend/internal/classes`, migration `00015_classes.sql`, queries `intern
 | `GET /app/classes/{id}` | `{class}`. |
 | `PUT /app/classes/{id}` | Partial body over the current settings; an unchanged save writes nothing. |
 | `POST /app/classes/{id}/join-code` | A new code; the old code stops working at once. |
+| `POST /app/classes/{id}/archive` / `unarchive` (M1-T22) | Archive (also in an archived org): `archived_at` now, `purge_at` a year later (the database's clock) (the purge job is M3-T19); the class becomes read-only and the sweeper closes its open sessions within ~15 s. Unarchive clears both (`409 class_read_only` while the org is archived). An archived class archived again (or the reverse) changes nothing. `{class}` (with `archived_at`, `purge_at`). |
 
 Errors: `400 invalid_title`, `invalid_course`, `invalid_semester`, `invalid_session_minutes` (10–480), `invalid_late_after_minutes` (0–120), `invalid_qr_step_seconds` (10–120), `invalid_grade_release`; `409 class_read_only`. Admin and students `403`; an impersonation reads and is refused writes.
 
-Audit (org set): `class.created` (meta course, semester), `class.updated` (changed field names), `class.join_code_regenerated`.
+Audit (org set): `class.created` (meta course, semester), `class.updated` (changed field names), `class.join_code_regenerated`, `class.archived`, `class.unarchived` (no meta).
 
 **Course link (ROADMAP issue 18):** changeable for now; from M2 it is fixed once the class has a released section or a quiz (neither exists yet).
 
 ## Read-only predicate
-`classes.ReadOnlyReason(class, org, ownerStatus)` → `class_archived`, `org_archived`, `owner_inactive` or `""` (`ReadOnly` is its boolean). Every write on a class checks it from M1-T11 (check-in, join, justification…); the professor's own edits and new join codes already do (`409 class_read_only`). Students keep read access (M1-T22).
+`classes.ReadOnlyReason(class, org, ownerStatus)` → `class_archived`, `org_archived`, `owner_inactive` or `""` (`ReadOnly` is its boolean). Every write on a class checks it from M1-T11 (check-in, join, justification…); the professor's own edits and new join codes already do (`409 class_read_only`). Students keep read access: their class (`GET /app/me/classes/{id}`) carries `read_only`, and the web app shows a notice and hides "Justifier".
+- **Sessions (M1-T22):** an open session of a read-only class (archived class or org, owner deactivated or their membership disabled) is closed at the sweeper's next run, before its end, absentees recorded (`app_read_only_open_sessions`, migration `00030`; `docs/specs/attendance.md`). Reactivation, unarchiving or the org's restore gives writes back at once (the predicate is read on each write).
+- **Web:** the Overview's "Archiver la classe" card (with a confirmation), the archived banner with the purge date and "Désarchiver", an "Archivée" badge in the list; start, plan, save and a new join code are disabled on an archived class.
 
 ## Web
 - `/workspace/$orgId` (Classes): table (name → its page, course, semester, join code), "Nouvelle classe" dialog (name, course, semester; the settings come later on the class page), back to the list after a create. With no course yet the page says a class needs a course and links to Courses ("Nouvelle classe" disabled).
@@ -37,6 +40,6 @@ Audit (org set): `class.created` (meta course, semester), `class.updated` (chang
 
 ## Tests
 - `internal/db/rls_test.go`: classes in the cross-tenant harness (read, insert into another org, update, delete).
-- `internal/classes/classes_test.go`: validation, defaults, partial update and audit, new join code, archived class refused, pages, IDOR (other org 404, same-org professor 404, owner in another active org 404), admin/student 403, impersonation read-only; the read-only predicate; join code alphabet.
+- `internal/classes/classes_test.go`: validation, defaults, partial update and audit, new join code, archive and unarchive (purge date, idempotent, audited, writes refused then restored, refused in an archived org), archived class refused, pages, IDOR (other org 404, same-org professor 404, owner in another active org 404), admin/student 403, impersonation read-only; the read-only predicate; join code alphabet.
 - `internal/academic/academic_test.go`: a semester with classes cannot be deleted.
 - `web/src/pages/ClassesPages.test.tsx`; `e2e/tests/classes.spec.ts` (mail catcher: an invited professor creates a course and a class, edits it, renews the code, opens a tab).

@@ -40,3 +40,10 @@ RETURNING *;
 
 -- name: GetSemesterInOrg :one
 SELECT * FROM semesters WHERE id = @id AND org_id = @org_id;
+
+-- Archive (purge a year later, M3-T19) or unarchive the owner's class (M1-T22).
+-- name: SetClassArchived :one
+UPDATE classes SET archived_at = CASE WHEN @archive::boolean THEN now() END,
+  purge_at = CASE WHEN @archive::boolean THEN now() + interval '1 year' END, updated_at = now()
+WHERE id = @id AND org_id = @org_id AND owner_id = @owner_id
+RETURNING *;

@@ -25,6 +25,8 @@ export interface SchoolClass extends ClassSettings {
   semester_label: string
   join_code: string
   archived_at: string | null
+  /** When an archived class is deleted (archive + 1 year, M3-T19). */
+  purge_at: string | null
   created_at: string
   updated_at: string
 }
@@ -101,6 +103,10 @@ export const joinUrl = (code: string, origin: string = window.location.origin) =
 
 export const regenerateJoinCode = async (qc: QueryClient, id: string) =>
   saved(qc, (await api.post<{ class: SchoolClass }>(`/app/classes/${encodeURIComponent(id)}/join-code`)).class)
+
+/** Archive (read-only; its open sessions close) or unarchive the class (M1-T22). */
+export const setClassArchived = async (qc: QueryClient, id: string, archive: boolean) =>
+  saved(qc, (await api.post<{ class: SchoolClass }>(`/app/classes/${encodeURIComponent(id)}/${archive ? 'archive' : 'unarchive'}`)).class)
 
 const FIELD_ERRORS: Record<string, { key: MessageKey; field: keyof ClassSettings }> = {
   invalid_title: { key: 'class.error.title', field: 'title' },

@@ -199,9 +199,21 @@ func TestClassJourney(t *testing.T) {
 		t.Errorf("class.created: %v", got)
 	}
 
-	// Archived (M1-T22 sets it): read-only for writes.
-	if _, err := f.owner.Exec(context.Background(), `UPDATE classes SET archived_at = now() WHERE id = $1`, c.ID); err != nil {
-		t.Fatal(err)
+	// Archive (M1-T22): read-only for writes, purged a year later, audited.
+	rec = f.do("POST", path+"/archive", "", a)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("archive: %d %s", rec.Code, rec.Body)
+	}
+	ar := decode[one](t, rec).Class
+	if ar.ArchivedAt == nil || ar.PurgeAt == nil || !ar.PurgeAt.Equal(ar.ArchivedAt.AddDate(1, 0, 0)) {
+		t.Errorf("archived: %v %v", ar.ArchivedAt, ar.PurgeAt)
+	}
+	// Again: nothing changes, nothing audited.
+	if again := decode[one](t, f.do("POST", path+"/archive", "", a)).Class; !again.ArchivedAt.Equal(*ar.ArchivedAt) {
+		t.Errorf("archived again: %v", again.ArchivedAt)
+	}
+	if got := f.audits(t, "class.archived"); len(got) != 1 {
+		t.Errorf("class.archived: %v", got)
 	}
 	for _, m := range []string{"PUT", "POST"} {
 		p := path
@@ -211,6 +223,30 @@ func TestClassJourney(t *testing.T) {
 		if rec := f.do(m, p, `{"title":"x"}`, a); rec.Code != http.StatusConflict || errCode(rec) != "class_read_only" {
 			t.Errorf("%s on an archived class: %d %s", m, rec.Code, rec.Body)
 		}
+	}
+	// Not while the org is archived; then unarchive restores writes.
+	ctx := context.Background()
+	if _, err := f.owner.Exec(ctx, `UPDATE orgs SET archived_at = now() WHERE id = $1`, f.world.A.Org.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.do("POST", path+"/unarchive", "", a); rec.Code != http.StatusConflict || errCode(rec) != "class_read_only" {
+		t.Errorf("unarchive in an archived org: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE orgs SET archived_at = NULL WHERE id = $1`, f.world.A.Org.ID); err != nil {
+		t.Fatal(err)
+	}
+	rec = f.do("POST", path+"/unarchive", "", a)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("unarchive: %d %s", rec.Code, rec.Body)
+	}
+	if un := decode[one](t, rec).Class; un.ArchivedAt != nil || un.PurgeAt != nil {
+		t.Errorf("unarchived: %+v", un)
+	}
+	if got := f.audits(t, "class.unarchived"); len(got) != 1 {
+		t.Errorf("class.unarchived: %v", got)
+	}
+	if rec := f.do("PUT", path, `{"title":"L3 again"}`, a); rec.Code != http.StatusOK {
+		t.Errorf("write after unarchive: %d %s", rec.Code, rec.Body)
 	}
 }
 
@@ -246,6 +282,11 @@ func TestAccess(t *testing.T) {
 	}
 	if rec := f.do("POST", path+"/join-code", "", w.ProfB); rec.Code != http.StatusNotFound {
 		t.Errorf("other org join code: %d", rec.Code)
+	}
+	for _, op := range []string{"/archive", "/unarchive"} {
+		if rec := f.do("POST", path+op, "", w.ProfB); rec.Code != http.StatusNotFound {
+			t.Errorf("other org %s: %d", op, rec.Code)
+		}
 	}
 	// Another professor of the same org.
 	ctx := context.Background()

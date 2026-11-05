@@ -82,6 +82,11 @@ export function StudentClassPage() {
           <div data-testid="student-class-groups-row" className="mb-4 empty:hidden">
             <GroupChips testId="student-class-groups" groups={cls.data.groups} />
           </div>
+          {cls.data.read_only && cls.data.status === 'active' && (
+            <p data-testid="student-class-read-only" role="status" className="mb-4 rounded-lg bg-surface-muted px-3 py-2 text-sm text-fg-muted">
+              {t('studentClass.readOnly')}
+            </p>
+          )}
           {cls.data.status === 'pending' ? (
             <p data-testid="student-class-pending" role="status" className="rounded-lg bg-warning-subtle px-3 py-2 text-sm text-warning-fg">
               {t('studentClass.pending')}
@@ -96,7 +101,7 @@ export function StudentClassPage() {
                   {s.id === 'attendance' ? (
                     <div data-testid="student-class-section-attendance-body" className="p-4">
                       <StudentAttendance classId={classId} />
-                      <MyAbsences classId={classId} />
+                      <MyAbsences classId={classId} readOnly={cls.data.read_only} />
                     </div>
                   ) : (
                     <p data-testid={`student-class-section-${s.id}-soon`} className="flex flex-col items-center gap-3 px-4 py-10 text-sm text-fg-muted">

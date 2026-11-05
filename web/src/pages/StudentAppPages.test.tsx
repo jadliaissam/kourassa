@@ -10,7 +10,7 @@ import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/t
 const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amina@etu.test', display_name: 'Amina', active_org_id: 'org-a', email_verified: true }
 const TD2 = { id: 'g1', kind: 'td' as const, name: 'TD2' }
 const ACTIVE = { member_id: 'm1', class_id: 'k1', title: 'L3 Info', professor_name: 'Nadia Prof', status: 'active', joined_at: '2026-10-31T10:00:00Z', groups: [TD2] }
-const PENDING = { member_id: 'm2', class_id: 'k2', title: 'L2 Réseaux', professor_name: 'Omar Prof', status: 'pending', joined_at: '2026-10-31T11:00:00Z', groups: [] }
+const PENDING = { member_id: 'm2', class_id: 'k2', title: 'L2 Réseaux', professor_name: 'Omar Prof', status: 'pending', joined_at: '2026-10-31T11:00:00Z', groups: [], read_only: false }
 
 test('the classes home: cards with group and status open the class page; the tabs lead to Grades and Me', async () => {
   fakeApi({

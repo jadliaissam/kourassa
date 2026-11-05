@@ -79,7 +79,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M1-T18 | Attendance tab: sessions list + grid | done 2026-11-01 (PR #83) |
 | M1-T19 | Stats + exports + printable sheet | done 2026-11-01 (PR #85) |
 | M1-T20 | Student class details page (professor) | done 2026-11-01 (PR #86) |
-| M1-T21 | Absence justifications (student upload + professor approval) | todo |
+| M1-T21 | Absence justifications (student upload + professor approval) | done 2026-11-05 (PR #87) |
 | M1-T22 | Archive + deactivation effects | todo |
 | M1-T23 | Student data rights (attendance scope) | todo |
 | M1-T24 | Feedback form (professors) | done 2026-10-31 (PR #64); owner check of a real feedback email on production open |

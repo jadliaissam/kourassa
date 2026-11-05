@@ -1270,6 +1270,38 @@ func (q *Queries) ProjectorCheckIns(ctx context.Context, arg ProjectorCheckInsPa
 	return items, nil
 }
 
+const readOnlyOpenSessions = `-- name: ReadOnlyOpenSessions :many
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id
+FROM app_read_only_open_sessions($1::integer) AS d (id, org_id)
+`
+
+type ReadOnlyOpenSessionsRow struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// The sweeper's other batch (M1-T22): open sessions of read-only classes,
+// across orgs (SECURITY DEFINER, migration 00030).
+func (q *Queries) ReadOnlyOpenSessions(ctx context.Context, lim int32) ([]ReadOnlyOpenSessionsRow, error) {
+	rows, err := q.db.Query(ctx, readOnlyOpenSessions, lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReadOnlyOpenSessionsRow
+	for rows.Next() {
+		var i ReadOnlyOpenSessionsRow
+		if err := rows.Scan(&i.ID, &i.OrgID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const sessionCheckInNotes = `-- name: SessionCheckInNotes :many
 SELECT r.member_id, a.display_name, r.check_in_ip AS ip, r.check_in_device AS device, r.checked_in_at
 FROM attendance_records r
@@ -1318,6 +1350,34 @@ func (q *Queries) SessionCheckInNotes(ctx context.Context, arg SessionCheckInNot
 		return nil, err
 	}
 	return items, nil
+}
+
+const sessionClassReadOnly = `-- name: SessionClassReadOnly :one
+SELECT (c.archived_at IS NOT NULL OR o.archived_at IS NOT NULL OR a.status <> 'active' OR om.status IS DISTINCT FROM 'active')::boolean AS read_only
+FROM attendance_sessions s
+JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+JOIN orgs o ON o.id = s.org_id
+JOIN accounts a ON a.id = c.owner_id AND a.org_id IS NULL
+LEFT JOIN org_memberships om ON om.org_id = s.org_id AND om.professor_id = c.owner_id
+WHERE s.id = $1 AND s.org_id = $2
+FOR SHARE OF c
+`
+
+type SessionClassReadOnlyParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// Re-checks, in the close's transaction, that the session's class is still
+// read-only (a class unarchived or an owner reactivated since the batch was
+// read keeps its session open). FOR SHARE orders it with an archive or
+// unarchive, which lock the class for update.
+// Not an org filter: a professor's account is global (org_id NULL).
+func (q *Queries) SessionClassReadOnly(ctx context.Context, arg SessionClassReadOnlyParams) (bool, error) {
+	row := q.db.QueryRow(ctx, sessionClassReadOnly, arg.ID, arg.OrgID)
+	var read_only bool
+	err := row.Scan(&read_only)
+	return read_only, err
 }
 
 const sessionRoster = `-- name: SessionRoster :many

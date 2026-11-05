@@ -145,15 +145,30 @@ func TestJustifications(t *testing.T) {
 	if rec := f.do("POST", path+"/"+js[0].ID.String()+"/reject", `{}`, w.ProfA); rec.Code != http.StatusOK {
 		t.Errorf("reject a corrected record: %d %s", rec.Code, rec.Body)
 	}
-	// A read-only class takes no new justification (Badr's s2 absence).
-	if _, err := f.owner.Exec(context.Background(), `UPDATE classes SET archived_at = now() WHERE id = $1`, class); err != nil {
-		t.Fatal(err)
+	// A read-only class takes no new justification (Badr's s2 absence);
+	// each reset gives writes back.
+	ctx := context.Background()
+	for _, tc := range []struct{ set, reset string }{
+		{`UPDATE classes SET archived_at = now() WHERE id = $1`, `UPDATE classes SET archived_at = NULL WHERE id = $1`},
+		{`UPDATE orgs SET archived_at = now() WHERE id = (SELECT org_id FROM classes WHERE id = $1)`,
+			`UPDATE orgs SET archived_at = NULL WHERE id = (SELECT org_id FROM classes WHERE id = $1)`},
+		{`UPDATE accounts SET status = 'disabled' WHERE id = (SELECT owner_id FROM classes WHERE id = $1)`,
+			`UPDATE accounts SET status = 'active' WHERE id = (SELECT owner_id FROM classes WHERE id = $1)`},
+		{`UPDATE org_memberships SET status = 'disabled' WHERE professor_id = (SELECT owner_id FROM classes WHERE id = $1)`,
+			`UPDATE org_memberships SET status = 'active' WHERE professor_id = (SELECT owner_id FROM classes WHERE id = $1)`},
+	} {
+		if _, err := f.owner.Exec(ctx, tc.set, class); err != nil {
+			t.Fatal(err)
+		}
+		if code, e := justify(badr, s2.ID, `,"note":"x"`); code != http.StatusConflict || e != "class_read_only" {
+			t.Errorf("%s: %d %s", tc.set, code, e)
+		}
+		if _, err := f.owner.Exec(ctx, tc.reset, class); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if code, e := justify(badr, s2.ID, `,"note":"x"`); code != http.StatusConflict || e != "class_read_only" {
-		t.Errorf("archived class: %d %s", code, e)
-	}
-	if _, err := f.owner.Exec(context.Background(), `UPDATE classes SET archived_at = NULL WHERE id = $1`, class); err != nil {
-		t.Fatal(err)
+	if code, e := justify(badr, s2.ID, `,"note":"Rendez-vous médical"`); code != http.StatusCreated {
+		t.Errorf("after the resets: %d %s", code, e)
 	}
 	// The emails: approved to Amina, rejected (with the note) to Badr.
 	var mails []string

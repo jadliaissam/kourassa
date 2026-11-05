@@ -15,7 +15,7 @@ const YEARS = [
 const cls = (over: Partial<SchoolClass> & Pick<SchoolClass, 'id' | 'title'>): SchoolClass => ({
   course_id: 'algo', semester_id: 's1', course_title: 'Algorithmique', semester_label: 'S1', join_code: 'ABCD2345',
   join_enabled: true, join_auto_approve: false, projector_show_names: true, default_session_minutes: 120,
-  default_late_after_minutes: 10, qr_step_seconds: 20, grade_release: 'manual', archived_at: null,
+  default_late_after_minutes: 10, qr_step_seconds: 20, grade_release: 'manual', archived_at: null, purge_at: null,
   created_at: '2026-10-30T10:00:00Z', updated_at: '2026-10-30T10:00:00Z', ...over,
 })
 
@@ -46,6 +46,16 @@ function classesBackend(initial: SchoolClass[], { courses = COURSES } = {}) {
         const c = classes.find((x) => x.id === id(url))!
         if (c.archived_at) return apiError(409, 'class_read_only')
         Object.assign(c, JSON.parse(String(init!.body)))
+        return json(200, { class: c })
+      },
+      'POST /app/classes/*/archive': (_init, url) => {
+        const c = classes.find((x) => x.id === id(url))!
+        Object.assign(c, { archived_at: '2026-11-05T10:00:00Z', purge_at: '2027-11-05T10:00:00Z' })
+        return json(200, { class: c })
+      },
+      'POST /app/classes/*/unarchive': (_init, url) => {
+        const c = classes.find((x) => x.id === id(url))!
+        Object.assign(c, { archived_at: null, purge_at: null })
         return json(200, { class: c })
       },
       'POST /app/classes/*/join-code': (_init, url) => {
@@ -126,12 +136,39 @@ test('the class page: tabs in the URL, settings saved in place, a new join code'
   await waitFor(() => expect(app.router.state.location.search).toEqual({}))
 })
 
-test('an archived class refuses a save; an unknown class is not found', async () => {
-  classesBackend([cls({ id: 'k', title: 'L3', archived_at: '2026-10-30T12:00:00Z' })])
+test('archiving (after a confirmation) shows the read-only banner and the purge date; unarchiving restores', async () => {
+  const { calls } = classesBackend([cls({ id: 'k', title: 'L3 Info' })])
+  const { container } = renderApp('/workspace/org-a/classes/k')
+  fireEvent.click(await screen.findByTestId('class-archive'))
+  fireEvent.click(await screen.findByTestId('class-archive-confirm-submit'))
+  expect(await screen.findByTestId('class-archived-message')).toHaveTextContent('supprimée le 5 novembre 2027')
+  expect(calls('POST /app/classes/k/archive')).toHaveLength(1)
+  expect(screen.queryByTestId('class-archive-card')).not.toBeInTheDocument()
+  expect(screen.getByTestId('attendance-start')).toBeDisabled()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  fireEvent.click(screen.getByTestId('class-unarchive'))
+  expect(await screen.findByText('Classe désarchivée.')).toBeInTheDocument()
+  expect(screen.queryByTestId('class-archived')).not.toBeInTheDocument()
+  expect(screen.getByTestId('class-archive-card')).toBeInTheDocument()
+})
+
+test('the classes list marks an archived class', async () => {
+  classesBackend([cls({ id: 'k', title: 'L3 Info', archived_at: '2026-11-05T10:00:00Z' }), cls({ id: 'j', title: 'L2' })])
+  renderApp('/workspace/org-a')
+  expect(await screen.findByTestId('classes-archived-k')).toHaveTextContent('Archivée')
+  expect(screen.queryByTestId('classes-archived-j')).not.toBeInTheDocument()
+})
+
+test('an archived class takes no save nor new code; an unknown class is not found', async () => {
+  const { calls } = classesBackend([cls({ id: 'k', title: 'L3', archived_at: '2026-10-30T12:00:00Z' })])
   const { unmount } = renderApp('/workspace/org-a/classes/k?tab=overview')
   fireEvent.change(await screen.findByTestId('class-title'), { target: { value: 'L3 bis' } })
-  fireEvent.click(screen.getByTestId('class-save'))
-  expect(await screen.findByTestId('class-save-error')).toHaveTextContent('lecture seule')
+  expect(screen.getByTestId('class-save')).toBeDisabled()
+  fireEvent.submit(screen.getByTestId('class-form'))
+  expect(screen.getByTestId('class-join-regenerate')).toBeDisabled()
+  expect(calls('PUT /app/classes/k')).toHaveLength(0)
   unmount()
 
   renderApp('/workspace/org-a/classes/nope')

@@ -743,12 +743,13 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] The note and marks are never returned to the student (`TestMemberDetails`).
 - Deviations (review): the phone is not shown; group rates as M1-T19 (by group id, with whole-class sessions); justifications on the page with M1-T21. Spec: `docs/specs/class-members.md`.
 
-**M1-T21 Absence justifications (student upload + professor approval)** · Depends: T17, T07a · *(kept in the pilot, Round 67)*
+✅ **M1-T21 Absence justifications (student upload + professor approval)** · Depends: T17, T07a · *(kept in the pilot, Round 67)* — done 2026-11-05 (PR #87)
 - Scope:
   - The student submits a justification (file via R2 + note) for an absent or late record from their class page.
   - The professor approves (→ excused) or rejects from the details page and Attendance tab.
   - Email to the student on the decision.
-- Accept: only the student's own records can be justified; approval sets excused and is audited.
+- Accept:
+  - [x] Only the student's own records can be justified; approval sets excused and is audited (`TestJustifications`).
 - Deviations (review): a read-only class takes no justification; approval refused once the record was corrected; an impersonating admin sees no note or file; approval is pushed to the live roster. Spec: `docs/specs/attendance.md`.
 
 **M1-T22 Archive + deactivation effects** · Depends: T14
@@ -757,6 +758,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Archived and deactivated-owner classes are read-only on every student write path; students keep read access.
   - Deactivating a professor closes their open sessions.
 - Accept: the read-only predicate is covered for join, check-in and justification (tests); reactivation restores writes.
+- Deviations: the sweeper closes a read-only class's open sessions (≤ ~15 s, migration `00030`), also on an org archive or a disabled membership; the student's class carries `read_only`. Spec: `docs/specs/classes.md`.
 
 **M1-T23 Student data rights (attendance scope)** · Depends: T20 · *(moved earlier from P3; issue 13)*
 - Scope:

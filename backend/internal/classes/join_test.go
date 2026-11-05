@@ -200,9 +200,16 @@ func TestJoinRefusals(t *testing.T) {
 		if rec := f.joinReq(s3, fresh); rec.Code != http.StatusConflict || errCode(rec) != "class_read_only" {
 			t.Errorf("%s: %d %s", tc.set, rec.Code, rec.Body)
 		}
+		// A member still reads the class, marked read-only (M1-T22).
+		if mc := decode[struct{ Class classes.MyClass }](t, f.do("GET", "/app/me/classes/"+c.ID.String(), "", s2)).Class; !mc.ReadOnly {
+			t.Errorf("%s: the member's class is not read-only: %+v", tc.set, mc)
+		}
 		if _, err := f.owner.Exec(ctx, tc.reset, c.ID); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if mc := decode[struct{ Class classes.MyClass }](t, f.do("GET", "/app/me/classes/"+c.ID.String(), "", s2)).Class; mc.ReadOnly || mc.ClassID != c.ID {
+		t.Errorf("after the resets: %+v", mc)
 	}
 	if _, err := f.owner.Exec(ctx, `UPDATE classes SET join_enabled = false WHERE id = $1`, c.ID); err != nil {
 		t.Fatal(err)

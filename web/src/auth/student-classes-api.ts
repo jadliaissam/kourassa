@@ -13,6 +13,8 @@ export interface MyClass {
   joined_at: string
   /** The student's groups in the class (M1-T06). */
   groups: { id: string; kind: 'cours' | 'td' | 'tp'; name: string }[]
+  /** Archived, its org archived or its professor deactivated (M1-T22): read only. */
+  read_only: boolean
 }
 
 export const myClassesKey = ['me', 'classes'] as const

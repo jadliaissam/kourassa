@@ -5,9 +5,11 @@ import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
+import { useFormat } from '../i18n/time-zone'
 import type { MessageKey } from '../i18n/messages'
 import { PageHeader } from '../layouts/PageHeader'
 import { buttonClasses } from '../ui/button-styles'
+import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Checkbox } from '../ui/Checkbox'
 import { EmptyState } from '../ui/EmptyState'
@@ -28,6 +30,7 @@ import {
   joinUrl,
   orgYearsQuery,
   regenerateJoinCode,
+  setClassArchived,
   settingsOf,
   updateClass,
   type ClassSettings,
@@ -167,6 +170,7 @@ export function ClassesPage() {
               key: 'title',
               header: t('class.field.title'),
               cell: (c) => (
+                <span data-testid={`classes-title-${c.id}`} className="inline-flex items-center gap-2">
                 <Link
                   data-testid={`classes-link-${c.id}`}
                   to="/workspace/$orgId/classes/$classId"
@@ -175,6 +179,10 @@ export function ClassesPage() {
                 >
                   {c.title}
                 </Link>
+                {c.archived_at && (
+                  <Badge testId={`classes-archived-${c.id}`}>{t('class.archived')}</Badge>
+                )}
+                </span>
               ),
             },
             { key: 'course', header: t('class.field.course'), cell: (c) => <span data-testid={`classes-course-${c.id}`}>{c.course_title}</span> },
@@ -294,6 +302,7 @@ export function ClassPage() {
               />
             }
           />
+          {cls.data.archived_at && <ArchivedBanner cls={cls.data} />}
           <Tabs
             testId="class-tabs"
             label={t('class.tabs')}
@@ -332,6 +341,7 @@ function Overview({ cls }: { cls: SchoolClass }) {
       <SettingsForm cls={cls} />
       {/* Last: the other cards keep their places. */}
       <ClassAttendanceRate classId={cls.id} />
+      {!cls.archived_at && <ArchiveCard cls={cls} />}
     </div>
   )
 }
@@ -409,7 +419,7 @@ function JoinCodeCard({ cls }: { cls: SchoolClass }) {
         <Button testId="class-join-copy-link" variant="secondary" size="sm" onClick={() => void copy(link, 'class.joinLinkCopied')}>
           {t('class.joinLinkCopy')}
         </Button>
-        <Button testId="class-join-regenerate" variant="ghost" size="sm" onClick={() => setConfirming(true)}>
+        <Button testId="class-join-regenerate" variant="ghost" size="sm" disabled={cls.archived_at !== null} onClick={() => setConfirming(true)}>
           {t('class.joinCodeRegenerate')}
         </Button>
       </div>
@@ -491,7 +501,7 @@ function SettingsForm({ cls }: { cls: SchoolClass }) {
       return text !== undefined && (!/^\d+$/.test(text) || Number(text) < NUM_FIELDS[f].min || Number(text) > NUM_FIELDS[f].max)
     })
     if (bad) return setNumError(bad)
-    if (dirty && !save.isPending) save.mutate()
+    if (dirty && !save.isPending && cls.archived_at === null) save.mutate()
   }
 
   return (
@@ -553,10 +563,84 @@ function SettingsForm({ cls }: { cls: SchoolClass }) {
         >
           {t('common.cancel')}
         </Button>
-        <Button testId="class-save" type="submit" disabled={!dirty} loading={save.isPending}>
+        <Button testId="class-save" type="submit" disabled={!dirty || cls.archived_at !== null} loading={save.isPending}>
           {t('common.save')}
         </Button>
       </div>
     </form>
+  )
+}
+
+/** An archived class: read-only, with its purge date and "Désarchiver" (M1-T22). */
+function ArchivedBanner({ cls }: { cls: SchoolClass }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const restore = useMutation({
+    mutationFn: () => setClassArchived(queryClient, cls.id, false),
+    onSuccess: () => toast.push({ kind: 'success', message: t('class.unarchived') }),
+  })
+  const err = classError(restore.error)
+  return (
+    <div
+      data-testid="class-archived"
+      role="status"
+      className="mb-6 flex flex-wrap items-center gap-3 rounded-2xl border border-warning/40 bg-warning-subtle p-4 text-sm text-warning-fg animate-fade-in motion-reduce:animate-none"
+    >
+      <Icon testId="class-archived-icon" name="archive" className="size-5 shrink-0" />
+      <p data-testid="class-archived-message" className="min-w-0 flex-1">
+        {t('class.archivedBody', { date: fmt.date(cls.purge_at ?? cls.archived_at ?? '', 'long') })}
+      </p>
+      {err && <FormError testId="class-unarchive-error" message={t(err.key)} />}
+      <Button testId="class-unarchive" variant="secondary" size="sm" loading={restore.isPending} onClick={() => restore.mutate()}>
+        {t('class.unarchive')}
+      </Button>
+    </div>
+  )
+}
+
+/** Archive the class, after a confirmation (M1-T22). */
+function ArchiveCard({ cls }: { cls: SchoolClass }) {
+  const { t } = useI18n()
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const [confirming, setConfirming] = useState(false)
+  const archive = useMutation({
+    mutationFn: () => setClassArchived(queryClient, cls.id, true),
+    onSuccess: () => {
+      setConfirming(false)
+      toast.push({ kind: 'success', message: t('class.archivedToast') })
+    },
+  })
+  const err = classError(archive.error)
+  return (
+    <section data-testid="class-archive-card" className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+      <h2 data-testid="class-archive-title" className="text-base font-semibold">
+        {t('class.archive')}
+      </h2>
+      <p data-testid="class-archive-hint" className="text-sm text-fg-muted">
+        {t('class.archiveHint')}
+      </p>
+      <div data-testid="class-archive-actions" className="flex justify-end">
+        <Button testId="class-archive" variant="secondary" size="sm" onClick={() => setConfirming(true)}>
+          {t('class.archive')}
+        </Button>
+      </div>
+      <ConfirmModal
+        testId="class-archive-confirm"
+        open={confirming}
+        title={t('class.archive')}
+        body={t('class.archiveBody')}
+        confirmLabel={t('class.archive')}
+        pending={archive.isPending}
+        onConfirm={() => archive.mutate()}
+        onClose={() => {
+          setConfirming(false)
+          archive.reset()
+        }}
+      />
+      {err && <FormError testId="class-archive-error" message={t(err.key)} />}
+    </section>
   )
 }
