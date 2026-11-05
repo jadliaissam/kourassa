@@ -797,12 +797,13 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] Lighthouse recorded (`docs/perf/landing.md`).
 - Deviations: live at the CapRover URL's root until the domain (G4); professors' call to action is "Demander un accès" (the contact form), as they are invited; contact messages are not stored (the email is the record). Spec: `docs/specs/landing.md`.
 
-**M1-T26 ★ M1 release (`pilot-v0.2`)** · Depends: all of M1
+✅ **M1-T26 ★ M1 release (`pilot-v0.2`)** · Depends: all of M1 — done 2026-11-05 (PR #97); the tag waits for the owner's checks
 - Scope:
   - Admin home counters (classes, students, sessions this week; professors with no class).
   - Playwright journeys (join + approve, deep-link check-in).
   - Release note, Arabic copy reviewed by the owner, tag.
-- Accept: the M1 exit checklist passes on the deployed site.
+- Accept:
+  - [ ] The M1 exit checklist passes on the deployed site: see `docs/releases/pilot-v0.2.md` (owner checks, Google sign-in G4/G8 and the domain G4 open).
 - Deviations: the counters are read on load (no push); the join + approve and deep-link check-in journeys are `students.spec` (they need the mail catcher, so they run locally, not against production); the tag waits for the owner's checks. Release note: `docs/releases/pilot-v0.2.md`.
 
 ### M2 — Courses + materials (`pilot-v0.3`)
