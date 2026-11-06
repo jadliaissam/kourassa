@@ -1023,8 +1023,9 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Export and deletion extended to attempts and grades (anonymized, stats unchanged).
   - Deactivating a professor closes open quiz windows (attempts auto-submit).
   - Retention job purges archived classes at `purge_at` (after the owner's export prompt) and unreferenced R2 files.
+  - A class's definitive deletion (the purge) deletes its files from the bucket: justifications, roster imports and any other file tied to it, through the `files.delete_object` job. An org's definitive deletion, if one is ever built, deletes all its files. Archiving deletes nothing (owner, Round 102).
   - Audit coverage review against the 2.9 list.
-- Accept: deletion test across all tables; purge test; the audit checklist is signed off by the reviewer.
+- Accept: deletion test across all tables; purge test, including the class's files gone from the bucket; the audit checklist is signed off by the reviewer.
 
 **M3-T20 Quiz load test + exam-day notes** · Depends: T09, T11
 - Scope:

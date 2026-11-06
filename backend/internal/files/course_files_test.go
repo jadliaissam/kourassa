@@ -2,7 +2,9 @@ package files_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"github.com/jadliaissam/kourassa/backend/internal/jobs"
 	"net/http"
 	"strings"
 	"testing"
@@ -161,4 +163,152 @@ func studentCookie(t *testing.T, svc *auth.Service, q *dbq.Queries, org uuid.UUI
 		t.Fatal(err)
 	}
 	return &http.Cookie{Name: auth.CookieName, Value: sess.Token}
+}
+
+// TestCourseFileDeletion (owner, Round 102: deleting a file deletes the real
+// file): a file the course no longer uses (its last item deleted, its image
+// taken out of the saved page) loses its course link; with no course left
+// its row goes and a job removes the object from the bucket. A file still
+// used (another item) stays; an image uploaded into an unsaved draft is not
+// touched.
+func TestCourseFileDeletion(t *testing.T) {
+	owner, api := testdb.NewAPI(t)
+	svc := auth.New(config.Default(), api)
+	mux := http.NewServeMux()
+	reg := authz.NewRegistry(mux, svc)
+	store := files.TestStore(t)
+	fs := files.New(api, store, defaults)
+	fs.Routes(reg)
+	courses.New(api).WithFiles(fs).Routes(reg)
+	w := authztest.NewWorld(t, svc, owner)
+	ctx := context.Background()
+	req := func(method, path, body string) (int, string) {
+		rec := authztest.Request(mux, method, path, body, w.ProfA)
+		return rec.Code, rec.Body.String()
+	}
+	course := decode[struct{ Course courses.View }](t, authztest.Request(mux, "POST", "/app/courses", `{"title":"Algo","language":"fr"}`, w.ProfA)).Course.ID
+	base := "/app/courses/" + course.String()
+	upload := func(name string, image bool) files.View {
+		t.Helper()
+		body := []byte("\x89PNG fake " + name)
+		rec := authztest.Request(mux, "POST", base+"/files", fmt.Sprintf(`{"name":%q,"size":%d,"image":%v}`, name, len(body), image), w.ProfA)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("sign %s: %d %s", name, rec.Code, rec.Body)
+		}
+		s := decode[created](t, rec)
+		if code := send(t, s.Upload, body); code != http.StatusOK {
+			t.Fatalf("upload %s: %d", name, code)
+		}
+		if code, b := req("POST", base+"/files/"+s.File.ID.String()+"/confirm", ""); code != http.StatusOK {
+			t.Fatalf("confirm %s: %d %s", name, code, b)
+		}
+		return s.File
+	}
+	exists := func(id uuid.UUID) (row bool, key string) {
+		err := owner.QueryRow(ctx, `SELECT object_key FROM files WHERE id = $1`, id).Scan(&key)
+		return err == nil, key
+	}
+	// Runs the queued delete jobs, as the worker does.
+	runJobs := func() int {
+		rows, err := owner.Query(ctx, `DELETE FROM jobs WHERE kind = $1 RETURNING payload`, files.KindDeleteObject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var payloads [][]byte
+		for rows.Next() {
+			var p []byte
+			_ = rows.Scan(&p)
+			payloads = append(payloads, p)
+		}
+		rows.Close()
+		for _, p := range payloads {
+			if err := files.DeleteObjectHandler(store)(ctx, jobs.Job{Kind: files.KindDeleteObject, Payload: p}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return len(payloads)
+	}
+	sec := decode[struct{ Section courses.Section }](t, authztest.Request(mux, "POST", base+"/sections", `{"title":"Tris"}`, w.ProfA)).Section
+	items := base + "/sections/" + sec.ID.String() + "/items"
+	item := func(body string) courses.Item {
+		t.Helper()
+		rec := authztest.Request(mux, "POST", items, body, w.ProfA)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("item: %d %s", rec.Code, rec.Body)
+		}
+		return decode[struct{ Item courses.Item }](t, rec).Item
+	}
+
+	// A file in two items: the first delete keeps it, the second deletes it.
+	pdf := upload("cours.png", false)
+	one := item(fmt.Sprintf(`{"kind":"file","title":"A","file_id":%q}`, pdf.ID))
+	two := item(fmt.Sprintf(`{"kind":"file","title":"B","file_id":%q}`, pdf.ID))
+	req("DELETE", base+"/items/"+one.ID.String(), "")
+	if row, _ := exists(pdf.ID); !row || runJobs() != 0 {
+		t.Fatal("a file still used by an item was deleted")
+	}
+	_, key := exists(pdf.ID)
+	req("DELETE", base+"/items/"+two.ID.String(), "")
+	if row, _ := exists(pdf.ID); row {
+		t.Error("the file's row stays after its last item's delete")
+	}
+	if n := runJobs(); n != 1 {
+		t.Fatalf("%d delete jobs, want 1", n)
+	}
+	if _, err := store.Stat(ctx, key); !errors.Is(err, files.ErrNotFound) {
+		t.Errorf("the object is still in the bucket: %v", err)
+	}
+
+	// Images in a page: one taken out of the saved text goes; an image
+	// uploaded but not yet saved anywhere stays.
+	kept, dropped, draft := upload("a.png", true), upload("b.png", true), upload("c.png", true)
+	page := item(fmt.Sprintf(`{"kind":"page","title":"P","body_md":"![a](/app/files/%s)\n\n![b](/app/files/%s)"}`, kept.ID, dropped.ID))
+	if code, b := req("PUT", base+"/items/"+page.ID.String(), fmt.Sprintf(`{"title":"P","body_md":"![a](/app/files/%s)"}`, kept.ID)); code != http.StatusOK {
+		t.Fatalf("save the page: %d %s", code, b)
+	}
+	if row, _ := exists(dropped.ID); row {
+		t.Error("an image taken out of the page stays")
+	}
+	if row, _ := exists(kept.ID); !row {
+		t.Error("an image still in the page went")
+	}
+	if row, _ := exists(draft.ID); !row {
+		t.Error("an unsaved image went")
+	}
+	// The page deleted: its image goes too.
+	req("DELETE", base+"/items/"+page.ID.String(), "")
+	if row, _ := exists(kept.ID); row {
+		t.Error("the deleted page's image stays")
+	}
+	if n := runJobs(); n != 2 {
+		t.Errorf("%d delete jobs, want 2", n)
+	}
+	var removed int
+	_ = owner.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'course.file_removed'`).Scan(&removed)
+	if removed != 3 {
+		t.Errorf("%d course.file_removed audits, want 3", removed)
+	}
+
+	// A section deleted (a chapter's file item with it); an image taken out
+	// of the saved syllabus.
+	chapter := decode[struct{ Section courses.Section }](t, authztest.Request(mux, "POST", base+"/sections", fmt.Sprintf(`{"title":"Ch","parent_id":%q}`, sec.ID), w.ProfA)).Section
+	inChapter := upload("chapitre.png", false)
+	if rec := authztest.Request(mux, "POST", base+"/sections/"+chapter.ID.String()+"/items", fmt.Sprintf(`{"kind":"file","title":"C","file_id":%q}`, inChapter.ID), w.ProfA); rec.Code != http.StatusCreated {
+		t.Fatalf("chapter item: %d %s", rec.Code, rec.Body)
+	}
+	syl := upload("syllabus.png", true)
+	if code, b := req("PUT", base+"/syllabus", fmt.Sprintf(`{"syllabus_md":"# Programme\n\n![s](/app/files/%s)"}`, syl.ID)); code != http.StatusOK {
+		t.Fatalf("syllabus: %d %s", code, b)
+	}
+	req("DELETE", base+"/sections/"+sec.ID.String(), "")
+	if row, _ := exists(inChapter.ID); row {
+		t.Error("a deleted section's chapter file stays")
+	}
+	req("PUT", base+"/syllabus", `{"syllabus_md":"# Programme"}`)
+	if row, _ := exists(syl.ID); row {
+		t.Error("an image taken out of the syllabus stays")
+	}
+	if n := runJobs(); n != 2 {
+		t.Errorf("%d delete jobs for the section and the syllabus, want 2", n)
+	}
 }

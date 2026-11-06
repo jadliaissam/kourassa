@@ -1381,3 +1381,7 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 - **User:** "next task". **Decision:** M2-T01 starts while the `pilot-v0.2` tag waits for the owner, as M1 started while M0's release waited (Round 79).
 - M2-T01 (PR #98) and M2-T02 (PR #99) merged and deployed.
 - **User:** "we dont need to push after every change, let's spin a local server and populate the local db and keep implementing and working solely on local until i tell you to deploy". **Decision:** ROADMAP 2.9 rule 11 (local-first): `make seed` (`backend/cmd/seed`) fills the local database with a realistic pilot; `make dev` serves it; tasks are committed locally; nothing is pushed or deployed until the owner says so.
+- M2-T03 (page and link items), M2-T04 (course files) and M2-T05 (videos) were done locally (rule 11) and reviewed; the fixes were applied.
+- **User:** "deleting a file should delete the real file in the bucket". **Decision:** a course lets go of a file it no longer uses (item, section or page deleted; image taken out of saved text). With no course left, the row goes and a `files.delete_object` job (same transaction, retried) removes the object (migration 00039; `docs/specs/files.md`).
+- **User:** "when also deleting a class, all linked files should be deleted, also for orgs when deleting an org all its files should be deleted, this dont apply on archiving, only on definite deletion". **Decision:** recorded in M3-T19 (the class purge) and for any future org deletion; archiving deletes nothing.
+

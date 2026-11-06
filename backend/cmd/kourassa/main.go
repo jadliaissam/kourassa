@@ -244,7 +244,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 	dr := datarights.New(pool, datarights.Config{Store: fs.Store(), Auth: authn, BaseURL: cfg.PublicBaseURL})
-	bg, err := newBackground(pool, lockPool, m, authn, hub, att, dr, listen)
+	bg, err := newBackground(pool, lockPool, m, authn, hub, att, dr, fs.Store(), listen)
 	if err != nil {
 		return err
 	}

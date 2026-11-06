@@ -294,7 +294,12 @@ func (s *Service) updateItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 	}
 	same := in.Title == x.Title && in.body == x.BodyMd && ((u == nil && x.Url == nil) || (u != nil && x.Url != nil && *u == *x.Url))
 	if !same {
+		before := x.BodyMd
 		if x, err = q.UpdateItem(ctx, dbq.UpdateItemParams{ID: iid, CourseID: c.ID, OwnerID: a.AccountID, Title: in.Title, BodyMd: in.body, Url: u}); err != nil {
+			return err
+		}
+		// Images taken out of the saved page.
+		if err := releaseCourseFiles(ctx, q, a, c.ID, removedFrom(before, x.BodyMd)); err != nil {
 			return err
 		}
 		if err := audit.Platform(ctx, q, a, "course.item_updated", "course", c.ID, map[string]any{"item": iid}); err != nil {
@@ -358,10 +363,22 @@ func (s *Service) deleteItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 	if err != nil {
 		return err
 	}
+	x, err := q.GetItemForUpdate(ctx, dbq.GetItemForUpdateParams{ID: iid, CourseID: c.ID, OwnerID: a.AccountID})
+	if err != nil {
+		return notFoundIfNoRows(err)
+	}
 	gone, err := q.DeleteItem(ctx, dbq.DeleteItemParams{ID: iid, CourseID: c.ID, OwnerID: a.AccountID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return httpx.NotFound("not_found")
 	} else if err != nil {
+		return err
+	}
+	// Its file, or its page's images, may now be unused: delete them.
+	candidates := fileIDsIn(x.BodyMd)
+	if x.FileID != nil {
+		candidates = append(candidates, *x.FileID)
+	}
+	if err := releaseCourseFiles(ctx, q, a, c.ID, candidates); err != nil {
 		return err
 	}
 	if err := q.CloseItemGap(ctx, dbq.CloseItemGapParams{SectionID: gone.SectionID, CourseID: c.ID, OwnerID: a.AccountID, Position: gone.Position}); err != nil {

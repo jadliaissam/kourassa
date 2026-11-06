@@ -263,9 +263,24 @@ func (s *Service) deleteSection(w http.ResponseWriter, r *http.Request, a auth.A
 	if err != nil {
 		return err
 	}
+	// The files its items use (and its chapters'), before the cascade.
+	used, err := q.SectionItemsFiles(ctx, dbq.SectionItemsFilesParams{CourseID: c.ID, OwnerID: a.AccountID, SectionID: sid})
+	if err != nil {
+		return err
+	}
+	var candidates []uuid.UUID
+	for _, u := range used {
+		if u.FileID != nil {
+			candidates = append(candidates, *u.FileID)
+		}
+		candidates = append(candidates, fileIDsIn(u.BodyMd)...)
+	}
 	gone, err := q.DeleteSection(ctx, dbq.DeleteSectionParams{ID: sid, CourseID: c.ID, OwnerID: a.AccountID})
 	if err != nil {
 		return notFoundIfNoRows(err)
+	}
+	if err := releaseCourseFiles(ctx, q, a, c.ID, candidates); err != nil {
+		return err
 	}
 	if err := q.CloseSectionGap(ctx, dbq.CloseSectionGapParams{CourseID: c.ID, OwnerID: a.AccountID, ParentID: gone.ParentID, Position: gone.Position}); err != nil {
 		return err

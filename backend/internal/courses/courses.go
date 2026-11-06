@@ -326,7 +326,12 @@ func (s *Service) setSyllabus(w http.ResponseWriter, r *http.Request, a auth.Act
 		return notFoundIfNoRows(err)
 	}
 	if c.SyllabusMd != md {
+		before := c.SyllabusMd
 		if c, err = q.SetCourseSyllabus(ctx, dbq.SetCourseSyllabusParams{ID: id, OwnerID: a.AccountID, SyllabusMd: md}); err != nil {
+			return err
+		}
+		// Images taken out of the saved syllabus.
+		if err := releaseCourseFiles(ctx, q, a, id, removedFrom(before, md)); err != nil {
 			return err
 		}
 		if err := audit.Platform(ctx, q, a, "course.syllabus_updated", "course", id, map[string]any{"length": utf8.RuneCountInString(md)}); err != nil {

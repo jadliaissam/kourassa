@@ -99,3 +99,15 @@ Purpose `justification`: a student's absence justification (PDF, PNG, JPG, WebP;
   - a **student who is an active member of a class of a course that uses the file**, in their active org. Professor files are invisible to students under RLS, so `app_course_file_for_student(file, account, org)` (SECURITY DEFINER, uploaded course files only) decides, and the API presigns from its row.
   - Anyone else gets `404`: another professor, a student outside the class, a removed member, another org's student. From M2-T06 the release settings narrow the students' access.
 - Tests: `internal/files/course_files_test.go` `TestCourseFiles` covers sign, confirm before and after the upload, idempotence and the reference count, image types, file items, the readers (the owner and a member get a presigned URL; an outsider, another professor and a removed member get 404), and the usage.
+
+## Deleting files (owner, Round 102)
+- **"Deleting a file deletes the real file in the bucket."** A course lets go of a file it no longer uses (`courses/release.go`):
+  - when its file item is deleted, or the section or chapter holding it;
+  - when a deleted page showed it as an image;
+  - when it is taken out of a page's or the syllabus' **saved** text.
+- "No longer uses" means no item of the course points to the file, and no page's text or the syllabus shows `/app/files/{id}`. The course's `course_files` link goes and `ref_count` drops (audit `course.file_removed` `{file, deleted}`).
+- When no course uses the file any more, its row is deleted and a **`files.delete_object` job** is queued in the same transaction. The worker removes the object from the bucket and retries a failure (a missing object is fine), so the object goes exactly when the row does.
+- A file another course still uses (a copied section, M2-T09) stays. An image uploaded into a draft that was never saved is not touched, since candidates come only from saved text and deleted items. Such an orphan link is left for the M3-T19 retention job.
+- Migration 00039: `kourassa_app` may delete `course_files` rows, and only its own professor files with no reference left (a restrictive policy).
+- **Classes and orgs (owner, Round 102):** a class's **definitive deletion** deletes the files tied to it from the bucket (its students' justifications, its roster imports). An org's definitive deletion deletes all its files (logo, photos, rosters, justifications, screenshots). **Archiving deletes nothing.** Neither deletion exists yet: the class purge comes with M3-T19, and no task deletes an org. Both will use `files.delete_object`.
+- Tests: `internal/files/course_files_test.go` `TestCourseFileDeletion` uses MinIO. It covers a file still used by another item kept, then its last item's delete removing the row, queuing the job and removing the object; an image taken out of a saved page; a page deleted with its image; an unsaved image kept; a section deleted with its chapter's file; an image taken out of the syllabus.

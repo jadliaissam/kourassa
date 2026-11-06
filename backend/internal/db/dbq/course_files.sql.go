@@ -11,6 +11,23 @@ import (
 	"github.com/google/uuid"
 )
 
+const deleteProfessorFile = `-- name: DeleteProfessorFile :execrows
+DELETE FROM files WHERE id = $1 AND org_id IS NULL AND owner_id = $2 AND ref_count = 0
+`
+
+type DeleteProfessorFileParams struct {
+	ID      uuid.UUID
+	OwnerID uuid.UUID
+}
+
+func (q *Queries) DeleteProfessorFile(ctx context.Context, arg DeleteProfessorFileParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteProfessorFile, arg.ID, arg.OwnerID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getCourseFile = `-- name: GetCourseFile :one
 SELECT f.id, f.owner_kind, f.org_id, f.owner_id, f.purpose, f.object_key, f.name, f.mime, f.size, f.sha256, f.ref_count, f.uploaded_at, f.created_at FROM course_files cf JOIN files f ON f.id = cf.file_id
 WHERE cf.course_id = $1 AND cf.owner_id = $2 AND cf.file_id = $3 AND f.org_id IS NULL AND f.uploaded_at IS NOT NULL
@@ -96,4 +113,129 @@ func (q *Queries) LinkCourseFile(ctx context.Context, arg LinkCourseFileParams) 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const releaseProfessorFile = `-- name: ReleaseProfessorFile :one
+UPDATE files SET ref_count = ref_count - 1
+WHERE id = $1 AND org_id IS NULL AND owner_id = $2 AND ref_count > 0
+RETURNING ref_count, object_key
+`
+
+type ReleaseProfessorFileParams struct {
+	ID      uuid.UUID
+	OwnerID uuid.UUID
+}
+
+type ReleaseProfessorFileRow struct {
+	RefCount  int32
+	ObjectKey string
+}
+
+// One course fewer uses the file: its count after.
+func (q *Queries) ReleaseProfessorFile(ctx context.Context, arg ReleaseProfessorFileParams) (ReleaseProfessorFileRow, error) {
+	row := q.db.QueryRow(ctx, releaseProfessorFile, arg.ID, arg.OwnerID)
+	var i ReleaseProfessorFileRow
+	err := row.Scan(&i.RefCount, &i.ObjectKey)
+	return i, err
+}
+
+const sectionItemsFiles = `-- name: SectionItemsFiles :many
+SELECT i.file_id, i.body_md FROM course_items i
+WHERE i.course_id = $1 AND i.owner_id = $2
+  AND (i.section_id = $3 OR i.section_id IN (
+    SELECT s.id FROM course_sections s WHERE s.parent_id = $3 AND s.course_id = $1 AND s.owner_id = $2))
+  AND (i.file_id IS NOT NULL OR i.body_md LIKE '%/app/files/%')
+`
+
+type SectionItemsFilesParams struct {
+	CourseID  uuid.UUID
+	OwnerID   uuid.UUID
+	SectionID uuid.UUID
+}
+
+type SectionItemsFilesRow struct {
+	FileID *uuid.UUID
+	BodyMd string
+}
+
+// The items of a section and of its chapters, for the files they use
+// (before the section's delete cascades to them).
+func (q *Queries) SectionItemsFiles(ctx context.Context, arg SectionItemsFilesParams) ([]SectionItemsFilesRow, error) {
+	rows, err := q.db.Query(ctx, sectionItemsFiles, arg.CourseID, arg.OwnerID, arg.SectionID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SectionItemsFilesRow
+	for rows.Next() {
+		var i SectionItemsFilesRow
+		if err := rows.Scan(&i.FileID, &i.BodyMd); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const unlinkCourseFile = `-- name: UnlinkCourseFile :execrows
+DELETE FROM course_files WHERE course_id = $1 AND owner_id = $2 AND file_id = $3
+`
+
+type UnlinkCourseFileParams struct {
+	CourseID uuid.UUID
+	OwnerID  uuid.UUID
+	FileID   uuid.UUID
+}
+
+func (q *Queries) UnlinkCourseFile(ctx context.Context, arg UnlinkCourseFileParams) (int64, error) {
+	result, err := q.db.Exec(ctx, unlinkCourseFile, arg.CourseID, arg.OwnerID, arg.FileID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const unusedCourseFiles = `-- name: UnusedCourseFiles :many
+SELECT cf.file_id FROM course_files cf
+WHERE cf.course_id = $1 AND cf.owner_id = $2 AND cf.file_id = ANY($3::uuid[])
+  AND NOT EXISTS (
+    SELECT 1 FROM course_items i
+    WHERE i.course_id = cf.course_id AND i.owner_id = cf.owner_id
+      AND (i.file_id = cf.file_id OR (i.kind = 'page' AND position('/app/files/' || cf.file_id::text IN i.body_md) > 0)))
+  AND NOT EXISTS (
+    SELECT 1 FROM courses c
+    WHERE c.id = cf.course_id AND c.owner_id = cf.owner_id AND position('/app/files/' || cf.file_id::text IN c.syllabus_md) > 0)
+`
+
+type UnusedCourseFilesParams struct {
+	CourseID uuid.UUID
+	OwnerID  uuid.UUID
+	Ids      []uuid.UUID
+}
+
+// Among ids, the course's files that nothing in the course uses any more: no
+// item points to them, and no page's or the syllabus' text shows them
+// (/app/files/{id}). The caller holds the course's row lock, as every write
+// to its items and texts does: the answer stays true until the commit.
+func (q *Queries) UnusedCourseFiles(ctx context.Context, arg UnusedCourseFilesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, unusedCourseFiles, arg.CourseID, arg.OwnerID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var file_id uuid.UUID
+		if err := rows.Scan(&file_id); err != nil {
+			return nil, err
+		}
+		items = append(items, file_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
