@@ -12,6 +12,7 @@ import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
 import { EmptyState } from '../ui/EmptyState'
 import { Icon, type IconName } from '../ui/Icon'
+import { cn } from '../ui/cn'
 import { SkeletonText } from '../ui/Skeleton'
 import { GroupChips } from './HomePage'
 import { StudentAttendance } from './StudentCheckIn'
@@ -56,12 +57,16 @@ export function StudentClassPage() {
   const { t } = useI18n()
   const { classId } = useParams({ from: '/home/classes/$classId' })
   const cls = useQuery(myClassQuery(classId))
-  // The syllabus and the materials load with the class, not after it, and
-  // the page draws them together: nothing above the materials list appears
-  // late and pushes it down (M2-T10a; docs/perf/reader.md, CLS). The cards
-  // get these results: no second observer, no second fetch on mount.
-  const syllabus = useQuery(mySyllabusQuery(classId))
-  const materials = useQuery(myMaterialsQuery(classId))
+  // The syllabus and the materials, for an active member only (a pending
+  // one would get 404s). The page draws them together, so nothing above the
+  // materials list appears late and pushes it down (M2-T10a;
+  // docs/perf/reader.md, CLS). The cards get these results: no second
+  // observer, no second fetch on mount. isLoading, not isPending: a disabled
+  // query is pending forever but never loading.
+  const active = cls.data?.status === 'active'
+  const syllabus = useQuery({ ...mySyllabusQuery(classId), enabled: active })
+  const materials = useQuery({ ...myMaterialsQuery(classId), enabled: active })
+  const contentLoading = syllabus.isLoading || materials.isLoading
   const back = (
     <Link data-testid="student-class-back" to="/home" className="inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg">
       <Icon testId="student-class-back-icon" name="arrowBack" className="size-4 rtl:-scale-x-100" />
@@ -105,13 +110,21 @@ export function StudentClassPage() {
             <p data-testid="student-class-pending" role="status" className="rounded-lg bg-warning-subtle px-3 py-2 text-sm text-warning-fg">
               {t('studentClass.pending')}
             </p>
-          ) : syllabus.isPending || materials.isPending ? (
-            <SkeletonText testId="student-class-content-loading" lines={4} />
           ) : (
             <>
-              <SyllabusCard markdown={syllabus.data?.syllabus_md} />
-              <MaterialsCard classId={classId} data={materials} readOnly={cls.data.read_only} />
-              <div data-testid="student-class-sections" className="grid gap-4 lg:grid-cols-2">
+              {contentLoading ? (
+                <SkeletonText testId="student-class-content-loading" lines={4} />
+              ) : (
+                <>
+                  <SyllabusCard markdown={syllabus.data?.syllabus_md} />
+                  <MaterialsCard classId={classId} data={materials} readOnly={cls.data.read_only} />
+                </>
+              )}
+              {/* Attendance and grades mount at once: their data loads alongside,
+                  never after the syllabus and the materials. They stay out of the
+                  layout until those settle; drawn earlier, they would jump down
+                  when the skeleton above is replaced (Lighthouse CLS 0.39). */}
+              <div data-testid="student-class-sections" className={cn('grid gap-4 lg:grid-cols-2', contentLoading && 'hidden')}>
                 {SECTIONS.map((s) => (
                   <section key={s.id} data-testid={`student-class-section-${s.id}`} className="rounded-2xl border border-border bg-surface shadow-sm">
                     <h2 data-testid={`student-class-section-${s.id}-title`} className="border-b border-border px-4 py-3 font-semibold">

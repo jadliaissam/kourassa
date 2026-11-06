@@ -54,7 +54,7 @@
 - **The syllabus** is always visible to the class's students: it has no release setting. It is folded by default on the class page.
 - **Scheduled releases** reach students up to 30 s after their time (the sweeper's period). Dates are in the institution's time zone; an hour skipped at a time change is resolved, not refused.
 - **Progress** counts the class's active students only. Progress on an item that is hidden again is kept but not counted.
-- **Lighthouse (local build, `docs/perf/reader.md`):** the reader scores 82 (mobile) and 99 (desktop). The class page went from 56 to 86 on mobile (CLS 1.095 to 0, LCP 4.1 s to 3.3–3.4 s) and scores 99 on desktop. Production numbers are an owner check.
+- **Lighthouse (local build, `docs/perf/reader.md`):** the reader scores 82 (mobile) and 99 (desktop). The class page went from 56 to 86 on mobile (CLS 1.095 to 0 in all 5 runs, LCP 4.1 s to 3.3–3.4 s) and scores 99 on desktop. Production numbers are an owner check.
 - **Deleting a class or an org** does not delete their files yet: the class purge comes with M3-T19.
 
 ## Operator notes

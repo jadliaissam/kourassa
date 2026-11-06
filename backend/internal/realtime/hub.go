@@ -100,6 +100,12 @@ func UserTopics(_ context.Context, a auth.Actor) ([]string, error) {
 // every instance's connections see it.
 const MembershipChanged = "membership.changed"
 
+// ContentUpdated is the stored event type, on a class: topic, that says the
+// course the class reads changed (M2-T10a): an edit of the course, or the
+// class linked to another course. Its payload is empty; the students'
+// open pages refetch (docs/specs/materials.md).
+const ContentUpdated = "content.updated"
+
 // UserTopic is the topic of one account's own events.
 func UserTopic(id uuid.UUID) string { return "user:" + id.String() }
 

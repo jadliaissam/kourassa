@@ -27,6 +27,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 )
 
 const (
@@ -443,6 +444,13 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 		}
 		if err := audit.Org(ctx, q, a, a.ActiveOrgID, "class.updated", "class", id, map[string]any{"fields": fields}); err != nil {
 			return err
+		}
+		// Another course: the students' open pages read it now (M2-T10a).
+		// Last in the transaction (realtime.Emit).
+		if before.CourseID != c.CourseID {
+			if _, err := realtime.Emit(ctx, tx, ClassTopic(id), realtime.ContentUpdated, nil); err != nil {
+				return err
+			}
 		}
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]View{"class": view(c, course, semester)})

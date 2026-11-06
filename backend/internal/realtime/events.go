@@ -98,6 +98,11 @@ func EmitEach(ctx context.Context, q *dbq.Queries, topics []string, typ string, 
 	if err != nil {
 		return fmt.Errorf("realtime: event payload: %w", err)
 	}
+	// The topic_seq rows are locked in topic order because InsertEventEach
+	// inserts them from a SELECT ... ORDER BY: Postgres feeds an INSERT ...
+	// SELECT's rows in the order of its ORDER BY, which the SQL standard does
+	// not promise. TestEmitEachConcurrent checks it holds (no deadlock, no
+	// gap) for transactions that share topics.
 	ids := make([]uuid.UUID, len(sorted))
 	for i := range ids {
 		ids[i] = db.NewID()

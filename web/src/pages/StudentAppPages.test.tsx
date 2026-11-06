@@ -71,7 +71,10 @@ test('the classes home: cards with group and status open the class page; the tab
   expect(await screen.findByTestId('student-class-header-title')).toHaveTextContent('L3 Info')
   expect(screen.getByTestId('student-class-header-description')).toHaveTextContent('Nadia Prof')
   expect(screen.getByTestId('student-class-groups-g1')).toHaveTextContent('TD2')
+  // Attendance and grades are mounted at once, not after the syllabus and the materials (M2-T10a).
+  expect(screen.getByTestId('student-class-section-attendance')).toBeInTheDocument()
   // One heading per section; no nested empty-state headings.
+  await screen.findByTestId('student-materials-title')
   expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Supports', 'Présence', 'Notes'])
   expect(screen.getByTestId('student-class-section-attendance-title')).toHaveTextContent('Présence')
   expect(screen.getByTestId('student-class-shell-tabbar-item-classes')).toHaveAttribute('aria-current', 'page')
@@ -91,17 +94,29 @@ test('the classes home: cards with group and status open the class page; the tab
 })
 
 test('a pending class shows only its header and a note; a class that is not theirs is not found', async () => {
+  const asked: string[] = []
   fakeApi({
     account: STUDENT,
     routes: {
       'GET /app/me/classes/k2': () => json(200, { class: PENDING }),
       'GET /app/me/classes/zz': () => apiError(404, 'not_found'),
+      // A pending member does not ask for these (M2-T10a).
+      'GET /app/me/classes/k2/syllabus': () => {
+        asked.push('syllabus')
+        return apiError(404, 'not_found')
+      },
+      'GET /app/me/classes/k2/materials': () => {
+        asked.push('materials')
+        return apiError(404, 'not_found')
+      },
     },
   })
   const { unmount } = renderApp('/home/classes/k2')
   expect(await screen.findByTestId('student-class-pending')).toHaveTextContent('attend la validation')
   expect(screen.getByTestId('student-class-status')).toHaveTextContent('En attente')
   expect(screen.queryByTestId('student-class-sections')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('student-class-content-loading')).not.toBeInTheDocument()
+  expect(asked).toEqual([])
   unmount()
 
   renderApp('/home/classes/zz')

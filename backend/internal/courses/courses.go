@@ -41,7 +41,7 @@ const (
 // when its sections, chapters, items, syllabus or title change (M2-T10a):
 // the students' open pages refetch. Its payload is empty (no IDs, no
 // content), so it says nothing about content a class keeps hidden.
-const ContentUpdated = "content.updated"
+const ContentUpdated = realtime.ContentUpdated
 
 // contentChanged emits ContentUpdated on each class of the course, across
 // the owner's orgs, in the transaction of the change: two statements however
