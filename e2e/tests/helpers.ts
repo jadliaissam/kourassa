@@ -96,15 +96,20 @@ export async function invite(admin: Page, orgId: string, email: string) {
 /** A year with a semester in the org, created as the signed-in admin when missing. */
 export async function ensureSemester(admin: Page, orgId: string) {
   const base = `/app/admin/orgs/${orgId}/years`
-  const { years } = (await (await admin.request.get(base)).json()) as { years: { id: string; semesters: unknown[] }[] }
-  let year = years[0]
+  const firstYear = async () => ((await (await admin.request.get(base)).json()) as { years: { id: string; semesters: unknown[] }[] }).years[0]
+  let year = await firstYear()
   if (!year) {
     const res = await admin.request.post(base, { data: { label: '2025-2026', starts_on: '2025-09-01', ends_on: '2026-08-31' } })
-    expect(res.status()).toBe(201)
-    year = ((await res.json()) as { year: { id: string; semesters: unknown[] } }).year
+    // Two workers on a fresh database may both create it (as in ensureOrg).
+    if (res.status() === 409) year = await firstYear()
+    else {
+      expect(res.status()).toBe(201)
+      year = ((await res.json()) as { year: { id: string; semesters: unknown[] } }).year
+    }
+    expect(year).toBeTruthy()
   }
-  if (year.semesters.length === 0) {
-    const res = await admin.request.post(`${base}/${year.id}/semesters`, { data: { label: 'S1', starts_on: '2025-09-01', ends_on: '2026-01-31' } })
-    expect(res.status()).toBe(201)
+  if (year!.semesters.length === 0) {
+    const res = await admin.request.post(`${base}/${year!.id}/semesters`, { data: { label: 'S1', starts_on: '2025-09-01', ends_on: '2026-01-31' } })
+    if (res.status() !== 409) expect(res.status()).toBe(201)
   }
 }
