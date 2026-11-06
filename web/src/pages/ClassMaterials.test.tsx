@@ -1,0 +1,65 @@
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import type { Account } from '../auth/session'
+import { PROFESSOR, fakeApi, json } from '../test/fakeApi'
+import { renderApp } from '../test/renderApp'
+import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
+import type { MaterialNode, ReleaseMode } from '../workspace/materials-api'
+
+// The class's Materials tab (M2-T06): each section and chapter hidden,
+// visible now, or opening on a date in the org's zone.
+
+const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
+const CLASS = {
+  id: 'k', title: 'L3 Info', course_id: 'c1', semester_id: 's1', course_title: 'Algo', semester_label: 'S1', join_code: 'ABCD2345', join_enabled: true,
+  join_auto_approve: false, projector_show_names: true, default_session_minutes: 120, default_late_after_minutes: 10, qr_step_seconds: 20,
+  grade_release: 'manual', archived_at: null, purge_at: null, created_at: '', updated_at: '',
+}
+
+function backend() {
+  const rel = (mode: ReleaseMode, opens_at: string | null = null) => ({ mode, opens_at, released_at: null })
+  const state: Record<string, { mode: ReleaseMode; opens_at: string | null }> = { a: rel('hidden'), a1: rel('visible') }
+  const tree = (): MaterialNode[] => [
+    {
+      id: 'a', title: 'Intro', items: 2, release: { ...state.a!, released_at: null }, visible: state.a!.mode === 'visible',
+      chapters: [{ id: 'a1', title: 'Histoire', items: 1, release: { ...state.a1!, released_at: null }, visible: state.a!.mode === 'visible' && state.a1!.mode === 'visible' }],
+    },
+  ]
+  return fakeApi({
+    account: PROF,
+    routes: {
+      'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
+      'GET /app/classes/k': () => json(200, { class: CLASS }),
+      'GET /app/classes/k/groups': () => json(200, { groups: [] }),
+      'GET /app/classes/k/materials': () => json(200, { course_id: 'c1', sections: tree() }),
+      'PUT /app/classes/k/materials/*': (init, url) => {
+        const b = JSON.parse(String(init!.body)) as { mode: ReleaseMode; opens_at?: string }
+        const id = url.pathname.split('/').pop()!
+        state[id] = { mode: b.mode, opens_at: b.opens_at ? '2026-11-20T08:00:00Z' : null }
+        return json(200, { release: { ...state[id], released_at: null } })
+      },
+    },
+  })
+}
+
+test('the Materials tab: a chapter waits for its section; visible now; a date in the org zone', async () => {
+  const { calls } = backend()
+  const { container } = renderApp('/workspace/org-a/classes/k?tab=materials')
+  expect(await screen.findByTestId('materials-node-a-status')).toHaveTextContent('Masqué')
+  expect(screen.getByTestId('materials-node-a1-status')).toHaveTextContent('Masqué (section masquée)')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  fireEvent.change(screen.getByTestId('materials-node-a-mode'), { target: { value: 'visible' } })
+  await waitFor(() => expect(screen.getByTestId('materials-node-a-status')).toHaveTextContent('Visible'))
+  expect(screen.getByTestId('materials-node-a1-status')).toHaveTextContent('Visible')
+  expect(JSON.parse(String(calls('PUT /app/classes/k/materials/a')[0]![1]!.body))).toEqual({ mode: 'visible' })
+
+  // A date: chosen, then saved (local time, the server reads it in the org zone).
+  fireEvent.change(screen.getByTestId('materials-node-a1-mode'), { target: { value: 'scheduled' } })
+  expect(screen.getByTestId('materials-node-a1-date-label')).toHaveTextContent('Africa/Casablanca')
+  expect(calls('PUT /app/classes/k/materials/a1')).toHaveLength(0)
+  fireEvent.change(screen.getByTestId('materials-node-a1-date'), { target: { value: '2026-11-20T08:00' } })
+  fireEvent.click(screen.getByTestId('materials-node-a1-save'))
+  await waitFor(() => expect(screen.getByTestId('materials-node-a1-status')).toHaveTextContent('Ouvre le'))
+  expect(JSON.parse(String(calls('PUT /app/classes/k/materials/a1')[0]![1]!.body))).toEqual({ mode: 'scheduled', opens_at: '2026-11-20T08:00' })
+})

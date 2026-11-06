@@ -862,6 +862,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Server-side visibility query (chapter needs its parent).
   - Sweeper emits `content.released` on `class:{id}` when a scheduled date passes; immediate release emits it at once.
 - Accept: release-evaluation tests including the parent rule and time zone; students never receive hidden items through any endpoint.
+- Deviations: `content.hidden` too when a visible section is hidden; the course files' student read narrowed to released content now (M2-T04's deviation closed); the delete confirmation's class list (M2-T02) comes with this task. Spec: `docs/specs/materials.md`.
 
 **M2-T07 Student materials reader** · Depends: T06, T04, T05
 - Scope:

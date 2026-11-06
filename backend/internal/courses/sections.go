@@ -33,6 +33,7 @@ func (s *Service) sectionRoutes(reg *authz.Registry) {
 	reg.Handle("PUT /app/courses/{id}/sections/order", authz.Professor, s.run(authz.Update, s.reorderSections))
 	reg.Handle("PUT /app/courses/{id}/sections/{sid}", authz.Professor, s.run(authz.Update, s.renameSection))
 	reg.Handle("DELETE /app/courses/{id}/sections/{sid}", authz.Professor, s.run(authz.Delete, s.deleteSection))
+	reg.Handle("GET /app/courses/{id}/sections/{sid}/releases", authz.Professor, s.run(authz.Read, s.sectionReleases))
 }
 
 // Section is a section or a chapter as the API returns it; a section lists
@@ -308,4 +309,40 @@ func loadOutline(r *http.Request, q *dbq.Queries, course, owner uuid.UUID) ([]Se
 		byID[c.SectionID] = c.Items
 	}
 	return outline(rows, byID), nil
+}
+
+// ReleasingClass is a class that released a section (or one of its
+// chapters), in any of the owner's orgs.
+type ReleasingClass struct {
+	ClassID uuid.UUID `json:"class_id"`
+	Title   string    `json:"title"`
+	OrgName string    `json:"org_name"`
+}
+
+// sectionReleases answers GET /app/courses/{id}/sections/{sid}/releases:
+// {classes}, those whose students see (or will see) it; the delete
+// confirmation lists them (M2-T02, with M2-T06's releases).
+func (s *Service) sectionReleases(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	id, err := courseID(r)
+	if err != nil {
+		return err
+	}
+	sid, err := pathUUID(r, "sid")
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	if _, err := q.GetSection(ctx, dbq.GetSectionParams{ID: sid, CourseID: id, OwnerID: a.AccountID}); err != nil {
+		return notFoundIfNoRows(err)
+	}
+	rows, err := q.SectionReleaseClasses(ctx, dbq.SectionReleaseClassesParams{SectionID: sid, OwnerID: a.AccountID})
+	if err != nil {
+		return err
+	}
+	out := make([]ReleasingClass, 0, len(rows))
+	for _, x := range rows {
+		out = append(out, ReleasingClass{x.ClassID, x.ClassTitle, x.OrgName})
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, map[string][]ReleasingClass{"classes": out})
 }

@@ -1,0 +1,152 @@
+// The class's Materials tab for the professor (M2-T06): the course's
+// sections and chapters, each hidden / visible now / opening on a date (the
+// org's time zone). A chapter shows only while its section does; the badge
+// says what the students see now.
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, useParams } from '@tanstack/react-router'
+import { useState } from 'react'
+import { FormError } from '../admin/period-ui'
+import { errorMessageKey } from '../api/messages'
+import { useI18n } from '../i18n/i18n-context'
+import type { MessageKey } from '../i18n/messages'
+import { useFormat, useTimeZone } from '../i18n/time-zone'
+import { Badge } from '../ui/Badge'
+import { buttonClasses } from '../ui/button-styles'
+import { Button } from '../ui/Button'
+import { EmptyState } from '../ui/EmptyState'
+import { Input } from '../ui/Input'
+import { Select } from '../ui/Select'
+import { SkeletonText } from '../ui/Skeleton'
+import { wallClock } from '../workspace/attendance-api'
+import { materialsKey, materialsQuery, setRelease, type MaterialNode, type ReleaseMode } from '../workspace/materials-api'
+
+const ERRORS: Partial<Record<string, MessageKey>> = {
+  invalid_opens_at: 'materials.error.date',
+  class_read_only: 'class.error.readOnly',
+}
+
+export function MaterialsTab({ classId, readOnly }: { classId: string; readOnly: boolean }) {
+  const { t } = useI18n()
+  const { orgId } = useParams({ strict: false }) as { orgId: string }
+  const data = useQuery(materialsQuery(classId))
+  if (data.isPending) return <SkeletonText testId="materials-loading" lines={4} />
+  if (data.isError) return <FormError testId="materials-error" message={t(errorMessageKey(data.error))} />
+  const { course_id: courseId, sections } = data.data
+  return (
+    <section data-testid="materials" aria-labelledby="materials-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+      <div data-testid="materials-heading" className="flex flex-wrap items-start justify-between gap-3">
+        <div data-testid="materials-heading-text">
+          <h2 data-testid="materials-title" id="materials-title" className="text-base font-semibold">
+            {t('materials.title')}
+          </h2>
+          <p data-testid="materials-hint" className="text-sm text-fg-muted">
+            {t('materials.hint')}
+          </p>
+        </div>
+        <Link data-testid="materials-edit-course" to="/workspace/$orgId/courses/$courseId" params={{ orgId, courseId }} className={buttonClasses('secondary', 'sm')}>
+          {t('materials.editCourse')}
+        </Link>
+      </div>
+      {sections.length === 0 ? (
+        <EmptyState testId="materials-empty" icon="grades" title={t('materials.empty')} />
+      ) : (
+        <ol data-testid="materials-sections" className="flex flex-col gap-3">
+          {sections.map((s) => (
+            <li key={s.id} data-testid={`materials-section-${s.id}`} className="rounded-xl border border-border bg-canvas p-3">
+              <ReleaseRow key={rowKey(s)} classId={classId} node={s} parentVisible readOnly={readOnly} />
+              {(s.chapters?.length ?? 0) > 0 && (
+                <ol data-testid={`materials-chapters-${s.id}`} className="mt-2 flex flex-col gap-2 border-s-2 border-border ps-4">
+                  {s.chapters!.map((c) => (
+                    <li key={c.id} data-testid={`materials-chapter-${c.id}`}>
+                      <ReleaseRow key={rowKey(c)} classId={classId} node={c} parentVisible={s.visible} readOnly={readOnly} />
+                    </li>
+                  ))}
+                </ol>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
+  )
+}
+
+// A row starts over from the server's state whenever it changes (a save, a
+// refetch, another tab): the select never shows a setting the server lacks.
+const rowKey = (n: MaterialNode) => `${n.id}:${n.release.mode}:${n.release.opens_at ?? ''}`
+
+/** One section or chapter: its setting, and what the students see now. */
+function ReleaseRow({ classId, node, parentVisible, readOnly }: { classId: string; node: MaterialNode; parentVisible: boolean; readOnly: boolean }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const timeZone = useTimeZone()
+  const qc = useQueryClient()
+  const id = `materials-node-${node.id}`
+  const [mode, setMode] = useState<ReleaseMode>(node.release.mode)
+  const [date, setDate] = useState(node.release.opens_at ? wallClock(node.release.opens_at, timeZone) : '')
+  const save = useMutation({
+    mutationFn: (next: { mode: ReleaseMode; date?: string }) => setRelease(qc, classId, node.id, next.mode, next.date),
+    onError: () => {
+      // Back to what the server has (the error says why).
+      setMode(node.release.mode)
+      void qc.invalidateQueries({ queryKey: materialsKey(classId) })
+    },
+  })
+  const status: { tone: 'success' | 'warning' | 'neutral'; text: string } = node.visible
+    ? { tone: 'success', text: t('materials.status.visible') }
+    : node.release.mode === 'scheduled' && node.release.opens_at && parentVisible
+      ? { tone: 'warning', text: t('materials.status.opens', { date: fmt.dateTime(node.release.opens_at) }) }
+      : node.release.mode !== 'hidden' && !parentVisible
+        ? { tone: 'neutral', text: t('materials.status.parentHidden') }
+        : { tone: 'neutral', text: t('materials.status.hidden') }
+  return (
+    <div data-testid={id} className="flex flex-col gap-2">
+      <div data-testid={`${id}-line`} className="flex flex-wrap items-center gap-2">
+        <span data-testid={`${id}-title`} dir="auto" className="min-w-0 flex-1 font-medium">
+          {node.title}
+          <span data-testid={`${id}-items`} className="ms-2 text-xs font-normal text-fg-muted">
+            {t('items.toggle', { count: node.items })}
+          </span>
+        </span>
+        <Badge testId={`${id}-status`} tone={status.tone}>
+          {status.text}
+        </Badge>
+      </div>
+      <div data-testid={`${id}-controls`} className="grid gap-2 sm:grid-cols-[minmax(0,14rem)_minmax(0,16rem)_auto] sm:items-end">
+        <Select
+          testId={`${id}-mode`}
+          label={t('materials.mode')}
+          value={mode}
+          disabled={readOnly || save.isPending}
+          onChange={(e) => {
+            const next = e.target.value as ReleaseMode
+            setMode(next)
+            // Hidden and visible apply at once; a date waits for its value.
+            if (next !== 'scheduled') save.mutate({ mode: next })
+          }}
+          options={[
+            { value: 'hidden', label: t('materials.mode.hidden') },
+            { value: 'visible', label: t('materials.mode.visible') },
+            { value: 'scheduled', label: t('materials.mode.scheduled') },
+          ]}
+        />
+        {mode === 'scheduled' && (
+          <>
+            <Input
+              testId={`${id}-date`}
+              label={t('materials.opensAt', { zone: timeZone })}
+              type="datetime-local"
+              value={date}
+              disabled={readOnly}
+              onChange={(e) => setDate(e.target.value)}
+            />
+            <Button testId={`${id}-save`} size="sm" disabled={readOnly || !date} loading={save.isPending} onClick={() => save.mutate({ mode: 'scheduled', date })}>
+              {t('common.save')}
+            </Button>
+          </>
+        )}
+      </div>
+      {save.isError && <FormError testId={`${id}-error`} message={t(errorMessageKey(save.error, ERRORS))} />}
+    </div>
+  )
+}

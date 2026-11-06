@@ -248,6 +248,43 @@ func (s *seeder) run() (err error) {
 	smi := newClass(uh2, omar, reseaux, "L2 SMI — Réseaux", [][2]string{{"cours", "Amphi"}, {"td", "TD1"}})
 	gl := newClass(ensias, nadia, bdd, "1A Génie logiciel — Bases de données", [][2]string{{"cours", "Amphi"}, {"td", "G1"}, {"td", "G2"}})
 
+	// Release settings (M2-T06) in L3: the first section and its chapters
+	// visible, the second opening in a week, the third hidden.
+	rows, err := s.tx.Query(s.ctx, `SELECT id, parent_id, position FROM course_sections WHERE course_id = $1 ORDER BY depth, position`, algo)
+	if err != nil {
+		return err
+	}
+	type sec struct {
+		id     uuid.UUID
+		parent *uuid.UUID
+		pos    int32
+	}
+	var secs []sec
+	for rows.Next() {
+		var x sec
+		_ = rows.Scan(&x.id, &x.parent, &x.pos)
+		secs = append(secs, x)
+	}
+	rows.Close()
+	top := map[uuid.UUID]int32{}
+	for _, x := range secs {
+		if x.parent == nil {
+			top[x.id] = x.pos
+		}
+	}
+	for _, x := range secs {
+		pos := x.pos
+		if x.parent != nil {
+			pos = top[*x.parent]
+		}
+		switch pos {
+		case 0:
+			s.exec(`INSERT INTO class_section_release (class_id, org_id, section_id, mode, released_at, updated_by) VALUES ($1, $2, $3, 'visible', now(), $4)`, l3.id, uh2, x.id, nadia)
+		case 1:
+			s.exec(`INSERT INTO class_section_release (class_id, org_id, section_id, mode, opens_at, updated_by) VALUES ($1, $2, $3, 'scheduled', now() + interval '7 days', $4)`, l3.id, uh2, x.id, nadia)
+		}
+	}
+
 	// Students and memberships.
 	type member struct{ id, account uuid.UUID }
 	student := func(org uuid.UUID, email string, withID bool) uuid.UUID {
@@ -371,7 +408,7 @@ func (s *seeder) run() (err error) {
 
 	// Justifications on absences, corrections, marks and a private note.
 	var absences []struct{ session, member uuid.UUID }
-	rows, err := s.tx.Query(s.ctx, `SELECT session_id, member_id FROM attendance_records WHERE class_id = $1 AND status = 'absent' ORDER BY session_id, member_id LIMIT 6`, l3.id)
+	rows, err = s.tx.Query(s.ctx, `SELECT session_id, member_id FROM attendance_records WHERE class_id = $1 AND status = 'absent' ORDER BY session_id, member_id LIMIT 6`, l3.id)
 	if err != nil {
 		return err
 	}

@@ -13,7 +13,7 @@ import { Input } from '../ui/Input'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
 import { SectionItems } from './SectionItems'
-import { createSection, deleteSection, moveSection, renameSection, sectionsKey, sectionsQuery, type Section } from '../workspace/sections-api'
+import { createSection, deleteSection, moveSection, renameSection, sectionReleasesQuery, sectionsKey, sectionsQuery, type Section } from '../workspace/sections-api'
 
 const ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_title: 'outline.error.title',
@@ -38,6 +38,9 @@ export function CourseOutline({ courseId }: { courseId: string }) {
     onError: () => void qc.invalidateQueries({ queryKey: sectionsKey(courseId) }),
   })
   const sections = outline.data ?? []
+  // The classes whose students see (or will see) it: the confirmation names them.
+  const releasing = useQuery({ ...sectionReleasesQuery(courseId, deleting?.id ?? ''), enabled: deleting !== null }).data ?? []
+  const releasedIn = releasing.length > 0 ? ' ' + t('outline.deleteReleased', { classes: releasing.map((c) => `${c.title} (${c.org_name})`).join(', ') }) : ''
   return (
     <section
       data-testid="outline"
@@ -89,11 +92,11 @@ export function CourseOutline({ courseId }: { courseId: string }) {
         open={deleting !== null}
         title={deleting ? t(deleting.parent_id ? 'outline.deleteChapter' : 'outline.deleteSection', { title: deleting.title }) : ''}
         body={
-          deleting && !deleting.parent_id && (deleting.chapters?.length ?? 0) > 0
+          (deleting && !deleting.parent_id && (deleting.chapters?.length ?? 0) > 0
             ? t('outline.deleteBodyChapters', {
                 count: deleting.chapters!.length,
               })
-            : t('outline.deleteBody')
+            : t('outline.deleteBody')) + releasedIn
         }
         confirmLabel={t('common.delete')}
         pending={remove.isPending}

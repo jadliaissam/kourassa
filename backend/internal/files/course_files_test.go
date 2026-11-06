@@ -121,6 +121,15 @@ func TestCourseFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	outsider := studentCookie(t, svc, q, org, "dehors@etu.test")
+	// M2-T06: the section is hidden (no release): even a member gets 404;
+	// released, the member reads it.
+	if code, _ := do("GET", "/app/files/"+fileID, "", w.StudentAC); code != http.StatusNotFound {
+		t.Errorf("a member, the section hidden: %d", code)
+	}
+	if _, err := owner.Exec(ctx, `INSERT INTO class_section_release (class_id, org_id, section_id, mode, updated_by) VALUES ($1, $2, $3, 'visible', $4)`,
+		class.ID, org, sec.ID, w.A.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
 	path := "/app/files/" + fileID
 	for name, tc := range map[string]struct {
 		c    *http.Cookie

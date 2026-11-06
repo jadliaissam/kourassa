@@ -50,3 +50,17 @@ export async function deleteSection(qc: QueryClient, courseId: string, id: strin
   await api.delete(`${base(courseId)}/${encodeURIComponent(id)}`)
   await qc.invalidateQueries({ queryKey: sectionsKey(courseId) })
 }
+
+/** A class that released a section (or one of its chapters), in any of the professor's orgs (M2-T06). */
+export interface ReleasingClass {
+  class_id: string
+  title: string
+  org_name: string
+}
+
+export const sectionReleasesQuery = (courseId: string, sectionId: string) =>
+  queryOptions({
+    queryKey: ['courses', 'sections', courseId, sectionId, 'releases'] as const,
+    queryFn: async ({ signal }) =>
+      (await api.get<{ classes: ReleasingClass[] }>(`${base(courseId)}/${encodeURIComponent(sectionId)}/releases`, { signal })).classes,
+  })

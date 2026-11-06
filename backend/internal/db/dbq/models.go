@@ -145,6 +145,17 @@ type ClassMember struct {
 	UpdatedAt     time.Time
 }
 
+type ClassSectionRelease struct {
+	ClassID    uuid.UUID
+	OrgID      uuid.UUID
+	SectionID  uuid.UUID
+	Mode       string
+	OpensAt    *time.Time
+	ReleasedAt *time.Time
+	UpdatedBy  uuid.UUID
+	UpdatedAt  time.Time
+}
+
 type ContactDaily struct {
 	Day    time.Time
 	Emails int32
