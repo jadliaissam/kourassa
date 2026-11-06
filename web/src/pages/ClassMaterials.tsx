@@ -1,7 +1,8 @@
 // The class's Materials tab for the professor (M2-T06): the course's
 // sections and chapters, each hidden / visible now / opening on a date (the
 // org's time zone). A chapter shows only while its section does; the badge
-// says what the students see now.
+// says what the students see now. Under each one, its items with how many of
+// the class's current students marked each done (M2-T08).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
 import { useState } from 'react'
@@ -18,7 +19,15 @@ import { Input } from '../ui/Input'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
 import { wallClock } from '../workspace/attendance-api'
-import { materialsKey, materialsQuery, setRelease, type MaterialNode, type ReleaseMode } from '../workspace/materials-api'
+import {
+  classProgressQuery,
+  materialsKey,
+  materialsQuery,
+  setRelease,
+  type ItemCount,
+  type MaterialNode,
+  type ReleaseMode,
+} from '../workspace/materials-api'
 
 const ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_opens_at: 'materials.error.date',
@@ -29,6 +38,11 @@ export function MaterialsTab({ classId, readOnly }: { classId: string; readOnly:
   const { t } = useI18n()
   const { orgId } = useParams({ strict: false }) as { orgId: string }
   const data = useQuery(materialsQuery(classId))
+  // The counts are extra: the release settings show without them.
+  const progress = useQuery(classProgressQuery(classId)).data
+  const bySection = new Map<string, ItemCount[]>()
+  for (const it of progress?.items ?? []) bySection.set(it.section_id, [...(bySection.get(it.section_id) ?? []), it])
+  const counts = (id: string) => (progress ? { items: bySection.get(id) ?? [], students: progress.students } : undefined)
   if (data.isPending) return <SkeletonText testId="materials-loading" lines={4} />
   if (data.isError) return <FormError testId="materials-error" message={t(errorMessageKey(data.error))} />
   const { course_id: courseId, sections } = data.data
@@ -42,6 +56,11 @@ export function MaterialsTab({ classId, readOnly }: { classId: string; readOnly:
           <p data-testid="materials-hint" className="text-sm text-fg-muted">
             {t('materials.hint')}
           </p>
+          {progress && (
+            <p data-testid="materials-progress-hint" className="text-xs text-fg-muted">
+              {t('materials.progress.hint')}
+            </p>
+          )}
         </div>
         <Link data-testid="materials-edit-course" to="/workspace/$orgId/courses/$courseId" params={{ orgId, courseId }} className={buttonClasses('secondary', 'sm')}>
           {t('materials.editCourse')}
@@ -53,12 +72,12 @@ export function MaterialsTab({ classId, readOnly }: { classId: string; readOnly:
         <ol data-testid="materials-sections" className="flex flex-col gap-3">
           {sections.map((s) => (
             <li key={s.id} data-testid={`materials-section-${s.id}`} className="rounded-xl border border-border bg-canvas p-3">
-              <ReleaseRow key={rowKey(s)} classId={classId} node={s} parentVisible readOnly={readOnly} />
+              <ReleaseRow key={rowKey(s)} classId={classId} node={s} parentVisible readOnly={readOnly} progress={counts(s.id)} />
               {(s.chapters?.length ?? 0) > 0 && (
                 <ol data-testid={`materials-chapters-${s.id}`} className="mt-2 flex flex-col gap-2 border-s-2 border-border ps-4">
                   {s.chapters!.map((c) => (
                     <li key={c.id} data-testid={`materials-chapter-${c.id}`}>
-                      <ReleaseRow key={rowKey(c)} classId={classId} node={c} parentVisible={s.visible} readOnly={readOnly} />
+                      <ReleaseRow key={rowKey(c)} classId={classId} node={c} parentVisible={s.visible} readOnly={readOnly} progress={counts(c.id)} />
                     </li>
                   ))}
                 </ol>
@@ -75,8 +94,20 @@ export function MaterialsTab({ classId, readOnly }: { classId: string; readOnly:
 // refetch, another tab): the select never shows a setting the server lacks.
 const rowKey = (n: MaterialNode) => `${n.id}:${n.release.mode}:${n.release.opens_at ?? ''}`
 
-/** One section or chapter: its setting, and what the students see now. */
-function ReleaseRow({ classId, node, parentVisible, readOnly }: { classId: string; node: MaterialNode; parentVisible: boolean; readOnly: boolean }) {
+/** One section or chapter: its setting, what the students see now, and its items' done counts. */
+function ReleaseRow({
+  classId,
+  node,
+  parentVisible,
+  readOnly,
+  progress,
+}: {
+  classId: string
+  node: MaterialNode
+  parentVisible: boolean
+  readOnly: boolean
+  progress?: { items: ItemCount[]; students: number }
+}) {
   const { t } = useI18n()
   const fmt = useFormat()
   const timeZone = useTimeZone()
@@ -147,6 +178,20 @@ function ReleaseRow({ classId, node, parentVisible, readOnly }: { classId: strin
         )}
       </div>
       {save.isError && <FormError testId={`${id}-error`} message={t(errorMessageKey(save.error, ERRORS))} />}
+      {progress && progress.items.length > 0 && (
+        <ul data-testid={`${id}-progress`} className="flex flex-col divide-y divide-border rounded-lg border border-border bg-surface text-sm">
+          {progress.items.map((it) => (
+            <li key={it.id} data-testid={`materials-item-${it.id}`} className="flex items-baseline justify-between gap-3 px-3 py-1.5">
+              <span data-testid={`materials-item-${it.id}-title`} dir="auto" className="min-w-0 truncate">
+                {it.title}
+              </span>
+              <span data-testid={`materials-item-${it.id}-done`} className="shrink-0 text-xs text-fg-muted tabular-nums">
+                {t('materials.progress.done', { done: it.done, total: progress.students })}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   )
 }

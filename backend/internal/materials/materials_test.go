@@ -34,6 +34,9 @@ type fixture struct {
 	w     *authztest.World
 	svc   *materials.Service
 	now   *time.Time
+	authn *auth.Service
+	// queries counts the statements the materials service sends.
+	queries *testdb.QueryCounter
 }
 
 func newFixture(t *testing.T) fixture {
@@ -44,8 +47,9 @@ func newFixture(t *testing.T) fixture {
 	reg := authz.NewRegistry(mux, authn)
 	courses.New(api).Routes(reg)
 	now := time.Date(2026, 3, 21, 12, 0, 0, 0, time.UTC)
-	svc := materials.New(api)
-	f := fixture{h: mux, owner: owner, api: api, w: authztest.NewWorld(t, authn, owner), now: &now}
+	counted, queries := testdb.Counting(t, api)
+	svc := materials.New(counted)
+	f := fixture{h: mux, owner: owner, api: api, w: authztest.NewWorld(t, authn, owner), now: &now, authn: authn, queries: queries}
 	f.svc = svc.WithClock(func() time.Time { return *f.now })
 	f.svc.Routes(reg)
 	return f

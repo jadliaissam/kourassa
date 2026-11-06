@@ -14,6 +14,7 @@ import { EmptyState } from '../ui/EmptyState'
 import { SkeletonText } from '../ui/Skeleton'
 import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
+import { memberProgressQuery } from '../workspace/materials-api'
 import { memberDetailsQuery, NOTE_MAX, saveNote, type MemberDetails } from '../workspace/member-details-api'
 import { marksQuery } from '../workspace/participation-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
@@ -23,7 +24,8 @@ import { JustificationsPanel } from './Justifications'
 // The professor's page for one student of a class (M1-T20): identity and
 // profile, attendance with rates, participation (net, history, +/− without a
 // session) and a private note. Grades come with M3. Spec:
-// docs/specs/class-members.md.
+// docs/specs/class-members.md. The released materials the student marked
+// done (M2-T08, docs/specs/materials.md).
 
 const route = getRouteApi('/workspace/$orgId/classes/$classId/students/$memberId')
 
@@ -180,6 +182,7 @@ function Details({ classId, d }: { classId: string; d: MemberDetails }) {
             </ul>
           )}
         </section>
+        <ProgressSection classId={classId} memberId={m.member_id} />
         </div>
       </div>
       <ParticipationModal
@@ -188,6 +191,52 @@ function Details({ classId, d }: { classId: string; d: MemberDetails }) {
         onClose={() => setMarking(null)}
       />
     </>
+  )
+}
+
+/** The released items of the class's course, each done (with its date) or not, and the count. */
+function ProgressSection({ classId, memberId }: { classId: string; memberId: string }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const progress = useQuery(memberProgressQuery(classId, memberId))
+  return (
+    <section data-testid="student-details-progress" aria-labelledby="student-details-progress-title" className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
+      <div data-testid="student-details-progress-head" className="mb-3 flex flex-wrap items-baseline justify-between gap-2">
+        <h2 data-testid="student-details-progress-title" id="student-details-progress-title" className="text-base font-semibold">
+          {t('details.progress')}
+        </h2>
+        {progress.data && progress.data.released > 0 && (
+          <span data-testid="student-details-progress-count" className="text-sm text-fg-muted tabular-nums">
+            {t('details.progressCount', { done: progress.data.done, total: progress.data.released })}
+          </span>
+        )}
+      </div>
+      {progress.isPending ? (
+        <SkeletonText testId="student-details-progress-loading" lines={3} />
+      ) : progress.isError ? (
+        <FormError testId="student-details-progress-error" message={t(errorMessageKey(progress.error))} />
+      ) : progress.data.items.length === 0 ? (
+        <p data-testid="student-details-progress-empty" className="text-sm text-fg-muted">
+          {t('details.progressEmpty')}
+        </p>
+      ) : (
+        <ul data-testid="student-details-progress-items" className="flex flex-col divide-y divide-border">
+          {progress.data.items.map((it) => (
+            <li key={it.id} data-testid={`student-details-progress-${it.id}`} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+              <span data-testid={`student-details-progress-${it.id}-title`} dir="auto" className="min-w-0">
+                {it.title}
+                <span data-testid={`student-details-progress-${it.id}-section`} dir="auto" className="block text-xs text-fg-muted">
+                  {it.section_title}
+                </span>
+              </span>
+              <Badge testId={`student-details-progress-${it.id}-status`} tone={it.done_at ? 'success' : 'neutral'}>
+                {it.done_at ? t('details.progressDone', { date: fmt.date(it.done_at) }) : t('details.progressTodo')}
+              </Badge>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }
 

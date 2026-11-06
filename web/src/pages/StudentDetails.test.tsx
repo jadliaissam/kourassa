@@ -42,6 +42,15 @@ test('identity, attendance with rates, participation and the private note', asyn
       'GET /app/classes/k/participation': () =>
         json(200, { marks: [{ id: 'p0', member_id: 'm1', session_id: null, value: -1, tag: 'phone', note: 'Encore', created_at: '2026-01-14T10:00:00Z' }], next: '' }),
       'GET /app/classes/k/participation/totals': () => json(200, { totals: [] }),
+      'GET /app/classes/k/members/m1/progress': () =>
+        json(200, {
+          released: 2,
+          done: 1,
+          items: [
+            { id: 'i1', section_id: 'a', section_title: 'Intro', kind: 'page', title: 'Bienvenue', done_at: '2026-01-12T10:00:00Z' },
+            { id: 'i2', section_id: 'a', section_title: 'Intro', kind: 'link', title: 'Wikipédia', done_at: null },
+          ],
+        }),
       'POST /app/classes/k/participation': (init) => {
         marks.push(JSON.parse(String(init?.body)))
         return json(201, { mark: { id: 'p1', member_id: 'm1', session_id: null, value: 1, tag: null, note: null, created_at: '2026-01-17T10:00:00Z' } })
@@ -62,6 +71,11 @@ test('identity, attendance with rates, participation and the private note', asyn
   expect(screen.getByTestId('student-details-record-s2-reason')).toHaveTextContent('Motif : Certificat')
   expect(screen.getByTestId('student-details-participation-net')).toHaveTextContent('+1')
   expect(screen.getByTestId('student-details-participation-split')).toHaveTextContent('(+2 / −1)')
+  // The released materials she marked done (M2-T08).
+  expect(await screen.findByTestId('student-details-progress-count')).toHaveTextContent('1 / 2 contenus publiés terminés')
+  expect(screen.getByTestId('student-details-progress-i1-status')).toHaveTextContent('Terminé le')
+  expect(screen.getByTestId('student-details-progress-i2-status')).toHaveTextContent('Pas encore')
+  expect(screen.getByTestId('student-details-progress-i2-section')).toHaveTextContent('Intro')
   // The latest marks, on the page.
   expect(await screen.findByTestId('student-details-mark-p0-text')).toHaveTextContent('Téléphone · Encore')
   expectEveryElementHasTestId(container)

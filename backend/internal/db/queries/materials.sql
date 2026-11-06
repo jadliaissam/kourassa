@@ -76,3 +76,38 @@ JOIN orgs o ON o.id = c.org_id
 JOIN accounts a ON a.id = c.owner_id AND a.org_id IS NULL
 LEFT JOIN org_memberships om ON om.org_id = c.org_id AND om.professor_id = c.owner_id
 WHERE c.id = @class_id AND c.org_id = @org_id;
+
+-- Progress for the professor (M2-T08). Counts come from item_progress and
+-- only count the class's current (active) students.
+
+-- name: ClassActiveStudents :one
+SELECT count(*)::integer AS students FROM class_members
+WHERE class_id = @class_id AND org_id = @org_id AND status = 'active';
+
+-- Every item of the class's course (released or not) with how many of the
+-- class's active students marked it done, in one query.
+-- name: ClassItemProgress :many
+SELECT i.id, i.section_id, i.kind, i.title, count(m.id)::integer AS done
+FROM course_items i
+LEFT JOIN item_progress p ON p.item_id = i.id AND p.class_id = @class_id AND p.org_id = @org_id
+LEFT JOIN class_members m ON m.id = p.member_id AND m.org_id = p.org_id AND m.class_id = p.class_id AND m.status = 'active'
+WHERE i.course_id = @course_id AND i.owner_id = @owner_id
+GROUP BY i.id
+ORDER BY i.section_id, i.position, i.id
+LIMIT 20000;
+
+-- name: ClassMemberID :one
+SELECT id FROM class_members WHERE id = @member_id AND class_id = @class_id AND org_id = @org_id;
+
+-- The released items of the class's course in reading order (a section,
+-- then its chapters), each with when the member marked it done.
+-- name: MemberItemProgress :many
+SELECT i.id, i.section_id, s.title AS section_title, i.kind, i.title, p.done_at
+FROM course_sections s
+LEFT JOIN course_sections ps ON ps.id = s.parent_id AND ps.owner_id = s.owner_id
+JOIN course_items i ON i.section_id = s.id AND i.owner_id = s.owner_id
+LEFT JOIN item_progress p ON p.item_id = i.id AND p.member_id = @member_id AND p.class_id = @class_id AND p.org_id = @org_id
+WHERE s.course_id = @course_id AND s.owner_id = @owner_id
+  AND app_section_visible(@class_id::uuid, @org_id::uuid, s.id, @now::timestamptz)
+ORDER BY COALESCE(ps.position, s.position), COALESCE(ps.id, s.id), s.depth, s.position, s.id, i.position, i.id
+LIMIT 20000;

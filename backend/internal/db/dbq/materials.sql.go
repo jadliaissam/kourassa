@@ -12,6 +12,102 @@ import (
 	"github.com/google/uuid"
 )
 
+const classActiveStudents = `-- name: ClassActiveStudents :one
+
+SELECT count(*)::integer AS students FROM class_members
+WHERE class_id = $1 AND org_id = $2 AND status = 'active'
+`
+
+type ClassActiveStudentsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// Progress for the professor (M2-T08). Counts come from item_progress and
+// only count the class's current (active) students.
+func (q *Queries) ClassActiveStudents(ctx context.Context, arg ClassActiveStudentsParams) (int32, error) {
+	row := q.db.QueryRow(ctx, classActiveStudents, arg.ClassID, arg.OrgID)
+	var students int32
+	err := row.Scan(&students)
+	return students, err
+}
+
+const classItemProgress = `-- name: ClassItemProgress :many
+SELECT i.id, i.section_id, i.kind, i.title, count(m.id)::integer AS done
+FROM course_items i
+LEFT JOIN item_progress p ON p.item_id = i.id AND p.class_id = $1 AND p.org_id = $2
+LEFT JOIN class_members m ON m.id = p.member_id AND m.org_id = p.org_id AND m.class_id = p.class_id AND m.status = 'active'
+WHERE i.course_id = $3 AND i.owner_id = $4
+GROUP BY i.id
+ORDER BY i.section_id, i.position, i.id
+LIMIT 20000
+`
+
+type ClassItemProgressParams struct {
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+	CourseID uuid.UUID
+	OwnerID  uuid.UUID
+}
+
+type ClassItemProgressRow struct {
+	ID        uuid.UUID
+	SectionID uuid.UUID
+	Kind      string
+	Title     string
+	Done      int32
+}
+
+// Every item of the class's course (released or not) with how many of the
+// class's active students marked it done, in one query.
+func (q *Queries) ClassItemProgress(ctx context.Context, arg ClassItemProgressParams) ([]ClassItemProgressRow, error) {
+	rows, err := q.db.Query(ctx, classItemProgress,
+		arg.ClassID,
+		arg.OrgID,
+		arg.CourseID,
+		arg.OwnerID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClassItemProgressRow
+	for rows.Next() {
+		var i ClassItemProgressRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SectionID,
+			&i.Kind,
+			&i.Title,
+			&i.Done,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const classMemberID = `-- name: ClassMemberID :one
+SELECT id FROM class_members WHERE id = $1 AND class_id = $2 AND org_id = $3
+`
+
+type ClassMemberIDParams struct {
+	MemberID uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+}
+
+func (q *Queries) ClassMemberID(ctx context.Context, arg ClassMemberIDParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, classMemberID, arg.MemberID, arg.ClassID, arg.OrgID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const classOutline = `-- name: ClassOutline :many
 
 SELECT s.id, s.parent_id, s.title, s.position, s.depth,
@@ -270,6 +366,72 @@ func (q *Queries) MarkReleased(ctx context.Context, arg MarkReleasedParams) (int
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const memberItemProgress = `-- name: MemberItemProgress :many
+SELECT i.id, i.section_id, s.title AS section_title, i.kind, i.title, p.done_at
+FROM course_sections s
+LEFT JOIN course_sections ps ON ps.id = s.parent_id AND ps.owner_id = s.owner_id
+JOIN course_items i ON i.section_id = s.id AND i.owner_id = s.owner_id
+LEFT JOIN item_progress p ON p.item_id = i.id AND p.member_id = $1 AND p.class_id = $2 AND p.org_id = $3
+WHERE s.course_id = $4 AND s.owner_id = $5
+  AND app_section_visible($2::uuid, $3::uuid, s.id, $6::timestamptz)
+ORDER BY COALESCE(ps.position, s.position), COALESCE(ps.id, s.id), s.depth, s.position, s.id, i.position, i.id
+LIMIT 20000
+`
+
+type MemberItemProgressParams struct {
+	MemberID uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+	CourseID uuid.UUID
+	OwnerID  uuid.UUID
+	Now      time.Time
+}
+
+type MemberItemProgressRow struct {
+	ID           uuid.UUID
+	SectionID    uuid.UUID
+	SectionTitle string
+	Kind         string
+	Title        string
+	DoneAt       *time.Time
+}
+
+// The released items of the class's course in reading order (a section,
+// then its chapters), each with when the member marked it done.
+func (q *Queries) MemberItemProgress(ctx context.Context, arg MemberItemProgressParams) ([]MemberItemProgressRow, error) {
+	rows, err := q.db.Query(ctx, memberItemProgress,
+		arg.MemberID,
+		arg.ClassID,
+		arg.OrgID,
+		arg.CourseID,
+		arg.OwnerID,
+		arg.Now,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MemberItemProgressRow
+	for rows.Next() {
+		var i MemberItemProgressRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SectionID,
+			&i.SectionTitle,
+			&i.Kind,
+			&i.Title,
+			&i.DoneAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const myProgress = `-- name: MyProgress :many

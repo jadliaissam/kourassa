@@ -6,7 +6,8 @@ test.beforeAll(requireAdminEnv)
 // The student materials reader (M2-T07): the professor releases a section on
 // the class's Materials tab; the student, on the class page, sees it appear
 // without a reload, reads its page and marks it done. The professor and the
-// student's verification code come from the mail catcher.
+// student's verification code come from the mail catcher. The professor then
+// sees the progress (M2-T08).
 test('a released section reaches the student live, who reads it and marks it done', async ({ page, browser }) => {
   test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir)')
 
@@ -76,4 +77,13 @@ test('a released section reaches the student live, who reads it and marks it don
   await expect(student.getByTestId(`student-materials-section-${section}-progress`)).toHaveText('1/1 terminés')
   await student.reload()
   await expect(student.getByTestId(`student-item-${item}-done`)).toHaveAttribute('aria-pressed', 'true')
+
+  // The professor sees it (M2-T08): the item's count on the Materials tab,
+  // and the student's progress on their page.
+  await prof.reload()
+  await expect(prof.getByTestId(`materials-item-${item}-done`)).toHaveText('1 / 1 terminé')
+  const members = (await (await prof.request.get(`/app/classes/${cls.id}/members`)).json()) as { members: { id: string }[] }
+  await prof.goto(`/workspace/${orgId}/classes/${cls.id}/students/${members.members[0]!.id}`)
+  await expect(prof.getByTestId('student-details-progress-count')).toHaveText('1 / 1 contenus publiés terminés')
+  await expect(prof.getByTestId(`student-details-progress-${item}-status`)).toContainText('Terminé le')
 })

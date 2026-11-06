@@ -47,3 +47,34 @@ Code: `backend/internal/materials` (routes and the sweeper task `materials.relea
   - hiding (`content.hidden`), refusals, access, a read-only class, the releasing classes.
 - `internal/files/course_files_test.go`: a member gets `404` while the file's section is hidden, then reads it once it is released.
 - `web/src/pages/ClassMaterials.test.tsx`.
+
+# Progress for the professor (M2-T08)
+
+Code: `backend/internal/materials/progress.go`, queries `materials.sql` (no migration); web `web/src/pages/ClassMaterials.tsx`, `web/src/pages/StudentDetailsPage.tsx`, `web/src/workspace/materials-api.ts`.
+
+## Data
+- Read from `item_progress` (M2-T07): one row per student and item marked done. Nothing new is stored.
+- **Who counts:** the class's current students, i.e. members with status `active`. A removed or pending member's rows stay but are not counted on the Materials tab.
+
+## API (Professor, owner of the class)
+| Route | Behaviour |
+|---|---|
+| `GET /app/classes/{id}/progress` | `{students, items: [{id, section_id, kind, title, done}]}`: the number of active students and **every** item of the class's course, hidden ones too, with how many of those students marked it done. |
+| `GET /app/classes/{id}/members/{memberId}/progress` | `{released, done, items: [{id, section_id, section_title, kind, title, done_at}]}`: the items the students see now (`app_section_visible`) in reading order, each with when this member marked it done (`null` if not), the number released and the number done among them. A member of any status (a removed student keeps their history). Progress on items now hidden is neither listed nor counted. |
+
+- Both use `classes.Owned`: another professor, in the same org or another, gets `404`; a student gets `403`. An unknown member or a member of another class gets `404`.
+- Reads only, so no audit entry.
+- **No N+1:** the class counts are two queries (the active students, then the items with a grouped count). The student's part is one membership check and one query. The number of queries does not depend on the number of items or students. Each list is capped at 20,000 rows, the same limit as the student reader.
+
+## Web
+- **Supports tab:** under each section and chapter, its items, each with "{done} / {students} terminé". A line under the hint says what the count means. The release settings show even if the counts fail to load.
+- **The student's page** (M1-T20) has a "Supports" section: "{done} / {released} contenus publiés terminés", then each released item with its section and a badge, "Terminé le {date}" or "Pas encore". If nothing is released yet, a short line says so.
+
+## Tests
+- `internal/materials/progress_test.go` `TestProgress` covers:
+  - the counts against a direct `item_progress` count, with a removed member not counted and a done item that is now hidden;
+  - the student's released items in reading order;
+  - the same number of queries after adding sections, items, students and progress. `testdb.Counting` gives a pool whose statements a pgx `QueryTracer` counts;
+  - access: another org's professor, a same-org professor, a student, an unknown member, a member of another class.
+- `web/src/pages/ClassMaterials.test.tsx` and `StudentDetails.test.tsx`.
+- `e2e/tests/materials.spec.ts`: after the student marks the page done, the professor sees "1 / 1" on the Supports tab and on the student's page.

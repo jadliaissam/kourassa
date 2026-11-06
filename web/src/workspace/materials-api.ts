@@ -39,3 +39,52 @@ export async function setRelease(qc: QueryClient, classId: string, sectionId: st
   })
   await qc.invalidateQueries({ queryKey: materialsKey(classId) })
 }
+
+// Progress for the professor (M2-T08): item_progress counted over the
+// class's current students, and one student's done items among the released
+// ones.
+
+export type ItemKind = 'page' | 'file' | 'video' | 'link'
+
+export interface ItemCount {
+  id: string
+  section_id: string
+  kind: ItemKind
+  title: string
+  /** How many of the class's active students marked it done. */
+  done: number
+}
+
+export interface ClassProgress {
+  students: number
+  items: ItemCount[]
+}
+
+export const classProgressQuery = (classId: string) =>
+  queryOptions({
+    queryKey: ['classes', 'progress', classId] as const,
+    queryFn: async ({ signal }) => await api.get<ClassProgress>(`/app/classes/${encodeURIComponent(classId)}/progress`, { signal }),
+  })
+
+export interface MemberItem {
+  id: string
+  section_id: string
+  section_title: string
+  kind: ItemKind
+  title: string
+  done_at: string | null
+}
+
+export interface MemberProgress {
+  /** Released items (what the students see now). */
+  released: number
+  done: number
+  items: MemberItem[]
+}
+
+export const memberProgressQuery = (classId: string, memberId: string) =>
+  queryOptions({
+    queryKey: ['classes', 'progress', classId, 'members', memberId] as const,
+    queryFn: async ({ signal }) =>
+      await api.get<MemberProgress>(`/app/classes/${encodeURIComponent(classId)}/members/${encodeURIComponent(memberId)}/progress`, { signal }),
+  })

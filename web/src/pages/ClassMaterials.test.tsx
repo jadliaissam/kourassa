@@ -31,6 +31,15 @@ function backend() {
       'GET /app/classes/k': () => json(200, { class: CLASS }),
       'GET /app/classes/k/groups': () => json(200, { groups: [] }),
       'GET /app/classes/k/materials': () => json(200, { course_id: 'c1', sections: tree() }),
+      'GET /app/classes/k/progress': () =>
+        json(200, {
+          students: 30,
+          items: [
+            { id: 'i1', section_id: 'a', kind: 'page', title: 'Bienvenue', done: 12 },
+            { id: 'i2', section_id: 'a', kind: 'link', title: 'Wikipédia', done: 0 },
+            { id: 'i3', section_id: 'a1', kind: 'video', title: 'Cours 1', done: 3 },
+          ],
+        }),
       'PUT /app/classes/k/materials/*': (init, url) => {
         const b = JSON.parse(String(init!.body)) as { mode: ReleaseMode; opens_at?: string }
         const id = url.pathname.split('/').pop()!
@@ -46,6 +55,10 @@ test('the Materials tab: a chapter waits for its section; visible now; a date in
   const { container } = renderApp('/workspace/org-a/classes/k?tab=materials')
   expect(await screen.findByTestId('materials-node-a-status')).toHaveTextContent('Masqué')
   expect(screen.getByTestId('materials-node-a1-status')).toHaveTextContent('Masqué (section masquée)')
+  // Each item's done count among the class's current students (M2-T08).
+  expect(await screen.findByTestId('materials-item-i1-done')).toHaveTextContent('12 / 30 terminé')
+  expect(screen.getByTestId('materials-item-i2-done')).toHaveTextContent('0 / 30 terminé')
+  expect(screen.getByTestId('materials-node-a1-progress')).toHaveTextContent('Cours 1')
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 
