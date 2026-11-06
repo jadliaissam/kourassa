@@ -875,7 +875,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Scope: per-item completion counts on the class Materials tab; per-student progress section on the student class details page.
 - Accept: counts match `item_progress`; no N+1 (query count test).
 
-**M2-T09 Copy sections between courses** · Depends: T04
+🔄 **M2-T09 Copy sections between courses** · Depends: T04 — done locally 2026-11-06, deploy pending
 - Scope:
   - Pick a source course (own courses) → select sections and chapters → deep copy into the target course.
   - Files are re-referenced (`ref_count`++); release settings are not copied (they belong to classes).
