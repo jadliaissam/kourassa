@@ -1,11 +1,15 @@
 -- Course items (M2-T03). Owner RLS backs the owner_id filter every query
 -- carries.
 
--- A section's items in order, without the page bodies.
+-- A section's items in order, without the page bodies; a file item with its
+-- file's name, type and size.
 -- name: ListItems :many
-SELECT id, section_id, kind, title, url, position, updated_at FROM course_items
-WHERE section_id = @section_id AND course_id = @course_id AND owner_id = @owner_id
-ORDER BY position, id
+SELECT i.id, i.section_id, i.kind, i.title, i.url, i.file_id, i.position, i.updated_at,
+       f.name AS file_name, f.mime AS file_mime, f.size AS file_size
+FROM course_items i
+LEFT JOIN files f ON f.id = i.file_id AND f.org_id IS NULL AND f.owner_id = i.owner_id
+WHERE i.section_id = @section_id AND i.course_id = @course_id AND i.owner_id = @owner_id
+ORDER BY i.position, i.id
 LIMIT 200;
 
 -- The number of items per section of a course (the outline's counts).
@@ -24,8 +28,8 @@ SELECT * FROM course_items WHERE id = @id AND course_id = @course_id AND owner_i
 SELECT count(*)::integer FROM course_items WHERE section_id = @section_id AND course_id = @course_id AND owner_id = @owner_id;
 
 -- name: CreateItem :one
-INSERT INTO course_items (id, course_id, owner_id, section_id, kind, title, body_md, url, position)
-VALUES (@id, @course_id, @owner_id, @section_id, @kind, @title, @body_md, sqlc.narg(url), @position)
+INSERT INTO course_items (id, course_id, owner_id, section_id, kind, title, body_md, url, file_id, position)
+VALUES (@id, @course_id, @owner_id, @section_id, @kind, @title, @body_md, sqlc.narg(url), sqlc.narg(file_id), @position)
 RETURNING *;
 
 -- name: UpdateItem :one

@@ -24,6 +24,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 )
 
@@ -39,11 +40,18 @@ var Languages = []string{"fr", "ar", "en"}
 
 // Service serves the course routes on the request pool.
 type Service struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	files *files.Service // course files (M2-T04); nil: refused
 }
 
 // New returns a Service on pool, the request pool.
 func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
+
+// WithFiles gives the service the files service for course files (M2-T04).
+func (s *Service) WithFiles(fs *files.Service) *Service {
+	s.files = fs
+	return s
+}
 
 // Routes registers the professor's course routes.
 func (s *Service) Routes(reg *authz.Registry) {
@@ -54,6 +62,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PUT /app/courses/{id}/syllabus", authz.Professor, s.run(authz.Update, s.setSyllabus))
 	s.sectionRoutes(reg)
 	s.itemRoutes(reg)
+	s.fileRoutes(reg)
 }
 
 // View is a course as the API returns it.

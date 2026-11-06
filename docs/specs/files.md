@@ -86,3 +86,16 @@ The API needs the four `S3_*` values; the browser talks to the storage directly,
 
 ## Justifications (M1-T21)
 Purpose `justification`: a student's absence justification (PDF, PNG, JPG, WebP; 5 MB at most), in the active org. Read by the student who uploaded it and by the professor who owns the class of the justification that references it (checked in `HandleDownload` through `absence_justifications`); never by the org's other professors or the platform admin. See `docs/specs/attendance.md` (Absence justifications).
+
+## Course files (M2-T04)
+- Purpose `course_file`: **professor-owned** (`owner_kind = professor`, no org, object key `professors/{owner}/{id}`). A course uses it as a file item, or as an image in a page or the syllabus. They count in the professor's usage (the admin home and `GET /app/admin/files/usage`) once checked in.
+- `course_files (course_id, owner_id, file_id)` (migration 00037, owner RLS) links a file to each course that uses it. `files.ref_count` counts those links, so a section copied to another course (M2-T09) shares the object.
+- **Upload** (courses routes, not `POST /app/files`):
+  1. `POST /app/courses/{id}/files {name, size, image?}` → `201 {file, upload}`. The limits are the env ones (`UPLOAD_MAX_BYTES`, `UPLOAD_TYPES`); an image takes the raster types and 10 MB.
+  2. The browser sends the bytes to the bucket.
+  3. `POST /app/courses/{id}/files/{fid}/confirm` → `200 {file}`. It checks the object (size and type as signed; `409 upload_missing` / `upload_mismatch`), marks it uploaded and links it to the course once (`ref_count + 1`, audit `course.file_added` `{file, bytes}`). It is idempotent, and an impersonation is refused.
+- **Download** `GET /app/files/{id}` is allowed for:
+  - the owner;
+  - a **student who is an active member of a class of a course that uses the file**, in their active org. Professor files are invisible to students under RLS, so `app_course_file_for_student(file, account, org)` (SECURITY DEFINER, uploaded course files only) decides, and the API presigns from its row.
+  - Anyone else gets `404`: another professor, a student outside the class, a removed member, another org's student. From M2-T06 the release settings narrow the students' access.
+- Tests: `internal/files/course_files_test.go` `TestCourseFiles` covers sign, confirm before and after the upload, idempotence and the reference count, image types, file items, the readers (the owner and a member get a presigned URL; an outsider, another professor and a removed member get 404), and the usage.

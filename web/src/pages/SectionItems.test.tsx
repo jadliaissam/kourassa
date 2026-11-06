@@ -21,8 +21,27 @@ function backend() {
       'GET /app/courses/c1': () => json(200, { course: COURSE }),
       'GET /app/courses/c1/sections': () => json(200, { sections: [{ ...SECTION, items: items.length }] }),
       'GET /app/courses/c1/sections/s1/items': () => json(200, { items: [...items].sort((a, b) => a.position - b.position) }),
+      'POST /app/courses/c1/files': (init) => {
+        const b = JSON.parse(String(init!.body)) as { name: string; size: number; image?: boolean }
+        const id = b.image ? 'img1' : 'f1'
+        return json(201, {
+          file: { id, purpose: 'course_file', name: b.name, mime: b.image ? 'image/png' : 'application/pdf', size: b.size, url: `/app/files/${id}`, created_at: '' },
+          upload: { method: 'PUT', url: `https://bucket.example/kourassa-files/professors/p/${id}`, headers: {}, expires_at: '' },
+        })
+      },
+      'PUT /kourassa-files/professors/p/*': () => new Response(null, { status: 200 }),
+      'POST /app/courses/c1/files/*/confirm': (_init, url) => {
+        const id = url.pathname.split('/')[5]!
+        return json(200, { file: { id, purpose: 'course_file', name: 'x', mime: 'application/pdf', size: 2048, url: `/app/files/${id}`, created_at: '' } })
+      },
       'POST /app/courses/c1/sections/s1/items': (init) => {
-        const b = JSON.parse(String(init!.body)) as { kind: 'page' | 'link'; title: string; url?: string }
+        const b = JSON.parse(String(init!.body)) as { kind: 'page' | 'link' | 'file'; title: string; url?: string; file_id?: string }
+        if (b.kind === 'file') {
+          const item: Item = { id: `i${++n}`, section_id: 's1', kind: 'file', title: b.title, url: null, position: items.length, updated_at: '',
+            file: { id: b.file_id!, name: 'cours.pdf', mime: 'application/pdf', size: 2048, url: `/app/files/${b.file_id}` } }
+          items.push(item)
+          return json(201, { item })
+        }
         if (b.kind === 'link' && !/^https?:\/\/./.test(b.url ?? '')) return apiError(400, 'invalid_url')
         const item: Item = { id: `i${++n}`, section_id: 's1', kind: b.kind, title: b.title, url: b.url ?? null, position: items.length, updated_at: '' }
         items.push(item)
@@ -99,4 +118,36 @@ test("a page's editor: the title and the Markdown with its preview, saved in pla
   fireEvent.click(screen.getByTestId('item-save'))
   expect(await screen.findByText('Page enregistrée.')).toBeInTheDocument()
   expect(JSON.parse(String(calls('PUT /app/courses/c1/items/i1')[0]![1]!.body))).toEqual({ title: 'Tri fusion', body_md: '## Principe\n\nDiviser pour régner.' })
+})
+
+test('a file item: the file uploaded (signed, sent, confirmed) then the item; it downloads in a new tab', async () => {
+  const { calls } = backend()
+  renderApp('/workspace/org-a/courses/c1')
+  fireEvent.click(await screen.findByTestId('outline-item-s1-content'))
+  fireEvent.click(await screen.findByTestId('items-s1-add-file'))
+  const file = new File(['%PDF'], 'Chapitre 1.pdf', { type: 'application/pdf' })
+  fireEvent.change(screen.getByTestId('items-s1-add-file-input'), { target: { files: [file] } })
+  expect(screen.getByTestId('items-s1-add-title')).toHaveValue('Chapitre 1')
+  fireEvent.click(screen.getByTestId('items-s1-add-submit'))
+  const open = await screen.findByTestId('item-i1-open')
+  expect(open).toHaveAttribute('href', '/app/files/f1')
+  expect(open).toHaveAttribute('rel', 'noopener noreferrer')
+  expect(screen.getByTestId('item-i1-size')).toHaveTextContent('2 Ko')
+  expect(calls('POST /app/courses/c1/files/f1/confirm')).toHaveLength(1)
+  expect(JSON.parse(String(calls('POST /app/courses/c1/sections/s1/items')[0]![1]!.body))).toEqual({ kind: 'file', title: 'Chapitre 1', file_id: 'f1' })
+})
+
+test("the editor's image button uploads an image and inserts it as Markdown", async () => {
+  backend()
+  renderApp('/workspace/org-a/courses/c1')
+  fireEvent.click(await screen.findByTestId('outline-item-s1-content'))
+  fireEvent.click(await screen.findByTestId('items-s1-add-page'))
+  fireEvent.change(screen.getByTestId('items-s1-add-title'), { target: { value: 'Tri' } })
+  fireEvent.click(screen.getByTestId('items-s1-add-submit'))
+  fireEvent.click(await screen.findByTestId('item-i1-open'))
+  const body = await screen.findByTestId('item-body')
+  fireEvent.change(body, { target: { value: 'Avant' } })
+  const image = new File(['png'], 'schéma [tri].png', { type: 'image/png' })
+  fireEvent.change(screen.getByTestId('item-body-image-input'), { target: { files: [image] } })
+  await waitFor(() => expect(body).toHaveValue('Avant\n\n![schéma tri](/app/files/img1)'))
 })

@@ -89,9 +89,9 @@ func (q *Queries) CountSectionItems(ctx context.Context, arg CountSectionItemsPa
 }
 
 const createItem = `-- name: CreateItem :one
-INSERT INTO course_items (id, course_id, owner_id, section_id, kind, title, body_md, url, position)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-RETURNING id, course_id, owner_id, section_id, kind, title, body_md, url, position, created_at, updated_at
+INSERT INTO course_items (id, course_id, owner_id, section_id, kind, title, body_md, url, file_id, position)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+RETURNING id, course_id, owner_id, section_id, kind, title, body_md, url, position, created_at, updated_at, file_id
 `
 
 type CreateItemParams struct {
@@ -103,6 +103,7 @@ type CreateItemParams struct {
 	Title     string
 	BodyMd    string
 	Url       *string
+	FileID    *uuid.UUID
 	Position  int32
 }
 
@@ -116,6 +117,7 @@ func (q *Queries) CreateItem(ctx context.Context, arg CreateItemParams) (CourseI
 		arg.Title,
 		arg.BodyMd,
 		arg.Url,
+		arg.FileID,
 		arg.Position,
 	)
 	var i CourseItem
@@ -131,6 +133,7 @@ func (q *Queries) CreateItem(ctx context.Context, arg CreateItemParams) (CourseI
 		&i.Position,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FileID,
 	)
 	return i, err
 }
@@ -159,7 +162,7 @@ func (q *Queries) DeleteItem(ctx context.Context, arg DeleteItemParams) (DeleteI
 }
 
 const getItem = `-- name: GetItem :one
-SELECT id, course_id, owner_id, section_id, kind, title, body_md, url, position, created_at, updated_at FROM course_items WHERE id = $1 AND course_id = $2 AND owner_id = $3
+SELECT id, course_id, owner_id, section_id, kind, title, body_md, url, position, created_at, updated_at, file_id FROM course_items WHERE id = $1 AND course_id = $2 AND owner_id = $3
 `
 
 type GetItemParams struct {
@@ -183,12 +186,13 @@ func (q *Queries) GetItem(ctx context.Context, arg GetItemParams) (CourseItem, e
 		&i.Position,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FileID,
 	)
 	return i, err
 }
 
 const getItemForUpdate = `-- name: GetItemForUpdate :one
-SELECT id, course_id, owner_id, section_id, kind, title, body_md, url, position, created_at, updated_at FROM course_items WHERE id = $1 AND course_id = $2 AND owner_id = $3 FOR UPDATE
+SELECT id, course_id, owner_id, section_id, kind, title, body_md, url, position, created_at, updated_at, file_id FROM course_items WHERE id = $1 AND course_id = $2 AND owner_id = $3 FOR UPDATE
 `
 
 type GetItemForUpdateParams struct {
@@ -212,15 +216,19 @@ func (q *Queries) GetItemForUpdate(ctx context.Context, arg GetItemForUpdatePara
 		&i.Position,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FileID,
 	)
 	return i, err
 }
 
 const listItems = `-- name: ListItems :many
 
-SELECT id, section_id, kind, title, url, position, updated_at FROM course_items
-WHERE section_id = $1 AND course_id = $2 AND owner_id = $3
-ORDER BY position, id
+SELECT i.id, i.section_id, i.kind, i.title, i.url, i.file_id, i.position, i.updated_at,
+       f.name AS file_name, f.mime AS file_mime, f.size AS file_size
+FROM course_items i
+LEFT JOIN files f ON f.id = i.file_id AND f.org_id IS NULL AND f.owner_id = i.owner_id
+WHERE i.section_id = $1 AND i.course_id = $2 AND i.owner_id = $3
+ORDER BY i.position, i.id
 LIMIT 200
 `
 
@@ -236,13 +244,18 @@ type ListItemsRow struct {
 	Kind      string
 	Title     string
 	Url       *string
+	FileID    *uuid.UUID
 	Position  int32
 	UpdatedAt time.Time
+	FileName  *string
+	FileMime  *string
+	FileSize  *int64
 }
 
 // Course items (M2-T03). Owner RLS backs the owner_id filter every query
 // carries.
-// A section's items in order, without the page bodies.
+// A section's items in order, without the page bodies; a file item with its
+// file's name, type and size.
 func (q *Queries) ListItems(ctx context.Context, arg ListItemsParams) ([]ListItemsRow, error) {
 	rows, err := q.db.Query(ctx, listItems, arg.SectionID, arg.CourseID, arg.OwnerID)
 	if err != nil {
@@ -258,8 +271,12 @@ func (q *Queries) ListItems(ctx context.Context, arg ListItemsParams) ([]ListIte
 			&i.Kind,
 			&i.Title,
 			&i.Url,
+			&i.FileID,
 			&i.Position,
 			&i.UpdatedAt,
+			&i.FileName,
+			&i.FileMime,
+			&i.FileSize,
 		); err != nil {
 			return nil, err
 		}
@@ -324,7 +341,7 @@ func (q *Queries) SectionItemIDs(ctx context.Context, arg SectionItemIDsParams) 
 const updateItem = `-- name: UpdateItem :one
 UPDATE course_items SET title = $1, body_md = $2, url = $3, updated_at = now()
 WHERE id = $4 AND course_id = $5 AND owner_id = $6
-RETURNING id, course_id, owner_id, section_id, kind, title, body_md, url, position, created_at, updated_at
+RETURNING id, course_id, owner_id, section_id, kind, title, body_md, url, position, created_at, updated_at, file_id
 `
 
 type UpdateItemParams struct {
@@ -358,6 +375,7 @@ func (q *Queries) UpdateItem(ctx context.Context, arg UpdateItemParams) (CourseI
 		&i.Position,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.FileID,
 	)
 	return i, err
 }

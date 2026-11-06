@@ -3,7 +3,9 @@
 // with React.lazy, never from the app shell.
 import { useRef, useState } from 'react'
 import { useI18n } from '../i18n/i18n-context'
+import { FormError } from '../admin/period-ui'
 import { Button } from '../ui/Button'
+import { Icon } from '../ui/Icon'
 import { Textarea } from '../ui/Textarea'
 import { applyEdit, type EditKind } from './edit'
 import { PROSE } from './prose'
@@ -18,12 +20,45 @@ interface MarkdownEditorProps {
   value: string
   maxLength: number
   onChange: (value: string) => void
+  /**
+   * Uploads an image and resolves to its URL (M2-T04): the toolbar then has
+   * an image button, which inserts ![name](url) at the cursor. Rejects with
+   * the message to show.
+   */
+  onImage?: (file: File) => Promise<string>
+  /** The message for a failed image upload. */
+  imageError?: (err: unknown) => string
 }
 
-export default function MarkdownEditor({ testId, label, hint, error, value, maxLength, onChange }: MarkdownEditorProps) {
+export default function MarkdownEditor({ testId, label, hint, error, value, maxLength, onChange, onImage, imageError }: MarkdownEditorProps) {
   const { t } = useI18n()
   const area = useRef<HTMLTextAreaElement>(null)
   const [previewing, setPreviewing] = useState(false)
+  const picker = useRef<HTMLInputElement>(null)
+  const [uploading, setUploading] = useState(false)
+  const [imageFailed, setImageFailed] = useState<string | null>(null)
+  const insertImage = async (file: File) => {
+    if (!onImage) return
+    const el = area.current
+    const at = el ? el.selectionEnd : value.length
+    setUploading(true)
+    setImageFailed(null)
+    try {
+      const url = await onImage(file)
+      const alt = file.name.replace(/\.[^.]+$/, '').replace(/[[\]\\\r\n]/g, '')
+      const md = `![${alt}](${url})`
+      // A block of its own: blank lines around it unless at an edge.
+      const before = value.slice(0, at)
+      const after = value.slice(at)
+      const lead = before === '' || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n'
+      const trail = after === '' || after.startsWith('\n\n') ? '' : after.startsWith('\n') ? '\n' : '\n\n'
+      onChange(before + lead + md + trail + after)
+    } catch (err) {
+      setImageFailed(imageError ? imageError(err) : String(err))
+    } finally {
+      setUploading(false)
+    }
+  }
   const edit = (kind: EditKind) => {
     const el = area.current
     if (!el) return
@@ -50,11 +85,44 @@ export default function MarkdownEditor({ testId, label, hint, error, value, maxL
             </span>
           </Button>
         ))}
+        {onImage && (
+          <>
+            <Button
+              testId={`${testId}-image`}
+              variant="ghost"
+              size="sm"
+              aria-label={t('markdown.image')}
+              title={t('markdown.image')}
+              loading={uploading}
+              onClick={() => picker.current?.click()}
+            >
+              <Icon testId={`${testId}-image-icon`} name="image" className="size-4" />
+            </Button>
+            <input
+              ref={picker}
+              data-testid={`${testId}-image-input`}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              hidden
+              onChange={(e) => {
+                const f = e.target.files?.[0]
+                e.target.value = ''
+                if (f) void insertImage(f)
+              }}
+            />
+          </>
+        )}
         {/* Small screens: one pane at a time; large ones show both side by side. */}
         <Button testId={`${testId}-toggle`} variant="secondary" size="sm" className="ms-auto lg:hidden" aria-pressed={previewing} onClick={() => setPreviewing((p) => !p)}>
           {previewing ? t('markdown.write') : t('markdown.preview')}
         </Button>
       </div>
+      {uploading && (
+        <p data-testid={`${testId}-image-uploading`} role="status" className="text-sm text-fg-muted">
+          {t('markdown.imageUploading')}
+        </p>
+      )}
+      {imageFailed && <FormError testId={`${testId}-image-error`} message={imageFailed} />}
       <div data-testid={`${testId}-panes`} className="grid gap-4 lg:grid-cols-2">
         <div data-testid={`${testId}-write`} className={previewing ? 'hidden lg:block' : undefined}>
           <Textarea

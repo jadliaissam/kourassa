@@ -2,10 +2,20 @@
 // internal/courses/items.go, docs/specs/courses.md).
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
+import { sendToBucket, type FileView, type Presigned } from '../api/files'
 import type { MessageKey } from '../i18n/messages'
 import { sectionsKey } from './sections-api'
 
-export type ItemKind = 'page' | 'link'
+export type ItemKind = 'page' | 'link' | 'file'
+
+/** A file item's file (M2-T04); url is the download route. */
+export interface ItemFile {
+  id: string
+  name: string
+  mime: string
+  size: number
+  url: string
+}
 
 export interface Item {
   id: string
@@ -17,6 +27,7 @@ export interface Item {
   updated_at: string
   /** A page's Markdown: on one item's answers, not in the list. */
   body_md?: string
+  file?: ItemFile
 }
 
 /** The longest page, in characters (the server's limit). */
@@ -82,4 +93,33 @@ export const ITEM_ERRORS: Partial<Record<string, MessageKey>> = {
   too_many: 'items.error.tooMany',
   invalid_order: 'items.error.order',
   not_found: 'items.error.gone',
+  invalid_file: 'items.error.file',
+  file_too_large: 'items.error.fileTooLarge',
+  type_not_allowed: 'items.error.fileType',
+  upload_refused: 'items.error.upload',
+  upload_missing: 'items.error.upload',
+  files_not_configured: 'items.error.noStorage',
+}
+
+/**
+ * Uploads a course file (M2-T04): signs it for the course, sends the bytes to
+ * the bucket, confirms it (checked, linked to the course). An image (for a
+ * page) takes the raster types and 10 MB.
+ */
+export async function uploadCourseFile(courseId: string, file: File, image = false): Promise<FileView> {
+  const { file: created, upload } = await api.post<{ file: FileView; upload: Presigned }>(`${course(courseId)}/files`, { name: file.name, size: file.size, image })
+  await sendToBucket(upload, file)
+  return (await api.post<{ file: FileView }>(`${course(courseId)}/files/${encodeURIComponent(created.id)}/confirm`)).file
+}
+
+/** A file item: the file uploaded and confirmed, then the item. */
+export async function createFileItem(qc: QueryClient, courseId: string, sectionId: string, title: string, file: File) {
+  const uploaded = await uploadCourseFile(courseId, file)
+  const { item } = await api.post<{ item: Item }>(`${course(courseId)}/sections/${encodeURIComponent(sectionId)}/items`, {
+    kind: 'file',
+    title,
+    file_id: uploaded.id,
+  })
+  await refresh(qc, courseId, sectionId)
+  return item
 }

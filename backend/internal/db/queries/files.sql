@@ -44,3 +44,19 @@ WHERE org_id IS NULL AND uploaded_at IS NOT NULL
 GROUP BY owner_id
 ORDER BY bytes DESC, owner_id
 LIMIT 1000;
+
+-- A professor file's upload check (M2-T04): the first time only.
+-- name: MarkProfessorFileUploaded :exec
+UPDATE files SET uploaded_at = coalesce(uploaded_at, now())
+WHERE id = @id AND org_id IS NULL AND owner_id = @owner_id;
+
+-- name: AddProfessorFileRef :execrows
+UPDATE files SET ref_count = ref_count + @delta::integer
+WHERE id = @id AND org_id IS NULL AND owner_id = @owner_id AND uploaded_at IS NOT NULL;
+
+-- An uploaded course file as a student may read it (SECURITY DEFINER,
+-- migration 00037: the function checks the membership).
+-- name: CourseFileForStudent :one
+SELECT d.object_key::text AS object_key, d.name::text AS name, d.mime::text AS mime
+FROM app_course_file_for_student(@file_id::uuid, @account_id::uuid, @org_id::uuid) AS d (object_key, name, mime, uploaded_at)
+WHERE d.uploaded_at IS NOT NULL;

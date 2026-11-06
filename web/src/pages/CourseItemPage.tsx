@@ -14,7 +14,7 @@ import { EmptyState } from '../ui/EmptyState'
 import { Input } from '../ui/Input'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
-import { ITEM_ERRORS, itemQuery, PAGE_MAX, updateItem, type Item } from '../workspace/items-api'
+import { ITEM_ERRORS, itemQuery, PAGE_MAX, updateItem, uploadCourseFile, type Item } from '../workspace/items-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 
 const MarkdownEditor = lazy(() => import('../markdown/MarkdownEditor'))
@@ -76,7 +76,15 @@ function PageEditor({ courseId, item }: { courseId: string; item: Item }) {
       <form data-testid="item-form" onSubmit={submit} className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
         <Input testId="item-title" label={t('items.pageTitle')} value={title} maxLength={200} required onChange={(e) => setTitle(e.target.value)} />
         <Suspense fallback={<SkeletonText testId="item-editor-loading" lines={8} />}>
-          <MarkdownEditor testId="item-body" label={t('items.body')} value={body} maxLength={PAGE_MAX} onChange={setBody} />
+          <MarkdownEditor
+            testId="item-body"
+            label={t('items.body')}
+            value={body}
+            maxLength={PAGE_MAX}
+            onChange={setBody}
+            onImage={async (file) => (await uploadCourseFile(courseId, file, true)).url}
+            imageError={(err) => t(errorMessageKey(err, ITEM_ERRORS))}
+          />
         </Suspense>
         {save.isError && <FormError testId="item-save-error" message={t(errorMessageKey(save.error, ITEM_ERRORS))} />}
         <div data-testid="item-actions" className="flex justify-end gap-2">

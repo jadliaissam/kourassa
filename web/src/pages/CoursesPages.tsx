@@ -20,6 +20,7 @@ import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { CourseOutline } from './CourseOutline'
+import { ITEM_ERRORS, uploadCourseFile } from '../workspace/items-api'
 import {
   COURSE_LANGUAGES,
   courseError,
@@ -327,6 +328,8 @@ function SyllabusCard({ course }: { course: Course }) {
           maxLength={SYLLABUS_MAX}
           error={save.isError ? t(errorMessageKey(save.error, { invalid_syllabus: 'syllabus.error' })) : undefined}
           onChange={setDraft}
+          onImage={async (file) => (await uploadCourseFile(course.id, file, true)).url}
+          imageError={(err) => t(errorMessageKey(err, ITEM_ERRORS))}
         />
       </Suspense>
       <div data-testid="syllabus-actions" className="flex justify-end gap-2">

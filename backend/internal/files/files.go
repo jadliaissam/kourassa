@@ -57,7 +57,15 @@ const (
 	// it and the professor who owns the class it was submitted to, nobody
 	// else (not the org's other professors, not the platform admin).
 	PurposeJustification = "justification"
+	// PurposeCourseFile is a professor's course file (M2-T04): a file item
+	// or an image in a page. Professor-owned (no org); readable by the
+	// owner and by the active members of a class of a course that uses it
+	// (course_files).
+	PurposeCourseFile = "course_file"
 )
+
+// ImageMaxBytes caps an image inserted in a page (M2-T04).
+const ImageMaxBytes = 10 << 20
 
 const (
 	// LogoMaxBytes caps a logo whatever the org's limit.
@@ -192,6 +200,43 @@ type View struct {
 // ViewOf returns the API view of f.
 func ViewOf(f dbq.File) View {
 	return View{ID: f.ID, Purpose: f.Purpose, Name: f.Name, Mime: f.Mime, Size: f.Size, URL: "/app/files/" + f.ID.String(), CreatedAt: f.CreatedAt}
+}
+
+// Signed is a recorded file with the presigned PUT that uploads it.
+type Signed struct {
+	File   View      `json:"file"`
+	Upload Presigned `json:"upload"`
+}
+
+// SignCourseFile records a course file of owner and signs its upload, in
+// tx (the caller's, in the professor's scope): the env limits, or an image
+// (raster types, ImageMaxBytes) when image is set. Errors: invalid_name,
+// type_not_allowed, file_too_large, files_not_configured.
+func (s *Service) SignCourseFile(ctx context.Context, q *dbq.Queries, owner uuid.UUID, name string, size int64, image bool) (Signed, error) {
+	if s.store == nil {
+		return Signed{}, ErrNotConfigured
+	}
+	name, ext, err := cleanName(name)
+	if err != nil {
+		return Signed{}, err
+	}
+	if size < 1 {
+		return Signed{}, httpx.BadRequest("invalid_size", "size must be a positive number of bytes")
+	}
+	l := s.defaults
+	if image {
+		l = Limits{MaxBytes: min(l.MaxBytes, ImageMaxBytes), Types: LogoTypes}
+	}
+	if err := l.check(ext, size); err != nil {
+		return Signed{}, err
+	}
+	id := db.NewID()
+	f, err := q.CreateFile(ctx, dbq.CreateFileParams{ID: id, OwnerKind: OwnerProfessor, OwnerID: owner, Purpose: PurposeCourseFile,
+		ObjectKey: "professors/" + owner.String() + "/" + id.String(), Name: name, Mime: ContentType(ext), Size: size})
+	if err != nil {
+		return Signed{}, err
+	}
+	return Signed{File: ViewOf(f), Upload: s.store.PresignPut(f.ObjectKey, f.Size, f.Mime, uploadTTL)}, nil
 }
 
 // OrgLimits returns the limits for an org's files: its overrides, or the env
@@ -427,9 +472,23 @@ func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
 	a := actor(r)
 	var f dbq.File
 	classOwner := false
+	var student *dbq.CourseFileForStudentRow
 	err = db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
 		q := dbq.New(tx)
 		if f, err = q.GetFile(r.Context(), id); err != nil {
+			// A course file is the professor's (RLS hides it from a
+			// student): a member of a class of the course reads it
+			// through the function (M2-T04).
+			if errors.Is(err, pgx.ErrNoRows) && a.Kind == db.RoleStudent {
+				row, ferr := q.CourseFileForStudent(r.Context(), dbq.CourseFileForStudentParams{FileID: id, AccountID: a.AccountID, OrgID: a.ActiveOrgID})
+				if ferr == nil {
+					student = &row
+					return nil
+				}
+				if !errors.Is(ferr, pgx.ErrNoRows) {
+					return ferr // a failure, not a refusal
+				}
+			}
 			return err
 		}
 		// A justification: also the professor who owns its class.
@@ -442,6 +501,11 @@ func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
 		return httpx.NotFound("not_found")
 	} else if err != nil {
 		return err
+	}
+	if student != nil {
+		w.Header().Set("Cache-Control", fmt.Sprintf("private, max-age=%d", int(downloadCache/time.Second)))
+		http.Redirect(w, r, s.store.PresignGet(student.ObjectKey, downloadTTL, disposition(dbq.File{Name: student.Name, Mime: student.Mime})), http.StatusFound)
+		return nil
 	}
 	if f.Purpose == PurposeJustification && f.OwnerID != a.AccountID && !classOwner {
 		return httpx.NotFound("not_found")

@@ -29,9 +29,8 @@ const (
 	itemsLimit = 512 << 10 // body bytes: 100,000 Arabic characters are ~200 KB
 )
 
-// ItemKinds are the kinds of course items so far (files and videos come
-// with M2-T04 and M2-T05).
-var ItemKinds = []string{"page", "link"}
+// ItemKinds are the kinds of course items so far (videos come with M2-T05).
+var ItemKinds = []string{"page", "link", "file"}
 
 // itemRoutes registers the item routes (M2-T03).
 func (s *Service) itemRoutes(reg *authz.Registry) {
@@ -54,6 +53,24 @@ type Item struct {
 	Position  int32     `json:"position"`
 	UpdatedAt time.Time `json:"updated_at"`
 	BodyMD    *string   `json:"body_md,omitempty"`
+	// File is a file item's file (M2-T04).
+	File *ItemFile `json:"file,omitempty"`
+}
+
+// ItemFile is a file item's file: URL is the download route.
+type ItemFile struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+	Mime string    `json:"mime"`
+	Size int64     `json:"size"`
+	URL  string    `json:"url"`
+}
+
+func itemFile(id *uuid.UUID, name, mime *string, size *int64) *ItemFile {
+	if id == nil || name == nil || mime == nil || size == nil {
+		return nil
+	}
+	return &ItemFile{ID: *id, Name: *name, Mime: *mime, Size: *size, URL: "/app/files/" + id.String()}
 }
 
 func itemView(x dbq.CourseItem) Item {
@@ -71,7 +88,10 @@ type itemInput struct {
 	// BodyMD nil: on an update, the page keeps its body.
 	BodyMD *string `json:"body_md"`
 	URL    string  `json:"url"`
-	body   string  // the normalized body
+	// FileID is a file item's file (create only): one of the course's
+	// files, uploaded and confirmed.
+	FileID *uuid.UUID `json:"file_id"`
+	body   string     // the normalized body
 }
 
 // normalize checks the fields for kind and returns the URL to store (nil for
@@ -106,8 +126,11 @@ func (in *itemInput) normalize(kind string) (*string, error) {
 		// The scheme as stored is lower case ("HTTPS://" from a phone keyboard).
 		u = p.Scheme + u[len(p.Scheme):]
 		return &u, nil
+	case "file":
+		in.body = ""
+		return nil, nil
 	}
-	return nil, httpx.BadRequest("invalid_kind", "kind is page or link")
+	return nil, httpx.BadRequest("invalid_kind", "kind is page, link or file")
 }
 
 // sectionOf loads one of the course's sections or chapters (404 otherwise).
@@ -141,7 +164,8 @@ func (s *Service) listItems(w http.ResponseWriter, r *http.Request, a auth.Actor
 	}
 	out := make([]Item, 0, len(rows))
 	for _, x := range rows {
-		out = append(out, Item{ID: x.ID, SectionID: x.SectionID, Kind: x.Kind, Title: x.Title, URL: x.Url, Position: x.Position, UpdatedAt: x.UpdatedAt})
+		out = append(out, Item{ID: x.ID, SectionID: x.SectionID, Kind: x.Kind, Title: x.Title, URL: x.Url, Position: x.Position, UpdatedAt: x.UpdatedAt,
+			File: itemFile(x.FileID, x.FileName, x.FileMime, x.FileSize)})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string][]Item{"items": out})
@@ -156,7 +180,10 @@ func (s *Service) createItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 		return err
 	}
 	if !slices.Contains(ItemKinds, in.Kind) {
-		return httpx.BadRequest("invalid_kind", "kind is page or link")
+		return httpx.BadRequest("invalid_kind", "kind is page, link or file")
+	}
+	if (in.Kind == "file") != (in.FileID != nil) {
+		return httpx.BadRequest("invalid_file", "a file item names one of the course's files (file_id), and only a file item")
 	}
 	u, err := in.normalize(in.Kind)
 	if err != nil {
@@ -171,6 +198,16 @@ func (s *Service) createItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 	if err != nil {
 		return err
 	}
+	var file *dbq.File
+	if in.FileID != nil {
+		f, err := q.GetCourseFile(ctx, dbq.GetCourseFileParams{CourseID: c.ID, OwnerID: a.AccountID, FileID: *in.FileID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return httpx.BadRequest("invalid_file", "the file is not one of this course's (upload and confirm it first)")
+		} else if err != nil {
+			return err
+		}
+		file = &f
+	}
 	n, err := q.CountSectionItems(ctx, dbq.CountSectionItemsParams{SectionID: sec.ID, CourseID: c.ID, OwnerID: a.AccountID})
 	if err != nil {
 		return err
@@ -179,14 +216,18 @@ func (s *Service) createItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 		return httpx.Conflict("too_many", "this section has too many items")
 	}
 	x, err := q.CreateItem(ctx, dbq.CreateItemParams{ID: db.NewID(), CourseID: c.ID, OwnerID: a.AccountID, SectionID: sec.ID,
-		Kind: in.Kind, Title: in.Title, BodyMd: in.body, Url: u, Position: n})
+		Kind: in.Kind, Title: in.Title, BodyMd: in.body, Url: u, FileID: in.FileID, Position: n})
 	if err != nil {
 		return err
+	}
+	v := itemView(x)
+	if file != nil {
+		v.File = itemFile(&file.ID, &file.Name, &file.Mime, &file.Size)
 	}
 	if err := audit.Platform(ctx, q, a, "course.item_created", "course", c.ID, map[string]any{"item": x.ID, "section": sec.ID, "kind": x.Kind}); err != nil {
 		return err
 	}
-	return httpx.JSON(w, http.StatusCreated, map[string]Item{"item": itemView(x)})
+	return httpx.JSON(w, http.StatusCreated, map[string]Item{"item": v})
 }
 
 // getItem answers GET /app/courses/{id}/items/{iid}: {item}, a page with
@@ -204,8 +245,14 @@ func (s *Service) getItem(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 	if err != nil {
 		return notFoundIfNoRows(err)
 	}
+	v := itemView(x)
+	if x.FileID != nil {
+		if f, err := q.GetOwnFile(r.Context(), dbq.GetOwnFileParams{ID: *x.FileID, OwnerID: a.AccountID}); err == nil {
+			v.File = itemFile(&f.ID, &f.Name, &f.Mime, &f.Size)
+		}
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string]Item{"item": itemView(x)})
+	return httpx.JSON(w, http.StatusOK, map[string]Item{"item": v})
 }
 
 // updateItem answers PUT /app/courses/{id}/items/{iid} {title, body_md?,

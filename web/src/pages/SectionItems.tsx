@@ -7,11 +7,12 @@ import { useState, type FormEvent } from 'react'
 import { ConfirmModal, FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
+import { useFormat } from '../i18n/time-zone'
 import { Button } from '../ui/Button'
 import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { SkeletonText } from '../ui/Skeleton'
-import { createItem, deleteItem, ITEM_ERRORS, itemsKey, itemsQuery, moveItem, updateItem, type Item, type ItemKind } from '../workspace/items-api'
+import { createFileItem, createItem, deleteItem, ITEM_ERRORS, itemsKey, itemsQuery, moveItem, updateItem, type Item, type ItemKind } from '../workspace/items-api'
 
 
 export function SectionItems({ courseId, sectionId }: { courseId: string; sectionId: string }) {
@@ -98,6 +99,7 @@ function ItemRow({
   onDelete: () => void
 }) {
   const { t } = useI18n()
+  const fmt = useFormat()
   const qc = useQueryClient()
   const { orgId } = useParams({ strict: false }) as { orgId: string }
   const id = `item-${item.id}`
@@ -130,8 +132,17 @@ function ItemRow({
         </form>
       ) : (
         <div data-testid={`${id}-line`} className="flex items-center gap-2">
-          <Icon testId={`${id}-kind`} name={item.kind === 'page' ? 'grades' : 'message'} className="size-4 shrink-0 text-fg-muted" />
-          {item.kind === 'page' ? (
+          <Icon testId={`${id}-kind`} name={item.kind === 'page' ? 'grades' : item.kind === 'file' ? 'inbox' : 'message'} className="size-4 shrink-0 text-fg-muted" />
+          {item.kind === 'file' ? (
+            <a data-testid={`${id}-open`} href={item.file?.url} target="_blank" rel="noopener noreferrer" dir="auto" className="min-w-0 flex-1 truncate text-sm font-medium hover:text-accent">
+              {item.title}
+              {item.file && (
+                <span data-testid={`${id}-size`} className="ms-2 text-xs font-normal text-fg-muted" dir="ltr">
+                  {t('items.sizeKb', { size: fmt.number(Math.max(1, Math.round(item.file.size / 1024))) })}
+                </span>
+              )}
+            </a>
+          ) : item.kind === 'page' ? (
             <Link
               data-testid={`${id}-open`}
               to="/workspace/$orgId/courses/$courseId/items/$itemId"
@@ -193,18 +204,23 @@ function AddItem({ courseId, sectionId }: { courseId: string; sectionId: string 
   const [kind, setKind] = useState<ItemKind | null>(null)
   const [title, setTitle] = useState('')
   const [url, setUrl] = useState('')
+  const [file, setFile] = useState<File | null>(null)
   const id = `items-${sectionId}-add`
   const add = useMutation({
-    mutationFn: () => createItem(qc, courseId, sectionId, kind === 'link' ? { kind, title, url } : { kind: 'page', title }),
+    mutationFn: () =>
+      kind === 'file' && file
+        ? createFileItem(qc, courseId, sectionId, title, file)
+        : createItem(qc, courseId, sectionId, kind === 'link' ? { kind, title, url } : { kind: 'page', title }),
     onSuccess: () => {
       setKind(null)
       setTitle('')
       setUrl('')
+      setFile(null)
     },
   })
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (title.trim() && !add.isPending) add.mutate()
+    if (title.trim() && (kind !== 'file' || file) && !add.isPending) add.mutate()
   }
   if (!kind)
     return (
@@ -217,6 +233,10 @@ function AddItem({ courseId, sectionId }: { courseId: string; sectionId: string 
           <Icon testId={`${id}-link-icon`} name="plus" className="size-4" />
           {t('items.addLink')}
         </Button>
+        <Button testId={`${id}-file`} variant="secondary" size="sm" onClick={() => setKind('file')}>
+          <Icon testId={`${id}-file-icon`} name="plus" className="size-4" />
+          {t('items.addFile')}
+        </Button>
       </div>
     )
   return (
@@ -224,14 +244,28 @@ function AddItem({ courseId, sectionId }: { courseId: string; sectionId: string 
       <Input testId={`${id}-title`} label={kind === 'page' ? t('items.pageTitle') : t('items.title')} value={title} maxLength={200} required autoFocus onChange={(e) => setTitle(e.target.value)} />
       {kind === 'link' ? (
         <Input testId={`${id}-url`} label={t('items.url')} type="url" dir="ltr" placeholder="https://" value={url} maxLength={2000} required onChange={(e) => setUrl(e.target.value)} />
+      ) : kind === 'file' ? (
+        <label data-testid={`${id}-file-field`} className="flex flex-col gap-1.5 text-sm font-medium">
+          {t('items.file')}
+          <input
+            data-testid={`${id}-file-input`}
+            type="file"
+            className="text-sm font-normal file:me-3 file:rounded-lg file:border-0 file:bg-surface-muted file:px-3 file:py-1.5"
+            onChange={(e) => {
+              const f = e.target.files?.[0] ?? null
+              setFile(f)
+              if (f && !title.trim()) setTitle(f.name.replace(/\.[^.]+$/, ''))
+            }}
+          />
+        </label>
       ) : (
         <p data-testid={`${id}-page-hint`} className="text-sm text-fg-muted">
           {t('items.pageHint')}
         </p>
       )}
       <div data-testid={`${id}-actions`} className="flex gap-2">
-        <Button testId={`${id}-submit`} type="submit" size="sm" disabled={!title.trim()} loading={add.isPending}>
-          {t('outline.add')}
+        <Button testId={`${id}-submit`} type="submit" size="sm" disabled={!title.trim() || (kind === 'file' && !file)} loading={add.isPending}>
+          {add.isPending && kind === 'file' ? t('items.uploading') : t('outline.add')}
         </Button>
         <Button testId={`${id}-cancel`} variant="ghost" size="sm" onClick={() => setKind(null)}>
           {t('common.cancel')}

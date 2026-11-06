@@ -32,6 +32,52 @@ func (q *Queries) AddOrgFileRef(ctx context.Context, arg AddOrgFileRefParams) (i
 	return result.RowsAffected(), nil
 }
 
+const addProfessorFileRef = `-- name: AddProfessorFileRef :execrows
+UPDATE files SET ref_count = ref_count + $1::integer
+WHERE id = $2 AND org_id IS NULL AND owner_id = $3 AND uploaded_at IS NOT NULL
+`
+
+type AddProfessorFileRefParams struct {
+	Delta   int32
+	ID      uuid.UUID
+	OwnerID uuid.UUID
+}
+
+func (q *Queries) AddProfessorFileRef(ctx context.Context, arg AddProfessorFileRefParams) (int64, error) {
+	result, err := q.db.Exec(ctx, addProfessorFileRef, arg.Delta, arg.ID, arg.OwnerID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const courseFileForStudent = `-- name: CourseFileForStudent :one
+SELECT d.object_key::text AS object_key, d.name::text AS name, d.mime::text AS mime
+FROM app_course_file_for_student($1::uuid, $2::uuid, $3::uuid) AS d (object_key, name, mime, uploaded_at)
+WHERE d.uploaded_at IS NOT NULL
+`
+
+type CourseFileForStudentParams struct {
+	FileID    uuid.UUID
+	AccountID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+type CourseFileForStudentRow struct {
+	ObjectKey string
+	Name      string
+	Mime      string
+}
+
+// An uploaded course file as a student may read it (SECURITY DEFINER,
+// migration 00037: the function checks the membership).
+func (q *Queries) CourseFileForStudent(ctx context.Context, arg CourseFileForStudentParams) (CourseFileForStudentRow, error) {
+	row := q.db.QueryRow(ctx, courseFileForStudent, arg.FileID, arg.AccountID, arg.OrgID)
+	var i CourseFileForStudentRow
+	err := row.Scan(&i.ObjectKey, &i.Name, &i.Mime)
+	return i, err
+}
+
 const createFile = `-- name: CreateFile :one
 
 INSERT INTO files (id, owner_kind, org_id, owner_id, purpose, object_key, name, mime, size)
@@ -156,6 +202,22 @@ type MarkFileUploadedParams struct {
 // signed size and type (the first time only).
 func (q *Queries) MarkFileUploaded(ctx context.Context, arg MarkFileUploadedParams) error {
 	_, err := q.db.Exec(ctx, markFileUploaded, arg.ID, arg.OrgID)
+	return err
+}
+
+const markProfessorFileUploaded = `-- name: MarkProfessorFileUploaded :exec
+UPDATE files SET uploaded_at = coalesce(uploaded_at, now())
+WHERE id = $1 AND org_id IS NULL AND owner_id = $2
+`
+
+type MarkProfessorFileUploadedParams struct {
+	ID      uuid.UUID
+	OwnerID uuid.UUID
+}
+
+// A professor file's upload check (M2-T04): the first time only.
+func (q *Queries) MarkProfessorFileUploaded(ctx context.Context, arg MarkProfessorFileUploadedParams) error {
+	_, err := q.db.Exec(ctx, markProfessorFileUploaded, arg.ID, arg.OwnerID)
 	return err
 }
 

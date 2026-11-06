@@ -847,6 +847,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Upload an image from the editor toolbar (inserted as Markdown).
   - Reference counting so a copied section shares the object.
 - Accept: a student outside the class can't get a presigned URL (test); the per-professor usage line updates on the admin home.
+- Deviations: MinIO locally and in production until R2 (G5/G6); the upload goes through course routes (sign, then confirm), not `POST /app/files`; students of every class of the course read the files until M2-T06 adds the release settings. Spec: `docs/specs/files.md`, `docs/specs/courses.md`.
 
 **M2-T05 Video embeds** · Depends: T03
 - Scope:

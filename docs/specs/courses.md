@@ -95,3 +95,11 @@ Audit (org_id NULL: the course is not an org's): `course.created`, `course.updat
   - A **link** is edited in place and opens in a new tab with `rel="noopener noreferrer"`.
   - Add a page (title; then written on its page) or a link (title and URL); move up/down; delete after a confirmation.
 - Tests: `internal/courses/courses_test.go` `TestItems` covers create, the list without bodies, get, update, a kind change refused, URL refusals (javascript:, no host, credentials, spaces, ftp), reorder, the outline counts, delete with its gap, the cascade with the section, audits, access, owner RLS, and the database's URL check. Also `web/src/pages/SectionItems.test.tsx` (the content, link attributes, move, delete, the page editor).
+
+## File items and images (M2-T04)
+- `course_items.kind` gains `file`, with `file_id` (migration 00037): one of the course's files (`(course_id, file_id)` references `course_files`). The database keeps `file_id` on file items only.
+- `POST …/items {kind: "file", title, file_id}` takes a file that is uploaded and confirmed for this course; otherwise `400 invalid_file`. The list and one item give `file {id, name, mime, size, url}`.
+- **Web:**
+  - "Fichier" in a section's content picks a file (its name becomes the title), then uploads, confirms and creates the item. The row links to the download in a new tab with `rel="noopener noreferrer"`, with its size.
+  - The Markdown editor's toolbar has an **image** button, on a page and on the syllabus. It uploads a course image and inserts `![name](/app/files/{id})` as its own block; the renderer keeps only such images (`docs/specs/markdown.md`).
+- Spec of the files themselves: `docs/specs/files.md` ("Course files").

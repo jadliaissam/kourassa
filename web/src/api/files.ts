@@ -15,7 +15,7 @@ export interface FileView {
   created_at: string
 }
 
-interface Presigned {
+export interface Presigned {
   method: 'PUT'
   url: string
   /** Sent verbatim; the browser adds Content-Length from the body. */
@@ -45,6 +45,12 @@ export async function uploadFile({ purpose, org_id, file }: UploadInput, signal?
     { purpose, org_id, name: file.name, size: file.size },
     { signal },
   )
+  await sendToBucket(upload, file, signal)
+  return created
+}
+
+/** Sends file's bytes with a presigned PUT; rejects with `upload_refused` or a network error. */
+export async function sendToBucket(upload: Presigned, file: File, signal?: AbortSignal): Promise<void> {
   let res: Response
   try {
     // Cross-origin, without cookies: the URL is the credential.
@@ -54,7 +60,6 @@ export async function uploadFile({ purpose, org_id, file }: UploadInput, signal?
     throw new ApiError(0, NETWORK_ERROR, err instanceof Error ? err.message : 'network error')
   }
   if (!res.ok) throw new ApiError(res.status, UPLOAD_REFUSED, `the storage refused the upload (HTTP ${res.status})`)
-  return created
 }
 
 /** Where a file is shown or downloaded from (`<img src>`, a link). */

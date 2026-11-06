@@ -161,6 +161,13 @@ type Course struct {
 	SyllabusMd  string
 }
 
+type CourseFile struct {
+	CourseID  uuid.UUID
+	OwnerID   uuid.UUID
+	FileID    uuid.UUID
+	CreatedAt time.Time
+}
+
 type CourseItem struct {
 	ID        uuid.UUID
 	CourseID  uuid.UUID
@@ -173,6 +180,7 @@ type CourseItem struct {
 	Position  int32
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	FileID    *uuid.UUID
 }
 
 type CourseSection struct {
