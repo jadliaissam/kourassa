@@ -3,6 +3,7 @@
 import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import { events } from '../realtime/registry'
+import { progressKey } from './materials-api'
 
 export const GROUP_KINDS = ['cours', 'td', 'tp'] as const
 export type GroupKind = (typeof GROUP_KINDS)[number]
@@ -108,6 +109,7 @@ export async function moveMembers(qc: QueryClient, classId: string, memberIds: s
 
 export async function removeMember(qc: QueryClient, classId: string, memberId: string) {
   await api.post(`${base(classId)}/members/${encodeURIComponent(memberId)}/remove`)
+  void qc.invalidateQueries({ queryKey: progressKey(classId) }) // the done counts count active students only
   await refresh(qc, classId)
 }
 

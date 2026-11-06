@@ -9,8 +9,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// QueryCounter counts the statements sent on a pool (the N+1 check: a
-// handler's count must not grow with the rows it reads).
+// QueryCounter counts the statements sent on a pool, one by one or in a
+// batch (the N+1 check: a handler's count must not grow with the rows it
+// reads).
 type QueryCounter struct{ n atomic.Int64 }
 
 // TraceQueryStart implements pgx.QueryTracer.
@@ -21,6 +22,24 @@ func (c *QueryCounter) TraceQueryStart(ctx context.Context, _ *pgx.Conn, _ pgx.T
 
 // TraceQueryEnd implements pgx.QueryTracer.
 func (c *QueryCounter) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// TraceBatchStart implements pgx.BatchTracer.
+func (c *QueryCounter) TraceBatchStart(ctx context.Context, _ *pgx.Conn, _ pgx.TraceBatchStartData) context.Context {
+	return ctx
+}
+
+// TraceBatchQuery implements pgx.BatchTracer: each statement of a batch counts.
+func (c *QueryCounter) TraceBatchQuery(context.Context, *pgx.Conn, pgx.TraceBatchQueryData) {
+	c.n.Add(1)
+}
+
+// TraceBatchEnd implements pgx.BatchTracer.
+func (c *QueryCounter) TraceBatchEnd(context.Context, *pgx.Conn, pgx.TraceBatchEndData) {}
+
+var _ interface {
+	pgx.QueryTracer
+	pgx.BatchTracer
+} = (*QueryCounter)(nil)
 
 // Count returns the statements sent so far.
 func (c *QueryCounter) Count() int64 { return c.n.Load() }

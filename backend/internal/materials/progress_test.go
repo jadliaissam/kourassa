@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -172,8 +173,10 @@ func TestProgress(t *testing.T) {
 	}
 	done(m1, more[:3]...)
 	got, q2 := classProgress()
-	if q1 == 0 || mq1 == 0 {
-		t.Fatalf("the counter saw no queries (%d, %d)", q1, mq1)
+	// A fixed count: begin, the request scope, the class, the reads (two),
+	// commit.
+	if q1 == 0 || mq1 == 0 || q1 > 6 || mq1 > 6 {
+		t.Fatalf("queries: class progress %d, member progress %d, want 1..6", q1, mq1)
 	}
 	if q2 != q1 {
 		t.Errorf("class progress: %d queries, then %d with more rows", q1, q2)
@@ -225,5 +228,42 @@ func TestProgress(t *testing.T) {
 	other := f.classOf(t, course, sem)
 	if rec := f.do("GET", "/app/classes/"+other.String()+"/members/"+m1.String()+"/progress", "", w.ProfA); rec.Code != http.StatusNotFound {
 		t.Errorf("a member of another class: %d", rec.Code)
+	}
+
+	// The release rule on the student's part: a chapter released "visible"
+	// under a hidden section, and a section opening in an hour, each with a
+	// done item, are neither listed nor counted until they open.
+	release := func(s uuid.UUID, body string) {
+		t.Helper()
+		if rec := f.do("PUT", base+"/materials/"+s.String(), body, w.ProfA); rec.Code != http.StatusOK {
+			t.Fatalf("release: %d %s", rec.Code, rec.Body)
+		}
+	}
+	b1 := sec(fmt.Sprintf(`{"title":"Sous Tris","parent_id":%q}`, b))
+	release(b1, `{"mode":"visible"}`)
+	underHidden := item(b1, "Sous secret")
+	d := sec(`{"title":"Plus tard"}`)
+	release(d, `{"mode":"scheduled","opens_at":"2026-03-21T13:00"}`) // 13:00Z, an hour after f.now
+	later := item(d, "Bientôt")
+	done(m1, underHidden, later)
+	listed := func(mp memberProgressResp, id uuid.UUID) bool {
+		for _, it := range mp.Items {
+			if it.ID == id {
+				return true
+			}
+		}
+		return false
+	}
+	mp, _ = memberProgress(m1)
+	if mp.Released != 9 || mp.Done != 5 || listed(mp, underHidden) || listed(mp, later) {
+		t.Errorf("unreleased items reach the student's progress: %+v", mp)
+	}
+	if got, _ := classProgress(); len(got.Items) != 12 {
+		t.Errorf("the class counts list every item: %d", len(got.Items))
+	}
+	*f.now = f.now.Add(90 * time.Minute)
+	mp, _ = memberProgress(m1)
+	if mp.Released != 10 || mp.Done != 6 || !listed(mp, later) || listed(mp, underHidden) {
+		t.Errorf("once open, the scheduled section counts (the chapter under a hidden section still not): %+v", mp)
 	}
 }

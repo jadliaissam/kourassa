@@ -60,9 +60,12 @@ export interface ClassProgress {
   items: ItemCount[]
 }
 
+/** The prefix of a class's progress queries (the counts and each student's). */
+export const progressKey = (classId: string) => ['classes', 'progress', classId] as const
+
 export const classProgressQuery = (classId: string) =>
   queryOptions({
-    queryKey: ['classes', 'progress', classId] as const,
+    queryKey: progressKey(classId),
     queryFn: async ({ signal }) => await api.get<ClassProgress>(`/app/classes/${encodeURIComponent(classId)}/progress`, { signal }),
   })
 
@@ -84,7 +87,7 @@ export interface MemberProgress {
 
 export const memberProgressQuery = (classId: string, memberId: string) =>
   queryOptions({
-    queryKey: ['classes', 'progress', classId, 'members', memberId] as const,
+    queryKey: [...progressKey(classId), 'members', memberId] as const,
     queryFn: async ({ signal }) =>
       await api.get<MemberProgress>(`/app/classes/${encodeURIComponent(classId)}/members/${encodeURIComponent(memberId)}/progress`, { signal }),
   })

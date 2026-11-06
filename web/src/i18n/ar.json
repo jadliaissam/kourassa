@@ -737,6 +737,7 @@
   "materials.mode.visible": "ظاهر الآن",
   "materials.opensAt": "تاريخ الفتح ({zone})",
   "materials.progress.done": "{done} / {total} أنهوه",
+  "materials.progress.error": "تعذّر تحميل عدّادات التقدّم.",
   "materials.progress.hint": "أنهوه: عدد طلبة القسم الحاليين الذين وضعوا علامة «مكتمل» على المحتوى.",
   "materials.status.hidden": "مخفي",
   "materials.status.opens": "يُفتح في {date}",

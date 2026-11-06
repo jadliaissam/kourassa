@@ -5,7 +5,7 @@
 // the class's current students marked each done (M2-T08).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
@@ -39,9 +39,17 @@ export function MaterialsTab({ classId, readOnly }: { classId: string; readOnly:
   const { orgId } = useParams({ strict: false }) as { orgId: string }
   const data = useQuery(materialsQuery(classId))
   // The counts are extra: the release settings show without them.
-  const progress = useQuery(classProgressQuery(classId)).data
-  const bySection = new Map<string, ItemCount[]>()
-  for (const it of progress?.items ?? []) bySection.set(it.section_id, [...(bySection.get(it.section_id) ?? []), it])
+  const progressQuery = useQuery(classProgressQuery(classId))
+  const progress = progressQuery.data
+  const bySection = useMemo(() => {
+    const m = new Map<string, ItemCount[]>()
+    for (const it of progress?.items ?? []) {
+      const list = m.get(it.section_id)
+      if (list) list.push(it)
+      else m.set(it.section_id, [it])
+    }
+    return m
+  }, [progress])
   const counts = (id: string) => (progress ? { items: bySection.get(id) ?? [], students: progress.students } : undefined)
   if (data.isPending) return <SkeletonText testId="materials-loading" lines={4} />
   if (data.isError) return <FormError testId="materials-error" message={t(errorMessageKey(data.error))} />
@@ -59,6 +67,11 @@ export function MaterialsTab({ classId, readOnly }: { classId: string; readOnly:
           {progress && (
             <p data-testid="materials-progress-hint" className="text-xs text-fg-muted">
               {t('materials.progress.hint')}
+            </p>
+          )}
+          {progressQuery.isError && (
+            <p data-testid="materials-progress-error" role="status" className="text-xs text-fg-muted">
+              {t('materials.progress.error')}
             </p>
           )}
         </div>

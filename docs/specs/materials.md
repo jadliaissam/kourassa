@@ -67,14 +67,14 @@ Code: `backend/internal/materials/progress.go`, queries `materials.sql` (no migr
 - **No N+1:** the class counts are two queries (the active students, then the items with a grouped count). The student's part is one membership check and one query. The number of queries does not depend on the number of items or students. Each list is capped at 20,000 rows, the same limit as the student reader.
 
 ## Web
-- **Supports tab:** under each section and chapter, its items, each with "{done} / {students} terminé". A line under the hint says what the count means. The release settings show even if the counts fail to load.
+- **Supports tab:** under each section and chapter, its items, each with "{done} / {students} terminé". A line under the hint says what the count means. The release settings show even if the counts fail to load; a muted line then says so. Removing a student refetches the counts.
 - **The student's page** (M1-T20) has a "Supports" section: "{done} / {released} contenus publiés terminés", then each released item with its section and a badge, "Terminé le {date}" or "Pas encore". If nothing is released yet, a short line says so.
 
 ## Tests
 - `internal/materials/progress_test.go` `TestProgress` covers:
   - the counts against a direct `item_progress` count, with a removed member not counted and a done item that is now hidden;
-  - the student's released items in reading order;
-  - the same number of queries after adding sections, items, students and progress. `testdb.Counting` gives a pool whose statements a pgx `QueryTracer` counts;
+  - the student's released items in reading order. A chapter released under a hidden section and a section scheduled an hour ahead, each with a done item, are neither listed nor counted; the scheduled one appears once its time passes;
+  - the same number of queries after adding sections, items, students and progress, and at most 6 (begin, scope, class, two reads, commit). `testdb.Counting` gives a pool whose statements a pgx `QueryTracer` and `BatchTracer` count;
   - access: another org's professor, a same-org professor, a student, an unknown member, a member of another class.
 - `web/src/pages/ClassMaterials.test.tsx` and `StudentDetails.test.tsx`.
 - `e2e/tests/materials.spec.ts`: after the student marks the page done, the professor sees "1 / 1" on the Supports tab and on the student's page.

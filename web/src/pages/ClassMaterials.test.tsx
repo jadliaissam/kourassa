@@ -15,7 +15,7 @@ const CLASS = {
   grade_release: 'manual', archived_at: null, purge_at: null, created_at: '', updated_at: '',
 }
 
-function backend() {
+function backend({ failProgress = false } = {}) {
   const rel = (mode: ReleaseMode, opens_at: string | null = null) => ({ mode, opens_at, released_at: null })
   const state: Record<string, { mode: ReleaseMode; opens_at: string | null }> = { a: rel('hidden'), a1: rel('visible') }
   const tree = (): MaterialNode[] => [
@@ -32,14 +32,16 @@ function backend() {
       'GET /app/classes/k/groups': () => json(200, { groups: [] }),
       'GET /app/classes/k/materials': () => json(200, { course_id: 'c1', sections: tree() }),
       'GET /app/classes/k/progress': () =>
-        json(200, {
-          students: 30,
-          items: [
-            { id: 'i1', section_id: 'a', kind: 'page', title: 'Bienvenue', done: 12 },
-            { id: 'i2', section_id: 'a', kind: 'link', title: 'Wikipédia', done: 0 },
-            { id: 'i3', section_id: 'a1', kind: 'video', title: 'Cours 1', done: 3 },
-          ],
-        }),
+        failProgress
+          ? json(500, { error: { code: 'internal', message: 'x' } })
+          : json(200, {
+              students: 30,
+              items: [
+                { id: 'i1', section_id: 'a', kind: 'page', title: 'Bienvenue', done: 12 },
+                { id: 'i2', section_id: 'a', kind: 'link', title: 'Wikipédia', done: 0 },
+                { id: 'i3', section_id: 'a1', kind: 'video', title: 'Cours 1', done: 3 },
+              ],
+            }),
       'PUT /app/classes/k/materials/*': (init, url) => {
         const b = JSON.parse(String(init!.body)) as { mode: ReleaseMode; opens_at?: string }
         const id = url.pathname.split('/').pop()!
@@ -75,4 +77,14 @@ test('the Materials tab: a chapter waits for its section; visible now; a date in
   fireEvent.click(screen.getByTestId('materials-node-a1-save'))
   await waitFor(() => expect(screen.getByTestId('materials-node-a1-status')).toHaveTextContent('Ouvre le'))
   expect(JSON.parse(String(calls('PUT /app/classes/k/materials/a1')[0]![1]!.body))).toEqual({ mode: 'scheduled', opens_at: '2026-11-20T08:00' })
+})
+
+test('the release settings still show when the progress counts fail', async () => {
+  backend({ failProgress: true })
+  const { container } = renderApp('/workspace/org-a/classes/k?tab=materials')
+  expect(await screen.findByTestId('materials-progress-error')).toHaveTextContent('Les compteurs de progression n’ont pas pu être chargés.')
+  expect(screen.getByTestId('materials-node-a-status')).toHaveTextContent('Masqué')
+  expect(screen.getByTestId('materials-node-a1-mode')).toBeInTheDocument()
+  expect(screen.queryByTestId('materials-node-a-progress')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(container)
 })

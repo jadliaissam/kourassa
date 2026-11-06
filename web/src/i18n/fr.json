@@ -697,6 +697,7 @@
   "materials.mode.visible": "Visible maintenant",
   "materials.opensAt": "Date d’ouverture ({zone})",
   "materials.progress.done": "{done} / {total} terminé",
+  "materials.progress.error": "Les compteurs de progression n’ont pas pu être chargés.",
   "materials.progress.hint": "Terminé : nombre d’étudiants actuels de la classe qui ont marqué le contenu comme terminé.",
   "materials.status.hidden": "Masqué",
   "materials.status.opens": "Ouvre le {date}",
