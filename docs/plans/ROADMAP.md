@@ -871,17 +871,17 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Live unlock on `content.released`.
 - Accept: Playwright: professor releases → student sees it without a refresh → marks done.
 
-🔄 **M2-T08 Progress for the professor** · Depends: T07, M1-T20 — done locally 2026-11-06, deploy pending
+✅ **M2-T08 Progress for the professor** · Depends: T07, M1-T20 — done 2026-11-06 (PR #101)
 - Scope: per-item completion counts on the class Materials tab; per-student progress section on the student class details page.
 - Accept: counts match `item_progress`; no N+1 (query count test).
 
-🔄 **M2-T09 Copy sections between courses** · Depends: T04 — done locally 2026-11-06, deploy pending
+✅ **M2-T09 Copy sections between courses** · Depends: T04 — done 2026-11-06 (PR #101)
 - Scope:
   - Pick a source course (own courses) → select sections and chapters → deep copy into the target course.
   - Files are re-referenced (`ref_count`++); release settings are not copied (they belong to classes).
 - Accept: the copy is independent (editing one does not change the other); file objects are shared, not duplicated.
 
-**M2-T10 ★ M2 release (`pilot-v0.3`)** · Depends: all of M2
+🔄 **M2-T10 ★ M2 release (`pilot-v0.3`)** · Depends: all of M2 — journey, Lighthouse and release note done 2026-11-06 (PR #101), with M2-T10a (course edits pushed live, class page layout shift); the tag waits for the owner's production checks
 - Scope: Playwright journey (release → read), Lighthouse on the reader, release note, tag.
 - Accept: the M2 exit checklist passes.
 

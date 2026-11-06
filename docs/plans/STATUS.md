@@ -97,9 +97,9 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M2-T05 | Video embeds | done 2026-11-06 (PR #100) |
 | M2-T06 | Class release settings | done 2026-11-06 (PR #100) |
 | M2-T07 | Student materials reader | done 2026-11-06 (PR #100) |
-| M2-T08 | Progress for the professor | done locally 2026-11-06 (reviewed; deploy pending) |
-| M2-T09 | Copy sections between courses | done locally 2026-11-06 (reviewed; deploy pending) |
-| M2-T10 ★ | M2 release (`pilot-v0.3`) | todo |
+| M2-T08 | Progress for the professor | done 2026-11-06 (PR #101) |
+| M2-T09 | Copy sections between courses | done 2026-11-06 (PR #101) |
+| M2-T10 ★ | M2 release (`pilot-v0.3`) | doing: prepared and deployed in PR #101 (with M2-T10a: live course edits, class page layout shift); tag waits for the owner's production checks |
 
 ## M3 — Quizzes + gradebook (`pilot-v1.0`)
 | ID | Task | Status |
