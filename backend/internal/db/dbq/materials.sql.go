@@ -81,6 +81,36 @@ func (q *Queries) ClassOutline(ctx context.Context, arg ClassOutlineParams) ([]C
 	return items, nil
 }
 
+const classReadOnlyForMember = `-- name: ClassReadOnlyForMember :one
+SELECT c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
+       (CASE WHEN a.status <> 'active' THEN a.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status
+FROM classes c
+JOIN orgs o ON o.id = c.org_id
+JOIN accounts a ON a.id = c.owner_id AND a.org_id IS NULL
+LEFT JOIN org_memberships om ON om.org_id = c.org_id AND om.professor_id = c.owner_id
+WHERE c.id = $1 AND c.org_id = $2
+`
+
+type ClassReadOnlyForMemberParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type ClassReadOnlyForMemberRow struct {
+	ClassArchivedAt *time.Time
+	OrgArchivedAt   *time.Time
+	OwnerStatus     string
+}
+
+// The class's read-only inputs (classes.ReadOnlyReason) for a student write.
+// Not an org filter: a professor's account is global (org_id NULL).
+func (q *Queries) ClassReadOnlyForMember(ctx context.Context, arg ClassReadOnlyForMemberParams) (ClassReadOnlyForMemberRow, error) {
+	row := q.db.QueryRow(ctx, classReadOnlyForMember, arg.ClassID, arg.OrgID)
+	var i ClassReadOnlyForMemberRow
+	err := row.Scan(&i.ClassArchivedAt, &i.OrgArchivedAt, &i.OwnerStatus)
+	return i, err
+}
+
 const deleteRelease = `-- name: DeleteRelease :execrows
 DELETE FROM class_section_release WHERE class_id = $1 AND org_id = $2 AND section_id = $3
 `
@@ -190,6 +220,31 @@ func (q *Queries) GetRelease(ctx context.Context, arg GetReleaseParams) (ClassSe
 	return i, err
 }
 
+const markItemDone = `-- name: MarkItemDone :execrows
+INSERT INTO item_progress (member_id, item_id, class_id, org_id) VALUES ($1, $2, $3, $4)
+ON CONFLICT (member_id, item_id) DO NOTHING
+`
+
+type MarkItemDoneParams struct {
+	MemberID uuid.UUID
+	ItemID   uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+}
+
+func (q *Queries) MarkItemDone(ctx context.Context, arg MarkItemDoneParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markItemDone,
+		arg.MemberID,
+		arg.ItemID,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const markReleased = `-- name: MarkReleased :execrows
 UPDATE class_section_release SET released_at = $1
 WHERE class_id = $2 AND org_id = $3 AND section_id = $4
@@ -215,6 +270,48 @@ func (q *Queries) MarkReleased(ctx context.Context, arg MarkReleasedParams) (int
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const myProgress = `-- name: MyProgress :many
+
+SELECT p.item_id, p.done_at FROM item_progress p
+JOIN class_members m ON m.id = p.member_id AND m.org_id = p.org_id
+WHERE p.class_id = $1 AND p.org_id = $2 AND m.account_id = $3
+`
+
+type MyProgressParams struct {
+	ClassID   uuid.UUID
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+}
+
+type MyProgressRow struct {
+	ItemID uuid.UUID
+	DoneAt time.Time
+}
+
+// The student reader (M2-T07): its two reads of course content are the
+// SECURITY DEFINER functions of migration 00041, queried in
+// internal/materials/student.go (sqlc cannot type their nullable columns).
+// The items the student marked done in the class.
+func (q *Queries) MyProgress(ctx context.Context, arg MyProgressParams) ([]MyProgressRow, error) {
+	rows, err := q.db.Query(ctx, myProgress, arg.ClassID, arg.OrgID, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MyProgressRow
+	for rows.Next() {
+		var i MyProgressRow
+		if err := rows.Scan(&i.ItemID, &i.DoneAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const sectionReleaseClasses = `-- name: SectionReleaseClasses :many
@@ -277,6 +374,30 @@ func (q *Queries) SectionVisible(ctx context.Context, arg SectionVisibleParams) 
 	var visible bool
 	err := row.Scan(&visible)
 	return visible, err
+}
+
+const unmarkItemDone = `-- name: UnmarkItemDone :execrows
+DELETE FROM item_progress WHERE member_id = $1 AND item_id = $2 AND class_id = $3 AND org_id = $4
+`
+
+type UnmarkItemDoneParams struct {
+	MemberID uuid.UUID
+	ItemID   uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+}
+
+func (q *Queries) UnmarkItemDone(ctx context.Context, arg UnmarkItemDoneParams) (int64, error) {
+	result, err := q.db.Exec(ctx, unmarkItemDone,
+		arg.MemberID,
+		arg.ItemID,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const upsertRelease = `-- name: UpsertRelease :one

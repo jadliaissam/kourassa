@@ -304,6 +304,14 @@ type Invite struct {
 	CreatedAt  time.Time
 }
 
+type ItemProgress struct {
+	MemberID uuid.UUID
+	ItemID   uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+	DoneAt   time.Time
+}
+
 type Job struct {
 	ID          uuid.UUID
 	Kind        string

@@ -7,10 +7,35 @@ import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/t
 // The student app shell (M1-T06): Classes · Grades · Me, the classes home
 // and the student's class page.
 
-const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amina@etu.test', display_name: 'Amina', active_org_id: 'org-a', email_verified: true }
+const STUDENT: Account = {
+  ...PROFESSOR,
+  id: 's1',
+  kind: 'student',
+  email: 'amina@etu.test',
+  display_name: 'Amina',
+  active_org_id: 'org-a',
+  email_verified: true,
+}
 const TD2 = { id: 'g1', kind: 'td' as const, name: 'TD2' }
-const ACTIVE = { member_id: 'm1', class_id: 'k1', title: 'L3 Info', professor_name: 'Nadia Prof', status: 'active', joined_at: '2026-10-31T10:00:00Z', groups: [TD2] }
-const PENDING = { member_id: 'm2', class_id: 'k2', title: 'L2 Réseaux', professor_name: 'Omar Prof', status: 'pending', joined_at: '2026-10-31T11:00:00Z', groups: [], read_only: false }
+const ACTIVE = {
+  member_id: 'm1',
+  class_id: 'k1',
+  title: 'L3 Info',
+  professor_name: 'Nadia Prof',
+  status: 'active',
+  joined_at: '2026-10-31T10:00:00Z',
+  groups: [TD2],
+}
+const PENDING = {
+  member_id: 'm2',
+  class_id: 'k2',
+  title: 'L2 Réseaux',
+  professor_name: 'Omar Prof',
+  status: 'pending',
+  joined_at: '2026-10-31T11:00:00Z',
+  groups: [],
+  read_only: false,
+}
 
 test('the classes home: cards with group and status open the class page; the tabs lead to Grades and Me', async () => {
   fakeApi({
@@ -31,7 +56,11 @@ test('the classes home: cards with group and status open the class page; the tab
   expect(screen.getByTestId('home-join')).toHaveAttribute('href', '/join')
   // Tabs in the bar (phones) and the sidebar (laptops), Classes current.
   const bar = screen.getByTestId('home-shell-tabbar')
-  expect(within(bar).getAllByRole('link').map((a) => a.getAttribute('href'))).toEqual(['/home', '/home/grades', '/account'])
+  expect(
+    within(bar)
+      .getAllByRole('link')
+      .map((a) => a.getAttribute('href')),
+  ).toEqual(['/home', '/home/grades', '/account'])
   expect(screen.getByTestId('home-shell-tabbar-item-classes')).toHaveAttribute('aria-current', 'page')
   expect(screen.getByTestId('home-shell-sidebar-nav-item-grades')).toBeInTheDocument()
   expect(screen.queryByTestId('home-shell-menu')).not.toBeInTheDocument()
@@ -43,7 +72,7 @@ test('the classes home: cards with group and status open the class page; the tab
   expect(screen.getByTestId('student-class-header-description')).toHaveTextContent('Nadia Prof')
   expect(screen.getByTestId('student-class-groups-g1')).toHaveTextContent('TD2')
   // One heading per section; no nested empty-state headings.
-  expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Présence', 'Supports', 'Notes'])
+  expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Supports', 'Présence', 'Notes'])
   expect(screen.getByTestId('student-class-section-attendance-title')).toHaveTextContent('Présence')
   expect(screen.getByTestId('student-class-shell-tabbar-item-classes')).toHaveAttribute('aria-current', 'page')
   expectEveryElementHasTestId(container)
@@ -117,13 +146,15 @@ test('a professor on the account page keeps the professor shell', async () => {
   expect(screen.getByTestId('account-shell-menu')).toBeInTheDocument()
 })
 
-test("the class page shows the course syllabus, rendered (M2-T01)", async () => {
+test('the class page shows the course syllabus, rendered (M2-T01)', async () => {
   fakeApi({
     account: STUDENT,
     routes: {
       'GET /app/me/classes/k1': () => json(200, { class: { ...ACTIVE, read_only: false } }),
       'GET /app/me/classes/k1/syllabus': () =>
-        json(200, { syllabus: { course_title: 'Algo', syllabus_md: '## Semaine 1\n\n[Moodle](https://moodle.test) <script>alert(1)</script>', updated_at: '' } }),
+        json(200, {
+          syllabus: { course_title: 'Algo', syllabus_md: '## Semaine 1\n\n[Moodle](https://moodle.test) <script>alert(1)</script>', updated_at: '' },
+        }),
       'GET /app/me/classes/k1/attendance': () => json(200, { sessions: [] }),
       'GET /app/me/classes/k1/justifications': () => json(200, { records: [] }),
     },
@@ -134,4 +165,58 @@ test("the class page shows the course syllabus, rendered (M2-T01)", async () => 
   expect(content.querySelector('a')).toHaveAttribute('rel', 'noopener noreferrer')
   expect(content.querySelector('script')).toBeNull()
   expectEveryElementHasTestId(container)
+})
+
+test('materials (M2-T07): released sections with their items; done toggles; a page opens in the reader; content.released refetches', async () => {
+  const page = { id: 'i1', kind: 'page', title: 'Bienvenue', url: null, file: null, done: false }
+  const file = {
+    id: 'i2',
+    kind: 'file',
+    title: 'Polycopié',
+    url: null,
+    file: { id: 'f1', name: 'poly.pdf', mime: 'application/pdf', size: 20480, url: '/app/files/f1' },
+    done: true,
+  }
+  const link = { id: 'i3', kind: 'link', title: 'Wikipédia', url: 'https://fr.wikipedia.org', file: null, done: false }
+  let sections: unknown[] = [{ id: 's1', title: 'Introduction', items: [page, file], chapters: [{ id: 'c1', title: 'Histoire', items: [link] }] }]
+  const puts: unknown[] = []
+  fakeApi({
+    account: STUDENT,
+    routes: {
+      'GET /app/me/classes': () => json(200, { classes: [{ ...ACTIVE, read_only: false }] }),
+      'GET /app/me/classes/k1': () => json(200, { class: { ...ACTIVE, read_only: false } }),
+      'GET /app/me/sessions': () => json(200, { sessions: [] }),
+      'GET /app/me/classes/k1/materials': () => json(200, { sections }),
+      'PUT /app/me/classes/k1/items/i1/done': (init) => {
+        puts.push(JSON.parse(String(init?.body)))
+        return json(200, { done: true })
+      },
+      'GET /app/me/classes/k1/items/i1': () => json(200, { item: { ...page, section: 'Introduction', body_md: '# Bonjour' } }),
+    },
+  })
+  const { container, app } = renderApp('/home/classes/k1')
+  expect(await screen.findByTestId('student-materials-section-s1-title')).toHaveTextContent('Introduction')
+  expect(screen.getByTestId('student-materials-section-s1-progress')).toHaveTextContent('1/3')
+  expect(screen.getByTestId('student-materials-chapter-c1-title')).toHaveTextContent('Histoire')
+  expect(screen.getByTestId('student-item-i2-open')).toHaveAttribute('href', '/app/files/f1')
+  expect(screen.getByTestId('student-item-i2-open')).toHaveAttribute('target', '_blank')
+  expect(screen.getByTestId('student-item-i3-open')).toHaveAttribute('href', 'https://fr.wikipedia.org')
+  expect(screen.getByTestId('student-item-i2-done')).toHaveAttribute('aria-pressed', 'true')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  fireEvent.click(screen.getByTestId('student-item-i1-done'))
+  await waitFor(() => expect(screen.getByTestId('student-item-i1-done')).toHaveAttribute('aria-pressed', 'true'))
+  expect(puts).toEqual([{ done: true }])
+  expect(screen.getByTestId('student-materials-section-s1-progress')).toHaveTextContent('2/3')
+
+  // A new section is released: the list follows without a reload.
+  sections = [...sections, { id: 's2', title: 'Tris', items: [], chapters: [] }]
+  const { events } = await import('../realtime/registry')
+  act(() => events.apply({ type: 'content.released', topic: 'class:k1', ts: '', data: { section: 's2' } }, app.queryClient))
+  expect(await screen.findByTestId('student-materials-section-s2-title')).toHaveTextContent('Tris')
+
+  fireEvent.click(screen.getByTestId('student-item-i1-open'))
+  expect(await screen.findByTestId('student-item-header-title')).toHaveTextContent('Bienvenue')
+  expect(await screen.findByTestId('student-item-content')).toHaveTextContent('Bonjour')
 })

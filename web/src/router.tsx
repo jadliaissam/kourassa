@@ -219,6 +219,16 @@ const studentClassRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/StudentAppPages'), 'StudentClassPage'),
 })
 
+// The materials reader (M2-T07): one released page or video of the class.
+const studentItemRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/home/classes/$classId/items/$itemId',
+  beforeLoad: async ({ context, location }) => ({
+    account: await requireAccount(context.queryClient, location, ['student']),
+  }),
+  component: lazyRouteComponent(() => import('./pages/StudentMaterials'), 'StudentItemPage'),
+})
+
 // The projector's QR deep link (M1-T13): public (signed out, the token
 // becomes a ticket and the login comes back); the token is in the fragment.
 const checkInRoute = createRoute({
@@ -376,7 +386,9 @@ const workspaceStudentRoute = createRoute({
 const workspaceSheetRoute = createRoute({
   getParentRoute: () => workspaceOrgRoute,
   path: 'classes/$classId/sheet',
-  validateSearch: (search: Record<string, unknown>): { group?: string } => ({ group: typeof search.group === 'string' && search.group ? search.group : undefined }),
+  validateSearch: (search: Record<string, unknown>): { group?: string } => ({
+    group: typeof search.group === 'string' && search.group ? search.group : undefined,
+  }),
   component: lazyRouteComponent(() => import('./pages/SignInSheetPage'), 'SignInSheetPage'),
 })
 
@@ -449,6 +461,7 @@ const routeTree = rootRoute.addChildren([
   homeRoute,
   gradesRoute,
   studentClassRoute,
+  studentItemRoute,
   inviteRoute,
   joinRoute,
   signupRoute,
@@ -459,7 +472,15 @@ const routeTree = rootRoute.addChildren([
   accountRoute,
   workspaceRoute.addChildren([
     workspaceIndexRoute,
-    workspaceOrgRoute.addChildren([workspaceClassesRoute, workspaceClassRoute, workspaceProjectorRoute, workspaceLiveRoute, workspaceSheetRoute, workspaceStudentRoute, workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute, workspaceCourseItemRoute])]),
+    workspaceOrgRoute.addChildren([
+      workspaceClassesRoute,
+      workspaceClassRoute,
+      workspaceProjectorRoute,
+      workspaceLiveRoute,
+      workspaceSheetRoute,
+      workspaceStudentRoute,
+      workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute, workspaceCourseItemRoute]),
+    ]),
   ]),
   ...devRoutes,
 ])

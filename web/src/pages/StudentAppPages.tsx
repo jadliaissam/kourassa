@@ -15,6 +15,7 @@ import { SkeletonText } from '../ui/Skeleton'
 import { GroupChips } from './HomePage'
 import { StudentAttendance } from './StudentCheckIn'
 import { MyAbsences } from './Justifications'
+import { MaterialsCard } from './StudentMaterials'
 
 // The Markdown renderer is a lazy chunk (never in the app shell).
 const Markdown = lazy(() => import('../markdown/Markdown'))
@@ -35,13 +36,12 @@ export function GradesPage() {
   )
 }
 
-/** The sections: attendance (M1-T13); materials (M2) and grades (M3) come later. */
+/** The sections beside the materials (M2-T07): attendance (M1-T13); grades (M3) come later. */
 const SECTIONS: {
-  id: 'attendance' | 'materials' | 'grades'
+  id: 'attendance' | 'grades'
   icon: IconName
 }[] = [
   { id: 'attendance', icon: 'calendar' },
-  { id: 'materials', icon: 'classes' },
   { id: 'grades', icon: 'grades' },
 ]
 
@@ -101,7 +101,8 @@ export function StudentClassPage() {
           ) : (
             <>
               <SyllabusCard classId={classId} />
-              <div data-testid="student-class-sections" className="grid gap-4 lg:grid-cols-3">
+              <MaterialsCard classId={classId} readOnly={cls.data.read_only} />
+              <div data-testid="student-class-sections" className="grid gap-4 lg:grid-cols-2">
                 {SECTIONS.map((s) => (
                   <section key={s.id} data-testid={`student-class-section-${s.id}`} className="rounded-2xl border border-border bg-surface shadow-sm">
                     <h2 data-testid={`student-class-section-${s.id}-title`} className="border-b border-border px-4 py-3 font-semibold">

@@ -48,3 +48,31 @@ SELECT app_section_visible(@class_id::uuid, @org_id::uuid, @section_id::uuid, @n
 -- name: SectionReleaseClasses :many
 SELECT d.class_id::uuid AS class_id, d.class_title::text AS class_title, d.org_name::text AS org_name
 FROM app_section_release_classes(@section_id::uuid, @owner_id::uuid) AS d (class_id, class_title, org_name);
+
+-- The student reader (M2-T07): its two reads of course content are the
+-- SECURITY DEFINER functions of migration 00041, queried in
+-- internal/materials/student.go (sqlc cannot type their nullable columns).
+
+-- The items the student marked done in the class.
+-- name: MyProgress :many
+SELECT p.item_id, p.done_at FROM item_progress p
+JOIN class_members m ON m.id = p.member_id AND m.org_id = p.org_id
+WHERE p.class_id = @class_id AND p.org_id = @org_id AND m.account_id = @account_id;
+
+-- name: MarkItemDone :execrows
+INSERT INTO item_progress (member_id, item_id, class_id, org_id) VALUES (@member_id, @item_id, @class_id, @org_id)
+ON CONFLICT (member_id, item_id) DO NOTHING;
+
+-- name: UnmarkItemDone :execrows
+DELETE FROM item_progress WHERE member_id = @member_id AND item_id = @item_id AND class_id = @class_id AND org_id = @org_id;
+
+-- The class's read-only inputs (classes.ReadOnlyReason) for a student write.
+-- name: ClassReadOnlyForMember :one
+SELECT c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
+       (CASE WHEN a.status <> 'active' THEN a.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status
+FROM classes c
+JOIN orgs o ON o.id = c.org_id
+-- Not an org filter: a professor's account is global (org_id NULL).
+JOIN accounts a ON a.id = c.owner_id AND a.org_id IS NULL
+LEFT JOIN org_memberships om ON om.org_id = c.org_id AND om.professor_id = c.owner_id
+WHERE c.id = @class_id AND c.org_id = @org_id;

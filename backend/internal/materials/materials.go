@@ -62,6 +62,7 @@ func (s *Service) WithClock(now func() time.Time) *Service {
 func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/classes/{id}/materials", authz.Professor, s.run(authz.Read, s.list))
 	reg.Handle("PUT /app/classes/{id}/materials/{sid}", authz.Professor, s.run(authz.Update, s.set))
+	s.studentRoutes(reg)
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error

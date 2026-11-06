@@ -266,3 +266,105 @@ func TestRelease(t *testing.T) {
 		t.Errorf("releasing classes: %+v", rc)
 	}
 }
+
+// TestStudentReader (M2-T07): an active member reads the released sections
+// and chapters with their items (no page bodies), one released item with
+// its body, and marks items done; hidden content is never listed and its
+// items are 404; a non-member and a professor are refused; a read-only class
+// reads but refuses "done".
+func TestStudentReader(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	ctx := context.Background()
+	course := decode[struct{ Course courses.View }](t, f.do("POST", "/app/courses", `{"title":"Algo","language":"fr"}`, w.ProfA)).Course.ID
+	sec := func(body string) uuid.UUID {
+		return decode[struct{ Section courses.Section }](t, f.do("POST", "/app/courses/"+course.String()+"/sections", body, w.ProfA)).Section.ID
+	}
+	item := func(section uuid.UUID, body string) uuid.UUID {
+		return decode[struct{ Item courses.Item }](t, f.do("POST", "/app/courses/"+course.String()+"/sections/"+section.String()+"/items", body, w.ProfA)).Item.ID
+	}
+	a, b := sec(`{"title":"Intro"}`), sec(`{"title":"Tris"}`)
+	a1, a2 := sec(fmt.Sprintf(`{"title":"Histoire","parent_id":%q}`, a)), sec(fmt.Sprintf(`{"title":"Notation","parent_id":%q}`, a))
+	page := item(a, `{"kind":"page","title":"Bienvenue","body_md":"# Bienvenue"}`)
+	link := item(a1, `{"kind":"link","title":"Wikipédia","url":"https://fr.wikipedia.org"}`)
+	hiddenChapterItem := item(a2, `{"kind":"page","title":"Secret A2","body_md":"x"}`)
+	hidden := item(b, `{"kind":"page","title":"Secret B","body_md":"pas encore"}`)
+	class := f.classOf(t, course, f.semester(t))
+	if _, err := f.owner.Exec(ctx, `INSERT INTO class_members (id, org_id, class_id, account_id, status) VALUES (gen_random_uuid(), $1, $2, $3, 'active')`, w.A.Org.ID, class, w.StudentA.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []uuid.UUID{a, a1} {
+		if rec := f.do("PUT", "/app/classes/"+class.String()+"/materials/"+s.String(), `{"mode":"visible"}`, w.ProfA); rec.Code != http.StatusOK {
+			t.Fatal(rec.Body)
+		}
+	}
+	base := "/app/me/classes/" + class.String()
+	list := func() []materials.StudentSection {
+		t.Helper()
+		rec := f.do("GET", base+"/materials", "", w.StudentAC)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("materials: %d %s", rec.Code, rec.Body)
+		}
+		return decode[struct{ Sections []materials.StudentSection }](t, rec).Sections
+	}
+	got := list()
+	if len(got) != 1 || got[0].ID != a || len(got[0].Items) != 1 || got[0].Items[0].ID != page || got[0].Items[0].BodyMD != nil ||
+		len(*got[0].Chapters) != 1 || (*got[0].Chapters)[0].ID != a1 || (*got[0].Chapters)[0].Items[0].ID != link {
+		t.Fatalf("released outline: %+v", got)
+	}
+	body := f.do("GET", base+"/materials", "", w.StudentAC).Body.String()
+	for _, secret := range []string{"Secret A2", "Secret B", "Tris", "Notation"} {
+		if strings.Contains(body, secret) {
+			t.Errorf("hidden content listed: %s", secret)
+		}
+	}
+	// One item: released with its body; hidden ones are 404.
+	rec := f.do("GET", base+"/items/"+page.String(), "", w.StudentAC)
+	if it := decode[struct{ Item materials.StudentItem }](t, rec).Item; rec.Code != http.StatusOK || it.BodyMD == nil || *it.BodyMD != "# Bienvenue" {
+		t.Errorf("page: %d %s", rec.Code, rec.Body)
+	}
+	for name, id := range map[string]uuid.UUID{"a hidden section's": hidden, "a hidden chapter's": hiddenChapterItem, "unknown": uuid.New()} {
+		if rec := f.do("GET", base+"/items/"+id.String(), "", w.StudentAC); rec.Code != http.StatusNotFound {
+			t.Errorf("%s item: %d", name, rec.Code)
+		}
+		if rec := f.do("PUT", base+"/items/"+id.String()+"/done", `{"done":true}`, w.StudentAC); rec.Code != http.StatusNotFound {
+			t.Errorf("%s item done: %d", name, rec.Code)
+		}
+	}
+	// Done, twice (idempotent), then undone.
+	for range 2 {
+		if rec := f.do("PUT", base+"/items/"+page.String()+"/done", `{"done":true}`, w.StudentAC); rec.Code != http.StatusOK {
+			t.Fatalf("done: %d %s", rec.Code, rec.Body)
+		}
+	}
+	if got := list(); !got[0].Items[0].Done || (*got[0].Chapters)[0].Items[0].Done {
+		t.Errorf("done flags: %+v", got)
+	}
+	f.do("PUT", base+"/items/"+page.String()+"/done", `{"done":false}`, w.StudentAC)
+	if got := list(); got[0].Items[0].Done {
+		t.Error("undone still done")
+	}
+	// Access: a professor; a non-member student; the professor's own scope.
+	if rec := f.do("GET", base+"/materials", "", w.ProfA); rec.Code != http.StatusForbidden {
+		t.Errorf("a professor on the student route: %d", rec.Code)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE class_members SET status = 'pending' WHERE class_id = $1`, class); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.do("GET", base+"/materials", "", w.StudentAC); rec.Code != http.StatusNotFound {
+		t.Errorf("a pending member: %d", rec.Code)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE class_members SET status = 'active' WHERE class_id = $1`, class); err != nil {
+		t.Fatal(err)
+	}
+	// A read-only class: reading yes, done no.
+	if _, err := f.owner.Exec(ctx, `UPDATE classes SET archived_at = now() WHERE id = $1`, class); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.do("GET", base+"/materials", "", w.StudentAC); rec.Code != http.StatusOK {
+		t.Errorf("archived read: %d", rec.Code)
+	}
+	if rec := f.do("PUT", base+"/items/"+page.String()+"/done", `{"done":true}`, w.StudentAC); rec.Code != http.StatusConflict {
+		t.Errorf("archived done: %d %s", rec.Code, rec.Body)
+	}
+}

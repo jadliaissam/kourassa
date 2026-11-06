@@ -100,11 +100,7 @@ interface NavLinksProps {
 /** The nav links, as a vertical list (sidebar, drawer) or a row of icon tabs (bottom bar). */
 function NavLinks({ testId, nav, activeId, label, onNavigate, layout, collapsed = false }: NavLinksProps) {
   return (
-    <nav
-      data-testid={testId}
-      aria-label={label}
-      className={layout === 'tabs' ? 'grid grid-flow-col auto-cols-fr' : 'flex flex-col gap-1'}
-    >
+    <nav data-testid={testId} aria-label={label} className={layout === 'tabs' ? 'grid grid-flow-col auto-cols-fr' : 'flex flex-col gap-1'}>
       {nav.map((item) => {
         const active = item.id === activeId
         return (
@@ -127,11 +123,7 @@ function NavLinks({ testId, nav, activeId, label, onNavigate, layout, collapsed 
             )}
           >
             {item.icon && (
-              <Icon
-                testId={`${testId}-item-${item.id}-icon`}
-                name={item.icon}
-                className={active ? 'animate-pop-in motion-reduce:animate-none' : undefined}
-              />
+              <Icon testId={`${testId}-item-${item.id}-icon`} name={item.icon} className={active ? 'animate-pop-in motion-reduce:animate-none' : undefined} />
             )}
             <span
               data-testid={`${testId}-item-${item.id}-label`}
@@ -221,10 +213,7 @@ export function AppShell({
   const bottomBar = (
     <div
       data-testid={`${testId}-tabbar-wrap`}
-      className={cn(
-        'fixed inset-x-0 bottom-0 z-30 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] shadow-md',
-        phoneTabbar && 'lg:hidden',
-      )}
+      className={cn('fixed inset-x-0 bottom-0 z-30 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] shadow-md', phoneTabbar && 'lg:hidden')}
     >
       <NavLinks testId={`${testId}-tabbar`} nav={nav} activeId={activeId} label={labels.nav} onNavigate={onNavigate} layout="tabs" />
     </div>
@@ -264,7 +253,10 @@ export function AppShell({
       >
         <div data-testid={`${testId}-sidebar-head`} className={cn('flex h-10 items-center', collapsed ? 'justify-center' : 'justify-between gap-2')}>
           {!collapsed && (
-            <span data-testid={`${testId}-sidebar-brand`} className="animate-fade-in px-3 text-xl font-semibold tracking-tight text-accent motion-reduce:animate-none">
+            <span
+              data-testid={`${testId}-sidebar-brand`}
+              className="animate-fade-in px-3 text-xl font-semibold tracking-tight text-accent motion-reduce:animate-none"
+            >
               {brand}
             </span>
           )}
@@ -330,23 +322,9 @@ export function AppShell({
       {phoneTabbar && bottomBar}
 
       {!phoneTabbar && (
-        <Drawer
-          testId={`${testId}-drawer`}
-          open={menuOpen}
-          onClose={() => setMenuOpen(false)}
-          title={brand}
-          closeLabel={labels.close}
-          side="start"
-        >
+        <Drawer testId={`${testId}-drawer`} open={menuOpen} onClose={() => setMenuOpen(false)} title={brand} closeLabel={labels.close} side="start">
           <div data-testid={`${testId}-drawer-content`} className="flex h-full flex-col gap-6">
-            <NavLinks
-              testId={`${testId}-drawer-nav`}
-              nav={nav}
-              activeId={activeId}
-              label={labels.nav}
-              onNavigate={navigate}
-              layout="list"
-            />
+            <NavLinks testId={`${testId}-drawer-nav`} nav={nav} activeId={activeId} label={labels.nav} onNavigate={navigate} layout="list" />
             {sidebarFooter && (
               <div data-testid={`${testId}-drawer-footer`} className="mt-auto flex flex-col gap-3">
                 {footer('drawer')}
