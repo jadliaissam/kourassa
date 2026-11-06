@@ -254,6 +254,9 @@ func (s *Service) copySections(w http.ResponseWriter, r *http.Request, a auth.Ac
 	}); err != nil {
 		return err
 	}
+	if err := contentChanged(ctx, q, a.AccountID, target); err != nil {
+		return err
+	}
 	out, err := loadOutline(r, q, target, a.AccountID)
 	if err != nil {
 		return err

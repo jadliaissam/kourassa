@@ -12,6 +12,39 @@ import (
 	"github.com/google/uuid"
 )
 
+const courseClassTopics = `-- name: CourseClassTopics :many
+SELECT ('class:' || d.id::text)::text AS topic
+FROM app_course_class_ids($1::uuid, $2::uuid) AS d (id)
+ORDER BY 1
+`
+
+type CourseClassTopicsParams struct {
+	CourseID uuid.UUID
+	OwnerID  uuid.UUID
+}
+
+// The class topics of every class that reads the course, sorted, across the
+// owner's orgs (SECURITY DEFINER, migration 00043; content.updated).
+func (q *Queries) CourseClassTopics(ctx context.Context, arg CourseClassTopicsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, courseClassTopics, arg.CourseID, arg.OwnerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var topic string
+		if err := rows.Scan(&topic); err != nil {
+			return nil, err
+		}
+		items = append(items, topic)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createCourse = `-- name: CreateCourse :one
 
 INSERT INTO courses (id, owner_id, title, description, language)

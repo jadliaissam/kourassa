@@ -1,8 +1,8 @@
 # pilot-v0.3 — Courses and materials (M2)
 
 - **Tag:** `pilot-v0.3`. **Not set yet.** It waits for the deploy (the owner's "deploy", ROADMAP 2.9 rule 11) and the owner's checks below. It will point to the `main` commit that carries M2-T10 once it is pushed; the deployed image tag is that commit's sha.
-- **Live:** M2-T01 to M2-T07 and the owner's Round 102 fixes are deployed (PR #98, #99, #100; the last on 2026-11-06) at https://kourassa-web.captain-3.duckdns.org. M2-T08, M2-T09 and M2-T10 are done locally and go up with the next deploy.
-- **Tasks:** M2-T01 to M2-T10. Nothing of M2 is left out.
+- **Live:** M2-T01 to M2-T07 and the owner's Round 102 fixes are deployed (PR #98, #99, #100; the last on 2026-11-06) at https://kourassa-web.captain-3.duckdns.org. M2-T08, M2-T09, M2-T10 and M2-T10a are done locally and go up with the next deploy.
+- **Tasks:** M2-T01 to M2-T10, and M2-T10a (course edits pushed live, the class page's layout shift). Nothing of M2 is left out.
 
 ## What changed for users
 - **Professors write a course once:**
@@ -18,6 +18,7 @@
   - Deleting a section that a class released warns and names those classes.
 - **Students read on their phones:**
   - **M2-T07 Reader:** the class page shows the syllabus, then the released sections as a folding list. Pages open in a clean reader, videos play inline, files open in the phone's viewer, links in a new tab. Each item has "Marquer comme terminé". A release appears without reloading the page.
+  - **M2-T10a:** an edit of the course (a section, chapter or item created, renamed, moved, changed or deleted, the syllabus, the course title) reaches the students' open pages in every class of the course without a reload. The syllabus is folded by default on the class page, so the materials list sits near the top and the page no longer jumps as it loads.
 - **Professors see progress:**
   - **M2-T08:** on the Supports tab, each item shows how many students finished it. A student's page has a "Supports" section: how many released items they finished, and which, with the date.
 
@@ -34,15 +35,15 @@
   - [x] Auto: `materials.spec` uses a phone viewport (390 × 844, touch). The section appears live; the page shows its code and table without sideways scrolling; the PDF is served as a PDF; the video frame is the YouTube no-cookie player, 16:9 inside the screen width. Items are marked done from the reader and from the list, and the professor sees "1 / 1 terminé" per item and "3 / 4 contenus publiés terminés" on the student's page.
   - [ ] Owner: on a real phone (Android and iPhone if possible): the PDF opens in the phone's viewer, the video plays inside the page, done marks stick. The video depends on the production CSP; `make stack-smoke` checks its `frame-src` on the built images.
 - [ ] **Editing the course updates both classes live. Deleting a released section warns and lists the affected classes.**
-  - [x] Auto: the delete warning names both classes (`materials.spec`).
-  - [ ] **Partly met:** both classes read the same course, so an edit is in both at once, but it is **not pushed** to an open page. Only a release and a hide are pushed. A student sees an edit when the page loads again or when they come back to the tab. Owner: accept this for the pilot, or ask for a small follow-up task (a `content.updated` event on each linked class).
+  - [x] Auto: the delete warning names both classes (`materials.spec`). M2-T10a: every course edit emits `content.updated` on each class of the course, in the edit's transaction (`TestContentUpdated`: one event per class for each kind of edit, none for a save that changes nothing or another course's classes, an empty payload). In `materials.spec` the professor changes the page's text while the student reads it on the phone, and the new text appears without a reload.
+  - [ ] Owner: on production, edit a released page while a student has it open in each of the two classes.
 - [x] **A section is copied from one course to another.** Auto: `courses.spec` (through the screens) and `TestCopySections` (independent copies, files shared, the caps).
 
 ## Owner checks before the tag
 - [ ] The deploy: M2-T08, M2-T09 and M2-T10 go up, CI and the post-deploy e2e are green.
 - [ ] The production checks marked "Owner" above.
 - [ ] The Arabic copy of M2's screens (`web/src/i18n/ar.json`: course, outline, items, materials, reader, copy).
-- [ ] Lighthouse on the reader again on production (`docs/perf/reader.md`), and a decision on the class page's layout shift (below).
+- [ ] Lighthouse on the reader and the class page again on production (`docs/perf/reader.md`).
 
 ## Known limits
 - **Storage is MinIO on CapRover** until Cloudflare R2 (gates G5/G6). Moving to R2 needs the storage tests to pass against it first (`docs/specs/files.md`, the hard gate).
@@ -50,14 +51,14 @@
 - **Course size:** 100 sections per course, 50 chapters per section, 200 items per section or chapter; a page up to 100,000 characters, the syllabus up to 50,000.
 - **Files:** 25 MB and the usual document types by default (env `UPLOAD_MAX_BYTES`, `UPLOAD_TYPES`); images in pages up to 10 MB (PNG, JPEG, WebP). No video upload: videos are YouTube, Vimeo or Google Drive links.
 - **Items stay in their section:** they move up and down, not to another section.
-- **Course edits are not pushed live** to open student pages (see the checklist). The syllabus is always visible to the class's students: it has no release setting.
+- **The syllabus** is always visible to the class's students: it has no release setting. It is folded by default on the class page.
 - **Scheduled releases** reach students up to 30 s after their time (the sweeper's period). Dates are in the institution's time zone; an hour skipped at a time change is resolved, not refused.
 - **Progress** counts the class's active students only. Progress on an item that is hidden again is kept but not counted.
-- **The class page shifts as it loads** on a phone (Lighthouse CLS 1.095, `docs/perf/reader.md`): the syllabus pushes the materials list down. The reader itself scores 82 (mobile) and 99 (desktop).
+- **Lighthouse (local build, `docs/perf/reader.md`):** the reader scores 82 (mobile) and 99 (desktop). The class page went from 56 to 86 on mobile (CLS 1.095 to 0, LCP 4.1 s to 3.3–3.4 s) and scores 99 on desktop. Production numbers are an owner check.
 - **Deleting a class or an org** does not delete their files yet: the class purge comes with M3-T19.
 
 ## Operator notes
-- **Migrations:** 00034 to 00042 run on start, all additive: 00034 syllabus, 00035 sections, 00036 items, 00037 course files, 00038 videos, 00039 file deletion, 00040 release settings, 00041 student progress, 00042 orphan course files. M2-T08 and M2-T09 add none.
+- **Migrations:** 00034 to 00043 run on start, all additive: 00034 syllabus, 00035 sections, 00036 items, 00037 course files, 00038 videos, 00039 file deletion, 00040 release settings, 00041 student progress, 00042 orphan course files, 00043 the classes of a course (M2-T10a's live edits). M2-T08 and M2-T09 add none.
 - **New environment variables** (optional):
   - API `VIDEO_PROVIDERS` (`youtube,vimeo,drive` by default, or `none`; `backend/.env.example`);
   - web `VIDEO_FRAME_SRC` (the CSP `frame-src`; defaults to the three players in `web/Dockerfile`). It must list the players of the providers that are on.

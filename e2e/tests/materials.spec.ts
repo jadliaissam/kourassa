@@ -126,8 +126,11 @@ test('a course released differently in two classes is read on a phone and its pr
   await prof.getByTestId('join-queue-approve').click()
   await expect(prof.getByTestId('join-queue')).toHaveCount(0)
 
-  // The syllabus is always there; nothing else is released yet.
+  // The syllabus is always there, folded on the phone (M2-T10a); nothing
+  // else is released yet.
   await student.goto(`/home/classes/${clsA.id}`)
+  await expect(student.getByTestId('student-class-syllabus')).not.toHaveAttribute('open')
+  await student.getByTestId('student-class-syllabus-title').click()
   await expect(student.getByTestId('student-class-syllabus-content')).toContainText('Tris, puis graphes.')
   await expect(student.getByTestId('student-materials-empty')).toBeVisible()
 
@@ -151,6 +154,12 @@ test('a course released differently in two classes is read on a phone and its pr
   await expect(content.locator('pre code')).toContainText('def tri_rapide(t):')
   await expect(content.locator('table tbody tr')).toHaveCount(2)
   expect(await student.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  // The professor edits the page's text while the student reads it: the
+  // new text arrives without a reload (content.updated, M2-T10a).
+  const edited = PAGE_MD.replace('Le plan du semestre.', 'Le plan du semestre, revu.')
+  const put = await api.put(`/app/courses/${course}/items/${pageItem}`, { data: { title: 'Bienvenue', body_md: edited } })
+  expect(put.status(), await put.text()).toBe(200)
+  await expect(content).toContainText('Le plan du semestre, revu.')
   await student.getByTestId('student-item-done').click()
   await expect(student.getByTestId('student-item-done')).toHaveAttribute('aria-pressed', 'true')
   await student.getByTestId('student-item-back').click()

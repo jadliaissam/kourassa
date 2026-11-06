@@ -28,3 +28,10 @@ RETURNING *;
 UPDATE courses SET syllabus_md = @syllabus_md, updated_at = now()
 WHERE id = @id AND owner_id = @owner_id
 RETURNING *;
+
+-- The class topics of every class that reads the course, sorted, across the
+-- owner's orgs (SECURITY DEFINER, migration 00043; content.updated).
+-- name: CourseClassTopics :many
+SELECT ('class:' || d.id::text)::text AS topic
+FROM app_course_class_ids(@course_id::uuid, @owner_id::uuid) AS d (id)
+ORDER BY 1;

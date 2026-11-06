@@ -1,9 +1,10 @@
 // The student materials reader (M2-T07): the released sections and chapters
 // of the class's course as an expandable list on the class page, and a reader
 // for one page or video. Files open in the phone's viewer (a new tab), links
-// in a new tab. Each item can be marked done. Live: content.released and
-// content.hidden refetch the list (student-materials-api.ts).
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+// in a new tab. Each item can be marked done. Live: content.released,
+// content.hidden and content.updated refetch the list and the open item
+// (student-materials-api.ts).
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
 import { lazy, Suspense } from 'react'
 import { FormError } from '../admin/period-ui'
@@ -11,7 +12,7 @@ import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { StudentShell } from '../app/StudentShell'
 import { myClassQuery } from '../auth/student-classes-api'
-import { myItemQuery, myMaterialsQuery, setItemDone, type StudentItem, type StudentSection } from '../auth/student-materials-api'
+import { myItemQuery, setItemDone, type StudentItem, type StudentSection } from '../auth/student-materials-api'
 import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
 import { PageHeader } from '../layouts/PageHeader'
@@ -31,10 +32,9 @@ const KIND_ICON: Record<StudentItem['kind'], IconName> = { page: 'grades', file:
 const count = (s: StudentSection): [number, number] =>
   [s, ...(s.chapters ?? [])].reduce<[number, number]>(([d, n], x) => [d + x.items.filter((i) => i.done).length, n + x.items.length], [0, 0])
 
-/** The Materials card of the student's class page. */
-export function MaterialsCard({ classId, readOnly }: { classId: string; readOnly: boolean }) {
+/** The Materials card of the student's class page; the page runs the query (myMaterialsQuery). */
+export function MaterialsCard({ classId, data, readOnly }: { classId: string; data: UseQueryResult<StudentSection[]>; readOnly: boolean }) {
   const { t } = useI18n()
-  const data = useQuery(myMaterialsQuery(classId))
   return (
     <section data-testid="student-materials" aria-labelledby="student-materials-title" className="mb-4 rounded-2xl border border-border bg-surface shadow-sm">
       <h2 data-testid="student-materials-title" id="student-materials-title" className="border-b border-border px-4 py-3 font-semibold">

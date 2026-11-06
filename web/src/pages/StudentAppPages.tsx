@@ -1,11 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { Link, useParams } from '@tanstack/react-router'
 import { FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { StudentShell } from '../app/StudentShell'
 import { myClassQuery, mySyllabusQuery } from '../auth/student-classes-api'
+import { myMaterialsQuery } from '../auth/student-materials-api'
 import { useI18n } from '../i18n/i18n-context'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
@@ -55,6 +56,12 @@ export function StudentClassPage() {
   const { t } = useI18n()
   const { classId } = useParams({ from: '/home/classes/$classId' })
   const cls = useQuery(myClassQuery(classId))
+  // The syllabus and the materials load with the class, not after it, and
+  // the page draws them together: nothing above the materials list appears
+  // late and pushes it down (M2-T10a; docs/perf/reader.md, CLS). The cards
+  // get these results: no second observer, no second fetch on mount.
+  const syllabus = useQuery(mySyllabusQuery(classId))
+  const materials = useQuery(myMaterialsQuery(classId))
   const back = (
     <Link data-testid="student-class-back" to="/home" className="inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg">
       <Icon testId="student-class-back-icon" name="arrowBack" className="size-4 rtl:-scale-x-100" />
@@ -98,10 +105,12 @@ export function StudentClassPage() {
             <p data-testid="student-class-pending" role="status" className="rounded-lg bg-warning-subtle px-3 py-2 text-sm text-warning-fg">
               {t('studentClass.pending')}
             </p>
+          ) : syllabus.isPending || materials.isPending ? (
+            <SkeletonText testId="student-class-content-loading" lines={4} />
           ) : (
             <>
-              <SyllabusCard classId={classId} />
-              <MaterialsCard classId={classId} readOnly={cls.data.read_only} />
+              <SyllabusCard markdown={syllabus.data?.syllabus_md} />
+              <MaterialsCard classId={classId} data={materials} readOnly={cls.data.read_only} />
               <div data-testid="student-class-sections" className="grid gap-4 lg:grid-cols-2">
                 {SECTIONS.map((s) => (
                   <section key={s.id} data-testid={`student-class-section-${s.id}`} className="rounded-2xl border border-border bg-surface shadow-sm">
@@ -135,21 +144,42 @@ export function StudentClassPage() {
   )
 }
 
-/** The course syllabus (M2-T01), above the sections; nothing while it is empty. */
-function SyllabusCard({ classId }: { classId: string }) {
+/**
+ * The course syllabus (M2-T01), above the materials; nothing while it is
+ * empty. Folded by default (M2-T10a): on a phone the materials list stays
+ * near the top, and the Markdown renderer loads only when it opens.
+ */
+function SyllabusCard({ markdown }: { markdown: string | undefined }) {
   const { t } = useI18n()
-  const syllabus = useQuery(mySyllabusQuery(classId)).data
-  if (!syllabus?.syllabus_md.trim()) return null
+  const [open, setOpen] = useState(false)
+  if (!markdown?.trim()) return null
   return (
-    <details data-testid="student-class-syllabus" className="group mb-4 rounded-2xl border border-border bg-surface shadow-sm" open>
-      <summary data-testid="student-class-syllabus-title" className="cursor-pointer list-none px-4 py-3 font-semibold">
-        {t('syllabus.studentTitle')}
+    <details
+      data-testid="student-class-syllabus"
+      className="group mb-4 rounded-2xl border border-border bg-surface shadow-sm"
+      open={open}
+      onToggle={(e) => setOpen(e.currentTarget.open)}
+    >
+      <summary
+        data-testid="student-class-syllabus-title"
+        className="flex min-h-12 cursor-pointer list-none items-center gap-2 px-4 py-3 font-semibold [&::-webkit-details-marker]:hidden"
+      >
+        <span data-testid="student-class-syllabus-label" className="min-w-0 flex-1">
+          {t('syllabus.studentTitle')}
+        </span>
+        <Icon
+          testId="student-class-syllabus-chevron"
+          name="chevronDown"
+          className="size-4 shrink-0 text-fg-muted transition-transform motion-safe:group-open:rotate-180 motion-reduce:transition-none"
+        />
       </summary>
-      <div data-testid="student-class-syllabus-body" className="border-t border-border p-4">
-        <Suspense fallback={<SkeletonText testId="student-class-syllabus-loading" lines={4} />}>
-          <Markdown testId="student-class-syllabus-content" source={syllabus.syllabus_md} />
-        </Suspense>
-      </div>
+      {open && (
+        <div data-testid="student-class-syllabus-body" className="border-t border-border p-4">
+          <Suspense fallback={<SkeletonText testId="student-class-syllabus-loading" lines={4} />}>
+            <Markdown testId="student-class-syllabus-content" source={markdown} />
+          </Suspense>
+        </div>
+      )}
     </details>
   )
 }

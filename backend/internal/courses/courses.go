@@ -5,6 +5,7 @@
 package courses
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"net/http"
@@ -26,6 +27,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 )
 
 const (
@@ -34,6 +36,23 @@ const (
 	maxTitleLen    = 200
 	maxDescription = 5000
 )
+
+// ContentUpdated goes out on the topic of every class that reads a course
+// when its sections, chapters, items, syllabus or title change (M2-T10a):
+// the students' open pages refetch. Its payload is empty (no IDs, no
+// content), so it says nothing about content a class keeps hidden.
+const ContentUpdated = "content.updated"
+
+// contentChanged emits ContentUpdated on each class of the course, across
+// the owner's orgs, in the transaction of the change: two statements however
+// many classes (realtime.EmitEach). Call it last, after the audit row.
+func contentChanged(ctx context.Context, q *dbq.Queries, owner, course uuid.UUID) error {
+	topics, err := q.CourseClassTopics(ctx, dbq.CourseClassTopicsParams{CourseID: course, OwnerID: owner})
+	if err != nil {
+		return err
+	}
+	return realtime.EmitEach(ctx, q, topics, ContentUpdated, nil)
+}
 
 // Languages a course can be taught in.
 var Languages = []string{"fr", "ar", "en"}
@@ -295,6 +314,9 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		if err := audit.Platform(ctx, q, a, "course.updated", "course", id, map[string]any{"fields": fields}); err != nil {
 			return err
 		}
+		if err := contentChanged(ctx, q, a.AccountID, id); err != nil {
+			return err
+		}
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]View{"course": full(c)})
 }
@@ -339,6 +361,9 @@ func (s *Service) setSyllabus(w http.ResponseWriter, r *http.Request, a auth.Act
 			return err
 		}
 		if err := audit.Platform(ctx, q, a, "course.syllabus_updated", "course", id, map[string]any{"length": utf8.RuneCountInString(md)}); err != nil {
+			return err
+		}
+		if err := contentChanged(ctx, q, a.AccountID, id); err != nil {
 			return err
 		}
 	}

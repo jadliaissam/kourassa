@@ -146,7 +146,7 @@ test('a professor on the account page keeps the professor shell', async () => {
   expect(screen.getByTestId('account-shell-menu')).toBeInTheDocument()
 })
 
-test('the class page shows the course syllabus, rendered (M2-T01)', async () => {
+test('the class page shows the course syllabus, folded, rendered when opened (M2-T01, M2-T10a)', async () => {
   fakeApi({
     account: STUDENT,
     routes: {
@@ -160,6 +160,10 @@ test('the class page shows the course syllabus, rendered (M2-T01)', async () => 
     },
   })
   const { container } = renderApp('/home/classes/k1')
+  // Folded by default: the materials list stays near the top on a phone.
+  expect(await screen.findByTestId('student-class-syllabus')).not.toHaveAttribute('open')
+  expect(screen.queryByTestId('student-class-syllabus-body')).toBeNull()
+  fireEvent.click(screen.getByTestId('student-class-syllabus-title'))
   const content = await screen.findByTestId('student-class-syllabus-content')
   expect(content.querySelector('h2')).toHaveTextContent('Semaine 1')
   expect(content.querySelector('a')).toHaveAttribute('rel', 'noopener noreferrer')
@@ -167,7 +171,7 @@ test('the class page shows the course syllabus, rendered (M2-T01)', async () => 
   expectEveryElementHasTestId(container)
 })
 
-test('materials (M2-T07): released sections with their items; done toggles; a page opens in the reader; content.released refetches', async () => {
+test('materials (M2-T07): released sections with their items; done toggles; a page opens in the reader; content.released and content.updated refetch', async () => {
   const page = { id: 'i1', kind: 'page', title: 'Bienvenue', url: null, file: null, done: false }
   const file = {
     id: 'i2',
@@ -215,6 +219,11 @@ test('materials (M2-T07): released sections with their items; done toggles; a pa
   const { events } = await import('../realtime/registry')
   act(() => events.apply({ type: 'content.released', topic: 'class:k1', ts: '', data: { section: 's2' } }, app.queryClient))
   expect(await screen.findByTestId('student-materials-section-s2-title')).toHaveTextContent('Tris')
+
+  // The professor renamed a section (M2-T10a): content.updated, no payload.
+  sections = sections.map((s) => (s && typeof s === 'object' && 'id' in s && s.id === 's2' ? { ...s, title: 'Tris rapides' } : s))
+  act(() => events.apply({ type: 'content.updated', topic: 'class:k1', ts: '', data: {} }, app.queryClient))
+  await waitFor(() => expect(screen.getByTestId('student-materials-section-s2-title')).toHaveTextContent('Tris rapides'))
 
   fireEvent.click(screen.getByTestId('student-item-i1-open'))
   expect(await screen.findByTestId('student-item-header-title')).toHaveTextContent('Bienvenue')

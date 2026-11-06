@@ -1,11 +1,12 @@
 // The student materials reader (M2-T07; backend: internal/materials/student.go,
 // docs/specs/materials.md): the released sections and chapters of a class's
-// course, one item, and "done" per item. Live: content.released and
-// content.hidden (class: topic) refetch what the student reads.
+// course, one item, and "done" per item. Live: content.released,
+// content.hidden and content.updated (M2-T10a: the professor edited the
+// course) on the class: topic refetch what the student reads.
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import { events } from '../realtime/registry'
-import { myClassesKey } from './student-classes-api'
+import { myClassesKey, mySyllabusQuery } from './student-classes-api'
 
 export type StudentItemKind = 'page' | 'link' | 'file' | 'video'
 
@@ -86,9 +87,19 @@ const refetch = (event: { topic: string }, queryClient: QueryClient) => {
   if (!event.topic.startsWith('class:')) return
   void queryClient.invalidateQueries({ queryKey: myMaterialsKey(event.topic.slice('class:'.length)) })
 }
+// The professor edited the course (content.updated, empty payload): the
+// outline, any open item and the syllabus refetch.
+const refetchAll = (event: { topic: string }, queryClient: QueryClient) => {
+  if (!event.topic.startsWith('class:')) return
+  const classId = event.topic.slice('class:'.length)
+  void queryClient.invalidateQueries({ queryKey: myMaterialsKey(classId) })
+  void queryClient.invalidateQueries({ queryKey: mySyllabusQuery(classId).queryKey })
+}
 const offReleased = events.on('content.released', refetch)
 const offHidden = events.on('content.hidden', refetch)
+const offUpdated = events.on('content.updated', refetchAll)
 import.meta.hot?.dispose(() => {
   offReleased()
   offHidden()
+  offUpdated()
 })

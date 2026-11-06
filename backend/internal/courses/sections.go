@@ -168,6 +168,9 @@ func (s *Service) createSection(w http.ResponseWriter, r *http.Request, a auth.A
 	if err := audit.Platform(ctx, q, a, "course.section_created", "course", c.ID, map[string]any{"section": x.ID, "chapter": in.ParentID != nil}); err != nil {
 		return err
 	}
+	if err := contentChanged(ctx, q, a.AccountID, c.ID); err != nil {
+		return err
+	}
 	return httpx.JSON(w, http.StatusCreated, map[string]Section{"section": sectionView(x)})
 }
 
@@ -201,6 +204,9 @@ func (s *Service) renameSection(w http.ResponseWriter, r *http.Request, a auth.A
 			return err
 		}
 		if err := audit.Platform(ctx, q, a, "course.section_renamed", "course", c.ID, map[string]any{"section": sid}); err != nil {
+			return err
+		}
+		if err := contentChanged(ctx, q, a.AccountID, c.ID); err != nil {
 			return err
 		}
 	}
@@ -242,6 +248,9 @@ func (s *Service) reorderSections(w http.ResponseWriter, r *http.Request, a auth
 	}
 	if n > 0 {
 		if err := audit.Platform(ctx, q, a, "course.sections_reordered", "course", c.ID, map[string]any{"parent": in.ParentID, "moved": n}); err != nil {
+			return err
+		}
+		if err := contentChanged(ctx, q, a.AccountID, c.ID); err != nil {
 			return err
 		}
 	}
@@ -288,6 +297,9 @@ func (s *Service) deleteSection(w http.ResponseWriter, r *http.Request, a auth.A
 		return err
 	}
 	if err := audit.Platform(ctx, q, a, "course.section_deleted", "course", c.ID, map[string]any{"section": sid, "chapter": gone.ParentID != nil}); err != nil {
+		return err
+	}
+	if err := contentChanged(ctx, q, a.AccountID, c.ID); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

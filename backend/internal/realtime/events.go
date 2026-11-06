@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/jadliaissam/kourassa/backend/internal/db"
@@ -70,6 +71,45 @@ func Emit(ctx context.Context, tx pgx.Tx, topic, typ string, payload any) (int64
 		     WHEN $1::text = ANY(string_to_array(current_setting('app.event_topics', true), ',')) THEN current_setting('app.event_topics', true)
 		     ELSE current_setting('app.event_topics', true) || ',' || $1::text END, true)`, topic)
 	return seq, err
+}
+
+// EmitEach writes one event of type typ with the same payload on each of
+// topics, through q (bound to the transaction that makes the change), in a
+// constant number of statements however many topics there are: one
+// set-based insert that takes the topic_seq rows in sorted order, and the
+// NOTIFY's topic list. Same rules as Emit: emit last in the transaction;
+// payload holds IDs and kinds only. No topics: nothing.
+func EmitEach(ctx context.Context, q *dbq.Queries, topics []string, typ string, payload any) error {
+	if len(topics) == 0 {
+		return nil
+	}
+	sorted := slices.Clone(topics)
+	slices.Sort(sorted)
+	sorted = slices.Compact(sorted)
+	for _, t := range sorted {
+		if !IsStored(t) || strings.Contains(t, ",") {
+			return fmt.Errorf("realtime: %q is not a stored-event topic", t)
+		}
+	}
+	if payload == nil {
+		payload = struct{}{}
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("realtime: event payload: %w", err)
+	}
+	ids := make([]uuid.UUID, len(sorted))
+	for i := range ids {
+		ids[i] = db.NewID()
+	}
+	rows, err := q.InsertEventEach(ctx, dbq.InsertEventEachParams{Type: typ, Payload: raw, Topics: sorted, Ids: ids})
+	if err != nil {
+		return err
+	}
+	if len(rows) != len(sorted) {
+		return fmt.Errorf("realtime: %d events written for %d topics", len(rows), len(sorted))
+	}
+	return q.AddEventTopics(ctx, sorted)
 }
 
 // PruneEvents deletes events older than the replay window (sweeper task

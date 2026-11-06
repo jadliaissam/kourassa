@@ -31,6 +31,9 @@ Code: `backend/internal/materials` (routes and the sweeper task `materials.relea
 - `content.hidden` `{section}` when a visible section is hidden.
 - Payloads hold IDs only; clients refetch the class's materials on **any** of these events (M2-T07's live unlock). The events follow the section's own setting, not the parent rule: a chapter released under a hidden section sends `content.released`, and hiding a section sends `content.hidden` for that section only. A refetch shows the truth either way.
 - A scheduled release that is already due but not yet sent by the sweeper, then set visible (or saved again), sends `content.released` with that change; the sweeper then skips it, so nothing is lost or sent twice.
+- `content.updated` `{}` on `class:{id}` of **every** class of the course (M2-T10a), when the professor changes the course's content: a section or chapter created, renamed, reordered, deleted or copied in; an item created, edited, reordered or deleted; the syllabus or the course's title, description or language. A save that changes nothing, or a refused one, sends none.
+  - Emitted last in the edit's transaction (`courses.contentChanged`): the class topics come from `app_course_class_ids` (migration 00043, SECURITY DEFINER: a course's classes can be in several of the owner's orgs, out of the request's RLS scope; at most 500), then `realtime.EmitEach` writes one event per topic in one set-based insert, so an edit costs the same two statements however many classes there are.
+  - The payload is empty: it says that something changed, never what. Hidden content cannot leak through it; the refetch goes through the usual visibility rule.
 
 ## Web
 - The class's **"Supports"** tab lists the course's sections and chapters, each with "Pour les étudiants": Masqué / Visible maintenant / Ouvre le… (a `datetime-local` in the org's zone, then Enregistrer).
@@ -38,6 +41,7 @@ Code: `backend/internal/materials` (routes and the sweeper task `materials.relea
 - A badge says what the students see: Visible, Ouvre le {date}, Masqué, or "Masqué (section masquée)" for a released chapter under a hidden section.
 - "Modifier le cours" opens the course. A read-only class shows the settings disabled.
 - The course page's section delete confirmation names the releasing classes.
+- **Student pages** (`web/src/auth/student-materials-api.ts`): `content.released` and `content.hidden` refetch the class's materials and any open item; `content.updated` refetches those and the syllabus. The class page's syllabus is folded by default and drawn with the materials list, not after it (M2-T10a; Lighthouse in `docs/perf/reader.md`).
 
 ## Tests
 - `internal/materials/materials_test.go` `TestRelease` covers:
@@ -46,6 +50,7 @@ Code: `backend/internal/materials` (routes and the sweeper task `materials.relea
   - a date across the 2026-03-22 Casablanca shift (closed a second before, open at the instant), the sweeper's event once, a past date at once;
   - hiding (`content.hidden`), refusals, access, a read-only class, the releasing classes.
 - `internal/files/course_files_test.go`: a member gets `404` while the file's section is hidden, then reads it once it is released.
+- `internal/materials/content_updated_test.go` `TestContentUpdated` (M2-T10a): one `content.updated` per class of the course for each kind of edit, none for a no-op save or a refused change, none on another course's class; an empty payload; each class topic's seq has no gap, `content.released` included.
 - `web/src/pages/ClassMaterials.test.tsx`.
 
 # Progress for the professor (M2-T08)

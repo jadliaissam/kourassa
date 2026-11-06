@@ -34,8 +34,8 @@ Audit (org_id NULL: the course is not an org's): `course.created`, `course.updat
 - `GET /app/courses/{id}` and the saves answer `syllabus_md`; the list does not.
 - **Students:** `GET /app/me/classes/{id}/syllabus` (Student) answers `{syllabus: {course_title, syllabus_md, updated_at}}` to an active member of the class, a read-only class included. It is always visible: no release applies (ROADMAP issue 17). Otherwise it answers `404`.
   - The course is owner-RLS, so `app_class_syllabus(class, org, account)` (SECURITY DEFINER, migration 00034) checks the membership itself and returns no row otherwise.
-  - The student's class page shows it as "Programme du cours" above the sections, rendered; nothing shows while it is empty.
-  - Not pushed live yet: the page reads it when opened (M2-T07 brings the live updates of course content).
+  - The student's class page shows it as "Programme du cours" above the sections, folded by default (M2-T10a: on a phone the materials list stays near the top, and the Markdown renderer loads only when it opens); nothing shows while it is empty. The page waits for the syllabus and the materials together, so neither pushes the other down as it loads.
+  - Live (M2-T10a): a change emits `content.updated` on each class of the course (`docs/specs/materials.md`), and the open page refetches it.
 - **Web:** the course page has a "Programme du cours" card with the Markdown editor (lazy) and Save.
 - Tests: `internal/courses/courses_test.go` `TestSyllabus` (normalized, audited once, limits, list without it, access); `internal/classes/join_test.go` `TestStudentSyllabus` (active member, pending, another student, an unknown class, a professor on the student route, the edit seen, an archived class).
 

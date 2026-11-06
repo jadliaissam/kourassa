@@ -234,6 +234,9 @@ func (s *Service) createItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 	if err := audit.Platform(ctx, q, a, "course.item_created", "course", c.ID, map[string]any{"item": x.ID, "section": sec.ID, "kind": x.Kind}); err != nil {
 		return err
 	}
+	if err := contentChanged(ctx, q, a.AccountID, c.ID); err != nil {
+		return err
+	}
 	return httpx.JSON(w, http.StatusCreated, map[string]Item{"item": v})
 }
 
@@ -305,6 +308,9 @@ func (s *Service) updateItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 		if err := audit.Platform(ctx, q, a, "course.item_updated", "course", c.ID, map[string]any{"item": iid}); err != nil {
 			return err
 		}
+		if err := contentChanged(ctx, q, a.AccountID, c.ID); err != nil {
+			return err
+		}
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]Item{"item": itemView(x)})
 }
@@ -347,6 +353,9 @@ func (s *Service) reorderItems(w http.ResponseWriter, r *http.Request, a auth.Ac
 		if err := audit.Platform(ctx, q, a, "course.items_reordered", "course", c.ID, map[string]any{"section": sec.ID, "moved": n}); err != nil {
 			return err
 		}
+		if err := contentChanged(ctx, q, a.AccountID, c.ID); err != nil {
+			return err
+		}
 	}
 	return s.listItems(w, r, a, q)
 }
@@ -385,6 +394,9 @@ func (s *Service) deleteItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 		return err
 	}
 	if err := audit.Platform(ctx, q, a, "course.item_deleted", "course", c.ID, map[string]any{"item": iid}); err != nil {
+		return err
+	}
+	if err := contentChanged(ctx, q, a.AccountID, c.ID); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
