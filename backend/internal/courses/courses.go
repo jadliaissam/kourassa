@@ -43,10 +43,14 @@ type Service struct {
 	pool      *pgxpool.Pool
 	files     *files.Service // course files (M2-T04); nil: refused
 	providers []string       // video providers on (M2-T05)
+	// copyLimits bounds one copy of sections (M2-T09).
+	copyLimits CopyLimits
 }
 
 // New returns a Service on pool, the request pool.
-func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool, providers: AllProviders} }
+func New(pool *pgxpool.Pool) *Service {
+	return &Service{pool: pool, providers: AllProviders, copyLimits: DefaultCopyLimits}
+}
 
 // WithVideoProviders sets the video providers a course may embed (M2-T05,
 // VIDEO_PROVIDERS).

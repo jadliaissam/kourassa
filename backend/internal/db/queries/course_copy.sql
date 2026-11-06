@@ -2,24 +2,39 @@
 -- the caller's (owner RLS backs the owner_id filter every query carries),
 -- and the caller holds both courses' row locks.
 
--- The items of the copied sections and chapters, in their order (the caller
--- asks for one more than its cap, to refuse a copy too large).
+-- The items of the copied sections and chapters, in their order, with the
+-- size of each page's body (the caller asks for one more than its cap, to
+-- refuse a copy too large, and caps the bytes it copies).
 -- name: CopySourceItems :many
-SELECT id, section_id FROM course_items
+SELECT id, section_id, octet_length(body_md)::integer AS bytes FROM course_items
 WHERE course_id = @course_id AND owner_id = @owner_id AND section_id = ANY(@sections::uuid[])
 ORDER BY section_id, position, id
 LIMIT @lim;
 
 -- The source course's files the copied items use: a file item's file, or an
--- image a page shows (/app/files/{id}), as UnusedCourseFiles counts a use.
+-- image a page shows (/app/files/{id}). The candidates come from the copied
+-- items alone (one pass over their text), then must be the source's files.
 -- name: CopySourceFiles :many
-SELECT cf.file_id FROM course_files cf
+WITH used AS (
+  SELECT i.file_id AS id FROM course_items i
+  WHERE i.course_id = @course_id AND i.owner_id = @owner_id AND i.section_id = ANY(@sections::uuid[]) AND i.file_id IS NOT NULL
+  UNION
+  SELECT m[1]::uuid FROM course_items i,
+    regexp_matches(i.body_md, '/app/files/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})', 'g') AS m
+  WHERE i.course_id = @course_id AND i.owner_id = @owner_id AND i.section_id = ANY(@sections::uuid[]) AND i.kind = 'page'
+)
+SELECT cf.file_id FROM course_files cf JOIN used u ON u.id = cf.file_id
 WHERE cf.course_id = @course_id AND cf.owner_id = @owner_id
-  AND EXISTS (
-    SELECT 1 FROM course_items i
-    WHERE i.course_id = cf.course_id AND i.owner_id = cf.owner_id AND i.section_id = ANY(@sections::uuid[])
-      AND (i.file_id = cf.file_id OR (i.kind = 'page' AND position('/app/files/' || cf.file_id::text IN i.body_md) > 0)))
 ORDER BY cf.file_id;
+
+-- Locks the files in id order before their counts change, as the release
+-- does (UnusedCourseFiles is in id order): no two transactions wait on each
+-- other's files.
+-- name: LockProfessorFiles :many
+SELECT id FROM files
+WHERE id = ANY(@ids::uuid[]) AND org_id IS NULL AND owner_id = @owner_id
+ORDER BY id
+FOR NO KEY UPDATE;
 
 -- Links the files to the target course; the rows back are the new links
 -- (a file the target already uses is not counted twice).

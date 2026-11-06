@@ -245,6 +245,7 @@ func TestCopySections(t *testing.T) {
 		"into the same course":            {w.ProfA, dst, copyBody(dstID, triCopy.ID), http.StatusBadRequest, "invalid_source"},
 		"an empty selection":              {w.ProfA, dst, copyBody(srcID), http.StatusBadRequest, "invalid_selection"},
 		"a section of another course":     {w.ProfA, dst, copyBody(srcID, parcoursCopy.ID), http.StatusBadRequest, "invalid_selection"},
+		"a valid id with a foreign one":   {w.ProfA, dst, copyBody(srcID, tris, parcoursCopy.ID), http.StatusBadRequest, "invalid_selection"},
 		"a student":                       {w.StudentAC, dst, copyBody(srcID, tris), http.StatusForbidden, ""},
 	} {
 		if code, b := do(tc.c, "POST", tc.path+"/sections/copy", tc.body); code != tc.code || !strings.Contains(b, tc.err) {
@@ -267,9 +268,65 @@ func TestCopySections(t *testing.T) {
 	if code, b := do(w.ProfA, "POST", dst+"/sections/copy", copyBody(bigID, ids...)); code != http.StatusBadRequest || !strings.Contains(b, "too_large") {
 		t.Errorf("past the cap: %d %s", code, b)
 	}
+
+	// Two pages showing the same image: one link, one more reference.
+	pics := newCourse(w.ProfA, "Images")
+	picsID := strings.TrimPrefix(pics, "/app/courses/")
+	album := section(pics, "Album", nil)
+	shared := upload(pics, "shared.png", true)
+	for _, title := range []string{"P1", "P2"} {
+		item(pics, album, fmt.Sprintf(`{"kind":"page","title":%q,"body_md":"![x](/app/files/%s)"}`, title, shared))
+	}
+	item(pics, album, `{"kind":"link","title":"L","url":"https://example.org"}`)
+	if code, b := do(w.ProfA, "POST", dst+"/sections/copy", copyBody(picsID, album)); code != http.StatusOK || !strings.Contains(b, `"items":3,"files":1`) {
+		t.Errorf("two pages, one image: %d %s", code, b)
+	}
+	var links int
+	_ = owner.QueryRow(ctx, `SELECT count(*) FROM course_files WHERE course_id = $1 AND file_id = $2`, dstID, shared).Scan(&links)
+	if n, _ := refs(shared); n != 2 || links != 1 {
+		t.Errorf("shared image: ref_count %d, %d links to the target; want 2 and 1", n, links)
+	}
+
+	// The other bounds refuse and write nothing: items, page bytes (lowered
+	// for the test), and the target's MaxSections.
+	written := func(course string) (sections, items int) {
+		_ = owner.QueryRow(ctx, `SELECT (SELECT count(*) FROM course_sections WHERE course_id = $1), (SELECT count(*) FROM course_items WHERE course_id = $1)`,
+			strings.TrimPrefix(course, "/app/courses/")).Scan(&sections, &items)
+		return
+	}
+	beforeS, beforeI := written(dst)
+	for name, l := range map[string]courses.CopyLimits{
+		"items": {Sections: 100, Items: 2, Bytes: 1 << 20},
+		"bytes": {Sections: 100, Items: 100, Bytes: 60},
+	} {
+		low := http.NewServeMux()
+		courses.New(api).WithFiles(fs).WithCopyLimits(l).Routes(authz.NewRegistry(low, svc))
+		rec := authztest.Request(low, "POST", dst+"/sections/copy", copyBody(picsID, album), w.ProfA)
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "too_large") {
+			t.Errorf("past the %s cap: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	if s, i := written(dst); s != beforeS || i != beforeI {
+		t.Errorf("a refused copy wrote: %d/%d sections, %d/%d items", s, beforeS, i, beforeI)
+	}
+	if n, _ := refs(shared); n != 2 {
+		t.Errorf("a refused copy counted a file: %d", n)
+	}
+	full := newCourse(w.ProfA, "Plein")
+	if _, err := owner.Exec(ctx, `INSERT INTO course_sections (id, course_id, owner_id, title, position)
+		SELECT gen_random_uuid(), $1, $2, 'S' || n, n FROM generate_series(0, 99) AS n`, strings.TrimPrefix(full, "/app/courses/"), w.A.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if code, b := do(w.ProfA, "POST", full+"/sections/copy", copyBody(srcID, graphes)); code != http.StatusConflict || !strings.Contains(b, "too_many") {
+		t.Errorf("past MaxSections: %d %s", code, b)
+	}
+	if s, _ := written(full); s != 100 {
+		t.Errorf("a full target got %d sections", s)
+	}
+
 	var copies int
 	_ = owner.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'course.sections_copied'`).Scan(&copies)
-	if copies != 3 {
-		t.Errorf("%d copy audits, want 3", copies)
+	if copies != 4 {
+		t.Errorf("%d copy audits, want 4", copies)
 	}
 }

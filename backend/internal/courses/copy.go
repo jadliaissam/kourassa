@@ -17,9 +17,24 @@ import (
 
 // Bounds of one copy (M2-T09): the work a request does stays small.
 const (
-	MaxCopySections = 100  // sections and chapters created by one copy
-	MaxCopyItems    = 1000 // items created by one copy
+	MaxCopySections = 100     // sections and chapters created by one copy
+	MaxCopyItems    = 1000    // items created by one copy
+	MaxCopyBytes    = 5 << 20 // bytes of page text copied by one copy
 )
+
+// CopyLimits bounds one copy; DefaultCopyLimits in production.
+type CopyLimits struct {
+	Sections, Items, Bytes int
+}
+
+// DefaultCopyLimits are the production bounds.
+var DefaultCopyLimits = CopyLimits{Sections: MaxCopySections, Items: MaxCopyItems, Bytes: MaxCopyBytes}
+
+// WithCopyLimits sets the bounds of one copy (tests lower them).
+func (s *Service) WithCopyLimits(l CopyLimits) *Service {
+	s.copyLimits = l
+	return s
+}
 
 // Copied counts what a copy created.
 type Copied struct {
@@ -93,7 +108,7 @@ func planCopy(rows []dbq.CourseSection, picked map[uuid.UUID]bool, next int32) c
 //
 // 400 invalid_source (not one of the professor's other courses),
 // invalid_selection (empty, or not the source's), too_large (past
-// MaxCopySections / MaxCopyItems); 409 too_many (past MaxSections).
+// MaxCopySections / MaxCopyItems / MaxCopyBytes); 409 too_many (past MaxSections).
 func (s *Service) copySections(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	var in struct {
 		SourceID   uuid.UUID   `json:"source_id"`
@@ -109,7 +124,8 @@ func (s *Service) copySections(w http.ResponseWriter, r *http.Request, a auth.Ac
 	if in.SourceID == target {
 		return httpx.BadRequest("invalid_source", "copy from another of your courses")
 	}
-	if len(in.SectionIDs) == 0 || len(in.SectionIDs) > MaxCopySections {
+	lim := s.copyLimits
+	if len(in.SectionIDs) == 0 || len(in.SectionIDs) > lim.Sections {
 		return httpx.BadRequest("invalid_selection", "pick 1 to 100 sections or chapters")
 	}
 	ctx := r.Context()
@@ -156,7 +172,7 @@ func (s *Service) copySections(w http.ResponseWriter, r *http.Request, a auth.Ac
 		return err
 	}
 	plan := planCopy(rows, picked, next)
-	if len(plan.src) > MaxCopySections {
+	if len(plan.src) > lim.Sections {
 		return httpx.BadRequest("too_large", "copy at most 100 sections and chapters at once")
 	}
 	if int(next)+plan.sections > MaxSections {
@@ -164,12 +180,19 @@ func (s *Service) copySections(w http.ResponseWriter, r *http.Request, a auth.Ac
 	}
 
 	// The items, in their section's order (one more than the cap: too many).
-	items, err := q.CopySourceItems(ctx, dbq.CopySourceItemsParams{CourseID: in.SourceID, OwnerID: a.AccountID, Sections: plan.src, Lim: MaxCopyItems + 1})
+	items, err := q.CopySourceItems(ctx, dbq.CopySourceItemsParams{CourseID: in.SourceID, OwnerID: a.AccountID, Sections: plan.src, Lim: int32(lim.Items) + 1})
 	if err != nil {
 		return err
 	}
-	if len(items) > MaxCopyItems {
+	if len(items) > lim.Items {
 		return httpx.BadRequest("too_large", "copy at most 1000 items at once")
+	}
+	bytes := 0
+	for _, it := range items {
+		bytes += int(it.Bytes)
+	}
+	if bytes > lim.Bytes {
+		return httpx.BadRequest("too_large", "copy at most 5 MB of page text at once")
 	}
 	// The files first: a file item points to one of its course's files.
 	used, err := q.CopySourceFiles(ctx, dbq.CopySourceFilesParams{CourseID: in.SourceID, OwnerID: a.AccountID, Sections: plan.src})
@@ -178,6 +201,10 @@ func (s *Service) copySections(w http.ResponseWriter, r *http.Request, a auth.Ac
 	}
 	linked := []uuid.UUID{}
 	if len(used) > 0 {
+		// The file rows in id order, as the release takes them.
+		if _, err := q.LockProfessorFiles(ctx, dbq.LockProfessorFilesParams{Ids: used, OwnerID: a.AccountID}); err != nil {
+			return err
+		}
 		if linked, err = q.LinkCourseFiles(ctx, dbq.LinkCourseFilesParams{CourseID: target, OwnerID: a.AccountID, Ids: used}); err != nil {
 			return err
 		}

@@ -14,12 +14,14 @@ interface ModalProps {
   children: ReactNode
   /** Usually action Buttons. */
   footer?: ReactNode
+  /** While true (a request in flight), Esc, the backdrop and the close button do not close it. */
+  busy?: boolean
 }
 
 /** A modal dialog on the native <dialog> element (focus trap and Esc come from the browser). */
-export function Modal({ testId, open, onClose, title, closeLabel, children, footer }: ModalProps) {
+export function Modal({ testId, open, onClose, title, closeLabel, children, footer, busy = false }: ModalProps) {
   const titleId = useId()
-  const { ref, onBackdropClick, onBackdropMouseDown } = useDialog(open, onClose)
+  const { ref, onBackdropClick, onBackdropMouseDown } = useDialog(open, busy ? () => {} : onClose)
   return (
     <dialog
       ref={ref}
@@ -27,6 +29,10 @@ export function Modal({ testId, open, onClose, title, closeLabel, children, foot
       aria-labelledby={titleId}
       onMouseDown={onBackdropMouseDown}
       onClick={onBackdropClick}
+      // Esc while busy: the dialog stays open.
+      onCancel={(e) => {
+        if (busy) e.preventDefault()
+      }}
       className="m-auto w-[min(32rem,calc(100%-2rem))] rounded-2xl border border-border bg-surface p-0 text-fg shadow-lg open:animate-pop-in backdrop:animate-fade-in motion-reduce:open:animate-none motion-reduce:backdrop:animate-none"
     >
       {open && (
@@ -35,7 +41,7 @@ export function Modal({ testId, open, onClose, title, closeLabel, children, foot
             <h2 data-testid={`${testId}-title`} id={titleId} className="text-lg font-semibold">
               {title}
             </h2>
-            <Button testId={`${testId}-close`} variant="ghost" size="icon" aria-label={closeLabel} onClick={onClose}>
+            <Button testId={`${testId}-close`} variant="ghost" size="icon" aria-label={closeLabel} disabled={busy} onClick={onClose}>
               <Icon testId={`${testId}-close-icon`} name="close" />
             </Button>
           </div>

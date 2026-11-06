@@ -17,7 +17,7 @@ WHERE cf.course_id = @course_id AND cf.owner_id = @owner_id AND cf.file_id = @fi
 
 -- Among ids, the course's files that nothing in the course uses any more: no
 -- item points to them, and no page's or the syllabus' text shows them
--- (/app/files/{id}). The caller holds the course's row lock, as every write
+-- (/app/files/{id}), in id order. The caller holds the course's row lock, as every write
 -- to its items and texts does: the answer stays true until the commit.
 -- name: UnusedCourseFiles :many
 SELECT cf.file_id FROM course_files cf
@@ -28,7 +28,8 @@ WHERE cf.course_id = @course_id AND cf.owner_id = @owner_id AND cf.file_id = ANY
       AND (i.file_id = cf.file_id OR (i.kind = 'page' AND position('/app/files/' || cf.file_id::text IN i.body_md) > 0)))
   AND NOT EXISTS (
     SELECT 1 FROM courses c
-    WHERE c.id = cf.course_id AND c.owner_id = cf.owner_id AND position('/app/files/' || cf.file_id::text IN c.syllabus_md) > 0);
+    WHERE c.id = cf.course_id AND c.owner_id = cf.owner_id AND position('/app/files/' || cf.file_id::text IN c.syllabus_md) > 0)
+ORDER BY cf.file_id; -- the copy locks files in id order too (no deadlock)
 
 -- name: UnlinkCourseFile :execrows
 DELETE FROM course_files WHERE course_id = @course_id AND owner_id = @owner_id AND file_id = @file_id;

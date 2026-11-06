@@ -22,7 +22,11 @@ const ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_selection: 'copy.error.selection',
   too_large: 'copy.error.tooLarge',
   too_many: 'copy.error.tooMany',
+  file_gone: 'copy.error.fileGone',
 }
+
+/** The most sections and chapters one copy creates (the server's MaxCopySections). */
+export const COPY_MAX = 100
 
 const ID = 'copy-sections'
 
@@ -47,8 +51,11 @@ export function CopySectionsDialog({ courseId, open, onClose }: { courseId: stri
       toast.push({ kind: 'success', message: t('copy.done', { count: c.sections + c.chapters }) })
       close()
     },
-    // The target's outline may have changed meanwhile: show it as it is.
-    onError: () => void qc.invalidateQueries({ queryKey: sectionsKey(courseId) }),
+    // Either outline may have changed meanwhile: show both as they are.
+    onError: () => {
+      void qc.invalidateQueries({ queryKey: sectionsKey(courseId) })
+      void qc.invalidateQueries({ queryKey: sectionsKey(source) })
+    },
   })
   const toggle = (s: Section) =>
     setPicked((prev) => {
@@ -62,19 +69,26 @@ export function CopySectionsDialog({ courseId, open, onClose }: { courseId: stri
       return next
     })
   const sections = outline.data ?? []
+  // What the copy would create: a picked section with its chapters, a chapter alone.
+  const planned = sections.reduce(
+    (n, s) => n + (picked.has(s.id) ? 1 + (s.chapters?.length ?? 0) : (s.chapters?.filter((c) => picked.has(c.id)).length ?? 0)),
+    0,
+  )
+  const tooMany = planned > COPY_MAX
   return (
     <Modal
       testId={ID}
       open={open}
       onClose={close}
+      busy={copy.isPending}
       title={t('copy.title')}
       closeLabel={t('common.close')}
       footer={
         <>
-          <Button testId={`${ID}-cancel`} variant="ghost" onClick={close}>
+          <Button testId={`${ID}-cancel`} variant="ghost" disabled={copy.isPending} onClick={close}>
             {t('common.cancel')}
           </Button>
-          <Button testId={`${ID}-submit`} disabled={picked.size === 0} loading={copy.isPending} onClick={() => copy.mutate()}>
+          <Button testId={`${ID}-submit`} disabled={picked.size === 0 || tooMany} loading={copy.isPending} onClick={() => copy.mutate()}>
             {t('copy.submit')}
           </Button>
         </>
@@ -170,6 +184,11 @@ export function CopySectionsDialog({ courseId, open, onClose }: { courseId: stri
               </ul>
             </fieldset>
           ))}
+        {tooMany && (
+          <p data-testid={`${ID}-too-many`} role="alert" className="text-sm text-danger-fg">
+            {t('copy.error.pickedTooMany', { count: planned })}
+          </p>
+        )}
         {copy.isError && <FormError testId={`${ID}-error`} message={t(errorMessageKey(copy.error, ERRORS))} />}
       </div>
     </Modal>

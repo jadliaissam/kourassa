@@ -103,12 +103,16 @@ func (q *Queries) CopySections(ctx context.Context, arg CopySectionsParams) (int
 }
 
 const copySourceFiles = `-- name: CopySourceFiles :many
-SELECT cf.file_id FROM course_files cf
+WITH used AS (
+  SELECT i.file_id AS id FROM course_items i
+  WHERE i.course_id = $1 AND i.owner_id = $2 AND i.section_id = ANY($3::uuid[]) AND i.file_id IS NOT NULL
+  UNION
+  SELECT m[1]::uuid FROM course_items i,
+    regexp_matches(i.body_md, '/app/files/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})', 'g') AS m
+  WHERE i.course_id = $1 AND i.owner_id = $2 AND i.section_id = ANY($3::uuid[]) AND i.kind = 'page'
+)
+SELECT cf.file_id FROM course_files cf JOIN used u ON u.id = cf.file_id
 WHERE cf.course_id = $1 AND cf.owner_id = $2
-  AND EXISTS (
-    SELECT 1 FROM course_items i
-    WHERE i.course_id = cf.course_id AND i.owner_id = cf.owner_id AND i.section_id = ANY($3::uuid[])
-      AND (i.file_id = cf.file_id OR (i.kind = 'page' AND position('/app/files/' || cf.file_id::text IN i.body_md) > 0)))
 ORDER BY cf.file_id
 `
 
@@ -119,7 +123,8 @@ type CopySourceFilesParams struct {
 }
 
 // The source course's files the copied items use: a file item's file, or an
-// image a page shows (/app/files/{id}), as UnusedCourseFiles counts a use.
+// image a page shows (/app/files/{id}). The candidates come from the copied
+// items alone (one pass over their text), then must be the source's files.
 func (q *Queries) CopySourceFiles(ctx context.Context, arg CopySourceFilesParams) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, copySourceFiles, arg.CourseID, arg.OwnerID, arg.Sections)
 	if err != nil {
@@ -142,7 +147,7 @@ func (q *Queries) CopySourceFiles(ctx context.Context, arg CopySourceFilesParams
 
 const copySourceItems = `-- name: CopySourceItems :many
 
-SELECT id, section_id FROM course_items
+SELECT id, section_id, octet_length(body_md)::integer AS bytes FROM course_items
 WHERE course_id = $1 AND owner_id = $2 AND section_id = ANY($3::uuid[])
 ORDER BY section_id, position, id
 LIMIT $4
@@ -158,13 +163,15 @@ type CopySourceItemsParams struct {
 type CopySourceItemsRow struct {
 	ID        uuid.UUID
 	SectionID uuid.UUID
+	Bytes     int32
 }
 
 // Copying sections between a professor's courses (M2-T09). Both courses are
 // the caller's (owner RLS backs the owner_id filter every query carries),
 // and the caller holds both courses' row locks.
-// The items of the copied sections and chapters, in their order (the caller
-// asks for one more than its cap, to refuse a copy too large).
+// The items of the copied sections and chapters, in their order, with the
+// size of each page's body (the caller asks for one more than its cap, to
+// refuse a copy too large, and caps the bytes it copies).
 func (q *Queries) CopySourceItems(ctx context.Context, arg CopySourceItemsParams) ([]CopySourceItemsRow, error) {
 	rows, err := q.db.Query(ctx, copySourceItems,
 		arg.CourseID,
@@ -179,7 +186,7 @@ func (q *Queries) CopySourceItems(ctx context.Context, arg CopySourceItemsParams
 	var items []CopySourceItemsRow
 	for rows.Next() {
 		var i CopySourceItemsRow
-		if err := rows.Scan(&i.ID, &i.SectionID); err != nil {
+		if err := rows.Scan(&i.ID, &i.SectionID, &i.Bytes); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -218,6 +225,41 @@ func (q *Queries) LinkCourseFiles(ctx context.Context, arg LinkCourseFilesParams
 			return nil, err
 		}
 		items = append(items, file_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockProfessorFiles = `-- name: LockProfessorFiles :many
+SELECT id FROM files
+WHERE id = ANY($1::uuid[]) AND org_id IS NULL AND owner_id = $2
+ORDER BY id
+FOR NO KEY UPDATE
+`
+
+type LockProfessorFilesParams struct {
+	Ids     []uuid.UUID
+	OwnerID uuid.UUID
+}
+
+// Locks the files in id order before their counts change, as the release
+// does (UnusedCourseFiles is in id order): no two transactions wait on each
+// other's files.
+func (q *Queries) LockProfessorFiles(ctx context.Context, arg LockProfessorFilesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockProfessorFiles, arg.Ids, arg.OwnerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

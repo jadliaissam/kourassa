@@ -180,3 +180,45 @@ test('a copy refused past the bounds says so', async () => {
   fireEvent.click(screen.getByTestId('copy-sections-submit'))
   expect(await screen.findByTestId('copy-sections-error')).toHaveTextContent('Trop à copier')
 })
+
+test('the copy dialog: over 100 picked is held back, cannot be closed while copying, and a gone file says so', async () => {
+  const chapters: Section[] = Array.from({ length: 100 }, (_, i) => ({ id: `x${i}`, parent_id: 'x', title: `C${i}`, items: 0, position: i, updated_at: '' }))
+  let answer: (r: Response) => void = () => {}
+  const { calls } = fakeApi({
+    account: PROF,
+    routes: {
+      'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
+      'GET /app/courses/c1': () => json(200, { course: COURSE }),
+      'GET /app/courses': () => json(200, { courses: [{ ...COURSE, id: 'c2', title: 'Algo 1' }], next: '' }),
+      'GET /app/courses/c1/sections': () => json(200, { sections: [] }),
+      'GET /app/courses/c2/sections': () =>
+        json(200, {
+          sections: [
+            { id: 'x', parent_id: null, title: 'Gros', items: 0, position: 0, updated_at: '', chapters },
+            { id: 'y', parent_id: null, title: 'Petit', items: 0, position: 1, updated_at: '', chapters: [] },
+          ],
+        }),
+      'POST /app/courses/c1/sections/copy': () => new Promise<Response>((resolve) => (answer = resolve)),
+    },
+  })
+  renderApp('/workspace/org-a/courses/c1')
+  fireEvent.click(await screen.findByTestId('outline-copy'))
+  fireEvent.change(await screen.findByTestId('copy-sections-source'), { target: { value: 'c2' } })
+  // The section and its 100 chapters: 101, over the cap.
+  fireEvent.click(await screen.findByTestId('copy-sections-section-x'))
+  expect(screen.getByTestId('copy-sections-too-many')).toHaveTextContent('101 sections et chapitres choisis')
+  expect(screen.getByTestId('copy-sections-submit')).toBeDisabled()
+  fireEvent.click(screen.getByTestId('copy-sections-section-x'))
+  fireEvent.click(screen.getByTestId('copy-sections-section-y'))
+  expect(screen.queryByTestId('copy-sections-too-many')).not.toBeInTheDocument()
+
+  fireEvent.click(screen.getByTestId('copy-sections-submit'))
+  await waitFor(() => expect(screen.getByTestId('copy-sections-cancel')).toBeDisabled())
+  expect(screen.getByTestId('copy-sections-close')).toBeDisabled()
+  const sourceReads = calls('GET /app/courses/c2/sections').length
+  answer(apiError(409, 'file_gone'))
+  expect(await screen.findByTestId('copy-sections-error')).toHaveTextContent("n'est plus disponible")
+  // Both outlines are read again.
+  await waitFor(() => expect(calls('GET /app/courses/c2/sections').length).toBeGreaterThan(sourceReads))
+  expect(screen.getByTestId('copy-sections-cancel')).toBeEnabled()
+})

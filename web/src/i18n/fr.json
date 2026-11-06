@@ -268,13 +268,18 @@
     "other": "{count} éléments"
   },
   "copy.done": {
-    "one": "{count} section copiée.",
-    "other": "{count} sections et chapitres copiés."
+    "one": "{count} élément du plan copié.",
+    "other": "{count} éléments du plan copiés."
   },
   "copy.empty": "Ce cours n'a pas encore de section.",
+  "copy.error.fileGone": "Un fichier du cours source n'est plus disponible : rien n'a été copié. Réessayez.",
+  "copy.error.pickedTooMany": {
+    "one": "{count} section ou chapitre choisi : 100 au plus par copie.",
+    "other": "{count} sections et chapitres choisis : 100 au plus par copie."
+  },
   "copy.error.selection": "Le cours source a changé entre-temps : choisissez à nouveau.",
   "copy.error.source": "Ce cours n'est pas l'un de vos autres cours.",
-  "copy.error.tooLarge": "Trop à copier en une fois (100 sections et chapitres, 1000 éléments au plus).",
+  "copy.error.tooLarge": "Trop à copier en une fois (100 sections et chapitres, 1000 éléments et 5 Mo de texte au plus) : copiez en plusieurs fois.",
   "copy.error.tooMany": "Ce cours aurait trop de sections (100 au plus).",
   "copy.hint": "Les sections et chapitres choisis sont ajoutés à la fin du plan, avec leur contenu. Les fichiers sont partagés, pas dupliqués. Les réglages de publication des classes ne sont pas copiés.",
   "copy.moreCourses": "Afficher plus de cours",
