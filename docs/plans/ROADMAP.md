@@ -871,7 +871,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Live unlock on `content.released`.
 - Accept: Playwright: professor releases → student sees it without a refresh → marks done.
 
-**M2-T08 Progress for the professor** · Depends: T07, M1-T20
+🔄 **M2-T08 Progress for the professor** · Depends: T07, M1-T20 — done locally 2026-11-06, deploy pending
 - Scope: per-item completion counts on the class Materials tab; per-student progress section on the student class details page.
 - Accept: counts match `item_progress`; no N+1 (query count test).
 
