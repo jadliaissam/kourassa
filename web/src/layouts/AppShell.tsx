@@ -56,6 +56,21 @@ interface AppShellProps {
 /** Laptops (Tailwind `lg`): the sidebar shows, a phone tab bar hides. */
 const LAPTOP = '(min-width: 64rem)'
 
+/**
+ * How long an expanded sidebar stays open once the pointer has left it and
+ * the focus is elsewhere (owner, Round 102): then it folds back to icons.
+ * While it is hovered or holds the focus, it stays open.
+ */
+export const SIDEBAR_AUTO_COLLAPSE_MS = 8000
+
+function keyboardFocus(el: EventTarget): boolean {
+  try {
+    return el instanceof Element && el.matches(':focus-visible')
+  } catch {
+    return false // an engine without :focus-visible
+  }
+}
+
 /** Where the sidebar's collapsed state is kept, per browser. */
 export const SIDEBAR_KEY = 'kourassa.sidebar'
 
@@ -152,16 +167,31 @@ export function AppShell({
 }: AppShellProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(readCollapsed)
+  const save = (next: boolean) => {
+    try {
+      localStorage.setItem(SIDEBAR_KEY, next ? 'collapsed' : 'expanded')
+    } catch {
+      // Private mode: the choice lasts until the reload.
+    }
+  }
   const toggle = () => {
     setCollapsed((c) => {
-      try {
-        localStorage.setItem(SIDEBAR_KEY, c ? 'expanded' : 'collapsed')
-      } catch {
-        // Private mode: the choice lasts until the reload.
-      }
+      save(!c)
       return !c
     })
   }
+  // Expanded, it folds back by itself SIDEBAR_AUTO_COLLAPSE_MS after the
+  // pointer leaves it, unless the focus is inside (keyboard use).
+  const [hovered, setHovered] = useState(false)
+  const [focused, setFocused] = useState(false)
+  useEffect(() => {
+    if (collapsed || hovered || focused) return
+    const id = window.setTimeout(() => {
+      setCollapsed(true)
+      save(true)
+    }, SIDEBAR_AUTO_COLLAPSE_MS)
+    return () => window.clearTimeout(id)
+  }, [collapsed, hovered, focused])
   const footer = (place: 'sidebar' | 'drawer') => (typeof sidebarFooter === 'function' ? sidebarFooter(place) : sidebarFooter)
   const navigate = (item: NavItem) => {
     setMenuOpen(false)
@@ -216,6 +246,14 @@ export function AppShell({
     <div data-testid={testId} data-sidebar={collapsed ? 'collapsed' : 'expanded'} className="min-h-dvh bg-canvas text-fg lg:flex">
       <aside
         data-testid={`${testId}-sidebar`}
+        onPointerEnter={() => setHovered(true)}
+        onPointerLeave={() => setHovered(false)}
+        // Keyboard focus only: a mouse click on the toggle leaves the focus
+        // on it, and the sidebar must still fold back.
+        onFocus={(e) => setFocused(keyboardFocus(e.target))}
+        onBlur={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false)
+        }}
         className={cn(
           // Below the impersonation banner when it shows (--banner-h); z-10 keeps the
           // collapsed tooltips above the page, under the header (z-20).

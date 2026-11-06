@@ -1,6 +1,6 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, within } from '@testing-library/react'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
-import { AppShell, SIDEBAR_KEY, type NavItem } from './AppShell'
+import { AppShell, SIDEBAR_AUTO_COLLAPSE_MS, SIDEBAR_KEY, type NavItem } from './AppShell'
 import { AuthLayout } from './AuthLayout'
 import { PageHeader } from './PageHeader'
 
@@ -237,4 +237,37 @@ test('the sidebar collapses to icons and remembers it', () => {
   fireEvent.click(screen.getByTestId('shell-sidebar-toggle'))
   expect(screen.getByTestId('shell-sidebar-brand')).toBeInTheDocument()
   expect(localStorage.getItem(SIDEBAR_KEY)).toBe('expanded')
+})
+
+test('an expanded sidebar folds back by itself once the pointer has left it (owner, Round 102)', () => {
+  vi.useFakeTimers()
+  try {
+    localStorage.setItem(SIDEBAR_KEY, 'expanded')
+    render(
+      <AppShell testId="auto" variant="sidebar" brand="Kourassa" nav={NAV} activeId="classes" labels={LABELS}>
+        <p data-testid="auto-page">page</p>
+      </AppShell>,
+    )
+    const shell = screen.getByTestId('auto')
+    const sidebar = screen.getByTestId('auto-sidebar')
+    expect(shell).toHaveAttribute('data-sidebar', 'expanded')
+    // Hovered: it stays open, however long.
+    fireEvent.pointerEnter(sidebar)
+    act(() => vi.advanceTimersByTime(SIDEBAR_AUTO_COLLAPSE_MS * 2))
+    expect(shell).toHaveAttribute('data-sidebar', 'expanded')
+    // The pointer leaves: it folds back after the delay, and stays so.
+    fireEvent.pointerLeave(sidebar)
+    act(() => vi.advanceTimersByTime(SIDEBAR_AUTO_COLLAPSE_MS - 1))
+    expect(shell).toHaveAttribute('data-sidebar', 'expanded')
+    act(() => vi.advanceTimersByTime(1))
+    expect(shell).toHaveAttribute('data-sidebar', 'collapsed')
+    expect(localStorage.getItem(SIDEBAR_KEY)).toBe('collapsed')
+    // Opened again with the toggle: the same.
+    fireEvent.click(screen.getByTestId('auto-sidebar-toggle'))
+    expect(shell).toHaveAttribute('data-sidebar', 'expanded')
+    act(() => vi.advanceTimersByTime(SIDEBAR_AUTO_COLLAPSE_MS))
+    expect(shell).toHaveAttribute('data-sidebar', 'collapsed')
+  } finally {
+    vi.useRealTimers()
+  }
 })
