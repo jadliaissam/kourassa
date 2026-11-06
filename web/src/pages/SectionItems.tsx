@@ -250,7 +250,7 @@ function AddItem({ courseId, sectionId }: { courseId: string; sectionId: string 
         <Input
           testId={`${id}-url`}
           label={t('items.videoUrl')}
-          hint={t('items.videoHint')}
+          aria-describedby={`${id}-video-hint`}
           type="url"
           dir="ltr"
           placeholder="https://www.youtube.com/watch?v=…"
@@ -267,7 +267,7 @@ function AddItem({ courseId, sectionId }: { courseId: string; sectionId: string 
           <input
             data-testid={`${id}-file-input`}
             type="file"
-            className="text-sm font-normal file:me-3 file:rounded-lg file:border-0 file:bg-surface-muted file:px-3 file:py-1.5"
+            className="h-10 w-full rounded-lg border border-border-strong bg-surface px-1.5 py-1 text-sm font-normal shadow-xs file:me-3 file:h-full file:rounded-md file:border-0 file:bg-surface-muted file:px-3"
             onChange={(e) => {
               const f = e.target.files?.[0] ?? null
               setFile(f)
@@ -288,6 +288,12 @@ function AddItem({ courseId, sectionId }: { courseId: string; sectionId: string 
           {t('common.cancel')}
         </Button>
       </div>
+      {kind === 'video' && (
+        // Below the row, not under the address: the fields and buttons keep one baseline.
+        <p data-testid={`${id}-video-hint`} id={`${id}-video-hint`} className="-mt-1 text-sm text-fg-muted sm:col-span-3">
+          {t('items.videoHint')}
+        </p>
+      )}
       {add.isError && (
         <div data-testid={`${id}-error-cell`} className="sm:col-span-3">
           <FormError testId={`${id}-error`} message={t(errorMessageKey(add.error, ITEM_ERRORS))} />
