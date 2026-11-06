@@ -90,6 +90,7 @@ Purpose `justification`: a student's absence justification (PDF, PNG, JPG, WebP;
 ## Course files (M2-T04)
 - Purpose `course_file`: **professor-owned** (`owner_kind = professor`, no org, object key `professors/{owner}/{id}`). A course uses it as a file item, or as an image in a page or the syllabus. They count in the professor's usage (the admin home and `GET /app/admin/files/usage`) once checked in.
 - `course_files (course_id, owner_id, file_id)` (migration 00037, owner RLS) links a file to each course that uses it. `files.ref_count` counts those links, so a section copied to another course (M2-T09) shares the object.
+  - Copying sections (M2-T09, `docs/specs/courses.md`) links the target course to every file the copied items use (file items, and images shown in copied pages), one more reference per newly linked course. The object is never duplicated.
 - **Upload** (courses routes, not `POST /app/files`):
   1. `POST /app/courses/{id}/files {name, size, image?}` → `201 {file, upload}`. The limits are the env ones (`UPLOAD_MAX_BYTES`, `UPLOAD_TYPES`); an image takes the raster types and 10 MB.
   2. The browser sends the bytes to the bucket.

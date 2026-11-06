@@ -116,3 +116,67 @@ test('a stale order refetches the outline; deleting what is already gone says so
   fireEvent.click(await screen.findByTestId('outline-delete-submit'))
   expect(await screen.findByTestId('outline-delete-error')).toHaveTextContent('Déjà supprimé')
 })
+
+test('copy from another course: pick a course, tick a section (its chapters with it) and a chapter alone, copy', async () => {
+  const source: Section[] = [
+    { id: 'x', parent_id: null, title: 'Tris', items: 2, position: 0, updated_at: '', chapters: [{ id: 'x1', parent_id: 'x', title: 'Rapide', items: 1, position: 0, updated_at: '' }] },
+    { id: 'y', parent_id: null, title: 'Graphes', items: 0, position: 1, updated_at: '', chapters: [{ id: 'y1', parent_id: 'y', title: 'Parcours', items: 3, position: 0, updated_at: '' }] },
+  ]
+  let target: Section[] = []
+  const { calls } = fakeApi({
+    account: PROF,
+    routes: {
+      'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
+      'GET /app/courses/c1': () => json(200, { course: COURSE }),
+      'GET /app/courses': () => json(200, { courses: [COURSE, { ...COURSE, id: 'c2', title: 'Algo 1' }], next: '' }),
+      'GET /app/courses/c1/sections': () => json(200, { sections: target }),
+      'GET /app/courses/c2/sections': () => json(200, { sections: source }),
+      'POST /app/courses/c1/sections/copy': () => {
+        target = [
+          { ...source[0]!, id: 'n1', chapters: [{ ...source[0]!.chapters![0]!, id: 'n2', parent_id: 'n1' }] },
+          { ...source[1]!.chapters![0]!, id: 'n3', parent_id: null, position: 1, chapters: [] },
+        ]
+        return json(200, { sections: target, copied: { sections: 2, chapters: 1, items: 6, files: 1 } })
+      },
+    },
+  })
+  renderApp('/workspace/org-a/courses/c1')
+  fireEvent.click(await screen.findByTestId('outline-copy'))
+  const select = await screen.findByTestId('copy-sections-source')
+  // The current course is not offered.
+  expect(screen.queryByTestId('copy-sections-source-option-c1')).not.toBeInTheDocument()
+  expect(screen.getByTestId('copy-sections-submit')).toBeDisabled()
+  fireEvent.change(select, { target: { value: 'c2' } })
+  fireEvent.click(await screen.findByTestId('copy-sections-section-x'))
+  // A ticked section takes its chapters.
+  expect(screen.getByTestId('copy-sections-chapter-x1')).toBeChecked()
+  expect(screen.getByTestId('copy-sections-chapter-x1')).toBeDisabled()
+  fireEvent.click(screen.getByTestId('copy-sections-chapter-y1'))
+  expect(screen.getByTestId('copy-sections-section-y')).not.toBeChecked()
+  expectEveryElementHasTestId(screen.getByTestId('copy-sections'))
+  fireEvent.click(screen.getByTestId('copy-sections-submit'))
+  expect(await screen.findByTestId('outline-item-n3-title')).toHaveTextContent('Parcours')
+  expect(JSON.parse(String(calls('POST /app/courses/c1/sections/copy')[0]![1]!.body))).toEqual({ source_id: 'c2', section_ids: ['x', 'y1'] })
+  expect(screen.getByTestId('outline-item-n2-title')).toHaveTextContent('Rapide')
+  await waitFor(() => expect(screen.queryByTestId('copy-sections-panel')).not.toBeInTheDocument())
+})
+
+test('a copy refused past the bounds says so', async () => {
+  fakeApi({
+    account: PROF,
+    routes: {
+      'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
+      'GET /app/courses/c1': () => json(200, { course: COURSE }),
+      'GET /app/courses': () => json(200, { courses: [{ ...COURSE, id: 'c2', title: 'Algo 1' }], next: '' }),
+      'GET /app/courses/c1/sections': () => json(200, { sections: [] }),
+      'GET /app/courses/c2/sections': () => json(200, { sections: [{ id: 'x', parent_id: null, title: 'Tris', items: 0, position: 0, updated_at: '', chapters: [] }] }),
+      'POST /app/courses/c1/sections/copy': () => apiError(400, 'too_large'),
+    },
+  })
+  renderApp('/workspace/org-a/courses/c1')
+  fireEvent.click(await screen.findByTestId('outline-copy'))
+  fireEvent.change(await screen.findByTestId('copy-sections-source'), { target: { value: 'c2' } })
+  fireEvent.click(await screen.findByTestId('copy-sections-section-x'))
+  fireEvent.click(screen.getByTestId('copy-sections-submit'))
+  expect(await screen.findByTestId('copy-sections-error')).toHaveTextContent('Trop à copier')
+})

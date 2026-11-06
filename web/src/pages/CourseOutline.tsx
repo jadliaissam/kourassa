@@ -12,6 +12,7 @@ import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
+import { CopySectionsDialog } from './CopySectionsDialog'
 import { SectionItems } from './SectionItems'
 import { createSection, deleteSection, moveSection, renameSection, sectionReleasesQuery, sectionsKey, sectionsQuery, type Section } from '../workspace/sections-api'
 
@@ -26,6 +27,7 @@ export function CourseOutline({ courseId }: { courseId: string }) {
   const { t } = useI18n()
   const outline = useQuery(sectionsQuery(courseId))
   const [deleting, setDeleting] = useState<Section | null>(null)
+  const [copying, setCopying] = useState(false)
   const qc = useQueryClient()
   const toast = useToast()
   const remove = useMutation({
@@ -47,13 +49,18 @@ export function CourseOutline({ courseId }: { courseId: string }) {
       aria-labelledby="outline-title"
       className="mt-6 flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6"
     >
-      <div data-testid="outline-heading">
-        <h2 data-testid="outline-title" id="outline-title" className="text-base font-semibold">
-          {t('outline.title')}
-        </h2>
-        <p data-testid="outline-hint" className="text-sm text-fg-muted">
-          {t('outline.hint')}
-        </p>
+      <div data-testid="outline-heading" className="flex flex-wrap items-start justify-between gap-3">
+        <div data-testid="outline-heading-text" className="min-w-0 flex-1">
+          <h2 data-testid="outline-title" id="outline-title" className="text-base font-semibold">
+            {t('outline.title')}
+          </h2>
+          <p data-testid="outline-hint" className="text-sm text-fg-muted">
+            {t('outline.hint')}
+          </p>
+        </div>
+        <Button testId="outline-copy" variant="secondary" size="sm" onClick={() => setCopying(true)}>
+          {t('copy.open')}
+        </Button>
       </div>
       {outline.isPending ? (
         <SkeletonText testId="outline-loading" lines={3} />
@@ -87,6 +94,7 @@ export function CourseOutline({ courseId }: { courseId: string }) {
           <AddForm courseId={courseId} parent={null} />
         </>
       )}
+      <CopySectionsDialog courseId={courseId} open={copying} onClose={() => setCopying(false)} />
       <ConfirmModal
         testId="outline-delete"
         open={deleting !== null}
