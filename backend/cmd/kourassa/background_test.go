@@ -16,6 +16,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/attendance"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
+	"github.com/jadliaissam/kourassa/backend/internal/courses"
 	"github.com/jadliaissam/kourassa/backend/internal/datarights"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
@@ -32,7 +33,7 @@ func TestBackgroundRunsAndStops(t *testing.T) {
 	owner, api := testdb.NewAPI(t)
 	ctx := context.Background()
 	authn := auth.New(config.Default(), api)
-	bg, err := newBackground(api, api, mailer.Log{}, authn, realtime.New(api, authn, nil, realtime.Options{}), attendance.New(api, attendance.Config{}), datarights.New(api, datarights.Config{}), materials.New(api), nil, nil)
+	bg, err := newBackground(api, api, mailer.Log{}, authn, realtime.New(api, authn, nil, realtime.Options{}), attendance.New(api, attendance.Config{}), datarights.New(api, datarights.Config{}), materials.New(api), courses.New(api), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -52,43 +52,60 @@ func removedFrom(before, after string) []uuid.UUID {
 // deleted items only, so an image uploaded into an unsaved draft is never
 // touched.
 func releaseCourseFiles(ctx context.Context, q *dbq.Queries, a auth.Actor, course uuid.UUID, candidates []uuid.UUID) error {
+	return release(ctx, q, a.AccountID, &a, course, candidates)
+}
+
+// release is releaseCourseFiles for owner; a nil actor is the sweeper's
+// cleanup (audited without an actor).
+func release(ctx context.Context, q *dbq.Queries, owner uuid.UUID, a *auth.Actor, course uuid.UUID, candidates []uuid.UUID) error {
 	if len(candidates) == 0 {
 		return nil
 	}
-	unused, err := q.UnusedCourseFiles(ctx, dbq.UnusedCourseFilesParams{CourseID: course, OwnerID: a.AccountID, Ids: candidates})
+	unused, err := q.UnusedCourseFiles(ctx, dbq.UnusedCourseFilesParams{CourseID: course, OwnerID: owner, Ids: candidates})
 	if err != nil {
 		return err
 	}
 	for _, id := range unused {
-		if n, err := q.UnlinkCourseFile(ctx, dbq.UnlinkCourseFileParams{CourseID: course, OwnerID: a.AccountID, FileID: id}); err != nil || n == 0 {
+		if n, err := q.UnlinkCourseFile(ctx, dbq.UnlinkCourseFileParams{CourseID: course, OwnerID: owner, FileID: id}); err != nil || n == 0 {
 			return err
 		}
-		left, err := q.ReleaseProfessorFile(ctx, dbq.ReleaseProfessorFileParams{ID: id, OwnerID: a.AccountID})
+		left, err := q.ReleaseProfessorFile(ctx, dbq.ReleaseProfessorFileParams{ID: id, OwnerID: owner})
 		if err != nil {
 			return err
 		}
 		deleted := false
 		if left.RefCount == 0 {
-			n, err := q.DeleteProfessorFile(ctx, dbq.DeleteProfessorFileParams{ID: id, OwnerID: a.AccountID})
+			n, err := q.DeleteProfessorFile(ctx, dbq.DeleteProfessorFileParams{ID: id, OwnerID: owner})
 			if err != nil {
 				return err
 			}
 			if n > 0 {
 				deleted = true
-				// jobs.Enqueue's insert, through this transaction's queries.
-				payload, err := json.Marshal(files.DeleteObjectPayload{Key: left.ObjectKey})
-				if err != nil {
-					return err
-				}
-				if err := q.EnqueueJob(ctx, dbq.EnqueueJobParams{ID: db.NewID(), Kind: files.KindDeleteObject, Payload: payload,
-					RunAt: time.Now(), MaxAttempts: int32(jobs.DefaultMaxAttempts)}); err != nil {
+				if err := enqueueDelete(ctx, q, left.ObjectKey); err != nil {
 					return err
 				}
 			}
 		}
-		if err := audit.Platform(ctx, q, a, "course.file_removed", "course", course, map[string]any{"file": id, "deleted": deleted}); err != nil {
+		meta := map[string]any{"file": id, "deleted": deleted}
+		if a != nil {
+			err = audit.Platform(ctx, q, *a, "course.file_removed", "course", course, meta)
+		} else {
+			err = audit.System(ctx, q, "course.file_removed", "course", course, meta)
+		}
+		if err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// enqueueDelete queues the removal of key from the bucket in q's
+// transaction: jobs.Enqueue's insert, through these queries.
+func enqueueDelete(ctx context.Context, q *dbq.Queries, key string) error {
+	payload, err := json.Marshal(files.DeleteObjectPayload{Key: key})
+	if err != nil {
+		return err
+	}
+	return q.EnqueueJob(ctx, dbq.EnqueueJobParams{ID: db.NewID(), Kind: files.KindDeleteObject, Payload: payload,
+		RunAt: time.Now(), MaxAttempts: int32(jobs.DefaultMaxAttempts)})
 }

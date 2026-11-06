@@ -111,3 +111,20 @@ Purpose `justification`: a student's absence justification (PDF, PNG, JPG, WebP;
 - Migration 00039: `kourassa_app` may delete `course_files` rows, and only its own professor files with no reference left (a restrictive policy).
 - **Classes and orgs (owner, Round 102):** a class's **definitive deletion** deletes the files tied to it from the bucket (its students' justifications, its roster imports). An org's definitive deletion deletes all its files (logo, photos, rosters, justifications, screenshots). **Archiving deletes nothing.** Neither deletion exists yet: the class purge comes with M3-T19, and no task deletes an org. Both will use `files.delete_object`.
 - Tests: `internal/files/course_files_test.go` `TestCourseFileDeletion` uses MinIO. It covers a file still used by another item kept, then its last item's delete removing the row, queuing the job and removing the object; an image taken out of a saved page; a page deleted with its image; an unsaved image kept; a section deleted with its chapter's file; an image taken out of the syllabus.
+
+## Unused course files (owner, Round 102)
+
+Images uploaded into a page or the syllabus that is never saved are cleaned
+up. The sweeper task `courses.clean_orphan_files` runs hourly
+(`courses.CleanEvery`). After a 24 h grace (`courses.OrphanGrace`, enough for
+a draft), it handles two cases, each in its owner's scope:
+
+- A course's file link that no item and no saved page or syllabus text of
+  that course uses is released like any unused file: the link goes, and once
+  no course uses the file its row goes and `files.delete_object` removes the
+  object.
+- An upload signed but never confirmed is deleted, and its object is queued
+  for deletion too.
+
+Both cases are audited without an actor (`course.file_removed`,
+`course.upload_abandoned`).

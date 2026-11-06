@@ -7,6 +7,7 @@ package dbq
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -26,6 +27,28 @@ func (q *Queries) DeleteProfessorFile(ctx context.Context, arg DeleteProfessorFi
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteUnconfirmedCourseFile = `-- name: DeleteUnconfirmedCourseFile :one
+DELETE FROM files f
+WHERE f.id = $1 AND f.org_id IS NULL AND f.owner_id = $2 AND f.purpose = 'course_file' AND f.ref_count = 0
+  AND f.created_at < $3 AND NOT EXISTS (SELECT 1 FROM course_files cf WHERE cf.file_id = f.id)
+RETURNING f.object_key
+`
+
+type DeleteUnconfirmedCourseFileParams struct {
+	ID      uuid.UUID
+	OwnerID uuid.UUID
+	Before  time.Time
+}
+
+// An upload never confirmed (no course links it), past the grace: its row
+// goes; the caller queues the object's deletion.
+func (q *Queries) DeleteUnconfirmedCourseFile(ctx context.Context, arg DeleteUnconfirmedCourseFileParams) (string, error) {
+	row := q.db.QueryRow(ctx, deleteUnconfirmedCourseFile, arg.ID, arg.OwnerID, arg.Before)
+	var object_key string
+	err := row.Scan(&object_key)
+	return object_key, err
 }
 
 const getCourseFile = `-- name: GetCourseFile :one
@@ -115,6 +138,43 @@ func (q *Queries) LinkCourseFile(ctx context.Context, arg LinkCourseFileParams) 
 	return result.RowsAffected(), nil
 }
 
+const orphanCourseFiles = `-- name: OrphanCourseFiles :many
+SELECT d.course_id::uuid AS course_id, d.owner_id::uuid AS owner_id, d.file_id::uuid AS file_id
+FROM app_orphan_course_files($1::timestamptz, $2::integer) AS d (course_id, owner_id, file_id)
+`
+
+type OrphanCourseFilesParams struct {
+	Before time.Time
+	Lim    int32
+}
+
+type OrphanCourseFilesRow struct {
+	CourseID uuid.UUID
+	OwnerID  uuid.UUID
+	FileID   uuid.UUID
+}
+
+// The cleanup's batches (SECURITY DEFINER, migration 00042).
+func (q *Queries) OrphanCourseFiles(ctx context.Context, arg OrphanCourseFilesParams) ([]OrphanCourseFilesRow, error) {
+	rows, err := q.db.Query(ctx, orphanCourseFiles, arg.Before, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OrphanCourseFilesRow
+	for rows.Next() {
+		var i OrphanCourseFilesRow
+		if err := rows.Scan(&i.CourseID, &i.OwnerID, &i.FileID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const releaseProfessorFile = `-- name: ReleaseProfessorFile :one
 UPDATE files SET ref_count = ref_count - 1
 WHERE id = $1 AND org_id IS NULL AND owner_id = $2 AND ref_count > 0
@@ -170,6 +230,41 @@ func (q *Queries) SectionItemsFiles(ctx context.Context, arg SectionItemsFilesPa
 	for rows.Next() {
 		var i SectionItemsFilesRow
 		if err := rows.Scan(&i.FileID, &i.BodyMd); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const unconfirmedCourseFiles = `-- name: UnconfirmedCourseFiles :many
+SELECT d.owner_id::uuid AS owner_id, d.file_id::uuid AS file_id
+FROM app_unconfirmed_course_files($1::timestamptz, $2::integer) AS d (owner_id, file_id)
+`
+
+type UnconfirmedCourseFilesParams struct {
+	Before time.Time
+	Lim    int32
+}
+
+type UnconfirmedCourseFilesRow struct {
+	OwnerID uuid.UUID
+	FileID  uuid.UUID
+}
+
+func (q *Queries) UnconfirmedCourseFiles(ctx context.Context, arg UnconfirmedCourseFilesParams) ([]UnconfirmedCourseFilesRow, error) {
+	rows, err := q.db.Query(ctx, unconfirmedCourseFiles, arg.Before, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UnconfirmedCourseFilesRow
+	for rows.Next() {
+		var i UnconfirmedCourseFilesRow
+		if err := rows.Scan(&i.OwnerID, &i.FileID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

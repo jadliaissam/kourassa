@@ -26,6 +26,19 @@ func Org(ctx context.Context, q *dbq.Queries, a auth.Actor, org uuid.UUID, actio
 	return write(ctx, q, a, &org, action, targetType, target, meta)
 }
 
+// System writes an event of a background task (no actor: the sweeper's
+// cleanups); meta as for Platform.
+func System(ctx context.Context, q *dbq.Queries, action, targetType string, target uuid.UUID, meta map[string]any) error {
+	if meta == nil {
+		meta = map[string]any{}
+	}
+	b, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	return q.InsertAudit(ctx, dbq.InsertAuditParams{ID: db.NewID(), Action: action, TargetType: &targetType, TargetID: &target, Meta: b})
+}
+
 func write(ctx context.Context, q *dbq.Queries, a auth.Actor, org *uuid.UUID, action, targetType string, target uuid.UUID, meta map[string]any) error {
 	if meta == nil {
 		meta = map[string]any{}

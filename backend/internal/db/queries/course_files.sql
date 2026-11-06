@@ -50,3 +50,20 @@ WHERE i.course_id = @course_id AND i.owner_id = @owner_id
   AND (i.section_id = @section_id OR i.section_id IN (
     SELECT s.id FROM course_sections s WHERE s.parent_id = @section_id AND s.course_id = @course_id AND s.owner_id = @owner_id))
   AND (i.file_id IS NOT NULL OR i.body_md LIKE '%/app/files/%');
+
+-- The cleanup's batches (SECURITY DEFINER, migration 00042).
+-- name: OrphanCourseFiles :many
+SELECT d.course_id::uuid AS course_id, d.owner_id::uuid AS owner_id, d.file_id::uuid AS file_id
+FROM app_orphan_course_files(@before::timestamptz, @lim::integer) AS d (course_id, owner_id, file_id);
+
+-- name: UnconfirmedCourseFiles :many
+SELECT d.owner_id::uuid AS owner_id, d.file_id::uuid AS file_id
+FROM app_unconfirmed_course_files(@before::timestamptz, @lim::integer) AS d (owner_id, file_id);
+
+-- An upload never confirmed (no course links it), past the grace: its row
+-- goes; the caller queues the object's deletion.
+-- name: DeleteUnconfirmedCourseFile :one
+DELETE FROM files f
+WHERE f.id = @id AND f.org_id IS NULL AND f.owner_id = @owner_id AND f.purpose = 'course_file' AND f.ref_count = 0
+  AND f.created_at < @before AND NOT EXISTS (SELECT 1 FROM course_files cf WHERE cf.file_id = f.id)
+RETURNING f.object_key;

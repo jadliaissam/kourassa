@@ -321,3 +321,105 @@ func TestCourseFileDeletion(t *testing.T) {
 		t.Errorf("%d delete jobs for the section and the syllabus, want 2", n)
 	}
 }
+
+// TestOrphanCleanup (owner, Round 102: images uploaded into a page or
+// syllabus that is never saved are cleaned up): after the grace, an image
+// confirmed but in no saved text and no item goes (row, object), as does an
+// upload signed but never confirmed; an image in a saved page, and a recent
+// unsaved one, stay.
+func TestOrphanCleanup(t *testing.T) {
+	owner, api := testdb.NewAPI(t)
+	svc := auth.New(config.Default(), api)
+	mux := http.NewServeMux()
+	reg := authz.NewRegistry(mux, svc)
+	store := files.TestStore(t)
+	fs := files.New(api, store, defaults)
+	fs.Routes(reg)
+	crs := courses.New(api).WithFiles(fs)
+	crs.Routes(reg)
+	w := authztest.NewWorld(t, svc, owner)
+	ctx := context.Background()
+	course := decode[struct{ Course courses.View }](t, authztest.Request(mux, "POST", "/app/courses", `{"title":"Algo","language":"fr"}`, w.ProfA)).Course.ID
+	base := "/app/courses/" + course.String()
+	sign := func(name string) created {
+		t.Helper()
+		body := []byte("png " + name)
+		rec := authztest.Request(mux, "POST", base+"/files", fmt.Sprintf(`{"name":%q,"size":%d,"image":true}`, name, len(body)), w.ProfA)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("sign: %d %s", rec.Code, rec.Body)
+		}
+		s := decode[created](t, rec)
+		if code := send(t, s.Upload, body); code != http.StatusOK {
+			t.Fatalf("upload: %d", code)
+		}
+		return s
+	}
+	confirm := func(s created) {
+		t.Helper()
+		if rec := authztest.Request(mux, "POST", base+"/files/"+s.File.ID.String()+"/confirm", "", w.ProfA); rec.Code != http.StatusOK {
+			t.Fatalf("confirm: %d %s", rec.Code, rec.Body)
+		}
+	}
+	unsaved, saved, recent, abandoned := sign("unsaved.png"), sign("saved.png"), sign("recent.png"), sign("abandoned.png")
+	confirm(unsaved)
+	confirm(saved)
+	confirm(recent)
+	sec := decode[struct{ Section courses.Section }](t, authztest.Request(mux, "POST", base+"/sections", `{"title":"S"}`, w.ProfA)).Section
+	if rec := authztest.Request(mux, "POST", base+"/sections/"+sec.ID.String()+"/items", fmt.Sprintf(`{"kind":"page","title":"P","body_md":"![x](/app/files/%s)"}`, saved.File.ID), w.ProfA); rec.Code != http.StatusCreated {
+		t.Fatal(rec.Body)
+	}
+	// Two days pass for all but the recent one.
+	old := []any{unsaved.File.ID, saved.File.ID, abandoned.File.ID}
+	for _, id := range old {
+		if _, err := owner.Exec(ctx, `UPDATE files SET created_at = now() - interval '2 days' WHERE id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := owner.Exec(ctx, `UPDATE course_files SET created_at = now() - interval '2 days' WHERE file_id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := crs.CleanOrphanFiles(ctx); err != nil {
+		t.Fatal(err)
+	}
+	exists := func(id uuid.UUID) bool {
+		var n int
+		_ = owner.QueryRow(ctx, `SELECT count(*) FROM files WHERE id = $1`, id).Scan(&n)
+		return n == 1
+	}
+	if exists(unsaved.File.ID) || exists(abandoned.File.ID) {
+		t.Error("an unsaved image or an abandoned upload stays")
+	}
+	if !exists(saved.File.ID) || !exists(recent.File.ID) {
+		t.Error("a saved image or a recent one went")
+	}
+	// The objects go with the jobs.
+	rows, err := owner.Query(ctx, `DELETE FROM jobs WHERE kind = $1 RETURNING payload`, files.KindDeleteObject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var payloads [][]byte
+	for rows.Next() {
+		var p []byte
+		_ = rows.Scan(&p)
+		payloads = append(payloads, p)
+	}
+	rows.Close()
+	if len(payloads) != 2 {
+		t.Fatalf("%d delete jobs, want 2", len(payloads))
+	}
+	for _, p := range payloads {
+		if err := files.DeleteObjectHandler(store)(ctx, jobs.Job{Payload: p}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, s := range []created{unsaved, abandoned} {
+		if _, err := store.Stat(ctx, "professors/"+w.A.Professor.ID.String()+"/"+s.File.ID.String()); !errors.Is(err, files.ErrNotFound) {
+			t.Errorf("%s still in the bucket: %v", s.File.Name, err)
+		}
+	}
+	var audits int
+	_ = owner.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action IN ('course.file_removed', 'course.upload_abandoned') AND actor_id IS NULL`).Scan(&audits)
+	if audits != 2 {
+		t.Errorf("%d system audits, want 2", audits)
+	}
+}
