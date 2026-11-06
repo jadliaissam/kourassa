@@ -1385,3 +1385,4 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 - **User:** "deleting a file should delete the real file in the bucket". **Decision:** a course lets go of a file it no longer uses (item, section or page deleted; image taken out of saved text). With no course left, the row goes and a `files.delete_object` job (same transaction, retried) removes the object (migration 00039; `docs/specs/files.md`).
 - **User:** "when also deleting a class, all linked files should be deleted, also for orgs when deleting an org all its files should be deleted, this dont apply on archiving, only on definite deletion". **Decision:** recorded in M3-T19 (the class purge) and for any future org deletion; archiving deletes nothing.
 
+- **User:** "deploy pending changes and continue new tasks". **Decision:** M2-T03..T07 went up as PR #100 (CI green, fast-forwarded, deployed and verified at `0d23363`); work goes on locally with M2-T08.

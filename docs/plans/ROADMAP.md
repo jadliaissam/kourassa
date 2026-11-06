@@ -836,12 +836,12 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - [x] Owner-RLS tests; nesting deeper than one level is rejected (API and database; `TestSections`).
 - Deviations: reorder is up/down buttons sending the whole sibling order; the delete confirmation lists the releasing classes from M2-T06 (no releases yet). Spec: `docs/specs/courses.md`.
 
-**M2-T03 Page + link items** · Depends: T02
+✅ **M2-T03 Page + link items** · Depends: T02 — done 2026-11-06 (PR #100)
 - Scope: `items` of kind page (Markdown) and link; reorder within a section.
 - Accept: CRUD works on the deployed site; links open with `rel=noopener`.
-- Deviations: verified on the local stack (owner rule 11, Round 102) until the next deploy; items stay in their section (no move between sections in M2). Spec: `docs/specs/courses.md`.
+- Deviations: items stay in their section (no move between sections in M2). Spec: `docs/specs/courses.md`.
 
-**M2-T04 File items + images in pages** · Depends: T03, M0-T21
+✅ **M2-T04 File items + images in pages** · Depends: T03, M0-T21 — done 2026-11-06 (PR #100)
 - Scope:
   - File items via R2 (professor-owned, `owner_kind=professor`, per-professor usage).
   - Upload an image from the editor toolbar (inserted as Markdown).
@@ -849,14 +849,14 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept: a student outside the class can't get a presigned URL (test); the per-professor usage line updates on the admin home.
 - Deviations: MinIO locally and in production until R2 (G5/G6); the upload goes through course routes (sign, then confirm), not `POST /app/files`; students of every class of the course read the files until M2-T06 adds the release settings. Spec: `docs/specs/files.md`, `docs/specs/courses.md`.
 
-**M2-T05 Video embeds** · Depends: T03
+✅ **M2-T05 Video embeds** · Depends: T03 — done 2026-11-06 (PR #100)
 - Scope:
   - Video item from a URL (YouTube → youtube-nocookie, Vimeo, Google Drive), sandboxed iframe.
   - CSP `frame-src` allow-list from env; unknown hosts are rejected.
 - Accept: CSP test; the embed plays inline on a phone viewport.
 - Deviations: the providers are on/off per env (`VIDEO_PROVIDERS`) and the API stores the embed URL; the CSP test is `scripts/smoke.sh` (on the built images with `make stack-smoke`); playing inline on a phone is the 16:9 `aspect-video` frame, checked on the local stack. Spec: `docs/specs/courses.md`.
 
-**M2-T06 Class release settings** · Depends: T02, M1-T02
+✅ **M2-T06 Class release settings** · Depends: T02, M1-T02 — done 2026-11-06 (PR #100)
 - Scope:
   - Class Materials tab (professor): tree of course sections and chapters, each with "hidden / visible now / opens on <date>" (`class_section_release`; no row = hidden).
   - Server-side visibility query (chapter needs its parent).
@@ -864,7 +864,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept: release-evaluation tests including the parent rule and time zone; students never receive hidden items through any endpoint.
 - Deviations: `content.hidden` too when a visible section is hidden; the course files' student read narrowed to released content now (M2-T04's deviation closed); the delete confirmation's class list (M2-T02) comes with this task. Spec: `docs/specs/materials.md`.
 
-**M2-T07 Student materials reader** · Depends: T06, T04, T05
+✅ **M2-T07 Student materials reader** · Depends: T06, T04, T05 — done 2026-11-06 (PR #100)
 - Scope:
   - Student class page Materials: released sections and chapters as an expandable list → clean reader for pages; files open in the phone viewer; videos inline.
   - "Mark as done" at the end of each item (`item_progress`).

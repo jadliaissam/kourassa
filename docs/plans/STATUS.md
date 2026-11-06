@@ -92,11 +92,11 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 |---|---|---|
 | M2-T01 | Markdown editor + renderer + syllabus | done 2026-11-05 (PR #98) |
 | M2-T02 | Sections + chapters | done 2026-11-05 (PR #99) |
-| M2-T03 | Page + link items | todo |
-| M2-T04 | File items + images in pages | todo |
-| M2-T05 | Video embeds | todo |
-| M2-T06 | Class release settings | todo |
-| M2-T07 | Student materials reader | todo |
+| M2-T03 | Page + link items | done 2026-11-06 (PR #100) |
+| M2-T04 | File items + images in pages | done 2026-11-06 (PR #100) |
+| M2-T05 | Video embeds | done 2026-11-06 (PR #100) |
+| M2-T06 | Class release settings | done 2026-11-06 (PR #100) |
+| M2-T07 | Student materials reader | done 2026-11-06 (PR #100) |
 | M2-T08 | Progress for the professor | todo |
 | M2-T09 | Copy sections between courses | todo |
 | M2-T10 ★ | M2 release (`pilot-v0.3`) | todo |
