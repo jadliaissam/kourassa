@@ -1386,3 +1386,4 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 - **User:** "when also deleting a class, all linked files should be deleted, also for orgs when deleting an org all its files should be deleted, this dont apply on archiving, only on definite deletion". **Decision:** recorded in M3-T19 (the class purge) and for any future org deletion; archiving deletes nothing.
 
 - **User:** "deploy pending changes and continue new tasks". **Decision:** M2-T03..T07 went up as PR #100 (CI green, fast-forwarded, deployed and verified at `0d23363`); work goes on locally with M2-T08.
+- **User:** "stop after current tasks are done". **Decision:** M2-T10a (course edits pushed live, class page layout shift) is finished and merged locally, then (owner: "deploy before stopping") deployed with M2-T08..T10, then work stops; the `pilot-v0.3` tag waits for the owner's production checks.
