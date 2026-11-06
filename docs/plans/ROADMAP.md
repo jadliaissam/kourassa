@@ -854,6 +854,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Video item from a URL (YouTube → youtube-nocookie, Vimeo, Google Drive), sandboxed iframe.
   - CSP `frame-src` allow-list from env; unknown hosts are rejected.
 - Accept: CSP test; the embed plays inline on a phone viewport.
+- Deviations: the providers are on/off per env (`VIDEO_PROVIDERS`) and the API stores the embed URL; the CSP test is `scripts/smoke.sh` (on the built images with `make stack-smoke`); playing inline on a phone is the 16:9 `aspect-video` frame, checked on the local stack. Spec: `docs/specs/courses.md`.
 
 **M2-T06 Class release settings** · Depends: T02, M1-T02
 - Scope:

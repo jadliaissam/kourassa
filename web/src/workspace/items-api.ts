@@ -6,7 +6,7 @@ import { sendToBucket, type FileView, type Presigned } from '../api/files'
 import type { MessageKey } from '../i18n/messages'
 import { sectionsKey } from './sections-api'
 
-export type ItemKind = 'page' | 'link' | 'file'
+export type ItemKind = 'page' | 'link' | 'file' | 'video'
 
 /** A file item's file (M2-T04); url is the download route. */
 export interface ItemFile {
@@ -94,6 +94,7 @@ export const ITEM_ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_order: 'items.error.order',
   not_found: 'items.error.gone',
   invalid_file: 'items.error.file',
+  invalid_video: 'items.error.video',
   file_too_large: 'items.error.fileTooLarge',
   type_not_allowed: 'items.error.fileType',
   upload_refused: 'items.error.upload',

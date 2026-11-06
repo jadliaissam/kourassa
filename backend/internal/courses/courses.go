@@ -40,12 +40,20 @@ var Languages = []string{"fr", "ar", "en"}
 
 // Service serves the course routes on the request pool.
 type Service struct {
-	pool  *pgxpool.Pool
-	files *files.Service // course files (M2-T04); nil: refused
+	pool      *pgxpool.Pool
+	files     *files.Service // course files (M2-T04); nil: refused
+	providers []string       // video providers on (M2-T05)
 }
 
 // New returns a Service on pool, the request pool.
-func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
+func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool, providers: AllProviders} }
+
+// WithVideoProviders sets the video providers a course may embed (M2-T05,
+// VIDEO_PROVIDERS).
+func (s *Service) WithVideoProviders(p []string) *Service {
+	s.providers = p
+	return s
+}
 
 // WithFiles gives the service the files service for course files (M2-T04).
 func (s *Service) WithFiles(fs *files.Service) *Service {

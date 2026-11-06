@@ -29,8 +29,8 @@ const (
 	itemsLimit = 512 << 10 // body bytes: 100,000 Arabic characters are ~200 KB
 )
 
-// ItemKinds are the kinds of course items so far (videos come with M2-T05).
-var ItemKinds = []string{"page", "link", "file"}
+// ItemKinds are the kinds of course items.
+var ItemKinds = []string{"page", "link", "file", "video"}
 
 // itemRoutes registers the item routes (M2-T03).
 func (s *Service) itemRoutes(reg *authz.Registry) {
@@ -95,8 +95,8 @@ type itemInput struct {
 }
 
 // normalize checks the fields for kind and returns the URL to store (nil for
-// a page).
-func (in *itemInput) normalize(kind string) (*string, error) {
+// a page or a file; a video's embed URL, among providers).
+func (in *itemInput) normalize(kind string, providers []string) (*string, error) {
 	t, err := sectionTitle(in.Title)
 	if err != nil {
 		return nil, err
@@ -129,8 +129,15 @@ func (in *itemInput) normalize(kind string) (*string, error) {
 	case "file":
 		in.body = ""
 		return nil, nil
+	case "video":
+		in.body = ""
+		embed, ok := EmbedURL(in.URL, providers)
+		if !ok {
+			return nil, httpx.BadRequest("invalid_video", "a YouTube, Vimeo or Google Drive video address is required")
+		}
+		return &embed, nil
 	}
-	return nil, httpx.BadRequest("invalid_kind", "kind is page, link or file")
+	return nil, httpx.BadRequest("invalid_kind", "kind is page, link, file or video")
 }
 
 // sectionOf loads one of the course's sections or chapters (404 otherwise).
@@ -180,12 +187,12 @@ func (s *Service) createItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 		return err
 	}
 	if !slices.Contains(ItemKinds, in.Kind) {
-		return httpx.BadRequest("invalid_kind", "kind is page, link or file")
+		return httpx.BadRequest("invalid_kind", "kind is page, link, file or video")
 	}
 	if (in.Kind == "file") != (in.FileID != nil) {
 		return httpx.BadRequest("invalid_file", "a file item names one of the course's files (file_id), and only a file item")
 	}
-	u, err := in.normalize(in.Kind)
+	u, err := in.normalize(in.Kind, s.providers)
 	if err != nil {
 		return err
 	}
@@ -281,7 +288,7 @@ func (s *Service) updateItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 	if x.Kind == "page" && in.BodyMD == nil {
 		in.BodyMD = &x.BodyMd // an update without the body keeps it
 	}
-	u, err := in.normalize(x.Kind)
+	u, err := in.normalize(x.Kind, s.providers)
 	if err != nil {
 		return err
 	}

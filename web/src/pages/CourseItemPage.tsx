@@ -13,6 +13,7 @@ import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
 import { Input } from '../ui/Input'
 import { SkeletonText } from '../ui/Skeleton'
+import { VideoEmbed } from '../ui/VideoEmbed'
 import { useToast } from '../ui/toast-context'
 import { ITEM_ERRORS, itemQuery, PAGE_MAX, updateItem, uploadCourseFile, type Item } from '../workspace/items-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
@@ -39,6 +40,11 @@ export function CourseItemPage() {
         )
       ) : item.data.kind === 'page' ? (
         <PageEditor key={item.data.id} courseId={courseId} item={item.data} />
+      ) : item.data.kind === 'video' && item.data.url ? (
+        <>
+          <PageHeader testId="item-header" title={item.data.title} description={t('items.videoKind')} />
+          <VideoEmbed testId="item-video" src={item.data.url} title={item.data.title} className="max-w-3xl" />
+        </>
       ) : (
         <>
           <PageHeader testId="item-header" title={item.data.title} />

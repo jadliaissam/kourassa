@@ -125,6 +125,13 @@ case $csp in
   *"default-src 'self'"*"frame-ancestors 'none'"*) ok "Content-Security-Policy" ;;
   *) fail "Content-Security-Policy: '$csp'" ;;
 esac
+# frame-src (M2-T05): the video players only, never a wildcard.
+frame_src=$(printf '%s' "$csp" | tr ';' '\n' | sed -n 's/^ *frame-src //p')
+case " $frame_src " in
+  *"*"*|*" https: "*|*" http: "*|"  ") fail "CSP frame-src is open: '$frame_src'" ;;
+  *"https://www.youtube-nocookie.com"*) ok "CSP frame-src lists the video players only ($frame_src)" ;;
+  *) fail "CSP frame-src misses the video players: '$frame_src'" ;;
+esac
 case $(header Strict-Transport-Security) in
   *max-age=*) ok "Strict-Transport-Security" ;;
   *) fail "Strict-Transport-Security missing" ;;

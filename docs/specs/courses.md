@@ -103,3 +103,19 @@ Audit (org_id NULL: the course is not an org's): `course.created`, `course.updat
   - "Fichier" in a section's content picks a file (its name becomes the title), then uploads, confirms and creates the item. The row links to the download in a new tab with `rel="noopener noreferrer"`, with its size.
   - The Markdown editor's toolbar has an **image** button, on a page and on the syllabus. It uploads a course image and inserts `![name](/app/files/{id})` as its own block; the renderer keeps only such images (`docs/specs/markdown.md`).
 - Spec of the files themselves: `docs/specs/files.md` ("Course files").
+
+## Video items (M2-T05)
+- `course_items.kind` gains `video` (migration 00038). Its `url` is the provider's **embed URL**, which the API builds from what the professor pastes (`internal/courses/video.go`, `EmbedURL`):
+  - **YouTube**: `youtube.com/watch?v=`, `youtu.be/`, `/shorts/`, `/live/`, `/embed/`, `m.` → `https://www.youtube-nocookie.com/embed/{11-character id}` (no tracking cookies until play).
+  - **Vimeo**: `vimeo.com/{id}`, `vimeo.com/{id}/{hash}` (an unlisted video), `player.vimeo.com/video/{id}?h=` → `https://player.vimeo.com/video/{id}[?h={hash}]`.
+  - **Google Drive**: `drive.google.com/file/d/{id}/…`, `open?id=` → `https://drive.google.com/file/d/{id}/preview`.
+  - Anything else is `400 invalid_video`: another host (lookalikes such as `youtube.com.evil.test` included), a malformed id, credentials, a provider that is off.
+- `VIDEO_PROVIDERS` (API env: `youtube,vimeo,drive` by default, or `none`) lists the providers that are on.
+- The database keeps a video's URL on those embed hosts and shapes (`course_items_video_check`), and link and video items have a URL while the others have none.
+- **CSP:** the web image's `frame-src` is `VIDEO_FRAME_SRC` (default `https://www.youtube-nocookie.com https://player.vimeo.com https://drive.google.com`; `'none'` frames nothing). Nothing else is ever framed. `scripts/smoke.sh` fails a `frame-src` that is open (`*`, `https:`, empty) or misses the players; `make stack-smoke` runs it on the built images.
+- **Web:** "Vidéo" in a section's content (title and address; the server's refusal is shown). The item's page shows the player through `ui/VideoEmbed.tsx`:
+  - a 16:9 box (`aspect-video`), full width, inline on a phone;
+  - `sandbox="allow-scripts allow-same-origin allow-presentation allow-popups allow-popups-to-escape-sandbox"`: no top navigation, no forms;
+  - `allow="encrypted-media; fullscreen; picture-in-picture"`, `referrerpolicy="strict-origin-when-cross-origin"`, lazy loading.
+  - M2-T07's student reader uses the same component.
+- Tests: `internal/courses/video_test.go` `TestEmbedURL` (accepted forms, refusals, a provider off); `TestVideoItems` (the stored embed URL, refusals, an update, the database check); `web/src/pages/SectionItems.test.tsx` (the address refused then accepted, the player's attributes); the CSP check in `scripts/smoke.sh`.

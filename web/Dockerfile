@@ -21,14 +21,18 @@ FROM nginx:1.30-alpine
 #                 https://<account>.r2.cloudflarestorage.com): browsers upload
 #                 to it and load images from it, so the CSP allows it in
 #                 connect-src and img-src. Empty (default): no file storage.
+#   VIDEO_FRAME_SRC  the video players a page may frame (CSP frame-src,
+#                 M2-T05): the API's VIDEO_PROVIDERS' hosts. Set it to
+#                 'none' to frame nothing.
 #   NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 makes the entrypoint export
 #   NGINX_LOCAL_RESOLVERS from /etc/resolv.conf (Docker/swarm DNS).
 # Brotli is not used: the official image has no brotli module and Alpine's
 # package conflicts with it, so responses are gzip-compressed only.
-ENV NGINX_ENVSUBST_FILTER="API_UPSTREAM|NGINX_LOCAL_RESOLVERS|FILES_ORIGIN" \
+ENV NGINX_ENVSUBST_FILTER="API_UPSTREAM|NGINX_LOCAL_RESOLVERS|FILES_ORIGIN|VIDEO_FRAME_SRC" \
     NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 \
     API_UPSTREAM=http://srv-captain--kourassa-api:8080 \
-    FILES_ORIGIN=""
+    FILES_ORIGIN="" \
+    VIDEO_FRAME_SRC="https://www.youtube-nocookie.com https://player.vimeo.com https://drive.google.com"
 RUN rm -f /etc/nginx/conf.d/default.conf
 COPY nginx/default.conf.template /etc/nginx/templates/default.conf.template
 COPY nginx/security.conf nginx/proxy.conf /etc/nginx/snippets/

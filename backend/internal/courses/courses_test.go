@@ -420,7 +420,7 @@ func TestItems(t *testing.T) {
 		"credentials":    {`{"kind":"link","title":"x","url":"https://u:p@evil.test"}`, "invalid_url"},
 		"spaces":         {`{"kind":"link","title":"x","url":"https://a.test/b c"}`, "invalid_url"},
 		"ftp":            {`{"kind":"link","title":"x","url":"ftp://a.test"}`, "invalid_url"},
-		"kind":           {`{"kind":"video","title":"x"}`, "invalid_kind"},
+		"kind":           {`{"kind":"audio","title":"x"}`, "invalid_kind"},
 		"title":          {`{"kind":"page","title":" "}`, "invalid_title"},
 		"long page":      {fmt.Sprintf(`{"kind":"page","title":"x","body_md":%q}`, strings.Repeat("é", 100001)), "invalid_body"},
 	} {
@@ -511,5 +511,36 @@ func TestItems(t *testing.T) {
 	// The database keeps a link's URL http(s), whatever the code does.
 	if _, err := f.owner.Exec(ctx, `UPDATE course_items SET kind = 'link', body_md = '', url = 'javascript:alert(1)' WHERE id = $1`, p2.ID); err == nil {
 		t.Error("the database took a javascript: link")
+	}
+}
+
+// TestVideoItems (M2-T05): a video item stores the provider's embed URL
+// (YouTube through youtube-nocookie.com); unknown hosts are refused by the
+// API and by the database.
+func TestVideoItems(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	ctx := context.Background()
+	course := decode[one](t, f.do("POST", "/app/courses", `{"title":"Algo","language":"fr"}`, w.ProfA)).Course.ID.String()
+	sec := decode[struct{ Section courses.Section }](t, f.do("POST", "/app/courses/"+course+"/sections", `{"title":"Tris"}`, w.ProfA)).Section
+	items := "/app/courses/" + course + "/sections/" + sec.ID.String() + "/items"
+	rec := f.do("POST", items, `{"kind":"video","title":"Le tri rapide","url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=5s"}`, w.ProfA)
+	v := decode[itemResp](t, rec).Item
+	if rec.Code != http.StatusCreated || v.Kind != "video" || v.URL == nil || *v.URL != "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ" {
+		t.Fatalf("video: %d %s", rec.Code, rec.Body)
+	}
+	for _, url := range []string{"https://evil.test/v/1", "https://www.youtube.com/watch?v=x", "javascript:alert(1)"} {
+		if rec := f.do("POST", items, fmt.Sprintf(`{"kind":"video","title":"x","url":%q}`, url), w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != "invalid_video" {
+			t.Errorf("%s: %d %s", url, rec.Code, rec.Body)
+		}
+	}
+	// Updated with a Vimeo address: the embed URL changes, the kind stays.
+	rec = f.do("PUT", "/app/courses/"+course+"/items/"+v.ID.String(), `{"title":"Le tri rapide","url":"https://vimeo.com/76979871"}`, w.ProfA)
+	if got := decode[itemResp](t, rec).Item; rec.Code != http.StatusOK || *got.URL != "https://player.vimeo.com/video/76979871" {
+		t.Errorf("update: %d %s", rec.Code, rec.Body)
+	}
+	// The database keeps a video on the embed hosts.
+	if _, err := f.owner.Exec(ctx, `UPDATE course_items SET url = 'https://evil.test/embed/x' WHERE id = $1`, v.ID); err == nil {
+		t.Error("the database took a video on another host")
 	}
 }

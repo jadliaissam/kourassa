@@ -1,5 +1,5 @@
 # Rendered at container start by the nginx image entrypoint (envsubst limited
-# to API_UPSTREAM, NGINX_LOCAL_RESOLVERS and FILES_ORIGIN). proxy_pass uses a
+# to API_UPSTREAM, NGINX_LOCAL_RESOLVERS, FILES_ORIGIN and VIDEO_FRAME_SRC). proxy_pass uses a
 # variable plus a resolver, so nginx starts even when the API is down and
 # follows the API container's address as it changes across deploys.
 
@@ -34,6 +34,8 @@ server {
     set $api "${API_UPSTREAM}";
     # The files bucket's origin, added to the CSP by security.conf.
     set $files_origin "${FILES_ORIGIN}";
+    # The video players a page may frame (CSP frame-src, M2-T05).
+    set $video_frame_src "${VIDEO_FRAME_SRC}";
 
     gzip on;
     gzip_vary on;

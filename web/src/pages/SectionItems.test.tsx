@@ -35,7 +35,7 @@ function backend() {
         return json(200, { file: { id, purpose: 'course_file', name: 'x', mime: 'application/pdf', size: 2048, url: `/app/files/${id}`, created_at: '' } })
       },
       'POST /app/courses/c1/sections/s1/items': (init) => {
-        const b = JSON.parse(String(init!.body)) as { kind: 'page' | 'link' | 'file'; title: string; url?: string; file_id?: string }
+        const b = JSON.parse(String(init!.body)) as { kind: 'page' | 'link' | 'file' | 'video'; title: string; url?: string; file_id?: string }
         if (b.kind === 'file') {
           const item: Item = { id: `i${++n}`, section_id: 's1', kind: 'file', title: b.title, url: null, position: items.length, updated_at: '',
             file: { id: b.file_id!, name: 'cours.pdf', mime: 'application/pdf', size: 2048, url: `/app/files/${b.file_id}` } }
@@ -43,6 +43,11 @@ function backend() {
           return json(201, { item })
         }
         if (b.kind === 'link' && !/^https?:\/\/./.test(b.url ?? '')) return apiError(400, 'invalid_url')
+        if (b.kind === 'video') {
+          const m = /[?&]v=([\w-]{11})/.exec(b.url ?? '')
+          if (!m) return apiError(400, 'invalid_video')
+          b.url = `https://www.youtube-nocookie.com/embed/${m[1]}`
+        }
         const item: Item = { id: `i${++n}`, section_id: 's1', kind: b.kind, title: b.title, url: b.url ?? null, position: items.length, updated_at: '' }
         items.push(item)
         return json(201, { item })
@@ -150,4 +155,26 @@ test("the editor's image button uploads an image and inserts it as Markdown", as
   const image = new File(['png'], 'schéma [tri].png', { type: 'image/png' })
   fireEvent.change(screen.getByTestId('item-body-image-input'), { target: { files: [image] } })
   await waitFor(() => expect(body).toHaveValue('Avant\n\n![schéma tri](/app/files/img1)'))
+})
+
+test('a video item: the address checked, then its page shows the sandboxed 16:9 player', async () => {
+  backend()
+  const { container } = renderApp('/workspace/org-a/courses/c1')
+  fireEvent.click(await screen.findByTestId('outline-item-s1-content'))
+  fireEvent.click(await screen.findByTestId('items-s1-add-video'))
+  fireEvent.change(screen.getByTestId('items-s1-add-title'), { target: { value: 'Le tri rapide' } })
+  fireEvent.change(screen.getByTestId('items-s1-add-url'), { target: { value: 'https://evil.test/v' } })
+  fireEvent.click(screen.getByTestId('items-s1-add-submit'))
+  expect(await screen.findByTestId('items-s1-add-error')).toHaveTextContent('YouTube, Vimeo ou Google Drive')
+  fireEvent.change(screen.getByTestId('items-s1-add-url'), { target: { value: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' } })
+  fireEvent.click(screen.getByTestId('items-s1-add-submit'))
+  fireEvent.click(await screen.findByTestId('item-i1-open'))
+  const frame = await screen.findByTestId('item-video-frame')
+  expect(frame).toHaveAttribute('src', 'https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ')
+  expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-same-origin allow-presentation allow-popups allow-popups-to-escape-sandbox')
+  expect(frame.getAttribute('sandbox')).not.toContain('allow-top-navigation')
+  expect(frame).toHaveAttribute('allow', 'encrypted-media; fullscreen; picture-in-picture')
+  expect(frame).toHaveAttribute('title', 'Le tri rapide')
+  expect(screen.getByTestId('item-video')).toHaveClass('aspect-video')
+  expectEveryElementHasTestId(container)
 })

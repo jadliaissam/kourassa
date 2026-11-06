@@ -89,6 +89,10 @@ type Config struct {
 
 	UploadMaxBytes int64    // UPLOAD_MAX_BYTES: per-file size limit (1 B..1 GiB) unless the org overrides it
 	UploadTypes    []string // UPLOAD_TYPES: allowed file extensions, comma-separated, unless the org overrides them
+	// VideoProviders (VIDEO_PROVIDERS): the video hosts a course may embed
+	// (M2-T05), comma-separated among youtube, vimeo, drive; all by default.
+	// The web's CSP frame-src (VIDEO_FRAME_SRC) must list their players.
+	VideoProviders []string
 }
 
 // FilesEnabled reports whether the S3 settings are complete.
@@ -125,7 +129,7 @@ func Default() Config {
 		CookieSecure: true, LoginRatePerMin: 10, ResetRatePerMin: 5, CheckinWrongRatePerMin: 5, FeedbackRatePerHour: 10, ContactRatePerHour: 3, ContactMaxPerDay: 100, Argon2Concurrency: 2,
 		Mailer: MailerLog, SMTPPort: 587,
 		PublicBaseURL: "http://localhost:5173",
-		S3Region:      "auto", UploadMaxBytes: 25 << 20, UploadTypes: DefaultUploadTypes,
+		S3Region:      "auto", UploadMaxBytes: 25 << 20, UploadTypes: DefaultUploadTypes, VideoProviders: []string{"youtube", "vimeo", "drive"},
 	}
 }
 
@@ -206,6 +210,7 @@ func (l *loader) config() (Config, error) {
 	}
 	c.UploadMaxBytes = int64(l.intRange("UPLOAD_MAX_BYTES", int(c.UploadMaxBytes), 1, MaxUploadBytes))
 	c.UploadTypes = l.extensions("UPLOAD_TYPES", c.UploadTypes)
+	c.VideoProviders = l.videoProviders("VIDEO_PROVIDERS", c.VideoProviders)
 	l.checkMailer(&c)
 	l.checkPublicBaseURL(&c)
 	l.checkS3(&c)
@@ -358,6 +363,33 @@ func (l *loader) secretOrPlaceholder(key string) string {
 
 // extensions reads a comma-separated list of file extensions (a leading dot
 // and case are dropped, duplicates removed).
+// videoProviders parses a comma-separated list of video providers (youtube,
+// vimeo, drive); "none" turns videos off.
+func (l *loader) videoProviders(key string, def []string) []string {
+	v, ok := l.lookup(key)
+	if !ok {
+		return def
+	}
+	out := []string{}
+	if strings.TrimSpace(strings.ToLower(v)) == "none" {
+		return out
+	}
+	for p := range strings.SplitSeq(v, ",") {
+		p = strings.ToLower(strings.TrimSpace(p))
+		if p == "" {
+			continue
+		}
+		if p != "youtube" && p != "vimeo" && p != "drive" {
+			l.fail(key, fmt.Errorf("%q is not a video provider (youtube, vimeo, drive, or none)", p))
+			return def
+		}
+		if !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 func (l *loader) extensions(key string, def []string) []string {
 	v, ok := l.lookup(key)
 	if !ok {

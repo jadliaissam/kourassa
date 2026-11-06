@@ -132,7 +132,7 @@ function ItemRow({
         </form>
       ) : (
         <div data-testid={`${id}-line`} className="flex items-center gap-2">
-          <Icon testId={`${id}-kind`} name={item.kind === 'page' ? 'grades' : item.kind === 'file' ? 'inbox' : 'message'} className="size-4 shrink-0 text-fg-muted" />
+          <Icon testId={`${id}-kind`} name={item.kind === 'page' ? 'grades' : item.kind === 'file' ? 'inbox' : item.kind === 'video' ? 'play' : 'message'} className="size-4 shrink-0 text-fg-muted" />
           {item.kind === 'file' ? (
             <a data-testid={`${id}-open`} href={item.file?.url} target="_blank" rel="noopener noreferrer" dir="auto" className="min-w-0 flex-1 truncate text-sm font-medium hover:text-accent">
               {item.title}
@@ -142,7 +142,7 @@ function ItemRow({
                 </span>
               )}
             </a>
-          ) : item.kind === 'page' ? (
+          ) : item.kind === 'page' || item.kind === 'video' ? (
             <Link
               data-testid={`${id}-open`}
               to="/workspace/$orgId/courses/$courseId/items/$itemId"
@@ -171,7 +171,7 @@ function ItemRow({
             >
               <Icon testId={`${id}-down-icon`} name="chevronDown" className="size-4" />
             </Button>
-            {item.kind === 'link' && (
+            {(item.kind === 'link' || item.kind === 'video') && (
               <Button
                 testId={`${id}-edit`}
                 variant="ghost"
@@ -210,7 +210,7 @@ function AddItem({ courseId, sectionId }: { courseId: string; sectionId: string 
     mutationFn: () =>
       kind === 'file' && file
         ? createFileItem(qc, courseId, sectionId, title, file)
-        : createItem(qc, courseId, sectionId, kind === 'link' ? { kind, title, url } : { kind: 'page', title }),
+        : createItem(qc, courseId, sectionId, kind === 'link' || kind === 'video' ? { kind, title, url } : { kind: 'page', title }),
     onSuccess: () => {
       setKind(null)
       setTitle('')
@@ -233,6 +233,10 @@ function AddItem({ courseId, sectionId }: { courseId: string; sectionId: string 
           <Icon testId={`${id}-link-icon`} name="plus" className="size-4" />
           {t('items.addLink')}
         </Button>
+        <Button testId={`${id}-video`} variant="secondary" size="sm" onClick={() => setKind('video')}>
+          <Icon testId={`${id}-video-icon`} name="plus" className="size-4" />
+          {t('items.addVideo')}
+        </Button>
         <Button testId={`${id}-file`} variant="secondary" size="sm" onClick={() => setKind('file')}>
           <Icon testId={`${id}-file-icon`} name="plus" className="size-4" />
           {t('items.addFile')}
@@ -242,7 +246,20 @@ function AddItem({ courseId, sectionId }: { courseId: string; sectionId: string 
   return (
     <form data-testid={`${id}-form`} onSubmit={submit} className="grid gap-2 sm:grid-cols-[1fr_2fr_auto] sm:items-end">
       <Input testId={`${id}-title`} label={kind === 'page' ? t('items.pageTitle') : t('items.title')} value={title} maxLength={200} required autoFocus onChange={(e) => setTitle(e.target.value)} />
-      {kind === 'link' ? (
+      {kind === 'video' ? (
+        <Input
+          testId={`${id}-url`}
+          label={t('items.videoUrl')}
+          hint={t('items.videoHint')}
+          type="url"
+          dir="ltr"
+          placeholder="https://www.youtube.com/watch?v=…"
+          value={url}
+          maxLength={2000}
+          required
+          onChange={(e) => setUrl(e.target.value)}
+        />
+      ) : kind === 'link' ? (
         <Input testId={`${id}-url`} label={t('items.url')} type="url" dir="ltr" placeholder="https://" value={url} maxLength={2000} required onChange={(e) => setUrl(e.target.value)} />
       ) : kind === 'file' ? (
         <label data-testid={`${id}-file-field`} className="flex flex-col gap-1.5 text-sm font-medium">
