@@ -84,6 +84,8 @@ export const orgYearsQuery = queryOptions({
 
 async function saved(qc: QueryClient, c: SchoolClass): Promise<SchoolClass> {
   qc.setQueryData(classKeys.detail(c.id), c)
+  // The Grades tab's rules show the release mode too (grading-api's key).
+  void qc.invalidateQueries({ queryKey: ['classes', 'grading', c.id] })
   await qc.invalidateQueries({ queryKey: classKeys.list })
   return c
 }

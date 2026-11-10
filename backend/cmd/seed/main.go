@@ -297,6 +297,13 @@ func (s *seeder) run() (err error) {
 		return c
 	}
 	l3 := newClass(uh2, nadia, algo, "L3 Informatique — Algorithmique", [][2]string{{"cours", "Amphi"}, {"td", "TD1"}, {"td", "TD2"}, {"tp", "TP1"}, {"tp", "TP2"}})
+	// Grade categories of the first class (M3-T04).
+	for i, cat := range []struct {
+		name   string
+		weight float64
+	}{{"Contrôle continu", 30}, {"Travaux pratiques", 20}, {"Examen final", 50}} {
+		s.exec(`INSERT INTO grade_categories (id, org_id, class_id, name, weight, position) VALUES ($1, $2, $3, $4, $5, $6)`, db.NewID(), uh2, l3.id, cat.name, cat.weight, i)
+	}
 	smi := newClass(uh2, omar, reseaux, "L2 SMI — Réseaux", [][2]string{{"cours", "Amphi"}, {"td", "TD1"}})
 	gl := newClass(ensias, nadia, bdd, "1A Génie logiciel — Bases de données", [][2]string{{"cours", "Amphi"}, {"td", "G1"}, {"td", "G2"}})
 
