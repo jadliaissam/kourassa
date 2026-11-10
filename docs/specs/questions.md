@@ -1,10 +1,10 @@
-# Question bank (M3-T01)
+# Question bank (M3-T01, M3-T02)
 
 Code: `backend/internal/questions` (types, checks, grading: pure), `backend/internal/courses/questions.go` (routes), migration `00044_questions.sql`, queries `internal/db/queries/questions.sql`; web `web/src/workspace/questions-api.ts`, `web/src/pages/QuestionBank.tsx`, `web/src/pages/QuestionPage.tsx`.
 
 ## Data
 - `questions(id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, created_at, updated_at)`: one bank per course, professor-owned like the course (no `org_id`).
-- `kind`: `single`, `multiple`, `true_false`. M3-T02 and M3-T03 add theirs (the column's CHECK grows with them).
+- `kind`: `single`, `multiple`, `true_false` (M3-T01), `numeric`, `short_text` (M3-T02, migration `00045`). M3-T03 adds its own (the column's CHECK grows with it).
 - `prompt_md`: Markdown, 1–20,000 characters, rendered in the browser (`docs/specs/markdown.md`). It may show the course's images (`/app/files/{id}`).
 - `data` (jsonb) is what a student may see; `answer_key` (jsonb) is what only the professor and the grader see. They are separate columns so that a student read can never select the key by accident.
 
@@ -13,6 +13,11 @@ Code: `backend/internal/questions` (types, checks, grading: pure), `backend/inte
 | `single` | `{"choices": [{"id", "text"}]}` | `{"correct": [id]}` (exactly one) |
 | `multiple` | `{"choices": [...], "partial_credit": bool}` | `{"correct": [id, …]}` (one or more) |
 | `true_false` | `{}` | `{"value": bool}` |
+| `numeric` | `{}` | `{"number": n, "tolerance": t}` (`t` ≥ 0; left out = 0 = exact) |
+| `short_text` | `{}` | `{"accepted": ["…", …]}` (1 to 10) |
+
+- **Numeric:** the number is at most 1e12 in size with six decimals at most; so is the tolerance, which is 0 or more.
+- **Short text:** 1 to 10 accepted answers, each 1–200 characters on one line, stored as typed (spaces trimmed and collapsed). Two that compare equal once normalized are one: the first is kept.
 
 - **Choices:** 2 to 10; text 1–500 characters on one line, plain text (not Markdown), no two alike.
 - **Choice IDs are stable.** The server gives each choice an ID (a UUID) when it is first saved. On an update, a choice sent with its ID keeps it whatever its text or place; one sent without an ID is new; one left out is gone, and its ID is never accepted again. A client cannot choose an ID (`400 invalid_choices`). The key and, later, saved answers name choices by ID, so reordering, rewording and shuffling never change what is right.
@@ -29,18 +34,32 @@ The share of the question's points an answer earns, from 0 to 1. Choices are com
 - `multiple`, no partial credit: 1 for exactly the right set, else 0.
 - `multiple`, partial credit: `(right picks − wrong picks) / right choices`, never under 0. Ticking everything earns nothing unless every choice is right.
 - `true_false`: 1 for the right value.
+- `numeric`: the student's text is read as a number (`ParseNumber`); 1 when it is within the tolerance of the key's number (with a hair of slack, so `0,3` is exactly 0.3). Text that is not a number earns 0.
+- `short_text`: 1 when the student's text equals an accepted answer once both are normalized.
 - A pick that is not one of the question's choices counts as a wrong pick; no answer earns 0.
+
+## Normalization (`questions.Normalize`, M3-T02)
+Two short answers are the same when they differ only by:
+- case and accents (`Épée` = `epee`), ligatures and width forms (NFKD);
+- Arabic diacritics (tashkeel, dagger alef) and the tatweel;
+- Arabic letter variants: the alef forms (أ إ آ ٱ → ا), the hamza seats (ؤ → و, ئ → ي), ta marbuta / ha (ة → ه), alef maqsura / ya (ى → ي), and the Persian kaf and ya;
+- the kind of apostrophe or dash, invisible format characters, and any run of spaces;
+- Arabic-Indic digits (compared as Latin digits).
+
+Punctuation and letters are kept: `a.b` is not `ab`, `œuvre` is not `oeuvre`, `سماء` is not `سما`.
+
+`ParseNumber` reads a number as typed: a decimal comma, point or Arabic separator; Latin or Arabic-Indic digits; a leading sign; spaces around or between thousands. No exponent, and `1,234.5` is refused rather than guessed.
 
 ## API (Professor)
 | Route | Behaviour |
 |---|---|
 | `GET /app/courses/{id}/questions?tag=&kind=&cursor=&limit=` | `{questions: [{id, kind, excerpt, points, tags, updated_at}], tags, next}`: newest first, 50 per page at most (keyset on `id`, UUIDv7). `excerpt` is the first 300 characters of the prompt; no choices, no key. `tags` are the whole bank's (500 at most). |
-| `POST /app/courses/{id}/questions` `{kind, prompt_md, choices?: [{text, correct}], partial_credit?, value?, points?, tags?}` | `201 {question}`. |
-| `GET /app/courses/{id}/questions/{qid}` | `{question}` with `choices: [{id, text, correct}]`, `partial_credit`, `value`. |
+| `POST /app/courses/{id}/questions` `{kind, prompt_md, choices?: [{text, correct}], partial_credit?, value?, number?, tolerance?, accepted?, points?, tags?}` | `201 {question}`. |
+| `GET /app/courses/{id}/questions/{qid}` | `{question}` with `choices: [{id, text, correct}]`, `partial_credit`, `value`, `number`, `tolerance`, `accepted`. |
 | `PUT /app/courses/{id}/questions/{qid}` (same body, `choices[].id` for kept choices) | `200 {question}`; the kind stays (`400 invalid_kind`). |
 | `DELETE /app/courses/{id}/questions/{qid}` | `204`. |
 
-Errors: `400 invalid_kind`, `invalid_prompt`, `invalid_choices`, `duplicate_choices`, `invalid_answer`, `invalid_points`, `invalid_tags`, `bad_cursor`, `bad_limit`; `409 too_many`; another owner's course or question `404`. The admin and students get `403`; an impersonation reads and is refused writes.
+Errors: `400 invalid_kind`, `invalid_prompt`, `invalid_choices`, `duplicate_choices`, `invalid_answer`, `invalid_tolerance`, `invalid_points`, `invalid_tags`, `bad_cursor`, `bad_limit`; `409 too_many`; another owner's course or question `404`. The admin and students get `403`; an impersonation reads and is refused writes.
 
 Audit (IDs only, never the text): `course.question_created` (question, kind), `course.question_updated`, `course.question_deleted`.
 
@@ -52,11 +71,12 @@ A prompt's images are course files (`docs/specs/files.md`): uploaded through `PO
 ## Web
 - The course page has two tabs: "Contenu" (the course's form, outline and syllabus; kept mounted, so unsaved text survives a look at the bank) and "Banque de questions" (`?tab=questions`, with `tag` and `kind` in the address).
 - The bank: tag and type filters, "Nouvelle question", the questions newest first (the start of the prompt as plain text, type, points, tags), delete after a confirmation, "load more".
-- `/workspace/$orgId/courses/$courseId/questions/new` and `…/questions/$questionId`: one form. Type (new question only), prompt (the Markdown editor with preview and images), then the type's part: choices with a radio (single) or a checkbox (multiple) for the right ones, add / remove / move up and down, and "Crédit partiel" for multiple; or Vrai / Faux. Points and tags (comma-separated; the Arabic comma works too).
+- `/workspace/$orgId/courses/$courseId/questions/new` and `…/questions/$questionId`: one form. Type (new question only), prompt (the Markdown editor with preview and images), then the type's part: choices with a radio (single) or a checkbox (multiple) for the right ones, add / remove / move up and down, and "Crédit partiel" for multiple; or Vrai / Faux; or the expected number and its tolerance; or the accepted answers, one per row. Points and tags (comma-separated; the Arabic comma works too).
 - The form names the first problem once a save was tried, before any request. Owner rules: after a create, the bank without filters; after an edit, the question's page.
 
 ## Tests
 - `internal/questions/questions_test.go`: the checks of each kind, choice IDs across an update, grading by ID (stored order, shuffled order and pick order change nothing), prompt, tags and points.
+- `internal/questions/normalize_test.go`: the normalization tables in French and in Arabic (what is the same, what stays different), numbers as typed, numeric and short-text checks and grading.
 - `internal/courses/courses_test.go` `TestQuestions`: create, list (filters, pages, no key), update keeping IDs, the stored key, access (404 for another professor and through another course, 403 student, read-only impersonation), owner RLS on the table (read, insert, update), the kind's grant, audit without content.
 - `internal/files/course_files_test.go`: a prompt's image is released when taken out or when the question is deleted, and the orphan cleanup leaves a prompt's image alone.
 - `web/src/pages/QuestionBank.test.tsx`; `e2e/tests/courses.spec.ts` (create, filter, edit, delete).

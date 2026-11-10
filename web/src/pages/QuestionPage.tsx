@@ -21,11 +21,14 @@ import { useToast } from '../ui/toast-context'
 import { ITEM_ERRORS, uploadCourseFile } from '../workspace/items-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import {
+  ACCEPTED_MAX,
+  ANSWER_TEXT_MAX,
   CHOICE_TEXT_MAX,
   CHOICES_MAX,
   CHOICES_MIN,
   createQuestion,
   isQuestionKind,
+  NUMBER_MAX,
   parseTags,
   POINTS_MAX,
   PROMPT_MAX,
@@ -58,9 +61,25 @@ interface Draft {
   choices: ChoiceDraft[]
   partial: boolean
   value: boolean | null
+  /** numeric: as typed (a decimal comma is fine). */
+  number: string
+  tolerance: string
+  /** short_text: one accepted answer per row. */
+  accepted: { key: string; text: string }[]
   points: string
   tags: string
 }
+
+/** A number as a professor types it: a decimal comma or point; null when it is not one. */
+function numberOf(text: string): number | null {
+  const s = text.trim().replace(',', '.')
+  if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(s)) return null
+  const n = Number(s)
+  return Number.isFinite(n) ? n : null
+}
+
+/** At most six decimals, as the server stores them. */
+const sixDecimals = (n: number) => Math.abs(n * 1e6 - Math.round(n * 1e6)) <= 1e-6 * Math.max(1, Math.abs(n * 1e6))
 
 const blank = (): Draft => ({
   kind: 'single',
@@ -71,6 +90,9 @@ const blank = (): Draft => ({
   ],
   partial: false,
   value: null,
+  number: '',
+  tolerance: '0',
+  accepted: [{ key: 'a1', text: '' }],
   points: '1',
   tags: '',
 })
@@ -81,6 +103,9 @@ const draftOf = (q: Question): Draft => ({
   choices: q.choices.map((c) => ({ key: c.id, id: c.id, text: c.text, correct: c.correct })),
   partial: q.partial_credit,
   value: q.value,
+  number: q.number === null ? '' : String(q.number),
+  tolerance: String(q.tolerance),
+  accepted: q.accepted.length ? q.accepted.map((text, i) => ({ key: `s${i}`, text })) : [{ key: 'a1', text: '' }],
   points: String(q.points),
   tags: q.tags.join(', '),
 })
@@ -91,6 +116,12 @@ function inputOf(d: Draft, creating: boolean): QuestionInput {
   if (creating) input.kind = d.kind
   if (d.kind === 'true_false') {
     if (d.value !== null) input.value = d.value
+  } else if (d.kind === 'numeric') {
+    const n = numberOf(d.number)
+    if (n !== null) input.number = n
+    input.tolerance = numberOf(d.tolerance || '0') ?? 0
+  } else if (d.kind === 'short_text') {
+    input.accepted = d.accepted.map((a) => a.text.trim().replace(/\s+/g, ' ')).filter(Boolean)
   } else {
     input.choices = d.choices.map((c) => ({ ...(c.id ? { id: c.id } : {}), text: c.text.trim(), correct: c.correct }))
     if (d.kind === 'multiple') input.partial_credit = d.partial
@@ -98,13 +129,20 @@ function inputOf(d: Draft, creating: boolean): QuestionInput {
   return input
 }
 
-type Problem = 'prompt' | 'choices' | 'duplicate' | 'answer' | 'points' | 'tags'
+type Problem = 'prompt' | 'choices' | 'duplicate' | 'answer' | 'number' | 'tolerance' | 'accepted' | 'points' | 'tags'
 
 /** The first thing the server would refuse, so the form can say it before the request. */
 function problemOf(d: Draft): Problem | null {
   if (!d.prompt.trim()) return 'prompt'
   if (d.kind === 'true_false') {
     if (d.value === null) return 'answer'
+  } else if (d.kind === 'numeric') {
+    const n = numberOf(d.number)
+    if (n === null || Math.abs(n) > NUMBER_MAX || !sixDecimals(n)) return 'number'
+    const tol = numberOf(d.tolerance || '0')
+    if (tol === null || tol < 0 || tol > NUMBER_MAX || !sixDecimals(tol)) return 'tolerance'
+  } else if (d.kind === 'short_text') {
+    if (!d.accepted.some((a) => a.text.trim())) return 'accepted'
   } else {
     const texts = d.choices.map((c) => c.text.trim())
     if (texts.some((x) => !x)) return 'choices'
@@ -176,6 +214,7 @@ function QuestionForm({ orgId, courseId, question }: { orgId: string; courseId: 
   // Shown once the professor has tried to save: an untouched new form is not "in error".
   const [tried, setTried] = useState(false)
   const nextKey = useRef(3)
+  const setAccepted = (key: string, text: string) => setDraft((d) => ({ ...d, accepted: d.accepted.map((a) => (a.key === key ? { ...a, text } : a)) }))
   const dirty = creating || JSON.stringify(inputOf(draft, false)) !== JSON.stringify(inputOf(saved, false))
   const problem = problemOf(draft)
   const save = useMutation({
@@ -281,6 +320,79 @@ function QuestionForm({ orgId, courseId, question }: { orgId: string; courseId: 
                 </label>
               )
             })}
+          </div>
+        </fieldset>
+      ) : draft.kind === 'numeric' ? (
+        <fieldset data-testid="question-numeric" className="flex flex-col gap-2">
+          <legend data-testid="question-numeric-legend" className="mb-2 text-sm font-medium">
+            {t('questions.field.value')}
+          </legend>
+          <div data-testid="question-numeric-fields" className="grid gap-4 sm:grid-cols-[12rem_12rem]">
+            <Input testId="question-number" label={t('questions.field.number')} inputMode="decimal" dir="ltr" value={draft.number} maxLength={24} onChange={(e) => set({ number: e.target.value })} />
+            <Input
+              testId="question-tolerance"
+              label={t('questions.field.tolerance')}
+              inputMode="decimal"
+              dir="ltr"
+              value={draft.tolerance}
+              maxLength={24}
+              onChange={(e) => set({ tolerance: e.target.value })}
+            />
+          </div>
+          <p data-testid="question-numeric-hint" className="text-sm text-fg-muted">
+            {t('questions.field.numericHint')}
+          </p>
+        </fieldset>
+      ) : draft.kind === 'short_text' ? (
+        <fieldset data-testid="question-accepted" className="flex flex-col gap-2">
+          <legend data-testid="question-accepted-legend" className="text-sm font-medium">
+            {t('questions.field.accepted')}
+          </legend>
+          <p data-testid="question-accepted-hint" className="mb-1 text-sm text-fg-muted">
+            {t('questions.field.acceptedHint')}
+          </p>
+          <ol data-testid="question-accepted-list" className="flex flex-col gap-2">
+            {draft.accepted.map((a, i) => {
+              const id = `question-accepted-${i}`
+              const n = i + 1
+              return (
+                <li key={a.key} data-testid={id} className="flex items-center gap-2">
+                  <input
+                    data-testid={`${id}-text`}
+                    aria-label={t('questions.accepted.text', { n })}
+                    placeholder={t('questions.accepted.text', { n })}
+                    dir="auto"
+                    value={a.text}
+                    maxLength={ANSWER_TEXT_MAX}
+                    onChange={(e) => setAccepted(a.key, e.target.value)}
+                    className="h-10 min-w-0 flex-1 rounded-lg border border-border-strong bg-surface px-3 text-sm text-fg shadow-xs transition-[border-color,box-shadow] duration-150 ease-out placeholder:text-fg-muted hover:border-fg-muted/40 focus-visible:border-ring focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none"
+                  />
+                  <Button
+                    testId={`${id}-remove`}
+                    variant="ghost"
+                    size="icon"
+                    className="size-9"
+                    disabled={draft.accepted.length <= 1}
+                    aria-label={t('questions.accepted.remove', { n })}
+                    onClick={() => setDraft((d) => ({ ...d, accepted: d.accepted.filter((x) => x.key !== a.key) }))}
+                  >
+                    <Icon testId={`${id}-remove-icon`} name="trash" className="size-4" />
+                  </Button>
+                </li>
+              )
+            })}
+          </ol>
+          <div data-testid="question-accepted-add-row">
+            <Button
+              testId="question-accepted-add"
+              variant="secondary"
+              size="sm"
+              disabled={draft.accepted.length >= ACCEPTED_MAX}
+              onClick={() => setDraft((d) => ({ ...d, accepted: [...d.accepted, { key: `a${nextKey.current++}`, text: '' }] }))}
+            >
+              <Icon testId="question-accepted-add-icon" name="plus" className="size-4" />
+              {t('questions.accepted.add')}
+            </Button>
           </div>
         </fieldset>
       ) : (

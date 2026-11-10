@@ -24,6 +24,9 @@ const (
 	MaxTags       = 10
 	MaxTagLen     = 40
 	MaxPoints     = 100
+	MaxAccepted   = 10  // accepted answers of a short-text question
+	MaxAnswerText = 200 // characters of an accepted (or a student's) short answer
+	MaxNumber     = 1e12
 )
 
 // The question types.
@@ -31,10 +34,12 @@ const (
 	Single    = "single"     // one right choice
 	Multiple  = "multiple"   // one or more right choices
 	TrueFalse = "true_false" // a statement, true or false
+	Numeric   = "numeric"    // a number, exact or within a tolerance
+	ShortText = "short_text" // a few words, compared once normalized
 )
 
 // Kinds are the question types, in the order the form lists them.
-var Kinds = []string{Single, Multiple, TrueFalse}
+var Kinds = []string{Single, Multiple, TrueFalse, Numeric, ShortText}
 
 // Choice is one choice of a single or multiple question. ID is given by the
 // server once and never changes: answers and the key name choices by it.
@@ -59,6 +64,12 @@ type Key struct {
 	Correct []string `json:"correct,omitempty"`
 	// Value is a true_false question's answer.
 	Value *bool `json:"value,omitempty"`
+	// Number and Tolerance are a numeric question's: an answer within
+	// Tolerance of Number is right (0: exactly Number).
+	Number    *float64 `json:"number,omitempty"`
+	Tolerance float64  `json:"tolerance,omitempty"`
+	// Accepted holds a short-text question's right answers, as typed.
+	Accepted []string `json:"accepted,omitempty"`
 }
 
 // Answer is a student's answer to a question.
@@ -67,6 +78,8 @@ type Answer struct {
 	Choices []string `json:"choices,omitempty"`
 	// Value is the answer to a true_false question.
 	Value *bool `json:"value,omitempty"`
+	// Text is what the student typed for a numeric or a short_text question.
+	Text string `json:"text,omitempty"`
 }
 
 // ChoiceInput is a choice as the form sends it: ID is empty for a new choice
@@ -82,6 +95,9 @@ type Input struct {
 	Choices       []ChoiceInput `json:"choices"`
 	PartialCredit bool          `json:"partial_credit"`
 	Value         *bool         `json:"value"`
+	Number        *float64      `json:"number"`
+	Tolerance     *float64      `json:"tolerance"`
+	Accepted      []string      `json:"accepted"`
 }
 
 func bad(code, msg string) error { return httpx.BadRequest(code, msg) }
@@ -158,9 +174,13 @@ func Build(kind string, in Input, prev *Data, newID func() string) (Data, Key, e
 		}
 		v := *in.Value
 		return Data{}, Key{Value: &v}, nil
+	case Numeric:
+		return buildNumeric(in)
+	case ShortText:
+		return buildShortText(in)
 	case Single, Multiple:
 	default:
-		return Data{}, Key{}, bad("invalid_kind", "kind is single, multiple or true_false")
+		return Data{}, Key{}, bad("invalid_kind", "kind is single, multiple, true_false, numeric or short_text")
 	}
 	if n := len(in.Choices); n < MinChoices || n > MaxChoices {
 		return Data{}, Key{}, bad("invalid_choices", "a question has 2 to 10 choices")
@@ -207,6 +227,51 @@ func Build(kind string, in Input, prev *Data, newID func() string) (Data, Key, e
 	return d, k, nil
 }
 
+// decimals reports whether f has at most n decimals.
+func decimals(f float64, n int) bool {
+	scaled := f * math.Pow10(n)
+	return math.Abs(scaled-math.Round(scaled)) <= 1e-6*math.Max(1, math.Abs(scaled))
+}
+
+func buildNumeric(in Input) (Data, Key, error) {
+	if in.Number == nil || math.IsNaN(*in.Number) || math.Abs(*in.Number) > MaxNumber || !decimals(*in.Number, 6) {
+		return Data{}, Key{}, bad("invalid_answer", "a numeric question has its number: at most 1e12, six decimals at most")
+	}
+	n, tol := *in.Number, 0.0
+	if in.Tolerance != nil {
+		tol = *in.Tolerance
+	}
+	if math.IsNaN(tol) || tol < 0 || tol > MaxNumber || !decimals(tol, 6) {
+		return Data{}, Key{}, bad("invalid_tolerance", "the tolerance is 0 or more, six decimals at most")
+	}
+	return Data{}, Key{Number: &n, Tolerance: tol}, nil
+}
+
+func buildShortText(in Input) (Data, Key, error) {
+	k := Key{Accepted: make([]string, 0, len(in.Accepted))}
+	seen := map[string]bool{}
+	for _, a := range in.Accepted {
+		a = strings.Join(strings.Fields(a), " ")
+		if a == "" {
+			continue
+		}
+		n := Normalize(a)
+		if utf8.RuneCountInString(a) > MaxAnswerText || invalidText(a, false) || n == "" {
+			return Data{}, Key{}, bad("invalid_answer", "an accepted answer has 1 to 200 characters on one line")
+		}
+		// Two spellings that compare equal are one answer: the first is kept.
+		if seen[n] {
+			continue
+		}
+		seen[n] = true
+		k.Accepted = append(k.Accepted, a)
+	}
+	if len(k.Accepted) == 0 || len(k.Accepted) > MaxAccepted {
+		return Data{}, Key{}, bad("invalid_answer", "a short-text question has 1 to 10 accepted answers")
+	}
+	return Data{}, k, nil
+}
+
 // Grade returns the share of a question's points an answer earns, from 0 to
 // 1. Choices are compared by ID only: their order in d (and any shuffle shown
 // to the student) plays no part.
@@ -215,6 +280,9 @@ func Build(kind string, in Input, prev *Data, newID func() string) (Data, Key, e
 //   - multiple: 1 for exactly the right set. With partial credit:
 //     (right picks − wrong picks) / right choices, never under 0.
 //   - true_false: 1 for the right value.
+//   - numeric: 1 for a number (ParseNumber) within the tolerance of the key's.
+//   - short_text: 1 for a text equal to an accepted answer once both are
+//     normalized (Normalize).
 //
 // A pick that is not one of the question's choices counts as a wrong pick.
 func Grade(kind string, d Data, k Key, a Answer) float64 {
@@ -222,6 +290,27 @@ func Grade(kind string, d Data, k Key, a Answer) float64 {
 	case TrueFalse:
 		if k.Value != nil && a.Value != nil && *a.Value == *k.Value {
 			return 1
+		}
+		return 0
+	case Numeric:
+		got, ok := ParseNumber(a.Text)
+		if !ok || k.Number == nil {
+			return 0
+		}
+		// A hair of slack for decimal fractions: 0.1 + 0.2 is within 0 of 0.3.
+		if math.Abs(got-*k.Number) <= k.Tolerance+1e-9*math.Max(1, math.Abs(*k.Number)) {
+			return 1
+		}
+		return 0
+	case ShortText:
+		got := Normalize(a.Text)
+		if got == "" {
+			return 0
+		}
+		for _, acc := range k.Accepted {
+			if Normalize(acc) == got {
+				return 1
+			}
 		}
 		return 0
 	case Single:

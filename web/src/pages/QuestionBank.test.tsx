@@ -21,6 +21,9 @@ function backend(seed: Question[] = []) {
     choices: (b.choices ?? []).map((x) => ({ id: x.id ?? `ch${++c}`, text: x.text, correct: x.correct })),
     partial_credit: b.partial_credit ?? false,
     value: b.value ?? null,
+    number: b.number ?? null,
+    tolerance: b.tolerance ?? 0,
+    accepted: b.accepted ?? [],
     points: b.points,
     tags: b.tags,
     created_at: '',
@@ -77,6 +80,9 @@ const SINGLE: Question = {
   ],
   partial_credit: false,
   value: null,
+  number: null,
+  tolerance: 0,
+  accepted: [],
   points: 2,
   tags: ['Tris'],
   created_at: '',
@@ -263,6 +269,50 @@ test("a refused save says why; another professor's or a deleted question is miss
   fireEvent.click(screen.getByTestId('question-value-false'))
   fireEvent.click(screen.getByTestId('question-save'))
   expect(await screen.findByTestId('question-save-error')).toHaveTextContent('même texte')
+})
+
+test('numeric and short-text questions (M3-T02): the number with its tolerance, the accepted answers', async () => {
+  const { calls } = backend()
+  const { container } = renderApp('/workspace/org-a/courses/c1/questions/new')
+  fireEvent.change(await screen.findByTestId('question-kind'), { target: { value: 'numeric' } })
+  fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'Valeur de π ?' } })
+  fireEvent.click(screen.getByTestId('question-save'))
+  expect(screen.getByTestId('question-save-error')).toHaveTextContent('nombre attendu')
+  fireEvent.change(screen.getByTestId('question-number'), { target: { value: '3,14' } })
+  fireEvent.change(screen.getByTestId('question-tolerance'), { target: { value: '-1' } })
+  expect(screen.getByTestId('question-save-error')).toHaveTextContent('tolérance')
+  fireEvent.change(screen.getByTestId('question-tolerance'), { target: { value: '0,01' } })
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  fireEvent.click(screen.getByTestId('question-save'))
+  await screen.findByTestId('bank-q-q1')
+  expect(body(calls('POST /app/courses/c1/questions')[0])).toEqual({ kind: 'numeric', prompt_md: 'Valeur de π ?', number: 3.14, tolerance: 0.01, points: 1, tags: [] })
+  expect(screen.getByTestId('bank-q-q1-kind')).toHaveTextContent('Réponse numérique')
+
+  fireEvent.click(screen.getByTestId('bank-new'))
+  fireEvent.change(await screen.findByTestId('question-kind'), { target: { value: 'short_text' } })
+  fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'Capitale du Maroc ?' } })
+  fireEvent.click(screen.getByTestId('question-save'))
+  expect(screen.getByTestId('question-save-error')).toHaveTextContent('au moins une réponse')
+  expect(screen.getByTestId('question-accepted-0-remove')).toBeDisabled()
+  fireEvent.change(screen.getByTestId('question-accepted-0-text'), { target: { value: ' Rabat ' } })
+  fireEvent.click(screen.getByTestId('question-accepted-add'))
+  fireEvent.click(screen.getByTestId('question-accepted-add'))
+  fireEvent.change(screen.getByTestId('question-accepted-2-text'), { target: { value: 'الرباط' } })
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  fireEvent.click(screen.getByTestId('question-save'))
+  await screen.findByTestId('bank-q-q2')
+  // An empty row is left out.
+  expect(body(calls('POST /app/courses/c1/questions')[1])).toEqual({ kind: 'short_text', prompt_md: 'Capitale du Maroc ?', accepted: ['Rabat', 'الرباط'], points: 1, tags: [] })
+
+  // Edited: the stored answers fill the rows; one removed.
+  fireEvent.click(screen.getByTestId('bank-q-q2-open'))
+  expect(await screen.findByTestId('question-accepted-1-text')).toHaveValue('الرباط')
+  fireEvent.click(screen.getByTestId('question-accepted-0-remove'))
+  fireEvent.click(screen.getByTestId('question-save'))
+  expect(await screen.findByText('Question enregistrée.')).toBeInTheDocument()
+  expect(body(calls('PUT /app/courses/c1/questions/q2')[0]).accepted).toEqual(['الرباط'])
 })
 
 test('a question that does not exist', async () => {

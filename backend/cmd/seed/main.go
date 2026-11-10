@@ -255,6 +255,10 @@ func (s *seeder) run() (err error) {
 	question(algo, nadia, "true_false", "La recherche dans un arbre binaire de recherche est toujours en `O(log n)`.", `{}`, `{"value":false}`, 1, "Structures", "Complexité")
 	question(algo, nadia, "true_false", "ترتيب الدمج خوارزمية من نوع «فرّق تسد».", `{}`, `{"value":true}`, 1, "Tris")
 
+	question(algo, nadia, "numeric", "Combien de comparaisons fait, au pire, une recherche dichotomique dans un tableau trié de **1024** éléments ?", `{}`, `{"number":11}`, 1, "Complexité")
+	question(algo, nadia, "numeric", "Donnez log₂(10) à 0,01 près.", `{}`, `{"number":3.32,"tolerance":0.01}`, 1, "Complexité")
+	question(algo, nadia, "short_text", "Quelle structure de données fonctionne en « dernier entré, premier sorti » ?", `{}`, `{"accepted":["pile","une pile","stack","مكدس"]}`, 1, "Structures")
+
 	bdd := course(nadia, "Bases de données", "Modèle relationnel, SQL, normalisation.", syllabusBDD, [][]string{
 		{"Le modèle relationnel", "Relations et clés", "Algèbre relationnelle"},
 		{"SQL", "Requêtes simples", "Jointures", "Agrégats"},
