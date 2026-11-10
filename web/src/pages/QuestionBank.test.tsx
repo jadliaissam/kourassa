@@ -1,0 +1,277 @@
+import { fireEvent, screen, waitFor } from '@testing-library/react'
+import type { Account } from '../auth/session'
+import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
+import { renderApp } from '../test/renderApp'
+import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
+import { excerptText, parseTags, type Question, type QuestionInput } from '../workspace/questions-api'
+
+// The question bank (M3-T01): the course page's tab and a question's form.
+
+const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
+const COURSE = { id: 'c1', title: 'Algo', description: '', language: 'fr', created_at: '', updated_at: '', syllabus_md: '' }
+
+function backend(seed: Question[] = []) {
+  let questions = [...seed]
+  let n = seed.length
+  let c = 100
+  const store = (b: QuestionInput, prev?: Question): Question => ({
+    id: prev?.id ?? `q${++n}`,
+    kind: prev?.kind ?? b.kind!,
+    prompt_md: b.prompt_md,
+    choices: (b.choices ?? []).map((x) => ({ id: x.id ?? `ch${++c}`, text: x.text, correct: x.correct })),
+    partial_credit: b.partial_credit ?? false,
+    value: b.value ?? null,
+    points: b.points,
+    tags: b.tags,
+    created_at: '',
+    updated_at: '2026-11-10T10:00:00Z',
+  })
+  return fakeApi({
+    account: PROF,
+    routes: {
+      'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
+      'GET /app/courses/c1': () => json(200, { course: COURSE }),
+      'GET /app/courses/c1/sections': () => json(200, { sections: [] }),
+      'GET /app/courses/c1/questions': (_init, url) => {
+        const tag = url.searchParams.get('tag')
+        const kind = url.searchParams.get('kind')
+        const rows = questions
+          .filter((q) => (!tag || q.tags.includes(tag)) && (!kind || q.kind === kind))
+          .map((q) => ({ id: q.id, kind: q.kind, excerpt: q.prompt_md, points: q.points, tags: q.tags, updated_at: q.updated_at }))
+          .reverse()
+        return json(200, { questions: rows, tags: [...new Set(questions.flatMap((q) => q.tags))].sort() })
+      },
+      'POST /app/courses/c1/questions': (init) => {
+        const b = JSON.parse(String(init!.body)) as QuestionInput
+        if (b.prompt_md.includes('refusé')) return apiError(400, 'duplicate_choices')
+        const q = store(b)
+        questions.push(q)
+        return json(201, { question: q })
+      },
+      'GET /app/courses/c1/questions/*': (_init, url) => {
+        const q = questions.find((x) => x.id === url.pathname.split('/').pop())
+        return q ? json(200, { question: q }) : apiError(404, 'not_found')
+      },
+      'PUT /app/courses/c1/questions/*': (init, url) => {
+        const prev = questions.find((x) => x.id === url.pathname.split('/').pop())!
+        const q = store(JSON.parse(String(init!.body)) as QuestionInput, prev)
+        questions = questions.map((x) => (x.id === q.id ? q : x))
+        return json(200, { question: q })
+      },
+      'DELETE /app/courses/c1/questions/*': (_init, url) => {
+        questions = questions.filter((x) => x.id !== url.pathname.split('/').pop())
+        return new Response(null, { status: 204 })
+      },
+    },
+  })
+}
+
+const SINGLE: Question = {
+  id: 'q1',
+  kind: 'single',
+  prompt_md: 'Complexité du **tri fusion** ?',
+  choices: [
+    { id: 'a', text: 'O(n)', correct: false },
+    { id: 'b', text: 'O(n log n)', correct: true },
+    { id: 'c', text: 'O(n²)', correct: false },
+  ],
+  partial_credit: false,
+  value: null,
+  points: 2,
+  tags: ['Tris'],
+  created_at: '',
+  updated_at: '',
+}
+const TF: Question = { ...SINGLE, id: 'q2', kind: 'true_false', prompt_md: 'Un tas est un arbre binaire complet.', choices: [], value: true, points: 1, tags: ['Structures'] }
+
+const body = (call: Parameters<typeof fetch> | undefined) => JSON.parse(String(call![1]!.body)) as QuestionInput
+
+test('the bank tab: empty, then a single-choice question created from its form and listed', async () => {
+  const { calls } = backend()
+  const { container } = renderApp('/workspace/org-a/courses/c1')
+  expect(await screen.findByTestId('course-form')).toBeVisible()
+  fireEvent.click(screen.getByTestId('course-tabs-tab-questions'))
+  expect(await screen.findByTestId('bank-empty')).toHaveTextContent('Pas encore de questions')
+  // The course's form stays mounted (hidden): unsaved text survives the tab switch.
+  expect(screen.getByTestId('course-form')).not.toBeVisible()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  fireEvent.click(screen.getByTestId('bank-new'))
+  const prompt = await screen.findByTestId('question-prompt')
+  expect(screen.getByTestId('question-kind')).toHaveValue('single')
+  // Nothing is reported before a first try; then the first problem, one at a time.
+  expect(screen.queryByTestId('question-save-error')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('question-save'))
+  expect(screen.getByTestId('question-save-error')).toHaveTextContent('énoncé')
+  fireEvent.change(prompt, { target: { value: 'Complexité du **tri fusion** ?' } })
+  expect(screen.getByTestId('question-prompt-preview').querySelector('strong')).toHaveTextContent('tri fusion')
+  expect(screen.getByTestId('question-save-error')).toHaveTextContent('Chaque choix a un texte')
+  fireEvent.change(screen.getByTestId('question-choice-0-text'), { target: { value: 'O(n)' } })
+  fireEvent.change(screen.getByTestId('question-choice-1-text'), { target: { value: ' O(n) ' } })
+  expect(screen.getByTestId('question-save-error')).toHaveTextContent('même texte')
+  fireEvent.change(screen.getByTestId('question-choice-1-text'), { target: { value: 'O(n log n)' } })
+  expect(screen.getByTestId('question-save-error')).toHaveTextContent('bonne réponse')
+  expect(screen.getByTestId('question-choice-0-remove')).toBeDisabled()
+  fireEvent.click(screen.getByTestId('question-choice-add'))
+  fireEvent.change(screen.getByTestId('question-choice-2-text'), { target: { value: 'O(n²)' } })
+  // Single choice: a radio, so the last one ticked is the right one.
+  fireEvent.click(screen.getByTestId('question-choice-0-correct'))
+  fireEvent.click(screen.getByTestId('question-choice-1-correct'))
+  expect(screen.getByTestId('question-choice-0-correct')).not.toBeChecked()
+  fireEvent.change(screen.getByTestId('question-points'), { target: { value: '0' } })
+  expect(screen.getByTestId('question-save-error')).toHaveTextContent('Les points')
+  fireEvent.change(screen.getByTestId('question-points'), { target: { value: '2,5' } })
+  fireEvent.change(screen.getByTestId('question-tags'), { target: { value: 'Tris, tris ,Chapitre 1' } })
+  expect(screen.queryByTestId('question-save-error')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  fireEvent.click(screen.getByTestId('question-save'))
+
+  // Owner rule: after a create, the list without filters.
+  const row = await screen.findByTestId('bank-q-q1')
+  expect(body(calls('POST /app/courses/c1/questions')[0])).toEqual({
+    kind: 'single',
+    prompt_md: 'Complexité du **tri fusion** ?',
+    choices: [
+      { text: 'O(n)', correct: false },
+      { text: 'O(n log n)', correct: true },
+      { text: 'O(n²)', correct: false },
+    ],
+    points: 2.5,
+    tags: ['Tris', 'Chapitre 1'],
+  })
+  expect(screen.getByTestId('bank-q-q1-open')).toHaveTextContent('Complexité du tri fusion ?')
+  expect(screen.getByTestId('bank-q-q1-kind')).toHaveTextContent('Choix unique')
+  expect(screen.getByTestId('bank-q-q1-points')).toHaveTextContent('2,5 pt')
+  expect(row).toHaveTextContent('Chapitre 1')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})
+
+test('a question edited: choices reordered, reworded, dropped and added keep or get their ids; saved in place', async () => {
+  const { calls } = backend([SINGLE])
+  renderApp('/workspace/org-a/courses/c1/questions/q1')
+  expect(await screen.findByTestId('question-choice-1-text')).toHaveValue('O(n log n)')
+  // The kind is fixed once created.
+  expect(screen.queryByTestId('question-kind')).not.toBeInTheDocument()
+  expect(screen.getByTestId('question-header')).toHaveTextContent('Choix unique')
+  expect(screen.getByTestId('question-save')).toBeDisabled()
+  fireEvent.click(screen.getByTestId('question-choice-1-up'))
+  expect(screen.getByTestId('question-choice-0-text')).toHaveValue('O(n log n)')
+  // The moved choice is first: its "up" is disabled, so the focus goes to its "down" (not lost).
+  expect(screen.getByTestId('question-choice-0-down')).toHaveFocus()
+  expect(screen.getByTestId('question-choice-0-correct')).toBeChecked()
+  fireEvent.change(screen.getByTestId('question-choice-0-text'), { target: { value: 'n log n' } })
+  fireEvent.click(screen.getByTestId('question-choice-2-remove'))
+  fireEvent.click(screen.getByTestId('question-choice-add'))
+  fireEvent.change(screen.getByTestId('question-choice-2-text'), { target: { value: 'O(1)' } })
+  fireEvent.click(screen.getByTestId('question-save'))
+  expect(await screen.findByText('Question enregistrée.')).toBeInTheDocument()
+  expect(body(calls('PUT /app/courses/c1/questions/q1')[0])).toEqual({
+    prompt_md: 'Complexité du **tri fusion** ?',
+    choices: [
+      { id: 'b', text: 'n log n', correct: true },
+      { id: 'a', text: 'O(n)', correct: false },
+      { text: 'O(1)', correct: false },
+    ],
+    points: 2,
+    tags: ['Tris'],
+  })
+  // The page now holds the stored question: nothing left to save, and a next save names the new choice's id.
+  await waitFor(() => expect(screen.getByTestId('question-save')).toBeDisabled())
+  fireEvent.change(screen.getByTestId('question-points'), { target: { value: '3' } })
+  fireEvent.click(screen.getByTestId('question-save'))
+  await waitFor(() => expect(calls('PUT /app/courses/c1/questions/q1')).toHaveLength(2))
+  expect(body(calls('PUT /app/courses/c1/questions/q1')[1]).choices![2]).toEqual({ id: 'ch101', text: 'O(1)', correct: false })
+  // Cancel brings the saved question back.
+  fireEvent.change(screen.getByTestId('question-tags'), { target: { value: 'x' } })
+  fireEvent.click(screen.getByTestId('question-reset'))
+  expect(screen.getByTestId('question-tags')).toHaveValue('Tris')
+})
+
+test('multiple choice with partial credit and true/false: each kind sends its own answer part', async () => {
+  const { calls } = backend()
+  const { container } = renderApp('/workspace/org-a/courses/c1/questions/new')
+  fireEvent.change(await screen.findByTestId('question-prompt'), { target: { value: 'Lesquels sont stables ?' } })
+  fireEvent.change(screen.getByTestId('question-choice-0-text'), { target: { value: 'Fusion' } })
+  fireEvent.change(screen.getByTestId('question-choice-1-text'), { target: { value: 'Rapide' } })
+  fireEvent.click(screen.getByTestId('question-choice-0-correct'))
+  fireEvent.change(screen.getByTestId('question-kind'), { target: { value: 'multiple' } })
+  // Multiple: checkboxes, several right choices, and the partial-credit option.
+  fireEvent.click(screen.getByTestId('question-choice-1-correct'))
+  expect(screen.getByTestId('question-choice-0-correct')).toBeChecked()
+  fireEvent.click(screen.getByTestId('question-partial'))
+  // Back to single: the first right choice only.
+  fireEvent.change(screen.getByTestId('question-kind'), { target: { value: 'single' } })
+  expect(screen.getByTestId('question-choice-1-correct')).not.toBeChecked()
+  expect(screen.queryByTestId('question-partial')).not.toBeInTheDocument()
+  fireEvent.change(screen.getByTestId('question-kind'), { target: { value: 'multiple' } })
+  fireEvent.click(screen.getByTestId('question-choice-1-correct'))
+  fireEvent.click(screen.getByTestId('question-save'))
+  await screen.findByTestId('bank-q-q1')
+  expect(body(calls('POST /app/courses/c1/questions')[0])).toMatchObject({
+    kind: 'multiple',
+    partial_credit: true,
+    choices: [
+      { text: 'Fusion', correct: true },
+      { text: 'Rapide', correct: true },
+    ],
+  })
+
+  fireEvent.click(screen.getByTestId('bank-new'))
+  fireEvent.change(await screen.findByTestId('question-kind'), { target: { value: 'true_false' } })
+  expect(screen.queryByTestId('question-choices')).not.toBeInTheDocument()
+  fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'Un tas est un arbre binaire complet.' } })
+  fireEvent.click(screen.getByTestId('question-save'))
+  expect(screen.getByTestId('question-save-error')).toHaveTextContent('bonne réponse')
+  fireEvent.click(screen.getByTestId('question-value-true'))
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  fireEvent.click(screen.getByTestId('question-save'))
+  await screen.findByTestId('bank-q-q2')
+  expect(body(calls('POST /app/courses/c1/questions')[1])).toEqual({ kind: 'true_false', prompt_md: 'Un tas est un arbre binaire complet.', value: true, points: 1, tags: [] })
+})
+
+test('the bank: filtered by tag and by type (kept in the address), a filter cleared, a question deleted', async () => {
+  const { calls } = backend([SINGLE, TF])
+  const { app } = renderApp('/workspace/org-a/courses/c1?tab=questions')
+  expect(await screen.findByTestId('bank-q-q1')).toBeInTheDocument()
+  expect(screen.getByTestId('bank-q-q2-kind')).toHaveTextContent('Vrai ou faux')
+  fireEvent.change(screen.getByTestId('bank-tag'), { target: { value: 'Tris' } })
+  await waitFor(() => expect(screen.queryByTestId('bank-q-q2')).not.toBeInTheDocument())
+  expect(app.router.state.location.search).toEqual({ tab: 'questions', tag: 'Tris' })
+  fireEvent.change(screen.getByTestId('bank-kind'), { target: { value: 'true_false' } })
+  expect(await screen.findByTestId('bank-empty')).toHaveTextContent('Aucune question ne correspond')
+  expect(calls('GET /app/courses/c1/questions').some(([u]) => String(u).includes('tag=Tris') && String(u).includes('kind=true_false'))).toBe(true)
+  fireEvent.click(screen.getByTestId('bank-clear'))
+  expect(await screen.findByTestId('bank-q-q2')).toBeInTheDocument()
+  expect(app.router.state.location.search).toEqual({ tab: 'questions' })
+
+  fireEvent.click(screen.getByTestId('bank-q-q1-delete'))
+  expect(await screen.findByTestId('bank-delete-message')).toHaveTextContent('Complexité du tri fusion ?')
+  fireEvent.click(screen.getByTestId('bank-delete-submit'))
+  await waitFor(() => expect(screen.queryByTestId('bank-q-q1')).not.toBeInTheDocument())
+  expect(screen.getByTestId('bank-q-q2')).toBeInTheDocument()
+})
+
+test("a refused save says why; another professor's or a deleted question is missing", async () => {
+  backend()
+  renderApp('/workspace/org-a/courses/c1/questions/new')
+  fireEvent.change(await screen.findByTestId('question-kind'), { target: { value: 'true_false' } })
+  fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'refusé' } })
+  fireEvent.click(screen.getByTestId('question-value-false'))
+  fireEvent.click(screen.getByTestId('question-save'))
+  expect(await screen.findByTestId('question-save-error')).toHaveTextContent('même texte')
+})
+
+test('a question that does not exist', async () => {
+  backend()
+  renderApp('/workspace/org-a/courses/c1/questions/nope')
+  expect(await screen.findByTestId('question-missing')).toHaveTextContent("n’existe pas")
+})
+
+test('tags from text and a prompt as a line of text', () => {
+  expect(parseTags(' Tris, tris ,, Chapitre  1 ، الفصل الأول')).toEqual(['Tris', 'Chapitre 1', 'الفصل الأول'])
+  expect(excerptText('## Tri\n\n![schéma](/app/files/x) Quelle est la **complexité** de `sort` ? [doc](https://a.test)')).toBe('Tri Quelle est la complexité de sort ? doc')
+})

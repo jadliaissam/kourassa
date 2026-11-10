@@ -1,0 +1,257 @@
+// Package questions holds the question types of the bank (M3-T01): what a
+// question stores, the checks on a professor's input, and the grading of an
+// answer. It is pure (no database, no HTTP routes): the bank's routes
+// (internal/courses) and, later, the attempt engine share it. Spec:
+// docs/specs/questions.md.
+package questions
+
+import (
+	"math"
+	"slices"
+	"strings"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+)
+
+// Bounds of one question.
+const (
+	MaxPrompt     = 20000 // characters of the Markdown prompt
+	MinChoices    = 2
+	MaxChoices    = 10
+	MaxChoiceText = 500
+	MaxTags       = 10
+	MaxTagLen     = 40
+	MaxPoints     = 100
+)
+
+// The question types.
+const (
+	Single    = "single"     // one right choice
+	Multiple  = "multiple"   // one or more right choices
+	TrueFalse = "true_false" // a statement, true or false
+)
+
+// Kinds are the question types, in the order the form lists them.
+var Kinds = []string{Single, Multiple, TrueFalse}
+
+// Choice is one choice of a single or multiple question. ID is given by the
+// server once and never changes: answers and the key name choices by it.
+type Choice struct {
+	ID   string `json:"id"`
+	Text string `json:"text"`
+}
+
+// Data is the part of a question a student may see (the questions.data
+// column).
+type Data struct {
+	Choices []Choice `json:"choices,omitempty"`
+	// PartialCredit (multiple only): right picks earn a share, wrong picks
+	// take one away.
+	PartialCredit bool `json:"partial_credit,omitempty"`
+}
+
+// Key is the answer key (the questions.answer_key column): never sent to a
+// student.
+type Key struct {
+	// Correct holds the right choices' IDs (single: exactly one).
+	Correct []string `json:"correct,omitempty"`
+	// Value is a true_false question's answer.
+	Value *bool `json:"value,omitempty"`
+}
+
+// Answer is a student's answer to a question.
+type Answer struct {
+	// Choices holds the picked choices' IDs (single: one).
+	Choices []string `json:"choices,omitempty"`
+	// Value is the answer to a true_false question.
+	Value *bool `json:"value,omitempty"`
+}
+
+// ChoiceInput is a choice as the form sends it: ID is empty for a new choice
+// and the stored one for a choice kept.
+type ChoiceInput struct {
+	ID      string `json:"id"`
+	Text    string `json:"text"`
+	Correct bool   `json:"correct"`
+}
+
+// Input is the type-specific part of a question as the form sends it.
+type Input struct {
+	Choices       []ChoiceInput `json:"choices"`
+	PartialCredit bool          `json:"partial_credit"`
+	Value         *bool         `json:"value"`
+}
+
+func bad(code, msg string) error { return httpx.BadRequest(code, msg) }
+
+func invalidText(s string, multiline bool) bool {
+	return !utf8.ValidString(s) || strings.ContainsFunc(s, func(r rune) bool {
+		if multiline {
+			return unicode.IsControl(r) && r != '\n' && r != '\t'
+		}
+		// One line shown in lists: no format characters either (bidi overrides).
+		return unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
+	})
+}
+
+// Prompt returns the prompt as stored (line ends normalized, trailing space
+// cut), or 400 invalid_prompt.
+func Prompt(md string) (string, error) {
+	md = strings.TrimRight(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(md), " \t\n")
+	if strings.TrimSpace(md) == "" || utf8.RuneCountInString(md) > MaxPrompt || invalidText(md, true) {
+		return "", bad("invalid_prompt", "a prompt of 1 to 20000 characters is required")
+	}
+	return md, nil
+}
+
+// Tags returns the tags as stored: trimmed, inner spaces collapsed, each
+// once (whatever the case), in the given order; or 400 invalid_tags. A tag
+// holds no comma, Latin or Arabic: the form separates tags with them.
+func Tags(in []string) ([]string, error) {
+	out := make([]string, 0, len(in))
+	seen := map[string]bool{}
+	for _, t := range in {
+		t = strings.Join(strings.Fields(t), " ")
+		if t == "" {
+			continue
+		}
+		if utf8.RuneCountInString(t) > MaxTagLen || invalidText(t, false) || strings.ContainsAny(t, ",،") {
+			return nil, bad("invalid_tags", "a tag has 1 to 40 characters and no comma")
+		}
+		k := strings.ToLower(t)
+		if seen[k] {
+			continue
+		}
+		seen[k] = true
+		out = append(out, t)
+	}
+	if len(out) > MaxTags {
+		return nil, bad("invalid_tags", "a question has at most 10 tags")
+	}
+	return out, nil
+}
+
+// Points returns the points in hundredths (nil: 1 point), or 400
+// invalid_points: more than 0, at most MaxPoints, two decimals at most.
+func Points(p *float64) (int64, error) {
+	if p == nil {
+		return 100, nil
+	}
+	c := math.Round(*p * 100)
+	if math.IsNaN(*p) || math.IsInf(*p, 0) || math.Abs(*p*100-c) > 1e-6 || c < 1 || c > MaxPoints*100 {
+		return 0, bad("invalid_points", "points are more than 0 and at most 100, with two decimals at most")
+	}
+	return int64(c), nil
+}
+
+// Build checks in for kind and returns what to store. prev is the stored
+// question's data on an update (nil on a create): a choice sent with one of
+// its IDs keeps it; a choice sent without an ID gets a new one from newID.
+// An ID prev does not hold is refused, so a client cannot choose IDs.
+func Build(kind string, in Input, prev *Data, newID func() string) (Data, Key, error) {
+	switch kind {
+	case TrueFalse:
+		if in.Value == nil {
+			return Data{}, Key{}, bad("invalid_answer", "a true/false question says which one is right")
+		}
+		v := *in.Value
+		return Data{}, Key{Value: &v}, nil
+	case Single, Multiple:
+	default:
+		return Data{}, Key{}, bad("invalid_kind", "kind is single, multiple or true_false")
+	}
+	if n := len(in.Choices); n < MinChoices || n > MaxChoices {
+		return Data{}, Key{}, bad("invalid_choices", "a question has 2 to 10 choices")
+	}
+	known := map[string]bool{}
+	if prev != nil {
+		for _, c := range prev.Choices {
+			known[c.ID] = true
+		}
+	}
+	d := Data{Choices: make([]Choice, 0, len(in.Choices)), PartialCredit: kind == Multiple && in.PartialCredit}
+	k := Key{Correct: []string{}}
+	usedID, usedText := map[string]bool{}, map[string]bool{}
+	for _, c := range in.Choices {
+		text := strings.TrimSpace(c.Text)
+		if text == "" || utf8.RuneCountInString(text) > MaxChoiceText || invalidText(text, false) {
+			return Data{}, Key{}, bad("invalid_choices", "a choice has 1 to 500 characters on one line")
+		}
+		if usedText[text] {
+			return Data{}, Key{}, bad("duplicate_choices", "two choices have the same text")
+		}
+		usedText[text] = true
+		id := c.ID
+		if id == "" {
+			id = newID()
+		} else if !known[id] {
+			return Data{}, Key{}, bad("invalid_choices", "unknown choice id")
+		}
+		if usedID[id] {
+			return Data{}, Key{}, bad("invalid_choices", "a choice id is given twice")
+		}
+		usedID[id] = true
+		d.Choices = append(d.Choices, Choice{ID: id, Text: text})
+		if c.Correct {
+			k.Correct = append(k.Correct, id)
+		}
+	}
+	if kind == Single && len(k.Correct) != 1 {
+		return Data{}, Key{}, bad("invalid_answer", "a single-choice question has exactly one right choice")
+	}
+	if len(k.Correct) == 0 {
+		return Data{}, Key{}, bad("invalid_answer", "at least one choice is right")
+	}
+	return d, k, nil
+}
+
+// Grade returns the share of a question's points an answer earns, from 0 to
+// 1. Choices are compared by ID only: their order in d (and any shuffle shown
+// to the student) plays no part.
+//
+//   - single: 1 for exactly the right choice.
+//   - multiple: 1 for exactly the right set. With partial credit:
+//     (right picks − wrong picks) / right choices, never under 0.
+//   - true_false: 1 for the right value.
+//
+// A pick that is not one of the question's choices counts as a wrong pick.
+func Grade(kind string, d Data, k Key, a Answer) float64 {
+	switch kind {
+	case TrueFalse:
+		if k.Value != nil && a.Value != nil && *a.Value == *k.Value {
+			return 1
+		}
+		return 0
+	case Single:
+		if len(a.Choices) == 1 && len(k.Correct) == 1 && a.Choices[0] == k.Correct[0] {
+			return 1
+		}
+		return 0
+	case Multiple:
+		if len(k.Correct) == 0 {
+			return 0
+		}
+		picked := map[string]bool{}
+		for _, id := range a.Choices {
+			picked[id] = true
+		}
+		right, wrong := 0, 0
+		for id := range picked {
+			if slices.Contains(k.Correct, id) {
+				right++
+			} else {
+				wrong++
+			}
+		}
+		if !d.PartialCredit {
+			if wrong == 0 && right == len(k.Correct) {
+				return 1
+			}
+			return 0
+		}
+		return math.Max(0, float64(right-wrong)/float64(len(k.Correct)))
+	}
+	return 0
+}

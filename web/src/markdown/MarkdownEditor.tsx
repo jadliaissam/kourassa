@@ -28,9 +28,11 @@ interface MarkdownEditorProps {
   onImage?: (file: File) => Promise<string>
   /** The message for a failed image upload. */
   imageError?: (err: unknown) => string
+  /** The textarea's height in lines (16: a page; fewer for a short text such as a question). */
+  rows?: number
 }
 
-export default function MarkdownEditor({ testId, label, hint, error, value, maxLength, onChange, onImage, imageError }: MarkdownEditorProps) {
+export default function MarkdownEditor({ testId, label, hint, error, value, maxLength, onChange, onImage, imageError, rows = 16 }: MarkdownEditorProps) {
   const { t } = useI18n()
   const area = useRef<HTMLTextAreaElement>(null)
   const [previewing, setPreviewing] = useState(false)
@@ -131,7 +133,7 @@ export default function MarkdownEditor({ testId, label, hint, error, value, maxL
             label={label}
             hint={hint}
             error={error}
-            rows={16}
+            rows={rows}
             dir="auto"
             maxLength={maxLength}
             value={value}
