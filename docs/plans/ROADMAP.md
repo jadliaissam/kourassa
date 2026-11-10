@@ -900,7 +900,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - [ ] Apogee CSV export with a preview listing students without an ID.
 - [ ] Student export and deletion include quiz and grade data. 300-student autosave and auto-submit load test recorded.
 
-**M3-T01 Question bank + choice types** · Depends: M2-T01
+✅ **M3-T01 Question bank + choice types** · Depends: M2-T01 — done locally 2026-11-10
 - Scope:
   - `questions` per course (owner-RLS); course "Question bank" tab with a tag filter.
   - One form per question with a Markdown prompt (preview, images); types single, multiple (partial credit option), true/false.
