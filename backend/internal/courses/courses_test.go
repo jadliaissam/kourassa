@@ -588,7 +588,10 @@ func TestQuestions(t *testing.T) {
 		t.Fatalf("multiple, true/false: %+v %+v", multi, tf)
 	}
 	for name, tc := range map[string]struct{ body, code string }{
-		"kind":             {`{"kind":"numeric","prompt_md":"x"}`, "invalid_kind"},
+		"kind":             {`{"kind":"word_bag","prompt_md":"x"}`, "invalid_kind"},
+		"no number":        {`{"kind":"numeric","prompt_md":"x"}`, "invalid_answer"},
+		"tolerance":        {`{"kind":"numeric","prompt_md":"x","number":1,"tolerance":-1}`, "invalid_tolerance"},
+		"no accepted":      {`{"kind":"short_text","prompt_md":"x","accepted":[" "]}`, "invalid_answer"},
 		"no prompt":        {`{"kind":"true_false","prompt_md":" ","value":true}`, "invalid_prompt"},
 		"long prompt":      {fmt.Sprintf(`{"kind":"true_false","prompt_md":%q,"value":true}`, strings.Repeat("é", 20001)), "invalid_prompt"},
 		"no right choice":  {`{"kind":"single","prompt_md":"x","choices":[{"text":"a"},{"text":"b"}]}`, "invalid_answer"},
@@ -601,6 +604,23 @@ func TestQuestions(t *testing.T) {
 	} {
 		if code, _, e := create(tc.body); code != http.StatusBadRequest || e != tc.code {
 			t.Errorf("%s: %d %s", name, code, e)
+		}
+	}
+
+	// Numeric and short text (M3-T02): the key comes back to the professor;
+	// accepted answers that compare equal are one.
+	_, num, _ := create(`{"kind":"numeric","prompt_md":"Valeur de π à 0,01 près ?","number":3.14,"tolerance":0.01}`)
+	_, short, _ := create(`{"kind":"short_text","prompt_md":"Capitale du Maroc ?","accepted":[" Rabat ","rabat","الرباط","الرِّباط"]}`)
+	if num.Number == nil || *num.Number != 3.14 || num.Tolerance != 0.01 || strings.Join(short.Accepted, "|") != "Rabat|الرباط" || len(short.Choices) != 0 {
+		t.Fatalf("numeric, short text: %+v %+v", num, short)
+	}
+	rec0 := f.do("PUT", base+"/"+num.ID.String(), `{"prompt_md":"Valeur de π ?","number":3.1416}`, w.ProfA)
+	if got := decode[questionResp](t, rec0).Question; rec0.Code != http.StatusOK || *got.Number != 3.1416 || got.Tolerance != 0 {
+		t.Errorf("numeric update: %d %s", rec0.Code, rec0.Body)
+	}
+	for _, id := range []uuid.UUID{num.ID, short.ID} {
+		if rec := f.do("DELETE", base+"/"+id.String(), "", w.ProfA); rec.Code != http.StatusNoContent {
+			t.Fatalf("delete: %d", rec.Code)
 		}
 	}
 

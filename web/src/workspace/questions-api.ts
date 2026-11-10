@@ -4,8 +4,8 @@ import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/
 import { api } from '../api/client'
 import type { MessageKey } from '../i18n/messages'
 
-export type QuestionKind = 'single' | 'multiple' | 'true_false'
-export const QUESTION_KINDS: QuestionKind[] = ['single', 'multiple', 'true_false']
+export type QuestionKind = 'single' | 'multiple' | 'true_false' | 'numeric' | 'short_text'
+export const QUESTION_KINDS: QuestionKind[] = ['single', 'multiple', 'true_false', 'numeric', 'short_text']
 
 export function isQuestionKind(v: unknown): v is QuestionKind {
   return QUESTION_KINDS.includes(v as QuestionKind)
@@ -28,6 +28,11 @@ export interface Question {
   partial_credit: boolean
   /** true_false: the right answer. */
   value: boolean | null
+  /** numeric (M3-T02): an answer within tolerance of number is right (0: exactly). */
+  number: number | null
+  tolerance: number
+  /** short_text (M3-T02): the right answers; compared ignoring case, accents, spaces and Arabic variants. */
+  accepted: string[]
   points: number
   tags: string[]
   created_at: string
@@ -52,6 +57,9 @@ export interface QuestionInput {
   choices?: { id?: string; text: string; correct: boolean }[]
   partial_credit?: boolean
   value?: boolean
+  number?: number
+  tolerance?: number
+  accepted?: string[]
   points: number
   tags: string[]
 }
@@ -64,6 +72,9 @@ export const CHOICE_TEXT_MAX = 500
 export const TAGS_MAX = 10
 export const TAG_MAX = 40
 export const POINTS_MAX = 100
+export const ACCEPTED_MAX = 10
+export const ANSWER_TEXT_MAX = 200
+export const NUMBER_MAX = 1e12
 
 const bank = (courseId: string) => `/app/courses/${encodeURIComponent(courseId)}/questions`
 
@@ -127,6 +138,7 @@ export const QUESTION_ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_choices: 'questions.error.choices',
   duplicate_choices: 'questions.error.duplicate',
   invalid_answer: 'questions.error.answer',
+  invalid_tolerance: 'questions.error.tolerance',
   invalid_points: 'questions.error.points',
   invalid_tags: 'questions.error.tags',
   too_many: 'questions.error.tooMany',
@@ -156,4 +168,21 @@ export function excerptText(md: string): string {
     .replace(/[*_`#>]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
+}
+
+/**
+ * A number as typed, read as the server reads a student's: a decimal comma or
+ * point (or the Arabic ones), Latin or Arabic-Indic digits, a leading sign,
+ * spaces between thousands; null when it is not one.
+ */
+export function numberOf(text: string): number | null {
+  const s = text
+    .replace(/[\s\u066c]/g, '')
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0))
+    .replace(/[,٫،]/g, '.')
+    .replace(/^−/, '-')
+  if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(s)) return null
+  const n = Number(s)
+  return Number.isFinite(n) ? n : null
 }
