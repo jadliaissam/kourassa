@@ -1059,7 +1059,7 @@
   "questions.error.tooMany": "يضم هذا البنك عددًا كبيرًا جدًا من الأسئلة.",
   "questions.false": "خطأ",
   "questions.field.accepted": "الإجابات المقبولة",
-  "questions.field.acceptedHint": "إجابة في كل سطر. لا يُعتدّ بحالة الأحرف ولا بالحركات ولا بالفراغات الزائدة ولا بصيغ الحروف (أ/ا، ة/ه، ى/ي).",
+  "questions.field.acceptedHint": "إجابة في كل سطر. لا يُعتدّ بحالة الأحرف ولا بالحركات ولا بالفراغات الزائدة ولا بالنقطة الأخيرة ولا بصيغ الحروف (أ/ا، ة/ه، ى/ي).",
   "questions.field.choices": "الاختيارات",
   "questions.field.choicesHintMultiple": "حدّد كل الاختيارات الصحيحة. قد يُخلط الترتيب لكل طالب.",
   "questions.field.choicesHintSingle": "حدّد الاختيار الصحيح. قد يُخلط الترتيب لكل طالب.",

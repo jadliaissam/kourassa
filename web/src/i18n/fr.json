@@ -1003,7 +1003,7 @@
   "questions.error.tooMany": "Cette banque contient trop de questions.",
   "questions.false": "Faux",
   "questions.field.accepted": "Réponses acceptées",
-  "questions.field.acceptedHint": "Une réponse par ligne. La casse, les accents, les espaces en trop, les voyelles brèves et les variantes de lettres arabes (أ/ا, ة/ه, ى/ي) sont ignorés.",
+  "questions.field.acceptedHint": "Une réponse par ligne. La casse, les accents, les espaces en trop, le point final, les voyelles brèves et les variantes de lettres arabes (أ/ا, ة/ه, ى/ي) sont ignorés.",
   "questions.field.choices": "Choix",
   "questions.field.choicesHintMultiple": "Cochez tous les bons choix. L’ordre peut être mélangé pour chaque étudiant.",
   "questions.field.choicesHintSingle": "Cochez le bon choix. L’ordre peut être mélangé pour chaque étudiant.",

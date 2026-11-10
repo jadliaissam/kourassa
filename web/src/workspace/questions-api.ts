@@ -169,3 +169,20 @@ export function excerptText(md: string): string {
     .replace(/\s+/g, ' ')
     .trim()
 }
+
+/**
+ * A number as typed, read as the server reads a student's: a decimal comma or
+ * point (or the Arabic ones), Latin or Arabic-Indic digits, a leading sign,
+ * spaces between thousands; null when it is not one.
+ */
+export function numberOf(text: string): number | null {
+  const s = text
+    .replace(/[\s\u066c]/g, '')
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660))
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6f0))
+    .replace(/[,٫،]/g, '.')
+    .replace(/^−/, '-')
+  if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(s)) return null
+  const n = Number(s)
+  return Number.isFinite(n) ? n : null
+}

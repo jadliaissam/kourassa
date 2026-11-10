@@ -3,7 +3,7 @@ import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
-import { excerptText, parseTags, type Question, type QuestionInput } from '../workspace/questions-api'
+import { excerptText, numberOf, parseTags, type Question, type QuestionInput } from '../workspace/questions-api'
 
 // The question bank (M3-T01): the course page's tab and a question's form.
 
@@ -322,6 +322,9 @@ test('a question that does not exist', async () => {
 })
 
 test('tags from text and a prompt as a line of text', () => {
+  // Numbers as the server reads them: decimal comma, Arabic digits and separators, spaces between thousands.
+  expect(['3,14', ' 3.14 ', '٣٫١٤', '٣،١٤', '−2', '1 234,5', '.5'].map(numberOf)).toEqual([3.14, 3.14, 3.14, 3.14, -2, 1234.5, 0.5])
+  expect(['', '1,234.5', '1e3', 'trois', '3²', '-'].map(numberOf)).toEqual([null, null, null, null, null, null])
   expect(parseTags(' Tris, tris ,, Chapitre  1 ، الفصل الأول')).toEqual(['Tris', 'Chapitre 1', 'الفصل الأول'])
   expect(excerptText('## Tri\n\n![schéma](/app/files/x) Quelle est la **complexité** de `sort` ? [doc](https://a.test)')).toBe('Tri Quelle est la complexité de sort ? doc')
 })

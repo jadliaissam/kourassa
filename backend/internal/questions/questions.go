@@ -229,8 +229,10 @@ func Build(kind string, in Input, prev *Data, newID func() string) (Data, Key, e
 
 // decimals reports whether f has at most n decimals.
 func decimals(f float64, n int) bool {
+	// The slack is the rounding of f itself: a number too large to hold n
+	// decimals as a float64 passes, having none to check.
 	scaled := f * math.Pow10(n)
-	return math.Abs(scaled-math.Round(scaled)) <= 1e-6*math.Max(1, math.Abs(scaled))
+	return math.Abs(scaled-math.Round(scaled)) <= math.Max(1e-6, math.Abs(scaled)*1e-15)
 }
 
 func buildNumeric(in Input) (Data, Key, error) {
@@ -297,8 +299,7 @@ func Grade(kind string, d Data, k Key, a Answer) float64 {
 		if !ok || k.Number == nil {
 			return 0
 		}
-		// A hair of slack for decimal fractions: 0.1 + 0.2 is within 0 of 0.3.
-		if math.Abs(got-*k.Number) <= k.Tolerance+1e-9*math.Max(1, math.Abs(*k.Number)) {
+		if within(got, *k.Number, k.Tolerance) {
 			return 1
 		}
 		return 0

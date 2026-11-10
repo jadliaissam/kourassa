@@ -907,11 +907,12 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept: owner-RLS tests; choice IDs are stable (grading never uses positions).
 - **Done locally 2026-11-10** (rule 11; goes up with the next deploy). Reviewed by a separate agent (nothing blocking; fixes applied). Spec `docs/specs/questions.md`. Deviations: the bank is a second tab of the course page and a question has its own form page; choices are plain text (the prompt is Markdown); `data` (what a student may see) and `answer_key` are separate columns; a prompt's images are course files and count as a use of them; grading of the choice types lives here (`questions.Grade`), M3-T09 applies it.
 
-**M3-T02 Numeric + short-text types** · Depends: T01
+✅ **M3-T02 Numeric + short-text types** · Depends: T01 — done locally 2026-11-10
 - Scope:
   - Numeric: exact or ± tolerance.
   - Short text: several accepted answers; normalization library ignoring case, accents, extra spaces, Arabic diacritics and letter variants (alef/hamza forms, ta marbuta/ha, alef maqsura/ya; tatweel removed).
 - Accept: normalization table tests in fr and ar.
+- **Done locally 2026-11-10** (rule 11). Reviewed by a separate agent (two blocking grading bugs fixed: `≠` compared equal to `=`; an exact number accepted near-misses when large). Spec `docs/specs/questions.md` (Normalization). Decisions: `œ`/`æ`/`ß` equal `oe`/`ae`/`ss`; punctuation closing an answer is ignored; two seats of one hamza (`مسؤول` / `مسئول`) stay two spellings (owner to confirm).
 
 **M3-T03 Word-bag fill-in-the-blank** · Depends: T01
 - Scope:

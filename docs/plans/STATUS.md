@@ -105,7 +105,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | ID | Task | Status |
 |---|---|---|
 | M3-T01 | Question bank + choice types | done locally 2026-11-10 (not deployed; rule 11) |
-| M3-T02 | Numeric + short-text types | todo |
+| M3-T02 | Numeric + short-text types | done locally 2026-11-10 (not deployed; rule 11) |
 | M3-T03 | Word-bag fill-in-the-blank | todo |
 | M3-T04 | Grade categories + class grading config | todo |
 | M3-T05 | Quiz builder | todo |

@@ -7,6 +7,8 @@ test.beforeAll(requireAdminEnv)
 // professor is created through an invite, so it needs the mail catcher.
 test('a professor creates a course and edits it', async ({ page, browser }) => {
   test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir) to create the professor')
+  // One professor for the course, the copy and the question bank: a long journey.
+  test.setTimeout(90_000)
 
   await signIn(page, '/admin')
   await expect(page.getByTestId('admin-home-header')).toBeVisible()

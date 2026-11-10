@@ -34,21 +34,24 @@ The share of the question's points an answer earns, from 0 to 1. Choices are com
 - `multiple`, no partial credit: 1 for exactly the right set, else 0.
 - `multiple`, partial credit: `(right picks − wrong picks) / right choices`, never under 0. Ticking everything earns nothing unless every choice is right.
 - `true_false`: 1 for the right value.
-- `numeric`: the student's text is read as a number (`ParseNumber`); 1 when it is within the tolerance of the key's number (with a hair of slack, so `0,3` is exactly 0.3). Text that is not a number earns 0.
+- `numeric`: the student's text is read as a number (`ParseNumber`); 1 when it is within the tolerance of the key's number (the bounds included; the slack covers only float rounding, a few units in the last place, so an exact question stays exact for large numbers). Text that is not a number earns 0.
 - `short_text`: 1 when the student's text equals an accepted answer once both are normalized.
 - A pick that is not one of the question's choices counts as a wrong pick; no answer earns 0.
 
 ## Normalization (`questions.Normalize`, M3-T02)
 Two short answers are the same when they differ only by:
-- case and accents (`Épée` = `epee`), ligatures and width forms (NFKD);
+- case and accents (`Épée` = `epee`), ligatures and width forms (NFKD; `cœur` = `coeur`, `æ` = `ae`, `ß` = `ss`);
 - Arabic diacritics (tashkeel, dagger alef) and the tatweel;
-- Arabic letter variants: the alef forms (أ إ آ ٱ → ا), the hamza seats (ؤ → و, ئ → ي), ta marbuta / ha (ة → ه), alef maqsura / ya (ى → ي), and the Persian kaf and ya;
+- Arabic letter variants: the alef forms (أ إ آ ٱ → ا), a hamza on its seat (ؤ → و, ئ → ي), ta marbuta / ha (ة → ه), alef maqsura / ya (ى → ي), the Persian kaf and ya, and presentation forms (`ﻻ` = `لا`);
 - the kind of apostrophe or dash, invisible format characters, and any run of spaces;
+- punctuation closing the answer (`. ! : ; ،`): a phone adds a full stop after a double space;
 - Arabic-Indic digits (compared as Latin digits).
 
-Punctuation and letters are kept: `a.b` is not `ab`, `œuvre` is not `oeuvre`, `سماء` is not `سما`.
+Other punctuation and letters are kept: `a.b` is not `ab`, `سماء` is not `سما`. A mark on a symbol is not an accent: `≠` is not `=`, `∉` is not `∈`.
 
-`ParseNumber` reads a number as typed: a decimal comma, point or Arabic separator; Latin or Arabic-Indic digits; a leading sign; spaces around or between thousands. No exponent, and `1,234.5` is refused rather than guessed.
+Known limit: two seats for the same hamza are two spellings (`مسؤول` and `مسئول` differ); the professor lists both.
+
+`ParseNumber` reads a number as typed: a decimal comma or point (Latin, the Arabic comma `،` or the Arabic decimal separator `٫`); Latin or Arabic-Indic digits; a leading sign; spaces or the Arabic thousands separator between thousands. No exponent, no superscript or other digit-like character (`3²` is refused), and `1,234.5` is refused rather than guessed. The professor's number field reads numbers the same way.
 
 ## API (Professor)
 | Route | Behaviour |

@@ -29,6 +29,7 @@ import {
   createQuestion,
   isQuestionKind,
   NUMBER_MAX,
+  numberOf,
   parseTags,
   POINTS_MAX,
   PROMPT_MAX,
@@ -70,16 +71,8 @@ interface Draft {
   tags: string
 }
 
-/** A number as a professor types it: a decimal comma or point; null when it is not one. */
-function numberOf(text: string): number | null {
-  const s = text.trim().replace(',', '.')
-  if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(s)) return null
-  const n = Number(s)
-  return Number.isFinite(n) ? n : null
-}
-
 /** At most six decimals, as the server stores them. */
-const sixDecimals = (n: number) => Math.abs(n * 1e6 - Math.round(n * 1e6)) <= 1e-6 * Math.max(1, Math.abs(n * 1e6))
+const sixDecimals = (n: number) => Math.abs(n * 1e6 - Math.round(n * 1e6)) <= Math.max(1e-6, Math.abs(n * 1e6) * 1e-15)
 
 const blank = (): Draft => ({
   kind: 'single',
