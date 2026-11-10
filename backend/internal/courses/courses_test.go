@@ -588,7 +588,9 @@ func TestQuestions(t *testing.T) {
 		t.Fatalf("multiple, true/false: %+v %+v", multi, tf)
 	}
 	for name, tc := range map[string]struct{ body, code string }{
-		"kind":             {`{"kind":"word_bag","prompt_md":"x"}`, "invalid_kind"},
+		"kind":             {`{"kind":"essay","prompt_md":"x"}`, "invalid_kind"},
+		"no blank":         {`{"kind":"word_bag","prompt_md":"x"}`, "invalid_blanks"},
+		"distractor":       {`{"kind":"word_bag","prompt_md":"[[a]]","distractors":["a"]}`, "invalid_distractors"},
 		"no number":        {`{"kind":"numeric","prompt_md":"x"}`, "invalid_answer"},
 		"tolerance":        {`{"kind":"numeric","prompt_md":"x","number":1,"tolerance":-1}`, "invalid_tolerance"},
 		"no accepted":      {`{"kind":"short_text","prompt_md":"x","accepted":[" "]}`, "invalid_answer"},
@@ -618,7 +620,40 @@ func TestQuestions(t *testing.T) {
 	if got := decode[questionResp](t, rec0).Question; rec0.Code != http.StatusOK || *got.Number != 3.1416 || got.Tolerance != 0 {
 		t.Errorf("numeric update: %d %s", rec0.Code, rec0.Body)
 	}
-	for _, id := range []uuid.UUID{num.ID, short.ID} {
+	// Word bag (M3-T03): the professor reads the prompt as written; the
+	// stored prompt and the stored bag do not tell the answers; the words
+	// kept keep their IDs.
+	_, bag, _ := create(`{"kind":"word_bag","prompt_md":"Le tri [[fusion]] est en O(n [[log]] n).","distractors":["bulles","tas"]}`)
+	if bag.PromptMD != "Le tri [[fusion]] est en O(n [[log]] n)." || strings.Join(bag.Distractors, "|") != "bulles|tas" || len(bag.Choices) != 0 {
+		t.Fatalf("word bag: %+v", bag)
+	}
+	var bagPrompt, bagData, bagKey string
+	if err := f.owner.QueryRow(ctx, `SELECT prompt_md, data::text, answer_key::text FROM questions WHERE id = $1`, bag.ID).Scan(&bagPrompt, &bagData, &bagKey); err != nil {
+		t.Fatal(err)
+	}
+	var bd struct {
+		Blanks int
+		Words  []struct{ ID, Text string }
+	}
+	if err := json.Unmarshal([]byte(bagData), &bd); err != nil {
+		t.Fatal(err)
+	}
+	if bagPrompt != "Le tri [[1]] est en O(n [[2]] n)." || bd.Blanks != 2 || len(bd.Words) != 4 || bd.Words[0].Text != "bulles" || bd.Words[1].Text != "fusion" {
+		t.Errorf("stored word bag: %q %s", bagPrompt, bagData)
+	}
+	if body := f.do("GET", base, "", w.ProfA).Body.String(); strings.Contains(body, "fusion]]") || !strings.Contains(body, "[[1]]") {
+		t.Errorf("the list shows a word bag's answers: %s", body)
+	}
+	recBag := f.do("PUT", base+"/"+bag.ID.String(), `{"prompt_md":"En O(n [[log]] n) : le tri [[fusion]] et le tri [[rapide]].","distractors":["tas"]}`, w.ProfA)
+	if got := decode[questionResp](t, recBag).Question; recBag.Code != http.StatusOK || got.PromptMD != "En O(n [[log]] n) : le tri [[fusion]] et le tri [[rapide]]." || strings.Join(got.Distractors, "|") != "tas" {
+		t.Errorf("word bag update: %d %s", recBag.Code, recBag.Body)
+	}
+	var bagKey2 string
+	_ = f.owner.QueryRow(ctx, `SELECT answer_key::text FROM questions WHERE id = $1`, bag.ID).Scan(&bagKey2)
+	if !strings.Contains(bagKey2, bd.Words[1].ID) || !strings.Contains(bagKey, bd.Words[1].ID) || strings.Contains(bagKey2, bd.Words[0].ID) {
+		t.Errorf("word bag ids across the update: %s then %s", bagKey, bagKey2)
+	}
+	for _, id := range []uuid.UUID{num.ID, short.ID, bag.ID} {
 		if rec := f.do("DELETE", base+"/"+id.String(), "", w.ProfA); rec.Code != http.StatusNoContent {
 			t.Fatalf("delete: %d", rec.Code)
 		}

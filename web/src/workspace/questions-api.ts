@@ -4,8 +4,8 @@ import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/
 import { api } from '../api/client'
 import type { MessageKey } from '../i18n/messages'
 
-export type QuestionKind = 'single' | 'multiple' | 'true_false' | 'numeric' | 'short_text'
-export const QUESTION_KINDS: QuestionKind[] = ['single', 'multiple', 'true_false', 'numeric', 'short_text']
+export type QuestionKind = 'single' | 'multiple' | 'true_false' | 'numeric' | 'short_text' | 'word_bag'
+export const QUESTION_KINDS: QuestionKind[] = ['single', 'multiple', 'true_false', 'numeric', 'short_text', 'word_bag']
 
 export function isQuestionKind(v: unknown): v is QuestionKind {
   return QUESTION_KINDS.includes(v as QuestionKind)
@@ -33,6 +33,8 @@ export interface Question {
   tolerance: number
   /** short_text (M3-T02): the right answers; compared ignoring case, accents, spaces and Arabic variants. */
   accepted: string[]
+  /** word_bag (M3-T03): the wrong words of the bag; the right ones are in prompt_md, each blank written [[word]]. */
+  distractors: string[]
   points: number
   tags: string[]
   created_at: string
@@ -60,6 +62,7 @@ export interface QuestionInput {
   number?: number
   tolerance?: number
   accepted?: string[]
+  distractors?: string[]
   points: number
   tags: string[]
 }
@@ -75,6 +78,9 @@ export const POINTS_MAX = 100
 export const ACCEPTED_MAX = 10
 export const ANSWER_TEXT_MAX = 200
 export const NUMBER_MAX = 1e12
+export const BLANKS_MAX = 20
+export const DISTRACTORS_MAX = 20
+export const WORD_MAX = 60
 
 const bank = (courseId: string) => `/app/courses/${encodeURIComponent(courseId)}/questions`
 
@@ -139,6 +145,8 @@ export const QUESTION_ERRORS: Partial<Record<string, MessageKey>> = {
   duplicate_choices: 'questions.error.duplicate',
   invalid_answer: 'questions.error.answer',
   invalid_tolerance: 'questions.error.tolerance',
+  invalid_blanks: 'questions.error.blanks',
+  invalid_distractors: 'questions.error.distractors',
   invalid_points: 'questions.error.points',
   invalid_tags: 'questions.error.tags',
   too_many: 'questions.error.tooMany',
@@ -162,6 +170,7 @@ export function parseTags(text: string): string[] {
 /** The first lines of a prompt as one line of text: Markdown marks and images taken out. */
 export function excerptText(md: string): string {
   return md
+    .replace(/\[\[\d{1,2}\]\]/g, '…')
     .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/```\w*/g, ' ')
@@ -185,4 +194,43 @@ export function numberOf(text: string): number | null {
   if (!/^[+-]?(\d+\.?\d*|\.\d+)$/.test(s)) return null
   const n = Number(s)
   return Number.isFinite(n) ? n : null
+}
+
+/** A word-bag prompt as written ([[word]] per blank) with its distractors, as the server will store it. */
+export interface WordBagDraft {
+  /** The prompt with numbered markers: [[1]] … [[n]]. */
+  prompt: string
+  /** The bag (right words and distractors) in the stored order: by text. */
+  words: { id: string; text: string }[]
+  /** The right word's id for each blank. */
+  key: string[]
+  /** What the server would refuse, if anything. */
+  problem: 'blanks' | 'distractors' | null
+}
+
+const oneLine = (s: string) => s.trim().replace(/\s+/g, ' ')
+const wordOk = (w: string) => w.length > 0 && [...w].length <= WORD_MAX && !/[[\]]/.test(w)
+
+/** Reads a word-bag question from the form (backend: questions.BuildWordBag); ids are local to the preview. */
+export function wordBagOf(authored: string, distractors: string[]): WordBagDraft {
+  const right: string[] = []
+  let problem: WordBagDraft['problem'] = null
+  const prompt = authored.replace(/\[\[([^[\]\n]*)\]\]/g, (_m, inner: string) => {
+    const w = oneLine(inner)
+    if (!wordOk(w)) problem = 'blanks'
+    right.push(w)
+    return `[[${right.length}]]`
+  })
+  if (right.length === 0 || right.length > BLANKS_MAX) problem = 'blanks'
+  const extra: string[] = []
+  for (const d of distractors.map(oneLine).filter(Boolean)) {
+    if (!wordOk(d) || right.includes(d)) problem ??= 'distractors'
+    if (!extra.includes(d)) extra.push(d)
+  }
+  if (extra.length > DISTRACTORS_MAX) problem ??= 'distractors'
+  const key = right.map((_w, i) => `r${i}`)
+  const words = [...right.map((text, i) => ({ id: `r${i}`, text })), ...extra.map((text, i) => ({ id: `d${i}`, text }))].sort((a, b) =>
+    a.text < b.text ? -1 : a.text > b.text ? 1 : a.id < b.id ? -1 : 1,
+  )
+  return { prompt, words, key, problem }
 }

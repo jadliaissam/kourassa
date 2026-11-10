@@ -3,7 +3,7 @@ import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
-import { excerptText, numberOf, parseTags, type Question, type QuestionInput } from '../workspace/questions-api'
+import { excerptText, numberOf, parseTags, wordBagOf, type Question, type QuestionInput } from '../workspace/questions-api'
 
 // The question bank (M3-T01): the course page's tab and a question's form.
 
@@ -24,6 +24,7 @@ function backend(seed: Question[] = []) {
     number: b.number ?? null,
     tolerance: b.tolerance ?? 0,
     accepted: b.accepted ?? [],
+    distractors: b.distractors ?? [],
     points: b.points,
     tags: b.tags,
     created_at: '',
@@ -83,6 +84,7 @@ const SINGLE: Question = {
   number: null,
   tolerance: 0,
   accepted: [],
+  distractors: [],
   points: 2,
   tags: ['Tris'],
   created_at: '',
@@ -315,6 +317,64 @@ test('numeric and short-text questions (M3-T02): the number with its tolerance, 
   expect(body(calls('PUT /app/courses/c1/questions/q2')[0]).accepted).toEqual(['الرباط'])
 })
 
+test('a word-bag question (M3-T03): blanks written [[mot]], distractors, and the student preview answered by tapping', async () => {
+  const { calls } = backend()
+  const { container } = renderApp('/workspace/org-a/courses/c1/questions/new')
+  fireEvent.change(await screen.findByTestId('question-kind'), { target: { value: 'word_bag' } })
+  fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'Le tri fusion.' } })
+  expect(await screen.findByTestId('question-wordbag-preview-empty')).toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('question-save'))
+  expect(screen.getByTestId('question-save-error')).toHaveTextContent('1 à 20 blancs')
+  fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'Le tri [[fusion]] est en O(n [[log]] n).' } })
+  fireEvent.change(screen.getByTestId('question-distractors'), { target: { value: 'fusion' } })
+  expect(screen.getByTestId('question-save-error')).toHaveTextContent('mots pièges')
+  fireEvent.change(screen.getByTestId('question-distractors'), { target: { value: 'bulles, tas' } })
+  expect(screen.queryByTestId('question-save-error')).not.toBeInTheDocument()
+
+  // The preview: the text with two blanks and no answer in it, the bag in an order that says nothing.
+  const text = await screen.findByTestId('wordbag-text')
+  expect(text).toHaveTextContent('Le tri est en O(n n).')
+  expect(text).not.toHaveTextContent('fusion')
+  const bag = screen.getByTestId('wordbag-bag')
+  expect([...bag.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['bulles', 'fusion', 'log', 'tas'])
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  // Tap: a word goes to the first empty blank, then the next.
+  expect(screen.getByTestId('wordbag-blank-1')).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.click(screen.getByTestId('wordbag-word-d0'))
+  expect(screen.getByTestId('wordbag-blank-1')).toHaveTextContent('bulles')
+  expect(screen.queryByTestId('wordbag-word-d0')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('wordbag-word-r1'))
+  expect(screen.getByTestId('wordbag-blank-2')).toHaveTextContent('log')
+  expect(screen.getByTestId('question-wordbag-preview-score')).toHaveTextContent('1 / 2')
+  // A filled blank tapped gives its word back and takes the next one.
+  fireEvent.click(screen.getByTestId('wordbag-blank-1'))
+  expect(screen.getByTestId('wordbag-word-d0')).toBeInTheDocument()
+  expect(screen.getByTestId('wordbag-blank-1')).toHaveFocus()
+  fireEvent.click(screen.getByTestId('wordbag-word-r0'))
+  expect(screen.getByTestId('wordbag-blank-1')).toHaveTextContent('fusion')
+  expect(screen.getByTestId('question-wordbag-preview-score')).toHaveTextContent('2 / 2')
+  // Every blank filled: the words left wait for a blank to be freed.
+  expect(screen.getByTestId('wordbag-word-d1')).toBeDisabled()
+  // Drag: a word dropped on a filled blank replaces its word.
+  const data = { store: '', setData(_t: string, v: string) { this.store = v }, getData() { return this.store }, effectAllowed: '' }
+  fireEvent.dragStart(screen.getByTestId('wordbag-word-d1'), { dataTransfer: data })
+  fireEvent.drop(screen.getByTestId('wordbag-blank-2'), { dataTransfer: data })
+  expect(screen.getByTestId('wordbag-blank-2')).toHaveTextContent('tas')
+  expect(screen.getByTestId('wordbag-word-r1')).toBeInTheDocument()
+
+  fireEvent.click(screen.getByTestId('question-save'))
+  await screen.findByTestId('bank-q-q1')
+  expect(body(calls('POST /app/courses/c1/questions')[0])).toEqual({
+    kind: 'word_bag',
+    prompt_md: 'Le tri [[fusion]] est en O(n [[log]] n).',
+    distractors: ['bulles', 'tas'],
+    points: 1,
+    tags: [],
+  })
+  expect(screen.getByTestId('bank-q-q1-kind')).toHaveTextContent('Texte à trous')
+})
+
 test('a question that does not exist', async () => {
   backend()
   renderApp('/workspace/org-a/courses/c1/questions/nope')
@@ -322,6 +382,14 @@ test('a question that does not exist', async () => {
 })
 
 test('tags from text and a prompt as a line of text', () => {
+  expect(excerptText('Le tri [[1]] est en O(n [[2]] n).')).toBe('Le tri … est en O(n … n).')
+  expect(wordBagOf('[[a]] puis [[ b ]] puis [[a]]', ['x', 'x'])).toEqual({
+    prompt: '[[1]] puis [[2]] puis [[3]]',
+    words: [{ id: 'r0', text: 'a' }, { id: 'r2', text: 'a' }, { id: 'r1', text: 'b' }, { id: 'd0', text: 'x' }],
+    key: ['r0', 'r1', 'r2'],
+    problem: null,
+  })
+  expect([wordBagOf('rien', []).problem, wordBagOf('[[ ]]', []).problem, wordBagOf('[[a]]', ['a']).problem]).toEqual(['blanks', 'blanks', 'distractors'])
   // Numbers as the server reads them: decimal comma, Arabic digits and separators, spaces between thousands.
   expect(['3,14', ' 3.14 ', '٣٫١٤', '٣،١٤', '−2', '1 234,5', '.5'].map(numberOf)).toEqual([3.14, 3.14, 3.14, 3.14, -2, 1234.5, 0.5])
   expect(['', '1,234.5', '1e3', 'trois', '3²', '-'].map(numberOf)).toEqual([null, null, null, null, null, null])

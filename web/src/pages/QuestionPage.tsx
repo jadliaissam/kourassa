@@ -4,7 +4,7 @@
 // The type is chosen on a new question and does not change afterwards.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
-import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { BackLink, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
@@ -39,12 +39,14 @@ import {
   TAG_MAX,
   TAGS_MAX,
   updateQuestion,
+  wordBagOf,
   type Question,
   type QuestionInput,
   type QuestionKind,
 } from '../workspace/questions-api'
 
 const MarkdownEditor = lazy(() => import('../markdown/MarkdownEditor'))
+const WordBagAnswer = lazy(() => import('../quiz/WordBagAnswer'))
 const newRoute = getRouteApi('/workspace/$orgId/courses/$courseId/questions/new')
 const editRoute = getRouteApi('/workspace/$orgId/courses/$courseId/questions/$questionId')
 
@@ -67,6 +69,8 @@ interface Draft {
   tolerance: string
   /** short_text: one accepted answer per row. */
   accepted: { key: string; text: string }[]
+  /** word_bag: the wrong words, comma-separated. */
+  distractors: string
   points: string
   tags: string
 }
@@ -86,6 +90,7 @@ const blank = (): Draft => ({
   number: '',
   tolerance: '0',
   accepted: [{ key: 'a1', text: '' }],
+  distractors: '',
   points: '1',
   tags: '',
 })
@@ -99,6 +104,7 @@ const draftOf = (q: Question): Draft => ({
   number: q.number === null ? '' : String(q.number),
   tolerance: String(q.tolerance),
   accepted: q.accepted.length ? q.accepted.map((text, i) => ({ key: `s${i}`, text })) : [{ key: 'a1', text: '' }],
+  distractors: q.distractors.join(', '),
   points: String(q.points),
   tags: q.tags.join(', '),
 })
@@ -113,6 +119,8 @@ function inputOf(d: Draft, creating: boolean): QuestionInput {
     const n = numberOf(d.number)
     if (n !== null) input.number = n
     input.tolerance = numberOf(d.tolerance || '0') ?? 0
+  } else if (d.kind === 'word_bag') {
+    input.distractors = parseTags(d.distractors)
   } else if (d.kind === 'short_text') {
     input.accepted = d.accepted.map((a) => a.text.trim().replace(/\s+/g, ' ')).filter(Boolean)
   } else {
@@ -122,7 +130,7 @@ function inputOf(d: Draft, creating: boolean): QuestionInput {
   return input
 }
 
-type Problem = 'prompt' | 'choices' | 'duplicate' | 'answer' | 'number' | 'tolerance' | 'accepted' | 'points' | 'tags'
+type Problem = 'prompt' | 'choices' | 'duplicate' | 'answer' | 'number' | 'tolerance' | 'accepted' | 'blanks' | 'distractors' | 'points' | 'tags'
 
 /** The first thing the server would refuse, so the form can say it before the request. */
 function problemOf(d: Draft): Problem | null {
@@ -136,6 +144,9 @@ function problemOf(d: Draft): Problem | null {
     if (tol === null || tol < 0 || tol > NUMBER_MAX || !sixDecimals(tol)) return 'tolerance'
   } else if (d.kind === 'short_text') {
     if (!d.accepted.some((a) => a.text.trim())) return 'accepted'
+  } else if (d.kind === 'word_bag') {
+    const bag = wordBagOf(d.prompt, parseTags(d.distractors))
+    if (bag.problem) return bag.problem
   } else {
     const texts = d.choices.map((c) => c.text.trim())
     if (texts.some((x) => !x)) return 'choices'
@@ -286,6 +297,7 @@ function QuestionForm({ orgId, courseId, question }: { orgId: string; courseId: 
         <MarkdownEditor
           testId="question-prompt"
           label={t('questions.field.prompt')}
+          hint={draft.kind === 'word_bag' ? t('questions.field.wordBagHint') : undefined}
           value={draft.prompt}
           maxLength={PROMPT_MAX}
           rows={7}
@@ -336,6 +348,8 @@ function QuestionForm({ orgId, courseId, question }: { orgId: string; courseId: 
             {t('questions.field.numericHint')}
           </p>
         </fieldset>
+      ) : draft.kind === 'word_bag' ? (
+        <WordBagFields key={draft.kind} prompt={draft.prompt} distractors={draft.distractors} onDistractors={(distractors) => set({ distractors })} />
       ) : draft.kind === 'short_text' ? (
         <fieldset data-testid="question-accepted" className="flex flex-col gap-2">
           <legend data-testid="question-accepted-legend" className="text-sm font-medium">
@@ -509,5 +523,54 @@ function QuestionForm({ orgId, courseId, question }: { orgId: string; courseId: 
         </Button>
       </div>
     </form>
+  )
+}
+
+/** A word-bag question's part of the form: the distractors, and the question as a student will answer it. */
+function WordBagFields({ prompt, distractors, onDistractors }: { prompt: string; distractors: string; onDistractors: (v: string) => void }) {
+  const { t } = useI18n()
+  const bag = useMemo(() => wordBagOf(prompt, parseTags(distractors)), [prompt, distractors])
+  // The preview's answer: forgotten when the bag changes (its ids are positions).
+  const shape = bag.words.map((w) => w.id + w.text).join('|')
+  const [answer, setAnswer] = useState<{ shape: string; value: string[] }>({ shape, value: [] })
+  const value = answer.shape === shape ? answer.value : []
+  const filled = value.filter(Boolean).length
+  const right = bag.key.filter((id, i) => value[i] && bag.words.find((w) => w.id === value[i])?.text === bag.words.find((w) => w.id === id)?.text).length
+  return (
+    <fieldset data-testid="question-wordbag" className="flex flex-col gap-4">
+      <legend data-testid="question-wordbag-legend" className="sr-only">
+        {t('questions.kind.word_bag')}
+      </legend>
+      <Input
+        testId="question-distractors"
+        label={t('questions.field.distractors')}
+        hint={t('questions.field.distractorsHint')}
+        dir="auto"
+        value={distractors}
+        maxLength={1500}
+        onChange={(e) => onDistractors(e.target.value)}
+      />
+      <section data-testid="question-wordbag-preview" aria-label={t('questions.field.studentPreview')} className="flex flex-col gap-3 rounded-xl border border-border p-4">
+        <div data-testid="question-wordbag-preview-heading" className="flex flex-wrap items-baseline justify-between gap-2">
+          <h2 data-testid="question-wordbag-preview-title" className="text-sm font-semibold">
+            {t('questions.field.studentPreview')}
+          </h2>
+          {bag.key.length > 0 && filled > 0 && (
+            <span data-testid="question-wordbag-preview-score" className="text-sm tabular-nums text-fg-muted">
+              {t('questions.field.previewScore', { right, total: bag.key.length })}
+            </span>
+          )}
+        </div>
+        {bag.key.length === 0 ? (
+          <p data-testid="question-wordbag-preview-empty" className="text-sm text-fg-muted">
+            {t('questions.field.wordBagHint')}
+          </p>
+        ) : (
+          <Suspense fallback={<SkeletonText testId="question-wordbag-preview-loading" lines={3} />}>
+            <WordBagAnswer testId="wordbag" prompt={bag.prompt} words={bag.words} value={value} onChange={(v) => setAnswer({ shape, value: v })} />
+          </Suspense>
+        )}
+      </section>
+    </fieldset>
   )
 }
