@@ -158,7 +158,9 @@ func (in questionInput) build(kind string, prev *questions.Data) (built, error) 
 	var k questions.Key
 	if kind == questions.WordBag {
 		// The blanks are in the prompt: it is stored with numbered markers.
-		b.prompt, d, k, err = questions.BuildWordBag(b.prompt, in.Distractors, prev, newID)
+		// The bag's IDs are random (not UUIDv7): a student sees them, and
+		// their order must not tell which words came first, the right ones.
+		b.prompt, d, k, err = questions.BuildWordBag(b.prompt, in.Distractors, prev, func() string { return uuid.NewString() })
 	} else {
 		d, k, err = questions.Build(kind, in.Input, prev, newID)
 	}

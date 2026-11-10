@@ -32,15 +32,27 @@ interface WordBagAnswerProps {
 
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 
+// A blank travels through the Markdown renderer as one private-use character
+// (U+E000 + its number): no digit or letter for the code highlighter to wrap,
+// nothing Markdown reads as syntax. The slots are then put in place of those
+// characters in text nodes only, by the marker's own number: a marker in a
+// highlighted code block keeps its blank, and one that ended up in an
+// attribute (an image's alt, a link's title) is left alone.
+const MARK = 0xe000
+const MARKS = /[\ue000-\uf8ff]/g
+const HAS_MARK = /[\ue000-\uf8ff]/
+const STORED = /\[\[(\d{1,2})\]\]/g
+
 const SLOT =
-  'mx-0.5 inline-flex min-h-9 min-w-18 items-center justify-center rounded-lg border-2 px-2 align-middle text-sm font-medium transition-[border-color,background-color] duration-150 motion-reduce:transition-none'
+  'mx-0.5 inline-flex min-h-11 min-w-18 items-center justify-center rounded-lg border-2 px-2 align-middle text-sm font-medium transition-[border-color,background-color] duration-150 motion-reduce:transition-none'
 
 export default function WordBagAnswer({ testId, prompt, words, value, onChange, disabled = false }: WordBagAnswerProps) {
   const { t } = useI18n()
   // The blank the next word goes to; null: the first empty one.
   const [active, setActive] = useState<number | null>(null)
   const textOf = useMemo(() => new Map(words.map((w) => [w.id, w.text])), [words])
-  const blanks = useMemo(() => [...prompt.matchAll(/\[\[(\d{1,2})\]\]/g)].length, [prompt])
+  // The blanks are numbered 1 to n in the stored prompt: n is the highest marker.
+  const blanks = useMemo(() => Math.max(0, ...[...prompt.matchAll(STORED)].map((m) => Number(m[1]))), [prompt])
   const filled = (i: number) => (value[i] && textOf.has(value[i]) ? value[i] : '')
   const firstEmpty = () => {
     for (let i = 0; i < blanks; i++) if (!filled(i)) return i
@@ -61,12 +73,11 @@ export default function WordBagAnswer({ testId, prompt, words, value, onChange, 
     setActive(blank)
   }
 
-  // The sanitized prompt, then each marker as a slot. The slots are built
-  // here (digits and escaped text only), after the sanitizer.
+  // The sanitized prompt, then a slot for each blank. The slots are built
+  // here, after the sanitizer, from digits and escaped text only.
   const html = useMemo(() => {
-    let n = 0
-    return renderMarkdown(prompt).replace(/\[\[(\d{1,2})\]\]/g, () => {
-      const i = n++
+    const marked = prompt.replace(MARKS, '').replace(STORED, (_m, n: string) => String.fromCharCode(MARK + Number(n)))
+    const slot = (i: number) => {
       const id = value[i] && textOf.has(value[i]) ? value[i] : ''
       const word = id ? textOf.get(id)! : ''
       const label = word ? t('wordbag.blankFilled', { n: i + 1, word }) : t('wordbag.blankEmpty', { n: i + 1 })
@@ -75,11 +86,37 @@ export default function WordBagAnswer({ testId, prompt, words, value, onChange, 
         : cn('border-dashed text-fg-muted', i === target ? 'border-brand bg-brand-subtle' : 'border-border-strong bg-surface')
       return (
         `<button type="button" data-testid="${escapeHtml(testId)}-blank-${i + 1}" data-blank="${i}" data-word="${escapeHtml(id)}"` +
-        ` aria-label="${escapeHtml(label)}" aria-pressed="${i === target && !word}" draggable="${word && !disabled ? 'true' : 'false'}"` +
+        ` aria-label="${escapeHtml(label)}"${i === target && !word ? ' aria-current="true"' : ''} draggable="${word && !disabled ? 'true' : 'false'}"` +
         `${disabled ? ' disabled' : ''} class="${SLOT} ${look}"><span dir="auto">${word ? escapeHtml(word) : '&nbsp;'}</span></button>`
       )
-    })
-  }, [prompt, value, textOf, target, disabled, testId, t])
+    }
+    const root = document.createElement('template')
+    root.innerHTML = renderMarkdown(marked)
+    const walker = document.createTreeWalker(root.content, NodeFilter.SHOW_TEXT)
+    const texts: Text[] = []
+    while (walker.nextNode()) texts.push(walker.currentNode as Text)
+    const seen = new Set<number>()
+    for (const node of texts) {
+      const data = node.data
+      if (!HAS_MARK.test(data)) continue
+      // A slot is a button: not inside a link (it would follow the link) or another button.
+      const inert = node.parentElement?.closest('a, button') != null
+      const frag = document.createElement('template')
+      frag.innerHTML = data
+        .split(/([\ue000-\uf8ff])/)
+        .map((part) => {
+          const i = part.length === 1 ? part.charCodeAt(0) - MARK - 1 : -1
+          if (i < 0 || part.charCodeAt(0) < MARK) return escapeHtml(part)
+          // Each blank once, in a place where it can be a button; otherwise its marker as text.
+          if (i >= blanks || seen.has(i) || inert) return escapeHtml(`[[${i + 1}]]`)
+          seen.add(i)
+          return slot(i)
+        })
+        .join('')
+      node.replaceWith(frag.content)
+    }
+    return root.innerHTML
+  }, [prompt, blanks, value, textOf, target, disabled, testId, t])
 
   // The slots are rebuilt with the text: a blank tapped or cleared from the keyboard keeps the focus.
   const text = useRef<HTMLDivElement>(null)
@@ -89,7 +126,7 @@ export default function WordBagAnswer({ testId, prompt, words, value, onChange, 
     if (blank === null) return
     refocus.current = null
     text.current?.querySelector<HTMLButtonElement>(`[data-blank="${blank}"]`)?.focus()
-  }, [html])
+  })
 
   const blankOf = (el: EventTarget) => {
     const slot = (el as HTMLElement).closest?.('[data-blank]')
@@ -134,7 +171,7 @@ export default function WordBagAnswer({ testId, prompt, words, value, onChange, 
         ref={text}
         data-testid={`${testId}-text`}
         data-user-content=""
-        className={cn(PROSE, 'leading-10')}
+        className={cn(PROSE, 'leading-[3.25rem]')}
         onClick={onTextClick}
         onDragStart={onTextDragStart}
         onDragOver={(e) => blankOf(e.target) !== null && !disabled && e.preventDefault()}
@@ -161,10 +198,18 @@ export default function WordBagAnswer({ testId, prompt, words, value, onChange, 
               type="button"
               dir="auto"
               draggable={!disabled}
-              disabled={disabled || target === null}
-              onClick={() => target !== null && place(target, w.id)}
+              disabled={disabled}
+              // Every blank filled: the tile stays draggable (onto a blank, to replace its word) but a tap has nowhere to go.
+              aria-disabled={target === null || undefined}
+              onClick={() => {
+                if (target === null) return
+                // The tile leaves the bag: the focus goes to the next empty blank, or stays on the one just filled.
+                const next = Array.from({ length: blanks }, (_, i) => (i === target ? w.id : filled(i))).findIndex((v) => !v)
+                refocus.current = next === -1 ? target : next
+                place(target, w.id)
+              }}
               onDragStart={(e) => onDragStart(e, w.id)}
-              className="min-h-11 cursor-grab rounded-lg border border-border-strong bg-surface px-3 text-sm font-medium shadow-xs transition-[border-color,scale] duration-150 hover:border-brand motion-safe:active:scale-95 disabled:cursor-default disabled:opacity-60 motion-reduce:transition-none"
+              className="min-h-11 cursor-grab rounded-lg border border-border-strong bg-surface px-3 text-sm font-medium shadow-xs transition-[border-color,scale] duration-150 hover:border-brand motion-safe:active:scale-95 disabled:cursor-default disabled:opacity-60 aria-disabled:opacity-60 motion-reduce:transition-none"
             >
               {w.text}
             </button>

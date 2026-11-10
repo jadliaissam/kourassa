@@ -2,6 +2,7 @@ package questions_test
 
 import (
 	"math"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -39,6 +40,14 @@ func TestBuildWordBag(t *testing.T) {
 	}
 	if k.Blanks[0] != bagID(d, "fusion", 0) || k.Blanks[1] != bagID(d, "log", 0) || k.Blanks[2] != bagID(d, "rapide", 0) {
 		t.Errorf("key %+v for %+v", k, d)
+	}
+	// Nor do the IDs: they follow the bag's order, not the blanks' (with
+	// time-ordered IDs given to the right words first, sorting the bag by ID
+	// would give the key).
+	for i, w := range d.Words {
+		if want := "c" + strconv.Itoa(i+1); w.ID != want {
+			t.Errorf("word %q has id %s, want %s (ids in the bag's order)", w.Text, w.ID, want)
+		}
 	}
 	// The professor reads back what was written.
 	back, distractors := questions.Authored(stored, d, k)

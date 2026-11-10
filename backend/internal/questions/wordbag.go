@@ -92,24 +92,31 @@ func BuildWordBag(authored string, distractors []string, prev *Data, newID func(
 		}
 		return newID()
 	}
-	d := Data{Blanks: len(right)}
-	k := Key{Blanks: make([]string, 0, len(right))}
-	for _, w := range right {
-		id := take(w)
-		d.Words = append(d.Words, Choice{ID: id, Text: w})
-		k.Blanks = append(k.Blanks, id)
+	// The bag in an order that says nothing about which words are right or
+	// where they go: by text (an attempt shuffles it again for each student).
+	// IDs are given in that order too, never in the order of the blanks: an
+	// ID's rank must not tell a word's role (newID should be random besides).
+	type entry struct {
+		text  string
+		blank int // -1: a distractor
+	}
+	entries := make([]entry, 0, len(right)+len(extra))
+	for i, w := range right {
+		entries = append(entries, entry{w, i})
 	}
 	for _, w := range extra {
-		d.Words = append(d.Words, Choice{ID: take(w), Text: w})
+		entries = append(entries, entry{w, -1})
 	}
-	// The stored order says nothing about which words are right or where
-	// they go; an attempt shuffles the bag again for each student.
-	slices.SortStableFunc(d.Words, func(a, b Choice) int {
-		if c := strings.Compare(a.Text, b.Text); c != 0 {
-			return c
+	slices.SortStableFunc(entries, func(a, b entry) int { return strings.Compare(a.text, b.text) })
+	d := Data{Blanks: len(right), Words: make([]Choice, 0, len(entries))}
+	k := Key{Blanks: make([]string, len(right))}
+	for _, e := range entries {
+		id := take(e.text)
+		d.Words = append(d.Words, Choice{ID: id, Text: e.text})
+		if e.blank >= 0 {
+			k.Blanks[e.blank] = id
 		}
-		return strings.Compare(a.ID, b.ID)
-	})
+	}
 	return stored, d, k, nil
 }
 
@@ -157,6 +164,9 @@ func gradeWordBag(d Data, k Key, a Answer) float64 {
 		}
 		got := a.Blanks[i]
 		t, known := text[got]
+		if _, keyed := text[want]; !keyed {
+			continue
+		}
 		if got == "" || !known || used[got] {
 			continue
 		}

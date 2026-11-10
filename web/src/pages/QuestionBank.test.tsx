@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
@@ -340,10 +340,12 @@ test('a word-bag question (M3-T03): blanks written [[mot]], distractors, and the
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
   // Tap: a word goes to the first empty blank, then the next.
-  expect(screen.getByTestId('wordbag-blank-1')).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByTestId('wordbag-blank-1')).toHaveAttribute('aria-current', 'true')
   fireEvent.click(screen.getByTestId('wordbag-word-d0'))
   expect(screen.getByTestId('wordbag-blank-1')).toHaveTextContent('bulles')
   expect(screen.queryByTestId('wordbag-word-d0')).not.toBeInTheDocument()
+  // The tile left the bag: the focus is on the next empty blank, not lost.
+  expect(screen.getByTestId('wordbag-blank-2')).toHaveFocus()
   fireEvent.click(screen.getByTestId('wordbag-word-r1'))
   expect(screen.getByTestId('wordbag-blank-2')).toHaveTextContent('log')
   expect(screen.getByTestId('question-wordbag-preview-score')).toHaveTextContent('1 / 2')
@@ -354,8 +356,11 @@ test('a word-bag question (M3-T03): blanks written [[mot]], distractors, and the
   fireEvent.click(screen.getByTestId('wordbag-word-r0'))
   expect(screen.getByTestId('wordbag-blank-1')).toHaveTextContent('fusion')
   expect(screen.getByTestId('question-wordbag-preview-score')).toHaveTextContent('2 / 2')
-  // Every blank filled: the words left wait for a blank to be freed.
-  expect(screen.getByTestId('wordbag-word-d1')).toBeDisabled()
+  // Every blank filled: a tap on a word left has nowhere to go, but the tile can still be dragged.
+  expect(screen.getByTestId('wordbag-word-d1')).toHaveAttribute('aria-disabled', 'true')
+  expect(screen.getByTestId('wordbag-word-d1')).toBeEnabled()
+  fireEvent.click(screen.getByTestId('wordbag-word-d1'))
+  expect(screen.getByTestId('wordbag-blank-2')).toHaveTextContent('log')
   // Drag: a word dropped on a filled blank replaces its word.
   const data = { store: '', setData(_t: string, v: string) { this.store = v }, getData() { return this.store }, effectAllowed: '' }
   fireEvent.dragStart(screen.getByTestId('wordbag-word-d1'), { dataTransfer: data })
@@ -373,6 +378,34 @@ test('a word-bag question (M3-T03): blanks written [[mot]], distractors, and the
     tags: [],
   })
   expect(screen.getByTestId('bank-q-q1-kind')).toHaveTextContent('Texte à trous')
+})
+
+test('word-bag blanks keep their number wherever Markdown puts them: highlighted code, escaped brackets, attributes, links', async () => {
+  backend()
+  renderApp('/workspace/org-a/courses/c1/questions/new')
+  fireEvent.change(await screen.findByTestId('question-kind'), { target: { value: 'word_bag' } })
+  // A highlighted fence would split "[[2]]" around its number; the escaped \\[\\[9\\]\\] is text, not a blank.
+  const prompt = ['Avant [[un]] et \\[\\[9\\]\\].', '```python', 'x = [[deux]]', 'return a[[trois]]', '```', 'Fin [[quatre]].'].join('\n')
+  fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: prompt } })
+  const text = await screen.findByTestId('wordbag-text')
+  expect(text.querySelectorAll('[data-blank]')).toHaveLength(4)
+  expect(text).toHaveTextContent('[[9]]')
+  expect(screen.getByTestId('wordbag-blank-2').closest('pre')).not.toBeNull()
+  expect(screen.getByTestId('wordbag-blank-4').closest('pre')).toBeNull()
+  // Words go to the blank of their number: "quatre" tapped into blank 4 is right there.
+  fireEvent.click(screen.getByTestId('wordbag-blank-4'))
+  fireEvent.click(within(screen.getByTestId('wordbag-bag')).getByText('quatre'))
+  expect(screen.getByTestId('wordbag-blank-4')).toHaveTextContent('quatre')
+  expect(screen.getByTestId('question-wordbag-preview-score')).toHaveTextContent('1 / 4')
+
+  // A marker in an attribute or inside a link is never a button there.
+  fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: '![[[a]]](/app/files/00000000-0000-4000-8000-000000000000 "[[b]]") [x [[c]]](https://e.test "t") puis [[d]]' } })
+  await waitFor(() => expect(screen.getByTestId('wordbag-text').querySelectorAll('[data-blank]')).toHaveLength(1))
+  const img = screen.getByTestId('wordbag-text').querySelector('img')!
+  expect(img.hasAttribute('data-blank')).toBe(false)
+  expect(screen.getByTestId('wordbag-text').querySelector('a button')).toBeNull()
+  expect(screen.getByTestId('wordbag-blank-4')).toBeInTheDocument()
+  expect(screen.getByTestId('wordbag-text').querySelectorAll('[data-testid]')).toHaveLength(1)
 })
 
 test('a question that does not exist', async () => {

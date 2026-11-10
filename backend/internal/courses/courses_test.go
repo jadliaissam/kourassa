@@ -641,6 +641,12 @@ func TestQuestions(t *testing.T) {
 	if bagPrompt != "Le tri [[1]] est en O(n [[2]] n)." || bd.Blanks != 2 || len(bd.Words) != 4 || bd.Words[0].Text != "bulles" || bd.Words[1].Text != "fusion" {
 		t.Errorf("stored word bag: %q %s", bagPrompt, bagData)
 	}
+	// The bag's IDs are random: sorted, they do not give the right words first.
+	for _, bw := range bd.Words {
+		if id, err := uuid.Parse(bw.ID); err != nil || id.Version() != 4 {
+			t.Errorf("word id %s: not a random UUID (%v)", bw.ID, err)
+		}
+	}
 	if body := f.do("GET", base, "", w.ProfA).Body.String(); strings.Contains(body, "fusion]]") || !strings.Contains(body, "[[1]]") {
 		t.Errorf("the list shows a word bag's answers: %s", body)
 	}
