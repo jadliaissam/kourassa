@@ -259,6 +259,19 @@ func (s *seeder) run() (err error) {
 	question(algo, nadia, "numeric", "Donnez log₂(10) à 0,01 près.", `{}`, `{"number":3.32,"tolerance":0.01}`, 1, "Complexité")
 	question(algo, nadia, "short_text", "Quelle structure de données fonctionne en « dernier entré, premier sorti » ?", `{}`, `{"accepted":["pile","une pile","stack","مكدس"]}`, 1, "Structures")
 
+	{
+		// A word-bag question (M3-T03): the stored prompt holds numbered blanks.
+		words := map[string]string{}
+		var bag []map[string]string
+		for _, w := range []string{"fusion", "log", "moitiés", "pivot", "quadratique", "tas"} { // the stored order: by text
+			words[w] = db.NewID().String()
+			bag = append(bag, map[string]string{"id": words[w], "text": w})
+		}
+		data, _ := json.Marshal(map[string]any{"blanks": 3, "words": bag})
+		key, _ := json.Marshal(map[string]any{"blanks": []string{words["fusion"], words["moitiés"], words["log"]}})
+		question(algo, nadia, "word_bag", "Le tri [[1]] coupe le tableau en deux [[2]], les trie puis les fusionne : sa complexité est en `O(n` [[3]] `n)`.", string(data), string(key), 3, "Tris")
+	}
+
 	bdd := course(nadia, "Bases de données", "Modèle relationnel, SQL, normalisation.", syllabusBDD, [][]string{
 		{"Le modèle relationnel", "Relations et clés", "Algèbre relationnelle"},
 		{"SQL", "Requêtes simples", "Jointures", "Agrégats"},

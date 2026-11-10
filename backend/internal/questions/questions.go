@@ -36,10 +36,11 @@ const (
 	TrueFalse = "true_false" // a statement, true or false
 	Numeric   = "numeric"    // a number, exact or within a tolerance
 	ShortText = "short_text" // a few words, compared once normalized
+	WordBag   = "word_bag"   // a text with blanks, filled from a bag of words
 )
 
 // Kinds are the question types, in the order the form lists them.
-var Kinds = []string{Single, Multiple, TrueFalse, Numeric, ShortText}
+var Kinds = []string{Single, Multiple, TrueFalse, Numeric, ShortText, WordBag}
 
 // Choice is one choice of a single or multiple question. ID is given by the
 // server once and never changes: answers and the key name choices by it.
@@ -55,6 +56,11 @@ type Data struct {
 	// PartialCredit (multiple only): right picks earn a share, wrong picks
 	// take one away.
 	PartialCredit bool `json:"partial_credit,omitempty"`
+	// Blanks and Words are a word_bag question's: the number of blanks of
+	// its prompt ([[1]] … [[n]]) and the bag, right words and distractors
+	// together.
+	Blanks int      `json:"blanks,omitempty"`
+	Words  []Choice `json:"words,omitempty"`
 }
 
 // Key is the answer key (the questions.answer_key column): never sent to a
@@ -70,6 +76,8 @@ type Key struct {
 	Tolerance float64  `json:"tolerance,omitempty"`
 	// Accepted holds a short-text question's right answers, as typed.
 	Accepted []string `json:"accepted,omitempty"`
+	// Blanks holds a word_bag question's right word (its ID) for each blank.
+	Blanks []string `json:"blanks,omitempty"`
 }
 
 // Answer is a student's answer to a question.
@@ -80,6 +88,9 @@ type Answer struct {
 	Value *bool `json:"value,omitempty"`
 	// Text is what the student typed for a numeric or a short_text question.
 	Text string `json:"text,omitempty"`
+	// Blanks holds, for a word_bag question, the ID of the word put in each
+	// blank ("" for a blank left empty).
+	Blanks []string `json:"blanks,omitempty"`
 }
 
 // ChoiceInput is a choice as the form sends it: ID is empty for a new choice
@@ -98,6 +109,9 @@ type Input struct {
 	Number        *float64      `json:"number"`
 	Tolerance     *float64      `json:"tolerance"`
 	Accepted      []string      `json:"accepted"`
+	// Distractors are a word_bag question's wrong words; its right words
+	// are in its prompt (BuildWordBag).
+	Distractors []string `json:"distractors"`
 }
 
 func bad(code, msg string) error { return httpx.BadRequest(code, msg) }
@@ -162,7 +176,8 @@ func Points(p *float64) (int64, error) {
 	return int64(c), nil
 }
 
-// Build checks in for kind and returns what to store. prev is the stored
+// Build checks in for kind and returns what to store (a word_bag question
+// goes through BuildWordBag, which reads its prompt too). prev is the stored
 // question's data on an update (nil on a create): a choice sent with one of
 // its IDs keeps it; a choice sent without an ID gets a new one from newID.
 // An ID prev does not hold is refused, so a client cannot choose IDs.
@@ -180,7 +195,7 @@ func Build(kind string, in Input, prev *Data, newID func() string) (Data, Key, e
 		return buildShortText(in)
 	case Single, Multiple:
 	default:
-		return Data{}, Key{}, bad("invalid_kind", "kind is single, multiple, true_false, numeric or short_text")
+		return Data{}, Key{}, bad("invalid_kind", "kind is single, multiple, true_false, numeric, short_text or word_bag")
 	}
 	if n := len(in.Choices); n < MinChoices || n > MaxChoices {
 		return Data{}, Key{}, bad("invalid_choices", "a question has 2 to 10 choices")
@@ -285,6 +300,7 @@ func buildShortText(in Input) (Data, Key, error) {
 //   - numeric: 1 for a number (ParseNumber) within the tolerance of the key's.
 //   - short_text: 1 for a text equal to an accepted answer once both are
 //     normalized (Normalize).
+//   - word_bag: the share of the blanks holding their word (gradeWordBag).
 //
 // A pick that is not one of the question's choices counts as a wrong pick.
 func Grade(kind string, d Data, k Key, a Answer) float64 {
@@ -294,6 +310,8 @@ func Grade(kind string, d Data, k Key, a Answer) float64 {
 			return 1
 		}
 		return 0
+	case WordBag:
+		return gradeWordBag(d, k, a)
 	case Numeric:
 		got, ok := ParseNumber(a.Text)
 		if !ok || k.Number == nil {

@@ -13,7 +13,8 @@ test('a professor creates a course and edits it', async ({ page, browser }) => {
   await signIn(page, '/admin')
   await expect(page.getByTestId('admin-home-header')).toBeVisible()
   const orgId = await ensureOrg(page, 'e2e-courses', 'E2E Courses')
-  const prof = await (await browser.newContext()).newPage()
+  // Touch on: the word bag is tapped at phone width further down.
+  const prof = await (await browser.newContext({ hasTouch: true })).newPage()
   await prof.goto(`/invite#${await invite(page, orgId, `courses-${Date.now()}@e2e.test`)}`)
   await prof.getByTestId('invite-name').fill('E2E Courses Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
@@ -112,6 +113,40 @@ test('a professor creates a course and edits it', async ({ page, browser }) => {
   await prof.getByTestId('question-back').click()
   await expect(prof.locator('[data-testid^="bank-q-"][data-testid$="-open"]')).toHaveCount(4)
 
+  // M3-T03: a word-bag question, written and tried on a 360 px phone: the
+  // preview is answered by tapping, and nothing overflows.
+  await prof.setViewportSize({ width: 360, height: 740 })
+  await prof.getByTestId('bank-new').click()
+  await prof.getByTestId('question-kind').selectOption('word_bag')
+  await prof.getByTestId('question-prompt').fill('Le tri [[fusion]] est en O(n [[log]] n) ; le tri par [[insertion]] est quadratique.')
+  await prof.getByTestId('question-distractors').fill('bulles, tas, linéaire')
+  await expect(prof.getByTestId('wordbag-blank-3')).toBeVisible()
+  await expect(prof.getByTestId('wordbag-text')).not.toContainText('fusion')
+  for (const word of ['fusion', 'log', 'tas']) {
+    const tile = prof.getByTestId('wordbag-bag').getByRole('button', { name: word, exact: true })
+    const box = (await tile.boundingBox())!
+    expect(box.height).toBeGreaterThanOrEqual(40)
+    await tile.tap()
+  }
+  await expect(prof.getByTestId('wordbag-blank-1')).toHaveText('fusion')
+  await expect(prof.getByTestId('wordbag-blank-3')).toHaveText('tas')
+  await expect(prof.getByTestId('question-wordbag-preview-score')).toContainText('2 / 3')
+  // A wrong word tapped comes back; the right one takes its blank.
+  await prof.getByTestId('wordbag-blank-3').tap()
+  await prof.getByTestId('wordbag-bag').getByRole('button', { name: 'insertion', exact: true }).tap()
+  await expect(prof.getByTestId('question-wordbag-preview-score')).toContainText('3 / 3')
+  expect(await prof.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
+  await prof.getByTestId('question-points').press('Enter')
+  await expect(prof.locator('[data-testid^="bank-q-"][data-testid$="-open"]')).toHaveCount(5)
+  await prof.setViewportSize({ width: 1280, height: 720 })
+  // The bank shows its blanks, not its words; its form gives the words back.
+  const bagRow = prof.locator('[data-testid^="bank-q-"][data-testid$="-open"]', { hasText: 'quadratique' })
+  await expect(bagRow).toHaveText('Le tri … est en O(n … n) ; le tri par … est quadratique.')
+  await bagRow.click()
+  await expect(prof.getByTestId('question-prompt')).toHaveValue('Le tri [[fusion]] est en O(n [[log]] n) ; le tri par [[insertion]] est quadratique.')
+  await expect(prof.getByTestId('question-distractors')).toHaveValue('bulles, linéaire, tas')
+  await prof.getByTestId('question-back').click()
+
   await prof.getByTestId('bank-tag').selectOption('Tris')
   await expect(prof.locator('[data-testid^="bank-q-"][data-testid$="-open"]')).toHaveCount(1)
 
@@ -130,5 +165,5 @@ test('a professor creates a course and edits it', async ({ page, browser }) => {
   await prof.getByTestId('question-back').click()
   await prof.locator('[data-testid^="bank-q-"][data-testid$="-delete"]').first().click()
   await prof.getByTestId('bank-delete-submit').click()
-  await expect(prof.locator('[data-testid^="bank-q-"][data-testid$="-open"]')).toHaveCount(3)
+  await expect(prof.locator('[data-testid^="bank-q-"][data-testid$="-open"]')).toHaveCount(4)
 })

@@ -914,11 +914,12 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept: normalization table tests in fr and ar.
 - **Done locally 2026-11-10** (rule 11). Reviewed by a separate agent (two blocking grading bugs fixed: `≠` compared equal to `=`; an exact number accepted near-misses when large). Spec `docs/specs/questions.md` (Normalization). Decisions: `œ`/`æ`/`ß` equal `oe`/`ae`/`ss`; punctuation closing an answer is ignored; two seats of one hamza (`مسؤول` / `مسئول`) stay two spellings (owner to confirm).
 
-**M3-T03 Word-bag fill-in-the-blank** · Depends: T01
+✅ **M3-T03 Word-bag fill-in-the-blank** · Depends: T01 — done locally 2026-11-10
 - Scope:
   - Prompt with `[[blank]]` markers; correct word per blank plus distractors.
   - Student UI tap mode (phone) and drag (laptop); grading per blank with partial credit.
 - Accept: grading tests; the tap flow is usable on a 360 px viewport.
+- **Done locally 2026-11-10** (rule 11). Reviewed by a separate agent (blocking, fixed: the bag's time-ordered IDs gave the key away; blanks in highlighted code or after escaped brackets took the wrong number). Spec `docs/specs/questions.md` (Word bag). Deviations: a blank is written `[[word]]` and stored as a numbered marker; there is no student quiz screen before M3-T07, so the answer component (tap and drag) is delivered as the form's student preview and reused there. Drag was checked by hand in Chromium only (tap works everywhere).
 
 **M3-T04 Grade categories + class grading config** · Depends: M1-T02
 - Scope:

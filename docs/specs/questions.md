@@ -1,10 +1,10 @@
-# Question bank (M3-T01, M3-T02)
+# Question bank (M3-T01 to M3-T03)
 
 Code: `backend/internal/questions` (types, checks, grading: pure), `backend/internal/courses/questions.go` (routes), migration `00044_questions.sql`, queries `internal/db/queries/questions.sql`; web `web/src/workspace/questions-api.ts`, `web/src/pages/QuestionBank.tsx`, `web/src/pages/QuestionPage.tsx`.
 
 ## Data
 - `questions(id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, created_at, updated_at)`: one bank per course, professor-owned like the course (no `org_id`).
-- `kind`: `single`, `multiple`, `true_false` (M3-T01), `numeric`, `short_text` (M3-T02, migration `00045`). M3-T03 adds its own (the column's CHECK grows with it).
+- `kind`: `single`, `multiple`, `true_false` (M3-T01), `numeric`, `short_text` (M3-T02, migration `00045`). `word_bag` (M3-T03, migration `00046`).
 - `prompt_md`: Markdown, 1–20,000 characters, rendered in the browser (`docs/specs/markdown.md`). It may show the course's images (`/app/files/{id}`).
 - `data` (jsonb) is what a student may see; `answer_key` (jsonb) is what only the professor and the grader see. They are separate columns so that a student read can never select the key by accident.
 
@@ -15,6 +15,8 @@ Code: `backend/internal/questions` (types, checks, grading: pure), `backend/inte
 | `true_false` | `{}` | `{"value": bool}` |
 | `numeric` | `{}` | `{"number": n, "tolerance": t}` (`t` ≥ 0; left out = 0 = exact) |
 | `short_text` | `{}` | `{"accepted": ["…", …]}` (1 to 10) |
+
+| `word_bag` | `{"blanks": n, "words": [{"id", "text"}]}` | `{"blanks": [word id, …]}` |
 
 - **Numeric:** the number is at most 1e12 in size with six decimals at most; so is the tolerance, which is 0 or more.
 - **Short text:** 1 to 10 accepted answers, each 1–200 characters on one line, stored as typed (spaces trimmed and collapsed). Two that compare equal once normalized are one: the first is kept.
@@ -38,6 +40,14 @@ The share of the question's points an answer earns, from 0 to 1. Choices are com
 - `short_text`: 1 when the student's text equals an accepted answer once both are normalized.
 - A pick that is not one of the question's choices counts as a wrong pick; no answer earns 0.
 
+## Word bag (M3-T03)
+- The professor writes each blank as its right word between double brackets: `Le tri [[fusion]] est en O(n [[log]] n)`. Up to 20 blanks; a word has 1–60 characters on one line, without brackets. Up to 20 distractors (wrong words), none equal to a right word.
+- **Stored:** `prompt_md` holds numbered markers (`[[1]]`, `[[2]]`), so it shows no answer and can go to a student as it is. `data.words` is the bag, right words and distractors together, ordered by text (an order that says nothing; an attempt shuffles it again). Word IDs are random UUIDs given in that order, never time-ordered or in the order of the blanks: sorting the bag by ID tells nothing. `answer_key.blanks` names the right word's ID for each blank. The professor's API gives the prompt back as written (`questions.Authored`) and the distractors.
+- **Word IDs are stable** like choice IDs: on an update a word still in the bag keeps its ID (matched by text; one ID per copy when a word fills two blanks).
+- **Grading** (`gradeWordBag`): the share of the blanks holding their word, so partial credit is the rule. A blank is right when the word in it reads as its right word: with a word in two blanks, either copy fits either blank. A tile counts once (the first blank naming it); an unknown ID or an empty blank earns nothing.
+- **Answering** (`web/src/quiz/WordBagAnswer.tsx`, a lazy chunk; the professor's form shows it as "Aperçu côté étudiant", the quiz screen of M3-T07 will use it): the prompt with a slot per blank and the bag under it. Tap (phone): a word goes into the selected blank, the first empty one by default; a filled blank tapped gives its word back. Drag (mouse): a word onto a blank, from blank to blank, or back to the bag. Slots and tiles are buttons (keyboard: the same as tapping; the focus follows to the next empty blank), at least 44 px high. A blank goes through the Markdown renderer as one private-use character and its slot is then put in text nodes only, by the marker's own number: a marker in a highlighted code block keeps its blank; one in an attribute (an image's alt, a link's title) or inside a link is not a slot. The slots are built after the sanitizer from digits and escaped text only.
+- A marker inside a code block is a blank too. Brackets escaped in Markdown (`\[\[x\]\]`) are text, not a blank.
+
 ## Normalization (`questions.Normalize`, M3-T02)
 Two short answers are the same when they differ only by:
 - case and accents (`Épée` = `epee`), ligatures and width forms (NFKD; `cœur` = `coeur`, `æ` = `ae`, `ß` = `ss`);
@@ -57,12 +67,12 @@ Known limit: two seats for the same hamza are two spellings (`مسؤول` and `�
 | Route | Behaviour |
 |---|---|
 | `GET /app/courses/{id}/questions?tag=&kind=&cursor=&limit=` | `{questions: [{id, kind, excerpt, points, tags, updated_at}], tags, next}`: newest first, 50 per page at most (keyset on `id`, UUIDv7). `excerpt` is the first 300 characters of the prompt; no choices, no key. `tags` are the whole bank's (500 at most). |
-| `POST /app/courses/{id}/questions` `{kind, prompt_md, choices?: [{text, correct}], partial_credit?, value?, number?, tolerance?, accepted?, points?, tags?}` | `201 {question}`. |
-| `GET /app/courses/{id}/questions/{qid}` | `{question}` with `choices: [{id, text, correct}]`, `partial_credit`, `value`, `number`, `tolerance`, `accepted`. |
+| `POST /app/courses/{id}/questions` `{kind, prompt_md, choices?: [{text, correct}], partial_credit?, value?, number?, tolerance?, accepted?, distractors?, points?, tags?}` | `201 {question}`. |
+| `GET /app/courses/{id}/questions/{qid}` | `{question}` with `choices: [{id, text, correct}]`, `partial_credit`, `value`, `number`, `tolerance`, `accepted`, `distractors`. A word bag's `excerpt` in the list shows `[[n]]` markers (the web shows `…`). |
 | `PUT /app/courses/{id}/questions/{qid}` (same body, `choices[].id` for kept choices) | `200 {question}`; the kind stays (`400 invalid_kind`). |
 | `DELETE /app/courses/{id}/questions/{qid}` | `204`. |
 
-Errors: `400 invalid_kind`, `invalid_prompt`, `invalid_choices`, `duplicate_choices`, `invalid_answer`, `invalid_tolerance`, `invalid_points`, `invalid_tags`, `bad_cursor`, `bad_limit`; `409 too_many`; another owner's course or question `404`. The admin and students get `403`; an impersonation reads and is refused writes.
+Errors: `400 invalid_kind`, `invalid_prompt`, `invalid_choices`, `duplicate_choices`, `invalid_answer`, `invalid_tolerance`, `invalid_blanks`, `invalid_distractors`, `invalid_points`, `invalid_tags`, `bad_cursor`, `bad_limit`; `409 too_many`; another owner's course or question `404`. The admin and students get `403`; an impersonation reads and is refused writes.
 
 Audit (IDs only, never the text): `course.question_created` (question, kind), `course.question_updated`, `course.question_deleted`.
 
@@ -80,6 +90,7 @@ A prompt's images are course files (`docs/specs/files.md`): uploaded through `PO
 ## Tests
 - `internal/questions/questions_test.go`: the checks of each kind, choice IDs across an update, grading by ID (stored order, shuffled order and pick order change nothing), prompt, tags and points.
 - `internal/questions/normalize_test.go`: the normalization tables in French and in Arabic (what is the same, what stays different), numbers as typed, numeric and short-text checks and grading.
+- `internal/questions/wordbag_test.go`: blanks to markers and back, the bag's order, word IDs across an update, the checks, and the grading per blank (twin words, a tile used twice, unknown IDs, a shuffled bag).
 - `internal/courses/courses_test.go` `TestQuestions`: create, list (filters, pages, no key), update keeping IDs, the stored key, access (404 for another professor and through another course, 403 student, read-only impersonation), owner RLS on the table (read, insert, update), the kind's grant, audit without content.
 - `internal/files/course_files_test.go`: a prompt's image is released when taken out or when the question is deleted, and the orphan cleanup leaves a prompt's image alone.
-- `web/src/pages/QuestionBank.test.tsx`; `e2e/tests/courses.spec.ts` (create, filter, edit, delete).
+- `web/src/pages/QuestionBank.test.tsx`; `e2e/tests/courses.spec.ts` (create, filter, edit, delete; a word bag written and answered by tapping on a 360 px viewport, without overflow).

@@ -54,13 +54,15 @@ type Question struct {
 	PartialCredit bool             `json:"partial_credit"`
 	Value         *bool            `json:"value"`
 	// Number and Tolerance: numeric. Accepted: short_text.
-	Number    *float64  `json:"number"`
-	Tolerance float64   `json:"tolerance"`
-	Accepted  []string  `json:"accepted"`
-	Points    float64   `json:"points"`
-	Tags      []string  `json:"tags"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Number    *float64 `json:"number"`
+	Tolerance float64  `json:"tolerance"`
+	Accepted  []string `json:"accepted"`
+	// Distractors: word_bag (its right words are in PromptMD, as [[word]]).
+	Distractors []string  `json:"distractors"`
+	Points      float64   `json:"points"`
+	Tags        []string  `json:"tags"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 // QuestionRow is a question in the bank's list: the start of its prompt, no
@@ -114,6 +116,11 @@ func questionView(x dbq.Question) (Question, error) {
 	for _, c := range d.Choices {
 		v.Choices = append(v.Choices, QuestionChoice{ID: c.ID, Text: c.Text, Correct: slices.Contains(k.Correct, c.ID)})
 	}
+	v.Distractors = []string{}
+	if x.Kind == questions.WordBag {
+		// The professor reads the prompt as written: each blank with its word.
+		v.PromptMD, v.Distractors = questions.Authored(x.PromptMd, d, k)
+	}
 	return v, nil
 }
 
@@ -146,7 +153,17 @@ func (in questionInput) build(kind string, prev *questions.Data) (built, error) 
 	if b.tags, err = questions.Tags(in.Tags); err != nil {
 		return b, err
 	}
-	d, k, err := questions.Build(kind, in.Input, prev, func() string { return db.NewID().String() })
+	newID := func() string { return db.NewID().String() }
+	var d questions.Data
+	var k questions.Key
+	if kind == questions.WordBag {
+		// The blanks are in the prompt: it is stored with numbered markers.
+		// The bag's IDs are random (not UUIDv7): a student sees them, and
+		// their order must not tell which words came first, the right ones.
+		b.prompt, d, k, err = questions.BuildWordBag(b.prompt, in.Distractors, prev, func() string { return uuid.NewString() })
+	} else {
+		d, k, err = questions.Build(kind, in.Input, prev, newID)
+	}
 	if err != nil {
 		return b, err
 	}
@@ -189,7 +206,7 @@ func (s *Service) listQuestions(w http.ResponseWriter, r *http.Request, a auth.A
 	}
 	if k := qs.Get("kind"); k != "" {
 		if !slices.Contains(questions.Kinds, k) {
-			return httpx.BadRequest("invalid_kind", "kind is single, multiple, true_false, numeric or short_text")
+			return httpx.BadRequest("invalid_kind", "kind is single, multiple, true_false, numeric, short_text or word_bag")
 		}
 		p.Kind = &k
 	}
