@@ -88,10 +88,11 @@ func bad(code, msg string) error { return httpx.BadRequest(code, msg) }
 
 func invalidText(s string, multiline bool) bool {
 	return !utf8.ValidString(s) || strings.ContainsFunc(s, func(r rune) bool {
-		if multiline && (r == '\n' || r == '\t') {
-			return false
+		if multiline {
+			return unicode.IsControl(r) && r != '\n' && r != '\t'
 		}
-		return unicode.IsControl(r)
+		// One line shown in lists: no format characters either (bidi overrides).
+		return unicode.IsControl(r) || unicode.Is(unicode.Cf, r)
 	})
 }
 
@@ -106,7 +107,8 @@ func Prompt(md string) (string, error) {
 }
 
 // Tags returns the tags as stored: trimmed, inner spaces collapsed, each
-// once (whatever the case), in the given order; or 400 invalid_tags.
+// once (whatever the case), in the given order; or 400 invalid_tags. A tag
+// holds no comma, Latin or Arabic: the form separates tags with them.
 func Tags(in []string) ([]string, error) {
 	out := make([]string, 0, len(in))
 	seen := map[string]bool{}
@@ -115,7 +117,7 @@ func Tags(in []string) ([]string, error) {
 		if t == "" {
 			continue
 		}
-		if utf8.RuneCountInString(t) > MaxTagLen || invalidText(t, false) || strings.ContainsRune(t, ',') {
+		if utf8.RuneCountInString(t) > MaxTagLen || invalidText(t, false) || strings.ContainsAny(t, ",،") {
 			return nil, bad("invalid_tags", "a tag has 1 to 40 characters and no comma")
 		}
 		k := strings.ToLower(t)

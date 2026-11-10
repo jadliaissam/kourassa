@@ -17,7 +17,8 @@ Code: `backend/internal/questions` (types, checks, grading: pure), `backend/inte
 - **Choices:** 2 to 10; text 1–500 characters on one line, plain text (not Markdown), no two alike.
 - **Choice IDs are stable.** The server gives each choice an ID (a UUID) when it is first saved. On an update, a choice sent with its ID keeps it whatever its text or place; one sent without an ID is new; one left out is gone, and its ID is never accepted again. A client cannot choose an ID (`400 invalid_choices`). The key and, later, saved answers name choices by ID, so reordering, rewording and shuffling never change what is right.
 - `default_points`: more than 0, at most 100, two decimals at most; 1 by default. A quiz may give the question other points (M3-T05).
-- `tags`: at most 10, each 1–40 characters, no comma; trimmed, inner spaces collapsed, each once whatever the case.
+- `tags`: at most 10, each 1–40 characters, no comma (Latin or Arabic); trimmed, inner spaces collapsed, each once whatever the case. The filter and the bank's tag list ignore the case too. Choices and tags refuse control and format characters (bidi overrides).
+- An update replaces the whole question: points left out are 1, tags left out are none.
 - At most 2,000 questions per course (`409 too_many`).
 - **Owner RLS** (`app_enable_owner_rls`). `kourassa_app` has `SELECT, INSERT, DELETE` and `UPDATE (prompt_md, data, answer_key, default_points, tags, updated_at)`: no owner, course or kind change.
 - No student route reads this table. Students will meet questions only through an attempt's snapshot (M3-T06).
@@ -26,7 +27,7 @@ Code: `backend/internal/questions` (types, checks, grading: pure), `backend/inte
 The share of the question's points an answer earns, from 0 to 1. Choices are compared by ID only.
 - `single`: 1 for exactly the right choice (one pick).
 - `multiple`, no partial credit: 1 for exactly the right set, else 0.
-- `multiple`, partial credit: `(right picks − wrong picks) / right choices`, never under 0. Ticking everything earns nothing.
+- `multiple`, partial credit: `(right picks − wrong picks) / right choices`, never under 0. Ticking everything earns nothing unless every choice is right.
 - `true_false`: 1 for the right value.
 - A pick that is not one of the question's choices counts as a wrong pick; no answer earns 0.
 

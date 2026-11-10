@@ -905,6 +905,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - `questions` per course (owner-RLS); course "Question bank" tab with a tag filter.
   - One form per question with a Markdown prompt (preview, images); types single, multiple (partial credit option), true/false.
 - Accept: owner-RLS tests; choice IDs are stable (grading never uses positions).
+- **Done locally 2026-11-10** (rule 11; goes up with the next deploy). Reviewed by a separate agent (nothing blocking; fixes applied). Spec `docs/specs/questions.md`. Deviations: the bank is a second tab of the course page and a question has its own form page; choices are plain text (the prompt is Markdown); `data` (what a student may see) and `answer_key` are separate columns; a prompt's images are course files and count as a use of them; grading of the choice types lives here (`questions.Grade`), M3-T09 applies it.
 
 **M3-T02 Numeric + short-text types** · Depends: T01
 - Scope:

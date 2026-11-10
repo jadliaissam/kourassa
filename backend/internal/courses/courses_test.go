@@ -628,7 +628,18 @@ func TestQuestions(t *testing.T) {
 	if p2 := decode[bankResp](t, f.do("GET", base+"?limit=2&cursor="+p1.Next, "", w.ProfA)); len(p2.Questions) != 1 || p2.Questions[0].ID != single.ID || p2.Next != "" {
 		t.Errorf("page 2: %+v", p2)
 	}
-	for _, bad := range []string{"?limit=0", "?limit=51", "?cursor=x", "?kind=essay"} {
+	// The tag filter ignores the case; pages hold with a filter.
+	if got := decode[bankResp](t, f.do("GET", base+"?tag=tris", "", w.ProfA)).Questions; len(got) != 2 {
+		t.Errorf("tag filter, another case: %+v", got)
+	}
+	f1 := decode[bankResp](t, f.do("GET", base+"?tag=Tris&limit=1", "", w.ProfA))
+	if len(f1.Questions) != 1 || f1.Questions[0].ID != multi.ID || f1.Next == "" {
+		t.Fatalf("filtered page 1: %+v", f1)
+	}
+	if f2 := decode[bankResp](t, f.do("GET", base+"?tag=Tris&limit=1&cursor="+f1.Next, "", w.ProfA)); len(f2.Questions) != 1 || f2.Questions[0].ID != single.ID || f2.Next != "" {
+		t.Errorf("filtered page 2: %+v", f2)
+	}
+	for _, bad := range []string{"?limit=0", "?limit=51", "?cursor=x", "?kind=essay", "?tag=%00", "?tag=%ff", "?tag=a,b", "?tag=" + strings.Repeat("x", 41)} {
 		if rec := f.do("GET", base+bad, "", w.ProfA); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d", bad, rec.Code)
 		}
@@ -685,10 +696,28 @@ func TestQuestions(t *testing.T) {
 		}
 	}
 	var seen int
+	for name, scope := range map[string]db.Scope{
+		"professor B":          {AccountID: w.B.Professor.ID, Role: db.RoleProfessor},
+		"professor B, A's org": {AccountID: w.B.Professor.ID, OrgID: w.A.Org.ID, Role: db.RoleProfessor},
+		"a student":            {AccountID: w.StudentA.ID, OrgID: w.A.Org.ID, Role: db.RoleStudent},
+		"the admin":            {AccountID: w.Admin.ID, Role: db.RolePlatformAdmin},
+		"the admin, A's org":   {AccountID: w.Admin.ID, OrgID: w.A.Org.ID, Role: db.RolePlatformAdmin},
+		"no scope":             {},
+	} {
+		seen = -1
+		if err := db.InTx(ctx, f.api, scope, func(tx pgx.Tx) error {
+			return tx.QueryRow(ctx, `SELECT count(*) FROM questions`).Scan(&seen)
+		}); err != nil || seen != 0 {
+			t.Errorf("%s sees %d questions (%v)", name, seen, err)
+		}
+	}
+	var gone int64
 	if err := db.InTx(ctx, f.api, db.Scope{AccountID: w.B.Professor.ID, Role: db.RoleProfessor}, func(tx pgx.Tx) error {
-		return tx.QueryRow(ctx, `SELECT count(*) FROM questions`).Scan(&seen)
-	}); err != nil || seen != 0 {
-		t.Errorf("professor B sees %d questions (%v)", seen, err)
+		tag, err := tx.Exec(ctx, `DELETE FROM questions`)
+		gone = tag.RowsAffected()
+		return err
+	}); err != nil || gone != 0 {
+		t.Errorf("professor B deleted %d questions (%v)", gone, err)
 	}
 	// Professor B cannot write into A's course, nor take A's question.
 	err := db.InTx(ctx, f.api, db.Scope{AccountID: w.B.Professor.ID, Role: db.RoleProfessor}, func(tx pgx.Tx) error {
@@ -721,6 +750,15 @@ func TestQuestions(t *testing.T) {
 		return err
 	}); err == nil {
 		t.Error("the app role changed a question's kind")
+	}
+
+	// The bank's cap.
+	if _, err := f.owner.Exec(ctx, `INSERT INTO questions (id, course_id, owner_id, kind, prompt_md, answer_key)
+		SELECT gen_random_uuid(), $1, $2, 'true_false', 'x', '{"value":true}' FROM generate_series(1, $3)`, otherCourse, w.A.Professor.ID, courses.MaxQuestions); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.do("POST", "/app/courses/"+otherCourse+"/questions", `{"kind":"true_false","prompt_md":"x","value":true}`, w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "too_many" {
+		t.Errorf("past the cap: %d %s", rec.Code, rec.Body)
 	}
 
 	// Delete; the audit rows name IDs only.

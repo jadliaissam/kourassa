@@ -160,7 +160,7 @@ const listQuestions = `-- name: ListQuestions :many
 SELECT id, kind, left(prompt_md, 300)::text AS excerpt, default_points, tags, updated_at
 FROM questions
 WHERE course_id = $1 AND owner_id = $2
-  AND ($3::text IS NULL OR tags @> ARRAY[$3::text])
+  AND ($3::text IS NULL OR EXISTS (SELECT 1 FROM unnest(tags) AS t (tag) WHERE lower(t.tag) = lower($3::text)))
   AND ($4::text IS NULL OR kind = $4::text)
   AND ($5::uuid IS NULL OR id < $5::uuid)
 ORDER BY id DESC
@@ -188,7 +188,8 @@ type ListQuestionsRow struct {
 // Question bank (M3-T01). Owner RLS backs the owner_id filter every query
 // carries.
 // The bank's list, newest first (keyset on id), without the choices or the
-// key: the start of each prompt only. tag and kind narrow it.
+// key: the start of each prompt only. tag (whatever the case) and kind
+// narrow it; a bank holds 2,000 questions at most, so the tag needs no index.
 func (q *Queries) ListQuestions(ctx context.Context, arg ListQuestionsParams) ([]ListQuestionsRow, error) {
 	rows, err := q.db.Query(ctx, listQuestions,
 		arg.CourseID,
@@ -224,10 +225,10 @@ func (q *Queries) ListQuestions(ctx context.Context, arg ListQuestionsParams) ([
 }
 
 const questionTags = `-- name: QuestionTags :many
-SELECT DISTINCT t.tag::text AS tag
+SELECT DISTINCT ON (lower(t.tag)) t.tag::text AS tag
 FROM questions q CROSS JOIN LATERAL unnest(q.tags) AS t (tag)
 WHERE q.course_id = $1 AND q.owner_id = $2
-ORDER BY 1
+ORDER BY lower(t.tag), t.tag
 LIMIT 500
 `
 
@@ -236,7 +237,7 @@ type QuestionTagsParams struct {
 	OwnerID  uuid.UUID
 }
 
-// The bank's tags, for the filter.
+// The bank's tags, for the filter: each once whatever the case.
 func (q *Queries) QuestionTags(ctx context.Context, arg QuestionTagsParams) ([]string, error) {
 	rows, err := q.db.Query(ctx, questionTags, arg.CourseID, arg.OwnerID)
 	if err != nil {

@@ -159,6 +159,8 @@ test('a question edited: choices reordered, reworded, dropped and added keep or 
   expect(screen.getByTestId('question-save')).toBeDisabled()
   fireEvent.click(screen.getByTestId('question-choice-1-up'))
   expect(screen.getByTestId('question-choice-0-text')).toHaveValue('O(n log n)')
+  // The moved choice is first: its "up" is disabled, so the focus goes to its "down" (not lost).
+  expect(screen.getByTestId('question-choice-0-down')).toHaveFocus()
   expect(screen.getByTestId('question-choice-0-correct')).toBeChecked()
   fireEvent.change(screen.getByTestId('question-choice-0-text'), { target: { value: 'n log n' } })
   fireEvent.click(screen.getByTestId('question-choice-2-remove'))

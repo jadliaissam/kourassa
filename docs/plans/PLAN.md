@@ -1387,3 +1387,6 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 
 - **User:** "deploy pending changes and continue new tasks". **Decision:** M2-T03..T07 went up as PR #100 (CI green, fast-forwarded, deployed and verified at `0d23363`); work goes on locally with M2-T08.
 - **User:** "stop after current tasks are done". **Decision:** M2-T10a (course edits pushed live, class page layout shift) is finished and merged locally, then (owner: "deploy before stopping") deployed with M2-T08..T10, then work stops; the `pilot-v0.3` tag waits for the owner's production checks.
+
+## Round 103 — M3 starts: M3-T01 question bank
+- **User:** "continue" (after the M2 deploy; the `pilot-v0.3` tag still waits for the owner's production checks). **Decision:** M3 starts locally while the tag waits, as M1 and M2 did (Rounds 79, 102). M3-T01 built (bank per course, single / multiple / true-false, stable choice IDs, bank tab and question form), reviewed (nothing blocking; should-fix items applied), merged into the local `main`; not pushed (rule 11). Next: M3-T02.

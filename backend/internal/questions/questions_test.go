@@ -59,6 +59,7 @@ func TestBuildChoices(t *testing.T) {
 		"eleven choices":     {questions.Multiple, questions.Input{Choices: make([]questions.ChoiceInput, 11)}, nil, "invalid_choices"},
 		"empty text":         {questions.Single, two(questions.ChoiceInput{Text: " ", Correct: true}, questions.ChoiceInput{Text: "b"}), nil, "invalid_choices"},
 		"long text":          {questions.Single, two(questions.ChoiceInput{Text: strings.Repeat("é", 501), Correct: true}, questions.ChoiceInput{Text: "b"}), nil, "invalid_choices"},
+		"a bidi override":    {questions.Single, two(questions.ChoiceInput{Text: "a\u202eb", Correct: true}, questions.ChoiceInput{Text: "b"}), nil, "invalid_choices"},
 		"two lines":          {questions.Single, two(questions.ChoiceInput{Text: "a\nb", Correct: true}, questions.ChoiceInput{Text: "b"}), nil, "invalid_choices"},
 		"same text":          {questions.Single, two(questions.ChoiceInput{Text: "a", Correct: true}, questions.ChoiceInput{Text: " a "}), nil, "duplicate_choices"},
 		"single, none right": {questions.Single, two(questions.ChoiceInput{Text: "a"}, questions.ChoiceInput{Text: "b"}), nil, "invalid_answer"},
@@ -116,6 +117,7 @@ func TestGradeByID(t *testing.T) {
 		"partial, everything ticked":       {questions.Multiple, partial(d), multi, questions.Answer{Choices: []string{"a", "b", "c", "d"}}, 0},
 		"partial, only wrong":              {questions.Multiple, partial(d), multi, questions.Answer{Choices: []string{"b", "d"}}, 0},
 		"partial, an unknown pick":         {questions.Multiple, partial(d), multi, questions.Answer{Choices: []string{"a", "c", "zz"}}, 0.5},
+		"partial, all right, all ticked":   {questions.Multiple, partial(d), questions.Key{Correct: []string{"a", "b", "c", "d"}}, questions.Answer{Choices: []string{"a", "b", "c", "d"}}, 1},
 		"partial, none":                    {questions.Multiple, partial(d), multi, questions.Answer{}, 0},
 		"true right":                       {questions.TrueFalse, questions.Data{}, questions.Key{Value: ptr(true)}, questions.Answer{Value: ptr(true)}, 1},
 		"false right":                      {questions.TrueFalse, questions.Data{}, questions.Key{Value: ptr(false)}, questions.Answer{Value: ptr(false)}, 1},
@@ -146,7 +148,7 @@ func TestPromptTagsPoints(t *testing.T) {
 	for i := range many {
 		many[i] = fmt.Sprint("t", i)
 	}
-	for name, in := range map[string][]string{"long": {strings.Repeat("x", 41)}, "comma": {"a,b"}, "many": many, "control": {"a\x00b"}} {
+	for name, in := range map[string][]string{"long": {strings.Repeat("x", 41)}, "comma": {"a,b"}, "many": many, "control": {"a\x00b"}, "arabic comma": {"أ،ب"}, "bidi override": {"a\u202eb"}} {
 		if _, err := questions.Tags(in); code(err) != "invalid_tags" {
 			t.Errorf("tags %s: %v", name, err)
 		}

@@ -4,7 +4,7 @@
 // The type is chosen on a new question and does not change afterwards.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
-import { lazy, Suspense, useRef, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from 'react'
 import { BackLink, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
@@ -211,7 +211,22 @@ function QuestionForm({ orgId, courseId, question }: { orgId: string; courseId: 
     })
   const markRight = (key: string, on: boolean) =>
     setDraft((d) => ({ ...d, choices: d.choices.map((c) => (d.kind === 'single' ? { ...c, correct: c.key === key } : c.key === key ? { ...c, correct: on } : c)) }))
-  const move = (index: number, by: -1 | 1) =>
+  // After a move, the same button of the moved choice keeps the focus (the other one at an end, where it is disabled).
+  const form = useRef<HTMLFormElement>(null)
+  const focusAfter = useRef<{ key: string; by: -1 | 1 } | null>(null)
+  useEffect(() => {
+    const moved = focusAfter.current
+    if (!moved) return
+    focusAfter.current = null
+    const i = draft.choices.findIndex((c) => c.key === moved.key)
+    const button = (which: 'up' | 'down') => form.current?.querySelector<HTMLButtonElement>(`[data-testid="question-choice-${i}-${which}"]`)
+    const [first, second] = moved.by === -1 ? (['up', 'down'] as const) : (['down', 'up'] as const)
+    const target = button(first)
+    ;(target && !target.disabled ? target : button(second))?.focus()
+  }, [draft.choices])
+  const move = (index: number, by: -1 | 1) => {
+    const key = draft.choices[index]?.key
+    if (key) focusAfter.current = { key, by }
     setDraft((d) => {
       const choices = [...d.choices]
       const j = index + by
@@ -219,9 +234,10 @@ function QuestionForm({ orgId, courseId, question }: { orgId: string; courseId: 
       ;[choices[index], choices[j]] = [choices[j]!, choices[index]!]
       return { ...d, choices }
     })
+  }
   const error = tried && problem ? t(`questions.error.${problem}`) : save.isError ? t(errorMessageKey(save.error, QUESTION_ERRORS)) : null
   return (
-    <form data-testid="question-form" noValidate onSubmit={submit} className="flex flex-col gap-5 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+    <form ref={form} data-testid="question-form" noValidate onSubmit={submit} className="flex flex-col gap-5 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
       {creating && (
         <div data-testid="question-kind-row" className="max-w-xs">
           <Select

@@ -30,8 +30,6 @@ CREATE TABLE questions (
 );
 -- The bank's list, newest first (keyset on id: UUIDv7 is in creation order).
 CREATE INDEX questions_course_idx ON questions (course_id, id DESC);
--- The tag filter.
-CREATE INDEX questions_tags_idx ON questions USING gin (tags);
 
 SELECT app_enable_owner_rls('questions');
 

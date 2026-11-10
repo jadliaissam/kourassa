@@ -176,7 +176,12 @@ func (s *Service) listQuestions(w http.ResponseWriter, r *http.Request, a auth.A
 	}
 	p := dbq.ListQuestionsParams{CourseID: id, OwnerID: a.AccountID, Lim: int32(lim + 1)}
 	if t := qs.Get("tag"); t != "" {
-		p.Tag = &t
+		// Checked as a stored tag is: anything else matches nothing anyway.
+		tags, err := questions.Tags([]string{t})
+		if err != nil || len(tags) != 1 {
+			return httpx.BadRequest("invalid_tags", "tag is one tag of 1 to 40 characters")
+		}
+		p.Tag = &tags[0]
 	}
 	if k := qs.Get("kind"); k != "" {
 		if !slices.Contains(questions.Kinds, k) {
