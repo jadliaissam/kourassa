@@ -1,7 +1,7 @@
 # pilot-v0.3 — Courses and materials (M2)
 
-- **Tag:** `pilot-v0.3`. **Not set yet.** It waits for the deploy (the owner's "deploy", ROADMAP 2.9 rule 11) and the owner's checks below. It will point to the `main` commit that carries M2-T10 once it is pushed; the deployed image tag is that commit's sha.
-- **Live:** M2-T01 to M2-T07 and the owner's Round 102 fixes are deployed (PR #98, #99, #100; the last on 2026-11-06) at https://kourassa-web.captain-3.duckdns.org. M2-T08, M2-T09, M2-T10 and M2-T10a are done locally and go up with the next deploy.
+- **Tag:** `pilot-v0.3`. **Not set yet.** It waits for the owner's production checks below. It will point to the `main` commit that carries M2-T10; the deployed image tag is that commit's sha.
+- **Live:** all M2 work, including M2-T08, M2-T09, M2-T10 and M2-T10a, is deployed in PR #101 at https://kourassa-web.captain-3.duckdns.org.
 - **Tasks:** M2-T01 to M2-T10, and M2-T10a (course edits pushed live, the class page's layout shift). Nothing of M2 is left out.
 
 ## What changed for users
@@ -40,7 +40,7 @@
 - [x] **A section is copied from one course to another.** Auto: `courses.spec` (through the screens) and `TestCopySections` (independent copies, files shared, the caps).
 
 ## Owner checks before the tag
-- [ ] The deploy: M2-T08, M2-T09 and M2-T10 go up, CI and the post-deploy e2e are green.
+- [x] The deploy: M2-T08, M2-T09 and M2-T10 went up, CI and the post-deploy e2e are green.
 - [ ] The production checks marked "Owner" above.
 - [ ] The Arabic copy of M2's screens (`web/src/i18n/ar.json`: course, outline, items, materials, reader, copy).
 - [ ] Lighthouse on the reader and the class page again on production (`docs/perf/reader.md`).
