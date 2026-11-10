@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type AbsenceJustification struct {
@@ -386,6 +387,21 @@ type PasswordReset struct {
 	UsedAt      *time.Time
 	RequestedBy *uuid.UUID
 	CreatedAt   time.Time
+}
+
+type Question struct {
+	ID            uuid.UUID
+	CourseID      uuid.UUID
+	OwnerID       uuid.UUID
+	Kind          string
+	PromptMd      string
+	Data          []byte
+	AnswerKey     []byte
+	DefaultPoints pgtype.Numeric
+	Tags          []string
+	CopiedFrom    *uuid.UUID
+	CreatedAt     time.Time
+	UpdatedAt     time.Time
 }
 
 type RosterEntry struct {

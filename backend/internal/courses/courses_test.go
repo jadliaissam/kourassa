@@ -544,3 +544,204 @@ func TestVideoItems(t *testing.T) {
 		t.Error("the database took a video on another host")
 	}
 }
+
+type questionResp struct {
+	Question courses.Question `json:"question"`
+}
+
+type bankResp struct {
+	Questions []courses.QuestionRow `json:"questions"`
+	Tags      []string              `json:"tags"`
+	Next      string                `json:"next"`
+}
+
+// TestQuestions (M3-T01): the bank's questions are created, listed (tag and
+// kind filters, pages), read with their key, updated and deleted; a choice's
+// ID is the server's and survives edits; owner RLS and access as for the
+// rest of a course.
+func TestQuestions(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	ctx := context.Background()
+	course := decode[one](t, f.do("POST", "/app/courses", `{"title":"Algo","language":"fr"}`, w.ProfA)).Course.ID.String()
+	base := "/app/courses/" + course + "/questions"
+	create := func(body string) (int, courses.Question, string) {
+		rec := f.do("POST", base, body, w.ProfA)
+		if rec.Code != http.StatusCreated {
+			return rec.Code, courses.Question{}, errCode(rec)
+		}
+		return rec.Code, decode[questionResp](t, rec).Question, ""
+	}
+	_, single, _ := create(`{"kind":"single","prompt_md":"Complexité du **tri fusion** ?\r\n","choices":[{"text":"O(n)"},{"text":"O(n log n)","correct":true},{"text":"O(n²)"}],"tags":["Tris"," tris ","Chapitre 1"],"points":2}`)
+	if single.Kind != "single" || single.PromptMD != "Complexité du **tri fusion** ?" || len(single.Choices) != 3 || !single.Choices[1].Correct || single.Choices[0].Correct ||
+		single.Points != 2 || strings.Join(single.Tags, "|") != "Tris|Chapitre 1" || single.Value != nil {
+		t.Fatalf("single: %+v", single)
+	}
+	for _, c := range single.Choices {
+		if _, err := uuid.Parse(c.ID); err != nil {
+			t.Fatalf("choice id %q: %v", c.ID, err)
+		}
+	}
+	_, multi, _ := create(`{"kind":"multiple","prompt_md":"Lesquels sont stables ?","choices":[{"text":"Fusion","correct":true},{"text":"Rapide"},{"text":"Insertion","correct":true}],"partial_credit":true,"tags":["Tris"]}`)
+	_, tf, _ := create(`{"kind":"true_false","prompt_md":"Un tas est un arbre binaire complet.","value":true,"tags":["Structures"]}`)
+	if !multi.PartialCredit || multi.Points != 1 || tf.Value == nil || !*tf.Value || len(tf.Choices) != 0 {
+		t.Fatalf("multiple, true/false: %+v %+v", multi, tf)
+	}
+	for name, tc := range map[string]struct{ body, code string }{
+		"kind":             {`{"kind":"numeric","prompt_md":"x"}`, "invalid_kind"},
+		"no prompt":        {`{"kind":"true_false","prompt_md":" ","value":true}`, "invalid_prompt"},
+		"long prompt":      {fmt.Sprintf(`{"kind":"true_false","prompt_md":%q,"value":true}`, strings.Repeat("é", 20001)), "invalid_prompt"},
+		"no right choice":  {`{"kind":"single","prompt_md":"x","choices":[{"text":"a"},{"text":"b"}]}`, "invalid_answer"},
+		"a client's id":    {`{"kind":"single","prompt_md":"x","choices":[{"id":"mine","text":"a","correct":true},{"text":"b"}]}`, "invalid_choices"},
+		"same choices":     {`{"kind":"single","prompt_md":"x","choices":[{"text":"a","correct":true},{"text":"a"}]}`, "duplicate_choices"},
+		"no value":         {`{"kind":"true_false","prompt_md":"x"}`, "invalid_answer"},
+		"points":           {`{"kind":"true_false","prompt_md":"x","value":true,"points":0}`, "invalid_points"},
+		"tags":             {`{"kind":"true_false","prompt_md":"x","value":true,"tags":["a,b"]}`, "invalid_tags"},
+		"an unknown field": {`{"kind":"true_false","prompt_md":"x","value":true,"owner_id":"x"}`, "bad_request"},
+	} {
+		if code, _, e := create(tc.body); code != http.StatusBadRequest || e != tc.code {
+			t.Errorf("%s: %d %s", name, code, e)
+		}
+	}
+
+	// The list: newest first, no choices and no key; the tags of the bank;
+	// the filters; pages.
+	rec := f.do("GET", base, "", w.ProfA)
+	bank := decode[bankResp](t, rec)
+	if len(bank.Questions) != 3 || bank.Questions[0].ID != tf.ID || bank.Questions[2].ID != single.ID || bank.Questions[2].Points != 2 ||
+		strings.Join(bank.Tags, "|") != "Chapitre 1|Structures|Tris" || bank.Next != "" {
+		t.Fatalf("list: %s", rec.Body)
+	}
+	if body := rec.Body.String(); strings.Contains(body, "correct") || strings.Contains(body, "O(n log n)") || !strings.Contains(body, "tri fusion") {
+		t.Errorf("the list shows choices or the key: %s", body)
+	}
+	if got := decode[bankResp](t, f.do("GET", base+"?tag=Tris", "", w.ProfA)).Questions; len(got) != 2 || got[0].ID != multi.ID {
+		t.Errorf("tag filter: %+v", got)
+	}
+	if got := decode[bankResp](t, f.do("GET", base+"?kind=true_false&tag=Tris", "", w.ProfA)).Questions; len(got) != 0 {
+		t.Errorf("tag and kind filters: %+v", got)
+	}
+	p1 := decode[bankResp](t, f.do("GET", base+"?limit=2", "", w.ProfA))
+	if len(p1.Questions) != 2 || p1.Next == "" {
+		t.Fatalf("page 1: %+v", p1)
+	}
+	if p2 := decode[bankResp](t, f.do("GET", base+"?limit=2&cursor="+p1.Next, "", w.ProfA)); len(p2.Questions) != 1 || p2.Questions[0].ID != single.ID || p2.Next != "" {
+		t.Errorf("page 2: %+v", p2)
+	}
+	for _, bad := range []string{"?limit=0", "?limit=51", "?cursor=x", "?kind=essay"} {
+		if rec := f.do("GET", base+bad, "", w.ProfA); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d", bad, rec.Code)
+		}
+	}
+
+	// An update: the choices reordered, one reworded, one dropped, one new.
+	// The kept ones keep their IDs, and the key follows them.
+	qone := base + "/" + single.ID.String()
+	a, b, c := single.Choices[0], single.Choices[1], single.Choices[2]
+	rec = f.do("PUT", qone, fmt.Sprintf(`{"prompt_md":"Complexité du tri fusion ?","choices":[{"id":%q,"text":"n log n","correct":true},{"text":"O(1)"},{"id":%q,"text":"O(n)"}],"tags":["Tris"],"points":1.5}`, b.ID, a.ID), w.ProfA)
+	got := decode[questionResp](t, rec).Question
+	if rec.Code != http.StatusOK || len(got.Choices) != 3 || got.Choices[0].ID != b.ID || !got.Choices[0].Correct || got.Choices[0].Text != "n log n" ||
+		got.Choices[2].ID != a.ID || got.Choices[2].Correct || got.Choices[1].ID == c.ID || got.Choices[1].ID == "" || got.Points != 1.5 {
+		t.Fatalf("update: %d %s", rec.Code, rec.Body)
+	}
+	if again := decode[questionResp](t, f.do("GET", qone, "", w.ProfA)).Question; again.Choices[0].ID != b.ID || again.Choices[1].ID != got.Choices[1].ID {
+		t.Errorf("get after update: %+v", again)
+	}
+	// The dropped choice's ID is not taken back; the kind stays.
+	if rec := f.do("PUT", qone, fmt.Sprintf(`{"prompt_md":"x","choices":[{"id":%q,"text":"a","correct":true},{"text":"b"}]}`, c.ID), w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != "invalid_choices" {
+		t.Errorf("a dropped id: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("PUT", qone, `{"kind":"true_false","prompt_md":"x","value":true}`, w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != "invalid_kind" {
+		t.Errorf("kind change: %d %s", rec.Code, rec.Body)
+	}
+	// The stored key names IDs, apart from what a student may see.
+	var data, key string
+	if err := f.owner.QueryRow(ctx, `SELECT data::text, answer_key::text FROM questions WHERE id = $1`, single.ID).Scan(&data, &key); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(data, "correct") || !strings.Contains(key, b.ID) || strings.Contains(key, a.ID) {
+		t.Errorf("stored: data %s key %s", data, key)
+	}
+
+	// Access and owner RLS.
+	otherCourse := decode[one](t, f.do("POST", "/app/courses", `{"title":"BDD","language":"fr"}`, w.ProfA)).Course.ID.String()
+	for name, req := range map[string]struct {
+		c            *http.Cookie
+		method, path string
+		code         int
+	}{
+		"another professor lists":   {w.ProfB, "GET", base, http.StatusNotFound},
+		"another professor reads":   {w.ProfB, "GET", qone, http.StatusNotFound},
+		"another professor writes":  {w.ProfB, "POST", base, http.StatusNotFound},
+		"another professor deletes": {w.ProfB, "DELETE", qone, http.StatusNotFound},
+		"through another course":    {w.ProfA, "GET", "/app/courses/" + otherCourse + "/questions/" + single.ID.String(), http.StatusNotFound},
+		"a student":                 {w.StudentAC, "GET", qone, http.StatusForbidden},
+		"a student lists":           {w.StudentAC, "GET", base, http.StatusForbidden},
+		"an impersonation writes":   {w.ImpersonatingA, "PUT", qone, http.StatusForbidden},
+		"signed out":                {nil, "GET", base, http.StatusUnauthorized},
+	} {
+		if rec := f.do(req.method, req.path, `{"kind":"true_false","prompt_md":"x","value":true}`, req.c); rec.Code != req.code {
+			t.Errorf("%s: %d", name, rec.Code)
+		}
+	}
+	var seen int
+	if err := db.InTx(ctx, f.api, db.Scope{AccountID: w.B.Professor.ID, Role: db.RoleProfessor}, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM questions`).Scan(&seen)
+	}); err != nil || seen != 0 {
+		t.Errorf("professor B sees %d questions (%v)", seen, err)
+	}
+	// Professor B cannot write into A's course, nor take A's question.
+	err := db.InTx(ctx, f.api, db.Scope{AccountID: w.B.Professor.ID, Role: db.RoleProfessor}, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO questions (id, course_id, owner_id, kind, prompt_md, answer_key) VALUES ($1, $2, $3, 'true_false', 'x', '{"value":true}')`,
+			db.NewID(), course, w.A.Professor.ID)
+		return err
+	})
+	if err == nil {
+		t.Error("professor B wrote a question as professor A")
+	}
+	err = db.InTx(ctx, f.api, db.Scope{AccountID: w.B.Professor.ID, Role: db.RoleProfessor}, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `INSERT INTO questions (id, course_id, owner_id, kind, prompt_md, answer_key) VALUES ($1, $2, $3, 'true_false', 'x', '{"value":true}')`,
+			db.NewID(), course, w.B.Professor.ID)
+		return err
+	})
+	if err == nil {
+		t.Error("professor B wrote a question into professor A's course")
+	}
+	var moved int64
+	if err := db.InTx(ctx, f.api, db.Scope{AccountID: w.B.Professor.ID, Role: db.RoleProfessor}, func(tx pgx.Tx) error {
+		tag, err := tx.Exec(ctx, `UPDATE questions SET prompt_md = 'taken'`)
+		moved = tag.RowsAffected()
+		return err
+	}); err != nil || moved != 0 {
+		t.Errorf("professor B updated %d questions (%v)", moved, err)
+	}
+	// The app role cannot move a question to another owner, course or kind.
+	if err := db.InTx(ctx, f.api, db.Scope{AccountID: w.A.Professor.ID, Role: db.RoleProfessor}, func(tx pgx.Tx) error {
+		_, err := tx.Exec(ctx, `UPDATE questions SET kind = 'multiple' WHERE id = $1`, tf.ID)
+		return err
+	}); err == nil {
+		t.Error("the app role changed a question's kind")
+	}
+
+	// Delete; the audit rows name IDs only.
+	if rec := f.do("DELETE", qone, "", w.ProfA); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d", rec.Code)
+	}
+	if rec := f.do("GET", qone, "", w.ProfA); rec.Code != http.StatusNotFound {
+		t.Errorf("get after delete: %d", rec.Code)
+	}
+	if rec := f.do("DELETE", qone, "", w.ProfA); rec.Code != http.StatusNotFound {
+		t.Errorf("second delete: %d", rec.Code)
+	}
+	for _, action := range []string{"course.question_created", "course.question_updated", "course.question_deleted"} {
+		rows := f.audits(t, action)
+		if len(rows) == 0 {
+			t.Errorf("no %s audit", action)
+		}
+		for _, meta := range rows {
+			if strings.Contains(meta, "tri fusion") || strings.Contains(meta, "O(n") {
+				t.Errorf("%s audit holds content: %s", action, meta)
+			}
+		}
+	}
+}

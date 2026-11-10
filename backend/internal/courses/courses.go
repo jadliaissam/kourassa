@@ -94,6 +94,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	s.sectionRoutes(reg)
 	s.itemRoutes(reg)
 	s.fileRoutes(reg)
+	s.questionRoutes(reg)
 }
 
 // View is a course as the API returns it.

@@ -305,6 +305,9 @@ WHERE cf.course_id = $1 AND cf.owner_id = $2 AND cf.file_id = ANY($3::uuid[])
   AND NOT EXISTS (
     SELECT 1 FROM courses c
     WHERE c.id = cf.course_id AND c.owner_id = cf.owner_id AND position('/app/files/' || cf.file_id::text IN c.syllabus_md) > 0)
+  AND NOT EXISTS (
+    SELECT 1 FROM questions qn
+    WHERE qn.course_id = cf.course_id AND qn.owner_id = cf.owner_id AND position('/app/files/' || cf.file_id::text IN qn.prompt_md) > 0)
 ORDER BY cf.file_id
 `
 
@@ -315,7 +318,7 @@ type UnusedCourseFilesParams struct {
 }
 
 // Among ids, the course's files that nothing in the course uses any more: no
-// item points to them, and no page's or the syllabus' text shows them
+// item points to them, and no page's, question's or the syllabus' text shows them
 // (/app/files/{id}), in id order. The caller holds the course's row lock, as every write
 // to its items and texts does: the answer stays true until the commit.
 func (q *Queries) UnusedCourseFiles(ctx context.Context, arg UnusedCourseFilesParams) ([]uuid.UUID, error) {

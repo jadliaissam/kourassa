@@ -16,10 +16,12 @@ import { Modal } from '../ui/Modal'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
 import { Table } from '../ui/Table'
+import { Tabs } from '../ui/Tabs'
 import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { CourseOutline } from './CourseOutline'
+import { QuestionBank } from './QuestionBank'
 import { ITEM_ERRORS, uploadCourseFile } from '../workspace/items-api'
 import {
   COURSE_LANGUAGES,
@@ -250,6 +252,9 @@ export function CoursePage() {
 
 function CourseDetail({ course }: { course: Course }) {
   const { t } = useI18n()
+  const { orgId } = detailRoute.useParams()
+  const search = detailRoute.useSearch()
+  const navigate = useNavigate()
   const queryClient = useQueryClient()
   const toast = useToast()
   const saved = inputOf(course)
@@ -270,9 +275,8 @@ function CourseDetail({ course }: { course: Course }) {
     if (dirty && !save.isPending) save.mutate()
   }
 
-  return (
+  const content = (
     <>
-      <PageHeader testId="course-header" title={course.title} />
       <form data-testid="course-form" onSubmit={submit} className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
         <CourseFields testId="course" value={draft} onChange={setDraft} error={err} />
         {err && err.field === null && <FormError testId="course-save-error" message={t(err.key)} />}
@@ -287,6 +291,24 @@ function CourseDetail({ course }: { course: Course }) {
       </form>
       <CourseOutline courseId={course.id} />
       <SyllabusCard course={course} />
+    </>
+  )
+  return (
+    <>
+      <PageHeader testId="course-header" title={course.title} />
+      <Tabs
+        testId="course-tabs"
+        label={t('course.tabs')}
+        value={search.tab ?? 'content'}
+        onChange={(id) =>
+          void navigate({ to: '/workspace/$orgId/courses/$courseId', params: { orgId, courseId: course.id }, search: { tab: id === 'questions' ? 'questions' : undefined }, replace: true })
+        }
+        tabs={[
+          // Kept mounted: the course's and the syllabus' unsaved text survives a look at the bank.
+          { id: 'content', label: t('course.tab.content'), content, keepMounted: true },
+          { id: 'questions', label: t('course.tab.questions'), content: <QuestionBank orgId={orgId} courseId={course.id} filter={{ tag: search.tag, kind: search.kind }} /> },
+        ]}
+      />
     </>
   )
 }

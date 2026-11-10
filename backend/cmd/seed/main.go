@@ -14,6 +14,7 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"log"
@@ -220,6 +221,40 @@ func (s *seeder) run() (err error) {
 		{"Algorithmes de tri", "Tris quadratiques", "Tri fusion", "Tri rapide"},
 		{"Structures de données", "Piles et files", "Arbres binaires de recherche"},
 	})
+	// The question bank of the first course (M3-T01): each choice type.
+	question := func(courseID, owner uuid.UUID, kind, prompt, data, key string, points float64, tags ...string) {
+		s.exec(`INSERT INTO questions (id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8, $9)`,
+			db.NewID(), courseID, owner, kind, prompt, data, key, points, tags)
+	}
+	// choices builds a choice question's data and key: a text starting with "*" is a right choice.
+	choices := func(partial bool, texts ...string) (string, string) {
+		type choice struct {
+			ID   string `json:"id"`
+			Text string `json:"text"`
+		}
+		var cs []choice
+		right := []string{}
+		for _, t := range texts {
+			id := db.NewID().String()
+			if strings.HasPrefix(t, "*") {
+				t = t[1:]
+				right = append(right, id)
+			}
+			cs = append(cs, choice{ID: id, Text: t})
+		}
+		data, _ := json.Marshal(map[string]any{"choices": cs, "partial_credit": partial})
+		key, _ := json.Marshal(map[string]any{"correct": right})
+		return string(data), string(key)
+	}
+	d, k := choices(false, "O(n)", "*O(n log n)", "O(n²)", "O(log n)")
+	question(algo, nadia, "single", "Quelle est la complexité en temps du **tri fusion** dans le pire cas ?", d, k, 2, "Tris", "Complexité")
+	d, k = choices(true, "*Tri fusion", "Tri rapide", "*Tri par insertion", "Tri par tas")
+	question(algo, nadia, "multiple", "Parmi ces tris, lesquels sont **stables** ?", d, k, 2, "Tris")
+	d, k = choices(false, "*Pile (LIFO)", "File (FIFO)", "Tas")
+	question(algo, nadia, "single", "Quelle structure utilise-t-on pour un parcours en profondeur itératif ?\n\n```python\ndef dfs(graphe, depart):\n    a_voir = [depart]\n    ...\n```", d, k, 1, "Structures")
+	question(algo, nadia, "true_false", "La recherche dans un arbre binaire de recherche est toujours en `O(log n)`.", `{}`, `{"value":false}`, 1, "Structures", "Complexité")
+	question(algo, nadia, "true_false", "ترتيب الدمج خوارزمية من نوع «فرّق تسد».", `{}`, `{"value":true}`, 1, "Tris")
+
 	bdd := course(nadia, "Bases de données", "Modèle relationnel, SQL, normalisation.", syllabusBDD, [][]string{
 		{"Le modèle relationnel", "Relations et clés", "Algèbre relationnelle"},
 		{"SQL", "Requêtes simples", "Jointures", "Agrégats"},

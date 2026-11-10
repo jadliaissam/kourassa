@@ -16,6 +16,7 @@ import { forgetSession, homePath, meQuery, safeReturnTo, type Account, type Acco
 import type { InviteFilter } from './admin/invites-api'
 import type { OrgStatus } from './admin/orgs-api'
 import type { ProfessorFilter } from './admin/professors-api'
+import type { QuestionKind } from './workspace/questions-api'
 import { RootLayout } from './app/ImpersonationBanner'
 import { AdminHomePage } from './pages/AdminHomePage'
 import { ErrorPage, NotFoundPage } from './pages/ErrorPages'
@@ -403,10 +404,30 @@ const workspaceCoursesListRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/CoursesPages'), 'CoursesPage'),
 })
 
+// tab=questions is the question bank (M3-T01), with its tag and kind filters.
+const QUESTION_KINDS: QuestionKind[] = ['single', 'multiple', 'true_false']
 const workspaceCourseRoute = createRoute({
   getParentRoute: () => workspaceCoursesRoute,
   path: '$courseId',
+  validateSearch: (search: Record<string, unknown>): { tab?: 'questions'; tag?: string; kind?: QuestionKind } => ({
+    tab: search.tab === 'questions' ? 'questions' : undefined,
+    tag: search.tab === 'questions' && typeof search.tag === 'string' && search.tag ? search.tag : undefined,
+    kind: search.tab === 'questions' && QUESTION_KINDS.includes(search.kind as QuestionKind) ? (search.kind as QuestionKind) : undefined,
+  }),
   component: lazyRouteComponent(() => import('./pages/CoursesPages'), 'CoursePage'),
+})
+
+// A question's form (M3-T01): a new one (kind chosen in the form), or one of the bank's.
+const workspaceQuestionNewRoute = createRoute({
+  getParentRoute: () => workspaceCoursesRoute,
+  path: '$courseId/questions/new',
+  component: lazyRouteComponent(() => import('./pages/QuestionPage'), 'NewQuestionPage'),
+})
+
+const workspaceQuestionRoute = createRoute({
+  getParentRoute: () => workspaceCoursesRoute,
+  path: '$courseId/questions/$questionId',
+  component: lazyRouteComponent(() => import('./pages/QuestionPage'), 'QuestionPage'),
 })
 
 // A page item's editor (M2-T03).
@@ -479,7 +500,7 @@ const routeTree = rootRoute.addChildren([
       workspaceLiveRoute,
       workspaceSheetRoute,
       workspaceStudentRoute,
-      workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute, workspaceCourseItemRoute]),
+      workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute, workspaceCourseItemRoute, workspaceQuestionNewRoute, workspaceQuestionRoute]),
     ]),
   ]),
   ...devRoutes,

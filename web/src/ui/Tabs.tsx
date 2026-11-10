@@ -6,6 +6,8 @@ export interface TabItem {
   id: string
   label: string
   content?: ReactNode
+  /** Keeps the panel mounted (hidden) while another tab shows: for a panel holding unsaved form text. */
+  keepMounted?: boolean
 }
 
 interface TabsProps {
@@ -79,19 +81,24 @@ export function Tabs({ testId, tabs, value, onChange, label }: TabsProps) {
           )
         })}
       </div>
-      {active?.content !== undefined && (
-        <div
-          key={active.id}
-          data-testid={`${testId}-panel-${active.id}`}
-          className="animate-step-in motion-reduce:animate-none"
-          id={`${base}-panel-${active.id}`}
-          role="tabpanel"
-          aria-labelledby={`${base}-tab-${active.id}`}
-          tabIndex={0}
-        >
-          {active.content}
-        </div>
-      )}
+      {tabs.map((t) => {
+        const selected = t.id === active?.id
+        if (t.content === undefined || (!selected && !t.keepMounted)) return null
+        return (
+          <div
+            key={t.id}
+            data-testid={`${testId}-panel-${t.id}`}
+            className="animate-step-in motion-reduce:animate-none"
+            id={`${base}-panel-${t.id}`}
+            role="tabpanel"
+            aria-labelledby={`${base}-tab-${t.id}`}
+            tabIndex={0}
+            hidden={!selected}
+          >
+            {t.content}
+          </div>
+        )
+      })}
     </div>
   )
 }

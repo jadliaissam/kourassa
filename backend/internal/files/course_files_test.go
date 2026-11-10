@@ -320,6 +320,32 @@ func TestCourseFileDeletion(t *testing.T) {
 	if n := runJobs(); n != 2 {
 		t.Errorf("%d delete jobs for the section and the syllabus, want 2", n)
 	}
+
+	// A question's prompt (M3-T01) uses its images: one taken out of the
+	// saved prompt goes, as do a deleted question's.
+	qa, qb := upload("question-a.png", true), upload("question-b.png", true)
+	qrec := authztest.Request(mux, "POST", base+"/questions", fmt.Sprintf(`{"kind":"true_false","prompt_md":"![a](/app/files/%s) ![b](/app/files/%s)","value":true}`, qa.ID, qb.ID), w.ProfA)
+	if qrec.Code != http.StatusCreated {
+		t.Fatalf("question: %d %s", qrec.Code, qrec.Body)
+	}
+	made := decode[struct{ Question courses.Question }](t, qrec)
+	qpath := base + "/questions/" + made.Question.ID.String()
+	if code, b := req("PUT", qpath, fmt.Sprintf(`{"prompt_md":"![b](/app/files/%s)","value":true}`, qb.ID)); code != http.StatusOK {
+		t.Fatalf("question update: %d %s", code, b)
+	}
+	if row, _ := exists(qa.ID); row {
+		t.Error("an image taken out of a question's prompt stays")
+	}
+	if row, _ := exists(qb.ID); !row {
+		t.Error("an image a question's prompt still shows went")
+	}
+	req("DELETE", qpath, "")
+	if row, _ := exists(qb.ID); row {
+		t.Error("a deleted question's image stays")
+	}
+	if n := runJobs(); n != 2 {
+		t.Errorf("%d delete jobs for the question's images, want 2", n)
+	}
 }
 
 // TestOrphanCleanup (owner, Round 102: images uploaded into a page or
@@ -360,7 +386,11 @@ func TestOrphanCleanup(t *testing.T) {
 			t.Fatalf("confirm: %d %s", rec.Code, rec.Body)
 		}
 	}
-	unsaved, saved, recent, abandoned := sign("unsaved.png"), sign("saved.png"), sign("recent.png"), sign("abandoned.png")
+	unsaved, saved, recent, abandoned, asked := sign("unsaved.png"), sign("saved.png"), sign("recent.png"), sign("abandoned.png"), sign("asked.png")
+	confirm(asked)
+	if rec := authztest.Request(mux, "POST", base+"/questions", fmt.Sprintf(`{"kind":"true_false","prompt_md":"![x](/app/files/%s)","value":false}`, asked.File.ID), w.ProfA); rec.Code != http.StatusCreated {
+		t.Fatal(rec.Body)
+	}
 	confirm(unsaved)
 	confirm(saved)
 	confirm(recent)
@@ -369,7 +399,7 @@ func TestOrphanCleanup(t *testing.T) {
 		t.Fatal(rec.Body)
 	}
 	// Two days pass for all but the recent one.
-	old := []any{unsaved.File.ID, saved.File.ID, abandoned.File.ID}
+	old := []any{unsaved.File.ID, saved.File.ID, abandoned.File.ID, asked.File.ID}
 	for _, id := range old {
 		if _, err := owner.Exec(ctx, `UPDATE files SET created_at = now() - interval '2 days' WHERE id = $1`, id); err != nil {
 			t.Fatal(err)
@@ -391,6 +421,9 @@ func TestOrphanCleanup(t *testing.T) {
 	}
 	if !exists(saved.File.ID) || !exists(recent.File.ID) {
 		t.Error("a saved image or a recent one went")
+	}
+	if !exists(asked.File.ID) {
+		t.Error("the image of a question's prompt went")
 	}
 	// The objects go with the jobs.
 	rows, err := owner.Query(ctx, `DELETE FROM jobs WHERE kind = $1 RETURNING payload`, files.KindDeleteObject)

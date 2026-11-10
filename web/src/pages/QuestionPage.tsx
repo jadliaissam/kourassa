@@ -1,0 +1,392 @@
+// A question's form (M3-T01): a new question of the bank, or one of its
+// questions. One form: the prompt in Markdown (preview, images), the type's
+// answer part (choices with the right ones, or true/false), points and tags.
+// The type is chosen on a new question and does not change afterwards.
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { getRouteApi, useNavigate } from '@tanstack/react-router'
+import { lazy, Suspense, useRef, useState, type FormEvent } from 'react'
+import { BackLink, FormError } from '../admin/period-ui'
+import { isApiError } from '../api/client'
+import { errorMessageKey } from '../api/messages'
+import { useI18n } from '../i18n/i18n-context'
+import { PageHeader } from '../layouts/PageHeader'
+import { Button } from '../ui/Button'
+import { Checkbox } from '../ui/Checkbox'
+import { EmptyState } from '../ui/EmptyState'
+import { Icon } from '../ui/Icon'
+import { Input } from '../ui/Input'
+import { Select } from '../ui/Select'
+import { SkeletonText } from '../ui/Skeleton'
+import { useToast } from '../ui/toast-context'
+import { ITEM_ERRORS, uploadCourseFile } from '../workspace/items-api'
+import { ProfessorShell } from '../workspace/ProfessorShell'
+import {
+  CHOICE_TEXT_MAX,
+  CHOICES_MAX,
+  CHOICES_MIN,
+  createQuestion,
+  isQuestionKind,
+  parseTags,
+  POINTS_MAX,
+  PROMPT_MAX,
+  QUESTION_ERRORS,
+  QUESTION_KINDS,
+  questionQuery,
+  TAG_MAX,
+  TAGS_MAX,
+  updateQuestion,
+  type Question,
+  type QuestionInput,
+  type QuestionKind,
+} from '../workspace/questions-api'
+
+const MarkdownEditor = lazy(() => import('../markdown/MarkdownEditor'))
+const newRoute = getRouteApi('/workspace/$orgId/courses/$courseId/questions/new')
+const editRoute = getRouteApi('/workspace/$orgId/courses/$courseId/questions/$questionId')
+
+/** A choice in the form: key is the row's own (the server's id for a stored choice). */
+interface ChoiceDraft {
+  key: string
+  id?: string
+  text: string
+  correct: boolean
+}
+
+interface Draft {
+  kind: QuestionKind
+  prompt: string
+  choices: ChoiceDraft[]
+  partial: boolean
+  value: boolean | null
+  points: string
+  tags: string
+}
+
+const blank = (): Draft => ({
+  kind: 'single',
+  prompt: '',
+  choices: [
+    { key: 'n1', text: '', correct: false },
+    { key: 'n2', text: '', correct: false },
+  ],
+  partial: false,
+  value: null,
+  points: '1',
+  tags: '',
+})
+
+const draftOf = (q: Question): Draft => ({
+  kind: q.kind,
+  prompt: q.prompt_md,
+  choices: q.choices.map((c) => ({ key: c.id, id: c.id, text: c.text, correct: c.correct })),
+  partial: q.partial_credit,
+  value: q.value,
+  points: String(q.points),
+  tags: q.tags.join(', '),
+})
+
+/** What the server compares: the form's text fields trimmed as it trims them. */
+function inputOf(d: Draft, creating: boolean): QuestionInput {
+  const input: QuestionInput = { prompt_md: d.prompt, points: Number(d.points.replace(',', '.')), tags: parseTags(d.tags) }
+  if (creating) input.kind = d.kind
+  if (d.kind === 'true_false') {
+    if (d.value !== null) input.value = d.value
+  } else {
+    input.choices = d.choices.map((c) => ({ ...(c.id ? { id: c.id } : {}), text: c.text.trim(), correct: c.correct }))
+    if (d.kind === 'multiple') input.partial_credit = d.partial
+  }
+  return input
+}
+
+type Problem = 'prompt' | 'choices' | 'duplicate' | 'answer' | 'points' | 'tags'
+
+/** The first thing the server would refuse, so the form can say it before the request. */
+function problemOf(d: Draft): Problem | null {
+  if (!d.prompt.trim()) return 'prompt'
+  if (d.kind === 'true_false') {
+    if (d.value === null) return 'answer'
+  } else {
+    const texts = d.choices.map((c) => c.text.trim())
+    if (texts.some((x) => !x)) return 'choices'
+    if (new Set(texts).size !== texts.length) return 'duplicate'
+    const right = d.choices.filter((c) => c.correct).length
+    if (d.kind === 'single' ? right !== 1 : right < 1) return 'answer'
+  }
+  const p = Number(d.points.replace(',', '.'))
+  if (!Number.isFinite(p) || p <= 0 || p > POINTS_MAX || Math.abs(p * 100 - Math.round(p * 100)) > 1e-6) return 'points'
+  const tags = parseTags(d.tags)
+  if (tags.length > TAGS_MAX || tags.some((x) => x.length > TAG_MAX)) return 'tags'
+  return null
+}
+
+export function NewQuestionPage() {
+  const { t } = useI18n()
+  const { orgId, courseId } = newRoute.useParams()
+  return (
+    <ProfessorShell orgId={orgId} active="courses">
+      <BankLink orgId={orgId} courseId={courseId} />
+      <PageHeader testId="question-header" title={t('questions.new')} />
+      <QuestionForm orgId={orgId} courseId={courseId} question={null} />
+    </ProfessorShell>
+  )
+}
+
+export function QuestionPage() {
+  const { t } = useI18n()
+  const { orgId, courseId, questionId } = editRoute.useParams()
+  const question = useQuery(questionQuery(courseId, questionId))
+  return (
+    <ProfessorShell orgId={orgId} active="courses">
+      <BankLink orgId={orgId} courseId={courseId} />
+      {question.isPending ? (
+        <SkeletonText testId="question-loading" lines={6} />
+      ) : question.isError ? (
+        isApiError(question.error) && question.error.status === 404 ? (
+          <EmptyState testId="question-missing" icon="inbox" title={t('questions.missing')} />
+        ) : (
+          <FormError testId="question-error" message={t(errorMessageKey(question.error))} />
+        )
+      ) : (
+        <>
+          <PageHeader testId="question-header" title={t('questions.edit')} description={t(`questions.kind.${question.data.kind}`)} />
+          <QuestionForm key={question.data.id} orgId={orgId} courseId={courseId} question={question.data} />
+        </>
+      )}
+    </ProfessorShell>
+  )
+}
+
+function BankLink({ orgId, courseId }: { orgId: string; courseId: string }) {
+  const { t } = useI18n()
+  return (
+    <BackLink testId="question-back" to="/workspace/$orgId/courses/$courseId" params={{ orgId, courseId }} search={{ tab: 'questions' }}>
+      {t('questions.backToBank')}
+    </BackLink>
+  )
+}
+
+function QuestionForm({ orgId, courseId, question }: { orgId: string; courseId: string; question: Question | null }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const navigate = useNavigate()
+  const toast = useToast()
+  const creating = question === null
+  const [saved, setSaved] = useState<Draft>(() => (question ? draftOf(question) : blank()))
+  const [draft, setDraft] = useState<Draft>(saved)
+  // Shown once the professor has tried to save: an untouched new form is not "in error".
+  const [tried, setTried] = useState(false)
+  const nextKey = useRef(3)
+  const dirty = creating || JSON.stringify(inputOf(draft, false)) !== JSON.stringify(inputOf(saved, false))
+  const problem = problemOf(draft)
+  const save = useMutation({
+    mutationFn: () => (question ? updateQuestion(qc, courseId, question.id, inputOf(draft, false)) : createQuestion(qc, courseId, inputOf(draft, true))),
+    onSuccess: (q) => {
+      if (creating) {
+        // Owner rule: after a create, the list without filters.
+        toast.push({ kind: 'success', message: t('questions.created') })
+        void navigate({ to: '/workspace/$orgId/courses/$courseId', params: { orgId, courseId }, search: { tab: 'questions' } })
+        return
+      }
+      // Owner rule: after an edit, the item's page (this one), with the choices' ids as stored.
+      const next = draftOf(q)
+      setSaved(next)
+      setDraft(next)
+      setTried(false)
+      toast.push({ kind: 'success', message: t('questions.saved') })
+    },
+  })
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    setTried(true)
+    if (problem || !dirty || save.isPending) return
+    save.mutate()
+  }
+  const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }))
+  const setChoice = (key: string, patch: Partial<ChoiceDraft>) => setDraft((d) => ({ ...d, choices: d.choices.map((c) => (c.key === key ? { ...c, ...patch } : c)) }))
+  const setKind = (kind: QuestionKind) =>
+    setDraft((d) => {
+      // Single keeps one right choice only: the first ticked.
+      const first = d.choices.find((c) => c.correct)?.key
+      return { ...d, kind, choices: kind === 'single' ? d.choices.map((c) => ({ ...c, correct: c.key === first })) : d.choices }
+    })
+  const markRight = (key: string, on: boolean) =>
+    setDraft((d) => ({ ...d, choices: d.choices.map((c) => (d.kind === 'single' ? { ...c, correct: c.key === key } : c.key === key ? { ...c, correct: on } : c)) }))
+  const move = (index: number, by: -1 | 1) =>
+    setDraft((d) => {
+      const choices = [...d.choices]
+      const j = index + by
+      if (j < 0 || j >= choices.length) return d
+      ;[choices[index], choices[j]] = [choices[j]!, choices[index]!]
+      return { ...d, choices }
+    })
+  const error = tried && problem ? t(`questions.error.${problem}`) : save.isError ? t(errorMessageKey(save.error, QUESTION_ERRORS)) : null
+  return (
+    <form data-testid="question-form" noValidate onSubmit={submit} className="flex flex-col gap-5 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+      {creating && (
+        <div data-testid="question-kind-row" className="max-w-xs">
+          <Select
+            testId="question-kind"
+            label={t('questions.field.kind')}
+            hint={t('questions.field.kindHint')}
+            value={draft.kind}
+            options={QUESTION_KINDS.map((k) => ({ value: k, label: t(`questions.kind.${k}`) }))}
+            onChange={(e) => isQuestionKind(e.target.value) && setKind(e.target.value)}
+          />
+        </div>
+      )}
+      <Suspense fallback={<SkeletonText testId="question-editor-loading" lines={6} />}>
+        <MarkdownEditor
+          testId="question-prompt"
+          label={t('questions.field.prompt')}
+          value={draft.prompt}
+          maxLength={PROMPT_MAX}
+          rows={7}
+          onChange={(prompt) => set({ prompt })}
+          onImage={async (file) => (await uploadCourseFile(courseId, file, true)).url}
+          imageError={(err) => t(errorMessageKey(err, ITEM_ERRORS))}
+        />
+      </Suspense>
+      {draft.kind === 'true_false' ? (
+        <fieldset data-testid="question-value" className="flex flex-col gap-2">
+          <legend data-testid="question-value-legend" className="mb-2 text-sm font-medium">
+            {t('questions.field.value')}
+          </legend>
+          <div data-testid="question-value-options" className="flex flex-wrap gap-2">
+            {([true, false] as const).map((v) => {
+              const id = `question-value-${v ? 'true' : 'false'}`
+              return (
+                <label
+                  key={id}
+                  data-testid={`${id}-option`}
+                  className="flex min-h-11 cursor-pointer items-center gap-2 rounded-xl border border-border-strong px-4 text-sm font-medium has-checked:border-brand has-checked:bg-brand-subtle has-checked:text-accent"
+                >
+                  <input data-testid={id} type="radio" name="question-value" className="size-4 accent-brand" checked={draft.value === v} onChange={() => set({ value: v })} />
+                  <span data-testid={`${id}-label`}>{t(v ? 'questions.true' : 'questions.false')}</span>
+                </label>
+              )
+            })}
+          </div>
+        </fieldset>
+      ) : (
+        <fieldset data-testid="question-choices" className="flex flex-col gap-2">
+          <legend data-testid="question-choices-legend" className="text-sm font-medium">
+            {t('questions.field.choices')}
+          </legend>
+          <p data-testid="question-choices-hint" className="mb-1 text-sm text-fg-muted">
+            {t(draft.kind === 'single' ? 'questions.field.choicesHintSingle' : 'questions.field.choicesHintMultiple')}
+          </p>
+          <ol data-testid="question-choices-list" className="flex flex-col gap-2">
+            {draft.choices.map((c, i) => {
+              const id = `question-choice-${i}`
+              const n = i + 1
+              return (
+                <li key={c.key} data-testid={id} className="flex items-center gap-2">
+                  <input
+                    data-testid={`${id}-correct`}
+                    type={draft.kind === 'single' ? 'radio' : 'checkbox'}
+                    name="question-correct"
+                    aria-label={t('questions.choice.correct', { n })}
+                    title={t('questions.choice.correct', { n })}
+                    className="size-5 shrink-0 accent-brand"
+                    checked={c.correct}
+                    onChange={(e) => markRight(c.key, e.target.checked)}
+                  />
+                  <input
+                    data-testid={`${id}-text`}
+                    aria-label={t('questions.choice.text', { n })}
+                    placeholder={t('questions.choice.text', { n })}
+                    dir="auto"
+                    value={c.text}
+                    maxLength={CHOICE_TEXT_MAX}
+                    onChange={(e) => setChoice(c.key, { text: e.target.value })}
+                    className="h-10 min-w-0 flex-1 rounded-lg border border-border-strong bg-surface px-3 text-sm text-fg shadow-xs transition-[border-color,box-shadow] duration-150 ease-out placeholder:text-fg-muted hover:border-fg-muted/40 focus-visible:border-ring focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none"
+                  />
+                  <div data-testid={`${id}-actions`} className="flex shrink-0 items-center">
+                    <Button testId={`${id}-up`} variant="ghost" size="icon" className="size-9" disabled={i === 0} aria-label={t('questions.choice.up', { n })} onClick={() => move(i, -1)}>
+                      <Icon testId={`${id}-up-icon`} name="chevronUp" className="size-4" />
+                    </Button>
+                    <Button
+                      testId={`${id}-down`}
+                      variant="ghost"
+                      size="icon"
+                      className="size-9"
+                      disabled={i === draft.choices.length - 1}
+                      aria-label={t('questions.choice.down', { n })}
+                      onClick={() => move(i, 1)}
+                    >
+                      <Icon testId={`${id}-down-icon`} name="chevronDown" className="size-4" />
+                    </Button>
+                    <Button
+                      testId={`${id}-remove`}
+                      variant="ghost"
+                      size="icon"
+                      className="size-9"
+                      disabled={draft.choices.length <= CHOICES_MIN}
+                      aria-label={t('questions.choice.remove', { n })}
+                      onClick={() => setDraft((d) => ({ ...d, choices: d.choices.filter((x) => x.key !== c.key) }))}
+                    >
+                      <Icon testId={`${id}-remove-icon`} name="trash" className="size-4" />
+                    </Button>
+                  </div>
+                </li>
+              )
+            })}
+          </ol>
+          <div data-testid="question-choices-add-row">
+            <Button
+              testId="question-choice-add"
+              variant="secondary"
+              size="sm"
+              disabled={draft.choices.length >= CHOICES_MAX}
+              onClick={() => setDraft((d) => ({ ...d, choices: [...d.choices, { key: `n${nextKey.current++}`, text: '', correct: false }] }))}
+            >
+              <Icon testId="question-choice-add-icon" name="plus" className="size-4" />
+              {t('questions.choice.add')}
+            </Button>
+          </div>
+          {draft.kind === 'multiple' && (
+            <div data-testid="question-partial-row" className="mt-2">
+              <Checkbox testId="question-partial" label={t('questions.field.partial')} hint={t('questions.field.partialHint')} checked={draft.partial} onChange={(e) => set({ partial: e.target.checked })} />
+            </div>
+          )}
+        </fieldset>
+      )}
+      <div data-testid="question-extra" className="grid gap-4 sm:grid-cols-[10rem_1fr]">
+        <Input
+          testId="question-points"
+          label={t('questions.field.points')}
+          inputMode="decimal"
+          dir="ltr"
+          value={draft.points}
+          maxLength={6}
+          onChange={(e) => set({ points: e.target.value })}
+        />
+        <Input testId="question-tags" label={t('questions.field.tags')} hint={t('questions.field.tagsHint')} dir="auto" value={draft.tags} maxLength={500} onChange={(e) => set({ tags: e.target.value })} />
+      </div>
+      {error && <FormError testId="question-save-error" message={error} />}
+      <div data-testid="question-actions" className="flex justify-end gap-2">
+        {creating ? (
+          <Button testId="question-cancel" variant="ghost" onClick={() => void navigate({ to: '/workspace/$orgId/courses/$courseId', params: { orgId, courseId }, search: { tab: 'questions' } })}>
+            {t('common.cancel')}
+          </Button>
+        ) : (
+          <Button
+            testId="question-reset"
+            variant="ghost"
+            disabled={!dirty || save.isPending}
+            onClick={() => {
+              setDraft(saved)
+              setTried(false)
+              save.reset()
+            }}
+          >
+            {t('common.cancel')}
+          </Button>
+        )}
+        <Button testId="question-save" type="submit" disabled={!dirty} loading={save.isPending}>
+          {creating ? t('common.create') : t('common.save')}
+        </Button>
+      </div>
+    </form>
+  )
+}
