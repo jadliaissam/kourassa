@@ -22,7 +22,7 @@ Code: `backend/internal/quizzes`, migration `00048_assessments.sql`, queries `in
 
 What may change by state (`409 quiz_locked` otherwise):
 - **draft, scheduled:** everything; questions too (a scheduled quiz keeps at least one, and a valid future window). Deletable.
-- **open:** the title, the category and the closing date (later, still valid). The questions, the opening, the time limit, attempts, scoring, navigation and shuffles are what attempts rest on: locked. Not deletable.
+- **open:** the title, the category and the closing date (still in the future); the attempts in progress follow a moved close (`docs/specs/attempts.md`). The questions, the opening, the time limit, attempts, scoring, navigation and shuffles are what attempts rest on: locked. Not deletable.
 - **closed:** the title and the category.
 Editing the bank after a quiz opens never changes started attempts: M3-T06 snapshots the questions into each attempt. M3-T06 must take the quiz's row lock before its snapshot, so a change just before the opening cannot slip in, and refuse an extension of a member no longer active.
 

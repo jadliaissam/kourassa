@@ -1,0 +1,73 @@
+-- Quiz attempts (M3-T06). Every query names org_id.
+
+-- What a student's start rests on: the quiz (shared lock: the professor's
+-- changes to it wait for the start to commit), the class's and org's
+-- read-only state, the owner's status, the student's membership and
+-- extension.
+-- name: AttemptContext :one
+SELECT a.id, a.class_id, a.state, a.opens_at, a.closes_at, a.time_limit_s, a.max_attempts, a.navigation,
+       a.shuffle_questions, a.shuffle_choices, a.title,
+       c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
+       (CASE WHEN acc.status <> 'active' THEN acc.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
+       m.id AS member_id, coalesce(m.status, '')::text AS member_status,
+       coalesce(e.extension_s, 0)::integer AS extension_s
+FROM assessments a
+JOIN classes c ON c.id = a.class_id AND c.org_id = a.org_id
+JOIN orgs o ON o.id = a.org_id
+-- Not an org filter: a professor's account is global (org_id NULL), readable from any scope.
+JOIN accounts acc ON acc.id = c.owner_id AND acc.org_id IS NULL
+LEFT JOIN org_memberships om ON om.org_id = a.org_id AND om.professor_id = c.owner_id
+LEFT JOIN class_members m ON m.class_id = a.class_id AND m.org_id = a.org_id AND m.account_id = @account_id
+LEFT JOIN assessment_extensions e ON e.assessment_id = a.id AND e.org_id = a.org_id AND e.member_id = m.id
+WHERE a.id = @id AND a.class_id = @class_id AND a.org_id = @org_id AND a.kind = 'quiz'
+FOR SHARE OF a;
+
+-- Serializes one student's starts on one quiz.
+-- name: LockAttemptStart :exec
+SELECT pg_advisory_xact_lock(hashtextextended(@lock_key::text, 0));
+
+-- name: MemberAttempts :many
+SELECT id, attempt_no, state, deadline_at FROM attempts
+WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id
+ORDER BY attempt_no;
+
+-- An attempt left in progress past its deadline is submitted as it stood
+-- (M3-T09 scores it).
+-- name: SubmitExpiredAttempt :exec
+UPDATE attempts SET state = 'submitted', submitted_at = deadline_at
+WHERE id = @id AND org_id = @org_id AND state = 'in_progress' AND deadline_at <= @now;
+
+-- name: CreateAttempt :exec
+INSERT INTO attempts (id, org_id, class_id, assessment_id, member_id, attempt_no, started_at, deadline_at, extension_s, device_log)
+VALUES (@id, @org_id, @class_id, @assessment_id, @member_id, @attempt_no, @started_at, @deadline_at, @extension_s, @device_log);
+
+-- name: SnapshotQuestions :many
+SELECT d.question_id::uuid AS question_id, d.points::float8 AS points, d.item_position::integer AS item_position, d.kind::text AS kind,
+       d.prompt_md::text AS prompt_md, d.data::jsonb AS data, d.answer_key::jsonb AS answer_key
+FROM app_attempt_questions(@quiz_id::uuid, @org_id::uuid, @account_id::uuid)
+  AS d (question_id, points, item_position, kind, prompt_md, data, answer_key);
+
+-- name: InsertAttemptQuestions :exec
+INSERT INTO attempt_questions (attempt_id, org_id, position, question_id, points, snapshot)
+SELECT @attempt_id, @org_id, (x.ord - 1)::integer, x.question_id, p.points::numeric(6,2), s.snapshot
+FROM unnest(@question_ids::uuid[]) WITH ORDINALITY AS x (question_id, ord)
+JOIN unnest(@points::float8[]) WITH ORDINALITY AS p (points, ord) ON p.ord = x.ord
+JOIN unnest(@snapshots::jsonb[]) WITH ORDINALITY AS s (snapshot, ord) ON s.ord = x.ord;
+
+-- A student's attempt: their own only (through their membership).
+-- name: GetMyAttempt :one
+SELECT t.id, t.class_id, t.assessment_id, t.attempt_no, t.started_at, t.deadline_at, t.state, t.submitted_at, t.device_log,
+       a.title, a.navigation, a.max_attempts
+FROM attempts t
+JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id AND m.account_id = @account_id
+JOIN assessments a ON a.id = t.assessment_id AND a.org_id = t.org_id
+WHERE t.id = @id AND t.org_id = @org_id;
+
+-- name: AttemptQuestions :many
+SELECT position, question_id, points::float8 AS points, snapshot FROM attempt_questions
+WHERE attempt_id = @attempt_id AND org_id = @org_id
+ORDER BY position
+LIMIT 100;
+
+-- name: SetAttemptDeviceLog :exec
+UPDATE attempts SET device_log = @device_log WHERE id = @id AND org_id = @org_id;

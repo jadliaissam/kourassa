@@ -509,7 +509,18 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 			ShuffleQuestions: in.ShuffleQuestions, ShuffleChoices: in.ShuffleChoices}); err != nil {
 			return err
 		}
-		if err := audit.Org(ctx, q, a, c.OrgID, "quiz.updated", "assessment", qid, map[string]any{"changed": changed}); err != nil {
+		meta := map[string]any{"changed": changed}
+		// A close moved: the students who already started follow it (M3-T06).
+		if !sameTime(closes, x.ClosesAt) {
+			n, err := q.RecomputeAttemptDeadlines(ctx, dbq.RecomputeAttemptDeadlinesParams{AssessmentID: qid, OrgID: c.OrgID})
+			if err != nil {
+				return err
+			}
+			if n > 0 {
+				meta["attempts"] = n
+			}
+		}
+		if err := audit.Org(ctx, q, a, c.OrgID, "quiz.updated", "assessment", qid, meta); err != nil {
 			return err
 		}
 	}
@@ -696,6 +707,12 @@ func (s *Service) transition(action string) handler {
 		if err := q.SetQuizState(ctx, p); err != nil {
 			return err
 		}
+		// Closed by hand: the attempts in progress end now, or after their extension.
+		if action == "close" {
+			if _, err := q.RecomputeAttemptDeadlines(ctx, dbq.RecomputeAttemptDeadlinesParams{AssessmentID: qid, OrgID: c.OrgID}); err != nil {
+				return err
+			}
+		}
 		if err := audit.Org(ctx, q, a, c.OrgID, "quiz."+action, "assessment", qid, nil); err != nil {
 			return err
 		}
@@ -784,6 +801,13 @@ func (s *Service) setExtension(w http.ResponseWriter, r *http.Request, a auth.Ac
 			ExtensionS: in.Minutes * 60, UpdatedBy: a.AccountID}); err != nil {
 			return err
 		}
+	}
+	// The student's attempt in progress gets it at once.
+	if err := q.SetAttemptExtension(ctx, dbq.SetAttemptExtensionParams{AssessmentID: qid, OrgID: c.OrgID, MemberID: mid, ExtensionS: in.Minutes * 60}); err != nil {
+		return err
+	}
+	if _, err := q.RecomputeAttemptDeadlines(ctx, dbq.RecomputeAttemptDeadlinesParams{AssessmentID: qid, OrgID: c.OrgID, MemberID: &mid}); err != nil {
+		return err
 	}
 	if err := audit.Org(ctx, q, a, c.OrgID, "quiz.extension_set", "assessment", qid, map[string]any{"member": mid, "minutes": in.Minutes}); err != nil {
 		return err
