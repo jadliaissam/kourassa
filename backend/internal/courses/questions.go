@@ -24,9 +24,10 @@ import (
 
 // Bounds of a course's question bank (M3-T01).
 const (
-	MaxQuestions   = 2000 // questions per course
-	QuestionsPage  = 50
-	questionsLimit = 256 << 10 // body bytes: a 20,000-character Arabic prompt and ten choices
+	MaxQuestions    = 2000  // active questions per course
+	MaxAllQuestions = 10000 // retired ones included: the table stays bounded
+	QuestionsPage   = 50
+	questionsLimit  = 256 << 10 // body bytes: a 20,000-character Arabic prompt and ten choices
 )
 
 // questionRoutes registers the question bank's routes (M3-T01). The bank is
@@ -37,6 +38,9 @@ func (s *Service) questionRoutes(reg *authz.Registry) {
 	reg.Handle("GET /app/courses/{id}/questions/{qid}", authz.Professor, s.run(authz.Read, s.getQuestion))
 	reg.Handle("PUT /app/courses/{id}/questions/{qid}", authz.Professor, s.run(authz.Update, s.updateQuestion))
 	reg.Handle("DELETE /app/courses/{id}/questions/{qid}", authz.Professor, s.run(authz.Delete, s.deleteQuestion))
+	reg.Handle("GET /app/courses/{id}/questions/{qid}/uses", authz.Professor, s.run(authz.Read, s.questionUses))
+	reg.Handle("POST /app/courses/{id}/questions/{qid}/retire", authz.Professor, s.run(authz.Update, s.setRetired(true)))
+	reg.Handle("POST /app/courses/{id}/questions/{qid}/restore", authz.Professor, s.run(authz.Update, s.setRetired(false)))
 }
 
 // QuestionChoice is a choice as the professor's form reads it, with the key.
@@ -60,22 +64,35 @@ type Question struct {
 	Tolerance float64  `json:"tolerance"`
 	Accepted  []string `json:"accepted"`
 	// Distractors: word_bag (its right words are in PromptMD, as [[word]]).
-	Distractors []string  `json:"distractors"`
-	Points      float64   `json:"points"`
-	Tags        []string  `json:"tags"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	Distractors []string   `json:"distractors"`
+	Points      float64    `json:"points"`
+	Tags        []string   `json:"tags"`
+	RetiredAt   *time.Time `json:"retired_at"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
 // QuestionRow is a question in the bank's list: the start of its prompt, no
 // choices.
 type QuestionRow struct {
-	ID        uuid.UUID `json:"id"`
-	Kind      string    `json:"kind"`
-	Excerpt   string    `json:"excerpt"`
-	Points    float64   `json:"points"`
-	Tags      []string  `json:"tags"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID        uuid.UUID  `json:"id"`
+	Kind      string     `json:"kind"`
+	Excerpt   string     `json:"excerpt"`
+	Points    float64    `json:"points"`
+	Tags      []string   `json:"tags"`
+	RetiredAt *time.Time `json:"retired_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
+}
+
+// QuestionUse is a quiz that uses a question.
+type QuestionUse struct {
+	QuizID     uuid.UUID `json:"quiz_id"`
+	ClassID    uuid.UUID `json:"class_id"`
+	OrgID      uuid.UUID `json:"org_id"`
+	Title      string    `json:"title"`
+	ClassTitle string    `json:"class_title"`
+	// Opened: the quiz has opened (or closed), so it keeps the question.
+	Opened bool `json:"opened"`
 }
 
 func pointsOf(n pgtype.Numeric) float64 {
@@ -114,7 +131,7 @@ func questionView(x dbq.Question) (Question, error) {
 		return Question{}, err
 	}
 	v := Question{ID: x.ID, Kind: x.Kind, PromptMD: x.PromptMd, Choices: make([]QuestionChoice, 0, len(d.Choices)), PartialCredit: d.PartialCredit,
-		Value: k.Value, Number: k.Number, Tolerance: k.Tolerance, Accepted: tagsOf(k.Accepted), Points: pointsOf(x.DefaultPoints), Tags: tagsOf(x.Tags), CreatedAt: x.CreatedAt, UpdatedAt: x.UpdatedAt}
+		Value: k.Value, Number: k.Number, Tolerance: k.Tolerance, Accepted: tagsOf(k.Accepted), Points: pointsOf(x.DefaultPoints), Tags: tagsOf(x.Tags), RetiredAt: x.RetiredAt, CreatedAt: x.CreatedAt, UpdatedAt: x.UpdatedAt}
 	for _, c := range d.Choices {
 		v.Choices = append(v.Choices, QuestionChoice{ID: c.ID, Text: c.Text, Correct: slices.Contains(k.Correct, c.ID)})
 	}
@@ -197,7 +214,9 @@ func (s *Service) listQuestions(w http.ResponseWriter, r *http.Request, a auth.A
 		}
 		lim = n
 	}
-	p := dbq.ListQuestionsParams{CourseID: id, OwnerID: a.AccountID, Lim: int32(lim + 1)}
+	// retired=1: the retired questions, instead of the active ones (M3-T05a).
+	retired := qs.Get("retired") == "1"
+	p := dbq.ListQuestionsParams{CourseID: id, OwnerID: a.AccountID, Lim: int32(lim + 1), Retired: retired}
 	if t := qs.Get("tag"); t != "" {
 		// Checked as a stored tag is: anything else matches nothing anyway.
 		tags, err := questions.Tags([]string{t})
@@ -223,7 +242,7 @@ func (s *Service) listQuestions(w http.ResponseWriter, r *http.Request, a auth.A
 	if err != nil {
 		return err
 	}
-	tags, err := q.QuestionTags(ctx, dbq.QuestionTagsParams{CourseID: id, OwnerID: a.AccountID})
+	tags, err := q.QuestionTags(ctx, dbq.QuestionTagsParams{CourseID: id, OwnerID: a.AccountID, Retired: retired})
 	if err != nil {
 		return err
 	}
@@ -237,7 +256,7 @@ func (s *Service) listQuestions(w http.ResponseWriter, r *http.Request, a auth.A
 			out.Next = rows[i-1].ID.String()
 			break
 		}
-		out.Questions = append(out.Questions, QuestionRow{ID: x.ID, Kind: x.Kind, Excerpt: x.Excerpt, Points: pointsOf(x.DefaultPoints), Tags: tagsOf(x.Tags), UpdatedAt: x.UpdatedAt})
+		out.Questions = append(out.Questions, QuestionRow{ID: x.ID, Kind: x.Kind, Excerpt: x.Excerpt, Points: pointsOf(x.DefaultPoints), Tags: tagsOf(x.Tags), UpdatedAt: x.UpdatedAt, RetiredAt: x.RetiredAt})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, out)
@@ -266,7 +285,7 @@ func (s *Service) createQuestion(w http.ResponseWriter, r *http.Request, a auth.
 	if err != nil {
 		return err
 	}
-	if int(n) >= MaxQuestions {
+	if int(n.Active) >= MaxQuestions || int(n.Total) >= MaxAllQuestions {
 		return httpx.Conflict("too_many", "this course has too many questions")
 	}
 	x, err := q.CreateQuestion(ctx, dbq.CreateQuestionParams{ID: db.NewID(), CourseID: c.ID, OwnerID: a.AccountID, Kind: in.Kind,
@@ -393,4 +412,82 @@ func (s *Service) deleteQuestion(w http.ResponseWriter, r *http.Request, a auth.
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// questionUses answers GET /app/courses/{id}/questions/{qid}/uses: {uses},
+// the quizzes using the question, in any of the professor's orgs (50 at
+// most), newest first.
+func (s *Service) questionUses(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	id, err := courseID(r)
+	if err != nil {
+		return err
+	}
+	qid, err := pathUUID(r, "qid")
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	if _, err := q.GetQuestion(ctx, dbq.GetQuestionParams{ID: qid, CourseID: id, OwnerID: a.AccountID}); err != nil {
+		return notFoundIfNoRows(err)
+	}
+	rows, err := q.QuestionUses(ctx, dbq.QuestionUsesParams{QuestionID: qid, OwnerID: a.AccountID, Now: time.Now()})
+	if err != nil {
+		return err
+	}
+	out := make([]QuestionUse, 0, len(rows))
+	for _, x := range rows {
+		out = append(out, QuestionUse{QuizID: x.QuizID, ClassID: x.ClassID, OrgID: x.OrgID, Title: x.Title, ClassTitle: x.ClassTitle, Opened: x.Opened})
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, map[string][]QuestionUse{"uses": out})
+}
+
+// setRetired answers POST .../retire and .../restore: 200 {question}. Doing
+// it twice changes nothing. Restoring past the bank's cap is 409 too_many.
+func (s *Service) setRetired(retire bool) handler {
+	return func(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+		qid, err := pathUUID(r, "qid")
+		if err != nil {
+			return err
+		}
+		ctx := r.Context()
+		c, err := lockedCourse(r, a, q)
+		if err != nil {
+			return err
+		}
+		x, err := q.GetQuestionForUpdate(ctx, dbq.GetQuestionForUpdateParams{ID: qid, CourseID: c.ID, OwnerID: a.AccountID})
+		if err != nil {
+			return notFoundIfNoRows(err)
+		}
+		if !retire && x.RetiredAt != nil {
+			n, err := q.CountQuestions(ctx, dbq.CountQuestionsParams{CourseID: c.ID, OwnerID: a.AccountID})
+			if err != nil {
+				return err
+			}
+			if int(n.Active) >= MaxQuestions {
+				return httpx.Conflict("too_many", "this course has too many questions")
+			}
+		}
+		n, err := q.SetQuestionRetired(ctx, dbq.SetQuestionRetiredParams{ID: qid, CourseID: c.ID, OwnerID: a.AccountID, Retire: retire})
+		if err != nil {
+			return err
+		}
+		if n > 0 {
+			action := "course.question_restored"
+			if retire {
+				action = "course.question_retired"
+			}
+			if err := audit.Platform(ctx, q, a, action, "course", c.ID, map[string]any{"question": qid}); err != nil {
+				return err
+			}
+		}
+		if x, err = q.GetQuestion(ctx, dbq.GetQuestionParams{ID: qid, CourseID: c.ID, OwnerID: a.AccountID}); err != nil {
+			return err
+		}
+		v, err := questionView(x)
+		if err != nil {
+			return err
+		}
+		return httpx.JSON(w, http.StatusOK, map[string]Question{"question": v})
+	}
 }

@@ -62,6 +62,19 @@ WHERE i.assessment_id = @assessment_id AND i.org_id = @org_id
 ORDER BY i.position, i.question_id
 LIMIT 200;
 
+-- The questions a quiz has now.
+-- name: QuizItemIDs :many
+SELECT question_id FROM assessment_items WHERE assessment_id = @assessment_id AND org_id = @org_id;
+
+-- Takes one question out of a quiz: its position back, for closing the gap.
+-- name: RemoveQuizItem :one
+DELETE FROM assessment_items WHERE assessment_id = @assessment_id AND org_id = @org_id AND question_id = @question_id
+RETURNING position;
+
+-- name: CloseQuizItemGap :exec
+UPDATE assessment_items SET position = position - 1
+WHERE assessment_id = @assessment_id AND org_id = @org_id AND position > @position;
+
 -- name: DeleteQuizItems :exec
 DELETE FROM assessment_items WHERE assessment_id = @assessment_id AND org_id = @org_id;
 
@@ -72,7 +85,9 @@ INSERT INTO assessment_items (assessment_id, org_id, class_id, question_id, poin
 SELECT @assessment_id, @org_id, @class_id, q.id, p.points::numeric(6,2), (x.ord - 1)::integer
 FROM unnest(@question_ids::uuid[]) WITH ORDINALITY AS x (question_id, ord)
 JOIN unnest(@points::float8[]) WITH ORDINALITY AS p (points, ord) ON p.ord = x.ord
-JOIN questions q ON q.id = x.question_id AND q.course_id = @course_id AND q.owner_id = @owner_id;
+JOIN questions q ON q.id = x.question_id AND q.course_id = @course_id AND q.owner_id = @owner_id
+  -- A retired question stays in a quiz that has it, and joins no other (M3-T05a).
+  AND (q.retired_at IS NULL OR q.id = ANY(@kept_ids::uuid[]));
 
 -- name: SetQuizMaxPoints :exec
 UPDATE assessments a SET max_points = coalesce((SELECT sum(i.points) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id), 0),

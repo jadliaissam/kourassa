@@ -105,6 +105,10 @@ export const saveSettings = async (qc: QueryClient, classId: string, quizId: str
 export const saveItems = async (qc: QueryClient, classId: string, quizId: string, items: { question_id: string; points: number }[]) =>
   stored(qc, classId, (await api.put<{ quiz: Quiz }>(`${one(classId, quizId)}/items`, { items })).quiz)
 
+/** Takes one question out of a quiz that has not opened (M3-T05a). */
+export const removeQuizItem = async (qc: QueryClient, classId: string, quizId: string, questionId: string) =>
+  stored(qc, classId, (await api.delete<{ quiz: Quiz }>(`${one(classId, quizId)}/items/${encodeURIComponent(questionId)}`)).quiz)
+
 export const transition = async (qc: QueryClient, classId: string, quizId: string, action: 'publish' | 'unpublish' | 'close') =>
   stored(qc, classId, (await api.post<{ quiz: Quiz }>(`${one(classId, quizId)}/${action}`)).quiz)
 

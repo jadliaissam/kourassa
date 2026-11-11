@@ -99,6 +99,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PUT /app/classes/{id}/quizzes/{qid}", authz.Professor, s.run(authz.Update, s.update))
 	reg.Handle("DELETE /app/classes/{id}/quizzes/{qid}", authz.Professor, s.run(authz.Delete, s.delete))
 	reg.Handle("PUT /app/classes/{id}/quizzes/{qid}/items", authz.Professor, s.run(authz.Update, s.setItems))
+	reg.Handle("DELETE /app/classes/{id}/quizzes/{qid}/items/{questionId}", authz.Professor, s.run(authz.Update, s.removeItem))
 	reg.Handle("POST /app/classes/{id}/quizzes/{qid}/publish", authz.Professor, s.run(authz.Update, s.transition("publish")))
 	reg.Handle("POST /app/classes/{id}/quizzes/{qid}/unpublish", authz.Professor, s.run(authz.Update, s.transition("unpublish")))
 	reg.Handle("POST /app/classes/{id}/quizzes/{qid}/close", authz.Professor, s.run(authz.Update, s.transition("close")))
@@ -563,12 +564,17 @@ func (s *Service) setItems(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	case state == Scheduled && len(ids) == 0:
 		return httpx.Conflict("no_questions", "a published quiz keeps at least one question")
 	}
+	// A retired question stays in a quiz that has it, and joins no other.
+	kept, err := q.QuizItemIDs(ctx, dbq.QuizItemIDsParams{AssessmentID: qid, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
 	if err := q.DeleteQuizItems(ctx, dbq.DeleteQuizItemsParams{AssessmentID: qid, OrgID: c.OrgID}); err != nil {
 		return err
 	}
 	if len(ids) > 0 {
 		n, err := q.InsertQuizItems(ctx, dbq.InsertQuizItemsParams{AssessmentID: qid, OrgID: c.OrgID, ClassID: c.ID, QuestionIds: ids, Points: points,
-			CourseID: c.CourseID, OwnerID: a.AccountID})
+			CourseID: c.CourseID, OwnerID: a.AccountID, KeptIds: kept})
 		if err != nil {
 			return err
 		}
@@ -580,6 +586,53 @@ func (s *Service) setItems(w http.ResponseWriter, r *http.Request, a auth.Actor,
 		return err
 	}
 	if err := audit.Org(ctx, q, a, c.OrgID, "quiz.items_set", "assessment", qid, map[string]any{"questions": len(ids)}); err != nil {
+		return err
+	}
+	return s.answer(w, r, a, q, c, qid, http.StatusOK)
+}
+
+// removeItem answers DELETE .../items/{questionId}: 200 {quiz}, the question
+// out of a quiz that has not opened (409 quiz_locked otherwise), the ones
+// after it moved up. A scheduled quiz keeps at least one (409 no_questions).
+func (s *Service) removeItem(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	question, err := pathID(r, "questionId")
+	if err != nil {
+		return err
+	}
+	c, qid, err := target(r, a, q, true)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	if _, err := q.LockQuiz(ctx, dbq.LockQuizParams{ID: qid, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+		return noRows(err)
+	}
+	x, err := q.GetQuiz(ctx, dbq.GetQuizParams{ID: qid, ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return noRows(err)
+	}
+	state := Effective(x.State, x.OpensAt, x.ClosesAt, s.now())
+	if state == Open || state == Closed {
+		return locked(state)
+	}
+	n, err := q.CountQuizItems(ctx, dbq.CountQuizItemsParams{AssessmentID: qid, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
+	if state == Scheduled && n <= 1 {
+		return httpx.Conflict("no_questions", "a published quiz keeps at least one question")
+	}
+	pos, err := q.RemoveQuizItem(ctx, dbq.RemoveQuizItemParams{AssessmentID: qid, OrgID: c.OrgID, QuestionID: question})
+	if err != nil {
+		return noRows(err)
+	}
+	if err := q.CloseQuizItemGap(ctx, dbq.CloseQuizItemGapParams{AssessmentID: qid, OrgID: c.OrgID, Position: pos}); err != nil {
+		return err
+	}
+	if err := q.SetQuizMaxPoints(ctx, dbq.SetQuizMaxPointsParams{ID: qid, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+		return err
+	}
+	if err := audit.Org(ctx, q, a, c.OrgID, "quiz.item_removed", "assessment", qid, map[string]any{"question": question}); err != nil {
 		return err
 	}
 	return s.answer(w, r, a, q, c, qid, http.StatusOK)

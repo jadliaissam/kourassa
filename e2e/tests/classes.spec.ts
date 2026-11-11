@@ -118,6 +118,23 @@ test('a professor creates a class, edits it, regenerates its join code and runs 
   await expect(prof.getByTestId('grading-category-delete-error')).toContainText('Des quiz sont dans cette catégorie')
   await prof.getByTestId('grading-category-delete-cancel').click()
 
+  // M3-T05a: a question the published quiz uses cannot be deleted, only
+  // retired; the quiz keeps it.
+  const classUrl = prof.url()
+  await prof.goto(`/workspace/${orgId}/courses/${courseId}?tab=questions`)
+  const rows = prof.locator('[data-testid^="bank-q-"][data-testid$="-delete"]')
+  await expect(rows).toHaveCount(2)
+  await rows.first().click()
+  await expect(prof.locator('[data-testid^="bank-delete-use-"][data-testid$="-text"]')).toContainText(['Quiz 1 : tris · L3 Info'])
+  await expect(prof.getByTestId('bank-delete-submit')).toBeDisabled()
+  await prof.getByTestId('bank-delete-retire').click()
+  await expect(rows).toHaveCount(1)
+  await prof.getByTestId('bank-status').selectOption('retired')
+  await expect(rows).toHaveCount(1)
+  await prof.locator('[data-testid^="bank-q-"][data-testid$="-retire"]').click()
+  await expect(prof.getByTestId('bank-empty')).toBeVisible()
+  await prof.goto(classUrl)
+
   await prof.getByTestId('class-tabs-tab-students').click()
   await expect(prof).toHaveURL(/tab=students$/)
   await expect(prof.getByTestId('students-empty')).toBeVisible()
