@@ -935,6 +935,12 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Per-student extension entry before start (assumption, issue 9).
 - Accept: a quiz can't open without questions; editing the bank after opening does not affect started attempts (guaranteed by T06).
 
+**M3-T05a Retire questions** · Depends: T05 (owner, Round 103)
+- Scope:
+  - A question can be retired instead of deleted: hidden from the bank and the quiz picker, kept by the quizzes that use it, restorable; a "Retirées" filter; retired questions do not count toward the bank's 2,000.
+  - A refused delete (`question_in_use`) lists the quizzes using it (title, class); from a quiz not yet open, the question can be taken out and deleted.
+- Accept: a question used by an opened quiz can be retired and restored, never deleted; a retired question is not offered to a quiz.
+
 **M3-T06 Attempt engine** · Depends: T05
 - Scope:
   - Start: read-only predicate, attempt count, window (plus the student's extension), snapshot of questions with the permutation into `attempt_questions`.
