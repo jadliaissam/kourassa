@@ -119,7 +119,7 @@ test('grade categories: added with a weight, their shares follow the total, edit
 
 test('grading rules: the defaults, changed and saved; a pass mark out of the scale is not sent', async () => {
   const { calls } = backend({ seed: [['Examen', 60]] })
-  const { container } = renderApp('/workspace/org-a/classes/k?tab=grades')
+  const { container, app } = renderApp('/workspace/org-a/classes/k?tab=grades')
   const pass = await screen.findByTestId('grading-pass-mark')
   expect(pass).toHaveValue('10')
   expect(screen.getByTestId('grading-rounding')).toHaveValue('0.25')
@@ -148,6 +148,10 @@ test('grading rules: the defaults, changed and saved; a pass mark out of the sca
   fireEvent.change(screen.getByTestId('grading-pass-mark'), { target: { value: '8' } })
   fireEvent.click(screen.getByTestId('grading-rules-reset'))
   expect(screen.getByTestId('grading-pass-mark')).toHaveValue('12')
+  // A pass mark being typed survives a refetch of the stored rules.
+  fireEvent.change(screen.getByTestId('grading-pass-mark'), { target: { value: '11' } })
+  await app.queryClient.refetchQueries({ queryKey: ['classes', 'grading', 'k'] })
+  expect(screen.getByTestId('grading-pass-mark')).toHaveValue('11')
 })
 
 test('an archived class: the categories and rules are read, nothing can be changed', async () => {

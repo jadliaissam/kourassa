@@ -921,11 +921,12 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept: grading tests; the tap flow is usable on a 360 px viewport.
 - **Done locally 2026-11-10** (rule 11). Reviewed by a separate agent (blocking, fixed: the bag's time-ordered IDs gave the key away; blanks in highlighted code or after escaped brackets took the wrong number). Spec `docs/specs/questions.md` (Word bag). Deviations: a blank is written `[[word]]` and stored as a numbered marker; there is no student quiz screen before M3-T07, so the answer component (tap and drag) is delivered as the form's student preview and reused there. Drag was checked by hand in Chromium only (tap works everywhere).
 
-**M3-T04 Grade categories + class grading config** · Depends: M1-T02
+✅ **M3-T04 Grade categories + class grading config** · Depends: M1-T02 — done locally 2026-11-11
 - Scope:
   - `grade_categories` (name, weight, order) on the class Grades tab.
   - Class grading config: pass mark (10), final rounding rule, rattrapage rule (best-of-two / replace exam / capped at pass), `grade_release` manual|auto.
 - Accept: weights validation (positive; normalized over counted items).
+- **Done locally 2026-11-11** (rule 11). Reviewed by a separate agent (nothing blocking; should-fix applied). Spec `docs/specs/grading.md`. Decisions: weights are relative (share = weight / sum of the counted ones); the final grade is rounded to 0, 0.25 (default), 0.5 or 1, a half going up; pass is judged on the rounded final (owner to confirm before M3-T15). Known gap: an archived org is not shown as read-only on the page (server refuses).
 
 **M3-T05 Quiz builder** · Depends: T01–T04
 - Scope:

@@ -41,7 +41,8 @@ Writes take the class's row lock (`classes.Locked`).
 - The class page's "Notes" tab: "Catégories de notes" (each with its share in percent and its weight; add, edit in place, move up and down, delete after a confirmation; the total of the weights) and "Règles de notation" (pass mark, rounding, rattrapage rule with what it does, release mode with what it means).
 - Numbers are typed with a decimal comma or point (`numberOf`).
 - The release mode is also in the class's settings (Aperçu): each save refreshes the other.
-- An archived class shows both read-only.
+- An archived class shows both read-only. Known gap (as on the Materials tab): an archived org is not known to the page, so its forms stay enabled and each save is refused with `class_read_only` (the server is the guard).
+- A rules form being edited keeps what was typed when the stored rules change elsewhere; an untouched one follows them.
 - The gradebook grid joins this tab in M3-T14.
 
 ## Tests

@@ -331,21 +331,40 @@ func TestGradingReadOnlyClass(t *testing.T) {
 	w := f.w
 	class := f.class(t, w.A.Org.ID, w.A.Professor.ID)
 	root := "/app/classes/" + class.String()
-	if rec := f.do("POST", root+"/grade-categories", `{"name":"Examen","weight":1}`, w.ProfA); rec.Code != http.StatusCreated {
+	rec := f.do("POST", root+"/grade-categories", `{"name":"Examen","weight":1}`, w.ProfA)
+	if rec.Code != http.StatusCreated {
 		t.Fatal(rec.Body)
 	}
+	cat := view(t, rec).Categories[0].ID.String()
 	if _, err := f.owner.Exec(context.Background(), `UPDATE classes SET archived_at = now(), purge_at = now() + interval '1 year' WHERE id = $1`, class); err != nil {
 		t.Fatal(err)
 	}
 	if rec := f.do("GET", root+"/grading", "", w.ProfA); rec.Code != http.StatusOK || len(view(t, rec).Categories) != 1 {
 		t.Errorf("read: %d %s", rec.Code, rec.Body)
 	}
-	for _, req := range [][3]string{
+	writes := [][3]string{
 		{"POST", root + "/grade-categories", `{"name":"TP","weight":1}`},
+		{"PUT", root + "/grade-categories/" + cat, `{"name":"Examen","weight":2}`},
+		{"PUT", root + "/grade-categories/order", `{"ids":["` + cat + `"]}`},
+		{"DELETE", root + "/grade-categories/" + cat, ""},
 		{"PUT", root + "/grading", `{"pass_mark":12,"rattrapage_rule":"best_of_two","final_rounding":0.25,"grade_release":"manual"}`},
-	} {
-		if rec := f.do(req[0], req[1], req[2], w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "class_read_only" {
-			t.Errorf("%s %s on an archived class: %d %s", req[0], req[1], rec.Code, rec.Body)
+	}
+	refused := func(why string) {
+		t.Helper()
+		for _, req := range writes {
+			if rec := f.do(req[0], req[1], req[2], w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "class_read_only" {
+				t.Errorf("%s %s (%s): %d %s", req[0], req[1], why, rec.Code, rec.Body)
+			}
 		}
 	}
+	refused("archived class")
+	// An archived org makes its classes read-only too.
+	ctx := context.Background()
+	if _, err := f.owner.Exec(ctx, `UPDATE classes SET archived_at = NULL, purge_at = NULL WHERE id = $1`, class); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE orgs SET archived_at = now() WHERE id = $1`, w.A.Org.ID); err != nil {
+		t.Fatal(err)
+	}
+	refused("archived org")
 }
