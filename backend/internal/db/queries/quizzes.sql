@@ -1,0 +1,105 @@
+-- Quizzes (M3-T05). Every query names org_id; the class is checked as the
+-- actor's own before (classes.Owned / classes.Locked).
+
+-- A class's quizzes, newest first, with their number of questions.
+-- name: ListQuizzes :many
+SELECT a.id, a.title, a.category_id, a.max_points::float8 AS max_points, a.opens_at, a.closes_at, a.time_limit_s, a.max_attempts,
+       a.state, a.updated_at,
+       (SELECT count(*) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id)::integer AS questions
+FROM assessments a
+WHERE a.class_id = @class_id AND a.org_id = @org_id AND a.kind = 'quiz'
+ORDER BY a.created_at DESC, a.id DESC
+LIMIT 200;
+
+-- name: CountQuizzes :one
+SELECT count(*)::integer FROM assessments WHERE class_id = @class_id AND org_id = @org_id AND kind = 'quiz';
+
+-- Whether the class has any assessment (its course link is then fixed).
+-- name: ClassHasAssessments :one
+SELECT EXISTS (SELECT 1 FROM assessments WHERE class_id = @class_id AND org_id = @org_id);
+
+-- name: GetQuiz :one
+SELECT id, org_id, class_id, category_id, title, max_points::float8 AS max_points, opens_at, closes_at, time_limit_s, max_attempts,
+       scoring_policy, navigation, shuffle_questions, shuffle_choices, state, published_at, created_at, updated_at
+FROM assessments
+WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND kind = 'quiz';
+
+-- name: LockQuiz :one
+SELECT id FROM assessments WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND kind = 'quiz' FOR UPDATE;
+
+-- name: CreateQuiz :exec
+INSERT INTO assessments (id, org_id, class_id, kind, title) VALUES (@id, @org_id, @class_id, 'quiz', @title);
+
+-- name: UpdateQuizSettings :exec
+UPDATE assessments SET title = @title, category_id = sqlc.narg(category_id), opens_at = sqlc.narg(opens_at), closes_at = sqlc.narg(closes_at),
+  time_limit_s = sqlc.narg(time_limit_s), max_attempts = @max_attempts, scoring_policy = @scoring_policy, navigation = @navigation,
+  shuffle_questions = @shuffle_questions, shuffle_choices = @shuffle_choices, updated_at = now()
+WHERE id = @id AND class_id = @class_id AND org_id = @org_id;
+
+-- name: SetQuizState :exec
+UPDATE assessments SET state = @state, published_at = sqlc.narg(published_at), closes_at = coalesce(sqlc.narg(closes_at), closes_at), updated_at = now()
+WHERE id = @id AND class_id = @class_id AND org_id = @org_id;
+
+-- name: DeleteQuiz :execrows
+DELETE FROM assessments WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND kind = 'quiz';
+
+-- The class has a category with this id.
+-- name: GradeCategoryExists :one
+SELECT EXISTS (SELECT 1 FROM grade_categories WHERE id = @id AND class_id = @class_id AND org_id = @org_id);
+
+-- Whether assessments use the category (it cannot be deleted then).
+-- name: GradeCategoryInUse :one
+SELECT EXISTS (SELECT 1 FROM assessments WHERE category_id = @category_id AND class_id = @class_id AND org_id = @org_id);
+
+-- A quiz's questions in order, with what the builder shows of each (the
+-- start of its prompt; no choices, no key). The questions are the actor's
+-- (owner RLS backs the owner_id filter).
+-- name: ListQuizItems :many
+SELECT i.question_id, i.points::float8 AS points, i.position, q.kind, left(q.prompt_md, 300)::text AS excerpt, q.tags
+FROM assessment_items i
+JOIN questions q ON q.id = i.question_id AND q.owner_id = @owner_id
+WHERE i.assessment_id = @assessment_id AND i.org_id = @org_id
+ORDER BY i.position, i.question_id
+LIMIT 200;
+
+-- name: DeleteQuizItems :exec
+DELETE FROM assessment_items WHERE assessment_id = @assessment_id AND org_id = @org_id;
+
+-- The given questions, in the given order, each with its points; only those
+-- of the course and of the owner are taken (the caller compares the count).
+-- name: InsertQuizItems :execrows
+INSERT INTO assessment_items (assessment_id, org_id, class_id, question_id, points, position)
+SELECT @assessment_id, @org_id, @class_id, q.id, p.points::numeric(6,2), (x.ord - 1)::integer
+FROM unnest(@question_ids::uuid[]) WITH ORDINALITY AS x (question_id, ord)
+JOIN unnest(@points::float8[]) WITH ORDINALITY AS p (points, ord) ON p.ord = x.ord
+JOIN questions q ON q.id = x.question_id AND q.course_id = @course_id AND q.owner_id = @owner_id;
+
+-- name: SetQuizMaxPoints :exec
+UPDATE assessments a SET max_points = coalesce((SELECT sum(i.points) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id), 0),
+  updated_at = now()
+WHERE a.id = @id AND a.class_id = @class_id AND a.org_id = @org_id;
+
+-- name: CountQuizItems :one
+SELECT count(*)::integer FROM assessment_items WHERE assessment_id = @assessment_id AND org_id = @org_id;
+
+-- A quiz's extensions with the students' names.
+-- name: ListQuizExtensions :many
+SELECT e.member_id, e.extension_s, e.updated_at, acc.display_name
+FROM assessment_extensions e
+JOIN class_members m ON m.id = e.member_id AND m.org_id = e.org_id
+JOIN accounts acc ON acc.id = m.account_id
+WHERE e.assessment_id = @assessment_id AND e.org_id = @org_id
+ORDER BY lower(acc.display_name), e.member_id
+LIMIT 500;
+
+-- An active member of the class.
+-- name: ActiveClassMember :one
+SELECT EXISTS (SELECT 1 FROM class_members WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND status = 'active');
+
+-- name: UpsertQuizExtension :exec
+INSERT INTO assessment_extensions (assessment_id, org_id, class_id, member_id, extension_s, updated_by)
+VALUES (@assessment_id, @org_id, @class_id, @member_id, @extension_s, @updated_by)
+ON CONFLICT (assessment_id, member_id) DO UPDATE SET extension_s = excluded.extension_s, updated_by = excluded.updated_by, updated_at = now();
+
+-- name: DeleteQuizExtension :execrows
+DELETE FROM assessment_extensions WHERE assessment_id = @assessment_id AND org_id = @org_id AND member_id = @member_id;

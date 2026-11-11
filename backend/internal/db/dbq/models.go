@@ -56,6 +56,47 @@ type Account struct {
 	PrefsSavedAt        *time.Time
 }
 
+type Assessment struct {
+	ID               uuid.UUID
+	OrgID            uuid.UUID
+	ClassID          uuid.UUID
+	CategoryID       *uuid.UUID
+	Kind             string
+	Title            string
+	MaxPoints        pgtype.Numeric
+	OpensAt          *time.Time
+	ClosesAt         *time.Time
+	TimeLimitS       *int32
+	MaxAttempts      int32
+	ScoringPolicy    string
+	Navigation       string
+	ShuffleQuestions bool
+	ShuffleChoices   bool
+	State            string
+	PublishedAt      *time.Time
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+}
+
+type AssessmentExtension struct {
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	MemberID     uuid.UUID
+	ExtensionS   int32
+	UpdatedBy    uuid.UUID
+	UpdatedAt    time.Time
+}
+
+type AssessmentItem struct {
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	QuestionID   uuid.UUID
+	Points       pgtype.Numeric
+	Position     int32
+}
+
 type AttendanceRecord struct {
 	SessionID        uuid.UUID
 	MemberID         uuid.UUID

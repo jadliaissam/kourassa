@@ -1,0 +1,721 @@
+// Package quizzes serves a class's quiz builder (M3-T05): quizzes made of
+// questions hand-picked from the bank of the class's course, each with its
+// points; the quiz's settings (window, time limit, attempts, scoring policy,
+// navigation, shuffles, grade category); its states; and per-student
+// extensions. Attempts come with M3-T06. Spec: docs/specs/quizzes.md.
+package quizzes
+
+import (
+	"context"
+	"errors"
+	"math"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jadliaissam/kourassa/backend/internal/audit"
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/classes"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+)
+
+// Bounds of a class's quizzes.
+const (
+	MaxQuizzes          = 200 // per class
+	MaxItems            = 100 // questions per quiz
+	MaxAttempts         = 10
+	MinLimitMinutes     = 1
+	MaxLimitMinutes     = 480
+	MaxExtensionMinutes = 480
+	maxTitleLen         = 200
+	localLayout         = "2006-01-02T15:04"
+)
+
+// The states of a quiz.
+const (
+	Draft     = "draft"     // being built: students see nothing
+	Scheduled = "scheduled" // published; its window has not opened
+	Open      = "open"      // inside its window
+	Closed    = "closed"    // past its window, or closed by hand
+)
+
+// ScoringPolicies: which attempt counts when a quiz allows several.
+var ScoringPolicies = []string{"best", "last", "average"}
+
+// Navigations: free (any question, back and forth) or sequential (one after
+// the other, no going back).
+var Navigations = []string{"free", "sequential"}
+
+// Effective is the state that counts at now: the stored state says what the
+// professor did (draft, published, closed by hand); a published quiz is
+// scheduled before its window, open inside it and closed after it, whatever
+// the sweeper has written yet.
+func Effective(state string, opens, closes *time.Time, now time.Time) string {
+	if state == Draft || state == Closed || opens == nil || closes == nil {
+		if state == Scheduled || state == Open {
+			return Draft // a published quiz always has its window (a CHECK): not reached
+		}
+		return state
+	}
+	switch {
+	case now.Before(*opens):
+		return Scheduled
+	case now.Before(*closes):
+		return Open
+	}
+	return Closed
+}
+
+// Service serves the quiz builder on the request pool.
+type Service struct {
+	pool *pgxpool.Pool
+	now  func() time.Time
+}
+
+// New returns a Service.
+func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool, now: time.Now} }
+
+// WithClock replaces the clock (tests).
+func (s *Service) WithClock(now func() time.Time) *Service {
+	s.now = now
+	return s
+}
+
+// Routes registers the professor's quiz routes.
+func (s *Service) Routes(reg *authz.Registry) {
+	reg.Handle("GET /app/classes/{id}/quizzes", authz.Professor, s.run(authz.Read, s.list))
+	reg.Handle("POST /app/classes/{id}/quizzes", authz.Professor, s.run(authz.Create, s.create))
+	reg.Handle("GET /app/classes/{id}/quizzes/{qid}", authz.Professor, s.run(authz.Read, s.get))
+	reg.Handle("PUT /app/classes/{id}/quizzes/{qid}", authz.Professor, s.run(authz.Update, s.update))
+	reg.Handle("DELETE /app/classes/{id}/quizzes/{qid}", authz.Professor, s.run(authz.Delete, s.delete))
+	reg.Handle("PUT /app/classes/{id}/quizzes/{qid}/items", authz.Professor, s.run(authz.Update, s.setItems))
+	reg.Handle("POST /app/classes/{id}/quizzes/{qid}/publish", authz.Professor, s.run(authz.Update, s.transition("publish")))
+	reg.Handle("POST /app/classes/{id}/quizzes/{qid}/unpublish", authz.Professor, s.run(authz.Update, s.transition("unpublish")))
+	reg.Handle("POST /app/classes/{id}/quizzes/{qid}/close", authz.Professor, s.run(authz.Update, s.transition("close")))
+	reg.Handle("PUT /app/classes/{id}/quizzes/{qid}/extensions/{memberId}", authz.Professor, s.run(authz.Update, s.setExtension))
+}
+
+type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error
+
+func (s *Service) run(act authz.Action, h handler) httpx.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		a, _ := auth.ActorFrom(r.Context())
+		if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, act); err != nil {
+			return err
+		}
+		scope := a.Scope()
+		scope.ReadOnly = !act.IsWrite()
+		return db.InTx(r.Context(), s.pool, scope, func(tx pgx.Tx) error { return h(w, r, a, dbq.New(tx)) })
+	}
+}
+
+// Summary is a quiz in the class's list.
+type Summary struct {
+	ID          uuid.UUID  `json:"id"`
+	Title       string     `json:"title"`
+	State       string     `json:"state"`
+	CategoryID  *uuid.UUID `json:"category_id"`
+	OpensAt     *time.Time `json:"opens_at"`
+	ClosesAt    *time.Time `json:"closes_at"`
+	TimeLimit   *int32     `json:"time_limit_minutes"`
+	MaxAttempts int32      `json:"max_attempts"`
+	Questions   int32      `json:"questions"`
+	MaxPoints   float64    `json:"max_points"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+}
+
+// Item is one question of a quiz, as the builder shows it: no choices, no
+// key.
+type Item struct {
+	QuestionID uuid.UUID `json:"question_id"`
+	Kind       string    `json:"kind"`
+	Excerpt    string    `json:"excerpt"`
+	Tags       []string  `json:"tags"`
+	Points     float64   `json:"points"`
+}
+
+// Extension is a student's extra time on a quiz.
+type Extension struct {
+	MemberID uuid.UUID `json:"member_id"`
+	Name     string    `json:"name"`
+	Minutes  int32     `json:"minutes"`
+}
+
+// Quiz is a quiz with its settings, questions and extensions.
+type Quiz struct {
+	Summary
+	ScoringPolicy    string      `json:"scoring_policy"`
+	Navigation       string      `json:"navigation"`
+	ShuffleQuestions bool        `json:"shuffle_questions"`
+	ShuffleChoices   bool        `json:"shuffle_choices"`
+	PublishedAt      *time.Time  `json:"published_at"`
+	Items            []Item      `json:"items"`
+	Extensions       []Extension `json:"extensions"`
+}
+
+func minutes(s *int32) *int32 {
+	if s == nil {
+		return nil
+	}
+	m := *s / 60
+	return &m
+}
+
+func pathID(r *http.Request, name string) (uuid.UUID, error) {
+	id, err := uuid.Parse(r.PathValue(name))
+	if err != nil {
+		return uuid.Nil, httpx.NotFound("not_found")
+	}
+	return id, nil
+}
+
+func noRows(err error) error {
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.NotFound("not_found")
+	}
+	return err
+}
+
+func locked(state string) error {
+	return httpx.Conflict("quiz_locked", "the quiz is "+state+": this can no longer change")
+}
+
+// list answers GET /app/classes/{id}/quizzes: {quizzes}, newest first.
+func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	id, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	c, err := classes.Owned(ctx, q, a, id)
+	if err != nil {
+		return err
+	}
+	rows, err := q.ListQuizzes(ctx, dbq.ListQuizzesParams{ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	out := make([]Summary, 0, len(rows))
+	for _, x := range rows {
+		out = append(out, Summary{ID: x.ID, Title: x.Title, State: Effective(x.State, x.OpensAt, x.ClosesAt, now), CategoryID: x.CategoryID,
+			OpensAt: x.OpensAt, ClosesAt: x.ClosesAt, TimeLimit: minutes(x.TimeLimitS), MaxAttempts: x.MaxAttempts, Questions: x.Questions,
+			MaxPoints: x.MaxPoints, UpdatedAt: x.UpdatedAt})
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, map[string][]Summary{"quizzes": out})
+}
+
+// load reads a quiz of the class with its items and extensions.
+func (s *Service) load(ctx context.Context, q *dbq.Queries, a auth.Actor, c dbq.Class, id uuid.UUID) (Quiz, dbq.GetQuizRow, error) {
+	x, err := q.GetQuiz(ctx, dbq.GetQuizParams{ID: id, ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return Quiz{}, x, noRows(err)
+	}
+	items, err := q.ListQuizItems(ctx, dbq.ListQuizItemsParams{AssessmentID: x.ID, OrgID: c.OrgID, OwnerID: a.AccountID})
+	if err != nil {
+		return Quiz{}, x, err
+	}
+	exts, err := q.ListQuizExtensions(ctx, dbq.ListQuizExtensionsParams{AssessmentID: x.ID, OrgID: c.OrgID})
+	if err != nil {
+		return Quiz{}, x, err
+	}
+	out := Quiz{
+		Summary: Summary{ID: x.ID, Title: x.Title, State: Effective(x.State, x.OpensAt, x.ClosesAt, s.now()), CategoryID: x.CategoryID, OpensAt: x.OpensAt,
+			ClosesAt: x.ClosesAt, TimeLimit: minutes(x.TimeLimitS), MaxAttempts: x.MaxAttempts, Questions: int32(len(items)), MaxPoints: x.MaxPoints, UpdatedAt: x.UpdatedAt},
+		ScoringPolicy: x.ScoringPolicy, Navigation: x.Navigation, ShuffleQuestions: x.ShuffleQuestions, ShuffleChoices: x.ShuffleChoices, PublishedAt: x.PublishedAt,
+		Items: make([]Item, 0, len(items)), Extensions: make([]Extension, 0, len(exts)),
+	}
+	for _, i := range items {
+		tags := i.Tags
+		if tags == nil {
+			tags = []string{}
+		}
+		out.Items = append(out.Items, Item{QuestionID: i.QuestionID, Kind: i.Kind, Excerpt: i.Excerpt, Tags: tags, Points: i.Points})
+	}
+	for _, e := range exts {
+		out.Extensions = append(out.Extensions, Extension{MemberID: e.MemberID, Name: e.DisplayName, Minutes: e.ExtensionS / 60})
+	}
+	return out, x, nil
+}
+
+// answer writes {quiz}, read again after a change.
+func (s *Service) answer(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, c dbq.Class, id uuid.UUID, status int) error {
+	quiz, _, err := s.load(r.Context(), q, a, c, id)
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, status, map[string]Quiz{"quiz": quiz})
+}
+
+// target reads the route's class (the actor's own; locked for a write, which
+// also refuses a read-only class) and quiz id.
+func target(r *http.Request, a auth.Actor, q *dbq.Queries, write bool) (dbq.Class, uuid.UUID, error) {
+	id, err := pathID(r, "id")
+	if err != nil {
+		return dbq.Class{}, uuid.Nil, err
+	}
+	qid, err := pathID(r, "qid")
+	if err != nil {
+		return dbq.Class{}, uuid.Nil, err
+	}
+	var c dbq.Class
+	if write {
+		c, err = classes.Locked(r.Context(), q, a, id)
+	} else {
+		c, err = classes.Owned(r.Context(), q, a, id)
+	}
+	return c, qid, err
+}
+
+// get answers GET /app/classes/{id}/quizzes/{qid}: {quiz}.
+func (s *Service) get(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	c, qid, err := target(r, a, q, false)
+	if err != nil {
+		return err
+	}
+	return s.answer(w, r, a, q, c, qid, http.StatusOK)
+}
+
+func title(t string) (string, error) {
+	t = strings.TrimSpace(t)
+	if t == "" || utf8.RuneCountInString(t) > maxTitleLen ||
+		strings.ContainsFunc(t, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
+		return "", httpx.BadRequest("invalid_title", "a title of 1 to 200 characters is required")
+	}
+	return t, nil
+}
+
+// create answers POST /app/classes/{id}/quizzes {title}: 201 {quiz}, a
+// draft with the default settings. 409 too_many past MaxQuizzes.
+func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	var in struct {
+		Title string `json:"title"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	t, err := title(in.Title)
+	if err != nil {
+		return err
+	}
+	id, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	c, err := classes.Locked(ctx, q, a, id)
+	if err != nil {
+		return err
+	}
+	n, err := q.CountQuizzes(ctx, dbq.CountQuizzesParams{ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
+	if int(n) >= MaxQuizzes {
+		return httpx.Conflict("too_many", "this class has too many quizzes")
+	}
+	qid := db.NewID()
+	if err := q.CreateQuiz(ctx, dbq.CreateQuizParams{ID: qid, OrgID: c.OrgID, ClassID: c.ID, Title: t}); err != nil {
+		return err
+	}
+	if err := audit.Org(ctx, q, a, c.OrgID, "quiz.created", "assessment", qid, map[string]any{"class": c.ID}); err != nil {
+		return err
+	}
+	return s.answer(w, r, a, q, c, qid, http.StatusCreated)
+}
+
+// settings is the body of an update. The window is written in the org's
+// time zone (YYYY-MM-DDTHH:MM, as a datetime-local field gives it); "" is
+// "not set".
+type settings struct {
+	Title            string     `json:"title"`
+	CategoryID       *uuid.UUID `json:"category_id"`
+	OpensAt          string     `json:"opens_at"`
+	ClosesAt         string     `json:"closes_at"`
+	TimeLimit        *int32     `json:"time_limit_minutes"`
+	MaxAttempts      int32      `json:"max_attempts"`
+	ScoringPolicy    string     `json:"scoring_policy"`
+	Navigation       string     `json:"navigation"`
+	ShuffleQuestions bool       `json:"shuffle_questions"`
+	ShuffleChoices   bool       `json:"shuffle_choices"`
+}
+
+func localTime(v string, loc *time.Location) (*time.Time, error) {
+	if v == "" {
+		return nil, nil
+	}
+	t, err := time.ParseInLocation(localLayout, v, loc)
+	if err != nil {
+		return nil, httpx.BadRequest("invalid_window", "opens_at and closes_at are local dates and times, YYYY-MM-DDTHH:MM")
+	}
+	return &t, nil
+}
+
+func sameTime(a, b *time.Time) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && a.Equal(*b))
+}
+
+func sameID(a, b *uuid.UUID) bool {
+	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
+}
+
+// window checks a published quiz's window: both ends, in order, the end in
+// the future.
+func window(opens, closes *time.Time, now time.Time) error {
+	if opens == nil || closes == nil {
+		return httpx.BadRequest("invalid_window", "a published quiz has an opening and a closing date")
+	}
+	if !closes.After(*opens) {
+		return httpx.BadRequest("invalid_window", "the quiz closes after it opens")
+	}
+	if !closes.After(now) {
+		return httpx.BadRequest("invalid_window", "the quiz closes in the future")
+	}
+	return nil
+}
+
+// update answers PUT /app/classes/{id}/quizzes/{qid} {settings}: 200 {quiz}.
+// A draft or a scheduled quiz takes every setting; an open one only its
+// title, category and closing date; a closed one its title and category
+// (409 quiz_locked otherwise).
+func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	var in settings
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	t, err := title(in.Title)
+	if err != nil {
+		return err
+	}
+	switch {
+	case in.MaxAttempts < 1 || in.MaxAttempts > MaxAttempts:
+		return httpx.BadRequest("invalid_attempts", "a quiz allows 1 to 10 attempts")
+	case in.TimeLimit != nil && (*in.TimeLimit < MinLimitMinutes || *in.TimeLimit > MaxLimitMinutes):
+		return httpx.BadRequest("invalid_time_limit", "the time limit is 1 to 480 minutes, or none")
+	case !slices.Contains(ScoringPolicies, in.ScoringPolicy):
+		return httpx.BadRequest("invalid_scoring_policy", "scoring_policy is best, last or average")
+	case !slices.Contains(Navigations, in.Navigation):
+		return httpx.BadRequest("invalid_navigation", "navigation is free or sequential")
+	}
+	c, qid, err := target(r, a, q, true)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	if _, err := q.LockQuiz(ctx, dbq.LockQuizParams{ID: qid, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+		return noRows(err)
+	}
+	x, err := q.GetQuiz(ctx, dbq.GetQuizParams{ID: qid, ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return noRows(err)
+	}
+	org, err := q.GetOrg(ctx, c.OrgID)
+	if err != nil {
+		return err
+	}
+	loc, err := time.LoadLocation(org.Timezone)
+	if err != nil {
+		return err
+	}
+	opens, err := localTime(in.OpensAt, loc)
+	if err != nil {
+		return err
+	}
+	closes, err := localTime(in.ClosesAt, loc)
+	if err != nil {
+		return err
+	}
+	if opens != nil && closes != nil && !closes.After(*opens) {
+		return httpx.BadRequest("invalid_window", "the quiz closes after it opens")
+	}
+	if in.CategoryID != nil && !sameID(in.CategoryID, x.CategoryID) {
+		ok, err := q.GradeCategoryExists(ctx, dbq.GradeCategoryExistsParams{ID: *in.CategoryID, ClassID: c.ID, OrgID: c.OrgID})
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return httpx.BadRequest("invalid_category", "category_id is not one of the class's categories")
+		}
+	}
+	var limit *int32
+	if in.TimeLimit != nil {
+		v := *in.TimeLimit * 60
+		limit = &v
+	}
+	now := s.now()
+	state := Effective(x.State, x.OpensAt, x.ClosesAt, now)
+	// What the students' attempts rest on does not change once they may have started.
+	rules := sameTime(opens, x.OpensAt) && ((limit == nil && x.TimeLimitS == nil) || (limit != nil && x.TimeLimitS != nil && *limit == *x.TimeLimitS)) &&
+		in.MaxAttempts == x.MaxAttempts && in.ScoringPolicy == x.ScoringPolicy && in.Navigation == x.Navigation &&
+		in.ShuffleQuestions == x.ShuffleQuestions && in.ShuffleChoices == x.ShuffleChoices
+	switch state {
+	case Scheduled:
+		if err := window(opens, closes, now); err != nil {
+			return err
+		}
+	case Open:
+		if !rules {
+			return locked(state)
+		}
+		if !sameTime(closes, x.ClosesAt) {
+			if err := window(opens, closes, now); err != nil {
+				return err
+			}
+		}
+	case Closed:
+		if !rules || !sameTime(closes, x.ClosesAt) {
+			return locked(state)
+		}
+	}
+	var changed []string
+	add := func(diff bool, name string) {
+		if diff {
+			changed = append(changed, name)
+		}
+	}
+	add(t != x.Title, "title")
+	add(!sameID(in.CategoryID, x.CategoryID), "category")
+	add(!sameTime(opens, x.OpensAt) || !sameTime(closes, x.ClosesAt), "window")
+	add(!rules, "rules")
+	if len(changed) > 0 {
+		if err := q.UpdateQuizSettings(ctx, dbq.UpdateQuizSettingsParams{ID: qid, ClassID: c.ID, OrgID: c.OrgID, Title: t, CategoryID: in.CategoryID,
+			OpensAt: opens, ClosesAt: closes, TimeLimitS: limit, MaxAttempts: in.MaxAttempts, ScoringPolicy: in.ScoringPolicy, Navigation: in.Navigation,
+			ShuffleQuestions: in.ShuffleQuestions, ShuffleChoices: in.ShuffleChoices}); err != nil {
+			return err
+		}
+		if err := audit.Org(ctx, q, a, c.OrgID, "quiz.updated", "assessment", qid, map[string]any{"changed": changed}); err != nil {
+			return err
+		}
+	}
+	return s.answer(w, r, a, q, c, qid, http.StatusOK)
+}
+
+// setItems answers PUT /app/classes/{id}/quizzes/{qid}/items {items:
+// [{question_id, points}]}: the quiz's questions, in that order: 200 {quiz}.
+// Each is a question of the class's course, once. Only while the quiz is a
+// draft or scheduled (409 quiz_locked); a scheduled quiz keeps at least one.
+func (s *Service) setItems(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	var in struct {
+		Items []struct {
+			QuestionID uuid.UUID `json:"question_id"`
+			Points     float64   `json:"points"`
+		} `json:"items"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	if len(in.Items) > MaxItems {
+		return httpx.BadRequest("too_many_items", "a quiz has at most 100 questions")
+	}
+	ids := make([]uuid.UUID, 0, len(in.Items))
+	points := make([]float64, 0, len(in.Items))
+	for _, it := range in.Items {
+		c := math.Round(it.Points * 100)
+		if math.Abs(it.Points*100-c) > 1e-6 || c < 1 || c > 100*100 {
+			return httpx.BadRequest("invalid_points", "points are more than 0 and at most 100, with two decimals at most")
+		}
+		if slices.Contains(ids, it.QuestionID) {
+			return httpx.BadRequest("invalid_items", "a question is in a quiz once")
+		}
+		ids = append(ids, it.QuestionID)
+		points = append(points, c/100)
+	}
+	c, qid, err := target(r, a, q, true)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	if _, err := q.LockQuiz(ctx, dbq.LockQuizParams{ID: qid, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+		return noRows(err)
+	}
+	x, err := q.GetQuiz(ctx, dbq.GetQuizParams{ID: qid, ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return noRows(err)
+	}
+	switch state := Effective(x.State, x.OpensAt, x.ClosesAt, s.now()); {
+	case state == Open || state == Closed:
+		return locked(state)
+	case state == Scheduled && len(ids) == 0:
+		return httpx.Conflict("no_questions", "a published quiz keeps at least one question")
+	}
+	if err := q.DeleteQuizItems(ctx, dbq.DeleteQuizItemsParams{AssessmentID: qid, OrgID: c.OrgID}); err != nil {
+		return err
+	}
+	if len(ids) > 0 {
+		n, err := q.InsertQuizItems(ctx, dbq.InsertQuizItemsParams{AssessmentID: qid, OrgID: c.OrgID, ClassID: c.ID, QuestionIds: ids, Points: points,
+			CourseID: c.CourseID, OwnerID: a.AccountID})
+		if err != nil {
+			return err
+		}
+		if int(n) != len(ids) {
+			return httpx.BadRequest("invalid_items", "every question is one of the bank of the class's course")
+		}
+	}
+	if err := q.SetQuizMaxPoints(ctx, dbq.SetQuizMaxPointsParams{ID: qid, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+		return err
+	}
+	if err := audit.Org(ctx, q, a, c.OrgID, "quiz.items_set", "assessment", qid, map[string]any{"questions": len(ids)}); err != nil {
+		return err
+	}
+	return s.answer(w, r, a, q, c, qid, http.StatusOK)
+}
+
+// transition answers POST …/publish, …/unpublish and …/close: 200 {quiz}.
+//   - publish: a draft with at least one question (409 no_questions) and a
+//     window ending in the future (400 invalid_window) becomes scheduled, or
+//     open at once when its window has begun.
+//   - unpublish: a scheduled quiz goes back to draft.
+//   - close: an open quiz closes now.
+func (s *Service) transition(action string) handler {
+	return func(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+		c, qid, err := target(r, a, q, true)
+		if err != nil {
+			return err
+		}
+		ctx := r.Context()
+		if _, err := q.LockQuiz(ctx, dbq.LockQuizParams{ID: qid, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+			return noRows(err)
+		}
+		x, err := q.GetQuiz(ctx, dbq.GetQuizParams{ID: qid, ClassID: c.ID, OrgID: c.OrgID})
+		if err != nil {
+			return noRows(err)
+		}
+		now := s.now()
+		state := Effective(x.State, x.OpensAt, x.ClosesAt, now)
+		p := dbq.SetQuizStateParams{ID: qid, ClassID: c.ID, OrgID: c.OrgID, PublishedAt: x.PublishedAt}
+		switch action {
+		case "publish":
+			if state != Draft {
+				return httpx.Conflict("already_published", "the quiz is already published")
+			}
+			n, err := q.CountQuizItems(ctx, dbq.CountQuizItemsParams{AssessmentID: qid, OrgID: c.OrgID})
+			if err != nil {
+				return err
+			}
+			if n == 0 {
+				return httpx.Conflict("no_questions", "a quiz needs at least one question to be published")
+			}
+			if err := window(x.OpensAt, x.ClosesAt, now); err != nil {
+				return err
+			}
+			p.State, p.PublishedAt = Scheduled, &now
+		case "unpublish":
+			if state != Scheduled {
+				return locked(state)
+			}
+			p.State, p.PublishedAt = Draft, nil
+		case "close":
+			if state != Open {
+				return httpx.Conflict("not_open", "only an open quiz can be closed")
+			}
+			p.State, p.ClosesAt = Closed, &now
+		}
+		if err := q.SetQuizState(ctx, p); err != nil {
+			return err
+		}
+		if err := audit.Org(ctx, q, a, c.OrgID, "quiz."+action, "assessment", qid, nil); err != nil {
+			return err
+		}
+		return s.answer(w, r, a, q, c, qid, http.StatusOK)
+	}
+}
+
+// delete answers DELETE /app/classes/{id}/quizzes/{qid}: 204, a draft or a
+// scheduled quiz only (409 quiz_locked): once open, students may have
+// answered.
+func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	c, qid, err := target(r, a, q, true)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	if _, err := q.LockQuiz(ctx, dbq.LockQuizParams{ID: qid, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+		return noRows(err)
+	}
+	x, err := q.GetQuiz(ctx, dbq.GetQuizParams{ID: qid, ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return noRows(err)
+	}
+	if state := Effective(x.State, x.OpensAt, x.ClosesAt, s.now()); state == Open || state == Closed {
+		return locked(state)
+	}
+	if n, err := q.DeleteQuiz(ctx, dbq.DeleteQuizParams{ID: qid, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+		return err
+	} else if n == 0 {
+		return httpx.NotFound("not_found")
+	}
+	if err := audit.Org(ctx, q, a, c.OrgID, "quiz.deleted", "assessment", qid, map[string]any{"class": c.ID}); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+// setExtension answers PUT …/extensions/{memberId} {minutes}: 200 {quiz}.
+// minutes of extra time for one active student of the class, 1 to 480; 0
+// takes the extension away. Until the quiz is closed (409 quiz_locked).
+func (s *Service) setExtension(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	var in struct {
+		Minutes int32 `json:"minutes"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	if in.Minutes < 0 || in.Minutes > MaxExtensionMinutes {
+		return httpx.BadRequest("invalid_extension", "an extension is 1 to 480 minutes (0 removes it)")
+	}
+	mid, err := pathID(r, "memberId")
+	if err != nil {
+		return err
+	}
+	c, qid, err := target(r, a, q, true)
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	if _, err := q.LockQuiz(ctx, dbq.LockQuizParams{ID: qid, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+		return noRows(err)
+	}
+	x, err := q.GetQuiz(ctx, dbq.GetQuizParams{ID: qid, ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return noRows(err)
+	}
+	if state := Effective(x.State, x.OpensAt, x.ClosesAt, s.now()); state == Closed {
+		return locked(state)
+	}
+	if in.Minutes == 0 {
+		if n, err := q.DeleteQuizExtension(ctx, dbq.DeleteQuizExtensionParams{AssessmentID: qid, OrgID: c.OrgID, MemberID: mid}); err != nil {
+			return err
+		} else if n == 0 {
+			return s.answer(w, r, a, q, c, qid, http.StatusOK)
+		}
+	} else {
+		ok, err := q.ActiveClassMember(ctx, dbq.ActiveClassMemberParams{ID: mid, ClassID: c.ID, OrgID: c.OrgID})
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return httpx.NotFound("not_found")
+		}
+		if err := q.UpsertQuizExtension(ctx, dbq.UpsertQuizExtensionParams{AssessmentID: qid, OrgID: c.OrgID, ClassID: c.ID, MemberID: mid,
+			ExtensionS: in.Minutes * 60, UpdatedBy: a.AccountID}); err != nil {
+			return err
+		}
+	}
+	if err := audit.Org(ctx, q, a, c.OrgID, "quiz.extension_set", "assessment", qid, map[string]any{"member": mid, "minutes": in.Minutes}); err != nil {
+		return err
+	}
+	return s.answer(w, r, a, q, c, qid, http.StatusOK)
+}

@@ -2,6 +2,7 @@ package courses
 
 import (
 	"encoding/json"
+	"errors"
 	"math/big"
 	"net/http"
 	"slices"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/jadliaissam/kourassa/backend/internal/audit"
@@ -373,6 +375,11 @@ func (s *Service) deleteQuestion(w http.ResponseWriter, r *http.Request, a auth.
 		return notFoundIfNoRows(err)
 	}
 	if n, err := q.DeleteQuestion(ctx, dbq.DeleteQuestionParams{ID: qid, CourseID: c.ID, OwnerID: a.AccountID}); err != nil {
+		// A quiz uses it (M3-T05), in any of the professor's classes and
+		// orgs: the foreign key refuses, whatever this scope can see.
+		if pe := new(pgconn.PgError); errors.As(err, &pe) && pe.Code == "23503" {
+			return httpx.Conflict("question_in_use", "a quiz uses this question: take it out of the quiz first")
+		}
 		return err
 	} else if n == 0 {
 		return httpx.NotFound("not_found")
