@@ -185,6 +185,7 @@ export const QUESTION_ERRORS: Partial<Record<string, MessageKey>> = {
   question_in_use: 'questions.error.inUse',
   quiz_locked: 'quizzes.error.locked',
   no_questions: 'quizzes.error.noQuestions',
+  class_read_only: 'class.error.readOnly',
 }
 
 /** "Tris, Chapitre 1" as tags: trimmed, each once (whatever the case). */
