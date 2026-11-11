@@ -20,6 +20,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/datarights"
 	"github.com/jadliaissam/kourassa/backend/internal/feedback"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
+	"github.com/jadliaissam/kourassa/backend/internal/grading"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/invites"
 	"github.com/jadliaissam/kourassa/backend/internal/materials"
@@ -61,6 +62,8 @@ type Services struct {
 	DataRights    *datarights.Service
 	Contact       *contact.Service
 	Materials     *materials.Service
+	// Grading serves a class's grade categories and grading rules (M3-T04).
+	Grading *grading.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -132,6 +135,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Materials != nil {
 		svc.Materials.Routes(reg)
+	}
+	if svc.Grading != nil {
+		svc.Grading.Routes(reg)
 	}
 	if svc.Roster != nil {
 		svc.Roster.Routes(reg)

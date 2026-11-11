@@ -257,6 +257,17 @@ type File struct {
 	CreatedAt  time.Time
 }
 
+type GradeCategory struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	ClassID   uuid.UUID
+	Name      string
+	Weight    pgtype.Numeric
+	Position  int32
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
 type IdentityReview struct {
 	ID                 uuid.UUID
 	OrgID              uuid.UUID

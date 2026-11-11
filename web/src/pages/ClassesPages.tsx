@@ -43,6 +43,7 @@ import { statsQuery } from '../workspace/attendance-api'
 import { StudentsTab } from './ClassStudents'
 import { JoinQueue } from './JoinQueue'
 import { MaterialsTab } from './ClassMaterials'
+import { GradesTab } from './ClassGrades'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { myOrgsQuery } from '../workspace/workspace-api'
 
@@ -323,6 +324,8 @@ export function ClassPage() {
                   <AttendanceTab key={cls.data.id} cls={cls.data} />
                 ) : id === 'materials' ? (
                   <MaterialsTab key={cls.data.id} classId={cls.data.id} readOnly={cls.data.archived_at !== null} />
+                ) : id === 'grades' ? (
+                  <GradesTab key={cls.data.id} classId={cls.data.id} readOnly={cls.data.archived_at !== null} />
                 ) : (
                   <div data-testid={`class-${id}-card`} className="rounded-2xl border border-border bg-surface shadow-sm">
                     <EmptyState testId={`class-${id}-empty`} icon="inbox" title={t(`class.tab.${id}`)} description={t('class.tabSoon')} />

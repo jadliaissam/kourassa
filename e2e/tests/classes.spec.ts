@@ -49,6 +49,27 @@ test('a professor creates a class, edits it, regenerates its join code and runs 
   await prof.getByTestId('class-join-confirm-submit').click()
   await expect(code).not.toHaveText(before!)
 
+  // M3-T04: grade categories with relative weights, and the grading rules.
+  await prof.getByTestId('class-tabs-tab-grades').click()
+  await expect(prof.getByTestId('grading-categories-empty')).toBeVisible()
+  for (const [name, weight] of [['Contrôle continu', '40'], ['Examen', '60']] as const) {
+    await prof.getByTestId('grading-category-add-name').fill(name)
+    await prof.getByTestId('grading-category-add-weight').fill(weight)
+    await prof.getByTestId('grading-category-add-submit').click()
+    await expect(prof.locator('[data-testid^="grading-category-"][data-testid$="-label"]', { hasText: name })).toBeVisible()
+  }
+  const shares = prof.locator('[data-testid^="grading-category-"][data-testid$="-share"]')
+  await expect(shares).toHaveText(['40 %', '60 %'])
+  await expect(prof.getByTestId('grading-pass-mark')).toHaveValue('10')
+  await prof.getByTestId('grading-rounding').selectOption('0.5')
+  await prof.getByTestId('grading-rattrapage').selectOption('replace_exam')
+  await prof.getByTestId('grading-rules-save').click()
+  await expect(prof.getByTestId('grading-rules-save')).toBeDisabled()
+  await prof.reload()
+  await expect(prof.getByTestId('grading-rounding')).toHaveValue('0.5')
+  await expect(prof.getByTestId('grading-rattrapage')).toHaveValue('replace_exam')
+  await expect(shares).toHaveText(['40 %', '60 %'])
+
   await prof.getByTestId('class-tabs-tab-students').click()
   await expect(prof).toHaveURL(/tab=students$/)
   await expect(prof.getByTestId('students-empty')).toBeVisible()
