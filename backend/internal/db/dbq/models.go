@@ -97,6 +97,32 @@ type AssessmentItem struct {
 	Position     int32
 }
 
+type Attempt struct {
+	ID           uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	AttemptNo    int32
+	StartedAt    time.Time
+	DeadlineAt   time.Time
+	ExtensionS   int32
+	State        string
+	SubmittedAt  *time.Time
+	Score        pgtype.Numeric
+	DeviceLog    []byte
+	CreatedAt    time.Time
+}
+
+type AttemptQuestion struct {
+	AttemptID  uuid.UUID
+	OrgID      uuid.UUID
+	Position   int32
+	QuestionID uuid.UUID
+	Points     pgtype.Numeric
+	Snapshot   []byte
+}
+
 type AttendanceRecord struct {
 	SessionID        uuid.UUID
 	MemberID         uuid.UUID

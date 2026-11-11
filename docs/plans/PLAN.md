@@ -1398,3 +1398,4 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 - M3-T05 built (quiz builder: questions from the course's bank, settings, states, extensions), reviewed (blocking: worktree links committed, a quiz closed by hand could not be renamed; fixed with should-fix items), merged into the local `main`.
 - **User:** "stop when you finish current task". **Decision:** work stops after M3-T05; next is M3-T05a (retire questions), then M3-T06.
 - **User:** "do next task and stop after". M3-T05a built (retire and restore, the quizzes using a question, taking it out of a quiz not yet open), reviewed, merged into the local `main`; work stops. Next: M3-T06.
+- **User:** "continue". M3-T06 built (start or resume, the snapshot in the attempt's order, the deadline, the device log), reviewed, merged into the local `main`. Next: M3-T07 (the student's quiz screen).

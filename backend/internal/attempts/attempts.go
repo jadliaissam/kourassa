@@ -1,0 +1,355 @@
+// Package attempts is the quiz attempt engine (M3-T06): a student starts an
+// attempt (or resumes the one in progress) within the quiz's window and
+// attempts, with their own copy of the questions in this attempt's order and
+// a deadline; reading an attempt gives its state and the server's time,
+// never a key. Answers come with M3-T08, scoring with M3-T09. Spec:
+// docs/specs/attempts.md.
+package attempts
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"math/rand/v2"
+	"net/http"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/classes"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/questions"
+)
+
+// The states of an attempt.
+const (
+	InProgress = "in_progress"
+	Submitted  = "submitted"
+	Scored     = "scored"
+)
+
+// DeviceHeader is the header a client may send with its own device id (a
+// random id kept in its storage); with the user agent, it tells devices
+// apart in the attempt's device log.
+const DeviceHeader = "X-Kourassa-Device"
+
+const maxDeviceLog = 50
+
+// Deadline is an attempt's deadline (ROADMAP "Formulas"): the time limit
+// counts from the start, the window's close caps it, and the student's
+// extension comes after both, so it may pass the close. No time limit: the
+// close, plus the extension.
+func Deadline(start time.Time, limitS *int32, closes time.Time, extensionS int32) time.Time {
+	end := closes
+	if limitS != nil {
+		if byLimit := start.Add(time.Duration(*limitS) * time.Second); byLimit.Before(end) {
+			end = byLimit
+		}
+	}
+	return end.Add(time.Duration(extensionS) * time.Second)
+}
+
+// LatestStart is the last instant an attempt may start: the close, plus the
+// student's extension (ROADMAP issue 9).
+func LatestStart(closes time.Time, extensionS int32) time.Time {
+	return closes.Add(time.Duration(extensionS) * time.Second)
+}
+
+// Service serves the attempt routes on the request pool.
+type Service struct {
+	pool *pgxpool.Pool
+	now  func() time.Time
+	rand *rand.Rand
+}
+
+// New returns a Service.
+func New(pool *pgxpool.Pool) *Service {
+	return &Service{pool: pool, now: time.Now, rand: rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))}
+}
+
+// WithClock replaces the clock (tests).
+func (s *Service) WithClock(now func() time.Time) *Service {
+	s.now = now
+	return s
+}
+
+// WithSeed makes the shuffles repeatable (tests).
+func (s *Service) WithSeed(a, b uint64) *Service {
+	s.rand = rand.New(rand.NewPCG(a, b))
+	return s
+}
+
+// Routes registers the student's attempt routes.
+func (s *Service) Routes(reg *authz.Registry) {
+	reg.Handle("POST /app/me/classes/{id}/quizzes/{qid}/attempts", authz.Student, s.run(authz.Create, s.start))
+	reg.Handle("GET /app/attempts/{id}", authz.Student, s.run(authz.Read, s.get))
+}
+
+type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error
+
+// run checks the actor against the org's data, then runs h in its scope. A
+// read still writes the device log, so its transaction is read-only only
+// while impersonating (when nothing is written).
+func (s *Service) run(act authz.Action, h handler) httpx.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		a, _ := auth.ActorFrom(r.Context())
+		if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, act); err != nil {
+			return err
+		}
+		return db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error { return h(w, r, a, dbq.New(tx)) })
+	}
+}
+
+// Question is one question of an attempt as the student reads it: the
+// prompt, and the choices or the words in this attempt's order; never the
+// key.
+type Question struct {
+	QuestionID uuid.UUID          `json:"question_id"`
+	Position   int32              `json:"position"`
+	Kind       string             `json:"kind"`
+	PromptMD   string             `json:"prompt_md"`
+	Points     float64            `json:"points"`
+	Choices    []questions.Choice `json:"choices,omitempty"`
+	Blanks     int                `json:"blanks,omitempty"`
+	Words      []questions.Choice `json:"words,omitempty"`
+}
+
+// Attempt is an attempt as its student reads it. ServerTime lets the timer
+// follow the server's clock, not the phone's.
+type Attempt struct {
+	ID          uuid.UUID  `json:"id"`
+	QuizID      uuid.UUID  `json:"quiz_id"`
+	ClassID     uuid.UUID  `json:"class_id"`
+	Title       string     `json:"title"`
+	AttemptNo   int32      `json:"attempt_no"`
+	MaxAttempts int32      `json:"max_attempts"`
+	State       string     `json:"state"`
+	Navigation  string     `json:"navigation"`
+	StartedAt   time.Time  `json:"started_at"`
+	DeadlineAt  time.Time  `json:"deadline_at"`
+	SubmittedAt *time.Time `json:"submitted_at"`
+	ServerTime  time.Time  `json:"server_time"`
+	Questions   []Question `json:"questions"`
+}
+
+// snapshot is what attempt_questions keeps of a question: enough to show
+// it and to grade it, whatever happens to the bank afterwards.
+type snapshot struct {
+	Kind     string         `json:"kind"`
+	PromptMD string         `json:"prompt_md"`
+	Data     questions.Data `json:"data"`
+	Key      questions.Key  `json:"key"`
+}
+
+func pathID(r *http.Request, name string) (uuid.UUID, error) {
+	id, err := uuid.Parse(r.PathValue(name))
+	if err != nil {
+		return uuid.Nil, httpx.NotFound("not_found")
+	}
+	return id, nil
+}
+
+// fingerprint tells devices apart: the user agent and the client's own
+// device id, hashed (nothing personal is kept).
+func fingerprint(r *http.Request) string {
+	sum := sha256.Sum256([]byte(r.UserAgent() + "\x00" + r.Header.Get(DeviceHeader)))
+	return hex.EncodeToString(sum[:8])
+}
+
+type deviceEntry struct {
+	At time.Time `json:"at"`
+	FP string    `json:"fp"`
+}
+
+// logDevice appends this request's device to log when it is not the last
+// one there (keeping the last maxDeviceLog), and says whether log changed.
+func logDevice(raw []byte, fp string, at time.Time) ([]byte, bool, error) {
+	var log []deviceEntry
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &log); err != nil {
+			log = nil
+		}
+	}
+	if n := len(log); n > 0 && log[n-1].FP == fp {
+		return raw, false, nil
+	}
+	log = append(log, deviceEntry{At: at, FP: fp})
+	if len(log) > maxDeviceLog {
+		log = log[len(log)-maxDeviceLog:]
+	}
+	out, err := json.Marshal(log)
+	return out, true, err
+}
+
+// start answers POST /app/me/classes/{id}/quizzes/{qid}/attempts: the
+// attempt in progress (200), or a new one (201). An active member of the
+// class only (404 otherwise, and for a draft); 409 class_read_only,
+// quiz_not_open (before the window), quiz_closed (past the close plus the
+// student's extension), no_attempts_left.
+func (s *Service) start(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	cid, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	qid, err := pathID(r, "qid")
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	org := a.ActiveOrgID
+	x, err := q.AttemptContext(ctx, dbq.AttemptContextParams{ID: qid, ClassID: cid, OrgID: org, AccountID: a.AccountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.NotFound("not_found")
+	} else if err != nil {
+		return err
+	}
+	if x.MemberID == nil || x.MemberStatus != "active" || x.State == "draft" || x.OpensAt == nil || x.ClosesAt == nil {
+		return httpx.NotFound("not_found")
+	}
+	if reason := classes.ReadOnlyReason(dbq.Class{ArchivedAt: x.ClassArchivedAt}, dbq.Org{ArchivedAt: x.OrgArchivedAt}, x.OwnerStatus); reason != "" {
+		return classes.ErrReadOnly(reason)
+	}
+	member := *x.MemberID
+	if err := q.LockAttemptStart(ctx, qid.String()+member.String()); err != nil {
+		return err
+	}
+	now := s.now()
+	past, err := q.MemberAttempts(ctx, dbq.MemberAttemptsParams{AssessmentID: qid, MemberID: member, OrgID: org})
+	if err != nil {
+		return err
+	}
+	for _, p := range past {
+		if p.State != InProgress {
+			continue
+		}
+		if p.DeadlineAt.After(now) {
+			// Resume: the same attempt, in the same order.
+			return s.answer(w, r, a, q, p.ID, http.StatusOK)
+		}
+		if err := q.SubmitExpiredAttempt(ctx, dbq.SubmitExpiredAttemptParams{ID: p.ID, OrgID: org, Now: now}); err != nil {
+			return err
+		}
+	}
+	if now.Before(*x.OpensAt) {
+		return httpx.Conflict("quiz_not_open", "the quiz has not opened yet")
+	}
+	if !now.Before(LatestStart(*x.ClosesAt, x.ExtensionS)) {
+		return httpx.Conflict("quiz_closed", "the quiz is closed")
+	}
+	if len(past) >= int(x.MaxAttempts) {
+		return httpx.Conflict("no_attempts_left", "every attempt of this quiz has been used")
+	}
+	items, err := q.SnapshotQuestions(ctx, dbq.SnapshotQuestionsParams{QuizID: qid, OrgID: org, AccountID: a.AccountID})
+	if err != nil {
+		return err
+	}
+	if len(items) == 0 {
+		return httpx.Conflict("no_questions", "the quiz has no questions")
+	}
+	order := make([]int, len(items))
+	for i := range order {
+		order[i] = i
+	}
+	if x.ShuffleQuestions {
+		s.rand.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
+	}
+	ids := make([]uuid.UUID, 0, len(items))
+	points := make([]float64, 0, len(items))
+	snaps := make([][]byte, 0, len(items))
+	for _, i := range order {
+		it := items[i]
+		var sn snapshot
+		sn.Kind, sn.PromptMD = it.Kind, it.PromptMd
+		if err := json.Unmarshal(it.Data, &sn.Data); err != nil {
+			return err
+		}
+		if err := json.Unmarshal(it.AnswerKey, &sn.Key); err != nil {
+			return err
+		}
+		if x.ShuffleChoices {
+			s.rand.Shuffle(len(sn.Data.Choices), func(i, j int) { sn.Data.Choices[i], sn.Data.Choices[j] = sn.Data.Choices[j], sn.Data.Choices[i] })
+			s.rand.Shuffle(len(sn.Data.Words), func(i, j int) { sn.Data.Words[i], sn.Data.Words[j] = sn.Data.Words[j], sn.Data.Words[i] })
+		}
+		raw, err := json.Marshal(sn)
+		if err != nil {
+			return err
+		}
+		ids = append(ids, it.QuestionID)
+		points = append(points, it.Points)
+		snaps = append(snaps, raw)
+	}
+	log, _, err := logDevice(nil, fingerprint(r), now)
+	if err != nil {
+		return err
+	}
+	id := db.NewID()
+	if err := q.CreateAttempt(ctx, dbq.CreateAttemptParams{ID: id, OrgID: org, ClassID: cid, AssessmentID: qid, MemberID: member, AttemptNo: int32(len(past) + 1),
+		StartedAt: now, DeadlineAt: Deadline(now, x.TimeLimitS, *x.ClosesAt, x.ExtensionS), ExtensionS: x.ExtensionS, DeviceLog: log}); err != nil {
+		return err
+	}
+	if err := q.InsertAttemptQuestions(ctx, dbq.InsertAttemptQuestionsParams{AttemptID: id, OrgID: org, QuestionIds: ids, Points: points, Snapshots: snaps}); err != nil {
+		return err
+	}
+	return s.answer(w, r, a, q, id, http.StatusCreated)
+}
+
+// get answers GET /app/attempts/{id}: {attempt}, the student's own (404
+// otherwise). The device it is read from joins the attempt's device log
+// (not while impersonating: nothing is written then).
+func (s *Service) get(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	id, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	return s.answer(w, r, a, q, id, http.StatusOK)
+}
+
+// answer writes {attempt}, logging the device first.
+func (s *Service) answer(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries, id uuid.UUID, status int) error {
+	ctx := r.Context()
+	t, err := q.GetMyAttempt(ctx, dbq.GetMyAttemptParams{ID: id, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.NotFound("not_found")
+	} else if err != nil {
+		return err
+	}
+	now := s.now()
+	if !a.Impersonating() {
+		if log, changed, err := logDevice(t.DeviceLog, fingerprint(r), now); err != nil {
+			return err
+		} else if changed {
+			if err := q.SetAttemptDeviceLog(ctx, dbq.SetAttemptDeviceLogParams{ID: t.ID, OrgID: a.ActiveOrgID, DeviceLog: log}); err != nil {
+				return err
+			}
+		}
+	}
+	rows, err := q.AttemptQuestions(ctx, dbq.AttemptQuestionsParams{AttemptID: t.ID, OrgID: a.ActiveOrgID})
+	if err != nil {
+		return err
+	}
+	out := Attempt{ID: t.ID, QuizID: t.AssessmentID, ClassID: t.ClassID, Title: t.Title, AttemptNo: t.AttemptNo, MaxAttempts: t.MaxAttempts, State: t.State,
+		Navigation: t.Navigation, StartedAt: t.StartedAt, DeadlineAt: t.DeadlineAt, SubmittedAt: t.SubmittedAt, ServerTime: now, Questions: make([]Question, 0, len(rows))}
+	for _, x := range rows {
+		var sn snapshot
+		if err := json.Unmarshal(x.Snapshot, &sn); err != nil {
+			return err
+		}
+		v := Question{QuestionID: x.QuestionID, Position: x.Position, Kind: sn.Kind, PromptMD: sn.PromptMD, Points: x.Points}
+		switch sn.Kind {
+		case questions.Single, questions.Multiple:
+			v.Choices = sn.Data.Choices
+		case questions.WordBag:
+			v.Blanks, v.Words = sn.Data.Blanks, sn.Data.Words
+		}
+		out.Questions = append(out.Questions, v)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, status, map[string]Attempt{"attempt": out})
+}

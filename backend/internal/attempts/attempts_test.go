@@ -1,0 +1,489 @@
+package attempts_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jadliaissam/kourassa/backend/internal/attempts"
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
+	"github.com/jadliaissam/kourassa/backend/internal/config"
+	"github.com/jadliaissam/kourassa/backend/internal/courses"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/quizzes"
+	"github.com/jadliaissam/kourassa/backend/internal/testdb"
+)
+
+func TestMain(m *testing.M) { testdb.Main(m) }
+
+// TestDeadline is the task's acceptance check on the formula
+// deadline = min(start + limit, close) + extension.
+func TestDeadline(t *testing.T) {
+	at := func(h, m int) time.Time { return time.Date(2026, 4, 6, h, m, 0, 0, time.UTC) }
+	limit := func(min int32) *int32 { s := min * 60; return &s }
+	for name, tc := range map[string]struct {
+		start  time.Time
+		limit  *int32
+		closes time.Time
+		ext    int32
+		want   time.Time
+	}{
+		"on time, the limit first":      {at(10, 0), limit(20), at(12, 0), 0, at(10, 20)},
+		"a late start, the close first": {at(11, 50), limit(20), at(12, 0), 0, at(12, 0)},
+		"no limit: the close":           {at(10, 0), nil, at(12, 0), 0, at(12, 0)},
+		"an extension after the limit":  {at(10, 0), limit(20), at(12, 0), 600, at(10, 30)},
+		"an extension past the close":   {at(11, 50), limit(20), at(12, 0), 1800, at(12, 30)},
+		"no limit, an extension":        {at(10, 0), nil, at(12, 0), 900, at(12, 15)},
+		"started in the extension":      {at(12, 10), limit(20), at(12, 0), 1800, at(12, 30)},
+		"the limit ends at the close":   {at(11, 40), limit(20), at(12, 0), 0, at(12, 0)},
+	} {
+		if got := attempts.Deadline(tc.start, tc.limit, tc.closes, tc.ext); !got.Equal(tc.want) {
+			t.Errorf("%s: %s, want %s", name, got.Format("15:04"), tc.want.Format("15:04"))
+		}
+	}
+	if got := attempts.LatestStart(at(12, 0), 1800); !got.Equal(at(12, 30)) {
+		t.Errorf("latest start: %s", got)
+	}
+}
+
+type fixture struct {
+	h     http.Handler
+	owner *pgxpool.Pool
+	api   *pgxpool.Pool
+	w     *authztest.World
+	authn *auth.Service
+	now   *time.Time
+}
+
+func newFixture(t *testing.T) fixture {
+	t.Helper()
+	owner, api := testdb.NewAPI(t)
+	authn := auth.New(config.Default(), api)
+	mux := http.NewServeMux()
+	reg := authz.NewRegistry(mux, authn)
+	now := time.Date(2026, 4, 6, 8, 0, 0, 0, time.UTC) // 09:00 in Casablanca (UTC+1)
+	f := fixture{h: mux, owner: owner, api: api, w: authztest.NewWorld(t, authn, owner), authn: authn, now: &now}
+	clock := func() time.Time { return *f.now }
+	quizzes.New(api).WithClock(clock).Routes(reg)
+	attempts.New(api).WithClock(clock).WithSeed(7, 11).Routes(reg)
+	courses.New(api).Routes(reg)
+	if _, err := owner.Exec(context.Background(), `UPDATE orgs SET timezone = 'Africa/Casablanca'`); err != nil {
+		t.Fatal(err)
+	}
+	return f
+}
+
+func (f fixture) do(method, path, body string, c *http.Cookie, headers ...string) *httptest.ResponseRecorder {
+	return authztest.Request(f.h, method, path, body, c, headers...)
+}
+
+func errCode(rec *httptest.ResponseRecorder) string {
+	var b struct {
+		Error struct{ Code string } `json:"error"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &b)
+	return b.Error.Code
+}
+
+func attempt(t *testing.T, rec *httptest.ResponseRecorder) attempts.Attempt {
+	t.Helper()
+	var v struct {
+		Attempt attempts.Attempt `json:"attempt"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatalf("decode %d %q: %v", rec.Code, rec.Body.String(), err)
+	}
+	return v.Attempt
+}
+
+// world is a class of org A with student A as an active member, a course
+// with four questions (single, multiple, true/false, word bag) and a quiz of
+// them, published 10:00–12:00 local (09:00–11:00 UTC), 20 minutes, 2
+// attempts.
+type world struct {
+	class, member, quiz, course uuid.UUID
+	questions                   []uuid.UUID
+	start                       string // the student's start route
+}
+
+func (f fixture) world(t *testing.T, shuffle bool) world {
+	t.Helper()
+	ctx := context.Background()
+	q := dbq.New(f.owner)
+	prof, org := f.w.A.Professor.ID, f.w.A.Org.ID
+	course, err := q.CreateCourse(ctx, dbq.CreateCourseParams{ID: db.NewID(), OwnerID: prof, Title: "Algo", Language: "fr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	question := func(kind, prompt, data, key string) uuid.UUID {
+		id := db.NewID()
+		if _, err := f.owner.Exec(ctx, `INSERT INTO questions (id, course_id, owner_id, kind, prompt_md, data, answer_key) VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb)`,
+			id, course.ID, prof, kind, prompt, data, key); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	qs := []uuid.UUID{
+		question("single", "Complexité du tri fusion ?", `{"choices":[{"id":"a","text":"O(n)"},{"id":"b","text":"O(n log n)"},{"id":"c","text":"O(n²)"},{"id":"d","text":"O(1)"}]}`, `{"correct":["b"]}`),
+		question("multiple", "Tris stables ?", `{"choices":[{"id":"a","text":"Fusion"},{"id":"b","text":"Rapide"},{"id":"c","text":"Insertion"}],"partial_credit":true}`, `{"correct":["a","c"]}`),
+		question("true_false", "Un tas est complet.", `{}`, `{"value":true}`),
+		question("word_bag", "Le tri [[1]] est en O(n [[2]] n).", `{"blanks":2,"words":[{"id":"w1","text":"bulles"},{"id":"w2","text":"fusion"},{"id":"w3","text":"log"}]}`, `{"blanks":["w2","w3"]}`),
+	}
+	start := time.Date(2025, 9, 1, 0, 0, 0, 0, time.UTC)
+	y, err := q.CreateAcademicYear(ctx, dbq.CreateAcademicYearParams{ID: db.NewID(), OrgID: org, Label: "Y", StartsOn: start, EndsOn: start.AddDate(1, 0, -1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sem, err := q.CreateSemester(ctx, dbq.CreateSemesterParams{ID: db.NewID(), OrgID: org, YearID: y.ID, Label: "S1", StartsOn: start, EndsOn: start.AddDate(0, 4, 0)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cl, err := q.CreateClass(ctx, dbq.CreateClassParams{ID: db.NewID(), OrgID: org, CourseID: course.ID, SemesterID: sem.ID, OwnerID: prof,
+		Title: "L3", JoinCode: "ATABCDEF", DefaultSessionMinutes: 120, DefaultLateAfterMinutes: 10, QrStepSeconds: 20, GradeRelease: "manual"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	member := db.NewID()
+	if _, err := f.owner.Exec(ctx, `INSERT INTO class_members (id, org_id, class_id, account_id, status) VALUES ($1, $2, $3, $4, 'active')`, member, org, cl.ID, f.w.StudentA.ID); err != nil {
+		t.Fatal(err)
+	}
+	root := "/app/classes/" + cl.ID.String() + "/quizzes"
+	var z struct{ Quiz quizzes.Quiz }
+	_ = json.Unmarshal(f.do("POST", root, `{"title":"Quiz 1"}`, f.w.ProfA).Body.Bytes(), &z)
+	one := root + "/" + z.Quiz.ID.String()
+	items := []string{}
+	for i, id := range qs {
+		items = append(items, fmt.Sprintf(`{"question_id":%q,"points":%d}`, id, i+1))
+	}
+	if rec := f.do("PUT", one+"/items", `{"items":[`+strings.Join(items, ",")+`]}`, f.w.ProfA); rec.Code != http.StatusOK {
+		t.Fatal(rec.Body)
+	}
+	if rec := f.do("PUT", one, fmt.Sprintf(`{"title":"Quiz 1","category_id":null,"opens_at":"2026-04-06T10:00","closes_at":"2026-04-06T12:00","time_limit_minutes":20,"max_attempts":2,"scoring_policy":"best","navigation":"free","shuffle_questions":%v,"shuffle_choices":%v}`, shuffle, shuffle), f.w.ProfA); rec.Code != http.StatusOK {
+		t.Fatal(rec.Body)
+	}
+	if rec := f.do("POST", one+"/publish", "", f.w.ProfA); rec.Code != http.StatusOK {
+		t.Fatal(rec.Body)
+	}
+	return world{class: cl.ID, member: member, quiz: z.Quiz.ID, course: course.ID, questions: qs,
+		start: "/app/me/classes/" + cl.ID.String() + "/quizzes/" + z.Quiz.ID.String() + "/attempts"}
+}
+
+func at(h, m int) time.Time { return time.Date(2026, 4, 6, h, m, 0, 0, time.UTC) }
+
+func order(a attempts.Attempt) string {
+	parts := []string{}
+	for _, q := range a.Questions {
+		ids := []string{q.QuestionID.String()[:8]}
+		for _, c := range q.Choices {
+			ids = append(ids, c.ID)
+		}
+		for _, c := range q.Words {
+			ids = append(ids, c.ID)
+		}
+		parts = append(parts, strings.Join(ids, ","))
+	}
+	return strings.Join(parts, "|")
+}
+
+// TestStartAndResume: an attempt starts inside the window with its deadline
+// and its own order; starting again resumes it in the same order (the
+// acceptance check); the student never receives a key; the bank's later
+// edits do not reach it.
+func TestStartAndResume(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	ctx := context.Background()
+	x := f.world(t, true)
+	// Before the window.
+	if rec := f.do("POST", x.start, "", w.StudentAC); rec.Code != http.StatusConflict || errCode(rec) != "quiz_not_open" {
+		t.Fatalf("before the window: %d %s", rec.Code, rec.Body)
+	}
+	*f.now = at(9, 5)
+	rec := f.do("POST", x.start, "", w.StudentAC)
+	a := attempt(t, rec)
+	if rec.Code != http.StatusCreated || a.State != attempts.InProgress || a.AttemptNo != 1 || a.MaxAttempts != 2 || len(a.Questions) != 4 ||
+		!a.StartedAt.Equal(at(9, 5)) || !a.DeadlineAt.Equal(at(9, 25)) || !a.ServerTime.Equal(at(9, 5)) || a.Title != "Quiz 1" {
+		t.Fatalf("start: %d %s", rec.Code, rec.Body)
+	}
+	body := rec.Body.String()
+	for _, leak := range []string{`"correct"`, `"key"`, `"value"`, `"accepted"`, `"partial_credit"`, `"answer_key"`} {
+		if strings.Contains(body, leak) {
+			t.Errorf("the student receives %s: %s", leak, body)
+		}
+	}
+	for _, q := range a.Questions {
+		switch q.Kind {
+		case "single":
+			if len(q.Choices) != 4 || q.Points != 1 {
+				t.Errorf("single: %+v", q)
+			}
+		case "word_bag":
+			if q.Blanks != 2 || len(q.Words) != 3 || q.PromptMD != "Le tri [[1]] est en O(n [[2]] n)." {
+				t.Errorf("word bag: %+v", q)
+			}
+		}
+	}
+	first := order(a)
+	// The shuffles: with this seed, neither the questions nor the choices are in the bank's order.
+	if strings.HasPrefix(first, x.questions[0].String()[:8]+",a,b,c,d") {
+		t.Errorf("not shuffled: %s", first)
+	}
+	// Resume: the same attempt, in the same order, by POST and by GET.
+	*f.now = at(9, 10)
+	rec = f.do("POST", x.start, "", w.StudentAC)
+	if b := attempt(t, rec); rec.Code != http.StatusOK || b.ID != a.ID || order(b) != first || !b.ServerTime.Equal(at(9, 10)) {
+		t.Errorf("resume: %d %s", rec.Code, rec.Body)
+	}
+	rec = f.do("GET", "/app/attempts/"+a.ID.String(), "", w.StudentAC)
+	if b := attempt(t, rec); rec.Code != http.StatusOK || order(b) != first {
+		t.Errorf("get: %d %s", rec.Code, rec.Body)
+	}
+	// The professor edits the question: the attempt keeps its copy.
+	if _, err := f.owner.Exec(ctx, `UPDATE questions SET prompt_md = 'Changé', data = '{"choices":[{"id":"z","text":"Autre"},{"id":"y","text":"Encore"}]}' WHERE id = $1`, x.questions[0]); err != nil {
+		t.Fatal(err)
+	}
+	if b := attempt(t, f.do("GET", "/app/attempts/"+a.ID.String(), "", w.StudentAC)); order(b) != first || strings.Contains(fmt.Sprint(b.Questions), "Changé") {
+		t.Errorf("the bank's edit reached the attempt: %+v", b.Questions)
+	}
+	// Only its student reads it.
+	for name, c := range map[string]*http.Cookie{"a professor": w.ProfA, "the admin": w.AdminC} {
+		if rec := f.do("GET", "/app/attempts/"+a.ID.String(), "", c); rec.Code != http.StatusForbidden {
+			t.Errorf("%s: %d", name, rec.Code)
+		}
+	}
+	if rec := f.do("GET", "/app/attempts/"+uuid.NewString(), "", w.StudentAC); rec.Code != http.StatusNotFound {
+		t.Errorf("unknown attempt: %d", rec.Code)
+	}
+
+	// Past its deadline, the attempt is submitted as it stood when the next one starts.
+	*f.now = at(9, 40)
+	rec = f.do("POST", x.start, "", w.StudentAC)
+	b := attempt(t, rec)
+	if rec.Code != http.StatusCreated || b.AttemptNo != 2 || b.ID == a.ID {
+		t.Fatalf("second attempt: %d %s", rec.Code, rec.Body)
+	}
+	var state string
+	var submitted time.Time
+	_ = f.owner.QueryRow(ctx, `SELECT state, submitted_at FROM attempts WHERE id = $1`, a.ID).Scan(&state, &submitted)
+	if state != attempts.Submitted || !submitted.Equal(at(9, 25)) {
+		t.Errorf("the expired attempt: %s at %s", state, submitted)
+	}
+	// Two attempts used: no third.
+	*f.now = at(10, 10)
+	if rec := f.do("POST", x.start, "", w.StudentAC); rec.Code != http.StatusConflict || errCode(rec) != "no_attempts_left" {
+		t.Errorf("a third attempt: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// TestWindowAndExtension: after the close, no start; an extension lets a
+// student start until close + extension, and carries the deadline past the
+// close. No time limit: the close plus the extension.
+func TestWindowAndExtension(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	ctx := context.Background()
+	x := f.world(t, false)
+	// A second quiz without a time limit, published while its window is ahead.
+	y := f.world2(t)
+	*f.now = at(11, 0) // the close (12:00 local)
+	if rec := f.do("POST", x.start, "", w.StudentAC); rec.Code != http.StatusConflict || errCode(rec) != "quiz_closed" {
+		t.Fatalf("after the close: %d %s", rec.Code, rec.Body)
+	}
+	// An extension is given before or during the quiz (M3-T05), and works after the close.
+	*f.now = at(10, 50)
+	quiz := "/app/classes/" + x.class.String() + "/quizzes/" + x.quiz.String()
+	if rec := f.do("PUT", quiz+"/extensions/"+x.member.String(), `{"minutes":30}`, w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("extension: %d %s", rec.Code, rec.Body)
+	}
+	*f.now = at(11, 10)
+	rec := f.do("POST", x.start, "", w.StudentAC)
+	a := attempt(t, rec)
+	// min(11:10 + 20 min, 11:00) + 30 min = 11:30.
+	if rec.Code != http.StatusCreated || !a.DeadlineAt.Equal(at(11, 30)) {
+		t.Fatalf("start in the extension: %d %s", rec.Code, rec.Body)
+	}
+	var ext int
+	_ = f.owner.QueryRow(ctx, `SELECT extension_s FROM attempts WHERE id = $1`, a.ID).Scan(&ext)
+	if ext != 1800 {
+		t.Errorf("extension kept on the attempt: %d", ext)
+	}
+	// Without a time limit: the close plus the extension.
+	*f.now = at(9, 30)
+	if b := attempt(t, f.do("POST", y, "", w.StudentAC)); !b.DeadlineAt.Equal(at(10, 0)) {
+		t.Errorf("no limit: %s", b.DeadlineAt)
+	}
+	// With the questions in the quiz's order and the choices as stored.
+	if b := attempt(t, f.do("POST", x.start, "", w.StudentAC)); b.Questions[0].QuestionID != x.questions[0] || b.Questions[0].Choices[0].ID != "a" {
+		t.Errorf("shuffles off: %s", order(b))
+	}
+}
+
+// world2 is a second quiz of the same class, with no time limit, 09:00–11:00
+// local (08:00–10:00 UTC): its start route.
+func (f fixture) world2(t *testing.T) string {
+	t.Helper()
+	var class string
+	_ = f.owner.QueryRow(context.Background(), `SELECT id::text FROM classes ORDER BY created_at DESC LIMIT 1`).Scan(&class)
+	var question string
+	_ = f.owner.QueryRow(context.Background(), `SELECT id::text FROM questions WHERE kind = 'true_false' LIMIT 1`).Scan(&question)
+	root := "/app/classes/" + class + "/quizzes"
+	var z struct{ Quiz quizzes.Quiz }
+	_ = json.Unmarshal(f.do("POST", root, `{"title":"Sans limite"}`, f.w.ProfA).Body.Bytes(), &z)
+	one := root + "/" + z.Quiz.ID.String()
+	f.do("PUT", one+"/items", fmt.Sprintf(`{"items":[{"question_id":%q,"points":1}]}`, question), f.w.ProfA)
+	f.do("PUT", one, `{"title":"Sans limite","category_id":null,"opens_at":"2026-04-06T09:00","closes_at":"2026-04-06T11:00","time_limit_minutes":null,"max_attempts":1,"scoring_policy":"best","navigation":"free","shuffle_questions":true,"shuffle_choices":true}`, f.w.ProfA)
+	if rec := f.do("POST", one+"/publish", "", f.w.ProfA); rec.Code != http.StatusOK {
+		t.Fatal(rec.Body)
+	}
+	return "/app/me/classes/" + class + "/quizzes/" + z.Quiz.ID.String() + "/attempts"
+}
+
+// TestStartRefused: a draft, a pending or removed member, a read-only class,
+// another class's route; an impersonation reads but never starts or writes.
+func TestStartRefused(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	ctx := context.Background()
+	x := f.world(t, true)
+	*f.now = at(9, 5)
+	// Another class's route.
+	wrong := "/app/me/classes/" + uuid.NewString() + "/quizzes/" + x.quiz.String() + "/attempts"
+	if rec := f.do("POST", wrong, "", w.StudentAC); rec.Code != http.StatusNotFound {
+		t.Errorf("another class: %d", rec.Code)
+	}
+	// A professor cannot start; nor a student of another org.
+	if rec := f.do("POST", x.start, "", w.ProfA); rec.Code != http.StatusForbidden {
+		t.Errorf("a professor: %d", rec.Code)
+	}
+	// A pending member.
+	if _, err := f.owner.Exec(ctx, `UPDATE class_members SET status = 'pending' WHERE id = $1`, x.member); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.do("POST", x.start, "", w.StudentAC); rec.Code != http.StatusNotFound {
+		t.Errorf("a pending member: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE class_members SET status = 'active' WHERE id = $1`, x.member); err != nil {
+		t.Fatal(err)
+	}
+	// An impersonation: no start; a read writes nothing.
+	imp := "imp-student-" + uuid.NewString()
+	if _, err := f.owner.Exec(ctx, `INSERT INTO sessions (id, account_id, token_hash, expires_at, active_org_id, impersonator_id, impersonation_reason)
+		VALUES ($1, $2, sha256($3::bytea), now() + interval '1 hour', $4, $5, 'test')`, db.NewID(), w.StudentA.ID, imp, w.A.Org.ID, w.Admin.ID); err != nil {
+		t.Fatal(err)
+	}
+	impC := &http.Cookie{Name: auth.CookieName, Value: imp}
+	if rec := f.do("POST", x.start, "", impC); rec.Code != http.StatusForbidden || errCode(rec) != "read_only_impersonation" {
+		t.Errorf("an impersonation starts: %d %s", rec.Code, rec.Body)
+	}
+	a := attempt(t, f.do("POST", x.start, "", w.StudentAC, "User-Agent", "phone"))
+	var before string
+	_ = f.owner.QueryRow(ctx, `SELECT device_log::text FROM attempts WHERE id = $1`, a.ID).Scan(&before)
+	if rec := f.do("GET", "/app/attempts/"+a.ID.String(), "", impC, "User-Agent", "admin laptop"); rec.Code != http.StatusOK {
+		t.Errorf("an impersonation reads: %d %s", rec.Code, rec.Body)
+	}
+	var after string
+	_ = f.owner.QueryRow(ctx, `SELECT device_log::text FROM attempts WHERE id = $1`, a.ID).Scan(&after)
+	if after != before {
+		t.Errorf("an impersonation wrote the device log: %s", after)
+	}
+	// A read-only class reads its attempt and refuses a start.
+	if _, err := f.owner.Exec(ctx, `UPDATE attempts SET state = 'submitted', submitted_at = now() WHERE id = $1`, a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE classes SET archived_at = now(), purge_at = now() + interval '1 year' WHERE id = $1`, x.class); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.do("POST", x.start, "", w.StudentAC); rec.Code != http.StatusConflict || errCode(rec) != "class_read_only" {
+		t.Errorf("a read-only class: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("GET", "/app/attempts/"+a.ID.String(), "", w.StudentAC); rec.Code != http.StatusOK {
+		t.Errorf("read in a read-only class: %d", rec.Code)
+	}
+	// A draft quiz is not there for students.
+	if _, err := f.owner.Exec(ctx, `UPDATE classes SET archived_at = NULL, purge_at = NULL WHERE id = $1`, x.class); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE assessments SET state = 'draft', published_at = NULL WHERE id = $1`, x.quiz); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.do("POST", x.start, "", w.StudentAC); rec.Code != http.StatusNotFound {
+		t.Errorf("a draft: %d %s", rec.Code, rec.Body)
+	}
+	// The snapshot's definer answers only for its own account.
+	var n int
+	if err := db.InTx(ctx, f.api, db.Scope{AccountID: w.B.Professor.ID, OrgID: w.A.Org.ID, Role: db.RoleProfessor}, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM app_attempt_questions($1, $2, $3)`, x.quiz, w.A.Org.ID, w.StudentA.ID).Scan(&n)
+	}); err != nil || n != 0 {
+		t.Errorf("another account reads the questions through the definer: %d (%v)", n, err)
+	}
+}
+
+// TestDeviceLog: a new device joins the log once; the same one does not.
+func TestDeviceLog(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	ctx := context.Background()
+	x := f.world(t, true)
+	*f.now = at(9, 5)
+	a := attempt(t, f.do("POST", x.start, "", w.StudentAC, "User-Agent", "phone", attempts.DeviceHeader, "p1"))
+	get := func(ua, dev string) {
+		f.do("GET", "/app/attempts/"+a.ID.String(), "", w.StudentAC, "User-Agent", ua, attempts.DeviceHeader, dev)
+	}
+	get("phone", "p1")
+	get("laptop", "l1")
+	get("laptop", "l1")
+	get("phone", "p1")
+	var log []struct{ FP string }
+	var raw string
+	_ = f.owner.QueryRow(ctx, `SELECT device_log::text FROM attempts WHERE id = $1`, a.ID).Scan(&raw)
+	_ = json.Unmarshal([]byte(raw), &log)
+	if len(log) != 3 || log[0].FP != log[2].FP || log[0].FP == log[1].FP || strings.Contains(raw, "phone") {
+		t.Errorf("device log: %s", raw)
+	}
+}
+
+// TestConcurrentStarts: a double tap starts one attempt.
+func TestConcurrentStarts(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	x := f.world(t, true)
+	*f.now = at(9, 5)
+	var wg sync.WaitGroup
+	codes := make([]int, 6)
+	for i := range codes {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			codes[i] = f.do("POST", x.start, "", w.StudentAC).Code
+		}(i)
+	}
+	wg.Wait()
+	created := 0
+	for _, c := range codes {
+		switch c {
+		case http.StatusCreated:
+			created++
+		case http.StatusOK:
+		default:
+			t.Errorf("a start answered %d", c)
+		}
+	}
+	var n int
+	_ = f.owner.QueryRow(context.Background(), `SELECT count(*) FROM attempts`).Scan(&n)
+	if created != 1 || n != 1 {
+		t.Errorf("%d created, %d rows; want 1 and 1", created, n)
+	}
+}

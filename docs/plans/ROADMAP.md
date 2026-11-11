@@ -943,13 +943,14 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept: a question used by an opened quiz can be retired and restored, never deleted; a retired question is not offered to a quiz.
 - **Done locally 2026-11-11** (rule 11). Spec `docs/specs/questions.md` (Retiring). A question can be taken out only of a quiz of the active institution (another institution's is named; switch to it).
 
-**M3-T06 Attempt engine** · Depends: T05
+✅ **M3-T06 Attempt engine** · Depends: T05 — done locally 2026-11-11
 - Scope:
   - Start: read-only predicate, attempt count, window (plus the student's extension), snapshot of questions with the permutation into `attempt_questions`.
   - `deadline_at = min(start + limit, closes_at) + extension`.
   - `GET /app/attempts/{id}` returns state and server time; device fingerprint appended to `device_log`.
   - Lazy start is blocked while impersonating.
 - Accept: deadline formula tests (late start, extension past close, no limit); resume returns the same order.
+- **Done locally 2026-11-11** (rule 11). Spec `docs/specs/attempts.md`. Decisions: an attempt left in progress past its deadline is submitted as it stood when the next one starts (the sweeper of M3-T09 does it otherwise); the device fingerprint is a hash of the user agent and a client device id, never the IP.
 
 **M3-T07 Student quiz UI** · Depends: T06, T03
 - Scope:

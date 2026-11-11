@@ -10,6 +10,7 @@ import (
 
 	"github.com/jadliaissam/kourassa/backend/internal/academic"
 	"github.com/jadliaissam/kourassa/backend/internal/adminhome"
+	"github.com/jadliaissam/kourassa/backend/internal/attempts"
 	"github.com/jadliaissam/kourassa/backend/internal/attendance"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
@@ -67,6 +68,8 @@ type Services struct {
 	Grading *grading.Service
 	// Quizzes serves a class's quiz builder (M3-T05).
 	Quizzes *quizzes.Service
+	// Attempts serves the students' quiz attempts (M3-T06).
+	Attempts *attempts.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -144,6 +147,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Quizzes != nil {
 		svc.Quizzes.Routes(reg)
+	}
+	if svc.Attempts != nil {
+		svc.Attempts.Routes(reg)
 	}
 	if svc.Roster != nil {
 		svc.Roster.Routes(reg)
