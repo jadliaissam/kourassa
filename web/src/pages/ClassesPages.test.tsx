@@ -128,10 +128,10 @@ test('the class page: tabs in the URL, settings saved in place, a new join code'
   expect(await screen.findByText("Nouveau code créé ; l'ancien ne fonctionne plus.")).toBeInTheDocument()
   expect(screen.getByTestId('class-join-code')).toHaveTextContent('NEWCQDE9')
 
-  // Tabs: the URL keeps the tab; the others are empty for now.
+  // Tabs: the URL keeps the tab (the Quizzes tab is M3-T05's: QuizBuilder.test.tsx).
   fireEvent.click(screen.getByTestId('class-tabs-tab-quizzes'))
   await waitFor(() => expect(app.router.state.location.search).toEqual({ tab: 'quizzes' }))
-  expect(screen.getByTestId('class-quizzes-empty')).toHaveTextContent('arrive bientôt')
+  expect(screen.getByTestId('class-tabs-panel-quizzes')).toBeInTheDocument()
   fireEvent.click(screen.getByTestId('class-tabs-tab-overview'))
   await waitFor(() => expect(app.router.state.location.search).toEqual({}))
 })

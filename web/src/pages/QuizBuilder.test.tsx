@@ -1,0 +1,181 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import type { Account } from '../auth/session'
+import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
+import { renderApp } from '../test/renderApp'
+import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
+import type { Quiz, QuizSettings } from '../workspace/quizzes-api'
+
+// The quiz builder (M3-T05): a quiz created from the Quizzes tab, its
+// questions picked from the course's bank, its settings and states, and
+// extensions.
+
+const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
+const CLASS = {
+  id: 'k', title: 'L3 Info', course_id: 'c1', semester_id: 's1', course_title: 'Algo', semester_label: 'S1', join_code: 'ABCD2345', join_enabled: true,
+  join_auto_approve: false, projector_show_names: true, default_session_minutes: 120, default_late_after_minutes: 10, qr_step_seconds: 20,
+  grade_release: 'manual', archived_at: null, purge_at: null, created_at: '', updated_at: '',
+}
+const BANK = [
+  { id: 'qa', kind: 'single', excerpt: 'Complexité du **tri fusion** ?', points: 2, tags: ['Tris'], updated_at: '' },
+  { id: 'qb', kind: 'true_false', excerpt: 'Un tas est complet.', points: 1, tags: ['Structures'], updated_at: '' },
+  { id: 'qc', kind: 'numeric', excerpt: 'log2(1024) ?', points: 1, tags: ['Tris'], updated_at: '' },
+]
+
+function backend() {
+  let quiz: Quiz | null = null
+  const summary = (q: Quiz) => ({ id: q.id, title: q.title, state: q.state, category_id: q.category_id, opens_at: q.opens_at, closes_at: q.closes_at,
+    time_limit_minutes: q.time_limit_minutes, max_attempts: q.max_attempts, questions: q.items.length, max_points: q.max_points, updated_at: '' })
+  // Casablanca, outside Ramadan: UTC+1.
+  const utc = (local: string) => (local ? new Date(`${local}:00+01:00`).toISOString().replace('.000Z', 'Z') : null)
+  return fakeApi({
+    account: PROF,
+    routes: {
+      'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
+      'GET /app/classes/k': () => json(200, { class: CLASS }),
+      'GET /app/classes/k/groups': () => json(200, { groups: [] }),
+      'GET /app/classes/k/grading': () => json(200, { rules: {}, categories: [{ id: 'g1', name: 'Quiz', weight: 30, share: 1, position: 0, updated_at: '' }] }),
+      'GET /app/classes/k/members': () =>
+        json(200, { members: [{ id: 'm1', account_id: 'a1', display_name: 'Amal Idrissi', email: '', status: 'active', joined_at: '', groups: [] }], next: '' }),
+      'GET /app/courses/c1/questions': (_init, url) => {
+        const tag = url.searchParams.get('tag')
+        return json(200, { questions: BANK.filter((q) => !tag || q.tags.includes(tag)), tags: ['Structures', 'Tris'] })
+      },
+      'GET /app/classes/k/quizzes': () => json(200, { quizzes: quiz ? [summary(quiz)] : [] }),
+      'POST /app/classes/k/quizzes': (init) => {
+        const { title } = JSON.parse(String(init!.body)) as { title: string }
+        quiz = { id: 'z1', title, state: 'draft', category_id: null, opens_at: null, closes_at: null, time_limit_minutes: null, max_attempts: 1, questions: 0,
+          max_points: 0, updated_at: '', scoring_policy: 'best', navigation: 'free', shuffle_questions: true, shuffle_choices: true, published_at: null, items: [], extensions: [] }
+        return json(201, { quiz })
+      },
+      'GET /app/classes/k/quizzes/z1': () => (quiz ? json(200, { quiz }) : apiError(404, 'not_found')),
+      'PUT /app/classes/k/quizzes/z1': (init) => {
+        const s = JSON.parse(String(init!.body)) as QuizSettings
+        quiz = { ...quiz!, title: s.title, category_id: s.category_id, opens_at: utc(s.opens_at), closes_at: utc(s.closes_at), time_limit_minutes: s.time_limit_minutes,
+          max_attempts: s.max_attempts, scoring_policy: s.scoring_policy, navigation: s.navigation, shuffle_questions: s.shuffle_questions, shuffle_choices: s.shuffle_choices }
+        return json(200, { quiz })
+      },
+      'PUT /app/classes/k/quizzes/z1/items': (init) => {
+        const { items } = JSON.parse(String(init!.body)) as { items: { question_id: string; points: number }[] }
+        const all = items.map((i) => ({ question_id: i.question_id, points: i.points, kind: BANK.find((b) => b.id === i.question_id)!.kind, excerpt: BANK.find((b) => b.id === i.question_id)!.excerpt, tags: [] }))
+        quiz = { ...quiz!, items: all as Quiz['items'], max_points: items.reduce((s, i) => s + i.points, 0) }
+        return json(200, { quiz })
+      },
+      'POST /app/classes/k/quizzes/z1/publish': () => {
+        if (quiz!.items.length === 0) return apiError(409, 'no_questions')
+        quiz = { ...quiz!, state: 'scheduled', published_at: '2026-04-01T10:00:00Z' }
+        return json(200, { quiz })
+      },
+      'POST /app/classes/k/quizzes/z1/unpublish': () => {
+        quiz = { ...quiz!, state: 'draft', published_at: null }
+        return json(200, { quiz })
+      },
+      'PUT /app/classes/k/quizzes/z1/extensions/*': (init, url) => {
+        const { minutes } = JSON.parse(String(init!.body)) as { minutes: number }
+        const id = url.pathname.split('/').pop()!
+        const rest = quiz!.extensions.filter((e) => e.member_id !== id)
+        quiz = { ...quiz!, extensions: minutes ? [...rest, { member_id: id, name: 'Amal Idrissi', minutes }] : rest }
+        return json(200, { quiz })
+      },
+      'DELETE /app/classes/k/quizzes/z1': () => {
+        quiz = null
+        return new Response(null, { status: 204 })
+      },
+    },
+  })
+}
+
+const body = (call: Parameters<typeof fetch> | undefined) => JSON.parse(String(call![1]!.body)) as Record<string, unknown>
+
+test('a quiz is created from the tab, gets questions from the bank, cannot be published empty, then is published', async () => {
+  const { calls } = backend()
+  const { container } = renderApp('/workspace/org-a/classes/k?tab=quizzes')
+  expect(await screen.findByTestId('quizzes-empty')).toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  fireEvent.change(screen.getByTestId('quizzes-new-title'), { target: { value: 'Quiz 1 : tris' } })
+  fireEvent.click(screen.getByTestId('quizzes-new-submit'))
+
+  // The builder: a draft, no questions; publishing it says why not.
+  expect(await screen.findByTestId('quiz-state')).toHaveTextContent('Brouillon')
+  expect(screen.getByTestId('quiz-questions-empty')).toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('quiz-publish'))
+  expect(await screen.findByTestId('quiz-action-error')).toHaveTextContent('au moins une question')
+
+  // The bank: filtered by tag, a question added with its default points, then another.
+  expect(await screen.findByTestId('quiz-bank-q-qa-text')).toHaveTextContent('Complexité du tri fusion ?')
+  fireEvent.change(screen.getByTestId('quiz-bank-tag'), { target: { value: 'Tris' } })
+  await waitFor(() => expect(screen.queryByTestId('quiz-bank-q-qb')).not.toBeInTheDocument())
+  fireEvent.click(screen.getByTestId('quiz-bank-q-qa-add'))
+  fireEvent.click(screen.getByTestId('quiz-bank-q-qc-add'))
+  // An added question leaves the picker.
+  expect(screen.queryByTestId('quiz-bank-q-qa')).not.toBeInTheDocument()
+  expect(screen.getByTestId('quiz-item-0-points')).toHaveValue('2')
+  expect(screen.getByTestId('quiz-questions-total')).toHaveTextContent('3 pts')
+  // Points with a decimal comma; the order changed.
+  fireEvent.change(screen.getByTestId('quiz-item-1-points'), { target: { value: '0' } })
+  expect(screen.getByTestId('quiz-questions-save')).toBeDisabled()
+  fireEvent.change(screen.getByTestId('quiz-item-1-points'), { target: { value: '1,5' } })
+  fireEvent.click(screen.getByTestId('quiz-item-1-up'))
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  fireEvent.click(screen.getByTestId('quiz-questions-save'))
+  expect(await screen.findByText('Questions enregistrées.')).toBeInTheDocument()
+  expect(body(calls('PUT /app/classes/k/quizzes/z1/items')[0])).toEqual({
+    items: [
+      { question_id: 'qc', points: 1.5 },
+      { question_id: 'qa', points: 2 },
+    ],
+  })
+
+  // Settings: the window in the org's wall clock, a time limit, attempts, a category.
+  fireEvent.change(screen.getByTestId('quiz-opens'), { target: { value: '2026-04-06T10:00' } })
+  fireEvent.change(screen.getByTestId('quiz-closes'), { target: { value: '2026-04-06T09:00' } })
+  expect(screen.getByTestId('quiz-closes-error')).toHaveTextContent('après l’ouverture')
+  expect(screen.getByTestId('quiz-settings-save')).toBeDisabled()
+  fireEvent.change(screen.getByTestId('quiz-closes'), { target: { value: '2026-04-06T12:00' } })
+  fireEvent.change(screen.getByTestId('quiz-limit'), { target: { value: '20' } })
+  expect(screen.getByTestId('quiz-policy')).toBeDisabled()
+  fireEvent.change(screen.getByTestId('quiz-attempts'), { target: { value: '2' } })
+  expect(screen.getByTestId('quiz-policy')).toBeEnabled()
+  fireEvent.change(screen.getByTestId('quiz-navigation'), { target: { value: 'sequential' } })
+  fireEvent.change(screen.getByTestId('quiz-category'), { target: { value: 'g1' } })
+  fireEvent.click(screen.getByTestId('quiz-settings-save'))
+  expect(await screen.findByText('Réglages enregistrés.')).toBeInTheDocument()
+  expect(body(calls('PUT /app/classes/k/quizzes/z1')[0])).toEqual({
+    title: 'Quiz 1 : tris', category_id: 'g1', opens_at: '2026-04-06T10:00', closes_at: '2026-04-06T12:00', time_limit_minutes: 20, max_attempts: 2,
+    scoring_policy: 'best', navigation: 'sequential', shuffle_questions: true, shuffle_choices: true,
+  })
+  // Saved: the form shows the stored window in the org's zone, nothing left to save.
+  await waitFor(() => expect(screen.getByTestId('quiz-settings-save')).toBeDisabled())
+  expect(screen.getByTestId('quiz-opens')).toHaveValue('2026-04-06T10:00')
+
+  fireEvent.click(screen.getByTestId('quiz-publish'))
+  expect(await screen.findByTestId('quiz-unpublish')).toBeInTheDocument()
+  expect(screen.getByTestId('quiz-state')).toHaveTextContent('Programmé')
+  fireEvent.click(screen.getByTestId('quiz-unpublish'))
+  expect(await screen.findByTestId('quiz-publish')).toBeInTheDocument()
+})
+
+test('extensions: one student gets extra minutes, then loses them; a quiz is deleted', async () => {
+  const { calls } = backend()
+  renderApp('/workspace/org-a/classes/k?tab=quizzes')
+  fireEvent.change(await screen.findByTestId('quizzes-new-title'), { target: { value: 'Q' } })
+  fireEvent.click(screen.getByTestId('quizzes-new-submit'))
+  const member = await screen.findByTestId('quiz-extension-member')
+  await waitFor(() => expect(within(member).getByText('Amal Idrissi')).toBeInTheDocument())
+  fireEvent.change(member, { target: { value: 'm1' } })
+  fireEvent.change(screen.getByTestId('quiz-extension-minutes'), { target: { value: '500' } })
+  expect(screen.getByTestId('quiz-extension-submit')).toBeDisabled()
+  fireEvent.change(screen.getByTestId('quiz-extension-minutes'), { target: { value: '15' } })
+  fireEvent.click(screen.getByTestId('quiz-extension-submit'))
+  expect(await screen.findByTestId('quiz-extension-m1-minutes')).toHaveTextContent('+15 min')
+  // A student with an extension is not offered again.
+  expect(within(screen.getByTestId('quiz-extension-member')).queryByText('Amal Idrissi')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('quiz-extension-m1-remove'))
+  await waitFor(() => expect(screen.queryByTestId('quiz-extension-m1')).not.toBeInTheDocument())
+  expect(body(calls('PUT /app/classes/k/quizzes/z1/extensions/m1')[1])).toEqual({ minutes: 0 })
+
+  fireEvent.click(screen.getByTestId('quiz-delete'))
+  fireEvent.click(await screen.findByTestId('quiz-delete-confirm-submit'))
+  expect(await screen.findByTestId('quizzes-empty')).toBeInTheDocument()
+})

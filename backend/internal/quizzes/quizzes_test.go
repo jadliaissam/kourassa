@@ -42,8 +42,8 @@ func newFixture(t *testing.T) fixture {
 	authn := auth.New(config.Default(), api)
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, authn)
-	// 2026-03-02 09:00 in Casablanca (UTC+1 then).
-	now := time.Date(2026, 3, 2, 8, 0, 0, 0, time.UTC)
+	// 2026-04-06 09:00 in Casablanca (UTC+1 then).
+	now := time.Date(2026, 4, 6, 8, 0, 0, 0, time.UTC)
 	f := fixture{h: mux, owner: owner, api: api, w: authztest.NewWorld(t, authn, owner), now: &now}
 	quizzes.New(api).WithClock(func() time.Time { return *f.now }).Routes(reg)
 	courses.New(api).Routes(reg)
@@ -149,7 +149,7 @@ func TestQuizBuilder(t *testing.T) {
 	one := root + "/" + z.ID.String()
 
 	// The acceptance check: no publishing without questions.
-	if rec := f.do("PUT", one, body("Quiz 1", "null", "2026-03-02T10:00", "2026-03-02T12:00", "20", 2), w.ProfA); rec.Code != http.StatusOK {
+	if rec := f.do("PUT", one, body("Quiz 1", "null", "2026-04-06T10:00", "2026-04-06T12:00", "20", 2), w.ProfA); rec.Code != http.StatusOK {
 		t.Fatalf("settings: %d %s", rec.Code, rec.Body)
 	}
 	if rec := f.do("POST", one+"/publish", "", w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "no_questions" {
@@ -200,7 +200,7 @@ func TestQuizBuilder(t *testing.T) {
 		"limit 0":      {body("Q", "null", "", "", "0", 1), "invalid_time_limit"},
 		"limit 481":    {body("Q", "null", "", "", "481", 1), "invalid_time_limit"},
 		"a bad date":   {body("Q", "null", "02/03/2026 10:00", "", "null", 1), "invalid_window"},
-		"closes first": {body("Q", "null", "2026-03-02T12:00", "2026-03-02T10:00", "null", 1), "invalid_window"},
+		"closes first": {body("Q", "null", "2026-04-06T12:00", "2026-04-06T10:00", "null", 1), "invalid_window"},
 		"category":     {body("Q", fmt.Sprintf("%q", uuid.New()), "", "", "null", 1), "invalid_category"},
 		"policy":       {strings.Replace(body("Q", "null", "", "", "null", 1), `"best"`, `"first"`, 1), "invalid_scoring_policy"},
 		"navigation":   {strings.Replace(body("Q", "null", "", "", "null", 1), `"sequential"`, `"random"`, 1), "invalid_navigation"},
@@ -214,10 +214,10 @@ func TestQuizBuilder(t *testing.T) {
 	var gv grading.View
 	_ = json.Unmarshal(g.Body.Bytes(), &gv)
 	cat := gv.Categories[0].ID
-	rec = f.do("PUT", one, body("Quiz 1", fmt.Sprintf("%q", cat), "2026-03-02T10:00", "2026-03-02T12:00", "20", 2), w.ProfA)
+	rec = f.do("PUT", one, body("Quiz 1", fmt.Sprintf("%q", cat), "2026-04-06T10:00", "2026-04-06T12:00", "20", 2), w.ProfA)
 	z = quiz(t, rec)
 	// The window is the org's wall clock: 10:00 in Casablanca is 09:00 UTC.
-	if rec.Code != http.StatusOK || z.CategoryID == nil || *z.CategoryID != cat || z.OpensAt == nil || !z.OpensAt.Equal(time.Date(2026, 3, 2, 9, 0, 0, 0, time.UTC)) ||
+	if rec.Code != http.StatusOK || z.CategoryID == nil || *z.CategoryID != cat || z.OpensAt == nil || !z.OpensAt.Equal(time.Date(2026, 4, 6, 9, 0, 0, 0, time.UTC)) ||
 		*z.TimeLimit != 20 || z.MaxAttempts != 2 || z.Navigation != "sequential" {
 		t.Fatalf("settings: %d %s", rec.Code, rec.Body)
 	}
@@ -247,18 +247,18 @@ func TestQuizBuilder(t *testing.T) {
 
 	// Inside the window: open. What attempts rest on is locked; the title,
 	// the category and a later close may still change.
-	*f.now = time.Date(2026, 3, 2, 9, 30, 0, 0, time.UTC)
+	*f.now = time.Date(2026, 4, 6, 9, 30, 0, 0, time.UTC)
 	if z = quiz(t, f.do("GET", one, "", w.ProfA)); z.State != quizzes.Open {
 		t.Fatalf("open: %+v", z)
 	}
 	if rec := items(item(qs[0], 1)); rec.Code != http.StatusConflict || errCode(rec) != "quiz_locked" {
 		t.Errorf("questions of an open quiz: %d %s", rec.Code, rec.Body)
 	}
-	if rec := f.do("PUT", one, body("Quiz 1", "null", "2026-03-02T10:00", "2026-03-02T12:00", "30", 2), w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "quiz_locked" {
+	if rec := f.do("PUT", one, body("Quiz 1", "null", "2026-04-06T10:00", "2026-04-06T12:00", "30", 2), w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "quiz_locked" {
 		t.Errorf("a new time limit while open: %d %s", rec.Code, rec.Body)
 	}
-	rec = f.do("PUT", one, body("Quiz 1 (rattrapage)", "null", "2026-03-02T10:00", "2026-03-02T13:00", "20", 2), w.ProfA)
-	if z = quiz(t, rec); rec.Code != http.StatusOK || z.Title != "Quiz 1 (rattrapage)" || !z.ClosesAt.Equal(time.Date(2026, 3, 2, 12, 0, 0, 0, time.UTC)) {
+	rec = f.do("PUT", one, body("Quiz 1 (rattrapage)", "null", "2026-04-06T10:00", "2026-04-06T13:00", "20", 2), w.ProfA)
+	if z = quiz(t, rec); rec.Code != http.StatusOK || z.Title != "Quiz 1 (rattrapage)" || !z.ClosesAt.Equal(time.Date(2026, 4, 6, 12, 0, 0, 0, time.UTC)) {
 		t.Errorf("title and close while open: %d %s", rec.Code, rec.Body)
 	}
 	if rec := f.do("DELETE", one, "", w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "quiz_locked" {
@@ -313,11 +313,11 @@ func TestPublishWindow(t *testing.T) {
 	if rec := f.do("POST", one+"/publish", "", w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != "invalid_window" {
 		t.Errorf("publish without a window: %d %s", rec.Code, rec.Body)
 	}
-	f.do("PUT", one, body("Q", "null", "2026-03-01T10:00", "2026-03-01T11:00", "null", 1), w.ProfA)
+	f.do("PUT", one, body("Q", "null", "2026-04-05T10:00", "2026-04-05T11:00", "null", 1), w.ProfA)
 	if rec := f.do("POST", one+"/publish", "", w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != "invalid_window" {
 		t.Errorf("publish a past window: %d %s", rec.Code, rec.Body)
 	}
-	f.do("PUT", one, body("Q", "null", "2026-03-02T08:00", "2026-03-02T18:00", "null", 1), w.ProfA)
+	f.do("PUT", one, body("Q", "null", "2026-04-06T08:00", "2026-04-06T18:00", "null", 1), w.ProfA)
 	if z := quiz(t, f.do("POST", one+"/publish", "", w.ProfA)); z.State != quizzes.Open {
 		t.Errorf("publish a begun window: %+v", z)
 	}
@@ -434,7 +434,7 @@ func TestQuizAccess(t *testing.T) {
 }
 
 func TestEffective(t *testing.T) {
-	at := func(h int) *time.Time { v := time.Date(2026, 3, 2, h, 0, 0, 0, time.UTC); return &v }
+	at := func(h int) *time.Time { v := time.Date(2026, 4, 6, h, 0, 0, 0, time.UTC); return &v }
 	now := *at(10)
 	for _, tc := range []struct {
 		state         string
