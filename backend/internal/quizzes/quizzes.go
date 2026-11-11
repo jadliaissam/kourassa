@@ -26,6 +26,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/grading"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 )
 
@@ -155,13 +156,16 @@ type Extension struct {
 // Quiz is a quiz with its settings, questions and extensions.
 type Quiz struct {
 	Summary
-	ScoringPolicy    string      `json:"scoring_policy"`
-	Navigation       string      `json:"navigation"`
-	ShuffleQuestions bool        `json:"shuffle_questions"`
-	ShuffleChoices   bool        `json:"shuffle_choices"`
-	PublishedAt      *time.Time  `json:"published_at"`
-	Items            []Item      `json:"items"`
-	Extensions       []Extension `json:"extensions"`
+	ScoringPolicy    string `json:"scoring_policy"`
+	Navigation       string `json:"navigation"`
+	ShuffleQuestions bool   `json:"shuffle_questions"`
+	ShuffleChoices   bool   `json:"shuffle_choices"`
+	// ScoreRounding: how the quiz's score is rounded (grading.Roundings):
+	// 0 is two decimals, the default.
+	ScoreRounding float64     `json:"score_rounding"`
+	PublishedAt   *time.Time  `json:"published_at"`
+	Items         []Item      `json:"items"`
+	Extensions    []Extension `json:"extensions"`
 }
 
 func minutes(s *int32) *int32 {
@@ -234,7 +238,7 @@ func (s *Service) load(ctx context.Context, q *dbq.Queries, a auth.Actor, c dbq.
 	out := Quiz{
 		Summary: Summary{ID: x.ID, Title: x.Title, State: Effective(x.State, x.OpensAt, x.ClosesAt, s.now()), CategoryID: x.CategoryID, OpensAt: x.OpensAt,
 			ClosesAt: x.ClosesAt, TimeLimit: minutes(x.TimeLimitS), MaxAttempts: x.MaxAttempts, Questions: int32(len(items)), MaxPoints: x.MaxPoints, UpdatedAt: x.UpdatedAt},
-		ScoringPolicy: x.ScoringPolicy, Navigation: x.Navigation, ShuffleQuestions: x.ShuffleQuestions, ShuffleChoices: x.ShuffleChoices, PublishedAt: x.PublishedAt,
+		ScoringPolicy: x.ScoringPolicy, Navigation: x.Navigation, ShuffleQuestions: x.ShuffleQuestions, ShuffleChoices: x.ShuffleChoices, ScoreRounding: x.ScoreRounding, PublishedAt: x.PublishedAt,
 		Items: make([]Item, 0, len(items)), Extensions: make([]Extension, 0, len(exts)),
 	}
 	for _, i := range items {
@@ -351,6 +355,8 @@ type settings struct {
 	Navigation       string     `json:"navigation"`
 	ShuffleQuestions bool       `json:"shuffle_questions"`
 	ShuffleChoices   bool       `json:"shuffle_choices"`
+	// ScoreRounding: 0 (two decimals, also when left out), 0.25, 0.5 or 1.
+	ScoreRounding float64 `json:"score_rounding"`
 }
 
 func localTime(v string, loc *time.Location) (*time.Time, error) {
@@ -413,6 +419,8 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		return httpx.BadRequest("invalid_scoring_policy", "scoring_policy is best, last or average")
 	case !slices.Contains(Navigations, in.Navigation):
 		return httpx.BadRequest("invalid_navigation", "navigation is free or sequential")
+	case !slices.Contains(grading.Roundings, in.ScoreRounding):
+		return httpx.BadRequest("invalid_rounding", "score_rounding is 0 (two decimals), 0.25, 0.5 or 1")
 	}
 	c, qid, err := target(r, a, q, true)
 	if err != nil {
@@ -473,7 +481,7 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	// What the students' attempts rest on does not change once they may have started.
 	rules := sameTime(opens, x.OpensAt) && ((limit == nil && x.TimeLimitS == nil) || (limit != nil && x.TimeLimitS != nil && *limit == *x.TimeLimitS)) &&
 		in.MaxAttempts == x.MaxAttempts && in.ScoringPolicy == x.ScoringPolicy && in.Navigation == x.Navigation &&
-		in.ShuffleQuestions == x.ShuffleQuestions && in.ShuffleChoices == x.ShuffleChoices
+		in.ShuffleQuestions == x.ShuffleQuestions && in.ShuffleChoices == x.ShuffleChoices && in.ScoreRounding == x.ScoreRounding
 	switch state {
 	case Scheduled:
 		if err := window(opens, closes, now); err != nil {
@@ -506,7 +514,7 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	if len(changed) > 0 {
 		if err := q.UpdateQuizSettings(ctx, dbq.UpdateQuizSettingsParams{ID: qid, ClassID: c.ID, OrgID: c.OrgID, Title: t, CategoryID: in.CategoryID,
 			OpensAt: opens, ClosesAt: closes, TimeLimitS: limit, MaxAttempts: in.MaxAttempts, ScoringPolicy: in.ScoringPolicy, Navigation: in.Navigation,
-			ShuffleQuestions: in.ShuffleQuestions, ShuffleChoices: in.ShuffleChoices}); err != nil {
+			ShuffleQuestions: in.ShuffleQuestions, ShuffleChoices: in.ShuffleChoices, ScoreRounding: in.ScoreRounding}); err != nil {
 			return err
 		}
 		meta := map[string]any{"changed": changed}

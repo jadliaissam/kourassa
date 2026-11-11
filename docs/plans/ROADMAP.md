@@ -952,6 +952,11 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept: deadline formula tests (late start, extension past close, no limit); resume returns the same order.
 - **Done locally 2026-11-11** (rule 11). Spec `docs/specs/attempts.md`. Decisions: an attempt left in progress past its deadline is submitted as it stood when the next one starts (the sweeper of M3-T09 does it otherwise); the device fingerprint is a hash of the user agent and a client device id, never the IP.
 
+✅ **M3-T04a Two-decimal rounding** · Depends: T04, T05 (owner, Round 103) — done locally 2026-11-11
+- Scope: "rounding should be two decimals unless the professor decides on another rounding strategy for that quiz": a class's final grade and a quiz's score round to two decimals by default; 0.25, 0.5 or 1 stay the professor's choice (class Grades tab; quiz settings, locked once open).
+- Accept: 9.875 is 9.88 by default and 10 at 0.25; a new quiz and a new class default to two decimals; an out-of-list rounding is refused.
+- **Done locally 2026-11-11** (rule 11). Specs `docs/specs/grading.md`, `docs/specs/quizzes.md`. Migration 00051 (`assessments.score_rounding`; untouched class configs move from 0.25 to two decimals). M3-T09 applies the quiz's rounding.
+
 **M3-T07 Student quiz UI** · Depends: T06, T03
 - Scope:
   - One question per screen, large targets, sticky timer synced to the server, Next/Previous, question map (hidden in sequential mode).

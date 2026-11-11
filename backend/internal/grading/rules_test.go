@@ -55,7 +55,8 @@ func TestRoundFinal(t *testing.T) {
 		{9.874, 0.25, 9.75}, {9.875, 0.25, 10}, {9.876, 0.25, 10}, {9.8749999999, 0.25, 10}, {9.99, 0.25, 10}, {10.12, 0.25, 10}, {10.125, 0.25, 10.25},
 		{9.74, 0.5, 9.5}, {9.75, 0.5, 10}, {11.2, 0.5, 11}, {11.25, 0.5, 11.5},
 		{9.49, 1, 9}, {9.5, 1, 10}, {19.5, 1, 20}, {0.4, 1, 0},
-		{9.8749, 0, 9.8749}, {13.333333, 0, 13.333333},
+		// Step 0: two decimals, the default.
+		{9.8749, 0, 9.87}, {9.875, 0, 9.88}, {13.333333, 0, 13.33}, {9.995, 0, 10}, {9.994, 0, 9.99}, {0.005, 0, 0.01},
 		{0, 0.25, 0}, {20, 0.25, 20}, {19.99, 0.25, 20},
 	} {
 		if got := grading.RoundFinal(tc.v, tc.step); math.Abs(got-tc.want) > 1e-9 {
@@ -63,24 +64,27 @@ func TestRoundFinal(t *testing.T) {
 		}
 	}
 	c := grading.DefaultConfig()
-	for v, want := range map[float64]bool{10: true, 9.875: true, 9.874: false, 9.99: true, 0: false, 20: true} {
+	// The default: two decimals.
+	for v, want := range map[float64]bool{10: true, 9.995: true, 9.994: false, 9.875: false, 9.99: false, 0: false, 20: true} {
 		if got := c.Passed(v); got != want {
 			t.Errorf("Passed(%v) = %v", v, got)
 		}
 	}
-	exact := grading.Config{PassMark: 10, FinalRounding: 0}
-	if exact.Passed(9.999) || !exact.Passed(10) {
-		t.Error("without rounding, 9.999 fails and 10 passes")
+	// A professor's quarter: 9.875 is 10.
+	quarter := grading.Config{PassMark: 10, FinalRounding: 0.25}
+	if !quarter.Passed(9.875) || quarter.Passed(9.874) {
+		t.Error("at 0.25, 9.875 passes and 9.874 fails")
 	}
 }
 
 func TestParseConfig(t *testing.T) {
 	def := grading.DefaultConfig()
-	if def != (grading.Config{Scale: 20, PassMark: 10, RattrapageRule: "best_of_two", FinalRounding: 0.25}) {
+	if def != (grading.Config{Scale: 20, PassMark: 10, RattrapageRule: "best_of_two", FinalRounding: 0}) {
 		t.Fatalf("default: %+v", def)
 	}
 	for raw, want := range map[string]grading.Config{
-		`{"scale": 20, "pass_mark": 10, "rattrapage_rule": "best_of_two", "final_rounding": 0.25}`: def,
+		`{"scale": 20, "pass_mark": 10, "rattrapage_rule": "best_of_two", "final_rounding": 0}`: def,
+		`{"pass_mark": 10, "rattrapage_rule": "best_of_two", "final_rounding": 0.25}`:           {Scale: 20, PassMark: 10, RattrapageRule: "best_of_two", FinalRounding: 0.25},
 		`{}`:       def,
 		`not json`: def,
 		`null`:     def,

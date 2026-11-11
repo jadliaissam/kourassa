@@ -168,7 +168,8 @@ func (q *Queries) DeleteQuizItems(ctx context.Context, arg DeleteQuizItemsParams
 
 const getQuiz = `-- name: GetQuiz :one
 SELECT id, org_id, class_id, category_id, title, max_points::float8 AS max_points, opens_at, closes_at, time_limit_s, max_attempts,
-       scoring_policy, navigation, shuffle_questions, shuffle_choices, state, published_at, created_at, updated_at
+       scoring_policy, navigation, shuffle_questions, shuffle_choices, state, published_at, created_at, updated_at,
+       score_rounding::float8 AS score_rounding
 FROM assessments
 WHERE id = $1 AND class_id = $2 AND org_id = $3 AND kind = 'quiz'
 `
@@ -198,6 +199,7 @@ type GetQuizRow struct {
 	PublishedAt      *time.Time
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	ScoreRounding    float64
 }
 
 func (q *Queries) GetQuiz(ctx context.Context, arg GetQuizParams) (GetQuizRow, error) {
@@ -222,6 +224,7 @@ func (q *Queries) GetQuiz(ctx context.Context, arg GetQuizParams) (GetQuizRow, e
 		&i.PublishedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.ScoreRounding,
 	)
 	return i, err
 }
@@ -635,8 +638,8 @@ func (q *Queries) SetQuizState(ctx context.Context, arg SetQuizStateParams) erro
 const updateQuizSettings = `-- name: UpdateQuizSettings :exec
 UPDATE assessments SET title = $1, category_id = $2, opens_at = $3, closes_at = $4,
   time_limit_s = $5, max_attempts = $6, scoring_policy = $7, navigation = $8,
-  shuffle_questions = $9, shuffle_choices = $10, updated_at = now()
-WHERE id = $11 AND class_id = $12 AND org_id = $13
+  shuffle_questions = $9, shuffle_choices = $10, score_rounding = ($11::float8)::numeric(3,2), updated_at = now()
+WHERE id = $12 AND class_id = $13 AND org_id = $14
 `
 
 type UpdateQuizSettingsParams struct {
@@ -650,6 +653,7 @@ type UpdateQuizSettingsParams struct {
 	Navigation       string
 	ShuffleQuestions bool
 	ShuffleChoices   bool
+	ScoreRounding    float64
 	ID               uuid.UUID
 	ClassID          uuid.UUID
 	OrgID            uuid.UUID
@@ -667,6 +671,7 @@ func (q *Queries) UpdateQuizSettings(ctx context.Context, arg UpdateQuizSettings
 		arg.Navigation,
 		arg.ShuffleQuestions,
 		arg.ShuffleChoices,
+		arg.ScoreRounding,
 		arg.ID,
 		arg.ClassID,
 		arg.OrgID,

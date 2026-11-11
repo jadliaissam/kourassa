@@ -16,7 +16,7 @@ const CLASS = {
 }
 
 function backend({ archived = false, seed = [] as [string, number][] } = {}) {
-  let rules: GradingRules = { scale: 20, pass_mark: 10, rattrapage_rule: 'best_of_two', final_rounding: 0.25, grade_release: 'manual' }
+  let rules: GradingRules = { scale: 20, pass_mark: 10, rattrapage_rule: 'best_of_two', final_rounding: 0, grade_release: 'manual' }
   let cats: Omit<GradeCategory, 'share' | 'position'>[] = seed.map(([name, weight], i) => ({ id: `g${i + 1}`, name, weight, updated_at: '' }))
   let n = cats.length
   const view = () => {
@@ -122,7 +122,7 @@ test('grading rules: the defaults, changed and saved; a pass mark out of the sca
   const { container, app } = renderApp('/workspace/org-a/classes/k?tab=grades')
   const pass = await screen.findByTestId('grading-pass-mark')
   expect(pass).toHaveValue('10')
-  expect(screen.getByTestId('grading-rounding')).toHaveValue('0.25')
+  expect(screen.getByTestId('grading-rounding')).toHaveValue('0')
   expect(screen.getByTestId('grading-rattrapage')).toHaveValue('best_of_two')
   expect(screen.getByTestId('grading-release')).toHaveValue('manual')
   expect(screen.getByTestId('grading-rules-save')).toBeDisabled()
@@ -130,7 +130,7 @@ test('grading rules: the defaults, changed and saved; a pass mark out of the sca
   expect(screen.getByTestId('grading-pass-mark-error')).toHaveTextContent('au plus 20')
   expect(screen.getByTestId('grading-rules-save')).toBeDisabled()
   fireEvent.change(pass, { target: { value: '12' } })
-  fireEvent.change(screen.getByTestId('grading-rounding'), { target: { value: '0' } })
+  fireEvent.change(screen.getByTestId('grading-rounding'), { target: { value: '0.25' } })
   fireEvent.change(screen.getByTestId('grading-rattrapage'), { target: { value: 'capped_at_pass' } })
   // Each rule says what it does.
   expect(screen.getByTestId('grading-rattrapage-hint')).toHaveTextContent('jusqu’à la note de validation')
@@ -140,7 +140,7 @@ test('grading rules: the defaults, changed and saved; a pass mark out of the sca
   expectNoDuplicateTestIds(container)
   fireEvent.click(screen.getByTestId('grading-rules-save'))
   expect(await screen.findByText('Règles enregistrées.')).toBeInTheDocument()
-  expect(body(calls('PUT /app/classes/k/grading')[0])).toEqual({ pass_mark: 12, final_rounding: 0, rattrapage_rule: 'capped_at_pass', grade_release: 'auto' })
+  expect(body(calls('PUT /app/classes/k/grading')[0])).toEqual({ pass_mark: 12, final_rounding: 0.25, rattrapage_rule: 'capped_at_pass', grade_release: 'auto' })
   // Saved: the form holds the stored rules, nothing left to save.
   await waitFor(() => expect(screen.getByTestId('grading-rules-save')).toBeDisabled())
   expect(screen.getByTestId('grading-pass-mark')).toHaveValue('12')

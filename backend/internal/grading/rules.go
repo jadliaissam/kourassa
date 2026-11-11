@@ -24,8 +24,8 @@ const (
 // RattrapageRules are the rules, in the order the form lists them.
 var RattrapageRules = []string{BestOfTwo, ReplaceExam, CappedAtPass}
 
-// Roundings are the steps a final grade may be rounded to: 0 keeps the exact
-// value (shown with two decimals).
+// Roundings are the steps a grade may be rounded to: 0 is two decimals, the
+// default (owner, Round 103); 0.25, 0.5 or 1 are a professor's choice.
 var Roundings = []float64{0, 0.25, 0.5, 1}
 
 // Release modes: grades reach students when the professor publishes them, or
@@ -41,9 +41,9 @@ type Config struct {
 }
 
 // DefaultConfig is a new class's: pass at 10/20, the better of exam and
-// rattrapage, finals rounded to the nearest quarter.
+// rattrapage, finals rounded to two decimals.
 func DefaultConfig() Config {
-	return Config{Scale: Scale, PassMark: 10, RattrapageRule: BestOfTwo, FinalRounding: 0.25}
+	return Config{Scale: Scale, PassMark: 10, RattrapageRule: BestOfTwo, FinalRounding: 0}
 }
 
 // ParseConfig reads a stored config; anything missing or out of the rules
@@ -117,16 +117,21 @@ func Shares(weights []float64, counted []bool) []float64 {
 	return out
 }
 
-// RoundFinal rounds a final grade to the class's step: to the nearest
-// multiple, a half going up (9.875 at 0.25 is 10). Step 0 returns the value
-// unchanged (the screen shows two decimals). The value is first cleaned at
-// the millionth, so a mean such as 9.8749999999 from 9.875 rounds as 9.875.
+// RoundFinal rounds a grade by a rounding (Roundings): to the nearest
+// multiple of the step, a half going up (9.875 at 0.25 is 10); step 0 is two
+// decimals, the default (9.875 is 9.88). The value is first cleaned at the
+// millionth, so a mean such as 9.8749999999 from 9.875 rounds as 9.875. A
+// class's final grade goes through its rounding, a quiz's score through the
+// quiz's (M3-T09).
 func RoundFinal(v, step float64) float64 {
-	if step <= 0 || math.IsNaN(v) {
+	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return v
 	}
+	if step <= 0 {
+		step = 0.01
+	}
 	clean := math.Round(v*1e6) / 1e6
-	return math.Floor(clean/step+0.5+1e-9) * step
+	return math.Round(math.Floor(clean/step+0.5+1e-9)*step*100) / 100
 }
 
 // Passed reports whether a final grade (after rounding) reaches the pass

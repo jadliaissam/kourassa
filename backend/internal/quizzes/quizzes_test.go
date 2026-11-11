@@ -144,7 +144,7 @@ func TestQuizBuilder(t *testing.T) {
 	root := "/app/classes/" + class.String() + "/quizzes"
 	rec := f.do("POST", root, `{"title":" Quiz 1 : tris "}`, w.ProfA)
 	z := quiz(t, rec)
-	if rec.Code != http.StatusCreated || z.Title != "Quiz 1 : tris" || z.State != quizzes.Draft || z.MaxAttempts != 1 || !z.ShuffleQuestions || !z.ShuffleChoices ||
+	if rec.Code != http.StatusCreated || z.ScoreRounding != 0 || z.Title != "Quiz 1 : tris" || z.State != quizzes.Draft || z.MaxAttempts != 1 || !z.ShuffleQuestions || !z.ShuffleChoices ||
 		z.ScoringPolicy != "best" || z.Navigation != "free" || len(z.Items) != 0 || z.OpensAt != nil {
 		t.Fatalf("create: %d %s", rec.Code, rec.Body)
 	}
@@ -206,6 +206,7 @@ func TestQuizBuilder(t *testing.T) {
 		"category":     {body("Q", fmt.Sprintf("%q", uuid.New()), "", "", "null", 1), "invalid_category"},
 		"policy":       {strings.Replace(body("Q", "null", "", "", "null", 1), `"best"`, `"first"`, 1), "invalid_scoring_policy"},
 		"navigation":   {strings.Replace(body("Q", "null", "", "", "null", 1), `"sequential"`, `"random"`, 1), "invalid_navigation"},
+		"rounding":     {strings.Replace(body("Q", "null", "", "", "null", 1), `"shuffle_choices":true`, `"shuffle_choices":true,"score_rounding":0.1`, 1), "invalid_rounding"},
 	} {
 		if rec := f.do("PUT", one, tc.body, w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != tc.code {
 			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
@@ -682,5 +683,32 @@ func TestRetiredCap(t *testing.T) {
 	}
 	if rec := f.do("POST", bank, create, w.ProfA); rec.Code != http.StatusCreated {
 		t.Errorf("a freed place: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// TestScoreRounding: a quiz's score is rounded to two decimals unless its
+// professor chooses another rounding (owner, Round 103); locked once open.
+func TestScoreRounding(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	class, _, qs := f.setup(t)
+	root := "/app/classes/" + class.String() + "/quizzes"
+	z := quiz(t, f.do("POST", root, `{"title":"Q"}`, w.ProfA))
+	one := root + "/" + z.ID.String()
+	f.do("PUT", one+"/items", fmt.Sprintf(`{"items":[{"question_id":%q,"points":1}]}`, qs[0]), w.ProfA)
+	quarter := strings.Replace(body("Q", "null", "2026-04-06T10:00", "2026-04-06T12:00", "null", 1), `"shuffle_choices":true`, `"shuffle_choices":true,"score_rounding":0.25`, 1)
+	if z = quiz(t, f.do("PUT", one, quarter, w.ProfA)); z.ScoreRounding != 0.25 {
+		t.Fatalf("a quarter: %+v", z)
+	}
+	f.do("POST", one+"/publish", "", w.ProfA)
+	*f.now = time.Date(2026, 4, 6, 9, 30, 0, 0, time.UTC)
+	// Open: the rounding is one of the rules attempts rest on.
+	if rec := f.do("PUT", one, body("Q", "null", "2026-04-06T10:00", "2026-04-06T12:00", "null", 1), w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "quiz_locked" {
+		t.Errorf("change the rounding of an open quiz: %d %s", rec.Code, rec.Body)
+	}
+	// Closed: still locked.
+	*f.now = time.Date(2026, 4, 6, 13, 0, 0, 0, time.UTC)
+	if rec := f.do("PUT", one, body("Q", "null", "2026-04-06T10:00", "2026-04-06T12:00", "null", 1), w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "quiz_locked" {
+		t.Errorf("change the rounding of a closed quiz: %d %s", rec.Code, rec.Body)
 	}
 }
