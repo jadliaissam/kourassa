@@ -108,7 +108,8 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M3-T02 | Numeric + short-text types | done locally 2026-11-10 (not deployed; rule 11) |
 | M3-T03 | Word-bag fill-in-the-blank | done locally 2026-11-10 (not deployed; rule 11) |
 | M3-T04 | Grade categories + class grading config | done locally 2026-11-11 (not deployed; rule 11) |
-| M3-T05 | Quiz builder | todo |
+| M3-T05 | Quiz builder | done locally 2026-11-11 (not deployed; rule 11) |
+| M3-T05a | Retire questions (owner, Round 103) | todo |
 | M3-T06 | Attempt engine | todo |
 | M3-T07 | Student quiz UI | todo |
 | M3-T08 | Autosave over WS + resume + submit | todo |

@@ -44,6 +44,7 @@ import { StudentsTab } from './ClassStudents'
 import { JoinQueue } from './JoinQueue'
 import { MaterialsTab } from './ClassMaterials'
 import { GradesTab } from './ClassGrades'
+import { QuizzesTab } from './ClassQuizzes'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { myOrgsQuery } from '../workspace/workspace-api'
 
@@ -324,6 +325,8 @@ export function ClassPage() {
                   <AttendanceTab key={cls.data.id} cls={cls.data} />
                 ) : id === 'materials' ? (
                   <MaterialsTab key={cls.data.id} classId={cls.data.id} readOnly={cls.data.archived_at !== null} />
+                ) : id === 'quizzes' ? (
+                  <QuizzesTab key={cls.data.id} classId={cls.data.id} readOnly={cls.data.archived_at !== null} />
                 ) : id === 'grades' ? (
                   <GradesTab key={cls.data.id} classId={cls.data.id} readOnly={cls.data.archived_at !== null} />
                 ) : (

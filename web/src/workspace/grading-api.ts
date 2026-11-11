@@ -106,5 +106,6 @@ export const GRADING_ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_order: 'grading.error.order',
   invalid_pass_mark: 'grading.error.passMark',
   not_found: 'grading.error.gone',
+  category_in_use: 'grading.error.inUse',
   class_read_only: 'class.error.readOnly',
 }

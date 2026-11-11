@@ -28,6 +28,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/participation"
 	"github.com/jadliaissam/kourassa/backend/internal/professors"
 	"github.com/jadliaissam/kourassa/backend/internal/profiles"
+	"github.com/jadliaissam/kourassa/backend/internal/quizzes"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 	"github.com/jadliaissam/kourassa/backend/internal/roster"
 )
@@ -64,6 +65,8 @@ type Services struct {
 	Materials     *materials.Service
 	// Grading serves a class's grade categories and grading rules (M3-T04).
 	Grading *grading.Service
+	// Quizzes serves a class's quiz builder (M3-T05).
+	Quizzes *quizzes.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -138,6 +141,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Grading != nil {
 		svc.Grading.Routes(reg)
+	}
+	if svc.Quizzes != nil {
+		svc.Quizzes.Routes(reg)
 	}
 	if svc.Roster != nil {
 		svc.Roster.Routes(reg)

@@ -151,6 +151,7 @@ export const QUESTION_ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_tags: 'questions.error.tags',
   too_many: 'questions.error.tooMany',
   not_found: 'questions.error.gone',
+  question_in_use: 'questions.error.inUse',
 }
 
 /** "Tris, Chapitre 1" as tags: trimmed, each once (whatever the case). */

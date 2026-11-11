@@ -372,6 +372,13 @@ func (s *Service) deleteCategory(w http.ResponseWriter, r *http.Request, a auth.
 		}
 		return err
 	}
+	used, err := q.GradeCategoryInUse(ctx, dbq.GradeCategoryInUseParams{CategoryID: &cid, ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
+	if used {
+		return httpx.Conflict("category_in_use", "quizzes of the class are in this category: move them first")
+	}
 	if n, err := q.DeleteGradeCategory(ctx, dbq.DeleteGradeCategoryParams{ID: cid, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
 		return err
 	} else if n == 0 {

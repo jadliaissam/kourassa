@@ -113,6 +113,7 @@ export const setClassArchived = async (qc: QueryClient, id: string, archive: boo
 const FIELD_ERRORS: Record<string, { key: MessageKey; field: keyof ClassSettings }> = {
   invalid_title: { key: 'class.error.title', field: 'title' },
   invalid_course: { key: 'class.error.course', field: 'course_id' },
+  course_locked: { key: 'class.error.courseLocked', field: 'course_id' },
   invalid_semester: { key: 'class.error.semester', field: 'semester_id' },
   invalid_session_minutes: { key: 'class.error.sessionMinutes', field: 'default_session_minutes' },
   invalid_late_after_minutes: { key: 'class.error.lateAfter', field: 'default_late_after_minutes' },

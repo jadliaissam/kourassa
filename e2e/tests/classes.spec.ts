@@ -10,6 +10,8 @@ test.beforeAll(requireAdminEnv)
 // from an invite: mail catcher.
 test('a professor creates a class, edits it, regenerates its join code and runs a session', async ({ page, browser }) => {
   test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir) to create the professor')
+  // A long journey: the class, its grading, a quiz, a session.
+  test.setTimeout(90_000)
 
   await signIn(page, '/admin')
   await expect(page.getByTestId('admin-home-header')).toBeVisible()
@@ -24,7 +26,14 @@ test('a professor creates a class, edits it, regenerates its join code and runs 
 
   // No course yet: the classes page points to the courses.
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()
-  expect((await prof.request.post('/app/courses', { data: { title: 'Algorithmique', language: 'fr' } })).status()).toBe(201)
+  const created = await prof.request.post('/app/courses', { data: { title: 'Algorithmique', language: 'fr' } })
+  expect(created.status()).toBe(201)
+  // Two questions in its bank, for the quiz (M3-T05).
+  const courseId = ((await created.json()) as { course: { id: string } }).course.id
+  for (const prompt of ['Le tri fusion est stable.', 'Un tas est un arbre binaire complet.']) {
+    const q = await prof.request.post(`/app/courses/${courseId}/questions`, { data: { kind: 'true_false', prompt_md: prompt, value: true, tags: ['Tris'] } })
+    expect(q.status()).toBe(201)
+  }
   await prof.reload()
 
   await prof.getByTestId('classes-new').click()
@@ -64,11 +73,50 @@ test('a professor creates a class, edits it, regenerates its join code and runs 
   await prof.getByTestId('grading-rounding').selectOption('0.5')
   await prof.getByTestId('grading-rattrapage').selectOption('replace_exam')
   await prof.getByTestId('grading-rules-save').click()
-  await expect(prof.getByTestId('grading-rules-save')).toBeDisabled()
+  await expect(prof.getByText('Règles enregistrées.')).toBeVisible()
   await prof.reload()
   await expect(prof.getByTestId('grading-rounding')).toHaveValue('0.5')
   await expect(prof.getByTestId('grading-rattrapage')).toHaveValue('replace_exam')
   await expect(shares).toHaveText(['40 %', '60 %'])
+
+  // M3-T05: a quiz built from the course's bank: it cannot be published
+  // empty; with its questions, a window and a category it is published.
+  await prof.getByTestId('class-tabs-tab-quizzes').click()
+  await expect(prof.getByTestId('quizzes-empty')).toBeVisible()
+  await prof.getByTestId('quizzes-new-title').fill('Quiz 1 : tris')
+  await prof.getByTestId('quizzes-new-submit').click()
+  await expect(prof.getByTestId('quiz-state')).toHaveText('Brouillon')
+  await prof.getByTestId('quiz-publish').click()
+  await expect(prof.getByTestId('quiz-action-error')).toContainText('au moins une question')
+  const addButtons = prof.locator('[data-testid^="quiz-bank-q-"][data-testid$="-add"]')
+  await expect(addButtons).toHaveCount(2)
+  await addButtons.first().click()
+  await addButtons.first().click()
+  await prof.getByTestId('quiz-item-1-points').fill('2')
+  await prof.getByTestId('quiz-questions-save').click()
+  await expect(prof.getByTestId('quiz-questions-save')).toBeDisabled()
+  const day = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10)
+  await prof.getByTestId('quiz-opens').fill(`${day}T10:00`)
+  await prof.getByTestId('quiz-closes').fill(`${day}T11:00`)
+  await prof.getByTestId('quiz-limit').fill('20')
+  await prof.getByTestId('quiz-category').selectOption({ label: 'Examen' })
+  await prof.getByTestId('quiz-settings-save').click()
+  await expect(prof.getByTestId('quiz-settings-save')).toBeDisabled()
+  await expect(prof.getByTestId('quiz-publish')).toBeEnabled()
+  await prof.getByTestId('quiz-publish').click()
+  await expect(prof.getByTestId('quiz-state')).toHaveText('Programmé')
+  await prof.reload()
+  await expect(prof.getByTestId('quiz-header')).toContainText('3 pts')
+  await expect(prof.getByTestId('quiz-opens')).toHaveValue(`${day}T10:00`)
+  await prof.getByTestId('quiz-back').click()
+  await expect(prof.locator('[data-testid^="quizzes-q-"][data-testid$="-state"]')).toHaveText(['Programmé'])
+  // A category a quiz uses cannot be deleted.
+  await prof.getByTestId('class-tabs-tab-grades').click()
+  const examen = prof.locator('[data-testid^="grading-category-"]', { has: prof.locator('[data-testid$="-label"]', { hasText: 'Examen' }) }).first()
+  await examen.locator('[data-testid$="-actions"] [data-testid$="-delete"]').click()
+  await prof.getByTestId('grading-category-delete-submit').click()
+  await expect(prof.getByTestId('grading-category-delete-error')).toContainText('Des quiz sont dans cette catégorie')
+  await prof.getByTestId('grading-category-delete-cancel').click()
 
   await prof.getByTestId('class-tabs-tab-students').click()
   await expect(prof).toHaveURL(/tab=students$/)

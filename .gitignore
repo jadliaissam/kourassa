@@ -13,7 +13,8 @@
 /backend/bin/
 /web/dist/
 /web/node_modules/
-node_modules/
+# Without a trailing slash: a node_modules symlink (a git worktree's) is ignored too.
+node_modules
 coverage/
 playwright-report/
 test-results/
