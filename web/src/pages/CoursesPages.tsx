@@ -306,7 +306,7 @@ function CourseDetail({ course }: { course: Course }) {
         tabs={[
           // Kept mounted: the course's and the syllabus' unsaved text survives a look at the bank.
           { id: 'content', label: t('course.tab.content'), content, keepMounted: true },
-          { id: 'questions', label: t('course.tab.questions'), content: <QuestionBank orgId={orgId} courseId={course.id} filter={{ tag: search.tag, kind: search.kind }} /> },
+          { id: 'questions', label: t('course.tab.questions'), content: <QuestionBank orgId={orgId} courseId={course.id} filter={{ tag: search.tag, kind: search.kind, retired: search.retired }} /> },
         ]}
       />
     </>

@@ -3,15 +3,17 @@ import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
-import { excerptText, numberOf, parseTags, wordBagOf, type Question, type QuestionInput } from '../workspace/questions-api'
+import { excerptText, numberOf, parseTags, wordBagOf, type Question, type QuestionInput, type QuestionUse } from '../workspace/questions-api'
 
 // The question bank (M3-T01): the course page's tab and a question's form.
 
 const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
 const COURSE = { id: 'c1', title: 'Algo', description: '', language: 'fr', created_at: '', updated_at: '', syllabus_md: '' }
 
-function backend(seed: Question[] = []) {
-  let questions = [...seed]
+function backend(seed: Question[] = [], initialUses: QuestionUse[] = []) {
+  let questions = seed.map((q) => ({ ...q }))
+  let uses = [...initialUses]
+  const usesOf = (id: string) => (id === 'q1' ? uses : [])
   let n = seed.length
   let c = 100
   const store = (b: QuestionInput, prev?: Question): Question => ({
@@ -25,6 +27,7 @@ function backend(seed: Question[] = []) {
     tolerance: b.tolerance ?? 0,
     accepted: b.accepted ?? [],
     distractors: b.distractors ?? [],
+    retired_at: null,
     points: b.points,
     tags: b.tags,
     created_at: '',
@@ -39,9 +42,10 @@ function backend(seed: Question[] = []) {
       'GET /app/courses/c1/questions': (_init, url) => {
         const tag = url.searchParams.get('tag')
         const kind = url.searchParams.get('kind')
+        const retired = url.searchParams.get('retired') === '1'
         const rows = questions
-          .filter((q) => (!tag || q.tags.includes(tag)) && (!kind || q.kind === kind))
-          .map((q) => ({ id: q.id, kind: q.kind, excerpt: q.prompt_md, points: q.points, tags: q.tags, updated_at: q.updated_at }))
+          .filter((q) => (!tag || q.tags.includes(tag)) && (!kind || q.kind === kind) && Boolean(q.retired_at) === retired)
+          .map((q) => ({ id: q.id, kind: q.kind, excerpt: q.prompt_md, points: q.points, tags: q.tags, updated_at: q.updated_at, retired_at: q.retired_at }))
           .reverse()
         return json(200, { questions: rows, tags: [...new Set(questions.flatMap((q) => q.tags))].sort() })
       },
@@ -61,6 +65,21 @@ function backend(seed: Question[] = []) {
         const q = store(JSON.parse(String(init!.body)) as QuestionInput, prev)
         questions = questions.map((x) => (x.id === q.id ? q : x))
         return json(200, { question: q })
+      },
+      'GET /app/courses/c1/questions/*/uses': (_init, url) => json(200, { uses: usesOf(url.pathname.split('/')[5]!) }),
+      'POST /app/courses/c1/questions/*/retire': (_init, url) => {
+        const q = questions.find((x) => x.id === url.pathname.split('/')[5])!
+        q.retired_at = '2026-11-11T10:00:00Z'
+        return json(200, { question: q })
+      },
+      'POST /app/courses/c1/questions/*/restore': (_init, url) => {
+        const q = questions.find((x) => x.id === url.pathname.split('/')[5])!
+        q.retired_at = null
+        return json(200, { question: q })
+      },
+      'DELETE /app/classes/k/quizzes/z2/items/*': () => {
+        uses = uses.filter((u) => u.quiz_id !== 'z2')
+        return json(200, { quiz: {} })
       },
       'DELETE /app/courses/c1/questions/*': (_init, url) => {
         questions = questions.filter((x) => x.id !== url.pathname.split('/').pop())
@@ -85,6 +104,7 @@ const SINGLE: Question = {
   tolerance: 0,
   accepted: [],
   distractors: [],
+  retired_at: null,
   points: 2,
   tags: ['Tris'],
   created_at: '',
@@ -258,6 +278,8 @@ test('the bank: filtered by tag and by type (kept in the address), a filter clea
 
   fireEvent.click(screen.getByTestId('bank-q-q1-delete'))
   expect(await screen.findByTestId('bank-delete-message')).toHaveTextContent('Complexité du tri fusion ?')
+  // Enabled once the dialog knows no quiz uses it.
+  await waitFor(() => expect(screen.getByTestId('bank-delete-submit')).toBeEnabled())
   fireEvent.click(screen.getByTestId('bank-delete-submit'))
   await waitFor(() => expect(screen.queryByTestId('bank-q-q1')).not.toBeInTheDocument())
   expect(screen.getByTestId('bank-q-q2')).toBeInTheDocument()
@@ -406,6 +428,57 @@ test('word-bag blanks keep their number wherever Markdown puts them: highlighted
   expect(screen.getByTestId('wordbag-text').querySelector('a button')).toBeNull()
   expect(screen.getByTestId('wordbag-blank-4')).toBeInTheDocument()
   expect(screen.getByTestId('wordbag-text').querySelectorAll('[data-testid]')).toHaveLength(1)
+})
+
+test('retiring (M3-T05a): a question leaves the bank for the retired list and comes back', async () => {
+  const { calls } = backend([SINGLE, TF])
+  const { app, container } = renderApp('/workspace/org-a/courses/c1?tab=questions')
+  fireEvent.click(await screen.findByTestId('bank-q-q1-retire'))
+  await waitFor(() => expect(screen.queryByTestId('bank-q-q1')).not.toBeInTheDocument())
+  expect(calls('POST /app/courses/c1/questions/q1/retire')).toHaveLength(1)
+  fireEvent.change(screen.getByTestId('bank-status'), { target: { value: 'retired' } })
+  expect(await screen.findByTestId('bank-q-q1')).toBeInTheDocument()
+  expect(screen.queryByTestId('bank-q-q2')).not.toBeInTheDocument()
+  expect(app.router.state.location.search).toEqual({ tab: 'questions', retired: true })
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  fireEvent.click(screen.getByTestId('bank-q-q1-retire'))
+  expect(await screen.findByTestId('bank-empty')).toHaveTextContent('Aucune question retirée')
+  expect(calls('POST /app/courses/c1/questions/q1/restore')).toHaveLength(1)
+  fireEvent.change(screen.getByTestId('bank-status'), { target: { value: 'active' } })
+  expect(await screen.findByTestId('bank-q-q1')).toBeInTheDocument()
+})
+
+test('deleting a question quizzes use: the dialog lists them; a quiz not yet open gives it back, then the delete works', async () => {
+  const use = (quiz_id: string, title: string, opened: boolean, org_id = 'org-a'): QuestionUse => ({ quiz_id, class_id: 'k', org_id, title, class_title: 'L3 Info', opened })
+  const { calls } = backend([SINGLE, TF], [use('z2', 'Brouillon', false)])
+  const { container } = renderApp('/workspace/org-a/courses/c1?tab=questions')
+  fireEvent.click(await screen.findByTestId('bank-q-q1-delete'))
+  expect(await screen.findByTestId('bank-delete-use-z2-text')).toHaveTextContent('Brouillon · L3 Info')
+  expect(screen.getByTestId('bank-delete-submit')).toBeDisabled()
+  expect(screen.getByTestId('bank-delete-retire')).toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  fireEvent.click(screen.getByTestId('bank-delete-use-z2-take-out'))
+  await waitFor(() => expect(screen.queryByTestId('bank-delete-uses')).not.toBeInTheDocument())
+  expect(calls('DELETE /app/classes/k/quizzes/z2/items/q1')).toHaveLength(1)
+  await waitFor(() => expect(screen.getByTestId('bank-delete-submit')).toBeEnabled())
+  fireEvent.click(screen.getByTestId('bank-delete-submit'))
+  await waitFor(() => expect(screen.queryByTestId('bank-q-q1')).not.toBeInTheDocument())
+})
+
+test('a question an opened quiz keeps cannot be deleted, only retired; another institution’s quiz is named', async () => {
+  const use = (quiz_id: string, title: string, opened: boolean, org_id = 'org-a'): QuestionUse => ({ quiz_id, class_id: 'k', org_id, title, class_title: 'L3 Info', opened })
+  const { calls } = backend([SINGLE], [use('z3', 'Examen', true), use('z4', 'Ailleurs', false, 'org-b')])
+  renderApp('/workspace/org-a/courses/c1?tab=questions')
+  fireEvent.click(await screen.findByTestId('bank-q-q1-delete'))
+  expect(await screen.findByTestId('bank-delete-use-z3-opened')).toHaveTextContent('il la garde')
+  expect(screen.getByTestId('bank-delete-use-z4-elsewhere')).toBeInTheDocument()
+  expect(screen.queryByTestId('bank-delete-use-z3-take-out')).not.toBeInTheDocument()
+  expect(screen.getByTestId('bank-delete-submit')).toBeDisabled()
+  fireEvent.click(screen.getByTestId('bank-delete-retire'))
+  await waitFor(() => expect(screen.queryByTestId('bank-q-q1')).not.toBeInTheDocument())
+  expect(calls('POST /app/courses/c1/questions/q1/retire')).toHaveLength(1)
 })
 
 test('a question that does not exist', async () => {

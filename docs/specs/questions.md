@@ -30,6 +30,14 @@ Code: `backend/internal/questions` (types, checks, grading: pure), `backend/inte
 - **Owner RLS** (`app_enable_owner_rls`). `kourassa_app` has `SELECT, INSERT, DELETE` and `UPDATE (prompt_md, data, answer_key, default_points, tags, updated_at)`: no owner, course or kind change.
 - No student route reads this table. Students will meet questions only through an attempt's snapshot (M3-T06).
 
+## Retiring (M3-T05a)
+- A question a quiz uses cannot be deleted (`409 question_in_use`): the quiz rests on it. A professor can **retire** it instead (`questions.retired_at`, migration `00049`): it leaves the bank's list and the quiz builder's picker, the quizzes that use it keep it (a retired question stays in a quiz that has it and joins no other), and it can be restored. Retired questions do not count toward the bank's 2,000; the bank holds 10,000 at most in all.
+- `GET …/questions/{qid}/uses` lists the quizzes using it, in any of the professor's orgs (`app_question_quizzes`, a definer answering only for the transaction's own account; 50 at most), each with whether it has **opened** (open or closed: it keeps the question).
+- A quiz not yet open gives a question back: `DELETE /app/classes/{id}/quizzes/{qid}/items/{questionId}` (the class's org; a scheduled quiz keeps its last question, `409 no_questions`; an opened one refuses, `409 quiz_locked`). Then the delete goes through.
+- `POST …/questions/{qid}/retire`, `…/restore`: `200 {question}` with `retired_at`; twice changes nothing; a restore past the cap is `409 too_many`. Audit: `course.question_retired`, `course.question_restored`, `quiz.item_removed`.
+- `GET …/questions?retired=1`: the retired questions (and their tags) instead of the active ones.
+- Web: the bank's "Statut" filter (Actives, Retirées; in the address), a retire / restore button per question, and a delete dialog that lists the quizzes using the question: "Retirer de ce quiz" for one not yet open in this institution, "Déjà ouvert : il la garde" or "Autre établissement" otherwise, and "Retirer de la banque".
+
 ## Grading (`questions.Grade`)
 The share of the question's points an answer earns, from 0 to 1. Choices are compared by ID only.
 - `single`: 1 for exactly the right choice (one pick).

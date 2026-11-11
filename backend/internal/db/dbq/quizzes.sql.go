@@ -47,6 +47,22 @@ func (q *Queries) ClassHasAssessments(ctx context.Context, arg ClassHasAssessmen
 	return exists, err
 }
 
+const closeQuizItemGap = `-- name: CloseQuizItemGap :exec
+UPDATE assessment_items SET position = position - 1
+WHERE assessment_id = $1 AND org_id = $2 AND position > $3
+`
+
+type CloseQuizItemGapParams struct {
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+	Position     int32
+}
+
+func (q *Queries) CloseQuizItemGap(ctx context.Context, arg CloseQuizItemGapParams) error {
+	_, err := q.db.Exec(ctx, closeQuizItemGap, arg.AssessmentID, arg.OrgID, arg.Position)
+	return err
+}
+
 const countQuizItems = `-- name: CountQuizItems :one
 SELECT count(*)::integer FROM assessment_items WHERE assessment_id = $1 AND org_id = $2
 `
@@ -252,6 +268,8 @@ SELECT $1, $2, $3, q.id, p.points::numeric(6,2), (x.ord - 1)::integer
 FROM unnest($4::uuid[]) WITH ORDINALITY AS x (question_id, ord)
 JOIN unnest($5::float8[]) WITH ORDINALITY AS p (points, ord) ON p.ord = x.ord
 JOIN questions q ON q.id = x.question_id AND q.course_id = $6 AND q.owner_id = $7
+  -- A retired question stays in a quiz that has it, and joins no other (M3-T05a).
+  AND (q.retired_at IS NULL OR q.id = ANY($8::uuid[]))
 `
 
 type InsertQuizItemsParams struct {
@@ -262,6 +280,7 @@ type InsertQuizItemsParams struct {
 	Points       []float64
 	CourseID     uuid.UUID
 	OwnerID      uuid.UUID
+	KeptIds      []uuid.UUID
 }
 
 // The given questions, in the given order, each with its points; only those
@@ -275,6 +294,7 @@ func (q *Queries) InsertQuizItems(ctx context.Context, arg InsertQuizItemsParams
 		arg.Points,
 		arg.CourseID,
 		arg.OwnerID,
+		arg.KeptIds,
 	)
 	if err != nil {
 		return 0, err
@@ -464,6 +484,55 @@ func (q *Queries) LockQuiz(ctx context.Context, arg LockQuizParams) (uuid.UUID, 
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const quizItemIDs = `-- name: QuizItemIDs :many
+SELECT question_id FROM assessment_items WHERE assessment_id = $1 AND org_id = $2
+`
+
+type QuizItemIDsParams struct {
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+}
+
+// The questions a quiz has now.
+func (q *Queries) QuizItemIDs(ctx context.Context, arg QuizItemIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, quizItemIDs, arg.AssessmentID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var question_id uuid.UUID
+		if err := rows.Scan(&question_id); err != nil {
+			return nil, err
+		}
+		items = append(items, question_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const removeQuizItem = `-- name: RemoveQuizItem :one
+DELETE FROM assessment_items WHERE assessment_id = $1 AND org_id = $2 AND question_id = $3
+RETURNING position
+`
+
+type RemoveQuizItemParams struct {
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+	QuestionID   uuid.UUID
+}
+
+// Takes one question out of a quiz: its position back, for closing the gap.
+func (q *Queries) RemoveQuizItem(ctx context.Context, arg RemoveQuizItemParams) (int32, error) {
+	row := q.db.QueryRow(ctx, removeQuizItem, arg.AssessmentID, arg.OrgID, arg.QuestionID)
+	var position int32
+	err := row.Scan(&position)
+	return position, err
 }
 
 const setQuizMaxPoints = `-- name: SetQuizMaxPoints :exec

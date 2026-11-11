@@ -483,3 +483,204 @@ func TestEffective(t *testing.T) {
 		}
 	}
 }
+
+// TestRetiredQuestions (M3-T05a): a question an opened quiz used can be
+// retired and restored, never deleted; a retired one leaves the bank's list,
+// joins no quiz, and stays in a quiz that has it; the uses say which quizzes
+// hold it; a quiz not yet open gives it back.
+func TestRetiredQuestions(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	ctx := context.Background()
+	class, _, qs := f.setup(t)
+	var course string
+	_ = f.owner.QueryRow(ctx, `SELECT course_id::text FROM classes WHERE id = $1`, class).Scan(&course)
+	bank := "/app/courses/" + course + "/questions"
+	root := "/app/classes/" + class.String() + "/quizzes"
+	q0, q2 := bank+"/"+qs[0].String(), bank+"/"+qs[2].String()
+	ids := func(path string) []uuid.UUID {
+		var v struct {
+			Questions []struct{ ID uuid.UUID }
+		}
+		_ = json.Unmarshal(f.do("GET", path, "", w.ProfA).Body.Bytes(), &v)
+		out := []uuid.UUID{}
+		for _, x := range v.Questions {
+			out = append(out, x.ID)
+		}
+		return out
+	}
+	uses := func(path string) []courses.QuestionUse {
+		var v struct{ Uses []courses.QuestionUse }
+		rec := f.do("GET", path+"/uses", "", w.ProfA)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("uses: %d %s", rec.Code, rec.Body)
+		}
+		_ = json.Unmarshal(rec.Body.Bytes(), &v)
+		return v.Uses
+	}
+	items := func(one string, list ...uuid.UUID) *httptest.ResponseRecorder {
+		parts := []string{}
+		for _, q := range list {
+			parts = append(parts, fmt.Sprintf(`{"question_id":%q,"points":1}`, q))
+		}
+		return f.do("PUT", one+"/items", `{"items":[`+strings.Join(parts, ",")+`]}`, w.ProfA)
+	}
+	z := quiz(t, f.do("POST", root, `{"title":"Examen"}`, w.ProfA))
+	one := root + "/" + z.ID.String()
+	if rec := items(one, qs[0], qs[1]); rec.Code != http.StatusOK {
+		t.Fatal(rec.Body)
+	}
+	// Which quizzes use it, and they have not opened.
+	if u := uses(q0); len(u) != 1 || u[0].QuizID != z.ID || u[0].Title != "Examen" || u[0].ClassTitle != "L3" || u[0].ClassID != class || u[0].OrgID != w.A.Org.ID || u[0].Opened {
+		t.Fatalf("uses: %+v", u)
+	}
+	if u := uses(q2); len(u) != 0 {
+		t.Errorf("an unused question: %+v", u)
+	}
+
+	// Retired: out of the bank, into the retired list; twice is once.
+	rec := f.do("POST", q0+"/retire", "", w.ProfA)
+	var got struct {
+		Question courses.Question `json:"question"`
+	}
+	_ = json.Unmarshal(rec.Body.Bytes(), &got)
+	if rec.Code != http.StatusOK || got.Question.RetiredAt == nil {
+		t.Fatalf("retire: %d %s", rec.Code, rec.Body)
+	}
+	f.do("POST", q0+"/retire", "", w.ProfA)
+	var audits int
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'course.question_retired'`).Scan(&audits)
+	if audits != 1 {
+		t.Errorf("%d retire audits, want 1", audits)
+	}
+	if got := ids(bank); len(got) != 2 || got[0] == qs[0] || got[1] == qs[0] {
+		t.Errorf("active list: %v", got)
+	}
+	if got := ids(bank + "?retired=1"); len(got) != 1 || got[0] != qs[0] {
+		t.Errorf("retired list: %v", got)
+	}
+	// It stays in the quiz that has it (a reorder keeps it) and joins no other.
+	if rec := items(one, qs[1], qs[0]); rec.Code != http.StatusOK {
+		t.Errorf("reorder a quiz holding a retired question: %d %s", rec.Code, rec.Body)
+	}
+	other := quiz(t, f.do("POST", root, `{"title":"Autre"}`, w.ProfA))
+	if rec := items(root+"/"+other.ID.String(), qs[0]); rec.Code != http.StatusBadRequest || errCode(rec) != "invalid_items" {
+		t.Errorf("a retired question into another quiz: %d %s", rec.Code, rec.Body)
+	}
+
+	// Once the quiz has opened it keeps the question: no delete, no taking
+	// out; retire and restore still work.
+	f.do("PUT", one, body("Examen", "null", "2026-04-06T10:00", "2026-04-06T12:00", "null", 1), w.ProfA)
+	if rec := f.do("POST", one+"/publish", "", w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("publish: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE assessments SET opens_at = now() - interval '1 hour', closes_at = now() + interval '1 hour' WHERE id = $1`, z.ID); err != nil {
+		t.Fatal(err)
+	}
+	*f.now = time.Now()
+	if u := uses(q0); len(u) != 1 || !u[0].Opened {
+		t.Errorf("uses of an opened quiz: %+v", u)
+	}
+	if rec := f.do("DELETE", q0, "", w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "question_in_use" {
+		t.Errorf("delete: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("DELETE", one+"/items/"+qs[0].String(), "", w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "quiz_locked" {
+		t.Errorf("take out of an opened quiz: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("POST", q0+"/restore", "", w.ProfA); rec.Code != http.StatusOK {
+		t.Errorf("restore: %d %s", rec.Code, rec.Body)
+	}
+	if got := ids(bank); len(got) != 3 {
+		t.Errorf("after restore: %v", got)
+	}
+
+	// A quiz not yet open gives a question back, then the delete goes through.
+	d := quiz(t, f.do("POST", root, `{"title":"Brouillon"}`, w.ProfA))
+	draft := root + "/" + d.ID.String()
+	items(draft, qs[2], qs[1])
+	rec = f.do("DELETE", draft+"/items/"+qs[2].String(), "", w.ProfA)
+	if d = quiz(t, rec); rec.Code != http.StatusOK || len(d.Items) != 1 || d.Items[0].QuestionID != qs[1] || d.MaxPoints != 1 {
+		t.Fatalf("take out: %d %s", rec.Code, rec.Body)
+	}
+	var pos int
+	_ = f.owner.QueryRow(ctx, `SELECT position FROM assessment_items WHERE assessment_id = $1`, d.ID).Scan(&pos)
+	if pos != 0 {
+		t.Errorf("position after the gap closed: %d", pos)
+	}
+	if rec := f.do("DELETE", draft+"/items/"+qs[2].String(), "", w.ProfA); rec.Code != http.StatusNotFound {
+		t.Errorf("take out twice: %d", rec.Code)
+	}
+	if rec := f.do("DELETE", q2, "", w.ProfA); rec.Code != http.StatusNoContent {
+		t.Errorf("delete once free: %d %s", rec.Code, rec.Body)
+	}
+
+	// A scheduled quiz keeps its last question.
+	s := quiz(t, f.do("POST", root, `{"title":"Programmé"}`, w.ProfA))
+	sched := root + "/" + s.ID.String()
+	items(sched, qs[1])
+	day := time.Now().Add(48 * time.Hour).Format("2006-01-02")
+	f.do("PUT", sched, body("Programmé", "null", day+"T10:00", day+"T12:00", "null", 1), w.ProfA)
+	if rec := f.do("POST", sched+"/publish", "", w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("publish: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("DELETE", sched+"/items/"+qs[1].String(), "", w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "no_questions" {
+		t.Errorf("the last question of a scheduled quiz: %d %s", rec.Code, rec.Body)
+	}
+
+	// Access: uses and retire are the owner's; the definer answers only for its own account.
+	for name, req := range map[string]struct {
+		c            *http.Cookie
+		method, path string
+		code         int
+	}{
+		"another professor's uses":    {w.ProfB, "GET", q0 + "/uses", http.StatusNotFound},
+		"another professor retires":   {w.ProfB, "POST", q0 + "/retire", http.StatusNotFound},
+		"a student retires":           {w.StudentAC, "POST", q0 + "/retire", http.StatusForbidden},
+		"an impersonation retires":    {w.ImpersonatingA, "POST", q0 + "/retire", http.StatusForbidden},
+		"another professor takes out": {w.ProfB, "DELETE", one + "/items/" + qs[0].String(), http.StatusNotFound},
+	} {
+		if rec := f.do(req.method, req.path, "", req.c); rec.Code != req.code {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	seen := -1
+	if err := db.InTx(ctx, f.api, db.Scope{AccountID: w.B.Professor.ID, Role: db.RoleProfessor}, func(tx pgx.Tx) error {
+		return tx.QueryRow(ctx, `SELECT count(*) FROM app_question_quizzes($1, $2, now())`, qs[0], w.A.Professor.ID).Scan(&seen)
+	}); err != nil || seen != 0 {
+		t.Errorf("professor B asking as A sees %d quizzes (%v)", seen, err)
+	}
+}
+
+// TestRetiredCap: retired questions leave the bank's cap; restoring past it
+// is refused.
+func TestRetiredCap(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	ctx := context.Background()
+	class, _, qs := f.setup(t)
+	var course string
+	_ = f.owner.QueryRow(ctx, `SELECT course_id::text FROM classes WHERE id = $1`, class).Scan(&course)
+	bank := "/app/courses/" + course + "/questions"
+	if rec := f.do("POST", bank+"/"+qs[0].String()+"/retire", "", w.ProfA); rec.Code != http.StatusOK {
+		t.Fatal(rec.Body)
+	}
+	// Two active remain: fill up to the cap.
+	if _, err := f.owner.Exec(ctx, `INSERT INTO questions (id, course_id, owner_id, kind, prompt_md, answer_key)
+		SELECT gen_random_uuid(), $1, $2, 'true_false', 'x', '{"value":true}' FROM generate_series(1, $3::integer)`, course, w.A.Professor.ID, courses.MaxQuestions-2); err != nil {
+		t.Fatal(err)
+	}
+	create := `{"kind":"true_false","prompt_md":"x","value":true}`
+	if rec := f.do("POST", bank, create, w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "too_many" {
+		t.Errorf("past the cap: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("POST", bank+"/"+qs[0].String()+"/restore", "", w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "too_many" {
+		t.Errorf("restore past the cap: %d %s", rec.Code, rec.Body)
+	}
+	// Retiring one frees a place.
+	if rec := f.do("POST", bank+"/"+qs[1].String()+"/retire", "", w.ProfA); rec.Code != http.StatusOK {
+		t.Fatal(rec.Body)
+	}
+	if rec := f.do("POST", bank, create, w.ProfA); rec.Code != http.StatusCreated {
+		t.Errorf("a freed place: %d %s", rec.Code, rec.Body)
+	}
+}

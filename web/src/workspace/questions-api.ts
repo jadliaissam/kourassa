@@ -39,6 +39,7 @@ export interface Question {
   tags: string[]
   created_at: string
   updated_at: string
+  retired_at: string | null
 }
 
 /** A question in the bank's list: the start of its prompt, no choices. */
@@ -49,6 +50,7 @@ export interface QuestionRow {
   points: number
   tags: string[]
   updated_at: string
+  retired_at: string | null
 }
 
 export interface QuestionInput {
@@ -85,6 +87,8 @@ export const WORD_MAX = 60
 const bank = (courseId: string) => `/app/courses/${encodeURIComponent(courseId)}/questions`
 
 export interface BankFilter {
+  /** The retired questions, instead of the active ones (M3-T05a). */
+  retired?: boolean
   tag?: string
   kind?: QuestionKind
 }
@@ -100,11 +104,12 @@ interface BankPage {
 
 export const bankQuery = (courseId: string, filter: BankFilter) =>
   infiniteQueryOptions({
-    queryKey: [...bankKey(courseId), filter.tag ?? '', filter.kind ?? ''] as const,
+    queryKey: [...bankKey(courseId), filter.tag ?? '', filter.kind ?? '', Boolean(filter.retired)] as const,
     queryFn: ({ pageParam, signal }) => {
       const qs = new URLSearchParams()
       if (filter.tag) qs.set('tag', filter.tag)
       if (filter.kind) qs.set('kind', filter.kind)
+      if (filter.retired) qs.set('retired', '1')
       if (pageParam) qs.set('cursor', pageParam)
       const s = qs.toString()
       return api.get<BankPage>(`${bank(courseId)}${s ? `?${s}` : ''}`, { signal })
@@ -132,6 +137,32 @@ export async function updateQuestion(qc: QueryClient, courseId: string, question
   return question
 }
 
+/** A quiz that uses a question; opened: it keeps the question. */
+export interface QuestionUse {
+  quiz_id: string
+  class_id: string
+  org_id: string
+  title: string
+  class_title: string
+  opened: boolean
+}
+
+export const questionUsesKey = (courseId: string, questionId: string) => ['courses', 'question-uses', courseId, questionId] as const
+
+export const questionUsesQuery = (courseId: string, questionId: string) =>
+  queryOptions({
+    queryKey: questionUsesKey(courseId, questionId),
+    queryFn: async ({ signal }) => (await api.get<{ uses: QuestionUse[] }>(`${bank(courseId)}/${encodeURIComponent(questionId)}/uses`, { signal })).uses,
+  })
+
+/** Retires a question (out of the bank and the quiz picker, kept by its quizzes) or restores it. */
+export async function setQuestionRetired(qc: QueryClient, courseId: string, questionId: string, retire: boolean) {
+  const { question } = await api.post<{ question: Question }>(`${bank(courseId)}/${encodeURIComponent(questionId)}/${retire ? 'retire' : 'restore'}`)
+  qc.setQueryData(questionKey(courseId, questionId), question)
+  await qc.invalidateQueries({ queryKey: bankKey(courseId) })
+  return question
+}
+
 export async function deleteQuestion(qc: QueryClient, courseId: string, questionId: string) {
   await api.delete(`${bank(courseId)}/${encodeURIComponent(questionId)}`)
   qc.removeQueries({ queryKey: questionKey(courseId, questionId) })
@@ -152,6 +183,8 @@ export const QUESTION_ERRORS: Partial<Record<string, MessageKey>> = {
   too_many: 'questions.error.tooMany',
   not_found: 'questions.error.gone',
   question_in_use: 'questions.error.inUse',
+  quiz_locked: 'quizzes.error.locked',
+  no_questions: 'quizzes.error.noQuestions',
 }
 
 /** "Tris, Chapitre 1" as tags: trimmed, each once (whatever the case). */

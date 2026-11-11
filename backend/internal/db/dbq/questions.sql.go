@@ -14,7 +14,8 @@ import (
 )
 
 const countQuestions = `-- name: CountQuestions :one
-SELECT count(*)::integer FROM questions WHERE course_id = $1 AND owner_id = $2
+SELECT count(*) FILTER (WHERE retired_at IS NULL)::integer AS active, count(*)::integer AS total
+FROM questions WHERE course_id = $1 AND owner_id = $2
 `
 
 type CountQuestionsParams struct {
@@ -22,17 +23,23 @@ type CountQuestionsParams struct {
 	OwnerID  uuid.UUID
 }
 
-func (q *Queries) CountQuestions(ctx context.Context, arg CountQuestionsParams) (int32, error) {
+type CountQuestionsRow struct {
+	Active int32
+	Total  int32
+}
+
+// The bank's size: its active questions (the cap) and all of them.
+func (q *Queries) CountQuestions(ctx context.Context, arg CountQuestionsParams) (CountQuestionsRow, error) {
 	row := q.db.QueryRow(ctx, countQuestions, arg.CourseID, arg.OwnerID)
-	var column_1 int32
-	err := row.Scan(&column_1)
-	return column_1, err
+	var i CountQuestionsRow
+	err := row.Scan(&i.Active, &i.Total)
+	return i, err
 }
 
 const createQuestion = `-- name: CreateQuestion :one
 INSERT INTO questions (id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-RETURNING id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, created_at, updated_at
+RETURNING id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, created_at, updated_at, retired_at
 `
 
 type CreateQuestionParams struct {
@@ -73,6 +80,7 @@ func (q *Queries) CreateQuestion(ctx context.Context, arg CreateQuestionParams) 
 		&i.CopiedFrom,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RetiredAt,
 	)
 	return i, err
 }
@@ -96,7 +104,7 @@ func (q *Queries) DeleteQuestion(ctx context.Context, arg DeleteQuestionParams) 
 }
 
 const getQuestion = `-- name: GetQuestion :one
-SELECT id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, created_at, updated_at FROM questions WHERE id = $1 AND course_id = $2 AND owner_id = $3
+SELECT id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, created_at, updated_at, retired_at FROM questions WHERE id = $1 AND course_id = $2 AND owner_id = $3
 `
 
 type GetQuestionParams struct {
@@ -121,12 +129,13 @@ func (q *Queries) GetQuestion(ctx context.Context, arg GetQuestionParams) (Quest
 		&i.CopiedFrom,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RetiredAt,
 	)
 	return i, err
 }
 
 const getQuestionForUpdate = `-- name: GetQuestionForUpdate :one
-SELECT id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, created_at, updated_at FROM questions WHERE id = $1 AND course_id = $2 AND owner_id = $3 FOR UPDATE
+SELECT id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, created_at, updated_at, retired_at FROM questions WHERE id = $1 AND course_id = $2 AND owner_id = $3 FOR UPDATE
 `
 
 type GetQuestionForUpdateParams struct {
@@ -151,25 +160,27 @@ func (q *Queries) GetQuestionForUpdate(ctx context.Context, arg GetQuestionForUp
 		&i.CopiedFrom,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RetiredAt,
 	)
 	return i, err
 }
 
 const listQuestions = `-- name: ListQuestions :many
 
-SELECT id, kind, left(prompt_md, 300)::text AS excerpt, default_points, tags, updated_at
+SELECT id, kind, left(prompt_md, 300)::text AS excerpt, default_points, tags, updated_at, retired_at
 FROM questions
-WHERE course_id = $1 AND owner_id = $2
-  AND ($3::text IS NULL OR EXISTS (SELECT 1 FROM unnest(tags) AS t (tag) WHERE lower(t.tag) = lower($3::text)))
-  AND ($4::text IS NULL OR kind = $4::text)
-  AND ($5::uuid IS NULL OR id < $5::uuid)
+WHERE course_id = $1 AND owner_id = $2 AND (retired_at IS NOT NULL) = $3::boolean
+  AND ($4::text IS NULL OR EXISTS (SELECT 1 FROM unnest(tags) AS t (tag) WHERE lower(t.tag) = lower($4::text)))
+  AND ($5::text IS NULL OR kind = $5::text)
+  AND ($6::uuid IS NULL OR id < $6::uuid)
 ORDER BY id DESC
-LIMIT $6
+LIMIT $7
 `
 
 type ListQuestionsParams struct {
 	CourseID uuid.UUID
 	OwnerID  uuid.UUID
+	Retired  bool
 	Tag      *string
 	Kind     *string
 	BeforeID *uuid.UUID
@@ -183,6 +194,7 @@ type ListQuestionsRow struct {
 	DefaultPoints pgtype.Numeric
 	Tags          []string
 	UpdatedAt     time.Time
+	RetiredAt     *time.Time
 }
 
 // Question bank (M3-T01). Owner RLS backs the owner_id filter every query
@@ -194,6 +206,7 @@ func (q *Queries) ListQuestions(ctx context.Context, arg ListQuestionsParams) ([
 	rows, err := q.db.Query(ctx, listQuestions,
 		arg.CourseID,
 		arg.OwnerID,
+		arg.Retired,
 		arg.Tag,
 		arg.Kind,
 		arg.BeforeID,
@@ -213,6 +226,7 @@ func (q *Queries) ListQuestions(ctx context.Context, arg ListQuestionsParams) ([
 			&i.DefaultPoints,
 			&i.Tags,
 			&i.UpdatedAt,
+			&i.RetiredAt,
 		); err != nil {
 			return nil, err
 		}
@@ -227,7 +241,7 @@ func (q *Queries) ListQuestions(ctx context.Context, arg ListQuestionsParams) ([
 const questionTags = `-- name: QuestionTags :many
 SELECT DISTINCT ON (lower(t.tag)) t.tag::text AS tag
 FROM questions q CROSS JOIN LATERAL unnest(q.tags) AS t (tag)
-WHERE q.course_id = $1 AND q.owner_id = $2
+WHERE q.course_id = $1 AND q.owner_id = $2 AND (q.retired_at IS NOT NULL) = $3::boolean
 ORDER BY lower(t.tag), t.tag
 LIMIT 500
 `
@@ -235,11 +249,12 @@ LIMIT 500
 type QuestionTagsParams struct {
 	CourseID uuid.UUID
 	OwnerID  uuid.UUID
+	Retired  bool
 }
 
 // The bank's tags, for the filter: each once whatever the case.
 func (q *Queries) QuestionTags(ctx context.Context, arg QuestionTagsParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, questionTags, arg.CourseID, arg.OwnerID)
+	rows, err := q.db.Query(ctx, questionTags, arg.CourseID, arg.OwnerID, arg.Retired)
 	if err != nil {
 		return nil, err
 	}
@@ -258,10 +273,87 @@ func (q *Queries) QuestionTags(ctx context.Context, arg QuestionTagsParams) ([]s
 	return items, nil
 }
 
+const questionUses = `-- name: QuestionUses :many
+SELECT d.quiz_id::uuid AS quiz_id, d.class_id::uuid AS class_id, d.org_id::uuid AS org_id, d.title::text AS title,
+       d.class_title::text AS class_title, d.opened::boolean AS opened
+FROM app_question_quizzes($1::uuid, $2::uuid, $3::timestamptz)
+  AS d (quiz_id, class_id, org_id, title, class_title, opened)
+`
+
+type QuestionUsesParams struct {
+	QuestionID uuid.UUID
+	OwnerID    uuid.UUID
+	Now        time.Time
+}
+
+type QuestionUsesRow struct {
+	QuizID     uuid.UUID
+	ClassID    uuid.UUID
+	OrgID      uuid.UUID
+	Title      string
+	ClassTitle string
+	Opened     bool
+}
+
+// The quizzes using a question, in any of the owner's orgs (SECURITY
+// DEFINER, migration 00049).
+func (q *Queries) QuestionUses(ctx context.Context, arg QuestionUsesParams) ([]QuestionUsesRow, error) {
+	rows, err := q.db.Query(ctx, questionUses, arg.QuestionID, arg.OwnerID, arg.Now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []QuestionUsesRow
+	for rows.Next() {
+		var i QuestionUsesRow
+		if err := rows.Scan(
+			&i.QuizID,
+			&i.ClassID,
+			&i.OrgID,
+			&i.Title,
+			&i.ClassTitle,
+			&i.Opened,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const setQuestionRetired = `-- name: SetQuestionRetired :execrows
+UPDATE questions SET retired_at = CASE WHEN $1::boolean THEN now() END, updated_at = now()
+WHERE id = $2 AND course_id = $3 AND owner_id = $4 AND (retired_at IS NOT NULL) <> $1::boolean
+`
+
+type SetQuestionRetiredParams struct {
+	Retire   bool
+	ID       uuid.UUID
+	CourseID uuid.UUID
+	OwnerID  uuid.UUID
+}
+
+// Retires or restores a question: a row back means it changed.
+func (q *Queries) SetQuestionRetired(ctx context.Context, arg SetQuestionRetiredParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setQuestionRetired,
+		arg.Retire,
+		arg.ID,
+		arg.CourseID,
+		arg.OwnerID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const updateQuestion = `-- name: UpdateQuestion :one
 UPDATE questions SET prompt_md = $1, data = $2, answer_key = $3, default_points = $4, tags = $5, updated_at = now()
 WHERE id = $6 AND course_id = $7 AND owner_id = $8
-RETURNING id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, created_at, updated_at
+RETURNING id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, created_at, updated_at, retired_at
 `
 
 type UpdateQuestionParams struct {
@@ -300,6 +392,7 @@ func (q *Queries) UpdateQuestion(ctx context.Context, arg UpdateQuestionParams) 
 		&i.CopiedFrom,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.RetiredAt,
 	)
 	return i, err
 }

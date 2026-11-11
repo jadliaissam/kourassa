@@ -936,11 +936,12 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept: a quiz can't open without questions; editing the bank after opening does not affect started attempts (guaranteed by T06).
 - **Done locally 2026-11-11** (rule 11). Reviewed by a separate agent (blocking, fixed: worktree links committed; a quiz closed by hand could not be renamed). Spec `docs/specs/quizzes.md`. Decisions: the state that counts is derived from the window and the clock; once open, only the title, category and closing date change; a used question or category cannot be deleted; a class's course is fixed once it has a quiz (issue 18; released sections do not fix it yet). For M3-T06: take the quiz's row lock before the snapshot; refuse extensions of inactive members.
 
-**M3-T05a Retire questions** · Depends: T05 (owner, Round 103)
+✅ **M3-T05a Retire questions** · Depends: T05 (owner, Round 103) — done locally 2026-11-11
 - Scope:
   - A question can be retired instead of deleted: hidden from the bank and the quiz picker, kept by the quizzes that use it, restorable; a "Retirées" filter; retired questions do not count toward the bank's 2,000.
   - A refused delete (`question_in_use`) lists the quizzes using it (title, class); from a quiz not yet open, the question can be taken out and deleted.
 - Accept: a question used by an opened quiz can be retired and restored, never deleted; a retired question is not offered to a quiz.
+- **Done locally 2026-11-11** (rule 11). Spec `docs/specs/questions.md` (Retiring). A question can be taken out only of a quiz of the active institution (another institution's is named; switch to it).
 
 **M3-T06 Attempt engine** · Depends: T05
 - Scope:

@@ -454,6 +454,7 @@ type Question struct {
 	CopiedFrom    *uuid.UUID
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
+	RetiredAt     *time.Time
 }
 
 type RosterEntry struct {
