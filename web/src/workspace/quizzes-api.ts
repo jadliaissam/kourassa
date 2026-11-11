@@ -46,6 +46,8 @@ export interface Quiz extends QuizSummary {
   navigation: Navigation
   shuffle_questions: boolean
   shuffle_choices: boolean
+  /** How the score is rounded (ROUNDINGS): 0 is two decimals, the default. */
+  score_rounding: number
   published_at: string | null
   items: QuizItem[]
   extensions: QuizExtension[]
@@ -63,6 +65,7 @@ export interface QuizSettings {
   navigation: Navigation
   shuffle_questions: boolean
   shuffle_choices: boolean
+  score_rounding: number
 }
 
 /** The server's limits. */

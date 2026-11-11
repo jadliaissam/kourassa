@@ -44,14 +44,14 @@ function backend() {
       'POST /app/classes/k/quizzes': (init) => {
         const { title } = JSON.parse(String(init!.body)) as { title: string }
         quiz = { id: 'z1', title, state: 'draft', category_id: null, opens_at: null, closes_at: null, time_limit_minutes: null, max_attempts: 1, questions: 0,
-          max_points: 0, updated_at: '', scoring_policy: 'best', navigation: 'free', shuffle_questions: true, shuffle_choices: true, published_at: null, items: [], extensions: [] }
+          max_points: 0, updated_at: '', scoring_policy: 'best', navigation: 'free', shuffle_questions: true, shuffle_choices: true, score_rounding: 0, published_at: null, items: [], extensions: [] }
         return json(201, { quiz })
       },
       'GET /app/classes/k/quizzes/z1': () => (quiz ? json(200, { quiz }) : apiError(404, 'not_found')),
       'PUT /app/classes/k/quizzes/z1': (init) => {
         const s = JSON.parse(String(init!.body)) as QuizSettings
         quiz = { ...quiz!, title: s.title, category_id: s.category_id, opens_at: utc(s.opens_at), closes_at: utc(s.closes_at), time_limit_minutes: s.time_limit_minutes,
-          max_attempts: s.max_attempts, scoring_policy: s.scoring_policy, navigation: s.navigation, shuffle_questions: s.shuffle_questions, shuffle_choices: s.shuffle_choices }
+          max_attempts: s.max_attempts, scoring_policy: s.scoring_policy, navigation: s.navigation, shuffle_questions: s.shuffle_questions, shuffle_choices: s.shuffle_choices, score_rounding: s.score_rounding }
         return json(200, { quiz })
       },
       'PUT /app/classes/k/quizzes/z1/items': (init) => {
@@ -142,11 +142,14 @@ test('a quiz is created from the tab, gets questions from the bank, cannot be pu
   expect(screen.getByTestId('quiz-policy')).toBeEnabled()
   fireEvent.change(screen.getByTestId('quiz-navigation'), { target: { value: 'sequential' } })
   fireEvent.change(screen.getByTestId('quiz-category'), { target: { value: 'g1' } })
+  // The score: two decimals unless the professor picks another rounding.
+  expect(screen.getByTestId('quiz-rounding')).toHaveValue('0')
+  fireEvent.change(screen.getByTestId('quiz-rounding'), { target: { value: '0.5' } })
   fireEvent.click(screen.getByTestId('quiz-settings-save'))
   expect(await screen.findByText('Réglages enregistrés.')).toBeInTheDocument()
   expect(body(calls('PUT /app/classes/k/quizzes/z1')[0])).toEqual({
     title: 'Quiz 1 : tris', category_id: 'g1', opens_at: '2026-04-06T10:00', closes_at: '2026-04-06T12:00', time_limit_minutes: 20, max_attempts: 2,
-    scoring_policy: 'best', navigation: 'sequential', shuffle_questions: true, shuffle_choices: true,
+    scoring_policy: 'best', navigation: 'sequential', shuffle_questions: true, shuffle_choices: true, score_rounding: 0.5,
   })
   // Saved: the form shows the stored window in the org's zone, nothing left to save.
   await waitFor(() => expect(screen.getByTestId('quiz-settings-save')).toBeDisabled())

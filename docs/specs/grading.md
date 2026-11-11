@@ -10,13 +10,13 @@ Code: `backend/internal/grading` (`rules.go`: the pure rules; `grading.go`: rout
   - `scale` is 20 and is not editable.
   - `pass_mark`: more than 0, at most 20, two decimals at most; 10 by default.
   - `rattrapage_rule`: `best_of_two` (default), `replace_exam`, `capped_at_pass` (M3-T15 applies them).
-  - `final_rounding`: `0` (exact, shown with two decimals), `0.25` (default), `0.5` or `1`.
+  - `final_rounding`: `0` (two decimals, the default; owner, Round 103), `0.25`, `0.5` or `1`. Migration 00051 moved classes still on the old untouched default (0.25) to two decimals.
   - A stored config with a field missing or out of the rules reads as that field's default (`ParseConfig`).
 
 ## Rules (`rules.go`)
 - **Weights are relative** (`Shares`): a category's share of the final grade is its weight over the sum of the weights of the categories that count. 40 / 60, 2 / 3 or coefficients 1 / 2 / 1 all work; the weights need not sum to 100. A weight is always positive: a category that counts for nothing is not a category.
 - **Normalized over counted items:** the gradebook (M3-T13) passes which categories have a counted assessment; one without any is left out, and the others' shares still sum to 1, so an empty category never pulls a grade down. The shares the API returns suppose every category counts.
-- **Final rounding** (`RoundFinal`): to the nearest multiple of the step, a half going up (9.875 at 0.25 is 10). Grades are stored exact; only the final grade is rounded. The value is cleaned at the millionth first, so a mean a hair under a half rounds as the half.
+- **Rounding** (`RoundFinal`): to the nearest multiple of the step, a half going up (9.875 at 0.25 is 10); step 0 is two decimals (9.875 is 9.88). Grades are stored exact; the final grade goes through the class's rounding, a quiz's score through the quiz's `score_rounding` (M3-T09). The value is cleaned at the millionth first, so a mean a hair under a half rounds as the half.
 - **Pass** (`Config.Passed`): the rounded final grade reaches the pass mark.
 
 ## API (Professor, the class's owner)

@@ -24,7 +24,7 @@ import { useToast } from '../ui/toast-context'
 import { wallClock } from '../workspace/attendance-api'
 import { membersQuery } from '../workspace/class-members-api'
 import { classQuery } from '../workspace/classes-api'
-import { gradingQuery } from '../workspace/grading-api'
+import { gradingQuery, ROUNDINGS } from '../workspace/grading-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { bankQuery, excerptText, numberOf, type QuestionKind } from '../workspace/questions-api'
 import {
@@ -174,11 +174,13 @@ interface SettingsDraft {
   navigation: Navigation
   shuffleQuestions: boolean
   shuffleChoices: boolean
+  rounding: number
 }
 
 function Settings({ classId, quiz, readOnly, onDirty }: { classId: string; quiz: Quiz; readOnly: boolean; onDirty: (dirty: boolean) => void }) {
   const { t } = useI18n()
   const tz = useTimeZone()
+  const fmt = useFormat()
   const qc = useQueryClient()
   const toast = useToast()
   const grading = useQuery(gradingQuery(classId))
@@ -193,6 +195,7 @@ function Settings({ classId, quiz, readOnly, onDirty }: { classId: string; quiz:
     navigation: q.navigation,
     shuffleQuestions: q.shuffle_questions,
     shuffleChoices: q.shuffle_choices,
+    rounding: q.score_rounding,
   })
   const [saved, setSaved] = useState(() => draftOf(quiz))
   const [draft, setDraft] = useState(saved)
@@ -225,6 +228,7 @@ function Settings({ classId, quiz, readOnly, onDirty }: { classId: string; quiz:
         navigation: draft.navigation,
         shuffle_questions: draft.shuffleQuestions,
         shuffle_choices: draft.shuffleChoices,
+        score_rounding: draft.rounding,
       }
       return saveSettings(qc, classId, quiz.id, s)
     },
@@ -314,6 +318,15 @@ function Settings({ classId, quiz, readOnly, onDirty }: { classId: string; quiz:
           disabled={off || rulesLocked}
           options={NAVIGATIONS.map((n) => ({ value: n, label: t(`quizzes.navigation.${n}`) }))}
           onChange={(e) => set({ navigation: e.target.value as Navigation })}
+        />
+        <Select
+          testId="quiz-rounding"
+          label={t('quizzes.field.rounding')}
+          hint={t('quizzes.field.roundingHint')}
+          value={String(draft.rounding)}
+          disabled={off || rulesLocked}
+          options={ROUNDINGS.map((r) => ({ value: String(r), label: r === 0 ? t('grading.rounding.none') : t('grading.rounding.step', { step: fmt.number(r) }) }))}
+          onChange={(e) => set({ rounding: Number(e.target.value) })}
         />
       </div>
       <div data-testid="quiz-shuffles" className="flex flex-col gap-3 sm:flex-row sm:gap-8">

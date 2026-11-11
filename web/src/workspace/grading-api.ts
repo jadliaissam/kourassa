@@ -8,7 +8,7 @@ import { classKeys } from './classes-api'
 
 export type RattrapageRule = 'best_of_two' | 'replace_exam' | 'capped_at_pass'
 export const RATTRAPAGE_RULES: RattrapageRule[] = ['best_of_two', 'replace_exam', 'capped_at_pass']
-/** The steps a final grade may be rounded to; 0 keeps the exact value. */
+/** The steps a grade may be rounded to; 0 is two decimals, the default. */
 export const ROUNDINGS = [0, 0.25, 0.5, 1] as const
 export type GradeRelease = 'manual' | 'auto'
 

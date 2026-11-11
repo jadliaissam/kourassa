@@ -108,7 +108,7 @@ func TestGradingRules(t *testing.T) {
 	class := f.class(t, w.A.Org.ID, w.A.Professor.ID)
 	base := "/app/classes/" + class.String() + "/grading"
 	got := view(t, f.do("GET", base, "", w.ProfA))
-	if got.Rules != (grading.Rules{Scale: 20, PassMark: 10, RattrapageRule: "best_of_two", FinalRounding: 0.25, GradeRelease: "manual"}) || len(got.Categories) != 0 {
+	if got.Rules != (grading.Rules{Scale: 20, PassMark: 10, RattrapageRule: "best_of_two", FinalRounding: 0, GradeRelease: "manual"}) || len(got.Categories) != 0 {
 		t.Fatalf("defaults: %+v", got)
 	}
 	rec := f.do("PUT", base, `{"pass_mark":12,"rattrapage_rule":"capped_at_pass","final_rounding":0.5,"grade_release":"auto"}`, w.ProfA)

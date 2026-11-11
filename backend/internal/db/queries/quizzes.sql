@@ -20,7 +20,8 @@ SELECT EXISTS (SELECT 1 FROM assessments WHERE class_id = @class_id AND org_id =
 
 -- name: GetQuiz :one
 SELECT id, org_id, class_id, category_id, title, max_points::float8 AS max_points, opens_at, closes_at, time_limit_s, max_attempts,
-       scoring_policy, navigation, shuffle_questions, shuffle_choices, state, published_at, created_at, updated_at
+       scoring_policy, navigation, shuffle_questions, shuffle_choices, state, published_at, created_at, updated_at,
+       score_rounding::float8 AS score_rounding
 FROM assessments
 WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND kind = 'quiz';
 
@@ -33,7 +34,7 @@ INSERT INTO assessments (id, org_id, class_id, kind, title) VALUES (@id, @org_id
 -- name: UpdateQuizSettings :exec
 UPDATE assessments SET title = @title, category_id = sqlc.narg(category_id), opens_at = sqlc.narg(opens_at), closes_at = sqlc.narg(closes_at),
   time_limit_s = sqlc.narg(time_limit_s), max_attempts = @max_attempts, scoring_policy = @scoring_policy, navigation = @navigation,
-  shuffle_questions = @shuffle_questions, shuffle_choices = @shuffle_choices, updated_at = now()
+  shuffle_questions = @shuffle_questions, shuffle_choices = @shuffle_choices, score_rounding = (@score_rounding::float8)::numeric(3,2), updated_at = now()
 WHERE id = @id AND class_id = @class_id AND org_id = @org_id;
 
 -- name: SetQuizState :exec
