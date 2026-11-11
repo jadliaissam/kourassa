@@ -410,8 +410,9 @@ func locked(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID) (db
 }
 
 // update answers PUT /app/classes/{id}; a save that changes nothing writes
-// nothing. The course link can change for now: from M2 it is fixed once the
-// class has a released section or a quiz (ROADMAP issue 18).
+// nothing. The course link is fixed once the class has a quiz (ROADMAP issue
+// 18, M3-T05): its questions come from that course's bank (409
+// course_locked). A released section does not fix it yet.
 func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
 	id, err := classID(r)
 	if err != nil {
@@ -430,6 +431,15 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 	course, semester, err := links(ctx, q, a, in)
 	if err != nil {
 		return err
+	}
+	if in.CourseID != before.CourseID {
+		used, err := q.ClassHasAssessments(ctx, dbq.ClassHasAssessmentsParams{ClassID: id, OrgID: before.OrgID})
+		if err != nil {
+			return err
+		}
+		if used {
+			return httpx.Conflict("course_locked", "the class has quizzes built from its course: its course no longer changes")
+		}
 	}
 	fields := changed(settingsOf(before), in)
 	c := before

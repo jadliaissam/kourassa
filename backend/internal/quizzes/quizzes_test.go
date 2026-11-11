@@ -17,6 +17,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
+	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/courses"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
@@ -46,6 +47,7 @@ func newFixture(t *testing.T) fixture {
 	now := time.Date(2026, 4, 6, 8, 0, 0, 0, time.UTC)
 	f := fixture{h: mux, owner: owner, api: api, w: authztest.NewWorld(t, authn, owner), now: &now}
 	quizzes.New(api).WithClock(func() time.Time { return *f.now }).Routes(reg)
+	classes.New(api).Routes(reg)
 	courses.New(api).Routes(reg)
 	grading.New(api).Routes(reg)
 	if _, err := owner.Exec(context.Background(), `UPDATE orgs SET timezone = 'Africa/Casablanca'`); err != nil {
@@ -264,13 +266,39 @@ func TestQuizBuilder(t *testing.T) {
 	if rec := f.do("DELETE", one, "", w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "quiz_locked" {
 		t.Errorf("deleting an open quiz: %d", rec.Code)
 	}
-	// Closed by hand: its close is now.
+	// Closed by hand (at a time with seconds): its close is now.
+	*f.now = time.Date(2026, 4, 6, 9, 30, 17, 400_000_000, time.UTC)
 	rec = f.do("POST", one+"/close", "", w.ProfA)
 	if z = quiz(t, rec); rec.Code != http.StatusOK || z.State != quizzes.Closed || !z.ClosesAt.Equal(*f.now) {
 		t.Fatalf("close: %d %s", rec.Code, rec.Body)
 	}
 	if rec := f.do("POST", one+"/close", "", w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "not_open" {
 		t.Errorf("close twice: %d", rec.Code)
+	}
+	// A closed quiz is renamed with the window the form gives back (to the minute: 10:30 local).
+	rec = f.do("PUT", one, body("Quiz 1 (corrigé)", "null", "2026-04-06T10:00", "2026-04-06T10:30", "20", 2), w.ProfA)
+	if z = quiz(t, rec); rec.Code != http.StatusOK || z.Title != "Quiz 1 (corrigé)" || !z.ClosesAt.Equal(*f.now) {
+		t.Errorf("rename a closed quiz: %d %s", rec.Code, rec.Body)
+	}
+	// Its window does not move.
+	if rec := f.do("PUT", one, body("Quiz 1", "null", "2026-04-06T10:00", "2026-04-06T10:45", "20", 2), w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "quiz_locked" {
+		t.Errorf("move a closed quiz's close: %d %s", rec.Code, rec.Body)
+	}
+	// The class's course no longer changes (issue 18): its quizzes come from its bank.
+	var cls struct {
+		Class map[string]any `json:"class"`
+	}
+	_ = json.Unmarshal(f.do("GET", "/app/classes/"+class.String(), "", w.ProfA).Body.Bytes(), &cls)
+	var other string
+	_ = f.owner.QueryRow(ctx, `SELECT id::text FROM courses WHERE owner_id = $1 AND id <> $2 LIMIT 1`, w.A.Professor.ID, cls.Class["course_id"]).Scan(&other)
+	settings := map[string]any{}
+	for _, k := range []string{"title", "semester_id", "join_enabled", "join_auto_approve", "projector_show_names", "default_session_minutes", "default_late_after_minutes", "qr_step_seconds", "grade_release"} {
+		settings[k] = cls.Class[k]
+	}
+	settings["course_id"] = other
+	moved, _ := json.Marshal(settings)
+	if rec := f.do("PUT", "/app/classes/"+class.String(), string(moved), w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "course_locked" {
+		t.Errorf("course change with quizzes: %d %s", rec.Code, rec.Body)
 	}
 	// The list shows the state that counts.
 	var list struct{ Quizzes []quizzes.Summary }

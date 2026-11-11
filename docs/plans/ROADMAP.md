@@ -928,12 +928,13 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept: weights validation (positive; normalized over counted items).
 - **Done locally 2026-11-11** (rule 11). Reviewed by a separate agent (nothing blocking; should-fix applied). Spec `docs/specs/grading.md`. Decisions: weights are relative (share = weight / sum of the counted ones); the final grade is rounded to 0, 0.25 (default), 0.5 or 1, a half going up; pass is judged on the rounded final (owner to confirm before M3-T15). Known gap: an archived org is not shown as read-only on the page (server refuses).
 
-**M3-T05 Quiz builder** · Depends: T01–T04
+✅ **M3-T05 Quiz builder** · Depends: T01–T04 — done locally 2026-11-11
 - Scope:
   - Class Quizzes tab: create a quiz, hand-pick questions from the linked course's bank (tag filter), points per question.
   - Settings: window, time limit, attempts, scoring policy, navigation, shuffle questions and choices (default on), category; states draft → scheduled/open → closed.
   - Per-student extension entry before start (assumption, issue 9).
 - Accept: a quiz can't open without questions; editing the bank after opening does not affect started attempts (guaranteed by T06).
+- **Done locally 2026-11-11** (rule 11). Reviewed by a separate agent (blocking, fixed: worktree links committed; a quiz closed by hand could not be renamed). Spec `docs/specs/quizzes.md`. Decisions: the state that counts is derived from the window and the clock; once open, only the title, category and closing date change; a used question or category cannot be deleted; a class's course is fixed once it has a quiz (issue 18; released sections do not fix it yet). For M3-T06: take the quiz's row lock before the snapshot; refuse extensions of inactive members.
 
 **M3-T05a Retire questions** · Depends: T05 (owner, Round 103)
 - Scope:

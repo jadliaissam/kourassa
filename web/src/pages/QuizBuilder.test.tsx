@@ -106,6 +106,9 @@ test('a quiz is created from the tab, gets questions from the bank, cannot be pu
   fireEvent.change(screen.getByTestId('quiz-bank-tag'), { target: { value: 'Tris' } })
   await waitFor(() => expect(screen.queryByTestId('quiz-bank-q-qb')).not.toBeInTheDocument())
   fireEvent.click(screen.getByTestId('quiz-bank-q-qa-add'))
+  // Unsaved questions: publishing waits for them.
+  expect(screen.getByTestId('quiz-publish')).toBeDisabled()
+  expect(screen.getByTestId('quiz-save-first')).toBeInTheDocument()
   fireEvent.click(screen.getByTestId('quiz-bank-q-qc-add'))
   // An added question leaves the picker.
   expect(screen.queryByTestId('quiz-bank-q-qa')).not.toBeInTheDocument()

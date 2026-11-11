@@ -367,6 +367,10 @@ func sameTime(a, b *time.Time) bool {
 	return (a == nil && b == nil) || (a != nil && b != nil && a.Equal(*b))
 }
 
+func sameMinute(a, b *time.Time) bool {
+	return a != nil && b != nil && a.Truncate(time.Minute).Equal(b.Truncate(time.Minute))
+}
+
 func sameID(a, b *uuid.UUID) bool {
 	return (a == nil && b == nil) || (a != nil && b != nil && *a == *b)
 }
@@ -436,6 +440,15 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	closes, err := localTime(in.ClosesAt, loc)
 	if err != nil {
 		return err
+	}
+	// The form gives the window to the minute: a date in the stored date's
+	// minute is that date (a quiz closed by hand at 10:30:17 comes back as
+	// 10:30, and is unchanged).
+	if sameMinute(opens, x.OpensAt) {
+		opens = x.OpensAt
+	}
+	if sameMinute(closes, x.ClosesAt) {
+		closes = x.ClosesAt
 	}
 	if opens != nil && closes != nil && !closes.After(*opens) {
 		return httpx.BadRequest("invalid_window", "the quiz closes after it opens")
@@ -620,7 +633,12 @@ func (s *Service) transition(action string) handler {
 			if state != Open {
 				return httpx.Conflict("not_open", "only an open quiz can be closed")
 			}
-			p.State, p.ClosesAt = Closed, &now
+			// Closed now; never at its opening instant (the window keeps closes > opens).
+			at := now
+			if x.OpensAt != nil && !at.After(*x.OpensAt) {
+				at = x.OpensAt.Add(time.Second)
+			}
+			p.State, p.ClosesAt = Closed, &at
 		}
 		if err := q.SetQuizState(ctx, p); err != nil {
 			return err

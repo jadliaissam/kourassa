@@ -18,13 +18,15 @@ Code: `backend/internal/quizzes`, migration `00048_assessments.sql`, queries `in
 |---|---|---|
 | draft | publish | at least one question (`409 no_questions`, the task's acceptance check); both dates, closing after opening and in the future (`400 invalid_window`). It is scheduled, or open at once if its window has begun. |
 | scheduled | unpublish | back to draft. |
-| open | close | closes now (`closes_at` = now). |
+| open | close | closes now (`closes_at` = now, with its seconds; the form gives dates to the minute, and a date in the stored date's minute is that date). |
 
 What may change by state (`409 quiz_locked` otherwise):
 - **draft, scheduled:** everything; questions too (a scheduled quiz keeps at least one, and a valid future window). Deletable.
 - **open:** the title, the category and the closing date (later, still valid). The questions, the opening, the time limit, attempts, scoring, navigation and shuffles are what attempts rest on: locked. Not deletable.
 - **closed:** the title and the category.
-Editing the bank after a quiz opens never changes started attempts: M3-T06 snapshots the questions into each attempt.
+Editing the bank after a quiz opens never changes started attempts: M3-T06 snapshots the questions into each attempt. M3-T06 must take the quiz's row lock before its snapshot, so a change just before the opening cannot slip in, and refuse an extension of a member no longer active.
+
+The class's course is fixed once the class has a quiz (ROADMAP issue 18): `PUT /app/classes/{id}` answers `409 course_locked`.
 
 ## API (Professor, the class's owner; every answer `{quiz}` but the list and the delete)
 | Route | Behaviour |
@@ -47,7 +49,7 @@ Writes take the class's row lock, then the quiz's.
 ## Web
 - The class's Quizzes tab: a new quiz by its title (it opens in the builder), the quizzes with their state, number of questions and window.
 - The builder (`/workspace/$orgId/classes/$classId/quizzes/$quizId`): the state badge and its action (publish, back to draft, close now, delete); Settings (window as `datetime-local` in the org's zone, time limit, attempts, scoring once attempts > 1, navigation, shuffles, category from the Grades tab); Questions (order, points with a decimal comma, remove; saved together) and the course's bank under them with its tag filter (a question already in the quiz is not offered); Extensions (an active student, minutes).
-- Fields locked by the state are disabled; a note says what still may change.
+- Fields locked by the state are disabled; a note says what still may change. Publishing waits until the settings and the questions are saved. The extensions' picker reads every page of the class's members.
 
 ## Tests
 - `internal/quizzes/quizzes_test.go`: the builder (questions of the course only, once, points; settings checks; the window in the org's zone outside Ramadan; publish without questions refused; scheduled, open, closed by the clock; what is locked when; close by hand; delete), publishing a past or a begun window, extensions (active members, 0 removes, not after close), access and org RLS on the three tables, the database's own checks, an archived class; `Effective`.

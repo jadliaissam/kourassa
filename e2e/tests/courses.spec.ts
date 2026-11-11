@@ -156,7 +156,7 @@ test('a professor creates a course and edits it', async ({ page, browser }) => {
   await prof.getByTestId('question-choice-1-up').click()
   // Saved from the keyboard: the toasts of the questions just created sit over the button.
   await prof.getByTestId('question-points').press('Enter')
-  await expect(prof.getByTestId('question-save')).toBeDisabled()
+  await expect(prof.getByText('Question enregistrée.')).toBeVisible()
   await prof.reload()
   await expect(prof.getByTestId('question-choice-0-text')).toHaveValue('O(n log n)')
   await expect(prof.getByTestId('question-choice-0-correct')).toBeChecked()

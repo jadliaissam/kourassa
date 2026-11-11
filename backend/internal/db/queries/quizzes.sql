@@ -88,7 +88,7 @@ SELECT e.member_id, e.extension_s, e.updated_at, acc.display_name
 FROM assessment_extensions e
 JOIN class_members m ON m.id = e.member_id AND m.org_id = e.org_id
 JOIN accounts acc ON acc.id = m.account_id
-WHERE e.assessment_id = @assessment_id AND e.org_id = @org_id
+WHERE e.assessment_id = @assessment_id AND e.org_id = @org_id AND m.org_id = @org_id
 ORDER BY lower(acc.display_name), e.member_id
 LIMIT 500;
 

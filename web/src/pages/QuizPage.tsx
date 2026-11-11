@@ -5,7 +5,7 @@
 // extensions. What attempts rest on is locked once the quiz opens.
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
-import { useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
@@ -77,10 +77,16 @@ export function QuizPage() {
 
 function Builder({ classId, courseId, quiz, readOnly }: { classId: string; courseId: string; quiz: Quiz; readOnly: boolean }) {
   const { t } = useI18n()
+  const fmt = useFormat()
   const qc = useQueryClient()
   const navigate = useNavigate()
   const { orgId } = route.useParams()
   const [deleting, setDeleting] = useState(false)
+  // Publishing acts on what is stored: not while a section holds unsaved changes.
+  const [unsaved, setUnsaved] = useState({ settings: false, questions: false })
+  const pending = unsaved.settings || unsaved.questions
+  const setSettingsDirty = useCallback((d: boolean) => setUnsaved((u) => (u.settings === d ? u : { ...u, settings: d })), [])
+  const setQuestionsDirty = useCallback((d: boolean) => setUnsaved((u) => (u.questions === d ? u : { ...u, questions: d })), [])
   const act = useMutation({ mutationFn: (action: 'publish' | 'unpublish' | 'close') => transition(qc, classId, quiz.id, action) })
   const remove = useMutation({
     mutationFn: () => deleteQuiz(qc, classId, quiz.id),
@@ -92,7 +98,7 @@ function Builder({ classId, courseId, quiz, readOnly }: { classId: string; cours
       <PageHeader
         testId="quiz-header"
         title={quiz.title}
-        description={t('quizzes.summary', { count: quiz.items.length, points: quiz.max_points })}
+        description={t('quizzes.summary', { count: quiz.items.length, points: fmt.number(quiz.max_points) })}
         actions={
           !readOnly && (
             <div data-testid="quiz-actions" className="flex flex-wrap items-center gap-2">
@@ -100,7 +106,7 @@ function Builder({ classId, courseId, quiz, readOnly }: { classId: string; cours
                 {t(`quizzes.state.${quiz.state}`)}
               </Badge>
               {quiz.state === 'draft' && (
-                <Button testId="quiz-publish" loading={act.isPending && act.variables === 'publish'} onClick={() => act.mutate('publish')}>
+                <Button testId="quiz-publish" disabled={pending} loading={act.isPending && act.variables === 'publish'} onClick={() => act.mutate('publish')}>
                   {t('quizzes.publish')}
                 </Button>
               )}
@@ -124,14 +130,19 @@ function Builder({ classId, courseId, quiz, readOnly }: { classId: string; cours
         }
       />
       {act.isError && <FormError testId="quiz-action-error" message={t(errorMessageKey(act.error, QUIZ_ERRORS))} />}
+      {quiz.state === 'draft' && pending && !readOnly && (
+        <p data-testid="quiz-save-first" className="mb-4 text-sm text-fg-muted">
+          {t('quizzes.saveFirst')}
+        </p>
+      )}
       {(quiz.state === 'open' || quiz.state === 'closed') && (
         <p data-testid="quiz-locked" className="mb-4 text-sm text-fg-muted">
           {t(quiz.state === 'open' ? 'quizzes.lockedOpen' : 'quizzes.lockedClosed')}
         </p>
       )}
       <div data-testid="quiz-sections" className="flex flex-col gap-6">
-        <Settings classId={classId} quiz={quiz} readOnly={readOnly} />
-        <Questions classId={classId} courseId={courseId} quiz={quiz} editable={editable} />
+        <Settings classId={classId} quiz={quiz} readOnly={readOnly} onDirty={setSettingsDirty} />
+        <Questions classId={classId} courseId={courseId} quiz={quiz} editable={editable} onDirty={setQuestionsDirty} />
         {quiz.state !== 'closed' && !readOnly && <Extensions classId={classId} quiz={quiz} />}
       </div>
       <ConfirmModal
@@ -165,7 +176,7 @@ interface SettingsDraft {
   shuffleChoices: boolean
 }
 
-function Settings({ classId, quiz, readOnly }: { classId: string; quiz: Quiz; readOnly: boolean }) {
+function Settings({ classId, quiz, readOnly, onDirty }: { classId: string; quiz: Quiz; readOnly: boolean; onDirty: (dirty: boolean) => void }) {
   const { t } = useI18n()
   const tz = useTimeZone()
   const qc = useQueryClient()
@@ -198,6 +209,7 @@ function Settings({ classId, quiz, readOnly }: { classId: string; quiz: Quiz; re
   const attemptsOk = attempts !== null && Number.isInteger(attempts) && attempts >= 1 && attempts <= ATTEMPTS_MAX
   const windowOk = !draft.opens || !draft.closes || draft.closes > draft.opens
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved)
+  useEffect(() => onDirty(dirty), [dirty, onDirty])
   // Once open, only the title, the category and a later close may change; once closed, the title and the category.
   const rulesLocked = quiz.state === 'open' || quiz.state === 'closed'
   const save = useMutation({
@@ -342,7 +354,7 @@ interface ItemDraft {
   points: string
 }
 
-function Questions({ classId, courseId, quiz, editable }: { classId: string; courseId: string; quiz: Quiz; editable: boolean }) {
+function Questions({ classId, courseId, quiz, editable, onDirty }: { classId: string; courseId: string; quiz: Quiz; editable: boolean; onDirty: (dirty: boolean) => void }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const qc = useQueryClient()
@@ -350,7 +362,14 @@ function Questions({ classId, courseId, quiz, editable }: { classId: string; cou
   const draftOf = (q: Quiz): ItemDraft[] => q.items.map((i) => ({ question_id: i.question_id, kind: i.kind, excerpt: i.excerpt, points: String(i.points) }))
   const [saved, setSaved] = useState(() => draftOf(quiz))
   const [items, setItems] = useState(saved)
+  // The stored questions changed elsewhere: an untouched list follows them.
+  const fresh = draftOf(quiz)
+  if (JSON.stringify(fresh) !== JSON.stringify(saved) && JSON.stringify(items) === JSON.stringify(saved)) {
+    setSaved(fresh)
+    setItems(fresh)
+  }
   const dirty = JSON.stringify(items) !== JSON.stringify(saved)
+  useEffect(() => onDirty(dirty), [dirty, onDirty])
   const points = items.map((i) => numberOf(i.points))
   const pointsOk = (p: number | null) => p !== null && p > 0 && p <= 100 && Math.abs(p * 100 - Math.round(p * 100)) < 1e-6
   const allOk = points.every(pointsOk)
@@ -551,6 +570,11 @@ function Extensions({ classId, quiz }: { classId: string; quiz: Quiz }) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const members = useInfiniteQuery(membersQuery(classId, 'all'))
+  // Every page, in turn: a class's members are bounded (an amphitheatre is a few hundred).
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = members
+  useEffect(() => {
+    if (hasNextPage && !isFetchingNextPage) void fetchNextPage()
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage])
   const [member, setMember] = useState('')
   const [minutes, setMinutes] = useState('')
   const parsed = numberOf(minutes)
