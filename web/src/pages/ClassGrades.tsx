@@ -49,7 +49,7 @@ export function GradesTab({ classId, readOnly }: { classId: string; readOnly: bo
         </p>
       )}
       <Categories classId={classId} grading={grading.data} readOnly={readOnly} />
-      <Rules key={JSON.stringify(grading.data.rules)} classId={classId} rules={grading.data.rules} readOnly={readOnly} />
+      <Rules classId={classId} rules={grading.data.rules} readOnly={readOnly} />
     </div>
   )
 }
@@ -71,6 +71,12 @@ function Categories({ classId, grading, readOnly }: { classId: string; grading: 
     mutationFn: ({ c, by }: { c: GradeCategory; by: -1 | 1 }) => moveCategory(qc, classId, list, c.id, by),
     onError: refetch,
   })
+  // A move's error is about the list it was made on: once another change lands, it goes.
+  const [moveList, setMoveList] = useState(list)
+  if (moveList !== list) {
+    setMoveList(list)
+    if (move.isError && !move.isPending) move.reset()
+  }
   return (
     <section data-testid="grading-categories" aria-labelledby="grading-categories-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
       <div data-testid="grading-categories-heading">
@@ -318,11 +324,27 @@ function Rules({ classId, rules, readOnly }: { classId: string; rules: GradingRu
   const [rounding, setRounding] = useState(rules.final_rounding)
   const [rule, setRule] = useState<RattrapageRule>(rules.rattrapage_rule)
   const [release, setRelease] = useState<GradeRelease>(rules.grade_release)
+  // The rules the form started from: when the stored ones change (a save
+  // here, or the release mode changed in the class's settings), an untouched
+  // form follows them; one being edited keeps what was typed.
+  const [base, setBase] = useState(rules)
   const parsed = passMarkOf(passMark)
+  const edited = parsed !== base.pass_mark || rounding !== base.final_rounding || rule !== base.rattrapage_rule || release !== base.grade_release
+  const fill = (r: GradingRules) => {
+    setPassMark(String(r.pass_mark))
+    setRounding(r.final_rounding)
+    setRule(r.rattrapage_rule)
+    setRelease(r.grade_release)
+    setBase(r)
+  }
+  if (JSON.stringify(base) !== JSON.stringify(rules) && !edited) fill(rules)
   const dirty = parsed !== rules.pass_mark || rounding !== rules.final_rounding || rule !== rules.rattrapage_rule || release !== rules.grade_release
   const save = useMutation({
     mutationFn: () => saveRules(qc, classId, { pass_mark: parsed!, final_rounding: rounding, rattrapage_rule: rule, grade_release: release }),
-    onSuccess: () => toast.push({ kind: 'success', message: t('grading.saved') }),
+    onSuccess: (g) => {
+      fill(g.rules)
+      toast.push({ kind: 'success', message: t('grading.saved') })
+    },
   })
   const submit = (e: FormEvent) => {
     e.preventDefault()
@@ -389,10 +411,7 @@ function Rules({ classId, rules, readOnly }: { classId: string; rules: GradingRu
             variant="ghost"
             disabled={!dirty || save.isPending}
             onClick={() => {
-              setPassMark(String(rules.pass_mark))
-              setRounding(rules.final_rounding)
-              setRule(rules.rattrapage_rule)
-              setRelease(rules.grade_release)
+              fill(rules)
               save.reset()
             }}
           >

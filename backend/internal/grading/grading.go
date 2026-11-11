@@ -2,6 +2,7 @@ package grading
 
 import (
 	"encoding/json"
+	"errors"
 	"math"
 	"net/http"
 	"slices"
@@ -285,7 +286,7 @@ func (s *Service) updateCategory(w http.ResponseWriter, r *http.Request, a auth.
 		return err
 	}
 	if _, err := q.GetGradeCategoryForUpdate(ctx, dbq.GetGradeCategoryForUpdateParams{ID: cid, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
-		if err == pgx.ErrNoRows {
+		if errors.Is(err, pgx.ErrNoRows) {
 			return httpx.NotFound("not_found")
 		}
 		return err
@@ -366,7 +367,7 @@ func (s *Service) deleteCategory(w http.ResponseWriter, r *http.Request, a auth.
 	}
 	x, err := q.GetGradeCategoryForUpdate(ctx, dbq.GetGradeCategoryForUpdateParams{ID: cid, ClassID: c.ID, OrgID: c.OrgID})
 	if err != nil {
-		if err == pgx.ErrNoRows {
+		if errors.Is(err, pgx.ErrNoRows) {
 			return httpx.NotFound("not_found")
 		}
 		return err
