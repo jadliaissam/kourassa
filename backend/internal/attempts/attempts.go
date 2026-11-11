@@ -13,6 +13,7 @@ import (
 	"errors"
 	"math/rand/v2"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -66,12 +67,26 @@ func LatestStart(closes time.Time, extensionS int32) time.Time {
 type Service struct {
 	pool *pgxpool.Pool
 	now  func() time.Time
-	rand *rand.Rand
+	// seeded is a repeatable generator (tests); nil: the global one, safe
+	// for concurrent use (300 starts at once) and unpredictable.
+	seeded *rand.Rand
+	mu     sync.Mutex
 }
 
 // New returns a Service.
 func New(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool, now: time.Now, rand: rand.New(rand.NewPCG(rand.Uint64(), rand.Uint64()))}
+	return &Service{pool: pool, now: time.Now}
+}
+
+// shuffle permutes n elements with swap.
+func (s *Service) shuffle(n int, swap func(i, j int)) {
+	if s.seeded == nil {
+		rand.Shuffle(n, swap)
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.seeded.Shuffle(n, swap)
 }
 
 // WithClock replaces the clock (tests).
@@ -82,7 +97,7 @@ func (s *Service) WithClock(now func() time.Time) *Service {
 
 // WithSeed makes the shuffles repeatable (tests).
 func (s *Service) WithSeed(a, b uint64) *Service {
-	s.rand = rand.New(rand.NewPCG(a, b))
+	s.seeded = rand.New(rand.NewPCG(a, b))
 	return s
 }
 
@@ -137,6 +152,36 @@ type Attempt struct {
 	SubmittedAt *time.Time `json:"submitted_at"`
 	ServerTime  time.Time  `json:"server_time"`
 	Questions   []Question `json:"questions"`
+}
+
+// fresh gives the attempt's choices and words new random IDs, and its copy
+// of the key the same ones: an ID sent to a student says nothing of the
+// order the professor wrote them in (bank IDs may be time-ordered), nor is
+// it shared with the other students. Grading reads the snapshot only.
+func fresh(sn *snapshot) {
+	ids := map[string]string{}
+	renew := func(list []questions.Choice) {
+		for i := range list {
+			id := uuid.NewString()
+			ids[list[i].ID] = id
+			list[i].ID = id
+		}
+	}
+	renew(sn.Data.Choices)
+	renew(sn.Data.Words)
+	mapped := func(list []string) []string {
+		out := make([]string, 0, len(list))
+		for _, id := range list {
+			out = append(out, ids[id])
+		}
+		return out
+	}
+	if sn.Key.Correct != nil {
+		sn.Key.Correct = mapped(sn.Key.Correct)
+	}
+	if sn.Key.Blanks != nil {
+		sn.Key.Blanks = mapped(sn.Key.Blanks)
+	}
 }
 
 // snapshot is what attempt_questions keeps of a question: enough to show
@@ -258,7 +303,7 @@ func (s *Service) start(w http.ResponseWriter, r *http.Request, a auth.Actor, q 
 		order[i] = i
 	}
 	if x.ShuffleQuestions {
-		s.rand.Shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
+		s.shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
 	}
 	ids := make([]uuid.UUID, 0, len(items))
 	points := make([]float64, 0, len(items))
@@ -274,9 +319,10 @@ func (s *Service) start(w http.ResponseWriter, r *http.Request, a auth.Actor, q 
 			return err
 		}
 		if x.ShuffleChoices {
-			s.rand.Shuffle(len(sn.Data.Choices), func(i, j int) { sn.Data.Choices[i], sn.Data.Choices[j] = sn.Data.Choices[j], sn.Data.Choices[i] })
-			s.rand.Shuffle(len(sn.Data.Words), func(i, j int) { sn.Data.Words[i], sn.Data.Words[j] = sn.Data.Words[j], sn.Data.Words[i] })
+			s.shuffle(len(sn.Data.Choices), func(i, j int) { sn.Data.Choices[i], sn.Data.Choices[j] = sn.Data.Choices[j], sn.Data.Choices[i] })
+			s.shuffle(len(sn.Data.Words), func(i, j int) { sn.Data.Words[i], sn.Data.Words[j] = sn.Data.Words[j], sn.Data.Words[i] })
 		}
+		fresh(&sn)
 		raw, err := json.Marshal(sn)
 		if err != nil {
 			return err

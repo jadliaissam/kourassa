@@ -172,7 +172,6 @@ func (in questionInput) build(kind string, prev *questions.Data) (built, error) 
 	if b.tags, err = questions.Tags(in.Tags); err != nil {
 		return b, err
 	}
-	newID := func() string { return db.NewID().String() }
 	var d questions.Data
 	var k questions.Key
 	if kind == questions.WordBag {
@@ -181,7 +180,8 @@ func (in questionInput) build(kind string, prev *questions.Data) (built, error) 
 		// their order must not tell which words came first, the right ones.
 		b.prompt, d, k, err = questions.BuildWordBag(b.prompt, in.Distractors, prev, func() string { return uuid.NewString() })
 	} else {
-		d, k, err = questions.Build(kind, in.Input, prev, newID)
+		// Choice IDs are random: an ID's rank must not tell the order the choices were written in.
+		d, k, err = questions.Build(kind, in.Input, prev, func() string { return uuid.NewString() })
 	}
 	if err != nil {
 		return b, err

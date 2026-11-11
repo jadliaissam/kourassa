@@ -236,6 +236,41 @@ func TestStartAndResume(t *testing.T) {
 			}
 		}
 	}
+	// The attempt's own IDs: not the bank's, and its key follows them.
+	for _, q := range a.Questions {
+		for _, c := range q.Choices {
+			if len(c.ID) == 1 {
+				t.Errorf("a bank choice id reached the student: %s", c.ID)
+			}
+		}
+	}
+	var keys []string
+	rows, err := f.owner.Query(ctx, `SELECT snapshot->'data'->'choices', snapshot->'key' FROM attempt_questions WHERE attempt_id = $1 AND snapshot->>'kind' = 'single'`, a.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var choices, key string
+		_ = rows.Scan(&choices, &key)
+		keys = append(keys, key)
+		var k struct{ Correct []string }
+		_ = json.Unmarshal([]byte(key), &k)
+		var cs []struct{ ID, Text string }
+		_ = json.Unmarshal([]byte(choices), &cs)
+		right := ""
+		for _, c := range cs {
+			if len(k.Correct) == 1 && c.ID == k.Correct[0] {
+				right = c.Text
+			}
+		}
+		if right != "O(n log n)" {
+			t.Errorf("the snapshot's key does not name its right choice: %s %s", choices, key)
+		}
+	}
+	rows.Close()
+	if len(keys) != 1 {
+		t.Errorf("single snapshots: %v", keys)
+	}
 	first := order(a)
 	// The shuffles: with this seed, neither the questions nor the choices are in the bank's order.
 	if strings.HasPrefix(first, x.questions[0].String()[:8]+",a,b,c,d") {
@@ -326,7 +361,7 @@ func TestWindowAndExtension(t *testing.T) {
 		t.Errorf("no limit: %s", b.DeadlineAt)
 	}
 	// With the questions in the quiz's order and the choices as stored.
-	if b := attempt(t, f.do("POST", x.start, "", w.StudentAC)); b.Questions[0].QuestionID != x.questions[0] || b.Questions[0].Choices[0].ID != "a" {
+	if b := attempt(t, f.do("POST", x.start, "", w.StudentAC)); b.Questions[0].QuestionID != x.questions[0] || b.Questions[0].Choices[0].Text != "O(n)" || b.Questions[0].Choices[3].Text != "O(1)" {
 		t.Errorf("shuffles off: %s", order(b))
 	}
 }
@@ -570,5 +605,61 @@ func TestDeadlineFollowsTheQuiz(t *testing.T) {
 	_ = f.owner.QueryRow(ctx, `SELECT meta::text FROM audit_log WHERE action = 'quiz.updated' ORDER BY at DESC LIMIT 1`).Scan(&meta)
 	if !strings.Contains(meta, `"attempts": 1`) {
 		t.Errorf("audit of the moved close: %s", meta)
+	}
+}
+
+// TestOtherStudents: another student, of the same class, another class of
+// the org or another org, neither reads nor resumes someone's attempt; each
+// gets their own order.
+func TestOtherStudents(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	ctx := context.Background()
+	x := f.world(t, true)
+	*f.now = at(9, 5)
+	a := attempt(t, f.do("POST", x.start, "", w.StudentAC))
+	session := func(account, org uuid.UUID) *http.Cookie {
+		token := "student-" + uuid.NewString()
+		if _, err := f.owner.Exec(ctx, `INSERT INTO sessions (id, account_id, token_hash, expires_at, active_org_id) VALUES ($1, $2, sha256($3::bytea), now() + interval '1 hour', $4)`,
+			db.NewID(), account, token, org); err != nil {
+			t.Fatal(err)
+		}
+		return &http.Cookie{Name: auth.CookieName, Value: token}
+	}
+	student := func(org uuid.UUID, email string) uuid.UUID {
+		acc, err := dbq.New(f.owner).CreateAccount(ctx, dbq.CreateAccountParams{ID: db.NewID(), Kind: db.RoleStudent, OrgID: &org, Email: email, DisplayName: email})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return acc.ID
+	}
+	// A classmate: their own attempt, their own IDs; never the other's.
+	mate := student(w.A.Org.ID, "mate@a.test")
+	if _, err := f.owner.Exec(ctx, `INSERT INTO class_members (id, org_id, class_id, account_id, status) VALUES ($1, $2, $3, $4, 'active')`, db.NewID(), w.A.Org.ID, x.class, mate); err != nil {
+		t.Fatal(err)
+	}
+	mateC := session(mate, w.A.Org.ID)
+	if rec := f.do("GET", "/app/attempts/"+a.ID.String(), "", mateC); rec.Code != http.StatusNotFound {
+		t.Errorf("a classmate reads the attempt: %d", rec.Code)
+	}
+	b := attempt(t, f.do("POST", x.start, "", mateC))
+	if b.ID == a.ID || b.AttemptNo != 1 || b.Questions[0].Choices != nil && a.Questions[0].Choices != nil && b.Questions[0].Choices[0].ID == a.Questions[0].Choices[0].ID {
+		t.Errorf("the classmate's attempt: %+v", b)
+	}
+	// A student of the org outside the class: no start, no read.
+	outsider := session(student(w.A.Org.ID, "out@a.test"), w.A.Org.ID)
+	if rec := f.do("POST", x.start, "", outsider); rec.Code != http.StatusNotFound {
+		t.Errorf("a student outside the class starts: %d", rec.Code)
+	}
+	if rec := f.do("GET", "/app/attempts/"+a.ID.String(), "", outsider); rec.Code != http.StatusNotFound {
+		t.Errorf("a student outside the class reads: %d", rec.Code)
+	}
+	// A student of another org.
+	far := session(student(w.B.Org.ID, "far@b.test"), w.B.Org.ID)
+	if rec := f.do("POST", x.start, "", far); rec.Code != http.StatusNotFound {
+		t.Errorf("another org's student starts: %d", rec.Code)
+	}
+	if rec := f.do("GET", "/app/attempts/"+a.ID.String(), "", far); rec.Code != http.StatusNotFound {
+		t.Errorf("another org's student reads: %d", rec.Code)
 	}
 }

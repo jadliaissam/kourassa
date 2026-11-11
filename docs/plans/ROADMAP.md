@@ -1032,7 +1032,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - Audited.
 - Accept: the output matches the documented sample format; values are rounded per the class rule.
 
-**M3-T19 Data rights, deactivation, purge, audit review** · Depends: T17, M1-T23
+**M3-T19 Data rights, deactivation, purge, audit review** (M3-T06: clear attempts' `device_log` on a student's deletion) · Depends: T17, M1-T23
 - Scope:
   - Export and deletion extended to attempts and grades (anonymized, stats unchanged).
   - Deactivating a professor closes open quiz windows (attempts auto-submit).
