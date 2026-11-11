@@ -516,6 +516,37 @@ func (q *Queries) QuizItemIDs(ctx context.Context, arg QuizItemIDsParams) ([]uui
 	return items, nil
 }
 
+const recomputeAttemptDeadlines = `-- name: RecomputeAttemptDeadlines :execrows
+UPDATE attempts t SET deadline_at = greatest(
+    CASE WHEN a.time_limit_s IS NULL THEN a.closes_at
+         ELSE least(t.started_at + a.time_limit_s * interval '1 second', a.closes_at) END
+    + t.extension_s * interval '1 second',
+    t.started_at + interval '1 second')
+FROM assessments a
+WHERE a.id = t.assessment_id AND a.org_id = t.org_id
+  AND t.assessment_id = $1 AND t.org_id = $2 AND t.state = 'in_progress'
+  AND ($3::uuid IS NULL OR t.member_id = $3::uuid)
+`
+
+type RecomputeAttemptDeadlinesParams struct {
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+	MemberID     *uuid.UUID
+}
+
+// The deadline of the quiz's attempts in progress (one member's, or all),
+// computed again from the quiz as it is now (M3-T06): min(started_at + time
+// limit, closes_at) + the attempt's extension. Run when the close moves, when
+// the quiz is closed by hand, and when an extension changes. Never at or
+// before the start (the table's CHECK): an attempt cut by a close is over.
+func (q *Queries) RecomputeAttemptDeadlines(ctx context.Context, arg RecomputeAttemptDeadlinesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recomputeAttemptDeadlines, arg.AssessmentID, arg.OrgID, arg.MemberID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const removeQuizItem = `-- name: RemoveQuizItem :one
 DELETE FROM assessment_items WHERE assessment_id = $1 AND org_id = $2 AND question_id = $3
 RETURNING position
@@ -533,6 +564,29 @@ func (q *Queries) RemoveQuizItem(ctx context.Context, arg RemoveQuizItemParams) 
 	var position int32
 	err := row.Scan(&position)
 	return position, err
+}
+
+const setAttemptExtension = `-- name: SetAttemptExtension :exec
+UPDATE attempts SET extension_s = $1
+WHERE assessment_id = $2 AND org_id = $3 AND member_id = $4 AND state = 'in_progress'
+`
+
+type SetAttemptExtensionParams struct {
+	ExtensionS   int32
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+	MemberID     uuid.UUID
+}
+
+// A member's extension reaches their attempt in progress.
+func (q *Queries) SetAttemptExtension(ctx context.Context, arg SetAttemptExtensionParams) error {
+	_, err := q.db.Exec(ctx, setAttemptExtension,
+		arg.ExtensionS,
+		arg.AssessmentID,
+		arg.OrgID,
+		arg.MemberID,
+	)
+	return err
 }
 
 const setQuizMaxPoints = `-- name: SetQuizMaxPoints :exec

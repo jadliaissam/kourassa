@@ -487,3 +487,88 @@ func TestConcurrentStarts(t *testing.T) {
 		t.Errorf("%d created, %d rows; want 1 and 1", created, n)
 	}
 }
+
+// TestDeadlineFollowsTheQuiz: the students who already started follow the
+// quiz when its close is pushed back or brought forward, when it is closed
+// by hand, and when one of them is given extra time during it.
+func TestDeadlineFollowsTheQuiz(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	ctx := context.Background()
+	x := f.world(t, false) // 10:00–12:00 local (09:00–11:00 UTC), 20 minutes
+	y := f.world2(t)       // 09:00–11:00 local (08:00–10:00 UTC), no limit
+	deadline := func(start string) time.Time {
+		t.Helper()
+		var id string
+		_ = f.owner.QueryRow(ctx, `SELECT t.id::text FROM attempts t JOIN assessments a ON a.id = t.assessment_id WHERE t.state = 'in_progress' AND $1 LIKE '%' || a.id::text || '%'`, start).Scan(&id)
+		var d time.Time
+		_ = f.owner.QueryRow(ctx, `SELECT deadline_at FROM attempts WHERE id = $1`, id).Scan(&d)
+		return d
+	}
+	quizOf := func(start string) string {
+		return strings.TrimSuffix(strings.Replace(start, "/app/me/classes/", "/app/classes/", 1), "/attempts")
+	}
+	settings := func(title, opens, closes, limit string) string {
+		// The rules as each quiz was published: only the close changes.
+		quiz1 := title == "Quiz 1"
+		return fmt.Sprintf(`{"title":%q,"category_id":null,"opens_at":%q,"closes_at":%q,"time_limit_minutes":%s,"max_attempts":%d,"scoring_policy":"best","navigation":"free","shuffle_questions":%v,"shuffle_choices":%v}`,
+			title, opens, closes, limit, map[bool]int{true: 2, false: 1}[quiz1], !quiz1, !quiz1)
+	}
+
+	// No time limit: the deadline is the close.
+	*f.now = at(9, 30)
+	if a := attempt(t, f.do("POST", y, "", w.StudentAC)); !a.DeadlineAt.Equal(at(10, 0)) {
+		t.Fatalf("start: %s", a.DeadlineAt)
+	}
+	// The close pushed back an hour (a network problem): the started student follows.
+	if rec := f.do("PUT", quizOf(y), settings("Sans limite", "2026-04-06T09:00", "2026-04-06T12:00", "null"), w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("push the close: %d %s", rec.Code, rec.Body)
+	}
+	if d := deadline(y); !d.Equal(at(11, 0)) {
+		t.Errorf("after the close moved: %s, want 11:00", d)
+	}
+	// Extra time during the quiz reaches the attempt at once.
+	if rec := f.do("PUT", quizOf(y)+"/extensions/"+x.member.String(), `{"minutes":15}`, w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("extension: %d %s", rec.Code, rec.Body)
+	}
+	if d := deadline(y); !d.Equal(at(11, 15)) {
+		t.Errorf("after the extension: %s, want 11:15", d)
+	}
+	// Closed by hand: now, plus the student's extension.
+	*f.now = at(9, 45)
+	if rec := f.do("POST", quizOf(y)+"/close", "", w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("close: %d %s", rec.Code, rec.Body)
+	}
+	if d := deadline(y); !d.Equal(at(10, 0)) {
+		t.Errorf("after the hand close: %s, want 10:00", d)
+	}
+	// The extension taken away: the attempt ends at the close.
+	f.do("PUT", quizOf(y)+"/extensions/"+x.member.String(), `{"minutes":0}`, w.ProfA)
+	if rec := f.do("PUT", quizOf(y)+"/extensions/"+x.member.String(), `{"minutes":0}`, w.ProfA); rec.Code != http.StatusConflict && rec.Code != http.StatusOK {
+		t.Errorf("remove an extension after the close: %d", rec.Code)
+	}
+
+	// With a time limit: the limit stays the bound when the close moves away.
+	*f.now = at(9, 50)
+	if a := attempt(t, f.do("POST", x.start, "", w.StudentAC)); !a.DeadlineAt.Equal(at(10, 10)) {
+		t.Fatalf("start with a limit: %s", a.DeadlineAt)
+	}
+	if rec := f.do("PUT", quizOf(x.start), settings("Quiz 1", "2026-04-06T10:00", "2026-04-06T13:00", "20"), w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("push the close away: %d %s", rec.Code, rec.Body)
+	}
+	if d := deadline(x.start); !d.Equal(at(10, 10)) {
+		t.Errorf("the limit first: %s, want 10:10", d)
+	}
+	// Brought forward to before the limit ends: the close first.
+	if rec := f.do("PUT", quizOf(x.start), settings("Quiz 1", "2026-04-06T10:00", "2026-04-06T11:00", "20"), w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("bring the close forward: %d %s", rec.Code, rec.Body)
+	}
+	if d := deadline(x.start); !d.Equal(at(10, 0)) {
+		t.Errorf("the close first: %s, want 10:00", d)
+	}
+	var meta string
+	_ = f.owner.QueryRow(ctx, `SELECT meta::text FROM audit_log WHERE action = 'quiz.updated' ORDER BY at DESC LIMIT 1`).Scan(&meta)
+	if !strings.Contains(meta, `"attempts": 1`) {
+		t.Errorf("audit of the moved close: %s", meta)
+	}
+}

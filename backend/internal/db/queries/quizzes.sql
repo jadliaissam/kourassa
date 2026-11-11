@@ -118,3 +118,24 @@ ON CONFLICT (assessment_id, member_id) DO UPDATE SET extension_s = excluded.exte
 
 -- name: DeleteQuizExtension :execrows
 DELETE FROM assessment_extensions WHERE assessment_id = @assessment_id AND org_id = @org_id AND member_id = @member_id;
+
+-- The deadline of the quiz's attempts in progress (one member's, or all),
+-- computed again from the quiz as it is now (M3-T06): min(started_at + time
+-- limit, closes_at) + the attempt's extension. Run when the close moves, when
+-- the quiz is closed by hand, and when an extension changes. Never at or
+-- before the start (the table's CHECK): an attempt cut by a close is over.
+-- name: RecomputeAttemptDeadlines :execrows
+UPDATE attempts t SET deadline_at = greatest(
+    CASE WHEN a.time_limit_s IS NULL THEN a.closes_at
+         ELSE least(t.started_at + a.time_limit_s * interval '1 second', a.closes_at) END
+    + t.extension_s * interval '1 second',
+    t.started_at + interval '1 second')
+FROM assessments a
+WHERE a.id = t.assessment_id AND a.org_id = t.org_id
+  AND t.assessment_id = @assessment_id AND t.org_id = @org_id AND t.state = 'in_progress'
+  AND (sqlc.narg(member_id)::uuid IS NULL OR t.member_id = sqlc.narg(member_id)::uuid);
+
+-- A member's extension reaches their attempt in progress.
+-- name: SetAttemptExtension :exec
+UPDATE attempts SET extension_s = @extension_s
+WHERE assessment_id = @assessment_id AND org_id = @org_id AND member_id = @member_id AND state = 'in_progress';

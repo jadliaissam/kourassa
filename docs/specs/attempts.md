@@ -18,6 +18,7 @@ Code: `backend/internal/attempts`, migration `00050_attempts.sql`, queries `inte
   - The start takes the quiz's row in share mode (a professor's change to it waits for the start) and a lock per student and quiz (a double tap starts one attempt).
 - **Read** (`GET /app/attempts/{id}`, its student only, `404` otherwise): `{attempt: {id, quiz_id, class_id, title, attempt_no, max_attempts, state, navigation, started_at, deadline_at, submitted_at, server_time, questions: [{question_id, position, kind, prompt_md, points, choices?, blanks?, words?}]}}`. Never a key or the partial-credit flag. `server_time` lets the timer follow the server's clock.
 - **Device log:** each read (and the start) adds the device to `device_log` when it is not the last one there: a hash of the user agent and the client's own device id (`X-Kourassa-Device`), with the time; the last 50. No IP and no user agent are kept.
+- **The deadline follows the quiz:** when an open quiz's close moves (later or earlier), when it is closed by hand, and when a student's extension is given, changed or taken away during it, the deadline of the attempts in progress is computed again with the same formula from the quiz as it is then (`RecomputeAttemptDeadlines`). Pushing the close back after a network problem reaches the students who already started; a hand close ends their attempts now, plus their extension. Never at or before the attempt's start.
 - **Impersonation** reads an attempt and never starts one (`403 read_only_impersonation`) nor writes the device log.
 
 ## Tests
