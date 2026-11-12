@@ -957,12 +957,13 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept: 9.875 is 9.88 by default and 10 at 0.25; a new quiz and a new class default to two decimals; an out-of-list rounding is refused.
 - **Done locally 2026-11-11** (rule 11). Specs `docs/specs/grading.md`, `docs/specs/quizzes.md`. Migration 00051 (`assessments.score_rounding`; untouched class configs move from 0.25 to two decimals). M3-T09 applies the quiz's rounding.
 
-**M3-T07 Student quiz UI** · Depends: T06, T03
+✅ **M3-T07 Student quiz UI** · Depends: T06, T03 — done locally 2026-11-11
 - Scope:
   - One question per screen, large targets, sticky timer synced to the server, Next/Previous, question map (hidden in sequential mode).
   - Renderers for all 6 types; submit confirmation.
   - Open quizzes listed on the class page.
 - Accept: Playwright takes a quiz on a phone viewport in fr and ar; no layout shift.
+- **Done locally 2026-11-11** (rule 11). Spec `docs/specs/attempts.md` (Student screens). Additions: `GET /app/me/classes/{id}/quizzes`; prompt images readable during the student's own attempt (migration 00052). Deviation: answers stay in `sessionStorage` and the confirmation's submit stays off until M3-T08 (save and submit). Reviewed by a separate agent (nothing blocking; should-fix applied). For M3-T08: sequential order is only kept by the browser (enforce it on save); the server's deadline is the authority (the timer may show about one round trip more).
 
 **M3-T08 Autosave over WS + resume + submit** · Depends: T07, M0-T19
 - Scope:

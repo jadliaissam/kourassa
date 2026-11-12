@@ -1,0 +1,204 @@
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import type { Attempt, MyQuiz } from '../auth/student-quizzes-api'
+import type { Account } from '../auth/session'
+import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
+import { renderApp } from '../test/renderApp'
+import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
+
+// The student's quizzes (M3-T07): the class page's card and the quiz screen.
+
+const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amina@etu.test', display_name: 'Amina', active_org_id: 'org-a', email_verified: true }
+const CLASS = { member_id: 'm1', class_id: 'k1', title: 'L3 Info', professor_name: 'Nadia Prof', status: 'active', joined_at: '2026-10-31T10:00:00Z', groups: [], read_only: false }
+
+const OPEN: MyQuiz = {
+  id: 'z1',
+  title: 'Quiz 1 : tris',
+  state: 'open',
+  opens_at: '2026-04-06T09:00:00Z',
+  closes_at: '2026-04-06T11:00:00Z',
+  extension_minutes: 0,
+  time_limit_minutes: 20,
+  max_attempts: 2,
+  attempts_used: 0,
+  questions: 6,
+  attempt_id: null,
+  attempt_deadline_at: null,
+}
+const LATER: MyQuiz = { ...OPEN, id: 'z2', title: 'Quiz 2', state: 'scheduled', opens_at: '2026-04-08T09:00:00Z', closes_at: '2026-04-08T11:00:00Z' }
+
+const NOW = '2026-04-06T09:30:00Z'
+
+const attemptOf = (navigation: 'free' | 'sequential', deadline = '2026-04-06T09:50:00Z'): Attempt => ({
+  id: 'a1',
+  quiz_id: 'z1',
+  class_id: 'k1',
+  title: 'Quiz 1 : tris',
+  attempt_no: 1,
+  max_attempts: 2,
+  state: 'in_progress',
+  navigation,
+  started_at: NOW,
+  deadline_at: deadline,
+  submitted_at: null,
+  server_time: NOW,
+  questions: [
+    { question_id: 'q1', position: 0, kind: 'single', prompt_md: 'Complexité du **tri fusion** ?', points: 2, choices: [{ id: 'c1', text: 'O(n)' }, { id: 'c2', text: 'O(n log n)' }] },
+    { question_id: 'q2', position: 1, kind: 'multiple', prompt_md: 'Tris stables ?', points: 1, choices: [{ id: 'c3', text: 'Fusion' }, { id: 'c4', text: 'Rapide' }, { id: 'c5', text: 'Insertion' }] },
+    { question_id: 'q3', position: 2, kind: 'true_false', prompt_md: 'Un tas est complet.', points: 1 },
+    { question_id: 'q4', position: 3, kind: 'numeric', prompt_md: '2 + 0,5 ?', points: 1 },
+    { question_id: 'q5', position: 4, kind: 'short_text', prompt_md: 'Le tri en place le plus connu ?', points: 1 },
+    { question_id: 'q6', position: 5, kind: 'word_bag', prompt_md: 'Le tri [[1]] est en O(n [[2]] n).', points: 2, blanks: 2, words: [{ id: 'w1', text: 'fusion' }, { id: 'w2', text: 'log' }, { id: 'w3', text: 'bulles' }] },
+  ],
+})
+
+function backend(attempt: Attempt, quizzes: MyQuiz[] = [OPEN, LATER]) {
+  return fakeApi({
+    account: STUDENT,
+    routes: {
+      'GET /app/me/classes': () => json(200, { classes: [CLASS] }),
+      'GET /app/me/classes/k1': () => json(200, { class: CLASS }),
+      'GET /app/me/classes/k1/syllabus': () => json(200, { syllabus: { course_title: 'Algo', syllabus_md: '', updated_at: NOW } }),
+      'GET /app/me/classes/k1/materials': () => json(200, { sections: [] }),
+      'GET /app/me/classes/k1/quizzes': () => json(200, { quizzes, server_time: NOW }),
+      'GET /app/me/sessions': () => json(200, { sessions: [] }),
+      'GET /app/me/classes/k1/absences': () => json(200, { absences: [] }),
+      'POST /app/me/classes/k1/quizzes/z1/attempts': () => json(201, { attempt }),
+      'POST /app/me/classes/k1/quizzes/z9/attempts': () => apiError(409, 'no_attempts_left'),
+      'GET /app/attempts/a1': () => json(200, { attempt }),
+    },
+  })
+}
+
+beforeEach(() => sessionStorage.clear())
+
+test('the class page lists the open and coming quizzes; starting one opens the quiz screen', async () => {
+  const { calls } = backend(attemptOf('free'))
+  const { container } = renderApp('/home/classes/k1')
+  expect(await screen.findByTestId('student-quiz-z1-title')).toHaveTextContent('Quiz 1 : tris')
+  expect(screen.getByTestId('student-quiz-z1-state')).toHaveTextContent('Ouvert')
+  expect(screen.getByTestId('student-quiz-z1-facts')).toHaveTextContent('6 questions · 20 min · Tentatives restantes : 2/2')
+  // A coming quiz says when it opens, with nothing to start yet.
+  expect(screen.getByTestId('student-quiz-z2-state')).toHaveTextContent('Bientôt')
+  expect(screen.getByTestId('student-quiz-z2-window')).toHaveTextContent('Ouvre le')
+  expect(screen.queryByTestId('student-quiz-z2-start')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  fireEvent.click(screen.getByTestId('student-quiz-z1-start'))
+  expect(await screen.findByTestId('attempt-question-title')).toHaveTextContent('Question 1 / 6')
+  expect(calls('POST /app/me/classes/k1/quizzes/z1/attempts')).toHaveLength(1)
+  // The device id travels with the start.
+  const [, init] = calls('POST /app/me/classes/k1/quizzes/z1/attempts')[0]!
+  expect(new Headers(init?.headers).get('X-Kourassa-Device')).toMatch(/.{8,}/)
+})
+
+test('an attempt in progress is resumed; a refused start says why', async () => {
+  backend(attemptOf('free'), [
+    { ...OPEN, attempt_id: 'a1', attempt_deadline_at: '2026-04-06T09:50:00Z', attempts_used: 1 },
+    { ...OPEN, id: 'z9', title: 'Quiz 9', attempts_used: 2 },
+  ])
+  renderApp('/home/classes/k1')
+  expect(await screen.findByTestId('student-quiz-z1-start')).toHaveTextContent('Reprendre')
+  expect(screen.getByTestId('student-quiz-z1-state')).toHaveTextContent('En cours')
+  // No attempt left: the button is off (the server would refuse it too).
+  expect(screen.getByTestId('student-quiz-z9-start')).toBeDisabled()
+})
+
+test('the quiz screen: each kind answered, the map, the timer from the server clock, the confirmation', async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date('2026-04-06T09:30:00Z') })
+  try {
+    backend(attemptOf('free'))
+    const { container } = renderApp('/home/attempts/a1')
+    expect(await screen.findByTestId('attempt-question-title')).toHaveTextContent('Question 1 / 6')
+    await screen.findByTestId('attempt-answer-prompt')
+    expect(screen.getByTestId('attempt-timer-value')).toHaveTextContent('20:00')
+    expect(screen.getByTestId('attempt-map')).toBeInTheDocument()
+    expect(screen.getByTestId('attempt-previous')).toBeDisabled()
+    expectEveryElementHasTestId(container)
+    expectNoDuplicateTestIds(container)
+
+    // Single.
+    fireEvent.click(screen.getByTestId('attempt-answer-choice-c2-input'))
+    expect(screen.getByTestId('attempt-map-1')).toHaveAttribute('aria-label', 'Question 1, répondue')
+    fireEvent.click(screen.getByTestId('attempt-next'))
+    // Multiple.
+    expect(await screen.findByTestId('attempt-answer-multiple-hint')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('attempt-answer-choice-c3-input'))
+    fireEvent.click(screen.getByTestId('attempt-answer-choice-c5-input'))
+    expect(screen.getByTestId('attempt-answer-choice-c5-input')).toBeChecked()
+    fireEvent.click(screen.getByTestId('attempt-next'))
+    // True / false.
+    fireEvent.click(await screen.findByTestId('attempt-answer-choice-true-input'))
+    expect(screen.getByTestId('attempt-answer-choice-true')).toHaveTextContent('Vrai')
+    fireEvent.click(screen.getByTestId('attempt-next'))
+    // Numeric.
+    fireEvent.change(await screen.findByTestId('attempt-answer-number'), { target: { value: '2,5' } })
+    expect(screen.getByTestId('attempt-answer-number')).toHaveAttribute('inputmode', 'decimal')
+    // The map jumps: back to the first, its answer kept.
+    fireEvent.click(screen.getByTestId('attempt-map-1'))
+    expect(screen.getByTestId('attempt-answer-choice-c2-input')).toBeChecked()
+    fireEvent.click(screen.getByTestId('attempt-map-6'))
+    // Word bag: tap a word into the first blank.
+    fireEvent.click(await screen.findByTestId('attempt-answer-wordbag-word-w1'))
+    expect(screen.getByTestId('attempt-answer-wordbag-blank-1')).toHaveTextContent('fusion')
+    // One blank of two: not answered yet.
+    expect(screen.getByTestId('attempt-progress')).toHaveTextContent('Question 6 sur 6 · 4 répondue(s)')
+    expect(screen.getByTestId('attempt-map-6')).toHaveAttribute('aria-label', 'Question 6, sans réponse')
+
+    // The answers survive a reload of this tab.
+    expect(JSON.parse(sessionStorage.getItem('kourassa.attempt.a1')!)).toMatchObject({ q1: 'c2', q2: ['c3', 'c5'], q3: 'true', q4: '2,5' })
+
+    // Finish: the confirmation counts what is missing.
+    fireEvent.click(screen.getByTestId('attempt-finish'))
+    const modal = await screen.findByTestId('attempt-confirm')
+    expect(within(modal).getByTestId('attempt-confirm-message')).toHaveTextContent('Questions sans réponse : 2 sur 6.')
+    fireEvent.click(within(modal).getByTestId('attempt-confirm-cancel'))
+
+    // The timer runs on, then the time is up: the answers lock.
+    await act(async () => {
+      vi.advanceTimersByTime(19 * 60_000 + 5_000)
+    })
+    expect(screen.getByTestId('attempt-timer')).toHaveClass('bg-warning-subtle')
+    await act(async () => {
+      vi.advanceTimersByTime(60_000)
+    })
+    expect(screen.getByTestId('attempt-timer-value')).toHaveTextContent('0:00')
+    expect(screen.getByTestId('attempt-over')).toHaveTextContent('Le temps est écoulé')
+    fireEvent.click(screen.getByTestId('attempt-map-1'))
+    expect(screen.getByTestId('attempt-answer-choice-c1-input')).toBeDisabled()
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('sequential: no map and no way back', async () => {
+  backend(attemptOf('sequential'))
+  renderApp('/home/attempts/a1')
+  expect(await screen.findByTestId('attempt-question-title')).toHaveTextContent('Question 1 / 6')
+  expect(screen.queryByTestId('attempt-map')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('attempt-previous')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('attempt-finish-early')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('attempt-next'))
+  await waitFor(() => expect(screen.getByTestId('attempt-question-title')).toHaveTextContent('Question 2 / 6'))
+})
+
+test('the screen follows the server clock, not the phone', async () => {
+  // The phone is ten minutes ahead: the server's 09:30 still leaves 20 minutes.
+  vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date('2026-04-06T09:40:00Z') })
+  try {
+    backend(attemptOf('free'))
+    renderApp('/home/attempts/a1')
+    await screen.findByTestId('attempt-question-title')
+    await act(async () => {
+      vi.advanceTimersByTime(1_000)
+    })
+    expect(screen.getByTestId('attempt-timer-value')).toHaveTextContent(/^(20:00|19:5\d)$/)
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('an attempt that is not the student’s is not found', async () => {
+  fakeApi({ account: STUDENT, routes: { 'GET /app/attempts/zz': () => apiError(404, 'not_found') } })
+  renderApp('/home/attempts/zz')
+  expect(await screen.findByTestId('attempt-missing-title')).toHaveTextContent('Tentative introuvable')
+})

@@ -663,3 +663,80 @@ func TestOtherStudents(t *testing.T) {
 		t.Errorf("another org's student reads: %d", rec.Code)
 	}
 }
+
+func myQuizzes(t *testing.T, rec *httptest.ResponseRecorder) []attempts.MyQuiz {
+	t.Helper()
+	var v struct {
+		Quizzes []attempts.MyQuiz `json:"quizzes"`
+	}
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list: %d %s", rec.Code, rec.Body)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	return v.Quizzes
+}
+
+// TestMyQuizzes: the class page lists the quizzes a student may take or
+// will soon (M3-T07), with the attempt in progress to resume; never a draft,
+// nor a quiz closed for them, nor anything for someone outside the class.
+func TestMyQuizzes(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	x := f.world(t, false)
+	list := "/app/me/classes/" + x.class.String() + "/quizzes"
+	// A draft is not listed.
+	root := "/app/classes/" + x.class.String() + "/quizzes"
+	f.do("POST", root, `{"title":"Brouillon"}`, w.ProfA)
+	// 09:00 local: opens at 10:00.
+	got := myQuizzes(t, f.do("GET", list, "", w.StudentAC))
+	if len(got) != 1 || got[0].ID != x.quiz || got[0].State != "scheduled" || got[0].Questions != 4 || got[0].MaxAttempts != 2 || got[0].AttemptsUsed != 0 ||
+		got[0].TimeLimitMinutes == nil || *got[0].TimeLimitMinutes != 20 || got[0].AttemptID != nil || !got[0].ClosesAt.Equal(at(11, 0)) {
+		t.Fatalf("scheduled: %+v", got)
+	}
+	*f.now = at(9, 30)
+	a := attempt(t, f.do("POST", x.start, "", w.StudentAC))
+	got = myQuizzes(t, f.do("GET", list, "", w.StudentAC))
+	if len(got) != 1 || got[0].State != "open" || got[0].AttemptsUsed != 1 || got[0].AttemptID == nil || *got[0].AttemptID != a.ID || !got[0].AttemptDeadlineAt.Equal(a.DeadlineAt) {
+		t.Fatalf("in progress: %+v", got)
+	}
+	// Past the attempt's deadline: nothing to resume.
+	*f.now = at(9, 55)
+	if got = myQuizzes(t, f.do("GET", list, "", w.StudentAC)); len(got) != 1 || got[0].AttemptID != nil {
+		t.Fatalf("expired: %+v", got)
+	}
+	// An extension: past the close, still there; closed by hand, gone once the attempt ends.
+	if rec := f.do("PUT", root+"/"+x.quiz.String()+"/extensions/"+x.member.String(), `{"minutes":30}`, w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("extension: %d %s", rec.Code, rec.Body)
+	}
+	// Closed by hand while a second attempt runs: it keeps its extension
+	// (until 11:26), and the quiz stays listed, to resume.
+	*f.now = at(9, 55)
+	b := attempt(t, f.do("POST", x.start, "", w.StudentAC))
+	*f.now = at(9, 56)
+	if rec := f.do("POST", root+"/"+x.quiz.String()+"/close", "", w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("close: %d %s", rec.Code, rec.Body)
+	}
+	*f.now = at(10, 10)
+	if got = myQuizzes(t, f.do("GET", list, "", w.StudentAC)); len(got) != 1 || got[0].AttemptID == nil || *got[0].AttemptID != b.ID || got[0].ExtensionMinutes != 30 {
+		t.Fatalf("closed by hand, attempt running: %+v", got)
+	}
+	*f.now = at(10, 27)
+	if got = myQuizzes(t, f.do("GET", list, "", w.StudentAC)); len(got) != 0 {
+		t.Fatalf("closed: %+v", got)
+	}
+	// A professor is refused; a pending member, or another class, gets nothing.
+	if rec := f.do("GET", list, "", w.ProfA); rec.Code != http.StatusForbidden {
+		t.Errorf("professor: %d", rec.Code)
+	}
+	if got = myQuizzes(t, f.do("GET", "/app/me/classes/"+uuid.NewString()+"/quizzes", "", w.StudentAC)); len(got) != 0 {
+		t.Errorf("another class: %+v", got)
+	}
+	if _, err := f.owner.Exec(context.Background(), `UPDATE class_members SET status = 'pending' WHERE id = $1`, x.member); err != nil {
+		t.Fatal(err)
+	}
+	if got = myQuizzes(t, f.do("GET", list, "", w.StudentAC)); len(got) != 0 {
+		t.Errorf("pending: %+v", got)
+	}
+}
