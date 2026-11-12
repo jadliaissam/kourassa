@@ -117,6 +117,28 @@ func Shares(weights []float64, counted []bool) []float64 {
 	return out
 }
 
+// Rattrapage combines a rattrapage grade with the grade of the column it
+// replaces (both on 20) by the class's rule: what the column then counts
+// for. exam is nil when the student has nothing counted there (no grade
+// yet, or excused): the rattrapage then stands alone, still capped by
+// capped_at_pass.
+//   - best_of_two: the better of the two;
+//   - replace_exam: the rattrapage, even when it is lower;
+//   - capped_at_pass: the better of the exam and of the rattrapage counted up
+//     to the pass mark.
+func (c Config) Rattrapage(exam *float64, rattrapage float64) float64 {
+	switch c.RattrapageRule {
+	case ReplaceExam:
+		return rattrapage
+	case CappedAtPass:
+		rattrapage = math.Min(rattrapage, c.PassMark)
+	}
+	if exam == nil {
+		return rattrapage
+	}
+	return math.Max(*exam, rattrapage)
+}
+
 // RoundFinal rounds a grade by a rounding (Roundings): to the nearest
 // multiple of the step, a half going up (9.875 at 0.25 is 10); step 0 is two
 // decimals, the default (9.875 is 9.88). The value is first cleaned at the

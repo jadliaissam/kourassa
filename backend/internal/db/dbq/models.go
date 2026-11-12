@@ -57,27 +57,28 @@ type Account struct {
 }
 
 type Assessment struct {
-	ID               uuid.UUID
-	OrgID            uuid.UUID
-	ClassID          uuid.UUID
-	CategoryID       *uuid.UUID
-	Kind             string
-	Title            string
-	MaxPoints        pgtype.Numeric
-	OpensAt          *time.Time
-	ClosesAt         *time.Time
-	TimeLimitS       *int32
-	MaxAttempts      int32
-	ScoringPolicy    string
-	Navigation       string
-	ShuffleQuestions bool
-	ShuffleChoices   bool
-	State            string
-	PublishedAt      *time.Time
-	CreatedAt        time.Time
-	UpdatedAt        time.Time
-	ScoreRounding    pgtype.Numeric
-	WindowAnnounced  string
+	ID                   uuid.UUID
+	OrgID                uuid.UUID
+	ClassID              uuid.UUID
+	CategoryID           *uuid.UUID
+	Kind                 string
+	Title                string
+	MaxPoints            pgtype.Numeric
+	OpensAt              *time.Time
+	ClosesAt             *time.Time
+	TimeLimitS           *int32
+	MaxAttempts          int32
+	ScoringPolicy        string
+	Navigation           string
+	ShuffleQuestions     bool
+	ShuffleChoices       bool
+	State                string
+	PublishedAt          *time.Time
+	CreatedAt            time.Time
+	UpdatedAt            time.Time
+	ScoreRounding        pgtype.Numeric
+	WindowAnnounced      string
+	ReplacesAssessmentID *uuid.UUID
 }
 
 type AssessmentExtension struct {

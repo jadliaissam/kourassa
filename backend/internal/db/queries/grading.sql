@@ -59,7 +59,7 @@ RETURNING *;
 -- (the engine orders them by category). 200 quizzes at most per class.
 -- name: GradebookColumns :many
 SELECT a.id, a.kind, a.title, a.category_id, a.max_points::float8 AS max_points, a.state, a.opens_at, a.closes_at,
-       a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.created_at
+       a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.created_at, a.replaces_assessment_id
 FROM assessments a
 WHERE a.class_id = @class_id AND a.org_id = @org_id AND (a.kind = 'manual' OR a.state <> 'draft')
 ORDER BY a.created_at, a.id
@@ -127,12 +127,18 @@ SELECT count(*)::integer FROM assessments WHERE class_id = @class_id AND org_id 
 -- 'draft' (the gradebook lists manual columns whatever their state).
 -- closes_at is the date from which its empty cells count as 0.
 -- name: CreateManualColumn :exec
-INSERT INTO assessments (id, org_id, class_id, kind, title, category_id, max_points, closes_at)
-VALUES (@id, @org_id, @class_id, 'manual', @title, sqlc.narg(category_id), (@max_points::float8)::numeric(7,2), sqlc.narg(closes_at));
+INSERT INTO assessments (id, org_id, class_id, kind, title, category_id, max_points, closes_at, replaces_assessment_id)
+VALUES (@id, @org_id, @class_id, 'manual', @title, sqlc.narg(category_id), (@max_points::float8)::numeric(7,2), sqlc.narg(closes_at),
+        sqlc.narg(replaces_assessment_id));
+
+-- Whether a column has its rattrapage (M3-T15): one at most, and the column
+-- is not deleted before it.
+-- name: ColumnHasRattrapage :one
+SELECT EXISTS (SELECT 1 FROM assessments WHERE replaces_assessment_id = @assessment_id AND class_id = @class_id AND org_id = @org_id);
 
 -- A column of the gradebook (a manual column, or a published quiz), locked.
 -- name: LockGradebookColumn :one
-SELECT id, kind, title, category_id, max_points::float8 AS max_points, closes_at
+SELECT id, kind, title, category_id, max_points::float8 AS max_points, state, closes_at, replaces_assessment_id
 FROM assessments
 WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND (kind = 'manual' OR state <> 'draft')
 FOR UPDATE;

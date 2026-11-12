@@ -28,6 +28,25 @@ func (q *Queries) CloseGradeCategoryGap(ctx context.Context, arg CloseGradeCateg
 	return err
 }
 
+const columnHasRattrapage = `-- name: ColumnHasRattrapage :one
+SELECT EXISTS (SELECT 1 FROM assessments WHERE replaces_assessment_id = $1 AND class_id = $2 AND org_id = $3)
+`
+
+type ColumnHasRattrapageParams struct {
+	AssessmentID *uuid.UUID
+	ClassID      uuid.UUID
+	OrgID        uuid.UUID
+}
+
+// Whether a column has its rattrapage (M3-T15): one at most, and the column
+// is not deleted before it.
+func (q *Queries) ColumnHasRattrapage(ctx context.Context, arg ColumnHasRattrapageParams) (bool, error) {
+	row := q.db.QueryRow(ctx, columnHasRattrapage, arg.AssessmentID, arg.ClassID, arg.OrgID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const countGradeCategories = `-- name: CountGradeCategories :one
 SELECT count(*)::integer FROM grade_categories WHERE class_id = $1 AND org_id = $2
 `
@@ -91,18 +110,20 @@ func (q *Queries) CreateGradeCategory(ctx context.Context, arg CreateGradeCatego
 }
 
 const createManualColumn = `-- name: CreateManualColumn :exec
-INSERT INTO assessments (id, org_id, class_id, kind, title, category_id, max_points, closes_at)
-VALUES ($1, $2, $3, 'manual', $4, $5, ($6::float8)::numeric(7,2), $7)
+INSERT INTO assessments (id, org_id, class_id, kind, title, category_id, max_points, closes_at, replaces_assessment_id)
+VALUES ($1, $2, $3, 'manual', $4, $5, ($6::float8)::numeric(7,2), $7,
+        $8)
 `
 
 type CreateManualColumnParams struct {
-	ID         uuid.UUID
-	OrgID      uuid.UUID
-	ClassID    uuid.UUID
-	Title      string
-	CategoryID *uuid.UUID
-	MaxPoints  float64
-	ClosesAt   *time.Time
+	ID                   uuid.UUID
+	OrgID                uuid.UUID
+	ClassID              uuid.UUID
+	Title                string
+	CategoryID           *uuid.UUID
+	MaxPoints            float64
+	ClosesAt             *time.Time
+	ReplacesAssessmentID *uuid.UUID
 }
 
 // A manual column: no window and no questions; it stays in the stored state
@@ -117,6 +138,7 @@ func (q *Queries) CreateManualColumn(ctx context.Context, arg CreateManualColumn
 		arg.CategoryID,
 		arg.MaxPoints,
 		arg.ClosesAt,
+		arg.ReplacesAssessmentID,
 	)
 	return err
 }
@@ -340,7 +362,7 @@ func (q *Queries) GradebookAttempts(ctx context.Context, arg GradebookAttemptsPa
 const gradebookColumns = `-- name: GradebookColumns :many
 
 SELECT a.id, a.kind, a.title, a.category_id, a.max_points::float8 AS max_points, a.state, a.opens_at, a.closes_at,
-       a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.created_at
+       a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.created_at, a.replaces_assessment_id
 FROM assessments a
 WHERE a.class_id = $1 AND a.org_id = $2 AND (a.kind = 'manual' OR a.state <> 'draft')
 ORDER BY a.created_at, a.id
@@ -353,17 +375,18 @@ type GradebookColumnsParams struct {
 }
 
 type GradebookColumnsRow struct {
-	ID            uuid.UUID
-	Kind          string
-	Title         string
-	CategoryID    *uuid.UUID
-	MaxPoints     float64
-	State         string
-	OpensAt       *time.Time
-	ClosesAt      *time.Time
-	ScoringPolicy string
-	ScoreRounding float64
-	CreatedAt     time.Time
+	ID                   uuid.UUID
+	Kind                 string
+	Title                string
+	CategoryID           *uuid.UUID
+	MaxPoints            float64
+	State                string
+	OpensAt              *time.Time
+	ClosesAt             *time.Time
+	ScoringPolicy        string
+	ScoreRounding        float64
+	CreatedAt            time.Time
+	ReplacesAssessmentID *uuid.UUID
 }
 
 // The gradebook (M3-T13): a class's columns, students and cells, each in one
@@ -392,6 +415,7 @@ func (q *Queries) GradebookColumns(ctx context.Context, arg GradebookColumnsPara
 			&i.ScoringPolicy,
 			&i.ScoreRounding,
 			&i.CreatedAt,
+			&i.ReplacesAssessmentID,
 		); err != nil {
 			return nil, err
 		}
@@ -623,7 +647,7 @@ func (q *Queries) ListGradeCategories(ctx context.Context, arg ListGradeCategori
 }
 
 const lockGradebookColumn = `-- name: LockGradebookColumn :one
-SELECT id, kind, title, category_id, max_points::float8 AS max_points, closes_at
+SELECT id, kind, title, category_id, max_points::float8 AS max_points, state, closes_at, replaces_assessment_id
 FROM assessments
 WHERE id = $1 AND class_id = $2 AND org_id = $3 AND (kind = 'manual' OR state <> 'draft')
 FOR UPDATE
@@ -636,12 +660,14 @@ type LockGradebookColumnParams struct {
 }
 
 type LockGradebookColumnRow struct {
-	ID         uuid.UUID
-	Kind       string
-	Title      string
-	CategoryID *uuid.UUID
-	MaxPoints  float64
-	ClosesAt   *time.Time
+	ID                   uuid.UUID
+	Kind                 string
+	Title                string
+	CategoryID           *uuid.UUID
+	MaxPoints            float64
+	State                string
+	ClosesAt             *time.Time
+	ReplacesAssessmentID *uuid.UUID
 }
 
 // A column of the gradebook (a manual column, or a published quiz), locked.
@@ -654,7 +680,9 @@ func (q *Queries) LockGradebookColumn(ctx context.Context, arg LockGradebookColu
 		&i.Title,
 		&i.CategoryID,
 		&i.MaxPoints,
+		&i.State,
 		&i.ClosesAt,
+		&i.ReplacesAssessmentID,
 	)
 	return i, err
 }

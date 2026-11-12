@@ -53,6 +53,10 @@ type columnInput struct {
 	// ClosesAt: the instant from which the column's empty cells count as 0;
 	// null: never.
 	ClosesAt *time.Time `json:"closes_at"`
+	// ReplacesID (M3-T15): the column this new one is the rattrapage of. Read
+	// at creation only: the link never changes. A rattrapage column has no
+	// category and no date (both must be null).
+	ReplacesID *uuid.UUID `json:"replaces_id"`
 }
 
 func (in *columnInput) check() error {
@@ -124,6 +128,11 @@ func (s *Service) createColumn(w http.ResponseWriter, r *http.Request, a auth.Ac
 	if err := in.categoryOf(r, q, c); err != nil {
 		return err
 	}
+	if in.ReplacesID != nil {
+		if err := s.replaced(r, q, c, in); err != nil {
+			return err
+		}
+	}
 	n, err := q.CountManualColumns(ctx, dbq.CountManualColumnsParams{ClassID: c.ID, OrgID: c.OrgID})
 	if err != nil {
 		return err
@@ -133,13 +142,58 @@ func (s *Service) createColumn(w http.ResponseWriter, r *http.Request, a auth.Ac
 	}
 	col := db.NewID()
 	if err := q.CreateManualColumn(ctx, dbq.CreateManualColumnParams{ID: col, OrgID: c.OrgID, ClassID: c.ID, Title: in.Title,
-		CategoryID: in.CategoryID, MaxPoints: *in.MaxPoints, ClosesAt: in.ClosesAt}); err != nil {
+		CategoryID: in.CategoryID, MaxPoints: *in.MaxPoints, ClosesAt: in.ClosesAt, ReplacesAssessmentID: in.ReplacesID}); err != nil {
 		return err
 	}
-	if err := audit.Org(ctx, q, a, c.OrgID, "gradebook.column_created", "class", c.ID, map[string]any{"assessment": col, "max_points": *in.MaxPoints}); err != nil {
+	meta := map[string]any{"assessment": col, "max_points": *in.MaxPoints}
+	if in.ReplacesID != nil {
+		meta["replaces"] = *in.ReplacesID
+	}
+	if err := audit.Org(ctx, q, a, c.OrgID, "gradebook.column_created", "class", c.ID, meta); err != nil {
 		return err
 	}
 	return s.book(w, r, q, c, http.StatusCreated)
+}
+
+// rattrapageOnly refuses a category or a date on a rattrapage column: it
+// counts through the column it replaces, and is never owed.
+func rattrapageOnly(in columnInput) error {
+	if in.CategoryID != nil || in.ClosesAt != nil {
+		return httpx.BadRequest("invalid_rattrapage", "a rattrapage column has no category and no date")
+	}
+	return nil
+}
+
+// replaced checks the column a new rattrapage column replaces, and locks it:
+// a column of the class's gradebook that is not itself a rattrapage, a
+// manual column or a quiz that is closed (400 invalid_replaces), without a
+// rattrapage yet (409 rattrapage_exists).
+func (s *Service) replaced(r *http.Request, q *dbq.Queries, c dbq.Class, in columnInput) error {
+	if err := rattrapageOnly(in); err != nil {
+		return err
+	}
+	bad := httpx.BadRequest("invalid_replaces", "replaces_id is a manual column or a closed quiz of the class that is not a rattrapage")
+	x, err := q.LockGradebookColumn(r.Context(), dbq.LockGradebookColumnParams{ID: *in.ReplacesID, ClassID: c.ID, OrgID: c.OrgID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return bad
+	}
+	if err != nil {
+		return err
+	}
+	if x.ReplacesAssessmentID != nil {
+		return bad
+	}
+	if x.Kind == KindQuiz && columnState(BookColumn{Kind: x.Kind, State: x.State, ClosesAt: x.ClosesAt}, s.now()) != stateClosed {
+		return bad
+	}
+	has, err := q.ColumnHasRattrapage(r.Context(), dbq.ColumnHasRattrapageParams{AssessmentID: &x.ID, ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
+	if has {
+		return httpx.Conflict("rattrapage_exists", "this column already has its rattrapage")
+	}
+	return nil
 }
 
 // column locks a column of the class's gradebook (404 otherwise): a manual
@@ -167,7 +221,8 @@ func sameID(a, b *uuid.UUID) bool {
 // updateColumn answers PUT /app/classes/{id}/gradebook/columns/{aid}
 // {title, category_id, max_points, closes_at}: 200, the gradebook. A manual
 // column only (a quiz has its builder). Its points cannot go under a grade
-// it holds (409 grades_above_max). An unchanged save writes nothing.
+// it holds (409 grades_above_max). An unchanged save writes nothing. What a
+// rattrapage column replaces does not change (replaces_id is not read).
 func (s *Service) updateColumn(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	var in columnInput
 	if err := httpx.DecodeJSON(w, r, &in); err != nil {
@@ -188,6 +243,11 @@ func (s *Service) updateColumn(w http.ResponseWriter, r *http.Request, a auth.Ac
 	x, err := column(r, q, c, true)
 	if err != nil {
 		return err
+	}
+	if x.ReplacesAssessmentID != nil {
+		if err := rattrapageOnly(in); err != nil {
+			return err
+		}
 	}
 	if err := in.categoryOf(r, q, c); err != nil {
 		return err
@@ -225,7 +285,8 @@ func (s *Service) updateColumn(w http.ResponseWriter, r *http.Request, a auth.Ac
 
 // deleteColumn answers DELETE /app/classes/{id}/gradebook/columns/{aid}:
 // 200, the gradebook without the manual column; its grades and overrides go
-// with it.
+// with it. A column that has a rattrapage column is refused (409
+// has_rattrapage): the rattrapage goes first.
 func (s *Service) deleteColumn(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	id, err := pathID(r, "id")
 	if err != nil {
@@ -239,6 +300,13 @@ func (s *Service) deleteColumn(w http.ResponseWriter, r *http.Request, a auth.Ac
 	x, err := column(r, q, c, true)
 	if err != nil {
 		return err
+	}
+	has, err := q.ColumnHasRattrapage(ctx, dbq.ColumnHasRattrapageParams{AssessmentID: &x.ID, ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
+	if has {
+		return httpx.Conflict("has_rattrapage", "the column has a rattrapage column: delete it first")
 	}
 	if n, err := q.DeleteManualColumn(ctx, dbq.DeleteManualColumnParams{ID: x.ID, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
 		return err
