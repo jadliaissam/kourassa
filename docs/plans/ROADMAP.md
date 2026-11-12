@@ -965,12 +965,13 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept: Playwright takes a quiz on a phone viewport in fr and ar; no layout shift.
 - **Done locally 2026-11-11** (rule 11). Spec `docs/specs/attempts.md` (Student screens). Additions: `GET /app/me/classes/{id}/quizzes`; prompt images readable during the student's own attempt (migration 00052). Deviation: answers stay in `sessionStorage` and the confirmation's submit stays off until M3-T08 (save and submit). Reviewed by a separate agent (nothing blocking; should-fix applied). For M3-T08: sequential order is only kept by the browser (enforce it on save); the server's deadline is the authority (the timer may show about one round trip more).
 
-**M3-T08 Autosave over WS + resume + submit** · Depends: T07, M0-T19
+✅ **M3-T08 Autosave over WS + resume + submit** · Depends: T07, M0-T19 — done locally 2026-11-12
 - Scope:
   - `answer.save {question_id, rev, answer}` on `attempt:{id}`, acked with rev; stale revs ignored; writes after `deadline_at` rejected.
   - Offline queue in memory + `sessionStorage`, "Not saved yet" → "Saved ✓".
   - Resume on any device (device switch recorded); REST submit with the rev map check.
 - Accept: protocol tests (out-of-order, duplicate, post-deadline); a reload during an outage loses nothing.
+- **Done locally 2026-11-12** (rule 11). Spec `docs/specs/attempts.md` (Saving answers and submitting). Migration 00053. Decisions: the message is `attempt.answer_save` (the server never lets a client name a topic, so no `attempt:{id}` subscription); sequential order enforced on save (`sequential_locked`); a submit past the deadline takes what is stored; an archived class still takes an attempt already started. Reviewed by a separate agent (blocking, fixed: a refused save blocked the submit; should-fix applied: one save in flight per question, a higher stored rev resent above, retries, ownership tests). M3-T09's sweeper submits attempts left open at their deadline.
 
 **M3-T09 Scoring + batched auto-submit + results** · Depends: T08
 - Scope:

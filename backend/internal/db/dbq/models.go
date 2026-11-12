@@ -115,6 +115,15 @@ type Attempt struct {
 	CreatedAt    time.Time
 }
 
+type AttemptAnswer struct {
+	AttemptID  uuid.UUID
+	OrgID      uuid.UUID
+	QuestionID uuid.UUID
+	Rev        int64
+	Answer     []byte
+	SavedAt    time.Time
+}
+
 type AttemptQuestion struct {
 	AttemptID  uuid.UUID
 	OrgID      uuid.UUID

@@ -24,7 +24,7 @@ const shift = (page: Page) => page.evaluate(() => Number(sessionStorage.getItem(
 
 const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10)
 
-async function student(browser: Browser, code: string, name: string): Promise<Page> {
+async function student(browser: Browser, code: string, name: string): Promise<{ page: Page; email: string }> {
   const page = await (await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })).newPage()
   await page.addInitScript(clsProbe)
   const email = `quiz-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@e2e.test`
@@ -39,7 +39,7 @@ async function student(browser: Browser, code: string, name: string): Promise<Pa
   await page.getByTestId('verify-submit').click()
   await page.getByTestId('join-submit').click()
   await page.getByTestId('join-home').click()
-  return page
+  return { page, email }
 }
 
 /** Answers the question on screen, whatever its kind (the order is shuffled). */
@@ -124,7 +124,7 @@ test('students take a quiz on a phone, in French and in Arabic, without layout s
   expect((await prof.request.post(`${quizzes}/${quiz.id}/publish`)).status()).toBe(200)
 
   for (const lang of ['fr', 'ar'] as const) {
-    const s = await student(browser, cls.join_code, lang === 'fr' ? 'Amina Benali' : 'Youssef Alami')
+    const { page: s, email } = await student(browser, cls.join_code, lang === 'fr' ? 'Amina Benali' : 'Youssef Alami')
     if (lang === 'ar') {
       await s.getByTestId('home-shell-topbar-language').click()
       await expect(s.locator('html')).toHaveAttribute('dir', 'rtl')
@@ -169,6 +169,26 @@ test('students take a quiz on a phone, in French and in Arabic, without layout s
     await s.getByTestId(`student-quiz-${quiz.id}-start`).click()
     await expect(s.getByTestId('attempt-map-6')).toHaveClass(/bg-brand-subtle/)
     expect(await shift(s)).toBeLessThan(0.01)
+    // M3-T08: every answer is saved on the server.
+    await expect(s.getByTestId('attempt-save-state')).toHaveAttribute('data-state', 'saved')
+    const attemptUrl = new URL(s.url()).pathname
     await s.context().close()
+
+    // Another device: the same student signs in and finds every answer.
+    const other = await (await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })).newPage()
+    await other.goto(`/login?returnTo=${encodeURIComponent(attemptUrl)}`)
+    await other.getByTestId('login-email').fill(email)
+    await other.getByTestId('login-password').fill('e2e-student-password')
+    await other.getByTestId('login-submit').click()
+    await expect(other.getByTestId('attempt-question-title')).toBeVisible()
+    for (let i = 1; i <= 6; i++) await expect(other.getByTestId(`attempt-map-${i}`)).toHaveClass(/bg-brand-subtle/)
+    await other.getByTestId('attempt-map-1').click()
+    await other.getByTestId('attempt-finish-early').click()
+    await expect(other.getByTestId('attempt-confirm-message')).toHaveText(lang === 'fr' ? 'Vous avez répondu aux 6 questions.' : 'أجبت عن 6 أسئلة.')
+    await other.getByTestId('attempt-confirm-submit').click()
+    // Submitted: back on the class page, one attempt left.
+    await expect(other.getByTestId(`student-quiz-${quiz.id}-facts`)).toContainText(lang === 'fr' ? 'Tentatives restantes : 1/2' : 'المحاولات المتبقية: 1/2')
+    await expect(other.getByTestId(`student-quiz-${quiz.id}-start`)).toHaveText(lang === 'fr' ? 'Commencer' : 'ابدأ')
+    await other.context().close()
   }
 })

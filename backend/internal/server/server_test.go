@@ -242,6 +242,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"GET /app/attempts/{id}":                                    authz.Student,
 		"GET /app/me/classes/{id}/materials":                        authz.Student,
 		"GET /app/me/classes/{id}/quizzes":                          authz.Student,
+		"POST /app/attempts/{id}/submit":                            authz.Student,
 		"GET /app/me/classes/{id}/items/{iid}":                      authz.Student,
 		"PUT /app/me/classes/{id}/items/{iid}/done":                 authz.Student,
 		"GET /app/classes/{id}/progress":                            authz.Professor,

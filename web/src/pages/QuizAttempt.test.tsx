@@ -41,6 +41,7 @@ const attemptOf = (navigation: 'free' | 'sequential', deadline = '2026-04-06T09:
   deadline_at: deadline,
   submitted_at: null,
   server_time: NOW,
+  answers: [],
   questions: [
     { question_id: 'q1', position: 0, kind: 'single', prompt_md: 'Complexité du **tri fusion** ?', points: 2, choices: [{ id: 'c1', text: 'O(n)' }, { id: 'c2', text: 'O(n log n)' }] },
     { question_id: 'q2', position: 1, kind: 'multiple', prompt_md: 'Tris stables ?', points: 1, choices: [{ id: 'c3', text: 'Fusion' }, { id: 'c4', text: 'Rapide' }, { id: 'c5', text: 'Insertion' }] },
@@ -145,7 +146,12 @@ test('the quiz screen: each kind answered, the map, the timer from the server cl
     expect(screen.getByTestId('attempt-map-6')).toHaveAttribute('aria-label', 'Question 6, sans réponse')
 
     // The answers survive a reload of this tab.
-    expect(JSON.parse(sessionStorage.getItem('kourassa.attempt.a1')!)).toMatchObject({ q1: 'c2', q2: ['c3', 'c5'], q3: 'true', q4: '2,5' })
+    expect(JSON.parse(sessionStorage.getItem('kourassa.attempt.a1')!)).toMatchObject({
+      q1: { answer: 'c2', rev: 1, saved: false },
+      q2: { answer: ['c3', 'c5'], rev: 2, saved: false },
+      q3: { answer: 'true' },
+      q4: { answer: '2,5' },
+    })
 
     // Finish: the confirmation counts what is missing.
     fireEvent.click(screen.getByTestId('attempt-finish'))

@@ -12,6 +12,43 @@ import (
 	"github.com/google/uuid"
 )
 
+const attemptAnswers = `-- name: AttemptAnswers :many
+SELECT question_id, rev, answer FROM attempt_answers
+WHERE attempt_id = $1 AND org_id = $2
+ORDER BY question_id
+`
+
+type AttemptAnswersParams struct {
+	AttemptID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+type AttemptAnswersRow struct {
+	QuestionID uuid.UUID
+	Rev        int64
+	Answer     []byte
+}
+
+func (q *Queries) AttemptAnswers(ctx context.Context, arg AttemptAnswersParams) ([]AttemptAnswersRow, error) {
+	rows, err := q.db.Query(ctx, attemptAnswers, arg.AttemptID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AttemptAnswersRow
+	for rows.Next() {
+		var i AttemptAnswersRow
+		if err := rows.Scan(&i.QuestionID, &i.Rev, &i.Answer); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const attemptContext = `-- name: AttemptContext :one
 
 SELECT a.id, a.class_id, a.state, a.opens_at, a.closes_at, a.time_limit_s, a.max_attempts, a.navigation,
@@ -91,6 +128,29 @@ func (q *Queries) AttemptContext(ctx context.Context, arg AttemptContextParams) 
 		&i.MemberStatus,
 		&i.ExtensionS,
 	)
+	return i, err
+}
+
+const attemptQuestion = `-- name: AttemptQuestion :one
+SELECT position, snapshot FROM attempt_questions
+WHERE attempt_id = $1 AND org_id = $2 AND question_id = $3
+`
+
+type AttemptQuestionParams struct {
+	AttemptID  uuid.UUID
+	OrgID      uuid.UUID
+	QuestionID uuid.UUID
+}
+
+type AttemptQuestionRow struct {
+	Position int32
+	Snapshot []byte
+}
+
+func (q *Queries) AttemptQuestion(ctx context.Context, arg AttemptQuestionParams) (AttemptQuestionRow, error) {
+	row := q.db.QueryRow(ctx, attemptQuestion, arg.AttemptID, arg.OrgID, arg.QuestionID)
+	var i AttemptQuestionRow
+	err := row.Scan(&i.Position, &i.Snapshot)
 	return i, err
 }
 
@@ -250,6 +310,26 @@ func (q *Queries) InsertAttemptQuestions(ctx context.Context, arg InsertAttemptQ
 	return err
 }
 
+const lastAnsweredPosition = `-- name: LastAnsweredPosition :one
+SELECT coalesce(max(q.position), -1)::integer AS position
+FROM attempt_answers s
+JOIN attempt_questions q ON q.attempt_id = s.attempt_id AND q.question_id = s.question_id AND q.org_id = s.org_id
+WHERE s.attempt_id = $1 AND s.org_id = $2
+`
+
+type LastAnsweredPositionParams struct {
+	AttemptID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+// The latest position answered (sequential navigation: no going back).
+func (q *Queries) LastAnsweredPosition(ctx context.Context, arg LastAnsweredPositionParams) (int32, error) {
+	row := q.db.QueryRow(ctx, lastAnsweredPosition, arg.AttemptID, arg.OrgID)
+	var position int32
+	err := row.Scan(&position)
+	return position, err
+}
+
 const lockAttemptStart = `-- name: LockAttemptStart :exec
 SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
 `
@@ -258,6 +338,46 @@ SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
 func (q *Queries) LockAttemptStart(ctx context.Context, lockKey string) error {
 	_, err := q.db.Exec(ctx, lockAttemptStart, lockKey)
 	return err
+}
+
+const lockMyAttempt = `-- name: LockMyAttempt :one
+SELECT t.id, t.class_id, t.assessment_id, t.state, t.deadline_at, a.navigation
+FROM attempts t
+JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id AND m.account_id = $1 AND m.status = 'active'
+JOIN assessments a ON a.id = t.assessment_id AND a.org_id = t.org_id
+WHERE t.id = $2 AND t.org_id = $3
+FOR UPDATE OF t
+`
+
+type LockMyAttemptParams struct {
+	AccountID uuid.UUID
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+}
+
+type LockMyAttemptRow struct {
+	ID           uuid.UUID
+	ClassID      uuid.UUID
+	AssessmentID uuid.UUID
+	State        string
+	DeadlineAt   time.Time
+	Navigation   string
+}
+
+// The attempt a save or a submit acts on: the student's own (through their
+// membership), locked so a save and a submit never cross.
+func (q *Queries) LockMyAttempt(ctx context.Context, arg LockMyAttemptParams) (LockMyAttemptRow, error) {
+	row := q.db.QueryRow(ctx, lockMyAttempt, arg.AccountID, arg.ID, arg.OrgID)
+	var i LockMyAttemptRow
+	err := row.Scan(
+		&i.ID,
+		&i.ClassID,
+		&i.AssessmentID,
+		&i.State,
+		&i.DeadlineAt,
+		&i.Navigation,
+	)
+	return i, err
 }
 
 const memberAttempts = `-- name: MemberAttempts :many
@@ -385,6 +505,46 @@ func (q *Queries) MyClassQuizzes(ctx context.Context, arg MyClassQuizzesParams) 
 	return items, nil
 }
 
+const saveAnswer = `-- name: SaveAnswer :one
+WITH up AS (
+  INSERT INTO attempt_answers (attempt_id, org_id, question_id, rev, answer, saved_at)
+  VALUES ($1, $2, $3, $4, $5, $6)
+  ON CONFLICT (attempt_id, question_id) DO UPDATE SET rev = excluded.rev, answer = excluded.answer, saved_at = excluded.saved_at
+  WHERE attempt_answers.rev < excluded.rev
+  RETURNING rev
+)
+SELECT rev::bigint AS rev FROM up
+UNION ALL
+SELECT s.rev FROM attempt_answers s
+WHERE s.attempt_id = $1 AND s.org_id = $2 AND s.question_id = $3 AND NOT EXISTS (SELECT 1 FROM up)
+LIMIT 1
+`
+
+type SaveAnswerParams struct {
+	AttemptID  uuid.UUID
+	OrgID      uuid.UUID
+	QuestionID uuid.UUID
+	Rev        int64
+	Answer     []byte
+	Now        time.Time
+}
+
+// A save: kept only when its rev is above the stored one. Returns the
+// stored rev either way.
+func (q *Queries) SaveAnswer(ctx context.Context, arg SaveAnswerParams) (int64, error) {
+	row := q.db.QueryRow(ctx, saveAnswer,
+		arg.AttemptID,
+		arg.OrgID,
+		arg.QuestionID,
+		arg.Rev,
+		arg.Answer,
+		arg.Now,
+	)
+	var rev int64
+	err := row.Scan(&rev)
+	return rev, err
+}
+
 const setAttemptDeviceLog = `-- name: SetAttemptDeviceLog :exec
 UPDATE attempts SET device_log = $1 WHERE id = $2 AND org_id = $3
 `
@@ -449,6 +609,22 @@ func (q *Queries) SnapshotQuestions(ctx context.Context, arg SnapshotQuestionsPa
 		return nil, err
 	}
 	return items, nil
+}
+
+const submitAttempt = `-- name: SubmitAttempt :exec
+UPDATE attempts SET state = 'submitted', submitted_at = least($1::timestamptz, deadline_at)
+WHERE id = $2 AND org_id = $3 AND state = 'in_progress'
+`
+
+type SubmitAttemptParams struct {
+	Now   time.Time
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) SubmitAttempt(ctx context.Context, arg SubmitAttemptParams) error {
+	_, err := q.db.Exec(ctx, submitAttempt, arg.Now, arg.ID, arg.OrgID)
+	return err
 }
 
 const submitExpiredAttempt = `-- name: SubmitExpiredAttempt :exec

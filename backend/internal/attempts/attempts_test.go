@@ -24,6 +24,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/quizzes"
+	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
 )
 
@@ -78,7 +79,17 @@ func newFixture(t *testing.T) fixture {
 	f := fixture{h: mux, owner: owner, api: api, w: authztest.NewWorld(t, authn, owner), authn: authn, now: &now}
 	clock := func() time.Time { return *f.now }
 	quizzes.New(api).WithClock(clock).Routes(reg)
-	attempts.New(api).WithClock(clock).WithSeed(7, 11).Routes(reg)
+	att := attempts.New(api).WithClock(clock).WithSeed(7, 11)
+	att.Routes(reg)
+	// The answer saves come over the socket (M3-T08).
+	hub := realtime.New(api, authn, nil, realtime.Options{})
+	att.Socket(hub)
+	reg.Handle("GET /app/ws", authz.Self, hub.Serve)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		hub.Shutdown(ctx)
+	})
 	courses.New(api).Routes(reg)
 	if _, err := owner.Exec(context.Background(), `UPDATE orgs SET timezone = 'Africa/Casablanca'`); err != nil {
 		t.Fatal(err)
