@@ -45,10 +45,16 @@ func (s *Service) WithClock(now func() time.Time) *Service {
 	return s
 }
 
-// Routes registers the professor's grading routes (M3-T04) and the
-// gradebook's read (M3-T13).
+// Routes registers the professor's grading routes (M3-T04), the gradebook's
+// read (M3-T13) and its writes (M3-T14).
 func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/classes/{id}/gradebook", authz.Professor, s.run(authz.Read, s.gradebook))
+	reg.Handle("POST /app/classes/{id}/gradebook/columns", authz.Professor, s.run(authz.Create, s.createColumn))
+	reg.Handle("PUT /app/classes/{id}/gradebook/columns/{aid}", authz.Professor, s.run(authz.Update, s.updateColumn))
+	reg.Handle("DELETE /app/classes/{id}/gradebook/columns/{aid}", authz.Professor, s.run(authz.Delete, s.deleteColumn))
+	reg.Handle("PUT /app/classes/{id}/gradebook/columns/{aid}/grades/{mid}", authz.Professor, s.run(authz.Update, s.setGrade))
+	reg.Handle("PUT /app/classes/{id}/gradebook/columns/{aid}/overrides/{mid}", authz.Professor, s.run(authz.Update, s.setOverride))
+	reg.Handle("DELETE /app/classes/{id}/gradebook/columns/{aid}/overrides/{mid}", authz.Professor, s.run(authz.Delete, s.removeOverride))
 	reg.Handle("GET /app/classes/{id}/grading", authz.Professor, s.run(authz.Read, s.get))
 	reg.Handle("PUT /app/classes/{id}/grading", authz.Professor, s.run(authz.Update, s.setConfig))
 	reg.Handle("POST /app/classes/{id}/grade-categories", authz.Professor, s.run(authz.Create, s.createCategory))

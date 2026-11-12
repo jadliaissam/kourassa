@@ -1,0 +1,920 @@
+// The class's gradebook grid (M3-T14): one row per student, the columns
+// grouped by category with each category's average, then the final grade.
+// The names and the header stay in place; rows are virtualized (the visible
+// ones, a few around, and the one holding the active cell).
+//
+// Keyboard: the arrows move from cell to cell; on a manual column, typing a
+// grade starts the entry, Enter saves it and goes down, Tab saves and goes to
+// the next column, Escape gives up. A quiz's cell is read-only: Enter opens
+// its override (a value or an excusal, with a reason); Shift+Enter opens the
+// override of any cell. Grades are saved one at a time, in order.
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent } from 'react'
+import { ConfirmModal, FormError } from '../admin/period-ui'
+import { errorMessageKey } from '../api/messages'
+import { zonedDayStart } from '../i18n/format'
+import { useI18n } from '../i18n/i18n-context'
+import { useFormat, useTimeZone } from '../i18n/time-zone'
+import { Button } from '../ui/Button'
+import { EmptyState } from '../ui/EmptyState'
+import { Icon } from '../ui/Icon'
+import { Input } from '../ui/Input'
+import { Modal } from '../ui/Modal'
+import { Select } from '../ui/Select'
+import { SkeletonText } from '../ui/Skeleton'
+import { Textarea } from '../ui/Textarea'
+import { cn } from '../ui/cn'
+import { useToast } from '../ui/toast-context'
+import { wallClock } from '../workspace/attendance-api'
+import { groupsQuery } from '../workspace/class-members-api'
+import {
+  COLUMN_TITLE_MAX,
+  createColumn,
+  deleteColumn,
+  entryOf,
+  GRADEBOOK_ERRORS,
+  gradebookKey,
+  gradebookQuery,
+  pointsOf,
+  REASON_MAX,
+  removeOverride,
+  setGrade,
+  setOverride,
+  updateColumn,
+  type BookCategory,
+  type BookCell,
+  type BookColumn,
+  type BookStudent,
+  type Gradebook,
+} from '../workspace/gradebook-api'
+import { SCALE } from '../workspace/grading-api'
+
+export const BOOK_ROW_HEIGHT = 40
+const OVERSCAN = 8
+/** Without a layout (tests), the viewport is taken as this tall. */
+const FALLBACK_VIEWPORT = 600
+const NAME_COL = '14rem'
+const CELL_COL = '5.75rem'
+/** The header's two lines: the categories, then the columns. */
+const HEAD_HEIGHT = '5.75rem'
+
+type Slot = { kind: 'col'; j: number; column: BookColumn } | { kind: 'avg'; i: number; category: BookCategory } | { kind: 'final' }
+interface Band {
+  key: string
+  label: string
+  span: number
+}
+interface CellRef {
+  member: string
+  col: string
+}
+interface Editing extends CellRef {
+  text: string
+  invalid: boolean
+}
+
+const keyOf = (member: string, col: string) => `${member}:${col}`
+
+/** The grid's columns in order: each category's columns then its average, the columns without a category, the final. */
+function layoutOf(book: Gradebook, none: string, final: string) {
+  const slots: Slot[] = []
+  const bands: Band[] = []
+  const placed = new Set<number>()
+  book.categories.forEach((category, i) => {
+    const before = slots.length
+    book.columns.forEach((column, j) => {
+      if (column.category_id !== category.id) return
+      slots.push({ kind: 'col', j, column })
+      placed.add(j)
+    })
+    if (slots.length === before) return
+    slots.push({ kind: 'avg', i, category })
+    bands.push({ key: category.id, label: category.name, span: slots.length - before })
+  })
+  const before = slots.length
+  book.columns.forEach((column, j) => {
+    if (!placed.has(j)) slots.push({ kind: 'col', j, column })
+  })
+  if (slots.length > before) bands.push({ key: 'none', label: none, span: slots.length - before })
+  slots.push({ kind: 'final' })
+  bands.push({ key: 'final', label: final, span: 1 })
+  return { slots, bands, nav: slots.flatMap((s) => (s.kind === 'col' ? [s.j] : [])) }
+}
+
+/** The first visible row of a scrolled node; it changes only at a row boundary. */
+function useFirstRow(node: HTMLDivElement | null) {
+  const subscribe = useCallback(
+    (cb: () => void) => {
+      node?.addEventListener('scroll', cb, { passive: true })
+      window.addEventListener('resize', cb)
+      return () => {
+        node?.removeEventListener('scroll', cb)
+        window.removeEventListener('resize', cb)
+      }
+    },
+    [node],
+  )
+  const top = useSyncExternalStore(subscribe, () => Math.floor((node?.scrollTop ?? 0) / BOOK_ROW_HEIGHT))
+  const rows = useSyncExternalStore(subscribe, () => Math.ceil((node?.clientHeight || FALLBACK_VIEWPORT) / BOOK_ROW_HEIGHT))
+  return { top, rows }
+}
+
+export function GradebookGrid({ classId, readOnly }: { classId: string; readOnly: boolean }) {
+  const { t, dir } = useI18n()
+  const fmt = useFormat()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const book = useQuery(gradebookQuery(classId))
+  const groups = useQuery(groupsQuery(classId)).data ?? []
+  const [group, setGroup] = useState('')
+  const [scroller, setScroller] = useState<HTMLDivElement | null>(null)
+  const [active, setActive] = useState<CellRef | null>(null)
+  const [editing, setEditing] = useState<Editing | null>(null)
+  // Grades typed and not yet answered by the server, by cell.
+  const [pending, setPending] = useState<Record<string, number | null>>({})
+  const [overriding, setOverriding] = useState<CellRef | null>(null)
+  const [columnForm, setColumnForm] = useState<{ column: BookColumn | null } | null>(null)
+  // The cell to focus once rendered (a move, the end of an entry, a dialog closed): each request is a new object.
+  const [focusOn, setFocusOn] = useState<CellRef | null>(null)
+  const queue = useRef<Promise<void>>(Promise.resolve())
+  // The entry in progress as the handlers see it: a commit and the blur it causes do not both save.
+  const entry = useRef<Editing | null>(null)
+
+  const data = book.data
+  const students = useMemo(() => (data ? (group ? data.students.filter((s) => s.group_ids.includes(group)) : data.students) : []), [data, group])
+  const layout = useMemo(() => (data ? layoutOf(data, t('gradebook.noCategory'), t('gradebook.final')) : null), [data, t])
+  const { top, rows: visible } = useFirstRow(scroller)
+
+  useEffect(() => {
+    if (!focusOn || !scroller) return
+    const el = scroller.querySelector<HTMLElement>(`[data-testid="gradebook-cell-${focusOn.member}-${focusOn.col}"]`)
+    if (!el) return
+    el.focus({ preventScroll: true })
+    // Under the sticky header and names: the cells' scroll margins keep it in view.
+    el.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [focusOn, scroller])
+
+  if (book.isPending) return <SkeletonText testId="gradebook-loading" lines={6} />
+  if (book.isError || !data || !layout) return <FormError testId="gradebook-error" message={t(errorMessageKey(book.error, GRADEBOOK_ERRORS))} />
+
+  const passMark = data.rules.pass_mark
+  const num = (n: number) => fmt.number(n, { maximumFractionDigits: 2 })
+  const setEntry = (e: Editing | null) => {
+    entry.current = e
+    setEditing(e)
+  }
+  const goTo = (member: string, col: string) => {
+    setActive({ member, col })
+    setFocusOn({ member, col })
+  }
+  /** Moves from a cell by rows and columns, staying inside the grid. */
+  const move = (from: CellRef, dr: number, dc: number) => {
+    const r = students.findIndex((s) => s.member_id === from.member)
+    const c = layout.nav.findIndex((j) => data.columns[j]!.id === from.col)
+    if (r < 0 || c < 0) return
+    const nr = Math.min(students.length - 1, Math.max(0, r + dr))
+    const nc = Math.min(layout.nav.length - 1, Math.max(0, c + dc))
+    goTo(students[nr]!.member_id, data.columns[layout.nav[nc]!]!.id)
+  }
+  const find = (ref: CellRef) => {
+    const j = data.columns.findIndex((c) => c.id === ref.col)
+    const student = data.students.find((s) => s.member_id === ref.member)
+    return j >= 0 && student ? { student, column: data.columns[j]!, cell: student.cells[j]! } : null
+  }
+  const editable = (column: BookColumn, cell: BookCell) => !readOnly && column.kind === 'manual' && !cell.overridden
+
+  const save = (ref: CellRef, value: number | null) => {
+    const key = keyOf(ref.member, ref.col)
+    setPending((p) => ({ ...p, [key]: value }))
+    queue.current = queue.current.then(async () => {
+      try {
+        await setGrade(qc, classId, ref.col, ref.member, value)
+      } catch (err) {
+        toast.push({ kind: 'error', message: t(errorMessageKey(err, GRADEBOOK_ERRORS)) })
+        void qc.invalidateQueries({ queryKey: gradebookKey(classId) })
+      } finally {
+        setPending((p) => {
+          // A later entry in the same cell is still on its way: it stays shown.
+          if (!(key in p) || p[key] !== value) return p
+          return Object.fromEntries(Object.entries(p).filter(([k]) => k !== key))
+        })
+      }
+    })
+  }
+  const startEdit = (ref: CellRef, text: string) => {
+    setActive(ref)
+    setEntry({ ...ref, text, invalid: false })
+  }
+  /** Ends the entry: saved when it is a grade (or empty) and differs; false when it is not a grade. */
+  const commit = (): boolean => {
+    const e = entry.current
+    if (!e) return true
+    const found = find(e)
+    if (!found) {
+      setEntry(null)
+      return true
+    }
+    const value = entryOf(e.text, found.column.max_points)
+    if (value === undefined) {
+      setEntry({ ...e, invalid: true })
+      return false
+    }
+    const key = keyOf(e.member, e.col)
+    const current = key in pending ? pending[key]! : (found.cell.points ?? null)
+    if (value !== current) save(e, value)
+    setEntry(null)
+    return true
+  }
+  /** Enter on a cell: the entry of a manual cell, the override of the others. */
+  const open = (ref: CellRef, override: boolean) => {
+    const found = find(ref)
+    if (!found || readOnly) return
+    if (!override && editable(found.column, found.cell)) {
+      const key = keyOf(ref.member, ref.col)
+      const shown = key in pending ? pending[key] : (found.cell.points ?? null)
+      startEdit(ref, shown === null || shown === undefined ? '' : String(shown).replace('.', fmt.locale === 'fr' ? ',' : '.'))
+    } else {
+      setActive(ref)
+      setOverriding(ref)
+    }
+  }
+  const forward = dir === 'rtl' ? -1 : 1
+  const onCellKey = (e: KeyboardEvent<HTMLElement>, ref: CellRef) => {
+    if (e.target !== e.currentTarget || e.ctrlKey || e.metaKey || e.altKey) return
+    const step: Record<string, [number, number]> = {
+      ArrowDown: [1, 0],
+      ArrowUp: [-1, 0],
+      ArrowRight: [0, forward],
+      ArrowLeft: [0, -forward],
+      PageDown: [10, 0],
+      PageUp: [-10, 0],
+      Home: [0, -layout.nav.length],
+      End: [0, layout.nav.length],
+    }
+    const by = step[e.key]
+    if (by) {
+      e.preventDefault()
+      move(ref, by[0], by[1])
+      return
+    }
+    if (e.key === 'Enter' || e.key === 'F2') {
+      e.preventDefault()
+      open(ref, e.shiftKey)
+      return
+    }
+    const found = find(ref)
+    if (!found || !editable(found.column, found.cell)) return
+    if (/^[0-9٠-٩۰-۹.,٫]$/.test(e.key)) {
+      e.preventDefault()
+      startEdit(ref, e.key)
+    } else if (e.key === 'Backspace' || e.key === 'Delete') {
+      e.preventDefault()
+      startEdit(ref, '')
+    }
+  }
+  const onEntryKey = (e: KeyboardEvent<HTMLInputElement>) => {
+    const cur = entry.current
+    if (!cur) return
+    const ref = { member: cur.member, col: cur.col }
+    const done = (dr: number, dc: number) => {
+      e.preventDefault()
+      if (commit()) move(ref, dr, dc)
+    }
+    if (e.key === 'Enter') done(e.shiftKey ? -1 : 1, 0)
+    else if (e.key === 'Tab') done(0, e.shiftKey ? -1 : 1)
+    else if (e.key === 'ArrowDown') done(1, 0)
+    else if (e.key === 'ArrowUp') done(-1, 0)
+    else if (e.key === 'Escape') {
+      e.preventDefault()
+      setEntry(null)
+      setFocusOn(ref)
+    }
+  }
+  // Leaving the entry otherwise (a click elsewhere) saves a grade and drops what is not one.
+  const onEntryBlur = () => {
+    if (entry.current && !commit()) setEntry(null)
+  }
+
+  const template = `${NAME_COL} repeat(${layout.slots.length}, ${CELL_COL})`
+  const width = `calc(${NAME_COL} + ${layout.slots.length} * ${CELL_COL})`
+  const first = Math.max(0, top - OVERSCAN)
+  const last = Math.min(students.length, top + visible + OVERSCAN)
+  const indexes: number[] = []
+  for (let i = first; i < last; i++) indexes.push(i)
+  const activeRow = active ? students.findIndex((s) => s.member_id === active.member) : -1
+  if (activeRow >= 0 && (activeRow < first || activeRow >= last)) indexes.push(activeRow)
+  // One cell of the grid is in the tab order: the active one, or the first.
+  const tabStop = active && activeRow >= 0 ? active : students[0] && layout.nav.length > 0 ? { member: students[0].member_id, col: data.columns[layout.nav[0]!]!.id } : null
+  const activeCell = active ? find(active) : null
+  const overridden = overriding ? find(overriding) : null
+
+  return (
+    <section data-testid="gradebook" aria-labelledby="gradebook-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+      <div data-testid="gradebook-heading" className="flex flex-wrap items-end justify-between gap-3">
+        <div data-testid="gradebook-heading-text" className="min-w-0">
+          <h2 id="gradebook-title" data-testid="gradebook-title" className="text-base font-semibold">
+            {t('gradebook.title')}
+          </h2>
+          <p data-testid="gradebook-hint" className="text-sm text-fg-muted">
+            {t('gradebook.hint', { scale: data.rules.scale })}
+          </p>
+        </div>
+        <div data-testid="gradebook-tools" className="flex flex-wrap items-end gap-3">
+          {groups.length > 0 && (
+            <Select
+              testId="gradebook-group"
+              label={t('gradebook.group')}
+              value={group}
+              options={[{ value: '', label: t('attendance.wholeClass') }, ...groups.map((g) => ({ value: g.id, label: `${t(`students.kind.${g.kind}`)} ${g.name}` }))]}
+              onChange={(e) => setGroup(e.target.value)}
+            />
+          )}
+          {!readOnly && (
+            <Button testId="gradebook-add-column" variant="secondary" onClick={() => setColumnForm({ column: null })}>
+              <Icon testId="gradebook-add-column-icon" name="plus" className="size-4" />
+              {t('gradebook.addColumn')}
+            </Button>
+          )}
+        </div>
+      </div>
+      {data.columns.length === 0 ? (
+        <EmptyState testId="gradebook-empty" icon="inbox" title={t('gradebook.empty')} description={t('gradebook.emptyHint')} />
+      ) : students.length === 0 ? (
+        <EmptyState testId="gradebook-no-students" icon="inbox" title={t('gradebook.noStudents')} description={t('gradebook.noStudentsHint')} />
+      ) : (
+        <>
+          <div
+            ref={setScroller}
+            data-testid="gradebook-scroller"
+            role="grid"
+            aria-label={t('gradebook.label')}
+            aria-rowcount={students.length + 2}
+            aria-colcount={layout.slots.length + 1}
+            aria-readonly={readOnly || undefined}
+            className="relative max-h-[70dvh] overflow-auto rounded-xl border border-border"
+          >
+            <div data-testid="gradebook-head" role="rowgroup" className="sticky top-0 z-20 border-b border-border bg-surface" style={{ width, height: HEAD_HEIGHT }}>
+              <div data-testid="gradebook-bands" role="row" aria-rowindex={1} className="grid h-7 border-b border-border" style={{ gridTemplateColumns: template }}>
+                <div data-testid="gradebook-bands-corner" role="columnheader" className="sticky start-0 z-10 bg-surface" />
+                {layout.bands.map((b) => (
+                  <div
+                    key={b.key}
+                    data-testid={`gradebook-band-${b.key}`}
+                    role="columnheader"
+                    aria-colspan={b.span}
+                    dir="auto"
+                    className="truncate border-s border-border px-2 py-1 text-xs font-semibold text-fg-muted"
+                    style={{ gridColumn: `span ${b.span}` }}
+                  >
+                    {b.label}
+                  </div>
+                ))}
+              </div>
+              <div data-testid="gradebook-columns" role="row" aria-rowindex={2} className="grid" style={{ gridTemplateColumns: template, height: `calc(${HEAD_HEIGHT} - 1.75rem - 1px)` }}>
+                <div data-testid="gradebook-corner" role="columnheader" className="sticky start-0 z-10 flex items-end bg-surface px-3 py-2 text-xs font-semibold text-fg-muted">
+                  {t('gradebook.students', { count: students.length })}
+                </div>
+                {layout.slots.map((s) =>
+                  s.kind === 'col' ? (
+                    <ColumnHead key={s.column.id} column={s.column} readOnly={readOnly} mean={s.column.mean === null ? null : num(s.column.mean)} onEdit={() => setColumnForm({ column: s.column })} />
+                  ) : s.kind === 'avg' ? (
+                    <div
+                      key={`avg-${s.category.id}`}
+                      data-testid={`gradebook-avg-head-${s.category.id}`}
+                      role="columnheader"
+                      className="flex flex-col justify-end border-s border-border bg-canvas px-2 py-1.5 text-xs font-semibold"
+                    >
+                      {t('gradebook.average')}
+                      <span data-testid={`gradebook-avg-head-${s.category.id}-scale`} className="font-normal text-fg-muted" dir="ltr">
+                        /{data.rules.scale}
+                      </span>
+                    </div>
+                  ) : (
+                    <div key="final" data-testid="gradebook-final-head" role="columnheader" className="flex flex-col justify-end border-s border-border bg-canvas px-2 py-1.5 text-xs font-semibold">
+                      {t('gradebook.finalGrade')}
+                      <span data-testid="gradebook-final-head-scale" className="font-normal text-fg-muted" dir="ltr">
+                        /{data.rules.scale}
+                      </span>
+                    </div>
+                  ),
+                )}
+              </div>
+            </div>
+            <div data-testid="gradebook-body" role="rowgroup" className="relative" style={{ height: students.length * BOOK_ROW_HEIGHT, width }}>
+              {indexes.map((i) => {
+                const s = students[i]!
+                return (
+                  <div
+                    key={s.member_id}
+                    data-testid={`gradebook-row-${s.member_id}`}
+                    role="row"
+                    aria-rowindex={i + 3}
+                    className="absolute inset-x-0 grid border-b border-border"
+                    style={{ top: i * BOOK_ROW_HEIGHT, height: BOOK_ROW_HEIGHT, gridTemplateColumns: template }}
+                  >
+                    <div data-testid={`gradebook-row-${s.member_id}-name`} role="rowheader" dir="auto" className="sticky start-0 z-10 flex items-center truncate bg-surface px-3 text-sm">
+                      {s.name}
+                    </div>
+                    {layout.slots.map((slot) => {
+                      if (slot.kind === 'avg') {
+                        const v = s.averages[slot.i] ?? null
+                        return (
+                          <div
+                            key={`avg-${slot.category.id}`}
+                            data-testid={`gradebook-avg-${s.member_id}-${slot.category.id}`}
+                            role="gridcell"
+                            aria-readonly
+                            className={cn('flex items-center justify-end border-s border-border bg-canvas px-2 text-sm tabular-nums', v !== null && v < passMark && 'text-danger-fg')}
+                          >
+                            {v === null ? '–' : num(v)}
+                          </div>
+                        )
+                      }
+                      if (slot.kind === 'final') {
+                        return (
+                          <div
+                            key="final"
+                            data-testid={`gradebook-final-${s.member_id}`}
+                            data-passed={s.passed === null ? undefined : s.passed}
+                            role="gridcell"
+                            aria-readonly
+                            aria-label={s.final_rounded === null ? undefined : t(s.passed ? 'gradebook.finalPassed' : 'gradebook.finalFailed', { grade: num(s.final_rounded) })}
+                            title={s.final === null ? undefined : t('gradebook.finalExact', { grade: fmt.number(s.final, { maximumFractionDigits: 3 }) })}
+                            className={cn(
+                              'flex items-center justify-end gap-1 border-s border-border bg-canvas px-2 text-sm font-semibold tabular-nums',
+                              s.passed === false && 'text-danger-fg',
+                            )}
+                          >
+                            {s.passed === false && (
+                              <span data-testid={`gradebook-final-${s.member_id}-below`} aria-hidden className="size-1.5 rounded-full bg-danger" />
+                            )}
+                            {s.final_rounded === null ? '–' : num(s.final_rounded)}
+                          </div>
+                        )
+                      }
+                      const ref = { member: s.member_id, col: slot.column.id }
+                      const key = keyOf(ref.member, ref.col)
+                      return (
+                        <GridCell
+                          key={slot.column.id}
+                          student={s}
+                          column={slot.column}
+                          cell={s.cells[slot.j]!}
+                          passMark={passMark}
+                          num={num}
+                          tabStop={tabStop !== null && tabStop.member === ref.member && tabStop.col === ref.col}
+                          active={active !== null && active.member === ref.member && active.col === ref.col}
+                          editing={editing !== null && editing.member === ref.member && editing.col === ref.col ? editing : null}
+                          saving={key in pending}
+                          typed={key in pending ? pending[key]! : undefined}
+                          canEdit={editable(slot.column, s.cells[slot.j]!)}
+                          onFocus={() => setActive(ref)}
+                          onKeyDown={(e) => onCellKey(e, ref)}
+                          onOpen={() => open(ref, false)}
+                          onEntryChange={(text) => entry.current && setEntry({ ...entry.current, text, invalid: false })}
+                          onEntryKey={onEntryKey}
+                          onEntryBlur={onEntryBlur}
+                        />
+                      )
+                    })}
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+          <div data-testid="gradebook-status" className="flex min-h-9 flex-wrap items-center justify-between gap-2 text-sm">
+            <p data-testid="gradebook-active" role="status" className="min-w-0 text-fg-muted">
+              {activeCell ? <ActiveLine student={activeCell.student} column={activeCell.column} cell={activeCell.cell} num={num} /> : t('gradebook.keys')}
+            </p>
+            {!readOnly && activeCell && (
+              <Button testId="gradebook-override" variant="secondary" size="sm" onClick={() => active && setOverriding(active)}>
+                {t(activeCell.cell.overridden ? 'gradebook.override.edit' : 'gradebook.override.open')}
+              </Button>
+            )}
+          </div>
+          <p data-testid="gradebook-legend" className="text-xs text-fg-muted">
+            {t('gradebook.legend', { passMark: num(passMark) })}
+          </p>
+        </>
+      )}
+      <Modal
+        testId="gradebook-override-dialog"
+        open={overridden !== null}
+        onClose={() => {
+          setOverriding(null)
+          if (overriding) setFocusOn(overriding)
+        }}
+        title={overridden ? t('gradebook.override.title', { name: overridden.student.name, column: overridden.column.title }) : ''}
+        closeLabel={t('common.close')}
+      >
+        {overridden && (
+          <OverrideForm
+            key={keyOf(overridden.student.member_id, overridden.column.id)}
+            classId={classId}
+            scale={data.rules.scale}
+            student={overridden.student}
+            column={overridden.column}
+            cell={overridden.cell}
+            num={num}
+            onDone={() => {
+              setOverriding(null)
+              if (overriding) setFocusOn(overriding)
+            }}
+          />
+        )}
+      </Modal>
+      <Modal
+        testId="gradebook-column-dialog"
+        open={columnForm !== null}
+        onClose={() => setColumnForm(null)}
+        title={columnForm?.column ? t('gradebook.column.editTitle') : t('gradebook.column.addTitle')}
+        closeLabel={t('common.close')}
+      >
+        {columnForm && <ColumnForm key={columnForm.column?.id ?? 'new'} classId={classId} categories={data.categories} column={columnForm.column} onDone={() => setColumnForm(null)} />}
+      </Modal>
+    </section>
+  )
+}
+
+/** A column's header: its title, what it is over, and the class's mean; a manual column opens its form. */
+function ColumnHead({ column, readOnly, mean, onEdit }: { column: BookColumn; readOnly: boolean; mean: string | null; onEdit: () => void }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const id = `gradebook-col-${column.id}`
+  const over = column.kind === 'manual' ? `/${fmt.number(column.max_points)}` : t('gradebook.quiz')
+  const title = (
+    <span data-testid={`${id}-title`} dir="auto" className="line-clamp-2 text-start text-xs font-semibold leading-tight">
+      {column.title}
+    </span>
+  )
+  return (
+    <div data-testid={id} data-kind={column.kind} role="columnheader" title={column.title} className="flex min-w-0 flex-col justify-end gap-0.5 border-s border-border px-2 py-1.5">
+      {column.kind === 'manual' && !readOnly ? (
+        <button
+          type="button"
+          data-testid={`${id}-edit`}
+          aria-label={t('gradebook.column.editOf', { title: column.title })}
+          onClick={onEdit}
+          className="rounded-sm text-start hover:text-accent focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          {title}
+        </button>
+      ) : (
+        title
+      )}
+      <span data-testid={`${id}-meta`} className="flex items-center justify-between gap-1 text-[0.7rem] text-fg-muted">
+        <span data-testid={`${id}-over`} dir={column.kind === 'manual' ? 'ltr' : undefined}>
+          {over}
+        </span>
+        {mean !== null && (
+          <span data-testid={`${id}-mean`} title={t('gradebook.meanOf', { count: column.graded })} className="tabular-nums">
+            {t('gradebook.mean', { mean })}
+          </span>
+        )}
+      </span>
+    </div>
+  )
+}
+
+/** What a cell shows: a manual cell its entry in the column's points, a quiz's its grade on 20. */
+function cellText(column: BookColumn, cell: BookCell, num: (n: number) => string, excused: string): string {
+  if (cell.status === 'excused') return excused
+  if (cell.status === 'pending') return ''
+  if (cell.status === 'missing') return num(0)
+  return num(column.kind === 'manual' && cell.points !== undefined ? cell.points : (cell.value ?? 0))
+}
+
+function GridCell({
+  student,
+  column,
+  cell,
+  passMark,
+  num,
+  tabStop,
+  active,
+  editing,
+  saving,
+  typed,
+  canEdit,
+  onFocus,
+  onKeyDown,
+  onOpen,
+  onEntryChange,
+  onEntryKey,
+  onEntryBlur,
+}: {
+  student: BookStudent
+  column: BookColumn
+  cell: BookCell
+  passMark: number
+  num: (n: number) => string
+  tabStop: boolean
+  active: boolean
+  editing: Editing | null
+  saving: boolean
+  /** The grade typed and being saved (null: emptied). */
+  typed: number | null | undefined
+  canEdit: boolean
+  onFocus: () => void
+  onKeyDown: (e: KeyboardEvent<HTMLElement>) => void
+  onOpen: () => void
+  onEntryChange: (text: string) => void
+  onEntryKey: (e: KeyboardEvent<HTMLInputElement>) => void
+  onEntryBlur: () => void
+}) {
+  const { t } = useI18n()
+  const id = `gradebook-cell-${student.member_id}-${column.id}`
+  const text = typed !== undefined ? (typed === null ? '' : num(typed)) : cellText(column, cell, num, t('gradebook.excusedShort'))
+  const below = typed === undefined && (cell.status === 'missing' || (cell.status === 'graded' && cell.value !== null && cell.value < passMark))
+  const status = t(`gradebook.status.${cell.status}`)
+  return (
+    <div
+      data-testid={id}
+      data-status={cell.status}
+      data-overridden={cell.overridden ? 'true' : undefined}
+      data-below={below ? 'true' : undefined}
+      role="gridcell"
+      tabIndex={tabStop && !editing ? 0 : -1}
+      aria-selected={active}
+      aria-readonly={!canEdit}
+      aria-label={t('gradebook.cell', { name: student.name, column: column.title, value: text || '–', status }) + (cell.overridden ? ` ${t('gradebook.overriddenBy', { reason: cell.reason ?? '' })}` : '')}
+      title={cell.overridden ? t('gradebook.overriddenBy', { reason: cell.reason ?? '' }) : cell.status === 'missing' ? t('gradebook.status.missing') : undefined}
+      onFocus={onFocus}
+      onKeyDown={onKeyDown}
+      onDoubleClick={onOpen}
+      className={cn(
+        'relative flex items-center justify-end gap-1 border-s border-border px-2 text-sm tabular-nums outline-hidden',
+        'focus:z-[1] focus:ring-2 focus:ring-inset focus:ring-ring',
+        active && 'bg-brand-subtle/40',
+        cell.status === 'missing' && 'bg-danger-subtle/50',
+        cell.status === 'excused' && 'text-accent',
+        below && 'text-danger-fg',
+        saving && 'opacity-60',
+      )}
+      style={{ scrollMarginBlockStart: HEAD_HEIGHT, scrollMarginInlineStart: NAME_COL }}
+    >
+      {editing ? (
+        <input
+          data-testid={`${id}-input`}
+          autoFocus
+          inputMode="decimal"
+          dir="ltr"
+          value={editing.text}
+          maxLength={8}
+          aria-label={t('gradebook.entry', { name: student.name, column: column.title, max: num(column.max_points) })}
+          aria-invalid={editing.invalid || undefined}
+          title={editing.invalid ? t('gradebook.error.entry', { max: num(column.max_points) }) : undefined}
+          onChange={(e) => onEntryChange(e.target.value)}
+          onKeyDown={onEntryKey}
+          onBlur={onEntryBlur}
+          onFocus={(e) => {
+            // After a digit started the entry, the caret stays at its end.
+            const n = e.currentTarget.value.length
+            e.currentTarget.setSelectionRange(n > 1 ? 0 : n, n)
+          }}
+          className={cn(
+            'absolute inset-0.5 w-[calc(100%-0.25rem)] rounded-md border bg-surface px-1.5 text-end text-sm tabular-nums outline-hidden',
+            editing.invalid ? 'border-danger ring-2 ring-danger/30' : 'border-ring ring-2 ring-ring/30',
+          )}
+        />
+      ) : (
+        <>
+          {cell.overridden && typed === undefined && (
+            <span data-testid={`${id}-override`} aria-hidden className="me-auto size-1.5 rounded-full bg-warning" />
+          )}
+          {cell.status === 'missing' && typed === undefined && (
+            <span data-testid={`${id}-missing`} aria-hidden className="me-auto text-[0.65rem] font-semibold uppercase">
+              {t('gradebook.missingShort')}
+            </span>
+          )}
+          <span data-testid={`${id}-value`}>{text}</span>
+        </>
+      )}
+    </div>
+  )
+}
+
+/** The active cell in words, under the grid: what it holds and, overridden, why. */
+function ActiveLine({ student, column, cell, num }: { student: BookStudent; column: BookColumn; cell: BookCell; num: (n: number) => string }) {
+  const { t } = useI18n()
+  return (
+    <>
+      <span data-testid="gradebook-active-cell" dir="auto" className="font-medium text-fg">
+        {student.name} · {column.title}
+      </span>
+      <span data-testid="gradebook-active-state" className="ms-2">
+        {cell.status === 'graded' && cell.value !== null ? t('gradebook.activeGraded', { grade: num(cell.value), scale: SCALE }) : t(`gradebook.status.${cell.status}`)}
+      </span>
+      {cell.overridden && (
+        <span data-testid="gradebook-active-override" dir="auto" className="ms-2">
+          {t(cell.raw === undefined ? 'gradebook.activeOverride' : 'gradebook.activeOverrideFrom', { reason: cell.reason ?? '', raw: cell.raw === undefined ? '' : num(cell.raw), scale: SCALE })}
+        </span>
+      )}
+    </>
+  )
+}
+
+/** A cell's override: a value or an excusal, with its reason; an overridden cell can go back to what it is by itself. */
+function OverrideForm({
+  classId,
+  scale,
+  student,
+  column,
+  cell,
+  num,
+  onDone,
+}: {
+  classId: string
+  scale: number
+  student: BookStudent
+  column: BookColumn
+  cell: BookCell
+  num: (n: number) => string
+  onDone: () => void
+}) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const manual = column.kind === 'manual'
+  const max = manual ? column.max_points : scale
+  const shown = manual ? cell.points : (cell.value ?? undefined)
+  const [mode, setMode] = useState<'value' | 'excused'>(cell.status === 'excused' ? 'excused' : 'value')
+  const [value, setValue] = useState(shown === undefined || cell.status === 'missing' ? '' : String(shown))
+  const [reason, setReason] = useState(cell.overridden ? (cell.reason ?? '') : '')
+  const [tried, setTried] = useState(false)
+  const parsed = entryOf(value, max)
+  const valueOk = mode === 'excused' || (parsed !== null && parsed !== undefined)
+  const reasonOk = reason.trim() !== ''
+  const save = useMutation({
+    mutationFn: () =>
+      setOverride(qc, classId, column.id, student.member_id, mode === 'excused' ? { value: null, excused: true, reason } : { value: parsed as number, excused: false, reason }),
+    onSuccess: onDone,
+  })
+  const remove = useMutation({ mutationFn: () => removeOverride(qc, classId, column.id, student.member_id), onSuccess: onDone })
+  const busy = save.isPending || remove.isPending
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    setTried(true)
+    if (valueOk && reasonOk && !busy) save.mutate()
+  }
+  const error = save.error ?? remove.error
+  return (
+    <form data-testid="gradebook-override-form" noValidate onSubmit={submit} className="flex flex-col gap-4">
+      <p data-testid="gradebook-override-current" className="text-sm text-fg-muted">
+        {cell.overridden && cell.raw !== undefined
+          ? t('gradebook.override.was', { raw: num(cell.raw), scale })
+          : cell.status === 'graded' && !cell.overridden && cell.value !== null
+            ? t('gradebook.override.now', { grade: num(cell.value), scale })
+            : t('gradebook.override.nothing')}
+      </p>
+      <Select
+        testId="gradebook-override-mode"
+        label={t('gradebook.override.mode')}
+        value={mode}
+        options={[
+          { value: 'value', label: t('gradebook.override.modeValue') },
+          { value: 'excused', label: t('gradebook.override.modeExcused') },
+        ]}
+        hint={mode === 'excused' ? t('gradebook.override.excusedHint') : undefined}
+        onChange={(e) => setMode(e.target.value as 'value' | 'excused')}
+      />
+      {mode === 'value' && (
+        <Input
+          testId="gradebook-override-value"
+          label={t('gradebook.override.value', { max: num(max) })}
+          inputMode="decimal"
+          dir="ltr"
+          value={value}
+          maxLength={8}
+          error={tried && !valueOk ? t('gradebook.error.entry', { max: num(max) }) : undefined}
+          onChange={(e) => setValue(e.target.value)}
+        />
+      )}
+      <Textarea
+        testId="gradebook-override-reason"
+        label={t('gradebook.override.reason')}
+        hint={t('gradebook.override.reasonHint')}
+        dir="auto"
+        rows={2}
+        value={reason}
+        maxLength={REASON_MAX}
+        error={tried && !reasonOk ? t('gradebook.error.reason') : undefined}
+        onChange={(e) => setReason(e.target.value)}
+      />
+      {error && <FormError testId="gradebook-override-error" message={t(errorMessageKey(error, GRADEBOOK_ERRORS))} />}
+      <div data-testid="gradebook-override-actions" className="flex flex-wrap justify-end gap-2">
+        {cell.overridden && (
+          <Button testId="gradebook-override-remove" variant="ghost" className="me-auto" disabled={busy} loading={remove.isPending} onClick={() => remove.mutate()}>
+            {t('gradebook.override.remove')}
+          </Button>
+        )}
+        <Button testId="gradebook-override-cancel" variant="ghost" disabled={busy} onClick={onDone}>
+          {t('common.cancel')}
+        </Button>
+        <Button testId="gradebook-override-save" type="submit" loading={save.isPending} disabled={remove.isPending}>
+          {t('common.save')}
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+/** A manual column's form: a new one, or an existing one with its delete. */
+function ColumnForm({ classId, categories, column, onDone }: { classId: string; categories: BookCategory[]; column: BookColumn | null; onDone: () => void }) {
+  const { t } = useI18n()
+  const tz = useTimeZone()
+  const qc = useQueryClient()
+  const [title, setTitle] = useState(column?.title ?? '')
+  const [category, setCategory] = useState(column?.category_id ?? '')
+  const [points, setPoints] = useState(String(column?.max_points ?? SCALE))
+  // The day from which empty cells count as 0, on the institution's calendar.
+  const [day, setDay] = useState(column?.closes_at ? wallClock(column.closes_at, tz).slice(0, 10) : '')
+  const [tried, setTried] = useState(false)
+  const [deleting, setDeleting] = useState(false)
+  const max = pointsOf(points)
+  const closes = day === '' ? null : (zonedDayStart(day, tz) ?? undefined)
+  const save = useMutation({
+    mutationFn: () => {
+      const input = { title, category_id: category || null, max_points: max!, closes_at: closes ? closes.toISOString() : null }
+      return column ? updateColumn(qc, classId, column.id, input) : createColumn(qc, classId, input)
+    },
+    onSuccess: onDone,
+  })
+  const remove = useMutation({ mutationFn: () => deleteColumn(qc, classId, column!.id), onSuccess: onDone })
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    setTried(true)
+    if (title.trim() && max !== null && closes !== undefined && !save.isPending) save.mutate()
+  }
+  return (
+    <form data-testid="gradebook-column-form" noValidate onSubmit={submit} className="flex flex-col gap-4">
+      <Input
+        testId="gradebook-column-title"
+        label={t('gradebook.column.title')}
+        placeholder={t('gradebook.column.titlePlaceholder')}
+        dir="auto"
+        value={title}
+        maxLength={COLUMN_TITLE_MAX}
+        error={tried && !title.trim() ? t('gradebook.error.title') : undefined}
+        onChange={(e) => setTitle(e.target.value)}
+      />
+      <div data-testid="gradebook-column-fields" className="grid gap-4 sm:grid-cols-2">
+        <Select
+          testId="gradebook-column-category"
+          label={t('quizzes.field.category')}
+          hint={category === '' ? t('gradebook.column.noCategoryHint') : undefined}
+          value={category}
+          options={[{ value: '', label: t('quizzes.field.categoryUnset') }, ...categories.map((c) => ({ value: c.id, label: c.name }))]}
+          onChange={(e) => setCategory(e.target.value)}
+        />
+        <Input
+          testId="gradebook-column-points"
+          label={t('gradebook.column.points')}
+          inputMode="decimal"
+          dir="ltr"
+          value={points}
+          maxLength={8}
+          error={tried && max === null ? t('gradebook.error.points') : undefined}
+          onChange={(e) => setPoints(e.target.value)}
+        />
+      </div>
+      <Input
+        testId="gradebook-column-date"
+        type="date"
+        label={t('gradebook.column.date')}
+        hint={t('gradebook.column.dateHint')}
+        value={day}
+        error={tried && closes === undefined ? t('gradebook.error.date') : undefined}
+        onChange={(e) => setDay(e.target.value)}
+      />
+      {save.isError && <FormError testId="gradebook-column-error" message={t(errorMessageKey(save.error, GRADEBOOK_ERRORS))} />}
+      <div data-testid="gradebook-column-actions" className="flex flex-wrap justify-end gap-2">
+        {column && (
+          <Button testId="gradebook-column-delete" variant="ghost" className="me-auto text-danger-fg" disabled={save.isPending} onClick={() => setDeleting(true)}>
+            <Icon testId="gradebook-column-delete-icon" name="trash" className="size-4" />
+            {t('common.delete')}
+          </Button>
+        )}
+        <Button testId="gradebook-column-cancel" variant="ghost" disabled={save.isPending} onClick={onDone}>
+          {t('common.cancel')}
+        </Button>
+        <Button testId="gradebook-column-save" type="submit" loading={save.isPending}>
+          {column ? t('common.save') : t('gradebook.addColumn')}
+        </Button>
+      </div>
+      <ConfirmModal
+        testId="gradebook-column-delete-confirm"
+        open={deleting}
+        title={t('gradebook.column.deleteTitle', { title: column?.title ?? '' })}
+        body={t('gradebook.column.deleteBody')}
+        confirmLabel={t('common.delete')}
+        pending={remove.isPending}
+        error={remove.isError ? t(errorMessageKey(remove.error, GRADEBOOK_ERRORS)) : undefined}
+        onConfirm={() => remove.mutate()}
+        onClose={() => {
+          setDeleting(false)
+          remove.reset()
+        }}
+      />
+    </form>
+  )
+}

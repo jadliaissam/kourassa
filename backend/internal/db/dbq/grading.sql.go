@@ -44,6 +44,26 @@ func (q *Queries) CountGradeCategories(ctx context.Context, arg CountGradeCatego
 	return column_1, err
 }
 
+const countManualColumns = `-- name: CountManualColumns :one
+
+SELECT count(*)::integer FROM assessments WHERE class_id = $1 AND org_id = $2 AND kind = 'manual'
+`
+
+type CountManualColumnsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// The gradebook's writes (M3-T14): manual columns, their cells, and the
+// overrides of any cell. The class is locked as the actor's own before
+// (classes.Locked).
+func (q *Queries) CountManualColumns(ctx context.Context, arg CountManualColumnsParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countManualColumns, arg.ClassID, arg.OrgID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const createGradeCategory = `-- name: CreateGradeCategory :exec
 INSERT INTO grade_categories (id, org_id, class_id, name, weight, position)
 VALUES ($1, $2, $3, $4, ($5::float8)::numeric(6,2), $6)
@@ -70,6 +90,55 @@ func (q *Queries) CreateGradeCategory(ctx context.Context, arg CreateGradeCatego
 	return err
 }
 
+const createManualColumn = `-- name: CreateManualColumn :exec
+INSERT INTO assessments (id, org_id, class_id, kind, title, category_id, max_points, closes_at)
+VALUES ($1, $2, $3, 'manual', $4, $5, ($6::float8)::numeric(7,2), $7)
+`
+
+type CreateManualColumnParams struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	Title      string
+	CategoryID *uuid.UUID
+	MaxPoints  float64
+	ClosesAt   *time.Time
+}
+
+// A manual column: no window and no questions; it stays in the stored state
+// 'draft' (the gradebook lists manual columns whatever their state).
+// closes_at is the date from which its empty cells count as 0.
+func (q *Queries) CreateManualColumn(ctx context.Context, arg CreateManualColumnParams) error {
+	_, err := q.db.Exec(ctx, createManualColumn,
+		arg.ID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.Title,
+		arg.CategoryID,
+		arg.MaxPoints,
+		arg.ClosesAt,
+	)
+	return err
+}
+
+const deleteGrade = `-- name: DeleteGrade :execrows
+DELETE FROM grades WHERE assessment_id = $1 AND member_id = $2 AND org_id = $3
+`
+
+type DeleteGradeParams struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+}
+
+func (q *Queries) DeleteGrade(ctx context.Context, arg DeleteGradeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteGrade, arg.AssessmentID, arg.MemberID, arg.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteGradeCategory = `-- name: DeleteGradeCategory :execrows
 DELETE FROM grade_categories WHERE id = $1 AND class_id = $2 AND org_id = $3
 `
@@ -82,6 +151,43 @@ type DeleteGradeCategoryParams struct {
 
 func (q *Queries) DeleteGradeCategory(ctx context.Context, arg DeleteGradeCategoryParams) (int64, error) {
 	result, err := q.db.Exec(ctx, deleteGradeCategory, arg.ID, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteGradeOverride = `-- name: DeleteGradeOverride :execrows
+DELETE FROM grade_overrides WHERE assessment_id = $1 AND member_id = $2 AND org_id = $3
+`
+
+type DeleteGradeOverrideParams struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+}
+
+func (q *Queries) DeleteGradeOverride(ctx context.Context, arg DeleteGradeOverrideParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteGradeOverride, arg.AssessmentID, arg.MemberID, arg.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteManualColumn = `-- name: DeleteManualColumn :execrows
+DELETE FROM assessments WHERE id = $1 AND class_id = $2 AND org_id = $3 AND kind = 'manual'
+`
+
+type DeleteManualColumnParams struct {
+	ID      uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// Its grades and overrides go with it (ON DELETE CASCADE).
+func (q *Queries) DeleteManualColumn(ctx context.Context, arg DeleteManualColumnParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteManualColumn, arg.ID, arg.ClassID, arg.OrgID)
 	if err != nil {
 		return 0, err
 	}
@@ -423,7 +529,9 @@ func (q *Queries) GradebookOverrides(ctx context.Context, arg GradebookOverrides
 }
 
 const gradebookStudents = `-- name: GradebookStudents :many
-SELECT m.id, acc.display_name
+SELECT m.id, acc.display_name,
+       coalesce((SELECT array_agg(g.group_id ORDER BY g.group_id) FROM member_groups g
+                 WHERE g.member_id = m.id AND g.org_id = m.org_id), '{}')::uuid[] AS group_ids
 FROM class_members m
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
 WHERE m.class_id = $1 AND m.org_id = $2 AND m.status = 'active'
@@ -439,9 +547,11 @@ type GradebookStudentsParams struct {
 type GradebookStudentsRow struct {
 	ID          uuid.UUID
 	DisplayName string
+	GroupIds    []uuid.UUID
 }
 
-// The class's active students, by name.
+// The class's active students, by name, each with their groups (the grid's
+// group filter, M3-T14).
 func (q *Queries) GradebookStudents(ctx context.Context, arg GradebookStudentsParams) ([]GradebookStudentsRow, error) {
 	rows, err := q.db.Query(ctx, gradebookStudents, arg.ClassID, arg.OrgID)
 	if err != nil {
@@ -451,7 +561,7 @@ func (q *Queries) GradebookStudents(ctx context.Context, arg GradebookStudentsPa
 	var items []GradebookStudentsRow
 	for rows.Next() {
 		var i GradebookStudentsRow
-		if err := rows.Scan(&i.ID, &i.DisplayName); err != nil {
+		if err := rows.Scan(&i.ID, &i.DisplayName, &i.GroupIds); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -510,6 +620,63 @@ func (q *Queries) ListGradeCategories(ctx context.Context, arg ListGradeCategori
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockGradebookColumn = `-- name: LockGradebookColumn :one
+SELECT id, kind, title, category_id, max_points::float8 AS max_points, closes_at
+FROM assessments
+WHERE id = $1 AND class_id = $2 AND org_id = $3 AND (kind = 'manual' OR state <> 'draft')
+FOR UPDATE
+`
+
+type LockGradebookColumnParams struct {
+	ID      uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type LockGradebookColumnRow struct {
+	ID         uuid.UUID
+	Kind       string
+	Title      string
+	CategoryID *uuid.UUID
+	MaxPoints  float64
+	ClosesAt   *time.Time
+}
+
+// A column of the gradebook (a manual column, or a published quiz), locked.
+func (q *Queries) LockGradebookColumn(ctx context.Context, arg LockGradebookColumnParams) (LockGradebookColumnRow, error) {
+	row := q.db.QueryRow(ctx, lockGradebookColumn, arg.ID, arg.ClassID, arg.OrgID)
+	var i LockGradebookColumnRow
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Title,
+		&i.CategoryID,
+		&i.MaxPoints,
+		&i.ClosesAt,
+	)
+	return i, err
+}
+
+const maxColumnEntry = `-- name: MaxColumnEntry :one
+SELECT greatest(
+  coalesce((SELECT max(g.value) FROM grades g WHERE g.assessment_id = $1 AND g.org_id = $2), 0),
+  coalesce((SELECT max(o.value) FROM grade_overrides o WHERE o.assessment_id = $1 AND o.org_id = $2), 0))::float8 AS value
+`
+
+type MaxColumnEntryParams struct {
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+}
+
+// The highest entry of a column, grades and overrides' values (0 without
+// any): its points cannot go under it.
+func (q *Queries) MaxColumnEntry(ctx context.Context, arg MaxColumnEntryParams) (float64, error) {
+	row := q.db.QueryRow(ctx, maxColumnEntry, arg.AssessmentID, arg.OrgID)
+	var value float64
+	err := row.Scan(&value)
+	return value, err
 }
 
 const reorderGradeCategories = `-- name: ReorderGradeCategories :execrows
@@ -601,6 +768,104 @@ func (q *Queries) UpdateGradeCategory(ctx context.Context, arg UpdateGradeCatego
 		arg.ID,
 		arg.ClassID,
 		arg.OrgID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateManualColumn = `-- name: UpdateManualColumn :exec
+UPDATE assessments SET title = $1, category_id = $2, max_points = ($3::float8)::numeric(7,2),
+  closes_at = $4, updated_at = now()
+WHERE id = $5 AND class_id = $6 AND org_id = $7 AND kind = 'manual'
+`
+
+type UpdateManualColumnParams struct {
+	Title      string
+	CategoryID *uuid.UUID
+	MaxPoints  float64
+	ClosesAt   *time.Time
+	ID         uuid.UUID
+	ClassID    uuid.UUID
+	OrgID      uuid.UUID
+}
+
+func (q *Queries) UpdateManualColumn(ctx context.Context, arg UpdateManualColumnParams) error {
+	_, err := q.db.Exec(ctx, updateManualColumn,
+		arg.Title,
+		arg.CategoryID,
+		arg.MaxPoints,
+		arg.ClosesAt,
+		arg.ID,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	return err
+}
+
+const upsertGrade = `-- name: UpsertGrade :execrows
+INSERT INTO grades (assessment_id, member_id, org_id, class_id, value, updated_by)
+VALUES ($1, $2, $3, $4, ($5::float8)::numeric(7,3), $6)
+ON CONFLICT (assessment_id, member_id) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = now()
+WHERE grades.value IS DISTINCT FROM excluded.value
+`
+
+type UpsertGradeParams struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	Value        float64
+	UpdatedBy    uuid.UUID
+}
+
+// Writes a manual cell; no row when the value is the one stored.
+func (q *Queries) UpsertGrade(ctx context.Context, arg UpsertGradeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, upsertGrade,
+		arg.AssessmentID,
+		arg.MemberID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.Value,
+		arg.UpdatedBy,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const upsertGradeOverride = `-- name: UpsertGradeOverride :execrows
+INSERT INTO grade_overrides (assessment_id, member_id, org_id, class_id, value, excused, reason, updated_by)
+VALUES ($1, $2, $3, $4, ($5::float8)::numeric(7,3), $6, $7, $8)
+ON CONFLICT (assessment_id, member_id) DO UPDATE SET value = excluded.value, excused = excluded.excused, reason = excluded.reason,
+  updated_by = excluded.updated_by, updated_at = now()
+WHERE (grade_overrides.value, grade_overrides.excused, grade_overrides.reason) IS DISTINCT FROM (excluded.value, excluded.excused, excluded.reason)
+`
+
+type UpsertGradeOverrideParams struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	Value        *float64
+	Excused      bool
+	Reason       string
+	UpdatedBy    uuid.UUID
+}
+
+// Writes a cell's override; no row when nothing of it changes.
+func (q *Queries) UpsertGradeOverride(ctx context.Context, arg UpsertGradeOverrideParams) (int64, error) {
+	result, err := q.db.Exec(ctx, upsertGradeOverride,
+		arg.AssessmentID,
+		arg.MemberID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.Value,
+		arg.Excused,
+		arg.Reason,
+		arg.UpdatedBy,
 	)
 	if err != nil {
 		return 0, err

@@ -28,7 +28,7 @@ Kourassa is a **multi-tenant academic workspace for university professors in Mor
   - question bank and quizzes with a snapshot taken per attempt
   - autosave over WebSocket and batched auto-submit
   - a /20 gradebook with weighted categories, a rattrapage column for every student, and publishing
-  - an Apogee CSV export
+  - no Apogee CSV export (removed from M3 by the owner, 2026-11-12; not scheduled)
 - **Post-pilot, M4–M13:** labs, rubrics, TAs, notifications/PWA, chat, AI (bring your own key), sharing, engagement, projects, PhD supervision. These are coarse plans; each one gets an `M<n>.md` before work starts.
 
 **Priorities, used to break ties:**

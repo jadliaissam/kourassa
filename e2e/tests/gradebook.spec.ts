@@ -1,0 +1,134 @@
+import { expect, test, type Browser } from '@playwright/test'
+import { ensureOrg, ensureSemester, findMail, invite, mailDir, requireAdminEnv, signIn } from './helpers'
+
+test.beforeAll(requireAdminEnv)
+
+// M3-T14's acceptance: grades are entered with the keyboard only, and an
+// override shows its marker and its audit entry. A professor's class with
+// two students (signed up from the join link: mail catcher) and a published
+// quiz, built through the API; the grid is used in the browser.
+
+const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10)
+
+async function join(browser: Browser, code: string, name: string) {
+  const page = await (await browser.newContext()).newPage()
+  const email = `grades-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@e2e.test`
+  await page.goto(`/join?code=${code}`)
+  await page.getByTestId('join-signup').click()
+  await page.getByTestId('signup-name').fill(name)
+  await page.getByTestId('signup-email').fill(email)
+  await page.getByTestId('signup-password').fill('e2e-student-password')
+  await page.getByTestId('signup-submit').click()
+  const mail = await findMail(email, 'verify_email', '')
+  await page.getByTestId('verify-code').fill(/\b(\d{6})\b/.exec(mail.text)![1]!)
+  await page.getByTestId('verify-submit').click()
+  await page.getByTestId('join-submit').click()
+  await page.getByTestId('join-home').click()
+  await page.context().close()
+}
+
+test('a professor types grades with the keyboard and overrides a quiz cell; the override is marked and audited', async ({ page, browser }) => {
+  test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir) to create the accounts')
+  test.setTimeout(120_000)
+
+  await signIn(page, '/admin')
+  await expect(page.getByTestId('admin-home-header')).toBeVisible()
+  const orgId = await ensureOrg(page, 'e2e-grades', 'E2E Grades')
+  await ensureSemester(page, orgId)
+  const prof = await (await browser.newContext()).newPage()
+  await prof.goto(`/invite#${await invite(page, orgId, `grades-prof-${Date.now()}@e2e.test`)}`)
+  await prof.getByTestId('invite-name').fill('E2E Grades Prof')
+  await prof.getByTestId('invite-password').fill('e2e-prof-password')
+  await prof.getByTestId('invite-confirm').fill('e2e-prof-password')
+  await prof.getByTestId('invite-submit').click()
+  await expect(prof.getByTestId('classes-to-courses')).toBeVisible()
+
+  const course = ((await (await prof.request.post('/app/courses', { data: { title: 'Algo', language: 'fr' } })).json()) as { course: { id: string } }).course
+  const question = await prof.request.post(`/app/courses/${course.id}/questions`, { data: { kind: 'true_false', prompt_md: 'Un tas est un arbre.', value: true } })
+  expect(question.status(), await question.text()).toBe(201)
+  const years = (await (await page.request.get(`/app/admin/orgs/${orgId}/years`)).json()) as { years: { semesters: { id: string }[] }[] }
+  const created = await prof.request.post('/app/classes', {
+    data: { title: 'L3 Notes', course_id: course.id, semester_id: years.years[0]!.semesters[0]!.id, join_auto_approve: true },
+  })
+  expect(created.status()).toBe(201)
+  const cls = ((await created.json()) as { class: { id: string; join_code: string } }).class
+  const root = `/app/classes/${cls.id}`
+  const grading = (await (await prof.request.post(`${root}/grade-categories`, { data: { name: 'Examens', weight: 1 } })).json()) as { categories: { id: string }[] }
+  const category = grading.categories[0]!.id
+  const quiz = ((await (await prof.request.post(`${root}/quizzes`, { data: { title: 'Quiz 1' } })).json()) as { quiz: { id: string } }).quiz
+  const qid = ((await question.json()) as { question: { id: string } }).question.id
+  expect((await prof.request.put(`${root}/quizzes/${quiz.id}/items`, { data: { items: [{ question_id: qid, points: 1 }] } })).status()).toBe(200)
+  const saved = await prof.request.put(`${root}/quizzes/${quiz.id}`, {
+    data: {
+      title: 'Quiz 1', category_id: category, opens_at: `${day(-1)}T08:00`, closes_at: `${day(1)}T20:00`, time_limit_minutes: 30, max_attempts: 1,
+      scoring_policy: 'best', navigation: 'free', shuffle_questions: true, shuffle_choices: true, score_rounding: 0,
+    },
+  })
+  expect(saved.status(), await saved.text()).toBe(200)
+  expect((await prof.request.post(`${root}/quizzes/${quiz.id}/publish`)).status()).toBe(200)
+  await join(browser, cls.join_code, 'Amina Benali')
+  await join(browser, cls.join_code, 'Youssef Alami')
+
+  await prof.goto(`/workspace/${orgId}/classes/${cls.id}?tab=grades`)
+  await expect(prof.getByTestId('gradebook-corner')).toHaveText('2 étudiants')
+  // A manual column, over 40, in the category.
+  await prof.getByTestId('gradebook-add-column').click()
+  await prof.getByTestId('gradebook-column-title').fill('Examen écrit')
+  await prof.getByTestId('gradebook-column-points').fill('40')
+  await prof.getByTestId('gradebook-column-category').selectOption(category)
+  await prof.getByTestId('gradebook-column-save').click()
+  const head = prof.locator('[data-testid^="gradebook-col-"][data-kind="manual"]')
+  await expect(head).toContainText('Examen écrit')
+  const col = (await head.getAttribute('data-testid'))!.replace('gradebook-col-', '')
+  const rows = prof.locator('[data-testid^="gradebook-row-"][role="row"]')
+  await expect(rows).toHaveCount(2)
+  const members = await rows.evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')!.replace('gradebook-row-', '')))
+  const cell = (m: number, c: string) => prof.getByTestId(`gradebook-cell-${members[m]}-${c}`)
+
+  // Keyboard only from here: the names are in order, Amina first.
+  await expect(prof.getByTestId(`gradebook-row-${members[0]}-name`)).toHaveText('Amina Benali')
+  await cell(0, quiz.id).focus()
+  await prof.keyboard.press('ArrowRight')
+  await expect(cell(0, col)).toBeFocused()
+  await prof.keyboard.type('30')
+  await prof.keyboard.press('Enter')
+  await expect(cell(1, col)).toBeFocused()
+  await prof.keyboard.type('12,5')
+  await prof.keyboard.press('Enter')
+  await expect(prof.getByTestId(`gradebook-cell-${members[0]}-${col}-value`)).toHaveText('30')
+  await expect(prof.getByTestId(`gradebook-cell-${members[1]}-${col}-value`)).toHaveText('12,5')
+  // 30 / 40 is 15 on 20, 12,5 / 40 is 6,25: under the pass mark, marked.
+  await expect(prof.getByTestId(`gradebook-final-${members[0]}`)).toHaveText('15')
+  await expect(prof.getByTestId(`gradebook-final-${members[1]}`)).toHaveText('6,25')
+  await expect(prof.getByTestId(`gradebook-final-${members[1]}-below`)).toBeVisible()
+  await expect(cell(1, col)).toHaveAttribute('data-below', 'true')
+
+  // The quiz cell is read-only: Enter opens its override.
+  await prof.keyboard.press('ArrowLeft')
+  await expect(cell(1, quiz.id)).toBeFocused()
+  await prof.keyboard.type('9')
+  await expect(prof.getByTestId(`gradebook-cell-${members[1]}-${quiz.id}-input`)).toHaveCount(0)
+  await prof.keyboard.press('Enter')
+  await prof.getByTestId('gradebook-override-value').fill('16')
+  await prof.getByTestId('gradebook-override-reason').fill('Passé sur papier')
+  await prof.getByTestId('gradebook-override-save').click()
+  await expect(cell(1, quiz.id)).toHaveAttribute('data-overridden', 'true')
+  await expect(prof.getByTestId(`gradebook-cell-${members[1]}-${quiz.id}-override`)).toBeVisible()
+  await expect(prof.getByTestId(`gradebook-cell-${members[1]}-${quiz.id}-value`)).toHaveText('16')
+  // (16 + 6,25) / 2
+  await expect(prof.getByTestId(`gradebook-final-${members[1]}`)).toHaveText('11,13')
+  await expect(prof.getByTestId('gradebook-active-override')).toContainText('Passé sur papier')
+
+  // Kept after a reload, and in the institution's audit log.
+  await prof.reload()
+  await expect(cell(1, quiz.id)).toHaveAttribute('data-overridden', 'true')
+  await expect(prof.getByTestId(`gradebook-cell-${members[0]}-${col}-value`)).toHaveText('30')
+  await page.goto('/admin/audit')
+  await page.getByTestId('audit-action').selectOption('gradebook.')
+  await page.getByTestId('audit-apply').click()
+  await expect(page.locator('[data-testid^="audit-row-action-"]', { hasText: 'gradebook.override_set' }).first()).toBeVisible()
+  // Its details name the class and the cell by their IDs (shortened), not the grade or the reason.
+  const details = page.locator('[data-testid^="audit-row-meta-"]', { hasText: `class:${cls.id.slice(0, 8)}` }).first()
+  await expect(details).toContainText('excused=false')
+  await expect(details).not.toContainText('Passé sur papier')
+})

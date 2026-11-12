@@ -178,7 +178,7 @@ Performance targets are goals that are reported each milestone. They are not CI 
 | M0 | Foundation + admin | `pilot-v0.1` | 24 | Admin onboards orgs and professors; platform is secure, bilingual, deployed, backed up |
 | M1 | Classes + QR attendance | `pilot-v0.2` (checkpoint `pilot-v0.2-rc1`) | 26 | **Day-one hook:** professors take attendance by QR in real classes |
 | M2 | Courses + materials | `pilot-v0.3` | 10 | Course materials released per class; students read on phone |
-| M3 | Quizzes + gradebook | `pilot-v1.0` | 21 | Auto-graded quizzes, /20 gradebook with rattrapage, Apogee export → **pilot-v1 complete** |
+| M3 | Quizzes + gradebook | `pilot-v1.0` | 20 | Auto-graded quizzes, /20 gradebook with rattrapage → **pilot-v1 complete** (the Apogee export is out of M3: owner, 2026-11-12) |
 | M4 | Labs (live + normal) | `v1.1` | ~9 | Live labs tied to sessions, normal labs, lab grades |
 | M5 | Open answers + rubrics | `v1.2` | ~7 | Essay/code questions, file submissions, rubrics, speed grading |
 | M6 | Teaching assistants | `v1.3` | ~4 | TAs with per-TA powers |
@@ -887,7 +887,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 
 ### M3 — Quizzes + gradebook (`pilot-v1.0`)
 
-**Goal:** auto-graded quizzes taken on phones under reliable timing, plus a /20 gradebook with categories, overrides, rattrapage, publication and an Apogee export. Pilot-v1 is complete.
+**Goal:** auto-graded quizzes taken on phones under reliable timing, plus a /20 gradebook with categories, overrides, rattrapage and publication. Pilot-v1 is complete. The Apogee export is not part of M3 (owner, 2026-11-12).
 **Entry:** `pilot-v0.3` tagged.
 **Exit / demo checklist:**
 - [ ] Bank with all 6 types (single, multiple, true/false, numeric ± tolerance, short text with fr/ar normalization, word-bag fill-in-the-blank).
@@ -897,7 +897,6 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - [ ] Quiz imported into a class of another course (questions copied into that course's bank).
 - [ ] Gradebook: quiz column auto (read-only, override with reason), typed paper-exam and oral columns, category averages, final /20, missing = 0 after the deadline, rattrapage column with best-of-two.
 - [ ] Publish one assessment → students get one email and see the score, category averages and class stats (hidden < 5). Nothing is visible before publishing.
-- [ ] Apogee CSV export with a preview listing students without an ID.
 - [ ] Student export and deletion include quiz and grade data. 300-student autosave and auto-submit load test recorded.
 
 ✅ **M3-T01 Question bank + choice types** · Depends: M2-T01 — done locally 2026-11-10
@@ -1012,13 +1011,14 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept: a table-driven test suite covering every rule; one query plan per class (no N+1).
 - **Done locally 2026-11-12** (rule 11). Spec `docs/specs/gradebook.md`. Migration `00056_grades.sql` (`grades`, `grade_overrides`; additive, org RLS). Backend only: `GET /app/classes/{id}/gradebook` (the class's owner); the routes that write grades and overrides come with M3-T14. Decisions: every cell is on 20; an empty quiz cell is pending until the close plus the student's extension and while an attempt of theirs is unfinished, then missing (0); an empty manual cell is missing only from the column's `closes_at` on (none: never; M3-T14 sets it); a category without a counted cell for a student is left out of that student's final; columns without a category are shown and do not count; an override is on 20 for a quiz and in the column's points for a manual column; nothing is cached across requests. Eight queries per read whatever the class's size (test: the same statements for an empty class and 500 × 60). Reviewed in a separate pass (nothing blocking). No e2e test (no screen yet).
 
-**M3-T14 Gradebook grid UI + manual columns + overrides** · Depends: T13
+✅ **M3-T14 Gradebook grid UI + manual columns + overrides** · Depends: T13 — done locally 2026-11-12
 - Scope:
   - Students × assessments grouped by category, category average and final columns, sticky names, group filter, virtualized.
   - Keyboard entry (arrows, Enter); add a manual column (paper exam, oral…).
   - Quiz cells are read-only, with override + reason (marked in the cell, audited).
   - Markers for missing and below-pass.
 - Accept: keyboard-only entry of 40 grades works; an override shows its marker and audit entry.
+- **Done locally 2026-11-12** (rule 11). Spec `docs/specs/gradebook.md` (Writes, Web). No migration (a manual column is an `assessments` row of kind `manual`). Decisions: the grid is the first block of the class's Notes tab; a manual cell is typed in the column's points, a quiz cell is read-only; an override (a value or an excusal, reason required) is open on any cell, and an overridden manual cell is no longer typed in; a manual column has an optional date from which its missing grades count 0; a manual column can be renamed, moved to another category, rescaled (not under a grade it holds) and deleted with its cells; the group filter is client side; every grade written is audited by IDs (no grade, no reason in the log), and the admin's audit page has a "Carnet de notes" filter. Reviewed in a separate pass (nothing blocking). For M3-T19: clear an override's reason on a student's deletion. Checked: backend and web suites, `make e2e-local` (`gradebook.spec.ts`; the browser check of the running app was done through it, the Chrome extension being unavailable).
 
 **M3-T15 Rattrapage column** · Depends: T14
 - Scope: an extra manual column linked to the exam it replaces (`is_rattrapage`, `replaces_assessment_id`), editable for **every** student, combined by the class rule.
@@ -1037,12 +1037,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - The grades and attempts section of the professor's student details page (scores, attempt times, device-switch log).
 - Accept: stats never expose another student's identity; the hidden-below-5 test passes.
 
-**M3-T18 Apogee CSV export** · Depends: T15
-- Scope:
-  - Export from the grid with configurable columns (CNE/Apogee ID, grade, session normal/rattrapage; no Apogee module code, Round 66), separator and encoding options.
-  - Preview with a separate list of students without an ID.
-  - Audited.
-- Accept: the output matches the documented sample format; values are rounded per the class rule.
+**M3-T18 Apogee CSV export**: removed from M3 by the owner (2026-11-12). Not built and not scheduled in a milestone; the task numbers after it are kept. The Apogee/CNE ID on student profiles and the roster matching stay.
 
 **M3-T19 Data rights, deactivation, purge, audit review** (M3-T06: clear attempts' `device_log` on a student's deletion) · Depends: T17, M1-T23
 - Scope:

@@ -65,9 +65,12 @@ WHERE a.class_id = @class_id AND a.org_id = @org_id AND (a.kind = 'manual' OR a.
 ORDER BY a.created_at, a.id
 LIMIT 500;
 
--- The class's active students, by name.
+-- The class's active students, by name, each with their groups (the grid's
+-- group filter, M3-T14).
 -- name: GradebookStudents :many
-SELECT m.id, acc.display_name
+SELECT m.id, acc.display_name,
+       coalesce((SELECT array_agg(g.group_id ORDER BY g.group_id) FROM member_groups g
+                 WHERE g.member_id = m.id AND g.org_id = m.org_id), '{}')::uuid[] AS group_ids
 FROM class_members m
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
 WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
@@ -112,3 +115,61 @@ WHERE class_id = @class_id AND org_id = @org_id;
 SELECT assessment_id, member_id, coalesce(value, 0)::float8 AS value, excused, reason
 FROM grade_overrides
 WHERE class_id = @class_id AND org_id = @org_id;
+
+-- The gradebook's writes (M3-T14): manual columns, their cells, and the
+-- overrides of any cell. The class is locked as the actor's own before
+-- (classes.Locked).
+
+-- name: CountManualColumns :one
+SELECT count(*)::integer FROM assessments WHERE class_id = @class_id AND org_id = @org_id AND kind = 'manual';
+
+-- A manual column: no window and no questions; it stays in the stored state
+-- 'draft' (the gradebook lists manual columns whatever their state).
+-- closes_at is the date from which its empty cells count as 0.
+-- name: CreateManualColumn :exec
+INSERT INTO assessments (id, org_id, class_id, kind, title, category_id, max_points, closes_at)
+VALUES (@id, @org_id, @class_id, 'manual', @title, sqlc.narg(category_id), (@max_points::float8)::numeric(7,2), sqlc.narg(closes_at));
+
+-- A column of the gradebook (a manual column, or a published quiz), locked.
+-- name: LockGradebookColumn :one
+SELECT id, kind, title, category_id, max_points::float8 AS max_points, closes_at
+FROM assessments
+WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND (kind = 'manual' OR state <> 'draft')
+FOR UPDATE;
+
+-- name: UpdateManualColumn :exec
+UPDATE assessments SET title = @title, category_id = sqlc.narg(category_id), max_points = (@max_points::float8)::numeric(7,2),
+  closes_at = sqlc.narg(closes_at), updated_at = now()
+WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND kind = 'manual';
+
+-- Its grades and overrides go with it (ON DELETE CASCADE).
+-- name: DeleteManualColumn :execrows
+DELETE FROM assessments WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND kind = 'manual';
+
+-- The highest entry of a column, grades and overrides' values (0 without
+-- any): its points cannot go under it.
+-- name: MaxColumnEntry :one
+SELECT greatest(
+  coalesce((SELECT max(g.value) FROM grades g WHERE g.assessment_id = @assessment_id AND g.org_id = @org_id), 0),
+  coalesce((SELECT max(o.value) FROM grade_overrides o WHERE o.assessment_id = @assessment_id AND o.org_id = @org_id), 0))::float8 AS value;
+
+-- Writes a manual cell; no row when the value is the one stored.
+-- name: UpsertGrade :execrows
+INSERT INTO grades (assessment_id, member_id, org_id, class_id, value, updated_by)
+VALUES (@assessment_id, @member_id, @org_id, @class_id, (@value::float8)::numeric(7,3), @updated_by)
+ON CONFLICT (assessment_id, member_id) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = now()
+WHERE grades.value IS DISTINCT FROM excluded.value;
+
+-- name: DeleteGrade :execrows
+DELETE FROM grades WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id;
+
+-- Writes a cell's override; no row when nothing of it changes.
+-- name: UpsertGradeOverride :execrows
+INSERT INTO grade_overrides (assessment_id, member_id, org_id, class_id, value, excused, reason, updated_by)
+VALUES (@assessment_id, @member_id, @org_id, @class_id, (sqlc.narg(value)::float8)::numeric(7,3), @excused, @reason, @updated_by)
+ON CONFLICT (assessment_id, member_id) DO UPDATE SET value = excluded.value, excused = excluded.excused, reason = excluded.reason,
+  updated_by = excluded.updated_by, updated_at = now()
+WHERE (grade_overrides.value, grade_overrides.excused, grade_overrides.reason) IS DISTINCT FROM (excluded.value, excluded.excused, excluded.reason);
+
+-- name: DeleteGradeOverride :execrows
+DELETE FROM grade_overrides WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id;

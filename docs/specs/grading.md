@@ -44,7 +44,7 @@ Writes take the class's row lock (`classes.Locked`).
 - The release mode is also in the class's settings (Aperçu): each save refreshes the other.
 - An archived class shows both read-only. Known gap (as on the Materials tab): an archived org is not known to the page, so its forms stay enabled and each save is refused with `class_read_only` (the server is the guard).
 - A rules form being edited keeps what was typed when the stored rules change elsewhere; an untouched one follows them.
-- The gradebook grid joins this tab in M3-T14.
+- The gradebook grid is the first block of this tab (M3-T14, `docs/specs/gradebook.md`); a change of a category or of the rules reads it again.
 
 ## Tests
 - `internal/grading/rules_test.go`: shares (percentages, coefficients, a category left out, none counted), valid weights, rounding at each step with halves, pass, config parsing with defaults.
