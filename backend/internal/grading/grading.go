@@ -33,13 +33,22 @@ const (
 // Service serves a class's grading rules on the request pool.
 type Service struct {
 	pool *pgxpool.Pool
+	now  func() time.Time
 }
 
 // New returns a Service.
-func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
+func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool, now: time.Now} }
 
-// Routes registers the professor's grading routes (M3-T04).
+// WithClock replaces the clock (tests).
+func (s *Service) WithClock(now func() time.Time) *Service {
+	s.now = now
+	return s
+}
+
+// Routes registers the professor's grading routes (M3-T04) and the
+// gradebook's read (M3-T13).
 func (s *Service) Routes(reg *authz.Registry) {
+	reg.Handle("GET /app/classes/{id}/gradebook", authz.Professor, s.run(authz.Read, s.gradebook))
 	reg.Handle("GET /app/classes/{id}/grading", authz.Professor, s.run(authz.Read, s.get))
 	reg.Handle("PUT /app/classes/{id}/grading", authz.Professor, s.run(authz.Update, s.setConfig))
 	reg.Handle("POST /app/classes/{id}/grade-categories", authz.Professor, s.run(authz.Create, s.createCategory))

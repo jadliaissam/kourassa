@@ -18,6 +18,7 @@ Code: `backend/internal/grading` (`rules.go`: the pure rules; `grading.go`: rout
 - **Normalized over counted items:** the gradebook (M3-T13) passes which categories have a counted assessment; one without any is left out, and the others' shares still sum to 1, so an empty category never pulls a grade down. The shares the API returns suppose every category counts.
 - **Rounding** (`RoundFinal`): to the nearest multiple of the step, a half going up (9.875 at 0.25 is 10); step 0 is two decimals (9.875 is 9.88). Grades are stored exact; the final grade goes through the class's rounding, a quiz's score through the quiz's `score_rounding` (M3-T09). The value is cleaned at the millionth first, so a mean a hair under a half rounds as the half.
 - **Pass** (`Config.Passed`): the rounded final grade reaches the pass mark.
+- **The gradebook** (M3-T13) computes the cells, the category averages and the final with these rules: `docs/specs/gradebook.md`.
 
 ## API (Professor, the class's owner)
 Every route answers `{rules: {scale, pass_mark, rattrapage_rule, final_rounding, grade_release}, categories: [{id, name, weight, share, position, updated_at}]}`.

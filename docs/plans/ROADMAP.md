@@ -1002,7 +1002,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept: imported quizzes have no attempts or results; no duplicate questions within the same course.
 - **Done locally 2026-11-12** (rule 11). Spec `docs/specs/quizzes.md` (Quiz import). No migration. Decisions: both classes are the professor's, in the same institution; an imported quiz is a draft without dates or category; the same course keeps the same questions, another course gets copies named by their origin (`copied_from` is the first question of a chain, so a third course or a copy brought back never duplicates), shown in the bank as "Copiée de « cours »" instead of a tag (tags stop at 10); retired questions are left out and counted; the images of copied prompts are shared with the target course. Reviewed by a separate agent (nothing blocking; should-fix applied: duplicates through a chain of three courses, the dialog's class list looping on a failed page, a vanished quiz staying ticked). No e2e test.
 
-**M3-T13 Gradebook engine** · Depends: T09, T04
+✅ **M3-T13 Gradebook engine** · Depends: T09, T04 — done locally 2026-11-12
 - Scope:
   - Server computation per class:
     - Quiz cells derived from attempts (policy), manual cells from `grades`, overrides applied.
@@ -1010,6 +1010,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
     - Category averages weighted over counted items, final /20 exact, rounding by the class rule.
   - Computed on read, cached per request.
 - Accept: a table-driven test suite covering every rule; one query plan per class (no N+1).
+- **Done locally 2026-11-12** (rule 11). Spec `docs/specs/gradebook.md`. Migration `00056_grades.sql` (`grades`, `grade_overrides`; additive, org RLS). Backend only: `GET /app/classes/{id}/gradebook` (the class's owner); the routes that write grades and overrides come with M3-T14. Decisions: every cell is on 20; an empty quiz cell is pending until the close plus the student's extension and while an attempt of theirs is unfinished, then missing (0); an empty manual cell is missing only from the column's `closes_at` on (none: never; M3-T14 sets it); a category without a counted cell for a student is left out of that student's final; columns without a category are shown and do not count; an override is on 20 for a quiz and in the column's points for a manual column; nothing is cached across requests. Eight queries per read whatever the class's size (test: the same statements for an empty class and 500 × 60). Reviewed in a separate pass (nothing blocking). No e2e test (no screen yet).
 
 **M3-T14 Gradebook grid UI + manual columns + overrides** · Depends: T13
 - Scope:
