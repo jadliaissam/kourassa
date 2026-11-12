@@ -139,3 +139,49 @@ ORDER BY question_id;
 -- name: SubmitAttempt :exec
 UPDATE attempts SET state = 'submitted', submitted_at = least(@now::timestamptz, deadline_at)
 WHERE id = @id AND org_id = @org_id AND state = 'in_progress';
+
+-- name: DueAttempts :many
+-- scope-exempt: the sweeper's lookup across orgs (a definer returning ids and orgs only).
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id FROM app_due_attempts(@now::timestamptz, @lim::integer) AS d (id, org_id);
+
+-- The attempts of a batch to score, locked; one a save holds is skipped
+-- (the next run takes it).
+-- name: LockAttemptsToScore :many
+SELECT t.id, t.deadline_at, t.assessment_id, m.account_id
+FROM attempts t
+JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id
+WHERE t.id = ANY(@ids::uuid[]) AND t.org_id = @org_id
+  AND ((t.state = 'in_progress' AND t.deadline_at <= @now) OR t.state = 'submitted')
+ORDER BY t.id
+FOR UPDATE OF t SKIP LOCKED;
+
+-- name: ScoringQuestions :many
+SELECT attempt_id, question_id, points::float8 AS points, snapshot FROM attempt_questions
+WHERE attempt_id = ANY(@ids::uuid[]) AND org_id = @org_id;
+
+-- name: ScoringAnswers :many
+SELECT attempt_id, question_id, answer FROM attempt_answers
+WHERE attempt_id = ANY(@ids::uuid[]) AND org_id = @org_id;
+
+-- A scored attempt: submitted (at its deadline when it ran out) with its points.
+-- name: ScoreAttempts :exec
+UPDATE attempts t SET state = 'scored', submitted_at = coalesce(t.submitted_at, least(@now::timestamptz, t.deadline_at)), score = x.score::numeric(7,2)
+FROM (SELECT i.id, p.score FROM unnest(@ids::uuid[]) WITH ORDINALITY AS i (id, ord)
+      JOIN unnest(@scores::float8[]) WITH ORDINALITY AS p (score, ord) ON p.ord = i.ord) AS x
+WHERE t.id = x.id AND t.org_id = @org_id AND t.state IN ('in_progress', 'submitted');
+
+-- A student's results in a class (M3-T09): per quiz with a scored attempt,
+-- each scored attempt's points over its own total, in order; the class's
+-- release mode and the quiz's policy and rounding.
+-- name: MyQuizResults :many
+SELECT a.id AS quiz_id, a.title, a.scoring_policy, a.score_rounding::float8 AS score_rounding, c.grade_release,
+       t.attempt_no, t.score::float8 AS score, t.submitted_at,
+       (SELECT coalesce(sum(q.points), 0) FROM attempt_questions q WHERE q.attempt_id = t.id AND q.org_id = t.org_id)::float8 AS max_points
+FROM class_members m
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
+JOIN assessments a ON a.class_id = m.class_id AND a.org_id = m.org_id AND a.kind = 'quiz'
+JOIN attempts t ON t.assessment_id = a.id AND t.org_id = a.org_id AND t.member_id = m.id AND t.state = 'scored'
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active'
+ORDER BY a.opens_at, a.id, t.attempt_no
+-- 10 attempts at most per quiz: 200 quizzes, never a quiz cut in two below that.
+LIMIT 2000;

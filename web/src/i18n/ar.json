@@ -1582,6 +1582,7 @@
   "take.multipleHint": "إجابة واحدة أو أكثر.",
   "take.next": "التالي",
   "take.noLimit": "بدون حدّ زمني",
+  "take.notReleased": "النقطة لم تُنشر بعد",
   "take.numericHint": "عدد؛ الفاصلة أو النقطة للكسور العشرية.",
   "take.opensAt": "يُفتح في {date}",
   "take.points": "{points} ن",
@@ -1596,10 +1597,20 @@
     "many": "{count} سؤالًا",
     "other": "{count} سؤال"
   },
+  "take.resultAttempts": {
+    "zero": "{count} محاولة",
+    "one": "محاولة واحدة",
+    "two": "محاولتان",
+    "few": "{count} محاولات",
+    "many": "{count} محاولة",
+    "other": "{count} محاولة"
+  },
+  "take.results": "نتائجي",
   "take.resume": "استأنف",
   "take.save.offline": "غير متصل · محفوظ على هذا الجهاز",
   "take.save.saved": "محفوظ",
   "take.save.saving": "لم يُحفظ بعد",
+  "take.score": "{score} / {scale}",
   "take.start": "ابدأ",
   "take.state.inProgress": "جارٍ",
   "take.state.open": "مفتوح",

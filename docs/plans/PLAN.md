@@ -203,7 +203,7 @@ Isolation rules: a CI test enumerates every sqlc query touching tenant tables an
 
 | Topic | Subscribed by | Server → client events | Client → server messages (acked by `id`) |
 |---|---|---|---|
-| `user:{account}` | that account | `notification.created`, `dm.message`, `grade.published`, `membership.changed` (triggers resubscribe), `justification.reviewed` | `notification.read` |
+| `user:{account}` | that account | `notification.created`, `dm.message`, `grade.published`, `membership.changed` (triggers resubscribe), `justification.reviewed`, `attempt.scored` (M3-T09) | `notification.read` |
 | `class:{id}` | active members (students, TAs, professor) | `announcement.created`, `chat.message`, `chat.deleted`, `content.released`, `calendar.changed`, `class.updated`, `presence.update` | `chat.send`, `chat.typing`, `presence.ping` |
 | `class:{id}:staff` | professor, TAs | `member.join_requested`, `attendance.flag`, `grading.progress`, `ai.job.updated`, `chat.reported` | (none) |
 | `session:{id}` | session owner/TAs (live view) and checked-in students | `attendance.token` (rotating QR/code payload, projector only), `attendance.checked_in`, `attendance.status_changed`, `session.closed` | `attendance.check_in` (token, from students) |
@@ -1404,3 +1404,4 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 - **User:** "continue". M3-T07 built (the class page's quizzes, the quiz screen with the six renderers, server-clock timer, map, confirmation; prompt images during an attempt), reviewed, merged into the local `main`. Submit waits for M3-T08.
 - **User:** "404 error on student quizzes". **Decision:** the local API predated the route; restarted from the merged `main` (migrations 51–52 applied). No code change.
 - **User:** "continue". M3-T08 built (answers saved over the socket with revisions, sequential order enforced on save, resume on any device, REST submit with the rev check), reviewed, merged into the local `main`.
+- **User:** "continue". M3-T09 built (scoring of every kind, the sweeper submitting and scoring at the deadline in batches, `attempt.scored` pushed, the student's results on 20 by policy and rounding, shown once grades are released), reviewed, merged into the local `main`.

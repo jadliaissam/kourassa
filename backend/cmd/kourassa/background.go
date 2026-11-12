@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jadliaissam/kourassa/backend/internal/attempts"
 	"github.com/jadliaissam/kourassa/backend/internal/attendance"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
@@ -35,14 +36,16 @@ const (
 type background struct {
 	worker  *jobs.Worker
 	sweeper *sweeper.Sweeper
-	hub     *realtime.Hub
-	listen  realtime.Connect
+	// quick runs the quiz auto-submit alone (M3-T09).
+	quick  *sweeper.Sweeper
+	hub    *realtime.Hub
+	listen realtime.Connect
 }
 
 // newBackground registers the job handlers and the sweeper tasks.
-// lockPoolConns is the size of the sweeper's lock pool: one connection per
-// task that may run at once.
-const lockPoolConns = sweeper.DefaultMaxConcurrent
+// lockPoolConns is the size of the sweepers' lock pool: one connection per
+// task that may run at once (the main sweeper's, plus the quiz sweeper's one).
+const lockPoolConns = sweeper.DefaultMaxConcurrent + 1
 
 // openLockPool opens the small pool for the sweeper's advisory locks, as the
 // same restricted user as the request pool.
@@ -63,7 +66,7 @@ func openLockPool(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error)
 }
 
 // listen opens the listener's connection (nil: no listener, in tests).
-func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, att *attendance.Service, dr *datarights.Service, mat *materials.Service, crs *courses.Service, store files.Store, listen realtime.Connect) (*background, error) {
+func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, att *attendance.Service, dr *datarights.Service, mat *materials.Service, crs *courses.Service, quizAttempts *attempts.Service, store files.Store, listen realtime.Connect) (*background, error) {
 	w := jobs.NewWorker(pool, jobs.Options{})
 	w.Register(mailer.KindSendEmail, mailer.Handler(m))
 	// A deleted file's object leaves the bucket (Round 102).
@@ -71,7 +74,13 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 
 	// PGLocker makes each task single-run across API replicas; its connections
 	// come from lockPool, at most MaxConcurrent of them.
-	s := sweeper.New(sweeper.Options{Locker: sweeper.PGLocker{Pool: lockPool}, MaxConcurrent: lockPoolConns})
+	s := sweeper.New(sweeper.Options{Locker: sweeper.PGLocker{Pool: lockPool}, MaxConcurrent: sweeper.DefaultMaxConcurrent})
+	// The quiz auto-submit has a sweeper of its own (M3-T09): long tasks of the
+	// main one never hold it past its second.
+	quick := sweeper.New(sweeper.Options{Locker: sweeper.PGLocker{Pool: lockPool}, MaxConcurrent: 1})
+	if err := quick.Register(sweeper.Task{Name: "attempts.submit_due", Interval: attempts.SubmitEvery, Run: quizAttempts.SubmitDue}); err != nil {
+		return nil, fmt.Errorf("sweeper: %w", err)
+	}
 	for _, t := range []sweeper.Task{
 		{Name: "sessions.purge_expired", Interval: time.Hour, Run: authn.PurgeExpiredSessions},
 		{Name: "jobs.bury_expired", Interval: time.Minute, Run: func(ctx context.Context) error {
@@ -103,7 +112,7 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 			return nil, fmt.Errorf("sweeper: %w", err)
 		}
 	}
-	return &background{worker: w, sweeper: s, hub: hub, listen: listen}, nil
+	return &background{worker: w, sweeper: s, quick: quick, hub: hub, listen: listen}, nil
 }
 
 // start runs the worker and the sweeper until ctx ends. The returned channel
@@ -113,6 +122,7 @@ func (b *background) start(ctx context.Context) <-chan struct{} {
 	var wg sync.WaitGroup
 	wg.Go(func() { _ = b.worker.Run(ctx) })
 	wg.Go(func() { _ = b.sweeper.Run(ctx) })
+	wg.Go(func() { _ = b.quick.Run(ctx) })
 	if b.listen != nil {
 		wg.Go(func() { b.hub.Listen(ctx, b.listen) })
 	}

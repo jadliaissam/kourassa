@@ -973,12 +973,13 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept: protocol tests (out-of-order, duplicate, post-deadline); a reload during an outage loses nothing.
 - **Done locally 2026-11-12** (rule 11). Spec `docs/specs/attempts.md` (Saving answers and submitting). Migration 00053. Decisions: the message is `attempt.answer_save` (the server never lets a client name a topic, so no `attempt:{id}` subscription); sequential order enforced on save (`sequential_locked`); a submit past the deadline takes what is stored; an archived class still takes an attempt already started. Reviewed by a separate agent (blocking, fixed: a refused save blocked the submit; should-fix applied: one save in flight per question, a higher stored rev resent above, retries, ownership tests). M3-T09's sweeper submits attempts left open at their deadline.
 
-**M3-T09 Scoring + batched auto-submit + results** · Depends: T08
+✅ **M3-T09 Scoring + batched auto-submit + results** · Depends: T08 — done locally 2026-11-12
 - Scope:
   - Scoring engine for all types; scoring policy across attempts.
   - Sweeper batch auto-submit at `deadline_at` (≤ 1 s precision) from the last saved revs; attempt result pushed.
   - Student sees the **score only** once published (no answers, no keys).
 - Accept: 300 attempts expiring together are all submitted within 5 s (test); scoring table tests.
+- **Done locally 2026-11-12** (rule 11). Spec `docs/specs/attempts.md` (Scoring and results). Migration 00054. Decisions: an attempt's score is in points (its own total), the quiz result on 20 by policy then the quiz's rounding; "published" means `grade_release = auto` until M3-T16 adds manual publishing. Reviewed by a separate agent (nothing blocking; should-fix applied: the auto-submit's own sweeper slot, so `DB_MAX_CONNS` is now at least 7; a failing batch retried one by one; narrower live refresh; more tests).
 
 **M3-T10 Open-quiz badges** · Depends: T05, M1-T06
 - Scope:

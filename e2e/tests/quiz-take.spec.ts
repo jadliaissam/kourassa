@@ -189,6 +189,8 @@ test('students take a quiz on a phone, in French and in Arabic, without layout s
     // Submitted: back on the class page, one attempt left.
     await expect(other.getByTestId(`student-quiz-${quiz.id}-facts`)).toContainText(lang === 'fr' ? 'Tentatives restantes : 1/2' : 'المحاولات المتبقية: 1/2')
     await expect(other.getByTestId(`student-quiz-${quiz.id}-start`)).toHaveText(lang === 'fr' ? 'Commencer' : 'ابدأ')
+    // M3-T09: scored at once; the class releases grades by hand, so no score yet.
+    await expect(other.getByTestId(`student-result-${quiz.id}-pending`)).toHaveText(lang === 'fr' ? 'Note pas encore publiée' : 'النقطة لم تُنشر بعد')
     await other.context().close()
   }
 })

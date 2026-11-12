@@ -26,8 +26,9 @@ var BuildRevision string
 const DefaultRevision = "dev"
 
 // MinDBMaxConns is the smallest DB_MAX_CONNS: the pool also serves the job
-// worker and the sweeper.
-const MinDBMaxConns = 6
+// worker (2) and the sweepers (2 tasks, plus the quiz auto-submit's own
+// slot, M3-T09), and requests keep at least 2.
+const MinDBMaxConns = 7
 
 // Config holds every tunable of the service. Build it with Load.
 type Config struct {
@@ -163,7 +164,7 @@ func (l *loader) config() (Config, error) {
 	c.Port = l.port("PORT", c.Port)
 	c.Revision = l.str("REVISION", c.Revision)
 	c.DatabaseURL = l.required("DATABASE_URL", "a Postgres URL such as postgres://user:pass@host:5432/db")
-	// At least MinDBMaxConns: the job worker (2 claims) and the sweeper (2 tasks)
+	// At least MinDBMaxConns: the job worker (2 claims) and the sweepers (3 tasks)
 	// can each hold a connection for a moment, and requests and /healthz need
 	// connections left over (docs/specs/jobs.md).
 	c.DBMaxConns = l.intRange("DB_MAX_CONNS", c.DBMaxConns, MinDBMaxConns, 1000)

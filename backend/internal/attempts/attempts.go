@@ -107,6 +107,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/attempts/{id}", authz.Student, s.run(authz.Read, s.get))
 	reg.Handle("GET /app/me/classes/{id}/quizzes", authz.Student, s.run(authz.Read, s.list))
 	reg.Handle("POST /app/attempts/{id}/submit", authz.Student, s.run(authz.Update, s.submit))
+	reg.Handle("GET /app/me/classes/{id}/quiz-results", authz.Student, s.run(authz.Read, s.results))
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error

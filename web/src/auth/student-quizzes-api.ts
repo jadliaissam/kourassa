@@ -4,6 +4,7 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import type { MessageKey } from '../i18n/messages'
+import { events } from '../realtime/registry'
 import { myClassesKey } from './student-classes-api'
 
 export interface MyQuiz {
@@ -136,3 +137,34 @@ export function answered(a: Answer | undefined, q: Pick<AttemptQuestion, 'kind' 
 export async function submitAttempt(attemptId: string, revs: Record<string, number>): Promise<Attempt> {
   return (await api.post<{ attempt: Attempt }>(`/app/attempts/${encodeURIComponent(attemptId)}/submit`, { revs }, { headers: deviceHeaders() })).attempt
 }
+
+/** A quiz's result (M3-T09): on 20, once the class releases grades; the score only. */
+export interface QuizResult {
+  quiz_id: string
+  title: string
+  attempts: number
+  released: boolean
+  score: number | null
+  scale: number
+  scoring_policy: 'best' | 'last' | 'average'
+  submitted_at: string
+}
+
+export const myResultsQuery = (classId: string) =>
+  queryOptions({
+    queryKey: [...myClassesKey, classId, 'quiz-results'],
+    queryFn: async ({ signal }) =>
+      (await api.get<{ results: QuizResult[] }>(`/app/me/classes/${encodeURIComponent(classId)}/quiz-results`, { signal })).results,
+  })
+
+// Live: one of the student's attempts was scored (the sweeper at its
+// deadline, or a submit from another device): the class pages read their
+// quizzes and results again.
+const off = events.on('attempt.scored', (_event, queryClient) => {
+  // The quiz lists and results only: 300 students scored at one deadline must not each reload their whole class page.
+  void queryClient.invalidateQueries({
+    queryKey: myClassesKey,
+    predicate: (q) => ['quizzes', 'quiz-results'].includes(String(q.queryKey.at(-1))),
+  })
+})
+import.meta.hot?.dispose(off)

@@ -1458,6 +1458,7 @@
   "take.multipleHint": "Une ou plusieurs réponses.",
   "take.next": "Suivante",
   "take.noLimit": "Sans limite de durée",
+  "take.notReleased": "Note pas encore publiée",
   "take.numericHint": "Un nombre ; la virgule ou le point pour les décimales.",
   "take.opensAt": "Ouvre le {date}",
   "take.points": "{points} pt",
@@ -1468,10 +1469,16 @@
     "one": "{count} question",
     "other": "{count} questions"
   },
+  "take.resultAttempts": {
+    "one": "{count} tentative",
+    "other": "{count} tentatives"
+  },
+  "take.results": "Mes résultats",
   "take.resume": "Reprendre",
   "take.save.offline": "Hors ligne · gardé sur cet appareil",
   "take.save.saved": "Enregistré",
   "take.save.saving": "Pas encore enregistré",
+  "take.score": "{score} / {scale}",
   "take.start": "Commencer",
   "take.state.inProgress": "En cours",
   "take.state.open": "Ouvert",

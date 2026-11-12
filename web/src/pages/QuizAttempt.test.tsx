@@ -208,3 +208,33 @@ test('an attempt that is not the student’s is not found', async () => {
   renderApp('/home/attempts/zz')
   expect(await screen.findByTestId('attempt-missing-title')).toHaveTextContent('Tentative introuvable')
 })
+
+test('results: the score on 20 once released, a note otherwise; refreshed when an attempt is scored', async () => {
+  let released = false
+  const { calls } = fakeApi({
+    account: STUDENT,
+    routes: {
+      'GET /app/me/classes': () => json(200, { classes: [CLASS] }),
+      'GET /app/me/classes/k1': () => json(200, { class: CLASS }),
+      'GET /app/me/classes/k1/syllabus': () => json(200, { syllabus: { course_title: 'Algo', syllabus_md: '', updated_at: NOW } }),
+      'GET /app/me/classes/k1/materials': () => json(200, { sections: [] }),
+      'GET /app/me/classes/k1/quizzes': () => json(200, { quizzes: [], server_time: NOW }),
+      'GET /app/me/classes/k1/quiz-results': () =>
+        json(200, {
+          results: [{ quiz_id: 'z1', title: 'Quiz 1 : tris', attempts: 2, released, score: released ? 14.25 : null, scale: 20, scoring_policy: 'best', submitted_at: NOW }],
+        }),
+      'GET /app/me/sessions': () => json(200, { sessions: [] }),
+    },
+  })
+  const r = renderApp('/home/classes/k1')
+  expect(await screen.findByTestId('student-result-z1-pending')).toHaveTextContent('Note pas encore publiée')
+  expect(screen.getByTestId('student-result-z1-attempts')).toHaveTextContent('2 tentatives')
+  expect(screen.queryByTestId('student-result-z1-score')).not.toBeInTheDocument()
+  await waitFor(() => expect(r.sockets.sockets).toHaveLength(1))
+  act(() => r.sockets.last.accept(['user:s1']))
+  released = true
+  const before = calls('GET /app/me/classes/k1/quiz-results').length
+  act(() => r.sockets.last.receive({ type: 'attempt.scored', topic: 'user:s1', seq: 1, id: 'e1', data: {} }))
+  expect(await screen.findByTestId('student-result-z1-score')).toHaveTextContent('14,25 / 20')
+  expect(calls('GET /app/me/classes/k1/quiz-results').length).toBeGreaterThan(before)
+})
