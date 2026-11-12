@@ -1040,6 +1040,7 @@
   "questions.choice.remove": "Retirer le choix {n}",
   "questions.choice.text": "Choix {n}",
   "questions.choice.up": "Monter le choix {n}",
+  "questions.copiedFrom": "Copiée de « {course} »",
   "questions.created": "Question créée.",
   "questions.deleteBody": "elle sera retirée de la banque.",
   "questions.deleteOf": "Supprimer la question « {title} »",
@@ -1165,6 +1166,32 @@
   "quizzes.field.windowHint": "Heure de l’établissement ({zone}).",
   "quizzes.fromBank": "Banque du cours",
   "quizzes.grant": "Accorder",
+  "quizzes.import.done": {
+    "one": "{count} quiz importé en brouillon.",
+    "other": "{count} quiz importés en brouillon."
+  },
+  "quizzes.import.empty": "Cette classe n’a pas de quiz.",
+  "quizzes.import.error.fileGone": "Une image du cours source n’est plus disponible : rien n’a été importé. Réessayez.",
+  "quizzes.import.error.gone": "Cette classe ou la classe source n’existe plus, ou n’est pas l’une de vos classes de cet établissement.",
+  "quizzes.import.error.items": "La classe source a changé entre-temps : choisissez à nouveau.",
+  "quizzes.import.error.source": "Cette classe n’est pas l’une de vos autres classes de cet établissement.",
+  "quizzes.import.error.tooMany": "Cette classe aurait trop de quiz, ou la banque de son cours trop de questions : rien n’a été importé.",
+  "quizzes.import.hint": "Les quiz choisis sont ajoutés en brouillon, sans dates ni catégorie, avec leurs questions et leurs règles. Si l’autre classe suit un autre cours, ses questions sont copiées une seule fois dans la banque du cours de cette classe. Les questions retirées ne sont pas reprises, y compris une copie que vous avez retirée dans le cours de cette classe : restaurez-la dans la banque pour la retrouver.",
+  "quizzes.import.leftOut": {
+    "one": "{count} question retirée n’a pas été reprise.",
+    "other": "{count} questions retirées n’ont pas été reprises."
+  },
+  "quizzes.import.noClasses": "Vous n’avez pas d’autre classe dans cet établissement.",
+  "quizzes.import.open": "Importer depuis une autre classe",
+  "quizzes.import.pick": "Quiz à importer",
+  "quizzes.import.pickedTooMany": {
+    "one": "{count} quiz choisi : 50 au plus par import.",
+    "other": "{count} quiz choisis : 50 au plus par import."
+  },
+  "quizzes.import.source": "Classe source",
+  "quizzes.import.sourcePlaceholder": "Choisir une classe",
+  "quizzes.import.submit": "Importer",
+  "quizzes.import.title": "Importer des quiz d’une autre classe",
   "quizzes.lockedClosed": "Le quiz est fermé : seuls son titre et sa catégorie peuvent changer.",
   "quizzes.lockedOpen": "Le quiz est ouvert : ses questions et ses règles ne changent plus. Vous pouvez encore le renommer, changer sa catégorie, repousser sa fermeture et accorder du temps.",
   "quizzes.missing": "Ce quiz n’existe pas ou plus.",

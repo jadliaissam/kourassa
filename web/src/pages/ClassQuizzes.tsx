@@ -1,11 +1,12 @@
 // The class's Quizzes tab (M3-T05): its quizzes newest first with their
 // state and window; a new one is created by its title and opens in the
-// builder.
+// builder. Quizzes of another class can be imported (M3-T12).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { useState, type FormEvent } from 'react'
 import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
+import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
 import { Badge } from '../ui/Badge'
@@ -15,7 +16,7 @@ import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { SkeletonText } from '../ui/Skeleton'
 import { createQuiz, QUIZ_ERRORS, quizzesQuery, STATE_TONE } from '../workspace/quizzes-api'
-
+import { ImportQuizzesDialog } from './ImportQuizzesDialog'
 
 export function QuizzesTab({ classId, readOnly }: { classId: string; readOnly: boolean }) {
   const { t } = useI18n()
@@ -25,6 +26,9 @@ export function QuizzesTab({ classId, readOnly }: { classId: string; readOnly: b
   const navigate = useNavigate()
   const list = useQuery(quizzesQuery(classId))
   const [title, setTitle] = useState('')
+  const [importing, setImporting] = useState(false)
+  // A read-only impersonation cannot write: no import.
+  const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
   const create = useMutation({
     mutationFn: () => createQuiz(qc, classId, title),
     // A new quiz opens in its builder: it has no questions yet.
@@ -51,6 +55,16 @@ export function QuizzesTab({ classId, readOnly }: { classId: string; readOnly: b
             </div>
           )}
         </form>
+      )}
+      {!readOnly && !impersonating && (
+        <>
+          <div data-testid="quizzes-import-row" className="flex justify-end">
+            <Button testId="quizzes-import-open" variant="secondary" size="sm" onClick={() => setImporting(true)}>
+              {t('quizzes.import.open')}
+            </Button>
+          </div>
+          <ImportQuizzesDialog classId={classId} open={importing} onClose={() => setImporting(false)} />
+        </>
       )}
       {list.isPending ? (
         <SkeletonText testId="quizzes-loading" lines={3} />

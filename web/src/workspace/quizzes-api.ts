@@ -124,6 +124,29 @@ export async function deleteQuiz(qc: QueryClient, classId: string, quizId: strin
   await qc.invalidateQueries({ queryKey: quizzesKey(classId) })
 }
 
+/** What an import did (M3-T12). */
+export interface ImportCounts {
+  quizzes: number
+  /** Questions copied into the class's course bank (from another course). */
+  questions_copied: number
+  /** Questions of the bank used as they are (the same course, or a copy made before). */
+  questions_reused: number
+  /** Items left out: their question is retired. */
+  items_left_out: number
+}
+
+/** The most quizzes one import takes (the server's MaxImport). */
+export const IMPORT_MAX = 50
+
+/** Imports quizzes of another of the professor's classes as drafts of this one (M3-T12). */
+export async function importQuizzes(qc: QueryClient, classId: string, sourceClassId: string, quizIds: string[]) {
+  const r = await api.post<{ quizzes: QuizSummary[]; copied: ImportCounts }>(`${root(classId)}/import`, { source_class_id: sourceClassId, quiz_ids: quizIds })
+  // Copied questions land in the course's bank.
+  void qc.invalidateQueries({ queryKey: ['courses', 'questions'] })
+  await qc.invalidateQueries({ queryKey: quizzesKey(classId) })
+  return r
+}
+
 /** The messages for the quiz routes' error codes. */
 export const QUIZ_ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_title: 'quizzes.error.title',

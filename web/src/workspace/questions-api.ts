@@ -40,6 +40,14 @@ export interface Question {
   created_at: string
   updated_at: string
   retired_at: string | null
+  /** The course a copy came from (a quiz import, M3-T12), while its source question is there. */
+  copied_from?: CopySource | null
+}
+
+/** The course a question was copied from. */
+export interface CopySource {
+  course_id: string
+  course_title: string
 }
 
 /** A question in the bank's list: the start of its prompt, no choices. */
@@ -51,6 +59,7 @@ export interface QuestionRow {
   tags: string[]
   updated_at: string
   retired_at: string | null
+  copied_from?: CopySource | null
 }
 
 export interface QuestionInput {

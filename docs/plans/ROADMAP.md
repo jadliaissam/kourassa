@@ -995,11 +995,12 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept: the panel matches the DB after a reconnect (REST refetch); an extension past the close lets the student continue (test).
 - **Done locally 2026-11-12** (rule 11). Spec `docs/specs/attempts.md` (Live progress). No migration. Decisions: the channel carries each student's row (start, saves, submit, the sweeper's scoring, and the professor's moved deadlines and extensions), only after the commit; once the quiz is closed, only a longer extension for a student still answering (less would cut them off); the student's quiz screen follows a deadline change at once (`attempt.updated`). Reviewed by a separate agent (nothing blocking; should-fix applied: the professor's deadline changes and extensions reach the panel, rows merged only into their own quiz, an older attempt scored late no longer overwrites the current one, the sweeper's push carries the submit time, shortening an extension after the close refused, tests for each). Open risk: pushes are local to one API process (as attendance's).
 
-**M3-T12 Quiz import between classes** · Depends: T05
+✅ **M3-T12 Quiz import between classes** · Depends: T05 — done locally 2026-11-12
 - Scope:
   - From the Quizzes tab, import quizzes from another own class: deep copy with dates cleared.
   - When the target class's course differs, questions are copied into the target course's bank tagged "copied from …".
 - Accept: imported quizzes have no attempts or results; no duplicate questions within the same course.
+- **Done locally 2026-11-12** (rule 11). Spec `docs/specs/quizzes.md` (Quiz import). No migration. Decisions: both classes are the professor's, in the same institution; an imported quiz is a draft without dates or category; the same course keeps the same questions, another course gets copies named by their origin (`copied_from` is the first question of a chain, so a third course or a copy brought back never duplicates), shown in the bank as "Copiée de « cours »" instead of a tag (tags stop at 10); retired questions are left out and counted; the images of copied prompts are shared with the target course. Reviewed by a separate agent (nothing blocking; should-fix applied: duplicates through a chain of three courses, the dialog's class list looping on a failed page, a vanished quiz staying ticked). No e2e test.
 
 **M3-T13 Gradebook engine** · Depends: T09, T04
 - Scope:

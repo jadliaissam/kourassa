@@ -28,6 +28,7 @@ Code: `backend/internal/questions` (types, checks, grading: pure), `backend/inte
 - An update replaces the whole question: points left out are 1, tags left out are none.
 - At most 2,000 questions per course (`409 too_many`).
 - **Owner RLS** (`app_enable_owner_rls`). `kourassa_app` has `SELECT, INSERT, DELETE` and `UPDATE (prompt_md, data, answer_key, default_points, tags, updated_at)`: no owner, course or kind change.
+- `copied_from`: the **origin** of a question copied by a quiz import (M3-T12; no FK, the origin may go): the question it was first copied from, never an intermediate copy. The list and a question's page give `copied_from: {course_id, course_title}`, the origin's course, while the origin is there (else `null`; the list joins it in its one query); the web bank shows "Copiée de « cours »". An import reuses a copy instead of copying again (`docs/specs/quizzes.md`, "Quiz import").
 - No student route reads this table. Students will meet questions only through an attempt's snapshot (M3-T06).
 
 ## Retiring (M3-T05a)
