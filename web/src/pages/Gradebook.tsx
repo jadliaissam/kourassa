@@ -304,12 +304,17 @@ export function GradebookGrid({ classId, readOnly }: { classId: string; readOnly
   const width = `calc(${NAME_COL} + ${layout.slots.length} * ${CELL_COL})`
   const first = Math.max(0, top - OVERSCAN)
   const last = Math.min(students.length, top + visible + OVERSCAN)
+  // In row order, the active row included even outside the window (its
+  // focus must not fall to the page): a row that scrolls out keeps its place
+  // among its siblings, so React never moves the node that holds the focus.
   const indexes: number[] = []
   for (let i = first; i < last; i++) indexes.push(i)
   const activeRow = active ? students.findIndex((s) => s.member_id === active.member) : -1
-  if (activeRow >= 0 && (activeRow < first || activeRow >= last)) indexes.push(activeRow)
+  if (activeRow >= 0 && activeRow < first) indexes.unshift(activeRow)
+  else if (activeRow >= last) indexes.push(activeRow)
   // One cell of the grid is in the tab order: the active one, or the first.
-  const tabStop = active && activeRow >= 0 ? active : students[0] && layout.nav.length > 0 ? { member: students[0].member_id, col: data.columns[layout.nav[0]!]!.id } : null
+  const activeListed = active !== null && activeRow >= 0 && layout.nav.some((j) => data.columns[j]!.id === active.col)
+  const tabStop = active && activeListed ? active : students[0] && layout.nav.length > 0 ? { member: students[0].member_id, col: data.columns[layout.nav[0]!]!.id } : null
   const activeCell = active ? find(active) : null
   const overridden = overriding ? find(overriding) : null
 
@@ -720,8 +725,11 @@ function GridCell({
             {text}
           </span>
           {counts !== undefined && cell.value !== counts && (
-            <span data-testid={`${id}-counts`} title={t('gradebook.countsWith', { grade: num(counts), scale: SCALE })} className="font-semibold">
+            <span data-testid={`${id}-counts`} title={t('gradebook.countsWith', { grade: num(counts), scale: SCALE })} className="font-semibold" dir="ltr">
               {num(counts)}
+              <span data-testid={`${id}-counts-scale`} className="text-[0.65rem] font-normal">
+                /{SCALE}
+              </span>
             </span>
           )}
         </>
@@ -954,15 +962,15 @@ function ColumnForm({
         />
       </div>
       {!rattrapage && (
-      <Input
-        testId="gradebook-column-date"
-        type="date"
-        label={t('gradebook.column.date')}
-        hint={t('gradebook.column.dateHint')}
-        value={day}
-        error={tried && closes === undefined ? t('gradebook.error.date') : undefined}
-        onChange={(e) => setDay(e.target.value)}
-      />
+        <Input
+          testId="gradebook-column-date"
+          type="date"
+          label={t('gradebook.column.date')}
+          hint={t('gradebook.column.dateHint')}
+          value={day}
+          error={tried && closes === undefined ? t('gradebook.error.date') : undefined}
+          onChange={(e) => setDay(e.target.value)}
+        />
       )}
       {save.isError && <FormError testId="gradebook-column-error" message={t(errorMessageKey(save.error, GRADEBOOK_ERRORS))} />}
       <div data-testid="gradebook-column-actions" className="flex flex-wrap justify-end gap-2">

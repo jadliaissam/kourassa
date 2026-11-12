@@ -134,7 +134,7 @@ test('a professor types grades with the keyboard and overrides a quiz cell; the 
   await expect(cell(1, ratt)).toBeFocused()
   await prof.keyboard.type('15')
   await prof.keyboard.press('Enter')
-  await expect(prof.getByTestId(`gradebook-cell-${members[1]}-${col}-counts`)).toHaveText('15')
+  await expect(prof.getByTestId(`gradebook-cell-${members[1]}-${col}-counts`)).toHaveText('15/20')
   await expect(prof.getByTestId(`gradebook-cell-${members[1]}-${col}-value`)).toHaveText('12,5')
   // (16 + 15) / 2; the other student, without a rattrapage grade, keeps 15.
   await expect(prof.getByTestId(`gradebook-final-${members[1]}`)).toHaveText('15,5')
@@ -144,7 +144,7 @@ test('a professor types grades with the keyboard and overrides a quiz cell; the 
   await prof.reload()
   await expect(cell(1, quiz.id)).toHaveAttribute('data-overridden', 'true')
   await expect(prof.getByTestId(`gradebook-cell-${members[0]}-${col}-value`)).toHaveText('30')
-  await expect(prof.getByTestId(`gradebook-cell-${members[1]}-${col}-counts`)).toHaveText('15')
+  await expect(prof.getByTestId(`gradebook-cell-${members[1]}-${col}-counts`)).toHaveText('15/20')
   await page.goto('/admin/audit')
   await page.getByTestId('audit-action').selectOption('gradebook.')
   await page.getByTestId('audit-apply').click()

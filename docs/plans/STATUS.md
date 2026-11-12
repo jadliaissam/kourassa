@@ -120,7 +120,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M3-T12 | Quiz import between classes | done locally 2026-11-12 (not deployed; rule 11) |
 | M3-T13 | Gradebook engine | done locally 2026-11-12 (rule 11) |
 | M3-T14 | Gradebook grid UI + manual columns + overrides | done locally 2026-11-12 (rule 11) |
-| M3-T15 | Rattrapage column | todo |
+| M3-T15 | Rattrapage column | done locally 2026-11-12 (rule 11) |
 | M3-T16 | Publishing + grade email | todo |
 | M3-T17 | Student Grades tab + stats | todo |
 | M3-T18 | Apogee CSV export | removed from M3 (owner, 2026-11-12); not scheduled |

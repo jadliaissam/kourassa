@@ -112,18 +112,31 @@ export const deleteColumn = async (qc: QueryClient, classId: string, id: string)
 interface CellAnswer {
   student: BookStudent
   column: BookColumn
+  /** The columns the line's cells are positional by. */
+  column_ids: string[]
 }
 
-/** A cell's write answers the student's line and the column's numbers: both replace the cached ones. */
-function patch(qc: QueryClient, classId: string, a: CellAnswer) {
-  qc.setQueryData<Gradebook>(gradebookKey(classId), (g) =>
-    g && {
-      ...g,
-      columns: g.columns.map((c) => (c.id === a.column.id ? a.column : c)),
-      // A line computed over other columns than the cached ones is not placed: the next read brings it.
-      students: g.students.map((s) => (s.member_id === a.student.member_id && a.student.cells.length === s.cells.length ? a.student : s)),
-    },
-  )
+/**
+ * A cell's write answers the student's line and the column's numbers: both
+ * replace the cached ones. A read started before the write would bring the
+ * older state back: it is cancelled. When the copy lists other columns, or
+ * no longer that student (changed elsewhere), nothing is placed and the
+ * gradebook is read again.
+ */
+async function patch(qc: QueryClient, classId: string, a: CellAnswer) {
+  const key = gradebookKey(classId)
+  await qc.cancelQueries({ queryKey: key })
+  const g = qc.getQueryData<Gradebook>(key)
+  const same = g !== undefined && g.columns.length === a.column_ids.length && g.columns.every((c, j) => c.id === a.column_ids[j]) && g.students.some((s) => s.member_id === a.student.member_id)
+  if (!g || !same) {
+    await qc.invalidateQueries({ queryKey: key })
+    return a
+  }
+  qc.setQueryData<Gradebook>(key, {
+    ...g,
+    columns: g.columns.map((c) => (c.id === a.column.id ? a.column : c)),
+    students: g.students.map((s) => (s.member_id === a.student.member_id ? a.student : s)),
+  })
   return a
 }
 
@@ -150,7 +163,6 @@ export function entryOf(text: string, max: number): number | null | undefined {
   return n !== null && n >= 0 && n <= max && twoDecimals(n) ? n : undefined
 }
 
-/** A column's points as typed: more than 0, at most COLUMN_POINTS_MAX, two decimals at most; null otherwise. */
 /** The columns that can take a rattrapage column: a manual column or a closed quiz, not a rattrapage itself, without one yet. */
 export function replaceable(columns: BookColumn[]): BookColumn[] {
   const taken = new Set(columns.map((c) => c.replaces_id))

@@ -80,7 +80,7 @@ function backend({ students = 3, archived = false, quiz = {} as Record<string, n
     const p = url.pathname.split('/')
     return { c: columns.find((x) => x.id === p[6])!, m: p[8]! }
   }
-  const answer = (c: (typeof columns)[number], m: string) => json(200, { student: row(names.find((s) => s.member_id === m)!), column: col(c) })
+  const answer = (c: (typeof columns)[number], m: string) => json(200, { student: row(names.find((s) => s.member_id === m)!), column: col(c), column_ids: columns.map((x) => x.id) })
   const api = fakeApi({
     account: PROF,
     routes: {
@@ -240,6 +240,28 @@ test('a refused grade is told and the cell goes back to what is stored', async (
   await waitFor(() => expect(screen.getByTestId(`${cellId('m1', 'x1')}-value`)).toHaveTextContent(''))
 })
 
+test('an answer computed over other columns than the ones shown is not placed: the gradebook is read again', async () => {
+  const api = backend()
+  renderApp('/workspace/org-a/classes/k?tab=grades')
+  ;(await screen.findByTestId(cellId('m1', 'x1'))).focus()
+  const reads = () => api.calls('GET /app/classes/k/gradebook').length
+  const before = reads()
+  // A column was added elsewhere: the server's line has one more cell.
+  const impl = api.fetchMock.getMockImplementation()!
+  api.fetchMock.mockImplementation(async (input, init) => {
+    const res = await impl(input, init)
+    if (init?.method !== 'PUT') return res
+    const a = (await res.json()) as { student: { cells: unknown[] }; column: unknown; column_ids: string[] }
+    return json(200, { ...a, student: { ...a.student, cells: [...a.student.cells, { status: 'pending', value: null }] }, column_ids: [...a.column_ids, 'elsewhere'] })
+  })
+  key('8')
+  await screen.findByTestId(`${cellId('m1', 'x1')}-input`)
+  key('Enter')
+  await waitFor(() => expect(reads()).toBe(before + 1))
+  // The read brings the saved grade.
+  await waitFor(() => expect(screen.getByTestId(`${cellId('m1', 'x1')}-value`)).toHaveTextContent('8'))
+})
+
 test('a quiz cell is read-only: Enter opens its override; the override is marked, explained, changed to an excusal and removed', async () => {
   const { sent } = backend({ quiz: { m1: 8, m2: 14 } })
   const { container } = renderApp('/workspace/org-a/classes/k?tab=grades')
@@ -385,11 +407,15 @@ test('a manual column is added, changed and deleted', async () => {
   await waitFor(() => expect(sent('PUT', /\/columns\/x2$/)[0]!.body).toEqual({ title: 'Oral', category_id: null, max_points: 10, closes_at: null }))
   // Without a category it is shown apart.
   expect(await screen.findByTestId('gradebook-band-none')).toHaveTextContent('Hors catégorie')
+  // The active cell is in the column that goes: the grid keeps a cell in the tab order.
+  screen.getByTestId(cellId('m2', 'x2')).focus()
+  await waitFor(() => expect(screen.getByTestId(cellId('m2', 'x2'))).toHaveAttribute('tabindex', '0'))
   fireEvent.click(screen.getByTestId('gradebook-col-x2-edit'))
   fireEvent.click(await screen.findByTestId('gradebook-column-delete'))
   fireEvent.click(await screen.findByTestId('gradebook-column-delete-confirm-submit'))
   await waitFor(() => expect(screen.queryByTestId('gradebook-col-x2')).not.toBeInTheDocument())
   expect(sent('DELETE', /\/columns\/x2$/)).toHaveLength(1)
+  expect(screen.getByTestId(cellId('m1', 'q1'))).toHaveAttribute('tabindex', '0')
 })
 
 test('a rattrapage column follows its exam; a rattrapage grade changes what the exam counts for', async () => {
@@ -431,7 +457,7 @@ test('a rattrapage column follows its exam; a rattrapage grade changes what the 
   fireEvent.change(await screen.findByTestId(`${cellId('m1', 'x2')}-input`), { target: { value: '14' } })
   key('Enter')
   // The exam keeps its grade, crossed out, next to what it counts for; the final follows: (12 + 14) / 2.
-  await waitFor(() => expect(screen.getByTestId(`${cellId('m1', 'x1')}-counts`)).toHaveTextContent('14'))
+  await waitFor(() => expect(screen.getByTestId(`${cellId('m1', 'x1')}-counts`)).toHaveTextContent('14/20'))
   expect(screen.getByTestId(`${cellId('m1', 'x1')}-value`)).toHaveTextContent('12')
   expect(screen.getByTestId(cellId('m1', 'x1'))).not.toHaveAttribute('data-below')
   expect(screen.getByTestId('gradebook-final-m1')).toHaveTextContent('13')

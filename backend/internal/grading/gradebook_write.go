@@ -324,6 +324,9 @@ func (s *Service) deleteColumn(w http.ResponseWriter, r *http.Request, a auth.Ac
 type CellView struct {
 	Student BookRow        `json:"student"`
 	Column  BookColumnView `json:"column"`
+	// ColumnIDs: the columns the line's cells are positional by, in order.
+	// A client whose copy lists others reads the gradebook again.
+	ColumnIDs []uuid.UUID `json:"column_ids"`
 }
 
 // cellTarget locks the class and the column and checks the member: an active
@@ -362,13 +365,13 @@ func (s *Service) cell(w http.ResponseWriter, r *http.Request, q *dbq.Queries, c
 	if err != nil {
 		return err
 	}
-	var out CellView
+	out := CellView{ColumnIDs: make([]uuid.UUID, len(b.Columns))}
 	found := 0
-	for _, x := range b.Columns {
+	for j, x := range b.Columns {
+		out.ColumnIDs[j] = x.ID
 		if x.ID == col {
 			out.Column = x
 			found++
-			break
 		}
 	}
 	for _, x := range b.Students {

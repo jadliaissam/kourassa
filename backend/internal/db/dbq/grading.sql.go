@@ -689,8 +689,12 @@ func (q *Queries) LockGradebookColumn(ctx context.Context, arg LockGradebookColu
 
 const maxColumnEntry = `-- name: MaxColumnEntry :one
 SELECT greatest(
-  coalesce((SELECT max(g.value) FROM grades g WHERE g.assessment_id = $1 AND g.org_id = $2), 0),
-  coalesce((SELECT max(o.value) FROM grade_overrides o WHERE o.assessment_id = $1 AND o.org_id = $2), 0))::float8 AS value
+  coalesce((SELECT max(g.value) FROM grades g
+            JOIN class_members m ON m.id = g.member_id AND m.org_id = g.org_id AND m.status = 'active'
+            WHERE g.assessment_id = $1 AND g.org_id = $2), 0),
+  coalesce((SELECT max(o.value) FROM grade_overrides o
+            JOIN class_members m ON m.id = o.member_id AND m.org_id = o.org_id AND m.status = 'active'
+            WHERE o.assessment_id = $1 AND o.org_id = $2), 0))::float8 AS value
 `
 
 type MaxColumnEntryParams struct {
@@ -698,8 +702,10 @@ type MaxColumnEntryParams struct {
 	OrgID        uuid.UUID
 }
 
-// The highest entry of a column, grades and overrides' values (0 without
-// any): its points cannot go under it.
+// The highest entry of a column among the class's active students, grades
+// and overrides' values (0 without any): its points cannot go under it. A
+// removed member's entry is not listed and cannot be changed: it does not
+// hold the column (the engine never reads it).
 func (q *Queries) MaxColumnEntry(ctx context.Context, arg MaxColumnEntryParams) (float64, error) {
 	row := q.db.QueryRow(ctx, maxColumnEntry, arg.AssessmentID, arg.OrgID)
 	var value float64

@@ -152,12 +152,18 @@ WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND kind = 'manual'
 -- name: DeleteManualColumn :execrows
 DELETE FROM assessments WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND kind = 'manual';
 
--- The highest entry of a column, grades and overrides' values (0 without
--- any): its points cannot go under it.
+-- The highest entry of a column among the class's active students, grades
+-- and overrides' values (0 without any): its points cannot go under it. A
+-- removed member's entry is not listed and cannot be changed: it does not
+-- hold the column (the engine never reads it).
 -- name: MaxColumnEntry :one
 SELECT greatest(
-  coalesce((SELECT max(g.value) FROM grades g WHERE g.assessment_id = @assessment_id AND g.org_id = @org_id), 0),
-  coalesce((SELECT max(o.value) FROM grade_overrides o WHERE o.assessment_id = @assessment_id AND o.org_id = @org_id), 0))::float8 AS value;
+  coalesce((SELECT max(g.value) FROM grades g
+            JOIN class_members m ON m.id = g.member_id AND m.org_id = g.org_id AND m.status = 'active'
+            WHERE g.assessment_id = @assessment_id AND g.org_id = @org_id), 0),
+  coalesce((SELECT max(o.value) FROM grade_overrides o
+            JOIN class_members m ON m.id = o.member_id AND m.org_id = o.org_id AND m.status = 'active'
+            WHERE o.assessment_id = @assessment_id AND o.org_id = @org_id), 0))::float8 AS value;
 
 -- Writes a manual cell; no row when the value is the one stored.
 -- name: UpsertGrade :execrows

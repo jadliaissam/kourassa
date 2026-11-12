@@ -14,9 +14,11 @@ LIMIT 200;
 -- name: CountQuizzes :one
 SELECT count(*)::integer FROM assessments WHERE class_id = @class_id AND org_id = @org_id AND kind = 'quiz';
 
--- Whether the class has any assessment (its course link is then fixed).
+-- Whether the class has a quiz (its course link is then fixed: quizzes are
+-- built from the course's bank). A manual column of the gradebook holds no
+-- question and fixes nothing.
 -- name: ClassHasAssessments :one
-SELECT EXISTS (SELECT 1 FROM assessments WHERE class_id = @class_id AND org_id = @org_id);
+SELECT EXISTS (SELECT 1 FROM assessments WHERE class_id = @class_id AND org_id = @org_id AND kind = 'quiz');
 
 -- name: GetQuiz :one
 SELECT id, org_id, class_id, category_id, title, max_points::float8 AS max_points, opens_at, closes_at, time_limit_s, max_attempts,
