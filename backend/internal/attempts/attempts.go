@@ -105,6 +105,7 @@ func (s *Service) WithSeed(a, b uint64) *Service {
 func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/me/classes/{id}/quizzes/{qid}/attempts", authz.Student, s.run(authz.Create, s.start))
 	reg.Handle("GET /app/attempts/{id}", authz.Student, s.run(authz.Read, s.get))
+	reg.Handle("GET /app/me/classes/{id}/quizzes", authz.Student, s.run(authz.Read, s.list))
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error
@@ -398,4 +399,57 @@ func (s *Service) answer(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, status, map[string]Attempt{"attempt": out})
+}
+
+// MyQuiz is a quiz of the class as its student sees it on the class page
+// (M3-T07): open, or opening later; never its questions or settings beyond
+// what taking it needs.
+type MyQuiz struct {
+	ID    uuid.UUID `json:"id"`
+	Title string    `json:"title"`
+	// State is scheduled (opens later) or open.
+	State    string    `json:"state"`
+	OpensAt  time.Time `json:"opens_at"`
+	ClosesAt time.Time `json:"closes_at"`
+	// ExtensionMinutes is the student's own extra time (ROADMAP issue 9):
+	// the last start is the close plus it.
+	ExtensionMinutes int32  `json:"extension_minutes"`
+	TimeLimitMinutes *int32 `json:"time_limit_minutes"`
+	MaxAttempts      int32  `json:"max_attempts"`
+	AttemptsUsed     int32  `json:"attempts_used"`
+	Questions        int32  `json:"questions"`
+	// AttemptID is the attempt in progress (resume it), with its deadline.
+	AttemptID         *uuid.UUID `json:"attempt_id"`
+	AttemptDeadlineAt *time.Time `json:"attempt_deadline_at"`
+}
+
+// list answers GET /app/me/classes/{id}/quizzes: {quizzes, server_time},
+// the class's published quizzes not yet closed for the student, by opening.
+// Empty for anyone who is not an active member of the class.
+func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	cid, err := pathID(r, "id")
+	if err != nil {
+		return err
+	}
+	now := s.now()
+	rows, err := q.MyClassQuizzes(r.Context(), dbq.MyClassQuizzesParams{ClassID: cid, OrgID: a.ActiveOrgID, AccountID: a.AccountID, Now: now})
+	if err != nil {
+		return err
+	}
+	out := make([]MyQuiz, 0, len(rows))
+	for _, x := range rows {
+		state := "open"
+		if now.Before(*x.OpensAt) {
+			state = "scheduled"
+		}
+		v := MyQuiz{ID: x.ID, Title: x.Title, State: state, OpensAt: *x.OpensAt, ClosesAt: *x.ClosesAt, ExtensionMinutes: (x.ExtensionS + 59) / 60,
+			MaxAttempts: x.MaxAttempts, AttemptsUsed: x.AttemptsUsed, Questions: x.Questions, AttemptID: x.AttemptID, AttemptDeadlineAt: x.AttemptDeadlineAt}
+		if x.TimeLimitS != nil {
+			m := (*x.TimeLimitS + 59) / 60
+			v.TimeLimitMinutes = &m
+		}
+		out = append(out, v)
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, map[string]any{"quizzes": out, "server_time": now})
 }

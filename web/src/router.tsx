@@ -230,6 +230,16 @@ const studentItemRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/StudentMaterials'), 'StudentItemPage'),
 })
 
+// The quiz screen (M3-T07): one attempt of the student's.
+const attemptRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/home/attempts/$attemptId',
+  beforeLoad: async ({ context, location }) => ({
+    account: await requireAccount(context.queryClient, location, ['student']),
+  }),
+  component: lazyRouteComponent(() => import('./pages/QuizAttempt'), 'QuizAttemptPage'),
+})
+
 // The projector's QR deep link (M1-T13): public (signed out, the token
 // becomes a ticket and the login comes back); the token is in the fragment.
 const checkInRoute = createRoute({
@@ -491,6 +501,7 @@ const routeTree = rootRoute.addChildren([
   gradesRoute,
   studentClassRoute,
   studentItemRoute,
+  attemptRoute,
   inviteRoute,
   joinRoute,
   signupRoute,

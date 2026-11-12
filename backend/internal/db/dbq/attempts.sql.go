@@ -304,6 +304,87 @@ func (q *Queries) MemberAttempts(ctx context.Context, arg MemberAttemptsParams) 
 	return items, nil
 }
 
+const myClassQuizzes = `-- name: MyClassQuizzes :many
+SELECT a.id, a.title, a.opens_at, a.closes_at, a.time_limit_s, a.max_attempts,
+       coalesce(e.extension_s, 0)::integer AS extension_s,
+       (SELECT count(*) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id)::integer AS questions,
+       (SELECT count(*) FROM attempts t WHERE t.assessment_id = a.id AND t.org_id = a.org_id AND t.member_id = m.id)::integer AS attempts_used,
+       p.id AS attempt_id, p.deadline_at AS attempt_deadline_at
+FROM class_members m
+JOIN assessments a ON a.class_id = m.class_id AND a.org_id = m.org_id AND a.kind = 'quiz'
+LEFT JOIN assessment_extensions e ON e.assessment_id = a.id AND e.org_id = a.org_id AND e.member_id = m.id
+LEFT JOIN attempts p ON p.assessment_id = a.id AND p.org_id = a.org_id AND p.member_id = m.id AND p.state = 'in_progress' AND p.deadline_at > $1
+WHERE m.class_id = $2 AND m.org_id = $3 AND m.account_id = $4 AND m.status = 'active'
+  AND a.opens_at IS NOT NULL AND a.closes_at IS NOT NULL
+  AND ((a.state IN ('scheduled', 'open') AND a.closes_at + make_interval(secs => coalesce(e.extension_s, 0)) > $1)
+    OR (a.state <> 'draft' AND p.id IS NOT NULL))
+ORDER BY a.opens_at, a.id
+LIMIT 50
+`
+
+type MyClassQuizzesParams struct {
+	Now       time.Time
+	ClassID   uuid.UUID
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+}
+
+type MyClassQuizzesRow struct {
+	ID                uuid.UUID
+	Title             string
+	OpensAt           *time.Time
+	ClosesAt          *time.Time
+	TimeLimitS        *int32
+	MaxAttempts       int32
+	ExtensionS        int32
+	Questions         int32
+	AttemptsUsed      int32
+	AttemptID         *uuid.UUID
+	AttemptDeadlineAt *time.Time
+}
+
+// The class's quizzes a student may take or will soon (M3-T07): published,
+// before the close plus the student's extension, or with an attempt of
+// theirs still running (a hand close leaves it its extension); with
+// the questions, the attempts used and the one in progress. An active
+// member of the class only (no row otherwise).
+func (q *Queries) MyClassQuizzes(ctx context.Context, arg MyClassQuizzesParams) ([]MyClassQuizzesRow, error) {
+	rows, err := q.db.Query(ctx, myClassQuizzes,
+		arg.Now,
+		arg.ClassID,
+		arg.OrgID,
+		arg.AccountID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MyClassQuizzesRow
+	for rows.Next() {
+		var i MyClassQuizzesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.OpensAt,
+			&i.ClosesAt,
+			&i.TimeLimitS,
+			&i.MaxAttempts,
+			&i.ExtensionS,
+			&i.Questions,
+			&i.AttemptsUsed,
+			&i.AttemptID,
+			&i.AttemptDeadlineAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setAttemptDeviceLog = `-- name: SetAttemptDeviceLog :exec
 UPDATE attempts SET device_log = $1 WHERE id = $2 AND org_id = $3
 `

@@ -71,3 +71,25 @@ LIMIT 100;
 
 -- name: SetAttemptDeviceLog :exec
 UPDATE attempts SET device_log = @device_log WHERE id = @id AND org_id = @org_id;
+
+-- The class's quizzes a student may take or will soon (M3-T07): published,
+-- before the close plus the student's extension, or with an attempt of
+-- theirs still running (a hand close leaves it its extension); with
+-- the questions, the attempts used and the one in progress. An active
+-- member of the class only (no row otherwise).
+-- name: MyClassQuizzes :many
+SELECT a.id, a.title, a.opens_at, a.closes_at, a.time_limit_s, a.max_attempts,
+       coalesce(e.extension_s, 0)::integer AS extension_s,
+       (SELECT count(*) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id)::integer AS questions,
+       (SELECT count(*) FROM attempts t WHERE t.assessment_id = a.id AND t.org_id = a.org_id AND t.member_id = m.id)::integer AS attempts_used,
+       p.id AS attempt_id, p.deadline_at AS attempt_deadline_at
+FROM class_members m
+JOIN assessments a ON a.class_id = m.class_id AND a.org_id = m.org_id AND a.kind = 'quiz'
+LEFT JOIN assessment_extensions e ON e.assessment_id = a.id AND e.org_id = a.org_id AND e.member_id = m.id
+LEFT JOIN attempts p ON p.assessment_id = a.id AND p.org_id = a.org_id AND p.member_id = m.id AND p.state = 'in_progress' AND p.deadline_at > @now
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active'
+  AND a.opens_at IS NOT NULL AND a.closes_at IS NOT NULL
+  AND ((a.state IN ('scheduled', 'open') AND a.closes_at + make_interval(secs => coalesce(e.extension_s, 0)) > @now)
+    OR (a.state <> 'draft' AND p.id IS NOT NULL))
+ORDER BY a.opens_at, a.id
+LIMIT 50;

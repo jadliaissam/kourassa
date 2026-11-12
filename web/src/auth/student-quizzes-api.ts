@@ -1,0 +1,152 @@
+// A student's quizzes (M3-T07; backend: internal/attempts,
+// docs/specs/attempts.md): the class's open and coming quizzes, starting or
+// resuming an attempt, and reading it.
+import { queryOptions, type QueryClient } from '@tanstack/react-query'
+import { api } from '../api/client'
+import type { MessageKey } from '../i18n/messages'
+import { myClassesKey } from './student-classes-api'
+
+export interface MyQuiz {
+  id: string
+  title: string
+  state: 'scheduled' | 'open'
+  opens_at: string
+  closes_at: string
+  /** The student's own extra time: the last start is the close plus it. */
+  extension_minutes: number
+  time_limit_minutes: number | null
+  max_attempts: number
+  attempts_used: number
+  questions: number
+  /** The attempt in progress, to resume. */
+  attempt_id: string | null
+  attempt_deadline_at: string | null
+}
+
+/** What a refused start means, for the student. */
+export const TAKE_ERRORS: Partial<Record<string, MessageKey>> = {
+  quiz_not_open: 'take.error.notOpen',
+  quiz_closed: 'take.error.closed',
+  no_attempts_left: 'take.error.noAttemptsLeft',
+  no_questions: 'take.error.noQuestions',
+  class_read_only: 'take.error.readOnly',
+  not_found: 'take.error.notFound',
+}
+
+export type QuestionKind = 'single' | 'multiple' | 'true_false' | 'numeric' | 'short_text' | 'word_bag'
+
+export interface AttemptQuestion {
+  question_id: string
+  position: number
+  kind: QuestionKind
+  prompt_md: string
+  points: number
+  choices?: { id: string; text: string }[]
+  blanks?: number
+  words?: { id: string; text: string }[]
+}
+
+export interface Attempt {
+  id: string
+  quiz_id: string
+  class_id: string
+  title: string
+  attempt_no: number
+  max_attempts: number
+  state: 'in_progress' | 'submitted' | 'scored'
+  navigation: 'free' | 'sequential'
+  started_at: string
+  deadline_at: string
+  submitted_at: string | null
+  /** The server's clock when it answered: the timer follows it, not the phone's. */
+  server_time: string
+  questions: AttemptQuestion[]
+}
+
+/**
+ * An answer as the screen holds it: a choice id (single, true/false as
+ * 'true' | 'false'), choice ids (multiple), text (numeric, short text), or
+ * the word id in each blank (word bag).
+ */
+export type Answer = string | string[]
+
+export const myQuizzesQuery = (classId: string) =>
+  queryOptions({
+    queryKey: [...myClassesKey, classId, 'quizzes'],
+    queryFn: async ({ signal }) =>
+      await api.get<{ quizzes: MyQuiz[]; server_time: string }>(`/app/me/classes/${encodeURIComponent(classId)}/quizzes`, { signal }),
+    // A coming quiz turns open on its own (M3-T10 pushes it live later).
+    refetchInterval: (query) => (query.state.data?.quizzes.some((q) => q.state === 'scheduled') ? 30_000 : false),
+  })
+
+export const attemptKey = (id: string) => ['me', 'attempts', id] as const
+
+const DEVICE_KEY = 'kourassa.device'
+
+/** The device's own random id (with the user agent, it tells devices apart in the attempt's log); '' without storage. */
+export function deviceId(): string {
+  try {
+    let id = localStorage.getItem(DEVICE_KEY)
+    if (!id) {
+      id = crypto.randomUUID()
+      localStorage.setItem(DEVICE_KEY, id)
+    }
+    return id
+  } catch {
+    return ''
+  }
+}
+
+const deviceHeaders = (): Record<string, string> => {
+  const id = deviceId()
+  return id ? { 'X-Kourassa-Device': id } : {}
+}
+
+export const attemptQuery = (id: string) =>
+  queryOptions({
+    queryKey: attemptKey(id),
+    queryFn: async ({ signal }) => (await api.get<{ attempt: Attempt }>(`/app/attempts/${encodeURIComponent(id)}`, { signal, headers: deviceHeaders() })).attempt,
+    // The questions never change; the deadline may (a moved close, an extension): read again on focus.
+    staleTime: 0,
+  })
+
+/** Starts an attempt, or resumes the one in progress. */
+export async function startAttempt(qc: QueryClient, classId: string, quizId: string): Promise<Attempt> {
+  const { attempt } = await api.post<{ attempt: Attempt }>(
+    `/app/me/classes/${encodeURIComponent(classId)}/quizzes/${encodeURIComponent(quizId)}/attempts`,
+    undefined,
+    { headers: deviceHeaders() },
+  )
+  qc.setQueryData(attemptKey(attempt.id), attempt)
+  await qc.invalidateQueries({ queryKey: [...myClassesKey, classId, 'quizzes'] })
+  return attempt
+}
+
+/** Whether a question is answered: a word bag only once every blank is filled. */
+export function answered(a: Answer | undefined, q: Pick<AttemptQuestion, 'kind' | 'blanks'>): boolean {
+  if (a === undefined) return false
+  if (q.kind === 'word_bag') return Array.isArray(a) && a.length >= (q.blanks ?? 0) && a.slice(0, q.blanks ?? 0).every((v) => v !== '')
+  if (Array.isArray(a)) return a.length > 0
+  return a.trim() !== ''
+}
+
+const storeKey = (attemptId: string) => `kourassa.attempt.${attemptId}`
+
+/** The answers kept on this tab (a reload keeps them); M3-T08 saves them on the server. */
+export function loadAnswers(attemptId: string): Record<string, Answer> {
+  try {
+    const raw = sessionStorage.getItem(storeKey(attemptId))
+    const v: unknown = raw ? JSON.parse(raw) : {}
+    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, Answer>) : {}
+  } catch {
+    return {}
+  }
+}
+
+export function storeAnswers(attemptId: string, answers: Record<string, Answer>) {
+  try {
+    sessionStorage.setItem(storeKey(attemptId), JSON.stringify(answers))
+  } catch {
+    // No storage (a private window): the answers stay in memory.
+  }
+}

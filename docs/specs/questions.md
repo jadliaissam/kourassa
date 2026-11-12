@@ -87,7 +87,7 @@ Audit (IDs only, never the text): `course.question_created` (question, kind), `c
 Every write takes the course's row lock, as the outline's writes do.
 
 ## Images
-A prompt's images are course files (`docs/specs/files.md`): uploaded through `POST /app/courses/{id}/files`. A question's prompt counts as a use of a file: `UnusedCourseFiles` and `app_orphan_course_files` look at `questions.prompt_md` too. An image taken out of a saved prompt, or a deleted question's images, are released like a page's (the row goes and the bucket object is deleted once no course uses it). A student cannot download an image that only a question uses (`app_course_file_for_student` knows released content only); M3-T07 opens it through an attempt.
+A prompt's images are course files (`docs/specs/files.md`): uploaded through `POST /app/courses/{id}/files`. A question's prompt counts as a use of a file: `UnusedCourseFiles` and `app_orphan_course_files` look at `questions.prompt_md` too. An image taken out of a saved prompt, or a deleted question's images, are released like a page's (the row goes and the bucket object is deleted once no course uses it). A student cannot download an image that only a question uses (`app_course_file_for_student` knows released content only); M3-T07 opens it through an attempt (`docs/specs/attempts.md`, Prompt images).
 
 ## Web
 - The course page has two tabs: "Contenu" (the course's form, outline and syllabus; kept mounted, so unsaved text survives a look at the bank) and "Banque de questions" (`?tab=questions`, with `tag` and `kind` in the address).

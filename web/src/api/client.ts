@@ -39,6 +39,8 @@ type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
 interface RequestOptions {
   body?: unknown
   signal?: AbortSignal
+  /** Extra request headers (the quiz attempt's device id, M3-T07). */
+  headers?: Record<string, string>
 }
 
 function parseRetryAfter(header: string | null): number | undefined {
@@ -63,8 +65,8 @@ async function errorFrom(res: Response): Promise<ApiError> {
 }
 
 /** Sends one request; resolves to the decoded JSON body (`undefined` for 204), rejects with ApiError. */
-export async function request<T>(method: Method, path: string, { body, signal }: RequestOptions = {}): Promise<T> {
-  const headers: Record<string, string> = { Accept: 'application/json' }
+export async function request<T>(method: Method, path: string, { body, signal, headers: extra }: RequestOptions = {}): Promise<T> {
+  const headers: Record<string, string> = { ...extra, Accept: 'application/json' }
   if (body !== undefined) headers['Content-Type'] = 'application/json'
   let res: Response
   try {
