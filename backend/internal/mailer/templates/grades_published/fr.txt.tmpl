@@ -1,0 +1,10 @@
+{{define "content" -}}
+Bonjour,
+
+{{.Data.professor}} a publié des notes dans la classe {{.Data.class}}. Connectez-vous pour les consulter.
+
+Voir mes notes : {{.Data.url}}
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce que vous êtes inscrit à cette classe. Par confidentialité, les notes ne sont jamais envoyées par e-mail.
+{{- end}}

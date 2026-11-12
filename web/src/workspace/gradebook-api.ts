@@ -36,6 +36,8 @@ export interface BookColumn {
   state: 'scheduled' | 'open' | 'closed'
   /** A manual column: the instant from which its empty cells count as 0. */
   closes_at: string | null
+  /** When the column's grades were published (M3-T16); null: a draft, students see nothing of it. */
+  published_at: string | null
   /** The graded cells of the class, and their mean on 20. */
   graded: number
   mean: number | null
@@ -106,6 +108,30 @@ export const createColumn = async (qc: QueryClient, classId: string, input: Colu
 
 export const updateColumn = async (qc: QueryClient, classId: string, id: string, input: ColumnInput) =>
   store(qc, classId, await api.put<Gradebook>(column(classId, id), input))
+
+/**
+ * Publishes the given columns' grades (one action: each student with
+ * something to see is told once). Answers how many columns it published and
+ * how many students it told.
+ */
+export async function publishGrades(qc: QueryClient, classId: string, ids: string[]) {
+  const res = await api.post<Gradebook & { published: number; notified: number }>(`${root(classId)}/publish`, { assessment_ids: ids })
+  const { published, notified, ...book } = res
+  store(qc, classId, book)
+  return { published, notified }
+}
+
+/**
+ * Withdraws the publication of a column's grades: a draft again, hidden from
+ * students, and left alone by the automatic release until published again.
+ * Nobody is emailed.
+ */
+export async function unpublishGrades(qc: QueryClient, classId: string, ids: string[]) {
+  const res = await api.post<Gradebook & { published: number; notified: number }>(`${root(classId)}/unpublish`, { assessment_ids: ids })
+  const { published, notified, ...book } = res
+  store(qc, classId, book)
+  return { withdrawn: published, notified }
+}
 
 export const deleteColumn = async (qc: QueryClient, classId: string, id: string) => store(qc, classId, await api.delete<Gradebook>(column(classId, id)))
 
@@ -185,6 +211,7 @@ export const GRADEBOOK_ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_reason: 'gradebook.error.reason',
   invalid_override: 'gradebook.error.value',
   grades_above_max: 'gradebook.error.gradesAboveMax',
+  invalid_columns: 'gradebook.error.gone',
   invalid_replaces: 'gradebook.error.replaces',
   invalid_rattrapage: 'gradebook.error.replaces',
   rattrapage_exists: 'gradebook.error.rattrapageExists',

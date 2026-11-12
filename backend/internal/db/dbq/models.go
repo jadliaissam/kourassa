@@ -79,6 +79,8 @@ type Assessment struct {
 	ScoreRounding        pgtype.Numeric
 	WindowAnnounced      string
 	ReplacesAssessmentID *uuid.UUID
+	GradesPublishedAt    *time.Time
+	GradesWithheld       bool
 }
 
 type AssessmentExtension struct {
@@ -367,6 +369,17 @@ type GradeOverride struct {
 	Reason       string
 	UpdatedBy    uuid.UUID
 	UpdatedAt    time.Time
+}
+
+type GradePublication struct {
+	ID            uuid.UUID
+	OrgID         uuid.UUID
+	ClassID       uuid.UUID
+	AssessmentIds []uuid.UUID
+	PublishedBy   *uuid.UUID
+	Students      int32
+	Emails        int32
+	CreatedAt     time.Time
 }
 
 type IdentityReview struct {

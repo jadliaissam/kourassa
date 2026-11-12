@@ -6,6 +6,7 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -119,7 +120,8 @@ func TestScoredResults(t *testing.T) {
 			t.Fatalf("save %s: %d", q.Kind, r)
 		}
 	}
-	if b := attempt(t, f.do("POST", "/app/attempts/"+a.ID.String()+"/submit", `{"revs":{}}`, w.StudentAC)); b.State != attempts.Scored {
+	submitted := f.do("POST", "/app/attempts/"+a.ID.String()+"/submit", `{"revs":{}}`, w.StudentAC)
+	if b := attempt(t, submitted); b.State != attempts.Scored {
 		t.Fatalf("submit: %+v", b)
 	}
 	var score float64
@@ -132,19 +134,104 @@ func TestScoredResults(t *testing.T) {
 		t.Errorf("scored events: %d", events)
 	}
 
-	// Manual release: listed, no score.
+	// A draft: listed, no score, whatever the class's mode (M3-T16).
 	var got results
 	_ = json.Unmarshal(f.do("GET", list, "", w.StudentAC).Body.Bytes(), &got)
 	if len(got.Results) != 1 || got.Results[0].Released || got.Results[0].Score != nil || got.Results[0].Attempts != 1 {
-		t.Fatalf("manual: %+v", got)
+		t.Fatalf("a draft: %+v", got)
 	}
-	// Auto release: 6/10 is 12/20.
+	// Nothing of a draft reaches the student (M3-T16's acceptance), on the
+	// submit's answer and on each read of this package's student routes: no
+	// number under a key naming a score, a grade or an override, the
+	// override's own value (15.5) nowhere, and never its reason. The class
+	// list, the class page and the export carry no quiz grade.
+	const overrideSQL = `INSERT INTO grade_overrides (assessment_id, member_id, org_id, class_id, value, reason, updated_by)
+		SELECT $1, m.id, m.org_id, m.class_id, 15.5, 'raison interne', $3 FROM class_members m WHERE m.class_id = $2 AND m.account_id = $4`
+	if _, err := f.owner.Exec(ctx, overrideSQL, x.quiz, x.class, w.A.Professor.ID, w.StudentA.ID); err != nil {
+		t.Fatal(err)
+	}
+	noDraft := func(path string, raw []byte) {
+		t.Helper()
+		if strings.Contains(string(raw), "raison interne") {
+			t.Errorf("%s: the override's reason reaches the student", path)
+		}
+		var body any
+		_ = json.Unmarshal(raw, &body)
+		var walk func(k string, v any)
+		walk = func(k string, v any) {
+			switch x := v.(type) {
+			case map[string]any:
+				for kk, vv := range x {
+					walk(kk, vv)
+				}
+			case []any:
+				for _, vv := range x {
+					walk(k, vv)
+				}
+			case float64:
+				if x == 15.5 || strings.Contains(k, "score") || strings.Contains(k, "grade") || strings.Contains(k, "override") || strings.Contains(k, "points_earned") {
+					t.Errorf("%s: a draft's %s = %v reaches the student", path, k, x)
+				}
+			}
+		}
+		walk("", body)
+	}
+	noDraft("submit", submitted.Body.Bytes())
+	for _, path := range []string{list, "/app/me/classes/" + x.class.String() + "/quizzes", "/app/attempts/" + a.ID.String()} {
+		rec := f.do("GET", path, "", w.StudentAC)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d", path, rec.Code)
+		}
+		noDraft(path, rec.Body.Bytes())
+	}
+	if _, err := f.owner.Exec(ctx, `DELETE FROM grade_overrides WHERE assessment_id = $1`, x.quiz); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.owner.Exec(ctx, `UPDATE classes SET grade_release = 'auto' WHERE id = $1`, x.class); err != nil {
 		t.Fatal(err)
 	}
 	_ = json.Unmarshal(f.do("GET", list, "", w.StudentAC).Body.Bytes(), &got)
+	if len(got.Results) != 1 || got.Results[0].Released || got.Results[0].Score != nil {
+		t.Fatalf("auto mode, not published yet: %+v", got)
+	}
+	// Published: 6/10 is 12/20.
+	if _, err := f.owner.Exec(ctx, `UPDATE assessments SET grades_published_at = now() WHERE id = $1`, x.quiz); err != nil {
+		t.Fatal(err)
+	}
+	_ = json.Unmarshal(f.do("GET", list, "", w.StudentAC).Body.Bytes(), &got)
 	if len(got.Results) != 1 || !got.Results[0].Released || got.Results[0].Score == nil || *got.Results[0].Score != 12 || got.Results[0].Scale != 20 {
-		t.Fatalf("auto: %+v", got)
+		t.Fatalf("published: %+v", got)
+	}
+	// The professor's override: the student sees both, their own result and
+	// the override (owner, 2026-11-12), never its reason.
+	if _, err := f.owner.Exec(ctx, overrideSQL, x.quiz, x.class, w.A.Professor.ID, w.StudentA.ID); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.do("GET", list, "", w.StudentAC)
+	_ = json.Unmarshal(rec.Body.Bytes(), &got)
+	if r := got.Results[0]; r.Score == nil || *r.Score != 12 || r.Override == nil || *r.Override != 15.5 || r.Excused || strings.Contains(rec.Body.String(), "raison interne") {
+		t.Fatalf("an override next to the result: %+v %s", r, rec.Body)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE grade_overrides SET value = NULL, excused = true WHERE assessment_id = $1`, x.quiz); err != nil {
+		t.Fatal(err)
+	}
+	_ = json.Unmarshal(f.do("GET", list, "", w.StudentAC).Body.Bytes(), &got)
+	if r := got.Results[0]; r.Score == nil || *r.Score != 12 || r.Override != nil || !r.Excused {
+		t.Fatalf("an excusal next to the result: %+v", r)
+	}
+	// Withdrawn by the professor: a draft again, the score is gone; then back.
+	if _, err := f.owner.Exec(ctx, `UPDATE assessments SET grades_published_at = NULL, grades_withheld = true WHERE id = $1`, x.quiz); err != nil {
+		t.Fatal(err)
+	}
+	_ = json.Unmarshal(f.do("GET", list, "", w.StudentAC).Body.Bytes(), &got)
+	if len(got.Results) != 1 || got.Results[0].Released || got.Results[0].Score != nil || got.Results[0].Excused || got.Results[0].Override != nil {
+		t.Fatalf("withdrawn: %+v", got)
+	}
+	if _, err := f.owner.Exec(ctx, `DELETE FROM grade_overrides WHERE assessment_id = $1`, x.quiz); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE assessments SET grades_published_at = now(), grades_withheld = false WHERE id = $1`, x.quiz); err != nil {
+		t.Fatal(err)
 	}
 	// A second attempt with nothing right; best keeps 12, last says 0, average 6.
 	*f.now = at(9, 40)

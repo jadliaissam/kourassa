@@ -144,10 +144,14 @@ export interface QuizResult {
   title: string
   attempts: number
   released: boolean
+  /** The student's own result, from their attempts; null until published, or without an attempt. */
   score: number | null
+  /** On a published quiz: the grade the professor set in place of the result (on 20), or an excusal. */
+  override: number | null
+  excused: boolean
   scale: number
   scoring_policy: 'best' | 'last' | 'average'
-  submitted_at: string
+  submitted_at: string | null
 }
 
 export const myResultsQuery = (classId: string) =>
@@ -168,6 +172,22 @@ const off = events.on('attempt.scored', (_event, queryClient) => {
   })
 })
 import.meta.hot?.dispose(off)
+
+// Live (M3-T16): grades of one of the student's classes were published
+// ({class}): that class's results are read again, so "Note pas encore
+// publiée" becomes the score at once.
+// A publication withdrawn by the professor (grade.unpublished) does the
+// same: the score goes back to "Note pas encore publiée".
+for (const type of ['grade.published', 'grade.unpublished']) {
+  const offPublication = events.on(type, (event, queryClient) => {
+    const classId = (event.data as { class?: string } | undefined)?.class
+    void queryClient.invalidateQueries({
+      queryKey: classId ? [...myClassesKey, classId] : myClassesKey,
+      predicate: (q) => String(q.queryKey.at(-1)) === 'quiz-results',
+    })
+  })
+  import.meta.hot?.dispose(offPublication)
+}
 
 // Live (M3-T11): one of the student's attempts changed (its deadline: an
 // extension, a moved close, a close by hand): the quiz screen reads it again,

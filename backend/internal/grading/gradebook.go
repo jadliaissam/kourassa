@@ -116,6 +116,9 @@ type BookColumn struct {
 	Policy            string  // a quiz's scoring policy
 	Rounding          float64 // a quiz's score_rounding
 	CreatedAt         time.Time
+	// PublishedAt: when the column's grades were published (M3-T16); nil: a
+	// draft, students see nothing of it.
+	PublishedAt *time.Time
 	// Replaces: the column this one is the rattrapage of (a manual column
 	// only); nil for an ordinary column.
 	Replaces *uuid.UUID
@@ -207,6 +210,8 @@ type BookColumnView struct {
 	// closed (its empty cells count as 0).
 	State    string     `json:"state"`
 	ClosesAt *time.Time `json:"closes_at"`
+	// PublishedAt: when its grades were published; null: a draft.
+	PublishedAt *time.Time `json:"published_at"`
 	// Graded counts the listed students' graded cells; Mean is their mean
 	// on 20 (null without any). Missing, excused and pending cells are out.
 	Graded int      `json:"graded"`
@@ -349,7 +354,7 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 		x, isRatt := anchor(c)
 		catOf[j] = of(x)
 		view := BookColumnView{ID: c.ID, Kind: c.Kind, Title: c.Title, CategoryID: x.CategoryID,
-			MaxPoints: c.MaxPoints, State: columnState(c, now), ClosesAt: c.ClosesAt}
+			MaxPoints: c.MaxPoints, State: columnState(c, now), ClosesAt: c.ClosesAt, PublishedAt: c.PublishedAt}
 		if catOf[j] == len(cats) {
 			catOf[j] = -1
 			view.CategoryID = nil

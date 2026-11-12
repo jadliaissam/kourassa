@@ -32,6 +32,7 @@ const maxBookQueries = 12
 type bookFixture struct {
 	fixture
 	queries *testdb.QueryCounter
+	svc     *grading.Service
 	now     time.Time
 	org     uuid.UUID
 	class   uuid.UUID
@@ -46,7 +47,8 @@ func newBookFixture(t *testing.T) *bookFixture {
 	reg := authz.NewRegistry(mux, authn)
 	counted, queries := testdb.Counting(t, api)
 	f := &bookFixture{queries: queries, now: time.Date(2026, 3, 10, 12, 0, 0, 0, time.UTC)}
-	grading.New(counted).WithClock(func() time.Time { return f.now }).Routes(reg)
+	f.svc = grading.New(counted).WithClock(func() time.Time { return f.now }).WithBaseURL("https://kourassa.test")
+	f.svc.Routes(reg)
 	f.fixture = fixture{h: mux, owner: owner, api: api, w: authztest.NewWorld(t, authn, owner)}
 	f.org = f.w.A.Org.ID
 	f.class = f.class2(t)
