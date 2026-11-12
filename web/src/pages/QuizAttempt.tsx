@@ -1,21 +1,24 @@
 // The quiz screen (M3-T07): one question per screen with large targets, a
 // sticky timer that follows the server's clock, Previous / Next, a question
 // map (free navigation only), a renderer for each of the six kinds, and a
-// submit confirmation. The answers stay on this tab (sessionStorage) until
-// M3-T08 saves them on the server and sends the submission. Spec:
+// submit confirmation. Each answer is saved as it changes (M3-T08,
+// quiz/autosave.ts) and the submit waits for every save. Spec:
 // docs/specs/attempts.md (Student screens).
-import { useQuery } from '@tanstack/react-query'
-import { Link, useParams } from '@tanstack/react-router'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import { FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
+import { isUnsaved, useAutosave } from '../quiz/autosave'
+import { useSocketState } from '../realtime/socket-context'
+import { useToast } from '../ui/toast-context'
 import { errorMessageKey } from '../api/messages'
 import { StudentShell } from '../app/StudentShell'
 import {
   answered,
   attemptQuery,
-  loadAnswers,
-  storeAnswers,
+  myQuizzesQuery,
+  submitAttempt,
   type Answer,
   type Attempt,
   type AttemptQuestion,
@@ -104,18 +107,22 @@ function AttemptScreen({ attempt, receivedAt }: { attempt: Attempt; receivedAt: 
   const fmt = useFormat()
   const questions = attempt.questions
   const count = questions.length
-  const [answers, setAnswers] = useState<Record<string, Answer>>(() => loadAnswers(attempt.id))
-  const [at, setAt] = useState(() => loadPosition(attempt.id, count))
+  const save = useAutosave(attempt)
+  const { status } = useSocketState()
+  const answerOf = (id: string) => save.entries[id]?.answer ?? undefined
+  const free = attempt.navigation === 'free'
+  // Sequential: never before the last answered question (another device may have gone further).
+  const [at, setAt] = useState(() => {
+    const lastAnswered = free ? -1 : questions.findLastIndex((q) => save.entries[q.question_id] !== undefined)
+    return Math.max(loadPosition(attempt.id, count), lastAnswered)
+  })
   const [confirm, setConfirm] = useState(false)
   const now = useServerNow(attempt.server_time, receivedAt)
   const left = Date.parse(attempt.deadline_at) - now
-  const over = attempt.state !== 'in_progress' || left <= 0
-  const free = attempt.navigation === 'free'
+  const over = attempt.state !== 'in_progress' || left <= 0 || save.closed
   // Never empty: the server starts no attempt without questions (QuizAttemptPage checks).
   const question = questions[at]!
-  const done = questions.filter((q) => answered(answers[q.question_id], q)).length
-
-  useEffect(() => storeAnswers(attempt.id, answers), [attempt.id, answers])
+  const done = questions.filter((q) => answered(answerOf(q.question_id), q)).length
   useEffect(() => {
     try {
       sessionStorage.setItem(positionKey(attempt.id), String(at))
@@ -136,8 +143,37 @@ function AttemptScreen({ attempt, receivedAt }: { attempt: Attempt; receivedAt: 
     top.current?.focus({ preventScroll: true })
   }, [at])
 
-  const set = (value: Answer) => setAnswers((a) => ({ ...a, [question.question_id]: value }))
+  const set = (value: Answer) => save.set(question.question_id, value)
   const last = at === count - 1
+
+  const qc = useQueryClient()
+  const navigate = useNavigate()
+  const toast = useToast()
+  const submit = useMutation({
+    mutationFn: async () => {
+      // Over (the deadline, or closed on the server): no save is taken any
+      // more, and the server submits what it has.
+      if (over) return submitAttempt(attempt.id, {})
+      // Every save first; the server checks the revisions too and says if one is missing.
+      for (let tries = 0; ; tries++) {
+        await save.flush(15_000).catch(() => {
+          throw new Error('unsaved')
+        })
+        try {
+          return await submitAttempt(attempt.id, save.revs())
+        } catch (err) {
+          if (!isUnsaved(err) || tries >= 2) throw err
+        }
+      }
+    },
+    onSuccess: async () => {
+      save.forget()
+      await qc.invalidateQueries({ queryKey: myQuizzesQuery(attempt.class_id).queryKey })
+      toast.push({ kind: 'success', message: t('take.done') })
+      void navigate({ to: '/home/classes/$classId', params: { classId: attempt.class_id } })
+    },
+  })
+  const saveState = save.unsaved === 0 ? 'saved' : status === 'offline' ? 'offline' : 'saving'
 
   return (
     <div data-testid="attempt" className="mx-auto flex w-full max-w-3xl flex-col gap-4">
@@ -151,6 +187,15 @@ function AttemptScreen({ attempt, receivedAt }: { attempt: Attempt; receivedAt: 
           </span>
           <span data-testid="attempt-progress" className="text-xs text-fg-muted">
             {t('take.progress', { n: at + 1, count, done })}
+          </span>
+          <span
+            data-testid="attempt-save-state"
+            data-state={saveState}
+            role="status"
+            className={cn('flex items-center gap-1 text-xs', saveState === 'saved' ? 'text-success-fg' : 'text-warning-fg')}
+          >
+            {saveState === 'saved' && <Icon testId="attempt-save-state-icon" name="check" className="size-3.5" />}
+            {t(`take.save.${saveState}`)}
           </span>
         </div>
         <div
@@ -169,6 +214,9 @@ function AttemptScreen({ attempt, receivedAt }: { attempt: Attempt; receivedAt: 
         </div>
       </div>
 
+      {save.refused && !over && (
+        <FormError testId="attempt-save-refused" message={t(save.refused === 'sequential_locked' ? 'take.error.sequentialLocked' : 'take.error.invalidAnswer')} />
+      )}
       {over && (
         <p data-testid="attempt-over" role="status" className="rounded-lg bg-danger-subtle px-3 py-2 text-sm text-danger-fg">
           {attempt.state === 'in_progress' ? t('take.timeUp') : t('take.submitted', { date: fmt.dateTime(attempt.submitted_at ?? attempt.deadline_at) })}
@@ -178,7 +226,7 @@ function AttemptScreen({ attempt, receivedAt }: { attempt: Attempt; receivedAt: 
       {free && (
         <nav data-testid="attempt-map" aria-label={t('take.map')} className="flex flex-wrap gap-2">
           {questions.map((q, i) => {
-            const isDone = answered(answers[q.question_id], q)
+            const isDone = answered(answerOf(q.question_id), q)
             return (
               <button
                 key={q.question_id}
@@ -216,7 +264,7 @@ function AttemptScreen({ attempt, receivedAt }: { attempt: Attempt; receivedAt: 
             {t('take.points', { points: fmt.number(question.points) })}
           </span>
         </div>
-        <QuestionAnswer key={question.question_id} question={question} value={answers[question.question_id]} onChange={set} disabled={over} />
+        <QuestionAnswer key={question.question_id} question={question} value={answerOf(question.question_id)} onChange={set} disabled={over} />
       </section>
 
       <div data-testid="attempt-nav" className="flex items-center gap-3">
@@ -265,8 +313,7 @@ function AttemptScreen({ attempt, receivedAt }: { attempt: Attempt; receivedAt: 
             <Button testId="attempt-confirm-cancel" variant="ghost" onClick={() => setConfirm(false)}>
               {t('take.keepGoing')}
             </Button>
-            {/* The submission is sent by M3-T08 (with the saved answers). */}
-            <Button testId="attempt-confirm-submit" disabled>
+            <Button testId="attempt-confirm-submit" loading={submit.isPending} onClick={() => submit.mutate()}>
               {t('take.submit')}
             </Button>
           </>
@@ -278,10 +325,23 @@ function AttemptScreen({ attempt, receivedAt }: { attempt: Attempt; receivedAt: 
         <p data-testid="attempt-confirm-final" className="text-sm text-fg-muted">
           {t('take.confirmFinal')}
         </p>
+        {save.unsaved > 0 && (
+          <p data-testid="attempt-confirm-unsaved" className="text-sm text-warning-fg">
+            {t('take.confirmUnsaved')}
+          </p>
+        )}
+        {submit.isError && (
+          <FormError
+            testId="attempt-confirm-error"
+            message={t(submit.error instanceof Error && submit.error.message === 'unsaved' ? 'take.error.unsaved' : errorMessageKey(submit.error, SUBMIT_ERRORS))}
+          />
+        )}
       </Modal>
     </div>
   )
 }
+
+const SUBMIT_ERRORS = { unsaved_answers: 'take.error.unsaved', not_found: 'take.error.notFound' } as const
 
 const CHOICE =
   'flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 text-base transition-colors duration-150 has-[:checked]:border-brand has-[:checked]:bg-brand-subtle has-[:disabled]:cursor-default has-[:disabled]:opacity-70 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-ring motion-reduce:transition-none'

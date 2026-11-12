@@ -93,3 +93,49 @@ WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.account_id = @account_
     OR (a.state <> 'draft' AND p.id IS NOT NULL))
 ORDER BY a.opens_at, a.id
 LIMIT 50;
+
+-- The attempt a save or a submit acts on: the student's own (through their
+-- membership), locked so a save and a submit never cross.
+-- name: LockMyAttempt :one
+SELECT t.id, t.class_id, t.assessment_id, t.state, t.deadline_at, a.navigation
+FROM attempts t
+JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id AND m.account_id = @account_id AND m.status = 'active'
+JOIN assessments a ON a.id = t.assessment_id AND a.org_id = t.org_id
+WHERE t.id = @id AND t.org_id = @org_id
+FOR UPDATE OF t;
+
+-- name: AttemptQuestion :one
+SELECT position, snapshot FROM attempt_questions
+WHERE attempt_id = @attempt_id AND org_id = @org_id AND question_id = @question_id;
+
+-- The latest position answered (sequential navigation: no going back).
+-- name: LastAnsweredPosition :one
+SELECT coalesce(max(q.position), -1)::integer AS position
+FROM attempt_answers s
+JOIN attempt_questions q ON q.attempt_id = s.attempt_id AND q.question_id = s.question_id AND q.org_id = s.org_id
+WHERE s.attempt_id = @attempt_id AND s.org_id = @org_id;
+
+-- A save: kept only when its rev is above the stored one. Returns the
+-- stored rev either way.
+-- name: SaveAnswer :one
+WITH up AS (
+  INSERT INTO attempt_answers (attempt_id, org_id, question_id, rev, answer, saved_at)
+  VALUES (@attempt_id, @org_id, @question_id, @rev, @answer, @now)
+  ON CONFLICT (attempt_id, question_id) DO UPDATE SET rev = excluded.rev, answer = excluded.answer, saved_at = excluded.saved_at
+  WHERE attempt_answers.rev < excluded.rev
+  RETURNING rev
+)
+SELECT rev::bigint AS rev FROM up
+UNION ALL
+SELECT s.rev FROM attempt_answers s
+WHERE s.attempt_id = @attempt_id AND s.org_id = @org_id AND s.question_id = @question_id AND NOT EXISTS (SELECT 1 FROM up)
+LIMIT 1;
+
+-- name: AttemptAnswers :many
+SELECT question_id, rev, answer FROM attempt_answers
+WHERE attempt_id = @attempt_id AND org_id = @org_id
+ORDER BY question_id;
+
+-- name: SubmitAttempt :exec
+UPDATE attempts SET state = 'submitted', submitted_at = least(@now::timestamptz, deadline_at)
+WHERE id = @id AND org_id = @org_id AND state = 'in_progress';

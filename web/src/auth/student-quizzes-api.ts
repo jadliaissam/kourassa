@@ -61,6 +61,8 @@ export interface Attempt {
   /** The server's clock when it answered: the timer follows it, not the phone's. */
   server_time: string
   questions: AttemptQuestion[]
+  /** The saved answers (M3-T08), while in progress: a resume starts from them. */
+  answers: { question_id: string; rev: number; answer: Answer | null }[]
 }
 
 /**
@@ -130,23 +132,7 @@ export function answered(a: Answer | undefined, q: Pick<AttemptQuestion, 'kind' 
   return a.trim() !== ''
 }
 
-const storeKey = (attemptId: string) => `kourassa.attempt.${attemptId}`
-
-/** The answers kept on this tab (a reload keeps them); M3-T08 saves them on the server. */
-export function loadAnswers(attemptId: string): Record<string, Answer> {
-  try {
-    const raw = sessionStorage.getItem(storeKey(attemptId))
-    const v: unknown = raw ? JSON.parse(raw) : {}
-    return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, Answer>) : {}
-  } catch {
-    return {}
-  }
-}
-
-export function storeAnswers(attemptId: string, answers: Record<string, Answer>) {
-  try {
-    sessionStorage.setItem(storeKey(attemptId), JSON.stringify(answers))
-  } catch {
-    // No storage (a private window): the answers stay in memory.
-  }
+/** Submits the attempt with the revision of each answer (the server checks they are all saved). */
+export async function submitAttempt(attemptId: string, revs: Record<string, number>): Promise<Attempt> {
+  return (await api.post<{ attempt: Attempt }>(`/app/attempts/${encodeURIComponent(attemptId)}/submit`, { revs }, { headers: deviceHeaders() })).attempt
 }

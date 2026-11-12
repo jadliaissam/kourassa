@@ -106,6 +106,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/me/classes/{id}/quizzes/{qid}/attempts", authz.Student, s.run(authz.Create, s.start))
 	reg.Handle("GET /app/attempts/{id}", authz.Student, s.run(authz.Read, s.get))
 	reg.Handle("GET /app/me/classes/{id}/quizzes", authz.Student, s.run(authz.Read, s.list))
+	reg.Handle("POST /app/attempts/{id}/submit", authz.Student, s.run(authz.Update, s.submit))
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error
@@ -153,6 +154,9 @@ type Attempt struct {
 	SubmittedAt *time.Time `json:"submitted_at"`
 	ServerTime  time.Time  `json:"server_time"`
 	Questions   []Question `json:"questions"`
+	// Answers are the saved answers (M3-T08), while the attempt is in
+	// progress: a resume on any device starts from them.
+	Answers []SavedAnswer `json:"answers"`
 }
 
 // fresh gives the attempt's choices and words new random IDs, and its copy
@@ -396,6 +400,16 @@ func (s *Service) answer(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 			v.Blanks, v.Words = sn.Data.Blanks, sn.Data.Words
 		}
 		out.Questions = append(out.Questions, v)
+	}
+	out.Answers = []SavedAnswer{}
+	if t.State == InProgress {
+		saved, err := q.AttemptAnswers(ctx, dbq.AttemptAnswersParams{AttemptID: t.ID, OrgID: a.ActiveOrgID})
+		if err != nil {
+			return err
+		}
+		for _, x := range saved {
+			out.Answers = append(out.Answers, SavedAnswer{QuestionID: x.QuestionID, Rev: x.Rev, Answer: x.Answer})
+		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, status, map[string]Attempt{"attempt": out})
