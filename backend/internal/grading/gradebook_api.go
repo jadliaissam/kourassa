@@ -73,7 +73,7 @@ func LoadBook(ctx context.Context, q *dbq.Queries, c dbq.Class, now time.Time) (
 	}
 	students := make([]BookStudent, len(members))
 	for i, m := range members {
-		students[i] = BookStudent{MemberID: m.ID, Name: m.DisplayName, Status: memberLive}
+		students[i] = BookStudent{MemberID: m.ID, Name: m.DisplayName, Status: memberLive, GroupIDs: m.GroupIds}
 	}
 	f := Facts{
 		Attempts:   make(map[CellKey]Attempts, len(attempts)),

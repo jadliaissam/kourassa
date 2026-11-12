@@ -1,6 +1,6 @@
-# Gradebook engine (M3-T13)
+# Gradebook (M3-T13 engine, M3-T14 grid and writes)
 
-Code: `backend/internal/grading` (`gradebook.go`: the pure engine, `Compute`; `gradebook_api.go`: the loading and the route), migration `00056_grades.sql`, queries `internal/db/queries/grading.sql` (`Gradebook*`). The grid, the manual columns and the routes that write grades and overrides come with M3-T14; rattrapage with M3-T15; publishing with M3-T16; the student's Grades tab with M3-T17. The class's rules and categories: `docs/specs/grading.md`.
+Code: `backend/internal/grading` (`gradebook.go`: the pure engine, `Compute`; `gradebook_api.go`: the loading and the route), migration `00056_grades.sql`, `gradebook_write.go`: manual columns, cells, overrides), queries `internal/db/queries/grading.sql`. Web: `web/src/pages/Gradebook.tsx`, `web/src/workspace/gradebook-api.ts`. Rattrapage comes with M3-T15; publishing with M3-T16; the student's Grades tab with M3-T17. The class's rules and categories: `docs/specs/grading.md`.
 
 ## Data (org RLS, the class's org)
 - `grades(assessment_id, member_id, org_id, class_id, value, updated_by, updated_at)`, key `(assessment_id, member_id)`: a manual column's cell, in the column's points. `value` is `numeric(7,3)`, 0 or more; at most the column's `max_points` is the API's check (M3-T14).
@@ -38,6 +38,7 @@ Code: `backend/internal/grading` (`gradebook.go`: the pure engine, `Compute`; `g
  students: [{member_id, name, cells: [...], averages: [...], final, final_rounded, passed}],
  server_time}
 ```
+- A student also carries `group_ids`, their groups of the class (the grid's filter; never null).
 - `cells` are **positional**: cell *i* is column *i* of `columns`. `averages` are positional by `categories` (null: no counted cell).
 - A cell: `{status, value}` plus, when they apply, `points`, `overridden`, `raw`, `reason`.
   - `value`: what the cell counts for, on 20: its grade, 0 when missing, null when pending or excused.
@@ -46,6 +47,33 @@ Code: `backend/internal/grading` (`gradebook.go`: the pure engine, `Compute`; `g
 - A column's `state` at `server_time`: a quiz is `scheduled`, `open` or `closed`; a manual column is `open` until its `closes_at`, then `closed`.
 - No question, answer or key: scores only.
 
+## Writes (M3-T14; Professor, the class's owner)
+| Route | Behaviour |
+|---|---|
+| `POST /app/classes/{id}/gradebook/columns` `{title, category_id, max_points, closes_at}` | `201`, the whole gradebook with the new manual column. Title 1 to 200 characters; points more than 0, at most 1000, two decimals; `category_id` null or one of the class's; `closes_at` null or an instant (from it on, the column's empty cells count as 0). 100 manual columns at most per class. |
+| `PUT /app/classes/{id}/gradebook/columns/{aid}` (same body) | `200`, the gradebook. A manual column only (a quiz has its builder: `404`). Its points cannot go under an entry it holds (`409 grades_above_max`). An unchanged save writes nothing. |
+| `DELETE /app/classes/{id}/gradebook/columns/{aid}` | `200`, the gradebook. A manual column only; its grades and overrides go with it. |
+| `PUT …/columns/{aid}/grades/{mid}` `{value}` | A manual cell, in the column's points: 0 to `max_points`, two decimals at most; `null` empties it. A quiz's cell is `404`. The stored value again writes nothing. |
+| `PUT …/columns/{aid}/overrides/{mid}` `{value, excused, reason}` | Any cell, a published quiz's or a manual column's: either `value` (0 to 20 for a quiz, 0 to the column's points for a manual column, two decimals) or `excused: true`; `reason` 1 to 500 characters, required. The same again writes nothing. |
+| `DELETE …/columns/{aid}/overrides/{mid}` | The cell back to what it is by itself. |
+
+- Cell routes answer `{student, column}`: the student's line and the column's numbers, computed from the class as it stands after the write (the same eight reads); the web replaces both in its copy.
+- `{mid}` is an active member of the class (`404` otherwise: pending, removed, another class's).
+- A manual column is an `assessments` row of kind `manual`: no window, no questions, stored state `draft` (no migration). Quiz routes and the students' routes read kind `quiz` only.
+- Errors: `400 invalid_title`, `invalid_max_points`, `invalid_category`, `invalid_closes_at`, `invalid_value`, `invalid_reason`, `invalid_override`; `409 too_many`, `grades_above_max`, `class_read_only`; `404` another professor's class, an unknown column or member; the admin and students `403`; an impersonation reads and is refused writes.
+- Every write takes the class's row lock (`classes.Locked`), then the column's.
+- Audit (org-scoped, IDs and numbers only, never a grade or a reason): `gradebook.column_created` (assessment, max_points), `gradebook.column_updated` (assessment, the names of the changed fields), `gradebook.column_deleted`, `gradebook.grade_set`, `gradebook.grade_cleared`, `gradebook.override_set` (assessment, member, excused), `gradebook.override_removed`. The admin's audit page filters them ("Carnet de notes").
+- For M3-T19: an override's `reason` is free text about a student; a student's deletion must clear it.
+
+## Web (the class page's "Notes" tab, above the categories and the rules)
+- The grid: one row per student, the columns grouped under their category with the category's average after them, the columns without a category apart ("Hors catégorie (ne compte pas)"), then the final (rounded; the exact value in its tooltip). Names and header stay in place; rows are virtualized (the visible ones, a few around, and the one holding the active cell). A group filter (client side, from `group_ids`).
+- A manual cell shows the entry in the column's points (the header says `/40`), a quiz cell its grade on 20. A column's header carries the class's mean on 20; a manual column's title opens its form (title, category, points, the date from which missing grades count 0, delete).
+- Keyboard: arrows, Home, End, Page Up and Down move (mirrored in Arabic); on a manual cell a digit starts the entry, Enter or F2 opens it with the stored grade, Enter saves and goes down (Shift+Enter up), Tab saves and goes to the next column, the up and down arrows save and move, Escape gives up, Backspace opens it empty (Enter then removes the grade). An entry that is not a grade stays open, marked. Leaving the entry otherwise saves a grade and drops what is not one.
+- Grades are saved one at a time, in order; the typed value is shown, dimmed, until the answer. A refusal is a toast and the grid is read again.
+- A quiz's cell is read-only: Enter (or a double click) opens its override. Shift+Enter, or "Dérogation…" under the grid, opens the override of any cell: replace the grade or excuse the student, with a required reason; an overridden cell can be given back to itself. An overridden manual cell is no longer typed in (Enter opens the override).
+- Markers: an orange dot for an override (its reason in the tooltip and in the line under the grid, with what the grade would be without it); "abs." on a red ground for a missing grade (counts 0); red for a grade, an average or a final under the pass mark (a red dot before the final); "Disp." for an excusal.
+- An archived class shows the grid read-only. One cell of the grid is in the tab order.
+
 ## Loading
 - One transaction, eight queries whatever the numbers of students, columns and attempts: the class (ownership), its categories, its columns, its active students, the attempts aggregated per student and quiz (the scored ones' points and totals in order, and whether one is unfinished), the extensions, the grades, the overrides. With the transaction's own statements a read sends 11; the test's stated maximum is 12.
 - Computed once per request; nothing is cached across requests.
@@ -53,4 +81,6 @@ Code: `backend/internal/grading` (`gradebook.go`: the pure engine, `Compute`; `g
 
 ## Tests
 - `internal/grading/gradebook_test.go` (the engine, table-driven): each policy and quiz rounding, a scored attempt while a later one runs, manual scaling, overrides on a quiz and on a manual column and what they replace, excused, pending or missing for a quiz (before, at and after the close, an extension running or over, an attempt in progress, closed by hand) and for a manual column (no date, to come, past), the category mean, the normalization for a student without a counted cell in a category, columns without a category, weights as coefficients, the final's rounding at each step and the pass mark at the boundary, no counted cell, a draft quiz, members who are not active, the orders, the columns' numbers, and 500 × 60 computed.
+- `internal/grading/gradebook_write_test.go` (M3-T14): `TestManualColumns` (checks, create, the stored kind and state, an unchanged save, points under a grade, update, a quiz refused, delete with its cells, the cap, audit), `TestGradeEntry` (points and what the line and the column become, the same value, a zero, emptied, audit with IDs only, bad values, a quiz's cell, members who are not active), `TestOverrides` (a quiz on 20, a manual cell in its points, excused, removed, the audit entry, the checks, a draft quiz), `TestGradebookWriteAccess` (another professor, a student, the admin, an impersonation, nobody; an archived class; another class's column and member), `TestGradebookGroups`.
+- `web/src/pages/Gradebook.test.tsx`: 40 grades typed with the keyboard only and saved in order through the virtualized rows; an entry that is not a grade; Tab, Escape, the same value, an emptied cell; a refusal; a quiz cell's override, its marker, the excusal and the removal; a manual cell's override; missing and below-pass markers; the group filter; a column added, changed and deleted; an archived class. `e2e/tests/gradebook.spec.ts`: two students, a manual column, two grades with the keyboard, a quiz cell overridden, its marker, kept after a reload, its entry in the audit log.
 - `internal/grading/gradebook_api_test.go` (the database): `TestGradebookRoute` (the values against rows written directly, the clock, access: another professor, a colleague of the same org, a student, the admin, an impersonation; nothing of the questions; the same number of statements for an empty class, a small one and a larger one, 12 at most), `TestGradeTables` (org RLS on both tables, the app role's grants, the database's own checks), `TestGradebookLargeClass` (500 × 60 in the same statements).

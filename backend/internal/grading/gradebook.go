@@ -118,6 +118,9 @@ type BookStudent struct {
 	MemberID uuid.UUID
 	Name     string
 	Status   string
+	// GroupIDs: the student's groups (the grid's filter); not read by the
+	// computation.
+	GroupIDs []uuid.UUID
 }
 
 // CellKey names a cell.
@@ -206,6 +209,8 @@ type BookCategoryView struct {
 type BookRow struct {
 	MemberID uuid.UUID `json:"member_id"`
 	Name     string    `json:"name"`
+	// GroupIDs are the student's groups of the class (never null).
+	GroupIDs []uuid.UUID `json:"group_ids"`
 	// Cells are positional by the book's columns.
 	Cells []Cell `json:"cells"`
 	// Averages are positional by the book's categories: the mean of the
@@ -317,7 +322,7 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 	colSum := make([]float64, len(kept))
 	sums, counts, counted := make([]float64, len(cats)), make([]int, len(cats)), make([]bool, len(cats))
 	for _, s := range live {
-		row := BookRow{MemberID: s.MemberID, Name: s.Name, Cells: make([]Cell, len(kept)), Averages: make([]*float64, len(cats))}
+		row := BookRow{MemberID: s.MemberID, Name: s.Name, GroupIDs: append([]uuid.UUID{}, s.GroupIDs...), Cells: make([]Cell, len(kept)), Averages: make([]*float64, len(cats))}
 		// One block for the row's numbers: value, points and raw of each cell.
 		nums := make([]float64, 3*len(kept))
 		clear(sums)

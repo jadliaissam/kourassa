@@ -1,7 +1,7 @@
-// The class's Grades tab (M3-T04): the grade categories with their weights,
-// and the class's grading rules (pass mark, rounding of the final grade,
-// rattrapage rule, how grades reach students). The gradebook grid joins this
-// tab in M3-T14.
+// The class's Grades tab: the gradebook grid (M3-T14, Gradebook.tsx), then
+// the grade categories with their weights and the class's grading rules
+// (M3-T04: pass mark, rounding of the final grade, rattrapage rule, how
+// grades reach students).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { ConfirmModal, FormError } from '../admin/period-ui'
@@ -14,6 +14,7 @@ import { Input } from '../ui/Input'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
+import { GradebookGrid } from './Gradebook'
 import {
   CATEGORIES_MAX,
   CATEGORY_NAME_MAX,
@@ -48,6 +49,7 @@ export function GradesTab({ classId, readOnly }: { classId: string; readOnly: bo
           {t('class.error.readOnly')}
         </p>
       )}
+      <GradebookGrid classId={classId} readOnly={readOnly} />
       <Categories classId={classId} grading={grading.data} readOnly={readOnly} />
       <Rules classId={classId} rules={grading.data.rules} readOnly={readOnly} />
     </div>

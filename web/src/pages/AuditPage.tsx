@@ -17,7 +17,7 @@ import { SkeletonText } from '../ui/Skeleton'
 import { Table } from '../ui/Table'
 
 /** Action families the filter offers (a prefix matches all actions of the family). */
-const FAMILIES = ['auth.', 'org.', 'invite.', 'academic_year.', 'semester.', 'professor.', 'impersonation.', 'course.', 'class.', 'attendance.', 'participation.', 'feedback.'] as const
+const FAMILIES = ['auth.', 'org.', 'invite.', 'academic_year.', 'semester.', 'professor.', 'impersonation.', 'course.', 'class.', 'attendance.', 'participation.', 'gradebook.', 'feedback.'] as const
 
 interface Draft {
   org: string
