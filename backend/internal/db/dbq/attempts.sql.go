@@ -131,6 +131,50 @@ func (q *Queries) AttemptContext(ctx context.Context, arg AttemptContextParams) 
 	return i, err
 }
 
+const attemptProgress = `-- name: AttemptProgress :one
+SELECT t.member_id, t.assessment_id, t.id AS attempt_id, t.attempt_no, t.state, t.started_at, t.deadline_at, t.submitted_at,
+       (SELECT count(*) FROM attempt_answers s WHERE s.attempt_id = t.id AND s.org_id = t.org_id AND s.answer <> 'null'::jsonb)::integer AS answered,
+       (SELECT count(*) FROM attempt_questions q WHERE q.attempt_id = t.id AND q.org_id = t.org_id)::integer AS questions
+FROM attempts t WHERE t.id = $1 AND t.org_id = $2
+`
+
+type AttemptProgressParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+type AttemptProgressRow struct {
+	MemberID     uuid.UUID
+	AssessmentID uuid.UUID
+	AttemptID    uuid.UUID
+	AttemptNo    int32
+	State        string
+	StartedAt    time.Time
+	DeadlineAt   time.Time
+	SubmittedAt  *time.Time
+	Answered     int32
+	Questions    int32
+}
+
+// One attempt's row of the live progress, for the staff channel.
+func (q *Queries) AttemptProgress(ctx context.Context, arg AttemptProgressParams) (AttemptProgressRow, error) {
+	row := q.db.QueryRow(ctx, attemptProgress, arg.ID, arg.OrgID)
+	var i AttemptProgressRow
+	err := row.Scan(
+		&i.MemberID,
+		&i.AssessmentID,
+		&i.AttemptID,
+		&i.AttemptNo,
+		&i.State,
+		&i.StartedAt,
+		&i.DeadlineAt,
+		&i.SubmittedAt,
+		&i.Answered,
+		&i.Questions,
+	)
+	return i, err
+}
+
 const attemptQuestion = `-- name: AttemptQuestion :one
 SELECT position, snapshot FROM attempt_questions
 WHERE attempt_id = $1 AND org_id = $2 AND question_id = $3
@@ -376,7 +420,7 @@ func (q *Queries) LockAttemptStart(ctx context.Context, lockKey string) error {
 }
 
 const lockAttemptsToScore = `-- name: LockAttemptsToScore :many
-SELECT t.id, t.deadline_at, t.assessment_id, m.account_id
+SELECT t.id, t.deadline_at, t.assessment_id, t.member_id, t.attempt_no, t.submitted_at, m.account_id
 FROM attempts t
 JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id
 WHERE t.id = ANY($1::uuid[]) AND t.org_id = $2
@@ -395,6 +439,9 @@ type LockAttemptsToScoreRow struct {
 	ID           uuid.UUID
 	DeadlineAt   time.Time
 	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	AttemptNo    int32
+	SubmittedAt  *time.Time
 	AccountID    uuid.UUID
 }
 
@@ -413,6 +460,9 @@ func (q *Queries) LockAttemptsToScore(ctx context.Context, arg LockAttemptsToSco
 			&i.ID,
 			&i.DeadlineAt,
 			&i.AssessmentID,
+			&i.MemberID,
+			&i.AttemptNo,
+			&i.SubmittedAt,
 			&i.AccountID,
 		); err != nil {
 			return nil, err
@@ -645,6 +695,109 @@ func (q *Queries) MyQuizResults(ctx context.Context, arg MyQuizResultsParams) ([
 			&i.Score,
 			&i.SubmittedAt,
 			&i.MaxPoints,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const ownedQuiz = `-- name: OwnedQuiz :one
+SELECT a.id, a.class_id FROM assessments a
+JOIN classes c ON c.id = a.class_id AND c.org_id = a.org_id
+WHERE a.id = $1 AND a.org_id = $2 AND c.owner_id = $3 AND a.kind = 'quiz'
+`
+
+type OwnedQuizParams struct {
+	ID      uuid.UUID
+	OrgID   uuid.UUID
+	OwnerID uuid.UUID
+}
+
+type OwnedQuizRow struct {
+	ID      uuid.UUID
+	ClassID uuid.UUID
+}
+
+// Live progress (M3-T11): the quiz of a class the account owns (the socket's
+// attach checks it).
+func (q *Queries) OwnedQuiz(ctx context.Context, arg OwnedQuizParams) (OwnedQuizRow, error) {
+	row := q.db.QueryRow(ctx, ownedQuiz, arg.ID, arg.OrgID, arg.OwnerID)
+	var i OwnedQuizRow
+	err := row.Scan(&i.ID, &i.ClassID)
+	return i, err
+}
+
+const quizProgress = `-- name: QuizProgress :many
+SELECT m.id AS member_id, acc.display_name,
+       coalesce(e.extension_s, 0)::integer AS extension_s,
+       t.id AS attempt_id, t.attempt_no, t.state, t.started_at, t.deadline_at, t.submitted_at,
+       (SELECT count(*) FROM attempt_answers s WHERE s.attempt_id = t.id AND s.org_id = t.org_id AND s.answer <> 'null'::jsonb)::integer AS answered,
+       (SELECT count(*) FROM attempt_questions q WHERE q.attempt_id = t.id AND q.org_id = t.org_id)::integer AS questions,
+       (SELECT count(*) FROM attempts x WHERE x.assessment_id = $1 AND x.org_id = m.org_id AND x.member_id = m.id)::integer AS attempts_used
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+LEFT JOIN assessment_extensions e ON e.assessment_id = $1 AND e.org_id = m.org_id AND e.member_id = m.id
+LEFT JOIN attempts t ON t.org_id = m.org_id AND t.id = (
+  SELECT y.id FROM attempts y
+  WHERE y.assessment_id = $1 AND y.org_id = m.org_id AND y.member_id = m.id
+  ORDER BY (y.state = 'in_progress') DESC, y.attempt_no DESC
+  LIMIT 1)
+WHERE m.class_id = $2 AND m.org_id = $3 AND m.status = 'active'
+ORDER BY acc.display_name, m.id
+LIMIT 2000
+`
+
+type QuizProgressParams struct {
+	QuizID  uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type QuizProgressRow struct {
+	MemberID     uuid.UUID
+	DisplayName  string
+	ExtensionS   int32
+	AttemptID    *uuid.UUID
+	AttemptNo    *int32
+	State        *string
+	StartedAt    *time.Time
+	DeadlineAt   *time.Time
+	SubmittedAt  *time.Time
+	Answered     int32
+	Questions    int32
+	AttemptsUsed int32
+}
+
+// The class's active students and their latest attempt at the quiz (the one
+// in progress, else the last): its state, how many questions it has and
+// how many are answered; the student's extension.
+func (q *Queries) QuizProgress(ctx context.Context, arg QuizProgressParams) ([]QuizProgressRow, error) {
+	rows, err := q.db.Query(ctx, quizProgress, arg.QuizID, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []QuizProgressRow
+	for rows.Next() {
+		var i QuizProgressRow
+		if err := rows.Scan(
+			&i.MemberID,
+			&i.DisplayName,
+			&i.ExtensionS,
+			&i.AttemptID,
+			&i.AttemptNo,
+			&i.State,
+			&i.StartedAt,
+			&i.DeadlineAt,
+			&i.SubmittedAt,
+			&i.Answered,
+			&i.Questions,
+			&i.AttemptsUsed,
 		); err != nil {
 			return nil, err
 		}

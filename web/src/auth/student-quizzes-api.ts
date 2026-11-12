@@ -168,3 +168,11 @@ const off = events.on('attempt.scored', (_event, queryClient) => {
   })
 })
 import.meta.hot?.dispose(off)
+
+// Live (M3-T11): one of the student's attempts changed (its deadline: an
+// extension, a moved close, a close by hand): the quiz screen reads it again,
+// so its timer follows at once.
+const offUpdated = events.on('attempt.updated', (_event, queryClient) => {
+  void queryClient.invalidateQueries({ queryKey: ['me', 'attempts'] })
+})
+import.meta.hot?.dispose(offUpdated)

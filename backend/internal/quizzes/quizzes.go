@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jadliaissam/kourassa/backend/internal/attempts"
 	"github.com/jadliaissam/kourassa/backend/internal/audit"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
@@ -81,6 +82,9 @@ func Effective(state string, opens, closes *time.Time, now time.Time) string {
 type Service struct {
 	pool *pgxpool.Pool
 	now  func() time.Time
+	// pub pushes moved deadlines and extensions to the quizzes' staff
+	// channels (M3-T11); nil without a hub.
+	pub attempts.Publisher
 }
 
 // New returns a Service.
@@ -117,7 +121,15 @@ func (s *Service) run(act authz.Action, h handler) httpx.HandlerFunc {
 		}
 		scope := a.Scope()
 		scope.ReadOnly = !act.IsWrite()
-		return db.InTx(r.Context(), s.pool, scope, func(tx pgx.Tx) error { return h(w, r, a, dbq.New(tx)) })
+		var after []func()
+		r = r.WithContext(context.WithValue(r.Context(), afterKey{}, &after))
+		if err := db.InTx(r.Context(), s.pool, scope, func(tx pgx.Tx) error { return h(w, r, a, dbq.New(tx)) }); err != nil {
+			return err
+		}
+		for _, f := range after {
+			f()
+		}
+		return nil
 	}
 }
 
@@ -519,13 +531,14 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		}
 		meta := map[string]any{"changed": changed}
 		// A close moved: the students who already started follow it (M3-T06).
+		var moved []dbq.RecomputeAttemptDeadlinesRow
 		if !sameTime(closes, x.ClosesAt) {
-			n, err := q.RecomputeAttemptDeadlines(ctx, dbq.RecomputeAttemptDeadlinesParams{AssessmentID: qid, OrgID: c.OrgID})
+			moved, err = q.RecomputeAttemptDeadlines(ctx, dbq.RecomputeAttemptDeadlinesParams{AssessmentID: qid, OrgID: c.OrgID})
 			if err != nil {
 				return err
 			}
-			if n > 0 {
-				meta["attempts"] = n
+			if len(moved) > 0 {
+				meta["attempts"] = len(moved)
 			}
 		}
 		if err := audit.Org(ctx, q, a, c.OrgID, "quiz.updated", "assessment", qid, meta); err != nil {
@@ -537,6 +550,10 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 				return err
 			}
 		}
+		if err := tellStudents(ctx, q, moved); err != nil {
+			return err
+		}
+		s.pushMoved(ctx, qid, moved, nil)
 	}
 	return s.answer(w, r, a, q, c, qid, http.StatusOK)
 }
@@ -722,8 +739,9 @@ func (s *Service) transition(action string) handler {
 			return err
 		}
 		// Closed by hand: the attempts in progress end now, or after their extension.
+		var moved []dbq.RecomputeAttemptDeadlinesRow
 		if action == "close" {
-			if _, err := q.RecomputeAttemptDeadlines(ctx, dbq.RecomputeAttemptDeadlinesParams{AssessmentID: qid, OrgID: c.OrgID}); err != nil {
+			if moved, err = q.RecomputeAttemptDeadlines(ctx, dbq.RecomputeAttemptDeadlinesParams{AssessmentID: qid, OrgID: c.OrgID}); err != nil {
 				return err
 			}
 		}
@@ -745,6 +763,10 @@ func (s *Service) transition(action string) handler {
 				return err
 			}
 		}
+		if err := tellStudents(ctx, q, moved); err != nil {
+			return err
+		}
+		s.pushMoved(ctx, qid, moved, nil)
 		return s.answer(w, r, a, q, c, qid, http.StatusOK)
 	}
 }
@@ -782,7 +804,8 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 
 // setExtension answers PUT …/extensions/{memberId} {minutes}: 200 {quiz}.
 // minutes of extra time for one active student of the class, 1 to 480; 0
-// takes the extension away. Until the quiz is closed (409 quiz_locked).
+// takes the extension away. Until the quiz is closed (409 quiz_locked),
+// then only a longer one for a student whose attempt still runs (M3-T11).
 func (s *Service) setExtension(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	var in struct {
 		Minutes int32 `json:"minutes"`
@@ -809,8 +832,15 @@ func (s *Service) setExtension(w http.ResponseWriter, r *http.Request, a auth.Ac
 	if err != nil {
 		return noRows(err)
 	}
+	// Closed: only a student whose attempt still runs (on an extension) gets
+	// more time, on the spot (M3-T11); never less (it would cut them off).
 	if state := Effective(x.State, x.OpensAt, x.ClosesAt, s.now()); state == Closed {
-		return locked(state)
+		cur, err := q.RunningAttemptExtension(ctx, dbq.RunningAttemptExtensionParams{AssessmentID: qid, OrgID: c.OrgID, MemberID: mid, Now: s.now()})
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && in.Minutes*60 <= cur) {
+			return locked(state)
+		} else if err != nil {
+			return err
+		}
 	}
 	if in.Minutes == 0 {
 		if n, err := q.DeleteQuizExtension(ctx, dbq.DeleteQuizExtensionParams{AssessmentID: qid, OrgID: c.OrgID, MemberID: mid}); err != nil {
@@ -835,11 +865,17 @@ func (s *Service) setExtension(w http.ResponseWriter, r *http.Request, a auth.Ac
 	if err := q.SetAttemptExtension(ctx, dbq.SetAttemptExtensionParams{AssessmentID: qid, OrgID: c.OrgID, MemberID: mid, ExtensionS: in.Minutes * 60}); err != nil {
 		return err
 	}
-	if _, err := q.RecomputeAttemptDeadlines(ctx, dbq.RecomputeAttemptDeadlinesParams{AssessmentID: qid, OrgID: c.OrgID, MemberID: &mid}); err != nil {
+	moved, err := q.RecomputeAttemptDeadlines(ctx, dbq.RecomputeAttemptDeadlinesParams{AssessmentID: qid, OrgID: c.OrgID, MemberID: &mid})
+	if err != nil {
 		return err
 	}
 	if err := audit.Org(ctx, q, a, c.OrgID, "quiz.extension_set", "assessment", qid, map[string]any{"member": mid, "minutes": in.Minutes}); err != nil {
 		return err
 	}
+	if err := tellStudents(ctx, q, moved); err != nil {
+		return err
+	}
+	minutes := in.Minutes
+	s.pushMoved(ctx, qid, moved, &memberExtension{member: mid, minutes: minutes})
 	return s.answer(w, r, a, q, c, qid, http.StatusOK)
 }

@@ -148,7 +148,7 @@ SELECT d.id::uuid AS id, d.org_id::uuid AS org_id FROM app_due_attempts(@now::ti
 -- The attempts of a batch to score, locked; one a save holds is skipped
 -- (the next run takes it).
 -- name: LockAttemptsToScore :many
-SELECT t.id, t.deadline_at, t.assessment_id, m.account_id
+SELECT t.id, t.deadline_at, t.assessment_id, t.member_id, t.attempt_no, t.submitted_at, m.account_id
 FROM attempts t
 JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id
 WHERE t.id = ANY(@ids::uuid[]) AND t.org_id = @org_id
@@ -186,3 +186,39 @@ WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.account_id = @account_
 ORDER BY a.opens_at, a.id, t.attempt_no
 -- 10 attempts at most per quiz: 200 quizzes, never a quiz cut in two below that.
 LIMIT 2000;
+
+-- Live progress (M3-T11): the quiz of a class the account owns (the socket's
+-- attach checks it).
+-- name: OwnedQuiz :one
+SELECT a.id, a.class_id FROM assessments a
+JOIN classes c ON c.id = a.class_id AND c.org_id = a.org_id
+WHERE a.id = @id AND a.org_id = @org_id AND c.owner_id = @owner_id AND a.kind = 'quiz';
+
+-- The class's active students and their latest attempt at the quiz (the one
+-- in progress, else the last): its state, how many questions it has and
+-- how many are answered; the student's extension.
+-- name: QuizProgress :many
+SELECT m.id AS member_id, acc.display_name,
+       coalesce(e.extension_s, 0)::integer AS extension_s,
+       t.id AS attempt_id, t.attempt_no, t.state, t.started_at, t.deadline_at, t.submitted_at,
+       (SELECT count(*) FROM attempt_answers s WHERE s.attempt_id = t.id AND s.org_id = t.org_id AND s.answer <> 'null'::jsonb)::integer AS answered,
+       (SELECT count(*) FROM attempt_questions q WHERE q.attempt_id = t.id AND q.org_id = t.org_id)::integer AS questions,
+       (SELECT count(*) FROM attempts x WHERE x.assessment_id = @quiz_id AND x.org_id = m.org_id AND x.member_id = m.id)::integer AS attempts_used
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+LEFT JOIN assessment_extensions e ON e.assessment_id = @quiz_id AND e.org_id = m.org_id AND e.member_id = m.id
+LEFT JOIN attempts t ON t.org_id = m.org_id AND t.id = (
+  SELECT y.id FROM attempts y
+  WHERE y.assessment_id = @quiz_id AND y.org_id = m.org_id AND y.member_id = m.id
+  ORDER BY (y.state = 'in_progress') DESC, y.attempt_no DESC
+  LIMIT 1)
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
+ORDER BY acc.display_name, m.id
+LIMIT 2000;
+
+-- One attempt's row of the live progress, for the staff channel.
+-- name: AttemptProgress :one
+SELECT t.member_id, t.assessment_id, t.id AS attempt_id, t.attempt_no, t.state, t.started_at, t.deadline_at, t.submitted_at,
+       (SELECT count(*) FROM attempt_answers s WHERE s.attempt_id = t.id AND s.org_id = t.org_id AND s.answer <> 'null'::jsonb)::integer AS answered,
+       (SELECT count(*) FROM attempt_questions q WHERE q.attempt_id = t.id AND q.org_id = t.org_id)::integer AS questions
+FROM attempts t WHERE t.id = @id AND t.org_id = @org_id;

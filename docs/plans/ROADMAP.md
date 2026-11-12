@@ -988,11 +988,12 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept: the badge appears live when the window opens; it disappears at close.
 - **Done locally 2026-11-12** (rule 11). Spec `docs/specs/quizzes.md` (Open-quiz badges). Migration 00055. Decisions: the sweeper announces every 5 s (on the main sweeper; the auto-submit keeps its own); the badge's close is the student's own (extension included), and the list is read again at that time; the badge row is reserved on active class cards (no layout shift). Reviewed by a separate agent (blocking, fixed: a web test depending on the machine's time zone; should-fix applied: announcements re-checked at write time, no burst of old news at the migration, the class page lists a hand-closed quiz during an extension).
 
-**M3-T11 Live progress panel + on-the-spot extension** · Depends: T08
+✅ **M3-T11 Live progress panel + on-the-spot extension** · Depends: T08 — done locally 2026-11-12
 - Scope:
   - `assessment:{id}:staff` ephemeral channel: started, answered count, time left, submitted count per student.
   - Extend one student (writes the extension and recomputes `deadline_at`, may pass the close); audited.
 - Accept: the panel matches the DB after a reconnect (REST refetch); an extension past the close lets the student continue (test).
+- **Done locally 2026-11-12** (rule 11). Spec `docs/specs/attempts.md` (Live progress). No migration. Decisions: the channel carries each student's row (start, saves, submit, the sweeper's scoring, and the professor's moved deadlines and extensions), only after the commit; once the quiz is closed, only a longer extension for a student still answering (less would cut them off); the student's quiz screen follows a deadline change at once (`attempt.updated`). Reviewed by a separate agent (nothing blocking; should-fix applied: the professor's deadline changes and extensions reach the panel, rows merged only into their own quiz, an older attempt scored late no longer overwrites the current one, the sweeper's push carries the submit time, shortening an extension after the close refused, tests for each). Open risk: pushes are local to one API process (as attendance's).
 
 **M3-T12 Quiz import between classes** · Depends: T05
 - Scope:

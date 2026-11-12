@@ -26,6 +26,7 @@ import { membersQuery } from '../workspace/class-members-api'
 import { classQuery } from '../workspace/classes-api'
 import { gradingQuery, ROUNDINGS } from '../workspace/grading-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
+import { QuizProgress } from './QuizProgress'
 import { bankQuery, excerptText, numberOf, type QuestionKind } from '../workspace/questions-api'
 import {
   ATTEMPTS_MAX,
@@ -141,6 +142,7 @@ function Builder({ classId, courseId, quiz, readOnly }: { classId: string; cours
         </p>
       )}
       <div data-testid="quiz-sections" className="flex flex-col gap-6">
+        {(quiz.state === 'open' || quiz.state === 'closed') && <QuizProgress classId={classId} quiz={quiz} readOnly={readOnly} />}
         <Settings classId={classId} quiz={quiz} readOnly={readOnly} onDirty={setSettingsDirty} />
         <Questions classId={classId} courseId={courseId} quiz={quiz} editable={editable} onDirty={setQuestionsDirty} />
         {quiz.state !== 'closed' && !readOnly && <Extensions classId={classId} quiz={quiz} />}

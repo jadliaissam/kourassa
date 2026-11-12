@@ -7,6 +7,7 @@
 package attempts
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -71,6 +72,8 @@ type Service struct {
 	// for concurrent use (300 starts at once) and unpredictable.
 	seeded *rand.Rand
 	mu     sync.Mutex
+	// pub pushes the live progress to the staff channels (Socket); nil without a hub.
+	pub Publisher
 }
 
 // New returns a Service.
@@ -108,6 +111,17 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/me/classes/{id}/quizzes", authz.Student, s.run(authz.Read, s.list))
 	reg.Handle("POST /app/attempts/{id}/submit", authz.Student, s.run(authz.Update, s.submit))
 	reg.Handle("GET /app/me/classes/{id}/quiz-results", authz.Student, s.run(authz.Read, s.results))
+	reg.Handle("GET /app/classes/{id}/quizzes/{qid}/progress", authz.Professor, s.run(authz.Read, s.progress))
+}
+
+type afterKey struct{}
+
+// afterCommit runs f once the request's transaction commits (a push to the
+// staff channel must not tell of a change that rolled back).
+func afterCommit(ctx context.Context, f func()) {
+	if after, ok := ctx.Value(afterKey{}).(*[]func()); ok {
+		*after = append(*after, f)
+	}
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error
@@ -121,7 +135,15 @@ func (s *Service) run(act authz.Action, h handler) httpx.HandlerFunc {
 		if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, act); err != nil {
 			return err
 		}
-		return db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error { return h(w, r, a, dbq.New(tx)) })
+		var after []func()
+		r = r.WithContext(context.WithValue(r.Context(), afterKey{}, &after))
+		if err := db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error { return h(w, r, a, dbq.New(tx)) }); err != nil {
+			return err
+		}
+		for _, f := range after {
+			f()
+		}
+		return nil
 	}
 }
 
@@ -347,6 +369,9 @@ func (s *Service) start(w http.ResponseWriter, r *http.Request, a auth.Actor, q 
 		return err
 	}
 	if err := q.InsertAttemptQuestions(ctx, dbq.InsertAttemptQuestionsParams{AttemptID: id, OrgID: org, QuestionIds: ids, Points: points, Snapshots: snaps}); err != nil {
+		return err
+	}
+	if err := s.pushAfter(ctx, q, org, id); err != nil {
 		return err
 	}
 	return s.answer(w, r, a, q, id, http.StatusCreated)

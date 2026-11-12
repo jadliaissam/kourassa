@@ -89,9 +89,15 @@ func Points(sn []byte, points float64, answer []byte) (float64, error) {
 // through q (the caller's transaction); one another transaction holds is
 // skipped. It returns how many it scored.
 func scoreAttempts(ctx context.Context, q *dbq.Queries, org uuid.UUID, ids []uuid.UUID, now time.Time) (int, error) {
+	n, _, err := scoreLocked(ctx, q, org, ids, now)
+	return n, err
+}
+
+// scoreLocked is scoreAttempts, with the attempts it scored.
+func scoreLocked(ctx context.Context, q *dbq.Queries, org uuid.UUID, ids []uuid.UUID, now time.Time) (int, []dbq.LockAttemptsToScoreRow, error) {
 	locked, err := q.LockAttemptsToScore(ctx, dbq.LockAttemptsToScoreParams{Ids: ids, OrgID: org, Now: now})
 	if err != nil || len(locked) == 0 {
-		return 0, err
+		return 0, nil, err
 	}
 	got := make([]uuid.UUID, 0, len(locked))
 	for _, l := range locked {
@@ -99,11 +105,11 @@ func scoreAttempts(ctx context.Context, q *dbq.Queries, org uuid.UUID, ids []uui
 	}
 	qs, err := q.ScoringQuestions(ctx, dbq.ScoringQuestionsParams{Ids: got, OrgID: org})
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	as, err := q.ScoringAnswers(ctx, dbq.ScoringAnswersParams{Ids: got, OrgID: org})
 	if err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	type key struct{ attempt, question uuid.UUID }
 	answers := make(map[key][]byte, len(as))
@@ -114,7 +120,7 @@ func scoreAttempts(ctx context.Context, q *dbq.Queries, org uuid.UUID, ids []uui
 	for _, x := range qs {
 		p, err := Points(x.Snapshot, x.Points, answers[key{x.AttemptID, x.QuestionID}])
 		if err != nil {
-			return 0, err
+			return 0, nil, err
 		}
 		scores[x.AttemptID] += p
 	}
@@ -125,13 +131,13 @@ func scoreAttempts(ctx context.Context, q *dbq.Queries, org uuid.UUID, ids []uui
 		topics = append(topics, realtime.UserTopic(l.AccountID))
 	}
 	if err := q.ScoreAttempts(ctx, dbq.ScoreAttemptsParams{Ids: got, Scores: list, OrgID: org, Now: now}); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
 	// Last in the transaction (the topics' rows stay locked until the commit).
 	if err := realtime.EmitEach(ctx, q, topics, ScoredEvent, nil); err != nil {
-		return 0, err
+		return 0, nil, err
 	}
-	return len(got), nil
+	return len(got), locked, nil
 }
 
 // SubmitDue is the sweeper task: the attempts past their deadline are
@@ -186,13 +192,28 @@ func (s *Service) SubmitDue(ctx context.Context) error {
 // scoreIn scores ids in org's scope, in one transaction.
 func (s *Service) scoreIn(ctx context.Context, org uuid.UUID, ids []uuid.UUID, now time.Time) (int, error) {
 	n := 0
+	var done []dbq.LockAttemptsToScoreRow
 	err := db.InTx(ctx, s.pool, db.Scope{OrgID: org}, func(tx pgx.Tx) error {
 		var err error
-		n, err = scoreAttempts(ctx, dbq.New(tx), org, ids, now)
+		n, done, err = scoreLocked(ctx, dbq.New(tx), org, ids, now)
 		return err
 	})
 	if err != nil {
 		return 0, err
+	}
+	// The professors watching see each one scored (M3-T11).
+	// The submit time is the one ScoreAttempts keeps (least(now, deadline)
+	// for one still in progress).
+	for _, d := range done {
+		id, no, at := d.ID, d.AttemptNo, d.SubmittedAt
+		if at == nil {
+			t := d.DeadlineAt
+			if now.Before(t) {
+				t = now
+			}
+			at = &t
+		}
+		s.push(d.AssessmentID, Progress{MemberID: d.MemberID, AttemptID: &id, AttemptNo: &no, State: Scored, SubmittedAt: at})
 	}
 	return n, nil
 }
