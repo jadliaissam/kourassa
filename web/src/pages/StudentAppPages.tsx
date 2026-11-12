@@ -7,7 +7,7 @@ import { errorMessageKey } from '../api/messages'
 import { StudentShell } from '../app/StudentShell'
 import { myClassQuery, mySyllabusQuery } from '../auth/student-classes-api'
 import { myMaterialsQuery } from '../auth/student-materials-api'
-import { myQuizzesQuery } from '../auth/student-quizzes-api'
+import { myQuizzesQuery, myResultsQuery } from '../auth/student-quizzes-api'
 import { useI18n } from '../i18n/i18n-context'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
@@ -70,7 +70,8 @@ export function StudentClassPage() {
   const materials = useQuery({ ...myMaterialsQuery(classId), enabled: active })
   // The quizzes to take (M3-T07) come first: drawn with the rest, never pushing it down.
   const quizzes = useQuery({ ...myQuizzesQuery(classId), enabled: active })
-  const contentLoading = syllabus.isLoading || materials.isLoading || quizzes.isLoading
+  const results = useQuery({ ...myResultsQuery(classId), enabled: active })
+  const contentLoading = syllabus.isLoading || materials.isLoading || quizzes.isLoading || results.isLoading
   const back = (
     <Link data-testid="student-class-back" to="/home" className="inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg">
       <Icon testId="student-class-back-icon" name="arrowBack" className="size-4 rtl:-scale-x-100" />
@@ -120,7 +121,7 @@ export function StudentClassPage() {
                 <SkeletonText testId="student-class-content-loading" lines={4} />
               ) : (
                 <>
-                  <QuizzesCard classId={classId} data={quizzes} readOnly={cls.data.read_only} />
+                  <QuizzesCard classId={classId} data={quizzes} results={results} readOnly={cls.data.read_only} />
                   <SyllabusCard markdown={syllabus.data?.syllabus_md} />
                   <MaterialsCard classId={classId} data={materials} readOnly={cls.data.read_only} />
                 </>

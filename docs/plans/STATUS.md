@@ -114,7 +114,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M3-T04a | Two-decimal rounding (owner, Round 103) | done locally 2026-11-11 (not deployed; rule 11) |
 | M3-T07 | Student quiz UI | done locally 2026-11-11 (not deployed; rule 11) |
 | M3-T08 | Autosave over WS + resume + submit | done locally 2026-11-12 (not deployed; rule 11) |
-| M3-T09 | Scoring + batched auto-submit + results | todo |
+| M3-T09 | Scoring + batched auto-submit + results | done locally 2026-11-12 (not deployed; rule 11) |
 | M3-T10 | Open-quiz badges | todo |
 | M3-T11 | Live progress panel + on-the-spot extension | todo |
 | M3-T12 | Quiz import between classes | todo |

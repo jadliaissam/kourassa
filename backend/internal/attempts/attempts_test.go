@@ -67,6 +67,7 @@ type fixture struct {
 	w     *authztest.World
 	authn *auth.Service
 	now   *time.Time
+	att   *attempts.Service
 }
 
 func newFixture(t *testing.T) fixture {
@@ -80,6 +81,7 @@ func newFixture(t *testing.T) fixture {
 	clock := func() time.Time { return *f.now }
 	quizzes.New(api).WithClock(clock).Routes(reg)
 	att := attempts.New(api).WithClock(clock).WithSeed(7, 11)
+	f.att = att
 	att.Routes(reg)
 	// The answer saves come over the socket (M3-T08).
 	hub := realtime.New(api, authn, nil, realtime.Options{})

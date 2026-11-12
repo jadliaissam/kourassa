@@ -233,6 +233,10 @@ func (s *Service) submit(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		if err := q.SubmitAttempt(ctx, dbq.SubmitAttemptParams{ID: t.ID, OrgID: org, Now: now}); err != nil {
 			return err
 		}
+		// Scored at once (M3-T09); the row is this transaction's already.
+		if _, err := scoreAttempts(ctx, q, org, []uuid.UUID{t.ID}, now); err != nil {
+			return err
+		}
 	}
 	return s.answer(w, r, a, q, t.ID, http.StatusOK)
 }

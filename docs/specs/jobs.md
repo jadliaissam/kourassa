@@ -132,16 +132,16 @@ starts each task that is due:
 
 ### Connection budget
 
-The request pool (`DB_MAX_CONNS`, default 10, **minimum 6**, enforced by
+The request pool (`DB_MAX_CONNS`, default 10, **minimum 7**, enforced by
 config) is shared by requests, the worker and the sweeper tasks. Worst case at
 any instant besides requests: 2 worker claim/settle transactions (short; the
-claim commits before the handler runs, so a handler holds no connection) and 2
-sweeper task transactions. With the minimum of 6 that leaves at least 2
+claim commits before the handler runs, so a handler holds no connection) and 3
+sweeper task transactions (2 of the main sweeper, 1 of the quiz sweeper). With the minimum of 7 that leaves at least 2
 connections for requests, so `/healthz` (2 s database timeout) cannot be
 starved by background work. The sweeper's lock connections come from their own
-pool of 2, on top of `DB_MAX_CONNS`, and the stored-event listener holds one
+pool of 3, on top of `DB_MAX_CONNS`, and the stored-event listener holds one
 LISTEN connection (`docs/specs/realtime.md`). Total connections per API
-instance: `DB_MAX_CONNS + 3` (plus 2 for the startup owner pool, closed after
+instance: `DB_MAX_CONNS + 4` (plus 2 for the startup owner pool, closed after
 startup).
 
 Tasks registered now (`cmd/kourassa/background.go`):
@@ -152,6 +152,7 @@ Tasks registered now (`cmd/kourassa/background.go`):
 | `jobs.bury_expired` | 1 min | dead-letter jobs whose last attempt's lease expired |
 | `jobs.prune_dead` | 1 h | delete dead jobs older than 30 days |
 | `events.prune` | 1 h | delete stored events older than the 7-day replay window (`docs/specs/realtime.md`) |
+| `attempts.submit_due` | 1 s | submit and score quiz attempts at their deadline (`docs/specs/attempts.md`); runs on a sweeper of its own (one slot), so long tasks never delay it |
 | `ws.dedupe_prune` | 1 h | delete WebSocket dedupe acks older than 24 h (`docs/specs/realtime.md`) |
 
 Later tasks (ROADMAP: attendance auto-close,

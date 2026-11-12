@@ -237,7 +237,7 @@ func TestSubmit(t *testing.T) {
 	*f.now = at(9, 31)
 	rec := f.do("POST", submit, fmt.Sprintf(`{"revs":{%q:2}}`, q.QuestionID), w.StudentAC)
 	b := attempt(t, rec)
-	if rec.Code != http.StatusOK || b.State != attempts.Submitted || b.SubmittedAt == nil || !b.SubmittedAt.Equal(at(9, 31)) || len(b.Answers) != 0 {
+	if rec.Code != http.StatusOK || b.State != attempts.Scored || b.SubmittedAt == nil || !b.SubmittedAt.Equal(at(9, 31)) || len(b.Answers) != 0 {
 		t.Fatalf("submit: %d %s", rec.Code, rec.Body)
 	}
 	// Twice: the same attempt, as it is.
@@ -259,7 +259,7 @@ func TestSubmit(t *testing.T) {
 	c := attempt(t, f.do("POST", x.start, "", w.StudentAC))
 	*f.now = at(10, 5)
 	rec = f.do("POST", "/app/attempts/"+c.ID.String()+"/submit", fmt.Sprintf(`{"revs":{%q:5}}`, c.Questions[0].QuestionID), w.StudentAC)
-	if d := attempt(t, rec); rec.Code != http.StatusOK || d.State != attempts.Submitted || !d.SubmittedAt.Equal(c.DeadlineAt) {
+	if d := attempt(t, rec); rec.Code != http.StatusOK || d.State != attempts.Scored || !d.SubmittedAt.Equal(c.DeadlineAt) {
 		t.Errorf("late submit: %d %s", rec.Code, rec.Body)
 	}
 }

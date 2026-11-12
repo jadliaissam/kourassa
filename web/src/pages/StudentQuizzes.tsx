@@ -5,7 +5,7 @@ import { useMutation, useQueryClient, type UseQueryResult } from '@tanstack/reac
 import { useNavigate } from '@tanstack/react-router'
 import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
-import { startAttempt, TAKE_ERRORS, type MyQuiz } from '../auth/student-quizzes-api'
+import { startAttempt, TAKE_ERRORS, type MyQuiz, type QuizResult } from '../auth/student-quizzes-api'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
 import { Badge } from '../ui/Badge'
@@ -14,21 +14,35 @@ import { Icon } from '../ui/Icon'
 
 
 /** The quizzes card; nothing while the class has none to take. */
-export function QuizzesCard({ classId, data, readOnly }: { classId: string; data: UseQueryResult<{ quizzes: MyQuiz[] }>; readOnly: boolean }) {
+export function QuizzesCard({
+  classId,
+  data,
+  results,
+  readOnly,
+}: {
+  classId: string
+  data: UseQueryResult<{ quizzes: MyQuiz[] }>
+  results: UseQueryResult<QuizResult[]>
+  readOnly: boolean
+}) {
   const { t } = useI18n()
   if (data.isError) return <FormError testId="student-quizzes-error" message={t(errorMessageKey(data.error))} />
   const list = data.data?.quizzes ?? []
-  if (list.length === 0) return null
+  const done = results.data ?? []
+  if (list.length === 0 && done.length === 0) return null
   return (
     <section data-testid="student-quizzes" aria-labelledby="student-quizzes-title" className="mb-4 rounded-2xl border border-border bg-surface shadow-sm">
       <h2 id="student-quizzes-title" data-testid="student-quizzes-title" className="border-b border-border px-4 py-3 font-semibold">
         {t('take.title')}
       </h2>
-      <ul data-testid="student-quizzes-list" className="divide-y divide-border">
-        {list.map((q) => (
-          <QuizRow key={q.id} classId={classId} quiz={q} readOnly={readOnly} />
-        ))}
-      </ul>
+      {list.length > 0 && (
+        <ul data-testid="student-quizzes-list" className="divide-y divide-border">
+          {list.map((q) => (
+            <QuizRow key={q.id} classId={classId} quiz={q} readOnly={readOnly} />
+          ))}
+        </ul>
+      )}
+      {done.length > 0 && <Results results={done} />}
     </section>
   )
 }
@@ -79,5 +93,41 @@ function QuizRow({ classId, quiz, readOnly }: { classId: string; quiz: MyQuiz; r
         </Button>
       )}
     </li>
+  )
+}
+
+/** The quizzes taken: the score on 20 once the class releases grades; nothing else. */
+function Results({ results }: { results: QuizResult[] }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  return (
+    <div data-testid="student-results" className="border-t border-border">
+      <h3 data-testid="student-results-title" className="px-4 pt-3 text-sm font-semibold text-fg-muted">
+        {t('take.results')}
+      </h3>
+      <ul data-testid="student-results-list" className="divide-y divide-border">
+        {results.map((r) => (
+          <li key={r.quiz_id} data-testid={`student-result-${r.quiz_id}`} className="flex items-center gap-3 px-4 py-3">
+            <div data-testid={`student-result-${r.quiz_id}-info`} className="flex min-w-0 flex-1 flex-col">
+              <span data-testid={`student-result-${r.quiz_id}-title`} dir="auto" className="font-medium">
+                {r.title}
+              </span>
+              <span data-testid={`student-result-${r.quiz_id}-attempts`} className="text-sm text-fg-muted">
+                {t('take.resultAttempts', { count: r.attempts })}
+              </span>
+            </div>
+            {r.released && r.score !== null ? (
+              <span data-testid={`student-result-${r.quiz_id}-score`} dir="ltr" className="text-lg font-semibold tabular-nums">
+                {t('take.score', { score: fmt.number(r.score, { maximumFractionDigits: 2 }), scale: fmt.number(r.scale) })}
+              </span>
+            ) : (
+              <Badge testId={`student-result-${r.quiz_id}-pending`} tone="neutral">
+                {t('take.notReleased')}
+              </Badge>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
   )
 }

@@ -89,7 +89,7 @@ worker takes it over, at the price of a possible duplicate email. The HTTP
 drain still allows up to 15 s for slow requests, so the effective limit on a
 slow deploy is the container's stop timeout.
 
-`DB_MAX_CONNS` must be at least 6 (the API refuses lower values); the worker
+`DB_MAX_CONNS` must be at least 7 (the API refuses lower values; 6 before M3-T09); the worker
 and the sweeper share that pool with requests.
 
 ## Watching the queue

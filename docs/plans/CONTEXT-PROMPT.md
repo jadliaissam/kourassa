@@ -151,7 +151,7 @@ Kourassa is a **multi-tenant academic workspace for university professors in Mor
 - The post-deploy e2e catches real bugs. In M1-T18 it exposed a race in M1-T07b's preferences sync (an older save's response restored older values on a slow network), which was fixed in a hotfix PR (#84).
 - The first SMTP deploy crash-looped because of a lone `SMTP_USERNAME` env. The old API kept serving, because the deploy waits for `/revision.txt`. SMTP settings are now validated only when `MAILER=smtp`.
 - When you change CapRover env, read the full app definition, change only the keys you need, send it back, and check that the deploy token and the other vars are unchanged.
-- `DB_MAX_CONNS` must be ≥ 6, because the sweeper locks use their own 2-connection pool.
+- `DB_MAX_CONNS` must be ≥ 7 (6 before M3-T09), because the sweeper locks use their own 3-connection pool and the quiz auto-submit has its own slot.
 - Pre-existing racy tests surface on main CI. Fix them in a separate small PR (as was done for the sweeper test in PR #35).
 
 **Security and correctness (recurring review findings; check these on every task)**

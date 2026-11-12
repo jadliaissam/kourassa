@@ -232,6 +232,41 @@ func (q *Queries) CreateAttempt(ctx context.Context, arg CreateAttemptParams) er
 	return err
 }
 
+const dueAttempts = `-- name: DueAttempts :many
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id FROM app_due_attempts($1::timestamptz, $2::integer) AS d (id, org_id)
+`
+
+type DueAttemptsParams struct {
+	Now time.Time
+	Lim int32
+}
+
+type DueAttemptsRow struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// scope-exempt: the sweeper's lookup across orgs (a definer returning ids and orgs only).
+func (q *Queries) DueAttempts(ctx context.Context, arg DueAttemptsParams) ([]DueAttemptsRow, error) {
+	rows, err := q.db.Query(ctx, dueAttempts, arg.Now, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DueAttemptsRow
+	for rows.Next() {
+		var i DueAttemptsRow
+		if err := rows.Scan(&i.ID, &i.OrgID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getMyAttempt = `-- name: GetMyAttempt :one
 SELECT t.id, t.class_id, t.assessment_id, t.attempt_no, t.started_at, t.deadline_at, t.state, t.submitted_at, t.device_log,
        a.title, a.navigation, a.max_attempts
@@ -338,6 +373,56 @@ SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
 func (q *Queries) LockAttemptStart(ctx context.Context, lockKey string) error {
 	_, err := q.db.Exec(ctx, lockAttemptStart, lockKey)
 	return err
+}
+
+const lockAttemptsToScore = `-- name: LockAttemptsToScore :many
+SELECT t.id, t.deadline_at, t.assessment_id, m.account_id
+FROM attempts t
+JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id
+WHERE t.id = ANY($1::uuid[]) AND t.org_id = $2
+  AND ((t.state = 'in_progress' AND t.deadline_at <= $3) OR t.state = 'submitted')
+ORDER BY t.id
+FOR UPDATE OF t SKIP LOCKED
+`
+
+type LockAttemptsToScoreParams struct {
+	Ids   []uuid.UUID
+	OrgID uuid.UUID
+	Now   time.Time
+}
+
+type LockAttemptsToScoreRow struct {
+	ID           uuid.UUID
+	DeadlineAt   time.Time
+	AssessmentID uuid.UUID
+	AccountID    uuid.UUID
+}
+
+// The attempts of a batch to score, locked; one a save holds is skipped
+// (the next run takes it).
+func (q *Queries) LockAttemptsToScore(ctx context.Context, arg LockAttemptsToScoreParams) ([]LockAttemptsToScoreRow, error) {
+	rows, err := q.db.Query(ctx, lockAttemptsToScore, arg.Ids, arg.OrgID, arg.Now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockAttemptsToScoreRow
+	for rows.Next() {
+		var i LockAttemptsToScoreRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.DeadlineAt,
+			&i.AssessmentID,
+			&i.AccountID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const lockMyAttempt = `-- name: LockMyAttempt :one
@@ -505,6 +590,71 @@ func (q *Queries) MyClassQuizzes(ctx context.Context, arg MyClassQuizzesParams) 
 	return items, nil
 }
 
+const myQuizResults = `-- name: MyQuizResults :many
+SELECT a.id AS quiz_id, a.title, a.scoring_policy, a.score_rounding::float8 AS score_rounding, c.grade_release,
+       t.attempt_no, t.score::float8 AS score, t.submitted_at,
+       (SELECT coalesce(sum(q.points), 0) FROM attempt_questions q WHERE q.attempt_id = t.id AND q.org_id = t.org_id)::float8 AS max_points
+FROM class_members m
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
+JOIN assessments a ON a.class_id = m.class_id AND a.org_id = m.org_id AND a.kind = 'quiz'
+JOIN attempts t ON t.assessment_id = a.id AND t.org_id = a.org_id AND t.member_id = m.id AND t.state = 'scored'
+WHERE m.class_id = $1 AND m.org_id = $2 AND m.account_id = $3 AND m.status = 'active'
+ORDER BY a.opens_at, a.id, t.attempt_no
+LIMIT 2000
+`
+
+type MyQuizResultsParams struct {
+	ClassID   uuid.UUID
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+}
+
+type MyQuizResultsRow struct {
+	QuizID        uuid.UUID
+	Title         string
+	ScoringPolicy string
+	ScoreRounding float64
+	GradeRelease  string
+	AttemptNo     int32
+	Score         float64
+	SubmittedAt   *time.Time
+	MaxPoints     float64
+}
+
+// A student's results in a class (M3-T09): per quiz with a scored attempt,
+// each scored attempt's points over its own total, in order; the class's
+// release mode and the quiz's policy and rounding.
+// 10 attempts at most per quiz: 200 quizzes, never a quiz cut in two below that.
+func (q *Queries) MyQuizResults(ctx context.Context, arg MyQuizResultsParams) ([]MyQuizResultsRow, error) {
+	rows, err := q.db.Query(ctx, myQuizResults, arg.ClassID, arg.OrgID, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MyQuizResultsRow
+	for rows.Next() {
+		var i MyQuizResultsRow
+		if err := rows.Scan(
+			&i.QuizID,
+			&i.Title,
+			&i.ScoringPolicy,
+			&i.ScoreRounding,
+			&i.GradeRelease,
+			&i.AttemptNo,
+			&i.Score,
+			&i.SubmittedAt,
+			&i.MaxPoints,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const saveAnswer = `-- name: SaveAnswer :one
 WITH up AS (
   INSERT INTO attempt_answers (attempt_id, org_id, question_id, rev, answer, saved_at)
@@ -543,6 +693,109 @@ func (q *Queries) SaveAnswer(ctx context.Context, arg SaveAnswerParams) (int64, 
 	var rev int64
 	err := row.Scan(&rev)
 	return rev, err
+}
+
+const scoreAttempts = `-- name: ScoreAttempts :exec
+UPDATE attempts t SET state = 'scored', submitted_at = coalesce(t.submitted_at, least($1::timestamptz, t.deadline_at)), score = x.score::numeric(7,2)
+FROM (SELECT i.id, p.score FROM unnest($3::uuid[]) WITH ORDINALITY AS i (id, ord)
+      JOIN unnest($4::float8[]) WITH ORDINALITY AS p (score, ord) ON p.ord = i.ord) AS x
+WHERE t.id = x.id AND t.org_id = $2 AND t.state IN ('in_progress', 'submitted')
+`
+
+type ScoreAttemptsParams struct {
+	Now    time.Time
+	OrgID  uuid.UUID
+	Ids    []uuid.UUID
+	Scores []float64
+}
+
+// A scored attempt: submitted (at its deadline when it ran out) with its points.
+func (q *Queries) ScoreAttempts(ctx context.Context, arg ScoreAttemptsParams) error {
+	_, err := q.db.Exec(ctx, scoreAttempts,
+		arg.Now,
+		arg.OrgID,
+		arg.Ids,
+		arg.Scores,
+	)
+	return err
+}
+
+const scoringAnswers = `-- name: ScoringAnswers :many
+SELECT attempt_id, question_id, answer FROM attempt_answers
+WHERE attempt_id = ANY($1::uuid[]) AND org_id = $2
+`
+
+type ScoringAnswersParams struct {
+	Ids   []uuid.UUID
+	OrgID uuid.UUID
+}
+
+type ScoringAnswersRow struct {
+	AttemptID  uuid.UUID
+	QuestionID uuid.UUID
+	Answer     []byte
+}
+
+func (q *Queries) ScoringAnswers(ctx context.Context, arg ScoringAnswersParams) ([]ScoringAnswersRow, error) {
+	rows, err := q.db.Query(ctx, scoringAnswers, arg.Ids, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ScoringAnswersRow
+	for rows.Next() {
+		var i ScoringAnswersRow
+		if err := rows.Scan(&i.AttemptID, &i.QuestionID, &i.Answer); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const scoringQuestions = `-- name: ScoringQuestions :many
+SELECT attempt_id, question_id, points::float8 AS points, snapshot FROM attempt_questions
+WHERE attempt_id = ANY($1::uuid[]) AND org_id = $2
+`
+
+type ScoringQuestionsParams struct {
+	Ids   []uuid.UUID
+	OrgID uuid.UUID
+}
+
+type ScoringQuestionsRow struct {
+	AttemptID  uuid.UUID
+	QuestionID uuid.UUID
+	Points     float64
+	Snapshot   []byte
+}
+
+func (q *Queries) ScoringQuestions(ctx context.Context, arg ScoringQuestionsParams) ([]ScoringQuestionsRow, error) {
+	rows, err := q.db.Query(ctx, scoringQuestions, arg.Ids, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ScoringQuestionsRow
+	for rows.Next() {
+		var i ScoringQuestionsRow
+		if err := rows.Scan(
+			&i.AttemptID,
+			&i.QuestionID,
+			&i.Points,
+			&i.Snapshot,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setAttemptDeviceLog = `-- name: SetAttemptDeviceLog :exec
