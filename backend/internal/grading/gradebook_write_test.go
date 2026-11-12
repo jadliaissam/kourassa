@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/grading"
 )
 
@@ -196,6 +197,10 @@ func TestGradeEntry(t *testing.T) {
 	}
 	if v.Column.ID != col || v.Column.Graded != 1 || !same(v.Column.Mean, 15) {
 		t.Fatalf("the column: %+v", v.Column)
+	}
+	// The answer names the columns its cells are positional by.
+	if len(v.ColumnIDs) != 2 || v.ColumnIDs[0] != col || v.ColumnIDs[1] != quiz || len(v.Student.Cells) != 2 {
+		t.Fatalf("column ids: %v", v.ColumnIDs)
 	}
 	v = cellOf(t, f.do("PUT", f.gradePath(col, bilal), `{"value": 12.25}`, w.ProfA))
 	if v.Column.Graded != 2 || !same(v.Column.Mean, (15+6.125)/2) || !same(v.Student.Cells[0].Points, 12.25) {
@@ -460,3 +465,50 @@ func TestGradebookGroups(t *testing.T) {
 		t.Errorf("no group is an empty list: %s", raw.Students[1].GroupIDs)
 	}
 }
+
+// TestManualColumnSideEffects: what a manual column must not do elsewhere.
+func TestManualColumnSideEffects(t *testing.T) {
+	f := newBookFixture(t)
+	w := f.w
+	ctx := context.Background()
+	amina, gone := f.member(t, "Amina", "active"), f.member(t, "Dina", "active")
+	col := bookOf(t, f.do("POST", f.cols(), `{"title": "Examen", "max_points": 40}`, w.ProfA), http.StatusCreated).Columns[0].ID
+
+	// It holds no question: the class's course link stays free (a quiz fixes it).
+	q := dbq.New(f.owner)
+	used, err := q.ClassHasAssessments(ctx, dbq.ClassHasAssessmentsParams{ClassID: f.class, OrgID: f.org})
+	if err != nil || used {
+		t.Errorf("a manual column fixed the class's course: %v %v", used, err)
+	}
+	f.quiz(t, nil, "draft", "best", 0, f.now)
+	if used, err = q.ClassHasAssessments(ctx, dbq.ClassHasAssessmentsParams{ClassID: f.class, OrgID: f.org}); err != nil || !used {
+		t.Errorf("a quiz did not fix the class's course: %v %v", used, err)
+	}
+
+	// A member removed with a high grade (and a high override) is not
+	// listed and cannot be changed: their entries do not hold the column's
+	// points. An active student's do.
+	cellOf(t, f.do("PUT", f.gradePath(col, gone), `{"value": 38}`, w.ProfA))
+	cellOf(t, f.do("PUT", f.gradePath(col, amina), `{"value": 20}`, w.ProfA))
+	lower := func(points int) *httptest.ResponseRecorder {
+		return f.do("PUT", f.cols()+"/"+col.String(), fmt.Sprintf(`{"title": "Examen", "max_points": %d}`, points), w.ProfA)
+	}
+	if rec := lower(30); rec.Code != http.StatusConflict || errCode(rec) != "grades_above_max" {
+		t.Fatalf("an active student's 38 / 40 under 30: %d %s", rec.Code, rec.Body)
+	}
+	f.override(t, col, gone, ptr(39), "r")
+	f.exec(t, `UPDATE class_members SET status = 'removed' WHERE id = $1`, gone)
+	if rec := lower(30); rec.Code != http.StatusOK {
+		t.Fatalf("a removed member's grade held the column: %d %s", rec.Code, rec.Body)
+	}
+	if rec := lower(19); rec.Code != http.StatusConflict || errCode(rec) != "grades_above_max" {
+		t.Errorf("under the active student's 20: %d %s", rec.Code, rec.Body)
+	}
+	// An active student's override holds it too.
+	cellOf(t, f.do("PUT", f.overridePath(col, amina), `{"value": 28, "reason": "r"}`, w.ProfA))
+	if rec := lower(25); rec.Code != http.StatusConflict {
+		t.Errorf("under an override of 28: %d %s", rec.Code, rec.Body)
+	}
+}
+
+func ptr(v float64) *float64 { return &v }

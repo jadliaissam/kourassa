@@ -65,7 +65,7 @@ func (q *Queries) AnnounceQuizWindow(ctx context.Context, arg AnnounceQuizWindow
 }
 
 const classHasAssessments = `-- name: ClassHasAssessments :one
-SELECT EXISTS (SELECT 1 FROM assessments WHERE class_id = $1 AND org_id = $2)
+SELECT EXISTS (SELECT 1 FROM assessments WHERE class_id = $1 AND org_id = $2 AND kind = 'quiz')
 `
 
 type ClassHasAssessmentsParams struct {
@@ -73,7 +73,9 @@ type ClassHasAssessmentsParams struct {
 	OrgID   uuid.UUID
 }
 
-// Whether the class has any assessment (its course link is then fixed).
+// Whether the class has a quiz (its course link is then fixed: quizzes are
+// built from the course's bank). A manual column of the gradebook holds no
+// question and fixes nothing.
 func (q *Queries) ClassHasAssessments(ctx context.Context, arg ClassHasAssessmentsParams) (bool, error) {
 	row := q.db.QueryRow(ctx, classHasAssessments, arg.ClassID, arg.OrgID)
 	var exists bool

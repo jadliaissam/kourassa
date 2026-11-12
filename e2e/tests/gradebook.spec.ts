@@ -4,7 +4,7 @@ import { ensureOrg, ensureSemester, findMail, invite, mailDir, requireAdminEnv, 
 test.beforeAll(requireAdminEnv)
 
 // M3-T14's acceptance: grades are entered with the keyboard only, and an
-// override shows its marker and its audit entry. A professor's class with
+// override shows its marker and its audit entry. M3-T15: a rattrapage column. A professor's class with
 // two students (signed up from the join link: mail catcher) and a published
 // quiz, built through the API; the grid is used in the browser.
 
@@ -119,16 +119,38 @@ test('a professor types grades with the keyboard and overrides a quiz cell; the 
   await expect(prof.getByTestId(`gradebook-final-${members[1]}`)).toHaveText('11,13')
   await expect(prof.getByTestId('gradebook-active-override')).toContainText('Passé sur papier')
 
+  // M3-T15: the exam's rattrapage column, right after it. 15 / 20 for the
+  // student who failed the exam (6,25): best of two, the exam counts 15.
+  await prof.getByTestId('gradebook-add-column').click()
+  await prof.getByTestId('gradebook-column-replaces').selectOption(col)
+  await expect(prof.getByTestId('gradebook-column-category')).toHaveCount(0)
+  await prof.getByTestId('gradebook-column-title').fill('Rattrapage')
+  await prof.getByTestId('gradebook-column-save').click()
+  const rattHead = prof.locator('[data-testid^="gradebook-col-"][data-rattrapage="true"]')
+  await expect(rattHead).toContainText('Rattrapage')
+  const ratt = (await rattHead.getAttribute('data-testid'))!.replace('gradebook-col-', '')
+  await cell(1, col).focus()
+  await prof.keyboard.press('ArrowRight')
+  await expect(cell(1, ratt)).toBeFocused()
+  await prof.keyboard.type('15')
+  await prof.keyboard.press('Enter')
+  await expect(prof.getByTestId(`gradebook-cell-${members[1]}-${col}-counts`)).toHaveText('15/20')
+  await expect(prof.getByTestId(`gradebook-cell-${members[1]}-${col}-value`)).toHaveText('12,5')
+  // (16 + 15) / 2; the other student, without a rattrapage grade, keeps 15.
+  await expect(prof.getByTestId(`gradebook-final-${members[1]}`)).toHaveText('15,5')
+  await expect(prof.getByTestId(`gradebook-final-${members[0]}`)).toHaveText('15')
+
   // Kept after a reload, and in the institution's audit log.
   await prof.reload()
   await expect(cell(1, quiz.id)).toHaveAttribute('data-overridden', 'true')
   await expect(prof.getByTestId(`gradebook-cell-${members[0]}-${col}-value`)).toHaveText('30')
+  await expect(prof.getByTestId(`gradebook-cell-${members[1]}-${col}-counts`)).toHaveText('15/20')
   await page.goto('/admin/audit')
   await page.getByTestId('audit-action').selectOption('gradebook.')
   await page.getByTestId('audit-apply').click()
   await expect(page.locator('[data-testid^="audit-row-action-"]', { hasText: 'gradebook.override_set' }).first()).toBeVisible()
   // Its details name the class and the cell by their IDs (shortened), not the grade or the reason.
-  const details = page.locator('[data-testid^="audit-row-meta-"]', { hasText: `class:${cls.id.slice(0, 8)}` }).first()
-  await expect(details).toContainText('excused=false')
+  const details = page.locator('[data-testid^="audit-row-meta-"]', { hasText: 'excused=false' }).first()
+  await expect(details).toContainText(`class:${cls.id.slice(0, 8)}`)
   await expect(details).not.toContainText('Passé sur papier')
 })

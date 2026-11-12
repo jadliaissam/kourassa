@@ -31,8 +31,8 @@ interface Override {
 function backend({ students = 3, archived = false, quiz = {} as Record<string, number>, missing = [] as string[], groups = false } = {}) {
   const names = Array.from({ length: students }, (_, i) => ({ member_id: `m${i + 1}`, name: `Étudiant ${String(i + 1).padStart(2, '0')}`, group_ids: groups && i % 2 === 0 ? ['g-td1'] : [] }))
   let columns: Omit<BookColumn, 'graded' | 'mean'>[] = [
-    { id: 'q1', kind: 'quiz', title: 'Quiz 1', category_id: 'cat', max_points: 10, state: 'closed', closes_at: '2026-11-01T10:00:00Z' },
-    { id: 'x1', kind: 'manual', title: 'Examen écrit', category_id: 'cat', max_points: 40, state: 'open', closes_at: null },
+    { id: 'q1', kind: 'quiz', title: 'Quiz 1', category_id: 'cat', replaces_id: null, max_points: 10, state: 'closed', closes_at: '2026-11-01T10:00:00Z' },
+    { id: 'x1', kind: 'manual', title: 'Examen écrit', category_id: 'cat', replaces_id: null, max_points: 40, state: 'open', closes_at: null },
   ]
   const grades = new Map<string, number>()
   const overrides = new Map<string, Override>()
@@ -54,10 +54,15 @@ function backend({ students = 3, archived = false, quiz = {} as Record<string, n
       ? { status: 'graded', value: (v / c.max_points) * 20, points: v, overridden: true, reason: o.reason, ...raw }
       : { status: 'graded', value: v, overridden: true, reason: o.reason, ...raw }
   }
+  // A rattrapage grade: the replaced column counts for the better of the two (the class's rule here).
   const row = (s: (typeof names)[number]): BookStudent => {
     const cells = columns.map((c) => cell(c, s.member_id))
-    const counted = cells.filter((c, j) => columns[j]!.category_id === 'cat' && (c.status === 'graded' || c.status === 'missing'))
-    const final = counted.length ? counted.reduce((sum, c) => sum + (c.value ?? 0), 0) / counted.length : null
+    columns.forEach((c, j) => {
+      const r = columns.findIndex((x) => x.replaces_id === c.id)
+      if (r >= 0 && cells[r]!.status === 'graded') cells[j] = { ...cells[j]!, counts: Math.max(cells[j]!.value ?? 0, cells[r]!.value ?? 0) }
+    })
+    const counted = cells.filter((c, j) => columns[j]!.category_id === 'cat' && !columns[j]!.replaces_id && (c.counts !== undefined || c.status === 'graded' || c.status === 'missing'))
+    const final = counted.length ? counted.reduce((sum, c) => sum + (c.counts ?? c.value ?? 0), 0) / counted.length : null
     return { ...s, cells, averages: [final], final, final_rounded: final === null ? null : Math.round(final * 100) / 100, passed: final === null ? null : final >= 10 }
   }
   const col = (c: (typeof columns)[number]): BookColumn => {
@@ -75,7 +80,7 @@ function backend({ students = 3, archived = false, quiz = {} as Record<string, n
     const p = url.pathname.split('/')
     return { c: columns.find((x) => x.id === p[6])!, m: p[8]! }
   }
-  const answer = (c: (typeof columns)[number], m: string) => json(200, { student: row(names.find((s) => s.member_id === m)!), column: col(c) })
+  const answer = (c: (typeof columns)[number], m: string) => json(200, { student: row(names.find((s) => s.member_id === m)!), column: col(c), column_ids: columns.map((x) => x.id) })
   const api = fakeApi({
     account: PROF,
     routes: {
@@ -85,8 +90,13 @@ function backend({ students = 3, archived = false, quiz = {} as Record<string, n
       'GET /app/classes/k/grading': () => json(200, { rules: RULES, categories: [{ id: 'cat', name: 'Examens', weight: 1, share: 1, position: 0, updated_at: '' }] }),
       'GET /app/classes/k/gradebook': () => json(200, book()),
       'POST /app/classes/k/gradebook/columns': (init) => {
-        const b = JSON.parse(String(init!.body)) as { title: string; category_id: string | null; max_points: number; closes_at: string | null }
-        columns.push({ id: `x${++n}`, kind: 'manual', state: 'open', ...b })
+        const b = JSON.parse(String(init!.body)) as { title: string; category_id: string | null; max_points: number; closes_at: string | null; replaces_id?: string }
+        if (b.replaces_id && columns.some((c) => c.replaces_id === b.replaces_id)) return apiError(409, 'rattrapage_exists')
+        const made = { id: `x${++n}`, kind: 'manual' as const, state: 'open' as const, ...b, replaces_id: b.replaces_id ?? null }
+        // As the server lists it: right after the column it replaces, under its category.
+        const at = columns.findIndex((c) => c.id === b.replaces_id)
+        if (at >= 0) columns.splice(at + 1, 0, { ...made, category_id: columns[at]!.category_id })
+        else columns.push(made)
         return json(201, book())
       },
       'PUT /app/classes/k/gradebook/columns/*': (init, url) => {
@@ -95,6 +105,7 @@ function backend({ students = 3, archived = false, quiz = {} as Record<string, n
         return json(200, book())
       },
       'DELETE /app/classes/k/gradebook/columns/*': (_init, url) => {
+        if (columns.some((c) => c.replaces_id === url.pathname.split('/').pop())) return apiError(409, 'has_rattrapage')
         columns = columns.filter((c) => c.id !== url.pathname.split('/').pop())
         return json(200, book())
       },
@@ -227,6 +238,28 @@ test('a refused grade is told and the cell goes back to what is stored', async (
   key('Enter')
   expect(await screen.findByText(/lecture seule/i)).toBeInTheDocument()
   await waitFor(() => expect(screen.getByTestId(`${cellId('m1', 'x1')}-value`)).toHaveTextContent(''))
+})
+
+test('an answer computed over other columns than the ones shown is not placed: the gradebook is read again', async () => {
+  const api = backend()
+  renderApp('/workspace/org-a/classes/k?tab=grades')
+  ;(await screen.findByTestId(cellId('m1', 'x1'))).focus()
+  const reads = () => api.calls('GET /app/classes/k/gradebook').length
+  const before = reads()
+  // A column was added elsewhere: the server's line has one more cell.
+  const impl = api.fetchMock.getMockImplementation()!
+  api.fetchMock.mockImplementation(async (input, init) => {
+    const res = await impl(input, init)
+    if (init?.method !== 'PUT') return res
+    const a = (await res.json()) as { student: { cells: unknown[] }; column: unknown; column_ids: string[] }
+    return json(200, { ...a, student: { ...a.student, cells: [...a.student.cells, { status: 'pending', value: null }] }, column_ids: [...a.column_ids, 'elsewhere'] })
+  })
+  key('8')
+  await screen.findByTestId(`${cellId('m1', 'x1')}-input`)
+  key('Enter')
+  await waitFor(() => expect(reads()).toBe(before + 1))
+  // The read brings the saved grade.
+  await waitFor(() => expect(screen.getByTestId(`${cellId('m1', 'x1')}-value`)).toHaveTextContent('8'))
 })
 
 test('a quiz cell is read-only: Enter opens its override; the override is marked, explained, changed to an excusal and removed', async () => {
@@ -374,11 +407,82 @@ test('a manual column is added, changed and deleted', async () => {
   await waitFor(() => expect(sent('PUT', /\/columns\/x2$/)[0]!.body).toEqual({ title: 'Oral', category_id: null, max_points: 10, closes_at: null }))
   // Without a category it is shown apart.
   expect(await screen.findByTestId('gradebook-band-none')).toHaveTextContent('Hors catégorie')
+  // The active cell is in the column that goes: the grid keeps a cell in the tab order.
+  screen.getByTestId(cellId('m2', 'x2')).focus()
+  await waitFor(() => expect(screen.getByTestId(cellId('m2', 'x2'))).toHaveAttribute('tabindex', '0'))
   fireEvent.click(screen.getByTestId('gradebook-col-x2-edit'))
   fireEvent.click(await screen.findByTestId('gradebook-column-delete'))
   fireEvent.click(await screen.findByTestId('gradebook-column-delete-confirm-submit'))
   await waitFor(() => expect(screen.queryByTestId('gradebook-col-x2')).not.toBeInTheDocument())
   expect(sent('DELETE', /\/columns\/x2$/)).toHaveLength(1)
+  expect(screen.getByTestId(cellId('m1', 'q1'))).toHaveAttribute('tabindex', '0')
+})
+
+test('a rattrapage column follows its exam; a rattrapage grade changes what the exam counts for', async () => {
+  const { sent } = backend({ quiz: { m1: 12, m2: 12 } })
+  const { container } = renderApp('/workspace/org-a/classes/k?tab=grades')
+  // 12 / 40 at the exam: 6 on 20; with the quiz at 12 the final is 9.
+  ;(await screen.findByTestId(cellId('m1', 'x1'))).focus()
+  key('1')
+  fireEvent.change(await screen.findByTestId(`${cellId('m1', 'x1')}-input`), { target: { value: '12' } })
+  key('Enter')
+  await waitFor(() => expect(screen.getByTestId('gradebook-final-m1')).toHaveTextContent('9'))
+
+  fireEvent.click(screen.getByTestId('gradebook-add-column'))
+  // The exam and the closed quiz can have a rattrapage.
+  const replaces = await screen.findByTestId('gradebook-column-replaces')
+  expect(within(replaces).getAllByRole('option').map((o) => o.textContent)).toEqual(['Aucune (colonne ordinaire)', 'Quiz 1', 'Examen écrit'])
+  fireEvent.change(replaces, { target: { value: 'x1' } })
+  // It counts through the exam: no category and no date of its own.
+  expect(screen.queryByTestId('gradebook-column-category')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('gradebook-column-date')).not.toBeInTheDocument()
+  expect(screen.getByTestId('gradebook-column-replaces-hint')).toHaveTextContent('règle de la classe')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  fireEvent.change(screen.getByTestId('gradebook-column-title'), { target: { value: 'Rattrapage' } })
+  fireEvent.click(screen.getByTestId('gradebook-column-save'))
+  const head = await screen.findByTestId('gradebook-col-x2')
+  expect(sent('POST', /\/columns$/)[0]!.body).toEqual({ title: 'Rattrapage', category_id: null, max_points: 20, closes_at: null, replaces_id: 'x1' })
+  expect(head).toHaveAttribute('data-rattrapage', 'true')
+  expect(screen.getByTestId('gradebook-col-x2-over')).toHaveTextContent('Ratt. /20')
+  // Right after its exam, before the category's average.
+  const order = Array.from(screen.getByTestId('gradebook-columns').children).map((e) => e.getAttribute('data-testid'))
+  expect(order.slice(1)).toEqual(['gradebook-col-q1', 'gradebook-col-x1', 'gradebook-col-x2', 'gradebook-avg-head-cat', 'gradebook-final-head'])
+
+  // Every student can have a rattrapage grade: 14 for the first, with the keyboard.
+  screen.getByTestId(cellId('m1', 'x1')).focus()
+  key('ArrowRight')
+  await focusIs(cellId('m1', 'x2'))
+  key('1')
+  fireEvent.change(await screen.findByTestId(`${cellId('m1', 'x2')}-input`), { target: { value: '14' } })
+  key('Enter')
+  // The exam keeps its grade, crossed out, next to what it counts for; the final follows: (12 + 14) / 2.
+  await waitFor(() => expect(screen.getByTestId(`${cellId('m1', 'x1')}-counts`)).toHaveTextContent('14/20'))
+  expect(screen.getByTestId(`${cellId('m1', 'x1')}-value`)).toHaveTextContent('12')
+  expect(screen.getByTestId(cellId('m1', 'x1'))).not.toHaveAttribute('data-below')
+  expect(screen.getByTestId('gradebook-final-m1')).toHaveTextContent('13')
+  expect(screen.getByTestId('gradebook-final-m1')).toHaveAttribute('data-passed', 'true')
+  // Without a rattrapage grade, nothing changes for the other student.
+  expect(screen.queryByTestId(`${cellId('m2', 'x1')}-counts`)).not.toBeInTheDocument()
+  expect(screen.getByTestId(cellId('m2', 'x2'))).toHaveAttribute('data-status', 'pending')
+  screen.getByTestId(cellId('m1', 'x1')).focus()
+  expect(await screen.findByTestId('gradebook-active-counts')).toHaveTextContent('Avec le rattrapage, compte 14 / 20')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  // The exam has its rattrapage: no second one; its form says what it replaces; the exam is not deleted before it.
+  fireEvent.click(screen.getByTestId('gradebook-add-column'))
+  expect(within(await screen.findByTestId('gradebook-column-replaces')).getAllByRole('option').map((o) => o.textContent)).toEqual(['Aucune (colonne ordinaire)', 'Quiz 1'])
+  fireEvent.click(screen.getByTestId('gradebook-column-cancel'))
+  fireEvent.click(screen.getByTestId('gradebook-col-x2-edit'))
+  expect(await screen.findByTestId('gradebook-column-replaced')).toHaveTextContent('Rattrapage de « Examen écrit »')
+  expect(screen.queryByTestId('gradebook-column-replaces')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('gradebook-column-category')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('gradebook-column-cancel'))
+  fireEvent.click(screen.getByTestId('gradebook-col-x1-edit'))
+  fireEvent.click(await screen.findByTestId('gradebook-column-delete'))
+  fireEvent.click(await screen.findByTestId('gradebook-column-delete-confirm-submit'))
+  expect(await screen.findByTestId('gradebook-column-delete-confirm-error')).toHaveTextContent('supprimez-le d’abord')
 })
 
 test('an archived class: the grid is read, nothing is typed or overridden', async () => {

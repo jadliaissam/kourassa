@@ -15,6 +15,11 @@ package grading
 // mean of the student's counted cells; the final is the categories' averages
 // weighted by their shares over the categories where that student has a
 // counted cell (Shares), kept exact, then rounded by the class's rule.
+//
+// A rattrapage column (M3-T15) is a manual column that replaces another
+// one: where a student has a rattrapage grade, the replaced column counts
+// for what the class's rule makes of the two (Config.Rattrapage); the
+// rattrapage column itself counts in nothing.
 // Spec: docs/specs/gradebook.md.
 
 import (
@@ -111,6 +116,9 @@ type BookColumn struct {
 	Policy            string  // a quiz's scoring policy
 	Rounding          float64 // a quiz's score_rounding
 	CreatedAt         time.Time
+	// Replaces: the column this one is the rattrapage of (a manual column
+	// only); nil for an ordinary column.
+	Replaces *uuid.UUID
 }
 
 // BookStudent is a member of the class; only active ones are listed.
@@ -177,14 +185,22 @@ type Cell struct {
 	Overridden bool     `json:"overridden,omitempty"`
 	Raw        *float64 `json:"raw,omitempty"`
 	Reason     string   `json:"reason,omitempty"`
+	// Counts: on a column that has a rattrapage, for a student with a
+	// rattrapage grade, what the cell counts for in place of Value (the
+	// class's rule applied to the two), on 20. Absent otherwise.
+	Counts *float64 `json:"counts,omitempty"`
 }
 
 // BookColumnView is a column as the book lists it.
 type BookColumnView struct {
-	ID         uuid.UUID  `json:"id"`
-	Kind       string     `json:"kind"`
-	Title      string     `json:"title"`
+	ID    uuid.UUID `json:"id"`
+	Kind  string    `json:"kind"`
+	Title string    `json:"title"`
+	// CategoryID: a rattrapage column is listed under the category of the
+	// column it replaces, right after it.
 	CategoryID *uuid.UUID `json:"category_id"`
+	// ReplacesID: the column this one is the rattrapage of; null otherwise.
+	ReplacesID *uuid.UUID `json:"replaces_id"`
 	MaxPoints  float64    `json:"max_points"`
 	// State at the book's time: a quiz is scheduled, open or closed (as
 	// quizzes.Effective); a manual column is open until its date, then
@@ -288,6 +304,22 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 			kept = append(kept, c)
 		}
 	}
+	// A rattrapage column goes where the column it replaces is, right after
+	// it; one whose column is not listed (a quiz back in draft) is an
+	// ordinary column without a category: shown, counted in nothing.
+	byID := make(map[uuid.UUID]BookColumn, len(kept))
+	for _, c := range kept {
+		byID[c.ID] = c
+	}
+	anchor := func(c BookColumn) (BookColumn, bool) {
+		if c.Kind == KindManual && c.Replaces != nil {
+			if x, ok := byID[*c.Replaces]; ok && x.Replaces == nil {
+				return x, true
+			}
+			c.CategoryID = nil
+		}
+		return c, false
+	}
 	of := func(c BookColumn) int {
 		if c.CategoryID != nil {
 			if i, ok := catIndex[*c.CategoryID]; ok {
@@ -297,16 +329,37 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 		return len(cats)
 	}
 	slices.SortStableFunc(kept, func(a, b BookColumn) int {
-		return cmp.Or(cmp.Compare(of(a), of(b)), a.CreatedAt.Compare(b.CreatedAt), strings.Compare(a.ID.String(), b.ID.String()))
+		x, ra := anchor(a)
+		y, rb := anchor(b)
+		return cmp.Or(cmp.Compare(of(x), of(y)), x.CreatedAt.Compare(y.CreatedAt), strings.Compare(x.ID.String(), y.ID.String()),
+			cmp.Compare(btoi(ra), btoi(rb)))
 	})
-	catOf := make([]int, len(kept))
+	index := make(map[uuid.UUID]int, len(kept))
 	for j, c := range kept {
-		catOf[j] = of(c)
+		index[c.ID] = j
+	}
+	// catOf[j]: the category column j counts in, -1 for none (no category, or
+	// a rattrapage column). rattOf[j]: the rattrapage column of column j, -1
+	// without one.
+	catOf, rattOf := make([]int, len(kept)), make([]int, len(kept))
+	for j := range rattOf {
+		rattOf[j] = -1
+	}
+	for j, c := range kept {
+		x, isRatt := anchor(c)
+		catOf[j] = of(x)
+		view := BookColumnView{ID: c.ID, Kind: c.Kind, Title: c.Title, CategoryID: x.CategoryID,
+			MaxPoints: c.MaxPoints, State: columnState(c, now), ClosesAt: c.ClosesAt}
 		if catOf[j] == len(cats) {
 			catOf[j] = -1
+			view.CategoryID = nil
 		}
-		book.Columns = append(book.Columns, BookColumnView{ID: c.ID, Kind: c.Kind, Title: c.Title, CategoryID: c.CategoryID,
-			MaxPoints: c.MaxPoints, State: columnState(c, now), ClosesAt: c.ClosesAt})
+		if isRatt {
+			catOf[j] = -1
+			rattOf[index[x.ID]] = j
+			view.ReplacesID = c.Replaces
+		}
+		book.Columns = append(book.Columns, view)
 	}
 
 	live := make([]BookStudent, 0, len(students))
@@ -319,23 +372,41 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 		return cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), strings.Compare(a.MemberID.String(), b.MemberID.String()))
 	})
 
-	colSum := make([]float64, len(kept))
+	colSum, exact := make([]float64, len(kept)), make([]float64, len(kept))
 	sums, counts, counted := make([]float64, len(cats)), make([]int, len(cats)), make([]bool, len(cats))
 	for _, s := range live {
 		row := BookRow{MemberID: s.MemberID, Name: s.Name, GroupIDs: append([]uuid.UUID{}, s.GroupIDs...), Cells: make([]Cell, len(kept)), Averages: make([]*float64, len(cats))}
-		// One block for the row's numbers: value, points and raw of each cell.
-		nums := make([]float64, 3*len(kept))
+		// One block for the row's numbers: value, points, raw and counts of
+		// each cell.
+		nums := make([]float64, 4*len(kept))
 		clear(sums)
 		clear(counts)
 		for j, c := range kept {
-			cell, exact := cellOf(c, CellKey{Assessment: c.ID, Member: s.MemberID}, f, now, nums[3*j:3*j+3])
-			row.Cells[j] = cell
+			cell, v := cellOf(c, CellKey{Assessment: c.ID, Member: s.MemberID}, f, now, nums[4*j:4*j+3])
+			row.Cells[j], exact[j] = cell, v
 			if cell.Status == Graded {
 				book.Columns[j].Graded++
-				colSum[j] += exact
+				colSum[j] += v
 			}
-			if i := catOf[j]; i >= 0 && (cell.Status == Graded || cell.Status == Missing) {
-				sums[i] += exact
+		}
+		for j := range kept {
+			cell := &row.Cells[j]
+			has := cell.Status == Graded || cell.Status == Missing
+			v := exact[j]
+			// A rattrapage grade: the column counts for what the rule makes
+			// of the two, even where the student has nothing in it.
+			if r := rattOf[j]; r >= 0 && row.Cells[r].Status == Graded {
+				var own *float64
+				if has {
+					own = &exact[j]
+				}
+				v = cfg.Rattrapage(own, exact[r])
+				nums[4*j+3] = clean(v)
+				cell.Counts = &nums[4*j+3]
+				has = true
+			}
+			if i := catOf[j]; i >= 0 && has {
+				sums[i] += v
 				counts[i]++
 			}
 		}
@@ -370,6 +441,13 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 	return book
 }
 
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
 // cellOf computes one cell and its exact value on 20 (0 unless graded or
 // missing). nums holds the cell's three numbers (value, points, raw).
 func cellOf(c BookColumn, k CellKey, f Facts, now time.Time, nums []float64) (Cell, float64) {
@@ -381,7 +459,8 @@ func cellOf(c BookColumn, k CellKey, f Facts, now time.Time, nums []float64) (Ce
 			status, value = Graded, On20(g, c.MaxPoints)
 			nums[1] = g
 			points = &nums[1]
-		} else if due(c, 0, now) {
+		} else if c.Replaces == nil && due(c, 0, now) {
+			// A rattrapage is not owed: without a grade, the student did not sit it.
 			status = Missing
 		}
 	} else {
