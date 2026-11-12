@@ -981,11 +981,12 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept: 300 attempts expiring together are all submitted within 5 s (test); scoring table tests.
 - **Done locally 2026-11-12** (rule 11). Spec `docs/specs/attempts.md` (Scoring and results). Migration 00054. Decisions: an attempt's score is in points (its own total), the quiz result on 20 by policy then the quiz's rounding; "published" means `grade_release = auto` until M3-T16 adds manual publishing. Reviewed by a separate agent (nothing blocking; should-fix applied: the auto-submit's own sweeper slot, so `DB_MAX_CONNS` is now at least 7; a failing batch retried one by one; narrower live refresh; more tests).
 
-**M3-T10 Open-quiz badges** · Depends: T05, M1-T06
+✅ **M3-T10 Open-quiz badges** · Depends: T05, M1-T06 — done locally 2026-11-12
 - Scope:
   - `quiz.opened` / `quiz.closed` events (IDs only), including scheduled openings emitted by the sweeper.
   - Student class list badges ("Quiz open · ends 18:00"); classes with something open sort to the top.
 - Accept: the badge appears live when the window opens; it disappears at close.
+- **Done locally 2026-11-12** (rule 11). Spec `docs/specs/quizzes.md` (Open-quiz badges). Migration 00055. Decisions: the sweeper announces every 5 s (on the main sweeper; the auto-submit keeps its own); the badge's close is the student's own (extension included), and the list is read again at that time; the badge row is reserved on active class cards (no layout shift). Reviewed by a separate agent (blocking, fixed: a web test depending on the machine's time zone; should-fix applied: announcements re-checked at write time, no burst of old news at the migration, the class page lists a hand-closed quiz during an extension).
 
 **M3-T11 Live progress panel + on-the-spot extension** · Depends: T08
 - Scope:

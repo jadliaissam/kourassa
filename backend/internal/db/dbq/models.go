@@ -77,6 +77,7 @@ type Assessment struct {
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 	ScoreRounding    pgtype.Numeric
+	WindowAnnounced  string
 }
 
 type AssessmentExtension struct {

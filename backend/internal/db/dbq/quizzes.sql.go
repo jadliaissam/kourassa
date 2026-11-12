@@ -30,6 +30,40 @@ func (q *Queries) ActiveClassMember(ctx context.Context, arg ActiveClassMemberPa
 	return exists, err
 }
 
+const announceQuizWindow = `-- name: AnnounceQuizWindow :execrows
+UPDATE assessments SET window_announced = $1
+WHERE id = $2 AND org_id = $3 AND window_announced <> $1
+  AND ($1::text = 'none'
+    OR ($1::text = 'opened' AND window_announced = 'none' AND state IN ('scheduled', 'open')
+        AND opens_at <= $4::timestamptz AND closes_at > $4::timestamptz)
+    OR ($1::text = 'closed' AND state <> 'draft' AND (state = 'closed' OR closes_at <= $4::timestamptz)))
+`
+
+type AnnounceQuizWindowParams struct {
+	Event string
+	ID    uuid.UUID
+	OrgID uuid.UUID
+	Now   time.Time
+}
+
+// Records an announcement: only a change (the sweeper and a hand action
+// never announce the same news twice), and only while it is true as the row
+// stands now (a sweeper run listed it before a reschedule or a return to
+// draft committed: nothing). 'none' (a return to draft) always applies.
+// Returns whether it changed.
+func (q *Queries) AnnounceQuizWindow(ctx context.Context, arg AnnounceQuizWindowParams) (int64, error) {
+	result, err := q.db.Exec(ctx, announceQuizWindow,
+		arg.Event,
+		arg.ID,
+		arg.OrgID,
+		arg.Now,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const classHasAssessments = `-- name: ClassHasAssessments :one
 SELECT EXISTS (SELECT 1 FROM assessments WHERE class_id = $1 AND org_id = $2)
 `
@@ -164,6 +198,50 @@ type DeleteQuizItemsParams struct {
 func (q *Queries) DeleteQuizItems(ctx context.Context, arg DeleteQuizItemsParams) error {
 	_, err := q.db.Exec(ctx, deleteQuizItems, arg.AssessmentID, arg.OrgID)
 	return err
+}
+
+const dueQuizWindows = `-- name: DueQuizWindows :many
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id, d.class_id::uuid AS class_id, d.event::text AS event
+FROM app_due_quiz_windows($1::timestamptz, $2::integer) AS d (id, org_id, class_id, event)
+`
+
+type DueQuizWindowsParams struct {
+	Now time.Time
+	Lim int32
+}
+
+type DueQuizWindowsRow struct {
+	ID      uuid.UUID
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+	Event   string
+}
+
+// Open-quiz badges (M3-T10).
+// scope-exempt: the sweeper's lookup across orgs (a definer returning ids only).
+func (q *Queries) DueQuizWindows(ctx context.Context, arg DueQuizWindowsParams) ([]DueQuizWindowsRow, error) {
+	rows, err := q.db.Query(ctx, dueQuizWindows, arg.Now, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DueQuizWindowsRow
+	for rows.Next() {
+		var i DueQuizWindowsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrgID,
+			&i.ClassID,
+			&i.Event,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getQuiz = `-- name: GetQuiz :one

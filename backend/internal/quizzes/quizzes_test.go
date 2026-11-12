@@ -35,6 +35,7 @@ type fixture struct {
 	api   *pgxpool.Pool
 	w     *authztest.World
 	now   *time.Time
+	svc   *quizzes.Service
 }
 
 func newFixture(t *testing.T) fixture {
@@ -46,7 +47,8 @@ func newFixture(t *testing.T) fixture {
 	// 2026-04-06 09:00 in Casablanca (UTC+1 then).
 	now := time.Date(2026, 4, 6, 8, 0, 0, 0, time.UTC)
 	f := fixture{h: mux, owner: owner, api: api, w: authztest.NewWorld(t, authn, owner), now: &now}
-	quizzes.New(api).WithClock(func() time.Time { return *f.now }).Routes(reg)
+	f.svc = quizzes.New(api).WithClock(func() time.Time { return *f.now })
+	f.svc.Routes(reg)
 	classes.New(api).Routes(reg)
 	courses.New(api).Routes(reg)
 	grading.New(api).Routes(reg)

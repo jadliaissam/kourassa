@@ -15,6 +15,8 @@ export interface MyClass {
   groups: { id: string; kind: 'cours' | 'td' | 'tp'; name: string }[]
   /** Archived, its org archived or its professor deactivated (M1-T22): read only. */
   read_only: boolean
+  /** The quizzes open now for the student (M3-T10), by closing (their extension included). */
+  open_quizzes?: { id: string; closes_at: string }[]
 }
 
 export const myClassesKey = ['me', 'classes'] as const
@@ -58,3 +60,13 @@ const off = events.on('membership.changed', (_event, queryClient) => {
   void queryClient.invalidateQueries({ queryKey: myClassesKey })
 })
 import.meta.hot?.dispose(off)
+
+// Live (M3-T10): a quiz of one of the student's classes opened or closed
+// (quiz.opened / quiz.closed on class:{id}): the class list (its badges) and
+// the class page's quizzes are read again.
+const offQuiz = ['quiz.opened', 'quiz.closed'].map((type) =>
+  events.on(type, (_event, queryClient) => {
+    void queryClient.invalidateQueries({ queryKey: myClassesKey })
+  }),
+)
+import.meta.hot?.dispose(() => offQuiz.forEach((o) => o()))
