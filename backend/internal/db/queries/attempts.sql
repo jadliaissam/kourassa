@@ -89,7 +89,8 @@ LEFT JOIN assessment_extensions e ON e.assessment_id = a.id AND e.org_id = a.org
 LEFT JOIN attempts p ON p.assessment_id = a.id AND p.org_id = a.org_id AND p.member_id = m.id AND p.state = 'in_progress' AND p.deadline_at > @now
 WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active'
   AND a.opens_at IS NOT NULL AND a.closes_at IS NOT NULL
-  AND ((a.state IN ('scheduled', 'open') AND a.closes_at + make_interval(secs => coalesce(e.extension_s, 0)) > @now)
+  -- Closed by hand too while the student's extension runs (they may still start, M3-T06; the class list's badge says so, M3-T10).
+  AND ((a.state <> 'draft' AND a.closes_at + make_interval(secs => coalesce(e.extension_s, 0)) > @now)
     OR (a.state <> 'draft' AND p.id IS NOT NULL))
 ORDER BY a.opens_at, a.id
 LIMIT 50;

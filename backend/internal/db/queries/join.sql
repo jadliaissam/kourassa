@@ -31,7 +31,15 @@ SELECT m.id AS member_id, m.status, m.joined_at, c.id AS class_id, c.title, a.di
                  FROM member_groups mg JOIN class_groups g ON g.id = mg.group_id AND g.org_id = mg.org_id
                  WHERE mg.member_id = m.id AND mg.org_id = m.org_id), '[]')::jsonb AS groups,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
-       (CASE WHEN a.status <> 'active' THEN a.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status
+       (CASE WHEN a.status <> 'active' THEN a.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
+       -- The quizzes open now for this student (M3-T10), each with its close plus the student's extension.
+       coalesce((SELECT jsonb_agg(jsonb_build_object('id', q.id, 'closes_at', q.closes_at + make_interval(secs => coalesce(e.extension_s, 0))) ORDER BY q.closes_at)
+                 FROM assessments q
+                 LEFT JOIN assessment_extensions e ON e.assessment_id = q.id AND e.org_id = q.org_id AND e.member_id = m.id
+                 WHERE q.class_id = m.class_id AND q.org_id = m.org_id AND q.kind = 'quiz' AND m.status = 'active'
+                   -- closed by hand too: an extension may run past it.
+                   AND q.state IN ('scheduled', 'open', 'closed') AND q.opens_at <= @now::timestamptz
+                   AND q.closes_at + make_interval(secs => coalesce(e.extension_s, 0)) > @now::timestamptz), '[]')::jsonb AS open_quizzes
 FROM class_members m
 JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
 JOIN orgs o ON o.id = m.org_id

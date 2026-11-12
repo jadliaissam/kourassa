@@ -140,3 +140,22 @@ WHERE a.id = t.assessment_id AND a.org_id = t.org_id
 -- name: SetAttemptExtension :exec
 UPDATE attempts SET extension_s = @extension_s
 WHERE assessment_id = @assessment_id AND org_id = @org_id AND member_id = @member_id AND state = 'in_progress';
+
+-- Open-quiz badges (M3-T10).
+-- name: DueQuizWindows :many
+-- scope-exempt: the sweeper's lookup across orgs (a definer returning ids only).
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id, d.class_id::uuid AS class_id, d.event::text AS event
+FROM app_due_quiz_windows(@now::timestamptz, @lim::integer) AS d (id, org_id, class_id, event);
+
+-- Records an announcement: only a change (the sweeper and a hand action
+-- never announce the same news twice), and only while it is true as the row
+-- stands now (a sweeper run listed it before a reschedule or a return to
+-- draft committed: nothing). 'none' (a return to draft) always applies.
+-- Returns whether it changed.
+-- name: AnnounceQuizWindow :execrows
+UPDATE assessments SET window_announced = @event
+WHERE id = @id AND org_id = @org_id AND window_announced <> @event
+  AND (@event::text = 'none'
+    OR (@event::text = 'opened' AND window_announced = 'none' AND state IN ('scheduled', 'open')
+        AND opens_at <= @now::timestamptz AND closes_at > @now::timestamptz)
+    OR (@event::text = 'closed' AND state <> 'draft' AND (state = 'closed' OR closes_at <= @now::timestamptz)));

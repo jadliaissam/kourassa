@@ -472,6 +472,11 @@
   "home.join": "Rejoindre une classe",
   "home.noClasses": "Aucune classe pour l'instant",
   "home.noClassesHint": "Scannez le QR code de votre professeur ou saisissez le code de la classe.",
+  "home.quizOpen": "Quiz ouvert · jusqu’à {until}",
+  "home.quizzesOpen": {
+    "one": "{count} quiz ouvert · le premier jusqu’à {until}",
+    "other": "{count} quiz ouverts · le premier jusqu’à {until}"
+  },
   "home.title": "Mes classes",
   "impersonation.banner.title": "Lecture seule.",
   "impersonation.banner.who": "Vous consultez l'espace de",

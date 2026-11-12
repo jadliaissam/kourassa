@@ -153,6 +153,7 @@ Tasks registered now (`cmd/kourassa/background.go`):
 | `jobs.prune_dead` | 1 h | delete dead jobs older than 30 days |
 | `events.prune` | 1 h | delete stored events older than the 7-day replay window (`docs/specs/realtime.md`) |
 | `attempts.submit_due` | 1 s | submit and score quiz attempts at their deadline (`docs/specs/attempts.md`); runs on a sweeper of its own (one slot), so long tasks never delay it |
+| `quizzes.announce_windows` | 5 s | announce quizzes opening and closing with the clock (`docs/specs/quizzes.md`) |
 | `ws.dedupe_prune` | 1 h | delete WebSocket dedupe acks older than 24 h (`docs/specs/realtime.md`) |
 
 Later tasks (ROADMAP: attendance auto-close,

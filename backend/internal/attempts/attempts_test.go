@@ -735,6 +735,13 @@ func TestMyQuizzes(t *testing.T) {
 	if got = myQuizzes(t, f.do("GET", list, "", w.StudentAC)); len(got) != 1 || got[0].AttemptID == nil || *got[0].AttemptID != b.ID || got[0].ExtensionMinutes != 30 {
 		t.Fatalf("closed by hand, attempt running: %+v", got)
 	}
+	// Without the attempt, the extension alone keeps it listed: the student may still start (M3-T06).
+	if _, err := f.owner.Exec(context.Background(), `UPDATE attempts SET state = 'submitted', submitted_at = deadline_at WHERE id = $1`, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got = myQuizzes(t, f.do("GET", list, "", w.StudentAC)); len(got) != 1 || got[0].AttemptID != nil {
+		t.Fatalf("closed by hand, extension running: %+v", got)
+	}
 	*f.now = at(10, 27)
 	if got = myQuizzes(t, f.do("GET", list, "", w.StudentAC)); len(got) != 0 {
 		t.Fatalf("closed: %+v", got)

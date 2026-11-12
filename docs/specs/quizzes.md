@@ -46,6 +46,16 @@ Audit (org-scoped, IDs and numbers only): `quiz.created`, `quiz.updated` (change
 
 Writes take the class's row lock, then the quiz's.
 
+## Open-quiz badges (M3-T10)
+Code: `internal/quizzes/windows.go`, migration `00055_quiz_window_events.sql`; web `web/src/pages/HomePage.tsx`.
+- **Events** on `class:{id}` (stored; `{quiz}`, IDs only): `quiz.opened` when the window opens, `quiz.closed` when it closes. `assessments.window_announced` (`none`, `opened`, `closed`) is the last one announced, so each is sent once; it is written only while the news is true as the row stands (`opened`: published and within its window; `closed`: closed by hand or past its close), so a sweeper run that listed a quiz before a reschedule or a return to draft writes nothing. Migration 00055 marked the quizzes published before it as announced as they stood (no burst of old news at the first run).
+  - A publish of a quiz already open announces `quiz.opened`, a close by hand `quiz.closed`, in their transaction; a return to draft resets to `none`.
+  - The sweeper task `quizzes.announce_windows` (every 5 s) announces what the clock brings, through `app_due_quiz_windows` (a definer returning ids, orgs, classes and the news only), each in its org's scope. A quiz that opened and closed between two runs is announced closed only.
+  - A close moved while the quiz is open announces `quiz.opened` again (its end changed).
+- **Class list:** `GET /app/me/classes` adds `open_quizzes: [{id, closes_at}]` per class: the published quizzes open now for the student (closed by hand included while their extension runs), each closing at its close plus the student's extension, by closing; empty for a pending request.
+- **Class page:** a quiz closed by hand stays listed while the student's extension runs (they may still start it), like the badge.
+- **Web:** each active class card keeps a row for the badge, "Quiz ouvert · jusqu’à 18:00" (or "2 quiz ouverts · le premier jusqu’à …"; a close on another day shows the date), so a badge that comes never moves the page; classes with an open quiz come first. `quiz.opened` and `quiz.closed` read the classes again; the list is also read again when the first open quiz closes for the student (their extension ends when the class's events do not say so), the timer set again after every read.
+
 ## Web
 - The class's Quizzes tab: a new quiz by its title (it opens in the builder), the quizzes with their state, number of questions and window.
 - The builder (`/workspace/$orgId/classes/$classId/quizzes/$quizId`): the state badge and its action (publish, back to draft, close now, delete); Settings (window as `datetime-local` in the org's zone, time limit, attempts, scoring once attempts > 1, navigation, shuffles, the score's rounding, category from the Grades tab); Questions (order, points with a decimal comma, remove; saved together) and the course's bank under them with its tag filter (a question already in the quiz is not offered); Extensions (an active student, minutes).
@@ -55,3 +65,4 @@ Writes take the class's row lock, then the quiz's.
 - `internal/quizzes/quizzes_test.go`: the builder (questions of the course only, once, points; settings checks; the window in the org's zone outside Ramadan; publish without questions refused; scheduled, open, closed by the clock; what is locked when; close by hand; delete), publishing a past or a begun window, extensions (active members, 0 removes, not after close), access and org RLS on the three tables, the database's own checks, an archived class; `Effective`.
 - `internal/courses`, `internal/grading`: a used question or category cannot be deleted (via the quizzes test).
 - `web/src/pages/QuizBuilder.test.tsx`; `e2e/tests/classes.spec.ts` (a quiz from the bank, refused empty, published, the category it uses kept).
+- `internal/quizzes/windows_test.go` (M3-T10): the events of a quiz opening and closing with the clock, once each; a publish of an open quiz; a close by hand not said again; a moved close; a return to draft; the announcement guard (a draft, before the opening, closed while open); the class list's open quizzes with an extension, closed by hand. Web `QuizBadges.test.tsx`; e2e `quiz-badges.spec.ts` (the badge appears live at a publish, the class comes first, it goes at a close by hand).

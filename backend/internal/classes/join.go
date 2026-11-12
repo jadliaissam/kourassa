@@ -43,6 +43,16 @@ type MyClass struct {
 	// ReadOnly: archived, its org archived or its professor deactivated
 	// (M1-T22); the student reads, but no longer justifies or checks in.
 	ReadOnly bool `json:"read_only"`
+	// OpenQuizzes are the quizzes open now for the student (M3-T10), by
+	// closing; the badge on the class list. Empty for a pending request.
+	OpenQuizzes []OpenQuiz `json:"open_quizzes"`
+}
+
+// OpenQuiz is a quiz open now: its id and when it closes for the student
+// (the close plus their extension).
+type OpenQuiz struct {
+	ID       uuid.UUID `json:"id"`
+	ClosesAt time.Time `json:"closes_at"`
 }
 
 // JoinRoutes registers the student's join and classes and the professor's
@@ -100,7 +110,7 @@ func (s *Service) join(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	var m dbq.ClassMember
 	switch {
 	case c.MemberStatus == "active" || (c.MemberStatus == "pending" && status == "pending"):
-		return httpx.JSON(w, http.StatusOK, map[string]MyClass{"class": {MemberID: *c.MemberID, ClassID: c.ID, Title: c.Title,
+		return httpx.JSON(w, http.StatusOK, map[string]MyClass{"class": {OpenQuizzes: []OpenQuiz{}, MemberID: *c.MemberID, ClassID: c.ID, Title: c.Title,
 			ProfessorName: c.ProfessorName, Status: c.MemberStatus, JoinedAt: *c.MemberJoinedAt, Groups: []MemberGroup{}}})
 	case c.MemberStatus == "removed":
 		return httpx.Conflict("member_removed", "the professor removed you from this class")
@@ -134,7 +144,7 @@ func (s *Service) join(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 			return err
 		}
 	}
-	return httpx.JSON(w, http.StatusOK, map[string]MyClass{"class": {MemberID: m.ID, ClassID: c.ID, Title: c.Title,
+	return httpx.JSON(w, http.StatusOK, map[string]MyClass{"class": {OpenQuizzes: []OpenQuiz{}, MemberID: m.ID, ClassID: c.ID, Title: c.Title,
 		ProfessorName: c.ProfessorName, Status: status, JoinedAt: m.JoinedAt, Groups: []MemberGroup{}}})
 }
 
@@ -205,7 +215,7 @@ func (s *Service) mySyllabus(w http.ResponseWriter, r *http.Request, a auth.Acto
 }
 
 func listMine(ctx context.Context, q *dbq.Queries, a auth.Actor, classID *uuid.UUID) ([]MyClass, error) {
-	rows, err := q.MyClasses(ctx, dbq.MyClassesParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, ClassID: classID})
+	rows, err := q.MyClasses(ctx, dbq.MyClassesParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, ClassID: classID, Now: time.Now()})
 	if err != nil {
 		return nil, err
 	}
@@ -215,8 +225,12 @@ func listMine(ctx context.Context, q *dbq.Queries, a auth.Actor, classID *uuid.U
 		if err := json.Unmarshal(x.Groups, &groups); err != nil {
 			return nil, err
 		}
+		open := []OpenQuiz{}
+		if err := json.Unmarshal(x.OpenQuizzes, &open); err != nil {
+			return nil, err
+		}
 		out = append(out, MyClass{MemberID: x.MemberID, ClassID: x.ClassID, Title: x.Title, ProfessorName: x.ProfessorName,
-			Status: x.Status, JoinedAt: x.JoinedAt, Groups: groups,
+			Status: x.Status, JoinedAt: x.JoinedAt, Groups: groups, OpenQuizzes: open,
 			ReadOnly: ReadOnly(dbq.Class{ArchivedAt: x.ClassArchivedAt}, dbq.Org{ArchivedAt: x.OrgArchivedAt}, x.OwnerStatus)})
 	}
 	return out, nil

@@ -531,6 +531,12 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		if err := audit.Org(ctx, q, a, c.OrgID, "quiz.updated", "assessment", qid, meta); err != nil {
 			return err
 		}
+		// Open, its close moved: the badges show the new end (M3-T10).
+		if state == Open && !sameTime(closes, x.ClosesAt) {
+			if err := reannounce(ctx, q, c.ID, qid); err != nil {
+				return err
+			}
+		}
 	}
 	return s.answer(w, r, a, q, c, qid, http.StatusOK)
 }
@@ -723,6 +729,21 @@ func (s *Service) transition(action string) handler {
 		}
 		if err := audit.Org(ctx, q, a, c.OrgID, "quiz."+action, "assessment", qid, nil); err != nil {
 			return err
+		}
+		// The badges (M3-T10), last: published already open, closed by hand, back to draft.
+		news := ""
+		switch {
+		case action == "publish" && x.OpensAt != nil && !now.Before(*x.OpensAt):
+			news = "opened"
+		case action == "close":
+			news = "closed"
+		case action == "unpublish":
+			news = "none"
+		}
+		if news != "" {
+			if err := announce(ctx, q, c.OrgID, c.ID, qid, news, now); err != nil {
+				return err
+			}
 		}
 		return s.answer(w, r, a, q, c, qid, http.StatusOK)
 	}

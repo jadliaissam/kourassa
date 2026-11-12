@@ -1,11 +1,13 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
 import { Link } from '@tanstack/react-router'
 import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { StudentShell } from '../app/StudentShell'
 import { meQuery } from '../auth/session'
-import { myClassesQuery, type MyClass } from '../auth/student-classes-api'
+import { myClassesKey, myClassesQuery, type MyClass } from '../auth/student-classes-api'
 import { useI18n } from '../i18n/i18n-context'
+import { useFormat } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
 import { buttonClasses } from '../ui/button-styles'
@@ -22,6 +24,7 @@ export function HomePage() {
   const { t } = useI18n()
   const me = useQuery(meQuery).data
   const classes = useQuery(myClassesQuery)
+  useBadgeExpiry(classes.data, classes.dataUpdatedAt)
   return (
     <StudentShell testId="home-shell" activeId="classes">
       <PageHeader testId="home-header" title={t('home.title')} actions={classes.data?.length ? <JoinLink testId="home-join" /> : undefined} />
@@ -49,13 +52,36 @@ export function HomePage() {
         </div>
       ) : (
         <ul data-testid="home-class-list" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-          {classes.data.map((c) => (
+          {byOpenQuiz(classes.data).map((c) => (
             <ClassCard key={c.member_id} c={c} />
           ))}
         </ul>
       )}
     </StudentShell>
   )
+}
+
+/** Classes with a quiz open first (M3-T10); otherwise the server's order. */
+function byOpenQuiz(list: MyClass[]): MyClass[] {
+  const open = (c: MyClass) => ((c.open_quizzes?.length ?? 0) > 0 ? 0 : 1)
+  return [...list].sort((a, b) => open(a) - open(b))
+}
+
+/**
+ * Reads the classes again when the first open quiz closes for the student:
+ * the class topic says when a quiz closes for everyone, not when this
+ * student's extension ends.
+ */
+function useBadgeExpiry(list: MyClass[] | undefined, readAt: number) {
+  const qc = useQueryClient()
+  const next = Math.min(...(list ?? []).flatMap((c) => (c.open_quizzes ?? []).map((q) => Date.parse(q.closes_at))))
+  useEffect(() => {
+    if (!Number.isFinite(next)) return
+    // setTimeout holds at most ~24.8 days; a close further away is read again on the next visit.
+    const id = window.setTimeout(() => void qc.invalidateQueries({ queryKey: myClassesKey }), Math.min(Math.max(next - Date.now(), 0) + 1_000, 2 ** 31 - 1))
+    return () => window.clearTimeout(id)
+    // Set again after every read: one that came a little early (this device's clock ahead) waits for the next close.
+  }, [next, readAt, qc])
 }
 
 function JoinLink({ testId }: { testId: string }) {
@@ -92,8 +118,32 @@ function ClassCard({ c }: { c: MyClass }) {
           {c.professor_name}
         </span>
         <GroupChips testId={`home-class-groups-${id}`} groups={c.groups} />
+        {/* Its row is kept for an active class, badge or not: a badge that comes
+            with a refetch or a live event moves nothing (CLS). */}
+        {c.status === 'active' && (
+          <span data-testid={`home-class-quiz-row-${id}`} className="flex h-6 items-center">
+            <OpenQuizBadge id={id} open={c.open_quizzes ?? []} />
+          </span>
+        )}
       </Link>
     </li>
+  )
+}
+
+/** "Quiz ouvert · jusqu'à 18:00" (M3-T10); nothing when no quiz is open. */
+function OpenQuizBadge({ id, open }: { id: string; open: { id: string; closes_at: string }[] }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const first = open[0]
+  if (!first) return null
+  // Today: the time; later (an extension, a long window): the date and time.
+  const sameDay = fmt.date(first.closes_at) === fmt.date(new Date())
+  const until = sameDay ? fmt.time(first.closes_at) : fmt.dateTime(first.closes_at)
+  return (
+    <span data-testid={`home-class-quiz-${id}`} className="inline-flex h-6 items-center gap-1.5 truncate rounded-full bg-brand-subtle px-2.5 text-xs font-medium text-accent">
+      <Icon testId={`home-class-quiz-${id}-icon`} name="clock" className="size-3.5" />
+      {open.length === 1 ? t('home.quizOpen', { until }) : t('home.quizzesOpen', { count: open.length, until })}
+    </span>
   )
 }
 

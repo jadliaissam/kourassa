@@ -500,6 +500,15 @@
   "home.join": "الانضمام إلى قسم",
   "home.noClasses": "لا توجد أقسام بعد",
   "home.noClassesHint": "امسح رمز QR الخاص بأستاذك أو أدخل رمز القسم.",
+  "home.quizOpen": "اختبار مفتوح · حتى {until}",
+  "home.quizzesOpen": {
+    "zero": "{count} اختبار مفتوح · الأول حتى {until}",
+    "one": "اختبار مفتوح · حتى {until}",
+    "two": "اختباران مفتوحان · الأول حتى {until}",
+    "few": "{count} اختبارات مفتوحة · الأول حتى {until}",
+    "many": "{count} اختبارًا مفتوحًا · الأول حتى {until}",
+    "other": "{count} اختبار مفتوح · الأول حتى {until}"
+  },
   "home.title": "أقسامي",
   "impersonation.banner.title": "للقراءة فقط.",
   "impersonation.banner.who": "أنت تتصفح مساحة",
