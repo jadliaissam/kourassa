@@ -118,6 +118,11 @@ export function QuestionBank({ orgId, courseId, filter }: { orgId: string; cours
                     <span data-testid={`${id}-points`} className="text-xs tabular-nums text-fg-muted">
                       {t('questions.pointsValue', { points: fmt.number(q.points) })}
                     </span>
+                    {q.copied_from && (
+                      <span data-testid={`${id}-copied-from`} dir="auto" className="text-xs text-fg-muted">
+                        {t('questions.copiedFrom', { course: q.copied_from.course_title })}
+                      </span>
+                    )}
                     {q.tags.map((tag, i) => (
                       <Badge key={tag} testId={`${id}-tag-${i}`}>
                         <span data-testid={`${id}-tag-${i}-text`} dir="auto">

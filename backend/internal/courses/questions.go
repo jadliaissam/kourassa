@@ -1,6 +1,7 @@
 package courses
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"math/big"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 
@@ -70,6 +72,15 @@ type Question struct {
 	RetiredAt   *time.Time `json:"retired_at"`
 	CreatedAt   time.Time  `json:"created_at"`
 	UpdatedAt   time.Time  `json:"updated_at"`
+	// CopiedFrom: the course a copy came from (M3-T12), while its source
+	// question is still there; null otherwise.
+	CopiedFrom *CopySource `json:"copied_from"`
+}
+
+// CopySource is the course a question was copied from (a quiz import).
+type CopySource struct {
+	CourseID    uuid.UUID `json:"course_id"`
+	CourseTitle string    `json:"course_title"`
 }
 
 // QuestionRow is a question in the bank's list: the start of its prompt, no
@@ -82,6 +93,8 @@ type QuestionRow struct {
 	Tags      []string   `json:"tags"`
 	RetiredAt *time.Time `json:"retired_at"`
 	UpdatedAt time.Time  `json:"updated_at"`
+	// CopiedFrom: as in Question (one join in the list's query).
+	CopiedFrom *CopySource `json:"copied_from"`
 }
 
 // QuestionUse is a quiz that uses a question.
@@ -140,6 +153,23 @@ func questionView(x dbq.Question) (Question, error) {
 		// The professor reads the prompt as written: each blank with its word.
 		v.PromptMD, v.Distractors = questions.Authored(x.PromptMd, d, k)
 	}
+	return v, nil
+}
+
+// sourcedView is questionView with the course a copy came from (M3-T12).
+func sourcedView(ctx context.Context, q *dbq.Queries, owner uuid.UUID, x dbq.Question) (Question, error) {
+	v, err := questionView(x)
+	if err != nil || x.CopiedFrom == nil {
+		return v, err
+	}
+	c, err := q.QuestionSourceCourse(ctx, dbq.QuestionSourceCourseParams{ID: *x.CopiedFrom, OwnerID: owner})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return v, nil
+	}
+	if err != nil {
+		return v, err
+	}
+	v.CopiedFrom = &CopySource{CourseID: c.ID, CourseTitle: c.Title}
 	return v, nil
 }
 
@@ -256,7 +286,11 @@ func (s *Service) listQuestions(w http.ResponseWriter, r *http.Request, a auth.A
 			out.Next = rows[i-1].ID.String()
 			break
 		}
-		out.Questions = append(out.Questions, QuestionRow{ID: x.ID, Kind: x.Kind, Excerpt: x.Excerpt, Points: pointsOf(x.DefaultPoints), Tags: tagsOf(x.Tags), UpdatedAt: x.UpdatedAt, RetiredAt: x.RetiredAt})
+		row := QuestionRow{ID: x.ID, Kind: x.Kind, Excerpt: x.Excerpt, Points: pointsOf(x.DefaultPoints), Tags: tagsOf(x.Tags), UpdatedAt: x.UpdatedAt, RetiredAt: x.RetiredAt}
+		if x.CopiedFromCourseID != nil && x.CopiedFromCourseTitle != nil {
+			row.CopiedFrom = &CopySource{CourseID: *x.CopiedFromCourseID, CourseTitle: *x.CopiedFromCourseTitle}
+		}
+		out.Questions = append(out.Questions, row)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, out)
@@ -318,7 +352,7 @@ func (s *Service) getQuestion(w http.ResponseWriter, r *http.Request, a auth.Act
 	if err != nil {
 		return notFoundIfNoRows(err)
 	}
-	v, err := questionView(x)
+	v, err := sourcedView(r.Context(), q, a.AccountID, x)
 	if err != nil {
 		return err
 	}
@@ -371,7 +405,7 @@ func (s *Service) updateQuestion(w http.ResponseWriter, r *http.Request, a auth.
 	if err := audit.Platform(ctx, q, a, "course.question_updated", "course", c.ID, map[string]any{"question": qid}); err != nil {
 		return err
 	}
-	v, err := questionView(x)
+	v, err := sourcedView(ctx, q, a.AccountID, x)
 	if err != nil {
 		return err
 	}
@@ -484,7 +518,7 @@ func (s *Service) setRetired(retire bool) handler {
 		if x, err = q.GetQuestion(ctx, dbq.GetQuestionParams{ID: qid, CourseID: c.ID, OwnerID: a.AccountID}); err != nil {
 			return err
 		}
-		v, err := questionView(x)
+		v, err := sourcedView(ctx, q, a.AccountID, x)
 		if err != nil {
 			return err
 		}

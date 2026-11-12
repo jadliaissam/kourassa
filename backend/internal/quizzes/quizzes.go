@@ -100,6 +100,7 @@ func (s *Service) WithClock(now func() time.Time) *Service {
 func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/classes/{id}/quizzes", authz.Professor, s.run(authz.Read, s.list))
 	reg.Handle("POST /app/classes/{id}/quizzes", authz.Professor, s.run(authz.Create, s.create))
+	reg.Handle("POST /app/classes/{id}/quizzes/import", authz.Professor, s.run(authz.Create, s.importQuizzes))
 	reg.Handle("GET /app/classes/{id}/quizzes/{qid}", authz.Professor, s.run(authz.Read, s.get))
 	reg.Handle("PUT /app/classes/{id}/quizzes/{qid}", authz.Professor, s.run(authz.Update, s.update))
 	reg.Handle("DELETE /app/classes/{id}/quizzes/{qid}", authz.Professor, s.run(authz.Delete, s.delete))
