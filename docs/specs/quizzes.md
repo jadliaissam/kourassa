@@ -37,7 +37,7 @@ The class's course is fixed once the class has a quiz (ROADMAP issue 18): `PUT /
 | `PUT /app/classes/{id}/quizzes/{qid}` `{title, category_id, opens_at, closes_at, time_limit_minutes, max_attempts, scoring_policy, navigation, shuffle_questions, shuffle_choices, score_rounding}` | The window is the org's wall clock (`YYYY-MM-DDTHH:MM`; `""` not set). An unchanged save writes nothing. |
 | `PUT …/{qid}/items` `{items: [{question_id, points}]}` | The questions in that order. |
 | `POST …/{qid}/publish`, `/unpublish`, `/close` | See States. |
-| `PUT …/{qid}/extensions/{memberId}` `{minutes}` | An active member of the class; `0` removes it. Until the quiz is closed. |
+| `PUT …/{qid}/extensions/{memberId}` `{minutes}` | An active member of the class; `0` removes it. Until the quiz is closed; then only a longer one, for a student whose attempt still runs (M3-T11). |
 | `DELETE …/{qid}` | `204`, a draft or a scheduled quiz. |
 
 Errors: `400 invalid_title`, `invalid_window`, `invalid_time_limit`, `invalid_attempts`, `invalid_scoring_policy`, `invalid_navigation`, `invalid_rounding`, `invalid_category`, `invalid_items`, `invalid_points`, `too_many_items`, `invalid_extension`; `409 too_many`, `no_questions`, `quiz_locked`, `already_published`, `not_open`, `class_read_only`; another professor's class `404`; students and the admin `403`; an impersonation reads only.

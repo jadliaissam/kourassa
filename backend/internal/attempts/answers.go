@@ -39,7 +39,13 @@ const maxAnswerText = 200
 // (attempt, question, rev), so it needs no dedupe: a resend after a
 // reconnect is acked with the stored rev.
 func (s *Service) Socket(h *realtime.Hub) {
+	s.pub = h
 	h.Register(AnswerSaveMessage, realtime.Handler{Access: authz.Student, Write: true, Run: s.socketSave})
+	// The professor's live progress (M3-T11).
+	h.Register(ProgressWatch, realtime.Handler{Access: authz.Professor, Run: s.watch})
+	h.Register(ProgressLeave, realtime.Handler{Access: authz.Professor, Run: func(ctx context.Context, _ auth.Actor, _ json.RawMessage) (any, error) {
+		return nil, realtime.Detach(ctx, progressSlot)
+	}})
 }
 
 type saveBody struct {
@@ -64,12 +70,23 @@ func (s *Service) socketSave(ctx context.Context, a auth.Actor, data json.RawMes
 	if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Update); err != nil {
 		return nil, err
 	}
-	var out Saved
+	var (
+		out  Saved
+		quiz uuid.UUID
+		row  Progress
+	)
 	err := db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
+		q := dbq.New(tx)
 		var err error
-		out, err = s.save(ctx, dbq.New(tx), a, in)
+		if out, err = s.save(ctx, q, a, in); err != nil || s.pub == nil {
+			return err
+		}
+		quiz, row, err = rowOf(ctx, q, a.ActiveOrgID, in.AttemptID)
 		return err
 	})
+	if err == nil && s.pub != nil {
+		s.push(quiz, row)
+	}
 	return out, err
 }
 
@@ -235,6 +252,9 @@ func (s *Service) submit(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		}
 		// Scored at once (M3-T09); the row is this transaction's already.
 		if _, err := scoreAttempts(ctx, q, org, []uuid.UUID{t.ID}, now); err != nil {
+			return err
+		}
+		if err := s.pushAfter(ctx, q, org, t.ID); err != nil {
 			return err
 		}
 	}

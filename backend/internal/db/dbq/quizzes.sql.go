@@ -597,7 +597,7 @@ func (q *Queries) QuizItemIDs(ctx context.Context, arg QuizItemIDsParams) ([]uui
 	return items, nil
 }
 
-const recomputeAttemptDeadlines = `-- name: RecomputeAttemptDeadlines :execrows
+const recomputeAttemptDeadlines = `-- name: RecomputeAttemptDeadlines :many
 UPDATE attempts t SET deadline_at = greatest(
     CASE WHEN a.time_limit_s IS NULL THEN a.closes_at
          ELSE least(t.started_at + a.time_limit_s * interval '1 second', a.closes_at) END
@@ -607,6 +607,7 @@ FROM assessments a
 WHERE a.id = t.assessment_id AND a.org_id = t.org_id
   AND t.assessment_id = $1 AND t.org_id = $2 AND t.state = 'in_progress'
   AND ($3::uuid IS NULL OR t.member_id = $3::uuid)
+RETURNING t.id, t.member_id, t.deadline_at, (SELECT m.account_id FROM class_members m WHERE m.id = t.member_id AND m.org_id = t.org_id) AS account_id
 `
 
 type RecomputeAttemptDeadlinesParams struct {
@@ -615,17 +616,43 @@ type RecomputeAttemptDeadlinesParams struct {
 	MemberID     *uuid.UUID
 }
 
+type RecomputeAttemptDeadlinesRow struct {
+	ID         uuid.UUID
+	MemberID   uuid.UUID
+	DeadlineAt time.Time
+	AccountID  uuid.UUID
+}
+
 // The deadline of the quiz's attempts in progress (one member's, or all),
 // computed again from the quiz as it is now (M3-T06): min(started_at + time
 // limit, closes_at) + the attempt's extension. Run when the close moves, when
 // the quiz is closed by hand, and when an extension changes. Never at or
 // before the start (the table's CHECK): an attempt cut by a close is over.
-func (q *Queries) RecomputeAttemptDeadlines(ctx context.Context, arg RecomputeAttemptDeadlinesParams) (int64, error) {
-	result, err := q.db.Exec(ctx, recomputeAttemptDeadlines, arg.AssessmentID, arg.OrgID, arg.MemberID)
+// Returns the attempts it moved, their members and new deadlines, with their
+// students' accounts (told on their user topic; the staff channel, M3-T11).
+func (q *Queries) RecomputeAttemptDeadlines(ctx context.Context, arg RecomputeAttemptDeadlinesParams) ([]RecomputeAttemptDeadlinesRow, error) {
+	rows, err := q.db.Query(ctx, recomputeAttemptDeadlines, arg.AssessmentID, arg.OrgID, arg.MemberID)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	var items []RecomputeAttemptDeadlinesRow
+	for rows.Next() {
+		var i RecomputeAttemptDeadlinesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.MemberID,
+			&i.DeadlineAt,
+			&i.AccountID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const removeQuizItem = `-- name: RemoveQuizItem :one
@@ -645,6 +672,31 @@ func (q *Queries) RemoveQuizItem(ctx context.Context, arg RemoveQuizItemParams) 
 	var position int32
 	err := row.Scan(&position)
 	return position, err
+}
+
+const runningAttemptExtension = `-- name: RunningAttemptExtension :one
+SELECT extension_s FROM attempts WHERE assessment_id = $1 AND org_id = $2 AND member_id = $3 AND state = 'in_progress' AND deadline_at > $4
+`
+
+type RunningAttemptExtensionParams struct {
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+	MemberID     uuid.UUID
+	Now          time.Time
+}
+
+// The extension of a student's attempt still running (M3-T11: a closed quiz
+// still takes a longer extension for them); no row without one.
+func (q *Queries) RunningAttemptExtension(ctx context.Context, arg RunningAttemptExtensionParams) (int32, error) {
+	row := q.db.QueryRow(ctx, runningAttemptExtension,
+		arg.AssessmentID,
+		arg.OrgID,
+		arg.MemberID,
+		arg.Now,
+	)
+	var extension_s int32
+	err := row.Scan(&extension_s)
+	return extension_s, err
 }
 
 const setAttemptExtension = `-- name: SetAttemptExtension :exec

@@ -79,13 +79,15 @@ func newFixture(t *testing.T) fixture {
 	now := time.Date(2026, 4, 6, 8, 0, 0, 0, time.UTC) // 09:00 in Casablanca (UTC+1)
 	f := fixture{h: mux, owner: owner, api: api, w: authztest.NewWorld(t, authn, owner), authn: authn, now: &now}
 	clock := func() time.Time { return *f.now }
-	quizzes.New(api).WithClock(clock).Routes(reg)
+	quiz := quizzes.New(api).WithClock(clock)
+	quiz.Routes(reg)
 	att := attempts.New(api).WithClock(clock).WithSeed(7, 11)
 	f.att = att
 	att.Routes(reg)
 	// The answer saves come over the socket (M3-T08).
 	hub := realtime.New(api, authn, nil, realtime.Options{})
 	att.Socket(hub)
+	quiz.WithPublisher(hub)
 	reg.Handle("GET /app/ws", authz.Self, hub.Serve)
 	t.Cleanup(func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

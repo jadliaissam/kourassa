@@ -175,6 +175,10 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	if svc.Realtime != nil && svc.Attempts != nil {
 		svc.Attempts.Socket(svc.Realtime)
 	}
+	if svc.Realtime != nil && svc.Quizzes != nil {
+		// Moved deadlines and extensions reach the live progress (M3-T11).
+		svc.Quizzes.WithPublisher(svc.Realtime)
+	}
 	if svc.Realtime != nil {
 		// Any signed-in account; the hub guards each client message itself.
 		reg.Handle("GET /app/ws", authz.Self, svc.Realtime.Serve)

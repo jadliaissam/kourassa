@@ -125,7 +125,9 @@ DELETE FROM assessment_extensions WHERE assessment_id = @assessment_id AND org_i
 -- limit, closes_at) + the attempt's extension. Run when the close moves, when
 -- the quiz is closed by hand, and when an extension changes. Never at or
 -- before the start (the table's CHECK): an attempt cut by a close is over.
--- name: RecomputeAttemptDeadlines :execrows
+-- Returns the attempts it moved, their members and new deadlines, with their
+-- students' accounts (told on their user topic; the staff channel, M3-T11).
+-- name: RecomputeAttemptDeadlines :many
 UPDATE attempts t SET deadline_at = greatest(
     CASE WHEN a.time_limit_s IS NULL THEN a.closes_at
          ELSE least(t.started_at + a.time_limit_s * interval '1 second', a.closes_at) END
@@ -134,7 +136,8 @@ UPDATE attempts t SET deadline_at = greatest(
 FROM assessments a
 WHERE a.id = t.assessment_id AND a.org_id = t.org_id
   AND t.assessment_id = @assessment_id AND t.org_id = @org_id AND t.state = 'in_progress'
-  AND (sqlc.narg(member_id)::uuid IS NULL OR t.member_id = sqlc.narg(member_id)::uuid);
+  AND (sqlc.narg(member_id)::uuid IS NULL OR t.member_id = sqlc.narg(member_id)::uuid)
+RETURNING t.id, t.member_id, t.deadline_at, (SELECT m.account_id FROM class_members m WHERE m.id = t.member_id AND m.org_id = t.org_id) AS account_id;
 
 -- A member's extension reaches their attempt in progress.
 -- name: SetAttemptExtension :exec
@@ -159,3 +162,8 @@ WHERE id = @id AND org_id = @org_id AND window_announced <> @event
     OR (@event::text = 'opened' AND window_announced = 'none' AND state IN ('scheduled', 'open')
         AND opens_at <= @now::timestamptz AND closes_at > @now::timestamptz)
     OR (@event::text = 'closed' AND state <> 'draft' AND (state = 'closed' OR closes_at <= @now::timestamptz)));
+
+-- The extension of a student's attempt still running (M3-T11: a closed quiz
+-- still takes a longer extension for them); no row without one.
+-- name: RunningAttemptExtension :one
+SELECT extension_s FROM attempts WHERE assessment_id = @assessment_id AND org_id = @org_id AND member_id = @member_id AND state = 'in_progress' AND deadline_at > @now;

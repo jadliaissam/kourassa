@@ -81,3 +81,20 @@ func (s *Service) AnnounceDue(ctx context.Context) error {
 	}
 	return first
 }
+
+// AttemptUpdated tells a student one of their attempts changed (its
+// deadline: a moved close, a close by hand, an extension; M3-T11), on their
+// user topic, no payload: the quiz screen reads the attempt again.
+const AttemptUpdated = "attempt.updated"
+
+// tellStudents emits AttemptUpdated to the students whose attempts moved.
+// Last in the transaction.
+func tellStudents(ctx context.Context, q *dbq.Queries, moved []dbq.RecomputeAttemptDeadlinesRow) error {
+	topics := make([]string, 0, len(moved))
+	for _, m := range moved {
+		if m.AccountID != uuid.Nil {
+			topics = append(topics, realtime.UserTopic(m.AccountID))
+		}
+	}
+	return realtime.EmitEach(ctx, q, topics, AttemptUpdated, nil)
+}
