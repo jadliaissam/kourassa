@@ -116,7 +116,28 @@ function Results({ results }: { results: QuizResult[] }) {
                 {t('take.resultAttempts', { count: r.attempts })}
               </span>
             </div>
-            {r.released && r.score !== null ? (
+            {r.released && (r.override != null || r.excused) ? (
+              // The professor's decision counts; the student's own result stays shown under it.
+              <div data-testid={`student-result-${r.quiz_id}-decided`} className="flex flex-col items-end">
+                {r.override != null ? (
+                  <span data-testid={`student-result-${r.quiz_id}-override`} dir="ltr" className="text-lg font-semibold tabular-nums">
+                    {t('take.score', { score: fmt.number(r.override, { maximumFractionDigits: 2 }), scale: fmt.number(r.scale) })}
+                  </span>
+                ) : (
+                  <Badge testId={`student-result-${r.quiz_id}-excused`} tone="neutral">
+                    {t('take.excused')}
+                  </Badge>
+                )}
+                <span data-testid={`student-result-${r.quiz_id}-override-note`} className="text-xs text-fg-muted">
+                  {t(r.override != null ? 'take.overrideNote' : 'take.excusedNote')}
+                </span>
+                {r.score !== null && (
+                  <span data-testid={`student-result-${r.quiz_id}-score`} className="text-xs text-fg-muted">
+                    {t('take.ownResult', { score: fmt.number(r.score, { maximumFractionDigits: 2 }), scale: fmt.number(r.scale) })}
+                  </span>
+                )}
+              </div>
+            ) : r.released && r.score !== null ? (
               <span data-testid={`student-result-${r.quiz_id}-score`} dir="ltr" className="text-lg font-semibold tabular-nums">
                 {t('take.score', { score: fmt.number(r.score, { maximumFractionDigits: 2 }), scale: fmt.number(r.scale) })}
               </span>

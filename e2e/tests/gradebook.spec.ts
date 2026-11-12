@@ -10,7 +10,7 @@ test.beforeAll(requireAdminEnv)
 
 const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10)
 
-async function join(browser: Browser, code: string, name: string) {
+async function join(browser: Browser, code: string, name: string): Promise<string> {
   const page = await (await browser.newContext()).newPage()
   const email = `grades-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@e2e.test`
   await page.goto(`/join?code=${code}`)
@@ -25,6 +25,7 @@ async function join(browser: Browser, code: string, name: string) {
   await page.getByTestId('join-submit').click()
   await page.getByTestId('join-home').click()
   await page.context().close()
+  return email
 }
 
 test('a professor types grades with the keyboard and overrides a quiz cell; the override is marked and audited', async ({ page, browser }) => {
@@ -66,7 +67,7 @@ test('a professor types grades with the keyboard and overrides a quiz cell; the 
   })
   expect(saved.status(), await saved.text()).toBe(200)
   expect((await prof.request.post(`${root}/quizzes/${quiz.id}/publish`)).status()).toBe(200)
-  await join(browser, cls.join_code, 'Amina Benali')
+  const amina = await join(browser, cls.join_code, 'Amina Benali')
   await join(browser, cls.join_code, 'Youssef Alami')
 
   await prof.goto(`/workspace/${orgId}/classes/${cls.id}?tab=grades`)
@@ -139,6 +140,25 @@ test('a professor types grades with the keyboard and overrides a quiz cell; the 
   // (16 + 15) / 2; the other student, without a rattrapage grade, keeps 15.
   await expect(prof.getByTestId(`gradebook-final-${members[1]}`)).toHaveText('15,5')
   await expect(prof.getByTestId(`gradebook-final-${members[0]}`)).toHaveText('15')
+
+  // M3-T16: everything is a draft until published; one action, one email
+  // per student, without a grade in it.
+  await expect(prof.getByTestId(`gradebook-col-${col}-published`)).toHaveText('Brouillon')
+  await prof.getByTestId('gradebook-publish').click()
+  await expect(prof.getByTestId('gradebook-publish-submit')).toHaveText('Publier 3 colonnes')
+  await prof.getByTestId('gradebook-publish-submit').click()
+  await expect(prof.getByTestId(`gradebook-col-${col}-published`)).toHaveText('Publiée')
+  await expect(prof.getByTestId(`gradebook-col-${quiz.id}-published`)).toHaveText('Publiée')
+  await expect(prof.getByTestId('gradebook-publish')).toBeDisabled()
+  const mail = await findMail(amina, 'grades_published', 'L3 Notes')
+  expect(mail.subject).toContain('L3 Notes')
+  expect(mail.text).not.toMatch(/\b(30|15)\b/)
+  // Undone at any time: the rattrapage is a draft again; the others stay published.
+  await prof.getByTestId(`gradebook-col-${ratt}-published`).click()
+  await prof.getByTestId('gradebook-withdraw-submit').click()
+  await expect(prof.getByTestId(`gradebook-col-${ratt}-published`)).toHaveText('Brouillon')
+  await expect(prof.getByTestId(`gradebook-col-${col}-published`)).toHaveText('Publiée')
+  await expect(prof.getByTestId('gradebook-publish')).toBeEnabled()
 
   // Kept after a reload, and in the institution's audit log.
   await prof.reload()

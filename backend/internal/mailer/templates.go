@@ -143,6 +143,8 @@ var RequiredData = map[string][]string{
 	"join_approved":       {"class", "professor", "url"},
 	"institutional_email": {"code", "minutes"},
 	"join_rejected":       {"class", "professor", "url"},
+	// No grade in it (Round 40): the class, its teacher and the link.
+	"grades_published": {"class", "professor", "url"},
 	// note is optional (the professor's decision note).
 	"justification_approved":     {"class", "professor", "url"},
 	"justification_rejected":     {"class", "professor", "url"},

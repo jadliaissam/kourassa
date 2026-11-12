@@ -137,7 +137,7 @@ test('grading rules: the defaults, changed and saved; a pass mark out of the sca
   // Each rule says what it does.
   expect(screen.getByTestId('grading-rattrapage-hint')).toHaveTextContent('jusqu’à la note de validation')
   fireEvent.change(screen.getByTestId('grading-release'), { target: { value: 'auto' } })
-  expect(screen.getByTestId('grading-release-hint')).toHaveTextContent('dès qu’elle existe')
+  expect(screen.getByTestId('grading-release-hint')).toHaveTextContent('publiées automatiquement une fois le quiz fermé')
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
   fireEvent.click(screen.getByTestId('grading-rules-save'))

@@ -59,7 +59,7 @@ RETURNING *;
 -- (the engine orders them by category). 200 quizzes at most per class.
 -- name: GradebookColumns :many
 SELECT a.id, a.kind, a.title, a.category_id, a.max_points::float8 AS max_points, a.state, a.opens_at, a.closes_at,
-       a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.created_at, a.replaces_assessment_id
+       a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.created_at, a.replaces_assessment_id, a.grades_published_at
 FROM assessments a
 WHERE a.class_id = @class_id AND a.org_id = @org_id AND (a.kind = 'manual' OR a.state <> 'draft')
 ORDER BY a.created_at, a.id
@@ -185,3 +185,82 @@ WHERE (grade_overrides.value, grade_overrides.excused, grade_overrides.reason) I
 
 -- name: DeleteGradeOverride :execrows
 DELETE FROM grade_overrides WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id;
+
+-- Publishing (M3-T16). The class is locked as the actor's own before, or
+-- read in its org's scope by the automatic release.
+
+-- Publishes the given columns of the class's gradebook that are not
+-- published yet (a manual column, or a quiz out of draft): the ones it did.
+-- name: PublishGrades :many
+UPDATE assessments SET grades_published_at = @now, grades_withheld = false
+WHERE id = ANY(@ids::uuid[]) AND class_id = @class_id AND org_id = @org_id AND grades_published_at IS NULL
+  AND (kind = 'manual' OR state <> 'draft')
+RETURNING id;
+
+-- Withdraws the publication of the given columns (owner, 2026-11-12): drafts
+-- again, held back from the automatic release. The ones it withdrew.
+-- name: UnpublishGrades :many
+UPDATE assessments SET grades_published_at = NULL, grades_withheld = true
+WHERE id = ANY(@ids::uuid[]) AND class_id = @class_id AND org_id = @org_id AND grades_published_at IS NOT NULL
+RETURNING id;
+
+-- The gradebook's columns not published yet.
+-- name: UnpublishedColumnIDs :many
+SELECT id FROM assessments
+WHERE class_id = @class_id AND org_id = @org_id AND grades_published_at IS NULL AND (kind = 'manual' OR state <> 'draft')
+ORDER BY created_at, id
+LIMIT 600;
+
+-- How many of the given ids are columns of the class's gradebook.
+-- name: CountGradebookColumns :one
+SELECT count(*)::integer FROM assessments
+WHERE id = ANY(@ids::uuid[]) AND class_id = @class_id AND org_id = @org_id AND (kind = 'manual' OR state <> 'draft');
+
+-- name: InsertGradePublication :exec
+INSERT INTO grade_publications (id, org_id, class_id, assessment_ids, published_by, students, emails)
+VALUES (@id, @org_id, @class_id, @assessment_ids, sqlc.narg(published_by), @students, @emails);
+
+-- The accounts of the given active members of the class: who a publication
+-- tells, with the address and the language of their email.
+-- name: PublicationRecipients :many
+SELECT m.id AS member_id, acc.id AS account_id, acc.email, acc.locale
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id AND acc.status = 'active'
+WHERE m.id = ANY(@member_ids::uuid[]) AND m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
+ORDER BY acc.id
+LIMIT 2000;
+
+-- Whether the org sends the grade email, and the class's teacher by name.
+-- name: PublicationContext :one
+-- scope-exempt: the class is filtered by org_id; the org is the class's, and the owner is a professor (a global account).
+SELECT o.grade_email_enabled, acc.display_name AS professor
+FROM classes c
+JOIN orgs o ON o.id = c.org_id
+JOIN accounts acc ON acc.id = c.owner_id
+WHERE c.id = @class_id AND c.org_id = @org_id;
+
+-- The automatic release (sweeper): the classes with a quiz to release.
+-- name: DueGradePublications :many
+-- scope-exempt: the sweeper's lookup across orgs (a definer returning ids only).
+SELECT d.org_id::uuid AS org_id, d.class_id::uuid AS class_id
+FROM app_due_grade_publications(@now::timestamptz, @lim::integer) AS d (org_id, class_id);
+
+-- A class in auto mode, for the automatic release, locked: its row as the
+-- sweeper's org scope reads it (no owner here).
+-- name: AutoReleaseClass :one
+SELECT * FROM classes WHERE id = @id AND org_id = @org_id AND grade_release = 'auto' AND archived_at IS NULL FOR UPDATE;
+
+-- Its quizzes to release: closed, every extension over, every attempt
+-- scored, not published, and not withdrawn by the professor.
+-- name: AutoReleaseQuizIDs :many
+SELECT a.id FROM assessments a
+WHERE a.class_id = @class_id AND a.org_id = @org_id AND a.kind = 'quiz' AND a.state <> 'draft' AND a.grades_published_at IS NULL
+  AND NOT a.grades_withheld
+  AND (a.state = 'closed' OR a.closes_at <= @now::timestamptz)
+  AND NOT EXISTS (SELECT 1 FROM attempts t WHERE t.assessment_id = a.id AND t.org_id = a.org_id AND t.state <> 'scored')
+  -- A student with extra time may still start until the close plus their
+  -- extension (a quiz closed by hand takes no new start).
+  AND NOT EXISTS (SELECT 1 FROM assessment_extensions e WHERE e.assessment_id = a.id AND e.org_id = a.org_id AND a.state <> 'closed'
+                  AND a.closes_at + e.extension_s * interval '1 second' > @now::timestamptz)
+ORDER BY a.created_at, a.id
+LIMIT 600;

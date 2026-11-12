@@ -9,6 +9,9 @@
 // its override (a value or an excusal, with a reason); Shift+Enter opens the
 // override of any cell. Grades are saved one at a time, in order.
 //
+// A column's grades are a draft until published (M3-T16): "Publier" lists
+// the drafts, all ticked; publishing tells each concerned student once.
+//
 // A rattrapage column (M3-T15) follows the column it replaces; where a
 // student has a rattrapage grade, that column's cell shows what it then
 // counts for, by the class's rule.
@@ -20,6 +23,7 @@ import { zonedDayStart } from '../i18n/format'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat, useTimeZone } from '../i18n/time-zone'
 import { Button } from '../ui/Button'
+import { Checkbox } from '../ui/Checkbox'
 import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
@@ -40,6 +44,7 @@ import {
   gradebookKey,
   gradebookQuery,
   pointsOf,
+  publishGrades,
   REASON_MAX,
   removeOverride,
   replaceable,
@@ -51,6 +56,7 @@ import {
   type BookColumn,
   type BookStudent,
   type Gradebook,
+  unpublishGrades,
 } from '../workspace/gradebook-api'
 import { SCALE } from '../workspace/grading-api'
 
@@ -139,6 +145,15 @@ export function GradebookGrid({ classId, readOnly }: { classId: string; readOnly
   const [pending, setPending] = useState<Record<string, number | null>>({})
   const [overriding, setOverriding] = useState<CellRef | null>(null)
   const [columnForm, setColumnForm] = useState<{ column: BookColumn | null } | null>(null)
+  const [publishing, setPublishing] = useState(false)
+  const [withdrawing, setWithdrawing] = useState<BookColumn | null>(null)
+  const withdraw = useMutation({
+    mutationFn: (c: BookColumn) => unpublishGrades(qc, classId, [c.id]),
+    onSuccess: () => {
+      setWithdrawing(null)
+      toast.push({ kind: 'success', message: t('gradebook.publish.withdrawn') })
+    },
+  })
   // The cell to focus once rendered (a move, the end of an entry, a dialog closed): each request is a new object.
   const [focusOn, setFocusOn] = useState<CellRef | null>(null)
   const queue = useRef<Promise<void>>(Promise.resolve())
@@ -339,6 +354,11 @@ export function GradebookGrid({ classId, readOnly }: { classId: string; readOnly
               onChange={(e) => setGroup(e.target.value)}
             />
           )}
+          {!readOnly && data.columns.length > 0 && (
+            <Button testId="gradebook-publish" disabled={data.columns.every((c) => c.published_at !== null)} onClick={() => setPublishing(true)}>
+              {t('gradebook.publish.open')}
+            </Button>
+          )}
           {!readOnly && (
             <Button testId="gradebook-add-column" variant="secondary" onClick={() => setColumnForm({ column: null })}>
               <Icon testId="gradebook-add-column-icon" name="plus" className="size-4" />
@@ -386,7 +406,7 @@ export function GradebookGrid({ classId, readOnly }: { classId: string; readOnly
                 </div>
                 {layout.slots.map((s) =>
                   s.kind === 'col' ? (
-                    <ColumnHead key={s.column.id} column={s.column} readOnly={readOnly} mean={s.column.mean === null ? null : num(s.column.mean)} onEdit={() => setColumnForm({ column: s.column })} />
+                    <ColumnHead key={s.column.id} column={s.column} readOnly={readOnly} mean={s.column.mean === null ? null : num(s.column.mean)} onEdit={() => setColumnForm({ column: s.column })} onWithdraw={() => setWithdrawing(s.column)} />
                   ) : s.kind === 'avg' ? (
                     <div
                       key={`avg-${s.category.id}`}
@@ -533,6 +553,23 @@ export function GradebookGrid({ classId, readOnly }: { classId: string; readOnly
           />
         )}
       </Modal>
+      <Modal testId="gradebook-publish-dialog" open={publishing} onClose={() => setPublishing(false)} title={t('gradebook.publish.title')} closeLabel={t('common.close')}>
+        {publishing && <PublishForm classId={classId} columns={data.columns} auto={data.rules.grade_release === 'auto'} onDone={() => setPublishing(false)} />}
+      </Modal>
+      <ConfirmModal
+        testId="gradebook-withdraw"
+        open={withdrawing !== null}
+        title={withdrawing ? t('gradebook.publish.withdrawTitle', { title: withdrawing.title }) : ''}
+        body={t(data.rules.grade_release === 'auto' && withdrawing?.kind === 'quiz' ? 'gradebook.publish.withdrawBodyAuto' : 'gradebook.publish.withdrawBody')}
+        confirmLabel={t('gradebook.publish.withdraw')}
+        pending={withdraw.isPending}
+        error={withdraw.isError ? t(errorMessageKey(withdraw.error, GRADEBOOK_ERRORS)) : undefined}
+        onConfirm={() => withdrawing && withdraw.mutate(withdrawing)}
+        onClose={() => {
+          setWithdrawing(null)
+          withdraw.reset()
+        }}
+      />
       <Modal
         testId="gradebook-column-dialog"
         open={columnForm !== null}
@@ -556,7 +593,19 @@ export function GradebookGrid({ classId, readOnly }: { classId: string; readOnly
 }
 
 /** A column's header: its title, what it is over, and the class's mean; a manual column opens its form. */
-function ColumnHead({ column, readOnly, mean, onEdit }: { column: BookColumn; readOnly: boolean; mean: string | null; onEdit: () => void }) {
+function ColumnHead({
+  column,
+  readOnly,
+  mean,
+  onEdit,
+  onWithdraw,
+}: {
+  column: BookColumn
+  readOnly: boolean
+  mean: string | null
+  onEdit: () => void
+  onWithdraw: () => void
+}) {
   const { t } = useI18n()
   const fmt = useFormat()
   const id = `gradebook-col-${column.id}`
@@ -588,6 +637,29 @@ function ColumnHead({ column, readOnly, mean, onEdit }: { column: BookColumn; re
         </button>
       ) : (
         title
+      )}
+      {column.published_at && !readOnly ? (
+        // Published: the badge undoes it (after a confirmation).
+        <button
+          type="button"
+          data-testid={`${id}-published`}
+          data-published="true"
+          title={t('gradebook.publish.publishedOn', { date: fmt.dateTime(column.published_at) })}
+          aria-label={t('gradebook.publish.withdrawOf', { title: column.title })}
+          onClick={onWithdraw}
+          className="w-fit rounded-sm bg-success-subtle px-1 text-[0.65rem] font-medium text-success-fg hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          {t('gradebook.publish.published')}
+        </button>
+      ) : (
+        <span
+          data-testid={`${id}-published`}
+          data-published={column.published_at !== null}
+          title={column.published_at ? t('gradebook.publish.publishedOn', { date: fmt.dateTime(column.published_at) }) : t('gradebook.publish.draftHint')}
+          className={cn('w-fit rounded-sm px-1 text-[0.65rem] font-medium', column.published_at ? 'bg-success-subtle text-success-fg' : 'bg-surface-muted text-fg-muted')}
+        >
+          {t(column.published_at ? 'gradebook.publish.published' : 'gradebook.publish.draft')}
+        </span>
       )}
       <span data-testid={`${id}-meta`} className="flex items-center justify-between gap-1 text-[0.7rem] text-fg-muted">
         <span data-testid={`${id}-over`} dir={column.kind === 'manual' && !column.replaces_id ? 'ltr' : undefined}>
@@ -861,6 +933,57 @@ function OverrideForm({
         </Button>
         <Button testId="gradebook-override-save" type="submit" loading={save.isPending} disabled={remove.isPending}>
           {t('common.save')}
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+/** The columns whose grades are still a draft, all ticked: publishing them is one action, one message per student. */
+function PublishForm({ classId, columns, auto, onDone }: { classId: string; columns: BookColumn[]; auto: boolean; onDone: () => void }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const drafts = columns.filter((c) => c.published_at === null)
+  const [picked, setPicked] = useState<Record<string, boolean>>(() => Object.fromEntries(drafts.map((c) => [c.id, true])))
+  const ids = drafts.filter((c) => picked[c.id]).map((c) => c.id)
+  const publish = useMutation({
+    // The listed columns only: "all" would be the server's list, which may hold a column this dialog never showed.
+    mutationFn: () => publishGrades(qc, classId, ids),
+    onSuccess: (done) => {
+      toast.push({ kind: 'success', message: t('gradebook.publish.done', { count: done.published, students: done.notified }) })
+      onDone()
+    },
+  })
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (ids.length > 0 && !publish.isPending) publish.mutate()
+  }
+  return (
+    <form data-testid="gradebook-publish-form" noValidate onSubmit={submit} className="flex flex-col gap-4">
+      <p data-testid="gradebook-publish-hint" className="text-sm text-fg-muted">
+        {t('gradebook.publish.hint')}
+        {auto && ` ${t('gradebook.publish.autoHint')}`}
+      </p>
+      <div data-testid="gradebook-publish-columns" className="flex max-h-[40dvh] flex-col gap-2 overflow-auto">
+        {drafts.map((c) => (
+          <Checkbox
+            key={c.id}
+            testId={`gradebook-publish-column-${c.id}`}
+            label={c.title}
+            hint={t('gradebook.publish.graded', { count: c.graded })}
+            checked={picked[c.id] ?? false}
+            onChange={(e) => setPicked((p) => ({ ...p, [c.id]: e.target.checked }))}
+          />
+        ))}
+      </div>
+      {publish.isError && <FormError testId="gradebook-publish-error" message={t(errorMessageKey(publish.error, GRADEBOOK_ERRORS))} />}
+      <div data-testid="gradebook-publish-actions" className="flex justify-end gap-2">
+        <Button testId="gradebook-publish-cancel" variant="ghost" disabled={publish.isPending} onClick={onDone}>
+          {t('common.cancel')}
+        </Button>
+        <Button testId="gradebook-publish-submit" type="submit" disabled={ids.length === 0} loading={publish.isPending}>
+          {t('gradebook.publish.submit', { count: ids.length })}
         </Button>
       </div>
     </form>

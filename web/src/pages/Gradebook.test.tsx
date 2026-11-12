@@ -31,8 +31,8 @@ interface Override {
 function backend({ students = 3, archived = false, quiz = {} as Record<string, number>, missing = [] as string[], groups = false } = {}) {
   const names = Array.from({ length: students }, (_, i) => ({ member_id: `m${i + 1}`, name: `Étudiant ${String(i + 1).padStart(2, '0')}`, group_ids: groups && i % 2 === 0 ? ['g-td1'] : [] }))
   let columns: Omit<BookColumn, 'graded' | 'mean'>[] = [
-    { id: 'q1', kind: 'quiz', title: 'Quiz 1', category_id: 'cat', replaces_id: null, max_points: 10, state: 'closed', closes_at: '2026-11-01T10:00:00Z' },
-    { id: 'x1', kind: 'manual', title: 'Examen écrit', category_id: 'cat', replaces_id: null, max_points: 40, state: 'open', closes_at: null },
+    { id: 'q1', kind: 'quiz', title: 'Quiz 1', category_id: 'cat', replaces_id: null, max_points: 10, state: 'closed', closes_at: '2026-11-01T10:00:00Z', published_at: null },
+    { id: 'x1', kind: 'manual', title: 'Examen écrit', category_id: 'cat', replaces_id: null, max_points: 40, state: 'open', closes_at: null, published_at: null },
   ]
   const grades = new Map<string, number>()
   const overrides = new Map<string, Override>()
@@ -92,12 +92,24 @@ function backend({ students = 3, archived = false, quiz = {} as Record<string, n
       'POST /app/classes/k/gradebook/columns': (init) => {
         const b = JSON.parse(String(init!.body)) as { title: string; category_id: string | null; max_points: number; closes_at: string | null; replaces_id?: string }
         if (b.replaces_id && columns.some((c) => c.replaces_id === b.replaces_id)) return apiError(409, 'rattrapage_exists')
-        const made = { id: `x${++n}`, kind: 'manual' as const, state: 'open' as const, ...b, replaces_id: b.replaces_id ?? null }
+        const made = { id: `x${++n}`, kind: 'manual' as const, state: 'open' as const, ...b, replaces_id: b.replaces_id ?? null, published_at: null }
         // As the server lists it: right after the column it replaces, under its category.
         const at = columns.findIndex((c) => c.id === b.replaces_id)
         if (at >= 0) columns.splice(at + 1, 0, { ...made, category_id: columns[at]!.category_id })
         else columns.push(made)
         return json(201, book())
+      },
+      'POST /app/classes/k/gradebook/publish': (init) => {
+        const b = JSON.parse(String(init!.body)) as { all?: boolean; assessment_ids?: string[] }
+        const before = columns.filter((c) => c.published_at === null).length
+        columns = columns.map((c) => (c.published_at === null && (b.all || b.assessment_ids!.includes(c.id)) ? { ...c, published_at: '2026-11-12T10:00:00Z' } : c))
+        const published = before - columns.filter((c) => c.published_at === null).length
+        return json(200, { ...book(), published, notified: published ? names.length : 0 })
+      },
+      'POST /app/classes/k/gradebook/unpublish': (init) => {
+        const b = JSON.parse(String(init!.body)) as { assessment_ids: string[] }
+        columns = columns.map((c) => (b.assessment_ids.includes(c.id) ? { ...c, published_at: null } : c))
+        return json(200, { ...book(), published: b.assessment_ids.length, notified: 0 })
       },
       'PUT /app/classes/k/gradebook/columns/*': (init, url) => {
         const b = JSON.parse(String(init!.body)) as { title: string; category_id: string | null; max_points: number; closes_at: string | null }
@@ -485,12 +497,62 @@ test('a rattrapage column follows its exam; a rattrapage grade changes what the 
   expect(await screen.findByTestId('gradebook-column-delete-confirm-error')).toHaveTextContent('supprimez-le d’abord')
 })
 
+test('grades are a draft until published: one column, then the rest', async () => {
+  const { sent } = backend({ quiz: { m1: 12 } })
+  const { container } = renderApp('/workspace/org-a/classes/k?tab=grades')
+  expect(await screen.findByTestId('gradebook-col-q1-published')).toHaveTextContent('Brouillon')
+  expect(screen.getByTestId('gradebook-col-x1-published')).toHaveAttribute('data-published', 'false')
+  fireEvent.click(screen.getByTestId('gradebook-publish'))
+  // The drafts, all ticked; what publishing does is said.
+  expect(await screen.findByTestId('gradebook-publish-hint')).toHaveTextContent('un seul e-mail, sans aucune note')
+  expect(screen.getByTestId('gradebook-publish-column-q1')).toBeChecked()
+  expect(screen.getByTestId('gradebook-publish-column-x1')).toBeChecked()
+  expect(screen.getByTestId('gradebook-publish-submit')).toHaveTextContent('Publier 2 colonnes')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  // Only the quiz.
+  fireEvent.click(screen.getByTestId('gradebook-publish-column-x1'))
+  expect(screen.getByTestId('gradebook-publish-submit')).toHaveTextContent('Publier 1 colonne')
+  fireEvent.click(screen.getByTestId('gradebook-publish-submit'))
+  expect(await screen.findByText('1 colonne publiée ; étudiants prévenus : 3.')).toBeInTheDocument()
+  expect(sent('POST', /\/publish$/)[0]!.body).toEqual({ assessment_ids: ['q1'] })
+  expect(screen.getByTestId('gradebook-col-q1-published')).toHaveTextContent('Publiée')
+  expect(screen.getByTestId('gradebook-col-x1-published')).toHaveTextContent('Brouillon')
+  // The rest: still by name, never the server's "all".
+  fireEvent.click(screen.getByTestId('gradebook-publish'))
+  expect(await screen.findByTestId('gradebook-publish-column-x1')).toBeChecked()
+  expect(screen.queryByTestId('gradebook-publish-column-q1')).not.toBeInTheDocument()
+  // Nothing ticked: nothing to send.
+  fireEvent.click(screen.getByTestId('gradebook-publish-column-x1'))
+  expect(screen.getByTestId('gradebook-publish-submit')).toBeDisabled()
+  fireEvent.click(screen.getByTestId('gradebook-publish-column-x1'))
+  fireEvent.click(screen.getByTestId('gradebook-publish-submit'))
+  await waitFor(() => expect(screen.getByTestId('gradebook-col-x1-published')).toHaveTextContent('Publiée'))
+  expect(sent('POST', /\/publish$/)[1]!.body).toEqual({ assessment_ids: ['x1'] })
+  // Everything is published: nothing left to publish.
+  expect(screen.getByTestId('gradebook-publish')).toBeDisabled()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  // Undone at any time: the "Publiée" badge withdraws the publication, after a confirmation.
+  fireEvent.click(screen.getByTestId('gradebook-col-x1-published'))
+  expect(await screen.findByTestId('gradebook-withdraw-message')).toHaveTextContent('redevient un brouillon')
+  expect(screen.getByTestId('gradebook-withdraw-message')).toHaveTextContent('Aucun e-mail')
+  fireEvent.click(screen.getByTestId('gradebook-withdraw-submit'))
+  await waitFor(() => expect(screen.getByTestId('gradebook-col-x1-published')).toHaveTextContent('Brouillon'))
+  expect(sent('POST', /\/unpublish$/)).toEqual([{ path: '/app/classes/k/gradebook/unpublish', body: { assessment_ids: ['x1'] } }])
+  expect(screen.getByTestId('gradebook-col-q1-published')).toHaveTextContent('Publiée')
+  // A draft again: it can be published again.
+  expect(screen.getByTestId('gradebook-publish')).toBeEnabled()
+})
+
 test('an archived class: the grid is read, nothing is typed or overridden', async () => {
   const { sent } = backend({ archived: true, quiz: { m1: 12 } })
   const { container } = renderApp('/workspace/org-a/classes/k?tab=grades')
   const cell = await screen.findByTestId(cellId('m1', 'x1'))
   expect(screen.queryByTestId('gradebook-add-column')).not.toBeInTheDocument()
   expect(screen.queryByTestId('gradebook-col-x1-edit')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('gradebook-publish')).not.toBeInTheDocument()
   cell.focus()
   key('5')
   key('Enter')

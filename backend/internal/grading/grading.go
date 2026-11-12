@@ -34,10 +34,15 @@ const (
 type Service struct {
 	pool *pgxpool.Pool
 	now  func() time.Time
+	// baseURL (PUBLIC_BASE_URL) builds the link in the grade email.
+	baseURL string
 }
 
 // New returns a Service.
 func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool, now: time.Now} }
+
+// WithBaseURL sets the site's address for the link in the grade email.
+func (s *Service) WithBaseURL(u string) *Service { s.baseURL = u; return s }
 
 // WithClock replaces the clock (tests).
 func (s *Service) WithClock(now func() time.Time) *Service {
@@ -55,6 +60,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PUT /app/classes/{id}/gradebook/columns/{aid}/grades/{mid}", authz.Professor, s.run(authz.Update, s.setGrade))
 	reg.Handle("PUT /app/classes/{id}/gradebook/columns/{aid}/overrides/{mid}", authz.Professor, s.run(authz.Update, s.setOverride))
 	reg.Handle("DELETE /app/classes/{id}/gradebook/columns/{aid}/overrides/{mid}", authz.Professor, s.run(authz.Delete, s.removeOverride))
+	reg.Handle("POST /app/classes/{id}/gradebook/publish", authz.Professor, s.publishRoute)
+	reg.Handle("POST /app/classes/{id}/gradebook/unpublish", authz.Professor, s.unpublishRoute)
 	reg.Handle("GET /app/classes/{id}/grading", authz.Professor, s.run(authz.Read, s.get))
 	reg.Handle("PUT /app/classes/{id}/grading", authz.Professor, s.run(authz.Update, s.setConfig))
 	reg.Handle("POST /app/classes/{id}/grade-categories", authz.Professor, s.run(authz.Create, s.createCategory))

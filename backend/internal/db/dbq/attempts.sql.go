@@ -641,8 +641,63 @@ func (q *Queries) MyClassQuizzes(ctx context.Context, arg MyClassQuizzesParams) 
 	return items, nil
 }
 
+const myQuizOverrides = `-- name: MyQuizOverrides :many
+SELECT a.id AS quiz_id, a.title, a.scoring_policy, coalesce(o.value, 0)::float8 AS value, o.excused
+FROM class_members m
+JOIN assessments a ON a.class_id = m.class_id AND a.org_id = m.org_id AND a.kind = 'quiz' AND a.state <> 'draft'
+  AND a.grades_published_at IS NOT NULL
+JOIN grade_overrides o ON o.assessment_id = a.id AND o.member_id = m.id AND o.org_id = m.org_id
+WHERE m.class_id = $1 AND m.org_id = $2 AND m.account_id = $3 AND m.status = 'active'
+ORDER BY a.opens_at, a.id
+LIMIT 200
+`
+
+type MyQuizOverridesParams struct {
+	ClassID   uuid.UUID
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+}
+
+type MyQuizOverridesRow struct {
+	QuizID        uuid.UUID
+	Title         string
+	ScoringPolicy string
+	Value         float64
+	Excused       bool
+}
+
+// The professor's overrides of the student's quiz cells in a class, for the
+// quizzes whose grades are published (M3-T16; owner, 2026-11-12: the student
+// sees their own result and the override): a value on 20, or an excusal.
+// Never the reason, which is the professor's note.
+func (q *Queries) MyQuizOverrides(ctx context.Context, arg MyQuizOverridesParams) ([]MyQuizOverridesRow, error) {
+	rows, err := q.db.Query(ctx, myQuizOverrides, arg.ClassID, arg.OrgID, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MyQuizOverridesRow
+	for rows.Next() {
+		var i MyQuizOverridesRow
+		if err := rows.Scan(
+			&i.QuizID,
+			&i.Title,
+			&i.ScoringPolicy,
+			&i.Value,
+			&i.Excused,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const myQuizResults = `-- name: MyQuizResults :many
-SELECT a.id AS quiz_id, a.title, a.scoring_policy, a.score_rounding::float8 AS score_rounding, c.grade_release,
+SELECT a.id AS quiz_id, a.title, a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.grades_published_at,
        t.attempt_no, t.score::float8 AS score, t.submitted_at,
        (SELECT coalesce(sum(q.points), 0) FROM attempt_questions q WHERE q.attempt_id = t.id AND q.org_id = t.org_id)::float8 AS max_points
 FROM class_members m
@@ -661,20 +716,21 @@ type MyQuizResultsParams struct {
 }
 
 type MyQuizResultsRow struct {
-	QuizID        uuid.UUID
-	Title         string
-	ScoringPolicy string
-	ScoreRounding float64
-	GradeRelease  string
-	AttemptNo     int32
-	Score         float64
-	SubmittedAt   *time.Time
-	MaxPoints     float64
+	QuizID            uuid.UUID
+	Title             string
+	ScoringPolicy     string
+	ScoreRounding     float64
+	GradesPublishedAt *time.Time
+	AttemptNo         int32
+	Score             float64
+	SubmittedAt       *time.Time
+	MaxPoints         float64
 }
 
 // A student's results in a class (M3-T09): per quiz with a scored attempt,
-// each scored attempt's points over its own total, in order; the class's
-// release mode and the quiz's policy and rounding.
+// each scored attempt's points over its own total, in order; when the quiz's
+// grades were published (M3-T16; null: a draft, no score for the student),
+// and the quiz's policy and rounding.
 // 10 attempts at most per quiz: 200 quizzes, never a quiz cut in two below that.
 func (q *Queries) MyQuizResults(ctx context.Context, arg MyQuizResultsParams) ([]MyQuizResultsRow, error) {
 	rows, err := q.db.Query(ctx, myQuizResults, arg.ClassID, arg.OrgID, arg.AccountID)
@@ -690,7 +746,7 @@ func (q *Queries) MyQuizResults(ctx context.Context, arg MyQuizResultsParams) ([
 			&i.Title,
 			&i.ScoringPolicy,
 			&i.ScoreRounding,
-			&i.GradeRelease,
+			&i.GradesPublishedAt,
 			&i.AttemptNo,
 			&i.Score,
 			&i.SubmittedAt,
