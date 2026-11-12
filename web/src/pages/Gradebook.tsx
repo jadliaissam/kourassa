@@ -8,6 +8,10 @@
 // the next column, Escape gives up. A quiz's cell is read-only: Enter opens
 // its override (a value or an excusal, with a reason); Shift+Enter opens the
 // override of any cell. Grades are saved one at a time, in order.
+//
+// A rattrapage column (M3-T15) follows the column it replaces; where a
+// student has a rattrapage grade, that column's cell shows what it then
+// counts for, by the class's rule.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent } from 'react'
 import { ConfirmModal, FormError } from '../admin/period-ui'
@@ -38,6 +42,7 @@ import {
   pointsOf,
   REASON_MAX,
   removeOverride,
+  replaceable,
   setGrade,
   setOverride,
   updateColumn,
@@ -530,7 +535,16 @@ export function GradebookGrid({ classId, readOnly }: { classId: string; readOnly
         title={columnForm?.column ? t('gradebook.column.editTitle') : t('gradebook.column.addTitle')}
         closeLabel={t('common.close')}
       >
-        {columnForm && <ColumnForm key={columnForm.column?.id ?? 'new'} classId={classId} categories={data.categories} column={columnForm.column} onDone={() => setColumnForm(null)} />}
+        {columnForm && (
+          <ColumnForm
+            key={columnForm.column?.id ?? 'new'}
+            classId={classId}
+            categories={data.categories}
+            columns={data.columns}
+            column={columnForm.column}
+            onDone={() => setColumnForm(null)}
+          />
+        )}
       </Modal>
     </section>
   )
@@ -541,14 +555,22 @@ function ColumnHead({ column, readOnly, mean, onEdit }: { column: BookColumn; re
   const { t } = useI18n()
   const fmt = useFormat()
   const id = `gradebook-col-${column.id}`
-  const over = column.kind === 'manual' ? `/${fmt.number(column.max_points)}` : t('gradebook.quiz')
+  const scale = `/${fmt.number(column.max_points)}`
+  const over = column.kind !== 'manual' ? t('gradebook.quiz') : column.replaces_id ? t('gradebook.rattrapageOver', { over: scale }) : scale
   const title = (
     <span data-testid={`${id}-title`} dir="auto" className="line-clamp-2 text-start text-xs font-semibold leading-tight">
       {column.title}
     </span>
   )
   return (
-    <div data-testid={id} data-kind={column.kind} role="columnheader" title={column.title} className="flex min-w-0 flex-col justify-end gap-0.5 border-s border-border px-2 py-1.5">
+    <div
+      data-testid={id}
+      data-kind={column.kind}
+      data-rattrapage={column.replaces_id ? 'true' : undefined}
+      role="columnheader"
+      title={column.title}
+      className={cn('flex min-w-0 flex-col justify-end gap-0.5 border-s border-border px-2 py-1.5', column.replaces_id && 'border-dashed')}
+    >
       {column.kind === 'manual' && !readOnly ? (
         <button
           type="button"
@@ -563,7 +585,7 @@ function ColumnHead({ column, readOnly, mean, onEdit }: { column: BookColumn; re
         title
       )}
       <span data-testid={`${id}-meta`} className="flex items-center justify-between gap-1 text-[0.7rem] text-fg-muted">
-        <span data-testid={`${id}-over`} dir={column.kind === 'manual' ? 'ltr' : undefined}>
+        <span data-testid={`${id}-over`} dir={column.kind === 'manual' && !column.replaces_id ? 'ltr' : undefined}>
           {over}
         </span>
         {mean !== null && (
@@ -625,7 +647,9 @@ function GridCell({
   const { t } = useI18n()
   const id = `gradebook-cell-${student.member_id}-${column.id}`
   const text = typed !== undefined ? (typed === null ? '' : num(typed)) : cellText(column, cell, num, t('gradebook.excusedShort'))
-  const below = typed === undefined && (cell.status === 'missing' || (cell.status === 'graded' && cell.value !== null && cell.value < passMark))
+  // With a rattrapage grade the cell counts for something else than its own grade: that is what passes or not.
+  const counts = typed === undefined ? cell.counts : undefined
+  const below = typed === undefined && (counts !== undefined ? counts < passMark : cell.status === 'missing' || (cell.status === 'graded' && cell.value !== null && cell.value < passMark))
   const status = t(`gradebook.status.${cell.status}`)
   return (
     <div
@@ -633,11 +657,16 @@ function GridCell({
       data-status={cell.status}
       data-overridden={cell.overridden ? 'true' : undefined}
       data-below={below ? 'true' : undefined}
+      data-counts={counts}
       role="gridcell"
       tabIndex={tabStop && !editing ? 0 : -1}
       aria-selected={active}
       aria-readonly={!canEdit}
-      aria-label={t('gradebook.cell', { name: student.name, column: column.title, value: text || '–', status }) + (cell.overridden ? ` ${t('gradebook.overriddenBy', { reason: cell.reason ?? '' })}` : '')}
+      aria-label={
+        t('gradebook.cell', { name: student.name, column: column.title, value: text || '–', status }) +
+        (cell.overridden ? ` ${t('gradebook.overriddenBy', { reason: cell.reason ?? '' })}` : '') +
+        (counts !== undefined ? ` ${t('gradebook.countsWith', { grade: num(counts), scale: SCALE })}` : '')
+      }
       title={cell.overridden ? t('gradebook.overriddenBy', { reason: cell.reason ?? '' }) : cell.status === 'missing' ? t('gradebook.status.missing') : undefined}
       onFocus={onFocus}
       onKeyDown={onKeyDown}
@@ -687,7 +716,14 @@ function GridCell({
               {t('gradebook.missingShort')}
             </span>
           )}
-          <span data-testid={`${id}-value`}>{text}</span>
+          <span data-testid={`${id}-value`} className={cn(counts !== undefined && cell.value !== counts && 'text-fg-muted line-through')}>
+            {text}
+          </span>
+          {counts !== undefined && cell.value !== counts && (
+            <span data-testid={`${id}-counts`} title={t('gradebook.countsWith', { grade: num(counts), scale: SCALE })} className="font-semibold">
+              {num(counts)}
+            </span>
+          )}
         </>
       )}
     </div>
@@ -705,6 +741,11 @@ function ActiveLine({ student, column, cell, num }: { student: BookStudent; colu
       <span data-testid="gradebook-active-state" className="ms-2">
         {cell.status === 'graded' && cell.value !== null ? t('gradebook.activeGraded', { grade: num(cell.value), scale: SCALE }) : t(`gradebook.status.${cell.status}`)}
       </span>
+      {cell.counts !== undefined && (
+        <span data-testid="gradebook-active-counts" className="ms-2">
+          {t('gradebook.countsWith', { grade: num(cell.counts), scale: SCALE })}
+        </span>
+      )}
       {cell.overridden && (
         <span data-testid="gradebook-active-override" dir="auto" className="ms-2">
           {t(cell.raw === undefined ? 'gradebook.activeOverride' : 'gradebook.activeOverrideFrom', { reason: cell.reason ?? '', raw: cell.raw === undefined ? '' : num(cell.raw), scale: SCALE })}
@@ -819,7 +860,19 @@ function OverrideForm({
 }
 
 /** A manual column's form: a new one, or an existing one with its delete. */
-function ColumnForm({ classId, categories, column, onDone }: { classId: string; categories: BookCategory[]; column: BookColumn | null; onDone: () => void }) {
+function ColumnForm({
+  classId,
+  categories,
+  columns,
+  column,
+  onDone,
+}: {
+  classId: string
+  categories: BookCategory[]
+  columns: BookColumn[]
+  column: BookColumn | null
+  onDone: () => void
+}) {
   const { t } = useI18n()
   const tz = useTimeZone()
   const qc = useQueryClient()
@@ -828,14 +881,20 @@ function ColumnForm({ classId, categories, column, onDone }: { classId: string; 
   const [points, setPoints] = useState(String(column?.max_points ?? SCALE))
   // The day from which empty cells count as 0, on the institution's calendar.
   const [day, setDay] = useState(column?.closes_at ? wallClock(column.closes_at, tz).slice(0, 10) : '')
+  // What the column is the rattrapage of: chosen for a new column, fixed afterwards.
+  const [replaces, setReplaces] = useState(column?.replaces_id ?? '')
   const [tried, setTried] = useState(false)
   const [deleting, setDeleting] = useState(false)
+  const rattrapage = replaces !== ''
+  const candidates = column ? [] : replaceable(columns)
+  const replaced = columns.find((c) => c.id === replaces)
   const max = pointsOf(points)
-  const closes = day === '' ? null : (zonedDayStart(day, tz) ?? undefined)
+  const closes = rattrapage || day === '' ? null : (zonedDayStart(day, tz) ?? undefined)
   const save = useMutation({
     mutationFn: () => {
-      const input = { title, category_id: category || null, max_points: max!, closes_at: closes ? closes.toISOString() : null }
-      return column ? updateColumn(qc, classId, column.id, input) : createColumn(qc, classId, input)
+      // A rattrapage column counts through the column it replaces: no category, no date.
+      const input = { title, category_id: rattrapage ? null : category || null, max_points: max!, closes_at: closes ? closes.toISOString() : null }
+      return column ? updateColumn(qc, classId, column.id, input) : createColumn(qc, classId, rattrapage ? { ...input, replaces_id: replaces } : input)
     },
     onSuccess: onDone,
   })
@@ -857,15 +916,32 @@ function ColumnForm({ classId, categories, column, onDone }: { classId: string; 
         error={tried && !title.trim() ? t('gradebook.error.title') : undefined}
         onChange={(e) => setTitle(e.target.value)}
       />
-      <div data-testid="gradebook-column-fields" className="grid gap-4 sm:grid-cols-2">
+      {column === null && candidates.length > 0 && (
         <Select
-          testId="gradebook-column-category"
-          label={t('quizzes.field.category')}
-          hint={category === '' ? t('gradebook.column.noCategoryHint') : undefined}
-          value={category}
-          options={[{ value: '', label: t('quizzes.field.categoryUnset') }, ...categories.map((c) => ({ value: c.id, label: c.name }))]}
-          onChange={(e) => setCategory(e.target.value)}
+          testId="gradebook-column-replaces"
+          label={t('gradebook.column.replaces')}
+          hint={t(rattrapage ? 'gradebook.column.replacesHint' : 'gradebook.column.replacesNoneHint')}
+          value={replaces}
+          options={[{ value: '', label: t('gradebook.column.replacesNone') }, ...candidates.map((c) => ({ value: c.id, label: c.title }))]}
+          onChange={(e) => setReplaces(e.target.value)}
         />
+      )}
+      {column !== null && rattrapage && (
+        <p data-testid="gradebook-column-replaced" dir="auto" className="text-sm text-fg-muted">
+          {t('gradebook.column.replacedIs', { title: replaced?.title ?? '' })}
+        </p>
+      )}
+      <div data-testid="gradebook-column-fields" className="grid gap-4 sm:grid-cols-2">
+        {!rattrapage && (
+          <Select
+            testId="gradebook-column-category"
+            label={t('quizzes.field.category')}
+            hint={category === '' ? t('gradebook.column.noCategoryHint') : undefined}
+            value={category}
+            options={[{ value: '', label: t('quizzes.field.categoryUnset') }, ...categories.map((c) => ({ value: c.id, label: c.name }))]}
+            onChange={(e) => setCategory(e.target.value)}
+          />
+        )}
         <Input
           testId="gradebook-column-points"
           label={t('gradebook.column.points')}
@@ -877,6 +953,7 @@ function ColumnForm({ classId, categories, column, onDone }: { classId: string; 
           onChange={(e) => setPoints(e.target.value)}
         />
       </div>
+      {!rattrapage && (
       <Input
         testId="gradebook-column-date"
         type="date"
@@ -886,6 +963,7 @@ function ColumnForm({ classId, categories, column, onDone }: { classId: string; 
         error={tried && closes === undefined ? t('gradebook.error.date') : undefined}
         onChange={(e) => setDay(e.target.value)}
       />
+      )}
       {save.isError && <FormError testId="gradebook-column-error" message={t(errorMessageKey(save.error, GRADEBOOK_ERRORS))} />}
       <div data-testid="gradebook-column-actions" className="flex flex-wrap justify-end gap-2">
         {column && (

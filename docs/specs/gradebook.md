@@ -1,6 +1,6 @@
-# Gradebook (M3-T13 engine, M3-T14 grid and writes)
+# Gradebook (M3-T13 engine, M3-T14 grid and writes, M3-T15 rattrapage)
 
-Code: `backend/internal/grading` (`gradebook.go`: the pure engine, `Compute`; `gradebook_api.go`: the loading and the route), migration `00056_grades.sql`, `gradebook_write.go`: manual columns, cells, overrides), queries `internal/db/queries/grading.sql`. Web: `web/src/pages/Gradebook.tsx`, `web/src/workspace/gradebook-api.ts`. Rattrapage comes with M3-T15; publishing with M3-T16; the student's Grades tab with M3-T17. The class's rules and categories: `docs/specs/grading.md`.
+Code: `backend/internal/grading` (`gradebook.go`: the pure engine, `Compute`; `gradebook_api.go`: the loading and the route), migration `00056_grades.sql`, `gradebook_write.go`: manual columns, cells, overrides), queries `internal/db/queries/grading.sql`. Web: `web/src/pages/Gradebook.tsx`, `web/src/workspace/gradebook-api.ts`. Publishing with M3-T16; the student's Grades tab with M3-T17. The class's rules and categories: `docs/specs/grading.md`.
 
 ## Data (org RLS, the class's org)
 - `grades(assessment_id, member_id, org_id, class_id, value, updated_by, updated_at)`, key `(assessment_id, member_id)`: a manual column's cell, in the column's points. `value` is `numeric(7,3)`, 0 or more; at most the column's `max_points` is the API's check (M3-T14).
@@ -26,7 +26,13 @@ Code: `backend/internal/grading` (`gradebook.go`: the pure engine, `Compute`; `g
 - **Category average** (per student): the plain mean of the student's counted cells (`graded` and `missing`) of the category, on 20; none without a counted cell.
 - **Final** (per student): the sum of share × category average over the categories where that student has a counted cell, the shares from `Shares` normalized over those categories (a category empty for that student never pulls the grade down). Columns without a category are shown and do not count. `final` is the exact value, `final_rounded` the class's `final_rounding` of it (`RoundFinal`, once, from the exact value), `passed` whether the rounded final reaches the pass mark (`Config.Passed`). All three are null without a counted cell.
 - **Column numbers:** `graded` counts the listed students' graded cells and `mean` is their mean on 20 (null without any); missing, excused and pending cells are out. Hiding stats under 5 grades is M3-T17's.
-- **Precision:** the computation is exact (float64); the numbers sent are cleaned at the millionth (`Decimals`). Rattrapage fields are not read here (M3-T15).
+- **Rattrapage** (M3-T15): a manual column may be the rattrapage of another column (`assessments.replaces_assessment_id`, migration `00057_rattrapage.sql`): a manual column or a closed quiz, not itself a rattrapage, one rattrapage at most per column. It has no category and no date, and its link never changes.
+  - Every student can have a rattrapage grade. A rattrapage cell is `graded` or `pending`, never `missing`: without a grade the student did not sit it.
+  - Where a student's rattrapage cell is `graded`, the replaced column counts for `Config.Rattrapage(exam, rattrapage)`, both on 20, by the class's `rattrapage_rule`: `best_of_two` the better of the two; `replace_exam` the rattrapage, even lower; `capped_at_pass` the better of the exam and of the rattrapage counted up to the pass mark. The exam's value is its counted one (its grade, 0 when missing); with nothing counted there (pending or excused) the rattrapage stands alone, still capped by `capped_at_pass`.
+  - The replaced column's cell keeps its own `status` and `value` and carries `counts`, what it counts for; the category average and the final take `counts`. Without a rattrapage grade (or with the rattrapage excused) there is no `counts` and nothing changes.
+  - The rattrapage column itself counts in nothing. It is listed right after the column it replaces, with that column's `category_id` and its own `replaces_id`. Each column's `graded` and `mean` are of its own grades.
+  - A rattrapage whose column is not listed (a quiz back in draft cannot happen once closed; kept for safety) is an ordinary column without a category.
+- **Precision:** the computation is exact (float64); the numbers sent are cleaned at the millionth (`Decimals`). 
 
 ## API
 `GET /app/classes/{id}/gradebook` (Professor, the class's owner; another professor's class `404`; the admin and students `403`; an impersonation reads). `Cache-Control: no-store`.
@@ -34,13 +40,13 @@ Code: `backend/internal/grading` (`gradebook.go`: the pure engine, `Compute`; `g
 ```
 {rules: {scale, pass_mark, rattrapage_rule, final_rounding, grade_release},
  categories: [{id, name, weight, position}],
- columns: [{id, kind, title, category_id, max_points, state, closes_at, graded, mean}],
+ columns: [{id, kind, title, category_id, replaces_id, max_points, state, closes_at, graded, mean}],
  students: [{member_id, name, cells: [...], averages: [...], final, final_rounded, passed}],
  server_time}
 ```
 - A student also carries `group_ids`, their groups of the class (the grid's filter; never null).
 - `cells` are **positional**: cell *i* is column *i* of `columns`. `averages` are positional by `categories` (null: no counted cell).
-- A cell: `{status, value}` plus, when they apply, `points`, `overridden`, `raw`, `reason`.
+- A cell: `{status, value}` plus, when they apply, `points`, `overridden`, `raw`, `reason`, `counts` (rattrapage, above).
   - `value`: what the cell counts for, on 20: its grade, 0 when missing, null when pending or excused.
   - `points` (manual cells): the entry in the column's points, the grade or the override's value.
   - `overridden: true` with the override's `reason`, and `raw`: what the cell would be without it, on 20 (absent: it would be pending).
@@ -57,6 +63,7 @@ Code: `backend/internal/grading` (`gradebook.go`: the pure engine, `Compute`; `g
 | `PUT …/columns/{aid}/overrides/{mid}` `{value, excused, reason}` | Any cell, a published quiz's or a manual column's: either `value` (0 to 20 for a quiz, 0 to the column's points for a manual column, two decimals) or `excused: true`; `reason` 1 to 500 characters, required. The same again writes nothing. |
 | `DELETE …/columns/{aid}/overrides/{mid}` | The cell back to what it is by itself. |
 
+- **Rattrapage column** (M3-T15): `POST …/columns` with `replaces_id`, the column it is the rattrapage of: a manual column or a closed quiz of the class's gradebook that is not a rattrapage (`400 invalid_replaces`) and has none yet (`409 rattrapage_exists`); `category_id` and `closes_at` must be null (`400 invalid_rattrapage`), at creation and on every update. `PUT` does not read `replaces_id` (and the app role has no UPDATE on the column). A column that has a rattrapage is not deleted before it (`409 has_rattrapage`). Its cells are written and overridden as any manual column's.
 - Cell routes answer `{student, column}`: the student's line and the column's numbers, computed from the class as it stands after the write (the same eight reads); the web replaces both in its copy.
 - `{mid}` is an active member of the class (`404` otherwise: pending, removed, another class's).
 - A manual column is an `assessments` row of kind `manual`: no window, no questions, stored state `draft` (no migration). Quiz routes and the students' routes read kind `quiz` only.
@@ -72,6 +79,7 @@ Code: `backend/internal/grading` (`gradebook.go`: the pure engine, `Compute`; `g
 - Grades are saved one at a time, in order; the typed value is shown, dimmed, until the answer. A refusal is a toast and the grid is read again.
 - A quiz's cell is read-only: Enter (or a double click) opens its override. Shift+Enter, or "Dérogation…" under the grid, opens the override of any cell: replace the grade or excuse the student, with a required reason; an overridden cell can be given back to itself. An overridden manual cell is no longer typed in (Enter opens the override).
 - Markers: an orange dot for an override (its reason in the tooltip and in the line under the grid, with what the grade would be without it); "abs." on a red ground for a missing grade (counts 0); red for a grade, an average or a final under the pass mark (a red dot before the final); "Disp." for an excusal.
+- Rattrapage (M3-T15): the column form of a new column has "Rattrapage de" (the manual columns and closed quizzes without one); chosen, the category and the date go. The column sits after its exam, its header says "Ratt. /20". Where a rattrapage grade changes what the exam counts for, the exam's grade is crossed out next to the one that counts, which also decides the red; the line under the grid says "Avec le rattrapage, compte …".
 - An archived class shows the grid read-only. One cell of the grid is in the tab order.
 
 ## Loading
@@ -83,4 +91,5 @@ Code: `backend/internal/grading` (`gradebook.go`: the pure engine, `Compute`; `g
 - `internal/grading/gradebook_test.go` (the engine, table-driven): each policy and quiz rounding, a scored attempt while a later one runs, manual scaling, overrides on a quiz and on a manual column and what they replace, excused, pending or missing for a quiz (before, at and after the close, an extension running or over, an attempt in progress, closed by hand) and for a manual column (no date, to come, past), the category mean, the normalization for a student without a counted cell in a category, columns without a category, weights as coefficients, the final's rounding at each step and the pass mark at the boundary, no counted cell, a draft quiz, members who are not active, the orders, the columns' numbers, and 500 × 60 computed.
 - `internal/grading/gradebook_write_test.go` (M3-T14): `TestManualColumns` (checks, create, the stored kind and state, an unchanged save, points under a grade, update, a quiz refused, delete with its cells, the cap, audit), `TestGradeEntry` (points and what the line and the column become, the same value, a zero, emptied, audit with IDs only, bad values, a quiz's cell, members who are not active), `TestOverrides` (a quiz on 20, a manual cell in its points, excused, removed, the audit entry, the checks, a draft quiz), `TestGradebookWriteAccess` (another professor, a student, the admin, an impersonation, nobody; an archived class; another class's column and member), `TestGradebookGroups`.
 - `web/src/pages/Gradebook.test.tsx`: 40 grades typed with the keyboard only and saved in order through the virtualized rows; an entry that is not a grade; Tab, Escape, the same value, an emptied cell; a refusal; a quiz cell's override, its marker, the excusal and the removal; a manual cell's override; missing and below-pass markers; the group filter; a column added, changed and deleted; an archived class. `e2e/tests/gradebook.spec.ts`: two students, a manual column, two grades with the keyboard, a quiz cell overridden, its marker, kept after a reload, its entry in the audit log.
+- `internal/grading/rattrapage_test.go` (M3-T15): `TestRattrapageRule` (the three rules, with and without an exam value, the class's own pass mark), `TestGradebookRattrapage` (table-driven, each case under the three rules: no rattrapage grade, better, lower, under the pass mark, an exam above it, another scale, a missing exam, no exam grade, excused from either, overrides on both, a quiz's rattrapage), `TestGradebookRattrapageShape` (alone, own scales, the columns' own numbers, no category, orphans), `TestRattrapageColumns` (the routes' checks, once per column, the finals under each rule read through the API, the fixed link, the exam not deleted first, the database's checks).
 - `internal/grading/gradebook_api_test.go` (the database): `TestGradebookRoute` (the values against rows written directly, the clock, access: another professor, a colleague of the same org, a student, the admin, an impersonation; nothing of the questions; the same number of statements for an empty class, a small one and a larger one, 12 at most), `TestGradeTables` (org RLS on both tables, the app role's grants, the database's own checks), `TestGradebookLargeClass` (500 × 60 in the same statements).

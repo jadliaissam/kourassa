@@ -20,13 +20,18 @@ export interface BookCell {
   overridden?: boolean
   raw?: number
   reason?: string
+  /** On a column that has a rattrapage, for a student with a rattrapage grade: what the cell counts for instead of `value` (the class's rule applied to the two), on 20. */
+  counts?: number
 }
 
 export interface BookColumn {
   id: string
   kind: 'quiz' | 'manual'
   title: string
+  /** A rattrapage column carries the category of the column it replaces, and follows it. */
   category_id: string | null
+  /** The column this one is the rattrapage of (M3-T15); null for an ordinary column. */
+  replaces_id: string | null
   max_points: number
   state: 'scheduled' | 'open' | 'closed'
   /** A manual column: the instant from which its empty cells count as 0. */
@@ -69,6 +74,8 @@ export interface ColumnInput {
   category_id: string | null
   max_points: number
   closes_at: string | null
+  /** At creation only: the column the new one is the rattrapage of (then no category and no date). */
+  replaces_id?: string | null
 }
 
 export type OverrideInput = { value: number; excused: false; reason: string } | { value: null; excused: true; reason: string }
@@ -144,6 +151,13 @@ export function entryOf(text: string, max: number): number | null | undefined {
 }
 
 /** A column's points as typed: more than 0, at most COLUMN_POINTS_MAX, two decimals at most; null otherwise. */
+/** The columns that can take a rattrapage column: a manual column or a closed quiz, not a rattrapage itself, without one yet. */
+export function replaceable(columns: BookColumn[]): BookColumn[] {
+  const taken = new Set(columns.map((c) => c.replaces_id))
+  return columns.filter((c) => c.replaces_id === null && !taken.has(c.id) && (c.kind === 'manual' || c.state === 'closed'))
+}
+
+/** A column's points as typed: more than 0, at most COLUMN_POINTS_MAX, two decimals at most; null otherwise. */
 export function pointsOf(text: string): number | null {
   const n = numberOf(text)
   return n !== null && n > 0 && n <= COLUMN_POINTS_MAX && twoDecimals(n) ? n : null
@@ -159,6 +173,10 @@ export const GRADEBOOK_ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_reason: 'gradebook.error.reason',
   invalid_override: 'gradebook.error.value',
   grades_above_max: 'gradebook.error.gradesAboveMax',
+  invalid_replaces: 'gradebook.error.replaces',
+  invalid_rattrapage: 'gradebook.error.replaces',
+  rattrapage_exists: 'gradebook.error.rattrapageExists',
+  has_rattrapage: 'gradebook.error.hasRattrapage',
   too_many: 'gradebook.error.tooMany',
   not_found: 'gradebook.error.gone',
   class_read_only: 'class.error.readOnly',
