@@ -335,6 +335,16 @@ type File struct {
 	CreatedAt  time.Time
 }
 
+type Grade struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	Value        pgtype.Numeric
+	UpdatedBy    uuid.UUID
+	UpdatedAt    time.Time
+}
+
 type GradeCategory struct {
 	ID        uuid.UUID
 	OrgID     uuid.UUID
@@ -344,6 +354,18 @@ type GradeCategory struct {
 	Position  int32
 	CreatedAt time.Time
 	UpdatedAt time.Time
+}
+
+type GradeOverride struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	Value        pgtype.Numeric
+	Excused      bool
+	Reason       string
+	UpdatedBy    uuid.UUID
+	UpdatedAt    time.Time
 }
 
 type IdentityReview struct {

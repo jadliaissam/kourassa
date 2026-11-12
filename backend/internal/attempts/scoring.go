@@ -234,26 +234,10 @@ type Result struct {
 }
 
 // QuizScore combines a student's attempts (each on 20, in order) by the
-// quiz's policy, then rounds it by the quiz's rounding.
+// quiz's policy, then rounds it by the quiz's rounding: grading.QuizScore,
+// which the gradebook shares.
 func QuizScore(policy string, on20 []float64, rounding float64) float64 {
-	if len(on20) == 0 {
-		return 0
-	}
-	v := on20[len(on20)-1] // last
-	switch policy {
-	case "best":
-		v = on20[0]
-		for _, x := range on20 {
-			v = math.Max(v, x)
-		}
-	case "average":
-		sum := 0.0
-		for _, x := range on20 {
-			sum += x
-		}
-		v = sum / float64(len(on20))
-	}
-	return grading.RoundFinal(v, rounding)
+	return grading.QuizScore(policy, on20, rounding)
 }
 
 // results answers GET /app/me/classes/{id}/quiz-results: {results}, the
@@ -287,11 +271,7 @@ func (s *Service) results(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 			out = append(out, Result{QuizID: x.QuizID, Title: x.Title, Scale: grading.Scale, ScoringPolicy: x.ScoringPolicy})
 			on20 = on20[:0]
 		}
-		v := 0.0
-		if x.MaxPoints > 0 {
-			v = x.Score / x.MaxPoints * grading.Scale
-		}
-		on20 = append(on20, v)
+		on20 = append(on20, grading.On20(x.Score, x.MaxPoints))
 		if x.SubmittedAt != nil {
 			out[len(out)-1].SubmittedAt = *x.SubmittedAt
 		}

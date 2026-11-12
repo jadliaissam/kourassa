@@ -50,3 +50,65 @@ WHERE class_id = @class_id AND org_id = @org_id AND position > @position;
 UPDATE classes SET grade_release = @grade_release, grading_config = @grading_config, updated_at = now()
 WHERE id = @id AND org_id = @org_id AND owner_id = @owner_id
 RETURNING *;
+
+-- The gradebook (M3-T13): a class's columns, students and cells, each in one
+-- query whatever their numbers (docs/specs/gradebook.md). The class is
+-- checked as the actor's own before (classes.Owned).
+
+-- The columns: the published quizzes and the manual columns, by creation
+-- (the engine orders them by category). 200 quizzes at most per class.
+-- name: GradebookColumns :many
+SELECT a.id, a.kind, a.title, a.category_id, a.max_points::float8 AS max_points, a.state, a.opens_at, a.closes_at,
+       a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.created_at
+FROM assessments a
+WHERE a.class_id = @class_id AND a.org_id = @org_id AND (a.kind = 'manual' OR a.state <> 'draft')
+ORDER BY a.created_at, a.id
+LIMIT 500;
+
+-- The class's active students, by name.
+-- name: GradebookStudents :many
+SELECT m.id, acc.display_name
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
+ORDER BY lower(acc.display_name), m.id
+LIMIT 2000;
+
+-- One row per student and published quiz with an attempt: the scored
+-- attempts in order (points earned, and each attempt's own total), and
+-- whether one is still in progress or waits for its score. Through the
+-- class's quizzes, so the attempts' own index serves it.
+-- name: GradebookAttempts :many
+SELECT t.member_id, t.assessment_id,
+       coalesce(array_agg(coalesce(t.score, 0)::float8 ORDER BY t.attempt_no) FILTER (WHERE t.state = 'scored'), '{}')::float8[] AS scores,
+       coalesce(array_agg(p.total ORDER BY t.attempt_no) FILTER (WHERE t.state = 'scored'), '{}')::float8[] AS totals,
+       coalesce(bool_or(t.state <> 'scored'), false)::boolean AS unfinished
+FROM assessments a
+JOIN attempts t ON t.assessment_id = a.id AND t.org_id = a.org_id
+JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id AND m.status = 'active'
+LEFT JOIN LATERAL (
+  SELECT coalesce(sum(q.points), 0)::float8 AS total FROM attempt_questions q
+  WHERE q.attempt_id = t.id AND q.org_id = t.org_id AND t.state = 'scored') p ON true
+WHERE a.class_id = @class_id AND a.org_id = @org_id AND a.kind = 'quiz' AND a.state <> 'draft'
+GROUP BY t.member_id, t.assessment_id;
+
+-- The students' extra time on the class's quizzes.
+-- name: GradebookExtensions :many
+SELECT e.assessment_id, e.member_id, e.extension_s
+FROM assessments a
+JOIN assessment_extensions e ON e.assessment_id = a.id AND e.org_id = a.org_id
+WHERE a.class_id = @class_id AND a.org_id = @org_id AND a.kind = 'quiz' AND a.state <> 'draft';
+
+-- The manual columns' cells, in each column's points. One row per column and
+-- member at most (the key).
+-- name: GradebookGrades :many
+SELECT assessment_id, member_id, value::float8 AS value
+FROM grades
+WHERE class_id = @class_id AND org_id = @org_id;
+
+-- The overridden cells: a value (0 here for an excusal, which has none) or
+-- an excusal, with its reason.
+-- name: GradebookOverrides :many
+SELECT assessment_id, member_id, coalesce(value, 0)::float8 AS value, excused, reason
+FROM grade_overrides
+WHERE class_id = @class_id AND org_id = @org_id;

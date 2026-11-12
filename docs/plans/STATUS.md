@@ -118,7 +118,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M3-T10 | Open-quiz badges | done locally 2026-11-12 (not deployed; rule 11) |
 | M3-T11 | Live progress panel + on-the-spot extension | done locally 2026-11-12 (not deployed; rule 11) |
 | M3-T12 | Quiz import between classes | done locally 2026-11-12 (not deployed; rule 11) |
-| M3-T13 | Gradebook engine | todo |
+| M3-T13 | Gradebook engine | done locally 2026-11-12 (rule 11) |
 | M3-T14 | Gradebook grid UI + manual columns + overrides | todo |
 | M3-T15 | Rattrapage column | todo |
 | M3-T16 | Publishing + grade email | todo |
