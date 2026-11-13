@@ -35,6 +35,22 @@ func purgeStore(t *testing.T) *files.S3 {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The bucket may not exist yet on a fresh MinIO (CI): a signed PUT of
+	// the bucket itself creates it (409 when it is there already). Not on R2:
+	// S3_TEST_BUCKET names an existing bucket there.
+	if os.Getenv("S3_TEST_BUCKET") == "" {
+		p := s.PresignPut("", 0, "text/plain", time.Minute)
+		req, _ := http.NewRequest(http.MethodPut, p.URL, http.NoBody)
+		req.Header.Set("Content-Type", "text/plain")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = resp.Body.Close()
+		if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusConflict {
+			t.Fatalf("create the test bucket: HTTP %d", resp.StatusCode)
+		}
+	}
 	return s
 }
 
@@ -57,7 +73,7 @@ func (f fixture) putObject(t *testing.T, store *files.S3, purpose, name string) 
 	}
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("put %s: HTTP %d (does the bucket exist? run the files tests once)", key, resp.StatusCode)
+		t.Fatalf("put %s: HTTP %d", key, resp.StatusCode)
 	}
 	if _, err := f.owner.Exec(context.Background(), `INSERT INTO files (id, owner_kind, org_id, owner_id, purpose, object_key, name, mime, size, ref_count, uploaded_at)
 		VALUES ($1, 'org', $2, $3, $4, $5, $6, 'text/plain', $7, 1, now())`, id, f.world.A.Org.ID, f.world.A.Professor.ID, purpose, key, name, len(body)); err != nil {
