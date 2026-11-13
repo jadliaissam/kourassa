@@ -56,6 +56,26 @@ function backend() {
   }
 }
 
+test('the time left counts down while rows are pushed every second', async () => {
+  backend()
+  const r = renderApp('/workspace/org-a/classes/k/quizzes/z1')
+  expect(await screen.findByTestId('quiz-progress-m1-left')).toHaveTextContent(/^(10:00|9:5\d)$/)
+  await waitFor(() => expect(r.sockets.sockets).toHaveLength(1))
+  act(() => r.sockets.last.accept(['user:p1']))
+  await waitFor(() => expect(r.sockets.last.lastSent('quiz.progress_watch')).toBeDefined())
+  const watch = r.sockets.last.lastSent('quiz.progress_watch')!
+  act(() => r.sockets.last.receive({ type: 'ack', id: watch.id, ok: true, data: { quiz_id: 'z1' } }))
+  await waitFor(() => expect(r.app.queryClient.isFetching({ queryKey: ['quiz-progress'] })).toBe(0))
+  // 30 s of saves, one pushed row a second (a class answering): the clock
+  // keeps running (it froze at the read's time before the fix).
+  for (let i = 0; i < 30; i++) {
+    await act(() => vi.advanceTimersByTimeAsync(1000))
+    act(() => r.sockets.last.receive({ type: 'attempt.progress', topic: 'assessment:z1:staff', data: { member_id: 'm2', attempt_id: 'a2', attempt_no: 1, state: 'in_progress', answered: i % 4, questions: 4 } }))
+  }
+  await act(() => vi.advanceTimersByTimeAsync(1000))
+  expect(screen.getByTestId('quiz-progress-m1-left')).toHaveTextContent(/^9:(2\d|3[01])$/)
+})
+
 test('the panel lists the students, follows the staff channel, gives extra time, and reads again after a reconnect', async () => {
   const b = backend()
   const r = renderApp('/workspace/org-a/classes/k/quizzes/z1')

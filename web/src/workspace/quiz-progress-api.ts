@@ -29,6 +29,12 @@ export interface ProgressList {
   students: ProgressRow[]
   /** The server's clock when it answered (the time left follows it). */
   server_time: string
+  /**
+   * This device's clock when that answer arrived (set here, never sent by the
+   * server). Kept with server_time through the pushed rows merged in, so the
+   * time left goes on counting down between full reads.
+   */
+  received_at?: number
 }
 
 export const progressKey = (quizId: string) => ['quiz-progress', quizId] as const
@@ -36,8 +42,10 @@ export const progressKey = (quizId: string) => ['quiz-progress', quizId] as cons
 export const progressQuery = (classId: string, quizId: string) =>
   queryOptions({
     queryKey: progressKey(quizId),
-    queryFn: async ({ signal }) =>
-      await api.get<ProgressList>(`/app/classes/${encodeURIComponent(classId)}/quizzes/${encodeURIComponent(quizId)}/progress`, { signal }),
+    queryFn: async ({ signal }) => ({
+      ...(await api.get<ProgressList>(`/app/classes/${encodeURIComponent(classId)}/quizzes/${encodeURIComponent(quizId)}/progress`, { signal })),
+      received_at: Date.now(),
+    }),
     staleTime: Infinity,
   })
 
