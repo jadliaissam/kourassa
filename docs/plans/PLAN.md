@@ -1433,3 +1433,17 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
 - **User** (Round 104, on the M4 decisions): "any file type can be uploaded, size must be less than 10mb each". **Decision:** lab submissions take files of any type, each under 10 MB (replaces "text and images only, 2 MB"); at most 5 per exercise kept; every submitted file served as a download, images previewed (`docs/plans/M4.md`, Decisions).
 - **User** (Round 104, on the gradebook export): "use excel file and comma for decimals". **Decision:** the export is Excel by default, grades as number cells (shown with a comma in French Excel); CSV kept on request, with decimal commas (the attendance export's rate too). An absence stays the text "0 (Absent)" so the file keeps who was absent (assistant's choice).
 - **User** (Round 105): "morocco already back to its universal time and will not switch time anymore". Checked: Morocco is at UTC+0 for good from 2026-09-20 01:00 UTC (tz 2026c). Go's and Postgres's data had it; the server image's base (distroless, April 2026) and older browsers did not. **Decision:** the server image takes its zone data from the Go toolchain (`ZONEINFO=/zoneinfo.zip`) and logs an error at startup on stale data; the web formats Casablanca instants from the switch on in UTC when the engine's data is stale (`intlZone` in `web/src/i18n/format.ts`, also the date-time field pre-fill and day bounds), so an old phone neither shows times an hour late nor moves an event by an hour when a form is saved. Ships with the next deploy.
+
+## Round 106 — Plan revision (2026-11-13)
+- **User** (after M4-T04): "stop after you finish the current task, we need to revise the plan", then asked to go through the remaining milestones task by task.
+- **Decisions (owner):**
+  - **M4:** all remaining tasks kept (T05 quick feedback, T06 per-student reopen, T07 lab grade → gradebook, T08 import labs, T09 release `v1.1`).
+  - **M5:** kept (essay + code questions, file-submission assignments, rubrics, speed grading, student feedback view, quiz review modes, release). Defaults recorded (assistant's, open to the owner): file-submission assignments stay separate from labs; whether rubrics also grade labs is settled in `M5.md`.
+  - **M6 (teaching assistants): dropped entirely** — "no need for TA role or any task related". The TA role leaves the plan everywhere (the chat-moderation toggle for TAs included).
+  - **M7:** T03 (PWA install) and T04 (web push) **dropped**; T01 notification center, T02 announcements, T05 calendar + iCal, T06 weekly timetable, T07 absence alerts, T08 release kept. Notifications go through the in-app bell and email.
+  - **M8 (class chat), M9 (AI assist, BYOK), M10 (assessment depth + sharing), M11 (engagement + early warning), M12 (projects), M13 (PhD supervision):** kept as listed. The backlog is unchanged.
+  - **Numbering:** milestone numbers and versions kept; M6 stays marked dropped.
+  - **Google sign-in** (M0-T15, M1-T04b): kept, blocked on G4 (domain) and G8 (Google client).
+  - **Backups** (M0-T22): kept, deferred as is until G5.
+  - **Apogee CSV export** (M3-T18): dropped from the plan.
+- Updated: `ROADMAP.md` (§1 roles, §4 milestone table and the revision note, §4b M6/M7, M3-T18), `STATUS.md`, `CONTEXT-PROMPT.md`.

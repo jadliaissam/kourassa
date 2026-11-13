@@ -123,7 +123,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M3-T15 | Rattrapage column | done locally 2026-11-12 (rule 11) |
 | M3-T16 | Publishing + grade email | done locally 2026-11-12 (rule 11) |
 | M3-T17 | Student Grades tab + stats | done locally 2026-11-13 (rule 11) |
-| M3-T18 | Apogee CSV export | removed from M3 (owner, 2026-11-12); not scheduled |
+| M3-T18 | Apogee CSV export | dropped (removed from M3 by the owner 2026-11-12; dropped from the plan 2026-11-13) |
 | M3-T19 | Data rights, deactivation, purge, audit review | done locally 2026-11-13 (split into T19a to T19e, rule 2) |
 | M3-T19a | Export and deletion: attempts and grades | done locally 2026-11-13 (rule 11) |
 | M3-T19b | Deactivation closes open quiz windows | done locally 2026-11-13 (rule 11) |
@@ -152,4 +152,18 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M4-T08 | Import labs between classes | todo |
 | M4-T09 ★ | Release `v1.1` | todo |
 ## M4–M13 (post-pilot)
-Not started. Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
+M5–M13 not started (M4 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
+
+**Plan revision 2026-11-13 (owner, Round 106):** kept: M4 (T05–T09), M5, M7 (T01, T02, T05–T08), M8, M9, M10, M11, M12, M13. Dropped: M6 (teaching assistants, all tasks), M7-T03 (PWA), M7-T04 (web push), M3-T18 (Apogee export). Numbers kept. M0-T15 / M1-T04b stay blocked (G4, G8); M0-T22 stays deferred (G5).
+
+| Milestone | Status |
+|---|---|
+| M5 Open answers + rubrics (`v1.2`) | todo (T01–T07) |
+| M6 Teaching assistants | dropped |
+| M7 Notifications, calendar, alerts (`v1.4`) | todo (T01, T02, T05, T06, T07, T08; T03, T04 dropped) |
+| M8 Class chat (`v1.5`) | todo (T01–T06) |
+| M9 AI assist, BYOK (`v1.6`) | todo (T01–T08) |
+| M10 Assessment depth + sharing (`v1.7`) | todo (T01–T08) |
+| M11 Engagement + early warning (`v1.8`) | todo (T01–T04) |
+| M12 Projects / internships (`v2.0`) | todo (T01–T07) |
+| M13 PhD supervision (`v2.1`) | todo (T01–T06) |
