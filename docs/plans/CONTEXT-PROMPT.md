@@ -11,7 +11,7 @@ Kourassa is a **multi-tenant academic workspace for university professors in Mor
 - **Platform admin** (the owner): creates institutions (orgs), invites professors, sees the audit log and system health. The admin sees student data **only through audited, read-only impersonation**, which requires a reason and re-authentication and shows a banner.
 - **Professor**: one global account that can belong to several orgs (an org switcher handles this). A professor owns courses, which can be used across orgs, and classes, each of which sits in one org.
 - **Student**: one account per org. Students sign up from a class join link, code or QR. They use a phone UI with three tabs: Classes · Grades · Me. They only ever see their own data.
-- **TA**: not in the pilot (v1.3).
+- **TA**: dropped from the plan (owner, 2026-11-13); `class_members.role` keeps only `student`.
 
 **Pilot scope (M0–M3):**
 - **M0, Foundation + admin console** (`pilot-v0.1`): auth, authorization, RLS tenancy, design system, i18n (French and Arabic with RTL), jobs and mailer, orgs, academic years and semesters, invites, impersonation, files, WebSocket hub, admin home.
@@ -28,8 +28,8 @@ Kourassa is a **multi-tenant academic workspace for university professors in Mor
   - question bank and quizzes with a snapshot taken per attempt
   - autosave over WebSocket and batched auto-submit
   - a /20 gradebook with weighted categories, a rattrapage column for every student, and publishing
-  - no Apogee CSV export (removed from M3 by the owner, 2026-11-12; not scheduled)
-- **Post-pilot, M4–M13:** labs, rubrics, TAs, notifications/PWA, chat, AI (bring your own key), sharing, engagement, projects, PhD supervision. These are coarse plans; each one gets an `M<n>.md` before work starts.
+  - no Apogee CSV export (removed from M3 by the owner, 2026-11-12; dropped from the plan 2026-11-13)
+- **Post-pilot, M4–M13** (revised 2026-11-13: M6 TAs dropped, M7 without PWA and web push): labs, rubrics, notifications (bell + email), calendar, chat, AI (bring your own key), sharing, engagement, projects, PhD supervision. These are coarse plans; each one gets an `M<n>.md` before work starts.
 
 **Priorities, used to break ties:**
 1. Speed and a small footprint. Go and Postgres are the only infrastructure.
