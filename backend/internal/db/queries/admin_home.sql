@@ -70,3 +70,8 @@ ORDER BY id;
 SELECT d.classes::bigint AS classes, d.students::bigint AS students, d.sessions_week::bigint AS sessions_week,
        d.professors_without_class::bigint AS professors_without_class
 FROM app_admin_activity(@since::timestamptz) AS d (classes, students, sessions_week, professors_without_class);
+
+-- The quiz counters (M3-T21), across orgs (SECURITY DEFINER, migration 00063).
+-- name: AdminHomeQuizActivity :one
+SELECT d.quizzes_open::bigint AS quizzes_open, d.attempts_week::bigint AS attempts_week, d.publications_week::bigint AS publications_week
+FROM app_admin_quiz_activity(@since::timestamptz) AS d (quizzes_open, attempts_week, publications_week);

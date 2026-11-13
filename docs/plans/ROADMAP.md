@@ -1067,6 +1067,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 **M3-T21 ★ M3 release (`pilot-v1.0`)** · Depends: all of M3
 - Scope: admin home quiz counters, full Playwright suite, Lighthouse report, release note, tag.
 - Accept: the M3 exit checklist passes; the pilot is ready for quizzes.
+- **Done 2026-11-13**, deployed with PR #104. Admin home quiz counters (migration 00063, `docs/specs/admin-home.md`), the full Playwright suite locally (22 passed), Lighthouse on the quiz screen (`docs/perf/quiz.md`: 81–82 mobile, 99 desktop), release note `docs/releases/pilot-v1.0.md` with the exit checklist (auto items checked; owner items on production). The `pilot-v1.0` tag waits for the owner's checks, as for `pilot-v0.3`. Self-check of the acceptance list (no reviewer: the counters are a numbers-only definer like M1-T26's, the rest is docs).
 
 ---
 

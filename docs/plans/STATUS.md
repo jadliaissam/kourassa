@@ -131,7 +131,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M3-T19e | Retention: unreferenced files (split from T19c) | done locally 2026-11-13 (rule 11) |
 | M3-T19d | Audit coverage review | done locally 2026-11-13 (rule 11; checklist signed off by the reviewer) |
 | M3-T20 | Quiz load test + exam-day notes | done locally 2026-11-13 (rule 11); the 300-student deadline timing not measured (owner stopped the rerun) |
-| M3-T21 ★ | M3 release (`pilot-v1.0`) | todo |
+| M3-T21 ★ | M3 release (`pilot-v1.0`) | done 2026-11-13 (deployed with PR #104); the `pilot-v1.0` tag waits for the owner's production checks (`docs/releases/pilot-v1.0.md`) |
 
 ## M4–M13 (post-pilot)
 Not started. Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.

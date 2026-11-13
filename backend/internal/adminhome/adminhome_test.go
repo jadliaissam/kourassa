@@ -349,4 +349,38 @@ func TestM1Counters(t *testing.T) {
 	if a.Classes != 1 || a.Students != 1 || a.SessionsThisWeek != 1 || a.ProfessorsWithoutClass != a.Professors-1 {
 		t.Errorf("M1 counters: %+v", a)
 	}
+	if a.QuizzesOpen != 0 || a.AttemptsThisWeek != 0 || a.PublicationsThisWeek != 0 {
+		t.Errorf("quiz counters, none yet: %+v", a)
+	}
+
+	// M3-T21: a quiz open now (with an attempt this week and one older),
+	// one closed, one scheduled later, a draft; a publication this week and
+	// an older one.
+	quiz := func(state string, opens, closes time.Time) uuid.UUID {
+		id := db.NewID()
+		f.exec(t, `INSERT INTO assessments (id, org_id, class_id, kind, title, max_points, opens_at, closes_at, state, published_at)
+			VALUES ($1, $2, $3, 'quiz', 'Q', 10, $4, $5, $6, CASE WHEN $6 = 'draft' THEN NULL ELSE now() END)`, id, w.A.Org.ID, k, opens, closes, state)
+		return id
+	}
+	open := quiz("scheduled", time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+	quiz("closed", time.Now().Add(-3*time.Hour), time.Now().Add(-2*time.Hour))
+	quiz("scheduled", time.Now().Add(time.Hour), time.Now().Add(2*time.Hour))
+	quiz("draft", time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+	var member uuid.UUID
+	f.exec(t, `INSERT INTO class_members (id, org_id, class_id, account_id, status) VALUES (gen_random_uuid(), $1, $2, $3, 'active')`, w.A.Org.ID, k, w.StudentA.ID)
+	if err := f.owner.QueryRow(context.Background(), `SELECT id FROM class_members WHERE class_id = $1`, k).Scan(&member); err != nil {
+		t.Fatal(err)
+	}
+	for i, started := range []time.Time{now.Add(-time.Hour), now.Add(-10 * 24 * time.Hour)} {
+		f.exec(t, `INSERT INTO attempts (id, org_id, class_id, assessment_id, member_id, attempt_no, started_at, deadline_at, state, submitted_at)
+			VALUES (gen_random_uuid(), $1, $2, $3, $4, $5, $6, $6::timestamptz + interval '20 minutes', 'submitted', $6::timestamptz + interval '10 minutes')`,
+			w.A.Org.ID, k, open, member, i+1, started)
+	}
+	for _, at := range []time.Time{now.Add(-time.Hour), now.Add(-10 * 24 * time.Hour)} {
+		f.exec(t, `INSERT INTO grade_publications (id, org_id, class_id, assessment_ids, published_by, students, emails, created_at) VALUES (gen_random_uuid(), $1, $2, ARRAY[$3::uuid], $4, 1, 0, $5)`,
+			w.A.Org.ID, k, open, w.A.Professor.ID, at)
+	}
+	if a := f.get(t).Activity; a.QuizzesOpen != 1 || a.AttemptsThisWeek != 1 || a.PublicationsThisWeek != 1 {
+		t.Errorf("quiz counters: %+v", a)
+	}
 }

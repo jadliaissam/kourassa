@@ -157,6 +157,11 @@ type Activity struct {
 	// class in use (onboarding: who has not started).
 	SessionsThisWeek       int64 `json:"sessions_this_week"`
 	ProfessorsWithoutClass int64 `json:"professors_without_class"`
+	// M3-T21: the quizzes open now (in active orgs), the quiz attempts
+	// started and the grade publications made within ActivityWindow.
+	QuizzesOpen          int64 `json:"quizzes_open"`
+	AttemptsThisWeek     int64 `json:"attempts_this_week"`
+	PublicationsThisWeek int64 `json:"grade_publications_this_week"`
 }
 
 // HandleHome answers GET /app/admin/home.
@@ -190,8 +195,13 @@ func (s *Service) HandleHome(w http.ResponseWriter, r *http.Request) error {
 		if err != nil {
 			return err
 		}
+		m3, err := q.AdminHomeQuizActivity(ctx, now.Add(-ActivityWindow))
+		if err != nil {
+			return err
+		}
 		out.Activity = Activity{Orgs: c.Orgs, Professors: c.Professors, SeenThisWeek: c.ProfessorsSeen, AcceptedThisWeek: c.InvitesAccepted,
-			Classes: m1.Classes, Students: m1.Students, SessionsThisWeek: m1.SessionsWeek, ProfessorsWithoutClass: m1.ProfessorsWithoutClass}
+			Classes: m1.Classes, Students: m1.Students, SessionsThisWeek: m1.SessionsWeek, ProfessorsWithoutClass: m1.ProfessorsWithoutClass,
+			QuizzesOpen: m3.QuizzesOpen, AttemptsThisWeek: m3.AttemptsWeek, PublicationsThisWeek: m3.PublicationsWeek}
 		invites, err := q.AdminHomeOpenInvites(ctx, dbq.AdminHomeOpenInvitesParams{Now: now, Lim: maxInvites})
 		if err != nil {
 			return err

@@ -159,6 +159,25 @@ func (q *Queries) AdminHomeOpenInvites(ctx context.Context, arg AdminHomeOpenInv
 	return items, nil
 }
 
+const adminHomeQuizActivity = `-- name: AdminHomeQuizActivity :one
+SELECT d.quizzes_open::bigint AS quizzes_open, d.attempts_week::bigint AS attempts_week, d.publications_week::bigint AS publications_week
+FROM app_admin_quiz_activity($1::timestamptz) AS d (quizzes_open, attempts_week, publications_week)
+`
+
+type AdminHomeQuizActivityRow struct {
+	QuizzesOpen      int64
+	AttemptsWeek     int64
+	PublicationsWeek int64
+}
+
+// The quiz counters (M3-T21), across orgs (SECURITY DEFINER, migration 00063).
+func (q *Queries) AdminHomeQuizActivity(ctx context.Context, since time.Time) (AdminHomeQuizActivityRow, error) {
+	row := q.db.QueryRow(ctx, adminHomeQuizActivity, since)
+	var i AdminHomeQuizActivityRow
+	err := row.Scan(&i.QuizzesOpen, &i.AttemptsWeek, &i.PublicationsWeek)
+	return i, err
+}
+
 const adminHomeTopOrgUsage = `-- name: AdminHomeTopOrgUsage :many
 SELECT f.org_id::uuid AS org_id, o.name AS org_name, count(*) AS files, sum(f.size)::bigint AS bytes
 FROM files f

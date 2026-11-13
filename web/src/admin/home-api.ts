@@ -37,6 +37,10 @@ export interface AdminHome {
     students: number
     sessions_this_week: number
     professors_without_class: number
+    /** M3-T21: quizzes open now, quiz attempts and grade publications in 7 days. */
+    quizzes_open: number
+    attempts_this_week: number
+    grade_publications_this_week: number
   }
   audit: AuditEntry[]
 }
