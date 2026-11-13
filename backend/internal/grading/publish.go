@@ -108,8 +108,7 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, c dbq.Class, ids []uui
 	if by != nil {
 		err = audit.Org(ctx, q, *by, c.OrgID, "gradebook.published", "class", c.ID, meta)
 	} else {
-		meta["org"] = c.OrgID
-		err = audit.System(ctx, q, "gradebook.auto_published", "class", c.ID, meta)
+		err = audit.OrgSystem(ctx, q, c.OrgID, "gradebook.auto_published", "class", c.ID, meta)
 	}
 	if err != nil {
 		return out, err

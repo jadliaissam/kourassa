@@ -263,7 +263,7 @@ func TestStudentDeletion(t *testing.T) {
 		t.Fatalf("login during the grace: %v", err)
 	}
 	var status string
-	if err := f.owner.QueryRow(ctx, `SELECT status FROM accounts WHERE id = $1`, acct).Scan(&status); err != nil || status != "active" || f.audits(t, "student.deletion_cancelled") != 1 {
+	if err := f.owner.QueryRow(ctx, `SELECT status FROM accounts WHERE id = $1`, acct).Scan(&status); err != nil || status != "active" || f.audits(t, "student.deletion_cancelled") != 1 || f.auditsIn(t, "student.deletion_cancelled", w.A.Org.ID) != 1 {
 		t.Fatalf("cancelled: %s %v", status, err)
 	}
 

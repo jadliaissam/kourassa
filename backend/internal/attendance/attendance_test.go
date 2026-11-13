@@ -194,6 +194,16 @@ func (f fixture) events(t *testing.T, class uuid.UUID) int {
 	return n
 }
 
+// auditsIn counts action's rows written in org (the admin's org filter).
+func (f fixture) auditsIn(t *testing.T, action string, org uuid.UUID) int {
+	t.Helper()
+	var n int
+	if err := f.owner.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = $1 AND org_id = $2`, action, org).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 func (f fixture) audits(t *testing.T, action string) int {
 	t.Helper()
 	var n int

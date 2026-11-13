@@ -159,7 +159,7 @@ func (s *Service) cancelDeletion(ctx context.Context, id, org uuid.UUID) error {
 		if err != nil || n == 0 {
 			return err
 		}
-		return insertAudit(ctx, q, &id, "student.deletion_cancelled", &id, nil)
+		return insertAuditIn(ctx, q, &org, &id, "student.deletion_cancelled", &id, nil)
 	})
 }
 
@@ -286,7 +286,7 @@ func (s *Service) HandleSignup(w http.ResponseWriter, r *http.Request) error {
 		if err := s.issueVerification(ctx, tx, acct); err != nil {
 			return err
 		}
-		return insertAudit(ctx, q, &acct.ID, "student.signed_up", &acct.ID, map[string]any{"class": class.ClassID})
+		return insertAuditIn(ctx, q, &class.OrgID, &acct.ID, "student.signed_up", &acct.ID, map[string]any{"class": class.ClassID})
 	})
 	if err != nil {
 		return err

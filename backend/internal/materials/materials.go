@@ -272,6 +272,10 @@ func (s *Service) ReleaseDue(ctx context.Context) error {
 			if err != nil || n == 0 {
 				return err
 			}
+			// Audited when it happens (M3-T19d); the scheduling was, by the professor.
+			if err := audit.OrgSystem(ctx, dbq.New(tx), d.OrgID, "class.material_released", "class", d.ClassID, map[string]any{"section": d.SectionID}); err != nil {
+				return err
+			}
 			_, err = realtime.Emit(ctx, tx, classes.ClassTopic(d.ClassID), ContentReleased, map[string]any{"section": d.SectionID})
 			return err
 		})
