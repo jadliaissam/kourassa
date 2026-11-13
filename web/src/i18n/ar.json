@@ -1179,7 +1179,7 @@
   "profile.codeSent": "أُرسل رمز إلى {email}. أدخله لتأكيد العنوان.",
   "profile.data": "بياناتي",
   "profile.dataExport": "تحميل بياناتي",
-  "profile.dataHint": "حمّل نسخة من بياناتك في هذه المؤسسة (الملف الشخصي، الأقسام، الحضور، المبررات): أرشيف ZIP يتضمن ملفات JSON وCSV.",
+  "profile.dataHint": "حمّل نسخة من بياناتك في هذه المؤسسة (الملف الشخصي، الأقسام، الحضور، المبررات، الاختبارات والنقط المنشورة): أرشيف ZIP يتضمن ملفات JSON وCSV.",
   "profile.delete": "حذف حسابي",
   "profile.deleteConfirm": "حذف نهائي",
   "profile.deleteEmail": "اكتب عنوانك ({email}) للتأكيد",

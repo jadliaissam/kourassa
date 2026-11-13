@@ -70,7 +70,7 @@ Code: `backend/internal/grading` (`gradebook.go`: the pure engine, `Compute`; `g
 - Errors: `400 invalid_title`, `invalid_max_points`, `invalid_category`, `invalid_closes_at`, `invalid_value`, `invalid_reason`, `invalid_override`; `409 too_many`, `grades_above_max`, `class_read_only`; `404` another professor's class, an unknown column or member; the admin and students `403`; an impersonation reads and is refused writes.
 - Every write takes the class's row lock (`classes.Locked`), then the column's.
 - Audit (org-scoped, IDs and numbers only, never a grade or a reason): `gradebook.column_created` (assessment, max_points), `gradebook.column_updated` (assessment, the names of the changed fields), `gradebook.column_deleted`, `gradebook.grade_set`, `gradebook.grade_cleared`, `gradebook.override_set` (assessment, member, excused), `gradebook.override_removed`. The admin's audit page filters them ("Carnet de notes").
-- For M3-T19: an override's `reason` is free text about a student; a student's deletion must clear it.
+- An override's `reason` is free text about a student: a student's deletion replaces it with `-` (M3-T19a, `docs/specs/data-rights.md`).
 
 ## Publishing (M3-T16)
 Code: `internal/grading/publish.go`, migration `00058_grade_publications.sql`, email template `grades_published`.

@@ -63,7 +63,7 @@ func TestStudentDeletion(t *testing.T) {
 	ctx := context.Background()
 	class, td1, _ := f.class(t, 0, 0)
 	amina, aminaID := f.namedStudent(t, class, td1, "active", "Amina-PII")
-	badr, _ := f.namedStudent(t, class, td1, "active", "Badr")
+	badr, badrID := f.namedStudent(t, class, td1, "active", "Badr")
 	var acct uuid.UUID
 	var email string
 	if err := f.owner.QueryRow(ctx, `SELECT a.id, a.email FROM class_members m JOIN accounts a ON a.id = m.account_id WHERE m.id = $1`, aminaID).Scan(&acct, &email); err != nil {
@@ -139,11 +139,16 @@ func TestStudentDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// Quizzes and grades (M3-T19a): an attempt read from two devices, an
+	// answer, a grade and overrides with a reason.
+	qd := seedQuizData(t, f, class, aminaID, "Rabat", "PII-OVERRIDE")
+	seedQuizData(t, f, class, badrID, "Fès", "Rattrapage oral")
+
 	// The PII scan: every text, json, network and uuid column of every
 	// table (the audit log's actor and target ids aside: IDs and numbers
 	// only by design). It returns how many columns hold m.
 	markers := []string{email, "Amina-PII", "+212600000777", "PIIX12345", "amina.pii@uni.test", "pii-photo.webp",
-		"PII-JUSTIF", "PII-CORR", "PII-MARK", "PII-NOTE", "PII-LEGACY", "PII-UA", acct.String()}
+		"PII-JUSTIF", "PII-CORR", "PII-MARK", "PII-NOTE", "PII-LEGACY", "PII-UA", "DEVICE-ONE-PII-OVERRIDE", "PII-OVERRIDE", acct.String()}
 	rows, err := f.owner.Query(ctx, `SELECT table_name, column_name FROM information_schema.columns c
 		JOIN information_schema.tables t USING (table_schema, table_name)
 		WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE'
@@ -198,6 +203,24 @@ func TestStudentDeletion(t *testing.T) {
 		return b
 	}
 	before := stats()
+	// What the gradebook is computed from (this fixture serves no grading
+	// route): the members' status, the attempts' states and scores, the
+	// grades and the overrides' values, of the whole class.
+	book := func() string {
+		t.Helper()
+		var out string
+		if err := f.owner.QueryRow(ctx, `SELECT concat_ws(' | ',
+			(SELECT string_agg(m.id::text || ':' || m.status, ',' ORDER BY m.id) FROM class_members m WHERE m.class_id = $1),
+			(SELECT string_agg(concat_ws(':', t.id, t.member_id, t.assessment_id, t.attempt_no, t.state, t.score, t.submitted_at), ',' ORDER BY t.id) FROM attempts t WHERE t.class_id = $1),
+			(SELECT string_agg(concat_ws(':', w.attempt_id, w.question_id, w.answer), ',' ORDER BY w.attempt_id, w.question_id) FROM attempt_answers w JOIN attempts t ON t.id = w.attempt_id WHERE t.class_id = $1),
+			(SELECT string_agg(concat_ws(':', g.assessment_id, g.member_id, g.value), ',' ORDER BY g.assessment_id, g.member_id) FROM grades g WHERE g.class_id = $1),
+			(SELECT string_agg(concat_ws(':', o.assessment_id, o.member_id, o.value, o.excused), ',' ORDER BY o.assessment_id, o.member_id) FROM grade_overrides o WHERE o.class_id = $1))`,
+			class).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	bookBefore := book()
 
 	// Asking: the email typed, after a re-authentication on this session.
 	ask := func(c *http.Cookie, confirm string) (int, string) {
@@ -301,6 +324,25 @@ func TestStudentDeletion(t *testing.T) {
 		t.Errorf("the pending request is still there: %d %v", n, err)
 	}
 
+	// Quizzes and grades: the records stay with the member (the attempt, its
+	// score and answer, the grades, the overrides' values), without the
+	// devices or the reasons.
+	var devices, answer string
+	var score, grade, override float64
+	var reasons []string
+	if err := f.owner.QueryRow(ctx, `SELECT t.device_log::text, t.score::float8, (SELECT w.answer #>> '{}' FROM attempt_answers w WHERE w.attempt_id = t.id),
+			(SELECT g.value::float8 FROM grades g WHERE g.assessment_id = $2 AND g.member_id = t.member_id),
+			(SELECT o.value::float8 FROM grade_overrides o WHERE o.assessment_id = $3 AND o.member_id = t.member_id),
+			(SELECT array_agg(DISTINCT o.reason) FROM grade_overrides o WHERE o.member_id = t.member_id)
+		FROM attempts t WHERE t.id = $1 AND t.member_id = $4`, qd.attempt, qd.exam, qd.quiz, aminaID).Scan(&devices, &score, &answer, &grade, &override, &reasons); err != nil ||
+		devices != "[]" || score != 12.5 || answer != "Rabat" || grade != 15 || override != 14 || len(reasons) != 1 || reasons[0] != "-" {
+		t.Errorf("quiz and grade records: devices %s, score %v, answer %q, grade %v, override %v, reasons %v, %v", devices, score, answer, grade, override, reasons, err)
+	}
+
+	// The gradebook's inputs are the same, Badr's included.
+	if got := book(); got != bookBefore || strings.Count(got, ":scored:") != 2 {
+		t.Errorf("the gradebook's records changed:\n%s\n%s", bookBefore, got)
+	}
 	// The class: stats unchanged, the member now "Ancien étudiant #1".
 	if after := stats(); !reflect.DeepEqual(before, after) {
 		t.Errorf("stats changed:\n%+v\n%+v", before, after)
