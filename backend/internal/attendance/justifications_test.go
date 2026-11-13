@@ -128,6 +128,9 @@ func TestJustifications(t *testing.T) {
 	if rec := f.do("POST", path+"/"+js[0].ID.String()+"/reject", `{"note":"Pas de justificatif officiel"}`, w.ProfA); rec.Code != http.StatusOK {
 		t.Fatalf("reject: %d %s", rec.Code, rec.Body)
 	}
+	if n := f.audits(t, "attendance.justification_rejected"); n != 1 {
+		t.Errorf("rejection audits: %d", n)
+	}
 	if err := f.owner.QueryRow(context.Background(), `SELECT status FROM attendance_records WHERE session_id = $1 AND member_id = $2`, s1.ID, badrID).Scan(&status); err != nil || status != "absent" {
 		t.Errorf("rejected record: %s %v", status, err)
 	}

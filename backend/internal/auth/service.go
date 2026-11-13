@@ -477,6 +477,12 @@ func userAgent(ua string) *string {
 // insertAudit writes a platform-level audit row (org_id NULL). meta holds IDs
 // and numbers only, never emails or names.
 func insertAudit(ctx context.Context, q *dbq.Queries, actor *uuid.UUID, action string, target *uuid.UUID, meta map[string]any) error {
+	return insertAuditIn(ctx, q, nil, actor, action, target, meta)
+}
+
+// insertAuditIn is insertAudit for an org's data (a student's account and
+// memberships, M3-T19d): the admin's org filter finds it.
+func insertAuditIn(ctx context.Context, q *dbq.Queries, org, actor *uuid.UUID, action string, target *uuid.UUID, meta map[string]any) error {
 	if meta == nil {
 		meta = map[string]any{} // audit_log.meta must be an object
 	}
@@ -490,6 +496,6 @@ func insertAudit(ctx context.Context, q *dbq.Queries, actor *uuid.UUID, action s
 		targetType = &t
 	}
 	return q.InsertAudit(ctx, dbq.InsertAuditParams{
-		ID: db.NewID(), ActorID: actor, Action: action, TargetType: targetType, TargetID: target, Meta: b,
+		ID: db.NewID(), OrgID: org, ActorID: actor, Action: action, TargetType: targetType, TargetID: target, Meta: b,
 	})
 }

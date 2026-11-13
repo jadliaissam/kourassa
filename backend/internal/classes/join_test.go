@@ -166,6 +166,9 @@ func TestJoinRefusals(t *testing.T) {
 	if got := decode[joined](t, f.joinReq(st, c.JoinCode)).Class; got.Status != "active" {
 		t.Errorf("auto-approve: %+v", got)
 	}
+	if a := f.audits(t, "class.joined"); len(a) != 1 || !strings.Contains(a[0], `"member"`) {
+		t.Errorf("join audits: %v", a)
+	}
 	if n := f.eventCount(t, realtime.UserTopic(acct), classes.MembershipChanged); n != 1 {
 		t.Errorf("%d membership events", n)
 	}

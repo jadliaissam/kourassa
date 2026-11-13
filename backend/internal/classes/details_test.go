@@ -125,6 +125,17 @@ func TestMemberDetails(t *testing.T) {
 	if rec := f.do("PUT", path+"/note", `{"body":"`+strings.Repeat("é", 2001)+`"}`, w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != "invalid_note" {
 		t.Errorf("long note: %d %s", rec.Code, rec.Body)
 	}
+	// Audited (M3-T19d): the member's id, never the text.
+	if rec := f.do("PUT", path+"/note", `{"body":""}`, w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("clear note: %d %s", rec.Code, rec.Body)
+	}
+	set, cleared := f.audits(t, "class.member_note_set"), f.audits(t, "class.member_note_cleared")
+	if len(set) != 1 || len(cleared) != 1 || strings.Contains(set[0], note) || !strings.Contains(set[0], `"member"`) {
+		t.Errorf("note audits: %v %v", set, cleared)
+	}
+	if rec := f.do("PUT", path+"/note", `{"body":"`+note+`"}`, w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("note again: %d %s", rec.Code, rec.Body)
+	}
 
 	// Acceptance: the student's routes never carry the note or the marks.
 	for _, p := range []string{"/app/me/classes", "/app/me/classes/" + class.String()} {
