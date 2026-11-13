@@ -70,6 +70,10 @@ func LoadBook(ctx context.Context, q *dbq.Queries, c dbq.Class, now time.Time) (
 	for i, x := range colRows {
 		cols[i] = BookColumn{ID: x.ID, Kind: x.Kind, Title: x.Title, CategoryID: x.CategoryID, MaxPoints: x.MaxPoints, State: x.State,
 			OpensAt: x.OpensAt, ClosesAt: x.ClosesAt, Policy: x.ScoringPolicy, Rounding: x.ScoreRounding, CreatedAt: x.CreatedAt, Replaces: x.ReplacesAssessmentID, PublishedAt: x.GradesPublishedAt}
+		if x.LabID != nil {
+			cols[i].LabID = x.LabID
+			cols[i].ClosesAt = labDue(x)
+		}
 	}
 	students := make([]BookStudent, len(members))
 	for i, m := range members {
@@ -103,6 +107,38 @@ func LoadBook(ctx context.Context, q *dbq.Queries, c dbq.Class, now time.Time) (
 		f.Overrides[CellKey{o.AssessmentID, o.MemberID}] = Override{Value: o.Value, Excused: o.Excused, Reason: o.Reason}
 	}
 	return Compute(ParseConfig(c.GradingConfig), cats, cols, students, f, now), nil
+}
+
+// labDue is the date from which a lab's column (M4-T07) counts its empty
+// cells as 0, like a manual column's date: the lab is over. A draft lab:
+// never. A closed lab: from its close (labs.closed_at), or its due date if
+// earlier (a sweeper running late). An
+// open normal lab: its due date (none: never; the sweeper closes it then).
+// An open live lab: its session's end while the session is open (a planned
+// session: never; the session's close closes the lab). A student's reopen
+// (M4-T06) does not hold the cell back: extensions are a quiz's matter.
+func labDue(x dbq.GradebookColumnsRow) *time.Time {
+	if x.LabState == nil {
+		// The lab is gone (a safety net: SET NULL clears the link).
+		return x.ClosesAt
+	}
+	switch *x.LabState {
+	case "closed":
+		at := x.LabClosedAt
+		if x.LabClosesAt != nil && (at == nil || x.LabClosesAt.Before(*at)) {
+			at = x.LabClosesAt
+		}
+		return at
+	case "open":
+		if x.LabKind != nil && *x.LabKind == "live" {
+			if x.SessionStatus != nil && *x.SessionStatus == "open" {
+				return x.SessionEndsAt
+			}
+			return nil
+		}
+		return x.LabClosesAt
+	}
+	return nil
 }
 
 // gradebook answers GET /app/classes/{id}/gradebook: {rules, categories,

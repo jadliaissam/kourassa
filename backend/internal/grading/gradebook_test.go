@@ -45,6 +45,15 @@ func manual(n int, cat *uuid.UUID, max float64, closes *time.Time) grading.BookC
 		ClosesAt: closes, CreatedAt: bookNow.Add(time.Duration(n) * time.Minute)}
 }
 
+// labCol is a lab's column (M4-T07): a manual column over 20 points that
+// names its lab; closes is the lab's end as LoadBook maps it (labDue).
+func labCol(n int, cat *uuid.UUID, closes *time.Time) grading.BookColumn {
+	c := manual(n, cat, 20, closes)
+	lab := bid(900 + n)
+	c.LabID = &lab
+	return c
+}
+
 func scored(on20 ...float64) grading.Attempts { return grading.Attempts{On20: on20} }
 
 type wantCell struct {
@@ -189,6 +198,27 @@ func TestGradebookRules(t *testing.T) {
 		{name: "manual: an extension is a quiz's matter", cats: cats(1), cols: []grading.BookColumn{manual(10, &catA, 20, past)},
 			facts: grading.Facts{Extensions: map[grading.CellKey]time.Duration{key(10, student): 8 * time.Hour}},
 			cells: []wantCell{{"missing", 0}}, avgs: []float64{0}, final: 0, rounded: 0},
+
+		// A lab's column (M4-T07): a manual column, its date the lab's end.
+		{name: "lab column before the lab's end: pending", cats: cats(1), cols: []grading.BookColumn{labCol(10, &catA, future)},
+			cells: []wantCell{{"pending", null}}, avgs: []float64{null}, final: null, rounded: null},
+		{name: "lab column of a lab without an end: pending", cats: cats(1), cols: []grading.BookColumn{labCol(10, &catA, nil)},
+			cells: []wantCell{{"pending", null}}, avgs: []float64{null}, final: null, rounded: null},
+		{name: "lab column after the lab's end: missing", cats: cats(1), cols: []grading.BookColumn{labCol(10, &catA, past)},
+			cells: []wantCell{{"missing", 0}}, avgs: []float64{0}, final: 0, rounded: 0},
+		{name: "lab column graded on 20", cats: cats(1), cols: []grading.BookColumn{labCol(10, &catA, past)},
+			facts: grading.Facts{Grades: map[grading.CellKey]float64{key(10, student): 14.5}},
+			cells: []wantCell{{"graded", 14.5}}, avgs: []float64{14.5}, final: 14.5, rounded: 14.5, passed: true},
+		{name: "lab column overridden", cats: cats(1), cols: []grading.BookColumn{labCol(10, &catA, past)},
+			facts: grading.Facts{Grades: map[grading.CellKey]float64{key(10, student): 8},
+				Overrides: map[grading.CellKey]grading.Override{key(10, student): {Value: 12, Reason: "r"}}},
+			cells: []wantCell{{"graded", 12}}, avgs: []float64{12}, final: 12, rounded: 12, passed: true},
+		{name: "lab column excused after its end", cats: cats(1), cols: []grading.BookColumn{labCol(10, &catA, past)},
+			facts: grading.Facts{Overrides: map[grading.CellKey]grading.Override{key(10, student): {Excused: true, Reason: "r"}}},
+			cells: []wantCell{{"excused", null}}, avgs: []float64{null}, final: null, rounded: null},
+		{name: "lab column beside a manual one in the category", cats: cats(1), cols: []grading.BookColumn{manual(10, &catA, 40, nil), labCol(11, &catA, past)},
+			facts: grading.Facts{Grades: map[grading.CellKey]float64{key(10, student): 30, key(11, student): 11}},
+			cells: []wantCell{{"graded", 15}, {"graded", 11}}, avgs: []float64{13}, final: 13, rounded: 13, passed: true},
 
 		// Category averages and the final.
 		{name: "category mean over graded and missing, pending out", cats: cats(1),

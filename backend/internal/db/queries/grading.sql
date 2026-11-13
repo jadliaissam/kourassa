@@ -57,10 +57,17 @@ RETURNING *;
 
 -- The columns: the published quizzes and the manual columns, by creation
 -- (the engine orders them by category). 200 quizzes at most per class.
+-- A lab's column (M4-T07) takes its date from the lab (LoadBook, labDue):
+-- the lab's state, kind, due date and close, and a live lab's session's
+-- status and end.
 -- name: GradebookColumns :many
 SELECT a.id, a.kind, a.title, a.category_id, a.max_points::float8 AS max_points, a.state, a.opens_at, a.closes_at,
-       a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.created_at, a.replaces_assessment_id, a.grades_published_at
+       a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.created_at, a.replaces_assessment_id, a.grades_published_at,
+       a.lab_id, l.state AS lab_state, l.kind AS lab_kind, l.closes_at AS lab_closes_at, l.closed_at AS lab_closed_at,
+       s.status AS session_status, s.ends_at AS session_ends_at
 FROM assessments a
+LEFT JOIN labs l ON l.id = a.lab_id AND l.org_id = a.org_id
+LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = l.org_id
 WHERE a.class_id = @class_id AND a.org_id = @org_id AND (a.kind = 'manual' OR a.state <> 'draft')
 ORDER BY a.created_at, a.id
 LIMIT 500;
@@ -138,7 +145,7 @@ SELECT EXISTS (SELECT 1 FROM assessments WHERE replaces_assessment_id = @assessm
 
 -- A column of the gradebook (a manual column, or a published quiz), locked.
 -- name: LockGradebookColumn :one
-SELECT id, kind, title, category_id, max_points::float8 AS max_points, state, closes_at, replaces_assessment_id
+SELECT id, kind, title, category_id, max_points::float8 AS max_points, state, closes_at, replaces_assessment_id, lab_id
 FROM assessments
 WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND (kind = 'manual' OR state <> 'draft')
 FOR UPDATE;

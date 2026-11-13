@@ -61,7 +61,7 @@ func (q *Queries) AddRevisionFile(ctx context.Context, arg AddRevisionFileParams
 }
 
 const closeDueLab = `-- name: CloseDueLab :execrows
-UPDATE labs SET state = 'closed', updated_at = now()
+UPDATE labs SET state = 'closed', closed_at = now(), updated_at = now()
 WHERE id = $1 AND org_id = $2 AND state = 'open' AND kind = 'normal' AND closes_at <= $3::timestamptz
 `
 
@@ -98,7 +98,7 @@ func (q *Queries) CloseLabExerciseGap(ctx context.Context, arg CloseLabExerciseG
 }
 
 const closeSessionLabs = `-- name: CloseSessionLabs :many
-UPDATE labs SET state = 'closed', updated_at = now()
+UPDATE labs SET state = 'closed', closed_at = now(), updated_at = now()
 WHERE session_id = $1 AND org_id = $2 AND kind = 'live' AND state = 'open'
 RETURNING id
 `
@@ -198,6 +198,32 @@ func (q *Queries) CreateLab(ctx context.Context, arg CreateLabParams) error {
 		arg.Kind,
 		arg.Title,
 		arg.SessionID,
+	)
+	return err
+}
+
+const createLabColumn = `-- name: CreateLabColumn :exec
+INSERT INTO assessments (id, org_id, class_id, kind, title, category_id, max_points, lab_id)
+VALUES ($1, $2, $3, 'manual', $4, $5, 20, $6)
+`
+
+type CreateLabColumnParams struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	Title      string
+	CategoryID *uuid.UUID
+	LabID      *uuid.UUID
+}
+
+func (q *Queries) CreateLabColumn(ctx context.Context, arg CreateLabColumnParams) error {
+	_, err := q.db.Exec(ctx, createLabColumn,
+		arg.ID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.Title,
+		arg.CategoryID,
+		arg.LabID,
 	)
 	return err
 }
@@ -306,6 +332,24 @@ func (q *Queries) DeleteLab(ctx context.Context, arg DeleteLabParams) (int64, er
 	return result.RowsAffected(), nil
 }
 
+const deleteLabColumn = `-- name: DeleteLabColumn :execrows
+DELETE FROM assessments WHERE id = $1 AND lab_id = $2 AND org_id = $3
+`
+
+type DeleteLabColumnParams struct {
+	ID    uuid.UUID
+	LabID *uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) DeleteLabColumn(ctx context.Context, arg DeleteLabColumnParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteLabColumn, arg.ID, arg.LabID, arg.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteLabExercise = `-- name: DeleteLabExercise :execrows
 DELETE FROM lab_exercises WHERE id = $1 AND lab_id = $2 AND org_id = $3
 `
@@ -398,9 +442,11 @@ func (q *Queries) DueLabs(ctx context.Context, arg DueLabsParams) ([]DueLabsRow,
 
 const getLab = `-- name: GetLab :one
 SELECT l.id, l.class_id, l.org_id, l.kind, l.title, l.body_md, l.state, l.session_id, l.opens_at, l.closes_at, l.created_at, l.updated_at,
-       s.status AS session_status, coalesce(s.opened_at, s.planned_for) AS session_at
+       s.status AS session_status, coalesce(s.opened_at, s.planned_for) AS session_at,
+       a.id AS grade_column_id, a.category_id AS grade_category_id, a.grades_published_at AS grade_published_at
 FROM labs l
 LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = l.org_id
+LEFT JOIN assessments a ON a.lab_id = l.id AND a.org_id = l.org_id
 WHERE l.id = $1 AND l.class_id = $2 AND l.org_id = $3
 `
 
@@ -411,22 +457,26 @@ type GetLabParams struct {
 }
 
 type GetLabRow struct {
-	ID            uuid.UUID
-	ClassID       uuid.UUID
-	OrgID         uuid.UUID
-	Kind          string
-	Title         string
-	BodyMd        string
-	State         string
-	SessionID     *uuid.UUID
-	OpensAt       *time.Time
-	ClosesAt      *time.Time
-	CreatedAt     time.Time
-	UpdatedAt     time.Time
-	SessionStatus *string
-	SessionAt     *time.Time
+	ID               uuid.UUID
+	ClassID          uuid.UUID
+	OrgID            uuid.UUID
+	Kind             string
+	Title            string
+	BodyMd           string
+	State            string
+	SessionID        *uuid.UUID
+	OpensAt          *time.Time
+	ClosesAt         *time.Time
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	SessionStatus    *string
+	SessionAt        *time.Time
+	GradeColumnID    *uuid.UUID
+	GradeCategoryID  *uuid.UUID
+	GradePublishedAt *time.Time
 }
 
+// With its gradebook column (M4-T07), if it is graded.
 func (q *Queries) GetLab(ctx context.Context, arg GetLabParams) (GetLabRow, error) {
 	row := q.db.QueryRow(ctx, getLab, arg.ID, arg.ClassID, arg.OrgID)
 	var i GetLabRow
@@ -445,6 +495,9 @@ func (q *Queries) GetLab(ctx context.Context, arg GetLabParams) (GetLabRow, erro
 		&i.UpdatedAt,
 		&i.SessionStatus,
 		&i.SessionAt,
+		&i.GradeColumnID,
+		&i.GradeCategoryID,
+		&i.GradePublishedAt,
 	)
 	return i, err
 }
@@ -547,6 +600,25 @@ func (q *Queries) GetLabSubmission(ctx context.Context, arg GetLabSubmissionPara
 		&i.FeedbackAt,
 	)
 	return i, err
+}
+
+const labColumnHasEntries = `-- name: LabColumnHasEntries :one
+SELECT (EXISTS (SELECT 1 FROM grades g WHERE g.assessment_id = $1 AND g.org_id = $2)
+    OR EXISTS (SELECT 1 FROM grade_overrides o WHERE o.assessment_id = $1 AND o.org_id = $2))::boolean AS held
+`
+
+type LabColumnHasEntriesParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// Whether the column holds a grade or an override, of any member (a
+// removed one's too): a removal would lose it.
+func (q *Queries) LabColumnHasEntries(ctx context.Context, arg LabColumnHasEntriesParams) (bool, error) {
+	row := q.db.QueryRow(ctx, labColumnHasEntries, arg.ID, arg.OrgID)
+	var held bool
+	err := row.Scan(&held)
+	return held, err
 }
 
 const labExerciseFileID = `-- name: LabExerciseFileID :one
@@ -1073,6 +1145,33 @@ func (q *Queries) LockLab(ctx context.Context, arg LockLabParams) (uuid.UUID, er
 	return id, err
 }
 
+const lockLabColumn = `-- name: LockLabColumn :one
+
+SELECT id, category_id FROM assessments WHERE lab_id = $1 AND class_id = $2 AND org_id = $3 FOR UPDATE
+`
+
+type LockLabColumnParams struct {
+	LabID   *uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type LockLabColumnRow struct {
+	ID         uuid.UUID
+	CategoryID *uuid.UUID
+}
+
+// Lab grade (M4-T07): a graded lab's grade is a manual column of the
+// gradebook (20 points) that names it. The class and the lab are locked by
+// the caller.
+// The lab's column, locked.
+func (q *Queries) LockLabColumn(ctx context.Context, arg LockLabColumnParams) (LockLabColumnRow, error) {
+	row := q.db.QueryRow(ctx, lockLabColumn, arg.LabID, arg.ClassID, arg.OrgID)
+	var i LockLabColumnRow
+	err := row.Scan(&i.ID, &i.CategoryID)
+	return i, err
+}
+
 const lockLabSubmission = `-- name: LockLabSubmission :one
 
 SELECT s.id, s.exercise_id, s.member_id, s.rev, m.account_id,
@@ -1555,6 +1654,48 @@ func (q *Queries) SaveContext(ctx context.Context, arg SaveContextParams) (SaveC
 	return i, err
 }
 
+const setLabColumnCategory = `-- name: SetLabColumnCategory :execrows
+UPDATE assessments SET category_id = $1, updated_at = now()
+WHERE id = $2 AND lab_id = $3 AND org_id = $4 AND category_id IS DISTINCT FROM $1
+`
+
+type SetLabColumnCategoryParams struct {
+	CategoryID *uuid.UUID
+	ID         uuid.UUID
+	LabID      *uuid.UUID
+	OrgID      uuid.UUID
+}
+
+func (q *Queries) SetLabColumnCategory(ctx context.Context, arg SetLabColumnCategoryParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setLabColumnCategory,
+		arg.CategoryID,
+		arg.ID,
+		arg.LabID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setLabColumnTitle = `-- name: SetLabColumnTitle :exec
+UPDATE assessments SET title = $1, updated_at = now()
+WHERE lab_id = $2 AND org_id = $3 AND title <> $1
+`
+
+type SetLabColumnTitleParams struct {
+	Title string
+	LabID *uuid.UUID
+	OrgID uuid.UUID
+}
+
+// The column's title follows the lab's.
+func (q *Queries) SetLabColumnTitle(ctx context.Context, arg SetLabColumnTitleParams) error {
+	_, err := q.db.Exec(ctx, setLabColumnTitle, arg.Title, arg.LabID, arg.OrgID)
+	return err
+}
+
 const setLabExerciseFile = `-- name: SetLabExerciseFile :one
 UPDATE lab_exercises e SET file_id = $1, updated_at = now()
 FROM lab_exercises old
@@ -1664,7 +1805,7 @@ func (q *Queries) SetLabFeedback(ctx context.Context, arg SetLabFeedbackParams) 
 }
 
 const setLabState = `-- name: SetLabState :exec
-UPDATE labs SET state = $1, updated_at = now() WHERE id = $2 AND class_id = $3 AND org_id = $4
+UPDATE labs SET state = $1, closed_at = CASE WHEN $1::text = 'closed' THEN now() END, updated_at = now() WHERE id = $2 AND class_id = $3 AND org_id = $4
 `
 
 type SetLabStateParams struct {
@@ -1674,6 +1815,7 @@ type SetLabStateParams struct {
 	OrgID   uuid.UUID
 }
 
+// A close records its instant (M4-T07); an opening has none.
 func (q *Queries) SetLabState(ctx context.Context, arg SetLabStateParams) error {
 	_, err := q.db.Exec(ctx, setLabState,
 		arg.State,

@@ -19,6 +19,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/grading"
 	"github.com/jadliaissam/kourassa/backend/internal/labs"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
@@ -47,6 +48,8 @@ func newFixture(t *testing.T) fixture {
 	svc.StudentRoutes(reg)
 	svc.SubmissionRoutes(reg)
 	svc.FeedbackRoutes(reg)
+	// The gradebook (M4-T07: a lab's grade is one of its columns).
+	grading.New(api).Routes(reg)
 	// The progress grid's channel (M4-T04).
 	hub := realtime.New(api, authn, nil, realtime.Options{})
 	svc.Socket(hub)

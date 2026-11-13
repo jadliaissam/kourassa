@@ -184,7 +184,7 @@ func TestLabSubmissions(t *testing.T) {
 	if code, _, ecode := put(amina, 4, "tard", "[]"); code != http.StatusConflict || ecode != "lab_closed" {
 		t.Errorf("past its due date: %d %s", code, ecode)
 	}
-	f.exec(t, `UPDATE labs SET closes_at = NULL, state = 'closed' WHERE id = $1`, l.ID)
+	f.exec(t, `UPDATE labs SET closes_at = NULL, state = 'closed', closed_at = now() WHERE id = $1`, l.ID)
 	if code, _, ecode := put(amina, 4, "tard", "[]"); code != http.StatusConflict || ecode != "lab_closed" {
 		t.Errorf("closed: %d %s", code, ecode)
 	}
@@ -229,7 +229,7 @@ func TestLabSubmissions(t *testing.T) {
 	}
 	// Two first saves of the same student at once (two devices): one is
 	// taken, the other 409 submission_changed, never a 500.
-	f.exec(t, `UPDATE labs SET state = 'open' WHERE id = $1`, l.ID)
+	f.exec(t, `UPDATE labs SET state = 'open', closed_at = NULL WHERE id = $1`, l.ID)
 	first := "/app/me/classes/" + class.String() + "/labs/" + l.ID.String() + "/exercises/" + v.Lab.Exercises[0].ID.String() + "/submission"
 	codes := make(chan int, 2)
 	for _, text := range []string{"appareil A", "appareil B"} {
@@ -240,7 +240,7 @@ func TestLabSubmissions(t *testing.T) {
 	if a, b := <-codes, <-codes; a+b != http.StatusOK+http.StatusConflict {
 		t.Errorf("two first saves at once: %d and %d", a, b)
 	}
-	f.exec(t, `UPDATE labs SET state = 'closed' WHERE id = $1`, l.ID)
+	f.exec(t, `UPDATE labs SET state = 'closed', closed_at = now() WHERE id = $1`, l.ID)
 	var revisions int
 	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM lab_revisions r JOIN lab_submissions s ON s.id = r.submission_id WHERE s.lab_id = $1`, l.ID).Scan(&revisions)
 	if revisions != 6 { // Amina 4 + 1, Badr 1

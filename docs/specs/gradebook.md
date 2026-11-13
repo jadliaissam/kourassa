@@ -10,7 +10,7 @@ Code: `backend/internal/grading` (`gradebook.go`: the pure engine, `Compute`; `g
 - Quiz cells are not stored: they are derived from `attempts`. Nothing of the gradebook is stored either: it is computed on each read.
 
 ## Rules (`Compute`)
-- **Columns:** the class's published quizzes (state not `draft`) and its manual columns (kind `manual`, whatever their state). Ordered by their category's position, then their creation; those without a category last.
+- **Columns:** the class's published quizzes (state not `draft`) and its manual columns (kind `manual`, whatever their state), a lab's grade among them (M4-T07: a manual column of 20 points with `lab_id`, below). Ordered by their category's position, then their creation; those without a category last.
 - **Students:** the class's active members, by name whatever the case. A pending or removed member is not listed, and their cells count in nothing.
 - **Every cell is on 20.**
   - Quiz: the student's result as their results endpoint gives it (`docs/specs/attempts.md`): each scored attempt `score / total × 20` (`On20`; the total is the attempt's own), combined by the quiz's policy over the scored attempts, rounded by the quiz's `score_rounding` (`QuizScore`, shared with `internal/attempts`).
@@ -40,7 +40,7 @@ Code: `backend/internal/grading` (`gradebook.go`: the pure engine, `Compute`; `g
 ```
 {rules: {scale, pass_mark, rattrapage_rule, final_rounding, grade_release},
  categories: [{id, name, weight, position}],
- columns: [{id, kind, title, category_id, replaces_id, max_points, state, closes_at, published_at, graded, mean}],
+ columns: [{id, kind, title, category_id, replaces_id, max_points, state, closes_at, published_at, lab_id, graded, mean}],
  students: [{member_id, name, cells: [...], averages: [...], final, final_rounded, passed}],
  server_time}
 ```
@@ -67,7 +67,8 @@ Code: `backend/internal/grading` (`gradebook.go`: the pure engine, `Compute`; `g
 - Cell routes answer `{student, column, column_ids}`: the student's line and the column's numbers, computed from the class as it stands after the write (the same eight reads), and the columns the line's cells are positional by. The web cancels a read in flight and replaces both in its copy; when its copy lists other columns (changed elsewhere) it places nothing and reads the gradebook again.
 - `{mid}` is an active member of the class (`404` otherwise: pending, removed, another class's).
 - A manual column is an `assessments` row of kind `manual`: no window, no questions, stored state `draft` (no migration). Quiz routes and the students' routes read kind `quiz` only, and only a quiz fixes the class's course link (`ClassHasAssessments`).
-- Errors: `400 invalid_title`, `invalid_max_points`, `invalid_category`, `invalid_closes_at`, `invalid_value`, `invalid_reason`, `invalid_override`; `409 too_many`, `grades_above_max`, `class_read_only`; `404` another professor's class, an unknown column or member; the admin and students `403`; an impersonation reads and is refused writes.
+- **A lab's column** (M4-T07, `docs/specs/labs.md` Lab grade): a manual column with `assessments.lab_id` (migration `00070_lab_grade.sql`), created, moved and removed from its lab (`PUT`/`DELETE …/labs/{lid}/grade`), 20 points, titled as the lab. Its cells, overrides, publication, rattrapage, export and the student's view are a manual column's. Its date is the lab's end, read with the columns (`GradebookColumns`, `labDue`; still one query). The gradebook's `columns` carry `lab_id`; `PUT` and `DELETE …/columns/{aid}` on it are `409 lab_column`.
+- Errors: `400 invalid_title`, `invalid_max_points`, `invalid_category`, `invalid_closes_at`, `invalid_value`, `invalid_reason`, `invalid_override`; `409 too_many`, `grades_above_max`, `lab_column`, `class_read_only`; `404` another professor's class, an unknown column or member; the admin and students `403`; an impersonation reads and is refused writes.
 - Every write takes the class's row lock (`classes.Locked`), then the column's.
 - Audit (org-scoped, IDs and numbers only, never a grade or a reason): `gradebook.column_created` (assessment, max_points), `gradebook.column_updated` (assessment, the names of the changed fields), `gradebook.column_deleted`, `gradebook.grade_set`, `gradebook.grade_cleared`, `gradebook.override_set` (assessment, member, excused), `gradebook.override_removed`. The admin's audit page filters them ("Carnet de notes").
 - An override's `reason` is free text about a student: a student's deletion replaces it with `-` (M3-T19a, `docs/specs/data-rights.md`).

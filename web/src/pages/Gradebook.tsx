@@ -16,6 +16,7 @@
 // student has a rattrapage grade, that column's cell shows what it then
 // counts for, by the class's rule.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Link, useParams } from '@tanstack/react-router'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent } from 'react'
 import { ConfirmModal, FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
@@ -419,7 +420,7 @@ export function GradebookGrid({ classId, readOnly }: { classId: string; readOnly
                 </div>
                 {layout.slots.map((s) =>
                   s.kind === 'col' ? (
-                    <ColumnHead key={s.column.id} column={s.column} readOnly={readOnly} mean={s.column.mean === null ? null : num(s.column.mean)} onEdit={() => setColumnForm({ column: s.column })} onWithdraw={() => setWithdrawing(s.column)} />
+                    <ColumnHead key={s.column.id} classId={classId} column={s.column} readOnly={readOnly} mean={s.column.mean === null ? null : num(s.column.mean)} onEdit={() => setColumnForm({ column: s.column })} onWithdraw={() => setWithdrawing(s.column)} />
                   ) : s.kind === 'avg' ? (
                     <div
                       key={`avg-${s.category.id}`}
@@ -605,14 +606,20 @@ export function GradebookGrid({ classId, readOnly }: { classId: string; readOnly
   )
 }
 
-/** A column's header: its title, what it is over, and the class's mean; a manual column opens its form. */
+/**
+ * A column's header: its title, what it is over, and the class's mean; a
+ * manual column opens its form, a lab's column (M4-T07) its lab, where its
+ * title and category are set.
+ */
 function ColumnHead({
+  classId,
   column,
   readOnly,
   mean,
   onEdit,
   onWithdraw,
 }: {
+  classId: string
   column: BookColumn
   readOnly: boolean
   mean: string | null
@@ -629,16 +636,28 @@ function ColumnHead({
       {column.title}
     </span>
   )
+  const { orgId } = useParams({ strict: false }) as { orgId?: string }
   return (
     <div
       data-testid={id}
       data-kind={column.kind}
       data-rattrapage={column.replaces_id ? 'true' : undefined}
+      data-lab={column.lab_id ? 'true' : undefined}
       role="columnheader"
       title={column.title}
       className={cn('flex min-w-0 flex-col justify-end gap-0.5 border-s border-border px-2 py-1.5', column.replaces_id && 'border-dashed')}
     >
-      {column.kind === 'manual' && !readOnly ? (
+      {column.lab_id && orgId ? (
+        <Link
+          data-testid={`${id}-lab`}
+          to="/workspace/$orgId/classes/$classId/labs/$labId"
+          params={{ orgId, classId, labId: column.lab_id }}
+          aria-label={t('gradebook.labOf', { title: column.title })}
+          className="rounded-sm text-start hover:text-accent focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          {title}
+        </Link>
+      ) : column.kind === 'manual' && !readOnly ? (
         <button
           type="button"
           data-testid={`${id}-edit`}
@@ -678,6 +697,11 @@ function ColumnHead({
         <span data-testid={`${id}-over`} dir={column.kind === 'manual' && !column.replaces_id ? 'ltr' : undefined}>
           {over}
         </span>
+        {column.lab_id && (
+          <span data-testid={`${id}-lab-badge`} className="rounded-sm bg-surface-muted px-1 text-[0.65rem] font-medium">
+            {t('gradebook.lab')}
+          </span>
+        )}
         {mean !== null && (
           <span data-testid={`${id}-mean`} title={t('gradebook.meanOf', { count: column.graded })} className="tabular-nums">
             {t('gradebook.mean', { mean })}

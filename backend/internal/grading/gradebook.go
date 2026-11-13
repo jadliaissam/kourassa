@@ -122,6 +122,9 @@ type BookColumn struct {
 	// Replaces: the column this one is the rattrapage of (a manual column
 	// only); nil for an ordinary column.
 	Replaces *uuid.UUID
+	// LabID: the lab whose grade this manual column is (M4-T07); its
+	// ClosesAt is then the lab's end (labDue). Nothing else differs.
+	LabID *uuid.UUID
 }
 
 // BookStudent is a member of the class; only active ones are listed.
@@ -212,6 +215,9 @@ type BookColumnView struct {
 	ClosesAt *time.Time `json:"closes_at"`
 	// PublishedAt: when its grades were published; null: a draft.
 	PublishedAt *time.Time `json:"published_at"`
+	// LabID: the lab whose grade this manual column is (M4-T07); null
+	// otherwise. Its title, category and date are the lab's matter.
+	LabID *uuid.UUID `json:"lab_id"`
 	// Graded counts the listed students' graded cells; Mean is their mean
 	// on 20 (null without any). Missing, excused and pending cells are out.
 	Graded int      `json:"graded"`
@@ -354,7 +360,7 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 		x, isRatt := anchor(c)
 		catOf[j] = of(x)
 		view := BookColumnView{ID: c.ID, Kind: c.Kind, Title: c.Title, CategoryID: x.CategoryID,
-			MaxPoints: c.MaxPoints, State: columnState(c, now), ClosesAt: c.ClosesAt, PublishedAt: c.PublishedAt}
+			MaxPoints: c.MaxPoints, State: columnState(c, now), ClosesAt: c.ClosesAt, PublishedAt: c.PublishedAt, LabID: c.LabID}
 		if catOf[j] == len(cats) {
 			catOf[j] = -1
 			view.CategoryID = nil

@@ -4,10 +4,12 @@
 // (Markdown; added, changed and reordered; deleted while a draft). A closed
 // lab is read only. A live lab's exercises are released one by one (M4-T03).
 // Once open, the students' answers fill a live grid (M4-T04); an answer
-// takes quick feedback, OK or à refaire with a comment (M4-T05).
+// takes quick feedback, OK or à refaire with a comment (M4-T05). A lab may
+// be graded /20 in a category (M4-T07): its gradebook column, typed in the
+// grid's grade column or in the gradebook.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { getRouteApi, useNavigate } from '@tanstack/react-router'
-import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
+import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
 import { Modal } from '../ui/Modal'
 import { useNow } from '../ui/useNow'
@@ -21,6 +23,7 @@ import { PageHeader } from '../layouts/PageHeader'
 import { useSocket, useSocketState } from '../realtime/socket-context'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { Checkbox } from '../ui/Checkbox'
 import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
@@ -30,6 +33,8 @@ import { SkeletonText } from '../ui/Skeleton'
 import { cn } from '../ui/cn'
 import { currentSessionsQuery, wallClock } from '../workspace/attendance-api'
 import { classQuery } from '../workspace/classes-api'
+import { entryOf, GRADEBOOK_ERRORS, gradebookKey, gradebookQuery, setGrade, type BookStudent } from '../workspace/gradebook-api'
+import { gradingQuery } from '../workspace/grading-api'
 import { gridRows, leaveGrid, sameGridRow, watchGrid, type GridRowData } from '../workspace/lab-grid-api'
 import {
   addExercise,
@@ -50,12 +55,14 @@ import {
   labSubmissionsQuery,
   orderExercises,
   releaseExercise,
+  removeLabGrade,
   saveExercise,
   saveLab,
   sessionLabel,
   setExerciseFile,
   setExtension,
   setFeedback,
+  setLabGrade,
   setLabState,
   activeMark,
   FEEDBACK_COMMENT_MAX,
@@ -156,6 +163,7 @@ function Editor({ classId, lab, readOnly }: { classId: string; lab: Lab; readOnl
       )}
       <div data-testid="lab-sections" className="flex flex-col gap-6">
         <Settings classId={classId} lab={lab} editable={editable} />
+        <GradeSettings classId={classId} lab={lab} readOnly={readOnly} />
         <Materials classId={classId} lab={lab} editable={editable} />
         <Exercises classId={classId} lab={lab} editable={editable} />
         {lab.state !== 'draft' && <Answers classId={classId} lab={lab} readOnly={readOnly} />}
@@ -265,6 +273,74 @@ function Settings({ classId, lab, editable }: { classId: string; lab: Lab; edita
         </div>
       )}
     </form>
+  )
+}
+
+// The lab's grade (M4-T07): "Noter ce TP sur 20" in a category of the
+// class. Turned on, the gradebook gets one manual column over 20 for the
+// lab, a draft until published there; turned off, the column goes, only
+// while it holds no grade. Any lab state; read only in an archived class.
+function GradeSettings({ classId, lab, readOnly }: { classId: string; lab: Lab; readOnly: boolean }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const qc = useQueryClient()
+  const { orgId } = route.useParams()
+  const grading = useQuery(gradingQuery(classId))
+  const categories = grading.data?.categories ?? []
+  const graded = Boolean(lab.grade)
+  // The category picked before grading: the class's first, by default.
+  const [picked, setPicked] = useState<string | null>(null)
+  const category = graded ? (lab.grade!.category_id ?? '') : (picked ?? categories[0]?.id ?? '')
+  const save = useMutation({
+    mutationFn: (to: { on: true; category: string } | { on: false }) => (to.on ? setLabGrade(qc, classId, lab.id, to.category || null) : removeLabGrade(qc, classId, lab.id)),
+  })
+  const busy = save.isPending || grading.isPending
+  return (
+    <section data-testid="lab-grade" aria-labelledby="lab-grade-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+      <div data-testid="lab-grade-heading" className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="lab-grade-title" data-testid="lab-grade-title" className="text-base font-semibold">
+          {t('labs.grade.section')}
+        </h2>
+        {lab.grade && (
+          <Badge testId="lab-grade-published" tone={lab.grade.published_at ? 'success' : 'neutral'}>
+            {lab.grade.published_at ? t('labs.grade.published', { date: fmt.dateTime(lab.grade.published_at, 'short') }) : t('labs.grade.draft')}
+          </Badge>
+        )}
+      </div>
+      <Checkbox
+        testId="lab-grade-on"
+        label={t('labs.grade.on')}
+        hint={t('labs.grade.hint')}
+        checked={graded}
+        disabled={readOnly || busy}
+        onChange={(e) => {
+          save.reset()
+          save.mutate(e.target.checked ? { on: true, category } : { on: false })
+        }}
+      />
+      <Select
+        testId="lab-grade-category"
+        label={t('labs.grade.category')}
+        value={category}
+        disabled={readOnly || busy}
+        options={[...categories.map((c) => ({ value: c.id, label: c.name })), { value: '', label: t('labs.grade.noCategory') }]}
+        onChange={(e) => {
+          save.reset()
+          if (graded) save.mutate({ on: true, category: e.target.value })
+          else setPicked(e.target.value)
+        }}
+      />
+      {lab.grade && (
+        <p data-testid="lab-grade-where" className="text-sm text-fg-muted">
+          {t('labs.grade.where')}{' '}
+          <Link data-testid="lab-grade-gradebook" to="/workspace/$orgId/classes/$classId" params={{ orgId, classId }} search={{ tab: 'grades' }} className="font-medium text-accent hover:underline">
+            {t('labs.grade.gradebook')}
+          </Link>
+        </p>
+      )}
+      {save.isError && <FormError testId="lab-grade-error" message={t(errorMessageKey(save.error, LAB_ERRORS))} />}
+      {grading.isError && <FormError testId="lab-grade-categories-error" message={t(errorMessageKey(grading.error, LAB_ERRORS))} />}
+    </section>
   )
 }
 
@@ -575,6 +651,30 @@ function Answers({ classId, lab, readOnly }: { classId: string; lab: Lab; readOn
   // Re-rendered when a running reopen ends, so its row says so on time.
   const now = useNow(useMemo(() => rows.map((r) => r.extension), [rows]))
   const live = lab.kind === 'live'
+  // A graded lab (M4-T07): its column's cells, from the gradebook; a grade
+  // typed here is the gradebook's cell write.
+  const columnId = lab.grade?.column_id ?? null
+  const book = useQuery({ ...gradebookQuery(classId), enabled: columnId !== null })
+  const gradeIndex = columnId && book.data ? book.data.columns.findIndex((c) => c.id === columnId) : -1
+  const bookStudents = useMemo(() => new Map((book.data?.students ?? []).map((s) => [s.member_id, s])), [book.data])
+  const [gradeError, setGradeError] = useState<unknown>(null)
+  const saveGrade = useCallback(
+    async (memberId: string, value: number | null) => {
+      if (!columnId) return false
+      setGradeError(null)
+      try {
+        await setGrade(qc, classId, columnId, memberId, value)
+        return true
+      } catch (err) {
+        setGradeError(err)
+        void qc.invalidateQueries({ queryKey: gradebookKey(classId) })
+        return false
+      }
+    },
+    [qc, classId, columnId],
+  )
+  const gradeOf = (memberId: string): GradeProps | null =>
+    columnId === null ? null : { student: gradeIndex < 0 ? undefined : bookStudents.get(memberId), index: gradeIndex, loaded: !book.isPending, onSave: readOnly ? null : saveGrade }
   const opened = open ? grid.data?.submissions.find((s) => s.id === open) : undefined
   const number = (exerciseId: string) => exercises.findIndex((e) => e.id === exerciseId) + 1
   return (
@@ -616,6 +716,11 @@ function Answers({ classId, lab, readOnly }: { classId: string; lab: Lab; readOn
                       )}
                     </th>
                   ))}
+                  {columnId && (
+                    <th data-testid="lab-grid-col-grade" scope="col" className="px-3 py-2 text-start font-medium whitespace-nowrap">
+                      {t('labs.grade.column')}
+                    </th>
+                  )}
                 </tr>
               </thead>
               <tbody data-testid="lab-grid-body" className="divide-y divide-border">
@@ -628,11 +733,20 @@ function Answers({ classId, lab, readOnly }: { classId: string; lab: Lab; readOn
                     onOpen={toggle}
                     onExtend={readOnly ? null : extend}
                     now={now}
+                    grade={row.former ? null : gradeOf(row.member_id)}
+                    graded={columnId !== null}
                   />
                 ))}
               </tbody>
             </table>
           </div>
+          {columnId !== null && (
+            <p data-testid="lab-grid-grade-hint" className="text-sm text-fg-muted">
+              {t('labs.grade.gridHint')}
+            </p>
+          )}
+          {gradeError !== null && <FormError testId="lab-grid-grade-error" message={t(errorMessageKey(gradeError, GRADEBOOK_ERRORS))} />}
+          {columnId !== null && book.isError && <FormError testId="lab-grid-grades-load-error" message={t(errorMessageKey(book.error, GRADEBOOK_ERRORS))} />}
           {opened && (
             <div data-testid="lab-grid-detail" className="rounded-lg border border-border p-3">
               <div data-testid="lab-grid-detail-head" className="flex items-center gap-2">
@@ -663,16 +777,33 @@ interface GridRowProps {
   onExtend: ((memberId: string) => void) | null
   /** The time a reopen is compared with (useNow: changes when one ends). */
   now: number
+  /** A graded lab's grade cell of this row (M4-T07); null: none (not graded, or a student no longer listed). */
+  grade: GradeProps | null
+  /** Whether the lab is graded (the row then has a grade column, empty for a student no longer listed). */
+  graded: boolean
 }
+
+/** A row's grade (M4-T07): the student's gradebook line (undefined: not loaded, or not listed there), the column's place in it, the save (null: read only). */
+interface GradeProps {
+  student: BookStudent | undefined
+  index: number
+  /** Whether the gradebook's read is over (done or failed). */
+  loaded: boolean
+  /** Answers whether the grade was saved. */
+  onSave: ((memberId: string, value: number | null) => Promise<boolean>) | null
+}
+
+const sameGrade = (a: GradeProps | null, b: GradeProps | null) =>
+  a === b || (a !== null && b !== null && a.student === b.student && a.index === b.index && a.loaded === b.loaded && a.onSave === b.onSave)
 
 /** Rows re-render only when one of their own cells changed (a pushed revision touches one row). */
 const sameRow = (a: GridRowProps, b: GridRowProps) =>
-  a.exercises === b.exercises && a.open === b.open && a.onOpen === b.onOpen && a.onExtend === b.onExtend && a.now === b.now && sameGridRow(a.row, b.row)
+  a.exercises === b.exercises && a.open === b.open && a.onOpen === b.onOpen && a.onExtend === b.onExtend && a.now === b.now && a.graded === b.graded && sameGrade(a.grade, b.grade) && sameGridRow(a.row, b.row)
 
 /** A reopen (M4-T06) still running at now. */
 const stillRunning = (until: string | null, now: number) => until !== null && Date.parse(until) > now
 
-const GridRow = memo(function GridRow({ row, exercises, open, onOpen, onExtend, now }: GridRowProps) {
+const GridRow = memo(function GridRow({ row, exercises, open, onOpen, onExtend, now, grade, graded }: GridRowProps) {
   const { t } = useI18n()
   const fmt = useFormat()
   const id = `lab-grid-row-${row.member_id}`
@@ -755,9 +886,130 @@ const GridRow = memo(function GridRow({ row, exercises, open, onOpen, onExtend, 
           </td>
         )
       })}
+      {graded && (
+        <td data-testid={`lab-grid-grade-${row.member_id}`} className="px-1 py-1">
+          {grade && <GradeCell memberId={row.member_id} name={row.name} grade={grade} />}
+        </td>
+      )}
     </tr>
   )
 }, sameRow)
+
+/**
+ * A student's grade of a graded lab (M4-T07), over 20, typed as in the
+ * gradebook: Enter saves and goes down (Shift+Enter up), the up and down
+ * arrows save and move, Escape gives up, leaving the field saves. An entry
+ * that is not a grade, or that the server refused, stays, marked (not sent
+ * again until changed). One save at a time per field; what is typed during
+ * it is kept. An overridden grade is shown, not typed in (the gradebook
+ * changes it).
+ */
+function GradeCell({ memberId, name, grade }: { memberId: string; name: string; grade: GradeProps }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const id = `lab-grid-grade-${memberId}`
+  const cell = grade.student && grade.index >= 0 ? grade.student.cells[grade.index] : undefined
+  const stored = cell?.points ?? null
+  const shown = stored === null ? '' : fmt.number(stored, { maximumFractionDigits: 2 })
+  // The typed text while the field is in use; null: the stored grade.
+  const [draft, setDraft] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  // The text the server refused (marked, not sent again until changed).
+  const [refused, setRefused] = useState<string | null>(null)
+  // A save in flight: a blur right after Enter does not send it twice.
+  const inFlight = useRef(false)
+  const text = draft ?? shown
+  const value = entryOf(text, 20)
+  const invalid = draft !== null && (value === undefined || draft === refused)
+  if (!cell) {
+    // Loading, or not in the gradebook's list (a membership changed, a failed read: said below the grid).
+    return grade.loaded ? (
+      <span data-testid={`${id}-none`} className="block px-2 py-1 text-fg-muted" aria-hidden="true">
+        —
+      </span>
+    ) : (
+      <span data-testid={`${id}-loading`} className="block px-2 py-1 text-fg-muted" aria-hidden="true">
+        …
+      </span>
+    )
+  }
+  if (cell.overridden || grade.onSave === null) {
+    const label = cell.status === 'excused' ? t('labs.grade.excused') : cell.status === 'missing' ? t('labs.grade.missing') : shown
+    return (
+      <span data-testid={`${id}-text`} title={cell.overridden ? t('labs.grade.overridden') : undefined} className="block px-2 py-1 tabular-nums">
+        {label}
+        {cell.overridden && (
+          <span data-testid={`${id}-overridden`} className="ms-1 text-warning-fg" aria-label={t('labs.grade.overridden')}>
+            •
+          </span>
+        )}
+      </span>
+    )
+  }
+  const save = grade.onSave
+  const commit = async () => {
+    if (draft === null || inFlight.current || draft === refused || value === undefined) return
+    if (value === stored) {
+      setDraft(null)
+      return
+    }
+    const sent = draft
+    inFlight.current = true
+    setSaving(true)
+    const ok = await save(memberId, value)
+    inFlight.current = false
+    setSaving(false)
+    // Saved: the stored grade shows, unless something else was typed meanwhile.
+    if (ok) setDraft((cur) => (cur === sent ? null : cur))
+    else setRefused(sent)
+  }
+  // The next field gets the focus (this one's blur saves); at the end, saved here.
+  const move = (from: HTMLInputElement, by: 1 | -1) => {
+    const all = Array.from(from.closest('tbody')?.querySelectorAll<HTMLInputElement>('input[data-grade-input]') ?? [])
+    const next = all[all.indexOf(from) + by]
+    if (next) next.focus()
+    else void commit()
+  }
+  const onKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
+    const target = e.currentTarget
+    const by = e.key === 'Enter' ? (e.shiftKey ? -1 : 1) : e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0
+    if (by !== 0) {
+      e.preventDefault()
+      // A wrong or refused entry keeps the focus.
+      if (invalid) return
+      move(target, by)
+      return
+    }
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      setDraft(null)
+    }
+  }
+  return (
+    <input
+      data-testid={id + '-input'}
+      data-grade-input=""
+      type="text"
+      inputMode="decimal"
+      dir="ltr"
+      autoComplete="off"
+      aria-label={t('labs.grade.cellLabel', { name })}
+      aria-invalid={invalid || undefined}
+      placeholder={cell.status === 'missing' ? t('labs.grade.missing') : undefined}
+      title={draft !== null && draft === refused ? t('labs.grade.refused') : invalid ? t('labs.grade.invalid') : undefined}
+      value={text}
+      onChange={(e) => setDraft(e.target.value)}
+      onKeyDown={onKeyDown}
+      onBlur={() => void commit()}
+      className={cn(
+        'h-8 w-16 rounded-md border border-border-strong bg-surface px-2 text-end text-sm tabular-nums',
+        invalid && 'border-danger ring-1 ring-danger',
+        saving && 'opacity-60',
+        cell.status === 'missing' && draft === null && 'placeholder:text-danger-fg',
+      )}
+    />
+  )
+}
 
 /**
  * Reopens the lab for one student until a date (M4-T06): the org's wall

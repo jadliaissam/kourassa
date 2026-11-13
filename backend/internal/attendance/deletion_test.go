@@ -164,7 +164,7 @@ func TestStudentDeletion(t *testing.T) {
 	// with the request, by the cascade).
 	for _, q := range []string{
 		`INSERT INTO lab_extensions (lab_id, member_id, org_id, class_id, until, granted_by) SELECT l.id, $3, $1, $2, now() + interval '1 day', gen_random_uuid() FROM labs l WHERE l.class_id = $2 AND l.org_id = $1 AND $4::uuid IS NOT NULL AND $5::uuid IS NOT NULL`,
-		`WITH l AS (INSERT INTO labs (id, org_id, class_id, kind, title, state) VALUES (gen_random_uuid(), $1, $4, 'normal', 'TP 2', 'closed') RETURNING id)
+		`WITH l AS (INSERT INTO labs (id, org_id, class_id, kind, title, state, closed_at) VALUES (gen_random_uuid(), $1, $4, 'normal', 'TP 2', 'closed', now()) RETURNING id)
 		  INSERT INTO lab_extensions (lab_id, member_id, org_id, class_id, until, granted_by) SELECT l.id, $5, $1, $4, now() + interval '1 day', gen_random_uuid() FROM l RETURNING $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL`,
 	} {
 		if _, err := f.owner.Exec(ctx, q, w.A.Org.ID, class, aminaID, class2, pending); err != nil {
