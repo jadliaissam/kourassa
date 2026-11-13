@@ -192,6 +192,9 @@ func requestPool(ctx context.Context, cfg config.Config, owner *pgxpool.Pool) (*
 	} else {
 		slog.Warn("API_DATABASE_URL is not set: requests connect as the DATABASE_URL user")
 	}
+	if staleCasablanca() {
+		slog.Error("time zone data predates Morocco's permanent UTC+0 (tz 2026c): Casablanca times are an hour off; set ZONEINFO to a current zoneinfo.zip")
+	}
 	pool, err := db.Open(url, cfg.DBMaxConns)
 	if err != nil {
 		return nil, fmt.Errorf("database: %w", err)
@@ -341,3 +344,15 @@ func serve(ctx context.Context, ln net.Listener, h http.Handler, onShutdown func
 	}
 	return nil
 }
+
+// staleCasablanca reports zone data that still puts Casablanca at UTC+1
+// after 2026-09-20 (Morocco stays at UTC+0 for good from then).
+func staleCasablanca() bool {
+	l, err := time.LoadLocation("Africa/Casablanca")
+	if err != nil {
+		return true
+	}
+	_, off := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC).In(l).Zone()
+	return off != 0
+}
+
