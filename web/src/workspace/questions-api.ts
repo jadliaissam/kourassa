@@ -4,8 +4,18 @@ import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/
 import { api } from '../api/client'
 import type { MessageKey } from '../i18n/messages'
 
-export type QuestionKind = 'single' | 'multiple' | 'true_false' | 'numeric' | 'short_text' | 'word_bag'
-export const QUESTION_KINDS: QuestionKind[] = ['single', 'multiple', 'true_false', 'numeric', 'short_text', 'word_bag']
+export type QuestionKind = 'single' | 'multiple' | 'true_false' | 'numeric' | 'short_text' | 'word_bag' | 'essay' | 'code'
+export const QUESTION_KINDS: QuestionKind[] = ['single', 'multiple', 'true_false', 'numeric', 'short_text', 'word_bag', 'essay', 'code']
+
+/** Essay and code (M5-T01a): answered in the editor, graded by the professor (code never run). */
+export const isManualKind = (k: QuestionKind) => k === 'essay' || k === 'code'
+
+/** A code question's languages (highlighting only), with their names; plaintext is named by questions.language.plaintext. */
+export const CODE_LANGUAGES = [
+  ['python', 'Python'], ['java', 'Java'], ['c', 'C'], ['cpp', 'C++'], ['csharp', 'C#'], ['javascript', 'JavaScript'], ['typescript', 'TypeScript'],
+  ['php', 'PHP'], ['sql', 'SQL'], ['bash', 'Bash'], ['go', 'Go'], ['rust', 'Rust'], ['kotlin', 'Kotlin'], ['r', 'R'], ['matlab', 'MATLAB'],
+  ['haskell', 'Haskell'], ['ocaml', 'OCaml'], ['prolog', 'Prolog'], ['plaintext', ''],
+] as const
 
 export function isQuestionKind(v: unknown): v is QuestionKind {
   return QUESTION_KINDS.includes(v as QuestionKind)
@@ -35,6 +45,12 @@ export interface Question {
   accepted: string[]
   /** word_bag (M3-T03): the wrong words of the bag; the right ones are in prompt_md, each blank written [[word]]. */
   distractors: string[]
+  /** essay (M5-T01a): the word limit (0: none). */
+  max_words: number
+  /** code: its language, for highlighting. */
+  language: string
+  /** essay and code: the professor's grading notes (never a student's). */
+  guidance: string
   points: number
   tags: string[]
   created_at: string
@@ -74,6 +90,9 @@ export interface QuestionInput {
   tolerance?: number
   accepted?: string[]
   distractors?: string[]
+  max_words?: number
+  language?: string
+  guidance?: string
   points: number
   tags: string[]
 }
@@ -92,6 +111,8 @@ export const NUMBER_MAX = 1e12
 export const BLANKS_MAX = 20
 export const DISTRACTORS_MAX = 20
 export const WORD_MAX = 60
+export const MAX_WORDS = 5000
+export const GUIDANCE_MAX = 5000
 
 const bank = (courseId: string) => `/app/courses/${encodeURIComponent(courseId)}/questions`
 
@@ -188,6 +209,9 @@ export const QUESTION_ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_blanks: 'questions.error.blanks',
   invalid_distractors: 'questions.error.distractors',
   invalid_points: 'questions.error.points',
+  invalid_max_words: 'questions.error.maxWords',
+  invalid_language: 'questions.error.language',
+  invalid_guidance: 'questions.error.guidance',
   invalid_tags: 'questions.error.tags',
   too_many: 'questions.error.tooMany',
   not_found: 'questions.error.gone',

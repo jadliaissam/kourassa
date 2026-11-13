@@ -69,7 +69,7 @@ func TestBuildChoices(t *testing.T) {
 		"an unknown id":      {questions.Single, two(questions.ChoiceInput{ID: "mine", Text: "a", Correct: true}, questions.ChoiceInput{Text: "b"}), &d, "invalid_choices"},
 		"an id twice":        {questions.Single, two(questions.ChoiceInput{ID: "c1", Text: "a", Correct: true}, questions.ChoiceInput{ID: "c1", Text: "b"}), &d, "invalid_choices"},
 		"true/false, unset":  {questions.TrueFalse, questions.Input{}, nil, "invalid_answer"},
-		"an unknown kind":    {"essay", questions.Input{}, nil, "invalid_kind"},
+		"an unknown kind":    {"matching", questions.Input{}, nil, "invalid_kind"},
 		"word bag, by Build": {questions.WordBag, questions.Input{}, nil, "invalid_kind"},
 	} {
 		if _, _, err := questions.Build(tc.kind, tc.in, tc.prev, ids()); code(err) != tc.want {
@@ -166,5 +166,46 @@ func TestPromptTagsPoints(t *testing.T) {
 		if _, err := questions.Points(&in); code(err) != "invalid_points" {
 			t.Errorf("points %v: %v", in, err)
 		}
+	}
+}
+
+// TestBuildManual (M5-T01a): an essay's word limit, a code question's
+// language, the grading notes of both (the key's); never auto-graded.
+func TestBuildManual(t *testing.T) {
+	d, k, err := questions.Build(questions.Essay, questions.Input{MaxWords: ptr(300), Guidance: " Plan, arguments,\r\nconclusion. "}, nil, ids())
+	if err != nil || d.MaxWords != 300 || d.Language != "" || k.Guidance != "Plan, arguments,\nconclusion." || len(k.Correct) != 0 {
+		t.Fatalf("essay: %+v %+v %v", d, k, err)
+	}
+	d, k, err = questions.Build(questions.Essay, questions.Input{}, nil, ids())
+	if err != nil || d.MaxWords != 0 || k.Guidance != "" {
+		t.Fatalf("an essay without limit or notes: %+v %+v %v", d, k, err)
+	}
+	d, _, err = questions.Build(questions.Code, questions.Input{Language: "python", MaxWords: ptr(0)}, nil, ids())
+	if err != nil || d.Language != "python" || d.MaxWords != 0 {
+		t.Fatalf("code: %+v %v", d, err)
+	}
+	for name, tc := range map[string]struct {
+		kind string
+		in   questions.Input
+		code string
+	}{
+		"negative limit":      {questions.Essay, questions.Input{MaxWords: ptr(-1)}, "invalid_max_words"},
+		"limit too high":      {questions.Essay, questions.Input{MaxWords: ptr(questions.MaxWords + 1)}, "invalid_max_words"},
+		"an essay's language": {questions.Essay, questions.Input{Language: "python"}, "invalid_language"},
+		"no language":         {questions.Code, questions.Input{}, "invalid_language"},
+		"unknown language":    {questions.Code, questions.Input{Language: "brainfuck"}, "invalid_language"},
+		"code with a limit":   {questions.Code, questions.Input{Language: "c", MaxWords: ptr(10)}, "invalid_max_words"},
+		"long notes":          {questions.Essay, questions.Input{Guidance: strings.Repeat("é", questions.MaxGuidance+1)}, "invalid_guidance"},
+		"control character":   {questions.Code, questions.Input{Language: "c", Guidance: "a\x00b"}, "invalid_guidance"},
+	} {
+		if _, _, err := questions.Build(tc.kind, tc.in, nil, ids()); code(err) != tc.code {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if !questions.Manual(questions.Essay) || !questions.Manual(questions.Code) || questions.Manual(questions.ShortText) {
+		t.Error("Manual")
+	}
+	if g := questions.Grade(questions.Essay, questions.Data{}, questions.Key{}, questions.Answer{Text: "réponse"}); g != 0 {
+		t.Errorf("an essay is not auto-graded: %v", g)
 	}
 }

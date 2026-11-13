@@ -159,6 +159,7 @@ export const QUIZ_ERRORS: Partial<Record<string, MessageKey>> = {
   too_many_items: 'quizzes.error.tooManyItems',
   too_many: 'quizzes.error.tooMany',
   no_questions: 'quizzes.error.noQuestions',
+  manual_question: 'quizzes.error.manualQuestion',
   quiz_locked: 'quizzes.error.locked',
   already_published: 'quizzes.error.locked',
   not_open: 'quizzes.error.locked',

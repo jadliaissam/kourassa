@@ -27,7 +27,7 @@ import { classQuery } from '../workspace/classes-api'
 import { gradingQuery, ROUNDINGS } from '../workspace/grading-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { QuizProgress } from './QuizProgress'
-import { bankQuery, excerptText, numberOf, type QuestionKind } from '../workspace/questions-api'
+import { bankQuery, excerptText, isManualKind, numberOf, type QuestionKind } from '../workspace/questions-api'
 import {
   ATTEMPTS_MAX,
   deleteQuiz,
@@ -561,10 +561,17 @@ function BankPicker({
                 <span data-testid={`${id}-points`} className="text-xs tabular-nums text-fg-muted">
                   {t('questions.pointsValue', { points: fmt.number(q.points) })}
                 </span>
-                <Button testId={`${id}-add`} variant="secondary" size="sm" disabled={full} aria-label={t('quizzes.addOf', { title: text })} onClick={() => onAdd(q)}>
-                  <Icon testId={`${id}-add-icon`} name="plus" className="size-4" />
-                  {t('quizzes.add')}
-                </Button>
+                {/* Essay and code join quizzes with their grading (M5-T01b). */}
+                {isManualKind(q.kind) ? (
+                  <span data-testid={`${id}-manual`} className="text-xs text-fg-muted">
+                    {t('quizzes.manualSoon')}
+                  </span>
+                ) : (
+                  <Button testId={`${id}-add`} variant="secondary" size="sm" disabled={full} aria-label={t('quizzes.addOf', { title: text })} onClick={() => onAdd(q)}>
+                    <Icon testId={`${id}-add-icon`} name="plus" className="size-4" />
+                    {t('quizzes.add')}
+                  </Button>
+                )}
               </li>
             )
           })}

@@ -616,6 +616,15 @@ func (s *Service) setItems(w http.ResponseWriter, r *http.Request, a auth.Actor,
 		return err
 	}
 	if len(ids) > 0 {
+		// Essay and code questions are graded by hand: they join quizzes with
+		// that grading (M5-T01b).
+		manual, err := q.HasManualQuestions(ctx, dbq.HasManualQuestionsParams{QuestionIds: ids, OwnerID: a.AccountID})
+		if err != nil {
+			return err
+		}
+		if manual {
+			return httpx.Conflict("manual_question", "essay and code questions cannot join a quiz yet")
+		}
 		n, err := q.InsertQuizItems(ctx, dbq.InsertQuizItemsParams{AssessmentID: qid, OrgID: c.OrgID, ClassID: c.ID, QuestionIds: ids, Points: points,
 			CourseID: c.CourseID, OwnerID: a.AccountID, KeptIds: kept})
 		if err != nil {
