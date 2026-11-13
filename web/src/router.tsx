@@ -230,6 +230,16 @@ const studentItemRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/StudentMaterials'), 'StudentItemPage'),
 })
 
+// A lab (M4-T02a): its instructions, documents and exercises.
+const studentLabRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/home/classes/$classId/labs/$labId',
+  beforeLoad: async ({ context, location }) => ({
+    account: await requireAccount(context.queryClient, location, ['student']),
+  }),
+  component: lazyRouteComponent(() => import('./pages/StudentLabs'), 'StudentLabPage'),
+})
+
 // The quiz screen (M3-T07): one attempt of the student's.
 const attemptRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -507,6 +517,7 @@ const routeTree = rootRoute.addChildren([
   homeRoute,
   gradesRoute,
   studentClassRoute,
+  studentLabRoute,
   studentItemRoute,
   attemptRoute,
   inviteRoute,

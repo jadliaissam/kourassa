@@ -109,3 +109,47 @@ SELECT le.file_id FROM lab_exercises le WHERE le.lab_id = @lab_id AND le.org_id 
 -- name: LabExerciseFileID :one
 SELECT file_id FROM lab_exercises WHERE id = @id AND lab_id = @lab_id AND org_id = @org_id;
 
+
+-- Students (M4-T02a). A student sees a normal lab of a class they are an
+-- active member of once it is open (or closed) and its opening has passed
+-- (on the database's clock, the same for the lab and its files); never a
+-- draft, never a live lab (M4-T03).
+
+-- name: MyLabs :many
+SELECT l.id, l.title, l.state, l.opens_at, l.closes_at,
+       (SELECT count(*) FROM lab_exercises e WHERE e.lab_id = l.id AND e.org_id = l.org_id)::integer AS exercises
+FROM labs l
+JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.account_id = @account_id AND m.status = 'active'
+WHERE l.class_id = @class_id AND l.org_id = @org_id AND l.kind = 'normal' AND l.state <> 'draft'
+  AND (l.opens_at IS NULL OR l.opens_at <= now())
+ORDER BY coalesce(l.closes_at, 'infinity'::timestamptz), l.created_at DESC, l.id
+LIMIT 500;
+
+-- name: MyLab :one
+SELECT l.id, l.title, l.body_md, l.state, l.opens_at, l.closes_at
+FROM labs l
+JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.account_id = @account_id AND m.status = 'active'
+WHERE l.id = @id AND l.class_id = @class_id AND l.org_id = @org_id AND l.kind = 'normal' AND l.state <> 'draft'
+  AND (l.opens_at IS NULL OR l.opens_at <= now());
+
+-- A lab file a student may read: a material or an exercise's file of a lab
+-- they see (MyLab's rule).
+-- name: LabFileStudentReader :one
+SELECT EXISTS (
+  SELECT 1 FROM labs l
+  JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.account_id = @account_id AND m.status = 'active'
+  WHERE l.org_id = @org_id AND l.kind = 'normal' AND l.state <> 'draft'
+    AND (l.opens_at IS NULL OR l.opens_at <= now())
+    AND (EXISTS (SELECT 1 FROM lab_files lf WHERE lf.lab_id = l.id AND lf.file_id = @file_id::uuid AND lf.org_id = l.org_id)
+      OR EXISTS (SELECT 1 FROM lab_exercises le WHERE le.lab_id = l.id AND le.file_id = @file_id::uuid AND le.org_id = l.org_id))
+)::boolean;
+
+-- The sweeper's batch (a definer, ids only).
+-- name: DueLabs :many
+-- scope-exempt: the sweeper's lookup across orgs (a definer returning ids only).
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id, d.class_id::uuid AS class_id FROM app_due_labs(@now::timestamptz, @lim::integer) AS d (id, org_id, class_id);
+
+-- The sweeper closes a due lab once (nothing when closed meanwhile).
+-- name: CloseDueLab :execrows
+UPDATE labs SET state = 'closed', updated_at = now()
+WHERE id = @id AND org_id = @org_id AND state = 'open' AND kind = 'normal' AND closes_at <= @now::timestamptz;

@@ -28,6 +28,7 @@ type fixture struct {
 	h     http.Handler
 	owner *pgxpool.Pool
 	w     *authztest.World
+	svc   *labs.Service
 }
 
 func newFixture(t *testing.T) fixture {
@@ -35,11 +36,14 @@ func newFixture(t *testing.T) fixture {
 	owner, api := testdb.NewAPI(t)
 	authn := auth.New(config.Default(), api)
 	mux := http.NewServeMux()
-	labs.New(api).Routes(authz.NewRegistry(mux, authn))
+	svc := labs.New(api)
+	reg := authz.NewRegistry(mux, authn)
+	svc.Routes(reg)
+	svc.StudentRoutes(reg)
 	if _, err := owner.Exec(context.Background(), `UPDATE orgs SET timezone = 'Africa/Casablanca'`); err != nil {
 		t.Fatal(err)
 	}
-	return fixture{h: mux, owner: owner, w: authztest.NewWorld(t, authn, owner)}
+	return fixture{h: mux, owner: owner, w: authztest.NewWorld(t, authn, owner), svc: svc}
 }
 
 func (f fixture) do(method, path, body string, c *http.Cookie) *httptest.ResponseRecorder {
@@ -368,4 +372,27 @@ func TestLabAccess(t *testing.T) {
 	if rec := f.do("POST", base, `{"title":"x","kind":"normal"}`, w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "class_read_only" {
 		t.Errorf("a lab in an archived class: %d %s", rec.Code, rec.Body)
 	}
+}
+
+// TestLabPastDue (M4-T02a review): a draft whose due date has passed does
+// not open; an open lab's due date does not move into the past (the
+// sweeper would close it at once, for good).
+func TestLabPastDue(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	class, _, _, _ := f.class(t, "LBPASTDU")
+	base := "/app/classes/" + class.String() + "/labs"
+	past := lab(t, f.do("POST", base, `{"title":"Échu","kind":"normal"}`, w.ProfA))
+	f.exec(t, `UPDATE labs SET closes_at = now() - interval '1 hour' WHERE id = $1`, past.ID)
+	if rec := f.do("POST", base+"/"+past.ID.String()+"/open", "", w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "lab_past_due" {
+		t.Errorf("open past its due date: %d %s", rec.Code, rec.Body)
+	}
+	f.exec(t, `UPDATE labs SET closes_at = now() + interval '1 day' WHERE id = $1`, past.ID)
+	if rec := f.do("POST", base+"/"+past.ID.String()+"/open", "", w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("open: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("PUT", base+"/"+past.ID.String(), `{"title":"Échu","body_md":"","opens_at":"","closes_at":"2020-01-01T08:00"}`, w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "lab_past_due" {
+		t.Errorf("an open lab's due date in the past: %d %s", rec.Code, rec.Body)
+	}
+
 }

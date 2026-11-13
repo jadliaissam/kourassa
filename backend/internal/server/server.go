@@ -150,6 +150,7 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Labs != nil {
 		svc.Labs.Routes(reg)
+		svc.Labs.StudentRoutes(reg)
 	}
 	if svc.Quizzes != nil {
 		svc.Quizzes.Routes(reg)

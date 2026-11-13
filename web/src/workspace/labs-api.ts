@@ -148,6 +148,7 @@ export const LAB_ERRORS: Partial<Record<string, MessageKey>> = {
   upload_missing: 'labs.error.file',
   upload_mismatch: 'labs.error.file',
   too_many_files: 'labs.error.tooManyFiles',
+  lab_past_due: 'labs.error.pastDue',
   file_too_large: 'items.error.fileTooLarge',
   type_not_allowed: 'items.error.fileType',
 }
