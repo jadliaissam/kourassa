@@ -4,7 +4,8 @@
 // released exercises and takes answers only from a student present in its
 // session. The professor's quick feedback (M4-T05) shows on each exercise,
 // live (the lab is read again on the lab.feedback event), until a newer
-// version clears it.
+// version clears it. A lab reopened for the student (M4-T06) shows as open
+// for them, with its date, and takes their answers until then.
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
 import { lazy, Suspense, useState, type FormEvent } from 'react'
@@ -33,6 +34,7 @@ import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Textarea } from '../ui/Textarea'
 import { Icon } from '../ui/Icon'
+import { useNow } from '../ui/useNow'
 import { SkeletonText } from '../ui/Skeleton'
 import type { LabFeedback, LabFile } from '../workspace/labs-api'
 
@@ -42,6 +44,8 @@ const Markdown = lazy(() => import('../markdown/Markdown'))
 export function LabsCard({ classId, data: list }: { classId: string; data: UseQueryResult<MyLabSummary[]> }) {
   const { t } = useI18n()
   const fmt = useFormat()
+  // Re-rendered when a running reopen ends (M4-T06).
+  const now = useNow(list.data?.map((l) => l.extension_until) ?? [])
   if (list.isError) return <FormError testId="student-labs-error" message={t(errorMessageKey(list.error))} />
   if (!list.data || list.data.length === 0) return null
   return (
@@ -50,31 +54,38 @@ export function LabsCard({ classId, data: list }: { classId: string; data: UseQu
         {t('class.tab.labs')}
       </h2>
       <ul data-testid="student-labs-list" className="divide-y divide-border">
-        {list.data.map((l) => (
-          <li key={l.id} data-testid={`student-lab-${l.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
-            <Link
-              data-testid={`student-lab-${l.id}-open`}
-              to="/home/classes/$classId/labs/$labId"
-              params={{ classId, labId: l.id }}
-              dir="auto"
-              className="min-w-0 flex-1 basis-48 truncate text-sm font-medium hover:text-accent"
-            >
-              {l.title}
-            </Link>
-            {l.kind === 'live' && (
-              <Badge testId={`student-lab-${l.id}-kind`} tone="brand">
-                {t('labs.kind.live')}
+        {list.data.map((l) => {
+          const reopened = reopenedUntil(l.extension_until, now)
+          return (
+            <li key={l.id} data-testid={`student-lab-${l.id}`} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
+              <Link
+                data-testid={`student-lab-${l.id}-open`}
+                to="/home/classes/$classId/labs/$labId"
+                params={{ classId, labId: l.id }}
+                dir="auto"
+                className="min-w-0 flex-1 basis-48 truncate text-sm font-medium hover:text-accent"
+              >
+                {l.title}
+              </Link>
+              {l.kind === 'live' && (
+                <Badge testId={`student-lab-${l.id}-kind`} tone="brand">
+                  {t('labs.kind.live')}
+                </Badge>
+              )}
+              <Badge testId={`student-lab-${l.id}-state`} tone={l.state === 'open' || reopened ? 'success' : 'warning'}>
+                {reopened ? t('labs.extension.openForYou') : t(`labs.state.${l.state}`)}
               </Badge>
-            )}
-            <Badge testId={`student-lab-${l.id}-state`} tone={l.state === 'open' ? 'success' : 'warning'}>
-              {t(`labs.state.${l.state}`)}
-            </Badge>
-            <span data-testid={`student-lab-${l.id}-meta`} className="text-xs tabular-nums text-fg-muted">
-              {t('labs.exercisesCount', { count: l.exercises })}
-              {l.closes_at ? ` · ${t('labs.dueOn', { date: fmt.dateTime(l.closes_at, 'short') })}` : ''}
-            </span>
-          </li>
-        ))}
+              <span data-testid={`student-lab-${l.id}-meta`} className="text-xs tabular-nums text-fg-muted">
+                {t('labs.exercisesCount', { count: l.exercises })}
+                {reopened
+                  ? ` · ${t('labs.extension.until', { date: fmt.dateTime(reopened, 'short') })}`
+                  : l.closes_at
+                    ? ` · ${t('labs.dueOn', { date: fmt.dateTime(l.closes_at, 'short') })}`
+                    : ''}
+              </span>
+            </li>
+          )
+        })}
       </ul>
     </section>
   )
@@ -97,6 +108,9 @@ export function StudentLabPage() {
   const { classId, labId } = useParams({ from: '/home/classes/$classId/labs/$labId' })
   const cls = useQuery(myClassQuery(classId))
   const lab = useQuery(myLabQuery(classId, labId))
+  // Re-rendered when the reopen ends (M4-T06): the form closes on time.
+  const now = useNow([lab.data?.extension_until])
+  const reopened = reopenedUntil(lab.data?.extension_until, now)
   return (
     <StudentShell testId="student-lab-shell" activeId="classes">
       <div data-testid="student-lab-top" className="mb-2">
@@ -118,19 +132,30 @@ export function StudentLabPage() {
           <PageHeader
             testId="student-lab-header"
             title={lab.data.title}
-            description={lab.data.closes_at ? t('labs.dueOn', { date: fmt.dateTime(lab.data.closes_at, 'long') }) : undefined}
+            description={
+              reopened
+                ? t('labs.extension.until', { date: fmt.dateTime(reopened, 'long') })
+                : lab.data.closes_at
+                  ? t('labs.dueOn', { date: fmt.dateTime(lab.data.closes_at, 'long') })
+                  : undefined
+            }
             actions={
-              <Badge testId="student-lab-state" tone={lab.data.state === 'open' ? 'success' : 'warning'}>
-                {t(`labs.state.${lab.data.state}`)}
+              <Badge testId="student-lab-state" tone={lab.data.state === 'open' || reopened ? 'success' : 'warning'}>
+                {reopened ? t('labs.extension.openForYou') : t(`labs.state.${lab.data.state}`)}
               </Badge>
             }
           />
-          {lab.data.state === 'closed' && (
+          {reopened && (
+            <p data-testid="student-lab-extension" role="status" className="rounded-lg bg-success-subtle px-3 py-2 text-sm text-success-fg">
+              {t('labs.extension.notice', { date: fmt.dateTime(reopened, 'long') })}
+            </p>
+          )}
+          {lab.data.state === 'closed' && !reopened && (
             <p data-testid="student-lab-closed" role="status" className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-fg-muted">
               {t('labs.studentClosed')}
             </p>
           )}
-          {lab.data.state === 'open' && lab.data.present === false && (
+          {lab.data.state === 'open' && lab.data.present === false && !reopened && (
             <p data-testid="student-lab-not-present" role="status" className="rounded-lg bg-warning-subtle px-3 py-2 text-sm text-warning-fg">
               {t('labs.notPresent')}
             </p>
@@ -183,7 +208,7 @@ export function StudentLabPage() {
                   classId={classId}
                   labId={lab.data.id}
                   exercise={e}
-                  open={lab.data.state === 'open' && lab.data.present !== false && !pastDue(lab.data.closes_at) && !(cls.data?.read_only ?? false)}
+                  open={(reopened !== null || (lab.data.state === 'open' && lab.data.present !== false && !pastDue(lab.data.closes_at))) && !(cls.data?.read_only ?? false)}
                 />
               </li>
             ))}
@@ -219,6 +244,11 @@ function AnswerFeedback({ testId, feedback }: { testId: string; feedback: LabFee
       )}
     </div>
   )
+}
+
+/** A reopen for the student (M4-T06) still running at now (this device's clock), or null (the server's word is final: a refused save refetches the lab). */
+function reopenedUntil(until: string | null | undefined, now: number): string | null {
+  return until && Date.parse(until) > now ? until : null
 }
 
 /** Past its due date on this device's clock (the server's word is final: a refused save refetches the lab). */

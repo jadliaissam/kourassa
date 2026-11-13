@@ -147,7 +147,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M4-T03 | Live labs | done locally 2026-11-13 (rule 11; not deployed) |
 | M4-T04 | `lab:{id}` channel + progress grid | done locally 2026-11-13 (rule 11; not deployed) |
 | M4-T05 | Quick feedback | done locally 2026-11-13 (rule 11; not deployed) |
-| M4-T06 | Per-student reopen | todo |
+| M4-T06 | Per-student reopen | done locally 2026-11-13 (rule 11; not deployed) |
 | M4-T07 | Lab grade → gradebook | todo |
 | M4-T08 | Import labs between classes | todo |
 | M4-T09 ★ | Release `v1.1` | todo |

@@ -9,6 +9,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
+import { Modal } from '../ui/Modal'
+import { useNow } from '../ui/useNow'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
@@ -52,6 +54,7 @@ import {
   saveLab,
   sessionLabel,
   setExerciseFile,
+  setExtension,
   setFeedback,
   setLabState,
   activeMark,
@@ -565,6 +568,12 @@ function Answers({ classId, lab, readOnly }: { classId: string; lab: Lab; readOn
   const exercises = lab.exercises_list
   const rows = useMemo(() => (grid.data ? gridRows(grid.data, exercises) : []), [grid.data, exercises])
   const toggle = useCallback((id: string) => setOpen((cur) => (cur === id ? null : id)), [])
+  // The student whose reopen (M4-T06) is being set, in the dialog.
+  const [extending, setExtending] = useState<string | null>(null)
+  const extend = useCallback((memberId: string) => setExtending(memberId), [])
+  const extendRow = extending ? rows.find((r) => r.member_id === extending) : undefined
+  // Re-rendered when a running reopen ends, so its row says so on time.
+  const now = useNow(useMemo(() => rows.map((r) => r.extension), [rows]))
   const live = lab.kind === 'live'
   const opened = open ? grid.data?.submissions.find((s) => s.id === open) : undefined
   const number = (exerciseId: string) => exercises.findIndex((e) => e.id === exerciseId) + 1
@@ -611,7 +620,15 @@ function Answers({ classId, lab, readOnly }: { classId: string; lab: Lab; readOn
               </thead>
               <tbody data-testid="lab-grid-body" className="divide-y divide-border">
                 {rows.map((row) => (
-                  <GridRow key={row.member_id} row={row} exercises={exercises} open={open !== null && row.cells.some((c) => c?.id === open) ? open : null} onOpen={toggle} />
+                  <GridRow
+                    key={row.member_id}
+                    row={row}
+                    exercises={exercises}
+                    open={open !== null && row.cells.some((c) => c?.id === open) ? open : null}
+                    onOpen={toggle}
+                    onExtend={readOnly ? null : extend}
+                    now={now}
+                  />
                 ))}
               </tbody>
             </table>
@@ -631,6 +648,7 @@ function Answers({ classId, lab, readOnly }: { classId: string; lab: Lab; readOn
           )}
         </>
       )}
+      {extendRow && <ExtensionDialog key={extendRow.member_id} classId={classId} lab={lab} row={extendRow} now={now} onClose={() => setExtending(null)} />}
     </section>
   )
 }
@@ -641,26 +659,57 @@ interface GridRowProps {
   /** The answer open below the grid when it is in this row. */
   open: string | null
   onOpen: (id: string) => void
+  /** Opens the reopen dialog of a student (M4-T06); null: read only. */
+  onExtend: ((memberId: string) => void) | null
+  /** The time a reopen is compared with (useNow: changes when one ends). */
+  now: number
 }
 
 /** Rows re-render only when one of their own cells changed (a pushed revision touches one row). */
-const sameRow = (a: GridRowProps, b: GridRowProps) => a.exercises === b.exercises && a.open === b.open && a.onOpen === b.onOpen && sameGridRow(a.row, b.row)
+const sameRow = (a: GridRowProps, b: GridRowProps) =>
+  a.exercises === b.exercises && a.open === b.open && a.onOpen === b.onOpen && a.onExtend === b.onExtend && a.now === b.now && sameGridRow(a.row, b.row)
 
-const GridRow = memo(function GridRow({ row, exercises, open, onOpen }: GridRowProps) {
+/** A reopen (M4-T06) still running at now. */
+const stillRunning = (until: string | null, now: number) => until !== null && Date.parse(until) > now
+
+const GridRow = memo(function GridRow({ row, exercises, open, onOpen, onExtend, now }: GridRowProps) {
   const { t } = useI18n()
   const fmt = useFormat()
   const id = `lab-grid-row-${row.member_id}`
+  const running = stillRunning(row.extension, now)
+  const until = row.extension ? t(running ? 'labs.extension.until' : 'labs.extension.expired', { date: fmt.dateTime(row.extension, 'short') }) : null
   return (
     <tr data-testid={id}>
-      <th data-testid={`${id}-name`} scope="row" dir="auto" className="sticky start-0 max-w-56 truncate bg-surface px-3 py-2 text-start font-medium">
-        {row.name}
+      <th data-testid={`${id}-name`} scope="row" className="sticky start-0 max-w-64 bg-surface px-3 py-2 text-start font-medium">
+        <span data-testid={`${id}-name-text`} dir="auto" className="block truncate">
+          {row.name}
+        </span>
         {row.former && (
-          <span data-testid={`${id}-former`} className="ms-2" title={t('labs.gridFormerHint')}>
+          <span data-testid={`${id}-former`} title={t('labs.gridFormerHint')}>
             <Badge testId={`${id}-former-badge`} tone="warning">
               {t('labs.gridFormer')}
             </Badge>
           </span>
         )}
+        {/* A student no longer listed shows a reopen they still hold, to remove it. */}
+        {(!row.former || row.extension !== null) &&
+          (onExtend ? (
+            <button
+              type="button"
+              data-testid={`${id}-extension`}
+              aria-label={t(row.former ? 'labs.extension.removeLabel' : 'labs.extension.label', { name: row.name }) + (until ? ` · ${until}` : '')}
+              className={cn('mt-0.5 block text-xs font-normal hover:underline', running ? 'text-success-fg' : 'text-accent')}
+              onClick={() => onExtend(row.member_id)}
+            >
+              {until ?? t('labs.extension.grant')}
+            </button>
+          ) : (
+            until && (
+              <span data-testid={`${id}-extension-text`} className={cn('mt-0.5 block text-xs font-normal', running ? 'text-success-fg' : 'text-fg-muted')}>
+                {until}
+              </span>
+            )
+          ))}
       </th>
       {exercises.map((e, i) => {
         const s = row.cells[i]
@@ -709,6 +758,65 @@ const GridRow = memo(function GridRow({ row, exercises, open, onOpen }: GridRowP
     </tr>
   )
 }, sameRow)
+
+/**
+ * Reopens the lab for one student until a date (M4-T06): the org's wall
+ * clock, like the lab's dates. Only that student answers until then, the
+ * lab closed or not; a live lab's presence rule is lifted for them.
+ */
+function ExtensionDialog({ classId, lab, row, now, onClose }: { classId: string; lab: Lab; row: GridRowData; now: number; onClose: () => void }) {
+  const { t } = useI18n()
+  const tz = useTimeZone()
+  const qc = useQueryClient()
+  const [until, setUntil] = useState(() => wallClock(row.extension && stillRunning(row.extension, now) ? row.extension : new Date(now + 24 * 3600_000), tz))
+  const save = useMutation({
+    mutationFn: (v: string | null) => setExtension(qc, classId, lab.id, row.member_id, v),
+    onSuccess: onClose,
+  })
+  const id = 'lab-extension'
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (until !== '' && !row.former && !save.isPending) save.mutate(until)
+  }
+  return (
+    <Modal
+      testId={id}
+      open
+      onClose={onClose}
+      busy={save.isPending}
+      title={t(row.former ? 'labs.extension.removeLabel' : 'labs.extension.title', { name: row.name })}
+      closeLabel={t('common.close')}
+      footer={
+        <>
+          {row.extension && (
+            <Button testId={`${id}-remove`} variant="ghost" loading={save.isPending && save.variables === null} disabled={save.isPending} onClick={() => save.mutate(null)}>
+              {t('labs.extension.remove')}
+            </Button>
+          )}
+          <Button testId={`${id}-cancel`} variant="ghost" disabled={save.isPending} onClick={onClose}>
+            {t('common.cancel')}
+          </Button>
+          {!row.former && (
+            <Button testId={`${id}-submit`} type="submit" form={`${id}-form`} disabled={until === '' || save.isPending} loading={save.isPending && save.variables !== null}>
+              {t('labs.extension.save')}
+            </Button>
+          )}
+        </>
+      }
+    >
+      <form id={`${id}-form`} data-testid={`${id}-form`} noValidate onSubmit={submit} className="flex flex-col gap-3">
+        <p data-testid={`${id}-hint`} className="text-sm text-fg-muted">
+          {t(row.former ? 'labs.extension.hintFormer' : lab.kind === 'live' ? 'labs.extension.hintLive' : 'labs.extension.hint')}
+        </p>
+        {/* A student no longer listed is not reopened again: removal only. */}
+        {!row.former && (
+          <Input testId={`${id}-until`} type="datetime-local" label={t('labs.extension.field')} hint={t('labs.extension.fieldHint')} value={until} onChange={(e) => setUntil(e.target.value)} />
+        )}
+        {save.isError && <FormError testId={`${id}-error`} message={t(errorMessageKey(save.error, LAB_ERRORS))} />}
+      </form>
+    </Modal>
+  )
+}
 
 function AnswerDetail({ classId, labId, id, readOnly }: { classId: string; labId: string; id: string; readOnly: boolean }) {
   const { t } = useI18n()

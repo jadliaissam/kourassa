@@ -184,7 +184,7 @@ test('60 students × 6 exercises: every cell renders, a push changes one row onl
   const r = renderApp('/workspace/org-a/classes/k/labs/l1')
   expect(await screen.findByTestId('lab-grid-row-m60')).toBeInTheDocument()
   expect(screen.getByTestId('lab-grid-body').querySelectorAll('td')).toHaveLength(360)
-  expect(screen.getByTestId('lab-grid-body').querySelectorAll('button')).toHaveLength(180)
+  expect(screen.getByTestId('lab-grid-body').querySelectorAll('td button')).toHaveLength(180)
   expectNoDuplicateTestIds(r.container)
   expectEveryElementHasTestId(r.container)
 

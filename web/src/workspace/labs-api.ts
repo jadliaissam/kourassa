@@ -154,6 +154,8 @@ export const LAB_ERRORS: Partial<Record<string, MessageKey>> = {
   too_many_files: 'labs.error.tooManyFiles',
   lab_past_due: 'labs.error.pastDue',
   not_live: 'labs.error.notLive',
+  invalid_until: 'labs.extension.errorUntil',
+  lab_draft: 'labs.extension.errorDraft',
   file_too_large: 'items.error.fileTooLarge',
   type_not_allowed: 'items.error.fileType',
 }
@@ -224,12 +226,23 @@ export interface LabSubmission {
 export interface LabGridStudent {
   member_id: string
   name: string
+  /** The lab reopened for this student until then (M4-T06), past or not; null or absent: none. */
+  extension_until?: string | null
 }
 
-/** The progress grid: its rows and every answer (one per student and exercise). */
+/** A lab's reopen for a student (M4-T06), listed in the grid's rows or not. */
+export interface LabGridExtension {
+  member_id: string
+  name: string
+  until: string
+}
+
+/** The progress grid: its rows, every answer (one per student and exercise) and every reopen (M4-T06). */
 export interface LabGrid {
   students: LabGridStudent[]
   submissions: LabSubmissionSummary[]
+  /** Every reopen, also of a student no longer listed (absent: none). */
+  extensions?: LabGridExtension[]
 }
 
 export const labGridKey = (classId: string, labId: string) => ['classes', 'lab-submissions', classId, labId] as const
@@ -284,4 +297,43 @@ export async function setFeedback(qc: QueryClient, classId: string, labId: strin
     }
     throw err
   }
+}
+
+/**
+ * Sets one student's reopen (M4-T06; null: none): their row, and the list of
+ * reopens (which also holds students no longer listed). Untouched rows keep
+ * their objects; an unknown student, or the same date, changes nothing.
+ */
+export function patchExtension(grid: LabGrid, memberId: string, until: string | null): LabGrid {
+  const same = (a: string | null, b: string | null) => a === b || (a !== null && b !== null && Date.parse(a) === Date.parse(b))
+  const list = grid.extensions ?? []
+  const j = list.findIndex((x) => x.member_id === memberId)
+  const i = grid.students.findIndex((s) => s.member_id === memberId)
+  const row = i >= 0 ? grid.students[i]! : undefined
+  const was = j >= 0 ? list[j]!.until : (row?.extension_until ?? null)
+  if (same(was, until) || (j < 0 && !row)) return grid
+  const extensions =
+    until === null
+      ? list.filter((x) => x.member_id !== memberId)
+      : j >= 0
+        ? list.map((x, k) => (k === j ? { ...x, until } : x))
+        : [...list, { member_id: memberId, name: row!.name, until }]
+  let students = grid.students
+  if (row) {
+    students = grid.students.slice()
+    students[i] = { ...row, extension_until: until }
+  }
+  return { ...grid, students, extensions }
+}
+
+/**
+ * Reopens the lab for one student until a wall-clock date of the org
+ * (YYYY-MM-DDTHH:MM; M4-T06), or removes it (null). The grid's row is patched.
+ */
+export async function setExtension(qc: QueryClient, classId: string, labId: string, memberId: string, until: string | null) {
+  const path = `${one(classId, labId)}/extensions/${encodeURIComponent(memberId)}`
+  const { extension } =
+    until === null ? await api.delete<{ extension: { member_id: string; until: string } | null }>(path) : await api.put<{ extension: { member_id: string; until: string } | null }>(path, { until })
+  qc.setQueryData<LabGrid>(labGridKey(classId, labId), (g) => (g ? patchExtension(g, memberId, extension?.until ?? null) : g))
+  return extension
 }

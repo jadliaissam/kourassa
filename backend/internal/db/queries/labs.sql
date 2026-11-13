@@ -119,12 +119,15 @@ SELECT file_id FROM lab_exercises WHERE id = @id AND lab_id = @lab_id AND org_id
 -- active member of, not a draft; a normal lab once its opening has passed,
 -- a live lab once its session has opened (of their group, when it has one).
 -- A live lab's exercises count once released.
+-- With the student's reopen (M4-T06) while it runs (null otherwise).
 -- name: MyLabs :many
 SELECT l.id, l.kind, l.title, l.state, l.opens_at, l.closes_at,
        (SELECT count(*) FROM lab_exercises e WHERE e.lab_id = l.id AND e.org_id = l.org_id
-          AND (l.kind = 'normal' OR e.released_at IS NOT NULL))::integer AS exercises
+          AND (l.kind = 'normal' OR e.released_at IS NOT NULL))::integer AS exercises,
+       x.until AS extension_until
 FROM labs l
 JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.account_id = @account_id AND m.status = 'active'
+LEFT JOIN lab_extensions x ON x.lab_id = l.id AND x.member_id = m.id AND x.org_id = l.org_id AND x.until > @now::timestamptz
 WHERE l.class_id = @class_id AND l.org_id = @org_id AND l.state <> 'draft'
   AND (l.kind = 'normal' AND (l.opens_at IS NULL OR l.opens_at <= now())
     OR l.kind = 'live' AND EXISTS (
@@ -133,10 +136,13 @@ WHERE l.class_id = @class_id AND l.org_id = @org_id AND l.state <> 'draft'
 ORDER BY coalesce(l.closes_at, 'infinity'::timestamptz), l.created_at DESC, l.id
 LIMIT 500;
 
+-- With the student's reopen (M4-T06) while it runs (null otherwise).
 -- name: MyLab :one
-SELECT l.id, l.kind, l.session_id, l.title, l.body_md, l.state, l.opens_at, l.closes_at, m.id AS member_id
+SELECT l.id, l.kind, l.session_id, l.title, l.body_md, l.state, l.opens_at, l.closes_at, m.id AS member_id,
+       x.until AS extension_until
 FROM labs l
 JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.account_id = @account_id AND m.status = 'active'
+LEFT JOIN lab_extensions x ON x.lab_id = l.id AND x.member_id = m.id AND x.org_id = l.org_id AND x.until > @now::timestamptz
 WHERE l.id = @id AND l.class_id = @class_id AND l.org_id = @org_id AND l.state <> 'draft'
   AND (l.kind = 'normal' AND (l.opens_at IS NULL OR l.opens_at <= now())
     OR l.kind = 'live' AND EXISTS (
@@ -310,12 +316,14 @@ WHERE l.id = @id AND l.org_id = @org_id AND c.owner_id = @owner_id;
 
 -- The grid's rows: the class's active students, only the session's group
 -- for a live lab whose session has one (who may answer).
+-- With each one's reopen (M4-T06; null: none), even past its date.
 -- name: LabStudents :many
-SELECT m.id AS member_id, acc.display_name AS name
+SELECT m.id AS member_id, acc.display_name AS name, x.until AS extension_until
 FROM labs l
 JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.status = 'active'
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
 LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = l.org_id
+LEFT JOIN lab_extensions x ON x.lab_id = l.id AND x.member_id = m.id AND x.org_id = l.org_id
 WHERE l.id = @lab_id AND l.org_id = @org_id
   AND (s.group_id IS NULL OR EXISTS (
     SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id))
@@ -348,3 +356,52 @@ ON CONFLICT (submission_id) DO UPDATE SET status = EXCLUDED.status, comment = EX
 
 -- name: DeleteLabFeedback :execrows
 DELETE FROM lab_feedback WHERE submission_id = @submission_id AND org_id = @org_id;
+
+-- Per-student reopen (M4-T06).
+
+-- A student the lab may be reopened for: an active member of the lab's
+-- class (of the session's group, for a live lab whose session has one: who
+-- sees the lab), with their account and whether they are told (an account
+-- not disabled).
+-- name: LabExtensionMember :one
+SELECT m.account_id, (acc.status <> 'disabled')::boolean AS notify
+FROM labs l
+JOIN class_members m ON m.id = @member_id AND m.class_id = l.class_id AND m.org_id = l.org_id AND m.status = 'active'
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = l.org_id
+WHERE l.id = @lab_id AND l.org_id = @org_id
+  AND (s.group_id IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id));
+
+-- A member's reopen of a lab, with their account and whether they are told
+-- (an active member of an account not disabled).
+-- name: GetLabExtension :one
+SELECT x.until, m.account_id, (m.status = 'active' AND acc.status <> 'disabled')::boolean AS notify
+FROM lab_extensions x
+JOIN class_members m ON m.id = x.member_id AND m.org_id = x.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE x.lab_id = @lab_id AND x.member_id = @member_id AND x.org_id = @org_id;
+
+-- The save's check: the student's reopen of the lab.
+-- name: MyLabExtension :one
+SELECT until FROM lab_extensions WHERE lab_id = @lab_id AND member_id = @member_id AND org_id = @org_id;
+
+-- name: SetLabExtension :exec
+INSERT INTO lab_extensions (lab_id, member_id, org_id, class_id, until, granted_by)
+VALUES (@lab_id, @member_id, @org_id, @class_id, @until, @granted_by)
+ON CONFLICT (lab_id, member_id) DO UPDATE SET until = EXCLUDED.until, granted_by = EXCLUDED.granted_by, updated_at = now();
+
+-- name: DeleteLabExtension :execrows
+DELETE FROM lab_extensions WHERE lab_id = @lab_id AND member_id = @member_id AND org_id = @org_id;
+
+-- Every reopen of a lab with its student (M4-T06), also of a member the
+-- grid no longer lists (left the class or the group), so the professor
+-- still sees and removes it.
+-- name: LabExtensions :many
+SELECT x.member_id, acc.display_name AS name, x.until
+FROM lab_extensions x
+JOIN class_members m ON m.id = x.member_id AND m.org_id = x.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE x.lab_id = @lab_id AND x.org_id = @org_id
+ORDER BY lower(acc.display_name), x.member_id
+LIMIT 2000;

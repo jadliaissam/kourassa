@@ -85,6 +85,9 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PUT "+base+"/{lid}/exercises/{eid}", authz.Professor, s.run(authz.Update, s.updateExercise))
 	reg.Handle("DELETE "+base+"/{lid}/exercises/{eid}", authz.Professor, s.run(authz.Delete, s.deleteExercise))
 	reg.Handle("POST "+base+"/{lid}/exercises/{eid}/release", authz.Professor, s.run(authz.Update, s.releaseExercise))
+	// A student's reopen (M4-T06).
+	reg.Handle("PUT "+base+"/{lid}/extensions/{memberId}", authz.Professor, s.run(authz.Update, s.setExtension))
+	reg.Handle("DELETE "+base+"/{lid}/extensions/{memberId}", authz.Professor, s.run(authz.Update, s.setExtension))
 	// Files (M4-T01b): the checks need the bucket, outside the transaction.
 	reg.Handle("POST "+base+"/{lid}/files", authz.Professor, s.attachFile)
 	reg.Handle("DELETE "+base+"/{lid}/files/{fid}", authz.Professor, s.run(authz.Update, s.detachFile))
@@ -490,8 +493,8 @@ func same(a, b *time.Time) bool {
 }
 
 // transition answers POST …/open (a draft opens; a live lab's session must
-// not be closed) and POST …/close (an open lab closes; for good, until the
-// per-student reopen of M4-T06). The same again changes nothing.
+// not be closed) and POST …/close (an open lab closes, for good: a student
+// may still be reopened for, M4-T06). The same again changes nothing.
 func (s *Service) transition(to string) handler {
 	return func(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 		c, x, err := s.locked(r, a, q)
