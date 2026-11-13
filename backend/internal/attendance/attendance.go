@@ -583,6 +583,13 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 	if x.Status != "planned" {
 		return httpx.Conflict("session_not_planned", "only a planned session can be deleted")
 	}
+	// A live lab belongs to it (M4-T01a): the professor moves or deletes the
+	// lab first (labs lock the class too, so no lab appears meanwhile).
+	if has, err := q.AttendanceSessionHasLabs(ctx, dbq.AttendanceSessionHasLabsParams{ID: &x.ID, OrgID: c.OrgID}); err != nil {
+		return err
+	} else if has {
+		return httpx.Conflict("session_has_labs", "a lab belongs to this session")
+	}
 	if _, err := q.DeletePlannedAttendanceSession(ctx, dbq.DeletePlannedAttendanceSessionParams{ID: x.ID, OrgID: c.OrgID, ClassID: c.ID}); err != nil {
 		return err
 	}

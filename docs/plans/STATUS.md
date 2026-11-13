@@ -135,5 +135,19 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M3-T23 | Class stats: five graded cells (Round 104) | done locally 2026-11-13 (rule 11; not deployed) |
 | M3-T21 ★ | M3 release (`pilot-v1.0`) | done 2026-11-13 (deployed with PR #104); the `pilot-v1.0` tag waits for the owner's production checks (`docs/releases/pilot-v1.0.md`) |
 
+
+## M4 — Labs (`v1.1`; plan `docs/plans/M4.md`, approved 2026-11-13 under the owner's delegation)
+| ID | Task | Status |
+|---|---|---|
+| M4-T01a | Lab model + authoring (split) | done locally 2026-11-13 (rule 11; not deployed) |
+| M4-T01b | Lab files (split) | todo |
+| M4-T02 | Normal labs + submissions | todo |
+| M4-T03 | Live labs | todo |
+| M4-T04 | `lab:{id}` channel + progress grid | todo |
+| M4-T05 | Quick feedback | todo |
+| M4-T06 | Per-student reopen | todo |
+| M4-T07 | Lab grade → gradebook | todo |
+| M4-T08 | Import labs between classes | todo |
+| M4-T09 ★ | Release `v1.1` | todo |
 ## M4–M13 (post-pilot)
 Not started. Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.

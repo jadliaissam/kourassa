@@ -59,6 +59,10 @@ WHERE m.org_id = sqlc.arg(org_id) AND m.class_id = sqlc.arg(class_id) AND m.stat
         SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = sqlc.narg(group_id)::uuid))
 ON CONFLICT (session_id, member_id) DO NOTHING;
 
+-- A planned session a lab belongs to is kept (M4-T01a): the lab names it.
+-- name: AttendanceSessionHasLabs :one
+SELECT EXISTS (SELECT 1 FROM labs WHERE session_id = @id AND org_id = @org_id)::boolean;
+
 -- name: DeletePlannedAttendanceSession :execrows
 DELETE FROM attendance_sessions WHERE id = @id AND org_id = @org_id AND class_id = @class_id AND status = 'planned';
 
