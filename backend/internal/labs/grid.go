@@ -21,6 +21,7 @@ import (
 
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
@@ -39,6 +40,26 @@ const (
 	StateChanged = "lab.state_changed"
 	gridSlot     = "lab_grid"
 )
+
+// The class's stored events of a lab's opening and closing (M4-T09b), on
+// class:{id} ({lab}: an id only): the students' class lists show the
+// "TP en cours" badge live, as the quizzes' (quiz.opened, quiz.closed). A
+// session's opening and closing, which show and close live labs, come as
+// its attendance.session event.
+const (
+	ClassLabOpened = "lab.opened"
+	ClassLabClosed = "lab.closed"
+)
+
+// announce tells the class's members that a lab opened or closed, in the
+// write's transaction.
+func announce(ctx context.Context, q *dbq.Queries, class, lab uuid.UUID, state string) error {
+	typ := ClassLabOpened
+	if state == Closed {
+		typ = ClassLabClosed
+	}
+	return realtime.EmitEach(ctx, q, []string{classes.ClassTopic(class)}, typ, map[string]uuid.UUID{"lab": lab})
+}
 
 // Publisher sends ephemeral messages (the realtime hub).
 type Publisher interface {

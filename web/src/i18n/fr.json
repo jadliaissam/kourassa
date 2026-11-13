@@ -614,6 +614,16 @@
   "home.classActive": "Inscrit",
   "home.classPending": "En attente",
   "home.join": "Rejoindre une classe",
+  "home.labOpen": "TP en cours",
+  "home.labOpenUntil": "TP en cours · jusqu’à {until}",
+  "home.labsOpen": {
+    "one": "{count} TP en cours",
+    "other": "{count} TP en cours"
+  },
+  "home.labsOpenUntil": {
+    "one": "{count} TP en cours · le premier jusqu’à {until}",
+    "other": "{count} TP en cours · le premier jusqu’à {until}"
+  },
   "home.noClasses": "Aucune classe pour l'instant",
   "home.noClassesHint": "Scannez le QR code de votre professeur ou saisissez le code de la classe.",
   "home.quizOpen": "Quiz ouvert · jusqu’à {until}",
