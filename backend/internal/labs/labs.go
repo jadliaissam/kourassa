@@ -57,6 +57,8 @@ type Service struct {
 	pool  *pgxpool.Pool
 	files *files.Service // nil: file storage not configured (files refused)
 	now   func() time.Time
+	// pub pushes to the labs' staff channels (Socket, M4-T04); nil without a hub.
+	pub Publisher
 }
 
 // New returns a Service.
@@ -99,7 +101,16 @@ func (s *Service) run(act authz.Action, h handler) httpx.HandlerFunc {
 		}
 		scope := a.Scope()
 		scope.ReadOnly = !act.IsWrite()
-		return db.InTx(r.Context(), s.pool, scope, func(tx pgx.Tx) error { return h(w, r, a, dbq.New(tx)) })
+		// Pushes wait for the commit (afterCommit).
+		var after []func()
+		r = r.WithContext(context.WithValue(r.Context(), afterKey{}, &after))
+		if err := db.InTx(r.Context(), s.pool, scope, func(tx pgx.Tx) error { return h(w, r, a, dbq.New(tx)) }); err != nil {
+			return err
+		}
+		for _, f := range after {
+			f()
+		}
+		return nil
 	}
 }
 
@@ -512,6 +523,7 @@ func (s *Service) transition(to string) handler {
 			if err := audit.Org(ctx, q, a, c.OrgID, action, "lab", x.ID, nil); err != nil {
 				return err
 			}
+			afterCommit(ctx, func() { s.publish(x.ID, StateChanged, State{LabID: x.ID, State: to}) })
 		}
 		return s.answer(w, r, q, c, x.ID, http.StatusOK)
 	}
@@ -932,6 +944,7 @@ func (s *Service) releaseExercise(w http.ResponseWriter, r *http.Request, a auth
 		if err := audit.Org(ctx, q, a, c.OrgID, "lab.exercise_released", "lab", x.ID, map[string]any{"exercise": eid}); err != nil {
 			return err
 		}
+		afterCommit(ctx, func() { s.publish(x.ID, ExerciseReleased, Released{LabID: x.ID, ExerciseID: eid}) })
 	}
 	return s.answer(w, r, q, c, x.ID, http.StatusOK)
 }

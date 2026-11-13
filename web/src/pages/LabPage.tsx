@@ -3,9 +3,10 @@
 // time zone), its state (open, close, delete a draft) and its exercises
 // (Markdown; added, changed and reordered; deleted while a draft). A closed
 // lab is read only. A live lab's exercises are released one by one (M4-T03).
+// Once open, the students' answers fill a live grid (M4-T04).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
-import { lazy, Suspense, useState, type FormEvent } from 'react'
+import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
 import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
@@ -13,6 +14,7 @@ import { useI18n } from '../i18n/i18n-context'
 import { formatBytes } from '../i18n/format'
 import { useFormat, useTimeZone } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
+import { useSocket, useSocketState } from '../realtime/socket-context'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
@@ -23,6 +25,7 @@ import { SkeletonText } from '../ui/Skeleton'
 import { cn } from '../ui/cn'
 import { currentSessionsQuery, wallClock } from '../workspace/attendance-api'
 import { classQuery } from '../workspace/classes-api'
+import { gridRows, leaveGrid, sameGridRow, watchGrid, type GridRowData } from '../workspace/lab-grid-api'
 import {
   addExercise,
   attachLabFile,
@@ -530,55 +533,164 @@ function ExerciseFile({ classId, lab, exercise, editable }: { classId: string; l
   )
 }
 
-// The students' answers (M4-T02b): one line per answer (student, exercise,
-// revision, time); a line opens the answer with its revisions, newest first.
-// The live grid comes with M4-T04.
+// The progress grid (M4-T04, replacing M4-T02b's list): one row per student
+// expected to answer (the class's active students, a live lab's session
+// group only; a student who answered and is no longer listed comes last,
+// marked), one column per exercise (a live lab's unreleased ones marked),
+// each cell the student's latest version and its time. It fills live from
+// the lab's staff channel (lab-grid-api.ts); a cell opens the answer with
+// its revisions, newest first. Rows are memoized: a pushed cell re-renders
+// its row only.
 function Answers({ classId, lab }: { classId: string; lab: Lab }) {
   const { t } = useI18n()
-  const fmt = useFormat()
-  const list = useQuery(labSubmissionsQuery(classId, lab.id))
+  const qc = useQueryClient()
+  const socket = useSocket()
+  const { status } = useSocketState()
+  const grid = useQuery(labSubmissionsQuery(classId, lab.id))
   const [open, setOpen] = useState<string | null>(null)
-  const number = new Map(lab.exercises_list.map((e, i) => [e.id, i + 1]))
+  // Online (again): attach to the channel, then read the grid again.
+  useEffect(() => {
+    if (status !== 'online') return
+    watchGrid(socket, qc, lab.id).catch(() => undefined)
+  }, [status, socket, qc, lab.id])
+  useEffect(() => () => leaveGrid(socket), [socket, lab.id])
+  const exercises = lab.exercises_list
+  const rows = useMemo(() => (grid.data ? gridRows(grid.data, exercises) : []), [grid.data, exercises])
+  const toggle = useCallback((id: string) => setOpen((cur) => (cur === id ? null : id)), [])
+  const live = lab.kind === 'live'
+  const opened = open ? grid.data?.submissions.find((s) => s.id === open) : undefined
+  const number = (exerciseId: string) => exercises.findIndex((e) => e.id === exerciseId) + 1
   return (
     <section data-testid="lab-answers" aria-labelledby="lab-answers-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
       <h2 id="lab-answers-title" data-testid="lab-answers-title" className="text-base font-semibold">
         {t('labs.answers')}
       </h2>
-      {list.isPending ? (
+      {grid.isPending ? (
         <SkeletonText testId="lab-answers-loading" lines={3} />
-      ) : list.isError ? (
-        <FormError testId="lab-answers-error" message={t(errorMessageKey(list.error, LAB_ERRORS))} />
-      ) : list.data.length === 0 ? (
+      ) : grid.isError ? (
+        <FormError testId="lab-answers-error" message={t(errorMessageKey(grid.error, LAB_ERRORS))} />
+      ) : rows.length === 0 ? (
         <p data-testid="lab-answers-empty" className="text-sm text-fg-muted">
-          {t('labs.answersEmpty')}
+          {t('labs.gridEmpty')}
         </p>
       ) : (
-        <ul data-testid="lab-answers-list" className="flex flex-col divide-y divide-border">
-          {list.data.map((s) => (
-            <li key={s.id} data-testid={`lab-answer-${s.id}`} className="py-2">
-              <button
-                type="button"
-                data-testid={`lab-answer-${s.id}-toggle`}
-                aria-expanded={open === s.id}
-                className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-start"
-                onClick={() => setOpen(open === s.id ? null : s.id)}
-              >
-                <span data-testid={`lab-answer-${s.id}-name`} dir="auto" className="min-w-0 flex-1 truncate text-sm font-medium">
-                  {s.name}
-                </span>
-                <span data-testid={`lab-answer-${s.id}-meta`} className="text-xs tabular-nums text-fg-muted">
-                  {t('labs.exerciseNumber', { n: number.get(s.exercise_id) ?? 0 })} · {t('labs.answerRev', { rev: s.rev })} · {fmt.dateTime(s.updated_at, 'short')}
-                  {s.files > 0 ? ` · ${t('labs.answerFiles', { count: s.files })}` : ''}
-                </span>
-              </button>
-              {open === s.id && <AnswerDetail classId={classId} labId={lab.id} id={s.id} />}
-            </li>
-          ))}
-        </ul>
+        <>
+          <p data-testid="lab-grid-hint" className="text-sm text-fg-muted">
+            {t('labs.gridHint')}
+          </p>
+          <div data-testid="lab-grid" className="max-h-[70vh] overflow-auto rounded-lg border border-border">
+            <table data-testid="lab-grid-table" className="w-full border-collapse text-sm">
+              <thead data-testid="lab-grid-head" className="sticky top-0 z-10 bg-surface-muted">
+                <tr data-testid="lab-grid-head-row">
+                  <th data-testid="lab-grid-head-student" scope="col" className="sticky start-0 bg-surface-muted px-3 py-2 text-start font-medium">
+                    {t('labs.gridStudent')}
+                  </th>
+                  {exercises.map((e, i) => (
+                    <th key={e.id} data-testid={`lab-grid-col-${e.id}`} scope="col" className="px-3 py-2 text-start font-medium whitespace-nowrap">
+                      <span data-testid={`lab-grid-col-${e.id}-title`} title={e.title}>
+                        {t('labs.exerciseNumber', { n: i + 1 })}
+                      </span>
+                      {live && e.released_at === null && (
+                        <span data-testid={`lab-grid-col-${e.id}-unreleased`} className="ms-2">
+                          <Badge testId={`lab-grid-col-${e.id}-unreleased-badge`} tone="neutral">
+                            {t('labs.notReleased')}
+                          </Badge>
+                        </span>
+                      )}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody data-testid="lab-grid-body" className="divide-y divide-border">
+                {rows.map((row) => (
+                  <GridRow key={row.member_id} row={row} exercises={exercises} open={open !== null && row.cells.some((c) => c?.id === open) ? open : null} onOpen={toggle} />
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {opened && (
+            <div data-testid="lab-grid-detail" className="rounded-lg border border-border p-3">
+              <div data-testid="lab-grid-detail-head" className="flex items-center gap-2">
+                <h3 data-testid="lab-grid-detail-title" dir="auto" className="min-w-0 flex-1 truncate text-sm font-semibold">
+                  {opened.name} · {t('labs.exerciseNumber', { n: number(opened.exercise_id) })}
+                </h3>
+                <Button testId="lab-grid-detail-close" variant="ghost" size="sm" onClick={() => setOpen(null)}>
+                  {t('common.close')}
+                </Button>
+              </div>
+              <AnswerDetail classId={classId} labId={lab.id} id={opened.id} />
+            </div>
+          )}
+        </>
       )}
     </section>
   )
 }
+
+interface GridRowProps {
+  row: GridRowData
+  exercises: LabExercise[]
+  /** The answer open below the grid when it is in this row. */
+  open: string | null
+  onOpen: (id: string) => void
+}
+
+/** Rows re-render only when one of their own cells changed (a pushed revision touches one row). */
+const sameRow = (a: GridRowProps, b: GridRowProps) => a.exercises === b.exercises && a.open === b.open && a.onOpen === b.onOpen && sameGridRow(a.row, b.row)
+
+const GridRow = memo(function GridRow({ row, exercises, open, onOpen }: GridRowProps) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const id = `lab-grid-row-${row.member_id}`
+  return (
+    <tr data-testid={id}>
+      <th data-testid={`${id}-name`} scope="row" dir="auto" className="sticky start-0 max-w-56 truncate bg-surface px-3 py-2 text-start font-medium">
+        {row.name}
+        {row.former && (
+          <span data-testid={`${id}-former`} className="ms-2" title={t('labs.gridFormerHint')}>
+            <Badge testId={`${id}-former-badge`} tone="warning">
+              {t('labs.gridFormer')}
+            </Badge>
+          </span>
+        )}
+      </th>
+      {exercises.map((e, i) => {
+        const s = row.cells[i]
+        const cell = `lab-grid-cell-${row.member_id}-${e.id}`
+        return (
+          <td key={e.id} data-testid={cell} className="px-1 py-1">
+            {s ? (
+              <button
+                type="button"
+                data-testid={`${cell}-open`}
+                aria-pressed={open === s.id}
+                aria-label={t('labs.gridCell', { name: row.name, n: i + 1, rev: s.rev, date: fmt.dateTime(s.updated_at, 'short') })}
+                className={cn('flex w-full flex-col items-start rounded-md px-2 py-1 text-start hover:bg-surface-muted', open === s.id && 'bg-surface-muted ring-1 ring-accent')}
+                onClick={() => onOpen(s.id)}
+              >
+                <span data-testid={`${cell}-rev`} className="text-xs font-medium text-success-fg">
+                  {t('labs.answerRev', { rev: s.rev })}
+                </span>
+                <span data-testid={`${cell}-at`} className="text-xs tabular-nums text-fg-muted">
+                  {fmt.dateTime(s.updated_at, 'short')}
+                </span>
+              </button>
+            ) : (
+              <span data-testid={`${cell}-none`} className="block px-2 py-1 text-fg-muted">
+                <span data-testid={`${cell}-none-dash`} aria-hidden="true">
+                  —
+                </span>
+                <span data-testid={`${cell}-none-label`} className="sr-only">
+                  {t('labs.gridNoAnswer')}
+                </span>
+              </span>
+            )}
+          </td>
+        )
+      })}
+    </tr>
+  )
+}, sameRow)
 
 function AnswerDetail({ classId, labId, id }: { classId: string; labId: string; id: string }) {
   const { t } = useI18n()

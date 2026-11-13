@@ -573,6 +573,51 @@ func (q *Queries) LabSession(ctx context.Context, arg LabSessionParams) (string,
 	return status, err
 }
 
+const labStudents = `-- name: LabStudents :many
+SELECT m.id AS member_id, acc.display_name AS name
+FROM labs l
+JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.status = 'active'
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = l.org_id
+WHERE l.id = $1 AND l.org_id = $2
+  AND (s.group_id IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id))
+ORDER BY lower(acc.display_name), m.id
+LIMIT 2000
+`
+
+type LabStudentsParams struct {
+	LabID uuid.UUID
+	OrgID uuid.UUID
+}
+
+type LabStudentsRow struct {
+	MemberID uuid.UUID
+	Name     string
+}
+
+// The grid's rows: the class's active students, only the session's group
+// for a live lab whose session has one (who may answer).
+func (q *Queries) LabStudents(ctx context.Context, arg LabStudentsParams) ([]LabStudentsRow, error) {
+	rows, err := q.db.Query(ctx, labStudents, arg.LabID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LabStudentsRow
+	for rows.Next() {
+		var i LabStudentsRow
+		if err := rows.Scan(&i.MemberID, &i.Name); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const labSubmissionFileReader = `-- name: LabSubmissionFileReader :one
 SELECT EXISTS (
   SELECT 1 FROM lab_revision_files rf
@@ -623,7 +668,7 @@ type LabSubmissionsRow struct {
 	Files      int32
 }
 
-// The professor's view (M4-T02b; the live grid is M4-T04): every
+// The professor's view (M4-T02b; the grid's cells, M4-T04): every
 // submission of a lab, with its student.
 func (q *Queries) LabSubmissions(ctx context.Context, arg LabSubmissionsParams) ([]LabSubmissionsRow, error) {
 	rows, err := q.db.Query(ctx, labSubmissions, arg.OrgID, arg.LabID)
@@ -1070,6 +1115,33 @@ func (q *Queries) MySubmissions(ctx context.Context, arg MySubmissionsParams) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const ownedLab = `-- name: OwnedLab :one
+
+SELECT l.id, l.class_id FROM labs l
+JOIN classes c ON c.id = l.class_id AND c.org_id = l.org_id
+WHERE l.id = $1 AND l.org_id = $2 AND c.owner_id = $3
+`
+
+type OwnedLabParams struct {
+	ID      uuid.UUID
+	OrgID   uuid.UUID
+	OwnerID uuid.UUID
+}
+
+type OwnedLabRow struct {
+	ID      uuid.UUID
+	ClassID uuid.UUID
+}
+
+// The progress grid (M4-T04).
+// A lab of a class the caller owns (the grid's channel is the owner's).
+func (q *Queries) OwnedLab(ctx context.Context, arg OwnedLabParams) (OwnedLabRow, error) {
+	row := q.db.QueryRow(ctx, ownedLab, arg.ID, arg.OrgID, arg.OwnerID)
+	var i OwnedLabRow
+	err := row.Scan(&i.ID, &i.ClassID)
+	return i, err
 }
 
 const releaseLabExercise = `-- name: ReleaseLabExercise :execrows

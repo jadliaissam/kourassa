@@ -88,7 +88,8 @@ function backend({ archived = false, releaseError = '' } = {}) {
           return store({ ...lab!, exercises_list: lab!.exercises_list.map((e) => (e.id === eid ? { ...e, file: file_id ? { id: file_id, name: 'enonce.pdf', mime: 'application/pdf', size: 1024, url: `/app/files/${file_id}` } : null } : e)) })
         },
         'GET /app/classes/k/labs/l1/submissions': () =>
-          json(200, { submissions: [{ id: 's1', exercise_id: 'e1', member_id: 'm1', name: 'Amina Benali', rev: 2, files: 1, updated_at: '2026-12-01T10:00:00Z' }] }),
+          json(200, { students: [{ member_id: 'm1', name: 'Amina Benali' }, { member_id: 'm2', name: 'Badr Alaoui' }],
+            submissions: [{ id: 's1', exercise_id: 'e1', member_id: 'm1', name: 'Amina Benali', rev: 2, files: 1, updated_at: '2026-12-01T10:00:00Z' }] }),
         'GET /app/classes/k/labs/l1/submissions/s1': () =>
           json(200, {
             submission: { id: 's1', exercise_id: 'e1', member_id: 'm1', name: 'Amina Benali', rev: 2, updated_at: '2026-12-01T10:00:00Z', revisions: [
@@ -215,10 +216,12 @@ test('an archived class: no new lab, the editor read only', async () => {
   // Read only, the content shows: the instructions and each exercise's text.
   expect(await screen.findByTestId('lab-body-view')).toHaveTextContent('Les consignes')
   expect(await screen.findByTestId('lab-exercise-e1-body-view')).toHaveTextContent('Écrire la requête')
-  // The students' answers: a line per answer; opened, its revisions newest first.
-  expect(await screen.findByTestId('lab-answer-s1-name')).toHaveTextContent('Amina Benali')
-  expect(screen.getByTestId('lab-answer-s1-meta')).toHaveTextContent('Exercice 1 · version 2')
-  fireEvent.click(screen.getByTestId('lab-answer-s1-toggle'))
+  // The students' answers: a grid, a row per student; a cell opens the answer, its revisions newest first.
+  expect(await screen.findByTestId('lab-grid-row-m1-name')).toHaveTextContent('Amina Benali')
+  expect(screen.getByTestId('lab-grid-cell-m1-e1-rev')).toHaveTextContent('version 2')
+  expect(screen.getByTestId('lab-grid-cell-m2-e1-none')).toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('lab-grid-cell-m1-e1-open'))
+  expect(await screen.findByTestId('lab-grid-detail-title')).toHaveTextContent('Amina Benali · Exercice 1')
   expect(await screen.findByTestId('lab-answer-s1-rev-2-text')).toHaveTextContent('SELECT id FROM t;')
   expect(screen.getByTestId('lab-answer-s1-rev-2-file-a1-link')).toHaveAttribute('href', '/app/files/a1')
   expect(screen.getByTestId('lab-answer-s1-rev-1-text')).toHaveTextContent('SELECT * FROM t;')

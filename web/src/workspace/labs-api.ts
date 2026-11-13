@@ -164,13 +164,14 @@ export function sessionLabel(s: AttendanceSession, fmt: Formatters, whole: strin
   return `${at ? fmt.dateTime(at, 'short') : ''} · ${s.group_name || whole}`
 }
 
-/** One student's answer in the professor's list (M4-T02b). */
+/** One student's answer in the professor's list (M4-T02b), a cell of the grid (M4-T04). */
 export interface LabSubmissionSummary {
   id: string
   exercise_id: string
   member_id: string
   name: string
   rev: number
+  /** The latest revision's files, as of the last full read (a pushed revision does not carry them). */
   files: number
   updated_at: string
 }
@@ -193,10 +194,26 @@ export interface LabSubmission {
   revisions: LabRevision[]
 }
 
+/** A row of the progress grid (M4-T04): a student expected to answer. */
+export interface LabGridStudent {
+  member_id: string
+  name: string
+}
+
+/** The progress grid: its rows and every answer (one per student and exercise). */
+export interface LabGrid {
+  students: LabGridStudent[]
+  submissions: LabSubmissionSummary[]
+}
+
+export const labGridKey = (classId: string, labId: string) => ['classes', 'lab-submissions', classId, labId] as const
+
 export const labSubmissionsQuery = (classId: string, labId: string) =>
   queryOptions({
-    queryKey: ['classes', 'lab-submissions', classId, labId] as const,
-    queryFn: async ({ signal }) => (await api.get<{ submissions: LabSubmissionSummary[] }>(`${one(classId, labId)}/submissions`, { signal })).submissions,
+    queryKey: labGridKey(classId, labId),
+    queryFn: async ({ signal }) => await api.get<LabGrid>(`${one(classId, labId)}/submissions`, { signal }),
+    // The channel keeps it current (lab-grid-api.ts); a reconnect reads it again.
+    staleTime: Infinity,
   })
 
 export const labSubmissionQuery = (classId: string, labId: string, submissionId: string) =>

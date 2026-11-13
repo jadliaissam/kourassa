@@ -250,7 +250,7 @@ ORDER BY rf.position;
 SELECT id, exercise_id, rev, text_md, updated_at FROM lab_submissions
 WHERE lab_id = @lab_id AND member_id = @member_id AND org_id = @org_id;
 
--- The professor's view (M4-T02b; the live grid is M4-T04): every
+-- The professor's view (M4-T02b; the grid's cells, M4-T04): every
 -- submission of a lab, with its student.
 -- name: LabSubmissions :many
 SELECT s.id, s.exercise_id, s.member_id, acc.display_name AS name, s.rev, s.updated_at,
@@ -291,3 +291,25 @@ SELECT EXISTS (
   JOIN classes c ON c.id = rf.class_id AND c.org_id = rf.org_id
   WHERE rf.file_id = @file_id AND rf.org_id = @org_id AND c.owner_id = @account_id
 )::boolean;
+
+-- The progress grid (M4-T04).
+
+-- A lab of a class the caller owns (the grid's channel is the owner's).
+-- name: OwnedLab :one
+SELECT l.id, l.class_id FROM labs l
+JOIN classes c ON c.id = l.class_id AND c.org_id = l.org_id
+WHERE l.id = @id AND l.org_id = @org_id AND c.owner_id = @owner_id;
+
+-- The grid's rows: the class's active students, only the session's group
+-- for a live lab whose session has one (who may answer).
+-- name: LabStudents :many
+SELECT m.id AS member_id, acc.display_name AS name
+FROM labs l
+JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.status = 'active'
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = l.org_id
+WHERE l.id = @lab_id AND l.org_id = @org_id
+  AND (s.group_id IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id))
+ORDER BY lower(acc.display_name), m.id
+LIMIT 2000;

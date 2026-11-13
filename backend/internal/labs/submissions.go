@@ -5,7 +5,8 @@ package labs
 // each save that changes something is a new revision, and the latest is the
 // answer. Saves are taken while the lab is open and before its due date,
 // on the server's clock. The professor reads every submission and its
-// revisions (the live grid is M4-T04). Spec: docs/specs/labs.md (Submissions).
+// revisions; each new revision is pushed to the owner's grid (M4-T04).
+// Spec: docs/specs/labs.md (Submissions).
 
 import (
 	"errors"
@@ -148,8 +149,12 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 	}
-	var out Answer
+	var (
+		out    Answer
+		pushed *Submission // a new revision, pushed once committed (M4-T04)
+	)
 	err = db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
+		pushed = nil
 		q := dbq.New(tx)
 		member, err := q.MyActiveMember(ctx, dbq.MyActiveMemberParams{ClassID: cid, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -258,6 +263,7 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request) error {
 				return err
 			}
 		}
+		pushed = &Submission{LabID: lid, ExerciseID: eid, MemberID: member, SubmissionID: subID, Rev: rev}
 		return audit.Org(ctx, q, a, a.ActiveOrgID, "lab.answer_saved", "lab", lid, map[string]any{"exercise": eid, "rev": rev, "files": len(fs)})
 	})
 	if err != nil {
@@ -266,6 +272,9 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request) error {
 			return s.answerConflict(w, r, a, cid, lid, eid)
 		}
 		return err
+	}
+	if pushed != nil {
+		s.publish(lid, SubmissionUpdated, *pushed)
 	}
 	// The stored answer, as the lab view gives it.
 	err = db.InTx(ctx, s.pool, db.Scope{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Role: a.Kind, ReadOnly: true}, func(tx pgx.Tx) error {
@@ -324,9 +333,18 @@ type SubmissionSummary struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
+// GridStudent is a row of the progress grid (M4-T04): a student expected
+// to answer.
+type GridStudent struct {
+	MemberID uuid.UUID `json:"member_id"`
+	Name     string    `json:"name"`
+}
+
 // submissions answers GET /app/classes/{id}/labs/{lid}/submissions:
-// {submissions}, every answer of the lab with its student (the class's
-// owner; another professor's class 404).
+// {students, submissions}: the students expected to answer (the class's
+// active members; a live lab's session group only, when it has one; M4-T04)
+// and every answer of the lab with its student (the class's owner; another
+// professor's class 404).
 func (s *Service) submissions(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	c, err := class(r, a, q, false)
 	if err != nil {
@@ -339,16 +357,24 @@ func (s *Service) submissions(w http.ResponseWriter, r *http.Request, a auth.Act
 	if _, err := q.GetLab(r.Context(), dbq.GetLabParams{ID: lid, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
 		return noRows(err)
 	}
+	students, err := q.LabStudents(r.Context(), dbq.LabStudentsParams{LabID: lid, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
 	rows, err := q.LabSubmissions(r.Context(), dbq.LabSubmissionsParams{LabID: lid, OrgID: c.OrgID})
 	if err != nil {
 		return err
+	}
+	who := make([]GridStudent, 0, len(students))
+	for _, x := range students {
+		who = append(who, GridStudent{x.MemberID, x.Name})
 	}
 	out := make([]SubmissionSummary, 0, len(rows))
 	for _, x := range rows {
 		out = append(out, SubmissionSummary{x.ID, x.ExerciseID, x.MemberID, x.Name, x.Rev, x.Files, x.UpdatedAt})
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string]any{"submissions": out})
+	return httpx.JSON(w, http.StatusOK, map[string]any{"students": who, "submissions": out})
 }
 
 // Revision is one save of an answer.
