@@ -102,6 +102,23 @@ export async function createLab(qc: QueryClient, classId: string, input: { title
   return stored(qc, classId, (await api.post<{ lab: Lab }>(root(classId), input)).lab)
 }
 
+/** The labs one import takes at most (M4-T08). */
+export const LAB_IMPORT_MAX = 50
+
+/** What an import copied: the files are shared with the source, not duplicated. */
+export interface LabImportCounts {
+  labs: number
+  exercises: number
+  files: number
+}
+
+/** Imports labs of another of the professor's classes as drafts of this one (M4-T08); a live lab names a session of this class. */
+export async function importLabs(qc: QueryClient, classId: string, sourceClassId: string, labs: { id: string; session_id: string | null }[]) {
+  const r = await api.post<{ labs: LabSummary[]; copied: LabImportCounts }>(`${root(classId)}/import`, { source_class_id: sourceClassId, labs })
+  await qc.invalidateQueries({ queryKey: labsKey(classId) })
+  return r
+}
+
 /** A lab's settings as the server takes them: a normal lab's dates in the org's wall clock (YYYY-MM-DDTHH:MM), '' when not set. */
 export interface LabSettings {
   title: string

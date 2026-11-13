@@ -149,7 +149,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M4-T05 | Quick feedback | done locally 2026-11-13 (rule 11; not deployed) |
 | M4-T06 | Per-student reopen | done locally 2026-11-13 (rule 11; not deployed) |
 | M4-T07 | Lab grade → gradebook | done locally 2026-11-13 (rule 11; not deployed) |
-| M4-T08 | Import labs between classes | todo |
+| M4-T08 | Import labs between classes | done locally 2026-11-13 (rule 11; not deployed) |
 | M4-T09 ★ | Release `v1.1` | todo |
 ## M4–M13 (post-pilot)
 M5–M13 not started (M4 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.

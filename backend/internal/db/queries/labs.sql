@@ -104,11 +104,15 @@ WHERE e.id = @id AND e.lab_id = @lab_id AND e.org_id = @org_id AND old.id = e.id
 RETURNING old.file_id AS previous;
 
 -- The files a lab holds (its materials and its exercises' files), to release
--- before the lab goes.
+-- before the lab goes. In id order: the files' rows are locked in the order
+-- an import (M4-T08) takes them, so the two cannot deadlock.
 -- name: LabHeldFiles :many
-SELECT lf.file_id FROM lab_files lf WHERE lf.lab_id = @lab_id AND lf.org_id = @org_id
-UNION ALL
-SELECT le.file_id FROM lab_exercises le WHERE le.lab_id = @lab_id AND le.org_id = @org_id AND le.file_id IS NOT NULL;
+SELECT x.file_id::uuid AS file_id FROM (
+  SELECT lf.file_id FROM lab_files lf WHERE lf.lab_id = @lab_id AND lf.org_id = @org_id
+  UNION ALL
+  SELECT le.file_id FROM lab_exercises le WHERE le.lab_id = @lab_id AND le.org_id = @org_id AND le.file_id IS NOT NULL
+) x
+ORDER BY x.file_id;
 
 -- name: LabExerciseFileID :one
 SELECT file_id FROM lab_exercises WHERE id = @id AND lab_id = @lab_id AND org_id = @org_id;
@@ -439,3 +443,62 @@ SELECT (EXISTS (SELECT 1 FROM grades g WHERE g.assessment_id = @id AND g.org_id 
 
 -- name: DeleteLabColumn :execrows
 DELETE FROM assessments WHERE id = @id AND lab_id = @lab_id AND org_id = @org_id;
+
+-- Import (M4-T08): the source labs picked, share-locked in id order (their
+-- exercises and files hold still: every lab write takes the lab's row lock).
+-- name: LockImportLabs :many
+SELECT id, kind, created_at FROM labs
+WHERE id = ANY(@ids::uuid[]) AND class_id = @class_id AND org_id = @org_id
+ORDER BY id
+FOR SHARE;
+
+-- The files the source labs point to (materials and exercises), with the
+-- number of links each gets in the copies.
+-- name: ImportLabFileUses :many
+SELECT x.file_id::uuid AS file_id, count(*)::integer AS uses FROM (
+  SELECT lf.file_id FROM lab_files lf WHERE lf.lab_id = ANY(@lab_ids::uuid[]) AND lf.org_id = @org_id
+  UNION ALL
+  SELECT e.file_id FROM lab_exercises e WHERE e.lab_id = ANY(@lab_ids::uuid[]) AND e.org_id = @org_id AND e.file_id IS NOT NULL
+) x
+GROUP BY x.file_id
+ORDER BY x.file_id;
+
+-- Those files, the caller's uploaded lab files, locked in id order, one
+-- more reference per new link (uses[k] for ids[k]). Answers the files
+-- counted: fewer than asked, one is not the caller's or is gone.
+-- name: AddImportedLabFileRefs :execrows
+UPDATE files f SET ref_count = f.ref_count + n.uses
+FROM unnest(@ids::uuid[]) WITH ORDINALITY AS i (id, k)
+JOIN unnest(@uses::integer[]) WITH ORDINALITY AS n (uses, k) ON n.k = i.k
+WHERE f.id = i.id AND f.org_id = @org_id AND f.owner_id = @owner_id AND f.purpose = 'lab_file' AND f.uploaded_at IS NOT NULL;
+
+-- name: LockImportLabFiles :many
+SELECT id FROM files
+WHERE id = ANY(@ids::uuid[]) AND org_id = @org_id
+ORDER BY id
+FOR UPDATE;
+
+-- New drafts copying the source labs: dst[k] copies src[k]'s kind, title
+-- and instructions; a live lab takes sessions[k] (the nil uuid: none, a
+-- normal lab). No dates.
+-- name: ImportLabs :execrows
+INSERT INTO labs (id, org_id, class_id, kind, title, body_md, session_id)
+SELECT (@dst::uuid[])[m.k], @org_id, @class_id, l.kind, l.title, l.body_md,
+       nullif((@sessions::uuid[])[m.k], '00000000-0000-0000-0000-000000000000'::uuid)
+FROM unnest(@src::uuid[]) WITH ORDINALITY AS m (src, k)
+JOIN labs l ON l.id = m.src AND l.class_id = @source_class_id AND l.org_id = @org_id;
+
+-- Their exercises, in order, with their file; none released.
+-- name: ImportLabExercises :execrows
+INSERT INTO lab_exercises (id, org_id, class_id, lab_id, position, title, body_md, file_id)
+SELECT gen_random_uuid(), @org_id, @class_id, (@dst::uuid[])[m.k], e.position, e.title, e.body_md, e.file_id
+FROM unnest(@src::uuid[]) WITH ORDINALITY AS m (src, k)
+JOIN lab_exercises e ON e.lab_id = m.src AND e.org_id = @org_id;
+
+-- Their materials: the same files, shared, in the source's order (their
+-- added instant kept: the list orders by it).
+-- name: ImportLabMaterials :execrows
+INSERT INTO lab_files (lab_id, file_id, org_id, class_id, created_at)
+SELECT (@dst::uuid[])[m.k], lf.file_id, @org_id, @class_id, lf.created_at
+FROM unnest(@src::uuid[]) WITH ORDINALITY AS m (src, k)
+JOIN lab_files lf ON lf.lab_id = m.src AND lf.org_id = @org_id;

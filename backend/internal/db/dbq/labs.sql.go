@@ -12,6 +12,36 @@ import (
 	"github.com/google/uuid"
 )
 
+const addImportedLabFileRefs = `-- name: AddImportedLabFileRefs :execrows
+UPDATE files f SET ref_count = f.ref_count + n.uses
+FROM unnest($3::uuid[]) WITH ORDINALITY AS i (id, k)
+JOIN unnest($4::integer[]) WITH ORDINALITY AS n (uses, k) ON n.k = i.k
+WHERE f.id = i.id AND f.org_id = $1 AND f.owner_id = $2 AND f.purpose = 'lab_file' AND f.uploaded_at IS NOT NULL
+`
+
+type AddImportedLabFileRefsParams struct {
+	OrgID   *uuid.UUID
+	OwnerID uuid.UUID
+	Ids     []uuid.UUID
+	Uses    []int32
+}
+
+// Those files, the caller's uploaded lab files, locked in id order, one
+// more reference per new link (uses[k] for ids[k]). Answers the files
+// counted: fewer than asked, one is not the caller's or is gone.
+func (q *Queries) AddImportedLabFileRefs(ctx context.Context, arg AddImportedLabFileRefsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, addImportedLabFileRefs,
+		arg.OrgID,
+		arg.OwnerID,
+		arg.Ids,
+		arg.Uses,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const addLabFile = `-- name: AddLabFile :execrows
 INSERT INTO lab_files (lab_id, file_id, org_id, class_id) VALUES ($1, $2, $3, $4)
 ON CONFLICT DO NOTHING
@@ -602,6 +632,140 @@ func (q *Queries) GetLabSubmission(ctx context.Context, arg GetLabSubmissionPara
 	return i, err
 }
 
+const importLabExercises = `-- name: ImportLabExercises :execrows
+INSERT INTO lab_exercises (id, org_id, class_id, lab_id, position, title, body_md, file_id)
+SELECT gen_random_uuid(), $1, $2, ($3::uuid[])[m.k], e.position, e.title, e.body_md, e.file_id
+FROM unnest($4::uuid[]) WITH ORDINALITY AS m (src, k)
+JOIN lab_exercises e ON e.lab_id = m.src AND e.org_id = $1
+`
+
+type ImportLabExercisesParams struct {
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+	Dst     []uuid.UUID
+	Src     []uuid.UUID
+}
+
+// Their exercises, in order, with their file; none released.
+func (q *Queries) ImportLabExercises(ctx context.Context, arg ImportLabExercisesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, importLabExercises,
+		arg.OrgID,
+		arg.ClassID,
+		arg.Dst,
+		arg.Src,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const importLabFileUses = `-- name: ImportLabFileUses :many
+SELECT x.file_id::uuid AS file_id, count(*)::integer AS uses FROM (
+  SELECT lf.file_id FROM lab_files lf WHERE lf.lab_id = ANY($1::uuid[]) AND lf.org_id = $2
+  UNION ALL
+  SELECT e.file_id FROM lab_exercises e WHERE e.lab_id = ANY($1::uuid[]) AND e.org_id = $2 AND e.file_id IS NOT NULL
+) x
+GROUP BY x.file_id
+ORDER BY x.file_id
+`
+
+type ImportLabFileUsesParams struct {
+	LabIds []uuid.UUID
+	OrgID  uuid.UUID
+}
+
+type ImportLabFileUsesRow struct {
+	FileID uuid.UUID
+	Uses   int32
+}
+
+// The files the source labs point to (materials and exercises), with the
+// number of links each gets in the copies.
+func (q *Queries) ImportLabFileUses(ctx context.Context, arg ImportLabFileUsesParams) ([]ImportLabFileUsesRow, error) {
+	rows, err := q.db.Query(ctx, importLabFileUses, arg.LabIds, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ImportLabFileUsesRow
+	for rows.Next() {
+		var i ImportLabFileUsesRow
+		if err := rows.Scan(&i.FileID, &i.Uses); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const importLabMaterials = `-- name: ImportLabMaterials :execrows
+INSERT INTO lab_files (lab_id, file_id, org_id, class_id, created_at)
+SELECT ($1::uuid[])[m.k], lf.file_id, $2, $3, lf.created_at
+FROM unnest($4::uuid[]) WITH ORDINALITY AS m (src, k)
+JOIN lab_files lf ON lf.lab_id = m.src AND lf.org_id = $2
+`
+
+type ImportLabMaterialsParams struct {
+	Dst     []uuid.UUID
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+	Src     []uuid.UUID
+}
+
+// Their materials: the same files, shared, in the source's order (their
+// added instant kept: the list orders by it).
+func (q *Queries) ImportLabMaterials(ctx context.Context, arg ImportLabMaterialsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, importLabMaterials,
+		arg.Dst,
+		arg.OrgID,
+		arg.ClassID,
+		arg.Src,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const importLabs = `-- name: ImportLabs :execrows
+INSERT INTO labs (id, org_id, class_id, kind, title, body_md, session_id)
+SELECT ($1::uuid[])[m.k], $2, $3, l.kind, l.title, l.body_md,
+       nullif(($4::uuid[])[m.k], '00000000-0000-0000-0000-000000000000'::uuid)
+FROM unnest($5::uuid[]) WITH ORDINALITY AS m (src, k)
+JOIN labs l ON l.id = m.src AND l.class_id = $6 AND l.org_id = $2
+`
+
+type ImportLabsParams struct {
+	Dst           []uuid.UUID
+	OrgID         uuid.UUID
+	ClassID       uuid.UUID
+	Sessions      []uuid.UUID
+	Src           []uuid.UUID
+	SourceClassID uuid.UUID
+}
+
+// New drafts copying the source labs: dst[k] copies src[k]'s kind, title
+// and instructions; a live lab takes sessions[k] (the nil uuid: none, a
+// normal lab). No dates.
+func (q *Queries) ImportLabs(ctx context.Context, arg ImportLabsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, importLabs,
+		arg.Dst,
+		arg.OrgID,
+		arg.ClassID,
+		arg.Sessions,
+		arg.Src,
+		arg.SourceClassID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const labColumnHasEntries = `-- name: LabColumnHasEntries :one
 SELECT (EXISTS (SELECT 1 FROM grades g WHERE g.assessment_id = $1 AND g.org_id = $2)
     OR EXISTS (SELECT 1 FROM grade_overrides o WHERE o.assessment_id = $1 AND o.org_id = $2))::boolean AS held
@@ -770,9 +934,12 @@ func (q *Queries) LabFileStudentReader(ctx context.Context, arg LabFileStudentRe
 }
 
 const labHeldFiles = `-- name: LabHeldFiles :many
-SELECT lf.file_id FROM lab_files lf WHERE lf.lab_id = $1 AND lf.org_id = $2
-UNION ALL
-SELECT le.file_id FROM lab_exercises le WHERE le.lab_id = $1 AND le.org_id = $2 AND le.file_id IS NOT NULL
+SELECT x.file_id::uuid AS file_id FROM (
+  SELECT lf.file_id FROM lab_files lf WHERE lf.lab_id = $1 AND lf.org_id = $2
+  UNION ALL
+  SELECT le.file_id FROM lab_exercises le WHERE le.lab_id = $1 AND le.org_id = $2 AND le.file_id IS NOT NULL
+) x
+ORDER BY x.file_id
 `
 
 type LabHeldFilesParams struct {
@@ -781,7 +948,8 @@ type LabHeldFilesParams struct {
 }
 
 // The files a lab holds (its materials and its exercises' files), to release
-// before the lab goes.
+// before the lab goes. In id order: the files' rows are locked in the order
+// an import (M4-T08) takes them, so the two cannot deadlock.
 func (q *Queries) LabHeldFiles(ctx context.Context, arg LabHeldFilesParams) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, labHeldFiles, arg.LabID, arg.OrgID)
 	if err != nil {
@@ -1118,6 +1286,79 @@ func (q *Queries) ListLabs(ctx context.Context, arg ListLabsParams) ([]ListLabsR
 			&i.SessionStatus,
 			&i.SessionAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockImportLabFiles = `-- name: LockImportLabFiles :many
+SELECT id FROM files
+WHERE id = ANY($1::uuid[]) AND org_id = $2
+ORDER BY id
+FOR UPDATE
+`
+
+type LockImportLabFilesParams struct {
+	Ids   []uuid.UUID
+	OrgID *uuid.UUID
+}
+
+func (q *Queries) LockImportLabFiles(ctx context.Context, arg LockImportLabFilesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, lockImportLabFiles, arg.Ids, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockImportLabs = `-- name: LockImportLabs :many
+SELECT id, kind, created_at FROM labs
+WHERE id = ANY($1::uuid[]) AND class_id = $2 AND org_id = $3
+ORDER BY id
+FOR SHARE
+`
+
+type LockImportLabsParams struct {
+	Ids     []uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type LockImportLabsRow struct {
+	ID        uuid.UUID
+	Kind      string
+	CreatedAt time.Time
+}
+
+// Import (M4-T08): the source labs picked, share-locked in id order (their
+// exercises and files hold still: every lab write takes the lab's row lock).
+func (q *Queries) LockImportLabs(ctx context.Context, arg LockImportLabsParams) ([]LockImportLabsRow, error) {
+	rows, err := q.db.Query(ctx, lockImportLabs, arg.Ids, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockImportLabsRow
+	for rows.Next() {
+		var i LockImportLabsRow
+		if err := rows.Scan(&i.ID, &i.Kind, &i.CreatedAt); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
