@@ -503,6 +503,7 @@
   "gradebook.error.tooMany": "للقسم 100 عمود يدوي على الأكثر.",
   "gradebook.error.value": "هذه النقطة غير صالحة.",
   "gradebook.excusedShort": "معفى",
+  "gradebook.export": "تصدير (CSV)",
   "gradebook.final": "النتيجة",
   "gradebook.finalExact": "القيمة المضبوطة: {grade}",
   "gradebook.finalFailed": "النقطة النهائية {grade}، دون نقطة النجاح",

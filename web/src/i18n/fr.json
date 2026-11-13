@@ -475,6 +475,7 @@
   "gradebook.error.tooMany": "Une classe a au plus 100 colonnes manuelles.",
   "gradebook.error.value": "Cette note n’est pas valide.",
   "gradebook.excusedShort": "Disp.",
+  "gradebook.export": "Exporter (CSV)",
   "gradebook.final": "Résultat",
   "gradebook.finalExact": "Valeur exacte : {grade}",
   "gradebook.finalFailed": "Note finale {grade}, sous la note de validation",

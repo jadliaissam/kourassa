@@ -691,6 +691,46 @@ func (q *Queries) GradebookOverrides(ctx context.Context, arg GradebookOverrides
 	return items, nil
 }
 
+const gradebookStudentIDs = `-- name: GradebookStudentIDs :many
+SELECT m.id AS member_id, p.institutional_id
+FROM class_members m
+JOIN student_profiles p ON p.account_id = m.account_id AND p.org_id = m.org_id
+WHERE m.class_id = $1 AND m.org_id = $2 AND m.status = 'active' AND p.institutional_id IS NOT NULL
+  -- Confirmed only: a student may type any number, unconfirmed (M3-T22 review).
+  AND p.institutional_id_confirmed_at IS NOT NULL
+`
+
+type GradebookStudentIDsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type GradebookStudentIDsRow struct {
+	MemberID        uuid.UUID
+	InstitutionalID *string
+}
+
+// The gradebook export (M3-T22): the active members' confirmed institutional IDs.
+func (q *Queries) GradebookStudentIDs(ctx context.Context, arg GradebookStudentIDsParams) ([]GradebookStudentIDsRow, error) {
+	rows, err := q.db.Query(ctx, gradebookStudentIDs, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GradebookStudentIDsRow
+	for rows.Next() {
+		var i GradebookStudentIDsRow
+		if err := rows.Scan(&i.MemberID, &i.InstitutionalID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const gradebookStudents = `-- name: GradebookStudents :many
 SELECT m.id, acc.display_name,
        coalesce((SELECT array_agg(g.group_id ORDER BY g.group_id) FROM member_groups g

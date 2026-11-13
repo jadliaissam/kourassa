@@ -223,7 +223,9 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 		}
 		rate := ""
 		if r := Rate(p, l, ab); r != nil {
-			rate = strconv.FormatFloat(*r*100, 'f', 1, 64)
+			// A decimal comma: the file is ";" separated for a French-locale
+			// spreadsheet (M3-T22 review).
+			rate = strings.Replace(strconv.FormatFloat(*r*100, 'f', 1, 64), ".", ",", 1)
 		}
 		return append(out, strconv.Itoa(int(p)), strconv.Itoa(int(l)), strconv.Itoa(int(ab)), strconv.Itoa(int(ex)), rate)
 	}
