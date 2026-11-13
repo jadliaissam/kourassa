@@ -36,6 +36,7 @@ import { Input } from '../ui/Input'
 import { Modal } from '../ui/Modal'
 import { SkeletonText } from '../ui/Skeleton'
 import { Textarea } from '../ui/Textarea'
+import { fenced } from '../markdown/fence'
 
 // Lazy chunks: the Markdown renderer and the word bag (which renders Markdown).
 const Markdown = lazy(() => import('../markdown/Markdown'))
@@ -553,13 +554,6 @@ function EssayAnswer({ testId, maxWords: set, value, onChange, disabled }: { tes
       </p>
     </div>
   )
-}
-
-/** A Markdown code fence longer than any run of backticks in the code. */
-function fenced(code: string, language: string): string {
-  const longest = Math.max(2, ...(code.match(/`+/g) ?? []).map((r) => r.length))
-  const fence = '`'.repeat(longest + 1)
-  return `${fence}${language === 'plaintext' ? '' : language}\n${code}\n${fence}`
 }
 
 /**

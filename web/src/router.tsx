@@ -395,6 +395,13 @@ const workspaceQuizRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/QuizPage'), 'QuizPage'),
 })
 
+// One attempt of a quiz, read and graded by its professor (M5-T01c).
+const workspaceAttemptReviewRoute = createRoute({
+  getParentRoute: () => workspaceOrgRoute,
+  path: 'classes/$classId/quizzes/$quizId/attempts/$attemptId',
+  component: lazyRouteComponent(() => import('./pages/AttemptReview'), 'AttemptReviewPage'),
+})
+
 // The projector (M1-T12): full screen, outside the workspace shell.
 const workspaceProjectorRoute = createRoute({
   getParentRoute: () => workspaceOrgRoute,
@@ -535,6 +542,7 @@ const routeTree = rootRoute.addChildren([
       workspaceClassRoute,
       workspaceLabRoute,
       workspaceQuizRoute,
+      workspaceAttemptReviewRoute,
       workspaceProjectorRoute,
       workspaceLiveRoute,
       workspaceSheetRoute,

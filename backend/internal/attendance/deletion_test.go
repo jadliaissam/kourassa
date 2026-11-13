@@ -142,6 +142,11 @@ func TestStudentDeletion(t *testing.T) {
 	// Quizzes and grades (M3-T19a): an attempt read from two devices, an
 	// answer, a grade and overrides with a reason.
 	qd := seedQuizData(t, f, class, aminaID, "Rabat", "PII-OVERRIDE")
+	// A grade of an answer of hers (M5-T01c): its comment is about her.
+	if _, err := f.owner.Exec(ctx, `INSERT INTO answer_grades (attempt_id, question_id, org_id, class_id, points, comment, graded_by)
+		SELECT q.attempt_id, q.question_id, q.org_id, $2, 12, 'PII-GRADE', gen_random_uuid() FROM attempt_questions q WHERE q.attempt_id = $1`, qd.attempt, class); err != nil {
+		t.Fatal(err)
+	}
 	seedQuizData(t, f, class, badrID, "Fès", "Rattrapage oral")
 	// A lab answer (M4-T02b): its text stays with the "former" member, the
 	// file Amina sent goes.
@@ -176,7 +181,7 @@ func TestStudentDeletion(t *testing.T) {
 	// table (the audit log's actor and target ids aside: IDs and numbers
 	// only by design). It returns how many columns hold m.
 	markers := []string{email, "Amina-PII", "+212600000777", "PIIX12345", "amina.pii@uni.test", "pii-photo.webp",
-		"PII-JUSTIF", "PII-CORR", "PII-MARK", "PII-NOTE", "PII-LEGACY", "PII-UA", "DEVICE-ONE-PII-OVERRIDE", "PII-OVERRIDE", "pii-lab.png", "PII-FEEDBACK", acct.String()}
+		"PII-JUSTIF", "PII-CORR", "PII-MARK", "PII-NOTE", "PII-LEGACY", "PII-UA", "DEVICE-ONE-PII-OVERRIDE", "PII-OVERRIDE", "pii-lab.png", "PII-FEEDBACK", "PII-GRADE", acct.String()}
 	rows, err := f.owner.Query(ctx, `SELECT table_name, column_name FROM information_schema.columns c
 		JOIN information_schema.tables t USING (table_schema, table_name)
 		WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE'
@@ -387,6 +392,13 @@ func TestStudentDeletion(t *testing.T) {
 		FROM attempts t WHERE t.id = $1 AND t.member_id = $4`, qd.attempt, qd.exam, qd.quiz, aminaID).Scan(&devices, &score, &answer, &grade, &override, &reasons); err != nil ||
 		devices != "[]" || score != 12.5 || answer != "Rabat" || grade != 15 || override != 14 || len(reasons) != 1 || reasons[0] != "-" {
 		t.Errorf("quiz and grade records: devices %s, score %v, answer %q, grade %v, override %v, reasons %v, %v", devices, score, answer, grade, override, reasons, err)
+	}
+
+	// The answer's grade stays (its points), its comment goes (M5-T01c).
+	var gradePoints float64
+	var gradeComment string
+	if err := f.owner.QueryRow(ctx, `SELECT points::float8, comment FROM answer_grades WHERE attempt_id = $1`, qd.attempt).Scan(&gradePoints, &gradeComment); err != nil || gradePoints != 12 || gradeComment != "" {
+		t.Errorf("answer grade: %v %q %v", gradePoints, gradeComment, err)
 	}
 
 	// The gradebook's inputs are the same, Badr's included.

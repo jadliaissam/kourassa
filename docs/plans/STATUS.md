@@ -161,7 +161,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M5-T01 | Essay + code question types | split into T01a, T01b, T01c (rule 2) |
 | M5-T01a | Essay and code in the bank | done locally 2026-11-13 (rule 11; not deployed) |
 | M5-T01b | Essay and code answered in an attempt; pending until graded | done locally 2026-11-13 (rule 11; not deployed) |
-| M5-T01c | Manual grading of an answer | todo |
+| M5-T01c | Manual grading of an answer | done locally 2026-11-13 (rule 11; not deployed) |
 | M5-T02 | File-submission assignments | todo |
 | M5-T03 | Rubrics | todo |
 | M5-T04 | Speed grading | todo |

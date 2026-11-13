@@ -3,9 +3,13 @@ package attempts_test
 import (
 	"context"
 	"encoding/json"
+	"math"
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/google/uuid"
 
 	"github.com/jadliaissam/kourassa/backend/internal/attempts"
 )
@@ -118,4 +122,143 @@ func TestManualAnswers(t *testing.T) {
 func mustJSON(v any) string {
 	b, _ := json.Marshal(v)
 	return string(b)
+}
+
+type reviewResp struct {
+	Attempt attempts.Review `json:"attempt"`
+}
+
+// TestGradeManualAnswers (M5-T01c): the class's owner reads a submitted
+// attempt (each question with its key, notes, answer and points earned) and
+// grades its essay and code answers; the attempt is scored once each is
+// graded, its score the other questions' points plus the grades; a regrade
+// moves it; the student's result follows. Refusals: another kind, points
+// out of range, a long comment, an attempt in progress, another professor,
+// a student, an impersonation.
+func TestGradeManualAnswers(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	srv := httptest.NewServer(f.h)
+	t.Cleanup(srv.Close)
+	ctx := context.Background()
+	// Points: single 1, multiple 2, true/false 3, word bag 4, essay 5, code 6.
+	x := f.world(t, false, [3]string{"essay", "Comparez les tris.", `{"max_words":50}`}, [3]string{"code", "Écrivez tri().", `{"language":"python"}`})
+	*f.now = at(9, 30)
+	a := attempt(t, f.do("POST", x.start, "", w.StudentAC))
+	s := f.socket(t, srv, w.StudentAC)
+	essay, cq, tf := byKind(a, "essay"), byKind(a, "code"), byKind(a, "true_false")
+	base := "/app/classes/" + x.class.String() + "/quizzes/" + x.quiz.String() + "/attempts/" + a.ID.String()
+	grade := func(q uuid.UUID, body string, c *http.Cookie) *httptest.ResponseRecorder {
+		return f.do("PUT", base+"/grades/"+q.String(), body, c)
+	}
+	// In progress: nothing to grade yet.
+	if rec := grade(essay.QuestionID, `{"points":1}`, w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "attempt_open" {
+		t.Errorf("in progress: %d %s", rec.Code, rec.Body)
+	}
+	s.save(a.ID, tf.QuestionID, 1, "true")
+	s.save(a.ID, essay.QuestionID, 1, "Le tri fusion est stable.")
+	f.do("POST", "/app/attempts/"+a.ID.String()+"/submit", `{"revs":{}}`, w.StudentAC)
+
+	rec := f.do("GET", base, "", w.ProfA)
+	var v reviewResp
+	if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &v) != nil {
+		t.Fatalf("review: %d %s", rec.Code, rec.Body)
+	}
+	r := v.Attempt
+	if r.State != attempts.Grading || r.Score != 3 || r.MaxPoints != 21 || r.Ungraded != 2 || r.Name == "" || len(r.Questions) != 6 {
+		t.Fatalf("review: %+v", r)
+	}
+	for _, q := range r.Questions {
+		switch q.Kind {
+		case "true_false":
+			if q.Earned == nil || *q.Earned != 3 || q.Key.Value == nil || string(q.Answer) != `"true"` {
+				t.Errorf("true/false: %+v", q)
+			}
+		case "essay":
+			if q.Earned != nil || q.Grade != nil || q.Key.Guidance != "NOTES-PROF" || string(q.Answer) != `"Le tri fusion est stable."` || q.Data.MaxWords != 50 {
+				t.Errorf("essay: %+v", q)
+			}
+		case "code":
+			if q.Earned != nil || string(q.Answer) != "null" || q.Data.Language != "python" {
+				t.Errorf("code (no answer): %+v", q)
+			}
+		}
+	}
+	// Refusals; nothing written.
+	for name, tc := range map[string]struct {
+		q            uuid.UUID
+		body, status string
+	}{
+		"another kind":     {tf.QuestionID, `{"points":1}`, "400 not_manual"},
+		"no points":        {essay.QuestionID, `{"comment":"x"}`, "400 invalid_points"},
+		"negative":         {essay.QuestionID, `{"points":-1}`, "400 invalid_points"},
+		"over the points":  {essay.QuestionID, `{"points":5.5}`, "400 invalid_points"},
+		"three decimals":   {essay.QuestionID, `{"points":2.125}`, "400 invalid_points"},
+		"long comment":     {essay.QuestionID, `{"points":1,"comment":"` + strings.Repeat("a", attempts.MaxGradeComment+1) + `"}`, "400 invalid_comment"},
+		"unknown question": {uuid.New(), `{"points":1}`, "404 not_found"},
+	} {
+		if rec := grade(tc.q, tc.body, w.ProfA); rec.Code != map[string]int{"400": 400, "404": 404}[tc.status[:3]] || errCode(rec) != tc.status[4:] {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	for name, c := range map[string]*http.Cookie{"another org's professor": w.ProfB} {
+		if rec := f.do("GET", base, "", c); rec.Code != http.StatusNotFound {
+			t.Errorf("%s reads: %d", name, rec.Code)
+		}
+		if rec := grade(essay.QuestionID, `{"points":1}`, c); rec.Code != http.StatusNotFound {
+			t.Errorf("%s grades: %d", name, rec.Code)
+		}
+	}
+	for name, c := range map[string]*http.Cookie{"the student": w.StudentAC, "the admin": w.AdminC} {
+		if rec := grade(essay.QuestionID, `{"points":1}`, c); rec.Code != http.StatusForbidden {
+			t.Errorf("%s grades: %d", name, rec.Code)
+		}
+	}
+
+	// The essay graded: still grading (the code is not), the score moves.
+	rec = grade(essay.QuestionID, `{"points":4.5,"comment":" Bien.\r\nPensez à la mémoire. "}`, w.ProfA)
+	_ = json.Unmarshal(rec.Body.Bytes(), &v)
+	if rec.Code != http.StatusOK || v.Attempt.State != attempts.Grading || v.Attempt.Score != 7.5 || v.Attempt.Ungraded != 1 {
+		t.Fatalf("essay graded: %d %+v", rec.Code, v.Attempt)
+	}
+	// The code (unanswered) graded 0: scored.
+	rec = grade(cq.QuestionID, `{"points":0}`, w.ProfA)
+	_ = json.Unmarshal(rec.Body.Bytes(), &v)
+	if v.Attempt.State != attempts.Scored || v.Attempt.Score != 7.5 || v.Attempt.Ungraded != 0 {
+		t.Fatalf("all graded: %+v", v.Attempt)
+	}
+	var state, comment string
+	var score float64
+	if err := f.owner.QueryRow(ctx, `SELECT t.state, t.score, g.comment FROM attempts t JOIN answer_grades g ON g.attempt_id = t.id AND g.question_id = $2 WHERE t.id = $1`, a.ID, essay.QuestionID).Scan(&state, &score, &comment); err != nil ||
+		state != "scored" || score != 7.5 || comment != "Bien.\nPensez à la mémoire." {
+		t.Fatalf("stored: %s %v %q %v", state, score, comment, err)
+	}
+	// Regraded: the score follows.
+	if rec := grade(essay.QuestionID, `{"points":5}`, w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("regrade: %d", rec.Code)
+	}
+	if err := f.owner.QueryRow(ctx, `SELECT score FROM attempts WHERE id = $1`, a.ID).Scan(&score); err != nil || score != 8 {
+		t.Errorf("regraded score: %v %v", score, err)
+	}
+	// Published: the student's result is the attempt's, on 20 (8 / 21 × 20).
+	if _, err := f.owner.Exec(ctx, `UPDATE assessments SET grades_published_at = now() WHERE id = $1`, x.quiz); err != nil {
+		t.Fatal(err)
+	}
+	var res results
+	_ = json.Unmarshal(f.do("GET", "/app/me/classes/"+x.class.String()+"/quiz-results", "", w.StudentAC).Body.Bytes(), &res)
+	if len(res.Results) != 1 || res.Results[0].Grading != 0 || res.Results[0].Score == nil || math.Abs(*res.Results[0].Score-8.0/21*20) > 0.01 {
+		t.Errorf("results: %+v", res.Results)
+	}
+	if n := f.audits(t, "quiz.answer_graded"); n != 3 {
+		t.Errorf("audits: %d", n)
+	}
+}
+
+func (f fixture) audits(t *testing.T, action string) int {
+	t.Helper()
+	var n int
+	if err := f.owner.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = $1`, action).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }

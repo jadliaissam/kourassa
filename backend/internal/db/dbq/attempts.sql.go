@@ -12,6 +12,48 @@ import (
 	"github.com/google/uuid"
 )
 
+const answerGrades = `-- name: AnswerGrades :many
+SELECT question_id, points::float8 AS points, comment, updated_at FROM answer_grades
+WHERE attempt_id = $1 AND org_id = $2
+`
+
+type AnswerGradesParams struct {
+	AttemptID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+type AnswerGradesRow struct {
+	QuestionID uuid.UUID
+	Points     float64
+	Comment    string
+	UpdatedAt  time.Time
+}
+
+func (q *Queries) AnswerGrades(ctx context.Context, arg AnswerGradesParams) ([]AnswerGradesRow, error) {
+	rows, err := q.db.Query(ctx, answerGrades, arg.AttemptID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AnswerGradesRow
+	for rows.Next() {
+		var i AnswerGradesRow
+		if err := rows.Scan(
+			&i.QuestionID,
+			&i.Points,
+			&i.Comment,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const attemptAnswers = `-- name: AttemptAnswers :many
 SELECT question_id, rev, answer FROM attempt_answers
 WHERE attempt_id = $1 AND org_id = $2
@@ -409,6 +451,43 @@ func (q *Queries) LastAnsweredPosition(ctx context.Context, arg LastAnsweredPosi
 	return position, err
 }
 
+const latestAttemptID = `-- name: LatestAttemptID :one
+SELECT id FROM attempts WHERE assessment_id = $1 AND member_id = $2 AND org_id = $3
+ORDER BY attempt_no DESC LIMIT 1
+`
+
+type LatestAttemptIDParams struct {
+	QuizID   uuid.UUID
+	MemberID uuid.UUID
+	OrgID    uuid.UUID
+}
+
+// A member's latest attempt at a quiz (the progress panel's row).
+func (q *Queries) LatestAttemptID(ctx context.Context, arg LatestAttemptIDParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, latestAttemptID, arg.QuizID, arg.MemberID, arg.OrgID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const lockAttemptForGrade = `-- name: LockAttemptForGrade :one
+SELECT state FROM attempts WHERE id = $1 AND assessment_id = $2 AND org_id = $3 FOR UPDATE
+`
+
+type LockAttemptForGradeParams struct {
+	ID     uuid.UUID
+	QuizID uuid.UUID
+	OrgID  uuid.UUID
+}
+
+// The attempt's row, locked for a grade.
+func (q *Queries) LockAttemptForGrade(ctx context.Context, arg LockAttemptForGradeParams) (string, error) {
+	row := q.db.QueryRow(ctx, lockAttemptForGrade, arg.ID, arg.QuizID, arg.OrgID)
+	var state string
+	err := row.Scan(&state)
+	return state, err
+}
+
 const lockAttemptStart = `-- name: LockAttemptStart :exec
 SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
 `
@@ -792,6 +871,51 @@ func (q *Queries) OwnedQuiz(ctx context.Context, arg OwnedQuizParams) (OwnedQuiz
 	return i, err
 }
 
+const professorAttempt = `-- name: ProfessorAttempt :one
+SELECT t.id, t.member_id, t.attempt_no, t.state, t.started_at, t.submitted_at, coalesce(t.score, 0)::float8 AS score, acc.display_name, m.account_id
+FROM attempts t
+JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = t.org_id
+WHERE t.id = $1 AND t.assessment_id = $2 AND t.org_id = $3
+`
+
+type ProfessorAttemptParams struct {
+	ID     uuid.UUID
+	QuizID uuid.UUID
+	OrgID  uuid.UUID
+}
+
+type ProfessorAttemptRow struct {
+	ID          uuid.UUID
+	MemberID    uuid.UUID
+	AttemptNo   int32
+	State       string
+	StartedAt   time.Time
+	SubmittedAt *time.Time
+	Score       float64
+	DisplayName string
+	AccountID   uuid.UUID
+}
+
+// Grading essay and code answers (M5-T01c). An attempt of the quiz, with
+// its student's name, for the class's owner (the caller checks the quiz).
+func (q *Queries) ProfessorAttempt(ctx context.Context, arg ProfessorAttemptParams) (ProfessorAttemptRow, error) {
+	row := q.db.QueryRow(ctx, professorAttempt, arg.ID, arg.QuizID, arg.OrgID)
+	var i ProfessorAttemptRow
+	err := row.Scan(
+		&i.ID,
+		&i.MemberID,
+		&i.AttemptNo,
+		&i.State,
+		&i.StartedAt,
+		&i.SubmittedAt,
+		&i.Score,
+		&i.DisplayName,
+		&i.AccountID,
+	)
+	return i, err
+}
+
 const quizProgress = `-- name: QuizProgress :many
 SELECT m.id AS member_id, acc.display_name,
        coalesce(e.extension_s, 0)::integer AS extension_s,
@@ -1018,6 +1142,35 @@ func (q *Queries) ScoringQuestions(ctx context.Context, arg ScoringQuestionsPara
 	return items, nil
 }
 
+const setAnswerGrade = `-- name: SetAnswerGrade :exec
+INSERT INTO answer_grades (attempt_id, question_id, org_id, class_id, points, comment, graded_by)
+VALUES ($1, $2, $3, $4, ($5::float8)::numeric(6,2), $6, $7)
+ON CONFLICT (attempt_id, question_id) DO UPDATE SET points = EXCLUDED.points, comment = EXCLUDED.comment, graded_by = EXCLUDED.graded_by, updated_at = now()
+`
+
+type SetAnswerGradeParams struct {
+	AttemptID  uuid.UUID
+	QuestionID uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	Points     float64
+	Comment    string
+	GradedBy   uuid.UUID
+}
+
+func (q *Queries) SetAnswerGrade(ctx context.Context, arg SetAnswerGradeParams) error {
+	_, err := q.db.Exec(ctx, setAnswerGrade,
+		arg.AttemptID,
+		arg.QuestionID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.Points,
+		arg.Comment,
+		arg.GradedBy,
+	)
+	return err
+}
+
 const setAttemptDeviceLog = `-- name: SetAttemptDeviceLog :exec
 UPDATE attempts SET device_log = $1 WHERE id = $2 AND org_id = $3
 `
@@ -1030,6 +1183,30 @@ type SetAttemptDeviceLogParams struct {
 
 func (q *Queries) SetAttemptDeviceLog(ctx context.Context, arg SetAttemptDeviceLogParams) error {
 	_, err := q.db.Exec(ctx, setAttemptDeviceLog, arg.DeviceLog, arg.ID, arg.OrgID)
+	return err
+}
+
+const setGradedAttempt = `-- name: SetGradedAttempt :exec
+UPDATE attempts SET state = $1, score = ($2::float8)::numeric(7,2)
+WHERE id = $3 AND org_id = $4 AND state IN ('grading', 'scored')
+`
+
+type SetGradedAttemptParams struct {
+	State string
+	Score float64
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// The attempt's score and state once a grade changed: scored when each
+// essay and code answer is graded, else still grading.
+func (q *Queries) SetGradedAttempt(ctx context.Context, arg SetGradedAttemptParams) error {
+	_, err := q.db.Exec(ctx, setGradedAttempt,
+		arg.State,
+		arg.Score,
+		arg.ID,
+		arg.OrgID,
+	)
 	return err
 }
 
