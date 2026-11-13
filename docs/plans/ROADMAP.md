@@ -1099,7 +1099,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 | M4-T05 | Quick feedback ✅ | OK / to redo + short comment, seen live by the student |
 | M4-T06 | Per-student reopen ✅ | `lab_extensions` for excused or missed students |
 | M4-T07 | Lab grade → gradebook ✅ | Optional /20 per lab in a category (e.g. TP) |
-| M4-T08 | Import labs between classes | Deep copy with dates cleared |
+| M4-T08 | Import labs between classes ✅ | Deep copy with dates cleared |
 | M4-T09 ★ | Release `v1.1` | Badges "Live lab", load check, tag |
 
 ### M5 — Open answers + rubrics (`v1.2`)

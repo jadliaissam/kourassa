@@ -1,9 +1,11 @@
 // The class's "TP" tab (M4-T01a): its labs newest first with their kind and
 // state; a new one is created by its title and kind (a live lab names one of
-// the class's planned or open sessions) and opens in its editor.
+// the class's planned or open sessions) and opens in its editor. Labs of
+// another class are imported as drafts (M4-T08, ImportLabsDialog).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link, useNavigate, useParams } from '@tanstack/react-router'
 import { useState, type FormEvent } from 'react'
+import { meQuery } from '../auth/session'
 import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
@@ -16,6 +18,7 @@ import { Input } from '../ui/Input'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
 import { currentSessionsQuery } from '../workspace/attendance-api'
+import { ImportLabsDialog } from './ImportLabsDialog'
 import { createLab, LAB_ERRORS, LAB_STATE_TONE, LAB_TITLE_MAX, labsQuery, sessionLabel, type LabKind } from '../workspace/labs-api'
 
 export function LabsTab({ classId, readOnly }: { classId: string; readOnly: boolean }) {
@@ -28,6 +31,9 @@ export function LabsTab({ classId, readOnly }: { classId: string; readOnly: bool
   const [title, setTitle] = useState('')
   const [kind, setKind] = useState<LabKind>('normal')
   const [session, setSession] = useState('')
+  const [importing, setImporting] = useState(false)
+  // A read-only impersonation cannot write: no import.
+  const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
   // A live lab: one of the class's planned or open sessions.
   const sessions = useQuery({ ...currentSessionsQuery(classId), enabled: !readOnly && kind === 'live' })
   const choices = (sessions.data ?? []).filter((s) => s.status !== 'closed')
@@ -81,6 +87,16 @@ export function LabsTab({ classId, readOnly }: { classId: string; readOnly: bool
             </div>
           )}
         </form>
+      )}
+      {!readOnly && !impersonating && (
+        <>
+          <div data-testid="labs-import-row" className="flex justify-end">
+            <Button testId="labs-import-open" variant="secondary" size="sm" onClick={() => setImporting(true)}>
+              {t('labs.import.open')}
+            </Button>
+          </div>
+          <ImportLabsDialog classId={classId} open={importing} onClose={() => setImporting(false)} />
+        </>
       )}
       {list.isPending ? (
         <SkeletonText testId="labs-loading" lines={3} />

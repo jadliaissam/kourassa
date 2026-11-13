@@ -1,8 +1,8 @@
 // Package labs serves a class's labs (M4): live labs tied to one of the
 // class's attendance sessions and normal labs with optional dates, their
 // exercises in Markdown; the class's owner authors them (M4-T01a).
-// Submissions, files, feedback, grades and import come in the next M4
-// tasks. Spec: docs/specs/labs.md.
+// Files, submissions, the live grid, feedback, reopens, the grade and
+// import came with the next M4 tasks. Spec: docs/specs/labs.md.
 package labs
 
 import (
@@ -75,6 +75,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	base := "/app/classes/{id}/labs"
 	reg.Handle("GET "+base, authz.Professor, s.run(authz.Read, s.list))
 	reg.Handle("POST "+base, authz.Professor, s.run(authz.Create, s.create))
+	// Import from another of the professor's classes (M4-T08).
+	reg.Handle("POST "+base+"/import", authz.Professor, s.run(authz.Create, s.importLabs))
 	reg.Handle("GET "+base+"/{lid}", authz.Professor, s.run(authz.Read, s.get))
 	reg.Handle("PUT "+base+"/{lid}", authz.Professor, s.run(authz.Update, s.update))
 	reg.Handle("DELETE "+base+"/{lid}", authz.Professor, s.run(authz.Delete, s.delete))
