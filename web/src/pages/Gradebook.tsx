@@ -23,6 +23,7 @@ import { zonedDayStart } from '../i18n/format'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat, useTimeZone } from '../i18n/time-zone'
 import { Button } from '../ui/Button'
+import { buttonClasses } from '../ui/button-styles'
 import { Checkbox } from '../ui/Checkbox'
 import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
@@ -41,6 +42,7 @@ import {
   deleteColumn,
   entryOf,
   GRADEBOOK_ERRORS,
+  gradebookExportUrl,
   gradebookKey,
   gradebookQuery,
   pointsOf,
@@ -131,7 +133,7 @@ function useFirstRow(node: HTMLDivElement | null) {
 }
 
 export function GradebookGrid({ classId, readOnly }: { classId: string; readOnly: boolean }) {
-  const { t, dir } = useI18n()
+  const { t, dir, locale } = useI18n()
   const fmt = useFormat()
   const qc = useQueryClient()
   const toast = useToast()
@@ -358,6 +360,12 @@ export function GradebookGrid({ classId, readOnly }: { classId: string; readOnly
             <Button testId="gradebook-publish" disabled={data.columns.every((c) => c.published_at !== null)} onClick={() => setPublishing(true)}>
               {t('gradebook.publish.open')}
             </Button>
+          )}
+          {data.columns.length > 0 && (
+            // Also on an archived class: the grades to keep before its purge (M3-T22).
+            <a data-testid="gradebook-export" href={gradebookExportUrl(classId, locale)} download className={buttonClasses('secondary', 'md')}>
+              {t('gradebook.export')}
+            </a>
           )}
           {!readOnly && (
             <Button testId="gradebook-add-column" variant="secondary" onClick={() => setColumnForm({ column: null })}>

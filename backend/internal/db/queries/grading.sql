@@ -291,3 +291,12 @@ JOIN assessments a ON a.id = t.assessment_id AND a.org_id = t.org_id AND a.kind 
 WHERE t.member_id = @member_id AND t.class_id = @class_id AND t.org_id = @org_id
 ORDER BY a.opens_at, a.id, t.attempt_no
 LIMIT 2000;
+
+-- The gradebook export (M3-T22): the active members' confirmed institutional IDs.
+-- name: GradebookStudentIDs :many
+SELECT m.id AS member_id, p.institutional_id
+FROM class_members m
+JOIN student_profiles p ON p.account_id = m.account_id AND p.org_id = m.org_id
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active' AND p.institutional_id IS NOT NULL
+  -- Confirmed only: a student may type any number, unconfirmed (M3-T22 review).
+  AND p.institutional_id_confirmed_at IS NOT NULL;

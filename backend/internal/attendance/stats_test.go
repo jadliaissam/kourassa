@@ -128,7 +128,7 @@ func TestStatsAndExport(t *testing.T) {
 		t.Errorf("csv header: %v", all[0])
 	}
 	for _, row := range all[1:] {
-		if row[0] == "Amina Benali" && row[len(row)-1] != "100.0" {
+		if row[0] == "Amina Benali" && row[len(row)-1] != "100,0" { // a decimal comma (M3-T22 review)
 			t.Errorf("Amina's rate: %v", row)
 		}
 	}

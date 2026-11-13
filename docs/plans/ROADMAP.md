@@ -1043,6 +1043,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 **M3-T22 Gradebook export (CSV)** (Round 104, decided under the owner's delegation) · Depends: T13, T14
 - Scope: `GET /app/classes/{id}/gradebook/export` (the class's owner): one CSV of the gradebook as the professor sees it (students, every column with its grades on 20 and in points, category averages, the final), drafts included and marked; UTF-8 with a BOM, formulas neutralized; audited `gradebook.exported`. A button on the gradebook; the purge email names it.
 - Accept: the CSV equals the grid (the engine's numbers), another professor's class `404`, a student `403`, audited.
+- **Done locally 2026-11-13** (rule 11). Spec `docs/specs/gradebook.md` (Export). Reviewed by a separate agent (nothing blocking; four should-fix applied: a rattrapage shown as in the grid, confirmed institutional IDs only, a decimal comma (the attendance export's rate too), a cut class flagged). Open: `0 (Absent)` is text in a spreadsheet's sums; an all-digit ID may be reformatted by Excel; the file name is the same for every class.
 
 **M3-T23 Class stats: five graded cells** (Round 104) · Depends: T17
 - Scope: a column's class numbers show only once at least five cells are graded (missing zeros still count in the mean, median and buckets then).
