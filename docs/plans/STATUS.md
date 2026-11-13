@@ -155,8 +155,20 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M4-T09b | "TP en cours" badge | done locally 2026-11-13 (rule 11; not deployed) |
 | M4-T09c | Load check (60 students, images, live lab) | todo |
 | M4-T09d ★ | Journey, Lighthouse, release note, tag `v1.1` | todo |
+## M5 — Open answers + rubrics (`v1.2`; plan `docs/plans/M5.md`, approved 2026-11-13 under the owner's delegation; started at the owner's word while M4-T09c/T09d finish)
+| ID | Task | Status |
+|---|---|---|
+| M5-T01 | Essay + code question types | split into T01a, T01b (rule 2) |
+| M5-T01a | Essay and code in the bank and the attempt | doing |
+| M5-T01b | Manual grading of an answer; pending until graded | todo |
+| M5-T02 | File-submission assignments | todo |
+| M5-T03 | Rubrics | todo |
+| M5-T04 | Speed grading | todo |
+| M5-T05 | Student feedback view | todo |
+| M5-T06 | Quiz review modes | todo |
+| M5-T07 ★ | Release `v1.2` | todo |
 ## M4–M13 (post-pilot)
-M5–M13 not started (M4 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
+M6–M13 not started (M4, M5 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
 
 **Plan revision 2026-11-13 (owner, Round 106):** kept: M4 (T05–T09), M5, M7 (T01, T02, T05–T08), M8, M9, M10, M11, M12, M13. Dropped: M6 (teaching assistants, all tasks), M7-T03 (PWA), M7-T04 (web push), M3-T18 (Apogee export). Numbers kept. M0-T15 / M1-T04b stay blocked (G4, G8); M0-T22 stays deferred (G5).
 
