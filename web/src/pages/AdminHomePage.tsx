@@ -83,6 +83,9 @@ function Activity({ home }: { home: AdminHome }) {
     ['students', t('admin.home.activity.students'), a.students],
     ['sessions', t('admin.home.activity.sessions'), a.sessions_this_week],
     ['no-class', t('admin.home.activity.noClass'), a.professors_without_class],
+    ['quizzes', t('admin.home.activity.quizzes'), a.quizzes_open],
+    ['attempts', t('admin.home.activity.attempts'), a.attempts_this_week],
+    ['publications', t('admin.home.activity.publications'), a.grade_publications_this_week],
   ] as const
   return (
     <section data-testid="admin-home-activity" aria-label={t('admin.home.activity.title')} className="grid grid-cols-2 gap-4 lg:grid-cols-4">
