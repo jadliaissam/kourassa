@@ -1,0 +1,10 @@
+{{define "title"}}سيُحذف القسم {{.Data.class}} يوم {{.Data.date}}{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">مرحباً،</p>
+<p style="margin:0 0 16px;">سيُحذف القسم المؤرشف <strong><bdi>{{.Data.class}}</bdi></strong> <strong>نهائياً يوم <bdi>{{.Data.date}}</bdi></strong>: طلبته وحضوره ومبرراته واختباراته ونقطه. يبقى مقررك.</p>
+<p style="margin:0 0 24px;">صدّر ما تريد الاحتفاظ به قبل هذا التاريخ (الحضور، دفتر النقط). للاحتفاظ به، ألغِ أرشفته.</p>
+<p style="margin:0;"><a href="{{.Data.url}}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5b4ee6;color:#ffffff;font-weight:bold;text-decoration:none;">فتح القسم</a></p>
+{{- end}}
+{{define "footer" -}}
+تصلك هذه الرسالة لأنك أستاذ هذا القسم. يُحذف القسم المؤرشف بعد سنة من أرشفته.
+{{- end}}

@@ -44,6 +44,33 @@ SELECT * FROM semesters WHERE id = @id AND org_id = @org_id;
 -- Archive (purge a year later, M3-T19) or unarchive the owner's class (M1-T22).
 -- name: SetClassArchived :one
 UPDATE classes SET archived_at = CASE WHEN @archive::boolean THEN now() END,
-  purge_at = CASE WHEN @archive::boolean THEN now() + interval '1 year' END, updated_at = now()
+  purge_at = CASE WHEN @archive::boolean THEN now() + interval '1 year' END, purge_notice_at = NULL, updated_at = now()
 WHERE id = @id AND org_id = @org_id AND owner_id = @owner_id
 RETURNING *;
+
+-- The purge of archived classes (M3-T19c).
+-- name: ClassesDuePurgeNotice :many
+-- scope-exempt: the sweeper's lookup across orgs (a definer returning ids only).
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id FROM app_classes_due_purge_notice(@lim::integer) AS d (id, org_id);
+
+-- name: ClassesDuePurge :many
+-- scope-exempt: the sweeper's lookup across orgs (a definer returning ids only).
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id FROM app_classes_due_purge(@lim::integer) AS d (id, org_id);
+
+-- The notice, once per archiving: what the email needs (the owner's
+-- address, language and status, the class's title, and the day it will
+-- really be purged: purge_at, or 30 days from now when sooner). Nothing when
+-- unarchived or noticed meanwhile.
+-- name: MarkClassPurgeNotice :one
+-- scope-exempt: the class is filtered by org; its owner's account is global (org_id NULL).
+UPDATE classes c SET purge_notice_at = now()
+FROM accounts o, orgs g
+WHERE c.id = @id AND c.org_id = @org_id AND c.archived_at IS NOT NULL
+  AND (c.purge_notice_at IS NULL OR c.purge_notice_at < c.archived_at)
+  AND c.purge_at <= now() + interval '30 days'
+  AND o.id = c.owner_id AND g.id = c.org_id
+RETURNING c.title, greatest(c.purge_at, now() + interval '30 days')::timestamptz AS purge_on, c.owner_id, o.email AS owner_email,
+  o.locale AS owner_locale, o.status AS owner_status, g.timezone AS org_timezone;
+
+-- name: PurgeClass :many
+SELECT p.purged::boolean AS purged, coalesce(p.object_key, '')::text AS object_key FROM app_purge_class(@id::uuid, @org_id::uuid) AS p (purged, object_key);

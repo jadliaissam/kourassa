@@ -145,6 +145,8 @@ var RequiredData = map[string][]string{
 	"join_rejected":       {"class", "professor", "url"},
 	// No grade in it (Round 40): the class, its teacher and the link.
 	"grades_published": {"class", "professor", "url"},
+	// The owner of an archived class, 30 days before its purge (M3-T19c).
+	"class_purge_notice": {"class", "date", "url"},
 	// note is optional (the professor's decision note).
 	"justification_approved":     {"class", "professor", "url"},
 	"justification_rejected":     {"class", "professor", "url"},
