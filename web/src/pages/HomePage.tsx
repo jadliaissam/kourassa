@@ -61,20 +61,27 @@ export function HomePage() {
   )
 }
 
-/** Classes with a quiz open first (M3-T10); otherwise the server's order. */
+/** Classes with a quiz open or a lab in progress first (M3-T10, M4-T09b); otherwise the server's order. */
 function byOpenQuiz(list: MyClass[]): MyClass[] {
-  const open = (c: MyClass) => ((c.open_quizzes?.length ?? 0) > 0 ? 0 : 1)
+  const open = (c: MyClass) => ((c.open_quizzes?.length ?? 0) + (c.open_labs?.length ?? 0) > 0 ? 0 : 1)
   return [...list].sort((a, b) => open(a) - open(b))
 }
 
 /**
- * Reads the classes again when the first open quiz closes for the student:
- * the class topic says when a quiz closes for everyone, not when this
- * student's extension ends.
+ * Reads the classes again when the first open quiz or lab in progress ends
+ * for the student: the class topic says when a quiz closes for everyone, not
+ * when this student's extension ends (nor a lab's due date before the
+ * sweeper, nor a reopen's end).
  */
 function useBadgeExpiry(list: MyClass[] | undefined, readAt: number) {
   const qc = useQueryClient()
-  const next = Math.min(...(list ?? []).flatMap((c) => (c.open_quizzes ?? []).map((q) => Date.parse(q.closes_at))))
+  const next = Math.min(
+    ...(list ?? []).flatMap((c) => [
+      ...(c.open_quizzes ?? []).map((q) => Date.parse(q.closes_at)),
+      // A lab's due date or the student's reopen (M4-T09b): no event says it ended.
+      ...(c.open_labs ?? []).flatMap((l) => (l.closes_at ? [Date.parse(l.closes_at)] : [])),
+    ]),
+  )
   useEffect(() => {
     if (!Number.isFinite(next)) return
     // setTimeout holds at most ~24.8 days; a close further away is read again on the next visit.
@@ -121,8 +128,9 @@ function ClassCard({ c }: { c: MyClass }) {
         {/* Its row is kept for an active class, badge or not: a badge that comes
             with a refetch or a live event moves nothing (CLS). */}
         {c.status === 'active' && (
-          <span data-testid={`home-class-quiz-row-${id}`} className="flex h-6 items-center">
+          <span data-testid={`home-class-quiz-row-${id}`} className="flex h-6 min-w-0 items-center gap-2 overflow-hidden">
             <OpenQuizBadge id={id} open={c.open_quizzes ?? []} />
+            <OpenLabBadge id={id} open={c.open_labs ?? []} />
           </span>
         )}
       </Link>
@@ -143,6 +151,25 @@ function OpenQuizBadge({ id, open }: { id: string; open: { id: string; closes_at
     <span data-testid={`home-class-quiz-${id}`} className="inline-flex h-6 items-center gap-1.5 truncate rounded-full bg-brand-subtle px-2.5 text-xs font-medium text-accent">
       <Icon testId={`home-class-quiz-${id}-icon`} name="clock" className="size-3.5" />
       {open.length === 1 ? t('home.quizOpen', { until }) : t('home.quizzesOpen', { count: open.length, until })}
+    </span>
+  )
+}
+
+/** "TP en cours · jusqu'à 18:00" (M4-T09b); nothing when no lab is in progress for the student. */
+function OpenLabBadge({ id, open }: { id: string; open: { id: string; closes_at: string | null }[] }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const first = open[0]
+  if (!first) return null
+  // The dated ones come first: the first one's end, if any.
+  const until = first.closes_at ? (fmt.date(first.closes_at) === fmt.date(new Date()) ? fmt.time(first.closes_at) : fmt.dateTime(first.closes_at)) : null
+  const label = open.length === 1 ? (until ? t('home.labOpenUntil', { until }) : t('home.labOpen')) : until ? t('home.labsOpenUntil', { count: open.length, until }) : t('home.labsOpen', { count: open.length })
+  return (
+    <span data-testid={`home-class-lab-${id}`} className="inline-flex h-6 min-w-0 items-center gap-1.5 rounded-full bg-success-subtle px-2.5 text-xs font-medium text-success-fg">
+      <Icon testId={`home-class-lab-${id}-icon`} name="clock" className="size-3.5 shrink-0" />
+      <span data-testid={`home-class-lab-${id}-label`} className="truncate">
+        {label}
+      </span>
     </span>
   )
 }

@@ -24,6 +24,10 @@ const off = events.on('attendance.session', (event, queryClient) => {
   if (classId) {
     void queryClient.invalidateQueries({ queryKey: attendanceKeys.current(classId) })
     void queryClient.invalidateQueries({ queryKey: attendanceKeys.mine(classId) })
+    // A student's class list ("TP en cours", M4-T09b) and labs: a session's
+    // opening shows its live labs, its close closes them.
+    void queryClient.invalidateQueries({ queryKey: ['me', 'classes'], exact: true })
+    void queryClient.invalidateQueries({ queryKey: ['me', 'labs', classId] })
     void queryClient.invalidateQueries({ queryKey: ['classes', 'labs', classId] })
     void queryClient.invalidateQueries({ queryKey: ['classes', 'lab', classId] })
   }

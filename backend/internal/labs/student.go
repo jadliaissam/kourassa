@@ -186,7 +186,10 @@ func (s *Service) CloseDue(ctx context.Context) error {
 				return err
 			}
 			closed = true
-			return audit.OrgSystem(ctx, q, d.OrgID, "lab.closed", "lab", d.ID, map[string]any{"reason": "due"})
+			if err := audit.OrgSystem(ctx, q, d.OrgID, "lab.closed", "lab", d.ID, map[string]any{"reason": "due"}); err != nil {
+				return err
+			}
+			return announce(ctx, q, d.ClassID, d.ID, Closed)
 		})
 		if err == nil && closed {
 			// The owner's grid follows (M4-T04).

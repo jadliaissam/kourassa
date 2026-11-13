@@ -192,7 +192,23 @@ SELECT m.id AS member_id, m.status, m.joined_at, c.id AS class_id, c.title, a.di
                  WHERE q.class_id = m.class_id AND q.org_id = m.org_id AND q.kind = 'quiz' AND m.status = 'active'
                    -- closed by hand too: an extension may run past it.
                    AND q.state IN ('scheduled', 'open', 'closed') AND q.opens_at <= $1::timestamptz
-                   AND q.closes_at + make_interval(secs => coalesce(e.extension_s, 0)) > $1::timestamptz), '[]')::jsonb AS open_quizzes
+                   AND q.closes_at + make_interval(secs => coalesce(e.extension_s, 0)) > $1::timestamptz), '[]')::jsonb AS open_quizzes,
+       -- The labs in progress for this student (M4-T09b): those they see (MyLabs'
+       -- rule) that take their answers now: open and before the due date, or
+       -- reopened for them (M4-T06) until a later instant. closes_at: when
+       -- that ends for them (null: when the professor closes it).
+       coalesce((SELECT jsonb_agg(jsonb_build_object('id', l.id, 'closes_at',
+                   CASE WHEN x.until IS NOT NULL AND (l.state = 'closed' OR l.closes_at IS NOT NULL AND x.until > l.closes_at) THEN x.until ELSE l.closes_at END)
+                   ORDER BY coalesce(CASE WHEN x.until IS NOT NULL AND (l.state = 'closed' OR l.closes_at IS NOT NULL AND x.until > l.closes_at) THEN x.until ELSE l.closes_at END, 'infinity'::timestamptz), l.id)
+                 FROM labs l
+                 LEFT JOIN lab_extensions x ON x.lab_id = l.id AND x.member_id = m.id AND x.org_id = l.org_id AND x.until > $1::timestamptz
+                 WHERE l.class_id = m.class_id AND l.org_id = m.org_id AND m.status = 'active' AND l.state <> 'draft'
+                   AND (l.state = 'open' AND (l.closes_at IS NULL OR l.closes_at > $1::timestamptz) OR x.until IS NOT NULL)
+                   AND (l.kind = 'normal' AND (l.opens_at IS NULL OR l.opens_at <= $1::timestamptz)
+                     OR l.kind = 'live' AND EXISTS (
+                       SELECT 1 FROM attendance_sessions s WHERE s.id = l.session_id AND s.org_id = l.org_id AND s.status <> 'planned'
+                         AND (s.group_id IS NULL OR EXISTS (SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id))))),
+                '[]')::jsonb AS open_labs
 FROM class_members m
 JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
 JOIN orgs o ON o.id = m.org_id
@@ -223,6 +239,7 @@ type MyClassesRow struct {
 	OrgArchivedAt   *time.Time
 	OwnerStatus     string
 	OpenQuizzes     []byte
+	OpenLabs        []byte
 }
 
 // A student's classes (pending and active), newest first, with their groups;
@@ -254,6 +271,7 @@ func (q *Queries) MyClasses(ctx context.Context, arg MyClassesParams) ([]MyClass
 			&i.OrgArchivedAt,
 			&i.OwnerStatus,
 			&i.OpenQuizzes,
+			&i.OpenLabs,
 		); err != nil {
 			return nil, err
 		}

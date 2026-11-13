@@ -118,11 +118,5 @@ const offFeedback = events.on('lab.feedback', (event, queryClient) => {
 import.meta.hot?.dispose(offFeedback)
 
 // Live (M4-T06): the professor reopened a lab for the student (or removed
-// it): a stored event on their user: topic ({class_id, lab_id, until}); the
-// lab and the class's list are read again.
-const offExtension = events.on('lab.extension', (event, queryClient) => {
-  const e = event.data as { class_id?: string; lab_id?: string } | undefined
-  void queryClient.invalidateQueries({ queryKey: e?.class_id && e.lab_id ? ['me', 'lab', e.class_id, e.lab_id] : ['me', 'lab'] })
-  void queryClient.invalidateQueries({ queryKey: e?.class_id ? myLabsKey(e.class_id) : ['me', 'labs'] })
-})
-import.meta.hot?.dispose(offExtension)
+// it): its handler lives in student-classes-api.ts (loaded with the class
+// list, whose "TP en cours" badge it changes, M4-T09b).

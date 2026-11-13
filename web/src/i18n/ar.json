@@ -659,6 +659,24 @@
   "home.classActive": "مسجَّل",
   "home.classPending": "قيد الانتظار",
   "home.join": "الانضمام إلى قسم",
+  "home.labOpen": "عمل تطبيقي جارٍ",
+  "home.labOpenUntil": "عمل تطبيقي جارٍ · حتى {until}",
+  "home.labsOpen": {
+    "zero": "لا عمل تطبيقي جارٍ",
+    "one": "عمل تطبيقي جارٍ",
+    "two": "عملان تطبيقيان جاريان",
+    "few": "{count} أعمال تطبيقية جارية",
+    "many": "{count} عملًا تطبيقيًا جاريًا",
+    "other": "{count} عمل تطبيقي جارٍ"
+  },
+  "home.labsOpenUntil": {
+    "zero": "لا عمل تطبيقي جارٍ",
+    "one": "عمل تطبيقي جارٍ · حتى {until}",
+    "two": "عملان تطبيقيان جاريان · الأول حتى {until}",
+    "few": "{count} أعمال تطبيقية جارية · الأول حتى {until}",
+    "many": "{count} عملًا تطبيقيًا جاريًا · الأول حتى {until}",
+    "other": "{count} عمل تطبيقي جارٍ · الأول حتى {until}"
+  },
   "home.noClasses": "لا توجد أقسام بعد",
   "home.noClassesHint": "امسح رمز QR الخاص بأستاذك أو أدخل رمز القسم.",
   "home.quizOpen": "اختبار مفتوح · حتى {until}",

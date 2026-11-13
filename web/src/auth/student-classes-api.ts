@@ -2,6 +2,8 @@
 // internal/classes/join.go, docs/specs/class-members.md).
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
+// Its attendance.session handler reads the class list again (M4-T09b): loaded with the list.
+import '../attendance/session-event'
 import { events } from '../realtime/registry'
 
 export interface MyClass {
@@ -17,6 +19,8 @@ export interface MyClass {
   read_only: boolean
   /** The quizzes open now for the student (M3-T10), by closing (their extension included). */
   open_quizzes?: { id: string; closes_at: string }[]
+  /** The labs in progress for the student (M4-T09b), the dated ones first; closes_at: when that ends for them (null: when the professor closes it). */
+  open_labs?: { id: string; closes_at: string | null }[]
 }
 
 export const myClassesKey = ['me', 'classes'] as const
@@ -70,3 +74,29 @@ const offQuiz = ['quiz.opened', 'quiz.closed'].map((type) =>
   }),
 )
 import.meta.hot?.dispose(() => offQuiz.forEach((o) => o()))
+
+// Live (M4-T09b): a lab of one of the student's classes opened or closed
+// (lab.opened / lab.closed on class:{id}): the class list (its "TP en cours"
+// badge) and the class's labs are read again. A session's opening or close,
+// which shows or closes a live lab, refetches the class list through
+// attendance.session (attendance/session-event.ts).
+const offLab = ['lab.opened', 'lab.closed'].map((type) =>
+  events.on(type, (event, queryClient) => {
+    void queryClient.invalidateQueries({ queryKey: myClassesKey })
+    const classId = event.topic.startsWith('class:') ? event.topic.slice('class:'.length) : ''
+    void queryClient.invalidateQueries({ queryKey: classId ? ['me', 'labs', classId] : ['me', 'labs'] })
+  }),
+)
+import.meta.hot?.dispose(() => offLab.forEach((o) => o()))
+
+// Live (M4-T06, M4-T09b): the professor reopened a lab for the student (or
+// removed it): a stored event on their user: topic ({class_id, lab_id,
+// until}); the lab, the class's labs and the class list (its badge) are
+// read again. Here, not with the lab pages: the home page shows the badge.
+const offExtension = events.on('lab.extension', (event, queryClient) => {
+  const e = event.data as { class_id?: string; lab_id?: string } | undefined
+  void queryClient.invalidateQueries({ queryKey: e?.class_id && e.lab_id ? ['me', 'lab', e.class_id, e.lab_id] : ['me', 'lab'] })
+  void queryClient.invalidateQueries({ queryKey: e?.class_id ? ['me', 'labs', e.class_id] : ['me', 'labs'] })
+  void queryClient.invalidateQueries({ queryKey: myClassesKey, exact: true })
+})
+import.meta.hot?.dispose(offExtension)

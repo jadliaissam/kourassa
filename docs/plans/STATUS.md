@@ -152,7 +152,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M4-T08 | Import labs between classes | done locally 2026-11-13 (rule 11; not deployed) |
 | M4-T09 ★ | Release `v1.1` | split into T09a–T09d (rule 2) |
 | M4-T09a | Lab data in the student's export | done locally 2026-11-13 (rule 11; not deployed) |
-| M4-T09b | "TP en cours" badge | todo |
+| M4-T09b | "TP en cours" badge | done locally 2026-11-13 (rule 11; not deployed) |
 | M4-T09c | Load check (60 students, images, live lab) | todo |
 | M4-T09d ★ | Journey, Lighthouse, release note, tag `v1.1` | todo |
 ## M4–M13 (post-pilot)

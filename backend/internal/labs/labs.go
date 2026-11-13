@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -501,6 +502,13 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		if err := audit.Org(ctx, q, a, c.OrgID, "lab.updated", "lab", x.ID, map[string]any{"changed": changed}); err != nil {
 			return err
 		}
+		// An open lab's dates moved: the students' "TP en cours" badge
+		// (M4-T09b) is read again, as for a quiz whose close moved.
+		if x.State == Open && slices.Contains(changed, "dates") {
+			if err := announce(ctx, q, c.ID, x.ID, Open); err != nil {
+				return err
+			}
+		}
 	}
 	return s.answer(w, r, q, c, x.ID, http.StatusOK)
 }
@@ -541,6 +549,9 @@ func (s *Service) transition(to string) handler {
 				action = "lab.closed"
 			}
 			if err := audit.Org(ctx, q, a, c.OrgID, action, "lab", x.ID, nil); err != nil {
+				return err
+			}
+			if err := announce(ctx, q, c.ID, x.ID, to); err != nil {
 				return err
 			}
 			afterCommit(ctx, func() { s.publish(x.ID, StateChanged, State{LabID: x.ID, State: to}) })
