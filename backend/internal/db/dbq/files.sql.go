@@ -7,6 +7,7 @@ package dbq
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -128,6 +129,23 @@ func (q *Queries) CreateFile(ctx context.Context, arg CreateFileParams) (File, e
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const deleteUnreferencedFile = `-- name: DeleteUnreferencedFile :one
+SELECT coalesce(app_delete_unreferenced_file($1::uuid, $2::uuid, $3::timestamptz), '')::text AS object_key
+`
+
+type DeleteUnreferencedFileParams struct {
+	ID     uuid.UUID
+	OrgID  uuid.UUID
+	Before time.Time
+}
+
+func (q *Queries) DeleteUnreferencedFile(ctx context.Context, arg DeleteUnreferencedFileParams) (string, error) {
+	row := q.db.QueryRow(ctx, deleteUnreferencedFile, arg.ID, arg.OrgID, arg.Before)
+	var object_key string
+	err := row.Scan(&object_key)
+	return object_key, err
 }
 
 const getFile = `-- name: GetFile :one
@@ -283,6 +301,42 @@ func (q *Queries) ProfessorUsage(ctx context.Context) ([]ProfessorUsageRow, erro
 	for rows.Next() {
 		var i ProfessorUsageRow
 		if err := rows.Scan(&i.AccountID, &i.Files, &i.Bytes); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const unreferencedOrgFiles = `-- name: UnreferencedOrgFiles :many
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id FROM app_unreferenced_org_files($1::timestamptz, $2::integer) AS d (id, org_id)
+`
+
+type UnreferencedOrgFilesParams struct {
+	Before time.Time
+	Lim    int32
+}
+
+type UnreferencedOrgFilesRow struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// Unreferenced org files (M3-T19e).
+// scope-exempt: the sweeper's lookup across orgs (a definer returning ids only).
+func (q *Queries) UnreferencedOrgFiles(ctx context.Context, arg UnreferencedOrgFilesParams) ([]UnreferencedOrgFilesRow, error) {
+	rows, err := q.db.Query(ctx, unreferencedOrgFiles, arg.Before, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []UnreferencedOrgFilesRow
+	for rows.Next() {
+		var i UnreferencedOrgFilesRow
+		if err := rows.Scan(&i.ID, &i.OrgID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

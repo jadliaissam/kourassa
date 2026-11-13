@@ -69,7 +69,7 @@ func openLockPool(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error)
 }
 
 // listen opens the listener's connection (nil: no listener, in tests).
-func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, att *attendance.Service, dr *datarights.Service, mat *materials.Service, crs *courses.Service, quizSvc *quizzes.Service, quizAttempts *attempts.Service, grd *grading.Service, cls *classes.Service, store files.Store, listen realtime.Connect) (*background, error) {
+func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, att *attendance.Service, dr *datarights.Service, mat *materials.Service, crs *courses.Service, quizSvc *quizzes.Service, quizAttempts *attempts.Service, grd *grading.Service, cls *classes.Service, fsvc *files.Service, store files.Store, listen realtime.Connect) (*background, error) {
 	w := jobs.NewWorker(pool, jobs.Options{})
 	w.Register(mailer.KindSendEmail, mailer.Handler(m))
 	// A deleted file's object leaves the bucket (Round 102).
@@ -101,6 +101,8 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 		{Name: "datarights.purge_due", Interval: datarights.PurgeEvery, Run: dr.PurgeDue},
 		// Scheduled course content opens: content.released on the class (M2-T06).
 		{Name: "materials.release_due", Interval: materials.ReleaseEvery, Run: mat.ReleaseDue},
+		// Org files nothing points to after a day go, objects included (M3-T19e).
+		{Name: "files.clean_unreferenced", Interval: files.CleanEvery, Run: fsvc.CleanUnreferenced},
 		// Course files nothing uses after a day (an image never saved) go (Round 102).
 		{Name: "courses.clean_orphan_files", Interval: courses.CleanEvery, Run: crs.CleanOrphanFiles},
 		// Quizzes opening or closing with the clock are announced to their class (M3-T10).
