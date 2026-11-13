@@ -183,3 +183,15 @@ export function createFormatters(locale: Locale, timeZone: string = DEFAULT_TIME
       nf({ style: 'percent', minimumFractionDigits: digits, maximumFractionDigits: digits }).format(ratio),
   }
 }
+
+/** A size in bytes in the locale's units (kB, MB, GB; one decimal at most). */
+export function formatBytes(fmt: Formatters, n: number): string {
+  const units = [
+    ['gigabyte', 1024 ** 3],
+    ['megabyte', 1024 ** 2],
+    ['kilobyte', 1024],
+  ] as const
+  const [unit, size] = units.find(([, s]) => n >= s) ?? units[2]
+  return fmt.number(n / size, { style: 'unit', unit, maximumFractionDigits: 1 })
+}
+

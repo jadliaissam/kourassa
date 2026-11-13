@@ -140,7 +140,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | ID | Task | Status |
 |---|---|---|
 | M4-T01a | Lab model + authoring (split) | done locally 2026-11-13 (rule 11; not deployed) |
-| M4-T01b | Lab files (split) | todo |
+| M4-T01b | Lab files (split) | done locally 2026-11-13 (rule 11; not deployed) |
 | M4-T02 | Normal labs + submissions | todo |
 | M4-T03 | Live labs | todo |
 | M4-T04 | `lab:{id}` channel + progress grid | todo |

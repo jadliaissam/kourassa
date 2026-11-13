@@ -24,6 +24,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 )
 
@@ -45,14 +46,21 @@ const (
 	Closed = "closed"
 )
 
+// MaxFiles is the materials a lab may hold.
+const MaxFiles = 20
+
 // Service serves the lab routes on the request pool.
 type Service struct {
-	pool *pgxpool.Pool
-	now  func() time.Time
+	pool  *pgxpool.Pool
+	files *files.Service // nil: file storage not configured (files refused)
+	now   func() time.Time
 }
 
 // New returns a Service.
 func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool, now: time.Now} }
+
+// WithFiles sets the files service the lab files are checked with (M4-T01b).
+func (s *Service) WithFiles(fs *files.Service) *Service { s.files = fs; return s }
 
 // WithClock sets the clock (tests).
 func (s *Service) WithClock(now func() time.Time) *Service { s.now = now; return s }
@@ -71,6 +79,10 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PUT "+base+"/{lid}/exercises/order", authz.Professor, s.run(authz.Update, s.orderExercises))
 	reg.Handle("PUT "+base+"/{lid}/exercises/{eid}", authz.Professor, s.run(authz.Update, s.updateExercise))
 	reg.Handle("DELETE "+base+"/{lid}/exercises/{eid}", authz.Professor, s.run(authz.Delete, s.deleteExercise))
+	// Files (M4-T01b): the checks need the bucket, outside the transaction.
+	reg.Handle("POST "+base+"/{lid}/files", authz.Professor, s.attachFile)
+	reg.Handle("DELETE "+base+"/{lid}/files/{fid}", authz.Professor, s.run(authz.Update, s.detachFile))
+	reg.Handle("PUT "+base+"/{lid}/exercises/{eid}/file", authz.Professor, s.setExerciseFile)
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error
@@ -102,21 +114,36 @@ type Summary struct {
 	UpdatedAt     time.Time  `json:"updated_at"`
 }
 
-// Exercise is a lab's exercise.
+// File is a lab's material or an exercise's file, with its download route.
+type File struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+	Mime string    `json:"mime"`
+	Size int64     `json:"size"`
+	URL  string    `json:"url"`
+}
+
+func fileView(id uuid.UUID, name, mime string, size int64) File {
+	return File{ID: id, Name: name, Mime: mime, Size: size, URL: "/app/files/" + id.String()}
+}
+
+// Exercise is a lab's exercise: its text, or a file, or both.
 type Exercise struct {
 	ID         uuid.UUID  `json:"id"`
 	Position   int32      `json:"position"`
 	Title      string     `json:"title"`
 	BodyMD     string     `json:"body_md"`
+	File       *File      `json:"file"`
 	ReleasedAt *time.Time `json:"released_at"`
 	UpdatedAt  time.Time  `json:"updated_at"`
 }
 
-// Lab is a lab with its text and exercises.
+// Lab is a lab with its text, materials and exercises.
 type Lab struct {
 	Summary
 	BodyMD    string     `json:"body_md"`
 	CreatedAt time.Time  `json:"created_at"`
+	Files     []File     `json:"files"`
 	Items     []Exercise `json:"exercises_list"`
 }
 
@@ -193,12 +220,26 @@ func (s *Service) load(ctx context.Context, q *dbq.Queries, c dbq.Class, id uuid
 	}
 	items := make([]Exercise, 0, len(ex))
 	for _, e := range ex {
-		items = append(items, Exercise{e.ID, e.Position, e.Title, e.BodyMd, e.ReleasedAt, e.UpdatedAt})
+		item := Exercise{ID: e.ID, Position: e.Position, Title: e.Title, BodyMD: e.BodyMd, ReleasedAt: e.ReleasedAt, UpdatedAt: e.UpdatedAt}
+		if e.FileID != nil && e.FileName != nil {
+			f := fileView(*e.FileID, *e.FileName, *e.FileMime, *e.FileSize)
+			item.File = &f
+		}
+		items = append(items, item)
+	}
+	fs, err := q.ListLabFiles(ctx, dbq.ListLabFilesParams{LabID: id, OrgID: c.OrgID})
+	if err != nil {
+		return Lab{}, x, err
+	}
+	materials := make([]File, 0, len(fs))
+	for _, f := range fs {
+		materials = append(materials, fileView(f.ID, f.Name, f.Mime, f.Size))
 	}
 	return Lab{
 		Summary:   Summary{x.ID, x.Kind, x.Title, x.State, x.SessionID, x.SessionStatus, x.SessionAt, x.OpensAt, x.ClosesAt, int32(len(items)), x.UpdatedAt},
 		BodyMD:    x.BodyMd,
 		CreatedAt: x.CreatedAt,
+		Files:     materials,
 		Items:     items,
 	}, x, nil
 }
@@ -459,6 +500,16 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	if x.State != Draft {
 		return httpx.Conflict("lab_open", "only a draft lab can be deleted")
 	}
+	// Its files are released (they go after a day, M3-T19e).
+	held, err := q.LabHeldFiles(r.Context(), dbq.LabHeldFilesParams{LabID: x.ID, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
+	for _, id := range held {
+		if err := release(r.Context(), q, c.OrgID, id); err != nil {
+			return err
+		}
+	}
 	if _, err := q.DeleteLab(r.Context(), dbq.DeleteLabParams{ID: x.ID, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
 		return err
 	}
@@ -564,6 +615,17 @@ func (s *Service) deleteExercise(w http.ResponseWriter, r *http.Request, a auth.
 		return err
 	}
 	ctx := r.Context()
+	held, err := q.LabExerciseFileID(ctx, dbq.LabExerciseFileIDParams{ID: eid, LabID: x.ID, OrgID: c.OrgID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.NotFound("not_found")
+	} else if err != nil {
+		return err
+	}
+	if held != nil {
+		if err := release(ctx, q, c.OrgID, *held); err != nil {
+			return err
+		}
+	}
 	if n, err := q.DeleteLabExercise(ctx, dbq.DeleteLabExerciseParams{ID: eid, LabID: x.ID, OrgID: c.OrgID}); err != nil {
 		return err
 	} else if n == 0 {
@@ -622,4 +684,191 @@ func (s *Service) orderExercises(w http.ResponseWriter, r *http.Request, a auth.
 		return err
 	}
 	return s.answer(w, r, q, c, x.ID, http.StatusOK)
+}
+
+// uploaded loads file id, a lab file the actor uploaded in the active org,
+// and checks its bytes in the bucket (outside any transaction: a round trip).
+func (s *Service) uploaded(r *http.Request, a auth.Actor, id uuid.UUID) (dbq.File, error) {
+	if s.files == nil {
+		return dbq.File{}, files.ErrNotConfigured
+	}
+	var f dbq.File
+	err := db.InTx(r.Context(), s.pool, db.Scope{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Role: a.Kind, ReadOnly: true}, func(tx pgx.Tx) (err error) {
+		f, err = dbq.New(tx).GetOrgFile(r.Context(), dbq.GetOrgFileParams{ID: id, OrgID: &a.ActiveOrgID})
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (f.Purpose != files.PurposeLabFile || f.OwnerID != a.AccountID)) {
+			return httpx.BadRequest("invalid_file_id", "file_id is not a lab file you uploaded")
+		}
+		return err
+	})
+	if err != nil {
+		return f, err
+	}
+	return f, s.files.CheckUploaded(r.Context(), f)
+}
+
+// take records the file's upload and one more reference, in the write's
+// transaction.
+func take(ctx context.Context, q *dbq.Queries, f dbq.File) error {
+	if err := q.MarkFileUploaded(ctx, dbq.MarkFileUploadedParams{ID: f.ID, OrgID: f.OrgID}); err != nil {
+		return err
+	}
+	_, err := q.AddOrgFileRef(ctx, dbq.AddOrgFileRefParams{ID: f.ID, OrgID: f.OrgID, Delta: 1})
+	return err
+}
+
+// release drops one reference: a file nothing points to any more goes after
+// a day, with its object (M3-T19e).
+func release(ctx context.Context, q *dbq.Queries, org uuid.UUID, id uuid.UUID) error {
+	_, err := q.AddOrgFileRef(ctx, dbq.AddOrgFileRefParams{ID: id, OrgID: &org, Delta: -1})
+	return err
+}
+
+// attachFile answers POST /app/classes/{id}/labs/{lid}/files {file_id}: 201
+// {lab}, the uploaded lab file among the lab's materials. Not on a closed
+// lab; 409 too_many past MaxFiles; the same file again changes nothing.
+func (s *Service) attachFile(w http.ResponseWriter, r *http.Request) error {
+	a, _ := auth.ActorFrom(r.Context())
+	if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Update); err != nil {
+		return err
+	}
+	var in struct {
+		FileID uuid.UUID `json:"file_id"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	f, err := s.uploaded(r, a, in.FileID)
+	if err != nil {
+		return err
+	}
+	return db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		c, x, err := s.locked(r, a, q)
+		if err != nil {
+			return err
+		}
+		if x.State == Closed {
+			return httpx.Conflict("lab_closed", "a closed lab cannot be changed")
+		}
+		ctx := r.Context()
+		// Added first, counted after (under the lab's lock): the same file
+		// again changes nothing, even in a full lab.
+		added, err := q.AddLabFile(ctx, dbq.AddLabFileParams{LabID: x.ID, FileID: f.ID, OrgID: c.OrgID, ClassID: c.ID})
+		if err != nil {
+			return err
+		}
+		if added > 0 {
+			n, err := q.CountLabFiles(ctx, dbq.CountLabFilesParams{LabID: x.ID, OrgID: c.OrgID})
+			if err != nil {
+				return err
+			}
+			if n > MaxFiles {
+				return httpx.Conflict("too_many_files", "a lab has at most 20 files")
+			}
+			if err := take(ctx, q, f); err != nil {
+				return err
+			}
+			if err := audit.Org(ctx, q, a, c.OrgID, "lab.file_added", "lab", x.ID, map[string]any{"file": f.ID}); err != nil {
+				return err
+			}
+		}
+		return s.answer(w, r, q, c, x.ID, http.StatusCreated)
+	})
+}
+
+// detachFile answers DELETE …/{lid}/files/{fid}: {lab}, the file out of the
+// lab's materials (it goes after a day, M3-T19e). Not on a closed lab.
+func (s *Service) detachFile(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	c, x, err := s.locked(r, a, q)
+	if err != nil {
+		return err
+	}
+	if x.State == Closed {
+		return httpx.Conflict("lab_closed", "a closed lab cannot be changed")
+	}
+	fid, err := pathID(r, "fid")
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	n, err := q.RemoveLabFile(ctx, dbq.RemoveLabFileParams{LabID: x.ID, FileID: fid, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return httpx.NotFound("not_found")
+	}
+	if err := release(ctx, q, c.OrgID, fid); err != nil {
+		return err
+	}
+	if err := audit.Org(ctx, q, a, c.OrgID, "lab.file_removed", "lab", x.ID, map[string]any{"file": fid}); err != nil {
+		return err
+	}
+	return s.answer(w, r, q, c, x.ID, http.StatusOK)
+}
+
+// setExerciseFile answers PUT …/{lid}/exercises/{eid}/file {file_id}: {lab},
+// the exercise given as that uploaded lab file (null: none; the previous
+// one is released). Not on a closed lab.
+func (s *Service) setExerciseFile(w http.ResponseWriter, r *http.Request) error {
+	a, _ := auth.ActorFrom(r.Context())
+	if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Update); err != nil {
+		return err
+	}
+	var in struct {
+		FileID *uuid.UUID `json:"file_id"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	var f dbq.File
+	if in.FileID != nil {
+		var err error
+		if f, err = s.uploaded(r, a, *in.FileID); err != nil {
+			return err
+		}
+	}
+	return db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		c, x, err := s.locked(r, a, q)
+		if err != nil {
+			return err
+		}
+		if x.State == Closed {
+			return httpx.Conflict("lab_closed", "a closed lab cannot be changed")
+		}
+		eid, err := pathID(r, "eid")
+		if err != nil {
+			return err
+		}
+		ctx := r.Context()
+		cur, err := q.LabExerciseFileID(ctx, dbq.LabExerciseFileIDParams{ID: eid, LabID: x.ID, OrgID: c.OrgID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return httpx.NotFound("not_found")
+		} else if err != nil {
+			return err
+		}
+		// The same file, or none for none: nothing written, nothing audited.
+		same := (cur == nil && in.FileID == nil) || (cur != nil && in.FileID != nil && *cur == *in.FileID)
+		if !same {
+			prev, err := q.SetLabExerciseFile(ctx, dbq.SetLabExerciseFileParams{ID: eid, LabID: x.ID, OrgID: c.OrgID, FileID: in.FileID})
+			if err != nil {
+				return err
+			}
+			if in.FileID != nil {
+				if err := take(ctx, q, f); err != nil {
+					return err
+				}
+			}
+			if prev != nil {
+				if err := release(ctx, q, c.OrgID, *prev); err != nil {
+					return err
+				}
+			}
+			if err := audit.Org(ctx, q, a, c.OrgID, "lab.exercise_file_set", "lab", x.ID, map[string]any{"exercise": eid, "file": in.FileID}); err != nil {
+				return err
+			}
+		}
+		return s.answer(w, r, q, c, x.ID, http.StatusOK)
+	})
 }

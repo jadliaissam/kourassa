@@ -480,6 +480,15 @@ type LabExercise struct {
 	ReleasedAt *time.Time
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+	FileID     *uuid.UUID
+}
+
+type LabFile struct {
+	LabID     uuid.UUID
+	FileID    uuid.UUID
+	OrgID     uuid.UUID
+	ClassID   uuid.UUID
+	CreatedAt time.Time
 }
 
 type MemberGroup struct {

@@ -12,6 +12,31 @@ import (
 	"github.com/google/uuid"
 )
 
+const addLabFile = `-- name: AddLabFile :execrows
+INSERT INTO lab_files (lab_id, file_id, org_id, class_id) VALUES ($1, $2, $3, $4)
+ON CONFLICT DO NOTHING
+`
+
+type AddLabFileParams struct {
+	LabID   uuid.UUID
+	FileID  uuid.UUID
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+}
+
+func (q *Queries) AddLabFile(ctx context.Context, arg AddLabFileParams) (int64, error) {
+	result, err := q.db.Exec(ctx, addLabFile,
+		arg.LabID,
+		arg.FileID,
+		arg.OrgID,
+		arg.ClassID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const closeLabExerciseGap = `-- name: CloseLabExerciseGap :exec
 UPDATE lab_exercises e SET position = x.n
 FROM (SELECT i.id, (row_number() OVER (ORDER BY i.position, i.id) - 1)::integer AS n FROM lab_exercises i WHERE i.lab_id = $1 AND i.org_id = $2) x
@@ -40,6 +65,22 @@ type CountLabExercisesParams struct {
 
 func (q *Queries) CountLabExercises(ctx context.Context, arg CountLabExercisesParams) (int32, error) {
 	row := q.db.QueryRow(ctx, countLabExercises, arg.LabID, arg.OrgID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countLabFiles = `-- name: CountLabFiles :one
+SELECT count(*)::integer FROM lab_files WHERE lab_id = $1 AND org_id = $2
+`
+
+type CountLabFilesParams struct {
+	LabID uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) CountLabFiles(ctx context.Context, arg CountLabFilesParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countLabFiles, arg.LabID, arg.OrgID)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -203,6 +244,56 @@ func (q *Queries) GetLab(ctx context.Context, arg GetLabParams) (GetLabRow, erro
 	return i, err
 }
 
+const labExerciseFileID = `-- name: LabExerciseFileID :one
+SELECT file_id FROM lab_exercises WHERE id = $1 AND lab_id = $2 AND org_id = $3
+`
+
+type LabExerciseFileIDParams struct {
+	ID    uuid.UUID
+	LabID uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) LabExerciseFileID(ctx context.Context, arg LabExerciseFileIDParams) (*uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, labExerciseFileID, arg.ID, arg.LabID, arg.OrgID)
+	var file_id *uuid.UUID
+	err := row.Scan(&file_id)
+	return file_id, err
+}
+
+const labHeldFiles = `-- name: LabHeldFiles :many
+SELECT lf.file_id FROM lab_files lf WHERE lf.lab_id = $1 AND lf.org_id = $2
+UNION ALL
+SELECT le.file_id FROM lab_exercises le WHERE le.lab_id = $1 AND le.org_id = $2 AND le.file_id IS NOT NULL
+`
+
+type LabHeldFilesParams struct {
+	LabID uuid.UUID
+	OrgID uuid.UUID
+}
+
+// The files a lab holds (its materials and its exercises' files), to release
+// before the lab goes.
+func (q *Queries) LabHeldFiles(ctx context.Context, arg LabHeldFilesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, labHeldFiles, arg.LabID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var file_id uuid.UUID
+		if err := rows.Scan(&file_id); err != nil {
+			return nil, err
+		}
+		items = append(items, file_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const labSession = `-- name: LabSession :one
 SELECT status FROM attendance_sessions WHERE id = $1 AND class_id = $2 AND org_id = $3
 `
@@ -222,9 +313,12 @@ func (q *Queries) LabSession(ctx context.Context, arg LabSessionParams) (string,
 }
 
 const listLabExercises = `-- name: ListLabExercises :many
-SELECT id, position, title, body_md, released_at, updated_at
-FROM lab_exercises WHERE lab_id = $1 AND org_id = $2
-ORDER BY position, id
+SELECT e.id, e.position, e.title, e.body_md, e.released_at, e.updated_at,
+       e.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
+FROM lab_exercises e
+LEFT JOIN files f ON f.id = e.file_id AND f.org_id = e.org_id
+WHERE e.lab_id = $1 AND e.org_id = $2
+ORDER BY e.position, e.id
 LIMIT 200
 `
 
@@ -240,6 +334,10 @@ type ListLabExercisesRow struct {
 	BodyMd     string
 	ReleasedAt *time.Time
 	UpdatedAt  time.Time
+	FileID     *uuid.UUID
+	FileName   *string
+	FileMime   *string
+	FileSize   *int64
 }
 
 func (q *Queries) ListLabExercises(ctx context.Context, arg ListLabExercisesParams) ([]ListLabExercisesRow, error) {
@@ -258,6 +356,58 @@ func (q *Queries) ListLabExercises(ctx context.Context, arg ListLabExercisesPara
 			&i.BodyMd,
 			&i.ReleasedAt,
 			&i.UpdatedAt,
+			&i.FileID,
+			&i.FileName,
+			&i.FileMime,
+			&i.FileSize,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listLabFiles = `-- name: ListLabFiles :many
+SELECT f.id, f.name, f.mime, f.size, lf.created_at
+FROM lab_files lf JOIN files f ON f.id = lf.file_id AND f.org_id = lf.org_id
+WHERE lf.lab_id = $1 AND lf.org_id = $2
+ORDER BY lf.created_at, f.id
+LIMIT 100
+`
+
+type ListLabFilesParams struct {
+	LabID uuid.UUID
+	OrgID uuid.UUID
+}
+
+type ListLabFilesRow struct {
+	ID        uuid.UUID
+	Name      string
+	Mime      string
+	Size      int64
+	CreatedAt time.Time
+}
+
+// Lab files (M4-T01b): the lab's materials, in the order they were added.
+func (q *Queries) ListLabFiles(ctx context.Context, arg ListLabFilesParams) ([]ListLabFilesRow, error) {
+	rows, err := q.db.Query(ctx, listLabFiles, arg.LabID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLabFilesRow
+	for rows.Next() {
+		var i ListLabFilesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Mime,
+			&i.Size,
+			&i.CreatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -351,6 +501,51 @@ func (q *Queries) LockLab(ctx context.Context, arg LockLabParams) (uuid.UUID, er
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const removeLabFile = `-- name: RemoveLabFile :execrows
+DELETE FROM lab_files WHERE lab_id = $1 AND file_id = $2 AND org_id = $3
+`
+
+type RemoveLabFileParams struct {
+	LabID  uuid.UUID
+	FileID uuid.UUID
+	OrgID  uuid.UUID
+}
+
+func (q *Queries) RemoveLabFile(ctx context.Context, arg RemoveLabFileParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removeLabFile, arg.LabID, arg.FileID, arg.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setLabExerciseFile = `-- name: SetLabExerciseFile :one
+UPDATE lab_exercises e SET file_id = $1, updated_at = now()
+FROM lab_exercises old
+WHERE e.id = $2 AND e.lab_id = $3 AND e.org_id = $4 AND old.id = e.id
+RETURNING old.file_id AS previous
+`
+
+type SetLabExerciseFileParams struct {
+	FileID *uuid.UUID
+	ID     uuid.UUID
+	LabID  uuid.UUID
+	OrgID  uuid.UUID
+}
+
+// An exercise's file; the previous one is returned, to release it.
+func (q *Queries) SetLabExerciseFile(ctx context.Context, arg SetLabExerciseFileParams) (*uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, setLabExerciseFile,
+		arg.FileID,
+		arg.ID,
+		arg.LabID,
+		arg.OrgID,
+	)
+	var previous *uuid.UUID
+	err := row.Scan(&previous)
+	return previous, err
 }
 
 const setLabExercisePosition = `-- name: SetLabExercisePosition :execrows

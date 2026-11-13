@@ -144,7 +144,18 @@ func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uui
 			t.Fatalf("%v\n%s", err, x.q)
 		}
 	}
-	return class, []string{jk, rk}
+	// The lab's files (M4-T01b): a material and an exercise's file.
+	lf, lk := f.putObject(t, store, files.PurposeLabFile, "sujet-"+tag+".pdf")
+	ef, ek := f.putObject(t, store, files.PurposeLabFile, "enonce-"+tag+".pdf")
+	for _, q := range []string{
+		`INSERT INTO lab_files (lab_id, file_id, org_id, class_id) SELECT id, $3, org_id, class_id FROM labs WHERE class_id = $1 AND org_id = $2 AND $4::uuid IS NOT NULL`,
+		`UPDATE lab_exercises SET file_id = $4 WHERE class_id = $1 AND org_id = $2 AND $3::uuid IS NOT NULL`,
+	} {
+		if _, err := f.owner.Exec(ctx, q, class, w.A.Org.ID, lf, ef); err != nil {
+			t.Fatalf("%v\n%s", err, q)
+		}
+	}
+	return class, []string{jk, rk, lk, ek}
 }
 
 // TestClassPurge (M3-T19c acceptance): an archived class is purged at
@@ -319,12 +330,12 @@ func TestClassPurge(t *testing.T) {
 	}
 	var meta string
 	_ = f.owner.QueryRow(ctx, `SELECT meta::text FROM audit_log WHERE action = 'class.purged' AND target_id = $1 AND org_id = $2 AND actor_id IS NULL`, class, w.A.Org.ID).Scan(&meta)
-	if meta != `{"files": 2}` {
+	if meta != `{"files": 4}` { // a justification, a roster, a lab material, an exercise file
 		t.Errorf("audit: %q", meta)
 	}
 	// The objects leave the bucket through the queued jobs.
 	js := purgeJobs()
-	if len(js) != 2 {
+	if len(js) != 4 {
 		t.Fatalf("delete jobs: %d", len(js))
 	}
 	h := files.DeleteObjectHandler(store)

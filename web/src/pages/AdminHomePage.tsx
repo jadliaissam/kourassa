@@ -8,7 +8,7 @@ import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { Revisions } from '../app/Revisions'
 import { useI18n } from '../i18n/i18n-context'
-import type { Formatters } from '../i18n/format'
+import { formatBytes } from '../i18n/format'
 import { useFormat } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
@@ -20,15 +20,7 @@ import { useToast } from '../ui/toast-context'
 const linkClass = 'text-sm font-medium text-accent transition-colors duration-150 hover:underline motion-reduce:transition-none'
 
 /** A size in the largest unit that keeps it at or above 1 (KB, MB, GB). */
-function bytes(fmt: Formatters, n: number): string {
-  const units = [
-    ['gigabyte', 1024 ** 3],
-    ['megabyte', 1024 ** 2],
-    ['kilobyte', 1024],
-  ] as const
-  const [unit, size] = units.find(([, s]) => n >= s) ?? units[2]
-  return fmt.number(n / size, { style: 'unit', unit, maximumFractionDigits: 1 })
-}
+const bytes = formatBytes
 
 /** Platform-admin landing: system health, pending onboarding, activity and recent audit events, refreshed live. */
 export function AdminHomePage() {
