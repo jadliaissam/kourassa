@@ -153,8 +153,8 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M4-T09 ★ | Release `v1.1` | split into T09a–T09d (rule 2) |
 | M4-T09a | Lab data in the student's export | done locally 2026-11-13 (rule 11; not deployed) |
 | M4-T09b | "TP en cours" badge | done locally 2026-11-13 (rule 11; not deployed) |
-| M4-T09c | Load check (60 students, images, live lab) | todo |
-| M4-T09d ★ | Journey, Lighthouse, release note, tag `v1.1` | todo |
+| M4-T09c | Load check (60 students, images, live lab) | tool done locally 2026-11-13; the 2-hour run stopped by the owner at 1 h 23 min (0 errors so far, no report): a complete run is owed |
+| M4-T09d ★ | Journey, Lighthouse, release note, tag `v1.1` | done locally 2026-11-13 except the tag (waits for the deploy and the owner's checks, `docs/releases/v1.1.md`) |
 ## M5 — Open answers + rubrics (`v1.2`; plan `docs/plans/M5.md`, approved 2026-11-13 under the owner's delegation; started at the owner's word while M4-T09c/T09d finish)
 | ID | Task | Status |
 |---|---|---|
