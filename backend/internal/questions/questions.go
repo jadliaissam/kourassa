@@ -27,9 +27,10 @@ const (
 	MaxAccepted   = 10  // accepted answers of a short-text question
 	MaxAnswerText = 200 // characters of an accepted (or a student's) short answer
 	MaxNumber     = 1e12
-	// MaxWords bounds an essay's word limit; MaxGuidance the grading notes
-	// of an essay or a code question (M5-T01a).
-	MaxWords    = 5000
+	// MaxWords bounds an essay's word limit, and an essay without one (owner,
+	// 2026-11-13: one limit, 1,500 words); MaxGuidance the grading notes of
+	// an essay or a code question (M5-T01a).
+	MaxWords    = 1500
 	MaxGuidance = 5000
 )
 
@@ -280,7 +281,7 @@ func buildManual(kind string, in Input) (Data, Key, error) {
 		}
 		if in.MaxWords != nil {
 			if *in.MaxWords < 0 || *in.MaxWords > MaxWords {
-				return Data{}, Key{}, bad("invalid_max_words", "the word limit is 0 (none) to 5,000")
+				return Data{}, Key{}, bad("invalid_max_words", "the word limit is 0 (1,500 at most) to 1,500")
 			}
 			d.MaxWords = *in.MaxWords
 		}

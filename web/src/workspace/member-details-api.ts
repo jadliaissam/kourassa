@@ -70,7 +70,7 @@ export interface MemberGradeCell {
 export interface MemberAttempt {
   id: string
   attempt_no: number
-  state: 'in_progress' | 'submitted' | 'scored'
+  state: 'in_progress' | 'submitted' | 'grading' | 'scored'
   started_at: string
   submitted_at: string | null
   /** In points over `total`; null until scored. */

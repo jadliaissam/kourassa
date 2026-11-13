@@ -50,7 +50,7 @@ type Options struct {
 	Revalidate      time.Duration // re-check the session of an idle connection (1 min)
 	RatePerSec      float64       // client messages per second, sustained (10)
 	Burst           int           // client messages in a burst (20)
-	MaxMessageBytes int64         // largest client message (64 KiB)
+	MaxMessageBytes int64         // largest client message (128 KiB: an essay of 15,000 characters, M5-T01b)
 	HandlerTimeout  time.Duration // per client message (5 s)
 	WriteTimeout    time.Duration // per frame sent (10 s)
 	DedupeTTL       time.Duration // how long a deduplicated ack is kept (24 h)
@@ -75,7 +75,7 @@ func (o Options) withDefaults() Options {
 		o.Burst = 20
 	}
 	if o.MaxMessageBytes <= 0 {
-		o.MaxMessageBytes = 64 << 10
+		o.MaxMessageBytes = 128 << 10
 	}
 	def(&o.HandlerTimeout, 5*time.Second)
 	def(&o.WriteTimeout, 10*time.Second)

@@ -92,11 +92,6 @@ JOIN questions q ON q.id = x.question_id AND q.course_id = @course_id AND q.owne
   -- A retired question stays in a quiz that has it, and joins no other (M3-T05a).
   AND (q.retired_at IS NULL OR q.id = ANY(@kept_ids::uuid[]));
 
--- Essay and code questions among the given (M5-T01a): they join quizzes
--- once the professor can grade them (M5-T01b).
--- name: HasManualQuestions :one
-SELECT EXISTS (SELECT 1 FROM questions WHERE id = ANY(@question_ids::uuid[]) AND owner_id = @owner_id AND kind IN ('essay', 'code'))::boolean;
-
 -- name: SetQuizMaxPoints :exec
 UPDATE assessments a SET max_points = coalesce((SELECT sum(i.points) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id), 0),
   updated_at = now()

@@ -719,10 +719,10 @@ func TestScoreRounding(t *testing.T) {
 	}
 }
 
-// TestManualQuestionsRefused (M5-T01a): an essay or a code question of the
-// bank cannot join a quiz until its grading comes (M5-T01b); the quiz is
-// left as it was.
-func TestManualQuestionsRefused(t *testing.T) {
+// TestManualQuestionsJoin (M5-T01b): an essay and a code question of the
+// bank join a quiz like any (M5-T01a refused them until their answering
+// came); their points count in the quiz's.
+func TestManualQuestionsJoin(t *testing.T) {
 	f := newFixture(t)
 	w := f.w
 	ctx := context.Background()
@@ -739,16 +739,8 @@ func TestManualQuestionsRefused(t *testing.T) {
 	root := "/app/classes/" + class.String() + "/quizzes"
 	z := quiz(t, f.do("POST", root, `{"title":"Q"}`, w.ProfA))
 	one := root + "/" + z.ID.String()
-	if rec := f.do("PUT", one+"/items", fmt.Sprintf(`{"items":[{"question_id":%q,"points":1}]}`, qs[0]), w.ProfA); rec.Code != http.StatusOK {
-		t.Fatalf("a true/false question: %d %s", rec.Code, rec.Body)
-	}
-	for name, id := range map[string]uuid.UUID{"essay": essay, "code": code} {
-		rec := f.do("PUT", one+"/items", fmt.Sprintf(`{"items":[{"question_id":%q,"points":1},{"question_id":%q,"points":2}]}`, qs[0], id), w.ProfA)
-		if rec.Code != http.StatusConflict || errCode(rec) != "manual_question" {
-			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
-		}
-	}
-	if got := quiz(t, f.do("GET", one, "", w.ProfA)); len(got.Items) != 1 || got.Items[0].QuestionID != qs[0] {
-		t.Errorf("the quiz changed: %+v", got.Items)
+	rec := f.do("PUT", one+"/items", fmt.Sprintf(`{"items":[{"question_id":%q,"points":1},{"question_id":%q,"points":4},{"question_id":%q,"points":5}]}`, qs[0], essay, code), w.ProfA)
+	if got := quiz(t, rec); rec.Code != http.StatusOK || len(got.Items) != 3 || got.Items[1].Kind != "essay" || got.Items[2].Kind != "code" || got.MaxPoints != 10 {
+		t.Errorf("items: %d %+v", rec.Code, got)
 	}
 }

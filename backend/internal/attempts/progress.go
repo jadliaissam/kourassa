@@ -54,7 +54,7 @@ type Progress struct {
 	AttemptsUsed     *int32     `json:"attempts_used,omitempty"`
 	AttemptID        *uuid.UUID `json:"attempt_id"`
 	AttemptNo        *int32     `json:"attempt_no,omitempty"`
-	// State: not_started, in_progress, submitted, scored.
+	// State: not_started, in_progress, submitted, grading (M5-T01b), scored.
 	State       string     `json:"state"`
 	StartedAt   *time.Time `json:"started_at,omitempty"`
 	DeadlineAt  *time.Time `json:"deadline_at,omitempty"`

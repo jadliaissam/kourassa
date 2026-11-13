@@ -330,7 +330,7 @@ function MemberGradesBody({ g }: { g: MemberGrades }) {
   )
 }
 
-const ATTEMPT_TONE = { in_progress: 'warning', submitted: 'neutral', scored: 'success' } as const
+const ATTEMPT_TONE = { in_progress: 'warning', submitted: 'neutral', grading: 'warning', scored: 'success' } as const
 
 /** One attempt: its number, state, times, score in points, and the devices that took it up. */
 function AttemptRow({ a }: { a: MemberAttempt }) {
