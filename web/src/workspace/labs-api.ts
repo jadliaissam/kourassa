@@ -2,6 +2,7 @@
 // professor's writes. Spec: docs/specs/labs.md.
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
+import { uploadFile } from '../api/files'
 import type { Formatters } from '../i18n/format'
 import type { MessageKey } from '../i18n/messages'
 import type { AttendanceSession } from './attendance-api'
@@ -25,11 +26,21 @@ export interface LabSummary {
   updated_at: string
 }
 
+/** A lab's material or an exercise's file (M4-T01b); url is its download route. */
+export interface LabFile {
+  id: string
+  name: string
+  mime: string
+  size: number
+  url: string
+}
+
 export interface LabExercise {
   id: string
   position: number
   title: string
   body_md: string
+  file: LabFile | null
   released_at: string | null
   updated_at: string
 }
@@ -37,6 +48,7 @@ export interface LabExercise {
 export interface Lab extends LabSummary {
   body_md: string
   created_at: string
+  files: LabFile[]
   exercises_list: LabExercise[]
 }
 
@@ -44,6 +56,7 @@ export interface Lab extends LabSummary {
 export const LAB_TITLE_MAX = 200
 export const LAB_BODY_MAX = 100_000
 export const LAB_EXERCISES_MAX = 50
+export const LAB_FILES_MAX = 20
 
 const root = (classId: string) => `/app/classes/${encodeURIComponent(classId)}/labs`
 const one = (classId: string, labId: string) => `${root(classId)}/${encodeURIComponent(labId)}`
@@ -106,6 +119,21 @@ export const deleteExercise = async (qc: QueryClient, classId: string, labId: st
 export const orderExercises = async (qc: QueryClient, classId: string, labId: string, ids: string[]) =>
   stored(qc, classId, (await api.put<{ lab: Lab }>(`${one(classId, labId)}/exercises/order`, { ids })).lab)
 
+/** Uploads file (a lab file of the active org) and adds it to the lab's materials. */
+export async function attachLabFile(qc: QueryClient, classId: string, labId: string, file: File) {
+  const f = await uploadFile({ purpose: 'lab_file', file })
+  return stored(qc, classId, (await api.post<{ lab: Lab }>(`${one(classId, labId)}/files`, { file_id: f.id })).lab)
+}
+
+export const detachLabFile = async (qc: QueryClient, classId: string, labId: string, fileId: string) =>
+  stored(qc, classId, (await api.delete<{ lab: Lab }>(`${one(classId, labId)}/files/${encodeURIComponent(fileId)}`)).lab)
+
+/** Gives the exercise as file (uploaded first), or no file (null). */
+export async function setExerciseFile(qc: QueryClient, classId: string, labId: string, exerciseId: string, file: File | null) {
+  const id = file ? (await uploadFile({ purpose: 'lab_file', file })).id : null
+  return stored(qc, classId, (await api.put<{ lab: Lab }>(`${one(classId, labId)}/exercises/${encodeURIComponent(exerciseId)}/file`, { file_id: id })).lab)
+}
+
 export const LAB_ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_title: 'labs.error.title',
   invalid_body: 'labs.error.body',
@@ -116,6 +144,12 @@ export const LAB_ERRORS: Partial<Record<string, MessageKey>> = {
   lab_closed: 'labs.error.closed',
   lab_open: 'labs.error.open',
   too_many: 'labs.error.tooMany',
+  invalid_file_id: 'labs.error.file',
+  upload_missing: 'labs.error.file',
+  upload_mismatch: 'labs.error.file',
+  too_many_files: 'labs.error.tooManyFiles',
+  file_too_large: 'items.error.fileTooLarge',
+  type_not_allowed: 'items.error.fileType',
 }
 
 /** A session as the lab forms name it: its start and its group (whole: the label of the whole class). */

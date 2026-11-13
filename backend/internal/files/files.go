@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"net/http"
 	"slices"
@@ -62,6 +63,11 @@ const (
 	// owner and by the active members of a class of a course that uses it
 	// (course_files).
 	PurposeCourseFile = "course_file"
+	// PurposeLabFile is a lab's material or an exercise given as a file
+	// (M4-T01b): a professor's upload in the active org, any type and size
+	// the org allows. Its uploader reads it; the class's students read it
+	// through their lab once it is open (M4-T02).
+	PurposeLabFile = "lab_file"
 )
 
 // ImageMaxBytes caps an image inserted in a page (M2-T04).
@@ -353,7 +359,7 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			})
 			return err
 		})
-	case PurposeRoster, PurposeFeedbackScreenshot, PurposeProfilePhoto, PurposeJustification:
+	case PurposeRoster, PurposeFeedbackScreenshot, PurposeProfilePhoto, PurposeJustification, PurposeLabFile:
 		if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Create); err != nil {
 			return err
 		}
@@ -374,6 +380,9 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			purpose, maxBytes, types = PurposeProfilePhoto, PhotoMaxBytes, LogoTypes
 		case PurposeJustification:
 			purpose, maxBytes, types = PurposeJustification, JustificationMaxBytes, JustificationTypes
+		case PurposeLabFile:
+			// The org's own limits (UPLOAD_MAX_BYTES, UPLOAD_TYPES).
+			purpose, maxBytes, types = PurposeLabFile, math.MaxInt64, nil
 		}
 		org := a.ActiveOrgID
 		err = db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
@@ -384,7 +393,9 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			}
 			l := s.OrgLimits(o)
 			l.MaxBytes = min(l.MaxBytes, maxBytes)
-			l.Types = types
+			if types != nil {
+				l.Types = types
+			}
 			if err := l.check(ext, in.Size); err != nil {
 				return err
 			}
@@ -414,8 +425,9 @@ func authorizeRead(a auth.Actor, f dbq.File) error {
 			return authz.Authorize(a, authz.Resource{Category: authz.PlatformData}, authz.Read)
 		}
 		// A roster lists students: its uploader only (an impersonation of
-		// them reads it too).
-		if f.Purpose == PurposeRoster && f.OwnerID != a.AccountID {
+		// them reads it too). A lab file too, until a lab shows it to its
+		// students (M4-T02).
+		if (f.Purpose == PurposeRoster || f.Purpose == PurposeLabFile) && f.OwnerID != a.AccountID {
 			return httpx.NotFound("not_found")
 		}
 		// A feedback screenshot: its uploader, and the platform admin who

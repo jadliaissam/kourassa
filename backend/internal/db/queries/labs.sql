@@ -43,9 +43,12 @@ DELETE FROM labs WHERE id = @id AND class_id = @class_id AND org_id = @org_id AN
 SELECT status FROM attendance_sessions WHERE id = @id AND class_id = @class_id AND org_id = @org_id;
 
 -- name: ListLabExercises :many
-SELECT id, position, title, body_md, released_at, updated_at
-FROM lab_exercises WHERE lab_id = @lab_id AND org_id = @org_id
-ORDER BY position, id
+SELECT e.id, e.position, e.title, e.body_md, e.released_at, e.updated_at,
+       e.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
+FROM lab_exercises e
+LEFT JOIN files f ON f.id = e.file_id AND f.org_id = e.org_id
+WHERE e.lab_id = @lab_id AND e.org_id = @org_id
+ORDER BY e.position, e.id
 LIMIT 200;
 
 -- name: CountLabExercises :one
@@ -70,3 +73,39 @@ UPDATE lab_exercises SET position = @position WHERE id = @id AND lab_id = @lab_i
 UPDATE lab_exercises e SET position = x.n
 FROM (SELECT i.id, (row_number() OVER (ORDER BY i.position, i.id) - 1)::integer AS n FROM lab_exercises i WHERE i.lab_id = @lab_id AND i.org_id = @org_id) x
 WHERE e.id = x.id AND e.position <> x.n;
+
+-- Lab files (M4-T01b): the lab's materials, in the order they were added.
+-- name: ListLabFiles :many
+SELECT f.id, f.name, f.mime, f.size, lf.created_at
+FROM lab_files lf JOIN files f ON f.id = lf.file_id AND f.org_id = lf.org_id
+WHERE lf.lab_id = @lab_id AND lf.org_id = @org_id
+ORDER BY lf.created_at, f.id
+LIMIT 100;
+
+-- name: CountLabFiles :one
+SELECT count(*)::integer FROM lab_files WHERE lab_id = @lab_id AND org_id = @org_id;
+
+-- name: AddLabFile :execrows
+INSERT INTO lab_files (lab_id, file_id, org_id, class_id) VALUES (@lab_id, @file_id, @org_id, @class_id)
+ON CONFLICT DO NOTHING;
+
+-- name: RemoveLabFile :execrows
+DELETE FROM lab_files WHERE lab_id = @lab_id AND file_id = @file_id AND org_id = @org_id;
+
+-- An exercise's file; the previous one is returned, to release it.
+-- name: SetLabExerciseFile :one
+UPDATE lab_exercises e SET file_id = sqlc.narg(file_id), updated_at = now()
+FROM lab_exercises old
+WHERE e.id = @id AND e.lab_id = @lab_id AND e.org_id = @org_id AND old.id = e.id
+RETURNING old.file_id AS previous;
+
+-- The files a lab holds (its materials and its exercises' files), to release
+-- before the lab goes.
+-- name: LabHeldFiles :many
+SELECT lf.file_id FROM lab_files lf WHERE lf.lab_id = @lab_id AND lf.org_id = @org_id
+UNION ALL
+SELECT le.file_id FROM lab_exercises le WHERE le.lab_id = @lab_id AND le.org_id = @org_id AND le.file_id IS NOT NULL;
+
+-- name: LabExerciseFileID :one
+SELECT file_id FROM lab_exercises WHERE id = @id AND lab_id = @lab_id AND org_id = @org_id;
+

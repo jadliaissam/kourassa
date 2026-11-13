@@ -42,7 +42,7 @@ function backend({ archived = false } = {}) {
           const b = body(init) as { title: string; kind: 'live' | 'normal'; session_id: string | null }
           sent.push({ method: 'POST', path: 'labs', body: b })
           lab = { id: 'l1', kind: b.kind, title: b.title, state: 'draft', session_id: b.session_id, session_status: b.session_id ? 'planned' : null,
-            session_at: b.session_id ? SESSION.planned_for : null, opens_at: null, closes_at: null, exercises: 0, updated_at: '', body_md: '', created_at: '', exercises_list: [] }
+            session_at: b.session_id ? SESSION.planned_for : null, opens_at: null, closes_at: null, exercises: 0, updated_at: '', body_md: '', created_at: '', files: [], exercises_list: [] }
           return json(201, { lab })
         },
         'GET /app/classes/k/labs/l1': () => (lab ? json(200, { lab }) : apiError(404, 'not_found')),
@@ -55,13 +55,36 @@ function backend({ archived = false } = {}) {
           const e = body(init) as { title: string; body_md: string }
           sent.push({ method: 'POST', path: 'exercises', body: e })
           const n = lab!.exercises_list.length
-          store({ ...lab!, exercises_list: [...lab!.exercises_list, { id: `e${n + 1}`, position: n, title: e.title, body_md: e.body_md, released_at: null, updated_at: '' }] })
+          store({ ...lab!, exercises_list: [...lab!.exercises_list, { id: `e${n + 1}`, position: n, title: e.title, body_md: e.body_md, file: null, released_at: null, updated_at: '' }] })
           return json(201, { lab })
         },
         'PUT /app/classes/k/labs/l1/exercises/order': (init) => {
           const { ids } = body(init) as { ids: string[] }
           sent.push({ method: 'PUT', path: 'order', body: ids })
           return store({ ...lab!, exercises_list: ids.map((id, i) => ({ ...lab!.exercises_list.find((e) => e.id === id)!, position: i })) })
+        },
+        'POST /app/files': (init) => {
+          const f = body(init) as { purpose: string; name: string; size: number }
+          sent.push({ method: 'POST', path: 'files', body: f.purpose })
+          const id = `f${lab!.files.length + 1}`
+          return json(201, { file: { id, purpose: f.purpose, name: f.name, mime: 'application/pdf', size: f.size, url: `/app/files/${id}`, created_at: '' },
+            upload: { method: 'PUT', url: `https://bucket.example/kourassa-files/orgs/o/${id}`, headers: {}, expires_at: '' } })
+        },
+        'PUT /kourassa-files/orgs/o/*': () => new Response(null, { status: 200 }),
+        'POST /app/classes/k/labs/l1/files': (init) => {
+          const { file_id } = body(init) as { file_id: string }
+          sent.push({ method: 'POST', path: 'lab-files', body: file_id })
+          return store({ ...lab!, files: [...lab!.files, { id: file_id, name: 'sujet.pdf', mime: 'application/pdf', size: 2048, url: `/app/files/${file_id}` }] })
+        },
+        'DELETE /app/classes/k/labs/l1/files/*': (_init, url) => {
+          const id = url.pathname.split('/').pop()!
+          return store({ ...lab!, files: lab!.files.filter((f) => f.id !== id) })
+        },
+        'PUT /app/classes/k/labs/l1/exercises/*/file': (init, url) => {
+          const { file_id } = body(init) as { file_id: string | null }
+          const eid = url.pathname.split('/')[7]!
+          sent.push({ method: 'PUT', path: 'exercise-file', body: file_id })
+          return store({ ...lab!, exercises_list: lab!.exercises_list.map((e) => (e.id === eid ? { ...e, file: file_id ? { id: file_id, name: 'enonce.pdf', mime: 'application/pdf', size: 1024, url: `/app/files/${file_id}` } : null } : e)) })
         },
         'POST /app/classes/k/labs/l1/open': () => store({ ...lab!, state: 'open' }),
         'POST /app/classes/k/labs/l1/close': () => store({ ...lab!, state: 'closed' }),
@@ -106,6 +129,18 @@ test('a normal lab: created from the TP tab, its text and dates saved, exercises
   fireEvent.click(screen.getByTestId('lab-exercise-e2-up'))
   await waitFor(() => expect(b.sent.find((s) => s.path === 'order')?.body).toEqual(['e2', 'e1']))
   expect(await screen.findByTestId('lab-exercise-e2-title')).toHaveTextContent('Exercice 1 · Créer l’index')
+
+  // A document, then an exercise given as a file, then that file removed.
+  fireEvent.change(screen.getByTestId('lab-files-add'), { target: { files: [new File(['%PDF'], 'sujet.pdf', { type: 'application/pdf' })] } })
+  expect(await screen.findByTestId('lab-file-f1-link')).toHaveAttribute('href', '/app/files/f1')
+  expect(b.sent.filter((s) => s.path === 'files').map((s) => s.body)).toEqual(['lab_file'])
+  fireEvent.change(screen.getByTestId('lab-exercise-e2-file-input'), { target: { files: [new File(['%PDF'], 'enonce.pdf', { type: 'application/pdf' })] } })
+  expect(await screen.findByTestId('lab-exercise-e2-file-link')).toHaveTextContent('enonce.pdf')
+  fireEvent.click(screen.getByTestId('lab-exercise-e2-file-remove'))
+  await waitFor(() => expect(screen.queryByTestId('lab-exercise-e2-file-link')).not.toBeInTheDocument())
+  expect(b.sent.filter((s) => s.path === 'exercise-file').map((s) => s.body)).toEqual(['f2', null])
+  expectEveryElementHasTestId(r.container)
+  expectNoDuplicateTestIds(r.container)
 
   // Open: no delete any more; close: read only.
   fireEvent.click(screen.getByTestId('lab-open'))
@@ -154,7 +189,8 @@ test('a draft is deleted after a confirmation', async () => {
 test('an archived class: no new lab, the editor read only', async () => {
   const b = backend({ archived: true })
   b.set({ id: 'l1', kind: 'normal', title: 'TP ancien', state: 'open', session_id: null, session_status: null, session_at: null, opens_at: null, closes_at: null,
-    exercises: 1, updated_at: '', body_md: 'Les consignes', created_at: '', exercises_list: [{ id: 'e1', position: 0, title: 'Ex', body_md: 'Écrire la requête', released_at: null, updated_at: '' }] })
+    exercises: 1, updated_at: '', body_md: 'Les consignes', created_at: '', files: [{ id: 'f9', name: 'sujet.pdf', mime: 'application/pdf', size: 4096, url: '/app/files/f9' }],
+    exercises_list: [{ id: 'e1', position: 0, title: 'Ex', body_md: 'Écrire la requête', file: { id: 'f8', name: 'enonce.pdf', mime: 'application/pdf', size: 2048, url: '/app/files/f8' }, released_at: null, updated_at: '' }] })
   renderApp('/workspace/org-a/classes/k?tab=labs')
   expect(await screen.findByTestId('labs-l-l1')).toBeInTheDocument()
   expect(screen.queryByTestId('labs-new')).not.toBeInTheDocument()
@@ -163,6 +199,11 @@ test('an archived class: no new lab, the editor read only', async () => {
   // Read only, the content shows: the instructions and each exercise's text.
   expect(await screen.findByTestId('lab-body-view')).toHaveTextContent('Les consignes')
   expect(await screen.findByTestId('lab-exercise-e1-body-view')).toHaveTextContent('Écrire la requête')
+  // The files are links, not editable.
+  expect(screen.getByTestId('lab-file-f9-link')).toHaveAttribute('href', '/app/files/f9')
+  expect(screen.getByTestId('lab-exercise-e1-file-link')).toHaveTextContent('enonce.pdf')
+  expect(screen.queryByTestId('lab-files-add')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('lab-file-f9-remove')).not.toBeInTheDocument()
   expect(screen.queryByTestId('lab-close')).not.toBeInTheDocument()
   expect(screen.queryByTestId('lab-save')).not.toBeInTheDocument()
   expect(screen.queryByTestId('lab-exercise-e1-edit')).not.toBeInTheDocument()

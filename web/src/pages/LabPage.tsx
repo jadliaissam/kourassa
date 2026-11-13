@@ -10,6 +10,7 @@ import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
+import { formatBytes } from '../i18n/format'
 import { useFormat, useTimeZone } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
@@ -23,11 +24,14 @@ import { currentSessionsQuery, wallClock } from '../workspace/attendance-api'
 import { classQuery } from '../workspace/classes-api'
 import {
   addExercise,
+  attachLabFile,
   deleteExercise,
+  detachLabFile,
   deleteLab,
   LAB_BODY_MAX,
   LAB_ERRORS,
   LAB_EXERCISES_MAX,
+  LAB_FILES_MAX,
   LAB_STATE_TONE,
   LAB_TITLE_MAX,
   labQuery,
@@ -35,9 +39,11 @@ import {
   saveExercise,
   saveLab,
   sessionLabel,
+  setExerciseFile,
   setLabState,
   type Lab,
   type LabExercise,
+  type LabFile,
 } from '../workspace/labs-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 
@@ -130,6 +136,7 @@ function Editor({ classId, lab, readOnly }: { classId: string; lab: Lab; readOnl
       )}
       <div data-testid="lab-sections" className="flex flex-col gap-6">
         <Settings classId={classId} lab={lab} editable={editable} />
+        <Materials classId={classId} lab={lab} editable={editable} />
         <Exercises classId={classId} lab={lab} editable={editable} />
       </div>
       <ConfirmModal
@@ -284,6 +291,7 @@ function Exercises({ classId, lab, editable }: { classId: string; lab: Lab; edit
                 <span data-testid={`lab-exercise-${e.id}-title`} dir="auto" className="min-w-0 flex-1 text-sm font-medium">
                   {t('labs.exerciseNumber', { n: i + 1 })} · {e.title}
                 </span>
+                <ExerciseFile classId={classId} lab={lab} exercise={e} editable={editable} />
                 {!editable && e.body_md !== '' && (
                   <div data-testid={`lab-exercise-${e.id}-body`} className="basis-full">
                     <Suspense fallback={<SkeletonText testId={`lab-exercise-${e.id}-body-loading`} lines={2} />}>
@@ -350,5 +358,129 @@ function ExerciseForm({ classId, lab, exercise, onDone }: { classId: string; lab
         </Button>
       </div>
     </form>
+  )
+}
+
+/** A file picker that uploads on choice (testId: the input; `-field` its label). */
+function PickFile({ testId, label, disabled, onPick }: { testId: string; label: string; disabled?: boolean; onPick: (f: File) => void }) {
+  return (
+    <label data-testid={`${testId}-field`} className="flex flex-col gap-1.5 text-sm font-medium">
+      {label}
+      <input
+        data-testid={testId}
+        type="file"
+        disabled={disabled}
+        className="h-10 w-full rounded-lg border border-border-strong bg-surface px-1.5 py-1 text-sm font-normal shadow-xs file:me-3 file:h-full file:rounded-md file:border-0 file:bg-surface-muted file:px-3"
+        onChange={(e) => {
+          const f = e.target.files?.[0]
+          if (f) onPick(f)
+          e.target.value = ''
+        }}
+      />
+    </label>
+  )
+}
+
+/** A file's link (a download) and its size in the locale's units. */
+function FileLink({ testId, file }: { testId: string; file: LabFile }) {
+  const fmt = useFormat()
+  return (
+    <a data-testid={testId} href={file.url} target="_blank" rel="noreferrer" dir="auto" className="min-w-0 truncate text-sm font-medium text-accent hover:underline">
+      {file.name} <span data-testid={`${testId}-size`} className="text-xs font-normal tabular-nums text-fg-muted">({formatBytes(fmt, file.size)})</span>
+    </a>
+  )
+}
+
+// The lab's materials (M4-T01b): files added and removed while the lab is not closed.
+function Materials({ classId, lab, editable }: { classId: string; lab: Lab; editable: boolean }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const add = useMutation({ mutationFn: (file: File) => attachLabFile(qc, classId, lab.id, file) })
+  const remove = useMutation({ mutationFn: (id: string) => detachLabFile(qc, classId, lab.id, id) })
+  if (!editable && lab.files.length === 0) return null
+  return (
+    <section data-testid="lab-files" aria-labelledby="lab-files-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+      <h2 id="lab-files-title" data-testid="lab-files-title" className="text-base font-semibold">
+        {t('labs.files')}
+      </h2>
+      {lab.files.length === 0 ? (
+        <p data-testid="lab-files-empty" className="text-sm text-fg-muted">
+          {t('labs.filesEmpty')}
+        </p>
+      ) : (
+        <ul data-testid="lab-files-list" className="flex flex-col divide-y divide-border">
+          {lab.files.map((f) => (
+            <li key={f.id} data-testid={`lab-file-${f.id}`} className="flex items-center gap-2 py-2">
+              <FileLink testId={`lab-file-${f.id}-link`} file={f} />
+              {editable && (
+                <Button
+                  testId={`lab-file-${f.id}-remove`}
+                  variant="ghost"
+                  size="icon"
+                  className="ms-auto"
+                  aria-label={t('labs.fileRemove', { name: f.name })}
+                  loading={remove.isPending && remove.variables === f.id}
+                  onClick={() => {
+                    // One error shown at a time: a new attempt clears the other's.
+                    add.reset()
+                    remove.mutate(f.id)
+                  }}
+                >
+                  <Icon testId={`lab-file-${f.id}-remove-icon`} name="trash" className="size-4" />
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {editable && lab.files.length < LAB_FILES_MAX && (
+        <PickFile
+          testId="lab-files-add"
+          label={add.isPending ? t('items.uploading') : t('labs.fileAdd')}
+          disabled={add.isPending}
+          onPick={(f) => {
+            remove.reset()
+            add.mutate(f)
+          }}
+        />
+      )}
+      {(add.isError || remove.isError) && <FormError testId="lab-files-error" message={t(errorMessageKey(add.error ?? remove.error, LAB_ERRORS))} />}
+    </section>
+  )
+}
+
+// An exercise given as a file (M4-T01b): its link; a file chosen, replaced or removed while editable.
+function ExerciseFile({ classId, lab, exercise, editable }: { classId: string; lab: Lab; exercise: LabExercise; editable: boolean }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const set = useMutation({ mutationFn: (file: File | null) => setExerciseFile(qc, classId, lab.id, exercise.id, file) })
+  const id = `lab-exercise-${exercise.id}-file`
+  if (!editable && !exercise.file) return null
+  return (
+    <div data-testid={id} className="flex basis-full flex-wrap items-end gap-2">
+      {exercise.file && <FileLink testId={`${id}-link`} file={exercise.file} />}
+      {editable && (
+        <>
+          <div data-testid={`${id}-pick`} className="min-w-0 flex-1 basis-56">
+            <PickFile
+              testId={`${id}-input`}
+              label={set.isPending ? t('items.uploading') : exercise.file ? t('labs.exerciseFileReplace') : t('labs.exerciseFile')}
+              disabled={set.isPending}
+              onPick={(f) => set.mutate(f)}
+            />
+          </div>
+          {exercise.file && (
+            <Button testId={`${id}-remove`} variant="ghost" size="sm" disabled={set.isPending} onClick={() => set.mutate(null)}>
+              {t('labs.exerciseFileRemove')}
+            </Button>
+          )}
+        </>
+      )}
+      {set.isError && (
+        <div data-testid={`${id}-failed`} className="basis-full">
+          <FormError testId={`${id}-error`} message={t(errorMessageKey(set.error, LAB_ERRORS))} />
+        </div>
+      )}
+    </div>
   )
 }
