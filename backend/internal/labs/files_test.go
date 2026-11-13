@@ -58,6 +58,7 @@ func filesFixture(t *testing.T) fixture {
 	svc.Routes(reg)
 	svc.StudentRoutes(reg)
 	svc.SubmissionRoutes(reg)
+	svc.FeedbackRoutes(reg)
 	att := attendance.New(api, attendance.Config{BaseURL: "https://kourassa.test"})
 	att.Routes(reg)
 	if _, err := owner.Exec(context.Background(), `UPDATE orgs SET timezone = 'Africa/Casablanca'`); err != nil {

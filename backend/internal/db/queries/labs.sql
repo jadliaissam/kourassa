@@ -246,28 +246,36 @@ WHERE s.id = @submission_id AND s.org_id = @org_id
 ORDER BY rf.position;
 
 -- A student's submissions in a lab.
+-- With each one's feedback (M4-T05; null columns: none).
 -- name: MySubmissions :many
-SELECT id, exercise_id, rev, text_md, updated_at FROM lab_submissions
-WHERE lab_id = @lab_id AND member_id = @member_id AND org_id = @org_id;
+SELECT s.id, s.exercise_id, s.rev, s.text_md, s.updated_at,
+       fb.status AS feedback_status, fb.comment AS feedback_comment, fb.rev AS feedback_rev, fb.updated_at AS feedback_at
+FROM lab_submissions s
+LEFT JOIN lab_feedback fb ON fb.submission_id = s.id AND fb.org_id = s.org_id
+WHERE s.lab_id = @lab_id AND s.member_id = @member_id AND s.org_id = @org_id;
 
 -- The professor's view (M4-T02b; the grid's cells, M4-T04): every
 -- submission of a lab, with its student.
 -- name: LabSubmissions :many
 SELECT s.id, s.exercise_id, s.member_id, acc.display_name AS name, s.rev, s.updated_at,
        (SELECT count(*) FROM lab_revisions r JOIN lab_revision_files rf ON rf.revision_id = r.id AND rf.org_id = r.org_id
-        WHERE r.submission_id = s.id AND r.rev = s.rev AND r.org_id = @org_id)::integer AS files
+        WHERE r.submission_id = s.id AND r.rev = s.rev AND r.org_id = @org_id)::integer AS files,
+       fb.status AS feedback_status, fb.rev AS feedback_rev
 FROM lab_submissions s
 JOIN class_members m ON m.id = s.member_id AND m.org_id = s.org_id
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+LEFT JOIN lab_feedback fb ON fb.submission_id = s.id AND fb.org_id = s.org_id
 WHERE s.lab_id = @lab_id AND s.org_id = @org_id
 ORDER BY lower(acc.display_name), s.member_id, s.exercise_id
 LIMIT 20000;
 
 -- name: GetLabSubmission :one
-SELECT s.id, s.exercise_id, s.member_id, acc.display_name AS name, s.rev, s.text_md, s.updated_at
+SELECT s.id, s.exercise_id, s.member_id, acc.display_name AS name, s.rev, s.text_md, s.updated_at,
+       fb.status AS feedback_status, fb.comment AS feedback_comment, fb.rev AS feedback_rev, fb.updated_at AS feedback_at
 FROM lab_submissions s
 JOIN class_members m ON m.id = s.member_id AND m.org_id = s.org_id
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+LEFT JOIN lab_feedback fb ON fb.submission_id = s.id AND fb.org_id = s.org_id
 WHERE s.id = @id AND s.lab_id = @lab_id AND s.org_id = @org_id;
 
 -- name: SubmissionRevisions :many
@@ -313,3 +321,30 @@ WHERE l.id = @lab_id AND l.org_id = @org_id
     SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id))
 ORDER BY lower(acc.display_name), m.id
 LIMIT 2000;
+
+-- Quick feedback (M4-T05).
+
+-- A submission under its row lock (a student's save takes the same lock:
+-- the feedback and a new revision are ordered), with its student's account
+-- and whether they are told (an active member of an account not disabled:
+-- not a removed or pending member, nor a deleted student's "former" one).
+-- name: LockLabSubmission :one
+SELECT s.id, s.exercise_id, s.member_id, s.rev, m.account_id,
+       (m.status = 'active' AND acc.status <> 'disabled')::boolean AS notify
+FROM lab_submissions s
+JOIN class_members m ON m.id = s.member_id AND m.org_id = s.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE s.id = @id AND s.lab_id = @lab_id AND s.org_id = @org_id
+FOR UPDATE OF s;
+
+-- name: GetLabFeedback :one
+SELECT status, comment, rev FROM lab_feedback WHERE submission_id = @submission_id AND org_id = @org_id;
+
+-- name: SetLabFeedback :exec
+INSERT INTO lab_feedback (submission_id, org_id, class_id, status, comment, rev, given_by)
+VALUES (@submission_id, @org_id, @class_id, @status, @comment, @rev, @given_by)
+ON CONFLICT (submission_id) DO UPDATE SET status = EXCLUDED.status, comment = EXCLUDED.comment, rev = EXCLUDED.rev,
+  given_by = EXCLUDED.given_by, updated_at = now();
+
+-- name: DeleteLabFeedback :execrows
+DELETE FROM lab_feedback WHERE submission_id = @submission_id AND org_id = @org_id;

@@ -5,7 +5,8 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api, isApiError } from '../api/client'
 import { uploadFile } from '../api/files'
-import type { LabFile } from '../workspace/labs-api'
+import { events } from '../realtime/registry'
+import type { LabFeedback, LabFile } from '../workspace/labs-api'
 
 export interface MyLabSummary {
   id: string
@@ -24,6 +25,8 @@ export interface LabAnswer {
   text_md: string
   files: LabFile[]
   updated_at: string
+  /** The professor's quick feedback (M4-T05); null or absent: none. Cleared once a newer revision was saved. */
+  feedback?: LabFeedback | null
 }
 
 export interface MyLabExercise {
@@ -100,3 +103,12 @@ export async function saveAnswer(qc: QueryClient, classId: string, labId: string
   }
 }
 
+// Live (M4-T05): the professor marked one of the student's answers (or
+// removed the mark): a stored event on their user: topic, ids and the
+// status only ({class_id, lab_id, exercise_id, submission_id, status}); the
+// lab is read again for the mark and its comment.
+const offFeedback = events.on('lab.feedback', (event, queryClient) => {
+  const e = event.data as { class_id?: string; lab_id?: string } | undefined
+  void queryClient.invalidateQueries({ queryKey: e?.class_id && e.lab_id ? ['me', 'lab', e.class_id, e.lab_id] : ['me', 'lab'] })
+})
+import.meta.hot?.dispose(offFeedback)

@@ -3,11 +3,11 @@
 // read over REST (labSubmissionsQuery); the professor's socket attaches to
 // the lab's staff channel (lab.grid_watch) and each change comes ids only:
 // lab.submission_updated fills one cell, lab.exercise_released one column, lab.state_changed
-// reads the lab again. A reconnect attaches again and reads the grid again.
+// reads the lab again, lab.feedback_set (M4-T05) sets one cell's mark. A reconnect attaches again and reads the grid again.
 import type { QueryClient } from '@tanstack/react-query'
 import { events, type SocketEvent } from '../realtime/registry'
 import type { SocketClient } from '../realtime/socket'
-import type { Lab, LabExercise, LabGrid, LabSubmissionSummary } from './labs-api'
+import { patchMark, type Lab, type LabExercise, type LabFeedbackStatus, type LabGrid, type LabSubmissionSummary } from './labs-api'
 
 /** lab.submission_updated: a student's save made a new revision. */
 export interface SubmissionPush {
@@ -161,5 +161,34 @@ function onState(event: SocketEvent, qc: QueryClient) {
   void qc.invalidateQueries({ predicate: (q) => isLab(q.queryKey, labId) || (q.queryKey[0] === 'classes' && q.queryKey[1] === 'labs') })
 }
 
-const offs = [events.on('lab.submission_updated', onSubmission), events.on('lab.exercise_released', onReleased), events.on('lab.state_changed', onState)]
+/** lab.feedback_set (M4-T05): the owner marked an answer (status none: the mark was removed), on revision rev. */
+export interface FeedbackPush {
+  lab_id: string
+  exercise_id: string
+  member_id: string
+  submission_id: string
+  status: LabFeedbackStatus | 'none'
+  rev: number
+}
+
+function onFeedback(event: SocketEvent, qc: QueryClient) {
+  const labId = labOf(event.topic)
+  const e = event.data as FeedbackPush | undefined
+  if (!labId || !e || e.lab_id !== labId) return
+  const mark = e.status === 'none' ? null : { status: e.status, rev: e.rev }
+  for (const q of qc.getQueryCache().findAll({ predicate: (q) => isGrid(q.queryKey, labId) })) {
+    const grid = q.state.data as LabGrid | undefined
+    if (q.state.fetchStatus === 'fetching') readAgain(qc, q.queryKey)
+    if (grid) qc.setQueryData(q.queryKey, patchMark(grid, e.submission_id, mark))
+  }
+  // An answer open on screen (another tab of the owner's) shows the mark.
+  void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'classes' && q.queryKey[1] === 'lab-submission' && q.queryKey[4] === e.submission_id })
+}
+
+const offs = [
+  events.on('lab.submission_updated', onSubmission),
+  events.on('lab.exercise_released', onReleased),
+  events.on('lab.state_changed', onState),
+  events.on('lab.feedback_set', onFeedback),
+]
 import.meta.hot?.dispose(() => offs.forEach((off) => off()))

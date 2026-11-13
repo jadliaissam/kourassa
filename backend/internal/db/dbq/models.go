@@ -483,6 +483,18 @@ type LabExercise struct {
 	FileID     *uuid.UUID
 }
 
+type LabFeedback struct {
+	SubmissionID uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	Status       string
+	Comment      string
+	Rev          int32
+	GivenBy      uuid.UUID
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
 type LabFile struct {
 	LabID     uuid.UUID
 	FileID    uuid.UUID
