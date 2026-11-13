@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jadliaissam/kourassa/backend/internal/attendance"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
@@ -29,6 +30,9 @@ type fixture struct {
 	owner *pgxpool.Pool
 	w     *authztest.World
 	svc   *labs.Service
+	// att is the attendance service (filesFixture only): a session's close
+	// closes its live labs (M4-T03).
+	att *attendance.Service
 }
 
 func newFixture(t *testing.T) fixture {

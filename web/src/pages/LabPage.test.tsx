@@ -6,7 +6,8 @@ import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/t
 import type { Lab, LabSettings } from '../workspace/labs-api'
 
 // The labs (M4-T01a): a lab created from the TP tab (a normal one, or a
-// live one on a session), its text and dates, its exercises, its states.
+// live one on a session), its text and dates, its exercises, its states; a
+// live lab's exercises released one by one (M4-T03).
 
 const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
 const CLASS = {
@@ -19,7 +20,7 @@ const SESSION = {
   late_after_minutes: 10, closed_at: null, present: 0, late: 0, absent: 0, excused: 0,
 }
 
-function backend({ archived = false } = {}) {
+function backend({ archived = false, releaseError = '' } = {}) {
   let lab: Lab | null = null
   const sent: { method: string; path: string; body: unknown }[] = []
   const summary = (l: Lab) => ({ ...l, exercises: l.exercises_list.length })
@@ -95,6 +96,12 @@ function backend({ archived = false } = {}) {
               { rev: 1, text_md: 'SELECT * FROM t;', files: [], created_at: '2026-12-01T09:50:00Z' },
             ] },
           }),
+        'POST /app/classes/k/labs/l1/exercises/*/release': (_init, url) => {
+          const eid = url.pathname.split('/')[7]!
+          if (releaseError) return apiError(409, releaseError)
+          sent.push({ method: 'POST', path: 'release', body: eid })
+          return store({ ...lab!, exercises_list: lab!.exercises_list.map((e) => (e.id === eid ? { ...e, released_at: e.released_at ?? '2026-12-01T09:10:00Z' } : e)) })
+        },
         'POST /app/classes/k/labs/l1/open': () => store({ ...lab!, state: 'open' }),
         'POST /app/classes/k/labs/l1/close': () => store({ ...lab!, state: 'closed' }),
         'DELETE /app/classes/k/labs/l1': () => {
@@ -223,4 +230,46 @@ test('an archived class: no new lab, the editor read only', async () => {
   expect(screen.queryByTestId('lab-close')).not.toBeInTheDocument()
   expect(screen.queryByTestId('lab-save')).not.toBeInTheDocument()
   expect(screen.queryByTestId('lab-exercise-e1-edit')).not.toBeInTheDocument()
+})
+
+test('a live lab: each exercise released one by one; a normal lab has no release', async () => {
+  const b = backend()
+  const ex = (id: string, released: string | null) => ({ id, position: id === 'e1' ? 0 : 1, title: `Ex ${id}`, body_md: '', file: null, released_at: released, updated_at: '' })
+  b.set({ id: 'l1', kind: 'live', title: 'TP Jointures', state: 'open', session_id: 's9', session_status: 'open', session_at: SESSION.planned_for, opens_at: null, closes_at: null,
+    exercises: 2, updated_at: '', body_md: '', created_at: '', files: [], exercises_list: [ex('e1', '2026-12-01T09:05:00Z'), ex('e2', null)] })
+  const r = renderApp('/workspace/org-a/classes/k/labs/l1')
+  expect(await screen.findByTestId('lab-exercises-release-hint')).toBeInTheDocument()
+  expect(screen.getByTestId('lab-exercise-e1-released')).toHaveTextContent('Diffusé le')
+  expect(screen.queryByTestId('lab-exercise-e1-release')).not.toBeInTheDocument()
+  expect(screen.getByTestId('lab-exercise-e2-released')).toHaveTextContent('Non diffusé')
+  expectEveryElementHasTestId(r.container)
+  expectNoDuplicateTestIds(r.container)
+  fireEvent.click(screen.getByTestId('lab-exercise-e2-release'))
+  await waitFor(() => expect(screen.getByTestId('lab-exercise-e2-released')).toHaveTextContent('Diffusé le'))
+  expect(b.sent.filter((s) => s.path === 'release').map((s) => s.body)).toEqual(['e2'])
+  expect(screen.queryByTestId('lab-exercise-e2-release')).not.toBeInTheDocument()
+})
+
+test('a closed live lab shows the released state without a release button', async () => {
+  const b = backend()
+  b.set({ id: 'l1', kind: 'live', title: 'TP Jointures', state: 'closed', session_id: 's9', session_status: 'closed', session_at: SESSION.planned_for, opens_at: null, closes_at: null,
+    exercises: 1, updated_at: '', body_md: '', created_at: '', files: [], exercises_list: [{ id: 'e1', position: 0, title: 'Ex', body_md: '', file: null, released_at: null, updated_at: '' }] })
+  renderApp('/workspace/org-a/classes/k/labs/l1')
+  expect(await screen.findByTestId('lab-exercise-e1-released')).toHaveTextContent('Non diffusé')
+  expect(screen.queryByTestId('lab-exercise-e1-release')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('lab-exercises-release-hint')).not.toBeInTheDocument()
+})
+
+test('a release refused shows the error', async () => {
+  const b = backend({ releaseError: 'lab_closed' })
+  b.set({ id: 'l1', kind: 'live', title: 'TP', state: 'open', session_id: 's9', session_status: 'open', session_at: SESSION.planned_for, opens_at: null, closes_at: null,
+    exercises: 1, updated_at: '', body_md: '', created_at: '', files: [], exercises_list: [{ id: 'e1', position: 0, title: 'Ex', body_md: '', file: null, released_at: null, updated_at: '' }] })
+  renderApp('/workspace/org-a/classes/k/labs/l1')
+  const button = await screen.findByTestId('lab-exercise-e1-release')
+  // Closed meanwhile by the session's close: the refusal reads the lab again.
+  b.set({ id: 'l1', kind: 'live', title: 'TP', state: 'closed', session_id: 's9', session_status: 'closed', session_at: SESSION.planned_for, opens_at: null, closes_at: null,
+    exercises: 1, updated_at: '', body_md: '', created_at: '', files: [], exercises_list: [{ id: 'e1', position: 0, title: 'Ex', body_md: '', file: null, released_at: null, updated_at: '' }] })
+  fireEvent.click(button)
+  expect(await screen.findByTestId('lab-exercises-error')).toHaveTextContent('Ce TP est clos')
+  await waitFor(() => expect(screen.queryByTestId('lab-exercise-e1-release')).not.toBeInTheDocument())
 })

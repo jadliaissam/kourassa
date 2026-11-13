@@ -82,6 +82,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PUT "+base+"/{lid}/exercises/order", authz.Professor, s.run(authz.Update, s.orderExercises))
 	reg.Handle("PUT "+base+"/{lid}/exercises/{eid}", authz.Professor, s.run(authz.Update, s.updateExercise))
 	reg.Handle("DELETE "+base+"/{lid}/exercises/{eid}", authz.Professor, s.run(authz.Delete, s.deleteExercise))
+	reg.Handle("POST "+base+"/{lid}/exercises/{eid}/release", authz.Professor, s.run(authz.Update, s.releaseExercise))
 	// Files (M4-T01b): the checks need the bucket, outside the transaction.
 	reg.Handle("POST "+base+"/{lid}/files", authz.Professor, s.attachFile)
 	reg.Handle("DELETE "+base+"/{lid}/files/{fid}", authz.Professor, s.run(authz.Update, s.detachFile))
@@ -346,10 +347,25 @@ func (s *Service) locked(r *http.Request, a auth.Actor, q *dbq.Queries) (dbq.Cla
 	if err != nil {
 		return c, dbq.GetLabRow{}, err
 	}
-	if _, err := q.LockLab(r.Context(), dbq.LockLabParams{ID: id, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+	ctx := r.Context()
+	// A live lab's session first, under a shared lock (M4-T03): the
+	// session's close takes the session, then closes its labs; taking them
+	// in the same order, an opening and that close wait for each other, and
+	// an opening sees the session's state as committed. The class's lock
+	// keeps the lab's session the same meanwhile.
+	pre, err := q.GetLab(ctx, dbq.GetLabParams{ID: id, ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return c, pre, noRows(err)
+	}
+	if pre.SessionID != nil {
+		if _, err := q.ShareLockSession(ctx, dbq.ShareLockSessionParams{ID: *pre.SessionID, OrgID: c.OrgID}); err != nil {
+			return c, pre, err
+		}
+	}
+	if _, err := q.LockLab(ctx, dbq.LockLabParams{ID: id, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
 		return c, dbq.GetLabRow{}, noRows(err)
 	}
-	x, err := q.GetLab(r.Context(), dbq.GetLabParams{ID: id, ClassID: c.ID, OrgID: c.OrgID})
+	x, err := q.GetLab(ctx, dbq.GetLabParams{ID: id, ClassID: c.ID, OrgID: c.OrgID})
 	return c, x, noRows(err)
 }
 
@@ -882,4 +898,40 @@ func (s *Service) setExerciseFile(w http.ResponseWriter, r *http.Request) error 
 		}
 		return s.answer(w, r, q, c, x.ID, http.StatusOK)
 	})
+}
+
+// releaseExercise answers POST …/labs/{lid}/exercises/{eid}/release: {lab}.
+// A live lab's exercise is shown to its students from its release on (M4-T03),
+// once: the same again changes nothing. A draft's exercise may be released
+// before the lab opens. 409 not_live for a normal lab (all its exercises
+// show), 409 lab_closed once closed.
+func (s *Service) releaseExercise(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	c, x, err := s.locked(r, a, q)
+	if err != nil {
+		return err
+	}
+	eid, err := pathID(r, "eid")
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	if x.Kind != Live {
+		return httpx.Conflict("not_live", "a normal lab shows all its exercises")
+	}
+	if x.State == Closed {
+		return httpx.Conflict("lab_closed", "the lab is closed")
+	}
+	if _, err := q.LabExerciseOf(ctx, dbq.LabExerciseOfParams{ID: eid, LabID: x.ID, OrgID: c.OrgID}); err != nil {
+		return noRows(err)
+	}
+	n, err := q.ReleaseLabExercise(ctx, dbq.ReleaseLabExerciseParams{ID: eid, LabID: x.ID, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		if err := audit.Org(ctx, q, a, c.OrgID, "lab.exercise_released", "lab", x.ID, map[string]any{"exercise": eid}); err != nil {
+			return err
+		}
+	}
+	return s.answer(w, r, q, c, x.ID, http.StatusOK)
 }

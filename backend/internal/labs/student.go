@@ -1,9 +1,11 @@
 package labs
 
-// The student's side of labs (M4-T02a): a class's normal labs once open
-// (and after their opening), with their instructions, materials and
-// exercises; closed ones stay readable. Live labs come with M4-T03, the
-// answers with M4-T02b. The sweeper closes a normal lab at its due date.
+// The student's side of labs (M4-T02a, M4-T03): a class's normal labs once
+// open (and after their opening) and its live labs once their session has
+// opened, with their instructions, materials and exercises (a live lab's
+// once released); closed ones stay readable. The answers are M4-T02b. The
+// sweeper closes a normal lab at its due date; a live lab closes with its
+// session.
 
 import (
 	"context"
@@ -38,6 +40,7 @@ func (s *Service) StudentRoutes(reg *authz.Registry) {
 // MyLabSummary is a lab in a student's class list.
 type MyLabSummary struct {
 	ID        uuid.UUID  `json:"id"`
+	Kind      string     `json:"kind"`
 	Title     string     `json:"title"`
 	State     string     `json:"state"`
 	OpensAt   *time.Time `json:"opens_at"`
@@ -58,8 +61,13 @@ type MyExercise struct {
 
 // MyLab is a lab as a student reads it.
 type MyLab struct {
-	ID         uuid.UUID    `json:"id"`
-	Title      string       `json:"title"`
+	ID    uuid.UUID `json:"id"`
+	Kind  string    `json:"kind"`
+	Title string    `json:"title"`
+	// Present is, for a live lab, whether the student is checked in or
+	// marked present (or late) in its session: only then they answer. Null
+	// for a normal lab.
+	Present    *bool        `json:"present"`
 	BodyMD     string       `json:"body_md"`
 	State      string       `json:"state"`
 	OpensAt    *time.Time   `json:"opens_at"`
@@ -83,7 +91,7 @@ func (s *Service) myLabs(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	}
 	out := make([]MyLabSummary, 0, len(rows))
 	for _, x := range rows {
-		out = append(out, MyLabSummary{x.ID, x.Title, x.State, x.OpensAt, x.ClosesAt, x.Exercises})
+		out = append(out, MyLabSummary{x.ID, x.Kind, x.Title, x.State, x.OpensAt, x.ClosesAt, x.Exercises})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string]any{"labs": out})
@@ -113,16 +121,24 @@ func (s *Service) myLab(w http.ResponseWriter, r *http.Request, a auth.Actor, q 
 	if err != nil {
 		return err
 	}
-	member, err := q.MyActiveMember(ctx, dbq.MyActiveMemberParams{ClassID: cid, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
+	mine, err := answers(r, q, a.ActiveOrgID, id, x.MemberID)
 	if err != nil {
 		return err
 	}
-	mine, err := answers(r, q, a.ActiveOrgID, id, member)
-	if err != nil {
-		return err
+	var present *bool
+	if x.Kind == Live && x.SessionID != nil {
+		p, err := isPresent(ctx, q, a.ActiveOrgID, *x.SessionID, x.MemberID)
+		if err != nil {
+			return err
+		}
+		present = &p
 	}
 	exercises := make([]MyExercise, 0, len(ex))
 	for _, e := range ex {
+		// A live lab's exercise is never sent before its release.
+		if x.Kind == Live && e.ReleasedAt == nil {
+			continue
+		}
 		item := MyExercise{ID: e.ID, Position: e.Position, Title: e.Title, BodyMD: e.BodyMd, Answer: mine[e.ID]}
 		if e.FileID != nil && e.FileName != nil {
 			f := fileView(*e.FileID, *e.FileName, *e.FileMime, *e.FileSize)
@@ -139,7 +155,7 @@ func (s *Service) myLab(w http.ResponseWriter, r *http.Request, a auth.Actor, q 
 		materials = append(materials, fileView(f.ID, f.Name, f.Mime, f.Size))
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string]MyLab{"lab": {x.ID, x.Title, x.BodyMd, x.State, x.OpensAt, x.ClosesAt, materials, exercises, now}})
+	return httpx.JSON(w, http.StatusOK, map[string]MyLab{"lab": {x.ID, x.Kind, x.Title, present, x.BodyMd, x.State, x.OpensAt, x.ClosesAt, materials, exercises, now}})
 }
 
 // CloseDue is the sweeper task: the open normal labs past their due date
@@ -172,4 +188,16 @@ func (s *Service) CloseDue(ctx context.Context) error {
 		}
 	}
 	return first
+}
+
+// isPresent reports whether the member is checked in, marked present or
+// late in the session (a live lab's rule to answer).
+func isPresent(ctx context.Context, q *dbq.Queries, org, session, member uuid.UUID) (bool, error) {
+	st, err := q.MyPresence(ctx, dbq.MyPresenceParams{SessionID: session, MemberID: member, OrgID: org})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return st == "present" || st == "late", nil
 }

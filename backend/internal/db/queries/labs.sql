@@ -115,22 +115,33 @@ SELECT file_id FROM lab_exercises WHERE id = @id AND lab_id = @lab_id AND org_id
 -- (on the database's clock, the same for the lab and its files); never a
 -- draft, never a live lab (M4-T03).
 
+-- What a student sees (M4-T02a, M4-T03): a lab of a class they are an
+-- active member of, not a draft; a normal lab once its opening has passed,
+-- a live lab once its session has opened (of their group, when it has one).
+-- A live lab's exercises count once released.
 -- name: MyLabs :many
-SELECT l.id, l.title, l.state, l.opens_at, l.closes_at,
-       (SELECT count(*) FROM lab_exercises e WHERE e.lab_id = l.id AND e.org_id = l.org_id)::integer AS exercises
+SELECT l.id, l.kind, l.title, l.state, l.opens_at, l.closes_at,
+       (SELECT count(*) FROM lab_exercises e WHERE e.lab_id = l.id AND e.org_id = l.org_id
+          AND (l.kind = 'normal' OR e.released_at IS NOT NULL))::integer AS exercises
 FROM labs l
 JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.account_id = @account_id AND m.status = 'active'
-WHERE l.class_id = @class_id AND l.org_id = @org_id AND l.kind = 'normal' AND l.state <> 'draft'
-  AND (l.opens_at IS NULL OR l.opens_at <= now())
+WHERE l.class_id = @class_id AND l.org_id = @org_id AND l.state <> 'draft'
+  AND (l.kind = 'normal' AND (l.opens_at IS NULL OR l.opens_at <= now())
+    OR l.kind = 'live' AND EXISTS (
+        SELECT 1 FROM attendance_sessions s WHERE s.id = l.session_id AND s.org_id = l.org_id AND s.status <> 'planned'
+          AND (s.group_id IS NULL OR EXISTS (SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id))))
 ORDER BY coalesce(l.closes_at, 'infinity'::timestamptz), l.created_at DESC, l.id
 LIMIT 500;
 
 -- name: MyLab :one
-SELECT l.id, l.title, l.body_md, l.state, l.opens_at, l.closes_at
+SELECT l.id, l.kind, l.session_id, l.title, l.body_md, l.state, l.opens_at, l.closes_at, m.id AS member_id
 FROM labs l
 JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.account_id = @account_id AND m.status = 'active'
-WHERE l.id = @id AND l.class_id = @class_id AND l.org_id = @org_id AND l.kind = 'normal' AND l.state <> 'draft'
-  AND (l.opens_at IS NULL OR l.opens_at <= now());
+WHERE l.id = @id AND l.class_id = @class_id AND l.org_id = @org_id AND l.state <> 'draft'
+  AND (l.kind = 'normal' AND (l.opens_at IS NULL OR l.opens_at <= now())
+    OR l.kind = 'live' AND EXISTS (
+        SELECT 1 FROM attendance_sessions s WHERE s.id = l.session_id AND s.org_id = l.org_id AND s.status <> 'planned'
+          AND (s.group_id IS NULL OR EXISTS (SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id))));
 
 -- A lab file a student may read: a material or an exercise's file of a lab
 -- they see (MyLab's rule).
@@ -138,10 +149,14 @@ WHERE l.id = @id AND l.class_id = @class_id AND l.org_id = @org_id AND l.kind = 
 SELECT EXISTS (
   SELECT 1 FROM labs l
   JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.account_id = @account_id AND m.status = 'active'
-  WHERE l.org_id = @org_id AND l.kind = 'normal' AND l.state <> 'draft'
-    AND (l.opens_at IS NULL OR l.opens_at <= now())
+  WHERE l.org_id = @org_id AND l.state <> 'draft'
+    AND (l.kind = 'normal' AND (l.opens_at IS NULL OR l.opens_at <= now())
+      OR l.kind = 'live' AND EXISTS (
+        SELECT 1 FROM attendance_sessions s WHERE s.id = l.session_id AND s.org_id = l.org_id AND s.status <> 'planned'
+          AND (s.group_id IS NULL OR EXISTS (SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id))))
     AND (EXISTS (SELECT 1 FROM lab_files lf WHERE lf.lab_id = l.id AND lf.file_id = @file_id::uuid AND lf.org_id = l.org_id)
-      OR EXISTS (SELECT 1 FROM lab_exercises le WHERE le.lab_id = l.id AND le.file_id = @file_id::uuid AND le.org_id = l.org_id))
+      OR EXISTS (SELECT 1 FROM lab_exercises le WHERE le.lab_id = l.id AND le.file_id = @file_id::uuid AND le.org_id = l.org_id
+                   AND (l.kind = 'normal' OR le.released_at IS NOT NULL)))
 )::boolean;
 
 -- The sweeper's batch (a definer, ids only).
@@ -161,14 +176,36 @@ WHERE id = @id AND org_id = @org_id AND state = 'open' AND kind = 'normal' AND c
 SELECT id FROM class_members WHERE class_id = @class_id AND org_id = @org_id AND account_id = @account_id AND status = 'active';
 
 -- name: LabExerciseOf :one
-SELECT id FROM lab_exercises WHERE id = @id AND lab_id = @lab_id AND org_id = @org_id;
+SELECT id, released_at FROM lab_exercises WHERE id = @id AND lab_id = @lab_id AND org_id = @org_id;
+
+-- A student's attendance in a live lab's session (M4-T03): present or
+-- late lets them answer; none, absent or excused does not.
+-- name: MyPresence :one
+SELECT status FROM attendance_records WHERE session_id = @session_id AND member_id = @member_id AND org_id = @org_id;
+
+-- The professor releases an exercise of a live lab, once.
+-- name: ReleaseLabExercise :execrows
+UPDATE lab_exercises SET released_at = now(), updated_at = now()
+WHERE id = @id AND lab_id = @lab_id AND org_id = @org_id AND released_at IS NULL;
+
+-- A live lab's session under a shared lock, taken before the lab's row: the
+-- session's close (which closes its labs) and a lab's opening wait for each
+-- other in that order.
+-- name: ShareLockSession :one
+SELECT status FROM attendance_sessions WHERE id = @id AND org_id = @org_id FOR SHARE;
+
+-- A session's close closes its open live labs, in its transaction (M4-T03).
+-- name: CloseSessionLabs :many
+UPDATE labs SET state = 'closed', updated_at = now()
+WHERE session_id = @session_id AND org_id = @org_id AND kind = 'live' AND state = 'open'
+RETURNING id;
 
 -- What a student's save rests on (M4-T02b): the lab under a shared lock
 -- (saves run side by side; a close by the professor or the sweeper waits
 -- for them, or is seen), the class's and org's read-only state and the
 -- owner's status.
 -- name: SaveContext :one
-SELECT l.state, l.closes_at,
+SELECT l.kind, l.session_id, l.state, l.closes_at,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN acc.status <> 'active' THEN acc.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status
 FROM labs l

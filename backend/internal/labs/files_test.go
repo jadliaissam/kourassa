@@ -13,6 +13,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/jadliaissam/kourassa/backend/internal/attendance"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
@@ -57,10 +58,12 @@ func filesFixture(t *testing.T) fixture {
 	svc.Routes(reg)
 	svc.StudentRoutes(reg)
 	svc.SubmissionRoutes(reg)
+	att := attendance.New(api, attendance.Config{BaseURL: "https://kourassa.test"})
+	att.Routes(reg)
 	if _, err := owner.Exec(context.Background(), `UPDATE orgs SET timezone = 'Africa/Casablanca'`); err != nil {
 		t.Fatal(err)
 	}
-	return fixture{h: mux, owner: owner, w: authztest.NewWorld(t, authn, owner), svc: svc}
+	return fixture{h: mux, owner: owner, w: authztest.NewWorld(t, authn, owner), svc: svc, att: att}
 }
 
 // upload signs a lab file as c and sends its bytes; it returns the file id.

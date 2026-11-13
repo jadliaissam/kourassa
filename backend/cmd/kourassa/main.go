@@ -355,4 +355,3 @@ func staleCasablanca() bool {
 	_, off := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC).In(l).Zone()
 	return off != 0
 }
-

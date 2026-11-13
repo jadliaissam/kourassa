@@ -119,6 +119,10 @@ export const deleteExercise = async (qc: QueryClient, classId: string, labId: st
 export const orderExercises = async (qc: QueryClient, classId: string, labId: string, ids: string[]) =>
   stored(qc, classId, (await api.put<{ lab: Lab }>(`${one(classId, labId)}/exercises/order`, { ids })).lab)
 
+/** Releases a live lab's exercise to its students (M4-T03); once, the same again changes nothing. */
+export const releaseExercise = async (qc: QueryClient, classId: string, labId: string, exerciseId: string) =>
+  stored(qc, classId, (await api.post<{ lab: Lab }>(`${one(classId, labId)}/exercises/${encodeURIComponent(exerciseId)}/release`, {})).lab)
+
 /** Uploads file (a lab file of the active org) and adds it to the lab's materials. */
 export async function attachLabFile(qc: QueryClient, classId: string, labId: string, file: File) {
   const f = await uploadFile({ purpose: 'lab_file', file })
@@ -149,6 +153,7 @@ export const LAB_ERRORS: Partial<Record<string, MessageKey>> = {
   upload_mismatch: 'labs.error.file',
   too_many_files: 'labs.error.tooManyFiles',
   lab_past_due: 'labs.error.pastDue',
+  not_live: 'labs.error.notLive',
   file_too_large: 'items.error.fileTooLarge',
   type_not_allowed: 'items.error.fileType',
 }

@@ -178,10 +178,21 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request) error {
 		if lab.State != Open || (lab.ClosesAt != nil && !lab.ClosesAt.After(s.now())) {
 			return httpx.Conflict("lab_closed", "the lab is closed")
 		}
-		if _, err := q.LabExerciseOf(ctx, dbq.LabExerciseOfParams{ID: eid, LabID: lid, OrgID: a.ActiveOrgID}); errors.Is(err, pgx.ErrNoRows) {
+		ex, err := q.LabExerciseOf(ctx, dbq.LabExerciseOfParams{ID: eid, LabID: lid, OrgID: a.ActiveOrgID})
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && lab.Kind == Live && ex.ReleasedAt == nil) {
+			// Another lab's, or a live lab's exercise not released yet.
 			return httpx.NotFound("not_found")
 		} else if err != nil {
 			return err
+		}
+		// A live lab: only a student checked in, marked present or late in
+		// its session answers (M4-T03).
+		if lab.Kind == Live && lab.SessionID != nil {
+			if ok, err := isPresent(ctx, q, a.ActiveOrgID, *lab.SessionID, member); err != nil {
+				return err
+			} else if !ok {
+				return httpx.Forbidden("not_present")
+			}
 		}
 		cur, err := q.LockSubmission(ctx, dbq.LockSubmissionParams{ExerciseID: eid, MemberID: member, OrgID: a.ActiveOrgID})
 		exists := err == nil

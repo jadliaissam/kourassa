@@ -6,12 +6,13 @@ import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 
 // A student's labs (M4-T02a): the class page's "TP" card, a lab's page with
-// its instructions, documents and exercises, a closed lab, a lab not shown.
+// its instructions, documents and exercises, a closed lab, a lab not shown;
+// a live lab (M4-T03) and the presence rule.
 
 const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amina@etu.test', display_name: 'Amina', active_org_id: 'org-a', email_verified: true }
 const CLASS = { member_id: 'm1', class_id: 'k1', title: 'L3 Info', professor_name: 'Nadia Prof', status: 'active', joined_at: '', groups: [], read_only: false }
 const LAB: MyLab = {
-  id: 'l1', title: 'TP Index', body_md: '# Consignes\n\nCréez un index.', state: 'open', opens_at: null, closes_at: '2026-12-08T17:00:00Z',
+  id: 'l1', kind: 'normal', present: null, title: 'TP Index', body_md: '# Consignes\n\nCréez un index.', state: 'open', opens_at: null, closes_at: '2026-12-08T17:00:00Z',
   files: [{ id: 'f1', name: 'sujet.pdf', mime: 'application/pdf', size: 2_000_000, url: '/app/files/f1' }],
   exercises: [
     { id: 'e1', position: 0, title: 'Créer la table', body_md: 'Écrivez le CREATE TABLE.', file: null, answer: null },
@@ -34,7 +35,7 @@ function backend(lab: MyLab | null = LAB) {
       'GET /app/me/classes/k1/justifications': () => json(200, { records: [] }),
       'GET /app/me/classes/k1/grades': () => json(200, { rules: {}, categories: [], columns: [], final_ready: false, final: null, passed: null, server_time: '' }),
       'GET /app/me/classes/k1/labs': () =>
-        json(200, { labs: lab ? [{ id: lab.id, title: lab.title, state: lab.state, opens_at: null, closes_at: lab.closes_at, exercises: lab.exercises.length }] : [] }),
+        json(200, { labs: lab ? [{ id: lab.id, kind: lab.kind, title: lab.title, state: lab.state, opens_at: null, closes_at: lab.closes_at, exercises: lab.exercises.length }] : [] }),
       'GET /app/me/classes/k1/labs/l1': () => (lab ? json(200, { lab }) : apiError(404, 'not_found')),
     },
   })
@@ -95,7 +96,6 @@ test('the list failing shows an error in place of the card', async () => {
   renderApp('/home/classes/k1')
   expect(await screen.findByTestId('student-labs-error')).toBeInTheDocument()
 })
-
 
 test('an answer: text saved, a file added, then a save from an older revision shows the stored answer', async () => {
   let lab: MyLab = LAB
@@ -190,4 +190,79 @@ test('a file over 10 MB is refused before any upload', async () => {
   Object.defineProperty(big, 'size', { value: 11 * 1024 * 1024 })
   fireEvent.change(await screen.findByTestId('student-lab-exercise-e1-answer-add'), { target: { files: [big] } })
   expect(await screen.findByTestId('student-lab-exercise-e1-answer-too-large')).toHaveTextContent('10 Mo')
+})
+
+const LIVE: MyLab = { ...LAB, kind: 'live', present: true, closes_at: null, exercises: [LAB.exercises[0]!] }
+
+test('a live lab: listed as live; a present student answers the released exercises', async () => {
+  backend(LIVE)
+  const r = renderApp('/home/classes/k1')
+  expect(await screen.findByTestId('student-lab-l1-kind')).toHaveTextContent('En direct')
+  expect(screen.getByTestId('student-lab-l1-meta')).toHaveTextContent('1 exercice')
+  fireEvent.click(screen.getByTestId('student-lab-l1-open'))
+  expect(await screen.findByTestId('student-lab-exercise-e1-answer-save')).toBeInTheDocument()
+  expect(screen.queryByTestId('student-lab-exercise-e2')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('student-lab-not-present')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('student-lab-waiting')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(r.container)
+  expectNoDuplicateTestIds(r.container)
+})
+
+test('a live lab numbers an exercise by its place in the lab, released or not', async () => {
+  backend({ ...LIVE, exercises: [{ ...LAB.exercises[0]!, position: 2 }] })
+  renderApp('/home/classes/k1/labs/l1')
+  expect(await screen.findByTestId('student-lab-exercise-e1-title')).toHaveTextContent('Exercice 3')
+})
+
+test('a live lab without a released exercise says they come during the session', async () => {
+  backend({ ...LIVE, exercises: [] })
+  renderApp('/home/classes/k1/labs/l1')
+  expect(await screen.findByTestId('student-lab-waiting')).toHaveTextContent('au fil de la séance')
+})
+
+test('a student not present in the session reads the live lab without an answer form', async () => {
+  backend({ ...LIVE, present: false })
+  const r = renderApp('/home/classes/k1/labs/l1')
+  expect(await screen.findByTestId('student-lab-not-present')).toHaveTextContent('pas noté présent')
+  expect(screen.getByTestId('student-lab-exercise-e1-title')).toHaveTextContent('Créer la table')
+  expect(screen.getByTestId('student-lab-exercise-e1-answer-none')).toBeInTheDocument()
+  expect(screen.queryByTestId('student-lab-exercise-e1-answer-save')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(r.container)
+  expectNoDuplicateTestIds(r.container)
+})
+
+test('a save refused as not present says so, and the lab read again hides the form', async () => {
+  let lab: MyLab = LIVE
+  fakeApi({
+    account: STUDENT,
+    routes: {
+      'GET /app/me/classes/k1': () => json(200, { class: CLASS }),
+      'GET /app/me/classes/k1/labs/l1': () => json(200, { lab }),
+      'PUT /app/me/classes/k1/labs/l1/exercises/e1/submission': () => {
+        // The professor corrected the record to absent meanwhile.
+        lab = { ...LIVE, present: false }
+        return apiError(403, 'not_present')
+      },
+    },
+  })
+  renderApp('/home/classes/k1/labs/l1')
+  fireEvent.change(await screen.findByTestId('student-lab-exercise-e1-answer-text'), { target: { value: 'SELECT 1;' } })
+  fireEvent.click(screen.getByTestId('student-lab-exercise-e1-answer-save'))
+  expect(await screen.findByTestId('student-lab-not-present')).toBeInTheDocument()
+  expect(screen.queryByTestId('student-lab-exercise-e1-answer-save')).not.toBeInTheDocument()
+})
+
+test('a save refused as not present shows its own message while the form stays', async () => {
+  fakeApi({
+    account: STUDENT,
+    routes: {
+      'GET /app/me/classes/k1': () => json(200, { class: CLASS }),
+      'GET /app/me/classes/k1/labs/l1': () => json(200, { lab: LIVE }),
+      'PUT /app/me/classes/k1/labs/l1/exercises/e1/submission': () => apiError(403, 'not_present'),
+    },
+  })
+  renderApp('/home/classes/k1/labs/l1')
+  fireEvent.change(await screen.findByTestId('student-lab-exercise-e1-answer-text'), { target: { value: 'SELECT 1;' } })
+  fireEvent.click(screen.getByTestId('student-lab-exercise-e1-answer-save'))
+  expect(await screen.findByTestId('student-lab-exercise-e1-answer-error')).toHaveTextContent('pas noté présent')
 })
