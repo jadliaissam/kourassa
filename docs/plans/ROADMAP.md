@@ -1040,6 +1040,14 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept: stats never expose another student's identity; the hidden-below-5 test passes.
 - **Done locally 2026-11-13** (rule 11). Spec `docs/specs/gradebook.md` (Student grades), `docs/specs/class-members.md`. No migration. Decisions: one engine (the professor's gradebook reduced to the student's line); published columns only; a category's average and the final only once every column behind them is published; the class's numbers are a count, mean, median (two decimals) and four buckets, null under 5 counted grades, never a minimum, a maximum, a name or an id. Reviewed by a separate agent (nothing blocking; one should-fix applied: the mean and median are rounded to two decimals). Open risks, for the owner: two reads around one more grade still give about that grade away; a missing cell (a 0) counts toward the five; a draft column added to a category, a rattrapage included, takes the average and the final back from every student until published; each student read computes the class's whole gradebook (a publication to a large class: for M3-T20's load test). Checked: lint, backend and web suites, `gradebook` and `students` e2e specs locally.
 
+**M3-T22 Gradebook export (CSV)** (Round 104, decided under the owner's delegation) · Depends: T13, T14
+- Scope: `GET /app/classes/{id}/gradebook/export` (the class's owner): one CSV of the gradebook as the professor sees it (students, every column with its grades on 20 and in points, category averages, the final), drafts included and marked; UTF-8 with a BOM, formulas neutralized; audited `gradebook.exported`. A button on the gradebook; the purge email names it.
+- Accept: the CSV equals the grid (the engine's numbers), another professor's class `404`, a student `403`, audited.
+
+**M3-T23 Class stats: five graded cells** (Round 104) · Depends: T17
+- Scope: a column's class numbers show only once at least five cells are graded (missing zeros still count in the mean, median and buckets then).
+- Accept: one graded student and four missing see no numbers; five graded and one missing see numbers over six cells.
+
 **M3-T18 Apogee CSV export**: removed from M3 by the owner (2026-11-12). Not built and not scheduled in a milestone; the task numbers after it are kept. The Apogee/CNE ID on student profiles and the roster matching stay.
 
 **M3-T19 Data rights, deactivation, purge, audit review** (M3-T06: clear attempts' `device_log` on a student's deletion) · Depends: T17, M1-T23
