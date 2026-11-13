@@ -136,7 +136,8 @@ type world struct {
 	start                       string // the student's start route
 }
 
-func (f fixture) world(t *testing.T, shuffle bool) world {
+// extra questions (kind, prompt, data; an empty key) join the quiz after the four.
+func (f fixture) world(t *testing.T, shuffle bool, extra ...[3]string) world {
 	t.Helper()
 	ctx := context.Background()
 	q := dbq.New(f.owner)
@@ -158,6 +159,9 @@ func (f fixture) world(t *testing.T, shuffle bool) world {
 		question("multiple", "Tris stables ?", `{"choices":[{"id":"a","text":"Fusion"},{"id":"b","text":"Rapide"},{"id":"c","text":"Insertion"}],"partial_credit":true}`, `{"correct":["a","c"]}`),
 		question("true_false", "Un tas est complet.", `{}`, `{"value":true}`),
 		question("word_bag", "Le tri [[1]] est en O(n [[2]] n).", `{"blanks":2,"words":[{"id":"w1","text":"bulles"},{"id":"w2","text":"fusion"},{"id":"w3","text":"log"}]}`, `{"blanks":["w2","w3"]}`),
+	}
+	for _, e := range extra {
+		qs = append(qs, question(e[0], e[1], e[2], `{"guidance":"NOTES-PROF"}`))
 	}
 	start := time.Date(2025, 9, 1, 0, 0, 0, 0, time.UTC)
 	y, err := q.CreateAcademicYear(ctx, dbq.CreateAcademicYearParams{ID: db.NewID(), OrgID: org, Label: "Y", StartsOn: start, EndsOn: start.AddDate(1, 0, -1)})

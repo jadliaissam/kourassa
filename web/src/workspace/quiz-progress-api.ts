@@ -8,7 +8,8 @@ import { api } from '../api/client'
 import { events } from '../realtime/registry'
 import type { SocketClient } from '../realtime/socket'
 
-export type ProgressState = 'not_started' | 'in_progress' | 'submitted' | 'scored'
+/** grading (M5-T01b): submitted, essay or code answers to grade. */
+export type ProgressState = 'not_started' | 'in_progress' | 'submitted' | 'grading' | 'scored'
 
 export interface ProgressRow {
   member_id: string

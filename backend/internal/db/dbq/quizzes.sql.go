@@ -345,24 +345,6 @@ func (q *Queries) GradeCategoryInUse(ctx context.Context, arg GradeCategoryInUse
 	return exists, err
 }
 
-const hasManualQuestions = `-- name: HasManualQuestions :one
-SELECT EXISTS (SELECT 1 FROM questions WHERE id = ANY($1::uuid[]) AND owner_id = $2 AND kind IN ('essay', 'code'))::boolean
-`
-
-type HasManualQuestionsParams struct {
-	QuestionIds []uuid.UUID
-	OwnerID     uuid.UUID
-}
-
-// Essay and code questions among the given (M5-T01a): they join quizzes
-// once the professor can grade them (M5-T01b).
-func (q *Queries) HasManualQuestions(ctx context.Context, arg HasManualQuestionsParams) (bool, error) {
-	row := q.db.QueryRow(ctx, hasManualQuestions, arg.QuestionIds, arg.OwnerID)
-	var column_1 bool
-	err := row.Scan(&column_1)
-	return column_1, err
-}
-
 const insertQuizItems = `-- name: InsertQuizItems :execrows
 INSERT INTO assessment_items (assessment_id, org_id, class_id, question_id, points, position)
 SELECT $1, $2, $3, q.id, p.points::numeric(6,2), (x.ord - 1)::integer

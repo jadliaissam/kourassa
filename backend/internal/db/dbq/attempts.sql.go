@@ -698,12 +698,12 @@ func (q *Queries) MyQuizOverrides(ctx context.Context, arg MyQuizOverridesParams
 
 const myQuizResults = `-- name: MyQuizResults :many
 SELECT a.id AS quiz_id, a.title, a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.grades_published_at,
-       t.attempt_no, t.score::float8 AS score, t.submitted_at,
+       t.attempt_no, t.score::float8 AS score, t.submitted_at, (t.state = 'grading')::boolean AS grading,
        (SELECT coalesce(sum(q.points), 0) FROM attempt_questions q WHERE q.attempt_id = t.id AND q.org_id = t.org_id)::float8 AS max_points
 FROM class_members m
 JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
 JOIN assessments a ON a.class_id = m.class_id AND a.org_id = m.org_id AND a.kind = 'quiz'
-JOIN attempts t ON t.assessment_id = a.id AND t.org_id = a.org_id AND t.member_id = m.id AND t.state = 'scored'
+JOIN attempts t ON t.assessment_id = a.id AND t.org_id = a.org_id AND t.member_id = m.id AND t.state IN ('scored', 'grading')
 WHERE m.class_id = $1 AND m.org_id = $2 AND m.account_id = $3 AND m.status = 'active'
 ORDER BY a.opens_at, a.id, t.attempt_no
 LIMIT 2000
@@ -724,9 +724,12 @@ type MyQuizResultsRow struct {
 	AttemptNo         int32
 	Score             float64
 	SubmittedAt       *time.Time
+	Grading           bool
 	MaxPoints         float64
 }
 
+// An attempt waiting for the professor (grading, M5-T01b) is listed too,
+// without its points (the caller counts it apart).
 // A student's results in a class (M3-T09): per quiz with a scored attempt,
 // each scored attempt's points over its own total, in order; when the quiz's
 // grades were published (M3-T16; null: a draft, no score for the student),
@@ -750,6 +753,7 @@ func (q *Queries) MyQuizResults(ctx context.Context, arg MyQuizResultsParams) ([
 			&i.AttemptNo,
 			&i.Score,
 			&i.SubmittedAt,
+			&i.Grading,
 			&i.MaxPoints,
 		); err != nil {
 			return nil, err
@@ -906,26 +910,32 @@ func (q *Queries) SaveAnswer(ctx context.Context, arg SaveAnswerParams) (int64, 
 }
 
 const scoreAttempts = `-- name: ScoreAttempts :exec
-UPDATE attempts t SET state = 'scored', submitted_at = coalesce(t.submitted_at, least($1::timestamptz, t.deadline_at)), score = x.score::numeric(7,2)
-FROM (SELECT i.id, p.score FROM unnest($3::uuid[]) WITH ORDINALITY AS i (id, ord)
-      JOIN unnest($4::float8[]) WITH ORDINALITY AS p (score, ord) ON p.ord = i.ord) AS x
+UPDATE attempts t SET state = CASE WHEN x.grading THEN 'grading' ELSE 'scored' END,
+  submitted_at = coalesce(t.submitted_at, least($1::timestamptz, t.deadline_at)), score = x.score::numeric(7,2)
+FROM (SELECT i.id, p.score, g.grading FROM unnest($3::uuid[]) WITH ORDINALITY AS i (id, ord)
+      JOIN unnest($4::float8[]) WITH ORDINALITY AS p (score, ord) ON p.ord = i.ord
+      JOIN unnest($5::boolean[]) WITH ORDINALITY AS g (grading, ord) ON g.ord = i.ord) AS x
 WHERE t.id = x.id AND t.org_id = $2 AND t.state IN ('in_progress', 'submitted')
 `
 
 type ScoreAttemptsParams struct {
-	Now    time.Time
-	OrgID  uuid.UUID
-	Ids    []uuid.UUID
-	Scores []float64
+	Now     time.Time
+	OrgID   uuid.UUID
+	Ids     []uuid.UUID
+	Scores  []float64
+	Grading []bool
 }
 
-// A scored attempt: submitted (at its deadline when it ran out) with its points.
+// A scored attempt: submitted (at its deadline when it ran out) with its
+// points; one with an essay or a code question (grading[k], M5-T01b) is
+// scored on its other questions and waits for the professor (grading).
 func (q *Queries) ScoreAttempts(ctx context.Context, arg ScoreAttemptsParams) error {
 	_, err := q.db.Exec(ctx, scoreAttempts,
 		arg.Now,
 		arg.OrgID,
 		arg.Ids,
 		arg.Scores,
+		arg.Grading,
 	)
 	return err
 }

@@ -104,9 +104,8 @@ test('a quiz is created from the tab, gets questions from the bank, cannot be pu
 
   // The bank: filtered by tag, a question added with its default points, then another.
   expect(await screen.findByTestId('quiz-bank-q-qa-text')).toHaveTextContent('Complexité du tri fusion ?')
-  // An essay joins quizzes with its grading (M5-T01b): listed, not addable.
-  expect(screen.getByTestId('quiz-bank-q-qd-manual')).toHaveTextContent('Pas encore dans les quiz')
-  expect(screen.queryByTestId('quiz-bank-q-qd-add')).not.toBeInTheDocument()
+  // An essay joins quizzes like any question (M5-T01b).
+  expect(screen.getByTestId('quiz-bank-q-qd-add')).toBeEnabled()
   fireEvent.change(screen.getByTestId('quiz-bank-tag'), { target: { value: 'Tris' } })
   await waitFor(() => expect(screen.queryByTestId('quiz-bank-q-qb')).not.toBeInTheDocument())
   fireEvent.click(screen.getByTestId('quiz-bank-q-qa-add'))

@@ -137,6 +137,11 @@ function Results({ results }: { results: QuizResult[] }) {
                   </span>
                 )}
               </div>
+            ) : r.grading > 0 && r.score === null ? (
+              // Essay or code answers to grade (M5-T01b): never a score of 0 meanwhile.
+              <Badge testId={`student-result-${r.quiz_id}-grading`} tone="warning">
+                {t('take.grading')}
+              </Badge>
             ) : r.released && r.score !== null ? (
               <span data-testid={`student-result-${r.quiz_id}-score`} dir="ltr" className="text-lg font-semibold tabular-nums">
                 {t('take.score', { score: fmt.number(r.score, { maximumFractionDigits: 2 }), scale: fmt.number(r.scale) })}

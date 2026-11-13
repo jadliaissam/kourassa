@@ -111,7 +111,7 @@ export const NUMBER_MAX = 1e12
 export const BLANKS_MAX = 20
 export const DISTRACTORS_MAX = 20
 export const WORD_MAX = 60
-export const MAX_WORDS = 5000
+export const MAX_WORDS = 1500
 export const GUIDANCE_MAX = 5000
 
 const bank = (courseId: string) => `/app/courses/${encodeURIComponent(courseId)}/questions`
