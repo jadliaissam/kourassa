@@ -97,6 +97,38 @@ func (q *Queries) CloseLabExerciseGap(ctx context.Context, arg CloseLabExerciseG
 	return err
 }
 
+const closeSessionLabs = `-- name: CloseSessionLabs :many
+UPDATE labs SET state = 'closed', updated_at = now()
+WHERE session_id = $1 AND org_id = $2 AND kind = 'live' AND state = 'open'
+RETURNING id
+`
+
+type CloseSessionLabsParams struct {
+	SessionID *uuid.UUID
+	OrgID     uuid.UUID
+}
+
+// A session's close closes its open live labs, in its transaction (M4-T03).
+func (q *Queries) CloseSessionLabs(ctx context.Context, arg CloseSessionLabsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, closeSessionLabs, arg.SessionID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const countLabExercises = `-- name: CountLabExercises :one
 SELECT count(*)::integer FROM lab_exercises WHERE lab_id = $1 AND org_id = $2
 `
@@ -439,7 +471,7 @@ func (q *Queries) LabExerciseFileID(ctx context.Context, arg LabExerciseFileIDPa
 }
 
 const labExerciseOf = `-- name: LabExerciseOf :one
-SELECT id FROM lab_exercises WHERE id = $1 AND lab_id = $2 AND org_id = $3
+SELECT id, released_at FROM lab_exercises WHERE id = $1 AND lab_id = $2 AND org_id = $3
 `
 
 type LabExerciseOfParams struct {
@@ -448,21 +480,30 @@ type LabExerciseOfParams struct {
 	OrgID uuid.UUID
 }
 
-func (q *Queries) LabExerciseOf(ctx context.Context, arg LabExerciseOfParams) (uuid.UUID, error) {
+type LabExerciseOfRow struct {
+	ID         uuid.UUID
+	ReleasedAt *time.Time
+}
+
+func (q *Queries) LabExerciseOf(ctx context.Context, arg LabExerciseOfParams) (LabExerciseOfRow, error) {
 	row := q.db.QueryRow(ctx, labExerciseOf, arg.ID, arg.LabID, arg.OrgID)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
+	var i LabExerciseOfRow
+	err := row.Scan(&i.ID, &i.ReleasedAt)
+	return i, err
 }
 
 const labFileStudentReader = `-- name: LabFileStudentReader :one
 SELECT EXISTS (
   SELECT 1 FROM labs l
   JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.account_id = $1 AND m.status = 'active'
-  WHERE l.org_id = $2 AND l.kind = 'normal' AND l.state <> 'draft'
-    AND (l.opens_at IS NULL OR l.opens_at <= now())
+  WHERE l.org_id = $2 AND l.state <> 'draft'
+    AND (l.kind = 'normal' AND (l.opens_at IS NULL OR l.opens_at <= now())
+      OR l.kind = 'live' AND EXISTS (
+        SELECT 1 FROM attendance_sessions s WHERE s.id = l.session_id AND s.org_id = l.org_id AND s.status <> 'planned'
+          AND (s.group_id IS NULL OR EXISTS (SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id))))
     AND (EXISTS (SELECT 1 FROM lab_files lf WHERE lf.lab_id = l.id AND lf.file_id = $3::uuid AND lf.org_id = l.org_id)
-      OR EXISTS (SELECT 1 FROM lab_exercises le WHERE le.lab_id = l.id AND le.file_id = $3::uuid AND le.org_id = l.org_id))
+      OR EXISTS (SELECT 1 FROM lab_exercises le WHERE le.lab_id = l.id AND le.file_id = $3::uuid AND le.org_id = l.org_id
+                   AND (l.kind = 'normal' OR le.released_at IS NOT NULL)))
 )::boolean
 `
 
@@ -847,11 +888,14 @@ func (q *Queries) MyActiveMember(ctx context.Context, arg MyActiveMemberParams) 
 }
 
 const myLab = `-- name: MyLab :one
-SELECT l.id, l.title, l.body_md, l.state, l.opens_at, l.closes_at
+SELECT l.id, l.kind, l.session_id, l.title, l.body_md, l.state, l.opens_at, l.closes_at, m.id AS member_id
 FROM labs l
 JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.account_id = $1 AND m.status = 'active'
-WHERE l.id = $2 AND l.class_id = $3 AND l.org_id = $4 AND l.kind = 'normal' AND l.state <> 'draft'
-  AND (l.opens_at IS NULL OR l.opens_at <= now())
+WHERE l.id = $2 AND l.class_id = $3 AND l.org_id = $4 AND l.state <> 'draft'
+  AND (l.kind = 'normal' AND (l.opens_at IS NULL OR l.opens_at <= now())
+    OR l.kind = 'live' AND EXISTS (
+        SELECT 1 FROM attendance_sessions s WHERE s.id = l.session_id AND s.org_id = l.org_id AND s.status <> 'planned'
+          AND (s.group_id IS NULL OR EXISTS (SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id))))
 `
 
 type MyLabParams struct {
@@ -862,12 +906,15 @@ type MyLabParams struct {
 }
 
 type MyLabRow struct {
-	ID       uuid.UUID
-	Title    string
-	BodyMd   string
-	State    string
-	OpensAt  *time.Time
-	ClosesAt *time.Time
+	ID        uuid.UUID
+	Kind      string
+	SessionID *uuid.UUID
+	Title     string
+	BodyMd    string
+	State     string
+	OpensAt   *time.Time
+	ClosesAt  *time.Time
+	MemberID  uuid.UUID
 }
 
 func (q *Queries) MyLab(ctx context.Context, arg MyLabParams) (MyLabRow, error) {
@@ -880,23 +927,30 @@ func (q *Queries) MyLab(ctx context.Context, arg MyLabParams) (MyLabRow, error) 
 	var i MyLabRow
 	err := row.Scan(
 		&i.ID,
+		&i.Kind,
+		&i.SessionID,
 		&i.Title,
 		&i.BodyMd,
 		&i.State,
 		&i.OpensAt,
 		&i.ClosesAt,
+		&i.MemberID,
 	)
 	return i, err
 }
 
 const myLabs = `-- name: MyLabs :many
 
-SELECT l.id, l.title, l.state, l.opens_at, l.closes_at,
-       (SELECT count(*) FROM lab_exercises e WHERE e.lab_id = l.id AND e.org_id = l.org_id)::integer AS exercises
+SELECT l.id, l.kind, l.title, l.state, l.opens_at, l.closes_at,
+       (SELECT count(*) FROM lab_exercises e WHERE e.lab_id = l.id AND e.org_id = l.org_id
+          AND (l.kind = 'normal' OR e.released_at IS NOT NULL))::integer AS exercises
 FROM labs l
 JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.account_id = $1 AND m.status = 'active'
-WHERE l.class_id = $2 AND l.org_id = $3 AND l.kind = 'normal' AND l.state <> 'draft'
-  AND (l.opens_at IS NULL OR l.opens_at <= now())
+WHERE l.class_id = $2 AND l.org_id = $3 AND l.state <> 'draft'
+  AND (l.kind = 'normal' AND (l.opens_at IS NULL OR l.opens_at <= now())
+    OR l.kind = 'live' AND EXISTS (
+        SELECT 1 FROM attendance_sessions s WHERE s.id = l.session_id AND s.org_id = l.org_id AND s.status <> 'planned'
+          AND (s.group_id IS NULL OR EXISTS (SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id))))
 ORDER BY coalesce(l.closes_at, 'infinity'::timestamptz), l.created_at DESC, l.id
 LIMIT 500
 `
@@ -909,6 +963,7 @@ type MyLabsParams struct {
 
 type MyLabsRow struct {
 	ID        uuid.UUID
+	Kind      string
 	Title     string
 	State     string
 	OpensAt   *time.Time
@@ -920,6 +975,10 @@ type MyLabsRow struct {
 // active member of once it is open (or closed) and its opening has passed
 // (on the database's clock, the same for the lab and its files); never a
 // draft, never a live lab (M4-T03).
+// What a student sees (M4-T02a, M4-T03): a lab of a class they are an
+// active member of, not a draft; a normal lab once its opening has passed,
+// a live lab once its session has opened (of their group, when it has one).
+// A live lab's exercises count once released.
 func (q *Queries) MyLabs(ctx context.Context, arg MyLabsParams) ([]MyLabsRow, error) {
 	rows, err := q.db.Query(ctx, myLabs, arg.AccountID, arg.ClassID, arg.OrgID)
 	if err != nil {
@@ -931,6 +990,7 @@ func (q *Queries) MyLabs(ctx context.Context, arg MyLabsParams) ([]MyLabsRow, er
 		var i MyLabsRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.Kind,
 			&i.Title,
 			&i.State,
 			&i.OpensAt,
@@ -945,6 +1005,25 @@ func (q *Queries) MyLabs(ctx context.Context, arg MyLabsParams) ([]MyLabsRow, er
 		return nil, err
 	}
 	return items, nil
+}
+
+const myPresence = `-- name: MyPresence :one
+SELECT status FROM attendance_records WHERE session_id = $1 AND member_id = $2 AND org_id = $3
+`
+
+type MyPresenceParams struct {
+	SessionID uuid.UUID
+	MemberID  uuid.UUID
+	OrgID     uuid.UUID
+}
+
+// A student's attendance in a live lab's session (M4-T03): present or
+// late lets them answer; none, absent or excused does not.
+func (q *Queries) MyPresence(ctx context.Context, arg MyPresenceParams) (string, error) {
+	row := q.db.QueryRow(ctx, myPresence, arg.SessionID, arg.MemberID, arg.OrgID)
+	var status string
+	err := row.Scan(&status)
+	return status, err
 }
 
 const mySubmissions = `-- name: MySubmissions :many
@@ -991,6 +1070,26 @@ func (q *Queries) MySubmissions(ctx context.Context, arg MySubmissionsParams) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const releaseLabExercise = `-- name: ReleaseLabExercise :execrows
+UPDATE lab_exercises SET released_at = now(), updated_at = now()
+WHERE id = $1 AND lab_id = $2 AND org_id = $3 AND released_at IS NULL
+`
+
+type ReleaseLabExerciseParams struct {
+	ID    uuid.UUID
+	LabID uuid.UUID
+	OrgID uuid.UUID
+}
+
+// The professor releases an exercise of a live lab, once.
+func (q *Queries) ReleaseLabExercise(ctx context.Context, arg ReleaseLabExerciseParams) (int64, error) {
+	result, err := q.db.Exec(ctx, releaseLabExercise, arg.ID, arg.LabID, arg.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const removeLabFile = `-- name: RemoveLabFile :execrows
@@ -1059,7 +1158,7 @@ func (q *Queries) RevisionFiles(ctx context.Context, arg RevisionFilesParams) ([
 }
 
 const saveContext = `-- name: SaveContext :one
-SELECT l.state, l.closes_at,
+SELECT l.kind, l.session_id, l.state, l.closes_at,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN acc.status <> 'active' THEN acc.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status
 FROM labs l
@@ -1078,6 +1177,8 @@ type SaveContextParams struct {
 }
 
 type SaveContextRow struct {
+	Kind            string
+	SessionID       *uuid.UUID
 	State           string
 	ClosesAt        *time.Time
 	ClassArchivedAt *time.Time
@@ -1094,6 +1195,8 @@ func (q *Queries) SaveContext(ctx context.Context, arg SaveContextParams) (SaveC
 	row := q.db.QueryRow(ctx, saveContext, arg.ID, arg.ClassID, arg.OrgID)
 	var i SaveContextRow
 	err := row.Scan(
+		&i.Kind,
+		&i.SessionID,
 		&i.State,
 		&i.ClosesAt,
 		&i.ClassArchivedAt,
@@ -1173,6 +1276,25 @@ func (q *Queries) SetLabState(ctx context.Context, arg SetLabStateParams) error 
 		arg.OrgID,
 	)
 	return err
+}
+
+const shareLockSession = `-- name: ShareLockSession :one
+SELECT status FROM attendance_sessions WHERE id = $1 AND org_id = $2 FOR SHARE
+`
+
+type ShareLockSessionParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// A live lab's session under a shared lock, taken before the lab's row: the
+// session's close (which closes its labs) and a lab's opening wait for each
+// other in that order.
+func (q *Queries) ShareLockSession(ctx context.Context, arg ShareLockSessionParams) (string, error) {
+	row := q.db.QueryRow(ctx, shareLockSession, arg.ID, arg.OrgID)
+	var status string
+	err := row.Scan(&status)
+	return status, err
 }
 
 const submissionFiles = `-- name: SubmissionFiles :many

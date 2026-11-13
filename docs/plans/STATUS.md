@@ -144,7 +144,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M4-T02 | Normal labs + submissions | split into T02a, T02b (rule 2) |
 | M4-T02a | Students see normal labs; due-date close | done locally 2026-11-13 (rule 11; not deployed) |
 | M4-T02b | Submissions (text, files, revisions) | done locally 2026-11-13 (rule 11; not deployed) |
-| M4-T03 | Live labs | todo |
+| M4-T03 | Live labs | done locally 2026-11-13 (rule 11; not deployed) |
 | M4-T04 | `lab:{id}` channel + progress grid | todo |
 | M4-T05 | Quick feedback | todo |
 | M4-T06 | Per-student reopen | todo |

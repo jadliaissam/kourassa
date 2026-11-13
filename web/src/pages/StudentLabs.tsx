@@ -1,6 +1,8 @@
-// A student's labs (M4-T02a): the class page's "TP" card (the normal labs
-// open to them, due first) and a lab's page: its instructions, documents
-// and exercises. Answering comes with M4-T02b.
+// A student's labs (M4-T02a): the class page's "TP" card (the labs open to
+// them, due first) and a lab's page: its instructions, documents and
+// exercises, and the answers (M4-T02b). A live lab (M4-T03) shows its
+// released exercises and takes answers only from a student present in its
+// session.
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
 import { lazy, Suspense, useState, type FormEvent } from 'react'
@@ -57,6 +59,11 @@ export function LabsCard({ classId, data: list }: { classId: string; data: UseQu
             >
               {l.title}
             </Link>
+            {l.kind === 'live' && (
+              <Badge testId={`student-lab-${l.id}-kind`} tone="brand">
+                {t('labs.kind.live')}
+              </Badge>
+            )}
             <Badge testId={`student-lab-${l.id}-state`} tone={l.state === 'open' ? 'success' : 'warning'}>
               {t(`labs.state.${l.state}`)}
             </Badge>
@@ -121,6 +128,11 @@ export function StudentLabPage() {
               {t('labs.studentClosed')}
             </p>
           )}
+          {lab.data.state === 'open' && lab.data.present === false && (
+            <p data-testid="student-lab-not-present" role="status" className="rounded-lg bg-warning-subtle px-3 py-2 text-sm text-warning-fg">
+              {t('labs.notPresent')}
+            </p>
+          )}
           {lab.data.body_md !== '' && (
             <div data-testid="student-lab-body" className="rounded-2xl border border-border bg-surface p-4 shadow-sm sm:p-6">
               <Suspense fallback={<SkeletonText testId="student-lab-body-loading" lines={4} />}>
@@ -142,11 +154,16 @@ export function StudentLabPage() {
               </ul>
             </section>
           )}
+          {lab.data.kind === 'live' && lab.data.state === 'open' && lab.data.exercises.length === 0 && (
+            <p data-testid="student-lab-waiting" role="status" className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-fg-muted">
+              {t('labs.liveWaiting')}
+            </p>
+          )}
           <ol data-testid="student-lab-exercises" className="flex flex-col gap-4">
-            {lab.data.exercises.map((e, i) => (
+            {lab.data.exercises.map((e) => (
               <li key={e.id} data-testid={`student-lab-exercise-${e.id}`} className="rounded-2xl border border-border bg-surface p-4 shadow-sm sm:p-6">
                 <h2 data-testid={`student-lab-exercise-${e.id}-title`} dir="auto" className="mb-2 font-semibold">
-                  {t('labs.exerciseNumber', { n: i + 1 })} · {e.title}
+                  {t('labs.exerciseNumber', { n: e.position + 1 })} · {e.title}
                 </h2>
                 {e.body_md !== '' && (
                   <Suspense fallback={<SkeletonText testId={`student-lab-exercise-${e.id}-loading`} lines={3} />}>
@@ -163,7 +180,7 @@ export function StudentLabPage() {
                   classId={classId}
                   labId={lab.data.id}
                   exercise={e}
-                  open={lab.data.state === 'open' && !pastDue(lab.data.closes_at) && !(cls.data?.read_only ?? false)}
+                  open={lab.data.state === 'open' && lab.data.present !== false && !pastDue(lab.data.closes_at) && !(cls.data?.read_only ?? false)}
                 />
               </li>
             ))}
@@ -185,6 +202,7 @@ const trimEnd = (s: string) => s.replace(/[ \n\t]+$/, '')
 const ANSWER_ERRORS: Partial<Record<string, MessageKey>> = {
   lab_closed: 'labs.answerClosed',
   class_read_only: 'labs.answerReadOnly',
+  not_present: 'labs.answerNotPresent',
   invalid_answer: 'labs.answerInvalid',
   too_many_files: 'labs.answerTooManyFiles',
   invalid_file_id: 'labs.error.file',
@@ -222,8 +240,8 @@ function AnswerForm({ classId, labId, exercise, open }: { classId: string; labId
       setNotice(r.ok ? 'saved' : 'changed')
     },
     onError: (err) => {
-      // Closed or read only meanwhile: the lab and class are read again, so the form gives way.
-      if (isApiError(err) && (err.code === 'lab_closed' || err.code === 'class_read_only')) {
+      // Closed, read only or no longer present meanwhile: the lab and class are read again, so the form gives way.
+      if (isApiError(err) && (err.code === 'lab_closed' || err.code === 'class_read_only' || err.code === 'not_present')) {
         void qc.invalidateQueries({ queryKey: ['me', 'lab', classId, labId] })
         void qc.invalidateQueries({ queryKey: ['me', 'class', classId] })
       }

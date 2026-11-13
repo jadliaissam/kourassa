@@ -2,7 +2,7 @@
 // session (a live lab, while a draft) or its dates (a normal lab, the org's
 // time zone), its state (open, close, delete a draft) and its exercises
 // (Markdown; added, changed and reordered; deleted while a draft). A closed
-// lab is read only. Students' answers come with M4-T02.
+// lab is read only. A live lab's exercises are released one by one (M4-T03).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { lazy, Suspense, useState, type FormEvent } from 'react'
@@ -35,10 +35,13 @@ import {
   LAB_FILES_MAX,
   LAB_STATE_TONE,
   LAB_TITLE_MAX,
+  labKey,
   labQuery,
+  labsKey,
   labSubmissionQuery,
   labSubmissionsQuery,
   orderExercises,
+  releaseExercise,
   saveExercise,
   saveLab,
   sessionLabel,
@@ -253,6 +256,7 @@ function Settings({ classId, lab, editable }: { classId: string; lab: Lab; edita
 
 function Exercises({ classId, lab, editable }: { classId: string; lab: Lab; editable: boolean }) {
   const { t } = useI18n()
+  const fmt = useFormat()
   const qc = useQueryClient()
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<string | null>(null)
@@ -266,6 +270,18 @@ function Exercises({ classId, lab, editable }: { classId: string; lab: Lab; edit
     },
   })
   const remove = useMutation({ mutationFn: (id: string) => deleteExercise(qc, classId, lab.id, id) })
+  // A live lab's exercises reach its students one by one, as released (M4-T03).
+  const release = useMutation({
+    mutationFn: (id: string) => releaseExercise(qc, classId, lab.id, id),
+    // Closed meanwhile (the session's close, another tab): read the lab again.
+    onError: (err) => {
+      if (isApiError(err) && (err.code === 'lab_closed' || err.code === 'class_read_only')) {
+        void qc.invalidateQueries({ queryKey: labKey(classId, lab.id) })
+        void qc.invalidateQueries({ queryKey: labsKey(classId) })
+      }
+    },
+  })
+  const live = lab.kind === 'live'
   return (
     <section data-testid="lab-exercises" aria-labelledby="lab-exercises-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
       <div data-testid="lab-exercises-heading" className="flex flex-wrap items-center justify-between gap-2">
@@ -279,6 +295,11 @@ function Exercises({ classId, lab, editable }: { classId: string; lab: Lab; edit
           </Button>
         )}
       </div>
+      {live && editable && (
+        <p data-testid="lab-exercises-release-hint" className="text-sm text-fg-muted">
+          {t('labs.releaseHint')}
+        </p>
+      )}
       {items.length === 0 && !adding ? (
         <p data-testid="lab-exercises-empty" className="text-sm text-fg-muted">
           {t('labs.exercisesEmpty')}
@@ -295,6 +316,24 @@ function Exercises({ classId, lab, editable }: { classId: string; lab: Lab; edit
                 <span data-testid={`lab-exercise-${e.id}-title`} dir="auto" className="min-w-0 flex-1 text-sm font-medium">
                   {t('labs.exerciseNumber', { n: i + 1 })} · {e.title}
                 </span>
+                {live && (
+                  <Badge testId={`lab-exercise-${e.id}-released`} tone={e.released_at ? 'success' : 'neutral'}>
+                    {e.released_at ? t('labs.released', { date: fmt.dateTime(e.released_at, 'short') }) : t('labs.notReleased')}
+                  </Badge>
+                )}
+                {live && editable && !e.released_at && (
+                  <Button
+                    testId={`lab-exercise-${e.id}-release`}
+                    variant="secondary"
+                    size="sm"
+                    aria-label={t('labs.releaseLabel', { title: e.title })}
+                    loading={release.isPending && release.variables === e.id}
+                    disabled={release.isPending}
+                    onClick={() => release.mutate(e.id)}
+                  >
+                    {t('labs.release')}
+                  </Button>
+                )}
                 <ExerciseFile classId={classId} lab={lab} exercise={e} editable={editable} />
                 {!editable && e.body_md !== '' && (
                   <div data-testid={`lab-exercise-${e.id}-body`} className="basis-full">
@@ -326,7 +365,9 @@ function Exercises({ classId, lab, editable }: { classId: string; lab: Lab; edit
           )}
         </ol>
       )}
-      {(move.isError || remove.isError) && <FormError testId="lab-exercises-error" message={t(errorMessageKey(move.error ?? remove.error, LAB_ERRORS))} />}
+      {(move.isError || remove.isError || release.isError) && (
+        <FormError testId="lab-exercises-error" message={t(errorMessageKey(move.error ?? remove.error ?? release.error, LAB_ERRORS))} />
+      )}
       {adding && <ExerciseForm classId={classId} lab={lab} exercise={null} onDone={() => setAdding(false)} />}
     </section>
   )

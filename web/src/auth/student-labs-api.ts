@@ -1,5 +1,7 @@
-// A student's labs (M4-T02a): a class's normal labs once open, and one lab
-// with its instructions, materials and exercises. Spec: docs/specs/labs.md.
+// A student's labs (M4-T02a, M4-T03): a class's normal labs once open and
+// its live labs once their session has opened, and one lab with its
+// instructions, materials and exercises (a live lab's as released). Spec:
+// docs/specs/labs.md.
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api, isApiError } from '../api/client'
 import { uploadFile } from '../api/files'
@@ -7,6 +9,7 @@ import type { LabFile } from '../workspace/labs-api'
 
 export interface MyLabSummary {
   id: string
+  kind: 'live' | 'normal'
   title: string
   state: 'open' | 'closed'
   opens_at: string | null
@@ -34,7 +37,10 @@ export interface MyLabExercise {
 
 export interface MyLab {
   id: string
+  kind: 'live' | 'normal'
   title: string
+  /** A live lab: whether the student is checked in, marked present or late in its session (only then they answer); null for a normal lab. */
+  present: boolean | null
   body_md: string
   state: 'open' | 'closed'
   opens_at: string | null
