@@ -20,6 +20,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/labs"
+	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
 )
 
@@ -45,6 +46,15 @@ func newFixture(t *testing.T) fixture {
 	svc.Routes(reg)
 	svc.StudentRoutes(reg)
 	svc.SubmissionRoutes(reg)
+	// The progress grid's channel (M4-T04).
+	hub := realtime.New(api, authn, nil, realtime.Options{})
+	svc.Socket(hub)
+	reg.Handle("GET /app/ws", authz.Self, hub.Serve)
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		hub.Shutdown(ctx)
+	})
 	if _, err := owner.Exec(context.Background(), `UPDATE orgs SET timezone = 'Africa/Casablanca'`); err != nil {
 		t.Fatal(err)
 	}

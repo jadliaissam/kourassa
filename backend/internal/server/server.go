@@ -183,6 +183,10 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	if svc.Realtime != nil && svc.Attempts != nil {
 		svc.Attempts.Socket(svc.Realtime)
 	}
+	if svc.Realtime != nil && svc.Labs != nil {
+		// The progress grid's channel (M4-T04).
+		svc.Labs.Socket(svc.Realtime)
+	}
 	if svc.Realtime != nil && svc.Quizzes != nil {
 		// Moved deadlines and extensions reach the live progress (M3-T11).
 		svc.Quizzes.WithPublisher(svc.Realtime)

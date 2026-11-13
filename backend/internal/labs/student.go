@@ -172,14 +172,20 @@ func (s *Service) CloseDue(ctx context.Context) error {
 	}
 	var first error
 	for _, d := range due {
+		closed := false
 		err := db.InTx(ctx, s.pool, db.Scope{OrgID: d.OrgID}, func(tx pgx.Tx) error {
 			q := dbq.New(tx)
 			n, err := q.CloseDueLab(ctx, dbq.CloseDueLabParams{ID: d.ID, OrgID: d.OrgID, Now: now})
 			if err != nil || n == 0 {
 				return err
 			}
+			closed = true
 			return audit.OrgSystem(ctx, q, d.OrgID, "lab.closed", "lab", d.ID, map[string]any{"reason": "due"})
 		})
+		if err == nil && closed {
+			// The owner's grid follows (M4-T04).
+			s.publish(d.ID, StateChanged, State{LabID: d.ID, State: Closed})
+		}
 		if err != nil {
 			slog.ErrorContext(ctx, "labs: closing a due lab failed", "lab", d.ID, "err", err)
 			if first == nil {
