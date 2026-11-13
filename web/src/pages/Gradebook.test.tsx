@@ -1,6 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
+import { zonedDayStart } from '../i18n/format'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import { entryOf, pointsOf, type BookCell, type BookColumn, type BookStudent, type Gradebook } from '../workspace/gradebook-api'
@@ -405,7 +406,10 @@ test('a manual column is added, changed and deleted', async () => {
   fireEvent.change(screen.getByTestId('gradebook-column-date'), { target: { value: '2026-12-01' } })
   fireEvent.click(screen.getByTestId('gradebook-column-save'))
   expect(await screen.findByTestId('gradebook-col-x2-title')).toHaveTextContent('Oral')
-  expect(sent('POST', /\/columns$/)[0]!.body).toEqual({ title: 'Oral', category_id: 'cat', max_points: 10, closes_at: '2026-11-30T23:00:00.000Z' })
+  // The instant comes from the runtime's zone data (Node versions disagree on
+  // Morocco's offset for late 2026): the day's start in Casablanca, not UTC's.
+  const dayStart = zonedDayStart('2026-12-01', 'Africa/Casablanca')!.toISOString()
+  expect(sent('POST', /\/columns$/)[0]!.body).toEqual({ title: 'Oral', category_id: 'cat', max_points: 10, closes_at: dayStart })
   expect(screen.getByTestId('gradebook-col-x2-over')).toHaveTextContent('/10')
   expect(screen.getByTestId('gradebook-col-q1-over')).toHaveTextContent('Quiz')
   // A quiz's header has no form; a manual column's opens it filled.
