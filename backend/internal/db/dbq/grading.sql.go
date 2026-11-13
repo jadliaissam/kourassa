@@ -499,8 +499,12 @@ func (q *Queries) GradebookAttempts(ctx context.Context, arg GradebookAttemptsPa
 const gradebookColumns = `-- name: GradebookColumns :many
 
 SELECT a.id, a.kind, a.title, a.category_id, a.max_points::float8 AS max_points, a.state, a.opens_at, a.closes_at,
-       a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.created_at, a.replaces_assessment_id, a.grades_published_at
+       a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.created_at, a.replaces_assessment_id, a.grades_published_at,
+       a.lab_id, l.state AS lab_state, l.kind AS lab_kind, l.closes_at AS lab_closes_at, l.closed_at AS lab_closed_at,
+       s.status AS session_status, s.ends_at AS session_ends_at
 FROM assessments a
+LEFT JOIN labs l ON l.id = a.lab_id AND l.org_id = a.org_id
+LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = l.org_id
 WHERE a.class_id = $1 AND a.org_id = $2 AND (a.kind = 'manual' OR a.state <> 'draft')
 ORDER BY a.created_at, a.id
 LIMIT 500
@@ -525,6 +529,13 @@ type GradebookColumnsRow struct {
 	CreatedAt            time.Time
 	ReplacesAssessmentID *uuid.UUID
 	GradesPublishedAt    *time.Time
+	LabID                *uuid.UUID
+	LabState             *string
+	LabKind              *string
+	LabClosesAt          *time.Time
+	LabClosedAt          *time.Time
+	SessionStatus        *string
+	SessionEndsAt        *time.Time
 }
 
 // The gradebook (M3-T13): a class's columns, students and cells, each in one
@@ -532,6 +543,9 @@ type GradebookColumnsRow struct {
 // checked as the actor's own before (classes.Owned).
 // The columns: the published quizzes and the manual columns, by creation
 // (the engine orders them by category). 200 quizzes at most per class.
+// A lab's column (M4-T07) takes its date from the lab (LoadBook, labDue):
+// the lab's state, kind, due date and close, and a live lab's session's
+// status and end.
 func (q *Queries) GradebookColumns(ctx context.Context, arg GradebookColumnsParams) ([]GradebookColumnsRow, error) {
 	rows, err := q.db.Query(ctx, gradebookColumns, arg.ClassID, arg.OrgID)
 	if err != nil {
@@ -555,6 +569,13 @@ func (q *Queries) GradebookColumns(ctx context.Context, arg GradebookColumnsPara
 			&i.CreatedAt,
 			&i.ReplacesAssessmentID,
 			&i.GradesPublishedAt,
+			&i.LabID,
+			&i.LabState,
+			&i.LabKind,
+			&i.LabClosesAt,
+			&i.LabClosedAt,
+			&i.SessionStatus,
+			&i.SessionEndsAt,
 		); err != nil {
 			return nil, err
 		}
@@ -879,7 +900,7 @@ func (q *Queries) ListGradeCategories(ctx context.Context, arg ListGradeCategori
 }
 
 const lockGradebookColumn = `-- name: LockGradebookColumn :one
-SELECT id, kind, title, category_id, max_points::float8 AS max_points, state, closes_at, replaces_assessment_id
+SELECT id, kind, title, category_id, max_points::float8 AS max_points, state, closes_at, replaces_assessment_id, lab_id
 FROM assessments
 WHERE id = $1 AND class_id = $2 AND org_id = $3 AND (kind = 'manual' OR state <> 'draft')
 FOR UPDATE
@@ -900,6 +921,7 @@ type LockGradebookColumnRow struct {
 	State                string
 	ClosesAt             *time.Time
 	ReplacesAssessmentID *uuid.UUID
+	LabID                *uuid.UUID
 }
 
 // A column of the gradebook (a manual column, or a published quiz), locked.
@@ -915,6 +937,7 @@ func (q *Queries) LockGradebookColumn(ctx context.Context, arg LockGradebookColu
 		&i.State,
 		&i.ClosesAt,
 		&i.ReplacesAssessmentID,
+		&i.LabID,
 	)
 	return i, err
 }

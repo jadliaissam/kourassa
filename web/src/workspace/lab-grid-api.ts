@@ -8,6 +8,7 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { events, type SocketEvent } from '../realtime/registry'
 import type { SocketClient } from '../realtime/socket'
+import { gradebookKey } from './grading-api'
 import { patchExtension, patchMark, type Lab, type LabExercise, type LabFeedbackStatus, type LabGrid, type LabSubmissionSummary } from './labs-api'
 
 /** lab.submission_updated: a student's save made a new revision. */
@@ -170,6 +171,12 @@ function onState(event: SocketEvent, qc: QueryClient) {
   // Opened or closed elsewhere (another screen, the due date): read the lab
   // and the class's list again.
   void qc.invalidateQueries({ predicate: (q) => isLab(q.queryKey, labId) || (q.queryKey[0] === 'classes' && q.queryKey[1] === 'labs') })
+  // A graded lab's close turns its column's empty cells missing (M4-T07):
+  // the class's gradebook is read again.
+  for (const q of qc.getQueryCache().findAll({ predicate: (q) => isLab(q.queryKey, labId) })) {
+    const lab = q.state.data as Lab | undefined
+    if (lab?.grade) void qc.invalidateQueries({ queryKey: gradebookKey(String(q.queryKey[2])) })
+  }
 }
 
 /** lab.feedback_set (M4-T05): the owner marked an answer (status none: the mark was removed), on revision rev. */

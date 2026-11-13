@@ -210,6 +210,17 @@ func column(r *http.Request, q *dbq.Queries, c dbq.Class, manualOnly bool) (dbq.
 	return x, err
 }
 
+// notLab refuses to change or delete a lab's column (M4-T07) from the
+// gradebook (409 lab_column): its title, category and date follow the lab,
+// and it goes when the lab is no longer graded. Its cells are written as any
+// manual column's.
+func notLab(x dbq.LockGradebookColumnRow) error {
+	if x.LabID != nil {
+		return httpx.Conflict("lab_column", "this column is a lab's grade: change it from the lab")
+	}
+	return nil
+}
+
 func sameInstant(a, b *time.Time) bool {
 	return (a == nil && b == nil) || (a != nil && b != nil && a.Equal(*b))
 }
@@ -242,6 +253,9 @@ func (s *Service) updateColumn(w http.ResponseWriter, r *http.Request, a auth.Ac
 	}
 	x, err := column(r, q, c, true)
 	if err != nil {
+		return err
+	}
+	if err := notLab(x); err != nil {
 		return err
 	}
 	if x.ReplacesAssessmentID != nil {
@@ -299,6 +313,9 @@ func (s *Service) deleteColumn(w http.ResponseWriter, r *http.Request, a auth.Ac
 	}
 	x, err := column(r, q, c, true)
 	if err != nil {
+		return err
+	}
+	if err := notLab(x); err != nil {
 		return err
 	}
 	has, err := q.ColumnHasRattrapage(ctx, dbq.ColumnHasRattrapageParams{AssessmentID: &x.ID, ClassID: c.ID, OrgID: c.OrgID})

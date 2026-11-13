@@ -81,6 +81,7 @@ type Assessment struct {
 	ReplacesAssessmentID *uuid.UUID
 	GradesPublishedAt    *time.Time
 	GradesWithheld       bool
+	LabID                *uuid.UUID
 }
 
 type AssessmentExtension struct {
@@ -467,6 +468,7 @@ type Lab struct {
 	State     string
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	ClosedAt  *time.Time
 }
 
 type LabExercise struct {

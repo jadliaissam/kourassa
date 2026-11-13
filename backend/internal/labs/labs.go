@@ -88,6 +88,9 @@ func (s *Service) Routes(reg *authz.Registry) {
 	// A student's reopen (M4-T06).
 	reg.Handle("PUT "+base+"/{lid}/extensions/{memberId}", authz.Professor, s.run(authz.Update, s.setExtension))
 	reg.Handle("DELETE "+base+"/{lid}/extensions/{memberId}", authz.Professor, s.run(authz.Update, s.setExtension))
+	// The lab's grade (M4-T07): its gradebook column.
+	reg.Handle("PUT "+base+"/{lid}/grade", authz.Professor, s.run(authz.Update, s.setGrade))
+	reg.Handle("DELETE "+base+"/{lid}/grade", authz.Professor, s.run(authz.Update, s.removeGrade))
 	// Files (M4-T01b): the checks need the bucket, outside the transaction.
 	reg.Handle("POST "+base+"/{lid}/files", authz.Professor, s.attachFile)
 	reg.Handle("DELETE "+base+"/{lid}/files/{fid}", authz.Professor, s.run(authz.Update, s.detachFile))
@@ -163,6 +166,8 @@ type Lab struct {
 	CreatedAt time.Time  `json:"created_at"`
 	Files     []File     `json:"files"`
 	Items     []Exercise `json:"exercises_list"`
+	// Grade: the lab's gradebook column (M4-T07); null: not graded.
+	Grade *Grade `json:"grade"`
 }
 
 func pathID(r *http.Request, name string) (uuid.UUID, error) {
@@ -253,13 +258,17 @@ func (s *Service) load(ctx context.Context, q *dbq.Queries, c dbq.Class, id uuid
 	for _, f := range fs {
 		materials = append(materials, fileView(f.ID, f.Name, f.Mime, f.Size))
 	}
-	return Lab{
+	lab := Lab{
 		Summary:   Summary{x.ID, x.Kind, x.Title, x.State, x.SessionID, x.SessionStatus, x.SessionAt, x.OpensAt, x.ClosesAt, int32(len(items)), x.UpdatedAt},
 		BodyMD:    x.BodyMd,
 		CreatedAt: x.CreatedAt,
 		Files:     materials,
 		Items:     items,
-	}, x, nil
+	}
+	if x.GradeColumnID != nil {
+		lab.Grade = &Grade{ColumnID: *x.GradeColumnID, CategoryID: x.GradeCategoryID, PublishedAt: x.GradePublishedAt}
+	}
+	return lab, x, nil
 }
 
 func (s *Service) answer(w http.ResponseWriter, r *http.Request, q *dbq.Queries, c dbq.Class, id uuid.UUID, status int) error {
@@ -481,6 +490,12 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		if err := q.UpdateLab(ctx, p); err != nil {
 			return err
 		}
+		// A graded lab's column carries its title (M4-T07).
+		if t != x.Title {
+			if err := q.SetLabColumnTitle(ctx, dbq.SetLabColumnTitleParams{LabID: &x.ID, OrgID: c.OrgID, Title: t}); err != nil {
+				return err
+			}
+		}
 		if err := audit.Org(ctx, q, a, c.OrgID, "lab.updated", "lab", x.ID, map[string]any{"changed": changed}); err != nil {
 			return err
 		}
@@ -533,7 +548,9 @@ func (s *Service) transition(to string) handler {
 }
 
 // delete answers DELETE /app/classes/{id}/labs/{lid}: 204, a draft only
-// (409 lab_open: once open, students may have answered).
+// (409 lab_open: once open, students may have answered). A graded lab's
+// column goes with it while it holds nothing (M4-T07); otherwise 409
+// has_grades or has_rattrapage, as the grade's removal.
 func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	c, x, err := s.locked(r, a, q)
 	if err != nil {
@@ -541,6 +558,9 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	}
 	if x.State != Draft {
 		return httpx.Conflict("lab_open", "only a draft lab can be deleted")
+	}
+	if err := ungrade(r, a, q, c, x.ID); err != nil {
+		return err
 	}
 	// Its files are released (they go after a day, M3-T19e).
 	held, err := q.LabHeldFiles(r.Context(), dbq.LabHeldFilesParams{LabID: x.ID, OrgID: c.OrgID})

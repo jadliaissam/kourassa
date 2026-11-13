@@ -6,6 +6,7 @@ import { uploadFile } from '../api/files'
 import type { Formatters } from '../i18n/format'
 import type { MessageKey } from '../i18n/messages'
 import type { AttendanceSession } from './attendance-api'
+import { gradebookKey } from './grading-api'
 
 export type LabKind = 'live' | 'normal'
 export type LabState = 'draft' | 'open' | 'closed'
@@ -45,11 +46,24 @@ export interface LabExercise {
   updated_at: string
 }
 
+/**
+ * A graded lab's grade (M4-T07): a manual column of the gradebook over 20
+ * points, in a category (null: shown, not counted), a draft until its grades
+ * are published.
+ */
+export interface LabGrade {
+  column_id: string
+  category_id: string | null
+  published_at: string | null
+}
+
 export interface Lab extends LabSummary {
   body_md: string
   created_at: string
   files: LabFile[]
   exercises_list: LabExercise[]
+  /** The lab's gradebook column (M4-T07); null (or absent): not graded. */
+  grade?: LabGrade | null
 }
 
 /** The server's limits. */
@@ -79,6 +93,8 @@ export const labQuery = (classId: string, labId: string) =>
 async function stored(qc: QueryClient, classId: string, lab: Lab) {
   qc.setQueryData(labKey(classId, lab.id), lab)
   await qc.invalidateQueries({ queryKey: labsKey(classId) })
+  // A graded lab's column carries its title (M4-T07).
+  if (lab.grade) await qc.invalidateQueries({ queryKey: gradebookKey(classId) })
   return lab
 }
 
@@ -105,6 +121,27 @@ export async function deleteLab(qc: QueryClient, classId: string, labId: string)
   await api.delete(one(classId, labId))
   qc.removeQueries({ queryKey: labKey(classId, labId) })
   await qc.invalidateQueries({ queryKey: labsKey(classId) })
+  // Its empty grade column went with it (M4-T07).
+  await qc.invalidateQueries({ queryKey: gradebookKey(classId) })
+}
+
+/**
+ * Grades the lab /20 in a category (null: none), or moves its column there
+ * (M4-T07): the gradebook gets, or keeps, one manual column for the lab.
+ */
+export async function setLabGrade(qc: QueryClient, classId: string, labId: string, categoryId: string | null) {
+  const lab = (await api.put<{ lab: Lab }>(`${one(classId, labId)}/grade`, { category_id: categoryId })).lab
+  qc.setQueryData(labKey(classId, lab.id), lab)
+  await qc.invalidateQueries({ queryKey: gradebookKey(classId) })
+  return lab
+}
+
+/** The lab no longer graded: its column goes, only while it holds no grade (409 has_grades). */
+export async function removeLabGrade(qc: QueryClient, classId: string, labId: string) {
+  const lab = (await api.delete<{ lab: Lab }>(`${one(classId, labId)}/grade`)).lab
+  qc.setQueryData(labKey(classId, lab.id), lab)
+  await qc.invalidateQueries({ queryKey: gradebookKey(classId) })
+  return lab
 }
 
 export const addExercise = async (qc: QueryClient, classId: string, labId: string, e: { title: string; body_md: string }) =>
@@ -155,6 +192,9 @@ export const LAB_ERRORS: Partial<Record<string, MessageKey>> = {
   lab_past_due: 'labs.error.pastDue',
   not_live: 'labs.error.notLive',
   invalid_until: 'labs.extension.errorUntil',
+  has_grades: 'labs.grade.errorHasGrades',
+  has_rattrapage: 'labs.grade.errorHasRattrapage',
+  invalid_category: 'labs.grade.errorCategory',
   lab_draft: 'labs.extension.errorDraft',
   file_too_large: 'items.error.fileTooLarge',
   type_not_allowed: 'items.error.fileType',

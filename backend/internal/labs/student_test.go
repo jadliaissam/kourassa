@@ -149,7 +149,7 @@ func TestStudentLabs(t *testing.T) {
 
 	// A lab the professor closed before its due date: the sweeper leaves it (no second audit).
 	early := create(`{"title":"Clos tôt","kind":"normal"}`)
-	f.exec(t, `UPDATE labs SET state = 'closed', closes_at = now() - interval '1 minute' WHERE id = $1`, early.ID)
+	f.exec(t, `UPDATE labs SET state = 'closed', closed_at = now(), closes_at = now() - interval '1 minute' WHERE id = $1`, early.ID)
 	// The sweeper closes the due lab, once; it stays readable, closed.
 	for range 2 {
 		if err := f.svc.CloseDue(ctx); err != nil {

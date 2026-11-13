@@ -14,11 +14,14 @@ LIMIT 500;
 -- name: CountLabs :one
 SELECT count(*)::integer FROM labs WHERE class_id = @class_id AND org_id = @org_id;
 
+-- With its gradebook column (M4-T07), if it is graded.
 -- name: GetLab :one
 SELECT l.id, l.class_id, l.org_id, l.kind, l.title, l.body_md, l.state, l.session_id, l.opens_at, l.closes_at, l.created_at, l.updated_at,
-       s.status AS session_status, coalesce(s.opened_at, s.planned_for) AS session_at
+       s.status AS session_status, coalesce(s.opened_at, s.planned_for) AS session_at,
+       a.id AS grade_column_id, a.category_id AS grade_category_id, a.grades_published_at AS grade_published_at
 FROM labs l
 LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = l.org_id
+LEFT JOIN assessments a ON a.lab_id = l.id AND a.org_id = l.org_id
 WHERE l.id = @id AND l.class_id = @class_id AND l.org_id = @org_id;
 
 -- name: LockLab :one
@@ -32,8 +35,9 @@ UPDATE labs SET title = @title, body_md = @body_md, session_id = sqlc.narg(sessi
   closes_at = sqlc.narg(closes_at), updated_at = now()
 WHERE id = @id AND class_id = @class_id AND org_id = @org_id;
 
+-- A close records its instant (M4-T07); an opening has none.
 -- name: SetLabState :exec
-UPDATE labs SET state = @state, updated_at = now() WHERE id = @id AND class_id = @class_id AND org_id = @org_id;
+UPDATE labs SET state = @state, closed_at = CASE WHEN @state::text = 'closed' THEN now() END, updated_at = now() WHERE id = @id AND class_id = @class_id AND org_id = @org_id;
 
 -- name: DeleteLab :execrows
 DELETE FROM labs WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND state = 'draft';
@@ -172,7 +176,7 @@ SELECT d.id::uuid AS id, d.org_id::uuid AS org_id, d.class_id::uuid AS class_id 
 
 -- The sweeper closes a due lab once (nothing when closed meanwhile).
 -- name: CloseDueLab :execrows
-UPDATE labs SET state = 'closed', updated_at = now()
+UPDATE labs SET state = 'closed', closed_at = now(), updated_at = now()
 WHERE id = @id AND org_id = @org_id AND state = 'open' AND kind = 'normal' AND closes_at <= @now::timestamptz;
 
 -- Submissions (M4-T02b).
@@ -202,7 +206,7 @@ SELECT status FROM attendance_sessions WHERE id = @id AND org_id = @org_id FOR S
 
 -- A session's close closes its open live labs, in its transaction (M4-T03).
 -- name: CloseSessionLabs :many
-UPDATE labs SET state = 'closed', updated_at = now()
+UPDATE labs SET state = 'closed', closed_at = now(), updated_at = now()
 WHERE session_id = @session_id AND org_id = @org_id AND kind = 'live' AND state = 'open'
 RETURNING id;
 
@@ -405,3 +409,33 @@ JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
 WHERE x.lab_id = @lab_id AND x.org_id = @org_id
 ORDER BY lower(acc.display_name), x.member_id
 LIMIT 2000;
+
+-- Lab grade (M4-T07): a graded lab's grade is a manual column of the
+-- gradebook (20 points) that names it. The class and the lab are locked by
+-- the caller.
+
+-- The lab's column, locked.
+-- name: LockLabColumn :one
+SELECT id, category_id FROM assessments WHERE lab_id = @lab_id AND class_id = @class_id AND org_id = @org_id FOR UPDATE;
+
+-- name: CreateLabColumn :exec
+INSERT INTO assessments (id, org_id, class_id, kind, title, category_id, max_points, lab_id)
+VALUES (@id, @org_id, @class_id, 'manual', @title, sqlc.narg(category_id), 20, @lab_id);
+
+-- name: SetLabColumnCategory :execrows
+UPDATE assessments SET category_id = sqlc.narg(category_id), updated_at = now()
+WHERE id = @id AND lab_id = @lab_id AND org_id = @org_id AND category_id IS DISTINCT FROM sqlc.narg(category_id);
+
+-- The column's title follows the lab's.
+-- name: SetLabColumnTitle :exec
+UPDATE assessments SET title = @title, updated_at = now()
+WHERE lab_id = @lab_id AND org_id = @org_id AND title <> @title;
+
+-- Whether the column holds a grade or an override, of any member (a
+-- removed one's too): a removal would lose it.
+-- name: LabColumnHasEntries :one
+SELECT (EXISTS (SELECT 1 FROM grades g WHERE g.assessment_id = @id AND g.org_id = @org_id)
+    OR EXISTS (SELECT 1 FROM grade_overrides o WHERE o.assessment_id = @id AND o.org_id = @org_id))::boolean AS held;
+
+-- name: DeleteLabColumn :execrows
+DELETE FROM assessments WHERE id = @id AND lab_id = @lab_id AND org_id = @org_id;

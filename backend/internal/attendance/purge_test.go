@@ -169,6 +169,13 @@ func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uui
 		SELECT l.id, $3, l.org_id, l.class_id, now() + interval '1 day', gen_random_uuid() FROM labs l WHERE l.class_id = $1 AND l.org_id = $2 LIMIT 1`, class, w.A.Org.ID, aminaID); err != nil {
 		t.Fatal(err)
 	}
+	// The lab graded (M4-T07): its gradebook column, with Amina's grade.
+	if _, err := f.owner.Exec(ctx, `WITH a AS (INSERT INTO assessments (id, org_id, class_id, kind, title, max_points, lab_id)
+		  SELECT gen_random_uuid(), l.org_id, l.class_id, 'manual', l.title, 20, l.id FROM labs l WHERE l.class_id = $1 AND l.org_id = $2 LIMIT 1 RETURNING id, org_id, class_id)
+		INSERT INTO grades (assessment_id, member_id, org_id, class_id, value, updated_by) SELECT a.id, $3, a.org_id, a.class_id, 12, $4 FROM a`,
+		class, w.A.Org.ID, aminaID, w.A.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
 	return class, []string{jk, rk, lk, ek, ak}
 }
 
