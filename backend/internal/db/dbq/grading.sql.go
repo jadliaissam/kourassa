@@ -734,6 +734,31 @@ func (q *Queries) GradebookStudents(ctx context.Context, arg GradebookStudentsPa
 	return items, nil
 }
 
+const gradesMember = `-- name: GradesMember :one
+SELECT m.id, m.status FROM class_members m
+WHERE m.id = $1 AND m.class_id = $2 AND m.org_id = $3
+`
+
+type GradesMemberParams struct {
+	MemberID uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+}
+
+type GradesMemberRow struct {
+	ID     uuid.UUID
+	Status string
+}
+
+// The professor's page for one student (M3-T17): the member of the class,
+// whatever their status.
+func (q *Queries) GradesMember(ctx context.Context, arg GradesMemberParams) (GradesMemberRow, error) {
+	row := q.db.QueryRow(ctx, gradesMember, arg.MemberID, arg.ClassID, arg.OrgID)
+	var i GradesMemberRow
+	err := row.Scan(&i.ID, &i.Status)
+	return i, err
+}
+
 const insertGradePublication = `-- name: InsertGradePublication :exec
 INSERT INTO grade_publications (id, org_id, class_id, assessment_ids, published_by, students, emails)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -877,6 +902,118 @@ func (q *Queries) MaxColumnEntry(ctx context.Context, arg MaxColumnEntryParams) 
 	var value float64
 	err := row.Scan(&value)
 	return value, err
+}
+
+const memberQuizAttempts = `-- name: MemberQuizAttempts :many
+SELECT t.id, t.assessment_id, a.title, t.attempt_no, t.state, t.started_at, t.submitted_at, coalesce(t.score, 0)::float8 AS score,
+       (SELECT coalesce(sum(q.points), 0) FROM attempt_questions q WHERE q.attempt_id = t.id AND q.org_id = t.org_id)::float8 AS total,
+       t.device_log
+FROM attempts t
+JOIN assessments a ON a.id = t.assessment_id AND a.org_id = t.org_id AND a.kind = 'quiz'
+WHERE t.member_id = $1 AND t.class_id = $2 AND t.org_id = $3
+ORDER BY a.opens_at, a.id, t.attempt_no
+LIMIT 2000
+`
+
+type MemberQuizAttemptsParams struct {
+	MemberID uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+}
+
+type MemberQuizAttemptsRow struct {
+	ID           uuid.UUID
+	AssessmentID uuid.UUID
+	Title        string
+	AttemptNo    int32
+	State        string
+	StartedAt    time.Time
+	SubmittedAt  *time.Time
+	Score        float64
+	Total        float64
+	DeviceLog    []byte
+}
+
+// The member's attempts at the class's quizzes, by quiz then number: the
+// times, the score in points (0 until scored) over the attempt's own total,
+// and the device log. 10 attempts at most per quiz, 200 quizzes.
+func (q *Queries) MemberQuizAttempts(ctx context.Context, arg MemberQuizAttemptsParams) ([]MemberQuizAttemptsRow, error) {
+	rows, err := q.db.Query(ctx, memberQuizAttempts, arg.MemberID, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MemberQuizAttemptsRow
+	for rows.Next() {
+		var i MemberQuizAttemptsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AssessmentID,
+			&i.Title,
+			&i.AttemptNo,
+			&i.State,
+			&i.StartedAt,
+			&i.SubmittedAt,
+			&i.Score,
+			&i.Total,
+			&i.DeviceLog,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const myGradesClass = `-- name: MyGradesClass :one
+SELECT c.id, c.org_id, c.course_id, c.semester_id, c.owner_id, c.title, c.join_code, c.join_enabled, c.join_auto_approve, c.projector_show_names, c.default_session_minutes, c.default_late_after_minutes, c.qr_step_seconds, c.grade_release, c.grading_config, c.archived_at, c.purge_at, c.created_at, c.updated_at, m.id AS member_id
+FROM class_members m
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
+WHERE m.class_id = $1 AND m.org_id = $2 AND m.account_id = $3 AND m.status = 'active'
+`
+
+type MyGradesClassParams struct {
+	ClassID   uuid.UUID
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+}
+
+type MyGradesClassRow struct {
+	Class    Class
+	MemberID uuid.UUID
+}
+
+// The student's grades (M3-T17): the class of an active member, with their
+// member id. Anyone else gets no row.
+func (q *Queries) MyGradesClass(ctx context.Context, arg MyGradesClassParams) (MyGradesClassRow, error) {
+	row := q.db.QueryRow(ctx, myGradesClass, arg.ClassID, arg.OrgID, arg.AccountID)
+	var i MyGradesClassRow
+	err := row.Scan(
+		&i.Class.ID,
+		&i.Class.OrgID,
+		&i.Class.CourseID,
+		&i.Class.SemesterID,
+		&i.Class.OwnerID,
+		&i.Class.Title,
+		&i.Class.JoinCode,
+		&i.Class.JoinEnabled,
+		&i.Class.JoinAutoApprove,
+		&i.Class.ProjectorShowNames,
+		&i.Class.DefaultSessionMinutes,
+		&i.Class.DefaultLateAfterMinutes,
+		&i.Class.QrStepSeconds,
+		&i.Class.GradeRelease,
+		&i.Class.GradingConfig,
+		&i.Class.ArchivedAt,
+		&i.Class.PurgeAt,
+		&i.Class.CreatedAt,
+		&i.Class.UpdatedAt,
+		&i.MemberID,
+	)
+	return i, err
 }
 
 const publicationContext = `-- name: PublicationContext :one
