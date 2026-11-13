@@ -1430,4 +1430,4 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
   - **Gradebook export: built now** (M3-T22, a CSV of the class's gradebook for its professor), before any class can be purged; the purge email then names it.
   - **Class stats: only graded cells count toward the five** (M3-T23): missing zeros no longer let one graded student learn that the others scored 0. They still count in the mean once five grades exist.
   - Kept as they are: a deactivation keeps students' extensions (accommodations); a student's export keeps each attempt's own score (their own data); a deletion keeps the answers anonymously (the gradebook stays whole); a draft rattrapage still holds back its category's average (no leak).
-
+- **User** (Round 104, on the M4 decisions): "any file type can be uploaded, size must be less than 10mb each". **Decision:** lab submissions take files of any type, each under 10 MB (replaces "text and images only, 2 MB"); at most 5 per exercise kept; every submitted file served as a download, images previewed (`docs/plans/M4.md`, Decisions).
