@@ -369,7 +369,7 @@ const workspaceClassesRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/ClassesPages'), 'ClassesPage'),
 })
 
-const CLASS_TABS = ['overview', 'students', 'attendance', 'materials', 'quizzes', 'labs', 'grades'] as const
+const CLASS_TABS = ['overview', 'students', 'attendance', 'materials', 'quizzes', 'assignments', 'labs', 'grades'] as const
 type ClassTabSearch = (typeof CLASS_TABS)[number]
 
 const workspaceClassRoute = createRoute({
@@ -386,6 +386,13 @@ const workspaceLabRoute = createRoute({
   getParentRoute: () => workspaceOrgRoute,
   path: 'classes/$classId/labs/$labId',
   component: lazyRouteComponent(() => import('./pages/LabPage'), 'LabPage'),
+})
+
+// An assignment's editor (M5-T02a).
+const workspaceAssignmentRoute = createRoute({
+  getParentRoute: () => workspaceOrgRoute,
+  path: 'classes/$classId/assignments/$assignmentId',
+  component: lazyRouteComponent(() => import('./pages/AssignmentPage'), 'AssignmentPage'),
 })
 
 // A quiz's builder (M3-T05).
@@ -542,6 +549,7 @@ const routeTree = rootRoute.addChildren([
       workspaceClassRoute,
       workspaceLabRoute,
       workspaceQuizRoute,
+      workspaceAssignmentRoute,
       workspaceAttemptReviewRoute,
       workspaceProjectorRoute,
       workspaceLiveRoute,

@@ -164,6 +164,15 @@ func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uui
 		INSERT INTO lab_revision_files (revision_id, file_id, org_id, class_id, position) SELECT r.id, $4, r.org_id, r.class_id, 0 FROM r`, class, w.A.Org.ID, aminaID, af); err != nil {
 		t.Fatal(err)
 	}
+	// An assignment with Amina's submission and its file (M5-T02a).
+	sf, sk := f.putObject(t, store, files.PurposeAssignmentSubmission, "devoir-"+tag+".pdf")
+	if _, err := f.owner.Exec(ctx, `WITH c AS (INSERT INTO assessments (id, org_id, class_id, kind, title, max_points, closes_at) VALUES (gen_random_uuid(), $2, $1, 'manual', 'Devoir', 20, now() + interval '1 day') RETURNING id),
+		a AS (INSERT INTO assignments (assessment_id, org_id, class_id, state) SELECT c.id, $2, $1, 'open' FROM c RETURNING assessment_id),
+		s AS (INSERT INTO assignment_submissions (id, org_id, class_id, assessment_id, member_id, rev, text_md) SELECT gen_random_uuid(), $2, $1, a.assessment_id, $3, 1, 'devoir' FROM a RETURNING id),
+		r AS (INSERT INTO assignment_revisions (id, org_id, class_id, submission_id, rev, text_md) SELECT gen_random_uuid(), $2, $1, s.id, 1, 'devoir' FROM s RETURNING id)
+		INSERT INTO assignment_revision_files (revision_id, file_id, org_id, class_id, position) SELECT r.id, $4, $2, $1, 0 FROM r`, class, w.A.Org.ID, aminaID, sf); err != nil {
+		t.Fatal(err)
+	}
 	// A lab reopened for Amina (M4-T06).
 	if _, err := f.owner.Exec(ctx, `INSERT INTO lab_extensions (lab_id, member_id, org_id, class_id, until, granted_by)
 		SELECT l.id, $3, l.org_id, l.class_id, now() + interval '1 day', gen_random_uuid() FROM labs l WHERE l.class_id = $1 AND l.org_id = $2 LIMIT 1`, class, w.A.Org.ID, aminaID); err != nil {
@@ -176,7 +185,7 @@ func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uui
 		class, w.A.Org.ID, aminaID, w.A.Professor.ID); err != nil {
 		t.Fatal(err)
 	}
-	return class, []string{jk, rk, lk, ek, ak}
+	return class, []string{jk, rk, lk, ek, ak, sk}
 }
 
 // TestClassPurge (M3-T19c acceptance): an archived class is purged at
@@ -233,7 +242,7 @@ func TestClassPurge(t *testing.T) {
 	before := census(class)
 	for _, tb := range []string{"classes", "class_members", "attendance_sessions", "attendance_records", "absence_justifications", "participation_marks",
 		"member_notes", "roster_imports", "roster_entries", "assessments", "attempts", "attempt_questions", "attempt_answers", "grades", "grade_overrides", "grade_categories",
-		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "events"} {
+		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "events"} {
 		if before[tb] == 0 {
 			t.Errorf("the class holds no %s: the test proves nothing there", tb)
 		}
@@ -351,12 +360,12 @@ func TestClassPurge(t *testing.T) {
 	}
 	var meta string
 	_ = f.owner.QueryRow(ctx, `SELECT meta::text FROM audit_log WHERE action = 'class.purged' AND target_id = $1 AND org_id = $2 AND actor_id IS NULL`, class, w.A.Org.ID).Scan(&meta)
-	if meta != `{"files": 5}` { // a justification, a roster, a lab material, an exercise file, a lab answer's file
+	if meta != `{"files": 6}` { // a justification, a roster, a lab material, an exercise file, a lab answer's file, an assignment's file
 		t.Errorf("audit: %q", meta)
 	}
 	// The objects leave the bucket through the queued jobs.
 	js := purgeJobs()
-	if len(js) != 5 {
+	if len(js) != 6 {
 		t.Fatalf("delete jobs: %d", len(js))
 	}
 	h := files.DeleteObjectHandler(store)

@@ -307,3 +307,16 @@ JOIN student_profiles p ON p.account_id = m.account_id AND p.org_id = m.org_id
 WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active' AND p.institutional_id IS NOT NULL
   -- Confirmed only: a student may type any number, unconfirmed (M3-T22 review).
   AND p.institutional_id_confirmed_at IS NOT NULL;
+
+-- Assignments (M5-T02a): whether a manual column is an assignment's, and
+-- whether students submitted to it.
+-- name: IsAssignment :one
+SELECT EXISTS (SELECT 1 FROM assignments WHERE assessment_id = @assessment_id AND org_id = @org_id)::boolean;
+
+-- name: AssignmentHasSubmissions :one
+SELECT EXISTS (SELECT 1 FROM assignment_submissions WHERE assessment_id = @assessment_id AND org_id = @org_id)::boolean;
+
+-- An assignment's row, locked (M5-T02a): a change of its column waits for
+-- the student saves in flight (they share it); no row for another column.
+-- name: LockAssignmentOfColumn :one
+SELECT state FROM assignments WHERE assessment_id = @assessment_id AND org_id = @org_id FOR UPDATE;

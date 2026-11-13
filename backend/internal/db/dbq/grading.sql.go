@@ -12,6 +12,22 @@ import (
 	"github.com/google/uuid"
 )
 
+const assignmentHasSubmissions = `-- name: AssignmentHasSubmissions :one
+SELECT EXISTS (SELECT 1 FROM assignment_submissions WHERE assessment_id = $1 AND org_id = $2)::boolean
+`
+
+type AssignmentHasSubmissionsParams struct {
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+}
+
+func (q *Queries) AssignmentHasSubmissions(ctx context.Context, arg AssignmentHasSubmissionsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, assignmentHasSubmissions, arg.AssessmentID, arg.OrgID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const autoReleaseClass = `-- name: AutoReleaseClass :one
 SELECT id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at FROM classes WHERE id = $1 AND org_id = $2 AND grade_release = 'auto' AND archived_at IS NULL FOR UPDATE
 `
@@ -849,6 +865,24 @@ func (q *Queries) InsertGradePublication(ctx context.Context, arg InsertGradePub
 	return err
 }
 
+const isAssignment = `-- name: IsAssignment :one
+SELECT EXISTS (SELECT 1 FROM assignments WHERE assessment_id = $1 AND org_id = $2)::boolean
+`
+
+type IsAssignmentParams struct {
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+}
+
+// Assignments (M5-T02a): whether a manual column is an assignment's, and
+// whether students submitted to it.
+func (q *Queries) IsAssignment(ctx context.Context, arg IsAssignmentParams) (bool, error) {
+	row := q.db.QueryRow(ctx, isAssignment, arg.AssessmentID, arg.OrgID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const listGradeCategories = `-- name: ListGradeCategories :many
 
 SELECT id, name, weight::float8 AS weight, position, updated_at
@@ -897,6 +931,24 @@ func (q *Queries) ListGradeCategories(ctx context.Context, arg ListGradeCategori
 		return nil, err
 	}
 	return items, nil
+}
+
+const lockAssignmentOfColumn = `-- name: LockAssignmentOfColumn :one
+SELECT state FROM assignments WHERE assessment_id = $1 AND org_id = $2 FOR UPDATE
+`
+
+type LockAssignmentOfColumnParams struct {
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+}
+
+// An assignment's row, locked (M5-T02a): a change of its column waits for
+// the student saves in flight (they share it); no row for another column.
+func (q *Queries) LockAssignmentOfColumn(ctx context.Context, arg LockAssignmentOfColumnParams) (string, error) {
+	row := q.db.QueryRow(ctx, lockAssignmentOfColumn, arg.AssessmentID, arg.OrgID)
+	var state string
+	err := row.Scan(&state)
+	return state, err
 }
 
 const lockGradebookColumn = `-- name: LockGradebookColumn :one
