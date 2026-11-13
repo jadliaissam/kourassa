@@ -67,6 +67,23 @@ func (q *Queries) AbsenceTrend(ctx context.Context, arg AbsenceTrendParams) ([]A
 	return items, nil
 }
 
+const attendanceSessionHasLabs = `-- name: AttendanceSessionHasLabs :one
+SELECT EXISTS (SELECT 1 FROM labs WHERE session_id = $1 AND org_id = $2)::boolean
+`
+
+type AttendanceSessionHasLabsParams struct {
+	ID    *uuid.UUID
+	OrgID uuid.UUID
+}
+
+// A planned session a lab belongs to is kept (M4-T01a): the lab names it.
+func (q *Queries) AttendanceSessionHasLabs(ctx context.Context, arg AttendanceSessionHasLabsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, attendanceSessionHasLabs, arg.ID, arg.OrgID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const checkIn = `-- name: CheckIn :one
 INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, checked_in_at, source, check_in_ip, check_in_user_agent, check_in_device)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)

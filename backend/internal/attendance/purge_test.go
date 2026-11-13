@@ -113,6 +113,11 @@ func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uui
 			[]any{w.A.Org.ID, class, aminaID, w.A.Professor.ID}},
 		{`INSERT INTO member_notes (member_id, org_id, class_id, body, updated_by) VALUES ($3, $1, $2, 'note', $4)`,
 			[]any{w.A.Org.ID, class, aminaID, w.A.Professor.ID}},
+		// A live lab on the session, with an exercise (M4-T01a): the purge
+		// deletes it before the sessions.
+		{`WITH l AS (INSERT INTO labs (id, org_id, class_id, kind, title, session_id) VALUES (gen_random_uuid(), $1, $2, 'live', 'TP', $3) RETURNING id)
+		  INSERT INTO lab_exercises (id, org_id, class_id, lab_id, position, title) SELECT gen_random_uuid(), $1, $2, l.id, 0, 'Ex 1' FROM l`,
+			[]any{w.A.Org.ID, class, s1.ID}},
 	} {
 		if _, err := f.owner.Exec(ctx, x.q, x.args...); err != nil {
 			t.Fatalf("%v\n%s", err, x.q)
@@ -196,7 +201,7 @@ func TestClassPurge(t *testing.T) {
 	before := census(class)
 	for _, tb := range []string{"classes", "class_members", "attendance_sessions", "attendance_records", "absence_justifications", "participation_marks",
 		"member_notes", "roster_imports", "roster_entries", "assessments", "attempts", "attempt_questions", "attempt_answers", "grades", "grade_overrides", "grade_categories",
-		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "events"} {
+		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "events"} {
 		if before[tb] == 0 {
 			t.Errorf("the class holds no %s: the test proves nothing there", tb)
 		}

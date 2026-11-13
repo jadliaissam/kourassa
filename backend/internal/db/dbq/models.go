@@ -454,6 +454,34 @@ type Job struct {
 	UpdatedAt   time.Time
 }
 
+type Lab struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	ClassID   uuid.UUID
+	Kind      string
+	Title     string
+	BodyMd    string
+	SessionID *uuid.UUID
+	OpensAt   *time.Time
+	ClosesAt  *time.Time
+	State     string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type LabExercise struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	LabID      uuid.UUID
+	Position   int32
+	Title      string
+	BodyMd     string
+	ReleasedAt *time.Time
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
 type MemberGroup struct {
 	MemberID uuid.UUID
 	GroupID  uuid.UUID

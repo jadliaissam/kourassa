@@ -24,6 +24,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/grading"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/invites"
+	"github.com/jadliaissam/kourassa/backend/internal/labs"
 	"github.com/jadliaissam/kourassa/backend/internal/materials"
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
 	"github.com/jadliaissam/kourassa/backend/internal/participation"
@@ -68,6 +69,8 @@ type Services struct {
 	Grading *grading.Service
 	// Quizzes serves a class's quiz builder (M3-T05).
 	Quizzes *quizzes.Service
+	// Labs (M4).
+	Labs *labs.Service
 	// Attempts serves the students' quiz attempts (M3-T06).
 	Attempts *attempts.Service
 }
@@ -144,6 +147,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Grading != nil {
 		svc.Grading.Routes(reg)
+	}
+	if svc.Labs != nil {
+		svc.Labs.Routes(reg)
 	}
 	if svc.Quizzes != nil {
 		svc.Quizzes.Routes(reg)

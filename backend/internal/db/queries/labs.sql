@@ -1,0 +1,72 @@
+-- Labs (M4-T01a): a class's labs and their exercises, the class's owner
+-- only (the API checks the class; RLS keeps the org).
+
+-- name: ListLabs :many
+SELECT l.id, l.kind, l.title, l.state, l.session_id, l.opens_at, l.closes_at, l.created_at, l.updated_at,
+       (SELECT count(*) FROM lab_exercises e WHERE e.lab_id = l.id AND e.org_id = l.org_id)::integer AS exercises,
+       s.status AS session_status, coalesce(s.opened_at, s.planned_for) AS session_at
+FROM labs l
+LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = l.org_id
+WHERE l.class_id = @class_id AND l.org_id = @org_id
+ORDER BY l.created_at DESC, l.id DESC
+LIMIT 500;
+
+-- name: CountLabs :one
+SELECT count(*)::integer FROM labs WHERE class_id = @class_id AND org_id = @org_id;
+
+-- name: GetLab :one
+SELECT l.id, l.class_id, l.org_id, l.kind, l.title, l.body_md, l.state, l.session_id, l.opens_at, l.closes_at, l.created_at, l.updated_at,
+       s.status AS session_status, coalesce(s.opened_at, s.planned_for) AS session_at
+FROM labs l
+LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = l.org_id
+WHERE l.id = @id AND l.class_id = @class_id AND l.org_id = @org_id;
+
+-- name: LockLab :one
+SELECT id FROM labs WHERE id = @id AND class_id = @class_id AND org_id = @org_id FOR UPDATE;
+
+-- name: CreateLab :exec
+INSERT INTO labs (id, org_id, class_id, kind, title, session_id) VALUES (@id, @org_id, @class_id, @kind, @title, sqlc.narg(session_id));
+
+-- name: UpdateLab :exec
+UPDATE labs SET title = @title, body_md = @body_md, session_id = sqlc.narg(session_id), opens_at = sqlc.narg(opens_at),
+  closes_at = sqlc.narg(closes_at), updated_at = now()
+WHERE id = @id AND class_id = @class_id AND org_id = @org_id;
+
+-- name: SetLabState :exec
+UPDATE labs SET state = @state, updated_at = now() WHERE id = @id AND class_id = @class_id AND org_id = @org_id;
+
+-- name: DeleteLab :execrows
+DELETE FROM labs WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND state = 'draft';
+
+-- A session of the class a live lab may be tied to: planned or open.
+-- name: LabSession :one
+SELECT status FROM attendance_sessions WHERE id = @id AND class_id = @class_id AND org_id = @org_id;
+
+-- name: ListLabExercises :many
+SELECT id, position, title, body_md, released_at, updated_at
+FROM lab_exercises WHERE lab_id = @lab_id AND org_id = @org_id
+ORDER BY position, id
+LIMIT 200;
+
+-- name: CountLabExercises :one
+SELECT count(*)::integer FROM lab_exercises WHERE lab_id = @lab_id AND org_id = @org_id;
+
+-- name: CreateLabExercise :exec
+INSERT INTO lab_exercises (id, org_id, class_id, lab_id, position, title, body_md)
+VALUES (@id, @org_id, @class_id, @lab_id, @position, @title, @body_md);
+
+-- name: UpdateLabExercise :execrows
+UPDATE lab_exercises SET title = @title, body_md = @body_md, updated_at = now()
+WHERE id = @id AND lab_id = @lab_id AND org_id = @org_id;
+
+-- name: DeleteLabExercise :execrows
+DELETE FROM lab_exercises WHERE id = @id AND lab_id = @lab_id AND org_id = @org_id;
+
+-- name: SetLabExercisePosition :execrows
+UPDATE lab_exercises SET position = @position WHERE id = @id AND lab_id = @lab_id AND org_id = @org_id;
+
+-- After a delete, the positions close up again (0, 1, 2…).
+-- name: CloseLabExerciseGap :exec
+UPDATE lab_exercises e SET position = x.n
+FROM (SELECT i.id, (row_number() OVER (ORDER BY i.position, i.id) - 1)::integer AS n FROM lab_exercises i WHERE i.lab_id = @lab_id AND i.org_id = @org_id) x
+WHERE e.id = x.id AND e.position <> x.n;
