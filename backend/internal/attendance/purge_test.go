@@ -1,0 +1,340 @@
+package attendance_test
+
+import (
+	"bytes"
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/jadliaissam/kourassa/backend/internal/classes"
+	"github.com/jadliaissam/kourassa/backend/internal/files"
+	"github.com/jadliaissam/kourassa/backend/internal/jobs"
+)
+
+// purgeStore is the dev MinIO (S3_TEST_ENDPOINT; `make backend-test` sets
+// it), in the files tests' bucket; the test is skipped without it.
+func purgeStore(t *testing.T) *files.S3 {
+	t.Helper()
+	ep := os.Getenv("S3_TEST_ENDPOINT")
+	if ep == "" {
+		if os.Getenv("CI") != "" {
+			t.Fatal("S3_TEST_ENDPOINT must be set in CI")
+		}
+		t.Skip("S3_TEST_ENDPOINT not set (run `make db-up`; `make backend-test` sets it)")
+	}
+	s, err := files.NewS3(files.S3Config{Endpoint: ep, Bucket: cmp.Or(os.Getenv("S3_TEST_BUCKET"), "kourassa-test"), Region: "auto",
+		AccessKeyID: cmp.Or(os.Getenv("S3_TEST_ACCESS_KEY_ID"), "kourassa-dev"), SecretAccessKey: cmp.Or(os.Getenv("S3_TEST_SECRET_ACCESS_KEY"), "kourassa-dev-secret")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// putObject stores a small object at key through a presigned PUT and
+// returns its file row's id (an org file of the given purpose).
+func (f fixture) putObject(t *testing.T, store *files.S3, purpose, name string) (uuid.UUID, string) {
+	t.Helper()
+	id := uuid.New()
+	key := "orgs/" + f.world.A.Org.ID.String() + "/purge-test/" + id.String()
+	body := []byte("purge test " + name)
+	p := store.PresignPut(key, int64(len(body)), "text/plain", time.Minute)
+	req, _ := http.NewRequest(p.Method, p.URL, bytes.NewReader(body))
+	for k, v := range p.Headers {
+		req.Header.Set(k, v)
+	}
+	req.ContentLength = int64(len(body))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("put %s: HTTP %d (does the bucket exist? run the files tests once)", key, resp.StatusCode)
+	}
+	if _, err := f.owner.Exec(context.Background(), `INSERT INTO files (id, owner_kind, org_id, owner_id, purpose, object_key, name, mime, size, ref_count, uploaded_at)
+		VALUES ($1, 'org', $2, $3, $4, $5, $6, 'text/plain', $7, 1, now())`, id, f.world.A.Org.ID, f.world.A.Professor.ID, purpose, key, name, len(body)); err != nil {
+		t.Fatal(err)
+	}
+	return id, key
+}
+
+// classData gives a class every kind of record: two students (one with a
+// note, a mark and a justification with its file), a closed session with
+// its records, a roster import with its file, quizzes and grades.
+func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uuid.UUID, keys []string) {
+	t.Helper()
+	ctx := context.Background()
+	w := f.world
+	class, td1, _ := f.class(t, 0, 0)
+	amina, aminaID := f.namedStudent(t, class, td1, "active", "Amina "+tag)
+	_, badrID := f.namedStudent(t, class, td1, "active", "Badr "+tag)
+	s1 := f.start(t, class, fmt.Sprintf(`{"group_id":%q}`, td1))
+	if rec := f.do("POST", sessionsPath(class)+"/"+s1.ID.String()+"/close", "", w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("close: %d", rec.Code)
+	}
+	if rec := f.do("POST", "/app/me/classes/"+class.String()+"/justifications", fmt.Sprintf(`{"session_id":%q,"note":"Malade %s"}`, s1.ID, tag), amina); rec.Code != http.StatusCreated {
+		t.Fatalf("justify: %d %s", rec.Code, rec.Body)
+	}
+	jf, jk := f.putObject(t, store, files.PurposeJustification, "certificat-"+tag+".pdf")
+	rf, rk := f.putObject(t, store, files.PurposeRoster, "liste-"+tag+".csv")
+	for _, x := range []struct {
+		q    string
+		args []any
+	}{
+		{`UPDATE absence_justifications SET file_id = $1 WHERE class_id = $2`, []any{jf, class}},
+		{`WITH i AS (INSERT INTO roster_imports (id, org_id, class_id, file_id, created_by, headers, rows) VALUES (gen_random_uuid(), $1, $2, $3, $4, '["nom"]', '[["Amina"]]') RETURNING id)
+		  INSERT INTO roster_entries (id, org_id, class_id, import_id, name, email, claimed_by) SELECT gen_random_uuid(), $1, $2, i.id, 'Amina', 'amina@roster.test', $5 FROM i`,
+			[]any{w.A.Org.ID, class, rf, w.A.Professor.ID, aminaID}},
+		{`INSERT INTO participation_marks (id, org_id, class_id, member_id, value, tag, note, created_by) VALUES (gen_random_uuid(), $1, $2, $3, 1, 'answer', 'bien', $4)`,
+			[]any{w.A.Org.ID, class, aminaID, w.A.Professor.ID}},
+		{`INSERT INTO member_notes (member_id, org_id, class_id, body, updated_by) VALUES ($3, $1, $2, 'note', $4)`,
+			[]any{w.A.Org.ID, class, aminaID, w.A.Professor.ID}},
+	} {
+		if _, err := f.owner.Exec(ctx, x.q, x.args...); err != nil {
+			t.Fatalf("%v\n%s", err, x.q)
+		}
+	}
+	qd := seedQuizData(t, f, class, aminaID, "Rabat", "raison "+tag)
+	seedQuizData(t, f, class, badrID, "Fès", "raison B "+tag)
+	// The gradebook's other links: a category holding the exam, a
+	// rattrapage of it (the self-reference), a publication, an extension.
+	for _, x := range []struct {
+		q    string
+		args []any
+	}{
+		{`WITH c AS (INSERT INTO grade_categories (id, org_id, class_id, name, weight, position) VALUES (gen_random_uuid(), $1, $2, 'Examens', 1, 0) RETURNING id)
+		  UPDATE assessments SET category_id = (SELECT id FROM c) WHERE id = $3`, []any{w.A.Org.ID, class, qd.exam}},
+		{`INSERT INTO assessments (id, org_id, class_id, kind, title, max_points, replaces_assessment_id) VALUES (gen_random_uuid(), $1, $2, 'manual', 'Rattrapage', 20, $3)`,
+			[]any{w.A.Org.ID, class, qd.exam}},
+		{`INSERT INTO grade_publications (id, org_id, class_id, assessment_ids, published_by, students, emails) VALUES (gen_random_uuid(), $1, $2, ARRAY[$3::uuid], $4, 2, 0)`,
+			[]any{w.A.Org.ID, class, qd.exam, w.A.Professor.ID}},
+		{`INSERT INTO assessment_extensions (assessment_id, org_id, class_id, member_id, extension_s, updated_by) VALUES ($3, $1, $2, $4, 600, $5)`,
+			[]any{w.A.Org.ID, class, qd.quiz, badrID, w.A.Professor.ID}},
+	} {
+		if _, err := f.owner.Exec(ctx, x.q, x.args...); err != nil {
+			t.Fatalf("%v\n%s", err, x.q)
+		}
+	}
+	return class, []string{jk, rk}
+}
+
+// TestClassPurge (M3-T19c acceptance): an archived class is purged at
+// purge_at, only 30 days or more after its owner was prompted (emailed);
+// every row of it in every table goes, its files leave the bucket, and
+// nothing of another class, the course or the students' accounts goes.
+// Unarchiving cancels.
+func TestClassPurge(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	ctx := context.Background()
+	store := purgeStore(t)
+	svc := classes.New(f.api).WithBaseURL("https://kourassa.test")
+
+	class, keys := f.classData(t, store, "purged")
+	other, otherKeys := f.classData(t, store, "kept")
+	var tables []string
+	rows, err := f.owner.Query(ctx, `SELECT table_name FROM information_schema.columns c JOIN information_schema.tables t USING (table_schema, table_name)
+		WHERE c.table_schema = 'public' AND c.column_name = 'class_id' AND t.table_type = 'BASE TABLE' ORDER BY 1`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var tb string
+		_ = rows.Scan(&tb)
+		tables = append(tables, tb)
+	}
+	rows.Close()
+	if len(tables) < 20 {
+		t.Fatalf("only %d tables with a class_id", len(tables))
+	}
+	// Every row of a class, per table, the class row and its events.
+	census := func(c uuid.UUID) map[string]int {
+		t.Helper()
+		out := map[string]int{}
+		for _, tb := range append(tables, "classes", "events", "attempt_questions", "attempt_answers") {
+			var n int
+			q := fmt.Sprintf(`SELECT count(*) FROM %s WHERE class_id = $1`, pgx.Identifier{tb}.Sanitize())
+			switch tb {
+			case "classes":
+				q = `SELECT count(*) FROM classes WHERE id = $1`
+			case "events":
+				q = `SELECT count(*) FROM events WHERE topic = 'class:' || $1::text`
+			case "attempt_questions", "attempt_answers":
+				q = fmt.Sprintf(`SELECT count(*) FROM %s x JOIN attempts a ON a.id = x.attempt_id WHERE a.class_id = $1`, pgx.Identifier{tb}.Sanitize())
+			}
+			if err := f.owner.QueryRow(ctx, q, c).Scan(&n); err != nil {
+				t.Fatalf("%s: %v", tb, err)
+			}
+			out[tb] = n
+		}
+		return out
+	}
+	before := census(class)
+	for _, tb := range []string{"classes", "class_members", "attendance_sessions", "attendance_records", "absence_justifications", "participation_marks",
+		"member_notes", "roster_imports", "roster_entries", "assessments", "attempts", "attempt_questions", "attempt_answers", "grades", "grade_overrides", "grade_categories",
+		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "events"} {
+		if before[tb] == 0 {
+			t.Errorf("the class holds no %s: the test proves nothing there", tb)
+		}
+	}
+	otherBefore := census(other)
+	stat := func(key string) error { _, err := store.Stat(ctx, key); return err }
+	for _, k := range append(keys, otherKeys...) {
+		if err := stat(k); err != nil {
+			t.Fatalf("object %s before: %v", k, err)
+		}
+	}
+	purgeJobs := func() []jobs.Job {
+		t.Helper()
+		rows, err := f.owner.Query(ctx, `SELECT id, kind, payload FROM jobs WHERE kind = $1 ORDER BY payload->>'key'`, files.KindDeleteObject)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []jobs.Job
+		for rows.Next() {
+			var j jobs.Job
+			_ = rows.Scan(&j.ID, &j.Kind, &j.Payload)
+			out = append(out, j)
+		}
+		return out
+	}
+	run := func() {
+		t.Helper()
+		if err := svc.PurgeDue(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	notices := func() (mails int) {
+		t.Helper()
+		_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE payload->>'template' = 'class_purge_notice' AND payload->>'to' = $1`, w.A.Professor.Email).Scan(&mails)
+		return mails
+	}
+
+	// Archived: a year away, nothing happens.
+	for _, c := range []uuid.UUID{class, other} {
+		if rec := f.do("POST", "/app/classes/"+c.String()+"/archive", "", w.ProfA); rec.Code != http.StatusOK {
+			t.Fatalf("archive: %d %s", rec.Code, rec.Body)
+		}
+	}
+	run()
+	if notices() != 0 || census(class)["classes"] != 1 {
+		t.Fatal("a year away: prompted or purged")
+	}
+	// purge_at passed (the feature arrives late, or the clock moved): the
+	// owner is prompted first; nothing is purged before 30 days after it.
+	if _, err := f.owner.Exec(ctx, `UPDATE classes SET purge_at = now() - interval '1 minute' WHERE id = ANY ($1)`, []uuid.UUID{class, other}); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if notices() != 2 || census(class)["classes"] != 1 || f.audits(t, "class.purge_notice") != 2 {
+		t.Fatalf("prompt: %d emails, %d audits", notices(), f.audits(t, "class.purge_notice"))
+	}
+	var url, date string
+	_ = f.owner.QueryRow(ctx, `SELECT payload->'data'->>'url', payload->'data'->>'date' FROM jobs WHERE payload->>'template' = 'class_purge_notice' AND payload->'data'->>'url' LIKE '%' || $1::text`, class).Scan(&url, &date)
+	// The link opens the class (the workspace takes the org's id); the date is
+	// when it will really go: 30 days from now, purge_at being past.
+	loc, _ := time.LoadLocation("Africa/Casablanca")
+	if want := "https://kourassa.test/workspace/" + w.A.Org.ID.String() + "/classes/" + class.String(); url != want {
+		t.Errorf("the email's link: %q, want %q", url, want)
+	}
+	if want := time.Now().Add(classes.PurgeNotice).In(loc).Format("02/01/2006"); date != want {
+		t.Errorf("the email's date: %q, want %q", date, want)
+	}
+	run()
+	if notices() != 2 || census(class)["classes"] != 1 {
+		t.Fatal("prompted twice, or purged within the 30 days")
+	}
+	// The other class is unarchived: both dates cleared, never purged.
+	if rec := f.do("POST", "/app/classes/"+other.String()+"/unarchive", "", w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("unarchive: %d %s", rec.Code, rec.Body)
+	}
+	var notice *time.Time
+	if err := f.owner.QueryRow(ctx, `SELECT purge_notice_at FROM classes WHERE id = $1`, other).Scan(&notice); err != nil || notice != nil {
+		t.Errorf("unarchived: notice %v %v", notice, err)
+	}
+	// Not due: the function deletes nothing and says so.
+	var n int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM app_purge_class($1, $2)`, other, w.A.Org.ID).Scan(&n); err != nil || n != 0 {
+		t.Errorf("an unarchived class: %d rows %v", n, err)
+	}
+	// Archived again with a notice of an earlier archiving left over (an
+	// unarchive that did not clear it): that notice does not count; the
+	// owner is prompted again, nothing is purged.
+	if _, err := f.owner.Exec(ctx, `UPDATE classes SET archived_at = now() - interval '1 day', purge_at = now() - interval '1 minute',
+		purge_notice_at = now() - interval '60 days' WHERE id = $1`, other); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	if notices() != 3 || census(other)["classes"] != 1 {
+		t.Fatalf("a stale notice: %d emails, class rows %d", notices(), census(other)["classes"])
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE classes SET archived_at = NULL, purge_at = NULL, purge_notice_at = NULL WHERE id = $1`, other); err != nil {
+		t.Fatal(err)
+	}
+
+	// 30 days after the prompt: purged.
+	if _, err := f.owner.Exec(ctx, `UPDATE classes SET archived_at = now() - interval '31 days', purge_notice_at = now() - interval '30 days 1 minute' WHERE id = $1`, class); err != nil {
+		t.Fatal(err)
+	}
+	run()
+	for tb, n := range census(class) {
+		if n != 0 {
+			t.Errorf("after the purge, %d row(s) of the class in %s", n, tb)
+		}
+	}
+	var fileRows int
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM files WHERE object_key = ANY ($1)`, keys).Scan(&fileRows)
+	if fileRows != 0 {
+		t.Errorf("%d file rows left", fileRows)
+	}
+	var meta string
+	_ = f.owner.QueryRow(ctx, `SELECT meta::text FROM audit_log WHERE action = 'class.purged' AND target_id = $1 AND org_id = $2 AND actor_id IS NULL`, class, w.A.Org.ID).Scan(&meta)
+	if meta != `{"files": 2}` {
+		t.Errorf("audit: %q", meta)
+	}
+	// The objects leave the bucket through the queued jobs.
+	js := purgeJobs()
+	if len(js) != 2 {
+		t.Fatalf("delete jobs: %d", len(js))
+	}
+	h := files.DeleteObjectHandler(store)
+	for _, j := range js {
+		if err := h(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, k := range keys {
+		if err := stat(k); !errors.Is(err, files.ErrNotFound) {
+			t.Errorf("object %s still in the bucket: %v", k, err)
+		}
+	}
+	// Nothing else went: the other class, its objects, the students, the course.
+	if got := census(other); fmt.Sprint(got) != fmt.Sprint(otherBefore) {
+		t.Errorf("the other class changed:\n%v\n%v", otherBefore, got)
+	}
+	for _, k := range otherKeys {
+		if err := stat(k); err != nil {
+			t.Errorf("the other class's object %s: %v", k, err)
+		}
+	}
+	var students, courses int
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM accounts WHERE display_name IN ('Amina purged', 'Badr purged')`).Scan(&students)
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM courses WHERE owner_id = $1`, w.A.Professor.ID).Scan(&courses)
+	if students != 2 || courses == 0 {
+		t.Errorf("students %d, courses %d", students, courses)
+	}
+	// Again: nothing (gone), no second audit.
+	run()
+	if f.audits(t, "class.purged") != 1 {
+		t.Error("purged twice")
+	}
+}

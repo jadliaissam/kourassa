@@ -12,6 +12,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/attempts"
 	"github.com/jadliaissam/kourassa/backend/internal/attendance"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/courses"
 	"github.com/jadliaissam/kourassa/backend/internal/datarights"
@@ -68,7 +69,7 @@ func openLockPool(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error)
 }
 
 // listen opens the listener's connection (nil: no listener, in tests).
-func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, att *attendance.Service, dr *datarights.Service, mat *materials.Service, crs *courses.Service, quizSvc *quizzes.Service, quizAttempts *attempts.Service, grd *grading.Service, store files.Store, listen realtime.Connect) (*background, error) {
+func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, att *attendance.Service, dr *datarights.Service, mat *materials.Service, crs *courses.Service, quizSvc *quizzes.Service, quizAttempts *attempts.Service, grd *grading.Service, cls *classes.Service, store files.Store, listen realtime.Connect) (*background, error) {
 	w := jobs.NewWorker(pool, jobs.Options{})
 	w.Register(mailer.KindSendEmail, mailer.Handler(m))
 	// A deleted file's object leaves the bucket (Round 102).
@@ -94,6 +95,8 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 		}},
 		// Open attendance sessions close at their end, with absent records (M1-T10).
 		{Name: "attendance.close_due", Interval: attendance.CloseEvery, Run: att.CloseDue},
+		// Archived classes: the owner prompted 30 days ahead, then purged (M3-T19c).
+		{Name: "classes.purge_due", Interval: classes.PurgeEvery, Run: cls.PurgeDue},
 		// Students whose 7 days of grace are over are purged (M1-T23b).
 		{Name: "datarights.purge_due", Interval: datarights.PurgeEvery, Run: dr.PurgeDue},
 		// Scheduled course content opens: content.released on the class (M2-T06).

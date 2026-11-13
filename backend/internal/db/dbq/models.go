@@ -204,6 +204,7 @@ type Class struct {
 	PurgeAt                 *time.Time
 	CreatedAt               time.Time
 	UpdatedAt               time.Time
+	PurgeNoticeAt           *time.Time
 }
 
 type ClassGroup struct {

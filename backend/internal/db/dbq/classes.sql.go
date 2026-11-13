@@ -12,13 +12,74 @@ import (
 	"github.com/google/uuid"
 )
 
+const classesDuePurge = `-- name: ClassesDuePurge :many
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id FROM app_classes_due_purge($1::integer) AS d (id, org_id)
+`
+
+type ClassesDuePurgeRow struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// scope-exempt: the sweeper's lookup across orgs (a definer returning ids only).
+func (q *Queries) ClassesDuePurge(ctx context.Context, lim int32) ([]ClassesDuePurgeRow, error) {
+	rows, err := q.db.Query(ctx, classesDuePurge, lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClassesDuePurgeRow
+	for rows.Next() {
+		var i ClassesDuePurgeRow
+		if err := rows.Scan(&i.ID, &i.OrgID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const classesDuePurgeNotice = `-- name: ClassesDuePurgeNotice :many
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id FROM app_classes_due_purge_notice($1::integer) AS d (id, org_id)
+`
+
+type ClassesDuePurgeNoticeRow struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// The purge of archived classes (M3-T19c).
+// scope-exempt: the sweeper's lookup across orgs (a definer returning ids only).
+func (q *Queries) ClassesDuePurgeNotice(ctx context.Context, lim int32) ([]ClassesDuePurgeNoticeRow, error) {
+	rows, err := q.db.Query(ctx, classesDuePurgeNotice, lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClassesDuePurgeNoticeRow
+	for rows.Next() {
+		var i ClassesDuePurgeNoticeRow
+		if err := rows.Scan(&i.ID, &i.OrgID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const createClass = `-- name: CreateClass :one
 
 INSERT INTO classes (id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve,
                      projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9,
         $10, $11, $12, $13, $14)
-RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at
+RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at
 `
 
 type CreateClassParams struct {
@@ -77,12 +138,13 @@ func (q *Queries) CreateClass(ctx context.Context, arg CreateClassParams) (Class
 		&i.PurgeAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PurgeNoticeAt,
 	)
 	return i, err
 }
 
 const getClass = `-- name: GetClass :one
-SELECT id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at FROM classes WHERE id = $1 AND org_id = $2 AND owner_id = $3
+SELECT id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at FROM classes WHERE id = $1 AND org_id = $2 AND owner_id = $3
 `
 
 type GetClassParams struct {
@@ -114,12 +176,13 @@ func (q *Queries) GetClass(ctx context.Context, arg GetClassParams) (Class, erro
 		&i.PurgeAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PurgeNoticeAt,
 	)
 	return i, err
 }
 
 const getClassForUpdate = `-- name: GetClassForUpdate :one
-SELECT id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at FROM classes WHERE id = $1 AND org_id = $2 AND owner_id = $3 FOR NO KEY UPDATE
+SELECT id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at FROM classes WHERE id = $1 AND org_id = $2 AND owner_id = $3 FOR NO KEY UPDATE
 `
 
 type GetClassForUpdateParams struct {
@@ -151,6 +214,7 @@ func (q *Queries) GetClassForUpdate(ctx context.Context, arg GetClassForUpdatePa
 		&i.PurgeAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PurgeNoticeAt,
 	)
 	return i, err
 }
@@ -180,7 +244,7 @@ func (q *Queries) GetSemesterInOrg(ctx context.Context, arg GetSemesterInOrgPara
 }
 
 const listClasses = `-- name: ListClasses :many
-SELECT c.id, c.org_id, c.course_id, c.semester_id, c.owner_id, c.title, c.join_code, c.join_enabled, c.join_auto_approve, c.projector_show_names, c.default_session_minutes, c.default_late_after_minutes, c.qr_step_seconds, c.grade_release, c.grading_config, c.archived_at, c.purge_at, c.created_at, c.updated_at, co.title AS course_title, s.label AS semester_label
+SELECT c.id, c.org_id, c.course_id, c.semester_id, c.owner_id, c.title, c.join_code, c.join_enabled, c.join_auto_approve, c.projector_show_names, c.default_session_minutes, c.default_late_after_minutes, c.qr_step_seconds, c.grade_release, c.grading_config, c.archived_at, c.purge_at, c.created_at, c.updated_at, c.purge_notice_at, co.title AS course_title, s.label AS semester_label
 FROM classes c
 JOIN courses co ON co.id = c.course_id
 JOIN semesters s ON s.id = c.semester_id AND s.org_id = c.org_id
@@ -218,6 +282,7 @@ type ListClassesRow struct {
 	PurgeAt                 *time.Time
 	CreatedAt               time.Time
 	UpdatedAt               time.Time
+	PurgeNoticeAt           *time.Time
 	CourseTitle             string
 	SemesterLabel           string
 }
@@ -259,6 +324,7 @@ func (q *Queries) ListClasses(ctx context.Context, arg ListClassesParams) ([]Lis
 			&i.PurgeAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.PurgeNoticeAt,
 			&i.CourseTitle,
 			&i.SemesterLabel,
 		); err != nil {
@@ -272,11 +338,91 @@ func (q *Queries) ListClasses(ctx context.Context, arg ListClassesParams) ([]Lis
 	return items, nil
 }
 
+const markClassPurgeNotice = `-- name: MarkClassPurgeNotice :one
+UPDATE classes c SET purge_notice_at = now()
+FROM accounts o, orgs g
+WHERE c.id = $1 AND c.org_id = $2 AND c.archived_at IS NOT NULL
+  AND (c.purge_notice_at IS NULL OR c.purge_notice_at < c.archived_at)
+  AND c.purge_at <= now() + interval '30 days'
+  AND o.id = c.owner_id AND g.id = c.org_id
+RETURNING c.title, greatest(c.purge_at, now() + interval '30 days')::timestamptz AS purge_on, c.owner_id, o.email AS owner_email,
+  o.locale AS owner_locale, o.status AS owner_status, g.timezone AS org_timezone
+`
+
+type MarkClassPurgeNoticeParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+type MarkClassPurgeNoticeRow struct {
+	Title       string
+	PurgeOn     time.Time
+	OwnerID     uuid.UUID
+	OwnerEmail  string
+	OwnerLocale string
+	OwnerStatus string
+	OrgTimezone string
+}
+
+// The notice, once per archiving: what the email needs (the owner's
+// address, language and status, the class's title, and the day it will
+// really be purged: purge_at, or 30 days from now when sooner). Nothing when
+// unarchived or noticed meanwhile.
+// scope-exempt: the class is filtered by org; its owner's account is global (org_id NULL).
+func (q *Queries) MarkClassPurgeNotice(ctx context.Context, arg MarkClassPurgeNoticeParams) (MarkClassPurgeNoticeRow, error) {
+	row := q.db.QueryRow(ctx, markClassPurgeNotice, arg.ID, arg.OrgID)
+	var i MarkClassPurgeNoticeRow
+	err := row.Scan(
+		&i.Title,
+		&i.PurgeOn,
+		&i.OwnerID,
+		&i.OwnerEmail,
+		&i.OwnerLocale,
+		&i.OwnerStatus,
+		&i.OrgTimezone,
+	)
+	return i, err
+}
+
+const purgeClass = `-- name: PurgeClass :many
+SELECT p.purged::boolean AS purged, coalesce(p.object_key, '')::text AS object_key FROM app_purge_class($1::uuid, $2::uuid) AS p (purged, object_key)
+`
+
+type PurgeClassParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+type PurgeClassRow struct {
+	Purged    bool
+	ObjectKey string
+}
+
+func (q *Queries) PurgeClass(ctx context.Context, arg PurgeClassParams) ([]PurgeClassRow, error) {
+	rows, err := q.db.Query(ctx, purgeClass, arg.ID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PurgeClassRow
+	for rows.Next() {
+		var i PurgeClassRow
+		if err := rows.Scan(&i.Purged, &i.ObjectKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const setClassArchived = `-- name: SetClassArchived :one
 UPDATE classes SET archived_at = CASE WHEN $1::boolean THEN now() END,
-  purge_at = CASE WHEN $1::boolean THEN now() + interval '1 year' END, updated_at = now()
+  purge_at = CASE WHEN $1::boolean THEN now() + interval '1 year' END, purge_notice_at = NULL, updated_at = now()
 WHERE id = $2 AND org_id = $3 AND owner_id = $4
-RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at
+RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at
 `
 
 type SetClassArchivedParams struct {
@@ -315,6 +461,7 @@ func (q *Queries) SetClassArchived(ctx context.Context, arg SetClassArchivedPara
 		&i.PurgeAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PurgeNoticeAt,
 	)
 	return i, err
 }
@@ -322,7 +469,7 @@ func (q *Queries) SetClassArchived(ctx context.Context, arg SetClassArchivedPara
 const setClassJoinCode = `-- name: SetClassJoinCode :one
 UPDATE classes SET join_code = $1, updated_at = now()
 WHERE id = $2 AND org_id = $3 AND owner_id = $4
-RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at
+RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at
 `
 
 type SetClassJoinCodeParams struct {
@@ -360,6 +507,7 @@ func (q *Queries) SetClassJoinCode(ctx context.Context, arg SetClassJoinCodePara
 		&i.PurgeAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PurgeNoticeAt,
 	)
 	return i, err
 }
@@ -370,7 +518,7 @@ UPDATE classes SET course_id = $1, semester_id = $2, title = $3, join_enabled = 
   default_session_minutes = $7, default_late_after_minutes = $8,
   qr_step_seconds = $9, grade_release = $10, updated_at = now()
 WHERE id = $11 AND org_id = $12 AND owner_id = $13
-RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at
+RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at
 `
 
 type UpdateClassParams struct {
@@ -426,6 +574,7 @@ func (q *Queries) UpdateClass(ctx context.Context, arg UpdateClassParams) (Class
 		&i.PurgeAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PurgeNoticeAt,
 	)
 	return i, err
 }
