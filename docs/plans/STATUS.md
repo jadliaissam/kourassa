@@ -128,7 +128,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M3-T19a | Export and deletion: attempts and grades | done locally 2026-11-13 (rule 11) |
 | M3-T19b | Deactivation closes open quiz windows | done locally 2026-11-13 (rule 11) |
 | M3-T19c | Purge archived classes (owner prompted) and their files | done locally 2026-11-13 (rule 11) |
-| M3-T19e | Retention: unreferenced files (split from T19c) | todo |
+| M3-T19e | Retention: unreferenced files (split from T19c) | done locally 2026-11-13 (rule 11) |
 | M3-T19d | Audit coverage review | todo |
 | M3-T20 | Quiz load test + exam-day notes | todo |
 | M3-T21 ★ | M3 release (`pilot-v1.0`) | todo |

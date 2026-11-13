@@ -254,7 +254,7 @@ func run(ctx context.Context) error {
 	quizSvc := quizzes.New(pool)
 	grd := grading.New(pool).WithBaseURL(cfg.PublicBaseURL)
 	cls := classes.New(pool).WithBaseURL(cfg.PublicBaseURL)
-	bg, err := newBackground(pool, lockPool, m, authn, hub, att, dr, mat, crs, quizSvc, quizAttempts, grd, cls, fs.Store(), listen)
+	bg, err := newBackground(pool, lockPool, m, authn, hub, att, dr, mat, crs, quizSvc, quizAttempts, grd, cls, fs, fs.Store(), listen)
 	if err != nil {
 		return err
 	}
