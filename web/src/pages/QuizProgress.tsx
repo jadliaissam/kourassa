@@ -3,6 +3,7 @@
 // left, submitted, scored), live over the staff channel, and extra time for
 // one student on the spot (also once the quiz is closed, while their attempt
 // runs). Spec: docs/specs/attempts.md (Live progress).
+import { Link, useParams } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { FormError } from '../admin/period-ui'
@@ -105,6 +106,7 @@ function Row({ classId, quiz, row, serverNow, readOnly }: { classId: string; qui
   const qc = useQueryClient()
   const toast = useToast()
   const id = `quiz-progress-${row.member_id}`
+  const { orgId } = useParams({ strict: false }) as { orgId: string }
   const [open, setOpen] = useState(false)
   const [minutes, setMinutes] = useState('')
   const input = useRef<HTMLInputElement>(null)
@@ -153,6 +155,16 @@ function Row({ classId, quiz, row, serverNow, readOnly }: { classId: string; qui
           <span data-testid={`${id}-submitted`} className="text-sm text-fg-muted">
             {fmt.time(row.submitted_at)}
           </span>
+        )}
+        {(row.state === 'grading' || row.state === 'scored' || row.state === 'submitted') && row.attempt_id && (
+          <Link
+            data-testid={`${id}-review`}
+            to="/workspace/$orgId/classes/$classId/quizzes/$quizId/attempts/$attemptId"
+            params={{ orgId, classId, quizId: quiz.id, attemptId: row.attempt_id }}
+            className="text-sm font-medium text-accent hover:underline"
+          >
+            {row.state === 'grading' ? t('progress.grade') : t('progress.review')}
+          </Link>
         )}
         {row.extension_minutes > 0 && (
           <span data-testid={`${id}-extension`} className="text-sm text-fg-muted">

@@ -56,6 +56,18 @@ type Account struct {
 	PrefsSavedAt        *time.Time
 }
 
+type AnswerGrade struct {
+	AttemptID  uuid.UUID
+	QuestionID uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	Points     pgtype.Numeric
+	Comment    string
+	GradedBy   uuid.UUID
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
 type Assessment struct {
 	ID                   uuid.UUID
 	OrgID                uuid.UUID

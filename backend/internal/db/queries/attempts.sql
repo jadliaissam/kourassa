@@ -243,3 +243,36 @@ JOIN grade_overrides o ON o.assessment_id = a.id AND o.member_id = m.id AND o.or
 WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active'
 ORDER BY a.opens_at, a.id
 LIMIT 200;
+
+-- Grading essay and code answers (M5-T01c). An attempt of the quiz, with
+-- its student's name, for the class's owner (the caller checks the quiz).
+-- name: ProfessorAttempt :one
+SELECT t.id, t.member_id, t.attempt_no, t.state, t.started_at, t.submitted_at, coalesce(t.score, 0)::float8 AS score, acc.display_name, m.account_id
+FROM attempts t
+JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = t.org_id
+WHERE t.id = @id AND t.assessment_id = @quiz_id AND t.org_id = @org_id;
+
+-- The attempt's row, locked for a grade.
+-- name: LockAttemptForGrade :one
+SELECT state FROM attempts WHERE id = @id AND assessment_id = @quiz_id AND org_id = @org_id FOR UPDATE;
+
+-- name: AnswerGrades :many
+SELECT question_id, points::float8 AS points, comment, updated_at FROM answer_grades
+WHERE attempt_id = @attempt_id AND org_id = @org_id;
+
+-- name: SetAnswerGrade :exec
+INSERT INTO answer_grades (attempt_id, question_id, org_id, class_id, points, comment, graded_by)
+VALUES (@attempt_id, @question_id, @org_id, @class_id, (@points::float8)::numeric(6,2), @comment, @graded_by)
+ON CONFLICT (attempt_id, question_id) DO UPDATE SET points = EXCLUDED.points, comment = EXCLUDED.comment, graded_by = EXCLUDED.graded_by, updated_at = now();
+
+-- The attempt's score and state once a grade changed: scored when each
+-- essay and code answer is graded, else still grading.
+-- name: SetGradedAttempt :exec
+UPDATE attempts SET state = @state, score = (@score::float8)::numeric(7,2)
+WHERE id = @id AND org_id = @org_id AND state IN ('grading', 'scored');
+
+-- A member's latest attempt at a quiz (the progress panel's row).
+-- name: LatestAttemptID :one
+SELECT id FROM attempts WHERE assessment_id = @quiz_id AND member_id = @member_id AND org_id = @org_id
+ORDER BY attempt_no DESC LIMIT 1;

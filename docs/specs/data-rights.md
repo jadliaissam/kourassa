@@ -65,3 +65,6 @@ Code: `datarights/export.go`, queries `ExportLabAnswers`, `ExportLabReopens` (no
 **Deletion:** unchanged (M4-T02b, T05, T06): the answers' text stays with the "former" member, their files go, a mark's comment is emptied, a reopen stays.
 
 Tests: `internal/attendance/export_data_test.go` (`TestStudentExport`: two revisions in order, the file's name and the mark on the second only, the exercise's number, the reopen, a formula neutralized; another student's answer and mark absent).
+
+## Essay and code grades (M5-T01c)
+A deletion keeps the points of a graded essay or code answer (`answer_grades`) with the "former" member and empties the professor's comment (`app_purge_student` replaced by `00073`). The export does not hold these grades yet (M5-T07). Test: `internal/attendance/deletion_test.go`.
