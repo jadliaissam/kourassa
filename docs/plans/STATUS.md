@@ -123,7 +123,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M3-T15 | Rattrapage column | done locally 2026-11-12 (rule 11) |
 | M3-T16 | Publishing + grade email | done locally 2026-11-12 (rule 11) |
 | M3-T17 | Student Grades tab + stats | done locally 2026-11-13 (rule 11) |
-| M3-T18 | Apogee CSV export | removed from M3 (owner, 2026-11-12); not scheduled |
+| M3-T18 | Apogee CSV export | dropped (removed from M3 by the owner 2026-11-12; dropped from the plan 2026-11-13) |
 | M3-T19 | Data rights, deactivation, purge, audit review | done locally 2026-11-13 (split into T19a to T19e, rule 2) |
 | M3-T19a | Export and deletion: attempts and grades | done locally 2026-11-13 (rule 11) |
 | M3-T19b | Deactivation closes open quiz windows | done locally 2026-11-13 (rule 11) |
@@ -131,7 +131,58 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M3-T19e | Retention: unreferenced files (split from T19c) | done locally 2026-11-13 (rule 11) |
 | M3-T19d | Audit coverage review | done locally 2026-11-13 (rule 11; checklist signed off by the reviewer) |
 | M3-T20 | Quiz load test + exam-day notes | done locally 2026-11-13 (rule 11); the 300-student deadline timing not measured (owner stopped the rerun) |
+| M3-T22 | Gradebook export (CSV) (Round 104) | done locally 2026-11-13 (rule 11; not deployed) |
+| M3-T23 | Class stats: five graded cells (Round 104) | done locally 2026-11-13 (rule 11; not deployed) |
 | M3-T21 ★ | M3 release (`pilot-v1.0`) | done 2026-11-13 (deployed with PR #104); the `pilot-v1.0` tag waits for the owner's production checks (`docs/releases/pilot-v1.0.md`) |
 
+
+## M4 — Labs (`v1.1`; plan `docs/plans/M4.md`, approved 2026-11-13 under the owner's delegation)
+| ID | Task | Status |
+|---|---|---|
+| M4-T01a | Lab model + authoring (split) | done locally 2026-11-13 (rule 11; not deployed) |
+| M4-T01b | Lab files (split) | done locally 2026-11-13 (rule 11; not deployed) |
+| M4-T02 | Normal labs + submissions | split into T02a, T02b (rule 2) |
+| M4-T02a | Students see normal labs; due-date close | done locally 2026-11-13 (rule 11; not deployed) |
+| M4-T02b | Submissions (text, files, revisions) | done locally 2026-11-13 (rule 11; not deployed) |
+| M4-T03 | Live labs | done locally 2026-11-13 (rule 11; not deployed) |
+| M4-T04 | `lab:{id}` channel + progress grid | done locally 2026-11-13 (rule 11; not deployed) |
+| M4-T05 | Quick feedback | done locally 2026-11-13 (rule 11; not deployed) |
+| M4-T06 | Per-student reopen | done locally 2026-11-13 (rule 11; not deployed) |
+| M4-T07 | Lab grade → gradebook | done locally 2026-11-13 (rule 11; not deployed) |
+| M4-T08 | Import labs between classes | done locally 2026-11-13 (rule 11; not deployed) |
+| M4-T09 ★ | Release `v1.1` | split into T09a–T09d (rule 2) |
+| M4-T09a | Lab data in the student's export | done locally 2026-11-13 (rule 11; not deployed) |
+| M4-T09b | "TP en cours" badge | done locally 2026-11-13 (rule 11; not deployed) |
+| M4-T09c | Load check (60 students, images, live lab) | tool done locally 2026-11-13; the 2-hour run stopped by the owner at 1 h 23 min (0 errors so far, no report): a complete run is owed |
+| M4-T09d ★ | Journey, Lighthouse, release note, tag `v1.1` | done locally 2026-11-13 except the tag (waits for the deploy and the owner's checks, `docs/releases/v1.1.md`) |
+## M5 — Open answers + rubrics (`v1.2`; plan `docs/plans/M5.md`, approved 2026-11-13 under the owner's delegation; started at the owner's word while M4-T09c/T09d finish)
+| ID | Task | Status |
+|---|---|---|
+| M5-T01 | Essay + code question types | split into T01a, T01b, T01c (rule 2) |
+| M5-T01a | Essay and code in the bank | done locally 2026-11-13 (rule 11; not deployed) |
+| M5-T01b | Essay and code answered in an attempt; pending until graded | done locally 2026-11-13 (rule 11; not deployed) |
+| M5-T01c | Manual grading of an answer | done locally 2026-11-13 (rule 11; not deployed) |
+| M5-T02 | File-submission assignments | split into T02a, T02b (rule 2) |
+| M5-T02a | Assignments: authoring and submissions | done 2026-11-13 (deployed with M4 and M5-T01) |
+| M5-T02b | Grading from the submissions; pending; extensions | todo |
+| M5-T03 | Rubrics | todo |
+| M5-T04 | Speed grading | todo |
+| M5-T05 | Student feedback view | todo |
+| M5-T06 | Quiz review modes | todo |
+| M5-T07 ★ | Release `v1.2` | todo |
 ## M4–M13 (post-pilot)
-Not started. Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
+M6–M13 not started (M4, M5 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
+
+**Plan revision 2026-11-13 (owner, Round 106):** kept: M4 (T05–T09), M5, M7 (T01, T02, T05–T08), M8, M9, M10, M11, M12, M13. Dropped: M6 (teaching assistants, all tasks), M7-T03 (PWA), M7-T04 (web push), M3-T18 (Apogee export). Numbers kept. M0-T15 / M1-T04b stay blocked (G4, G8); M0-T22 stays deferred (G5).
+
+| Milestone | Status |
+|---|---|
+| M5 Open answers + rubrics (`v1.2`) | todo (T01–T07) |
+| M6 Teaching assistants | dropped |
+| M7 Notifications, calendar, alerts (`v1.4`) | todo (T01, T02, T05, T06, T07, T08; T03, T04 dropped) |
+| M8 Class chat (`v1.5`) | todo (T01–T06) |
+| M9 AI assist, BYOK (`v1.6`) | todo (T01–T08) |
+| M10 Assessment depth + sharing (`v1.7`) | todo (T01–T08) |
+| M11 Engagement + early warning (`v1.8`) | todo (T01–T04) |
+| M12 Projects / internships (`v2.0`) | todo (T01–T07) |
+| M13 PhD supervision (`v2.1`) | todo (T01–T06) |

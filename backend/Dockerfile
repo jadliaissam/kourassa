@@ -15,6 +15,11 @@ RUN go build \
 
 FROM gcr.io/distroless/static-debian12:nonroot
 COPY --from=build /out/kourassa /kourassa
+# Time zones from the Go toolchain, not the base image: Go reads the image's
+# /usr/share/zoneinfo before its own copy, and the base image can lag the tz
+# releases (Morocco's permanent UTC+0 from 2026-09-20 is in tz 2026c).
+COPY --from=build /usr/local/go/lib/time/zoneinfo.zip /zoneinfo.zip
+ENV ZONEINFO=/zoneinfo.zip
 ARG REVISION=dev
 LABEL org.opencontainers.image.source="https://github.com/jadliaissam/kourassa" \
       org.opencontainers.image.revision="${REVISION}"

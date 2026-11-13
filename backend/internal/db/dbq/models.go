@@ -56,6 +56,18 @@ type Account struct {
 	PrefsSavedAt        *time.Time
 }
 
+type AnswerGrade struct {
+	AttemptID  uuid.UUID
+	QuestionID uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	Points     pgtype.Numeric
+	Comment    string
+	GradedBy   uuid.UUID
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
 type Assessment struct {
 	ID                   uuid.UUID
 	OrgID                uuid.UUID
@@ -81,6 +93,7 @@ type Assessment struct {
 	ReplacesAssessmentID *uuid.UUID
 	GradesPublishedAt    *time.Time
 	GradesWithheld       bool
+	LabID                *uuid.UUID
 }
 
 type AssessmentExtension struct {
@@ -100,6 +113,47 @@ type AssessmentItem struct {
 	QuestionID   uuid.UUID
 	Points       pgtype.Numeric
 	Position     int32
+}
+
+type Assignment struct {
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	BodyMd       string
+	OpensAt      *time.Time
+	State        string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+type AssignmentRevision struct {
+	ID           uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	SubmissionID uuid.UUID
+	Rev          int32
+	TextMd       string
+	CreatedAt    time.Time
+}
+
+type AssignmentRevisionFile struct {
+	RevisionID uuid.UUID
+	FileID     uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	Position   int32
+}
+
+type AssignmentSubmission struct {
+	ID           uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	Rev          int32
+	TextMd       string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
 }
 
 type Attempt struct {
@@ -452,6 +506,98 @@ type Job struct {
 	LastError   *string
 	CreatedAt   time.Time
 	UpdatedAt   time.Time
+}
+
+type Lab struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	ClassID   uuid.UUID
+	Kind      string
+	Title     string
+	BodyMd    string
+	SessionID *uuid.UUID
+	OpensAt   *time.Time
+	ClosesAt  *time.Time
+	State     string
+	CreatedAt time.Time
+	UpdatedAt time.Time
+	ClosedAt  *time.Time
+}
+
+type LabExercise struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	LabID      uuid.UUID
+	Position   int32
+	Title      string
+	BodyMd     string
+	ReleasedAt *time.Time
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	FileID     *uuid.UUID
+}
+
+type LabExtension struct {
+	LabID     uuid.UUID
+	MemberID  uuid.UUID
+	OrgID     uuid.UUID
+	ClassID   uuid.UUID
+	Until     time.Time
+	GrantedBy uuid.UUID
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+type LabFeedback struct {
+	SubmissionID uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	Status       string
+	Comment      string
+	Rev          int32
+	GivenBy      uuid.UUID
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+type LabFile struct {
+	LabID     uuid.UUID
+	FileID    uuid.UUID
+	OrgID     uuid.UUID
+	ClassID   uuid.UUID
+	CreatedAt time.Time
+}
+
+type LabRevision struct {
+	ID           uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	SubmissionID uuid.UUID
+	Rev          int32
+	TextMd       string
+	CreatedAt    time.Time
+}
+
+type LabRevisionFile struct {
+	RevisionID uuid.UUID
+	FileID     uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	Position   int32
+}
+
+type LabSubmission struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	LabID      uuid.UUID
+	ExerciseID uuid.UUID
+	MemberID   uuid.UUID
+	Rev        int32
+	TextMd     string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 type MemberGroup struct {

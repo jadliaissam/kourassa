@@ -3,6 +3,7 @@
 // left, submitted, scored), live over the staff channel, and extra time for
 // one student on the spot (also once the quiz is closed, while their attempt
 // runs). Spec: docs/specs/attempts.md (Live progress).
+import { Link, useParams } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { FormError } from '../admin/period-ui'
@@ -24,6 +25,7 @@ const TONE: Record<ProgressState, 'neutral' | 'brand' | 'success' | 'warning'> =
   not_started: 'neutral',
   in_progress: 'brand',
   submitted: 'success',
+  grading: 'warning',
   scored: 'success',
 }
 
@@ -104,13 +106,14 @@ function Row({ classId, quiz, row, serverNow, readOnly }: { classId: string; qui
   const qc = useQueryClient()
   const toast = useToast()
   const id = `quiz-progress-${row.member_id}`
+  const { orgId } = useParams({ strict: false }) as { orgId: string }
   const [open, setOpen] = useState(false)
   const [minutes, setMinutes] = useState('')
   const input = useRef<HTMLInputElement>(null)
   const left = row.deadline_at ? Date.parse(row.deadline_at) - serverNow : 0
   const running = row.state === 'in_progress' && left > 0
   // Extra time: while the quiz is open, or once closed for a student still answering.
-  const extendable = !readOnly && (quiz.state === 'open' ? row.state !== 'submitted' && row.state !== 'scored' : running)
+  const extendable = !readOnly && (quiz.state === 'open' ? row.state !== 'submitted' && row.state !== 'grading' && row.state !== 'scored' : running)
   const parsed = numberOf(minutes)
   const added = parsed !== null && Number.isInteger(parsed) && parsed >= 1 && row.extension_minutes + parsed <= EXTENSION_MAX ? parsed : null
   const extend = useMutation({
@@ -148,10 +151,20 @@ function Row({ classId, quiz, row, serverNow, readOnly }: { classId: string; qui
             {clock(left)}
           </span>
         )}
-        {(row.state === 'submitted' || row.state === 'scored') && row.submitted_at && (
+        {(row.state === 'submitted' || row.state === 'grading' || row.state === 'scored') && row.submitted_at && (
           <span data-testid={`${id}-submitted`} className="text-sm text-fg-muted">
             {fmt.time(row.submitted_at)}
           </span>
+        )}
+        {(row.state === 'grading' || row.state === 'scored' || row.state === 'submitted') && row.attempt_id && (
+          <Link
+            data-testid={`${id}-review`}
+            to="/workspace/$orgId/classes/$classId/quizzes/$quizId/attempts/$attemptId"
+            params={{ orgId, classId, quizId: quiz.id, attemptId: row.attempt_id }}
+            className="text-sm font-medium text-accent hover:underline"
+          >
+            {row.state === 'grading' ? t('progress.grade') : t('progress.review')}
+          </Link>
         )}
         {row.extension_minutes > 0 && (
           <span data-testid={`${id}-extension`} className="text-sm text-fg-muted">

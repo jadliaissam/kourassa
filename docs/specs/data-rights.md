@@ -52,3 +52,19 @@ Code: `datarights/export.go`, queries `ExportAttempts`, `ExportAnswers`, `Export
 Tests: `internal/attendance/export_data_test.go` (`TestStudentExport`: the three files, the released score, the answer as stored (JSON, so quoted: never a formula), a published grade and an override without its reason, nothing of a draft column, nothing of another student's, no score nor override once the publication is withdrawn); `internal/attendance/deletion_test.go` (`TestStudentDeletion`: the scan finds the device fingerprints and the override's reason before the purge and nowhere after; the attempt, its score and answer, the grade and the override's value are kept; the class's members, attempts, answers, grades and overrides, another student's included, read the same before and after); the records are seeded by `quiz_data_test.go`.
 
 Open (review, for the owner): `attempts.csv` gives each attempt's own score once published, where the app shows only the quiz's combined result; with several attempts a student can compare them against their answers. Untested by lack of a route that produces them: a pending or rejected request holding an attempt or a grade (re-pointed, it would show in the request queue as a former student); an attempt still in progress at the purge (the sweeper scores it later). The purge's policies are not exercised under a plain table owner (as in M1-T23b).
+
+## Labs (M4-T09a)
+Code: `datarights/export.go`, queries `ExportLabAnswers`, `ExportLabReopens` (no migration).
+
+**Export:** two more lists in `data.json` and as CSV, each bounded like the others (`truncated`).
+- `lab_answers.csv`: every revision of the student's lab answers, in order (class, lab, exercise numbered by its place in the lab, exercise title, revision, the text as typed, the names of its files joined by `; `, saved at), with the professor's quick feedback on the revision it was given on (`ok` or `redo`, and its comment: the student sees both in the app). The files' bytes are not in it (the student downloads them through the app while the lab shows them).
+- `lab_reopens.csv`: the labs reopened for the student (class, lab, until, last change).
+- A lab's grade is a manual column of the gradebook (M4-T07): it is in `grades.csv` once published, like any.
+- The audit row counts the lab answers too.
+
+**Deletion:** unchanged (M4-T02b, T05, T06): the answers' text stays with the "former" member, their files go, a mark's comment is emptied, a reopen stays.
+
+Tests: `internal/attendance/export_data_test.go` (`TestStudentExport`: two revisions in order, the file's name and the mark on the second only, the exercise's number, the reopen, a formula neutralized; another student's answer and mark absent).
+
+## Essay and code grades (M5-T01c)
+A deletion keeps the points of a graded essay or code answer (`answer_grades`) with the "former" member and empties the professor's comment (`app_purge_student` replaced by `00073`). The export does not hold these grades yet (M5-T07). Test: `internal/attendance/deletion_test.go`.

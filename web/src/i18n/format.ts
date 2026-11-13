@@ -44,6 +44,35 @@ export interface Formatters {
   percent: (ratio: number, digits?: number) => string
 }
 
+// Morocco's clocks stay at UTC+0 for good from 2026-09-20 02:00 local
+// (01:00 UTC; tz 2026c). A browser or phone with older time zone data still
+// applies UTC+1 (and Ramadan switches) after that, so every time would read
+// an hour late, and a date-time field pre-filled from it would move an event
+// by an hour when saved. On such an engine, Casablanca instants from the
+// switch on are formatted in UTC; earlier ones keep the zone (old data is
+// right about the past).
+const CASABLANCA = 'Africa/Casablanca'
+export const CASABLANCA_UTC_FROM = Date.UTC(2026, 8, 20, 1)
+let casablancaStale: boolean | undefined
+
+/** Whether this engine's time zone data predates Morocco's permanent UTC+0. */
+export function staleCasablancaData(): boolean {
+  if (casablancaStale === undefined) {
+    try {
+      const h = new Intl.DateTimeFormat('en-US', { timeZone: CASABLANCA, hour: '2-digit', hourCycle: 'h23' }).format(Date.UTC(2026, 10, 13, 12))
+      casablancaStale = h !== '12'
+    } catch {
+      casablancaStale = false
+    }
+  }
+  return casablancaStale
+}
+
+/** The zone to hand Intl for the instant ms in timeZone (see CASABLANCA_UTC_FROM). */
+export function intlZone(timeZone: string, ms: number): string {
+  return timeZone === CASABLANCA && ms >= CASABLANCA_UTC_FROM && staleCasablancaData() ? 'UTC' : timeZone
+}
+
 export function isValidTimeZone(tz: string): boolean {
   try {
     new Intl.DateTimeFormat('en', { timeZone: tz })
@@ -61,7 +90,7 @@ export function zonedDayStart(day: string, timeZone: string, plusDays = 0): Date
   const wall = Date.UTC(y, mo - 1, d + plusDays)
   const offset = (at: number) => {
     const parts: Record<string, number> = Object.fromEntries(
-      new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
+      new Intl.DateTimeFormat('en-US', { timeZone: intlZone(timeZone, at), hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' })
         .formatToParts(at)
         .map((p) => [p.type, +p.value]),
     )
@@ -113,7 +142,8 @@ const HOUR = 60 * MINUTE
 const DAY = 24 * HOUR
 
 /** Calendar day number of `ms` in `timeZone`, for whole-day differences across DST changes. */
-function dayNumber(ms: number, tag: string, timeZone: string): number {
+function dayNumber(ms: number, tag: string, zone: string): number {
+  const timeZone = intlZone(zone, ms)
   const parts = cached(
     dateTimeFormats,
     { tag, timeZone, p: 'ymd' },
@@ -125,8 +155,11 @@ function dayNumber(ms: number, tag: string, timeZone: string): number {
 
 export function createFormatters(locale: Locale, timeZone: string = DEFAULT_TIME_ZONE): Formatters {
   const tag = INTL_TAG[locale] + INTL_EXTENSION
-  const dtf = (options: Intl.DateTimeFormatOptions, zone = timeZone) =>
-    cached(dateTimeFormats, { tag, zone, ...options }, () => new Intl.DateTimeFormat(tag, { timeZone: zone, ...options }))
+  // ms picks the zone Intl gets (intlZone: stale Casablanca data).
+  const dtf = (options: Intl.DateTimeFormatOptions, ms: number, zone = timeZone) => {
+    const z = intlZone(zone, ms)
+    return cached(dateTimeFormats, { tag, z, ...options }, () => new Intl.DateTimeFormat(tag, { timeZone: z, ...options }))
+  }
   const nf = (options: Intl.NumberFormatOptions = {}) =>
     cached(numberFormats, { tag, ...options }, () => new Intl.NumberFormat(tag, options))
 
@@ -135,22 +168,22 @@ export function createFormatters(locale: Locale, timeZone: string = DEFAULT_TIME
 
   const date: Formatters['date'] = (d, style = 'medium') => {
     const p = parse(d)
-    return valid(p) ? dtf({ dateStyle: style }, p.dateOnly ? 'UTC' : timeZone).format(p.ms) : PLACEHOLDER
+    return valid(p) ? dtf({ dateStyle: style }, p.ms, p.dateOnly ? 'UTC' : timeZone).format(p.ms) : PLACEHOLDER
   }
   const dayMonth: Formatters['dayMonth'] = (d) => {
     const p = parse(d)
-    return valid(p) ? dtf({ day: '2-digit', month: '2-digit' }, p.dateOnly ? 'UTC' : timeZone).format(p.ms) : PLACEHOLDER
+    return valid(p) ? dtf({ day: '2-digit', month: '2-digit' }, p.ms, p.dateOnly ? 'UTC' : timeZone).format(p.ms) : PLACEHOLDER
   }
   const time: Formatters['time'] = (d) => {
     const p = parse(d)
     return valid(p) && !p.dateOnly
-      ? dtf({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(p.ms)
+      ? dtf({ hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }, p.ms).format(p.ms)
       : PLACEHOLDER
   }
   const dateTime: Formatters['dateTime'] = (d, style = 'medium') => {
     const p = parse(d)
     if (!valid(p)) return PLACEHOLDER
-    return p.dateOnly ? date(d, style) : dtf({ dateStyle: style, timeStyle: 'short', hourCycle: 'h23' }).format(p.ms)
+    return p.dateOnly ? date(d, style) : dtf({ dateStyle: style, timeStyle: 'short', hourCycle: 'h23' }, p.ms).format(p.ms)
   }
 
   const relative: Formatters['relative'] = (d, now = Date.now()) => {
@@ -183,3 +216,15 @@ export function createFormatters(locale: Locale, timeZone: string = DEFAULT_TIME
       nf({ style: 'percent', minimumFractionDigits: digits, maximumFractionDigits: digits }).format(ratio),
   }
 }
+
+/** A size in bytes in the locale's units (kB, MB, GB; one decimal at most). */
+export function formatBytes(fmt: Formatters, n: number): string {
+  const units = [
+    ['gigabyte', 1024 ** 3],
+    ['megabyte', 1024 ** 2],
+    ['kilobyte', 1024],
+  ] as const
+  const [unit, size] = units.find(([, s]) => n >= s) ?? units[2]
+  return fmt.number(n / size, { style: 'unit', unit, maximumFractionDigits: 1 })
+}
+

@@ -34,7 +34,7 @@ export const TAKE_ERRORS: Partial<Record<string, MessageKey>> = {
   not_found: 'take.error.notFound',
 }
 
-export type QuestionKind = 'single' | 'multiple' | 'true_false' | 'numeric' | 'short_text' | 'word_bag'
+export type QuestionKind = 'single' | 'multiple' | 'true_false' | 'numeric' | 'short_text' | 'word_bag' | 'essay' | 'code'
 
 export interface AttemptQuestion {
   question_id: string
@@ -45,7 +45,23 @@ export interface AttemptQuestion {
   choices?: { id: string; text: string }[]
   blanks?: number
   words?: { id: string; text: string }[]
+  /** essay (M5-T01b): its word limit (left out: none). */
+  max_words?: number
+  /** code: its language, for the highlighted preview (never run). */
+  language?: string
 }
+
+/** The longest essay or code answer the server keeps, in characters (room for 1,500 words). */
+export const LONG_ANSWER_MAX = 15000
+
+/** An essay's words at most when its question sets no lower limit (the bank's highest limit). */
+export const ESSAY_WORDS_MAX = 1500
+
+/** The spaces Go's unicode.IsSpace knows (the server counts words with strings.Fields): not JS's \s, which adds U+FEFF and misses none of these but NEL. */
+const SPACES = /[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+/u
+
+/** An essay's words as the server counts them: runs of non-space characters. */
+export const wordCount = (text: string) => text.split(SPACES).filter(Boolean).length
 
 export interface Attempt {
   id: string
@@ -54,7 +70,8 @@ export interface Attempt {
   title: string
   attempt_no: number
   max_attempts: number
-  state: 'in_progress' | 'submitted' | 'scored'
+  /** grading (M5-T01b): submitted, waiting for the professor to grade its essay and code answers. */
+  state: 'in_progress' | 'submitted' | 'grading' | 'scored'
   navigation: 'free' | 'sequential'
   started_at: string
   deadline_at: string
@@ -143,6 +160,8 @@ export interface QuizResult {
   quiz_id: string
   title: string
   attempts: number
+  /** Attempts waiting for the professor's grading of their essay and code answers (M5-T01b); not in score. */
+  grading: number
   released: boolean
   /** The student's own result, from their attempts; null until published, or without an attempt. */
   score: number | null

@@ -141,6 +141,20 @@ test('the panel lists the students, follows the staff channel, gives extra time,
   await waitFor(() => expect(screen.getByTestId('quiz-progress-m1-answered')).toHaveTextContent('4/4 réponses'))
 })
 
+test('an attempt to grade links to its page (M5-T01c); a scored one to its copy', async () => {
+  const b = backend()
+  b.set([
+    { ...AMAL, state: 'grading', submitted_at: '2026-04-06T09:35:00Z' },
+    { ...YASSINE, attempt_id: 'a2', attempt_no: 1, state: 'scored', submitted_at: '2026-04-06T09:36:00Z' },
+  ])
+  renderApp('/workspace/org-a/classes/k/quizzes/z1')
+  const grade = await screen.findByTestId('quiz-progress-m1-review')
+  expect(grade).toHaveTextContent('Corriger')
+  expect(grade).toHaveAttribute('href', '/workspace/org-a/classes/k/quizzes/z1/attempts/a1')
+  expect(screen.getByTestId('quiz-progress-m1-state')).toHaveTextContent('À corriger')
+  expect(screen.getByTestId('quiz-progress-m2-review')).toHaveTextContent('Voir la copie')
+})
+
 test('a pushed row: a partial patch, a later attempt, and an older one scored late', () => {
   const list = { students: [{ ...AMAL, attempt_no: 2, attempt_id: 'a2', attempts_used: 2 }], server_time: NOW }
   // The professor's change: the deadline and the extension only.

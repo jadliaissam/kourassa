@@ -1,4 +1,4 @@
-.PHONY: e2e-local loadtest-checkin loadtest-quiz seed seed-reset dev backend-dev web-dev test backend-test web-test lint backend-lint web-lint build backend-build web-build docker-build stack-smoke sqlc db-up db-down
+.PHONY: e2e-local loadtest-checkin loadtest-quiz loadtest-lab seed seed-reset dev backend-dev web-dev test backend-test web-test lint backend-lint web-lint build backend-build web-build docker-build stack-smoke sqlc db-up db-down
 
 # Local dev database (docker-compose.dev.yml; dev-only credentials).
 DEV_DB := postgres://kourassa:kourassa@localhost:5432/kourassa?sslmode=disable
@@ -80,6 +80,10 @@ loadtest-checkin:
 # The quiz load test (M3-T20): 300 students autosave for 20 min to a shared deadline.
 loadtest-quiz:
 	ARGS='$(ARGS)' OUT='$(OUT)' scripts/loadtest/quiz.sh
+
+# The lab load test (M4-T09c): docs/perf/lab.md.
+loadtest-lab:
+	ARGS='$(ARGS)' OUT='$(OUT)' scripts/loadtest/lab.sh
 
 sqlc:
 	cd backend && docker run --rm -v "$$PWD:/src" -w /src sqlc/sqlc:1.29.0 generate

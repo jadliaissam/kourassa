@@ -20,6 +20,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/grading"
 	"github.com/jadliaissam/kourassa/backend/internal/jobs"
+	"github.com/jadliaissam/kourassa/backend/internal/labs"
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
 	"github.com/jadliaissam/kourassa/backend/internal/materials"
 	"github.com/jadliaissam/kourassa/backend/internal/quizzes"
@@ -69,7 +70,7 @@ func openLockPool(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error)
 }
 
 // listen opens the listener's connection (nil: no listener, in tests).
-func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, att *attendance.Service, dr *datarights.Service, mat *materials.Service, crs *courses.Service, quizSvc *quizzes.Service, quizAttempts *attempts.Service, grd *grading.Service, cls *classes.Service, fsvc *files.Service, store files.Store, listen realtime.Connect) (*background, error) {
+func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, att *attendance.Service, dr *datarights.Service, mat *materials.Service, crs *courses.Service, quizSvc *quizzes.Service, quizAttempts *attempts.Service, grd *grading.Service, cls *classes.Service, fsvc *files.Service, lab *labs.Service, store files.Store, listen realtime.Connect) (*background, error) {
 	w := jobs.NewWorker(pool, jobs.Options{})
 	w.Register(mailer.KindSendEmail, mailer.Handler(m))
 	// A deleted file's object leaves the bucket (Round 102).
@@ -101,6 +102,8 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 		{Name: "datarights.purge_due", Interval: datarights.PurgeEvery, Run: dr.PurgeDue},
 		// Scheduled course content opens: content.released on the class (M2-T06).
 		{Name: "materials.release_due", Interval: materials.ReleaseEvery, Run: mat.ReleaseDue},
+		// Normal labs close at their due date (M4-T02a).
+		{Name: "labs.close_due", Interval: labs.CloseEvery, Run: lab.CloseDue},
 		// Org files nothing points to after a day go, objects included (M3-T19e).
 		{Name: "files.clean_unreferenced", Interval: files.CleanEvery, Run: fsvc.CleanUnreferenced},
 		// Course files nothing uses after a day (an image never saved) go (Round 102).

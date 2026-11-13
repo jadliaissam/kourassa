@@ -164,25 +164,31 @@ WHERE attempt_id = ANY(@ids::uuid[]) AND org_id = @org_id;
 SELECT attempt_id, question_id, answer FROM attempt_answers
 WHERE attempt_id = ANY(@ids::uuid[]) AND org_id = @org_id;
 
--- A scored attempt: submitted (at its deadline when it ran out) with its points.
+-- A scored attempt: submitted (at its deadline when it ran out) with its
+-- points; one with an essay or a code question (grading[k], M5-T01b) is
+-- scored on its other questions and waits for the professor (grading).
 -- name: ScoreAttempts :exec
-UPDATE attempts t SET state = 'scored', submitted_at = coalesce(t.submitted_at, least(@now::timestamptz, t.deadline_at)), score = x.score::numeric(7,2)
-FROM (SELECT i.id, p.score FROM unnest(@ids::uuid[]) WITH ORDINALITY AS i (id, ord)
-      JOIN unnest(@scores::float8[]) WITH ORDINALITY AS p (score, ord) ON p.ord = i.ord) AS x
+UPDATE attempts t SET state = CASE WHEN x.grading THEN 'grading' ELSE 'scored' END,
+  submitted_at = coalesce(t.submitted_at, least(@now::timestamptz, t.deadline_at)), score = x.score::numeric(7,2)
+FROM (SELECT i.id, p.score, g.grading FROM unnest(@ids::uuid[]) WITH ORDINALITY AS i (id, ord)
+      JOIN unnest(@scores::float8[]) WITH ORDINALITY AS p (score, ord) ON p.ord = i.ord
+      JOIN unnest(@grading::boolean[]) WITH ORDINALITY AS g (grading, ord) ON g.ord = i.ord) AS x
 WHERE t.id = x.id AND t.org_id = @org_id AND t.state IN ('in_progress', 'submitted');
 
+-- An attempt waiting for the professor (grading, M5-T01b) is listed too,
+-- without its points (the caller counts it apart).
 -- A student's results in a class (M3-T09): per quiz with a scored attempt,
 -- each scored attempt's points over its own total, in order; when the quiz's
 -- grades were published (M3-T16; null: a draft, no score for the student),
 -- and the quiz's policy and rounding.
 -- name: MyQuizResults :many
 SELECT a.id AS quiz_id, a.title, a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.grades_published_at,
-       t.attempt_no, t.score::float8 AS score, t.submitted_at,
+       t.attempt_no, t.score::float8 AS score, t.submitted_at, (t.state = 'grading')::boolean AS grading,
        (SELECT coalesce(sum(q.points), 0) FROM attempt_questions q WHERE q.attempt_id = t.id AND q.org_id = t.org_id)::float8 AS max_points
 FROM class_members m
 JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
 JOIN assessments a ON a.class_id = m.class_id AND a.org_id = m.org_id AND a.kind = 'quiz'
-JOIN attempts t ON t.assessment_id = a.id AND t.org_id = a.org_id AND t.member_id = m.id AND t.state = 'scored'
+JOIN attempts t ON t.assessment_id = a.id AND t.org_id = a.org_id AND t.member_id = m.id AND t.state IN ('scored', 'grading')
 WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active'
 ORDER BY a.opens_at, a.id, t.attempt_no
 -- 10 attempts at most per quiz: 200 quizzes, never a quiz cut in two below that.
@@ -237,3 +243,36 @@ JOIN grade_overrides o ON o.assessment_id = a.id AND o.member_id = m.id AND o.or
 WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active'
 ORDER BY a.opens_at, a.id
 LIMIT 200;
+
+-- Grading essay and code answers (M5-T01c). An attempt of the quiz, with
+-- its student's name, for the class's owner (the caller checks the quiz).
+-- name: ProfessorAttempt :one
+SELECT t.id, t.member_id, t.attempt_no, t.state, t.started_at, t.submitted_at, coalesce(t.score, 0)::float8 AS score, acc.display_name, m.account_id
+FROM attempts t
+JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = t.org_id
+WHERE t.id = @id AND t.assessment_id = @quiz_id AND t.org_id = @org_id;
+
+-- The attempt's row, locked for a grade.
+-- name: LockAttemptForGrade :one
+SELECT state FROM attempts WHERE id = @id AND assessment_id = @quiz_id AND org_id = @org_id FOR UPDATE;
+
+-- name: AnswerGrades :many
+SELECT question_id, points::float8 AS points, comment, updated_at FROM answer_grades
+WHERE attempt_id = @attempt_id AND org_id = @org_id;
+
+-- name: SetAnswerGrade :exec
+INSERT INTO answer_grades (attempt_id, question_id, org_id, class_id, points, comment, graded_by)
+VALUES (@attempt_id, @question_id, @org_id, @class_id, (@points::float8)::numeric(6,2), @comment, @graded_by)
+ON CONFLICT (attempt_id, question_id) DO UPDATE SET points = EXCLUDED.points, comment = EXCLUDED.comment, graded_by = EXCLUDED.graded_by, updated_at = now();
+
+-- The attempt's score and state once a grade changed: scored when each
+-- essay and code answer is graded, else still grading.
+-- name: SetGradedAttempt :exec
+UPDATE attempts SET state = @state, score = (@score::float8)::numeric(7,2)
+WHERE id = @id AND org_id = @org_id AND state IN ('grading', 'scored');
+
+-- A member's latest attempt at a quiz (the progress panel's row).
+-- name: LatestAttemptID :one
+SELECT id FROM attempts WHERE assessment_id = @quiz_id AND member_id = @member_id AND org_id = @org_id
+ORDER BY attempt_no DESC LIMIT 1;

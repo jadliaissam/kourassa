@@ -15,6 +15,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -34,6 +35,12 @@ const AnswerSaveMessage = "attempt.answer_save"
 
 // maxAnswerText is the longest numeric or short-text answer kept.
 const maxAnswerText = 200
+
+// MaxLongAnswer is the longest essay or code answer kept (M5-T01b), in
+// characters: room for 1,500 words (questions.MaxWords), and at 6 bytes each
+// (a control character escaped by JSON) under the socket's 128 KiB message,
+// so a save never closes the connection.
+const MaxLongAnswer = 15000
 
 // Socket registers the answer save on the hub. The save is idempotent on
 // (attempt, question, rev), so it needs no dedupe: a resend after a
@@ -182,6 +189,21 @@ func checkAnswer(sn snapshot, raw json.RawMessage) ([]byte, error) {
 		var v string
 		if err := json.Unmarshal(raw, &v); err != nil || utf8.RuneCountInString(v) > maxAnswerText {
 			return nil, bad
+		}
+		return json.Marshal(v)
+	case questions.Essay, questions.Code:
+		var v string
+		if err := json.Unmarshal(raw, &v); err != nil || utf8.RuneCountInString(v) > MaxLongAnswer || strings.ContainsRune(v, 0) {
+			return nil, bad
+		}
+		// An essay's word limit (1,500 when the question sets none), counted
+		// as the screen counts it (runs of non-space characters).
+		limit := sn.Data.MaxWords
+		if limit == 0 {
+			limit = questions.MaxWords
+		}
+		if sn.Kind == questions.Essay && len(strings.Fields(v)) > limit {
+			return nil, httpx.BadRequest("too_many_words", "the answer is over the question's word limit")
 		}
 		return json.Marshal(v)
 	case questions.WordBag:

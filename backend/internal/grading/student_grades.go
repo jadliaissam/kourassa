@@ -212,13 +212,23 @@ func StudentGrades(book Book, member uuid.UUID) (StudentGradesView, bool) {
 		if r := rattOf[j]; r >= 0 && book.Columns[r].PublishedAt != nil {
 			col.Cell.Counts = cell.Counts
 		}
+		// The numbers are over the counted cells (graded, and missing as 0),
+		// but only once StatsMin cells are graded (M3-T23, Round 104): a 0
+		// for each absent classmate would otherwise tell one graded student
+		// that the others scored nothing.
 		values = values[:0]
+		graded := 0
 		for _, s := range book.Students {
 			if x := s.Cells[j]; (x.Status == Graded || x.Status == Missing) && x.Value != nil {
 				values = append(values, *x.Value)
+				if x.Status == Graded {
+					graded++
+				}
 			}
 		}
-		col.Stats = Stats(values)
+		if graded >= StatsMin {
+			col.Stats = Stats(values)
+		}
 		out.Columns = append(out.Columns, col)
 	}
 	for i, c := range book.Categories {

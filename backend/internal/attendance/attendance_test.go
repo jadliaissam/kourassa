@@ -381,6 +381,16 @@ func TestPlannedSession(t *testing.T) {
 	if rec := f.do("PUT", sessionsPath(class)+"/"+p1.ID.String(), `{"planned_for":"2026-03-26T08:30"}`, w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != "planned_in_past" {
 		t.Errorf("move a planned session into the past: %d %s", rec.Code, rec.Body)
 	}
+	// A live lab belongs to it (M4-T01a): kept, 409; deleted once the lab goes.
+	if _, err := f.owner.Exec(context.Background(), `INSERT INTO labs (id, org_id, class_id, kind, title, session_id) VALUES ('00000000-0000-0000-0000-00000000aaaa', $1, $2, 'live', 'TP', $3)`, w.A.Org.ID, class, p1.ID); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.do("DELETE", sessionsPath(class)+"/"+p1.ID.String(), "", w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "session_has_labs" {
+		t.Errorf("delete a planned session with a lab: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := f.owner.Exec(context.Background(), `DELETE FROM labs WHERE id = '00000000-0000-0000-0000-00000000aaaa'`); err != nil {
+		t.Fatal(err)
+	}
 	if rec := f.do("DELETE", sessionsPath(class)+"/"+p1.ID.String(), "", w.ProfA); rec.Code != http.StatusNoContent {
 		t.Errorf("delete planned: %d %s", rec.Code, rec.Body)
 	}

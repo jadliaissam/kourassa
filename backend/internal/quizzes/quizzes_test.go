@@ -718,3 +718,29 @@ func TestScoreRounding(t *testing.T) {
 		t.Errorf("change the rounding of a closed quiz: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// TestManualQuestionsJoin (M5-T01b): an essay and a code question of the
+// bank join a quiz like any (M5-T01a refused them until their answering
+// came); their points count in the quiz's.
+func TestManualQuestionsJoin(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	ctx := context.Background()
+	class, _, qs := f.setup(t)
+	var course uuid.UUID
+	if err := f.owner.QueryRow(ctx, `SELECT course_id FROM questions WHERE id = $1`, qs[0]).Scan(&course); err != nil {
+		t.Fatal(err)
+	}
+	essay, code := db.NewID(), db.NewID()
+	if _, err := f.owner.Exec(ctx, `INSERT INTO questions (id, course_id, owner_id, kind, prompt_md, data, answer_key) VALUES
+		($1, $3, $4, 'essay', 'Discutez.', '{"max_words":200}', '{}'), ($2, $3, $4, 'code', 'Écrivez tri().', '{"language":"python"}', '{}')`, essay, code, course, w.A.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
+	root := "/app/classes/" + class.String() + "/quizzes"
+	z := quiz(t, f.do("POST", root, `{"title":"Q"}`, w.ProfA))
+	one := root + "/" + z.ID.String()
+	rec := f.do("PUT", one+"/items", fmt.Sprintf(`{"items":[{"question_id":%q,"points":1},{"question_id":%q,"points":4},{"question_id":%q,"points":5}]}`, qs[0], essay, code), w.ProfA)
+	if got := quiz(t, rec); rec.Code != http.StatusOK || len(got.Items) != 3 || got.Items[1].Kind != "essay" || got.Items[2].Kind != "code" || got.MaxPoints != 10 {
+		t.Errorf("items: %d %+v", rec.Code, got)
+	}
+}

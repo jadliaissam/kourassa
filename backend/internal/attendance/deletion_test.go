@@ -142,13 +142,61 @@ func TestStudentDeletion(t *testing.T) {
 	// Quizzes and grades (M3-T19a): an attempt read from two devices, an
 	// answer, a grade and overrides with a reason.
 	qd := seedQuizData(t, f, class, aminaID, "Rabat", "PII-OVERRIDE")
+	// A grade of an answer of hers (M5-T01c): its comment is about her.
+	if _, err := f.owner.Exec(ctx, `INSERT INTO answer_grades (attempt_id, question_id, org_id, class_id, points, comment, graded_by)
+		SELECT q.attempt_id, q.question_id, q.org_id, $2, 12, 'PII-GRADE', gen_random_uuid() FROM attempt_questions q WHERE q.attempt_id = $1`, qd.attempt, class); err != nil {
+		t.Fatal(err)
+	}
 	seedQuizData(t, f, class, badrID, "Fès", "Rattrapage oral")
+	// A lab answer (M4-T02b): its text stays with the "former" member, the
+	// file Amina sent goes.
+	labFile := uuid.New()
+	for _, q := range []string{
+		`INSERT INTO files (id, owner_kind, org_id, owner_id, purpose, object_key, name, mime, size, uploaded_at) VALUES ($4::uuid, 'org', $1, $3, 'lab_submission', 'orgs/x/' || $4::uuid::text, 'pii-lab.png', 'image/png', 10, now()) RETURNING $5::uuid IS NOT NULL AND $2::uuid IS NOT NULL`,
+		`WITH l AS (INSERT INTO labs (id, org_id, class_id, kind, title, state) VALUES (gen_random_uuid(), $1, $2, 'normal', 'TP', 'open') RETURNING id),
+		      e AS (INSERT INTO lab_exercises (id, org_id, class_id, lab_id, position, title) SELECT gen_random_uuid(), $1, $2, l.id, 0, 'Ex' FROM l RETURNING id, lab_id),
+		      s AS (INSERT INTO lab_submissions (id, org_id, class_id, lab_id, exercise_id, member_id, rev, text_md) SELECT gen_random_uuid(), $1, $2, e.lab_id, e.id, $5, 1, 'LAB-ANSWER' FROM e RETURNING id),
+		      r AS (INSERT INTO lab_revisions (id, org_id, class_id, submission_id, rev, text_md) SELECT gen_random_uuid(), $1, $2, s.id, 1, 'LAB-ANSWER' FROM s RETURNING id),
+		      fb AS (INSERT INTO lab_feedback (submission_id, org_id, class_id, status, comment, rev, given_by) SELECT s.id, $1, $2, 'redo', 'PII-FEEDBACK', 1, gen_random_uuid() FROM s)
+		  INSERT INTO lab_revision_files (revision_id, file_id, org_id, class_id, position) SELECT r.id, $4::uuid, $1, $2, 0 FROM r RETURNING $3::uuid IS NOT NULL`,
+	} {
+		if _, err := f.owner.Exec(ctx, q, w.A.Org.ID, class, acct, labFile, aminaID); err != nil {
+			t.Fatalf("%v\n%s", err, q)
+		}
+	}
+	// An assignment submission (M5-T02a): its text stays with the "former"
+	// member, the file Amina sent goes.
+	asgFile := uuid.New()
+	for _, q := range []string{
+		`INSERT INTO files (id, owner_kind, org_id, owner_id, purpose, object_key, name, mime, size, uploaded_at) VALUES ($4::uuid, 'org', $1, $3, 'assignment_submission', 'orgs/x/' || $4::uuid::text, 'pii-devoir.pdf', 'application/pdf', 10, now()) RETURNING $5::uuid IS NOT NULL AND $2::uuid IS NOT NULL`,
+		`WITH c AS (INSERT INTO assessments (id, org_id, class_id, kind, title, max_points, closes_at) VALUES (gen_random_uuid(), $1, $2, 'manual', 'Devoir', 20, now() + interval '1 day') RETURNING id),
+		      a AS (INSERT INTO assignments (assessment_id, org_id, class_id, state) SELECT c.id, $1, $2, 'open' FROM c RETURNING assessment_id),
+		      s AS (INSERT INTO assignment_submissions (id, org_id, class_id, assessment_id, member_id, rev, text_md) SELECT gen_random_uuid(), $1, $2, a.assessment_id, $5, 1, 'DEVOIR-TEXT' FROM a RETURNING id),
+		      r AS (INSERT INTO assignment_revisions (id, org_id, class_id, submission_id, rev, text_md) SELECT gen_random_uuid(), $1, $2, s.id, 1, 'DEVOIR-TEXT' FROM s RETURNING id)
+		  INSERT INTO assignment_revision_files (revision_id, file_id, org_id, class_id, position) SELECT r.id, $4::uuid, $1, $2, 0 FROM r RETURNING $3::uuid IS NOT NULL`,
+	} {
+		if _, err := f.owner.Exec(ctx, q, w.A.Org.ID, class, acct, asgFile, aminaID); err != nil {
+			t.Fatalf("%v\n%s", err, q)
+		}
+	}
+	// Labs reopened (M4-T06) for Amina (kept with the "former" member, like
+	// her attendance) and for her pending request in another class (it goes
+	// with the request, by the cascade).
+	for _, q := range []string{
+		`INSERT INTO lab_extensions (lab_id, member_id, org_id, class_id, until, granted_by) SELECT l.id, $3, $1, $2, now() + interval '1 day', gen_random_uuid() FROM labs l WHERE l.class_id = $2 AND l.org_id = $1 AND $4::uuid IS NOT NULL AND $5::uuid IS NOT NULL`,
+		`WITH l AS (INSERT INTO labs (id, org_id, class_id, kind, title, state, closed_at) VALUES (gen_random_uuid(), $1, $4, 'normal', 'TP 2', 'closed', now()) RETURNING id)
+		  INSERT INTO lab_extensions (lab_id, member_id, org_id, class_id, until, granted_by) SELECT l.id, $5, $1, $4, now() + interval '1 day', gen_random_uuid() FROM l RETURNING $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL`,
+	} {
+		if _, err := f.owner.Exec(ctx, q, w.A.Org.ID, class, aminaID, class2, pending); err != nil {
+			t.Fatalf("%v\n%s", err, q)
+		}
+	}
 
 	// The PII scan: every text, json, network and uuid column of every
 	// table (the audit log's actor and target ids aside: IDs and numbers
 	// only by design). It returns how many columns hold m.
 	markers := []string{email, "Amina-PII", "+212600000777", "PIIX12345", "amina.pii@uni.test", "pii-photo.webp",
-		"PII-JUSTIF", "PII-CORR", "PII-MARK", "PII-NOTE", "PII-LEGACY", "PII-UA", "DEVICE-ONE-PII-OVERRIDE", "PII-OVERRIDE", acct.String()}
+		"PII-JUSTIF", "PII-CORR", "PII-MARK", "PII-NOTE", "PII-LEGACY", "PII-UA", "DEVICE-ONE-PII-OVERRIDE", "PII-OVERRIDE", "pii-lab.png", "PII-FEEDBACK", "PII-GRADE", "pii-devoir.pdf", acct.String()}
 	rows, err := f.owner.Query(ctx, `SELECT table_name, column_name FROM information_schema.columns c
 		JOIN information_schema.tables t USING (table_schema, table_name)
 		WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE'
@@ -305,7 +353,8 @@ func TestStudentDeletion(t *testing.T) {
 	if err := f.owner.QueryRow(ctx, `SELECT status FROM accounts WHERE id = $1`, acct).Scan(&status); err != pgx.ErrNoRows {
 		t.Fatalf("the account is still there: %s %v", status, err)
 	}
-	if len(store.keys) != 1 || !strings.HasSuffix(store.keys[0], fileID.String()) {
+	// The photo, the lab answer's file (M4-T02b) and the assignment's (M5-T02a), whichever first.
+	if keys := strings.Join(store.keys, " "); len(store.keys) != 3 || !strings.Contains(keys, fileID.String()) || !strings.Contains(keys, labFile.String()) || !strings.Contains(keys, asgFile.String()) {
 		t.Errorf("storage deletes: %v", store.keys)
 	}
 
@@ -324,6 +373,34 @@ func TestStudentDeletion(t *testing.T) {
 		t.Errorf("the pending request is still there: %d %v", n, err)
 	}
 
+	// The lab answer: kept (its text), its file gone.
+	var answers, labFiles int
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM lab_revisions r JOIN lab_submissions s ON s.id = r.submission_id WHERE s.member_id = $1 AND r.text_md = 'LAB-ANSWER'`, aminaID).Scan(&answers)
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM lab_revision_files WHERE file_id = $1`, labFile).Scan(&labFiles)
+	if answers != 1 || labFiles != 0 {
+		t.Errorf("the lab answer: %d revisions kept, %d file links left", answers, labFiles)
+	}
+	// The assignment submission: kept (its text), its file gone.
+	var asgRevs, asgFiles int
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM assignment_revisions r JOIN assignment_submissions s ON s.id = r.submission_id WHERE s.member_id = $1 AND r.text_md = 'DEVOIR-TEXT'`, aminaID).Scan(&asgRevs)
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM assignment_revision_files WHERE file_id = $1`, asgFile).Scan(&asgFiles)
+	if asgRevs != 1 || asgFiles != 0 {
+		t.Errorf("the assignment submission: %d revisions kept, %d file links left", asgRevs, asgFiles)
+	}
+	// The reopens (M4-T06): Amina's kept with the "former" member, the
+	// pending request's gone with it.
+	var kept, gone int
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM lab_extensions WHERE member_id = $1`, aminaID).Scan(&kept)
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM lab_extensions WHERE member_id = $1`, pending).Scan(&gone)
+	if kept != 1 || gone != 0 {
+		t.Errorf("the reopens: %d kept, %d of the pending request left", kept, gone)
+	}
+	// Its feedback (M4-T05): the mark kept, the comment gone (the scan above).
+	var marks int
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM lab_feedback fb JOIN lab_submissions s ON s.id = fb.submission_id WHERE s.member_id = $1 AND fb.status = 'redo' AND fb.comment = ''`, aminaID).Scan(&marks)
+	if marks != 1 {
+		t.Errorf("the lab feedback: %d marks kept without comment", marks)
+	}
 	// Quizzes and grades: the records stay with the member (the attempt, its
 	// score and answer, the grades, the overrides' values), without the
 	// devices or the reasons.
@@ -337,6 +414,13 @@ func TestStudentDeletion(t *testing.T) {
 		FROM attempts t WHERE t.id = $1 AND t.member_id = $4`, qd.attempt, qd.exam, qd.quiz, aminaID).Scan(&devices, &score, &answer, &grade, &override, &reasons); err != nil ||
 		devices != "[]" || score != 12.5 || answer != "Rabat" || grade != 15 || override != 14 || len(reasons) != 1 || reasons[0] != "-" {
 		t.Errorf("quiz and grade records: devices %s, score %v, answer %q, grade %v, override %v, reasons %v, %v", devices, score, answer, grade, override, reasons, err)
+	}
+
+	// The answer's grade stays (its points), its comment goes (M5-T01c).
+	var gradePoints float64
+	var gradeComment string
+	if err := f.owner.QueryRow(ctx, `SELECT points::float8, comment FROM answer_grades WHERE attempt_id = $1`, qd.attempt).Scan(&gradePoints, &gradeComment); err != nil || gradePoints != 12 || gradeComment != "" {
+		t.Errorf("answer grade: %v %q %v", gradePoints, gradeComment, err)
 	}
 
 	// The gradebook's inputs are the same, Badr's included.

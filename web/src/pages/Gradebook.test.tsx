@@ -506,6 +506,11 @@ test('grades are a draft until published: one column, then the rest', async () =
   const { container } = renderApp('/workspace/org-a/classes/k?tab=grades')
   expect(await screen.findByTestId('gradebook-col-q1-published')).toHaveTextContent('Brouillon')
   expect(screen.getByTestId('gradebook-col-x1-published')).toHaveAttribute('data-published', 'false')
+  // The export (M3-T22): a plain download in the page's language.
+  expect(screen.getByTestId('gradebook-export')).toHaveAttribute('href', '/app/classes/k/gradebook/export?format=xlsx&lang=fr')
+  expect(screen.getByTestId('gradebook-export')).toHaveTextContent('Exporter (Excel)')
+  expect(screen.getByTestId('gradebook-export-csv')).toHaveAttribute('href', '/app/classes/k/gradebook/export?format=csv&lang=fr')
+  expect(screen.getByTestId('gradebook-export')).toHaveAttribute('download')
   fireEvent.click(screen.getByTestId('gradebook-publish'))
   // The drafts, all ticked; what publishing does is said.
   expect(await screen.findByTestId('gradebook-publish-hint')).toHaveTextContent('un seul e-mail, sans aucune note')
@@ -557,6 +562,8 @@ test('an archived class: the grid is read, nothing is typed or overridden', asyn
   expect(screen.queryByTestId('gradebook-add-column')).not.toBeInTheDocument()
   expect(screen.queryByTestId('gradebook-col-x1-edit')).not.toBeInTheDocument()
   expect(screen.queryByTestId('gradebook-publish')).not.toBeInTheDocument()
+  // The export stays: the grades to keep before the class is purged.
+  expect(screen.getByTestId('gradebook-export')).toBeInTheDocument()
   cell.focus()
   key('5')
   key('Enter')

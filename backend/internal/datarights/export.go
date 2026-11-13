@@ -67,6 +67,9 @@ type Export struct {
 	Attempts []Attempt `json:"attempts"`
 	Answers  []Answer  `json:"answers"`
 	Grades   []Grade   `json:"grades"`
+	// Labs (M4-T09a).
+	LabAnswers []LabAnswer `json:"lab_answers"`
+	LabReopens []LabReopen `json:"lab_reopens"`
 	// Truncated names the lists cut at rowLimit rows.
 	Truncated []string `json:"truncated"`
 }
@@ -162,6 +165,30 @@ type Grade struct {
 	PublishedAt *time.Time `json:"published_at"`
 }
 
+// LabAnswer is one revision of the student's answer to a lab exercise:
+// its text, its files' names, and the professor's mark on that revision
+// (ok or redo, with its comment), which the student sees in the app.
+type LabAnswer struct {
+	Class           string    `json:"class"`
+	Lab             string    `json:"lab"`
+	Exercise        int32     `json:"exercise"`
+	ExerciseTitle   string    `json:"exercise_title"`
+	Revision        int32     `json:"revision"`
+	Text            string    `json:"text"`
+	Files           string    `json:"files"`
+	SavedAt         time.Time `json:"saved_at"`
+	FeedbackStatus  *string   `json:"feedback_status"`
+	FeedbackComment *string   `json:"feedback_comment"`
+}
+
+// LabReopen is a lab reopened for the student, until when.
+type LabReopen struct {
+	Class     string    `json:"class"`
+	Lab       string    `json:"lab"`
+	Until     time.Time `json:"until"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
 // export answers GET /app/me/export: a zip of data.json and one CSV per
 // list, of the student's own data in their org, streamed at once (bounded:
 // no job, no stored file). Audited (student.data_exported, counts only). An
@@ -180,7 +207,7 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 		}
 		return audit.Org(r.Context(), dbq.New(tx), a, a.ActiveOrgID, "student.data_exported", "account", a.AccountID, map[string]any{
 			"classes": len(out.Classes), "attendance": len(out.Attendance), "justifications": len(out.Justifications),
-			"attempts": len(out.Attempts), "grades": len(out.Grades), "truncated": len(out.Truncated) > 0,
+			"attempts": len(out.Attempts), "grades": len(out.Grades), "lab_answers": len(out.LabAnswers), "truncated": len(out.Truncated) > 0,
 		})
 	})
 	if err != nil {
@@ -299,6 +326,30 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.Grades = append(out.Grades, g)
 	}
 
+	las, err := q.ExportLabAnswers(ctx, dbq.ExportLabAnswersParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("lab_answers", len(las)) {
+		las = las[:rowLimit]
+	}
+	out.LabAnswers = make([]LabAnswer, 0, len(las))
+	for _, x := range las {
+		out.LabAnswers = append(out.LabAnswers, LabAnswer{x.ClassTitle, x.LabTitle, x.Exercise, x.ExerciseTitle, x.Rev, x.TextMd, x.Files, x.CreatedAt, x.FeedbackStatus, x.FeedbackComment})
+	}
+
+	lrs, err := q.ExportLabReopens(ctx, dbq.ExportLabReopensParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("lab_reopens", len(lrs)) {
+		lrs = lrs[:rowLimit]
+	}
+	out.LabReopens = make([]LabReopen, 0, len(lrs))
+	for _, x := range lrs {
+		out.LabReopens = append(out.LabReopens, LabReopen{x.ClassTitle, x.LabTitle, x.Until, x.UpdatedAt})
+	}
+
 	return out, nil
 }
 
@@ -335,12 +386,13 @@ func at(t *time.Time) string {
 const readme = `Kourassa — export de vos données / تصدير بياناتك
 
 data.json : vos données (compte, profil, classes, présences,
-justificatifs, tentatives de quiz, réponses, notes). Les fichiers CSV
+justificatifs, tentatives de quiz, réponses, notes, réponses aux TP
+avec leurs versions et les retours de l’enseignant, réouvertures). Les fichiers CSV
 en reprennent les listes (UTF-8, séparateur virgule). Les dates sont
 en UTC (ISO 8601). Une note ou un score n’y figure qu’une fois publié
 par l’enseignant.
 
-data.json: بياناتك (الحساب، الملف الشخصي، الأقسام، الحضور، المبررات، محاولات الاختبارات، الإجابات، النقط). ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC. لا تظهر النقطة أو النتيجة إلا بعد نشرها من طرف الأستاذ.
+data.json: بياناتك (الحساب، الملف الشخصي، الأقسام، الحضور، المبررات، محاولات الاختبارات، الإجابات، النقط، إجابات الأعمال التطبيقية بنسخها وملاحظات الأستاذ، إعادات الفتح). ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC. لا تظهر النقطة أو النتيجة إلا بعد نشرها من طرف الأستاذ.
 `
 
 // writeZip writes the archive: README.txt, data.json and the CSV files.
@@ -439,6 +491,21 @@ func writeZip(w http.ResponseWriter, e Export) error {
 		rows = append(rows, []string{cell(x.Class), cell(x.Column), x.Kind, x.Source, num(x.Value), num(&x.MaxPoints), strconv.FormatBool(x.Excused), at(&x.UpdatedAt), at(x.PublishedAt)})
 	}
 	if err := table("grades.csv", []string{"class", "column", "kind", "source", "value", "max_points", "excused", "updated_at", "published_at"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.LabAnswers))
+	for _, x := range e.LabAnswers {
+		rows = append(rows, []string{cell(x.Class), cell(x.Lab), strconv.Itoa(int(x.Exercise)), cell(x.ExerciseTitle), strconv.Itoa(int(x.Revision)),
+			cell(x.Text), cell(x.Files), at(&x.SavedAt), str(x.FeedbackStatus), str(x.FeedbackComment)})
+	}
+	if err := table("lab_answers.csv", []string{"class", "lab", "exercise", "exercise_title", "revision", "text", "files", "saved_at", "feedback", "feedback_comment"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.LabReopens))
+	for _, x := range e.LabReopens {
+		rows = append(rows, []string{cell(x.Class), cell(x.Lab), at(&x.Until), at(&x.UpdatedAt)})
+	}
+	if err := table("lab_reopens.csv", []string{"class", "lab", "until", "updated_at"}, rows); err != nil {
 		return err
 	}
 	return z.Close()

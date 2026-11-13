@@ -34,6 +34,7 @@ import (
 
 	"github.com/jadliaissam/kourassa/backend/internal/academic"
 	"github.com/jadliaissam/kourassa/backend/internal/adminhome"
+	"github.com/jadliaissam/kourassa/backend/internal/assignments"
 	"github.com/jadliaissam/kourassa/backend/internal/attempts"
 	"github.com/jadliaissam/kourassa/backend/internal/attendance"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
@@ -47,6 +48,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/grading"
 	"github.com/jadliaissam/kourassa/backend/internal/invites"
+	"github.com/jadliaissam/kourassa/backend/internal/labs"
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
 	"github.com/jadliaissam/kourassa/backend/internal/materials"
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
@@ -191,6 +193,9 @@ func requestPool(ctx context.Context, cfg config.Config, owner *pgxpool.Pool) (*
 	} else {
 		slog.Warn("API_DATABASE_URL is not set: requests connect as the DATABASE_URL user")
 	}
+	if staleCasablanca() {
+		slog.Error("time zone data predates Morocco's permanent UTC+0 (tz 2026c): Casablanca times are an hour off; set ZONEINFO to a current zoneinfo.zip")
+	}
 	pool, err := db.Open(url, cfg.DBMaxConns)
 	if err != nil {
 		return nil, fmt.Errorf("database: %w", err)
@@ -254,7 +259,8 @@ func run(ctx context.Context) error {
 	quizSvc := quizzes.New(pool)
 	grd := grading.New(pool).WithBaseURL(cfg.PublicBaseURL)
 	cls := classes.New(pool).WithBaseURL(cfg.PublicBaseURL)
-	bg, err := newBackground(pool, lockPool, m, authn, hub, att, dr, mat, crs, quizSvc, quizAttempts, grd, cls, fs, fs.Store(), listen)
+	labSvc := labs.New(pool).WithFiles(fs)
+	bg, err := newBackground(pool, lockPool, m, authn, hub, att, dr, mat, crs, quizSvc, quizAttempts, grd, cls, fs, labSvc, fs.Store(), listen)
 	if err != nil {
 		return err
 	}
@@ -270,7 +276,7 @@ func run(ctx context.Context) error {
 	// its own, stop them too.
 	bctx, stopBackground := context.WithCancel(ctx)
 	bgDone := bg.start(bctx)
-	err = serve(ctx, ln, server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool, fs), Files: fs, Academic: academic.New(pool), Invites: invites.New(pool, invites.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, Auth: authn}), Professors: professors.New(pool), Realtime: hub, AdminHome: adminhome.New(pool, cfg.Revision, hub.Connections), Courses: crs, Classes: cls, Roster: roster.New(pool, fs), Attendance: att, Participation: participation.New(pool), Feedback: feedback.New(pool, fs, feedback.Config{BaseURL: cfg.PublicBaseURL, PerHour: cfg.FeedbackRatePerHour}), Profiles: profiles.New(pool, fs), DataRights: dr, Materials: mat, Grading: grd, Quizzes: quizSvc, Attempts: quizAttempts, Contact: contact.New(pool, contact.Config{PerHour: cfg.ContactRatePerHour, MaxPerDay: cfg.ContactMaxPerDay, TrustProxyHeaders: cfg.TrustProxyHeaders})}), hub.Shutdown)
+	err = serve(ctx, ln, server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool, fs), Files: fs, Academic: academic.New(pool), Invites: invites.New(pool, invites.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, Auth: authn}), Professors: professors.New(pool), Realtime: hub, AdminHome: adminhome.New(pool, cfg.Revision, hub.Connections), Courses: crs, Classes: cls, Roster: roster.New(pool, fs), Attendance: att, Participation: participation.New(pool), Feedback: feedback.New(pool, fs, feedback.Config{BaseURL: cfg.PublicBaseURL, PerHour: cfg.FeedbackRatePerHour}), Profiles: profiles.New(pool, fs), DataRights: dr, Materials: mat, Grading: grd, Quizzes: quizSvc, Labs: labSvc, Assignments: assignments.New(pool).WithFiles(fs), Attempts: quizAttempts, Contact: contact.New(pool, contact.Config{PerHour: cfg.ContactRatePerHour, MaxPerDay: cfg.ContactMaxPerDay, TrustProxyHeaders: cfg.TrustProxyHeaders})}), hub.Shutdown)
 	stopBackground()
 	select {
 	case <-bgDone:
@@ -338,4 +344,15 @@ func serve(ctx context.Context, ln net.Listener, h http.Handler, onShutdown func
 		return err
 	}
 	return nil
+}
+
+// staleCasablanca reports zone data that still puts Casablanca at UTC+1
+// after 2026-09-20 (Morocco stays at UTC+0 for good from then).
+func staleCasablanca() bool {
+	l, err := time.LoadLocation("Africa/Casablanca")
+	if err != nil {
+		return true
+	}
+	_, off := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC).In(l).Zone()
+	return off != 0
 }

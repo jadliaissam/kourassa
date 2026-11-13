@@ -103,7 +103,7 @@ test('the class page: tabs in the URL, settings saved in place, a new join code'
   expect(await screen.findByTestId('class-header')).toHaveTextContent('L3 Info')
   expect(screen.getByTestId('class-header-description')).toHaveTextContent('Algorithmique · S1')
   const tabs = within(screen.getByTestId('class-tabs')).getAllByRole('tab')
-  expect(tabs.map((t) => t.textContent)).toEqual(['Aperçu', 'Étudiants', 'Présence', 'Supports', 'Quiz', 'Notes'])
+  expect(tabs.map((t) => t.textContent)).toEqual(['Aperçu', 'Étudiants', 'Présence', 'Supports', 'Quiz', 'Devoirs', 'TP', 'Notes'])
   expect(screen.getByTestId('class-join-code')).toHaveTextContent('ABCD2345')
   expect(screen.getByTestId('class-join-state')).toHaveTextContent('avec validation')
   // The join QR code: the join link with the code built in (lazy chunk).

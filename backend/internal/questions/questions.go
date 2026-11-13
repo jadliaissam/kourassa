@@ -27,6 +27,11 @@ const (
 	MaxAccepted   = 10  // accepted answers of a short-text question
 	MaxAnswerText = 200 // characters of an accepted (or a student's) short answer
 	MaxNumber     = 1e12
+	// MaxWords bounds an essay's word limit, and an essay without one (owner,
+	// 2026-11-13: one limit, 1,500 words); MaxGuidance the grading notes of
+	// an essay or a code question (M5-T01a).
+	MaxWords    = 1500
+	MaxGuidance = 5000
 )
 
 // The question types.
@@ -37,10 +42,21 @@ const (
 	Numeric   = "numeric"    // a number, exact or within a tolerance
 	ShortText = "short_text" // a few words, compared once normalized
 	WordBag   = "word_bag"   // a text with blanks, filled from a bag of words
+	// Essay and Code are answered with a text typed in the editor and graded
+	// by the professor (M5-T01): never auto-graded, and code never run.
+	Essay = "essay" // a written answer
+	Code  = "code"  // code, shown highlighted in its language
 )
 
 // Kinds are the question types, in the order the form lists them.
-var Kinds = []string{Single, Multiple, TrueFalse, Numeric, ShortText, WordBag}
+var Kinds = []string{Single, Multiple, TrueFalse, Numeric, ShortText, WordBag, Essay, Code}
+
+// Manual reports whether a kind is graded by the professor, not by Grade.
+func Manual(kind string) bool { return kind == Essay || kind == Code }
+
+// Languages are the languages a code question may be written in: the
+// highlighting's (highlight.js names), never a runtime.
+var Languages = []string{"python", "java", "c", "cpp", "csharp", "javascript", "typescript", "php", "sql", "bash", "go", "rust", "kotlin", "r", "matlab", "haskell", "ocaml", "prolog", "plaintext"}
 
 // Choice is one choice of a single or multiple question. ID is given by the
 // server once and never changes: answers and the key name choices by it.
@@ -61,6 +77,10 @@ type Data struct {
 	// together.
 	Blanks int      `json:"blanks,omitempty"`
 	Words  []Choice `json:"words,omitempty"`
+	// MaxWords is an essay's word limit (0: none); Language a code
+	// question's (one of Languages), for its highlighting.
+	MaxWords int    `json:"max_words,omitempty"`
+	Language string `json:"language,omitempty"`
 }
 
 // Key is the answer key (the questions.answer_key column): never sent to a
@@ -78,6 +98,9 @@ type Key struct {
 	Accepted []string `json:"accepted,omitempty"`
 	// Blanks holds a word_bag question's right word (its ID) for each blank.
 	Blanks []string `json:"blanks,omitempty"`
+	// Guidance is an essay or a code question's notes for grading (a model
+	// answer, what to look for): the professor's only.
+	Guidance string `json:"guidance,omitempty"`
 }
 
 // Answer is a student's answer to a question.
@@ -112,6 +135,10 @@ type Input struct {
 	// Distractors are a word_bag question's wrong words; its right words
 	// are in its prompt (BuildWordBag).
 	Distractors []string `json:"distractors"`
+	// MaxWords (essay), Language (code) and Guidance (both): M5-T01a.
+	MaxWords *int   `json:"max_words"`
+	Language string `json:"language"`
+	Guidance string `json:"guidance"`
 }
 
 func bad(code, msg string) error { return httpx.BadRequest(code, msg) }
@@ -193,9 +220,11 @@ func Build(kind string, in Input, prev *Data, newID func() string) (Data, Key, e
 		return buildNumeric(in)
 	case ShortText:
 		return buildShortText(in)
+	case Essay, Code:
+		return buildManual(kind, in)
 	case Single, Multiple:
 	default:
-		return Data{}, Key{}, bad("invalid_kind", "kind is single, multiple, true_false, numeric, short_text or word_bag")
+		return Data{}, Key{}, bad("invalid_kind", "kind is single, multiple, true_false, numeric, short_text, word_bag, essay or code")
 	}
 	if n := len(in.Choices); n < MinChoices || n > MaxChoices {
 		return Data{}, Key{}, bad("invalid_choices", "a question has 2 to 10 choices")
@@ -240,6 +269,36 @@ func Build(kind string, in Input, prev *Data, newID func() string) (Data, Key, e
 		return Data{}, Key{}, bad("invalid_answer", "at least one choice is right")
 	}
 	return d, k, nil
+}
+
+// buildManual checks an essay's word limit or a code question's language,
+// and the grading notes of both (multiline text, kept as typed but trimmed).
+func buildManual(kind string, in Input) (Data, Key, error) {
+	var d Data
+	if kind == Essay {
+		if in.Language != "" {
+			return Data{}, Key{}, bad("invalid_language", "an essay has no language")
+		}
+		if in.MaxWords != nil {
+			if *in.MaxWords < 0 || *in.MaxWords > MaxWords {
+				return Data{}, Key{}, bad("invalid_max_words", "the word limit is 0 (1,500 at most) to 1,500")
+			}
+			d.MaxWords = *in.MaxWords
+		}
+	} else {
+		if in.MaxWords != nil && *in.MaxWords != 0 {
+			return Data{}, Key{}, bad("invalid_max_words", "a code question has no word limit")
+		}
+		if !slices.Contains(Languages, in.Language) {
+			return Data{}, Key{}, bad("invalid_language", "pick one of the languages")
+		}
+		d.Language = in.Language
+	}
+	g := strings.TrimSpace(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(in.Guidance))
+	if utf8.RuneCountInString(g) > MaxGuidance || invalidText(g, true) {
+		return Data{}, Key{}, bad("invalid_guidance", "the grading notes have at most 5,000 characters")
+	}
+	return d, Key{Guidance: g}, nil
 }
 
 // decimals reports whether f has at most n decimals.
@@ -303,6 +362,8 @@ func buildShortText(in Input) (Data, Key, error) {
 //   - word_bag: the share of the blanks holding their word (gradeWordBag).
 //
 // A pick that is not one of the question's choices counts as a wrong pick.
+//
+// An essay or a code answer earns 0 here: the professor grades it (Manual).
 func Grade(kind string, d Data, k Key, a Answer) float64 {
 	switch kind {
 	case TrueFalse:

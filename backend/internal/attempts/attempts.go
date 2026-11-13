@@ -35,6 +35,9 @@ const (
 	InProgress = "in_progress"
 	Submitted  = "submitted"
 	Scored     = "scored"
+	// Grading: submitted and scored on its auto-graded questions, waiting for
+	// the professor to grade its essay and code answers (M5-T01b).
+	Grading = "grading"
 )
 
 // DeviceHeader is the header a client may send with its own device id (a
@@ -112,6 +115,9 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/attempts/{id}/submit", authz.Student, s.run(authz.Update, s.submit))
 	reg.Handle("GET /app/me/classes/{id}/quiz-results", authz.Student, s.run(authz.Read, s.results))
 	reg.Handle("GET /app/classes/{id}/quizzes/{qid}/progress", authz.Professor, s.run(authz.Read, s.progress))
+	// Grading essay and code answers (M5-T01c).
+	reg.Handle("GET /app/classes/{id}/quizzes/{qid}/attempts/{aid}", authz.Professor, s.run(authz.Read, s.getReview))
+	reg.Handle("PUT /app/classes/{id}/quizzes/{qid}/attempts/{aid}/grades/{questionId}", authz.Professor, s.run(authz.Update, s.setGrade))
 }
 
 type afterKey struct{}
@@ -159,6 +165,9 @@ type Question struct {
 	Choices    []questions.Choice `json:"choices,omitempty"`
 	Blanks     int                `json:"blanks,omitempty"`
 	Words      []questions.Choice `json:"words,omitempty"`
+	// MaxWords (essay) and Language (code): M5-T01b.
+	MaxWords int    `json:"max_words,omitempty"`
+	Language string `json:"language,omitempty"`
 }
 
 // Attempt is an attempt as its student reads it. ServerTime lets the timer
@@ -424,6 +433,10 @@ func (s *Service) answer(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 			v.Choices = sn.Data.Choices
 		case questions.WordBag:
 			v.Blanks, v.Words = sn.Data.Blanks, sn.Data.Words
+		case questions.Essay:
+			v.MaxWords = sn.Data.MaxWords
+		case questions.Code:
+			v.Language = sn.Data.Language
 		}
 		out.Questions = append(out.Questions, v)
 	}

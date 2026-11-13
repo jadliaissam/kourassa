@@ -113,6 +113,6 @@ The test also runs the check on sample queries to prove it can fail.
 
 ## Known gaps
 
-- Finer domain rules (class membership, the read-only class predicate, TA role)
+- Finer domain rules (class membership, the read-only class predicate, no TA role: dropped 2026-11-13)
   arrive with their resources in M1+.
 - Rate limits other than login are added with the endpoints they protect.

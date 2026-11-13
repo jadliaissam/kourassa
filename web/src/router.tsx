@@ -230,6 +230,16 @@ const studentItemRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/StudentMaterials'), 'StudentItemPage'),
 })
 
+// A lab (M4-T02a): its instructions, documents and exercises.
+const studentLabRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/home/classes/$classId/labs/$labId',
+  beforeLoad: async ({ context, location }) => ({
+    account: await requireAccount(context.queryClient, location, ['student']),
+  }),
+  component: lazyRouteComponent(() => import('./pages/StudentLabs'), 'StudentLabPage'),
+})
+
 // The quiz screen (M3-T07): one attempt of the student's.
 const attemptRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -359,7 +369,7 @@ const workspaceClassesRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/ClassesPages'), 'ClassesPage'),
 })
 
-const CLASS_TABS = ['overview', 'students', 'attendance', 'materials', 'quizzes', 'grades'] as const
+const CLASS_TABS = ['overview', 'students', 'attendance', 'materials', 'quizzes', 'assignments', 'labs', 'grades'] as const
 type ClassTabSearch = (typeof CLASS_TABS)[number]
 
 const workspaceClassRoute = createRoute({
@@ -371,11 +381,32 @@ const workspaceClassRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/ClassesPages'), 'ClassPage'),
 })
 
+// A lab's editor (M4-T01a).
+const workspaceLabRoute = createRoute({
+  getParentRoute: () => workspaceOrgRoute,
+  path: 'classes/$classId/labs/$labId',
+  component: lazyRouteComponent(() => import('./pages/LabPage'), 'LabPage'),
+})
+
+// An assignment's editor (M5-T02a).
+const workspaceAssignmentRoute = createRoute({
+  getParentRoute: () => workspaceOrgRoute,
+  path: 'classes/$classId/assignments/$assignmentId',
+  component: lazyRouteComponent(() => import('./pages/AssignmentPage'), 'AssignmentPage'),
+})
+
 // A quiz's builder (M3-T05).
 const workspaceQuizRoute = createRoute({
   getParentRoute: () => workspaceOrgRoute,
   path: 'classes/$classId/quizzes/$quizId',
   component: lazyRouteComponent(() => import('./pages/QuizPage'), 'QuizPage'),
+})
+
+// One attempt of a quiz, read and graded by its professor (M5-T01c).
+const workspaceAttemptReviewRoute = createRoute({
+  getParentRoute: () => workspaceOrgRoute,
+  path: 'classes/$classId/quizzes/$quizId/attempts/$attemptId',
+  component: lazyRouteComponent(() => import('./pages/AttemptReview'), 'AttemptReviewPage'),
 })
 
 // The projector (M1-T12): full screen, outside the workspace shell.
@@ -422,7 +453,7 @@ const workspaceCoursesListRoute = createRoute({
 })
 
 // tab=questions is the question bank (M3-T01), with its tag and kind filters.
-const QUESTION_KINDS: QuestionKind[] = ['single', 'multiple', 'true_false', 'numeric', 'short_text', 'word_bag']
+const QUESTION_KINDS: QuestionKind[] = ['single', 'multiple', 'true_false', 'numeric', 'short_text', 'word_bag', 'essay', 'code']
 const workspaceCourseRoute = createRoute({
   getParentRoute: () => workspaceCoursesRoute,
   path: '$courseId',
@@ -500,6 +531,7 @@ const routeTree = rootRoute.addChildren([
   homeRoute,
   gradesRoute,
   studentClassRoute,
+  studentLabRoute,
   studentItemRoute,
   attemptRoute,
   inviteRoute,
@@ -515,7 +547,10 @@ const routeTree = rootRoute.addChildren([
     workspaceOrgRoute.addChildren([
       workspaceClassesRoute,
       workspaceClassRoute,
+      workspaceLabRoute,
       workspaceQuizRoute,
+      workspaceAssignmentRoute,
+      workspaceAttemptReviewRoute,
       workspaceProjectorRoute,
       workspaceLiveRoute,
       workspaceSheetRoute,

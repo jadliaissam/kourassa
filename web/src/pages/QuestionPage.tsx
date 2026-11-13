@@ -16,6 +16,7 @@ import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { Select } from '../ui/Select'
+import { Textarea } from '../ui/Textarea'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
 import { ITEM_ERRORS, uploadCourseFile } from '../workspace/items-api'
@@ -26,8 +27,11 @@ import {
   CHOICE_TEXT_MAX,
   CHOICES_MAX,
   CHOICES_MIN,
+  CODE_LANGUAGES,
   createQuestion,
+  GUIDANCE_MAX,
   isQuestionKind,
+  MAX_WORDS,
   NUMBER_MAX,
   numberOf,
   parseTags,
@@ -71,6 +75,10 @@ interface Draft {
   accepted: { key: string; text: string }[]
   /** word_bag: the wrong words, comma-separated. */
   distractors: string
+  /** essay: the word limit as typed ('' or 0: none); code: its language; both: the grading notes. */
+  maxWords: string
+  language: string
+  guidance: string
   points: string
   tags: string
 }
@@ -91,6 +99,9 @@ const blank = (): Draft => ({
   tolerance: '0',
   accepted: [{ key: 'a1', text: '' }],
   distractors: '',
+  maxWords: '',
+  language: 'python',
+  guidance: '',
   points: '1',
   tags: '',
 })
@@ -105,6 +116,9 @@ const draftOf = (q: Question): Draft => ({
   tolerance: String(q.tolerance),
   accepted: q.accepted.length ? q.accepted.map((text, i) => ({ key: `s${i}`, text })) : [{ key: 'a1', text: '' }],
   distractors: q.distractors.join(', '),
+  maxWords: q.max_words ? String(q.max_words) : '',
+  language: q.language || 'python',
+  guidance: q.guidance,
   points: String(q.points),
   tags: q.tags.join(', '),
 })
@@ -123,6 +137,10 @@ function inputOf(d: Draft, creating: boolean): QuestionInput {
     input.distractors = parseTags(d.distractors)
   } else if (d.kind === 'short_text') {
     input.accepted = d.accepted.map((a) => a.text.trim().replace(/\s+/g, ' ')).filter(Boolean)
+  } else if (d.kind === 'essay' || d.kind === 'code') {
+    if (d.kind === 'essay') input.max_words = d.maxWords.trim() === '' ? 0 : Number(d.maxWords.trim())
+    else input.language = d.language
+    input.guidance = d.guidance.replace(/\r\n?/g, '\n').trim()
   } else {
     input.choices = d.choices.map((c) => ({ ...(c.id ? { id: c.id } : {}), text: c.text.trim(), correct: c.correct }))
     if (d.kind === 'multiple') input.partial_credit = d.partial
@@ -130,7 +148,7 @@ function inputOf(d: Draft, creating: boolean): QuestionInput {
   return input
 }
 
-type Problem = 'prompt' | 'choices' | 'duplicate' | 'answer' | 'number' | 'tolerance' | 'accepted' | 'blanks' | 'distractors' | 'points' | 'tags'
+type Problem = 'prompt' | 'choices' | 'duplicate' | 'answer' | 'number' | 'tolerance' | 'accepted' | 'blanks' | 'distractors' | 'maxWords' | 'guidance' | 'points' | 'tags'
 
 /** The first thing the server would refuse, so the form can say it before the request. */
 function problemOf(d: Draft): Problem | null {
@@ -147,6 +165,10 @@ function problemOf(d: Draft): Problem | null {
   } else if (d.kind === 'word_bag') {
     const bag = wordBagOf(d.prompt, parseTags(d.distractors))
     if (bag.problem) return bag.problem
+  } else if (d.kind === 'essay' || d.kind === 'code') {
+    const w = d.maxWords.trim()
+    if (d.kind === 'essay' && w !== '' && (!/^\d+$/.test(w) || Number(w) > MAX_WORDS)) return 'maxWords'
+    if ([...d.guidance.trim()].length > GUIDANCE_MAX) return 'guidance'
   } else {
     const texts = d.choices.map((c) => c.text.trim())
     if (texts.some((x) => !x)) return 'choices'
@@ -347,6 +369,49 @@ function QuestionForm({ orgId, courseId, question }: { orgId: string; courseId: 
           <p data-testid="question-numeric-hint" className="text-sm text-fg-muted">
             {t('questions.field.numericHint')}
           </p>
+        </fieldset>
+      ) : draft.kind === 'essay' || draft.kind === 'code' ? (
+        <fieldset data-testid="question-manual" className="flex flex-col gap-4">
+          <legend data-testid="question-manual-legend" className="mb-1 text-sm font-medium">
+            {t('questions.field.manual')}
+          </legend>
+          <p data-testid="question-manual-hint" className="text-sm text-fg-muted">
+            {t(draft.kind === 'essay' ? 'questions.field.essayHint' : 'questions.field.codeHint')}
+          </p>
+          {draft.kind === 'essay' ? (
+            <div data-testid="question-max-words-row" className="max-w-xs">
+              <Input
+                testId="question-max-words"
+                label={t('questions.field.maxWords')}
+                hint={t('questions.field.maxWordsHint')}
+                inputMode="numeric"
+                dir="ltr"
+                value={draft.maxWords}
+                maxLength={5}
+                onChange={(e) => set({ maxWords: e.target.value })}
+              />
+            </div>
+          ) : (
+            <div data-testid="question-language-row" className="max-w-xs">
+              <Select
+                testId="question-language"
+                label={t('questions.field.language')}
+                value={draft.language}
+                options={CODE_LANGUAGES.map(([value, name]) => ({ value, label: name || t('questions.language.plaintext') }))}
+                onChange={(e) => set({ language: e.target.value })}
+              />
+            </div>
+          )}
+          <Textarea
+            testId="question-guidance"
+            label={t('questions.field.guidance')}
+            hint={t('questions.field.guidanceHint')}
+            dir="auto"
+            rows={4}
+            value={draft.guidance}
+            maxLength={GUIDANCE_MAX}
+            onChange={(e) => set({ guidance: e.target.value })}
+          />
         </fieldset>
       ) : draft.kind === 'word_bag' ? (
         <WordBagFields key={draft.kind} prompt={draft.prompt} distractors={draft.distractors} onDistractors={(distractors) => set({ distractors })} />

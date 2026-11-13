@@ -1,0 +1,168 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import ar from '../i18n/ar.json'
+import fr from '../i18n/fr.json'
+import type { Account } from '../auth/session'
+import type { MyAssignment } from '../auth/student-assignments-api'
+import { PROFESSOR, fakeApi, json } from '../test/fakeApi'
+import { renderApp } from '../test/renderApp'
+import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
+import type { Assignment } from '../workspace/assignments-api'
+
+// File-submission assignments (M5-T02a): the professor's tab, editor and
+// the submissions; the student's card and submission form.
+
+const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
+const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amina@etu.test', display_name: 'Amina', active_org_id: 'org-a', email_verified: true }
+const CLASS = {
+  id: 'k', title: 'L3 Info', course_id: 'c1', semester_id: 's1', course_title: 'BD', semester_label: 'S1', join_code: 'ABCD2345', join_enabled: true,
+  join_auto_approve: false, projector_show_names: true, default_session_minutes: 120, default_late_after_minutes: 10, qr_step_seconds: 20,
+  grade_release: 'manual', archived_at: null as string | null, purge_at: null, created_at: '', updated_at: '',
+}
+const DUE = new Date(Date.now() + 3 * 86_400_000).toISOString()
+const A: Assignment = {
+  id: 'a1', title: 'Rapport de TP', state: 'draft', category_id: null, max_points: 20, opens_at: null, closes_at: DUE, published_at: null, submissions: 0,
+  updated_at: '2026-04-06T08:00:00Z', body_md: '# Consignes', created_at: '',
+}
+
+function profBackend() {
+  let a = A
+  return fakeApi({
+    account: PROF,
+    routes: {
+      'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
+      'GET /app/classes/k': () => json(200, { class: CLASS }),
+      'GET /app/classes/k/groups': () => json(200, { groups: [] }),
+      'GET /app/classes/k/grading': () => json(200, { rules: {}, categories: [{ id: 'cat', name: 'Devoirs maison', weight: 1, position: 0 }] }),
+      'GET /app/classes/k/assignments': () => json(200, { assignments: a.id ? [a] : [] }),
+      'POST /app/classes/k/assignments': () => json(201, { assignment: a }),
+      'GET /app/classes/k/assignments/a1': () => json(200, { assignment: a }),
+      'PUT /app/classes/k/assignments/a1': (init) => {
+        const b = JSON.parse(String(init!.body)) as { title: string }
+        a = { ...a, title: b.title, updated_at: '2026-04-06T09:00:00Z' }
+        return json(200, { assignment: a })
+      },
+      'POST /app/classes/k/assignments/a1/open': () => {
+        a = { ...a, state: 'open', updated_at: '2026-04-06T09:30:00Z' }
+        return json(200, { assignment: a })
+      },
+      'GET /app/classes/k/assignments/a1/submissions': () =>
+        json(200, { students: [{ member_id: 'm1', name: 'Amina Benali', submission_id: 'x1', rev: 2, submitted_at: '2026-04-06T10:00:00Z' }, { member_id: 'm2', name: 'Badr', submission_id: null, rev: null, submitted_at: null }] }),
+      'GET /app/classes/k/assignments/a1/submissions/x1': () =>
+        json(200, {
+          submission: {
+            id: 'x1', member_id: 'm1', name: 'Amina Benali', rev: 2, updated_at: '',
+            revisions: [
+              { rev: 2, text_md: 'Version finale.', files: [], created_at: '2026-04-06T10:00:00Z' },
+              { rev: 1, text_md: 'Premier jet.', files: [{ id: 'f1', name: 'rapport.pdf', mime: 'application/pdf', size: 2048, url: '/app/files/f1' }], created_at: '2026-04-06T09:40:00Z' },
+            ],
+          },
+        }),
+    },
+  })
+}
+
+test('the professor creates an assignment, edits and opens it, and reads a submission with its revisions', async () => {
+  const { calls } = profBackend()
+  const r = renderApp('/workspace/org-a/classes/k?tab=assignments')
+  expect(await screen.findByTestId('assignments-a-a1-state')).toHaveTextContent('Brouillon')
+  expect(screen.getByTestId('assignments-new-submit')).toBeDisabled()
+  fireEvent.change(screen.getByTestId('assignments-new-title'), { target: { value: 'Rapport de TP' } })
+  fireEvent.change(screen.getByTestId('assignments-new-due'), { target: { value: '2026-04-10T18:00' } })
+  fireEvent.click(screen.getByTestId('assignments-new-submit'))
+  await waitFor(() => expect(calls('POST /app/classes/k/assignments')).toHaveLength(1))
+  expect(JSON.parse(String(calls('POST /app/classes/k/assignments')[0]![1]!.body))).toEqual({
+    title: 'Rapport de TP', max_points: 20, category_id: null, opens_at: '', closes_at: '2026-04-10T18:00', body_md: '',
+  })
+  // The editor.
+  expect(await screen.findByTestId('assignment-header-title')).toHaveTextContent('Rapport de TP')
+  // The class's categories arrive with their own read.
+  await waitFor(() => expect(screen.getByTestId('assignment-category')).toHaveTextContent('Devoirs maison'))
+  fireEvent.change(screen.getByTestId('assignment-title'), { target: { value: 'Rapport de TP 2' } })
+  fireEvent.click(screen.getByTestId('assignment-save'))
+  await waitFor(() => expect(calls('PUT /app/classes/k/assignments/a1')).toHaveLength(1))
+  fireEvent.click(await screen.findByTestId('assignment-open'))
+  await waitFor(() => expect(screen.getByTestId('assignment-state')).toHaveTextContent('Ouvert'))
+  // The submissions: one rendered, one not; the revisions newest first with their files.
+  expect(screen.getByTestId('assignment-sub-m2-none')).toHaveTextContent('Pas encore rendu')
+  fireEvent.click(screen.getByTestId('assignment-sub-m1-open'))
+  const revs = await screen.findByTestId('assignment-revs-x1')
+  expect(within(revs).getAllByTestId(/-meta$/).map((e) => e.textContent?.startsWith('Version'))).toEqual([true, true])
+  expect(screen.getByTestId('assignment-revs-x1-1-file-f1')).toHaveAttribute('href', '/app/files/f1')
+  expectEveryElementHasTestId(r.container)
+  expectNoDuplicateTestIds(r.container)
+})
+
+const STUDENT_CLASS = { member_id: 'm1', class_id: 'k1', title: 'L3 Info', professor_name: 'Nadia', status: 'active', joined_at: '2026-10-31T10:00:00Z', groups: [], read_only: false }
+const MINE: MyAssignment = { id: 'a1', title: 'Rapport de TP', max_points: 20, opens_at: null, closes_at: DUE, body_md: 'Rendez un PDF.', submission: null }
+
+function studentBackend(mine: MyAssignment[], save: (body: unknown) => Response) {
+  return fakeApi({
+    account: STUDENT,
+    routes: {
+      'GET /app/me/classes': () => json(200, { classes: [STUDENT_CLASS] }),
+      'GET /app/me/classes/k1': () => json(200, { class: STUDENT_CLASS }),
+      'GET /app/me/classes/k1/syllabus': () => json(200, { syllabus: { course_title: 'BD', syllabus_md: '', updated_at: '' } }),
+      'GET /app/me/classes/k1/materials': () => json(200, { sections: [] }),
+      'GET /app/me/classes/k1/quizzes': () => json(200, { quizzes: [], server_time: '' }),
+      'GET /app/me/classes/k1/quiz-results': () => json(200, { results: [] }),
+      'GET /app/me/classes/k1/labs': () => json(200, { labs: [] }),
+      'GET /app/me/classes/k1/assignments': () => json(200, { assignments: mine, server_time: '' }),
+      'PUT /app/me/classes/k1/assignments/a1/submission': (init) => save(JSON.parse(String(init!.body))),
+      'GET /app/me/sessions': () => json(200, { sessions: [] }),
+    },
+  })
+}
+
+test('the student submits text; a save from another device keeps the draft and shows the stored one', async () => {
+  let n = 0
+  const { calls } = studentBackend([MINE], (b) => {
+    n++
+    if (n === 2) return json(409, { error: { code: 'submission_changed', message: 'changed' }, submission: { id: 'x1', rev: 2, text_md: 'Depuis le téléphone.', files: [], updated_at: '' } })
+    return json(200, { submission: { id: 'x1', rev: n === 1 ? 1 : 3, text_md: (b as { text_md: string }).text_md, files: [], updated_at: '' } })
+  })
+  const r = renderApp('/home/classes/k1')
+  fireEvent.click(await screen.findByTestId('student-assignment-a1-toggle'))
+  expect(screen.getByTestId('student-assignment-a1-todo')).toHaveTextContent('À rendre')
+  expect(await screen.findByTestId('student-assignment-a1-body')).toHaveTextContent('Rendez un PDF.')
+  const text = screen.getByTestId('student-assignment-a1-form-text')
+  fireEvent.change(text, { target: { value: 'Mon rapport.' } })
+  fireEvent.click(screen.getByTestId('student-assignment-a1-form-save'))
+  await waitFor(() => expect(calls('PUT /app/me/classes/k1/assignments/a1/submission')).toHaveLength(1))
+  expect(JSON.parse(String(calls('PUT /app/me/classes/k1/assignments/a1/submission')[0]![1]!.body))).toEqual({ rev: 0, text_md: 'Mon rapport.', file_ids: [] })
+  expectEveryElementHasTestId(r.container)
+  expectNoDuplicateTestIds(r.container)
+})
+
+test('the conflict: the draft stays, the stored submission shows, the next save goes over it', async () => {
+  let n = 0
+  const { calls } = studentBackend([{ ...MINE, submission: { id: 'x1', rev: 1, text_md: 'Premier.', files: [], updated_at: '2026-04-06T09:00:00Z' } }], () => {
+    n++
+    if (n === 1) return json(409, { error: { code: 'submission_changed', message: 'changed' }, submission: { id: 'x1', rev: 2, text_md: 'Depuis le téléphone.', files: [], updated_at: '' } })
+    return json(200, { submission: { id: 'x1', rev: 3, text_md: 'Mon brouillon.', files: [], updated_at: '' } })
+  })
+  renderApp('/home/classes/k1')
+  fireEvent.click(await screen.findByTestId('student-assignment-a1-toggle'))
+  const text = await screen.findByTestId('student-assignment-a1-form-text')
+  expect(text).toHaveValue('Premier.')
+  fireEvent.change(text, { target: { value: 'Mon brouillon.' } })
+  fireEvent.click(screen.getByTestId('student-assignment-a1-form-save'))
+  expect(await screen.findByTestId('student-assignment-a1-form-stored-text')).toHaveTextContent('Depuis le téléphone.')
+  expect(screen.getByTestId('student-assignment-a1-form-text')).toHaveValue('Mon brouillon.')
+  fireEvent.click(screen.getByTestId('student-assignment-a1-form-save'))
+  await waitFor(() => expect(calls('PUT /app/me/classes/k1/assignments/a1/submission')).toHaveLength(2))
+  expect((JSON.parse(String(calls('PUT /app/me/classes/k1/assignments/a1/submission')[1]![1]!.body)) as { rev: number }).rev).toBe(2)
+})
+
+test('past the due date the submission is read only', async () => {
+  studentBackend([{ ...MINE, closes_at: '2026-01-01T00:00:00Z', submission: { id: 'x1', rev: 1, text_md: 'Rendu.', files: [], updated_at: '' } }], () => json(500, {}))
+  renderApp('/home/classes/k1')
+  fireEvent.click(await screen.findByTestId('student-assignment-a1-toggle'))
+  expect(await screen.findByTestId('student-assignment-a1-form-readonly-text')).toHaveTextContent('Rendu.')
+  expect(screen.queryByTestId('student-assignment-a1-form-save')).not.toBeInTheDocument()
+})
+
+test('the assignment keys exist in both languages', () => {
+  const keys = (d: Record<string, unknown>) => Object.keys(d).filter((k) => k.startsWith('assignments.') || k === 'class.tab.assignments')
+  expect(keys(ar)).toEqual(keys(fr))
+  expect(keys(fr).length).toBeGreaterThan(40)
+})

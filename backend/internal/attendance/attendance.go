@@ -519,7 +519,8 @@ func (s *Service) open(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	return httpx.JSON(w, http.StatusOK, map[string]Session{"session": v})
 }
 
-// closeSession closes an open session and writes the absent records, once:
+// closeSession closes an open session, writes the absent records and
+// closes the session's open live labs (M4-T03), once:
 // it reports false when the session was not open (or, dueOnly, not yet due).
 // It emits, so it is the transaction's last write.
 func closeSession(ctx context.Context, tx pgx.Tx, id, org uuid.UUID, by *uuid.UUID, now time.Time, dueOnly bool,
@@ -534,6 +535,17 @@ func closeSession(ctx context.Context, tx pgx.Tx, id, org uuid.UUID, by *uuid.UU
 	n, err := q.WriteAbsentRecords(ctx, dbq.WriteAbsentRecordsParams{SessionID: x.ID, OrgID: x.OrgID, ClassID: x.ClassID, GroupID: x.GroupID})
 	if err != nil {
 		return x, false, err
+	}
+	// Its open live labs close with it (M4-T03), in this transaction: no
+	// answer is taken after the session's close.
+	labs, err := q.CloseSessionLabs(ctx, dbq.CloseSessionLabsParams{SessionID: &x.ID, OrgID: x.OrgID})
+	if err != nil {
+		return x, false, err
+	}
+	for _, id := range labs {
+		if err := audit.OrgSystem(ctx, q, x.OrgID, "lab.closed", "lab", id, map[string]any{"reason": "session", "session": x.ID}); err != nil {
+			return x, false, err
+		}
 	}
 	if before != nil {
 		if err := before(x, n); err != nil {
@@ -582,6 +594,13 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 	}
 	if x.Status != "planned" {
 		return httpx.Conflict("session_not_planned", "only a planned session can be deleted")
+	}
+	// A live lab belongs to it (M4-T01a): the professor moves or deletes the
+	// lab first (labs lock the class too, so no lab appears meanwhile).
+	if has, err := q.AttendanceSessionHasLabs(ctx, dbq.AttendanceSessionHasLabsParams{ID: &x.ID, OrgID: c.OrgID}); err != nil {
+		return err
+	} else if has {
+		return httpx.Conflict("session_has_labs", "a lab belongs to this session")
 	}
 	if _, err := q.DeletePlannedAttendanceSession(ctx, dbq.DeletePlannedAttendanceSessionParams{ID: x.ID, OrgID: c.OrgID, ClassID: c.ID}); err != nil {
 		return err

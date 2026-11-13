@@ -90,15 +90,16 @@ func Points(sn []byte, points float64, answer []byte) (float64, error) {
 // through q (the caller's transaction); one another transaction holds is
 // skipped. It returns how many it scored.
 func scoreAttempts(ctx context.Context, q *dbq.Queries, org uuid.UUID, ids []uuid.UUID, now time.Time) (int, error) {
-	n, _, err := scoreLocked(ctx, q, org, ids, now)
+	n, _, _, err := scoreLocked(ctx, q, org, ids, now)
 	return n, err
 }
 
-// scoreLocked is scoreAttempts, with the attempts it scored.
-func scoreLocked(ctx context.Context, q *dbq.Queries, org uuid.UUID, ids []uuid.UUID, now time.Time) (int, []dbq.LockAttemptsToScoreRow, error) {
+// scoreLocked is scoreAttempts, with the attempts it scored and those of
+// them left grading (an essay or a code question, M5-T01b).
+func scoreLocked(ctx context.Context, q *dbq.Queries, org uuid.UUID, ids []uuid.UUID, now time.Time) (int, []dbq.LockAttemptsToScoreRow, map[uuid.UUID]bool, error) {
 	locked, err := q.LockAttemptsToScore(ctx, dbq.LockAttemptsToScoreParams{Ids: ids, OrgID: org, Now: now})
 	if err != nil || len(locked) == 0 {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	got := make([]uuid.UUID, 0, len(locked))
 	for _, l := range locked {
@@ -106,11 +107,11 @@ func scoreLocked(ctx context.Context, q *dbq.Queries, org uuid.UUID, ids []uuid.
 	}
 	qs, err := q.ScoringQuestions(ctx, dbq.ScoringQuestionsParams{Ids: got, OrgID: org})
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	as, err := q.ScoringAnswers(ctx, dbq.ScoringAnswersParams{Ids: got, OrgID: org})
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	type key struct{ attempt, question uuid.UUID }
 	answers := make(map[key][]byte, len(as))
@@ -118,27 +119,39 @@ func scoreLocked(ctx context.Context, q *dbq.Queries, org uuid.UUID, ids []uuid.
 		answers[key{a.AttemptID, a.QuestionID}] = a.Answer
 	}
 	scores := make(map[uuid.UUID]float64, len(got))
+	// An attempt with an essay or a code question waits for the professor
+	// (M5-T01b): scored on its other questions, its state is grading.
+	manual := make(map[uuid.UUID]bool, len(got))
 	for _, x := range qs {
+		var sn snapshot
+		if err := json.Unmarshal(x.Snapshot, &sn); err != nil {
+			return 0, nil, nil, err
+		}
+		if questions.Manual(sn.Kind) {
+			manual[x.AttemptID] = true
+		}
 		p, err := Points(x.Snapshot, x.Points, answers[key{x.AttemptID, x.QuestionID}])
 		if err != nil {
-			return 0, nil, err
+			return 0, nil, nil, err
 		}
 		scores[x.AttemptID] += p
 	}
 	list := make([]float64, 0, len(got))
+	waiting := make([]bool, 0, len(got))
 	topics := make([]string, 0, len(locked))
 	for _, l := range locked {
 		list = append(list, math.Round(scores[l.ID]*100)/100)
+		waiting = append(waiting, manual[l.ID])
 		topics = append(topics, realtime.UserTopic(l.AccountID))
 	}
-	if err := q.ScoreAttempts(ctx, dbq.ScoreAttemptsParams{Ids: got, Scores: list, OrgID: org, Now: now}); err != nil {
-		return 0, nil, err
+	if err := q.ScoreAttempts(ctx, dbq.ScoreAttemptsParams{Ids: got, Scores: list, Grading: waiting, OrgID: org, Now: now}); err != nil {
+		return 0, nil, nil, err
 	}
 	// Last in the transaction (the topics' rows stay locked until the commit).
 	if err := realtime.EmitEach(ctx, q, topics, ScoredEvent, nil); err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
-	return len(got), locked, nil
+	return len(got), locked, manual, nil
 }
 
 // SubmitDue is the sweeper task: the attempts past their deadline are
@@ -194,9 +207,10 @@ func (s *Service) SubmitDue(ctx context.Context) error {
 func (s *Service) scoreIn(ctx context.Context, org uuid.UUID, ids []uuid.UUID, now time.Time) (int, error) {
 	n := 0
 	var done []dbq.LockAttemptsToScoreRow
+	var grading map[uuid.UUID]bool
 	err := db.InTx(ctx, s.pool, db.Scope{OrgID: org}, func(tx pgx.Tx) error {
 		var err error
-		n, done, err = scoreLocked(ctx, dbq.New(tx), org, ids, now)
+		n, done, grading, err = scoreLocked(ctx, dbq.New(tx), org, ids, now)
 		return err
 	})
 	if err != nil {
@@ -214,7 +228,11 @@ func (s *Service) scoreIn(ctx context.Context, org uuid.UUID, ids []uuid.UUID, n
 			}
 			at = &t
 		}
-		s.push(d.AssessmentID, Progress{MemberID: d.MemberID, AttemptID: &id, AttemptNo: &no, State: Scored, SubmittedAt: at})
+		state := Scored
+		if grading[d.ID] {
+			state = Grading // essay or code answers to grade (M5-T01b)
+		}
+		s.push(d.AssessmentID, Progress{MemberID: d.MemberID, AttemptID: &id, AttemptNo: &no, State: state, SubmittedAt: at})
 	}
 	return n, nil
 }
@@ -223,8 +241,12 @@ func (s *Service) scoreIn(ctx context.Context, org uuid.UUID, ids []uuid.UUID, n
 type Result struct {
 	QuizID uuid.UUID `json:"quiz_id"`
 	Title  string    `json:"title"`
-	// Attempts is how many attempts are scored.
+	// Attempts is how many attempts are submitted: scored, or waiting for
+	// grading (Grading of them).
 	Attempts int `json:"attempts"`
+	// Grading is how many attempts wait for the professor's grading of
+	// their essay and code answers (M5-T01b): not in Score until graded.
+	Grading int `json:"grading"`
 	// Released: the quiz's grades are published (M3-T16); Score, the
 	// student's own result from their attempts, is null otherwise.
 	Released bool     `json:"released"`
@@ -267,9 +289,9 @@ func (s *Service) results(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 	var on20 []float64
 	flush := func(last dbq.MyQuizResultsRow) {
 		res := &out[len(out)-1]
-		res.Attempts = len(on20)
+		res.Attempts = len(on20) + res.Grading
 		res.Released = last.GradesPublishedAt != nil
-		if res.Released {
+		if res.Released && len(on20) > 0 {
 			v := QuizScore(last.ScoringPolicy, on20, last.ScoreRounding)
 			res.Score = &v
 		}
@@ -282,7 +304,11 @@ func (s *Service) results(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 			out = append(out, Result{QuizID: x.QuizID, Title: x.Title, Scale: grading.Scale, ScoringPolicy: x.ScoringPolicy})
 			on20 = on20[:0]
 		}
-		on20 = append(on20, grading.On20(x.Score, x.MaxPoints))
+		if x.Grading {
+			out[len(out)-1].Grading++
+		} else {
+			on20 = append(on20, grading.On20(x.Score, x.MaxPoints))
+		}
 		if x.SubmittedAt != nil {
 			out[len(out)-1].SubmittedAt = x.SubmittedAt
 		}

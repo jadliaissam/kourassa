@@ -19,6 +19,7 @@ const BANK = [
   { id: 'qa', kind: 'single', excerpt: 'Complexité du **tri fusion** ?', points: 2, tags: ['Tris'], updated_at: '' },
   { id: 'qb', kind: 'true_false', excerpt: 'Un tas est complet.', points: 1, tags: ['Structures'], updated_at: '' },
   { id: 'qc', kind: 'numeric', excerpt: 'log2(1024) ?', points: 1, tags: ['Tris'], updated_at: '' },
+  { id: 'qd', kind: 'essay', excerpt: 'Discutez la stabilité.', points: 4, tags: ['Essais'], updated_at: '' },
 ]
 
 function backend() {
@@ -103,6 +104,8 @@ test('a quiz is created from the tab, gets questions from the bank, cannot be pu
 
   // The bank: filtered by tag, a question added with its default points, then another.
   expect(await screen.findByTestId('quiz-bank-q-qa-text')).toHaveTextContent('Complexité du tri fusion ?')
+  // An essay joins quizzes like any question (M5-T01b).
+  expect(screen.getByTestId('quiz-bank-q-qd-add')).toBeEnabled()
   fireEvent.change(screen.getByTestId('quiz-bank-tag'), { target: { value: 'Tris' } })
   await waitFor(() => expect(screen.queryByTestId('quiz-bank-q-qb')).not.toBeInTheDocument())
   fireEvent.click(screen.getByTestId('quiz-bank-q-qa-add'))

@@ -57,10 +57,17 @@ RETURNING *;
 
 -- The columns: the published quizzes and the manual columns, by creation
 -- (the engine orders them by category). 200 quizzes at most per class.
+-- A lab's column (M4-T07) takes its date from the lab (LoadBook, labDue):
+-- the lab's state, kind, due date and close, and a live lab's session's
+-- status and end.
 -- name: GradebookColumns :many
 SELECT a.id, a.kind, a.title, a.category_id, a.max_points::float8 AS max_points, a.state, a.opens_at, a.closes_at,
-       a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.created_at, a.replaces_assessment_id, a.grades_published_at
+       a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.created_at, a.replaces_assessment_id, a.grades_published_at,
+       a.lab_id, l.state AS lab_state, l.kind AS lab_kind, l.closes_at AS lab_closes_at, l.closed_at AS lab_closed_at,
+       s.status AS session_status, s.ends_at AS session_ends_at
 FROM assessments a
+LEFT JOIN labs l ON l.id = a.lab_id AND l.org_id = a.org_id
+LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = l.org_id
 WHERE a.class_id = @class_id AND a.org_id = @org_id AND (a.kind = 'manual' OR a.state <> 'draft')
 ORDER BY a.created_at, a.id
 LIMIT 500;
@@ -138,7 +145,7 @@ SELECT EXISTS (SELECT 1 FROM assessments WHERE replaces_assessment_id = @assessm
 
 -- A column of the gradebook (a manual column, or a published quiz), locked.
 -- name: LockGradebookColumn :one
-SELECT id, kind, title, category_id, max_points::float8 AS max_points, state, closes_at, replaces_assessment_id
+SELECT id, kind, title, category_id, max_points::float8 AS max_points, state, closes_at, replaces_assessment_id, lab_id
 FROM assessments
 WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND (kind = 'manual' OR state <> 'draft')
 FOR UPDATE;
@@ -291,3 +298,25 @@ JOIN assessments a ON a.id = t.assessment_id AND a.org_id = t.org_id AND a.kind 
 WHERE t.member_id = @member_id AND t.class_id = @class_id AND t.org_id = @org_id
 ORDER BY a.opens_at, a.id, t.attempt_no
 LIMIT 2000;
+
+-- The gradebook export (M3-T22): the active members' confirmed institutional IDs.
+-- name: GradebookStudentIDs :many
+SELECT m.id AS member_id, p.institutional_id
+FROM class_members m
+JOIN student_profiles p ON p.account_id = m.account_id AND p.org_id = m.org_id
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active' AND p.institutional_id IS NOT NULL
+  -- Confirmed only: a student may type any number, unconfirmed (M3-T22 review).
+  AND p.institutional_id_confirmed_at IS NOT NULL;
+
+-- Assignments (M5-T02a): whether a manual column is an assignment's, and
+-- whether students submitted to it.
+-- name: IsAssignment :one
+SELECT EXISTS (SELECT 1 FROM assignments WHERE assessment_id = @assessment_id AND org_id = @org_id)::boolean;
+
+-- name: AssignmentHasSubmissions :one
+SELECT EXISTS (SELECT 1 FROM assignment_submissions WHERE assessment_id = @assessment_id AND org_id = @org_id)::boolean;
+
+-- An assignment's row, locked (M5-T02a): a change of its column waits for
+-- the student saves in flight (they share it); no row for another column.
+-- name: LockAssignmentOfColumn :one
+SELECT state FROM assignments WHERE assessment_id = @assessment_id AND org_id = @org_id FOR UPDATE;

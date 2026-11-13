@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"mime"
 	"net/http"
 	"slices"
@@ -62,7 +63,24 @@ const (
 	// owner and by the active members of a class of a course that uses it
 	// (course_files).
 	PurposeCourseFile = "course_file"
+	// PurposeLabFile is a lab's material or an exercise given as a file
+	// (M4-T01b): a professor's upload in the active org, any type and size
+	// the org allows. Its uploader reads it; the class's students read it
+	// through a lab they see (M4-T02a), closed ones included.
+	PurposeLabFile = "lab_file"
+	// PurposeLabSubmission is a file a student sends with a lab answer
+	// (M4-T02b, owner: any type, under 10 MB): read by the student and by
+	// the professor who owns the class (LabSubmissionFileReader).
+	PurposeLabSubmission = "lab_submission"
+	// PurposeAssignmentSubmission is a file a student sends with an
+	// assignment (M5-T02a; the lab answer's rules: any type, under 10 MB):
+	// read by the student and by the professor who owns the class
+	// (AssignmentFileReader).
+	PurposeAssignmentSubmission = "assignment_submission"
 )
+
+// LabSubmissionMaxBytes caps a file sent with a lab answer (owner, Round 104).
+const LabSubmissionMaxBytes = 10 << 20
 
 // ImageMaxBytes caps an image inserted in a page (M2-T04).
 const ImageMaxBytes = 10 << 20
@@ -149,6 +167,10 @@ var inline = []string{"image/png", "image/jpeg", "image/gif", "image/webp", "app
 type Limits struct {
 	MaxBytes int64
 	Types    []string
+	// AnyType lifts the type list (a lab answer's file, owner: any type;
+	// an unknown type is stored as application/octet-stream and always
+	// downloaded, never shown in place).
+	AnyType bool
 }
 
 // ErrNotConfigured is the answer of every file route while S3_* is unset
@@ -254,7 +276,7 @@ func (s *Service) OrgLimits(o dbq.Org) Limits {
 
 // check validates an upload of size bytes named with extension ext.
 func (l Limits) check(ext string, size int64) error {
-	if !slices.Contains(l.Types, ext) {
+	if !l.AnyType && !slices.Contains(l.Types, ext) {
 		return httpx.BadRequest("type_not_allowed", "allowed file types: "+strings.Join(l.Types, ", "))
 	}
 	if size > l.MaxBytes {
@@ -353,13 +375,13 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			})
 			return err
 		})
-	case PurposeRoster, PurposeFeedbackScreenshot, PurposeProfilePhoto, PurposeJustification:
+	case PurposeRoster, PurposeFeedbackScreenshot, PurposeProfilePhoto, PurposeJustification, PurposeLabFile, PurposeLabSubmission, PurposeAssignmentSubmission:
 		if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Create); err != nil {
 			return err
 		}
 		// A photo and a justification are a student's (M1-T07a, M1-T21);
 		// rosters and screenshots are professors'.
-		studentFile := in.Purpose == PurposeProfilePhoto || in.Purpose == PurposeJustification
+		studentFile := in.Purpose == PurposeProfilePhoto || in.Purpose == PurposeJustification || in.Purpose == PurposeLabSubmission || in.Purpose == PurposeAssignmentSubmission
 		if studentFile != (a.Kind == db.RoleStudent) || (a.Kind != db.RoleStudent && a.Kind != db.RoleProfessor) {
 			return httpx.Forbidden(authz.CodeForbidden)
 		}
@@ -374,6 +396,13 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			purpose, maxBytes, types = PurposeProfilePhoto, PhotoMaxBytes, LogoTypes
 		case PurposeJustification:
 			purpose, maxBytes, types = PurposeJustification, JustificationMaxBytes, JustificationTypes
+		case PurposeLabFile:
+			// The org's own limits (UPLOAD_MAX_BYTES, UPLOAD_TYPES).
+			purpose, maxBytes, types = PurposeLabFile, math.MaxInt64, nil
+		case PurposeLabSubmission:
+			purpose, maxBytes, types = PurposeLabSubmission, LabSubmissionMaxBytes, nil
+		case PurposeAssignmentSubmission:
+			purpose, maxBytes, types = PurposeAssignmentSubmission, LabSubmissionMaxBytes, nil
 		}
 		org := a.ActiveOrgID
 		err = db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
@@ -384,7 +413,10 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			}
 			l := s.OrgLimits(o)
 			l.MaxBytes = min(l.MaxBytes, maxBytes)
-			l.Types = types
+			if types != nil {
+				l.Types = types
+			}
+			l.AnyType = purpose == PurposeLabSubmission || purpose == PurposeAssignmentSubmission
 			if err := l.check(ext, in.Size); err != nil {
 				return err
 			}
@@ -414,8 +446,9 @@ func authorizeRead(a auth.Actor, f dbq.File) error {
 			return authz.Authorize(a, authz.Resource{Category: authz.PlatformData}, authz.Read)
 		}
 		// A roster lists students: its uploader only (an impersonation of
-		// them reads it too).
-		if f.Purpose == PurposeRoster && f.OwnerID != a.AccountID {
+		// them reads it too). A lab file too: students read it through a
+		// lab they see (LabFileStudentReader, in HandleDownload).
+		if (f.Purpose == PurposeRoster || f.Purpose == PurposeLabFile || f.Purpose == PurposeLabSubmission || f.Purpose == PurposeAssignmentSubmission) && f.OwnerID != a.AccountID {
 			return httpx.NotFound("not_found")
 		}
 		// A feedback screenshot: its uploader, and the platform admin who
@@ -471,7 +504,7 @@ func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
 	}
 	a := actor(r)
 	var f dbq.File
-	classOwner := false
+	classOwner, labReader := false, false
 	var student *dbq.CourseFileForStudentRow
 	err = db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
 		q := dbq.New(tx)
@@ -495,6 +528,24 @@ func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
 		if f.Purpose == PurposeJustification && f.OwnerID != a.AccountID && a.Kind == db.RoleProfessor && f.OrgID != nil {
 			classOwner, err = q.JustificationFileReader(r.Context(), dbq.JustificationFileReaderParams{FileID: &f.ID, OrgID: *f.OrgID, AccountID: a.AccountID})
 		}
+		// A lab answer's file: also the professor who owns its class (M4-T02b).
+		if f.Purpose == PurposeLabSubmission && f.OwnerID != a.AccountID && a.Kind == db.RoleProfessor && f.OrgID != nil {
+			labReader, err = q.LabSubmissionFileReader(r.Context(), dbq.LabSubmissionFileReaderParams{FileID: f.ID, OrgID: *f.OrgID, AccountID: a.AccountID})
+			if err != nil {
+				return err
+			}
+		}
+		// An assignment's file: also the professor who owns its class (M5-T02a).
+		if f.Purpose == PurposeAssignmentSubmission && f.OwnerID != a.AccountID && a.Kind == db.RoleProfessor && f.OrgID != nil {
+			labReader, err = q.AssignmentFileReader(r.Context(), dbq.AssignmentFileReaderParams{FileID: f.ID, OrgID: *f.OrgID, AccountID: a.AccountID})
+			if err != nil {
+				return err
+			}
+		}
+		// A lab file: also the students of a lab that shows it (M4-T02a).
+		if f.Purpose == PurposeLabFile && a.Kind == db.RoleStudent && f.OrgID != nil {
+			labReader, err = q.LabFileStudentReader(r.Context(), dbq.LabFileStudentReaderParams{FileID: f.ID, OrgID: *f.OrgID, AccountID: a.AccountID})
+		}
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -510,8 +561,10 @@ func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
 	if f.Purpose == PurposeJustification && f.OwnerID != a.AccountID && !classOwner {
 		return httpx.NotFound("not_found")
 	}
-	if err := authorizeRead(a, f); err != nil {
-		return err
+	if !labReader {
+		if err := authorizeRead(a, f); err != nil {
+			return err
+		}
 	}
 	if f.UploadedAt == nil {
 		return httpx.NotFound("not_found")

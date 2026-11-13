@@ -8,6 +8,7 @@ package grading
 // the class as it stands after the write. Spec: docs/specs/gradebook.md.
 
 import (
+	"context"
 	"errors"
 	"math"
 	"net/http"
@@ -140,19 +141,106 @@ func (s *Service) createColumn(w http.ResponseWriter, r *http.Request, a auth.Ac
 	if int(n) >= MaxManualColumns {
 		return httpx.Conflict("too_many", "a class has at most 100 manual columns")
 	}
+	if _, err := insertManual(ctx, q, a, c, in); err != nil {
+		return err
+	}
+	return s.book(w, r, q, c, http.StatusCreated)
+}
+
+// insertManual writes a checked manual column and audits it.
+func insertManual(ctx context.Context, q *dbq.Queries, a auth.Actor, c dbq.Class, in columnInput) (uuid.UUID, error) {
 	col := db.NewID()
 	if err := q.CreateManualColumn(ctx, dbq.CreateManualColumnParams{ID: col, OrgID: c.OrgID, ClassID: c.ID, Title: in.Title,
 		CategoryID: in.CategoryID, MaxPoints: *in.MaxPoints, ClosesAt: in.ClosesAt, ReplacesAssessmentID: in.ReplacesID}); err != nil {
-		return err
+		return uuid.Nil, err
 	}
 	meta := map[string]any{"assessment": col, "max_points": *in.MaxPoints}
 	if in.ReplacesID != nil {
 		meta["replaces"] = *in.ReplacesID
 	}
-	if err := audit.Org(ctx, q, a, c.OrgID, "gradebook.column_created", "class", c.ID, meta); err != nil {
-		return err
+	return col, audit.Org(ctx, q, a, c.OrgID, "gradebook.column_created", "class", c.ID, meta)
+}
+
+// ManualColumn is a manual column's fields as another feature sets them
+// (an assignment, M5-T02a): its title, category, points and date.
+type ManualColumn struct {
+	Title      string
+	CategoryID *uuid.UUID
+	MaxPoints  float64
+	ClosesAt   *time.Time
+}
+
+func (m ManualColumn) input() columnInput {
+	p := m.MaxPoints
+	return columnInput{Title: m.Title, CategoryID: m.CategoryID, MaxPoints: &p, ClosesAt: m.ClosesAt}
+}
+
+// CreateManual checks and creates a manual column of class c (locked by the
+// caller), as POST …/gradebook/columns does: 400 invalid_title,
+// invalid_max_points, invalid_closes_at, invalid_category; 409 too_many.
+func CreateManual(r *http.Request, q *dbq.Queries, a auth.Actor, c dbq.Class, m ManualColumn) (uuid.UUID, error) {
+	in := m.input()
+	if err := in.check(); err != nil {
+		return uuid.Nil, err
 	}
-	return s.book(w, r, q, c, http.StatusCreated)
+	if err := in.categoryOf(r, q, c); err != nil {
+		return uuid.Nil, err
+	}
+	n, err := q.CountManualColumns(r.Context(), dbq.CountManualColumnsParams{ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	if int(n) >= MaxManualColumns {
+		return uuid.Nil, httpx.Conflict("too_many", "a class has at most 100 manual columns")
+	}
+	return insertManual(r.Context(), q, a, c, in)
+}
+
+// UpdateManual checks and writes a manual column's fields, as PUT
+// …/gradebook/columns/{aid} does (409 grades_above_max for points under a
+// grade it holds); it answers whether something changed. The column is
+// locked by the caller.
+func UpdateManual(r *http.Request, q *dbq.Queries, a auth.Actor, c dbq.Class, x dbq.LockGradebookColumnRow, m ManualColumn) (bool, error) {
+	in := m.input()
+	if err := in.check(); err != nil {
+		return false, err
+	}
+	if err := in.categoryOf(r, q, c); err != nil {
+		return false, err
+	}
+	return writeManual(r.Context(), q, a, c, x, in)
+}
+
+// writeManual writes a checked input over column x, audited; false when
+// nothing changed.
+func writeManual(ctx context.Context, q *dbq.Queries, a auth.Actor, c dbq.Class, x dbq.LockGradebookColumnRow, in columnInput) (bool, error) {
+	var changed []string
+	add := func(diff bool, name string) {
+		if diff {
+			changed = append(changed, name)
+		}
+	}
+	add(in.Title != x.Title, "title")
+	add(!sameID(in.CategoryID, x.CategoryID), "category")
+	add(*in.MaxPoints != x.MaxPoints, "max_points")
+	add(!sameInstant(in.ClosesAt, x.ClosesAt), "closes_at")
+	if len(changed) == 0 {
+		return false, nil
+	}
+	if *in.MaxPoints < x.MaxPoints {
+		top, err := q.MaxColumnEntry(ctx, dbq.MaxColumnEntryParams{AssessmentID: x.ID, OrgID: c.OrgID})
+		if err != nil {
+			return false, err
+		}
+		if top > *in.MaxPoints {
+			return false, httpx.Conflict("grades_above_max", "the column holds a grade above these points")
+		}
+	}
+	if err := q.UpdateManualColumn(ctx, dbq.UpdateManualColumnParams{ID: x.ID, ClassID: c.ID, OrgID: c.OrgID, Title: in.Title,
+		CategoryID: in.CategoryID, MaxPoints: *in.MaxPoints, ClosesAt: in.ClosesAt}); err != nil {
+		return false, err
+	}
+	return true, audit.Org(ctx, q, a, c.OrgID, "gradebook.column_updated", "class", c.ID, map[string]any{"assessment": x.ID, "changed": changed})
 }
 
 // rattrapageOnly refuses a category or a date on a rattrapage column: it
@@ -210,6 +298,17 @@ func column(r *http.Request, q *dbq.Queries, c dbq.Class, manualOnly bool) (dbq.
 	return x, err
 }
 
+// notLab refuses to change or delete a lab's column (M4-T07) from the
+// gradebook (409 lab_column): its title, category and date follow the lab,
+// and it goes when the lab is no longer graded. Its cells are written as any
+// manual column's.
+func notLab(x dbq.LockGradebookColumnRow) error {
+	if x.LabID != nil {
+		return httpx.Conflict("lab_column", "this column is a lab's grade: change it from the lab")
+	}
+	return nil
+}
+
 func sameInstant(a, b *time.Time) bool {
 	return (a == nil && b == nil) || (a != nil && b != nil && a.Equal(*b))
 }
@@ -244,6 +343,9 @@ func (s *Service) updateColumn(w http.ResponseWriter, r *http.Request, a auth.Ac
 	if err != nil {
 		return err
 	}
+	if err := notLab(x); err != nil {
+		return err
+	}
 	if x.ReplacesAssessmentID != nil {
 		if err := rattrapageOnly(in); err != nil {
 			return err
@@ -252,33 +354,21 @@ func (s *Service) updateColumn(w http.ResponseWriter, r *http.Request, a auth.Ac
 	if err := in.categoryOf(r, q, c); err != nil {
 		return err
 	}
-	var changed []string
-	add := func(diff bool, name string) {
-		if diff {
-			changed = append(changed, name)
+	// An assignment's column (M5-T02a): its row locked, so the saves in
+	// flight finish first (a due date moved earlier then holds for every
+	// later save); it keeps a due date: submissions close at it.
+	if _, err := q.LockAssignmentOfColumn(ctx, dbq.LockAssignmentOfColumnParams{AssessmentID: x.ID, OrgID: c.OrgID}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if in.ClosesAt == nil {
+		if is, err := q.IsAssignment(ctx, dbq.IsAssignmentParams{AssessmentID: x.ID, OrgID: c.OrgID}); err != nil {
+			return err
+		} else if is {
+			return httpx.BadRequest("assignment_due", "an assignment's column keeps its due date")
 		}
 	}
-	add(in.Title != x.Title, "title")
-	add(!sameID(in.CategoryID, x.CategoryID), "category")
-	add(*in.MaxPoints != x.MaxPoints, "max_points")
-	add(!sameInstant(in.ClosesAt, x.ClosesAt), "closes_at")
-	if len(changed) > 0 {
-		if *in.MaxPoints < x.MaxPoints {
-			top, err := q.MaxColumnEntry(ctx, dbq.MaxColumnEntryParams{AssessmentID: x.ID, OrgID: c.OrgID})
-			if err != nil {
-				return err
-			}
-			if top > *in.MaxPoints {
-				return httpx.Conflict("grades_above_max", "the column holds a grade above these points")
-			}
-		}
-		if err := q.UpdateManualColumn(ctx, dbq.UpdateManualColumnParams{ID: x.ID, ClassID: c.ID, OrgID: c.OrgID, Title: in.Title,
-			CategoryID: in.CategoryID, MaxPoints: *in.MaxPoints, ClosesAt: in.ClosesAt}); err != nil {
-			return err
-		}
-		if err := audit.Org(ctx, q, a, c.OrgID, "gradebook.column_updated", "class", c.ID, map[string]any{"assessment": x.ID, "changed": changed}); err != nil {
-			return err
-		}
+	if _, err := writeManual(ctx, q, a, c, x, in); err != nil {
+		return err
 	}
 	return s.book(w, r, q, c, http.StatusOK)
 }
@@ -300,6 +390,20 @@ func (s *Service) deleteColumn(w http.ResponseWriter, r *http.Request, a auth.Ac
 	x, err := column(r, q, c, true)
 	if err != nil {
 		return err
+	}
+	if err := notLab(x); err != nil {
+		return err
+	}
+	// An assignment's column (M5-T02a) goes with its assignment, and only
+	// while no student has submitted (their work would go with it): its row
+	// locked first, so a save in flight is seen.
+	if _, err := q.LockAssignmentOfColumn(ctx, dbq.LockAssignmentOfColumnParams{AssessmentID: x.ID, OrgID: c.OrgID}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if subs, err := q.AssignmentHasSubmissions(ctx, dbq.AssignmentHasSubmissionsParams{AssessmentID: x.ID, OrgID: c.OrgID}); err != nil {
+		return err
+	} else if subs {
+		return httpx.Conflict("has_submissions", "students have submitted to this assignment")
 	}
 	has, err := q.ColumnHasRattrapage(ctx, dbq.ColumnHasRattrapageParams{AssessmentID: &x.ID, ClassID: c.ID, OrgID: c.OrgID})
 	if err != nil {

@@ -38,6 +38,8 @@ export interface BookColumn {
   closes_at: string | null
   /** When the column's grades were published (M3-T16); null: a draft, students see nothing of it. */
   published_at: string | null
+  /** The lab whose grade this manual column is (M4-T07): its title, category and date are the lab's. */
+  lab_id?: string | null
   /** The graded cells of the class, and their mean on 20. */
   graded: number
   mean: number | null
@@ -103,6 +105,9 @@ const store = (qc: QueryClient, classId: string, g: Gradebook) => {
   return g
 }
 
+/** A publication changes a graded lab's badge (M4-T07): the class's labs are read again. */
+const readLabs = (qc: QueryClient, classId: string) => void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'classes' && q.queryKey[1] === 'lab' && q.queryKey[2] === classId })
+
 export const createColumn = async (qc: QueryClient, classId: string, input: ColumnInput) =>
   store(qc, classId, await api.post<Gradebook>(`${root(classId)}/columns`, input))
 
@@ -118,6 +123,7 @@ export async function publishGrades(qc: QueryClient, classId: string, ids: strin
   const res = await api.post<Gradebook & { published: number; notified: number }>(`${root(classId)}/publish`, { assessment_ids: ids })
   const { published, notified, ...book } = res
   store(qc, classId, book)
+  readLabs(qc, classId)
   return { published, notified }
 }
 
@@ -130,6 +136,7 @@ export async function unpublishGrades(qc: QueryClient, classId: string, ids: str
   const res = await api.post<Gradebook & { published: number; notified: number }>(`${root(classId)}/unpublish`, { assessment_ids: ids })
   const { published, notified, ...book } = res
   store(qc, classId, book)
+  readLabs(qc, classId)
   return { withdrawn: published, notified }
 }
 
@@ -216,7 +223,13 @@ export const GRADEBOOK_ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_rattrapage: 'gradebook.error.replaces',
   rattrapage_exists: 'gradebook.error.rattrapageExists',
   has_rattrapage: 'gradebook.error.hasRattrapage',
+  lab_column: 'gradebook.error.labColumn',
   too_many: 'gradebook.error.tooMany',
   not_found: 'gradebook.error.gone',
   class_read_only: 'class.error.readOnly',
+}
+
+/** The gradebook as Excel or CSV (M3-T22): a plain download, labels in lang. */
+export function gradebookExportUrl(classId: string, format: 'xlsx' | 'csv', lang: string): string {
+  return `/app/classes/${encodeURIComponent(classId)}/gradebook/export?${new URLSearchParams({ format, lang })}`
 }

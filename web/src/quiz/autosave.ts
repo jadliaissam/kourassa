@@ -7,7 +7,7 @@
 // - the ack of the revision sent, with nothing newer here: saved;
 // - a higher stored revision (another device wrote since): this tab's
 //   answer is the student's latest act, so it goes again above it;
-// - a refusal for good (sequential_locked, invalid_answer): the server's
+// - a refusal for good (sequential_locked, invalid_answer, too_many_words): the server's
 //   answer is put back;
 // - attempt_closed: the attempt is over; other failures are tried again.
 // The answers live in sessionStorage too, so a reload during an outage loses
@@ -165,7 +165,7 @@ export function useAutosave(attempt: Attempt): Autosave {
           const code = err instanceof SocketError ? err.code : 'internal'
           if (code === 'attempt_closed' || code === 'not_found') {
             setClosed(true)
-          } else if (code === 'sequential_locked' || code === 'invalid_answer') {
+          } else if (code === 'sequential_locked' || code === 'invalid_answer' || code === 'too_many_words') {
             // For good: the server's answer comes back (none: the question is empty again).
             setRefused(code)
             void qc.fetchQuery({ ...attemptQuery(attempt.id), staleTime: 0 }).then(

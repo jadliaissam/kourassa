@@ -18,6 +18,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/xlsx"
 )
 
 // Stats and exports (M1-T19). A student's rate is (present + late) over
@@ -223,7 +224,9 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 		}
 		rate := ""
 		if r := Rate(p, l, ab); r != nil {
-			rate = strconv.FormatFloat(*r*100, 'f', 1, 64)
+			// A decimal comma: the file is ";" separated for a French-locale
+			// spreadsheet (M3-T22 review).
+			rate = strings.Replace(strconv.FormatFloat(*r*100, 'f', 1, 64), ".", ",", 1)
 		}
 		return append(out, strconv.Itoa(int(p)), strconv.Itoa(int(l)), strconv.Itoa(int(ab)), strconv.Itoa(int(ex)), rate)
 	}
@@ -253,15 +256,15 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 	}
 	w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 	w.Header().Set("Content-Disposition", `attachment; filename="presences.xlsx"`)
-	x, err := newXLSX(w, L.sheet)
+	x, err := xlsx.New(w, L.sheet)
 	if err != nil {
 		return nil // headers are out: nothing else to answer
 	}
-	if err := x.Write(header); err != nil {
+	if err := x.WriteText(header); err != nil {
 		return nil
 	}
 	for _, row := range g.rows {
-		if err := x.Write(line(row)); err != nil {
+		if err := x.WriteText(line(row)); err != nil {
 			return nil // a client gone: stop formatting
 		}
 	}

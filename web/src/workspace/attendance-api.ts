@@ -3,6 +3,7 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api, isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
+import { intlZone } from '../i18n/format'
 import type { MessageKey } from '../i18n/messages'
 import { attendanceKeys } from '../attendance/session-event'
 import { events } from '../realtime/registry'
@@ -86,6 +87,7 @@ const ERRORS: Record<string, { key: MessageKey; field: SessionField | null }> = 
   session_open: { key: 'attendance.error.alreadyOpen', field: null },
   session_closed: { key: 'attendance.error.closed', field: null },
   session_not_planned: { key: 'attendance.error.notPlanned', field: null },
+  session_has_labs: { key: 'attendance.error.hasLabs', field: null },
   session_not_open: { key: 'attendance.error.notOpen', field: null },
   class_read_only: { key: 'class.error.readOnly', field: null },
 }
@@ -99,7 +101,7 @@ export function sessionError(err: unknown): { key: MessageKey; field: SessionFie
 /** An instant as the wall-clock `YYYY-MM-DDTHH:MM` of timeZone (a datetime-local value). */
 export function wallClock(at: string | Date, timeZone: string): string {
   const parts = Object.fromEntries(
-    new Intl.DateTimeFormat('en-US', { timeZone, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+    new Intl.DateTimeFormat('en-US', { timeZone: intlZone(timeZone, new Date(at).getTime()), hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
       .formatToParts(new Date(at))
       .map((p) => [p.type, p.value]),
   )

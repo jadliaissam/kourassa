@@ -16,7 +16,7 @@
 | Platform admin | Global. Manages orgs, professors, invites, audit and system health. Sees student data only through audited, read-only impersonation. | yes (owner) |
 | Professor | Global account, member of one or more orgs. Owns courses (across orgs) and classes (each in one org). | yes |
 | Student | One account per org. Joins classes by link or code. Sees only their own data. | yes |
-| TA | Per-class helper with toggleable powers. | v1.1 |
+| TA | Per-class helper with toggleable powers. | dropped (owner, plan revision 2026-11-13, Round 106) |
 
 **Pilot shape:** 5–8 professors across 2 institutions, free and paid for by the owner, with the owner alone on support. No success metrics and no end date have been set. Pilot-v1 = **M0 foundation + admin → M1 classes + QR attendance (the day-one hook) → M2 courses + materials → M3 quizzes + gradebook**. Real classes can start using attendance as soon as M1 ships.
 
@@ -93,7 +93,7 @@ Performance targets are goals that are reported each milestone. They are not CI 
 **Classes and attendance (M1)**
 - `courses(id, owner_id, title, description, language, syllabus_md)` (professor-owned; syllabus filled in M2)
 - `classes(id, org_id, course_id NOT NULL, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve=false, projector_show_names=true, default_session_minutes=120, default_late_after_minutes=10 (assumption), qr_step_seconds=20, grade_release[manual|auto], grading_config jsonb{scale 20, pass_mark 10, rattrapage_rule[best_of_two|replace_exam|capped_at_pass], final_rounding}, archived_at, purge_at)`
-- `class_groups(id, org_id, class_id, kind[cours|td|tp], name)`, `class_members(id, org_id, class_id, account_id, role[student] (ta reserved), status[pending|active|removed], professor_note NULL, joined_at)`, `member_groups(member_id, group_id)`
+- `class_groups(id, org_id, class_id, kind[cours|td|tp], name)`, `class_members(id, org_id, class_id, account_id, role[student] (a TA role was reserved; TAs dropped 2026-11-13), status[pending|active|removed], professor_note NULL, joined_at)`, `member_groups(member_id, group_id)`
 - `student_profiles(account_id, org_id, institutional_id NULL, institutional_id_confirmed_at, institutional_email NULL, institutional_email_verified_at, filiere, level)`
 - `roster_imports(id, org_id, class_id, file_id, mapping, state, summary)`, `roster_entries(id, org_id, class_id, institutional_id, name, email, groups, claimed_by NULL, state)`
 - `attendance_sessions(id, org_id, class_id, group_id NULL, planned_for NULL, opened_at, ends_at, late_after_minutes, secret, status[planned|open|closed], closed_by)`
@@ -181,8 +181,8 @@ Performance targets are goals that are reported each milestone. They are not CI 
 | M3 | Quizzes + gradebook | `pilot-v1.0` | 20 | Auto-graded quizzes, /20 gradebook with rattrapage → **pilot-v1 complete** (the Apogee export is out of M3: owner, 2026-11-12) |
 | M4 | Labs (live + normal) | `v1.1` | ~9 | Live labs tied to sessions, normal labs, lab grades |
 | M5 | Open answers + rubrics | `v1.2` | ~7 | Essay/code questions, file submissions, rubrics, speed grading |
-| M6 | Teaching assistants | `v1.3` | ~4 | TAs with per-TA powers |
-| M7 | Notifications, PWA, calendar | `v1.4` | ~8 | Bell, announcements, web push, PWA, calendar/iCal, timetable, absence alerts |
+| M6 | ~~Teaching assistants~~ **dropped** (owner, 2026-11-13) | — | 0 | Not built; the number is kept so later milestones keep their names |
+| M7 | Notifications, calendar, alerts | `v1.4` | 6 | Bell (in-app + email), announcements, calendar/iCal, timetable, absence alerts (no PWA, no web push: owner, 2026-11-13) |
 | M8 | Class chat | `v1.5` | ~6 | Group chat + professor↔student DMs with moderation |
 | M9 | AI assist (BYOK) | `v1.6` | ~8 | Question generation and grading suggestions with safety controls |
 | M10 | Assessment depth + sharing | `v1.7` | ~6 | Pools, more question types, sharing between professors |
@@ -191,6 +191,8 @@ Performance targets are goals that are reported each milestone. They are not CI 
 | M13 | PhD supervision | `v2.1` | ~6 | Thesis stages, yearly reports, publications |
 
 The owner's "v1.1 (parked)" bucket is delivered across releases v1.1–v1.8. The order of M4–M13 is a recommendation; reorder it after pilot feedback.
+
+**Plan revision 2026-11-13 (owner, Round 106):** every post-pilot milestone was reviewed task by task. Kept: M4 (T05–T09), M5, M8, M9, M10, M11, M12, M13 as listed. Dropped: all of M6 (teaching assistants, and the TA role anywhere in the plan), M7-T03 (PWA install) and M7-T04 (web push), M3-T18 (Apogee CSV export). Milestone numbers and release versions are kept (M6 stays marked dropped). Google sign-in (M0-T15, M1-T04b) stays, blocked on G4 and G8; backups (M0-T22) stay deferred until G5. Defaults recorded for later detail: file-submission assignments (M5-T02) stay separate from labs; whether rubrics also grade labs is settled in `M5.md`; M7 notifications go through the in-app bell and email only; M8 chat notifies the same way.
 
 **General entry rule for every milestone:** the previous milestone is tagged, `STATUS.md` is updated, and the owner has accepted the demo. From M4 on, a detailed `M<n>.md` (task specs like the ones below) is written and approved before the first task starts.
 
@@ -1040,7 +1042,18 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept: stats never expose another student's identity; the hidden-below-5 test passes.
 - **Done locally 2026-11-13** (rule 11). Spec `docs/specs/gradebook.md` (Student grades), `docs/specs/class-members.md`. No migration. Decisions: one engine (the professor's gradebook reduced to the student's line); published columns only; a category's average and the final only once every column behind them is published; the class's numbers are a count, mean, median (two decimals) and four buckets, null under 5 counted grades, never a minimum, a maximum, a name or an id. Reviewed by a separate agent (nothing blocking; one should-fix applied: the mean and median are rounded to two decimals). Open risks, for the owner: two reads around one more grade still give about that grade away; a missing cell (a 0) counts toward the five; a draft column added to a category, a rattrapage included, takes the average and the final back from every student until published; each student read computes the class's whole gradebook (a publication to a large class: for M3-T20's load test). Checked: lint, backend and web suites, `gradebook` and `students` e2e specs locally.
 
-**M3-T18 Apogee CSV export**: removed from M3 by the owner (2026-11-12). Not built and not scheduled in a milestone; the task numbers after it are kept. The Apogee/CNE ID on student profiles and the roster matching stay.
+**M3-T22 Gradebook export (CSV)** (Round 104, decided under the owner's delegation) · Depends: T13, T14
+- Scope: `GET /app/classes/{id}/gradebook/export` (the class's owner): one CSV of the gradebook as the professor sees it (students, every column with its grades on 20 and in points, category averages, the final), drafts included and marked; UTF-8 with a BOM, formulas neutralized; audited `gradebook.exported`. A button on the gradebook; the purge email names it.
+- Accept: the CSV equals the grid (the engine's numbers), another professor's class `404`, a student `403`, audited.
+- **Done locally 2026-11-13** (rule 11). Spec `docs/specs/gradebook.md` (Export). Reviewed by a separate agent (nothing blocking; four should-fix applied: a rattrapage shown as in the grid, confirmed institutional IDs only, a decimal comma (the attendance export's rate too), a cut class flagged). Open: `0 (Absent)` is text in a spreadsheet's sums; an all-digit ID may be reformatted by Excel; the file name is the same for every class.
+- **M3-T22a, owner (Round 104): "use excel file and comma for decimals".** The export is Excel by default (number cells, shown with a comma in French), CSV on request with decimal commas; the XLSX writer moved to `internal/xlsx` (number cells added) and the attendance export uses it. Checked: the export tests (CSV lines and the Excel sheet), a real export of the dev class "1A Génie logiciel — Bases de données" (313 rows, the test students' scores as number cells).
+
+**M3-T23 Class stats: five graded cells** (Round 104) · Depends: T17
+- Scope: a column's class numbers show only once at least five cells are graded (missing zeros still count in the mean, median and buckets then).
+- Accept: one graded student and four missing see no numbers; five graded and one missing see numbers over six cells.
+- **Done locally 2026-11-13** (rule 11). `TestStatsGradedThreshold` (one graded and four missing, four and three: nothing; five and one: numbers over six); `TestMyGrades` adapted. Self-check (a one-line rule in the reduction, privacy-tightening only).
+
+**M3-T18 Apogee CSV export**: removed from M3 by the owner (2026-11-12) and dropped from the plan (plan revision 2026-11-13, Round 106). Not built; the task numbers after it are kept. The Apogee/CNE ID on student profiles and the roster matching stay.
 
 **M3-T19 Data rights, deactivation, purge, audit review** (M3-T06: clear attempts' `device_log` on a student's deletion) · Depends: T17, M1-T23
 - Split before starting (rule 2: four concerns, each deployable alone): **T19a** export and deletion extended to attempts and grades; **T19b** deactivating a professor closes open quiz windows; **T19c** the purge of archived classes at `purge_at` (the owner's export prompt, their files); **T19e** unreferenced files (split from T19c: a separate concern); **T19d** the audit coverage review.
@@ -1079,14 +1092,14 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 **Goal:** live labs tied to a session and normal labs with optional dates (design from Rounds 46–48).
 | ID | Task | One-line scope |
 |---|---|---|
-| M4-T01 | Lab model + authoring | `labs` (live/normal; the CHECK ties live labs to a session), exercises written in Markdown or as an attached file, lab files |
-| M4-T02 | Normal labs + submissions | Open/due dates optional; text + image submissions (client-side resize) with revision history; edit until close |
-| M4-T03 | Live labs | Tied to a session; only checked-in or present students may submit; release exercises one by one; closes with the session |
-| M4-T04 | `lab:{id}` channel + progress grid | Ephemeral channel; students × exercises grid filling live; a cell opens the submission and its revisions |
-| M4-T05 | Quick feedback | OK / to redo + short comment, seen live by the student |
-| M4-T06 | Per-student reopen | `lab_extensions` for excused or missed students |
-| M4-T07 | Lab grade → gradebook | Optional /20 per lab in a category (e.g. TP) |
-| M4-T08 | Import labs between classes | Deep copy with dates cleared |
+| M4-T01 | Lab model + authoring ✅ | `labs` (live/normal; the CHECK ties live labs to a session), exercises written in Markdown or as an attached file, lab files |
+| M4-T02 | Normal labs + submissions ✅ | Open/due dates optional; text + image submissions (client-side resize) with revision history; edit until close |
+| M4-T03 | Live labs ✅ | Tied to a session; only checked-in or present students may submit; release exercises one by one; closes with the session |
+| M4-T04 | `lab:{id}` channel + progress grid ✅ | Ephemeral channel; students × exercises grid filling live; a cell opens the submission and its revisions |
+| M4-T05 | Quick feedback ✅ | OK / to redo + short comment, seen live by the student |
+| M4-T06 | Per-student reopen ✅ | `lab_extensions` for excused or missed students |
+| M4-T07 | Lab grade → gradebook ✅ | Optional /20 per lab in a category (e.g. TP) |
+| M4-T08 | Import labs between classes ✅ | Deep copy with dates cleared |
 | M4-T09 ★ | Release `v1.1` | Badges "Live lab", load check, tag |
 
 ### M5 — Open answers + rubrics (`v1.2`)
@@ -1100,11 +1113,12 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 | M5-T06 | Quiz review modes | Optional per-quiz review beyond score-only |
 | M5-T07 ★ | Release `v1.2` | — |
 
-### M6 — Teaching assistants (`v1.3`)
-M6-T01 TA role + invite to class · M6-T02 per-TA toggles (attendance, grading, content/quiz edit, later chat moderation) enforced in `authorize` and covered by tests · M6-T03 optional professor validation of TA grades · M6-T04 ★ release
+### M6 — Teaching assistants (`v1.3`) — dropped
+Dropped by the owner in the plan revision of 2026-11-13 (Round 106): no TA role, no per-TA permissions, no validation of TA grades. Was: M6-T01 TA role + invite to class · M6-T02 per-TA toggles · M6-T03 optional professor validation of TA grades · M6-T04 release. The number is kept; `v1.3` is not used.
 
-### M7 — Notifications, PWA, calendar, alerts (`v1.4`)
-M7-T01 notification center (bell, unread, preferences) · M7-T02 announcements per class · M7-T03 PWA install + service worker shell cache · M7-T04 web push (VAPID; iOS only when installed; email fallback) · M7-T05 calendar view + per-user iCal feed · M7-T06 weekly timetable generating planned sessions · M7-T07 absence threshold alerts (student + professor) · M7-T08 ★ release
+### M7 — Notifications, calendar, alerts (`v1.4`)
+M7-T01 notification center (bell, unread, preferences) · M7-T02 announcements per class · ~~M7-T03 PWA install~~ dropped · ~~M7-T04 web push~~ dropped (owner, 2026-11-13) · M7-T05 calendar view + per-user iCal feed · M7-T06 weekly timetable generating planned sessions · M7-T07 absence threshold alerts (student + professor) · M7-T08 ★ release
+Notifications reach users through the in-app bell and email only (no PWA, no web push).
 
 ### M8 — Class chat (`v1.5`)
 M8-T01 group channel + messages over WS (client_id dedupe) · M8-T02 professor↔student DMs · M8-T03 attachments via R2 · M8-T04 moderation: delete with tombstone, mute, report, chat off per class · M8-T05 unread counts, typing, presence (ephemeral) · M8-T06 ★ release

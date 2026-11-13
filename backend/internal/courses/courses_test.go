@@ -588,7 +588,7 @@ func TestQuestions(t *testing.T) {
 		t.Fatalf("multiple, true/false: %+v %+v", multi, tf)
 	}
 	for name, tc := range map[string]struct{ body, code string }{
-		"kind":             {`{"kind":"essay","prompt_md":"x"}`, "invalid_kind"},
+		"kind":             {`{"kind":"matching","prompt_md":"x"}`, "invalid_kind"},
 		"no blank":         {`{"kind":"word_bag","prompt_md":"x"}`, "invalid_blanks"},
 		"distractor":       {`{"kind":"word_bag","prompt_md":"[[a]]","distractors":["a"]}`, "invalid_distractors"},
 		"no number":        {`{"kind":"numeric","prompt_md":"x"}`, "invalid_answer"},
@@ -700,7 +700,7 @@ func TestQuestions(t *testing.T) {
 	if f2 := decode[bankResp](t, f.do("GET", base+"?tag=Tris&limit=1&cursor="+f1.Next, "", w.ProfA)); len(f2.Questions) != 1 || f2.Questions[0].ID != single.ID || f2.Next != "" {
 		t.Errorf("filtered page 2: %+v", f2)
 	}
-	for _, bad := range []string{"?limit=0", "?limit=51", "?cursor=x", "?kind=essay", "?tag=%00", "?tag=%ff", "?tag=a,b", "?tag=" + strings.Repeat("x", 41)} {
+	for _, bad := range []string{"?limit=0", "?limit=51", "?cursor=x", "?kind=matching", "?tag=%00", "?tag=%ff", "?tag=a,b", "?tag=" + strings.Repeat("x", 41)} {
 		if rec := f.do("GET", base+bad, "", w.ProfA); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d", bad, rec.Code)
 		}
@@ -842,5 +842,54 @@ func TestQuestions(t *testing.T) {
 				t.Errorf("%s audit holds content: %s", action, meta)
 			}
 		}
+	}
+}
+
+// TestManualQuestionKinds (M5-T01a): essay and code questions in the bank:
+// created, read with their grading notes (the professor's), listed and
+// filtered, updated; the kind stays; each check refused.
+func TestManualQuestionKinds(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	course := decode[one](t, f.do("POST", "/app/courses", `{"title":"Algo","language":"fr"}`, w.ProfA)).Course.ID.String()
+	base := "/app/courses/" + course + "/questions"
+	rec := f.do("POST", base, `{"kind":"essay","prompt_md":"Comparez le tri fusion et le tri rapide.","max_words":300,"guidance":"Stabilité, mémoire, pire cas.","points":4}`, w.ProfA)
+	essay := decode[questionResp](t, rec).Question
+	if rec.Code != http.StatusCreated || essay.Kind != "essay" || essay.MaxWords != 300 || essay.Guidance != "Stabilité, mémoire, pire cas." || essay.Language != "" || essay.Points != 4 {
+		t.Fatalf("essay: %d %+v", rec.Code, essay)
+	}
+	rec = f.do("POST", base, `{"kind":"code","prompt_md":"Écrivez `+"`tri(t)`"+`.","language":"python"}`, w.ProfA)
+	code := decode[questionResp](t, rec).Question
+	if rec.Code != http.StatusCreated || code.Language != "python" || code.MaxWords != 0 || code.Guidance != "" {
+		t.Fatalf("code: %d %+v", rec.Code, code)
+	}
+	if got := decode[questionResp](t, f.do("GET", base+"/"+essay.ID.String(), "", w.ProfA)).Question; got.Guidance != essay.Guidance || got.MaxWords != 300 {
+		t.Errorf("read: %+v", got)
+	}
+	if got := decode[bankResp](t, f.do("GET", base+"?kind=code", "", w.ProfA)).Questions; len(got) != 1 || got[0].ID != code.ID {
+		t.Errorf("filter: %+v", got)
+	}
+	rec = f.do("PUT", base+"/"+code.ID.String(), `{"prompt_md":"Écrivez tri(t) en C.","language":"c","guidance":"Pas de malloc."}`, w.ProfA)
+	if got := decode[questionResp](t, rec).Question; rec.Code != http.StatusOK || got.Language != "c" || got.Guidance != "Pas de malloc." || got.Kind != "code" {
+		t.Errorf("update: %d %+v", rec.Code, got)
+	}
+	if rec := f.do("PUT", base+"/"+code.ID.String(), `{"kind":"essay","prompt_md":"x"}`, w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != "invalid_kind" {
+		t.Errorf("kind change: %d %s", rec.Code, rec.Body)
+	}
+	for name, tc := range map[string]struct{ body, code string }{
+		"no language":     {`{"kind":"code","prompt_md":"x"}`, "invalid_language"},
+		"other language":  {`{"kind":"code","prompt_md":"x","language":"cobol"}`, "invalid_language"},
+		"essay language":  {`{"kind":"essay","prompt_md":"x","language":"c"}`, "invalid_language"},
+		"negative limit":  {`{"kind":"essay","prompt_md":"x","max_words":-5}`, "invalid_max_words"},
+		"code word limit": {`{"kind":"code","prompt_md":"x","language":"c","max_words":10}`, "invalid_max_words"},
+		"long notes":      {fmt.Sprintf(`{"kind":"essay","prompt_md":"x","guidance":%q}`, strings.Repeat("a", 5001)), "invalid_guidance"},
+	} {
+		if rec := f.do("POST", base, tc.body, w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != tc.code {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	// Another professor reads nothing of it.
+	if rec := f.do("GET", base+"/"+essay.ID.String(), "", w.ProfB); rec.Code != http.StatusNotFound {
+		t.Errorf("another professor: %d", rec.Code)
 	}
 }

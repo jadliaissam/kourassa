@@ -17,8 +17,11 @@ import { StudentShell } from '../app/StudentShell'
 import {
   answered,
   attemptQuery,
+  ESSAY_WORDS_MAX,
+  LONG_ANSWER_MAX,
   myQuizzesQuery,
   submitAttempt,
+  wordCount,
   type Answer,
   type Attempt,
   type AttemptQuestion,
@@ -32,6 +35,8 @@ import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { Modal } from '../ui/Modal'
 import { SkeletonText } from '../ui/Skeleton'
+import { Textarea } from '../ui/Textarea'
+import { fenced } from '../markdown/fence'
 
 // Lazy chunks: the Markdown renderer and the word bag (which renders Markdown).
 const Markdown = lazy(() => import('../markdown/Markdown'))
@@ -465,6 +470,20 @@ function QuestionAnswer({
           />
         </>
       )
+    case 'essay':
+      return (
+        <>
+          {prompt}
+          <EssayAnswer key={question.question_id} testId={`${id}-essay`} maxWords={question.max_words ?? 0} value={typeof value === 'string' ? value : ''} onChange={onChange} disabled={disabled} />
+        </>
+      )
+    case 'code':
+      return (
+        <>
+          {prompt}
+          <CodeAnswer testId={`${id}-code`} language={question.language ?? 'plaintext'} value={typeof value === 'string' ? value : ''} onChange={onChange} disabled={disabled} />
+        </>
+      )
     case 'short_text':
       return (
         <>
@@ -485,4 +504,97 @@ function QuestionAnswer({
         </>
       )
   }
+}
+
+/**
+ * An essay (M5-T01b): typed in a text area, with its words counted. Over the
+ * word limit the text stays here, marked, and is not saved (the server
+ * would refuse it) until it is back under the limit.
+ */
+function EssayAnswer({ testId, maxWords: set, value, onChange, disabled }: { testId: string; maxWords: number; value: string; onChange: (v: Answer) => void; disabled: boolean }) {
+  // 1,500 words when the question sets no lower limit (the server's rule).
+  const maxWords = set > 0 ? set : ESSAY_WORDS_MAX
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const [draft, setDraft] = useState(value)
+  // The last text handed to the autosave: a value that differs from it came
+  // from elsewhere (a refusal put the server's answer back, another device)
+  // and replaces the draft, so the screen never shows text that is not kept.
+  const sent = useRef(value)
+  useEffect(() => {
+    if (value !== sent.current) {
+      sent.current = value
+      setDraft(value)
+    }
+  }, [value])
+  const words = wordCount(draft)
+  const over = words > maxWords
+  return (
+    <div data-testid={testId} className="flex flex-col gap-2">
+      <Textarea
+        testId={`${testId}-text`}
+        label={t('take.yourAnswer')}
+        dir="auto"
+        rows={10}
+        maxLength={LONG_ANSWER_MAX}
+        value={draft}
+        disabled={disabled}
+        error={over ? t('take.overWords') : undefined}
+        onChange={(e) => {
+          const text = e.target.value
+          setDraft(text)
+          if (wordCount(text) <= maxWords) {
+            sent.current = text
+            onChange(text)
+          }
+        }}
+      />
+      <p data-testid={`${testId}-count`} aria-live="polite" className={cn('text-sm tabular-nums', over ? 'text-danger-fg' : 'text-fg-muted')}>
+        {t('take.wordsOf', { count: words, max: fmt.number(maxWords) })}
+      </p>
+    </div>
+  )
+}
+
+/**
+ * Code (M5-T01b): typed in a monospace text area, left to right, without
+ * spelling or capitals; a highlighted preview below it. Never run.
+ */
+function CodeAnswer({ testId, language, value, onChange, disabled }: { testId: string; language: string; value: string; onChange: (v: Answer) => void; disabled: boolean }) {
+  const { t } = useI18n()
+  // The preview is rendered only while open: highlighting 10,000 characters on every key would lag a phone.
+  const [preview, setPreview] = useState(false)
+  return (
+    <div data-testid={testId} className="flex flex-col gap-2">
+      <Textarea
+        testId={`${testId}-text`}
+        label={t('take.yourCode')}
+        hint={t('take.codeHint')}
+        dir="ltr"
+        rows={12}
+        spellCheck={false}
+        autoCapitalize="off"
+        autoCorrect="off"
+        maxLength={LONG_ANSWER_MAX}
+        className="font-mono text-sm"
+        value={value}
+        disabled={disabled}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      {value.trim() !== '' && (
+        <details data-testid={`${testId}-preview`} className="rounded-lg border border-border" onToggle={(e) => setPreview(e.currentTarget.open)}>
+          <summary data-testid={`${testId}-preview-toggle`} className="cursor-pointer px-3 py-2 text-sm font-medium">
+            {t('take.codePreview')}
+          </summary>
+          {preview && (
+            <div data-testid={`${testId}-preview-body`} dir="ltr" className="border-t border-border px-3 py-2">
+              <Suspense fallback={<SkeletonText testId={`${testId}-preview-loading`} lines={3} />}>
+                <Markdown testId={`${testId}-preview-code`} source={fenced(value, language)} />
+              </Suspense>
+            </div>
+          )}
+        </details>
+      )}
+    </div>
+  )
 }
