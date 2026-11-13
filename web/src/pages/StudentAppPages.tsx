@@ -20,6 +20,8 @@ import { StudentAttendance } from './StudentCheckIn'
 import { MyAbsences } from './Justifications'
 import { ClassGradesList } from './StudentGrades'
 import { MaterialsCard } from './StudentMaterials'
+import { LabsCard } from './StudentLabs'
+import { myLabsQuery } from '../auth/student-labs-api'
 import { QuizzesCard } from './StudentQuizzes'
 
 // The Markdown renderer is a lazy chunk (never in the app shell).
@@ -92,7 +94,9 @@ export function StudentClassPage() {
   // The quizzes to take (M3-T07) come first: drawn with the rest, never pushing it down.
   const quizzes = useQuery({ ...myQuizzesQuery(classId), enabled: active })
   const results = useQuery({ ...myResultsQuery(classId), enabled: active })
-  const contentLoading = syllabus.isLoading || materials.isLoading || quizzes.isLoading || results.isLoading
+  // The labs too (M4-T02a): their card sits above the materials, drawn with them.
+  const labs = useQuery({ ...myLabsQuery(classId), enabled: active })
+  const contentLoading = syllabus.isLoading || materials.isLoading || quizzes.isLoading || results.isLoading || labs.isLoading
   const back = (
     <Link data-testid="student-class-back" to="/home" className="inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg">
       <Icon testId="student-class-back-icon" name="arrowBack" className="size-4 rtl:-scale-x-100" />
@@ -143,6 +147,7 @@ export function StudentClassPage() {
               ) : (
                 <>
                   <QuizzesCard classId={classId} data={quizzes} results={results} readOnly={cls.data.read_only} />
+                  <LabsCard classId={classId} data={labs} />
                   <SyllabusCard markdown={syllabus.data?.syllabus_md} />
                   <MaterialsCard classId={classId} data={materials} readOnly={cls.data.read_only} />
                 </>

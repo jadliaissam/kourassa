@@ -53,11 +53,13 @@ func filesFixture(t *testing.T) fixture {
 	reg := authz.NewRegistry(mux, authn)
 	fs := files.New(api, store, files.Limits{MaxBytes: 25 << 20, Types: config.DefaultUploadTypes})
 	fs.Routes(reg)
-	labs.New(api).WithFiles(fs).Routes(reg)
+	svc := labs.New(api).WithFiles(fs)
+	svc.Routes(reg)
+	svc.StudentRoutes(reg)
 	if _, err := owner.Exec(context.Background(), `UPDATE orgs SET timezone = 'Africa/Casablanca'`); err != nil {
 		t.Fatal(err)
 	}
-	return fixture{h: mux, owner: owner, w: authztest.NewWorld(t, authn, owner)}
+	return fixture{h: mux, owner: owner, w: authztest.NewWorld(t, authn, owner), svc: svc}
 }
 
 // upload signs a lab file as c and sends its bytes; it returns the file id.

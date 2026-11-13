@@ -37,6 +37,26 @@ func (q *Queries) AddLabFile(ctx context.Context, arg AddLabFileParams) (int64, 
 	return result.RowsAffected(), nil
 }
 
+const closeDueLab = `-- name: CloseDueLab :execrows
+UPDATE labs SET state = 'closed', updated_at = now()
+WHERE id = $1 AND org_id = $2 AND state = 'open' AND kind = 'normal' AND closes_at <= $3::timestamptz
+`
+
+type CloseDueLabParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+	Now   time.Time
+}
+
+// The sweeper closes a due lab once (nothing when closed meanwhile).
+func (q *Queries) CloseDueLab(ctx context.Context, arg CloseDueLabParams) (int64, error) {
+	result, err := q.db.Exec(ctx, closeDueLab, arg.ID, arg.OrgID, arg.Now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const closeLabExerciseGap = `-- name: CloseLabExerciseGap :exec
 UPDATE lab_exercises e SET position = x.n
 FROM (SELECT i.id, (row_number() OVER (ORDER BY i.position, i.id) - 1)::integer AS n FROM lab_exercises i WHERE i.lab_id = $1 AND i.org_id = $2) x
@@ -191,6 +211,43 @@ func (q *Queries) DeleteLabExercise(ctx context.Context, arg DeleteLabExercisePa
 	return result.RowsAffected(), nil
 }
 
+const dueLabs = `-- name: DueLabs :many
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id, d.class_id::uuid AS class_id FROM app_due_labs($1::timestamptz, $2::integer) AS d (id, org_id, class_id)
+`
+
+type DueLabsParams struct {
+	Now time.Time
+	Lim int32
+}
+
+type DueLabsRow struct {
+	ID      uuid.UUID
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+}
+
+// The sweeper's batch (a definer, ids only).
+// scope-exempt: the sweeper's lookup across orgs (a definer returning ids only).
+func (q *Queries) DueLabs(ctx context.Context, arg DueLabsParams) ([]DueLabsRow, error) {
+	rows, err := q.db.Query(ctx, dueLabs, arg.Now, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DueLabsRow
+	for rows.Next() {
+		var i DueLabsRow
+		if err := rows.Scan(&i.ID, &i.OrgID, &i.ClassID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getLab = `-- name: GetLab :one
 SELECT l.id, l.class_id, l.org_id, l.kind, l.title, l.body_md, l.state, l.session_id, l.opens_at, l.closes_at, l.created_at, l.updated_at,
        s.status AS session_status, coalesce(s.opened_at, s.planned_for) AS session_at
@@ -259,6 +316,32 @@ func (q *Queries) LabExerciseFileID(ctx context.Context, arg LabExerciseFileIDPa
 	var file_id *uuid.UUID
 	err := row.Scan(&file_id)
 	return file_id, err
+}
+
+const labFileStudentReader = `-- name: LabFileStudentReader :one
+SELECT EXISTS (
+  SELECT 1 FROM labs l
+  JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.account_id = $1 AND m.status = 'active'
+  WHERE l.org_id = $2 AND l.kind = 'normal' AND l.state <> 'draft'
+    AND (l.opens_at IS NULL OR l.opens_at <= now())
+    AND (EXISTS (SELECT 1 FROM lab_files lf WHERE lf.lab_id = l.id AND lf.file_id = $3::uuid AND lf.org_id = l.org_id)
+      OR EXISTS (SELECT 1 FROM lab_exercises le WHERE le.lab_id = l.id AND le.file_id = $3::uuid AND le.org_id = l.org_id))
+)::boolean
+`
+
+type LabFileStudentReaderParams struct {
+	AccountID uuid.UUID
+	OrgID     uuid.UUID
+	FileID    uuid.UUID
+}
+
+// A lab file a student may read: a material or an exercise's file of a lab
+// they see (MyLab's rule).
+func (q *Queries) LabFileStudentReader(ctx context.Context, arg LabFileStudentReaderParams) (bool, error) {
+	row := q.db.QueryRow(ctx, labFileStudentReader, arg.AccountID, arg.OrgID, arg.FileID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const labHeldFiles = `-- name: LabHeldFiles :many
@@ -501,6 +584,107 @@ func (q *Queries) LockLab(ctx context.Context, arg LockLabParams) (uuid.UUID, er
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const myLab = `-- name: MyLab :one
+SELECT l.id, l.title, l.body_md, l.state, l.opens_at, l.closes_at
+FROM labs l
+JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.account_id = $1 AND m.status = 'active'
+WHERE l.id = $2 AND l.class_id = $3 AND l.org_id = $4 AND l.kind = 'normal' AND l.state <> 'draft'
+  AND (l.opens_at IS NULL OR l.opens_at <= now())
+`
+
+type MyLabParams struct {
+	AccountID uuid.UUID
+	ID        uuid.UUID
+	ClassID   uuid.UUID
+	OrgID     uuid.UUID
+}
+
+type MyLabRow struct {
+	ID       uuid.UUID
+	Title    string
+	BodyMd   string
+	State    string
+	OpensAt  *time.Time
+	ClosesAt *time.Time
+}
+
+func (q *Queries) MyLab(ctx context.Context, arg MyLabParams) (MyLabRow, error) {
+	row := q.db.QueryRow(ctx, myLab,
+		arg.AccountID,
+		arg.ID,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	var i MyLabRow
+	err := row.Scan(
+		&i.ID,
+		&i.Title,
+		&i.BodyMd,
+		&i.State,
+		&i.OpensAt,
+		&i.ClosesAt,
+	)
+	return i, err
+}
+
+const myLabs = `-- name: MyLabs :many
+
+SELECT l.id, l.title, l.state, l.opens_at, l.closes_at,
+       (SELECT count(*) FROM lab_exercises e WHERE e.lab_id = l.id AND e.org_id = l.org_id)::integer AS exercises
+FROM labs l
+JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.account_id = $1 AND m.status = 'active'
+WHERE l.class_id = $2 AND l.org_id = $3 AND l.kind = 'normal' AND l.state <> 'draft'
+  AND (l.opens_at IS NULL OR l.opens_at <= now())
+ORDER BY coalesce(l.closes_at, 'infinity'::timestamptz), l.created_at DESC, l.id
+LIMIT 500
+`
+
+type MyLabsParams struct {
+	AccountID uuid.UUID
+	ClassID   uuid.UUID
+	OrgID     uuid.UUID
+}
+
+type MyLabsRow struct {
+	ID        uuid.UUID
+	Title     string
+	State     string
+	OpensAt   *time.Time
+	ClosesAt  *time.Time
+	Exercises int32
+}
+
+// Students (M4-T02a). A student sees a normal lab of a class they are an
+// active member of once it is open (or closed) and its opening has passed
+// (on the database's clock, the same for the lab and its files); never a
+// draft, never a live lab (M4-T03).
+func (q *Queries) MyLabs(ctx context.Context, arg MyLabsParams) ([]MyLabsRow, error) {
+	rows, err := q.db.Query(ctx, myLabs, arg.AccountID, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MyLabsRow
+	for rows.Next() {
+		var i MyLabsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.State,
+			&i.OpensAt,
+			&i.ClosesAt,
+			&i.Exercises,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const removeLabFile = `-- name: RemoveLabFile :execrows

@@ -66,7 +66,7 @@ const (
 	// PurposeLabFile is a lab's material or an exercise given as a file
 	// (M4-T01b): a professor's upload in the active org, any type and size
 	// the org allows. Its uploader reads it; the class's students read it
-	// through their lab once it is open (M4-T02).
+	// through a lab they see (M4-T02a), closed ones included.
 	PurposeLabFile = "lab_file"
 )
 
@@ -425,8 +425,8 @@ func authorizeRead(a auth.Actor, f dbq.File) error {
 			return authz.Authorize(a, authz.Resource{Category: authz.PlatformData}, authz.Read)
 		}
 		// A roster lists students: its uploader only (an impersonation of
-		// them reads it too). A lab file too, until a lab shows it to its
-		// students (M4-T02).
+		// them reads it too). A lab file too: students read it through a
+		// lab they see (LabFileStudentReader, in HandleDownload).
 		if (f.Purpose == PurposeRoster || f.Purpose == PurposeLabFile) && f.OwnerID != a.AccountID {
 			return httpx.NotFound("not_found")
 		}
@@ -483,7 +483,7 @@ func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
 	}
 	a := actor(r)
 	var f dbq.File
-	classOwner := false
+	classOwner, labReader := false, false
 	var student *dbq.CourseFileForStudentRow
 	err = db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
 		q := dbq.New(tx)
@@ -507,6 +507,10 @@ func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
 		if f.Purpose == PurposeJustification && f.OwnerID != a.AccountID && a.Kind == db.RoleProfessor && f.OrgID != nil {
 			classOwner, err = q.JustificationFileReader(r.Context(), dbq.JustificationFileReaderParams{FileID: &f.ID, OrgID: *f.OrgID, AccountID: a.AccountID})
 		}
+		// A lab file: also the students of a lab that shows it (M4-T02a).
+		if f.Purpose == PurposeLabFile && a.Kind == db.RoleStudent && f.OrgID != nil {
+			labReader, err = q.LabFileStudentReader(r.Context(), dbq.LabFileStudentReaderParams{FileID: f.ID, OrgID: *f.OrgID, AccountID: a.AccountID})
+		}
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -522,8 +526,10 @@ func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
 	if f.Purpose == PurposeJustification && f.OwnerID != a.AccountID && !classOwner {
 		return httpx.NotFound("not_found")
 	}
-	if err := authorizeRead(a, f); err != nil {
-		return err
+	if !labReader {
+		if err := authorizeRead(a, f); err != nil {
+			return err
+		}
 	}
 	if f.UploadedAt == nil {
 		return httpx.NotFound("not_found")

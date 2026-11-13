@@ -430,6 +430,10 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		if p.OpensAt != nil && p.ClosesAt != nil && !p.ClosesAt.After(*p.OpensAt) {
 			return httpx.BadRequest("invalid_dates", "the due date comes after the opening")
 		}
+		// An open lab's due date in the past would close it at once, for good.
+		if x.State == Open && p.ClosesAt != nil && !same(p.ClosesAt, x.ClosesAt) && !p.ClosesAt.After(s.now()) {
+			return httpx.Conflict("lab_past_due", "an open lab's due date is in the future")
+		}
 		if !same(p.OpensAt, x.OpensAt) || !same(p.ClosesAt, x.ClosesAt) {
 			changed = append(changed, "dates")
 		}
@@ -470,6 +474,10 @@ func (s *Service) transition(to string) handler {
 			case to == Open && x.State == Draft:
 				if x.Kind == Live && x.SessionStatus != nil && *x.SessionStatus == "closed" {
 					return httpx.Conflict("session_closed", "the lab's session is closed")
+				}
+				// Opened past its due date, the sweeper would close it at once, for good.
+				if x.ClosesAt != nil && !x.ClosesAt.After(s.now()) {
+					return httpx.Conflict("lab_past_due", "the due date has passed: move it first")
 				}
 			case to == Closed && x.State == Open:
 			default:
