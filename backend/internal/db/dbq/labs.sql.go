@@ -37,6 +37,29 @@ func (q *Queries) AddLabFile(ctx context.Context, arg AddLabFileParams) (int64, 
 	return result.RowsAffected(), nil
 }
 
+const addRevisionFile = `-- name: AddRevisionFile :exec
+INSERT INTO lab_revision_files (revision_id, file_id, org_id, class_id, position) VALUES ($1, $2, $3, $4, $5)
+`
+
+type AddRevisionFileParams struct {
+	RevisionID uuid.UUID
+	FileID     uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	Position   int32
+}
+
+func (q *Queries) AddRevisionFile(ctx context.Context, arg AddRevisionFileParams) error {
+	_, err := q.db.Exec(ctx, addRevisionFile,
+		arg.RevisionID,
+		arg.FileID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.Position,
+	)
+	return err
+}
+
 const closeDueLab = `-- name: CloseDueLab :execrows
 UPDATE labs SET state = 'closed', updated_at = now()
 WHERE id = $1 AND org_id = $2 AND state = 'open' AND kind = 'normal' AND closes_at <= $3::timestamptz
@@ -175,6 +198,64 @@ func (q *Queries) CreateLabExercise(ctx context.Context, arg CreateLabExercisePa
 	return err
 }
 
+const createRevision = `-- name: CreateRevision :exec
+INSERT INTO lab_revisions (id, org_id, class_id, submission_id, rev, text_md) VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type CreateRevisionParams struct {
+	ID           uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	SubmissionID uuid.UUID
+	Rev          int32
+	TextMd       string
+}
+
+func (q *Queries) CreateRevision(ctx context.Context, arg CreateRevisionParams) error {
+	_, err := q.db.Exec(ctx, createRevision,
+		arg.ID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.SubmissionID,
+		arg.Rev,
+		arg.TextMd,
+	)
+	return err
+}
+
+const createSubmission = `-- name: CreateSubmission :execrows
+INSERT INTO lab_submissions (id, org_id, class_id, lab_id, exercise_id, member_id, rev, text_md)
+VALUES ($1, $2, $3, $4, $5, $6, 1, $7)
+ON CONFLICT (exercise_id, member_id) DO NOTHING
+`
+
+type CreateSubmissionParams struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	LabID      uuid.UUID
+	ExerciseID uuid.UUID
+	MemberID   uuid.UUID
+	TextMd     string
+}
+
+// A first answer; 0 rows: another save of the same student made it first.
+func (q *Queries) CreateSubmission(ctx context.Context, arg CreateSubmissionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, createSubmission,
+		arg.ID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.LabID,
+		arg.ExerciseID,
+		arg.MemberID,
+		arg.TextMd,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteLab = `-- name: DeleteLab :execrows
 DELETE FROM labs WHERE id = $1 AND class_id = $2 AND org_id = $3 AND state = 'draft'
 `
@@ -301,6 +382,45 @@ func (q *Queries) GetLab(ctx context.Context, arg GetLabParams) (GetLabRow, erro
 	return i, err
 }
 
+const getLabSubmission = `-- name: GetLabSubmission :one
+SELECT s.id, s.exercise_id, s.member_id, acc.display_name AS name, s.rev, s.text_md, s.updated_at
+FROM lab_submissions s
+JOIN class_members m ON m.id = s.member_id AND m.org_id = s.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE s.id = $1 AND s.lab_id = $2 AND s.org_id = $3
+`
+
+type GetLabSubmissionParams struct {
+	ID    uuid.UUID
+	LabID uuid.UUID
+	OrgID uuid.UUID
+}
+
+type GetLabSubmissionRow struct {
+	ID         uuid.UUID
+	ExerciseID uuid.UUID
+	MemberID   uuid.UUID
+	Name       string
+	Rev        int32
+	TextMd     string
+	UpdatedAt  time.Time
+}
+
+func (q *Queries) GetLabSubmission(ctx context.Context, arg GetLabSubmissionParams) (GetLabSubmissionRow, error) {
+	row := q.db.QueryRow(ctx, getLabSubmission, arg.ID, arg.LabID, arg.OrgID)
+	var i GetLabSubmissionRow
+	err := row.Scan(
+		&i.ID,
+		&i.ExerciseID,
+		&i.MemberID,
+		&i.Name,
+		&i.Rev,
+		&i.TextMd,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const labExerciseFileID = `-- name: LabExerciseFileID :one
 SELECT file_id FROM lab_exercises WHERE id = $1 AND lab_id = $2 AND org_id = $3
 `
@@ -316,6 +436,23 @@ func (q *Queries) LabExerciseFileID(ctx context.Context, arg LabExerciseFileIDPa
 	var file_id *uuid.UUID
 	err := row.Scan(&file_id)
 	return file_id, err
+}
+
+const labExerciseOf = `-- name: LabExerciseOf :one
+SELECT id FROM lab_exercises WHERE id = $1 AND lab_id = $2 AND org_id = $3
+`
+
+type LabExerciseOfParams struct {
+	ID    uuid.UUID
+	LabID uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) LabExerciseOf(ctx context.Context, arg LabExerciseOfParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, labExerciseOf, arg.ID, arg.LabID, arg.OrgID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const labFileStudentReader = `-- name: LabFileStudentReader :one
@@ -393,6 +530,86 @@ func (q *Queries) LabSession(ctx context.Context, arg LabSessionParams) (string,
 	var status string
 	err := row.Scan(&status)
 	return status, err
+}
+
+const labSubmissionFileReader = `-- name: LabSubmissionFileReader :one
+SELECT EXISTS (
+  SELECT 1 FROM lab_revision_files rf
+  JOIN classes c ON c.id = rf.class_id AND c.org_id = rf.org_id
+  WHERE rf.file_id = $1 AND rf.org_id = $2 AND c.owner_id = $3
+)::boolean
+`
+
+type LabSubmissionFileReaderParams struct {
+	FileID    uuid.UUID
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+}
+
+// A submission file the professor may read: one in a revision of a class
+// they own.
+func (q *Queries) LabSubmissionFileReader(ctx context.Context, arg LabSubmissionFileReaderParams) (bool, error) {
+	row := q.db.QueryRow(ctx, labSubmissionFileReader, arg.FileID, arg.OrgID, arg.AccountID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const labSubmissions = `-- name: LabSubmissions :many
+SELECT s.id, s.exercise_id, s.member_id, acc.display_name AS name, s.rev, s.updated_at,
+       (SELECT count(*) FROM lab_revisions r JOIN lab_revision_files rf ON rf.revision_id = r.id AND rf.org_id = r.org_id
+        WHERE r.submission_id = s.id AND r.rev = s.rev AND r.org_id = $1)::integer AS files
+FROM lab_submissions s
+JOIN class_members m ON m.id = s.member_id AND m.org_id = s.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE s.lab_id = $2 AND s.org_id = $1
+ORDER BY lower(acc.display_name), s.member_id, s.exercise_id
+LIMIT 20000
+`
+
+type LabSubmissionsParams struct {
+	OrgID uuid.UUID
+	LabID uuid.UUID
+}
+
+type LabSubmissionsRow struct {
+	ID         uuid.UUID
+	ExerciseID uuid.UUID
+	MemberID   uuid.UUID
+	Name       string
+	Rev        int32
+	UpdatedAt  time.Time
+	Files      int32
+}
+
+// The professor's view (M4-T02b; the live grid is M4-T04): every
+// submission of a lab, with its student.
+func (q *Queries) LabSubmissions(ctx context.Context, arg LabSubmissionsParams) ([]LabSubmissionsRow, error) {
+	rows, err := q.db.Query(ctx, labSubmissions, arg.OrgID, arg.LabID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LabSubmissionsRow
+	for rows.Next() {
+		var i LabSubmissionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ExerciseID,
+			&i.MemberID,
+			&i.Name,
+			&i.Rev,
+			&i.UpdatedAt,
+			&i.Files,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listLabExercises = `-- name: ListLabExercises :many
@@ -586,6 +803,49 @@ func (q *Queries) LockLab(ctx context.Context, arg LockLabParams) (uuid.UUID, er
 	return id, err
 }
 
+const lockSubmission = `-- name: LockSubmission :one
+SELECT id, rev, text_md FROM lab_submissions WHERE exercise_id = $1 AND member_id = $2 AND org_id = $3 FOR UPDATE
+`
+
+type LockSubmissionParams struct {
+	ExerciseID uuid.UUID
+	MemberID   uuid.UUID
+	OrgID      uuid.UUID
+}
+
+type LockSubmissionRow struct {
+	ID     uuid.UUID
+	Rev    int32
+	TextMd string
+}
+
+func (q *Queries) LockSubmission(ctx context.Context, arg LockSubmissionParams) (LockSubmissionRow, error) {
+	row := q.db.QueryRow(ctx, lockSubmission, arg.ExerciseID, arg.MemberID, arg.OrgID)
+	var i LockSubmissionRow
+	err := row.Scan(&i.ID, &i.Rev, &i.TextMd)
+	return i, err
+}
+
+const myActiveMember = `-- name: MyActiveMember :one
+
+SELECT id FROM class_members WHERE class_id = $1 AND org_id = $2 AND account_id = $3 AND status = 'active'
+`
+
+type MyActiveMemberParams struct {
+	ClassID   uuid.UUID
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+}
+
+// Submissions (M4-T02b).
+// The student's active membership in the class.
+func (q *Queries) MyActiveMember(ctx context.Context, arg MyActiveMemberParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, myActiveMember, arg.ClassID, arg.OrgID, arg.AccountID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const myLab = `-- name: MyLab :one
 SELECT l.id, l.title, l.body_md, l.state, l.opens_at, l.closes_at
 FROM labs l
@@ -687,6 +947,52 @@ func (q *Queries) MyLabs(ctx context.Context, arg MyLabsParams) ([]MyLabsRow, er
 	return items, nil
 }
 
+const mySubmissions = `-- name: MySubmissions :many
+SELECT id, exercise_id, rev, text_md, updated_at FROM lab_submissions
+WHERE lab_id = $1 AND member_id = $2 AND org_id = $3
+`
+
+type MySubmissionsParams struct {
+	LabID    uuid.UUID
+	MemberID uuid.UUID
+	OrgID    uuid.UUID
+}
+
+type MySubmissionsRow struct {
+	ID         uuid.UUID
+	ExerciseID uuid.UUID
+	Rev        int32
+	TextMd     string
+	UpdatedAt  time.Time
+}
+
+// A student's submissions in a lab.
+func (q *Queries) MySubmissions(ctx context.Context, arg MySubmissionsParams) ([]MySubmissionsRow, error) {
+	rows, err := q.db.Query(ctx, mySubmissions, arg.LabID, arg.MemberID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MySubmissionsRow
+	for rows.Next() {
+		var i MySubmissionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ExerciseID,
+			&i.Rev,
+			&i.TextMd,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const removeLabFile = `-- name: RemoveLabFile :execrows
 DELETE FROM lab_files WHERE lab_id = $1 AND file_id = $2 AND org_id = $3
 `
@@ -703,6 +1009,98 @@ func (q *Queries) RemoveLabFile(ctx context.Context, arg RemoveLabFileParams) (i
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const revisionFiles = `-- name: RevisionFiles :many
+SELECT rf.revision_id, f.id, f.name, f.mime, f.size
+FROM lab_revision_files rf JOIN files f ON f.id = rf.file_id AND f.org_id = rf.org_id
+JOIN lab_revisions r ON r.id = rf.revision_id AND r.org_id = rf.org_id
+WHERE r.submission_id = $1 AND rf.org_id = $2
+ORDER BY r.rev DESC, rf.position
+`
+
+type RevisionFilesParams struct {
+	SubmissionID uuid.UUID
+	OrgID        uuid.UUID
+}
+
+type RevisionFilesRow struct {
+	RevisionID uuid.UUID
+	ID         uuid.UUID
+	Name       string
+	Mime       string
+	Size       int64
+}
+
+func (q *Queries) RevisionFiles(ctx context.Context, arg RevisionFilesParams) ([]RevisionFilesRow, error) {
+	rows, err := q.db.Query(ctx, revisionFiles, arg.SubmissionID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []RevisionFilesRow
+	for rows.Next() {
+		var i RevisionFilesRow
+		if err := rows.Scan(
+			&i.RevisionID,
+			&i.ID,
+			&i.Name,
+			&i.Mime,
+			&i.Size,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const saveContext = `-- name: SaveContext :one
+SELECT l.state, l.closes_at,
+       c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
+       (CASE WHEN acc.status <> 'active' THEN acc.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status
+FROM labs l
+JOIN classes c ON c.id = l.class_id AND c.org_id = l.org_id
+JOIN orgs o ON o.id = l.org_id
+JOIN accounts acc ON acc.id = c.owner_id AND acc.org_id IS NULL
+LEFT JOIN org_memberships om ON om.org_id = l.org_id AND om.professor_id = c.owner_id
+WHERE l.id = $1 AND l.class_id = $2 AND l.org_id = $3
+FOR SHARE OF l
+`
+
+type SaveContextParams struct {
+	ID      uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type SaveContextRow struct {
+	State           string
+	ClosesAt        *time.Time
+	ClassArchivedAt *time.Time
+	OrgArchivedAt   *time.Time
+	OwnerStatus     string
+}
+
+// What a student's save rests on (M4-T02b): the lab under a shared lock
+// (saves run side by side; a close by the professor or the sweeper waits
+// for them, or is seen), the class's and org's read-only state and the
+// owner's status.
+// Not an org filter: a professor's account is global (org_id NULL), readable from any scope.
+func (q *Queries) SaveContext(ctx context.Context, arg SaveContextParams) (SaveContextRow, error) {
+	row := q.db.QueryRow(ctx, saveContext, arg.ID, arg.ClassID, arg.OrgID)
+	var i SaveContextRow
+	err := row.Scan(
+		&i.State,
+		&i.ClosesAt,
+		&i.ClassArchivedAt,
+		&i.OrgArchivedAt,
+		&i.OwnerStatus,
+	)
+	return i, err
 }
 
 const setLabExerciseFile = `-- name: SetLabExerciseFile :one
@@ -777,6 +1175,98 @@ func (q *Queries) SetLabState(ctx context.Context, arg SetLabStateParams) error 
 	return err
 }
 
+const submissionFiles = `-- name: SubmissionFiles :many
+SELECT f.id, f.name, f.mime, f.size
+FROM lab_submissions s
+JOIN lab_revisions r ON r.submission_id = s.id AND r.rev = s.rev AND r.org_id = s.org_id
+JOIN lab_revision_files rf ON rf.revision_id = r.id AND rf.org_id = r.org_id
+JOIN files f ON f.id = rf.file_id AND f.org_id = rf.org_id
+WHERE s.id = $1 AND s.org_id = $2
+ORDER BY rf.position
+`
+
+type SubmissionFilesParams struct {
+	SubmissionID uuid.UUID
+	OrgID        uuid.UUID
+}
+
+type SubmissionFilesRow struct {
+	ID   uuid.UUID
+	Name string
+	Mime string
+	Size int64
+}
+
+// The files of a submission's latest revision, in order.
+func (q *Queries) SubmissionFiles(ctx context.Context, arg SubmissionFilesParams) ([]SubmissionFilesRow, error) {
+	rows, err := q.db.Query(ctx, submissionFiles, arg.SubmissionID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SubmissionFilesRow
+	for rows.Next() {
+		var i SubmissionFilesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Mime,
+			&i.Size,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const submissionRevisions = `-- name: SubmissionRevisions :many
+SELECT r.id, r.rev, r.text_md, r.created_at FROM lab_revisions r
+WHERE r.submission_id = $1 AND r.org_id = $2
+ORDER BY r.rev DESC
+LIMIT 500
+`
+
+type SubmissionRevisionsParams struct {
+	SubmissionID uuid.UUID
+	OrgID        uuid.UUID
+}
+
+type SubmissionRevisionsRow struct {
+	ID        uuid.UUID
+	Rev       int32
+	TextMd    string
+	CreatedAt time.Time
+}
+
+func (q *Queries) SubmissionRevisions(ctx context.Context, arg SubmissionRevisionsParams) ([]SubmissionRevisionsRow, error) {
+	rows, err := q.db.Query(ctx, submissionRevisions, arg.SubmissionID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SubmissionRevisionsRow
+	for rows.Next() {
+		var i SubmissionRevisionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Rev,
+			&i.TextMd,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateLab = `-- name: UpdateLab :exec
 UPDATE labs SET title = $1, body_md = $2, session_id = $3, opens_at = $4,
   closes_at = $5, updated_at = now()
@@ -833,4 +1323,25 @@ func (q *Queries) UpdateLabExercise(ctx context.Context, arg UpdateLabExercisePa
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const updateSubmission = `-- name: UpdateSubmission :exec
+UPDATE lab_submissions SET rev = $1, text_md = $2, updated_at = now() WHERE id = $3 AND org_id = $4
+`
+
+type UpdateSubmissionParams struct {
+	Rev    int32
+	TextMd string
+	ID     uuid.UUID
+	OrgID  uuid.UUID
+}
+
+func (q *Queries) UpdateSubmission(ctx context.Context, arg UpdateSubmissionParams) error {
+	_, err := q.db.Exec(ctx, updateSubmission,
+		arg.Rev,
+		arg.TextMd,
+		arg.ID,
+		arg.OrgID,
+	)
+	return err
 }

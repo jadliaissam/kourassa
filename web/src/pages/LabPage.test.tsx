@@ -86,6 +86,15 @@ function backend({ archived = false } = {}) {
           sent.push({ method: 'PUT', path: 'exercise-file', body: file_id })
           return store({ ...lab!, exercises_list: lab!.exercises_list.map((e) => (e.id === eid ? { ...e, file: file_id ? { id: file_id, name: 'enonce.pdf', mime: 'application/pdf', size: 1024, url: `/app/files/${file_id}` } : null } : e)) })
         },
+        'GET /app/classes/k/labs/l1/submissions': () =>
+          json(200, { submissions: [{ id: 's1', exercise_id: 'e1', member_id: 'm1', name: 'Amina Benali', rev: 2, files: 1, updated_at: '2026-12-01T10:00:00Z' }] }),
+        'GET /app/classes/k/labs/l1/submissions/s1': () =>
+          json(200, {
+            submission: { id: 's1', exercise_id: 'e1', member_id: 'm1', name: 'Amina Benali', rev: 2, updated_at: '2026-12-01T10:00:00Z', revisions: [
+              { rev: 2, text_md: 'SELECT id FROM t;', files: [{ id: 'a1', name: 'capture.png', mime: 'image/png', size: 2048, url: '/app/files/a1' }], created_at: '2026-12-01T10:00:00Z' },
+              { rev: 1, text_md: 'SELECT * FROM t;', files: [], created_at: '2026-12-01T09:50:00Z' },
+            ] },
+          }),
         'POST /app/classes/k/labs/l1/open': () => store({ ...lab!, state: 'open' }),
         'POST /app/classes/k/labs/l1/close': () => store({ ...lab!, state: 'closed' }),
         'DELETE /app/classes/k/labs/l1': () => {
@@ -199,6 +208,13 @@ test('an archived class: no new lab, the editor read only', async () => {
   // Read only, the content shows: the instructions and each exercise's text.
   expect(await screen.findByTestId('lab-body-view')).toHaveTextContent('Les consignes')
   expect(await screen.findByTestId('lab-exercise-e1-body-view')).toHaveTextContent('Écrire la requête')
+  // The students' answers: a line per answer; opened, its revisions newest first.
+  expect(await screen.findByTestId('lab-answer-s1-name')).toHaveTextContent('Amina Benali')
+  expect(screen.getByTestId('lab-answer-s1-meta')).toHaveTextContent('Exercice 1 · version 2')
+  fireEvent.click(screen.getByTestId('lab-answer-s1-toggle'))
+  expect(await screen.findByTestId('lab-answer-s1-rev-2-text')).toHaveTextContent('SELECT id FROM t;')
+  expect(screen.getByTestId('lab-answer-s1-rev-2-file-a1-link')).toHaveAttribute('href', '/app/files/a1')
+  expect(screen.getByTestId('lab-answer-s1-rev-1-text')).toHaveTextContent('SELECT * FROM t;')
   // The files are links, not editable.
   expect(screen.getByTestId('lab-file-f9-link')).toHaveAttribute('href', '/app/files/f9')
   expect(screen.getByTestId('lab-exercise-e1-file-link')).toHaveTextContent('enonce.pdf')

@@ -1,20 +1,33 @@
 // A student's labs (M4-T02a): the class page's "TP" card (the normal labs
 // open to them, due first) and a lab's page: its instructions, documents
 // and exercises. Answering comes with M4-T02b.
-import { useQuery, type UseQueryResult } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
-import { lazy, Suspense } from 'react'
+import { lazy, Suspense, useState, type FormEvent } from 'react'
 import { FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { StudentShell } from '../app/StudentShell'
 import { myClassQuery } from '../auth/student-classes-api'
-import { myLabQuery, type MyLabSummary } from '../auth/student-labs-api'
+import {
+  ANSWER_FILE_BYTES,
+  ANSWER_FILES_MAX,
+  ANSWER_MAX,
+  myLabQuery,
+  saveAnswer,
+  uploadAnswerFile,
+  type LabAnswer,
+  type MyLabExercise,
+  type MyLabSummary,
+} from '../auth/student-labs-api'
 import { formatBytes } from '../i18n/format'
+import type { MessageKey } from '../i18n/messages'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
+import { Button } from '../ui/Button'
+import { Textarea } from '../ui/Textarea'
 import { Icon } from '../ui/Icon'
 import { SkeletonText } from '../ui/Skeleton'
 import type { LabFile } from '../workspace/labs-api'
@@ -145,11 +158,173 @@ export function StudentLabPage() {
                     <FileLink testId={`student-lab-exercise-${e.id}-file-link`} file={e.file} />
                   </div>
                 )}
+                <AnswerForm
+                  key={e.id}
+                  classId={classId}
+                  labId={lab.data.id}
+                  exercise={e}
+                  open={lab.data.state === 'open' && !pastDue(lab.data.closes_at) && !(cls.data?.read_only ?? false)}
+                />
               </li>
             ))}
           </ol>
         </article>
       )}
     </StudentShell>
+  )
+}
+
+/** Past its due date on this device's clock (the server's word is final: a refused save refetches the lab). */
+function pastDue(closesAt: string | null): boolean {
+  return closesAt !== null && Date.parse(closesAt) <= Date.now()
+}
+
+/** The server keeps an answer's text without its trailing blanks. */
+const trimEnd = (s: string) => s.replace(/[ \n\t]+$/, '')
+
+const ANSWER_ERRORS: Partial<Record<string, MessageKey>> = {
+  lab_closed: 'labs.answerClosed',
+  class_read_only: 'labs.answerReadOnly',
+  invalid_answer: 'labs.answerInvalid',
+  too_many_files: 'labs.answerTooManyFiles',
+  invalid_file_id: 'labs.error.file',
+  upload_missing: 'labs.error.file',
+  upload_mismatch: 'labs.error.file',
+  file_too_large: 'files.error.file_too_large',
+}
+
+/**
+ * A student's answer to an exercise (M4-T02b): text and up to five files,
+ * saved as a new revision; read only once the lab is closed. The form keeps
+ * the revision it was edited from: when another device saved meanwhile, the
+ * save is refused, the draft stays, the stored answer shows beside it, and
+ * the next save replaces it.
+ */
+function AnswerForm({ classId, labId, exercise, open }: { classId: string; labId: string; exercise: MyLabExercise; open: boolean }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const qc = useQueryClient()
+  const id = `student-lab-exercise-${exercise.id}-answer`
+  // The stored answer this draft was edited from (not refreshed under it by
+  // a refetch: another device's save shows up as a conflict instead).
+  const [stored, setStored] = useState<LabAnswer | null>(exercise.answer)
+  const [text, setText] = useState(stored?.text_md ?? '')
+  const [files, setFiles] = useState(stored?.files ?? [])
+  const [notice, setNotice] = useState<'saved' | 'changed' | null>(null)
+  const [other, setOther] = useState<LabAnswer | null>(null)
+  const [tooLarge, setTooLarge] = useState(false)
+  const upload = useMutation({ mutationFn: (file: File) => uploadAnswerFile(file), onSuccess: (f) => setFiles((fs) => [...fs, f]) })
+  const save = useMutation({
+    mutationFn: () => saveAnswer(qc, classId, labId, exercise.id, { rev: stored?.rev ?? 0, text_md: text, file_ids: files.map((f) => f.id) }),
+    onSuccess: (r) => {
+      setStored(r.answer)
+      setOther(r.ok ? null : r.answer)
+      setNotice(r.ok ? 'saved' : 'changed')
+    },
+    onError: (err) => {
+      // Closed or read only meanwhile: the lab and class are read again, so the form gives way.
+      if (isApiError(err) && (err.code === 'lab_closed' || err.code === 'class_read_only')) {
+        void qc.invalidateQueries({ queryKey: ['me', 'lab', classId, labId] })
+        void qc.invalidateQueries({ queryKey: ['me', 'class', classId] })
+      }
+    },
+  })
+  const saved = open ? stored : exercise.answer
+  const empty = trimEnd(text) === '' && files.length === 0
+  const dirty = trimEnd(text) !== (stored?.text_md ?? '') || files.map((f) => f.id).join() !== (stored?.files ?? []).map((f) => f.id).join()
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (dirty && !empty && !save.isPending && !upload.isPending) save.mutate()
+  }
+  if (!open) {
+    if (!saved) {
+      return (
+        <p data-testid={`${id}-none`} className="mt-3 text-sm text-fg-muted">
+          {t('labs.answerNone')}
+        </p>
+      )
+    }
+    return (
+      <div data-testid={id} className="mt-3 flex flex-col gap-2 rounded-lg bg-surface-muted p-3">
+        <p data-testid={`${id}-meta`} className="text-xs text-fg-muted">
+          {t('labs.answerSaved', { date: fmt.dateTime(saved.updated_at, 'short') })}
+        </p>
+        {saved.text_md !== '' && (
+          <p data-testid={`${id}-text`} dir="auto" className="whitespace-pre-wrap text-sm">
+            {saved.text_md}
+          </p>
+        )}
+        {saved.files.map((f) => (
+          <FileLink key={f.id} testId={`${id}-file-${f.id}`} file={f} />
+        ))}
+      </div>
+    )
+  }
+  return (
+    <form data-testid={id} noValidate onSubmit={submit} className="mt-3 flex flex-col gap-3 border-t border-border pt-3">
+      <Textarea testId={`${id}-text`} label={t('labs.answer')} dir="auto" rows={5} maxLength={ANSWER_MAX} value={text} onChange={(e) => setText(e.target.value)} />
+      {files.length > 0 && (
+        <ul data-testid={`${id}-files`} className="flex flex-col gap-1">
+          {files.map((f) => (
+            <li key={f.id} data-testid={`${id}-file-${f.id}`} className="flex items-center gap-2">
+              <FileLink testId={`${id}-file-${f.id}-link`} file={f} />
+              <Button testId={`${id}-file-${f.id}-remove`} variant="ghost" size="sm" onClick={() => setFiles((fs) => fs.filter((x) => x.id !== f.id))}>
+                {t('labs.answerFileRemove')}
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {files.length < ANSWER_FILES_MAX && (
+        <label data-testid={`${id}-add-field`} className="flex flex-col gap-1.5 text-sm font-medium">
+          {upload.isPending ? t('items.uploading') : t('labs.answerFileAdd')}
+          <input
+            data-testid={`${id}-add`}
+            type="file"
+            disabled={upload.isPending}
+            className="h-10 w-full rounded-lg border border-border-strong bg-surface px-1.5 py-1 text-sm font-normal shadow-xs file:me-3 file:h-full file:rounded-md file:border-0 file:bg-surface-muted file:px-3"
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              e.target.value = ''
+              if (!f) return
+              // The server refuses more than 10 MB: said here, before the upload.
+              setTooLarge(f.size > ANSWER_FILE_BYTES)
+              if (f.size <= ANSWER_FILE_BYTES) upload.mutate(f)
+            }}
+          />
+        </label>
+      )}
+      {tooLarge && <FormError testId={`${id}-too-large`} message={t('labs.answerFileTooLarge')} />}
+      {upload.isError && <FormError testId={`${id}-upload-error`} message={t(errorMessageKey(upload.error))} />}
+      {save.isError && <FormError testId={`${id}-error`} message={t(errorMessageKey(save.error, ANSWER_ERRORS))} />}
+      {notice === 'changed' && (
+        <div data-testid={`${id}-changed`} role="status" className="flex flex-col gap-2 rounded-lg bg-warning-subtle px-3 py-2 text-sm text-warning-fg">
+          <p data-testid={`${id}-changed-note`}>{t('labs.answerChanged')}</p>
+          {other && (
+            <div data-testid={`${id}-stored`} className="flex flex-col gap-1 rounded-md bg-surface p-2 text-fg">
+              <p data-testid={`${id}-stored-meta`} className="text-xs text-fg-muted">
+                {t('labs.answerSaved', { date: fmt.dateTime(other.updated_at, 'short') })}
+              </p>
+              {other.text_md !== '' && (
+                <p data-testid={`${id}-stored-text`} dir="auto" className="whitespace-pre-wrap">
+                  {other.text_md}
+                </p>
+              )}
+              {other.files.map((f) => (
+                <FileLink key={f.id} testId={`${id}-stored-file-${f.id}`} file={f} />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+      <div data-testid={`${id}-actions`} className="flex flex-wrap items-center gap-3">
+        <Button testId={`${id}-save`} type="submit" disabled={!dirty || empty || upload.isPending} loading={save.isPending}>
+          {t('labs.answerSave')}
+        </Button>
+        <span data-testid={`${id}-status`} role="status" className="text-xs text-fg-muted">
+          {notice === 'saved' && !dirty ? t('labs.answerSavedNow') : saved ? t('labs.answerSaved', { date: fmt.dateTime(saved.updated_at, 'short') }) : ''}
+        </span>
+      </div>
+    </form>
   )
 }

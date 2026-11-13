@@ -1,4 +1,4 @@
-import { fireEvent, screen } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import type { Account } from '../auth/session'
 import type { MyLab } from '../auth/student-labs-api'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
@@ -14,8 +14,8 @@ const LAB: MyLab = {
   id: 'l1', title: 'TP Index', body_md: '# Consignes\n\nCréez un index.', state: 'open', opens_at: null, closes_at: '2026-12-08T17:00:00Z',
   files: [{ id: 'f1', name: 'sujet.pdf', mime: 'application/pdf', size: 2_000_000, url: '/app/files/f1' }],
   exercises: [
-    { id: 'e1', position: 0, title: 'Créer la table', body_md: 'Écrivez le CREATE TABLE.', file: null },
-    { id: 'e2', position: 1, title: 'Créer l’index', body_md: '', file: { id: 'f2', name: 'enonce.pdf', mime: 'application/pdf', size: 4096, url: '/app/files/f2' } },
+    { id: 'e1', position: 0, title: 'Créer la table', body_md: 'Écrivez le CREATE TABLE.', file: null, answer: null },
+    { id: 'e2', position: 1, title: 'Créer l’index', body_md: '', file: { id: 'f2', name: 'enonce.pdf', mime: 'application/pdf', size: 4096, url: '/app/files/f2' }, answer: null },
   ],
   server_time: '2026-12-01T10:00:00Z',
 }
@@ -96,3 +96,98 @@ test('the list failing shows an error in place of the card', async () => {
   expect(await screen.findByTestId('student-labs-error')).toBeInTheDocument()
 })
 
+
+test('an answer: text saved, a file added, then a save from an older revision shows the stored answer', async () => {
+  let lab: MyLab = LAB
+  const sent: unknown[] = []
+  let conflict = false
+  fakeApi({
+    account: STUDENT,
+    routes: {
+      'GET /app/me/classes/k1': () => json(200, { class: CLASS }),
+      'GET /app/me/classes/k1/labs/l1': () => json(200, { lab }),
+      'POST /app/files': (init) => {
+        const b = JSON.parse(String(init!.body)) as { purpose: string; name: string; size: number }
+        sent.push(b.purpose)
+        return json(201, { file: { id: 'a1', purpose: b.purpose, name: b.name, mime: 'image/png', size: b.size, url: '/app/files/a1', created_at: '' },
+          upload: { method: 'PUT', url: 'https://bucket.example/kourassa-files/orgs/o/a1', headers: {}, expires_at: '' } })
+      },
+      'PUT /kourassa-files/orgs/o/*': () => new Response(null, { status: 200 }),
+      'PUT /app/me/classes/k1/labs/l1/exercises/e1/submission': (init) => {
+        const b = JSON.parse(String(init!.body)) as { rev: number; text_md: string; file_ids: string[] }
+        sent.push(b)
+        if (conflict && b.rev !== 3) {
+          const stored = { id: 's1', rev: 3, text_md: 'Réponse de l’autre appareil', files: [], updated_at: '2026-12-01T10:05:00Z' }
+          lab = { ...lab, exercises: lab.exercises.map((e) => (e.id === 'e1' ? { ...e, answer: stored } : e)) }
+          return json(409, { error: { code: 'submission_changed', message: '' }, answer: stored })
+        }
+        const answer = { id: 's1', rev: b.rev + 1, text_md: b.text_md, files: b.file_ids.map((id) => ({ id, name: 'capture.png', mime: 'image/png', size: 2048, url: `/app/files/${id}` })), updated_at: '2026-12-01T10:00:00Z' }
+        lab = { ...lab, exercises: lab.exercises.map((e) => (e.id === 'e1' ? { ...e, answer } : e)) }
+        return json(200, { answer })
+      },
+    },
+  })
+  const r = renderApp('/home/classes/k1/labs/l1')
+  fireEvent.change(await screen.findByTestId('student-lab-exercise-e1-answer-text'), { target: { value: 'CREATE TABLE t (id int);' } })
+  fireEvent.click(screen.getByTestId('student-lab-exercise-e1-answer-save'))
+  await waitFor(() => expect(screen.getByTestId('student-lab-exercise-e1-answer-status')).toHaveTextContent('Enregistrée ✓'))
+  expect(sent[0]).toEqual({ rev: 0, text_md: 'CREATE TABLE t (id int);', file_ids: [] })
+  expectEveryElementHasTestId(r.container)
+  expectNoDuplicateTestIds(r.container)
+
+  // A file: uploaded as a lab answer's file, then saved with the text.
+  fireEvent.change(screen.getByTestId('student-lab-exercise-e1-answer-add'), { target: { files: [new File(['png'], 'capture.png', { type: 'image/png' })] } })
+  expect(await screen.findByTestId('student-lab-exercise-e1-answer-file-a1-link')).toHaveTextContent('capture.png')
+  expect(sent[1]).toBe('lab_submission')
+  fireEvent.click(screen.getByTestId('student-lab-exercise-e1-answer-save'))
+  await screen.findByTestId('student-lab-exercise-e1-answer-file-a1')
+  expect(sent[2]).toEqual({ rev: 1, text_md: 'CREATE TABLE t (id int);', file_ids: ['a1'] })
+
+  // Another device saved meanwhile: the draft stays, the stored answer
+  // shows beside it, and the next save replaces it.
+  conflict = true
+  fireEvent.change(await screen.findByTestId('student-lab-exercise-e1-answer-text'), { target: { value: 'ma version' } })
+  fireEvent.click(screen.getByTestId('student-lab-exercise-e1-answer-save'))
+  expect(await screen.findByTestId('student-lab-exercise-e1-answer-stored-text')).toHaveTextContent('Réponse de l’autre appareil')
+  expect(screen.getByTestId('student-lab-exercise-e1-answer-text')).toHaveValue('ma version')
+  fireEvent.click(screen.getByTestId('student-lab-exercise-e1-answer-save'))
+  await waitFor(() => expect(screen.getByTestId('student-lab-exercise-e1-answer-status')).toHaveTextContent('Enregistrée ✓'))
+  expect(sent[4]).toEqual({ rev: 3, text_md: 'ma version', file_ids: ['a1'] })
+  expect(screen.queryByTestId('student-lab-exercise-e1-answer-changed')).not.toBeInTheDocument()
+})
+
+test('an indented answer as stored is not a change; a save refused as closed says so', async () => {
+  const answer = { id: 's1', rev: 1, text_md: '  SELECT 1;', files: [], updated_at: '2026-12-01T10:00:00Z' }
+  fakeApi({
+    account: STUDENT,
+    routes: {
+      'GET /app/me/classes/k1': () => json(200, { class: CLASS }),
+      'GET /app/me/classes/k1/labs/l1': () => json(200, { lab: { ...LAB, exercises: LAB.exercises.map((e) => (e.id === 'e1' ? { ...e, answer } : e)) } }),
+      'PUT /app/me/classes/k1/labs/l1/exercises/e1/submission': () => apiError(409, 'lab_closed'),
+    },
+  })
+  renderApp('/home/classes/k1/labs/l1')
+  expect(await screen.findByTestId('student-lab-exercise-e1-answer-save')).toBeDisabled()
+  fireEvent.change(screen.getByTestId('student-lab-exercise-e1-answer-text'), { target: { value: '  SELECT 2;' } })
+  fireEvent.click(screen.getByTestId('student-lab-exercise-e1-answer-save'))
+  expect(await screen.findByTestId('student-lab-exercise-e1-answer-error')).toHaveTextContent('Ce TP est clos')
+})
+
+test('a closed lab shows the answer read only', async () => {
+  const answer = { id: 's1', rev: 2, text_md: 'Ma réponse', files: [{ id: 'a1', name: 'capture.png', mime: 'image/png', size: 2048, url: '/app/files/a1' }], updated_at: '2026-12-01T10:00:00Z' }
+  backend({ ...LAB, state: 'closed', exercises: LAB.exercises.map((e) => (e.id === 'e1' ? { ...e, answer } : e)) })
+  renderApp('/home/classes/k1/labs/l1')
+  expect(await screen.findByTestId('student-lab-exercise-e1-answer-text')).toHaveTextContent('Ma réponse')
+  expect(screen.getByTestId('student-lab-exercise-e1-answer-file-a1')).toHaveAttribute('href', '/app/files/a1')
+  expect(screen.getByTestId('student-lab-exercise-e2-answer-none')).toBeInTheDocument()
+  expect(screen.queryByTestId('student-lab-exercise-e1-answer-save')).not.toBeInTheDocument()
+})
+
+test('a file over 10 MB is refused before any upload', async () => {
+  backend()
+  renderApp('/home/classes/k1/labs/l1')
+  const big = new File(['x'], 'video.mp4', { type: 'video/mp4' })
+  Object.defineProperty(big, 'size', { value: 11 * 1024 * 1024 })
+  fireEvent.change(await screen.findByTestId('student-lab-exercise-e1-answer-add'), { target: { files: [big] } })
+  expect(await screen.findByTestId('student-lab-exercise-e1-answer-too-large')).toHaveTextContent('10 Mo')
+})
