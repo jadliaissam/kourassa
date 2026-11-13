@@ -221,7 +221,7 @@ export const GRADEBOOK_ERRORS: Partial<Record<string, MessageKey>> = {
   class_read_only: 'class.error.readOnly',
 }
 
-/** The gradebook as a CSV (M3-T22): a plain download, labels in lang. */
-export function gradebookExportUrl(classId: string, lang: string): string {
-  return `/app/classes/${encodeURIComponent(classId)}/gradebook/export?${new URLSearchParams({ lang })}`
+/** The gradebook as Excel or CSV (M3-T22): a plain download, labels in lang. */
+export function gradebookExportUrl(classId: string, format: 'xlsx' | 'csv', lang: string): string {
+  return `/app/classes/${encodeURIComponent(classId)}/gradebook/export?${new URLSearchParams({ format, lang })}`
 }

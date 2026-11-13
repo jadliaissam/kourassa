@@ -363,9 +363,14 @@ export function GradebookGrid({ classId, readOnly }: { classId: string; readOnly
           )}
           {data.columns.length > 0 && (
             // Also on an archived class: the grades to keep before its purge (M3-T22).
-            <a data-testid="gradebook-export" href={gradebookExportUrl(classId, locale)} download className={buttonClasses('secondary', 'md')}>
-              {t('gradebook.export')}
-            </a>
+            <>
+              <a data-testid="gradebook-export" href={gradebookExportUrl(classId, 'xlsx', locale)} download className={buttonClasses('secondary', 'md')}>
+                {t('gradebook.export')}
+              </a>
+              <a data-testid="gradebook-export-csv" href={gradebookExportUrl(classId, 'csv', locale)} download className={buttonClasses('ghost', 'md')}>
+                {t('gradebook.exportCsv')}
+              </a>
+            </>
           )}
           {!readOnly && (
             <Button testId="gradebook-add-column" variant="secondary" onClick={() => setColumnForm({ column: null })}>

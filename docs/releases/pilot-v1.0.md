@@ -53,7 +53,7 @@
 - [ ] Lighthouse on the quiz screen on production (`docs/perf/quiz.md`).
 
 ## Known limits
-- **Gradebook export** (M3-T22, after the first M3 deploy): a CSV of the class's gradebook for its professor, also on an archived class. Not the Apogee format (that export left M3).
+- **Gradebook export** (M3-T22, after the first M3 deploy): an Excel file (or CSV with decimal commas) of the class's gradebook for its professor, also on an archived class. Not the Apogee format (that export left M3).
 - **No automated backups** (M0-T22, gate G5). Exam day: `docs/ops/exam-day.md`.
 - **A closed quiz cannot be reopened**, nor its close moved once passed.
 - **Class stats:** two reads around one more grade give about that grade away, as any published mean does (rounded to two decimals); a missing cell (0) counts toward the five; a draft column added to a category takes its average and the final back until published (`docs/specs/gradebook.md`).
