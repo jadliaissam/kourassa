@@ -1,0 +1,10 @@
+{{define "title"}}La classe {{.Data.class}} sera supprimée le {{.Data.date}}{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">Bonjour,</p>
+<p style="margin:0 0 16px;">La classe archivée <strong><bdi>{{.Data.class}}</bdi></strong> sera <strong>supprimée définitivement le <bdi>{{.Data.date}}</bdi></strong> : ses étudiants, présences, justificatifs, quiz et notes. Votre cours reste.</p>
+<p style="margin:0 0 24px;">Avant cette date, exportez les présences et relevez les notes que vous souhaitez garder. Pour garder la classe, désarchivez-la.</p>
+<p style="margin:0;"><a href="{{.Data.url}}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5b4ee6;color:#ffffff;font-weight:bold;text-decoration:none;">Ouvrir la classe</a></p>
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce que vous êtes l’enseignant de cette classe. Une classe archivée est supprimée un an après son archivage.
+{{- end}}

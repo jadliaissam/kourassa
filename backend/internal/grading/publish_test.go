@@ -396,6 +396,11 @@ func TestAutoRelease(t *testing.T) {
 	if f.audits(t, "gradebook.auto_published") != 1 {
 		t.Error("the automatic release is not audited")
 	}
+	var inOrg int
+	_ = f.owner.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'gradebook.auto_published' AND org_id IS NOT NULL AND actor_id IS NULL`).Scan(&inOrg)
+	if inOrg != 1 {
+		t.Error("the automatic release is not audited in the class's org")
+	}
 	// The last attempt scored: the next run publishes it; then nothing more.
 	f.exec(t, `UPDATE attempts SET state = 'scored', score = 4 WHERE assessment_id = $1 AND member_id = $2`, closed, bilal)
 	run()

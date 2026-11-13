@@ -202,6 +202,10 @@ func TestSemesters(t *testing.T) {
 			t.Fatalf("delete semester: %d %s", rec.Code, rec.Body)
 		}
 	}
+	var semDeleted int
+	if err := f.owner.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'semester.deleted'`).Scan(&semDeleted); err != nil || semDeleted != len(years[0].Semesters) {
+		t.Errorf("semester.deleted audits: %d %v", semDeleted, err)
+	}
 	if rec := f.admin("DELETE", base, ""); rec.Code != http.StatusNoContent {
 		t.Errorf("delete emptied year: %d %s", rec.Code, rec.Body)
 	}

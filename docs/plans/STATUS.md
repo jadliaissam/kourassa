@@ -124,13 +124,14 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M3-T16 | Publishing + grade email | done locally 2026-11-12 (rule 11) |
 | M3-T17 | Student Grades tab + stats | done locally 2026-11-13 (rule 11) |
 | M3-T18 | Apogee CSV export | removed from M3 (owner, 2026-11-12); not scheduled |
-| M3-T19 | Data rights, deactivation, purge, audit review | split into T19a to T19d (rule 2) |
+| M3-T19 | Data rights, deactivation, purge, audit review | done locally 2026-11-13 (split into T19a to T19e, rule 2) |
 | M3-T19a | Export and deletion: attempts and grades | done locally 2026-11-13 (rule 11) |
 | M3-T19b | Deactivation closes open quiz windows | done locally 2026-11-13 (rule 11) |
-| M3-T19c | Retention: purge archived classes and their files | todo |
-| M3-T19d | Audit coverage review | todo |
-| M3-T20 | Quiz load test + exam-day notes | todo |
-| M3-T21 ★ | M3 release (`pilot-v1.0`) | todo |
+| M3-T19c | Purge archived classes (owner prompted) and their files | done locally 2026-11-13 (rule 11) |
+| M3-T19e | Retention: unreferenced files (split from T19c) | done locally 2026-11-13 (rule 11) |
+| M3-T19d | Audit coverage review | done locally 2026-11-13 (rule 11; checklist signed off by the reviewer) |
+| M3-T20 | Quiz load test + exam-day notes | done locally 2026-11-13 (rule 11); the 300-student deadline timing not measured (owner stopped the rerun) |
+| M3-T21 ★ | M3 release (`pilot-v1.0`) | done 2026-11-13 (deployed with PR #104); the `pilot-v1.0` tag waits for the owner's production checks (`docs/releases/pilot-v1.0.md`) |
 
 ## M4–M13 (post-pilot)
 Not started. Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.

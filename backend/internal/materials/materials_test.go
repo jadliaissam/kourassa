@@ -208,6 +208,10 @@ func TestRelease(t *testing.T) {
 	if n := f.events(t, class, materials.ContentReleased); n != 3 {
 		t.Errorf("%d content.released after the date, want 3", n)
 	}
+	var released int
+	if err := f.owner.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'class.material_released' AND target_id = $1 AND org_id IS NOT NULL AND actor_id IS NULL`, class).Scan(&released); err != nil || released != 1 {
+		t.Errorf("scheduled releases audited: %d %v", released, err)
+	}
 	// Due but not yet swept, then set visible: the event goes out with the
 	// change (the sweeper will skip it), not lost.
 	c := sec(`{"title":"Graphes"}`)
@@ -301,6 +305,11 @@ func TestStudentReader(t *testing.T) {
 		if rec := f.do("PUT", "/app/classes/"+class.String()+"/materials/"+s.String(), `{"mode":"visible"}`, w.ProfA); rec.Code != http.StatusOK {
 			t.Fatal(rec.Body)
 		}
+	}
+	// Audited (M3-T19d: publishes are on the 2.9 list).
+	var released int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'class.material_release' AND target_id = $1 AND org_id = $2`, class, w.A.Org.ID).Scan(&released); err != nil || released != 2 {
+		t.Errorf("release audits: %d %v", released, err)
 	}
 	base := "/app/me/classes/" + class.String()
 	list := func() []materials.StudentSection {

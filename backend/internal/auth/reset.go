@@ -305,7 +305,7 @@ func (s *Service) HandleReset(w http.ResponseWriter, r *http.Request) error {
 			if c == 0 {
 				return errReset("reset_not_found")
 			}
-			if err := insertAudit(ctx, q, &pr.AccountID, "student.deletion_cancelled", &pr.AccountID, map[string]any{"by": "password_reset"}); err != nil {
+			if err := insertAuditIn(ctx, q, a.OrgID, &pr.AccountID, "student.deletion_cancelled", &pr.AccountID, map[string]any{"by": "password_reset"}); err != nil {
 				return err
 			}
 		}

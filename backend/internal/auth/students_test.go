@@ -131,6 +131,11 @@ func TestStudentSignupVerifyLogin(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("signup: %d %s", rec.Code, rec.Body)
 	}
+	var signedUp int
+	_ = f.owner.QueryRow(context.Background(), `SELECT count(*) FROM audit_log WHERE action = 'student.signed_up' AND org_id = $1`, w.A.Org.ID).Scan(&signedUp)
+	if signedUp != 1 {
+		t.Errorf("signup audited in the org: %d", signedUp)
+	}
 	me := decodeMe(t, rec)
 	if me.Account.Kind != "student" || me.Account.EmailVerified || me.Account.ActiveOrgID != w.A.Org.ID.String() || me.Account.DisplayName != "Amina Benali" {
 		t.Errorf("signed up: %+v", me)
@@ -386,7 +391,7 @@ func TestPasswordResetCancelsDeletion(t *testing.T) {
 		t.Fatalf("reset: %d %s", rec.Code, rec.Body)
 	}
 	var cancelled int
-	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'student.deletion_cancelled' AND meta->>'by' = 'password_reset'`).Scan(&cancelled)
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'student.deletion_cancelled' AND meta->>'by' = 'password_reset' AND org_id IS NOT NULL`).Scan(&cancelled)
 	if s := status("sara@etu.test"); s != "active" || cancelled != 1 {
 		t.Errorf("after the reset: %s, %d audit", s, cancelled)
 	}

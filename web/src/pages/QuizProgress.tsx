@@ -48,8 +48,10 @@ export function QuizProgress({ classId, quiz, readOnly }: { classId: string; qui
   }, [status, socket, qc, quiz.id])
   useEffect(() => () => leaveProgress(socket), [socket, quiz.id])
 
-  // The server's clock: its time when it answered plus the time since this device received it.
-  const offset = list.data ? Date.parse(list.data.server_time) - list.dataUpdatedAt : 0
+  // The server's clock: its time when it answered plus the time since this
+  // device received that answer. Not dataUpdatedAt: each pushed row merged in
+  // moves it, while server_time stays the read's (the countdown froze).
+  const offset = list.data ? Date.parse(list.data.server_time) - (list.data.received_at ?? list.dataUpdatedAt) : 0
   const [now, setNow] = useState(() => Date.now())
   useEffect(() => {
     const id = window.setInterval(() => setNow(Date.now()), 1000)

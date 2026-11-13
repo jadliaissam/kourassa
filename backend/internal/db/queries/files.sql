@@ -60,3 +60,11 @@ WHERE id = @id AND org_id IS NULL AND owner_id = @owner_id AND uploaded_at IS NO
 SELECT d.object_key::text AS object_key, d.name::text AS name, d.mime::text AS mime
 FROM app_course_file_for_student(@file_id::uuid, @account_id::uuid, @org_id::uuid) AS d (object_key, name, mime, uploaded_at)
 WHERE d.uploaded_at IS NOT NULL;
+
+-- Unreferenced org files (M3-T19e).
+-- name: UnreferencedOrgFiles :many
+-- scope-exempt: the sweeper's lookup across orgs (a definer returning ids only).
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id FROM app_unreferenced_org_files(@before::timestamptz, @lim::integer) AS d (id, org_id);
+
+-- name: DeleteUnreferencedFile :one
+SELECT coalesce(app_delete_unreferenced_file(@id::uuid, @org_id::uuid, @before::timestamptz), '')::text AS object_key;

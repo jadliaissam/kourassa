@@ -605,6 +605,10 @@ func TestRetiredQuestions(t *testing.T) {
 	if d = quiz(t, rec); rec.Code != http.StatusOK || len(d.Items) != 1 || d.Items[0].QuestionID != qs[1] || d.MaxPoints != 1 {
 		t.Fatalf("take out: %d %s", rec.Code, rec.Body)
 	}
+	var removed int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM audit_log WHERE action = 'quiz.item_removed' AND target_id = $1 AND org_id IS NOT NULL`, d.ID).Scan(&removed); err != nil || removed != 1 {
+		t.Errorf("item_removed audits: %d %v", removed, err)
+	}
 	var pos int
 	_ = f.owner.QueryRow(ctx, `SELECT position FROM assessment_items WHERE assessment_id = $1`, d.ID).Scan(&pos)
 	if pos != 0 {

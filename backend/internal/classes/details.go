@@ -11,6 +11,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/jadliaissam/kourassa/backend/internal/audit"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
@@ -172,14 +173,24 @@ func (s *Service) setNote(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 		return err
 	}
 	if body == "" {
-		if _, err := q.DeleteMemberNote(ctx, dbq.DeleteMemberNoteParams{MemberID: mid, OrgID: c.OrgID, ClassID: c.ID}); err != nil {
+		n, err := q.DeleteMemberNote(ctx, dbq.DeleteMemberNoteParams{MemberID: mid, OrgID: c.OrgID, ClassID: c.ID})
+		if err != nil {
 			return err
+		}
+		// Free text about a student (M3-T19d): its changes are audited, ids only.
+		if n > 0 {
+			if err := audit.Org(ctx, q, a, c.OrgID, "class.member_note_cleared", "class", c.ID, map[string]any{"member": mid}); err != nil {
+				return err
+			}
 		}
 		return httpx.JSON(w, http.StatusOK, map[string]any{"note": nil})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	n, err := q.UpsertMemberNote(ctx, dbq.UpsertMemberNoteParams{MemberID: mid, OrgID: c.OrgID, ClassID: c.ID, Body: body, UpdatedBy: a.AccountID})
 	if err != nil {
+		return err
+	}
+	if err := audit.Org(ctx, q, a, c.OrgID, "class.member_note_set", "class", c.ID, map[string]any{"member": mid}); err != nil {
 		return err
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]any{"note": map[string]any{"body": n.Body, "updated_at": n.UpdatedAt}})
