@@ -1,0 +1,40 @@
+{
+  "when": "2026-11-13T11:10:48.110163Z",
+  "base": "http://localhost:5173",
+  "students": 300,
+  "questions": 10,
+  "window_seconds": 1272,
+  "save_every_seconds": 10,
+  "attempts_started": 300,
+  "start_latency_ms": {
+    "P50": 14.4,
+    "P95": 26.2,
+    "P99": 129.1,
+    "Max": 358.5,
+    "Mean": 19.1
+  },
+  "saves_sent": 35454,
+  "saves_acked": 35454,
+  "saves_after_deadline": 0,
+  "errors": 0,
+  "save_latency_ms": {
+    "P50": 8.6,
+    "P95": 18.9,
+    "P99": 24.5,
+    "Max": 890.8,
+    "Mean": 10.3
+  },
+  "answers_checked": 3000,
+  "lost_answers": 0,
+  "attempts_submitted": 299,
+  "attempts_scored": 299,
+  "submitted_at_the_deadline": 299,
+  "all_submitted_after_deadline_s": 0,
+  "all_scored_after_deadline_s": 0,
+  "api_rss_max_mb": 50.7,
+  "api_rss_before_mb": 26.8,
+  "db_lock_waits_max": 0,
+  "db_active_max": 6,
+  "db_deadlocks": 0,
+  "pass": false
+}

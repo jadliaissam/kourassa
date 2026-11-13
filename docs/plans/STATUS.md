@@ -130,7 +130,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M3-T19c | Purge archived classes (owner prompted) and their files | done locally 2026-11-13 (rule 11) |
 | M3-T19e | Retention: unreferenced files (split from T19c) | done locally 2026-11-13 (rule 11) |
 | M3-T19d | Audit coverage review | done locally 2026-11-13 (rule 11; checklist signed off by the reviewer) |
-| M3-T20 | Quiz load test + exam-day notes | todo |
+| M3-T20 | Quiz load test + exam-day notes | done locally 2026-11-13 (rule 11); the 300-student deadline timing not measured (owner stopped the rerun) |
 | M3-T21 ★ | M3 release (`pilot-v1.0`) | todo |
 
 ## M4–M13 (post-pilot)

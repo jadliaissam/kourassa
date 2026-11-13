@@ -1062,6 +1062,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
   - `scripts/loadtest/quiz`: 300 students autosaving every 10 s for 20 min with a shared deadline; measure, fix, record.
   - `docs/ops/exam-day.md`: what to do if the server fails mid-exam (paper fallback, window extension, restore). Documented only; the risk is accepted.
 - Accept: no lost answers, auto-submit complete within 5 s, results recorded.
+- **Done locally 2026-11-13** (rule 11). `scripts/loadtest/quiz` (`make loadtest-quiz`; `-class` runs it in an existing class), `docs/ops/exam-day.md`, results `docs/perf/quiz.md`. 300 students × 20 min on the dev server: 35,454 saves, 0 errors, 0 lost answers, save p95 19 ms, every attempt submitted at its deadline and scored. Deviation: the time to score 300 attempts at the deadline was not measured in a 20-minute run (the tool's first version could not time it with an extended student; the owner stopped the isolated rerun); 30 students: 0.17 s; M3-T09's test: 300 in about 1 s. The owner's report of a frozen countdown on the live panel was fixed on its own (merged before). Self-check of the acceptance list (tooling and docs; no reviewer, rule 1).
 
 **M3-T21 ★ M3 release (`pilot-v1.0`)** · Depends: all of M3
 - Scope: admin home quiz counters, full Playwright suite, Lighthouse report, release note, tag.
