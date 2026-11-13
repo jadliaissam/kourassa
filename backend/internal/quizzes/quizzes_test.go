@@ -718,3 +718,37 @@ func TestScoreRounding(t *testing.T) {
 		t.Errorf("change the rounding of a closed quiz: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// TestManualQuestionsRefused (M5-T01a): an essay or a code question of the
+// bank cannot join a quiz until its grading comes (M5-T01b); the quiz is
+// left as it was.
+func TestManualQuestionsRefused(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	ctx := context.Background()
+	class, _, qs := f.setup(t)
+	var course uuid.UUID
+	if err := f.owner.QueryRow(ctx, `SELECT course_id FROM questions WHERE id = $1`, qs[0]).Scan(&course); err != nil {
+		t.Fatal(err)
+	}
+	essay, code := db.NewID(), db.NewID()
+	if _, err := f.owner.Exec(ctx, `INSERT INTO questions (id, course_id, owner_id, kind, prompt_md, data, answer_key) VALUES
+		($1, $3, $4, 'essay', 'Discutez.', '{"max_words":200}', '{}'), ($2, $3, $4, 'code', 'Écrivez tri().', '{"language":"python"}', '{}')`, essay, code, course, w.A.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
+	root := "/app/classes/" + class.String() + "/quizzes"
+	z := quiz(t, f.do("POST", root, `{"title":"Q"}`, w.ProfA))
+	one := root + "/" + z.ID.String()
+	if rec := f.do("PUT", one+"/items", fmt.Sprintf(`{"items":[{"question_id":%q,"points":1}]}`, qs[0]), w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("a true/false question: %d %s", rec.Code, rec.Body)
+	}
+	for name, id := range map[string]uuid.UUID{"essay": essay, "code": code} {
+		rec := f.do("PUT", one+"/items", fmt.Sprintf(`{"items":[{"question_id":%q,"points":1},{"question_id":%q,"points":2}]}`, qs[0], id), w.ProfA)
+		if rec.Code != http.StatusConflict || errCode(rec) != "manual_question" {
+			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	if got := quiz(t, f.do("GET", one, "", w.ProfA)); len(got.Items) != 1 || got.Items[0].QuestionID != qs[0] {
+		t.Errorf("the quiz changed: %+v", got.Items)
+	}
+}

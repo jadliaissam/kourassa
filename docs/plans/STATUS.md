@@ -158,9 +158,10 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 ## M5 — Open answers + rubrics (`v1.2`; plan `docs/plans/M5.md`, approved 2026-11-13 under the owner's delegation; started at the owner's word while M4-T09c/T09d finish)
 | ID | Task | Status |
 |---|---|---|
-| M5-T01 | Essay + code question types | split into T01a, T01b (rule 2) |
-| M5-T01a | Essay and code in the bank and the attempt | doing |
-| M5-T01b | Manual grading of an answer; pending until graded | todo |
+| M5-T01 | Essay + code question types | split into T01a, T01b, T01c (rule 2) |
+| M5-T01a | Essay and code in the bank | done locally 2026-11-13 (rule 11; not deployed) |
+| M5-T01b | Essay and code answered in an attempt; pending until graded | todo |
+| M5-T01c | Manual grading of an answer | todo |
 | M5-T02 | File-submission assignments | todo |
 | M5-T03 | Rubrics | todo |
 | M5-T04 | Speed grading | todo |

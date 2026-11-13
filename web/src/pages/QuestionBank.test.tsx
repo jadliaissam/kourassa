@@ -27,6 +27,9 @@ function backend(seed: Question[] = [], initialUses: QuestionUse[] = []) {
     tolerance: b.tolerance ?? 0,
     accepted: b.accepted ?? [],
     distractors: b.distractors ?? [],
+    max_words: b.max_words ?? 0,
+    language: b.language ?? '',
+    guidance: b.guidance ?? '',
     retired_at: null,
     points: b.points,
     tags: b.tags,
@@ -104,6 +107,9 @@ const SINGLE: Question = {
   tolerance: 0,
   accepted: [],
   distractors: [],
+  max_words: 0,
+  language: '',
+  guidance: '',
   retired_at: null,
   points: 2,
   tags: ['Tris'],
@@ -337,6 +343,49 @@ test('numeric and short-text questions (M3-T02): the number with its tolerance, 
   fireEvent.click(screen.getByTestId('question-save'))
   expect(await screen.findByText('Question enregistrée.')).toBeInTheDocument()
   expect(body(calls('PUT /app/courses/c1/questions/q2')[0]).accepted).toEqual(['الرباط'])
+})
+
+test('essay and code questions (M5-T01a): a word limit, a language, the grading notes', async () => {
+  const { calls } = backend()
+  const { container } = renderApp('/workspace/org-a/courses/c1/questions/new')
+  fireEvent.change(await screen.findByTestId('question-kind'), { target: { value: 'essay' } })
+  fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'Comparez le tri fusion et le tri rapide.' } })
+  expect(screen.getByTestId('question-manual-hint')).toHaveTextContent('vous la corrigez à la main')
+  fireEvent.change(screen.getByTestId('question-max-words'), { target: { value: '9000' } })
+  fireEvent.click(screen.getByTestId('question-save'))
+  expect(screen.getByTestId('question-save-error')).toHaveTextContent('nombre de mots maximum')
+  fireEvent.change(screen.getByTestId('question-max-words'), { target: { value: '300' } })
+  fireEvent.change(screen.getByTestId('question-guidance'), { target: { value: ' Stabilité, mémoire. ' } })
+  expect(screen.getByTestId('question-guidance-hint')).toHaveTextContent('jamais par les étudiants')
+  expect(screen.queryByTestId('question-language')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  fireEvent.click(screen.getByTestId('question-save'))
+  await screen.findByTestId('bank-q-q1')
+  expect(body(calls('POST /app/courses/c1/questions')[0])).toEqual({
+    kind: 'essay', prompt_md: 'Comparez le tri fusion et le tri rapide.', max_words: 300, guidance: 'Stabilité, mémoire.', points: 1, tags: [],
+  })
+  expect(screen.getByTestId('bank-q-q1-kind')).toHaveTextContent('Rédaction')
+
+  fireEvent.click(screen.getByTestId('bank-new'))
+  fireEvent.change(await screen.findByTestId('question-kind'), { target: { value: 'code' } })
+  fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'Écrivez tri(t).' } })
+  const language = screen.getByTestId('question-language') as HTMLSelectElement
+  expect(language).toHaveValue('python')
+  expect(Array.from(language.options).at(-1)).toHaveTextContent('Texte brut')
+  fireEvent.change(language, { target: { value: 'sql' } })
+  expect(screen.queryByTestId('question-max-words')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('question-save'))
+  await screen.findByTestId('bank-q-q2')
+  expect(body(calls('POST /app/courses/c1/questions')[1])).toEqual({ kind: 'code', prompt_md: 'Écrivez tri(t).', language: 'sql', guidance: '', points: 1, tags: [] })
+
+  // Edited: the stored language and notes fill the form.
+  fireEvent.click(screen.getByTestId('bank-q-q2-open'))
+  expect(await screen.findByTestId('question-language')).toHaveValue('sql')
+  fireEvent.change(screen.getByTestId('question-guidance'), { target: { value: 'Une jointure.' } })
+  fireEvent.click(screen.getByTestId('question-save'))
+  expect(await screen.findByText('Question enregistrée.')).toBeInTheDocument()
+  expect(body(calls('PUT /app/courses/c1/questions/q2')[0])).toEqual({ prompt_md: 'Écrivez tri(t).', language: 'sql', guidance: 'Une jointure.', points: 1, tags: [] })
 })
 
 test('a word-bag question (M3-T03): blanks written [[mot]], distractors, and the student preview answered by tapping', async () => {

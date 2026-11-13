@@ -439,7 +439,7 @@ const workspaceCoursesListRoute = createRoute({
 })
 
 // tab=questions is the question bank (M3-T01), with its tag and kind filters.
-const QUESTION_KINDS: QuestionKind[] = ['single', 'multiple', 'true_false', 'numeric', 'short_text', 'word_bag']
+const QUESTION_KINDS: QuestionKind[] = ['single', 'multiple', 'true_false', 'numeric', 'short_text', 'word_bag', 'essay', 'code']
 const workspaceCourseRoute = createRoute({
   getParentRoute: () => workspaceCoursesRoute,
   path: '$courseId',

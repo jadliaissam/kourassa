@@ -66,12 +66,16 @@ type Question struct {
 	Tolerance float64  `json:"tolerance"`
 	Accepted  []string `json:"accepted"`
 	// Distractors: word_bag (its right words are in PromptMD, as [[word]]).
-	Distractors []string   `json:"distractors"`
-	Points      float64    `json:"points"`
-	Tags        []string   `json:"tags"`
-	RetiredAt   *time.Time `json:"retired_at"`
-	CreatedAt   time.Time  `json:"created_at"`
-	UpdatedAt   time.Time  `json:"updated_at"`
+	Distractors []string `json:"distractors"`
+	// MaxWords (essay), Language (code), Guidance (both; M5-T01a).
+	MaxWords  int        `json:"max_words"`
+	Language  string     `json:"language"`
+	Guidance  string     `json:"guidance"`
+	Points    float64    `json:"points"`
+	Tags      []string   `json:"tags"`
+	RetiredAt *time.Time `json:"retired_at"`
+	CreatedAt time.Time  `json:"created_at"`
+	UpdatedAt time.Time  `json:"updated_at"`
 	// CopiedFrom: the course a copy came from (M3-T12), while its source
 	// question is still there; null otherwise.
 	CopiedFrom *CopySource `json:"copied_from"`
@@ -144,7 +148,7 @@ func questionView(x dbq.Question) (Question, error) {
 		return Question{}, err
 	}
 	v := Question{ID: x.ID, Kind: x.Kind, PromptMD: x.PromptMd, Choices: make([]QuestionChoice, 0, len(d.Choices)), PartialCredit: d.PartialCredit,
-		Value: k.Value, Number: k.Number, Tolerance: k.Tolerance, Accepted: tagsOf(k.Accepted), Points: pointsOf(x.DefaultPoints), Tags: tagsOf(x.Tags), RetiredAt: x.RetiredAt, CreatedAt: x.CreatedAt, UpdatedAt: x.UpdatedAt}
+		Value: k.Value, Number: k.Number, Tolerance: k.Tolerance, Accepted: tagsOf(k.Accepted), MaxWords: d.MaxWords, Language: d.Language, Guidance: k.Guidance, Points: pointsOf(x.DefaultPoints), Tags: tagsOf(x.Tags), RetiredAt: x.RetiredAt, CreatedAt: x.CreatedAt, UpdatedAt: x.UpdatedAt}
 	for _, c := range d.Choices {
 		v.Choices = append(v.Choices, QuestionChoice{ID: c.ID, Text: c.Text, Correct: slices.Contains(k.Correct, c.ID)})
 	}
@@ -257,7 +261,7 @@ func (s *Service) listQuestions(w http.ResponseWriter, r *http.Request, a auth.A
 	}
 	if k := qs.Get("kind"); k != "" {
 		if !slices.Contains(questions.Kinds, k) {
-			return httpx.BadRequest("invalid_kind", "kind is single, multiple, true_false, numeric, short_text or word_bag")
+			return httpx.BadRequest("invalid_kind", "kind is single, multiple, true_false, numeric, short_text, word_bag, essay or code")
 		}
 		p.Kind = &k
 	}

@@ -40,7 +40,7 @@ The class's course is fixed once the class has a quiz (ROADMAP issue 18): `PUT /
 | `PUT …/{qid}/extensions/{memberId}` `{minutes}` | An active member of the class; `0` removes it. Until the quiz is closed; then only a longer one, for a student whose attempt still runs (M3-T11). |
 | `DELETE …/{qid}` | `204`, a draft or a scheduled quiz. |
 
-Errors: `400 invalid_title`, `invalid_window`, `invalid_time_limit`, `invalid_attempts`, `invalid_scoring_policy`, `invalid_navigation`, `invalid_rounding`, `invalid_category`, `invalid_items`, `invalid_points`, `too_many_items`, `invalid_extension`; `409 too_many`, `no_questions`, `quiz_locked`, `already_published`, `not_open`, `class_read_only`; another professor's class `404`; students and the admin `403`; an impersonation reads only.
+Errors: `400 invalid_title`, `invalid_window`, `invalid_time_limit`, `invalid_attempts`, `invalid_scoring_policy`, `invalid_navigation`, `invalid_rounding`, `invalid_category`, `invalid_items`, `invalid_points`, `too_many_items`, `invalid_extension`; `409 too_many`, `no_questions`, `manual_question` (an essay or a code question, until M5-T01b: `docs/specs/questions.md`), `quiz_locked`, `already_published`, `not_open`, `class_read_only`; another professor's class `404`; students and the admin `403`; an impersonation reads only.
 
 Audit (org-scoped, IDs and numbers only): `quiz.created`, `quiz.updated` (changed: title, category, window, rules), `quiz.items_set` (count), `quiz.publish`, `quiz.unpublish`, `quiz.close`, `quiz.extension_set` (member, minutes), `quiz.deleted`.
 

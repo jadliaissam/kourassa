@@ -4,7 +4,7 @@ Code: `backend/internal/questions` (types, checks, grading: pure), `backend/inte
 
 ## Data
 - `questions(id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, created_at, updated_at)`: one bank per course, professor-owned like the course (no `org_id`).
-- `kind`: `single`, `multiple`, `true_false` (M3-T01), `numeric`, `short_text` (M3-T02, migration `00045`). `word_bag` (M3-T03, migration `00046`).
+- `kind`: `single`, `multiple`, `true_false` (M3-T01), `numeric`, `short_text` (M3-T02, migration `00045`). `word_bag` (M3-T03, migration `00046`). `essay`, `code` (M5-T01a, migration `00071`: graded by the professor, below).
 - `prompt_md`: Markdown, 1–20,000 characters, rendered in the browser (`docs/specs/markdown.md`). It may show the course's images (`/app/files/{id}`).
 - `data` (jsonb) is what a student may see; `answer_key` (jsonb) is what only the professor and the grader see. They are separate columns so that a student read can never select the key by accident.
 
@@ -17,6 +17,8 @@ Code: `backend/internal/questions` (types, checks, grading: pure), `backend/inte
 | `short_text` | `{}` | `{"accepted": ["…", …]}` (1 to 10) |
 
 | `word_bag` | `{"blanks": n, "words": [{"id", "text"}]}` | `{"blanks": [word id, …]}` |
+| `essay` | `{"max_words": n}` (left out: no limit) | `{"guidance": "…"}` (left out: none) |
+| `code` | `{"language": "python"…}` | `{"guidance": "…"}` |
 
 - **Numeric:** the number is at most 1e12 in size with six decimals at most; so is the tolerance, which is 0 or more.
 - **Short text:** 1 to 10 accepted answers, each 1–200 characters on one line, stored as typed (spaces trimmed and collapsed). Two that compare equal once normalized are one: the first is kept.
@@ -30,6 +32,14 @@ Code: `backend/internal/questions` (types, checks, grading: pure), `backend/inte
 - **Owner RLS** (`app_enable_owner_rls`). `kourassa_app` has `SELECT, INSERT, DELETE` and `UPDATE (prompt_md, data, answer_key, default_points, tags, updated_at)`: no owner, course or kind change.
 - `copied_from`: the **origin** of a question copied by a quiz import (M3-T12; no FK, the origin may go): the question it was first copied from, never an intermediate copy. The list and a question's page give `copied_from: {course_id, course_title}`, the origin's course, while the origin is there (else `null`; the list joins it in its one query); the web bank shows "Copiée de « cours »". An import reuses a copy instead of copying again (`docs/specs/quizzes.md`, "Quiz import").
 - No student route reads this table. Students will meet questions only through an attempt's snapshot (M3-T06).
+
+## Essay and code (M5-T01a)
+- Answered with a text typed in the editor and **graded by the professor**, never by `Grade` (`questions.Manual`; `Grade` gives 0). **Code is never executed**: its `language` only picks the highlighting.
+- `max_words` (essay): 0 (none) to 5,000; a code question has none (`400 invalid_max_words`). `language` (code): one of `questions.Languages` (python, java, c, cpp, csharp, javascript, typescript, php, sql, bash, go, rust, kotlin, r, matlab, haskell, ocaml, prolog, plaintext; `400 invalid_language`); an essay has none. `guidance`: the professor's grading notes (a model answer, what to look for), multiline, at most 5,000 characters (`400 invalid_guidance`), line ends normalized and trimmed; in the key, so never sent to a student (an attempt's snapshot keeps it with the key).
+- The API's question adds `max_words`, `language`, `guidance` (0 and "" for the other kinds); the body takes them.
+- **Not in quizzes yet:** `PUT …/quizzes/{qid}/items` naming one is `409 manual_question` (M5-T01b brings their answering and grading); the quiz builder's picker lists them with "Pas encore dans les quiz" and no add button.
+- **Web:** the form's "Rédaction" and "Code" types: the word limit (essay) or the language (code), and "Notes de correction" ("visibles par vous seul"). fr and ar.
+- Tests: `internal/questions/questions_test.go` (`TestBuildManual`), `internal/courses/courses_test.go` (`TestManualQuestionKinds`), `internal/quizzes/quizzes_test.go` (`TestManualQuestionsRefused`); web `QuestionBank.test.tsx` (essay and code), `QuizBuilder.test.tsx` (the picker).
 
 ## Retiring (M3-T05a)
 - A question a quiz uses cannot be deleted (`409 question_in_use`): the quiz rests on it. A professor can **retire** it instead (`questions.retired_at`, migration `00049`): it leaves the bank's list and the quiz builder's picker, the quizzes that use it keep it (a retired question stays in a quiz that has it and joins no other), and it can be restored. Retired questions do not count toward the bank's 2,000; the bank holds 10,000 at most in all.
@@ -81,7 +91,7 @@ Known limit: two seats for the same hamza are two spellings (`مسؤول` and `�
 | `PUT /app/courses/{id}/questions/{qid}` (same body, `choices[].id` for kept choices) | `200 {question}`; the kind stays (`400 invalid_kind`). |
 | `DELETE /app/courses/{id}/questions/{qid}` | `204`. |
 
-Errors: `400 invalid_kind`, `invalid_prompt`, `invalid_choices`, `duplicate_choices`, `invalid_answer`, `invalid_tolerance`, `invalid_blanks`, `invalid_distractors`, `invalid_points`, `invalid_tags`, `bad_cursor`, `bad_limit`; `409 too_many`; another owner's course or question `404`. The admin and students get `403`; an impersonation reads and is refused writes.
+Errors: `400 invalid_kind`, `invalid_prompt`, `invalid_choices`, `duplicate_choices`, `invalid_answer`, `invalid_tolerance`, `invalid_blanks`, `invalid_distractors`, `invalid_max_words`, `invalid_language`, `invalid_guidance`, `invalid_points`, `invalid_tags`, `bad_cursor`, `bad_limit`; `409 too_many`; another owner's course or question `404`. The admin and students get `403`; an impersonation reads and is refused writes.
 
 Audit (IDs only, never the text): `course.question_created` (question, kind), `course.question_updated`, `course.question_deleted`.
 
