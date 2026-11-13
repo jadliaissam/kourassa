@@ -4,7 +4,7 @@ package labs
 // with text and files (any type, under 10 MB each, at most MaxAnswerFiles);
 // each save that changes something is a new revision, and the latest is the
 // answer. Saves are taken while the lab is open and before its due date,
-// on the server's clock. The professor reads every submission and its
+// on the server's clock, or while the student's reopen runs (M4-T06). The professor reads every submission and its
 // revisions; each new revision is pushed to the owner's grid (M4-T04).
 // Spec: docs/specs/labs.md (Submissions).
 
@@ -82,7 +82,9 @@ func answers(r *http.Request, q *dbq.Queries, org, lab, member uuid.UUID) (map[u
 // answer (another device saved meanwhile). Each file is a lab_submission
 // file the student uploaded, in the bucket. Nothing changed: no revision.
 // 404 for a lab the student does not see; 409 lab_closed once closed or
-// past its due date (the server's clock).
+// past its due date (the server's clock), unless reopened for the student
+// until a later instant (M4-T06), which also lifts a live lab's presence
+// rule.
 func (s *Service) save(w http.ResponseWriter, r *http.Request) error {
 	a, _ := auth.ActorFrom(r.Context())
 	if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Update); err != nil {
@@ -174,16 +176,22 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request) error {
 		} else if err != nil {
 			return err
 		}
-		if _, err := q.MyLab(ctx, dbq.MyLabParams{ID: lid, ClassID: cid, OrgID: a.ActiveOrgID, AccountID: a.AccountID}); errors.Is(err, pgx.ErrNoRows) {
+		// The lab as the student sees it, with their reopen (M4-T06) while
+		// it runs on the same clock as the due date.
+		now := s.now()
+		mine, err := q.MyLab(ctx, dbq.MyLabParams{ID: lid, ClassID: cid, OrgID: a.ActiveOrgID, AccountID: a.AccountID, Now: now})
+		if errors.Is(err, pgx.ErrNoRows) {
 			return httpx.NotFound("not_found")
 		} else if err != nil {
 			return err
 		}
+		reopened := mine.ExtensionUntil != nil
 		// An archived class or org, or an owner no longer active: read only.
 		if reason := classes.ReadOnlyReason(dbq.Class{ArchivedAt: lab.ClassArchivedAt}, dbq.Org{ArchivedAt: lab.OrgArchivedAt}, lab.OwnerStatus); reason != "" {
 			return classes.ErrReadOnly(reason)
 		}
-		if lab.State != Open || (lab.ClosesAt != nil && !lab.ClosesAt.After(s.now())) {
+		// Open and before its due date, or reopened for this student.
+		if !reopened && (lab.State != Open || (lab.ClosesAt != nil && !lab.ClosesAt.After(now))) {
 			return httpx.Conflict("lab_closed", "the lab is closed")
 		}
 		ex, err := q.LabExerciseOf(ctx, dbq.LabExerciseOfParams{ID: eid, LabID: lid, OrgID: a.ActiveOrgID})
@@ -194,8 +202,9 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		// A live lab: only a student checked in, marked present or late in
-		// its session answers (M4-T03).
-		if lab.Kind == Live && lab.SessionID != nil {
+		// its session answers (M4-T03), or one it was reopened for (an
+		// excused absence, M4-T06).
+		if lab.Kind == Live && lab.SessionID != nil && !reopened {
 			if ok, err := isPresent(ctx, q, a.ActiveOrgID, *lab.SessionID, member); err != nil {
 				return err
 			} else if !ok {
@@ -343,13 +352,24 @@ type SubmissionSummary struct {
 type GridStudent struct {
 	MemberID uuid.UUID `json:"member_id"`
 	Name     string    `json:"name"`
+	// ExtensionUntil is the lab's reopen for this student (M4-T06), past
+	// or not; null: none.
+	ExtensionUntil *time.Time `json:"extension_until"`
+}
+
+// GridExtension is a lab's reopen for a student (M4-T06), listed or not
+// (a member no longer in the grid's rows keeps it until removed).
+type GridExtension struct {
+	MemberID uuid.UUID `json:"member_id"`
+	Name     string    `json:"name"`
+	Until    time.Time `json:"until"`
 }
 
 // submissions answers GET /app/classes/{id}/labs/{lid}/submissions:
-// {students, submissions}: the students expected to answer (the class's
+// {students, submissions, extensions}: the students expected to answer (the class's
 // active members; a live lab's session group only, when it has one; M4-T04)
-// and every answer of the lab with its student (the class's owner; another
-// professor's class 404).
+// and every answer of the lab with its student, and every reopen (M4-T06)
+// with its student (the class's owner; another professor's class 404).
 func (s *Service) submissions(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	c, err := class(r, a, q, false)
 	if err != nil {
@@ -370,16 +390,24 @@ func (s *Service) submissions(w http.ResponseWriter, r *http.Request, a auth.Act
 	if err != nil {
 		return err
 	}
+	exts, err := q.LabExtensions(r.Context(), dbq.LabExtensionsParams{LabID: lid, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
+	reopens := make([]GridExtension, 0, len(exts))
+	for _, x := range exts {
+		reopens = append(reopens, GridExtension{x.MemberID, x.Name, x.Until})
+	}
 	who := make([]GridStudent, 0, len(students))
 	for _, x := range students {
-		who = append(who, GridStudent{x.MemberID, x.Name})
+		who = append(who, GridStudent{x.MemberID, x.Name, x.ExtensionUntil})
 	}
 	out := make([]SubmissionSummary, 0, len(rows))
 	for _, x := range rows {
 		out = append(out, SubmissionSummary{x.ID, x.ExerciseID, x.MemberID, x.Name, x.Rev, x.Files, x.UpdatedAt, markView(x.FeedbackStatus, x.FeedbackRev)})
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string]any{"students": who, "submissions": out})
+	return httpx.JSON(w, http.StatusOK, map[string]any{"students": who, "submissions": out, "extensions": reopens})
 }
 
 // Revision is one save of an answer.

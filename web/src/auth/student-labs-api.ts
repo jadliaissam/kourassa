@@ -16,6 +16,8 @@ export interface MyLabSummary {
   opens_at: string | null
   closes_at: string | null
   exercises: number
+  /** The lab reopened for this student until then (M4-T06), while it runs; null or absent: none. */
+  extension_until?: string | null
 }
 
 /** A student's latest answer to an exercise (M4-T02b). */
@@ -50,6 +52,8 @@ export interface MyLab {
   closes_at: string | null
   files: LabFile[]
   exercises: MyLabExercise[]
+  /** Reopened for this student until then (M4-T06), while it runs: they answer, closed or not, present or not. Null or absent: none. */
+  extension_until?: string | null
   server_time: string
 }
 
@@ -112,3 +116,13 @@ const offFeedback = events.on('lab.feedback', (event, queryClient) => {
   void queryClient.invalidateQueries({ queryKey: e?.class_id && e.lab_id ? ['me', 'lab', e.class_id, e.lab_id] : ['me', 'lab'] })
 })
 import.meta.hot?.dispose(offFeedback)
+
+// Live (M4-T06): the professor reopened a lab for the student (or removed
+// it): a stored event on their user: topic ({class_id, lab_id, until}); the
+// lab and the class's list are read again.
+const offExtension = events.on('lab.extension', (event, queryClient) => {
+  const e = event.data as { class_id?: string; lab_id?: string } | undefined
+  void queryClient.invalidateQueries({ queryKey: e?.class_id && e.lab_id ? ['me', 'lab', e.class_id, e.lab_id] : ['me', 'lab'] })
+  void queryClient.invalidateQueries({ queryKey: e?.class_id ? myLabsKey(e.class_id) : ['me', 'labs'] })
+})
+import.meta.hot?.dispose(offExtension)

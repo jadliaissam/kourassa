@@ -324,6 +324,24 @@ func (q *Queries) DeleteLabExercise(ctx context.Context, arg DeleteLabExercisePa
 	return result.RowsAffected(), nil
 }
 
+const deleteLabExtension = `-- name: DeleteLabExtension :execrows
+DELETE FROM lab_extensions WHERE lab_id = $1 AND member_id = $2 AND org_id = $3
+`
+
+type DeleteLabExtensionParams struct {
+	LabID    uuid.UUID
+	MemberID uuid.UUID
+	OrgID    uuid.UUID
+}
+
+func (q *Queries) DeleteLabExtension(ctx context.Context, arg DeleteLabExtensionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteLabExtension, arg.LabID, arg.MemberID, arg.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteLabFeedback = `-- name: DeleteLabFeedback :execrows
 DELETE FROM lab_feedback WHERE submission_id = $1 AND org_id = $2
 `
@@ -428,6 +446,35 @@ func (q *Queries) GetLab(ctx context.Context, arg GetLabParams) (GetLabRow, erro
 		&i.SessionStatus,
 		&i.SessionAt,
 	)
+	return i, err
+}
+
+const getLabExtension = `-- name: GetLabExtension :one
+SELECT x.until, m.account_id, (m.status = 'active' AND acc.status <> 'disabled')::boolean AS notify
+FROM lab_extensions x
+JOIN class_members m ON m.id = x.member_id AND m.org_id = x.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE x.lab_id = $1 AND x.member_id = $2 AND x.org_id = $3
+`
+
+type GetLabExtensionParams struct {
+	LabID    uuid.UUID
+	MemberID uuid.UUID
+	OrgID    uuid.UUID
+}
+
+type GetLabExtensionRow struct {
+	Until     time.Time
+	AccountID uuid.UUID
+	Notify    bool
+}
+
+// A member's reopen of a lab, with their account and whether they are told
+// (an active member of an account not disabled).
+func (q *Queries) GetLabExtension(ctx context.Context, arg GetLabExtensionParams) (GetLabExtensionRow, error) {
+	row := q.db.QueryRow(ctx, getLabExtension, arg.LabID, arg.MemberID, arg.OrgID)
+	var i GetLabExtensionRow
+	err := row.Scan(&i.Until, &i.AccountID, &i.Notify)
 	return i, err
 }
 
@@ -541,6 +588,85 @@ func (q *Queries) LabExerciseOf(ctx context.Context, arg LabExerciseOfParams) (L
 	return i, err
 }
 
+const labExtensionMember = `-- name: LabExtensionMember :one
+
+SELECT m.account_id, (acc.status <> 'disabled')::boolean AS notify
+FROM labs l
+JOIN class_members m ON m.id = $1 AND m.class_id = l.class_id AND m.org_id = l.org_id AND m.status = 'active'
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = l.org_id
+WHERE l.id = $2 AND l.org_id = $3
+  AND (s.group_id IS NULL OR EXISTS (
+    SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id))
+`
+
+type LabExtensionMemberParams struct {
+	MemberID uuid.UUID
+	LabID    uuid.UUID
+	OrgID    uuid.UUID
+}
+
+type LabExtensionMemberRow struct {
+	AccountID uuid.UUID
+	Notify    bool
+}
+
+// Per-student reopen (M4-T06).
+// A student the lab may be reopened for: an active member of the lab's
+// class (of the session's group, for a live lab whose session has one: who
+// sees the lab), with their account and whether they are told (an account
+// not disabled).
+func (q *Queries) LabExtensionMember(ctx context.Context, arg LabExtensionMemberParams) (LabExtensionMemberRow, error) {
+	row := q.db.QueryRow(ctx, labExtensionMember, arg.MemberID, arg.LabID, arg.OrgID)
+	var i LabExtensionMemberRow
+	err := row.Scan(&i.AccountID, &i.Notify)
+	return i, err
+}
+
+const labExtensions = `-- name: LabExtensions :many
+SELECT x.member_id, acc.display_name AS name, x.until
+FROM lab_extensions x
+JOIN class_members m ON m.id = x.member_id AND m.org_id = x.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE x.lab_id = $1 AND x.org_id = $2
+ORDER BY lower(acc.display_name), x.member_id
+LIMIT 2000
+`
+
+type LabExtensionsParams struct {
+	LabID uuid.UUID
+	OrgID uuid.UUID
+}
+
+type LabExtensionsRow struct {
+	MemberID uuid.UUID
+	Name     string
+	Until    time.Time
+}
+
+// Every reopen of a lab with its student (M4-T06), also of a member the
+// grid no longer lists (left the class or the group), so the professor
+// still sees and removes it.
+func (q *Queries) LabExtensions(ctx context.Context, arg LabExtensionsParams) ([]LabExtensionsRow, error) {
+	rows, err := q.db.Query(ctx, labExtensions, arg.LabID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LabExtensionsRow
+	for rows.Next() {
+		var i LabExtensionsRow
+		if err := rows.Scan(&i.MemberID, &i.Name, &i.Until); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const labFileStudentReader = `-- name: LabFileStudentReader :one
 SELECT EXISTS (
   SELECT 1 FROM labs l
@@ -623,11 +749,12 @@ func (q *Queries) LabSession(ctx context.Context, arg LabSessionParams) (string,
 }
 
 const labStudents = `-- name: LabStudents :many
-SELECT m.id AS member_id, acc.display_name AS name
+SELECT m.id AS member_id, acc.display_name AS name, x.until AS extension_until
 FROM labs l
 JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.status = 'active'
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
 LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = l.org_id
+LEFT JOIN lab_extensions x ON x.lab_id = l.id AND x.member_id = m.id AND x.org_id = l.org_id
 WHERE l.id = $1 AND l.org_id = $2
   AND (s.group_id IS NULL OR EXISTS (
     SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = s.group_id))
@@ -641,12 +768,14 @@ type LabStudentsParams struct {
 }
 
 type LabStudentsRow struct {
-	MemberID uuid.UUID
-	Name     string
+	MemberID       uuid.UUID
+	Name           string
+	ExtensionUntil *time.Time
 }
 
 // The grid's rows: the class's active students, only the session's group
 // for a live lab whose session has one (who may answer).
+// With each one's reopen (M4-T06; null: none), even past its date.
 func (q *Queries) LabStudents(ctx context.Context, arg LabStudentsParams) ([]LabStudentsRow, error) {
 	rows, err := q.db.Query(ctx, labStudents, arg.LabID, arg.OrgID)
 	if err != nil {
@@ -656,7 +785,7 @@ func (q *Queries) LabStudents(ctx context.Context, arg LabStudentsParams) ([]Lab
 	var items []LabStudentsRow
 	for rows.Next() {
 		var i LabStudentsRow
-		if err := rows.Scan(&i.MemberID, &i.Name); err != nil {
+		if err := rows.Scan(&i.MemberID, &i.Name, &i.ExtensionUntil); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1033,10 +1162,12 @@ func (q *Queries) MyActiveMember(ctx context.Context, arg MyActiveMemberParams) 
 }
 
 const myLab = `-- name: MyLab :one
-SELECT l.id, l.kind, l.session_id, l.title, l.body_md, l.state, l.opens_at, l.closes_at, m.id AS member_id
+SELECT l.id, l.kind, l.session_id, l.title, l.body_md, l.state, l.opens_at, l.closes_at, m.id AS member_id,
+       x.until AS extension_until
 FROM labs l
 JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.account_id = $1 AND m.status = 'active'
-WHERE l.id = $2 AND l.class_id = $3 AND l.org_id = $4 AND l.state <> 'draft'
+LEFT JOIN lab_extensions x ON x.lab_id = l.id AND x.member_id = m.id AND x.org_id = l.org_id AND x.until > $2::timestamptz
+WHERE l.id = $3 AND l.class_id = $4 AND l.org_id = $5 AND l.state <> 'draft'
   AND (l.kind = 'normal' AND (l.opens_at IS NULL OR l.opens_at <= now())
     OR l.kind = 'live' AND EXISTS (
         SELECT 1 FROM attendance_sessions s WHERE s.id = l.session_id AND s.org_id = l.org_id AND s.status <> 'planned'
@@ -1045,26 +1176,30 @@ WHERE l.id = $2 AND l.class_id = $3 AND l.org_id = $4 AND l.state <> 'draft'
 
 type MyLabParams struct {
 	AccountID uuid.UUID
+	Now       time.Time
 	ID        uuid.UUID
 	ClassID   uuid.UUID
 	OrgID     uuid.UUID
 }
 
 type MyLabRow struct {
-	ID        uuid.UUID
-	Kind      string
-	SessionID *uuid.UUID
-	Title     string
-	BodyMd    string
-	State     string
-	OpensAt   *time.Time
-	ClosesAt  *time.Time
-	MemberID  uuid.UUID
+	ID             uuid.UUID
+	Kind           string
+	SessionID      *uuid.UUID
+	Title          string
+	BodyMd         string
+	State          string
+	OpensAt        *time.Time
+	ClosesAt       *time.Time
+	MemberID       uuid.UUID
+	ExtensionUntil *time.Time
 }
 
+// With the student's reopen (M4-T06) while it runs (null otherwise).
 func (q *Queries) MyLab(ctx context.Context, arg MyLabParams) (MyLabRow, error) {
 	row := q.db.QueryRow(ctx, myLab,
 		arg.AccountID,
+		arg.Now,
 		arg.ID,
 		arg.ClassID,
 		arg.OrgID,
@@ -1080,18 +1215,39 @@ func (q *Queries) MyLab(ctx context.Context, arg MyLabParams) (MyLabRow, error) 
 		&i.OpensAt,
 		&i.ClosesAt,
 		&i.MemberID,
+		&i.ExtensionUntil,
 	)
 	return i, err
+}
+
+const myLabExtension = `-- name: MyLabExtension :one
+SELECT until FROM lab_extensions WHERE lab_id = $1 AND member_id = $2 AND org_id = $3
+`
+
+type MyLabExtensionParams struct {
+	LabID    uuid.UUID
+	MemberID uuid.UUID
+	OrgID    uuid.UUID
+}
+
+// The save's check: the student's reopen of the lab.
+func (q *Queries) MyLabExtension(ctx context.Context, arg MyLabExtensionParams) (time.Time, error) {
+	row := q.db.QueryRow(ctx, myLabExtension, arg.LabID, arg.MemberID, arg.OrgID)
+	var until time.Time
+	err := row.Scan(&until)
+	return until, err
 }
 
 const myLabs = `-- name: MyLabs :many
 
 SELECT l.id, l.kind, l.title, l.state, l.opens_at, l.closes_at,
        (SELECT count(*) FROM lab_exercises e WHERE e.lab_id = l.id AND e.org_id = l.org_id
-          AND (l.kind = 'normal' OR e.released_at IS NOT NULL))::integer AS exercises
+          AND (l.kind = 'normal' OR e.released_at IS NOT NULL))::integer AS exercises,
+       x.until AS extension_until
 FROM labs l
 JOIN class_members m ON m.class_id = l.class_id AND m.org_id = l.org_id AND m.account_id = $1 AND m.status = 'active'
-WHERE l.class_id = $2 AND l.org_id = $3 AND l.state <> 'draft'
+LEFT JOIN lab_extensions x ON x.lab_id = l.id AND x.member_id = m.id AND x.org_id = l.org_id AND x.until > $2::timestamptz
+WHERE l.class_id = $3 AND l.org_id = $4 AND l.state <> 'draft'
   AND (l.kind = 'normal' AND (l.opens_at IS NULL OR l.opens_at <= now())
     OR l.kind = 'live' AND EXISTS (
         SELECT 1 FROM attendance_sessions s WHERE s.id = l.session_id AND s.org_id = l.org_id AND s.status <> 'planned'
@@ -1102,18 +1258,20 @@ LIMIT 500
 
 type MyLabsParams struct {
 	AccountID uuid.UUID
+	Now       time.Time
 	ClassID   uuid.UUID
 	OrgID     uuid.UUID
 }
 
 type MyLabsRow struct {
-	ID        uuid.UUID
-	Kind      string
-	Title     string
-	State     string
-	OpensAt   *time.Time
-	ClosesAt  *time.Time
-	Exercises int32
+	ID             uuid.UUID
+	Kind           string
+	Title          string
+	State          string
+	OpensAt        *time.Time
+	ClosesAt       *time.Time
+	Exercises      int32
+	ExtensionUntil *time.Time
 }
 
 // Students (M4-T02a). A student sees a normal lab of a class they are an
@@ -1124,8 +1282,14 @@ type MyLabsRow struct {
 // active member of, not a draft; a normal lab once its opening has passed,
 // a live lab once its session has opened (of their group, when it has one).
 // A live lab's exercises count once released.
+// With the student's reopen (M4-T06) while it runs (null otherwise).
 func (q *Queries) MyLabs(ctx context.Context, arg MyLabsParams) ([]MyLabsRow, error) {
-	rows, err := q.db.Query(ctx, myLabs, arg.AccountID, arg.ClassID, arg.OrgID)
+	rows, err := q.db.Query(ctx, myLabs,
+		arg.AccountID,
+		arg.Now,
+		arg.ClassID,
+		arg.OrgID,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -1141,6 +1305,7 @@ func (q *Queries) MyLabs(ctx context.Context, arg MyLabsParams) ([]MyLabsRow, er
 			&i.OpensAt,
 			&i.ClosesAt,
 			&i.Exercises,
+			&i.ExtensionUntil,
 		); err != nil {
 			return nil, err
 		}
@@ -1439,6 +1604,33 @@ func (q *Queries) SetLabExercisePosition(ctx context.Context, arg SetLabExercise
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const setLabExtension = `-- name: SetLabExtension :exec
+INSERT INTO lab_extensions (lab_id, member_id, org_id, class_id, until, granted_by)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (lab_id, member_id) DO UPDATE SET until = EXCLUDED.until, granted_by = EXCLUDED.granted_by, updated_at = now()
+`
+
+type SetLabExtensionParams struct {
+	LabID     uuid.UUID
+	MemberID  uuid.UUID
+	OrgID     uuid.UUID
+	ClassID   uuid.UUID
+	Until     time.Time
+	GrantedBy uuid.UUID
+}
+
+func (q *Queries) SetLabExtension(ctx context.Context, arg SetLabExtensionParams) error {
+	_, err := q.db.Exec(ctx, setLabExtension,
+		arg.LabID,
+		arg.MemberID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.Until,
+		arg.GrantedBy,
+	)
+	return err
 }
 
 const setLabFeedback = `-- name: SetLabFeedback :exec

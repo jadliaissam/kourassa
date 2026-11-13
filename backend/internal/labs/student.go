@@ -5,7 +5,7 @@ package labs
 // opened, with their instructions, materials and exercises (a live lab's
 // once released); closed ones stay readable. The answers are M4-T02b. The
 // sweeper closes a normal lab at its due date; a live lab closes with its
-// session.
+// session. A student's reopen (M4-T06) shows as extension_until.
 
 import (
 	"context"
@@ -46,6 +46,9 @@ type MyLabSummary struct {
 	OpensAt   *time.Time `json:"opens_at"`
 	ClosesAt  *time.Time `json:"closes_at"`
 	Exercises int32      `json:"exercises"`
+	// ExtensionUntil is the student's reopen (M4-T06) while it runs: they
+	// answer until then although the lab is closed (null: none).
+	ExtensionUntil *time.Time `json:"extension_until"`
 }
 
 // MyExercise is an exercise as a student reads it, with their answer
@@ -67,14 +70,17 @@ type MyLab struct {
 	// Present is, for a live lab, whether the student is checked in or
 	// marked present (or late) in its session: only then they answer. Null
 	// for a normal lab.
-	Present    *bool        `json:"present"`
-	BodyMD     string       `json:"body_md"`
-	State      string       `json:"state"`
-	OpensAt    *time.Time   `json:"opens_at"`
-	ClosesAt   *time.Time   `json:"closes_at"`
-	Files      []File       `json:"files"`
-	Exercises  []MyExercise `json:"exercises"`
-	ServerTime time.Time    `json:"server_time"`
+	Present   *bool        `json:"present"`
+	BodyMD    string       `json:"body_md"`
+	State     string       `json:"state"`
+	OpensAt   *time.Time   `json:"opens_at"`
+	ClosesAt  *time.Time   `json:"closes_at"`
+	Files     []File       `json:"files"`
+	Exercises []MyExercise `json:"exercises"`
+	// ExtensionUntil is the student's reopen (M4-T06) while it runs: they
+	// answer until then, closed or past due, present or not (null: none).
+	ExtensionUntil *time.Time `json:"extension_until"`
+	ServerTime     time.Time  `json:"server_time"`
 }
 
 // myLabs answers GET /app/me/classes/{id}/labs: {labs}, the class's normal
@@ -85,13 +91,13 @@ func (s *Service) myLabs(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	if err != nil {
 		return err
 	}
-	rows, err := q.MyLabs(r.Context(), dbq.MyLabsParams{ClassID: cid, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
+	rows, err := q.MyLabs(r.Context(), dbq.MyLabsParams{ClassID: cid, OrgID: a.ActiveOrgID, AccountID: a.AccountID, Now: s.now()})
 	if err != nil {
 		return err
 	}
 	out := make([]MyLabSummary, 0, len(rows))
 	for _, x := range rows {
-		out = append(out, MyLabSummary{x.ID, x.Kind, x.Title, x.State, x.OpensAt, x.ClosesAt, x.Exercises})
+		out = append(out, MyLabSummary{x.ID, x.Kind, x.Title, x.State, x.OpensAt, x.ClosesAt, x.Exercises, x.ExtensionUntil})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string]any{"labs": out})
@@ -111,7 +117,7 @@ func (s *Service) myLab(w http.ResponseWriter, r *http.Request, a auth.Actor, q 
 	}
 	ctx := r.Context()
 	now := s.now()
-	x, err := q.MyLab(ctx, dbq.MyLabParams{ID: id, ClassID: cid, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
+	x, err := q.MyLab(ctx, dbq.MyLabParams{ID: id, ClassID: cid, OrgID: a.ActiveOrgID, AccountID: a.AccountID, Now: now})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return httpx.NotFound("not_found")
 	} else if err != nil {
@@ -155,7 +161,7 @@ func (s *Service) myLab(w http.ResponseWriter, r *http.Request, a auth.Actor, q 
 		materials = append(materials, fileView(f.ID, f.Name, f.Mime, f.Size))
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string]MyLab{"lab": {x.ID, x.Kind, x.Title, present, x.BodyMd, x.State, x.OpensAt, x.ClosesAt, materials, exercises, now}})
+	return httpx.JSON(w, http.StatusOK, map[string]MyLab{"lab": {x.ID, x.Kind, x.Title, present, x.BodyMd, x.State, x.OpensAt, x.ClosesAt, materials, exercises, x.ExtensionUntil, now}})
 }
 
 // CloseDue is the sweeper task: the open normal labs past their due date

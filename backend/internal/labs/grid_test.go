@@ -117,6 +117,7 @@ func keys(t *testing.T, m realtime.Envelope) []string {
 type gridList struct {
 	Students    []labs.GridStudent       `json:"students"`
 	Submissions []labs.SubmissionSummary `json:"submissions"`
+	Extensions  []labs.GridExtension     `json:"extensions"`
 }
 
 // TestLabGrid (M4-T04 acceptance): the grid's rows (the class's active

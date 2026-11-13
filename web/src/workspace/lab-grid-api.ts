@@ -3,11 +3,12 @@
 // read over REST (labSubmissionsQuery); the professor's socket attaches to
 // the lab's staff channel (lab.grid_watch) and each change comes ids only:
 // lab.submission_updated fills one cell, lab.exercise_released one column, lab.state_changed
-// reads the lab again, lab.feedback_set (M4-T05) sets one cell's mark. A reconnect attaches again and reads the grid again.
+// reads the lab again, lab.feedback_set (M4-T05) sets one cell's mark, lab.extension_set (M4-T06) one
+// row's reopen. A reconnect attaches again and reads the grid again.
 import type { QueryClient } from '@tanstack/react-query'
 import { events, type SocketEvent } from '../realtime/registry'
 import type { SocketClient } from '../realtime/socket'
-import { patchMark, type Lab, type LabExercise, type LabFeedbackStatus, type LabGrid, type LabSubmissionSummary } from './labs-api'
+import { patchExtension, patchMark, type Lab, type LabExercise, type LabFeedbackStatus, type LabGrid, type LabSubmissionSummary } from './labs-api'
 
 /** lab.submission_updated: a student's save made a new revision. */
 export interface SubmissionPush {
@@ -69,12 +70,14 @@ export interface GridRowData {
   name: string
   /** Answered but no longer among the students expected (left the class or the group). */
   former: boolean
+  /** The lab reopened for this student until then (M4-T06), past or not; null: none. */
+  extension: string | null
   cells: (LabSubmissionSummary | undefined)[]
 }
 
 /**
  * The grid's rows: the students in the server's order, then anyone who
- * answered and is no longer listed (by name). A cell is the submission's
+ * answered, or holds a reopen (M4-T06), and is no longer listed (by name). A cell is the submission's
  * own object, so rows rebuilt after a push compare equal (sameGridRow)
  * except the one whose cell changed.
  */
@@ -82,15 +85,23 @@ export function gridRows(grid: LabGrid, exercises: LabExercise[]): GridRowData[]
   const byCell = new Map(grid.submissions.map((s) => [`${s.member_id}|${s.exercise_id}`, s]))
   const cells = (member: string) => exercises.map((e) => byCell.get(`${member}|${e.id}`))
   const listed = new Set(grid.students.map((s) => s.member_id))
-  const rows: GridRowData[] = grid.students.map((s) => ({ member_id: s.member_id, name: s.name, former: false, cells: cells(s.member_id) }))
+  const rows: GridRowData[] = grid.students.map((s) => ({ member_id: s.member_id, name: s.name, former: false, extension: s.extension_until ?? null, cells: cells(s.member_id) }))
   const former = new Map<string, string>()
   for (const s of grid.submissions) if (!listed.has(s.member_id)) former.set(s.member_id, s.name)
-  for (const [member, name] of [...former].sort((a, b) => a[1].localeCompare(b[1]))) rows.push({ member_id: member, name, former: true, cells: cells(member) })
+  // A reopen of a student no longer listed (M4-T06) shows too: the professor removes it.
+  const reopens = new Map((grid.extensions ?? []).map((x) => [x.member_id, x.until]))
+  for (const x of grid.extensions ?? []) if (!listed.has(x.member_id)) former.set(x.member_id, x.name)
+  for (const [member, name] of [...former].sort((a, b) => a[1].localeCompare(b[1])))
+    rows.push({ member_id: member, name, former: true, extension: reopens.get(member) ?? null, cells: cells(member) })
   return rows
 }
 
 export const sameGridRow = (a: GridRowData, b: GridRowData) =>
-  a.member_id === b.member_id && a.name === b.name && a.former === b.former && a.cells.length === b.cells.length && a.cells.every((c, i) => c === b.cells[i])
+  a.member_id === b.member_id &&
+  a.name === b.name &&
+  a.former === b.former &&
+  a.extension === b.extension &&
+  a.cells.length === b.cells.length && a.cells.every((c, i) => c === b.cells[i])
 
 /** Marks an exercise released (a live lab's column), once. */
 export function releaseColumn(lab: Lab, exerciseId: string, at: string): Lab {
@@ -185,10 +196,29 @@ function onFeedback(event: SocketEvent, qc: QueryClient) {
   void qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'classes' && q.queryKey[1] === 'lab-submission' && q.queryKey[4] === e.submission_id })
 }
 
+/** lab.extension_set (M4-T06): the owner reopened the lab for a student until then (null: removed). */
+export interface ExtensionPush {
+  lab_id: string
+  member_id: string
+  until: string | null
+}
+
+function onExtension(event: SocketEvent, qc: QueryClient) {
+  const labId = labOf(event.topic)
+  const e = event.data as ExtensionPush | undefined
+  if (!labId || !e || e.lab_id !== labId) return
+  for (const q of qc.getQueryCache().findAll({ predicate: (q) => isGrid(q.queryKey, labId) })) {
+    const grid = q.state.data as LabGrid | undefined
+    if (q.state.fetchStatus === 'fetching') readAgain(qc, q.queryKey)
+    if (grid) qc.setQueryData(q.queryKey, patchExtension(grid, e.member_id, e.until))
+  }
+}
+
 const offs = [
   events.on('lab.submission_updated', onSubmission),
   events.on('lab.exercise_released', onReleased),
   events.on('lab.state_changed', onState),
   events.on('lab.feedback_set', onFeedback),
+  events.on('lab.extension_set', onExtension),
 ]
 import.meta.hot?.dispose(() => offs.forEach((off) => off()))

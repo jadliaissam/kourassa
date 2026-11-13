@@ -164,6 +164,11 @@ func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uui
 		INSERT INTO lab_revision_files (revision_id, file_id, org_id, class_id, position) SELECT r.id, $4, r.org_id, r.class_id, 0 FROM r`, class, w.A.Org.ID, aminaID, af); err != nil {
 		t.Fatal(err)
 	}
+	// A lab reopened for Amina (M4-T06).
+	if _, err := f.owner.Exec(ctx, `INSERT INTO lab_extensions (lab_id, member_id, org_id, class_id, until, granted_by)
+		SELECT l.id, $3, l.org_id, l.class_id, now() + interval '1 day', gen_random_uuid() FROM labs l WHERE l.class_id = $1 AND l.org_id = $2 LIMIT 1`, class, w.A.Org.ID, aminaID); err != nil {
+		t.Fatal(err)
+	}
 	return class, []string{jk, rk, lk, ek, ak}
 }
 
@@ -221,7 +226,7 @@ func TestClassPurge(t *testing.T) {
 	before := census(class)
 	for _, tb := range []string{"classes", "class_members", "attendance_sessions", "attendance_records", "absence_justifications", "participation_marks",
 		"member_notes", "roster_imports", "roster_entries", "assessments", "attempts", "attempt_questions", "attempt_answers", "grades", "grade_overrides", "grade_categories",
-		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "events"} {
+		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "events"} {
 		if before[tb] == 0 {
 			t.Errorf("the class holds no %s: the test proves nothing there", tb)
 		}

@@ -159,6 +159,18 @@ func TestStudentDeletion(t *testing.T) {
 			t.Fatalf("%v\n%s", err, q)
 		}
 	}
+	// Labs reopened (M4-T06) for Amina (kept with the "former" member, like
+	// her attendance) and for her pending request in another class (it goes
+	// with the request, by the cascade).
+	for _, q := range []string{
+		`INSERT INTO lab_extensions (lab_id, member_id, org_id, class_id, until, granted_by) SELECT l.id, $3, $1, $2, now() + interval '1 day', gen_random_uuid() FROM labs l WHERE l.class_id = $2 AND l.org_id = $1 AND $4::uuid IS NOT NULL AND $5::uuid IS NOT NULL`,
+		`WITH l AS (INSERT INTO labs (id, org_id, class_id, kind, title, state) VALUES (gen_random_uuid(), $1, $4, 'normal', 'TP 2', 'closed') RETURNING id)
+		  INSERT INTO lab_extensions (lab_id, member_id, org_id, class_id, until, granted_by) SELECT l.id, $5, $1, $4, now() + interval '1 day', gen_random_uuid() FROM l RETURNING $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL`,
+	} {
+		if _, err := f.owner.Exec(ctx, q, w.A.Org.ID, class, aminaID, class2, pending); err != nil {
+			t.Fatalf("%v\n%s", err, q)
+		}
+	}
 
 	// The PII scan: every text, json, network and uuid column of every
 	// table (the audit log's actor and target ids aside: IDs and numbers
@@ -347,6 +359,14 @@ func TestStudentDeletion(t *testing.T) {
 	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM lab_revision_files WHERE file_id = $1`, labFile).Scan(&labFiles)
 	if answers != 1 || labFiles != 0 {
 		t.Errorf("the lab answer: %d revisions kept, %d file links left", answers, labFiles)
+	}
+	// The reopens (M4-T06): Amina's kept with the "former" member, the
+	// pending request's gone with it.
+	var kept, gone int
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM lab_extensions WHERE member_id = $1`, aminaID).Scan(&kept)
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM lab_extensions WHERE member_id = $1`, pending).Scan(&gone)
+	if kept != 1 || gone != 0 {
+		t.Errorf("the reopens: %d kept, %d of the pending request left", kept, gone)
 	}
 	// Its feedback (M4-T05): the mark kept, the comment gone (the scan above).
 	var marks int
