@@ -493,6 +493,130 @@ func (q *Queries) ExportJustifications(ctx context.Context, arg ExportJustificat
 	return items, nil
 }
 
+const exportLabAnswers = `-- name: ExportLabAnswers :many
+SELECT c.title AS class_title, l.title AS lab_title, (e.position + 1)::integer AS exercise, e.title AS exercise_title,
+       r.rev, r.text_md, r.created_at,
+       coalesce((SELECT string_agg(f.name, '; ' ORDER BY rf.position) FROM lab_revision_files rf
+                 JOIN files f ON f.id = rf.file_id AND f.org_id = rf.org_id
+                 WHERE rf.revision_id = r.id AND rf.org_id = r.org_id), '')::text AS files,
+       fb.status AS feedback_status, fb.comment AS feedback_comment
+FROM lab_revisions r
+JOIN lab_submissions s ON s.id = r.submission_id AND s.org_id = r.org_id
+JOIN class_members m ON m.id = s.member_id AND m.org_id = s.org_id
+JOIN lab_exercises e ON e.id = s.exercise_id AND e.org_id = s.org_id
+JOIN labs l ON l.id = s.lab_id AND l.org_id = s.org_id
+JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+LEFT JOIN lab_feedback fb ON fb.submission_id = s.id AND fb.org_id = s.org_id AND fb.rev = r.rev
+WHERE r.org_id = $1 AND m.account_id = $2
+ORDER BY c.title, c.id, l.created_at, l.id, e.position, r.rev
+LIMIT $3
+`
+
+type ExportLabAnswersParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportLabAnswersRow struct {
+	ClassTitle      string
+	LabTitle        string
+	Exercise        int32
+	ExerciseTitle   string
+	Rev             int32
+	TextMd          string
+	CreatedAt       time.Time
+	Files           string
+	FeedbackStatus  *string
+	FeedbackComment *string
+}
+
+// Labs (M4-T09a): every revision of the student's lab answers, in their
+// order, with the names of its files and the professor's mark (OK / to
+// redo, and its comment, which the student sees) on the revision it was
+// given on. The exercise is numbered by its place in the lab, as the app
+// numbers it.
+func (q *Queries) ExportLabAnswers(ctx context.Context, arg ExportLabAnswersParams) ([]ExportLabAnswersRow, error) {
+	rows, err := q.db.Query(ctx, exportLabAnswers, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportLabAnswersRow
+	for rows.Next() {
+		var i ExportLabAnswersRow
+		if err := rows.Scan(
+			&i.ClassTitle,
+			&i.LabTitle,
+			&i.Exercise,
+			&i.ExerciseTitle,
+			&i.Rev,
+			&i.TextMd,
+			&i.CreatedAt,
+			&i.Files,
+			&i.FeedbackStatus,
+			&i.FeedbackComment,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportLabReopens = `-- name: ExportLabReopens :many
+SELECT c.title AS class_title, l.title AS lab_title, x.until, x.updated_at
+FROM lab_extensions x
+JOIN class_members m ON m.id = x.member_id AND m.org_id = x.org_id
+JOIN labs l ON l.id = x.lab_id AND l.org_id = x.org_id
+JOIN classes c ON c.id = x.class_id AND c.org_id = x.org_id
+WHERE x.org_id = $1 AND m.account_id = $2
+ORDER BY c.title, c.id, l.created_at, l.id
+LIMIT $3
+`
+
+type ExportLabReopensParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportLabReopensRow struct {
+	ClassTitle string
+	LabTitle   string
+	Until      time.Time
+	UpdatedAt  time.Time
+}
+
+// The labs reopened for the student (M4-T06), until when.
+func (q *Queries) ExportLabReopens(ctx context.Context, arg ExportLabReopensParams) ([]ExportLabReopensRow, error) {
+	rows, err := q.db.Query(ctx, exportLabReopens, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportLabReopensRow
+	for rows.Next() {
+		var i ExportLabReopensRow
+		if err := rows.Scan(
+			&i.ClassTitle,
+			&i.LabTitle,
+			&i.Until,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const purgeStudent = `-- name: PurgeStudent :one
 SELECT coalesce(app_purge_student($1::uuid), '00000000-0000-0000-0000-000000000000'::uuid)::uuid AS former
 `

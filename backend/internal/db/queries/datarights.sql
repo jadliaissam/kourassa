@@ -128,3 +128,37 @@ SELECT object_key FROM files WHERE owner_id = @account_id AND org_id = @org_id;
 
 -- name: PurgeStudent :one
 SELECT coalesce(app_purge_student(@account_id::uuid), '00000000-0000-0000-0000-000000000000'::uuid)::uuid AS former;
+
+-- Labs (M4-T09a): every revision of the student's lab answers, in their
+-- order, with the names of its files and the professor's mark (OK / to
+-- redo, and its comment, which the student sees) on the revision it was
+-- given on. The exercise is numbered by its place in the lab, as the app
+-- numbers it.
+-- name: ExportLabAnswers :many
+SELECT c.title AS class_title, l.title AS lab_title, (e.position + 1)::integer AS exercise, e.title AS exercise_title,
+       r.rev, r.text_md, r.created_at,
+       coalesce((SELECT string_agg(f.name, '; ' ORDER BY rf.position) FROM lab_revision_files rf
+                 JOIN files f ON f.id = rf.file_id AND f.org_id = rf.org_id
+                 WHERE rf.revision_id = r.id AND rf.org_id = r.org_id), '')::text AS files,
+       fb.status AS feedback_status, fb.comment AS feedback_comment
+FROM lab_revisions r
+JOIN lab_submissions s ON s.id = r.submission_id AND s.org_id = r.org_id
+JOIN class_members m ON m.id = s.member_id AND m.org_id = s.org_id
+JOIN lab_exercises e ON e.id = s.exercise_id AND e.org_id = s.org_id
+JOIN labs l ON l.id = s.lab_id AND l.org_id = s.org_id
+JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+LEFT JOIN lab_feedback fb ON fb.submission_id = s.id AND fb.org_id = s.org_id AND fb.rev = r.rev
+WHERE r.org_id = @org_id AND m.account_id = @account_id
+ORDER BY c.title, c.id, l.created_at, l.id, e.position, r.rev
+LIMIT @lim;
+
+-- The labs reopened for the student (M4-T06), until when.
+-- name: ExportLabReopens :many
+SELECT c.title AS class_title, l.title AS lab_title, x.until, x.updated_at
+FROM lab_extensions x
+JOIN class_members m ON m.id = x.member_id AND m.org_id = x.org_id
+JOIN labs l ON l.id = x.lab_id AND l.org_id = x.org_id
+JOIN classes c ON c.id = x.class_id AND c.org_id = x.org_id
+WHERE x.org_id = @org_id AND m.account_id = @account_id
+ORDER BY c.title, c.id, l.created_at, l.id
+LIMIT @lim;
