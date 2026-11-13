@@ -38,7 +38,13 @@ import { useNow } from '../ui/useNow'
 import { SkeletonText } from '../ui/Skeleton'
 import type { LabFeedback, LabFile } from '../workspace/labs-api'
 
-const Markdown = lazy(() => import('../markdown/Markdown'))
+// The renderer's chunk is asked for as soon as this page's module loads, in
+// parallel with the lab's data (M4-T09d: Lighthouse's layout shift, 0.08).
+const loadMarkdown = () => import('../markdown/Markdown')
+const markdownChunk = loadMarkdown()
+// A failed preload is retried when a block renders; never an unhandled rejection.
+markdownChunk.catch(() => undefined)
+const Markdown = lazy(() => markdownChunk.catch(loadMarkdown))
 
 /** The class page's "TP" card (its data loaded with the page's): nothing when the class has no lab for the student. */
 export function LabsCard({ classId, data: list }: { classId: string; data: UseQueryResult<MyLabSummary[]> }) {
@@ -160,59 +166,57 @@ export function StudentLabPage() {
               {t('labs.notPresent')}
             </p>
           )}
-          {lab.data.body_md !== '' && (
-            <div data-testid="student-lab-body" className="rounded-2xl border border-border bg-surface p-4 shadow-sm sm:p-6">
-              <Suspense fallback={<SkeletonText testId="student-lab-body-loading" lines={4} />}>
+          {/* One boundary for every Markdown block: the lab appears in one
+              pass, not block by block as each renders (layout shift). */}
+          <Suspense fallback={<SkeletonText testId="student-lab-body-loading" lines={8} />}>
+            {lab.data.body_md !== '' && (
+              <div data-testid="student-lab-body" className="rounded-2xl border border-border bg-surface p-4 shadow-sm sm:p-6">
                 <Markdown testId="student-lab-content" source={lab.data.body_md} />
-              </Suspense>
-            </div>
-          )}
-          {lab.data.files.length > 0 && (
-            <section data-testid="student-lab-files" aria-labelledby="student-lab-files-title" className="rounded-2xl border border-border bg-surface p-4 shadow-sm sm:p-6">
-              <h2 id="student-lab-files-title" data-testid="student-lab-files-title" className="mb-2 font-semibold">
-                {t('labs.files')}
-              </h2>
-              <ul data-testid="student-lab-files-list" className="flex flex-col gap-2">
-                {lab.data.files.map((f) => (
-                  <li key={f.id} data-testid={`student-lab-file-${f.id}`}>
-                    <FileLink testId={`student-lab-file-${f.id}-link`} file={f} />
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-          {lab.data.kind === 'live' && lab.data.state === 'open' && lab.data.exercises.length === 0 && (
-            <p data-testid="student-lab-waiting" role="status" className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-fg-muted">
-              {t('labs.liveWaiting')}
-            </p>
-          )}
-          <ol data-testid="student-lab-exercises" className="flex flex-col gap-4">
-            {lab.data.exercises.map((e) => (
-              <li key={e.id} data-testid={`student-lab-exercise-${e.id}`} className="rounded-2xl border border-border bg-surface p-4 shadow-sm sm:p-6">
-                <h2 data-testid={`student-lab-exercise-${e.id}-title`} dir="auto" className="mb-2 font-semibold">
-                  {t('labs.exerciseNumber', { n: e.position + 1 })} · {e.title}
+              </div>
+            )}
+            {lab.data.files.length > 0 && (
+              <section data-testid="student-lab-files" aria-labelledby="student-lab-files-title" className="rounded-2xl border border-border bg-surface p-4 shadow-sm sm:p-6">
+                <h2 id="student-lab-files-title" data-testid="student-lab-files-title" className="mb-2 font-semibold">
+                  {t('labs.files')}
                 </h2>
-                {e.answer?.feedback && !e.answer.feedback.cleared && <AnswerFeedback testId={`student-lab-exercise-${e.id}-feedback`} feedback={e.answer.feedback} />}
-                {e.body_md !== '' && (
-                  <Suspense fallback={<SkeletonText testId={`student-lab-exercise-${e.id}-loading`} lines={3} />}>
-                    <Markdown testId={`student-lab-exercise-${e.id}-body`} source={e.body_md} />
-                  </Suspense>
-                )}
-                {e.file && (
-                  <div data-testid={`student-lab-exercise-${e.id}-file`} className="mt-2">
-                    <FileLink testId={`student-lab-exercise-${e.id}-file-link`} file={e.file} />
-                  </div>
-                )}
-                <AnswerForm
-                  key={e.id}
-                  classId={classId}
-                  labId={lab.data.id}
-                  exercise={e}
-                  open={(reopened !== null || (lab.data.state === 'open' && lab.data.present !== false && !pastDue(lab.data.closes_at))) && !(cls.data?.read_only ?? false)}
-                />
-              </li>
-            ))}
-          </ol>
+                <ul data-testid="student-lab-files-list" className="flex flex-col gap-2">
+                  {lab.data.files.map((f) => (
+                    <li key={f.id} data-testid={`student-lab-file-${f.id}`}>
+                      <FileLink testId={`student-lab-file-${f.id}-link`} file={f} />
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {lab.data.kind === 'live' && lab.data.state === 'open' && lab.data.exercises.length === 0 && (
+              <p data-testid="student-lab-waiting" role="status" className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-fg-muted">
+                {t('labs.liveWaiting')}
+              </p>
+            )}
+            <ol data-testid="student-lab-exercises" className="flex flex-col gap-4">
+              {lab.data.exercises.map((e) => (
+                <li key={e.id} data-testid={`student-lab-exercise-${e.id}`} className="rounded-2xl border border-border bg-surface p-4 shadow-sm sm:p-6">
+                  <h2 data-testid={`student-lab-exercise-${e.id}-title`} dir="auto" className="mb-2 font-semibold">
+                    {t('labs.exerciseNumber', { n: e.position + 1 })} · {e.title}
+                  </h2>
+                  {e.answer?.feedback && !e.answer.feedback.cleared && <AnswerFeedback testId={`student-lab-exercise-${e.id}-feedback`} feedback={e.answer.feedback} />}
+                  {e.body_md !== '' && <Markdown testId={`student-lab-exercise-${e.id}-body`} source={e.body_md} />}
+                  {e.file && (
+                    <div data-testid={`student-lab-exercise-${e.id}-file`} className="mt-2">
+                      <FileLink testId={`student-lab-exercise-${e.id}-file-link`} file={e.file} />
+                    </div>
+                  )}
+                  <AnswerForm
+                    key={e.id}
+                    classId={classId}
+                    labId={lab.data.id}
+                    exercise={e}
+                    open={(reopened !== null || (lab.data.state === 'open' && lab.data.present !== false && !pastDue(lab.data.closes_at))) && !(cls.data?.read_only ?? false)}
+                  />
+                </li>
+              ))}
+            </ol>
+          </Suspense>
         </article>
       )}
     </StudentShell>
