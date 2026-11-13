@@ -729,22 +729,14 @@ func (s *Service) transition(action string) handler {
 			if state != Open {
 				return httpx.Conflict("not_open", "only an open quiz can be closed")
 			}
-			// Closed now; never at its opening instant (the window keeps closes > opens).
-			at := now
-			if x.OpensAt != nil && !at.After(*x.OpensAt) {
-				at = x.OpensAt.Add(time.Second)
-			}
-			p.State, p.ClosesAt = Closed, &at
 		}
-		if err := q.SetQuizState(ctx, p); err != nil {
-			return err
-		}
-		// Closed by hand: the attempts in progress end now, or after their extension.
 		var moved []dbq.RecomputeAttemptDeadlinesRow
 		if action == "close" {
-			if moved, err = q.RecomputeAttemptDeadlines(ctx, dbq.RecomputeAttemptDeadlinesParams{AssessmentID: qid, OrgID: c.OrgID}); err != nil {
+			if moved, err = closeNow(ctx, q, x, now); err != nil {
 				return err
 			}
+		} else if err := q.SetQuizState(ctx, p); err != nil {
+			return err
 		}
 		if err := audit.Org(ctx, q, a, c.OrgID, "quiz."+action, "assessment", qid, nil); err != nil {
 			return err
@@ -770,6 +762,21 @@ func (s *Service) transition(action string) handler {
 		s.pushMoved(ctx, qid, moved, nil)
 		return s.answer(w, r, a, q, c, qid, http.StatusOK)
 	}
+}
+
+// closeNow closes an open quiz now (never at its opening instant: the
+// window keeps closes > opens); its attempts in progress end now, or after
+// their extension. It returns the attempts it moved. The caller holds the
+// quiz's lock, audits and announces.
+func closeNow(ctx context.Context, q *dbq.Queries, x dbq.GetQuizRow, now time.Time) ([]dbq.RecomputeAttemptDeadlinesRow, error) {
+	at := now
+	if x.OpensAt != nil && !at.After(*x.OpensAt) {
+		at = x.OpensAt.Add(time.Second)
+	}
+	if err := q.SetQuizState(ctx, dbq.SetQuizStateParams{ID: x.ID, ClassID: x.ClassID, OrgID: x.OrgID, State: Closed, PublishedAt: x.PublishedAt, ClosesAt: &at}); err != nil {
+		return nil, err
+	}
+	return q.RecomputeAttemptDeadlines(ctx, dbq.RecomputeAttemptDeadlinesParams{AssessmentID: x.ID, OrgID: x.OrgID})
 }
 
 // delete answers DELETE /app/classes/{id}/quizzes/{qid}: 204, a draft or a

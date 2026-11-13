@@ -599,6 +599,44 @@ func (q *Queries) QuizItemIDs(ctx context.Context, arg QuizItemIDsParams) ([]uui
 	return items, nil
 }
 
+const quizzesOfInactiveOwners = `-- name: QuizzesOfInactiveOwners :many
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id, d.class_id::uuid AS class_id
+FROM app_quizzes_of_inactive_owners($1::timestamptz, $2::integer) AS d (id, org_id, class_id)
+`
+
+type QuizzesOfInactiveOwnersParams struct {
+	Now time.Time
+	Lim int32
+}
+
+type QuizzesOfInactiveOwnersRow struct {
+	ID      uuid.UUID
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+}
+
+// A deactivated professor's open quizzes (M3-T19b).
+// scope-exempt: the sweeper's lookup across orgs (a definer returning ids only).
+func (q *Queries) QuizzesOfInactiveOwners(ctx context.Context, arg QuizzesOfInactiveOwnersParams) ([]QuizzesOfInactiveOwnersRow, error) {
+	rows, err := q.db.Query(ctx, quizzesOfInactiveOwners, arg.Now, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []QuizzesOfInactiveOwnersRow
+	for rows.Next() {
+		var i QuizzesOfInactiveOwnersRow
+		if err := rows.Scan(&i.ID, &i.OrgID, &i.ClassID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const recomputeAttemptDeadlines = `-- name: RecomputeAttemptDeadlines :many
 UPDATE attempts t SET deadline_at = greatest(
     CASE WHEN a.time_limit_s IS NULL THEN a.closes_at

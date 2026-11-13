@@ -126,7 +126,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M3-T18 | Apogee CSV export | removed from M3 (owner, 2026-11-12); not scheduled |
 | M3-T19 | Data rights, deactivation, purge, audit review | split into T19a to T19d (rule 2) |
 | M3-T19a | Export and deletion: attempts and grades | done locally 2026-11-13 (rule 11) |
-| M3-T19b | Deactivation closes open quiz windows | todo |
+| M3-T19b | Deactivation closes open quiz windows | done locally 2026-11-13 (rule 11) |
 | M3-T19c | Retention: purge archived classes and their files | todo |
 | M3-T19d | Audit coverage review | todo |
 | M3-T20 | Quiz load test + exam-day notes | todo |
