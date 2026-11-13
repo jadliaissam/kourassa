@@ -2,6 +2,7 @@ package grading_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"regexp"
 	"slices"
@@ -378,17 +379,25 @@ func TestMyGrades(t *testing.T) {
 		}
 	}
 
-	// A fifth counted grade (Emna no longer excused: missing, a 0): the
-	// numbers appear, exact: 0, 5, 10, 15, 20.
+	// Emna no longer excused: missing, a 0. Four graded cells: still no
+	// numbers (M3-T23: a missing cell never counts toward the five).
 	f.exec(t, `DELETE FROM grade_overrides WHERE assessment_id = $1 AND member_id = $2`, m1, emna)
+	v, _, _ = f.myGrades(t, w.StudentAC)
+	if st := columnOf(v, m1).Stats; st != nil {
+		t.Errorf("four graded, one missing: %s", mustJSON(st))
+	}
+	// The quiz is over: Chadia, Driss and Emna are missing, Bilal 20, me 14:
+	// two graded, no numbers.
+	if s := columnOf(v, q1).Stats; s != nil {
+		t.Errorf("the quiz's numbers with two graded: %s", mustJSON(s))
+	}
+	// Emna's exam graded (0): five graded cells, the numbers, exact: 0, 5,
+	// 10, 15, 20.
+	f.exec(t, `INSERT INTO grades (assessment_id, member_id, org_id, class_id, value, updated_by) VALUES ($1, $2, $3, $4, 0, $5)`, m1, emna, f.org, f.class, w.A.Professor.ID)
 	v, body, _ = f.myGrades(t, w.StudentAC)
 	st := columnOf(v, m1).Stats
 	if st == nil || st.Count != 5 || st.Mean != 10 || st.Median != 10 || st.Distribution != [4]int{1, 1, 1, 2} {
 		t.Errorf("five grades: %s", mustJSON(st))
-	}
-	// The quiz is over: Chadia, Driss and Emna are missing (a 0 each), Bilal 20, me 14.
-	if s := columnOf(v, q1).Stats; s == nil || s.Count != 5 || !same(&s.Mean, 6.8) || s.Median != 0 || s.Distribution != [4]int{3, 0, 1, 1} {
-		t.Errorf("the quiz's numbers: %s", mustJSON(s))
 	}
 	// The numbers are numbers: the stats' keys, nothing else.
 	var raw struct {
@@ -397,7 +406,12 @@ func TestMyGrades(t *testing.T) {
 		} `json:"columns"`
 	}
 	_ = json.Unmarshal([]byte(body), &raw)
+	shown := 0
 	for _, c := range raw.Columns {
+		if c.Stats == nil {
+			continue // under five graded cells
+		}
+		shown++
 		keys := []string{}
 		for k := range c.Stats {
 			keys = append(keys, k)
@@ -406,6 +420,9 @@ func TestMyGrades(t *testing.T) {
 		if !slices.Equal(keys, []string{"count", "distribution", "mean", "median"}) {
 			t.Errorf("stats keys: %v", keys)
 		}
+	}
+	if shown == 0 {
+		t.Error("no column with numbers: the keys check proves nothing")
 	}
 
 	// No one else's identity (the acceptance): not a name, an email, a
@@ -481,9 +498,9 @@ func TestMyGrades(t *testing.T) {
 	if strings.Contains(bbody, "Student A") || strings.Contains(bbody, me.String()) || strings.Contains(bbody, w.StudentA.ID.String()) {
 		t.Errorf("Bilal reads someone else: %s", bbody)
 	}
-	// Emna: missing at the exam (a 0), pending at the oral (no date).
+	// Emna: graded 0 at the exam, pending at the oral (no date).
 	ev, ebody, _ := f.myGrades(t, cookies["Emna Masquée"])
-	if c, o := columnOf(ev, m1), columnOf(ev, m2); c.Cell.Status != "missing" || !same(c.Cell.Value, 0) || o.Cell.Status != "pending" || o.Cell.Value != nil {
+	if c, o := columnOf(ev, m1), columnOf(ev, m2); c.Cell.Status != "graded" || !same(c.Cell.Value, 0) || o.Cell.Status != "pending" || o.Cell.Value != nil {
 		t.Errorf("Emna: %s", ebody)
 	}
 	// An excusal is told, its reason is not.
@@ -719,5 +736,43 @@ func TestMemberGrades(t *testing.T) {
 		if rec := f.do("GET", req.path, "", req.c); rec.Code != req.code {
 			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
 		}
+	}
+}
+
+// TestStatsGradedThreshold (M3-T23, Round 104): a published column's class
+// numbers appear only once five cells are graded; missing cells (a 0) count
+// in them then, but never toward the five: one graded student and four
+// absent ones would otherwise learn that the others scored 0.
+func TestStatsGradedThreshold(t *testing.T) {
+	cfg := grading.Config{Scale: 20, PassMark: 10, RattrapageRule: "best_of_two"}
+	past := bookNow.Add(-time.Hour)
+	col := manual(1, nil, 20, &past) // over: an empty cell is missing
+	col.PublishedAt = at(-time.Hour)
+	run := func(graded []float64, missing int) *grading.ColumnStats {
+		t.Helper()
+		var students []grading.BookStudent
+		facts := grading.Facts{Grades: map[grading.CellKey]float64{}}
+		for i := range len(graded) + missing {
+			id := bid(100 + i)
+			students = append(students, grading.BookStudent{MemberID: id, Name: fmt.Sprintf("S%02d", i), Status: "active"})
+			if i < len(graded) {
+				facts.Grades[key(1, id)] = graded[i]
+			}
+		}
+		v, ok := grading.StudentGrades(grading.Compute(cfg, nil, []grading.BookColumn{col}, students, facts, bookNow), students[0].MemberID)
+		if !ok || len(v.Columns) != 1 {
+			t.Fatalf("no column: %+v", v)
+		}
+		return v.Columns[0].Stats
+	}
+	if s := run([]float64{14}, 4); s != nil {
+		t.Errorf("one graded, four missing: %+v", s)
+	}
+	if s := run([]float64{8, 12, 14, 16}, 3); s != nil {
+		t.Errorf("four graded, three missing: %+v", s)
+	}
+	// Five graded and one missing: the numbers, over the six cells.
+	if s := run([]float64{8, 12, 14, 16, 20}, 1); s == nil || s.Count != 6 || !same(&s.Mean, 11.67) || s.Median != 13 || s.Distribution != [4]int{1, 1, 2, 2} {
+		t.Errorf("five graded, one missing: %+v", s)
 	}
 }

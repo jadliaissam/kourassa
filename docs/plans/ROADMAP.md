@@ -1048,6 +1048,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 **M3-T23 Class stats: five graded cells** (Round 104) · Depends: T17
 - Scope: a column's class numbers show only once at least five cells are graded (missing zeros still count in the mean, median and buckets then).
 - Accept: one graded student and four missing see no numbers; five graded and one missing see numbers over six cells.
+- **Done locally 2026-11-13** (rule 11). `TestStatsGradedThreshold` (one graded and four missing, four and three: nothing; five and one: numbers over six); `TestMyGrades` adapted. Self-check (a one-line rule in the reduction, privacy-tightening only).
 
 **M3-T18 Apogee CSV export**: removed from M3 by the owner (2026-11-12). Not built and not scheduled in a milestone; the task numbers after it are kept. The Apogee/CNE ID on student profiles and the roster matching stay.
 
