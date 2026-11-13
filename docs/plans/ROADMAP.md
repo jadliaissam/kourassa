@@ -178,7 +178,7 @@ Performance targets are goals that are reported each milestone. They are not CI 
 | M0 | Foundation + admin | `pilot-v0.1` | 24 | Admin onboards orgs and professors; platform is secure, bilingual, deployed, backed up |
 | M1 | Classes + QR attendance | `pilot-v0.2` (checkpoint `pilot-v0.2-rc1`) | 26 | **Day-one hook:** professors take attendance by QR in real classes |
 | M2 | Courses + materials | `pilot-v0.3` | 10 | Course materials released per class; students read on phone |
-| M3 | Quizzes + gradebook | `pilot-v1.0` | 21 | Auto-graded quizzes, /20 gradebook with rattrapage, Apogee export → **pilot-v1 complete** |
+| M3 | Quizzes + gradebook | `pilot-v1.0` | 20 | Auto-graded quizzes, /20 gradebook with rattrapage → **pilot-v1 complete** (the Apogee export is out of M3: owner, 2026-11-12) |
 | M4 | Labs (live + normal) | `v1.1` | ~9 | Live labs tied to sessions, normal labs, lab grades |
 | M5 | Open answers + rubrics | `v1.2` | ~7 | Essay/code questions, file submissions, rubrics, speed grading |
 | M6 | Teaching assistants | `v1.3` | ~4 | TAs with per-TA powers |
@@ -887,7 +887,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 
 ### M3 — Quizzes + gradebook (`pilot-v1.0`)
 
-**Goal:** auto-graded quizzes taken on phones under reliable timing, plus a /20 gradebook with categories, overrides, rattrapage, publication and an Apogee export. Pilot-v1 is complete.
+**Goal:** auto-graded quizzes taken on phones under reliable timing, plus a /20 gradebook with categories, overrides, rattrapage and publication. Pilot-v1 is complete. The Apogee export is not part of M3 (owner, 2026-11-12).
 **Entry:** `pilot-v0.3` tagged.
 **Exit / demo checklist:**
 - [ ] Bank with all 6 types (single, multiple, true/false, numeric ± tolerance, short text with fr/ar normalization, word-bag fill-in-the-blank).
@@ -897,7 +897,6 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - [ ] Quiz imported into a class of another course (questions copied into that course's bank).
 - [ ] Gradebook: quiz column auto (read-only, override with reason), typed paper-exam and oral columns, category averages, final /20, missing = 0 after the deadline, rattrapage column with best-of-two.
 - [ ] Publish one assessment → students get one email and see the score, category averages and class stats (hidden < 5). Nothing is visible before publishing.
-- [ ] Apogee CSV export with a preview listing students without an ID.
 - [ ] Student export and deletion include quiz and grade data. 300-student autosave and auto-submit load test recorded.
 
 ✅ **M3-T01 Question bank + choice types** · Depends: M2-T01 — done locally 2026-11-10
@@ -1002,7 +1001,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 - Accept: imported quizzes have no attempts or results; no duplicate questions within the same course.
 - **Done locally 2026-11-12** (rule 11). Spec `docs/specs/quizzes.md` (Quiz import). No migration. Decisions: both classes are the professor's, in the same institution; an imported quiz is a draft without dates or category; the same course keeps the same questions, another course gets copies named by their origin (`copied_from` is the first question of a chain, so a third course or a copy brought back never duplicates), shown in the bank as "Copiée de « cours »" instead of a tag (tags stop at 10); retired questions are left out and counted; the images of copied prompts are shared with the target course. Reviewed by a separate agent (nothing blocking; should-fix applied: duplicates through a chain of three courses, the dialog's class list looping on a failed page, a vanished quiz staying ticked). No e2e test.
 
-**M3-T13 Gradebook engine** · Depends: T09, T04
+✅ **M3-T13 Gradebook engine** · Depends: T09, T04 — done locally 2026-11-12
 - Scope:
   - Server computation per class:
     - Quiz cells derived from attempts (policy), manual cells from `grades`, overrides applied.
@@ -1010,40 +1009,43 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
     - Category averages weighted over counted items, final /20 exact, rounding by the class rule.
   - Computed on read, cached per request.
 - Accept: a table-driven test suite covering every rule; one query plan per class (no N+1).
+- **Done locally 2026-11-12** (rule 11). Spec `docs/specs/gradebook.md`. Migration `00056_grades.sql` (`grades`, `grade_overrides`; additive, org RLS). Backend only: `GET /app/classes/{id}/gradebook` (the class's owner); the routes that write grades and overrides come with M3-T14. Decisions: every cell is on 20; an empty quiz cell is pending until the close plus the student's extension and while an attempt of theirs is unfinished, then missing (0); an empty manual cell is missing only from the column's `closes_at` on (none: never; M3-T14 sets it); a category without a counted cell for a student is left out of that student's final; columns without a category are shown and do not count; an override is on 20 for a quiz and in the column's points for a manual column; nothing is cached across requests. Eight queries per read whatever the class's size (test: the same statements for an empty class and 500 × 60). Reviewed in a separate pass (nothing blocking). No e2e test (no screen yet).
 
-**M3-T14 Gradebook grid UI + manual columns + overrides** · Depends: T13
+✅ **M3-T14 Gradebook grid UI + manual columns + overrides** · Depends: T13 — done locally 2026-11-12
 - Scope:
   - Students × assessments grouped by category, category average and final columns, sticky names, group filter, virtualized.
   - Keyboard entry (arrows, Enter); add a manual column (paper exam, oral…).
   - Quiz cells are read-only, with override + reason (marked in the cell, audited).
   - Markers for missing and below-pass.
 - Accept: keyboard-only entry of 40 grades works; an override shows its marker and audit entry.
+- **Done locally 2026-11-12** (rule 11). Spec `docs/specs/gradebook.md` (Writes, Web). No migration (a manual column is an `assessments` row of kind `manual`). Decisions: the grid is the first block of the class's Notes tab; a manual cell is typed in the column's points, a quiz cell is read-only; an override (a value or an excusal, reason required) is open on any cell, and an overridden manual cell is no longer typed in; a manual column has an optional date from which its missing grades count 0; a manual column can be renamed, moved to another category, rescaled (not under a grade it holds) and deleted with its cells; the group filter is client side; every grade written is audited by IDs (no grade, no reason in the log), and the admin's audit page has a "Carnet de notes" filter. Reviewed in a separate pass (nothing blocking). For M3-T19: clear an override's reason on a student's deletion. Checked: backend and web suites, `make e2e-local` (`gradebook.spec.ts`; the browser check of the running app was done through it, the Chrome extension being unavailable).
 
-**M3-T15 Rattrapage column** · Depends: T14
+✅ **M3-T15 Rattrapage column** · Depends: T14 — done locally 2026-11-12
 - Scope: an extra manual column linked to the exam it replaces (`is_rattrapage`, `replaces_assessment_id`), editable for **every** student, combined by the class rule.
 - Accept: tests for all three rules, including a student without a rattrapage grade.
+- **Done locally 2026-11-12** (rule 11). Spec `docs/specs/gradebook.md` (Rattrapage). Migration `00057_rattrapage.sql` (`assessments.replaces_assessment_id`; additive; the link is what makes a column a rattrapage, there is no separate `is_rattrapage`). Decisions (owner to confirm): a rattrapage replaces a manual column or a **closed** quiz, one per column, with no category and no date of its own, and the link never changes; an empty rattrapage cell is never a 0; a student with nothing counted at the exam (no grade yet, or excused) and a rattrapage grade gets the rattrapage alone (still capped under `capped_at_pass`); the exam is not deleted before its rattrapage. M3-T13 to M3-T15 were reviewed together by a separate agent (nothing blocking; six should-fix applied: a manual column no longer fixes the class's course link, the active row keeps its place in the DOM, a cell answer names its columns and a mismatch reads the gradebook again, a cell stays in the tab order after its column is deleted, a removed member's entry no longer holds a column's points, the counted grade is written `/20`). Left for M3-T19: clear an override's reason on a student's deletion. Known: in a full parallel `make e2e-local` run, `quiz-take.spec.ts`'s layout-shift measure sometimes passes its 0.01 limit (0.013 once) and passes alone; not from this task.
 
-**M3-T16 Publishing + grade email** · Depends: T14
+✅ **M3-T16 Publishing + grade email** · Depends: T14 — done locally 2026-11-12
 - Scope:
   - Publish one assessment or "publish all" (`grade_publications`); auto mode publishes when an assessment is fully scored after it closes.
   - One email per student per publish action (no grade value; org on/off), sent through jobs.
   - `grade.published` on the `user:` topic.
 - Accept: drafts are invisible to students on every endpoint (test); a bulk publish sends one email per student.
+- **Done locally 2026-11-12** (rule 11). Spec `docs/specs/gradebook.md` (Publishing), `docs/specs/attempts.md` (Results). Migration `00058_grade_publications.sql` (`assessments.grades_published_at`, `grades_withheld`, `grade_publications`; additive, org RLS; the quizzes of `auto` classes already scored or closed are published silently). Decisions: every column is a draft until published, whatever the class's mode; `auto` publishes closed, fully scored quizzes through the sweeper (every 15 s), never a manual column; a publication can be withdrawn at any time, and a withdrawn quiz is not released again automatically (owner); on a published quiz the student sees their own result and the professor's override, never its reason (owner); the email names the class and its teacher, never a grade. Reviewed by a separate agent (nothing blocking; four should-fix applied: the migration no longer leaves old closed quizzes for the first automatic release to email about, the events are emitted last in the publish transaction, the dialog publishes the listed columns by id instead of the server's `all`, the draft test also covers the submit's answer and an override on a draft). Open risks: an address the mailer refuses fails the whole action; the release condition is written twice (`app_due_grade_publications`, `AutoReleaseQuizIDs`); a class switched from manual to auto has its closed quizzes published at the next run, without a warning in the settings; the draft test covers the quiz and attempt routes, the class list, class page and export were read, not tested. For M3-T17: a column and its rattrapage are published separately. Checked: lint, backend and web suites, `gradebook`, `quiz-take` and `quiz-badges` e2e specs locally.
 
 **M3-T17 Student Grades tab + stats** · Depends: T16, M1-T20
 - Scope:
   - Grades tab per class: published grades by category, average /20 once the final is published, class stats next to each grade (average, median, distribution; hidden < 5).
   - The grades and attempts section of the professor's student details page (scores, attempt times, device-switch log).
 - Accept: stats never expose another student's identity; the hidden-below-5 test passes.
+- **Done locally 2026-11-13** (rule 11). Spec `docs/specs/gradebook.md` (Student grades), `docs/specs/class-members.md`. No migration. Decisions: one engine (the professor's gradebook reduced to the student's line); published columns only; a category's average and the final only once every column behind them is published; the class's numbers are a count, mean, median (two decimals) and four buckets, null under 5 counted grades, never a minimum, a maximum, a name or an id. Reviewed by a separate agent (nothing blocking; one should-fix applied: the mean and median are rounded to two decimals). Open risks, for the owner: two reads around one more grade still give about that grade away; a missing cell (a 0) counts toward the five; a draft column added to a category, a rattrapage included, takes the average and the final back from every student until published; each student read computes the class's whole gradebook (a publication to a large class: for M3-T20's load test). Checked: lint, backend and web suites, `gradebook` and `students` e2e specs locally.
 
-**M3-T18 Apogee CSV export** · Depends: T15
-- Scope:
-  - Export from the grid with configurable columns (CNE/Apogee ID, grade, session normal/rattrapage; no Apogee module code, Round 66), separator and encoding options.
-  - Preview with a separate list of students without an ID.
-  - Audited.
-- Accept: the output matches the documented sample format; values are rounded per the class rule.
+**M3-T18 Apogee CSV export**: removed from M3 by the owner (2026-11-12). Not built and not scheduled in a milestone; the task numbers after it are kept. The Apogee/CNE ID on student profiles and the roster matching stay.
 
 **M3-T19 Data rights, deactivation, purge, audit review** (M3-T06: clear attempts' `device_log` on a student's deletion) · Depends: T17, M1-T23
+- Split before starting (rule 2: four concerns, each deployable alone): **T19a** export and deletion extended to attempts and grades; **T19b** deactivating a professor closes open quiz windows; **T19c** the retention job (archived classes at `purge_at`, their files, unreferenced files); **T19d** the audit coverage review.
+- **T19a done locally 2026-11-13** (rule 11). Spec `docs/specs/data-rights.md` (Quizzes and grades). Migration `00059_student_deletion_quizzes.sql` (`app_purge_student` replaced, same signature; additive). Decisions: the export gains attempts, answers and grades, a score, grade or override only once its column is published, never an override's reason; the purge keeps attempts, answers, scores, grades and overrides with the former member, clears the device logs and replaces the overrides' reasons with `-`. Reviewed by a separate agent (one blocking: a flaky assertion matching a timestamp, fixed; applied: the gradebook's records compared before and after, exact CSV cells). Open, for the owner: per-attempt scores in the export; the answers are kept (free text included). Checked: lint, backend and web suites locally.
+- **T19b done locally 2026-11-13** (rule 11). Spec `docs/specs/quizzes.md` (A deactivated professor). Migration `00060_inactive_owner_quizzes.sql` (a definer, ids only; additive). Decisions: a sweeper task (every 5 s) closes each open quiz of an inactive owner exactly as a close by hand (shared `closeNow`), so the attempts end and are submitted by `attempts.submit_due`; a student's extension is kept (assistant's choice: usually an accommodation; say so if a deactivation should cut it); reactivation reopens nothing. Reviewed by a separate agent (nothing blocking; two should-fix applied: the audit row carries the org, the extension decided, documented and tested). Open: a quiz opening while its owner is inactive is live up to 5 s; a membership disabled in one org does not trigger it. Checked: lint, backend suite locally.
 - Scope:
   - Export and deletion extended to attempts and grades (anonymized, stats unchanged).
   - Deactivating a professor closes open quiz windows (attempts auto-submit).

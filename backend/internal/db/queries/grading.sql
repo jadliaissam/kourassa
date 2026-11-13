@@ -50,3 +50,244 @@ WHERE class_id = @class_id AND org_id = @org_id AND position > @position;
 UPDATE classes SET grade_release = @grade_release, grading_config = @grading_config, updated_at = now()
 WHERE id = @id AND org_id = @org_id AND owner_id = @owner_id
 RETURNING *;
+
+-- The gradebook (M3-T13): a class's columns, students and cells, each in one
+-- query whatever their numbers (docs/specs/gradebook.md). The class is
+-- checked as the actor's own before (classes.Owned).
+
+-- The columns: the published quizzes and the manual columns, by creation
+-- (the engine orders them by category). 200 quizzes at most per class.
+-- name: GradebookColumns :many
+SELECT a.id, a.kind, a.title, a.category_id, a.max_points::float8 AS max_points, a.state, a.opens_at, a.closes_at,
+       a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.created_at, a.replaces_assessment_id, a.grades_published_at
+FROM assessments a
+WHERE a.class_id = @class_id AND a.org_id = @org_id AND (a.kind = 'manual' OR a.state <> 'draft')
+ORDER BY a.created_at, a.id
+LIMIT 500;
+
+-- The class's active students, by name, each with their groups (the grid's
+-- group filter, M3-T14).
+-- name: GradebookStudents :many
+SELECT m.id, acc.display_name,
+       coalesce((SELECT array_agg(g.group_id ORDER BY g.group_id) FROM member_groups g
+                 WHERE g.member_id = m.id AND g.org_id = m.org_id), '{}')::uuid[] AS group_ids
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
+ORDER BY lower(acc.display_name), m.id
+LIMIT 2000;
+
+-- One row per student and published quiz with an attempt: the scored
+-- attempts in order (points earned, and each attempt's own total), and
+-- whether one is still in progress or waits for its score. Through the
+-- class's quizzes, so the attempts' own index serves it.
+-- name: GradebookAttempts :many
+SELECT t.member_id, t.assessment_id,
+       coalesce(array_agg(coalesce(t.score, 0)::float8 ORDER BY t.attempt_no) FILTER (WHERE t.state = 'scored'), '{}')::float8[] AS scores,
+       coalesce(array_agg(p.total ORDER BY t.attempt_no) FILTER (WHERE t.state = 'scored'), '{}')::float8[] AS totals,
+       coalesce(bool_or(t.state <> 'scored'), false)::boolean AS unfinished
+FROM assessments a
+JOIN attempts t ON t.assessment_id = a.id AND t.org_id = a.org_id
+JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id AND m.status = 'active'
+LEFT JOIN LATERAL (
+  SELECT coalesce(sum(q.points), 0)::float8 AS total FROM attempt_questions q
+  WHERE q.attempt_id = t.id AND q.org_id = t.org_id AND t.state = 'scored') p ON true
+WHERE a.class_id = @class_id AND a.org_id = @org_id AND a.kind = 'quiz' AND a.state <> 'draft'
+GROUP BY t.member_id, t.assessment_id;
+
+-- The students' extra time on the class's quizzes.
+-- name: GradebookExtensions :many
+SELECT e.assessment_id, e.member_id, e.extension_s
+FROM assessments a
+JOIN assessment_extensions e ON e.assessment_id = a.id AND e.org_id = a.org_id
+WHERE a.class_id = @class_id AND a.org_id = @org_id AND a.kind = 'quiz' AND a.state <> 'draft';
+
+-- The manual columns' cells, in each column's points. One row per column and
+-- member at most (the key).
+-- name: GradebookGrades :many
+SELECT assessment_id, member_id, value::float8 AS value
+FROM grades
+WHERE class_id = @class_id AND org_id = @org_id;
+
+-- The overridden cells: a value (0 here for an excusal, which has none) or
+-- an excusal, with its reason.
+-- name: GradebookOverrides :many
+SELECT assessment_id, member_id, coalesce(value, 0)::float8 AS value, excused, reason
+FROM grade_overrides
+WHERE class_id = @class_id AND org_id = @org_id;
+
+-- The gradebook's writes (M3-T14): manual columns, their cells, and the
+-- overrides of any cell. The class is locked as the actor's own before
+-- (classes.Locked).
+
+-- name: CountManualColumns :one
+SELECT count(*)::integer FROM assessments WHERE class_id = @class_id AND org_id = @org_id AND kind = 'manual';
+
+-- A manual column: no window and no questions; it stays in the stored state
+-- 'draft' (the gradebook lists manual columns whatever their state).
+-- closes_at is the date from which its empty cells count as 0.
+-- name: CreateManualColumn :exec
+INSERT INTO assessments (id, org_id, class_id, kind, title, category_id, max_points, closes_at, replaces_assessment_id)
+VALUES (@id, @org_id, @class_id, 'manual', @title, sqlc.narg(category_id), (@max_points::float8)::numeric(7,2), sqlc.narg(closes_at),
+        sqlc.narg(replaces_assessment_id));
+
+-- Whether a column has its rattrapage (M3-T15): one at most, and the column
+-- is not deleted before it.
+-- name: ColumnHasRattrapage :one
+SELECT EXISTS (SELECT 1 FROM assessments WHERE replaces_assessment_id = @assessment_id AND class_id = @class_id AND org_id = @org_id);
+
+-- A column of the gradebook (a manual column, or a published quiz), locked.
+-- name: LockGradebookColumn :one
+SELECT id, kind, title, category_id, max_points::float8 AS max_points, state, closes_at, replaces_assessment_id
+FROM assessments
+WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND (kind = 'manual' OR state <> 'draft')
+FOR UPDATE;
+
+-- name: UpdateManualColumn :exec
+UPDATE assessments SET title = @title, category_id = sqlc.narg(category_id), max_points = (@max_points::float8)::numeric(7,2),
+  closes_at = sqlc.narg(closes_at), updated_at = now()
+WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND kind = 'manual';
+
+-- Its grades and overrides go with it (ON DELETE CASCADE).
+-- name: DeleteManualColumn :execrows
+DELETE FROM assessments WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND kind = 'manual';
+
+-- The highest entry of a column among the class's active students, grades
+-- and overrides' values (0 without any): its points cannot go under it. A
+-- removed member's entry is not listed and cannot be changed: it does not
+-- hold the column (the engine never reads it).
+-- name: MaxColumnEntry :one
+SELECT greatest(
+  coalesce((SELECT max(g.value) FROM grades g
+            JOIN class_members m ON m.id = g.member_id AND m.org_id = g.org_id AND m.status = 'active'
+            WHERE g.assessment_id = @assessment_id AND g.org_id = @org_id), 0),
+  coalesce((SELECT max(o.value) FROM grade_overrides o
+            JOIN class_members m ON m.id = o.member_id AND m.org_id = o.org_id AND m.status = 'active'
+            WHERE o.assessment_id = @assessment_id AND o.org_id = @org_id), 0))::float8 AS value;
+
+-- Writes a manual cell; no row when the value is the one stored.
+-- name: UpsertGrade :execrows
+INSERT INTO grades (assessment_id, member_id, org_id, class_id, value, updated_by)
+VALUES (@assessment_id, @member_id, @org_id, @class_id, (@value::float8)::numeric(7,3), @updated_by)
+ON CONFLICT (assessment_id, member_id) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = now()
+WHERE grades.value IS DISTINCT FROM excluded.value;
+
+-- name: DeleteGrade :execrows
+DELETE FROM grades WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id;
+
+-- Writes a cell's override; no row when nothing of it changes.
+-- name: UpsertGradeOverride :execrows
+INSERT INTO grade_overrides (assessment_id, member_id, org_id, class_id, value, excused, reason, updated_by)
+VALUES (@assessment_id, @member_id, @org_id, @class_id, (sqlc.narg(value)::float8)::numeric(7,3), @excused, @reason, @updated_by)
+ON CONFLICT (assessment_id, member_id) DO UPDATE SET value = excluded.value, excused = excluded.excused, reason = excluded.reason,
+  updated_by = excluded.updated_by, updated_at = now()
+WHERE (grade_overrides.value, grade_overrides.excused, grade_overrides.reason) IS DISTINCT FROM (excluded.value, excluded.excused, excluded.reason);
+
+-- name: DeleteGradeOverride :execrows
+DELETE FROM grade_overrides WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id;
+
+-- Publishing (M3-T16). The class is locked as the actor's own before, or
+-- read in its org's scope by the automatic release.
+
+-- Publishes the given columns of the class's gradebook that are not
+-- published yet (a manual column, or a quiz out of draft): the ones it did.
+-- name: PublishGrades :many
+UPDATE assessments SET grades_published_at = @now, grades_withheld = false
+WHERE id = ANY(@ids::uuid[]) AND class_id = @class_id AND org_id = @org_id AND grades_published_at IS NULL
+  AND (kind = 'manual' OR state <> 'draft')
+RETURNING id;
+
+-- Withdraws the publication of the given columns (owner, 2026-11-12): drafts
+-- again, held back from the automatic release. The ones it withdrew.
+-- name: UnpublishGrades :many
+UPDATE assessments SET grades_published_at = NULL, grades_withheld = true
+WHERE id = ANY(@ids::uuid[]) AND class_id = @class_id AND org_id = @org_id AND grades_published_at IS NOT NULL
+RETURNING id;
+
+-- The gradebook's columns not published yet.
+-- name: UnpublishedColumnIDs :many
+SELECT id FROM assessments
+WHERE class_id = @class_id AND org_id = @org_id AND grades_published_at IS NULL AND (kind = 'manual' OR state <> 'draft')
+ORDER BY created_at, id
+LIMIT 600;
+
+-- How many of the given ids are columns of the class's gradebook.
+-- name: CountGradebookColumns :one
+SELECT count(*)::integer FROM assessments
+WHERE id = ANY(@ids::uuid[]) AND class_id = @class_id AND org_id = @org_id AND (kind = 'manual' OR state <> 'draft');
+
+-- name: InsertGradePublication :exec
+INSERT INTO grade_publications (id, org_id, class_id, assessment_ids, published_by, students, emails)
+VALUES (@id, @org_id, @class_id, @assessment_ids, sqlc.narg(published_by), @students, @emails);
+
+-- The accounts of the given active members of the class: who a publication
+-- tells, with the address and the language of their email.
+-- name: PublicationRecipients :many
+SELECT m.id AS member_id, acc.id AS account_id, acc.email, acc.locale
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id AND acc.status = 'active'
+WHERE m.id = ANY(@member_ids::uuid[]) AND m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
+ORDER BY acc.id
+LIMIT 2000;
+
+-- Whether the org sends the grade email, and the class's teacher by name.
+-- name: PublicationContext :one
+-- scope-exempt: the class is filtered by org_id; the org is the class's, and the owner is a professor (a global account).
+SELECT o.grade_email_enabled, acc.display_name AS professor
+FROM classes c
+JOIN orgs o ON o.id = c.org_id
+JOIN accounts acc ON acc.id = c.owner_id
+WHERE c.id = @class_id AND c.org_id = @org_id;
+
+-- The automatic release (sweeper): the classes with a quiz to release.
+-- name: DueGradePublications :many
+-- scope-exempt: the sweeper's lookup across orgs (a definer returning ids only).
+SELECT d.org_id::uuid AS org_id, d.class_id::uuid AS class_id
+FROM app_due_grade_publications(@now::timestamptz, @lim::integer) AS d (org_id, class_id);
+
+-- A class in auto mode, for the automatic release, locked: its row as the
+-- sweeper's org scope reads it (no owner here).
+-- name: AutoReleaseClass :one
+SELECT * FROM classes WHERE id = @id AND org_id = @org_id AND grade_release = 'auto' AND archived_at IS NULL FOR UPDATE;
+
+-- Its quizzes to release: closed, every extension over, every attempt
+-- scored, not published, and not withdrawn by the professor.
+-- name: AutoReleaseQuizIDs :many
+SELECT a.id FROM assessments a
+WHERE a.class_id = @class_id AND a.org_id = @org_id AND a.kind = 'quiz' AND a.state <> 'draft' AND a.grades_published_at IS NULL
+  AND NOT a.grades_withheld
+  AND (a.state = 'closed' OR a.closes_at <= @now::timestamptz)
+  AND NOT EXISTS (SELECT 1 FROM attempts t WHERE t.assessment_id = a.id AND t.org_id = a.org_id AND t.state <> 'scored')
+  -- A student with extra time may still start until the close plus their
+  -- extension (a quiz closed by hand takes no new start).
+  AND NOT EXISTS (SELECT 1 FROM assessment_extensions e WHERE e.assessment_id = a.id AND e.org_id = a.org_id AND a.state <> 'closed'
+                  AND a.closes_at + e.extension_s * interval '1 second' > @now::timestamptz)
+ORDER BY a.created_at, a.id
+LIMIT 600;
+
+-- The student's grades (M3-T17): the class of an active member, with their
+-- member id. Anyone else gets no row.
+-- name: MyGradesClass :one
+SELECT sqlc.embed(c), m.id AS member_id
+FROM class_members m
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active';
+
+-- The professor's page for one student (M3-T17): the member of the class,
+-- whatever their status.
+-- name: GradesMember :one
+SELECT m.id, m.status FROM class_members m
+WHERE m.id = @member_id AND m.class_id = @class_id AND m.org_id = @org_id;
+
+-- The member's attempts at the class's quizzes, by quiz then number: the
+-- times, the score in points (0 until scored) over the attempt's own total,
+-- and the device log. 10 attempts at most per quiz, 200 quizzes.
+-- name: MemberQuizAttempts :many
+SELECT t.id, t.assessment_id, a.title, t.attempt_no, t.state, t.started_at, t.submitted_at, coalesce(t.score, 0)::float8 AS score,
+       (SELECT coalesce(sum(q.points), 0) FROM attempt_questions q WHERE q.attempt_id = t.id AND q.org_id = t.org_id)::float8 AS total,
+       t.device_log
+FROM attempts t
+JOIN assessments a ON a.id = t.assessment_id AND a.org_id = t.org_id AND a.kind = 'quiz'
+WHERE t.member_id = @member_id AND t.class_id = @class_id AND t.org_id = @org_id
+ORDER BY a.opens_at, a.id, t.attempt_no
+LIMIT 2000;

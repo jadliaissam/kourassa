@@ -9,7 +9,7 @@ Code: `backend/internal/grading` (`rules.go`: the pure rules; `grading.go`: rout
 - The class's rules stay on the class (00015): `classes.grade_release` (`manual` | `auto`) and `classes.grading_config` jsonb `{scale, pass_mark, rattrapage_rule, final_rounding}`.
   - `scale` is 20 and is not editable.
   - `pass_mark`: more than 0, at most 20, two decimals at most; 10 by default.
-  - `rattrapage_rule`: `best_of_two` (default), `replace_exam`, `capped_at_pass` (M3-T15 applies them).
+  - `rattrapage_rule`: `best_of_two` (default), `replace_exam`, `capped_at_pass` (`Config.Rattrapage`; applied by the gradebook, `docs/specs/gradebook.md`).
   - `final_rounding`: `0` (two decimals, the default; owner, Round 103), `0.25`, `0.5` or `1`. Migration 00051 moved classes still on the old untouched default (0.25) to two decimals.
   - A stored config with a field missing or out of the rules reads as that field's default (`ParseConfig`).
 
@@ -18,6 +18,7 @@ Code: `backend/internal/grading` (`rules.go`: the pure rules; `grading.go`: rout
 - **Normalized over counted items:** the gradebook (M3-T13) passes which categories have a counted assessment; one without any is left out, and the others' shares still sum to 1, so an empty category never pulls a grade down. The shares the API returns suppose every category counts.
 - **Rounding** (`RoundFinal`): to the nearest multiple of the step, a half going up (9.875 at 0.25 is 10); step 0 is two decimals (9.875 is 9.88). Grades are stored exact; the final grade goes through the class's rounding, a quiz's score through the quiz's `score_rounding` (M3-T09). The value is cleaned at the millionth first, so a mean a hair under a half rounds as the half.
 - **Pass** (`Config.Passed`): the rounded final grade reaches the pass mark.
+- **The gradebook** (M3-T13) computes the cells, the category averages and the final with these rules: `docs/specs/gradebook.md`.
 
 ## API (Professor, the class's owner)
 Every route answers `{rules: {scale, pass_mark, rattrapage_rule, final_rounding, grade_release}, categories: [{id, name, weight, share, position, updated_at}]}`.
@@ -43,7 +44,7 @@ Writes take the class's row lock (`classes.Locked`).
 - The release mode is also in the class's settings (Aperçu): each save refreshes the other.
 - An archived class shows both read-only. Known gap (as on the Materials tab): an archived org is not known to the page, so its forms stay enabled and each save is refused with `class_read_only` (the server is the guard).
 - A rules form being edited keeps what was typed when the stored rules change elsewhere; an untouched one follows them.
-- The gradebook grid joins this tab in M3-T14.
+- The gradebook grid is the first block of this tab (M3-T14, `docs/specs/gradebook.md`); a change of a category or of the rules reads it again.
 
 ## Tests
 - `internal/grading/rules_test.go`: shares (percentages, coefficients, a category left out, none counted), valid weights, rounding at each step with halves, pass, config parsing with defaults.

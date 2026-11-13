@@ -12,6 +12,86 @@ import (
 	"github.com/google/uuid"
 )
 
+const autoReleaseClass = `-- name: AutoReleaseClass :one
+SELECT id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at FROM classes WHERE id = $1 AND org_id = $2 AND grade_release = 'auto' AND archived_at IS NULL FOR UPDATE
+`
+
+type AutoReleaseClassParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// A class in auto mode, for the automatic release, locked: its row as the
+// sweeper's org scope reads it (no owner here).
+func (q *Queries) AutoReleaseClass(ctx context.Context, arg AutoReleaseClassParams) (Class, error) {
+	row := q.db.QueryRow(ctx, autoReleaseClass, arg.ID, arg.OrgID)
+	var i Class
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.CourseID,
+		&i.SemesterID,
+		&i.OwnerID,
+		&i.Title,
+		&i.JoinCode,
+		&i.JoinEnabled,
+		&i.JoinAutoApprove,
+		&i.ProjectorShowNames,
+		&i.DefaultSessionMinutes,
+		&i.DefaultLateAfterMinutes,
+		&i.QrStepSeconds,
+		&i.GradeRelease,
+		&i.GradingConfig,
+		&i.ArchivedAt,
+		&i.PurgeAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const autoReleaseQuizIDs = `-- name: AutoReleaseQuizIDs :many
+SELECT a.id FROM assessments a
+WHERE a.class_id = $1 AND a.org_id = $2 AND a.kind = 'quiz' AND a.state <> 'draft' AND a.grades_published_at IS NULL
+  AND NOT a.grades_withheld
+  AND (a.state = 'closed' OR a.closes_at <= $3::timestamptz)
+  AND NOT EXISTS (SELECT 1 FROM attempts t WHERE t.assessment_id = a.id AND t.org_id = a.org_id AND t.state <> 'scored')
+  -- A student with extra time may still start until the close plus their
+  -- extension (a quiz closed by hand takes no new start).
+  AND NOT EXISTS (SELECT 1 FROM assessment_extensions e WHERE e.assessment_id = a.id AND e.org_id = a.org_id AND a.state <> 'closed'
+                  AND a.closes_at + e.extension_s * interval '1 second' > $3::timestamptz)
+ORDER BY a.created_at, a.id
+LIMIT 600
+`
+
+type AutoReleaseQuizIDsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+	Now     time.Time
+}
+
+// Its quizzes to release: closed, every extension over, every attempt
+// scored, not published, and not withdrawn by the professor.
+func (q *Queries) AutoReleaseQuizIDs(ctx context.Context, arg AutoReleaseQuizIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, autoReleaseQuizIDs, arg.ClassID, arg.OrgID, arg.Now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const closeGradeCategoryGap = `-- name: CloseGradeCategoryGap :exec
 UPDATE grade_categories SET position = position - 1
 WHERE class_id = $1 AND org_id = $2 AND position > $3
@@ -28,6 +108,25 @@ func (q *Queries) CloseGradeCategoryGap(ctx context.Context, arg CloseGradeCateg
 	return err
 }
 
+const columnHasRattrapage = `-- name: ColumnHasRattrapage :one
+SELECT EXISTS (SELECT 1 FROM assessments WHERE replaces_assessment_id = $1 AND class_id = $2 AND org_id = $3)
+`
+
+type ColumnHasRattrapageParams struct {
+	AssessmentID *uuid.UUID
+	ClassID      uuid.UUID
+	OrgID        uuid.UUID
+}
+
+// Whether a column has its rattrapage (M3-T15): one at most, and the column
+// is not deleted before it.
+func (q *Queries) ColumnHasRattrapage(ctx context.Context, arg ColumnHasRattrapageParams) (bool, error) {
+	row := q.db.QueryRow(ctx, columnHasRattrapage, arg.AssessmentID, arg.ClassID, arg.OrgID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const countGradeCategories = `-- name: CountGradeCategories :one
 SELECT count(*)::integer FROM grade_categories WHERE class_id = $1 AND org_id = $2
 `
@@ -39,6 +138,45 @@ type CountGradeCategoriesParams struct {
 
 func (q *Queries) CountGradeCategories(ctx context.Context, arg CountGradeCategoriesParams) (int32, error) {
 	row := q.db.QueryRow(ctx, countGradeCategories, arg.ClassID, arg.OrgID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countGradebookColumns = `-- name: CountGradebookColumns :one
+SELECT count(*)::integer FROM assessments
+WHERE id = ANY($1::uuid[]) AND class_id = $2 AND org_id = $3 AND (kind = 'manual' OR state <> 'draft')
+`
+
+type CountGradebookColumnsParams struct {
+	Ids     []uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// How many of the given ids are columns of the class's gradebook.
+func (q *Queries) CountGradebookColumns(ctx context.Context, arg CountGradebookColumnsParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countGradebookColumns, arg.Ids, arg.ClassID, arg.OrgID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countManualColumns = `-- name: CountManualColumns :one
+
+SELECT count(*)::integer FROM assessments WHERE class_id = $1 AND org_id = $2 AND kind = 'manual'
+`
+
+type CountManualColumnsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// The gradebook's writes (M3-T14): manual columns, their cells, and the
+// overrides of any cell. The class is locked as the actor's own before
+// (classes.Locked).
+func (q *Queries) CountManualColumns(ctx context.Context, arg CountManualColumnsParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countManualColumns, arg.ClassID, arg.OrgID)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -70,6 +208,58 @@ func (q *Queries) CreateGradeCategory(ctx context.Context, arg CreateGradeCatego
 	return err
 }
 
+const createManualColumn = `-- name: CreateManualColumn :exec
+INSERT INTO assessments (id, org_id, class_id, kind, title, category_id, max_points, closes_at, replaces_assessment_id)
+VALUES ($1, $2, $3, 'manual', $4, $5, ($6::float8)::numeric(7,2), $7,
+        $8)
+`
+
+type CreateManualColumnParams struct {
+	ID                   uuid.UUID
+	OrgID                uuid.UUID
+	ClassID              uuid.UUID
+	Title                string
+	CategoryID           *uuid.UUID
+	MaxPoints            float64
+	ClosesAt             *time.Time
+	ReplacesAssessmentID *uuid.UUID
+}
+
+// A manual column: no window and no questions; it stays in the stored state
+// 'draft' (the gradebook lists manual columns whatever their state).
+// closes_at is the date from which its empty cells count as 0.
+func (q *Queries) CreateManualColumn(ctx context.Context, arg CreateManualColumnParams) error {
+	_, err := q.db.Exec(ctx, createManualColumn,
+		arg.ID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.Title,
+		arg.CategoryID,
+		arg.MaxPoints,
+		arg.ClosesAt,
+		arg.ReplacesAssessmentID,
+	)
+	return err
+}
+
+const deleteGrade = `-- name: DeleteGrade :execrows
+DELETE FROM grades WHERE assessment_id = $1 AND member_id = $2 AND org_id = $3
+`
+
+type DeleteGradeParams struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+}
+
+func (q *Queries) DeleteGrade(ctx context.Context, arg DeleteGradeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteGrade, arg.AssessmentID, arg.MemberID, arg.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteGradeCategory = `-- name: DeleteGradeCategory :execrows
 DELETE FROM grade_categories WHERE id = $1 AND class_id = $2 AND org_id = $3
 `
@@ -86,6 +276,80 @@ func (q *Queries) DeleteGradeCategory(ctx context.Context, arg DeleteGradeCatego
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const deleteGradeOverride = `-- name: DeleteGradeOverride :execrows
+DELETE FROM grade_overrides WHERE assessment_id = $1 AND member_id = $2 AND org_id = $3
+`
+
+type DeleteGradeOverrideParams struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+}
+
+func (q *Queries) DeleteGradeOverride(ctx context.Context, arg DeleteGradeOverrideParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteGradeOverride, arg.AssessmentID, arg.MemberID, arg.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteManualColumn = `-- name: DeleteManualColumn :execrows
+DELETE FROM assessments WHERE id = $1 AND class_id = $2 AND org_id = $3 AND kind = 'manual'
+`
+
+type DeleteManualColumnParams struct {
+	ID      uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// Its grades and overrides go with it (ON DELETE CASCADE).
+func (q *Queries) DeleteManualColumn(ctx context.Context, arg DeleteManualColumnParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteManualColumn, arg.ID, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const dueGradePublications = `-- name: DueGradePublications :many
+SELECT d.org_id::uuid AS org_id, d.class_id::uuid AS class_id
+FROM app_due_grade_publications($1::timestamptz, $2::integer) AS d (org_id, class_id)
+`
+
+type DueGradePublicationsParams struct {
+	Now time.Time
+	Lim int32
+}
+
+type DueGradePublicationsRow struct {
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+}
+
+// The automatic release (sweeper): the classes with a quiz to release.
+// scope-exempt: the sweeper's lookup across orgs (a definer returning ids only).
+func (q *Queries) DueGradePublications(ctx context.Context, arg DueGradePublicationsParams) ([]DueGradePublicationsRow, error) {
+	rows, err := q.db.Query(ctx, dueGradePublications, arg.Now, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DueGradePublicationsRow
+	for rows.Next() {
+		var i DueGradePublicationsRow
+		if err := rows.Scan(&i.OrgID, &i.ClassID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const getGradeCategoryForUpdate = `-- name: GetGradeCategoryForUpdate :one
@@ -173,6 +437,356 @@ func (q *Queries) GradeCategoryNameTaken(ctx context.Context, arg GradeCategoryN
 	return exists, err
 }
 
+const gradebookAttempts = `-- name: GradebookAttempts :many
+SELECT t.member_id, t.assessment_id,
+       coalesce(array_agg(coalesce(t.score, 0)::float8 ORDER BY t.attempt_no) FILTER (WHERE t.state = 'scored'), '{}')::float8[] AS scores,
+       coalesce(array_agg(p.total ORDER BY t.attempt_no) FILTER (WHERE t.state = 'scored'), '{}')::float8[] AS totals,
+       coalesce(bool_or(t.state <> 'scored'), false)::boolean AS unfinished
+FROM assessments a
+JOIN attempts t ON t.assessment_id = a.id AND t.org_id = a.org_id
+JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id AND m.status = 'active'
+LEFT JOIN LATERAL (
+  SELECT coalesce(sum(q.points), 0)::float8 AS total FROM attempt_questions q
+  WHERE q.attempt_id = t.id AND q.org_id = t.org_id AND t.state = 'scored') p ON true
+WHERE a.class_id = $1 AND a.org_id = $2 AND a.kind = 'quiz' AND a.state <> 'draft'
+GROUP BY t.member_id, t.assessment_id
+`
+
+type GradebookAttemptsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type GradebookAttemptsRow struct {
+	MemberID     uuid.UUID
+	AssessmentID uuid.UUID
+	Scores       []float64
+	Totals       []float64
+	Unfinished   bool
+}
+
+// One row per student and published quiz with an attempt: the scored
+// attempts in order (points earned, and each attempt's own total), and
+// whether one is still in progress or waits for its score. Through the
+// class's quizzes, so the attempts' own index serves it.
+func (q *Queries) GradebookAttempts(ctx context.Context, arg GradebookAttemptsParams) ([]GradebookAttemptsRow, error) {
+	rows, err := q.db.Query(ctx, gradebookAttempts, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GradebookAttemptsRow
+	for rows.Next() {
+		var i GradebookAttemptsRow
+		if err := rows.Scan(
+			&i.MemberID,
+			&i.AssessmentID,
+			&i.Scores,
+			&i.Totals,
+			&i.Unfinished,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const gradebookColumns = `-- name: GradebookColumns :many
+
+SELECT a.id, a.kind, a.title, a.category_id, a.max_points::float8 AS max_points, a.state, a.opens_at, a.closes_at,
+       a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.created_at, a.replaces_assessment_id, a.grades_published_at
+FROM assessments a
+WHERE a.class_id = $1 AND a.org_id = $2 AND (a.kind = 'manual' OR a.state <> 'draft')
+ORDER BY a.created_at, a.id
+LIMIT 500
+`
+
+type GradebookColumnsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type GradebookColumnsRow struct {
+	ID                   uuid.UUID
+	Kind                 string
+	Title                string
+	CategoryID           *uuid.UUID
+	MaxPoints            float64
+	State                string
+	OpensAt              *time.Time
+	ClosesAt             *time.Time
+	ScoringPolicy        string
+	ScoreRounding        float64
+	CreatedAt            time.Time
+	ReplacesAssessmentID *uuid.UUID
+	GradesPublishedAt    *time.Time
+}
+
+// The gradebook (M3-T13): a class's columns, students and cells, each in one
+// query whatever their numbers (docs/specs/gradebook.md). The class is
+// checked as the actor's own before (classes.Owned).
+// The columns: the published quizzes and the manual columns, by creation
+// (the engine orders them by category). 200 quizzes at most per class.
+func (q *Queries) GradebookColumns(ctx context.Context, arg GradebookColumnsParams) ([]GradebookColumnsRow, error) {
+	rows, err := q.db.Query(ctx, gradebookColumns, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GradebookColumnsRow
+	for rows.Next() {
+		var i GradebookColumnsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Title,
+			&i.CategoryID,
+			&i.MaxPoints,
+			&i.State,
+			&i.OpensAt,
+			&i.ClosesAt,
+			&i.ScoringPolicy,
+			&i.ScoreRounding,
+			&i.CreatedAt,
+			&i.ReplacesAssessmentID,
+			&i.GradesPublishedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const gradebookExtensions = `-- name: GradebookExtensions :many
+SELECT e.assessment_id, e.member_id, e.extension_s
+FROM assessments a
+JOIN assessment_extensions e ON e.assessment_id = a.id AND e.org_id = a.org_id
+WHERE a.class_id = $1 AND a.org_id = $2 AND a.kind = 'quiz' AND a.state <> 'draft'
+`
+
+type GradebookExtensionsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type GradebookExtensionsRow struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	ExtensionS   int32
+}
+
+// The students' extra time on the class's quizzes.
+func (q *Queries) GradebookExtensions(ctx context.Context, arg GradebookExtensionsParams) ([]GradebookExtensionsRow, error) {
+	rows, err := q.db.Query(ctx, gradebookExtensions, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GradebookExtensionsRow
+	for rows.Next() {
+		var i GradebookExtensionsRow
+		if err := rows.Scan(&i.AssessmentID, &i.MemberID, &i.ExtensionS); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const gradebookGrades = `-- name: GradebookGrades :many
+SELECT assessment_id, member_id, value::float8 AS value
+FROM grades
+WHERE class_id = $1 AND org_id = $2
+`
+
+type GradebookGradesParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type GradebookGradesRow struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	Value        float64
+}
+
+// The manual columns' cells, in each column's points. One row per column and
+// member at most (the key).
+func (q *Queries) GradebookGrades(ctx context.Context, arg GradebookGradesParams) ([]GradebookGradesRow, error) {
+	rows, err := q.db.Query(ctx, gradebookGrades, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GradebookGradesRow
+	for rows.Next() {
+		var i GradebookGradesRow
+		if err := rows.Scan(&i.AssessmentID, &i.MemberID, &i.Value); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const gradebookOverrides = `-- name: GradebookOverrides :many
+SELECT assessment_id, member_id, coalesce(value, 0)::float8 AS value, excused, reason
+FROM grade_overrides
+WHERE class_id = $1 AND org_id = $2
+`
+
+type GradebookOverridesParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type GradebookOverridesRow struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	Value        float64
+	Excused      bool
+	Reason       string
+}
+
+// The overridden cells: a value (0 here for an excusal, which has none) or
+// an excusal, with its reason.
+func (q *Queries) GradebookOverrides(ctx context.Context, arg GradebookOverridesParams) ([]GradebookOverridesRow, error) {
+	rows, err := q.db.Query(ctx, gradebookOverrides, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GradebookOverridesRow
+	for rows.Next() {
+		var i GradebookOverridesRow
+		if err := rows.Scan(
+			&i.AssessmentID,
+			&i.MemberID,
+			&i.Value,
+			&i.Excused,
+			&i.Reason,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const gradebookStudents = `-- name: GradebookStudents :many
+SELECT m.id, acc.display_name,
+       coalesce((SELECT array_agg(g.group_id ORDER BY g.group_id) FROM member_groups g
+                 WHERE g.member_id = m.id AND g.org_id = m.org_id), '{}')::uuid[] AS group_ids
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE m.class_id = $1 AND m.org_id = $2 AND m.status = 'active'
+ORDER BY lower(acc.display_name), m.id
+LIMIT 2000
+`
+
+type GradebookStudentsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type GradebookStudentsRow struct {
+	ID          uuid.UUID
+	DisplayName string
+	GroupIds    []uuid.UUID
+}
+
+// The class's active students, by name, each with their groups (the grid's
+// group filter, M3-T14).
+func (q *Queries) GradebookStudents(ctx context.Context, arg GradebookStudentsParams) ([]GradebookStudentsRow, error) {
+	rows, err := q.db.Query(ctx, gradebookStudents, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GradebookStudentsRow
+	for rows.Next() {
+		var i GradebookStudentsRow
+		if err := rows.Scan(&i.ID, &i.DisplayName, &i.GroupIds); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const gradesMember = `-- name: GradesMember :one
+SELECT m.id, m.status FROM class_members m
+WHERE m.id = $1 AND m.class_id = $2 AND m.org_id = $3
+`
+
+type GradesMemberParams struct {
+	MemberID uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+}
+
+type GradesMemberRow struct {
+	ID     uuid.UUID
+	Status string
+}
+
+// The professor's page for one student (M3-T17): the member of the class,
+// whatever their status.
+func (q *Queries) GradesMember(ctx context.Context, arg GradesMemberParams) (GradesMemberRow, error) {
+	row := q.db.QueryRow(ctx, gradesMember, arg.MemberID, arg.ClassID, arg.OrgID)
+	var i GradesMemberRow
+	err := row.Scan(&i.ID, &i.Status)
+	return i, err
+}
+
+const insertGradePublication = `-- name: InsertGradePublication :exec
+INSERT INTO grade_publications (id, org_id, class_id, assessment_ids, published_by, students, emails)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+`
+
+type InsertGradePublicationParams struct {
+	ID            uuid.UUID
+	OrgID         uuid.UUID
+	ClassID       uuid.UUID
+	AssessmentIds []uuid.UUID
+	PublishedBy   *uuid.UUID
+	Students      int32
+	Emails        int32
+}
+
+func (q *Queries) InsertGradePublication(ctx context.Context, arg InsertGradePublicationParams) error {
+	_, err := q.db.Exec(ctx, insertGradePublication,
+		arg.ID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.AssessmentIds,
+		arg.PublishedBy,
+		arg.Students,
+		arg.Emails,
+	)
+	return err
+}
+
 const listGradeCategories = `-- name: ListGradeCategories :many
 
 SELECT id, name, weight::float8 AS weight, position, updated_at
@@ -216,6 +830,305 @@ func (q *Queries) ListGradeCategories(ctx context.Context, arg ListGradeCategori
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockGradebookColumn = `-- name: LockGradebookColumn :one
+SELECT id, kind, title, category_id, max_points::float8 AS max_points, state, closes_at, replaces_assessment_id
+FROM assessments
+WHERE id = $1 AND class_id = $2 AND org_id = $3 AND (kind = 'manual' OR state <> 'draft')
+FOR UPDATE
+`
+
+type LockGradebookColumnParams struct {
+	ID      uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type LockGradebookColumnRow struct {
+	ID                   uuid.UUID
+	Kind                 string
+	Title                string
+	CategoryID           *uuid.UUID
+	MaxPoints            float64
+	State                string
+	ClosesAt             *time.Time
+	ReplacesAssessmentID *uuid.UUID
+}
+
+// A column of the gradebook (a manual column, or a published quiz), locked.
+func (q *Queries) LockGradebookColumn(ctx context.Context, arg LockGradebookColumnParams) (LockGradebookColumnRow, error) {
+	row := q.db.QueryRow(ctx, lockGradebookColumn, arg.ID, arg.ClassID, arg.OrgID)
+	var i LockGradebookColumnRow
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Title,
+		&i.CategoryID,
+		&i.MaxPoints,
+		&i.State,
+		&i.ClosesAt,
+		&i.ReplacesAssessmentID,
+	)
+	return i, err
+}
+
+const maxColumnEntry = `-- name: MaxColumnEntry :one
+SELECT greatest(
+  coalesce((SELECT max(g.value) FROM grades g
+            JOIN class_members m ON m.id = g.member_id AND m.org_id = g.org_id AND m.status = 'active'
+            WHERE g.assessment_id = $1 AND g.org_id = $2), 0),
+  coalesce((SELECT max(o.value) FROM grade_overrides o
+            JOIN class_members m ON m.id = o.member_id AND m.org_id = o.org_id AND m.status = 'active'
+            WHERE o.assessment_id = $1 AND o.org_id = $2), 0))::float8 AS value
+`
+
+type MaxColumnEntryParams struct {
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+}
+
+// The highest entry of a column among the class's active students, grades
+// and overrides' values (0 without any): its points cannot go under it. A
+// removed member's entry is not listed and cannot be changed: it does not
+// hold the column (the engine never reads it).
+func (q *Queries) MaxColumnEntry(ctx context.Context, arg MaxColumnEntryParams) (float64, error) {
+	row := q.db.QueryRow(ctx, maxColumnEntry, arg.AssessmentID, arg.OrgID)
+	var value float64
+	err := row.Scan(&value)
+	return value, err
+}
+
+const memberQuizAttempts = `-- name: MemberQuizAttempts :many
+SELECT t.id, t.assessment_id, a.title, t.attempt_no, t.state, t.started_at, t.submitted_at, coalesce(t.score, 0)::float8 AS score,
+       (SELECT coalesce(sum(q.points), 0) FROM attempt_questions q WHERE q.attempt_id = t.id AND q.org_id = t.org_id)::float8 AS total,
+       t.device_log
+FROM attempts t
+JOIN assessments a ON a.id = t.assessment_id AND a.org_id = t.org_id AND a.kind = 'quiz'
+WHERE t.member_id = $1 AND t.class_id = $2 AND t.org_id = $3
+ORDER BY a.opens_at, a.id, t.attempt_no
+LIMIT 2000
+`
+
+type MemberQuizAttemptsParams struct {
+	MemberID uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+}
+
+type MemberQuizAttemptsRow struct {
+	ID           uuid.UUID
+	AssessmentID uuid.UUID
+	Title        string
+	AttemptNo    int32
+	State        string
+	StartedAt    time.Time
+	SubmittedAt  *time.Time
+	Score        float64
+	Total        float64
+	DeviceLog    []byte
+}
+
+// The member's attempts at the class's quizzes, by quiz then number: the
+// times, the score in points (0 until scored) over the attempt's own total,
+// and the device log. 10 attempts at most per quiz, 200 quizzes.
+func (q *Queries) MemberQuizAttempts(ctx context.Context, arg MemberQuizAttemptsParams) ([]MemberQuizAttemptsRow, error) {
+	rows, err := q.db.Query(ctx, memberQuizAttempts, arg.MemberID, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MemberQuizAttemptsRow
+	for rows.Next() {
+		var i MemberQuizAttemptsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AssessmentID,
+			&i.Title,
+			&i.AttemptNo,
+			&i.State,
+			&i.StartedAt,
+			&i.SubmittedAt,
+			&i.Score,
+			&i.Total,
+			&i.DeviceLog,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const myGradesClass = `-- name: MyGradesClass :one
+SELECT c.id, c.org_id, c.course_id, c.semester_id, c.owner_id, c.title, c.join_code, c.join_enabled, c.join_auto_approve, c.projector_show_names, c.default_session_minutes, c.default_late_after_minutes, c.qr_step_seconds, c.grade_release, c.grading_config, c.archived_at, c.purge_at, c.created_at, c.updated_at, m.id AS member_id
+FROM class_members m
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
+WHERE m.class_id = $1 AND m.org_id = $2 AND m.account_id = $3 AND m.status = 'active'
+`
+
+type MyGradesClassParams struct {
+	ClassID   uuid.UUID
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+}
+
+type MyGradesClassRow struct {
+	Class    Class
+	MemberID uuid.UUID
+}
+
+// The student's grades (M3-T17): the class of an active member, with their
+// member id. Anyone else gets no row.
+func (q *Queries) MyGradesClass(ctx context.Context, arg MyGradesClassParams) (MyGradesClassRow, error) {
+	row := q.db.QueryRow(ctx, myGradesClass, arg.ClassID, arg.OrgID, arg.AccountID)
+	var i MyGradesClassRow
+	err := row.Scan(
+		&i.Class.ID,
+		&i.Class.OrgID,
+		&i.Class.CourseID,
+		&i.Class.SemesterID,
+		&i.Class.OwnerID,
+		&i.Class.Title,
+		&i.Class.JoinCode,
+		&i.Class.JoinEnabled,
+		&i.Class.JoinAutoApprove,
+		&i.Class.ProjectorShowNames,
+		&i.Class.DefaultSessionMinutes,
+		&i.Class.DefaultLateAfterMinutes,
+		&i.Class.QrStepSeconds,
+		&i.Class.GradeRelease,
+		&i.Class.GradingConfig,
+		&i.Class.ArchivedAt,
+		&i.Class.PurgeAt,
+		&i.Class.CreatedAt,
+		&i.Class.UpdatedAt,
+		&i.MemberID,
+	)
+	return i, err
+}
+
+const publicationContext = `-- name: PublicationContext :one
+SELECT o.grade_email_enabled, acc.display_name AS professor
+FROM classes c
+JOIN orgs o ON o.id = c.org_id
+JOIN accounts acc ON acc.id = c.owner_id
+WHERE c.id = $1 AND c.org_id = $2
+`
+
+type PublicationContextParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type PublicationContextRow struct {
+	GradeEmailEnabled bool
+	Professor         string
+}
+
+// Whether the org sends the grade email, and the class's teacher by name.
+// scope-exempt: the class is filtered by org_id; the org is the class's, and the owner is a professor (a global account).
+func (q *Queries) PublicationContext(ctx context.Context, arg PublicationContextParams) (PublicationContextRow, error) {
+	row := q.db.QueryRow(ctx, publicationContext, arg.ClassID, arg.OrgID)
+	var i PublicationContextRow
+	err := row.Scan(&i.GradeEmailEnabled, &i.Professor)
+	return i, err
+}
+
+const publicationRecipients = `-- name: PublicationRecipients :many
+SELECT m.id AS member_id, acc.id AS account_id, acc.email, acc.locale
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id AND acc.status = 'active'
+WHERE m.id = ANY($1::uuid[]) AND m.class_id = $2 AND m.org_id = $3 AND m.status = 'active'
+ORDER BY acc.id
+LIMIT 2000
+`
+
+type PublicationRecipientsParams struct {
+	MemberIds []uuid.UUID
+	ClassID   uuid.UUID
+	OrgID     uuid.UUID
+}
+
+type PublicationRecipientsRow struct {
+	MemberID  uuid.UUID
+	AccountID uuid.UUID
+	Email     string
+	Locale    string
+}
+
+// The accounts of the given active members of the class: who a publication
+// tells, with the address and the language of their email.
+func (q *Queries) PublicationRecipients(ctx context.Context, arg PublicationRecipientsParams) ([]PublicationRecipientsRow, error) {
+	rows, err := q.db.Query(ctx, publicationRecipients, arg.MemberIds, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PublicationRecipientsRow
+	for rows.Next() {
+		var i PublicationRecipientsRow
+		if err := rows.Scan(
+			&i.MemberID,
+			&i.AccountID,
+			&i.Email,
+			&i.Locale,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const publishGrades = `-- name: PublishGrades :many
+
+UPDATE assessments SET grades_published_at = $1, grades_withheld = false
+WHERE id = ANY($2::uuid[]) AND class_id = $3 AND org_id = $4 AND grades_published_at IS NULL
+  AND (kind = 'manual' OR state <> 'draft')
+RETURNING id
+`
+
+type PublishGradesParams struct {
+	Now     *time.Time
+	Ids     []uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// Publishing (M3-T16). The class is locked as the actor's own before, or
+// read in its org's scope by the automatic release.
+// Publishes the given columns of the class's gradebook that are not
+// published yet (a manual column, or a quiz out of draft): the ones it did.
+func (q *Queries) PublishGrades(ctx context.Context, arg PublishGradesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, publishGrades,
+		arg.Now,
+		arg.Ids,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -291,6 +1204,73 @@ func (q *Queries) SetClassGrading(ctx context.Context, arg SetClassGradingParams
 	return i, err
 }
 
+const unpublishGrades = `-- name: UnpublishGrades :many
+UPDATE assessments SET grades_published_at = NULL, grades_withheld = true
+WHERE id = ANY($1::uuid[]) AND class_id = $2 AND org_id = $3 AND grades_published_at IS NOT NULL
+RETURNING id
+`
+
+type UnpublishGradesParams struct {
+	Ids     []uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// Withdraws the publication of the given columns (owner, 2026-11-12): drafts
+// again, held back from the automatic release. The ones it withdrew.
+func (q *Queries) UnpublishGrades(ctx context.Context, arg UnpublishGradesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, unpublishGrades, arg.Ids, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const unpublishedColumnIDs = `-- name: UnpublishedColumnIDs :many
+SELECT id FROM assessments
+WHERE class_id = $1 AND org_id = $2 AND grades_published_at IS NULL AND (kind = 'manual' OR state <> 'draft')
+ORDER BY created_at, id
+LIMIT 600
+`
+
+type UnpublishedColumnIDsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// The gradebook's columns not published yet.
+func (q *Queries) UnpublishedColumnIDs(ctx context.Context, arg UnpublishedColumnIDsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, unpublishedColumnIDs, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const updateGradeCategory = `-- name: UpdateGradeCategory :execrows
 UPDATE grade_categories SET name = $1, weight = ($2::float8)::numeric(6,2), updated_at = now()
 WHERE id = $3 AND class_id = $4 AND org_id = $5
@@ -312,6 +1292,104 @@ func (q *Queries) UpdateGradeCategory(ctx context.Context, arg UpdateGradeCatego
 		arg.ID,
 		arg.ClassID,
 		arg.OrgID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const updateManualColumn = `-- name: UpdateManualColumn :exec
+UPDATE assessments SET title = $1, category_id = $2, max_points = ($3::float8)::numeric(7,2),
+  closes_at = $4, updated_at = now()
+WHERE id = $5 AND class_id = $6 AND org_id = $7 AND kind = 'manual'
+`
+
+type UpdateManualColumnParams struct {
+	Title      string
+	CategoryID *uuid.UUID
+	MaxPoints  float64
+	ClosesAt   *time.Time
+	ID         uuid.UUID
+	ClassID    uuid.UUID
+	OrgID      uuid.UUID
+}
+
+func (q *Queries) UpdateManualColumn(ctx context.Context, arg UpdateManualColumnParams) error {
+	_, err := q.db.Exec(ctx, updateManualColumn,
+		arg.Title,
+		arg.CategoryID,
+		arg.MaxPoints,
+		arg.ClosesAt,
+		arg.ID,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	return err
+}
+
+const upsertGrade = `-- name: UpsertGrade :execrows
+INSERT INTO grades (assessment_id, member_id, org_id, class_id, value, updated_by)
+VALUES ($1, $2, $3, $4, ($5::float8)::numeric(7,3), $6)
+ON CONFLICT (assessment_id, member_id) DO UPDATE SET value = excluded.value, updated_by = excluded.updated_by, updated_at = now()
+WHERE grades.value IS DISTINCT FROM excluded.value
+`
+
+type UpsertGradeParams struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	Value        float64
+	UpdatedBy    uuid.UUID
+}
+
+// Writes a manual cell; no row when the value is the one stored.
+func (q *Queries) UpsertGrade(ctx context.Context, arg UpsertGradeParams) (int64, error) {
+	result, err := q.db.Exec(ctx, upsertGrade,
+		arg.AssessmentID,
+		arg.MemberID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.Value,
+		arg.UpdatedBy,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const upsertGradeOverride = `-- name: UpsertGradeOverride :execrows
+INSERT INTO grade_overrides (assessment_id, member_id, org_id, class_id, value, excused, reason, updated_by)
+VALUES ($1, $2, $3, $4, ($5::float8)::numeric(7,3), $6, $7, $8)
+ON CONFLICT (assessment_id, member_id) DO UPDATE SET value = excluded.value, excused = excluded.excused, reason = excluded.reason,
+  updated_by = excluded.updated_by, updated_at = now()
+WHERE (grade_overrides.value, grade_overrides.excused, grade_overrides.reason) IS DISTINCT FROM (excluded.value, excluded.excused, excluded.reason)
+`
+
+type UpsertGradeOverrideParams struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	Value        *float64
+	Excused      bool
+	Reason       string
+	UpdatedBy    uuid.UUID
+}
+
+// Writes a cell's override; no row when nothing of it changes.
+func (q *Queries) UpsertGradeOverride(ctx context.Context, arg UpsertGradeOverrideParams) (int64, error) {
+	result, err := q.db.Exec(ctx, upsertGradeOverride,
+		arg.AssessmentID,
+		arg.MemberID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.Value,
+		arg.Excused,
+		arg.Reason,
+		arg.UpdatedBy,
 	)
 	if err != nil {
 		return 0, err

@@ -221,7 +221,16 @@ test('results: the score on 20 once released, a note otherwise; refreshed when a
       'GET /app/me/classes/k1/quizzes': () => json(200, { quizzes: [], server_time: NOW }),
       'GET /app/me/classes/k1/quiz-results': () =>
         json(200, {
-          results: [{ quiz_id: 'z1', title: 'Quiz 1 : tris', attempts: 2, released, score: released ? 14.25 : null, scale: 20, scoring_policy: 'best', submitted_at: NOW }],
+          results: [
+            { quiz_id: 'z1', title: 'Quiz 1 : tris', attempts: 2, released, score: released ? 14.25 : null, override: null, excused: false, scale: 20, scoring_policy: 'best', submitted_at: NOW },
+            // A draft says nothing of an override either; published, the student sees their result and the professor's grade.
+            ...(released
+              ? [
+                  { quiz_id: 'z2', title: 'Quiz 2', attempts: 1, released, score: 9, override: 14, excused: false, scale: 20, scoring_policy: 'best', submitted_at: NOW },
+                  { quiz_id: 'z3', title: 'Quiz 3', attempts: 0, released, score: null, override: null, excused: true, scale: 20, scoring_policy: 'best', submitted_at: null },
+                ]
+              : []),
+          ],
         }),
       'GET /app/me/sessions': () => json(200, { sessions: [] }),
     },
@@ -234,7 +243,27 @@ test('results: the score on 20 once released, a note otherwise; refreshed when a
   act(() => r.sockets.last.accept(['user:s1']))
   released = true
   const before = calls('GET /app/me/classes/k1/quiz-results').length
-  act(() => r.sockets.last.receive({ type: 'attempt.scored', topic: 'user:s1', seq: 1, id: 'e1', data: {} }))
+  // M3-T16: the professor publishes the class's grades; another class's publication reads nothing here.
+  act(() => r.sockets.last.receive({ type: 'grade.published', topic: 'user:s1', seq: 1, id: 'e1', data: { class: 'other' } }))
+  expect(calls('GET /app/me/classes/k1/quiz-results')).toHaveLength(before)
+  act(() => r.sockets.last.receive({ type: 'grade.published', topic: 'user:s1', seq: 2, id: 'e2', data: { class: 'k1' } }))
   expect(await screen.findByTestId('student-result-z1-score')).toHaveTextContent('14,25 / 20')
   expect(calls('GET /app/me/classes/k1/quiz-results').length).toBeGreaterThan(before)
+  // Both: the professor's grade, and the student's own result under it.
+  expect(screen.getByTestId('student-result-z2-override')).toHaveTextContent('14 / 20')
+  expect(screen.getByTestId('student-result-z2-override-note')).toHaveTextContent('Note fixée par l’enseignant')
+  expect(screen.getByTestId('student-result-z2-score')).toHaveTextContent('Votre résultat au quiz : 9 / 20')
+  // Excused from a quiz not taken: said, with no result to show.
+  expect(screen.getByTestId('student-result-z3-excused')).toHaveTextContent('Dispensé')
+  expect(screen.queryByTestId('student-result-z3-score')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(r.container)
+  // The professor withdraws the publication: the score goes at once.
+  released = false
+  act(() => r.sockets.last.receive({ type: 'grade.unpublished', topic: 'user:s1', seq: 3, id: 'e3', data: { class: 'k1' } }))
+  expect(await screen.findByTestId('student-result-z1-pending')).toBeInTheDocument()
+  expect(screen.queryByTestId('student-result-z1-score')).not.toBeInTheDocument()
+  // An attempt scored (the sweeper at its deadline) reads them again too.
+  const then = calls('GET /app/me/classes/k1/quiz-results').length
+  act(() => r.sockets.last.receive({ type: 'attempt.scored', topic: 'user:s1', seq: 4, id: 'e4', data: {} }))
+  await waitFor(() => expect(calls('GET /app/me/classes/k1/quiz-results').length).toBeGreaterThan(then))
 })

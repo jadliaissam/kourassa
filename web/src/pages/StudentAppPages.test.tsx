@@ -43,6 +43,8 @@ test('the classes home: cards with group and status open the class page; the tab
     routes: {
       'GET /app/me/classes': () => json(200, { classes: [ACTIVE, PENDING] }),
       'GET /app/me/classes/k1': () => json(200, { class: ACTIVE }),
+      'GET /app/me/classes/k1/grades': () =>
+        json(200, { rules: { scale: 20, pass_mark: 10 }, categories: [], columns: [], final_ready: false, final: null, passed: null, server_time: '2026-11-01T10:00:00Z' }),
       'GET /app/me/sessions': () => json(200, { sessions: [] }),
     },
   })
@@ -82,7 +84,10 @@ test('the classes home: cards with group and status open the class page; the tab
   expectNoDuplicateTestIds(container)
 
   fireEvent.click(screen.getByTestId('student-class-shell-tabbar-item-grades'))
-  expect(await screen.findByTestId('grades-empty-title')).toHaveTextContent('Pas encore de notes')
+  // The Grades tab (M3-T17): the enrolled class (not the pending one), nothing published yet.
+  expect(await screen.findByTestId('grades-k1-none')).toHaveTextContent('Aucune note publiée pour l’instant.')
+  expect(screen.getByTestId('grades-class-k1-link')).toHaveAttribute('href', '/home/classes/k1')
+  expect(screen.queryByTestId('grades-class-k2')).not.toBeInTheDocument()
   expect(screen.getByTestId('grades-shell-tabbar-item-grades')).toHaveAttribute('aria-current', 'page')
 
   // Me is the account page, in the student shell.

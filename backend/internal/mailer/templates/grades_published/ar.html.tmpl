@@ -1,0 +1,9 @@
+{{define "title"}}نقط جديدة في {{.Data.class}}{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">مرحباً،</p>
+<p style="margin:0 0 24px;">نشر <bdi>{{.Data.professor}}</bdi> نقطاً في قسم <strong><bdi>{{.Data.class}}</bdi></strong>. سجّل الدخول للاطلاع عليها.</p>
+<p style="margin:0;"><a href="{{.Data.url}}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5b4ee6;color:#ffffff;font-weight:bold;text-decoration:none;">عرض نقطي</a></p>
+{{- end}}
+{{define "footer" -}}
+تصلك هذه الرسالة لأنك مسجّل في هذا القسم. حفاظاً على السرية، لا تُرسل النقط أبداً عبر البريد الإلكتروني.
+{{- end}}

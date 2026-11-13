@@ -19,6 +19,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -224,41 +225,35 @@ type Result struct {
 	Title  string    `json:"title"`
 	// Attempts is how many attempts are scored.
 	Attempts int `json:"attempts"`
-	// Released: the class shows grades (auto release); Score is null otherwise.
+	// Released: the quiz's grades are published (M3-T16); Score, the
+	// student's own result from their attempts, is null otherwise.
 	Released bool     `json:"released"`
 	Score    *float64 `json:"score"`
+	// Override: on a published quiz, the grade the professor set in place of
+	// the result (on 20); Excused: the professor excused the student. The
+	// student sees both their result and the override (owner, 2026-11-12),
+	// never its reason.
+	Override *float64 `json:"override"`
+	Excused  bool     `json:"excused"`
 	// Scale is 20.
-	Scale         float64   `json:"scale"`
-	ScoringPolicy string    `json:"scoring_policy"`
-	SubmittedAt   time.Time `json:"submitted_at"`
+	Scale         float64 `json:"scale"`
+	ScoringPolicy string  `json:"scoring_policy"`
+	// SubmittedAt: the last scored attempt's; null without an attempt (a
+	// quiz listed for its override only).
+	SubmittedAt *time.Time `json:"submitted_at"`
 }
 
 // QuizScore combines a student's attempts (each on 20, in order) by the
-// quiz's policy, then rounds it by the quiz's rounding.
+// quiz's policy, then rounds it by the quiz's rounding: grading.QuizScore,
+// which the gradebook shares.
 func QuizScore(policy string, on20 []float64, rounding float64) float64 {
-	if len(on20) == 0 {
-		return 0
-	}
-	v := on20[len(on20)-1] // last
-	switch policy {
-	case "best":
-		v = on20[0]
-		for _, x := range on20 {
-			v = math.Max(v, x)
-		}
-	case "average":
-		sum := 0.0
-		for _, x := range on20 {
-			sum += x
-		}
-		v = sum / float64(len(on20))
-	}
-	return grading.RoundFinal(v, rounding)
+	return grading.QuizScore(policy, on20, rounding)
 }
 
 // results answers GET /app/me/classes/{id}/quiz-results: {results}, the
-// student's quizzes with a scored attempt, by opening; the score only when
-// the class releases grades. Empty for anyone who is not an active member.
+// student's quizzes with a scored attempt, by opening; the score only once
+// the quiz's grades are published, with the professor's override next to
+// it when there is one. Empty for anyone who is not an active member.
 func (s *Service) results(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	cid, err := pathID(r, "id")
 	if err != nil {
@@ -273,7 +268,7 @@ func (s *Service) results(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 	flush := func(last dbq.MyQuizResultsRow) {
 		res := &out[len(out)-1]
 		res.Attempts = len(on20)
-		res.Released = last.GradeRelease == "auto"
+		res.Released = last.GradesPublishedAt != nil
 		if res.Released {
 			v := QuizScore(last.ScoringPolicy, on20, last.ScoreRounding)
 			res.Score = &v
@@ -287,17 +282,32 @@ func (s *Service) results(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 			out = append(out, Result{QuizID: x.QuizID, Title: x.Title, Scale: grading.Scale, ScoringPolicy: x.ScoringPolicy})
 			on20 = on20[:0]
 		}
-		v := 0.0
-		if x.MaxPoints > 0 {
-			v = x.Score / x.MaxPoints * grading.Scale
-		}
-		on20 = append(on20, v)
+		on20 = append(on20, grading.On20(x.Score, x.MaxPoints))
 		if x.SubmittedAt != nil {
-			out[len(out)-1].SubmittedAt = *x.SubmittedAt
+			out[len(out)-1].SubmittedAt = x.SubmittedAt
 		}
 	}
 	if len(rows) > 0 {
 		flush(rows[len(rows)-1])
+	}
+	// The professor's overrides on published quizzes: next to the result, or
+	// alone for a quiz the student did not take.
+	overrides, err := q.MyQuizOverrides(r.Context(), dbq.MyQuizOverridesParams{ClassID: cid, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
+	if err != nil {
+		return err
+	}
+	for _, o := range overrides {
+		i := slices.IndexFunc(out, func(x Result) bool { return x.QuizID == o.QuizID })
+		if i < 0 {
+			out = append(out, Result{QuizID: o.QuizID, Title: o.Title, Scale: grading.Scale, ScoringPolicy: o.ScoringPolicy, Released: true})
+			i = len(out) - 1
+		}
+		if o.Excused {
+			out[i].Excused = true
+		} else {
+			v := o.Value
+			out[i].Override = &v
+		}
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string]any{"results": out})

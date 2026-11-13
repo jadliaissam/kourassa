@@ -31,6 +31,8 @@ function backend({ archived = false, seed = [] as [string, number][] } = {}) {
       'GET /app/classes/k': () => json(200, { class: { ...CLASS, grade_release: rules.grade_release, archived_at: archived ? '2026-11-01T10:00:00Z' : null } }),
       'GET /app/classes/k/groups': () => json(200, { groups: [] }),
       'GET /app/classes/k/grading': () => json(200, view()),
+      // The gradebook grid above them (Gradebook.test.tsx): empty here.
+      'GET /app/classes/k/gradebook': () => json(200, { rules, categories: [], columns: [], students: [], server_time: '2026-11-12T10:00:00Z' }),
       'PUT /app/classes/k/grading': (init) => {
         rules = { ...rules, ...(JSON.parse(String(init!.body)) as Partial<GradingRules>) }
         return json(200, view())
@@ -135,7 +137,7 @@ test('grading rules: the defaults, changed and saved; a pass mark out of the sca
   // Each rule says what it does.
   expect(screen.getByTestId('grading-rattrapage-hint')).toHaveTextContent('jusqu’à la note de validation')
   fireEvent.change(screen.getByTestId('grading-release'), { target: { value: 'auto' } })
-  expect(screen.getByTestId('grading-release-hint')).toHaveTextContent('dès qu’elle existe')
+  expect(screen.getByTestId('grading-release-hint')).toHaveTextContent('publiées automatiquement une fois le quiz fermé')
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
   fireEvent.click(screen.getByTestId('grading-rules-save'))

@@ -1,0 +1,222 @@
+// A class's gradebook (M3-T13, M3-T14; backend: internal/grading,
+// docs/specs/gradebook.md): students × columns, each cell on 20, the
+// category averages and the final grade computed by the server. Manual
+// columns take typed grades; any cell takes an override with its reason.
+import { queryOptions, type QueryClient } from '@tanstack/react-query'
+import { api } from '../api/client'
+import type { MessageKey } from '../i18n/messages'
+import { gradebookKey, type GradingRules } from './grading-api'
+import { numberOf } from './questions-api'
+
+export type CellStatus = 'graded' | 'excused' | 'missing' | 'pending'
+
+export interface BookCell {
+  status: CellStatus
+  /** What the cell counts for, on 20: its grade, 0 when missing, null when pending or excused. */
+  value: number | null
+  /** A manual cell's entry, in the column's points. */
+  points?: number
+  /** A professor's override decides the cell; `raw` is what it would be without it (on 20; absent: nothing yet). */
+  overridden?: boolean
+  raw?: number
+  reason?: string
+  /** On a column that has a rattrapage, for a student with a rattrapage grade: what the cell counts for instead of `value` (the class's rule applied to the two), on 20. */
+  counts?: number
+}
+
+export interface BookColumn {
+  id: string
+  kind: 'quiz' | 'manual'
+  title: string
+  /** A rattrapage column carries the category of the column it replaces, and follows it. */
+  category_id: string | null
+  /** The column this one is the rattrapage of (M3-T15); null for an ordinary column. */
+  replaces_id: string | null
+  max_points: number
+  state: 'scheduled' | 'open' | 'closed'
+  /** A manual column: the instant from which its empty cells count as 0. */
+  closes_at: string | null
+  /** When the column's grades were published (M3-T16); null: a draft, students see nothing of it. */
+  published_at: string | null
+  /** The graded cells of the class, and their mean on 20. */
+  graded: number
+  mean: number | null
+}
+
+export interface BookCategory {
+  id: string
+  name: string
+  weight: number
+  position: number
+}
+
+export interface BookStudent {
+  member_id: string
+  name: string
+  group_ids: string[]
+  /** Positional: cell i is column i. */
+  cells: BookCell[]
+  /** Positional by the categories; null without a counted cell. */
+  averages: (number | null)[]
+  final: number | null
+  final_rounded: number | null
+  passed: boolean | null
+}
+
+export interface Gradebook {
+  rules: GradingRules
+  categories: BookCategory[]
+  columns: BookColumn[]
+  students: BookStudent[]
+  server_time: string
+}
+
+export interface ColumnInput {
+  title: string
+  category_id: string | null
+  max_points: number
+  closes_at: string | null
+  /** At creation only: the column the new one is the rattrapage of (then no category and no date). */
+  replaces_id?: string | null
+}
+
+export type OverrideInput = { value: number; excused: false; reason: string } | { value: null; excused: true; reason: string }
+
+/** The server's limits. */
+export const COLUMN_TITLE_MAX = 200
+export const COLUMN_POINTS_MAX = 1000
+export const REASON_MAX = 500
+
+const root = (classId: string) => `/app/classes/${encodeURIComponent(classId)}/gradebook`
+const column = (classId: string, id: string) => `${root(classId)}/columns/${encodeURIComponent(id)}`
+
+export { gradebookKey }
+
+export const gradebookQuery = (classId: string) =>
+  queryOptions({
+    queryKey: gradebookKey(classId),
+    queryFn: ({ signal }) => api.get<Gradebook>(root(classId), { signal }),
+  })
+
+const store = (qc: QueryClient, classId: string, g: Gradebook) => {
+  qc.setQueryData(gradebookKey(classId), g)
+  return g
+}
+
+export const createColumn = async (qc: QueryClient, classId: string, input: ColumnInput) =>
+  store(qc, classId, await api.post<Gradebook>(`${root(classId)}/columns`, input))
+
+export const updateColumn = async (qc: QueryClient, classId: string, id: string, input: ColumnInput) =>
+  store(qc, classId, await api.put<Gradebook>(column(classId, id), input))
+
+/**
+ * Publishes the given columns' grades (one action: each student with
+ * something to see is told once). Answers how many columns it published and
+ * how many students it told.
+ */
+export async function publishGrades(qc: QueryClient, classId: string, ids: string[]) {
+  const res = await api.post<Gradebook & { published: number; notified: number }>(`${root(classId)}/publish`, { assessment_ids: ids })
+  const { published, notified, ...book } = res
+  store(qc, classId, book)
+  return { published, notified }
+}
+
+/**
+ * Withdraws the publication of a column's grades: a draft again, hidden from
+ * students, and left alone by the automatic release until published again.
+ * Nobody is emailed.
+ */
+export async function unpublishGrades(qc: QueryClient, classId: string, ids: string[]) {
+  const res = await api.post<Gradebook & { published: number; notified: number }>(`${root(classId)}/unpublish`, { assessment_ids: ids })
+  const { published, notified, ...book } = res
+  store(qc, classId, book)
+  return { withdrawn: published, notified }
+}
+
+export const deleteColumn = async (qc: QueryClient, classId: string, id: string) => store(qc, classId, await api.delete<Gradebook>(column(classId, id)))
+
+interface CellAnswer {
+  student: BookStudent
+  column: BookColumn
+  /** The columns the line's cells are positional by. */
+  column_ids: string[]
+}
+
+/**
+ * A cell's write answers the student's line and the column's numbers: both
+ * replace the cached ones. A read started before the write would bring the
+ * older state back: it is cancelled. When the copy lists other columns, or
+ * no longer that student (changed elsewhere), nothing is placed and the
+ * gradebook is read again.
+ */
+async function patch(qc: QueryClient, classId: string, a: CellAnswer) {
+  const key = gradebookKey(classId)
+  await qc.cancelQueries({ queryKey: key })
+  const g = qc.getQueryData<Gradebook>(key)
+  const same = g !== undefined && g.columns.length === a.column_ids.length && g.columns.every((c, j) => c.id === a.column_ids[j]) && g.students.some((s) => s.member_id === a.student.member_id)
+  if (!g || !same) {
+    await qc.invalidateQueries({ queryKey: key })
+    return a
+  }
+  qc.setQueryData<Gradebook>(key, {
+    ...g,
+    columns: g.columns.map((c) => (c.id === a.column.id ? a.column : c)),
+    students: g.students.map((s) => (s.member_id === a.student.member_id ? a.student : s)),
+  })
+  return a
+}
+
+/** Writes a manual cell, in the column's points; null empties it. */
+export const setGrade = async (qc: QueryClient, classId: string, columnId: string, memberId: string, value: number | null) =>
+  patch(qc, classId, await api.put<CellAnswer>(`${column(classId, columnId)}/grades/${encodeURIComponent(memberId)}`, { value }))
+
+export const setOverride = async (qc: QueryClient, classId: string, columnId: string, memberId: string, input: OverrideInput) =>
+  patch(qc, classId, await api.put<CellAnswer>(`${column(classId, columnId)}/overrides/${encodeURIComponent(memberId)}`, input))
+
+export const removeOverride = async (qc: QueryClient, classId: string, columnId: string, memberId: string) =>
+  patch(qc, classId, await api.delete<CellAnswer>(`${column(classId, columnId)}/overrides/${encodeURIComponent(memberId)}`))
+
+const twoDecimals = (n: number) => Math.abs(n * 100 - Math.round(n * 100)) < 1e-6
+
+/**
+ * A grade as typed in a cell over `max` points (decimal comma or point): the
+ * number, null for an empty entry, undefined when it is not a grade (not a
+ * number, negative, over the points, more than two decimals).
+ */
+export function entryOf(text: string, max: number): number | null | undefined {
+  if (text.trim() === '') return null
+  const n = numberOf(text)
+  return n !== null && n >= 0 && n <= max && twoDecimals(n) ? n : undefined
+}
+
+/** The columns that can take a rattrapage column: a manual column or a closed quiz, not a rattrapage itself, without one yet. */
+export function replaceable(columns: BookColumn[]): BookColumn[] {
+  const taken = new Set(columns.map((c) => c.replaces_id))
+  return columns.filter((c) => c.replaces_id === null && !taken.has(c.id) && (c.kind === 'manual' || c.state === 'closed'))
+}
+
+/** A column's points as typed: more than 0, at most COLUMN_POINTS_MAX, two decimals at most; null otherwise. */
+export function pointsOf(text: string): number | null {
+  const n = numberOf(text)
+  return n !== null && n > 0 && n <= COLUMN_POINTS_MAX && twoDecimals(n) ? n : null
+}
+
+/** The messages for the gradebook routes' error codes. */
+export const GRADEBOOK_ERRORS: Partial<Record<string, MessageKey>> = {
+  invalid_title: 'gradebook.error.title',
+  invalid_max_points: 'gradebook.error.points',
+  invalid_category: 'gradebook.error.category',
+  invalid_closes_at: 'gradebook.error.date',
+  invalid_value: 'gradebook.error.value',
+  invalid_reason: 'gradebook.error.reason',
+  invalid_override: 'gradebook.error.value',
+  grades_above_max: 'gradebook.error.gradesAboveMax',
+  invalid_columns: 'gradebook.error.gone',
+  invalid_replaces: 'gradebook.error.replaces',
+  invalid_rattrapage: 'gradebook.error.replaces',
+  rattrapage_exists: 'gradebook.error.rattrapageExists',
+  has_rattrapage: 'gradebook.error.hasRattrapage',
+  too_many: 'gradebook.error.tooMany',
+  not_found: 'gradebook.error.gone',
+  class_read_only: 'class.error.readOnly',
+}

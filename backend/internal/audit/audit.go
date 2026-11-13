@@ -39,6 +39,19 @@ func System(ctx context.Context, q *dbq.Queries, action, targetType string, targ
 	return q.InsertAudit(ctx, dbq.InsertAuditParams{ID: db.NewID(), Action: action, TargetType: &targetType, TargetID: &target, Meta: b})
 }
 
+// OrgSystem writes an event of a background task in one org (no actor):
+// the org's audit readers and the admin's org filter find it.
+func OrgSystem(ctx context.Context, q *dbq.Queries, org uuid.UUID, action, targetType string, target uuid.UUID, meta map[string]any) error {
+	if meta == nil {
+		meta = map[string]any{}
+	}
+	b, err := json.Marshal(meta)
+	if err != nil {
+		return err
+	}
+	return q.InsertAudit(ctx, dbq.InsertAuditParams{ID: db.NewID(), OrgID: &org, Action: action, TargetType: &targetType, TargetID: &target, Meta: b})
+}
+
 func write(ctx context.Context, q *dbq.Queries, a auth.Actor, org *uuid.UUID, action, targetType string, target uuid.UUID, meta map[string]any) error {
 	if meta == nil {
 		meta = map[string]any{}

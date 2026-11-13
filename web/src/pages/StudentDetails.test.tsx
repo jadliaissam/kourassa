@@ -3,7 +3,7 @@ import type { Account } from '../auth/session'
 import { PROFESSOR, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
-import type { MemberDetails } from '../workspace/member-details-api'
+import type { MemberDetails, MemberGrades } from '../workspace/member-details-api'
 
 // The professor's page for one student (M1-T20).
 
@@ -26,6 +26,116 @@ const D: MemberDetails = {
   note: null,
 }
 
+// The student's line of the gradebook and their attempts (M3-T17).
+const G: MemberGrades = {
+  listed: true,
+  rules: { scale: 20, pass_mark: 10 },
+  categories: [{ id: 'cc', name: 'Contrôle continu', weight: 40, average: 18 }, { id: 'ex', name: 'Examen', weight: 60, average: 15 }],
+  columns: [
+    { id: 'q1', kind: 'quiz', title: 'Quiz 1', category_id: 'cc', replaces_id: null, max_points: 10, published_at: '2026-01-20T10:00:00Z',
+      cell: { status: 'graded', value: 18, overridden: true, raw: 16, reason: 'erreur de barème' } },
+    { id: 'q2', kind: 'quiz', title: 'Quiz 2', category_id: 'cc', replaces_id: null, max_points: 10, published_at: null, cell: { status: 'pending', value: null } },
+    { id: 'e1', kind: 'manual', title: 'Examen écrit', category_id: 'ex', replaces_id: null, max_points: 40, published_at: null, cell: { status: 'graded', value: 6.25, points: 12.5, counts: 15 } },
+    { id: 'r1', kind: 'manual', title: 'Rattrapage', category_id: 'ex', replaces_id: 'e1', max_points: 20, published_at: null, cell: { status: 'graded', value: 15, points: 15 } },
+    { id: 'm2', kind: 'manual', title: 'Oral', category_id: null, replaces_id: null, max_points: 20, published_at: null, cell: { status: 'missing', value: 0 } },
+  ],
+  final: 16.2,
+  final_rounded: 16,
+  passed: true,
+  quizzes: [
+    {
+      quiz_id: 'q1', title: 'Quiz 1',
+      attempts: [
+        { id: 'a1', attempt_no: 1, state: 'scored', started_at: '2026-01-18T09:00:00Z', submitted_at: '2026-01-18T09:20:00Z', score: 6, total: 10,
+          devices: [{ at: '2026-01-18T09:00:00Z', device: 1 }, { at: '2026-01-18T09:05:00Z', device: 2 }, { at: '2026-01-18T09:10:00Z', device: 1 }], device_switch: true },
+        { id: 'a2', attempt_no: 2, state: 'scored', started_at: '2026-01-19T09:00:00Z', submitted_at: '2026-01-19T09:10:00Z', score: 8.5, total: 10,
+          devices: [{ at: '2026-01-19T09:00:00Z', device: 2 }], device_switch: false },
+      ],
+    },
+    { quiz_id: 'q2', title: 'Quiz 2', attempts: [{ id: 'a3', attempt_no: 1, state: 'in_progress', started_at: '2026-01-21T09:00:00Z', submitted_at: null, score: null, total: 8, devices: [], device_switch: false }] },
+  ],
+}
+
+test('grades and attempts: the gradebook line with drafts, the attempts with their times, scores and device log', async () => {
+  fakeApi({
+    account: PROF,
+    routes: {
+      'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
+      'GET /app/classes/k/members/m1': () => json(200, D),
+      'GET /app/classes/k/members/m1/grades': () => json(200, G),
+      'GET /app/classes/k/participation': () => json(200, { marks: [], next: '' }),
+      'GET /app/classes/k/members/m1/progress': () => json(200, { released: 0, done: 0, items: [] }),
+    },
+  })
+  const { container } = renderApp('/workspace/org-a/classes/k/students/m1')
+  expect(await screen.findByTestId('student-details-grades-final-value')).toHaveTextContent('16 / 20')
+  expect(screen.getByTestId('student-details-grades-title')).toHaveTextContent('Notes et tentatives')
+  expect(screen.getByTestId('student-details-grades-average-cc-value')).toHaveTextContent('18')
+  expect(screen.getByTestId('student-details-grades-average-ex-label')).toHaveTextContent('Examen')
+  // Each column: its category, the cell on 20, published or draft; the override with its reason.
+  expect(screen.getByTestId('student-details-grade-q1-value')).toHaveTextContent('18 / 20')
+  expect(screen.getByTestId('student-details-grade-q1-category')).toHaveTextContent('Contrôle continu')
+  expect(screen.getByTestId('student-details-grade-q1-override')).toHaveTextContent('Dérogation : erreur de barème')
+  expect(screen.getByTestId('student-details-grade-q1-published')).toHaveTextContent('Publiée')
+  expect(screen.getByTestId('student-details-grade-q2-status')).toHaveTextContent('En attente')
+  expect(screen.getByTestId('student-details-grade-q2-published')).toHaveTextContent('Brouillon')
+  // Under the pass mark by itself, not with the rattrapage that counts.
+  expect(screen.getByTestId('student-details-grade-e1-value')).toHaveTextContent('6,25 / 20')
+  expect(screen.getByTestId('student-details-grade-e1-value')).not.toHaveClass('text-danger-fg')
+  expect(screen.getByTestId('student-details-grade-e1-counts')).toHaveTextContent('Avec le rattrapage, compte 15 / 20')
+  expect(screen.getByTestId('student-details-grade-r1-category')).toHaveTextContent('Rattrapage')
+  expect(screen.getByTestId('student-details-grade-m2-status')).toHaveTextContent('Absent · compte 0')
+  expect(screen.getByTestId('student-details-grade-m2-category')).toHaveTextContent('Hors catégorie (ne compte pas)')
+  // The attempts: number, state, times, the score in points, the device log and its switch.
+  expect(screen.getByTestId('student-details-quiz-q1-title')).toHaveTextContent('Quiz 1')
+  expect(screen.getByTestId('student-details-attempt-a1-no')).toHaveTextContent('Tentative 1')
+  expect(screen.getByTestId('student-details-attempt-a1-score')).toHaveTextContent('6 / 10 pts')
+  expect(screen.getByTestId('student-details-attempt-a1-state')).toHaveTextContent('Notée')
+  expect(screen.getByTestId('student-details-attempt-a1-times')).toHaveTextContent(/Commencée le .*18 janv.* · remise le .*18 janv/)
+  expect(screen.getByTestId('student-details-attempt-a1-switch')).toHaveTextContent('Changement d’appareil')
+  expect([...screen.getByTestId('student-details-attempt-a1-devices').children].map((li) => li.textContent!.split(' · ')[0])).toEqual(['Appareil 1', 'Appareil 2', 'Appareil 1'])
+  expect(screen.getByTestId('student-details-attempt-a2-score')).toHaveTextContent('8,5 / 10 pts')
+  expect(screen.queryByTestId('student-details-attempt-a2-switch')).not.toBeInTheDocument()
+  expect(screen.getByTestId('student-details-attempt-a3-state')).toHaveTextContent('En cours')
+  expect(screen.queryByTestId('student-details-attempt-a3-score')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('student-details-attempt-a3-devices')).not.toBeInTheDocument()
+  // Read-only: no control in the section.
+  expect(screen.getByTestId('student-details-grades').querySelector('button, input, select, textarea, a')).toBeNull()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})
+
+test('grades and attempts: a member the gradebook does not list keeps their attempts; a failed final is marked; nothing yet', async () => {
+  let grades: MemberGrades = { ...G, listed: false, categories: [], columns: [], final: null, final_rounded: null, passed: null, quizzes: [G.quizzes[0]!] }
+  fakeApi({
+    account: PROF,
+    routes: {
+      'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
+      'GET /app/classes/k/members/m1': () => json(200, { ...D, member: { ...D.member, status: 'removed' } }),
+      'GET /app/classes/k/members/m1/grades': () => json(200, grades),
+      'GET /app/classes/k/participation': () => json(200, { marks: [], next: '' }),
+      'GET /app/classes/k/members/m1/progress': () => json(200, { released: 0, done: 0, items: [] }),
+    },
+  })
+  const first = renderApp('/workspace/org-a/classes/k/students/m1')
+  expect(await screen.findByTestId('student-details-grades-unlisted')).toHaveTextContent('ne figure pas dans le carnet de notes')
+  expect(screen.queryByTestId('student-details-grades-columns')).not.toBeInTheDocument()
+  expect(screen.getByTestId('student-details-attempt-a1-score')).toBeInTheDocument()
+  expectEveryElementHasTestId(first.container)
+  first.unmount()
+
+  grades = { ...G, final: 8, final_rounded: 8, passed: false, quizzes: [] }
+  const second = renderApp('/workspace/org-a/classes/k/students/m1')
+  expect(await screen.findByTestId('student-details-grades-final-value')).toHaveClass('text-danger-fg')
+  expect(screen.getByTestId('student-details-attempts-empty')).toHaveTextContent('Aucune tentative.')
+  second.unmount()
+
+  grades = { ...G, categories: [], columns: [], final: null, final_rounded: null, passed: null, quizzes: [] }
+  const third = renderApp('/workspace/org-a/classes/k/students/m1')
+  expect(await screen.findByTestId('student-details-grades-empty')).toHaveTextContent('Le carnet de notes n’a pas encore de colonne.')
+  expectEveryElementHasTestId(third.container)
+})
+
 test('identity, attendance with rates, participation and the private note', async () => {
   const notes: unknown[] = []
   const marks: unknown[] = []
@@ -42,6 +152,7 @@ test('identity, attendance with rates, participation and the private note', asyn
       'GET /app/classes/k/participation': () =>
         json(200, { marks: [{ id: 'p0', member_id: 'm1', session_id: null, value: -1, tag: 'phone', note: 'Encore', created_at: '2026-01-14T10:00:00Z' }], next: '' }),
       'GET /app/classes/k/participation/totals': () => json(200, { totals: [] }),
+      'GET /app/classes/k/members/m1/grades': () => json(200, { ...G, columns: [], categories: [], quizzes: [] }),
       'GET /app/classes/k/members/m1/progress': () =>
         json(200, {
           released: 2,

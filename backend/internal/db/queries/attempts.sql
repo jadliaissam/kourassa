@@ -172,10 +172,11 @@ FROM (SELECT i.id, p.score FROM unnest(@ids::uuid[]) WITH ORDINALITY AS i (id, o
 WHERE t.id = x.id AND t.org_id = @org_id AND t.state IN ('in_progress', 'submitted');
 
 -- A student's results in a class (M3-T09): per quiz with a scored attempt,
--- each scored attempt's points over its own total, in order; the class's
--- release mode and the quiz's policy and rounding.
+-- each scored attempt's points over its own total, in order; when the quiz's
+-- grades were published (M3-T16; null: a draft, no score for the student),
+-- and the quiz's policy and rounding.
 -- name: MyQuizResults :many
-SELECT a.id AS quiz_id, a.title, a.scoring_policy, a.score_rounding::float8 AS score_rounding, c.grade_release,
+SELECT a.id AS quiz_id, a.title, a.scoring_policy, a.score_rounding::float8 AS score_rounding, a.grades_published_at,
        t.attempt_no, t.score::float8 AS score, t.submitted_at,
        (SELECT coalesce(sum(q.points), 0) FROM attempt_questions q WHERE q.attempt_id = t.id AND q.org_id = t.org_id)::float8 AS max_points
 FROM class_members m
@@ -222,3 +223,17 @@ SELECT t.member_id, t.assessment_id, t.id AS attempt_id, t.attempt_no, t.state, 
        (SELECT count(*) FROM attempt_answers s WHERE s.attempt_id = t.id AND s.org_id = t.org_id AND s.answer <> 'null'::jsonb)::integer AS answered,
        (SELECT count(*) FROM attempt_questions q WHERE q.attempt_id = t.id AND q.org_id = t.org_id)::integer AS questions
 FROM attempts t WHERE t.id = @id AND t.org_id = @org_id;
+
+-- The professor's overrides of the student's quiz cells in a class, for the
+-- quizzes whose grades are published (M3-T16; owner, 2026-11-12: the student
+-- sees their own result and the override): a value on 20, or an excusal.
+-- Never the reason, which is the professor's note.
+-- name: MyQuizOverrides :many
+SELECT a.id AS quiz_id, a.title, a.scoring_policy, coalesce(o.value, 0)::float8 AS value, o.excused
+FROM class_members m
+JOIN assessments a ON a.class_id = m.class_id AND a.org_id = m.org_id AND a.kind = 'quiz' AND a.state <> 'draft'
+  AND a.grades_published_at IS NOT NULL
+JOIN grade_overrides o ON o.assessment_id = a.id AND o.member_id = m.id AND o.org_id = m.org_id
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active'
+ORDER BY a.opens_at, a.id
+LIMIT 200;

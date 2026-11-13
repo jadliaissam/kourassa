@@ -47,6 +47,62 @@ WHERE j.org_id = @org_id AND m.account_id = @account_id
 ORDER BY j.created_at, j.id
 LIMIT @lim;
 
+-- Quizzes and grades (M3-T19a). A score, a grade or an override is in the
+-- export only once its column's grades are published: a draft is the
+-- professor's until then, as in the app.
+
+-- name: ExportAttempts :many
+SELECT c.title AS class_title, a.title AS quiz_title, t.attempt_no, t.started_at, t.submitted_at, t.state,
+       (a.grades_published_at IS NOT NULL AND t.state = 'scored')::boolean AS released,
+       (CASE WHEN a.grades_published_at IS NOT NULL AND t.state = 'scored' THEN coalesce(t.score, 0) ELSE 0 END)::float8 AS score,
+       (SELECT coalesce(sum(q.points), 0) FROM attempt_questions q WHERE q.attempt_id = t.id AND q.org_id = t.org_id)::float8 AS max_points
+FROM attempts t
+JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id
+JOIN assessments a ON a.id = t.assessment_id AND a.org_id = t.org_id
+JOIN classes c ON c.id = t.class_id AND c.org_id = t.org_id
+WHERE t.org_id = @org_id AND m.account_id = @account_id
+ORDER BY t.started_at, t.id
+LIMIT @lim;
+
+-- The student's own saved answers, by attempt and question order.
+-- name: ExportAnswers :many
+SELECT c.title AS class_title, a.title AS quiz_title, t.attempt_no, (q.position + 1)::integer AS question, w.answer::text AS answer, w.saved_at
+FROM attempt_answers w
+JOIN attempts t ON t.id = w.attempt_id AND t.org_id = w.org_id
+JOIN attempt_questions q ON q.attempt_id = w.attempt_id AND q.question_id = w.question_id AND q.org_id = w.org_id
+JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id
+JOIN assessments a ON a.id = t.assessment_id AND a.org_id = t.org_id
+JOIN classes c ON c.id = t.class_id AND c.org_id = t.org_id
+WHERE w.org_id = @org_id AND m.account_id = @account_id
+ORDER BY t.started_at, t.id, q.position
+LIMIT @lim;
+
+-- The grades entered for the student and the overrides, of published
+-- columns: `value` in the column's points for a manual column, on 20 for a
+-- quiz's override (0 with `excused`). Never an override's reason (the
+-- professor's).
+-- name: ExportGrades :many
+SELECT x.class_title, x.column_title, x.kind, x.source, x.value, x.max_points, x.excused, x.updated_at, x.published_at
+FROM (
+  SELECT c.title AS class_title, a.title AS column_title, a.kind, 'grade'::text AS source, g.value::float8 AS value,
+         a.max_points::float8 AS max_points, false AS excused, g.updated_at, a.grades_published_at AS published_at, a.id AS aid
+  FROM grades g
+  JOIN class_members m ON m.id = g.member_id AND m.org_id = g.org_id
+  JOIN assessments a ON a.id = g.assessment_id AND a.org_id = g.org_id AND a.grades_published_at IS NOT NULL
+  JOIN classes c ON c.id = g.class_id AND c.org_id = g.org_id
+  WHERE g.org_id = @org_id AND m.account_id = @account_id
+  UNION ALL
+  SELECT c.title, a.title, a.kind, 'override'::text, coalesce(o.value, 0)::float8,
+         (CASE WHEN a.kind = 'quiz' THEN 20 ELSE a.max_points END)::float8, o.excused, o.updated_at, a.grades_published_at, a.id
+  FROM grade_overrides o
+  JOIN class_members m ON m.id = o.member_id AND m.org_id = o.org_id
+  JOIN assessments a ON a.id = o.assessment_id AND a.org_id = o.org_id AND a.grades_published_at IS NOT NULL
+  JOIN classes c ON c.id = o.class_id AND c.org_id = o.org_id
+  WHERE o.org_id = @org_id AND m.account_id = @account_id
+) x
+ORDER BY x.published_at, x.aid, x.source
+LIMIT @lim;
+
 -- Account deletion (M1-T23b).
 
 -- The student asks: frozen for 7 days (no session; logging in cancels).

@@ -65,7 +65,7 @@ func (q *Queries) AnnounceQuizWindow(ctx context.Context, arg AnnounceQuizWindow
 }
 
 const classHasAssessments = `-- name: ClassHasAssessments :one
-SELECT EXISTS (SELECT 1 FROM assessments WHERE class_id = $1 AND org_id = $2)
+SELECT EXISTS (SELECT 1 FROM assessments WHERE class_id = $1 AND org_id = $2 AND kind = 'quiz')
 `
 
 type ClassHasAssessmentsParams struct {
@@ -73,7 +73,9 @@ type ClassHasAssessmentsParams struct {
 	OrgID   uuid.UUID
 }
 
-// Whether the class has any assessment (its course link is then fixed).
+// Whether the class has a quiz (its course link is then fixed: quizzes are
+// built from the course's bank). A manual column of the gradebook holds no
+// question and fixes nothing.
 func (q *Queries) ClassHasAssessments(ctx context.Context, arg ClassHasAssessmentsParams) (bool, error) {
 	row := q.db.QueryRow(ctx, classHasAssessments, arg.ClassID, arg.OrgID)
 	var exists bool
@@ -590,6 +592,44 @@ func (q *Queries) QuizItemIDs(ctx context.Context, arg QuizItemIDsParams) ([]uui
 			return nil, err
 		}
 		items = append(items, question_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const quizzesOfInactiveOwners = `-- name: QuizzesOfInactiveOwners :many
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id, d.class_id::uuid AS class_id
+FROM app_quizzes_of_inactive_owners($1::timestamptz, $2::integer) AS d (id, org_id, class_id)
+`
+
+type QuizzesOfInactiveOwnersParams struct {
+	Now time.Time
+	Lim int32
+}
+
+type QuizzesOfInactiveOwnersRow struct {
+	ID      uuid.UUID
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+}
+
+// A deactivated professor's open quizzes (M3-T19b).
+// scope-exempt: the sweeper's lookup across orgs (a definer returning ids only).
+func (q *Queries) QuizzesOfInactiveOwners(ctx context.Context, arg QuizzesOfInactiveOwnersParams) ([]QuizzesOfInactiveOwnersRow, error) {
+	rows, err := q.db.Query(ctx, quizzesOfInactiveOwners, arg.Now, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []QuizzesOfInactiveOwnersRow
+	for rows.Next() {
+		var i QuizzesOfInactiveOwnersRow
+		if err := rows.Scan(&i.ID, &i.OrgID, &i.ClassID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

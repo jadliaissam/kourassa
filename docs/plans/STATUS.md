@@ -118,13 +118,17 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M3-T10 | Open-quiz badges | done locally 2026-11-12 (not deployed; rule 11) |
 | M3-T11 | Live progress panel + on-the-spot extension | done locally 2026-11-12 (not deployed; rule 11) |
 | M3-T12 | Quiz import between classes | done locally 2026-11-12 (not deployed; rule 11) |
-| M3-T13 | Gradebook engine | todo |
-| M3-T14 | Gradebook grid UI + manual columns + overrides | todo |
-| M3-T15 | Rattrapage column | todo |
-| M3-T16 | Publishing + grade email | todo |
-| M3-T17 | Student Grades tab + stats | todo |
-| M3-T18 | Apogee CSV export | todo |
-| M3-T19 | Data rights, deactivation, purge, audit review | todo |
+| M3-T13 | Gradebook engine | done locally 2026-11-12 (rule 11) |
+| M3-T14 | Gradebook grid UI + manual columns + overrides | done locally 2026-11-12 (rule 11) |
+| M3-T15 | Rattrapage column | done locally 2026-11-12 (rule 11) |
+| M3-T16 | Publishing + grade email | done locally 2026-11-12 (rule 11) |
+| M3-T17 | Student Grades tab + stats | done locally 2026-11-13 (rule 11) |
+| M3-T18 | Apogee CSV export | removed from M3 (owner, 2026-11-12); not scheduled |
+| M3-T19 | Data rights, deactivation, purge, audit review | split into T19a to T19d (rule 2) |
+| M3-T19a | Export and deletion: attempts and grades | done locally 2026-11-13 (rule 11) |
+| M3-T19b | Deactivation closes open quiz windows | done locally 2026-11-13 (rule 11) |
+| M3-T19c | Retention: purge archived classes and their files | todo |
+| M3-T19d | Audit coverage review | todo |
 | M3-T20 | Quiz load test + exam-day notes | todo |
 | M3-T21 ★ | M3 release (`pilot-v1.0`) | todo |
 

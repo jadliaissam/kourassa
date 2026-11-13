@@ -10,12 +10,13 @@ import { useFormat } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { cn } from '../ui/cn'
 import { EmptyState } from '../ui/EmptyState'
 import { SkeletonText } from '../ui/Skeleton'
 import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
 import { memberProgressQuery } from '../workspace/materials-api'
-import { memberDetailsQuery, NOTE_MAX, saveNote, type MemberDetails } from '../workspace/member-details-api'
+import { memberDetailsQuery, memberGradesQuery, NOTE_MAX, saveNote, type MemberAttempt, type MemberDetails, type MemberGrades } from '../workspace/member-details-api'
 import { marksQuery } from '../workspace/participation-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { ParticipationModal } from './ParticipationModal'
@@ -23,9 +24,10 @@ import { JustificationsPanel } from './Justifications'
 
 // The professor's page for one student of a class (M1-T20): identity and
 // profile, attendance with rates, participation (net, history, +/− without a
-// session) and a private note. Grades come with M3. Spec:
-// docs/specs/class-members.md. The released materials the student marked
-// done (M2-T08, docs/specs/materials.md).
+// session) and a private note. Spec: docs/specs/class-members.md. The
+// released materials the student marked done (M2-T08,
+// docs/specs/materials.md). Grades and quiz attempts, with the device log
+// (M3-T17).
 
 const route = getRouteApi('/workspace/$orgId/classes/$classId/students/$memberId')
 
@@ -122,14 +124,6 @@ function Details({ classId, d }: { classId: string; d: MemberDetails }) {
             <LatestMarks classId={classId} memberId={m.member_id} />
           </section>
           <NoteSection key={d.note?.updated_at ?? 'none'} classId={classId} memberId={m.member_id} note={d.note} />
-          <section data-testid="student-details-grades" aria-labelledby="student-details-grades-title" className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
-            <h2 data-testid="student-details-grades-title" id="student-details-grades-title" className="text-base font-semibold">
-              {t('details.grades')}
-            </h2>
-            <p data-testid="student-details-grades-soon" className="text-sm text-fg-muted">
-              {t('studentClass.soon')}
-            </p>
-          </section>
         </div>
         <div data-testid="student-details-main" className="flex flex-col gap-6">
         <JustificationsPanel classId={classId} memberId={m.member_id} />
@@ -182,6 +176,7 @@ function Details({ classId, d }: { classId: string; d: MemberDetails }) {
             </ul>
           )}
         </section>
+        <GradesSection classId={classId} memberId={m.member_id} />
         <ProgressSection classId={classId} memberId={m.member_id} />
         </div>
       </div>
@@ -191,6 +186,194 @@ function Details({ classId, d }: { classId: string; d: MemberDetails }) {
         onClose={() => setMarking(null)}
       />
     </>
+  )
+}
+
+/**
+ * Grades and attempts (M3-T17), read-only: the student's line of the
+ * gradebook as the professor sees it (drafts included), then their attempts
+ * at each quiz with the times, the score and the device log.
+ */
+function GradesSection({ classId, memberId }: { classId: string; memberId: string }) {
+  const { t } = useI18n()
+  const grades = useQuery(memberGradesQuery(classId, memberId))
+  return (
+    <section data-testid="student-details-grades" aria-labelledby="student-details-grades-title" className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
+      <h2 data-testid="student-details-grades-title" id="student-details-grades-title" className="mb-3 text-base font-semibold">
+        {t('details.gradesTitle')}
+      </h2>
+      {grades.isPending ? (
+        <SkeletonText testId="student-details-grades-loading" lines={3} />
+      ) : grades.isError ? (
+        <FormError testId="student-details-grades-error" message={t(errorMessageKey(grades.error))} />
+      ) : (
+        <MemberGradesBody g={grades.data} />
+      )}
+    </section>
+  )
+}
+
+function MemberGradesBody({ g }: { g: MemberGrades }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const num = (v: number) => fmt.number(v, { maximumFractionDigits: 2 })
+  const scale = num(g.rules.scale)
+  const categories = new Map(g.categories.map((k) => [k.id, k.name]))
+  return (
+    <div data-testid="student-details-grades-body" className="flex flex-col gap-4">
+      {!g.listed ? (
+        <p data-testid="student-details-grades-unlisted" className="text-sm text-fg-muted">
+          {t('details.gradesUnlisted')}
+        </p>
+      ) : g.columns.length === 0 ? (
+        <p data-testid="student-details-grades-empty" className="text-sm text-fg-muted">
+          {t('details.gradesEmpty')}
+        </p>
+      ) : (
+        <>
+          <dl data-testid="student-details-grades-summary" className="flex flex-wrap gap-3">
+            <div data-testid="student-details-grades-final" className="rounded-xl bg-surface-muted px-3 py-2">
+              <dt data-testid="student-details-grades-final-label" className="text-xs text-fg-muted">
+                {t('gradebook.finalGrade')}
+              </dt>
+              <dd data-testid="student-details-grades-final-value" className={cn('text-xl font-semibold tabular-nums', g.passed === false && 'text-danger-fg')}>
+                {g.final_rounded === null ? '–' : t('myGrades.grade', { grade: num(g.final_rounded), max: scale })}
+              </dd>
+            </div>
+            {g.categories.map((k) => (
+              <div key={k.id} data-testid={`student-details-grades-average-${k.id}`} className="rounded-xl border border-border px-3 py-2">
+                <dt data-testid={`student-details-grades-average-${k.id}-label`} dir="auto" className="text-xs text-fg-muted">
+                  {k.name}
+                </dt>
+                <dd data-testid={`student-details-grades-average-${k.id}-value`} className="text-lg font-semibold tabular-nums">
+                  {k.average === null ? '–' : num(k.average)}
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <ul data-testid="student-details-grades-columns" className="flex flex-col divide-y divide-border">
+            {g.columns.map((c) => {
+              const id = `student-details-grade-${c.id}`
+              const counted = c.cell.counts ?? c.cell.value
+              return (
+                <li key={c.id} data-testid={id} data-status={c.cell.status} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+                  <span data-testid={`${id}-info`} className="min-w-0">
+                    <span data-testid={`${id}-title`} dir="auto">
+                      {c.title}
+                    </span>
+                    <span data-testid={`${id}-category`} dir="auto" className="block text-xs text-fg-muted">
+                      {c.replaces_id
+                        ? t('details.gradesRattrapage')
+                        : c.category_id
+                          ? (categories.get(c.category_id) ?? '')
+                          : t('myGrades.uncategorized')}
+                    </span>
+                    {c.cell.overridden && (
+                      <span data-testid={`${id}-override`} dir="auto" className="block text-xs text-fg-muted">
+                        {t('gradebook.activeOverride', { reason: c.cell.reason ?? '' })}
+                      </span>
+                    )}
+                    {c.cell.counts !== undefined && (
+                      <span data-testid={`${id}-counts`} className="block text-xs text-fg-muted">
+                        {t('myGrades.counts', { grade: num(c.cell.counts), max: scale })}
+                      </span>
+                    )}
+                  </span>
+                  <span data-testid={`${id}-end`} className="flex items-center gap-2">
+                    {c.cell.value !== null && c.cell.status === 'graded' ? (
+                      <bdi
+                        data-testid={`${id}-value`}
+                        dir="ltr"
+                        className={cn('font-semibold tabular-nums', counted !== null && counted < g.rules.pass_mark && 'text-danger-fg')}
+                      >
+                        {t('myGrades.grade', { grade: num(c.cell.value), max: scale })}
+                      </bdi>
+                    ) : (
+                      <Badge testId={`${id}-status`} tone={c.cell.status === 'missing' ? 'danger' : 'neutral'}>
+                        {t(`myGrades.status.${c.cell.status === 'graded' ? 'pending' : c.cell.status}`)}
+                      </Badge>
+                    )}
+                    <Badge testId={`${id}-published`} tone={c.published_at ? 'success' : 'neutral'}>
+                      {t(c.published_at ? 'gradebook.publish.published' : 'gradebook.publish.draft')}
+                    </Badge>
+                  </span>
+                </li>
+              )
+            })}
+          </ul>
+        </>
+      )}
+      <div data-testid="student-details-attempts" className="flex flex-col gap-2">
+        <h3 data-testid="student-details-attempts-title" className="text-sm font-semibold">
+          {t('details.attempts')}
+        </h3>
+        {g.quizzes.length === 0 ? (
+          <p data-testid="student-details-attempts-empty" className="text-sm text-fg-muted">
+            {t('details.attemptsEmpty')}
+          </p>
+        ) : (
+          g.quizzes.map((q) => (
+            <div key={q.quiz_id} data-testid={`student-details-quiz-${q.quiz_id}`} className="rounded-xl border border-border px-3 py-2">
+              <p data-testid={`student-details-quiz-${q.quiz_id}-title`} dir="auto" className="text-sm font-medium">
+                {q.title}
+              </p>
+              <ul data-testid={`student-details-quiz-${q.quiz_id}-attempts`} className="flex flex-col divide-y divide-border">
+                {q.attempts.map((a) => (
+                  <AttemptRow key={a.id} a={a} />
+                ))}
+              </ul>
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  )
+}
+
+const ATTEMPT_TONE = { in_progress: 'warning', submitted: 'neutral', scored: 'success' } as const
+
+/** One attempt: its number, state, times, score in points, and the devices that took it up. */
+function AttemptRow({ a }: { a: MemberAttempt }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const num = (v: number) => fmt.number(v, { maximumFractionDigits: 2 })
+  const id = `student-details-attempt-${a.id}`
+  return (
+    <li data-testid={id} className="flex flex-col gap-1 py-2 text-sm">
+      <div data-testid={`${id}-line`} className="flex flex-wrap items-center justify-between gap-2">
+        <span data-testid={`${id}-no`} className="font-medium">
+          {t('details.attemptNo', { n: a.attempt_no })}
+        </span>
+        <span data-testid={`${id}-end`} className="flex flex-wrap items-center gap-2">
+          {a.score !== null && (
+            <bdi data-testid={`${id}-score`} dir="ltr" className="font-semibold tabular-nums">
+              {t('details.attemptScore', { score: num(a.score), total: num(a.total) })}
+            </bdi>
+          )}
+          <Badge testId={`${id}-state`} tone={ATTEMPT_TONE[a.state]}>
+            {t(`details.attemptState.${a.state}`)}
+          </Badge>
+          {a.device_switch && (
+            <Badge testId={`${id}-switch`} tone="warning">
+              {t('details.deviceSwitch')}
+            </Badge>
+          )}
+        </span>
+      </div>
+      <p data-testid={`${id}-times`} className="text-xs text-fg-muted">
+        {t('details.attemptStarted', { date: fmt.dateTime(a.started_at) })}
+        {a.submitted_at && ` · ${t('details.attemptSubmitted', { date: fmt.dateTime(a.submitted_at) })}`}
+      </p>
+      {a.devices.length > 0 && (
+        <ol data-testid={`${id}-devices`} aria-label={t('details.devices')} className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-fg-muted">
+          {a.devices.map((d, i) => (
+            <li key={i} data-testid={`${id}-device-${i}`}>
+              {t('details.deviceVisit', { n: d.device, time: fmt.dateTime(d.at) })}
+            </li>
+          ))}
+        </ol>
+      )}
+    </li>
   )
 }
 

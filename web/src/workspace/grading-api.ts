@@ -54,8 +54,13 @@ export const gradingQuery = (classId: string) =>
     queryFn: ({ signal }) => api.get<Grading>(`${root(classId)}/grading`, { signal }),
   })
 
+/** The class's gradebook (gradebook-api.ts); its categories and rules are these. */
+export const gradebookKey = (classId: string) => ['classes', 'gradebook', classId] as const
+
 const store = (qc: QueryClient, classId: string, g: Grading) => {
   qc.setQueryData(gradingKey(classId), g)
+  // The gradebook is computed with the categories and the rules.
+  void qc.invalidateQueries({ queryKey: gradebookKey(classId) })
   return g
 }
 

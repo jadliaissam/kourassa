@@ -1,0 +1,9 @@
+{{define "title"}}Nouvelles notes dans {{.Data.class}}{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">Bonjour,</p>
+<p style="margin:0 0 24px;"><bdi>{{.Data.professor}}</bdi> a publié des notes dans la classe <strong><bdi>{{.Data.class}}</bdi></strong>. Connectez-vous pour les consulter.</p>
+<p style="margin:0;"><a href="{{.Data.url}}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5b4ee6;color:#ffffff;font-weight:bold;text-decoration:none;">Voir mes notes</a></p>
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce que vous êtes inscrit à cette classe. Par confidentialité, les notes ne sont jamais envoyées par e-mail.
+{{- end}}

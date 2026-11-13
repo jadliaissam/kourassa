@@ -33,13 +33,37 @@ const (
 // Service serves a class's grading rules on the request pool.
 type Service struct {
 	pool *pgxpool.Pool
+	now  func() time.Time
+	// baseURL (PUBLIC_BASE_URL) builds the link in the grade email.
+	baseURL string
 }
 
 // New returns a Service.
-func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
+func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool, now: time.Now} }
 
-// Routes registers the professor's grading routes (M3-T04).
+// WithBaseURL sets the site's address for the link in the grade email.
+func (s *Service) WithBaseURL(u string) *Service { s.baseURL = u; return s }
+
+// WithClock replaces the clock (tests).
+func (s *Service) WithClock(now func() time.Time) *Service {
+	s.now = now
+	return s
+}
+
+// Routes registers the professor's grading routes (M3-T04), the gradebook's
+// read (M3-T13) and its writes (M3-T14), and the student's grades with the
+// professor's view of one student (M3-T17).
 func (s *Service) Routes(reg *authz.Registry) {
+	s.studentRoutes(reg)
+	reg.Handle("GET /app/classes/{id}/gradebook", authz.Professor, s.run(authz.Read, s.gradebook))
+	reg.Handle("POST /app/classes/{id}/gradebook/columns", authz.Professor, s.run(authz.Create, s.createColumn))
+	reg.Handle("PUT /app/classes/{id}/gradebook/columns/{aid}", authz.Professor, s.run(authz.Update, s.updateColumn))
+	reg.Handle("DELETE /app/classes/{id}/gradebook/columns/{aid}", authz.Professor, s.run(authz.Delete, s.deleteColumn))
+	reg.Handle("PUT /app/classes/{id}/gradebook/columns/{aid}/grades/{mid}", authz.Professor, s.run(authz.Update, s.setGrade))
+	reg.Handle("PUT /app/classes/{id}/gradebook/columns/{aid}/overrides/{mid}", authz.Professor, s.run(authz.Update, s.setOverride))
+	reg.Handle("DELETE /app/classes/{id}/gradebook/columns/{aid}/overrides/{mid}", authz.Professor, s.run(authz.Delete, s.removeOverride))
+	reg.Handle("POST /app/classes/{id}/gradebook/publish", authz.Professor, s.publishRoute)
+	reg.Handle("POST /app/classes/{id}/gradebook/unpublish", authz.Professor, s.unpublishRoute)
 	reg.Handle("GET /app/classes/{id}/grading", authz.Professor, s.run(authz.Read, s.get))
 	reg.Handle("PUT /app/classes/{id}/grading", authz.Professor, s.run(authz.Update, s.setConfig))
 	reg.Handle("POST /app/classes/{id}/grade-categories", authz.Professor, s.run(authz.Create, s.createCategory))
