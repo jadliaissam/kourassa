@@ -507,7 +507,9 @@ test('grades are a draft until published: one column, then the rest', async () =
   expect(await screen.findByTestId('gradebook-col-q1-published')).toHaveTextContent('Brouillon')
   expect(screen.getByTestId('gradebook-col-x1-published')).toHaveAttribute('data-published', 'false')
   // The export (M3-T22): a plain download in the page's language.
-  expect(screen.getByTestId('gradebook-export')).toHaveAttribute('href', '/app/classes/k/gradebook/export?lang=fr')
+  expect(screen.getByTestId('gradebook-export')).toHaveAttribute('href', '/app/classes/k/gradebook/export?format=xlsx&lang=fr')
+  expect(screen.getByTestId('gradebook-export')).toHaveTextContent('Exporter (Excel)')
+  expect(screen.getByTestId('gradebook-export-csv')).toHaveAttribute('href', '/app/classes/k/gradebook/export?format=csv&lang=fr')
   expect(screen.getByTestId('gradebook-export')).toHaveAttribute('download')
   fireEvent.click(screen.getByTestId('gradebook-publish'))
   // The drafts, all ticked; what publishing does is said.

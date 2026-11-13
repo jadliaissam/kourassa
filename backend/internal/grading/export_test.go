@@ -1,8 +1,10 @@
 package grading_test
 
 import (
+	"archive/zip"
 	"bytes"
 	"encoding/csv"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -39,7 +41,7 @@ func TestGradebookExport(t *testing.T) {
 	f.exec(t, `INSERT INTO student_profiles (account_id, org_id, institutional_id) SELECT account_id, org_id, 'E999999' FROM class_members WHERE id = $1`, bilal)
 
 	path := "/app/classes/" + f.class.String() + "/gradebook/export"
-	rec := f.do("GET", path, "", w.ProfA)
+	rec := f.do("GET", path+"?format=csv", "", w.ProfA)
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/csv; charset=utf-8" || !strings.Contains(rec.Header().Get("Content-Disposition"), "attachment") {
 		t.Fatalf("export: %d %v %s", rec.Code, rec.Header(), rec.Body)
 	}
@@ -72,8 +74,42 @@ func TestGradebookExport(t *testing.T) {
 	if f.audits(t, "gradebook.exported") != 1 {
 		t.Error("not audited")
 	}
+
+	// Excel, the default (owner, Round 104): the same lines; grades,
+	// averages and the final are number cells (Excel shows them with the
+	// reader's decimal mark), an absence and an excusal text.
+	x := f.do("GET", path, "", w.ProfA)
+	if x.Code != http.StatusOK || x.Header().Get("Content-Type") != "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" || !strings.Contains(x.Header().Get("Content-Disposition"), "notes.xlsx") {
+		t.Fatalf("xlsx: %d %v", x.Code, x.Header())
+	}
+	z, err := zip.NewReader(bytes.NewReader(x.Body.Bytes()), int64(x.Body.Len()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sheet string
+	for _, zf := range z.File {
+		if zf.Name == "xl/worksheets/sheet1.xml" {
+			rc, _ := zf.Open()
+			b, _ := io.ReadAll(rc)
+			sheet = string(b)
+		}
+	}
+	for _, want := range []string{
+		`<t xml:space="preserve">Examen — Examen écrit (/20)</t>`,
+		`<t xml:space="preserve">&#39;=Amina</t>`,                                              // the name, never a formula
+		`<c><v>15</v></c><c><v>10</v></c><c><v>12</v></c><c><v>13.5</v></c><c><v>13.5</v></c>`, // Amina's grades, average and final: numbers
+		`<t xml:space="preserve">0 (Absent) → compte 14</t>`,
+		`<t xml:space="preserve">Dispensé</t>`,
+	} {
+		if !strings.Contains(sheet, want) {
+			t.Errorf("sheet lacks %s:\n%s", want, sheet)
+		}
+	}
+	if rec := f.do("GET", path+"?format=pdf", "", w.ProfA); rec.Code != http.StatusBadRequest {
+		t.Errorf("an unknown format: %d", rec.Code)
+	}
 	// Arabic labels.
-	if b := f.do("GET", path+"?lang=ar", "", w.ProfA).Body.String(); !strings.Contains(b, "الطالب") || !strings.Contains(b, "معفى") {
+	if b := f.do("GET", path+"?format=csv&lang=ar", "", w.ProfA).Body.String(); !strings.Contains(b, "الطالب") || !strings.Contains(b, "معفى") {
 		t.Errorf("ar: %s", b)
 	}
 
@@ -90,7 +126,7 @@ func TestGradebookExport(t *testing.T) {
 	if rec := f.do("GET", path, "", w.ImpersonatingA); rec.Code != http.StatusForbidden {
 		t.Errorf("impersonation: %d %s", rec.Code, rec.Body)
 	}
-	if n := f.audits(t, "gradebook.exported"); n != 2 { // fr and ar
+	if n := f.audits(t, "gradebook.exported"); n != 3 { // csv, xlsx, csv in ar
 		t.Errorf("audits: %d", n)
 	}
 }
