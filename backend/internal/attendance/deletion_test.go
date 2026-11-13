@@ -151,7 +151,8 @@ func TestStudentDeletion(t *testing.T) {
 		`WITH l AS (INSERT INTO labs (id, org_id, class_id, kind, title, state) VALUES (gen_random_uuid(), $1, $2, 'normal', 'TP', 'open') RETURNING id),
 		      e AS (INSERT INTO lab_exercises (id, org_id, class_id, lab_id, position, title) SELECT gen_random_uuid(), $1, $2, l.id, 0, 'Ex' FROM l RETURNING id, lab_id),
 		      s AS (INSERT INTO lab_submissions (id, org_id, class_id, lab_id, exercise_id, member_id, rev, text_md) SELECT gen_random_uuid(), $1, $2, e.lab_id, e.id, $5, 1, 'LAB-ANSWER' FROM e RETURNING id),
-		      r AS (INSERT INTO lab_revisions (id, org_id, class_id, submission_id, rev, text_md) SELECT gen_random_uuid(), $1, $2, s.id, 1, 'LAB-ANSWER' FROM s RETURNING id)
+		      r AS (INSERT INTO lab_revisions (id, org_id, class_id, submission_id, rev, text_md) SELECT gen_random_uuid(), $1, $2, s.id, 1, 'LAB-ANSWER' FROM s RETURNING id),
+		      fb AS (INSERT INTO lab_feedback (submission_id, org_id, class_id, status, comment, rev, given_by) SELECT s.id, $1, $2, 'redo', 'PII-FEEDBACK', 1, gen_random_uuid() FROM s)
 		  INSERT INTO lab_revision_files (revision_id, file_id, org_id, class_id, position) SELECT r.id, $4::uuid, $1, $2, 0 FROM r RETURNING $3::uuid IS NOT NULL`,
 	} {
 		if _, err := f.owner.Exec(ctx, q, w.A.Org.ID, class, acct, labFile, aminaID); err != nil {
@@ -163,7 +164,7 @@ func TestStudentDeletion(t *testing.T) {
 	// table (the audit log's actor and target ids aside: IDs and numbers
 	// only by design). It returns how many columns hold m.
 	markers := []string{email, "Amina-PII", "+212600000777", "PIIX12345", "amina.pii@uni.test", "pii-photo.webp",
-		"PII-JUSTIF", "PII-CORR", "PII-MARK", "PII-NOTE", "PII-LEGACY", "PII-UA", "DEVICE-ONE-PII-OVERRIDE", "PII-OVERRIDE", "pii-lab.png", acct.String()}
+		"PII-JUSTIF", "PII-CORR", "PII-MARK", "PII-NOTE", "PII-LEGACY", "PII-UA", "DEVICE-ONE-PII-OVERRIDE", "PII-OVERRIDE", "pii-lab.png", "PII-FEEDBACK", acct.String()}
 	rows, err := f.owner.Query(ctx, `SELECT table_name, column_name FROM information_schema.columns c
 		JOIN information_schema.tables t USING (table_schema, table_name)
 		WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE'
@@ -346,6 +347,12 @@ func TestStudentDeletion(t *testing.T) {
 	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM lab_revision_files WHERE file_id = $1`, labFile).Scan(&labFiles)
 	if answers != 1 || labFiles != 0 {
 		t.Errorf("the lab answer: %d revisions kept, %d file links left", answers, labFiles)
+	}
+	// Its feedback (M4-T05): the mark kept, the comment gone (the scan above).
+	var marks int
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM lab_feedback fb JOIN lab_submissions s ON s.id = fb.submission_id WHERE s.member_id = $1 AND fb.status = 'redo' AND fb.comment = ''`, aminaID).Scan(&marks)
+	if marks != 1 {
+		t.Errorf("the lab feedback: %d marks kept without comment", marks)
 	}
 	// Quizzes and grades: the records stay with the member (the attempt, its
 	// score and answer, the grades, the overrides' values), without the

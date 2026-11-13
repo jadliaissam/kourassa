@@ -1,7 +1,7 @@
 // A class's labs (M4-T01a): the list, one lab with its exercises, and the
 // professor's writes. Spec: docs/specs/labs.md.
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
-import { api } from '../api/client'
+import { api, isApiError } from '../api/client'
 import { uploadFile } from '../api/files'
 import type { Formatters } from '../i18n/format'
 import type { MessageKey } from '../i18n/messages'
@@ -174,7 +174,31 @@ export interface LabSubmissionSummary {
   /** The latest revision's files, as of the last full read (a pushed revision does not carry them). */
   files: number
   updated_at: string
+  /** The professor's mark (M4-T05) and the revision it was given on; null or absent: none. Cleared when rev is newer. */
+  feedback?: LabMark | null
 }
+
+export type LabFeedbackStatus = 'ok' | 'redo'
+
+/** A mark in a grid cell (M4-T05). */
+export interface LabMark {
+  status: LabFeedbackStatus
+  rev: number
+}
+
+/** The professor's quick feedback on an answer (M4-T05); cleared: the answer has a newer revision than the one marked. */
+export interface LabFeedback {
+  status: LabFeedbackStatus
+  comment: string
+  rev: number
+  cleared: boolean
+  updated_at: string
+}
+
+/** A mark that still holds: given on the answer's latest revision. */
+export const activeMark = (s: { rev: number; feedback?: LabMark | null }): LabMark | null => (s.feedback && s.feedback.rev === s.rev ? s.feedback : null)
+
+export const FEEDBACK_COMMENT_MAX = 500
 
 export interface LabRevision {
   rev: number
@@ -192,6 +216,8 @@ export interface LabSubmission {
   updated_at: string
   /** Newest first. */
   revisions: LabRevision[]
+  /** The professor's mark (M4-T05); null or absent: none. */
+  feedback?: LabFeedback | null
 }
 
 /** A row of the progress grid (M4-T04): a student expected to answer. */
@@ -222,3 +248,40 @@ export const labSubmissionQuery = (classId: string, labId: string, submissionId:
     queryFn: async ({ signal }) => (await api.get<{ submission: LabSubmission }>(`${one(classId, labId)}/submissions/${encodeURIComponent(submissionId)}`, { signal })).submission,
   })
 
+const sameMark = (a: LabMark | null, b: LabMark | null) => (a === null || b === null ? a === b : a.status === b.status && a.rev === b.rev)
+
+/**
+ * Sets one cell's mark (M4-T05; null: none), given on revision rev. The
+ * other cells keep their objects (only that row re-renders); an unknown
+ * submission, or the same mark, changes nothing.
+ */
+export function patchMark(grid: LabGrid, submissionId: string, mark: LabMark | null): LabGrid {
+  const i = grid.submissions.findIndex((s) => s.id === submissionId)
+  if (i < 0) return grid
+  const cur = grid.submissions[i]!
+  if (sameMark(cur.feedback ?? null, mark)) return grid
+  const submissions = grid.submissions.slice()
+  submissions[i] = { ...cur, feedback: mark }
+  return { ...grid, submissions }
+}
+
+/**
+ * Marks an answer (M4-T05) on the revision the professor read (rev); a
+ * newer one is 409 submission_changed (the answer and the grid are then read
+ * again). null removes the mark. The grid's cell is patched, the answer read again.
+ */
+export async function setFeedback(qc: QueryClient, classId: string, labId: string, submissionId: string, input: { status: LabFeedbackStatus; comment: string; rev: number } | null) {
+  const path = `${one(classId, labId)}/submissions/${encodeURIComponent(submissionId)}/feedback`
+  const detail = ['classes', 'lab-submission', classId, labId, submissionId] as const
+  try {
+    const { feedback } = input ? await api.put<{ feedback: LabFeedback | null }>(path, input) : await api.delete<{ feedback: LabFeedback | null }>(path)
+    qc.setQueryData<LabGrid>(labGridKey(classId, labId), (g) => (g ? patchMark(g, submissionId, feedback ? { status: feedback.status, rev: feedback.rev } : null) : g))
+    await qc.invalidateQueries({ queryKey: detail })
+    return feedback
+  } catch (err) {
+    if (isApiError(err) && err.code === 'submission_changed') {
+      await Promise.all([qc.invalidateQueries({ queryKey: detail }), qc.invalidateQueries({ queryKey: labGridKey(classId, labId) })])
+    }
+    throw err
+  }
+}

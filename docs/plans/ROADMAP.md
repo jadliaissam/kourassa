@@ -1096,7 +1096,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 | M4-T02 | Normal labs + submissions ✅ | Open/due dates optional; text + image submissions (client-side resize) with revision history; edit until close |
 | M4-T03 | Live labs ✅ | Tied to a session; only checked-in or present students may submit; release exercises one by one; closes with the session |
 | M4-T04 | `lab:{id}` channel + progress grid ✅ | Ephemeral channel; students × exercises grid filling live; a cell opens the submission and its revisions |
-| M4-T05 | Quick feedback | OK / to redo + short comment, seen live by the student |
+| M4-T05 | Quick feedback ✅ | OK / to redo + short comment, seen live by the student |
 | M4-T06 | Per-student reopen | `lab_extensions` for excused or missed students |
 | M4-T07 | Lab grade → gradebook | Optional /20 per lab in a category (e.g. TP) |
 | M4-T08 | Import labs between classes | Deep copy with dates cleared |

@@ -19,7 +19,7 @@ Server → client: `{v, type, topic?, seq?, id?, ts, ok?, data?, error?}`.
 Client → server: a JSON text frame `{id, type, data}`; `id` is 1–64 characters and random per message (it keys the dedupe per account, without the type). An invalid id is never echoed back.
 
 ## Topics
-Server-driven only: `Topics(ctx, actor)` computes them at connect, on `Hub.Resubscribe(ctx, accountID)` (callers: membership changes and org switch, from M1-T03) and when a revalidation finds the actor changed. A client cannot ask for a topic (`subscribe` is an unknown type). M0 subscribes each account to `user:{id}`; `class:{id}` and the ephemeral `session:` / `attempt:` / `assessment:` / `lab:` channels come with their features (`lab:{id}`, the lab's staff channel for the progress grid, attached by `lab.grid_watch`: `docs/specs/labs.md`, M4-T04).
+Server-driven only: `Topics(ctx, actor)` computes them at connect, on `Hub.Resubscribe(ctx, accountID)` (callers: membership changes and org switch, from M1-T03) and when a revalidation finds the actor changed. A client cannot ask for a topic (`subscribe` is an unknown type). M0 subscribes each account to `user:{id}`; `class:{id}` and the ephemeral `session:` / `attempt:` / `assessment:` / `lab:` channels come with their features (`lab:{id}`, the lab's staff channel for the progress grid, attached by `lab.grid_watch`: `docs/specs/labs.md`, M4-T04). Stored feature events on `user:{id}` include `lab.feedback` (a professor's quick feedback on one of the student's lab answers, ids and the status: `docs/specs/labs.md`, M4-T05).
 
 `Hub.Publish(topic, type, data)` sends an ephemeral message (never stored) and returns the number of connections it was queued for.
 

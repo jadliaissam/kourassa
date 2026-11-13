@@ -50,6 +50,8 @@ type Answer struct {
 	TextMD    string    `json:"text_md"`
 	Files     []File    `json:"files"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Feedback is the professor's mark (M4-T05), null without one.
+	Feedback *Feedback `json:"feedback"`
 }
 
 // answers returns the student's answers in the lab, by exercise.
@@ -64,7 +66,8 @@ func answers(r *http.Request, q *dbq.Queries, org, lab, member uuid.UUID) (map[u
 		if err != nil {
 			return nil, err
 		}
-		a := &Answer{ID: x.ID, Rev: x.Rev, TextMD: x.TextMd, Files: make([]File, 0, len(fs)), UpdatedAt: x.UpdatedAt}
+		a := &Answer{ID: x.ID, Rev: x.Rev, TextMD: x.TextMd, Files: make([]File, 0, len(fs)), UpdatedAt: x.UpdatedAt,
+			Feedback: feedbackView(x.FeedbackStatus, x.FeedbackComment, x.FeedbackRev, x.FeedbackAt, x.Rev)}
 		for _, f := range fs {
 			a.Files = append(a.Files, fileView(f.ID, f.Name, f.Mime, f.Size))
 		}
@@ -331,6 +334,8 @@ type SubmissionSummary struct {
 	Rev        int32     `json:"rev"`
 	Files      int32     `json:"files"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	// Feedback is the mark and the revision it was given on (M4-T05).
+	Feedback *Mark `json:"feedback"`
 }
 
 // GridStudent is a row of the progress grid (M4-T04): a student expected
@@ -371,7 +376,7 @@ func (s *Service) submissions(w http.ResponseWriter, r *http.Request, a auth.Act
 	}
 	out := make([]SubmissionSummary, 0, len(rows))
 	for _, x := range rows {
-		out = append(out, SubmissionSummary{x.ID, x.ExerciseID, x.MemberID, x.Name, x.Rev, x.Files, x.UpdatedAt})
+		out = append(out, SubmissionSummary{x.ID, x.ExerciseID, x.MemberID, x.Name, x.Rev, x.Files, x.UpdatedAt, markView(x.FeedbackStatus, x.FeedbackRev)})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string]any{"students": who, "submissions": out})
@@ -394,6 +399,8 @@ type SubmissionDetail struct {
 	Rev        int32      `json:"rev"`
 	UpdatedAt  time.Time  `json:"updated_at"`
 	Revisions  []Revision `json:"revisions"`
+	// Feedback is the professor's mark (M4-T05), null without one.
+	Feedback *Feedback `json:"feedback"`
 }
 
 // submission answers GET /app/classes/{id}/labs/{lid}/submissions/{sid}:
@@ -431,7 +438,8 @@ func (s *Service) submission(w http.ResponseWriter, r *http.Request, a auth.Acto
 	for _, f := range fs {
 		byRev[f.RevisionID] = append(byRev[f.RevisionID], fileView(f.ID, f.Name, f.Mime, f.Size))
 	}
-	out := SubmissionDetail{ID: x.ID, ExerciseID: x.ExerciseID, MemberID: x.MemberID, Name: x.Name, Rev: x.Rev, UpdatedAt: x.UpdatedAt, Revisions: make([]Revision, 0, len(revs))}
+	out := SubmissionDetail{ID: x.ID, ExerciseID: x.ExerciseID, MemberID: x.MemberID, Name: x.Name, Rev: x.Rev, UpdatedAt: x.UpdatedAt, Revisions: make([]Revision, 0, len(revs)),
+		Feedback: feedbackView(x.FeedbackStatus, x.FeedbackComment, x.FeedbackRev, x.FeedbackAt, x.Rev)}
 	for _, rv := range revs {
 		f := byRev[rv.ID]
 		if f == nil {

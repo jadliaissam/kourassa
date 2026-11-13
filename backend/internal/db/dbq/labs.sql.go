@@ -324,6 +324,23 @@ func (q *Queries) DeleteLabExercise(ctx context.Context, arg DeleteLabExercisePa
 	return result.RowsAffected(), nil
 }
 
+const deleteLabFeedback = `-- name: DeleteLabFeedback :execrows
+DELETE FROM lab_feedback WHERE submission_id = $1 AND org_id = $2
+`
+
+type DeleteLabFeedbackParams struct {
+	SubmissionID uuid.UUID
+	OrgID        uuid.UUID
+}
+
+func (q *Queries) DeleteLabFeedback(ctx context.Context, arg DeleteLabFeedbackParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteLabFeedback, arg.SubmissionID, arg.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const dueLabs = `-- name: DueLabs :many
 SELECT d.id::uuid AS id, d.org_id::uuid AS org_id, d.class_id::uuid AS class_id FROM app_due_labs($1::timestamptz, $2::integer) AS d (id, org_id, class_id)
 `
@@ -414,11 +431,35 @@ func (q *Queries) GetLab(ctx context.Context, arg GetLabParams) (GetLabRow, erro
 	return i, err
 }
 
+const getLabFeedback = `-- name: GetLabFeedback :one
+SELECT status, comment, rev FROM lab_feedback WHERE submission_id = $1 AND org_id = $2
+`
+
+type GetLabFeedbackParams struct {
+	SubmissionID uuid.UUID
+	OrgID        uuid.UUID
+}
+
+type GetLabFeedbackRow struct {
+	Status  string
+	Comment string
+	Rev     int32
+}
+
+func (q *Queries) GetLabFeedback(ctx context.Context, arg GetLabFeedbackParams) (GetLabFeedbackRow, error) {
+	row := q.db.QueryRow(ctx, getLabFeedback, arg.SubmissionID, arg.OrgID)
+	var i GetLabFeedbackRow
+	err := row.Scan(&i.Status, &i.Comment, &i.Rev)
+	return i, err
+}
+
 const getLabSubmission = `-- name: GetLabSubmission :one
-SELECT s.id, s.exercise_id, s.member_id, acc.display_name AS name, s.rev, s.text_md, s.updated_at
+SELECT s.id, s.exercise_id, s.member_id, acc.display_name AS name, s.rev, s.text_md, s.updated_at,
+       fb.status AS feedback_status, fb.comment AS feedback_comment, fb.rev AS feedback_rev, fb.updated_at AS feedback_at
 FROM lab_submissions s
 JOIN class_members m ON m.id = s.member_id AND m.org_id = s.org_id
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+LEFT JOIN lab_feedback fb ON fb.submission_id = s.id AND fb.org_id = s.org_id
 WHERE s.id = $1 AND s.lab_id = $2 AND s.org_id = $3
 `
 
@@ -429,13 +470,17 @@ type GetLabSubmissionParams struct {
 }
 
 type GetLabSubmissionRow struct {
-	ID         uuid.UUID
-	ExerciseID uuid.UUID
-	MemberID   uuid.UUID
-	Name       string
-	Rev        int32
-	TextMd     string
-	UpdatedAt  time.Time
+	ID              uuid.UUID
+	ExerciseID      uuid.UUID
+	MemberID        uuid.UUID
+	Name            string
+	Rev             int32
+	TextMd          string
+	UpdatedAt       time.Time
+	FeedbackStatus  *string
+	FeedbackComment *string
+	FeedbackRev     *int32
+	FeedbackAt      *time.Time
 }
 
 func (q *Queries) GetLabSubmission(ctx context.Context, arg GetLabSubmissionParams) (GetLabSubmissionRow, error) {
@@ -449,6 +494,10 @@ func (q *Queries) GetLabSubmission(ctx context.Context, arg GetLabSubmissionPara
 		&i.Rev,
 		&i.TextMd,
 		&i.UpdatedAt,
+		&i.FeedbackStatus,
+		&i.FeedbackComment,
+		&i.FeedbackRev,
+		&i.FeedbackAt,
 	)
 	return i, err
 }
@@ -644,10 +693,12 @@ func (q *Queries) LabSubmissionFileReader(ctx context.Context, arg LabSubmission
 const labSubmissions = `-- name: LabSubmissions :many
 SELECT s.id, s.exercise_id, s.member_id, acc.display_name AS name, s.rev, s.updated_at,
        (SELECT count(*) FROM lab_revisions r JOIN lab_revision_files rf ON rf.revision_id = r.id AND rf.org_id = r.org_id
-        WHERE r.submission_id = s.id AND r.rev = s.rev AND r.org_id = $1)::integer AS files
+        WHERE r.submission_id = s.id AND r.rev = s.rev AND r.org_id = $1)::integer AS files,
+       fb.status AS feedback_status, fb.rev AS feedback_rev
 FROM lab_submissions s
 JOIN class_members m ON m.id = s.member_id AND m.org_id = s.org_id
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+LEFT JOIN lab_feedback fb ON fb.submission_id = s.id AND fb.org_id = s.org_id
 WHERE s.lab_id = $2 AND s.org_id = $1
 ORDER BY lower(acc.display_name), s.member_id, s.exercise_id
 LIMIT 20000
@@ -659,13 +710,15 @@ type LabSubmissionsParams struct {
 }
 
 type LabSubmissionsRow struct {
-	ID         uuid.UUID
-	ExerciseID uuid.UUID
-	MemberID   uuid.UUID
-	Name       string
-	Rev        int32
-	UpdatedAt  time.Time
-	Files      int32
+	ID             uuid.UUID
+	ExerciseID     uuid.UUID
+	MemberID       uuid.UUID
+	Name           string
+	Rev            int32
+	UpdatedAt      time.Time
+	Files          int32
+	FeedbackStatus *string
+	FeedbackRev    *int32
 }
 
 // The professor's view (M4-T02b; the grid's cells, M4-T04): every
@@ -687,6 +740,8 @@ func (q *Queries) LabSubmissions(ctx context.Context, arg LabSubmissionsParams) 
 			&i.Rev,
 			&i.UpdatedAt,
 			&i.Files,
+			&i.FeedbackStatus,
+			&i.FeedbackRev,
 		); err != nil {
 			return nil, err
 		}
@@ -889,6 +944,51 @@ func (q *Queries) LockLab(ctx context.Context, arg LockLabParams) (uuid.UUID, er
 	return id, err
 }
 
+const lockLabSubmission = `-- name: LockLabSubmission :one
+
+SELECT s.id, s.exercise_id, s.member_id, s.rev, m.account_id,
+       (m.status = 'active' AND acc.status <> 'disabled')::boolean AS notify
+FROM lab_submissions s
+JOIN class_members m ON m.id = s.member_id AND m.org_id = s.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE s.id = $1 AND s.lab_id = $2 AND s.org_id = $3
+FOR UPDATE OF s
+`
+
+type LockLabSubmissionParams struct {
+	ID    uuid.UUID
+	LabID uuid.UUID
+	OrgID uuid.UUID
+}
+
+type LockLabSubmissionRow struct {
+	ID         uuid.UUID
+	ExerciseID uuid.UUID
+	MemberID   uuid.UUID
+	Rev        int32
+	AccountID  uuid.UUID
+	Notify     bool
+}
+
+// Quick feedback (M4-T05).
+// A submission under its row lock (a student's save takes the same lock:
+// the feedback and a new revision are ordered), with its student's account
+// and whether they are told (an active member of an account not disabled:
+// not a removed or pending member, nor a deleted student's "former" one).
+func (q *Queries) LockLabSubmission(ctx context.Context, arg LockLabSubmissionParams) (LockLabSubmissionRow, error) {
+	row := q.db.QueryRow(ctx, lockLabSubmission, arg.ID, arg.LabID, arg.OrgID)
+	var i LockLabSubmissionRow
+	err := row.Scan(
+		&i.ID,
+		&i.ExerciseID,
+		&i.MemberID,
+		&i.Rev,
+		&i.AccountID,
+		&i.Notify,
+	)
+	return i, err
+}
+
 const lockSubmission = `-- name: LockSubmission :one
 SELECT id, rev, text_md FROM lab_submissions WHERE exercise_id = $1 AND member_id = $2 AND org_id = $3 FOR UPDATE
 `
@@ -1072,8 +1172,11 @@ func (q *Queries) MyPresence(ctx context.Context, arg MyPresenceParams) (string,
 }
 
 const mySubmissions = `-- name: MySubmissions :many
-SELECT id, exercise_id, rev, text_md, updated_at FROM lab_submissions
-WHERE lab_id = $1 AND member_id = $2 AND org_id = $3
+SELECT s.id, s.exercise_id, s.rev, s.text_md, s.updated_at,
+       fb.status AS feedback_status, fb.comment AS feedback_comment, fb.rev AS feedback_rev, fb.updated_at AS feedback_at
+FROM lab_submissions s
+LEFT JOIN lab_feedback fb ON fb.submission_id = s.id AND fb.org_id = s.org_id
+WHERE s.lab_id = $1 AND s.member_id = $2 AND s.org_id = $3
 `
 
 type MySubmissionsParams struct {
@@ -1083,14 +1186,19 @@ type MySubmissionsParams struct {
 }
 
 type MySubmissionsRow struct {
-	ID         uuid.UUID
-	ExerciseID uuid.UUID
-	Rev        int32
-	TextMd     string
-	UpdatedAt  time.Time
+	ID              uuid.UUID
+	ExerciseID      uuid.UUID
+	Rev             int32
+	TextMd          string
+	UpdatedAt       time.Time
+	FeedbackStatus  *string
+	FeedbackComment *string
+	FeedbackRev     *int32
+	FeedbackAt      *time.Time
 }
 
 // A student's submissions in a lab.
+// With each one's feedback (M4-T05; null columns: none).
 func (q *Queries) MySubmissions(ctx context.Context, arg MySubmissionsParams) ([]MySubmissionsRow, error) {
 	rows, err := q.db.Query(ctx, mySubmissions, arg.LabID, arg.MemberID, arg.OrgID)
 	if err != nil {
@@ -1106,6 +1214,10 @@ func (q *Queries) MySubmissions(ctx context.Context, arg MySubmissionsParams) ([
 			&i.Rev,
 			&i.TextMd,
 			&i.UpdatedAt,
+			&i.FeedbackStatus,
+			&i.FeedbackComment,
+			&i.FeedbackRev,
+			&i.FeedbackAt,
 		); err != nil {
 			return nil, err
 		}
@@ -1327,6 +1439,36 @@ func (q *Queries) SetLabExercisePosition(ctx context.Context, arg SetLabExercise
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const setLabFeedback = `-- name: SetLabFeedback :exec
+INSERT INTO lab_feedback (submission_id, org_id, class_id, status, comment, rev, given_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (submission_id) DO UPDATE SET status = EXCLUDED.status, comment = EXCLUDED.comment, rev = EXCLUDED.rev,
+  given_by = EXCLUDED.given_by, updated_at = now()
+`
+
+type SetLabFeedbackParams struct {
+	SubmissionID uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	Status       string
+	Comment      string
+	Rev          int32
+	GivenBy      uuid.UUID
+}
+
+func (q *Queries) SetLabFeedback(ctx context.Context, arg SetLabFeedbackParams) error {
+	_, err := q.db.Exec(ctx, setLabFeedback,
+		arg.SubmissionID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.Status,
+		arg.Comment,
+		arg.Rev,
+		arg.GivenBy,
+	)
+	return err
 }
 
 const setLabState = `-- name: SetLabState :exec

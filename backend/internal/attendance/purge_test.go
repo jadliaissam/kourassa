@@ -159,7 +159,8 @@ func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uui
 	af, ak := f.putObject(t, store, files.PurposeLabSubmission, "reponse-"+tag+".png")
 	if _, err := f.owner.Exec(ctx, `WITH s AS (INSERT INTO lab_submissions (id, org_id, class_id, lab_id, exercise_id, member_id, rev, text_md)
 		  SELECT gen_random_uuid(), e.org_id, e.class_id, e.lab_id, e.id, $3, 1, 'réponse' FROM lab_exercises e WHERE e.class_id = $1 AND e.org_id = $2 LIMIT 1 RETURNING id, class_id, org_id),
-		r AS (INSERT INTO lab_revisions (id, org_id, class_id, submission_id, rev, text_md) SELECT gen_random_uuid(), s.org_id, s.class_id, s.id, 1, 'réponse' FROM s RETURNING id, class_id, org_id)
+		r AS (INSERT INTO lab_revisions (id, org_id, class_id, submission_id, rev, text_md) SELECT gen_random_uuid(), s.org_id, s.class_id, s.id, 1, 'réponse' FROM s RETURNING id, class_id, org_id),
+		fb AS (INSERT INTO lab_feedback (submission_id, org_id, class_id, status, comment, rev, given_by) SELECT s.id, s.org_id, s.class_id, 'ok', 'Bien', 1, gen_random_uuid() FROM s)
 		INSERT INTO lab_revision_files (revision_id, file_id, org_id, class_id, position) SELECT r.id, $4, r.org_id, r.class_id, 0 FROM r`, class, w.A.Org.ID, aminaID, af); err != nil {
 		t.Fatal(err)
 	}
@@ -220,7 +221,7 @@ func TestClassPurge(t *testing.T) {
 	before := census(class)
 	for _, tb := range []string{"classes", "class_members", "attendance_sessions", "attendance_records", "absence_justifications", "participation_marks",
 		"member_notes", "roster_imports", "roster_entries", "assessments", "attempts", "attempt_questions", "attempt_answers", "grades", "grade_overrides", "grade_categories",
-		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "events"} {
+		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "events"} {
 		if before[tb] == 0 {
 			t.Errorf("the class holds no %s: the test proves nothing there", tb)
 		}

@@ -2,7 +2,9 @@
 // them, due first) and a lab's page: its instructions, documents and
 // exercises, and the answers (M4-T02b). A live lab (M4-T03) shows its
 // released exercises and takes answers only from a student present in its
-// session.
+// session. The professor's quick feedback (M4-T05) shows on each exercise,
+// live (the lab is read again on the lab.feedback event), until a newer
+// version clears it.
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { Link, useParams } from '@tanstack/react-router'
 import { lazy, Suspense, useState, type FormEvent } from 'react'
@@ -32,7 +34,7 @@ import { Button } from '../ui/Button'
 import { Textarea } from '../ui/Textarea'
 import { Icon } from '../ui/Icon'
 import { SkeletonText } from '../ui/Skeleton'
-import type { LabFile } from '../workspace/labs-api'
+import type { LabFeedback, LabFile } from '../workspace/labs-api'
 
 const Markdown = lazy(() => import('../markdown/Markdown'))
 
@@ -165,6 +167,7 @@ export function StudentLabPage() {
                 <h2 data-testid={`student-lab-exercise-${e.id}-title`} dir="auto" className="mb-2 font-semibold">
                   {t('labs.exerciseNumber', { n: e.position + 1 })} · {e.title}
                 </h2>
+                {e.answer?.feedback && !e.answer.feedback.cleared && <AnswerFeedback testId={`student-lab-exercise-${e.id}-feedback`} feedback={e.answer.feedback} />}
                 {e.body_md !== '' && (
                   <Suspense fallback={<SkeletonText testId={`student-lab-exercise-${e.id}-loading`} lines={3} />}>
                     <Markdown testId={`student-lab-exercise-${e.id}-body`} source={e.body_md} />
@@ -188,6 +191,33 @@ export function StudentLabPage() {
         </article>
       )}
     </StudentShell>
+  )
+}
+
+/** The professor's mark on the latest version of the answer, and their comment. */
+function AnswerFeedback({ testId, feedback }: { testId: string; feedback: LabFeedback }) {
+  const { t } = useI18n()
+  return (
+    <div data-testid={testId} role="status" className="mb-2 flex flex-col gap-1 rounded-lg bg-surface-muted px-3 py-2 text-sm">
+      <p data-testid={`${testId}-head`} className="flex flex-wrap items-center gap-2">
+        <span data-testid={`${testId}-label`} className="text-fg-muted">
+          {t('labs.feedback.title')}
+        </span>
+        <Badge testId={`${testId}-badge`} tone={feedback.status === 'ok' ? 'success' : 'warning'}>
+          {t(`labs.feedback.${feedback.status}`)}
+        </Badge>
+      </p>
+      {feedback.comment !== '' && (
+        <p data-testid={`${testId}-comment`} dir="auto" className="whitespace-pre-wrap">
+          {feedback.comment}
+        </p>
+      )}
+      {feedback.status === 'redo' && (
+        <p data-testid={`${testId}-hint`} className="text-xs text-fg-muted">
+          {t('labs.feedback.redoHint')}
+        </p>
+      )}
+    </div>
   )
 }
 

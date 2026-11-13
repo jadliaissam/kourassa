@@ -3,7 +3,8 @@
 // time zone), its state (open, close, delete a draft) and its exercises
 // (Markdown; added, changed and reordered; deleted while a draft). A closed
 // lab is read only. A live lab's exercises are released one by one (M4-T03).
-// Once open, the students' answers fill a live grid (M4-T04).
+// Once open, the students' answers fill a live grid (M4-T04); an answer
+// takes quick feedback, OK or à refaire with a comment (M4-T05).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { lazy, memo, Suspense, useCallback, useEffect, useMemo, useState, type FormEvent } from 'react'
@@ -11,6 +12,7 @@ import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
+import type { MessageKey } from '../i18n/messages'
 import { formatBytes } from '../i18n/format'
 import { useFormat, useTimeZone } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
@@ -21,6 +23,7 @@ import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { Select } from '../ui/Select'
+import { Textarea } from '../ui/Textarea'
 import { SkeletonText } from '../ui/Skeleton'
 import { cn } from '../ui/cn'
 import { currentSessionsQuery, wallClock } from '../workspace/attendance-api'
@@ -49,8 +52,13 @@ import {
   saveLab,
   sessionLabel,
   setExerciseFile,
+  setFeedback,
   setLabState,
+  activeMark,
+  FEEDBACK_COMMENT_MAX,
   type Lab,
+  type LabFeedbackStatus,
+  type LabSubmission,
   type LabExercise,
   type LabFile,
 } from '../workspace/labs-api'
@@ -147,7 +155,7 @@ function Editor({ classId, lab, readOnly }: { classId: string; lab: Lab; readOnl
         <Settings classId={classId} lab={lab} editable={editable} />
         <Materials classId={classId} lab={lab} editable={editable} />
         <Exercises classId={classId} lab={lab} editable={editable} />
-        {lab.state !== 'draft' && <Answers classId={classId} lab={lab} />}
+        {lab.state !== 'draft' && <Answers classId={classId} lab={lab} readOnly={readOnly} />}
       </div>
       <ConfirmModal
         testId="lab-delete-confirm"
@@ -541,7 +549,7 @@ function ExerciseFile({ classId, lab, exercise, editable }: { classId: string; l
 // the lab's staff channel (lab-grid-api.ts); a cell opens the answer with
 // its revisions, newest first. Rows are memoized: a pushed cell re-renders
 // its row only.
-function Answers({ classId, lab }: { classId: string; lab: Lab }) {
+function Answers({ classId, lab, readOnly }: { classId: string; lab: Lab; readOnly: boolean }) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const socket = useSocket()
@@ -618,7 +626,7 @@ function Answers({ classId, lab }: { classId: string; lab: Lab }) {
                   {t('common.close')}
                 </Button>
               </div>
-              <AnswerDetail classId={classId} labId={lab.id} id={opened.id} />
+              <AnswerDetail classId={classId} labId={lab.id} id={opened.id} readOnly={readOnly} />
             </div>
           )}
         </>
@@ -657,6 +665,7 @@ const GridRow = memo(function GridRow({ row, exercises, open, onOpen }: GridRowP
       {exercises.map((e, i) => {
         const s = row.cells[i]
         const cell = `lab-grid-cell-${row.member_id}-${e.id}`
+        const mark = s ? activeMark(s) : null
         return (
           <td key={e.id} data-testid={cell} className="px-1 py-1">
             {s ? (
@@ -664,7 +673,9 @@ const GridRow = memo(function GridRow({ row, exercises, open, onOpen }: GridRowP
                 type="button"
                 data-testid={`${cell}-open`}
                 aria-pressed={open === s.id}
-                aria-label={t('labs.gridCell', { name: row.name, n: i + 1, rev: s.rev, date: fmt.dateTime(s.updated_at, 'short') })}
+                aria-label={
+                  t('labs.gridCell', { name: row.name, n: i + 1, rev: s.rev, date: fmt.dateTime(s.updated_at, 'short') }) + (mark ? ` · ${t(`labs.feedback.${mark.status}`)}` : '')
+                }
                 className={cn('flex w-full flex-col items-start rounded-md px-2 py-1 text-start hover:bg-surface-muted', open === s.id && 'bg-surface-muted ring-1 ring-accent')}
                 onClick={() => onOpen(s.id)}
               >
@@ -674,6 +685,13 @@ const GridRow = memo(function GridRow({ row, exercises, open, onOpen }: GridRowP
                 <span data-testid={`${cell}-at`} className="text-xs tabular-nums text-fg-muted">
                   {fmt.dateTime(s.updated_at, 'short')}
                 </span>
+                {mark && (
+                  <span data-testid={`${cell}-mark`} className="mt-0.5">
+                    <Badge testId={`${cell}-mark-badge`} tone={mark.status === 'ok' ? 'success' : 'warning'}>
+                      {t(`labs.feedback.${mark.status}`)}
+                    </Badge>
+                  </span>
+                )}
               </button>
             ) : (
               <span data-testid={`${cell}-none`} className="block px-2 py-1 text-fg-muted">
@@ -692,32 +710,120 @@ const GridRow = memo(function GridRow({ row, exercises, open, onOpen }: GridRowP
   )
 }, sameRow)
 
-function AnswerDetail({ classId, labId, id }: { classId: string; labId: string; id: string }) {
+function AnswerDetail({ classId, labId, id, readOnly }: { classId: string; labId: string; id: string; readOnly: boolean }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const one = useQuery(labSubmissionQuery(classId, labId, id))
   if (one.isPending) return <SkeletonText testId={`lab-answer-${id}-loading`} lines={2} />
   if (one.isError) return <FormError testId={`lab-answer-${id}-error`} message={t(errorMessageKey(one.error, LAB_ERRORS))} />
   return (
-    <ol data-testid={`lab-answer-${id}-revisions`} className="mt-2 flex flex-col gap-2">
-      {one.data.revisions.map((r, i) => (
-        <li key={r.rev} data-testid={`lab-answer-${id}-rev-${r.rev}`} className={cn('rounded-lg p-3', i === 0 ? 'bg-surface-muted' : 'border border-border')}>
-          <p data-testid={`lab-answer-${id}-rev-${r.rev}-meta`} className="mb-1 text-xs text-fg-muted">
-            {t('labs.answerRev', { rev: r.rev })} · {fmt.dateTime(r.created_at, 'short')}
-            {i === 0 ? ` · ${t('labs.answerLatest')}` : ''}
-          </p>
-          {r.text_md !== '' && (
-            <p data-testid={`lab-answer-${id}-rev-${r.rev}-text`} dir="auto" className="whitespace-pre-wrap text-sm">
-              {r.text_md}
+    <>
+      <FeedbackForm key={one.data.id} classId={classId} labId={labId} answer={one.data} readOnly={readOnly} />
+      <ol data-testid={`lab-answer-${id}-revisions`} className="mt-2 flex flex-col gap-2">
+        {one.data.revisions.map((r, i) => (
+          <li key={r.rev} data-testid={`lab-answer-${id}-rev-${r.rev}`} className={cn('rounded-lg p-3', i === 0 ? 'bg-surface-muted' : 'border border-border')}>
+            <p data-testid={`lab-answer-${id}-rev-${r.rev}-meta`} className="mb-1 text-xs text-fg-muted">
+              {t('labs.answerRev', { rev: r.rev })} · {fmt.dateTime(r.created_at, 'short')}
+              {i === 0 ? ` · ${t('labs.answerLatest')}` : ''}
             </p>
-          )}
-          {r.files.map((f) => (
-            <div key={f.id} data-testid={`lab-answer-${id}-rev-${r.rev}-file-${f.id}`}>
-              <FileLink testId={`lab-answer-${id}-rev-${r.rev}-file-${f.id}-link`} file={f} />
-            </div>
-          ))}
-        </li>
-      ))}
-    </ol>
+            {r.text_md !== '' && (
+              <p data-testid={`lab-answer-${id}-rev-${r.rev}-text`} dir="auto" className="whitespace-pre-wrap text-sm">
+                {r.text_md}
+              </p>
+            )}
+            {r.files.map((f) => (
+              <div key={f.id} data-testid={`lab-answer-${id}-rev-${r.rev}-file-${f.id}`}>
+                <FileLink testId={`lab-answer-${id}-rev-${r.rev}-file-${f.id}-link`} file={f} />
+              </div>
+            ))}
+          </li>
+        ))}
+      </ol>
+    </>
+  )
+}
+
+const FEEDBACK_ERRORS: Partial<Record<string, MessageKey>> = {
+  ...LAB_ERRORS,
+  invalid_comment: 'labs.feedback.errorComment',
+  invalid_comment_chars: 'labs.feedback.errorChars',
+  submission_changed: 'labs.feedback.errorChanged',
+}
+
+/**
+ * Quick feedback on an answer (M4-T05): OK or à refaire, with an optional
+ * comment, given on the version shown (the latest). A newer version from
+ * the student clears the mark; the professor marks it again. Removing is
+ * offered for a mark that still holds only.
+ */
+function FeedbackForm({ classId, labId, answer, readOnly }: { classId: string; labId: string; answer: LabSubmission; readOnly: boolean }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const fb = answer.feedback ?? null
+  const active = fb && !fb.cleared ? fb : null
+  const [comment, setComment] = useState(active?.comment ?? '')
+  // The draft and an error outlive a refetch of the answer (a 409 reads it
+  // again): the form is keyed on the answer, the comment reset after a save.
+  const save = useMutation({
+    mutationFn: (status: LabFeedbackStatus | null) => setFeedback(qc, classId, labId, answer.id, status ? { status, comment, rev: answer.rev } : null),
+    onSuccess: (stored) => setComment(stored?.comment ?? ''),
+  })
+  const id = `lab-answer-${answer.id}-feedback`
+  const status = active
+    ? t(`labs.feedback.${active.status}`)
+    : fb
+      ? t('labs.feedback.cleared', { rev: fb.rev })
+      : t('labs.feedback.none')
+  return (
+    <div data-testid={id} className="mt-2 flex flex-col gap-2 rounded-lg border border-border p-3">
+      <p data-testid={`${id}-status`} role="status" className="text-sm">
+        <span data-testid={`${id}-label`} className="font-medium">
+          {t('labs.feedback.title')}
+        </span>{' '}
+        {active ? (
+          <Badge testId={`${id}-badge`} tone={active.status === 'ok' ? 'success' : 'warning'}>
+            {status}
+          </Badge>
+        ) : (
+          <span data-testid={`${id}-badge-none`} className="text-fg-muted">
+            {status}
+          </span>
+        )}
+      </p>
+      {readOnly ? (
+        active?.comment && (
+          <p data-testid={`${id}-comment-text`} dir="auto" className="whitespace-pre-wrap text-sm">
+            {active.comment}
+          </p>
+        )
+      ) : (
+        <>
+          <Textarea
+            testId={`${id}-comment`}
+            label={t('labs.feedback.comment')}
+            dir="auto"
+            rows={2}
+            maxLength={FEEDBACK_COMMENT_MAX}
+            value={comment}
+            onChange={(e) => setComment(e.target.value)}
+          />
+          {save.isError && <FormError testId={`${id}-error`} message={t(errorMessageKey(save.error, FEEDBACK_ERRORS))} />}
+          <div data-testid={`${id}-actions`} className="flex flex-wrap items-center gap-2">
+            <Button testId={`${id}-ok`} size="sm" variant="secondary" loading={save.isPending && save.variables === 'ok'} disabled={save.isPending} onClick={() => save.mutate('ok')}>
+              {t('labs.feedback.ok')}
+            </Button>
+            <Button testId={`${id}-redo`} size="sm" variant="secondary" loading={save.isPending && save.variables === 'redo'} disabled={save.isPending} onClick={() => save.mutate('redo')}>
+              {t('labs.feedback.redo')}
+            </Button>
+            {/* Only a mark the student still sees: a cleared one is already gone for them. */}
+            {active && (
+              <Button testId={`${id}-remove`} size="sm" variant="ghost" loading={save.isPending && save.variables === null} disabled={save.isPending} onClick={() => save.mutate(null)}>
+                {t('labs.feedback.remove')}
+              </Button>
+            )}
+          </div>
+        </>
+      )}
+    </div>
   )
 }

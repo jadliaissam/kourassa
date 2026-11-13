@@ -231,6 +231,8 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"PUT /app/me/classes/{id}/labs/{lid}/exercises/{eid}/submission":   authz.Student,
 		"GET /app/classes/{id}/labs/{lid}/submissions":                     authz.Professor,
 		"GET /app/classes/{id}/labs/{lid}/submissions/{sid}":               authz.Professor,
+		"PUT /app/classes/{id}/labs/{lid}/submissions/{sid}/feedback":      authz.Professor,
+		"DELETE /app/classes/{id}/labs/{lid}/submissions/{sid}/feedback":   authz.Professor,
 		"GET /app/me/classes/{id}/labs/{lid}":                              authz.Student,
 		"POST /app/classes/{id}/labs":                                      authz.Professor,
 		"GET /app/classes/{id}/labs/{lid}":                                 authz.Professor,

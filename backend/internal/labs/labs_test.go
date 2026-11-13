@@ -46,6 +46,7 @@ func newFixture(t *testing.T) fixture {
 	svc.Routes(reg)
 	svc.StudentRoutes(reg)
 	svc.SubmissionRoutes(reg)
+	svc.FeedbackRoutes(reg)
 	// The progress grid's channel (M4-T04).
 	hub := realtime.New(api, authn, nil, realtime.Options{})
 	svc.Socket(hub)
