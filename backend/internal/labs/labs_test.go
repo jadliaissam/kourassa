@@ -40,6 +40,7 @@ func newFixture(t *testing.T) fixture {
 	reg := authz.NewRegistry(mux, authn)
 	svc.Routes(reg)
 	svc.StudentRoutes(reg)
+	svc.SubmissionRoutes(reg)
 	if _, err := owner.Exec(context.Background(), `UPDATE orgs SET timezone = 'Africa/Casablanca'`); err != nil {
 		t.Fatal(err)
 	}

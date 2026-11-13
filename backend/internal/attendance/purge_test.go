@@ -155,7 +155,15 @@ func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uui
 			t.Fatalf("%v\n%s", err, q)
 		}
 	}
-	return class, []string{jk, rk, lk, ek}
+	// A student's lab answer with a file (M4-T02b).
+	af, ak := f.putObject(t, store, files.PurposeLabSubmission, "reponse-"+tag+".png")
+	if _, err := f.owner.Exec(ctx, `WITH s AS (INSERT INTO lab_submissions (id, org_id, class_id, lab_id, exercise_id, member_id, rev, text_md)
+		  SELECT gen_random_uuid(), e.org_id, e.class_id, e.lab_id, e.id, $3, 1, 'réponse' FROM lab_exercises e WHERE e.class_id = $1 AND e.org_id = $2 LIMIT 1 RETURNING id, class_id, org_id),
+		r AS (INSERT INTO lab_revisions (id, org_id, class_id, submission_id, rev, text_md) SELECT gen_random_uuid(), s.org_id, s.class_id, s.id, 1, 'réponse' FROM s RETURNING id, class_id, org_id)
+		INSERT INTO lab_revision_files (revision_id, file_id, org_id, class_id, position) SELECT r.id, $4, r.org_id, r.class_id, 0 FROM r`, class, w.A.Org.ID, aminaID, af); err != nil {
+		t.Fatal(err)
+	}
+	return class, []string{jk, rk, lk, ek, ak}
 }
 
 // TestClassPurge (M3-T19c acceptance): an archived class is purged at
@@ -212,7 +220,7 @@ func TestClassPurge(t *testing.T) {
 	before := census(class)
 	for _, tb := range []string{"classes", "class_members", "attendance_sessions", "attendance_records", "absence_justifications", "participation_marks",
 		"member_notes", "roster_imports", "roster_entries", "assessments", "attempts", "attempt_questions", "attempt_answers", "grades", "grade_overrides", "grade_categories",
-		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "events"} {
+		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "events"} {
 		if before[tb] == 0 {
 			t.Errorf("the class holds no %s: the test proves nothing there", tb)
 		}
@@ -330,12 +338,12 @@ func TestClassPurge(t *testing.T) {
 	}
 	var meta string
 	_ = f.owner.QueryRow(ctx, `SELECT meta::text FROM audit_log WHERE action = 'class.purged' AND target_id = $1 AND org_id = $2 AND actor_id IS NULL`, class, w.A.Org.ID).Scan(&meta)
-	if meta != `{"files": 4}` { // a justification, a roster, a lab material, an exercise file
+	if meta != `{"files": 5}` { // a justification, a roster, a lab material, an exercise file, a lab answer's file
 		t.Errorf("audit: %q", meta)
 	}
 	// The objects leave the bucket through the queued jobs.
 	js := purgeJobs()
-	if len(js) != 4 {
+	if len(js) != 5 {
 		t.Fatalf("delete jobs: %d", len(js))
 	}
 	h := files.DeleteObjectHandler(store)

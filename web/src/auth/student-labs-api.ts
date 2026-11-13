@@ -1,7 +1,8 @@
 // A student's labs (M4-T02a): a class's normal labs once open, and one lab
 // with its instructions, materials and exercises. Spec: docs/specs/labs.md.
-import { queryOptions } from '@tanstack/react-query'
-import { api } from '../api/client'
+import { queryOptions, type QueryClient } from '@tanstack/react-query'
+import { api, isApiError } from '../api/client'
+import { uploadFile } from '../api/files'
 import type { LabFile } from '../workspace/labs-api'
 
 export interface MyLabSummary {
@@ -13,12 +14,22 @@ export interface MyLabSummary {
   exercises: number
 }
 
+/** A student's latest answer to an exercise (M4-T02b). */
+export interface LabAnswer {
+  id: string
+  rev: number
+  text_md: string
+  files: LabFile[]
+  updated_at: string
+}
+
 export interface MyLabExercise {
   id: string
   position: number
   title: string
   body_md: string
   file: LabFile | null
+  answer: LabAnswer | null
 }
 
 export interface MyLab {
@@ -48,3 +59,38 @@ export const myLabQuery = (classId: string, labId: string) =>
     queryKey: ['me', 'lab', classId, labId] as const,
     queryFn: async ({ signal }) => (await api.get<{ lab: MyLab }>(`${root(classId)}/${encodeURIComponent(labId)}`, { signal })).lab,
   })
+
+/** The server's limits on an answer. */
+export const ANSWER_MAX = 50_000
+export const ANSWER_FILES_MAX = 5
+export const ANSWER_FILE_BYTES = 10 * 1024 * 1024
+
+/** Uploads a file sent with a lab answer (purpose lab_submission); resolves to its view. */
+export async function uploadAnswerFile(file: File): Promise<LabFile> {
+  const f = await uploadFile({ purpose: 'lab_submission', file })
+  return { id: f.id, name: f.name, mime: f.mime, size: f.size, url: f.url }
+}
+
+/** The outcome of a save: the stored answer, or the one another device stored meanwhile. */
+export type SaveResult = { ok: true; answer: LabAnswer } | { ok: false; answer: LabAnswer | null }
+
+/**
+ * Saves an answer from revision rev (0: the first); a 409 submission_changed
+ * resolves to the stored answer instead of throwing.
+ */
+export async function saveAnswer(qc: QueryClient, classId: string, labId: string, exerciseId: string, input: { rev: number; text_md: string; file_ids: string[] }): Promise<SaveResult> {
+  const path = `${root(classId)}/${encodeURIComponent(labId)}/exercises/${encodeURIComponent(exerciseId)}/submission`
+  try {
+    const { answer } = await api.put<{ answer: LabAnswer }>(path, input)
+    await qc.invalidateQueries({ queryKey: ['me', 'lab', classId, labId] })
+    return { ok: true, answer }
+  } catch (err) {
+    if (isApiError(err) && err.code === 'submission_changed') {
+      await qc.invalidateQueries({ queryKey: ['me', 'lab', classId, labId] })
+      const body = err.body as { answer?: LabAnswer | null } | undefined
+      return { ok: false, answer: body?.answer ?? null }
+    }
+    throw err
+  }
+}
+

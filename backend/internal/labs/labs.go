@@ -35,6 +35,9 @@ const (
 	maxTitleLen  = 200
 	maxBodyLen   = 100000
 	localLayout  = "2006-01-02T15:04"
+	// bodyLimit is the JSON body cap of a write that holds a long text: up
+	// to 100,000 characters, four bytes each at most in UTF-8, escaped.
+	bodyLimit = 1 << 20
 )
 
 // The kinds and states.
@@ -373,7 +376,7 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		OpensAt   string     `json:"opens_at"`
 		ClosesAt  string     `json:"closes_at"`
 	}
-	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+	if err := httpx.DecodeJSONLimit(w, r, &in, bodyLimit); err != nil {
 		return err
 	}
 	c, x, err := s.locked(r, a, q)
@@ -534,7 +537,7 @@ func exerciseInput(w http.ResponseWriter, r *http.Request) (string, string, erro
 		Title  string `json:"title"`
 		BodyMD string `json:"body_md"`
 	}
-	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+	if err := httpx.DecodeJSONLimit(w, r, &in, bodyLimit); err != nil {
 		return "", "", err
 	}
 	t, err := title(in.Title)

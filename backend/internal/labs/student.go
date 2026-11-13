@@ -45,13 +45,15 @@ type MyLabSummary struct {
 	Exercises int32      `json:"exercises"`
 }
 
-// MyExercise is an exercise as a student reads it.
+// MyExercise is an exercise as a student reads it, with their answer
+// (M4-T02b; null before the first save).
 type MyExercise struct {
 	ID       uuid.UUID `json:"id"`
 	Position int32     `json:"position"`
 	Title    string    `json:"title"`
 	BodyMD   string    `json:"body_md"`
 	File     *File     `json:"file"`
+	Answer   *Answer   `json:"answer"`
 }
 
 // MyLab is a lab as a student reads it.
@@ -111,9 +113,17 @@ func (s *Service) myLab(w http.ResponseWriter, r *http.Request, a auth.Actor, q 
 	if err != nil {
 		return err
 	}
+	member, err := q.MyActiveMember(ctx, dbq.MyActiveMemberParams{ClassID: cid, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
+	if err != nil {
+		return err
+	}
+	mine, err := answers(r, q, a.ActiveOrgID, id, member)
+	if err != nil {
+		return err
+	}
 	exercises := make([]MyExercise, 0, len(ex))
 	for _, e := range ex {
-		item := MyExercise{ID: e.ID, Position: e.Position, Title: e.Title, BodyMD: e.BodyMd}
+		item := MyExercise{ID: e.ID, Position: e.Position, Title: e.Title, BodyMD: e.BodyMd, Answer: mine[e.ID]}
 		if e.FileID != nil && e.FileName != nil {
 			f := fileView(*e.FileID, *e.FileName, *e.FileMime, *e.FileSize)
 			item.File = &f

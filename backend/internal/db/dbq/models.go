@@ -491,6 +491,37 @@ type LabFile struct {
 	CreatedAt time.Time
 }
 
+type LabRevision struct {
+	ID           uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	SubmissionID uuid.UUID
+	Rev          int32
+	TextMd       string
+	CreatedAt    time.Time
+}
+
+type LabRevisionFile struct {
+	RevisionID uuid.UUID
+	FileID     uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	Position   int32
+}
+
+type LabSubmission struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	LabID      uuid.UUID
+	ExerciseID uuid.UUID
+	MemberID   uuid.UUID
+	Rev        int32
+	TextMd     string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
 type MemberGroup struct {
 	MemberID uuid.UUID
 	GroupID  uuid.UUID

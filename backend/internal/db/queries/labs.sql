@@ -153,3 +153,104 @@ SELECT d.id::uuid AS id, d.org_id::uuid AS org_id, d.class_id::uuid AS class_id 
 -- name: CloseDueLab :execrows
 UPDATE labs SET state = 'closed', updated_at = now()
 WHERE id = @id AND org_id = @org_id AND state = 'open' AND kind = 'normal' AND closes_at <= @now::timestamptz;
+
+-- Submissions (M4-T02b).
+
+-- The student's active membership in the class.
+-- name: MyActiveMember :one
+SELECT id FROM class_members WHERE class_id = @class_id AND org_id = @org_id AND account_id = @account_id AND status = 'active';
+
+-- name: LabExerciseOf :one
+SELECT id FROM lab_exercises WHERE id = @id AND lab_id = @lab_id AND org_id = @org_id;
+
+-- What a student's save rests on (M4-T02b): the lab under a shared lock
+-- (saves run side by side; a close by the professor or the sweeper waits
+-- for them, or is seen), the class's and org's read-only state and the
+-- owner's status.
+-- name: SaveContext :one
+SELECT l.state, l.closes_at,
+       c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
+       (CASE WHEN acc.status <> 'active' THEN acc.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status
+FROM labs l
+JOIN classes c ON c.id = l.class_id AND c.org_id = l.org_id
+JOIN orgs o ON o.id = l.org_id
+-- Not an org filter: a professor's account is global (org_id NULL), readable from any scope.
+JOIN accounts acc ON acc.id = c.owner_id AND acc.org_id IS NULL
+LEFT JOIN org_memberships om ON om.org_id = l.org_id AND om.professor_id = c.owner_id
+WHERE l.id = @id AND l.class_id = @class_id AND l.org_id = @org_id
+FOR SHARE OF l;
+
+-- name: LockSubmission :one
+SELECT id, rev, text_md FROM lab_submissions WHERE exercise_id = @exercise_id AND member_id = @member_id AND org_id = @org_id FOR UPDATE;
+
+-- A first answer; 0 rows: another save of the same student made it first.
+-- name: CreateSubmission :execrows
+INSERT INTO lab_submissions (id, org_id, class_id, lab_id, exercise_id, member_id, rev, text_md)
+VALUES (@id, @org_id, @class_id, @lab_id, @exercise_id, @member_id, 1, @text_md)
+ON CONFLICT (exercise_id, member_id) DO NOTHING;
+
+-- name: UpdateSubmission :exec
+UPDATE lab_submissions SET rev = @rev, text_md = @text_md, updated_at = now() WHERE id = @id AND org_id = @org_id;
+
+-- name: CreateRevision :exec
+INSERT INTO lab_revisions (id, org_id, class_id, submission_id, rev, text_md) VALUES (@id, @org_id, @class_id, @submission_id, @rev, @text_md);
+
+-- name: AddRevisionFile :exec
+INSERT INTO lab_revision_files (revision_id, file_id, org_id, class_id, position) VALUES (@revision_id, @file_id, @org_id, @class_id, @position);
+
+-- The files of a submission's latest revision, in order.
+-- name: SubmissionFiles :many
+SELECT f.id, f.name, f.mime, f.size
+FROM lab_submissions s
+JOIN lab_revisions r ON r.submission_id = s.id AND r.rev = s.rev AND r.org_id = s.org_id
+JOIN lab_revision_files rf ON rf.revision_id = r.id AND rf.org_id = r.org_id
+JOIN files f ON f.id = rf.file_id AND f.org_id = rf.org_id
+WHERE s.id = @submission_id AND s.org_id = @org_id
+ORDER BY rf.position;
+
+-- A student's submissions in a lab.
+-- name: MySubmissions :many
+SELECT id, exercise_id, rev, text_md, updated_at FROM lab_submissions
+WHERE lab_id = @lab_id AND member_id = @member_id AND org_id = @org_id;
+
+-- The professor's view (M4-T02b; the live grid is M4-T04): every
+-- submission of a lab, with its student.
+-- name: LabSubmissions :many
+SELECT s.id, s.exercise_id, s.member_id, acc.display_name AS name, s.rev, s.updated_at,
+       (SELECT count(*) FROM lab_revisions r JOIN lab_revision_files rf ON rf.revision_id = r.id AND rf.org_id = r.org_id
+        WHERE r.submission_id = s.id AND r.rev = s.rev AND r.org_id = @org_id)::integer AS files
+FROM lab_submissions s
+JOIN class_members m ON m.id = s.member_id AND m.org_id = s.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE s.lab_id = @lab_id AND s.org_id = @org_id
+ORDER BY lower(acc.display_name), s.member_id, s.exercise_id
+LIMIT 20000;
+
+-- name: GetLabSubmission :one
+SELECT s.id, s.exercise_id, s.member_id, acc.display_name AS name, s.rev, s.text_md, s.updated_at
+FROM lab_submissions s
+JOIN class_members m ON m.id = s.member_id AND m.org_id = s.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE s.id = @id AND s.lab_id = @lab_id AND s.org_id = @org_id;
+
+-- name: SubmissionRevisions :many
+SELECT r.id, r.rev, r.text_md, r.created_at FROM lab_revisions r
+WHERE r.submission_id = @submission_id AND r.org_id = @org_id
+ORDER BY r.rev DESC
+LIMIT 500;
+
+-- name: RevisionFiles :many
+SELECT rf.revision_id, f.id, f.name, f.mime, f.size
+FROM lab_revision_files rf JOIN files f ON f.id = rf.file_id AND f.org_id = rf.org_id
+JOIN lab_revisions r ON r.id = rf.revision_id AND r.org_id = rf.org_id
+WHERE r.submission_id = @submission_id AND rf.org_id = @org_id
+ORDER BY r.rev DESC, rf.position;
+
+-- A submission file the professor may read: one in a revision of a class
+-- they own.
+-- name: LabSubmissionFileReader :one
+SELECT EXISTS (
+  SELECT 1 FROM lab_revision_files rf
+  JOIN classes c ON c.id = rf.class_id AND c.org_id = rf.org_id
+  WHERE rf.file_id = @file_id AND rf.org_id = @org_id AND c.owner_id = @account_id
+)::boolean;

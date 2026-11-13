@@ -158,3 +158,45 @@ export function sessionLabel(s: AttendanceSession, fmt: Formatters, whole: strin
   const at = s.opened_at ?? s.planned_for
   return `${at ? fmt.dateTime(at, 'short') : ''} · ${s.group_name || whole}`
 }
+
+/** One student's answer in the professor's list (M4-T02b). */
+export interface LabSubmissionSummary {
+  id: string
+  exercise_id: string
+  member_id: string
+  name: string
+  rev: number
+  files: number
+  updated_at: string
+}
+
+export interface LabRevision {
+  rev: number
+  text_md: string
+  files: LabFile[]
+  created_at: string
+}
+
+export interface LabSubmission {
+  id: string
+  exercise_id: string
+  member_id: string
+  name: string
+  rev: number
+  updated_at: string
+  /** Newest first. */
+  revisions: LabRevision[]
+}
+
+export const labSubmissionsQuery = (classId: string, labId: string) =>
+  queryOptions({
+    queryKey: ['classes', 'lab-submissions', classId, labId] as const,
+    queryFn: async ({ signal }) => (await api.get<{ submissions: LabSubmissionSummary[] }>(`${one(classId, labId)}/submissions`, { signal })).submissions,
+  })
+
+export const labSubmissionQuery = (classId: string, labId: string, submissionId: string) =>
+  queryOptions({
+    queryKey: ['classes', 'lab-submission', classId, labId, submissionId] as const,
+    queryFn: async ({ signal }) => (await api.get<{ submission: LabSubmission }>(`${one(classId, labId)}/submissions/${encodeURIComponent(submissionId)}`, { signal })).submission,
+  })
+

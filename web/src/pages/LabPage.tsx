@@ -20,6 +20,7 @@ import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
+import { cn } from '../ui/cn'
 import { currentSessionsQuery, wallClock } from '../workspace/attendance-api'
 import { classQuery } from '../workspace/classes-api'
 import {
@@ -35,6 +36,8 @@ import {
   LAB_STATE_TONE,
   LAB_TITLE_MAX,
   labQuery,
+  labSubmissionQuery,
+  labSubmissionsQuery,
   orderExercises,
   saveExercise,
   saveLab,
@@ -138,6 +141,7 @@ function Editor({ classId, lab, readOnly }: { classId: string; lab: Lab; readOnl
         <Settings classId={classId} lab={lab} editable={editable} />
         <Materials classId={classId} lab={lab} editable={editable} />
         <Exercises classId={classId} lab={lab} editable={editable} />
+        {lab.state !== 'draft' && <Answers classId={classId} lab={lab} />}
       </div>
       <ConfirmModal
         testId="lab-delete-confirm"
@@ -482,5 +486,85 @@ function ExerciseFile({ classId, lab, exercise, editable }: { classId: string; l
         </div>
       )}
     </div>
+  )
+}
+
+// The students' answers (M4-T02b): one line per answer (student, exercise,
+// revision, time); a line opens the answer with its revisions, newest first.
+// The live grid comes with M4-T04.
+function Answers({ classId, lab }: { classId: string; lab: Lab }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const list = useQuery(labSubmissionsQuery(classId, lab.id))
+  const [open, setOpen] = useState<string | null>(null)
+  const number = new Map(lab.exercises_list.map((e, i) => [e.id, i + 1]))
+  return (
+    <section data-testid="lab-answers" aria-labelledby="lab-answers-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+      <h2 id="lab-answers-title" data-testid="lab-answers-title" className="text-base font-semibold">
+        {t('labs.answers')}
+      </h2>
+      {list.isPending ? (
+        <SkeletonText testId="lab-answers-loading" lines={3} />
+      ) : list.isError ? (
+        <FormError testId="lab-answers-error" message={t(errorMessageKey(list.error, LAB_ERRORS))} />
+      ) : list.data.length === 0 ? (
+        <p data-testid="lab-answers-empty" className="text-sm text-fg-muted">
+          {t('labs.answersEmpty')}
+        </p>
+      ) : (
+        <ul data-testid="lab-answers-list" className="flex flex-col divide-y divide-border">
+          {list.data.map((s) => (
+            <li key={s.id} data-testid={`lab-answer-${s.id}`} className="py-2">
+              <button
+                type="button"
+                data-testid={`lab-answer-${s.id}-toggle`}
+                aria-expanded={open === s.id}
+                className="flex w-full flex-wrap items-center gap-x-3 gap-y-1 text-start"
+                onClick={() => setOpen(open === s.id ? null : s.id)}
+              >
+                <span data-testid={`lab-answer-${s.id}-name`} dir="auto" className="min-w-0 flex-1 truncate text-sm font-medium">
+                  {s.name}
+                </span>
+                <span data-testid={`lab-answer-${s.id}-meta`} className="text-xs tabular-nums text-fg-muted">
+                  {t('labs.exerciseNumber', { n: number.get(s.exercise_id) ?? 0 })} · {t('labs.answerRev', { rev: s.rev })} · {fmt.dateTime(s.updated_at, 'short')}
+                  {s.files > 0 ? ` · ${t('labs.answerFiles', { count: s.files })}` : ''}
+                </span>
+              </button>
+              {open === s.id && <AnswerDetail classId={classId} labId={lab.id} id={s.id} />}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function AnswerDetail({ classId, labId, id }: { classId: string; labId: string; id: string }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const one = useQuery(labSubmissionQuery(classId, labId, id))
+  if (one.isPending) return <SkeletonText testId={`lab-answer-${id}-loading`} lines={2} />
+  if (one.isError) return <FormError testId={`lab-answer-${id}-error`} message={t(errorMessageKey(one.error, LAB_ERRORS))} />
+  return (
+    <ol data-testid={`lab-answer-${id}-revisions`} className="mt-2 flex flex-col gap-2">
+      {one.data.revisions.map((r, i) => (
+        <li key={r.rev} data-testid={`lab-answer-${id}-rev-${r.rev}`} className={cn('rounded-lg p-3', i === 0 ? 'bg-surface-muted' : 'border border-border')}>
+          <p data-testid={`lab-answer-${id}-rev-${r.rev}-meta`} className="mb-1 text-xs text-fg-muted">
+            {t('labs.answerRev', { rev: r.rev })} · {fmt.dateTime(r.created_at, 'short')}
+            {i === 0 ? ` · ${t('labs.answerLatest')}` : ''}
+          </p>
+          {r.text_md !== '' && (
+            <p data-testid={`lab-answer-${id}-rev-${r.rev}-text`} dir="auto" className="whitespace-pre-wrap text-sm">
+              {r.text_md}
+            </p>
+          )}
+          {r.files.map((f) => (
+            <div key={f.id} data-testid={`lab-answer-${id}-rev-${r.rev}-file-${f.id}`}>
+              <FileLink testId={`lab-answer-${id}-rev-${r.rev}-file-${f.id}-link`} file={f} />
+            </div>
+          ))}
+        </li>
+      ))}
+    </ol>
   )
 }

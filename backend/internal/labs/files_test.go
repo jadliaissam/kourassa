@@ -56,6 +56,7 @@ func filesFixture(t *testing.T) fixture {
 	svc := labs.New(api).WithFiles(fs)
 	svc.Routes(reg)
 	svc.StudentRoutes(reg)
+	svc.SubmissionRoutes(reg)
 	if _, err := owner.Exec(context.Background(), `UPDATE orgs SET timezone = 'Africa/Casablanca'`); err != nil {
 		t.Fatal(err)
 	}
@@ -65,8 +66,14 @@ func filesFixture(t *testing.T) fixture {
 // upload signs a lab file as c and sends its bytes; it returns the file id.
 func (f fixture) upload(t *testing.T, c *http.Cookie, name string, send bool) uuid.UUID {
 	t.Helper()
+	return f.uploadAs(t, c, "lab_file", name, send)
+}
+
+// uploadAs signs a file of purpose as c and sends its bytes (or not).
+func (f fixture) uploadAs(t *testing.T, c *http.Cookie, purpose, name string, send bool) uuid.UUID {
+	t.Helper()
 	body := []byte("%PDF-1.4 lab " + name)
-	rec := f.do("POST", "/app/files", fmt.Sprintf(`{"purpose":"lab_file","name":%q,"size":%d}`, name, len(body)), c)
+	rec := f.do("POST", "/app/files", fmt.Sprintf(`{"purpose":%q,"name":%q,"size":%d}`, purpose, name, len(body)), c)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("sign %s: %d %s", name, rec.Code, rec.Body)
 	}
