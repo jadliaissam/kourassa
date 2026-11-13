@@ -169,3 +169,9 @@ WHERE id = @id AND org_id = @org_id AND window_announced <> @event
 -- still takes a longer extension for them); no row without one.
 -- name: RunningAttemptExtension :one
 SELECT extension_s FROM attempts WHERE assessment_id = @assessment_id AND org_id = @org_id AND member_id = @member_id AND state = 'in_progress' AND deadline_at > @now;
+
+-- A deactivated professor's open quizzes (M3-T19b).
+-- name: QuizzesOfInactiveOwners :many
+-- scope-exempt: the sweeper's lookup across orgs (a definer returning ids only).
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id, d.class_id::uuid AS class_id
+FROM app_quizzes_of_inactive_owners(@now::timestamptz, @lim::integer) AS d (id, org_id, class_id);

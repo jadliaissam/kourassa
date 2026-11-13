@@ -102,6 +102,8 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 		{Name: "courses.clean_orphan_files", Interval: courses.CleanEvery, Run: crs.CleanOrphanFiles},
 		// Quizzes opening or closing with the clock are announced to their class (M3-T10).
 		{Name: "quizzes.announce_windows", Interval: quizzes.AnnounceEvery, Run: quizSvc.AnnounceDue},
+		// A deactivated professor's open quizzes close (M3-T19b).
+		{Name: "quizzes.close_inactive_owners", Interval: quizzes.CloseInactiveEvery, Run: quizSvc.CloseInactiveOwners},
 		// Classes in auto mode: closed, fully scored quizzes are published (M3-T16).
 		{Name: "grading.publish_due", Interval: grading.PublishEvery, Run: grd.PublishDue},
 		{Name: "ws.dedupe_prune", Interval: time.Hour, Run: hub.PruneDedupe},

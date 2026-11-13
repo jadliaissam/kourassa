@@ -68,6 +68,7 @@ type fixture struct {
 	authn *auth.Service
 	now   *time.Time
 	att   *attempts.Service
+	quiz  *quizzes.Service
 }
 
 func newFixture(t *testing.T) fixture {
@@ -81,6 +82,7 @@ func newFixture(t *testing.T) fixture {
 	clock := func() time.Time { return *f.now }
 	quiz := quizzes.New(api).WithClock(clock)
 	quiz.Routes(reg)
+	f.quiz = quiz
 	att := attempts.New(api).WithClock(clock).WithSeed(7, 11)
 	f.att = att
 	att.Routes(reg)
