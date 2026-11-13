@@ -54,6 +54,15 @@ func newFixture(t *testing.T) fixture {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The bucket may not exist on a fresh MinIO (CI): a signed PUT to the bucket's own key creates it, as the lab fixtures do.
+	if os.Getenv("S3_TEST_BUCKET") == "" {
+		p := store.PresignPut("", 0, "text/plain", time.Minute)
+		req, _ := http.NewRequest(http.MethodPut, p.URL, http.NoBody)
+		req.Header.Set("Content-Type", "text/plain")
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			_ = resp.Body.Close()
+		}
+	}
 	owner, api := testdb.NewAPI(t)
 	authn := auth.New(config.Default(), api)
 	mux := http.NewServeMux()
@@ -150,6 +159,9 @@ func (f fixture) upload(t *testing.T, c *http.Cookie, purpose, name string) uuid
 		t.Fatal(err)
 	}
 	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("send %s: HTTP %d", name, resp.StatusCode)
+	}
 	return v.File.ID
 }
 
