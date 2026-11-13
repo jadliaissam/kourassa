@@ -164,6 +164,21 @@ func TestStudentDeletion(t *testing.T) {
 			t.Fatalf("%v\n%s", err, q)
 		}
 	}
+	// An assignment submission (M5-T02a): its text stays with the "former"
+	// member, the file Amina sent goes.
+	asgFile := uuid.New()
+	for _, q := range []string{
+		`INSERT INTO files (id, owner_kind, org_id, owner_id, purpose, object_key, name, mime, size, uploaded_at) VALUES ($4::uuid, 'org', $1, $3, 'assignment_submission', 'orgs/x/' || $4::uuid::text, 'pii-devoir.pdf', 'application/pdf', 10, now()) RETURNING $5::uuid IS NOT NULL AND $2::uuid IS NOT NULL`,
+		`WITH c AS (INSERT INTO assessments (id, org_id, class_id, kind, title, max_points, closes_at) VALUES (gen_random_uuid(), $1, $2, 'manual', 'Devoir', 20, now() + interval '1 day') RETURNING id),
+		      a AS (INSERT INTO assignments (assessment_id, org_id, class_id, state) SELECT c.id, $1, $2, 'open' FROM c RETURNING assessment_id),
+		      s AS (INSERT INTO assignment_submissions (id, org_id, class_id, assessment_id, member_id, rev, text_md) SELECT gen_random_uuid(), $1, $2, a.assessment_id, $5, 1, 'DEVOIR-TEXT' FROM a RETURNING id),
+		      r AS (INSERT INTO assignment_revisions (id, org_id, class_id, submission_id, rev, text_md) SELECT gen_random_uuid(), $1, $2, s.id, 1, 'DEVOIR-TEXT' FROM s RETURNING id)
+		  INSERT INTO assignment_revision_files (revision_id, file_id, org_id, class_id, position) SELECT r.id, $4::uuid, $1, $2, 0 FROM r RETURNING $3::uuid IS NOT NULL`,
+	} {
+		if _, err := f.owner.Exec(ctx, q, w.A.Org.ID, class, acct, asgFile, aminaID); err != nil {
+			t.Fatalf("%v\n%s", err, q)
+		}
+	}
 	// Labs reopened (M4-T06) for Amina (kept with the "former" member, like
 	// her attendance) and for her pending request in another class (it goes
 	// with the request, by the cascade).
@@ -181,7 +196,7 @@ func TestStudentDeletion(t *testing.T) {
 	// table (the audit log's actor and target ids aside: IDs and numbers
 	// only by design). It returns how many columns hold m.
 	markers := []string{email, "Amina-PII", "+212600000777", "PIIX12345", "amina.pii@uni.test", "pii-photo.webp",
-		"PII-JUSTIF", "PII-CORR", "PII-MARK", "PII-NOTE", "PII-LEGACY", "PII-UA", "DEVICE-ONE-PII-OVERRIDE", "PII-OVERRIDE", "pii-lab.png", "PII-FEEDBACK", "PII-GRADE", acct.String()}
+		"PII-JUSTIF", "PII-CORR", "PII-MARK", "PII-NOTE", "PII-LEGACY", "PII-UA", "DEVICE-ONE-PII-OVERRIDE", "PII-OVERRIDE", "pii-lab.png", "PII-FEEDBACK", "PII-GRADE", "pii-devoir.pdf", acct.String()}
 	rows, err := f.owner.Query(ctx, `SELECT table_name, column_name FROM information_schema.columns c
 		JOIN information_schema.tables t USING (table_schema, table_name)
 		WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE'
@@ -338,8 +353,8 @@ func TestStudentDeletion(t *testing.T) {
 	if err := f.owner.QueryRow(ctx, `SELECT status FROM accounts WHERE id = $1`, acct).Scan(&status); err != pgx.ErrNoRows {
 		t.Fatalf("the account is still there: %s %v", status, err)
 	}
-	// The photo and the lab answer's file (M4-T02b), whichever first.
-	if keys := strings.Join(store.keys, " "); len(store.keys) != 2 || !strings.Contains(keys, fileID.String()) || !strings.Contains(keys, labFile.String()) {
+	// The photo, the lab answer's file (M4-T02b) and the assignment's (M5-T02a), whichever first.
+	if keys := strings.Join(store.keys, " "); len(store.keys) != 3 || !strings.Contains(keys, fileID.String()) || !strings.Contains(keys, labFile.String()) || !strings.Contains(keys, asgFile.String()) {
 		t.Errorf("storage deletes: %v", store.keys)
 	}
 
@@ -364,6 +379,13 @@ func TestStudentDeletion(t *testing.T) {
 	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM lab_revision_files WHERE file_id = $1`, labFile).Scan(&labFiles)
 	if answers != 1 || labFiles != 0 {
 		t.Errorf("the lab answer: %d revisions kept, %d file links left", answers, labFiles)
+	}
+	// The assignment submission: kept (its text), its file gone.
+	var asgRevs, asgFiles int
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM assignment_revisions r JOIN assignment_submissions s ON s.id = r.submission_id WHERE s.member_id = $1 AND r.text_md = 'DEVOIR-TEXT'`, aminaID).Scan(&asgRevs)
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM assignment_revision_files WHERE file_id = $1`, asgFile).Scan(&asgFiles)
+	if asgRevs != 1 || asgFiles != 0 {
+		t.Errorf("the assignment submission: %d revisions kept, %d file links left", asgRevs, asgFiles)
 	}
 	// The reopens (M4-T06): Amina's kept with the "former" member, the
 	// pending request's gone with it.

@@ -45,6 +45,7 @@ import { JoinQueue } from './JoinQueue'
 import { MaterialsTab } from './ClassMaterials'
 import { GradesTab } from './ClassGrades'
 import { LabsTab } from './ClassLabs'
+import { AssignmentsTab } from './ClassAssignments'
 import { QuizzesTab } from './ClassQuizzes'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { myOrgsQuery } from '../workspace/workspace-api'
@@ -56,7 +57,7 @@ const listRoute = getRouteApi('/workspace/$orgId/')
 const detailRoute = getRouteApi('/workspace/$orgId/classes/$classId')
 
 /** The class page's tabs, in order; the overview (M1-T02), students (M1-T03) and attendance (M1-T10) have content. */
-const CLASS_TABS = ['overview', 'students', 'attendance', 'materials', 'quizzes', 'labs', 'grades'] as const
+const CLASS_TABS = ['overview', 'students', 'attendance', 'materials', 'quizzes', 'assignments', 'labs', 'grades'] as const
 type ClassTab = (typeof CLASS_TABS)[number]
 
 type FieldError = ReturnType<typeof classError>
@@ -328,6 +329,8 @@ export function ClassPage() {
                   <MaterialsTab key={cls.data.id} classId={cls.data.id} readOnly={cls.data.archived_at !== null} />
                 ) : id === 'quizzes' ? (
                   <QuizzesTab key={cls.data.id} classId={cls.data.id} readOnly={cls.data.archived_at !== null} />
+                ) : id === 'assignments' ? (
+                  <AssignmentsTab key={cls.data.id} classId={cls.data.id} readOnly={cls.data.archived_at !== null} />
                 ) : id === 'labs' ? (
                   <LabsTab key={cls.data.id} classId={cls.data.id} readOnly={cls.data.archived_at !== null} />
                 ) : id === 'grades' ? (

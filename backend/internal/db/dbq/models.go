@@ -115,6 +115,47 @@ type AssessmentItem struct {
 	Position     int32
 }
 
+type Assignment struct {
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	BodyMd       string
+	OpensAt      *time.Time
+	State        string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+type AssignmentRevision struct {
+	ID           uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	SubmissionID uuid.UUID
+	Rev          int32
+	TextMd       string
+	CreatedAt    time.Time
+}
+
+type AssignmentRevisionFile struct {
+	RevisionID uuid.UUID
+	FileID     uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	Position   int32
+}
+
+type AssignmentSubmission struct {
+	ID           uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	Rev          int32
+	TextMd       string
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
 type Attempt struct {
 	ID           uuid.UUID
 	OrgID        uuid.UUID

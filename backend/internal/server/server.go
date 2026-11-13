@@ -10,6 +10,7 @@ import (
 
 	"github.com/jadliaissam/kourassa/backend/internal/academic"
 	"github.com/jadliaissam/kourassa/backend/internal/adminhome"
+	"github.com/jadliaissam/kourassa/backend/internal/assignments"
 	"github.com/jadliaissam/kourassa/backend/internal/attempts"
 	"github.com/jadliaissam/kourassa/backend/internal/attendance"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
@@ -71,6 +72,8 @@ type Services struct {
 	Quizzes *quizzes.Service
 	// Labs (M4).
 	Labs *labs.Service
+	// File-submission assignments (M5-T02a).
+	Assignments *assignments.Service
 	// Attempts serves the students' quiz attempts (M3-T06).
 	Attempts *attempts.Service
 }
@@ -147,6 +150,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Grading != nil {
 		svc.Grading.Routes(reg)
+	}
+	if svc.Assignments != nil {
+		svc.Assignments.Routes(reg)
 	}
 	if svc.Labs != nil {
 		svc.Labs.Routes(reg)

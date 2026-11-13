@@ -1,0 +1,136 @@
+-- File-submission assignments (M5-T02a): an assignment is a manual column
+-- of the gradebook (its title, points, category and due date) with its
+-- instructions, opening date and state. The class's owner only, or a
+-- student of the class for what they see (the API checks; RLS keeps the org).
+
+-- name: ListAssignments :many
+SELECT a.id, a.title, a.category_id, a.max_points::float8 AS max_points, a.closes_at, a.grades_published_at,
+       s.state, s.opens_at, s.updated_at,
+       (SELECT count(*) FROM assignment_submissions x WHERE x.assessment_id = a.id AND x.org_id = a.org_id)::integer AS submissions
+FROM assignments s
+JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
+WHERE s.class_id = @class_id AND s.org_id = @org_id
+ORDER BY a.closes_at NULLS LAST, a.created_at, a.id
+LIMIT 200;
+
+-- name: GetAssignment :one
+SELECT a.id, a.title, a.category_id, a.max_points::float8 AS max_points, a.closes_at, a.grades_published_at,
+       s.state, s.opens_at, s.body_md, s.created_at, s.updated_at,
+       (SELECT count(*) FROM assignment_submissions x WHERE x.assessment_id = a.id AND x.org_id = a.org_id)::integer AS submissions
+FROM assignments s
+JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
+WHERE s.assessment_id = @id AND s.class_id = @class_id AND s.org_id = @org_id;
+
+-- name: LockAssignment :one
+SELECT state FROM assignments WHERE assessment_id = @id AND class_id = @class_id AND org_id = @org_id FOR UPDATE;
+
+-- name: CreateAssignment :exec
+INSERT INTO assignments (assessment_id, org_id, class_id, body_md, opens_at) VALUES (@assessment_id, @org_id, @class_id, @body_md, sqlc.narg(opens_at));
+
+-- name: UpdateAssignment :exec
+UPDATE assignments SET body_md = @body_md, opens_at = sqlc.narg(opens_at), updated_at = now()
+WHERE assessment_id = @id AND class_id = @class_id AND org_id = @org_id;
+
+-- name: OpenAssignment :execrows
+UPDATE assignments SET state = 'open', updated_at = now()
+WHERE assessment_id = @id AND class_id = @class_id AND org_id = @org_id AND state = 'draft';
+
+-- A draft assignment goes with its column (the cascade).
+-- name: DeleteAssignmentColumn :execrows
+DELETE FROM assessments a USING assignments s
+WHERE a.id = @id AND a.class_id = @class_id AND a.org_id = @org_id AND s.assessment_id = a.id AND s.org_id = a.org_id
+  AND NOT EXISTS (SELECT 1 FROM assignment_submissions x WHERE x.assessment_id = a.id AND x.org_id = a.org_id);
+
+-- What a student sees: the open assignments of a class they are an active
+-- member of, once their opening has passed, with their own submission.
+-- name: MyAssignments :many
+SELECT a.id, a.title, a.max_points::float8 AS max_points, a.closes_at, s.opens_at, s.body_md,
+       x.id AS submission_id, x.rev, x.updated_at AS submitted_at
+FROM assignments s
+JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
+JOIN class_members m ON m.class_id = s.class_id AND m.org_id = s.org_id AND m.account_id = @account_id AND m.status = 'active'
+LEFT JOIN assignment_submissions x ON x.assessment_id = s.assessment_id AND x.member_id = m.id AND x.org_id = s.org_id
+WHERE s.class_id = @class_id AND s.org_id = @org_id AND s.state = 'open' AND (s.opens_at IS NULL OR s.opens_at <= @now::timestamptz)
+ORDER BY a.closes_at NULLS LAST, a.created_at, a.id
+LIMIT 200;
+
+-- A student's save: the assignment under a shared lock (saves run side by
+-- side; a change of its column waits), with what decides a save.
+-- name: AssignmentSaveContext :one
+SELECT s.state, s.opens_at, a.closes_at,
+       c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
+       (CASE WHEN acc.status <> 'active' THEN acc.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status
+FROM assignments s
+JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
+JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+JOIN orgs o ON o.id = s.org_id
+-- Not an org filter: a professor's account is global (org_id NULL), readable from any scope.
+JOIN accounts acc ON acc.id = c.owner_id AND acc.org_id IS NULL
+LEFT JOIN org_memberships om ON om.org_id = s.org_id AND om.professor_id = c.owner_id
+WHERE s.assessment_id = @id AND s.class_id = @class_id AND s.org_id = @org_id
+FOR SHARE OF s;
+
+-- name: LockAssignmentSubmission :one
+SELECT id, rev, text_md FROM assignment_submissions WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id FOR UPDATE;
+
+-- name: CreateAssignmentSubmission :execrows
+INSERT INTO assignment_submissions (id, org_id, class_id, assessment_id, member_id, rev, text_md)
+VALUES (@id, @org_id, @class_id, @assessment_id, @member_id, 1, @text_md)
+ON CONFLICT (assessment_id, member_id) DO NOTHING;
+
+-- name: UpdateAssignmentSubmission :exec
+UPDATE assignment_submissions SET rev = @rev, text_md = @text_md, updated_at = now() WHERE id = @id AND org_id = @org_id;
+
+-- name: CreateAssignmentRevision :exec
+INSERT INTO assignment_revisions (id, org_id, class_id, submission_id, rev, text_md) VALUES (@id, @org_id, @class_id, @submission_id, @rev, @text_md);
+
+-- name: AddAssignmentRevisionFile :exec
+INSERT INTO assignment_revision_files (revision_id, file_id, org_id, class_id, position) VALUES (@revision_id, @file_id, @org_id, @class_id, @position);
+
+-- The latest revision's files of a submission, in order.
+-- name: AssignmentSubmissionFiles :many
+SELECT f.id, f.name, f.mime, f.size FROM assignment_submissions x
+JOIN assignment_revisions r ON r.submission_id = x.id AND r.rev = x.rev AND r.org_id = x.org_id
+JOIN assignment_revision_files rf ON rf.revision_id = r.id AND rf.org_id = r.org_id
+JOIN files f ON f.id = rf.file_id AND f.org_id = rf.org_id
+WHERE x.id = @submission_id AND x.org_id = @org_id
+ORDER BY rf.position;
+
+-- The professor's list: each active student of the class with their
+-- submission (none: null), by name.
+-- name: AssignmentSubmissions :many
+SELECT m.id AS member_id, acc.display_name, x.id AS submission_id, x.rev, x.updated_at
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+LEFT JOIN assignment_submissions x ON x.assessment_id = @assessment_id AND x.member_id = m.id AND x.org_id = m.org_id
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
+ORDER BY lower(acc.display_name), m.id
+LIMIT 2000;
+
+-- name: AssignmentSubmissionOf :one
+SELECT x.id, x.member_id, x.rev, x.text_md, x.updated_at, acc.display_name
+FROM assignment_submissions x
+JOIN class_members m ON m.id = x.member_id AND m.org_id = x.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = x.org_id
+WHERE x.id = @id AND x.assessment_id = @assessment_id AND x.org_id = @org_id;
+
+-- name: AssignmentRevisions :many
+SELECT r.id, r.rev, r.text_md, r.created_at,
+       coalesce((SELECT jsonb_agg(jsonb_build_object('id', f.id, 'name', f.name, 'mime', f.mime, 'size', f.size) ORDER BY rf.position)
+                 FROM assignment_revision_files rf JOIN files f ON f.id = rf.file_id AND f.org_id = rf.org_id
+                 WHERE rf.revision_id = r.id AND rf.org_id = r.org_id), '[]')::jsonb AS files
+FROM assignment_revisions r
+WHERE r.submission_id = @submission_id AND r.org_id = @org_id
+ORDER BY r.rev DESC
+LIMIT 500;
+
+-- A submission file the class's owner may read (files.HandleDownload).
+-- name: AssignmentFileReader :one
+SELECT EXISTS (
+  SELECT 1 FROM assignment_revision_files rf
+  JOIN assignment_revisions r ON r.id = rf.revision_id AND r.org_id = rf.org_id
+  JOIN classes c ON c.id = rf.class_id AND c.org_id = rf.org_id
+  WHERE rf.file_id = @file_id AND rf.org_id = @org_id AND c.owner_id = @account_id)::boolean;
+
+-- name: MyAssignmentSubmissionID :one
+SELECT id FROM assignment_submissions WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id;

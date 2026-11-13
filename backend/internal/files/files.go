@@ -72,6 +72,11 @@ const (
 	// (M4-T02b, owner: any type, under 10 MB): read by the student and by
 	// the professor who owns the class (LabSubmissionFileReader).
 	PurposeLabSubmission = "lab_submission"
+	// PurposeAssignmentSubmission is a file a student sends with an
+	// assignment (M5-T02a; the lab answer's rules: any type, under 10 MB):
+	// read by the student and by the professor who owns the class
+	// (AssignmentFileReader).
+	PurposeAssignmentSubmission = "assignment_submission"
 )
 
 // LabSubmissionMaxBytes caps a file sent with a lab answer (owner, Round 104).
@@ -370,13 +375,13 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			})
 			return err
 		})
-	case PurposeRoster, PurposeFeedbackScreenshot, PurposeProfilePhoto, PurposeJustification, PurposeLabFile, PurposeLabSubmission:
+	case PurposeRoster, PurposeFeedbackScreenshot, PurposeProfilePhoto, PurposeJustification, PurposeLabFile, PurposeLabSubmission, PurposeAssignmentSubmission:
 		if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Create); err != nil {
 			return err
 		}
 		// A photo and a justification are a student's (M1-T07a, M1-T21);
 		// rosters and screenshots are professors'.
-		studentFile := in.Purpose == PurposeProfilePhoto || in.Purpose == PurposeJustification || in.Purpose == PurposeLabSubmission
+		studentFile := in.Purpose == PurposeProfilePhoto || in.Purpose == PurposeJustification || in.Purpose == PurposeLabSubmission || in.Purpose == PurposeAssignmentSubmission
 		if studentFile != (a.Kind == db.RoleStudent) || (a.Kind != db.RoleStudent && a.Kind != db.RoleProfessor) {
 			return httpx.Forbidden(authz.CodeForbidden)
 		}
@@ -396,6 +401,8 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			purpose, maxBytes, types = PurposeLabFile, math.MaxInt64, nil
 		case PurposeLabSubmission:
 			purpose, maxBytes, types = PurposeLabSubmission, LabSubmissionMaxBytes, nil
+		case PurposeAssignmentSubmission:
+			purpose, maxBytes, types = PurposeAssignmentSubmission, LabSubmissionMaxBytes, nil
 		}
 		org := a.ActiveOrgID
 		err = db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
@@ -409,7 +416,7 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			if types != nil {
 				l.Types = types
 			}
-			l.AnyType = purpose == PurposeLabSubmission
+			l.AnyType = purpose == PurposeLabSubmission || purpose == PurposeAssignmentSubmission
 			if err := l.check(ext, in.Size); err != nil {
 				return err
 			}
@@ -441,7 +448,7 @@ func authorizeRead(a auth.Actor, f dbq.File) error {
 		// A roster lists students: its uploader only (an impersonation of
 		// them reads it too). A lab file too: students read it through a
 		// lab they see (LabFileStudentReader, in HandleDownload).
-		if (f.Purpose == PurposeRoster || f.Purpose == PurposeLabFile || f.Purpose == PurposeLabSubmission) && f.OwnerID != a.AccountID {
+		if (f.Purpose == PurposeRoster || f.Purpose == PurposeLabFile || f.Purpose == PurposeLabSubmission || f.Purpose == PurposeAssignmentSubmission) && f.OwnerID != a.AccountID {
 			return httpx.NotFound("not_found")
 		}
 		// A feedback screenshot: its uploader, and the platform admin who
@@ -524,6 +531,13 @@ func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
 		// A lab answer's file: also the professor who owns its class (M4-T02b).
 		if f.Purpose == PurposeLabSubmission && f.OwnerID != a.AccountID && a.Kind == db.RoleProfessor && f.OrgID != nil {
 			labReader, err = q.LabSubmissionFileReader(r.Context(), dbq.LabSubmissionFileReaderParams{FileID: f.ID, OrgID: *f.OrgID, AccountID: a.AccountID})
+			if err != nil {
+				return err
+			}
+		}
+		// An assignment's file: also the professor who owns its class (M5-T02a).
+		if f.Purpose == PurposeAssignmentSubmission && f.OwnerID != a.AccountID && a.Kind == db.RoleProfessor && f.OrgID != nil {
+			labReader, err = q.AssignmentFileReader(r.Context(), dbq.AssignmentFileReaderParams{FileID: f.ID, OrgID: *f.OrgID, AccountID: a.AccountID})
 			if err != nil {
 				return err
 			}
