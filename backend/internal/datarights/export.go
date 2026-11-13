@@ -63,6 +63,10 @@ type Export struct {
 	Classes        []Class         `json:"classes"`
 	Attendance     []Attendance    `json:"attendance"`
 	Justifications []Justification `json:"justifications"`
+	// Quizzes and grades (M3-T19a).
+	Attempts []Attempt `json:"attempts"`
+	Answers  []Answer  `json:"answers"`
+	Grades   []Grade   `json:"grades"`
 	// Truncated names the lists cut at rowLimit rows.
 	Truncated []string `json:"truncated"`
 }
@@ -119,6 +123,45 @@ type Justification struct {
 	DecisionNote *string    `json:"decision_note"`
 }
 
+// Attempt is one of the student's attempts at a quiz. Score (in points, of
+// MaxPoints) is null until the quiz's grades are published.
+type Attempt struct {
+	Class       string     `json:"class"`
+	Quiz        string     `json:"quiz"`
+	AttemptNo   int32      `json:"attempt_no"`
+	StartedAt   time.Time  `json:"started_at"`
+	SubmittedAt *time.Time `json:"submitted_at"`
+	State       string     `json:"state"`
+	Score       *float64   `json:"score"`
+	MaxPoints   float64    `json:"max_points"`
+}
+
+// Answer is one saved answer of an attempt, as the student gave it.
+type Answer struct {
+	Class     string          `json:"class"`
+	Quiz      string          `json:"quiz"`
+	AttemptNo int32           `json:"attempt_no"`
+	Question  int32           `json:"question"`
+	Answer    json.RawMessage `json:"answer"`
+	SavedAt   time.Time       `json:"saved_at"`
+}
+
+// Grade is a grade entered for the student, or a professor's override, in
+// a column whose grades are published: Value in the column's points (of
+// MaxPoints; an override of a quiz is on 20), null when excused. Never the
+// override's reason.
+type Grade struct {
+	Class       string     `json:"class"`
+	Column      string     `json:"column"`
+	Kind        string     `json:"kind"`
+	Source      string     `json:"source"`
+	Value       *float64   `json:"value"`
+	MaxPoints   float64    `json:"max_points"`
+	Excused     bool       `json:"excused"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+	PublishedAt *time.Time `json:"published_at"`
+}
+
 // export answers GET /app/me/export: a zip of data.json and one CSV per
 // list, of the student's own data in their org, streamed at once (bounded:
 // no job, no stored file). Audited (student.data_exported, counts only). An
@@ -136,7 +179,8 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 			return err
 		}
 		return audit.Org(r.Context(), dbq.New(tx), a, a.ActiveOrgID, "student.data_exported", "account", a.AccountID, map[string]any{
-			"classes": len(out.Classes), "attendance": len(out.Attendance), "justifications": len(out.Justifications), "truncated": len(out.Truncated) > 0,
+			"classes": len(out.Classes), "attendance": len(out.Attendance), "justifications": len(out.Justifications),
+			"attempts": len(out.Attempts), "grades": len(out.Grades), "truncated": len(out.Truncated) > 0,
 		})
 	})
 	if err != nil {
@@ -211,7 +255,59 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.Justifications = append(out.Justifications, Justification{j.ClassTitle, j.OpenedAt, j.Note, j.FileName, j.Status, j.CreatedAt, j.DecidedAt, j.DecisionNote})
 	}
 
+	ats, err := q.ExportAttempts(ctx, dbq.ExportAttemptsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("attempts", len(ats)) {
+		ats = ats[:rowLimit]
+	}
+	out.Attempts = make([]Attempt, 0, len(ats))
+	for _, x := range ats {
+		row := Attempt{Class: x.ClassTitle, Quiz: x.QuizTitle, AttemptNo: x.AttemptNo, StartedAt: x.StartedAt, SubmittedAt: x.SubmittedAt, State: x.State, MaxPoints: x.MaxPoints}
+		if x.Released {
+			row.Score = &x.Score
+		}
+		out.Attempts = append(out.Attempts, row)
+	}
+
+	ans, err := q.ExportAnswers(ctx, dbq.ExportAnswersParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("answers", len(ans)) {
+		ans = ans[:rowLimit]
+	}
+	out.Answers = make([]Answer, 0, len(ans))
+	for _, x := range ans {
+		out.Answers = append(out.Answers, Answer{x.ClassTitle, x.QuizTitle, x.AttemptNo, x.Question, json.RawMessage(x.Answer), x.SavedAt})
+	}
+
+	gs, err := q.ExportGrades(ctx, dbq.ExportGradesParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("grades", len(gs)) {
+		gs = gs[:rowLimit]
+	}
+	out.Grades = make([]Grade, 0, len(gs))
+	for _, x := range gs {
+		g := Grade{Class: x.ClassTitle, Column: x.ColumnTitle, Kind: x.Kind, Source: x.Source, MaxPoints: x.MaxPoints, Excused: x.Excused, UpdatedAt: x.UpdatedAt, PublishedAt: x.PublishedAt}
+		if !x.Excused {
+			g.Value = &x.Value
+		}
+		out.Grades = append(out.Grades, g)
+	}
+
 	return out, nil
+}
+
+// num writes a number as the app shows it (no exponent, no trailing zeros).
+func num(p *float64) string {
+	if p == nil {
+		return ""
+	}
+	return strconv.FormatFloat(*p, 'f', -1, 64)
 }
 
 // cell keeps free text from starting a spreadsheet formula (M1-T19 lesson).
@@ -239,10 +335,12 @@ func at(t *time.Time) string {
 const readme = `Kourassa — export de vos données / تصدير بياناتك
 
 data.json : vos données (compte, profil, classes, présences,
-justificatifs). Les fichiers CSV en reprennent les listes
-(UTF-8, séparateur virgule). Les dates sont en UTC (ISO 8601).
+justificatifs, tentatives de quiz, réponses, notes). Les fichiers CSV
+en reprennent les listes (UTF-8, séparateur virgule). Les dates sont
+en UTC (ISO 8601). Une note ou un score n’y figure qu’une fois publié
+par l’enseignant.
 
-data.json: بياناتك (الحساب، الملف الشخصي، الأقسام، الحضور، المبررات). ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC.
+data.json: بياناتك (الحساب، الملف الشخصي، الأقسام، الحضور، المبررات، محاولات الاختبارات، الإجابات، النقط). ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC. لا تظهر النقطة أو النتيجة إلا بعد نشرها من طرف الأستاذ.
 `
 
 // writeZip writes the archive: README.txt, data.json and the CSV files.
@@ -320,6 +418,27 @@ func writeZip(w http.ResponseWriter, e Export) error {
 		rows = append(rows, []string{cell(j.Class), at(j.SessionAt), str(j.Note), str(j.File), j.Status, at(&j.CreatedAt), at(j.DecidedAt), str(j.DecisionNote)})
 	}
 	if err := table("justifications.csv", []string{"class", "session_at", "note", "file", "status", "created_at", "decided_at", "decision_note"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.Attempts))
+	for _, x := range e.Attempts {
+		rows = append(rows, []string{cell(x.Class), cell(x.Quiz), strconv.Itoa(int(x.AttemptNo)), at(&x.StartedAt), at(x.SubmittedAt), x.State, num(x.Score), num(&x.MaxPoints)})
+	}
+	if err := table("attempts.csv", []string{"class", "quiz", "attempt_no", "started_at", "submitted_at", "state", "score", "max_points"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.Answers))
+	for _, x := range e.Answers {
+		rows = append(rows, []string{cell(x.Class), cell(x.Quiz), strconv.Itoa(int(x.AttemptNo)), strconv.Itoa(int(x.Question)), cell(string(x.Answer)), at(&x.SavedAt)})
+	}
+	if err := table("answers.csv", []string{"class", "quiz", "attempt_no", "question", "answer", "saved_at"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.Grades))
+	for _, x := range e.Grades {
+		rows = append(rows, []string{cell(x.Class), cell(x.Column), x.Kind, x.Source, num(x.Value), num(&x.MaxPoints), strconv.FormatBool(x.Excused), at(&x.UpdatedAt), at(x.PublishedAt)})
+	}
+	if err := table("grades.csv", []string{"class", "column", "kind", "source", "value", "max_points", "excused", "updated_at", "published_at"}, rows); err != nil {
 		return err
 	}
 	return z.Close()

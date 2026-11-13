@@ -1043,6 +1043,8 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 **M3-T18 Apogee CSV export**: removed from M3 by the owner (2026-11-12). Not built and not scheduled in a milestone; the task numbers after it are kept. The Apogee/CNE ID on student profiles and the roster matching stay.
 
 **M3-T19 Data rights, deactivation, purge, audit review** (M3-T06: clear attempts' `device_log` on a student's deletion) · Depends: T17, M1-T23
+- Split before starting (rule 2: four concerns, each deployable alone): **T19a** export and deletion extended to attempts and grades; **T19b** deactivating a professor closes open quiz windows; **T19c** the retention job (archived classes at `purge_at`, their files, unreferenced files); **T19d** the audit coverage review.
+- **T19a done locally 2026-11-13** (rule 11). Spec `docs/specs/data-rights.md` (Quizzes and grades). Migration `00059_student_deletion_quizzes.sql` (`app_purge_student` replaced, same signature; additive). Decisions: the export gains attempts, answers and grades, a score, grade or override only once its column is published, never an override's reason; the purge keeps attempts, answers, scores, grades and overrides with the former member, clears the device logs and replaces the overrides' reasons with `-`. Reviewed by a separate agent (one blocking: a flaky assertion matching a timestamp, fixed; applied: the gradebook's records compared before and after, exact CSV cells). Open, for the owner: per-attempt scores in the export; the answers are kept (free text included). Checked: lint, backend and web suites locally.
 - Scope:
   - Export and deletion extended to attempts and grades (anonymized, stats unchanged).
   - Deactivating a professor closes open quiz windows (attempts auto-submit).
