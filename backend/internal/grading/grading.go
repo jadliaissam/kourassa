@@ -51,8 +51,10 @@ func (s *Service) WithClock(now func() time.Time) *Service {
 }
 
 // Routes registers the professor's grading routes (M3-T04), the gradebook's
-// read (M3-T13) and its writes (M3-T14).
+// read (M3-T13) and its writes (M3-T14), and the student's grades with the
+// professor's view of one student (M3-T17).
 func (s *Service) Routes(reg *authz.Registry) {
+	s.studentRoutes(reg)
 	reg.Handle("GET /app/classes/{id}/gradebook", authz.Professor, s.run(authz.Read, s.gradebook))
 	reg.Handle("POST /app/classes/{id}/gradebook/columns", authz.Professor, s.run(authz.Create, s.createColumn))
 	reg.Handle("PUT /app/classes/{id}/gradebook/columns/{aid}", authz.Professor, s.run(authz.Update, s.updateColumn))

@@ -177,13 +177,14 @@ import.meta.hot?.dispose(off)
 // ({class}): that class's results are read again, so "Note pas encore
 // publiée" becomes the score at once.
 // A publication withdrawn by the professor (grade.unpublished) does the
-// same: the score goes back to "Note pas encore publiée".
+// same: the score goes back to "Note pas encore publiée". The class's
+// grades (M3-T17, student-grades-api) follow the same two events.
 for (const type of ['grade.published', 'grade.unpublished']) {
   const offPublication = events.on(type, (event, queryClient) => {
     const classId = (event.data as { class?: string } | undefined)?.class
     void queryClient.invalidateQueries({
       queryKey: classId ? [...myClassesKey, classId] : myClassesKey,
-      predicate: (q) => String(q.queryKey.at(-1)) === 'quiz-results',
+      predicate: (q) => ['quiz-results', 'grades'].includes(String(q.queryKey.at(-1))),
     })
   })
   import.meta.hot?.dispose(offPublication)

@@ -55,3 +55,56 @@ export async function saveNote(qc: QueryClient, classId: string, memberId: strin
   qc.setQueryData<MemberDetails>(memberDetailsKey(classId, memberId), (d) => d && { ...d, note })
   return note
 }
+
+/** A cell of the gradebook, as the class's owner reads it (docs/specs/gradebook.md). */
+export interface MemberGradeCell {
+  status: 'graded' | 'missing' | 'excused' | 'pending'
+  value: number | null
+  points?: number
+  overridden?: boolean
+  raw?: number
+  reason?: string
+  counts?: number
+}
+
+export interface MemberAttempt {
+  id: string
+  attempt_no: number
+  state: 'in_progress' | 'submitted' | 'scored'
+  started_at: string
+  submitted_at: string | null
+  /** In points over `total`; null until scored. */
+  score: number | null
+  total: number
+  /** The device log: when a device took the attempt up; devices are numbered per student. */
+  devices: { at: string; device: number }[]
+  device_switch: boolean
+}
+
+/** One student's line of the gradebook and their attempts at the quizzes (M3-T17). */
+export interface MemberGrades {
+  /** False for a member the gradebook does not list (pending, removed): the attempts only. */
+  listed: boolean
+  rules: { scale: number; pass_mark: number }
+  categories: { id: string; name: string; weight: number; average: number | null }[]
+  columns: {
+    id: string
+    kind: 'quiz' | 'manual'
+    title: string
+    category_id: string | null
+    replaces_id: string | null
+    max_points: number
+    published_at: string | null
+    cell: MemberGradeCell
+  }[]
+  final: number | null
+  final_rounded: number | null
+  passed: boolean | null
+  quizzes: { quiz_id: string; title: string; attempts: MemberAttempt[] }[]
+}
+
+export const memberGradesQuery = (classId: string, memberId: string) =>
+  queryOptions({
+    queryKey: [...memberDetailsKey(classId, memberId), 'grades'] as const,
+    queryFn: ({ signal }) => api.get<MemberGrades>(`${path(classId, memberId)}/grades`, { signal }),
+  })

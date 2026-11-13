@@ -264,3 +264,30 @@ WHERE a.class_id = @class_id AND a.org_id = @org_id AND a.kind = 'quiz' AND a.st
                   AND a.closes_at + e.extension_s * interval '1 second' > @now::timestamptz)
 ORDER BY a.created_at, a.id
 LIMIT 600;
+
+-- The student's grades (M3-T17): the class of an active member, with their
+-- member id. Anyone else gets no row.
+-- name: MyGradesClass :one
+SELECT sqlc.embed(c), m.id AS member_id
+FROM class_members m
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active';
+
+-- The professor's page for one student (M3-T17): the member of the class,
+-- whatever their status.
+-- name: GradesMember :one
+SELECT m.id, m.status FROM class_members m
+WHERE m.id = @member_id AND m.class_id = @class_id AND m.org_id = @org_id;
+
+-- The member's attempts at the class's quizzes, by quiz then number: the
+-- times, the score in points (0 until scored) over the attempt's own total,
+-- and the device log. 10 attempts at most per quiz, 200 quizzes.
+-- name: MemberQuizAttempts :many
+SELECT t.id, t.assessment_id, a.title, t.attempt_no, t.state, t.started_at, t.submitted_at, coalesce(t.score, 0)::float8 AS score,
+       (SELECT coalesce(sum(q.points), 0) FROM attempt_questions q WHERE q.attempt_id = t.id AND q.org_id = t.org_id)::float8 AS total,
+       t.device_log
+FROM attempts t
+JOIN assessments a ON a.id = t.assessment_id AND a.org_id = t.org_id AND a.kind = 'quiz'
+WHERE t.member_id = @member_id AND t.class_id = @class_id AND t.org_id = @org_id
+ORDER BY a.opens_at, a.id, t.attempt_no
+LIMIT 2000;

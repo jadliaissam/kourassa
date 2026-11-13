@@ -68,7 +68,8 @@ test('a student signs up from a join link, verifies the address and logs in agai
   await expect(student.getByTestId('student-class-header-title')).toHaveText('L3 Étudiants')
   await expect(student.getByTestId('student-class-sections')).toBeVisible()
   await student.getByTestId('student-class-shell-tabbar-item-grades').click()
-  await expect(student.getByTestId('grades-empty')).toBeVisible()
+  // Enrolled, nothing published yet (M3-T17).
+  await expect(student.getByTestId(`grades-${created.id}-none`)).toBeVisible()
   await student.getByTestId('grades-shell-tabbar-item-me').click()
   await expect(student.getByTestId('account-header')).toBeVisible()
 

@@ -4,7 +4,8 @@ import { ensureOrg, ensureSemester, findMail, invite, mailDir, requireAdminEnv, 
 test.beforeAll(requireAdminEnv)
 
 // M3-T14's acceptance: grades are entered with the keyboard only, and an
-// override shows its marker and its audit entry. M3-T15: a rattrapage column. A professor's class with
+// override shows its marker and its audit entry. M3-T15: a rattrapage column.
+// M3-T17: the student's Grades tab after the publication. A professor's class with
 // two students (signed up from the join link: mail catcher) and a published
 // quiz, built through the API; the grid is used in the browser.
 
@@ -159,6 +160,37 @@ test('a professor types grades with the keyboard and overrides a quiz cell; the 
   await expect(prof.getByTestId(`gradebook-col-${ratt}-published`)).toHaveText('Brouillon')
   await expect(prof.getByTestId(`gradebook-col-${col}-published`)).toHaveText('Publiée')
   await expect(prof.getByTestId('gradebook-publish')).toBeEnabled()
+
+  // M3-T17: the student's Grades tab shows the published grades and nothing
+  // of the withdrawn column; with two students, no class numbers.
+  const student = await (await browser.newContext()).newPage()
+  await student.goto(`/login?returnTo=${encodeURIComponent('/home/grades')}`)
+  await student.getByTestId('login-email').fill(amina)
+  await student.getByTestId('login-password').fill('e2e-student-password')
+  await student.getByTestId('login-submit').click()
+  const mine = `grades-${cls.id}`
+  await expect(student.getByTestId(`${mine}-col-${col}-value`)).toHaveText('30 / 40')
+  await expect(student.getByTestId(`${mine}-col-${col}-on20`)).toHaveText('soit 15 / 20')
+  await expect(student.getByTestId(`${mine}-col-${col}-stats-hidden`)).toBeVisible()
+  await expect(student.getByTestId(`${mine}-col-${quiz.id}-status`)).toHaveText('En attente')
+  await expect(student.getByTestId(`${mine}-col-${ratt}`)).toHaveCount(0)
+  await expect(student.getByTestId(mine)).not.toContainText('Rattrapage')
+  // The rattrapage is a draft: no average of its category, no final.
+  await expect(student.getByTestId(`${mine}-final-pending`)).toBeVisible()
+  await expect(student.getByTestId(`${mine}-final-value`)).toHaveCount(0)
+  // Live: the professor withdraws the exam too; it leaves the student's screen, then comes back.
+  await prof.getByTestId(`gradebook-col-${col}-published`).click()
+  await prof.getByTestId('gradebook-withdraw-submit').click()
+  await expect(prof.getByTestId(`gradebook-col-${col}-published`)).toHaveText('Brouillon')
+  await expect(student.getByTestId(`${mine}-col-${col}`)).toHaveCount(0)
+  await prof.getByTestId('gradebook-publish').click()
+  await prof.getByTestId('gradebook-publish-submit').click()
+  await expect(prof.getByTestId(`gradebook-col-${col}-published`)).toHaveText('Publiée')
+  await expect(prof.getByTestId(`gradebook-col-${ratt}-published`)).toHaveText('Publiée')
+  // Everything is published now: the exam's grade again, and the final (15: her quiz is still open).
+  await expect(student.getByTestId(`${mine}-col-${col}-value`)).toHaveText('30 / 40')
+  await expect(student.getByTestId(`${mine}-final-value`)).toHaveText('15 / 20')
+  await student.context().close()
 
   // Kept after a reload, and in the institution's audit log.
   await prof.reload()

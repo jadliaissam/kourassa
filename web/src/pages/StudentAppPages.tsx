@@ -5,19 +5,20 @@ import { FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { StudentShell } from '../app/StudentShell'
-import { myClassQuery, mySyllabusQuery } from '../auth/student-classes-api'
+import { myClassesQuery, myClassQuery, mySyllabusQuery } from '../auth/student-classes-api'
 import { myMaterialsQuery } from '../auth/student-materials-api'
 import { myQuizzesQuery, myResultsQuery } from '../auth/student-quizzes-api'
 import { useI18n } from '../i18n/i18n-context'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
 import { EmptyState } from '../ui/EmptyState'
-import { Icon, type IconName } from '../ui/Icon'
+import { Icon } from '../ui/Icon'
 import { cn } from '../ui/cn'
 import { SkeletonText } from '../ui/Skeleton'
 import { GroupChips } from './HomePage'
 import { StudentAttendance } from './StudentCheckIn'
 import { MyAbsences } from './Justifications'
+import { ClassGradesList } from './StudentGrades'
 import { MaterialsCard } from './StudentMaterials'
 import { QuizzesCard } from './StudentQuizzes'
 
@@ -27,27 +28,47 @@ const Markdown = lazy(() => import('../markdown/Markdown'))
 // The student app's other screens (M1-T06): the Grades tab and the student's
 // class page. Spec: docs/specs/web-app.md.
 
-/** The Grades tab: an empty state until grades exist (M3). */
+/**
+ * The Grades tab (M3-T17): the published grades of each class the student
+ * is enrolled in; an empty state without a class.
+ */
 export function GradesPage() {
   const { t } = useI18n()
+  const classes = useQuery(myClassesQuery)
+  const active = (classes.data ?? []).filter((c) => c.status === 'active')
   return (
     <StudentShell testId="grades-shell" activeId="grades">
       <PageHeader testId="grades-header" title={t('nav.grades')} />
-      <div data-testid="grades-card" className="rounded-lg border border-border bg-surface">
-        <EmptyState testId="grades-empty" icon="grades" title={t('grades.emptyTitle')} description={t('grades.emptyDescription')} />
-      </div>
+      {classes.isPending ? (
+        <SkeletonText testId="grades-loading" lines={4} />
+      ) : classes.isError ? (
+        <FormError testId="grades-error" message={t(errorMessageKey(classes.error))} />
+      ) : active.length === 0 ? (
+        <div data-testid="grades-card" className="rounded-lg border border-border bg-surface">
+          <EmptyState testId="grades-empty" icon="grades" title={t('grades.emptyTitle')} description={t('grades.emptyDescription')} />
+        </div>
+      ) : (
+        <div data-testid="grades-classes" className="flex flex-col gap-4">
+          {active.map((c) => (
+            <section key={c.class_id} data-testid={`grades-class-${c.class_id}`} className="rounded-2xl border border-border bg-surface shadow-sm">
+              <h2 data-testid={`grades-class-${c.class_id}-title`} className="border-b border-border px-4 py-3 font-semibold">
+                <Link data-testid={`grades-class-${c.class_id}-link`} to="/home/classes/$classId" params={{ classId: c.class_id }} dir="auto" className="hover:underline">
+                  {c.title}
+                </Link>
+              </h2>
+              <div data-testid={`grades-class-${c.class_id}-body`} className="p-4">
+                <ClassGradesList classId={c.class_id} testId={`grades-${c.class_id}`} />
+              </div>
+            </section>
+          ))}
+        </div>
+      )}
     </StudentShell>
   )
 }
 
-/** The sections beside the materials (M2-T07): attendance (M1-T13); grades (M3) come later. */
-const SECTIONS: {
-  id: 'attendance' | 'grades'
-  icon: IconName
-}[] = [
-  { id: 'attendance', icon: 'calendar' },
-  { id: 'grades', icon: 'grades' },
-]
+/** The sections beside the materials (M2-T07): attendance (M1-T13) and grades (M3-T17). */
+const SECTIONS: { id: 'attendance' | 'grades' }[] = [{ id: 'attendance' }, { id: 'grades' }]
 
 /**
  * The student's class page: header (title, professor, groups, status) and
@@ -142,15 +163,9 @@ export function StudentClassPage() {
                         <MyAbsences classId={classId} readOnly={cls.data.read_only} />
                       </div>
                     ) : (
-                      <p data-testid={`student-class-section-${s.id}-soon`} className="flex flex-col items-center gap-3 px-4 py-10 text-sm text-fg-muted">
-                        <span
-                          data-testid={`student-class-section-${s.id}-icon-wrap`}
-                          className="grid size-12 place-items-center rounded-full bg-brand-subtle text-accent"
-                        >
-                          <Icon testId={`student-class-section-${s.id}-icon`} name={s.icon} />
-                        </span>
-                        {t('studentClass.soon')}
-                      </p>
+                      <div data-testid="student-class-section-grades-body" className="p-4">
+                        <ClassGradesList classId={classId} testId="student-class-grades" />
+                      </div>
                     )}
                   </section>
                 ))}
