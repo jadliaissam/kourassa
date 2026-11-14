@@ -6,7 +6,7 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import type { MessageKey } from '../i18n/messages'
 import { gradebookKey } from './grading-api'
-import type { AttachedRubric } from './rubrics-api'
+import type { AttachedRubric, RubricScores } from './rubrics-api'
 
 export type AssignmentState = 'draft' | 'open'
 
@@ -67,6 +67,37 @@ export interface SubmissionDetail {
   rev: number
   updated_at: string
   revisions: { rev: number; text_md: string; files: SubmittedFile[]; created_at: string }[]
+}
+
+/** A student in an assignment's grading queue (M5-T04a): the latest submission, the cell (value null: empty), the override (it wins), the feedback. */
+export interface GradingRow {
+  member_id: string
+  name: string
+  submission: { id: string; rev: number; text_md: string; files: SubmittedFile[]; updated_at: string } | null
+  extension_until: string | null
+  value: number | null
+  graded_at: string | null
+  override: { value: number | null; excused: boolean } | null
+  comment: string
+  rubric_scores: RubricScores | null
+  feedback_at: string | null
+  /** Submitted, without a value or an override. */
+  ungraded: boolean
+}
+
+/** GET …/assignments/{aid}/grading (M5-T04a). */
+export interface GradingQueue {
+  assignment: { id: string; title: string; state: AssignmentState; max_points: number; closes_at: string | null }
+  rubric: AttachedRubric | null
+  students: GradingRow[]
+  ungraded: number
+}
+
+/** PUT …/assignments/{aid}/grades/{memberId} (M5-T04a): the whole grade. rubric_scores: the cell is their total; else points; neither: the cell emptied. */
+export interface AssignmentGradeInput {
+  points?: number | null
+  comment: string
+  rubric_scores?: RubricScores | null
 }
 
 const root = (classId: string) => `/app/classes/${encodeURIComponent(classId)}/assignments`
