@@ -167,6 +167,50 @@ export async function setAssignmentExtension(qc: QueryClient, classId: string, i
   return extension
 }
 
+/** The grading queue (M5-T04a): the class's active students with their latest submission, cell, override and feedback. */
+export const gradingQueueQuery = (classId: string, id: string) =>
+  queryOptions({
+    queryKey: [...assignmentKey(classId, id), 'grading'] as const,
+    queryFn: async ({ signal }) => await api.get<GradingQueue>(`${root(classId)}/${encodeURIComponent(id)}/grading`, { signal }),
+  })
+
+/**
+ * Saves one student's whole grade (M5-T04a): the answer is that student's
+ * row, placed in the queue by its member id (not by who the page shows
+ * now), with the ungraded count. A queue read started before the write
+ * would bring the older row back: it is cancelled. The gradebook and the
+ * assignment's read (graded or not, M5-T03b) are read again.
+ */
+export async function saveAssignmentGrade(qc: QueryClient, classId: string, id: string, memberId: string, input: AssignmentGradeInput): Promise<GradingRow> {
+  const out = await api.put<{ student: GradingRow; ungraded: number }>(`${root(classId)}/${encodeURIComponent(id)}/grades/${encodeURIComponent(memberId)}`, input)
+  const key = gradingQueueQuery(classId, id).queryKey
+  await qc.cancelQueries({ queryKey: key, exact: true })
+  qc.setQueryData<GradingQueue>(key, (q) =>
+    q ? { ...q, students: q.students.map((s) => (s.member_id === out.student.member_id ? out.student : s)), ungraded: out.ungraded } : q,
+  )
+  void qc.invalidateQueries({ queryKey: gradebookKey(classId) })
+  void qc.invalidateQueries({ queryKey: assignmentKey(classId, id), exact: true })
+  return out.student
+}
+
+/** The server's bounds of a grade's comments (docs/specs/rubrics.md). */
+export const GRADE_COMMENT_MAX = 2000
+export const CRITERION_COMMENT_MAX = 1000
+
+export const GRADER_ERRORS: Partial<Record<string, MessageKey>> = {
+  invalid_points: 'grader.error.points',
+  points_mismatch: 'grader.error.points',
+  invalid_comment: 'grader.error.comment',
+  invalid_rubric_comment: 'grader.error.criterionComment',
+  invalid_rubric_points: 'grader.error.override',
+  invalid_rubric_scores: 'grader.error.scores',
+  no_rubric: 'grader.error.rubricChanged',
+  rubric_changed: 'grader.error.rubricChanged',
+  grade_overridden: 'grader.error.overridden',
+  not_found: 'grader.error.studentGone',
+  class_read_only: 'class.error.readOnly',
+}
+
 export const ASSIGNMENT_TITLE_MAX = 200
 export const ASSIGNMENT_BODY_MAX = 100000
 

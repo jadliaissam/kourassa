@@ -68,6 +68,9 @@ The class's owner attaches one of their rubrics to an assignment as a snapshot (
 ## Grades and feedback (M5-T04a)
 `PUT /app/classes/{id}/assignments/{aid}/grades/{memberId} {points?, comment, rubric_scores?}` writes the gradebook cell and the feedback beside it (`assignment_feedback`: an overall comment and, with the rubric, each criterion's score; the total computed by the server, capped at the column's points); an overridden cell `409 grade_overridden`; a grade typed in the gradebook drops the scores and keeps the comment. `GET …/{aid}/grading` is the grading queue (the class's active students by name with their latest submission, cell, override, feedback and extension; `ungraded`). Students receive no feedback yet (M5-T05). Spec: `docs/specs/rubrics.md` (Rubric grades and feedback).
 
+## Speed grader (M5-T04b)
+"Noter les rendus" over the submissions, and "Noter" on a submitted row, open the grader (`…/assignments/$assignmentId/grade`): one student at a time, the work, the rubric or points, the comment, saved as it goes, from the keyboard. Spec: `docs/specs/rubrics.md` (Speed grader: an assignment).
+
 ## Review (applied)
 The gradebook's column update and delete lock the assignment's row first (a save in flight finishes before a moved due date or a deletion, which then sees its submission); an assignment whose column has a rattrapage column is refused `409 has_rattrapage` (it was a foreign-key error); the student's form is keyed on the assignment, so a refetch never replaces a draft, and follows the stored submission after its own save; the editor is keyed on the assignment, so "Ouvrir" keeps unsaved edits.
 

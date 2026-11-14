@@ -4,7 +4,7 @@
 // (M5-T03b); then the class's students with their submission, each opening
 // its revisions and files.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { getRouteApi, useNavigate } from '@tanstack/react-router'
+import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { lazy, Suspense, useMemo, useState, type FormEvent } from 'react'
 import { BackLink, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
@@ -95,7 +95,7 @@ export function AssignmentPage() {
             onSet={(id) => setAssignmentRubric(qc, classId, assignmentId, id)}
             onStale={() => void qc.invalidateQueries({ queryKey: assignmentKey(classId, assignmentId), exact: true })}
           />
-          <Submissions classId={classId} a={a.data} readOnly={readOnly} />
+          <Submissions orgId={orgId} classId={classId} a={a.data} readOnly={readOnly} />
         </>
       )}
     </ProfessorShell>
@@ -180,7 +180,7 @@ function Editor({ orgId, classId, a, readOnly }: { orgId: string; classId: strin
   )
 }
 
-function Submissions({ classId, a, readOnly }: { classId: string; a: Assignment; readOnly: boolean }) {
+function Submissions({ orgId, classId, a, readOnly }: { orgId: string; classId: string; a: Assignment; readOnly: boolean }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const list = useQuery(submissionsQuery(classId, a.id))
@@ -196,9 +196,22 @@ function Submissions({ classId, a, readOnly }: { classId: string; a: Assignment;
   const now = useNow(useMemo(() => (list.data ?? []).map((s) => s.extension_until), [list.data]))
   return (
     <section data-testid="assignment-submissions" aria-labelledby="assignment-submissions-title" className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
-      <h2 id="assignment-submissions-title" data-testid="assignment-submissions-title" className="font-semibold">
-        {t('assignments.submissions')}
-      </h2>
+      <div data-testid="assignment-submissions-head" className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="assignment-submissions-title" data-testid="assignment-submissions-title" className="font-semibold">
+          {t('assignments.submissions')}
+        </h2>
+        {/* The speed grader (M5-T04b): one student at a time, the rubric or points, the comment. */}
+        {(list.data?.length ?? 0) > 0 && (
+          <Link
+            data-testid="assignment-grader"
+            to="/workspace/$orgId/classes/$classId/assignments/$assignmentId/grade"
+            params={{ orgId, classId, assignmentId: a.id }}
+            className="text-sm font-medium text-accent hover:underline"
+          >
+            {t('grader.open')}
+          </Link>
+        )}
+      </div>
       {list.isPending ? (
         <SkeletonText testId="assignment-submissions-loading" lines={3} />
       ) : list.isError ? (
@@ -226,6 +239,18 @@ function Submissions({ classId, a, readOnly }: { classId: string; a: Assignment;
                     <span data-testid={`${id}-none`} className="text-sm text-fg-muted">
                       {t('assignments.notSubmitted')}
                     </span>
+                  )}
+                  {s.submission_id && (
+                    <Link
+                      data-testid={`${id}-grade-open`}
+                      to="/workspace/$orgId/classes/$classId/assignments/$assignmentId/grade"
+                      params={{ orgId, classId, assignmentId: a.id }}
+                      search={{ student: s.member_id }}
+                      aria-label={t('grader.openOneLabel', { name: s.name })}
+                      className="text-sm font-medium text-accent hover:underline"
+                    >
+                      {t('grader.openOne')}
+                    </Link>
                   )}
                   <ExtensionControl id={id} row={s} now={now} closesAt={a.closes_at} onExtend={readOnly || a.state !== 'open' ? null : () => setExtending(s.member_id)} />
                 </div>

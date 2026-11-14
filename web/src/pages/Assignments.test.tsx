@@ -110,6 +110,11 @@ test('the professor creates an assignment, edits and opens it, and reads a submi
   await waitFor(() => expect(screen.getByTestId('assignment-state')).toHaveTextContent('Ouvert'))
   // The submissions: one rendered, one not; the revisions newest first with their files.
   expect(screen.getByTestId('assignment-sub-m2-none')).toHaveTextContent('Pas encore rendu')
+  // The speed grader (M5-T04b): the whole queue, or one student's work.
+  expect(screen.getByTestId('assignment-grader')).toHaveAttribute('href', expect.stringMatching(/\/assignments\/[^/]+\/grade$/))
+  expect(screen.getByTestId('assignment-sub-m1-grade-open')).toHaveAttribute('href', expect.stringMatching(/\/grade\?student=m1$/))
+  expect(screen.getByTestId('assignment-sub-m1-grade-open')).toHaveAccessibleName(/^Noter le rendu de /)
+  expect(screen.queryByTestId('assignment-sub-m2-grade-open')).toBeNull()
   fireEvent.click(screen.getByTestId('assignment-sub-m1-open'))
   const revs = await screen.findByTestId('assignment-revs-x1')
   expect(within(revs).getAllByTestId(/-meta$/).map((e) => e.textContent?.startsWith('Version'))).toEqual([true, true])
