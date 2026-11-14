@@ -132,6 +132,18 @@ func TestStudentDeletion(t *testing.T) {
 		w.A.Org.ID, class2, acct).Scan(&pending); err != nil {
 		t.Fatal(err)
 	}
+	// A pending request of a third class holding feedback (M5-T04a): a
+	// record, so it is kept with the "former" student, not deleted; its
+	// comment-only feedback goes (nothing left in it).
+	class3, _, _ := f.class(t, 0, 0)
+	var pendingFed uuid.UUID
+	if err := f.owner.QueryRow(ctx, `WITH m AS (INSERT INTO class_members (id, org_id, class_id, account_id, status) VALUES (gen_random_uuid(), $1, $2, $3, 'pending') RETURNING id),
+		  c AS (INSERT INTO assessments (id, org_id, class_id, kind, title, max_points, closes_at) VALUES (gen_random_uuid(), $1, $2, 'manual', 'Devoir 3', 20, now() + interval '1 day') RETURNING id),
+		  a AS (INSERT INTO assignments (assessment_id, org_id, class_id, state) SELECT c.id, $1, $2, 'open' FROM c RETURNING assessment_id),
+		  fb AS (INSERT INTO assignment_feedback (assessment_id, member_id, org_id, class_id, comment, updated_by) SELECT a.assessment_id, m.id, $1, $2, 'PII-PENDING-FB', gen_random_uuid() FROM a, m)
+		SELECT id FROM m`, w.A.Org.ID, class3, acct).Scan(&pendingFed); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.owner.Exec(ctx, `UPDATE attendance_records SET check_in_device = 'PII-DEV'::bytea WHERE session_id = $1 AND member_id = $2`, s2.ID, aminaID); err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +217,7 @@ func TestStudentDeletion(t *testing.T) {
 	// table (the audit log's actor and target ids aside: IDs and numbers
 	// only by design). It returns how many columns hold m.
 	markers := []string{email, "Amina-PII", "+212600000777", "PIIX12345", "amina.pii@uni.test", "pii-photo.webp",
-		"PII-JUSTIF", "PII-CORR", "PII-MARK", "PII-NOTE", "PII-LEGACY", "PII-UA", "DEVICE-ONE-PII-OVERRIDE", "PII-OVERRIDE", "pii-lab.png", "PII-FEEDBACK", "PII-GRADE", "PII-RUBRIC-ANSWER", "PII-ASG-COMMENT", "PII-RUBRIC-ASG", "pii-devoir.pdf", acct.String()}
+		"PII-JUSTIF", "PII-CORR", "PII-MARK", "PII-NOTE", "PII-LEGACY", "PII-UA", "DEVICE-ONE-PII-OVERRIDE", "PII-OVERRIDE", "pii-lab.png", "PII-FEEDBACK", "PII-GRADE", "PII-RUBRIC-ANSWER", "PII-ASG-COMMENT", "PII-RUBRIC-ASG", "PII-PENDING-FB", "pii-devoir.pdf", acct.String()}
 	rows, err := f.owner.Query(ctx, `SELECT table_name, column_name FROM information_schema.columns c
 		JOIN information_schema.tables t USING (table_schema, table_name)
 		WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE'
@@ -380,6 +392,12 @@ func TestStudentDeletion(t *testing.T) {
 	var n int
 	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM class_members WHERE id = $1`, pending).Scan(&n); err != nil || n != 0 {
 		t.Errorf("the pending request is still there: %d %v", n, err)
+	}
+	var fedAccount uuid.UUID
+	var fed int
+	if err := f.owner.QueryRow(ctx, `SELECT m.account_id, (SELECT count(*) FROM assignment_feedback x WHERE x.member_id = m.id) FROM class_members m WHERE m.id = $1`, pendingFed).Scan(&fedAccount, &fed); err != nil ||
+		fedAccount == acct || fed != 0 {
+		t.Errorf("the pending request with feedback: %v, %d feedback rows, %v", fedAccount, fed, err)
 	}
 
 	// The lab answer: kept (its text), its file gone.
