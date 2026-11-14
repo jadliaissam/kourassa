@@ -172,6 +172,9 @@ type Facts struct {
 	// Submitted: the student submitted to the column's assignment (M5-T02b):
 	// without a grade the cell waits for it (pending), never missing.
 	Submitted map[CellKey]bool
+	// Until: the student's extension of the column's assignment (M5-T02c):
+	// before it ends an empty cell is not missing yet.
+	Until map[CellKey]time.Time
 }
 
 // Decimals is the precision of the numbers a Book carries: the millionth.
@@ -487,7 +490,7 @@ func cellOf(c BookColumn, k CellKey, f Facts, now time.Time, nums []float64) (Ce
 			status, value = Graded, On20(g, c.MaxPoints)
 			nums[1] = g
 			points = &nums[1]
-		} else if c.Replaces == nil && due(c, 0, now) && !f.Submitted[k] {
+		} else if c.Replaces == nil && due(c, 0, now) && !f.Submitted[k] && !now.Before(f.Until[k]) {
 			// A rattrapage is not owed: without a grade, the student did not sit it.
 			status = Missing
 		}

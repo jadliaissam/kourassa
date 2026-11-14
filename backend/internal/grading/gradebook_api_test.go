@@ -25,9 +25,10 @@ import (
 
 // maxBookQueries is the most statements one read of the gradebook sends on
 // its transaction, whatever the class holds: the class, its categories,
-// columns, students, attempts, extensions, grades and overrides (8), plus
-// the transaction's own (begin, role and scope, commit).
-const maxBookQueries = 12
+// columns, students, attempts, extensions, grades, overrides, the
+// assignments' submissions and their extensions (10), plus the
+// transaction's own (begin, role and scope, commit).
+const maxBookQueries = 13
 
 type bookFixture struct {
 	fixture

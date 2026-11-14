@@ -207,6 +207,17 @@ func TestGradebookRules(t *testing.T) {
 			facts: grading.Facts{Submitted: map[grading.CellKey]bool{key(10, student): true}, Grades: map[grading.CellKey]float64{key(10, student): 13}},
 			cells: []wantCell{{"graded", 13}}, avgs: []float64{13}, final: 13, rounded: 13, passed: true},
 
+		// An assignment's extension (M5-T02c): the student's empty cell is not missing before it ends.
+		{name: "assignment extended, past its date: pending", cats: cats(1), cols: []grading.BookColumn{manual(10, &catA, 20, past)},
+			facts: grading.Facts{Until: map[grading.CellKey]time.Time{key(10, student): bookNow.Add(time.Minute)}},
+			cells: []wantCell{{"pending", null}}, avgs: []float64{null}, final: null, rounded: null},
+		{name: "assignment extension over: missing", cats: cats(1), cols: []grading.BookColumn{manual(10, &catA, 20, past)},
+			facts: grading.Facts{Until: map[grading.CellKey]time.Time{key(10, student): bookNow}},
+			cells: []wantCell{{"missing", 0}}, avgs: []float64{0}, final: 0, rounded: 0},
+		{name: "assignment extended and graded", cats: cats(1), cols: []grading.BookColumn{manual(10, &catA, 20, past)},
+			facts: grading.Facts{Until: map[grading.CellKey]time.Time{key(10, student): bookNow.Add(time.Minute)}, Grades: map[grading.CellKey]float64{key(10, student): 9}},
+			cells: []wantCell{{"graded", 9}}, avgs: []float64{9}, final: 9, rounded: 9},
+
 		// A lab's column (M4-T07): a manual column, its date the lab's end.
 		{name: "lab column before the lab's end: pending", cats: cats(1), cols: []grading.BookColumn{labCol(10, &catA, future)},
 			cells: []wantCell{{"pending", null}}, avgs: []float64{null}, final: null, rounded: null},
