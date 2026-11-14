@@ -80,6 +80,8 @@ Code: `internal/attempts/grade.go`; migration `00073_answer_grades.sql`; queries
 - Open: an older attempt still grading is reached by its address only once the student started another (the speed grader, M5-T04, lists them); the comment is not shown to the student yet (M5-T05); a speed grader through the class's attempts is M5-T04; grading by question across students is M5-T04's too.
 - **Rubric lock (M5-T03b):** a grade's write also takes the question's grade lock shared (`LockQuestionForGrade`, an advisory lock keyed by the question's id, after the class's and the attempt's locks), so detaching or replacing the question's rubric (which takes it exclusive, then checks `app_question_graded`) never crosses it. An attempt's question snapshot never holds the rubric (`docs/specs/rubrics.md`, Attaching a rubric).
 
+- **Rubric grades (M5-T04a):** the grade's `PUT` also takes `rubric_scores` (the points are then the server's total of them, capped at the question's points in the attempt), read under the grade lock; `answer_grades.rubric_scores`, null for plain points. `GET /app/classes/{id}/quizzes/{qid}/questions/{questionId}/grading` lists every submitted attempt holding an essay or code question (older ones too, `latest` marked) with its answer and grade: the older attempt still grading is reachable there. Spec: `docs/specs/rubrics.md` (Rubric grades and feedback).
+
 ## Data rights
 The device log is a hash, but it identifies a device: a student's deletion clears it (M3-T19a, `docs/specs/data-rights.md`); the attempts, answers and scores stay with the anonymous member. The export holds the student's attempts and answers.
 
