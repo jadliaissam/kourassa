@@ -180,6 +180,7 @@ func TestAssignmentRubricGrades(t *testing.T) {
 		"a stale snapshot":   {withScores("null", scoresBody(stale, []int{1, 1}, nil, nil)), "409 rubric_changed"},
 		"another rubric":     {withScores("null", strings.Replace(full, snap.SourceID.String(), uuid.NewString(), 1)), "409 rubric_changed"},
 		"another snapshot's": {withScores("null", scoresBody(other, []int{1, 1}, nil, nil)), "400 invalid_rubric_scores"},
+		"no snapshot named":  {withScores("null", `{"criteria":[]}`), "400 invalid_rubric_scores"},
 	} {
 		rec := grade(member, tc.body, w.ProfA)
 		if got := fmt.Sprintf("%d %s", rec.Code, errCode(rec)); got != tc.want {
@@ -250,6 +251,23 @@ func TestAssignmentRubricGrades(t *testing.T) {
 	if cells != 0 {
 		t.Fatalf("cleared: %d rows left", cells)
 	}
+	// Scores without a comment, then the cell cleared in the gradebook: the
+	// feedback row goes (nothing left in it); the same empty grade again
+	// writes and audits nothing.
+	gradeOf(t, grade(member, `{"comment":"","rubric_scores":`+full+`}`, w.ProfA))
+	cellPath := "/app/classes/" + class.String() + "/gradebook/columns/" + d.ID.String() + "/grades/" + member.String()
+	if rec := f.do("PUT", cellPath, `{"value":null}`, w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("gradebook clear: %d %s", rec.Code, rec.Body)
+	}
+	_ = f.owner.QueryRow(ctx, `SELECT (SELECT count(*) FROM grades WHERE assessment_id = $1) + (SELECT count(*) FROM assignment_feedback WHERE assessment_id = $1)`, d.ID).Scan(&cells)
+	if cells != 0 {
+		t.Fatalf("after the gradebook's clear: %d rows left", cells)
+	}
+	audits = f.audits(t, "assignment.graded")
+	if g = gradeOf(t, grade(member, `{"comment":""}`, w.ProfA)); g.Student.Value != nil || g.Student.FeedbackAt != nil || f.audits(t, "assignment.graded") != audits {
+		t.Fatalf("an empty grade again: %+v (%d audits, was %d)", g.Student, f.audits(t, "assignment.graded"), audits)
+	}
+
 	// A grade typed in the gradebook over scores: the scores go, the comment stays.
 	gradeOf(t, grade(member, withScores("null", full), w.ProfA))
 	cell := "/app/classes/" + class.String() + "/gradebook/columns/" + d.ID.String() + "/grades/" + member.String()
@@ -295,6 +313,53 @@ func TestAssignmentRubricGrades(t *testing.T) {
 	// Below the cap: the sum (4 + 0).
 	if g = gradeOf(t, f.do("PUT", base+"/"+c.ID.String()+"/grades/"+member.String(), withScores("4", scoresBody(big, []int{1, 0}, nil, nil)), w.ProfA)); *g.Student.Value != 4 {
 		t.Fatalf("below the cap: %+v", g.Student)
+	}
+
+	// The column's points changed: a rubric-graded cell follows (the sum 24,
+	// capped at the points), the scores stay; lowering under it is refused.
+	gradeOf(t, f.do("PUT", base+"/"+c.ID.String()+"/grades/"+member.String(), withScores("null", scoresBody(big, []int{1, 1}, nil, nil)), w.ProfA))
+	setPoints := func(p int) *httptest.ResponseRecorder {
+		return f.do("PUT", base+"/"+c.ID.String(), fmt.Sprintf(`{"title":"Projet","max_points":%d,"category_id":null,"opens_at":"","closes_at":"2026-04-10T18:00","body_md":""}`, p), w.ProfA)
+	}
+	cellOf := func() (float64, bool) {
+		var v float64
+		var scored bool
+		if err := f.owner.QueryRow(ctx, `SELECT g.value::float8, fb.rubric_scores IS NOT NULL FROM grades g JOIN assignment_feedback fb USING (assessment_id, member_id) WHERE g.assessment_id = $1 AND g.member_id = $2`, c.ID, member).Scan(&v, &scored); err != nil {
+			t.Fatal(err)
+		}
+		return v, scored
+	}
+	if rec := setPoints(30); rec.Code != http.StatusOK {
+		t.Fatalf("raise: %d %s", rec.Code, rec.Body)
+	}
+	if v, scored := cellOf(); v != 24 || !scored {
+		t.Errorf("raised to 30: %v %v", v, scored)
+	}
+	if rec := setPoints(25); rec.Code != http.StatusOK {
+		t.Fatalf("lower: %d %s", rec.Code, rec.Body)
+	}
+	if v, scored := cellOf(); v != 24 || !scored {
+		t.Errorf("lowered to 25: %v %v", v, scored)
+	}
+	if rec := setPoints(20); rec.Code != http.StatusConflict || errCode(rec) != "grades_above_max" {
+		t.Errorf("lowered under the grade: %d %s", rec.Code, rec.Body)
+	}
+	// Lowered with the cell under the new points: computed again, capped at them.
+	f.exec(t, `UPDATE grades SET value = 9 WHERE assessment_id = $1 AND member_id = $2`, c.ID, member)
+	if rec := setPoints(10); rec.Code != http.StatusOK {
+		t.Fatalf("lower to 10: %d %s", rec.Code, rec.Body)
+	}
+	if v, _ := cellOf(); v != 10 {
+		t.Errorf("lowered to 10: %v", v)
+	}
+
+	// A snapshot's attached_at carried at the millisecond (a JavaScript Date) still names it.
+	m := create("Mémoire", 20)
+	ms := attach(m, f.newRubric(t, rubricBody, w.ProfA))
+	f.exec(t, `UPDATE assignments SET rubric = jsonb_set(rubric, '{attached_at}', '"2026-04-06T08:00:00.123456Z"') WHERE assessment_id = $1`, m.ID)
+	ms.AttachedAt = time.Date(2026, 4, 6, 8, 0, 0, 123000000, time.UTC)
+	if g = gradeOf(t, f.do("PUT", base+"/"+m.ID.String()+"/grades/"+member.String(), withScores("null", scoresBody(ms, []int{1, 1}, nil, nil)), w.ProfA)); *g.Student.Value != 16 {
+		t.Errorf("the millisecond: %+v", g.Student)
 	}
 
 	// Nothing reaches a student: their assignments, their grades (published).

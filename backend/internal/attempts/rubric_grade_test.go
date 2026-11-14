@@ -107,6 +107,7 @@ func TestQuestionRubricGrades(t *testing.T) {
 		"points not the total": {`{"points":4,"rubric_scores":` + full + `}`, "400 points_mismatch"},
 		"points over":          {`{"points":5.5,"rubric_scores":` + full + `}`, "400 invalid_points"},
 		"neither":              {`{"comment":"x"}`, "400 invalid_points"},
+		"no snapshot named":    {`{"rubric_scores":{"criteria":[]}}`, "400 invalid_rubric_scores"},
 	} {
 		rec := grade(a1.ID, essay, tc.body)
 		if got := fmt.Sprintf("%d %s", rec.Code, errCode(rec)); got != tc.want {
@@ -181,6 +182,55 @@ func TestQuestionRubricGrades(t *testing.T) {
 		q.Answers[0].Answer != nil || q.Question.Data.Language != "python" || q.Rubric == nil || q.Rubric.TotalPoints != 3 {
 		t.Errorf("code queue: %+v", q)
 	}
+	// Not in the queue: an attempt in progress, a removed student's
+	// submitted attempt, another quiz's attempt at the same question.
+	ctx := t.Context()
+	inProgress := f.newStudent(t, w.A.Org.ID, &x.class, "en-cours@world-a.test")
+	if rec := f.do("POST", x.start, "", inProgress); rec.Code != http.StatusCreated && rec.Code != http.StatusOK {
+		t.Fatalf("start: %d %s", rec.Code, rec.Body)
+	}
+	removed := f.newStudent(t, w.A.Org.ID, &x.class, "parti@world-a.test")
+	ar := attempt(t, f.do("POST", x.start, "", removed))
+	f.socket(t, srv, removed).save(ar.ID, essay, 1, "Parti.")
+	f.do("POST", "/app/attempts/"+ar.ID.String()+"/submit", `{"revs":{}}`, removed)
+	if _, err := f.owner.Exec(ctx, `UPDATE class_members SET status = 'removed' WHERE account_id = (SELECT id FROM accounts WHERE email = 'parti@world-a.test')`); err != nil {
+		t.Fatal(err)
+	}
+	var z struct{ Quiz struct{ ID uuid.UUID } }
+	_ = json.Unmarshal(f.do("POST", "/app/classes/"+x.class.String()+"/quizzes", `{"title":"Quiz 2"}`, w.ProfA).Body.Bytes(), &z)
+	quiz2 := "/app/classes/" + x.class.String() + "/quizzes/" + z.Quiz.ID.String()
+	for _, step := range [][2]string{
+		{"PUT", `{"items":[{"question_id":"` + essay.String() + `","points":4}]}`},
+		{"PUT", `{"title":"Quiz 2","category_id":null,"opens_at":"2026-04-06T10:00","closes_at":"2026-04-06T12:00","time_limit_minutes":20,"max_attempts":1,"scoring_policy":"best","navigation":"free","shuffle_questions":false,"shuffle_choices":false}`},
+		{"POST", ""},
+	} {
+		path := quiz2
+		switch {
+		case strings.HasPrefix(step[1], `{"items"`):
+			path += "/items"
+		case step[0] == "POST":
+			path += "/publish"
+		}
+		if rec := f.do(step[0], path, step[1], w.ProfA); rec.Code != http.StatusOK {
+			t.Fatalf("quiz 2 %s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	start2 := "/app/me/classes/" + x.class.String() + "/quizzes/" + z.Quiz.ID.String() + "/attempts"
+	a3 := attempt(t, f.do("POST", start2, "", w.StudentAC))
+	s.save(a3.ID, essay, 1, "Autre quiz.")
+	f.do("POST", "/app/attempts/"+a3.ID.String()+"/submit", `{"revs":{}}`, w.StudentAC)
+	var states []string
+	if err := f.owner.QueryRow(ctx, `SELECT array_agg(state ORDER BY state) FROM attempts WHERE id = ANY($1)`, []uuid.UUID{ar.ID, a3.ID}).Scan(&states); err != nil || len(states) != 2 || states[0] != "grading" || states[1] != "grading" {
+		t.Fatalf("the removed student's and quiz 2's attempts: %v %v", states, err)
+	}
+	if q = questionQueue(t, queueOf(essay, w.ProfA)); len(q.Answers) != 2 || q.Ungraded != 1 {
+		t.Errorf("the queue took another attempt: %+v", q.Answers)
+	}
+	if q = questionQueue(t, f.do("GET", quiz2+"/questions/"+essay.String()+"/grading", "", w.ProfA)); len(q.Answers) != 1 || q.Answers[0].AttemptID != a3.ID ||
+		q.Answers[0].Points != 4 || q.Ungraded != 1 {
+		t.Errorf("quiz 2's queue: %+v", q)
+	}
+
 	// Graded: the count follows.
 	if rec := grade(a2.ID, essay, `{"points":3}`); rec.Code != http.StatusOK {
 		t.Fatal(rec.Body)
