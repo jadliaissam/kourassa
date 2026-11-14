@@ -528,6 +528,11 @@ func (s *Service) setGrade(w http.ResponseWriter, r *http.Request, a auth.Actor,
 		if err := audit.Org(ctx, q, a, c.OrgID, action, "class", c.ID, map[string]any{"assessment": x.ID, "member": mid}); err != nil {
 			return err
 		}
+		// An assignment's cell (M5-T04a): a value typed here is no longer
+		// its rubric's total, so the rubric's scores go; the comment stays.
+		if err := q.DropAssignmentRubricScores(ctx, dbq.DropAssignmentRubricScoresParams{AssessmentID: x.ID, MemberID: mid, OrgID: c.OrgID, UpdatedBy: a.AccountID}); err != nil {
+			return err
+		}
 	}
 	return s.cell(w, r, q, c, x.ID, mid)
 }

@@ -270,13 +270,16 @@ SELECT pg_advisory_xact_lock_shared(hashtextextended('question-grades:' || (@que
 SELECT pg_advisory_xact_lock(hashtextextended('question-grades:' || (@question_id::uuid)::text, 0));
 
 -- name: AnswerGrades :many
-SELECT question_id, points::float8 AS points, comment, updated_at FROM answer_grades
+SELECT question_id, points::float8 AS points, comment, rubric_scores, updated_at FROM answer_grades
 WHERE attempt_id = @attempt_id AND org_id = @org_id;
 
+-- A grade replaces the previous one whole: plain points leave no rubric
+-- scores (M5-T04a).
 -- name: SetAnswerGrade :exec
-INSERT INTO answer_grades (attempt_id, question_id, org_id, class_id, points, comment, graded_by)
-VALUES (@attempt_id, @question_id, @org_id, @class_id, (@points::float8)::numeric(6,2), @comment, @graded_by)
-ON CONFLICT (attempt_id, question_id) DO UPDATE SET points = EXCLUDED.points, comment = EXCLUDED.comment, graded_by = EXCLUDED.graded_by, updated_at = now();
+INSERT INTO answer_grades (attempt_id, question_id, org_id, class_id, points, comment, rubric_scores, graded_by)
+VALUES (@attempt_id, @question_id, @org_id, @class_id, (@points::float8)::numeric(6,2), @comment, sqlc.narg(rubric_scores), @graded_by)
+ON CONFLICT (attempt_id, question_id) DO UPDATE SET points = EXCLUDED.points, comment = EXCLUDED.comment, rubric_scores = EXCLUDED.rubric_scores,
+  graded_by = EXCLUDED.graded_by, updated_at = now();
 
 -- The attempt's score and state once a grade changed: scored when each
 -- essay and code answer is graded, else still grading.
@@ -288,3 +291,41 @@ WHERE id = @id AND org_id = @org_id AND state IN ('grading', 'scored');
 -- name: LatestAttemptID :one
 SELECT id FROM attempts WHERE assessment_id = @quiz_id AND member_id = @member_id AND org_id = @org_id
 ORDER BY attempt_no DESC LIMIT 1;
+
+-- Rubric grades (M5-T04a).
+
+-- A question's rubric snapshot, read by its owner (the class's) when grading.
+-- name: QuestionRubricForGrade :one
+SELECT rubric FROM questions WHERE id = @id AND owner_id = @owner_id;
+
+-- The question as the quiz's latest attempt froze it (the queue's header).
+-- name: QuizQuestionSnapshot :one
+SELECT aq.snapshot FROM attempt_questions aq
+JOIN attempts t ON t.id = aq.attempt_id AND t.org_id = aq.org_id
+WHERE t.assessment_id = @quiz_id AND t.org_id = @org_id AND aq.question_id = @question_id AND aq.org_id = @org_id
+ORDER BY t.started_at DESC, t.id DESC
+LIMIT 1;
+
+-- The question as the quiz's item (no attempt holds it yet).
+-- name: QuizItemQuestion :one
+SELECT q.kind, q.prompt_md, q.data FROM assessment_items i
+JOIN questions q ON q.id = i.question_id AND q.owner_id = @owner_id
+WHERE i.assessment_id = @quiz_id AND i.question_id = @question_id AND i.org_id = @org_id;
+
+-- The grading queue of one question of a quiz: every submitted attempt
+-- (grading or scored) that holds it, by the student's name, then attempt.
+-- name: QuestionGradingQueue :many
+SELECT t.id AS attempt_id, t.member_id, t.attempt_no, t.state, t.submitted_at, acc.display_name,
+       aq.points::float8 AS points, (aq.snapshot ->> 'kind')::text AS kind,
+       ans.answer,
+       (g.attempt_id IS NOT NULL)::boolean AS graded, coalesce(g.points, 0)::float8 AS grade_points, g.comment AS grade_comment, g.rubric_scores, g.updated_at AS graded_at,
+       (t.attempt_no = (SELECT max(y.attempt_no) FROM attempts y WHERE y.assessment_id = t.assessment_id AND y.member_id = t.member_id AND y.org_id = t.org_id))::boolean AS latest
+FROM attempts t
+JOIN attempt_questions aq ON aq.attempt_id = t.id AND aq.org_id = t.org_id AND aq.question_id = @question_id
+JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = t.org_id
+LEFT JOIN attempt_answers ans ON ans.attempt_id = t.id AND ans.question_id = aq.question_id AND ans.org_id = t.org_id
+LEFT JOIN answer_grades g ON g.attempt_id = t.id AND g.question_id = aq.question_id AND g.org_id = t.org_id
+WHERE t.assessment_id = @quiz_id AND t.org_id = @org_id AND t.state IN ('grading', 'scored')
+ORDER BY lower(acc.display_name), t.member_id, t.attempt_no
+LIMIT 20000;

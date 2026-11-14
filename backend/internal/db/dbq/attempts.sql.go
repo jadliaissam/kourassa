@@ -13,7 +13,7 @@ import (
 )
 
 const answerGrades = `-- name: AnswerGrades :many
-SELECT question_id, points::float8 AS points, comment, updated_at FROM answer_grades
+SELECT question_id, points::float8 AS points, comment, rubric_scores, updated_at FROM answer_grades
 WHERE attempt_id = $1 AND org_id = $2
 `
 
@@ -23,10 +23,11 @@ type AnswerGradesParams struct {
 }
 
 type AnswerGradesRow struct {
-	QuestionID uuid.UUID
-	Points     float64
-	Comment    string
-	UpdatedAt  time.Time
+	QuestionID   uuid.UUID
+	Points       float64
+	Comment      string
+	RubricScores []byte
+	UpdatedAt    time.Time
 }
 
 func (q *Queries) AnswerGrades(ctx context.Context, arg AnswerGradesParams) ([]AnswerGradesRow, error) {
@@ -42,6 +43,7 @@ func (q *Queries) AnswerGrades(ctx context.Context, arg AnswerGradesParams) ([]A
 			&i.QuestionID,
 			&i.Points,
 			&i.Comment,
+			&i.RubricScores,
 			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
@@ -940,6 +942,136 @@ func (q *Queries) ProfessorAttempt(ctx context.Context, arg ProfessorAttemptPara
 	return i, err
 }
 
+const questionGradingQueue = `-- name: QuestionGradingQueue :many
+SELECT t.id AS attempt_id, t.member_id, t.attempt_no, t.state, t.submitted_at, acc.display_name,
+       aq.points::float8 AS points, (aq.snapshot ->> 'kind')::text AS kind,
+       ans.answer,
+       (g.attempt_id IS NOT NULL)::boolean AS graded, coalesce(g.points, 0)::float8 AS grade_points, g.comment AS grade_comment, g.rubric_scores, g.updated_at AS graded_at,
+       (t.attempt_no = (SELECT max(y.attempt_no) FROM attempts y WHERE y.assessment_id = t.assessment_id AND y.member_id = t.member_id AND y.org_id = t.org_id))::boolean AS latest
+FROM attempts t
+JOIN attempt_questions aq ON aq.attempt_id = t.id AND aq.org_id = t.org_id AND aq.question_id = $1
+JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = t.org_id
+LEFT JOIN attempt_answers ans ON ans.attempt_id = t.id AND ans.question_id = aq.question_id AND ans.org_id = t.org_id
+LEFT JOIN answer_grades g ON g.attempt_id = t.id AND g.question_id = aq.question_id AND g.org_id = t.org_id
+WHERE t.assessment_id = $2 AND t.org_id = $3 AND t.state IN ('grading', 'scored')
+ORDER BY lower(acc.display_name), t.member_id, t.attempt_no
+LIMIT 20000
+`
+
+type QuestionGradingQueueParams struct {
+	QuestionID uuid.UUID
+	QuizID     uuid.UUID
+	OrgID      uuid.UUID
+}
+
+type QuestionGradingQueueRow struct {
+	AttemptID    uuid.UUID
+	MemberID     uuid.UUID
+	AttemptNo    int32
+	State        string
+	SubmittedAt  *time.Time
+	DisplayName  string
+	Points       float64
+	Kind         string
+	Answer       []byte
+	Graded       bool
+	GradePoints  float64
+	GradeComment *string
+	RubricScores []byte
+	GradedAt     *time.Time
+	Latest       bool
+}
+
+// The grading queue of one question of a quiz: every submitted attempt
+// (grading or scored) that holds it, by the student's name, then attempt.
+func (q *Queries) QuestionGradingQueue(ctx context.Context, arg QuestionGradingQueueParams) ([]QuestionGradingQueueRow, error) {
+	rows, err := q.db.Query(ctx, questionGradingQueue, arg.QuestionID, arg.QuizID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []QuestionGradingQueueRow
+	for rows.Next() {
+		var i QuestionGradingQueueRow
+		if err := rows.Scan(
+			&i.AttemptID,
+			&i.MemberID,
+			&i.AttemptNo,
+			&i.State,
+			&i.SubmittedAt,
+			&i.DisplayName,
+			&i.Points,
+			&i.Kind,
+			&i.Answer,
+			&i.Graded,
+			&i.GradePoints,
+			&i.GradeComment,
+			&i.RubricScores,
+			&i.GradedAt,
+			&i.Latest,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const questionRubricForGrade = `-- name: QuestionRubricForGrade :one
+
+SELECT rubric FROM questions WHERE id = $1 AND owner_id = $2
+`
+
+type QuestionRubricForGradeParams struct {
+	ID      uuid.UUID
+	OwnerID uuid.UUID
+}
+
+// Rubric grades (M5-T04a).
+// A question's rubric snapshot, read by its owner (the class's) when grading.
+func (q *Queries) QuestionRubricForGrade(ctx context.Context, arg QuestionRubricForGradeParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, questionRubricForGrade, arg.ID, arg.OwnerID)
+	var rubric []byte
+	err := row.Scan(&rubric)
+	return rubric, err
+}
+
+const quizItemQuestion = `-- name: QuizItemQuestion :one
+SELECT q.kind, q.prompt_md, q.data FROM assessment_items i
+JOIN questions q ON q.id = i.question_id AND q.owner_id = $1
+WHERE i.assessment_id = $2 AND i.question_id = $3 AND i.org_id = $4
+`
+
+type QuizItemQuestionParams struct {
+	OwnerID    uuid.UUID
+	QuizID     uuid.UUID
+	QuestionID uuid.UUID
+	OrgID      uuid.UUID
+}
+
+type QuizItemQuestionRow struct {
+	Kind     string
+	PromptMd string
+	Data     []byte
+}
+
+// The question as the quiz's item (no attempt holds it yet).
+func (q *Queries) QuizItemQuestion(ctx context.Context, arg QuizItemQuestionParams) (QuizItemQuestionRow, error) {
+	row := q.db.QueryRow(ctx, quizItemQuestion,
+		arg.OwnerID,
+		arg.QuizID,
+		arg.QuestionID,
+		arg.OrgID,
+	)
+	var i QuizItemQuestionRow
+	err := row.Scan(&i.Kind, &i.PromptMd, &i.Data)
+	return i, err
+}
+
 const quizProgress = `-- name: QuizProgress :many
 SELECT m.id AS member_id, acc.display_name,
        coalesce(e.extension_s, 0)::integer AS extension_s,
@@ -1015,6 +1147,28 @@ func (q *Queries) QuizProgress(ctx context.Context, arg QuizProgressParams) ([]Q
 		return nil, err
 	}
 	return items, nil
+}
+
+const quizQuestionSnapshot = `-- name: QuizQuestionSnapshot :one
+SELECT aq.snapshot FROM attempt_questions aq
+JOIN attempts t ON t.id = aq.attempt_id AND t.org_id = aq.org_id
+WHERE t.assessment_id = $1 AND t.org_id = $2 AND aq.question_id = $3 AND aq.org_id = $2
+ORDER BY t.started_at DESC, t.id DESC
+LIMIT 1
+`
+
+type QuizQuestionSnapshotParams struct {
+	QuizID     uuid.UUID
+	OrgID      uuid.UUID
+	QuestionID uuid.UUID
+}
+
+// The question as the quiz's latest attempt froze it (the queue's header).
+func (q *Queries) QuizQuestionSnapshot(ctx context.Context, arg QuizQuestionSnapshotParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, quizQuestionSnapshot, arg.QuizID, arg.OrgID, arg.QuestionID)
+	var snapshot []byte
+	err := row.Scan(&snapshot)
+	return snapshot, err
 }
 
 const saveAnswer = `-- name: SaveAnswer :one
@@ -1167,21 +1321,25 @@ func (q *Queries) ScoringQuestions(ctx context.Context, arg ScoringQuestionsPara
 }
 
 const setAnswerGrade = `-- name: SetAnswerGrade :exec
-INSERT INTO answer_grades (attempt_id, question_id, org_id, class_id, points, comment, graded_by)
-VALUES ($1, $2, $3, $4, ($5::float8)::numeric(6,2), $6, $7)
-ON CONFLICT (attempt_id, question_id) DO UPDATE SET points = EXCLUDED.points, comment = EXCLUDED.comment, graded_by = EXCLUDED.graded_by, updated_at = now()
+INSERT INTO answer_grades (attempt_id, question_id, org_id, class_id, points, comment, rubric_scores, graded_by)
+VALUES ($1, $2, $3, $4, ($5::float8)::numeric(6,2), $6, $7, $8)
+ON CONFLICT (attempt_id, question_id) DO UPDATE SET points = EXCLUDED.points, comment = EXCLUDED.comment, rubric_scores = EXCLUDED.rubric_scores,
+  graded_by = EXCLUDED.graded_by, updated_at = now()
 `
 
 type SetAnswerGradeParams struct {
-	AttemptID  uuid.UUID
-	QuestionID uuid.UUID
-	OrgID      uuid.UUID
-	ClassID    uuid.UUID
-	Points     float64
-	Comment    string
-	GradedBy   uuid.UUID
+	AttemptID    uuid.UUID
+	QuestionID   uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	Points       float64
+	Comment      string
+	RubricScores []byte
+	GradedBy     uuid.UUID
 }
 
+// A grade replaces the previous one whole: plain points leave no rubric
+// scores (M5-T04a).
 func (q *Queries) SetAnswerGrade(ctx context.Context, arg SetAnswerGradeParams) error {
 	_, err := q.db.Exec(ctx, setAnswerGrade,
 		arg.AttemptID,
@@ -1190,6 +1348,7 @@ func (q *Queries) SetAnswerGrade(ctx context.Context, arg SetAnswerGradeParams) 
 		arg.ClassID,
 		arg.Points,
 		arg.Comment,
+		arg.RubricScores,
 		arg.GradedBy,
 	)
 	return err

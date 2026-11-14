@@ -118,6 +118,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	// Grading essay and code answers (M5-T01c).
 	reg.Handle("GET /app/classes/{id}/quizzes/{qid}/attempts/{aid}", authz.Professor, s.run(authz.Read, s.getReview))
 	reg.Handle("PUT /app/classes/{id}/quizzes/{qid}/attempts/{aid}/grades/{questionId}", authz.Professor, s.run(authz.Update, s.setGrade))
+	// The grading queue of an essay or a code question (M5-T04a).
+	reg.Handle("GET /app/classes/{id}/quizzes/{qid}/questions/{questionId}/grading", authz.Professor, s.run(authz.Read, s.questionQueue))
 }
 
 type afterKey struct{}
