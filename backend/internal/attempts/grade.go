@@ -250,6 +250,15 @@ func (s *Service) setGrade(w http.ResponseWriter, r *http.Request, a auth.Actor,
 		return httpx.BadRequest("invalid_comment", "a comment has at most 2,000 characters")
 	}
 	points := math.Round(*in.Points*100) / 100
+	// The question's grade lock, held shared while the grade is written
+	// (after the class's and the attempt's locks): its rubric (M5-T03b) is
+	// not detached or replaced meanwhile; that takes the lock exclusive and
+	// then sees this grade. Keyed by the question's id alone, so it holds
+	// whoever grades (no RLS on an advisory lock), and a question deleted
+	// meanwhile needs no special case.
+	if err := q.LockQuestionForGrade(ctx, questionID); err != nil {
+		return err
+	}
 	if err := q.SetAnswerGrade(ctx, dbq.SetAnswerGradeParams{AttemptID: aid, QuestionID: questionID, OrgID: a.ActiveOrgID, ClassID: cid,
 		Points: points, Comment: comment, GradedBy: a.AccountID}); err != nil {
 		return err

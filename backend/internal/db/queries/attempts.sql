@@ -257,6 +257,18 @@ WHERE t.id = @id AND t.assessment_id = @quiz_id AND t.org_id = @org_id;
 -- name: LockAttemptForGrade :one
 SELECT state FROM attempts WHERE id = @id AND assessment_id = @quiz_id AND org_id = @org_id FOR UPDATE;
 
+-- A question's grade lock (M5-T03b), by question id alone: a grade's write
+-- holds it shared, so grades run side by side; detaching or replacing the
+-- question's rubric (LockQuestionGrades) takes it exclusive, waits for the
+-- grades in flight, then sees them. An advisory lock rather than the
+-- question's row: the row is owner-RLS, and the lock must hold whoever
+-- grades, whether or not their scope can see the question.
+-- name: LockQuestionForGrade :exec
+SELECT pg_advisory_xact_lock_shared(hashtextextended('question-grades:' || (@question_id::uuid)::text, 0));
+
+-- name: LockQuestionGrades :exec
+SELECT pg_advisory_xact_lock(hashtextextended('question-grades:' || (@question_id::uuid)::text, 0));
+
 -- name: AnswerGrades :many
 SELECT question_id, points::float8 AS points, comment, updated_at FROM answer_grades
 WHERE attempt_id = @attempt_id AND org_id = @org_id;

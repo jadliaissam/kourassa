@@ -22,6 +22,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/questions"
+	"github.com/jadliaissam/kourassa/backend/internal/rubrics"
 )
 
 // Bounds of a course's question bank (M3-T01).
@@ -43,6 +44,8 @@ func (s *Service) questionRoutes(reg *authz.Registry) {
 	reg.Handle("GET /app/courses/{id}/questions/{qid}/uses", authz.Professor, s.run(authz.Read, s.questionUses))
 	reg.Handle("POST /app/courses/{id}/questions/{qid}/retire", authz.Professor, s.run(authz.Update, s.setRetired(true)))
 	reg.Handle("POST /app/courses/{id}/questions/{qid}/restore", authz.Professor, s.run(authz.Update, s.setRetired(false)))
+	reg.Handle("PUT /app/courses/{id}/questions/{qid}/rubric", authz.Professor, s.run(authz.Update, s.setQuestionRubric))
+	reg.Handle("DELETE /app/courses/{id}/questions/{qid}/rubric", authz.Professor, s.run(authz.Update, s.setQuestionRubric))
 }
 
 // QuestionChoice is a choice as the professor's form reads it, with the key.
@@ -79,6 +82,12 @@ type Question struct {
 	// CopiedFrom: the course a copy came from (M3-T12), while its source
 	// question is still there; null otherwise.
 	CopiedFrom *CopySource `json:"copied_from"`
+	// Rubric: an essay or code question's rubric snapshot (M5-T03b; null:
+	// none). Graded: an answer to it has a grade, in any class (its rubric
+	// is then kept). Never in a student's payload: attempts copy the
+	// question without it.
+	Rubric *rubrics.Attached `json:"rubric"`
+	Graded bool              `json:"graded"`
 }
 
 // CopySource is the course a question was copied from (a quiz import).
@@ -160,11 +169,24 @@ func questionView(x dbq.Question) (Question, error) {
 	return v, nil
 }
 
-// sourcedView is questionView with the course a copy came from (M3-T12).
+// sourcedView is questionView with the course a copy came from (M3-T12)
+// and, for an essay or a code question, its rubric and whether it is graded
+// (M5-T03b).
 func sourcedView(ctx context.Context, q *dbq.Queries, owner uuid.UUID, x dbq.Question) (Question, error) {
 	v, err := questionView(x)
-	if err != nil || x.CopiedFrom == nil {
+	if err != nil {
 		return v, err
+	}
+	if questions.Manual(x.Kind) {
+		if v.Rubric, err = rubrics.Describe(ctx, q, owner, x.Rubric); err != nil {
+			return v, err
+		}
+		if v.Graded, err = q.QuestionGraded(ctx, dbq.QuestionGradedParams{QuestionID: x.ID, OwnerID: owner}); err != nil {
+			return v, err
+		}
+	}
+	if x.CopiedFrom == nil {
+		return v, nil
 	}
 	c, err := q.QuestionSourceCourse(ctx, dbq.QuestionSourceCourseParams{ID: *x.CopiedFrom, OwnerID: owner})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -528,4 +550,78 @@ func (s *Service) setRetired(retire bool) handler {
 		}
 		return httpx.JSON(w, http.StatusOK, map[string]Question{"question": v})
 	}
+}
+
+// setQuestionRubric answers PUT /app/courses/{id}/questions/{qid}/rubric
+// {rubric_id} and DELETE … (no body): {rubric, item_points, graded}
+// (M5-T03b). An essay or a code question only (409 rubric_wrong_kind);
+// rubric_id is one of the professor's rubrics (404 rubric_not_found).
+// Detaching or replacing is refused once an answer to the question is
+// graded, in any class (409 rubric_in_use): the question's row is locked for
+// update and takes its grade lock exclusive; a grade's write holds that lock
+// shared, so the two never cross.
+// The same rubric unchanged writes nothing; detaching none writes nothing.
+// item_points is the question's default points (a quiz may give it others).
+func (s *Service) setQuestionRubric(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	remove := r.Method == http.MethodDelete
+	var in rubrics.AttachInput
+	if !remove {
+		if err := httpx.DecodeJSON(w, r, &in); err != nil {
+			return err
+		}
+	}
+	qid, err := pathUUID(r, "qid")
+	if err != nil {
+		return err
+	}
+	ctx := r.Context()
+	c, err := lockedCourse(r, a, q)
+	if err != nil {
+		return err
+	}
+	x, err := q.GetQuestionForUpdate(ctx, dbq.GetQuestionForUpdateParams{ID: qid, CourseID: c.ID, OwnerID: a.AccountID})
+	if err != nil {
+		return notFoundIfNoRows(err)
+	}
+	if !questions.Manual(x.Kind) {
+		return httpx.Conflict("rubric_wrong_kind", "only an essay or a code question takes a rubric")
+	}
+	// The question's grade lock, exclusive (after the course's and the
+	// question's row locks): a grade in flight (attempts, holding it shared)
+	// finishes first, and the check below sees it.
+	if err := q.LockQuestionGrades(ctx, qid); err != nil {
+		return err
+	}
+	graded := func() (bool, error) {
+		return q.QuestionGraded(ctx, dbq.QuestionGradedParams{QuestionID: qid, OwnerID: a.AccountID})
+	}
+	var ch rubrics.Change
+	if remove {
+		ch, err = rubrics.Detach(x.Rubric, graded)
+	} else {
+		ch, err = rubrics.Attach(ctx, q, a.AccountID, in, x.Rubric, s.now(), graded)
+	}
+	if err != nil {
+		return err
+	}
+	stored := x.Rubric
+	if ch.Changed {
+		y, err := q.SetQuestionRubric(ctx, dbq.SetQuestionRubricParams{ID: qid, CourseID: c.ID, OwnerID: a.AccountID, Rubric: ch.Stored})
+		if err != nil {
+			return err
+		}
+		stored = y.Rubric
+		action := "question.rubric_attached"
+		if remove {
+			action = "question.rubric_detached"
+		}
+		if err := audit.Platform(ctx, q, a, action, "question", qid, ch.Meta(map[string]any{"course": c.ID})); err != nil {
+			return err
+		}
+	}
+	g, err := graded()
+	if err != nil {
+		return err
+	}
+	return rubrics.Answer(w, r, q, a.AccountID, stored, pointsOf(x.DefaultPoints), g)
 }

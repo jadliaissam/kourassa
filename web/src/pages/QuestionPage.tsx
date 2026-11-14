@@ -1,7 +1,8 @@
 // A question's form (M3-T01): a new question of the bank, or one of its
 // questions. One form: the prompt in Markdown (preview, images), the type's
 // answer part (choices with the right ones, or true/false), points and tags.
-// The type is chosen on a new question and does not change afterwards.
+// The type is chosen on a new question and does not change afterwards. An
+// essay or a code question takes a rubric (M5-T03b), beside the form.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -30,6 +31,7 @@ import {
   CODE_LANGUAGES,
   createQuestion,
   GUIDANCE_MAX,
+  isManualKind,
   isQuestionKind,
   MAX_WORDS,
   NUMBER_MAX,
@@ -39,6 +41,7 @@ import {
   PROMPT_MAX,
   QUESTION_ERRORS,
   QUESTION_KINDS,
+  questionKey,
   questionQuery,
   TAG_MAX,
   TAGS_MAX,
@@ -48,6 +51,8 @@ import {
   type QuestionInput,
   type QuestionKind,
 } from '../workspace/questions-api'
+import { setQuestionRubric } from '../workspace/rubrics-api'
+import { RubricAttach } from './RubricAttach'
 
 const MarkdownEditor = lazy(() => import('../markdown/MarkdownEditor'))
 const WordBagAnswer = lazy(() => import('../quiz/WordBagAnswer'))
@@ -199,6 +204,7 @@ export function QuestionPage() {
   const { t } = useI18n()
   const { orgId, courseId, questionId } = editRoute.useParams()
   const question = useQuery(questionQuery(courseId, questionId))
+  const qc = useQueryClient()
   return (
     <ProfessorShell orgId={orgId} active="courses">
       <BankLink orgId={orgId} courseId={courseId} />
@@ -214,6 +220,19 @@ export function QuestionPage() {
         <>
           <PageHeader testId="question-header" title={t('questions.edit')} description={t(`questions.kind.${question.data.kind}`)} />
           <QuestionForm key={question.data.id} orgId={orgId} courseId={courseId} question={question.data} />
+          {isManualKind(question.data.kind) && (
+            <RubricAttach
+              testId="question-rubric"
+              orgId={orgId}
+              item="question"
+              rubric={question.data.rubric ?? null}
+              graded={question.data.graded ?? false}
+              itemPoints={question.data.points}
+              readOnly={false}
+              onSet={(id) => setQuestionRubric(qc, courseId, questionId, id)}
+              onStale={() => void qc.invalidateQueries({ queryKey: questionKey(courseId, questionId) })}
+            />
+          )}
         </>
       )}
     </ProfessorShell>

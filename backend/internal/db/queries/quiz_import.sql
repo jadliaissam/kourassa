@@ -52,12 +52,13 @@ WHERE cf.course_id = @course_id AND cf.owner_id = @owner_id
 ORDER BY cf.file_id;
 
 -- Copies source questions into the target course: dst[k] copies src[k]
--- (kind, prompt, data, key with their choice and word ids, points, tags);
--- copied_from names the origin (src[k]'s own copied_from, or src[k]), so a
--- chain of courses never copies a question twice into one.
+-- (kind, prompt, data, key with their choice and word ids, points, tags,
+-- and its rubric's snapshot, M5-T03b); copied_from names the origin (src[k]'s
+-- own copied_from, or src[k]), so a chain of courses never copies a question
+-- twice into one.
 -- name: ImportCopyQuestions :execrows
-INSERT INTO questions (id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from)
-SELECT (@dst::uuid[])[m.k], @target_id, @owner_id, q.kind, q.prompt_md, q.data, q.answer_key, q.default_points, q.tags, coalesce(q.copied_from, q.id)
+INSERT INTO questions (id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, rubric)
+SELECT (@dst::uuid[])[m.k], @target_id, @owner_id, q.kind, q.prompt_md, q.data, q.answer_key, q.default_points, q.tags, coalesce(q.copied_from, q.id), q.rubric
 FROM unnest(@src::uuid[]) WITH ORDINALITY AS m (src, k)
 JOIN questions q ON q.id = m.src AND q.course_id = @source_id AND q.owner_id = @owner_id;
 

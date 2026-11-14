@@ -13,8 +13,8 @@ import (
 )
 
 const importCopyQuestions = `-- name: ImportCopyQuestions :execrows
-INSERT INTO questions (id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from)
-SELECT ($1::uuid[])[m.k], $2, $3, q.kind, q.prompt_md, q.data, q.answer_key, q.default_points, q.tags, coalesce(q.copied_from, q.id)
+INSERT INTO questions (id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, rubric)
+SELECT ($1::uuid[])[m.k], $2, $3, q.kind, q.prompt_md, q.data, q.answer_key, q.default_points, q.tags, coalesce(q.copied_from, q.id), q.rubric
 FROM unnest($4::uuid[]) WITH ORDINALITY AS m (src, k)
 JOIN questions q ON q.id = m.src AND q.course_id = $5 AND q.owner_id = $3
 `
@@ -28,9 +28,10 @@ type ImportCopyQuestionsParams struct {
 }
 
 // Copies source questions into the target course: dst[k] copies src[k]
-// (kind, prompt, data, key with their choice and word ids, points, tags);
-// copied_from names the origin (src[k]'s own copied_from, or src[k]), so a
-// chain of courses never copies a question twice into one.
+// (kind, prompt, data, key with their choice and word ids, points, tags,
+// and its rubric's snapshot, M5-T03b); copied_from names the origin (src[k]'s
+// own copied_from, or src[k]), so a chain of courses never copies a question
+// twice into one.
 func (q *Queries) ImportCopyQuestions(ctx context.Context, arg ImportCopyQuestionsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, importCopyQuestions,
 		arg.Dst,

@@ -33,6 +33,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/grading"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/rubrics"
 )
 
 const (
@@ -83,6 +84,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET "+base+"/{aid}/submissions/{sid}", authz.Professor, s.run(authz.Read, s.submission))
 	reg.Handle("PUT "+base+"/{aid}/extensions/{memberId}", authz.Professor, s.run(authz.Update, s.setExtension))
 	reg.Handle("DELETE "+base+"/{aid}/extensions/{memberId}", authz.Professor, s.run(authz.Update, s.setExtension))
+	reg.Handle("PUT "+base+"/{aid}/rubric", authz.Professor, s.run(authz.Update, s.setRubric))
+	reg.Handle("DELETE "+base+"/{aid}/rubric", authz.Professor, s.run(authz.Update, s.setRubric))
 	reg.Handle("GET /app/me/classes/{id}/assignments", authz.Student, s.run(authz.Read, s.mine))
 	reg.Handle("PUT /app/me/classes/{id}/assignments/{aid}/submission", authz.Student, s.save)
 }
@@ -143,11 +146,16 @@ type Summary struct {
 	UpdatedAt   time.Time  `json:"updated_at"`
 }
 
-// Assignment is an assignment with its instructions.
+// Assignment is an assignment with its instructions, as its professor reads
+// it: with its rubric's snapshot (M5-T03b; null: none) and whether its
+// column holds a grade (the rubric is then kept). Never a student's.
 type Assignment struct {
 	Summary
-	BodyMD    string    `json:"body_md"`
-	CreatedAt time.Time `json:"created_at"`
+	BodyMD    string            `json:"body_md"`
+	CreatedAt time.Time         `json:"created_at"`
+	Rubric    *rubrics.Attached `json:"rubric"`
+	Graded    bool              `json:"graded"`
+	stored    []byte            // the rubric as stored
 }
 
 // class returns the class of the path: owned (read) or owned and writable
@@ -171,13 +179,20 @@ func load(ctx context.Context, q *dbq.Queries, c dbq.Class, id uuid.UUID) (Assig
 	return Assignment{
 		Summary: Summary{ID: x.ID, Title: x.Title, State: x.State, CategoryID: x.CategoryID, MaxPoints: x.MaxPoints, OpensAt: x.OpensAt,
 			ClosesAt: x.ClosesAt, PublishedAt: x.GradesPublishedAt, Submissions: x.Submissions, UpdatedAt: x.UpdatedAt},
-		BodyMD: x.BodyMd, CreatedAt: x.CreatedAt,
+		BodyMD: x.BodyMd, CreatedAt: x.CreatedAt, stored: x.Rubric,
 	}, nil
 }
 
 func answer(w http.ResponseWriter, r *http.Request, q *dbq.Queries, c dbq.Class, id uuid.UUID, status int) error {
-	v, err := load(r.Context(), q, c, id)
+	ctx := r.Context()
+	v, err := load(ctx, q, c, id)
 	if err != nil {
+		return err
+	}
+	if v.Rubric, err = rubrics.Describe(ctx, q, c.OwnerID, v.stored); err != nil {
+		return err
+	}
+	if v.Graded, err = q.AssignmentGraded(ctx, dbq.AssignmentGradedParams{ID: id, OrgID: c.OrgID}); err != nil {
 		return err
 	}
 	w.Header().Set("Cache-Control", "no-store")

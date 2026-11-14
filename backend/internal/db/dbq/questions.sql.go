@@ -39,7 +39,7 @@ func (q *Queries) CountQuestions(ctx context.Context, arg CountQuestionsParams) 
 const createQuestion = `-- name: CreateQuestion :one
 INSERT INTO questions (id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-RETURNING id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, created_at, updated_at, retired_at
+RETURNING id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, created_at, updated_at, retired_at, rubric
 `
 
 type CreateQuestionParams struct {
@@ -81,6 +81,7 @@ func (q *Queries) CreateQuestion(ctx context.Context, arg CreateQuestionParams) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RetiredAt,
+		&i.Rubric,
 	)
 	return i, err
 }
@@ -104,7 +105,7 @@ func (q *Queries) DeleteQuestion(ctx context.Context, arg DeleteQuestionParams) 
 }
 
 const getQuestion = `-- name: GetQuestion :one
-SELECT id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, created_at, updated_at, retired_at FROM questions WHERE id = $1 AND course_id = $2 AND owner_id = $3
+SELECT id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, created_at, updated_at, retired_at, rubric FROM questions WHERE id = $1 AND course_id = $2 AND owner_id = $3
 `
 
 type GetQuestionParams struct {
@@ -130,12 +131,13 @@ func (q *Queries) GetQuestion(ctx context.Context, arg GetQuestionParams) (Quest
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RetiredAt,
+		&i.Rubric,
 	)
 	return i, err
 }
 
 const getQuestionForUpdate = `-- name: GetQuestionForUpdate :one
-SELECT id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, created_at, updated_at, retired_at FROM questions WHERE id = $1 AND course_id = $2 AND owner_id = $3 FOR UPDATE
+SELECT id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, created_at, updated_at, retired_at, rubric FROM questions WHERE id = $1 AND course_id = $2 AND owner_id = $3 FOR UPDATE
 `
 
 type GetQuestionForUpdateParams struct {
@@ -161,6 +163,7 @@ func (q *Queries) GetQuestionForUpdate(ctx context.Context, arg GetQuestionForUp
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RetiredAt,
+		&i.Rubric,
 	)
 	return i, err
 }
@@ -245,6 +248,24 @@ func (q *Queries) ListQuestions(ctx context.Context, arg ListQuestionsParams) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const questionGraded = `-- name: QuestionGraded :one
+SELECT app_question_graded($1::uuid, $2::uuid)::boolean AS graded
+`
+
+type QuestionGradedParams struct {
+	QuestionID uuid.UUID
+	OwnerID    uuid.UUID
+}
+
+// Whether any answer to the question is graded, in any of the owner's
+// classes and orgs (SECURITY DEFINER, migration 00077).
+func (q *Queries) QuestionGraded(ctx context.Context, arg QuestionGradedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, questionGraded, arg.QuestionID, arg.OwnerID)
+	var graded bool
+	err := row.Scan(&graded)
+	return graded, err
 }
 
 const questionSourceCourse = `-- name: QuestionSourceCourse :one
@@ -384,10 +405,52 @@ func (q *Queries) SetQuestionRetired(ctx context.Context, arg SetQuestionRetired
 	return result.RowsAffected(), nil
 }
 
+const setQuestionRubric = `-- name: SetQuestionRubric :one
+UPDATE questions SET rubric = $1, updated_at = now()
+WHERE id = $2 AND course_id = $3 AND owner_id = $4
+RETURNING id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, created_at, updated_at, retired_at, rubric
+`
+
+type SetQuestionRubricParams struct {
+	Rubric   []byte
+	ID       uuid.UUID
+	CourseID uuid.UUID
+	OwnerID  uuid.UUID
+}
+
+// Attaching a rubric to an essay or code question (M5-T03b): its snapshot
+// (NULL: none).
+func (q *Queries) SetQuestionRubric(ctx context.Context, arg SetQuestionRubricParams) (Question, error) {
+	row := q.db.QueryRow(ctx, setQuestionRubric,
+		arg.Rubric,
+		arg.ID,
+		arg.CourseID,
+		arg.OwnerID,
+	)
+	var i Question
+	err := row.Scan(
+		&i.ID,
+		&i.CourseID,
+		&i.OwnerID,
+		&i.Kind,
+		&i.PromptMd,
+		&i.Data,
+		&i.AnswerKey,
+		&i.DefaultPoints,
+		&i.Tags,
+		&i.CopiedFrom,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.RetiredAt,
+		&i.Rubric,
+	)
+	return i, err
+}
+
 const updateQuestion = `-- name: UpdateQuestion :one
 UPDATE questions SET prompt_md = $1, data = $2, answer_key = $3, default_points = $4, tags = $5, updated_at = now()
 WHERE id = $6 AND course_id = $7 AND owner_id = $8
-RETURNING id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, created_at, updated_at, retired_at
+RETURNING id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, created_at, updated_at, retired_at, rubric
 `
 
 type UpdateQuestionParams struct {
@@ -427,6 +490,7 @@ func (q *Queries) UpdateQuestion(ctx context.Context, arg UpdateQuestionParams) 
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.RetiredAt,
+		&i.Rubric,
 	)
 	return i, err
 }

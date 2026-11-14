@@ -3,6 +3,7 @@
 import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import type { MessageKey } from '../i18n/messages'
+import type { AttachedRubric } from './rubrics-api'
 
 export type QuestionKind = 'single' | 'multiple' | 'true_false' | 'numeric' | 'short_text' | 'word_bag' | 'essay' | 'code'
 export const QUESTION_KINDS: QuestionKind[] = ['single', 'multiple', 'true_false', 'numeric', 'short_text', 'word_bag', 'essay', 'code']
@@ -58,6 +59,10 @@ export interface Question {
   retired_at: string | null
   /** The course a copy came from (a quiz import, M3-T12), while its source question is there. */
   copied_from?: CopySource | null
+  /** essay and code (M5-T03b): its rubric's snapshot; null: none. */
+  rubric?: AttachedRubric | null
+  /** essay and code: an answer to it is graded, so its rubric is no longer detached or replaced. */
+  graded?: boolean
 }
 
 /** The course a question was copied from. */

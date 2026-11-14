@@ -5,6 +5,8 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api, isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import type { MessageKey } from '../i18n/messages'
+import { assignmentKey } from './assignments-api'
+import { questionKey } from './questions-api'
 
 export interface RubricLevel {
   /** Absent on a level added in the editor: the server gives one. */
@@ -152,3 +154,58 @@ export const RUBRIC_ERRORS: Partial<Record<string, MessageKey>> = {
 }
 
 export const rubricErrorKey = (err: unknown): MessageKey => errorMessageKey(err, RUBRIC_ERRORS)
+
+// Attaching a rubric (M5-T03b): an assignment or an essay or code question
+// keeps a snapshot of one of the professor's rubrics, taken when attached.
+// Editing or deleting the library rubric later changes nothing attached.
+
+/** What became of the library rubric a snapshot came from. */
+export type RubricSource = 'same' | 'changed' | 'deleted'
+
+/** A rubric as attached: its content then, with its source. */
+export interface AttachedRubric {
+  source_id: string
+  source_rev: number
+  title: string
+  description: string
+  criteria: (RubricCriterion & { id: string; levels: (RubricLevel & { id: string })[] })[]
+  total_points: number
+  attached_at: string
+  source: RubricSource
+}
+
+/** The answer of an attach or a detach: the snapshot, the item's points, whether it is graded (the rubric then stays). */
+export interface RubricAttachment {
+  rubric: AttachedRubric | null
+  item_points: number
+  graded: boolean
+}
+
+const assignmentRubricPath = (classId: string, assignmentId: string) =>
+  `/app/classes/${encodeURIComponent(classId)}/assignments/${encodeURIComponent(assignmentId)}/rubric`
+const questionRubricPath = (courseId: string, questionId: string) =>
+  `/app/courses/${encodeURIComponent(courseId)}/questions/${encodeURIComponent(questionId)}/rubric`
+
+/** Attaches (rubricId) or detaches (null) the assignment's rubric; the assignment's cache follows. */
+export async function setAssignmentRubric(qc: QueryClient, classId: string, assignmentId: string, rubricId: string | null): Promise<RubricAttachment> {
+  const path = assignmentRubricPath(classId, assignmentId)
+  const out = rubricId === null ? await api.delete<RubricAttachment>(path) : await api.put<RubricAttachment>(path, { rubric_id: rubricId })
+  qc.setQueryData<{ rubric: AttachedRubric | null; graded: boolean }>(assignmentKey(classId, assignmentId), (a) => (a ? { ...a, rubric: out.rubric, graded: out.graded } : a))
+  return out
+}
+
+/** Attaches (rubricId) or detaches (null) an essay or code question's rubric; the question's cache follows. */
+export async function setQuestionRubric(qc: QueryClient, courseId: string, questionId: string, rubricId: string | null): Promise<RubricAttachment> {
+  const path = questionRubricPath(courseId, questionId)
+  const out = rubricId === null ? await api.delete<RubricAttachment>(path) : await api.put<RubricAttachment>(path, { rubric_id: rubricId })
+  qc.setQueryData<{ rubric: AttachedRubric | null; graded: boolean }>(questionKey(courseId, questionId), (q) => (q ? { ...q, rubric: out.rubric, graded: out.graded } : q))
+  return out
+}
+
+export const RUBRIC_ATTACH_ERRORS: Partial<Record<string, MessageKey>> = {
+  rubric_in_use: 'rubricAttach.error.inUse',
+  rubric_not_found: 'rubricAttach.error.rubricGone',
+  rubric_wrong_kind: 'rubricAttach.error.wrongKind',
+  class_read_only: 'class.error.readOnly',
+  not_found: 'rubricAttach.error.itemGone',
+}

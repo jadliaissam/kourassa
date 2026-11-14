@@ -88,6 +88,25 @@ func (q *Queries) AssignmentFileReader(ctx context.Context, arg AssignmentFileRe
 	return column_1, err
 }
 
+const assignmentGraded = `-- name: AssignmentGraded :one
+SELECT (EXISTS (SELECT 1 FROM grades g WHERE g.assessment_id = $1 AND g.org_id = $2)
+     OR EXISTS (SELECT 1 FROM grade_overrides o WHERE o.assessment_id = $1 AND o.org_id = $2))::boolean AS graded
+`
+
+type AssignmentGradedParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// Whether the assignment's column holds a grade or an override for any
+// student: its rubric is then kept (detach and replace refused).
+func (q *Queries) AssignmentGraded(ctx context.Context, arg AssignmentGradedParams) (bool, error) {
+	row := q.db.QueryRow(ctx, assignmentGraded, arg.ID, arg.OrgID)
+	var graded bool
+	err := row.Scan(&graded)
+	return graded, err
+}
+
 const assignmentRevisions = `-- name: AssignmentRevisions :many
 SELECT r.id, r.rev, r.text_md, r.created_at,
        coalesce((SELECT jsonb_agg(jsonb_build_object('id', f.id, 'name', f.name, 'mime', f.mime, 'size', f.size) ORDER BY rf.position)
@@ -448,7 +467,7 @@ func (q *Queries) DeleteAssignmentExtension(ctx context.Context, arg DeleteAssig
 
 const getAssignment = `-- name: GetAssignment :one
 SELECT a.id, a.title, a.category_id, a.max_points::float8 AS max_points, a.closes_at, a.grades_published_at,
-       s.state, s.opens_at, s.body_md, s.created_at, s.updated_at,
+       s.state, s.opens_at, s.body_md, s.created_at, s.updated_at, s.rubric,
        (SELECT count(*) FROM assignment_submissions x WHERE x.assessment_id = a.id AND x.org_id = a.org_id)::integer AS submissions
 FROM assignments s
 JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
@@ -473,6 +492,7 @@ type GetAssignmentRow struct {
 	BodyMd            string
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
+	Rubric            []byte
 	Submissions       int32
 }
 
@@ -491,6 +511,7 @@ func (q *Queries) GetAssignment(ctx context.Context, arg GetAssignmentParams) (G
 		&i.BodyMd,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Rubric,
 		&i.Submissions,
 	)
 	return i, err
@@ -786,6 +807,29 @@ func (q *Queries) SetAssignmentExtension(ctx context.Context, arg SetAssignmentE
 		arg.ClassID,
 		arg.Until,
 		arg.GrantedBy,
+	)
+	return err
+}
+
+const setAssignmentRubric = `-- name: SetAssignmentRubric :exec
+UPDATE assignments SET rubric = $1, updated_at = now()
+WHERE assessment_id = $2 AND class_id = $3 AND org_id = $4
+`
+
+type SetAssignmentRubricParams struct {
+	Rubric  []byte
+	ID      uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// Attaching a rubric (M5-T03b): the assignment's snapshot (NULL: none).
+func (q *Queries) SetAssignmentRubric(ctx context.Context, arg SetAssignmentRubricParams) error {
+	_, err := q.db.Exec(ctx, setAssignmentRubric,
+		arg.Rubric,
+		arg.ID,
+		arg.ClassID,
+		arg.OrgID,
 	)
 	return err
 }

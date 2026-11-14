@@ -1,7 +1,8 @@
 // An assignment's editor (M5-T02a): its title, points, category, opening
 // and due dates (its gradebook column's), its instructions in Markdown;
-// "Ouvrir", the deletion of a draft nobody submitted to; then the class's
-// students with their submission, each opening its revisions and files.
+// "Ouvrir", the deletion of a draft nobody submitted to; its rubric
+// (M5-T03b); then the class's students with their submission, each opening
+// its revisions and files.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { lazy, Suspense, useMemo, useState, type FormEvent } from 'react'
@@ -26,6 +27,7 @@ import {
   ASSIGNMENT_BODY_MAX,
   ASSIGNMENT_ERRORS,
   ASSIGNMENT_TITLE_MAX,
+  assignmentKey,
   assignmentQuery,
   deleteAssignment,
   openAssignment,
@@ -42,6 +44,8 @@ import { entryOf, GRADEBOOK_ERRORS, gradebookQuery, setGrade, type BookCell } fr
 import { gradingQuery } from '../workspace/grading-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { numberOf } from '../workspace/questions-api'
+import { setAssignmentRubric } from '../workspace/rubrics-api'
+import { RubricAttach } from './RubricAttach'
 
 const MarkdownEditor = lazy(() => import('../markdown/MarkdownEditor'))
 const Markdown = lazy(() => import('../markdown/Markdown'))
@@ -52,6 +56,7 @@ export function AssignmentPage() {
   const { orgId, classId, assignmentId } = route.useParams()
   const cls = useQuery(classQuery(classId))
   const a = useQuery(assignmentQuery(classId, assignmentId))
+  const qc = useQueryClient()
   const readOnly = cls.data ? cls.data.archived_at !== null : true
   return (
     <ProfessorShell orgId={orgId} active="classes">
@@ -79,6 +84,17 @@ export function AssignmentPage() {
           />
           {/* Keyed on the assignment: opening it or a refetch keeps unsaved edits. */}
           <Editor key={a.data.id} orgId={orgId} classId={classId} a={a.data} readOnly={readOnly} />
+          <RubricAttach
+            testId="assignment-rubric"
+            orgId={orgId}
+            item="assignment"
+            rubric={a.data.rubric}
+            graded={a.data.graded}
+            itemPoints={a.data.max_points}
+            readOnly={readOnly}
+            onSet={(id) => setAssignmentRubric(qc, classId, assignmentId, id)}
+            onStale={() => void qc.invalidateQueries({ queryKey: assignmentKey(classId, assignmentId), exact: true })}
+          />
           <Submissions classId={classId} a={a.data} readOnly={readOnly} />
         </>
       )}
@@ -332,6 +348,7 @@ function GradeField({ id, classId, a, memberId, name, cell, readOnly }: { id: st
   const value = entryOf(text, a.max_points)
   const save = useMutation({
     mutationFn: (v: number | null) => setGrade(qc, classId, a.id, memberId, v),
+    // The assignment is read again by the write (its rubric's lock, M5-T03b).
     onSuccess: () => setDraft(null),
   })
   if (!cell) return null
