@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import ar from '../i18n/ar.json'
 import fr from '../i18n/fr.json'
 import type { Account } from '../auth/session'
@@ -19,13 +19,17 @@ const CLASS = {
   grade_release: 'manual', archived_at: null as string | null, purge_at: null, created_at: '', updated_at: '',
 }
 const DUE = new Date(Date.now() + 3 * 86_400_000).toISOString()
+const LATER = '2099-12-01T17:00:00Z'
+const PAST = '2020-01-01T08:00:00Z'
 const A: Assignment = {
   id: 'a1', title: 'Rapport de TP', state: 'draft', category_id: null, max_points: 20, opens_at: null, closes_at: DUE, published_at: null, submissions: 0,
   updated_at: '2026-04-06T08:00:00Z', body_md: '# Consignes', created_at: '',
 }
 
-function profBackend() {
-  let a = A
+function profBackend(init: Partial<Assignment> = {}, archived = false, ext0: string | null = null) {
+  let a = { ...A, ...init }
+  // m2's extension (M5-T02c).
+  let ext: string | null = ext0
   const grades = new Map<string, number>()
   const cell = (m: string) => (grades.has(m) ? { status: 'graded', value: grades.get(m)!, points: grades.get(m)! } : { status: m === 'm1' ? 'pending' : 'missing', value: m === 'm1' ? null : 0 })
   const row = (m: string, name: string) => ({ member_id: m, name, group_ids: [], cells: [cell(m)], averages: [], final: null, final_rounded: null, passed: null })
@@ -34,7 +38,7 @@ function profBackend() {
     account: PROF,
     routes: {
       'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
-      'GET /app/classes/k': () => json(200, { class: CLASS }),
+      'GET /app/classes/k': () => json(200, { class: { ...CLASS, archived_at: archived ? '2026-04-06T08:00:00Z' : null } }),
       'GET /app/classes/k/groups': () => json(200, { groups: [] }),
       'GET /app/classes/k/grading': () => json(200, { rules: {}, categories: [{ id: 'cat', name: 'Devoirs maison', weight: 1, position: 0 }] }),
       'GET /app/classes/k/assignments': () => json(200, { assignments: a.id ? [a] : [] }),
@@ -59,7 +63,16 @@ function profBackend() {
         return json(200, { student: row(m, m === 'm1' ? 'Amina Benali' : 'Badr'), column: column(), column_ids: ['a1'] })
       },
       'GET /app/classes/k/assignments/a1/submissions': () =>
-        json(200, { students: [{ member_id: 'm1', name: 'Amina Benali', submission_id: 'x1', rev: 2, submitted_at: '2026-04-06T10:00:00Z' }, { member_id: 'm2', name: 'Badr', submission_id: null, rev: null, submitted_at: null }] }),
+        json(200, { students: [{ member_id: 'm1', name: 'Amina Benali', submission_id: 'x1', rev: 2, submitted_at: '2026-04-06T10:00:00Z', extension_until: archived ? PAST : null }, { member_id: 'm2', name: 'Badr', submission_id: null, rev: null, submitted_at: null, extension_until: ext }] }),
+      'PUT /app/classes/k/assignments/a1/extensions/m2': (init) => {
+        if ((JSON.parse(String(init!.body)) as { until: string }).until === '') return json(400, { error: { code: 'invalid_until', message: 'until' } })
+        ext = LATER
+        return json(200, { extension: { member_id: 'm2', until: LATER } })
+      },
+      'DELETE /app/classes/k/assignments/a1/extensions/m2': () => {
+        ext = null
+        return json(200, { extension: null })
+      },
       'GET /app/classes/k/assignments/a1/submissions/x1': () =>
         json(200, {
           submission: {
@@ -185,6 +198,111 @@ test('past the due date the submission is read only', async () => {
   fireEvent.click(await screen.findByTestId('student-assignment-a1-toggle'))
   expect(await screen.findByTestId('student-assignment-a1-form-readonly-text')).toHaveTextContent('Rendu.')
   expect(screen.queryByTestId('student-assignment-a1-form-save')).not.toBeInTheDocument()
+})
+
+test('the professor extends an open assignment for one student, then removes it', async () => {
+  const { calls } = profBackend({ state: 'open' })
+  const r = renderApp('/workspace/org-a/classes/k/assignments/a1')
+  const grant = await screen.findByTestId('assignment-sub-m2-extension')
+  expect(grant).toHaveTextContent('Prolonger')
+  expect(grant).toHaveAccessibleName('Prolonger le devoir pour Badr')
+  fireEvent.click(grant)
+  // The dialog: a day after the due date by default, in the org's wall clock.
+  const until = await screen.findByTestId('assignment-extension-until')
+  expect(until).not.toHaveValue('')
+  expect(screen.queryByTestId('assignment-extension-remove')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(screen.getByTestId('assignment-extension'))
+  expectEveryElementHasTestId(r.container)
+  fireEvent.change(until, { target: { value: '2099-12-01T18:00' } })
+  fireEvent.click(screen.getByTestId('assignment-extension-submit'))
+  await waitFor(() => expect(calls('PUT /app/classes/k/assignments/a1/extensions/m2')).toHaveLength(1))
+  expect(JSON.parse(String(calls('PUT /app/classes/k/assignments/a1/extensions/m2')[0]![1]!.body))).toEqual({ until: '2099-12-01T18:00' })
+  // Closed; the row says until when; the gradebook is read again (the cell waits).
+  await waitFor(() => expect(screen.queryByTestId('assignment-extension')).not.toBeInTheDocument())
+  expect(screen.getByTestId('assignment-sub-m2-extension')).toHaveTextContent(/^Prolongé jusqu’au /)
+  expect(screen.getByTestId('assignment-sub-m1-extension')).toHaveTextContent('Prolonger')
+  await waitFor(() => expect(calls('GET /app/classes/k/gradebook').length).toBeGreaterThan(1))
+  // Removed from the same dialog.
+  fireEvent.click(screen.getByTestId('assignment-sub-m2-extension'))
+  fireEvent.click(await screen.findByTestId('assignment-extension-remove'))
+  await waitFor(() => expect(calls('DELETE /app/classes/k/assignments/a1/extensions/m2')).toHaveLength(1))
+  await waitFor(() => expect(screen.getByTestId('assignment-sub-m2-extension')).toHaveTextContent('Prolonger'))
+  expectNoDuplicateTestIds(document.body)
+})
+
+test('an extension ending before a moved due date shows it gives no time, and the dialog proposes a later date', async () => {
+  // The due date (in 3 days) was moved past m2's extension (in 1 day).
+  const before = new Date(Date.now() + 86_400_000).toISOString()
+  profBackend({ state: 'open' }, false, before)
+  renderApp('/workspace/org-a/classes/k/assignments/a1')
+  const ctl = await screen.findByTestId('assignment-sub-m2-extension')
+  expect(ctl).toHaveTextContent(/sans effet/)
+  expect(ctl).not.toHaveClass('text-success-fg')
+  fireEvent.click(ctl)
+  const until = await screen.findByTestId('assignment-extension-until')
+  // Pre-filled after the due date (a day later), not with the inert date.
+  expect(Date.parse(String((until as HTMLInputElement).value))).toBeGreaterThan(Date.parse(before) + 86_400_000)
+  expect(screen.getByTestId('assignment-extension-remove')).toBeInTheDocument()
+})
+
+test('a draft has no extension control; an archived class shows an extension as text', async () => {
+  profBackend()
+  const draft = renderApp('/workspace/org-a/classes/k/assignments/a1')
+  expect(await screen.findByTestId('assignment-sub-m2-none')).toBeInTheDocument()
+  expect(screen.queryByTestId('assignment-sub-m2-extension')).not.toBeInTheDocument()
+  draft.unmount()
+  // Due before the (ended) extension: it gave time, and is over.
+  profBackend({ state: 'open', closes_at: '2019-12-20T08:00:00Z' }, true)
+  renderApp('/workspace/org-a/classes/k/assignments/a1')
+  expect(await screen.findByTestId('assignment-sub-m1-extension-text')).toHaveTextContent(/\(échu\)$/)
+  expect(screen.queryByTestId('assignment-sub-m1-extension')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('assignment-sub-m2-extension-text')).not.toBeInTheDocument()
+})
+
+test('an extended student submits past the due date; an extension arrives live; an ended one closes the form', async () => {
+  const done = { id: 'x1', rev: 1, text_md: 'Rendu.', files: [], updated_at: '' }
+  let ext: string | null = LATER
+  let mine: MyAssignment[] = []
+  const list = () => (mine = [{ ...MINE, closes_at: PAST, submission: done, extension_until: ext }])
+  const b = fakeApi({
+    account: STUDENT,
+    routes: {
+      'GET /app/me/classes': () => json(200, { classes: [STUDENT_CLASS] }),
+      'GET /app/me/classes/k1': () => json(200, { class: STUDENT_CLASS }),
+      'GET /app/me/classes/k1/syllabus': () => json(200, { syllabus: { course_title: 'BD', syllabus_md: '', updated_at: '' } }),
+      'GET /app/me/classes/k1/materials': () => json(200, { sections: [] }),
+      'GET /app/me/classes/k1/quizzes': () => json(200, { quizzes: [], server_time: '' }),
+      'GET /app/me/classes/k1/quiz-results': () => json(200, { results: [] }),
+      'GET /app/me/classes/k1/labs': () => json(200, { labs: [] }),
+      'GET /app/me/classes/k1/assignments': () => json(200, { assignments: list(), server_time: '' }),
+      'GET /app/me/sessions': () => json(200, { sessions: [] }),
+    },
+  })
+  const r = renderApp('/home/classes/k1')
+  // Past the due date and extended: the notice, the form open.
+  expect(await screen.findByTestId('student-assignment-a1-extension')).toHaveTextContent(/^Prolongé pour vous jusqu’au /)
+  fireEvent.click(screen.getByTestId('student-assignment-a1-toggle'))
+  expect(await screen.findByTestId('student-assignment-a1-form-save')).toBeInTheDocument()
+  expect(mine).toHaveLength(1)
+  // Removed, live: read again, read only.
+  await waitFor(() => expect(r.sockets.sockets).toHaveLength(1))
+  act(() => r.sockets.last.accept(['user:s1']))
+  const reads = b.calls('GET /app/me/classes/k1/assignments').length
+  ext = null
+  act(() => r.sockets.last.receive({ type: 'assignment.extension', topic: 'user:s1', seq: 1, id: 'ev1', data: { class_id: 'k1', assignment_id: 'a1', until: null } }))
+  expect(await screen.findByTestId('student-assignment-a1-form-readonly-text')).toHaveTextContent('Rendu.')
+  expect(screen.queryByTestId('student-assignment-a1-extension')).not.toBeInTheDocument()
+  expect(b.calls('GET /app/me/classes/k1/assignments').length).toBe(reads + 1)
+  // Granted again, live: the form is back.
+  ext = LATER
+  act(() => r.sockets.last.receive({ type: 'assignment.extension', topic: 'user:s1', seq: 2, id: 'ev2', data: { class_id: 'k1', assignment_id: 'a1', until: LATER } }))
+  expect(await screen.findByTestId('student-assignment-a1-form-save')).toBeInTheDocument()
+  expectEveryElementHasTestId(r.container)
+  // An extension already over on this device's clock gives nothing.
+  ext = PAST
+  act(() => r.sockets.last.receive({ type: 'assignment.extension', topic: 'user:s1', seq: 3, id: 'ev3', data: { class_id: 'k1', assignment_id: 'a1', until: PAST } }))
+  expect(await screen.findByTestId('student-assignment-a1-form-readonly-text')).toBeInTheDocument()
+  expect(screen.queryByTestId('student-assignment-a1-extension')).not.toBeInTheDocument()
 })
 
 test('the assignment keys exist in both languages', () => {

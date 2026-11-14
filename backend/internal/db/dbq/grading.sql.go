@@ -454,6 +454,44 @@ func (q *Queries) GradeCategoryNameTaken(ctx context.Context, arg GradeCategoryN
 	return exists, err
 }
 
+const gradebookAssignmentExtensions = `-- name: GradebookAssignmentExtensions :many
+SELECT assessment_id, member_id, until FROM assignment_extensions
+WHERE class_id = $1 AND org_id = $2
+`
+
+type GradebookAssignmentExtensionsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type GradebookAssignmentExtensionsRow struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	Until        time.Time
+}
+
+// The students' extensions of the class's assignments (M5-T02c): until
+// then an empty cell is not missing.
+func (q *Queries) GradebookAssignmentExtensions(ctx context.Context, arg GradebookAssignmentExtensionsParams) ([]GradebookAssignmentExtensionsRow, error) {
+	rows, err := q.db.Query(ctx, gradebookAssignmentExtensions, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GradebookAssignmentExtensionsRow
+	for rows.Next() {
+		var i GradebookAssignmentExtensionsRow
+		if err := rows.Scan(&i.AssessmentID, &i.MemberID, &i.Until); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const gradebookAttempts = `-- name: GradebookAttempts :many
 SELECT t.member_id, t.assessment_id,
        coalesce(array_agg(coalesce(t.score, 0)::float8 ORDER BY t.attempt_no) FILTER (WHERE t.state = 'scored'), '{}')::float8[] AS scores,

@@ -66,6 +66,10 @@ func LoadBook(ctx context.Context, q *dbq.Queries, c dbq.Class, now time.Time) (
 	if err != nil {
 		return Book{}, err
 	}
+	until, err := q.GradebookAssignmentExtensions(ctx, dbq.GradebookAssignmentExtensionsParams{ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return Book{}, err
+	}
 
 	cats := make([]BookCategory, len(catRows))
 	for i, x := range catRows {
@@ -90,6 +94,10 @@ func LoadBook(ctx context.Context, q *dbq.Queries, c dbq.Class, now time.Time) (
 		Grades:     make(map[CellKey]float64, len(grades)),
 		Overrides:  make(map[CellKey]Override, len(overrides)),
 		Submitted:  make(map[CellKey]bool, len(submitted)),
+		Until:      make(map[CellKey]time.Time, len(until)),
+	}
+	for _, x := range until {
+		f.Until[CellKey{x.AssessmentID, x.MemberID}] = x.Until
 	}
 	for _, x := range submitted {
 		f.Submitted[CellKey{x.AssessmentID, x.MemberID}] = true

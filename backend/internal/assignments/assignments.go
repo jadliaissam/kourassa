@@ -81,6 +81,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("DELETE "+base+"/{aid}", authz.Professor, s.run(authz.Delete, s.delete))
 	reg.Handle("GET "+base+"/{aid}/submissions", authz.Professor, s.run(authz.Read, s.submissions))
 	reg.Handle("GET "+base+"/{aid}/submissions/{sid}", authz.Professor, s.run(authz.Read, s.submission))
+	reg.Handle("PUT "+base+"/{aid}/extensions/{memberId}", authz.Professor, s.run(authz.Update, s.setExtension))
+	reg.Handle("DELETE "+base+"/{aid}/extensions/{memberId}", authz.Professor, s.run(authz.Update, s.setExtension))
 	reg.Handle("GET /app/me/classes/{id}/assignments", authz.Student, s.run(authz.Read, s.mine))
 	reg.Handle("PUT /app/me/classes/{id}/assignments/{aid}/submission", authz.Student, s.save)
 }
@@ -438,6 +440,9 @@ type Mine struct {
 	ClosesAt   *time.Time `json:"closes_at"`
 	BodyMD     string     `json:"body_md"`
 	Submission *Submitted `json:"submission"`
+	// ExtensionUntil: the student's own extension (M5-T02c) while it runs
+	// past the due date; they save until then.
+	ExtensionUntil *time.Time `json:"extension_until"`
 }
 
 // mine answers GET /app/me/classes/{id}/assignments: {assignments,
@@ -456,7 +461,7 @@ func (s *Service) mine(w http.ResponseWriter, r *http.Request, a auth.Actor, q *
 	}
 	out := make([]Mine, 0, len(rows))
 	for _, x := range rows {
-		m := Mine{ID: x.ID, Title: x.Title, MaxPoints: x.MaxPoints, OpensAt: x.OpensAt, ClosesAt: x.ClosesAt, BodyMD: x.BodyMd}
+		m := Mine{ID: x.ID, Title: x.Title, MaxPoints: x.MaxPoints, OpensAt: x.OpensAt, ClosesAt: x.ClosesAt, BodyMD: x.BodyMd, ExtensionUntil: x.ExtensionUntil}
 		if x.SubmissionID != nil {
 			sub, err := q.AssignmentSubmissionOf(ctx, dbq.AssignmentSubmissionOfParams{ID: *x.SubmissionID, AssessmentID: x.ID, OrgID: a.ActiveOrgID})
 			if err != nil {
@@ -480,8 +485,9 @@ func (s *Service) mine(w http.ResponseWriter, r *http.Request, a auth.Actor, q *
 // submission. Each file is an assignment_submission file the student
 // uploaded, in the bucket (400 invalid_file_id; 409 upload_missing).
 // Nothing changed: no revision. 404 for an assignment the student does not
-// see; 409 assignment_closed at or past its due date (the server's clock);
-// a read-only class 409.
+// see; 409 assignment_closed at or past its due date (the server's clock),
+// or the student's extension when it ends later (M5-T02c); a read-only
+// class 409.
 func (s *Service) save(w http.ResponseWriter, r *http.Request) error {
 	a, _ := auth.ActorFrom(r.Context())
 	if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Update); err != nil {
@@ -567,7 +573,16 @@ func (s *Service) save(w http.ResponseWriter, r *http.Request) error {
 			return classes.ErrReadOnly(reason)
 		}
 		if x.ClosesAt == nil || !x.ClosesAt.After(now) {
-			return httpx.Conflict("assignment_closed", "the due date has passed")
+			// Past the due date: taken only while the student's own
+			// extension runs (the assignment is held shared: a grant or a
+			// removal lands before or after this save).
+			until, err := q.MyAssignmentExtension(ctx, dbq.MyAssignmentExtensionParams{AssessmentID: aid, MemberID: member, OrgID: a.ActiveOrgID})
+			if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+				return err
+			}
+			if err != nil || !until.After(now) {
+				return httpx.Conflict("assignment_closed", "the due date has passed")
+			}
 		}
 		cur, err := q.LockAssignmentSubmission(ctx, dbq.LockAssignmentSubmissionParams{AssessmentID: aid, MemberID: member, OrgID: a.ActiveOrgID})
 		exists := err == nil
@@ -699,6 +714,8 @@ type Row struct {
 	SubmissionID *uuid.UUID `json:"submission_id"`
 	Rev          *int32     `json:"rev"`
 	SubmittedAt  *time.Time `json:"submitted_at"`
+	// ExtensionUntil: the student's extension (M5-T02c), past or not.
+	ExtensionUntil *time.Time `json:"extension_until"`
 }
 
 // submissions answers GET …/{aid}/submissions: {students}, the class's
@@ -722,7 +739,7 @@ func (s *Service) submissions(w http.ResponseWriter, r *http.Request, a auth.Act
 	}
 	out := make([]Row, 0, len(rows))
 	for _, x := range rows {
-		out = append(out, Row{MemberID: x.MemberID, Name: x.DisplayName, SubmissionID: x.SubmissionID, Rev: x.Rev, SubmittedAt: x.UpdatedAt})
+		out = append(out, Row{MemberID: x.MemberID, Name: x.DisplayName, SubmissionID: x.SubmissionID, Rev: x.Rev, SubmittedAt: x.UpdatedAt, ExtensionUntil: x.ExtensionUntil})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string]any{"students": out})

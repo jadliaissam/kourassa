@@ -35,6 +35,37 @@ func (q *Queries) AddAssignmentRevisionFile(ctx context.Context, arg AddAssignme
 	return err
 }
 
+const assignmentExtensionMember = `-- name: AssignmentExtensionMember :one
+
+SELECT m.account_id, (acc.status <> 'disabled')::boolean AS notify
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE m.id = $1 AND m.class_id = $2 AND m.org_id = $3 AND m.status = 'active'
+`
+
+type AssignmentExtensionMemberParams struct {
+	MemberID uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+}
+
+type AssignmentExtensionMemberRow struct {
+	AccountID uuid.UUID
+	Notify    bool
+}
+
+// Per-student extensions (M5-T02c). The class and the assignment are locked
+// by the caller (a save holds the assignment shared: it reads the extension
+// before or after a change).
+// An active student of the class, with their account and whether they are
+// told (an account not disabled).
+func (q *Queries) AssignmentExtensionMember(ctx context.Context, arg AssignmentExtensionMemberParams) (AssignmentExtensionMemberRow, error) {
+	row := q.db.QueryRow(ctx, assignmentExtensionMember, arg.MemberID, arg.ClassID, arg.OrgID)
+	var i AssignmentExtensionMemberRow
+	err := row.Scan(&i.AccountID, &i.Notify)
+	return i, err
+}
+
 const assignmentFileReader = `-- name: AssignmentFileReader :one
 SELECT EXISTS (
   SELECT 1 FROM assignment_revision_files rf
@@ -238,10 +269,11 @@ func (q *Queries) AssignmentSubmissionOf(ctx context.Context, arg AssignmentSubm
 }
 
 const assignmentSubmissions = `-- name: AssignmentSubmissions :many
-SELECT m.id AS member_id, acc.display_name, x.id AS submission_id, x.rev, x.updated_at
+SELECT m.id AS member_id, acc.display_name, x.id AS submission_id, x.rev, x.updated_at, e.until AS extension_until
 FROM class_members m
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
 LEFT JOIN assignment_submissions x ON x.assessment_id = $1 AND x.member_id = m.id AND x.org_id = m.org_id
+LEFT JOIN assignment_extensions e ON e.assessment_id = $1 AND e.member_id = m.id AND e.org_id = m.org_id
 WHERE m.class_id = $2 AND m.org_id = $3 AND m.status = 'active'
 ORDER BY lower(acc.display_name), m.id
 LIMIT 2000
@@ -254,11 +286,12 @@ type AssignmentSubmissionsParams struct {
 }
 
 type AssignmentSubmissionsRow struct {
-	MemberID     uuid.UUID
-	DisplayName  string
-	SubmissionID *uuid.UUID
-	Rev          *int32
-	UpdatedAt    *time.Time
+	MemberID       uuid.UUID
+	DisplayName    string
+	SubmissionID   *uuid.UUID
+	Rev            *int32
+	UpdatedAt      *time.Time
+	ExtensionUntil *time.Time
 }
 
 // The professor's list: each active student of the class with their
@@ -278,6 +311,7 @@ func (q *Queries) AssignmentSubmissions(ctx context.Context, arg AssignmentSubmi
 			&i.SubmissionID,
 			&i.Rev,
 			&i.UpdatedAt,
+			&i.ExtensionUntil,
 		); err != nil {
 			return nil, err
 		}
@@ -388,6 +422,30 @@ func (q *Queries) DeleteAssignmentColumn(ctx context.Context, arg DeleteAssignme
 	return result.RowsAffected(), nil
 }
 
+const deleteAssignmentExtension = `-- name: DeleteAssignmentExtension :execrows
+DELETE FROM assignment_extensions WHERE assessment_id = $1 AND member_id = $2 AND class_id = $3 AND org_id = $4
+`
+
+type DeleteAssignmentExtensionParams struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	ClassID      uuid.UUID
+	OrgID        uuid.UUID
+}
+
+func (q *Queries) DeleteAssignmentExtension(ctx context.Context, arg DeleteAssignmentExtensionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteAssignmentExtension,
+		arg.AssessmentID,
+		arg.MemberID,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getAssignment = `-- name: GetAssignment :one
 SELECT a.id, a.title, a.category_id, a.max_points::float8 AS max_points, a.closes_at, a.grades_published_at,
        s.state, s.opens_at, s.body_md, s.created_at, s.updated_at,
@@ -435,6 +493,41 @@ func (q *Queries) GetAssignment(ctx context.Context, arg GetAssignmentParams) (G
 		&i.UpdatedAt,
 		&i.Submissions,
 	)
+	return i, err
+}
+
+const getAssignmentExtension = `-- name: GetAssignmentExtension :one
+SELECT e.until, m.account_id, (m.status = 'active' AND acc.status <> 'disabled')::boolean AS notify
+FROM assignment_extensions e
+JOIN class_members m ON m.id = e.member_id AND m.org_id = e.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE e.assessment_id = $1 AND e.member_id = $2 AND e.class_id = $3 AND e.org_id = $4
+`
+
+type GetAssignmentExtensionParams struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	ClassID      uuid.UUID
+	OrgID        uuid.UUID
+}
+
+type GetAssignmentExtensionRow struct {
+	Until     time.Time
+	AccountID uuid.UUID
+	Notify    bool
+}
+
+// A member's extension, with their account and whether they are told (an
+// active member of an account not disabled).
+func (q *Queries) GetAssignmentExtension(ctx context.Context, arg GetAssignmentExtensionParams) (GetAssignmentExtensionRow, error) {
+	row := q.db.QueryRow(ctx, getAssignmentExtension,
+		arg.AssessmentID,
+		arg.MemberID,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	var i GetAssignmentExtensionRow
+	err := row.Scan(&i.Until, &i.AccountID, &i.Notify)
 	return i, err
 }
 
@@ -543,6 +636,24 @@ func (q *Queries) LockAssignmentSubmission(ctx context.Context, arg LockAssignme
 	return i, err
 }
 
+const myAssignmentExtension = `-- name: MyAssignmentExtension :one
+SELECT until FROM assignment_extensions WHERE assessment_id = $1 AND member_id = $2 AND org_id = $3
+`
+
+type MyAssignmentExtensionParams struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+}
+
+// The save's check: the student's extension of the assignment.
+func (q *Queries) MyAssignmentExtension(ctx context.Context, arg MyAssignmentExtensionParams) (time.Time, error) {
+	row := q.db.QueryRow(ctx, myAssignmentExtension, arg.AssessmentID, arg.MemberID, arg.OrgID)
+	var until time.Time
+	err := row.Scan(&until)
+	return until, err
+}
+
 const myAssignmentSubmissionID = `-- name: MyAssignmentSubmissionID :one
 SELECT id FROM assignment_submissions WHERE assessment_id = $1 AND member_id = $2 AND org_id = $3
 `
@@ -562,43 +673,47 @@ func (q *Queries) MyAssignmentSubmissionID(ctx context.Context, arg MyAssignment
 
 const myAssignments = `-- name: MyAssignments :many
 SELECT a.id, a.title, a.max_points::float8 AS max_points, a.closes_at, s.opens_at, s.body_md,
-       x.id AS submission_id, x.rev, x.updated_at AS submitted_at
+       x.id AS submission_id, x.rev, x.updated_at AS submitted_at, e.until AS extension_until
 FROM assignments s
 JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
 JOIN class_members m ON m.class_id = s.class_id AND m.org_id = s.org_id AND m.account_id = $1 AND m.status = 'active'
 LEFT JOIN assignment_submissions x ON x.assessment_id = s.assessment_id AND x.member_id = m.id AND x.org_id = s.org_id
-WHERE s.class_id = $2 AND s.org_id = $3 AND s.state = 'open' AND (s.opens_at IS NULL OR s.opens_at <= $4::timestamptz)
+LEFT JOIN assignment_extensions e ON e.assessment_id = s.assessment_id AND e.member_id = m.id AND e.org_id = s.org_id
+  AND e.until > $2::timestamptz AND e.until > a.closes_at
+WHERE s.class_id = $3 AND s.org_id = $4 AND s.state = 'open' AND (s.opens_at IS NULL OR s.opens_at <= $2::timestamptz)
 ORDER BY a.closes_at NULLS LAST, a.created_at, a.id
 LIMIT 200
 `
 
 type MyAssignmentsParams struct {
 	AccountID uuid.UUID
+	Now       time.Time
 	ClassID   uuid.UUID
 	OrgID     uuid.UUID
-	Now       time.Time
 }
 
 type MyAssignmentsRow struct {
-	ID           uuid.UUID
-	Title        string
-	MaxPoints    float64
-	ClosesAt     *time.Time
-	OpensAt      *time.Time
-	BodyMd       string
-	SubmissionID *uuid.UUID
-	Rev          *int32
-	SubmittedAt  *time.Time
+	ID             uuid.UUID
+	Title          string
+	MaxPoints      float64
+	ClosesAt       *time.Time
+	OpensAt        *time.Time
+	BodyMd         string
+	SubmissionID   *uuid.UUID
+	Rev            *int32
+	SubmittedAt    *time.Time
+	ExtensionUntil *time.Time
 }
 
 // What a student sees: the open assignments of a class they are an active
 // member of, once their opening has passed, with their own submission.
+// The student's extension (M5-T02c) while it runs past the due date.
 func (q *Queries) MyAssignments(ctx context.Context, arg MyAssignmentsParams) ([]MyAssignmentsRow, error) {
 	rows, err := q.db.Query(ctx, myAssignments,
 		arg.AccountID,
+		arg.Now,
 		arg.ClassID,
 		arg.OrgID,
-		arg.Now,
 	)
 	if err != nil {
 		return nil, err
@@ -617,6 +732,7 @@ func (q *Queries) MyAssignments(ctx context.Context, arg MyAssignmentsParams) ([
 			&i.SubmissionID,
 			&i.Rev,
 			&i.SubmittedAt,
+			&i.ExtensionUntil,
 		); err != nil {
 			return nil, err
 		}
@@ -645,6 +761,33 @@ func (q *Queries) OpenAssignment(ctx context.Context, arg OpenAssignmentParams) 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const setAssignmentExtension = `-- name: SetAssignmentExtension :exec
+INSERT INTO assignment_extensions (assessment_id, member_id, org_id, class_id, until, granted_by)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (assessment_id, member_id) DO UPDATE SET until = EXCLUDED.until, granted_by = EXCLUDED.granted_by, updated_at = now()
+`
+
+type SetAssignmentExtensionParams struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	Until        time.Time
+	GrantedBy    uuid.UUID
+}
+
+func (q *Queries) SetAssignmentExtension(ctx context.Context, arg SetAssignmentExtensionParams) error {
+	_, err := q.db.Exec(ctx, setAssignmentExtension,
+		arg.AssessmentID,
+		arg.MemberID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.Until,
+		arg.GrantedBy,
+	)
+	return err
 }
 
 const updateAssignment = `-- name: UpdateAssignment :exec

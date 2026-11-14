@@ -165,7 +165,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M5-T02 | File-submission assignments | split into T02a, T02b, T02c (rule 2) |
 | M5-T02a | Assignments: authoring and submissions | done 2026-11-13, deployed 2026-11-13 (PR #105) |
 | M5-T02b | Grading from the submissions; pending while ungraded | done locally 2026-11-14 (rule 11; not deployed) |
-| M5-T02c | Per-student extensions of an assignment | doing: parked on branch `m5-t02c-assignment-extensions` (WIP: migration, queries; what is left: `M5.md`) |
+| M5-T02c | Per-student extensions of an assignment | done locally 2026-11-14 (rule 11; not deployed) |
 | M5-T02d | Work waiting for a grade: marked in the grid, confirmed before publishing (owner, 2026-11-14) | done locally 2026-11-14 (rule 11; not deployed) |
 | M5-T03 | Rubrics | todo |
 | M5-T04 | Speed grading | todo |
