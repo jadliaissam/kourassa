@@ -538,6 +538,7 @@
   "gradebook.error.replaces": "Un rattrapage remplace une colonne manuelle ou un quiz fermé, sans catégorie ni date propres.",
   "gradebook.error.title": "Donnez un titre (200 caractères au plus).",
   "gradebook.error.tooMany": "Une classe a au plus 100 colonnes manuelles.",
+  "gradebook.error.ungradedWork": "Des travaux rendus attendent encore leur note dans ces colonnes : notez-les, ou confirmez la publication.",
   "gradebook.error.value": "Cette note n’est pas valide.",
   "gradebook.excusedShort": "Disp.",
   "gradebook.export": "Exporter (Excel)",
@@ -579,6 +580,7 @@
   "gradebook.override.value": "Note (sur {max})",
   "gradebook.override.was": "Sans dérogation, la note serait {raw} / {scale}.",
   "gradebook.publish.autoHint": "Cette classe publie seule les quiz une fois fermés et entièrement corrigés ; les colonnes manuelles se publient ici.",
+  "gradebook.publish.confirmUngraded": "Publier quand même, sans ces notes",
   "gradebook.publish.done": {
     "zero": "Rien de nouveau à publier.",
     "one": "{count} colonne publiée ; étudiants prévenus : {students}.",
@@ -601,6 +603,11 @@
     "other": "Publier {count} colonnes"
   },
   "gradebook.publish.title": "Publier les notes",
+  "gradebook.publish.toGrade": {
+    "one": "{count} travail à noter",
+    "other": "{count} travaux à noter"
+  },
+  "gradebook.publish.ungraded": "Des travaux rendus ne sont pas encore notés. Tant qu’ils ne le sont pas, ils ne comptent ni dans la moyenne ni dans la note finale de ces étudiants, qui seront calculées comme si ce travail n’existait pas.",
   "gradebook.publish.withdraw": "Retirer la publication",
   "gradebook.publish.withdrawBody": "La colonne redevient un brouillon : les étudiants ne verront plus ces notes. Aucun e-mail n’est envoyé. Vous pourrez la publier à nouveau.",
   "gradebook.publish.withdrawBodyAuto": "La colonne redevient un brouillon : les étudiants ne verront plus ces notes. Aucun e-mail n’est envoyé. La publication automatique ne la republiera pas : vous la publierez vous-même.",
@@ -613,11 +620,13 @@
   "gradebook.status.graded": "noté",
   "gradebook.status.missing": "pas de note après l’échéance : compte 0",
   "gradebook.status.pending": "pas encore de note",
+  "gradebook.status.toGrade": "rendu, à noter : ne compte pas encore",
   "gradebook.students": {
     "one": "{count} étudiant",
     "other": "{count} étudiants"
   },
   "gradebook.title": "Carnet de notes",
+  "gradebook.toGradeShort": "À noter",
   "grades.emptyDescription": "Vos notes apparaîtront ici quand vos professeurs les publieront.",
   "grades.emptyTitle": "Pas encore de notes",
   "grading.addCategory": "Ajouter",

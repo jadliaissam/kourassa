@@ -570,6 +570,7 @@
   "gradebook.error.replaces": "الاستدراك يعوّض عموداً يدوياً أو اختباراً مغلقاً، بدون فئة ولا تاريخ خاصين به.",
   "gradebook.error.title": "أدخل عنواناً (200 حرف على الأكثر).",
   "gradebook.error.tooMany": "للقسم 100 عمود يدوي على الأكثر.",
+  "gradebook.error.ungradedWork": "أعمال مسلَّمة ما زالت تنتظر نقطتها في هذه الأعمدة: نقِّطها أو أكِّد النشر.",
   "gradebook.error.value": "هذه النقطة غير صالحة.",
   "gradebook.excusedShort": "معفى",
   "gradebook.export": "تصدير (Excel)",
@@ -615,6 +616,7 @@
   "gradebook.override.value": "النقطة (من {max})",
   "gradebook.override.was": "بدون الاستثناء تكون النقطة {raw} / {scale}.",
   "gradebook.publish.autoHint": "هذا القسم ينشر الاختبارات تلقائياً بعد إغلاقها وتصحيحها كلها؛ الأعمدة اليدوية تُنشر من هنا.",
+  "gradebook.publish.confirmUngraded": "النشر مع ذلك، بدون هذه النقط",
   "gradebook.publish.done": {
     "zero": "لا جديد للنشر.",
     "one": "نُشر عمود واحد؛ الطلبة المُبلَّغون: {students}.",
@@ -646,6 +648,15 @@
     "other": "نشر {count} عمود"
   },
   "gradebook.publish.title": "نشر النقط",
+  "gradebook.publish.toGrade": {
+    "zero": "لا عمل للتنقيط",
+    "one": "عمل واحد للتنقيط",
+    "two": "عملان للتنقيط",
+    "few": "{count} أعمال للتنقيط",
+    "many": "{count} عملاً للتنقيط",
+    "other": "{count} عمل للتنقيط"
+  },
+  "gradebook.publish.ungraded": "بعض الأعمال المسلَّمة لم تُنقَّط بعد. ما دامت كذلك فهي لا تُحتسب في معدل هؤلاء الطلبة ولا في نقطتهم النهائية، وتُحسبان كأن هذا العمل غير موجود.",
   "gradebook.publish.withdraw": "سحب النشر",
   "gradebook.publish.withdrawBody": "يعود العمود مسودة: لن يرى الطلبة هذه النقط. لا تُرسل أي رسالة إلكترونية. يمكنك نشره من جديد.",
   "gradebook.publish.withdrawBodyAuto": "يعود العمود مسودة: لن يرى الطلبة هذه النقط. لا تُرسل أي رسالة إلكترونية. النشر التلقائي لن يعيد نشره: ستنشره بنفسك.",
@@ -658,6 +669,7 @@
   "gradebook.status.graded": "منقَّط",
   "gradebook.status.missing": "بدون نقطة بعد الأجل: تُحتسب 0",
   "gradebook.status.pending": "لا نقطة بعد",
+  "gradebook.status.toGrade": "مسلَّم، للتنقيط: لا يُحتسب بعد",
   "gradebook.students": {
     "zero": "لا طلبة",
     "one": "طالب واحد",
@@ -667,6 +679,7 @@
     "other": "{count} طالب"
   },
   "gradebook.title": "سجل النقط",
+  "gradebook.toGradeShort": "للتنقيط",
   "grades.emptyDescription": "ستظهر نقطك هنا عندما ينشرها أساتذتك.",
   "grades.emptyTitle": "لا توجد نقط بعد",
   "grading.addCategory": "إضافة",

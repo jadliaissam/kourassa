@@ -764,11 +764,14 @@ function GridCell({
   // With a rattrapage grade the cell counts for something else than its own grade: that is what passes or not.
   const counts = typed === undefined ? cell.counts : undefined
   const below = typed === undefined && (counts !== undefined ? counts < passMark : cell.status === 'missing' || (cell.status === 'graded' && cell.value !== null && cell.value < passMark))
-  const status = t(`gradebook.status.${cell.status}`)
+  // Handed in and not graded (M5-T02d): the cell says so, it is left out of the averages until graded.
+  const toGrade = cell.to_grade === true && typed === undefined
+  const status = t(toGrade ? 'gradebook.status.toGrade' : `gradebook.status.${cell.status}`)
   return (
     <div
       data-testid={id}
       data-status={cell.status}
+      data-to-grade={toGrade ? 'true' : undefined}
       data-overridden={cell.overridden ? 'true' : undefined}
       data-below={below ? 'true' : undefined}
       data-counts={counts}
@@ -781,7 +784,7 @@ function GridCell({
         (cell.overridden ? ` ${t('gradebook.overriddenBy', { reason: cell.reason ?? '' })}` : '') +
         (counts !== undefined ? ` ${t('gradebook.countsWith', { grade: num(counts), scale: SCALE })}` : '')
       }
-      title={cell.overridden ? t('gradebook.overriddenBy', { reason: cell.reason ?? '' }) : cell.status === 'missing' ? t('gradebook.status.missing') : undefined}
+      title={cell.overridden ? t('gradebook.overriddenBy', { reason: cell.reason ?? '' }) : cell.status === 'missing' ? t('gradebook.status.missing') : toGrade ? t('gradebook.status.toGrade') : undefined}
       onFocus={onFocus}
       onKeyDown={onKeyDown}
       onDoubleClick={onOpen}
@@ -824,6 +827,11 @@ function GridCell({
         <>
           {cell.overridden && typed === undefined && (
             <span data-testid={`${id}-override`} aria-hidden className="me-auto size-1.5 rounded-full bg-warning" />
+          )}
+          {toGrade && (
+            <span data-testid={`${id}-to-grade`} aria-hidden className="me-auto rounded-sm bg-warning-subtle px-1 text-[0.65rem] font-semibold text-warning-fg">
+              {t('gradebook.toGradeShort')}
+            </span>
           )}
           {cell.status === 'missing' && typed === undefined && (
             <span data-testid={`${id}-missing`} aria-hidden className="me-auto text-[0.65rem] font-semibold uppercase">
@@ -984,9 +992,13 @@ function PublishForm({ classId, columns, auto, onDone }: { classId: string; colu
   const drafts = columns.filter((c) => c.published_at === null)
   const [picked, setPicked] = useState<Record<string, boolean>>(() => Object.fromEntries(drafts.map((c) => [c.id, true])))
   const ids = drafts.filter((c) => picked[c.id]).map((c) => c.id)
+  // Work handed in and not graded in the ticked columns (M5-T02d): it is left out of those students' averages, so publishing it is confirmed.
+  const waiting = drafts.filter((c) => picked[c.id] && (c.to_grade ?? 0) > 0)
+  const [confirmed, setConfirmed] = useState(false)
+  const blocked = waiting.length > 0 && !confirmed
   const publish = useMutation({
     // The listed columns only: "all" would be the server's list, which may hold a column this dialog never showed.
-    mutationFn: () => publishGrades(qc, classId, ids),
+    mutationFn: () => publishGrades(qc, classId, ids, waiting.length > 0 && confirmed),
     onSuccess: (done) => {
       toast.push({ kind: 'success', message: t('gradebook.publish.done', { count: done.published, students: done.notified }) })
       onDone()
@@ -994,7 +1006,7 @@ function PublishForm({ classId, columns, auto, onDone }: { classId: string; colu
   })
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (ids.length > 0 && !publish.isPending) publish.mutate()
+    if (ids.length > 0 && !blocked && !publish.isPending) publish.mutate()
   }
   return (
     <form data-testid="gradebook-publish-form" noValidate onSubmit={submit} className="flex flex-col gap-4">
@@ -1008,18 +1020,31 @@ function PublishForm({ classId, columns, auto, onDone }: { classId: string; colu
             key={c.id}
             testId={`gradebook-publish-column-${c.id}`}
             label={c.title}
-            hint={t('gradebook.publish.graded', { count: c.graded })}
+            hint={t('gradebook.publish.graded', { count: c.graded }) + ((c.to_grade ?? 0) > 0 ? ` · ${t('gradebook.publish.toGrade', { count: c.to_grade ?? 0 })}` : '')}
             checked={picked[c.id] ?? false}
             onChange={(e) => setPicked((p) => ({ ...p, [c.id]: e.target.checked }))}
           />
         ))}
       </div>
+      {waiting.length > 0 && (
+        <div data-testid="gradebook-publish-ungraded" role="alert" className="flex flex-col gap-2 rounded-lg bg-warning-subtle p-3 text-sm text-warning-fg">
+          <p data-testid="gradebook-publish-ungraded-note">{t('gradebook.publish.ungraded')}</p>
+          <ul data-testid="gradebook-publish-ungraded-list" className="list-disc ps-5">
+            {waiting.map((c) => (
+              <li key={c.id} data-testid={`gradebook-publish-ungraded-${c.id}`} dir="auto">
+                {c.title} : {t('gradebook.publish.toGrade', { count: c.to_grade ?? 0 })}
+              </li>
+            ))}
+          </ul>
+          <Checkbox testId="gradebook-publish-confirm" label={t('gradebook.publish.confirmUngraded')} checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+        </div>
+      )}
       {publish.isError && <FormError testId="gradebook-publish-error" message={t(errorMessageKey(publish.error, GRADEBOOK_ERRORS))} />}
       <div data-testid="gradebook-publish-actions" className="flex justify-end gap-2">
         <Button testId="gradebook-publish-cancel" variant="ghost" disabled={publish.isPending} onClick={onDone}>
           {t('common.cancel')}
         </Button>
-        <Button testId="gradebook-publish-submit" type="submit" disabled={ids.length === 0} loading={publish.isPending}>
+        <Button testId="gradebook-publish-submit" type="submit" disabled={ids.length === 0 || blocked} loading={publish.isPending}>
           {t('gradebook.publish.submit', { count: ids.length })}
         </Button>
       </div>

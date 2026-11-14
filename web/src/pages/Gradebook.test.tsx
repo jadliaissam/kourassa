@@ -29,7 +29,7 @@ interface Override {
  * given per student) and the manual columns; the final is the mean of the
  * counted cells. `missing` students have no quiz score after its close.
  */
-function backend({ students = 3, archived = false, quiz = {} as Record<string, number>, missing = [] as string[], groups = false } = {}) {
+function backend({ students = 3, archived = false, quiz = {} as Record<string, number>, missing = [] as string[], groups = false, toGrade = [] as string[] } = {}) {
   const names = Array.from({ length: students }, (_, i) => ({ member_id: `m${i + 1}`, name: `Étudiant ${String(i + 1).padStart(2, '0')}`, group_ids: groups && i % 2 === 0 ? ['g-td1'] : [] }))
   let columns: Omit<BookColumn, 'graded' | 'mean'>[] = [
     { id: 'q1', kind: 'quiz', title: 'Quiz 1', category_id: 'cat', replaces_id: null, max_points: 10, state: 'closed', closes_at: '2026-11-01T10:00:00Z', published_at: null },
@@ -46,6 +46,8 @@ function backend({ students = 3, archived = false, quiz = {} as Record<string, n
       if (g !== undefined) out = { status: 'graded', value: (g / c.max_points) * 20, points: g }
     } else if (quiz[m] !== undefined) out = { status: 'graded', value: quiz[m] }
     else if (missing.includes(m)) out = { status: 'missing', value: 0 }
+    // Handed in and not graded (`member:column`): pending, marked.
+    if (out.status === 'pending' && toGrade.includes(key)) out = { ...out, to_grade: true }
     const o = overrides.get(key)
     if (!o) return out
     const raw = out.status === 'pending' ? {} : { raw: out.value ?? 0 }
@@ -68,7 +70,8 @@ function backend({ students = 3, archived = false, quiz = {} as Record<string, n
   }
   const col = (c: (typeof columns)[number]): BookColumn => {
     const values = names.map((s) => cell(c, s.member_id)).filter((x) => x.status === 'graded')
-    return { ...c, graded: values.length, mean: values.length ? values.reduce((sum, x) => sum + (x.value ?? 0), 0) / values.length : null }
+    const waiting = names.filter((s) => cell(c, s.member_id).to_grade).length
+    return { ...c, graded: values.length, mean: values.length ? values.reduce((sum, x) => sum + (x.value ?? 0), 0) / values.length : null, to_grade: waiting }
   }
   const book = (): Gradebook => ({
     rules: RULES,
@@ -101,7 +104,8 @@ function backend({ students = 3, archived = false, quiz = {} as Record<string, n
         return json(201, book())
       },
       'POST /app/classes/k/gradebook/publish': (init) => {
-        const b = JSON.parse(String(init!.body)) as { all?: boolean; assessment_ids?: string[] }
+        const b = JSON.parse(String(init!.body)) as { all?: boolean; assessment_ids?: string[]; confirm_ungraded?: boolean }
+        if (!b.confirm_ungraded && columns.some((c) => c.published_at === null && (b.all || b.assessment_ids!.includes(c.id)) && (col(c).to_grade ?? 0) > 0)) return apiError(409, 'ungraded_work')
         const before = columns.filter((c) => c.published_at === null).length
         columns = columns.map((c) => (c.published_at === null && (b.all || b.assessment_ids!.includes(c.id)) ? { ...c, published_at: '2026-11-12T10:00:00Z' } : c))
         const published = before - columns.filter((c) => c.published_at === null).length
@@ -499,6 +503,35 @@ test('a rattrapage column follows its exam; a rattrapage grade changes what the 
   fireEvent.click(await screen.findByTestId('gradebook-column-delete'))
   fireEvent.click(await screen.findByTestId('gradebook-column-delete-confirm-submit'))
   expect(await screen.findByTestId('gradebook-column-delete-confirm-error')).toHaveTextContent('supprimez-le d’abord')
+})
+
+test('work handed in and not graded is marked, and publishing it is confirmed', async () => {
+  const { sent } = backend({ quiz: { m1: 12 }, toGrade: ['m2:x1', 'm3:x1'] })
+  renderApp('/workspace/org-a/classes/k?tab=grades')
+  // The grid marks the cells that wait for a grade; the others are plain.
+  const waiting = await screen.findByTestId(cellId('m2', 'x1'))
+  expect(waiting).toHaveAttribute('data-to-grade', 'true')
+  expect(screen.getByTestId(`${cellId('m2', 'x1')}-to-grade`)).toHaveTextContent('À noter')
+  expect(waiting).toHaveAccessibleName(/rendu, à noter/)
+  expect(screen.getByTestId(cellId('m1', 'x1'))).not.toHaveAttribute('data-to-grade')
+  expect(screen.queryByTestId(`${cellId('m1', 'x1')}-to-grade`)).not.toBeInTheDocument()
+
+  fireEvent.click(screen.getByTestId('gradebook-publish'))
+  // Both drafts ticked: the column with work to grade is named, and the publication waits for the confirmation.
+  expect(await screen.findByTestId('gradebook-publish-ungraded-note')).toHaveTextContent('ne comptent ni dans la moyenne ni dans la note finale')
+  expect(screen.getByTestId('gradebook-publish-ungraded-x1')).toHaveTextContent('Examen écrit : 2 travaux à noter')
+  expect(screen.queryByTestId('gradebook-publish-ungraded-q1')).not.toBeInTheDocument()
+  expect(screen.getByTestId('gradebook-publish-submit')).toBeDisabled()
+  // Without that column, nothing to confirm.
+  fireEvent.click(screen.getByTestId('gradebook-publish-column-x1'))
+  expect(screen.queryByTestId('gradebook-publish-ungraded')).not.toBeInTheDocument()
+  expect(screen.getByTestId('gradebook-publish-submit')).toBeEnabled()
+  fireEvent.click(screen.getByTestId('gradebook-publish-column-x1'))
+  expect(screen.getByTestId('gradebook-publish-submit')).toBeDisabled()
+  fireEvent.click(screen.getByTestId('gradebook-publish-confirm'))
+  fireEvent.click(screen.getByTestId('gradebook-publish-submit'))
+  await waitFor(() => expect(screen.getByTestId('gradebook-col-x1-published')).toHaveTextContent('Publiée'))
+  expect(sent('POST', /\/publish$/)[0]!.body).toEqual({ assessment_ids: ['q1', 'x1'], confirm_ungraded: true })
 })
 
 test('grades are a draft until published: one column, then the rest', async () => {
