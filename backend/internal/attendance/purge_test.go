@@ -168,6 +168,9 @@ func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uui
 	sf, sk := f.putObject(t, store, files.PurposeAssignmentSubmission, "devoir-"+tag+".pdf")
 	if _, err := f.owner.Exec(ctx, `WITH c AS (INSERT INTO assessments (id, org_id, class_id, kind, title, max_points, closes_at) VALUES (gen_random_uuid(), $2, $1, 'manual', 'Devoir', 20, now() + interval '1 day') RETURNING id),
 		a AS (INSERT INTO assignments (assessment_id, org_id, class_id, state) SELECT c.id, $2, $1, 'open' FROM c RETURNING assessment_id),
+		-- Its feedback (M5-T04a): a comment and rubric scores.
+		fb AS (INSERT INTO assignment_feedback (assessment_id, member_id, org_id, class_id, comment, rubric_scores, updated_by)
+		  SELECT a.assessment_id, $3, $2, $1, 'Bien', '{"criteria": [{"comment": "Clair"}]}', gen_random_uuid() FROM a),
 		s AS (INSERT INTO assignment_submissions (id, org_id, class_id, assessment_id, member_id, rev, text_md) SELECT gen_random_uuid(), $2, $1, a.assessment_id, $3, 1, 'devoir' FROM a RETURNING id),
 		r AS (INSERT INTO assignment_revisions (id, org_id, class_id, submission_id, rev, text_md) SELECT gen_random_uuid(), $2, $1, s.id, 1, 'devoir' FROM s RETURNING id)
 		INSERT INTO assignment_revision_files (revision_id, file_id, org_id, class_id, position) SELECT r.id, $4, $2, $1, 0 FROM r`, class, w.A.Org.ID, aminaID, sf); err != nil {
@@ -242,7 +245,7 @@ func TestClassPurge(t *testing.T) {
 	before := census(class)
 	for _, tb := range []string{"classes", "class_members", "attendance_sessions", "attendance_records", "absence_justifications", "participation_marks",
 		"member_notes", "roster_imports", "roster_entries", "assessments", "attempts", "attempt_questions", "attempt_answers", "grades", "grade_overrides", "grade_categories",
-		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "events"} {
+		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "assignment_feedback", "events"} {
 		if before[tb] == 0 {
 			t.Errorf("the class holds no %s: the test proves nothing there", tb)
 		}
