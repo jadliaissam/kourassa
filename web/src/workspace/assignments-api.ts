@@ -51,6 +51,8 @@ export interface SubmissionRow {
   submission_id: string | null
   rev: number | null
   submitted_at: string | null
+  /** The student's extension (M5-T02c), past or not; null: none. */
+  extension_until: string | null
 }
 
 export interface SubmissionDetail {
@@ -115,6 +117,20 @@ export async function deleteAssignment(qc: QueryClient, classId: string, id: str
   void qc.invalidateQueries({ queryKey: gradebookKey(classId) })
 }
 
+/**
+ * Extends the assignment for one student until a date (M5-T02c: the org's
+ * wall clock, YYYY-MM-DDTHH:MM; null removes it). The list says so; the
+ * gradebook holds that student's empty cell back until then.
+ */
+export async function setAssignmentExtension(qc: QueryClient, classId: string, id: string, memberId: string, until: string | null) {
+  const path = `${root(classId)}/${encodeURIComponent(id)}/extensions/${encodeURIComponent(memberId)}`
+  type Answer = { extension: { member_id: string; until: string } | null }
+  const { extension } = until === null ? await api.delete<Answer>(path) : await api.put<Answer>(path, { until })
+  qc.setQueryData<SubmissionRow[]>(submissionsQuery(classId, id).queryKey, (rows) => rows?.map((r) => (r.member_id === memberId ? { ...r, extension_until: extension?.until ?? null } : r)))
+  void qc.invalidateQueries({ queryKey: gradebookKey(classId) })
+  return extension
+}
+
 export const ASSIGNMENT_TITLE_MAX = 200
 export const ASSIGNMENT_BODY_MAX = 100000
 
@@ -127,6 +143,8 @@ export const ASSIGNMENT_ERRORS: Partial<Record<string, MessageKey>> = {
   too_many: 'assignments.error.tooMany',
   grades_above_max: 'assignments.error.gradesAboveMax',
   has_submissions: 'assignments.error.hasSubmissions',
+  invalid_until: 'assignments.error.until',
+  assignment_draft: 'assignments.error.draft',
   not_found: 'assignments.error.gone',
   class_read_only: 'class.error.readOnly',
 }

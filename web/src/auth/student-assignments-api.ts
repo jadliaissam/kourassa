@@ -5,6 +5,7 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api, isApiError } from '../api/client'
 import { uploadFile } from '../api/files'
 import type { MessageKey } from '../i18n/messages'
+import { events } from '../realtime/registry'
 
 export interface MySubmittedFile {
   id: string
@@ -30,6 +31,14 @@ export interface MyAssignment {
   closes_at: string | null
   body_md: string
   submission: MySubmission | null
+  /** The student's own extension (M5-T02c) while it runs past the due date: they save until then. */
+  extension_until?: string | null
+}
+
+/** When the assignment ends for the student: its due date, or their extension when later. */
+export function endsAt(a: Pick<MyAssignment, 'closes_at' | 'extension_until'>): string | null {
+  if (a.closes_at === null) return null
+  return a.extension_until && Date.parse(a.extension_until) > Date.parse(a.closes_at) ? a.extension_until : a.closes_at
 }
 
 export const myAssignmentsKey = (classId: string) => ['me', 'assignments', classId] as const
@@ -40,6 +49,15 @@ export const myAssignmentsQuery = (classId: string) =>
     queryFn: async ({ signal }) =>
       (await api.get<{ assignments: MyAssignment[]; server_time: string }>(`/app/me/classes/${encodeURIComponent(classId)}/assignments`, { signal })).assignments,
   })
+
+// Live (M5-T02c): the professor extended an assignment for the student (or
+// removed it): a stored event on their user: topic ({class_id,
+// assignment_id, until}); the class's assignments are read again.
+const offExtension = events.on('assignment.extension', (event, queryClient) => {
+  const e = event.data as { class_id?: string } | undefined
+  void queryClient.invalidateQueries({ queryKey: e?.class_id ? myAssignmentsKey(e.class_id) : ['me', 'assignments'] })
+})
+import.meta.hot?.dispose(offExtension)
 
 /** A file and a submission's limits (the server's). */
 export const SUBMISSION_FILES_MAX = 5

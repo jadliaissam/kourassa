@@ -9,6 +9,7 @@ import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import {
   changedSubmission,
+  endsAt,
   saveSubmission,
   SUBMISSION_ERRORS,
   SUBMISSION_FILE_BYTES,
@@ -53,9 +54,11 @@ function Item({ classId, a, open, onToggle, readOnly }: { classId: string; a: My
   const { t } = useI18n()
   const fmt = useFormat()
   const id = `student-assignment-${a.id}`
-  // Re-rendered at the due date: the form closes on time.
-  const now = useNow([a.closes_at])
-  const closed = a.closes_at !== null && Date.parse(a.closes_at) <= now
+  // Re-rendered at the due date, or at the end of the student's extension (M5-T02c): the form closes on time.
+  const end = endsAt(a)
+  const now = useNow([end])
+  const closed = end !== null && Date.parse(end) <= now
+  const extended = !closed && end !== null && end !== a.closes_at
   return (
     <li data-testid={id} className="flex flex-col gap-3 px-4 py-3">
       <button data-testid={`${id}-toggle`} type="button" aria-expanded={open} onClick={onToggle} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-start">
@@ -77,6 +80,11 @@ function Item({ classId, a, open, onToggle, readOnly }: { classId: string; a: My
           </span>
         )}
       </button>
+      {extended && (
+        <p data-testid={`${id}-extension`} className="rounded-lg bg-success-subtle px-3 py-2 text-sm text-success-fg">
+          {t('assignments.extension.notice', { date: fmt.dateTime(end, 'short') })}
+        </p>
+      )}
       {open && (
         <>
           {a.body_md !== '' && (

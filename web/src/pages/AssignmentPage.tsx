@@ -4,7 +4,7 @@
 // students with their submission, each opening its revisions and files.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
-import { lazy, Suspense, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useMemo, useState, type FormEvent } from 'react'
 import { BackLink, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
@@ -16,9 +16,12 @@ import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
 import { Input } from '../ui/Input'
+import { Modal } from '../ui/Modal'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
+import { useNow } from '../ui/useNow'
+import { cn } from '../ui/cn'
 import {
   ASSIGNMENT_BODY_MAX,
   ASSIGNMENT_ERRORS,
@@ -26,10 +29,12 @@ import {
   assignmentQuery,
   deleteAssignment,
   openAssignment,
+  setAssignmentExtension,
   submissionQuery,
   submissionsQuery,
   updateAssignment,
   type Assignment,
+  type SubmissionRow,
 } from '../workspace/assignments-api'
 import { wallClock } from '../workspace/attendance-api'
 import { classQuery } from '../workspace/classes-api'
@@ -168,6 +173,11 @@ function Submissions({ classId, a, readOnly }: { classId: string; a: Assignment;
   const col = book.data ? book.data.columns.findIndex((c) => c.id === a.id) : -1
   const cellOf = (memberId: string) => (col < 0 ? undefined : book.data?.students.find((s) => s.member_id === memberId)?.cells[col])
   const [open, setOpen] = useState<string | null>(null)
+  // The student whose extension (M5-T02c) is being set, in the dialog.
+  const [extending, setExtending] = useState<string | null>(null)
+  const extendRow = extending === null ? undefined : list.data?.find((s) => s.member_id === extending)
+  // Re-rendered when a running extension ends, so its row says so on time.
+  const now = useNow(useMemo(() => (list.data ?? []).map((s) => s.extension_until), [list.data]))
   return (
     <section data-testid="assignment-submissions" aria-labelledby="assignment-submissions-title" className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
       <h2 id="assignment-submissions-title" data-testid="assignment-submissions-title" className="font-semibold">
@@ -201,6 +211,7 @@ function Submissions({ classId, a, readOnly }: { classId: string; a: Assignment;
                       {t('assignments.notSubmitted')}
                     </span>
                   )}
+                  <ExtensionControl id={id} row={s} now={now} onExtend={readOnly || a.state !== 'open' ? null : () => setExtending(s.member_id)} />
                 </div>
                 {s.submission_id && open === s.submission_id && <Revisions classId={classId} assignmentId={a.id} sid={s.submission_id} />}
               </li>
@@ -208,7 +219,94 @@ function Submissions({ classId, a, readOnly }: { classId: string; a: Assignment;
           })}
         </ul>
       )}
+      {extendRow && <ExtensionDialog key={extendRow.member_id} classId={classId} a={a} row={extendRow} now={now} onClose={() => setExtending(null)} />}
     </section>
+  )
+}
+
+/** An extension (M5-T02c) still running at now. */
+const stillRunning = (until: string | null, now: number) => until !== null && Date.parse(until) > now
+
+/** A student's extension in the list: the button that sets it (onExtend null: read only, shown when there is one). */
+function ExtensionControl({ id, row, now, onExtend }: { id: string; row: SubmissionRow; now: number; onExtend: (() => void) | null }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const running = stillRunning(row.extension_until, now)
+  const until = row.extension_until ? t(running ? 'assignments.extension.until' : 'assignments.extension.expired', { date: fmt.dateTime(row.extension_until, 'short') }) : null
+  if (!onExtend) {
+    return until ? (
+      <span data-testid={`${id}-extension-text`} className={cn('text-xs', running ? 'text-success-fg' : 'text-fg-muted')}>
+        {until}
+      </span>
+    ) : null
+  }
+  return (
+    <button
+      type="button"
+      data-testid={`${id}-extension`}
+      aria-label={t('assignments.extension.label', { name: row.name }) + (until ? ` · ${until}` : '')}
+      className={cn('text-xs hover:underline', running ? 'text-success-fg' : 'text-accent')}
+      onClick={onExtend}
+    >
+      {until ?? t('assignments.extension.grant')}
+    </button>
+  )
+}
+
+/**
+ * Extends the assignment for one student until a date (M5-T02c): the org's
+ * wall clock, after the due date. Only that student submits until then;
+ * their empty cell of the gradebook waits.
+ */
+function ExtensionDialog({ classId, a, row, now, onClose }: { classId: string; a: Assignment; row: SubmissionRow; now: number; onClose: () => void }) {
+  const { t } = useI18n()
+  const tz = useTimeZone()
+  const qc = useQueryClient()
+  // A running extension's date; otherwise a day after the due date, or after now once it has passed.
+  const [until, setUntil] = useState(() =>
+    wallClock(stillRunning(row.extension_until, now) ? row.extension_until! : new Date(Math.max(now, a.closes_at ? Date.parse(a.closes_at) : now) + 24 * 3600_000), tz),
+  )
+  const save = useMutation({
+    mutationFn: (v: string | null) => setAssignmentExtension(qc, classId, a.id, row.member_id, v),
+    onSuccess: onClose,
+  })
+  const id = 'assignment-extension'
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (until !== '' && !save.isPending) save.mutate(until)
+  }
+  return (
+    <Modal
+      testId={id}
+      open
+      onClose={onClose}
+      busy={save.isPending}
+      title={t('assignments.extension.title', { name: row.name })}
+      closeLabel={t('common.close')}
+      footer={
+        <>
+          {row.extension_until && (
+            <Button testId={`${id}-remove`} variant="ghost" loading={save.isPending && save.variables === null} disabled={save.isPending} onClick={() => save.mutate(null)}>
+              {t('assignments.extension.remove')}
+            </Button>
+          )}
+          <Button testId={`${id}-cancel`} variant="ghost" disabled={save.isPending} onClick={onClose}>
+            {t('common.cancel')}
+          </Button>
+          <Button testId={`${id}-submit`} type="submit" form={`${id}-form`} disabled={until === '' || save.isPending} loading={save.isPending && save.variables !== null}>
+            {t('assignments.extension.save')}
+          </Button>
+        </>
+      }
+    >
+      <form id={`${id}-form`} data-testid={`${id}-form`} noValidate onSubmit={submit} className="flex flex-col gap-3">
+        <p data-testid={`${id}-hint`} className="text-sm text-fg-muted">
+          {t('assignments.extension.hint')}
+        </p>
+        <Input testId={`${id}-until`} type="datetime-local" label={t('assignments.extension.field')} hint={t('assignments.extension.fieldHint')} value={until} onChange={(e) => setUntil(e.target.value)} />
+        {save.isError && <FormError testId={`${id}-error`} message={t(errorMessageKey(save.error, ASSIGNMENT_ERRORS))} />}
+      </form>
+    </Modal>
   )
 }
 
