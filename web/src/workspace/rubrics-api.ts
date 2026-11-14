@@ -168,7 +168,7 @@ export interface AttachedRubric {
   source_rev: number
   title: string
   description: string
-  criteria: (RubricCriterion & { id: string; levels: (RubricLevel & { id: string })[] })[]
+  criteria: (Omit<RubricCriterion, 'id' | 'levels'> & { id: string; levels: (RubricLevel & { id: string })[] })[]
   total_points: number
   attached_at: string
   source: RubricSource

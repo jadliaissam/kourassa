@@ -395,6 +395,17 @@ const workspaceAssignmentRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/AssignmentPage'), 'AssignmentPage'),
 })
 
+// An assignment's speed grader (M5-T04b): the student shown and the "to grade only" filter in the URL, so a reload keeps the place.
+const workspaceAssignmentGraderRoute = createRoute({
+  getParentRoute: () => workspaceOrgRoute,
+  path: 'classes/$classId/assignments/$assignmentId/grade',
+  validateSearch: (search: Record<string, unknown>): { student?: string; ungraded?: true } => ({
+    student: typeof search.student === 'string' && search.student ? search.student : undefined,
+    ungraded: search.ungraded === true || search.ungraded === 'true' || search.ungraded === 1 ? true : undefined,
+  }),
+  component: lazyRouteComponent(() => import('./pages/AssignmentGrader'), 'AssignmentGraderPage'),
+})
+
 // A quiz's builder (M3-T05).
 const workspaceQuizRoute = createRoute({
   getParentRoute: () => workspaceOrgRoute,
@@ -574,6 +585,7 @@ const routeTree = rootRoute.addChildren([
       workspaceLabRoute,
       workspaceQuizRoute,
       workspaceAssignmentRoute,
+      workspaceAssignmentGraderRoute,
       workspaceAttemptReviewRoute,
       workspaceProjectorRoute,
       workspaceLiveRoute,
