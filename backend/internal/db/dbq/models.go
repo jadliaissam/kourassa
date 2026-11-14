@@ -126,6 +126,17 @@ type Assignment struct {
 	UpdatedAt    time.Time
 }
 
+type AssignmentExtension struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	Until        time.Time
+	GrantedBy    uuid.UUID
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
 type AssignmentRevision struct {
 	ID           uuid.UUID
 	OrgID        uuid.UUID

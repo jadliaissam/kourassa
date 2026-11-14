@@ -330,3 +330,9 @@ SELECT state FROM assignments WHERE assessment_id = @assessment_id AND org_id = 
 SELECT x.assessment_id, x.member_id FROM assignment_submissions x
 JOIN assessments a ON a.id = x.assessment_id AND a.org_id = x.org_id
 WHERE a.class_id = @class_id AND a.org_id = @org_id;
+
+-- The students' extensions of the class's assignments (M5-T02c): until
+-- then an empty cell is not missing.
+-- name: GradebookAssignmentExtensions :many
+SELECT assessment_id, member_id, until FROM assignment_extensions
+WHERE class_id = @class_id AND org_id = @org_id;

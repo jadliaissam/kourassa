@@ -45,11 +45,14 @@ WHERE a.id = @id AND a.class_id = @class_id AND a.org_id = @org_id AND s.assessm
 -- member of, once their opening has passed, with their own submission.
 -- name: MyAssignments :many
 SELECT a.id, a.title, a.max_points::float8 AS max_points, a.closes_at, s.opens_at, s.body_md,
-       x.id AS submission_id, x.rev, x.updated_at AS submitted_at
+       x.id AS submission_id, x.rev, x.updated_at AS submitted_at, e.until AS extension_until
 FROM assignments s
 JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
 JOIN class_members m ON m.class_id = s.class_id AND m.org_id = s.org_id AND m.account_id = @account_id AND m.status = 'active'
 LEFT JOIN assignment_submissions x ON x.assessment_id = s.assessment_id AND x.member_id = m.id AND x.org_id = s.org_id
+-- The student's extension (M5-T02c) while it runs past the due date.
+LEFT JOIN assignment_extensions e ON e.assessment_id = s.assessment_id AND e.member_id = m.id AND e.org_id = s.org_id
+  AND e.until > @now::timestamptz AND e.until > a.closes_at
 WHERE s.class_id = @class_id AND s.org_id = @org_id AND s.state = 'open' AND (s.opens_at IS NULL OR s.opens_at <= @now::timestamptz)
 ORDER BY a.closes_at NULLS LAST, a.created_at, a.id
 LIMIT 200;
@@ -99,10 +102,11 @@ ORDER BY rf.position;
 -- The professor's list: each active student of the class with their
 -- submission (none: null), by name.
 -- name: AssignmentSubmissions :many
-SELECT m.id AS member_id, acc.display_name, x.id AS submission_id, x.rev, x.updated_at
+SELECT m.id AS member_id, acc.display_name, x.id AS submission_id, x.rev, x.updated_at, e.until AS extension_until
 FROM class_members m
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
 LEFT JOIN assignment_submissions x ON x.assessment_id = @assessment_id AND x.member_id = m.id AND x.org_id = m.org_id
+LEFT JOIN assignment_extensions e ON e.assessment_id = @assessment_id AND e.member_id = m.id AND e.org_id = m.org_id
 WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
 ORDER BY lower(acc.display_name), m.id
 LIMIT 2000;
@@ -134,3 +138,36 @@ SELECT EXISTS (
 
 -- name: MyAssignmentSubmissionID :one
 SELECT id FROM assignment_submissions WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id;
+
+-- Per-student extensions (M5-T02c). The class and the assignment are locked
+-- by the caller (a save holds the assignment shared: it reads the extension
+-- before or after a change).
+
+-- An active student of the class, with their account and whether they are
+-- told (an account not disabled).
+-- name: AssignmentExtensionMember :one
+SELECT m.account_id, (acc.status <> 'disabled')::boolean AS notify
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE m.id = @member_id AND m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active';
+
+-- A member's extension, with their account and whether they are told (an
+-- active member of an account not disabled).
+-- name: GetAssignmentExtension :one
+SELECT e.until, m.account_id, (m.status = 'active' AND acc.status <> 'disabled')::boolean AS notify
+FROM assignment_extensions e
+JOIN class_members m ON m.id = e.member_id AND m.org_id = e.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+WHERE e.assessment_id = @assessment_id AND e.member_id = @member_id AND e.class_id = @class_id AND e.org_id = @org_id;
+
+-- The save's check: the student's extension of the assignment.
+-- name: MyAssignmentExtension :one
+SELECT until FROM assignment_extensions WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id;
+
+-- name: SetAssignmentExtension :exec
+INSERT INTO assignment_extensions (assessment_id, member_id, org_id, class_id, until, granted_by)
+VALUES (@assessment_id, @member_id, @org_id, @class_id, @until, @granted_by)
+ON CONFLICT (assessment_id, member_id) DO UPDATE SET until = EXCLUDED.until, granted_by = EXCLUDED.granted_by, updated_at = now();
+
+-- name: DeleteAssignmentExtension :execrows
+DELETE FROM assignment_extensions WHERE assessment_id = @assessment_id AND member_id = @member_id AND class_id = @class_id AND org_id = @org_id;
