@@ -3,7 +3,7 @@
 // category averages and the final grade computed by the server. Manual
 // columns take typed grades; any cell takes an override with its reason.
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
-import { api } from '../api/client'
+import { api, isApiError } from '../api/client'
 import type { MessageKey } from '../i18n/messages'
 import { gradebookKey, type GradingRules } from './grading-api'
 import { numberOf } from './questions-api'
@@ -22,6 +22,8 @@ export interface BookCell {
   reason?: string
   /** On a column that has a rattrapage, for a student with a rattrapage grade: what the cell counts for instead of `value` (the class's rule applied to the two), on 20. */
   counts?: number
+  /** A pending cell whose work is handed in and waits for the professor's grade (a submitted assignment, an essay or code answer): left out of the averages until graded. */
+  to_grade?: boolean
 }
 
 export interface BookColumn {
@@ -43,6 +45,8 @@ export interface BookColumn {
   /** The graded cells of the class, and their mean on 20. */
   graded: number
   mean: number | null
+  /** The cells of the class waiting for a grade (`to_grade`). */
+  to_grade?: number
 }
 
 export interface BookCategory {
@@ -119,8 +123,15 @@ export const updateColumn = async (qc: QueryClient, classId: string, id: string,
  * something to see is told once). Answers how many columns it published and
  * how many students it told.
  */
-export async function publishGrades(qc: QueryClient, classId: string, ids: string[]) {
-  const res = await api.post<Gradebook & { published: number; notified: number }>(`${root(classId)}/publish`, { assessment_ids: ids })
+export async function publishGrades(qc: QueryClient, classId: string, ids: string[], confirmUngraded = false) {
+  let res: Gradebook & { published: number; notified: number }
+  try {
+    res = await api.post<Gradebook & { published: number; notified: number }>(`${root(classId)}/publish`, { assessment_ids: ids, ...(confirmUngraded ? { confirm_ungraded: true } : {}) })
+  } catch (err) {
+    // Work was handed in since the gradebook was read: read again, so the dialog says which columns wait.
+    if (isApiError(err) && err.code === 'ungraded_work') await qc.invalidateQueries({ queryKey: gradebookKey(classId) })
+    throw err
+  }
   const { published, notified, ...book } = res
   store(qc, classId, book)
   readLabs(qc, classId)
@@ -219,6 +230,7 @@ export const GRADEBOOK_ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_override: 'gradebook.error.value',
   grades_above_max: 'gradebook.error.gradesAboveMax',
   invalid_columns: 'gradebook.error.gone',
+  ungraded_work: 'gradebook.error.ungradedWork',
   invalid_replaces: 'gradebook.error.replaces',
   invalid_rattrapage: 'gradebook.error.replaces',
   rattrapage_exists: 'gradebook.error.rattrapageExists',

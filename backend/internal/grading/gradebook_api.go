@@ -104,7 +104,7 @@ func LoadBook(ctx context.Context, q *dbq.Queries, c dbq.Class, now time.Time) (
 			}
 			on20[i] = On20(a.Scores[i], total)
 		}
-		f.Attempts[CellKey{a.AssessmentID, a.MemberID}] = Attempts{On20: on20, Unfinished: a.Unfinished}
+		f.Attempts[CellKey{a.AssessmentID, a.MemberID}] = Attempts{On20: on20, Unfinished: a.Unfinished, Grading: a.Grading}
 	}
 	for _, e := range extensions {
 		f.Extensions[CellKey{e.AssessmentID, e.MemberID}] = time.Duration(e.ExtensionS) * time.Second

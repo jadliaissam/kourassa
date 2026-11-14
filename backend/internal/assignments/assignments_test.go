@@ -380,8 +380,54 @@ func TestAssignments(t *testing.T) {
 			}
 		}
 	}
+	// Publishing while a submission waits for its grade (M5-T02d): refused
+	// until confirmed; the column says how many wait.
+	publish := func(body string) *httptest.ResponseRecorder {
+		return f.do("POST", "/app/classes/"+class.String()+"/gradebook/publish", body, w.ProfA)
+	}
+	published := func() (at *time.Time) {
+		if err := f.owner.QueryRow(context.Background(), `SELECT grades_published_at FROM assessments WHERE id = $1`, d.ID).Scan(&at); err != nil {
+			t.Fatal(err)
+		}
+		return at
+	}
+	for _, body := range []string{`{"all":true}`, fmt.Sprintf(`{"assessment_ids":[%q]}`, d.ID), `{"all":true,"confirm_ungraded":false}`} {
+		if rec := publish(body); rec.Code != http.StatusConflict || errCode(rec) != "ungraded_work" {
+			t.Errorf("publish %s with a submission to grade: %d %s", body, rec.Code, rec.Body)
+		}
+	}
+	if published() != nil {
+		t.Fatal("a refused publish published")
+	}
+	var pv grading.PublishView
+	if rec := publish(`{"all":true,"confirm_ungraded":true}`); rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &pv) != nil || published() == nil {
+		t.Fatalf("confirmed publish: %d %s", rec.Code, rec.Body)
+	}
+	for j, c := range pv.Columns {
+		if c.ID != d.ID {
+			continue
+		}
+		if c.ToGrade != 1 {
+			t.Errorf("column to grade: %d, want 1", c.ToGrade)
+		}
+		for _, s := range pv.Students {
+			if s.Cells[j].ToGrade != (s.MemberID == member) {
+				t.Errorf("cell of %s to grade: %v", s.MemberID, s.Cells[j].ToGrade)
+			}
+		}
+	}
+	if rec := f.do("POST", "/app/classes/"+class.String()+"/gradebook/unpublish", fmt.Sprintf(`{"assessment_ids":[%q]}`, d.ID), w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("unpublish: %d %s", rec.Code, rec.Body)
+	}
 	if rec := f.do("PUT", "/app/classes/"+class.String()+"/gradebook/columns/"+d.ID.String()+"/grades/"+member.String(), `{"value":15}`, w.ProfA); rec.Code != http.StatusOK {
 		t.Fatalf("grade: %d %s", rec.Code, rec.Body)
+	}
+	// Graded: nothing waits, a publish needs no confirmation.
+	if rec := publish(fmt.Sprintf(`{"assessment_ids":[%q]}`, d.ID)); rec.Code != http.StatusOK {
+		t.Errorf("publish once graded: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("POST", "/app/classes/"+class.String()+"/gradebook/unpublish", fmt.Sprintf(`{"assessment_ids":[%q]}`, d.ID), w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("unpublish: %d %s", rec.Code, rec.Body)
 	}
 	if got := cells(); got[member.String()] != "graded" {
 		t.Errorf("graded: %v", got)

@@ -458,7 +458,9 @@ const gradebookAttempts = `-- name: GradebookAttempts :many
 SELECT t.member_id, t.assessment_id,
        coalesce(array_agg(coalesce(t.score, 0)::float8 ORDER BY t.attempt_no) FILTER (WHERE t.state = 'scored'), '{}')::float8[] AS scores,
        coalesce(array_agg(p.total ORDER BY t.attempt_no) FILTER (WHERE t.state = 'scored'), '{}')::float8[] AS totals,
-       coalesce(bool_or(t.state <> 'scored'), false)::boolean AS unfinished
+       coalesce(bool_or(t.state <> 'scored'), false)::boolean AS unfinished,
+       -- Submitted, waiting for the professor's grade of an essay or code answer (M5-T01b).
+       coalesce(bool_or(t.state = 'grading'), false)::boolean AS grading
 FROM assessments a
 JOIN attempts t ON t.assessment_id = a.id AND t.org_id = a.org_id
 JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id AND m.status = 'active'
@@ -480,6 +482,7 @@ type GradebookAttemptsRow struct {
 	Scores       []float64
 	Totals       []float64
 	Unfinished   bool
+	Grading      bool
 }
 
 // One row per student and published quiz with an attempt: the scored
@@ -501,6 +504,7 @@ func (q *Queries) GradebookAttempts(ctx context.Context, arg GradebookAttemptsPa
 			&i.Scores,
 			&i.Totals,
 			&i.Unfinished,
+			&i.Grading,
 		); err != nil {
 			return nil, err
 		}

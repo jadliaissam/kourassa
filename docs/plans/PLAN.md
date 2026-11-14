@@ -1447,3 +1447,4 @@ Accepted-risk register adds: (7) self-run SMTP deliverability for invites to uni
   - **Backups** (M0-T22): kept, deferred as is until G5.
   - **Apogee CSV export** (M3-T18): dropped from the plan.
 - Updated: `ROADMAP.md` (§1 roles, §4 milestone table and the revision note, §4b M6/M7, M3-T18), `STATUS.md`, `CONTEXT-PROMPT.md`.
+- **User** (2026-11-14, on a note that a submitted, never graded assignment drops from the final unseen): "fix it". **Decision (M5-T02d):** work handed in and not graded is marked in the gradebook's grid, and publishing its column asks for a confirmation (`409 ungraded_work` without it); M5-T02c (extensions) parked on its branch meanwhile.

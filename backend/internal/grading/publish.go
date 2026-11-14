@@ -12,6 +12,7 @@ import (
 	"context"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -170,6 +171,8 @@ func (s *Service) publishRoute(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		AssessmentIDs []uuid.UUID `json:"assessment_ids"`
 		All           bool        `json:"all"`
+		// ConfirmUngraded: publish although work waits for a grade.
+		ConfirmUngraded bool `json:"confirm_ungraded"`
 	}
 	if err := httpx.DecodeJSON(w, r, &in); err != nil {
 		return err
@@ -207,6 +210,19 @@ func (s *Service) publishRoute(w http.ResponseWriter, r *http.Request) error {
 			}
 		}
 		now := s.now()
+		if !in.ConfirmUngraded && len(ids) > 0 {
+			// Work handed in and not graded is left out of the students'
+			// averages: the professor says so before it is published.
+			book, err := LoadBook(ctx, q, c, now)
+			if err != nil {
+				return err
+			}
+			for _, col := range book.Columns {
+				if col.ToGrade > 0 && col.PublishedAt == nil && slices.Contains(ids, col.ID) {
+					return httpx.Conflict("ungraded_work", "work waits for a grade in these columns: grade it, or confirm with confirm_ungraded")
+				}
+			}
+		}
 		var done Published
 		if len(ids) > 0 {
 			if done, err = s.publish(ctx, tx, c, ids, &a, now); err != nil {
