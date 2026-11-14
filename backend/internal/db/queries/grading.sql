@@ -320,3 +320,11 @@ SELECT EXISTS (SELECT 1 FROM assignment_submissions WHERE assessment_id = @asses
 -- the student saves in flight (they share it); no row for another column.
 -- name: LockAssignmentOfColumn :one
 SELECT state FROM assignments WHERE assessment_id = @assessment_id AND org_id = @org_id FOR UPDATE;
+
+-- The cells of assignments' columns whose student submitted (M5-T02b): an
+-- empty one waits for its grade (pending), it is not missing.
+-- name: GradebookSubmissions :many
+-- Through the class's columns (their index, then the submissions' unique one).
+SELECT x.assessment_id, x.member_id FROM assignment_submissions x
+JOIN assessments a ON a.id = x.assessment_id AND a.org_id = x.org_id
+WHERE a.class_id = @class_id AND a.org_id = @org_id;

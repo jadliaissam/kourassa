@@ -204,7 +204,7 @@ func TestAssignments(t *testing.T) {
 	f := newFixture(t)
 	w := f.w
 	ctx := context.Background()
-	class, _ := f.class(t)
+	class, member := f.class(t)
 	base := "/app/classes/" + class.String() + "/assignments"
 	body := `{"title":"Devoir 1","max_points":20,"category_id":null,"opens_at":"","closes_at":"2026-04-10T18:00","body_md":"# Consignes\n\nRendez un PDF."}`
 
@@ -350,6 +350,43 @@ func TestAssignments(t *testing.T) {
 	if rec := f.do("PUT", save, `{"rev":2,"text_md":"trop tard","file_ids":[]}`, w.StudentAC); rec.Code != http.StatusConflict || errCode(rec) != "assignment_closed" {
 		t.Errorf("past due: %d %s", rec.Code, rec.Body)
 	}
+	// The gradebook past the due date (M5-T02b; its own clock is the real
+	// one: the due date moved to the past): the student who submitted waits
+	// for the grade (pending), the classmate who did not is missing; graded
+	// through the cell route, graded.
+	f.exec(t, `UPDATE assessments SET closes_at = now() - interval '1 minute' WHERE id = $1`, d.ID)
+	cells := func() map[string]string {
+		var v grading.GradebookView
+		rec := f.do("GET", "/app/classes/"+class.String()+"/gradebook", "", w.ProfA)
+		if rec.Code != http.StatusOK || json.Unmarshal(rec.Body.Bytes(), &v) != nil {
+			t.Fatalf("gradebook: %d %s", rec.Code, rec.Body)
+		}
+		out := map[string]string{}
+		for j, c := range v.Columns {
+			if c.ID == d.ID {
+				for _, s := range v.Students {
+					out[s.MemberID.String()] = s.Cells[j].Status
+				}
+			}
+		}
+		return out
+	}
+	if got := cells(); got[member.String()] != "pending" || len(got) != 2 {
+		t.Errorf("submitted, ungraded: %v", got)
+	} else {
+		for m, st := range got {
+			if m != member.String() && st != "missing" {
+				t.Errorf("not submitted: %s", st)
+			}
+		}
+	}
+	if rec := f.do("PUT", "/app/classes/"+class.String()+"/gradebook/columns/"+d.ID.String()+"/grades/"+member.String(), `{"value":15}`, w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("grade: %d %s", rec.Code, rec.Body)
+	}
+	if got := cells(); got[member.String()] != "graded" {
+		t.Errorf("graded: %v", got)
+	}
+	f.exec(t, `UPDATE assessments SET closes_at = '2026-04-12T17:00:00Z' WHERE id = $1`, d.ID)
 	*f.now = time.Date(2026, 4, 6, 8, 0, 0, 0, time.UTC)
 	// A pending member: unseen; an archived class: read only.
 	f.exec(t, `UPDATE class_members SET status = 'pending' WHERE class_id = $1 AND account_id <> $2`, class, w.StudentA.ID)

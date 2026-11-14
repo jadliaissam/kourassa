@@ -162,9 +162,10 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M5-T01a | Essay and code in the bank | done 2026-11-13, deployed 2026-11-13 (PR #105) |
 | M5-T01b | Essay and code answered in an attempt; pending until graded | done 2026-11-13, deployed 2026-11-13 (PR #105) |
 | M5-T01c | Manual grading of an answer | done 2026-11-13, deployed 2026-11-13 (PR #105) |
-| M5-T02 | File-submission assignments | split into T02a, T02b (rule 2) |
+| M5-T02 | File-submission assignments | split into T02a, T02b, T02c (rule 2) |
 | M5-T02a | Assignments: authoring and submissions | done 2026-11-13, deployed 2026-11-13 (PR #105) |
-| M5-T02b | Grading from the submissions; pending; extensions | todo |
+| M5-T02b | Grading from the submissions; pending while ungraded | done locally 2026-11-14 (rule 11; not deployed) |
+| M5-T02c | Per-student extensions of an assignment | todo |
 | M5-T03 | Rubrics | todo |
 | M5-T04 | Speed grading | todo |
 | M5-T05 | Student feedback view | todo |

@@ -199,6 +199,14 @@ func TestGradebookRules(t *testing.T) {
 			facts: grading.Facts{Extensions: map[grading.CellKey]time.Duration{key(10, student): 8 * time.Hour}},
 			cells: []wantCell{{"missing", 0}}, avgs: []float64{0}, final: 0, rounded: 0},
 
+		// An assignment's column (M5-T02b): submitted and not graded yet waits, past its date too.
+		{name: "assignment submitted, past its date: pending", cats: cats(1), cols: []grading.BookColumn{manual(10, &catA, 20, past)},
+			facts: grading.Facts{Submitted: map[grading.CellKey]bool{key(10, student): true}},
+			cells: []wantCell{{"pending", null}}, avgs: []float64{null}, final: null, rounded: null},
+		{name: "assignment submitted and graded", cats: cats(1), cols: []grading.BookColumn{manual(10, &catA, 20, past)},
+			facts: grading.Facts{Submitted: map[grading.CellKey]bool{key(10, student): true}, Grades: map[grading.CellKey]float64{key(10, student): 13}},
+			cells: []wantCell{{"graded", 13}}, avgs: []float64{13}, final: 13, rounded: 13, passed: true},
+
 		// A lab's column (M4-T07): a manual column, its date the lab's end.
 		{name: "lab column before the lab's end: pending", cats: cats(1), cols: []grading.BookColumn{labCol(10, &catA, future)},
 			cells: []wantCell{{"pending", null}}, avgs: []float64{null}, final: null, rounded: null},

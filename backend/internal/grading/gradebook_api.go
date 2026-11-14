@@ -29,7 +29,7 @@ type GradebookView struct {
 	ServerTime time.Time `json:"server_time"`
 }
 
-// LoadBook reads the class's gradebook inputs through q, in seven queries
+// LoadBook reads the class's gradebook inputs through q, in a fixed number of queries
 // whatever the numbers of students, columns and attempts, and computes it at
 // now. The caller has checked the class.
 func LoadBook(ctx context.Context, q *dbq.Queries, c dbq.Class, now time.Time) (Book, error) {
@@ -62,6 +62,11 @@ func LoadBook(ctx context.Context, q *dbq.Queries, c dbq.Class, now time.Time) (
 		return Book{}, err
 	}
 
+	submitted, err := q.GradebookSubmissions(ctx, dbq.GradebookSubmissionsParams{ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return Book{}, err
+	}
+
 	cats := make([]BookCategory, len(catRows))
 	for i, x := range catRows {
 		cats[i] = BookCategory{ID: x.ID, Name: x.Name, Weight: x.Weight, Position: x.Position}
@@ -84,6 +89,10 @@ func LoadBook(ctx context.Context, q *dbq.Queries, c dbq.Class, now time.Time) (
 		Extensions: make(map[CellKey]time.Duration, len(extensions)),
 		Grades:     make(map[CellKey]float64, len(grades)),
 		Overrides:  make(map[CellKey]Override, len(overrides)),
+		Submitted:  make(map[CellKey]bool, len(submitted)),
+	}
+	for _, x := range submitted {
+		f.Submitted[CellKey{x.AssessmentID, x.MemberID}] = true
 	}
 	for _, a := range attempts {
 		// Each scored attempt on 20, as the student's results put it.
