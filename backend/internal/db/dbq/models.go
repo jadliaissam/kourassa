@@ -124,6 +124,7 @@ type Assignment struct {
 	State        string
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
+	Rubric       []byte
 }
 
 type AssignmentExtension struct {
@@ -686,6 +687,7 @@ type Question struct {
 	CreatedAt     time.Time
 	UpdatedAt     time.Time
 	RetiredAt     *time.Time
+	Rubric        []byte
 }
 
 type RosterEntry struct {

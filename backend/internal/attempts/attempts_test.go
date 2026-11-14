@@ -25,6 +25,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/quizzes"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
+	"github.com/jadliaissam/kourassa/backend/internal/rubrics"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
 )
 
@@ -96,7 +97,8 @@ func newFixture(t *testing.T) fixture {
 		defer cancel()
 		hub.Shutdown(ctx)
 	})
-	courses.New(api).Routes(reg)
+	courses.New(api).WithClock(clock).Routes(reg)
+	rubrics.New(api).Routes(reg)
 	if _, err := owner.Exec(context.Background(), `UPDATE orgs SET timezone = 'Africa/Casablanca'`); err != nil {
 		t.Fatal(err)
 	}

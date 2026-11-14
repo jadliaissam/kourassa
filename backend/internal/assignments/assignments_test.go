@@ -25,6 +25,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/grading"
+	"github.com/jadliaissam/kourassa/backend/internal/rubrics"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
 )
 
@@ -73,6 +74,7 @@ func newFixture(t *testing.T) fixture {
 	f := fixture{h: mux, owner: owner, w: authztest.NewWorld(t, authn, owner), now: &now}
 	assignments.New(api).WithFiles(fs).WithClock(func() time.Time { return *f.now }).Routes(reg)
 	grading.New(api).Routes(reg)
+	rubrics.New(api).Routes(reg)
 	if _, err := owner.Exec(context.Background(), `UPDATE orgs SET timezone = 'Africa/Casablanca'`); err != nil {
 		t.Fatal(err)
 	}

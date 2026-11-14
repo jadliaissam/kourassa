@@ -5,6 +5,7 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api, isApiError } from '../api/client'
 import type { MessageKey } from '../i18n/messages'
+import { assignmentKey } from './assignments-api'
 import { gradebookKey, type GradingRules } from './grading-api'
 import { numberOf } from './questions-api'
 
@@ -168,6 +169,8 @@ interface CellAnswer {
  * gradebook is read again.
  */
 async function patch(qc: QueryClient, classId: string, a: CellAnswer) {
+  // An assignment's column (M5-T03b): graded or not decides whether its rubric may still be replaced.
+  void qc.invalidateQueries({ queryKey: assignmentKey(classId, a.column.id), exact: true })
   const key = gradebookKey(classId)
   await qc.cancelQueries({ queryKey: key })
   const g = qc.getQueryData<Gradebook>(key)

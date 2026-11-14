@@ -15,7 +15,7 @@ LIMIT 200;
 
 -- name: GetAssignment :one
 SELECT a.id, a.title, a.category_id, a.max_points::float8 AS max_points, a.closes_at, a.grades_published_at,
-       s.state, s.opens_at, s.body_md, s.created_at, s.updated_at,
+       s.state, s.opens_at, s.body_md, s.created_at, s.updated_at, s.rubric,
        (SELECT count(*) FROM assignment_submissions x WHERE x.assessment_id = a.id AND x.org_id = a.org_id)::integer AS submissions
 FROM assignments s
 JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
@@ -171,3 +171,14 @@ ON CONFLICT (assessment_id, member_id) DO UPDATE SET until = EXCLUDED.until, gra
 
 -- name: DeleteAssignmentExtension :execrows
 DELETE FROM assignment_extensions WHERE assessment_id = @assessment_id AND member_id = @member_id AND class_id = @class_id AND org_id = @org_id;
+
+-- Attaching a rubric (M5-T03b): the assignment's snapshot (NULL: none).
+-- name: SetAssignmentRubric :exec
+UPDATE assignments SET rubric = sqlc.narg(rubric), updated_at = now()
+WHERE assessment_id = @id AND class_id = @class_id AND org_id = @org_id;
+
+-- Whether the assignment's column holds a grade or an override for any
+-- student: its rubric is then kept (detach and replace refused).
+-- name: AssignmentGraded :one
+SELECT (EXISTS (SELECT 1 FROM grades g WHERE g.assessment_id = @id AND g.org_id = @org_id)
+     OR EXISTS (SELECT 1 FROM grade_overrides o WHERE o.assessment_id = @id AND o.org_id = @org_id))::boolean AS graded;

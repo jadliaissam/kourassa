@@ -70,3 +70,15 @@ RETURNING *;
 
 -- name: DeleteQuestion :execrows
 DELETE FROM questions WHERE id = @id AND course_id = @course_id AND owner_id = @owner_id;
+
+-- Attaching a rubric to an essay or code question (M5-T03b): its snapshot
+-- (NULL: none).
+-- name: SetQuestionRubric :one
+UPDATE questions SET rubric = sqlc.narg(rubric), updated_at = now()
+WHERE id = @id AND course_id = @course_id AND owner_id = @owner_id
+RETURNING *;
+
+-- Whether any answer to the question is graded, in any of the owner's
+-- classes and orgs (SECURITY DEFINER, migration 00077).
+-- name: QuestionGraded :one
+SELECT app_question_graded(@question_id::uuid, @owner_id::uuid)::boolean AS graded;

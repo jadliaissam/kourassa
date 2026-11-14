@@ -6,6 +6,7 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import type { MessageKey } from '../i18n/messages'
 import { gradebookKey } from './grading-api'
+import type { AttachedRubric } from './rubrics-api'
 
 export type AssignmentState = 'draft' | 'open'
 
@@ -25,6 +26,10 @@ export interface AssignmentSummary {
 export interface Assignment extends AssignmentSummary {
   body_md: string
   created_at: string
+  /** Its rubric's snapshot (M5-T03b); null: none. */
+  rubric: AttachedRubric | null
+  /** Its column holds a grade or an override: the rubric is no longer detached or replaced. */
+  graded: boolean
 }
 
 /** What a create or an update sends: the dates in the org's wall clock (YYYY-MM-DDTHH:MM; opens_at '' none). */

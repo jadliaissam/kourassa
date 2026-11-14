@@ -64,11 +64,18 @@ type Service struct {
 	providers []string       // video providers on (M2-T05)
 	// copyLimits bounds one copy of sections (M2-T09).
 	copyLimits CopyLimits
+	now        func() time.Time
 }
 
 // New returns a Service on pool, the request pool.
 func New(pool *pgxpool.Pool) *Service {
-	return &Service{pool: pool, providers: AllProviders, copyLimits: DefaultCopyLimits}
+	return &Service{pool: pool, providers: AllProviders, copyLimits: DefaultCopyLimits, now: time.Now}
+}
+
+// WithClock sets the clock (tests): a rubric's attached_at (M5-T03b).
+func (s *Service) WithClock(now func() time.Time) *Service {
+	s.now = now
+	return s
 }
 
 // WithVideoProviders sets the video providers a course may embed (M2-T05,

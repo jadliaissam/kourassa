@@ -594,6 +594,30 @@ func (q *Queries) LockMyAttempt(ctx context.Context, arg LockMyAttemptParams) (L
 	return i, err
 }
 
+const lockQuestionForGrade = `-- name: LockQuestionForGrade :exec
+SELECT pg_advisory_xact_lock_shared(hashtextextended('question-grades:' || ($1::uuid)::text, 0))
+`
+
+// A question's grade lock (M5-T03b), by question id alone: a grade's write
+// holds it shared, so grades run side by side; detaching or replacing the
+// question's rubric (LockQuestionGrades) takes it exclusive, waits for the
+// grades in flight, then sees them. An advisory lock rather than the
+// question's row: the row is owner-RLS, and the lock must hold whoever
+// grades, whether or not their scope can see the question.
+func (q *Queries) LockQuestionForGrade(ctx context.Context, questionID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockQuestionForGrade, questionID)
+	return err
+}
+
+const lockQuestionGrades = `-- name: LockQuestionGrades :exec
+SELECT pg_advisory_xact_lock(hashtextextended('question-grades:' || ($1::uuid)::text, 0))
+`
+
+func (q *Queries) LockQuestionGrades(ctx context.Context, questionID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockQuestionGrades, questionID)
+	return err
+}
+
 const memberAttempts = `-- name: MemberAttempts :many
 SELECT id, attempt_no, state, deadline_at FROM attempts
 WHERE assessment_id = $1 AND member_id = $2 AND org_id = $3
