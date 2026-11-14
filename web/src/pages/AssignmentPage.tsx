@@ -33,6 +33,7 @@ import {
 } from '../workspace/assignments-api'
 import { wallClock } from '../workspace/attendance-api'
 import { classQuery } from '../workspace/classes-api'
+import { entryOf, GRADEBOOK_ERRORS, gradebookQuery, setGrade, type BookCell } from '../workspace/gradebook-api'
 import { gradingQuery } from '../workspace/grading-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { numberOf } from '../workspace/questions-api'
@@ -73,7 +74,7 @@ export function AssignmentPage() {
           />
           {/* Keyed on the assignment: opening it or a refetch keeps unsaved edits. */}
           <Editor key={a.data.id} orgId={orgId} classId={classId} a={a.data} readOnly={readOnly} />
-          <Submissions classId={classId} a={a.data} />
+          <Submissions classId={classId} a={a.data} readOnly={readOnly} />
         </>
       )}
     </ProfessorShell>
@@ -158,10 +159,14 @@ function Editor({ orgId, classId, a, readOnly }: { orgId: string; classId: strin
   )
 }
 
-function Submissions({ classId, a }: { classId: string; a: Assignment }) {
+function Submissions({ classId, a, readOnly }: { classId: string; a: Assignment; readOnly: boolean }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const list = useQuery(submissionsQuery(classId, a.id))
+  // The grades are the gradebook's (M5-T02b): this column's cells, typed here.
+  const book = useQuery(gradebookQuery(classId))
+  const col = book.data ? book.data.columns.findIndex((c) => c.id === a.id) : -1
+  const cellOf = (memberId: string) => (col < 0 ? undefined : book.data?.students.find((s) => s.member_id === memberId)?.cells[col])
   const [open, setOpen] = useState<string | null>(null)
   return (
     <section data-testid="assignment-submissions" aria-labelledby="assignment-submissions-title" className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
@@ -186,6 +191,7 @@ function Submissions({ classId, a }: { classId: string; a: Assignment }) {
                   <span data-testid={`${id}-name`} dir="auto" className="min-w-0 flex-1 text-sm font-medium">
                     {s.name}
                   </span>
+                  <GradeField key={s.member_id} id={id} classId={classId} a={a} memberId={s.member_id} name={s.name} cell={cellOf(s.member_id)} readOnly={readOnly} />
                   {s.submission_id ? (
                     <Button testId={`${id}-open`} variant="ghost" size="sm" aria-expanded={open === s.submission_id} onClick={() => setOpen(open === s.submission_id ? null : s.submission_id)}>
                       {t('assignments.submittedOn', { date: fmt.dateTime(s.submitted_at!, 'short'), rev: s.rev! })}
@@ -203,6 +209,76 @@ function Submissions({ classId, a }: { classId: string; a: Assignment }) {
         </ul>
       )}
     </section>
+  )
+}
+
+/**
+ * A student's grade of the assignment, in its points: the gradebook's cell,
+ * saved on Enter or when the field is left; emptied, the grade is removed.
+ * An overridden cell is shown, not typed in (the gradebook changes it).
+ */
+function GradeField({ id, classId, a, memberId, name, cell, readOnly }: { id: string; classId: string; a: Assignment; memberId: string; name: string; cell: BookCell | undefined; readOnly: boolean }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const qc = useQueryClient()
+  const stored = cell?.points ?? null
+  const shown = stored === null ? '' : fmt.number(stored, { maximumFractionDigits: 2, useGrouping: false })
+  // The typed text while the field is in use; null: the stored grade (so a grade changed elsewhere shows, and the field keeps its focus through a save).
+  const [draft, setDraft] = useState<string | null>(null)
+  const text = draft ?? shown
+  const value = entryOf(text, a.max_points)
+  const save = useMutation({
+    mutationFn: (v: number | null) => setGrade(qc, classId, a.id, memberId, v),
+    onSuccess: () => setDraft(null),
+  })
+  if (!cell) return null
+  if (cell.overridden || readOnly) {
+    return (
+      <span data-testid={`${id}-grade-text`} className="text-sm tabular-nums">
+        {cell.status === 'excused' ? t('labs.grade.excused') : shown || '—'}
+      </span>
+    )
+  }
+  const commit = () => {
+    if (draft === null || value === undefined || save.isPending) return
+    if (value === stored) setDraft(null)
+    else save.mutate(value)
+  }
+  return (
+    <span data-testid={`${id}-grade`} className="flex items-center gap-1">
+      <input
+        data-testid={`${id}-grade-input`}
+        aria-label={t('assignments.gradeOf', { name, max: fmt.number(a.max_points) })}
+        aria-invalid={value === undefined || save.isError || undefined}
+        inputMode="decimal"
+        dir="ltr"
+        value={text}
+        maxLength={8}
+        // Not typed in during a save (read only keeps the focus): nothing typed meanwhile is dropped.
+        readOnly={save.isPending}
+        placeholder={cell.status === 'pending' ? t('assignments.toGrade') : '—'}
+        onChange={(e) => {
+          save.reset()
+          setDraft(e.target.value)
+        }}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault()
+            commit()
+          } else if (e.key === 'Escape') setDraft(null)
+        }}
+        className="h-8 w-24 rounded-lg border border-border-strong bg-surface px-2 text-end text-sm tabular-nums focus-visible:border-ring focus-visible:outline-hidden aria-[invalid=true]:border-danger"
+      />
+      <span data-testid={`${id}-grade-max`} className="text-xs text-fg-muted">
+        / {fmt.number(a.max_points)}
+      </span>
+      {save.isError && (
+        <span data-testid={`${id}-grade-error`} role="alert" className="text-xs text-danger-fg">
+          {t(errorMessageKey(save.error, GRADEBOOK_ERRORS))}
+        </span>
+      )}
+    </span>
   )
 }
 

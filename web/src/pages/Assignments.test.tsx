@@ -26,6 +26,10 @@ const A: Assignment = {
 
 function profBackend() {
   let a = A
+  const grades = new Map<string, number>()
+  const cell = (m: string) => (grades.has(m) ? { status: 'graded', value: grades.get(m)!, points: grades.get(m)! } : { status: m === 'm1' ? 'pending' : 'missing', value: m === 'm1' ? null : 0 })
+  const row = (m: string, name: string) => ({ member_id: m, name, group_ids: [], cells: [cell(m)], averages: [], final: null, final_rounded: null, passed: null })
+  const column = () => ({ id: 'a1', kind: 'manual', title: a.title, category_id: null, replaces_id: null, max_points: 20, state: 'closed', closes_at: DUE, published_at: null, lab_id: null, graded: grades.size, mean: null })
   return fakeApi({
     account: PROF,
     routes: {
@@ -44,6 +48,15 @@ function profBackend() {
       'POST /app/classes/k/assignments/a1/open': () => {
         a = { ...a, state: 'open', updated_at: '2026-04-06T09:30:00Z' }
         return json(200, { assignment: a })
+      },
+      'GET /app/classes/k/gradebook': () =>
+        json(200, { rules: {}, categories: [], columns: [column()], students: [row('m1', 'Amina Benali'), row('m2', 'Badr')], server_time: '' }),
+      'PUT /app/classes/k/gradebook/columns/a1/grades/*': (init, url) => {
+        const m = url.pathname.split('/').pop()!
+        const { value } = JSON.parse(String(init!.body)) as { value: number | null }
+        if (value === null) grades.delete(m)
+        else grades.set(m, value)
+        return json(200, { student: row(m, m === 'm1' ? 'Amina Benali' : 'Badr'), column: column(), column_ids: ['a1'] })
       },
       'GET /app/classes/k/assignments/a1/submissions': () =>
         json(200, { students: [{ member_id: 'm1', name: 'Amina Benali', submission_id: 'x1', rev: 2, submitted_at: '2026-04-06T10:00:00Z' }, { member_id: 'm2', name: 'Badr', submission_id: null, rev: null, submitted_at: null }] }),
@@ -88,6 +101,19 @@ test('the professor creates an assignment, edits and opens it, and reads a submi
   const revs = await screen.findByTestId('assignment-revs-x1')
   expect(within(revs).getAllByTestId(/-meta$/).map((e) => e.textContent?.startsWith('Version'))).toEqual([true, true])
   expect(screen.getByTestId('assignment-revs-x1-1-file-f1')).toHaveAttribute('href', '/app/files/f1')
+  // Graded from the list (M5-T02b): the gradebook's cell; a submitted one waits ("À noter"); over the points is not sent.
+  const grade = await screen.findByTestId('assignment-sub-m1-grade-input')
+  expect(grade).toHaveAttribute('placeholder', 'À noter')
+  expect(grade).toHaveAccessibleName('Note de Amina Benali sur 20')
+  fireEvent.change(grade, { target: { value: '25' } })
+  fireEvent.keyDown(grade, { key: 'Enter' })
+  expect(grade).toHaveAttribute('aria-invalid', 'true')
+  expect(calls('PUT /app/classes/k/gradebook/columns/a1/grades/m1')).toHaveLength(0)
+  fireEvent.change(grade, { target: { value: '15,5' } })
+  fireEvent.keyDown(grade, { key: 'Enter' })
+  await waitFor(() => expect(calls('PUT /app/classes/k/gradebook/columns/a1/grades/m1')).toHaveLength(1))
+  expect(JSON.parse(String(calls('PUT /app/classes/k/gradebook/columns/a1/grades/m1')[0]![1]!.body))).toEqual({ value: 15.5 })
+  await waitFor(() => expect(screen.getByTestId('assignment-sub-m1-grade-input')).toHaveValue('15,5'))
   expectEveryElementHasTestId(r.container)
   expectNoDuplicateTestIds(r.container)
 })

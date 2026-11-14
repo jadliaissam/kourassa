@@ -166,6 +166,9 @@ type Facts struct {
 	Extensions map[CellKey]time.Duration // a student's extra time on a quiz
 	Grades     map[CellKey]float64       // a manual cell, in the column's points
 	Overrides  map[CellKey]Override
+	// Submitted: the student submitted to the column's assignment (M5-T02b):
+	// without a grade the cell waits for it (pending), never missing.
+	Submitted map[CellKey]bool
 }
 
 // Decimals is the precision of the numbers a Book carries: the millionth.
@@ -470,7 +473,7 @@ func cellOf(c BookColumn, k CellKey, f Facts, now time.Time, nums []float64) (Ce
 			status, value = Graded, On20(g, c.MaxPoints)
 			nums[1] = g
 			points = &nums[1]
-		} else if c.Replaces == nil && due(c, 0, now) {
+		} else if c.Replaces == nil && due(c, 0, now) && !f.Submitted[k] {
 			// A rattrapage is not owed: without a grade, the student did not sit it.
 			status = Missing
 		}

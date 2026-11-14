@@ -812,6 +812,45 @@ func (q *Queries) GradebookStudents(ctx context.Context, arg GradebookStudentsPa
 	return items, nil
 }
 
+const gradebookSubmissions = `-- name: GradebookSubmissions :many
+SELECT x.assessment_id, x.member_id FROM assignment_submissions x
+JOIN assessments a ON a.id = x.assessment_id AND a.org_id = x.org_id
+WHERE a.class_id = $1 AND a.org_id = $2
+`
+
+type GradebookSubmissionsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type GradebookSubmissionsRow struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+}
+
+// The cells of assignments' columns whose student submitted (M5-T02b): an
+// empty one waits for its grade (pending), it is not missing.
+// Through the class's columns (their index, then the submissions' unique one).
+func (q *Queries) GradebookSubmissions(ctx context.Context, arg GradebookSubmissionsParams) ([]GradebookSubmissionsRow, error) {
+	rows, err := q.db.Query(ctx, gradebookSubmissions, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GradebookSubmissionsRow
+	for rows.Next() {
+		var i GradebookSubmissionsRow
+		if err := rows.Scan(&i.AssessmentID, &i.MemberID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const gradesMember = `-- name: GradesMember :one
 SELECT m.id, m.status FROM class_members m
 WHERE m.id = $1 AND m.class_id = $2 AND m.org_id = $3
