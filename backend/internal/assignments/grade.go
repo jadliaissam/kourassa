@@ -93,48 +93,58 @@ func queue(ctx context.Context, q *dbq.Queries, c dbq.Class, x dbq.GetAssignment
 		return out, err
 	}
 	for _, y := range rows {
-		v := GradingRow{MemberID: y.MemberID, Name: y.DisplayName, ExtensionUntil: y.ExtensionUntil, GradedAt: y.GradedAt, FeedbackAt: y.FeedbackAt}
-		if y.SubmissionID != nil {
-			sub := Submitted{ID: *y.SubmissionID, Files: files[y.MemberID]}
-			if sub.Files == nil {
-				sub.Files = []File{}
-			}
-			if y.Rev != nil {
-				sub.Rev = *y.Rev
-			}
-			if y.TextMd != nil {
-				sub.TextMD = *y.TextMd
-			}
-			if y.SubmittedAt != nil {
-				sub.UpdatedAt = *y.SubmittedAt
-			}
-			v.Submission = &sub
-		}
-		if y.Graded {
-			val := y.Value
-			v.Value = &val
-		}
-		if y.Overridden {
-			o := Override{Excused: y.OverrideExcused}
-			if y.HasOverrideValue {
-				val := y.OverrideValue
-				o.Value = &val
-			}
-			v.Override = &o
-		}
-		if y.Comment != nil {
-			v.Comment = *y.Comment
-		}
-		if v.RubricScores, err = rubrics.DecodeScores(y.RubricScores); err != nil {
+		v, err := gradingRow(y, files[y.MemberID])
+		if err != nil {
 			return out, err
 		}
-		v.Ungraded = v.Submission != nil && !y.Graded && !y.Overridden
 		if v.Ungraded {
 			out.Ungraded++
 		}
 		out.Students = append(out.Students, v)
 	}
 	return out, nil
+}
+
+// gradingRow builds a student's row of the queue.
+func gradingRow(y dbq.AssignmentGradingQueueRow, files []File) (GradingRow, error) {
+	v := GradingRow{MemberID: y.MemberID, Name: y.DisplayName, ExtensionUntil: y.ExtensionUntil, GradedAt: y.GradedAt, FeedbackAt: y.FeedbackAt}
+	if y.SubmissionID != nil {
+		sub := Submitted{ID: *y.SubmissionID, Files: files}
+		if sub.Files == nil {
+			sub.Files = []File{}
+		}
+		if y.Rev != nil {
+			sub.Rev = *y.Rev
+		}
+		if y.TextMd != nil {
+			sub.TextMD = *y.TextMd
+		}
+		if y.SubmittedAt != nil {
+			sub.UpdatedAt = *y.SubmittedAt
+		}
+		v.Submission = &sub
+	}
+	if y.Graded {
+		val := y.Value
+		v.Value = &val
+	}
+	if y.Overridden {
+		o := Override{Excused: y.OverrideExcused}
+		if y.HasOverrideValue {
+			val := y.OverrideValue
+			o.Value = &val
+		}
+		v.Override = &o
+	}
+	if y.Comment != nil {
+		v.Comment = *y.Comment
+	}
+	var err error
+	if v.RubricScores, err = rubrics.DecodeScores(y.RubricScores); err != nil {
+		return v, err
+	}
+	v.Ungraded = v.Submission != nil && !y.Graded && !y.Overridden
+	return v, nil
 }
 
 // gradingQueue answers GET /app/classes/{id}/assignments/{aid}/grading:
@@ -258,16 +268,27 @@ func (s *Service) setGrade(w http.ResponseWriter, r *http.Request, a auth.Actor,
 			return err
 		}
 	}
-	out, err := queue(ctx, q, c, x)
+	// The student's row and the assignment's ungraded count, as the queue reads them.
+	y, err := q.AssignmentGradingRow(ctx, dbq.AssignmentGradingRowParams{AssessmentID: col.ID, MemberID: mid, ClassID: c.ID, OrgID: c.OrgID})
 	if err != nil {
 		return err
 	}
-	for _, v := range out.Students {
-		if v.MemberID == mid {
-			w.Header().Set("Cache-Control", "no-store")
-			return httpx.JSON(w, http.StatusOK, map[string]any{"student": v, "ungraded": out.Ungraded})
-		}
+	fs, err := q.AssignmentLatestFiles(ctx, dbq.AssignmentLatestFilesParams{AssessmentID: col.ID, ClassID: c.ID, OrgID: c.OrgID, MemberID: &mid})
+	if err != nil {
+		return err
 	}
-	// Beyond the queue's bounds (2,000 students).
-	return httpx.NotFound("not_found")
+	files := make([]File, 0, len(fs))
+	for _, f := range fs {
+		files = append(files, fileView(f.ID, f.Name, f.Mime, f.Size))
+	}
+	v, err := gradingRow(dbq.AssignmentGradingQueueRow(y), files)
+	if err != nil {
+		return err
+	}
+	ungraded, err := q.AssignmentUngraded(ctx, dbq.AssignmentUngradedParams{AssessmentID: col.ID, ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, map[string]any{"student": v, "ungraded": ungraded})
 }

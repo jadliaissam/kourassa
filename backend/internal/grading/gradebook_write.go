@@ -26,6 +26,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/rubrics"
 )
 
 // Bounds of the gradebook's writes.
@@ -240,7 +241,42 @@ func writeManual(ctx context.Context, q *dbq.Queries, a auth.Actor, c dbq.Class,
 		CategoryID: in.CategoryID, MaxPoints: *in.MaxPoints, ClosesAt: in.ClosesAt}); err != nil {
 		return false, err
 	}
+	if *in.MaxPoints != x.MaxPoints {
+		if err := rescoreRubricGrades(ctx, q, a, c, x.ID, *in.MaxPoints); err != nil {
+			return false, err
+		}
+	}
 	return true, audit.Org(ctx, q, a, c.OrgID, "gradebook.column_updated", "class", c.ID, map[string]any{"assessment": x.ID, "changed": changed})
+}
+
+// rescoreRubricGrades computes again an assignment's rubric-graded cells
+// (M5-T04a) once its column's points changed: each is its scores' total
+// capped at the new points (a cap reached before may now be passed, or
+// one reached now). The scores stay. A column without an assignment has
+// none.
+func rescoreRubricGrades(ctx context.Context, q *dbq.Queries, a auth.Actor, c dbq.Class, col uuid.UUID, max float64) error {
+	rows, err := q.AssignmentRubricGrades(ctx, dbq.AssignmentRubricGradesParams{AssessmentID: col, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
+	for _, x := range rows {
+		snap, err := rubrics.Decode(x.Rubric)
+		if err != nil {
+			return err
+		}
+		sc, err := rubrics.DecodeScores(x.RubricScores)
+		if err != nil {
+			return err
+		}
+		v, ok := rubrics.Sum(snap, sc, max)
+		if !ok {
+			continue
+		}
+		if _, err := q.SetRubricGradeValue(ctx, dbq.SetRubricGradeValueParams{Value: v, UpdatedBy: a.AccountID, AssessmentID: col, MemberID: x.MemberID, OrgID: c.OrgID}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // rattrapageOnly refuses a category or a date on a rattrapage column: it
@@ -531,6 +567,9 @@ func (s *Service) setGrade(w http.ResponseWriter, r *http.Request, a auth.Actor,
 		// An assignment's cell (M5-T04a): a value typed here is no longer
 		// its rubric's total, so the rubric's scores go; the comment stays.
 		if err := q.DropAssignmentRubricScores(ctx, dbq.DropAssignmentRubricScoresParams{AssessmentID: x.ID, MemberID: mid, OrgID: c.OrgID, UpdatedBy: a.AccountID}); err != nil {
+			return err
+		}
+		if err := q.DeleteBlankAssignmentFeedback(ctx, dbq.DeleteBlankAssignmentFeedbackParams{AssessmentID: x.ID, MemberID: mid, OrgID: c.OrgID}); err != nil {
 			return err
 		}
 	}

@@ -10,7 +10,8 @@
 --    "criteria": [{"criterion_id", "level_id", "points" (an override or
 --                  null), "comment"}]}
 -- A student's deletion keeps the points and the levels and empties the
--- comments (app_purge_student replaced: same name and signature). Students
+-- comments, deleting a feedback row left with nothing (app_purge_student
+-- replaced: same name and signature). Students
 -- receive none of it yet (M5-T05). Spec: docs/specs/rubrics.md (Rubric
 -- grades and feedback). Additive.
 
@@ -145,6 +146,10 @@ BEGIN
     AND g.attempt_id = t.id AND g.org_id = v_org AND g.rubric_scores IS NOT NULL;
   UPDATE assignment_feedback fb SET comment = '', rubric_scores = app_rubric_scores_without_comments(fb.rubric_scores) FROM class_members m
   WHERE m.org_id = v_org AND m.account_id = v_tomb AND fb.member_id = m.id AND fb.org_id = v_org;
+  -- A row left with nothing (a comment without scores) goes.
+  DELETE FROM assignment_feedback fb USING class_members m
+  WHERE m.org_id = v_org AND m.account_id = v_tomb AND fb.member_id = m.id AND fb.org_id = v_org
+    AND fb.comment = '' AND fb.rubric_scores IS NULL;
 
   UPDATE accounts SET photo_file_id = NULL WHERE id = p_account;
   -- Lab answers (M4-T02b): the text stays with the "former" member, like a

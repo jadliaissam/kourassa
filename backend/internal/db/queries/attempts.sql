@@ -313,7 +313,8 @@ JOIN questions q ON q.id = i.question_id AND q.owner_id = @owner_id
 WHERE i.assessment_id = @quiz_id AND i.question_id = @question_id AND i.org_id = @org_id;
 
 -- The grading queue of one question of a quiz: every submitted attempt
--- (grading or scored) that holds it, by the student's name, then attempt.
+-- (grading or scored) of an active student that holds it, by the
+-- student's name, then attempt (2,000 students × 10 attempts at most).
 -- name: QuestionGradingQueue :many
 SELECT t.id AS attempt_id, t.member_id, t.attempt_no, t.state, t.submitted_at, acc.display_name,
        aq.points::float8 AS points, (aq.snapshot ->> 'kind')::text AS kind,
@@ -322,7 +323,7 @@ SELECT t.id AS attempt_id, t.member_id, t.attempt_no, t.state, t.submitted_at, a
        (t.attempt_no = (SELECT max(y.attempt_no) FROM attempts y WHERE y.assessment_id = t.assessment_id AND y.member_id = t.member_id AND y.org_id = t.org_id))::boolean AS latest
 FROM attempts t
 JOIN attempt_questions aq ON aq.attempt_id = t.id AND aq.org_id = t.org_id AND aq.question_id = @question_id
-JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id
+JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id AND m.status = 'active'
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = t.org_id
 LEFT JOIN attempt_answers ans ON ans.attempt_id = t.id AND ans.question_id = aq.question_id AND ans.org_id = t.org_id
 LEFT JOIN answer_grades g ON g.attempt_id = t.id AND g.question_id = aq.question_id AND g.org_id = t.org_id

@@ -67,7 +67,7 @@ func DecodeScores(raw []byte) (*Scores, error) {
 func CleanComment(s string, max int) (string, bool) {
 	s = strings.TrimSpace(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s))
 	if !utf8.ValidString(s) || utf8.RuneCountInString(s) > max ||
-		strings.ContainsFunc(s, func(c rune) bool { return (unicode.IsControl(c) && c != '\n' && c != '\t') || c == 0 }) {
+		strings.ContainsFunc(s, func(c rune) bool { return unicode.IsControl(c) && c != '\n' && c != '\t' }) {
 		return "", false
 	}
 	return s, true
@@ -81,6 +81,48 @@ func ErrChanged() error {
 
 func twoDecimals(v float64) bool { return math.Abs(v*100-math.Round(v*100)) < 1e-6 }
 
+// SameSnapshot says whether scores name the snapshot: its source and its
+// attached_at to the millisecond (a client may carry it through a
+// JavaScript Date; snapshots are taken at the millisecond since M5-T04a).
+func SameSnapshot(s Scores, snap Snapshot) bool {
+	return s.SourceID == snap.SourceID && s.AttachedAt.Truncate(time.Millisecond).Equal(snap.AttachedAt.Truncate(time.Millisecond))
+}
+
+// Sum computes again the total of stored scores over their snapshot, capped
+// at the item's points (its points changed); ok is false when they no
+// longer match it.
+func Sum(snap *Snapshot, sc *Scores, itemPoints float64) (float64, bool) {
+	if snap == nil || sc == nil || !SameSnapshot(*sc, *snap) {
+		return 0, false
+	}
+	byID := make(map[uuid.UUID]CriterionScore, len(sc.Criteria))
+	for _, c := range sc.Criteria {
+		byID[c.CriterionID] = c
+	}
+	sum := 0.0
+	for _, c := range snap.Criteria {
+		g, ok := byID[c.ID]
+		if !ok {
+			return 0, false
+		}
+		var level *Level
+		for i := range c.Levels {
+			if c.Levels[i].ID == g.LevelID {
+				level = &c.Levels[i]
+			}
+		}
+		if level == nil {
+			return 0, false
+		}
+		if g.Points != nil {
+			sum += *g.Points
+		} else {
+			sum += level.Points
+		}
+	}
+	return math.Min(math.Round(sum*100)/100, itemPoints), true
+}
+
 // Score checks scores against the item's snapshot (nil: no rubric, 400
 // no_rubric) and computes the grade: each criterion scored once, in any
 // order (400 invalid_rubric_scores: a criterion missing, unknown or twice, a
@@ -93,10 +135,13 @@ func Score(snap *Snapshot, in Scores, itemPoints float64) ([]byte, float64, erro
 	if snap == nil {
 		return nil, 0, httpx.BadRequest("no_rubric", "this item has no rubric: grade it with points")
 	}
-	if in.SourceID != snap.SourceID || !in.AttachedAt.Equal(snap.AttachedAt) {
+	bad := httpx.BadRequest("invalid_rubric_scores", "score each criterion of the rubric once, with one of its levels")
+	if in.SourceID == uuid.Nil || in.AttachedAt.IsZero() {
+		return nil, 0, bad
+	}
+	if !SameSnapshot(in, *snap) {
 		return nil, 0, ErrChanged()
 	}
-	bad := httpx.BadRequest("invalid_rubric_scores", "score each criterion of the rubric once, with one of its levels")
 	if len(in.Criteria) != len(snap.Criteria) {
 		return nil, 0, bad
 	}
