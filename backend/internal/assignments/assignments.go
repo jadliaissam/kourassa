@@ -86,6 +86,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("DELETE "+base+"/{aid}/extensions/{memberId}", authz.Professor, s.run(authz.Update, s.setExtension))
 	reg.Handle("PUT "+base+"/{aid}/rubric", authz.Professor, s.run(authz.Update, s.setRubric))
 	reg.Handle("DELETE "+base+"/{aid}/rubric", authz.Professor, s.run(authz.Update, s.setRubric))
+	reg.Handle("GET "+base+"/{aid}/grading", authz.Professor, s.run(authz.Read, s.gradingQueue))
+	reg.Handle("PUT "+base+"/{aid}/grades/{memberId}", authz.Professor, s.run(authz.Update, s.setGrade))
 	reg.Handle("GET /app/me/classes/{id}/assignments", authz.Student, s.run(authz.Read, s.mine))
 	reg.Handle("PUT /app/me/classes/{id}/assignments/{aid}/submission", authz.Student, s.save)
 }
