@@ -150,6 +150,9 @@ type Attempts struct {
 	// Unfinished: an attempt is in progress, or submitted and not scored
 	// yet.
 	Unfinished bool
+	// Grading: a submitted attempt waits for the professor's grade of an
+	// essay or code answer.
+	Grading bool
 }
 
 // Override is a professor's override of a cell: a value (on 20 for a quiz,
@@ -198,6 +201,11 @@ type Cell struct {
 	// rattrapage grade, what the cell counts for in place of Value (the
 	// class's rule applied to the two), on 20. Absent otherwise.
 	Counts *float64 `json:"counts,omitempty"`
+	// ToGrade: a pending cell whose work is handed in and waits for the
+	// professor's grade (a submitted assignment, an attempt with an essay
+	// or code answer). Left out of the averages and the final until graded:
+	// the grid marks it and a publication warns (M5-T02d).
+	ToGrade bool `json:"to_grade,omitempty"`
 }
 
 // BookColumnView is a column as the book lists it.
@@ -225,6 +233,9 @@ type BookColumnView struct {
 	// on 20 (null without any). Missing, excused and pending cells are out.
 	Graded int      `json:"graded"`
 	Mean   *float64 `json:"mean"`
+	// ToGrade counts the listed students' cells waiting for a grade
+	// (Cell.ToGrade).
+	ToGrade int `json:"to_grade"`
 }
 
 // BookCategoryView is a category as the book lists it.
@@ -402,6 +413,9 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 				book.Columns[j].Graded++
 				colSum[j] += v
 			}
+			if cell.ToGrade {
+				book.Columns[j].ToGrade++
+			}
 		}
 		for j := range kept {
 			cell := &row.Cells[j]
@@ -505,6 +519,8 @@ func cellOf(c BookColumn, k CellKey, f Facts, now time.Time, nums []float64) (Ce
 		}
 	}
 	if cell.Status == Pending {
+		// Handed in and not graded: it waits for the professor.
+		cell.ToGrade = (c.Kind == KindManual && f.Submitted[k]) || (c.Kind != KindManual && f.Attempts[k].Grading)
 		return cell, 0
 	}
 	nums[0] = clean(value)

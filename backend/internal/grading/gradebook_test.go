@@ -538,3 +538,33 @@ func TestGradebookSize(t *testing.T) {
 	}
 	t.Logf("500 × 60: computed in %v, %d KiB of JSON", took, len(raw)/1024)
 }
+
+// Work handed in and not graded (M5-T02d): the pending cell says so and its
+// column counts it; a grade, an override, or nothing handed in: not.
+func TestToGrade(t *testing.T) {
+	catA := bid(100)
+	past := bookNow.Add(-time.Hour)
+	cols := []grading.BookColumn{manual(10, &catA, 20, &past), quiz(11, &catA, "best", 0, time.Hour), manual(12, &catA, 20, &past), manual(13, &catA, 20, &past), quiz(14, &catA, "best", 0, time.Hour), manual(15, &catA, 20, &past)}
+	f := grading.Facts{
+		// 10: submitted; 12: submitted and graded; 13: submitted and excused; 15: nothing.
+		Submitted: map[grading.CellKey]bool{key(10, student): true, key(12, student): true, key(13, student): true},
+		Grades:    map[grading.CellKey]float64{key(12, student): 12},
+		Overrides: map[grading.CellKey]grading.Override{key(13, student): {Excused: true, Reason: "r"}},
+		// 11: an attempt waiting for an essay's grade; 14: one in progress.
+		Attempts: map[grading.CellKey]grading.Attempts{key(11, student): {Unfinished: true, Grading: true}, key(14, student): {Unfinished: true}},
+	}
+	b := grading.Compute(grading.DefaultConfig(), cats(1), cols, one(student), f, bookNow)
+	if len(b.Columns) != 6 || len(b.Students) != 1 {
+		t.Fatalf("book: %d columns, %d students", len(b.Columns), len(b.Students))
+	}
+	want := map[uuid.UUID]bool{bid(10): true, bid(11): true}
+	for j, c := range b.Columns {
+		cell := b.Students[0].Cells[j]
+		if cell.ToGrade != want[c.ID] || (c.ToGrade == 1) != want[c.ID] {
+			t.Errorf("column %s: cell %s to_grade %v, column %d, want %v", c.Title, cell.Status, cell.ToGrade, c.ToGrade, want[c.ID])
+		}
+		if cell.ToGrade && cell.Status != grading.Pending {
+			t.Errorf("column %s: to grade and %s", c.Title, cell.Status)
+		}
+	}
+}
