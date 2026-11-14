@@ -35,6 +35,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/quizzes"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 	"github.com/jadliaissam/kourassa/backend/internal/roster"
+	"github.com/jadliaissam/kourassa/backend/internal/rubrics"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
 )
 
@@ -150,7 +151,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 	svc := auth.New(config.Default(), api)
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, svc)
-	Routes(reg, config.Default(), api, Services{Auth: svc, Contact: contact.New(api, contact.Config{}), Materials: materials.New(api), Grading: grading.New(api), Quizzes: quizzes.New(api), Labs: labs.New(api), Assignments: assignments.New(api), Attempts: attempts.New(api), DataRights: datarights.New(api, datarights.Config{Auth: svc}), Orgs: orgs.New(api, files.New(api, nil, files.Limits{})), Files: files.New(api, nil, files.Limits{}), Academic: academic.New(api), Invites: invites.New(api, invites.Config{BaseURL: config.Default().PublicBaseURL, Auth: svc}), Professors: professors.New(api), Realtime: realtime.New(api, svc, nil, realtime.Options{}), AdminHome: adminhome.New(api, "test", nil), Courses: courses.New(api), Classes: classes.New(api), Roster: roster.New(api, files.New(api, nil, files.Limits{})), Attendance: attendance.New(api, attendance.Config{}), Participation: participation.New(api), Feedback: feedback.New(api, files.New(api, nil, files.Limits{}), feedback.Config{}), Profiles: profiles.New(api, files.New(api, nil, files.Limits{}))})
+	Routes(reg, config.Default(), api, Services{Auth: svc, Contact: contact.New(api, contact.Config{}), Materials: materials.New(api), Grading: grading.New(api), Quizzes: quizzes.New(api), Labs: labs.New(api), Assignments: assignments.New(api), Rubrics: rubrics.New(api), Attempts: attempts.New(api), DataRights: datarights.New(api, datarights.Config{Auth: svc}), Orgs: orgs.New(api, files.New(api, nil, files.Limits{})), Files: files.New(api, nil, files.Limits{}), Academic: academic.New(api), Invites: invites.New(api, invites.Config{BaseURL: config.Default().PublicBaseURL, Auth: svc}), Professors: professors.New(api), Realtime: realtime.New(api, svc, nil, realtime.Options{}), AdminHome: adminhome.New(api, "test", nil), Courses: courses.New(api), Classes: classes.New(api), Roster: roster.New(api, files.New(api, nil, files.Limits{})), Attendance: attendance.New(api, attendance.Config{}), Participation: participation.New(api), Feedback: feedback.New(api, files.New(api, nil, files.Limits{}), feedback.Config{}), Profiles: profiles.New(api, files.New(api, nil, files.Limits{}))})
 	world := authztest.NewWorld(t, svc, owner)
 	if n := authztest.CheckRegistry(t, mux, world, reg.Routes()); n < 1 {
 		t.Fatalf("checked %d routes", n)
@@ -227,6 +228,12 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"GET /app/classes/{id}/grading":                                          authz.Professor,
 		"GET /app/classes/{id}/gradebook":                                        authz.Professor,
 		"GET /app/classes/{id}/gradebook/export":                                 authz.Professor,
+		"GET /app/rubrics":                                                       authz.Professor,
+		"POST /app/rubrics":                                                      authz.Professor,
+		"GET /app/rubrics/{id}":                                                  authz.Professor,
+		"PUT /app/rubrics/{id}":                                                  authz.Professor,
+		"DELETE /app/rubrics/{id}":                                               authz.Professor,
+		"POST /app/rubrics/{id}/duplicate":                                       authz.Professor,
 		"GET /app/classes/{id}/assignments":                                      authz.Professor,
 		"POST /app/classes/{id}/assignments":                                     authz.Professor,
 		"GET /app/classes/{id}/assignments/{aid}":                                authz.Professor,

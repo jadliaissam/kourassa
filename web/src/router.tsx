@@ -486,6 +486,30 @@ const workspaceCourseItemRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/CourseItemPage'), 'CourseItemPage'),
 })
 
+// The rubric library (M5-T03a): the list, a new rubric, one rubric's editor.
+const workspaceRubricsRoute = createRoute({
+  getParentRoute: () => workspaceOrgRoute,
+  path: 'rubrics',
+})
+
+const workspaceRubricsListRoute = createRoute({
+  getParentRoute: () => workspaceRubricsRoute,
+  path: '/',
+  component: lazyRouteComponent(() => import('./pages/RubricsPages'), 'RubricsPage'),
+})
+
+const workspaceRubricNewRoute = createRoute({
+  getParentRoute: () => workspaceRubricsRoute,
+  path: 'new',
+  component: lazyRouteComponent(() => import('./pages/RubricsPages'), 'NewRubricPage'),
+})
+
+const workspaceRubricRoute = createRoute({
+  getParentRoute: () => workspaceRubricsRoute,
+  path: '$rubricId',
+  component: lazyRouteComponent(() => import('./pages/RubricsPages'), 'RubricPage'),
+})
+
 // Kit gallery and layout demos: dev server only. The condition is a build-time
 // constant, so production bundles contain neither the routes nor the pages.
 const devRoutes = import.meta.env.DEV
@@ -556,6 +580,7 @@ const routeTree = rootRoute.addChildren([
       workspaceSheetRoute,
       workspaceStudentRoute,
       workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute, workspaceCourseItemRoute, workspaceQuestionNewRoute, workspaceQuestionRoute]),
+      workspaceRubricsRoute.addChildren([workspaceRubricsListRoute, workspaceRubricNewRoute, workspaceRubricRoute]),
     ]),
   ]),
   ...devRoutes,

@@ -34,6 +34,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/quizzes"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 	"github.com/jadliaissam/kourassa/backend/internal/roster"
+	"github.com/jadliaissam/kourassa/backend/internal/rubrics"
 )
 
 // Pinger checks the database (*pgxpool.Pool implements it).
@@ -76,6 +77,8 @@ type Services struct {
 	Assignments *assignments.Service
 	// Attempts serves the students' quiz attempts (M3-T06).
 	Attempts *attempts.Service
+	// Rubrics serves the professor's rubric library (M5-T03a).
+	Rubrics *rubrics.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -153,6 +156,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Assignments != nil {
 		svc.Assignments.Routes(reg)
+	}
+	if svc.Rubrics != nil {
+		svc.Rubrics.Routes(reg)
 	}
 	if svc.Labs != nil {
 		svc.Labs.Routes(reg)

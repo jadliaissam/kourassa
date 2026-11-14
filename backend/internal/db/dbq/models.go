@@ -718,6 +718,17 @@ type RosterImport struct {
 	CommittedAt *time.Time
 }
 
+type Rubric struct {
+	ID          uuid.UUID
+	OwnerID     uuid.UUID
+	Title       string
+	Description string
+	Criteria    []byte
+	Rev         int32
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
 type Semester struct {
 	ID        uuid.UUID
 	OrgID     uuid.UUID
