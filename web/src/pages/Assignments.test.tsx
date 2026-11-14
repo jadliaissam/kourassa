@@ -26,10 +26,10 @@ const A: Assignment = {
   updated_at: '2026-04-06T08:00:00Z', body_md: '# Consignes', created_at: '',
 }
 
-function profBackend(init: Partial<Assignment> = {}, archived = false) {
+function profBackend(init: Partial<Assignment> = {}, archived = false, ext0: string | null = null) {
   let a = { ...A, ...init }
   // m2's extension (M5-T02c).
-  let ext: string | null = null
+  let ext: string | null = ext0
   const grades = new Map<string, number>()
   const cell = (m: string) => (grades.has(m) ? { status: 'graded', value: grades.get(m)!, points: grades.get(m)! } : { status: m === 'm1' ? 'pending' : 'missing', value: m === 'm1' ? null : 0 })
   const row = (m: string, name: string) => ({ member_id: m, name, group_ids: [], cells: [cell(m)], averages: [], final: null, final_rounded: null, passed: null })
@@ -230,13 +230,29 @@ test('the professor extends an open assignment for one student, then removes it'
   expectNoDuplicateTestIds(document.body)
 })
 
+test('an extension ending before a moved due date shows it gives no time, and the dialog proposes a later date', async () => {
+  // The due date (in 3 days) was moved past m2's extension (in 1 day).
+  const before = new Date(Date.now() + 86_400_000).toISOString()
+  profBackend({ state: 'open' }, false, before)
+  renderApp('/workspace/org-a/classes/k/assignments/a1')
+  const ctl = await screen.findByTestId('assignment-sub-m2-extension')
+  expect(ctl).toHaveTextContent(/sans effet/)
+  expect(ctl).not.toHaveClass('text-success-fg')
+  fireEvent.click(ctl)
+  const until = await screen.findByTestId('assignment-extension-until')
+  // Pre-filled after the due date (a day later), not with the inert date.
+  expect(Date.parse(String((until as HTMLInputElement).value))).toBeGreaterThan(Date.parse(before) + 86_400_000)
+  expect(screen.getByTestId('assignment-extension-remove')).toBeInTheDocument()
+})
+
 test('a draft has no extension control; an archived class shows an extension as text', async () => {
   profBackend()
   const draft = renderApp('/workspace/org-a/classes/k/assignments/a1')
   expect(await screen.findByTestId('assignment-sub-m2-none')).toBeInTheDocument()
   expect(screen.queryByTestId('assignment-sub-m2-extension')).not.toBeInTheDocument()
   draft.unmount()
-  profBackend({ state: 'open' }, true)
+  // Due before the (ended) extension: it gave time, and is over.
+  profBackend({ state: 'open', closes_at: '2019-12-20T08:00:00Z' }, true)
   renderApp('/workspace/org-a/classes/k/assignments/a1')
   expect(await screen.findByTestId('assignment-sub-m1-extension-text')).toHaveTextContent(/\(échu\)$/)
   expect(screen.queryByTestId('assignment-sub-m1-extension')).not.toBeInTheDocument()

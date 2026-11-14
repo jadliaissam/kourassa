@@ -58,9 +58,11 @@ func TestAssignmentExtensions(t *testing.T) {
 	save := "/app/me/classes/" + class.String() + "/assignments/" + d.ID.String() + "/submission"
 	grant := `{"until":"2026-04-12T18:00"}`
 
-	// A draft is not extended.
-	if rec := f.do("PUT", ext, grant, w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "assignment_draft" {
-		t.Errorf("draft: %d %s", rec.Code, rec.Body)
+	// A draft is not extended (nor is an extension removed from it).
+	for _, m := range []string{"PUT", "DELETE"} {
+		if rec := f.do(m, ext, grant, w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "assignment_draft" {
+			t.Errorf("draft %s: %d %s", m, rec.Code, rec.Body)
+		}
 	}
 	if rec := f.do("POST", one+"/open", "", w.ProfA); rec.Code != http.StatusOK {
 		t.Fatalf("open: %d %s", rec.Code, rec.Body)
@@ -107,6 +109,16 @@ func TestAssignmentExtensions(t *testing.T) {
 		t.Errorf("pending member: %d %s", rec.Code, rec.Body)
 	}
 	f.exec(t, `UPDATE class_members SET status = 'active' WHERE id = $1`, badrMember)
+	// An active student of another class of the same professor: not this class's member.
+	otherClass, otherMember := uuid.New(), uuid.New()
+	f.exec(t, `INSERT INTO classes (id, org_id, course_id, semester_id, owner_id, title, join_code, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release)
+		SELECT $1, org_id, course_id, semester_id, owner_id, 'L3 B', 'ASGNBCDF', default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release FROM classes WHERE id = $2`, otherClass, class)
+	f.exec(t, `INSERT INTO class_members (id, org_id, class_id, account_id, status) VALUES ($1, $2, $3, $4, 'active')`, otherMember, w.A.Org.ID, otherClass, w.StudentA.ID)
+	for _, m := range []string{"PUT", "DELETE"} {
+		if rec := f.do(m, one+"/extensions/"+otherMember.String(), grant, w.ProfA); (m == "PUT" && rec.Code != http.StatusNotFound) || (m == "DELETE" && rec.Body.String() != "{\"extension\":null}\n") {
+			t.Errorf("another class's member %s: %d %s", m, rec.Code, rec.Body)
+		}
+	}
 	// Removing none: nothing.
 	if rec := f.do("DELETE", ext, "", w.ProfA); rec.Code != http.StatusOK || rec.Body.String() != "{\"extension\":null}\n" {
 		t.Errorf("remove none: %d %q", rec.Code, rec.Body)
@@ -217,6 +229,21 @@ func TestAssignmentExtensions(t *testing.T) {
 	if rec := f.do("PUT", save, `{"rev":2,"text_md":"après le retrait","file_ids":[]}`, w.StudentAC); rec.Code != http.StatusConflict || errCode(rec) != "assignment_closed" {
 		t.Errorf("after the removal: %d %s", rec.Code, rec.Body)
 	}
+
+	// A member who left the class: their extension can still be removed, and they are not told.
+	f.exec(t, `UPDATE class_members SET status = 'removed' WHERE id = $1`, member)
+	f.exec(t, `INSERT INTO assignment_extensions (assessment_id, member_id, org_id, class_id, until, granted_by) VALUES ($1, $2, $3, $4, $5, $6)`,
+		d.ID, member, w.A.Org.ID, class, time.Date(2026, 4, 14, 12, 0, 0, 0, time.UTC), w.A.Professor.ID)
+	if rec := f.do("DELETE", ext, "", w.ProfA); rec.Code != http.StatusOK || rec.Body.String() != "{\"extension\":null}\n" {
+		t.Errorf("a removed member's extension: %d %q", rec.Code, rec.Body)
+	}
+	if n := f.audits(t, "assignment.extension_removed"); n != 2 || len(f.userEvents(t, w.StudentA.ID)) != 3 {
+		t.Errorf("a removed member's removal: %d audits, %d events", n, len(f.userEvents(t, w.StudentA.ID)))
+	}
+	if rec := f.do("PUT", ext, `{"until":"2026-04-14T12:00"}`, w.ProfA); rec.Code != http.StatusNotFound {
+		t.Errorf("a removed member extended: %d %s", rec.Code, rec.Body)
+	}
+	f.exec(t, `UPDATE class_members SET status = 'active' WHERE id = $1`, member)
 
 	// A disabled account is not told; an archived class is read only.
 	f.exec(t, `UPDATE accounts SET status = 'disabled' WHERE id = $1`, w.StudentA.ID)

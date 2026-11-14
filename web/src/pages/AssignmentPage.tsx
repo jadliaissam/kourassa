@@ -211,7 +211,7 @@ function Submissions({ classId, a, readOnly }: { classId: string; a: Assignment;
                       {t('assignments.notSubmitted')}
                     </span>
                   )}
-                  <ExtensionControl id={id} row={s} now={now} onExtend={readOnly || a.state !== 'open' ? null : () => setExtending(s.member_id)} />
+                  <ExtensionControl id={id} row={s} now={now} closesAt={a.closes_at} onExtend={readOnly || a.state !== 'open' ? null : () => setExtending(s.member_id)} />
                 </div>
                 {s.submission_id && open === s.submission_id && <Revisions classId={classId} assignmentId={a.id} sid={s.submission_id} />}
               </li>
@@ -224,15 +224,19 @@ function Submissions({ classId, a, readOnly }: { classId: string; a: Assignment;
   )
 }
 
-/** An extension (M5-T02c) still running at now. */
-const stillRunning = (until: string | null, now: number) => until !== null && Date.parse(until) > now
+/** An extension (M5-T02c) that ends on or before the due date gives no extra time (the due date was moved past it). */
+const inert = (until: string | null, closesAt: string | null) => until !== null && closesAt !== null && Date.parse(until) <= Date.parse(closesAt)
+
+/** An extension (M5-T02c) still giving extra time at now: not ended, and after the due date. */
+const stillRunning = (until: string | null, now: number, closesAt: string | null) => until !== null && Date.parse(until) > now && !inert(until, closesAt)
 
 /** A student's extension in the list: the button that sets it (onExtend null: read only, shown when there is one). */
-function ExtensionControl({ id, row, now, onExtend }: { id: string; row: SubmissionRow; now: number; onExtend: (() => void) | null }) {
+function ExtensionControl({ id, row, now, closesAt, onExtend }: { id: string; row: SubmissionRow; now: number; closesAt: string | null; onExtend: (() => void) | null }) {
   const { t } = useI18n()
   const fmt = useFormat()
-  const running = stillRunning(row.extension_until, now)
-  const until = row.extension_until ? t(running ? 'assignments.extension.until' : 'assignments.extension.expired', { date: fmt.dateTime(row.extension_until, 'short') }) : null
+  const running = stillRunning(row.extension_until, now, closesAt)
+  const key = running ? 'assignments.extension.until' : inert(row.extension_until, closesAt) ? 'assignments.extension.inert' : 'assignments.extension.expired'
+  const until = row.extension_until ? t(key, { date: fmt.dateTime(row.extension_until, 'short') }) : null
   if (!onExtend) {
     return until ? (
       <span data-testid={`${id}-extension-text`} className={cn('text-xs', running ? 'text-success-fg' : 'text-fg-muted')}>
@@ -262,9 +266,10 @@ function ExtensionDialog({ classId, a, row, now, onClose }: { classId: string; a
   const { t } = useI18n()
   const tz = useTimeZone()
   const qc = useQueryClient()
-  // A running extension's date; otherwise a day after the due date, or after now once it has passed.
+  // A running extension's date; otherwise a day after the due date, or after now once it has passed
+  // (never an inert date on or before the due date, which the server refuses).
   const [until, setUntil] = useState(() =>
-    wallClock(stillRunning(row.extension_until, now) ? row.extension_until! : new Date(Math.max(now, a.closes_at ? Date.parse(a.closes_at) : now) + 24 * 3600_000), tz),
+    wallClock(stillRunning(row.extension_until, now, a.closes_at) ? row.extension_until! : new Date(Math.max(now, a.closes_at ? Date.parse(a.closes_at) : now) + 24 * 3600_000), tz),
   )
   const save = useMutation({
     mutationFn: (v: string | null) => setAssignmentExtension(qc, classId, a.id, row.member_id, v),

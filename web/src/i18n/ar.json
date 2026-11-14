@@ -116,6 +116,7 @@
   "assignments.extension.fieldHint": "بتوقيت المؤسسة، بعد آخر أجل.",
   "assignments.extension.grant": "تمديد",
   "assignments.extension.hint": "سيتمكن هذا الطالب وحده من إيداع فرضه أو تعديله حتى هذا التاريخ بعد انقضاء آخر أجل. وإلى ذلك الحين لا يُحتسب فرضه غير المودَع صفراً. لا يتغير الفرض بالنسبة للآخرين.",
+  "assignments.extension.inert": "مُدِّد حتى {date} (قبل آخر أجل: دون أثر)",
   "assignments.extension.label": "تمديد أجل الفرض لـ {name}",
   "assignments.extension.notice": "مُدِّد لك حتى {date}: ما زال بإمكانك إيداع فرضك.",
   "assignments.extension.remove": "إلغاء التمديد",
