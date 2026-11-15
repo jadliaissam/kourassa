@@ -193,7 +193,10 @@ func TestStudentDeletion(t *testing.T) {
 		      -- The assignment's feedback (M5-T04a): an overall comment and a criterion's, about her.
 		      fb AS (INSERT INTO assignment_feedback (assessment_id, member_id, org_id, class_id, comment, rubric_scores, updated_by)
 		        SELECT a.assessment_id, $5, $1, $2, 'PII-ASG-COMMENT', jsonb_build_object('criteria', jsonb_build_array(
-		          jsonb_build_object('criterion_id', 'c1', 'level_id', 'l9', 'points', 3, 'comment', 'PII-RUBRIC-ASG'))), gen_random_uuid() FROM a)
+		          jsonb_build_object('criterion_id', 'c1', 'level_id', 'l9', 'points', 3, 'comment', 'PII-RUBRIC-ASG'))), gen_random_uuid() FROM a),
+		      -- Her extension (M5-T02c): kept with the "former" member, like a lab's reopen.
+		      x AS (INSERT INTO assignment_extensions (assessment_id, member_id, org_id, class_id, until, granted_by)
+		        SELECT a.assessment_id, $5, $1, $2, now() + interval '2 days', gen_random_uuid() FROM a)
 		  INSERT INTO assignment_revision_files (revision_id, file_id, org_id, class_id, position) SELECT r.id, $4::uuid, $1, $2, 0 FROM r RETURNING $3::uuid IS NOT NULL`,
 	} {
 		if _, err := f.owner.Exec(ctx, q, w.A.Org.ID, class, acct, asgFile, aminaID); err != nil {
@@ -413,6 +416,12 @@ func TestStudentDeletion(t *testing.T) {
 	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM assignment_revision_files WHERE file_id = $1`, asgFile).Scan(&asgFiles)
 	if asgRevs != 1 || asgFiles != 0 {
 		t.Errorf("the assignment submission: %d revisions kept, %d file links left", asgRevs, asgFiles)
+	}
+	// Her assignment extension (M5-T02c): kept with the "former" member.
+	var asgExt int
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM assignment_extensions WHERE member_id = $1`, aminaID).Scan(&asgExt)
+	if asgExt != 1 {
+		t.Errorf("the assignment extension: %d kept", asgExt)
 	}
 	// The reopens (M4-T06): Amina's kept with the "former" member, the
 	// pending request's gone with it.

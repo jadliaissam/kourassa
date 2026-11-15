@@ -123,6 +123,96 @@ func (q *Queries) ExportAccount(ctx context.Context, arg ExportAccountParams) (E
 	return i, err
 }
 
+const exportAnswerGrades = `-- name: ExportAnswerGrades :many
+WITH rb AS MATERIALIZED (
+  SELECT x.id AS quiz_id, d.question_id, d.rubric
+  FROM (SELECT DISTINCT a.id, a.org_id
+        FROM attempts t
+        JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id
+        JOIN assessments a ON a.id = t.assessment_id AND a.org_id = t.org_id AND a.show_rubric
+        WHERE t.org_id = $1 AND m.account_id = $2) x,
+       LATERAL app_export_rubrics(x.id, x.org_id, $2::uuid, $3::timestamptz) AS d (question_id, rubric)
+)
+SELECT c.title AS class_title, a.title AS quiz_title, t.attempt_no, (q.position + 1)::integer AS question,
+       g.points::float8 AS points, q.points::float8 AS max_points, g.comment,
+       (CASE WHEN a.show_rubric THEN g.rubric_scores END)::jsonb AS rubric_scores,
+       (CASE WHEN a.show_rubric THEN rb.rubric END)::jsonb AS rubric
+FROM answer_grades g
+JOIN attempts t ON t.id = g.attempt_id AND t.org_id = g.org_id AND t.state IN ('submitted', 'grading', 'scored')
+JOIN attempt_questions q ON q.attempt_id = g.attempt_id AND q.question_id = g.question_id AND q.org_id = g.org_id
+JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id
+JOIN assessments a ON a.id = t.assessment_id AND a.org_id = t.org_id
+JOIN classes c ON c.id = t.class_id AND c.org_id = t.org_id
+LEFT JOIN rb ON rb.quiz_id = a.id AND rb.question_id = g.question_id
+WHERE g.org_id = $1 AND m.account_id = $2
+  AND app_quiz_closed_for_all(a.id, a.org_id, $3::timestamptz)
+ORDER BY t.started_at, t.id, q.position
+LIMIT $4
+`
+
+type ExportAnswerGradesParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Now       time.Time
+	Lim       int32
+}
+
+type ExportAnswerGradesRow struct {
+	ClassTitle   string
+	QuizTitle    string
+	AttemptNo    int32
+	Question     int32
+	Points       float64
+	MaxPoints    float64
+	Comment      string
+	RubricScores []byte
+	Rubric       []byte
+}
+
+// Essay and code grades (M5-T07a): the professor's grade of each of the
+// student's essay and code answers (the points and the comment: the
+// student's personal data, the access right) once the quiz is closed for
+// everyone and its grades are published, whatever its review mode
+// (app_quiz_closed_for_all, 00081: essay and code have no key; the caller's
+// clock capped at the database's), on a submitted attempt. The rubric's
+// scores and snapshot only with "Montrer la grille", the snapshot read
+// through app_export_rubrics (questions are the professor's; an active
+// member only). Never the grading notes.
+func (q *Queries) ExportAnswerGrades(ctx context.Context, arg ExportAnswerGradesParams) ([]ExportAnswerGradesRow, error) {
+	rows, err := q.db.Query(ctx, exportAnswerGrades,
+		arg.OrgID,
+		arg.AccountID,
+		arg.Now,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportAnswerGradesRow
+	for rows.Next() {
+		var i ExportAnswerGradesRow
+		if err := rows.Scan(
+			&i.ClassTitle,
+			&i.QuizTitle,
+			&i.AttemptNo,
+			&i.Question,
+			&i.Points,
+			&i.MaxPoints,
+			&i.Comment,
+			&i.RubricScores,
+			&i.Rubric,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const exportAnswers = `-- name: ExportAnswers :many
 SELECT c.title AS class_title, a.title AS quiz_title, t.attempt_no, (q.position + 1)::integer AS question, w.answer::text AS answer, w.saved_at
 FROM attempt_answers w
@@ -168,6 +258,242 @@ func (q *Queries) ExportAnswers(ctx context.Context, arg ExportAnswersParams) ([
 			&i.Question,
 			&i.Answer,
 			&i.SavedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportAssignmentExtensions = `-- name: ExportAssignmentExtensions :many
+SELECT c.title AS class_title, a.title AS assignment_title, x.until, x.updated_at
+FROM assignment_extensions x
+JOIN class_members m ON m.id = x.member_id AND m.org_id = x.org_id
+JOIN assessments a ON a.id = x.assessment_id AND a.org_id = x.org_id
+JOIN classes c ON c.id = x.class_id AND c.org_id = x.org_id
+WHERE x.org_id = $1 AND m.account_id = $2
+ORDER BY c.title, c.id, a.closes_at, a.id
+LIMIT $3
+`
+
+type ExportAssignmentExtensionsParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportAssignmentExtensionsRow struct {
+	ClassTitle      string
+	AssignmentTitle string
+	Until           time.Time
+	UpdatedAt       time.Time
+}
+
+// The assignments extended for the student (M5-T02c), until when.
+func (q *Queries) ExportAssignmentExtensions(ctx context.Context, arg ExportAssignmentExtensionsParams) ([]ExportAssignmentExtensionsRow, error) {
+	rows, err := q.db.Query(ctx, exportAssignmentExtensions, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportAssignmentExtensionsRow
+	for rows.Next() {
+		var i ExportAssignmentExtensionsRow
+		if err := rows.Scan(
+			&i.ClassTitle,
+			&i.AssignmentTitle,
+			&i.Until,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportAssignmentFeedback = `-- name: ExportAssignmentFeedback :many
+SELECT c.title AS class_title, a.title AS assignment_title, f.comment, a.max_points::float8 AS max_points, a.grades_published_at AS published_at,
+       (CASE WHEN a.show_rubric AND o.member_id IS NULL THEN f.rubric_scores END)::jsonb AS rubric_scores,
+       (CASE WHEN a.show_rubric AND o.member_id IS NULL THEN s.rubric END)::jsonb AS rubric
+FROM assignment_feedback f
+JOIN class_members m ON m.id = f.member_id AND m.org_id = f.org_id
+JOIN assessments a ON a.id = f.assessment_id AND a.org_id = f.org_id AND a.grades_published_at IS NOT NULL
+JOIN assignments s ON s.assessment_id = f.assessment_id AND s.org_id = f.org_id
+JOIN classes c ON c.id = f.class_id AND c.org_id = f.org_id
+LEFT JOIN grade_overrides o ON o.assessment_id = f.assessment_id AND o.member_id = f.member_id AND o.org_id = f.org_id
+WHERE f.org_id = $1 AND m.account_id = $2
+ORDER BY a.grades_published_at, a.id
+LIMIT $3
+`
+
+type ExportAssignmentFeedbackParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportAssignmentFeedbackRow struct {
+	ClassTitle      string
+	AssignmentTitle string
+	Comment         string
+	MaxPoints       float64
+	PublishedAt     *time.Time
+	RubricScores    []byte
+	Rubric          []byte
+}
+
+// The professor's feedback on the student's assignments, as the student's
+// Grades show it (M5-T05): published columns only; the overall comment;
+// the rubric's scores and snapshot only with "Montrer la grille" and a
+// cell that is not overridden or excused (the detail would contradict the
+// grade). The grade itself is in ExportGrades (the assignment's column).
+func (q *Queries) ExportAssignmentFeedback(ctx context.Context, arg ExportAssignmentFeedbackParams) ([]ExportAssignmentFeedbackRow, error) {
+	rows, err := q.db.Query(ctx, exportAssignmentFeedback, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportAssignmentFeedbackRow
+	for rows.Next() {
+		var i ExportAssignmentFeedbackRow
+		if err := rows.Scan(
+			&i.ClassTitle,
+			&i.AssignmentTitle,
+			&i.Comment,
+			&i.MaxPoints,
+			&i.PublishedAt,
+			&i.RubricScores,
+			&i.Rubric,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportAssignmentFiles = `-- name: ExportAssignmentFiles :many
+SELECT c.title AS class_title, a.title AS assignment_title, r.rev, (rf.position + 1)::integer AS position,
+       f.name, f.mime, f.size, f.uploaded_at
+FROM assignment_revision_files rf
+JOIN assignment_revisions r ON r.id = rf.revision_id AND r.org_id = rf.org_id
+JOIN assignment_submissions s ON s.id = r.submission_id AND s.org_id = r.org_id
+JOIN files f ON f.id = rf.file_id AND f.org_id = rf.org_id
+JOIN class_members m ON m.id = s.member_id AND m.org_id = s.org_id
+JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
+JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+WHERE rf.org_id = $1 AND m.account_id = $2
+ORDER BY c.title, c.id, a.closes_at, a.id, r.rev, rf.position
+LIMIT $3
+`
+
+type ExportAssignmentFilesParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportAssignmentFilesRow struct {
+	ClassTitle      string
+	AssignmentTitle string
+	Rev             int32
+	Position        int32
+	Name            string
+	Mime            string
+	Size            int64
+	UploadedAt      *time.Time
+}
+
+// Each revision's files: name, type, size and upload time (never the bytes:
+// the student downloads them through the app).
+func (q *Queries) ExportAssignmentFiles(ctx context.Context, arg ExportAssignmentFilesParams) ([]ExportAssignmentFilesRow, error) {
+	rows, err := q.db.Query(ctx, exportAssignmentFiles, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportAssignmentFilesRow
+	for rows.Next() {
+		var i ExportAssignmentFilesRow
+		if err := rows.Scan(
+			&i.ClassTitle,
+			&i.AssignmentTitle,
+			&i.Rev,
+			&i.Position,
+			&i.Name,
+			&i.Mime,
+			&i.Size,
+			&i.UploadedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportAssignmentRevisions = `-- name: ExportAssignmentRevisions :many
+SELECT c.title AS class_title, a.title AS assignment_title, r.rev, r.text_md, r.created_at,
+       coalesce((SELECT string_agg(f.name, '; ' ORDER BY rf.position) FROM assignment_revision_files rf
+                 JOIN files f ON f.id = rf.file_id AND f.org_id = rf.org_id
+                 WHERE rf.revision_id = r.id AND rf.org_id = r.org_id), '')::text AS files
+FROM assignment_revisions r
+JOIN assignment_submissions s ON s.id = r.submission_id AND s.org_id = r.org_id
+JOIN class_members m ON m.id = s.member_id AND m.org_id = s.org_id
+JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
+JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+WHERE r.org_id = $1 AND m.account_id = $2
+ORDER BY c.title, c.id, a.closes_at, a.id, r.rev
+LIMIT $3
+`
+
+type ExportAssignmentRevisionsParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportAssignmentRevisionsRow struct {
+	ClassTitle      string
+	AssignmentTitle string
+	Rev             int32
+	TextMd          string
+	CreatedAt       time.Time
+	Files           string
+}
+
+// Assignments (M5-T07a): every revision of the student's submissions, in
+// order, with the names of its files (the labs' rule: no bytes, no links).
+func (q *Queries) ExportAssignmentRevisions(ctx context.Context, arg ExportAssignmentRevisionsParams) ([]ExportAssignmentRevisionsRow, error) {
+	rows, err := q.db.Query(ctx, exportAssignmentRevisions, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportAssignmentRevisionsRow
+	for rows.Next() {
+		var i ExportAssignmentRevisionsRow
+		if err := rows.Scan(
+			&i.ClassTitle,
+			&i.AssignmentTitle,
+			&i.Rev,
+			&i.TextMd,
+			&i.CreatedAt,
+			&i.Files,
 		); err != nil {
 			return nil, err
 		}
