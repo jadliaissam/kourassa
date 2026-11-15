@@ -240,6 +240,17 @@ const studentLabRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/StudentLabs'), 'StudentLabPage'),
 })
 
+// The review of a quiz's attempts (M5-T06), once open: the student's answers
+// (and the key, by the quiz's mode).
+const studentQuizReviewRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/home/classes/$classId/quizzes/$quizId/review',
+  beforeLoad: async ({ context, location }) => ({
+    account: await requireAccount(context.queryClient, location, ['student']),
+  }),
+  component: lazyRouteComponent(() => import('./pages/StudentQuizReview'), 'QuizReviewPage'),
+})
+
 // The quiz screen (M3-T07): one attempt of the student's.
 const attemptRoute = createRoute({
   getParentRoute: () => rootRoute,
@@ -579,6 +590,7 @@ const routeTree = rootRoute.addChildren([
   studentClassRoute,
   studentLabRoute,
   studentItemRoute,
+  studentQuizReviewRoute,
   attemptRoute,
   inviteRoute,
   joinRoute,

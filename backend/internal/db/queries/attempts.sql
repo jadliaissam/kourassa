@@ -330,3 +330,45 @@ LEFT JOIN answer_grades g ON g.attempt_id = t.id AND g.question_id = aq.question
 WHERE t.assessment_id = @quiz_id AND t.org_id = @org_id AND t.state IN ('grading', 'scored')
 ORDER BY lower(acc.display_name), t.member_id, t.attempt_no
 LIMIT 20000;
+
+-- Quiz review modes (M5-T06). The class's quizzes whose review is open at
+-- @now (app_quiz_review_open: the one definition, shared with the image
+-- definer), with what the review shows.
+-- name: OpenQuizReviews :many
+SELECT a.id, a.title, a.review_mode, a.show_rubric FROM assessments a
+WHERE a.class_id = @class_id AND a.org_id = @org_id AND a.kind = 'quiz' AND a.review_mode <> 'score'
+  AND app_quiz_review_open(a.id, a.org_id, @now::timestamptz)
+ORDER BY a.id
+LIMIT 200;
+
+-- The student's own submitted attempts of a quiz of the class (an active
+-- member), the latest first, with their total points.
+-- name: MyReviewAttempts :many
+SELECT t.id, t.attempt_no, t.state, t.submitted_at, coalesce(t.score, 0)::float8 AS score,
+       (SELECT coalesce(sum(q.points), 0) FROM attempt_questions q WHERE q.attempt_id = t.id AND q.org_id = t.org_id)::float8 AS max_points
+FROM class_members m
+JOIN attempts t ON t.member_id = m.id AND t.org_id = m.org_id AND t.class_id = m.class_id
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active'
+  AND t.assessment_id = @quiz_id AND t.state IN ('submitted', 'scored', 'grading')
+ORDER BY t.attempt_no DESC
+LIMIT 10;
+
+-- The questions of those attempts, each attempt's own copy in its order.
+-- name: ReviewQuestions :many
+SELECT attempt_id, position, question_id, points::float8 AS points, snapshot FROM attempt_questions
+WHERE attempt_id = ANY(@ids::uuid[]) AND org_id = @org_id
+ORDER BY attempt_id, position
+LIMIT 1000;
+
+-- The grades of their essay and code answers.
+-- name: ReviewGrades :many
+SELECT attempt_id, question_id, points::float8 AS points, comment, rubric_scores FROM answer_grades
+WHERE attempt_id = ANY(@ids::uuid[]) AND org_id = @org_id
+LIMIT 1000;
+
+-- The rubric snapshots of their essay and code questions, while the review
+-- is open and the professor shows the rubric (a definer: questions are the
+-- professor's).
+-- name: ReviewRubrics :many
+SELECT d.question_id::uuid AS question_id, d.rubric::jsonb AS rubric
+FROM app_review_rubrics(@quiz_id::uuid, @org_id::uuid, @account_id::uuid, @now::timestamptz) AS d (question_id, rubric);

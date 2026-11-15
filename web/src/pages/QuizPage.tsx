@@ -2,7 +2,8 @@
 // time limit, attempts and scoring, navigation, shuffles, grade category),
 // its questions hand-picked from the bank of the class's course with their
 // points, its state (publish, back to draft, close), and per-student
-// extensions. What attempts rest on is locked once the quiz opens.
+// extensions. What attempts rest on is locked once the quiz opens. What
+// students see after the publication (M5-T06) changes in any state.
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
@@ -37,15 +38,18 @@ import {
   QUIZ_ERRORS,
   QUIZ_ITEMS_MAX,
   quizQuery,
+  REVIEW_MODES,
   saveItems,
   saveSettings,
   SCORING_POLICIES,
   setExtension,
+  setReview,
   STATE_TONE,
   transition,
   type Navigation,
   type Quiz,
   type QuizSettings,
+  type ReviewMode,
   type ScoringPolicy,
 } from '../workspace/quizzes-api'
 
@@ -144,6 +148,7 @@ function Builder({ classId, courseId, quiz, readOnly }: { classId: string; cours
       <div data-testid="quiz-sections" className="flex flex-col gap-6">
         {(quiz.state === 'open' || quiz.state === 'closed') && <QuizProgress classId={classId} quiz={quiz} readOnly={readOnly} />}
         <Settings classId={classId} quiz={quiz} readOnly={readOnly} onDirty={setSettingsDirty} />
+        <Review classId={classId} quiz={quiz} readOnly={readOnly} />
         <Questions classId={classId} courseId={courseId} quiz={quiz} editable={editable} onDirty={setQuestionsDirty} />
         {quiz.state !== 'closed' && !readOnly && <Extensions classId={classId} quiz={quiz} />}
       </div>
@@ -591,6 +596,52 @@ function BankPicker({
         </div>
       )}
     </div>
+  )
+}
+
+/**
+ * What students see of their attempts after the publication (M5-T06): the
+ * score, their answers, or their answers and the key; and, for an essay or
+ * code question graded with a rubric, its detail ("Montrer la grille").
+ * Saved on change, in any state of the quiz.
+ */
+function Review({ classId, quiz, readOnly }: { classId: string; quiz: Quiz; readOnly: boolean }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const set = useMutation({ mutationFn: (body: { review_mode?: ReviewMode; show_rubric?: boolean }) => setReview(qc, classId, quiz.id, body) })
+  const mode = set.isPending && set.variables.review_mode ? set.variables.review_mode : quiz.review_mode
+  const show = set.isPending && set.variables.show_rubric !== undefined ? set.variables.show_rubric : quiz.show_rubric
+  const rubric = quiz.items.some((i) => i.has_rubric)
+  return (
+    <section data-testid="quiz-review-settings" aria-labelledby="quiz-review-settings-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+      <div data-testid="quiz-review-settings-heading">
+        <h2 id="quiz-review-settings-title" data-testid="quiz-review-settings-title" className="text-base font-semibold">
+          {t('quizzes.review.title')}
+        </h2>
+        <p data-testid="quiz-review-settings-hint" className="text-sm text-fg-muted">
+          {t('quizzes.review.hint')}
+        </p>
+      </div>
+      <Select
+        testId="quiz-review-settings-mode"
+        label={t('quizzes.review.modeLabel')}
+        value={mode}
+        disabled={readOnly || set.isPending}
+        options={REVIEW_MODES.map((m) => ({ value: m, label: t(`quizzes.review.mode.${m}`) }))}
+        onChange={(e) => set.mutate({ review_mode: e.target.value as ReviewMode })}
+      />
+      {(rubric || quiz.show_rubric) && (
+        <Checkbox
+          testId="quiz-review-settings-rubric"
+          label={t('assignments.showRubric')}
+          hint={t('quizzes.review.rubricHint')}
+          checked={show}
+          disabled={readOnly || set.isPending}
+          onChange={(e) => set.mutate({ show_rubric: e.currentTarget.checked })}
+        />
+      )}
+      {set.isError && <FormError testId="quiz-review-settings-error" message={t(errorMessageKey(set.error, QUIZ_ERRORS))} />}
+    </section>
   )
 }
 

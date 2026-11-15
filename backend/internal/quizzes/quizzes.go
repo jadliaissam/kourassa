@@ -110,6 +110,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/classes/{id}/quizzes/{qid}/unpublish", authz.Professor, s.run(authz.Update, s.transition("unpublish")))
 	reg.Handle("POST /app/classes/{id}/quizzes/{qid}/close", authz.Professor, s.run(authz.Update, s.transition("close")))
 	reg.Handle("PUT /app/classes/{id}/quizzes/{qid}/extensions/{memberId}", authz.Professor, s.run(authz.Update, s.setExtension))
+	// What students see after the publication (M5-T06): any state.
+	reg.Handle("PUT /app/classes/{id}/quizzes/{qid}/review", authz.Professor, s.run(authz.Update, s.setReview))
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error
@@ -157,6 +159,9 @@ type Item struct {
 	Excerpt    string    `json:"excerpt"`
 	Tags       []string  `json:"tags"`
 	Points     float64   `json:"points"`
+	// HasRubric: an essay or code question with a rubric attached (the
+	// "Montrer la grille" setting applies to it, M5-T06).
+	HasRubric bool `json:"has_rubric"`
 }
 
 // Extension is a student's extra time on a quiz.
@@ -175,10 +180,15 @@ type Quiz struct {
 	ShuffleChoices   bool   `json:"shuffle_choices"`
 	// ScoreRounding: how the quiz's score is rounded (grading.Roundings):
 	// 0 is two decimals, the default.
-	ScoreRounding float64     `json:"score_rounding"`
-	PublishedAt   *time.Time  `json:"published_at"`
-	Items         []Item      `json:"items"`
-	Extensions    []Extension `json:"extensions"`
+	ScoreRounding float64    `json:"score_rounding"`
+	PublishedAt   *time.Time `json:"published_at"`
+	// ReviewMode is what students see of their attempts once the review is
+	// open (M5-T06): score, answers or key; ShowRubric shows the rubric's
+	// detail of their essay and code answers (M5-T05's setting).
+	ReviewMode string      `json:"review_mode"`
+	ShowRubric bool        `json:"show_rubric"`
+	Items      []Item      `json:"items"`
+	Extensions []Extension `json:"extensions"`
 }
 
 func minutes(s *int32) *int32 {
@@ -252,6 +262,7 @@ func (s *Service) load(ctx context.Context, q *dbq.Queries, a auth.Actor, c dbq.
 		Summary: Summary{ID: x.ID, Title: x.Title, State: Effective(x.State, x.OpensAt, x.ClosesAt, s.now()), CategoryID: x.CategoryID, OpensAt: x.OpensAt,
 			ClosesAt: x.ClosesAt, TimeLimit: minutes(x.TimeLimitS), MaxAttempts: x.MaxAttempts, Questions: int32(len(items)), MaxPoints: x.MaxPoints, UpdatedAt: x.UpdatedAt},
 		ScoringPolicy: x.ScoringPolicy, Navigation: x.Navigation, ShuffleQuestions: x.ShuffleQuestions, ShuffleChoices: x.ShuffleChoices, ScoreRounding: x.ScoreRounding, PublishedAt: x.PublishedAt,
+		ReviewMode: x.ReviewMode, ShowRubric: x.ShowRubric,
 		Items: make([]Item, 0, len(items)), Extensions: make([]Extension, 0, len(exts)),
 	}
 	for _, i := range items {
@@ -259,7 +270,7 @@ func (s *Service) load(ctx context.Context, q *dbq.Queries, a auth.Actor, c dbq.
 		if tags == nil {
 			tags = []string{}
 		}
-		out.Items = append(out.Items, Item{QuestionID: i.QuestionID, Kind: i.Kind, Excerpt: i.Excerpt, Tags: tags, Points: i.Points})
+		out.Items = append(out.Items, Item{QuestionID: i.QuestionID, Kind: i.Kind, Excerpt: i.Excerpt, Tags: tags, Points: i.Points, HasRubric: i.HasRubric})
 	}
 	for _, e := range exts {
 		out.Extensions = append(out.Extensions, Extension{MemberID: e.MemberID, Name: e.DisplayName, Minutes: e.ExtensionS / 60})

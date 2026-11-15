@@ -184,9 +184,9 @@ func (q *Queries) ImportQuizItems(ctx context.Context, arg ImportQuizItemsParams
 
 const importQuizzes = `-- name: ImportQuizzes :execrows
 INSERT INTO assessments (id, org_id, class_id, kind, title, time_limit_s, max_attempts, scoring_policy, navigation,
-                         shuffle_questions, shuffle_choices, score_rounding)
+                         shuffle_questions, shuffle_choices, score_rounding, review_mode, show_rubric)
 SELECT ($1::uuid[])[m.k], $2, $3, 'quiz', a.title, a.time_limit_s, a.max_attempts, a.scoring_policy, a.navigation,
-       a.shuffle_questions, a.shuffle_choices, a.score_rounding
+       a.shuffle_questions, a.shuffle_choices, a.score_rounding, a.review_mode, a.show_rubric
 FROM unnest($4::uuid[]) WITH ORDINALITY AS m (src, k)
 JOIN assessments a ON a.id = m.src AND a.class_id = $5 AND a.org_id = $2 AND a.kind = 'quiz'
 `
@@ -200,7 +200,8 @@ type ImportQuizzesParams struct {
 }
 
 // New drafts copying the source quizzes: dst[k] copies src[k]'s title and
-// rules; no window, no category.
+// rules, its review mode and "Montrer la grille" (M5-T06); no window, no
+// category.
 func (q *Queries) ImportQuizzes(ctx context.Context, arg ImportQuizzesParams) (int64, error) {
 	result, err := q.db.Exec(ctx, importQuizzes,
 		arg.Dst,
