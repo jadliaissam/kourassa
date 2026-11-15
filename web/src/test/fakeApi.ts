@@ -46,6 +46,9 @@ export function fakeApi({ account = null, routes = {} }: { account?: Account | n
     'GET /app/classes': () => json(200, { classes: [], next: '' }),
     'GET /app/courses': () => json(200, { courses: [], next: '' }),
     'GET /app/years': () => json(200, { years: [] }),
+    // The bell (M7-T01b), in every signed-in header but the admin's: nothing unread.
+    'GET /app/notifications/unread-count': () => json(200, { unread: 0 }),
+    'GET /app/notifications': () => json(200, { notifications: [], next: '' }),
     'POST /app/auth/logout': () => {
       state.account = null
       return new Response(null, { status: 204 })

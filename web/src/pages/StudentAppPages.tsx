@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { lazy, Suspense, useState } from 'react'
-import { Link, useParams } from '@tanstack/react-router'
+import { lazy, Suspense, useEffect, useState } from 'react'
+import { Link, useLocation, useParams } from '@tanstack/react-router'
 import { FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
@@ -40,6 +40,13 @@ export function GradesPage() {
   const { t } = useI18n()
   const classes = useQuery(myClassesQuery)
   const active = (classes.data ?? []).filter((c) => c.status === 'active')
+  // The bell's link to one class's grades (M7-T01b): #grades-class-{id},
+  // scrolled to once the classes are drawn.
+  const hash = useLocation({ select: (l) => l.hash })
+  const drawn = classes.isSuccess
+  useEffect(() => {
+    if (drawn && hash) document.getElementById(hash)?.scrollIntoView?.({ block: 'start' })
+  }, [drawn, hash])
   return (
     <StudentShell testId="grades-shell" activeId="grades">
       <PageHeader testId="grades-header" title={t('nav.grades')} />
@@ -54,7 +61,11 @@ export function GradesPage() {
       ) : (
         <div data-testid="grades-classes" className="flex flex-col gap-4">
           {active.map((c) => (
-            <section key={c.class_id} data-testid={`grades-class-${c.class_id}`} className="rounded-2xl border border-border bg-surface shadow-sm">
+            <section
+              key={c.class_id}
+              id={`grades-class-${c.class_id}`}
+              data-testid={`grades-class-${c.class_id}`}
+              className="scroll-mt-20 rounded-2xl border border-border bg-surface shadow-sm">
               <h2 data-testid={`grades-class-${c.class_id}-title`} className="border-b border-border px-4 py-3 font-semibold">
                 <Link data-testid={`grades-class-${c.class_id}-link`} to="/home/classes/$classId" params={{ classId: c.class_id }} dir="auto" className="hover:underline">
                   {c.title}

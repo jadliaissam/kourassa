@@ -2,7 +2,7 @@
 
 Plan: `docs/plans/M7.md` (decisions 1, 2, 3, 5; task M7-T01). Code: `backend/internal/notify` (`notify.go`: the producers' helpers; `routes.go`: the bell's routes and the prune), migration `00082_notifications.sql`, queries `internal/db/queries/notifications.sql`. Producers so far: `internal/grading/publish.go`, `internal/classes/join.go`.
 
-T01a is the server core (this page). T01b adds the bell in the header, T01c the remaining producers, T01d the email preferences.
+T01a is the server core; T01b the bell in the header (below); T01c the remaining producers, T01d the email preferences.
 
 ## Decided (M7-T01a, by the implementer; the controller may overturn)
 - **Per active org.** A person's bell shows the notifications written in their active org (`org_id = app_org_id()` with `account_id = app_account_id()`). A professor in several orgs sees another org's notifications after switching to it: the links point into that org, and RLS stays one org per transaction.
@@ -51,10 +51,27 @@ Marking read is not audited (a preference-like action on one's own data, `audit.
 ## Retention
 Sweeper task `notifications.prune` (hourly): `app_prune_notifications(before, limit)` (a definer) deletes rows older than 90 days, 5,000 per statement, up to 20 statements per run. The function never deletes a row younger than 90 days, whatever `before` the caller passes.
 
+## The bell (T01b)
+Code: `web/src/app/NotificationBell.tsx` (the button and panel), `notification-kinds.ts` (icon, sentence and link per kind), `notifications-api.ts` (queries, marks, live events); mounted by `SignedInShell` in `-topbar-actions` for students and professors, never for the platform admin (no request either).
+- **Badge:** `GET …/unread-count`; nothing at 0, the number up to 99, then "99+". The button's name carries the count ("Notifications, 3 non lues", "plus de 99" at 100; Arabic plural forms).
+- **Panel:** a non-modal `role="dialog"`; a popover at the bell from 640 px, a full-width sheet under the header on phones (it scrolls inside, under the banner when impersonating). The list loads when the panel opens (`useInfiniteQuery`, 20, "Voir plus" with `next`); loading, error with retry, empty state. Each item: icon per kind, the sentence (fr/ar, the class title isolated with FSI/PDI), `fmt.relative` time, unread styling and a "Non lue" dot.
+- **Opening an item** marks it read (`POST …/{id}/read`, unread only) and goes to its place, by the account's kind:
+  - `grades.published` (student): `/home/grades#grades-class-{class}` (the class's section of the Grades tab, scrolled to; never a column);
+  - `join.requested` (professor): `/workspace/{active org}/classes/{class}` (the Overview holds the join queue);
+  - `join.approved` (student): `/home/classes/{class}`;
+  - `join.rejected` and any kind the web does not know: no link, only marked read. An unknown kind reads "Du nouveau en {class}" or "Nouvelle notification", so T01c/T02/T07 kinds show before the web learns them.
+- **"Tout marquer comme lu"** (`POST …/read-all`) while something is unread.
+- **Live:** `notification.created` and `notification.read` invalidate `['notifications']` (the count; an open list refetches, a closed one is marked stale). Another tab's reads clear the badge.
+- **Impersonation** (`impersonator_id`): the list shows with a "Lecture seule" line; no mark-all, and opening an item navigates without any `POST`.
+- **Org switch:** the queries sit outside `['me']`, so `switchOrg` (and `switchIdentity`) drops them and the bell reads the new org.
+- **Keyboard:** the button toggles the panel (`aria-expanded`, `aria-controls`); the panel takes the focus; Tab and ArrowUp/Down, Home, End reach the items; Escape closes and returns the focus to the button; a click or focus outside closes.
+- **Test ids:** `{shell}-topbar-bell` (+ `-badge`, `-panel`, `-panel-title`, `-mark-all`, `-read-only`, `-list`, `-item-{id}` with `data-kind` and `data-unread`, its `-text`, `-time`, `-dot`, `-more`, `-loading`, `-error`, `-retry`, `-empty`).
+- Tests: `web/src/app/NotificationBell.test.tsx` (badge and 99+, each kind in fr and ar, mark read and navigate per kind, more, mark all, impersonation posts nothing, live events, org switch, keyboard, error and empty, no admin bell). Checked live on the local stack (a student's badge updated on a real publication, phone fr/ar and the professor's desktop popover).
+
 ## Open
 - **A withdrawn publication** (`gradebook/unpublish`) leaves its earlier `grades.published` row in place. T01b links that kind to the class's grades page, never to a column, so the link still holds.
 - **Data rights:** notifications enter the student's export in T08 (decision 11). A deletion and a class purge already remove them (cascade).
-- **T01b:** the bell is per active org; consider a hint for unread notifications in the professor's other orgs.
+- **Other orgs (decided in T01b):** no hint for unread notifications in a professor's other orgs. It needs a cross-org count, which RLS (one org per transaction) does not give for free; the bell refetches after a switch. Revisit if professors ask.
 - **T02** adds a producer-level fan-out test (an announcement to a group reaches only that group's active students), on top of `ClassStudents`' own tests.
 
 ## Tests

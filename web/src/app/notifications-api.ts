@@ -1,0 +1,68 @@
+// The bell's data (M7-T01b; backend: internal/notify/routes.go,
+// docs/specs/notifications.md). Every request runs in the session's active
+// org: switchOrg drops these queries (their key is not under ['me']), so the
+// bell refetches after an org switch, and switchIdentity after a login or an
+// impersonation.
+import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/react-query'
+import { api } from '../api/client'
+import { events } from '../realtime/registry'
+
+export interface Notification {
+  id: string
+  /** Dotted lowercase (`grades.published`); the web knows some, any other renders generically. */
+  kind: string
+  class_id: string | null
+  /** Ids and short labels taken at write time (`class`, `class_title`…). */
+  payload: Record<string, unknown>
+  created_at: string
+  read_at: string | null
+}
+
+export interface NotificationPage {
+  notifications: Notification[]
+  /** The next page's `before`; `''` at the end. */
+  next: string
+}
+
+export const notificationsKey = ['notifications'] as const
+
+/** The latest page size, as the plan says (decision 5). */
+export const NOTIFICATIONS_PAGE = 20
+
+/** Exact up to 100; 100 means "100 or more" (the badge shows 99+). */
+export const unreadCountQuery = queryOptions({
+  queryKey: [...notificationsKey, 'unread'],
+  queryFn: async ({ signal }) => (await api.get<{ unread: number }>('/app/notifications/unread-count', { signal })).unread,
+})
+
+export const notificationsQuery = infiniteQueryOptions({
+  queryKey: [...notificationsKey, 'list'],
+  initialPageParam: '',
+  queryFn: async ({ pageParam, signal }) => {
+    const q = new URLSearchParams({ limit: String(NOTIFICATIONS_PAGE) })
+    if (pageParam) q.set('before', pageParam)
+    return api.get<NotificationPage>(`/app/notifications?${q}`, { signal })
+  },
+  getNextPageParam: (last) => last.next || undefined,
+})
+
+/** Marks one read (never under impersonation: the server answers 403). */
+export async function markRead(qc: QueryClient, id: string): Promise<void> {
+  await api.post(`/app/notifications/${encodeURIComponent(id)}/read`)
+  await qc.invalidateQueries({ queryKey: notificationsKey })
+}
+
+export async function markAllRead(qc: QueryClient): Promise<void> {
+  await api.post('/app/notifications/read-all')
+  await qc.invalidateQueries({ queryKey: notificationsKey })
+}
+
+// Live: a new notification (notification.created) or one read in another tab
+// (notification.read), both on the account's user: topic, read the count and
+// the list again. A closed panel's list is only marked stale.
+const off = ['notification.created', 'notification.read'].map((type) =>
+  events.on(type, (_event, queryClient) => {
+    void queryClient.invalidateQueries({ queryKey: notificationsKey })
+  }),
+)
+import.meta.hot?.dispose(() => off.forEach((o) => o()))
