@@ -38,13 +38,14 @@ UPDATE announcements SET deleted_at = @now::timestamptz
 WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND deleted_at IS NULL;
 
 -- The publication's claim: published_at is set once, when publish_at has
--- come, never for a deleted one. Returns what the notification needs.
+-- come, never for a deleted one nor in an archived class (the sweeper's
+-- look-up and an archive may race). Returns what the notification needs.
 -- name: ClaimAnnouncement :one
 UPDATE announcements a SET published_at = @now::timestamptz
 FROM classes c
 WHERE a.id = @id AND a.org_id = @org_id AND a.published_at IS NULL AND a.deleted_at IS NULL AND a.publish_at <= @now
-  AND c.id = a.class_id AND c.org_id = @org_id
-RETURNING a.class_id, a.group_id, a.title, c.title AS class_title;
+  AND c.id = a.class_id AND c.org_id = @org_id AND c.archived_at IS NULL
+RETURNING a.class_id, a.group_id, a.title, a.publish_at, c.title AS class_title;
 
 -- The sweeper's batch of announcements whose time came (SECURITY DEFINER,
 -- migration 00087).
@@ -67,3 +68,7 @@ WHERE a.class_id = @class_id AND a.org_id = @org_id AND a.deleted_at IS NULL
   AND (sqlc.narg(before_id)::uuid IS NULL OR (a.publish_at, a.id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_id)::uuid))
 ORDER BY a.publish_at DESC, a.id DESC
 LIMIT @lim;
+
+-- Whether a group has an announcement not deleted (its deletion is refused).
+-- name: GroupHasAnnouncements :one
+SELECT EXISTS (SELECT 1 FROM announcements WHERE group_id = @group_id AND class_id = @class_id AND org_id = @org_id AND deleted_at IS NULL);

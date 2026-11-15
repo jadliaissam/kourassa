@@ -17,6 +17,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
+	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
@@ -32,6 +33,7 @@ const zone = "Africa/Casablanca"
 
 type fixture struct {
 	h     http.Handler
+	api   *pgxpool.Pool
 	owner *pgxpool.Pool
 	w     *authztest.World
 	svc   *announcements.Service
@@ -43,11 +45,14 @@ func newFixture(t *testing.T) fixture {
 	authn := auth.New(config.Default(), api)
 	mux := http.NewServeMux()
 	svc := announcements.New(api)
-	svc.Routes(authz.NewRegistry(mux, authn))
+	reg := authz.NewRegistry(mux, authn)
+	svc.Routes(reg)
+	// The class's groups (a group with announcements is not deleted).
+	classes.New(api).Routes(reg)
 	if _, err := owner.Exec(context.Background(), `UPDATE orgs SET timezone = $1`, zone); err != nil {
 		t.Fatal(err)
 	}
-	return fixture{h: mux, owner: owner, w: authztest.NewWorld(t, authn, owner), svc: svc}
+	return fixture{h: mux, api: api, owner: owner, w: authztest.NewWorld(t, authn, owner), svc: svc}
 }
 
 func (f fixture) do(method, path, body string, c *http.Cookie) *httptest.ResponseRecorder {
@@ -140,7 +145,12 @@ func (f fixture) group(t *testing.T, class uuid.UUID, name string, members ...uu
 
 func wall(t *testing.T, d time.Duration) string {
 	t.Helper()
-	loc, err := time.LoadLocation(zone)
+	return wallIn(t, zone, d)
+}
+
+func wallIn(t *testing.T, name string, d time.Duration) string {
+	t.Helper()
+	loc, err := time.LoadLocation(name)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -680,5 +690,219 @@ func TestAnnouncementEmail(t *testing.T) {
 	// The bell got all of them, both students, every time.
 	if n := nt.Count(t, f.owner, notify.AnnouncementPublished); n != 4 {
 		t.Errorf("bell: %d", n)
+	}
+}
+
+// TestAnnouncementReviewFixes (M7-T02a review): a group with a live
+// announcement is not deleted (it is once the announcement is); the
+// publication's claim refuses an archived class (the sweeper's look-up and
+// an archive racing); a stored date sent back unchanged is kept, even past,
+// on a scheduled and on a published announcement.
+func TestAnnouncementReviewFixes(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	ctx := context.Background()
+	s := f.students(t, "ANNREVWA")
+	base := "/app/classes/" + s.class.String() + "/announcements"
+	kind := notify.AnnouncementPublished
+
+	// 1. A group with an announcement.
+	rec := f.do("POST", base, fmt.Sprintf(`{"title":"TD2","body_md":"","group_id":%q,"publish_at":%q}`, s.td2, wall(t, time.Hour)), w.ProfA)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	td2 := one(t, rec)
+	group := "/app/classes/" + s.class.String() + "/groups/" + s.td2.String()
+	if rec := f.do("DELETE", group, "", w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "group_has_announcements" {
+		t.Errorf("a group with an announcement deleted: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("DELETE", base+"/"+td2.ID.String(), "", w.ProfA); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete the announcement: %d", rec.Code)
+	}
+	if rec := f.do("DELETE", group, "", w.ProfA); rec.Code != http.StatusNoContent {
+		t.Errorf("the group after its announcement's delete: %d %s", rec.Code, rec.Body)
+	}
+	if n := f.count(t, `SELECT count(*) FROM announcements WHERE id = $1`, td2.ID); n != 0 {
+		t.Errorf("the deleted announcement stayed after its group: %d", n)
+	}
+
+	// 2. Due, then its class archived before the claim: not published.
+	rec = f.do("POST", base, fmt.Sprintf(`{"title":"Course","body_md":"","publish_at":%q}`, wall(t, time.Hour)), w.ProfA)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	race := one(t, rec)
+	f.exec(t, `UPDATE announcements SET publish_at = now() - interval '1 minute' WHERE id = $1`, race.ID)
+	f.exec(t, `UPDATE classes SET archived_at = now(), purge_at = now() + interval '1 year' WHERE id = $1`, s.class)
+	if ok, err := announcements.PublishNow(ctx, f.api, w.A.Org.ID, race.ID, time.Now()); err != nil || ok {
+		t.Errorf("claimed in an archived class: %v %v", ok, err)
+	}
+	if n := f.count(t, `SELECT count(*) FROM announcements WHERE id = $1 AND published_at IS NOT NULL`, race.ID); n != 0 || nt.Count(t, f.owner, kind) != 0 {
+		t.Errorf("published in an archived class: %d, %d notifications", n, nt.Count(t, f.owner, kind))
+	}
+	f.exec(t, `UPDATE classes SET archived_at = NULL, purge_at = NULL WHERE id = $1`, s.class)
+	if rec := f.do("DELETE", base+"/"+race.ID.String(), "", w.ProfA); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete: %d", rec.Code)
+	}
+
+	// 3. A scheduled one whose (minute) date passed before the sweeper ran,
+	// saved with that date: the date is kept, not listed as changed, and it
+	// is published at once.
+	rec = f.do("POST", base, fmt.Sprintf(`{"title":"Ancien","body_md":"","publish_at":%q}`, wall(t, time.Hour)), w.ProfA)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	old := one(t, rec)
+	f.exec(t, `UPDATE announcements SET publish_at = date_trunc('minute', now()) - interval '2 minutes' WHERE id = $1`, old.ID)
+	var stored time.Time
+	if err := f.owner.QueryRow(ctx, `SELECT publish_at FROM announcements WHERE id = $1`, old.ID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	loc, _ := time.LoadLocation(zone)
+	same := stored.In(loc).Format("2006-01-02T15:04")
+	rec = f.do("PUT", base+"/"+old.ID.String(), fmt.Sprintf(`{"title":"Ancien (modifié)","body_md":"","publish_at":%q}`, same), w.ProfA)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("the unchanged past date: %d %s", rec.Code, rec.Body)
+	}
+	if v := one(t, rec); !v.PublishAt.Equal(stored) || v.State != announcements.Published || v.EditedAt != nil {
+		t.Errorf("kept and published: %+v (stored %v)", v, stored)
+	}
+	var changed string
+	if err := f.owner.QueryRow(ctx, `SELECT meta->>'changed' FROM audit_log WHERE action = 'announcement.updated' AND target_id = $1`, old.ID).Scan(&changed); err != nil || changed != `["title"]` {
+		t.Errorf("audit changed: %s %v", changed, err)
+	}
+	if n := nt.Count(t, f.owner, kind); n != 2 {
+		t.Errorf("published to amal and badr: %d", n)
+	}
+	// Published: the same date sent back is no change of date (a form
+	// opened before the publication still saves its text).
+	rec = f.do("PUT", base+"/"+old.ID.String(), fmt.Sprintf(`{"title":"Ancien (modifié)","body_md":"Texte","publish_at":%q}`, same), w.ProfA)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("published, the same date: %d %s", rec.Code, rec.Body)
+	}
+	if v := one(t, rec); !v.PublishAt.Equal(stored) || v.EditedAt == nil || v.BodyMD != "Texte" {
+		t.Errorf("published, edited: %+v", v)
+	}
+	if n := nt.Count(t, f.owner, kind); n != 2 {
+		t.Errorf("an edit notified: %d", n)
+	}
+	// An immediately published one (a date with seconds): its own minute too.
+	rec = f.do("POST", base, `{"title":"Maintenant","body_md":""}`, w.ProfA)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	now := one(t, rec)
+	rec = f.do("PUT", base+"/"+now.ID.String(), fmt.Sprintf(`{"title":"Maintenant !","body_md":"","publish_at":%q}`, now.PublishAt.In(loc).Format("2006-01-02T15:04")), w.ProfA)
+	if rec.Code != http.StatusOK || !one(t, rec).PublishAt.Equal(now.PublishAt) {
+		t.Errorf("published now, its own minute: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// TestAnnouncementTimeZone (M7-T02a review): publish_at is read in the
+// org's zone. Honolulu is UTC-10 (no DST): read as UTC, a date two hours
+// ahead there would be eight hours past.
+func TestAnnouncementTimeZone(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	const hnl = "Pacific/Honolulu"
+	f.exec(t, `UPDATE orgs SET timezone = $1`, hnl)
+	class := f.class(t, "ANNZXNEA")
+	base := "/app/classes/" + class.String() + "/announcements"
+	at := wallIn(t, hnl, 2*time.Hour)
+	rec := f.do("POST", base, fmt.Sprintf(`{"title":"Hawaï","body_md":"","publish_at":%q}`, at), w.ProfA)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create: %d %s", rec.Code, rec.Body)
+	}
+	loc, err := time.LoadLocation(hnl)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := time.ParseInLocation("2006-01-02T15:04", at, loc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := one(t, rec)
+	var stored time.Time
+	if err := f.owner.QueryRow(context.Background(), `SELECT publish_at FROM announcements WHERE id = $1`, v.ID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if !stored.Equal(want) || v.State != announcements.Scheduled {
+		t.Errorf("stored %v (%s), want %v", stored, v.State, want)
+	}
+	// Two hours ago there is past, though ahead of UTC's wall clock.
+	if rec := f.do("POST", base, fmt.Sprintf(`{"title":"x","body_md":"","publish_at":%q}`, wallIn(t, hnl, -2*time.Hour)), w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != "publish_at_past" {
+		t.Errorf("past in Honolulu: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// TestAnnouncementSweeperNotices (M7-T02a review): the sweeper's
+// publication emails the students whose class switch and own switch are
+// on (none with the class off); one published over 24 hours after its date
+// is shown (the list, the class's event) but notifies no one.
+func TestAnnouncementSweeperNotices(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	ctx := context.Background()
+	s := f.students(t, "ANNSWEEP")
+	base := "/app/classes/" + s.class.String() + "/announcements"
+	mine := "/app/me/classes/" + s.class.String() + "/announcements"
+	kind := notify.AnnouncementPublished
+	emails := func() int {
+		t.Helper()
+		return f.count(t, `SELECT count(*) FROM jobs WHERE kind = 'send_email' AND payload->>'template' = 'notification'`)
+	}
+	scheduled := func(title, due string) uuid.UUID {
+		t.Helper()
+		rec := f.do("POST", base, fmt.Sprintf(`{"title":%q,"body_md":"","publish_at":%q}`, title, wall(t, time.Hour)), w.ProfA)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create: %d %s", rec.Code, rec.Body)
+		}
+		id := one(t, rec).ID
+		f.exec(t, `UPDATE announcements SET publish_at = now() - $2::interval WHERE id = $1`, id, due)
+		return id
+	}
+	sweep := func() {
+		t.Helper()
+		if err := f.svc.PublishDue(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reset := func() {
+		t.Helper()
+		f.exec(t, `DELETE FROM notifications`)
+		f.exec(t, `DELETE FROM jobs`)
+	}
+	nt.EmailOn(t, f.owner, notify.CatAnnouncements, s.amal)
+	// Class off: the bell, no email.
+	scheduled("Off", "1 minute")
+	sweep()
+	if n, e := nt.Count(t, f.owner, kind), emails(); n != 2 || e != 0 {
+		t.Errorf("class off: %d notifications, %d emails", n, e)
+	}
+	// Class on: amal's email (badr's switch is off), through the sweeper.
+	nt.ClassEmail(t, f.owner, s.class, true, notify.CatAnnouncements)
+	reset()
+	scheduled("On", "1 minute")
+	sweep()
+	if n, e := nt.Count(t, f.owner, kind), emails(); n != 2 || e != 1 {
+		t.Errorf("class on: %d notifications, %d emails", n, e)
+	}
+	// Stale (over 24 hours late): shown and told to the tabs, no bell, no email.
+	reset()
+	before := f.classEvents(t, s.class, announcements.EventPublished)
+	stale := scheduled("Vieux", "25 hours")
+	sweep()
+	if n, e := nt.Count(t, f.owner, kind), emails(); n != 0 || e != 0 {
+		t.Errorf("stale: %d notifications, %d emails", n, e)
+	}
+	if n := nt.Told(t, f.owner, s.amal, kind); n != 2 {
+		t.Errorf("stale, notification.created events: %d, want the two earlier only", n)
+	}
+	if n := f.classEvents(t, s.class, announcements.EventPublished); n != before+1 {
+		t.Errorf("stale, class events: %d, want %d", n, before+1)
+	}
+	got := list[announcements.Mine](t, f.do("GET", mine, "", s.amalC)).Announcements
+	if len(got) == 0 || got[len(got)-1].ID != stale {
+		t.Errorf("stale, amal reads %+v", got)
 	}
 }

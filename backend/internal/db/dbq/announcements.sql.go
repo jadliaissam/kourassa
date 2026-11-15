@@ -16,8 +16,8 @@ const claimAnnouncement = `-- name: ClaimAnnouncement :one
 UPDATE announcements a SET published_at = $1::timestamptz
 FROM classes c
 WHERE a.id = $2 AND a.org_id = $3 AND a.published_at IS NULL AND a.deleted_at IS NULL AND a.publish_at <= $1
-  AND c.id = a.class_id AND c.org_id = $3
-RETURNING a.class_id, a.group_id, a.title, c.title AS class_title
+  AND c.id = a.class_id AND c.org_id = $3 AND c.archived_at IS NULL
+RETURNING a.class_id, a.group_id, a.title, a.publish_at, c.title AS class_title
 `
 
 type ClaimAnnouncementParams struct {
@@ -30,11 +30,13 @@ type ClaimAnnouncementRow struct {
 	ClassID    uuid.UUID
 	GroupID    *uuid.UUID
 	Title      string
+	PublishAt  time.Time
 	ClassTitle string
 }
 
 // The publication's claim: published_at is set once, when publish_at has
-// come, never for a deleted one. Returns what the notification needs.
+// come, never for a deleted one nor in an archived class (the sweeper's
+// look-up and an archive may race). Returns what the notification needs.
 func (q *Queries) ClaimAnnouncement(ctx context.Context, arg ClaimAnnouncementParams) (ClaimAnnouncementRow, error) {
 	row := q.db.QueryRow(ctx, claimAnnouncement, arg.Now, arg.ID, arg.OrgID)
 	var i ClaimAnnouncementRow
@@ -42,6 +44,7 @@ func (q *Queries) ClaimAnnouncement(ctx context.Context, arg ClaimAnnouncementPa
 		&i.ClassID,
 		&i.GroupID,
 		&i.Title,
+		&i.PublishAt,
 		&i.ClassTitle,
 	)
 	return i, err
@@ -186,6 +189,24 @@ func (q *Queries) GetAnnouncement(ctx context.Context, arg GetAnnouncementParams
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const groupHasAnnouncements = `-- name: GroupHasAnnouncements :one
+SELECT EXISTS (SELECT 1 FROM announcements WHERE group_id = $1 AND class_id = $2 AND org_id = $3 AND deleted_at IS NULL)
+`
+
+type GroupHasAnnouncementsParams struct {
+	GroupID *uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// Whether a group has an announcement not deleted (its deletion is refused).
+func (q *Queries) GroupHasAnnouncements(ctx context.Context, arg GroupHasAnnouncementsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, groupHasAnnouncements, arg.GroupID, arg.ClassID, arg.OrgID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const listAnnouncements = `-- name: ListAnnouncements :many

@@ -251,8 +251,9 @@ type checked struct {
 
 // check validates in for class c: the group one of the class's, publish_at
 // now ("" or within the current minute) or later; an earlier minute is 400
-// publish_at_past, unless it is keep (a scheduled one's unchanged date, due
-// before the sweeper's next run: published now).
+// publish_at_past. A publish_at that is keep's minute (the stored date sent
+// back unchanged, even past: a form opened before the sweeper ran) keeps
+// keep as is.
 func (s *Service) check(r *http.Request, q *dbq.Queries, c dbq.Class, in input, now time.Time, keep *time.Time) (checked, error) {
 	var x checked
 	var err error
@@ -285,7 +286,11 @@ func (s *Service) check(r *http.Request, q *dbq.Queries, c dbq.Class, in input, 
 		if err != nil {
 			return x, httpx.BadRequest("invalid_publish_at", "publish_at is a local date and time, YYYY-MM-DDTHH:MM")
 		}
-		if t.Before(now.Truncate(time.Minute)) && (keep == nil || !keep.Equal(t)) {
+		if keep != nil && keep.Truncate(time.Minute).Equal(t) {
+			x.at = *keep
+			return x, nil
+		}
+		if t.Before(now.Truncate(time.Minute)) {
 			return x, httpx.BadRequest("publish_at_past", "publish_at is now or later")
 		}
 		if t.After(now) {
@@ -352,8 +357,9 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 // update answers PUT /app/classes/{id}/announcements/{aid} {title, body_md,
 // group_id, publish_at}: {announcement}. A scheduled one changes all four
 // (publish_at "" publishes it now). A published one changes its title and
-// text only, marked edited and never notified again; another group or a
-// publish_at is 409 announcement_published.
+// text only, marked edited and never notified again; another group or
+// another publish_at ("" or its own date: unchanged) is 409
+// announcement_published.
 func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	var in input
 	if err := httpx.DecodeJSONLimit(w, r, &in, bodyLimit); err != nil {
@@ -378,18 +384,18 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	}
 	now := s.now()
 	published := cur.PublishedAt != nil
-	if published && (!sameGroup(in.GroupID, cur.GroupID) || in.PublishAt != "") {
-		return httpx.Conflict("announcement_published", "a published announcement keeps its group and date")
-	}
-	if published {
-		// publish_at is the stored one: check reads none.
-		in.PublishAt = ""
+	conflict := httpx.Conflict("announcement_published", "a published announcement keeps its group and date")
+	if published && !sameGroup(in.GroupID, cur.GroupID) {
+		return conflict
 	}
 	x, err := s.check(r, q, c, in, now, &cur.PublishAt)
 	if err != nil {
 		return err
 	}
 	if published {
+		if in.PublishAt != "" && !x.at.Equal(cur.PublishAt) {
+			return conflict
+		}
 		x.at = cur.PublishAt
 	}
 	var changed []string

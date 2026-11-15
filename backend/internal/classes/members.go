@@ -233,7 +233,8 @@ func (s *Service) renameGroup(w http.ResponseWriter, r *http.Request, a auth.Act
 }
 
 // deleteGroup removes a group; its members stay in the class, without it. A
-// group with attendance sessions stays (409 group_has_sessions).
+// group with attendance sessions stays (409 group_has_sessions), as one with
+// announcements not deleted (409 group_has_announcements).
 func (s *Service) deleteGroup(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
 	gid, err := pathID(r, "groupId")
 	if err != nil {
@@ -244,6 +245,15 @@ func (s *Service) deleteGroup(w http.ResponseWriter, r *http.Request, a auth.Act
 	c, err := lockedFrom(ctx, q, a, r)
 	if err != nil {
 		return err
+	}
+	// Its announcements (M7-T02a) are addressed to its members: deleted
+	// first by the professor (a deleted one goes with the group).
+	has, err := q.GroupHasAnnouncements(ctx, dbq.GroupHasAnnouncementsParams{GroupID: &gid, ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
+	if has {
+		return httpx.Conflict("group_has_announcements", "this group has announcements")
 	}
 	n, err := q.DeleteClassGroup(ctx, dbq.DeleteClassGroupParams{ID: gid, OrgID: c.OrgID, ClassID: c.ID})
 	var pe *pgconn.PgError
