@@ -4,7 +4,7 @@
 // points, its state (publish, back to draft, close), and per-student
 // extensions. What attempts rest on is locked once the quiz opens.
 import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { getRouteApi, useNavigate } from '@tanstack/react-router'
+import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
@@ -374,6 +374,7 @@ function Questions({ classId, courseId, quiz, editable, onDirty }: { classId: st
   const fmt = useFormat()
   const qc = useQueryClient()
   const toast = useToast()
+  const { orgId } = route.useParams()
   const draftOf = (q: Quiz): ItemDraft[] => q.items.map((i) => ({ question_id: i.question_id, kind: i.kind, excerpt: i.excerpt, points: String(i.points) }))
   const [saved, setSaved] = useState(() => draftOf(quiz))
   const [items, setItems] = useState(saved)
@@ -434,6 +435,18 @@ function Questions({ classId, courseId, quiz, editable, onDirty }: { classId: st
                   {text}
                 </span>
                 <Badge testId={`${id}-kind`}>{t(`questions.kind.${it.kind}`)}</Badge>
+                {/* An essay or a code question of the stored quiz: its answers' speed grader (M5-T04c). */}
+                {(it.kind === 'essay' || it.kind === 'code') && quiz.items.some((x) => x.question_id === it.question_id) && (
+                  <Link
+                    data-testid={`${id}-grade`}
+                    to="/workspace/$orgId/classes/$classId/quizzes/$quizId/questions/$questionId/grade"
+                    params={{ orgId, classId, quizId: quiz.id, questionId: it.question_id }}
+                    aria-label={t('qgrader.openLabel', { n: i + 1 })}
+                    className="text-sm font-medium text-accent hover:underline"
+                  >
+                    {t('qgrader.open')}
+                  </Link>
+                )}
                 <input
                   data-testid={`${id}-points`}
                   aria-label={t('quizzes.pointsOf', { n: i + 1 })}

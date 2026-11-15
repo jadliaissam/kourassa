@@ -133,6 +133,22 @@ test('a quiz is created from the tab, gets questions from the bank, cannot be pu
     ],
   })
 
+  // An essay of the stored quiz links to its answers' speed grader (M5-T04c); not before it is saved, never another kind.
+  fireEvent.change(screen.getByTestId('quiz-bank-tag'), { target: { value: '' } })
+  fireEvent.click(await screen.findByTestId('quiz-bank-q-qd-add'))
+  expect(screen.getByTestId('quiz-item-2-kind')).toHaveTextContent('Rédaction')
+  expect(screen.queryByTestId('quiz-item-2-grade')).toBeNull()
+  fireEvent.click(screen.getByTestId('quiz-questions-save'))
+  expect(await screen.findByTestId('quiz-item-2-grade')).toHaveAttribute('href', '/workspace/org-a/classes/k/quizzes/z1/questions/qd/grade')
+  expect(screen.getByTestId('quiz-item-2-grade')).toHaveAccessibleName('Noter les réponses à la question 3')
+  expect(screen.queryByTestId('quiz-item-0-grade')).toBeNull()
+  expectEveryElementHasTestId(container)
+  fireEvent.click(screen.getByTestId('quiz-item-2-remove'))
+  fireEvent.click(screen.getByTestId('quiz-questions-save'))
+  await waitFor(() => expect(calls('PUT /app/classes/k/quizzes/z1/items')).toHaveLength(3))
+  await waitFor(() => expect(screen.getByTestId('quiz-questions-save')).toBeDisabled())
+  fireEvent.change(screen.getByTestId('quiz-bank-tag'), { target: { value: 'Tris' } })
+
   // Settings: the window in the org's wall clock, a time limit, attempts, a category.
   fireEvent.change(screen.getByTestId('quiz-opens'), { target: { value: '2026-04-06T10:00' } })
   fireEvent.change(screen.getByTestId('quiz-closes'), { target: { value: '2026-04-06T09:00' } })

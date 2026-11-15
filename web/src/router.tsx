@@ -420,6 +420,17 @@ const workspaceAttemptReviewRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/AttemptReview'), 'AttemptReviewPage'),
 })
 
+// The speed grader of a quiz's essay or code question (M5-T04c): the answer shown (its attempt) and the "to grade only" filter in the URL.
+const workspaceQuestionGraderRoute = createRoute({
+  getParentRoute: () => workspaceOrgRoute,
+  path: 'classes/$classId/quizzes/$quizId/questions/$questionId/grade',
+  validateSearch: (search: Record<string, unknown>): { attempt?: string; ungraded?: true } => ({
+    attempt: typeof search.attempt === 'string' && search.attempt ? search.attempt : undefined,
+    ungraded: search.ungraded === true || search.ungraded === 'true' || search.ungraded === 1 ? true : undefined,
+  }),
+  component: lazyRouteComponent(() => import('./pages/QuestionGrader'), 'QuestionGraderPage'),
+})
+
 // The projector (M1-T12): full screen, outside the workspace shell.
 const workspaceProjectorRoute = createRoute({
   getParentRoute: () => workspaceOrgRoute,
@@ -587,6 +598,7 @@ const routeTree = rootRoute.addChildren([
       workspaceAssignmentRoute,
       workspaceAssignmentGraderRoute,
       workspaceAttemptReviewRoute,
+      workspaceQuestionGraderRoute,
       workspaceProjectorRoute,
       workspaceLiveRoute,
       workspaceSheetRoute,
