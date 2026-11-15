@@ -174,3 +174,72 @@ test('the grades in Arabic; the new keys exist in both languages', async () => {
   expect(screen.getByTestId('grades-k1-final-pending')).toHaveTextContent('سيظهر المعدل العام بعد نشر جميع النقط.')
   expectEveryElementHasTestId(r.container)
 })
+
+// The student's feedback (M5-T05): an assignment's comment under its grade,
+// the rubric's detail when the professor shows it.
+const FEEDBACK: MyGrades = {
+  ...EMPTY,
+  columns: [
+    col('a1', {
+      title: 'Rapport',
+      max_points: 10,
+      category_id: null,
+      cell: { status: 'graded', value: 20, points: 10 },
+      feedback: {
+        comment: 'Bon travail.\nRevoyez la conclusion.',
+        rubric: {
+          title: 'Rapport écrit',
+          total: 13.5,
+          capped: true,
+          criteria: [
+            { title: 'Fond', description: '', level: 'Bien', level_description: 'Clair et juste.', points: 4, max_points: 4, comment: 'Solide.' },
+            { title: 'Forme', description: '', level: 'Moyen', level_description: '', points: 9.5, max_points: 12, comment: '' },
+          ],
+        },
+      },
+    }),
+    col('a2', { title: 'Exposé', category_id: null, cell: { status: 'graded', value: 14, points: 14 }, feedback: { comment: 'Clair.', rubric: null } }),
+    col('a3', { title: 'Mémoire', category_id: null, cell: { status: 'graded', value: 11, points: 11 } }),
+  ],
+}
+
+test('an assignment feedback: the comment as typed, the rubric criteria when shown, nothing when none; live', async () => {
+  const api = setup(FEEDBACK, { ...STUDENT, locale: 'fr', prefs_saved: true })
+  const r = renderApp('/home/grades')
+  const id = 'grades-k1-col-a1-feedback'
+  await waitFor(() => expect(screen.getByTestId(`${id}-comment-label`)).toHaveTextContent('Commentaire de l’enseignant'))
+  // Plain text, line breaks kept (never Markdown).
+  expect(screen.getByTestId(`${id}-comment-text`).textContent).toBe('Bon travail.\nRevoyez la conclusion.')
+  expect(screen.getByTestId(`${id}-comment-text`)).toHaveClass('whitespace-pre-wrap')
+  expect(screen.getByTestId(`${id}-rubric-toggle`)).toHaveTextContent('Détail de la grille « Rapport écrit »')
+  expect(screen.getByTestId(`${id}-criterion-0-title`)).toHaveTextContent('Fond')
+  expect(screen.getByTestId(`${id}-criterion-0-points`)).toHaveTextContent('4 / 4')
+  expect(screen.getByTestId(`${id}-criterion-0-level`)).toHaveTextContent('Bien : Clair et juste.')
+  expect(screen.getByTestId(`${id}-criterion-0-comment`)).toHaveTextContent('Solide.')
+  expect(screen.getByTestId(`${id}-criterion-1-points`)).toHaveTextContent('9,5 / 12')
+  expect(screen.getByTestId(`${id}-criterion-1-level`)).toHaveTextContent('Moyen')
+  expect(screen.queryByTestId(`${id}-criterion-1-comment`)).toBeNull()
+  expect(screen.getByTestId(`${id}-rubric-total`)).toHaveTextContent('Total de la grille : 13,5 pts, note plafonnée à 10')
+  // The comment only (the rubric not shown); no feedback at all.
+  expect(screen.getByTestId('grades-k1-col-a2-feedback-comment-text')).toHaveTextContent('Clair.')
+  expect(screen.queryByTestId('grades-k1-col-a2-feedback-rubric')).toBeNull()
+  expect(screen.queryByTestId('grades-k1-col-a3-feedback')).toBeNull()
+  expectEveryElementHasTestId(r.container)
+  expectNoDuplicateTestIds(r.container)
+  // Withdrawn: the feedback goes with the grade.
+  await waitFor(() => expect(r.sockets.sockets).toHaveLength(1))
+  act(() => r.sockets.last.accept(['user:s1']))
+  api.set(EMPTY)
+  act(() => r.sockets.last.receive({ type: 'grade.unpublished', topic: 'user:s1', seq: 1, id: 'e1', data: { class: 'k1' } }))
+  expect(await screen.findByTestId('grades-k1-none')).toBeInTheDocument()
+  expect(screen.queryByTestId(id)).toBeNull()
+})
+
+test('an uncapped rubric total in Arabic', async () => {
+  const f = FEEDBACK.columns[0]!.feedback!
+  setup({ ...FEEDBACK, columns: [{ ...FEEDBACK.columns[0]!, feedback: { ...f, rubric: { ...f.rubric!, capped: false, total: 8 } } }] }, { ...STUDENT, locale: 'ar', prefs_saved: true })
+  const r = renderApp('/home/grades')
+  await waitFor(() => expect(screen.getByTestId('grades-k1-col-a1-feedback-comment-label')).toHaveTextContent('تعليق الأستاذ'))
+  expect(screen.getByTestId('grades-k1-col-a1-feedback-rubric-total')).toHaveTextContent('مجموع الشبكة')
+  expectEveryElementHasTestId(r.container)
+})

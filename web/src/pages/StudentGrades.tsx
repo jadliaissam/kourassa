@@ -1,12 +1,14 @@
 // A student's grades in a class (M3-T17): the published grades by category,
 // each with the class's numbers (hidden under five grades), the category
-// averages and the final once everything behind them is published. Live on
-// grade.published / grade.unpublished. Spec: docs/specs/gradebook.md
-// (Student grades).
+// averages and the final once everything behind them is published; under an
+// assignment's grade, the professor's comment and, when shown, the rubric's
+// detail (M5-T05). Live on grade.published / grade.unpublished. Specs:
+// docs/specs/gradebook.md (Student grades), docs/specs/rubrics.md (The
+// student's feedback).
 import { useQuery } from '@tanstack/react-query'
 import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
-import { myGradesQuery, type GradeStats, type MyGradeColumn, type MyGrades } from '../auth/student-grades-api'
+import { myGradesQuery, type GradeFeedback, type GradeStats, type MyGradeColumn, type MyGrades } from '../auth/student-grades-api'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
 import { Badge } from '../ui/Badge'
@@ -156,6 +158,7 @@ function GradeRow({ testId, c, g, replaces }: { testId: string; c: MyGradeColumn
           )}
         </div>
       </div>
+      {c.feedback && <Feedback testId={`${testId}-feedback`} f={c.feedback} maxPoints={c.max_points} />}
       {c.stats ? (
         <Stats testId={`${testId}-stats`} stats={c.stats} scale={scale} />
       ) : (
@@ -164,6 +167,59 @@ function GradeRow({ testId, c, g, replaces }: { testId: string; c: MyGradeColumn
         </p>
       )}
     </li>
+  )
+}
+
+/** The professor's feedback on an assignment: the comment as typed (plain text), then the rubric's criteria when shown. */
+function Feedback({ testId, f, maxPoints }: { testId: string; f: GradeFeedback; maxPoints: number }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const num = (v: number) => fmt.number(v, { maximumFractionDigits: 2 })
+  return (
+    <div data-testid={testId} className="flex flex-col gap-2 rounded-xl bg-surface-muted px-3 py-2 text-sm motion-safe:animate-fade-in">
+      {f.comment !== '' && (
+        <div data-testid={`${testId}-comment`} className="flex flex-col gap-0.5">
+          <span data-testid={`${testId}-comment-label`} className="text-xs font-medium text-fg-muted">
+            {t('myGrades.feedback.comment')}
+          </span>
+          <p data-testid={`${testId}-comment-text`} dir="auto" className="whitespace-pre-wrap break-words">
+            {f.comment}
+          </p>
+        </div>
+      )}
+      {f.rubric && (
+        <details data-testid={`${testId}-rubric`}>
+          <summary data-testid={`${testId}-rubric-toggle`} className="cursor-pointer text-xs font-medium text-accent">
+            {t('myGrades.feedback.rubric', { title: f.rubric.title })}
+          </summary>
+          <ol data-testid={`${testId}-rubric-criteria`} className="mt-2 flex flex-col divide-y divide-border">
+            {f.rubric.criteria.map((c, i) => (
+              <li key={i} data-testid={`${testId}-criterion-${i}`} className="flex flex-col gap-0.5 py-1.5">
+                <div data-testid={`${testId}-criterion-${i}-line`} className="flex flex-wrap items-baseline justify-between gap-2">
+                  <span data-testid={`${testId}-criterion-${i}-title`} dir="auto" className="font-medium">
+                    {c.title}
+                  </span>
+                  <bdi data-testid={`${testId}-criterion-${i}-points`} dir="ltr" className="tabular-nums">
+                    {t('myGrades.grade', { grade: num(c.points), max: num(c.max_points) })}
+                  </bdi>
+                </div>
+                <span data-testid={`${testId}-criterion-${i}-level`} dir="auto" className="text-xs text-fg-muted">
+                  {c.level_description ? t('myGrades.feedback.levelWith', { level: c.level, description: c.level_description }) : c.level}
+                </span>
+                {c.comment !== '' && (
+                  <p data-testid={`${testId}-criterion-${i}-comment`} dir="auto" className="whitespace-pre-wrap break-words text-xs">
+                    {c.comment}
+                  </p>
+                )}
+              </li>
+            ))}
+          </ol>
+          <p data-testid={`${testId}-rubric-total`} className="pt-1 text-xs text-fg-muted">
+            {t(f.rubric.capped ? 'myGrades.feedback.totalCapped' : 'myGrades.feedback.total', { total: num(f.rubric.total), max: num(maxPoints) })}
+          </p>
+        </details>
+      )}
+    </div>
   )
 }
 

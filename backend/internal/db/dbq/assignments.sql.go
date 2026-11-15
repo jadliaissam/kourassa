@@ -850,7 +850,7 @@ func (q *Queries) DropAssignmentRubricScores(ctx context.Context, arg DropAssign
 
 const getAssignment = `-- name: GetAssignment :one
 SELECT a.id, a.title, a.category_id, a.max_points::float8 AS max_points, a.closes_at, a.grades_published_at,
-       s.state, s.opens_at, s.body_md, s.created_at, s.updated_at, s.rubric,
+       s.state, s.opens_at, s.body_md, s.created_at, s.updated_at, s.rubric, a.show_rubric,
        (SELECT count(*) FROM assignment_submissions x WHERE x.assessment_id = a.id AND x.org_id = a.org_id)::integer AS submissions
 FROM assignments s
 JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
@@ -876,6 +876,7 @@ type GetAssignmentRow struct {
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
 	Rubric            []byte
+	ShowRubric        bool
 	Submissions       int32
 }
 
@@ -895,6 +896,7 @@ func (q *Queries) GetAssignment(ctx context.Context, arg GetAssignmentParams) (G
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Rubric,
+		&i.ShowRubric,
 		&i.Submissions,
 	)
 	return i, err
@@ -1274,6 +1276,33 @@ func (q *Queries) SetAssignmentRubric(ctx context.Context, arg SetAssignmentRubr
 		arg.OrgID,
 	)
 	return err
+}
+
+const setAssignmentShowRubric = `-- name: SetAssignmentShowRubric :execrows
+UPDATE assessments SET show_rubric = $1
+WHERE id = $2 AND class_id = $3 AND org_id = $4 AND show_rubric IS DISTINCT FROM $1
+`
+
+type SetAssignmentShowRubricParams struct {
+	ShowRubric bool
+	ID         uuid.UUID
+	ClassID    uuid.UUID
+	OrgID      uuid.UUID
+}
+
+// "Montrer la grille" (M5-T05): whether the assignment's students see their
+// rubric's detail once its grades are published. No row when unchanged.
+func (q *Queries) SetAssignmentShowRubric(ctx context.Context, arg SetAssignmentShowRubricParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setAssignmentShowRubric,
+		arg.ShowRubric,
+		arg.ID,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setRubricGradeValue = `-- name: SetRubricGradeValue :execrows

@@ -336,3 +336,17 @@ WHERE a.class_id = @class_id AND a.org_id = @org_id;
 -- name: GradebookAssignmentExtensions :many
 SELECT assessment_id, member_id, until FROM assignment_extensions
 WHERE class_id = @class_id AND org_id = @org_id;
+
+-- The student's feedback on the class's published assignments (M5-T05):
+-- the overall comment and the rubric's scores beside each of their cells,
+-- with the assignment's snapshot only where its students are shown the
+-- rubric (show_rubric). A draft column gives nothing.
+-- name: MyAssignmentFeedback :many
+SELECT f.assessment_id, f.comment, a.show_rubric,
+       (CASE WHEN a.show_rubric THEN f.rubric_scores END)::jsonb AS rubric_scores,
+       (CASE WHEN a.show_rubric THEN s.rubric END)::jsonb AS rubric
+FROM assignment_feedback f
+JOIN assessments a ON a.id = f.assessment_id AND a.org_id = f.org_id
+JOIN assignments s ON s.assessment_id = f.assessment_id AND s.org_id = f.org_id
+WHERE f.member_id = @member_id AND f.class_id = @class_id AND f.org_id = @org_id
+  AND a.class_id = @class_id AND a.grades_published_at IS NOT NULL;

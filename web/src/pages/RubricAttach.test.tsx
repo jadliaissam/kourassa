@@ -24,7 +24,7 @@ const CLASS = {
 const DUE = new Date(Date.now() + 3 * 86_400_000).toISOString()
 const A: Assignment = {
   id: 'a1', title: 'Rapport de TP', state: 'open', category_id: null, max_points: 20, opens_at: null, closes_at: DUE, published_at: null, submissions: 0,
-  updated_at: '', body_md: '', created_at: '', rubric: null, graded: false,
+  updated_at: '', body_md: '', created_at: '', rubric: null, graded: false, show_rubric: false,
 }
 const LIBRARY: RubricSummary[] = [
   { id: 'r1', title: 'Rapport écrit', criteria_count: 2, total_points: 16, updated_at: '' },
@@ -65,6 +65,12 @@ function assignmentBackend(init: Partial<Assignment> = {}, opts: { archived?: bo
         const { rubric_id } = JSON.parse(String(req!.body)) as { rubric_id: string }
         a = { ...a, rubric: snapshot(rubric_id) }
         return json(200, { rubric: a.rubric, item_points: a.max_points, graded: a.graded })
+      },
+      'PUT /app/classes/k/assignments/a1/show-rubric': (req) => {
+        if (opts.archived) return apiError(409, 'class_read_only')
+        const { show_rubric } = JSON.parse(String(req!.body)) as { show_rubric: boolean }
+        a = { ...a, show_rubric }
+        return json(200, { assignment: a })
       },
       'DELETE /app/classes/k/assignments/a1/rubric': () => {
         a = { ...a, rubric: null }
@@ -233,6 +239,48 @@ test('a single-choice question has no rubric section', async () => {
   renderApp('/workspace/org-a/courses/c1/questions/q1')
   expect(await screen.findByTestId('question-form')).toBeInTheDocument()
   expect(screen.queryByTestId('question-rubric')).toBeNull()
+})
+
+test('"Montrer la grille" (M5-T05): shown with a rubric, saved when ticked and unticked', async () => {
+  const { calls } = assignmentBackend({ rubric: snapshot('r1') })
+  const r = renderApp('/workspace/org-a/classes/k/assignments/a1')
+  const box = await screen.findByTestId('assignment-show-rubric')
+  expect(screen.getByTestId('assignment-show-rubric-label')).toHaveTextContent('Montrer la grille aux étudiants')
+  expect(screen.getByTestId('assignment-show-rubric-hint')).toHaveTextContent('le niveau, les points et le commentaire de chaque critère')
+  expect(box).not.toBeChecked()
+  fireEvent.click(box)
+  await waitFor(() => expect(calls('PUT /app/classes/k/assignments/a1/show-rubric')).toHaveLength(1))
+  expect(JSON.parse(String(calls('PUT /app/classes/k/assignments/a1/show-rubric')[0]![1]!.body))).toEqual({ show_rubric: true })
+  await waitFor(() => expect(screen.getByTestId('assignment-show-rubric')).toBeChecked())
+  await waitFor(() => expect(screen.getByTestId('assignment-show-rubric')).toBeEnabled())
+  fireEvent.click(screen.getByTestId('assignment-show-rubric'))
+  await waitFor(() => expect(calls('PUT /app/classes/k/assignments/a1/show-rubric')).toHaveLength(2))
+  expect(JSON.parse(String(calls('PUT /app/classes/k/assignments/a1/show-rubric')[1]![1]!.body))).toEqual({ show_rubric: false })
+  await waitFor(() => expect(screen.getByTestId('assignment-show-rubric')).not.toBeChecked())
+  expectEveryElementHasTestId(r.container)
+  expectNoDuplicateTestIds(r.container)
+})
+
+test('"Montrer la grille" is absent without a rubric, disabled in an archived class', async () => {
+  assignmentBackend()
+  renderApp('/workspace/org-a/classes/k/assignments/a1')
+  await screen.findByTestId('assignment-rubric-picker')
+  expect(screen.queryByTestId('assignment-show-rubric')).toBeNull()
+})
+
+test('"Montrer la grille" in an archived class: shown as set, not changed', async () => {
+  assignmentBackend({ rubric: snapshot('r1'), show_rubric: true }, { archived: true })
+  renderApp('/workspace/org-a/classes/k/assignments/a1')
+  const box = await screen.findByTestId('assignment-show-rubric')
+  await waitFor(() => expect(box).toBeDisabled())
+  expect(box).toBeChecked()
+})
+
+test('the "Montrer la grille" strings exist in French and Arabic', () => {
+  for (const k of ['assignments.showRubric', 'assignments.showRubricHint']) {
+    expect(typeof (fr as Record<string, unknown>)[k], k).toBe('string')
+    expect(typeof (ar as Record<string, unknown>)[k], k).toBe('string')
+  }
 })
 
 test('the strings exist in French and Arabic with the same placeholders', () => {

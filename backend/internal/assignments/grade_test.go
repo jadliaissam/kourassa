@@ -362,14 +362,18 @@ func TestAssignmentRubricGrades(t *testing.T) {
 		t.Errorf("the millisecond: %+v", g.Student)
 	}
 
-	// Nothing reaches a student: their assignments, their grades (published).
+	// Nothing reaches a student through their assignments; their grades
+	// (published) carry the overall comment only, the rubric hidden
+	// (M5-T05: "Montrer la grille" is off; TestStudentFeedback).
 	f.exec(t, `UPDATE assessments SET grades_published_at = now() WHERE id = ANY($1)`, []uuid.UUID{d.ID, c.ID, e.ID})
 	for _, ck := range []*http.Cookie{w.StudentAC, badr} {
-		for _, p := range []string{"/app/me/classes/" + class.String() + "/assignments", "/app/me/classes/" + class.String() + "/grades"} {
-			rec := f.do("GET", p, "", ck)
-			if b := rec.Body.String(); rec.Code != http.StatusOK || strings.Contains(b, "COMMENT-SECRET") || strings.Contains(b, "rubric") || strings.Contains(b, "comment") {
-				t.Errorf("student %s: %d %s", p, rec.Code, b)
-			}
+		rec := f.do("GET", "/app/me/classes/"+class.String()+"/assignments", "", ck)
+		if b := rec.Body.String(); rec.Code != http.StatusOK || strings.Contains(b, "COMMENT-SECRET") || strings.Contains(b, "rubric") || strings.Contains(b, "comment") {
+			t.Errorf("student's assignments: %d %s", rec.Code, b)
+		}
+		rec = f.do("GET", "/app/me/classes/"+class.String()+"/grades", "", ck)
+		if b := rec.Body.String(); rec.Code != http.StatusOK || strings.Contains(b, "GRILLE-SECRETE") || strings.Contains(b, `"level"`) || strings.Contains(b, "criterion") {
+			t.Errorf("student's grades, the rubric hidden: %d %s", rec.Code, b)
 		}
 	}
 

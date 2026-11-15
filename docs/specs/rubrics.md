@@ -126,7 +126,7 @@ Server only (the speed grader pages are T04b/T04c). Code: `internal/rubrics/scor
 - **Locks:** the assignment's grade takes the class's lock, the column's, then the assignment's row (T03b's order: the attach and detach take the same, the gradebook's cell writes the class's first). An answer's grade reads the question's rubric after taking its grade lock shared (`LockQuestionForGrade`), so a detach or replace (exclusive) never crosses a scored grade.
 - **The question's queue includes every attempt** grading or scored of an **active** student (as the assignment's queue) that holds the question in this quiz, older ones too (`latest` marks the student's latest): an older attempt still grading is reachable there (the attempts spec's open point). In-progress attempts and another quiz's attempts at the same question are not listed. At most 20,000 rows (2,000 students × 10 attempts, the quizzes' bounds). A removed student's attempt is not listed (and not counted in `ungraded`); it is still graded through the attempt's own page.
 - **One student's answer:** the assignment grade's answer reads that student's row and the ungraded count only (not the whole queue). The queue's files are the active students' (its bound holds).
-- **Students receive none of it** (feedback, scores, the rubric) until M5-T05.
+- **Students receive none of it** (feedback, scores, the rubric) until M5-T05 (The student's feedback, below).
 - **Audit:** `assignment.graded` (`audit.Org`, target `assessment`, `{member}`) when the cell or the feedback changed; never the points, comment or scores. The gradebook's own `gradebook.grade_set` is not written by this route. An answer's grade keeps `quiz.answer_graded`.
 
 ### Data
@@ -204,9 +204,31 @@ Web only (no route, no migration): the same page and drafts over T04a's question
 - An attempt's override in the gradebook is not shown here.
 - T04b's open points hold (drafts live in the page only; no realtime: another device's grade shows at the next read).
 
+## The student's feedback (M5-T05)
+Code: migration `00079_show_rubric.sql` (`assessments.show_rubric`, off by default); queries `MyAssignmentFeedback` (`grading.sql`), `SetAssignmentShowRubric` (`assignments.sql`); `internal/grading/student_grades.go` (`addFeedback`), `internal/rubrics/feedback.go` (`Feedback`), `internal/assignments/rubric.go` (`setShowRubric`); web `StudentGrades.tsx` (`Feedback`), `student-grades-api.ts` (`GradeFeedback`), `AssignmentPage.tsx` (`ShowRubric`, in the rubric's section), `assignments-api.ts` (`setShowRubric`).
+
+### Decided (in this task, delegated)
+- **Where the student reads it: their Grades** (`GET /app/me/classes/{id}/grades`, the Grades tab and the class page's "Notes"), under the assignment's grade. That read already gives published columns only, so the feedback follows the same rule with no second check of its own: **a draft column gives nothing** (no comment either), and a withdrawn publication takes it away at the same read (`grade.unpublished` reads it again). The assignment's card ("Devoirs") carries none of it.
+- **What:** a published assignment column has `feedback: {comment, rubric}` when the professor wrote a comment or the rubric's detail is shown; absent otherwise. `rubric` (null unless shown): `{title, criteria: [{title, description, level, level_description, points, max_points, comment}], total, capped}`, in the snapshot's order. `points` is the override's, else the level's. `total` is the criteria's sum and `capped` says the grade is the column's points, under that sum. **Never sent:** the snapshot's source id, any criterion or level id, the levels that were not chosen, who graded or when.
+- **"Montrer la grille"** (`assessments.show_rubric`, on assessments so that M5-T06 can use it for a quiz): `PUT /app/classes/{id}/assignments/{aid}/show-rubric {show_rubric}` → `{assignment}` (the class's owner; another professor's `404`; a student or the admin `403`; an impersonation `403`; an archived class `409 class_read_only`; not a boolean `400 invalid_show_rubric`), under the assignment's write locks (the class's, then the column's, then the assignment's). The same value again writes nothing. Audit `assignment.show_rubric_set` (`{show_rubric}`). Allowed before or after the publication, with or without a rubric. The professor's read carries `show_rubric`.
+- **When the detail is withheld:** with the setting off, the query sends no scores and no snapshot at all (`CASE` in SQL), not just a hidden field. With it on, stored scores that no longer match the snapshot give no detail (`Feedback` returns nil, never a guess); the comment still shows. A grade typed in the gradebook drops the scores (T04a), so it shows the comment only.
+- **An overridden or excused cell** keeps its comment but shows no rubric detail: the grade is no longer the rubric's total, and the detail would contradict it (review). The override's reason is still never sent.
+- **No push when the setting changes:** a student sees it at their next read, as with a grade changed after the publication (Publishing). Publication and withdrawal still push as before.
+- **The comment is plain text** (line breaks kept, `dir="auto"`), never Markdown: a comment written as text is shown as written. The criteria sit in a closed `<details>` block, "Détail de la grille « … »", so a long rubric doesn't push the grades down on a phone.
+- **Quizzes:** the essay and code answers' comments and rubric detail belong to the quiz's review (M5-T06, decision 8), which will read `show_rubric` from the same column.
+
+### Tests
+`internal/assignments/feedback_test.go` (`TestStudentFeedback`): off by default; a draft gives nothing (with the setting on too); the toggle's callers (another professor `404`, a student, the admin and an impersonation `403`), its refusals, the same value twice audited once; published, the comment and the detail (capped 13.5 on 10, the override, each criterion's comment) with no ids or source in the answer; a classmate's plain points and comment, neither reading the other's; an override: the comment only, removed: the detail again; the setting off: the comment only, no detail in the body; a grade typed in the gradebook: the comment only; no comment: no feedback; withdrawn: nothing; archived `409`. `internal/rubrics/feedback_test.go` (the view, capped, nil on a stale, unknown or short document). `internal/assignments/grade_test.go` (T04a's "nothing reaches a student" narrowed: the assignments read carries nothing, the grades read no detail with the setting off). `internal/grading/student_grades_test.go` (the same statement count for every class: the feedback read always runs). Web `StudentGrades.test.tsx` (the comment as typed with its line breaks, the criteria, the capped total, a comment alone, none, a withdrawal live, Arabic), `RubricAttach.test.tsx` (the checkbox ticked and unticked with its body, absent without a rubric, an archived class).
+
+### Open
+- The setting is not pushed to the students' open pages (their next read shows it).
+- A rubric's description and the levels not chosen are not shown to the student (only the level reached).
+- A grade cleared in the gradebook with its comment kept shows that comment under a published column without a grade (consistent; not tested on its own).
+- Review (a separate agent): nothing blocking; applied: no detail on an overridden or excused cell, the spec's section.
+
 ## Open
 - Answered by T04a (Rubric grades and feedback): scores keyed by the snapshot plus the ids; mixed grades shown as plain points; the sum capped at the item's points (a question's in the attempt); "used" unchanged (a computed missing zero is no stored grade).
-- T05: what a student sees of the snapshot ("Montrer la grille").
+- T05 (answered above, The student's feedback): what a student sees of the snapshot ("Montrer la grille").
 - A quiz import reusing a question already in the target bank (a copy made before) keeps that question's own rubric, not the source's.
 - The list has no search or paging (200 at most); add them if libraries grow.
 - Leaving the editor with unsaved edits does not warn (as the course page).

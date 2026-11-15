@@ -86,6 +86,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("DELETE "+base+"/{aid}/extensions/{memberId}", authz.Professor, s.run(authz.Update, s.setExtension))
 	reg.Handle("PUT "+base+"/{aid}/rubric", authz.Professor, s.run(authz.Update, s.setRubric))
 	reg.Handle("DELETE "+base+"/{aid}/rubric", authz.Professor, s.run(authz.Update, s.setRubric))
+	reg.Handle("PUT "+base+"/{aid}/show-rubric", authz.Professor, s.run(authz.Update, s.setShowRubric))
 	reg.Handle("GET "+base+"/{aid}/grading", authz.Professor, s.run(authz.Read, s.gradingQueue))
 	reg.Handle("PUT "+base+"/{aid}/grades/{memberId}", authz.Professor, s.run(authz.Update, s.setGrade))
 	reg.Handle("GET /app/me/classes/{id}/assignments", authz.Student, s.run(authz.Read, s.mine))
@@ -157,7 +158,10 @@ type Assignment struct {
 	CreatedAt time.Time         `json:"created_at"`
 	Rubric    *rubrics.Attached `json:"rubric"`
 	Graded    bool              `json:"graded"`
-	stored    []byte            // the rubric as stored
+	// ShowRubric: the students see their rubric's detail once the grades
+	// are published ("Montrer la grille", M5-T05).
+	ShowRubric bool   `json:"show_rubric"`
+	stored     []byte // the rubric as stored
 }
 
 // class returns the class of the path: owned (read) or owned and writable
@@ -181,7 +185,7 @@ func load(ctx context.Context, q *dbq.Queries, c dbq.Class, id uuid.UUID) (Assig
 	return Assignment{
 		Summary: Summary{ID: x.ID, Title: x.Title, State: x.State, CategoryID: x.CategoryID, MaxPoints: x.MaxPoints, OpensAt: x.OpensAt,
 			ClosesAt: x.ClosesAt, PublishedAt: x.GradesPublishedAt, Submissions: x.Submissions, UpdatedAt: x.UpdatedAt},
-		BodyMD: x.BodyMd, CreatedAt: x.CreatedAt, stored: x.Rubric,
+		BodyMD: x.BodyMd, CreatedAt: x.CreatedAt, ShowRubric: x.ShowRubric, stored: x.Rubric,
 	}, nil
 }
 
