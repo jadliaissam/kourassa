@@ -56,6 +56,21 @@ type Account struct {
 	PrefsSavedAt        *time.Time
 }
 
+type Announcement struct {
+	ID          uuid.UUID
+	OrgID       uuid.UUID
+	ClassID     uuid.UUID
+	GroupID     *uuid.UUID
+	AuthorID    uuid.UUID
+	Title       string
+	BodyMd      string
+	PublishAt   time.Time
+	PublishedAt *time.Time
+	EditedAt    *time.Time
+	DeletedAt   *time.Time
+	CreatedAt   time.Time
+}
+
 type AnswerGrade struct {
 	AttemptID    uuid.UUID
 	QuestionID   uuid.UUID

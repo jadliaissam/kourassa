@@ -10,6 +10,7 @@ import (
 
 	"github.com/jadliaissam/kourassa/backend/internal/academic"
 	"github.com/jadliaissam/kourassa/backend/internal/adminhome"
+	"github.com/jadliaissam/kourassa/backend/internal/announcements"
 	"github.com/jadliaissam/kourassa/backend/internal/assignments"
 	"github.com/jadliaissam/kourassa/backend/internal/attempts"
 	"github.com/jadliaissam/kourassa/backend/internal/attendance"
@@ -82,6 +83,8 @@ type Services struct {
 	Rubrics *rubrics.Service
 	// Notify serves the notification center (M7-T01a).
 	Notify *notify.Service
+	// Announcements serves a class's announcements (M7-T02a).
+	Announcements *announcements.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -165,6 +168,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Notify != nil {
 		svc.Notify.Routes(reg)
+	}
+	if svc.Announcements != nil {
+		svc.Announcements.Routes(reg)
 	}
 	if svc.Labs != nil {
 		svc.Labs.Routes(reg)

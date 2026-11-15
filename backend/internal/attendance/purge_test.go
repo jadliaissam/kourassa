@@ -142,6 +142,12 @@ func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uui
 		// A notification about the class (M7-T01a): the purge's cascade takes it.
 		{`INSERT INTO notifications (id, account_id, org_id, class_id, kind, payload) SELECT app_uuid_v7(), m.account_id, $1, $2, 'grades.published', '{}' FROM class_members m WHERE m.id = $3`,
 			[]any{w.A.Org.ID, class, aminaID}},
+		// Announcements (M7-T02a): one to the whole class, one to a group
+		// (the purge deletes the groups first: their cascade, then the class's).
+		{`INSERT INTO announcements (id, org_id, class_id, author_id, title, body_md, publish_at, published_at) VALUES (gen_random_uuid(), $1, $2, $3, 'Annonce', 'Texte', now(), now())`,
+			[]any{w.A.Org.ID, class, w.A.Professor.ID}},
+		{`INSERT INTO announcements (id, org_id, class_id, group_id, author_id, title, publish_at) SELECT gen_random_uuid(), $1, $2, g.id, $3, 'Annonce TD', now() + interval '1 day' FROM class_groups g WHERE g.class_id = $2 AND g.org_id = $1 LIMIT 1`,
+			[]any{w.A.Org.ID, class, w.A.Professor.ID}},
 	} {
 		if _, err := f.owner.Exec(ctx, x.q, x.args...); err != nil {
 			t.Fatalf("%v\n%s", err, x.q)
@@ -257,10 +263,13 @@ func TestClassPurge(t *testing.T) {
 	before := census(class)
 	for _, tb := range []string{"classes", "class_members", "attendance_sessions", "attendance_records", "absence_justifications", "participation_marks",
 		"member_notes", "roster_imports", "roster_entries", "assessments", "attempts", "attempt_questions", "attempt_answers", "grades", "grade_overrides", "grade_categories",
-		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "assignment_feedback", "assignment_extensions", "answer_grades", "notifications", "events"} {
+		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "assignment_feedback", "assignment_extensions", "answer_grades", "notifications", "announcements", "events"} {
 		if before[tb] == 0 {
 			t.Errorf("the class holds no %s: the test proves nothing there", tb)
 		}
+	}
+	if before["announcements"] != 2 {
+		t.Errorf("announcements before the purge: %d, want the class's and the group's", before["announcements"])
 	}
 	otherBefore := census(other)
 	stat := func(key string) error { _, err := store.Stat(ctx, key); return err }
