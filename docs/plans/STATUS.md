@@ -179,8 +179,21 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M5-T07 ★ | Release `v1.2` | done 2026-11-15, deployed (PR #107); tag waits for the owner's production checks |
 | M5-T07a | Data rights for M5 (export, deletion, purge) | done 2026-11-15, deployed 2026-11-15 (PR #107) |
 | M5-T07b ★ | Journey, Lighthouse, release note, tag `v1.2` | done 2026-11-15, deployed (PR #107) except the tag (waits for the owner's production checks, `docs/releases/v1.2.md`) |
+## M7 — Notifications, calendar, alerts (`v1.4`; plan `docs/plans/M7.md`, written 2026-11-15 under the owner's delegation)
+| ID | Task | Status |
+|---|---|---|
+| M7-T01 | Notification center | split into T01a–T01d (rule 2) |
+| M7-T01a | Notifications core (server) + first producers | doing |
+| M7-T01b | The bell in the header | todo |
+| M7-T01c | Remaining producers | todo |
+| M7-T01d | Email preferences | todo |
+| M7-T02 | Announcements per class | todo |
+| M7-T05 | Calendar view + per-user iCal feed | todo |
+| M7-T06 | Weekly timetable → planned sessions | todo |
+| M7-T07 | Absence threshold alerts | todo |
+| M7-T08 ★ | Release `v1.4` | todo |
 ## M4–M13 (post-pilot)
-M6–M13 not started (M4, M5 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
+M8–M13 not started (M4, M5, M7 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
 
 **Plan revision 2026-11-13 (owner, Round 106):** kept: M4 (T05–T09), M5, M7 (T01, T02, T05–T08), M8, M9, M10, M11, M12, M13. Dropped: M6 (teaching assistants, all tasks), M7-T03 (PWA), M7-T04 (web push), M3-T18 (Apogee export). Numbers kept. M0-T15 / M1-T04b stay blocked (G4, G8); M0-T22 stays deferred (G5).
 
@@ -188,7 +201,7 @@ M6–M13 not started (M4, M5 above). Coarse task lists in ROADMAP.md section 4b;
 |---|---|
 | M5 Open answers + rubrics (`v1.2`) | done, deployed 2026-11-15 (PR #107); tag `v1.2` waits for the owner's production checks |
 | M6 Teaching assistants | dropped |
-| M7 Notifications, calendar, alerts (`v1.4`) | todo (T01, T02, T05, T06, T07, T08; T03, T04 dropped) |
+| M7 Notifications, calendar, alerts (`v1.4`) | in progress (plan `docs/plans/M7.md`; T03, T04 dropped) |
 | M8 Class chat (`v1.5`) | todo (T01–T06) |
 | M9 AI assist, BYOK (`v1.6`) | todo (T01–T08) |
 | M10 Assessment depth + sharing (`v1.7`) | todo (T01–T08) |
