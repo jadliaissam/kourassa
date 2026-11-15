@@ -35,6 +35,45 @@ func (q *Queries) AddAssignmentRevisionFile(ctx context.Context, arg AddAssignme
 	return err
 }
 
+const assignmentCell = `-- name: AssignmentCell :one
+
+SELECT (g.member_id IS NOT NULL)::boolean AS graded, coalesce(g.value, 0)::float8 AS value, (o.member_id IS NOT NULL)::boolean AS overridden
+FROM class_members m
+LEFT JOIN grades g ON g.assessment_id = $1 AND g.member_id = m.id AND g.org_id = m.org_id
+LEFT JOIN grade_overrides o ON o.assessment_id = $1 AND o.member_id = m.id AND o.org_id = m.org_id
+WHERE m.id = $2 AND m.class_id = $3 AND m.org_id = $4 AND m.status = 'active'
+`
+
+type AssignmentCellParams struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	ClassID      uuid.UUID
+	OrgID        uuid.UUID
+}
+
+type AssignmentCellRow struct {
+	Graded     bool
+	Value      float64
+	Overridden bool
+}
+
+// Rubric grades and feedback (M5-T04a). The class, the column and the
+// assignment are locked by the caller (the gradebook's cell writes take the
+// class's lock first).
+// An active student's cell of the assignment's column: its value and
+// whether an override covers it.
+func (q *Queries) AssignmentCell(ctx context.Context, arg AssignmentCellParams) (AssignmentCellRow, error) {
+	row := q.db.QueryRow(ctx, assignmentCell,
+		arg.AssessmentID,
+		arg.MemberID,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	var i AssignmentCellRow
+	err := row.Scan(&i.Graded, &i.Value, &i.Overridden)
+	return i, err
+}
+
 const assignmentExtensionMember = `-- name: AssignmentExtensionMember :one
 
 SELECT m.account_id, (acc.status <> 'disabled')::boolean AS notify
@@ -107,6 +146,229 @@ func (q *Queries) AssignmentGraded(ctx context.Context, arg AssignmentGradedPara
 	return graded, err
 }
 
+const assignmentGradingQueue = `-- name: AssignmentGradingQueue :many
+SELECT m.id AS member_id, acc.display_name,
+       x.id AS submission_id, x.rev, x.text_md, x.updated_at AS submitted_at,
+       e.until AS extension_until,
+       (g.member_id IS NOT NULL)::boolean AS graded, coalesce(g.value, 0)::float8 AS value, g.updated_at AS graded_at,
+       (o.member_id IS NOT NULL)::boolean AS overridden, (o.value IS NOT NULL)::boolean AS has_override_value,
+       coalesce(o.value, 0)::float8 AS override_value, coalesce(o.excused, false)::boolean AS override_excused,
+       fb.comment, fb.rubric_scores, fb.updated_at AS feedback_at
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+LEFT JOIN assignment_submissions x ON x.assessment_id = $1 AND x.member_id = m.id AND x.org_id = m.org_id
+LEFT JOIN assignment_extensions e ON e.assessment_id = $1 AND e.member_id = m.id AND e.org_id = m.org_id
+LEFT JOIN grades g ON g.assessment_id = $1 AND g.member_id = m.id AND g.org_id = m.org_id
+LEFT JOIN grade_overrides o ON o.assessment_id = $1 AND o.member_id = m.id AND o.org_id = m.org_id
+LEFT JOIN assignment_feedback fb ON fb.assessment_id = $1 AND fb.member_id = m.id AND fb.org_id = m.org_id
+WHERE m.class_id = $2 AND m.org_id = $3 AND m.status = 'active'
+ORDER BY lower(acc.display_name), m.id
+LIMIT 2000
+`
+
+type AssignmentGradingQueueParams struct {
+	AssessmentID uuid.UUID
+	ClassID      uuid.UUID
+	OrgID        uuid.UUID
+}
+
+type AssignmentGradingQueueRow struct {
+	MemberID         uuid.UUID
+	DisplayName      string
+	SubmissionID     *uuid.UUID
+	Rev              *int32
+	TextMd           *string
+	SubmittedAt      *time.Time
+	ExtensionUntil   *time.Time
+	Graded           bool
+	Value            float64
+	GradedAt         *time.Time
+	Overridden       bool
+	HasOverrideValue bool
+	OverrideValue    float64
+	OverrideExcused  bool
+	Comment          *string
+	RubricScores     []byte
+	FeedbackAt       *time.Time
+}
+
+// The grading queue: each active student of the class by name, with their
+// submission's latest revision, extension, cell, override and feedback.
+func (q *Queries) AssignmentGradingQueue(ctx context.Context, arg AssignmentGradingQueueParams) ([]AssignmentGradingQueueRow, error) {
+	rows, err := q.db.Query(ctx, assignmentGradingQueue, arg.AssessmentID, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AssignmentGradingQueueRow
+	for rows.Next() {
+		var i AssignmentGradingQueueRow
+		if err := rows.Scan(
+			&i.MemberID,
+			&i.DisplayName,
+			&i.SubmissionID,
+			&i.Rev,
+			&i.TextMd,
+			&i.SubmittedAt,
+			&i.ExtensionUntil,
+			&i.Graded,
+			&i.Value,
+			&i.GradedAt,
+			&i.Overridden,
+			&i.HasOverrideValue,
+			&i.OverrideValue,
+			&i.OverrideExcused,
+			&i.Comment,
+			&i.RubricScores,
+			&i.FeedbackAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const assignmentGradingRow = `-- name: AssignmentGradingRow :one
+SELECT m.id AS member_id, acc.display_name,
+       x.id AS submission_id, x.rev, x.text_md, x.updated_at AS submitted_at,
+       e.until AS extension_until,
+       (g.member_id IS NOT NULL)::boolean AS graded, coalesce(g.value, 0)::float8 AS value, g.updated_at AS graded_at,
+       (o.member_id IS NOT NULL)::boolean AS overridden, (o.value IS NOT NULL)::boolean AS has_override_value,
+       coalesce(o.value, 0)::float8 AS override_value, coalesce(o.excused, false)::boolean AS override_excused,
+       fb.comment, fb.rubric_scores, fb.updated_at AS feedback_at
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+LEFT JOIN assignment_submissions x ON x.assessment_id = $1 AND x.member_id = m.id AND x.org_id = m.org_id
+LEFT JOIN assignment_extensions e ON e.assessment_id = $1 AND e.member_id = m.id AND e.org_id = m.org_id
+LEFT JOIN grades g ON g.assessment_id = $1 AND g.member_id = m.id AND g.org_id = m.org_id
+LEFT JOIN grade_overrides o ON o.assessment_id = $1 AND o.member_id = m.id AND o.org_id = m.org_id
+LEFT JOIN assignment_feedback fb ON fb.assessment_id = $1 AND fb.member_id = m.id AND fb.org_id = m.org_id
+WHERE m.id = $2 AND m.class_id = $3 AND m.org_id = $4 AND m.status = 'active'
+`
+
+type AssignmentGradingRowParams struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	ClassID      uuid.UUID
+	OrgID        uuid.UUID
+}
+
+type AssignmentGradingRowRow struct {
+	MemberID         uuid.UUID
+	DisplayName      string
+	SubmissionID     *uuid.UUID
+	Rev              *int32
+	TextMd           *string
+	SubmittedAt      *time.Time
+	ExtensionUntil   *time.Time
+	Graded           bool
+	Value            float64
+	GradedAt         *time.Time
+	Overridden       bool
+	HasOverrideValue bool
+	OverrideValue    float64
+	OverrideExcused  bool
+	Comment          *string
+	RubricScores     []byte
+	FeedbackAt       *time.Time
+}
+
+// One student's row of the queue (the answer of a grade's write): the same
+// columns as AssignmentGradingQueue.
+func (q *Queries) AssignmentGradingRow(ctx context.Context, arg AssignmentGradingRowParams) (AssignmentGradingRowRow, error) {
+	row := q.db.QueryRow(ctx, assignmentGradingRow,
+		arg.AssessmentID,
+		arg.MemberID,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	var i AssignmentGradingRowRow
+	err := row.Scan(
+		&i.MemberID,
+		&i.DisplayName,
+		&i.SubmissionID,
+		&i.Rev,
+		&i.TextMd,
+		&i.SubmittedAt,
+		&i.ExtensionUntil,
+		&i.Graded,
+		&i.Value,
+		&i.GradedAt,
+		&i.Overridden,
+		&i.HasOverrideValue,
+		&i.OverrideValue,
+		&i.OverrideExcused,
+		&i.Comment,
+		&i.RubricScores,
+		&i.FeedbackAt,
+	)
+	return i, err
+}
+
+const assignmentLatestFiles = `-- name: AssignmentLatestFiles :many
+SELECT x.member_id, f.id, f.name, f.mime, f.size FROM assignment_submissions x
+JOIN class_members m ON m.id = x.member_id AND m.org_id = x.org_id AND m.status = 'active'
+JOIN assignment_revisions r ON r.submission_id = x.id AND r.rev = x.rev AND r.org_id = x.org_id
+JOIN assignment_revision_files rf ON rf.revision_id = r.id AND rf.org_id = r.org_id
+JOIN files f ON f.id = rf.file_id AND f.org_id = rf.org_id
+WHERE x.assessment_id = $1 AND x.class_id = $2 AND x.org_id = $3
+  AND ($4::uuid IS NULL OR x.member_id = $4::uuid)
+ORDER BY x.member_id, rf.position
+LIMIT 10000
+`
+
+type AssignmentLatestFilesParams struct {
+	AssessmentID uuid.UUID
+	ClassID      uuid.UUID
+	OrgID        uuid.UUID
+	MemberID     *uuid.UUID
+}
+
+type AssignmentLatestFilesRow struct {
+	MemberID uuid.UUID
+	ID       uuid.UUID
+	Name     string
+	Mime     string
+	Size     int64
+}
+
+// The latest revision's files of the active students' submissions to the
+// assignment (one member's: member_id set), in order.
+func (q *Queries) AssignmentLatestFiles(ctx context.Context, arg AssignmentLatestFilesParams) ([]AssignmentLatestFilesRow, error) {
+	rows, err := q.db.Query(ctx, assignmentLatestFiles,
+		arg.AssessmentID,
+		arg.ClassID,
+		arg.OrgID,
+		arg.MemberID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AssignmentLatestFilesRow
+	for rows.Next() {
+		var i AssignmentLatestFilesRow
+		if err := rows.Scan(
+			&i.MemberID,
+			&i.ID,
+			&i.Name,
+			&i.Mime,
+			&i.Size,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const assignmentRevisions = `-- name: AssignmentRevisions :many
 SELECT r.id, r.rev, r.text_md, r.created_at,
        coalesce((SELECT jsonb_agg(jsonb_build_object('id', f.id, 'name', f.name, 'mime', f.mime, 'size', f.size) ORDER BY rf.position)
@@ -147,6 +409,46 @@ func (q *Queries) AssignmentRevisions(ctx context.Context, arg AssignmentRevisio
 			&i.CreatedAt,
 			&i.Files,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const assignmentRubricGrades = `-- name: AssignmentRubricGrades :many
+SELECT fb.member_id, fb.rubric_scores, s.rubric
+FROM assignment_feedback fb
+JOIN assignments s ON s.assessment_id = fb.assessment_id AND s.org_id = fb.org_id
+WHERE fb.assessment_id = $1 AND fb.org_id = $2 AND fb.rubric_scores IS NOT NULL
+`
+
+type AssignmentRubricGradesParams struct {
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+}
+
+type AssignmentRubricGradesRow struct {
+	MemberID     uuid.UUID
+	RubricScores []byte
+	Rubric       []byte
+}
+
+// The column's points changed: its rubric-graded cells, with the
+// assignment's snapshot, to compute them again (capped at the new points).
+func (q *Queries) AssignmentRubricGrades(ctx context.Context, arg AssignmentRubricGradesParams) ([]AssignmentRubricGradesRow, error) {
+	rows, err := q.db.Query(ctx, assignmentRubricGrades, arg.AssessmentID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AssignmentRubricGradesRow
+	for rows.Next() {
+		var i AssignmentRubricGradesRow
+		if err := rows.Scan(&i.MemberID, &i.RubricScores, &i.Rubric); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -342,6 +644,28 @@ func (q *Queries) AssignmentSubmissions(ctx context.Context, arg AssignmentSubmi
 	return items, nil
 }
 
+const assignmentUngraded = `-- name: AssignmentUngraded :one
+SELECT count(*)::integer FROM class_members m
+JOIN assignment_submissions x ON x.assessment_id = $1 AND x.member_id = m.id AND x.org_id = m.org_id
+WHERE m.class_id = $2 AND m.org_id = $3 AND m.status = 'active'
+  AND NOT EXISTS (SELECT 1 FROM grades g WHERE g.assessment_id = $1 AND g.member_id = m.id AND g.org_id = m.org_id)
+  AND NOT EXISTS (SELECT 1 FROM grade_overrides o WHERE o.assessment_id = $1 AND o.member_id = m.id AND o.org_id = m.org_id)
+`
+
+type AssignmentUngradedParams struct {
+	AssessmentID uuid.UUID
+	ClassID      uuid.UUID
+	OrgID        uuid.UUID
+}
+
+// The queue's ungraded: active students who submitted, without a value or an override.
+func (q *Queries) AssignmentUngraded(ctx context.Context, arg AssignmentUngradedParams) (int32, error) {
+	row := q.db.QueryRow(ctx, assignmentUngraded, arg.AssessmentID, arg.ClassID, arg.OrgID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const createAssignment = `-- name: CreateAssignment :exec
 INSERT INTO assignments (assessment_id, org_id, class_id, body_md, opens_at) VALUES ($1, $2, $3, $4, $5)
 `
@@ -465,9 +789,68 @@ func (q *Queries) DeleteAssignmentExtension(ctx context.Context, arg DeleteAssig
 	return result.RowsAffected(), nil
 }
 
+const deleteAssignmentFeedback = `-- name: DeleteAssignmentFeedback :execrows
+DELETE FROM assignment_feedback WHERE assessment_id = $1 AND member_id = $2 AND org_id = $3
+`
+
+type DeleteAssignmentFeedbackParams struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+}
+
+func (q *Queries) DeleteAssignmentFeedback(ctx context.Context, arg DeleteAssignmentFeedbackParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteAssignmentFeedback, arg.AssessmentID, arg.MemberID, arg.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteBlankAssignmentFeedback = `-- name: DeleteBlankAssignmentFeedback :exec
+DELETE FROM assignment_feedback
+WHERE assessment_id = $1 AND member_id = $2 AND org_id = $3 AND comment = '' AND rubric_scores IS NULL
+`
+
+type DeleteBlankAssignmentFeedbackParams struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+}
+
+func (q *Queries) DeleteBlankAssignmentFeedback(ctx context.Context, arg DeleteBlankAssignmentFeedbackParams) error {
+	_, err := q.db.Exec(ctx, deleteBlankAssignmentFeedback, arg.AssessmentID, arg.MemberID, arg.OrgID)
+	return err
+}
+
+const dropAssignmentRubricScores = `-- name: DropAssignmentRubricScores :exec
+UPDATE assignment_feedback SET rubric_scores = NULL, updated_by = $1, updated_at = now()
+WHERE assessment_id = $2 AND member_id = $3 AND org_id = $4 AND rubric_scores IS NOT NULL
+`
+
+type DropAssignmentRubricScoresParams struct {
+	UpdatedBy    uuid.UUID
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+}
+
+// A grade typed in the gradebook over an assignment's cell: the rubric's
+// scores no longer make it (the comment stays; a row left with nothing
+// goes, DeleteBlankAssignmentFeedback).
+func (q *Queries) DropAssignmentRubricScores(ctx context.Context, arg DropAssignmentRubricScoresParams) error {
+	_, err := q.db.Exec(ctx, dropAssignmentRubricScores,
+		arg.UpdatedBy,
+		arg.AssessmentID,
+		arg.MemberID,
+		arg.OrgID,
+	)
+	return err
+}
+
 const getAssignment = `-- name: GetAssignment :one
 SELECT a.id, a.title, a.category_id, a.max_points::float8 AS max_points, a.closes_at, a.grades_published_at,
-       s.state, s.opens_at, s.body_md, s.created_at, s.updated_at, s.rubric,
+       s.state, s.opens_at, s.body_md, s.created_at, s.updated_at, s.rubric, a.show_rubric,
        (SELECT count(*) FROM assignment_submissions x WHERE x.assessment_id = a.id AND x.org_id = a.org_id)::integer AS submissions
 FROM assignments s
 JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
@@ -493,6 +876,7 @@ type GetAssignmentRow struct {
 	CreatedAt         time.Time
 	UpdatedAt         time.Time
 	Rubric            []byte
+	ShowRubric        bool
 	Submissions       int32
 }
 
@@ -512,6 +896,7 @@ func (q *Queries) GetAssignment(ctx context.Context, arg GetAssignmentParams) (G
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.Rubric,
+		&i.ShowRubric,
 		&i.Submissions,
 	)
 	return i, err
@@ -549,6 +934,30 @@ func (q *Queries) GetAssignmentExtension(ctx context.Context, arg GetAssignmentE
 	)
 	var i GetAssignmentExtensionRow
 	err := row.Scan(&i.Until, &i.AccountID, &i.Notify)
+	return i, err
+}
+
+const getAssignmentFeedback = `-- name: GetAssignmentFeedback :one
+SELECT comment, rubric_scores, updated_at FROM assignment_feedback
+WHERE assessment_id = $1 AND member_id = $2 AND org_id = $3
+`
+
+type GetAssignmentFeedbackParams struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+}
+
+type GetAssignmentFeedbackRow struct {
+	Comment      string
+	RubricScores []byte
+	UpdatedAt    time.Time
+}
+
+func (q *Queries) GetAssignmentFeedback(ctx context.Context, arg GetAssignmentFeedbackParams) (GetAssignmentFeedbackRow, error) {
+	row := q.db.QueryRow(ctx, getAssignmentFeedback, arg.AssessmentID, arg.MemberID, arg.OrgID)
+	var i GetAssignmentFeedbackRow
+	err := row.Scan(&i.Comment, &i.RubricScores, &i.UpdatedAt)
 	return i, err
 }
 
@@ -811,6 +1220,41 @@ func (q *Queries) SetAssignmentExtension(ctx context.Context, arg SetAssignmentE
 	return err
 }
 
+const setAssignmentFeedback = `-- name: SetAssignmentFeedback :execrows
+INSERT INTO assignment_feedback (assessment_id, member_id, org_id, class_id, comment, rubric_scores, updated_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (assessment_id, member_id) DO UPDATE SET comment = excluded.comment, rubric_scores = excluded.rubric_scores,
+  updated_by = excluded.updated_by, updated_at = now()
+WHERE (assignment_feedback.comment, assignment_feedback.rubric_scores) IS DISTINCT FROM (excluded.comment, excluded.rubric_scores)
+`
+
+type SetAssignmentFeedbackParams struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	Comment      string
+	RubricScores []byte
+	UpdatedBy    uuid.UUID
+}
+
+// Writes a student's feedback; no row when nothing of it changes.
+func (q *Queries) SetAssignmentFeedback(ctx context.Context, arg SetAssignmentFeedbackParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setAssignmentFeedback,
+		arg.AssessmentID,
+		arg.MemberID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.Comment,
+		arg.RubricScores,
+		arg.UpdatedBy,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setAssignmentRubric = `-- name: SetAssignmentRubric :exec
 UPDATE assignments SET rubric = $1, updated_at = now()
 WHERE assessment_id = $2 AND class_id = $3 AND org_id = $4
@@ -832,6 +1276,60 @@ func (q *Queries) SetAssignmentRubric(ctx context.Context, arg SetAssignmentRubr
 		arg.OrgID,
 	)
 	return err
+}
+
+const setAssignmentShowRubric = `-- name: SetAssignmentShowRubric :execrows
+UPDATE assessments SET show_rubric = $1
+WHERE id = $2 AND class_id = $3 AND org_id = $4 AND show_rubric IS DISTINCT FROM $1
+`
+
+type SetAssignmentShowRubricParams struct {
+	ShowRubric bool
+	ID         uuid.UUID
+	ClassID    uuid.UUID
+	OrgID      uuid.UUID
+}
+
+// "Montrer la grille" (M5-T05): whether the assignment's students see their
+// rubric's detail once its grades are published. No row when unchanged.
+func (q *Queries) SetAssignmentShowRubric(ctx context.Context, arg SetAssignmentShowRubricParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setAssignmentShowRubric,
+		arg.ShowRubric,
+		arg.ID,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setRubricGradeValue = `-- name: SetRubricGradeValue :execrows
+UPDATE grades SET value = ($1::float8)::numeric(7,3), updated_by = $2, updated_at = now()
+WHERE assessment_id = $3 AND member_id = $4 AND org_id = $5 AND value IS DISTINCT FROM ($1::float8)::numeric(7,3)
+`
+
+type SetRubricGradeValueParams struct {
+	Value        float64
+	UpdatedBy    uuid.UUID
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+}
+
+func (q *Queries) SetRubricGradeValue(ctx context.Context, arg SetRubricGradeValueParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setRubricGradeValue,
+		arg.Value,
+		arg.UpdatedBy,
+		arg.AssessmentID,
+		arg.MemberID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateAssignment = `-- name: UpdateAssignment :exec

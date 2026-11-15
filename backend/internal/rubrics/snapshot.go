@@ -79,7 +79,7 @@ func take(x dbq.Rubric, now time.Time) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	return Snapshot{SourceID: x.ID, SourceRev: x.Rev, Title: x.Title, Description: x.Description, Criteria: cs, TotalPoints: Total(cs),
-		AttachedAt: now.UTC()}, nil
+		AttachedAt: now.UTC().Truncate(time.Millisecond)}, nil // the millisecond: a JavaScript Date carries it back whole
 }
 
 // sameContent says whether the snapshot holds the library rubric's content

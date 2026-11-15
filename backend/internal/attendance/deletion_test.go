@@ -132,6 +132,18 @@ func TestStudentDeletion(t *testing.T) {
 		w.A.Org.ID, class2, acct).Scan(&pending); err != nil {
 		t.Fatal(err)
 	}
+	// A pending request of a third class holding feedback (M5-T04a): a
+	// record, so it is kept with the "former" student, not deleted; its
+	// comment-only feedback goes (nothing left in it).
+	class3, _, _ := f.class(t, 0, 0)
+	var pendingFed uuid.UUID
+	if err := f.owner.QueryRow(ctx, `WITH m AS (INSERT INTO class_members (id, org_id, class_id, account_id, status) VALUES (gen_random_uuid(), $1, $2, $3, 'pending') RETURNING id),
+		  c AS (INSERT INTO assessments (id, org_id, class_id, kind, title, max_points, closes_at) VALUES (gen_random_uuid(), $1, $2, 'manual', 'Devoir 3', 20, now() + interval '1 day') RETURNING id),
+		  a AS (INSERT INTO assignments (assessment_id, org_id, class_id, state) SELECT c.id, $1, $2, 'open' FROM c RETURNING assessment_id),
+		  fb AS (INSERT INTO assignment_feedback (assessment_id, member_id, org_id, class_id, comment, updated_by) SELECT a.assessment_id, m.id, $1, $2, 'PII-PENDING-FB', gen_random_uuid() FROM a, m)
+		SELECT id FROM m`, w.A.Org.ID, class3, acct).Scan(&pendingFed); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.owner.Exec(ctx, `UPDATE attendance_records SET check_in_device = 'PII-DEV'::bytea WHERE session_id = $1 AND member_id = $2`, s2.ID, aminaID); err != nil {
 		t.Fatal(err)
 	}
@@ -143,8 +155,13 @@ func TestStudentDeletion(t *testing.T) {
 	// answer, a grade and overrides with a reason.
 	qd := seedQuizData(t, f, class, aminaID, "Rabat", "PII-OVERRIDE")
 	// A grade of an answer of hers (M5-T01c): its comment is about her.
-	if _, err := f.owner.Exec(ctx, `INSERT INTO answer_grades (attempt_id, question_id, org_id, class_id, points, comment, graded_by)
-		SELECT q.attempt_id, q.question_id, q.org_id, $2, 12, 'PII-GRADE', gen_random_uuid() FROM attempt_questions q WHERE q.attempt_id = $1`, qd.attempt, class); err != nil {
+	// Its rubric scores (M5-T04a): a criterion's comment is about her too.
+	if _, err := f.owner.Exec(ctx, `INSERT INTO answer_grades (attempt_id, question_id, org_id, class_id, points, comment, rubric_scores, graded_by)
+		SELECT q.attempt_id, q.question_id, q.org_id, $2, 12, 'PII-GRADE',
+		  jsonb_build_object('source_id', gen_random_uuid(), 'criteria', jsonb_build_array(
+		    jsonb_build_object('criterion_id', 'c1', 'level_id', 'l1', 'points', 2.5, 'comment', 'PII-RUBRIC-ANSWER'),
+		    jsonb_build_object('criterion_id', 'c2', 'level_id', 'l2', 'points', null, 'comment', ''))),
+		  gen_random_uuid() FROM attempt_questions q WHERE q.attempt_id = $1`, qd.attempt, class); err != nil {
 		t.Fatal(err)
 	}
 	seedQuizData(t, f, class, badrID, "Fès", "Rattrapage oral")
@@ -172,7 +189,14 @@ func TestStudentDeletion(t *testing.T) {
 		`WITH c AS (INSERT INTO assessments (id, org_id, class_id, kind, title, max_points, closes_at) VALUES (gen_random_uuid(), $1, $2, 'manual', 'Devoir', 20, now() + interval '1 day') RETURNING id),
 		      a AS (INSERT INTO assignments (assessment_id, org_id, class_id, state) SELECT c.id, $1, $2, 'open' FROM c RETURNING assessment_id),
 		      s AS (INSERT INTO assignment_submissions (id, org_id, class_id, assessment_id, member_id, rev, text_md) SELECT gen_random_uuid(), $1, $2, a.assessment_id, $5, 1, 'DEVOIR-TEXT' FROM a RETURNING id),
-		      r AS (INSERT INTO assignment_revisions (id, org_id, class_id, submission_id, rev, text_md) SELECT gen_random_uuid(), $1, $2, s.id, 1, 'DEVOIR-TEXT' FROM s RETURNING id)
+		      r AS (INSERT INTO assignment_revisions (id, org_id, class_id, submission_id, rev, text_md) SELECT gen_random_uuid(), $1, $2, s.id, 1, 'DEVOIR-TEXT' FROM s RETURNING id),
+		      -- The assignment's feedback (M5-T04a): an overall comment and a criterion's, about her.
+		      fb AS (INSERT INTO assignment_feedback (assessment_id, member_id, org_id, class_id, comment, rubric_scores, updated_by)
+		        SELECT a.assessment_id, $5, $1, $2, 'PII-ASG-COMMENT', jsonb_build_object('criteria', jsonb_build_array(
+		          jsonb_build_object('criterion_id', 'c1', 'level_id', 'l9', 'points', 3, 'comment', 'PII-RUBRIC-ASG'))), gen_random_uuid() FROM a),
+		      -- Her extension (M5-T02c): kept with the "former" member, like a lab's reopen.
+		      x AS (INSERT INTO assignment_extensions (assessment_id, member_id, org_id, class_id, until, granted_by)
+		        SELECT a.assessment_id, $5, $1, $2, now() + interval '2 days', gen_random_uuid() FROM a)
 		  INSERT INTO assignment_revision_files (revision_id, file_id, org_id, class_id, position) SELECT r.id, $4::uuid, $1, $2, 0 FROM r RETURNING $3::uuid IS NOT NULL`,
 	} {
 		if _, err := f.owner.Exec(ctx, q, w.A.Org.ID, class, acct, asgFile, aminaID); err != nil {
@@ -196,7 +220,7 @@ func TestStudentDeletion(t *testing.T) {
 	// table (the audit log's actor and target ids aside: IDs and numbers
 	// only by design). It returns how many columns hold m.
 	markers := []string{email, "Amina-PII", "+212600000777", "PIIX12345", "amina.pii@uni.test", "pii-photo.webp",
-		"PII-JUSTIF", "PII-CORR", "PII-MARK", "PII-NOTE", "PII-LEGACY", "PII-UA", "DEVICE-ONE-PII-OVERRIDE", "PII-OVERRIDE", "pii-lab.png", "PII-FEEDBACK", "PII-GRADE", "pii-devoir.pdf", acct.String()}
+		"PII-JUSTIF", "PII-CORR", "PII-MARK", "PII-NOTE", "PII-LEGACY", "PII-UA", "DEVICE-ONE-PII-OVERRIDE", "PII-OVERRIDE", "pii-lab.png", "PII-FEEDBACK", "PII-GRADE", "PII-RUBRIC-ANSWER", "PII-ASG-COMMENT", "PII-RUBRIC-ASG", "PII-PENDING-FB", "pii-devoir.pdf", acct.String()}
 	rows, err := f.owner.Query(ctx, `SELECT table_name, column_name FROM information_schema.columns c
 		JOIN information_schema.tables t USING (table_schema, table_name)
 		WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE'
@@ -372,6 +396,12 @@ func TestStudentDeletion(t *testing.T) {
 	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM class_members WHERE id = $1`, pending).Scan(&n); err != nil || n != 0 {
 		t.Errorf("the pending request is still there: %d %v", n, err)
 	}
+	var fedAccount uuid.UUID
+	var fed int
+	if err := f.owner.QueryRow(ctx, `SELECT m.account_id, (SELECT count(*) FROM assignment_feedback x WHERE x.member_id = m.id) FROM class_members m WHERE m.id = $1`, pendingFed).Scan(&fedAccount, &fed); err != nil ||
+		fedAccount == acct || fed != 0 {
+		t.Errorf("the pending request with feedback: %v, %d feedback rows, %v", fedAccount, fed, err)
+	}
 
 	// The lab answer: kept (its text), its file gone.
 	var answers, labFiles int
@@ -386,6 +416,12 @@ func TestStudentDeletion(t *testing.T) {
 	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM assignment_revision_files WHERE file_id = $1`, asgFile).Scan(&asgFiles)
 	if asgRevs != 1 || asgFiles != 0 {
 		t.Errorf("the assignment submission: %d revisions kept, %d file links left", asgRevs, asgFiles)
+	}
+	// Her assignment extension (M5-T02c): kept with the "former" member.
+	var asgExt int
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM assignment_extensions WHERE member_id = $1`, aminaID).Scan(&asgExt)
+	if asgExt != 1 {
+		t.Errorf("the assignment extension: %d kept", asgExt)
 	}
 	// The reopens (M4-T06): Amina's kept with the "former" member, the
 	// pending request's gone with it.
@@ -421,6 +457,17 @@ func TestStudentDeletion(t *testing.T) {
 	var gradeComment string
 	if err := f.owner.QueryRow(ctx, `SELECT points::float8, comment FROM answer_grades WHERE attempt_id = $1`, qd.attempt).Scan(&gradePoints, &gradeComment); err != nil || gradePoints != 12 || gradeComment != "" {
 		t.Errorf("answer grade: %v %q %v", gradePoints, gradeComment, err)
+	}
+	// The rubric scores (M5-T04a): the levels and points stay, the comments go;
+	// the assignment's feedback the same, its overall comment emptied.
+	var answerScores, asgScores, asgComment string
+	if err := f.owner.QueryRow(ctx, `SELECT rubric_scores::text FROM answer_grades WHERE attempt_id = $1`, qd.attempt).Scan(&answerScores); err != nil ||
+		!strings.Contains(answerScores, `"level_id": "l1"`) || !strings.Contains(answerScores, `"points": 2.5`) || strings.Count(answerScores, `"comment": ""`) != 2 {
+		t.Errorf("answer rubric scores: %s %v", answerScores, err)
+	}
+	if err := f.owner.QueryRow(ctx, `SELECT comment, rubric_scores::text FROM assignment_feedback WHERE member_id = $1`, aminaID).Scan(&asgComment, &asgScores); err != nil ||
+		asgComment != "" || !strings.Contains(asgScores, `"level_id": "l9"`) || !strings.Contains(asgScores, `"points": 3`) || !strings.Contains(asgScores, `"comment": ""`) {
+		t.Errorf("assignment feedback: %q %s %v", asgComment, asgScores, err)
 	}
 
 	// The gradebook's inputs are the same, Badr's included.

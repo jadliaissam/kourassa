@@ -2,7 +2,7 @@
 // each with its window, time limit and attempts, and the button to start
 // (or resume) one. Spec: docs/specs/attempts.md (Student screens).
 import { useMutation, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
-import { useNavigate } from '@tanstack/react-router'
+import { Link, useNavigate } from '@tanstack/react-router'
 import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { startAttempt, TAKE_ERRORS, type MyQuiz, type QuizResult } from '../auth/student-quizzes-api'
@@ -42,7 +42,7 @@ export function QuizzesCard({
           ))}
         </ul>
       )}
-      {done.length > 0 && <Results results={done} />}
+      {done.length > 0 && <Results classId={classId} results={done} />}
     </section>
   )
 }
@@ -96,8 +96,8 @@ function QuizRow({ classId, quiz, readOnly }: { classId: string; quiz: MyQuiz; r
   )
 }
 
-/** The quizzes taken: the score on 20 once the class releases grades; nothing else. */
-function Results({ results }: { results: QuizResult[] }) {
+/** The quizzes taken: the score on 20 once the class releases grades; the review of the answers once open (M5-T06). */
+function Results({ classId, results }: { classId: string; results: QuizResult[] }) {
   const { t } = useI18n()
   const fmt = useFormat()
   return (
@@ -115,6 +115,16 @@ function Results({ results }: { results: QuizResult[] }) {
               <span data-testid={`student-result-${r.quiz_id}-attempts`} className="text-sm text-fg-muted">
                 {t('take.resultAttempts', { count: r.attempts })}
               </span>
+              {r.review && (
+                <Link
+                  data-testid={`student-result-${r.quiz_id}-review`}
+                  to="/home/classes/$classId/quizzes/$quizId/review"
+                  params={{ classId, quizId: r.quiz_id }}
+                  className="inline-flex min-h-11 items-center gap-1 self-start text-sm font-medium text-accent hover:underline"
+                >
+                  {t('myReview.open')}
+                </Link>
+              )}
             </div>
             {r.released && (r.override != null || r.excused) ? (
               // The professor's decision counts; the student's own result stays shown under it.

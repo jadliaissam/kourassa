@@ -15,7 +15,7 @@ LIMIT 200;
 
 -- name: GetAssignment :one
 SELECT a.id, a.title, a.category_id, a.max_points::float8 AS max_points, a.closes_at, a.grades_published_at,
-       s.state, s.opens_at, s.body_md, s.created_at, s.updated_at, s.rubric,
+       s.state, s.opens_at, s.body_md, s.created_at, s.updated_at, s.rubric, a.show_rubric,
        (SELECT count(*) FROM assignment_submissions x WHERE x.assessment_id = a.id AND x.org_id = a.org_id)::integer AS submissions
 FROM assignments s
 JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
@@ -182,3 +182,121 @@ WHERE assessment_id = @id AND class_id = @class_id AND org_id = @org_id;
 -- name: AssignmentGraded :one
 SELECT (EXISTS (SELECT 1 FROM grades g WHERE g.assessment_id = @id AND g.org_id = @org_id)
      OR EXISTS (SELECT 1 FROM grade_overrides o WHERE o.assessment_id = @id AND o.org_id = @org_id))::boolean AS graded;
+
+-- Rubric grades and feedback (M5-T04a). The class, the column and the
+-- assignment are locked by the caller (the gradebook's cell writes take the
+-- class's lock first).
+
+-- An active student's cell of the assignment's column: its value and
+-- whether an override covers it.
+-- name: AssignmentCell :one
+SELECT (g.member_id IS NOT NULL)::boolean AS graded, coalesce(g.value, 0)::float8 AS value, (o.member_id IS NOT NULL)::boolean AS overridden
+FROM class_members m
+LEFT JOIN grades g ON g.assessment_id = @assessment_id AND g.member_id = m.id AND g.org_id = m.org_id
+LEFT JOIN grade_overrides o ON o.assessment_id = @assessment_id AND o.member_id = m.id AND o.org_id = m.org_id
+WHERE m.id = @member_id AND m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active';
+
+-- name: GetAssignmentFeedback :one
+SELECT comment, rubric_scores, updated_at FROM assignment_feedback
+WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id;
+
+-- Writes a student's feedback; no row when nothing of it changes.
+-- name: SetAssignmentFeedback :execrows
+INSERT INTO assignment_feedback (assessment_id, member_id, org_id, class_id, comment, rubric_scores, updated_by)
+VALUES (@assessment_id, @member_id, @org_id, @class_id, @comment, sqlc.narg(rubric_scores), @updated_by)
+ON CONFLICT (assessment_id, member_id) DO UPDATE SET comment = excluded.comment, rubric_scores = excluded.rubric_scores,
+  updated_by = excluded.updated_by, updated_at = now()
+WHERE (assignment_feedback.comment, assignment_feedback.rubric_scores) IS DISTINCT FROM (excluded.comment, excluded.rubric_scores);
+
+-- name: DeleteAssignmentFeedback :execrows
+DELETE FROM assignment_feedback WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id;
+
+-- A grade typed in the gradebook over an assignment's cell: the rubric's
+-- scores no longer make it (the comment stays; a row left with nothing
+-- goes, DeleteBlankAssignmentFeedback).
+-- name: DropAssignmentRubricScores :exec
+UPDATE assignment_feedback SET rubric_scores = NULL, updated_by = @updated_by, updated_at = now()
+WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id AND rubric_scores IS NOT NULL;
+
+-- name: DeleteBlankAssignmentFeedback :exec
+DELETE FROM assignment_feedback
+WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id AND comment = '' AND rubric_scores IS NULL;
+
+-- The column's points changed: its rubric-graded cells, with the
+-- assignment's snapshot, to compute them again (capped at the new points).
+-- name: AssignmentRubricGrades :many
+SELECT fb.member_id, fb.rubric_scores, s.rubric
+FROM assignment_feedback fb
+JOIN assignments s ON s.assessment_id = fb.assessment_id AND s.org_id = fb.org_id
+WHERE fb.assessment_id = @assessment_id AND fb.org_id = @org_id AND fb.rubric_scores IS NOT NULL;
+
+-- name: SetRubricGradeValue :execrows
+UPDATE grades SET value = (@value::float8)::numeric(7,3), updated_by = @updated_by, updated_at = now()
+WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id AND value IS DISTINCT FROM (@value::float8)::numeric(7,3);
+
+-- The grading queue: each active student of the class by name, with their
+-- submission's latest revision, extension, cell, override and feedback.
+-- name: AssignmentGradingQueue :many
+SELECT m.id AS member_id, acc.display_name,
+       x.id AS submission_id, x.rev, x.text_md, x.updated_at AS submitted_at,
+       e.until AS extension_until,
+       (g.member_id IS NOT NULL)::boolean AS graded, coalesce(g.value, 0)::float8 AS value, g.updated_at AS graded_at,
+       (o.member_id IS NOT NULL)::boolean AS overridden, (o.value IS NOT NULL)::boolean AS has_override_value,
+       coalesce(o.value, 0)::float8 AS override_value, coalesce(o.excused, false)::boolean AS override_excused,
+       fb.comment, fb.rubric_scores, fb.updated_at AS feedback_at
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+LEFT JOIN assignment_submissions x ON x.assessment_id = @assessment_id AND x.member_id = m.id AND x.org_id = m.org_id
+LEFT JOIN assignment_extensions e ON e.assessment_id = @assessment_id AND e.member_id = m.id AND e.org_id = m.org_id
+LEFT JOIN grades g ON g.assessment_id = @assessment_id AND g.member_id = m.id AND g.org_id = m.org_id
+LEFT JOIN grade_overrides o ON o.assessment_id = @assessment_id AND o.member_id = m.id AND o.org_id = m.org_id
+LEFT JOIN assignment_feedback fb ON fb.assessment_id = @assessment_id AND fb.member_id = m.id AND fb.org_id = m.org_id
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
+ORDER BY lower(acc.display_name), m.id
+LIMIT 2000;
+
+-- One student's row of the queue (the answer of a grade's write): the same
+-- columns as AssignmentGradingQueue.
+-- name: AssignmentGradingRow :one
+SELECT m.id AS member_id, acc.display_name,
+       x.id AS submission_id, x.rev, x.text_md, x.updated_at AS submitted_at,
+       e.until AS extension_until,
+       (g.member_id IS NOT NULL)::boolean AS graded, coalesce(g.value, 0)::float8 AS value, g.updated_at AS graded_at,
+       (o.member_id IS NOT NULL)::boolean AS overridden, (o.value IS NOT NULL)::boolean AS has_override_value,
+       coalesce(o.value, 0)::float8 AS override_value, coalesce(o.excused, false)::boolean AS override_excused,
+       fb.comment, fb.rubric_scores, fb.updated_at AS feedback_at
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+LEFT JOIN assignment_submissions x ON x.assessment_id = @assessment_id AND x.member_id = m.id AND x.org_id = m.org_id
+LEFT JOIN assignment_extensions e ON e.assessment_id = @assessment_id AND e.member_id = m.id AND e.org_id = m.org_id
+LEFT JOIN grades g ON g.assessment_id = @assessment_id AND g.member_id = m.id AND g.org_id = m.org_id
+LEFT JOIN grade_overrides o ON o.assessment_id = @assessment_id AND o.member_id = m.id AND o.org_id = m.org_id
+LEFT JOIN assignment_feedback fb ON fb.assessment_id = @assessment_id AND fb.member_id = m.id AND fb.org_id = m.org_id
+WHERE m.id = @member_id AND m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active';
+
+-- The queue's ungraded: active students who submitted, without a value or an override.
+-- name: AssignmentUngraded :one
+SELECT count(*)::integer FROM class_members m
+JOIN assignment_submissions x ON x.assessment_id = @assessment_id AND x.member_id = m.id AND x.org_id = m.org_id
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
+  AND NOT EXISTS (SELECT 1 FROM grades g WHERE g.assessment_id = @assessment_id AND g.member_id = m.id AND g.org_id = m.org_id)
+  AND NOT EXISTS (SELECT 1 FROM grade_overrides o WHERE o.assessment_id = @assessment_id AND o.member_id = m.id AND o.org_id = m.org_id);
+
+-- The latest revision's files of the active students' submissions to the
+-- assignment (one member's: member_id set), in order.
+-- name: AssignmentLatestFiles :many
+SELECT x.member_id, f.id, f.name, f.mime, f.size FROM assignment_submissions x
+JOIN class_members m ON m.id = x.member_id AND m.org_id = x.org_id AND m.status = 'active'
+JOIN assignment_revisions r ON r.submission_id = x.id AND r.rev = x.rev AND r.org_id = x.org_id
+JOIN assignment_revision_files rf ON rf.revision_id = r.id AND rf.org_id = r.org_id
+JOIN files f ON f.id = rf.file_id AND f.org_id = rf.org_id
+WHERE x.assessment_id = @assessment_id AND x.class_id = @class_id AND x.org_id = @org_id
+  AND (sqlc.narg(member_id)::uuid IS NULL OR x.member_id = sqlc.narg(member_id)::uuid)
+ORDER BY x.member_id, rf.position
+LIMIT 10000;
+
+-- "Montrer la grille" (M5-T05): whether the assignment's students see their
+-- rubric's detail once its grades are published. No row when unchanged.
+-- name: SetAssignmentShowRubric :execrows
+UPDATE assessments SET show_rubric = @show_rubric
+WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND show_rubric IS DISTINCT FROM @show_rubric;

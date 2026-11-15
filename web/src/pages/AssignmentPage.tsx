@@ -1,10 +1,11 @@
 // An assignment's editor (M5-T02a): its title, points, category, opening
 // and due dates (its gradebook column's), its instructions in Markdown;
 // "Ouvrir", the deletion of a draft nobody submitted to; its rubric
-// (M5-T03b); then the class's students with their submission, each opening
+// (M5-T03b) and whether students see its detail with their grade
+// ("Montrer la grille", M5-T05); then the class's students with their submission, each opening
 // its revisions and files.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { getRouteApi, useNavigate } from '@tanstack/react-router'
+import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { lazy, Suspense, useMemo, useState, type FormEvent } from 'react'
 import { BackLink, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
@@ -15,6 +16,7 @@ import { useFormat, useTimeZone } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { Checkbox } from '../ui/Checkbox'
 import { EmptyState } from '../ui/EmptyState'
 import { Input } from '../ui/Input'
 import { Modal } from '../ui/Modal'
@@ -32,6 +34,7 @@ import {
   deleteAssignment,
   openAssignment,
   setAssignmentExtension,
+  setShowRubric,
   submissionQuery,
   submissionsQuery,
   updateAssignment,
@@ -94,11 +97,33 @@ export function AssignmentPage() {
             readOnly={readOnly}
             onSet={(id) => setAssignmentRubric(qc, classId, assignmentId, id)}
             onStale={() => void qc.invalidateQueries({ queryKey: assignmentKey(classId, assignmentId), exact: true })}
-          />
-          <Submissions classId={classId} a={a.data} readOnly={readOnly} />
+          >
+            {(a.data.rubric !== null || a.data.show_rubric) && <ShowRubric classId={classId} a={a.data} readOnly={readOnly} />}
+          </RubricAttach>
+          <Submissions orgId={orgId} classId={classId} a={a.data} readOnly={readOnly} />
         </>
       )}
     </ProfessorShell>
+  )
+}
+
+/** "Montrer la grille" (M5-T05): saved when ticked or unticked. */
+function ShowRubric({ classId, a, readOnly }: { classId: string; a: Assignment; readOnly: boolean }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const set = useMutation({ mutationFn: (show: boolean) => setShowRubric(qc, classId, a.id, show) })
+  return (
+    <div data-testid="assignment-show-rubric-box" className="flex flex-col gap-2 border-t border-border pt-3">
+      <Checkbox
+        testId="assignment-show-rubric"
+        label={t('assignments.showRubric')}
+        hint={t('assignments.showRubricHint')}
+        checked={set.isPending ? set.variables : a.show_rubric}
+        disabled={readOnly || set.isPending}
+        onChange={(e) => set.mutate(e.currentTarget.checked)}
+      />
+      {set.isError && <FormError testId="assignment-show-rubric-error" message={t(errorMessageKey(set.error, ASSIGNMENT_ERRORS))} />}
+    </div>
   )
 }
 
@@ -180,7 +205,7 @@ function Editor({ orgId, classId, a, readOnly }: { orgId: string; classId: strin
   )
 }
 
-function Submissions({ classId, a, readOnly }: { classId: string; a: Assignment; readOnly: boolean }) {
+function Submissions({ orgId, classId, a, readOnly }: { orgId: string; classId: string; a: Assignment; readOnly: boolean }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const list = useQuery(submissionsQuery(classId, a.id))
@@ -196,9 +221,22 @@ function Submissions({ classId, a, readOnly }: { classId: string; a: Assignment;
   const now = useNow(useMemo(() => (list.data ?? []).map((s) => s.extension_until), [list.data]))
   return (
     <section data-testid="assignment-submissions" aria-labelledby="assignment-submissions-title" className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
-      <h2 id="assignment-submissions-title" data-testid="assignment-submissions-title" className="font-semibold">
-        {t('assignments.submissions')}
-      </h2>
+      <div data-testid="assignment-submissions-head" className="flex flex-wrap items-center justify-between gap-2">
+        <h2 id="assignment-submissions-title" data-testid="assignment-submissions-title" className="font-semibold">
+          {t('assignments.submissions')}
+        </h2>
+        {/* The speed grader (M5-T04b): one student at a time, the rubric or points, the comment. */}
+        {(list.data?.length ?? 0) > 0 && (
+          <Link
+            data-testid="assignment-grader"
+            to="/workspace/$orgId/classes/$classId/assignments/$assignmentId/grade"
+            params={{ orgId, classId, assignmentId: a.id }}
+            className="text-sm font-medium text-accent hover:underline"
+          >
+            {t('grader.open')}
+          </Link>
+        )}
+      </div>
       {list.isPending ? (
         <SkeletonText testId="assignment-submissions-loading" lines={3} />
       ) : list.isError ? (
@@ -226,6 +264,18 @@ function Submissions({ classId, a, readOnly }: { classId: string; a: Assignment;
                     <span data-testid={`${id}-none`} className="text-sm text-fg-muted">
                       {t('assignments.notSubmitted')}
                     </span>
+                  )}
+                  {s.submission_id && (
+                    <Link
+                      data-testid={`${id}-grade-open`}
+                      to="/workspace/$orgId/classes/$classId/assignments/$assignmentId/grade"
+                      params={{ orgId, classId, assignmentId: a.id }}
+                      search={{ student: s.member_id }}
+                      aria-label={t('grader.openOneLabel', { name: s.name })}
+                      className="text-sm font-medium text-accent hover:underline"
+                    >
+                      {t('grader.openOne')}
+                    </Link>
                   )}
                   <ExtensionControl id={id} row={s} now={now} closesAt={a.closes_at} onExtend={readOnly || a.state !== 'open' ? null : () => setExtending(s.member_id)} />
                 </div>

@@ -15,10 +15,7 @@ import (
 	"errors"
 	"math"
 	"net/http"
-	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -30,16 +27,24 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/questions"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
+	"github.com/jadliaissam/kourassa/backend/internal/rubrics"
 )
 
 // MaxGradeComment bounds a grade's comment, in characters.
-const MaxGradeComment = 2000
+const MaxGradeComment = rubrics.MaxGradeComment
 
-// AnswerGrade is the professor's grade of an essay or a code answer.
+// gradeBodyLimit: a grade with its rubric scores (20 criteria, a comment of
+// 1,000 characters each, escaped).
+const gradeBodyLimit = 1 << 20
+
+// AnswerGrade is the professor's grade of an essay or a code answer: its
+// rubric scores (M5-T04a) when it was made with the question's rubric (null:
+// plain points, also a grade given before a rubric was attached).
 type AnswerGrade struct {
-	Points   float64   `json:"points"`
-	Comment  string    `json:"comment"`
-	GradedAt time.Time `json:"graded_at"`
+	Points       float64         `json:"points"`
+	Comment      string          `json:"comment"`
+	RubricScores *rubrics.Scores `json:"rubric_scores"`
+	GradedAt     time.Time       `json:"graded_at"`
 }
 
 // ReviewQuestion is one question of an attempt as its professor reads it:
@@ -90,13 +95,19 @@ func noRows(err error) error {
 // the caller's (404 otherwise). write: the class's row lock, and a
 // read-only class 409.
 func ownedQuiz(r *http.Request, a auth.Actor, q *dbq.Queries, write bool) (cid, qid, aid uuid.UUID, err error) {
+	if cid, qid, err = quizOf(r, a, q, write); err != nil {
+		return
+	}
+	aid, err = pathID(r, "aid")
+	return
+}
+
+// quizOf checks the class and the quiz of the path (ownedQuiz without an attempt).
+func quizOf(r *http.Request, a auth.Actor, q *dbq.Queries, write bool) (cid, qid uuid.UUID, err error) {
 	if cid, err = pathID(r, "id"); err != nil {
 		return
 	}
 	if qid, err = pathID(r, "qid"); err != nil {
-		return
-	}
-	if aid, err = pathID(r, "aid"); err != nil {
 		return
 	}
 	ctx := r.Context()
@@ -107,9 +118,9 @@ func ownedQuiz(r *http.Request, a auth.Actor, q *dbq.Queries, write bool) (cid, 
 	}
 	x, err := q.OwnedQuiz(ctx, dbq.OwnedQuizParams{ID: qid, OrgID: a.ActiveOrgID, OwnerID: a.AccountID})
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && x.ClassID != cid) {
-		return cid, qid, aid, httpx.NotFound("not_found")
+		return cid, qid, httpx.NotFound("not_found")
 	}
-	return cid, qid, aid, err
+	return cid, qid, err
 }
 
 // review reads an attempt for its professor: its questions, answers and
@@ -137,7 +148,11 @@ func review(ctx context.Context, q *dbq.Queries, org, qid, aid uuid.UUID) (Revie
 	}
 	grades := make(map[uuid.UUID]AnswerGrade, len(gs))
 	for _, g := range gs {
-		grades[g.QuestionID] = AnswerGrade{Points: g.Points, Comment: g.Comment, GradedAt: g.UpdatedAt}
+		sc, err := rubrics.DecodeScores(g.RubricScores)
+		if err != nil {
+			return Review{}, err
+		}
+		grades[g.QuestionID] = AnswerGrade{Points: g.Points, Comment: g.Comment, RubricScores: sc, GradedAt: g.UpdatedAt}
 	}
 	out := Review{ID: t.ID, MemberID: t.MemberID, Name: t.DisplayName, AttemptNo: t.AttemptNo, State: t.State, StartedAt: t.StartedAt,
 		SubmittedAt: t.SubmittedAt, Questions: make([]ReviewQuestion, 0, len(rows)), account: t.AccountID}
@@ -194,7 +209,12 @@ func (s *Service) getReview(w http.ResponseWriter, r *http.Request, a auth.Actor
 }
 
 // setGrade answers PUT …/attempts/{aid}/grades/{questionId} {points,
-// comment}: {attempt: Review}. Only an essay or a code answer (400
+// comment, rubric_scores}: {attempt: Review}. With rubric_scores (M5-T04a),
+// the points are the server's total of them, capped at the question's
+// points (points sent beside them must be that total: 400 points_mismatch);
+// the question's rubric is read under its grade lock (none: 400 no_rubric;
+// another snapshot: 409 rubric_changed). Without, plain points (also with a
+// rubric attached) and no scores stored. Only an essay or a code answer (400
 // not_manual), of a submitted attempt (409 attempt_open while in progress or
 // not yet scored); points 0 to the question's points, two decimals (400
 // invalid_points); a comment of 2,000 characters at most (400
@@ -203,10 +223,11 @@ func (s *Service) getReview(w http.ResponseWriter, r *http.Request, a auth.Actor
 // professors watching too (attempt.progress).
 func (s *Service) setGrade(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	var in struct {
-		Points  *float64 `json:"points"`
-		Comment string   `json:"comment"`
+		Points       *float64        `json:"points"`
+		Comment      string          `json:"comment"`
+		RubricScores *rubrics.Scores `json:"rubric_scores"`
 	}
-	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+	if err := httpx.DecodeJSONLimit(w, r, &in, gradeBodyLimit); err != nil {
 		return err
 	}
 	cid, qid, aid, err := ownedQuiz(r, a, q, true)
@@ -241,15 +262,21 @@ func (s *Service) setGrade(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	if !questions.Manual(target.Kind) {
 		return httpx.BadRequest("not_manual", "only an essay or a code answer is graded by hand")
 	}
-	if in.Points == nil || *in.Points < 0 || *in.Points > target.Points || math.Abs(*in.Points*100-math.Round(*in.Points*100)) > 1e-6 {
-		return httpx.BadRequest("invalid_points", "points are 0 to the question's points, with two decimals at most")
+	badPoints := httpx.BadRequest("invalid_points", "points are 0 to the question's points, with two decimals at most")
+	if in.Points != nil && (math.IsNaN(*in.Points) || *in.Points < 0 || *in.Points > target.Points || math.Abs(*in.Points*100-math.Round(*in.Points*100)) > 1e-6) {
+		return badPoints
 	}
-	comment := strings.TrimSpace(strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(in.Comment))
-	if utf8.RuneCountInString(comment) > MaxGradeComment || !utf8.ValidString(comment) ||
-		strings.ContainsFunc(comment, func(c rune) bool { return unicode.IsControl(c) && c != '\n' && c != '\t' }) {
+	if in.Points == nil && in.RubricScores == nil {
+		return badPoints
+	}
+	comment, ok := rubrics.CleanComment(in.Comment, MaxGradeComment)
+	if !ok {
 		return httpx.BadRequest("invalid_comment", "a comment has at most 2,000 characters")
 	}
-	points := math.Round(*in.Points*100) / 100
+	var points float64
+	if in.Points != nil {
+		points = math.Round(*in.Points*100) / 100
+	}
 	// The question's grade lock, held shared while the grade is written
 	// (after the class's and the attempt's locks): its rubric (M5-T03b) is
 	// not detached or replaced meanwhile; that takes the lock exclusive and
@@ -259,8 +286,29 @@ func (s *Service) setGrade(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	if err := q.LockQuestionForGrade(ctx, questionID); err != nil {
 		return err
 	}
+	var scores []byte
+	if in.RubricScores != nil {
+		// The question's rubric as it is under the lock (its owner: the
+		// class's; a question gone or not theirs has none).
+		raw, err := q.QuestionRubricForGrade(ctx, dbq.QuestionRubricForGradeParams{ID: questionID, OwnerID: a.AccountID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		snap, err := rubrics.Decode(raw)
+		if err != nil {
+			return err
+		}
+		stored, total, err := rubrics.Score(snap, *in.RubricScores, target.Points)
+		if err != nil {
+			return err
+		}
+		if in.Points != nil && !rubrics.SameTotal(points, total) {
+			return httpx.BadRequest("points_mismatch", "the points are the rubric's total")
+		}
+		points, scores = total, stored
+	}
 	if err := q.SetAnswerGrade(ctx, dbq.SetAnswerGradeParams{AttemptID: aid, QuestionID: questionID, OrgID: a.ActiveOrgID, ClassID: cid,
-		Points: points, Comment: comment, GradedBy: a.AccountID}); err != nil {
+		Points: points, Comment: comment, RubricScores: scores, GradedBy: a.AccountID}); err != nil {
 		return err
 	}
 	after, err := review(ctx, q, a.ActiveOrgID, qid, aid)

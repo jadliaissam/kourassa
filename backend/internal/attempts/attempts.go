@@ -114,10 +114,14 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/me/classes/{id}/quizzes", authz.Student, s.run(authz.Read, s.list))
 	reg.Handle("POST /app/attempts/{id}/submit", authz.Student, s.run(authz.Update, s.submit))
 	reg.Handle("GET /app/me/classes/{id}/quiz-results", authz.Student, s.run(authz.Read, s.results))
+	// The student's review of their attempts, once open (M5-T06).
+	reg.Handle("GET /app/me/classes/{id}/quizzes/{qid}/review", authz.Student, s.run(authz.Read, s.myReview))
 	reg.Handle("GET /app/classes/{id}/quizzes/{qid}/progress", authz.Professor, s.run(authz.Read, s.progress))
 	// Grading essay and code answers (M5-T01c).
 	reg.Handle("GET /app/classes/{id}/quizzes/{qid}/attempts/{aid}", authz.Professor, s.run(authz.Read, s.getReview))
 	reg.Handle("PUT /app/classes/{id}/quizzes/{qid}/attempts/{aid}/grades/{questionId}", authz.Professor, s.run(authz.Update, s.setGrade))
+	// The grading queue of an essay or a code question (M5-T04a).
+	reg.Handle("GET /app/classes/{id}/quizzes/{qid}/questions/{questionId}/grading", authz.Professor, s.run(authz.Read, s.questionQueue))
 }
 
 type afterKey struct{}

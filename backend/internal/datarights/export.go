@@ -22,6 +22,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
+	"github.com/jadliaissam/kourassa/backend/internal/rubrics"
 )
 
 // rowLimit bounds each list of the export; a cut list says so (truncated).
@@ -70,6 +71,12 @@ type Export struct {
 	// Labs (M4-T09a).
 	LabAnswers []LabAnswer `json:"lab_answers"`
 	LabReopens []LabReopen `json:"lab_reopens"`
+	// Essay and code grades, assignments (M5-T07a).
+	AnswerGrades         []AnswerGrade         `json:"answer_grades"`
+	AssignmentRevisions  []AssignmentRevision  `json:"assignment_revisions"`
+	AssignmentFiles      []AssignmentFile      `json:"assignment_files"`
+	AssignmentFeedback   []AssignmentFeedback  `json:"assignment_feedback"`
+	AssignmentExtensions []AssignmentExtension `json:"assignment_extensions"`
 	// Truncated names the lists cut at rowLimit rows.
 	Truncated []string `json:"truncated"`
 }
@@ -189,6 +196,80 @@ type LabReopen struct {
 	UpdatedAt time.Time `json:"updated_at"`
 }
 
+// AnswerGrade is the professor's grade of one of the student's essay or
+// code answers, once the quiz is closed for everyone and its grades are
+// published, whatever its review mode (the access right): the
+// points (of MaxPoints, the question's in that attempt), the comment and,
+// with "Montrer la grille", the rubric's detail. Never the grading notes.
+type AnswerGrade struct {
+	Class     string                  `json:"class"`
+	Quiz      string                  `json:"quiz"`
+	AttemptNo int32                   `json:"attempt_no"`
+	Question  int32                   `json:"question"`
+	Points    float64                 `json:"points"`
+	MaxPoints float64                 `json:"max_points"`
+	Comment   string                  `json:"comment"`
+	Rubric    *rubrics.RubricFeedback `json:"rubric"`
+}
+
+// AssignmentRevision is one revision of the student's submission to an
+// assignment: its text and its files' names (AssignmentFiles has the rest).
+type AssignmentRevision struct {
+	Class      string    `json:"class"`
+	Assignment string    `json:"assignment"`
+	Revision   int32     `json:"revision"`
+	Text       string    `json:"text"`
+	Files      string    `json:"files"`
+	SavedAt    time.Time `json:"saved_at"`
+}
+
+// AssignmentFile is a file of a revision: its name, type, size in bytes and
+// upload time; never its bytes (the student downloads it in the app).
+type AssignmentFile struct {
+	Class      string     `json:"class"`
+	Assignment string     `json:"assignment"`
+	Revision   int32      `json:"revision"`
+	Position   int32      `json:"position"`
+	Name       string     `json:"name"`
+	Type       string     `json:"type"`
+	Size       int64      `json:"size"`
+	UploadedAt *time.Time `json:"uploaded_at"`
+}
+
+// AssignmentFeedback is the professor's feedback on a published assignment
+// grade, as the student's Grades show it: the overall comment and, with
+// "Montrer la grille" on a cell that is not overridden, the rubric's
+// detail. The grade itself is in Grades.
+type AssignmentFeedback struct {
+	Class       string                  `json:"class"`
+	Assignment  string                  `json:"assignment"`
+	Comment     string                  `json:"comment"`
+	Rubric      *rubrics.RubricFeedback `json:"rubric"`
+	PublishedAt *time.Time              `json:"published_at"`
+}
+
+// AssignmentExtension is an assignment extended for the student, until when.
+type AssignmentExtension struct {
+	Class      string    `json:"class"`
+	Assignment string    `json:"assignment"`
+	Until      time.Time `json:"until"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+// feedback is the student's view of stored rubric scores over the item's
+// snapshot (nil when either is missing or they no longer match).
+func feedback(snapshot, scores []byte, itemPoints float64) (*rubrics.RubricFeedback, error) {
+	snap, err := rubrics.Decode(snapshot)
+	if err != nil {
+		return nil, err
+	}
+	sc, err := rubrics.DecodeScores(scores)
+	if err != nil {
+		return nil, err
+	}
+	return rubrics.Feedback(snap, sc, itemPoints), nil
+}
+
 // export answers GET /app/me/export: a zip of data.json and one CSV per
 // list, of the student's own data in their org, streamed at once (bounded:
 // no job, no stored file). Audited (student.data_exported, counts only). An
@@ -207,7 +288,10 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 		}
 		return audit.Org(r.Context(), dbq.New(tx), a, a.ActiveOrgID, "student.data_exported", "account", a.AccountID, map[string]any{
 			"classes": len(out.Classes), "attendance": len(out.Attendance), "justifications": len(out.Justifications),
-			"attempts": len(out.Attempts), "grades": len(out.Grades), "lab_answers": len(out.LabAnswers), "truncated": len(out.Truncated) > 0,
+			"attempts": len(out.Attempts), "grades": len(out.Grades), "lab_answers": len(out.LabAnswers),
+			"answer_grades": len(out.AnswerGrades), "assignment_revisions": len(out.AssignmentRevisions), "assignment_feedback": len(out.AssignmentFeedback),
+			"assignment_files": len(out.AssignmentFiles), "assignment_extensions": len(out.AssignmentExtensions),
+			"truncated": len(out.Truncated) > 0,
 		})
 	})
 	if err != nil {
@@ -350,6 +434,80 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.LabReopens = append(out.LabReopens, LabReopen{x.ClassTitle, x.LabTitle, x.Until, x.UpdatedAt})
 	}
 
+	// Essay and code grades (M5-T07a): once the quiz is closed for everyone
+	// and published, on the server's clock (capped at the database's).
+	ags, err := q.ExportAnswerGrades(ctx, dbq.ExportAnswerGradesParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Now: s.now(), Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("answer_grades", len(ags)) {
+		ags = ags[:rowLimit]
+	}
+	out.AnswerGrades = make([]AnswerGrade, 0, len(ags))
+	for _, x := range ags {
+		rb, err := feedback(x.Rubric, x.RubricScores, x.MaxPoints)
+		if err != nil {
+			return out, err
+		}
+		out.AnswerGrades = append(out.AnswerGrades, AnswerGrade{x.ClassTitle, x.QuizTitle, x.AttemptNo, x.Question, x.Points, x.MaxPoints, x.Comment, rb})
+	}
+
+	ars, err := q.ExportAssignmentRevisions(ctx, dbq.ExportAssignmentRevisionsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("assignment_revisions", len(ars)) {
+		ars = ars[:rowLimit]
+	}
+	out.AssignmentRevisions = make([]AssignmentRevision, 0, len(ars))
+	for _, x := range ars {
+		out.AssignmentRevisions = append(out.AssignmentRevisions, AssignmentRevision{x.ClassTitle, x.AssignmentTitle, x.Rev, x.TextMd, x.Files, x.CreatedAt})
+	}
+
+	afs, err := q.ExportAssignmentFiles(ctx, dbq.ExportAssignmentFilesParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("assignment_files", len(afs)) {
+		afs = afs[:rowLimit]
+	}
+	out.AssignmentFiles = make([]AssignmentFile, 0, len(afs))
+	for _, x := range afs {
+		out.AssignmentFiles = append(out.AssignmentFiles, AssignmentFile{x.ClassTitle, x.AssignmentTitle, x.Rev, x.Position, x.Name, x.Mime, x.Size, x.UploadedAt})
+	}
+
+	afb, err := q.ExportAssignmentFeedback(ctx, dbq.ExportAssignmentFeedbackParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("assignment_feedback", len(afb)) {
+		afb = afb[:rowLimit]
+	}
+	out.AssignmentFeedback = make([]AssignmentFeedback, 0, len(afb))
+	for _, x := range afb {
+		rb, err := feedback(x.Rubric, x.RubricScores, x.MaxPoints)
+		if err != nil {
+			return out, err
+		}
+		// As the app: no feedback when there is neither a comment nor a detail shown.
+		if x.Comment == "" && rb == nil {
+			continue
+		}
+		out.AssignmentFeedback = append(out.AssignmentFeedback, AssignmentFeedback{x.ClassTitle, x.AssignmentTitle, x.Comment, rb, x.PublishedAt})
+	}
+
+	axs, err := q.ExportAssignmentExtensions(ctx, dbq.ExportAssignmentExtensionsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("assignment_extensions", len(axs)) {
+		axs = axs[:rowLimit]
+	}
+	out.AssignmentExtensions = make([]AssignmentExtension, 0, len(axs))
+	for _, x := range axs {
+		out.AssignmentExtensions = append(out.AssignmentExtensions, AssignmentExtension{x.ClassTitle, x.AssignmentTitle, x.Until, x.UpdatedAt})
+	}
+
 	return out, nil
 }
 
@@ -385,14 +543,25 @@ func at(t *time.Time) string {
 
 const readme = `Kourassa — export de vos données / تصدير بياناتك
 
-data.json : vos données (compte, profil, classes, présences,
-justificatifs, tentatives de quiz, réponses, notes, réponses aux TP
-avec leurs versions et les retours de l’enseignant, réouvertures). Les fichiers CSV
-en reprennent les listes (UTF-8, séparateur virgule). Les dates sont
-en UTC (ISO 8601). Une note ou un score n’y figure qu’une fois publié
-par l’enseignant.
+data.json : vos données dans cet établissement : compte et profil,
+classes, présences, justificatifs ; quiz : tentatives, vos réponses
+(rédigées et code compris), scores ; notes publiées ; TP : vos réponses
+avec leurs versions, les retours de l’enseignant, les réouvertures ;
+devoirs : vos rendus avec leurs versions, leurs fichiers (nom, type, taille,
+date ; pas leur contenu : téléchargez-les dans l’application), les
+commentaires de l’enseignant, les prolongations. Les fichiers CSV en
+reprennent les listes (UTF-8, séparateur virgule). Les dates sont en UTC
+(ISO 8601).
 
-data.json: بياناتك (الحساب، الملف الشخصي، الأقسام، الحضور، المبررات، محاولات الاختبارات، الإجابات، النقط، إجابات الأعمال التطبيقية بنسخها وملاحظات الأستاذ، إعادات الفتح). ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC. لا تظهر النقطة أو النتيجة إلا بعد نشرها من طرف الأستاذ.
+Une note, un score ou le commentaire d’un devoir n’y figure qu’une fois
+publié par l’enseignant. La note et le commentaire d’une réponse rédigée
+ou de code y figurent une fois les notes du quiz publiées et le quiz fermé
+pour tous. Le détail de la grille (critères, niveaux, commentaires) n’y est
+que si l’enseignant le montre (« Montrer la grille »).
+
+data.json: بياناتك في هذه المؤسسة: الحساب والملف الشخصي، الأقسام، الحضور، المبررات؛ الاختبارات: المحاولات وإجاباتك (بما فيها الإجابات المحررة والشيفرة) والنتائج؛ النقط المنشورة؛ الأعمال التطبيقية: إجاباتك بنسخها وملاحظات الأستاذ وإعادات الفتح؛ الفروض: ما سلمته بنسخه وملفاته (الاسم والنوع والحجم والتاريخ، دون المحتوى: حمّلها من التطبيق) وتعليقات الأستاذ والتمديدات. ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC.
+
+لا تظهر النقطة أو النتيجة أو تعليق الأستاذ على الفرض إلا بعد نشرها. تظهر نقطة الإجابة المحررة أو الشيفرة وتعليقها بعد نشر نقط الاختبار وإغلاقه للجميع. لا يظهر تفصيل شبكة التقييم (المعايير والمستويات والتعليقات) إلا إذا أظهره الأستاذ.
 `
 
 // writeZip writes the archive: README.txt, data.json and the CSV files.
@@ -506,6 +675,60 @@ func writeZip(w http.ResponseWriter, e Export) error {
 		rows = append(rows, []string{cell(x.Class), cell(x.Lab), at(&x.Until), at(&x.UpdatedAt)})
 	}
 	if err := table("lab_reopens.csv", []string{"class", "lab", "until", "updated_at"}, rows); err != nil {
+		return err
+	}
+	// The rubric's detail of an essay or code grade and of an assignment's
+	// feedback, one row per criterion (rubric_detail.csv).
+	var detail [][]string
+	addDetail := func(source, class, item, attemptNo, question string, rb *rubrics.RubricFeedback) {
+		if rb == nil {
+			return
+		}
+		for _, c := range rb.Criteria {
+			detail = append(detail, []string{source, cell(class), cell(item), attemptNo, question, cell(rb.Title), cell(c.Title), cell(c.Level),
+				num(&c.Points), num(&c.MaxPoints), cell(c.Comment), num(&rb.Total), strconv.FormatBool(rb.Capped)})
+		}
+	}
+	rows = make([][]string, 0, len(e.AnswerGrades))
+	for _, x := range e.AnswerGrades {
+		no, qn := strconv.Itoa(int(x.AttemptNo)), strconv.Itoa(int(x.Question))
+		rows = append(rows, []string{cell(x.Class), cell(x.Quiz), no, qn, num(&x.Points), num(&x.MaxPoints), cell(x.Comment)})
+		addDetail("quiz", x.Class, x.Quiz, no, qn, x.Rubric)
+	}
+	if err := table("answer_grades.csv", []string{"class", "quiz", "attempt_no", "question", "points", "max_points", "comment"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.AssignmentRevisions))
+	for _, x := range e.AssignmentRevisions {
+		rows = append(rows, []string{cell(x.Class), cell(x.Assignment), strconv.Itoa(int(x.Revision)), cell(x.Text), cell(x.Files), at(&x.SavedAt)})
+	}
+	if err := table("assignment_submissions.csv", []string{"class", "assignment", "revision", "text", "files", "saved_at"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.AssignmentFiles))
+	for _, x := range e.AssignmentFiles {
+		rows = append(rows, []string{cell(x.Class), cell(x.Assignment), strconv.Itoa(int(x.Revision)), strconv.Itoa(int(x.Position)), cell(x.Name), cell(x.Type),
+			strconv.FormatInt(x.Size, 10), at(x.UploadedAt)})
+	}
+	if err := table("assignment_files.csv", []string{"class", "assignment", "revision", "position", "name", "type", "size", "uploaded_at"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.AssignmentFeedback))
+	for _, x := range e.AssignmentFeedback {
+		rows = append(rows, []string{cell(x.Class), cell(x.Assignment), cell(x.Comment), at(x.PublishedAt)})
+		addDetail("assignment", x.Class, x.Assignment, "", "", x.Rubric)
+	}
+	if err := table("assignment_feedback.csv", []string{"class", "assignment", "comment", "published_at"}, rows); err != nil {
+		return err
+	}
+	if err := table("rubric_detail.csv", []string{"source", "class", "item", "attempt_no", "question", "rubric", "criterion", "level", "points", "max_points", "comment", "total", "capped"}, detail); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.AssignmentExtensions))
+	for _, x := range e.AssignmentExtensions {
+		rows = append(rows, []string{cell(x.Class), cell(x.Assignment), at(&x.Until), at(&x.UpdatedAt)})
+	}
+	if err := table("assignment_extensions.csv", []string{"class", "assignment", "until", "updated_at"}, rows); err != nil {
 		return err
 	}
 	return z.Close()

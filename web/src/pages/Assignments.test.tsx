@@ -23,7 +23,7 @@ const LATER = '2099-12-01T17:00:00Z'
 const PAST = '2020-01-01T08:00:00Z'
 const A: Assignment = {
   id: 'a1', title: 'Rapport de TP', state: 'draft', category_id: null, max_points: 20, opens_at: null, closes_at: DUE, published_at: null, submissions: 0,
-  updated_at: '2026-04-06T08:00:00Z', body_md: '# Consignes', created_at: '', rubric: null, graded: false,
+  updated_at: '2026-04-06T08:00:00Z', body_md: '# Consignes', created_at: '', rubric: null, graded: false, show_rubric: false,
 }
 
 function profBackend(init: Partial<Assignment> = {}, archived = false, ext0: string | null = null) {
@@ -110,6 +110,11 @@ test('the professor creates an assignment, edits and opens it, and reads a submi
   await waitFor(() => expect(screen.getByTestId('assignment-state')).toHaveTextContent('Ouvert'))
   // The submissions: one rendered, one not; the revisions newest first with their files.
   expect(screen.getByTestId('assignment-sub-m2-none')).toHaveTextContent('Pas encore rendu')
+  // The speed grader (M5-T04b): the whole queue, or one student's work.
+  expect(screen.getByTestId('assignment-grader')).toHaveAttribute('href', expect.stringMatching(/\/assignments\/[^/]+\/grade$/))
+  expect(screen.getByTestId('assignment-sub-m1-grade-open')).toHaveAttribute('href', expect.stringMatching(/\/grade\?student=m1$/))
+  expect(screen.getByTestId('assignment-sub-m1-grade-open')).toHaveAccessibleName(/^Noter le rendu de /)
+  expect(screen.queryByTestId('assignment-sub-m2-grade-open')).toBeNull()
   fireEvent.click(screen.getByTestId('assignment-sub-m1-open'))
   const revs = await screen.findByTestId('assignment-revs-x1')
   expect(within(revs).getAllByTestId(/-meta$/).map((e) => e.textContent?.startsWith('Version'))).toEqual([true, true])

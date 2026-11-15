@@ -45,7 +45,7 @@ function backend() {
       'POST /app/classes/k/quizzes': (init) => {
         const { title } = JSON.parse(String(init!.body)) as { title: string }
         quiz = { id: 'z1', title, state: 'draft', category_id: null, opens_at: null, closes_at: null, time_limit_minutes: null, max_attempts: 1, questions: 0,
-          max_points: 0, updated_at: '', scoring_policy: 'best', navigation: 'free', shuffle_questions: true, shuffle_choices: true, score_rounding: 0, published_at: null, items: [], extensions: [] }
+          max_points: 0, updated_at: '', scoring_policy: 'best', navigation: 'free', shuffle_questions: true, shuffle_choices: true, score_rounding: 0, published_at: null, review_mode: 'score', show_rubric: false, items: [], extensions: [] }
         return json(201, { quiz })
       },
       'GET /app/classes/k/quizzes/z1': () => (quiz ? json(200, { quiz }) : apiError(404, 'not_found')),
@@ -57,7 +57,7 @@ function backend() {
       },
       'PUT /app/classes/k/quizzes/z1/items': (init) => {
         const { items } = JSON.parse(String(init!.body)) as { items: { question_id: string; points: number }[] }
-        const all = items.map((i) => ({ question_id: i.question_id, points: i.points, kind: BANK.find((b) => b.id === i.question_id)!.kind, excerpt: BANK.find((b) => b.id === i.question_id)!.excerpt, tags: [] }))
+        const all = items.map((i) => ({ question_id: i.question_id, points: i.points, kind: BANK.find((b) => b.id === i.question_id)!.kind, excerpt: BANK.find((b) => b.id === i.question_id)!.excerpt, tags: [], has_rubric: false }))
         quiz = { ...quiz!, items: all as Quiz['items'], max_points: items.reduce((s, i) => s + i.points, 0) }
         return json(200, { quiz })
       },
@@ -133,6 +133,22 @@ test('a quiz is created from the tab, gets questions from the bank, cannot be pu
     ],
   })
 
+  // An essay of the stored quiz links to its answers' speed grader (M5-T04c); not before it is saved, never another kind.
+  fireEvent.change(screen.getByTestId('quiz-bank-tag'), { target: { value: '' } })
+  fireEvent.click(await screen.findByTestId('quiz-bank-q-qd-add'))
+  expect(screen.getByTestId('quiz-item-2-kind')).toHaveTextContent('Rédaction')
+  expect(screen.queryByTestId('quiz-item-2-grade')).toBeNull()
+  fireEvent.click(screen.getByTestId('quiz-questions-save'))
+  expect(await screen.findByTestId('quiz-item-2-grade')).toHaveAttribute('href', '/workspace/org-a/classes/k/quizzes/z1/questions/qd/grade')
+  expect(screen.getByTestId('quiz-item-2-grade')).toHaveAccessibleName('Noter les réponses à la question 3')
+  expect(screen.queryByTestId('quiz-item-0-grade')).toBeNull()
+  expectEveryElementHasTestId(container)
+  fireEvent.click(screen.getByTestId('quiz-item-2-remove'))
+  fireEvent.click(screen.getByTestId('quiz-questions-save'))
+  await waitFor(() => expect(calls('PUT /app/classes/k/quizzes/z1/items')).toHaveLength(3))
+  await waitFor(() => expect(screen.getByTestId('quiz-questions-save')).toBeDisabled())
+  fireEvent.change(screen.getByTestId('quiz-bank-tag'), { target: { value: 'Tris' } })
+
   // Settings: the window in the org's wall clock, a time limit, attempts, a category.
   fireEvent.change(screen.getByTestId('quiz-opens'), { target: { value: '2026-04-06T10:00' } })
   fireEvent.change(screen.getByTestId('quiz-closes'), { target: { value: '2026-04-06T09:00' } })
@@ -187,4 +203,61 @@ test('extensions: one student gets extra minutes, then loses them; a quiz is del
   fireEvent.click(screen.getByTestId('quiz-delete'))
   fireEvent.click(await screen.findByTestId('quiz-delete-confirm-submit'))
   expect(await screen.findByTestId('quizzes-empty')).toBeInTheDocument()
+})
+
+test('what students see after the publication (M5-T06): changed in a closed quiz, with "Montrer la grille" for a rubric', async () => {
+  let quiz: Quiz = {
+    id: 'z1', title: 'Quiz 1', state: 'closed', category_id: null, opens_at: '2026-04-06T09:00:00Z', closes_at: '2026-04-06T11:00:00Z', time_limit_minutes: null,
+    max_attempts: 1, questions: 2, max_points: 6, updated_at: '', scoring_policy: 'best', navigation: 'free', shuffle_questions: true, shuffle_choices: true,
+    score_rounding: 0, published_at: '2026-04-05T10:00:00Z', review_mode: 'score', show_rubric: false, extensions: [],
+    items: [
+      { question_id: 'qa', kind: 'single', excerpt: 'Complexité ?', tags: [], points: 2, has_rubric: false },
+      { question_id: 'qd', kind: 'essay', excerpt: 'Discutez.', tags: [], points: 4, has_rubric: false },
+    ],
+  }
+  let refuse = false
+  const { calls } = fakeApi({
+    account: PROF,
+    routes: {
+      'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
+      'GET /app/classes/k': () => json(200, { class: CLASS }),
+      'GET /app/classes/k/grading': () => json(200, { rules: {}, categories: [] }),
+      'GET /app/classes/k/quizzes/z1': () => json(200, { quiz }),
+      'GET /app/classes/k/quizzes/z1/progress': () => json(200, { students: [], server_time: '2026-04-06T12:00:00Z' }),
+      'GET /app/courses/c1/questions': () => json(200, { questions: [], tags: [] }),
+      'PUT /app/classes/k/quizzes/z1/review': (init) => {
+        if (refuse) return apiError(409, 'class_read_only')
+        const b = JSON.parse(String(init!.body)) as Partial<Quiz>
+        quiz = { ...quiz, ...b }
+        return json(200, { quiz })
+      },
+    },
+  })
+  const { container } = renderApp('/workspace/org-a/classes/k/quizzes/z1')
+  const mode = await screen.findByTestId('quiz-review-settings-mode')
+  expect(screen.getByTestId('quiz-review-settings-mode-label')).toHaveTextContent('Après la publication des notes, les étudiants voient')
+  expect(mode).toHaveValue('score')
+  expect(mode).toBeEnabled()
+  expect(within(mode).getAllByRole('option').map((o) => o.textContent)).toEqual(['Note seulement', 'Leurs réponses', 'Leurs réponses et le corrigé'])
+  // No rubric on its essay: no "Montrer la grille".
+  expect(screen.queryByTestId('quiz-review-settings-rubric')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  fireEvent.change(mode, { target: { value: 'key' } })
+  await waitFor(() => expect(calls('PUT /app/classes/k/quizzes/z1/review')).toHaveLength(1))
+  expect(body(calls('PUT /app/classes/k/quizzes/z1/review')[0])).toEqual({ review_mode: 'key' })
+  await waitFor(() => expect(screen.getByTestId('quiz-review-settings-mode')).toHaveValue('key'))
+  // Its essay gets a rubric: the checkbox appears and saves on its own.
+  quiz = { ...quiz, items: quiz.items.map((i) => (i.kind === 'essay' ? { ...i, has_rubric: true } : i)) }
+  fireEvent.change(screen.getByTestId('quiz-review-settings-mode'), { target: { value: 'answers' } })
+  const box = await screen.findByTestId('quiz-review-settings-rubric')
+  expect(box).not.toBeChecked()
+  fireEvent.click(box)
+  await waitFor(() => expect(calls('PUT /app/classes/k/quizzes/z1/review')).toHaveLength(3))
+  expect(body(calls('PUT /app/classes/k/quizzes/z1/review')[2])).toEqual({ show_rubric: true })
+  await waitFor(() => expect(screen.getByTestId('quiz-review-settings-rubric')).toBeChecked())
+  // A refusal is said.
+  refuse = true
+  fireEvent.change(screen.getByTestId('quiz-review-settings-mode'), { target: { value: 'score' } })
+  expect(await screen.findByTestId('quiz-review-settings-error')).toHaveTextContent('lecture seule')
 })

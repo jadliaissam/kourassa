@@ -6,7 +6,7 @@
 // docs/specs/rubrics.md (Attaching a rubric).
 import { useMutation, useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
@@ -34,9 +34,11 @@ export interface RubricAttachProps {
   onSet: (rubricId: string | null) => Promise<RubricAttachment>
   /** Reads the item again (after a refusal saying it is graded). */
   onStale: () => void
+  /** Shown at the section's end (the assignment's "Montrer la grille", M5-T05). */
+  children?: ReactNode
 }
 
-export function RubricAttach({ testId: p, orgId, item, rubric, graded, itemPoints, readOnly, onSet, onStale }: RubricAttachProps) {
+export function RubricAttach({ testId: p, orgId, item, rubric, graded, itemPoints, readOnly, onSet, onStale, children }: RubricAttachProps) {
   const { t } = useI18n()
   const fmt = useFormat()
   const toast = useToast()
@@ -214,6 +216,7 @@ export function RubricAttach({ testId: p, orgId, item, rubric, graded, itemPoint
         </>
       )}
       {set.isError && <FormError testId={`${p}-error`} message={t(errorMessageKey(set.error, RUBRIC_ATTACH_ERRORS))} />}
+      {children}
     </section>
   )
 }

@@ -12,6 +12,7 @@ package grading
 // Spec: docs/specs/gradebook.md (Student grades), docs/specs/class-members.md.
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"math"
@@ -27,6 +28,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/rubrics"
 )
 
 // StatsMin is the fewest counted grades a column needs before its numbers
@@ -110,6 +112,17 @@ type StudentColumn struct {
 	Cell        StudentCell `json:"cell"`
 	// Stats is null under StatsMin counted grades.
 	Stats *ColumnStats `json:"stats"`
+	// Feedback is the professor's on an assignment's cell (M5-T05), absent
+	// without any.
+	Feedback *ColumnFeedback `json:"feedback,omitempty"`
+}
+
+// ColumnFeedback is the professor's feedback on the student's work for a
+// published assignment column: the overall comment, and the rubric's
+// detail when the professor shows it ("Montrer la grille"; null otherwise).
+type ColumnFeedback struct {
+	Comment string                  `json:"comment"`
+	Rubric  *rubrics.RubricFeedback `json:"rubric"`
 }
 
 // StudentCategory is a category that has a published column. Average is
@@ -269,6 +282,9 @@ func (s *Service) myGrades(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	if !ok {
 		return httpx.NotFound("not_found")
 	}
+	if err := addFeedback(r.Context(), q, &v, mine.Class, mine.MemberID); err != nil {
+		return err
+	}
 	v.Rules, v.ServerTime = rulesOf(mine.Class), now
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, v)
@@ -424,4 +440,42 @@ func (s *Service) memberGrades(w http.ResponseWriter, r *http.Request, a auth.Ac
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, out)
+}
+
+// addFeedback puts the professor's feedback (M5-T05) on the student's
+// published assignment columns: the overall comment, and the rubric's
+// detail where the assignment shows it. Only the columns already listed
+// get any (a column published between the two reads waits for the next).
+// One read always, so a student's read takes the same statements whatever
+// the class holds.
+func addFeedback(ctx context.Context, q *dbq.Queries, v *StudentGradesView, c dbq.Class, member uuid.UUID) error {
+	rows, err := q.MyAssignmentFeedback(ctx, dbq.MyAssignmentFeedbackParams{MemberID: member, ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
+	for _, x := range rows {
+		at := slices.IndexFunc(v.Columns, func(col StudentColumn) bool { return col.ID == x.AssessmentID })
+		if at < 0 {
+			continue
+		}
+		col := &v.Columns[at]
+		fb := ColumnFeedback{Comment: x.Comment}
+		// An overridden or excused cell is not the rubric's total: its
+		// detail would contradict the grade shown, so only the comment.
+		if x.ShowRubric && !col.Cell.Overridden {
+			snap, err := rubrics.Decode(x.Rubric)
+			if err != nil {
+				return err
+			}
+			sc, err := rubrics.DecodeScores(x.RubricScores)
+			if err != nil {
+				return err
+			}
+			fb.Rubric = rubrics.Feedback(snap, sc, col.MaxPoints)
+		}
+		if fb.Comment != "" || fb.Rubric != nil {
+			col.Feedback = &fb
+		}
+	}
+	return nil
 }

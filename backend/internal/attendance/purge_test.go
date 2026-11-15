@@ -168,9 +168,21 @@ func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uui
 	sf, sk := f.putObject(t, store, files.PurposeAssignmentSubmission, "devoir-"+tag+".pdf")
 	if _, err := f.owner.Exec(ctx, `WITH c AS (INSERT INTO assessments (id, org_id, class_id, kind, title, max_points, closes_at) VALUES (gen_random_uuid(), $2, $1, 'manual', 'Devoir', 20, now() + interval '1 day') RETURNING id),
 		a AS (INSERT INTO assignments (assessment_id, org_id, class_id, state) SELECT c.id, $2, $1, 'open' FROM c RETURNING assessment_id),
+		-- Its feedback (M5-T04a): a comment and rubric scores.
+		fb AS (INSERT INTO assignment_feedback (assessment_id, member_id, org_id, class_id, comment, rubric_scores, updated_by)
+		  SELECT a.assessment_id, $3, $2, $1, 'Bien', '{"criteria": [{"comment": "Clair"}]}', gen_random_uuid() FROM a),
+		-- Amina's extension (M5-T02c).
+		x AS (INSERT INTO assignment_extensions (assessment_id, member_id, org_id, class_id, until, granted_by)
+		  SELECT a.assessment_id, $3, $2, $1, now() + interval '2 days', gen_random_uuid() FROM a),
 		s AS (INSERT INTO assignment_submissions (id, org_id, class_id, assessment_id, member_id, rev, text_md) SELECT gen_random_uuid(), $2, $1, a.assessment_id, $3, 1, 'devoir' FROM a RETURNING id),
 		r AS (INSERT INTO assignment_revisions (id, org_id, class_id, submission_id, rev, text_md) SELECT gen_random_uuid(), $2, $1, s.id, 1, 'devoir' FROM s RETURNING id)
 		INSERT INTO assignment_revision_files (revision_id, file_id, org_id, class_id, position) SELECT r.id, $4, $2, $1, 0 FROM r`, class, w.A.Org.ID, aminaID, sf); err != nil {
+		t.Fatal(err)
+	}
+	// A grade of her answer (M5-T01c) with rubric scores (M5-T04a).
+	if _, err := f.owner.Exec(ctx, `INSERT INTO answer_grades (attempt_id, question_id, org_id, class_id, points, comment, rubric_scores, graded_by)
+		SELECT q.attempt_id, q.question_id, q.org_id, $2, 12, 'Bien', '{"criteria": [{"comment": "Clair"}]}', gen_random_uuid() FROM attempt_questions q WHERE q.attempt_id = $1`,
+		qd.attempt, class); err != nil {
 		t.Fatal(err)
 	}
 	// A lab reopened for Amina (M4-T06).
@@ -242,7 +254,7 @@ func TestClassPurge(t *testing.T) {
 	before := census(class)
 	for _, tb := range []string{"classes", "class_members", "attendance_sessions", "attendance_records", "absence_justifications", "participation_marks",
 		"member_notes", "roster_imports", "roster_entries", "assessments", "attempts", "attempt_questions", "attempt_answers", "grades", "grade_overrides", "grade_categories",
-		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "events"} {
+		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "assignment_feedback", "assignment_extensions", "answer_grades", "events"} {
 		if before[tb] == 0 {
 			t.Errorf("the class holds no %s: the test proves nothing there", tb)
 		}

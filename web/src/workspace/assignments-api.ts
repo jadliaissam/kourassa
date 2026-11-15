@@ -6,7 +6,7 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import type { MessageKey } from '../i18n/messages'
 import { gradebookKey } from './grading-api'
-import type { AttachedRubric } from './rubrics-api'
+import type { AttachedRubric, RubricScores } from './rubrics-api'
 
 export type AssignmentState = 'draft' | 'open'
 
@@ -30,6 +30,8 @@ export interface Assignment extends AssignmentSummary {
   rubric: AttachedRubric | null
   /** Its column holds a grade or an override: the rubric is no longer detached or replaced. */
   graded: boolean
+  /** "Montrer la grille" (M5-T05): once published, students see each criterion's level, points and comment. */
+  show_rubric: boolean
 }
 
 /** What a create or an update sends: the dates in the org's wall clock (YYYY-MM-DDTHH:MM; opens_at '' none). */
@@ -67,6 +69,37 @@ export interface SubmissionDetail {
   rev: number
   updated_at: string
   revisions: { rev: number; text_md: string; files: SubmittedFile[]; created_at: string }[]
+}
+
+/** A student in an assignment's grading queue (M5-T04a): the latest submission, the cell (value null: empty), the override (it wins), the feedback. */
+export interface GradingRow {
+  member_id: string
+  name: string
+  submission: { id: string; rev: number; text_md: string; files: SubmittedFile[]; updated_at: string } | null
+  extension_until: string | null
+  value: number | null
+  graded_at: string | null
+  override: { value: number | null; excused: boolean } | null
+  comment: string
+  rubric_scores: RubricScores | null
+  feedback_at: string | null
+  /** Submitted, without a value or an override. */
+  ungraded: boolean
+}
+
+/** GET …/assignments/{aid}/grading (M5-T04a). */
+export interface GradingQueue {
+  assignment: { id: string; title: string; state: AssignmentState; max_points: number; closes_at: string | null }
+  rubric: AttachedRubric | null
+  students: GradingRow[]
+  ungraded: number
+}
+
+/** PUT …/assignments/{aid}/grades/{memberId} (M5-T04a): the whole grade. rubric_scores: the cell is their total; else points; neither: the cell emptied. */
+export interface AssignmentGradeInput {
+  points?: number | null
+  comment: string
+  rubric_scores?: RubricScores | null
 }
 
 const root = (classId: string) => `/app/classes/${encodeURIComponent(classId)}/assignments`
@@ -115,6 +148,10 @@ export const updateAssignment = async (qc: QueryClient, classId: string, id: str
 export const openAssignment = async (qc: QueryClient, classId: string, id: string) =>
   stored(qc, classId, (await api.post<{ assignment: Assignment }>(`${root(classId)}/${encodeURIComponent(id)}/open`)).assignment)
 
+/** PUT …/{aid}/show-rubric (M5-T05): whether students see their rubric's detail once the grades are published. */
+export const setShowRubric = async (qc: QueryClient, classId: string, id: string, show: boolean) =>
+  stored(qc, classId, (await api.put<{ assignment: Assignment }>(`${root(classId)}/${encodeURIComponent(id)}/show-rubric`, { show_rubric: show })).assignment)
+
 export async function deleteAssignment(qc: QueryClient, classId: string, id: string) {
   await api.delete(`${root(classId)}/${encodeURIComponent(id)}`)
   qc.removeQueries({ queryKey: assignmentKey(classId, id) })
@@ -134,6 +171,50 @@ export async function setAssignmentExtension(qc: QueryClient, classId: string, i
   qc.setQueryData<SubmissionRow[]>(submissionsQuery(classId, id).queryKey, (rows) => rows?.map((r) => (r.member_id === memberId ? { ...r, extension_until: extension?.until ?? null } : r)))
   void qc.invalidateQueries({ queryKey: gradebookKey(classId) })
   return extension
+}
+
+/** The grading queue (M5-T04a): the class's active students with their latest submission, cell, override and feedback. */
+export const gradingQueueQuery = (classId: string, id: string) =>
+  queryOptions({
+    queryKey: [...assignmentKey(classId, id), 'grading'] as const,
+    queryFn: async ({ signal }) => await api.get<GradingQueue>(`${root(classId)}/${encodeURIComponent(id)}/grading`, { signal }),
+  })
+
+/**
+ * Saves one student's whole grade (M5-T04a): the answer is that student's
+ * row, placed in the queue by its member id (not by who the page shows
+ * now), with the ungraded count. A queue read started before the write
+ * would bring the older row back: it is cancelled. The gradebook and the
+ * assignment's read (graded or not, M5-T03b) are read again.
+ */
+export async function saveAssignmentGrade(qc: QueryClient, classId: string, id: string, memberId: string, input: AssignmentGradeInput): Promise<GradingRow> {
+  const out = await api.put<{ student: GradingRow; ungraded: number }>(`${root(classId)}/${encodeURIComponent(id)}/grades/${encodeURIComponent(memberId)}`, input)
+  const key = gradingQueueQuery(classId, id).queryKey
+  await qc.cancelQueries({ queryKey: key, exact: true })
+  qc.setQueryData<GradingQueue>(key, (q) =>
+    q ? { ...q, students: q.students.map((s) => (s.member_id === out.student.member_id ? out.student : s)), ungraded: out.ungraded } : q,
+  )
+  void qc.invalidateQueries({ queryKey: gradebookKey(classId) })
+  void qc.invalidateQueries({ queryKey: assignmentKey(classId, id), exact: true })
+  return out.student
+}
+
+/** The server's bounds of a grade's comments (docs/specs/rubrics.md). */
+export const GRADE_COMMENT_MAX = 2000
+export const CRITERION_COMMENT_MAX = 1000
+
+export const GRADER_ERRORS: Partial<Record<string, MessageKey>> = {
+  invalid_points: 'grader.error.points',
+  points_mismatch: 'grader.error.points',
+  invalid_comment: 'grader.error.comment',
+  invalid_rubric_comment: 'grader.error.criterionComment',
+  invalid_rubric_points: 'grader.error.override',
+  invalid_rubric_scores: 'grader.error.scores',
+  no_rubric: 'grader.error.rubricChanged',
+  rubric_changed: 'grader.error.rubricChanged',
+  grade_overridden: 'grader.error.overridden',
+  not_found: 'grader.error.studentGone',
+  class_read_only: 'class.error.readOnly',
 }
 
 export const ASSIGNMENT_TITLE_MAX = 200

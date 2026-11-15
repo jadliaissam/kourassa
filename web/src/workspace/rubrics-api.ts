@@ -168,10 +168,25 @@ export interface AttachedRubric {
   source_rev: number
   title: string
   description: string
-  criteria: (RubricCriterion & { id: string; levels: (RubricLevel & { id: string })[] })[]
+  criteria: (Omit<RubricCriterion, 'id' | 'levels'> & { id: string; levels: (RubricLevel & { id: string })[] })[]
   total_points: number
   attached_at: string
   source: RubricSource
+}
+
+/** One criterion's score (M5-T04a): the level chosen, an override of its points (null: the level's; 0 to the criterion's most) and a comment (≤ 1,000 characters). */
+export interface CriterionScore {
+  criterion_id: string
+  level_id: string
+  points: number | null
+  comment: string
+}
+
+/** Rubric scores (M5-T04a), keyed by the snapshot they were made with (its source_id and attached_at): every criterion scored once. The server computes the total (capped at the item's points); another snapshot is 409 rubric_changed. */
+export interface RubricScores {
+  source_id: string
+  attached_at: string
+  criteria: CriterionScore[]
 }
 
 /** The answer of an attach or a detach: the snapshot, the item's points, whether it is graded (the rubric then stays). */

@@ -57,15 +57,16 @@ type Account struct {
 }
 
 type AnswerGrade struct {
-	AttemptID  uuid.UUID
-	QuestionID uuid.UUID
-	OrgID      uuid.UUID
-	ClassID    uuid.UUID
-	Points     pgtype.Numeric
-	Comment    string
-	GradedBy   uuid.UUID
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	AttemptID    uuid.UUID
+	QuestionID   uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	Points       pgtype.Numeric
+	Comment      string
+	GradedBy     uuid.UUID
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+	RubricScores []byte
 }
 
 type Assessment struct {
@@ -94,6 +95,8 @@ type Assessment struct {
 	GradesPublishedAt    *time.Time
 	GradesWithheld       bool
 	LabID                *uuid.UUID
+	ShowRubric           bool
+	ReviewMode           string
 }
 
 type AssessmentExtension struct {
@@ -134,6 +137,18 @@ type AssignmentExtension struct {
 	ClassID      uuid.UUID
 	Until        time.Time
 	GrantedBy    uuid.UUID
+	CreatedAt    time.Time
+	UpdatedAt    time.Time
+}
+
+type AssignmentFeedback struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	Comment      string
+	RubricScores []byte
+	UpdatedBy    uuid.UUID
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 }

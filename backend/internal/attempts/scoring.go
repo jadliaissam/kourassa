@@ -263,6 +263,9 @@ type Result struct {
 	// SubmittedAt: the last scored attempt's; null without an attempt (a
 	// quiz listed for its override only).
 	SubmittedAt *time.Time `json:"submitted_at"`
+	// Review: the quiz's review is open (M5-T06: OpenReviews) and the
+	// student has a submitted attempt to review.
+	Review bool `json:"review"`
 }
 
 // QuizScore combines a student's attempts (each on 20, in order) by the
@@ -333,6 +336,17 @@ func (s *Service) results(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 		} else {
 			v := o.Value
 			out[i].Override = &v
+		}
+	}
+	// The review (M5-T06), from the one rule the review route reads too.
+	if len(out) > 0 {
+		open, err := OpenReviews(r.Context(), q, a.ActiveOrgID, cid, s.now())
+		if err != nil {
+			return err
+		}
+		for i := range out {
+			_, ok := open[out[i].QuizID]
+			out[i].Review = ok && out[i].Attempts > 0
 		}
 	}
 	w.Header().Set("Cache-Control", "no-store")

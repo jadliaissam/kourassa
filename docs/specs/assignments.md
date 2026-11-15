@@ -9,7 +9,7 @@ M5.md's decision 3 said "an assessment kind `assignment`". As for the lab grade 
 - `assignments(assessment_id PK, org_id, class_id, body_md ≤ 100,000, opens_at NULL, state, created_at, updated_at)`, deleted with its column (`ON DELETE CASCADE`).
 - `assignment_submissions(id, org_id, class_id, assessment_id, member_id, rev, text_md ≤ 50,000, …)` unique per student and assignment; `assignment_revisions(…, submission_id, rev, text_md, created_at)` every save, written once; `assignment_revision_files(revision_id, file_id, …, position 0–4)` each revision's files. The labs' pattern (M4-T02b).
 - Files: purpose `assignment_submission` (a student's upload in the active org, any type, under 10 MB, the lab answer's rules: served as a download, images previewed): read by the student and by the class's owner (`AssignmentFileReader`); a classmate, a colleague, another org `404`.
-- **Data rights:** the class's purge takes them through the column's cascade and deletes their files when nothing else uses them; a student's deletion keeps the text with the "former" member and deletes the files; the unreferenced-file cleanup keeps a file a revision names (`app_purge_class`, `app_purge_student`, `app_unreferenced_org_files`, `app_delete_unreferenced_file` replaced by `00074`: same names and signatures). The export does not hold submissions yet (M5-T07).
+- **Data rights:** the class's purge takes them through the column's cascade and deletes their files when nothing else uses them; a student's deletion keeps the text with the "former" member and deletes the files; the unreferenced-file cleanup keeps a file a revision names (`app_purge_class`, `app_purge_student`, `app_unreferenced_org_files`, `app_delete_unreferenced_file` replaced by `00074`: same names and signatures). The student's export holds every revision, the files' names, types and sizes (not their bytes), the published feedback and the extensions (`docs/specs/data-rights.md`, M5).
 
 ## API
 Professor (the class's owner; another professor's or org's class `404`; students and the admin `403`; an impersonation reads only; an archived class `409 class_read_only`):
@@ -64,6 +64,15 @@ Code: `internal/assignments/extensions.go`, the save's check in `assignments.go`
 
 ## Rubric (M5-T03b)
 The class's owner attaches one of their rubrics to an assignment as a snapshot (`assignments.rubric`), replaced or detached until its column holds a grade or an override (`409 rubric_in_use`): `PUT`/`DELETE /app/classes/{id}/assignments/{aid}/rubric`, the "Grille d'évaluation" section of the assignment's page. The professor's read carries `rubric` and `graded`; no student route does. Spec: `docs/specs/rubrics.md` (Attaching a rubric).
+
+## Grades and feedback (M5-T04a)
+`PUT /app/classes/{id}/assignments/{aid}/grades/{memberId} {points?, comment, rubric_scores?}` writes the gradebook cell and the feedback beside it (`assignment_feedback`: an overall comment and, with the rubric, each criterion's score; the total computed by the server, capped at the column's points); an overridden cell `409 grade_overridden`; a grade typed in the gradebook drops the scores and keeps the comment. `GET …/{aid}/grading` is the grading queue (the class's active students by name with their latest submission, cell, override, feedback and extension; `ungraded`). Students read the comment, and the rubric's detail when shown, once published (M5-T05, below). Spec: `docs/specs/rubrics.md` (Rubric grades and feedback).
+
+## Speed grader (M5-T04b)
+"Noter les rendus" over the submissions, and "Noter" on a submitted row, open the grader (`…/assignments/$assignmentId/grade`): one student at a time, the work, the rubric or points, the comment, saved as it goes, from the keyboard. Spec: `docs/specs/rubrics.md` (Speed grader: an assignment).
+
+## The student's feedback (M5-T05)
+Once its grades are published, the student reads the professor's comment under the assignment's grade in their Grades. They also read each criterion's level, points and comment when the professor ticks "Montrer la grille aux étudiants" in the assignment's rubric section (`PUT …/{aid}/show-rubric`, off by default). Spec: `docs/specs/rubrics.md` (The student's feedback).
 
 ## Review (applied)
 The gradebook's column update and delete lock the assignment's row first (a save in flight finishes before a moved due date or a deletion, which then sees its submission); an assignment whose column has a rattrapage column is refused `409 has_rattrapage` (it was a foreign-key error); the student's form is keyed on the assignment, so a refetch never replaces a draft, and follows the stored submission after its own save; the editor is keyed on the assignment, so "Ouvrir" keeps unsaved edits.

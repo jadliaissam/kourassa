@@ -44,7 +44,7 @@ function backend(archived = false) {
         const q = url.pathname.split('/').pop()!
         const { points, comment } = JSON.parse(String(init!.body)) as { points: number; comment: string }
         if (points > 5) return apiError(400, 'invalid_points')
-        const questions = review.questions.map((x) => (x.question_id === q ? { ...x, earned: points, grade: { points, comment, graded_at: '2026-04-06T10:00:00Z' } } : x))
+        const questions = review.questions.map((x) => (x.question_id === q ? { ...x, earned: points, grade: { points, comment, rubric_scores: null, graded_at: '2026-04-06T10:00:00Z' } } : x))
         const ungraded = questions.filter((x) => (x.kind === 'essay' || x.kind === 'code') && !x.grade).length
         review = { ...review, questions, ungraded, state: ungraded === 0 ? 'scored' : 'grading', score: questions.reduce((s, x) => s + (x.earned ?? 0), 0) }
         return json(200, { attempt: review })
@@ -66,6 +66,9 @@ test('an attempt read by its professor: answers, the right ones, points; an essa
   expect(screen.getByTestId('review-q-q3-essay')).toHaveTextContent('Le tri fusion est stable.')
   expect(screen.getByTestId('review-q-q3-earned')).toHaveTextContent('Non corrigée · sur 5 pts')
   expect(screen.getByTestId('review-q-q3-guidance-text')).toHaveTextContent('Stabilité.')
+  // The way to every attempt's answer to this question (M5-T04c), opened on this attempt; not on an auto-graded one.
+  expect(screen.getByTestId('review-q-q3-grade-all')).toHaveAttribute('href', '/workspace/org-a/classes/k/quizzes/z1/questions/q3/grade?attempt=a1')
+  expect(screen.queryByTestId('review-q-q1-grade-all')).toBeNull()
   expect(await screen.findByTestId('review-q-q4-code-block')).toHaveTextContent('return sorted(t)')
   expectEveryElementHasTestId(r.container)
   expectNoDuplicateTestIds(r.container)

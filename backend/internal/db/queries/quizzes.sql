@@ -23,7 +23,7 @@ SELECT EXISTS (SELECT 1 FROM assessments WHERE class_id = @class_id AND org_id =
 -- name: GetQuiz :one
 SELECT id, org_id, class_id, category_id, title, max_points::float8 AS max_points, opens_at, closes_at, time_limit_s, max_attempts,
        scoring_policy, navigation, shuffle_questions, shuffle_choices, state, published_at, created_at, updated_at,
-       score_rounding::float8 AS score_rounding
+       score_rounding::float8 AS score_rounding, review_mode, show_rubric
 FROM assessments
 WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND kind = 'quiz';
 
@@ -58,7 +58,8 @@ SELECT EXISTS (SELECT 1 FROM assessments WHERE category_id = @category_id AND cl
 -- start of its prompt; no choices, no key). The questions are the actor's
 -- (owner RLS backs the owner_id filter).
 -- name: ListQuizItems :many
-SELECT i.question_id, i.points::float8 AS points, i.position, q.kind, left(q.prompt_md, 300)::text AS excerpt, q.tags
+SELECT i.question_id, i.points::float8 AS points, i.position, q.kind, left(q.prompt_md, 300)::text AS excerpt, q.tags,
+       (q.rubric IS NOT NULL)::boolean AS has_rubric
 FROM assessment_items i
 JOIN questions q ON q.id = i.question_id AND q.owner_id = @owner_id
 WHERE i.assessment_id = @assessment_id AND i.org_id = @org_id
@@ -175,3 +176,10 @@ SELECT extension_s FROM attempts WHERE assessment_id = @assessment_id AND org_id
 -- scope-exempt: the sweeper's lookup across orgs (a definer returning ids only).
 SELECT d.id::uuid AS id, d.org_id::uuid AS org_id, d.class_id::uuid AS class_id
 FROM app_quizzes_of_inactive_owners(@now::timestamptz, @lim::integer) AS d (id, org_id, class_id);
+
+-- Quiz review modes (M5-T06): what students see once the review is open,
+-- and whether the essay and code answers' rubric detail is shown. Any state.
+-- name: SetQuizReview :execrows
+UPDATE assessments SET review_mode = @review_mode, show_rubric = @show_rubric
+WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND kind = 'quiz'
+  AND (review_mode <> @review_mode OR show_rubric <> @show_rubric);
