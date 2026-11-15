@@ -1,0 +1,90 @@
+// The email preferences (M7-T01d2): one switch per category of the account
+// (student: announcements, grades, absence, activity; professor:
+// join_requests, absence; the platform admin has none and sees nothing).
+// The bell always gets everything; these only choose the emails.
+// Spec: docs/specs/notifications.md (Email).
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useRef } from 'react'
+import { FormError } from '../admin/period-ui'
+import { errorMessageKey } from '../api/messages'
+import { useI18n } from '../i18n/i18n-context'
+import type { MessageKey } from '../i18n/messages'
+import { Checkbox } from '../ui/Checkbox'
+import { SkeletonText } from '../ui/Skeleton'
+import { useToast } from '../ui/toast-context'
+import { emailPrefsKey, emailPrefsQuery, setEmailPref, type EmailPref, type PrefCategory } from './notifications-api'
+
+const LABELS: Record<PrefCategory, { label: MessageKey; hint: MessageKey }> = {
+  announcements: { label: 'emailPrefs.announcements', hint: 'emailPrefs.announcementsHint' },
+  grades: { label: 'emailPrefs.grades', hint: 'emailPrefs.gradesHint' },
+  absence: { label: 'emailPrefs.absence', hint: 'emailPrefs.absenceHint' },
+  activity: { label: 'emailPrefs.activity', hint: 'emailPrefs.activityHint' },
+  join_requests: { label: 'emailPrefs.joinRequests', hint: 'emailPrefs.joinRequestsHint' },
+}
+
+/** The section on /account; read-only under impersonation (the server refuses the write too). */
+export function EmailPrefs({ readOnly }: { readOnly: boolean }) {
+  const { t } = useI18n()
+  const toast = useToast()
+  const qc = useQueryClient()
+  const prefs = useQuery(emailPrefsQuery)
+  // Only the latest change's answer is applied, so an older save's slower
+  // answer never brings back an older switch (the M1-T07b lesson); once the
+  // last one settles, the list is read again.
+  const latest = useRef(0)
+  const save = useMutation({
+    mutationFn: ({ category, email }: { category: PrefCategory; email: boolean; seq: number }) => setEmailPref(category, email),
+    onMutate: async ({ category, email }) => {
+      await qc.cancelQueries({ queryKey: emailPrefsKey })
+      qc.setQueryData<EmailPref[]>(emailPrefsKey, (old) => old?.map((p) => (p.category === category ? { ...p, email } : p)))
+    },
+    onSuccess: (data, { seq }) => {
+      if (seq === latest.current) qc.setQueryData(emailPrefsKey, data)
+    },
+    onError: (err) => toast.push({ kind: 'error', message: t(errorMessageKey(err)) }),
+    onSettled: (_d, err, { seq }) => {
+      if (err || seq === latest.current) void qc.invalidateQueries({ queryKey: emailPrefsKey })
+    },
+  })
+
+  if (prefs.isSuccess && prefs.data.length === 0) return null
+  return (
+    <section data-testid="account-email-prefs" className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+      <h2 data-testid="account-email-prefs-title" className="text-base font-semibold">
+        {t('emailPrefs.title')}
+      </h2>
+      <p data-testid="account-email-prefs-hint" className="mb-4 text-sm text-fg-muted">
+        {readOnly ? t('emailPrefs.readOnly') : t('emailPrefs.hint')}
+      </p>
+      {prefs.isPending ? (
+        <SkeletonText testId="account-email-prefs-loading" lines={2} />
+      ) : prefs.isError ? (
+        <FormError testId="account-email-prefs-error" message={t(errorMessageKey(prefs.error))} />
+      ) : (
+        <ul data-testid="account-email-prefs-list" className="flex flex-col gap-4">
+          {prefs.data.map((p) => {
+            const l = LABELS[p.category]
+            if (!l) return null
+            return (
+              <li data-testid={`account-email-pref-${p.category}-row`} key={p.category}>
+                <Checkbox
+                  testId={`account-email-pref-${p.category}`}
+                  role="switch"
+                  label={t(l.label)}
+                  hint={t(l.hint)}
+                  checked={p.email}
+                  disabled={readOnly}
+                  onChange={(e) => {
+                    if (readOnly) return
+                    latest.current += 1
+                    save.mutate({ category: p.category, email: e.target.checked, seq: latest.current })
+                  }}
+                />
+              </li>
+            )
+          })}
+        </ul>
+      )}
+    </section>
+  )
+}

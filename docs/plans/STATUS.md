@@ -188,7 +188,8 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M7-T01c | Remaining producers | done 2026-11-15 (local; not deployed, rule 11) |
 | M7-T01d | Email preferences | split into T01d1, T01d2 (rule 2) |
 | M7-T01d1 | Email preferences: server (categories, routes, the emails) | done 2026-11-15 (local; not deployed, rule 11) |
-| M7-T01d2 | Email preferences: the settings screens | todo |
+| M7-T01d2 | Email preferences: the settings screens | done 2026-11-15 (local; not deployed, rule 11) |
+| M7-T01d3 | Every notification email behind a switch, all off by default (owner, 2026-11-15) | todo |
 | M7-T02 | Announcements per class | todo |
 | M7-T05 | Calendar view + per-user iCal feed | todo |
 | M7-T06 | Weekly timetable → planned sessions | todo |

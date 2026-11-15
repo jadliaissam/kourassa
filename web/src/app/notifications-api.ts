@@ -66,3 +66,28 @@ const off = ['notification.created', 'notification.read'].map((type) =>
   }),
 )
 import.meta.hot?.dispose(() => off.forEach((o) => o()))
+
+// Email preferences (M7-T01d2; backend: internal/notify/prefs.go). Per
+// account, not per org: the key is outside notificationsKey's org-bound list
+// on purpose, but the bell's invalidations cannot reach it either way.
+export type PrefCategory = 'announcements' | 'grades' | 'absence' | 'activity' | 'join_requests'
+
+export interface EmailPref {
+  category: PrefCategory
+  email: boolean
+  /** The switch when never changed. */
+  default: boolean
+}
+
+export const emailPrefsKey = ['notification-prefs'] as const
+
+/** The account's categories in display order; `[]` for the platform admin. */
+export const emailPrefsQuery = queryOptions({
+  queryKey: emailPrefsKey,
+  queryFn: async ({ signal }) => (await api.get<{ prefs: EmailPref[] }>('/app/notifications/prefs', { signal })).prefs,
+})
+
+/** Sets one category's switch; the answer is every switch, as the GET. */
+export async function setEmailPref(category: PrefCategory, email: boolean): Promise<EmailPref[]> {
+  return (await api.put<{ prefs: EmailPref[] }>('/app/notifications/prefs', { category, email })).prefs
+}
