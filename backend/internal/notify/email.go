@@ -216,7 +216,7 @@ func str(v any) string {
 
 // item is the thing's title a kind's sentence names.
 func item(p map[string]any) string {
-	for _, k := range []string{"quiz_title", "lab_title", "section_title", "assignment_title"} {
+	for _, k := range []string{"quiz_title", "lab_title", "section_title", "assignment_title", "announcement_title"} {
 		if s := str(p[k]); s != "" {
 			return s
 		}

@@ -303,6 +303,38 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			// Announcements (M7-T02a): org RLS; the owner and member filters
+			// are in internal/announcements.
+			Name: "announcements",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				c, err := seedClass(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				id := db.NewID()
+				return id, q.CreateAnnouncement(ctx, dbq.CreateAnnouncementParams{ID: id, OrgID: b.Org.ID, ClassID: c.ID, AuthorID: b.Professor.ID,
+					Title: "Annonce", PublishAt: time.Now()})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM announcements WHERE id = $1", h.(uuid.UUID)).Scan(&n)
+				return n == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO announcements (id, org_id, class_id, author_id, title, publish_at) VALUES ($1, $2, $3, $4, 'Forged', now())`,
+					db.NewID(), b.Org.ID, db.NewID(), b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE announcements SET title = 'hijack' WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM announcements WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			Name: "class_groups",
 			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
 				return seedGroup(ctx, q, b)

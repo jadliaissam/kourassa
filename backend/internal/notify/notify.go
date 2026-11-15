@@ -71,6 +71,11 @@ const (
 	// comment nor the mark). {class, class_title, lab, lab_title, exercise,
 	// exercise_title}.
 	LabFeedback = "lab.feedback"
+
+	// AnnouncementPublished: an announcement of the class (or of the
+	// student's group) was published (M7-T02a), once; never the author.
+	// {class, class_title, announcement, announcement_title}; never the text.
+	AnnouncementPublished = "announcement.published"
 )
 
 const (
