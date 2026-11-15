@@ -51,6 +51,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/labs"
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
 	"github.com/jadliaissam/kourassa/backend/internal/materials"
+	"github.com/jadliaissam/kourassa/backend/internal/notify"
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
 	"github.com/jadliaissam/kourassa/backend/internal/participation"
 	"github.com/jadliaissam/kourassa/backend/internal/professors"
@@ -260,8 +261,9 @@ func run(ctx context.Context) error {
 	quizSvc := quizzes.New(pool)
 	grd := grading.New(pool).WithBaseURL(cfg.PublicBaseURL)
 	cls := classes.New(pool).WithBaseURL(cfg.PublicBaseURL)
+	ntf := notify.New(pool)
 	labSvc := labs.New(pool).WithFiles(fs)
-	bg, err := newBackground(pool, lockPool, m, authn, hub, att, dr, mat, crs, quizSvc, quizAttempts, grd, cls, fs, labSvc, fs.Store(), listen)
+	bg, err := newBackground(pool, lockPool, m, authn, hub, att, dr, mat, crs, quizSvc, quizAttempts, grd, cls, fs, labSvc, ntf, fs.Store(), listen)
 	if err != nil {
 		return err
 	}
@@ -277,7 +279,7 @@ func run(ctx context.Context) error {
 	// its own, stop them too.
 	bctx, stopBackground := context.WithCancel(ctx)
 	bgDone := bg.start(bctx)
-	err = serve(ctx, ln, server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool, fs), Files: fs, Academic: academic.New(pool), Invites: invites.New(pool, invites.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, Auth: authn}), Professors: professors.New(pool), Realtime: hub, AdminHome: adminhome.New(pool, cfg.Revision, hub.Connections), Courses: crs, Classes: cls, Roster: roster.New(pool, fs), Attendance: att, Participation: participation.New(pool), Feedback: feedback.New(pool, fs, feedback.Config{BaseURL: cfg.PublicBaseURL, PerHour: cfg.FeedbackRatePerHour}), Profiles: profiles.New(pool, fs), DataRights: dr, Materials: mat, Grading: grd, Quizzes: quizSvc, Labs: labSvc, Assignments: assignments.New(pool).WithFiles(fs), Rubrics: rubrics.New(pool), Attempts: quizAttempts, Contact: contact.New(pool, contact.Config{PerHour: cfg.ContactRatePerHour, MaxPerDay: cfg.ContactMaxPerDay, TrustProxyHeaders: cfg.TrustProxyHeaders})}), hub.Shutdown)
+	err = serve(ctx, ln, server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool, fs), Files: fs, Academic: academic.New(pool), Invites: invites.New(pool, invites.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, Auth: authn}), Professors: professors.New(pool), Realtime: hub, AdminHome: adminhome.New(pool, cfg.Revision, hub.Connections), Courses: crs, Classes: cls, Roster: roster.New(pool, fs), Attendance: att, Participation: participation.New(pool), Feedback: feedback.New(pool, fs, feedback.Config{BaseURL: cfg.PublicBaseURL, PerHour: cfg.FeedbackRatePerHour}), Profiles: profiles.New(pool, fs), DataRights: dr, Materials: mat, Grading: grd, Quizzes: quizSvc, Labs: labSvc, Assignments: assignments.New(pool).WithFiles(fs), Rubrics: rubrics.New(pool), Notify: ntf, Attempts: quizAttempts, Contact: contact.New(pool, contact.Config{PerHour: cfg.ContactRatePerHour, MaxPerDay: cfg.ContactMaxPerDay, TrustProxyHeaders: cfg.TrustProxyHeaders})}), hub.Shutdown)
 	stopBackground()
 	select {
 	case <-bgDone:

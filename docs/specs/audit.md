@@ -28,6 +28,7 @@ Also audited: sign-in and passwords (`auth.*`, failures included), sessions revo
 
 ## Not audited, on purpose
 - A student's own work and presence: check-in, attempt start, autosave and submit, item progress, justification submit; and the absent records written when a session closes at its end (records, not corrections). Each is a record in its own table with its time, which is the trace; auditing them would multiply rows without adding who-did-what.
+- Marking one's own notifications read (`docs/specs/notifications.md`).
 - Preferences, the active org switch, and drafts (a roster import's preview or discard: the commit is audited).
 - Reads. A professor opening a student's justification file (health data) or a profile is not audited; the files are readable only by their uploader and the class's owner (`docs/specs/files.md`). An admin reads student data only through impersonation, which is audited.
 

@@ -26,6 +26,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
+	"github.com/jadliaissam/kourassa/backend/internal/notify"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 )
 
@@ -54,14 +55,21 @@ type Published struct {
 	// Students told (an event each), and emails queued (one each, when the
 	// org sends them).
 	Students, Emails int
-	// topics: the told students' user topics, for tell.
-	topics []string
+	// topics: the told students' user topics, for tell; notified: the
+	// accounts a notification was written for (the same students).
+	topics   []string
+	notified []uuid.UUID
 }
 
-// tell emits grade.published to the students p's action told. It locks
-// their topics until the commit: call it last in the transaction.
+// tell emits grade.published to the students p's action told, then
+// notification.created on the same topics (already held, in the same
+// order). It locks their topics until the commit: call it last in the
+// transaction.
 func (p Published) tell(ctx context.Context, q *dbq.Queries, class uuid.UUID) error {
-	return realtime.EmitEach(ctx, q, p.topics, GradePublished, map[string]uuid.UUID{"class": class})
+	if err := realtime.EmitEach(ctx, q, p.topics, GradePublished, map[string]uuid.UUID{"class": class}); err != nil {
+		return err
+	}
+	return notify.Tell(ctx, q, p.notified, notify.GradesPublished)
 }
 
 // publish publishes the given columns of c's gradebook that are not
@@ -105,6 +113,16 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, c dbq.Class, ids []uui
 		PublishedBy: who, Students: int32(out.Students), Emails: int32(out.Emails)}); err != nil {
 		return out, err
 	}
+	// One notification per student told (M7-T01a): the class and how many
+	// columns, never a grade.
+	accounts := make([]uuid.UUID, len(to))
+	for i, r := range to {
+		accounts[i] = r.AccountID
+	}
+	if out.notified, err = notify.Accounts(ctx, q, c.OrgID, &c.ID, accounts, notify.GradesPublished,
+		map[string]any{"class": c.ID, "class_title": c.Title, "publication": pub, "columns": len(done)}, actorAccount(by)); err != nil {
+		return out, err
+	}
 	meta := map[string]any{"publication": pub, "assessments": done, "students": out.Students, "emails": out.Emails}
 	if by != nil {
 		err = audit.Org(ctx, q, *by, c.OrgID, "gradebook.published", "class", c.ID, meta)
@@ -119,6 +137,14 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, c dbq.Class, ids []uui
 		out.topics[i] = realtime.UserTopic(r.AccountID)
 	}
 	return out, nil
+}
+
+// actorAccount is the acting account (uuid.Nil: the automatic release).
+func actorAccount(by *auth.Actor) uuid.UUID {
+	if by == nil {
+		return uuid.Nil
+	}
+	return by.AccountID
 }
 
 // told lists the accounts of the active students who have something to see

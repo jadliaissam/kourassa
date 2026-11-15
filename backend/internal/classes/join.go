@@ -18,6 +18,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
+	"github.com/jadliaissam/kourassa/backend/internal/notify"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 )
 
@@ -141,9 +142,18 @@ func (s *Service) join(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	if err := audit.Org(ctx, q, a, c.OrgID, action, "class", c.ID, map[string]any{"member": m.ID}); err != nil {
 		return err
 	}
-	// Last, in sorted topic order (realtime.Emit): the professor's queue, and
-	// the student's own topic (their other tabs; when active, the class:
-	// topic is subscribed at once).
+	// A request (not an automatic join) notifies the class's owner, once per
+	// request (M7-T01a).
+	var told []uuid.UUID
+	if status == "pending" {
+		if told, err = notify.Account(ctx, q, c.OrgID, &c.ID, c.OwnerID, notify.JoinRequested,
+			map[string]any{"class": c.ID, "class_title": c.Title, "member": m.ID}, a.AccountID); err != nil {
+			return err
+		}
+	}
+	// Last, in sorted topic order (realtime.Emit): the professor's queue (and
+	// their bell), and the student's own topic (their other tabs; when
+	// active, the class: topic is subscribed at once).
 	topics := []string{realtime.UserTopic(c.OwnerID), realtime.UserTopic(a.AccountID)}
 	slices.Sort(topics)
 	for _, t := range topics {
@@ -153,6 +163,11 @@ func (s *Service) join(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 		}
 		if _, err := realtime.Emit(ctx, tx, t, typ, data); err != nil {
 			return err
+		}
+		if t == realtime.UserTopic(c.OwnerID) {
+			if err := notify.Tell(ctx, q, told, notify.JoinRequested); err != nil {
+				return err
+			}
 		}
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]MyClass{"class": {OpenQuizzes: []OpenQuiz{}, OpenLabs: []OpenLab{}, MemberID: m.ID, ClassID: c.ID, Title: c.Title,
@@ -303,7 +318,21 @@ func (s *Service) decide(to string) handler {
 				return err
 			}
 		}
-		// Last, in sorted topic order.
+		// Each decided student's bell (M7-T01a), in one statement.
+		kind := notify.JoinApproved
+		if to == "rejected" {
+			kind = notify.JoinRejected
+		}
+		accounts := make([]uuid.UUID, len(done))
+		for i, d := range done {
+			accounts[i] = d.AccountID
+		}
+		told, err := notify.Accounts(ctx, q, c.OrgID, &c.ID, accounts, kind, map[string]any{"class": c.ID, "class_title": c.Title}, a.AccountID)
+		if err != nil {
+			return err
+		}
+		// Last, in sorted topic order; the bells' events after, on the same
+		// topics (already held, in the same order).
 		slices.SortFunc(done, func(x, y dbq.DecideJoinRequestsRow) int {
 			return compareStrings(realtime.UserTopic(x.AccountID), realtime.UserTopic(y.AccountID))
 		})
@@ -312,6 +341,9 @@ func (s *Service) decide(to string) handler {
 				map[string]any{"class": c.ID, "status": to}); err != nil {
 				return err
 			}
+		}
+		if err := notify.Tell(ctx, q, told, kind); err != nil {
+			return err
 		}
 		return httpx.JSON(w, http.StatusOK, map[string]int{"decided": len(done)})
 	}

@@ -1,0 +1,151 @@
+// Package notify is the notification center (M7-T01a): durable per-person
+// notifications written in the transaction of the action that causes them,
+// the bell's routes (list, unread count, mark read, mark all read) and the
+// 90-day prune. Spec: docs/specs/notifications.md.
+//
+// A producer writes in two steps, both in its own transaction:
+//
+//  1. Accounts or ClassStudents inserts the rows (one statement, however
+//     many recipients) and returns the recipients;
+//  2. Tell emits notification.created on each recipient's user: topic. It
+//     locks those topics until the commit: call it last, with the
+//     transaction's other events (realtime.Emit's rule).
+package notify
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/realtime"
+)
+
+// Kinds of notification (v1.4). The web builds the sentence from the kind
+// and the payload. Payloads hold ids and short labels taken at write time:
+// never a grade, a score or free text.
+const (
+	// GradesPublished: grades of a class were published to the student (one
+	// per publication action). {class, class_title, columns}.
+	GradesPublished = "grades.published"
+	// JoinRequested: a student asks to join the professor's class (one per
+	// request). {class, class_title, member}.
+	JoinRequested = "join.requested"
+	// JoinApproved, JoinRejected: the professor's decision on the student's
+	// request. {class, class_title}.
+	JoinApproved = "join.approved"
+	JoinRejected = "join.rejected"
+)
+
+const (
+	// Created is the stored event on user:{id} when a notification is
+	// written for that account ({kind}): the bell refetches.
+	Created = "notification.created"
+	// Read is the stored event on user:{id} when the account marks one or
+	// all of its notifications read ({id} or {all: true}): the account's
+	// other tabs refetch the count.
+	Read = "notification.read"
+	// Retention is how long a notification is kept (sweeper task
+	// notifications.prune).
+	Retention = 90 * 24 * time.Hour
+	// PruneEvery is the prune's interval; pruneBatch bounds one statement,
+	// pruneRounds one run.
+	PruneEvery  = time.Hour
+	pruneBatch  = 5000
+	pruneRounds = 20
+	// maxPayload bounds a payload (the table checks 2048 bytes too).
+	maxPayload = 2048
+	// maxRecipients bounds Accounts (a class is ≤ ~300 students; a
+	// publication's recipients are capped at 2000 by its query).
+	maxRecipients = 2000
+)
+
+func encode(payload any) ([]byte, error) {
+	if payload == nil {
+		payload = struct{}{}
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return nil, fmt.Errorf("notify: payload: %w", err)
+	}
+	if len(raw) > maxPayload || len(raw) == 0 || raw[0] != '{' {
+		return nil, fmt.Errorf("notify: payload of %d bytes is not a small object", len(raw))
+	}
+	return raw, nil
+}
+
+// Accounts writes one notification of kind with payload for each of
+// accounts (duplicates and except dropped; uuid.Nil: no exception) in org,
+// about class (nil: none), in one statement through q, bound to the action's
+// transaction. It returns the recipients, sorted, for Tell.
+func Accounts(ctx context.Context, q *dbq.Queries, org uuid.UUID, class *uuid.UUID, accounts []uuid.UUID, kind string, payload any, except uuid.UUID) ([]uuid.UUID, error) {
+	to := make([]uuid.UUID, 0, len(accounts))
+	for _, a := range accounts {
+		if a != uuid.Nil && a != except {
+			to = append(to, a)
+		}
+	}
+	slices.SortFunc(to, func(x, y uuid.UUID) int { return bytes.Compare(x[:], y[:]) })
+	to = slices.Compact(to)
+	if len(to) == 0 {
+		return nil, nil
+	}
+	if len(to) > maxRecipients {
+		return nil, fmt.Errorf("notify: %d recipients, at most %d", len(to), maxRecipients)
+	}
+	raw, err := encode(payload)
+	if err != nil {
+		return nil, err
+	}
+	ids := make([]uuid.UUID, len(to))
+	for i := range ids {
+		ids[i] = db.NewID()
+	}
+	if err := q.InsertNotifications(ctx, dbq.InsertNotificationsParams{Ids: ids, AccountIds: to, OrgID: org, ClassID: class, Kind: kind, Payload: raw}); err != nil {
+		return nil, err
+	}
+	return to, nil
+}
+
+// Account writes one notification for account (see Accounts).
+func Account(ctx context.Context, q *dbq.Queries, org uuid.UUID, class *uuid.UUID, account uuid.UUID, kind string, payload any, except uuid.UUID) ([]uuid.UUID, error) {
+	return Accounts(ctx, q, org, class, []uuid.UUID{account}, kind, payload, except)
+}
+
+// ClassStudents writes one notification of kind with payload for each
+// active student of class (in group, when not nil) whose account is active,
+// except the account that acted (uuid.Nil: none, the sweeper), in one
+// INSERT … SELECT through q. Pending, rejected and removed members are told
+// nothing. It returns the recipients, sorted, for Tell.
+func ClassStudents(ctx context.Context, q *dbq.Queries, org, class uuid.UUID, group *uuid.UUID, kind string, payload any, except uuid.UUID) ([]uuid.UUID, error) {
+	raw, err := encode(payload)
+	if err != nil {
+		return nil, err
+	}
+	return q.NotifyClassStudents(ctx, dbq.NotifyClassStudentsParams{ClassID: class, OrgID: org, ExceptAccount: except, GroupID: group, Kind: kind, Payload: raw})
+}
+
+// Topics are the recipients' user: topics.
+func Topics(recipients []uuid.UUID) []string {
+	out := make([]string, len(recipients))
+	for i, a := range recipients {
+		out[i] = realtime.UserTopic(a)
+	}
+	return out
+}
+
+// Tell emits notification.created ({kind}) on each recipient's user: topic,
+// in a fixed number of statements (realtime.EmitEach, topics sorted). Call
+// it last in the transaction: it locks the topics until the commit. When
+// the transaction also emits other events on the same topics, emit them all
+// in sorted topic order, or call Tell right after an EmitEach over the same
+// recipients (the topics are then already held, in the same order).
+func Tell(ctx context.Context, q *dbq.Queries, recipients []uuid.UUID, kind string) error {
+	return realtime.EmitEach(ctx, q, Topics(recipients), Created, map[string]string{"kind": kind})
+}

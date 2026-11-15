@@ -276,6 +276,33 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			// Notifications (M7-T01a): seeded for B's professor in B; the
+			// own-account rule inside an org is in internal/notify.
+			Name: "notifications",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				id := db.NewID()
+				return id, q.InsertNotifications(ctx, dbq.InsertNotificationsParams{Ids: []uuid.UUID{id}, AccountIds: []uuid.UUID{b.Professor.ID},
+					OrgID: b.Org.ID, Kind: "join.requested", Payload: []byte(`{}`)})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM notifications WHERE id = $1", h.(uuid.UUID)).Scan(&n)
+				return n == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				return dbq.New(tx).InsertNotifications(ctx, dbq.InsertNotificationsParams{Ids: []uuid.UUID{db.NewID()}, AccountIds: []uuid.UUID{b.Professor.ID},
+					OrgID: b.Org.ID, Kind: "join.requested", Payload: []byte(`{}`)})
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE notifications SET read_at = now() WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM notifications WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			Name: "class_groups",
 			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
 				return seedGroup(ctx, q, b)

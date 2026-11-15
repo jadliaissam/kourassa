@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/jadliaissam/kourassa/backend/internal/grading"
+	"github.com/jadliaissam/kourassa/backend/internal/notify"
 )
 
 // Publishing grades (M3-T16).
@@ -47,6 +48,13 @@ func (f *bookFixture) told(t *testing.T, member uuid.UUID) (mails, events int) {
 	}
 	mails = f.count(t, `SELECT count(*) FROM jobs WHERE payload->>'template' = 'grades_published' AND payload->>'to' = $1`, email)
 	events = f.count(t, `SELECT count(*) FROM events WHERE topic = $1 AND type = $2`, "user:"+account, grading.GradePublished)
+	// Each publication that tells a student also writes one notification
+	// for them (M7-T01a) and its notification.created event.
+	bells := f.count(t, `SELECT count(*) FROM notifications WHERE account_id = $1 AND kind = $2 AND class_id = $3`, account, notify.GradesPublished, f.class)
+	created := f.count(t, `SELECT count(*) FROM events WHERE topic = $1 AND type = $2 AND payload->>'kind' = $3`, "user:"+account, notify.Created, notify.GradesPublished)
+	if bells != events || created != events {
+		t.Errorf("member %s: %d grade.published events, %d notifications, %d notification.created", member, events, bells, created)
+	}
 	return mails, events
 }
 
@@ -132,6 +140,16 @@ func TestPublishGrades(t *testing.T) {
 	var ev string
 	if err := f.owner.QueryRow(ctx, `SELECT payload::text FROM events WHERE type = $1 LIMIT 1`, grading.GradePublished).Scan(&ev); err != nil || ev != fmt.Sprintf(`{"class": "%s"}`, f.class) {
 		t.Errorf("event payload: %s %v", ev, err)
+	}
+	// The notification: the class, its title, the publication and how many
+	// columns; no grade, no score.
+	var bell string
+	if err := f.owner.QueryRow(ctx, `SELECT payload::text FROM notifications WHERE kind = $1 LIMIT 1`, notify.GradesPublished).Scan(&bell); err != nil {
+		t.Fatal(err)
+	}
+	var b map[string]any
+	if err := json.Unmarshal([]byte(bell), &b); err != nil || len(b) != 4 || b["class"] != f.class.String() || b["class_title"] != "L3" || b["columns"] != float64(1) || b["publication"] == nil {
+		t.Errorf("notification payload: %s", bell)
 	}
 	// The action is recorded and audited once.
 	var by uuid.UUID
