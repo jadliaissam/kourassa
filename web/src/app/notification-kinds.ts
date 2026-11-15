@@ -9,7 +9,7 @@ import type { Notification } from './notifications-api'
 /** Where an item leads; null: nowhere (it is only marked read). */
 type Target =
   | { to: '/home/grades'; hash: string }
-  | { to: '/home/classes/$classId'; params: { classId: string } }
+  | { to: '/home/classes/$classId'; params: { classId: string }; hash?: string }
   | { to: '/home/classes/$classId/labs/$labId'; params: { classId: string; labId: string } }
   | { to: '/workspace/$orgId/classes/$classId'; params: { orgId: string; classId: string } }
 
@@ -68,6 +68,14 @@ export function describe(n: Notification, account: Account): Shown {
       return { icon: 'message', key: 'notifications.kind.labFeedback', item: str(p.lab_title), target: labPage() }
     case 'content.released':
       return { icon: 'classes', key: 'notifications.kind.contentReleased', item: str(p.section_title), target: classPage }
+    case 'announcement.published':
+      // The class page at its announcements (M7-T02b).
+      return {
+        icon: 'message',
+        key: 'notifications.kind.announcementPublished',
+        item: str(p.announcement_title),
+        target: student && classId ? { to: '/home/classes/$classId', params: { classId }, hash: 'announcements' } : null,
+      }
     case 'assignment.extension':
       return { icon: 'clock', key: 'notifications.kind.assignmentExtension', item: str(p.assignment_title), target: classPage }
     default:

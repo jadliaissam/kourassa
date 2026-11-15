@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { Link, useLocation, useParams } from '@tanstack/react-router'
 import { FormError } from '../admin/period-ui'
@@ -25,6 +25,8 @@ import { AssignmentsCard } from './StudentAssignments'
 import { myAssignmentsQuery } from '../auth/student-assignments-api'
 import { myLabsQuery } from '../auth/student-labs-api'
 import { QuizzesCard } from './StudentQuizzes'
+import { AnnouncementsCard } from './StudentAnnouncements'
+import { myAnnouncementsQuery } from '../app/announcements-api'
 
 // The Markdown renderer is a lazy chunk (never in the app shell).
 const Markdown = lazy(() => import('../markdown/Markdown'))
@@ -111,7 +113,17 @@ export function StudentClassPage() {
   const labs = useQuery({ ...myLabsQuery(classId), enabled: active })
   // Assignments (M5-T02a): loaded with the rest, so the card never pushes the page down.
   const assignments = useQuery({ ...myAssignmentsQuery(classId), enabled: active })
-  const contentLoading = syllabus.isLoading || materials.isLoading || quizzes.isLoading || results.isLoading || labs.isLoading || assignments.isLoading
+  // The announcements (M7-T02b) come first, drawn with the rest.
+  const announcements = useInfiniteQuery({ ...myAnnouncementsQuery(classId), enabled: active })
+  const contentLoading =
+    syllabus.isLoading || materials.isLoading || quizzes.isLoading || results.isLoading || labs.isLoading || assignments.isLoading || announcements.isLoading
+  // The bell's link to an announcement (M7-T02b): #announcements, scrolled to
+  // once the content is drawn.
+  const hash = useLocation({ select: (l) => l.hash })
+  const drawn = active && !contentLoading
+  useEffect(() => {
+    if (drawn && hash) document.getElementById(hash)?.scrollIntoView?.({ block: 'start' })
+  }, [drawn, hash])
   const back = (
     <Link data-testid="student-class-back" to="/home" className="inline-flex items-center gap-1 text-sm text-fg-muted hover:text-fg">
       <Icon testId="student-class-back-icon" name="arrowBack" className="size-4 rtl:-scale-x-100" />
@@ -161,6 +173,7 @@ export function StudentClassPage() {
                 <SkeletonText testId="student-class-content-loading" lines={4} />
               ) : (
                 <>
+                  <AnnouncementsCard data={announcements} />
                   <QuizzesCard classId={classId} data={quizzes} results={results} readOnly={cls.data.read_only} />
                   <LabsCard classId={classId} data={labs} />
                   <AssignmentsCard classId={classId} data={assignments} readOnly={cls.data.read_only} />

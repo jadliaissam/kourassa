@@ -77,7 +77,7 @@ test('the classes home: cards with group and status open the class page; the tab
   expect(screen.getByTestId('student-class-section-attendance')).toBeInTheDocument()
   // One heading per section; no nested empty-state headings.
   await screen.findByTestId('student-materials-title')
-  expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Supports', 'Présence', 'Notes'])
+  expect(screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent)).toEqual(['Annonces', 'Supports', 'Présence', 'Notes'])
   expect(screen.getByTestId('student-class-section-attendance-title')).toHaveTextContent('Présence')
   expect(screen.getByTestId('student-class-shell-tabbar-item-classes')).toHaveAttribute('aria-current', 'page')
   expectEveryElementHasTestId(container)
