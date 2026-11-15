@@ -318,14 +318,17 @@ func (s *Service) decide(to string) handler {
 				return err
 			}
 		}
-		// Each decided student's bell (M7-T01a), in one statement.
+		// Each decided student's bell (M7-T01a), in one statement: active
+		// accounts only (as the class-wide fan-out and grade publications).
 		kind := notify.JoinApproved
 		if to == "rejected" {
 			kind = notify.JoinRejected
 		}
-		accounts := make([]uuid.UUID, len(done))
-		for i, d := range done {
-			accounts[i] = d.AccountID
+		accounts := make([]uuid.UUID, 0, len(done))
+		for _, d := range done {
+			if d.AccountStatus == "active" {
+				accounts = append(accounts, d.AccountID)
+			}
 		}
 		told, err := notify.Accounts(ctx, q, c.OrgID, &c.ID, accounts, kind, map[string]any{"class": c.ID, "class_title": c.Title}, a.AccountID)
 		if err != nil {

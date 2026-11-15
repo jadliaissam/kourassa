@@ -558,3 +558,54 @@ func TestStudentSyllabus(t *testing.T) {
 		t.Errorf("after the edit, archived: %d %+v", code, s)
 	}
 }
+
+// A decision notifies only active accounts (M7-T01a): a student pending
+// deletion or disabled is decided (and emailed, as before) but gets no bell.
+func TestJoinDecisionNotifiesActiveAccounts(t *testing.T) {
+	f, svc := joinFixture(t)
+	w := f.world
+	ctx := context.Background()
+	c := f.create(t, w.ProfA, body("L3", f.course(t, w.ProfA, "Algo"), f.semA, ""))
+	path := "/app/classes/" + c.ID.String()
+	type req struct {
+		member, account uuid.UUID
+	}
+	ask := func(status string) req {
+		t.Helper()
+		st, acct := f.verifiedStudent(t, svc, w.A.Org.ID, true)
+		m := decode[joined](t, f.joinReq(st, c.JoinCode)).Class.MemberID
+		if status != "active" {
+			if _, err := f.owner.Exec(ctx, `UPDATE accounts SET status = $2 WHERE id = $1`, acct, status); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return req{m, acct}
+	}
+	okA, leaving, okR, disabled := ask("active"), ask("pending_deletion"), ask("active"), ask("disabled")
+	for _, d := range []struct {
+		route string
+		ids   []uuid.UUID
+	}{{"approve", []uuid.UUID{okA.member, leaving.member}}, {"reject", []uuid.UUID{okR.member, disabled.member}}} {
+		if rec := f.do("POST", path+"/members/"+d.route, `{"member_ids":`+idsJSON(d.ids)+`}`, w.ProfA); !strings.Contains(rec.Body.String(), `"decided":2`) {
+			t.Fatalf("%s: %d %s", d.route, rec.Code, rec.Body)
+		}
+	}
+	for _, x := range []struct {
+		who  string
+		r    req
+		kind string
+		want int
+	}{{"active, approved", okA, notify.JoinApproved, 1}, {"pending deletion, approved", leaving, notify.JoinApproved, 0},
+		{"active, rejected", okR, notify.JoinRejected, 1}, {"disabled, rejected", disabled, notify.JoinRejected, 0}} {
+		var n, ev int
+		if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE account_id = $1 AND kind = $2`, x.r.account, x.kind).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM events WHERE topic = $1 AND type = $2`, realtime.UserTopic(x.r.account), notify.Created).Scan(&ev); err != nil {
+			t.Fatal(err)
+		}
+		if n != x.want || ev != x.want {
+			t.Errorf("%s: %d notifications, %d events, want %d", x.who, n, ev, x.want)
+		}
+	}
+}

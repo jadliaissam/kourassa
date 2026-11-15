@@ -3,12 +3,14 @@ package notify_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -421,11 +423,63 @@ func TestClassStudentsFanOut(t *testing.T) {
 		if _, err := notify.Account(ctx, q, org, nil, amina, notify.JoinApproved, strings.Repeat("x", 10), uuid.Nil); err == nil {
 			t.Error("a string payload was written")
 		}
-		if _, err := notify.Account(ctx, q, org, nil, amina, notify.JoinApproved, map[string]string{"t": strings.Repeat("x", 3000)}, uuid.Nil); err == nil {
-			t.Error("a 3 KB payload was written")
+		// Too many labels for one payload: refused before the database.
+		many := map[string]string{}
+		for i := range 8 {
+			many[fmt.Sprintf("t%d", i)] = strings.Repeat("é", notify.MaxLabel)
+		}
+		if _, err := notify.Account(ctx, q, org, nil, amina, notify.JoinApproved, many, uuid.Nil); err == nil {
+			t.Error("a payload over the bound was written")
 		}
 		return nil
 	})
+}
+
+// A long title full of characters JSON or HTML might escape is cut to
+// MaxLabel runes and written as is: it never makes a payload fail the
+// table's check (and so never aborts the action that notifies).
+func TestPayloadLabels(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	org := w.A.Org.ID
+	title := strings.Repeat("<&>\"😀ع", 34) // 204 runes
+	if n := utf8.RuneCountInString(title); n < 200 {
+		t.Fatalf("title of %d runes", n)
+	}
+	// The worst case the bound allows: labels of 4-byte runes up to it.
+	big := map[string]string{"class_title": strings.Repeat("😀", 300), "item_title": strings.Repeat("😀", 300), "x": "<&"}
+	f.inScope(t, w.A.Scope(), func(q *dbq.Queries, _ pgx.Tx) error {
+		if _, err := notify.Account(ctx, q, org, nil, w.StudentA.ID, notify.JoinApproved, map[string]any{"class": uuid.New(), "class_title": title, "n": 3}, uuid.Nil); err != nil {
+			return err
+		}
+		_, err := notify.Account(ctx, q, org, nil, w.StudentA.ID, notify.JoinRejected, big, uuid.Nil)
+		return err
+	})
+	var got string
+	var n int
+	if err := f.owner.QueryRow(ctx, `SELECT payload->>'class_title', (payload->>'n')::int FROM notifications WHERE kind = 'join.approved'`).Scan(&got, &n); err != nil {
+		t.Fatal(err)
+	}
+	if got != string([]rune(title)[:notify.MaxLabel]) || n != 3 {
+		t.Errorf("stored title %q (%d runes), n %d", got, utf8.RuneCountInString(got), n)
+	}
+	if c := f.count(t, `SELECT count(*) FROM notifications WHERE kind = 'join.rejected' AND payload->>'x' = '<&' AND char_length(payload->>'item_title') = $1`, notify.MaxLabel); c != 1 {
+		t.Errorf("the large payload: %d", c)
+	}
+	// The API returns the same label (JSON may escape it; it decodes back).
+	found := false
+	for _, x := range list(t, f.do("GET", "/app/notifications", w.StudentAC)).Notifications {
+		var p map[string]any
+		if err := json.Unmarshal(x.Payload, &p); err != nil {
+			t.Fatal(err)
+		}
+		if x.Kind == notify.JoinApproved {
+			found = p["class_title"] == got
+		}
+	}
+	if !found {
+		t.Error("the listed title differs from the stored one")
+	}
 }
 
 // 300 students are notified in one statement, and their events in a fixed
@@ -561,6 +615,17 @@ func TestNotificationsRLS(t *testing.T) {
 	})
 	if !testdb.IsPermissionDenied(err) {
 		t.Errorf("update of kind: %v", err)
+	}
+	// The request role writes neither created_at nor read_at (defaults only).
+	for _, col := range []string{"created_at", "read_at"} {
+		err := db.InTx(ctx, f.api, w.A.Scope(), func(tx pgx.Tx) error {
+			_, err := tx.Exec(ctx, `INSERT INTO notifications (id, account_id, org_id, kind, `+col+`) VALUES ($1, $2, $3, 'join.approved', now() - interval '100 days')`,
+				db.NewID(), w.StudentA.ID, w.A.Org.ID)
+			return err
+		})
+		if !testdb.IsPermissionDenied(err) {
+			t.Errorf("insert with %s: %v", col, err)
+		}
 	}
 	// A write for another org is refused; in the scoped org, for anyone.
 	err = db.InTx(ctx, f.api, w.A.Scope(), func(tx pgx.Tx) error {

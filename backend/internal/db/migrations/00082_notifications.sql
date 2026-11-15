@@ -10,7 +10,8 @@
 --                   app_account_id() and org_id = app_org_id()); only
 --                   read_at can change.
 --   insert          the services write for other accounts (the students of
---                   a class, a class's owner) inside the scoped org.
+--                   a class, a class's owner) inside the scoped org; the
+--                   columns created_at and read_at keep their defaults.
 --   delete          none for the request role: the prune is a definer, and
 --                   a purged class or account takes its rows with it (ON
 --                   DELETE CASCADE, run by the purge definers).
@@ -45,7 +46,10 @@ CREATE POLICY notifications_mark ON notifications FOR UPDATE TO kourassa_app
   WITH CHECK (org_id = app_org_id() AND account_id = app_account_id());
 CREATE POLICY notifications_write ON notifications FOR INSERT TO kourassa_app
   WITH CHECK (org_id = app_org_id());
-GRANT SELECT, INSERT ON notifications TO kourassa_app;
+-- Only server code writes rows (the producers in internal/notify): never
+-- created_at or read_at, which take their defaults.
+GRANT SELECT ON notifications TO kourassa_app;
+GRANT INSERT (id, account_id, org_id, class_id, kind, payload) ON notifications TO kourassa_app;
 GRANT UPDATE (read_at) ON notifications TO kourassa_app;
 
 -- A UUIDv7 made in the database (Postgres 17 has no uuidv7()), for rows a

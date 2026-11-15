@@ -19,6 +19,7 @@ import (
 	"fmt"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -59,13 +60,22 @@ const (
 	PruneEvery  = time.Hour
 	pruneBatch  = 5000
 	pruneRounds = 20
-	// maxPayload bounds a payload (the table checks 2048 bytes too).
-	maxPayload = 2048
+	// maxPayload bounds a payload as Go encodes it. The table checks 2048
+	// bytes of jsonb's text, which adds a space after each ':' and ',' (Go
+	// never writes fewer bytes for the rest: no HTML escaping, UTF-8 as is):
+	// the margin keeps an encoded payload from ever failing that check and
+	// aborting the action that notifies.
+	maxPayload = 1536
+	// MaxLabel bounds each string of a payload (a class or item title):
+	// longer ones are cut, so a long title never makes a payload too big.
+	MaxLabel = 120
 	// maxRecipients bounds Accounts (a class is ≤ ~300 students; a
 	// publication's recipients are capped at 2000 by its query).
 	maxRecipients = 2000
 )
 
+// encode turns payload into the stored JSON object: every string in it (a
+// label) cut to MaxLabel runes, no HTML escaping, at most maxPayload bytes.
 func encode(payload any) ([]byte, error) {
 	if payload == nil {
 		payload = struct{}{}
@@ -74,10 +84,50 @@ func encode(payload any) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("notify: payload: %w", err)
 	}
-	if len(raw) > maxPayload || len(raw) == 0 || raw[0] != '{' {
-		return nil, fmt.Errorf("notify: payload of %d bytes is not a small object", len(raw))
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var v any
+	if err := dec.Decode(&v); err != nil {
+		return nil, fmt.Errorf("notify: payload: %w", err)
 	}
-	return raw, nil
+	if _, ok := v.(map[string]any); !ok {
+		return nil, fmt.Errorf("notify: the payload is not an object")
+	}
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(cut(v)); err != nil {
+		return nil, fmt.Errorf("notify: payload: %w", err)
+	}
+	out := bytes.TrimRight(buf.Bytes(), "\n")
+	if len(out) > maxPayload {
+		return nil, fmt.Errorf("notify: payload of %d bytes, at most %d", len(out), maxPayload)
+	}
+	return out, nil
+}
+
+// Label cuts s to MaxLabel runes (what encode does to every string).
+func Label(s string) string {
+	if utf8.RuneCountInString(s) <= MaxLabel {
+		return s
+	}
+	return string([]rune(s)[:MaxLabel])
+}
+
+func cut(v any) any {
+	switch x := v.(type) {
+	case string:
+		return Label(x)
+	case map[string]any:
+		for k, e := range x {
+			x[k] = cut(e)
+		}
+	case []any:
+		for i, e := range x {
+			x[i] = cut(e)
+		}
+	}
+	return v
 }
 
 // Accounts writes one notification of kind with payload for each of

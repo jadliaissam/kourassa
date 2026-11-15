@@ -81,7 +81,7 @@ WITH done AS (
   WHERE m.org_id = @org_id AND m.class_id = @class_id AND m.id = ANY(@ids::uuid[]) AND m.status = 'pending'
   RETURNING m.id, m.account_id
 )
-SELECT done.id, done.account_id, a.email, a.locale
+SELECT done.id, done.account_id, a.email, a.locale, a.status AS account_status
 FROM done JOIN accounts a ON a.id = done.account_id AND a.org_id IS NOT NULL; -- the members are the org's students
 
 -- The syllabus of a class's course for the student (M2-T01): the function
