@@ -613,17 +613,17 @@ function Review({ classId, quiz, readOnly }: { classId: string; quiz: Quiz; read
   const show = set.isPending && set.variables.show_rubric !== undefined ? set.variables.show_rubric : quiz.show_rubric
   const rubric = quiz.items.some((i) => i.has_rubric)
   return (
-    <section data-testid="quiz-review" aria-labelledby="quiz-review-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
-      <div data-testid="quiz-review-heading">
-        <h2 id="quiz-review-title" data-testid="quiz-review-title" className="text-base font-semibold">
+    <section data-testid="quiz-review-settings" aria-labelledby="quiz-review-settings-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+      <div data-testid="quiz-review-settings-heading">
+        <h2 id="quiz-review-settings-title" data-testid="quiz-review-settings-title" className="text-base font-semibold">
           {t('quizzes.review.title')}
         </h2>
-        <p data-testid="quiz-review-hint" className="text-sm text-fg-muted">
+        <p data-testid="quiz-review-settings-hint" className="text-sm text-fg-muted">
           {t('quizzes.review.hint')}
         </p>
       </div>
       <Select
-        testId="quiz-review-mode"
+        testId="quiz-review-settings-mode"
         label={t('quizzes.review.modeLabel')}
         value={mode}
         disabled={readOnly || set.isPending}
@@ -632,7 +632,7 @@ function Review({ classId, quiz, readOnly }: { classId: string; quiz: Quiz; read
       />
       {(rubric || quiz.show_rubric) && (
         <Checkbox
-          testId="quiz-review-rubric"
+          testId="quiz-review-settings-rubric"
           label={t('assignments.showRubric')}
           hint={t('quizzes.review.rubricHint')}
           checked={show}
@@ -640,7 +640,7 @@ function Review({ classId, quiz, readOnly }: { classId: string; quiz: Quiz; read
           onChange={(e) => set.mutate({ show_rubric: e.currentTarget.checked })}
         />
       )}
-      {set.isError && <FormError testId="quiz-review-error" message={t(errorMessageKey(set.error, QUIZ_ERRORS))} />}
+      {set.isError && <FormError testId="quiz-review-settings-error" message={t(errorMessageKey(set.error, QUIZ_ERRORS))} />}
     </section>
   )
 }

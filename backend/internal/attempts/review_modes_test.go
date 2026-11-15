@@ -357,6 +357,26 @@ func TestReviewModes(t *testing.T) {
 		!strings.Contains(meta, `"review_mode": "key"`) || !strings.Contains(meta, `"show_rubric": false`) {
 		t.Errorf("audit meta: %s %v", meta, err)
 	}
+	// The caller's clock is capped at the database's plus a minute: an API
+	// clock a year ahead never opens a review whose close is still to come
+	// (the classmate's 30-minute extension counts after the close).
+	opened := func(closes string) bool {
+		t.Helper()
+		var ok bool
+		if _, err := f.owner.Exec(ctx, `UPDATE assessments SET closes_at = `+closes+` WHERE id = $1`, x.quiz); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.owner.QueryRow(ctx, `SELECT app_quiz_review_open(id, org_id, now() + interval '1 year') FROM assessments WHERE id = $1`, x.quiz).Scan(&ok); err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if opened("now() + interval '1 day'") {
+		t.Error("a clock ahead of the database opened the review")
+	}
+	if !opened("now() - interval '1 hour'") {
+		t.Error("closed by the database's clock: not open")
+	}
 	if _, err := f.owner.Exec(ctx, `UPDATE classes SET archived_at = now() WHERE id = $1`, x.class); err != nil {
 		t.Fatal(err)
 	}

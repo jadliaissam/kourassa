@@ -23,9 +23,12 @@ ALTER TABLE assessments ADD COLUMN review_mode text NOT NULL DEFAULT 'score'
 GRANT UPDATE (review_mode) ON assessments TO kourassa_app;
 
 -- Whether the quiz's review is open at p_now (the caller's clock: the
--- server's). An invoker: under the app role it reads through org RLS; inside
--- a definer, as the table owner through the existing owner policies
--- (purge_class on assessments, assessment_extensions and attempts, 00061).
+-- server's), capped as 00058's app_due_grade_publications: never more than
+-- a minute ahead of the database's clock, so an API clock running ahead can
+-- not open a review (and its key) early. An invoker: under the app role it
+-- reads through org RLS; inside a definer, as the table owner through the
+-- existing owner policies (purge_class on assessments, assessment_extensions
+-- and attempts, 00061).
 -- +goose StatementBegin
 CREATE FUNCTION app_quiz_review_open(p_quiz uuid, p_org uuid, p_now timestamptz)
 RETURNS boolean
@@ -38,7 +41,7 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
       AND a.closes_at IS NOT NULL
       AND a.closes_at + make_interval(secs => coalesce((
             SELECT max(e.extension_s) FROM assessment_extensions e
-            WHERE e.assessment_id = a.id AND e.org_id = a.org_id), 0)) <= p_now
+            WHERE e.assessment_id = a.id AND e.org_id = a.org_id), 0)) <= least(p_now, now() + interval '1 minute')
       AND NOT EXISTS (
             SELECT 1 FROM attempts t
             WHERE t.assessment_id = a.id AND t.org_id = a.org_id AND t.state = 'in_progress'))

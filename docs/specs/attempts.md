@@ -95,7 +95,7 @@ Code: `internal/attempts/student_review.go` (`OpenReviews`, `myReview`), `intern
 - `closes_at` plus the **longest extension of any member** of the quiz (`assessment_extensions`, every row) is at or before now: nobody may still start;
 - **no attempt of the quiz is in progress** (any student; an attempt past its deadline counts until the sweeper submits it, within a second).
 
-The server decides it in one place (`attempts.OpenReviews`, one query over the class's quizzes, the server's clock): the results list and the review route both read it. The image definer calls the same SQL function with the database's clock.
+The caller's clock is capped at the database's plus one minute (`least(p_now, now() + interval '1 minute')`, as `app_due_grade_publications`, 00058): an API clock ahead of the database never opens a review, nor its key, early. The server decides it in one place (`attempts.OpenReviews`, one query over the class's quizzes, the server's clock): the results list and the review route both read it. The image definer calls the same SQL function with the database's clock.
 
 ### API
 - `GET /app/me/classes/{id}/quiz-results` items gain `review: bool`: the review is open and the student has a submitted attempt there (an override-only line: false). The mode itself is not sent there.
