@@ -13,7 +13,7 @@ const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amin
 
 // Every category is off until turned on (M7-T01d3).
 const STUDENT_CATS: PrefCategory[] = ['announcements', 'grades', 'absence', 'activity', 'join_decisions']
-const DEFAULTS: Record<PrefCategory, boolean> = { announcements: false, grades: false, absence: false, activity: false, join_decisions: false, join_requests: false, purge_notices: false }
+const DEFAULTS: Record<PrefCategory, boolean> = { announcements: false, grades: false, absence: false, activity: false, join_decisions: false, join_requests: false }
 const prefs = (cats: PrefCategory[], set: Partial<Record<PrefCategory, boolean>> = {}): EmailPref[] =>
   cats.map((c) => ({ category: c, email: set[c] ?? DEFAULTS[c], default: DEFAULTS[c] }))
 
@@ -59,14 +59,13 @@ test("a student sees the five categories, all off, with their switches, and a ch
   await waitFor(() => expect(screen.getByTestId('account-email-pref-activity')).not.toBeChecked())
 })
 
-test('a professor sees their three categories', async () => {
-  setup({ ...PROFESSOR, active_org_id: 'org-a' }, ['join_requests', 'absence', 'purge_notices'])
+test('a professor sees their two categories', async () => {
+  setup({ ...PROFESSOR, active_org_id: 'org-a' }, ['join_requests', 'absence'])
   renderApp('/account')
   const list = await screen.findByTestId('account-email-prefs-list')
   expect(within(list).getAllByRole('switch').map((el) => el.getAttribute('data-testid'))).toEqual([
     'account-email-pref-join_requests',
     'account-email-pref-absence',
-    'account-email-pref-purge_notices',
   ])
   expect(screen.getByTestId('account-email-pref-join_requests')).not.toBeChecked()
 })

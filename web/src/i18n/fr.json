@@ -472,8 +472,6 @@
   "emailPrefs.joinDecisionsHint": "Quand votre demande pour rejoindre une classe est acceptée ou refusée.",
   "emailPrefs.joinRequests": "Demandes d’inscription",
   "emailPrefs.joinRequestsHint": "Quand un étudiant demande à rejoindre une de vos classes.",
-  "emailPrefs.purgeNotices": "Suppression des classes archivées",
-  "emailPrefs.purgeNoticesHint": "Un mois avant la suppression définitive d’une classe archivée.",
   "emailPrefs.readOnly": "Lecture seule : les préférences ne peuvent pas être modifiées.",
   "emailPrefs.title": "Notifications par e-mail",
   "error.notFound.description": "Cette adresse ne correspond à aucune page.",

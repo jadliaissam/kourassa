@@ -500,8 +500,6 @@
   "emailPrefs.joinDecisionsHint": "عند قبول طلبك للانضمام إلى قسم أو رفضه.",
   "emailPrefs.joinRequests": "طلبات الانضمام",
   "emailPrefs.joinRequestsHint": "عندما يطلب طالب الانضمام إلى أحد أقسامك.",
-  "emailPrefs.purgeNotices": "حذف الأقسام المؤرشفة",
-  "emailPrefs.purgeNoticesHint": "قبل شهر من الحذف النهائي لقسم مؤرشف.",
   "emailPrefs.readOnly": "قراءة فقط: لا يمكن تعديل التفضيلات.",
   "emailPrefs.title": "الإشعارات عبر البريد الإلكتروني",
   "error.notFound.description": "هذا العنوان لا يطابق أي صفحة.",

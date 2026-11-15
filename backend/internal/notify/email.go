@@ -5,11 +5,12 @@ package notify
 // missing row is the category's default). Accounts and ClassStudents queue
 // the email of the kinds this package sends (the activity kinds and the
 // join request), in the same transaction, one send_email job per recipient
-// who wants it, in one statement. Grades, join decisions, justification
-// decisions and the purge notice keep their own templates and ask
-// EmailWanted. Every notification email is off until the person turns it
-// on (owner, 2026-11-15); only the account emails (invite, reset,
-// verification codes, the deletion confirmation) are not opt-out.
+// who wants it, in one statement. Grades, join decisions and justification
+// decisions keep their own templates and ask EmailWanted. Every
+// notification email is off until the person turns it on (owner,
+// 2026-11-15); only the account emails (invite, reset, verification codes,
+// the deletion confirmation) and the notice before an archived class is
+// purged (owner, 2026-11-15) are not opt-out.
 // Spec: docs/specs/notifications.md (Email).
 
 import (
@@ -39,19 +40,19 @@ const (
 	CatJoinRequests = "join_requests"
 	// CatJoinDecisions: a student's join request accepted or refused.
 	CatJoinDecisions = "join_decisions"
-	// CatPurgeNotices: a professor's notice before an archived class is purged.
-	CatPurgeNotices = "purge_notices"
 )
 
 // Categories lists the categories an account of kind sets, in display
-// order: a student's five, a professor's three; none for the platform
-// admin.
+// order: a student's five, a professor's two; none for the platform
+// admin. The notice before an archived class is purged always sends (owner,
+// 2026-11-15): no category (00085's check still allows 'purge_notices',
+// unused; dropped by a later contract step).
 func Categories(kind string) []string {
 	switch kind {
 	case db.RoleStudent:
 		return []string{CatAnnouncements, CatGrades, CatAbsence, CatActivity, CatJoinDecisions}
 	case db.RoleProfessor:
-		return []string{CatJoinRequests, CatAbsence, CatPurgeNotices}
+		return []string{CatJoinRequests, CatAbsence}
 	}
 	return nil
 }
