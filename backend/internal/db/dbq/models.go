@@ -286,6 +286,11 @@ type Class struct {
 	CreatedAt               time.Time
 	UpdatedAt               time.Time
 	PurgeNoticeAt           *time.Time
+	EmailAnnouncements      bool
+	EmailGrades             bool
+	EmailAbsence            bool
+	EmailActivity           bool
+	EmailJoinDecisions      bool
 }
 
 type ClassGroup struct {

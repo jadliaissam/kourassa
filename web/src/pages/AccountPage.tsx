@@ -60,7 +60,7 @@ export function AccountPage() {
       />
       {me?.kind === 'student' && <StudentProfile />}
       {me && !me.impersonator_id && <PasswordSection email={me.email} onChanged={refresh} />}
-      {me && me.kind !== 'platform_admin' && <EmailPrefs readOnly={!!me.impersonator_id} />}
+      {me && me.kind !== 'platform_admin' && <EmailPrefs readOnly={!!me.impersonator_id} student={me.kind === 'student'} />}
       <section data-testid="account-devices" className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
         <div data-testid="account-devices-heading" className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div data-testid="account-devices-text">

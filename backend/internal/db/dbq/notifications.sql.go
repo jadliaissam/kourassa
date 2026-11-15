@@ -38,12 +38,21 @@ const emailRecipients = `-- name: EmailRecipients :many
 SELECT acc.id, acc.email, acc.locale
 FROM app_email_wanted($1::uuid[], $2::text) AS w (account_id)
 JOIN accounts acc ON acc.id = w.account_id AND acc.status = 'active'
+WHERE $3::uuid IS NULL OR EXISTS (
+  SELECT 1 FROM classes c WHERE c.id = $3::uuid AND CASE $2::text
+    WHEN 'announcements' THEN c.email_announcements
+    WHEN 'grades' THEN c.email_grades
+    WHEN 'absence' THEN c.email_absence
+    WHEN 'activity' THEN c.email_activity
+    WHEN 'join_decisions' THEN c.email_join_decisions
+    ELSE false END)
 ORDER BY acc.id
 `
 
 type EmailRecipientsParams struct {
 	AccountIds []uuid.UUID
 	Category   string
+	ClassID    *uuid.UUID
 }
 
 type EmailRecipientsRow struct {
@@ -54,10 +63,12 @@ type EmailRecipientsRow struct {
 
 // The recipients of a notification who want its email (their switch for
 // the category, else its default; SECURITY DEFINER, migration 00084), with
-// the address and language; active accounts only.
+// the address and language; active accounts only. With a class
+// (M7-T01d4), none unless the class's switch for the category is on (read
+// once, under the caller's org RLS: a class it cannot see sends nothing).
 // scope-exempt: the accounts are the notification's recipients (read under the caller's RLS); the definer returns ids only.
 func (q *Queries) EmailRecipients(ctx context.Context, arg EmailRecipientsParams) ([]EmailRecipientsRow, error) {
-	rows, err := q.db.Query(ctx, emailRecipients, arg.AccountIds, arg.Category)
+	rows, err := q.db.Query(ctx, emailRecipients, arg.AccountIds, arg.Category, arg.ClassID)
 	if err != nil {
 		return nil, err
 	}

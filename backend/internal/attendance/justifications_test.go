@@ -37,6 +37,11 @@ func TestJustifications(t *testing.T) {
 		}
 	}
 	absenceEmails(true, aminaID, badrID)
+	// The class lets its students be emailed about absences (off by
+	// default, M7-T01d4); TestJustificationClassSwitch covers the default.
+	if _, err := f.owner.Exec(context.Background(), `UPDATE classes SET email_absence = true WHERE id = $1`, class); err != nil {
+		t.Fatal(err)
+	}
 	base := f.clock.now()
 	closeIt := func(id uuid.UUID) {
 		if rec := f.do("POST", sessionsPath(class)+"/"+id.String()+"/close", "", w.ProfA); rec.Code != http.StatusOK {
@@ -220,5 +225,74 @@ func TestJustifications(t *testing.T) {
 	}
 	if rec := f.do("GET", path, "", amina); rec.Code != http.StatusForbidden {
 		t.Errorf("student on the professor's list: %d", rec.Code)
+	}
+}
+
+// TestJustificationClassSwitch (M7-T01d4): a justification decision is
+// emailed only when the class's absence switch and the student's own are
+// on (both off by default); the decision itself is unchanged.
+func TestJustificationClassSwitch(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	class, td1, _ := f.class(t, 0, 0)
+	amina, aminaID := f.namedStudent(t, class, td1, "active", "Amina")
+	badr, badrID := f.namedStudent(t, class, td1, "active", "Badr")
+	ctx := context.Background()
+	if _, err := f.owner.Exec(ctx, `INSERT INTO notification_prefs (account_id, category, email)
+		SELECT account_id, 'absence', true FROM class_members WHERE id = $1`, aminaID); err != nil {
+		t.Fatal(err)
+	}
+	s1 := f.start(t, class, fmt.Sprintf(`{"group_id":%q}`, td1))
+	if rec := f.do("POST", sessionsPath(class)+"/"+s1.ID.String()+"/close", "", w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("close: %d", rec.Code)
+	}
+	mine := "/app/me/classes/" + class.String() + "/justifications"
+	path := "/app/classes/" + class.String() + "/justifications"
+	pending := func(c *http.Cookie) uuid.UUID {
+		t.Helper()
+		if rec := f.do("POST", mine, fmt.Sprintf(`{"session_id":%q,"note":"Malade"}`, s1.ID), c); rec.Code != http.StatusCreated {
+			t.Fatalf("justify: %d %s", rec.Code, rec.Body)
+		}
+		js := decode[struct{ Justifications []attendance.Justification }](t, f.do("GET", path+"?status=pending", "", w.ProfA)).Justifications
+		if len(js) != 1 {
+			t.Fatalf("pending: %+v", js)
+		}
+		return js[0].ID
+	}
+	decide := func(id uuid.UUID, op string) {
+		t.Helper()
+		if rec := f.do("POST", path+"/"+id.String()+"/"+op, `{}`, w.ProfA); rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", op, rec.Code, rec.Body)
+		}
+	}
+	mails := func() int {
+		t.Helper()
+		var n int
+		if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM jobs WHERE kind = 'send_email' AND payload->>'template' LIKE 'justification_%'`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	// The class's switch off, Amina's on: rejected, no email.
+	decide(pending(amina), "reject")
+	if n := mails(); n != 0 {
+		t.Errorf("class off, student on: %d emails", n)
+	}
+	// The class's switch on, Badr's off: approved (excused), no email.
+	if _, err := f.owner.Exec(ctx, `UPDATE classes SET email_absence = true WHERE id = $1`, class); err != nil {
+		t.Fatal(err)
+	}
+	decide(pending(badr), "approve")
+	if n := mails(); n != 0 {
+		t.Errorf("class on, student off: %d emails", n)
+	}
+	var status string
+	if err := f.owner.QueryRow(ctx, `SELECT status FROM attendance_records WHERE session_id = $1 AND member_id = $2`, s1.ID, badrID).Scan(&status); err != nil || status != "excused" {
+		t.Errorf("Badr's record: %s %v", status, err)
+	}
+	// Both on: Amina's new one approved, one email.
+	decide(pending(amina), "approve")
+	if n := mails(); n != 1 {
+		t.Errorf("both on: %d emails", n)
 	}
 }

@@ -19,6 +19,12 @@ export interface ClassSettings {
   grade_release: 'manual' | 'auto'
 }
 
+/** The student categories a class's email switches cover, in display order (M7-T01d4). */
+export const CLASS_EMAIL_CATEGORIES = ['announcements', 'grades', 'absence', 'activity', 'join_decisions'] as const
+export type ClassEmailCategory = (typeof CLASS_EMAIL_CATEGORIES)[number]
+/** The professor's switches for the notification emails to the class's students; all off by default. */
+export type ClassEmail = Record<ClassEmailCategory, boolean>
+
 export interface SchoolClass extends ClassSettings {
   id: string
   course_title: string
@@ -29,6 +35,8 @@ export interface SchoolClass extends ClassSettings {
   purge_at: string | null
   created_at: string
   updated_at: string
+  /** Set by PUT …/email-settings only, never with the settings (M7-T01d4). */
+  email: ClassEmail
 }
 
 /** The settings a new class starts with (ROADMAP 2.6), as the server's. */
@@ -105,6 +113,13 @@ export const joinUrl = (code: string, origin: string = window.location.origin) =
 
 export const regenerateJoinCode = async (qc: QueryClient, id: string) =>
   saved(qc, (await api.post<{ class: SchoolClass }>(`/app/classes/${encodeURIComponent(id)}/join-code`)).class)
+
+/**
+ * Sets some of the class's email switches (the others keep their value); the
+ * answer is the class. The caller applies it (only the latest change's answer).
+ */
+export const setClassEmail = async (id: string, change: Partial<ClassEmail>) =>
+  (await api.put<{ class: SchoolClass }>(`/app/classes/${encodeURIComponent(id)}/email-settings`, change)).class
 
 /** Archive (read-only; its open sessions close) or unarchive the class (M1-T22). */
 export const setClassArchived = async (qc: QueryClient, id: string, archive: boolean) =>

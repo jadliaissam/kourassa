@@ -69,6 +69,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/classes/{id}/members", authz.Professor, s.run(authz.Read, s.listMembers))
 	reg.Handle("POST /app/classes/{id}/members/move", authz.Professor, s.run(authz.Update, s.moveMembers))
 	reg.Handle("POST /app/classes/{id}/members/{memberId}/remove", authz.Professor, s.run(authz.Update, s.removeMember))
+	// The emails to the students (M7-T01d4).
+	reg.Handle("PUT /app/classes/{id}/email-settings", authz.Professor, s.run(authz.Update, s.setEmail))
 	s.joinRoutes(reg)
 	s.detailRoutes(reg)
 }
@@ -98,6 +100,9 @@ type View struct {
 	PurgeAt       *time.Time `json:"purge_at"`
 	CreatedAt     time.Time  `json:"created_at"`
 	UpdatedAt     time.Time  `json:"updated_at"`
+	// Email: the professor's switches for the emails to the students
+	// (M7-T01d4); set by PUT /app/classes/{id}/email-settings only.
+	Email EmailSettings `json:"email"`
 }
 
 func settingsOf(c dbq.Class) Settings {
@@ -106,7 +111,7 @@ func settingsOf(c dbq.Class) Settings {
 }
 
 func view(c dbq.Class, course, semester string) View {
-	return View{c.ID, settingsOf(c), course, semester, c.JoinCode, c.ArchivedAt, c.PurgeAt, c.CreatedAt, c.UpdatedAt}
+	return View{c.ID, settingsOf(c), course, semester, c.JoinCode, c.ArchivedAt, c.PurgeAt, c.CreatedAt, c.UpdatedAt, emailOf(c)}
 }
 
 // Defaults are the settings a new class starts with (ROADMAP 2.6).
@@ -299,7 +304,9 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 			JoinCode: c.JoinCode, JoinEnabled: c.JoinEnabled, JoinAutoApprove: c.JoinAutoApprove, ProjectorShowNames: c.ProjectorShowNames,
 			DefaultSessionMinutes: c.DefaultSessionMinutes, DefaultLateAfterMinutes: c.DefaultLateAfterMinutes, QrStepSeconds: c.QrStepSeconds,
 			GradeRelease: c.GradeRelease, GradingConfig: c.GradingConfig, ArchivedAt: c.ArchivedAt, PurgeAt: c.PurgeAt,
-			CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt}
+			CreatedAt: c.CreatedAt, UpdatedAt: c.UpdatedAt, PurgeNoticeAt: c.PurgeNoticeAt,
+			EmailAnnouncements: c.EmailAnnouncements, EmailGrades: c.EmailGrades, EmailAbsence: c.EmailAbsence,
+			EmailActivity: c.EmailActivity, EmailJoinDecisions: c.EmailJoinDecisions}
 		out.Classes = append(out.Classes, view(cl, c.CourseTitle, c.SemesterLabel))
 	}
 	w.Header().Set("Cache-Control", "no-store")

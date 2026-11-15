@@ -484,3 +484,46 @@ func TestPublishGradesEmailPref(t *testing.T) {
 		t.Errorf("the publication counts %d emails", n)
 	}
 }
+
+// TestPublishGradesClassSwitch (M7-T01d4): a student is emailed about
+// published grades only when the org allows it, the class's grades switch
+// is on and the student's own is on; the bell and the event always.
+func TestPublishGradesClassSwitch(t *testing.T) {
+	f := newBookFixture(t)
+	w := f.w
+	cat := f.category(t, "Examens", 1, 0)
+	amina, bilal := f.member(t, "Amina", "active"), f.member(t, "Bilal", "active")
+	f.exec(t, `UPDATE notification_prefs SET email = false WHERE category = 'grades' AND account_id = (SELECT account_id FROM class_members WHERE id = $1)`, bilal)
+	round := func(classOn bool) {
+		t.Helper()
+		f.exec(t, `UPDATE classes SET email_grades = $2 WHERE id = $1`, f.class, classOn)
+		exam := f.manual(t, &cat, 20, nil)
+		f.grade(t, exam, amina, 12)
+		f.grade(t, exam, bilal, 8)
+		if v := publishOf(t, f.publish(fmt.Sprintf(`{"assessment_ids": [%q]}`, exam), w.ProfA)); v.Notified != 2 {
+			t.Fatalf("told %d", v.Notified)
+		}
+	}
+	// The class's switch off, Amina's on: the bell, no email.
+	round(false)
+	if mails, events := f.told(t, amina); mails != 0 || events != 1 {
+		t.Errorf("class off, Amina on: %d emails, %d events", mails, events)
+	}
+	// The class's switch on: Amina (on) emailed, Bilal (off) not.
+	round(true)
+	if mails, events := f.told(t, amina); mails != 1 || events != 2 {
+		t.Errorf("class on, Amina on: %d emails, %d events", mails, events)
+	}
+	if mails, events := f.told(t, bilal); mails != 0 || events != 2 {
+		t.Errorf("class on, Bilal off: %d emails, %d events", mails, events)
+	}
+	// The org's switch off still wins over both.
+	f.exec(t, `UPDATE orgs SET grade_email_enabled = false WHERE id = $1`, f.org)
+	round(true)
+	if mails, events := f.told(t, amina); mails != 1 || events != 3 {
+		t.Errorf("org off: %d emails, %d events", mails, events)
+	}
+	if got := f.count(t, `SELECT coalesce(sum(emails), 0)::int FROM grade_publications`); got != 1 {
+		t.Errorf("the publications count %d emails", got)
+	}
+}

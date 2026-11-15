@@ -33,6 +33,14 @@ UPDATE classes SET course_id = @course_id, semester_id = @semester_id, title = @
 WHERE id = @id AND org_id = @org_id AND owner_id = @owner_id
 RETURNING *;
 
+-- The professor's switches for the notification emails to the class's
+-- students (M7-T01d4).
+-- name: SetClassEmail :one
+UPDATE classes SET email_announcements = @email_announcements, email_grades = @email_grades, email_absence = @email_absence,
+  email_activity = @email_activity, email_join_decisions = @email_join_decisions, updated_at = now()
+WHERE id = @id AND org_id = @org_id AND owner_id = @owner_id
+RETURNING *;
+
 -- name: SetClassJoinCode :one
 UPDATE classes SET join_code = @join_code, updated_at = now()
 WHERE id = @id AND org_id = @org_id AND owner_id = @owner_id

@@ -372,10 +372,13 @@ func (s *Service) decideTx(r *http.Request, a auth.Actor, tx pgx.Tx, to string, 
 	if note != nil {
 		data["note"] = *note
 	}
-	// The student's absence switch (off by default; M7-T01d3).
-	wanted, err := notify.Wants(ctx, q, j.AccountID, notify.CatAbsence)
-	if err != nil {
-		return nil, nil, err
+	// The class's absence switch (M7-T01d4) and the student's (M7-T01d3),
+	// both off by default.
+	wanted := false
+	if notify.ClassEmail(c, notify.CatAbsence) {
+		if wanted, err = notify.Wants(ctx, q, j.AccountID, notify.CatAbsence); err != nil {
+			return nil, nil, err
+		}
 	}
 	if wanted {
 		if _, err := mailer.Enqueue(ctx, tx, mailer.Payload{Template: "justification_" + to, To: j.Email, Locale: j.Locale, Data: data}); err != nil {

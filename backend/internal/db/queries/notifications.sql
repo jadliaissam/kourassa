@@ -71,12 +71,22 @@ ON CONFLICT (account_id, category) DO UPDATE SET email = EXCLUDED.email, updated
 
 -- The recipients of a notification who want its email (their switch for
 -- the category, else its default; SECURITY DEFINER, migration 00084), with
--- the address and language; active accounts only.
+-- the address and language; active accounts only. With a class
+-- (M7-T01d4), none unless the class's switch for the category is on (read
+-- once, under the caller's org RLS: a class it cannot see sends nothing).
 -- name: EmailRecipients :many
 -- scope-exempt: the accounts are the notification's recipients (read under the caller's RLS); the definer returns ids only.
 SELECT acc.id, acc.email, acc.locale
 FROM app_email_wanted(@account_ids::uuid[], @category::text) AS w (account_id)
 JOIN accounts acc ON acc.id = w.account_id AND acc.status = 'active'
+WHERE sqlc.narg(class_id)::uuid IS NULL OR EXISTS (
+  SELECT 1 FROM classes c WHERE c.id = sqlc.narg(class_id)::uuid AND CASE @category::text
+    WHEN 'announcements' THEN c.email_announcements
+    WHEN 'grades' THEN c.email_grades
+    WHEN 'absence' THEN c.email_absence
+    WHEN 'activity' THEN c.email_activity
+    WHEN 'join_decisions' THEN c.email_join_decisions
+    ELSE false END)
 ORDER BY acc.id;
 
 -- Which of the accounts want the category's email (ids only).

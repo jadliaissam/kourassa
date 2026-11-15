@@ -12,7 +12,8 @@ test.beforeAll(requireAdminEnv)
 const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10)
 
 // gradesEmail: the student turns the grades email on in "Me" (every
-// notification email is off by default, M7-T01d3).
+// notification email is off by default, M7-T01d3; the class's switch too,
+// turned on by the professor below, M7-T01d4).
 async function join(browser: Browser, code: string, name: string, gradesEmail = false): Promise<string> {
   const page = await (await browser.newContext()).newPage()
   const email = `grades-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@e2e.test`
@@ -81,6 +82,16 @@ test('a professor types grades with the keyboard and overrides a quiz cell; the 
   expect((await prof.request.post(`${root}/quizzes/${quiz.id}/publish`)).status()).toBe(200)
   const amina = await join(browser, cls.join_code, 'Amina Benali', true)
   await join(browser, cls.join_code, 'Youssef Alami')
+
+  // The class lets its students be emailed about grades (off by default,
+  // M7-T01d4): the professor turns it on in the class's overview.
+  await prof.goto(`/workspace/${orgId}/classes/${cls.id}`)
+  const classGrades = prof.getByTestId('class-email-grades')
+  await expect(classGrades).not.toBeChecked()
+  const switched = prof.waitForResponse((r) => r.url().endsWith(`${root}/email-settings`) && r.request().method() === 'PUT' && r.ok())
+  await classGrades.click()
+  await switched
+  await expect(classGrades).toBeChecked()
 
   await prof.goto(`/workspace/${orgId}/classes/${cls.id}?tab=grades`)
   await expect(prof.getByTestId('gradebook-corner')).toHaveText('2 étudiants')

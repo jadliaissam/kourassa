@@ -6,7 +6,9 @@ package notify
 // the email of the kinds this package sends (the activity kinds and the
 // join request), in the same transaction, one send_email job per recipient
 // who wants it, in one statement. Grades, join decisions and justification
-// decisions keep their own templates and ask EmailWanted. Every
+// decisions keep their own templates and ask ClassEmail and EmailWanted.
+// A student's email about a class event also needs the class's switch for
+// the category (the professor's, per class; M7-T01d4). Every
 // notification email is off until the person turns it on (owner,
 // 2026-11-15); only the account emails (invite, reset, verification codes,
 // the deletion confirmation) and the notice before an archived class is
@@ -100,6 +102,34 @@ func siteURL() string {
 	return "http://localhost:5173"
 }
 
+// ClassEmail reports whether class c lets its students be emailed about
+// the category (the professor's per-class switches, all off by default;
+// M7-T01d4). Professor categories (join_requests) are not per class: false.
+func ClassEmail(c dbq.Class, category string) bool {
+	switch category {
+	case CatAnnouncements:
+		return c.EmailAnnouncements
+	case CatGrades:
+		return c.EmailGrades
+	case CatAbsence:
+		return c.EmailAbsence
+	case CatActivity:
+		return c.EmailActivity
+	case CatJoinDecisions:
+		return c.EmailJoinDecisions
+	}
+	return false
+}
+
+// ClassCategories are the categories a class's switches cover, in display
+// order (a student's five).
+func ClassCategories() []string { return Categories(db.RoleStudent) }
+
+// toProfessor reports whether kind goes to a professor: its email follows
+// the professor's own switch only, never a class's. T07's alert to the
+// professor joins this list.
+func toProfessor(kind string) bool { return kind == JoinRequested }
+
 // sends reports whether this package queues the email of kind (grades and
 // the join decisions have their own templates, sent by their producers).
 func sends(kind string) bool {
@@ -127,16 +157,26 @@ func EmailWanted(ctx context.Context, q *dbq.Queries, accounts []uuid.UUID, cate
 }
 
 // email queues the notification's email for the recipients who want it,
-// in one statement. raw is the stored payload (labels already cut).
-func email(ctx context.Context, q *dbq.Queries, org uuid.UUID, kind string, raw []byte, to []uuid.UUID) error {
+// in one statement. raw is the stored payload (labels already cut). A
+// student kind about class needs the class's switch too (read in the
+// recipients' statement, M7-T01d4); without a class, a student kind sends
+// nothing (fail closed).
+func email(ctx context.Context, q *dbq.Queries, org uuid.UUID, class *uuid.UUID, kind string, raw []byte, to []uuid.UUID) error {
 	if len(to) == 0 || !sends(kind) {
 		return nil
+	}
+	var gate *uuid.UUID
+	if !toProfessor(kind) {
+		if class == nil {
+			return nil
+		}
+		gate = class
 	}
 	// app_email_wanted reads at most maxRecipients ids: larger fan-outs
 	// (a class has no hard cap) go in chunks, so no one is skipped.
 	var rs []dbq.EmailRecipientsRow
 	for chunk := range slices.Chunk(to, maxRecipients) {
-		part, err := q.EmailRecipients(ctx, dbq.EmailRecipientsParams{AccountIds: chunk, Category: Category(kind)})
+		part, err := q.EmailRecipients(ctx, dbq.EmailRecipientsParams{AccountIds: chunk, Category: Category(kind), ClassID: gate})
 		if err != nil {
 			return err
 		}
@@ -149,11 +189,11 @@ func email(ctx context.Context, q *dbq.Queries, org uuid.UUID, kind string, raw 
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return fmt.Errorf("notify: payload: %w", err)
 	}
-	class := str(p["class_title"])
-	if class == "" {
-		class = "Kourassa"
+	title := str(p["class_title"])
+	if title == "" {
+		title = "Kourassa"
 	}
-	data := map[string]string{"kind": kind, "class": class, "item": item(p), "url": siteURL() + link(kind, org, p)}
+	data := map[string]string{"kind": kind, "class": title, "item": item(p), "url": siteURL() + link(kind, org, p)}
 	ids, bodies := make([]uuid.UUID, len(rs)), make([]string, len(rs))
 	for i, r := range rs {
 		m, err := mailer.Check(mailer.Payload{Template: emailTemplate, To: r.Email, Locale: r.Locale, Data: data})

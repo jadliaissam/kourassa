@@ -46,6 +46,8 @@ test("a student sees the five categories, all off, with their switches, and a ch
   for (const sw of switches) expect(sw).not.toBeChecked()
   expect(screen.getByTestId('account-email-pref-join_decisions-label')).toHaveTextContent('Inscriptions')
   expect(screen.getByTestId('account-email-pref-activity-label')).toHaveTextContent('Activité des classes')
+  // The class's teacher must allow it too (M7-T01d4).
+  expect(screen.getByTestId('account-email-prefs-hint')).toHaveTextContent("l’enseignant de la classe doit aussi l’autoriser")
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 
@@ -68,6 +70,8 @@ test('a professor sees their two categories', async () => {
     'account-email-pref-absence',
   ])
   expect(screen.getByTestId('account-email-pref-join_requests')).not.toBeChecked()
+  // A professor's own switches: no word about a class's teacher.
+  expect(screen.getByTestId('account-email-prefs-hint')).not.toHaveTextContent('enseignant')
 })
 
 test('the platform admin has no email preferences section', async () => {

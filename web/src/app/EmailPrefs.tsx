@@ -2,7 +2,8 @@
 // (student: announcements, grades, absence, activity, join_decisions;
 // professor: join_requests, absence; the platform admin has
 // none and sees nothing). Every one is off until turned on (M7-T01d3). The
-// bell always gets everything; these only choose the emails.
+// bell always gets everything; these only choose the emails. A student's
+// email about a class also needs the class's switch (its teacher's, M7-T01d4).
 // Spec: docs/specs/notifications.md (Email).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef } from 'react'
@@ -24,8 +25,12 @@ const LABELS: Record<PrefCategory, { label: MessageKey; hint: MessageKey }> = {
   join_requests: { label: 'emailPrefs.joinRequests', hint: 'emailPrefs.joinRequestsHint' },
 }
 
-/** The section on /account; read-only under impersonation (the server refuses the write too). */
-export function EmailPrefs({ readOnly }: { readOnly: boolean }) {
+/**
+ * The section on /account; read-only under impersonation (the server refuses
+ * the write too). A student's hint says the class's teacher must allow an
+ * email too (M7-T01d4).
+ */
+export function EmailPrefs({ readOnly, student = false }: { readOnly: boolean; student?: boolean }) {
   const { t } = useI18n()
   const toast = useToast()
   const qc = useQueryClient()
@@ -56,7 +61,7 @@ export function EmailPrefs({ readOnly }: { readOnly: boolean }) {
         {t('emailPrefs.title')}
       </h2>
       <p data-testid="account-email-prefs-hint" className="mb-4 text-sm text-fg-muted">
-        {readOnly ? t('emailPrefs.readOnly') : t('emailPrefs.hint')}
+        {readOnly ? t('emailPrefs.readOnly') : t(student ? 'emailPrefs.hintStudent' : 'emailPrefs.hint')}
       </p>
       {prefs.isPending ? (
         <SkeletonText testId="account-email-prefs-loading" lines={2} />
