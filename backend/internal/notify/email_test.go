@@ -44,7 +44,7 @@ func (f *fixture) setPref(c *http.Cookie, body string) (int, string) {
 
 // TestPrefsRoutes (M7-T01d1, T01d3): each account reads and sets its own
 // switch per category, all off by default; a student has five, a professor
-// three, the admin none; a
+// two, the admin none; a
 // category the account does not have is 400; impersonation reads, never
 // writes; another account's rows are never seen nor changed.
 func TestPrefsRoutes(t *testing.T) {
@@ -61,7 +61,7 @@ func TestPrefsRoutes(t *testing.T) {
 		t.Fatalf("student's categories: %v", st)
 	}
 	pr := f.prefs(t, w.ProfA)
-	if !slices.Equal(cats(pr), []string{"join_requests", "absence", "purge_notices"}) {
+	if !slices.Equal(cats(pr), []string{"join_requests", "absence"}) {
 		t.Errorf("professor's: %+v", pr)
 	}
 	for _, p := range append(st, pr...) {
@@ -98,6 +98,7 @@ func TestPrefsRoutes(t *testing.T) {
 		{w.StudentAC, `{"category":"join_requests","email":true}`, "bad_category"},
 		{w.StudentAC, `{"category":"purge_notices","email":true}`, "bad_category"},
 		{w.ProfA, `{"category":"join_decisions","email":true}`, "bad_category"},
+		{w.ProfA, `{"category":"purge_notices","email":true}`, "bad_category"},
 		{w.ProfA, `{"category":"activity","email":true}`, "bad_category"},
 		{w.ProfA, `{"category":"nope","email":true}`, "bad_category"},
 		{w.AdminC, `{"category":"grades","email":true}`, "bad_category"},
@@ -109,7 +110,7 @@ func TestPrefsRoutes(t *testing.T) {
 	}
 	// Impersonating A's professor: reads, never writes.
 	w.EnsureImpersonation(t)
-	if pr := f.prefs(t, w.ImpersonatingA); len(pr) != 3 {
+	if pr := f.prefs(t, w.ImpersonatingA); len(pr) != 2 {
 		t.Errorf("impersonation read: %+v", pr)
 	}
 	if code, body := f.setPref(w.ImpersonatingA, `{"category":"join_requests","email":true}`); code != http.StatusForbidden || !strings.Contains(body, "read_only_impersonation") {
@@ -143,7 +144,7 @@ func withScope(t *testing.T, f *fixture, s db.Scope, fn func(pgx.Tx) error) erro
 // TestEmailDefaultsMatch: the Go defaults and the database's agree.
 func TestEmailDefaultsMatch(t *testing.T) {
 	f := newFixture(t)
-	for _, c := range []string{"announcements", "grades", "absence", "activity", "join_requests", "join_decisions", "purge_notices"} {
+	for _, c := range []string{"announcements", "grades", "absence", "activity", "join_requests", "join_decisions"} {
 		var on bool
 		if err := f.owner.QueryRow(ctx, `SELECT app_email_default($1)`, c).Scan(&on); err != nil {
 			t.Fatal(err)
