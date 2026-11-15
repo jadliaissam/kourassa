@@ -23,6 +23,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/labs"
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
 	"github.com/jadliaissam/kourassa/backend/internal/materials"
+	"github.com/jadliaissam/kourassa/backend/internal/notify"
 	"github.com/jadliaissam/kourassa/backend/internal/quizzes"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 	"github.com/jadliaissam/kourassa/backend/internal/sweeper"
@@ -70,7 +71,7 @@ func openLockPool(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error)
 }
 
 // listen opens the listener's connection (nil: no listener, in tests).
-func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, att *attendance.Service, dr *datarights.Service, mat *materials.Service, crs *courses.Service, quizSvc *quizzes.Service, quizAttempts *attempts.Service, grd *grading.Service, cls *classes.Service, fsvc *files.Service, lab *labs.Service, store files.Store, listen realtime.Connect) (*background, error) {
+func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, att *attendance.Service, dr *datarights.Service, mat *materials.Service, crs *courses.Service, quizSvc *quizzes.Service, quizAttempts *attempts.Service, grd *grading.Service, cls *classes.Service, fsvc *files.Service, lab *labs.Service, ntf *notify.Service, store files.Store, listen realtime.Connect) (*background, error) {
 	w := jobs.NewWorker(pool, jobs.Options{})
 	w.Register(mailer.KindSendEmail, mailer.Handler(m))
 	// A deleted file's object leaves the bucket (Round 102).
@@ -116,6 +117,8 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 		{Name: "grading.publish_due", Interval: grading.PublishEvery, Run: grd.PublishDue},
 		{Name: "ws.dedupe_prune", Interval: time.Hour, Run: hub.PruneDedupe},
 		{Name: "events.prune", Interval: time.Hour, Run: hub.PruneEvents},
+		// Notifications older than 90 days go, in bounded batches (M7-T01a).
+		{Name: "notifications.prune", Interval: notify.PruneEvery, Run: ntf.Prune},
 		{Name: "jobs.prune_dead", Interval: time.Hour, Run: func(ctx context.Context) error {
 			n, err := jobs.PruneDead(ctx, pool, time.Now().Add(-deadJobRetention))
 			if n > 0 {

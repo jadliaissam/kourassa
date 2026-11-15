@@ -644,6 +644,17 @@ type MemberNote struct {
 	UpdatedAt time.Time
 }
 
+type Notification struct {
+	ID        uuid.UUID
+	AccountID uuid.UUID
+	OrgID     uuid.UUID
+	ClassID   *uuid.UUID
+	Kind      string
+	Payload   []byte
+	CreatedAt time.Time
+	ReadAt    *time.Time
+}
+
 type Org struct {
 	ID                uuid.UUID
 	Name              string

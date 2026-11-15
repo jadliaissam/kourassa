@@ -1118,7 +1118,7 @@ Dropped by the owner in the plan revision of 2026-11-13 (Round 106): no TA role,
 
 ### M7 — Notifications, calendar, alerts (`v1.4`)
 M7-T01 notification center (bell, unread, preferences) · M7-T02 announcements per class · ~~M7-T03 PWA install~~ dropped · ~~M7-T04 web push~~ dropped (owner, 2026-11-13) · M7-T05 calendar view + per-user iCal feed · M7-T06 weekly timetable generating planned sessions · M7-T07 absence threshold alerts (student + professor) · M7-T08 ★ release
-Notifications reach users through the in-app bell and email only (no PWA, no web push).
+Notifications reach users through the in-app bell and email only (no PWA, no web push). Detailed plan and decisions: `docs/plans/M7.md` (2026-11-15).
 
 ### M8 — Class chat (`v1.5`)
 M8-T01 group channel + messages over WS (client_id dedupe) · M8-T02 professor↔student DMs · M8-T03 attachments via R2 · M8-T04 moderation: delete with tombstone, mute, report, chat off per class · M8-T05 unread counts, typing, presence (ephemeral) · M8-T06 ★ release

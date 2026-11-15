@@ -93,6 +93,10 @@ func TestStudentDeletion(t *testing.T) {
 	if _, err := f.owner.Exec(ctx, `UPDATE accounts SET photo_file_id = $2 WHERE id = $1`, acct, fileID); err != nil {
 		t.Fatal(err)
 	}
+	// Her notification (M7-T01a): the deletion takes it (ON DELETE CASCADE).
+	if _, err := f.owner.Exec(ctx, `INSERT INTO notifications (id, account_id, org_id, class_id, kind, payload) VALUES (app_uuid_v7(), $1, $2, $3, 'join.approved', '{}')`, acct, w.A.Org.ID, class); err != nil {
+		t.Fatal(err)
+	}
 
 	// s1: both absent (Amina justifies, the professor corrects with a
 	// reason); s2: Amina checks in (IP, browser); marks and notes.
@@ -376,6 +380,10 @@ func TestStudentDeletion(t *testing.T) {
 	}
 	if err := f.owner.QueryRow(ctx, `SELECT status FROM accounts WHERE id = $1`, acct).Scan(&status); err != pgx.ErrNoRows {
 		t.Fatalf("the account is still there: %s %v", status, err)
+	}
+	var bells int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE account_id = $1`, acct).Scan(&bells); err != nil || bells != 0 {
+		t.Errorf("her notifications are still there: %d %v", bells, err)
 	}
 	// The photo, the lab answer's file (M4-T02b) and the assignment's (M5-T02a), whichever first.
 	if keys := strings.Join(store.keys, " "); len(store.keys) != 3 || !strings.Contains(keys, fileID.String()) || !strings.Contains(keys, labFile.String()) || !strings.Contains(keys, asgFile.String()) {

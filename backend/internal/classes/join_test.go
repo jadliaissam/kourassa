@@ -19,6 +19,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/notify"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
 )
@@ -152,7 +153,52 @@ func TestJoinJourney(t *testing.T) {
 	if n := len(f.audits(t, "class.join_approved")) + len(f.audits(t, "class.join_rejected")); n != 2 {
 		t.Errorf("%d decision audits", n)
 	}
-	_ = otherAcct
+
+	// The bells (M7-T01a): the professor, once per request (asking again is
+	// a new request); each student, once per decision; never the actor.
+	bells := func(account uuid.UUID, kind string) int {
+		t.Helper()
+		var n int
+		if err := f.owner.QueryRow(context.Background(), `SELECT count(*) FROM notifications WHERE account_id = $1 AND kind = $2 AND class_id = $3 AND org_id = $4`,
+			account, kind, c.ID, w.A.Org.ID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	for _, x := range []struct {
+		who     string
+		account uuid.UUID
+		kind    string
+		want    int
+	}{
+		{"professor, requests", w.A.Professor.ID, notify.JoinRequested, 3},
+		{"approved student", acct, notify.JoinApproved, 1},
+		{"rejected student", otherAcct, notify.JoinRejected, 1},
+		{"approved student, rejected", acct, notify.JoinRejected, 0},
+		{"a student, own request", acct, notify.JoinRequested, 0},
+		{"professor, own approval", w.A.Professor.ID, notify.JoinApproved, 0},
+		{"professor, own rejection", w.A.Professor.ID, notify.JoinRejected, 0},
+	} {
+		if n := bells(x.account, x.kind); n != x.want {
+			t.Errorf("%s: %d %s notifications, want %d", x.who, n, x.kind, x.want)
+		}
+	}
+	created := func(account uuid.UUID) int {
+		t.Helper()
+		var n int
+		if err := f.owner.QueryRow(context.Background(), `SELECT count(*) FROM events WHERE topic = $1 AND type = $2`, realtime.UserTopic(account), notify.Created).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if created(w.A.Professor.ID) != 3 || created(acct) != 1 || created(otherAcct) != 1 {
+		t.Errorf("notification.created: professor %d, approved %d, rejected %d", created(w.A.Professor.ID), created(acct), created(otherAcct))
+	}
+	var payload string
+	if err := f.owner.QueryRow(context.Background(), `SELECT payload::text FROM notifications WHERE account_id = $1 AND kind = $2 ORDER BY created_at LIMIT 1`, w.A.Professor.ID, notify.JoinRequested).Scan(&payload); err != nil ||
+		payload != fmt.Sprintf(`{"class": "%s", "member": "%s", "class_title": "L3"}`, c.ID, got.MemberID) {
+		t.Errorf("join.requested payload %s %v", payload, err)
+	}
 }
 
 func TestJoinRefusals(t *testing.T) {
@@ -162,9 +208,14 @@ func TestJoinRefusals(t *testing.T) {
 	c := f.create(t, w.ProfA, body("L3", f.course(t, w.ProfA, "Algo"), f.semA, `,"join_auto_approve":true`))
 	st, acct := f.verifiedStudent(t, svc, w.A.Org.ID, true)
 
-	// Auto-approve: active at once, subscribed (membership event).
+	// Auto-approve: active at once, subscribed (membership event); not a
+	// request, so the professor's bell is not told.
 	if got := decode[joined](t, f.joinReq(st, c.JoinCode)).Class; got.Status != "active" {
 		t.Errorf("auto-approve: %+v", got)
+	}
+	var bells int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM notifications`).Scan(&bells); err != nil || bells != 0 {
+		t.Errorf("an automatic join notified: %d %v", bells, err)
 	}
 	if a := f.audits(t, "class.joined"); len(a) != 1 || !strings.Contains(a[0], `"member"`) {
 		t.Errorf("join audits: %v", a)
@@ -395,11 +446,22 @@ func TestApprovalSubscribesLive(t *testing.T) {
 	if rec := f.do("POST", "/app/classes/"+c.ID.String()+"/members/approve", `{"member_ids":`+idsJSON([]uuid.UUID{m})+`}`, w.ProfA); rec.Code != http.StatusOK {
 		t.Fatal(rec.Body)
 	}
+	// The membership event, the bell's notification.created (M7-T01a) and
+	// the new topics; the bell's event and the subscription race each other.
 	if e := readWS(t, ws); e.Type != classes.MembershipChanged {
 		t.Fatalf("got %+v", e)
 	}
-	if e := readWS(t, ws); e.Type != "subscribed" || !strings.Contains(string(e.Data), classes.ClassTopic(c.ID)) {
-		t.Fatalf("after approval %+v %s", e, e.Data)
+	var subscribed, bell bool
+	for !subscribed || !bell {
+		e := readWS(t, ws)
+		switch {
+		case e.Type == notify.Created && !bell:
+			bell = true
+		case e.Type == "subscribed" && !subscribed && strings.Contains(string(e.Data), classes.ClassTopic(c.ID)):
+			subscribed = true
+		default:
+			t.Fatalf("after approval %+v %s", e, e.Data)
+		}
 	}
 }
 
@@ -494,5 +556,56 @@ func TestStudentSyllabus(t *testing.T) {
 	}
 	if code, s := read(st, auto.ID.String()); code != http.StatusOK || s.SyllabusMD != "# Programme v2" {
 		t.Errorf("after the edit, archived: %d %+v", code, s)
+	}
+}
+
+// A decision notifies only active accounts (M7-T01a): a student pending
+// deletion or disabled is decided (and emailed, as before) but gets no bell.
+func TestJoinDecisionNotifiesActiveAccounts(t *testing.T) {
+	f, svc := joinFixture(t)
+	w := f.world
+	ctx := context.Background()
+	c := f.create(t, w.ProfA, body("L3", f.course(t, w.ProfA, "Algo"), f.semA, ""))
+	path := "/app/classes/" + c.ID.String()
+	type req struct {
+		member, account uuid.UUID
+	}
+	ask := func(status string) req {
+		t.Helper()
+		st, acct := f.verifiedStudent(t, svc, w.A.Org.ID, true)
+		m := decode[joined](t, f.joinReq(st, c.JoinCode)).Class.MemberID
+		if status != "active" {
+			if _, err := f.owner.Exec(ctx, `UPDATE accounts SET status = $2 WHERE id = $1`, acct, status); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return req{m, acct}
+	}
+	okA, leaving, okR, disabled := ask("active"), ask("pending_deletion"), ask("active"), ask("disabled")
+	for _, d := range []struct {
+		route string
+		ids   []uuid.UUID
+	}{{"approve", []uuid.UUID{okA.member, leaving.member}}, {"reject", []uuid.UUID{okR.member, disabled.member}}} {
+		if rec := f.do("POST", path+"/members/"+d.route, `{"member_ids":`+idsJSON(d.ids)+`}`, w.ProfA); !strings.Contains(rec.Body.String(), `"decided":2`) {
+			t.Fatalf("%s: %d %s", d.route, rec.Code, rec.Body)
+		}
+	}
+	for _, x := range []struct {
+		who  string
+		r    req
+		kind string
+		want int
+	}{{"active, approved", okA, notify.JoinApproved, 1}, {"pending deletion, approved", leaving, notify.JoinApproved, 0},
+		{"active, rejected", okR, notify.JoinRejected, 1}, {"disabled, rejected", disabled, notify.JoinRejected, 0}} {
+		var n, ev int
+		if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE account_id = $1 AND kind = $2`, x.r.account, x.kind).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM events WHERE topic = $1 AND type = $2`, realtime.UserTopic(x.r.account), notify.Created).Scan(&ev); err != nil {
+			t.Fatal(err)
+		}
+		if n != x.want || ev != x.want {
+			t.Errorf("%s: %d notifications, %d events, want %d", x.who, n, ev, x.want)
+		}
 	}
 }

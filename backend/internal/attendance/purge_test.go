@@ -139,6 +139,9 @@ func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uui
 			[]any{w.A.Org.ID, class, qd.exam, w.A.Professor.ID}},
 		{`INSERT INTO assessment_extensions (assessment_id, org_id, class_id, member_id, extension_s, updated_by) VALUES ($3, $1, $2, $4, 600, $5)`,
 			[]any{w.A.Org.ID, class, qd.quiz, badrID, w.A.Professor.ID}},
+		// A notification about the class (M7-T01a): the purge's cascade takes it.
+		{`INSERT INTO notifications (id, account_id, org_id, class_id, kind, payload) SELECT app_uuid_v7(), m.account_id, $1, $2, 'grades.published', '{}' FROM class_members m WHERE m.id = $3`,
+			[]any{w.A.Org.ID, class, aminaID}},
 	} {
 		if _, err := f.owner.Exec(ctx, x.q, x.args...); err != nil {
 			t.Fatalf("%v\n%s", err, x.q)
@@ -254,7 +257,7 @@ func TestClassPurge(t *testing.T) {
 	before := census(class)
 	for _, tb := range []string{"classes", "class_members", "attendance_sessions", "attendance_records", "absence_justifications", "participation_marks",
 		"member_notes", "roster_imports", "roster_entries", "assessments", "attempts", "attempt_questions", "attempt_answers", "grades", "grade_overrides", "grade_categories",
-		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "assignment_feedback", "assignment_extensions", "answer_grades", "events"} {
+		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "assignment_feedback", "assignment_extensions", "answer_grades", "notifications", "events"} {
 		if before[tb] == 0 {
 			t.Errorf("the class holds no %s: the test proves nothing there", tb)
 		}

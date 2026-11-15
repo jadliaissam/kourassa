@@ -46,7 +46,7 @@ WITH done AS (
   WHERE m.org_id = $2 AND m.class_id = $3 AND m.id = ANY($4::uuid[]) AND m.status = 'pending'
   RETURNING m.id, m.account_id
 )
-SELECT done.id, done.account_id, a.email, a.locale
+SELECT done.id, done.account_id, a.email, a.locale, a.status AS account_status
 FROM done JOIN accounts a ON a.id = done.account_id AND a.org_id IS NOT NULL
 `
 
@@ -58,10 +58,11 @@ type DecideJoinRequestsParams struct {
 }
 
 type DecideJoinRequestsRow struct {
-	ID        uuid.UUID
-	AccountID uuid.UUID
-	Email     string
-	Locale    string
+	ID            uuid.UUID
+	AccountID     uuid.UUID
+	Email         string
+	Locale        string
+	AccountStatus string
 }
 
 // Approves or rejects pending requests of the class, all at once; returns
@@ -85,6 +86,7 @@ func (q *Queries) DecideJoinRequests(ctx context.Context, arg DecideJoinRequests
 			&i.AccountID,
 			&i.Email,
 			&i.Locale,
+			&i.AccountStatus,
 		); err != nil {
 			return nil, err
 		}
