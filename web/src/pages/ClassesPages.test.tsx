@@ -202,6 +202,7 @@ test('the class email switches are read-only on an archived class and under impe
   const { unmount } = renderApp('/workspace/org-a/classes/k')
   await screen.findByTestId('class-email-list')
   for (const sw of screen.getAllByRole('switch')) expect(sw).toBeDisabled()
+  expect(screen.getByTestId('class-email-hint')).toHaveTextContent('Lecture seule')
   expect(screen.getByTestId('class-email-grades')).toBeChecked()
   fireEvent.click(screen.getByTestId('class-email-activity'))
   unmount()

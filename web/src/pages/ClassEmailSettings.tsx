@@ -56,7 +56,7 @@ export function ClassEmailSettings({ cls }: { cls: SchoolClass }) {
         {t('classEmail.title')}
       </h2>
       <p data-testid="class-email-hint" className="text-sm text-fg-muted">
-        {impersonating ? t('classEmail.readOnly') : t('classEmail.hint')}
+        {readOnly ? t('classEmail.readOnly') : t('classEmail.hint')}
       </p>
       <ul data-testid="class-email-list" className="flex flex-col gap-4">
         {CLASS_EMAIL_CATEGORIES.map((c) => (
