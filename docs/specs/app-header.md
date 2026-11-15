@@ -9,6 +9,7 @@ Code: `web/src/layouts/AppShell.tsx` (sidebar variant), `web/src/app/SignedInShe
 - **Start** (`-topbar-start`, owner rule Round 81): the org switcher, opposite the user controls.
 - Actions at its end (`-topbar-actions`):
   - (The **org switcher** is at the start, see above: professors with 2+ orgs; `prof-shell-topbar-org`): a compact select with a building icon, from 640 px. On phones the full switcher is in the drawer (`prof-shell-drawer-org`). Choosing an org opens its workspace (the route switches the session, as before).
+  - **Notifications** (`-topbar-bell`, M7-T01b; students and professors, not the admin): the bell with its unread badge and panel, see [`notifications.md`](notifications.md).
   - **Language** (`-topbar-language`): one button named in the other language ("العربية" / "Français"), switching at once (lang, dir, font).
   - **Theme** (`-topbar-theme`): an icon of the current choice opening a menu of light / dark / system (`menuitemradio`, the current one checked).
   - **Account** (`-topbar-user`): a round avatar with up to two initials (first and last word of the display name; the address's first letter otherwise), opening a menu with the name and address, "Mon compte" (`/account`) and "Se déconnecter".

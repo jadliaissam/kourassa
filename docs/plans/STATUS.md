@@ -184,7 +184,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 |---|---|---|
 | M7-T01 | Notification center | split into T01a–T01d (rule 2) |
 | M7-T01a | Notifications core (server) + first producers | done 2026-11-15 (local; not deployed, rule 11) |
-| M7-T01b | The bell in the header | todo |
+| M7-T01b | The bell in the header | doing |
 | M7-T01c | Remaining producers | todo |
 | M7-T01d | Email preferences | todo |
 | M7-T02 | Announcements per class | todo |

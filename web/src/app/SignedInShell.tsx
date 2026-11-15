@@ -6,12 +6,14 @@ import { useI18n } from '../i18n/i18n-context'
 import { AppShell, type NavItem } from '../layouts/AppShell'
 import { FeedbackDialog } from './FeedbackDialog'
 import { LanguageSwitch, ThemeMenu, UserMenu } from './HeaderControls'
+import { NotificationBell } from './NotificationBell'
 
 interface SignedInShellProps {
   /**
    * Root data-testid; see AppShell for the parts. The header adds
    * `-topbar-language`, `-topbar-theme` (+ `-light|dark|system`) and
-   * `-topbar-user` (+ `-initials`, `-menu`, `-name`, `-email`, `-account`, `-logout`).
+   * `-topbar-user` (+ `-initials`, `-menu`, `-name`, `-email`, `-account`, `-logout`);
+   * students and professors also get `-topbar-bell` (+ `-badge`, `-panel`, `-item-${id}`, `-mark-all`, `-more`).
    */
   testId: string
   nav: NavItem[]
@@ -55,6 +57,8 @@ export function SignedInShell({ testId, nav, activeId, headerStart, drawerExtra,
         <>
           <LanguageSwitch testId={`${testId}-topbar-language`} />
           <ThemeMenu testId={`${testId}-topbar-theme`} />
+          {/* The bell (M7-T01b): every signed-in account but the platform admin, who is never notified. */}
+          {me && me.kind !== 'platform_admin' && <NotificationBell testId={`${testId}-topbar-bell`} account={me} />}
           {me && (
             <UserMenu
               testId={`${testId}-topbar-user`}
