@@ -1490,7 +1490,7 @@
   "profile.codeSent": "Code envoyé à {email}. Saisissez-le pour confirmer l’adresse.",
   "profile.data": "Mes données",
   "profile.dataExport": "Télécharger mes données",
-  "profile.dataHint": "Téléchargez une copie de vos données dans cet établissement (profil, classes, présences, justificatifs, quiz, TP, devoirs, notes et corrections publiées) : une archive ZIP avec des fichiers JSON et CSV.",
+  "profile.dataHint": "Téléchargez une copie de vos données dans cet établissement (profil, classes, présences, justificatifs ; quiz, TP et devoirs avec vos réponses et rendus ; notes et commentaires publiés ; les noms et tailles des fichiers, pas leur contenu) : une archive ZIP avec des fichiers JSON et CSV.",
   "profile.delete": "Supprimer mon compte",
   "profile.deleteConfirm": "Supprimer définitivement",
   "profile.deleteEmail": "Tapez votre adresse ({email}) pour confirmer",

@@ -197,7 +197,8 @@ type LabReopen struct {
 }
 
 // AnswerGrade is the professor's grade of one of the student's essay or
-// code answers, as the quiz's review shows it (only while it is open): the
+// code answers, once the quiz is closed for everyone and its grades are
+// published, whatever its review mode (the access right): the
 // points (of MaxPoints, the question's in that attempt), the comment and,
 // with "Montrer la grille", the rubric's detail. Never the grading notes.
 type AnswerGrade struct {
@@ -289,6 +290,7 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 			"classes": len(out.Classes), "attendance": len(out.Attendance), "justifications": len(out.Justifications),
 			"attempts": len(out.Attempts), "grades": len(out.Grades), "lab_answers": len(out.LabAnswers),
 			"answer_grades": len(out.AnswerGrades), "assignment_revisions": len(out.AssignmentRevisions), "assignment_feedback": len(out.AssignmentFeedback),
+			"assignment_files": len(out.AssignmentFiles), "assignment_extensions": len(out.AssignmentExtensions),
 			"truncated": len(out.Truncated) > 0,
 		})
 	})
@@ -432,8 +434,8 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.LabReopens = append(out.LabReopens, LabReopen{x.ClassTitle, x.LabTitle, x.Until, x.UpdatedAt})
 	}
 
-	// Essay and code grades (M5-T07a): while the quiz's review is open, on
-	// the server's clock (the review route's).
+	// Essay and code grades (M5-T07a): once the quiz is closed for everyone
+	// and published, on the server's clock (capped at the database's).
 	ags, err := q.ExportAnswerGrades(ctx, dbq.ExportAnswerGradesParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Now: s.now(), Lim: lim})
 	if err != nil {
 		return out, err
@@ -541,18 +543,25 @@ func at(t *time.Time) string {
 
 const readme = `Kourassa — export de vos données / تصدير بياناتك
 
-data.json : vos données (compte, profil, classes, présences,
-justificatifs, tentatives de quiz, réponses, notes, réponses aux TP
-avec leurs versions et les retours de l’enseignant, réouvertures, devoirs
-rendus avec leurs versions et leurs fichiers (noms et tailles), corrections
-des réponses rédigées et des devoirs, prolongations). Les fichiers CSV
-en reprennent les listes (UTF-8, séparateur virgule). Les dates sont
-en UTC (ISO 8601). Une note ou un score n’y figure qu’une fois publié
-par l’enseignant ; la correction d’une réponse rédigée, que pendant la
-consultation des copies du quiz. Le contenu des fichiers n’y est pas :
-téléchargez-les dans l’application.
+data.json : vos données dans cet établissement : compte et profil,
+classes, présences, justificatifs ; quiz : tentatives, vos réponses
+(rédigées et code compris), scores ; notes publiées ; TP : vos réponses
+avec leurs versions, les retours de l’enseignant, les réouvertures ;
+devoirs : vos rendus avec leurs versions, leurs fichiers (nom, type, taille,
+date ; pas leur contenu : téléchargez-les dans l’application), les
+commentaires de l’enseignant, les prolongations. Les fichiers CSV en
+reprennent les listes (UTF-8, séparateur virgule). Les dates sont en UTC
+(ISO 8601).
 
-data.json: بياناتك (الحساب، الملف الشخصي، الأقسام، الحضور، المبررات، محاولات الاختبارات، الإجابات، النقط، إجابات الأعمال التطبيقية بنسخها وملاحظات الأستاذ، إعادات الفتح، الفروض المسلمة بنسخها وملفاتها (الأسماء والأحجام)، تصحيح الإجابات المحررة والفروض، التمديدات). ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC. لا تظهر النقطة أو النتيجة إلا بعد نشرها من طرف الأستاذ، ولا يظهر تصحيح الإجابة المحررة إلا خلال فترة مراجعة الاختبار. محتوى الملفات غير مضمن: حمّلها من التطبيق.
+Une note, un score ou le commentaire d’un devoir n’y figure qu’une fois
+publié par l’enseignant. La note et le commentaire d’une réponse rédigée
+ou de code y figurent une fois les notes du quiz publiées et le quiz fermé
+pour tous. Le détail de la grille (critères, niveaux, commentaires) n’y est
+que si l’enseignant le montre (« Montrer la grille »).
+
+data.json: بياناتك في هذه المؤسسة: الحساب والملف الشخصي، الأقسام، الحضور، المبررات؛ الاختبارات: المحاولات وإجاباتك (بما فيها الإجابات المحررة والشيفرة) والنتائج؛ النقط المنشورة؛ الأعمال التطبيقية: إجاباتك بنسخها وملاحظات الأستاذ وإعادات الفتح؛ الفروض: ما سلمته بنسخه وملفاته (الاسم والنوع والحجم والتاريخ، دون المحتوى: حمّلها من التطبيق) وتعليقات الأستاذ والتمديدات. ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC.
+
+لا تظهر النقطة أو النتيجة أو تعليق الأستاذ على الفرض إلا بعد نشرها. تظهر نقطة الإجابة المحررة أو الشيفرة وتعليقها بعد نشر نقط الاختبار وإغلاقه للجميع. لا يظهر تفصيل شبكة التقييم (المعايير والمستويات والتعليقات) إلا إذا أظهره الأستاذ.
 `
 
 // writeZip writes the archive: README.txt, data.json and the CSV files.

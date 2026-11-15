@@ -131,7 +131,7 @@ WITH rb AS MATERIALIZED (
         JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id
         JOIN assessments a ON a.id = t.assessment_id AND a.org_id = t.org_id AND a.show_rubric
         WHERE t.org_id = $1 AND m.account_id = $2) x,
-       LATERAL app_review_rubrics(x.id, x.org_id, $2::uuid, $3::timestamptz) AS d (question_id, rubric)
+       LATERAL app_export_rubrics(x.id, x.org_id, $2::uuid, $3::timestamptz) AS d (question_id, rubric)
 )
 SELECT c.title AS class_title, a.title AS quiz_title, t.attempt_no, (q.position + 1)::integer AS question,
        g.points::float8 AS points, q.points::float8 AS max_points, g.comment,
@@ -145,7 +145,7 @@ JOIN assessments a ON a.id = t.assessment_id AND a.org_id = t.org_id
 JOIN classes c ON c.id = t.class_id AND c.org_id = t.org_id
 LEFT JOIN rb ON rb.quiz_id = a.id AND rb.question_id = g.question_id
 WHERE g.org_id = $1 AND m.account_id = $2
-  AND app_quiz_review_open(a.id, a.org_id, $3::timestamptz)
+  AND app_quiz_closed_for_all(a.id, a.org_id, $3::timestamptz)
 ORDER BY t.started_at, t.id, q.position
 LIMIT $4
 `
@@ -170,13 +170,14 @@ type ExportAnswerGradesRow struct {
 }
 
 // Essay and code grades (M5-T07a): the professor's grade of each of the
-// student's essay and code answers, exactly when the app shows it: while
-// the quiz's review is open (app_quiz_review_open: not "score", grades
-// published, closed for everyone, no attempt in progress; the caller's
+// student's essay and code answers (the points and the comment: the
+// student's personal data, the access right) once the quiz is closed for
+// everyone and its grades are published, whatever its review mode
+// (app_quiz_closed_for_all, 00081: essay and code have no key; the caller's
 // clock capped at the database's), on a submitted attempt. The rubric's
 // scores and snapshot only with "Montrer la grille", the snapshot read
-// through app_review_rubrics (questions are the professor's; an active
-// member only, as the review route). Never the grading notes.
+// through app_export_rubrics (questions are the professor's; an active
+// member only). Never the grading notes.
 func (q *Queries) ExportAnswerGrades(ctx context.Context, arg ExportAnswerGradesParams) ([]ExportAnswerGradesRow, error) {
 	rows, err := q.db.Query(ctx, exportAnswerGrades,
 		arg.OrgID,
