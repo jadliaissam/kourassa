@@ -1,7 +1,8 @@
 // An assignment's editor (M5-T02a): its title, points, category, opening
 // and due dates (its gradebook column's), its instructions in Markdown;
 // "Ouvrir", the deletion of a draft nobody submitted to; its rubric
-// (M5-T03b); then the class's students with their submission, each opening
+// (M5-T03b) and whether students see its detail with their grade
+// ("Montrer la grille", M5-T05); then the class's students with their submission, each opening
 // its revisions and files.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
@@ -15,6 +16,7 @@ import { useFormat, useTimeZone } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { Checkbox } from '../ui/Checkbox'
 import { EmptyState } from '../ui/EmptyState'
 import { Input } from '../ui/Input'
 import { Modal } from '../ui/Modal'
@@ -32,6 +34,7 @@ import {
   deleteAssignment,
   openAssignment,
   setAssignmentExtension,
+  setShowRubric,
   submissionQuery,
   submissionsQuery,
   updateAssignment,
@@ -94,11 +97,33 @@ export function AssignmentPage() {
             readOnly={readOnly}
             onSet={(id) => setAssignmentRubric(qc, classId, assignmentId, id)}
             onStale={() => void qc.invalidateQueries({ queryKey: assignmentKey(classId, assignmentId), exact: true })}
-          />
+          >
+            {(a.data.rubric !== null || a.data.show_rubric) && <ShowRubric classId={classId} a={a.data} readOnly={readOnly} />}
+          </RubricAttach>
           <Submissions orgId={orgId} classId={classId} a={a.data} readOnly={readOnly} />
         </>
       )}
     </ProfessorShell>
+  )
+}
+
+/** "Montrer la grille" (M5-T05): saved when ticked or unticked. */
+function ShowRubric({ classId, a, readOnly }: { classId: string; a: Assignment; readOnly: boolean }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const set = useMutation({ mutationFn: (show: boolean) => setShowRubric(qc, classId, a.id, show) })
+  return (
+    <div data-testid="assignment-show-rubric-box" className="flex flex-col gap-2 border-t border-border pt-3">
+      <Checkbox
+        testId="assignment-show-rubric"
+        label={t('assignments.showRubric')}
+        hint={t('assignments.showRubricHint')}
+        checked={set.isPending ? set.variables : a.show_rubric}
+        disabled={readOnly || set.isPending}
+        onChange={(e) => set.mutate(e.currentTarget.checked)}
+      />
+      {set.isError && <FormError testId="assignment-show-rubric-error" message={t(errorMessageKey(set.error, ASSIGNMENT_ERRORS))} />}
+    </div>
   )
 }
 

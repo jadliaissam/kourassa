@@ -23,7 +23,7 @@ const LATER = '2099-12-01T17:00:00Z'
 const PAST = '2020-01-01T08:00:00Z'
 const A: Assignment = {
   id: 'a1', title: 'Rapport de TP', state: 'draft', category_id: null, max_points: 20, opens_at: null, closes_at: DUE, published_at: null, submissions: 0,
-  updated_at: '2026-04-06T08:00:00Z', body_md: '# Consignes', created_at: '', rubric: null, graded: false,
+  updated_at: '2026-04-06T08:00:00Z', body_md: '# Consignes', created_at: '', rubric: null, graded: false, show_rubric: false,
 }
 
 function profBackend(init: Partial<Assignment> = {}, archived = false, ext0: string | null = null) {

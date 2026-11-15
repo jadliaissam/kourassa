@@ -95,6 +95,7 @@ type Assessment struct {
 	GradesPublishedAt    *time.Time
 	GradesWithheld       bool
 	LabID                *uuid.UUID
+	ShowRubric           bool
 }
 
 type AssessmentExtension struct {

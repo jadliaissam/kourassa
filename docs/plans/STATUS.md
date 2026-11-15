@@ -174,7 +174,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M5-T04a | Rubric grades and feedback (server) | done locally 2026-11-14 (rule 11; not deployed) |
 | M5-T04b | Speed grader: an assignment | done locally 2026-11-14 (rule 11; not deployed) |
 | M5-T04c | Speed grader: a quiz's essay or code question | done locally 2026-11-15 (rule 11; not deployed) |
-| M5-T05 | Student feedback view | todo |
+| M5-T05 | Student feedback view | done locally 2026-11-15 (rule 11; not deployed) |
 | M5-T06 | Quiz review modes | todo |
 | M5-T07 ★ | Release `v1.2` | todo |
 ## M4–M13 (post-pilot)

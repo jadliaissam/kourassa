@@ -1,6 +1,7 @@
 // A student's grades in a class (M3-T17; backend: internal/grading,
 // docs/specs/gradebook.md, Student grades): the published columns only, the
-// student's own cells, and each column's numbers over the class.
+// student's own cells, and each column's numbers over the class; an
+// assignment's feedback (M5-T05, docs/specs/rubrics.md).
 import { queryOptions } from '@tanstack/react-query'
 import { api } from '../api/client'
 import { myClassesKey } from './student-classes-api'
@@ -39,6 +40,30 @@ export interface MyGradeColumn {
   cell: MyGradeCell
   /** Null under five counted grades. */
   stats: GradeStats | null
+  /** The professor's feedback on an assignment (M5-T05); absent without any. */
+  feedback?: GradeFeedback
+}
+
+/** A criterion of a rubric grade as its student reads it: the level chosen, its points over the criterion's most, the comment. */
+export interface CriterionFeedback {
+  title: string
+  description: string
+  level: string
+  level_description: string
+  points: number
+  max_points: number
+  comment: string
+}
+
+/**
+ * The professor's feedback on a published assignment (M5-T05): the overall
+ * comment, and the rubric's detail when the professor shows it ("Montrer la
+ * grille"; null otherwise). total is the criteria's sum; capped: the grade
+ * is the assignment's points, under that sum.
+ */
+export interface GradeFeedback {
+  comment: string
+  rubric: { title: string; criteria: CriterionFeedback[]; total: number; capped: boolean } | null
 }
 
 export interface MyGrades {

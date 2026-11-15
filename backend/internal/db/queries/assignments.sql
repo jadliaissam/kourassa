@@ -15,7 +15,7 @@ LIMIT 200;
 
 -- name: GetAssignment :one
 SELECT a.id, a.title, a.category_id, a.max_points::float8 AS max_points, a.closes_at, a.grades_published_at,
-       s.state, s.opens_at, s.body_md, s.created_at, s.updated_at, s.rubric,
+       s.state, s.opens_at, s.body_md, s.created_at, s.updated_at, s.rubric, a.show_rubric,
        (SELECT count(*) FROM assignment_submissions x WHERE x.assessment_id = a.id AND x.org_id = a.org_id)::integer AS submissions
 FROM assignments s
 JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
@@ -294,3 +294,9 @@ WHERE x.assessment_id = @assessment_id AND x.class_id = @class_id AND x.org_id =
   AND (sqlc.narg(member_id)::uuid IS NULL OR x.member_id = sqlc.narg(member_id)::uuid)
 ORDER BY x.member_id, rf.position
 LIMIT 10000;
+
+-- "Montrer la grille" (M5-T05): whether the assignment's students see their
+-- rubric's detail once its grades are published. No row when unchanged.
+-- name: SetAssignmentShowRubric :execrows
+UPDATE assessments SET show_rubric = @show_rubric
+WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND show_rubric IS DISTINCT FROM @show_rubric;

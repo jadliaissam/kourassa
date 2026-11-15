@@ -1165,6 +1165,61 @@ func (q *Queries) MemberQuizAttempts(ctx context.Context, arg MemberQuizAttempts
 	return items, nil
 }
 
+const myAssignmentFeedback = `-- name: MyAssignmentFeedback :many
+SELECT f.assessment_id, f.comment, a.show_rubric,
+       (CASE WHEN a.show_rubric THEN f.rubric_scores END)::jsonb AS rubric_scores,
+       (CASE WHEN a.show_rubric THEN s.rubric END)::jsonb AS rubric
+FROM assignment_feedback f
+JOIN assessments a ON a.id = f.assessment_id AND a.org_id = f.org_id
+JOIN assignments s ON s.assessment_id = f.assessment_id AND s.org_id = f.org_id
+WHERE f.member_id = $1 AND f.class_id = $2 AND f.org_id = $3
+  AND a.class_id = $2 AND a.grades_published_at IS NOT NULL
+`
+
+type MyAssignmentFeedbackParams struct {
+	MemberID uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+}
+
+type MyAssignmentFeedbackRow struct {
+	AssessmentID uuid.UUID
+	Comment      string
+	ShowRubric   bool
+	RubricScores []byte
+	Rubric       []byte
+}
+
+// The student's feedback on the class's published assignments (M5-T05):
+// the overall comment and the rubric's scores beside each of their cells,
+// with the assignment's snapshot only where its students are shown the
+// rubric (show_rubric). A draft column gives nothing.
+func (q *Queries) MyAssignmentFeedback(ctx context.Context, arg MyAssignmentFeedbackParams) ([]MyAssignmentFeedbackRow, error) {
+	rows, err := q.db.Query(ctx, myAssignmentFeedback, arg.MemberID, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MyAssignmentFeedbackRow
+	for rows.Next() {
+		var i MyAssignmentFeedbackRow
+		if err := rows.Scan(
+			&i.AssessmentID,
+			&i.Comment,
+			&i.ShowRubric,
+			&i.RubricScores,
+			&i.Rubric,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const myGradesClass = `-- name: MyGradesClass :one
 SELECT c.id, c.org_id, c.course_id, c.semester_id, c.owner_id, c.title, c.join_code, c.join_enabled, c.join_auto_approve, c.projector_show_names, c.default_session_minutes, c.default_late_after_minutes, c.qr_step_seconds, c.grade_release, c.grading_config, c.archived_at, c.purge_at, c.created_at, c.updated_at, c.purge_notice_at, m.id AS member_id
 FROM class_members m

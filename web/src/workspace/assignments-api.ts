@@ -30,6 +30,8 @@ export interface Assignment extends AssignmentSummary {
   rubric: AttachedRubric | null
   /** Its column holds a grade or an override: the rubric is no longer detached or replaced. */
   graded: boolean
+  /** "Montrer la grille" (M5-T05): once published, students see each criterion's level, points and comment. */
+  show_rubric: boolean
 }
 
 /** What a create or an update sends: the dates in the org's wall clock (YYYY-MM-DDTHH:MM; opens_at '' none). */
@@ -145,6 +147,10 @@ export const updateAssignment = async (qc: QueryClient, classId: string, id: str
 
 export const openAssignment = async (qc: QueryClient, classId: string, id: string) =>
   stored(qc, classId, (await api.post<{ assignment: Assignment }>(`${root(classId)}/${encodeURIComponent(id)}/open`)).assignment)
+
+/** PUT …/{aid}/show-rubric (M5-T05): whether students see their rubric's detail once the grades are published. */
+export const setShowRubric = async (qc: QueryClient, classId: string, id: string, show: boolean) =>
+  stored(qc, classId, (await api.put<{ assignment: Assignment }>(`${root(classId)}/${encodeURIComponent(id)}/show-rubric`, { show_rubric: show })).assignment)
 
 export async function deleteAssignment(qc: QueryClient, classId: string, id: string) {
   await api.delete(`${root(classId)}/${encodeURIComponent(id)}`)
