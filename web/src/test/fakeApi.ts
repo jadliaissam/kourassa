@@ -49,6 +49,8 @@ export function fakeApi({ account = null, routes = {} }: { account?: Account | n
     // The bell (M7-T01b), in every signed-in header but the admin's: nothing unread.
     'GET /app/notifications/unread-count': () => json(200, { unread: 0 }),
     'GET /app/notifications': () => json(200, { notifications: [], next: '' }),
+    // The email preferences on /account (M7-T01d2): none unless a test says so.
+    'GET /app/notifications/prefs': () => json(200, { prefs: [] }),
     'POST /app/auth/logout': () => {
       state.account = null
       return new Response(null, { status: 204 })
