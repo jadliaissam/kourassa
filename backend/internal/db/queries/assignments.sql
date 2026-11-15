@@ -146,7 +146,12 @@ SELECT id FROM assignment_submissions WHERE assessment_id = @assessment_id AND m
 -- An active student of the class, with their account and whether they are
 -- told (an account not disabled).
 -- name: AssignmentExtensionMember :one
-SELECT m.account_id, (acc.status <> 'disabled')::boolean AS notify
+SELECT m.account_id, (acc.status <> 'disabled')::boolean AS notify,
+       -- The bell (M7-T01c): an active account that sees the assignment now
+       -- (open, past its opening date).
+       (acc.status = 'active' AND EXISTS (
+         SELECT 1 FROM assignments s WHERE s.assessment_id = @assessment_id AND s.org_id = @org_id AND s.state = 'open'
+           AND (s.opens_at IS NULL OR s.opens_at <= now())))::boolean AS bell
 FROM class_members m
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
 WHERE m.id = @member_id AND m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active';

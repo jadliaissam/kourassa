@@ -90,6 +90,32 @@ func (q *Queries) AddRevisionFile(ctx context.Context, arg AddRevisionFileParams
 	return err
 }
 
+const claimLabOpening = `-- name: ClaimLabOpening :execrows
+UPDATE labs l SET opened_notified_at = $1::timestamptz
+WHERE l.id = $2 AND l.org_id = $3 AND l.state = 'open' AND l.opened_notified_at IS NULL
+  AND ((l.kind = 'normal' AND (l.opens_at IS NULL OR l.opens_at <= $1::timestamptz))
+    OR (l.kind = 'live' AND EXISTS (
+      SELECT 1 FROM attendance_sessions s WHERE s.id = l.session_id AND s.org_id = $3 AND s.status <> 'planned')))
+`
+
+type ClaimLabOpeningParams struct {
+	Now   time.Time
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// The lab's "lab.opened" notification, once (M7-T01c): claimed when its
+// students first see the open lab (a normal lab past its opening date or
+// with none, a live lab whose session opened). Returns whether this call
+// claimed it.
+func (q *Queries) ClaimLabOpening(ctx context.Context, arg ClaimLabOpeningParams) (int64, error) {
+	result, err := q.db.Exec(ctx, claimLabOpening, arg.Now, arg.ID, arg.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const closeDueLab = `-- name: CloseDueLab :execrows
 UPDATE labs SET state = 'closed', closed_at = now(), updated_at = now()
 WHERE id = $1 AND org_id = $2 AND state = 'open' AND kind = 'normal' AND closes_at <= $3::timestamptz
@@ -431,6 +457,45 @@ func (q *Queries) DeleteLabFeedback(ctx context.Context, arg DeleteLabFeedbackPa
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const dueLabOpenings = `-- name: DueLabOpenings :many
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id, d.class_id::uuid AS class_id
+FROM app_due_lab_openings($1::timestamptz, $2::integer) AS d (id, org_id, class_id)
+`
+
+type DueLabOpeningsParams struct {
+	Now time.Time
+	Lim int32
+}
+
+type DueLabOpeningsRow struct {
+	ID      uuid.UUID
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+}
+
+// The sweeper's batch of normal labs whose opening date came (SECURITY
+// DEFINER, migration 00083).
+// scope-exempt: the sweeper's lookup across orgs (a definer returning ids only).
+func (q *Queries) DueLabOpenings(ctx context.Context, arg DueLabOpeningsParams) ([]DueLabOpeningsRow, error) {
+	rows, err := q.db.Query(ctx, dueLabOpenings, arg.Now, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DueLabOpeningsRow
+	for rows.Next() {
+		var i DueLabOpeningsRow
+		if err := rows.Scan(&i.ID, &i.OrgID, &i.ClassID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const dueLabs = `-- name: DueLabs :many
@@ -826,7 +891,11 @@ func (q *Queries) LabExerciseOf(ctx context.Context, arg LabExerciseOfParams) (L
 
 const labExtensionMember = `-- name: LabExtensionMember :one
 
-SELECT m.account_id, (acc.status <> 'disabled')::boolean AS notify
+SELECT m.account_id, (acc.status <> 'disabled')::boolean AS notify,
+       -- The bell (M7-T01c): an active account that sees the lab now (a
+       -- normal lab past its opening, a live lab whose session opened).
+       (acc.status = 'active' AND ((l.kind = 'normal' AND (l.opens_at IS NULL OR l.opens_at <= now()))
+         OR (l.kind = 'live' AND s.status <> 'planned')))::boolean AS bell
 FROM labs l
 JOIN class_members m ON m.id = $1 AND m.class_id = l.class_id AND m.org_id = l.org_id AND m.status = 'active'
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
@@ -845,6 +914,7 @@ type LabExtensionMemberParams struct {
 type LabExtensionMemberRow struct {
 	AccountID uuid.UUID
 	Notify    bool
+	Bell      bool
 }
 
 // Per-student reopen (M4-T06).
@@ -855,7 +925,7 @@ type LabExtensionMemberRow struct {
 func (q *Queries) LabExtensionMember(ctx context.Context, arg LabExtensionMemberParams) (LabExtensionMemberRow, error) {
 	row := q.db.QueryRow(ctx, labExtensionMember, arg.MemberID, arg.LabID, arg.OrgID)
 	var i LabExtensionMemberRow
-	err := row.Scan(&i.AccountID, &i.Notify)
+	err := row.Scan(&i.AccountID, &i.Notify, &i.Bell)
 	return i, err
 }
 
@@ -968,6 +1038,40 @@ func (q *Queries) LabHeldFiles(ctx context.Context, arg LabHeldFilesParams) ([]u
 		return nil, err
 	}
 	return items, nil
+}
+
+const labNotice = `-- name: LabNotice :one
+SELECT l.class_id, l.title, c.title AS class_title, s.group_id
+FROM labs l
+JOIN classes c ON c.id = l.class_id AND c.org_id = $1
+LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = $1
+WHERE l.id = $2 AND l.org_id = $1
+`
+
+type LabNoticeParams struct {
+	OrgID uuid.UUID
+	ID    uuid.UUID
+}
+
+type LabNoticeRow struct {
+	ClassID    uuid.UUID
+	Title      string
+	ClassTitle string
+	GroupID    *uuid.UUID
+}
+
+// A lab's labels and audience for its notifications: its class's title and,
+// for a live lab whose session has a group, that group.
+func (q *Queries) LabNotice(ctx context.Context, arg LabNoticeParams) (LabNoticeRow, error) {
+	row := q.db.QueryRow(ctx, labNotice, arg.OrgID, arg.ID)
+	var i LabNoticeRow
+	err := row.Scan(
+		&i.ClassID,
+		&i.Title,
+		&i.ClassTitle,
+		&i.GroupID,
+	)
+	return i, err
 }
 
 const labSession = `-- name: LabSession :one
@@ -1416,10 +1520,18 @@ func (q *Queries) LockLabColumn(ctx context.Context, arg LockLabColumnParams) (L
 const lockLabSubmission = `-- name: LockLabSubmission :one
 
 SELECT s.id, s.exercise_id, s.member_id, s.rev, m.account_id,
-       (m.status = 'active' AND acc.status <> 'disabled')::boolean AS notify
+       (m.status = 'active' AND acc.status <> 'disabled')::boolean AS notify,
+       -- The bell (M7-T01c): an active member of an active account who
+       -- still sees the lab (a live lab's session group, if any).
+       (m.status = 'active' AND acc.status = 'active' AND NOT EXISTS (
+         SELECT 1 FROM labs l JOIN attendance_sessions x ON x.id = l.session_id AND x.org_id = l.org_id
+         WHERE l.id = s.lab_id AND l.org_id = s.org_id AND x.group_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = x.group_id)))::boolean AS bell,
+       e.title AS exercise_title
 FROM lab_submissions s
 JOIN class_members m ON m.id = s.member_id AND m.org_id = s.org_id
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+JOIN lab_exercises e ON e.id = s.exercise_id AND e.org_id = s.org_id
 WHERE s.id = $1 AND s.lab_id = $2 AND s.org_id = $3
 FOR UPDATE OF s
 `
@@ -1431,12 +1543,14 @@ type LockLabSubmissionParams struct {
 }
 
 type LockLabSubmissionRow struct {
-	ID         uuid.UUID
-	ExerciseID uuid.UUID
-	MemberID   uuid.UUID
-	Rev        int32
-	AccountID  uuid.UUID
-	Notify     bool
+	ID            uuid.UUID
+	ExerciseID    uuid.UUID
+	MemberID      uuid.UUID
+	Rev           int32
+	AccountID     uuid.UUID
+	Notify        bool
+	Bell          bool
+	ExerciseTitle string
 }
 
 // Quick feedback (M4-T05).
@@ -1454,6 +1568,8 @@ func (q *Queries) LockLabSubmission(ctx context.Context, arg LockLabSubmissionPa
 		&i.Rev,
 		&i.AccountID,
 		&i.Notify,
+		&i.Bell,
+		&i.ExerciseTitle,
 	)
 	return i, err
 }
@@ -1893,6 +2009,38 @@ func (q *Queries) SaveContext(ctx context.Context, arg SaveContextParams) (SaveC
 		&i.OwnerStatus,
 	)
 	return i, err
+}
+
+const sessionLabsToTell = `-- name: SessionLabsToTell :many
+SELECT id FROM labs
+WHERE session_id = $1 AND org_id = $2 AND state = 'open' AND opened_notified_at IS NULL
+ORDER BY id
+`
+
+type SessionLabsToTellParams struct {
+	SessionID *uuid.UUID
+	OrgID     uuid.UUID
+}
+
+// A session's open live labs not told yet: its opening shows them.
+func (q *Queries) SessionLabsToTell(ctx context.Context, arg SessionLabsToTellParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, sessionLabsToTell, arg.SessionID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const setLabColumnCategory = `-- name: SetLabColumnCategory :execrows

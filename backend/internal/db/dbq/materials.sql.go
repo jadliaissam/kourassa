@@ -476,6 +476,39 @@ func (q *Queries) MyProgress(ctx context.Context, arg MyProgressParams) ([]MyPro
 	return items, nil
 }
 
+const releaseNotice = `-- name: ReleaseNotice :one
+SELECT n.class_title::text AS class_title, n.section_title::text AS section_title, n.visible::boolean AS visible
+FROM app_release_notice($1::uuid, $2::uuid, $3::uuid, $4::timestamptz) AS n (class_title, section_title, visible)
+`
+
+type ReleaseNoticeParams struct {
+	ClassID   uuid.UUID
+	OrgID     uuid.UUID
+	SectionID uuid.UUID
+	Now       time.Time
+}
+
+type ReleaseNoticeRow struct {
+	ClassTitle   string
+	SectionTitle string
+	Visible      bool
+}
+
+// A released section's labels and whether the class's students see it now
+// (its parent too, for a chapter; SECURITY DEFINER, migration 00083): the
+// content.released notification (M7-T01c).
+func (q *Queries) ReleaseNotice(ctx context.Context, arg ReleaseNoticeParams) (ReleaseNoticeRow, error) {
+	row := q.db.QueryRow(ctx, releaseNotice,
+		arg.ClassID,
+		arg.OrgID,
+		arg.SectionID,
+		arg.Now,
+	)
+	var i ReleaseNoticeRow
+	err := row.Scan(&i.ClassTitle, &i.SectionTitle, &i.Visible)
+	return i, err
+}
+
 const sectionReleaseClasses = `-- name: SectionReleaseClasses :many
 SELECT d.class_id::uuid AS class_id, d.class_title::text AS class_title, d.org_name::text AS org_name
 FROM app_section_release_classes($1::uuid, $2::uuid) AS d (class_id, class_title, org_name)

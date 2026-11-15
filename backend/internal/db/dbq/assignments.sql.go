@@ -76,21 +76,28 @@ func (q *Queries) AssignmentCell(ctx context.Context, arg AssignmentCellParams) 
 
 const assignmentExtensionMember = `-- name: AssignmentExtensionMember :one
 
-SELECT m.account_id, (acc.status <> 'disabled')::boolean AS notify
+SELECT m.account_id, (acc.status <> 'disabled')::boolean AS notify,
+       -- The bell (M7-T01c): an active account that sees the assignment now
+       -- (open, past its opening date).
+       (acc.status = 'active' AND EXISTS (
+         SELECT 1 FROM assignments s WHERE s.assessment_id = $1 AND s.org_id = $2 AND s.state = 'open'
+           AND (s.opens_at IS NULL OR s.opens_at <= now())))::boolean AS bell
 FROM class_members m
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
-WHERE m.id = $1 AND m.class_id = $2 AND m.org_id = $3 AND m.status = 'active'
+WHERE m.id = $3 AND m.class_id = $4 AND m.org_id = $2 AND m.status = 'active'
 `
 
 type AssignmentExtensionMemberParams struct {
-	MemberID uuid.UUID
-	ClassID  uuid.UUID
-	OrgID    uuid.UUID
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+	MemberID     uuid.UUID
+	ClassID      uuid.UUID
 }
 
 type AssignmentExtensionMemberRow struct {
 	AccountID uuid.UUID
 	Notify    bool
+	Bell      bool
 }
 
 // Per-student extensions (M5-T02c). The class and the assignment are locked
@@ -99,9 +106,14 @@ type AssignmentExtensionMemberRow struct {
 // An active student of the class, with their account and whether they are
 // told (an account not disabled).
 func (q *Queries) AssignmentExtensionMember(ctx context.Context, arg AssignmentExtensionMemberParams) (AssignmentExtensionMemberRow, error) {
-	row := q.db.QueryRow(ctx, assignmentExtensionMember, arg.MemberID, arg.ClassID, arg.OrgID)
+	row := q.db.QueryRow(ctx, assignmentExtensionMember,
+		arg.AssessmentID,
+		arg.OrgID,
+		arg.MemberID,
+		arg.ClassID,
+	)
 	var i AssignmentExtensionMemberRow
-	err := row.Scan(&i.AccountID, &i.Notify)
+	err := row.Scan(&i.AccountID, &i.Notify, &i.Bell)
 	return i, err
 }
 

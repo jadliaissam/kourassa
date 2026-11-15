@@ -25,6 +25,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/notify"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 )
 
@@ -242,7 +243,15 @@ func (s *Service) set(w http.ResponseWriter, r *http.Request, a auth.Actor, tx p
 	// will not).
 	was, is := released(before, now), released(after, now)
 	if is && (!was || before.ReleasedAt == nil) {
+		told, err := notifyReleased(ctx, q, c.OrgID, c.ID, sid, now, a.AccountID)
+		if err != nil {
+			return err
+		}
 		if _, err := realtime.Emit(ctx, tx, classes.ClassTopic(c.ID), ContentReleased, map[string]any{"section": sid}); err != nil {
+			return err
+		}
+		// The bells after the class: topic (sorted order).
+		if err := notify.Tell(ctx, q, told, notify.ContentReleased); err != nil {
 			return err
 		}
 	} else if was && !is {
@@ -251,6 +260,23 @@ func (s *Service) set(w http.ResponseWriter, r *http.Request, a auth.Actor, tx p
 		}
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]Release{"release": after})
+}
+
+// notifyReleased writes the content.released notification of one release
+// (M7-T01c): one per release action, for the section or chapter released,
+// when the class's students see it now (a chapter whose section is hidden
+// is not seen: its section's release tells them later, once, for the whole
+// section). Every active student of the class, never by (uuid.Nil: the
+// sweeper). It returns the recipients for notify.Tell, emitted last.
+func notifyReleased(ctx context.Context, q *dbq.Queries, org, class, section uuid.UUID, now time.Time, by uuid.UUID) ([]uuid.UUID, error) {
+	x, err := q.ReleaseNotice(ctx, dbq.ReleaseNoticeParams{ClassID: class, OrgID: org, SectionID: section, Now: now})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	} else if err != nil || !x.Visible {
+		return nil, err
+	}
+	return notify.ClassStudents(ctx, q, org, class, nil, notify.ContentReleased,
+		map[string]any{"class": class, "class_title": x.ClassTitle, "section": section, "section_title": x.SectionTitle}, by)
 }
 
 // ReleaseDue is the sweeper's task: every scheduled release whose date
@@ -272,12 +298,19 @@ func (s *Service) ReleaseDue(ctx context.Context) error {
 			if err != nil || n == 0 {
 				return err
 			}
+			q := dbq.New(tx)
 			// Audited when it happens (M3-T19d); the scheduling was, by the professor.
-			if err := audit.OrgSystem(ctx, dbq.New(tx), d.OrgID, "class.material_released", "class", d.ClassID, map[string]any{"section": d.SectionID}); err != nil {
+			if err := audit.OrgSystem(ctx, q, d.OrgID, "class.material_released", "class", d.ClassID, map[string]any{"section": d.SectionID}); err != nil {
 				return err
 			}
-			_, err = realtime.Emit(ctx, tx, classes.ClassTopic(d.ClassID), ContentReleased, map[string]any{"section": d.SectionID})
-			return err
+			told, err := notifyReleased(ctx, q, d.OrgID, d.ClassID, d.SectionID, now, uuid.Nil)
+			if err != nil {
+				return err
+			}
+			if _, err := realtime.Emit(ctx, tx, classes.ClassTopic(d.ClassID), ContentReleased, map[string]any{"section": d.SectionID}); err != nil {
+				return err
+			}
+			return notify.Tell(ctx, q, told, notify.ContentReleased)
 		})
 		if err != nil {
 			slog.ErrorContext(ctx, "materials: release failed", "class", d.ClassID, "section", d.SectionID, "err", err)

@@ -183,3 +183,24 @@ FROM app_quizzes_of_inactive_owners(@now::timestamptz, @lim::integer) AS d (id, 
 UPDATE assessments SET review_mode = @review_mode, show_rubric = @show_rubric
 WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND kind = 'quiz'
   AND (review_mode <> @review_mode OR show_rubric <> @show_rubric);
+
+-- A quiz's labels for its notifications (M7-T01c): its title and its
+-- class's.
+-- name: QuizNotice :one
+SELECT a.title, c.title AS class_title
+FROM assessments a
+JOIN classes c ON c.id = a.class_id AND c.org_id = @org_id
+WHERE a.id = @id AND a.org_id = @org_id;
+
+-- A member's extension of a quiz before a change (M7-T01c: only a new
+-- length notifies); no row without one.
+-- name: QuizExtensionOf :one
+SELECT extension_s FROM assessment_extensions WHERE assessment_id = @assessment_id AND member_id = @member_id AND org_id = @org_id;
+
+-- The account an extension tells (M7-T01c): an active student of the class
+-- whose account is active; no row otherwise.
+-- name: QuizExtensionAccount :one
+SELECT m.account_id
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id AND acc.status = 'active'
+WHERE m.id = @member_id AND m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active';

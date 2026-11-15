@@ -8,12 +8,14 @@
 package attendance
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/http"
+	"slices"
 	"time"
 	// The Ramadan shifts are the build's, in tests too (cmd/kourassa embeds it as well).
 	_ "time/tzdata"
@@ -31,6 +33,8 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/labs"
+	"github.com/jadliaissam/kourassa/backend/internal/notify"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 )
 
@@ -509,6 +513,12 @@ func (s *Service) open(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	if err := audit.Org(ctx, q, a, c.OrgID, "attendance.session_opened", "class", c.ID, map[string]any{"session": x.ID}); err != nil {
 		return err
 	}
+	// Its open live labs show now: their students (the session's group) are
+	// told, once each (M7-T01c).
+	told, err := s.tellLabs(ctx, q, x, a.AccountID)
+	if err != nil {
+		return err
+	}
 	v, err := view(ctx, q, x)
 	if err != nil {
 		return err
@@ -516,7 +526,32 @@ func (s *Service) open(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	if err := emit(ctx, tx, x); err != nil {
 		return err
 	}
+	// Last: the bells, after the class: topic; one Tell over every lab's
+	// students, so the user: topics are taken once, in sorted order.
+	if err := notify.Tell(ctx, q, told, notify.LabOpened); err != nil {
+		return err
+	}
 	return httpx.JSON(w, http.StatusOK, map[string]Session{"session": v})
+}
+
+// tellLabs writes the lab.opened notifications of the session's open live
+// labs not told yet (labs.NotifyOpened) and returns every recipient once,
+// sorted, for one notify.Tell.
+func (s *Service) tellLabs(ctx context.Context, q *dbq.Queries, x dbq.AttendanceSession, by uuid.UUID) ([]uuid.UUID, error) {
+	ids, err := q.SessionLabsToTell(ctx, dbq.SessionLabsToTellParams{SessionID: &x.ID, OrgID: x.OrgID})
+	if err != nil {
+		return nil, err
+	}
+	var all []uuid.UUID
+	for _, id := range ids {
+		told, err := labs.NotifyOpened(ctx, q, x.OrgID, id, s.now(), by)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, told...)
+	}
+	slices.SortFunc(all, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	return slices.Compact(all), nil
 }
 
 // closeSession closes an open session, writes the absent records and

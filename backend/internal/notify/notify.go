@@ -42,6 +42,33 @@ const (
 	// request. {class, class_title}.
 	JoinApproved = "join.approved"
 	JoinRejected = "join.rejected"
+
+	// The student activity kinds (M7-T01c). Each goes to the active students
+	// (active accounts) who see the thing, never the actor.
+	//
+	// QuizOpened: a quiz's window opened (once per publication).
+	// {class, class_title, quiz, quiz_title}.
+	QuizOpened = "quiz.opened"
+	// LabOpened: a lab became visible to the class (a live lab's group
+	// only), once. {class, class_title, lab, lab_title}.
+	LabOpened = "lab.opened"
+	// ContentReleased: a section or chapter became visible (one per release
+	// action). {class, class_title, section, section_title}.
+	ContentReleased = "content.released"
+	// QuizExtension: the student's extra time on a quiz was set or changed.
+	// {class, class_title, quiz, quiz_title, minutes}.
+	QuizExtension = "quiz.extension"
+	// AssignmentExtension: the student's extension of an assignment was
+	// granted or moved. {class, class_title, assignment, assignment_title,
+	// until}.
+	AssignmentExtension = "assignment.extension"
+	// LabExtension: a lab was reopened for the student, or the reopen moved.
+	// {class, class_title, lab, lab_title, until}.
+	LabExtension = "lab.extension"
+	// LabFeedback: the professor marked the student's answer (never the
+	// comment nor the mark). {class, class_title, lab, lab_title, exercise,
+	// exercise_title}.
+	LabFeedback = "lab.feedback"
 )
 
 const (
