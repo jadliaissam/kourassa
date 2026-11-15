@@ -27,6 +27,8 @@ test.each([
   ['lab.feedback', { lab: 'l1', lab_title: 'TP 2', exercise: 'e1', exercise_title: 'Ex 1' }, 'Nouveau retour sur le TP « TP 2 » en L3 Info', 'ملاحظة جديدة على العمل التطبيقي «TP 2» في L3 Info', labPage],
   ['content.released', { section: 's1', section_title: 'Chapitre 3' }, 'Nouveau contenu « Chapitre 3 » en L3 Info', 'محتوى جديد «Chapitre 3» في L3 Info', classPage],
   ['assignment.extension', { assignment: 'a1', assignment_title: 'Devoir 1', until: '2026-11-20T10:00:00Z' }, 'Délai prolongé pour le devoir « Devoir 1 » en L3 Info', 'تمديد أجل الواجب «Devoir 1» في L3 Info', classPage],
+  // M7-T02b: the class page at its announcements.
+  ['announcement.published', { announcement: 'a1', announcement_title: 'Partiel reporté' }, 'Nouvelle annonce « Partiel reporté » en L3 Info', 'إعلان جديد «Partiel reporté» في L3 Info', { ...classPage, hash: 'announcements' }],
 ])('%s: sentence, link', (kind, payload, fr, ar, target) => {
   const x = n(kind, payload)
   const shown = shownOf(x, STUDENT)
