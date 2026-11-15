@@ -346,10 +346,18 @@ LIMIT 2000;
 -- not a removed or pending member, nor a deleted student's "former" one).
 -- name: LockLabSubmission :one
 SELECT s.id, s.exercise_id, s.member_id, s.rev, m.account_id,
-       (m.status = 'active' AND acc.status <> 'disabled')::boolean AS notify
+       (m.status = 'active' AND acc.status <> 'disabled')::boolean AS notify,
+       -- The bell (M7-T01c): an active member of an active account who
+       -- still sees the lab (a live lab's session group, if any).
+       (m.status = 'active' AND acc.status = 'active' AND NOT EXISTS (
+         SELECT 1 FROM labs l JOIN attendance_sessions x ON x.id = l.session_id AND x.org_id = l.org_id
+         WHERE l.id = s.lab_id AND l.org_id = s.org_id AND x.group_id IS NOT NULL
+           AND NOT EXISTS (SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = x.group_id)))::boolean AS bell,
+       e.title AS exercise_title
 FROM lab_submissions s
 JOIN class_members m ON m.id = s.member_id AND m.org_id = s.org_id
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+JOIN lab_exercises e ON e.id = s.exercise_id AND e.org_id = s.org_id
 WHERE s.id = @id AND s.lab_id = @lab_id AND s.org_id = @org_id
 FOR UPDATE OF s;
 
@@ -372,7 +380,11 @@ DELETE FROM lab_feedback WHERE submission_id = @submission_id AND org_id = @org_
 -- sees the lab), with their account and whether they are told (an account
 -- not disabled).
 -- name: LabExtensionMember :one
-SELECT m.account_id, (acc.status <> 'disabled')::boolean AS notify
+SELECT m.account_id, (acc.status <> 'disabled')::boolean AS notify,
+       -- The bell (M7-T01c): an active account that sees the lab now (a
+       -- normal lab past its opening, a live lab whose session opened).
+       (acc.status = 'active' AND ((l.kind = 'normal' AND (l.opens_at IS NULL OR l.opens_at <= now()))
+         OR (l.kind = 'live' AND s.status <> 'planned')))::boolean AS bell
 FROM labs l
 JOIN class_members m ON m.id = @member_id AND m.class_id = l.class_id AND m.org_id = l.org_id AND m.status = 'active'
 JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
@@ -502,3 +514,36 @@ INSERT INTO lab_files (lab_id, file_id, org_id, class_id, created_at)
 SELECT (@dst::uuid[])[m.k], lf.file_id, @org_id, @class_id, lf.created_at
 FROM unnest(@src::uuid[]) WITH ORDINALITY AS m (src, k)
 JOIN lab_files lf ON lf.lab_id = m.src AND lf.org_id = @org_id;
+
+-- The lab's "lab.opened" notification, once (M7-T01c): claimed when its
+-- students first see the open lab (a normal lab past its opening date or
+-- with none, a live lab whose session opened). Returns whether this call
+-- claimed it.
+-- name: ClaimLabOpening :execrows
+UPDATE labs l SET opened_notified_at = @now::timestamptz
+WHERE l.id = @id AND l.org_id = @org_id AND l.state = 'open' AND l.opened_notified_at IS NULL
+  AND ((l.kind = 'normal' AND (l.opens_at IS NULL OR l.opens_at <= @now::timestamptz))
+    OR (l.kind = 'live' AND EXISTS (
+      SELECT 1 FROM attendance_sessions s WHERE s.id = l.session_id AND s.org_id = @org_id AND s.status <> 'planned')));
+
+-- A lab's labels and audience for its notifications: its class's title and,
+-- for a live lab whose session has a group, that group.
+-- name: LabNotice :one
+SELECT l.class_id, l.title, c.title AS class_title, s.group_id
+FROM labs l
+JOIN classes c ON c.id = l.class_id AND c.org_id = @org_id
+LEFT JOIN attendance_sessions s ON s.id = l.session_id AND s.org_id = @org_id
+WHERE l.id = @id AND l.org_id = @org_id;
+
+-- The sweeper's batch of normal labs whose opening date came (SECURITY
+-- DEFINER, migration 00083).
+-- name: DueLabOpenings :many
+-- scope-exempt: the sweeper's lookup across orgs (a definer returning ids only).
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id, d.class_id::uuid AS class_id
+FROM app_due_lab_openings(@now::timestamptz, @lim::integer) AS d (id, org_id, class_id);
+
+-- A session's open live labs not told yet: its opening shows them.
+-- name: SessionLabsToTell :many
+SELECT id FROM labs
+WHERE session_id = @session_id AND org_id = @org_id AND state = 'open' AND opened_notified_at IS NULL
+ORDER BY id;

@@ -536,19 +536,20 @@ type Job struct {
 }
 
 type Lab struct {
-	ID        uuid.UUID
-	OrgID     uuid.UUID
-	ClassID   uuid.UUID
-	Kind      string
-	Title     string
-	BodyMd    string
-	SessionID *uuid.UUID
-	OpensAt   *time.Time
-	ClosesAt  *time.Time
-	State     string
-	CreatedAt time.Time
-	UpdatedAt time.Time
-	ClosedAt  *time.Time
+	ID               uuid.UUID
+	OrgID            uuid.UUID
+	ClassID          uuid.UUID
+	Kind             string
+	Title            string
+	BodyMd           string
+	SessionID        *uuid.UUID
+	OpensAt          *time.Time
+	ClosesAt         *time.Time
+	State            string
+	CreatedAt        time.Time
+	UpdatedAt        time.Time
+	ClosedAt         *time.Time
+	OpenedNotifiedAt *time.Time
 }
 
 type LabExercise struct {

@@ -21,6 +21,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/notify"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 )
 
@@ -82,7 +83,8 @@ func (s *Service) setExtension(w http.ResponseWriter, r *http.Request, a auth.Ac
 	var (
 		until   *time.Time
 		account uuid.UUID
-		notify  bool
+		tell    bool
+		told    []uuid.UUID
 	)
 	if remove {
 		if !exists {
@@ -94,13 +96,13 @@ func (s *Service) setExtension(w http.ResponseWriter, r *http.Request, a auth.Ac
 		if err := audit.Org(ctx, q, a, c.OrgID, "assignment.extension_removed", "assessment", col.ID, map[string]any{"member": mid}); err != nil {
 			return err
 		}
-		account, notify = cur.AccountID, cur.Notify
+		account, tell = cur.AccountID, cur.Notify
 	} else {
 		t, err := s.extensionUntil(r, q, c.OrgID, col.ClosesAt, in.Until)
 		if err != nil {
 			return err
 		}
-		m, err := q.AssignmentExtensionMember(ctx, dbq.AssignmentExtensionMemberParams{MemberID: mid, ClassID: c.ID, OrgID: c.OrgID})
+		m, err := q.AssignmentExtensionMember(ctx, dbq.AssignmentExtensionMemberParams{AssessmentID: col.ID, MemberID: mid, ClassID: c.ID, OrgID: c.OrgID})
 		if err != nil {
 			return noRows(err)
 		}
@@ -113,15 +115,27 @@ func (s *Service) setExtension(w http.ResponseWriter, r *http.Request, a auth.Ac
 		if err := audit.Org(ctx, q, a, c.OrgID, "assignment.extension_granted", "assessment", col.ID, map[string]any{"member": mid, "until": t.UTC().Format(time.RFC3339)}); err != nil {
 			return err
 		}
-		until, account, notify = &t, m.AccountID, m.Notify
+		until, account, tell = &t, m.AccountID, m.Notify
+		// The student's bell (M7-T01c): granted or moved, on an assignment
+		// they see, for an active account. A removal notifies nothing.
+		if m.Bell {
+			if told, err = notify.Account(ctx, q, c.OrgID, &c.ID, account, notify.AssignmentExtension, map[string]any{"class": c.ID, "class_title": c.Title,
+				"assignment": col.ID, "assignment_title": col.Title, "until": t.UTC().Format(time.RFC3339)}, a.AccountID); err != nil {
+				return err
+			}
+		}
 	}
 	// The student is told once, by a stored event (last: the topic stays
 	// locked until the commit), only when active with an account not
 	// disabled; their page reads the assignments again.
-	if notify {
+	// The bell's event after it, on the same one topic.
+	if tell {
 		if err := realtime.EmitEach(ctx, q, []string{realtime.UserTopic(account)}, ExtensionEvent, ExtensionNotice{ClassID: c.ID, AssignmentID: col.ID, Until: until}); err != nil {
 			return err
 		}
+	}
+	if err := notify.Tell(ctx, q, told, notify.AssignmentExtension); err != nil {
+		return err
 	}
 	if until == nil {
 		return extensionAnswer(w, nil)

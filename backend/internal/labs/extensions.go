@@ -23,6 +23,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/notify"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 )
 
@@ -97,7 +98,8 @@ func (s *Service) setExtension(w http.ResponseWriter, r *http.Request, a auth.Ac
 	var (
 		until   *time.Time
 		account uuid.UUID
-		notify  bool
+		tell    bool
+		told    []uuid.UUID
 	)
 	if remove {
 		if !exists {
@@ -109,7 +111,7 @@ func (s *Service) setExtension(w http.ResponseWriter, r *http.Request, a auth.Ac
 		if err := audit.Org(ctx, q, a, c.OrgID, "lab.extension_removed", "lab", x.ID, map[string]any{"member": mid}); err != nil {
 			return err
 		}
-		account, notify = cur.AccountID, cur.Notify
+		account, tell = cur.AccountID, cur.Notify
 	} else {
 		t, err := s.extensionUntil(r, q, c.OrgID, in.Until)
 		if err != nil {
@@ -130,15 +132,27 @@ func (s *Service) setExtension(w http.ResponseWriter, r *http.Request, a auth.Ac
 		if err := audit.Org(ctx, q, a, c.OrgID, "lab.extension_granted", "lab", x.ID, map[string]any{"member": mid, "until": t.UTC().Format(time.RFC3339)}); err != nil {
 			return err
 		}
-		until, account, notify = &t, m.AccountID, m.Notify
+		until, account, tell = &t, m.AccountID, m.Notify
+		// The student's bell (M7-T01c): granted or moved, on a lab they see
+		// now, for an active account. A removal notifies nothing.
+		if m.Bell {
+			if told, err = notify.Account(ctx, q, c.OrgID, &c.ID, account, notify.LabExtension, map[string]any{"class": c.ID, "class_title": c.Title,
+				"lab": x.ID, "lab_title": x.Title, "until": t.UTC().Format(time.RFC3339)}, a.AccountID); err != nil {
+				return err
+			}
+		}
 	}
 	// The student is told once, by a stored event (last: the topic stays
 	// locked until the commit), only when active with an account not
 	// disabled; their page reads the lab again.
-	if notify {
+	// The bell's event after it, on the same one topic.
+	if tell {
 		if err := realtime.EmitEach(ctx, q, []string{realtime.UserTopic(account)}, ExtensionEvent, ExtensionNotice{ClassID: c.ID, LabID: x.ID, Until: until}); err != nil {
 			return err
 		}
+	}
+	if err := notify.Tell(ctx, q, told, notify.LabExtension); err != nil {
+		return err
 	}
 	push := ExtensionPush{LabID: x.ID, MemberID: mid, Until: until}
 	afterCommit(ctx, func() { s.publish(x.ID, ExtensionSet, push) })

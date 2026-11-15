@@ -111,3 +111,10 @@ WHERE s.course_id = @course_id AND s.owner_id = @owner_id
   AND app_section_visible(@class_id::uuid, @org_id::uuid, s.id, @now::timestamptz)
 ORDER BY COALESCE(ps.position, s.position), COALESCE(ps.id, s.id), s.depth, s.position, s.id, i.position, i.id
 LIMIT 20000;
+
+-- A released section's labels and whether the class's students see it now
+-- (its parent too, for a chapter; SECURITY DEFINER, migration 00083): the
+-- content.released notification (M7-T01c).
+-- name: ReleaseNotice :one
+SELECT n.class_title::text AS class_title, n.section_title::text AS section_title, n.visible::boolean AS visible
+FROM app_release_notice(@class_id::uuid, @org_id::uuid, @section_id::uuid, @now::timestamptz) AS n (class_title, section_title, visible);

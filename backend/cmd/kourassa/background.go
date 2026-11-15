@@ -105,6 +105,8 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 		{Name: "materials.release_due", Interval: materials.ReleaseEvery, Run: mat.ReleaseDue},
 		// Normal labs close at their due date (M4-T02a).
 		{Name: "labs.close_due", Interval: labs.CloseEvery, Run: lab.CloseDue},
+		// Normal labs whose opening date came: their students are told once (M7-T01c).
+		{Name: "labs.announce_openings", Interval: labs.AnnounceOpeningsEvery, Run: lab.AnnounceOpenings},
 		// Org files nothing points to after a day go, objects included (M3-T19e).
 		{Name: "files.clean_unreferenced", Interval: files.CleanEvery, Run: fsvc.CleanUnreferenced},
 		// Course files nothing uses after a day (an image never saved) go (Round 102).

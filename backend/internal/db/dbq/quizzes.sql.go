@@ -576,6 +576,47 @@ func (q *Queries) LockQuiz(ctx context.Context, arg LockQuizParams) (uuid.UUID, 
 	return id, err
 }
 
+const quizExtensionAccount = `-- name: QuizExtensionAccount :one
+SELECT m.account_id
+FROM class_members m
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id AND acc.status = 'active'
+WHERE m.id = $1 AND m.class_id = $2 AND m.org_id = $3 AND m.status = 'active'
+`
+
+type QuizExtensionAccountParams struct {
+	MemberID uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+}
+
+// The account an extension tells (M7-T01c): an active student of the class
+// whose account is active; no row otherwise.
+func (q *Queries) QuizExtensionAccount(ctx context.Context, arg QuizExtensionAccountParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, quizExtensionAccount, arg.MemberID, arg.ClassID, arg.OrgID)
+	var account_id uuid.UUID
+	err := row.Scan(&account_id)
+	return account_id, err
+}
+
+const quizExtensionOf = `-- name: QuizExtensionOf :one
+SELECT extension_s FROM assessment_extensions WHERE assessment_id = $1 AND member_id = $2 AND org_id = $3
+`
+
+type QuizExtensionOfParams struct {
+	AssessmentID uuid.UUID
+	MemberID     uuid.UUID
+	OrgID        uuid.UUID
+}
+
+// A member's extension of a quiz before a change (M7-T01c: only a new
+// length notifies); no row without one.
+func (q *Queries) QuizExtensionOf(ctx context.Context, arg QuizExtensionOfParams) (int32, error) {
+	row := q.db.QueryRow(ctx, quizExtensionOf, arg.AssessmentID, arg.MemberID, arg.OrgID)
+	var extension_s int32
+	err := row.Scan(&extension_s)
+	return extension_s, err
+}
+
 const quizItemIDs = `-- name: QuizItemIDs :many
 SELECT question_id FROM assessment_items WHERE assessment_id = $1 AND org_id = $2
 `
@@ -604,6 +645,32 @@ func (q *Queries) QuizItemIDs(ctx context.Context, arg QuizItemIDsParams) ([]uui
 		return nil, err
 	}
 	return items, nil
+}
+
+const quizNotice = `-- name: QuizNotice :one
+SELECT a.title, c.title AS class_title
+FROM assessments a
+JOIN classes c ON c.id = a.class_id AND c.org_id = $1
+WHERE a.id = $2 AND a.org_id = $1
+`
+
+type QuizNoticeParams struct {
+	OrgID uuid.UUID
+	ID    uuid.UUID
+}
+
+type QuizNoticeRow struct {
+	Title      string
+	ClassTitle string
+}
+
+// A quiz's labels for its notifications (M7-T01c): its title and its
+// class's.
+func (q *Queries) QuizNotice(ctx context.Context, arg QuizNoticeParams) (QuizNoticeRow, error) {
+	row := q.db.QueryRow(ctx, quizNotice, arg.OrgID, arg.ID)
+	var i QuizNoticeRow
+	err := row.Scan(&i.Title, &i.ClassTitle)
+	return i, err
 }
 
 const quizzesOfInactiveOwners = `-- name: QuizzesOfInactiveOwners :many

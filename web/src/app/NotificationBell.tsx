@@ -186,8 +186,8 @@ export function NotificationBell({ testId, account }: { testId: string; account:
                 {items.map((n) => {
                   const shown = describe(n, account)
                   const title = str(n.payload.class_title)
-                  // The class title is isolated (FSI … PDI): a Latin title stays whole in an Arabic sentence.
-                  const sentence = t(shown.key, { class: `⁨${title}⁩` })
+                  // The class and item titles are isolated (FSI … PDI): a Latin title stays whole in an Arabic sentence.
+                  const sentence = t(shown.key, { class: `⁨${title}⁩`, item: `⁨${shown.item}⁩` })
                   const unreadItem = !n.read_at
                   return (
                     <li key={n.id} data-testid={`${testId}-item-${n.id}-row`}>

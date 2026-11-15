@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/jadliaissam/kourassa/backend/internal/audit"
@@ -75,7 +76,7 @@ func (s *Service) closeInactive(ctx context.Context, d dbq.QuizzesOfInactiveOwne
 		if err := audit.OrgSystem(ctx, q, x.OrgID, "quiz.close", "assessment", x.ID, map[string]any{"reason": "owner_inactive", "attempts": len(moved)}); err != nil {
 			return err
 		}
-		if err := announce(ctx, q, x.OrgID, x.ClassID, x.ID, "closed", now); err != nil {
+		if err := announce(ctx, q, x.OrgID, x.ClassID, x.ID, "closed", now, uuid.Nil); err != nil {
 			return err
 		}
 		if err := tellStudents(ctx, q, moved); err != nil {

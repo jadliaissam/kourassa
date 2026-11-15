@@ -29,6 +29,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/grading"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/notify"
 )
 
 // Bounds of a class's quizzes.
@@ -752,7 +753,10 @@ func (s *Service) transition(action string) handler {
 		if err := audit.Org(ctx, q, a, c.OrgID, "quiz."+action, "assessment", qid, nil); err != nil {
 			return err
 		}
-		// The badges (M3-T10), last: published already open, closed by hand, back to draft.
+		// The badges (M3-T10), last: published already open, closed by hand,
+		// back to draft. An opening notifies the students (M7-T01c); it
+		// comes only with a publish, which moves no attempt (moved is
+		// empty), so tellStudents after it takes no user: topic out of order.
 		news := ""
 		switch {
 		case action == "publish" && x.OpensAt != nil && !now.Before(*x.OpensAt):
@@ -763,7 +767,7 @@ func (s *Service) transition(action string) handler {
 			news = "none"
 		}
 		if news != "" {
-			if err := announce(ctx, q, c.OrgID, c.ID, qid, news, now); err != nil {
+			if err := announce(ctx, q, c.OrgID, c.ID, qid, news, now, a.AccountID); err != nil {
 				return err
 			}
 		}
@@ -861,6 +865,11 @@ func (s *Service) setExtension(w http.ResponseWriter, r *http.Request, a auth.Ac
 			return err
 		}
 	}
+	// The length before this change: only a new one notifies (M7-T01c).
+	prev, err := q.QuizExtensionOf(ctx, dbq.QuizExtensionOfParams{AssessmentID: qid, MemberID: mid, OrgID: c.OrgID})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
 	if in.Minutes == 0 {
 		if n, err := q.DeleteQuizExtension(ctx, dbq.DeleteQuizExtensionParams{AssessmentID: qid, OrgID: c.OrgID, MemberID: mid}); err != nil {
 			return err
@@ -891,7 +900,27 @@ func (s *Service) setExtension(w http.ResponseWriter, r *http.Request, a auth.Ac
 	if err := audit.Org(ctx, q, a, c.OrgID, "quiz.extension_set", "assessment", qid, map[string]any{"member": mid, "minutes": in.Minutes}); err != nil {
 		return err
 	}
+	// The student's bell (M7-T01c): an extension granted or changed on a
+	// quiz they see (published), when they are an active student of an
+	// active account. A removal notifies nothing.
+	var told []uuid.UUID
+	if in.Minutes > 0 && in.Minutes*60 != prev && x.State != Draft {
+		acc, err := q.QuizExtensionAccount(ctx, dbq.QuizExtensionAccountParams{MemberID: mid, ClassID: c.ID, OrgID: c.OrgID})
+		if err == nil {
+			if told, err = notify.Account(ctx, q, c.OrgID, &c.ID, acc, notify.QuizExtension,
+				map[string]any{"class": c.ID, "class_title": c.Title, "quiz": qid, "quiz_title": x.Title, "minutes": in.Minutes}, a.AccountID); err != nil {
+				return err
+			}
+		} else if !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+	}
+	// Last: attempt.updated, then the bell, both on this one student's
+	// user: topic (a single topic: no order to keep).
 	if err := tellStudents(ctx, q, moved); err != nil {
+		return err
+	}
+	if err := notify.Tell(ctx, q, told, notify.QuizExtension); err != nil {
 		return err
 	}
 	minutes := in.Minutes

@@ -27,6 +27,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/notify"
 )
 
 const (
@@ -502,12 +503,24 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		if err := audit.Org(ctx, q, a, c.OrgID, "lab.updated", "lab", x.ID, map[string]any{"changed": changed}); err != nil {
 			return err
 		}
+		// An open lab whose opening date moved into the past: its students
+		// see it now and are told, once (M7-T01c).
+		var told []uuid.UUID
+		if x.State == Open && slices.Contains(changed, "dates") {
+			if told, err = NotifyOpened(ctx, q, c.OrgID, x.ID, s.now(), a.AccountID); err != nil {
+				return err
+			}
+		}
 		// An open lab's dates moved: the students' "TP en cours" badge
 		// (M4-T09b) is read again, as for a quiz whose close moved.
 		if x.State == Open && slices.Contains(changed, "dates") {
 			if err := announce(ctx, q, c.ID, x.ID, Open); err != nil {
 				return err
 			}
+		}
+		// Last: the bells, after the class: topic (sorted order).
+		if err := notify.Tell(ctx, q, told, notify.LabOpened); err != nil {
+			return err
 		}
 	}
 	return s.answer(w, r, q, c, x.ID, http.StatusOK)
@@ -551,7 +564,21 @@ func (s *Service) transition(to string) handler {
 			if err := audit.Org(ctx, q, a, c.OrgID, action, "lab", x.ID, nil); err != nil {
 				return err
 			}
+			// Opened: its students are told when they see it now (a normal
+			// lab past its opening date or with none, a live lab whose
+			// session is open; otherwise later, by the sweeper or the
+			// session's opening), once (M7-T01c).
+			var told []uuid.UUID
+			if to == Open {
+				if told, err = NotifyOpened(ctx, q, c.OrgID, x.ID, s.now(), a.AccountID); err != nil {
+					return err
+				}
+			}
+			// Last: the class: topic, then the bells' user: topics.
 			if err := announce(ctx, q, c.ID, x.ID, to); err != nil {
+				return err
+			}
+			if err := notify.Tell(ctx, q, told, notify.LabOpened); err != nil {
 				return err
 			}
 			afterCommit(ctx, func() { s.publish(x.ID, StateChanged, State{LabID: x.ID, State: to}) })

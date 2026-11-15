@@ -26,6 +26,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/notify"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 )
 
@@ -167,7 +168,8 @@ func (s *Service) setFeedback(w http.ResponseWriter, r *http.Request, a auth.Act
 		return err
 	}
 	ctx := r.Context()
-	if _, err := q.GetLab(ctx, dbq.GetLabParams{ID: lid, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+	lab, err := q.GetLab(ctx, dbq.GetLabParams{ID: lid, ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
 		return noRows(err)
 	}
 	sub, err := q.LockLabSubmission(ctx, dbq.LockLabSubmissionParams{ID: sid, LabID: lid, OrgID: c.OrgID})
@@ -206,6 +208,18 @@ func (s *Service) setFeedback(w http.ResponseWriter, r *http.Request, a auth.Act
 		}
 		status = in.Status
 	}
+	// The student's bell (M7-T01c): a mark given or changed (a new status, or
+	// a mark on a newer answer; a comment-only edit tells nothing), for an
+	// active member of an active account who still sees the lab. The lab and
+	// the exercise only: never the comment (free text) nor the mark itself
+	// (an evaluation, like a grade). A removal notifies nothing.
+	var told []uuid.UUID
+	if !remove && sub.Bell && (!exists || cur.Status != in.Status || cur.Rev != in.Rev) {
+		if told, err = notify.Account(ctx, q, c.OrgID, &c.ID, sub.AccountID, notify.LabFeedback, map[string]any{"class": c.ID, "class_title": c.Title,
+			"lab": lid, "lab_title": lab.Title, "exercise": sub.ExerciseID, "exercise_title": sub.ExerciseTitle}, a.AccountID); err != nil {
+			return err
+		}
+	}
 	// The student is told once, by a stored event (last: the topic stays
 	// locked until the commit); only an active member (a removed or pending
 	// one, or a deleted student's "former" member, is not told: the mark is
@@ -215,6 +229,10 @@ func (s *Service) setFeedback(w http.ResponseWriter, r *http.Request, a auth.Act
 		if err := realtime.EmitEach(ctx, q, []string{realtime.UserTopic(sub.AccountID)}, FeedbackEvent, notice); err != nil {
 			return err
 		}
+	}
+	// The bell's event after it, on the same one topic.
+	if err := notify.Tell(ctx, q, told, notify.LabFeedback); err != nil {
+		return err
 	}
 	push := FeedbackPush{LabID: lid, ExerciseID: sub.ExerciseID, MemberID: sub.MemberID, SubmissionID: sid, Status: status, Rev: rev}
 	afterCommit(ctx, func() { s.publish(lid, FeedbackSet, push) })
