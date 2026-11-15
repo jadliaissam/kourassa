@@ -170,15 +170,15 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M5-T03 | Rubrics | done 2026-11-14 (T03a, T03b), deployed (PR #106) |
 | M5-T03a | The professor's rubric library | done 2026-11-14, deployed 2026-11-14 (PR #106) |
 | M5-T03b | A rubric attached to an assignment or an essay/code question (snapshot) | done 2026-11-14, deployed 2026-11-14 (PR #106) |
-| M5-T04 | Speed grading | done locally 2026-11-15 (T04a, T04b, T04c; rule 11; not deployed) |
-| M5-T04a | Rubric grades and feedback (server) | done locally 2026-11-14 (rule 11; not deployed) |
-| M5-T04b | Speed grader: an assignment | done locally 2026-11-14 (rule 11; not deployed) |
-| M5-T04c | Speed grader: a quiz's essay or code question | done locally 2026-11-15 (rule 11; not deployed) |
-| M5-T05 | Student feedback view | done locally 2026-11-15 (rule 11; not deployed) |
-| M5-T06 | Quiz review modes | done locally 2026-11-15 (rule 11; not deployed) |
-| M5-T07 ★ | Release `v1.2` | done locally 2026-11-15 (T07a, T07b); tag waits for the deploy |
-| M5-T07a | Data rights for M5 (export, deletion, purge) | done locally 2026-11-15 (rule 11; not deployed) |
-| M5-T07b ★ | Journey, Lighthouse, release note, tag `v1.2` | done locally 2026-11-15 except the tag (waits for the owner's "deploy" and production checks, `docs/releases/v1.2.md`) |
+| M5-T04 | Speed grading | done 2026-11-15, deployed 2026-11-15 (PR #107) |
+| M5-T04a | Rubric grades and feedback (server) | done 2026-11-14, deployed 2026-11-15 (PR #107) |
+| M5-T04b | Speed grader: an assignment | done 2026-11-14, deployed 2026-11-15 (PR #107) |
+| M5-T04c | Speed grader: a quiz's essay or code question | done 2026-11-15, deployed 2026-11-15 (PR #107) |
+| M5-T05 | Student feedback view | done 2026-11-15, deployed 2026-11-15 (PR #107) |
+| M5-T06 | Quiz review modes | done 2026-11-15, deployed 2026-11-15 (PR #107) |
+| M5-T07 ★ | Release `v1.2` | done 2026-11-15, deployed (PR #107); tag waits for the owner's production checks |
+| M5-T07a | Data rights for M5 (export, deletion, purge) | done 2026-11-15, deployed 2026-11-15 (PR #107) |
+| M5-T07b ★ | Journey, Lighthouse, release note, tag `v1.2` | done 2026-11-15, deployed (PR #107) except the tag (waits for the owner's production checks, `docs/releases/v1.2.md`) |
 ## M4–M13 (post-pilot)
 M6–M13 not started (M4, M5 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
 
@@ -186,7 +186,7 @@ M6–M13 not started (M4, M5 above). Coarse task lists in ROADMAP.md section 4b;
 
 | Milestone | Status |
 |---|---|
-| M5 Open answers + rubrics (`v1.2`) | done locally 2026-11-15; T04–T07 not deployed; tag `v1.2` waits for the owner's "deploy" |
+| M5 Open answers + rubrics (`v1.2`) | done, deployed 2026-11-15 (PR #107); tag `v1.2` waits for the owner's production checks |
 | M6 Teaching assistants | dropped |
 | M7 Notifications, calendar, alerts (`v1.4`) | todo (T01, T02, T05, T06, T07, T08; T03, T04 dropped) |
 | M8 Class chat (`v1.5`) | todo (T01–T06) |

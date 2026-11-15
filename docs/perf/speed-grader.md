@@ -18,7 +18,7 @@ Pages and data (the local test data of M5-T04b/T04c, `docs/plans/M5.md`):
 
 - **No fix needed in this task:** no layout shift worth the name, no missing label, accessibility 100 on every run.
 - **LCP** on the simulated phone is the page's heading (the assignment's grader, the review) or the question's prompt (the essay grader: Markdown, drawn once the queue and the renderer chunk arrive), as on the reader, the quiz and the lab pages (about 4 s there too).
-- **Best practices 96 on the first run of each set** only: the browser asks for `/favicon.ico` once per profile and `vite preview` answers `404`, a console error. Production's nginx serves the SPA's `index.html` for an unknown path (`try_files $uri /index.html`), so no error there. There is no favicon at all; adding one is a product choice, left open.
+- **Best practices 96 on the first run of each set** only: the browser asks for `/favicon.ico` once per profile and `vite preview` answers `404`, a console error. Production's nginx serves the SPA's `index.html` for an unknown path (`try_files $uri /index.html`), so no error there. A favicon (`/favicon.svg`, the letter K) was added after this run at the owner's request (PR #108).
 - **CLS 0.001** on one of three runs of the essay grader: the grading notes' Markdown block (folded `details`) settling below the fold. Negligible (the threshold is 0.1); not changed.
 - **`label-content-name-mismatch`** (not scored): the shell's account button shows the initials ("NB") with the label "Compte de Nadia Benali". Pre-existing, in every page's top bar, not M5's.
 - **SEO 63** is expected: the signed-in app is kept out of search engines.
