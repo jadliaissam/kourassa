@@ -8,6 +8,9 @@ export type QuizState = 'draft' | 'scheduled' | 'open' | 'closed'
 export type ScoringPolicy = 'best' | 'last' | 'average'
 export type Navigation = 'free' | 'sequential'
 export const SCORING_POLICIES: ScoringPolicy[] = ['best', 'last', 'average']
+/** What students see of their attempts once the review is open (M5-T06). */
+export type ReviewMode = 'score' | 'answers' | 'key'
+export const REVIEW_MODES: ReviewMode[] = ['score', 'answers', 'key']
 export const NAVIGATIONS: Navigation[] = ['free', 'sequential']
 /** The badge tone of each state. */
 export const STATE_TONE: Record<QuizState, 'neutral' | 'brand' | 'success' | 'warning'> = { draft: 'neutral', scheduled: 'brand', open: 'success', closed: 'warning' }
@@ -33,6 +36,8 @@ export interface QuizItem {
   excerpt: string
   tags: string[]
   points: number
+  /** An essay or code question with a rubric attached (M5-T06: "Montrer la grille" applies). */
+  has_rubric: boolean
 }
 
 export interface QuizExtension {
@@ -49,6 +54,10 @@ export interface Quiz extends QuizSummary {
   /** How the score is rounded (ROUNDINGS): 0 is two decimals, the default. */
   score_rounding: number
   published_at: string | null
+  /** M5-T06: what students see once the quiz is closed for everyone and its grades are published. */
+  review_mode: ReviewMode
+  /** The rubric's detail of their essay and code answers (M5-T05's setting). */
+  show_rubric: boolean
   items: QuizItem[]
   extensions: QuizExtension[]
 }
@@ -118,6 +127,10 @@ export const transition = async (qc: QueryClient, classId: string, quizId: strin
 export const setExtension = async (qc: QueryClient, classId: string, quizId: string, memberId: string, minutes: number) =>
   stored(qc, classId, (await api.put<{ quiz: Quiz }>(`${one(classId, quizId)}/extensions/${encodeURIComponent(memberId)}`, { minutes })).quiz)
 
+/** PUT …/{qid}/review (M5-T06): the review mode and "Montrer la grille", in any state. */
+export const setReview = async (qc: QueryClient, classId: string, quizId: string, body: { review_mode?: ReviewMode; show_rubric?: boolean }) =>
+  stored(qc, classId, (await api.put<{ quiz: Quiz }>(`${one(classId, quizId)}/review`, body)).quiz)
+
 export async function deleteQuiz(qc: QueryClient, classId: string, quizId: string) {
   await api.delete(one(classId, quizId))
   qc.removeQueries({ queryKey: quizKey(classId, quizId) })
@@ -163,6 +176,7 @@ export const QUIZ_ERRORS: Partial<Record<string, MessageKey>> = {
   already_published: 'quizzes.error.locked',
   not_open: 'quizzes.error.locked',
   invalid_extension: 'quizzes.error.extension',
+  invalid_review_mode: 'quizzes.error.reviewMode',
   not_found: 'quizzes.error.gone',
   class_read_only: 'class.error.readOnly',
 }

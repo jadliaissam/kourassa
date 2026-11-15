@@ -6,6 +6,7 @@ import { api } from '../api/client'
 import type { MessageKey } from '../i18n/messages'
 import { events } from '../realtime/registry'
 import { myClassesKey } from './student-classes-api'
+import type { GradeFeedback } from './student-grades-api'
 
 export interface MyQuiz {
   id: string
@@ -171,6 +172,8 @@ export interface QuizResult {
   scale: number
   scoring_policy: 'best' | 'last' | 'average'
   submitted_at: string | null
+  /** M5-T06: the quiz's review is open (closed for everyone, published, a mode other than the score) and the student has an attempt to review. */
+  review: boolean
 }
 
 export const myResultsQuery = (classId: string) =>
@@ -180,6 +183,61 @@ export const myResultsQuery = (classId: string) =>
       (await api.get<{ results: QuizResult[] }>(`/app/me/classes/${encodeURIComponent(classId)}/quiz-results`, { signal })).results,
   })
 
+/** The right answer of a question, in the review's "key" mode only (M5-T06): never the professor's grading notes. */
+export interface ReviewKey {
+  /** single, multiple: the right choices' ids (this attempt's). */
+  correct?: string[]
+  /** true/false. */
+  value?: boolean
+  /** numeric: the answer and its tolerance. */
+  number?: number
+  tolerance?: number
+  /** short text: the accepted answers. */
+  accepted?: string[]
+  /** word bag: the right word's id per blank. */
+  blanks?: string[]
+}
+
+/** One question of an attempt as its student reviews it (M5-T06). */
+export interface ReviewQuestion extends AttemptQuestion {
+  /** The saved answer (null: none). */
+  answer: Answer | null
+  /** Points earned; null while an essay or code answer waits for its grade. */
+  earned: number | null
+  /** The professor's comment on an essay or code answer. */
+  comment?: string
+  /** The rubric's detail, when the professor shows it ("Montrer la grille"). */
+  rubric?: GradeFeedback['rubric']
+  /** Only in the "key" mode. */
+  key?: ReviewKey
+}
+
+export interface ReviewAttempt {
+  id: string
+  attempt_no: number
+  state: 'submitted' | 'grading' | 'scored'
+  submitted_at: string | null
+  /** On 20, once scored. */
+  score: number | null
+  questions: ReviewQuestion[]
+}
+
+export interface QuizReview {
+  quiz_id: string
+  title: string
+  mode: 'answers' | 'key'
+  /** The latest first. */
+  attempts: ReviewAttempt[]
+}
+
+/** GET /app/me/classes/{id}/quizzes/{qid}/review (M5-T06): 404 while the review is not open. */
+export const myReviewQuery = (classId: string, quizId: string) =>
+  queryOptions({
+    queryKey: [...myClassesKey, classId, quizId, 'quiz-review'],
+    queryFn: async ({ signal }) =>
+      (await api.get<{ review: QuizReview }>(`/app/me/classes/${encodeURIComponent(classId)}/quizzes/${encodeURIComponent(quizId)}/review`, { signal })).review,
+  })
+
 // Live: one of the student's attempts was scored (the sweeper at its
 // deadline, or a submit from another device): the class pages read their
 // quizzes and results again.
@@ -187,7 +245,7 @@ const off = events.on('attempt.scored', (_event, queryClient) => {
   // The quiz lists and results only: 300 students scored at one deadline must not each reload their whole class page.
   void queryClient.invalidateQueries({
     queryKey: myClassesKey,
-    predicate: (q) => ['quizzes', 'quiz-results'].includes(String(q.queryKey.at(-1))),
+    predicate: (q) => ['quizzes', 'quiz-results', 'quiz-review'].includes(String(q.queryKey.at(-1))),
   })
 })
 import.meta.hot?.dispose(off)
@@ -197,13 +255,14 @@ import.meta.hot?.dispose(off)
 // publiée" becomes the score at once.
 // A publication withdrawn by the professor (grade.unpublished) does the
 // same: the score goes back to "Note pas encore publiée". The class's
-// grades (M3-T17, student-grades-api) follow the same two events.
+// grades (M3-T17, student-grades-api) follow the same two events, and so
+// does an open quiz review (M5-T06: a withdrawal closes it).
 for (const type of ['grade.published', 'grade.unpublished']) {
   const offPublication = events.on(type, (event, queryClient) => {
     const classId = (event.data as { class?: string } | undefined)?.class
     void queryClient.invalidateQueries({
       queryKey: classId ? [...myClassesKey, classId] : myClassesKey,
-      predicate: (q) => ['quiz-results', 'grades'].includes(String(q.queryKey.at(-1))),
+      predicate: (q) => ['quiz-results', 'grades', 'quiz-review'].includes(String(q.queryKey.at(-1))),
     })
   })
   import.meta.hot?.dispose(offPublication)

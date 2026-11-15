@@ -171,7 +171,7 @@ function GradeRow({ testId, c, g, replaces }: { testId: string; c: MyGradeColumn
 }
 
 /** The professor's feedback on an assignment: the comment as typed (plain text), then the rubric's criteria when shown. */
-function Feedback({ testId, f, maxPoints }: { testId: string; f: GradeFeedback; maxPoints: number }) {
+export function Feedback({ testId, f, maxPoints }: { testId: string; f: GradeFeedback; maxPoints: number }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const num = (v: number) => fmt.number(v, { maximumFractionDigits: 2 })

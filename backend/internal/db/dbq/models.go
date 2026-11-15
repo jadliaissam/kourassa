@@ -96,6 +96,7 @@ type Assessment struct {
 	GradesWithheld       bool
 	LabID                *uuid.UUID
 	ShowRubric           bool
+	ReviewMode           string
 }
 
 type AssessmentExtension struct {

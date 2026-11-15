@@ -249,7 +249,7 @@ func (q *Queries) DueQuizWindows(ctx context.Context, arg DueQuizWindowsParams) 
 const getQuiz = `-- name: GetQuiz :one
 SELECT id, org_id, class_id, category_id, title, max_points::float8 AS max_points, opens_at, closes_at, time_limit_s, max_attempts,
        scoring_policy, navigation, shuffle_questions, shuffle_choices, state, published_at, created_at, updated_at,
-       score_rounding::float8 AS score_rounding
+       score_rounding::float8 AS score_rounding, review_mode, show_rubric
 FROM assessments
 WHERE id = $1 AND class_id = $2 AND org_id = $3 AND kind = 'quiz'
 `
@@ -280,6 +280,8 @@ type GetQuizRow struct {
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
 	ScoreRounding    float64
+	ReviewMode       string
+	ShowRubric       bool
 }
 
 func (q *Queries) GetQuiz(ctx context.Context, arg GetQuizParams) (GetQuizRow, error) {
@@ -305,6 +307,8 @@ func (q *Queries) GetQuiz(ctx context.Context, arg GetQuizParams) (GetQuizRow, e
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.ScoreRounding,
+		&i.ReviewMode,
+		&i.ShowRubric,
 	)
 	return i, err
 }
@@ -434,7 +438,8 @@ func (q *Queries) ListQuizExtensions(ctx context.Context, arg ListQuizExtensions
 }
 
 const listQuizItems = `-- name: ListQuizItems :many
-SELECT i.question_id, i.points::float8 AS points, i.position, q.kind, left(q.prompt_md, 300)::text AS excerpt, q.tags
+SELECT i.question_id, i.points::float8 AS points, i.position, q.kind, left(q.prompt_md, 300)::text AS excerpt, q.tags,
+       (q.rubric IS NOT NULL)::boolean AS has_rubric
 FROM assessment_items i
 JOIN questions q ON q.id = i.question_id AND q.owner_id = $1
 WHERE i.assessment_id = $2 AND i.org_id = $3
@@ -455,6 +460,7 @@ type ListQuizItemsRow struct {
 	Kind       string
 	Excerpt    string
 	Tags       []string
+	HasRubric  bool
 }
 
 // A quiz's questions in order, with what the builder shows of each (the
@@ -476,6 +482,7 @@ func (q *Queries) ListQuizItems(ctx context.Context, arg ListQuizItemsParams) ([
 			&i.Kind,
 			&i.Excerpt,
 			&i.Tags,
+			&i.HasRubric,
 		); err != nil {
 			return nil, err
 		}
@@ -777,6 +784,36 @@ type SetQuizMaxPointsParams struct {
 func (q *Queries) SetQuizMaxPoints(ctx context.Context, arg SetQuizMaxPointsParams) error {
 	_, err := q.db.Exec(ctx, setQuizMaxPoints, arg.ID, arg.ClassID, arg.OrgID)
 	return err
+}
+
+const setQuizReview = `-- name: SetQuizReview :execrows
+UPDATE assessments SET review_mode = $1, show_rubric = $2
+WHERE id = $3 AND class_id = $4 AND org_id = $5 AND kind = 'quiz'
+  AND (review_mode <> $1 OR show_rubric <> $2)
+`
+
+type SetQuizReviewParams struct {
+	ReviewMode string
+	ShowRubric bool
+	ID         uuid.UUID
+	ClassID    uuid.UUID
+	OrgID      uuid.UUID
+}
+
+// Quiz review modes (M5-T06): what students see once the review is open,
+// and whether the essay and code answers' rubric detail is shown. Any state.
+func (q *Queries) SetQuizReview(ctx context.Context, arg SetQuizReviewParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setQuizReview,
+		arg.ReviewMode,
+		arg.ShowRubric,
+		arg.ID,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setQuizState = `-- name: SetQuizState :exec

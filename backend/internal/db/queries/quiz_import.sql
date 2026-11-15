@@ -63,12 +63,13 @@ FROM unnest(@src::uuid[]) WITH ORDINALITY AS m (src, k)
 JOIN questions q ON q.id = m.src AND q.course_id = @source_id AND q.owner_id = @owner_id;
 
 -- New drafts copying the source quizzes: dst[k] copies src[k]'s title and
--- rules; no window, no category.
+-- rules, its review mode and "Montrer la grille" (M5-T06); no window, no
+-- category.
 -- name: ImportQuizzes :execrows
 INSERT INTO assessments (id, org_id, class_id, kind, title, time_limit_s, max_attempts, scoring_policy, navigation,
-                         shuffle_questions, shuffle_choices, score_rounding)
+                         shuffle_questions, shuffle_choices, score_rounding, review_mode, show_rubric)
 SELECT (@dst::uuid[])[m.k], @org_id, @class_id, 'quiz', a.title, a.time_limit_s, a.max_attempts, a.scoring_policy, a.navigation,
-       a.shuffle_questions, a.shuffle_choices, a.score_rounding
+       a.shuffle_questions, a.shuffle_choices, a.score_rounding, a.review_mode, a.show_rubric
 FROM unnest(@src::uuid[]) WITH ORDINALITY AS m (src, k)
 JOIN assessments a ON a.id = m.src AND a.class_id = @source_class_id AND a.org_id = @org_id AND a.kind = 'quiz';
 

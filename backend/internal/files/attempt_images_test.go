@@ -129,4 +129,44 @@ func TestAttemptImages(t *testing.T) {
 	if code, _ := do("GET", image, "", w.StudentAC); code != http.StatusNotFound {
 		t.Errorf("past the deadline: %d", code)
 	}
+
+	// M5-T06: the quiz's review. Submitted, the quiz closed: still nothing
+	// while the mode is "score", unpublished, an extension runs, or an
+	// attempt is in progress; then the image, for the student whose
+	// submitted attempt holds the question only.
+	exec := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := owner.Exec(ctx, sql, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`UPDATE attempts SET state = 'scored', submitted_at = deadline_at, score = 0 WHERE id = $1`, av.Attempt.ID)
+	exec(`UPDATE assessments SET closes_at = now() - interval '1 minute', state = 'closed' WHERE id = $1`, quiz)
+	check := func(name string, c *http.Cookie, want int) {
+		t.Helper()
+		if code, _ := do("GET", image, "", c); code != want {
+			t.Errorf("%s: %d, want %d", name, code, want)
+		}
+	}
+	check("closed, mode score", w.StudentAC, http.StatusNotFound)
+	exec(`UPDATE assessments SET review_mode = 'answers' WHERE id = $1`, quiz)
+	check("not published", w.StudentAC, http.StatusNotFound)
+	exec(`UPDATE assessments SET grades_published_at = now() WHERE id = $1`, quiz)
+	check("the review open", w.StudentAC, http.StatusFound)
+	check("a classmate without an attempt", classmate, http.StatusNotFound)
+	var mateMember uuid.UUID
+	if err := owner.QueryRow(ctx, `SELECT id FROM class_members WHERE account_id = $1`, mate).Scan(&mateMember); err != nil {
+		t.Fatal(err)
+	}
+	exec(`INSERT INTO assessment_extensions (assessment_id, org_id, class_id, member_id, extension_s, updated_by) VALUES ($1, $2, $3, $4, 600, $5)`,
+		quiz, org, class.ID, mateMember, w.A.Professor.ID)
+	check("an extension still running", w.StudentAC, http.StatusNotFound)
+	exec(`DELETE FROM assessment_extensions WHERE assessment_id = $1`, quiz)
+	check("the extension gone", w.StudentAC, http.StatusFound)
+	exec(`INSERT INTO attempts (id, org_id, class_id, assessment_id, member_id, attempt_no, started_at, deadline_at)
+		VALUES ($1, $2, $3, $4, $5, 1, now() - interval '1 hour', now() + interval '1 hour')`, db.NewID(), org, class.ID, quiz, mateMember)
+	check("an attempt in progress", w.StudentAC, http.StatusNotFound)
+	exec(`DELETE FROM attempts WHERE member_id = $1`, mateMember)
+	exec(`UPDATE assessments SET grades_published_at = NULL WHERE id = $1`, quiz)
+	check("withdrawn", w.StudentAC, http.StatusNotFound)
 }

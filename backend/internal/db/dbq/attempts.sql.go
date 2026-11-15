@@ -871,6 +871,116 @@ func (q *Queries) MyQuizResults(ctx context.Context, arg MyQuizResultsParams) ([
 	return items, nil
 }
 
+const myReviewAttempts = `-- name: MyReviewAttempts :many
+SELECT t.id, t.attempt_no, t.state, t.submitted_at, coalesce(t.score, 0)::float8 AS score,
+       (SELECT coalesce(sum(q.points), 0) FROM attempt_questions q WHERE q.attempt_id = t.id AND q.org_id = t.org_id)::float8 AS max_points
+FROM class_members m
+JOIN attempts t ON t.member_id = m.id AND t.org_id = m.org_id AND t.class_id = m.class_id
+WHERE m.class_id = $1 AND m.org_id = $2 AND m.account_id = $3 AND m.status = 'active'
+  AND t.assessment_id = $4 AND t.state IN ('submitted', 'scored', 'grading')
+ORDER BY t.attempt_no DESC
+LIMIT 10
+`
+
+type MyReviewAttemptsParams struct {
+	ClassID   uuid.UUID
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	QuizID    uuid.UUID
+}
+
+type MyReviewAttemptsRow struct {
+	ID          uuid.UUID
+	AttemptNo   int32
+	State       string
+	SubmittedAt *time.Time
+	Score       float64
+	MaxPoints   float64
+}
+
+// The student's own submitted attempts of a quiz of the class (an active
+// member), the latest first, with their total points.
+func (q *Queries) MyReviewAttempts(ctx context.Context, arg MyReviewAttemptsParams) ([]MyReviewAttemptsRow, error) {
+	rows, err := q.db.Query(ctx, myReviewAttempts,
+		arg.ClassID,
+		arg.OrgID,
+		arg.AccountID,
+		arg.QuizID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MyReviewAttemptsRow
+	for rows.Next() {
+		var i MyReviewAttemptsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AttemptNo,
+			&i.State,
+			&i.SubmittedAt,
+			&i.Score,
+			&i.MaxPoints,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const openQuizReviews = `-- name: OpenQuizReviews :many
+SELECT a.id, a.title, a.review_mode, a.show_rubric FROM assessments a
+WHERE a.class_id = $1 AND a.org_id = $2 AND a.kind = 'quiz' AND a.review_mode <> 'score'
+  AND app_quiz_review_open(a.id, a.org_id, $3::timestamptz)
+ORDER BY a.id
+LIMIT 200
+`
+
+type OpenQuizReviewsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+	Now     time.Time
+}
+
+type OpenQuizReviewsRow struct {
+	ID         uuid.UUID
+	Title      string
+	ReviewMode string
+	ShowRubric bool
+}
+
+// Quiz review modes (M5-T06). The class's quizzes whose review is open at
+// @now (app_quiz_review_open: the one definition, shared with the image
+// definer), with what the review shows.
+func (q *Queries) OpenQuizReviews(ctx context.Context, arg OpenQuizReviewsParams) ([]OpenQuizReviewsRow, error) {
+	rows, err := q.db.Query(ctx, openQuizReviews, arg.ClassID, arg.OrgID, arg.Now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OpenQuizReviewsRow
+	for rows.Next() {
+		var i OpenQuizReviewsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.ReviewMode,
+			&i.ShowRubric,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const ownedQuiz = `-- name: OwnedQuiz :one
 SELECT a.id, a.class_id FROM assessments a
 JOIN classes c ON c.id = a.class_id AND c.org_id = a.org_id
@@ -1170,6 +1280,144 @@ func (q *Queries) QuizQuestionSnapshot(ctx context.Context, arg QuizQuestionSnap
 	var snapshot []byte
 	err := row.Scan(&snapshot)
 	return snapshot, err
+}
+
+const reviewGrades = `-- name: ReviewGrades :many
+SELECT attempt_id, question_id, points::float8 AS points, comment, rubric_scores FROM answer_grades
+WHERE attempt_id = ANY($1::uuid[]) AND org_id = $2
+LIMIT 1000
+`
+
+type ReviewGradesParams struct {
+	Ids   []uuid.UUID
+	OrgID uuid.UUID
+}
+
+type ReviewGradesRow struct {
+	AttemptID    uuid.UUID
+	QuestionID   uuid.UUID
+	Points       float64
+	Comment      string
+	RubricScores []byte
+}
+
+// The grades of their essay and code answers.
+func (q *Queries) ReviewGrades(ctx context.Context, arg ReviewGradesParams) ([]ReviewGradesRow, error) {
+	rows, err := q.db.Query(ctx, reviewGrades, arg.Ids, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReviewGradesRow
+	for rows.Next() {
+		var i ReviewGradesRow
+		if err := rows.Scan(
+			&i.AttemptID,
+			&i.QuestionID,
+			&i.Points,
+			&i.Comment,
+			&i.RubricScores,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const reviewQuestions = `-- name: ReviewQuestions :many
+SELECT attempt_id, position, question_id, points::float8 AS points, snapshot FROM attempt_questions
+WHERE attempt_id = ANY($1::uuid[]) AND org_id = $2
+ORDER BY attempt_id, position
+LIMIT 1000
+`
+
+type ReviewQuestionsParams struct {
+	Ids   []uuid.UUID
+	OrgID uuid.UUID
+}
+
+type ReviewQuestionsRow struct {
+	AttemptID  uuid.UUID
+	Position   int32
+	QuestionID uuid.UUID
+	Points     float64
+	Snapshot   []byte
+}
+
+// The questions of those attempts, each attempt's own copy in its order.
+func (q *Queries) ReviewQuestions(ctx context.Context, arg ReviewQuestionsParams) ([]ReviewQuestionsRow, error) {
+	rows, err := q.db.Query(ctx, reviewQuestions, arg.Ids, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReviewQuestionsRow
+	for rows.Next() {
+		var i ReviewQuestionsRow
+		if err := rows.Scan(
+			&i.AttemptID,
+			&i.Position,
+			&i.QuestionID,
+			&i.Points,
+			&i.Snapshot,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const reviewRubrics = `-- name: ReviewRubrics :many
+SELECT d.question_id::uuid AS question_id, d.rubric::jsonb AS rubric
+FROM app_review_rubrics($1::uuid, $2::uuid, $3::uuid, $4::timestamptz) AS d (question_id, rubric)
+`
+
+type ReviewRubricsParams struct {
+	QuizID    uuid.UUID
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Now       time.Time
+}
+
+type ReviewRubricsRow struct {
+	QuestionID uuid.UUID
+	Rubric     []byte
+}
+
+// The rubric snapshots of their essay and code questions, while the review
+// is open and the professor shows the rubric (a definer: questions are the
+// professor's).
+func (q *Queries) ReviewRubrics(ctx context.Context, arg ReviewRubricsParams) ([]ReviewRubricsRow, error) {
+	rows, err := q.db.Query(ctx, reviewRubrics,
+		arg.QuizID,
+		arg.OrgID,
+		arg.AccountID,
+		arg.Now,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReviewRubricsRow
+	for rows.Next() {
+		var i ReviewRubricsRow
+		if err := rows.Scan(&i.QuestionID, &i.Rubric); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const saveAnswer = `-- name: SaveAnswer :one

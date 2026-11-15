@@ -217,6 +217,10 @@ func TestQuizImport(t *testing.T) {
 	if rec := f.do("POST", srcRoot+qa.String()+"/publish", "", f.w.ProfA); rec.Code != http.StatusOK {
 		t.Fatalf("publish: %d %s", rec.Code, rec.Body)
 	}
+	// Its review (M5-T06): the key, with the rubric's detail.
+	if rec := f.do("PUT", srcRoot+qa.String()+"/review", `{"review_mode":"key","show_rubric":true}`, f.w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("review: %d %s", rec.Code, rec.Body)
+	}
 	qb := f.newQuiz(t, w.src, "Quiz B", [][2]any{{w.q2, 1}, {w.q3, 4}}, "")
 	bank := func(course uuid.UUID) int {
 		return f.count(t, `SELECT count(*) FROM questions WHERE course_id = $1`, course)
@@ -249,7 +253,7 @@ func TestQuizImport(t *testing.T) {
 	}
 	full := quiz(t, f.do("GET", "/app/classes/"+w.other.String()+"/quizzes/"+newA.ID.String(), "", f.w.ProfA))
 	if full.ScoringPolicy != "last" || full.Navigation != "sequential" || full.ShuffleQuestions || !full.ShuffleChoices || full.ScoreRounding != 0.5 ||
-		full.PublishedAt != nil || len(full.Extensions) != 0 {
+		full.PublishedAt != nil || len(full.Extensions) != 0 || full.ReviewMode != "key" || !full.ShowRubric {
 		t.Errorf("imported quiz A rules: %+v", full)
 	}
 	c1, c3, c2 := f.copyOf(t, w.c2, w.q1), f.copyOf(t, w.c2, w.q3), f.copyOf(t, w.c2, w.q2)
