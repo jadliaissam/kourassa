@@ -130,7 +130,7 @@ test('patchExtension sets one row and keeps the others', () => {
 })
 
 const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amina@etu.test', display_name: 'Amina', active_org_id: 'org-a', email_verified: true }
-const MEMBER = { member_id: 'm1', class_id: 'k1', title: 'L3 Info', professor_name: 'Nadia Prof', status: 'active', joined_at: '', groups: [], read_only: false }
+const MEMBER = { member_id: 'm1', class_id: 'k1', title: 'L3 Info', professor_name: 'Nadia Prof', status: 'active', joined_at: '', groups: [], read_only: false, timezone: 'Africa/Casablanca' }
 const closedLab = (extension: string | null, kind: 'live' | 'normal' = 'normal'): MyLab => ({
   id: 'l1', kind, present: kind === 'live' ? false : null, title: 'TP Index', body_md: '', state: 'closed', opens_at: null, closes_at: kind === 'live' ? null : PAST, files: [],
   exercises: [{ id: 'e1', position: 0, title: 'Créer la table', body_md: '', file: null, answer: null }], extension_until: extension, server_time: NOW,

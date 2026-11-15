@@ -2,7 +2,7 @@ import { QueryClient } from '@tanstack/react-query'
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { Account } from '../auth/session'
 import { events } from '../realtime/registry'
-import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
+import { PROFESSOR, apiError, fakeApi, inZone, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import { attendanceKeys, wallClock, type AttendanceSession } from '../workspace/attendance-api'
@@ -138,4 +138,24 @@ test('wallClock gives the org-zone wall time a datetime-local input shows', () =
   // +00 during Ramadan 2026, +01 after (the dates every tzdata agrees on).
   expect(wallClock('2026-03-10T09:00:00Z', 'Africa/Casablanca')).toBe('2026-03-10T09:00')
   expect(wallClock('2026-03-24T09:00:00Z', 'Africa/Casablanca')).toBe('2026-03-24T10:00')
+})
+
+// M7-T09: an org far from UTC. 09:00 in Honolulu (UTC−10) is 19:00 UTC: the
+// default zone (Casablanca) would show 19:00 and send it as a change.
+test('a planned session in a Pacific/Honolulu org reads 09:00 Honolulu; only what changed is sent', async () => {
+  const b = attendanceBackend()
+  inZone(b, 'Pacific/Honolulu')
+  b.sessions.push({
+    id: 's1', group_id: null, group_name: '', group_kind: '', status: 'planned', planned_for: '2026-12-01T19:00:00Z', opened_at: null,
+    ends_at: '2026-12-01T21:00:00Z', late_after_minutes: 10, closed_at: null, present: 0, late: 0, absent: 0, excused: 0,
+  })
+  renderApp('/workspace/org-a/classes/k?tab=attendance')
+  fireEvent.click(await screen.findByTestId('attendance-session-s1-edit'))
+  const dialog = await screen.findByTestId('attendance-modal')
+  expect(within(dialog).getByTestId('attendance-planned-for')).toHaveValue('2026-12-01T09:00')
+  expect(within(dialog).getByTestId('attendance-planned-for-label')).toHaveTextContent('Date et heure (Pacific/Honolulu)')
+  fireEvent.change(within(dialog).getByTestId('attendance-late'), { target: { value: '5' } })
+  fireEvent.click(within(dialog).getByTestId('attendance-modal-submit'))
+  expect(await screen.findByText('Séance enregistrée.')).toBeInTheDocument()
+  expect(JSON.parse(String(b.calls('PUT /app/classes/k/attendance/sessions/s1')[0]![1]!.body))).toEqual({ late_after_minutes: 5 })
 })

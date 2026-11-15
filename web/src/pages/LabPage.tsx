@@ -18,7 +18,8 @@ import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
 import { formatBytes } from '../i18n/format'
-import { useFormat, useTimeZone } from '../i18n/time-zone'
+import { useFormat } from '../i18n/time-zone'
+import { WithTimeZone } from '../i18n/WithTimeZone'
 import { PageHeader } from '../layouts/PageHeader'
 import { useSocket, useSocketState } from '../realtime/socket-context'
 import { Badge } from '../ui/Badge'
@@ -186,10 +187,14 @@ function Editor({ classId, lab, readOnly }: { classId: string; lab: Lab; readOnl
   )
 }
 
-function Settings({ classId, lab, editable }: { classId: string; lab: Lab; editable: boolean }) {
+function Settings(props: { classId: string; lab: Lab; editable: boolean }) {
+  // The dates are the org's wall clock: the form waits for its zone (M7-T09).
+  return <WithTimeZone testId="lab-settings">{(tz) => <SettingsForm {...props} tz={tz} />}</WithTimeZone>
+}
+
+function SettingsForm({ classId, lab, editable, tz }: { classId: string; lab: Lab; editable: boolean; tz: string }) {
   const { t } = useI18n()
   const fmt = useFormat()
-  const tz = useTimeZone()
   const qc = useQueryClient()
   const initial = {
     title: lab.title,
@@ -245,8 +250,8 @@ function Settings({ classId, lab, editable }: { classId: string; lab: Lab; edita
         )
       ) : (
         <div data-testid="lab-dates" className="flex flex-wrap gap-4">
-          <Input testId="lab-opens" type="datetime-local" label={t('labs.opensAt')} hint={t('labs.datesHint')} value={form.opens} disabled={!editable} onChange={(e) => set({ opens: e.target.value })} />
-          <Input testId="lab-closes" type="datetime-local" label={t('labs.closesAt')} value={form.closes} disabled={!editable} onChange={(e) => set({ closes: e.target.value })} />
+          <Input testId="lab-opens" type="datetime-local" label={t('labs.opensAt', { zone: tz })} hint={t('labs.datesHint')} value={form.opens} disabled={!editable} onChange={(e) => set({ opens: e.target.value })} />
+          <Input testId="lab-closes" type="datetime-local" label={t('labs.closesAt', { zone: tz })} value={form.closes} disabled={!editable} onChange={(e) => set({ closes: e.target.value })} />
         </div>
       )}
       {editable ? (
@@ -1016,9 +1021,12 @@ function GradeCell({ memberId, name, grade }: { memberId: string; name: string; 
  * clock, like the lab's dates. Only that student answers until then, the
  * lab closed or not; a live lab's presence rule is lifted for them.
  */
-function ExtensionDialog({ classId, lab, row, now, onClose }: { classId: string; lab: Lab; row: GridRowData; now: number; onClose: () => void }) {
+function ExtensionDialog(props: { classId: string; lab: Lab; row: GridRowData; now: number; onClose: () => void }) {
+  return <WithTimeZone testId="lab-extension">{(tz) => <ExtensionForm {...props} tz={tz} />}</WithTimeZone>
+}
+
+function ExtensionForm({ classId, lab, row, now, onClose, tz }: { classId: string; lab: Lab; row: GridRowData; now: number; onClose: () => void; tz: string }) {
   const { t } = useI18n()
-  const tz = useTimeZone()
   const qc = useQueryClient()
   const [until, setUntil] = useState(() => wallClock(row.extension && stillRunning(row.extension, now) ? row.extension : new Date(now + 24 * 3600_000), tz))
   const save = useMutation({
@@ -1062,7 +1070,7 @@ function ExtensionDialog({ classId, lab, row, now, onClose }: { classId: string;
         </p>
         {/* A student no longer listed is not reopened again: removal only. */}
         {!row.former && (
-          <Input testId={`${id}-until`} type="datetime-local" label={t('labs.extension.field')} hint={t('labs.extension.fieldHint')} value={until} onChange={(e) => setUntil(e.target.value)} />
+          <Input testId={`${id}-until`} type="datetime-local" label={t('labs.extension.field', { zone: tz })} hint={t('labs.extension.fieldHint')} value={until} onChange={(e) => setUntil(e.target.value)} />
         )}
         {save.isError && <FormError testId={`${id}-error`} message={t(errorMessageKey(save.error, LAB_ERRORS))} />}
       </form>

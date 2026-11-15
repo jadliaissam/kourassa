@@ -38,6 +38,14 @@ describe('the org time zone, not the browser one', () => {
     expect(DEFAULT_TIME_ZONE).toBe('Africa/Casablanca')
     expect(createFormatters('fr').timeZone).toBe('Africa/Casablanca')
   })
+
+  test('no zone yet (null): every instant is a placeholder, a bare calendar date still reads', () => {
+    const f = createFormatters('fr', null)
+    expect(f.timeZone).toBeNull()
+    for (const s of [f.time(instant), f.date(instant), f.dateTime(instant), f.dayMonth(instant), f.relative(instant)]) expect(s).toBe(PLACEHOLDER)
+    expect(f.date('2026-10-30', 'long')).toBe('30 octobre 2026')
+    expect(f.number(3)).toBe('3')
+  })
 })
 
 describe('DST boundaries', () => {
@@ -222,10 +230,18 @@ describe('time zone provider and useFormat', () => {
       )
     }
 
-  test('default org zone is Africa/Casablanca', () => {
-    const { result } = renderHook(() => useFormat(), { wrapper: wrapper() })
+  test('outside any provider (signed-out pages): Africa/Casablanca', () => {
+    const { result } = renderHook(() => useFormat(), {
+      wrapper: ({ children }: { children: ReactNode }) => <I18nProvider initialLocale="fr">{children}</I18nProvider>,
+    })
     expect(result.current.timeZone).toBe('Africa/Casablanca')
     expect(result.current.time('2026-02-15T02:00:00Z')).toBe('02:00')
+  })
+
+  test('a provider with no zone yet (M7-T09): no zone, instants wait, never the default', () => {
+    const { result } = renderHook(() => useFormat(), { wrapper: wrapper() })
+    expect(result.current.timeZone).toBeNull()
+    expect(result.current.time('2026-02-15T02:00:00Z')).toBe(PLACEHOLDER)
   })
 
   test('an org zone from the provider is used', () => {
@@ -233,9 +249,9 @@ describe('time zone provider and useFormat', () => {
     expect(result.current.time('2026-10-30T13:05:00Z')).toBe('22:05')
   })
 
-  test('an unknown zone falls back to the default', () => {
+  test('an unknown zone is no zone: no fallback to the default', () => {
     const { result } = renderHook(() => useTimeZone(), { wrapper: wrapper('Mars/Olympus') })
-    expect(result.current).toBe('Africa/Casablanca')
+    expect(result.current).toBeNull()
     expect(isValidTimeZone('Mars/Olympus')).toBe(false)
     expect(isValidTimeZone('Europe/Paris')).toBe(true)
   })

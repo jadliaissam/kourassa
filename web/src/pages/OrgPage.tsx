@@ -19,6 +19,7 @@ import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
 import { useFormat } from '../i18n/time-zone'
+import { TimeZoneProvider } from '../i18n/TimeZoneProvider'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
 import { buttonClasses } from '../ui/button-styles'
@@ -72,7 +73,10 @@ export function OrgPage() {
           {t(errorMessageKey(org.error))}
         </p>
       ) : (
-        <OrgSettingsForm key={org.data.id} org={org.data} />
+        // The org's dates in its own zone (M7-T09), as saved.
+        <TimeZoneProvider timeZone={org.data.timezone}>
+          <OrgSettingsForm key={org.data.id} org={org.data} />
+        </TimeZoneProvider>
       )}
     </AdminShell>
   )

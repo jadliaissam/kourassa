@@ -59,7 +59,8 @@ export function AuditPage() {
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    setApplied(filtersOf(draft, timeZone))
+    // The console's zone (the platform's: no org) is always known; never a guess.
+    if (timeZone) setApplied(filtersOf(draft, timeZone))
   }
 
   return (

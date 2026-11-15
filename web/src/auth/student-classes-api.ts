@@ -21,6 +21,8 @@ export interface MyClass {
   open_quizzes?: { id: string; closes_at: string }[]
   /** The labs in progress for the student (M4-T09b), the dated ones first; closes_at: when that ends for them (null: when the professor closes it). */
   open_labs?: { id: string; closes_at: string | null }[]
+  /** The IANA time zone of the class's org (M7-T09): the class's dates are read and written in it. */
+  timezone: string
 }
 
 export const myClassesKey = ['me', 'classes'] as const

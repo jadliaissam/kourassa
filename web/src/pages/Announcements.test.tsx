@@ -1,13 +1,8 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { Announcement, MyAnnouncement } from '../app/announcements-api'
-import { AppToasts } from '../app/AppToasts'
-import { I18nProvider } from '../i18n/I18nProvider'
-import { TimeZoneContext } from '../i18n/time-zone'
-import { AnnouncementsTab } from './ClassAnnouncements'
 import type { Account } from '../auth/session'
 import { events } from '../realtime/registry'
-import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
+import { PROFESSOR, apiError, fakeApi, inZone, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 
@@ -261,35 +256,23 @@ test('a published one keeps its group and date: they are locked and sent unchang
   expect(screen.getByTestId('announcements-a-a1-edited')).toHaveTextContent('modifiée')
 })
 
-// The tab under an org zone far from UTC (the app shell mounts the default
-// zone today): a missing conversion would show and send the UTC clock.
-function renderTabIn(timeZone: string) {
-  const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-  return render(
-    <I18nProvider>
-      <TimeZoneContext.Provider value={timeZone}>
-        <QueryClientProvider client={qc}>
-          <AppToasts>
-            <AnnouncementsTab classId="k" readOnly={false} />
-          </AppToasts>
-        </QueryClientProvider>
-      </TimeZoneContext.Provider>
-    </I18nProvider>,
-  )
-}
-
+// The tab in an org far from UTC (M7-T09): the professor's org zone comes
+// from their org list, as in the app; the default zone (Casablanca) would
+// show and send the UTC clock.
 test('a scheduled one opens with its date as the org wall clock and sends it back unchanged (Honolulu, UTC−10)', async () => {
-  const { calls } = professor({ list: [ann('a2', { state: 'scheduled', publish_at: '2026-12-01T09:00:00Z', published_at: null })] })
-  renderTabIn('Pacific/Honolulu')
+  const { calls } = inZone(professor({ list: [ann('a2', { state: 'scheduled', publish_at: '2026-12-01T19:00:00Z', published_at: null })] }), 'Pacific/Honolulu')
+  renderApp('/workspace/org-a/classes/k?tab=announcements')
   fireEvent.click(await screen.findByTestId('announcements-a-a2-edit'))
   expect(screen.getByTestId('announcements-form-when')).toHaveValue('scheduled')
   expect(screen.getByTestId('announcements-form-group')).not.toBeDisabled()
   expect(screen.getByTestId('announcements-form-date-label')).toHaveTextContent('Pacific/Honolulu')
-  // 09:00 UTC is 23:00 the day before in Honolulu.
-  expect(screen.getByTestId('announcements-form-date')).toHaveValue('2026-11-30T23:00')
+  // 19:00 UTC is 09:00 in Honolulu.
+  expect(screen.getByTestId('announcements-form-date')).toHaveValue('2026-12-01T09:00')
+  expect(screen.getByTestId('announcements-a-a2-state')).toHaveTextContent('Programmée')
   fireEvent.click(screen.getByTestId('announcements-form-submit'))
   await waitFor(() => expect(calls('PUT /app/classes/k/announcements/a2')).toHaveLength(1))
-  expect(sent(calls, 'PUT /app/classes/k/announcements/a2').publish_at).toBe('2026-11-30T23:00')
+  // The same wall clock goes back: the server keeps the date (no publish_at_past).
+  expect(sent(calls, 'PUT /app/classes/k/announcements/a2').publish_at).toBe('2026-12-01T09:00')
   expect(await screen.findByText('Annonce enregistrée.')).toBeInTheDocument()
 })
 
@@ -475,6 +458,7 @@ const MYCLASS = {
   joined_at: '',
   groups: [G1],
   read_only: false,
+  timezone: 'Africa/Casablanca',
 }
 const mine = (id: string, over: Partial<MyAnnouncement> = {}): MyAnnouncement => ({
   id,

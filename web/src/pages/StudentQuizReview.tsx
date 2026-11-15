@@ -11,6 +11,7 @@ import { lazy, Suspense, useState } from 'react'
 import { FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
+import { ClassTimeZone } from '../app/ClassTimeZone'
 import { StudentShell } from '../app/StudentShell'
 import { myClassQuery } from '../auth/student-classes-api'
 import { myReviewQuery, type ReviewAttempt, type ReviewQuestion } from '../auth/student-quizzes-api'
@@ -27,6 +28,16 @@ import { Feedback } from './StudentGrades'
 const Markdown = lazy(() => import('../markdown/Markdown'))
 
 export function QuizReviewPage() {
+  // The class's dates in its org's zone (M7-T09), the shell's included.
+  const { classId } = useParams({ from: '/home/classes/$classId/quizzes/$quizId/review' })
+  return (
+    <ClassTimeZone classId={classId}>
+      <QuizReviewPageIn />
+    </ClassTimeZone>
+  )
+}
+
+function QuizReviewPageIn() {
   const { t } = useI18n()
   const { classId, quizId } = useParams({ from: '/home/classes/$classId/quizzes/$quizId/review' })
   const cls = useQuery(myClassQuery(classId))

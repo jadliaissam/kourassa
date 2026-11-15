@@ -4,7 +4,8 @@ import { useState, type FormEvent } from 'react'
 import { ConfirmModal, FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
-import { useFormat, useTimeZone } from '../i18n/time-zone'
+import { useFormat } from '../i18n/time-zone'
+import { WithTimeZone } from '../i18n/WithTimeZone'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { buttonClasses } from '../ui/button-styles'
@@ -309,9 +310,13 @@ interface Draft {
  * callers mount it only while it is open: one form in the page at a time,
  * and each opening starts from the current values.
  */
-function SessionModal({ cls, session, onClose, onSaved }: { cls: SchoolClass; session?: AttendanceSession; onClose: () => void; onSaved: () => void }) {
+function SessionModal(props: { cls: SchoolClass; session?: AttendanceSession; onClose: () => void; onSaved: () => void }) {
+  // A planned start is the org's wall clock: the form waits for its zone (M7-T09).
+  return <WithTimeZone testId="attendance-modal">{(timeZone) => <SessionForm {...props} timeZone={timeZone} />}</WithTimeZone>
+}
+
+function SessionForm({ cls, session, onClose, onSaved, timeZone }: { cls: SchoolClass; session?: AttendanceSession; onClose: () => void; onSaved: () => void; timeZone: string }) {
   const { t } = useI18n()
-  const timeZone = useTimeZone()
   const queryClient = useQueryClient()
   const toast = useToast()
   const groups = useQuery(groupsQuery(cls.id))
@@ -428,8 +433,7 @@ function SessionModal({ cls, session, onClose, onSaved }: { cls: SchoolClass; se
         {draft.when === 'planned' && (
           <Input
             testId="attendance-planned-for"
-            label={t('attendance.plannedFor')}
-            hint={t('attendance.plannedForHint', { zone: timeZone })}
+            label={t('attendance.plannedFor', { zone: timeZone })}
             type="datetime-local"
             required
             value={draft.plannedFor}

@@ -10,7 +10,8 @@ import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
-import { useFormat, useTimeZone } from '../i18n/time-zone'
+import { useFormat } from '../i18n/time-zone'
+import { WithTimeZone } from '../i18n/WithTimeZone'
 import { Badge } from '../ui/Badge'
 import { buttonClasses } from '../ui/button-styles'
 import { Button } from '../ui/Button'
@@ -107,23 +108,23 @@ export function MaterialsTab({ classId, readOnly }: { classId: string; readOnly:
 // refetch, another tab): the select never shows a setting the server lacks.
 const rowKey = (n: MaterialNode) => `${n.id}:${n.release.mode}:${n.release.opens_at ?? ''}`
 
-/** One section or chapter: its setting, what the students see now, and its items' done counts. */
-function ReleaseRow({
-  classId,
-  node,
-  parentVisible,
-  readOnly,
-  progress,
-}: {
+interface ReleaseRowProps {
   classId: string
   node: MaterialNode
   parentVisible: boolean
   readOnly: boolean
   progress?: { items: ItemCount[]; students: number }
-}) {
+}
+
+/** One section or chapter: its setting, what the students see now, and its items' done counts. */
+function ReleaseRow(props: ReleaseRowProps) {
+  // A scheduled date is the org's wall clock: the row waits for its zone (M7-T09).
+  return <WithTimeZone testId={`materials-node-${props.node.id}`}>{(timeZone) => <ReleaseRowIn {...props} timeZone={timeZone} />}</WithTimeZone>
+}
+
+function ReleaseRowIn({ classId, node, parentVisible, readOnly, progress, timeZone }: ReleaseRowProps & { timeZone: string }) {
   const { t } = useI18n()
   const fmt = useFormat()
-  const timeZone = useTimeZone()
   const qc = useQueryClient()
   const id = `materials-node-${node.id}`
   const [mode, setMode] = useState<ReleaseMode>(node.release.mode)

@@ -8,6 +8,7 @@ import { meQuery } from '../auth/session'
 import { myClassesKey, myClassesQuery, type MyClass } from '../auth/student-classes-api'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
+import { TimeZoneProvider } from '../i18n/TimeZoneProvider'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
 import { buttonClasses } from '../ui/button-styles'
@@ -129,8 +130,11 @@ function ClassCard({ c }: { c: MyClass }) {
             with a refetch or a live event moves nothing (CLS). */}
         {c.status === 'active' && (
           <span data-testid={`home-class-quiz-row-${id}`} className="flex h-6 min-w-0 items-center gap-2 overflow-hidden">
-            <OpenQuizBadge id={id} open={c.open_quizzes ?? []} />
-            <OpenLabBadge id={id} open={c.open_labs ?? []} />
+            {/* Each class's times in its own org's zone (M7-T09). */}
+            <TimeZoneProvider timeZone={c.timezone}>
+              <OpenQuizBadge id={id} open={c.open_quizzes ?? []} />
+              <OpenLabBadge id={id} open={c.open_labs ?? []} />
+            </TimeZoneProvider>
           </span>
         )}
       </Link>

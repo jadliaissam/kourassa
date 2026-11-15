@@ -100,7 +100,7 @@ func (q *Queries) DecideJoinRequests(ctx context.Context, arg DecideJoinRequests
 
 const getJoinClass = `-- name: GetJoinClass :one
 SELECT c.id, c.org_id, c.title, c.owner_id, c.join_enabled, c.join_auto_approve, c.archived_at,
-       o.archived_at AS org_archived_at,
+       o.archived_at AS org_archived_at, o.timezone AS org_timezone,
        (CASE WHEN a.status <> 'active' THEN a.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
        a.display_name AS professor_name,
        m.id AS member_id, coalesce(m.status, '')::text AS member_status, m.joined_at AS member_joined_at
@@ -127,6 +127,7 @@ type GetJoinClassRow struct {
 	JoinAutoApprove bool
 	ArchivedAt      *time.Time
 	OrgArchivedAt   *time.Time
+	OrgTimezone     string
 	OwnerStatus     string
 	ProfessorName   string
 	MemberID        *uuid.UUID
@@ -149,6 +150,7 @@ func (q *Queries) GetJoinClass(ctx context.Context, arg GetJoinClassParams) (Get
 		&i.JoinAutoApprove,
 		&i.ArchivedAt,
 		&i.OrgArchivedAt,
+		&i.OrgTimezone,
 		&i.OwnerStatus,
 		&i.ProfessorName,
 		&i.MemberID,
@@ -185,7 +187,7 @@ SELECT m.id AS member_id, m.status, m.joined_at, c.id AS class_id, c.title, a.di
        coalesce((SELECT jsonb_agg(jsonb_build_object('id', g.id, 'kind', g.kind, 'name', g.name) ORDER BY g.kind, g.name)
                  FROM member_groups mg JOIN class_groups g ON g.id = mg.group_id AND g.org_id = mg.org_id
                  WHERE mg.member_id = m.id AND mg.org_id = m.org_id), '[]')::jsonb AS groups,
-       c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
+       c.archived_at AS class_archived_at, o.archived_at AS org_archived_at, o.timezone AS org_timezone,
        (CASE WHEN a.status <> 'active' THEN a.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
        -- The quizzes open now for this student (M3-T10), each with its close plus the student's extension.
        coalesce((SELECT jsonb_agg(jsonb_build_object('id', q.id, 'closes_at', q.closes_at + make_interval(secs => coalesce(e.extension_s, 0))) ORDER BY q.closes_at)
@@ -239,6 +241,7 @@ type MyClassesRow struct {
 	Groups          []byte
 	ClassArchivedAt *time.Time
 	OrgArchivedAt   *time.Time
+	OrgTimezone     string
 	OwnerStatus     string
 	OpenQuizzes     []byte
 	OpenLabs        []byte
@@ -271,6 +274,7 @@ func (q *Queries) MyClasses(ctx context.Context, arg MyClassesParams) ([]MyClass
 			&i.Groups,
 			&i.ClassArchivedAt,
 			&i.OrgArchivedAt,
+			&i.OrgTimezone,
 			&i.OwnerStatus,
 			&i.OpenQuizzes,
 			&i.OpenLabs,

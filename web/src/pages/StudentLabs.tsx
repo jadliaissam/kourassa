@@ -12,6 +12,7 @@ import { lazy, Suspense, useState, type FormEvent } from 'react'
 import { FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
+import { ClassTimeZone } from '../app/ClassTimeZone'
 import { StudentShell } from '../app/StudentShell'
 import { myClassQuery } from '../auth/student-classes-api'
 import {
@@ -109,6 +110,16 @@ function FileLink({ testId, file }: { testId: string; file: LabFile }) {
 
 /** A lab's page (`/home/classes/$classId/labs/$labId`). */
 export function StudentLabPage() {
+  // The class's dates in its org's zone (M7-T09), the shell's included.
+  const { classId } = useParams({ from: '/home/classes/$classId/labs/$labId' })
+  return (
+    <ClassTimeZone classId={classId}>
+      <StudentLabPageIn />
+    </ClassTimeZone>
+  )
+}
+
+function StudentLabPageIn() {
   const { t } = useI18n()
   const fmt = useFormat()
   const { classId, labId } = useParams({ from: '/home/classes/$classId/labs/$labId' })

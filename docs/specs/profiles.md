@@ -14,7 +14,7 @@ Rules (ROADMAP 2.4, PLAN Rounds 39 and 40): a student may add an Apogee/CNE ID a
 ## API (Student, active org)
 | Route | Behaviour |
 |---|---|
-| `GET /app/me/profile` | `{profile: {display_name, email, phone, photo_file_id, institutional_id, institutional_id_confirmed, institutional_email, pending_email, review}}`; `review` is `{new_institutional_id, created_at}` or null. |
+| `GET /app/me/profile` | `{profile: {display_name, email, phone, photo_file_id, institutional_id, institutional_id_confirmed, institutional_email, pending_email, review, timezone}}`; `review` is `{new_institutional_id, created_at}` or null; `timezone` is the IANA zone of the student's org (M7-T09: the web shows the student's own dates in it). |
 | `PUT /app/me/profile` `{display_name, phone}` | Name 1–200 characters (spaces collapsed, no control characters); phone optional, 6–20 digits, spaces, dots, dashes or brackets with an optional leading `+` (`""` removes it). `400 invalid_name`, `invalid_phone`. |
 | `PUT /app/me/photo` `{file_id}` / `DELETE /app/me/photo` | A `profile_photo` file the student uploaded (`400 invalid_file_id`), present in the bucket (`409 upload_missing`, `upload_mismatch`). Takes a reference and releases the previous photo's; delete is idempotent. |
 | `PUT /app/me/institutional-id` `{institutional_id}` | Unconfirmed: saved (`""` removes it). Confirmed: a different value (or `""`) opens or updates the review and the confirmed value stays; the confirmed value again withdraws the review. `400 invalid_institutional_id`. |

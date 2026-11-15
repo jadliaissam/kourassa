@@ -3,7 +3,7 @@ import ar from '../i18n/ar.json'
 import fr from '../i18n/fr.json'
 import type { Account } from '../auth/session'
 import type { MyAssignment } from '../auth/student-assignments-api'
-import { PROFESSOR, fakeApi, json } from '../test/fakeApi'
+import { PROFESSOR, fakeApi, inZone, json, wallToInstant } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import type { Assignment } from '../workspace/assignments-api'
@@ -26,7 +26,7 @@ const A: Assignment = {
   updated_at: '2026-04-06T08:00:00Z', body_md: '# Consignes', created_at: '', rubric: null, graded: false, show_rubric: false,
 }
 
-function profBackend(init: Partial<Assignment> = {}, archived = false, ext0: string | null = null) {
+function profBackend(init: Partial<Assignment> = {}, archived = false, ext0: string | null = null, zone = '') {
   let a = { ...A, ...init }
   // m2's extension (M5-T02c).
   let ext: string | null = ext0
@@ -45,8 +45,10 @@ function profBackend(init: Partial<Assignment> = {}, archived = false, ext0: str
       'POST /app/classes/k/assignments': () => json(201, { assignment: a }),
       'GET /app/classes/k/assignments/a1': () => json(200, { assignment: a }),
       'PUT /app/classes/k/assignments/a1': (init) => {
-        const b = JSON.parse(String(init!.body)) as { title: string }
+        const b = JSON.parse(String(init!.body)) as { title: string; opens_at: string; closes_at: string }
         a = { ...a, title: b.title, updated_at: '2026-04-06T09:00:00Z' }
+        // With a zone (M7-T09): the server's reading of the wall clock in it.
+        if (zone) a = { ...a, opens_at: b.opens_at ? wallToInstant(b.opens_at, zone) : null, closes_at: wallToInstant(b.closes_at, zone) }
         return json(200, { assignment: a })
       },
       'POST /app/classes/k/assignments/a1/open': () => {
@@ -136,7 +138,7 @@ test('the professor creates an assignment, edits and opens it, and reads a submi
   expectNoDuplicateTestIds(r.container)
 })
 
-const STUDENT_CLASS = { member_id: 'm1', class_id: 'k1', title: 'L3 Info', professor_name: 'Nadia', status: 'active', joined_at: '2026-10-31T10:00:00Z', groups: [], read_only: false }
+const STUDENT_CLASS = { member_id: 'm1', class_id: 'k1', title: 'L3 Info', professor_name: 'Nadia', status: 'active', joined_at: '2026-10-31T10:00:00Z', groups: [], read_only: false, timezone: 'Africa/Casablanca' }
 const MINE: MyAssignment = { id: 'a1', title: 'Rapport de TP', max_points: 20, opens_at: null, closes_at: DUE, body_md: 'Rendez un PDF.', submission: null }
 
 function studentBackend(mine: MyAssignment[], save: (body: unknown) => Response) {
@@ -314,4 +316,27 @@ test('the assignment keys exist in both languages', () => {
   const keys = (d: Record<string, unknown>) => Object.keys(d).filter((k) => k.startsWith('assignments.') || k === 'class.tab.assignments')
   expect(keys(ar)).toEqual(keys(fr))
   expect(keys(fr).length).toBeGreaterThan(40)
+})
+
+// M7-T09: an org far from UTC. 09:00 in Honolulu (UTC−10) is 19:00 UTC: the
+// default zone (Casablanca) would show and send 19:00.
+test('an assignment in a Pacific/Honolulu org: its dates read 09:00 Honolulu, go back unchanged, and the extension starts in that zone', async () => {
+  const { calls } = inZone(
+    profBackend({ state: 'open', opens_at: '2099-12-01T19:00:00Z', closes_at: '2099-12-08T19:00:00Z' }, false, null, 'Pacific/Honolulu'),
+    'Pacific/Honolulu',
+  )
+  renderApp('/workspace/org-a/classes/k/assignments/a1')
+  expect(await screen.findByTestId('assignment-opens')).toHaveValue('2099-12-01T09:00')
+  expect(screen.getByTestId('assignment-closes')).toHaveValue('2099-12-08T09:00')
+  expect(screen.getByTestId('assignment-opens-label')).toHaveTextContent('Pacific/Honolulu')
+  expect(screen.getByTestId('assignment-closes-label')).toHaveTextContent('Pacific/Honolulu')
+  fireEvent.change(screen.getByTestId('assignment-title'), { target: { value: 'Rapport final' } })
+  fireEvent.click(screen.getByTestId('assignment-save'))
+  await waitFor(() => expect(calls('PUT /app/classes/k/assignments/a1')).toHaveLength(1))
+  expect(JSON.parse(String(calls('PUT /app/classes/k/assignments/a1')[0]![1]!.body))).toMatchObject({ opens_at: '2099-12-01T09:00', closes_at: '2099-12-08T09:00' })
+  expect(screen.getByTestId('assignment-closes')).toHaveValue('2099-12-08T09:00')
+  // The extension: a day after the due date, 09:00 Honolulu, named in its label.
+  fireEvent.click(await screen.findByTestId('assignment-sub-m2-extension'))
+  expect(await screen.findByTestId('assignment-extension-until')).toHaveValue('2099-12-09T09:00')
+  expect(screen.getByTestId('assignment-extension-until-label')).toHaveTextContent('Pacific/Honolulu')
 })

@@ -11,7 +11,7 @@ import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/t
 // and attendance.session live, and reads again when a due date passes.
 
 const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amina@etu.test', display_name: 'Amina', active_org_id: 'org-a', email_verified: true }
-const base = { professor_name: 'Nadia Prof', status: 'active', joined_at: '2026-10-31T10:00:00Z', groups: [], read_only: false, open_quizzes: [] }
+const base = { professor_name: 'Nadia Prof', status: 'active', joined_at: '2026-10-31T10:00:00Z', groups: [], read_only: false, open_quizzes: [], timezone: 'Africa/Casablanca' }
 // 2026-04-06, 09:00 in Africa/Casablanca (UTC+1 on this date).
 const NOW = new Date('2026-04-06T08:00:00Z')
 const today = (h: number, m: number) => new Date(Date.UTC(2026, 3, 6, h - 1, m)).toISOString()

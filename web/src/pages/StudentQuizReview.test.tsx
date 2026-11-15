@@ -10,7 +10,7 @@ import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/t
 // its grade, the professor's comment and the rubric, a review not open.
 
 const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amina@etu.test', display_name: 'Amina', active_org_id: 'org-a', email_verified: true }
-const CLASS = { member_id: 'm1', class_id: 'k1', title: 'L3 Info', professor_name: 'Nadia Prof', status: 'active', joined_at: '2026-10-31T10:00:00Z', groups: [], read_only: false }
+const CLASS = { member_id: 'm1', class_id: 'k1', title: 'L3 Info', professor_name: 'Nadia Prof', status: 'active', joined_at: '2026-10-31T10:00:00Z', groups: [], read_only: false, timezone: 'Africa/Casablanca' }
 const NOW = '2026-04-06T12:00:00Z'
 
 const RESULT = (review: boolean): QuizResult => ({
