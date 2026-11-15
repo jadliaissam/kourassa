@@ -74,6 +74,9 @@ func (f *bookFixture) member(t *testing.T, name, status string) uuid.UUID {
 	acc, m := db.NewID(), db.NewID()
 	f.exec(t, `INSERT INTO accounts (id, kind, org_id, email, display_name) VALUES ($1, 'student', $2, $3, $4)`, acc, f.org, uuid.NewString()+"@a.test", name)
 	f.exec(t, `INSERT INTO class_members (id, org_id, class_id, account_id, status) VALUES ($1, $2, $3, $4, $5)`, m, f.org, f.class, acc, status)
+	// The fixture's students turned the grades email on (off by default,
+	// M7-T01d3); TestPublishGradesEmailPref covers the default.
+	f.exec(t, `INSERT INTO notification_prefs (account_id, category, email) VALUES ($1, 'grades', true)`, acc)
 	return m
 }
 

@@ -20,6 +20,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
+	"github.com/jadliaissam/kourassa/backend/internal/notify"
 )
 
 // Absence justifications (M1-T21). A student justifies their own absent or
@@ -371,8 +372,15 @@ func (s *Service) decideTx(r *http.Request, a auth.Actor, tx pgx.Tx, to string, 
 	if note != nil {
 		data["note"] = *note
 	}
-	if _, err := mailer.Enqueue(ctx, tx, mailer.Payload{Template: "justification_" + to, To: j.Email, Locale: j.Locale, Data: data}); err != nil {
+	// The student's absence switch (off by default; M7-T01d3).
+	wanted, err := notify.Wants(ctx, q, j.AccountID, notify.CatAbsence)
+	if err != nil {
 		return nil, nil, err
+	}
+	if wanted {
+		if _, err := mailer.Enqueue(ctx, tx, mailer.Payload{Template: "justification_" + to, To: j.Email, Locale: j.Locale, Data: data}); err != nil {
+			return nil, nil, err
+		}
 	}
 	return map[string]any{"justification": map[string]any{"id": j.ID, "status": to}}, pushRow, nil
 }

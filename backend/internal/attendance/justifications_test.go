@@ -26,6 +26,17 @@ func TestJustifications(t *testing.T) {
 		f.do("POST", "/app/classes/"+class.String()+"/groups", `{"kind":"td","name":"TD2"}`, w.ProfA)).Group.ID
 	amina, aminaID := f.namedStudent(t, class, td1, "active", "Amina")
 	badr, badrID := f.namedStudent(t, class, td1, "active", "Badr")
+	// Both turned their absence emails on (off by default, M7-T01d3);
+	// Badr turns his off before the last decision.
+	absenceEmails := func(on bool, members ...uuid.UUID) {
+		t.Helper()
+		if _, err := f.owner.Exec(context.Background(), `INSERT INTO notification_prefs (account_id, category, email)
+			SELECT account_id, 'absence', $2 FROM class_members WHERE id = ANY($1)
+			ON CONFLICT (account_id, category) DO UPDATE SET email = $2`, members, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	absenceEmails(true, aminaID, badrID)
 	base := f.clock.now()
 	closeIt := func(id uuid.UUID) {
 		if rec := f.do("POST", sessionsPath(class)+"/"+id.String()+"/close", "", w.ProfA); rec.Code != http.StatusOK {
@@ -155,6 +166,7 @@ func TestJustifications(t *testing.T) {
 	if rec := f.do("POST", path+"/"+js[0].ID.String()+"/approve", `{}`, w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "not_justifiable" {
 		t.Errorf("approve a corrected record: %d %s", rec.Code, rec.Body)
 	}
+	absenceEmails(false, badrID)
 	if rec := f.do("POST", path+"/"+js[0].ID.String()+"/reject", `{}`, w.ProfA); rec.Code != http.StatusOK {
 		t.Errorf("reject a corrected record: %d %s", rec.Code, rec.Body)
 	}
@@ -183,7 +195,8 @@ func TestJustifications(t *testing.T) {
 	if code, e := justify(badr, s2.ID, `,"note":"Rendez-vous médical"`); code != http.StatusCreated {
 		t.Errorf("after the resets: %d %s", code, e)
 	}
-	// The emails: approved to Amina, rejected (with the note) to Badr.
+	// The emails: approved to Amina, rejected (with the note) to Badr; not
+	// the last rejection (Badr's switch off by then).
 	var mails []string
 	rows, err := f.owner.Query(context.Background(), `SELECT payload->>'template' || ':' || coalesce(payload->'data'->>'note', '') FROM jobs WHERE kind = 'send_email' AND payload->>'template' LIKE 'justification_%' ORDER BY created_at`)
 	if err != nil {
@@ -194,7 +207,7 @@ func TestJustifications(t *testing.T) {
 		_ = rows.Scan(&m)
 		mails = append(mails, m)
 	}
-	if fmt.Sprint(mails) != "[justification_approved: justification_rejected:Pas de justificatif officiel justification_rejected:]" {
+	if fmt.Sprint(mails) != "[justification_approved: justification_rejected:Pas de justificatif officiel]" {
 		t.Errorf("emails: %v", mails)
 	}
 

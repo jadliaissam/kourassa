@@ -24,6 +24,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/jobs"
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
+	"github.com/jadliaissam/kourassa/backend/internal/notify"
 )
 
 // PurgeEvery is the purge task's interval.
@@ -90,7 +91,13 @@ func (s *Service) purgeNotice(ctx context.Context, id, org uuid.UUID) error {
 		if err != nil {
 			return err
 		}
+		// Active owners who turned the notice on (off by default; M7-T01d3).
 		emailed := c.OwnerStatus == "active"
+		if emailed {
+			if emailed, err = notify.Wants(ctx, q, c.OwnerID, notify.CatPurgeNotices); err != nil {
+				return err
+			}
+		}
 		if emailed {
 			loc, err := time.LoadLocation(c.OrgTimezone)
 			if err != nil {

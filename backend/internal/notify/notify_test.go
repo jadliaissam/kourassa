@@ -482,8 +482,8 @@ func TestPayloadLabels(t *testing.T) {
 	}
 }
 
-// 300 students are notified in one statement, their emails (announcements:
-// on by default, M7-T01d1) in two more (who wants it, the jobs), and their
+// 300 students are notified in one statement, their emails (announcements,
+// turned on here: off by default since M7-T01d3) in two more (who wants it, the jobs), and their
 // events in a fixed number more; the topics' NOTIFY falls back to "*" (over 7900 bytes).
 func TestFanOut300(t *testing.T) {
 	f := newFixture(t)
@@ -493,6 +493,8 @@ func TestFanOut300(t *testing.T) {
 	f.exec(t, `WITH s AS (SELECT gen_random_uuid() AS acc, gen_random_uuid() AS m FROM generate_series(1, 300)),
 		a AS (INSERT INTO accounts (id, kind, org_id, email, display_name) SELECT acc, 'student', $1, acc::text || '@big.test', 'S' FROM s)
 		INSERT INTO class_members (id, org_id, class_id, account_id, status) SELECT m, $1, $2, acc, 'active' FROM s`, org, class)
+	f.exec(t, `INSERT INTO notification_prefs (account_id, category, email)
+		SELECT account_id, 'announcements', true FROM class_members WHERE class_id = $1`, class)
 	counted, counter := testdb.Counting(t, f.api)
 	var to []uuid.UUID
 	if err := db.InTx(ctx, counted, w.A.Scope(), func(tx pgx.Tx) error {

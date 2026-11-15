@@ -5,9 +5,12 @@ package notify
 // missing row is the category's default). Accounts and ClassStudents queue
 // the email of the kinds this package sends (the activity kinds and the
 // join request), in the same transaction, one send_email job per recipient
-// who wants it, in one statement. Grades keep their own email
-// (grading.publish, which asks EmailWanted); join decisions and the other
-// account emails are not opt-out. Spec: docs/specs/notifications.md (Email).
+// who wants it, in one statement. Grades, join decisions, justification
+// decisions and the purge notice keep their own templates and ask
+// EmailWanted. Every notification email is off until the person turns it
+// on (owner, 2026-11-15); only the account emails (invite, reset,
+// verification codes, the deletion confirmation) are not opt-out.
+// Spec: docs/specs/notifications.md (Email).
 
 import (
 	"context"
@@ -25,42 +28,49 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
 )
 
-// Email categories (the table's check, migration 00084).
+// Email categories (the table's check, migrations 00084, 00085).
 const (
 	CatAnnouncements = "announcements"
 	CatGrades        = "grades"
-	CatAbsence       = "absence"
-	CatActivity      = "activity"
-	CatJoinRequests  = "join_requests"
+	// CatAbsence: the absence alerts (T07) and, for a student, the
+	// decision on their justification.
+	CatAbsence      = "absence"
+	CatActivity     = "activity"
+	CatJoinRequests = "join_requests"
+	// CatJoinDecisions: a student's join request accepted or refused.
+	CatJoinDecisions = "join_decisions"
+	// CatPurgeNotices: a professor's notice before an archived class is purged.
+	CatPurgeNotices = "purge_notices"
 )
 
 // Categories lists the categories an account of kind sets, in display
-// order: a student's four, a professor's two (join requests and the
-// absence alerts of T07); none for the platform admin.
+// order: a student's five, a professor's three; none for the platform
+// admin.
 func Categories(kind string) []string {
 	switch kind {
 	case db.RoleStudent:
-		return []string{CatAnnouncements, CatGrades, CatAbsence, CatActivity}
+		return []string{CatAnnouncements, CatGrades, CatAbsence, CatActivity, CatJoinDecisions}
 	case db.RoleProfessor:
-		return []string{CatJoinRequests, CatAbsence}
+		return []string{CatJoinRequests, CatAbsence, CatPurgeNotices}
 	}
 	return nil
 }
 
-// DefaultEmail is a category's switch when the account has no row (the
-// database's app_email_default says the same; a test keeps them equal).
-func DefaultEmail(category string) bool {
-	return category == CatAnnouncements || category == CatGrades || category == CatAbsence
-}
+// DefaultEmail is a category's switch when the account has no row: off for
+// every category (owner, 2026-11-15). The database's app_email_default says
+// the same; a test keeps them equal.
+func DefaultEmail(string) bool { return false }
 
-// Category is the email category of a notification kind; "" for the kinds
-// with no opt-out email (the join decisions).
+// Category is the email category of a notification kind; "" for a kind
+// with no email.
 func Category(kind string) string {
 	switch kind {
 	case GradesPublished:
 		return CatGrades
 	case JoinRequested:
 		return CatJoinRequests
+	case JoinApproved, JoinRejected:
+		return CatJoinDecisions
 	case QuizOpened, LabOpened, ContentReleased, QuizExtension, AssignmentExtension, LabExtension, LabFeedback:
 		return CatActivity
 	}
@@ -89,11 +99,17 @@ func siteURL() string {
 	return "http://localhost:5173"
 }
 
-// sends reports whether this package queues the email of kind (grades have
-// their own; the join decisions none).
+// sends reports whether this package queues the email of kind (grades and
+// the join decisions have their own templates, sent by their producers).
 func sends(kind string) bool {
 	c := Category(kind)
-	return c != "" && c != CatGrades
+	return c != "" && c != CatGrades && c != CatJoinDecisions
+}
+
+// Wants reports whether one account wants the category's email.
+func Wants(ctx context.Context, q *dbq.Queries, account uuid.UUID, category string) (bool, error) {
+	w, err := EmailWanted(ctx, q, []uuid.UUID{account}, category)
+	return w[account], err
 }
 
 // EmailWanted returns which of accounts want the category's email.

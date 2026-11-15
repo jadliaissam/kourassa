@@ -42,8 +42,9 @@ func (f *fixture) setPref(c *http.Cookie, body string) (int, string) {
 	return rec.Code, rec.Body.String()
 }
 
-// TestPrefsRoutes (M7-T01d1): each account reads and sets its own switch
-// per category; a student has four, a professor two, the admin none; a
+// TestPrefsRoutes (M7-T01d1, T01d3): each account reads and sets its own
+// switch per category, all off by default; a student has five, a professor
+// three, the admin none; a
 // category the account does not have is 400; impersonation reads, never
 // writes; another account's rows are never seen nor changed.
 func TestPrefsRoutes(t *testing.T) {
@@ -56,16 +57,17 @@ func TestPrefsRoutes(t *testing.T) {
 		return out
 	}
 	st := f.prefs(t, w.StudentAC)
-	if !slices.Equal(cats(st), []string{"announcements", "grades", "absence", "activity"}) {
+	if !slices.Equal(cats(st), []string{"announcements", "grades", "absence", "activity", "join_decisions"}) {
 		t.Fatalf("student's categories: %v", st)
 	}
-	for _, p := range st {
-		if p.Email != p.Default || p.Default != (p.Category != "activity") {
-			t.Errorf("student default %+v", p)
-		}
-	}
-	if pr := f.prefs(t, w.ProfA); !slices.Equal(cats(pr), []string{"join_requests", "absence"}) || pr[0].Email || !pr[1].Email {
+	pr := f.prefs(t, w.ProfA)
+	if !slices.Equal(cats(pr), []string{"join_requests", "absence", "purge_notices"}) {
 		t.Errorf("professor's: %+v", pr)
+	}
+	for _, p := range append(st, pr...) {
+		if p.Email || p.Default {
+			t.Errorf("not off by default: %+v", p)
+		}
 	}
 	if ad := f.prefs(t, w.AdminC); len(ad) != 0 {
 		t.Errorf("admin's: %+v", ad)
@@ -74,6 +76,10 @@ func TestPrefsRoutes(t *testing.T) {
 	code, body := f.setPref(w.StudentAC, `{"category":"activity","email":true}`)
 	if got := prefs(t, code, body); !got[3].Email || got[3].Default {
 		t.Errorf("activity on: %+v", got)
+	}
+	code, body = f.setPref(w.StudentAC, `{"category":"grades","email":true}`)
+	if got := prefs(t, code, body); !got[1].Email {
+		t.Errorf("grades on: %+v", got)
 	}
 	code, body = f.setPref(w.StudentAC, `{"category":"grades","email":false}`)
 	if got := prefs(t, code, body); got[1].Email {
@@ -90,6 +96,8 @@ func TestPrefsRoutes(t *testing.T) {
 		want   string
 	}{
 		{w.StudentAC, `{"category":"join_requests","email":true}`, "bad_category"},
+		{w.StudentAC, `{"category":"purge_notices","email":true}`, "bad_category"},
+		{w.ProfA, `{"category":"join_decisions","email":true}`, "bad_category"},
 		{w.ProfA, `{"category":"activity","email":true}`, "bad_category"},
 		{w.ProfA, `{"category":"nope","email":true}`, "bad_category"},
 		{w.AdminC, `{"category":"grades","email":true}`, "bad_category"},
@@ -101,7 +109,7 @@ func TestPrefsRoutes(t *testing.T) {
 	}
 	// Impersonating A's professor: reads, never writes.
 	w.EnsureImpersonation(t)
-	if pr := f.prefs(t, w.ImpersonatingA); len(pr) != 2 {
+	if pr := f.prefs(t, w.ImpersonatingA); len(pr) != 3 {
 		t.Errorf("impersonation read: %+v", pr)
 	}
 	if code, body := f.setPref(w.ImpersonatingA, `{"category":"join_requests","email":true}`); code != http.StatusForbidden || !strings.Contains(body, "read_only_impersonation") {
@@ -135,7 +143,7 @@ func withScope(t *testing.T, f *fixture, s db.Scope, fn func(pgx.Tx) error) erro
 // TestEmailDefaultsMatch: the Go defaults and the database's agree.
 func TestEmailDefaultsMatch(t *testing.T) {
 	f := newFixture(t)
-	for _, c := range []string{"announcements", "grades", "absence", "activity", "join_requests"} {
+	for _, c := range []string{"announcements", "grades", "absence", "activity", "join_requests", "join_decisions", "purge_notices"} {
 		var on bool
 		if err := f.owner.QueryRow(ctx, `SELECT app_email_default($1)`, c).Scan(&on); err != nil {
 			t.Fatal(err)

@@ -62,7 +62,7 @@ ORDER BY j.status <> 'pending', j.created_at DESC, j.id DESC
 LIMIT 200;
 
 -- name: GetJustificationForUpdate :one
-SELECT j.*, a.email, a.locale, a.display_name
+SELECT j.*, a.email, a.locale, a.display_name, a.id AS account_id
 FROM absence_justifications j
 JOIN class_members m ON m.id = j.member_id AND m.org_id = j.org_id
 JOIN accounts a ON a.id = m.account_id AND a.org_id = j.org_id
