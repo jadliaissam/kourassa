@@ -38,6 +38,8 @@ export interface QuestionQueue {
   ungraded: number
 }
 
+export type QueueAnswer = QuestionQueue['answers'][number]
+
 /** One question of the attempt as it froze it: data in the attempt's order, the key, the student's answer (null: none), the points earned (manual: its grade's, null while ungraded). */
 export interface ReviewQuestion {
   question_id: string
@@ -84,7 +86,54 @@ export async function setAnswerGrade(qc: QueryClient, classId: string, quizId: s
   qc.setQueryData(reviewKey(classId, attemptId), r)
   void qc.invalidateQueries({ queryKey: progressKey(quizId) })
   void qc.invalidateQueries({ queryKey: gradebookKey(classId) })
+  // The quiz's grading queues are read again when next opened (the one being graded from is patched by saveQueueGrade, not read again).
+  void qc.invalidateQueries({ queryKey: ['classes', 'question-grading', classId, quizId], refetchType: 'none' })
   return r
+}
+
+const queueKey = (classId: string, quizId: string, questionId: string) => ['classes', 'question-grading', classId, quizId, questionId] as const
+
+/** A question's grading queue (M5-T04a), for its speed grader (M5-T04c). */
+export const questionQueueQuery = (classId: string, quizId: string, questionId: string) =>
+  queryOptions({
+    queryKey: queueKey(classId, quizId, questionId),
+    queryFn: async ({ signal }) =>
+      await api.get<QuestionQueue>(`/app/classes/${encodeURIComponent(classId)}/quizzes/${encodeURIComponent(quizId)}/questions/${encodeURIComponent(questionId)}/grading`, { signal }),
+  })
+
+/**
+ * Grades one answer from the question's queue (M5-T04c): the attempt's
+ * answer is placed in the queue by its attempt id (not by what the page
+ * shows now), with the count of answers left. A queue read started before
+ * the write would bring the older answer back: it is cancelled.
+ */
+export async function saveQueueGrade(qc: QueryClient, classId: string, quizId: string, questionId: string, attemptId: string, input: { points?: number; comment: string; rubric_scores?: RubricScores }) {
+  const r = await setAnswerGrade(qc, classId, quizId, attemptId, questionId, input)
+  const key = queueKey(classId, quizId, questionId)
+  await qc.cancelQueries({ queryKey: key, exact: true })
+  const grade = r.questions.find((q) => q.question_id === questionId)?.grade ?? null
+  qc.setQueryData<QuestionQueue>(key, (q) => {
+    if (!q) return q
+    const answers = q.answers.map((a) => (a.attempt_id === attemptId ? { ...a, grade, state: r.state === 'scored' ? ('scored' as const) : ('grading' as const) } : a))
+    return { ...q, answers, ungraded: answers.filter((a) => a.grade === null).length }
+  })
+  return r
+}
+
+/** The refusals of an answer's grade, as the question's grader says them. */
+export const QUESTION_GRADER_ERRORS: Partial<Record<string, MessageKey>> = {
+  invalid_points: 'review.error.points',
+  points_mismatch: 'review.error.points',
+  invalid_comment: 'grader.error.comment',
+  invalid_rubric_comment: 'grader.error.criterionComment',
+  invalid_rubric_points: 'grader.error.override',
+  invalid_rubric_scores: 'grader.error.scores',
+  no_rubric: 'qgrader.error.rubricChanged',
+  rubric_changed: 'qgrader.error.rubricChanged',
+  attempt_open: 'review.error.open',
+  not_manual: 'review.error.notManual',
+  not_found: 'review.error.gone',
+  class_read_only: 'class.error.readOnly',
 }
 
 export const GRADE_POINTS_DECIMALS = 2

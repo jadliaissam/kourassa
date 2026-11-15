@@ -66,6 +66,9 @@ test('an attempt read by its professor: answers, the right ones, points; an essa
   expect(screen.getByTestId('review-q-q3-essay')).toHaveTextContent('Le tri fusion est stable.')
   expect(screen.getByTestId('review-q-q3-earned')).toHaveTextContent('Non corrigée · sur 5 pts')
   expect(screen.getByTestId('review-q-q3-guidance-text')).toHaveTextContent('Stabilité.')
+  // The way to every attempt's answer to this question (M5-T04c), opened on this attempt; not on an auto-graded one.
+  expect(screen.getByTestId('review-q-q3-grade-all')).toHaveAttribute('href', '/workspace/org-a/classes/k/quizzes/z1/questions/q3/grade?attempt=a1')
+  expect(screen.queryByTestId('review-q-q1-grade-all')).toBeNull()
   expect(await screen.findByTestId('review-q-q4-code-block')).toHaveTextContent('return sorted(t)')
   expectEveryElementHasTestId(r.container)
   expectNoDuplicateTestIds(r.container)

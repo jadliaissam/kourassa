@@ -141,3 +141,32 @@ test('shortcuts by character, else by the key’s place: AZERTY digits unshifted
   expect(shortcutOf({ key: 'a', code: 'KeyQ' })).toBe('a')
   expect(shortcutOf({ key: 'Enter', code: 'Enter' })).toBe('')
 })
+
+test('a grade that cannot be cleared (an answer’s, M5-T04c): an emptied entry is no grade; a comment without a grade is held', () => {
+  const plain = { value: null, comment: '', rubric_scores: null }
+  // Nothing stored: a comment alone has no grade to go with, so nothing is sent.
+  const typed: GradeDraft = { ...initialDraft(plain, null, num), comment: 'Trop court.' }
+  const e = evaluate(typed, plain, null, 5, false)
+  expect(e).toMatchObject({ grade: { kind: 'none' }, held: true, pointsInvalid: false })
+  expect(sameAsStored(e, typed, plain)).toBe(false)
+  // The same draft over an assignment's cell is sent (the comment alone).
+  expect(evaluate(typed, plain, null, 5).held).toBe(false)
+  // With points it is a grade.
+  const graded = evaluate({ ...typed, points: '4,5', touched: true }, plain, null, 5, false)
+  expect(graded).toMatchObject({ grade: { kind: 'points', points: 4.5 }, held: false })
+  // A stored grade emptied: not a grade, where an assignment's cell would be cleared.
+  const stored = { value: 3, comment: '', rubric_scores: null }
+  const emptied: GradeDraft = { ...initialDraft(stored, null, num), points: '', touched: true }
+  expect(invalid(evaluate(emptied, stored, null, 5, false))).toBe(true)
+  expect(evaluate(emptied, stored, null, 5)).toMatchObject({ grade: { kind: 'none' }, pointsInvalid: false })
+  // A comment edited over a stored grade goes with that grade.
+  const commented: GradeDraft = { ...initialDraft(stored, null, num), comment: 'Vu' }
+  const ce = evaluate(commented, stored, null, 5, false)
+  expect(ce.held).toBe(false)
+  expect(bodyOf(ce, commented)).toEqual({ points: 3, comment: 'Vu' })
+  // A rubric partly scored is incomplete, complete it is sent; untouched with a comment it is held.
+  expect(evaluate({ ...initialDraft(plain, RUBRIC, num), touched: true, levels: { c1: 'l2' } }, plain, RUBRIC, 5, false)).toMatchObject({ incomplete: true, held: true })
+  expect(evaluate({ ...initialDraft(plain, RUBRIC, num), touched: true, levels: { c1: 'l2', c2: 'l4' } }, plain, RUBRIC, 5, false)).toMatchObject({ held: false, raw: 20, total: 5 })
+  // An untouched draft over a stored grade follows it (never read as an emptied entry).
+  expect(rebased({ ...initialDraft(plain, null, num) }, stored, null, 5, num, false).points).toBe('3')
+})

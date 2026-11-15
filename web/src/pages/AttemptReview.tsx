@@ -4,7 +4,7 @@
 // answer gets points (0 to the question's, two decimals) and a comment. The
 // attempt is scored once each is graded.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { getRouteApi } from '@tanstack/react-router'
+import { getRouteApi, Link } from '@tanstack/react-router'
 import { lazy, Suspense, useState, type FormEvent } from 'react'
 import { BackLink, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
@@ -83,6 +83,7 @@ function QuestionCard({ classId, quizId, review, q, readOnly }: { classId: strin
   const fmt = useFormat()
   const id = `review-q-${q.question_id}`
   const manual = q.kind === 'essay' || q.kind === 'code'
+  const { orgId } = route.useParams()
   return (
     <li data-testid={id} className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-4 shadow-sm sm:p-6">
       <div data-testid={`${id}-head`} className="flex flex-wrap items-center justify-between gap-2">
@@ -110,6 +111,18 @@ function QuestionCard({ classId, quizId, review, q, readOnly }: { classId: strin
             </details>
           )}
           <GradeForm key={q.grade?.graded_at ?? 'none'} id={id} classId={classId} quizId={quizId} review={review} q={q} readOnly={readOnly} />
+          {/* Every attempt's answer to this question, one after the other (M5-T04c), opened on this one. */}
+          {(review.state === 'grading' || review.state === 'scored') && (
+            <Link
+              data-testid={`${id}-grade-all`}
+              to="/workspace/$orgId/classes/$classId/quizzes/$quizId/questions/$questionId/grade"
+              params={{ orgId, classId, quizId, questionId: q.question_id }}
+              search={{ attempt: review.id }}
+              className="self-start text-sm font-medium text-accent hover:underline"
+            >
+              {t('qgrader.openAll')}
+            </Link>
+          )}
         </>
       )}
     </li>

@@ -2,12 +2,22 @@
 // student (a rubric's levels, overrides and comments, or points; the
 // overall comment), the live total, and the body a save sends. Pure: the
 // page keeps one draft per student, so leaving a student never drops what
-// was chosen. Spec: docs/specs/rubrics.md (Speed grader: an assignment).
+// was chosen. The same drafts grade an assignment's students (M5-T04b) and
+// the answers to a quiz's essay or code question (M5-T04c), whose grade is
+// never cleared. Spec: docs/specs/rubrics.md (Speed grader: an assignment;
+// Speed grader: a quiz question).
 import type { AssignmentGradeInput, GradingRow } from './assignments-api'
 import { entryOf } from './gradebook-api'
 import { criterionMax, type AttachedRubric, type RubricScores } from './rubrics-api'
 
 export type GradeMode = 'rubric' | 'points'
+
+/** What is stored for a graded thing (an assignment's student, an answer): the points (null: none), the overall comment, the rubric scores (null: plain points). */
+export interface Graded {
+  value: number | null
+  comment: string
+  rubric_scores: RubricScores | null
+}
 
 export interface GradeDraft {
   mode: GradeMode
@@ -42,6 +52,10 @@ export interface Evaluation {
   total: number | null
   /** Rubric mode, edited, not every criterion scored: the grade is not sent yet. */
   incomplete: boolean
+  /** No grade to send where one cannot be cleared (an answer): a comment waits on the page for its grade. */
+  held: boolean
+  /** The points entry was emptied over a stored grade that cannot be cleared (pointsInvalid too). */
+  cleared: boolean
 }
 
 const round2 = (n: number) => Math.round(n * 100) / 100
@@ -50,14 +64,14 @@ const round2 = (n: number) => Math.round(n * 100) / 100
 export const cleanComment = (s: string) => s.replace(/\r\n?/g, '\n').trim()
 
 /** What is stored for the student, as a grade part. */
-export function storedPart(row: GradingRow): GradePart {
+export function storedPart(row: Graded): GradePart {
   if (row.rubric_scores) return { kind: 'rubric', scores: row.rubric_scores }
   if (row.value !== null) return { kind: 'points', points: row.value }
   return { kind: 'none' }
 }
 
 /** A student's draft as stored: their scores (rubric mode), else their plain points; a rubric without a grade starts in rubric mode. */
-export function initialDraft(row: GradingRow, rubric: AttachedRubric | null, num: (n: number) => string): GradeDraft {
+export function initialDraft(row: Graded, rubric: AttachedRubric | null, num: (n: number) => string): GradeDraft {
   const d: GradeDraft = { mode: rubric ? 'rubric' : 'points', levels: {}, overrides: {}, notes: {}, points: '', comment: row.comment, touched: false }
   if (row.rubric_scores && rubric) {
     for (const c of row.rubric_scores.criteria) {
@@ -72,9 +86,14 @@ export function initialDraft(row: GradingRow, rubric: AttachedRubric | null, num
   return d
 }
 
-/** The draft weighed against the rubric and the assignment's points. */
-export function evaluate(d: GradeDraft, row: GradingRow, rubric: AttachedRubric | null, max: number): Evaluation {
-  const out: Evaluation = { grade: storedPart(row), pointsInvalid: false, overridesInvalid: [], scored: 0, criteria: rubric?.criteria.length ?? 0, raw: null, total: null, incomplete: false }
+/**
+ * The draft weighed against the rubric and the item's points. clearable: an
+ * emptied entry empties the grade (an assignment's cell); else a stored
+ * grade cannot be removed (an answer's: the empty entry is no grade) and a
+ * comment without a grade is held.
+ */
+export function evaluate(d: GradeDraft, row: Graded, rubric: AttachedRubric | null, max: number, clearable = true): Evaluation {
+  const out: Evaluation = { grade: storedPart(row), pointsInvalid: false, overridesInvalid: [], scored: 0, criteria: rubric?.criteria.length ?? 0, raw: null, total: null, incomplete: false, held: false, cleared: false }
   if (d.mode === 'rubric' && rubric) {
     let sum = 0
     const criteria = []
@@ -96,12 +115,15 @@ export function evaluate(d: GradeDraft, row: GradingRow, rubric: AttachedRubric 
     out.incomplete = d.touched && !complete
     // The snapshot's identity is echoed exactly as received (never through a Date).
     if (d.touched && complete && out.overridesInvalid.length === 0) out.grade = { kind: 'rubric', scores: { source_id: rubric.source_id, attached_at: rubric.attached_at, criteria } }
+    out.held = !clearable && out.grade.kind === 'none'
     return out
   }
   const p = entryOf(d.points, max)
-  out.pointsInvalid = p === undefined
+  out.cleared = !clearable && d.touched && p === null && row.value !== null
+  out.pointsInvalid = p === undefined || out.cleared
   if (p !== undefined && p !== null) out.raw = out.total = p
-  if (d.touched && p !== undefined) out.grade = p === null ? { kind: 'none' } : { kind: 'points', points: p }
+  if (d.touched && !out.pointsInvalid) out.grade = p === null || p === undefined ? { kind: 'none' } : { kind: 'points', points: p }
+  out.held = !clearable && out.grade.kind === 'none'
   return out
 }
 
@@ -123,10 +145,10 @@ function gradeKey(g: GradePart): string {
 }
 
 /** The draft saves what is already stored: nothing to send. */
-export const sameAsStored = (e: Evaluation, d: GradeDraft, row: GradingRow) => gradeKey(e.grade) === gradeKey(storedPart(row)) && cleanComment(d.comment) === cleanComment(row.comment)
+export const sameAsStored = (e: Evaluation, d: GradeDraft, row: Graded) => gradeKey(e.grade) === gradeKey(storedPart(row)) && cleanComment(d.comment) === cleanComment(row.comment)
 
 /** A draft opened in the other mode with nothing pending: what is stored, shown in that mode (never an older entry). */
-export function inMode(d: GradeDraft, mode: GradeMode, row: GradingRow, rubric: AttachedRubric | null, num: (n: number) => string): GradeDraft {
+export function inMode(d: GradeDraft, mode: GradeMode, row: Graded, rubric: AttachedRubric | null, num: (n: number) => string): GradeDraft {
   if (d.touched) return { ...d, mode, points: mode === 'points' && d.points === '' && row.value !== null ? num(row.value) : d.points }
   return { ...initialDraft(row, rubric, num), mode: rubric ? mode : 'points', points: row.value !== null ? num(row.value) : '', comment: d.comment }
 }
@@ -138,9 +160,9 @@ export function inMode(d: GradeDraft, mode: GradeMode, row: GradingRow, rubric: 
  * While it still shows what is stored it is kept as typed (a comment being
  * written is not trimmed under the cursor).
  */
-export function rebased(d: GradeDraft, row: GradingRow, rubric: AttachedRubric | null, max: number, num: (n: number) => string): GradeDraft {
+export function rebased(d: GradeDraft, row: Graded, rubric: AttachedRubric | null, max: number, num: (n: number) => string, clearable = true): GradeDraft {
   if (d.touched) return d
-  const shown = evaluate({ ...d, touched: true }, row, rubric, max)
+  const shown = evaluate({ ...d, touched: true }, row, rubric, max, clearable)
   if (!invalid(shown) && gradeKey(shown.grade) === gradeKey(storedPart(row))) return d
   return inMode(d, d.mode, row, rubric, num)
 }
