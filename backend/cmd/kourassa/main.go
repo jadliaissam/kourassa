@@ -262,6 +262,8 @@ func run(ctx context.Context) error {
 	grd := grading.New(pool).WithBaseURL(cfg.PublicBaseURL)
 	cls := classes.New(pool).WithBaseURL(cfg.PublicBaseURL)
 	ntf := notify.New(pool)
+	// The notifications' emails link back to the site (M7-T01d1).
+	notify.SetBaseURL(cfg.PublicBaseURL)
 	labSvc := labs.New(pool).WithFiles(fs)
 	bg, err := newBackground(pool, lockPool, m, authn, hub, att, dr, mat, crs, quizSvc, quizAttempts, grd, cls, fs, labSvc, ntf, fs.Store(), listen)
 	if err != nil {

@@ -100,7 +100,8 @@ func TestQueriesCarryOrgScope(t *testing.T) {
 	rows, err := pool.Query(ctx, `
 		SELECT c.relname,
 		       EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'org_id' AND NOT a.attisdropped),
-		       EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'owner_id' AND NOT a.attisdropped)
+		       EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'owner_id' AND NOT a.attisdropped),
+		       EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.oid AND a.attname = 'account_id' AND NOT a.attisdropped)
 		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
 		WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p') AND c.relrowsecurity`)
 	if err != nil {
@@ -109,8 +110,8 @@ func TestQueriesCarryOrgScope(t *testing.T) {
 	scoped := scopeColumn{}
 	for rows.Next() {
 		var name string
-		var hasOrg, hasOwner bool
-		if err := rows.Scan(&name, &hasOrg, &hasOwner); err != nil {
+		var hasOrg, hasOwner, hasAccount bool
+		if err := rows.Scan(&name, &hasOrg, &hasOwner, &hasAccount); err != nil {
 			t.Fatal(err)
 		}
 		switch {
@@ -118,8 +119,11 @@ func TestQueriesCarryOrgScope(t *testing.T) {
 			scoped[name] = "org_id"
 		case hasOwner:
 			scoped[name] = "owner_id"
+		case hasAccount:
+			// One account's own rows (notification_prefs, M7-T01d1).
+			scoped[name] = "account_id"
 		default:
-			t.Errorf("%s has RLS but neither org_id nor owner_id: the lint cannot scope-check its queries", name)
+			t.Errorf("%s has RLS but no org_id, owner_id or account_id: the lint cannot scope-check its queries", name)
 		}
 	}
 	rows.Close()

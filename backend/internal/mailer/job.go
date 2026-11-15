@@ -30,19 +30,30 @@ type Payload struct {
 // that transaction commits. It checks the template and the address now, so a
 // programming error fails in the caller and not hours later in the worker.
 func Enqueue(ctx context.Context, q dbq.DBTX, p Payload, opts ...jobs.EnqueueOption) (uuid.UUID, error) {
+	p, err := Check(p)
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return jobs.Enqueue(ctx, q, KindSendEmail, p, opts...)
+}
+
+// Check is Enqueue's check of a payload (the template, the address, the
+// template's data) and returns it with its locale normalized: for a caller
+// that inserts many send_email jobs in one statement (notify's emails).
+func Check(p Payload) (Payload, error) {
 	if !HasTemplate(p.Template) {
-		return uuid.Nil, fmt.Errorf("mailer: unknown template %q", p.Template)
+		return p, fmt.Errorf("mailer: unknown template %q", p.Template)
 	}
 	if _, err := ParseRecipient(p.To); err != nil {
-		return uuid.Nil, fmt.Errorf("mailer: %w", err)
+		return p, fmt.Errorf("mailer: %w", err)
 	}
 	for _, k := range RequiredData[p.Template] {
 		if p.Data[k] == "" {
-			return uuid.Nil, fmt.Errorf("mailer: template %q needs data %q", p.Template, k)
+			return p, fmt.Errorf("mailer: template %q needs data %q", p.Template, k)
 		}
 	}
 	p.Locale = NormalizeLocale(p.Locale)
-	return jobs.Enqueue(ctx, q, KindSendEmail, p, opts...)
+	return p, nil
 }
 
 // Handler is the jobs.Handler of send_email jobs: render the template in the

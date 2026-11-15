@@ -53,6 +53,9 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/notifications/unread-count", authz.Self, s.run(authz.Read, s.unreadCount))
 	reg.Handle("POST /app/notifications/read-all", authz.Self, s.run(authz.Update, s.readAll))
 	reg.Handle("POST /app/notifications/{id}/read", authz.Self, s.run(authz.Update, s.read))
+	// The email preferences (M7-T01d1, prefs.go).
+	reg.Handle("GET /app/notifications/prefs", authz.Self, s.prefsRun(authz.Read, s.getPrefs))
+	reg.Handle("PUT /app/notifications/prefs", authz.Self, s.prefsRun(authz.Update, s.setPref))
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error

@@ -94,6 +94,9 @@ func TestStudentDeletion(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Her notification (M7-T01a): the deletion takes it (ON DELETE CASCADE).
+	if _, err := f.owner.Exec(ctx, `INSERT INTO notification_prefs (account_id, category, email) VALUES ($1, 'activity', true)`, acct); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.owner.Exec(ctx, `INSERT INTO notifications (id, account_id, org_id, class_id, kind, payload) VALUES (app_uuid_v7(), $1, $2, $3, 'join.approved', '{}')`, acct, w.A.Org.ID, class); err != nil {
 		t.Fatal(err)
 	}
@@ -384,6 +387,10 @@ func TestStudentDeletion(t *testing.T) {
 	var bells int
 	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE account_id = $1`, acct).Scan(&bells); err != nil || bells != 0 {
 		t.Errorf("her notifications are still there: %d %v", bells, err)
+	}
+	var prefs int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM notification_prefs WHERE account_id = $1`, acct).Scan(&prefs); err != nil || prefs != 0 {
+		t.Errorf("her email preferences are still there: %d %v", prefs, err)
 	}
 	// The photo, the lab answer's file (M4-T02b) and the assignment's (M5-T02a), whichever first.
 	if keys := strings.Join(store.keys, " "); len(store.keys) != 3 || !strings.Contains(keys, fileID.String()) || !strings.Contains(keys, labFile.String()) || !strings.Contains(keys, asgFile.String()) {

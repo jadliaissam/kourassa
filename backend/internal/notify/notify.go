@@ -7,6 +7,8 @@
 //
 //  1. Accounts or ClassStudents inserts the rows (one statement, however
 //     many recipients) and returns the recipients;
+//     Both also queue the email of the recipients whose category is on
+//     (email.go, M7-T01d1);
 //  2. Tell emits notification.created on each recipient's user: topic. It
 //     locks those topics until the commit: call it last, with the
 //     transaction's other events (realtime.Emit's rule).
@@ -187,6 +189,10 @@ func Accounts(ctx context.Context, q *dbq.Queries, org uuid.UUID, class *uuid.UU
 	if err := q.InsertNotifications(ctx, dbq.InsertNotificationsParams{Ids: ids, AccountIds: to, OrgID: org, ClassID: class, Kind: kind, Payload: raw}); err != nil {
 		return nil, err
 	}
+	// The email, for the recipients whose category is on (M7-T01d1).
+	if err := email(ctx, q, org, kind, raw, to); err != nil {
+		return nil, err
+	}
 	return to, nil
 }
 
@@ -205,7 +211,15 @@ func ClassStudents(ctx context.Context, q *dbq.Queries, org, class uuid.UUID, gr
 	if err != nil {
 		return nil, err
 	}
-	return q.NotifyClassStudents(ctx, dbq.NotifyClassStudentsParams{ClassID: class, OrgID: org, ExceptAccount: except, GroupID: group, Kind: kind, Payload: raw})
+	to, err := q.NotifyClassStudents(ctx, dbq.NotifyClassStudentsParams{ClassID: class, OrgID: org, ExceptAccount: except, GroupID: group, Kind: kind, Payload: raw})
+	if err != nil {
+		return nil, err
+	}
+	// The email, for the recipients whose category is on (M7-T01d1).
+	if err := email(ctx, q, org, kind, raw, to); err != nil {
+		return nil, err
+	}
+	return to, nil
 }
 
 // Topics are the recipients' user: topics.
