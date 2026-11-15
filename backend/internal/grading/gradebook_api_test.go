@@ -53,6 +53,9 @@ func newBookFixture(t *testing.T) *bookFixture {
 	f.fixture = fixture{h: mux, owner: owner, api: api, w: authztest.NewWorld(t, authn, owner)}
 	f.org = f.w.A.Org.ID
 	f.class = f.class2(t)
+	// The fixture's class lets its students be emailed about grades (off by
+	// default, M7-T01d4); TestPublishGradesClassSwitch covers the default.
+	f.exec(t, `UPDATE classes SET email_grades = true WHERE id = $1`, f.class)
 	return f
 }
 

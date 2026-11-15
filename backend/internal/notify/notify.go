@@ -190,7 +190,7 @@ func Accounts(ctx context.Context, q *dbq.Queries, org uuid.UUID, class *uuid.UU
 		return nil, err
 	}
 	// The email, for the recipients whose category is on (M7-T01d1).
-	if err := email(ctx, q, org, kind, raw, to); err != nil {
+	if err := email(ctx, q, org, class, kind, raw, to); err != nil {
 		return nil, err
 	}
 	return to, nil
@@ -216,7 +216,7 @@ func ClassStudents(ctx context.Context, q *dbq.Queries, org, class uuid.UUID, gr
 		return nil, err
 	}
 	// The email, for the recipients whose category is on (M7-T01d1).
-	if err := email(ctx, q, org, kind, raw, to); err != nil {
+	if err := email(ctx, q, org, &class, kind, raw, to); err != nil {
 		return nil, err
 	}
 	return to, nil

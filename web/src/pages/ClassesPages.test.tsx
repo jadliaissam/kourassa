@@ -16,16 +16,17 @@ const cls = (over: Partial<SchoolClass> & Pick<SchoolClass, 'id' | 'title'>): Sc
   course_id: 'algo', semester_id: 's1', course_title: 'Algorithmique', semester_label: 'S1', join_code: 'ABCD2345',
   join_enabled: true, join_auto_approve: false, projector_show_names: true, default_session_minutes: 120,
   default_late_after_minutes: 10, qr_step_seconds: 20, grade_release: 'manual', archived_at: null, purge_at: null,
-  created_at: '2026-10-30T10:00:00Z', updated_at: '2026-10-30T10:00:00Z', ...over,
+  created_at: '2026-10-30T10:00:00Z', updated_at: '2026-10-30T10:00:00Z',
+  email: { announcements: false, grades: false, absence: false, activity: false, join_decisions: false }, ...over,
 })
 
-function classesBackend(initial: SchoolClass[], { courses = COURSES } = {}) {
+function classesBackend(initial: SchoolClass[], { courses = COURSES, account = PROF, emailStatus = 200 } = {}) {
   const classes = structuredClone(initial)
   const bodies: unknown[] = []
   let n = 0
   const id = (url: URL) => url.pathname.split('/')[3]!
   const api = fakeApi({
-    account: PROF,
+    account,
     routes: {
       'GET /app/me/orgs': () => json(200, { orgs: ORGS }),
       'GET /app/courses': () => json(200, { courses, next: '' }),
@@ -46,6 +47,13 @@ function classesBackend(initial: SchoolClass[], { courses = COURSES } = {}) {
         const c = classes.find((x) => x.id === id(url))!
         if (c.archived_at) return apiError(409, 'class_read_only')
         Object.assign(c, JSON.parse(String(init!.body)))
+        return json(200, { class: c })
+      },
+      'PUT /app/classes/*/email-settings': (init, url) => {
+        const c = classes.find((x) => x.id === id(url))!
+        if (c.archived_at) return apiError(409, 'class_read_only')
+        if (emailStatus !== 200) return apiError(emailStatus, 'internal')
+        c.email = { ...c.email, ...(JSON.parse(String(init!.body)) as Partial<SchoolClass['email']>) }
         return json(200, { class: c })
       },
       'POST /app/classes/*/archive': (_init, url) => {
@@ -152,6 +160,71 @@ test('archiving (after a confirmation) shows the read-only banner and the purge 
   expect(await screen.findByText('Classe désarchivée.')).toBeInTheDocument()
   expect(screen.queryByTestId('class-archived')).not.toBeInTheDocument()
   expect(screen.getByTestId('class-archive-card')).toBeInTheDocument()
+})
+
+// The professor's switches for the emails to the class's students (M7-T01d4).
+test('the class email switches: all off, each saved on its own', async () => {
+  const { calls, classes } = classesBackend([cls({ id: 'k', title: 'L3 Info' })])
+  const { container } = renderApp('/workspace/org-a/classes/k')
+  const list = await screen.findByTestId('class-email-list')
+  expect(screen.getByTestId('class-email-title')).toHaveTextContent('E-mails aux étudiants')
+  expect(screen.getByTestId('class-email-hint')).toHaveTextContent('Chaque étudiant doit aussi l’activer')
+  expect(within(list).getAllByRole('switch').map((el) => el.getAttribute('data-testid'))).toEqual([
+    'class-email-announcements',
+    'class-email-grades',
+    'class-email-absence',
+    'class-email-activity',
+    'class-email-join_decisions',
+  ])
+  for (const sw of within(list).getAllByRole('switch')) {
+    expect(sw).not.toBeChecked()
+    expect(sw).toBeEnabled()
+  }
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  fireEvent.click(screen.getByTestId('class-email-grades'))
+  await waitFor(() => expect(screen.getByTestId('class-email-grades')).toBeChecked())
+  await waitFor(() => expect(calls('PUT /app/classes/k/email-settings')).toHaveLength(1))
+  expect(JSON.parse(String(calls('PUT /app/classes/k/email-settings')[0]![1]!.body))).toEqual({ grades: true })
+  fireEvent.click(screen.getByTestId('class-email-join_decisions'))
+  await waitFor(() => expect(calls('PUT /app/classes/k/email-settings')).toHaveLength(2))
+  await waitFor(() => expect(classes[0]!.email).toEqual({ announcements: false, grades: true, absence: false, activity: false, join_decisions: true }))
+  expect(screen.getByTestId('class-email-join_decisions')).toBeChecked()
+  // The settings form never sends the switches.
+  expect(calls('PUT /app/classes/k')).toHaveLength(0)
+})
+
+test('the class email switches are read-only on an archived class and under impersonation', async () => {
+  const { calls } = classesBackend([
+    cls({ id: 'k', title: 'L3', archived_at: '2026-10-30T12:00:00Z', email: { announcements: false, grades: true, absence: false, activity: false, join_decisions: false } }),
+  ])
+  const { unmount } = renderApp('/workspace/org-a/classes/k')
+  await screen.findByTestId('class-email-list')
+  for (const sw of screen.getAllByRole('switch')) expect(sw).toBeDisabled()
+  expect(screen.getByTestId('class-email-hint')).toHaveTextContent('Lecture seule')
+  expect(screen.getByTestId('class-email-grades')).toBeChecked()
+  fireEvent.click(screen.getByTestId('class-email-activity'))
+  unmount()
+
+  const imp = classesBackend([cls({ id: 'k', title: 'L3' })], { account: { ...PROF, impersonator_id: 'admin-1' } })
+  renderApp('/workspace/org-a/classes/k')
+  await screen.findByTestId('class-email-list')
+  expect(screen.getByTestId('class-email-hint')).toHaveTextContent('Lecture seule')
+  for (const sw of screen.getAllByRole('switch')) expect(sw).toBeDisabled()
+  fireEvent.click(screen.getByTestId('class-email-grades'))
+  await new Promise((r) => setTimeout(r, 20))
+  expect(calls('PUT /app/classes/k/email-settings')).toHaveLength(0)
+  expect(imp.calls('PUT /app/classes/k/email-settings')).toHaveLength(0)
+})
+
+test('a refused class email switch goes back and says why', async () => {
+  classesBackend([cls({ id: 'k', title: 'L3' })], { emailStatus: 500 })
+  renderApp('/workspace/org-a/classes/k')
+  await screen.findByTestId('class-email-list')
+  fireEvent.click(screen.getByTestId('class-email-activity'))
+  await waitFor(() => expect(screen.getByTestId('class-email-activity')).not.toBeChecked())
+  expect((await screen.findAllByRole('alert')).length).toBeGreaterThan(0)
 })
 
 test('the classes list marks an archived class', async () => {

@@ -191,7 +191,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M7-T01d2 | Email preferences: the settings screens | done 2026-11-15 (local; not deployed, rule 11) |
 | M7-T01d3 | Every notification email behind a switch, all off by default (owner, 2026-11-15) | done 2026-11-15 (local; not deployed, rule 11) |
 | M7-T01d3a | The purge warning always sent (owner, 2026-11-15) | done 2026-11-15 (local; not deployed, rule 11) |
-| M7-T01d4 | Class email switches: the professor allows each class-event email per class (owner, 2026-11-15) | todo (brief in `M7.md`; next) |
+| M7-T01d4 | Class email switches: the professor allows each class-event email per class (owner, 2026-11-15) | done 2026-11-15 (local; not deployed, rule 11) |
 | M7-T02 | Announcements per class | todo |
 | M7-T05 | Calendar view + per-user iCal feed | todo |
 | M7-T06 | Weekly timetable → planned sessions | todo |

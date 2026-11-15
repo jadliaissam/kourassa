@@ -93,9 +93,10 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, c dbq.Class, ids []uui
 	if err != nil {
 		return out, err
 	}
-	if info.GradeEmailEnabled && len(to) > 0 {
-		// The org's switch wins; then each student's own (category grades,
-		// on by default; M7-T01d1).
+	if info.GradeEmailEnabled && notify.ClassEmail(c, notify.CatGrades) && len(to) > 0 {
+		// The org's switch wins; then the class's (the professor's,
+		// M7-T01d4); then each student's own (category grades). All but
+		// the org's are off by default.
 		accounts := make([]uuid.UUID, len(to))
 		for i, r := range to {
 			accounts[i] = r.AccountID

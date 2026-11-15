@@ -311,15 +311,18 @@ func (s *Service) decide(to string) handler {
 				return err
 			}
 		}
-		// The decision's email only to the students who turned it on (off
-		// by default; the bell always tells them).
-		decided := make([]uuid.UUID, len(done))
-		for i, d := range done {
-			decided[i] = d.AccountID
-		}
-		wanted, err := notify.EmailWanted(ctx, q, decided, notify.CatJoinDecisions)
-		if err != nil {
-			return err
+		// The decision's email only when the class allows it (M7-T01d4)
+		// and to the students who turned it on (both off by default; the
+		// bell always tells them).
+		wanted := map[uuid.UUID]bool{}
+		if notify.ClassEmail(c, notify.CatJoinDecisions) {
+			decided := make([]uuid.UUID, len(done))
+			for i, d := range done {
+				decided[i] = d.AccountID
+			}
+			if wanted, err = notify.EmailWanted(ctx, q, decided, notify.CatJoinDecisions); err != nil {
+				return err
+			}
 		}
 		for _, d := range done {
 			if !wanted[d.AccountID] {

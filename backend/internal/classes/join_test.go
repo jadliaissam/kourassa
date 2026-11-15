@@ -113,6 +113,10 @@ func TestJoinJourney(t *testing.T) {
 	// Approve: active, emailed (the student turned join decisions on; off
 	// by default, M7-T01d3), the student's topic told; a second approve does nothing.
 	notifytest.EmailOn(t, f.owner, notify.CatJoinDecisions, acct)
+	// and the class lets its students be emailed about it (M7-T01d4).
+	if rec := f.do("PUT", path+"/email-settings", `{"join_decisions":true}`, w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("class switch: %d %s", rec.Code, rec.Body)
+	}
 	ids := `{"member_ids":` + idsJSON([]uuid.UUID{got.MemberID}) + `}`
 	if rec := f.do("POST", path+"/members/approve", ids, w.ProfA); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"decided":1`) {
 		t.Fatalf("approve: %d %s", rec.Code, rec.Body)
@@ -614,5 +618,66 @@ func TestJoinDecisionNotifiesActiveAccounts(t *testing.T) {
 		if n != x.want || ev != x.want {
 			t.Errorf("%s: %d notifications, %d events, want %d", x.who, n, ev, x.want)
 		}
+	}
+}
+
+// TestJoinDecisionClassSwitch (M7-T01d4): a decision is emailed only when
+// the class's join_decisions switch and the student's own are on; the bell
+// always.
+func TestJoinDecisionClassSwitch(t *testing.T) {
+	f, svc := joinFixture(t)
+	w := f.world
+	c := f.create(t, w.ProfA, body("L3", f.course(t, w.ProfA, "Algo"), f.semA, ""))
+	path := "/app/classes/" + c.ID.String()
+	request := func(on bool) (uuid.UUID, uuid.UUID) {
+		t.Helper()
+		st, acct := f.verifiedStudent(t, svc, w.A.Org.ID, true)
+		if on {
+			notifytest.EmailOn(t, f.owner, notify.CatJoinDecisions, acct)
+		}
+		return decode[joined](t, f.joinReq(st, c.JoinCode)).Class.MemberID, acct
+	}
+	decide := func(op string, m uuid.UUID) {
+		t.Helper()
+		if rec := f.do("POST", path+"/members/"+op, `{"member_ids":`+idsJSON([]uuid.UUID{m})+`}`, w.ProfA); !strings.Contains(rec.Body.String(), `"decided":1`) {
+			t.Fatalf("%s: %d %s", op, rec.Code, rec.Body)
+		}
+	}
+	mails := func() int {
+		t.Helper()
+		var n int
+		if err := f.owner.QueryRow(context.Background(), `SELECT count(*) FROM jobs WHERE payload->>'template' IN ('join_approved', 'join_rejected')`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	amina, aminaAcct := request(true)
+	bilal, bilalAcct := request(false)
+	chadi, chadiAcct := request(true)
+
+	// The class's switch off (the default), Amina's on: the bell, no email.
+	decide("approve", amina)
+	if n := mails(); n != 0 {
+		t.Errorf("class off, student on: %d emails", n)
+	}
+	if n := len(notifytest.Payloads(t, f.owner, aminaAcct, notify.JoinApproved)); n != 1 {
+		t.Errorf("Amina's bell: %d", n)
+	}
+	// The class's switch on, Bilal's off: none.
+	notifytest.ClassEmail(t, f.owner, c.ID, true, notify.CatJoinDecisions)
+	decide("approve", bilal)
+	if n := mails(); n != 0 {
+		t.Errorf("class on, student off: %d emails", n)
+	}
+	if n := len(notifytest.Payloads(t, f.owner, bilalAcct, notify.JoinApproved)); n != 1 {
+		t.Errorf("Bilal's bell: %d", n)
+	}
+	// Both on: one.
+	decide("reject", chadi)
+	if n := mails(); n != 1 {
+		t.Errorf("both on: %d emails", n)
+	}
+	if n := len(notifytest.Payloads(t, f.owner, chadiAcct, notify.JoinRejected)); n != 1 {
+		t.Errorf("Chadi's bell: %d", n)
 	}
 }

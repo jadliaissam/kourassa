@@ -15,6 +15,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/mailer"
 	"github.com/jadliaissam/kourassa/backend/internal/notify"
+	"github.com/jadliaissam/kourassa/backend/internal/notify/notifytest"
 )
 
 func prefs(t *testing.T, code int, body string) []notify.Pref {
@@ -183,8 +184,9 @@ func (f *fixture) mails(t *testing.T) []mail {
 	return out
 }
 
-// TestNotificationEmails (M7-T01d1): an activity notification emails only
-// the recipients who turned activity on (off by default), active accounts,
+// TestNotificationEmails (M7-T01d1, T01d4): an activity notification emails
+// only when the class's activity switch is on, and then only the recipients
+// who turned activity on (both off by default), active accounts,
 // in the recipient's language, with the class, the item and the link; a
 // join request emails the professor only when on, linking into the
 // notification's org; grades and the join decisions are not sent here.
@@ -205,11 +207,34 @@ func TestNotificationEmails(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	run(func(q *dbq.Queries) error {
-		_, err := notify.ClassStudents(ctx, q, org, class, nil, notify.LabOpened,
-			map[string]any{"class": class, "class_title": "L3 <Info>", "lab": lab, "lab_title": "TP 1"}, w.A.Professor.ID)
-		return err
-	})
+	opened := func() {
+		t.Helper()
+		run(func(q *dbq.Queries) error {
+			_, err := notify.ClassStudents(ctx, q, org, class, nil, notify.LabOpened,
+				map[string]any{"class": class, "class_title": "L3 <Info>", "lab": lab, "lab_title": "TP 1"}, w.A.Professor.ID)
+			return err
+		})
+	}
+	// The class's activity switch off (the default, M7-T01d4): the bell
+	// for all three, no email even for the one who turned activity on.
+	opened()
+	if ms := f.mails(t); len(ms) != 0 {
+		t.Fatalf("class switch off: %+v", ms)
+	}
+	for _, s := range []uuid.UUID{on, off, defaultOff} {
+		if n := len(notifytest.Payloads(t, f.owner, s, notify.LabOpened)); n != 1 {
+			t.Errorf("the bell with the class switch off: %d", n)
+		}
+	}
+	// Another class switch on does not open activity.
+	notifytest.ClassEmail(t, f.owner, class, true, notify.CatGrades, notify.CatAnnouncements, notify.CatAbsence, notify.CatJoinDecisions)
+	opened()
+	if ms := f.mails(t); len(ms) != 0 {
+		t.Fatalf("activity off, the others on: %+v", ms)
+	}
+	// The class's activity switch on: only the student who turned it on too.
+	notifytest.ClassEmail(t, f.owner, class, true, notify.CatActivity)
+	opened()
 	ms := f.mails(t)
 	if len(ms) != 1 {
 		t.Fatalf("mails: %+v (only the one who turned activity on; %v, %v off)", ms, off, defaultOff)
@@ -242,6 +267,16 @@ func TestNotificationEmails(t *testing.T) {
 		t.Errorf("after the extension: %+v", ms)
 	}
 
+	// A student kind without a class: never emailed (fail closed).
+	f.exec(t, `DELETE FROM jobs`)
+	run(func(q *dbq.Queries) error {
+		_, err := notify.Account(ctx, q, org, nil, on, notify.QuizExtension, map[string]any{"class": class, "class_title": "L3", "quiz": uuid.New(), "quiz_title": "Q"}, uuid.Nil)
+		return err
+	})
+	if n := len(f.mails(t)); n != 0 {
+		t.Errorf("a student kind without a class emailed: %d", n)
+	}
+
 	// Grades and the join decisions: no notification email here.
 	f.exec(t, `DELETE FROM jobs`)
 	f.exec(t, `INSERT INTO notification_prefs (account_id, category, email) VALUES ($1, 'grades', true)`, on)
@@ -270,6 +305,8 @@ func TestNotificationEmails(t *testing.T) {
 		t.Errorf("join request emailed by default: %d", n)
 	}
 	f.exec(t, `INSERT INTO notification_prefs (account_id, category, email) VALUES ($1, 'join_requests', true)`, prof)
+	// The professor's own switch only: the class's switches play no part.
+	notifytest.ClassEmail(t, f.owner, class, false, notify.ClassCategories()...)
 	req()
 	if ms := f.mails(t); len(ms) != 1 || ms[0].Data["url"] != "http://localhost:5173/workspace/"+org.String()+"/classes/"+class.String() || ms[0].Data["item"] != "" {
 		t.Errorf("join request mail: %+v", ms)

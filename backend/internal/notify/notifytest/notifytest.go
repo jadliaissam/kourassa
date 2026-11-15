@@ -122,3 +122,24 @@ func EmailOn(t *testing.T, owner *pgxpool.Pool, category string, accounts ...uui
 		t.Fatal(err)
 	}
 }
+
+// ClassEmail sets class's switches for categories (the professor's, all
+// off by default; M7-T01d4), as the table's owner.
+func ClassEmail(t *testing.T, owner *pgxpool.Pool, class uuid.UUID, on bool, categories ...string) {
+	t.Helper()
+	for _, c := range categories {
+		if _, err := owner.Exec(context.Background(), `UPDATE classes SET email_`+pgIdent(c)+` = $2 WHERE id = $1`, class, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+// pgIdent keeps a category a plain column suffix (the test's own constants).
+func pgIdent(c string) string {
+	for _, r := range c {
+		if (r < 'a' || r > 'z') && r != '_' {
+			panic("notifytest: category " + c)
+		}
+	}
+	return c
+}
