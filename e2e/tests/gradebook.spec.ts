@@ -11,7 +11,9 @@ test.beforeAll(requireAdminEnv)
 
 const day = (offset: number) => new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10)
 
-async function join(browser: Browser, code: string, name: string): Promise<string> {
+// gradesEmail: the student turns the grades email on in "Me" (every
+// notification email is off by default, M7-T01d3).
+async function join(browser: Browser, code: string, name: string, gradesEmail = false): Promise<string> {
   const page = await (await browser.newContext()).newPage()
   const email = `grades-${Date.now()}-${Math.random().toString(36).slice(2, 7)}@e2e.test`
   await page.goto(`/join?code=${code}`)
@@ -25,6 +27,15 @@ async function join(browser: Browser, code: string, name: string): Promise<strin
   await page.getByTestId('verify-submit').click()
   await page.getByTestId('join-submit').click()
   await page.getByTestId('join-home').click()
+  if (gradesEmail) {
+    await page.goto('/account')
+    const toggle = page.getByTestId('account-email-pref-grades')
+    await expect(toggle).not.toBeChecked()
+    const saved = page.waitForResponse((r) => r.url().endsWith('/app/notifications/prefs') && r.request().method() === 'PUT' && r.ok())
+    await toggle.click()
+    await saved
+    await expect(toggle).toBeChecked()
+  }
   await page.context().close()
   return email
 }
@@ -68,7 +79,7 @@ test('a professor types grades with the keyboard and overrides a quiz cell; the 
   })
   expect(saved.status(), await saved.text()).toBe(200)
   expect((await prof.request.post(`${root}/quizzes/${quiz.id}/publish`)).status()).toBe(200)
-  const amina = await join(browser, cls.join_code, 'Amina Benali')
+  const amina = await join(browser, cls.join_code, 'Amina Benali', true)
   await join(browser, cls.join_code, 'Youssef Alami')
 
   await prof.goto(`/workspace/${orgId}/classes/${cls.id}?tab=grades`)

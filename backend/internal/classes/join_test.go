@@ -20,6 +20,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/notify"
+	"github.com/jadliaissam/kourassa/backend/internal/notify/notifytest"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
 )
@@ -109,7 +110,9 @@ func TestJoinJourney(t *testing.T) {
 		t.Errorf("my classes %+v", mine)
 	}
 
-	// Approve: active, emailed, the student's topic told; a second approve does nothing.
+	// Approve: active, emailed (the student turned join decisions on; off
+	// by default, M7-T01d3), the student's topic told; a second approve does nothing.
+	notifytest.EmailOn(t, f.owner, notify.CatJoinDecisions, acct)
 	ids := `{"member_ids":` + idsJSON([]uuid.UUID{got.MemberID}) + `}`
 	if rec := f.do("POST", path+"/members/approve", ids, w.ProfA); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"decided":1`) {
 		t.Fatalf("approve: %d %s", rec.Code, rec.Body)
@@ -134,6 +137,10 @@ func TestJoinJourney(t *testing.T) {
 	m2 := decode[joined](t, f.joinReq(other, c.JoinCode)).Class.MemberID
 	if rec := f.do("POST", path+"/members/reject", `{"member_ids":`+idsJSON([]uuid.UUID{m2})+`}`, w.ProfA); !strings.Contains(rec.Body.String(), `"decided":1`) {
 		t.Fatalf("reject: %d %s", rec.Code, rec.Body)
+	}
+	// Join decisions left off (the default): no email, the bell only.
+	if err := f.owner.QueryRow(context.Background(), `SELECT count(*) FROM jobs WHERE payload->>'template' = 'join_rejected'`).Scan(&mails); err != nil || mails != 0 {
+		t.Errorf("%d reject emails with the switch off %v", mails, err)
 	}
 	if mine := decode[struct{ Classes []classes.MyClass }](t, f.do("GET", "/app/me/classes", "", other)).Classes; len(mine) != 0 {
 		t.Errorf("a rejected request is not listed: %+v", mine)

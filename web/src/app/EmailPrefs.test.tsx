@@ -11,7 +11,9 @@ import type { EmailPref, PrefCategory } from './notifications-api'
 
 const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amina@etu.test', display_name: 'Amina', active_org_id: 'org-a', email_verified: true }
 
-const DEFAULTS: Record<PrefCategory, boolean> = { announcements: true, grades: true, absence: true, activity: false, join_requests: false }
+// Every category is off until turned on (M7-T01d3).
+const STUDENT_CATS: PrefCategory[] = ['announcements', 'grades', 'absence', 'activity', 'join_decisions']
+const DEFAULTS: Record<PrefCategory, boolean> = { announcements: false, grades: false, absence: false, activity: false, join_decisions: false, join_requests: false, purge_notices: false }
 const prefs = (cats: PrefCategory[], set: Partial<Record<PrefCategory, boolean>> = {}): EmailPref[] =>
   cats.map((c) => ({ category: c, email: set[c] ?? DEFAULTS[c], default: DEFAULTS[c] }))
 
@@ -35,13 +37,14 @@ function setup(account: Account, cats: PrefCategory[], put?: (body: { category: 
   return { api, bodies, stored }
 }
 
-test("a student sees the four categories with their switches, and a change is saved", async () => {
-  const { bodies, stored } = setup(STUDENT, ['announcements', 'grades', 'absence', 'activity'])
+test("a student sees the five categories, all off, with their switches, and a change is saved", async () => {
+  const { bodies, stored } = setup(STUDENT, STUDENT_CATS)
   const { container } = renderApp('/account')
   const list = await screen.findByTestId('account-email-prefs-list')
-  expect(within(list).getAllByRole('switch')).toHaveLength(4)
-  expect(screen.getByTestId('account-email-pref-grades')).toBeChecked()
-  expect(screen.getByTestId('account-email-pref-activity')).not.toBeChecked()
+  const switches = within(list).getAllByRole('switch')
+  expect(switches).toHaveLength(5)
+  for (const sw of switches) expect(sw).not.toBeChecked()
+  expect(screen.getByTestId('account-email-pref-join_decisions-label')).toHaveTextContent('Inscriptions')
   expect(screen.getByTestId('account-email-pref-activity-label')).toHaveTextContent('Activité des classes')
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
@@ -50,19 +53,20 @@ test("a student sees the four categories with their switches, and a change is sa
   await waitFor(() => expect(screen.getByTestId('account-email-pref-activity')).toBeChecked())
   await waitFor(() => expect(bodies).toEqual([{ category: 'activity', email: true }]))
   expect(stored.activity).toBe(true)
-  fireEvent.click(screen.getByTestId('account-email-pref-grades'))
+  fireEvent.click(screen.getByTestId('account-email-pref-activity'))
   await waitFor(() => expect(bodies).toHaveLength(2))
-  expect(bodies[1]).toEqual({ category: 'grades', email: false })
-  await waitFor(() => expect(screen.getByTestId('account-email-pref-grades')).not.toBeChecked())
+  expect(bodies[1]).toEqual({ category: 'activity', email: false })
+  await waitFor(() => expect(screen.getByTestId('account-email-pref-activity')).not.toBeChecked())
 })
 
-test('a professor sees their two categories', async () => {
-  setup({ ...PROFESSOR, active_org_id: 'org-a' }, ['join_requests', 'absence'])
+test('a professor sees their three categories', async () => {
+  setup({ ...PROFESSOR, active_org_id: 'org-a' }, ['join_requests', 'absence', 'purge_notices'])
   renderApp('/account')
   const list = await screen.findByTestId('account-email-prefs-list')
   expect(within(list).getAllByRole('switch').map((el) => el.getAttribute('data-testid'))).toEqual([
     'account-email-pref-join_requests',
     'account-email-pref-absence',
+    'account-email-pref-purge_notices',
   ])
   expect(screen.getByTestId('account-email-pref-join_requests')).not.toBeChecked()
 })
@@ -76,7 +80,7 @@ test('the platform admin has no email preferences section', async () => {
 })
 
 test('under impersonation the switches are shown but cannot change', async () => {
-  const { bodies } = setup({ ...STUDENT, impersonator_id: 'admin-1' }, ['announcements', 'grades', 'absence', 'activity'])
+  const { bodies } = setup({ ...STUDENT, impersonator_id: 'admin-1' }, STUDENT_CATS)
   renderApp('/account')
   await screen.findByTestId('account-email-prefs-list')
   expect(screen.getByTestId('account-email-prefs-hint')).toHaveTextContent('Lecture seule')
@@ -87,18 +91,18 @@ test('under impersonation the switches are shown but cannot change', async () =>
 })
 
 test('a refused save puts the switch back and says why', async () => {
-  setup(STUDENT, ['announcements', 'grades', 'absence', 'activity'], () => apiError(500, 'internal'))
+  setup(STUDENT, STUDENT_CATS, () => apiError(500, 'internal'))
   renderApp('/account')
   await screen.findByTestId('account-email-prefs-list')
   fireEvent.click(screen.getByTestId('account-email-pref-announcements'))
-  await waitFor(() => expect(screen.getByTestId('account-email-pref-announcements')).toBeChecked())
+  await waitFor(() => expect(screen.getByTestId('account-email-pref-announcements')).not.toBeChecked())
   expect((await screen.findAllByRole('alert')).length).toBeGreaterThan(0)
 })
 
 test("an older save's slower answer does not bring back an older switch", async () => {
   let release!: () => void
   let first = true
-  const cats: PrefCategory[] = ['announcements', 'grades', 'absence', 'activity']
+  const cats = STUDENT_CATS
   setup(STUDENT, cats, async (b, server) => {
     server[b.category] = b.email
     const snapshot = prefs(cats, { ...server })
@@ -111,10 +115,10 @@ test("an older save's slower answer does not bring back an older switch", async 
   renderApp('/account')
   await screen.findByTestId('account-email-prefs-list')
   fireEvent.click(screen.getByTestId('account-email-pref-activity')) // on, slow
-  fireEvent.click(screen.getByTestId('account-email-pref-grades')) // off, fast
-  await waitFor(() => expect(screen.getByTestId('account-email-pref-grades')).not.toBeChecked())
+  fireEvent.click(screen.getByTestId('account-email-pref-grades')) // on, fast
+  await waitFor(() => expect(screen.getByTestId('account-email-pref-grades')).toBeChecked())
   release()
   await new Promise((r) => setTimeout(r, 30))
-  expect(screen.getByTestId('account-email-pref-grades')).not.toBeChecked()
+  expect(screen.getByTestId('account-email-pref-grades')).toBeChecked()
   expect(screen.getByTestId('account-email-pref-activity')).toBeChecked()
 })

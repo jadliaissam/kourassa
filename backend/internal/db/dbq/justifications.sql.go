@@ -97,7 +97,7 @@ func (q *Queries) DecideJustification(ctx context.Context, arg DecideJustificati
 }
 
 const getJustificationForUpdate = `-- name: GetJustificationForUpdate :one
-SELECT j.id, j.org_id, j.class_id, j.session_id, j.member_id, j.file_id, j.note, j.status, j.decided_by, j.decided_at, j.decision_note, j.created_at, a.email, a.locale, a.display_name
+SELECT j.id, j.org_id, j.class_id, j.session_id, j.member_id, j.file_id, j.note, j.status, j.decided_by, j.decided_at, j.decision_note, j.created_at, a.email, a.locale, a.display_name, a.id AS account_id
 FROM absence_justifications j
 JOIN class_members m ON m.id = j.member_id AND m.org_id = j.org_id
 JOIN accounts a ON a.id = m.account_id AND a.org_id = j.org_id
@@ -127,6 +127,7 @@ type GetJustificationForUpdateRow struct {
 	Email        string
 	Locale       string
 	DisplayName  string
+	AccountID    uuid.UUID
 }
 
 func (q *Queries) GetJustificationForUpdate(ctx context.Context, arg GetJustificationForUpdateParams) (GetJustificationForUpdateRow, error) {
@@ -148,6 +149,7 @@ func (q *Queries) GetJustificationForUpdate(ctx context.Context, arg GetJustific
 		&i.Email,
 		&i.Locale,
 		&i.DisplayName,
+		&i.AccountID,
 	)
 	return i, err
 }

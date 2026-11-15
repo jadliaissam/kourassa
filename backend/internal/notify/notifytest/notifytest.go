@@ -112,3 +112,13 @@ func Keys(t *testing.T, p map[string]any, keys ...string) {
 		}
 	}
 }
+
+// EmailOn turns the category's email on for each account (every category
+// is off by default, M7-T01d3), as the table's owner.
+func EmailOn(t *testing.T, owner *pgxpool.Pool, category string, accounts ...uuid.UUID) {
+	t.Helper()
+	if _, err := owner.Exec(context.Background(), `INSERT INTO notification_prefs (account_id, category, email)
+		SELECT unnest($1::uuid[]), $2, true ON CONFLICT (account_id, category) DO UPDATE SET email = true`, accounts, category); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -296,6 +296,10 @@ func TestClassPurge(t *testing.T) {
 		return mails
 	}
 
+	// The professor turned the purge notices on (off by default, M7-T01d3).
+	if _, err := f.owner.Exec(ctx, `INSERT INTO notification_prefs (account_id, category, email) VALUES ($1, 'purge_notices', true)`, w.A.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
 	// Archived: a year away, nothing happens.
 	for _, c := range []uuid.UUID{class, other} {
 		if rec := f.do("POST", "/app/classes/"+c.String()+"/archive", "", w.ProfA); rec.Code != http.StatusOK {

@@ -311,7 +311,20 @@ func (s *Service) decide(to string) handler {
 				return err
 			}
 		}
+		// The decision's email only to the students who turned it on (off
+		// by default; the bell always tells them).
+		decided := make([]uuid.UUID, len(done))
+		for i, d := range done {
+			decided[i] = d.AccountID
+		}
+		wanted, err := notify.EmailWanted(ctx, q, decided, notify.CatJoinDecisions)
+		if err != nil {
+			return err
+		}
 		for _, d := range done {
+			if !wanted[d.AccountID] {
+				continue
+			}
 			if _, err := mailer.Enqueue(ctx, tx, mailer.Payload{Template: template, To: d.Email, Locale: d.Locale, Data: map[string]string{
 				"class": c.Title, "professor": prof.DisplayName, "url": s.baseURL + "/home",
 			}}); err != nil {

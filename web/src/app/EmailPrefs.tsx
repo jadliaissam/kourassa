@@ -1,7 +1,8 @@
 // The email preferences (M7-T01d2): one switch per category of the account
-// (student: announcements, grades, absence, activity; professor:
-// join_requests, absence; the platform admin has none and sees nothing).
-// The bell always gets everything; these only choose the emails.
+// (student: announcements, grades, absence, activity, join_decisions;
+// professor: join_requests, absence, purge_notices; the platform admin has
+// none and sees nothing). Every one is off until turned on (M7-T01d3). The
+// bell always gets everything; these only choose the emails.
 // Spec: docs/specs/notifications.md (Email).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useRef } from 'react'
@@ -19,6 +20,8 @@ const LABELS: Record<PrefCategory, { label: MessageKey; hint: MessageKey }> = {
   grades: { label: 'emailPrefs.grades', hint: 'emailPrefs.gradesHint' },
   absence: { label: 'emailPrefs.absence', hint: 'emailPrefs.absenceHint' },
   activity: { label: 'emailPrefs.activity', hint: 'emailPrefs.activityHint' },
+  join_decisions: { label: 'emailPrefs.joinDecisions', hint: 'emailPrefs.joinDecisionsHint' },
+  purge_notices: { label: 'emailPrefs.purgeNotices', hint: 'emailPrefs.purgeNoticesHint' },
   join_requests: { label: 'emailPrefs.joinRequests', hint: 'emailPrefs.joinRequestsHint' },
 }
 
