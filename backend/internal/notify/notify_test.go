@@ -482,8 +482,9 @@ func TestPayloadLabels(t *testing.T) {
 	}
 }
 
-// 300 students are notified in one statement, and their events in a fixed
-// number more; the topics' NOTIFY falls back to "*" (over 7900 bytes).
+// 300 students are notified in one statement, their emails (announcements:
+// on by default, M7-T01d1) in two more (who wants it, the jobs), and their
+// events in a fixed number more; the topics' NOTIFY falls back to "*" (over 7900 bytes).
 func TestFanOut300(t *testing.T) {
 	f := newFixture(t)
 	w := f.w
@@ -501,8 +502,8 @@ func TestFanOut300(t *testing.T) {
 		if to, err = notify.ClassStudents(ctx, q, org, class, nil, "announcement.posted", map[string]any{"class": class}, w.A.Professor.ID); err != nil {
 			return err
 		}
-		if n := counter.Count() - before; n != 1 {
-			t.Errorf("the fan-out took %d statements", n)
+		if n := counter.Count() - before; n != 3 {
+			t.Errorf("the fan-out and its emails took %d statements", n)
 		}
 		before = counter.Count()
 		if err := notify.Tell(ctx, q, to, "announcement.posted"); err != nil {
@@ -524,6 +525,9 @@ func TestFanOut300(t *testing.T) {
 	}
 	if len(to) != 300 {
 		t.Fatalf("%d recipients", len(to))
+	}
+	if n := f.count(t, `SELECT count(*) FROM jobs WHERE payload->>'template' = 'notification'`); n != 300 {
+		t.Errorf("%d emails", n)
 	}
 	if n := f.count(t, `SELECT count(*) FROM notifications WHERE class_id = $1`, class); n != 300 {
 		t.Errorf("%d notifications", n)

@@ -451,3 +451,30 @@ func TestAutoRelease(t *testing.T) {
 		t.Error("an archived class's quiz was published")
 	}
 }
+
+// TestPublishGradesEmailPref (M7-T01d1): a student who turned the grades
+// email off is told by the bell and the event, never emailed; the others
+// keep the default (on).
+func TestPublishGradesEmailPref(t *testing.T) {
+	f := newBookFixture(t)
+	w := f.w
+	cat := f.category(t, "Examens", 1, 0)
+	amina, bilal := f.member(t, "Amina", "active"), f.member(t, "Bilal", "active")
+	exam := f.manual(t, &cat, 20, nil)
+	f.grade(t, exam, amina, 12)
+	f.grade(t, exam, bilal, 8)
+	f.exec(t, `INSERT INTO notification_prefs (account_id, category, email) SELECT account_id, 'grades', false FROM class_members WHERE id = $1`, bilal)
+	v := publishOf(t, f.publish(fmt.Sprintf(`{"assessment_ids": [%q]}`, exam), w.ProfA))
+	if v.Notified != 2 {
+		t.Fatalf("told %d", v.Notified)
+	}
+	if mails, events := f.told(t, amina); mails != 1 || events != 1 {
+		t.Errorf("Amina: %d emails, %d events", mails, events)
+	}
+	if mails, events := f.told(t, bilal); mails != 0 || events != 1 {
+		t.Errorf("Bilal (grades email off): %d emails, %d events", mails, events)
+	}
+	if n := f.count(t, `SELECT emails FROM grade_publications`); n != 1 {
+		t.Errorf("the publication counts %d emails", n)
+	}
+}

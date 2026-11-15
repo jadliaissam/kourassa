@@ -59,3 +59,34 @@ WHERE account_id = @account_id AND org_id = @org_id AND read_at IS NULL;
 -- name: PruneNotifications :one
 -- scope-exempt: the sweeper's TTL across orgs (a definer, bounded batch)
 SELECT app_prune_notifications(@before::timestamptz, @lim::integer)::integer;
+
+-- The account's own email preferences (M7-T01d1): a row per category it
+-- changed; a missing one is the category's default.
+-- name: ListNotificationPrefs :many
+SELECT category, email FROM notification_prefs WHERE account_id = @account_id ORDER BY category;
+
+-- name: SetNotificationPref :exec
+INSERT INTO notification_prefs (account_id, category, email) VALUES (@account_id, @category, @email)
+ON CONFLICT (account_id, category) DO UPDATE SET email = EXCLUDED.email, updated_at = now();
+
+-- The recipients of a notification who want its email (their switch for
+-- the category, else its default; SECURITY DEFINER, migration 00084), with
+-- the address and language; active accounts only.
+-- name: EmailRecipients :many
+-- scope-exempt: the accounts are the notification's recipients (read under the caller's RLS); the definer returns ids only.
+SELECT acc.id, acc.email, acc.locale
+FROM app_email_wanted(@account_ids::uuid[], @category::text) AS w (account_id)
+JOIN accounts acc ON acc.id = w.account_id AND acc.status = 'active'
+ORDER BY acc.id;
+
+-- Which of the accounts want the category's email (ids only).
+-- name: EmailWanted :many
+-- scope-exempt: a definer over the caller's own recipients; ids only.
+SELECT w.account_id::uuid AS account_id FROM app_email_wanted(@account_ids::uuid[], @category::text) AS w (account_id);
+
+-- The notification emails: one send_email job per recipient, in one
+-- statement (the payloads built and checked by mailer.Build).
+-- name: EnqueueEmails :exec
+-- scope-exempt: the jobs table has no org.
+INSERT INTO jobs (id, kind, payload, run_at, max_attempts)
+SELECT unnest(@ids::uuid[]), 'send_email', unnest(@payloads::text[])::jsonb, now(), @max_attempts::integer;

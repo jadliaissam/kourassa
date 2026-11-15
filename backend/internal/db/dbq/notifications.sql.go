@@ -34,6 +34,98 @@ func (q *Queries) CountUnreadNotifications(ctx context.Context, arg CountUnreadN
 	return column_1, err
 }
 
+const emailRecipients = `-- name: EmailRecipients :many
+SELECT acc.id, acc.email, acc.locale
+FROM app_email_wanted($1::uuid[], $2::text) AS w (account_id)
+JOIN accounts acc ON acc.id = w.account_id AND acc.status = 'active'
+ORDER BY acc.id
+`
+
+type EmailRecipientsParams struct {
+	AccountIds []uuid.UUID
+	Category   string
+}
+
+type EmailRecipientsRow struct {
+	ID     uuid.UUID
+	Email  string
+	Locale string
+}
+
+// The recipients of a notification who want its email (their switch for
+// the category, else its default; SECURITY DEFINER, migration 00084), with
+// the address and language; active accounts only.
+// scope-exempt: the accounts are the notification's recipients (read under the caller's RLS); the definer returns ids only.
+func (q *Queries) EmailRecipients(ctx context.Context, arg EmailRecipientsParams) ([]EmailRecipientsRow, error) {
+	rows, err := q.db.Query(ctx, emailRecipients, arg.AccountIds, arg.Category)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []EmailRecipientsRow
+	for rows.Next() {
+		var i EmailRecipientsRow
+		if err := rows.Scan(&i.ID, &i.Email, &i.Locale); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const emailWanted = `-- name: EmailWanted :many
+SELECT w.account_id::uuid AS account_id FROM app_email_wanted($1::uuid[], $2::text) AS w (account_id)
+`
+
+type EmailWantedParams struct {
+	AccountIds []uuid.UUID
+	Category   string
+}
+
+// Which of the accounts want the category's email (ids only).
+// scope-exempt: a definer over the caller's own recipients; ids only.
+func (q *Queries) EmailWanted(ctx context.Context, arg EmailWantedParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, emailWanted, arg.AccountIds, arg.Category)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var account_id uuid.UUID
+		if err := rows.Scan(&account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, account_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const enqueueEmails = `-- name: EnqueueEmails :exec
+INSERT INTO jobs (id, kind, payload, run_at, max_attempts)
+SELECT unnest($1::uuid[]), 'send_email', unnest($2::text[])::jsonb, now(), $3::integer
+`
+
+type EnqueueEmailsParams struct {
+	Ids         []uuid.UUID
+	Payloads    []string
+	MaxAttempts int32
+}
+
+// The notification emails: one send_email job per recipient, in one
+// statement (the payloads built and checked by mailer.Build).
+// scope-exempt: the jobs table has no org.
+func (q *Queries) EnqueueEmails(ctx context.Context, arg EnqueueEmailsParams) error {
+	_, err := q.db.Exec(ctx, enqueueEmails, arg.Ids, arg.Payloads, arg.MaxAttempts)
+	return err
+}
+
 const insertNotifications = `-- name: InsertNotifications :exec
 
 INSERT INTO notifications (id, account_id, org_id, class_id, kind, payload)
@@ -65,6 +157,37 @@ func (q *Queries) InsertNotifications(ctx context.Context, arg InsertNotificatio
 		arg.Payload,
 	)
 	return err
+}
+
+const listNotificationPrefs = `-- name: ListNotificationPrefs :many
+SELECT category, email FROM notification_prefs WHERE account_id = $1 ORDER BY category
+`
+
+type ListNotificationPrefsRow struct {
+	Category string
+	Email    bool
+}
+
+// The account's own email preferences (M7-T01d1): a row per category it
+// changed; a missing one is the category's default.
+func (q *Queries) ListNotificationPrefs(ctx context.Context, accountID uuid.UUID) ([]ListNotificationPrefsRow, error) {
+	rows, err := q.db.Query(ctx, listNotificationPrefs, accountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListNotificationPrefsRow
+	for rows.Next() {
+		var i ListNotificationPrefsRow
+		if err := rows.Scan(&i.Category, &i.Email); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listNotifications = `-- name: ListNotifications :many
@@ -252,4 +375,20 @@ func (q *Queries) PruneNotifications(ctx context.Context, arg PruneNotifications
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
+}
+
+const setNotificationPref = `-- name: SetNotificationPref :exec
+INSERT INTO notification_prefs (account_id, category, email) VALUES ($1, $2, $3)
+ON CONFLICT (account_id, category) DO UPDATE SET email = EXCLUDED.email, updated_at = now()
+`
+
+type SetNotificationPrefParams struct {
+	AccountID uuid.UUID
+	Category  string
+	Email     bool
+}
+
+func (q *Queries) SetNotificationPref(ctx context.Context, arg SetNotificationPrefParams) error {
+	_, err := q.db.Exec(ctx, setNotificationPref, arg.AccountID, arg.Category, arg.Email)
+	return err
 }

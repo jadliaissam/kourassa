@@ -93,8 +93,21 @@ func (s *Service) publish(ctx context.Context, tx pgx.Tx, c dbq.Class, ids []uui
 	if err != nil {
 		return out, err
 	}
-	if info.GradeEmailEnabled {
+	if info.GradeEmailEnabled && len(to) > 0 {
+		// The org's switch wins; then each student's own (category grades,
+		// on by default; M7-T01d1).
+		accounts := make([]uuid.UUID, len(to))
+		for i, r := range to {
+			accounts[i] = r.AccountID
+		}
+		wanted, err := notify.EmailWanted(ctx, q, accounts, notify.CatGrades)
+		if err != nil {
+			return out, err
+		}
 		for _, r := range to {
+			if !wanted[r.AccountID] {
+				continue
+			}
 			// No grade in the email: the class, its teacher, and the link.
 			if _, err := mailer.Enqueue(ctx, tx, mailer.Payload{Template: emailTemplate, To: r.Email, Locale: r.Locale, Data: map[string]string{
 				"class": c.Title, "professor": info.Professor, "url": s.baseURL + "/home",

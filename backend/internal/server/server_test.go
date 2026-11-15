@@ -348,6 +348,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"GET /app/ws":                       authz.Self,
 		"GET /app/notifications":            authz.Self, "GET /app/notifications/unread-count": authz.Self,
 		"POST /app/notifications/{id}/read": authz.Self, "POST /app/notifications/read-all": authz.Self,
+		"GET /app/notifications/prefs": authz.Self, "PUT /app/notifications/prefs": authz.Self,
 	}
 	got := map[string]authz.Access{}
 	for _, r := range reg.Routes() {

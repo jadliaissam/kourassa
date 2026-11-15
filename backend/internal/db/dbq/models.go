@@ -656,6 +656,13 @@ type Notification struct {
 	ReadAt    *time.Time
 }
 
+type NotificationPref struct {
+	AccountID uuid.UUID
+	Category  string
+	Email     bool
+	UpdatedAt time.Time
+}
+
 type Org struct {
 	ID                uuid.UUID
 	Name              string
