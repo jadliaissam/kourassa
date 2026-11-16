@@ -12,6 +12,7 @@ const backend = { target: apiTarget, changeOrigin: false, ws: true }
 const proxy = {
   '^/app(/|\\?|$)': backend,
   '^/public/': backend,
+  '^/cal/': backend,
   '^/healthz(\\?|$)': backend,
   '^/revision\\.txt(\\?|$)': backend,
 }

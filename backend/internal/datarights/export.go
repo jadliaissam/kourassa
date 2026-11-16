@@ -7,6 +7,7 @@ import (
 	"archive/zip"
 	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
@@ -97,6 +98,10 @@ type Account struct {
 	InstitutionalIDConfirmedAt   *time.Time `json:"institutional_id_confirmed_at"`
 	InstitutionalEmail           *string    `json:"institutional_email"`
 	InstitutionalEmailVerifiedAt *time.Time `json:"institutional_email_verified_at"`
+	// CalendarFeed: the account has an iCal feed (M7-T05b), created at
+	// CalendarFeedCreatedAt; never its token or hash.
+	CalendarFeed          bool       `json:"calendar_feed"`
+	CalendarFeedCreatedAt *time.Time `json:"calendar_feed_created_at"`
 }
 
 // Class is one of the student's class memberships.
@@ -319,7 +324,14 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 	}
 	out.Account = Account{acc.OrgName, acc.Email, acc.EmailVerifiedAt, acc.DisplayName, acc.Locale, acc.Theme, acc.Phone,
 		acc.PhotoFileID != nil, acc.CreatedAt, acc.LastSeenAt, acc.InstitutionalID, acc.InstitutionalIDConfirmedAt,
-		acc.InstitutionalEmail, acc.InstitutionalEmailVerifiedAt}
+		acc.InstitutionalEmail, acc.InstitutionalEmailVerifiedAt, false, nil}
+	feedAt, err := q.GetCalendarFeed(ctx, a.AccountID)
+	switch {
+	case err == nil:
+		out.Account.CalendarFeed, out.Account.CalendarFeedCreatedAt = true, &feedAt
+	case !errors.Is(err, pgx.ErrNoRows):
+		return out, err
+	}
 	lim := int32(rowLimit + 1)
 	cut := func(name string, n int) bool {
 		if n > rowLimit {
@@ -543,7 +555,8 @@ func at(t *time.Time) string {
 
 const readme = `Kourassa — export de vos données / تصدير بياناتك
 
-data.json : vos données dans cet établissement : compte et profil,
+data.json : vos données dans cet établissement : compte et profil (dont
+l’existence de votre abonnement au calendrier, sans son adresse),
 classes, présences, justificatifs ; quiz : tentatives, vos réponses
 (rédigées et code compris), scores ; notes publiées ; TP : vos réponses
 avec leurs versions, les retours de l’enseignant, les réouvertures ;
@@ -559,7 +572,7 @@ ou de code y figurent une fois les notes du quiz publiées et le quiz fermé
 pour tous. Le détail de la grille (critères, niveaux, commentaires) n’y est
 que si l’enseignant le montre (« Montrer la grille »).
 
-data.json: بياناتك في هذه المؤسسة: الحساب والملف الشخصي، الأقسام، الحضور، المبررات؛ الاختبارات: المحاولات وإجاباتك (بما فيها الإجابات المحررة والشيفرة) والنتائج؛ النقط المنشورة؛ الأعمال التطبيقية: إجاباتك بنسخها وملاحظات الأستاذ وإعادات الفتح؛ الفروض: ما سلمته بنسخه وملفاته (الاسم والنوع والحجم والتاريخ، دون المحتوى: حمّلها من التطبيق) وتعليقات الأستاذ والتمديدات. ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC.
+data.json: بياناتك في هذه المؤسسة: الحساب والملف الشخصي (بما فيه وجود اشتراكك في التقويم، دون عنوانه)، الأقسام، الحضور، المبررات؛ الاختبارات: المحاولات وإجاباتك (بما فيها الإجابات المحررة والشيفرة) والنتائج؛ النقط المنشورة؛ الأعمال التطبيقية: إجاباتك بنسخها وملاحظات الأستاذ وإعادات الفتح؛ الفروض: ما سلمته بنسخه وملفاته (الاسم والنوع والحجم والتاريخ، دون المحتوى: حمّلها من التطبيق) وتعليقات الأستاذ والتمديدات. ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC.
 
 لا تظهر النقطة أو النتيجة أو تعليق الأستاذ على الفرض إلا بعد نشرها. تظهر نقطة الإجابة المحررة أو الشيفرة وتعليقها بعد نشر نقط الاختبار وإغلاقه للجميع. لا يظهر تفصيل شبكة التقييم (المعايير والمستويات والتعليقات) إلا إذا أظهره الأستاذ.
 `
@@ -616,6 +629,7 @@ func writeZip(w http.ResponseWriter, e Export) error {
 		{"has_photo", strconv.FormatBool(ac.HasPhoto)}, {"created_at", at(&ac.CreatedAt)}, {"last_seen_at", at(ac.LastSeenAt)},
 		{"institutional_id", str(ac.InstitutionalID)}, {"institutional_id_confirmed_at", at(ac.InstitutionalIDConfirmedAt)},
 		{"institutional_email", str(ac.InstitutionalEmail)}, {"institutional_email_verified_at", at(ac.InstitutionalEmailVerifiedAt)},
+		{"calendar_feed", strconv.FormatBool(ac.CalendarFeed)}, {"calendar_feed_created_at", at(ac.CalendarFeedCreatedAt)},
 	}); err != nil {
 		return err
 	}

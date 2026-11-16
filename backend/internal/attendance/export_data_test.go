@@ -4,12 +4,16 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
@@ -78,6 +82,14 @@ func TestStudentExport(t *testing.T) {
 		}
 	}
 
+	// Her iCal feed (M7-T05b): the export says it exists and since when,
+	// never its token's hash.
+	feedAt := time.Date(2026, 11, 1, 9, 0, 0, 0, time.UTC)
+	if _, err := f.owner.Exec(ctx, `INSERT INTO calendar_feeds (account_id, token_hash, created_at) SELECT account_id, sha256('feed-secret'::bytea), $2 FROM class_members WHERE id = $1`,
+		aminaID, feedAt); err != nil {
+		t.Fatal(err)
+	}
+
 	rec := f.do("GET", "/app/me/export", "", amina)
 	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "application/zip" || !strings.Contains(rec.Header().Get("Content-Disposition"), "attachment") {
 		t.Fatalf("export: %d %v", rec.Code, rec.Header())
@@ -105,6 +117,16 @@ func TestStudentExport(t *testing.T) {
 	var e datarights.Export
 	if err := json.Unmarshal([]byte(files["data.json"]), &e); err != nil {
 		t.Fatal(err)
+	}
+	if !e.Account.CalendarFeed || e.Account.CalendarFeedCreatedAt == nil || !e.Account.CalendarFeedCreatedAt.Equal(feedAt) ||
+		!strings.Contains(files["account.csv"], "calendar_feed,true") || !strings.Contains(files["account.csv"], "calendar_feed_created_at,2026-11-01T09:00:00Z") {
+		t.Errorf("calendar feed: %+v\n%s", e.Account, files["account.csv"])
+	}
+	feedHash := sha256.Sum256([]byte("feed-secret"))
+	for _, enc := range []string{hex.EncodeToString(feedHash[:]), base64.StdEncoding.EncodeToString(feedHash[:])} {
+		if strings.Contains(all.String(), enc) {
+			t.Errorf("the feed's hash is in the export")
+		}
 	}
 	if e.Account.DisplayName != "=Amina" || e.Account.Organization != w.A.Org.Name || len(e.Classes) != 1 || len(e.Attendance) != 1 ||
 		e.Attendance[0].Status != "absent" || len(e.Justifications) != 1 || *e.Justifications[0].Note != "Malade" ||
