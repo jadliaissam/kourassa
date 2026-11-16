@@ -412,3 +412,103 @@ func TestAbsenceLimitRoute(t *testing.T) {
 		t.Errorf("archived: %d %s", rec.Code, rec.Body)
 	}
 }
+
+// TestAbsenceLimitChanges (M7-T07a review): after a limit change a student
+// holds exactly the rows of the levels their count reaches under the new
+// thresholds; a level newly reached fires (the highest only), one already
+// held stays silent. Whole-class sessions (no group) count as a group's.
+// A limit of 1 has no warning: the first absence is the limit.
+func TestAbsenceLimitChanges(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	base := f.clock.now()
+	n := 0
+	// newClass is a class with one active student in no group, at limit.
+	newClass := func(limit int) (uuid.UUID, uuid.UUID, uuid.UUID) {
+		t.Helper()
+		class, _, members := f.class(t, 1, 0)
+		if rec := f.setLimit(class, fmt.Sprintf(`{"absence_limit":%d}`, limit), w.ProfA); rec.Code != http.StatusOK {
+			t.Fatalf("limit: %d %s", rec.Code, rec.Body)
+		}
+		return class, members[0], f.accountOf(t, members[0])
+	}
+	// absent closes a whole-class session: the student is absent.
+	absent := func(class uuid.UUID) {
+		t.Helper()
+		n++
+		f.clock.set(base.Add(time.Duration(n) * 10 * time.Minute))
+		x := f.start(t, class, `{"minutes":10}`)
+		if x.GroupID != nil {
+			t.Fatalf("not a whole-class session: %+v", x)
+		}
+		if rec := f.do("POST", sessionsPath(class)+"/"+x.ID.String()+"/close", "", w.ProfA); rec.Code != http.StatusOK {
+			t.Fatalf("close: %d %s", rec.Code, rec.Body)
+		}
+	}
+	type state struct {
+		rows            string
+		warnings, limit int
+		prof            int
+	}
+	profBefore := 0
+	get := func(class, member, acct uuid.UUID) state {
+		t.Helper()
+		rows := ""
+		for _, l := range f.alerts(t, class)[member] {
+			rows += l[:1]
+		}
+		return state{rows, len(f.bells(t, acct, notify.AbsenceWarning)), len(f.bells(t, acct, notify.AbsenceLimit)),
+			len(f.bells(t, w.A.Professor.ID, notify.AbsenceLimitReached)) - profBefore}
+	}
+	expect := func(step string, got, want state) {
+		t.Helper()
+		if got != want {
+			t.Errorf("%s: %+v, want %+v", step, got, want)
+		}
+	}
+	setLimit := func(class uuid.UUID, limit int) {
+		t.Helper()
+		if rec := f.setLimit(class, fmt.Sprintf(`{"absence_limit":%d}`, limit), w.ProfA); rec.Code != http.StatusOK {
+			t.Fatalf("limit %d: %d %s", limit, rec.Code, rec.Body)
+		}
+	}
+
+	// Raised 3 → 5 at count 3: both rows go (3 < 4), nothing told; the
+	// fourth absence warns, the fifth is the limit.
+	c, m, a := newClass(3)
+	for range 3 {
+		absent(c)
+	}
+	expect("limit 3, count 3", get(c, m, a), state{"lw", 1, 1, 1}) // warned at 2, the limit at 3
+	setLimit(c, 5)
+	expect("raised to 5", get(c, m, a), state{"", 1, 1, 1})
+	absent(c)
+	expect("count 4 under 5", get(c, m, a), state{"w", 2, 1, 1})
+	absent(c)
+	expect("count 5 under 5", get(c, m, a), state{"lw", 2, 2, 2})
+	profBefore += 2
+
+	// Raised 4 → 6 at count 5: count 5 is the new warning, already held:
+	// silent; the limit row goes; the sixth absence is the limit.
+	c, m, a = newClass(4)
+	for range 5 {
+		absent(c)
+	}
+	expect("limit 4, count 5", get(c, m, a), state{"lw", 1, 1, 1})
+	setLimit(c, 6)
+	expect("raised to 6", get(c, m, a), state{"w", 1, 1, 1})
+	absent(c)
+	expect("count 6 under 6", get(c, m, a), state{"lw", 1, 2, 2})
+	profBefore += 2
+
+	// Limit 1: no warning; the first absence is the limit. Raised to 2:
+	// count 1 is the new warning, newly reached: told.
+	c, m, a = newClass(1)
+	absent(c)
+	expect("limit 1, count 1", get(c, m, a), state{"l", 0, 1, 1})
+	setLimit(c, 2)
+	expect("raised to 2", get(c, m, a), state{"w", 1, 1, 1})
+	// Lowered back to 1: the stale warning goes, the limit fires again.
+	setLimit(c, 1)
+	expect("lowered to 1", get(c, m, a), state{"l", 1, 2, 2})
+}

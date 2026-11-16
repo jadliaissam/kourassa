@@ -221,19 +221,32 @@ type Notice struct {
 	Payload any
 }
 
+// eachChunk bounds one statement of Each (and its emails' recipients):
+// larger batches (a limit change on a big class) go in chunks, all in the
+// caller's transaction. A variable for the tests.
+var eachChunk = maxRecipients
+
 // Each writes one notification of kind per item, each with its own
-// payload, in org about class (nil: none), in one statement through q,
-// bound to the action's transaction; an account may get several (the
-// professor told about several students). It queues their emails as
-// Accounts does, in one statement. It returns the recipients, sorted and
-// each once, for Tell.
+// payload, in org about class (nil: none), through q, bound to the
+// action's transaction: one statement per eachChunk items (one for a
+// class), however many; an account may get several (the professor told
+// about several students). It queues their emails as Accounts does. It
+// returns the recipients, sorted and each once, for Tell.
 func Each(ctx context.Context, q *dbq.Queries, org uuid.UUID, class *uuid.UUID, kind string, items []Notice) ([]uuid.UUID, error) {
-	if len(items) == 0 {
-		return nil, nil
+	var all []uuid.UUID
+	for chunk := range slices.Chunk(items, max(eachChunk, 1)) {
+		to, err := each(ctx, q, org, class, kind, chunk)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, to...)
 	}
-	if len(items) > maxRecipients {
-		return nil, fmt.Errorf("notify: %d notifications, at most %d", len(items), maxRecipients)
-	}
+	slices.SortFunc(all, func(x, y uuid.UUID) int { return bytes.Compare(x[:], y[:]) })
+	return slices.Compact(all), nil
+}
+
+// each is one chunk of Each: one insert, its emails in one statement.
+func each(ctx context.Context, q *dbq.Queries, org uuid.UUID, class *uuid.UUID, kind string, items []Notice) ([]uuid.UUID, error) {
 	ids, to, payloads := make([]uuid.UUID, len(items)), make([]uuid.UUID, len(items)), make([]string, len(items))
 	queued := make([]mail, len(items))
 	for i, it := range items {
@@ -253,8 +266,7 @@ func Each(ctx context.Context, q *dbq.Queries, org uuid.UUID, class *uuid.UUID, 
 	if err := emailEach(ctx, q, org, class, kind, queued); err != nil {
 		return nil, err
 	}
-	slices.SortFunc(to, func(x, y uuid.UUID) int { return bytes.Compare(x[:], y[:]) })
-	return slices.Compact(to), nil
+	return to, nil
 }
 
 // Account writes one notification for account (see Accounts).

@@ -585,6 +585,13 @@ func (s *Service) tellLabs(ctx context.Context, q *dbq.Queries, x dbq.Attendance
 func closeSession(ctx context.Context, tx pgx.Tx, id, org uuid.UUID, by *uuid.UUID, now time.Time, dueOnly bool,
 	before func(dbq.AttendanceSession, int64) error) (dbq.AttendanceSession, bool, error) {
 	q := dbq.New(tx)
+	// FOR SHARE orders a close with a limit change and with the
+	// professor's actions (FOR NO KEY UPDATE), not with another close of the
+	// same class: two closes at once would each count without the other's
+	// absences and could both miss a level. The professor's closes take the
+	// class FOR NO KEY UPDATE first (classes.Locked), and the sweeper's closes
+	// run one at a time, each in its own transaction, in the single runner
+	// the sweeper's PGLocker elects (one replica at a time).
 	c, err := q.LockSessionClass(ctx, dbq.LockSessionClassParams{SessionID: id, OrgID: org})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return dbq.AttendanceSession{}, false, nil

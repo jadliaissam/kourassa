@@ -399,3 +399,37 @@ func TestAbsenceAlertEmails(t *testing.T) {
 		}
 	}
 }
+
+// TestEachChunks (M7-T07a review): a batch larger than one statement's
+// bound goes in chunks in the same transaction: every row written, every
+// wanted email queued, the recipients once each.
+func TestEachChunks(t *testing.T) {
+	defer notify.SetEachChunk(2)()
+	f := newFixture(t)
+	w := f.w
+	org, prof := w.A.Org.ID, w.A.Professor.ID
+	class := f.class(t, org, prof)
+	f.exec(t, `INSERT INTO notification_prefs (account_id, category, email) VALUES ($1, 'absence', true)`, prof)
+	var items []notify.Notice
+	for i := range 5 {
+		items = append(items, notify.Notice{Account: prof, Payload: map[string]any{"class": class, "class_title": "L3", "member": uuid.New(), "count": 4 + i, "limit": 4}})
+	}
+	st, _ := f.student(t, org, class, "active", "active")
+	items = append(items, notify.Notice{Account: st, Payload: map[string]any{"class": class, "class_title": "L3", "member": uuid.New(), "count": 4, "limit": 4}})
+	var to []uuid.UUID
+	if err := withScope(t, f, db.Scope{OrgID: org}, func(tx pgx.Tx) (err error) {
+		to, err = notify.Each(ctx, dbq.New(tx), org, &class, notify.AbsenceLimitReached, items)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(to) != 2 || !slices.Contains(to, prof) || !slices.Contains(to, st) {
+		t.Errorf("recipients: %v", to)
+	}
+	if n := f.count(t, `SELECT count(*) FROM notifications WHERE kind = 'absence.limit_reached' AND class_id = $1`, class); n != 6 {
+		t.Errorf("rows: %d, want 6", n)
+	}
+	if ms := f.mails(t); len(ms) != 5 {
+		t.Errorf("emails: %d, want the professor's 5", len(ms))
+	}
+}
