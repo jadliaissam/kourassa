@@ -16,6 +16,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/attendance"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/calendar"
 	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/contact"
@@ -85,6 +86,8 @@ type Services struct {
 	Notify *notify.Service
 	// Announcements serves a class's announcements (M7-T02a).
 	Announcements *announcements.Service
+	// Calendar serves the students' and professors' calendar reads (M7-T05a).
+	Calendar *calendar.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -171,6 +174,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Announcements != nil {
 		svc.Announcements.Routes(reg)
+	}
+	if svc.Calendar != nil {
+		svc.Calendar.Routes(reg)
 	}
 	if svc.Labs != nil {
 		svc.Labs.Routes(reg)

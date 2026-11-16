@@ -4,6 +4,7 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api, isApiError } from '../api/client'
 import { uploadFile } from '../api/files'
+import { calendarKey } from '../app/calendar-api'
 import type { MessageKey } from '../i18n/messages'
 import { events } from '../realtime/registry'
 
@@ -56,6 +57,8 @@ export const myAssignmentsQuery = (classId: string) =>
 const offExtension = events.on('assignment.extension', (event, queryClient) => {
   const e = event.data as { class_id?: string } | undefined
   void queryClient.invalidateQueries({ queryKey: e?.class_id ? myAssignmentsKey(e.class_id) : ['me', 'assignments'] })
+  // The calendar (M7-T05a): the due date for this student.
+  void queryClient.invalidateQueries({ queryKey: calendarKey('student') })
 })
 import.meta.hot?.dispose(offExtension)
 

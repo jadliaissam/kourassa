@@ -9,9 +9,9 @@ import { Icon } from '../ui/Icon'
 import { Select } from '../ui/Select'
 import { myOrgsQuery } from './workspace-api'
 
-export type WorkspaceSection = 'classes' | 'courses' | 'rubrics'
+export type WorkspaceSection = 'classes' | 'calendar' | 'courses' | 'rubrics'
 
-/** SignedInShell for professors: Classes · Courses · Rubrics, and the org switcher when they belong to 2+ orgs. */
+/** SignedInShell for professors: Classes · Calendar (M7-T05a) · Courses · Rubrics, and the org switcher when they belong to 2+ orgs. */
 export function ProfessorShell({ orgId, active, children }: { orgId: string; active: WorkspaceSection; children: ReactNode }) {
   const { t } = useI18n()
   return (
@@ -19,6 +19,7 @@ export function ProfessorShell({ orgId, active, children }: { orgId: string; act
       testId="prof-shell"
       nav={[
         { id: 'classes', label: t('nav.classes'), href: `/workspace/${orgId}`, icon: 'classes' },
+        { id: 'calendar', label: t('nav.calendar'), href: `/workspace/${orgId}/calendar`, icon: 'calendar' },
         { id: 'courses', label: t('nav.courses'), href: `/workspace/${orgId}/courses`, icon: 'grades' },
         { id: 'rubrics', label: t('nav.rubrics'), href: `/workspace/${orgId}/rubrics`, icon: 'rubric' },
       ]}
