@@ -27,11 +27,20 @@ test.beforeAll(requireAdminEnv)
 // Unique across parallel workers (m5.spec: the same millisecond gave the same address).
 const unique = () => `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`
 
-/** The calendar day `plus` days after today in `zone`, as YYYY-MM-DD, with its ISO weekday (1 Monday). */
-function zonedDay(zone: string, plus: number): { day: string; weekday: number } {
-  const [y, m, d] = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date()).split('-').map(Number) as [number, number, number]
+/** The calendar day `plus` days after `now`'s day in `zone`, as YYYY-MM-DD, with its ISO weekday (1 Monday). */
+function zonedDay(zone: string, plus: number, now: Date): { day: string; weekday: number } {
+  const [y, m, d] = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now).split('-').map(Number) as [number, number, number]
   const at = new Date(Date.UTC(y, m - 1, d + plus))
   return { day: at.toISOString().slice(0, 10), weekday: ((at.getUTCDay() + 6) % 7) + 1 }
+}
+
+/** Fails if an email with `template` to `to` beyond the `expected` ones arrives within `ms` (the worker sends within a second or two). */
+async function noMoreMail(to: string, template: string, expected: number, ms = 8_000) {
+  const until = Date.now() + ms
+  while (Date.now() < until) {
+    expect(mailsTo(to, template)).toBe(expected)
+    await new Promise((r) => setTimeout(r, 250))
+  }
 }
 
 /** The emails with `template` to `to` the mail catcher holds so far (read or not). */
@@ -209,6 +218,8 @@ test('an announcement to one TD group and grades published: the bell live, the e
   await expect(youssef.page.getByTestId(bell)).toBeVisible()
   await expect(youssef.page.getByTestId(`${bell}-badge`)).toHaveCount(0)
   const unread = async (p: Page) => ((await (await p.request.get('/app/notifications/unread-count')).json()) as { unread: number }).unread
+  // An email is queued only with a notification, in the same transaction:
+  // unread 0 means no email is on its way either.
   expect(await unread(youssef.page)).toBe(0)
   expect(mailsTo(youssef.email, 'notification')).toBe(0)
 
@@ -231,9 +242,9 @@ test('an announcement to one TD group and grades published: the bell live, the e
   await expect(amina.page.getByTestId('account-shell-topbar-bell-badge')).toHaveText('2')
   await amina.page.getByTestId('account-shell-topbar-bell').click()
   await expect(item(amina.page, 'account-shell-topbar-bell', 'grades.published')).toHaveCount(2)
-  // The first publication's email came within a second or two; give this one as long.
-  await amina.page.waitForTimeout(3_000)
-  expect(mailsTo(amina.email, 'grades_published')).toBe(1)
+  // The first publication's email came within a second or two: watch the
+  // mail catcher for 8 s that no second one comes.
+  await noMoreMail(amina.email, 'grades_published', 1)
 })
 
 test('the calendar: own extensions, the timetable’s planned sessions; the iCal URL answers and a regenerated one stops the old', async ({ page, browser, baseURL }) => {
@@ -244,7 +255,9 @@ test('the calendar: own extensions, the timetable’s planned sessions; the iCal
   const amina = await joinAs(browser, x.cls.join_code, 'Amina Benali')
   const youssef = await joinAs(browser, x.cls.join_code, 'Youssef Alami')
   const { tdA, tdB, ma } = await groups(x, 'Amina Benali', 'Youssef Alami')
-  const day = (plus: number) => zonedDay(zone, plus).day
+  // "Today" in the org's zone, taken once (a run across midnight stays consistent).
+  const now = new Date()
+  const day = (plus: number) => zonedDay(zone, plus, now).day
 
   // A quiz open until the day after tomorrow 10:00, Amina given 120 minutes more.
   const category = (await x.post<{ categories: { id: string }[] }>(`${root}/grade-categories`, { name: 'Contrôles', weight: 1 })).categories[0]!.id
@@ -270,7 +283,7 @@ test('the calendar: own extensions, the timetable’s planned sessions; the iCal
   // twice in the 14 days ahead.
   const slots = `${root}/timetable/slots`
   const slot = async (group: string | null, plus: number, starts: string) => {
-    const r = await x.post<{ slot: { id: string }; created: number }>(slots, { group_id: group, weekday: zonedDay(zone, plus).weekday, starts_local: starts, minutes: 90, room: 'B12', active_from: day(1) })
+    const r = await x.post<{ slot: { id: string }; created: number }>(slots, { group_id: group, weekday: zonedDay(zone, plus, now).weekday, starts_local: starts, minutes: 90, room: 'B12', active_from: day(1) })
     expect(r.created).toBe(2)
     return r.slot.id
   }
@@ -339,7 +352,9 @@ test('the calendar: own extensions, the timetable’s planned sessions; the iCal
   const body = await ics.text()
   expect(body).toMatch(/SUMMARY:[^\r\n]*Quiz SQL/)
   expect(body).toContain('Rapport de TP')
-  expect(body).not.toContain('Youssef')
+  // Her sessions (TD A's, the whole class's), never TD B's.
+  expect(body).toMatch(/SUMMARY:Séance · A — /)
+  expect(body).not.toMatch(/SUMMARY:Séance · B — /)
   await s.getByTestId('account-calendar-feed-regenerate').click()
   await s.getByTestId('account-calendar-feed-confirm-submit').click()
   // The field shows the new URL once the server has answered.
