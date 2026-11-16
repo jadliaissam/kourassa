@@ -1,4 +1,5 @@
-// Package calendar serves a person's dates over a bounded window (M7-T05a):
+// Package calendar serves a person's dates over a bounded window (M7-T05a)
+// and the per-account iCal feed (M7-T05b, feed.go and ics.go):
 // quiz windows, assignment due dates, lab windows and the attendance
 // sessions planned or open, over their active classes. A student reads
 // theirs (their own extensions applied, their own groups' sessions); a
@@ -93,16 +94,26 @@ func ParseWindow(r *http.Request) (Window, error) {
 type Service struct {
 	pool *pgxpool.Pool
 	now  func() time.Time
+	// The iCal feed (M7-T05b, feed.go).
+	baseURL       string
+	feedLimiter   *auth.Limiter // per token
+	feedIPLimiter *auth.Limiter // per client IP, before the lookup
+	trustProxy    bool
 }
 
-// New returns a Service.
-func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool, now: time.Now} }
+// New returns a Service (the feed with no base URL and the default limit
+// until WithFeed).
+func New(pool *pgxpool.Pool) *Service {
+	return (&Service{pool: pool, now: time.Now}).WithFeed(FeedConfig{})
+}
 
 // WithClock sets the clock (tests).
 func (s *Service) WithClock(now func() time.Time) *Service { s.now = now; return s }
 
-// Routes registers the student's and the professor's read.
+// Routes registers the student's and the professor's read, and the iCal
+// feed's routes (M7-T05b).
 func (s *Service) Routes(reg *authz.Registry) {
+	s.feedRoutes(reg)
 	reg.Handle("GET /app/me/calendar", authz.Student, s.run(func(ctx context.Context, q *dbq.Queries, a auth.Actor, w Window) ([]Item, error) {
 		return Student(ctx, q, a.ActiveOrgID, a.AccountID, w, s.now())
 	}))

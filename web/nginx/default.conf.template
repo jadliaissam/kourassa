@@ -66,6 +66,15 @@ server {
         proxy_pass $api;
     }
 
+    # The iCal feeds (M7-T05b): a secret token in the path, so no access log
+    # line keeps it.
+    location /cal/ {
+        include /etc/nginx/snippets/security.conf;
+        include /etc/nginx/snippets/proxy.conf;
+        access_log off;
+        proxy_pass $api;
+    }
+
     # The multiplexed WebSocket (GET /app/ws?v=1). Heartbeats keep it alive;
     # the long timeouts only bound a silent connection.
     location = /app/ws {

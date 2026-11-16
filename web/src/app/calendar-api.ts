@@ -152,3 +152,28 @@ export function entriesByDay(items: CalendarItem[], days: string[], zone: (item:
 export function entryTime(x: Entry): string {
   return x.part === 'end' ? x.item.end! : x.item.start
 }
+
+// The iCal feed (M7-T05b; backend: internal/calendar/feed.go). Per account,
+// not per org. Only the hash of the token is stored: the URL comes back once,
+// from createCalendarFeed (create or regenerate), never from the status.
+export interface CalendarFeedState {
+  created_at: string
+}
+
+export const calendarFeedKey = ['calendar-feed'] as const
+
+/** The account's feed: null when it has none. */
+export const calendarFeedQuery = queryOptions({
+  queryKey: calendarFeedKey,
+  queryFn: async ({ signal }) => (await api.get<{ feed: CalendarFeedState | null }>('/app/me/calendar/feed', { signal })).feed,
+})
+
+/** A new feed URL (the old one, if any, stops at once); shown once. */
+export async function createCalendarFeed(): Promise<{ feed: CalendarFeedState; url: string; replaced: boolean }> {
+  return api.post('/app/me/calendar/feed')
+}
+
+/** Turns the feed off (its URL stops at once). */
+export async function deleteCalendarFeed(): Promise<void> {
+  await api.delete('/app/me/calendar/feed')
+}

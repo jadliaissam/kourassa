@@ -97,6 +97,10 @@ func TestStudentDeletion(t *testing.T) {
 	if _, err := f.owner.Exec(ctx, `INSERT INTO notification_prefs (account_id, category, email) VALUES ($1, 'activity', true)`, acct); err != nil {
 		t.Fatal(err)
 	}
+	// Her iCal feed (M7-T05b): the deletion takes it (ON DELETE CASCADE).
+	if _, err := f.owner.Exec(ctx, `INSERT INTO calendar_feeds (account_id, token_hash) VALUES ($1, sha256('her-feed'::bytea))`, acct); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.owner.Exec(ctx, `INSERT INTO notifications (id, account_id, org_id, class_id, kind, payload) VALUES (app_uuid_v7(), $1, $2, $3, 'join.approved', '{}')`, acct, w.A.Org.ID, class); err != nil {
 		t.Fatal(err)
 	}
@@ -391,6 +395,10 @@ func TestStudentDeletion(t *testing.T) {
 	var prefs int
 	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM notification_prefs WHERE account_id = $1`, acct).Scan(&prefs); err != nil || prefs != 0 {
 		t.Errorf("her email preferences are still there: %d %v", prefs, err)
+	}
+	var feeds int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM calendar_feeds WHERE account_id = $1 OR token_hash = sha256('her-feed'::bytea)`, acct).Scan(&feeds); err != nil || feeds != 0 {
+		t.Errorf("her calendar feed is still there: %d %v", feeds, err)
 	}
 	// The photo, the lab answer's file (M4-T02b) and the assignment's (M5-T02a), whichever first.
 	if keys := strings.Join(store.keys, " "); len(store.keys) != 3 || !strings.Contains(keys, fileID.String()) || !strings.Contains(keys, labFile.String()) || !strings.Contains(keys, asgFile.String()) {

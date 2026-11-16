@@ -2,7 +2,7 @@
 
 Plan: `docs/plans/M7.md` (decision 7; task M7-T05, T05a). Code: `backend/internal/calendar` (`calendar.go`: the reads and `Student` / `Professor`, the builders the iCal feed of M7-T05b reuses), queries `internal/db/queries/calendar.sql`; web `web/src/app/calendar-api.ts` (the reads, the month arithmetic in a zone), `web/src/pages/CalendarPage.tsx` (both pages). No migration.
 
-T05a is the read and the view; T05b the iCal feed (`GET /cal/{token}.ics`), which calls `calendar.Student` or `calendar.Professor` for its account and its own window (past 14 + next 90 days, so in several ≤ 62-day reads, or one call to the builder, which has no bound of its own).
+T05a is the read and the view; T05b (below) the iCal feed (`GET /cal/{token}.ics`), which calls `calendar.Student` or `calendar.Professor` for its account and its own window (past 14 + next 90 days, so in several ≤ 62-day reads, or one call to the builder, which has no bound of its own).
 
 ## Decided (M7-T05a, by the implementer; the controller may overturn)
 - **Paths follow the repo's convention:** the student's reads live under `/app/me/…`, so the student's calendar is `GET /app/me/calendar` (the plan said `/app/student/calendar`); the professor's is `GET /app/calendar`.
@@ -54,3 +54,61 @@ T05a is the read and the view; T05b the iCal feed (`GET /cal/{token}.ics`), whic
 - **Live:** a professor's own edits (a quiz's dates) refetch the calendar when the page is opened again (it reads on mount), not while it is open in another tab.
 - **Stale planned sessions:** a session never opened stays `planned` (nothing closes it), so a past month still shows it as planned, at its planned time; there is no "missed" state.
 - **The 1,000-row cap per kind is silent:** past it, the later items of that kind are dropped with no sign in the answer (far above a 62-day window over a professor's classes; a `truncated` flag if ever needed).
+
+# The iCal feed (M7-T05b)
+
+Plan: `docs/plans/M7.md` (decisions 8 and 11; task M7-T05, T05b). Code: `backend/internal/calendar/feed.go` (routes, the feed), `ics.go` (the RFC 5545 writer), queries `internal/db/queries/calendar_feeds.sql`, migration `00088_calendar_feeds.sql`; web `web/src/app/CalendarFeed.tsx` (the card), `web/src/app/calendar-api.ts` (the calls); proxy `/cal/` in `web/vite.config.ts` and `web/nginx/default.conf.template`.
+
+## Decided (M7-T05b)
+- **One feed per account, none until asked for.** `calendar_feeds(account_id PK → accounts ON DELETE CASCADE, token_hash bytea UNIQUE (32 bytes), created_at)`. RLS: an account reads and writes its own row (`calendar_feeds_own`). The token is 32 random bytes (`crypto/rand`) in unpadded URL-safe base64 (43 characters); only its SHA-256 is stored.
+- **The URL is shown once** (controller): the answer to create/regenerate carries it; afterwards the status says only whether a feed exists and since when, like an API key. A lost URL is regenerated.
+- **Regenerate replaces the row** (the old URL `404`s at once); **turn off deletes it**.
+- **The public lookup** has no session: `app_calendar_feed_account(hash)` (SECURITY DEFINER, like `app_invite_by_token`) returns the **active** account's id, kind, org and language only. A disabled account, or a student frozen for deletion, gets the same `404` as an unknown token.
+- **What a feed holds** (controller): a student's = `calendar.Student` over their org (their own extensions, their groups' sessions, assignments and labs once open, no drafts); a professor's = `calendar.Professor` in **every org they are an active member of** (not archived), each read in that org's scope (`app.org_id` set per org), merged and deduplicated by UID. An account is either a student or a professor (`accounts.kind`), so "both" does not occur; the dedup covers it anyway. The builders have no window bound (the `62`-day check stays on the HTTP reads); the feed calls them once with its own window.
+- **Window:** `now − 14 days` to `now + 90 days`, the T05a overlap rules.
+- **Rate limits** (both in-process `auth.Limiter`s, like every limit in the API):
+  - **per client IP first** (review): `CALENDAR_FEED_IP_RATE_PER_HOUR` (default 300) reads of `/cal/` per client IP (`X-Real-IP` behind the web nginx, `TRUST_PROXY_HEADERS`; an IPv6 `/64`), checked **before** the token is even parsed, so a flood of guessed tokens from one client stops before the database. Generous on purpose: a real calendar client (or a school's NAT full of them) never reaches it.
+  - **per token:** `CALENDAR_FEED_RATE_PER_HOUR` (default 60), keyed by the token's hash, checked **after** the lookup, so only real feeds take a key (an unknown token takes no memory) and an unknown token is never `429` from this one.
+- **Audit:** `calendar.feed_created` `{replaced}` (create and regenerate) and `calendar.feed_revoked` (only when there was a feed), target the account. A student's in their org; a professor's with no org (`audit.Platform`: the feed spans their orgs).
+- **Access:** `authz.Academic` (students and professors; the platform admin `403`). Under impersonation the status reads and every write is `403 read_only_impersonation` (registry guard).
+- **Labels in the account's language** (`accounts.locale`, fr or ar): calendar name `Kourassa · Calendrier` / `Kourassa · التقويم`; kind prefixes as the web's (`Quiz`, `Devoir`, `TP`, `Séance`).
+- **Logs:** nginx logs nothing for `/cal/` (`access_log off`); the API logs the route pattern, never the path, so the token is in no log line.
+
+## API
+| Route | Access | |
+|---|---|---|
+| `GET /app/me/calendar/feed` | `authz.Academic` | `{feed: null \| {created_at}}`, `no-store`; never the URL |
+| `POST /app/me/calendar/feed` | `authz.Academic` (refused under impersonation) | create or regenerate: `200 {feed: {created_at}, url, replaced}`; the only answer with the URL |
+| `DELETE /app/me/calendar/feed` | `authz.Academic` (refused under impersonation) | turn off: `200 {feed: null}` (also when there was none) |
+| `GET /cal/{token}.ics` | public, no cookie | the feed |
+
+- `GET /cal/{token}.ics`: past the per-IP limit, `429 rate_limited` with `Retry-After` before anything else. The mux matches `/cal/{file}` and the handler requires the `.ics` suffix and a well-formed token (43 characters decoding to 32 bytes). Malformed, unknown, or the account not active (disabled, or a student `pending_deletion`): the same `404 {"error":{"code":"not_found"}}`, `Cache-Control: no-store`. Past the per-token limit: `429 rate_limited` with `Retry-After`. Otherwise `200`, `Content-Type: text/calendar; charset=utf-8`, `Cache-Control: private, max-age=900`, `X-Robots-Tag: noindex`.
+- **Output (RFC 5545):** CRLF line ends; content lines folded at 75 octets, never inside a UTF-8 character; TEXT escaped (`\\`, `\;`, `\,`, `\n`; other control characters dropped). `VCALENDAR` with `VERSION:2.0`, `PRODID:-//Kourassa//Calendar//FR`, `CALSCALE:GREGORIAN`, `METHOD:PUBLISH`, `X-WR-CALNAME`, `REFRESH-INTERVAL;VALUE=DURATION:PT1H`, `X-PUBLISHED-TTL:PT1H`. One `VEVENT` per item: `UID:{kind}-{id}@kourassa` (stable), `DTSTAMP` (now), `DTSTART`/`DTEND` in UTC (`Z`); a point (a due date, a lab with one date) has **no `DTEND`** (review: RFC 5545 3.8.2.2 wants `DTEND` after `DTSTART`; a DATE-TIME `DTSTART` alone is an event at that instant); `SUMMARY` `"{Kind} · {title} — {class}"` (a session: its group's name as the title, else none); `DESCRIPTION` the class title, plus "Prolongé pour vous" when the student's extension moved it; `URL` back to the web page (`PUBLIC_BASE_URL` + the T05a link targets: a student's lab page or class page; a professor's quiz, assignment or lab editor, a session's class attendance tab, under `/workspace/{org}`); `TRANSP:OPAQUE` for sessions, `TRANSPARENT` for the rest (a quiz open a week does not fill the week).
+- **Never in it:** grades, scores, other people's names (not even the professor's), Markdown bodies. An `Item` holds none of them.
+
+## Data rights
+- The export's `account` gains `calendar_feed` (bool) and `calendar_feed_created_at` (also in `account.csv`; the README says so); never the token or its hash.
+- A student's deletion removes the row: `app_purge_student` deletes the account and `ON DELETE CASCADE` takes the feed. Between the request and the purge the account is `pending_deletion`, so the feed already `404`s.
+
+## Screens
+- **Account page** (`/account`, students' "Moi" and the professor's account screen, below the email preferences): card "Calendrier (abonnement iCal)" (`id="calendar-feed"`). Off: badge "Désactivé", "Créer le lien d'abonnement". On: badge "Activé", "Lien créé le {date}" (in the org's zone), "Régénérer le lien" and "Désactiver", each confirmed in a `ConfirmModal` saying the old link stops at once. After create or regenerate: the URL in a read-only field (`dir="ltr"`) with "Copier", "Copiez-le maintenant : il ne sera plus affiché", and how to subscribe in Google Agenda and Apple Calendrier. Otherwise a note that the link is shown only once. Under impersonation: "Lecture seule", every button disabled. The platform admin has no card. fr and ar.
+- **Calendar page:** "S'abonner (iCal)" in the header links to `/account#calendar-feed`.
+- Test ids: `account-calendar-feed`, `-heading`, `-title`, `-state`, `-hint`, `-loading`, `-error`, `-body`, `-since`, `-url-box`, `-url-row`, `-url-wrap`, `-url` (with `-field`, `-label`), `-copy`, `-once`, `-howto`, `-hidden`, `-actions`, `-create`, `-regenerate`, `-turn-off`, `account-calendar-feed-confirm` (`-message`, `-cancel`, `-submit`); `calendar-subscribe`.
+
+## Tests
+- `internal/calendar/ics_test.go`: TEXT escaping, folding (ASCII, accents, Arabic, emoji: at most 75 octets, no character split, CRLF, unfolds back), the full writer (header lines, UTC times, a point without `DTEND`, a stable UID, Arabic labels, a session's group), token well-formedness; `TestICSStructure` (review) checks the output as a whole: CRLF only, every physical line ≤ 75 octets, BEGIN/END balanced and nested, one VCALENDAR, every VEVENT with a `DTSTART` and any `DTEND` after it (an end before the start is written as a point).
+- `internal/calendar/feed_test.go`: `TestFeed` (no feed until asked; create returns the URL once, the status never; the feed without a cookie, its headers; the student's own quiz extension and never another student's; a draft, a quiz past −14 days and one beyond +90 days absent; no professor or student name; regenerate `replaced`, the old URL `404`, the new one `200`; every malformed token the same `404`; another student's session neither sees nor deletes it; a disabled account `404`; turned off `404`, the row gone; audit entries), `TestFeedProfessor` (two orgs, each item's link in its own org, a colleague's class absent, a disabled membership's org leaves; impersonation reads, writes refused; the admin `403`; signed out `401`), `TestFeedRateLimit` (60 then `429` with `Retry-After`; another feed unaffected), `TestFeedIPLimit` (review: past the per-IP limit every `/cal/` read is `429` with the service's pool closed, so before any lookup; another IP unaffected), `TestFeedPendingDeletion` (review: a student frozen for deletion gets the unknown token's `404`).
+- `internal/attendance/export_data_test.go` (the export says the feed exists, never its hash), `deletion_test.go` (the purge removes it), `internal/server/server_test.go` (the four routes' access classes).
+- `web/src/app/CalendarFeed.test.tsx`: off then created with the URL once and copy; an existing feed shows since when and no URL; regenerate and turn off confirm (cancel sends nothing); impersonation disabled and sends nothing; a failed read; Arabic; the admin has no card. `web/src/pages/Calendar.test.tsx`: the subscribe link.
+- `e2e/tests/calendar-feed.spec.ts`: a professor creates the link, a cookie-less client reads the `.ics`, the link is hidden on reload, regenerating `404`s the old link, turning off `404`s the new one.
+- The output was also parsed with Python's `icalendar` (Arabic, escapes, folded lines round-trip). Opening it in Google Calendar and Apple Calendar needs a public HTTPS URL, so that check happens once deployed.
+
+## Accepted (T05b review)
+- **Where the card lives:** `/account` is both the students' "Moi" settings and the page the professors' account menu opens (where the email preferences of M7-T01d2 are), so the one card covers both; the calendar page links to it ("S'abonner (iCal)", `/account#calendar-feed`).
+- **Cost of a valid read:** one lookup, then one read per org (a student: one; a professor: one per active org, a transaction each, four queries). Accepted: bounded by 60/h per token, and the answer is `Cache-Control: private, max-age=900` on purpose (a per-person secret: no shared cache may keep it).
+- **The limiters are in-process** (per IP and per token, as every limit in the API): a restart resets them; several API instances would each allow their full budget.
+- **Logs:** nginx does not log `/cal/` and the API logs route patterns only. Any proxy or CDN later put in front of nginx (CapRover's front nginx included, if its logging is ever turned on) must not log the `/cal/` path either: the path is the credential.
+
+## Open (T05b)
+- **Apple/Google refresh on their own schedule** (Google often every 12–24 h); `REFRESH-INTERVAL` is a hint.
+- **The feed is a bearer link:** anyone who has it sees the dates and titles until it is regenerated or turned off; the card says so.

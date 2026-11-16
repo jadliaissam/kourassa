@@ -280,6 +280,12 @@ type AuditLog struct {
 	Meta           []byte
 }
 
+type CalendarFeed struct {
+	AccountID uuid.UUID
+	TokenHash []byte
+	CreatedAt time.Time
+}
+
 type Class struct {
 	ID                      uuid.UUID
 	OrgID                   uuid.UUID

@@ -128,6 +128,8 @@ describe('the student', () => {
     expect(params(api.calls('GET /app/me/calendar')[0]!).get('from')).toBe('2026-11-30T10:00:00.000Z')
     expect(screen.getByTestId('calendar-shell-tabbar-item-calendar')).toHaveAttribute('aria-current', 'page')
     expect(screen.getByTestId('calendar-shell-tabbar-item-calendar-label')).toHaveTextContent('Calendrier')
+    // The iCal subscription (M7-T05b) is on the account page.
+    expect(screen.getByTestId('calendar-subscribe')).toHaveAttribute('href', '/account#calendar-feed')
     expectEveryElementHasTestId(container)
     expectNoDuplicateTestIds(container)
   })

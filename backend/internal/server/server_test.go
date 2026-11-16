@@ -356,6 +356,8 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"PUT /app/classes/{id}/announcements/{aid}": authz.Professor, "DELETE /app/classes/{id}/announcements/{aid}": authz.Professor,
 		"GET /app/me/classes/{id}/announcements": authz.Student,
 		"GET /app/me/calendar":                   authz.Student, "GET /app/calendar": authz.Professor,
+		"GET /app/me/calendar/feed": authz.Academic, "POST /app/me/calendar/feed": authz.Academic,
+		"DELETE /app/me/calendar/feed": authz.Academic, "GET /cal/{file}": authz.Public,
 	}
 	got := map[string]authz.Access{}
 	for _, r := range reg.Routes() {

@@ -58,6 +58,12 @@ type Config struct {
 	// ContactRatePerHour (CONTACT_RATE_PER_HOUR): messages the landing
 	// page's contact form takes per client IP per hour (M1-T25).
 	ContactRatePerHour int
+	// CalendarFeedRatePerHour (CALENDAR_FEED_RATE_PER_HOUR): reads of one
+	// iCal feed URL per hour (M7-T05b).
+	CalendarFeedRatePerHour int
+	// CalendarFeedIPRatePerHour (CALENDAR_FEED_IP_RATE_PER_HOUR): reads of
+	// any iCal feed URL per client IP per hour, before the token lookup.
+	CalendarFeedIPRatePerHour int
 	// ContactMaxPerDay (CONTACT_MAX_PER_DAY): contact emails sent per day
 	// (Africa/Casablanca) at most, all visitors together.
 	ContactMaxPerDay  int
@@ -127,7 +133,7 @@ func Default() Config {
 	return Config{
 		Port: 8080, Revision: DefaultRevision, DBMaxConns: 10,
 		SessionTTL: 168 * time.Hour, AdminSessionTTL: 12 * time.Hour,
-		CookieSecure: true, LoginRatePerMin: 10, ResetRatePerMin: 5, CheckinWrongRatePerMin: 5, FeedbackRatePerHour: 10, ContactRatePerHour: 3, ContactMaxPerDay: 100, Argon2Concurrency: 2,
+		CookieSecure: true, LoginRatePerMin: 10, ResetRatePerMin: 5, CheckinWrongRatePerMin: 5, FeedbackRatePerHour: 10, ContactRatePerHour: 3, CalendarFeedRatePerHour: 60, CalendarFeedIPRatePerHour: 300, ContactMaxPerDay: 100, Argon2Concurrency: 2,
 		Mailer: MailerLog, SMTPPort: 587,
 		PublicBaseURL: "http://localhost:5173",
 		S3Region:      "auto", UploadMaxBytes: 25 << 20, UploadTypes: DefaultUploadTypes, VideoProviders: []string{"youtube", "vimeo", "drive"},
@@ -187,6 +193,8 @@ func (l *loader) config() (Config, error) {
 	c.CheckinWrongRatePerMin = l.intRange("CHECKIN_WRONG_RATE_PER_MIN", c.CheckinWrongRatePerMin, 1, 10000)
 	c.FeedbackRatePerHour = l.intRange("FEEDBACK_RATE_PER_HOUR", c.FeedbackRatePerHour, 1, 10000)
 	c.ContactRatePerHour = l.intRange("CONTACT_RATE_PER_HOUR", c.ContactRatePerHour, 1, 10000)
+	c.CalendarFeedRatePerHour = l.intRange("CALENDAR_FEED_RATE_PER_HOUR", c.CalendarFeedRatePerHour, 1, 10000)
+	c.CalendarFeedIPRatePerHour = l.intRange("CALENDAR_FEED_IP_RATE_PER_HOUR", c.CalendarFeedIPRatePerHour, 1, 100000)
 	c.ContactMaxPerDay = l.intRange("CONTACT_MAX_PER_DAY", c.ContactMaxPerDay, 1, 100000)
 	c.SeedAdminEmail = l.str("SEED_ADMIN_EMAIL", c.SeedAdminEmail)
 	c.SeedAdminPassword = l.str("SEED_ADMIN_PASSWORD", c.SeedAdminPassword)
