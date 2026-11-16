@@ -977,16 +977,16 @@ LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
 LEFT JOIN timetable_slots t ON t.id = s.slot_id AND t.org_id = s.org_id
 LEFT JOIN attendance_records r ON r.session_id = s.id AND r.org_id = s.org_id
 WHERE s.org_id = $1 AND s.class_id = $2
-  AND (s.status = 'open' OR (s.status = 'planned' AND s.ends_at > $3::timestamptz))
+  AND (s.status = 'open' OR (s.status = 'planned' AND (s.slot_id IS NULL OR s.ends_at > $3::timestamptz)))
 GROUP BY s.id, g.name, g.kind, t.room
 ORDER BY s.status = 'planned', coalesce(s.opened_at, s.planned_for), s.id
 LIMIT 100
 `
 
 type ListCurrentAttendanceSessionsParams struct {
-	OrgID   uuid.UUID
-	ClassID uuid.UUID
-	Now     time.Time
+	OrgID       uuid.UUID
+	ClassID     uuid.UUID
+	StaleBefore time.Time
 }
 
 type ListCurrentAttendanceSessionsRow struct {
@@ -1009,13 +1009,13 @@ type ListCurrentAttendanceSessionsRow struct {
 	Excused          int64
 }
 
-// A class's open sessions and its planned ones not yet ended (a planned
-// session whose end has passed leaves the list, M7-T06a review), with their
-// group, timetable room and record counts: open first, then planned by date
-// (bounded).
+// A class's open and planned sessions with their group, timetable room and
+// record counts: open first, then planned by date (bounded). A generated
+// planned session (M7-T06a) leaves the list once it ended before
+// stale_before (the sweeper prunes it); one planned by hand stays.
 // A generated session's slot (M7-T06a): its room.
 func (q *Queries) ListCurrentAttendanceSessions(ctx context.Context, arg ListCurrentAttendanceSessionsParams) ([]ListCurrentAttendanceSessionsRow, error) {
-	rows, err := q.db.Query(ctx, listCurrentAttendanceSessions, arg.OrgID, arg.ClassID, arg.Now)
+	rows, err := q.db.Query(ctx, listCurrentAttendanceSessions, arg.OrgID, arg.ClassID, arg.StaleBefore)
 	if err != nil {
 		return nil, err
 	}

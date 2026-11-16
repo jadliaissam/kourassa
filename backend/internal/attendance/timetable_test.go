@@ -616,9 +616,10 @@ func TestTimetableAccess(t *testing.T) {
 	}
 }
 
-// TestTimetablePrune (review): a generated session never opened leaves the
-// current list once it has ended and is deleted by the sweeper a day after
-// its end; one with a lab, one ended 2 h ago and one planned by hand stay.
+// TestTimetablePrune (review): a generated session never opened stays in
+// the current list until a day after its end, then is deleted by the
+// sweeper; one with a lab, one ended 2 h ago and one planned by hand stay
+// (the hand-planned one listed and openable whatever its date).
 func TestTimetablePrune(t *testing.T) {
 	f := newFixture(t)
 	w := f.world
@@ -647,14 +648,19 @@ func TestTimetablePrune(t *testing.T) {
 	// Wednesday the 18th, 11:00: Monday's ended 49 h ago, Tuesday's 25.5 h
 	// ago (a lab), Wednesday's 2 h ago, the hand-planned one 46 h ago.
 	f.clock.set(time.Date(2026, 11, 18, 11, 0, 0, 0, time.UTC))
-	list := decode[struct{ Sessions []attendance.Session }](t, f.do("GET", sessionsPath(class), "", w.ProfA)).Sessions
-	for _, s := range list {
-		if s.Status == "planned" && !s.EndsAt.After(f.clock.now()) {
-			t.Errorf("an ended planned session in the current list: %+v", s)
+	// The current list keeps the hand-planned one and the generated ones
+	// ended less than a day ago; Monday's (49 h) is out.
+	listed := func() map[uuid.UUID]bool {
+		t.Helper()
+		out := map[uuid.UUID]bool{}
+		for _, s := range decode[struct{ Sessions []attendance.Session }](t, f.do("GET", sessionsPath(class), "", w.ProfA)).Sessions {
+			out[s.ID] = true
 		}
+		return out
 	}
-	if len(list) != 3 { // the 23rd, 24th and 25th
-		t.Errorf("current list: %d sessions, want 3", len(list))
+	l := listed()
+	if l[mon16] || !l[wed18] || !l[hand.ID] || len(l) != 5 { // Wed 18th, hand, 23rd, 24th, 25th
+		t.Errorf("current list before the sweep: %v (mon16 %v, wed18 %v, hand %v)", l, l[mon16], l[wed18], l[hand.ID])
 	}
 	events := f.events(t, class)
 	f.sweepTimetable(t)
@@ -682,6 +688,13 @@ func TestTimetablePrune(t *testing.T) {
 	}
 	if n := f.audits(t, "attendance.session_deleted"); n != 0 {
 		t.Errorf("the prune was audited %d times", n)
+	}
+	if l := listed(); l[mon16] || !l[wed18] || !l[hand.ID] {
+		t.Errorf("current list after the sweep: %v", l)
+	}
+	// The hand-planned past session can still be opened late.
+	if rec := f.do("POST", sessionsPath(class)+"/"+hand.ID.String()+"/open", "", w.ProfA); rec.Code != http.StatusOK {
+		t.Errorf("open a past hand-planned session: %d %s", rec.Code, rec.Body)
 	}
 }
 

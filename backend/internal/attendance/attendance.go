@@ -211,7 +211,7 @@ func view(ctx context.Context, q *dbq.Queries, x dbq.AttendanceSession) (Session
 }
 
 // list answers GET .../attendance/sessions: the class's open sessions, then
-// its planned ones not yet ended, by date. Closed sessions are listed by the
+// its planned ones by date (a generated one ended over StaleAfter ago left). Closed sessions are listed by the
 // Attendance tab (M1-T18).
 func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
 	cid, err := pathID(r, "id")
@@ -224,7 +224,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	if err != nil {
 		return err
 	}
-	rows, err := q.ListCurrentAttendanceSessions(ctx, dbq.ListCurrentAttendanceSessionsParams{OrgID: c.OrgID, ClassID: c.ID, Now: s.now()})
+	rows, err := q.ListCurrentAttendanceSessions(ctx, dbq.ListCurrentAttendanceSessionsParams{OrgID: c.OrgID, ClassID: c.ID, StaleBefore: s.now().Add(-StaleAfter)})
 	if err != nil {
 		return err
 	}

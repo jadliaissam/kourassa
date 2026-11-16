@@ -632,7 +632,7 @@ func TestCrossTenant(t *testing.T) {
 			},
 			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
 				x := h.(dbq.AttendanceSession)
-				rows, err := dbq.New(tx).ListCurrentAttendanceSessions(ctx, dbq.ListCurrentAttendanceSessionsParams{OrgID: x.OrgID, ClassID: x.ClassID, Now: time.Now()})
+				rows, err := dbq.New(tx).ListCurrentAttendanceSessions(ctx, dbq.ListCurrentAttendanceSessionsParams{OrgID: x.OrgID, ClassID: x.ClassID, StaleBefore: time.Now().Add(-24 * time.Hour)})
 				return len(rows) > 0, err
 			},
 			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
