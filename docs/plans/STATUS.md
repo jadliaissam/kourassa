@@ -205,7 +205,9 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M7-T07 | Absence threshold alerts | done 2026-11-16 (T07a, T07b; local, rule 11) |
 | M7-T07a | Absence alerts: server (limit, count, alerts, notifications) | done 2026-11-16 (local; not deployed, rule 11) |
 | M7-T07b | Absence alerts: the screens + e2e | done 2026-11-16 (local; not deployed, rule 11) |
-| M7-T08 ★ | Release `v1.4` | todo |
+| M7-T08 ★ | Release `v1.4` | split into T08a, T08b (rule 2) |
+| M7-T08a | Data rights for M7 (export, deletion, purge) | done 2026-11-16 (local; deployed with M7) |
+| M7-T08b ★ | Journey, Lighthouse, fan-out check, release note, tag `v1.4` | todo |
 ## M4–M13 (post-pilot)
 M8–M13 not started (M4, M5, M7 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
 

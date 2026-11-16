@@ -2,10 +2,12 @@ package attendance_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"reflect"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
@@ -104,12 +106,13 @@ func TestStudentDeletion(t *testing.T) {
 	if _, err := f.owner.Exec(ctx, `INSERT INTO notifications (id, account_id, org_id, class_id, kind, payload) VALUES (app_uuid_v7(), $1, $2, $3, 'join.approved', '{}')`, acct, w.A.Org.ID, class); err != nil {
 		t.Fatal(err)
 	}
-	// Her absence alerts (M7-T07a): the deletion takes them (ON DELETE
-	// CASCADE from the account, after the membership moves to the "former"
-	// account).
-	if _, err := f.owner.Exec(ctx, `INSERT INTO absence_alerts (member_id, level, org_id, class_id, account_id) VALUES ($1, 'warning', $2, $3, $4), ($1, 'limit', $2, $3, $4)`,
-		aminaID, w.A.Org.ID, class, acct); err != nil {
+	// One without a class: the account's cascade takes it too.
+	if _, err := f.owner.Exec(ctx, `INSERT INTO notifications (id, account_id, org_id, kind, payload) VALUES (app_uuid_v7(), $1, $2, 'join.rejected', '{}')`, acct, w.A.Org.ID); err != nil {
 		t.Fatal(err)
+	}
+	var classless int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE account_id = $1 AND class_id IS NULL`, acct).Scan(&classless); err != nil || classless != 1 {
+		t.Fatalf("her notification without a class before: %d %v", classless, err)
 	}
 
 	// s1: both absent (Amina justifies, the professor corrects with a
@@ -131,6 +134,44 @@ func TestStudentDeletion(t *testing.T) {
 	}
 	if rec := f.do("POST", sessionsPath(class)+"/"+s2.ID.String()+"/close", "", w.ProfA); rec.Code != http.StatusOK {
 		t.Fatalf("close s2: %d", rec.Code)
+	}
+	// s3 with an absence limit of 1 (M7-T07a, the real producer): both
+	// absent. Her alert row and absence.limit notification, which the
+	// deletion takes (the alert by the account's cascade, after the
+	// membership moves to the "former" account); the professor's
+	// absence.limit_reached about her, which stays (the professor's bell)
+	// and names her by member id only.
+	if _, err := f.owner.Exec(ctx, `UPDATE classes SET absence_limit = 1 WHERE id = $1`, class); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.set(f.clock.now().Add(time.Hour))
+	s3 := f.start(t, class, fmt.Sprintf(`{"group_id":%q}`, td1))
+	if rec := f.do("POST", sessionsPath(class)+"/"+s3.ID.String()+"/close", "", w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("close s3: %d", rec.Code)
+	}
+	var herAlerts, herBells int
+	if err := f.owner.QueryRow(ctx, `SELECT (SELECT count(*) FROM absence_alerts WHERE account_id = $1 AND member_id = $2 AND level = 'limit'),
+		  (SELECT count(*) FROM notifications WHERE account_id = $1 AND kind = 'absence.limit')`, acct, aminaID).Scan(&herAlerts, &herBells); err != nil || herAlerts != 1 || herBells != 1 {
+		t.Fatalf("her alert and notification before: %d %d %v", herAlerts, herBells, err)
+	}
+	reachedAbout := func() []string {
+		t.Helper()
+		rows, err := f.owner.Query(ctx, `SELECT payload::text FROM notifications WHERE account_id = $1 AND kind = 'absence.limit_reached' AND payload->>'member' = $2`,
+			w.A.Professor.ID, aminaID.String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		var out []string
+		for rows.Next() {
+			var p string
+			_ = rows.Scan(&p)
+			out = append(out, p)
+		}
+		return out
+	}
+	if r := reachedAbout(); len(r) != 1 {
+		t.Fatalf("the professor's absence.limit_reached about her: %v", r)
 	}
 	for _, q := range []string{
 		`INSERT INTO participation_marks (id, org_id, class_id, member_id, value, tag, note, created_by) VALUES (gen_random_uuid(), $1, $2, $3, 1, 'answer', 'PII-MARK', $4)`,
@@ -399,6 +440,9 @@ func TestStudentDeletion(t *testing.T) {
 	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE account_id = $1`, acct).Scan(&bells); err != nil || bells != 0 {
 		t.Errorf("her notifications are still there: %d %v", bells, err)
 	}
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE account_id = $1 AND class_id IS NULL`, acct).Scan(&classless); err != nil || classless != 0 {
+		t.Errorf("her notification without a class is still there: %d %v", classless, err)
+	}
 	var alerts int
 	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM absence_alerts WHERE account_id = $1 OR member_id = $2`, acct, aminaID).Scan(&alerts); err != nil || alerts != 0 {
 		t.Errorf("her absence alerts are still there: %d %v", alerts, err)
@@ -410,6 +454,26 @@ func TestStudentDeletion(t *testing.T) {
 	var feeds int
 	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM calendar_feeds WHERE account_id = $1 OR token_hash = sha256('her-feed'::bytea)`, acct).Scan(&feeds); err != nil || feeds != 0 {
 		t.Errorf("her calendar feed is still there: %d %v", feeds, err)
+	}
+	// The professor's absence.limit_reached about her stays (the
+	// professor's bell), with exactly its ids, numbers and the class's title:
+	// its member id now the "former" student's (the web names it "Ancien
+	// étudiant #1"); the scan below finds none of her data in it.
+	if r := reachedAbout(); len(r) != 1 {
+		t.Errorf("the professor's absence.limit_reached after: %v", r)
+	} else {
+		var p map[string]any
+		_ = json.Unmarshal([]byte(r[0]), &p)
+		keys := make([]string, 0, len(p))
+		for k := range p {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		var owner, formerName string
+		if err := f.owner.QueryRow(ctx, `SELECT m.account_id::text, a.display_name FROM class_members m JOIN accounts a ON a.id = m.account_id WHERE m.id = $1`, aminaID).Scan(&owner, &formerName); err != nil ||
+			strings.Join(keys, ",") != "class,class_title,count,limit,member" || owner == acct.String() || formerName != "Ancien étudiant #1" {
+			t.Errorf("the professor's notification about her: %s (member's account %s %q) %v", r[0], owner, formerName, err)
+		}
 	}
 	// The photo, the lab answer's file (M4-T02b) and the assignment's (M5-T02a), whichever first.
 	if keys := strings.Join(store.keys, " "); len(store.keys) != 3 || !strings.Contains(keys, fileID.String()) || !strings.Contains(keys, labFile.String()) || !strings.Contains(keys, asgFile.String()) {
@@ -522,5 +586,22 @@ func TestStudentDeletion(t *testing.T) {
 	// Badr is untouched.
 	if rec := f.do("GET", "/app/me/classes", "", badr); rec.Code != http.StatusOK {
 		t.Errorf("Badr: %d", rec.Code)
+	}
+	// A later evaluation (another session closed) finds the "former"
+	// member over the limit with no alert row: it records the row for the
+	// disabled "former" account, and tells no one (no bell, no email).
+	f.clock.set(f.clock.now().Add(time.Hour))
+	s4 := f.start(t, class, fmt.Sprintf(`{"group_id":%q}`, td1))
+	if rec := f.do("POST", sessionsPath(class)+"/"+s4.ID.String()+"/close", "", w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("close s4: %d", rec.Code)
+	}
+	if r := reachedAbout(); len(r) != 1 {
+		t.Errorf("the professor told again about the former student: %v", r)
+	}
+	var formerAlerts, formerBells int
+	if err := f.owner.QueryRow(ctx, `SELECT (SELECT count(*) FROM absence_alerts x JOIN class_members m ON m.id = x.member_id AND m.account_id = x.account_id WHERE x.member_id = $1),
+		  (SELECT count(*) FROM notifications n JOIN class_members m ON m.account_id = n.account_id WHERE m.id = $1)`, aminaID).Scan(&formerAlerts, &formerBells); err != nil ||
+		formerAlerts != 1 || formerBells != 0 {
+		t.Errorf("the former member's alert row and bell: %d %d %v", formerAlerts, formerBells, err)
 	}
 }

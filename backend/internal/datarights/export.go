@@ -78,6 +78,10 @@ type Export struct {
 	AssignmentFiles      []AssignmentFile      `json:"assignment_files"`
 	AssignmentFeedback   []AssignmentFeedback  `json:"assignment_feedback"`
 	AssignmentExtensions []AssignmentExtension `json:"assignment_extensions"`
+	// Notifications, email preferences, absence alerts (M7-T08a).
+	Notifications     []Notification     `json:"notifications"`
+	NotificationPrefs []NotificationPref `json:"notification_prefs"`
+	AbsenceAlerts     []AbsenceAlert     `json:"absence_alerts"`
 	// Truncated names the lists cut at rowLimit rows.
 	Truncated []string `json:"truncated"`
 }
@@ -261,6 +265,34 @@ type AssignmentExtension struct {
 	UpdatedAt  time.Time `json:"updated_at"`
 }
 
+// Notification is one of the student's notifications (the bell, kept 90
+// days): the class's title (empty without a class), the kind, the item's
+// title the bell names (empty when none), when written and read. Never the
+// payload's ids.
+type Notification struct {
+	Class     string     `json:"class"`
+	Kind      string     `json:"kind"`
+	Item      string     `json:"item"`
+	CreatedAt time.Time  `json:"created_at"`
+	ReadAt    *time.Time `json:"read_at"`
+}
+
+// NotificationPref is one of the student's email switches as stored; a
+// category without a row is its default (off).
+type NotificationPref struct {
+	Category  string    `json:"category"`
+	Email     bool      `json:"email"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+// AbsenceAlert is an absence alert level (warning or limit) the student
+// reached in a class, and when; it holds while the count stays there.
+type AbsenceAlert struct {
+	Class string    `json:"class"`
+	Level string    `json:"level"`
+	At    time.Time `json:"at"`
+}
+
 // feedback is the student's view of stored rubric scores over the item's
 // snapshot (nil when either is missing or they no longer match).
 func feedback(snapshot, scores []byte, itemPoints float64) (*rubrics.RubricFeedback, error) {
@@ -296,6 +328,7 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 			"attempts": len(out.Attempts), "grades": len(out.Grades), "lab_answers": len(out.LabAnswers),
 			"answer_grades": len(out.AnswerGrades), "assignment_revisions": len(out.AssignmentRevisions), "assignment_feedback": len(out.AssignmentFeedback),
 			"assignment_files": len(out.AssignmentFiles), "assignment_extensions": len(out.AssignmentExtensions),
+			"notifications": len(out.Notifications), "notification_prefs": len(out.NotificationPrefs), "absence_alerts": len(out.AbsenceAlerts),
 			"truncated": len(out.Truncated) > 0,
 		})
 	})
@@ -520,6 +553,43 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.AssignmentExtensions = append(out.AssignmentExtensions, AssignmentExtension{x.ClassTitle, x.AssignmentTitle, x.Until, x.UpdatedAt})
 	}
 
+	// Notifications, email preferences, absence alerts (M7-T08a).
+	ns, err := q.ExportNotifications(ctx, dbq.ExportNotificationsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("notifications", len(ns)) {
+		ns = ns[:rowLimit]
+	}
+	out.Notifications = make([]Notification, 0, len(ns))
+	for _, x := range ns {
+		out.Notifications = append(out.Notifications, Notification{x.ClassTitle, x.Kind, x.Item, x.CreatedAt, x.ReadAt})
+	}
+
+	ps, err := q.ExportNotificationPrefs(ctx, dbq.ExportNotificationPrefsParams{AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("notification_prefs", len(ps)) {
+		ps = ps[:rowLimit]
+	}
+	out.NotificationPrefs = make([]NotificationPref, 0, len(ps))
+	for _, x := range ps {
+		out.NotificationPrefs = append(out.NotificationPrefs, NotificationPref{x.Category, x.Email, x.UpdatedAt})
+	}
+
+	als, err := q.ExportAbsenceAlerts(ctx, dbq.ExportAbsenceAlertsParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("absence_alerts", len(als)) {
+		als = als[:rowLimit]
+	}
+	out.AbsenceAlerts = make([]AbsenceAlert, 0, len(als))
+	for _, x := range als {
+		out.AbsenceAlerts = append(out.AbsenceAlerts, AbsenceAlert{x.ClassTitle, x.Level, x.At})
+	}
+
 	return out, nil
 }
 
@@ -562,7 +632,10 @@ classes, présences, justificatifs ; quiz : tentatives, vos réponses
 avec leurs versions, les retours de l’enseignant, les réouvertures ;
 devoirs : vos rendus avec leurs versions, leurs fichiers (nom, type, taille,
 date ; pas leur contenu : téléchargez-les dans l’application), les
-commentaires de l’enseignant, les prolongations. Les fichiers CSV en
+commentaires de l’enseignant, les prolongations ; vos notifications
+(classe, type, élément, dates d’envoi et de lecture ; gardées 90 jours),
+vos choix d’e-mails par catégorie (une catégorie absente est désactivée,
+le choix par défaut) et les alertes d’absences atteintes. Les fichiers CSV en
 reprennent les listes (UTF-8, séparateur virgule). Les dates sont en UTC
 (ISO 8601).
 
@@ -572,7 +645,7 @@ ou de code y figurent une fois les notes du quiz publiées et le quiz fermé
 pour tous. Le détail de la grille (critères, niveaux, commentaires) n’y est
 que si l’enseignant le montre (« Montrer la grille »).
 
-data.json: بياناتك في هذه المؤسسة: الحساب والملف الشخصي (بما فيه وجود اشتراكك في التقويم، دون عنوانه)، الأقسام، الحضور، المبررات؛ الاختبارات: المحاولات وإجاباتك (بما فيها الإجابات المحررة والشيفرة) والنتائج؛ النقط المنشورة؛ الأعمال التطبيقية: إجاباتك بنسخها وملاحظات الأستاذ وإعادات الفتح؛ الفروض: ما سلمته بنسخه وملفاته (الاسم والنوع والحجم والتاريخ، دون المحتوى: حمّلها من التطبيق) وتعليقات الأستاذ والتمديدات. ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC.
+data.json: بياناتك في هذه المؤسسة: الحساب والملف الشخصي (بما فيه وجود اشتراكك في التقويم، دون عنوانه)، الأقسام، الحضور، المبررات؛ الاختبارات: المحاولات وإجاباتك (بما فيها الإجابات المحررة والشيفرة) والنتائج؛ النقط المنشورة؛ الأعمال التطبيقية: إجاباتك بنسخها وملاحظات الأستاذ وإعادات الفتح؛ الفروض: ما سلمته بنسخه وملفاته (الاسم والنوع والحجم والتاريخ، دون المحتوى: حمّلها من التطبيق) وتعليقات الأستاذ والتمديدات؛ إشعاراتك (القسم والنوع والعنصر وتاريخا الإرسال والقراءة؛ تُحفظ 90 يومًا)، واختياراتك للبريد الإلكتروني حسب الفئة (الفئة غير المذكورة معطلة، وهو الاختيار الافتراضي)، وتنبيهات الغياب التي بلغتها. ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC.
 
 لا تظهر النقطة أو النتيجة أو تعليق الأستاذ على الفرض إلا بعد نشرها. تظهر نقطة الإجابة المحررة أو الشيفرة وتعليقها بعد نشر نقط الاختبار وإغلاقه للجميع. لا يظهر تفصيل شبكة التقييم (المعايير والمستويات والتعليقات) إلا إذا أظهره الأستاذ.
 `
@@ -743,6 +816,27 @@ func writeZip(w http.ResponseWriter, e Export) error {
 		rows = append(rows, []string{cell(x.Class), cell(x.Assignment), at(&x.Until), at(&x.UpdatedAt)})
 	}
 	if err := table("assignment_extensions.csv", []string{"class", "assignment", "until", "updated_at"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.Notifications))
+	for _, x := range e.Notifications {
+		rows = append(rows, []string{cell(x.Class), cell(x.Kind), cell(x.Item), at(&x.CreatedAt), at(x.ReadAt)})
+	}
+	if err := table("notifications.csv", []string{"class", "kind", "item", "created_at", "read_at"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.NotificationPrefs))
+	for _, x := range e.NotificationPrefs {
+		rows = append(rows, []string{cell(x.Category), strconv.FormatBool(x.Email), at(&x.UpdatedAt)})
+	}
+	if err := table("notification_prefs.csv", []string{"category", "email", "updated_at"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.AbsenceAlerts))
+	for _, x := range e.AbsenceAlerts {
+		rows = append(rows, []string{cell(x.Class), cell(x.Level), at(&x.At)})
+	}
+	if err := table("absence_alerts.csv", []string{"class", "level", "reached_at"}, rows); err != nil {
 		return err
 	}
 	return z.Close()

@@ -259,3 +259,39 @@ JOIN classes c ON c.id = x.class_id AND c.org_id = x.org_id
 WHERE x.org_id = @org_id AND m.account_id = @account_id
 ORDER BY c.title, c.id, a.closes_at, a.id
 LIMIT @lim;
+
+-- M7 (M7-T08a). The student's notifications in this org (the bell's rows,
+-- kept 90 days): the class's current title (empty without a class), the
+-- kind, the item's title the bell names (the payload's label, the same keys
+-- as notify's email item: never an id, a name or a token), when written and
+-- read. RLS backs it (own rows in the scoped org).
+-- name: ExportNotifications :many
+SELECT coalesce(c.title, '')::text AS class_title, n.kind,
+       coalesce(n.payload->>'quiz_title', n.payload->>'lab_title', n.payload->>'section_title',
+                n.payload->>'assignment_title', n.payload->>'announcement_title', '')::text AS item,
+       n.created_at, n.read_at
+FROM notifications n
+LEFT JOIN classes c ON c.id = n.class_id AND c.org_id = n.org_id
+WHERE n.org_id = @org_id AND n.account_id = @account_id
+ORDER BY n.created_at, n.id
+LIMIT @lim;
+
+-- The student's email switches, as stored (a category without a row is
+-- its default: off, app_email_default). Per account, not per org (a
+-- student account belongs to one org).
+-- name: ExportNotificationPrefs :many
+SELECT category, email, updated_at
+FROM notification_prefs
+WHERE account_id = @account_id
+ORDER BY category
+LIMIT @lim;
+
+-- The absence alerts reached by the student (M7-T07a): one row per class
+-- and level (warning, limit) while it holds; when it was reached.
+-- name: ExportAbsenceAlerts :many
+SELECT c.title AS class_title, x.level, x.at
+FROM absence_alerts x
+JOIN classes c ON c.id = x.class_id AND c.org_id = x.org_id
+WHERE x.org_id = @org_id AND x.account_id = @account_id
+ORDER BY x.at, c.id, x.level
+LIMIT @lim;
