@@ -402,3 +402,129 @@ func TestCalendarAccess(t *testing.T) {
 		t.Error("no Cache-Control: no-store")
 	}
 }
+
+// TestCalendarLabs (review): a lab closed early ends at its close, not its
+// due date (the gradebook's labDue), with no due date too; a student's
+// reopen counts only when later than that close; a lab with one of its two
+// dates is a point (its due date) or open-ended (its opening).
+func TestCalendarLabs(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	org, prof := w.A.Org.ID, w.A.Professor.ID
+	now := f.now
+	day := 24 * time.Hour
+	k := f.class(t, org, prof, "CALENDLB")
+	amal, am := nt.Student(t, f.owner, org, k, "active", "active")
+	badr, _ := nt.Student(t, f.owner, org, k, "active", "active")
+	amalC, badrC := f.session(t, amal, org), f.session(t, badr, org)
+	closeAt := func(id uuid.UUID, at time.Time) {
+		f.exec(t, `UPDATE labs SET state = 'closed', closed_at = $2 WHERE id = $1`, id, at)
+	}
+	reopen := func(id uuid.UUID, until time.Time) {
+		f.exec(t, `INSERT INTO lab_extensions (lab_id, member_id, org_id, class_id, until, granted_by) VALUES ($1, $2, $3, $4, $5, $6)`, id, am, org, k, until, prof)
+	}
+	early := f.lab(t, org, k, "Fermé tôt", "open", at(now.Add(-2*day)), at(now.Add(5*day)))
+	closeAt(early, now.Add(-day))
+	noDue := f.lab(t, org, k, "Sans échéance", "open", at(now.Add(-2*day)), nil)
+	closeAt(noDue, now.Add(-time.Hour))
+	later := f.lab(t, org, k, "Rouvert plus tard", "open", at(now.Add(-3*day)), at(now.Add(5*day)))
+	closeAt(later, now.Add(-day))
+	reopen(later, now.Add(2*day))
+	earlier := f.lab(t, org, k, "Rouvert avant", "open", at(now.Add(-3*day)), at(now.Add(5*day)))
+	closeAt(earlier, now.Add(-day))
+	reopen(earlier, now.Add(-2*day))
+	onlyOpen := f.lab(t, org, k, "Sans fin", "open", at(now.Add(-time.Hour)), nil)
+	onlyDue := f.lab(t, org, k, "Échéance seule", "open", nil, at(now.Add(2*day)))
+
+	from, to := now.Add(-5*day), now.Add(20*day)
+	type want struct {
+		start    time.Time
+		end      *time.Time
+		extended bool
+	}
+	check := func(name string, c *http.Cookie, path string, wants map[uuid.UUID]want) {
+		t.Helper()
+		rec, got := f.read(t, path, from, to, c)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s: %d %s", name, rec.Code, rec.Body)
+		}
+		m := byID(got.Items)
+		for id, wt := range wants {
+			x, ok := m[id]
+			if !ok {
+				t.Errorf("%s misses %s", name, id)
+				continue
+			}
+			if !x.Start.Equal(wt.start) || (x.End == nil) != (wt.end == nil) || x.End != nil && !x.End.Equal(*wt.end) || x.Extended != wt.extended {
+				t.Errorf("%s %q: %+v, want %+v", name, x.Title, x, wt)
+			}
+		}
+	}
+	plain := map[uuid.UUID]want{
+		early:    {now.Add(-2 * day), at(now.Add(-day)), false},
+		noDue:    {now.Add(-2 * day), at(now.Add(-time.Hour)), false},
+		later:    {now.Add(-3 * day), at(now.Add(-day)), false},
+		earlier:  {now.Add(-3 * day), at(now.Add(-day)), false},
+		onlyOpen: {now.Add(-time.Hour), nil, false},
+		onlyDue:  {now.Add(2 * day), nil, false},
+	}
+	check("professor", w.ProfA, "/app/calendar", plain)
+	check("badr", badrC, "/app/me/calendar", plain)
+	amals := map[uuid.UUID]want{}
+	for id, x := range plain {
+		amals[id] = x
+	}
+	amals[later] = want{now.Add(-3 * day), at(now.Add(2 * day)), true}
+	check("amal", amalC, "/app/me/calendar", amals)
+
+	// The overlap uses the close: from now on, the early-closed lab is gone
+	// (its due date is still ahead), Amal's reopened one is not.
+	_, got := f.read(t, "/app/calendar", now, now.Add(20*day), w.ProfA)
+	m := byID(got.Items)
+	for _, id := range []uuid.UUID{early, later, earlier, noDue} {
+		if _, ok := m[id]; ok {
+			t.Errorf("professor from now: lab %s closed before", id)
+		}
+	}
+	_, got = f.read(t, "/app/me/calendar", now, now.Add(20*day), amalC)
+	m = byID(got.Items)
+	if _, ok := m[later]; !ok {
+		t.Error("amal from now: her reopened lab is missing")
+	}
+	if _, ok := m[early]; ok {
+		t.Error("amal from now: the early-closed lab is there")
+	}
+}
+
+// TestCalendarMore (review): an assignment extension earlier than the due
+// date changes nothing; an archived org shows nothing to anyone.
+func TestCalendarMore(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	org, prof := w.A.Org.ID, w.A.Professor.ID
+	now := f.now
+	day := 24 * time.Hour
+	k := f.class(t, org, prof, "CALENDMR")
+	amal, am := nt.Student(t, f.owner, org, k, "active", "active")
+	amalC := f.session(t, amal, org)
+	a := f.assignment(t, org, k, "Devoir", "open", nil, now.Add(3*day))
+	f.exec(t, `INSERT INTO assignment_extensions (assessment_id, member_id, org_id, class_id, until, granted_by) VALUES ($1, $2, $3, $4, $5, $6)`, a, am, org, k, now.Add(day), prof)
+	q := f.quiz(t, org, k, "Quiz", "scheduled", now.Add(day), now.Add(day+time.Hour))
+	from, to := now.Add(-day), now.Add(20*day)
+	_, got := f.read(t, "/app/me/calendar", from, to, amalC)
+	if x := byID(got.Items)[a]; x.ID != a || !x.Start.Equal(now.Add(3*day)) || x.Extended {
+		t.Errorf("an earlier extension: %+v", x)
+	}
+	if _, ok := byID(got.Items)[q]; !ok {
+		t.Fatal("the quiz is missing before the archive")
+	}
+	f.exec(t, `UPDATE orgs SET archived_at = now() WHERE id = $1`, org)
+	for name, r := range map[string]struct {
+		path string
+		c    *http.Cookie
+	}{"student": {"/app/me/calendar", amalC}, "professor": {"/app/calendar", w.ProfA}} {
+		if rec, got := f.read(t, r.path, from, to, r.c); rec.Code != http.StatusOK || len(got.Items) != 0 {
+			t.Errorf("archived org, %s: %d %+v", name, rec.Code, got.Items)
+		}
+	}
+}

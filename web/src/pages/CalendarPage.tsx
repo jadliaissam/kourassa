@@ -16,6 +16,12 @@ import {
   type Entry,
 } from '../app/calendar-api'
 import { StudentShell } from '../app/StudentShell'
+// The live handlers that refetch the calendar (one per event type, kept
+// with their other screens): registered whenever the calendar is mounted,
+// even opened directly.
+import '../attendance/session-event'
+import '../auth/student-assignments-api'
+import '../auth/student-classes-api'
 import { createFormatters } from '../i18n/format'
 import { useI18n } from '../i18n/i18n-context'
 import { INTL_EXTENSION, INTL_TAG } from '../i18n/messages'

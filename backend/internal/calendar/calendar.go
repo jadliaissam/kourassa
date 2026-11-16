@@ -148,21 +148,38 @@ func group(id *uuid.UUID, kind, name *string) *Group {
 func ptr(t time.Time) *time.Time { return &t }
 
 // labDates is a lab's item dates: from its opening, else a point at its
-// close; close is null when it has none.
-func labDates(opens, close *time.Time) (time.Time, *time.Time) {
+// close; close is null when it has none. ok is false when it has neither
+// (the queries leave such a lab out; a guard for other callers).
+func labDates(opens, close *time.Time) (start time.Time, end *time.Time, ok bool) {
 	if opens != nil {
-		return *opens, close
+		return *opens, close, true
 	}
-	return *close, nil
+	if close != nil {
+		return *close, nil, true
+	}
+	return time.Time{}, nil, false
 }
 
-// labClose is a student's close of a lab: their own reopen's end when it runs
-// past the due date or the lab is closed (M4-T06), else the due date.
-func labClose(state string, closes, until *time.Time) *time.Time {
-	if until != nil && (state == "closed" || closes != nil && until.After(*closes)) {
+// labBase is a lab's close: its due date while open; once closed, its close
+// or its due date if earlier (the gradebook's labDue: a lab closed early by
+// hand keeps closes_at).
+func labBase(state string, closes, closed *time.Time) *time.Time {
+	if state != "closed" || closed == nil {
+		return closes
+	}
+	if closes != nil && closes.Before(*closed) {
+		return closes
+	}
+	return closed
+}
+
+// labClose is a student's close of a lab: their own reopen's end when it is
+// later than the lab's close (M4-T06), else that close.
+func labClose(base, until *time.Time) *time.Time {
+	if until != nil && base != nil && until.After(*base) {
 		return until
 	}
-	return closes
+	return base
 }
 
 // sorted orders items by start, then kind and id (a stable answer).
@@ -208,10 +225,14 @@ func Student(ctx context.Context, q *dbq.Queries, org, account uuid.UUID, w Wind
 		return nil, err
 	}
 	for _, x := range labs {
-		closes := labClose(x.State, x.ClosesAt, x.ExtensionUntil)
-		start, end := labDates(x.OpensAt, closes)
+		base := labBase(x.State, x.ClosesAt, x.ClosedAt)
+		closes := labClose(base, x.ExtensionUntil)
+		start, end, ok := labDates(x.OpensAt, closes)
+		if !ok {
+			continue
+		}
 		items = append(items, Item{Kind: Lab, ID: x.ID, ClassID: x.ClassID, ClassTitle: x.ClassTitle, Title: x.Title,
-			Start: start, End: end, Extended: closes != x.ClosesAt, TimeZone: x.Timezone})
+			Start: start, End: end, Extended: closes != base, TimeZone: x.Timezone})
 	}
 	sessions, err := q.StudentCalendarSessions(ctx, dbq.StudentCalendarSessionsParams{OrgID: org, AccountID: account, FromAt: w.From, ToAt: w.To})
 	if err != nil {
@@ -250,7 +271,10 @@ func Professor(ctx context.Context, q *dbq.Queries, org, account uuid.UUID, w Wi
 		return nil, err
 	}
 	for _, x := range labs {
-		start, end := labDates(x.OpensAt, x.CloseAt)
+		start, end, ok := labDates(x.OpensAt, labBase(x.State, x.ClosesAt, x.ClosedAt))
+		if !ok {
+			continue
+		}
 		items = append(items, Item{Kind: Lab, ID: x.ID, ClassID: x.ClassID, ClassTitle: x.ClassTitle, Title: x.Title,
 			Start: start, End: end, TimeZone: x.Timezone})
 	}

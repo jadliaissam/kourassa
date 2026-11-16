@@ -74,15 +74,16 @@ func (q *Queries) ProfessorCalendarAssignments(ctx context.Context, arg Professo
 
 const professorCalendarLabs = `-- name: ProfessorCalendarLabs :many
 SELECT l.id, l.title, c.id AS class_id, c.title AS class_title, o.timezone,
-       l.opens_at, l.closes_at AS close_at
+       l.state, l.opens_at, l.closes_at, l.closed_at
 FROM classes c
 JOIN orgs o ON o.id = c.org_id AND o.archived_at IS NULL
 JOIN labs l ON l.class_id = c.id AND l.org_id = c.org_id AND l.kind = 'normal' AND l.state <> 'draft'
+CROSS JOIN LATERAL (SELECT CASE WHEN l.state = 'closed' THEN least(l.closes_at, l.closed_at) ELSE l.closes_at END AS close_at) z
 WHERE c.org_id = $1 AND c.owner_id = $2 AND c.archived_at IS NULL
-  AND coalesce(l.opens_at, l.closes_at) < $3::timestamptz
-  AND (CASE WHEN l.opens_at IS NOT NULL AND l.closes_at IS NOT NULL THEN l.closes_at > $4::timestamptz
-            ELSE coalesce(l.opens_at, l.closes_at) >= $4::timestamptz END)
-ORDER BY coalesce(l.opens_at, l.closes_at), l.id
+  AND coalesce(l.opens_at, z.close_at) < $3::timestamptz
+  AND (CASE WHEN l.opens_at IS NOT NULL AND z.close_at IS NOT NULL THEN z.close_at > $4::timestamptz
+            ELSE coalesce(l.opens_at, z.close_at) >= $4::timestamptz END)
+ORDER BY coalesce(l.opens_at, z.close_at), l.id
 LIMIT 1000
 `
 
@@ -99,8 +100,10 @@ type ProfessorCalendarLabsRow struct {
 	ClassID    uuid.UUID
 	ClassTitle string
 	Timezone   string
+	State      string
 	OpensAt    *time.Time
-	CloseAt    *time.Time
+	ClosesAt   *time.Time
+	ClosedAt   *time.Time
 }
 
 func (q *Queries) ProfessorCalendarLabs(ctx context.Context, arg ProfessorCalendarLabsParams) ([]ProfessorCalendarLabsRow, error) {
@@ -123,8 +126,10 @@ func (q *Queries) ProfessorCalendarLabs(ctx context.Context, arg ProfessorCalend
 			&i.ClassID,
 			&i.ClassTitle,
 			&i.Timezone,
+			&i.State,
 			&i.OpensAt,
-			&i.CloseAt,
+			&i.ClosesAt,
+			&i.ClosedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -342,15 +347,16 @@ func (q *Queries) StudentCalendarAssignments(ctx context.Context, arg StudentCal
 
 const studentCalendarLabs = `-- name: StudentCalendarLabs :many
 SELECT l.id, l.title, c.id AS class_id, c.title AS class_title, o.timezone,
-       l.state, l.opens_at, l.closes_at, x.until AS extension_until
+       l.state, l.opens_at, l.closes_at, l.closed_at, x.until AS extension_until
 FROM class_members m
 JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id AND c.archived_at IS NULL
 JOIN orgs o ON o.id = m.org_id AND o.archived_at IS NULL
 JOIN labs l ON l.class_id = m.class_id AND l.org_id = m.org_id AND l.kind = 'normal' AND l.state <> 'draft'
   AND (l.opens_at IS NULL OR l.opens_at <= $1::timestamptz)
 LEFT JOIN lab_extensions x ON x.lab_id = l.id AND x.org_id = l.org_id AND x.member_id = m.id
-CROSS JOIN LATERAL (SELECT CASE WHEN x.until IS NOT NULL AND (l.state = 'closed' OR l.closes_at IS NOT NULL AND x.until > l.closes_at)
-                               THEN x.until ELSE l.closes_at END AS close_at) z
+CROSS JOIN LATERAL (SELECT CASE WHEN l.state = 'closed' THEN least(l.closes_at, l.closed_at) ELSE l.closes_at END AS close_at) b
+CROSS JOIN LATERAL (SELECT CASE WHEN x.until IS NOT NULL AND b.close_at IS NOT NULL AND x.until > b.close_at
+                               THEN x.until ELSE b.close_at END AS close_at) z
 WHERE m.org_id = $2 AND m.account_id = $3 AND m.status = 'active'
   AND coalesce(l.opens_at, z.close_at) < $4::timestamptz
   AND (CASE WHEN l.opens_at IS NOT NULL AND z.close_at IS NOT NULL THEN z.close_at > $5::timestamptz
@@ -376,14 +382,17 @@ type StudentCalendarLabsRow struct {
 	State          string
 	OpensAt        *time.Time
 	ClosesAt       *time.Time
+	ClosedAt       *time.Time
 	ExtensionUntil *time.Time
 }
 
 // Normal labs out of draft with a date (a live lab has none: its session is
-// listed). A student sees one once its opening has passed (as the class
-// page); its close is their own reopen's end when that runs past the due
-// date or the lab is closed (the class list's rule, M4-T06; the filter here,
-// the item in calendar.labClose).
+// listed). A lab's close (b.close_at) is its due date while open; once
+// closed, its close (closed_at) or its due date if earlier (the gradebook's
+// labDue: a lab closed early by hand keeps closes_at). A student sees one
+// once its opening has passed (as the class page), and its close is their
+// own reopen's end when that is later (M4-T06). The filter is here, the item
+// in calendar.labClose (the same rule).
 func (q *Queries) StudentCalendarLabs(ctx context.Context, arg StudentCalendarLabsParams) ([]StudentCalendarLabsRow, error) {
 	rows, err := q.db.Query(ctx, studentCalendarLabs,
 		arg.Now,
@@ -408,6 +417,7 @@ func (q *Queries) StudentCalendarLabs(ctx context.Context, arg StudentCalendarLa
 			&i.State,
 			&i.OpensAt,
 			&i.ClosesAt,
+			&i.ClosedAt,
 			&i.ExtensionUntil,
 		); err != nil {
 			return nil, err

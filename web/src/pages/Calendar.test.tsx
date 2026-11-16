@@ -141,6 +141,28 @@ describe('the student', () => {
     expect(document.documentElement).toHaveAttribute('dir', 'rtl')
   })
 
+  test('opened directly, an assignment extension reads it again', async () => {
+    const api = backend(STUDENT, '/app/me/calendar', [DUE])
+    const { app } = renderApp('/home/calendar?month=2026-12')
+    await screen.findByTestId('calendar-agenda-assignment-a1-single')
+    const before = api.calls('GET /app/me/calendar').length
+    act(() => events.apply({ type: 'assignment.extension', topic: 'user:s1', seq: 1, ts: '', data: { class_id: 'k' } }, app.queryClient))
+    await waitFor(() => expect(api.calls('GET /app/me/calendar').length).toBeGreaterThan(before))
+  })
+
+  test("each item in its own class's zone, not the account's", async () => {
+    // The account in Honolulu; this class's org in Casablanca (UTC+0): 05:00 on Dec 2.
+    const casa: CalendarItem = { ...QUIZ, id: 'q2', timezone: 'Africa/Casablanca' }
+    backend(STUDENT, '/app/me/calendar', [QUIZ, casa])
+    renderApp('/home/calendar?month=2026-12')
+    const item = await screen.findByTestId('calendar-agenda-quiz-q2-single')
+    expect(within(screen.getByTestId('calendar-agenda-2026-12-02')).getByTestId('calendar-agenda-quiz-q2-single')).toBe(item)
+    expect(screen.getByTestId('calendar-agenda-quiz-q2-single-link-when')).toHaveTextContent('05:00–07:00')
+    expect(within(screen.getByTestId('calendar-day-2026-12-02')).getByTestId('calendar-grid-quiz-q2-single-link-when')).toHaveTextContent('05:00–07:00')
+    // The Honolulu one stays on Dec 1, 19:00.
+    expect(within(screen.getByTestId('calendar-agenda-2026-12-01')).getByTestId('calendar-agenda-quiz-q1-single-link-when')).toHaveTextContent('19:00–21:00')
+  })
+
   test('a month with nothing says so', async () => {
     backend(STUDENT, '/app/me/calendar', [])
     const { container } = renderApp('/home/calendar?month=2026-12')
