@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { fireEvent, renderHook, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import type { Account } from '../auth/session'
@@ -8,6 +9,7 @@ import { TimeZoneProvider } from '../i18n/TimeZoneProvider'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId } from '../test/testids'
+import { ClassTimeZone } from './ClassTimeZone'
 import type { SchoolClass } from '../workspace/classes-api'
 
 // The org's time zone everywhere (M7-T09, ROADMAP 2.9 rule 13): a
@@ -30,12 +32,19 @@ const ORG_A = { id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casabla
 const ORG_B = { id: 'org-b', name: 'UH Manoa', slug: 'uhm', timezone: 'Pacific/Honolulu' }
 
 describe('the professor', () => {
-  function backend(orgs = [ORG_A, ORG_B], { pendingOrgs = false } = {}) {
-    const prof: Account = { ...PROFESSOR, active_org_id: 'org-a' }
+  function backend(orgs = [ORG_A, ORG_B], { pendingOrgs = false, failOrgs = { n: 0 }, account = {} as Partial<Account> } = {}) {
+    const prof: Account = { ...PROFESSOR, active_org_id: 'org-a', ...account }
     const api = fakeApi({
       account: prof,
       routes: {
-        'GET /app/me/orgs': () => (pendingOrgs ? new Promise<Response>(() => {}) : json(200, { orgs })),
+        'GET /app/me/orgs': () => {
+          if (pendingOrgs) return new Promise<Response>(() => {})
+          if (failOrgs.n > 0) {
+            failOrgs.n--
+            return apiError(500, 'internal')
+          }
+          return json(200, { orgs })
+        },
         'POST /app/me/active-org': (init) => {
           const { org_id } = JSON.parse(String(init!.body)) as { org_id: string }
           if (!orgs.some((o) => o.id === org_id)) return apiError(404, 'not_found')
@@ -83,6 +92,42 @@ describe('the professor', () => {
     expect(calls('PUT /app/classes/k/attendance/sessions/s1')).toHaveLength(0)
     expectEveryElementHasTestId(container)
   })
+  test('an archived active org (not in the org list) still reads in its zone, from /app/me', async () => {
+    // The list leaves archived orgs out; the account's answer carries the active org's zone.
+    backend([], { account: { active_org_timezone: 'Pacific/Honolulu' } })
+    renderApp('/workspace/org-a/classes/k?tab=attendance')
+    await waitFor(() => expect(screen.getByTestId('attendance-session-s1-when')).toHaveTextContent('09:00'))
+    fireEvent.click(screen.getByTestId('attendance-session-s1-edit'))
+    expect(await screen.findByTestId('attendance-planned-for')).toHaveValue('2026-12-01T09:00')
+    expect(screen.getByTestId('attendance-planned-for-label')).toHaveTextContent('Pacific/Honolulu')
+  })
+
+  test('a zone that cannot be loaded says so, with a retry, never a placeholder for good', async () => {
+    const failOrgs = { n: 99 }
+    const { calls } = backend([ORG_B], { failOrgs })
+    const { container } = renderApp('/workspace/org-a/classes/k?tab=attendance')
+    fireEvent.click(await screen.findByTestId('attendance-session-s1-edit'))
+    expect(await screen.findByTestId('attendance-modal-zone-failed')).toHaveTextContent('n’a pas pu être chargé')
+    expect(screen.queryByTestId('attendance-modal-zone-loading')).not.toBeInTheDocument()
+    expectEveryElementHasTestId(container)
+    // Retried: the list answers, but org-a is not in it: still told.
+    failOrgs.n = 0
+    fireEvent.click(screen.getByTestId('attendance-modal-zone-retry'))
+    await waitFor(() => expect(calls('GET /app/me/orgs').length).toBeGreaterThan(1))
+    expect(await screen.findByTestId('attendance-modal-zone-failed')).toBeInTheDocument()
+    expect(screen.queryByTestId('attendance-planned-for')).not.toBeInTheDocument()
+  })
+
+  test('a failed load retried successfully draws the form', async () => {
+    const failOrgs = { n: 99 }
+    backend([ORG_A], { failOrgs })
+    renderApp('/workspace/org-a/classes/k?tab=attendance')
+    fireEvent.click(await screen.findByTestId('attendance-session-s1-edit'))
+    const retry = await screen.findByTestId('attendance-modal-zone-retry')
+    failOrgs.n = 0
+    fireEvent.click(retry)
+    expect(await screen.findByTestId('attendance-planned-for')).toHaveValue('2026-12-01T19:00')
+  })
 })
 
 describe('the student', () => {
@@ -110,6 +155,26 @@ describe('the student', () => {
     // 19:00 UTC is 04:00 the next day in Tokyo; Casablanca reads it as it is.
     expect(screen.getByTestId('home-class-quiz-k2')).toHaveTextContent('2 déc. 2099, 04:00')
     expect(screen.getByTestId('home-class-quiz-k3')).toHaveTextContent('1 déc. 2099, 19:00')
+  })
+  test.each([
+    ['its own zone', () => json(200, { class: { class_id: 'k1', timezone: 'Asia/Tokyo' } }), 'Asia/Tokyo'],
+    ['the account zone when the class read fails (no longer theirs)', () => apiError(404, 'not_found'), 'Pacific/Honolulu'],
+  ])('a class page: %s', async (_name, answer, want) => {
+    fakeApi({ account: STUDENT, routes: { 'GET /app/me/classes/k1': answer } })
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+    const { result } = renderHook(() => useTimeZone(), {
+      wrapper: ({ children }: { children: ReactNode }) => (
+        <QueryClientProvider client={qc}>
+          <TimeZoneProvider timeZone="Pacific/Honolulu">
+            <ClassTimeZone classId="k1">{children}</ClassTimeZone>
+          </TimeZoneProvider>
+        </QueryClientProvider>
+      ),
+    })
+    // Before the class answers: the account's zone, never none.
+    expect(result.current).toBe('Pacific/Honolulu')
+    await waitFor(() => expect(qc.getQueryState(['me', 'classes', 'k1'])?.status).not.toBe('pending'))
+    expect(result.current).toBe(want)
   })
 })
 

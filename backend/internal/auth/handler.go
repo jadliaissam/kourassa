@@ -9,7 +9,10 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 )
 
@@ -66,21 +69,40 @@ type accountView struct {
 	EmailVerified  bool       `json:"email_verified"`
 	// PrefsSaved: locale and theme were saved by the account (M1-T07b).
 	PrefsSaved bool `json:"prefs_saved"`
+	// ActiveOrgTimezone is the IANA zone of the active org (M7-T09), read
+	// whatever the org's state (an archived org is still read): the web
+	// shows the account's dates in it. Null without an active org.
+	ActiveOrgTimezone *string `json:"active_org_timezone"`
 }
 
-func viewOf(a Actor) map[string]accountView {
-	return map[string]accountView{"account": {
+// writeAccount answers with the account view of a, its active org's zone
+// read on its own short transaction (orgs has no RLS).
+func (s *Service) writeAccount(w http.ResponseWriter, ctx context.Context, status int, a Actor) error {
+	v := accountView{
 		ID: a.AccountID, Kind: a.Kind, Email: a.Email, DisplayName: a.DisplayName,
 		Locale: a.Locale, Theme: a.Theme, ActiveOrgID: uuidPtr(a.ActiveOrgID), ImpersonatorID: uuidPtr(a.ImpersonatorID),
 		EmailVerified: a.EmailVerified, PrefsSaved: a.PrefsSaved,
-	}}
+	}
+	if a.ActiveOrgID != uuid.Nil {
+		err := db.InTx(ctx, s.pool, db.Scope{ReadOnly: true}, func(tx pgx.Tx) error {
+			o, err := dbq.New(tx).GetOrg(ctx, a.ActiveOrgID)
+			if err == nil {
+				v.ActiveOrgTimezone = &o.Timezone
+			}
+			return err
+		})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+	}
+	return httpx.JSON(w, status, map[string]accountView{"account": v})
 }
 
 // HandleMe answers with the signed-in account; wrap it in RequireSession.
 func (s *Service) HandleMe(w http.ResponseWriter, r *http.Request) error {
 	a, _ := ActorFrom(r.Context())
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, viewOf(a))
+	return s.writeAccount(w, r.Context(), http.StatusOK, a)
 }
 
 // maxLoginPasswordLen only bounds the work a request can cause; it is larger
@@ -131,7 +153,7 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.setCookie(w, sess.Token, sess.ExpiresAt)
-	return httpx.JSON(w, http.StatusOK, viewOf(actor))
+	return s.writeAccount(w, r.Context(), http.StatusOK, actor)
 }
 
 // HandleLogout ends the session in the cookie, if any. Signing out during

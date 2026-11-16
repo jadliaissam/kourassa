@@ -135,5 +135,5 @@ func (s *Service) HandlePreferences(w http.ResponseWriter, r *http.Request) erro
 		return err
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, viewOf(a))
+	return s.writeAccount(w, r.Context(), http.StatusOK, a)
 }

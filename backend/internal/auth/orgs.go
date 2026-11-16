@@ -76,5 +76,5 @@ func (s *Service) HandleSwitchOrg(w http.ResponseWriter, r *http.Request) error 
 		return err
 	}
 	a.ActiveOrgID = in.OrgID
-	return httpx.JSON(w, http.StatusOK, viewOf(a))
+	return s.writeAccount(w, r.Context(), http.StatusOK, a)
 }

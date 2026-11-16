@@ -27,15 +27,15 @@ function home(over: Partial<AdminHome['activity']> = {}, pending = 1): AdminHome
       pending,
       expired: 1,
       invites: [
-        { id: 'inv-old', org_id: 'org-a', org_name: 'UH2', email: 'late@univ.test', status: 'expired', expires_at: '2026-10-29T10:00:00Z', created_at: '2026-10-22T10:00:00Z' },
-        { id: 'inv-new', org_id: 'org-a', org_name: 'UH2', email: 'new@univ.test', status: 'pending', expires_at: '2026-11-05T10:00:00Z', created_at: '2026-10-29T10:00:00Z' },
+        { id: 'inv-old', org_id: 'org-a', org_name: 'UH2', email: 'late@univ.test', status: 'expired', expires_at: '2026-10-29T10:00:00Z', created_at: '2026-10-22T10:00:00Z', org_timezone: 'Africa/Casablanca' },
+        { id: 'inv-new', org_id: 'org-a', org_name: 'UH2', email: 'new@univ.test', status: 'pending', expires_at: '2026-11-05T10:00:00Z', created_at: '2026-10-29T10:00:00Z', org_timezone: 'Africa/Casablanca' },
       ],
     },
     activity: { orgs: 2, professors: 5, professors_seen_this_week: 3, invites_accepted_this_week: 1, classes: 4, students: 120, sessions_this_week: 9, professors_without_class: 2, quizzes_open: 3, attempts_this_week: 412, grade_publications_this_week: 6, ...over },
     audit: [
       {
         id: 'e1', at: '2026-10-30T11:58:00Z', action: 'invite.created', org_id: 'org-a', org_name: 'UH2', actor_id: ADMIN.id, actor_email: ADMIN.email,
-        actor_name: 'Admin', impersonator_id: null, target_type: 'invite', target_id: 'inv-new', meta: {},
+        actor_name: 'Admin', impersonator_id: null, target_type: 'invite', target_id: 'inv-new', meta: {}, org_timezone: 'Africa/Casablanca',
       },
     ],
   }

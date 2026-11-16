@@ -71,7 +71,7 @@ func (q *Queries) GetFeedbackOrg(ctx context.Context, id uuid.UUID) (uuid.UUID, 
 }
 
 const listFeedback = `-- name: ListFeedback :many
-SELECT f.id, f.org_id, f.account_id, f.page, f.app_sha, f.body, f.file_id, f.created_at, f.handled_at, f.handled_by, o.name AS org_name, a.display_name AS author_name, a.email AS author_email
+SELECT f.id, f.org_id, f.account_id, f.page, f.app_sha, f.body, f.file_id, f.created_at, f.handled_at, f.handled_by, o.name AS org_name, a.display_name AS author_name, a.email AS author_email, o.timezone AS org_timezone
 FROM feedback f
 JOIN orgs o ON o.id = f.org_id
 JOIN accounts a ON a.id = f.account_id
@@ -102,6 +102,7 @@ type ListFeedbackRow struct {
 	OrgName     string
 	AuthorName  string
 	AuthorEmail string
+	OrgTimezone string
 }
 
 // The admin list, newest first; keyset on (created_at, id); open_only
@@ -135,6 +136,7 @@ func (q *Queries) ListFeedback(ctx context.Context, arg ListFeedbackParams) ([]L
 			&i.OrgName,
 			&i.AuthorName,
 			&i.AuthorEmail,
+			&i.OrgTimezone,
 		); err != nil {
 			return nil, err
 		}

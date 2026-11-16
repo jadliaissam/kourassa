@@ -25,7 +25,7 @@ export interface AdminHome {
     pending: number
     expired: number
     /** Expired first, then pending; at most 10. */
-    invites: { id: string; org_id: string; org_name: string; email: string; status: 'pending' | 'expired'; expires_at: string; created_at: string }[]
+    invites: { id: string; org_id: string; org_name: string; email: string; status: 'pending' | 'expired'; expires_at: string; created_at: string; org_timezone: string }[]
   }
   activity: {
     orgs: number

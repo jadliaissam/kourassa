@@ -10,6 +10,21 @@ import { useI18n } from './i18n-context'
  */
 export const TimeZoneContext = createContext<string | null>(DEFAULT_TIME_ZONE)
 
+/**
+ * Whether the account's zone could not be loaded (M7-T09): a screen waiting
+ * for it then says so, with `retry`, rather than waiting for good.
+ */
+export interface TimeZoneStatus {
+  failed: boolean
+  retry: () => void
+}
+
+export const TimeZoneStatusContext = createContext<TimeZoneStatus>({ failed: false, retry: () => {} })
+
+export function useTimeZoneStatus(): TimeZoneStatus {
+  return useContext(TimeZoneStatusContext)
+}
+
 /** The org's zone; null while it is not known yet. */
 export function useTimeZone(): string | null {
   return useContext(TimeZoneContext)

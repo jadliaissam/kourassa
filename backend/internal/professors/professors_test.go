@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jadliaissam/kourassa/backend/internal/audit"
@@ -305,5 +306,51 @@ func TestAuditFilters(t *testing.T) {
 	}
 	if rec := f.as(f.world.ProfA, "GET", "/app/admin/audit"); rec.Code != http.StatusForbidden {
 		t.Errorf("professor reads the audit log: %d", rec.Code)
+	}
+}
+
+// TestAdminRowsCarryOrgTimezone (M7-T09): the console's rows tied to an org
+// carry its zone (memberships, open invites, audit entries); a row without
+// an org has none.
+func TestAdminRowsCarryOrgTimezone(t *testing.T) {
+	f := newFixture(t)
+	a, b := f.world.A, f.world.B
+	ctx := context.Background()
+	for org, zone := range map[uuid.UUID]string{a.Org.ID: "Pacific/Honolulu", b.Org.ID: "Asia/Tokyo"} {
+		if _, err := f.owner.Exec(ctx, `UPDATE orgs SET timezone = $2 WHERE id = $1`, org, zone); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.owner.Exec(ctx, `INSERT INTO invites (id, org_id, email, locale, token_hash, expires_at, invited_by)
+		VALUES ($1, $2, $3, 'fr', $4, now() + interval '1 day', $5)`, db.NewID(), b.Org.ID, a.Professor.Email, []byte(db.NewID().String()), f.world.Admin.ID); err != nil {
+		t.Fatal(err)
+	}
+	d := decode[struct {
+		Orgs    []professors.Membership
+		Invites []professors.PendingInvite
+	}](t, f.admin("GET", "/app/admin/professors/"+a.Professor.ID.String()))
+	if len(d.Orgs) != 1 || d.Orgs[0].OrgTimezone != "Pacific/Honolulu" {
+		t.Errorf("membership: %+v", d.Orgs)
+	}
+	if len(d.Invites) != 1 || d.Invites[0].OrgTimezone != "Asia/Tokyo" {
+		t.Errorf("invite: %+v", d.Invites)
+	}
+	orgA := a.Org.ID.String()
+	for _, org := range []*string{&orgA, nil} {
+		if _, err := f.owner.Exec(ctx, `INSERT INTO audit_log (id, at, org_id, action, meta) VALUES ($1, now(), $2::uuid, 'tz.check', '{}')`, db.NewID(), org); err != nil {
+			t.Fatal(err)
+		}
+	}
+	entries := decode[auditPage](t, f.admin("GET", "/app/admin/audit?action=tz.check")).Entries
+	if len(entries) != 2 {
+		t.Fatalf("entries: %+v", entries)
+	}
+	for _, e := range entries {
+		switch {
+		case e.OrgID != nil && (e.OrgTimezone == nil || *e.OrgTimezone != "Pacific/Honolulu"):
+			t.Errorf("org row: %+v", e)
+		case e.OrgID == nil && e.OrgTimezone != nil:
+			t.Errorf("platform row has a zone: %q", *e.OrgTimezone)
+		}
 	}
 }

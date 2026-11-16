@@ -119,6 +119,8 @@ func TestHomeContents(t *testing.T) {
 	f.exec(t, `UPDATE accounts SET last_seen_at = $1 WHERE id = $2`, now.Add(-14*24*time.Hour), w.B.Professor.ID)
 	pendingA := f.invite(t, w.A.Org.ID, "new-a@univ.test", now.Add(48*time.Hour))
 	expiredB := f.invite(t, w.B.Org.ID, "late-b@univ.test", now.Add(-time.Hour))
+	// Each invite carries its org's zone (M7-T09).
+	f.exec(t, `UPDATE orgs SET timezone = 'Pacific/Honolulu' WHERE id = $1`, w.B.Org.ID)
 	accepted := f.invite(t, w.A.Org.ID, "done@univ.test", now.Add(time.Hour))
 	f.exec(t, `UPDATE invites SET accepted_at = $1 WHERE id = $2`, now.Add(-time.Hour), accepted)
 	revoked := f.invite(t, w.A.Org.ID, "gone@univ.test", now.Add(time.Hour))
@@ -158,7 +160,8 @@ func TestHomeContents(t *testing.T) {
 	}
 	// Expired first: it needs a resend.
 	if o.Invites[0].ID != expiredB || o.Invites[0].Status != "expired" || o.Invites[0].OrgID != w.B.Org.ID || o.Invites[0].OrgName != w.B.Org.Name ||
-		o.Invites[1].ID != pendingA || o.Invites[1].Status != "pending" || o.Invites[1].Email != "new-a@univ.test" {
+		o.Invites[1].ID != pendingA || o.Invites[1].Status != "pending" || o.Invites[1].Email != "new-a@univ.test" ||
+		o.Invites[0].OrgTimezone != "Pacific/Honolulu" || o.Invites[1].OrgTimezone != "Africa/Casablanca" {
 		t.Errorf("invites: %+v", o.Invites)
 	}
 

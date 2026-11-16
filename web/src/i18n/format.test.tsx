@@ -36,7 +36,7 @@ describe('the org time zone, not the browser one', () => {
 
   test('the default is Africa/Casablanca', () => {
     expect(DEFAULT_TIME_ZONE).toBe('Africa/Casablanca')
-    expect(createFormatters('fr').timeZone).toBe('Africa/Casablanca')
+    expect(createFormatters('fr', DEFAULT_TIME_ZONE).timeZone).toBe('Africa/Casablanca')
   })
 
   test('no zone yet (null): every instant is a placeholder, a bare calendar date still reads', () => {
@@ -136,7 +136,7 @@ describe('bare calendar dates (no time, no zone)', () => {
   })
 
   test('have no time of day', () => {
-    expect(createFormatters('fr').time('2026-10-30')).toBe(PLACEHOLDER)
+    expect(createFormatters('fr', DEFAULT_TIME_ZONE).time('2026-10-30')).toBe(PLACEHOLDER)
   })
 
   test('relative counts calendar days against the org-zone today', () => {
@@ -275,7 +275,7 @@ describe('time zone provider and useFormat', () => {
 
 test('dayMonth: day and month only, in both languages (never a cut short date)', () => {
   const at = '2026-11-15T09:00:00Z'
-  expect(createFormatters('fr').dayMonth(at)).toBe('15/11')
-  const ar = createFormatters('ar').dayMonth(at)
+  expect(createFormatters('fr', DEFAULT_TIME_ZONE).dayMonth(at)).toBe('15/11')
+  const ar = createFormatters('ar', DEFAULT_TIME_ZONE).dayMonth(at)
   expect(ar.replace(/[^\d/]/g, '')).toBe('15/11')
 })

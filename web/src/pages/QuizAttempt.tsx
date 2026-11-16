@@ -13,7 +13,6 @@ import { isUnsaved, useAutosave } from '../quiz/autosave'
 import { useSocketState } from '../realtime/socket-context'
 import { useToast } from '../ui/toast-context'
 import { errorMessageKey } from '../api/messages'
-import { ClassTimeZone } from '../app/ClassTimeZone'
 import { StudentShell } from '../app/StudentShell'
 import {
   answered,
@@ -60,10 +59,8 @@ export function QuizAttemptPage() {
       ) : attempt.data.questions.length === 0 ? (
         <PageHeader testId="attempt-missing" title={t('take.missing')} description={t('take.missingHint')} />
       ) : (
-        // The class's dates in its org's zone (M7-T09).
-        <ClassTimeZone classId={attempt.data.class_id}>
-          <AttemptScreen key={attempt.data.id} attempt={attempt.data} receivedAt={attempt.dataUpdatedAt} />
-        </ClassTimeZone>
+        // In the account's zone (M7-T09): a student account belongs to one org, the class's.
+        <AttemptScreen key={attempt.data.id} attempt={attempt.data} receivedAt={attempt.dataUpdatedAt} />
       )}
     </StudentShell>
   )

@@ -162,7 +162,7 @@ function dayNumber(ms: number, tag: string, zone: string): number {
  * Formatters for locale in timeZone. null: the org's zone is not known yet,
  * and an instant renders as PLACEHOLDER rather than in some other zone.
  */
-export function createFormatters(locale: Locale, timeZone: string | null = DEFAULT_TIME_ZONE): Formatters {
+export function createFormatters(locale: Locale, timeZone: string | null): Formatters {
   const tag = INTL_TAG[locale] + INTL_EXTENSION
   // ms picks the zone Intl gets (intlZone: stale Casablanca data).
   const dtf = (options: Intl.DateTimeFormatOptions, ms: number, zone: string) => {

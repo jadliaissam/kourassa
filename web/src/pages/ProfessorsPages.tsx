@@ -18,6 +18,7 @@ import {
 import { errorMessageKey } from '../api/messages'
 import { startImpersonation } from '../auth/impersonation-api'
 import { useI18n } from '../i18n/i18n-context'
+import { InZone } from '../i18n/InZone'
 import { useFormat } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
@@ -249,7 +250,7 @@ function ProfessorDetail({ data }: { data: { professor: Professor; orgs: Members
               </Badge>
             ),
           },
-          { key: 'since', header: t('professor.since'), cell: (m) => fmt.date(m.since, 'medium') },
+          { key: 'since', header: t('professor.since'), cell: (m) => <InZone timeZone={m.org_timezone}>{(f) => f.date(m.since, 'medium')}</InZone> },
           {
             key: 'actions',
             header: t('professor.col.actions'),
@@ -285,7 +286,7 @@ function ProfessorDetail({ data }: { data: { professor: Professor; orgs: Members
               </Badge>
             ),
           },
-          { key: 'expires', header: t('invites.col.expires'), cell: (i) => fmt.dateTime(i.expires_at) },
+          { key: 'expires', header: t('invites.col.expires'), cell: (i) => <InZone timeZone={i.org_timezone}>{(f) => f.dateTime(i.expires_at)}</InZone> },
           {
             key: 'actions',
             header: t('invites.col.actions'),

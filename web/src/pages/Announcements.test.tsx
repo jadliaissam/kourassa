@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { Announcement, MyAnnouncement } from '../app/announcements-api'
 import type { Account } from '../auth/session'
 import { events } from '../realtime/registry'
-import { PROFESSOR, apiError, fakeApi, inZone, json } from '../test/fakeApi'
+import { PROFESSOR, apiError, fakeApi, inZone, json, wallToInstant } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 
@@ -73,6 +73,7 @@ type Body = {
 function professor({
   account = PROF,
   archived = false,
+  zone = '',
   more = [] as Announcement[],
   list = [
     ann('a1'),
@@ -122,7 +123,8 @@ function professor({
           body_md: b.body_md,
           group: b.group_id ? G1 : null,
           state: b.publish_at ? 'scheduled' : 'published',
-          publish_at: b.publish_at ? '2026-12-02T07:30:00Z' : '2026-11-15T10:00:00Z',
+          // With a zone (M7-T09): the wall clock read in it.
+          publish_at: b.publish_at ? (zone ? wallToInstant(b.publish_at, zone) : '2026-12-02T07:30:00Z') : '2026-11-15T10:00:00Z',
           published_at: b.publish_at ? null : '2026-11-15T10:00:00Z',
         })
         state.list = [a, ...state.list]
@@ -274,6 +276,21 @@ test('a scheduled one opens with its date as the org wall clock and sends it bac
   // The same wall clock goes back: the server keeps the date (no publish_at_past).
   expect(sent(calls, 'PUT /app/classes/k/announcements/a2').publish_at).toBe('2026-12-01T09:00')
   expect(await screen.findByText('Annonce enregistrée.')).toBeInTheDocument()
+})
+
+test('a new one scheduled in a Pacific/Honolulu org: 09:00 there is sent, named in the label, and listed as 09:00', async () => {
+  const { calls } = inZone(professor({ list: [], zone: 'Pacific/Honolulu' }), 'Pacific/Honolulu')
+  renderApp('/workspace/org-a/classes/k?tab=announcements')
+  fireEvent.click(await screen.findByTestId('announcements-new'))
+  fireEvent.change(screen.getByTestId('announcements-form-name'), { target: { value: 'Partiel' } })
+  fireEvent.change(screen.getByTestId('announcements-form-when'), { target: { value: 'scheduled' } })
+  expect(screen.getByTestId('announcements-form-date-label')).toHaveTextContent('Pacific/Honolulu')
+  fireEvent.change(screen.getByTestId('announcements-form-date'), { target: { value: '2026-12-02T09:00' } })
+  fireEvent.click(screen.getByTestId('announcements-form-submit'))
+  await waitFor(() => expect(calls('POST /app/classes/k/announcements')).toHaveLength(1))
+  expect(sent(calls, 'POST /app/classes/k/announcements').publish_at).toBe('2026-12-02T09:00')
+  // Stored as 19:00 UTC; listed as 09:00 Honolulu.
+  expect(await screen.findByTestId('announcements-a-n0-meta')).toHaveTextContent('Prévue le 02/12/2026 09:00')
 })
 
 test('a scheduled one set to "Maintenant" is published: the toast says so', async () => {

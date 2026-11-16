@@ -42,7 +42,11 @@ function profBackend(init: Partial<Assignment> = {}, archived = false, ext0: str
       'GET /app/classes/k/groups': () => json(200, { groups: [] }),
       'GET /app/classes/k/grading': () => json(200, { rules: {}, categories: [{ id: 'cat', name: 'Devoirs maison', weight: 1, position: 0 }] }),
       'GET /app/classes/k/assignments': () => json(200, { assignments: a.id ? [a] : [] }),
-      'POST /app/classes/k/assignments': () => json(201, { assignment: a }),
+      'POST /app/classes/k/assignments': (init) => {
+        // With a zone (M7-T09): the due date read in it.
+        if (zone) a = { ...a, closes_at: wallToInstant((JSON.parse(String(init!.body)) as { closes_at: string }).closes_at, zone) }
+        return json(201, { assignment: a })
+      },
       'GET /app/classes/k/assignments/a1': () => json(200, { assignment: a }),
       'PUT /app/classes/k/assignments/a1': (init) => {
         const b = JSON.parse(String(init!.body)) as { title: string; opens_at: string; closes_at: string }
@@ -339,4 +343,16 @@ test('an assignment in a Pacific/Honolulu org: its dates read 09:00 Honolulu, go
   fireEvent.click(await screen.findByTestId('assignment-sub-m2-extension'))
   expect(await screen.findByTestId('assignment-extension-until')).toHaveValue('2099-12-09T09:00')
   expect(screen.getByTestId('assignment-extension-until-label')).toHaveTextContent('Pacific/Honolulu')
+})
+
+test('a new assignment in a Pacific/Honolulu org: its due date is sent as 09:00 there, named in the label, and the editor reads 09:00', async () => {
+  const { calls } = inZone(profBackend({}, false, null, 'Pacific/Honolulu'), 'Pacific/Honolulu')
+  renderApp('/workspace/org-a/classes/k?tab=assignments')
+  expect(await screen.findByTestId('assignments-new-due-label')).toHaveTextContent('À rendre le (Pacific/Honolulu)')
+  fireEvent.change(screen.getByTestId('assignments-new-title'), { target: { value: 'Rapport' } })
+  fireEvent.change(screen.getByTestId('assignments-new-due'), { target: { value: '2099-12-08T09:00' } })
+  fireEvent.click(screen.getByTestId('assignments-new-submit'))
+  await waitFor(() => expect(calls('POST /app/classes/k/assignments')).toHaveLength(1))
+  expect(JSON.parse(String(calls('POST /app/classes/k/assignments')[0]![1]!.body))).toMatchObject({ closes_at: '2099-12-08T09:00' })
+  expect(await screen.findByTestId('assignment-closes')).toHaveValue('2099-12-08T09:00')
 })

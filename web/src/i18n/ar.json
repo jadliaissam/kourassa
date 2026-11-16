@@ -2565,6 +2565,8 @@
   "theme.group": "المظهر",
   "theme.light": "فاتح",
   "theme.system": "تلقائي",
+  "timeZone.failed": "تعذّر تحميل المنطقة الزمنية للمؤسسة: التواريخ في انتظارها.",
+  "timeZone.retry": "إعادة المحاولة",
   "toast.dismiss": "إغلاق الإشعار",
   "wordbag.bag": "الكلمات المتاحة",
   "wordbag.bagEmpty": "وُضعت كل الكلمات.",

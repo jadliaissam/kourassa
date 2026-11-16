@@ -2352,6 +2352,8 @@
   "theme.group": "Thème",
   "theme.light": "Clair",
   "theme.system": "Système",
+  "timeZone.failed": "Le fuseau horaire de l’établissement n’a pas pu être chargé : les dates attendent.",
+  "timeZone.retry": "Réessayer",
   "toast.dismiss": "Fermer la notification",
   "wordbag.bag": "Mots à placer",
   "wordbag.bagEmpty": "Tous les mots sont placés.",

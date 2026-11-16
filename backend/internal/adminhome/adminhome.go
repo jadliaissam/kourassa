@@ -136,6 +136,8 @@ type OpenInvite struct {
 	Status    string    `json:"status"` // pending or expired
 	ExpiresAt time.Time `json:"expires_at"`
 	CreatedAt time.Time `json:"created_at"`
+	// OrgTimezone is the org's IANA zone (M7-T09): the expiry is shown in it.
+	OrgTimezone string `json:"org_timezone"`
 }
 
 // Activity counts what exists: orgs, professors, and (M1-T26) classes,
@@ -211,7 +213,7 @@ func (s *Service) HandleHome(w http.ResponseWriter, r *http.Request) error {
 			if !now.Before(i.ExpiresAt) {
 				status = "expired"
 			}
-			out.Onboarding.Invites = append(out.Onboarding.Invites, OpenInvite{i.ID, i.OrgID, i.OrgName, i.Email, status, i.ExpiresAt, i.CreatedAt})
+			out.Onboarding.Invites = append(out.Onboarding.Invites, OpenInvite{i.ID, i.OrgID, i.OrgName, i.Email, status, i.ExpiresAt, i.CreatedAt, i.OrgTimezone})
 		}
 		entries, err := q.ListAuditForAdmin(ctx, dbq.ListAuditForAdminParams{Lim: maxAudit})
 		for _, e := range entries {

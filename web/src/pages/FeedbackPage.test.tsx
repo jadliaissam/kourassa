@@ -102,7 +102,7 @@ test('the admin has no feedback item', async () => {
 const ITEM: FeedbackItem = {
   id: 'fb1', org_id: 'org-a', org_name: 'UH2', author_id: 'p1', author_name: 'Nadia Prof', author_email: 'nadia@uh2.ma',
   page: '/workspace/org-a/classes', app_sha: 'abc1234', body: 'Ligne 1\nLigne 2', screenshot_url: '/app/files/f1',
-  created_at: '2026-10-31T09:00:00Z', handled_at: null,
+  created_at: '2026-10-31T09:00:00Z', handled_at: null, org_timezone: 'Africa/Casablanca',
 }
 
 test('the admin lists open feedback, opens the screenshot and marks one handled', async () => {
@@ -132,4 +132,14 @@ test('the admin lists open feedback, opens the screenshot and marks one handled'
   fireEvent.click(screen.getByRole('tab', { name: 'Tous' }))
   await waitFor(() => expect(screen.getByTestId('feedback-fb1-handled')).toHaveTextContent('Traité'))
   expect(screen.getByTestId('feedback-fb1-toggle')).toHaveTextContent('Rouvrir')
+})
+
+// M7-T09: each row in its org's zone; the console's (the default) is not used for it.
+test("each feedback shows its date in its org's zone (Honolulu next to Casablanca)", async () => {
+  const hnl: FeedbackItem = { ...ITEM, id: 'fb2', org_id: 'org-h', org_name: 'UH Manoa', org_timezone: 'Pacific/Honolulu' }
+  fakeApi({ account: ADMIN, routes: { 'GET /app/admin/feedback': () => json(200, { feedback: [ITEM, hnl], next_cursor: '' }) } })
+  renderApp('/admin/feedback')
+  // 09:00 UTC: 09:00 in Casablanca, 23:00 the day before in Honolulu.
+  expect(await screen.findByTestId('feedback-fb2-meta')).toHaveTextContent('UH Manoa · 30 oct. 2026, 23:00')
+  expect(screen.getByTestId('feedback-fb1-meta')).toHaveTextContent('UH2 · 31 oct. 2026, 09:00')
 })

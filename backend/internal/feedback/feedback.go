@@ -207,6 +207,8 @@ type Item struct {
 	ScreenshotURL string     `json:"screenshot_url"`
 	CreatedAt     time.Time  `json:"created_at"`
 	HandledAt     *time.Time `json:"handled_at"`
+	// OrgTimezone is the org's IANA zone (M7-T09): the dates are shown in it.
+	OrgTimezone string `json:"org_timezone"`
 }
 
 func cursor(created time.Time, id uuid.UUID) string {
@@ -272,7 +274,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request) error {
 	out := make([]Item, 0, len(rows))
 	for _, x := range rows {
 		it := Item{ID: x.ID, OrgID: x.OrgID, OrgName: x.OrgName, AuthorID: x.AccountID, AuthorName: x.AuthorName, AuthorEmail: x.AuthorEmail,
-			Page: x.Page, AppSHA: x.AppSha, Body: x.Body, CreatedAt: x.CreatedAt, HandledAt: x.HandledAt}
+			Page: x.Page, AppSHA: x.AppSha, Body: x.Body, CreatedAt: x.CreatedAt, HandledAt: x.HandledAt, OrgTimezone: x.OrgTimezone}
 		if x.FileID != nil {
 			it.ScreenshotURL = "/app/files/" + x.FileID.String()
 		}
