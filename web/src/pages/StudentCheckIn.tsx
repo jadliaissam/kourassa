@@ -10,6 +10,7 @@ import {
   checkInError,
   CODE_PATTERN,
   dropTicket,
+  myAttendanceQuery,
   mySessionsQuery,
   normalizeCode,
   parseCheckInUrl,
@@ -17,6 +18,7 @@ import {
   requestTicket,
   type CheckIn,
   type Credential,
+  type MyAbsence,
   type MySession,
 } from '../auth/student-attendance-api'
 import { useDialog } from '../ui/useDialog'
@@ -27,6 +29,7 @@ import { useSocket } from '../realtime/socket-context'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { buttonClasses } from '../ui/button-styles'
+import { cn } from '../ui/cn'
 import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { SkeletonText } from '../ui/Skeleton'
@@ -283,7 +286,8 @@ export function StudentAttendance({ classId }: { classId: string }) {
     )
   }
   return (
-    <div data-testid="student-attendance" ref={top} tabIndex={-1} className="outline-none">
+    <div data-testid="student-attendance" ref={top} tabIndex={-1} className="flex flex-col gap-3 outline-none">
+      <AbsenceCount classId={classId} />
       {body}
       {result && (
         <CheckInConfirmation
@@ -296,6 +300,44 @@ export function StudentAttendance({ classId }: { classId: string }) {
       )}
     </div>
   )
+}
+
+/**
+ * The student's unexcused absences against the class's limit (M7-T07):
+ * plain below the warning, a warning one absence before the limit, stronger
+ * at or over it. Nothing when the class has no limit.
+ */
+function AbsenceCount({ classId }: { classId: string }) {
+  const { t } = useI18n()
+  const absence = useQuery({ ...myAttendanceQuery(classId), select: (d) => d.absence }).data
+  if (!absence) return null
+  const level = absenceLevel(absence)
+  return (
+    <div
+      data-testid="student-absence"
+      data-level={level}
+      className={cn(
+        'flex flex-col gap-0.5 rounded-lg px-3 py-2 text-sm',
+        level === 'limit' ? 'bg-danger-subtle text-danger-fg' : level === 'warning' ? 'bg-warning-subtle text-warning-fg' : 'bg-surface-muted text-fg',
+      )}
+    >
+      <p data-testid="student-absence-count" className="font-medium tabular-nums">
+        {t('studentAbsence.count', { count: absence.count, limit: absence.limit })}
+      </p>
+      {level !== 'ok' && (
+        <p data-testid="student-absence-note" role="status">
+          {t(level === 'limit' ? 'studentAbsence.atLimit' : 'studentAbsence.nearLimit')}
+        </p>
+      )}
+    </div>
+  )
+}
+
+/** ok below the warning; warning at limit − 1 (when the limit is 2 or more); limit at or over it. */
+function absenceLevel({ count, limit }: MyAbsence): 'ok' | 'warning' | 'limit' {
+  if (count >= limit) return 'limit'
+  if (limit >= 2 && count >= limit - 1) return 'warning'
+  return 'ok'
 }
 
 const STATUS_TONE = { present: 'success', late: 'warning', excused: 'brand', absent: 'danger' } as const

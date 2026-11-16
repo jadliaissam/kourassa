@@ -42,3 +42,37 @@ test.each([
 test('a lab notification without its lab id leads to the class', () => {
   expect(shownOf(n('lab.opened', { lab_title: 'TP 2' }), STUDENT).target).toEqual(classPage)
 })
+
+// M7-T07: the absence alerts. The student's lead to the class page at its
+// attendance; the professor's to that student's page in the active org.
+test('absence.warning and absence.limit: count, limit, the attendance section', () => {
+  for (const kind of ['absence.warning', 'absence.limit']) {
+    const x = n(kind, { count: 3, limit: 4 })
+    const shown = shownOf(x, STUDENT)
+    expect(shown.numbers).toEqual({ count: 3, limit: 4 })
+    expect(shown.target).toEqual({ ...classPage, hash: 'attendance' })
+    expect(shownOf(x, PROFESSOR).target).toBeNull()
+  }
+  const params = { class: 'L3 Info', count: 1, limit: 2 }
+  expect(translate('fr', shownOf(n('absence.warning', {}), STUDENT).key, params)).toBe('Attention, 1 absence non justifiée en L3 Info : la limite est de 2')
+  expect(translate('ar', shownOf(n('absence.warning', {}), STUDENT).key, params)).toBe('تنبيه في L3 Info: عدد الغيابات غير المبررة: 1 (الحد: 2)')
+  expect(translate('fr', shownOf(n('absence.limit', {}), STUDENT).key, { ...params, count: 1, limit: 1 })).toBe(
+    'Limite d’absences atteinte en L3 Info : 1 absence non justifiée (limite : 1)',
+  )
+  // A malformed payload still renders (no plural throw).
+  expect(shownOf(n('absence.limit', { count: 'x' }), STUDENT).numbers).toEqual({ count: 0, limit: 0 })
+})
+
+test('absence.limit_reached: the member to name, the student page in the active org', () => {
+  const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
+  const shown = shownOf(n('absence.limit_reached', { member: 'm1', count: 4, limit: 4 }), PROF)
+  expect(shown.member).toBe('m1')
+  expect(shown.target).toEqual({ to: '/workspace/$orgId/classes/$classId/students/$memberId', params: { orgId: 'org-a', classId: 'k1', memberId: 'm1' } })
+  expect(translate('fr', shown.key, { class: 'L3 Info', student: 'Yassine', count: 4, limit: 4 })).toBe(
+    'Yassine a atteint la limite d’absences en L3 Info : 4 absences non justifiées (limite : 4)',
+  )
+  // Without a member id: the class.
+  expect(shownOf(n('absence.limit_reached', { count: 4, limit: 4 }), PROF).target).toEqual({ to: '/workspace/$orgId/classes/$classId', params: { orgId: 'org-a', classId: 'k1' } })
+  // A student never gets a professor link.
+  expect(shownOf(n('absence.limit_reached', { member: 'm1' }), STUDENT).target).toBeNull()
+})

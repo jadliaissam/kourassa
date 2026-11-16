@@ -45,6 +45,9 @@ function setup(account: Account, { unread = 2, pages = [[n('n1', 'grades.publish
         state.unread = Math.max(0, state.unread - 1)
         return json(200, { marked: 1 })
       },
+      // A professor's absence alert names the student from the class's members (M7-T07).
+      'GET /app/classes/k1/members/*': (_init, url) =>
+        url.pathname.endsWith('/m1') ? json(200, { member: { member_id: 'm1', name: 'Yassine Alami', groups: [] } }) : apiError(404, 'not_found'),
       'POST /app/notifications/read-all': () => {
         state.unread = 0
         return json(200, { marked: 2 })
@@ -170,6 +173,59 @@ test('a professor: the join request leads to the class in the active org', async
   fireEvent.click(await screen.findByTestId('prof-shell-topbar-bell-item-n4'))
   await waitFor(() => expect(api.calls('POST /app/notifications/n4/read')).toHaveLength(1))
   await waitFor(() => expect(r.app.router.state.location.pathname).toBe('/workspace/org-a/classes/k1'))
+})
+
+// M7-T07: the absence alerts' sentences (count and limit, fr/ar), the
+// student's name looked up at display time, its link.
+test('the absence alerts: the student is warned then told; the professor sees the student by name', async () => {
+  setup(STUDENT, {
+    pages: [[n('a1', 'absence.warning', { payload: { class: 'k1', class_title: 'L3 Info', count: 3, limit: 4 } }), n('a2', 'absence.limit', { payload: { class: 'k1', class_title: 'L3 Info', count: 4, limit: 4 } })]],
+  })
+  const { unmount } = renderApp('/home')
+  fireEvent.click(await screen.findByTestId(BELL))
+  await screen.findByTestId(`${BELL}-item-a1`)
+  const text = (shell: string, id: string) => screen.getByTestId(`${shell}-item-${id}-text`).textContent?.replace(/[⁨⁩]/g, '')
+  expect(text(BELL, 'a1')).toBe('Attention, 3 absences non justifiées en L3 Info : la limite est de 4')
+  expect(text(BELL, 'a2')).toBe('Limite d’absences atteinte en L3 Info : 4 absences non justifiées (limite : 4)')
+  fireEvent.click(screen.getByTestId('home-shell-topbar-language'))
+  await waitFor(() => expect(document.documentElement).toHaveAttribute('dir', 'rtl'))
+  expect(text(BELL, 'a2')).toBe('بلغت حد الغياب في L3 Info. عدد الغيابات غير المبررة: 4 (الحد: 4)')
+  fireEvent.click(screen.getByTestId('home-shell-topbar-language'))
+  await waitFor(() => expect(document.documentElement).toHaveAttribute('dir', 'ltr'))
+  unmount()
+
+  const PBELL = 'prof-shell-topbar-bell'
+  const api = setup(PROF, {
+    pages: [
+      [
+        n('p1', 'absence.limit_reached', { payload: { class: 'k1', class_title: 'L3 Info', member: 'm1', count: 4, limit: 4 } }),
+        n('p2', 'absence.limit_reached', { payload: { class: 'k1', class_title: 'L3 Info', member: 'gone', count: 5, limit: 4 } }),
+      ],
+    ],
+  })
+  const r = renderApp('/workspace/org-a')
+  fireEvent.click(await screen.findByTestId(PBELL))
+  await waitFor(() => expect(text(PBELL, 'p1')).toBe('Yassine Alami a atteint la limite d’absences en L3 Info : 4 absences non justifiées (limite : 4)'))
+  // A member the class no longer has (or a failed read): "Un étudiant".
+  await waitFor(() => expect(api.calls('GET /app/classes/k1/members/gone')).toHaveLength(1))
+  expect(text(PBELL, 'p2')).toBe('Un étudiant a atteint la limite d’absences en L3 Info : 5 absences non justifiées (limite : 4)')
+  // The "not found" is cached like a name: closing and opening the bell asks nothing again.
+  fireEvent.click(screen.getByTestId(PBELL))
+  fireEvent.click(screen.getByTestId(PBELL))
+  await screen.findByTestId(`${PBELL}-item-p2`)
+  await new Promise((r) => setTimeout(r, 20))
+  expect(api.calls('GET /app/classes/k1/members/gone')).toHaveLength(1)
+  expect(api.calls('GET /app/classes/k1/members/m1')).toHaveLength(1)
+  expectEveryElementHasTestId(screen.getByTestId(`${PBELL}-panel`))
+  fireEvent.click(screen.getByTestId('prof-shell-topbar-language'))
+  await waitFor(() => expect(document.documentElement).toHaveAttribute('dir', 'rtl'))
+  expect(text(PBELL, 'p1')).toBe('بلغ Yassine Alami حد الغياب في L3 Info. عدد الغيابات غير المبررة: 4 (الحد: 4)')
+  expect(text(PBELL, 'p2')).toBe('بلغ أحد الطلبة حد الغياب في L3 Info. عدد الغيابات غير المبررة: 5 (الحد: 4)')
+  fireEvent.click(screen.getByTestId('prof-shell-topbar-language'))
+  await waitFor(() => expect(document.documentElement).toHaveAttribute('dir', 'ltr'))
+  // The item leads to that student's page in the class.
+  fireEvent.click(screen.getByTestId(`${PBELL}-item-p1`))
+  await waitFor(() => expect(r.app.router.state.location.pathname).toBe('/workspace/org-a/classes/k1/students/m1'))
 })
 
 test('"Tout marquer comme lu" marks all and the badge goes', async () => {

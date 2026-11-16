@@ -23,13 +23,35 @@ export interface MySession {
   check_in: { status: RecordStatus; checked_in_at: string | null; source: string } | null
 }
 
-/** The open sessions the student can check in to; refetched on attendance.session. */
-export const mySessionsQuery = (classId: string) =>
+/** The student's unexcused absences against the class's limit (M7-T07); null when the class has none. */
+export interface MyAbsence {
+  count: number
+  limit: number
+}
+
+export interface MyAttendance {
+  sessions: MySession[]
+  absence: MyAbsence | null
+}
+
+/**
+ * The open sessions the student can check in to, and their absence count
+ * against the class's limit; refetched on attendance.session (a close
+ * changes the count too).
+ */
+export const myAttendanceQuery = (classId: string) =>
   queryOptions({
     queryKey: attendanceKeys.mine(classId),
-    queryFn: async ({ signal }) =>
-      (await api.get<{ sessions: MySession[] }>(`/app/me/classes/${encodeURIComponent(classId)}/attendance`, { signal })).sessions,
+    queryFn: async ({ signal }): Promise<MyAttendance> => {
+      const body = await api.get<{ sessions: MySession[]; absence?: MyAbsence | null }>(`/app/me/classes/${encodeURIComponent(classId)}/attendance`, {
+        signal,
+      })
+      return { sessions: body.sessions, absence: body.absence ?? null }
+    },
   })
+
+/** The open sessions only. */
+export const mySessionsQuery = (classId: string) => queryOptions({ ...myAttendanceQuery(classId), select: (d: MyAttendance) => d.sessions })
 
 export interface CheckIn {
   session_id: string
@@ -92,8 +114,13 @@ export async function checkIn(socket: SocketClient, qc: QueryClient, sessionId: 
   // The record at once, then a refetch in the background: the confirmation
   // waits for no second round trip.
   const done = result
-  qc.setQueryData<MySession[]>(attendanceKeys.mine(done.class_id), (prev) =>
-    prev?.map((s) => (s.id === done.session_id ? { ...s, check_in: { status: done.status, checked_in_at: done.checked_in_at, source: done.source } } : s)),
+  qc.setQueryData<MyAttendance>(attendanceKeys.mine(done.class_id), (prev) =>
+    prev && {
+      ...prev,
+      sessions: prev.sessions.map((s) =>
+        s.id === done.session_id ? { ...s, check_in: { status: done.status, checked_in_at: done.checked_in_at, source: done.source } } : s,
+      ),
+    },
   )
   void qc.invalidateQueries({ queryKey: attendanceKeys.mine(done.class_id) })
   return done

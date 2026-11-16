@@ -20,12 +20,12 @@ afterEach(() => sessionStorage.clear())
 
 type Routes = NonNullable<NonNullable<Parameters<typeof fakeApi>[0]>['routes']>
 
-function classBackend(sessions: () => unknown[], extra: Routes = {}) {
+function classBackend(sessions: () => unknown[], extra: Routes = {}, absence: () => unknown = () => null) {
   return fakeApi({
     account: STUDENT,
     routes: {
       'GET /app/me/classes/k1': () => json(200, { class: CLASS }),
-      'GET /app/me/classes/k1/attendance': () => json(200, { sessions: sessions() }),
+      'GET /app/me/classes/k1/attendance': () => json(200, { sessions: sessions(), absence: absence() }),
       ...extra,
     },
   })
@@ -249,4 +249,85 @@ test('a record the professor already set (excused) is shown as it stands, not "P
   fireEvent.click(screen.getByTestId(`${card}-panel-submit`))
   expect(await screen.findByTestId('checkin-confirmation')).toHaveAttribute('data-status', 'excused')
   expect(screen.getByTestId('checkin-confirmation-title')).toHaveTextContent('fixée par l’enseignant : Excusé')
+})
+
+// M7-T07: the student's unexcused absences against the class's limit, in
+// their Présence section; live with the session events (a close counts).
+test('the absence count against the limit: nothing without a limit, a warning at limit − 1, stronger at the limit', async () => {
+  let absence: unknown = null
+  classBackend(() => [], {}, () => absence)
+  const r = renderApp('/home/classes/k1')
+  await screen.findByTestId('student-attendance-none')
+  expect(screen.queryByTestId('student-absence')).not.toBeInTheDocument()
+  await waitFor(() => expect(r.sockets.sockets).toHaveLength(1))
+  act(() => r.sockets.last.accept(['user:s1', 'class:k1']))
+
+  const close = (seq: number) => act(() => r.sockets.last.receive({ type: 'attendance.session', topic: 'class:k1', seq, data: { session: SID, status: 'closed' } }))
+  absence = { count: 2, limit: 4 }
+  close(1)
+  expect(await screen.findByTestId('student-absence-count')).toHaveTextContent('Absences non justifiées : 2 / 4')
+  expect(screen.getByTestId('student-absence')).toHaveAttribute('data-level', 'ok')
+  expect(screen.queryByTestId('student-absence-note')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(r.container)
+  expectNoDuplicateTestIds(r.container)
+
+  absence = { count: 3, limit: 4 }
+  close(2)
+  await waitFor(() => expect(screen.getByTestId('student-absence')).toHaveAttribute('data-level', 'warning'))
+  expect(screen.getByTestId('student-absence')).toHaveClass('bg-warning-subtle')
+  expect(screen.getByTestId('student-absence-note')).toHaveTextContent('Encore une absence non justifiée')
+
+  absence = { count: 5, limit: 4 }
+  close(3)
+  await waitFor(() => expect(screen.getByTestId('student-absence')).toHaveAttribute('data-level', 'limit'))
+  expect(screen.getByTestId('student-absence')).toHaveClass('bg-danger-subtle')
+  expect(screen.getByTestId('student-absence-count')).toHaveTextContent('5 / 4')
+  expect(screen.getByTestId('student-absence-note')).toHaveTextContent('Vous avez atteint la limite')
+  // The section is the bell's #attendance target.
+  expect(screen.getByTestId('student-class-section-attendance')).toHaveAttribute('id', 'attendance')
+
+  // Arabic: count-neutral.
+  fireEvent.click(screen.getByTestId('student-class-shell-topbar-language'))
+  await waitFor(() => expect(document.documentElement).toHaveAttribute('dir', 'rtl'))
+  expect(screen.getByTestId('student-absence-count')).toHaveTextContent('عدد الغيابات غير المبررة: 5 / 4')
+  fireEvent.click(screen.getByTestId('student-class-shell-topbar-language'))
+  await waitFor(() => expect(document.documentElement).toHaveAttribute('dir', 'ltr'))
+
+  // Limit 1: the first absence is the limit, no warning level before it.
+  absence = { count: 0, limit: 1 }
+  close(4)
+  await waitFor(() => expect(screen.getByTestId('student-absence')).toHaveAttribute('data-level', 'ok'))
+  // The limit turned off: nothing.
+  absence = null
+  close(5)
+  await waitFor(() => expect(screen.queryByTestId('student-absence')).not.toBeInTheDocument())
+})
+
+test('a new absence alert in the bell refreshes the count (an excuse or a limit change tells nothing: stale until a reload or a session event)', async () => {
+  let absence: unknown = { count: 3, limit: 4 }
+  const api = classBackend(() => [], {}, () => absence)
+  const r = renderApp('/home/classes/k1')
+  expect(await screen.findByTestId('student-absence-count')).toHaveTextContent('3 / 4')
+  await waitFor(() => expect(r.sockets.sockets).toHaveLength(1))
+  act(() => r.sockets.last.accept(['user:s1', 'class:k1']))
+  const reads = api.calls('GET /app/me/classes/k1/attendance').length
+  // Another kind: the count is not read again.
+  act(() => r.sockets.last.receive({ type: 'notification.created', topic: 'user:s1', seq: 1, data: { kind: 'grades.published' } }))
+  await new Promise((res) => setTimeout(res, 20))
+  expect(api.calls('GET /app/me/classes/k1/attendance')).toHaveLength(reads)
+  absence = { count: 4, limit: 3 }
+  act(() => r.sockets.last.receive({ type: 'notification.created', topic: 'user:s1', seq: 2, data: { kind: 'absence.limit' } }))
+  await waitFor(() => expect(screen.getByTestId('student-absence-count')).toHaveTextContent('4 / 3'))
+})
+
+test('a check-in keeps the absence count', async () => {
+  classBackend(() => [OPEN], { 'POST /app/attendance/check-in': () => json(200, { check_in: DONE }) }, () => ({ count: 1, limit: 3 }))
+  renderApp('/home/classes/k1')
+  expect(await screen.findByTestId('student-absence-count')).toHaveTextContent('1 / 3')
+  const card = `student-attendance-session-${SID}`
+  fireEvent.click(await screen.findByTestId(`${card}-check-in`))
+  fireEvent.change(screen.getByTestId(`${card}-panel-code`), { target: { value: 'K7P2QX' } })
+  fireEvent.click(screen.getByTestId(`${card}-panel-submit`))
+  await screen.findByTestId('checkin-confirmation')
+  expect(screen.getByTestId('student-absence-count')).toHaveTextContent('1 / 3')
 })

@@ -5,14 +5,26 @@
 // is unchanged. Read-only on an archived class and under impersonation (the
 // server refuses both too). Spec: docs/specs/notifications.md (Email).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useRef } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
+import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
+import { Button } from '../ui/Button'
 import { Checkbox } from '../ui/Checkbox'
+import { Input } from '../ui/Input'
 import { useToast } from '../ui/toast-context'
-import { CLASS_EMAIL_CATEGORIES, classKeys, setClassEmail, type ClassEmailCategory, type SchoolClass } from '../workspace/classes-api'
+import {
+  ABSENCE_LIMIT_MAX,
+  ABSENCE_LIMIT_MIN,
+  CLASS_EMAIL_CATEGORIES,
+  classKeys,
+  setAbsenceLimit,
+  setClassEmail,
+  type ClassEmailCategory,
+  type SchoolClass,
+} from '../workspace/classes-api'
 
 const LABELS: Record<ClassEmailCategory, { label: MessageKey; hint: MessageKey }> = {
   announcements: { label: 'classEmail.announcements', hint: 'classEmail.announcementsHint' },
@@ -77,6 +89,117 @@ export function ClassEmailSettings({ cls }: { cls: SchoolClass }) {
           </li>
         ))}
       </ul>
+    </section>
+  )
+}
+
+/** Arabic-Indic (٠–٩) and Eastern Arabic-Indic (۰–۹) digits as Latin ones. */
+const latinDigits = (v: string) => v.replace(/[\u0660-\u0669\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) & 0xf))
+
+/** The draft's limit: null when empty (off), NaN when not a whole number in range. */
+function parseLimit(draft: string): number | null {
+  const v = latinDigits(draft.trim())
+  if (v === '') return null
+  if (!/^\d+$/.test(v)) return Number.NaN
+  const n = Number(v)
+  return n >= ABSENCE_LIMIT_MIN && n <= ABSENCE_LIMIT_MAX ? n : Number.NaN
+}
+
+const LIMIT_ERRORS: Partial<Record<string, MessageKey>> = {
+  invalid_absence_limit: 'classEmail.error.absenceLimit',
+  class_read_only: 'class.error.readOnly',
+}
+
+/**
+ * The class's absence limit (M7-T07): unexcused absences after which the
+ * student and the professor are told; empty is off (the default). The
+ * student is warned one absence before (none when the limit is 1). Saved on
+ * the email-settings route; read-only like the switches. Spec:
+ * docs/specs/attendance.md "Absence alerts (M7-T07)".
+ */
+export function ClassAbsenceLimit({ cls }: { cls: SchoolClass }) {
+  const { t } = useI18n()
+  const toast = useToast()
+  const qc = useQueryClient()
+  const impersonating = Boolean(useQuery(meQuery).data?.impersonator_id)
+  const readOnly = impersonating || cls.archived_at !== null
+  const current = cls.absence_limit ?? null
+  // null: not edited, the field shows the class's value.
+  const [draft, setDraft] = useState<string | null>(null)
+  const [error, setError] = useState<MessageKey | null>(null)
+  // A read-only class (archived, or found so by a refused save) shows the saved value, never a draft.
+  const value = readOnly || draft === null ? (current === null ? '' : String(current)) : draft
+  const parsed = parseLimit(value)
+  const dirty = !readOnly && draft !== null && parsed !== current
+  const save = useMutation({
+    mutationFn: (limit: number | null) => setAbsenceLimit(qc, cls.id, limit),
+    onSuccess: (data) => {
+      setDraft(null)
+      toast.push({ kind: 'success', message: t(data.absence_limit === null ? 'classEmail.absenceLimitOffSaved' : 'classEmail.absenceLimitSaved') })
+    },
+    onError: (err) => setError(errorMessageKey(err, LIMIT_ERRORS)),
+    onSettled: (_d, err) => {
+      if (isApiError(err) && err.code === 'class_read_only') void qc.invalidateQueries({ queryKey: classKeys.detail(cls.id) })
+    },
+  })
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (readOnly || !dirty) return
+    if (Number.isNaN(parsed)) {
+      setError('classEmail.error.absenceLimit')
+      return
+    }
+    setError(null)
+    save.mutate(parsed)
+  }
+  // What the saved limit does, in a sentence.
+  const effect =
+    current === null
+      ? t('classEmail.absenceLimitOff')
+      : current === 1
+        ? t('classEmail.absenceLimitOne')
+        : t('classEmail.absenceLimitOn', { warning: current - 1, limit: current })
+  return (
+    <section
+      data-testid="class-absence-limit"
+      aria-labelledby="class-absence-limit-title"
+      className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6"
+    >
+      <h2 id="class-absence-limit-title" data-testid="class-absence-limit-title" className="text-base font-semibold">
+        {t('classEmail.absenceLimitTitle')}
+      </h2>
+      <p data-testid="class-absence-limit-intro" className="text-sm text-fg-muted">
+        {readOnly ? t('classEmail.absenceLimitReadOnly') : t('classEmail.absenceLimitIntro')}
+      </p>
+      <p data-testid="class-absence-limit-state" role="status" className="rounded-lg bg-surface-muted px-3 py-2 text-sm">
+        {effect}
+      </p>
+      <form data-testid="class-absence-limit-form" onSubmit={submit} noValidate className="flex flex-col items-start gap-3">
+        <div data-testid="class-absence-limit-input-wrap" className="w-full max-w-xs">
+          <Input
+            testId="class-absence-limit-input"
+            label={t('classEmail.absenceLimit')}
+            hint={t('classEmail.absenceLimitHint')}
+            error={error ? t(error) : undefined}
+            // Text, not number: an unparseable number reads as "" in the
+            // browser (which would save as off), and Arabic-Indic digits are typed here.
+            type="text"
+            inputMode="numeric"
+            autoComplete="off"
+            value={value}
+            disabled={readOnly}
+            onChange={(e) => {
+              setDraft(e.target.value)
+              setError(null)
+            }}
+          />
+        </div>
+        {!readOnly && (
+          <Button testId="class-absence-limit-save" type="submit" variant="secondary" disabled={!dirty} loading={save.isPending}>
+            {t('classEmail.absenceLimitSave')}
+          </Button>
+        )}
+      </form>
     </section>
   )
 }

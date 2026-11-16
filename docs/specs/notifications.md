@@ -75,6 +75,8 @@ Code: `web/src/app/NotificationBell.tsx` (the button and panel), `notification-k
   - `join.approved` (student): `/home/classes/{class}`;
   - `quiz.opened`, `quiz.extension`, `content.released`, `assignment.extension` (student): `/home/classes/{class}`;
   - `lab.opened`, `lab.extension`, `lab.feedback` (student): `/home/classes/{class}/labs/{lab}` (the class without a lab id);
+  - `announcement.published` (student): `/home/classes/{class}#announcements`;
+  - `absence.warning`, `absence.limit` (student): `/home/classes/{class}#attendance`; `absence.limit_reached` (professor): `/workspace/{active org}/classes/{class}/students/{member}`, its sentence naming the student read at display time from the class's members ("Un étudiant" when not found). Sentences with the count and the limit (fr plural forms, ar count-neutral): `docs/specs/attendance.md` "Screens (M7-T07b)";
   - `join.rejected` and any kind the web does not know: no link, only marked read. An unknown kind reads "Du nouveau en {class}" or "Nouvelle notification", so T02/T07 kinds show before the web learns them.
   - The T01c sentences carry the thing's title (`{item}`: quiz, lab, section or assignment title), isolated like the class's.
 - **"Tout marquer comme lu"** (`POST …/read-all`) while something is unread.

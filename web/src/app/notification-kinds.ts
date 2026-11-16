@@ -12,6 +12,7 @@ type Target =
   | { to: '/home/classes/$classId'; params: { classId: string }; hash?: string }
   | { to: '/home/classes/$classId/labs/$labId'; params: { classId: string; labId: string } }
   | { to: '/workspace/$orgId/classes/$classId'; params: { orgId: string; classId: string } }
+  | { to: '/workspace/$orgId/classes/$classId/students/$memberId'; params: { orgId: string; classId: string; memberId: string } }
 
 export interface Shown {
   icon: IconName
@@ -19,9 +20,14 @@ export interface Shown {
   /** The thing's title for the sentence's {item} (a quiz, lab, section, assignment); '' when none. */
   item: string
   target: Target | null
+  /** Numbers for the sentence (the absence alerts' {count} and {limit}). */
+  numbers?: { count: number; limit: number }
+  /** The class member the sentence names ({student}), looked up at display time (absence.limit_reached). */
+  member?: string
 }
 
 export const str = (v: unknown) => (typeof v === 'string' ? v : '')
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
 
 /**
  * The sentence, icon and link of a notification. A kind the web does not
@@ -78,6 +84,34 @@ export function describe(n: Notification, account: Account): Shown {
       }
     case 'assignment.extension':
       return { icon: 'clock', key: 'notifications.kind.assignmentExtension', item: str(p.assignment_title), target: classPage }
+    // The absence alerts (M7-T07): the student's class page at its
+    // attendance; the professor's, that student's page in the class.
+    case 'absence.warning':
+    case 'absence.limit':
+      return {
+        icon: 'calendar',
+        key: n.kind === 'absence.warning' ? 'notifications.kind.absenceWarning' : 'notifications.kind.absenceLimit',
+        item: '',
+        numbers: { count: num(p.count), limit: num(p.limit) },
+        target: student && classId ? { to: '/home/classes/$classId', params: { classId }, hash: 'attendance' } : null,
+      }
+    case 'absence.limit_reached': {
+      const member = str(p.member)
+      const orgId = account.kind === 'professor' ? account.active_org_id : null
+      return {
+        icon: 'calendar',
+        key: 'notifications.kind.absenceLimitReached',
+        item: '',
+        numbers: { count: num(p.count), limit: num(p.limit) },
+        member: member || undefined,
+        target:
+          orgId && classId
+            ? member
+              ? { to: '/workspace/$orgId/classes/$classId/students/$memberId', params: { orgId, classId, memberId: member } }
+              : { to: '/workspace/$orgId/classes/$classId', params: { orgId, classId } }
+            : null,
+      }
+    }
     default:
       return { icon: 'inbox', item: '', key: str(n.payload.class_title) ? 'notifications.kind.otherClass' : 'notifications.kind.other', target: null }
   }
