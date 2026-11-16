@@ -109,6 +109,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	s.historyRoutes(reg)
 	s.statsRoutes(reg)
 	s.justificationRoutes(reg)
+	s.timetableRoutes(reg)
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error
@@ -146,6 +147,11 @@ type Session struct {
 	EndsAt           time.Time  `json:"ends_at"`
 	LateAfterMinutes int32      `json:"late_after_minutes"`
 	ClosedAt         *time.Time `json:"closed_at"`
+	// SlotID is the timetable slot that generated it (M7-T06a), and Room
+	// that slot's room ('' without one); null for a session created by hand
+	// or whose slot was deleted.
+	SlotID *uuid.UUID `json:"slot_id"`
+	Room   string     `json:"room"`
 	Counts
 }
 
@@ -167,7 +173,14 @@ func notFound(err error) error {
 // view loads what a session's view adds to its row: its group and counts.
 func view(ctx context.Context, q *dbq.Queries, x dbq.AttendanceSession) (Session, error) {
 	v := Session{ID: x.ID, GroupID: x.GroupID, Status: x.Status, PlannedFor: x.PlannedFor, OpenedAt: x.OpenedAt, EndsAt: x.EndsAt,
-		LateAfterMinutes: x.LateAfterMinutes, ClosedAt: x.ClosedAt}
+		LateAfterMinutes: x.LateAfterMinutes, ClosedAt: x.ClosedAt, SlotID: x.SlotID}
+	if x.SlotID != nil {
+		room, err := q.GetTimetableSlotRoom(ctx, dbq.GetTimetableSlotRoomParams{ID: *x.SlotID, OrgID: x.OrgID, ClassID: x.ClassID})
+		if err != nil {
+			return v, err
+		}
+		v.Room = room
+	}
 	if x.GroupID != nil {
 		g, err := q.GetClassGroup(ctx, dbq.GetClassGroupParams{ID: *x.GroupID, OrgID: x.OrgID, ClassID: x.ClassID})
 		if err != nil {
@@ -215,7 +228,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	out := make([]Session, 0, len(rows))
 	for _, x := range rows {
 		out = append(out, Session{x.ID, x.GroupID, x.GroupName, x.GroupKind, x.Status, x.PlannedFor, x.OpenedAt, x.EndsAt,
-			x.LateAfterMinutes, x.ClosedAt, Counts{x.Present, x.Late, x.Absent, x.Excused}})
+			x.LateAfterMinutes, x.ClosedAt, x.SlotID, x.Room, Counts{x.Present, x.Late, x.Absent, x.Excused}})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string][]Session{"sessions": out})
@@ -402,7 +415,8 @@ func sessionClosed() error { return httpx.Conflict("session_closed", "this sessi
 // update answers PUT .../sessions/{sessionId}: minutes (the length from the
 // start, so the end) and late_after_minutes before or during the session;
 // planned_for and group_id while it is planned. An unchanged save writes
-// nothing.
+// nothing; a change to a generated session records its occurrence's skip
+// (M7-T06a): a slot change no longer moves it.
 func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
 	var in body
 	if err := httpx.DecodeJSON(w, r, &in); err != nil {
@@ -473,6 +487,9 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 	add(planned && !p.PlannedFor.Equal(*x.PlannedFor), "planned_for")
 	if len(fields) > 0 {
 		if x, err = q.UpdateAttendanceSession(ctx, p); err != nil {
+			return err
+		}
+		if err := skipOccurrence(ctx, q, x); err != nil {
 			return err
 		}
 		if err := audit.Org(ctx, q, a, c.OrgID, "attendance.session_updated", "class", c.ID, map[string]any{"session": x.ID, "fields": fields}); err != nil {
@@ -619,7 +636,9 @@ func (s *Service) close(w http.ResponseWriter, r *http.Request, a auth.Actor, tx
 	return httpx.JSON(w, http.StatusOK, map[string]Session{"session": v})
 }
 
-// delete answers DELETE .../sessions/{sessionId}: only a planned session.
+// delete answers DELETE .../sessions/{sessionId}: only a planned session. A
+// generated one records its occurrence's skip (M7-T06a): it is not
+// generated again.
 func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
 	ctx := r.Context()
 	q := dbq.New(tx)
@@ -638,6 +657,9 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 		return httpx.Conflict("session_has_labs", "a lab belongs to this session")
 	}
 	if _, err := q.DeletePlannedAttendanceSession(ctx, dbq.DeletePlannedAttendanceSessionParams{ID: x.ID, OrgID: c.OrgID, ClassID: c.ID}); err != nil {
+		return err
+	}
+	if err := skipOccurrence(ctx, q, x); err != nil {
 		return err
 	}
 	if err := audit.Org(ctx, q, a, c.OrgID, "attendance.session_deleted", "class", c.ID, map[string]any{"session": x.ID}); err != nil {

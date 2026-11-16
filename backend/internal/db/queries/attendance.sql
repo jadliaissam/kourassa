@@ -13,16 +13,18 @@ SELECT * FROM attendance_sessions WHERE id = @id AND org_id = @org_id AND class_
 -- open first, then planned by date (bounded: a class has a handful).
 -- name: ListCurrentAttendanceSessions :many
 SELECT s.id, s.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, s.status, s.planned_for, s.opened_at, s.ends_at,
-       s.late_after_minutes, s.closed_at, s.created_at,
+       s.late_after_minutes, s.closed_at, s.created_at, s.slot_id, coalesce(t.room, '')::text AS room,
        count(r.member_id) FILTER (WHERE r.status = 'present') AS present,
        count(r.member_id) FILTER (WHERE r.status = 'late') AS late,
        count(r.member_id) FILTER (WHERE r.status = 'absent') AS absent,
        count(r.member_id) FILTER (WHERE r.status = 'excused') AS excused
 FROM attendance_sessions s
 LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
+-- A generated session's slot (M7-T06a): its room.
+LEFT JOIN timetable_slots t ON t.id = s.slot_id AND t.org_id = s.org_id
 LEFT JOIN attendance_records r ON r.session_id = s.id AND r.org_id = s.org_id
 WHERE s.org_id = @org_id AND s.class_id = @class_id AND s.status IN ('open', 'planned')
-GROUP BY s.id, g.name, g.kind
+GROUP BY s.id, g.name, g.kind, t.room
 ORDER BY s.status = 'planned', coalesce(s.opened_at, s.planned_for), s.id
 LIMIT 100;
 
@@ -235,7 +237,7 @@ LIMIT 2000;
 -- sessions' records are read).
 -- name: ListPastAttendanceSessions :many
 SELECT p.id, p.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, p.status, p.planned_for, p.opened_at, p.ends_at,
-       p.late_after_minutes, p.closed_at, p.created_at, c.present, c.late, c.absent, c.excused
+       p.late_after_minutes, p.closed_at, p.created_at, p.slot_id, c.present, c.late, c.absent, c.excused
 FROM (
   SELECT s.* FROM attendance_sessions s
   WHERE s.org_id = @org_id AND s.class_id = @class_id AND s.status = 'closed'
