@@ -312,3 +312,90 @@ func TestNotificationEmails(t *testing.T) {
 		t.Errorf("join request mail: %+v", ms)
 	}
 }
+
+// TestAbsenceAlertEmails (M7-T07a): the professor's absence.limit_reached
+// is in toProfessor: its email follows the professor's own absence switch
+// only (never the class's, T01d4 review); the student's alerts need the
+// class's absence switch and their own. Each writes one row per item with
+// its own payload; the emails carry the count, the limit and the student,
+// and render in fr and ar.
+func TestAbsenceAlertEmails(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	org := w.A.Org.ID
+	prof := w.A.Professor.ID
+	class := f.class(t, org, prof)
+	st, _ := f.student(t, org, class, "active", "active")
+	run := func(kind string, items ...notify.Notice) {
+		t.Helper()
+		if err := withScope(t, f, db.Scope{OrgID: org}, func(tx pgx.Tx) error {
+			_, err := notify.Each(ctx, dbq.New(tx), org, &class, kind, items)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reached := func(name string, count int) notify.Notice {
+		return notify.Notice{Account: prof, Payload: map[string]any{"class": class, "class_title": "L3", "member": uuid.New(), "member_name": name, "count": count, "limit": 4}}
+	}
+	// Every class switch off; the professor's own absence switch off: the
+	// bell (one per student), no email.
+	notifytest.ClassEmail(t, f.owner, class, false, notify.ClassCategories()...)
+	run(notify.AbsenceLimitReached, reached("Badr", 4), reached("Amina", 5))
+	if n := f.count(t, `SELECT count(*) FROM notifications WHERE account_id = $1 AND kind = 'absence.limit_reached'`, prof); n != 2 {
+		t.Errorf("professor's bells: %d", n)
+	}
+	if ms := f.mails(t); len(ms) != 0 {
+		t.Fatalf("emailed with the professor's switch off: %+v", ms)
+	}
+	// The professor's switch on, the class's still off: one email per student.
+	f.exec(t, `INSERT INTO notification_prefs (account_id, category, email) VALUES ($1, 'absence', true)`, prof)
+	run(notify.AbsenceLimitReached, reached("Badr", 4), reached("Amina", 5))
+	ms := f.mails(t)
+	if len(ms) != 2 {
+		t.Fatalf("professor's emails: %+v", ms)
+	}
+	students := map[string]string{}
+	for _, m := range ms {
+		students[m.Data["student"]] = m.Data["count"]
+		if m.Data["kind"] != "absence.limit_reached" || m.Data["limit"] != "4" || m.Data["url"] != "http://localhost:5173/workspace/"+org.String()+"/classes/"+class.String() {
+			t.Errorf("professor's mail: %+v", m)
+		}
+	}
+	if students["Badr"] != "4" || students["Amina"] != "5" {
+		t.Errorf("one email per student, with their count: %v", students)
+	}
+	for _, loc := range []string{"fr", "ar"} {
+		r, err := mailer.Render("notification", loc, ms[0].Data)
+		if err != nil || !strings.Contains(r.Text, ms[0].Data["student"]) || !strings.Contains(r.Text, ms[0].Data["count"]) || strings.Contains(r.Text, "<no value>") {
+			t.Errorf("%s: %v %+v", loc, err, r)
+		}
+	}
+
+	// The student's: their switch on, the class's off: none; both on: one.
+	f.exec(t, `DELETE FROM jobs`)
+	f.exec(t, `INSERT INTO notification_prefs (account_id, category, email) VALUES ($1, 'absence', true)`, st)
+	alert := notify.Notice{Account: st, Payload: map[string]any{"class": class, "class_title": "L3", "count": 3, "limit": 4}}
+	run(notify.AbsenceWarning, alert)
+	if ms := f.mails(t); len(ms) != 0 {
+		t.Fatalf("the class's switch off: %+v", ms)
+	}
+	notifytest.ClassEmail(t, f.owner, class, true, notify.CatAbsence)
+	run(notify.AbsenceWarning, alert)
+	run(notify.AbsenceLimit, notify.Notice{Account: st, Payload: map[string]any{"class": class, "class_title": "L3", "count": 4, "limit": 4}})
+	ms = f.mails(t)
+	if len(ms) != 2 {
+		t.Fatalf("student's emails: %+v", ms)
+	}
+	for _, m := range ms {
+		if m.Data["url"] != "http://localhost:5173/home/classes/"+class.String() || m.Data["limit"] != "4" {
+			t.Errorf("student's mail: %+v", m)
+		}
+		for _, loc := range []string{"fr", "ar"} {
+			r, err := mailer.Render("notification", loc, m.Data)
+			if err != nil || !strings.Contains(r.Text, "L3") || !strings.Contains(r.Text, m.Data["count"]) || strings.Contains(r.Text, "<no value>") || strings.Contains(r.Subject, "Du nouveau") {
+				t.Errorf("%s %s: %v %+v", m.Data["kind"], loc, err, r)
+			}
+		}
+	}
+}
