@@ -26,6 +26,7 @@ function attendanceBackend() {
       'GET /app/classes/k': () => json(200, { class: CLASS }),
       'GET /app/classes/k/groups': () => json(200, { groups: [{ id: 'td1', kind: 'td', name: 'TD1', members: 2 }] }),
       'GET /app/classes/k/attendance/sessions': () => json(200, { sessions: sessions.filter((s) => s.status !== 'closed') }),
+      'GET /app/classes/k/timetable/slots': () => json(200, { slots: [], timezone: 'Africa/Casablanca' }),
       'POST /app/classes/k/attendance/sessions': (init) => {
         const b = JSON.parse(String(init!.body)) as { group_id: string | null; minutes: number; late_after_minutes: number; planned_for?: string }
         if (sessions.some((s) => s.status === 'open' && s.group_id === b.group_id) && !b.planned_for) return apiError(409, 'session_open')
