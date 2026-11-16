@@ -63,6 +63,49 @@ func (q *Queries) DueStudentDeletions(ctx context.Context, lim int32) ([]DueStud
 	return items, nil
 }
 
+const exportAbsenceAlerts = `-- name: ExportAbsenceAlerts :many
+SELECT c.title AS class_title, x.level, x.at
+FROM absence_alerts x
+JOIN classes c ON c.id = x.class_id AND c.org_id = x.org_id
+WHERE x.org_id = $1 AND x.account_id = $2
+ORDER BY x.at, c.id, x.level
+LIMIT $3
+`
+
+type ExportAbsenceAlertsParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportAbsenceAlertsRow struct {
+	ClassTitle string
+	Level      string
+	At         time.Time
+}
+
+// The absence alerts reached by the student (M7-T07a): one row per class
+// and level (warning, limit) while it holds; when it was reached.
+func (q *Queries) ExportAbsenceAlerts(ctx context.Context, arg ExportAbsenceAlertsParams) ([]ExportAbsenceAlertsRow, error) {
+	rows, err := q.db.Query(ctx, exportAbsenceAlerts, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportAbsenceAlertsRow
+	for rows.Next() {
+		var i ExportAbsenceAlertsRow
+		if err := rows.Scan(&i.ClassTitle, &i.Level, &i.At); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const exportAccount = `-- name: ExportAccount :one
 
 SELECT a.email, a.email_verified_at, a.display_name, a.locale, a.theme, a.phone, a.photo_file_id, a.created_at, a.last_seen_at,
@@ -932,6 +975,105 @@ func (q *Queries) ExportLabReopens(ctx context.Context, arg ExportLabReopensPara
 			&i.LabTitle,
 			&i.Until,
 			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportNotificationPrefs = `-- name: ExportNotificationPrefs :many
+SELECT category, email, updated_at
+FROM notification_prefs
+WHERE account_id = $1
+ORDER BY category
+LIMIT $2
+`
+
+type ExportNotificationPrefsParams struct {
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportNotificationPrefsRow struct {
+	Category  string
+	Email     bool
+	UpdatedAt time.Time
+}
+
+// The student's email switches, as stored (a category without a row is
+// its default: off, app_email_default). Per account, not per org (a
+// student account belongs to one org).
+func (q *Queries) ExportNotificationPrefs(ctx context.Context, arg ExportNotificationPrefsParams) ([]ExportNotificationPrefsRow, error) {
+	rows, err := q.db.Query(ctx, exportNotificationPrefs, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportNotificationPrefsRow
+	for rows.Next() {
+		var i ExportNotificationPrefsRow
+		if err := rows.Scan(&i.Category, &i.Email, &i.UpdatedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const exportNotifications = `-- name: ExportNotifications :many
+SELECT coalesce(c.title, '')::text AS class_title, n.kind,
+       coalesce(n.payload->>'quiz_title', n.payload->>'lab_title', n.payload->>'section_title',
+                n.payload->>'assignment_title', n.payload->>'announcement_title', '')::text AS item,
+       n.created_at, n.read_at
+FROM notifications n
+LEFT JOIN classes c ON c.id = n.class_id AND c.org_id = n.org_id
+WHERE n.org_id = $1 AND n.account_id = $2
+ORDER BY n.created_at, n.id
+LIMIT $3
+`
+
+type ExportNotificationsParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportNotificationsRow struct {
+	ClassTitle string
+	Kind       string
+	Item       string
+	CreatedAt  time.Time
+	ReadAt     *time.Time
+}
+
+// M7 (M7-T08a). The student's notifications in this org (the bell's rows,
+// kept 90 days): the class's current title (empty without a class), the
+// kind, the item's title the bell names (the payload's label, the same keys
+// as notify's email item: never an id, a name or a token), when written and
+// read. RLS backs it (own rows in the scoped org).
+func (q *Queries) ExportNotifications(ctx context.Context, arg ExportNotificationsParams) ([]ExportNotificationsRow, error) {
+	rows, err := q.db.Query(ctx, exportNotifications, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportNotificationsRow
+	for rows.Next() {
+		var i ExportNotificationsRow
+		if err := rows.Scan(
+			&i.ClassTitle,
+			&i.Kind,
+			&i.Item,
+			&i.CreatedAt,
+			&i.ReadAt,
 		); err != nil {
 			return nil, err
 		}

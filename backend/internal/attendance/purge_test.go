@@ -145,6 +145,10 @@ func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uui
 		// A notification about the class (M7-T01a): the purge's cascade takes it.
 		{`INSERT INTO notifications (id, account_id, org_id, class_id, kind, payload) SELECT app_uuid_v7(), m.account_id, $1, $2, 'grades.published', '{}' FROM class_members m WHERE m.id = $3`,
 			[]any{w.A.Org.ID, class, aminaID}},
+		// The owner's notification about the class (M7-T08a: every
+		// recipient's go, the professor's too).
+		{`INSERT INTO notifications (id, account_id, org_id, class_id, kind, payload) VALUES (app_uuid_v7(), $1, $2, $3, 'absence.limit_reached', jsonb_build_object('member', $4::uuid))`,
+			[]any{w.A.Professor.ID, w.A.Org.ID, class, aminaID}},
 		// Announcements (M7-T02a): one to the whole class, one to a group
 		// (the purge deletes the groups first: their cascade, then the class's).
 		{`INSERT INTO announcements (id, org_id, class_id, author_id, title, body_md, publish_at, published_at) VALUES (gen_random_uuid(), $1, $2, $3, 'Annonce', 'Texte', now(), now())`,
@@ -285,6 +289,10 @@ func TestClassPurge(t *testing.T) {
 	}
 	if before["timetable_slots"] != 2 || before["timetable_skips"] != 1 {
 		t.Errorf("timetable before the purge: %d slots, %d skips", before["timetable_slots"], before["timetable_skips"])
+	}
+	var recipients int
+	if err := f.owner.QueryRow(ctx, `SELECT count(DISTINCT account_id) FROM notifications WHERE class_id = $1`, class).Scan(&recipients); err != nil || recipients < 2 {
+		t.Errorf("notifications before the purge: %d recipients %v, want a student's and the owner's", recipients, err)
 	}
 	if before["announcements"] != 2 {
 		t.Errorf("announcements before the purge: %d, want the class's and the group's", before["announcements"])

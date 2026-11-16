@@ -245,7 +245,7 @@ T07a is the server; T07b is the screens ("Screens (M7-T07b)" below: the limit in
 - A limit change on a large class may fire many limits at once: the professor then gets one notification (and, if on, one email) per student.
 
 ### Data rights (decision 11)
-- A student's deletion removes their alerts: `app_purge_student` moves the memberships to the "former" account and then deletes the account, whose cascade takes the rows (they keep the deleted account's id until then). The export carries no alert rows (the notifications themselves are in it).
+- A student's deletion removes their alerts: `app_purge_student` moves the memberships to the "former" account and then deletes the account, whose cascade takes the rows (they keep the deleted account's id until then). A later evaluation may record a row for the "former" member (a disabled account): it tells no one. The export carries the student's alert rows (`absence_alerts.csv`: class, level, when reached; M7-T08a, `data-rights.md` "M7"), with the notifications.
 - A class's purge removes them (the cascade from the members and the class).
 
 ### Errors
