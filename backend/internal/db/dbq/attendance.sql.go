@@ -976,7 +976,8 @@ FROM attendance_sessions s
 LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
 LEFT JOIN timetable_slots t ON t.id = s.slot_id AND t.org_id = s.org_id
 LEFT JOIN attendance_records r ON r.session_id = s.id AND r.org_id = s.org_id
-WHERE s.org_id = $1 AND s.class_id = $2 AND s.status IN ('open', 'planned')
+WHERE s.org_id = $1 AND s.class_id = $2
+  AND (s.status = 'open' OR (s.status = 'planned' AND s.ends_at > $3::timestamptz))
 GROUP BY s.id, g.name, g.kind, t.room
 ORDER BY s.status = 'planned', coalesce(s.opened_at, s.planned_for), s.id
 LIMIT 100
@@ -985,6 +986,7 @@ LIMIT 100
 type ListCurrentAttendanceSessionsParams struct {
 	OrgID   uuid.UUID
 	ClassID uuid.UUID
+	Now     time.Time
 }
 
 type ListCurrentAttendanceSessionsRow struct {
@@ -1007,11 +1009,13 @@ type ListCurrentAttendanceSessionsRow struct {
 	Excused          int64
 }
 
-// A class's open and planned sessions with their group and record counts:
-// open first, then planned by date (bounded: a class has a handful).
+// A class's open sessions and its planned ones not yet ended (a planned
+// session whose end has passed leaves the list, M7-T06a review), with their
+// group, timetable room and record counts: open first, then planned by date
+// (bounded).
 // A generated session's slot (M7-T06a): its room.
 func (q *Queries) ListCurrentAttendanceSessions(ctx context.Context, arg ListCurrentAttendanceSessionsParams) ([]ListCurrentAttendanceSessionsRow, error) {
-	rows, err := q.db.Query(ctx, listCurrentAttendanceSessions, arg.OrgID, arg.ClassID)
+	rows, err := q.db.Query(ctx, listCurrentAttendanceSessions, arg.OrgID, arg.ClassID, arg.Now)
 	if err != nil {
 		return nil, err
 	}

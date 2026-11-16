@@ -65,22 +65,24 @@ ALTER TABLE attendance_sessions ADD COLUMN slot_id uuid, ADD COLUMN occurs_on da
   ADD CONSTRAINT attendance_sessions_slot_occurrence_key UNIQUE (slot_id, occurs_on),
   ADD CONSTRAINT attendance_sessions_slot_occurs_check CHECK (slot_id IS NULL OR occurs_on IS NOT NULL);
 
--- The sweeper's look-up: the writable classes (class and org not archived,
--- owner and membership active: docs/specs/classes.md) with a slot still
--- active on or after p_from, after p_after by id (keyset), ids and orgs only.
+-- The sweeper's look-up: the classes with a slot still active on or after
+-- p_from (the slots drive it), writable (class and org not archived, owner
+-- and membership active: docs/specs/classes.md), after p_after by class id
+-- (keyset), ids and orgs only.
 -- +goose StatementBegin
 CREATE FUNCTION app_timetable_classes(p_from date, p_after uuid, p_limit integer)
 RETURNS TABLE (class_id uuid, org_id uuid)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
-  SELECT c.id, c.org_id FROM classes c
-  JOIN orgs o ON o.id = c.org_id
+  SELECT t.class_id, t.org_id
+  FROM (SELECT DISTINCT s.class_id, s.org_id FROM timetable_slots s
+        WHERE (s.active_to IS NULL OR s.active_to >= p_from)
+          AND s.class_id > coalesce(p_after, '00000000-0000-0000-0000-000000000000'::uuid)) t
+  JOIN classes c ON c.id = t.class_id AND c.org_id = t.org_id
+  JOIN orgs o ON o.id = t.org_id
   JOIN accounts a ON a.id = c.owner_id
-  LEFT JOIN org_memberships m ON m.org_id = c.org_id AND m.professor_id = c.owner_id
-  WHERE c.id > coalesce(p_after, '00000000-0000-0000-0000-000000000000'::uuid)
-    AND c.archived_at IS NULL AND o.archived_at IS NULL AND a.status = 'active' AND m.status = 'active'
-    AND EXISTS (SELECT 1 FROM timetable_slots t WHERE t.class_id = c.id AND t.org_id = c.org_id
-                AND (t.active_to IS NULL OR t.active_to >= p_from))
-  ORDER BY c.id
+  JOIN org_memberships m ON m.org_id = t.org_id AND m.professor_id = c.owner_id
+  WHERE c.archived_at IS NULL AND o.archived_at IS NULL AND a.status = 'active' AND m.status = 'active'
+  ORDER BY t.class_id
   LIMIT least(greatest(p_limit, 0), 1000)
 $$;
 -- +goose StatementEnd

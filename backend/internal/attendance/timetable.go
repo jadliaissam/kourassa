@@ -492,19 +492,21 @@ func skipOccurrence(ctx context.Context, q *dbq.Queries, x dbq.AttendanceSession
 	return q.SkipTimetableOccurrence(ctx, dbq.SkipTimetableOccurrenceParams{SlotID: *x.SlotID, OccursOn: *x.OccursOn, OrgID: x.OrgID, ClassID: x.ClassID})
 }
 
-// GenerateTimetable is the sweeper task attendance.timetable_generate: the
-// planned sessions of every writable class's slots for the next 14 days,
-// each class in its own transaction in its org's scope, the class share-
-// locked and its read-only predicate checked again there. Idempotent: a
-// second run, a concurrent one or a save racing it creates nothing more.
-// It returns the first error after trying every class.
+// GenerateTimetable is the sweeper task attendance.timetable_generate: for
+// every writable class with an active slot, each in its own transaction in
+// its org's scope (the class share-locked and its read-only predicate
+// checked again there, on the clock read then), it prunes the generated
+// sessions never opened that ended more than StaleAfter ago and creates the
+// planned sessions of the next 14 days. Idempotent: a second run, a
+// concurrent one or a save racing it creates nothing more. It returns the
+// first error after trying every class.
 func (s *Service) GenerateTimetable(ctx context.Context) error {
-	now := s.now()
-	// The slots' dates are in their org's zone: a day of slack each way.
-	from := now.UTC().AddDate(0, 0, -1)
+	// The slots' dates are in their org's zone; a slot that ended up to 3
+	// days ago keeps its class listed, so its last sessions are pruned.
+	from := s.now().UTC().AddDate(0, 0, -3)
 	var after *uuid.UUID
 	var first error
-	total := 0
+	created, pruned := 0, 0
 	for {
 		var batch []dbq.TimetableClassesRow
 		if err := db.InTx(ctx, s.pool, db.Scope{ReadOnly: true}, func(tx pgx.Tx) (err error) {
@@ -514,9 +516,12 @@ func (s *Service) GenerateTimetable(ctx context.Context) error {
 			return err
 		}
 		for _, d := range batch {
-			err := db.InTx(ctx, s.pool, db.Scope{OrgID: d.OrgID}, func(tx pgx.Tx) error {
-				n, err := s.generateClass(ctx, tx, d.OrgID, d.ClassID, now)
-				total += n
+			if s.beforeTimetableClass != nil {
+				s.beforeTimetableClass(d.ClassID)
+			}
+			var c, p int
+			err := db.InTx(ctx, s.pool, db.Scope{OrgID: d.OrgID}, func(tx pgx.Tx) (err error) {
+				c, p, err = s.generateClass(ctx, tx, d.OrgID, d.ClassID)
 				return err
 			})
 			if err != nil {
@@ -524,40 +529,59 @@ func (s *Service) GenerateTimetable(ctx context.Context) error {
 				if first == nil {
 					first = err
 				}
+				continue
 			}
+			// Counted once committed.
+			created, pruned = created+c, pruned+p
 		}
 		if len(batch) < timetableBatch {
 			break
 		}
 		after = &batch[len(batch)-1].ClassID
 	}
-	if total > 0 {
-		slog.InfoContext(ctx, "attendance: timetable sessions generated", "count", total)
+	if created+pruned > 0 {
+		slog.InfoContext(ctx, "attendance: timetable sessions", "created", created, "pruned", pruned)
 	}
 	return first
 }
 
-// generateClass generates one class's sessions in tx (its org's scope),
-// unless the class became read-only or went since the batch was read.
-func (s *Service) generateClass(ctx context.Context, tx pgx.Tx, org, class uuid.UUID, now time.Time) (int, error) {
+// StaleAfter: a generated session never opened is pruned this long after
+// its end (M7-T06a review), so stale occurrences do not pile up.
+const StaleAfter = 24 * time.Hour
+
+// pruneBatch bounds one class's prune per run.
+const pruneBatch = 500
+
+// generateClass prunes and generates one class's sessions in tx (its org's
+// scope), unless the class became read-only or went since the batch was
+// read. It reads the clock once the class is locked.
+func (s *Service) generateClass(ctx context.Context, tx pgx.Tx, org, class uuid.UUID) (created, pruned int, err error) {
 	q := dbq.New(tx)
 	cc, err := q.TimetableClassContext(ctx, dbq.TimetableClassContextParams{ID: class, OrgID: org})
 	if errors.Is(err, pgx.ErrNoRows) || (err == nil && cc.ReadOnly) {
-		return 0, nil
+		return 0, 0, nil
 	} else if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
+	now := s.now()
 	loc, err := time.LoadLocation(cc.Timezone)
 	if err != nil {
-		return 0, err
+		return 0, 0, err
+	}
+	gone, err := q.PruneStaleTimetableSessions(ctx, dbq.PruneStaleTimetableSessionsParams{OrgID: org, ClassID: class, Before: now.Add(-StaleAfter), Lim: pruneBatch})
+	if err != nil {
+		return 0, 0, err
 	}
 	slots, err := q.ListTimetableSlots(ctx, dbq.ListTimetableSlotsParams{OrgID: org, ClassID: class})
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	created, err := generate(ctx, q, dbq.Class{ID: class, OrgID: org}, loc, now, slots)
-	if err != nil || len(created) == 0 {
-		return 0, err
+	ids, err := generate(ctx, q, dbq.Class{ID: class, OrgID: org}, loc, now, slots)
+	if err != nil {
+		return 0, 0, err
 	}
-	return len(created), emitTimetable(ctx, tx, class, nil)
+	if len(ids)+len(gone) == 0 {
+		return 0, 0, nil
+	}
+	return len(ids), len(gone), emitTimetable(ctx, tx, class, nil)
 }

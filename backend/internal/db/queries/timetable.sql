@@ -66,6 +66,22 @@ WHERE s.org_id = @org_id AND s.class_id = @class_id AND s.slot_id = @slot_id::uu
   AND NOT EXISTS (SELECT 1 FROM labs l WHERE l.session_id = s.id AND l.org_id = @org_id)
 RETURNING s.id;
 
+-- The sweeper's prune: the class's generated sessions never opened whose
+-- end is more than a day past (no lab, no record), a bounded batch per
+-- run. Sessions planned by hand (slot_id NULL) stay.
+-- name: PruneStaleTimetableSessions :many
+DELETE FROM attendance_sessions s
+WHERE s.id IN (
+  SELECT x.id FROM attendance_sessions x
+  WHERE x.org_id = @org_id AND x.class_id = @class_id AND x.slot_id IS NOT NULL AND x.status = 'planned'
+    AND x.ends_at < @before::timestamptz
+    AND NOT EXISTS (SELECT 1 FROM labs l WHERE l.session_id = x.id AND l.org_id = @org_id)
+    AND NOT EXISTS (SELECT 1 FROM attendance_records r WHERE r.session_id = x.id AND r.org_id = @org_id)
+  ORDER BY x.ends_at
+  LIMIT @lim::integer)
+  AND s.org_id = @org_id AND s.status = 'planned'
+RETURNING s.id;
+
 -- The sweeper's batch: writable classes with an active slot, across orgs
 -- (SECURITY DEFINER, migration 00089).
 -- name: TimetableClasses :many

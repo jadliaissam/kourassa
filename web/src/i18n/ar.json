@@ -2450,6 +2450,7 @@
   "students.emptyHint": "شارك رمز التسجيل أو رمز QR من صفحة النظرة العامة.",
   "students.error.groupExists": "لهذا القسم مجموعة من هذا النوع بهذا الاسم.",
   "students.error.groupHasSessions": "لهذه المجموعة حصص حضور: لا يمكن حذفها.",
+  "students.error.groupHasSlots": "لهذه المجموعة حصص في جدول التوقيت: احذفها أولاً.",
   "students.error.groupName": "الاسم مطلوب، من 1 إلى 50 حرفًا.",
   "students.filter": "تصفية الطلبة",
   "students.groupCreated": "تم إنشاء المجموعة.",

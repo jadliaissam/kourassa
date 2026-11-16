@@ -76,6 +76,9 @@ type Service struct {
 	pub Publisher
 	// files confirms a justification's upload (M1-T21); nil: none accepted.
 	files *files.Service
+	// beforeTimetableClass runs before each class's timetable transaction
+	// (tests: a change between the batch's read and the class's lock).
+	beforeTimetableClass func(class uuid.UUID)
 }
 
 // WithFiles lets students attach a file to a justification (M1-T21).
@@ -208,8 +211,8 @@ func view(ctx context.Context, q *dbq.Queries, x dbq.AttendanceSession) (Session
 }
 
 // list answers GET .../attendance/sessions: the class's open sessions, then
-// its planned ones by date. Closed sessions are listed by the Attendance tab
-// (M1-T18).
+// its planned ones not yet ended, by date. Closed sessions are listed by the
+// Attendance tab (M1-T18).
 func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
 	cid, err := pathID(r, "id")
 	if err != nil {
@@ -221,7 +224,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	if err != nil {
 		return err
 	}
-	rows, err := q.ListCurrentAttendanceSessions(ctx, dbq.ListCurrentAttendanceSessionsParams{OrgID: c.OrgID, ClassID: c.ID})
+	rows, err := q.ListCurrentAttendanceSessions(ctx, dbq.ListCurrentAttendanceSessionsParams{OrgID: c.OrgID, ClassID: c.ID, Now: s.now()})
 	if err != nil {
 		return err
 	}

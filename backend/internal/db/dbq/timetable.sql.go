@@ -293,6 +293,55 @@ func (q *Queries) ListTimetableSlots(ctx context.Context, arg ListTimetableSlots
 	return items, nil
 }
 
+const pruneStaleTimetableSessions = `-- name: PruneStaleTimetableSessions :many
+DELETE FROM attendance_sessions s
+WHERE s.id IN (
+  SELECT x.id FROM attendance_sessions x
+  WHERE x.org_id = $1 AND x.class_id = $2 AND x.slot_id IS NOT NULL AND x.status = 'planned'
+    AND x.ends_at < $3::timestamptz
+    AND NOT EXISTS (SELECT 1 FROM labs l WHERE l.session_id = x.id AND l.org_id = $1)
+    AND NOT EXISTS (SELECT 1 FROM attendance_records r WHERE r.session_id = x.id AND r.org_id = $1)
+  ORDER BY x.ends_at
+  LIMIT $4::integer)
+  AND s.org_id = $1 AND s.status = 'planned'
+RETURNING s.id
+`
+
+type PruneStaleTimetableSessionsParams struct {
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+	Before  time.Time
+	Lim     int32
+}
+
+// The sweeper's prune: the class's generated sessions never opened whose
+// end is more than a day past (no lab, no record), a bounded batch per
+// run. Sessions planned by hand (slot_id NULL) stay.
+func (q *Queries) PruneStaleTimetableSessions(ctx context.Context, arg PruneStaleTimetableSessionsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, pruneStaleTimetableSessions,
+		arg.OrgID,
+		arg.ClassID,
+		arg.Before,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const skipTimetableOccurrence = `-- name: SkipTimetableOccurrence :exec
 INSERT INTO timetable_skips (slot_id, occurs_on, org_id, class_id)
 VALUES ($1, $2, $3, $4)

@@ -53,6 +53,7 @@ function studentsBackend() {
         for (const m of members.filter((x) => b.member_ids.includes(x.id))) m.groups = [...m.groups.filter((x) => x.kind !== g.kind), { id: g.id, kind: g.kind, name: g.name }]
         return json(200, { moved: b.member_ids.length })
       },
+      'DELETE /app/classes/k/groups/td1': () => apiError(409, 'group_has_slots'),
       'POST /app/classes/k/members/*/remove': (_init, url) => {
         const i = members.findIndex((m) => m.id === url.pathname.split('/')[5])
         members.splice(i, 1)
@@ -117,6 +118,16 @@ test('removing a student asks first; a new group with a taken name is refused', 
   fireEvent.click(screen.getByTestId('students-group-save'))
   expect(await screen.findByText('Groupe créé.')).toBeInTheDocument()
   expect(await screen.findByTestId('students-kind-tp')).toHaveTextContent('TD1')
+})
+
+test('deleting a group with timetable slots is refused with the reason', async () => {
+  const { calls } = studentsBackend()
+  renderApp('/workspace/org-a/classes/k?tab=students')
+  fireEvent.click(await screen.findByTestId('students-group-edit-td1'))
+  fireEvent.click(await screen.findByTestId('students-group-delete'))
+  fireEvent.click(within(await screen.findByTestId('students-group-confirm')).getByTestId('students-group-confirm-submit'))
+  expect(await screen.findByText(/créneaux dans l'emploi du temps/)).toBeInTheDocument()
+  expect(calls('DELETE /app/classes/k/groups/td1')).toHaveLength(1)
 })
 
 test('no students yet points to the join code', async () => {

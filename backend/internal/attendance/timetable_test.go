@@ -615,3 +615,121 @@ func TestTimetableAccess(t *testing.T) {
 		t.Errorf("%d slots after the refusals", n)
 	}
 }
+
+// TestTimetablePrune (review): a generated session never opened leaves the
+// current list once it has ended and is deleted by the sweeper a day after
+// its end; one with a lab, one ended 2 h ago and one planned by hand stay.
+func TestTimetablePrune(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	ctx := context.Background()
+	class, _, _ := f.class(t, 0, 0)
+	f.clock.set(time.Date(2026, 11, 16, 7, 0, 0, 0, time.UTC))
+	f.createSlot(t, class, `{"weekday":1,"starts_local":"08:30","minutes":90}`)
+	f.createSlot(t, class, `{"weekday":2,"starts_local":"08:00","minutes":90}`)
+	f.createSlot(t, class, `{"weekday":3,"starts_local":"08:00","minutes":60}`)
+	hand := f.start(t, class, `{"planned_for":"2026-11-16T12:00","minutes":60}`)
+	day := func(on string) uuid.UUID {
+		t.Helper()
+		for _, g := range f.generated(t, class) {
+			if g.OccursOn == on {
+				return g.ID
+			}
+		}
+		t.Fatalf("no session on %s", on)
+		return uuid.Nil
+	}
+	mon16, tue17, wed18 := day("2026-11-16"), day("2026-11-17"), day("2026-11-18")
+	if _, err := f.owner.Exec(ctx, `INSERT INTO labs (id, org_id, class_id, kind, title, session_id) VALUES (gen_random_uuid(), $1, $2, 'live', 'TP', $3)`,
+		w.A.Org.ID, class, tue17); err != nil {
+		t.Fatal(err)
+	}
+	// Wednesday the 18th, 11:00: Monday's ended 49 h ago, Tuesday's 25.5 h
+	// ago (a lab), Wednesday's 2 h ago, the hand-planned one 46 h ago.
+	f.clock.set(time.Date(2026, 11, 18, 11, 0, 0, 0, time.UTC))
+	list := decode[struct{ Sessions []attendance.Session }](t, f.do("GET", sessionsPath(class), "", w.ProfA)).Sessions
+	for _, s := range list {
+		if s.Status == "planned" && !s.EndsAt.After(f.clock.now()) {
+			t.Errorf("an ended planned session in the current list: %+v", s)
+		}
+	}
+	if len(list) != 3 { // the 23rd, 24th and 25th
+		t.Errorf("current list: %d sessions, want 3", len(list))
+	}
+	events := f.events(t, class)
+	f.sweepTimetable(t)
+	exists := func(id uuid.UUID) bool {
+		return f.count(t, `SELECT count(*) FROM attendance_sessions WHERE id = $1`, id) == 1
+	}
+	if exists(mon16) {
+		t.Error("the stale generated session was not pruned")
+	}
+	for name, id := range map[string]uuid.UUID{"with a lab": tue17, "ended 2 h ago": wed18, "planned by hand": hand.ID} {
+		if !exists(id) {
+			t.Errorf("the session %s was pruned", name)
+		}
+	}
+	if n := f.events(t, class) - events; n != 1 {
+		t.Errorf("%d events for the prune, want 1", n)
+	}
+	// Not recreated (it is in the past), and a second run changes nothing.
+	f.sweepTimetable(t)
+	if exists(mon16) || f.count(t, `SELECT count(*) FROM attendance_sessions WHERE class_id = $1 AND occurs_on = '2026-11-16'`, class) != 0 {
+		t.Error("the pruned occurrence came back")
+	}
+	if n := f.events(t, class) - events; n != 1 {
+		t.Errorf("%d events after a run that changed nothing, want 1", n)
+	}
+	if n := f.audits(t, "attendance.session_deleted"); n != 0 {
+		t.Errorf("the prune was audited %d times", n)
+	}
+}
+
+// TestTimetableSweeperRecheck (review): a class archived between the
+// sweeper's batch and its transaction gets nothing.
+func TestTimetableSweeperRecheck(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	class, _, _ := f.class(t, 0, 0)
+	f.clock.set(time.Date(2026, 11, 16, 7, 0, 0, 0, time.UTC))
+	f.createSlot(t, class, `{"weekday":2,"starts_local":"08:00"}`)
+	if _, err := f.owner.Exec(ctx, `DELETE FROM attendance_sessions WHERE class_id = $1`, class); err != nil {
+		t.Fatal(err)
+	}
+	seen := false
+	f.svc.SetBeforeTimetableClass(func(c uuid.UUID) {
+		if c == class {
+			seen = true
+			if _, err := f.owner.Exec(ctx, `UPDATE classes SET archived_at = now() WHERE id = $1`, class); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	defer f.svc.SetBeforeTimetableClass(nil)
+	f.sweepTimetable(t)
+	if !seen {
+		t.Fatal("the class was not in the sweeper's batch")
+	}
+	if n := len(f.generated(t, class)); n != 0 {
+		t.Errorf("%d sessions generated for a class archived after the batch", n)
+	}
+}
+
+// TestTimetableGroupDelete (review): a group with timetable slots is not
+// deleted (409 group_has_slots); once its slot is deleted it is.
+func TestTimetableGroupDelete(t *testing.T) {
+	f := newFixture(t)
+	class, td1, _ := f.class(t, 0, 0)
+	f.clock.set(time.Date(2026, 11, 16, 7, 0, 0, 0, time.UTC))
+	x := f.createSlot(t, class, fmt.Sprintf(`{"group_id":%q,"weekday":1,"starts_local":"08:30"}`, td1))
+	group := "/app/classes/" + class.String() + "/groups/" + td1.String()
+	if rec := f.do("DELETE", group, "", f.world.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "group_has_slots" {
+		t.Errorf("delete a group with a slot: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("DELETE", slotsPath(class)+"/"+x.Slot.ID.String(), "", f.world.ProfA); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete the slot: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("DELETE", group, "", f.world.ProfA); rec.Code != http.StatusNoContent {
+		t.Errorf("delete the group once its slot is gone: %d %s", rec.Code, rec.Body)
+	}
+}
