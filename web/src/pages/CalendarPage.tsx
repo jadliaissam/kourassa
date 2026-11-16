@@ -27,6 +27,7 @@ import { useI18n } from '../i18n/i18n-context'
 import { INTL_EXTENSION, INTL_TAG } from '../i18n/messages'
 import { WithTimeZone } from '../i18n/WithTimeZone'
 import { PageHeader } from '../layouts/PageHeader'
+import { buttonClasses } from '../ui/button-styles'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { cn } from '../ui/cn'
@@ -75,7 +76,17 @@ function Calendar(props: CalendarProps) {
   const { t } = useI18n()
   return (
     <>
-      <PageHeader testId="calendar-header" title={t('nav.calendar')} description={t(`calendar.description.${props.role}`)} />
+      <PageHeader
+        testId="calendar-header"
+        title={t('nav.calendar')}
+        description={t(`calendar.description.${props.role}`)}
+        actions={
+          // The iCal subscription lives on the account page (M7-T05b).
+          <Link data-testid="calendar-subscribe" to="/account" hash="calendar-feed" className={buttonClasses('secondary', 'sm')}>
+            {t('calendar.subscribe')}
+          </Link>
+        }
+      />
       {/* The days are the org's: drawn once its zone is known (rule 13). */}
       <WithTimeZone testId="calendar">{(zone) => <CalendarIn {...props} zone={zone} />}</WithTimeZone>
     </>
