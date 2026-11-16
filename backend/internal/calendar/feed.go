@@ -37,6 +37,10 @@ const (
 	FeedAhead = 90 * 24 * time.Hour
 	// DefaultFeedPerHour is the reads of one feed URL per hour.
 	DefaultFeedPerHour = 60
+	// DefaultFeedPerIPHour is the reads of any feed URL per client IP per
+	// hour: generous (a household or a school's NAT with many calendars
+	// never reaches it), it bounds the token lookups of one client.
+	DefaultFeedPerIPHour = 300
 	// feedCache lets a client (or a calendar app's fetcher) keep the feed
 	// 15 minutes.
 	feedCache = "private, max-age=900"
@@ -52,6 +56,11 @@ type FeedConfig struct {
 	// PerHour bounds the reads of one feed URL per hour
 	// (CALENDAR_FEED_RATE_PER_HOUR); 0 is DefaultFeedPerHour.
 	PerHour int
+	// PerIPHour bounds the reads of /cal/ per client IP per hour, before
+	// any lookup (CALENDAR_FEED_IP_RATE_PER_HOUR); 0 is DefaultFeedPerIPHour.
+	PerIPHour int
+	// TrustProxyHeaders: the client IP from X-Real-IP (behind the web nginx).
+	TrustProxyHeaders bool
 }
 
 // WithFeed sets the feed's configuration.
@@ -59,8 +68,13 @@ func (s *Service) WithFeed(c FeedConfig) *Service {
 	if c.PerHour <= 0 {
 		c.PerHour = DefaultFeedPerHour
 	}
+	if c.PerIPHour <= 0 {
+		c.PerIPHour = DefaultFeedPerIPHour
+	}
 	s.baseURL = strings.TrimRight(c.BaseURL, "/")
 	s.feedLimiter = auth.NewLimiter(c.PerHour, time.Hour)
+	s.feedIPLimiter = auth.NewLimiter(c.PerIPHour, time.Hour)
+	s.trustProxy = c.TrustProxyHeaders
 	return s
 }
 
@@ -205,10 +219,19 @@ func wellFormed(token string) bool {
 }
 
 // feed answers GET /cal/{token}.ics: the account's items over now - 14
-// days to now + 90 days as iCalendar. A malformed or unknown token, or the
-// account no longer active: the same 404. Past the per-token limit: 429.
+// days to now + 90 days as iCalendar. Past the per-IP limit: 429, before
+// anything else. A malformed or unknown token, or the account no longer
+// active: the same 404. Past the per-token limit: 429.
 func (s *Service) feed(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
+	ipKey := "unknown"
+	if ip, ok := auth.ClientIP(r, s.trustProxy); ok {
+		ipKey = auth.LimitKey(ip)
+	}
+	if ok, retry := s.feedIPLimiter.Allow(ipKey); !ok {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(retry.Seconds()))))
+		return httpx.TooManyRequests()
+	}
 	notFound := httpx.NotFound("not_found")
 	token, ok := strings.CutSuffix(r.PathValue("file"), ".ics")
 	if !ok || !wellFormed(token) {

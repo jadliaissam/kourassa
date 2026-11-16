@@ -84,8 +84,8 @@ func TestWriteICS(t *testing.T) {
 		"DTSTAMP:20261116T120000Z\r\n",
 		// In UTC, whatever the item's zone.
 		"DTSTART:20261120T073000Z\r\nDTEND:20261120T093000Z\r\n",
-		// A point: DTEND equal to DTSTART.
-		"DTSTART:20261120T073000Z\r\nDTEND:20261120T073000Z\r\n",
+		// A point: no DTEND (RFC 5545 3.8.2.2: DTEND must be after DTSTART).
+		"DTSTART:20261120T073000Z\r\nSUMMARY:Devoir · Rendu — L3\r\n",
 		`SUMMARY:Quiz · Quiz 1 — L3\, BD\; Groupe A` + "\r\n",
 		`DESCRIPTION:L3\, BD\; Groupe A\nProlongé pour vous` + "\r\n",
 		"URL:https://k.test/home/classes/x\r\n",
@@ -99,6 +99,7 @@ func TestWriteICS(t *testing.T) {
 	if strings.Count(out, "BEGIN:VEVENT") != 2 || strings.Count(out, "END:VEVENT") != 2 {
 		t.Errorf("events:\n%s", out)
 	}
+	checkICS(t, out)
 	// The UID is stable: the same item gives the same UID.
 	if again := l.event(Item{Kind: Quiz, ID: id, Title: "renamed"}, ""); again.UID != window.UID {
 		t.Errorf("UID changed: %s %s", again.UID, window.UID)
@@ -110,6 +111,80 @@ func TestWriteICS(t *testing.T) {
 	}
 	if feedLabels("xx").name != l.name {
 		t.Error("unknown locale is not French")
+	}
+}
+
+// checkICS checks a calendar's structure: CRLF line ends only, every
+// physical line at most 75 octets, BEGIN/END balanced and nested, and in
+// every VEVENT a DTSTART, and a DTEND (when there is one) after it.
+func checkICS(t *testing.T, out string) {
+	t.Helper()
+	if !strings.HasSuffix(out, "\r\n") || strings.Contains(strings.ReplaceAll(out, "\r\n", ""), "\n") || strings.Contains(strings.ReplaceAll(out, "\r\n", ""), "\r") {
+		t.Fatalf("not CRLF throughout:\n%q", out)
+	}
+	for i, l := range strings.Split(strings.TrimSuffix(out, "\r\n"), "\r\n") {
+		if len(l) > 75 {
+			t.Errorf("physical line %d is %d octets", i, len(l))
+		}
+	}
+	// Content lines, unfolded.
+	lines := strings.Split(strings.TrimSuffix(strings.ReplaceAll(out, "\r\n ", ""), "\r\n"), "\r\n")
+	var stack []string
+	var start, end string
+	for _, l := range lines {
+		name, value, _ := strings.Cut(l, ":")
+		switch name {
+		case "BEGIN":
+			stack = append(stack, value)
+			if value == "VEVENT" {
+				start, end = "", ""
+			}
+		case "END":
+			if len(stack) == 0 || stack[len(stack)-1] != value {
+				t.Fatalf("END:%s does not close %v", value, stack)
+			}
+			stack = stack[:len(stack)-1]
+			if value == "VEVENT" {
+				if start == "" {
+					t.Error("a VEVENT has no DTSTART")
+				}
+				// Same-format UTC stamps compare as strings.
+				if end != "" && end <= start {
+					t.Errorf("DTEND %s is not after DTSTART %s", end, start)
+				}
+			}
+		case "DTSTART":
+			start = value
+		case "DTEND":
+			end = value
+		}
+	}
+	if len(stack) != 0 {
+		t.Errorf("unclosed %v", stack)
+	}
+	if lines[0] != "BEGIN:VCALENDAR" || lines[len(lines)-1] != "END:VCALENDAR" {
+		t.Errorf("not one VCALENDAR: %q ... %q", lines[0], lines[len(lines)-1])
+	}
+}
+
+// A window, a point, an end before its start (written as a point) and a
+// long Arabic title: the structure holds.
+func TestICSStructure(t *testing.T) {
+	start := time.Date(2026, 11, 20, 8, 0, 0, 0, time.UTC)
+	end, before := start.Add(time.Hour), start.Add(-time.Hour)
+	l := feedLabels("ar")
+	var b strings.Builder
+	evs := []Event{
+		l.event(Item{Kind: Quiz, ID: uuid.New(), ClassTitle: strings.Repeat("قسم، ", 30), Title: "اختبار", Start: start, End: &end}, "https://k.test/x"),
+		l.event(Item{Kind: Assignment, ID: uuid.New(), ClassTitle: "L3", Title: "Rendu", Start: start}, ""),
+		l.event(Item{Kind: Lab, ID: uuid.New(), ClassTitle: "L3", Title: "TP", Start: start, End: &before}, ""),
+	}
+	if err := WriteICS(&b, l.name, start, evs); err != nil {
+		t.Fatal(err)
+	}
+	checkICS(t, b.String())
+	if n := strings.Count(b.String(), "DTEND:"); n != 1 {
+		t.Errorf("%d DTEND lines, want 1 (the window only)", n)
 	}
 }
 

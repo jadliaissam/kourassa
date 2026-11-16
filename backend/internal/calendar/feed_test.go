@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
@@ -300,5 +301,65 @@ func TestFeedRateLimit(t *testing.T) {
 	}
 	if rec := authztest.Request(mux, "GET", theirs, "", nil); rec.Code != http.StatusOK {
 		t.Errorf("another feed: %d", rec.Code)
+	}
+}
+
+// TestFeedIPLimit (review): past the per-IP limit /cal/ answers 429 before
+// any token lookup (the service's pool is closed by then, so a lookup would
+// be a 500); another client IP is not affected.
+func TestFeedIPLimit(t *testing.T) {
+	owner, api := testdb.NewAPI(t)
+	authn := auth.New(config.Default(), api)
+	w := authztest.NewWorld(t, authn, owner)
+	// A pool of its own, closed once the limit is reached.
+	pool, err := pgxpool.NewWithConfig(context.Background(), api.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	calendar.New(pool).WithFeed(calendar.FeedConfig{BaseURL: "https://kourassa.test", PerIPHour: 3, TrustProxyHeaders: true}).Routes(authz.NewRegistry(mux, authn))
+	feed := path(t, decodeFeed(t, authztest.Request(mux, "POST", feedPath, "", w.ProfA)).URL) // not a /cal/ read
+	unknown := "/cal/" + strings.Repeat("A", 43) + ".ics"
+	ip := func(a string) []string { return []string{"X-Real-IP", a} }
+	if rec := authztest.Request(mux, "GET", feed, "", nil, ip("198.51.100.7")...); rec.Code != http.StatusOK {
+		t.Fatalf("read 1: %d", rec.Code)
+	}
+	for i := 2; i <= 3; i++ {
+		if rec := authztest.Request(mux, "GET", unknown, "", nil, ip("198.51.100.7")...); rec.Code != http.StatusNotFound {
+			t.Fatalf("read %d: %d", i, rec.Code)
+		}
+	}
+	pool.Close()
+	for _, p := range []string{feed, unknown, "/cal/abc.ics"} {
+		rec := authztest.Request(mux, "GET", p, "", nil, ip("198.51.100.7")...)
+		if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") == "" {
+			t.Errorf("%s past the IP limit: %d %s", p, rec.Code, rec.Body)
+		}
+	}
+	// Another client: its own budget (a malformed token needs no lookup).
+	if rec := authztest.Request(mux, "GET", "/cal/abc.ics", "", nil, ip("198.51.100.8")...); rec.Code != http.StatusNotFound {
+		t.Errorf("another IP: %d", rec.Code)
+	}
+}
+
+// TestFeedPendingDeletion (review): a student who asked for deletion
+// (pending_deletion, before the purge) gets the same 404 as an unknown token.
+func TestFeedPendingDeletion(t *testing.T) {
+	owner, api := testdb.NewAPI(t)
+	authn := auth.New(config.Default(), api)
+	mux := http.NewServeMux()
+	calendar.New(api).WithFeed(calendar.FeedConfig{BaseURL: "https://kourassa.test"}).Routes(authz.NewRegistry(mux, authn))
+	w := authztest.NewWorld(t, authn, owner)
+	feed := path(t, decodeFeed(t, authztest.Request(mux, "POST", feedPath, "", w.StudentAC)).URL)
+	if rec := authztest.Request(mux, "GET", feed, "", nil); rec.Code != http.StatusOK {
+		t.Fatalf("before: %d", rec.Code)
+	}
+	unknown := authztest.Request(mux, "GET", "/cal/"+strings.Repeat("A", 43)+".ics", "", nil)
+	if _, err := owner.Exec(context.Background(), `UPDATE accounts SET status = 'pending_deletion', deletion_requested_at = now() WHERE id = $1`, w.StudentA.ID); err != nil {
+		t.Fatal(err)
+	}
+	rec := authztest.Request(mux, "GET", feed, "", nil)
+	if rec.Code != http.StatusNotFound || rec.Body.String() != unknown.Body.String() {
+		t.Errorf("pending deletion: %d %s", rec.Code, rec.Body)
 	}
 }

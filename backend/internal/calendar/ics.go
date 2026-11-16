@@ -12,8 +12,8 @@ import (
 )
 
 // Event is one VEVENT. End nil (or not after Start): a point, written with
-// DTEND equal to DTSTART (a zero-length event, which Google and Apple
-// Calendar both show at its time).
+// no DTEND (RFC 5545 3.8.2.2 wants DTEND after DTSTART; a DATE-TIME start
+// alone is an event at that instant, which Google and Apple Calendar show).
 type Event struct {
 	UID         string
 	Summary     string
@@ -96,11 +96,9 @@ func WriteICS(out io.Writer, name string, stamp time.Time, events []Event) error
 		line("UID:" + icsText(e.UID))
 		line("DTSTAMP:" + dtstamp)
 		line("DTSTART:" + icsTime(e.Start))
-		end := e.Start
 		if e.End != nil && e.End.After(e.Start) {
-			end = *e.End
+			line("DTEND:" + icsTime(*e.End))
 		}
-		line("DTEND:" + icsTime(end))
 		line("SUMMARY:" + icsText(e.Summary))
 		if e.Description != "" {
 			line("DESCRIPTION:" + icsText(e.Description))

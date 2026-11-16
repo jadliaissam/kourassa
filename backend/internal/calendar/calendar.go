@@ -95,8 +95,10 @@ type Service struct {
 	pool *pgxpool.Pool
 	now  func() time.Time
 	// The iCal feed (M7-T05b, feed.go).
-	baseURL     string
-	feedLimiter *auth.Limiter
+	baseURL       string
+	feedLimiter   *auth.Limiter // per token
+	feedIPLimiter *auth.Limiter // per client IP, before the lookup
+	trustProxy    bool
 }
 
 // New returns a Service (the feed with no base URL and the default limit
