@@ -121,11 +121,82 @@ Code: `justifications.go`, migration `00029_absence_justifications.sql`, queries
 - **Web:** the student's class page lists their absences and late arrivals with "Justifier" (a file and/or an explanation) or the justification's status and the professor's message. The professor sees the class's **pending** justifications above the sessions (Présence tab, "Justificatifs à traiter"). Once decided, a justification leaves the tab and stays on its **session's page** (the live roster page, which a past session's "Ouvrir" opens), with its decision (owner, Round 102). The student's page lists theirs too, with the note and the file, "Accepter" / "Refuser" with an optional message to the student.
 - Tests: `internal/attendance/justifications_test.go` (`TestJustifications`: own records only, absent or late, one pending, empty, too long, a professor refused; approve → excused with the reason, audited, emailed; decide twice; reject with a note, the record kept, a new one after; approve after a correction to present refused; an archived class refused; the impersonated list without the note; the emails; access); `internal/files/justification_test.go` (the readers); `internal/db/rls_test.go`; `web/src/pages/Justifications.test.tsx` (the student with a file and a note; the professor approves with a message).
 
+## Timetable (M7-T06)
+T06a is the server (this section); T06b is the screens (the "Emploi du temps" section of the Présence tab, the generated sessions marked in the list, an e2e journey). Code: `timetable.go`, migration `00089_timetable.sql`, queries `internal/db/queries/timetable.sql`; sweeper task `attendance.timetable_generate` (`cmd/kourassa/background.go`). Plan: `docs/plans/M7.md` decision 9 and the controller decisions of M7-T06.
+
+### Data
+- `timetable_slots(id, org_id, class_id, group_id, weekday, starts_local, minutes, room, active_from, active_to, created_at, updated_at)`:
+  - `weekday` is ISO (1 Monday … 7 Sunday); `starts_local` a wall-clock `time` (whole minutes) in the org's zone; `minutes` 10–480 like a session; `room` text ≤ 60 characters (`''` = none).
+  - `active_from` a date; `active_to` NULL (open-ended) or ≥ `active_from` (CHECK).
+  - `group_id` NULL (the whole class) or a group of the class (composite FK `(group_id, class_id, org_id)`, `ON DELETE CASCADE`); the class by `(class_id, org_id)`, `ON DELETE CASCADE`; `UNIQUE (id, class_id, org_id)` for the sessions' and skips' FKs.
+- `timetable_skips(slot_id, occurs_on, org_id, class_id, created_at)`, key `(slot_id, occurs_on)`, FK `(slot_id, class_id, org_id)` `ON DELETE CASCADE`: an occurrence the professor took out of the generation.
+- `attendance_sessions` gains `slot_id` (NULL: created by hand, or its slot was deleted) and `occurs_on` (the occurrence's date in the org's zone; kept after the slot goes, as a record), `UNIQUE (slot_id, occurs_on)`, CHECK `slot_id IS NULL OR occurs_on IS NOT NULL`, FK `(slot_id, class_id, org_id)` → `timetable_slots` `ON DELETE SET NULL (slot_id)`. They are written only at the insert (no `UPDATE` grant).
+- Org RLS on both tables. `kourassa_app`: slots `SELECT, INSERT, DELETE` and column `UPDATE` (not `org_id`, `class_id`); skips `SELECT, INSERT` (never deleted by the app; they go with their slot).
+- **Touched** session (never deleted nor moved by the timetable): no longer planned (open, closed), started (`planned_for` ≤ now), edited by hand or deleted (a skip), or a live lab belongs to it. "Edited by hand" needs no column: the skip is the marker.
+
+### API (Professor, the class's owner, active org)
+| Route | Behaviour |
+|---|---|
+| `GET /app/classes/{id}/timetable/slots` | `{slots, timezone}`: by weekday and start (≤ 50); `timezone` is the org's (for the screens to name). Each slot: `{id, group_id, weekday, starts_local "HH:MM", minutes, room, active_from "YYYY-MM-DD", active_to}`. Reads also on a read-only class and under impersonation. |
+| `POST /app/classes/{id}/timetable/slots` `{weekday, starts_local, minutes?, group_id?, room?, active_from?, active_to?}` | `201 {slot, created}`: `minutes` defaults to the class's `default_session_minutes`, `active_from` to today in the org's zone. The slot's sessions of the window are generated in the same transaction (`created` counts them). At most 50 slots per class (`409 too_many_slots`). |
+| `PUT …/timetable/slots/{slotId}` (same fields, each optional) | `200 {slot, created, removed}`: an absent field keeps its value, `group_id: null` is the whole class, `active_to: null` open-ended. A change of the schedule (weekday, start, length, group, active dates) deletes the slot's untouched future planned sessions (`removed`) and generates again (`created`); a room-only change touches no session. An unchanged save writes nothing (no audit, no event). |
+| `DELETE …/timetable/slots/{slotId}` | `204`: its untouched future planned sessions are deleted; its touched, open and closed sessions stay with `slot_id` NULL; its skips go. |
+| `GET /app/classes/{id}/attendance/sessions` | Each session gains `slot_id` and `room` (the slot's, one `LEFT JOIN`; `''` without a slot). A session's own answers (`PUT`, `open`, `close`) carry them too; the past sessions (M1-T18) carry `slot_id` with `room` `''`. |
+
+Validation: `room` is trimmed; ≤ 60 characters, valid UTF-8, no control or format characters (NUL, newline, …); `starts_local` exactly `HH:MM`.
+
+Errors: `400 invalid_weekday`, `invalid_starts_local`, `invalid_minutes`, `invalid_room`, `invalid_group`, `invalid_active_from`, `invalid_active_to` (malformed, or before `active_from`); `409 too_many_slots`, `class_read_only` (every write checks the class's read-only predicate, `docs/specs/classes.md`); `404` another professor's class (the same org's too) or another class's slot. Students and the admin `403`; an impersonation reads and is refused writes (`403 read_only_impersonation`).
+
+Audit (org set, target the class, ids, field names and counts only, never the room): `timetable.slot_created` `{slot, group, sessions_created}`, `timetable.slot_updated` `{slot, fields, sessions_removed, sessions_created}`, `timetable.slot_deleted` `{slot, sessions_removed}`. A deleted or edited generated session is audited as any session (`attendance.session_deleted`, `attendance.session_updated`). The sweeper's generation is not audited (no actor, like the auto-close): `slot_id` records it.
+
+### Generation
+- **Window:** the days from today to today + 13 in the org's zone (`orgs.timezone`, the embedded tzdata). Each slot has an occurrence on each such day of its weekday within `[active_from, active_to]`; it is created only if its start is after now (never in the past, so today's started occurrence is not created).
+- **The session:** an ordinary planned session: `planned_for` = the occurrence's wall-clock start in the org's zone (Go's `time.Date`), `ends_at` = `planned_for` + the slot's minutes (absolute time, like any session), the slot's group, `late_after_minutes` the class's default, `created_by` the class's owner, a new secret, plus `slot_id`/`occurs_on`. It opens only by hand, as before; nothing is notified.
+- **Clock changes:** a wall-clock time that does not exist (a gap) follows `time.Date`'s normalisation: it moves forward by the gap (Casablanca 2026-03-22, 02:30 → 03:30 +01, i.e. 02:30Z); an ambiguous one (an overlap) takes the later offset (Paris 2026-10-25, 02:30 → 02:30 CET, 01:30Z). Casablanca is +00 for good since 2026-09-20.
+- **Idempotent:** one `INSERT … SELECT … ON CONFLICT (slot_id, occurs_on) DO NOTHING`, skips excluded in the statement; bounded (≤ 14 days × 50 slots per class, in fact ≤ 2 occurrences per slot). Running it twice, concurrently, or racing a save creates nothing more.
+- **On save** (create, a schedule change), in the request's transaction, with the class locked for update. A schedule change first deletes the slot's untouched future planned sessions (`planned`, `planned_for` > now, no skip, no lab), then generates: a moved occurrence gets a new session; a touched one stays (and the unique `(slot_id, occurs_on)` keeps a second one out).
+- **Skips:** `DELETE …/sessions/{id}` of a generated planned session, and a `PUT` that changes a generated session, record `timetable_skips(slot_id, occurs_on)` in their transaction: the occurrence is never generated again, nor removed by a slot change. A skip stays with its slot's date: moving a slot's time keeps that day skipped (the holiday stays a holiday).
+- **The sweeper** `attendance.timetable_generate` runs every hour (`attendance.TimetableEvery`; at least daily is required, and hourly adds a new day within the hour and catches up soon after a class is writable again). It reads the classes across orgs through `app_timetable_classes(p_from, p_after, p_limit)` (SECURITY DEFINER; ids and orgs only; writable classes, class and org not archived, owner and membership active, with a slot whose `active_to` is NULL or ≥ `p_from` = yesterday in UTC; keyset by class id, 200 per page, every page per run). Each class is generated in its own transaction in its org's scope, the class share-locked (`TimetableClassContext`, `FOR SHARE`: ordered with an archive, a slot save, a session's delete) and its read-only predicate checked again there. A failure is logged with the class and retried at the next run.
+- **Read-only class:** a save is refused (`409 class_read_only`); the sweeper creates nothing for it, and once it is writable again the next run fills the window.
+
+### Realtime
+Generation, a slot change and a slot delete that create or remove sessions emit one `attendance.session` stored event on `class:{id}` per class and transaction, `{status: "planned", slot?}` (no `session`: several changed), so the sessions list, the calendars and the student's pages refetch (`web/src/attendance/session-event.ts` needs no change). A save or a run that changes no session emits nothing.
+
+### Data rights
+A class's purge removes its timetable: `app_purge_class` (unchanged) deletes the sessions, then the groups (their slots cascade), then the class (the other slots cascade); the skips go with their slots. The timetable holds no student data: a student's deletion and export are unchanged. See `data-rights.md`.
+
+### Tests
+`internal/attendance/timetable_test.go`:
+- `TestTimetableJourney`: two slots → two weeks of planned sessions (the window's last day excluded, then reached the next day); the slot's group, length, late window; the sessions list's `slot_id` and room; one run, then four concurrent runs: nothing more, no event; a deleted generated session not recreated (its skip); a hand-edited one kept through a slot change; an unchanged `PUT` records no skip; a slot moved to another weekday and time moves only the untouched future sessions; a room-only change and an unchanged save (no audit, no event); open and closed sessions untouched by a slot change; a lab keeps its planned session; a slot delete keeps the touched sessions without a slot and removes its skips; audits (counts, fields, no room).
+- `TestTimetableZones`: Honolulu (a UTC Monday that is still Sunday there: the Sunday occurrences, `active_from` the local today, the list's `timezone`); Casablanca's 2026-03-22 clock change (01:30, the missing 02:30, 10:00; the next week at +01; a session across the change ends after its length); Paris's ambiguous 02:30.
+- `TestTimetableBounds`: today's started occurrence and one starting exactly now are not created; `active_from`, `active_to`, a one-day slot, an ended one, a later one; `active_to` moved back and cleared; a read-only class (archived class or org, owner deactivated, membership disabled) gets nothing from the sweeper and refuses writes (`409`), then is filled once writable.
+- `TestTimetableValidation`: every `400` code; 60 characters of room after the trim; update validation; an unknown slot `404`; the 51st slot `409 too_many_slots`.
+- `TestTimetableAccess`: `RunIDOR` (another org's professor, a student, the admin); a same-org professor `404`; students and the admin `403`; another class's slot `404`; impersonation reads, writes `403`.
+- `purge_test.go` (`TestClassPurge`: a group slot, a whole-class slot, their sessions and a skip gone with the class); `internal/db/rls_test.go` (`timetable_slots` in the cross-tenant harness); `internal/server/server_test.go` (the four routes' access).
+
+### Decided (M7-T06a, by the implementer; the controller may overturn)
+- Routes `…/timetable/slots[/{slotId}]` beside `…/attendance/sessions`; `PUT` takes partial bodies like the sessions' `PUT`.
+- The window is today + 13 days (14 calendar days including today) in the org's zone, and only occurrences starting after now.
+- "Edited by hand" is any `PUT` that changes a generated session (planned or open); the skip is the only marker (no new column). A skip survives a change of its slot's time or weekday (it names the slot and the date).
+- A room-only change regenerates nothing; any other schedule change deletes and recreates the untouched future sessions (new ids).
+- A started planned session (`planned_for` ≤ now, not opened) counts as touched: it is neither removed nor recreated.
+- The sweeper runs hourly, not once a day (idempotent), and is not audited.
+- A deleted group takes its slots (cascade, like its announcements); in practice its generated sessions already block the group's deletion (`409 group_has_sessions`) until the slot is deleted.
+- `room` refuses every control or format character, not only NUL; `starts_local` is whole minutes.
+- `created_by` of a generated session is the class's owner, also from the sweeper.
+- The audit keeps counts of the sessions created and removed; never the room.
+
+### Open
+- The sessions list stays capped at 100 open and planned sessions: 50 slots fill it with 100 generated ones (plus those planned by hand). The screens (T06b) should not offer more than they can show, or the cap should grow.
+- The admin audit filter has no "timetable" family yet (`web/src/pages/AuditPage.tsx`); T06b may add one.
+- An org's time zone changed by the admin does not move sessions already generated (as for any planned session); the next runs generate new days in the new zone.
+- After a downtime, occurrences whose start has passed are not created (by design: never in the past).
+
 ## Load (M1-T15)
 300 students checking in within 20 s (and within 2 s): no errors, no lost check-ins, p95 confirm 8–18 ms, ~100 MB API RSS, no lock waits, on a laptop. Method, results and what is not covered (the real server): `docs/perf/checkin.md`; run it with `make loadtest-checkin`.
 
 ## Realtime
-- Each start, plan, change, open, close (including the auto-close) and delete emits the stored event `attendance.session` (`{session, status}`; `deleted` for a delete) on the class's `class:` topic, in the same transaction. The web app refetches the class's session list on it (`attendance-api.ts`), so the professor's other screens follow.
+- Each start, plan, change, open, close (including the auto-close) and delete, and each timetable generation or slot change that creates or removes sessions (M7-T06), emits the stored event `attendance.session` (`{session, status}`; `deleted` for a delete) on the class's `class:` topic, in the same transaction. The web app refetches the class's session list on it (`attendance-api.ts`), so the professor's other screens follow.
 
 ## Web
 - Class header: "Démarrer une séance" (disabled on an archived class) opens a dialog: group (the whole class or one group), now or later (date and time in the org's zone), length and late window with the class defaults. After a start or plan, the page goes to the Présence tab (`?tab=attendance`).
