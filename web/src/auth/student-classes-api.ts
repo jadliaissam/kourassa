@@ -3,6 +3,7 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 // Its attendance.session handler reads the class list again (M4-T09b): loaded with the list.
+import { calendarKey } from '../app/calendar-api'
 import '../attendance/session-event'
 import { events } from '../realtime/registry'
 
@@ -100,5 +101,7 @@ const offExtension = events.on('lab.extension', (event, queryClient) => {
   void queryClient.invalidateQueries({ queryKey: e?.class_id && e.lab_id ? ['me', 'lab', e.class_id, e.lab_id] : ['me', 'lab'] })
   void queryClient.invalidateQueries({ queryKey: e?.class_id ? ['me', 'labs', e.class_id] : ['me', 'labs'] })
   void queryClient.invalidateQueries({ queryKey: myClassesKey, exact: true })
+  // The calendar (M7-T05a): the lab's end for this student.
+  void queryClient.invalidateQueries({ queryKey: calendarKey('student') })
 })
 import.meta.hot?.dispose(offExtension)

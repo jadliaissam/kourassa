@@ -17,6 +17,7 @@ import type { InviteFilter } from './admin/invites-api'
 import type { OrgStatus } from './admin/orgs-api'
 import type { ProfessorFilter } from './admin/professors-api'
 import type { QuestionKind } from './workspace/questions-api'
+import { parseMonth } from './app/calendar-api'
 import { RootLayout } from './app/ImpersonationBanner'
 import { AdminHomePage } from './pages/AdminHomePage'
 import { ErrorPage, NotFoundPage } from './pages/ErrorPages'
@@ -209,6 +210,17 @@ const gradesRoute = createRoute({
     account: await requireAccount(context.queryClient, location, ['student']),
   }),
   component: lazyRouteComponent(() => import('./pages/StudentAppPages'), 'GradesPage'),
+})
+
+// The calendar (M7-T05a): ?month=YYYY-MM (none: this month in the org's zone).
+const studentCalendarRoute = createRoute({
+  getParentRoute: () => rootRoute,
+  path: '/home/calendar',
+  validateSearch: (search: Record<string, unknown>): { month?: string } => ({ month: parseMonth(search.month) }),
+  beforeLoad: async ({ context, location }) => ({
+    account: await requireAccount(context.queryClient, location, ['student']),
+  }),
+  component: lazyRouteComponent(() => import('./pages/CalendarPage'), 'StudentCalendarPage'),
 })
 
 const studentClassRoute = createRoute({
@@ -474,6 +486,14 @@ const workspaceSheetRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/SignInSheetPage'), 'SignInSheetPage'),
 })
 
+// The professor's calendar (M7-T05a), as the student's.
+const workspaceCalendarRoute = createRoute({
+  getParentRoute: () => workspaceOrgRoute,
+  path: 'calendar',
+  validateSearch: (search: Record<string, unknown>): { month?: string } => ({ month: parseMonth(search.month) }),
+  component: lazyRouteComponent(() => import('./pages/CalendarPage'), 'ProfessorCalendarPage'),
+})
+
 const workspaceCoursesRoute = createRoute({
   getParentRoute: () => workspaceOrgRoute,
   path: 'courses',
@@ -587,6 +607,7 @@ const routeTree = rootRoute.addChildren([
   ]),
   homeRoute,
   gradesRoute,
+  studentCalendarRoute,
   studentClassRoute,
   studentLabRoute,
   studentItemRoute,
@@ -615,6 +636,7 @@ const routeTree = rootRoute.addChildren([
       workspaceLiveRoute,
       workspaceSheetRoute,
       workspaceStudentRoute,
+      workspaceCalendarRoute,
       workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute, workspaceCourseItemRoute, workspaceQuestionNewRoute, workspaceQuestionRoute]),
       workspaceRubricsRoute.addChildren([workspaceRubricsListRoute, workspaceRubricNewRoute, workspaceRubricRoute]),
     ]),

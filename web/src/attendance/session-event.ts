@@ -2,6 +2,7 @@
 // the professor's sessions list, the projector and the student's class page
 // (M1-T13). The registry takes one handler per event type, so it lives here,
 // imported by both sides.
+import { calendarKey } from '../app/calendar-api'
 import { events } from '../realtime/registry'
 
 export const attendanceKeys = {
@@ -30,6 +31,9 @@ const off = events.on('attendance.session', (event, queryClient) => {
     void queryClient.invalidateQueries({ queryKey: ['me', 'labs', classId] })
     void queryClient.invalidateQueries({ queryKey: ['classes', 'labs', classId] })
     void queryClient.invalidateQueries({ queryKey: ['classes', 'lab', classId] })
+    // The calendars (M7-T05a): a session planned, moved, opened or closed.
+    void queryClient.invalidateQueries({ queryKey: calendarKey('student') })
+    void queryClient.invalidateQueries({ queryKey: calendarKey('professor') })
   }
   const sessionId = (event.data as { session?: string } | undefined)?.session
   if (sessionId) {

@@ -64,7 +64,7 @@ test('the classes home: cards with group and status open the class page; the tab
     within(bar)
       .getAllByRole('link')
       .map((a) => a.getAttribute('href')),
-  ).toEqual(['/home', '/home/grades', '/account'])
+  ).toEqual(['/home', '/home/grades', '/home/calendar', '/account'])
   expect(screen.getByTestId('home-shell-tabbar-item-classes')).toHaveAttribute('aria-current', 'page')
   expect(screen.getByTestId('home-shell-sidebar-nav-item-grades')).toBeInTheDocument()
   expect(screen.queryByTestId('home-shell-menu')).not.toBeInTheDocument()
