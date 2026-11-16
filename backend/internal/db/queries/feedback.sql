@@ -11,7 +11,7 @@ RETURNING *;
 -- leaves the handled ones out.
 -- name: ListFeedback :many
 -- scope-exempt: the platform admin's cross-org read (policy feedback_admin_read); the route is Platform only
-SELECT f.*, o.name AS org_name, a.display_name AS author_name, a.email AS author_email
+SELECT f.*, o.name AS org_name, a.display_name AS author_name, a.email AS author_email, o.timezone AS org_timezone
 FROM feedback f
 JOIN orgs o ON o.id = f.org_id
 JOIN accounts a ON a.id = f.account_id

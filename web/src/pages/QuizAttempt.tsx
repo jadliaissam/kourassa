@@ -59,6 +59,7 @@ export function QuizAttemptPage() {
       ) : attempt.data.questions.length === 0 ? (
         <PageHeader testId="attempt-missing" title={t('take.missing')} description={t('take.missingHint')} />
       ) : (
+        // In the account's zone (M7-T09): a student account belongs to one org, the class's.
         <AttemptScreen key={attempt.data.id} attempt={attempt.data} receivedAt={attempt.dataUpdatedAt} />
       )}
     </StudentShell>

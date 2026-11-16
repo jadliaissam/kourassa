@@ -36,7 +36,15 @@ describe('the org time zone, not the browser one', () => {
 
   test('the default is Africa/Casablanca', () => {
     expect(DEFAULT_TIME_ZONE).toBe('Africa/Casablanca')
-    expect(createFormatters('fr').timeZone).toBe('Africa/Casablanca')
+    expect(createFormatters('fr', DEFAULT_TIME_ZONE).timeZone).toBe('Africa/Casablanca')
+  })
+
+  test('no zone yet (null): every instant is a placeholder, a bare calendar date still reads', () => {
+    const f = createFormatters('fr', null)
+    expect(f.timeZone).toBeNull()
+    for (const s of [f.time(instant), f.date(instant), f.dateTime(instant), f.dayMonth(instant), f.relative(instant)]) expect(s).toBe(PLACEHOLDER)
+    expect(f.date('2026-10-30', 'long')).toBe('30 octobre 2026')
+    expect(f.number(3)).toBe('3')
   })
 })
 
@@ -128,7 +136,7 @@ describe('bare calendar dates (no time, no zone)', () => {
   })
 
   test('have no time of day', () => {
-    expect(createFormatters('fr').time('2026-10-30')).toBe(PLACEHOLDER)
+    expect(createFormatters('fr', DEFAULT_TIME_ZONE).time('2026-10-30')).toBe(PLACEHOLDER)
   })
 
   test('relative counts calendar days against the org-zone today', () => {
@@ -222,10 +230,18 @@ describe('time zone provider and useFormat', () => {
       )
     }
 
-  test('default org zone is Africa/Casablanca', () => {
-    const { result } = renderHook(() => useFormat(), { wrapper: wrapper() })
+  test('outside any provider (signed-out pages): Africa/Casablanca', () => {
+    const { result } = renderHook(() => useFormat(), {
+      wrapper: ({ children }: { children: ReactNode }) => <I18nProvider initialLocale="fr">{children}</I18nProvider>,
+    })
     expect(result.current.timeZone).toBe('Africa/Casablanca')
     expect(result.current.time('2026-02-15T02:00:00Z')).toBe('02:00')
+  })
+
+  test('a provider with no zone yet (M7-T09): no zone, instants wait, never the default', () => {
+    const { result } = renderHook(() => useFormat(), { wrapper: wrapper() })
+    expect(result.current.timeZone).toBeNull()
+    expect(result.current.time('2026-02-15T02:00:00Z')).toBe(PLACEHOLDER)
   })
 
   test('an org zone from the provider is used', () => {
@@ -233,9 +249,9 @@ describe('time zone provider and useFormat', () => {
     expect(result.current.time('2026-10-30T13:05:00Z')).toBe('22:05')
   })
 
-  test('an unknown zone falls back to the default', () => {
+  test('an unknown zone is no zone: no fallback to the default', () => {
     const { result } = renderHook(() => useTimeZone(), { wrapper: wrapper('Mars/Olympus') })
-    expect(result.current).toBe('Africa/Casablanca')
+    expect(result.current).toBeNull()
     expect(isValidTimeZone('Mars/Olympus')).toBe(false)
     expect(isValidTimeZone('Europe/Paris')).toBe(true)
   })
@@ -259,7 +275,7 @@ describe('time zone provider and useFormat', () => {
 
 test('dayMonth: day and month only, in both languages (never a cut short date)', () => {
   const at = '2026-11-15T09:00:00Z'
-  expect(createFormatters('fr').dayMonth(at)).toBe('15/11')
-  const ar = createFormatters('ar').dayMonth(at)
+  expect(createFormatters('fr', DEFAULT_TIME_ZONE).dayMonth(at)).toBe('15/11')
+  const ar = createFormatters('ar', DEFAULT_TIME_ZONE).dayMonth(at)
   expect(ar.replace(/[^\d/]/g, '')).toBe('15/11')
 })

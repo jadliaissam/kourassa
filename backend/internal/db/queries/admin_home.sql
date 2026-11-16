@@ -21,7 +21,7 @@ SELECT
 -- first (they need a resend), then pending, newest first in each.
 -- name: AdminHomeOpenInvites :many
 -- scope-exempt: the platform admin lists across orgs (invites admin read)
-SELECT i.id, i.org_id, o.name AS org_name, i.email, i.expires_at, i.created_at
+SELECT i.id, i.org_id, o.name AS org_name, i.email, i.expires_at, i.created_at, o.timezone AS org_timezone
 FROM invites i
 JOIN orgs o ON o.id = i.org_id
 WHERE i.accepted_at IS NULL AND i.revoked_at IS NULL AND o.archived_at IS NULL

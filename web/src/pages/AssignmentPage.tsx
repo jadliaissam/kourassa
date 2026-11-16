@@ -12,7 +12,8 @@ import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
 import { formatBytes } from '../i18n/format'
-import { useFormat, useTimeZone } from '../i18n/time-zone'
+import { useFormat } from '../i18n/time-zone'
+import { WithTimeZone } from '../i18n/WithTimeZone'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -127,10 +128,14 @@ function ShowRubric({ classId, a, readOnly }: { classId: string; a: Assignment; 
   )
 }
 
-function Editor({ orgId, classId, a, readOnly }: { orgId: string; classId: string; a: Assignment; readOnly: boolean }) {
+function Editor(props: { orgId: string; classId: string; a: Assignment; readOnly: boolean }) {
+  // The dates are the org's wall clock: the form waits for its zone (M7-T09).
+  return <WithTimeZone testId="assignment-editor">{(tz) => <EditorForm {...props} tz={tz} />}</WithTimeZone>
+}
+
+function EditorForm({ orgId, classId, a, readOnly, tz }: { orgId: string; classId: string; a: Assignment; readOnly: boolean; tz: string }) {
   const { t } = useI18n()
   const fmt = useFormat()
-  const tz = useTimeZone()
   const qc = useQueryClient()
   const toast = useToast()
   const navigate = useNavigate()
@@ -169,8 +174,8 @@ function Editor({ orgId, classId, a, readOnly }: { orgId: string; classId: strin
           options={[...(grading.data?.categories ?? []).map((c) => ({ value: c.id, label: c.name })), { value: '', label: t('labs.grade.noCategory') }]}
           onChange={(e) => set({ category: e.target.value })}
         />
-        <Input testId="assignment-opens" type="datetime-local" label={t('assignments.opens')} hint={t('assignments.opensHint')} value={form.opens} disabled={readOnly} onChange={(e) => set({ opens: e.target.value })} />
-        <Input testId="assignment-closes" type="datetime-local" label={t('assignments.due')} value={form.closes} disabled={readOnly} onChange={(e) => set({ closes: e.target.value })} />
+        <Input testId="assignment-opens" type="datetime-local" label={t('assignments.opens', { zone: tz })} hint={t('assignments.opensHint')} value={form.opens} disabled={readOnly} onChange={(e) => set({ opens: e.target.value })} />
+        <Input testId="assignment-closes" type="datetime-local" label={t('assignments.due', { zone: tz })} value={form.closes} disabled={readOnly} onChange={(e) => set({ closes: e.target.value })} />
       </div>
       {readOnly ? (
         a.body_md !== '' && (
@@ -328,9 +333,12 @@ function ExtensionControl({ id, row, now, closesAt, onExtend }: { id: string; ro
  * wall clock, after the due date. Only that student submits until then;
  * their empty cell of the gradebook waits.
  */
-function ExtensionDialog({ classId, a, row, now, onClose }: { classId: string; a: Assignment; row: SubmissionRow; now: number; onClose: () => void }) {
+function ExtensionDialog(props: { classId: string; a: Assignment; row: SubmissionRow; now: number; onClose: () => void }) {
+  return <WithTimeZone testId="assignment-extension">{(tz) => <ExtensionForm {...props} tz={tz} />}</WithTimeZone>
+}
+
+function ExtensionForm({ classId, a, row, now, onClose, tz }: { classId: string; a: Assignment; row: SubmissionRow; now: number; onClose: () => void; tz: string }) {
   const { t } = useI18n()
-  const tz = useTimeZone()
   const qc = useQueryClient()
   // A running extension's date; otherwise a day after the due date, or after now once it has passed
   // (never an inert date on or before the due date, which the server refuses).
@@ -374,7 +382,7 @@ function ExtensionDialog({ classId, a, row, now, onClose }: { classId: string; a
         <p data-testid={`${id}-hint`} className="text-sm text-fg-muted">
           {t('assignments.extension.hint')}
         </p>
-        <Input testId={`${id}-until`} type="datetime-local" label={t('assignments.extension.field')} hint={t('assignments.extension.fieldHint')} value={until} onChange={(e) => setUntil(e.target.value)} />
+        <Input testId={`${id}-until`} type="datetime-local" label={t('assignments.extension.field', { zone: tz })} hint={t('assignments.extension.fieldHint')} value={until} onChange={(e) => setUntil(e.target.value)} />
         {save.isError && <FormError testId={`${id}-error`} message={t(errorMessageKey(save.error, ASSIGNMENT_ERRORS))} />}
       </form>
     </Modal>

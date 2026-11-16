@@ -110,7 +110,7 @@ test('patchMark sets one cell and keeps the others', () => {
 })
 
 const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amina@etu.test', display_name: 'Amina', active_org_id: 'org-a', email_verified: true }
-const MEMBER = { member_id: 'm1', class_id: 'k1', title: 'L3 Info', professor_name: 'Nadia Prof', status: 'active', joined_at: '', groups: [], read_only: false }
+const MEMBER = { member_id: 'm1', class_id: 'k1', title: 'L3 Info', professor_name: 'Nadia Prof', status: 'active', joined_at: '', groups: [], read_only: false, timezone: 'Africa/Casablanca' }
 const answer = (rev: number, feedback: LabFeedback | null) => ({ id: 'sub1', rev, text_md: `réponse ${rev}`, files: [], updated_at: NOW, feedback })
 const myLab = (a: ReturnType<typeof answer>): MyLab => ({
   id: 'l1', kind: 'normal', present: null, title: 'TP Index', body_md: '', state: 'open', opens_at: null, closes_at: null, files: [],

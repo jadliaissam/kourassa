@@ -681,3 +681,42 @@ func TestJoinDecisionClassSwitch(t *testing.T) {
 		t.Errorf("Chadi's bell: %d", n)
 	}
 }
+
+// TestMyClassTimeZone (M7-T09): each of a student's classes carries its
+// org's time zone (the web reads the class's dates in it), in the join's
+// answer, the list and the class page; a student of another org gets that
+// org's zone.
+func TestMyClassTimeZone(t *testing.T) {
+	f, svc := joinFixture(t)
+	w := f.world
+	ctx := context.Background()
+	for org, zone := range map[uuid.UUID]string{w.A.Org.ID: "Pacific/Honolulu", w.B.Org.ID: "Asia/Tokyo"} {
+		if _, err := f.owner.Exec(ctx, `UPDATE orgs SET timezone = $2 WHERE id = $1`, org, zone); err != nil {
+			t.Fatal(err)
+		}
+	}
+	auto := `,"join_auto_approve":true`
+	ca := f.create(t, w.ProfA, body("L3", f.course(t, w.ProfA, "Algo"), f.semA, auto))
+	cb := f.create(t, w.ProfB, body("M1", f.course(t, w.ProfB, "Réseaux"), f.semB, auto))
+	for _, tc := range []struct {
+		org  uuid.UUID
+		cls  classes.View
+		zone string
+	}{{w.A.Org.ID, ca, "Pacific/Honolulu"}, {w.B.Org.ID, cb, "Asia/Tokyo"}} {
+		st, _ := f.verifiedStudent(t, svc, tc.org, true)
+		if got := decode[joined](t, f.joinReq(st, tc.cls.JoinCode)).Class; got.Timezone != tc.zone {
+			t.Errorf("join answer: %q, want %q", got.Timezone, tc.zone)
+		}
+		// A second join gives the membership back unchanged, with its zone.
+		if got := decode[joined](t, f.joinReq(st, tc.cls.JoinCode)).Class; got.Timezone != tc.zone {
+			t.Errorf("join again: %q, want %q", got.Timezone, tc.zone)
+		}
+		mine := decode[struct{ Classes []classes.MyClass }](t, f.do("GET", "/app/me/classes", "", st)).Classes
+		if len(mine) != 1 || mine[0].Timezone != tc.zone {
+			t.Errorf("list: %+v, want %q", mine, tc.zone)
+		}
+		if got := decode[joined](t, f.do("GET", "/app/me/classes/"+tc.cls.ID.String(), "", st)).Class; got.Timezone != tc.zone {
+			t.Errorf("class page: %q, want %q", got.Timezone, tc.zone)
+		}
+	}
+}

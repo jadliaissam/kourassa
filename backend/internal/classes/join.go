@@ -52,6 +52,9 @@ type MyClass struct {
 	// badge. ClosesAt: when that ends for them (null: when the professor
 	// closes it).
 	OpenLabs []OpenLab `json:"open_labs"`
+	// Timezone is the IANA zone of the class's org (M7-T09): the web reads
+	// and writes the class's dates in it.
+	Timezone string `json:"timezone"`
 }
 
 // OpenLab is a lab in progress for the student.
@@ -123,7 +126,7 @@ func (s *Service) join(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	switch {
 	case c.MemberStatus == "active" || (c.MemberStatus == "pending" && status == "pending"):
 		return httpx.JSON(w, http.StatusOK, map[string]MyClass{"class": {OpenQuizzes: []OpenQuiz{}, OpenLabs: []OpenLab{}, MemberID: *c.MemberID, ClassID: c.ID, Title: c.Title,
-			ProfessorName: c.ProfessorName, Status: c.MemberStatus, JoinedAt: *c.MemberJoinedAt, Groups: []MemberGroup{}}})
+			ProfessorName: c.ProfessorName, Status: c.MemberStatus, JoinedAt: *c.MemberJoinedAt, Groups: []MemberGroup{}, Timezone: c.OrgTimezone}})
 	case c.MemberStatus == "removed":
 		return httpx.Conflict("member_removed", "the professor removed you from this class")
 	case c.MemberStatus == "pending" || c.MemberStatus == "rejected":
@@ -171,7 +174,7 @@ func (s *Service) join(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 		}
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]MyClass{"class": {OpenQuizzes: []OpenQuiz{}, OpenLabs: []OpenLab{}, MemberID: m.ID, ClassID: c.ID, Title: c.Title,
-		ProfessorName: c.ProfessorName, Status: status, JoinedAt: m.JoinedAt, Groups: []MemberGroup{}}})
+		ProfessorName: c.ProfessorName, Status: status, JoinedAt: m.JoinedAt, Groups: []MemberGroup{}, Timezone: c.OrgTimezone}})
 }
 
 // notHere tells a code of another org's class (409 other_org, with its
@@ -260,7 +263,7 @@ func listMine(ctx context.Context, q *dbq.Queries, a auth.Actor, classID *uuid.U
 			return nil, err
 		}
 		out = append(out, MyClass{MemberID: x.MemberID, ClassID: x.ClassID, Title: x.Title, ProfessorName: x.ProfessorName,
-			Status: x.Status, JoinedAt: x.JoinedAt, Groups: groups, OpenQuizzes: open, OpenLabs: labs,
+			Status: x.Status, JoinedAt: x.JoinedAt, Groups: groups, OpenQuizzes: open, OpenLabs: labs, Timezone: x.OrgTimezone,
 			ReadOnly: ReadOnly(dbq.Class{ArchivedAt: x.ClassArchivedAt}, dbq.Org{ArchivedAt: x.OrgArchivedAt}, x.OwnerStatus)})
 	}
 	return out, nil

@@ -6,8 +6,9 @@ import { FormError } from '../admin/period-ui'
 import { auditQuery, type AuditEntry, type AuditFilters } from '../admin/professors-api'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
+import { InZone } from '../i18n/InZone'
 import { zonedDayStart } from '../i18n/format'
-import { useFormat, useTimeZone } from '../i18n/time-zone'
+import { useTimeZone } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
 import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
@@ -47,7 +48,6 @@ function filtersOf(d: Draft, timeZone: string): AuditFilters {
 
 export function AuditPage() {
   const { t } = useI18n()
-  const fmt = useFormat()
   const timeZone = useTimeZone()
   const [draft, setDraft] = useState(EMPTY)
   const [applied, setApplied] = useState<AuditFilters>({})
@@ -59,7 +59,9 @@ export function AuditPage() {
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    setApplied(filtersOf(draft, timeZone))
+    // Days of the chosen org's zone (its rows are shown in it), else the console's (M7-T09).
+    const zone = draft.org ? orgs.find((o) => o.id === draft.org)?.timezone : timeZone
+    if (zone) setApplied(filtersOf(draft, zone))
   }
 
   return (
@@ -111,7 +113,7 @@ export function AuditPage() {
           rowKey={(e) => e.id}
           empty={<EmptyState testId="audit-empty" icon="inbox" title={t('audit.empty')} />}
           columns={[
-            { key: 'at', header: t('audit.col.at'), cell: (e) => <span data-testid={`audit-row-at-${e.id}`} className="whitespace-nowrap tabular-nums">{fmt.dateTime(e.at)}</span> },
+            { key: 'at', header: t('audit.col.at'), cell: (e) => <span data-testid={`audit-row-at-${e.id}`} className="whitespace-nowrap tabular-nums"><InZone timeZone={e.org_id ? e.org_timezone : undefined}>{(f) => f.dateTime(e.at)}</InZone></span> },
             { key: 'action', header: t('audit.col.action'), cell: (e) => <code data-testid={`audit-row-action-${e.id}`} dir="ltr" className="font-mono text-xs">{e.action}</code> },
             { key: 'org', header: t('audit.col.org'), cell: (e) => e.org_name ?? '–' },
             {

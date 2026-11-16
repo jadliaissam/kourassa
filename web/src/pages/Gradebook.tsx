@@ -22,7 +22,8 @@ import { ConfirmModal, FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { zonedDayStart } from '../i18n/format'
 import { useI18n } from '../i18n/i18n-context'
-import { useFormat, useTimeZone } from '../i18n/time-zone'
+import { useFormat } from '../i18n/time-zone'
+import { WithTimeZone } from '../i18n/WithTimeZone'
 import { Button } from '../ui/Button'
 import { buttonClasses } from '../ui/button-styles'
 import { Checkbox } from '../ui/Checkbox'
@@ -1053,21 +1054,21 @@ function PublishForm({ classId, columns, auto, onDone }: { classId: string; colu
 }
 
 /** A manual column's form: a new one, or an existing one with its delete. */
-function ColumnForm({
-  classId,
-  categories,
-  columns,
-  column,
-  onDone,
-}: {
+interface ColumnFormProps {
   classId: string
   categories: BookCategory[]
   columns: BookColumn[]
   column: BookColumn | null
   onDone: () => void
-}) {
+}
+
+function ColumnForm(props: ColumnFormProps) {
+  // The date is a day of the org's calendar: the form waits for its zone (M7-T09).
+  return <WithTimeZone testId="gradebook-column-form">{(tz) => <ColumnFormIn {...props} tz={tz} />}</WithTimeZone>
+}
+
+function ColumnFormIn({ classId, categories, columns, column, onDone, tz }: ColumnFormProps & { tz: string }) {
   const { t } = useI18n()
-  const tz = useTimeZone()
   const qc = useQueryClient()
   const [title, setTitle] = useState(column?.title ?? '')
   const [category, setCategory] = useState(column?.category_id ?? '')
@@ -1150,7 +1151,7 @@ function ColumnForm({
         <Input
           testId="gradebook-column-date"
           type="date"
-          label={t('gradebook.column.date')}
+          label={t('gradebook.column.date', { zone: tz })}
           hint={t('gradebook.column.dateHint')}
           value={day}
           error={tried && closes === undefined ? t('gradebook.error.date') : undefined}

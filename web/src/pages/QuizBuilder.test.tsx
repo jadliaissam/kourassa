@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { Account } from '../auth/session'
-import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
+import { PROFESSOR, apiError, fakeApi, inZone, json, wallToInstant } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import type { Quiz, QuizSettings } from '../workspace/quizzes-api'
@@ -22,12 +22,13 @@ const BANK = [
   { id: 'qd', kind: 'essay', excerpt: 'Discutez la stabilité.', points: 4, tags: ['Essais'], updated_at: '' },
 ]
 
-function backend() {
+function backend(zone = '') {
   let quiz: Quiz | null = null
   const summary = (q: Quiz) => ({ id: q.id, title: q.title, state: q.state, category_id: q.category_id, opens_at: q.opens_at, closes_at: q.closes_at,
     time_limit_minutes: q.time_limit_minutes, max_attempts: q.max_attempts, questions: q.items.length, max_points: q.max_points, updated_at: '' })
   // Casablanca, outside Ramadan: UTC+1.
-  const utc = (local: string) => (local ? new Date(`${local}:00+01:00`).toISOString().replace('.000Z', 'Z') : null)
+  // With a zone (M7-T09): the server's reading of the wall clock in it.
+  const utc = (local: string) => (!local ? null : zone ? wallToInstant(local, zone) : new Date(`${local}:00+01:00`).toISOString().replace('.000Z', 'Z'))
   return fakeApi({
     account: PROF,
     routes: {
@@ -260,4 +261,29 @@ test('what students see after the publication (M5-T06): changed in a closed quiz
   refuse = true
   fireEvent.change(screen.getByTestId('quiz-review-settings-mode'), { target: { value: 'score' } })
   expect(await screen.findByTestId('quiz-review-settings-error')).toHaveTextContent('lecture seule')
+})
+
+// M7-T09: an org far from UTC. 09:00 in Honolulu (UTC−10) is 19:00 UTC: the
+// default zone (Casablanca) would show and send 19:00.
+test('a quiz window in a Pacific/Honolulu org: 09:00 stored as 09:00 Honolulu, shown again, sent back unchanged', async () => {
+  const api = inZone(backend('Pacific/Honolulu'), 'Pacific/Honolulu')
+  renderApp('/workspace/org-a/classes/k?tab=quizzes')
+  fireEvent.change(await screen.findByTestId('quizzes-new-title'), { target: { value: 'Quiz HNL' } })
+  fireEvent.click(screen.getByTestId('quizzes-new-submit'))
+  expect(await screen.findByTestId('quiz-opens-label')).toHaveTextContent('Ouverture (Pacific/Honolulu)')
+  expect(screen.getByTestId('quiz-closes-label')).toHaveTextContent('Fermeture (Pacific/Honolulu)')
+  fireEvent.change(screen.getByTestId('quiz-opens'), { target: { value: '2026-12-01T09:00' } })
+  fireEvent.change(screen.getByTestId('quiz-closes'), { target: { value: '2026-12-01T11:00' } })
+  fireEvent.click(screen.getByTestId('quiz-settings-save'))
+  await waitFor(() => expect(api.calls('PUT /app/classes/k/quizzes/z1')).toHaveLength(1))
+  expect(body(api.calls('PUT /app/classes/k/quizzes/z1')[0])).toMatchObject({ opens_at: '2026-12-01T09:00', closes_at: '2026-12-01T11:00' })
+  // Stored as 19:00 UTC: the form reads 09:00 again, nothing left to save.
+  await waitFor(() => expect(screen.getByTestId('quiz-settings-save')).toBeDisabled())
+  expect(screen.getByTestId('quiz-opens')).toHaveValue('2026-12-01T09:00')
+  expect(screen.getByTestId('quiz-closes')).toHaveValue('2026-12-01T11:00')
+  // Another setting changed: the window goes back as the same wall clock.
+  fireEvent.change(screen.getByTestId('quiz-limit'), { target: { value: '30' } })
+  fireEvent.click(screen.getByTestId('quiz-settings-save'))
+  await waitFor(() => expect(api.calls('PUT /app/classes/k/quizzes/z1')).toHaveLength(2))
+  expect(body(api.calls('PUT /app/classes/k/quizzes/z1')[1])).toMatchObject({ opens_at: '2026-12-01T09:00', closes_at: '2026-12-01T11:00', time_limit_minutes: 30 })
 })

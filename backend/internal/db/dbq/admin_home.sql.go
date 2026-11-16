@@ -107,7 +107,7 @@ func (q *Queries) AdminHomeFileTotals(ctx context.Context) (AdminHomeFileTotalsR
 }
 
 const adminHomeOpenInvites = `-- name: AdminHomeOpenInvites :many
-SELECT i.id, i.org_id, o.name AS org_name, i.email, i.expires_at, i.created_at
+SELECT i.id, i.org_id, o.name AS org_name, i.email, i.expires_at, i.created_at, o.timezone AS org_timezone
 FROM invites i
 JOIN orgs o ON o.id = i.org_id
 WHERE i.accepted_at IS NULL AND i.revoked_at IS NULL AND o.archived_at IS NULL
@@ -121,12 +121,13 @@ type AdminHomeOpenInvitesParams struct {
 }
 
 type AdminHomeOpenInvitesRow struct {
-	ID        uuid.UUID
-	OrgID     uuid.UUID
-	OrgName   string
-	Email     string
-	ExpiresAt time.Time
-	CreatedAt time.Time
+	ID          uuid.UUID
+	OrgID       uuid.UUID
+	OrgName     string
+	Email       string
+	ExpiresAt   time.Time
+	CreatedAt   time.Time
+	OrgTimezone string
 }
 
 // Open invites (neither accepted nor revoked) of active orgs: expired ones
@@ -148,6 +149,7 @@ func (q *Queries) AdminHomeOpenInvites(ctx context.Context, arg AdminHomeOpenInv
 			&i.Email,
 			&i.ExpiresAt,
 			&i.CreatedAt,
+			&i.OrgTimezone,
 		); err != nil {
 			return nil, err
 		}

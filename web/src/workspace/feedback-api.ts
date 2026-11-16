@@ -33,6 +33,8 @@ export interface FeedbackItem {
   id: string
   org_id: string
   org_name: string
+  /** The org's IANA zone (M7-T09): the dates are shown in it. */
+  org_timezone: string
   author_id: string
   author_name: string
   author_email: string

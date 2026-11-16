@@ -85,10 +85,13 @@ type Entry struct {
 	TargetType     *string         `json:"target_type"`
 	TargetID       *uuid.UUID      `json:"target_id"`
 	Meta           json.RawMessage `json:"meta"`
+	// OrgTimezone is the row's org IANA zone (M7-T09), null for a row
+	// without an org: the console shows the time in it.
+	OrgTimezone *string `json:"org_timezone"`
 }
 
 // EntryOf converts a row of the admin's audit query.
 func EntryOf(e dbq.ListAuditForAdminRow) Entry {
 	return Entry{e.ID, e.At, e.Action, e.OrgID, e.OrgName, e.ActorID, e.ActorEmail, e.ActorName,
-		e.ImpersonatorID, e.TargetType, e.TargetID, json.RawMessage(e.Meta)}
+		e.ImpersonatorID, e.TargetType, e.TargetID, json.RawMessage(e.Meta), e.OrgTimezone}
 }

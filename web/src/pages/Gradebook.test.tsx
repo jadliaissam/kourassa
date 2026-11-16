@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { Account } from '../auth/session'
-import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
+import { PROFESSOR, apiError, fakeApi, inZone, json } from '../test/fakeApi'
 import { zonedDayStart } from '../i18n/format'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
@@ -618,4 +618,20 @@ test('grades and points as typed', () => {
   expect(['-1', '20,5', '10.125', 'abc', '1e1'].map((s) => entryOf(s, 20))).toEqual([undefined, undefined, undefined, undefined, undefined])
   expect(['20', '0,5', '1000'].map(pointsOf)).toEqual([20, 0.5, 1000])
   expect(['0', '1000,5', '10.125', ''].map(pointsOf)).toEqual([null, null, null, null])
+})
+
+// M7-T09: an org far from UTC. A day of Honolulu's calendar starts at 10:00
+// UTC: the default zone (Casablanca) would send 00:00 UTC.
+test("a column's day in a Pacific/Honolulu org starts at Honolulu's midnight and reads back the same day", async () => {
+  const { sent } = inZone(backend(), 'Pacific/Honolulu')
+  renderApp('/workspace/org-a/classes/k?tab=grades')
+  fireEvent.click(await screen.findByTestId('gradebook-add-column'))
+  expect(await screen.findByTestId('gradebook-column-date-label')).toHaveTextContent('Pacific/Honolulu')
+  fireEvent.change(screen.getByTestId('gradebook-column-title'), { target: { value: 'Oral' } })
+  fireEvent.change(screen.getByTestId('gradebook-column-date'), { target: { value: '2026-12-01' } })
+  fireEvent.click(screen.getByTestId('gradebook-column-save'))
+  expect(await screen.findByTestId('gradebook-col-x2-title')).toHaveTextContent('Oral')
+  expect((sent('POST', /\/columns$/)[0]!.body as { closes_at: string }).closes_at).toBe('2026-12-01T10:00:00.000Z')
+  fireEvent.click(screen.getByTestId('gradebook-col-x2-edit'))
+  expect(await screen.findByTestId('gradebook-column-date')).toHaveValue('2026-12-01')
 })

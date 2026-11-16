@@ -271,7 +271,7 @@ func (s *Service) HandleStartImpersonation(w http.ResponseWriter, r *http.Reques
 		Expires: adminExp, MaxAge: max(int(adminExp.Sub(now).Seconds()), 1),
 		HttpOnly: true, Secure: s.cfg.CookieSecure, SameSite: http.SameSiteStrictMode,
 	})
-	return httpx.JSON(w, http.StatusOK, viewOf(imp))
+	return s.writeAccount(w, r.Context(), http.StatusOK, imp)
 }
 
 // HandleStopImpersonation answers POST /app/auth/impersonation/stop (Self,
@@ -312,7 +312,7 @@ func (s *Service) HandleStopImpersonation(w http.ResponseWriter, r *http.Request
 			return err
 		case admin.AccountID == a.ImpersonatorID && !admin.Impersonating():
 			s.setCookie(w, c.Value, admin.ExpiresAt)
-			return httpx.JSON(w, http.StatusOK, viewOf(admin))
+			return s.writeAccount(w, r.Context(), http.StatusOK, admin)
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)

@@ -163,6 +163,10 @@ func (f fixture) screenshot(t *testing.T, c *http.Cookie, name string, size int)
 func TestSendAndEmail(t *testing.T) {
 	f := newFixture(t, 0)
 	w := f.world
+	// The list carries the org's zone (M7-T09).
+	if _, err := f.owner.Exec(context.Background(), `UPDATE orgs SET timezone = 'Pacific/Honolulu' WHERE id = $1`, w.A.Org.ID); err != nil {
+		t.Fatal(err)
+	}
 	shot := f.screenshot(t, w.ProfA, "ecran.png", 1234)
 	rec := f.do("POST", "/app/feedback", fmt.Sprintf(`{"page":"/workspace/x/classes","app_sha":"abc1234","body":"  Le bouton <b>Démarrer</b> ne répond pas.  ","file_id":%q}`, shot), w.ProfA)
 	if rec.Code != http.StatusCreated {
@@ -183,7 +187,7 @@ func TestSendAndEmail(t *testing.T) {
 	}
 	l := f.list(t, "")
 	if len(l.Feedback) != 1 || l.Feedback[0].ScreenshotURL != "/app/files/"+shot.String() || l.Feedback[0].OrgName != w.A.Org.Name ||
-		l.Feedback[0].AuthorName != w.A.Professor.DisplayName || l.Feedback[0].HandledAt != nil {
+		l.Feedback[0].AuthorName != w.A.Professor.DisplayName || l.Feedback[0].HandledAt != nil || l.Feedback[0].OrgTimezone != "Pacific/Honolulu" {
 		t.Fatalf("list: %+v", l)
 	}
 	// The admin reads the screenshot; another professor does not.

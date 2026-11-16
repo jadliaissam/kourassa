@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { AuditEntry, Professor } from '../admin/professors-api'
-import { DEFAULT_TIME_ZONE, zonedDayStart } from '../i18n/format'
+import { zonedDayStart } from '../i18n/format'
 import { ADMIN, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
@@ -24,8 +24,8 @@ function professorsBackend({ bare = false } = {}) {
         const p = profs.find((p) => p.id === url.pathname.split('/').pop())!
         return json(200, {
           professor: p,
-          orgs: bare ? [] : [{ org_id: 'org-a', org_name: 'UH2', org_archived: false, status: 'active', since: '2026-10-01T10:00:00Z' }],
-          invites: bare ? [] : [{ id: 'inv-1', org_id: 'org-b', org_name: 'UM5', expires_at: '2026-11-06T10:00:00Z', expired: false }],
+          orgs: bare ? [] : [{ org_id: 'org-a', org_name: 'UH2', org_archived: false, status: 'active', since: '2026-10-01T10:00:00Z', org_timezone: 'Africa/Casablanca' }],
+          invites: bare ? [] : [{ id: 'inv-1', org_id: 'org-b', org_name: 'UM5', expires_at: '2026-11-06T10:00:00Z', expired: false, org_timezone: 'Africa/Casablanca' }],
         })
       },
       'POST /app/admin/professors/*/deactivate': (_init, url) => {
@@ -120,7 +120,7 @@ test('back/forward resets the search box to the URL', async () => {
 describe('audit log', () => {
   const entry = (id: string, action: string): AuditEntry => ({
     id, at: '2026-10-30T10:00:00Z', action, org_id: 'org-a', org_name: 'UH2', actor_id: 'a1', actor_email: 'admin@x.test',
-    actor_name: 'Admin', impersonator_id: null, target_type: 'org', target_id: 'abcdef12-0000', meta: { fields: ['name'], reason: 'bad_password', by: '0b6f9a2e-1c3d-4e5f-8a9b-0c1d2e3f4a5b' },
+    actor_name: 'Admin', impersonator_id: null, target_type: 'org', target_id: 'abcdef12-0000', meta: { fields: ['name'], reason: 'bad_password', by: '0b6f9a2e-1c3d-4e5f-8a9b-0c1d2e3f4a5b' }, org_timezone: 'Africa/Casablanca',
   })
 
   function auditBackend() {
@@ -128,11 +128,11 @@ describe('audit log', () => {
     fakeApi({
       account: ADMIN,
       routes: {
-        'GET /app/admin/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2' }], next: '' }),
+        'GET /app/admin/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Pacific/Honolulu' }], next: '' }),
         'GET /app/admin/audit': (_init, url) => {
           queries.push(url.searchParams)
           return url.searchParams.get('cursor')
-            ? json(200, { entries: [entry('e2', 'org.created')], next: '' })
+            ? json(200, { entries: [{ ...entry('e2', 'org.created'), org_timezone: 'Pacific/Honolulu' }], next: '' })
             : json(200, { entries: [entry('e1', 'org.updated')], next: 'c1' })
         },
       },
@@ -150,6 +150,9 @@ describe('audit log', () => {
 
     fireEvent.click(screen.getByTestId('audit-load-more'))
     expect(await screen.findByTestId('audit-row-action-e2')).toHaveTextContent('org.created')
+    // Each row in its org's zone (M7-T09): 10:00 UTC is 10:00 in Casablanca, midnight in Honolulu.
+    expect(screen.getByTestId('audit-row-at-e1')).toHaveTextContent('30 oct. 2026, 10:00')
+    expect(screen.getByTestId('audit-row-at-e2')).toHaveTextContent('30 oct. 2026, 00:00')
 
     await screen.findByRole('option', { name: 'UH2' })
     fireEvent.change(screen.getByTestId('audit-org'), { target: { value: 'org-a' } })
@@ -162,9 +165,9 @@ describe('audit log', () => {
     const q = queries.at(-1)!
     expect(q.get('actor')).toBe('admin@x.test')
     expect(q.get('action')).toBe('invite.')
-    // Days of the app's zone; the "to" day is included (the next day's start).
-    expect(q.get('from')).toBe(zonedDayStart('2026-10-01', DEFAULT_TIME_ZONE)!.toISOString())
-    expect(q.get('to')).toBe(zonedDayStart('2026-11-01', DEFAULT_TIME_ZONE)!.toISOString())
+    // Days of the chosen org's zone (M7-T09: its rows are shown in it); the "to" day is included (the next day's start).
+    expect(q.get('from')).toBe(zonedDayStart('2026-10-01', 'Pacific/Honolulu')!.toISOString())
+    expect(q.get('to')).toBe(zonedDayStart('2026-11-01', 'Pacific/Honolulu')!.toISOString())
 
     fireEvent.click(screen.getByTestId('audit-clear'))
     await waitFor(() => expect(queries.at(-1)!.get('org')).toBeNull())

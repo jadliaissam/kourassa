@@ -42,7 +42,7 @@ func (q *Queries) GetProfessor(ctx context.Context, id uuid.UUID) (Account, erro
 }
 
 const listOpenInvitesForEmail = `-- name: ListOpenInvitesForEmail :many
-SELECT i.id, i.org_id, o.name AS org_name, i.expires_at, i.created_at
+SELECT i.id, i.org_id, o.name AS org_name, i.expires_at, i.created_at, o.timezone AS org_timezone
 FROM invites i JOIN orgs o ON o.id = i.org_id
 WHERE lower(i.email) = lower($1) AND i.accepted_at IS NULL AND i.revoked_at IS NULL
 ORDER BY i.created_at DESC
@@ -50,11 +50,12 @@ LIMIT 100
 `
 
 type ListOpenInvitesForEmailRow struct {
-	ID        uuid.UUID
-	OrgID     uuid.UUID
-	OrgName   string
-	ExpiresAt time.Time
-	CreatedAt time.Time
+	ID          uuid.UUID
+	OrgID       uuid.UUID
+	OrgName     string
+	ExpiresAt   time.Time
+	CreatedAt   time.Time
+	OrgTimezone string
 }
 
 // scope-exempt: the platform admin reads invites across orgs (invites_admin_read, migration 00009)
@@ -73,6 +74,7 @@ func (q *Queries) ListOpenInvitesForEmail(ctx context.Context, email string) ([]
 			&i.OrgName,
 			&i.ExpiresAt,
 			&i.CreatedAt,
+			&i.OrgTimezone,
 		); err != nil {
 			return nil, err
 		}
@@ -85,7 +87,7 @@ func (q *Queries) ListOpenInvitesForEmail(ctx context.Context, email string) ([]
 }
 
 const listProfessorOrgs = `-- name: ListProfessorOrgs :many
-SELECT o.id, o.name, o.slug, o.archived_at, m.status, m.created_at
+SELECT o.id, o.name, o.slug, o.archived_at, m.status, m.created_at, o.timezone
 FROM org_memberships m JOIN orgs o ON o.id = m.org_id
 WHERE m.professor_id = $1
 ORDER BY lower(o.name), o.id
@@ -99,6 +101,7 @@ type ListProfessorOrgsRow struct {
 	ArchivedAt *time.Time
 	Status     string
 	CreatedAt  time.Time
+	Timezone   string
 }
 
 // scope-exempt: the platform admin reads a professor's memberships across orgs (org_memberships admin clause)
@@ -118,6 +121,7 @@ func (q *Queries) ListProfessorOrgs(ctx context.Context, professorID uuid.UUID) 
 			&i.ArchivedAt,
 			&i.Status,
 			&i.CreatedAt,
+			&i.Timezone,
 		); err != nil {
 			return nil, err
 		}

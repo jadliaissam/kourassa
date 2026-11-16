@@ -4,6 +4,8 @@ import { Link, useLocation, useParams } from '@tanstack/react-router'
 import { FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
+import { ClassTimeZone } from '../app/ClassTimeZone'
+import { TimeZoneProvider } from '../i18n/TimeZoneProvider'
 import { StudentShell } from '../app/StudentShell'
 import { myClassesQuery, myClassQuery, mySyllabusQuery } from '../auth/student-classes-api'
 import { myMaterialsQuery } from '../auth/student-materials-api'
@@ -74,7 +76,10 @@ export function GradesPage() {
                 </Link>
               </h2>
               <div data-testid={`grades-class-${c.class_id}-body`} className="p-4">
-                <ClassGradesList classId={c.class_id} testId={`grades-${c.class_id}`} />
+                {/* Each class's dates in its own org's zone (M7-T09). */}
+                <TimeZoneProvider timeZone={c.timezone}>
+                  <ClassGradesList classId={c.class_id} testId={`grades-${c.class_id}`} />
+                </TimeZoneProvider>
               </div>
             </section>
           ))}
@@ -94,6 +99,16 @@ const SECTIONS: { id: 'attendance' | 'grades' }[] = [{ id: 'attendance' }, { id:
  * query's prefix (membership.changed).
  */
 export function StudentClassPage() {
+  // The class's dates in its org's zone (M7-T09), the shell's included.
+  const { classId } = useParams({ from: '/home/classes/$classId' })
+  return (
+    <ClassTimeZone classId={classId}>
+      <StudentClassPageIn />
+    </ClassTimeZone>
+  )
+}
+
+function StudentClassPageIn() {
   const { t } = useI18n()
   const { classId } = useParams({ from: '/home/classes/$classId' })
   const cls = useQuery(myClassQuery(classId))

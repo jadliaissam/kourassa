@@ -47,7 +47,7 @@ func (q *Queries) InsertAudit(ctx context.Context, arg InsertAuditParams) error 
 
 const listAuditForAdmin = `-- name: ListAuditForAdmin :many
 SELECT l.id, l.at, l.org_id, l.actor_id, l.impersonator_id, l.action, l.target_type, l.target_id, l.meta,
-       o.name AS org_name, a.email AS actor_email, a.display_name AS actor_name
+       o.name AS org_name, a.email AS actor_email, a.display_name AS actor_name, o.timezone AS org_timezone
 FROM audit_log l
 LEFT JOIN orgs o ON o.id = l.org_id
 LEFT JOIN accounts a ON a.id = l.actor_id
@@ -85,6 +85,7 @@ type ListAuditForAdminRow struct {
 	OrgName        *string
 	ActorEmail     *string
 	ActorName      *string
+	OrgTimezone    *string
 }
 
 // The admin's audit view: newest first, keyset on (at, id); every filter is
@@ -121,6 +122,7 @@ func (q *Queries) ListAuditForAdmin(ctx context.Context, arg ListAuditForAdminPa
 			&i.OrgName,
 			&i.ActorEmail,
 			&i.ActorName,
+			&i.OrgTimezone,
 		); err != nil {
 			return nil, err
 		}

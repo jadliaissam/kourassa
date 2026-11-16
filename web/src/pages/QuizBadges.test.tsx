@@ -8,7 +8,7 @@ import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/t
 // sorts those classes first, and follows quiz.opened / quiz.closed live.
 
 const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amina@etu.test', display_name: 'Amina', active_org_id: 'org-a', email_verified: true }
-const base = { professor_name: 'Nadia Prof', status: 'active', joined_at: '2026-10-31T10:00:00Z', groups: [], read_only: false }
+const base = { professor_name: 'Nadia Prof', status: 'active', joined_at: '2026-10-31T10:00:00Z', groups: [], read_only: false, timezone: 'Africa/Casablanca' }
 // Fixed instants, shown in the org's zone (Africa/Casablanca, UTC+1 on this
 // date) whatever the machine's zone: 2026-04-06, 09:00 there.
 const NOW = new Date('2026-04-06T08:00:00Z')

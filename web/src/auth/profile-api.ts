@@ -18,6 +18,8 @@ export interface Profile {
   pending_email: string | null
   /** An open request to change a confirmed ID (null new id: removal). */
   review: { new_institutional_id: string | null; created_at: string } | null
+  /** The IANA time zone of the student's institution (M7-T09): their dates are read and written in it. */
+  timezone: string
 }
 
 export const profileKey = ['me', 'profile'] as const

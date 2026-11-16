@@ -11,7 +11,7 @@ import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/t
 // section, from GET /app/me/classes/{id}/grades.
 
 const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amina@etu.test', display_name: 'Amina', active_org_id: 'org-a', email_verified: true }
-const CLASS = { member_id: 'm1', class_id: 'k1', title: 'L3 Info', professor_name: 'Nadia Prof', status: 'active', joined_at: '2026-10-31T10:00:00Z', groups: [], read_only: false }
+const CLASS = { member_id: 'm1', class_id: 'k1', title: 'L3 Info', professor_name: 'Nadia Prof', status: 'active', joined_at: '2026-10-31T10:00:00Z', groups: [], read_only: false, timezone: 'Africa/Casablanca' }
 const NOW = '2026-11-12T10:00:00Z'
 const RULES = { scale: 20, pass_mark: 10, rattrapage_rule: 'best_of_two', final_rounding: 0.5 }
 const EMPTY: MyGrades = { rules: RULES, categories: [], columns: [], final_ready: false, final: null, passed: null, server_time: NOW }

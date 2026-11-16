@@ -300,7 +300,7 @@ func (s *Service) HandleSignup(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	s.setCookie(w, sess.Token, sess.ExpiresAt)
-	return httpx.JSON(w, http.StatusCreated, viewOf(actor))
+	return s.writeAccount(w, r.Context(), http.StatusCreated, actor)
 }
 
 func verifyHash(account uuid.UUID, code string) []byte {
@@ -381,7 +381,7 @@ func (s *Service) HandleVerifyCode(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	if a.EmailVerified {
-		return httpx.JSON(w, http.StatusOK, viewOf(a))
+		return s.writeAccount(w, r.Context(), http.StatusOK, a)
 	}
 	code := strings.Join(strings.Fields(in.Code), "")
 	ctx := r.Context()
@@ -415,7 +415,7 @@ func (s *Service) HandleVerifyCode(w http.ResponseWriter, r *http.Request) error
 		return errVerify("wrong_code")
 	}
 	a.EmailVerified = true
-	return httpx.JSON(w, http.StatusOK, viewOf(a))
+	return s.writeAccount(w, r.Context(), http.StatusOK, a)
 }
 
 // HandleVerifyLink answers POST /public/email/verify {token}: the link from

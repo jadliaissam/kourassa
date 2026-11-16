@@ -22,7 +22,8 @@ import {
 } from '../app/announcements-api'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
-import { useFormat, useTimeZone } from '../i18n/time-zone'
+import { useFormat } from '../i18n/time-zone'
+import { WithTimeZone } from '../i18n/WithTimeZone'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
@@ -157,10 +158,14 @@ export function AnnouncementsTab({ classId, readOnly: archived }: { classId: str
 }
 
 /** Writes one: a new one, or edits `existing` (published: its title and text only). */
-function AnnouncementForm({ classId, existing, onDone }: { classId: string; existing: Announcement | null; onDone: () => void }) {
+function AnnouncementForm(props: { classId: string; existing: Announcement | null; onDone: () => void }) {
+  // A scheduled date is the org's wall clock: the form waits for its zone (M7-T09).
+  return <WithTimeZone testId="announcements-form">{(tz) => <AnnouncementFormIn {...props} tz={tz} />}</WithTimeZone>
+}
+
+function AnnouncementFormIn({ classId, existing, onDone, tz }: { classId: string; existing: Announcement | null; onDone: () => void; tz: string }) {
   const { t } = useI18n()
   const fmt = useFormat()
-  const tz = useTimeZone()
   const qc = useQueryClient()
   const toast = useToast()
   const groupLabel = (g: Parameters<typeof labelOf>[1]) => labelOf(t, g)

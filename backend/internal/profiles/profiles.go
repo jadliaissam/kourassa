@@ -100,6 +100,9 @@ type Profile struct {
 	InstitutionalEmail *string `json:"institutional_email"`
 	PendingEmail       *string `json:"pending_email"`
 	Review             *Review `json:"review"`
+	// Timezone is the IANA zone of the student's org (M7-T09): the web shows
+	// the student's own dates (devices, notifications) in it.
+	Timezone string `json:"timezone"`
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error
@@ -123,7 +126,7 @@ func load(ctx context.Context, q *dbq.Queries, a auth.Actor) (Profile, error) {
 	}
 	out := Profile{DisplayName: p.DisplayName, Email: p.Email, Phone: p.Phone, PhotoFileID: p.PhotoFileID,
 		InstitutionalID: p.InstitutionalID, InstitutionalIDConfirmed: p.InstitutionalIDConfirmedAt != nil,
-		InstitutionalEmail: p.InstitutionalEmail}
+		InstitutionalEmail: p.InstitutionalEmail, Timezone: p.OrgTimezone}
 	if p.PendingEmail != "" {
 		out.PendingEmail = &p.PendingEmail
 	}

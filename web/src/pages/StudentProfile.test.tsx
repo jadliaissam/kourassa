@@ -24,6 +24,7 @@ const EMPTY: Profile = {
   institutional_email: null,
   pending_email: null,
   review: null,
+  timezone: 'Africa/Casablanca',
 }
 
 const body = (init?: RequestInit) => JSON.parse(String(init!.body)) as Record<string, string>

@@ -21,6 +21,8 @@ export interface Membership {
   org_archived: boolean
   status: 'active' | 'disabled'
   since: string
+  /** The org's IANA zone (M7-T09): the row's dates are shown in it. */
+  org_timezone: string
 }
 
 export interface PendingInvite {
@@ -29,6 +31,8 @@ export interface PendingInvite {
   org_name: string
   expires_at: string
   expired: boolean
+  /** The org's IANA zone (M7-T09): the row's dates are shown in it. */
+  org_timezone: string
 }
 
 export interface ProfessorDetail {
@@ -43,6 +47,8 @@ export interface AuditEntry {
   action: string
   org_id: string | null
   org_name: string | null
+  /** The row's org IANA zone (M7-T09); null for a row without an org (the console's zone). */
+  org_timezone: string | null
   actor_id: string | null
   actor_email: string | null
   actor_name: string | null

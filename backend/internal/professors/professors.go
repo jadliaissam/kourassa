@@ -169,6 +169,8 @@ type Membership struct {
 	OrgArchived bool      `json:"org_archived"`
 	Status      string    `json:"status"`
 	Since       time.Time `json:"since"`
+	// OrgTimezone is the org's IANA zone (M7-T09): the console shows the date in it.
+	OrgTimezone string `json:"org_timezone"`
 }
 
 // PendingInvite is an open invite for the professor's address.
@@ -178,6 +180,8 @@ type PendingInvite struct {
 	OrgName   string    `json:"org_name"`
 	ExpiresAt time.Time `json:"expires_at"`
 	Expired   bool      `json:"expired"`
+	// OrgTimezone is the org's IANA zone (M7-T09): the expiry is shown in it.
+	OrgTimezone string `json:"org_timezone"`
 }
 
 func (s *Service) professor(r *http.Request, q *dbq.Queries) (dbq.Account, error) {
@@ -214,11 +218,11 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, _ auth.Actor, tx p
 		Invites   []PendingInvite `json:"invites"`
 	}{Professor: Professor{p.ID, p.Email, p.DisplayName, p.Status, p.LastSeenAt, p.CreatedAt}, Orgs: []Membership{}, Invites: []PendingInvite{}}
 	for _, o := range orgs {
-		out.Orgs = append(out.Orgs, Membership{o.ID, o.Name, o.ArchivedAt != nil, o.Status, o.CreatedAt})
+		out.Orgs = append(out.Orgs, Membership{o.ID, o.Name, o.ArchivedAt != nil, o.Status, o.CreatedAt, o.Timezone})
 	}
 	now := time.Now()
 	for _, i := range invs {
-		out.Invites = append(out.Invites, PendingInvite{i.ID, i.OrgID, i.OrgName, i.ExpiresAt, !now.Before(i.ExpiresAt)})
+		out.Invites = append(out.Invites, PendingInvite{i.ID, i.OrgID, i.OrgName, i.ExpiresAt, !now.Before(i.ExpiresAt), i.OrgTimezone})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, out)

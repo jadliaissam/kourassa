@@ -10,6 +10,7 @@ import { lazy, Suspense } from 'react'
 import { FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
+import { ClassTimeZone } from '../app/ClassTimeZone'
 import { StudentShell } from '../app/StudentShell'
 import { myClassQuery } from '../auth/student-classes-api'
 import { myItemQuery, setItemDone, type StudentItem, type StudentSection } from '../auth/student-materials-api'
@@ -219,6 +220,16 @@ function DoneToggle({
 
 /** One released page (rendered) or video (inline), with "Mark as done". */
 export function StudentItemPage() {
+  // The class's dates in its org's zone (M7-T09), the shell's included.
+  const { classId } = useParams({ from: '/home/classes/$classId/items/$itemId' })
+  return (
+    <ClassTimeZone classId={classId}>
+      <StudentItemPageIn />
+    </ClassTimeZone>
+  )
+}
+
+function StudentItemPageIn() {
   const { t } = useI18n()
   const { classId, itemId } = useParams({ from: '/home/classes/$classId/items/$itemId' })
   const cls = useQuery(myClassQuery(classId))

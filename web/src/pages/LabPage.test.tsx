@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import type { Account } from '../auth/session'
-import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
+import { PROFESSOR, apiError, fakeApi, inZone, json, wallToInstant } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import type { Lab, LabSettings } from '../workspace/labs-api'
@@ -20,7 +20,7 @@ const SESSION = {
   late_after_minutes: 10, closed_at: null, present: 0, late: 0, absent: 0, excused: 0,
 }
 
-function backend({ archived = false, releaseError = '' } = {}) {
+function backend({ archived = false, releaseError = '', zone = '' } = {}) {
   let lab: Lab | null = null
   const sent: { method: string; path: string; body: unknown }[] = []
   const summary = (l: Lab) => ({ ...l, exercises: l.exercises_list.length })
@@ -50,7 +50,9 @@ function backend({ archived = false, releaseError = '' } = {}) {
         'PUT /app/classes/k/labs/l1': (init) => {
           const s = body(init) as LabSettings
           sent.push({ method: 'PUT', path: 'lab', body: s })
-          return store({ ...lab!, title: s.title, body_md: s.body_md, opens_at: s.opens_at ? '2026-12-01T07:00:00Z' : null, closes_at: s.closes_at ? '2026-12-08T17:00:00Z' : null })
+          // With a zone, the server's reading of the wall clock in it (M7-T09).
+          const at = (wall: string, fixed: string) => (wall ? (zone ? wallToInstant(wall, zone) : fixed) : null)
+          return store({ ...lab!, title: s.title, body_md: s.body_md, opens_at: at(s.opens_at, '2026-12-01T07:00:00Z'), closes_at: at(s.closes_at, '2026-12-08T17:00:00Z') })
         },
         'POST /app/classes/k/labs/l1/exercises': (init) => {
           const e = body(init) as { title: string; body_md: string }
@@ -275,4 +277,29 @@ test('a release refused shows the error', async () => {
   fireEvent.click(button)
   expect(await screen.findByTestId('lab-exercises-error')).toHaveTextContent('Ce TP est clos')
   await waitFor(() => expect(screen.queryByTestId('lab-exercise-e1-release')).not.toBeInTheDocument())
+})
+
+// M7-T09: an org far from UTC. 09:00 in Honolulu (UTC−10) is 19:00 UTC: the
+// default zone (Casablanca, UTC+0) would show and send 19:00.
+test('a normal lab in a Pacific/Honolulu org: its dates read, round-trip and stay 09:00 Honolulu', async () => {
+  const b = inZone(backend({ zone: 'Pacific/Honolulu' }), 'Pacific/Honolulu')
+  b.set({ id: 'l1', kind: 'normal', title: 'TP Index', state: 'draft', session_id: null, session_status: null, session_at: null,
+    opens_at: '2026-12-01T19:00:00Z', closes_at: '2026-12-08T19:00:00Z', exercises: 0, updated_at: '', body_md: '', created_at: '', files: [], exercises_list: [] })
+  renderApp('/workspace/org-a/classes/k/labs/l1')
+  expect(await screen.findByTestId('lab-opens')).toHaveValue('2026-12-01T09:00')
+  expect(screen.getByTestId('lab-closes')).toHaveValue('2026-12-08T09:00')
+  expect(screen.getByTestId('lab-opens-label')).toHaveTextContent('Pacific/Honolulu')
+  expect(screen.getByTestId('lab-closes-label')).toHaveTextContent('Pacific/Honolulu')
+  // Unchanged dates go back as the same wall clock (the server keeps them).
+  fireEvent.change(screen.getByTestId('lab-title'), { target: { value: 'TP Index 2' } })
+  fireEvent.click(screen.getByTestId('lab-save'))
+  await waitFor(() => expect(b.sent.filter((s) => s.path === 'lab')).toHaveLength(1))
+  expect(b.sent.find((s) => s.path === 'lab')!.body).toMatchObject({ opens_at: '2026-12-01T09:00', closes_at: '2026-12-08T09:00' })
+  expect(b.current()!.opens_at).toBe('2026-12-01T19:00:00Z')
+  // A new date at 10:00 is stored as 10:00 Honolulu, and the form is clean again.
+  fireEvent.change(screen.getByTestId('lab-opens'), { target: { value: '2026-12-02T10:00' } })
+  fireEvent.click(screen.getByTestId('lab-save'))
+  await waitFor(() => expect(b.current()!.opens_at).toBe('2026-12-02T20:00:00Z'))
+  await waitFor(() => expect(screen.getByTestId('lab-save')).toBeDisabled())
+  expect(screen.getByTestId('lab-opens')).toHaveValue('2026-12-02T10:00')
 })

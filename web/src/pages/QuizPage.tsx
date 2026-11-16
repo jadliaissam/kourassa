@@ -11,7 +11,8 @@ import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
-import { useFormat, useTimeZone } from '../i18n/time-zone'
+import { useFormat } from '../i18n/time-zone'
+import { WithTimeZone } from '../i18n/WithTimeZone'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -184,9 +185,13 @@ interface SettingsDraft {
   rounding: number
 }
 
-function Settings({ classId, quiz, readOnly, onDirty }: { classId: string; quiz: Quiz; readOnly: boolean; onDirty: (dirty: boolean) => void }) {
+function Settings(props: { classId: string; quiz: Quiz; readOnly: boolean; onDirty: (dirty: boolean) => void }) {
+  // The window is the org's wall clock: the form waits for its zone (M7-T09).
+  return <WithTimeZone testId="quiz-settings">{(tz) => <SettingsForm {...props} tz={tz} />}</WithTimeZone>
+}
+
+function SettingsForm({ classId, quiz, readOnly, onDirty, tz }: { classId: string; quiz: Quiz; readOnly: boolean; onDirty: (dirty: boolean) => void; tz: string }) {
   const { t } = useI18n()
-  const tz = useTimeZone()
   const fmt = useFormat()
   const qc = useQueryClient()
   const toast = useToast()
@@ -270,7 +275,7 @@ function Settings({ classId, quiz, readOnly, onDirty }: { classId: string; quiz:
         />
         <Input
           testId="quiz-opens"
-          label={t('quizzes.field.opens')}
+          label={t('quizzes.field.opens', { zone: tz })}
           type="datetime-local"
           value={draft.opens}
           disabled={off || rulesLocked}
@@ -278,8 +283,7 @@ function Settings({ classId, quiz, readOnly, onDirty }: { classId: string; quiz:
         />
         <Input
           testId="quiz-closes"
-          label={t('quizzes.field.closes')}
-          hint={t('quizzes.field.windowHint', { zone: tz })}
+          label={t('quizzes.field.closes', { zone: tz })}
           type="datetime-local"
           value={draft.closes}
           disabled={off || quiz.state === 'closed'}

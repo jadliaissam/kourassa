@@ -91,8 +91,10 @@ SELECT a.id, a.display_name, a.phone, a.photo_file_id, a.email,
        coalesce((SELECT c.email FROM institutional_email_codes c
                  WHERE c.account_id = a.id AND c.org_id = a.org_id AND c.used_at IS NULL AND c.expires_at > now() AND c.attempts < 5
                  ORDER BY c.created_at DESC LIMIT 1), '')::text AS pending_email,
-       r.id AS review_id, r.new_institutional_id AS review_new_id, r.created_at AS review_created_at
+       r.id AS review_id, r.new_institutional_id AS review_new_id, r.created_at AS review_created_at,
+       o.timezone AS org_timezone
 FROM accounts a
+JOIN orgs o ON o.id = a.org_id
 LEFT JOIN student_profiles p ON p.account_id = a.id AND p.org_id = a.org_id
 LEFT JOIN identity_reviews r ON r.account_id = a.id AND r.org_id = a.org_id AND r.status = 'pending'
 WHERE a.id = $1 AND a.org_id = $2
@@ -117,6 +119,7 @@ type GetStudentProfileRow struct {
 	ReviewID                     *uuid.UUID
 	ReviewNewID                  *string
 	ReviewCreatedAt              *time.Time
+	OrgTimezone                  string
 }
 
 // A student's profile and institutional identity (M1-T07a): every query
@@ -139,6 +142,7 @@ func (q *Queries) GetStudentProfile(ctx context.Context, arg GetStudentProfilePa
 		&i.ReviewID,
 		&i.ReviewNewID,
 		&i.ReviewCreatedAt,
+		&i.OrgTimezone,
 	)
 	return i, err
 }

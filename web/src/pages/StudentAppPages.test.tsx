@@ -25,6 +25,7 @@ const ACTIVE = {
   status: 'active',
   joined_at: '2026-10-31T10:00:00Z',
   groups: [TD2],
+  timezone: 'Africa/Casablanca',
 }
 const PENDING = {
   member_id: 'm2',
@@ -35,6 +36,7 @@ const PENDING = {
   joined_at: '2026-10-31T11:00:00Z',
   groups: [],
   read_only: false,
+  timezone: 'Africa/Casablanca',
 }
 
 test('the classes home: cards with group and status open the class page; the tabs lead to Grades and Me', async () => {
@@ -170,7 +172,7 @@ test('the class page shows the course syllabus, folded, rendered when opened (M2
   fakeApi({
     account: STUDENT,
     routes: {
-      'GET /app/me/classes/k1': () => json(200, { class: { ...ACTIVE, read_only: false } }),
+      'GET /app/me/classes/k1': () => json(200, { class: { ...ACTIVE, read_only: false, timezone: 'Africa/Casablanca' } }),
       'GET /app/me/classes/k1/syllabus': () =>
         json(200, {
           syllabus: { course_title: 'Algo', syllabus_md: '## Semaine 1\n\n[Moodle](https://moodle.test) <script>alert(1)</script>', updated_at: '' },
@@ -207,8 +209,8 @@ test('materials (M2-T07): released sections with their items; done toggles; a pa
   fakeApi({
     account: STUDENT,
     routes: {
-      'GET /app/me/classes': () => json(200, { classes: [{ ...ACTIVE, read_only: false }] }),
-      'GET /app/me/classes/k1': () => json(200, { class: { ...ACTIVE, read_only: false } }),
+      'GET /app/me/classes': () => json(200, { classes: [{ ...ACTIVE, read_only: false, timezone: 'Africa/Casablanca' }] }),
+      'GET /app/me/classes/k1': () => json(200, { class: { ...ACTIVE, read_only: false, timezone: 'Africa/Casablanca' } }),
       'GET /app/me/sessions': () => json(200, { sessions: [] }),
       'GET /app/me/classes/k1/materials': () => json(200, { sections }),
       'PUT /app/me/classes/k1/items/i1/done': (init) => {

@@ -170,6 +170,10 @@ func TestProfileJourney(t *testing.T) {
 	if p.Email != "amina@gmail.test" || p.InstitutionalID != nil || p.InstitutionalEmail != nil || p.Review != nil {
 		t.Errorf("empty profile %+v", p)
 	}
+	// The org's time zone (M7-T09): the column's default until the admin sets one.
+	if p.Timezone != "Africa/Casablanca" {
+		t.Errorf("default zone %q", p.Timezone)
+	}
 
 	// Name and phone.
 	if rec := f.do("PUT", "/app/me/profile", `{"display_name":"  Amina   Benali ","phone":"call me"}`, st); errCode(rec) != "invalid_phone" {
@@ -446,5 +450,33 @@ func TestInstitutionalEmailLimits(t *testing.T) {
 	f.sinceCooldown(t, acct.ID)
 	if rec := f.do("POST", "/app/me/institutional-email", `{"email":"l@uh2.ac.ma"}`, st); rec.Code != http.StatusTooManyRequests || errCode(rec) != "codes_exhausted" {
 		t.Errorf("an 11th code: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// TestProfileTimeZone (M7-T09): the profile carries the zone of the
+// student's own org (a student of another org gets that org's), and follows
+// the admin's change.
+func TestProfileTimeZone(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	if _, err := f.owner.Exec(ctx, `UPDATE orgs SET timezone = 'Pacific/Honolulu' WHERE id = $1`, f.world.A.Org.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE orgs SET timezone = 'Asia/Tokyo' WHERE id = $1`, f.world.B.Org.ID); err != nil {
+		t.Fatal(err)
+	}
+	a, _ := f.student(t, f.world.A.Org.ID, "tz-a@gmail.test")
+	b, _ := f.student(t, f.world.B.Org.ID, "tz-b@gmail.test")
+	if p := profileOf(t, f.do("GET", "/app/me/profile", "", a)); p.Timezone != "Pacific/Honolulu" {
+		t.Errorf("org A: %q", p.Timezone)
+	}
+	if p := profileOf(t, f.do("GET", "/app/me/profile", "", b)); p.Timezone != "Asia/Tokyo" {
+		t.Errorf("org B: %q", p.Timezone)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE orgs SET timezone = 'Europe/Paris' WHERE id = $1`, f.world.A.Org.ID); err != nil {
+		t.Fatal(err)
+	}
+	if p := profileOf(t, f.do("GET", "/app/me/profile", "", a)); p.Timezone != "Europe/Paris" {
+		t.Errorf("after the change: %q", p.Timezone)
 	}
 }

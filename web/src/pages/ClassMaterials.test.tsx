@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import type { Account } from '../auth/session'
-import { PROFESSOR, fakeApi, json } from '../test/fakeApi'
+import { PROFESSOR, fakeApi, inZone, json, wallToInstant } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import type { MaterialNode, ReleaseMode } from '../workspace/materials-api'
@@ -15,7 +15,7 @@ const CLASS = {
   grade_release: 'manual', archived_at: null, purge_at: null, created_at: '', updated_at: '',
 }
 
-function backend({ failProgress = false } = {}) {
+function backend({ failProgress = false, zone = 'Africa/Casablanca' } = {}) {
   const rel = (mode: ReleaseMode, opens_at: string | null = null) => ({ mode, opens_at, released_at: null })
   const state: Record<string, { mode: ReleaseMode; opens_at: string | null }> = { a: rel('hidden'), a1: rel('visible') }
   const tree = (): MaterialNode[] => [
@@ -24,7 +24,7 @@ function backend({ failProgress = false } = {}) {
       chapters: [{ id: 'a1', title: 'Histoire', items: 1, release: { ...state.a1!, released_at: null }, visible: state.a!.mode === 'visible' && state.a1!.mode === 'visible' }],
     },
   ]
-  return fakeApi({
+  const api = fakeApi({
     account: PROF,
     routes: {
       'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
@@ -45,11 +45,13 @@ function backend({ failProgress = false } = {}) {
       'PUT /app/classes/k/materials/*': (init, url) => {
         const b = JSON.parse(String(init!.body)) as { mode: ReleaseMode; opens_at?: string }
         const id = url.pathname.split('/').pop()!
-        state[id] = { mode: b.mode, opens_at: b.opens_at ? '2026-11-20T08:00:00Z' : null }
+        // The server reads the wall clock in the org's zone.
+        state[id] = { mode: b.mode, opens_at: b.opens_at ? wallToInstant(b.opens_at, zone) : null }
         return json(200, { release: { ...state[id], released_at: null } })
       },
     },
   })
+  return inZone(api, zone)
 }
 
 test('the Materials tab: a chapter waits for its section; visible now; a date in the org zone', async () => {
@@ -87,4 +89,36 @@ test('the release settings still show when the progress counts fail', async () =
   expect(screen.getByTestId('materials-node-a1-mode')).toBeInTheDocument()
   expect(screen.queryByTestId('materials-node-a-progress')).not.toBeInTheDocument()
   expectEveryElementHasTestId(container)
+})
+
+// M7-T09: an org far from UTC. 09:00 in Honolulu (UTC−10) is 19:00 UTC: the
+// default zone (Casablanca, UTC+0) would show and send 19:00.
+test('a date in a Pacific/Honolulu org: 09:00 is stored as 09:00 Honolulu and shows 09:00 again, sent back unchanged', async () => {
+  const { calls } = backend({ zone: 'Pacific/Honolulu' })
+  renderApp('/workspace/org-a/classes/k?tab=materials')
+  fireEvent.change(await screen.findByTestId('materials-node-a-mode'), { target: { value: 'visible' } })
+  await waitFor(() => expect(screen.getByTestId('materials-node-a-status')).toHaveTextContent('Visible'))
+  fireEvent.change(screen.getByTestId('materials-node-a1-mode'), { target: { value: 'scheduled' } })
+  expect(screen.getByTestId('materials-node-a1-date-label')).toHaveTextContent('Pacific/Honolulu')
+  fireEvent.change(screen.getByTestId('materials-node-a1-date'), { target: { value: '2026-11-20T09:00' } })
+  fireEvent.click(screen.getByTestId('materials-node-a1-save'))
+  await waitFor(() => expect(screen.getByTestId('materials-node-a1-status')).toHaveTextContent('Ouvre le 20 nov. 2026, 09:00'))
+  expect(JSON.parse(String(calls('PUT /app/classes/k/materials/a1')[0]![1]!.body))).toEqual({ mode: 'scheduled', opens_at: '2026-11-20T09:00' })
+  // The row starts over from the stored instant: 09:00 Honolulu again, and the same wall clock goes back.
+  expect(screen.getByTestId('materials-node-a1-date')).toHaveValue('2026-11-20T09:00')
+  fireEvent.click(screen.getByTestId('materials-node-a1-save'))
+  await waitFor(() => expect(calls('PUT /app/classes/k/materials/a1')).toHaveLength(2))
+  expect(JSON.parse(String(calls('PUT /app/classes/k/materials/a1')[1]![1]!.body))).toEqual({ mode: 'scheduled', opens_at: '2026-11-20T09:00' })
+})
+
+test('while the org zone is unknown, no date field is drawn', async () => {
+  const api = backend({ zone: 'Pacific/Honolulu' })
+  // The org list never answers: the zone stays unknown.
+  const before = api.fetchMock.getMockImplementation()!
+  api.fetchMock.mockImplementation((input, init) => (String(input).endsWith('/app/me/orgs') ? new Promise<Response>(() => {}) : before(input, init)))
+  renderApp('/workspace/org-a/classes/k?tab=materials')
+  expect(await screen.findByTestId('materials-node-a-zone-loading')).toBeInTheDocument()
+  expect(screen.queryByTestId('materials-node-a1-date')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('materials-node-a1-mode')).not.toBeInTheDocument()
+  expect(api.calls('PUT /app/classes/k/materials/a1')).toHaveLength(0)
 })

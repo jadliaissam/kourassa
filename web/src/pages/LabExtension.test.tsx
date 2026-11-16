@@ -1,10 +1,11 @@
 import { act, fireEvent, renderHook, screen, waitFor, within } from '@testing-library/react'
 import type { Account } from '../auth/session'
 import type { MyLab } from '../auth/student-labs-api'
-import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
+import { PROFESSOR, apiError, fakeApi, inZone, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import { MAX_WAIT_MS, nextExpiry, useNow } from '../ui/useNow'
+import { wallClock } from '../workspace/attendance-api'
 import { patchExtension, type Lab, type LabGrid } from '../workspace/labs-api'
 
 // Per-student reopen (M4-T06): the professor reopens a closed lab for one
@@ -109,6 +110,29 @@ test('the professor reopens a closed lab for one student from the grid, then rem
   await waitFor(() => expect(screen.getByTestId('lab-grid-row-m1-extension')).not.toHaveTextContent('échu'))
 })
 
+// M7-T09: the reopen date in a Pacific/Honolulu org (UTC−10): prefilled and
+// read back in that zone, which its label names.
+test('the reopen dialog in a Pacific/Honolulu org: prefilled, labelled and read back in that zone', async () => {
+  const b = inZone(profBackend(), 'Pacific/Honolulu')
+  renderApp('/workspace/org-a/classes/k/labs/l1')
+  const before = wallClock(new Date(Date.now() + 24 * 3600_000), 'Pacific/Honolulu')
+  fireEvent.click(await screen.findByTestId('lab-grid-row-m2-extension'))
+  const dialog = await screen.findByTestId('lab-extension')
+  const after = wallClock(new Date(Date.now() + 24 * 3600_000), 'Pacific/Honolulu')
+  // Tomorrow at this time, Honolulu's wall clock (the minute may turn meanwhile).
+  expect([before, after]).toContain((within(dialog).getByTestId('lab-extension-until') as HTMLInputElement).value)
+  expect(within(dialog).getByTestId('lab-extension-until-label')).toHaveTextContent('Rouvert jusqu’au (Pacific/Honolulu)')
+  fireEvent.change(within(dialog).getByTestId('lab-extension-until'), { target: { value: '2099-12-01T07:00' } })
+  fireEvent.click(within(dialog).getByTestId('lab-extension-submit'))
+  await waitFor(() => expect(b.calls('PUT /app/classes/k/labs/l1/extensions/m2')).toHaveLength(1))
+  expect(JSON.parse(String(b.calls('PUT /app/classes/k/labs/l1/extensions/m2')[0]![1]!.body))).toEqual({ until: '2099-12-01T07:00' })
+  await waitFor(() => expect(screen.queryByTestId('lab-extension')).not.toBeInTheDocument())
+  // Stored as 17:00 UTC: 07:00 in Honolulu again.
+  fireEvent.click(screen.getByTestId('lab-grid-row-m2-extension'))
+  const again = await screen.findByTestId('lab-extension')
+  expect(within(again).getByTestId('lab-extension-until')).toHaveValue('2099-12-01T07:00')
+})
+
 test('in an archived class the reopen shows as text, without a button', async () => {
   profBackend({ archived: true })
   const r = renderApp('/workspace/org-a/classes/k/labs/l1')
@@ -130,7 +154,7 @@ test('patchExtension sets one row and keeps the others', () => {
 })
 
 const STUDENT: Account = { ...PROFESSOR, id: 's1', kind: 'student', email: 'amina@etu.test', display_name: 'Amina', active_org_id: 'org-a', email_verified: true }
-const MEMBER = { member_id: 'm1', class_id: 'k1', title: 'L3 Info', professor_name: 'Nadia Prof', status: 'active', joined_at: '', groups: [], read_only: false }
+const MEMBER = { member_id: 'm1', class_id: 'k1', title: 'L3 Info', professor_name: 'Nadia Prof', status: 'active', joined_at: '', groups: [], read_only: false, timezone: 'Africa/Casablanca' }
 const closedLab = (extension: string | null, kind: 'live' | 'normal' = 'normal'): MyLab => ({
   id: 'l1', kind, present: kind === 'live' ? false : null, title: 'TP Index', body_md: '', state: 'closed', opens_at: null, closes_at: kind === 'live' ? null : PAST, files: [],
   exercises: [{ id: 'e1', position: 0, title: 'Créer la table', body_md: '', file: null, answer: null }], extension_until: extension, server_time: NOW,

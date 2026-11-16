@@ -4,7 +4,7 @@ import { AdminShell } from '../admin/AdminShell'
 import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
-import { useFormat } from '../i18n/time-zone'
+import { InZone } from '../i18n/InZone'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -65,7 +65,6 @@ export function FeedbackPage() {
 
 function FeedbackCard({ item: f }: { item: FeedbackItem }) {
   const { t } = useI18n()
-  const fmt = useFormat()
   const qc = useQueryClient()
   const toast = useToast()
   const id = f.id
@@ -82,7 +81,7 @@ function FeedbackCard({ item: f }: { item: FeedbackItem }) {
             {f.author_name} <bdi data-testid={`feedback-${id}-email`} className="text-sm font-normal text-fg-muted">{f.author_email}</bdi>
           </p>
           <p data-testid={`feedback-${id}-meta`} className="text-sm text-fg-muted">
-            {f.org_name} · {fmt.dateTime(f.created_at)}
+            {f.org_name} · <InZone timeZone={f.org_timezone}>{(z) => z.dateTime(f.created_at)}</InZone>
           </p>
         </div>
         <div data-testid={`feedback-${id}-actions`} className="flex items-center gap-2">
