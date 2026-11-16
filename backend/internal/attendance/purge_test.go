@@ -153,6 +153,18 @@ func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uui
 			t.Fatalf("%v\n%s", err, x.q)
 		}
 	}
+	// The timetable (M7-T06a): a TD1 slot and a whole-class slot, their
+	// generated planned sessions, one deleted (a skip). The purge deletes the
+	// sessions, the groups (the TD1 slot's cascade), then the class.
+	f.createSlot(t, class, fmt.Sprintf(`{"group_id":%q,"weekday":1,"starts_local":"08:30","room":"B12"}`, td1))
+	whole := f.createSlot(t, class, `{"weekday":3,"starts_local":"14:00"}`)
+	var gen uuid.UUID
+	if err := f.owner.QueryRow(ctx, `SELECT id FROM attendance_sessions WHERE slot_id = $1 ORDER BY planned_for LIMIT 1`, whole.Slot.ID).Scan(&gen); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.do("DELETE", sessionsPath(class)+"/"+gen.String(), "", w.ProfA); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete a generated session: %d %s", rec.Code, rec.Body)
+	}
 	// The lab's files (M4-T01b): a material and an exercise's file.
 	lf, lk := f.putObject(t, store, files.PurposeLabFile, "sujet-"+tag+".pdf")
 	ef, ek := f.putObject(t, store, files.PurposeLabFile, "enonce-"+tag+".pdf")
@@ -263,10 +275,13 @@ func TestClassPurge(t *testing.T) {
 	before := census(class)
 	for _, tb := range []string{"classes", "class_members", "attendance_sessions", "attendance_records", "absence_justifications", "participation_marks",
 		"member_notes", "roster_imports", "roster_entries", "assessments", "attempts", "attempt_questions", "attempt_answers", "grades", "grade_overrides", "grade_categories",
-		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "assignment_feedback", "assignment_extensions", "answer_grades", "notifications", "announcements", "events"} {
+		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "assignment_feedback", "assignment_extensions", "answer_grades", "notifications", "announcements", "timetable_slots", "timetable_skips", "events"} {
 		if before[tb] == 0 {
 			t.Errorf("the class holds no %s: the test proves nothing there", tb)
 		}
+	}
+	if before["timetable_slots"] != 2 || before["timetable_skips"] != 1 {
+		t.Errorf("timetable before the purge: %d slots, %d skips", before["timetable_slots"], before["timetable_skips"])
 	}
 	if before["announcements"] != 2 {
 		t.Errorf("announcements before the purge: %d, want the class's and the group's", before["announcements"])
