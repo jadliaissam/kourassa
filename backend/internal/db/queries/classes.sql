@@ -82,3 +82,7 @@ RETURNING c.title, greatest(c.purge_at, now() + interval '30 days')::timestamptz
 
 -- name: PurgeClass :many
 SELECT p.purged::boolean AS purged, coalesce(p.object_key, '')::text AS object_key FROM app_purge_class(@id::uuid, @org_id::uuid) AS p (purged, object_key);
+
+-- A group with timetable slots is not deleted (M7-T06a: 409 group_has_slots).
+-- name: GroupHasTimetableSlots :one
+SELECT EXISTS (SELECT 1 FROM timetable_slots WHERE group_id = @group_id AND class_id = @class_id AND org_id = @org_id)::boolean;

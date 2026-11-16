@@ -2261,6 +2261,7 @@
   "students.emptyHint": "Partagez le code ou le QR code d'inscription de l'aperçu.",
   "students.error.groupExists": "Cette classe a déjà un groupe de ce type avec ce nom.",
   "students.error.groupHasSessions": "Ce groupe a des séances de présence : il ne peut pas être supprimé.",
+  "students.error.groupHasSlots": "Ce groupe a des créneaux dans l'emploi du temps : supprimez-les d'abord.",
   "students.error.groupName": "Un nom de 1 à 50 caractères est requis.",
   "students.filter": "Filtrer les étudiants",
   "students.groupCreated": "Groupe créé.",

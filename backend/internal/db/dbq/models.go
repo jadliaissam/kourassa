@@ -266,6 +266,8 @@ type AttendanceSession struct {
 	ClosedAt         *time.Time
 	CreatedAt        time.Time
 	UpdatedAt        time.Time
+	SlotID           *uuid.UUID
+	OccursOn         *time.Time
 }
 
 type AuditLog struct {
@@ -825,6 +827,29 @@ type StudentProfile struct {
 	InstitutionalEmail           *string
 	InstitutionalEmailVerifiedAt *time.Time
 	UpdatedAt                    time.Time
+}
+
+type TimetableSkip struct {
+	SlotID    uuid.UUID
+	OccursOn  time.Time
+	OrgID     uuid.UUID
+	ClassID   uuid.UUID
+	CreatedAt time.Time
+}
+
+type TimetableSlot struct {
+	ID          uuid.UUID
+	OrgID       uuid.UUID
+	ClassID     uuid.UUID
+	GroupID     *uuid.UUID
+	Weekday     int16
+	StartsLocal pgtype.Time
+	Minutes     int32
+	Room        string
+	ActiveFrom  time.Time
+	ActiveTo    *time.Time
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
 }
 
 type TopicSeq struct {

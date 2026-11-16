@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jadliaissam/kourassa/backend/internal/classes"
@@ -335,6 +336,73 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			// Timetable slots (M7-T06a): org RLS; the owner filter is in
+			// internal/attendance (timetable_skips has the same policy).
+			Name: "timetable_slots",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				c, err := seedClass(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				x, err := q.CreateTimetableSlot(ctx, dbq.CreateTimetableSlotParams{ID: db.NewID(), OrgID: b.Org.ID, ClassID: c.ID, Weekday: 1,
+					StartsLocal: pgtype.Time{Microseconds: 8 * 3600 * 1e6, Valid: true}, Minutes: 90, ActiveFrom: time.Now()})
+				return x.ID, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM timetable_slots WHERE id = $1", h.(uuid.UUID)).Scan(&n)
+				return n == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO timetable_slots (id, org_id, class_id, weekday, starts_local, minutes, active_from) VALUES ($1, $2, $3, 1, '08:00', 90, current_date)`,
+					db.NewID(), b.Org.ID, db.NewID())
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE timetable_slots SET room = 'hijack' WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM timetable_slots WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			// Timetable skips (M7-T06a): org RLS like their slots.
+			Name: "timetable_skips",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				c, err := seedClass(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				x, err := q.CreateTimetableSlot(ctx, dbq.CreateTimetableSlotParams{ID: db.NewID(), OrgID: b.Org.ID, ClassID: c.ID, Weekday: 1,
+					StartsLocal: pgtype.Time{Microseconds: 8 * 3600 * 1e6, Valid: true}, Minutes: 90, ActiveFrom: time.Now()})
+				if err != nil {
+					return nil, err
+				}
+				return x, q.SkipTimetableOccurrence(ctx, dbq.SkipTimetableOccurrenceParams{SlotID: x.ID, OccursOn: time.Now(), OrgID: b.Org.ID, ClassID: c.ID})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM timetable_skips WHERE slot_id = $1", h.(dbq.TimetableSlot).ID).Scan(&n)
+				return n == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				// Into the victim's org (refused by WITH CHECK before the foreign key).
+				_, err := tx.Exec(ctx, `INSERT INTO timetable_skips (slot_id, occurs_on, org_id, class_id) VALUES ($1, current_date, $2, $3)`,
+					db.NewID(), b.Org.ID, db.NewID())
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE timetable_skips SET occurs_on = occurs_on + 1 WHERE slot_id = $1", h.(dbq.TimetableSlot).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM timetable_skips WHERE slot_id = $1", h.(dbq.TimetableSlot).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			Name: "class_groups",
 			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
 				return seedGroup(ctx, q, b)
@@ -564,7 +632,7 @@ func TestCrossTenant(t *testing.T) {
 			},
 			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
 				x := h.(dbq.AttendanceSession)
-				rows, err := dbq.New(tx).ListCurrentAttendanceSessions(ctx, dbq.ListCurrentAttendanceSessionsParams{OrgID: x.OrgID, ClassID: x.ClassID})
+				rows, err := dbq.New(tx).ListCurrentAttendanceSessions(ctx, dbq.ListCurrentAttendanceSessionsParams{OrgID: x.OrgID, ClassID: x.ClassID, StaleBefore: time.Now().Add(-24 * time.Hour)})
 				return len(rows) > 0, err
 			},
 			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {

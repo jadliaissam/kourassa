@@ -96,3 +96,6 @@ A class's purge removes its announcements (`app_purge_class` unchanged: deleting
 
 ## iCal feed (M7-T05b)
 The export's `account` says whether the student has a calendar feed (`calendar_feed`, `calendar_feed_created_at`, also in `account.csv`), never its token or hash. The deletion removes the feed: `app_purge_student` deletes the account and `calendar_feeds` cascades; while the account is `pending_deletion` the feed already answers `404`. Spec: `calendar.md` (T05b); tests: `internal/attendance/export_data_test.go`, `deletion_test.go`.
+
+## Timetable (M7-T06a)
+A class's purge removes its timetable (`app_purge_class` unchanged): the sessions first (generated ones included), then the groups (a group's slots cascade), then the class (the other slots cascade); a slot's skips go with it. The timetable holds no student data, so a student's deletion and export are unchanged. Spec: `attendance.md` ("Timetable (M7-T06)"); test: `internal/attendance/purge_test.go`.

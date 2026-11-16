@@ -92,7 +92,7 @@ func (s *Service) past(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	out := make([]Session, 0, len(rows))
 	for _, x := range rows {
 		out = append(out, Session{x.ID, x.GroupID, x.GroupName, x.GroupKind, x.Status, x.PlannedFor, x.OpenedAt, x.EndsAt,
-			x.LateAfterMinutes, x.ClosedAt, Counts{x.Present, x.Late, x.Absent, x.Excused}})
+			x.LateAfterMinutes, x.ClosedAt, x.SlotID, "", Counts{x.Present, x.Late, x.Absent, x.Excused}})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string]any{"sessions": out, "next": next})

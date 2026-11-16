@@ -258,6 +258,24 @@ func (q *Queries) GetSemesterInOrg(ctx context.Context, arg GetSemesterInOrgPara
 	return i, err
 }
 
+const groupHasTimetableSlots = `-- name: GroupHasTimetableSlots :one
+SELECT EXISTS (SELECT 1 FROM timetable_slots WHERE group_id = $1 AND class_id = $2 AND org_id = $3)::boolean
+`
+
+type GroupHasTimetableSlotsParams struct {
+	GroupID *uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// A group with timetable slots is not deleted (M7-T06a: 409 group_has_slots).
+func (q *Queries) GroupHasTimetableSlots(ctx context.Context, arg GroupHasTimetableSlotsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, groupHasTimetableSlots, arg.GroupID, arg.ClassID, arg.OrgID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const listClasses = `-- name: ListClasses :many
 SELECT c.id, c.org_id, c.course_id, c.semester_id, c.owner_id, c.title, c.join_code, c.join_enabled, c.join_auto_approve, c.projector_show_names, c.default_session_minutes, c.default_late_after_minutes, c.qr_step_seconds, c.grade_release, c.grading_config, c.archived_at, c.purge_at, c.created_at, c.updated_at, c.purge_notice_at, c.email_announcements, c.email_grades, c.email_absence, c.email_activity, c.email_join_decisions, co.title AS course_title, s.label AS semester_label
 FROM classes c

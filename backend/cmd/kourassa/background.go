@@ -98,6 +98,8 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 		}},
 		// Open attendance sessions close at their end, with absent records (M1-T10).
 		{Name: "attendance.close_due", Interval: attendance.CloseEvery, Run: att.CloseDue},
+		// The weekly timetable's planned sessions of the next 14 days (M7-T06a).
+		{Name: "attendance.timetable_generate", Interval: attendance.TimetableEvery, Run: att.GenerateTimetable},
 		// Archived classes: the owner prompted 30 days ahead, then purged (M3-T19c).
 		{Name: "classes.purge_due", Interval: classes.PurgeEvery, Run: cls.PurgeDue},
 		// Students whose 7 days of grace are over are purged (M1-T23b).

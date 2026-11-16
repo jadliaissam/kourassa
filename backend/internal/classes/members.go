@@ -234,7 +234,8 @@ func (s *Service) renameGroup(w http.ResponseWriter, r *http.Request, a auth.Act
 
 // deleteGroup removes a group; its members stay in the class, without it. A
 // group with attendance sessions stays (409 group_has_sessions), as one with
-// announcements not deleted (409 group_has_announcements).
+// announcements not deleted (409 group_has_announcements) or with timetable
+// slots (409 group_has_slots, M7-T06a).
 func (s *Service) deleteGroup(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
 	gid, err := pathID(r, "groupId")
 	if err != nil {
@@ -254,6 +255,13 @@ func (s *Service) deleteGroup(w http.ResponseWriter, r *http.Request, a auth.Act
 	}
 	if has {
 		return httpx.Conflict("group_has_announcements", "this group has announcements")
+	}
+	// Its timetable slots (M7-T06a) generate its sessions: deleted first by
+	// the professor (the foreign key's cascade serves the class's purge).
+	if has, err := q.GroupHasTimetableSlots(ctx, dbq.GroupHasTimetableSlotsParams{GroupID: &gid, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+		return err
+	} else if has {
+		return httpx.Conflict("group_has_slots", "this group has timetable slots")
 	}
 	n, err := q.DeleteClassGroup(ctx, dbq.DeleteClassGroupParams{ID: gid, OrgID: c.OrgID, ClassID: c.ID})
 	var pe *pgconn.PgError
