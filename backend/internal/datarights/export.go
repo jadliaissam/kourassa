@@ -834,7 +834,7 @@ func writeZip(w http.ResponseWriter, e Export) error {
 	}
 	rows = make([][]string, 0, len(e.AbsenceAlerts))
 	for _, x := range e.AbsenceAlerts {
-		rows = append(rows, []string{cell(x.Class), x.Level, at(&x.At)})
+		rows = append(rows, []string{cell(x.Class), cell(x.Level), at(&x.At)})
 	}
 	if err := table("absence_alerts.csv", []string{"class", "level", "reached_at"}, rows); err != nil {
 		return err

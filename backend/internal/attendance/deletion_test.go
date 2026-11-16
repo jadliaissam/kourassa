@@ -106,6 +106,14 @@ func TestStudentDeletion(t *testing.T) {
 	if _, err := f.owner.Exec(ctx, `INSERT INTO notifications (id, account_id, org_id, class_id, kind, payload) VALUES (app_uuid_v7(), $1, $2, $3, 'join.approved', '{}')`, acct, w.A.Org.ID, class); err != nil {
 		t.Fatal(err)
 	}
+	// One without a class: the account's cascade takes it too.
+	if _, err := f.owner.Exec(ctx, `INSERT INTO notifications (id, account_id, org_id, kind, payload) VALUES (app_uuid_v7(), $1, $2, 'join.rejected', '{}')`, acct, w.A.Org.ID); err != nil {
+		t.Fatal(err)
+	}
+	var classless int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE account_id = $1 AND class_id IS NULL`, acct).Scan(&classless); err != nil || classless != 1 {
+		t.Fatalf("her notification without a class before: %d %v", classless, err)
+	}
 
 	// s1: both absent (Amina justifies, the professor corrects with a
 	// reason); s2: Amina checks in (IP, browser); marks and notes.
@@ -431,6 +439,9 @@ func TestStudentDeletion(t *testing.T) {
 	var bells int
 	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE account_id = $1`, acct).Scan(&bells); err != nil || bells != 0 {
 		t.Errorf("her notifications are still there: %d %v", bells, err)
+	}
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE account_id = $1 AND class_id IS NULL`, acct).Scan(&classless); err != nil || classless != 0 {
+		t.Errorf("her notification without a class is still there: %d %v", classless, err)
 	}
 	var alerts int
 	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM absence_alerts WHERE account_id = $1 OR member_id = $2`, acct, aminaID).Scan(&alerts); err != nil || alerts != 0 {
