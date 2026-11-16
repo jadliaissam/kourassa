@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/jadliaissam/kourassa/backend/internal/absence"
 	"github.com/jadliaissam/kourassa/backend/internal/audit"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
@@ -106,6 +107,18 @@ func (s *Service) correct(w http.ResponseWriter, r *http.Request) error {
 			// can be health data, stays on the record.
 			map[string]any{"session": x.ID, "member": m.ID, "from": from, "to": rec.Status}); err != nil {
 			return err
+		}
+		// A closed session's record counts toward the absence alerts
+		// (M7-T07a): the student's are re-evaluated (an open session's
+		// records count once it closes).
+		if x.Status == "closed" {
+			told, err := absence.Evaluate(ctx, q, c, []uuid.UUID{m.ID})
+			if err != nil {
+				return err
+			}
+			if err := told.Tell(ctx, q); err != nil {
+				return err
+			}
 		}
 		session = x.ID
 		out = RosterRow{SessionID: x.ID, MemberID: m.ID, Name: m.DisplayName, Status: &rec.Status, CheckedInAt: rec.CheckedInAt, Source: &rec.Source}

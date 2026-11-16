@@ -170,6 +170,37 @@ func (q *Queries) InsertNotifications(ctx context.Context, arg InsertNotificatio
 	return err
 }
 
+const insertNotificationsEach = `-- name: InsertNotificationsEach :exec
+INSERT INTO notifications (id, account_id, org_id, class_id, kind, payload)
+SELECT ($1::uuid[])[g.i], ($2::uuid[])[g.i], $3::uuid, $4::uuid, $5::text, ($6::text[])[g.i]::jsonb
+FROM generate_subscripts($2::uuid[], 1) AS g (i)
+`
+
+type InsertNotificationsEachParams struct {
+	Ids        []uuid.UUID
+	AccountIds []uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    *uuid.UUID
+	Kind       string
+	Payloads   []string
+}
+
+// One notification per item, in one statement, each with its own payload
+// (absence alerts, M7-T07a: a count per student). ids, account_ids and
+// payloads are parallel; an account may repeat (the professor told about
+// several students).
+func (q *Queries) InsertNotificationsEach(ctx context.Context, arg InsertNotificationsEachParams) error {
+	_, err := q.db.Exec(ctx, insertNotificationsEach,
+		arg.Ids,
+		arg.AccountIds,
+		arg.OrgID,
+		arg.ClassID,
+		arg.Kind,
+		arg.Payloads,
+	)
+	return err
+}
+
 const listNotificationPrefs = `-- name: ListNotificationPrefs :many
 SELECT category, email FROM notification_prefs WHERE account_id = $1 ORDER BY category
 `

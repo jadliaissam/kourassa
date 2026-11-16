@@ -103,6 +103,9 @@ type View struct {
 	// Email: the professor's switches for the emails to the students
 	// (M7-T01d4); set by PUT /app/classes/{id}/email-settings only.
 	Email EmailSettings `json:"email"`
+	// AbsenceLimit: the absence alerts' limit (M7-T07a), null when off;
+	// set by PUT /app/classes/{id}/email-settings only.
+	AbsenceLimit *int16 `json:"absence_limit"`
 }
 
 func settingsOf(c dbq.Class) Settings {
@@ -111,7 +114,7 @@ func settingsOf(c dbq.Class) Settings {
 }
 
 func view(c dbq.Class, course, semester string) View {
-	return View{c.ID, settingsOf(c), course, semester, c.JoinCode, c.ArchivedAt, c.PurgeAt, c.CreatedAt, c.UpdatedAt, emailOf(c)}
+	return View{c.ID, settingsOf(c), course, semester, c.JoinCode, c.ArchivedAt, c.PurgeAt, c.CreatedAt, c.UpdatedAt, emailOf(c), c.AbsenceLimit}
 }
 
 // Defaults are the settings a new class starts with (ROADMAP 2.6).

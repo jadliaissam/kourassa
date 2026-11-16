@@ -20,6 +20,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 
@@ -126,9 +127,9 @@ func ClassEmail(c dbq.Class, category string) bool {
 func ClassCategories() []string { return Categories(db.RoleStudent) }
 
 // toProfessor reports whether kind goes to a professor: its email follows
-// the professor's own switch only, never a class's. T07's alert to the
-// professor joins this list.
-func toProfessor(kind string) bool { return kind == JoinRequested }
+// the professor's own switch only, never a class's (the join request, the
+// absence limit a student reached).
+func toProfessor(kind string) bool { return kind == JoinRequested || kind == AbsenceLimitReached }
 
 // sends reports whether this package queues the email of kind (grades and
 // the join decisions have their own templates, sent by their producers).
@@ -156,13 +157,28 @@ func EmailWanted(ctx context.Context, q *dbq.Queries, accounts []uuid.UUID, cate
 	return out, nil
 }
 
+// mail is one notification to email: its recipient and stored payload.
+type mail struct {
+	to  uuid.UUID
+	raw []byte
+}
+
 // email queues the notification's email for the recipients who want it,
-// in one statement. raw is the stored payload (labels already cut). A
-// student kind about class needs the class's switch too (read in the
-// recipients' statement, M7-T01d4); without a class, a student kind sends
-// nothing (fail closed).
+// in one statement. raw is the stored payload (labels already cut).
 func email(ctx context.Context, q *dbq.Queries, org uuid.UUID, class *uuid.UUID, kind string, raw []byte, to []uuid.UUID) error {
-	if len(to) == 0 || !sends(kind) {
+	ms := make([]mail, len(to))
+	for i, a := range to {
+		ms[i] = mail{a, raw}
+	}
+	return emailEach(ctx, q, org, class, kind, ms)
+}
+
+// emailEach queues the email of each notification whose recipient wants
+// it, in one statement. A student kind about class needs the class's
+// switch too (read in the recipients' statement, M7-T01d4); without a
+// class, a student kind sends nothing (fail closed).
+func emailEach(ctx context.Context, q *dbq.Queries, org uuid.UUID, class *uuid.UUID, kind string, ms []mail) error {
+	if len(ms) == 0 || !sends(kind) {
 		return nil
 	}
 	var gate *uuid.UUID
@@ -172,41 +188,69 @@ func email(ctx context.Context, q *dbq.Queries, org uuid.UUID, class *uuid.UUID,
 		}
 		gate = class
 	}
+	to := make([]uuid.UUID, len(ms))
+	for i, m := range ms {
+		to[i] = m.to
+	}
+	slices.SortFunc(to, func(x, y uuid.UUID) int { return strings.Compare(x.String(), y.String()) })
+	to = slices.Compact(to)
 	// app_email_wanted reads at most maxRecipients ids: larger fan-outs
 	// (a class has no hard cap) go in chunks, so no one is skipped.
-	var rs []dbq.EmailRecipientsRow
+	rs := map[uuid.UUID]dbq.EmailRecipientsRow{}
 	for chunk := range slices.Chunk(to, maxRecipients) {
 		part, err := q.EmailRecipients(ctx, dbq.EmailRecipientsParams{AccountIds: chunk, Category: Category(kind), ClassID: gate})
 		if err != nil {
 			return err
 		}
-		rs = append(rs, part...)
+		for _, r := range part {
+			rs[r.ID] = r
+		}
 	}
 	if len(rs) == 0 {
 		return nil
 	}
-	var p map[string]any
-	if err := json.Unmarshal(raw, &p); err != nil {
-		return fmt.Errorf("notify: payload: %w", err)
-	}
-	title := str(p["class_title"])
-	if title == "" {
-		title = "Kourassa"
-	}
-	data := map[string]string{"kind": kind, "class": title, "item": item(p), "url": siteURL() + link(kind, org, p)}
-	ids, bodies := make([]uuid.UUID, len(rs)), make([]string, len(rs))
-	for i, r := range rs {
-		m, err := mailer.Check(mailer.Payload{Template: emailTemplate, To: r.Email, Locale: r.Locale, Data: data})
+	var ids []uuid.UUID
+	var bodies []string
+	for _, m := range ms {
+		r, ok := rs[m.to]
+		if !ok {
+			continue
+		}
+		var p map[string]any
+		if err := json.Unmarshal(m.raw, &p); err != nil {
+			return fmt.Errorf("notify: payload: %w", err)
+		}
+		title := str(p["class_title"])
+		if title == "" {
+			title = "Kourassa"
+		}
+		data := map[string]string{"kind": kind, "class": title, "item": item(p), "url": siteURL() + link(kind, org, p)}
+		if strings.HasPrefix(kind, "absence.") {
+			// The alert's numbers, and the student a professor is told about.
+			data["count"], data["limit"], data["student"] = num(p["count"]), num(p["limit"]), str(p["member_name"])
+		}
+		msg, err := mailer.Check(mailer.Payload{Template: emailTemplate, To: r.Email, Locale: r.Locale, Data: data})
 		if err != nil {
 			return err
 		}
-		b, err := json.Marshal(m)
+		b, err := json.Marshal(msg)
 		if err != nil {
 			return err
 		}
-		ids[i], bodies[i] = db.NewID(), string(b)
+		ids, bodies = append(ids, db.NewID()), append(bodies, string(b))
+	}
+	if len(ids) == 0 {
+		return nil
 	}
 	return q.EnqueueEmails(ctx, dbq.EnqueueEmailsParams{Ids: ids, Payloads: bodies, MaxAttempts: jobs.DefaultMaxAttempts})
+}
+
+// num prints a payload's number (an integer), "" for none.
+func num(v any) string {
+	if f, ok := v.(float64); ok {
+		return strconv.FormatFloat(f, 'f', -1, 64)
+	}
+	return ""
 }
 
 func str(v any) string {
@@ -233,7 +277,7 @@ func link(kind string, org uuid.UUID, p map[string]any) string {
 		return "/"
 	}
 	switch kind {
-	case JoinRequested:
+	case JoinRequested, AbsenceLimitReached:
 		return "/workspace/" + org.String() + "/classes/" + class
 	case LabOpened, LabExtension, LabFeedback:
 		if lab := str(p["lab"]); lab != "" {
