@@ -1,7 +1,7 @@
 // The professor's page for one student of a class (M1-T20; backend:
 // internal/classes/details.go). Professor-only: the note and the marks.
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
-import { api } from '../api/client'
+import { api, isApiError } from '../api/client'
 
 export interface MemberDetails {
   member: {
@@ -47,6 +47,27 @@ export const memberDetailsQuery = (classId: string, memberId: string) =>
   queryOptions({
     queryKey: memberDetailsKey(classId, memberId),
     queryFn: ({ signal }) => api.get<MemberDetails>(path(classId, memberId), { signal }),
+  })
+
+/**
+ * A member's name for the bell (absence.limit_reached, M7-T07), read from
+ * the details route; null when the class has no such member (404), cached
+ * like a name so a missing member is not asked again at each opening. Its
+ * own key: the details page needs the 404 as an error.
+ */
+export const memberNameQuery = (classId: string, memberId: string) =>
+  queryOptions({
+    queryKey: ['classes', 'member-name', classId, memberId] as const,
+    queryFn: async ({ signal }) => {
+      try {
+        return (await api.get<MemberDetails>(path(classId, memberId), { signal })).member.name
+      } catch (err) {
+        if (isApiError(err) && err.status === 404) return null
+        throw err
+      }
+    },
+    staleTime: 5 * 60_000,
+    retry: false,
   })
 
 /** Saves the private note (empty deletes it). */

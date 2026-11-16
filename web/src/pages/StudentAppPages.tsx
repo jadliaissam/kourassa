@@ -202,7 +202,12 @@ function StudentClassPageIn() {
                   when the skeleton above is replaced (Lighthouse CLS 0.39). */}
               <div data-testid="student-class-sections" className={cn('grid gap-4 lg:grid-cols-2', contentLoading && 'hidden')}>
                 {SECTIONS.map((s) => (
-                  <section key={s.id} data-testid={`student-class-section-${s.id}`} className="rounded-2xl border border-border bg-surface shadow-sm">
+                  <section
+                    key={s.id}
+                    id={s.id}
+                    data-testid={`student-class-section-${s.id}`}
+                    className="scroll-mt-20 rounded-2xl border border-border bg-surface shadow-sm"
+                  >
                     <h2 data-testid={`student-class-section-${s.id}-title`} className="border-b border-border px-4 py-3 font-semibold">
                       {t(`studentClass.section.${s.id}`)}
                     </h2>

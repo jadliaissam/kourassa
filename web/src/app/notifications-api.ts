@@ -61,8 +61,15 @@ export async function markAllRead(qc: QueryClient): Promise<void> {
 // (notification.read), both on the account's user: topic, read the count and
 // the list again. A closed panel's list is only marked stale.
 const off = ['notification.created', 'notification.read'].map((type) =>
-  events.on(type, (_event, queryClient) => {
+  events.on(type, (event, queryClient) => {
     void queryClient.invalidateQueries({ queryKey: notificationsKey })
+    // An absence alert (M7-T07): the student's count against the limit
+    // (session-event's attendanceKeys.mine, ['me', 'classes', id,
+    // 'attendance']) is read again; the event names the kind, not the class.
+    const kind = (event.data as { kind?: unknown } | undefined)?.kind
+    if (type === 'notification.created' && typeof kind === 'string' && kind.startsWith('absence.')) {
+      void queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'me' && q.queryKey[1] === 'classes' && q.queryKey[3] === 'attendance' })
+    }
   }),
 )
 import.meta.hot?.dispose(() => off.forEach((o) => o()))

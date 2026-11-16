@@ -47,6 +47,7 @@ const CLASS = {
     activity: false,
     join_decisions: false,
   },
+  absence_limit: null,
 }
 const G1 = { id: 'g1', kind: 'td' as const, name: 'G1' }
 

@@ -10,6 +10,7 @@ import { cn } from '../ui/cn'
 import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
 import { SkeletonText } from '../ui/Skeleton'
+import { memberNameQuery } from '../workspace/member-details-api'
 import { badgeText, describe, str, type Shown } from './notification-kinds'
 import { markAllRead, markRead, notificationsQuery, unreadCountQuery, type Notification } from './notifications-api'
 
@@ -185,9 +186,6 @@ export function NotificationBell({ testId, account }: { testId: string; account:
               <ul data-testid={`${testId}-list`} className="divide-y divide-border">
                 {items.map((n) => {
                   const shown = describe(n, account)
-                  const title = str(n.payload.class_title)
-                  // The class and item titles are isolated (FSI … PDI): a Latin title stays whole in an Arabic sentence.
-                  const sentence = t(shown.key, { class: `⁨${title}⁩`, item: `⁨${shown.item}⁩` })
                   const unreadItem = !n.read_at
                   return (
                     <li key={n.id} data-testid={`${testId}-item-${n.id}-row`}>
@@ -211,7 +209,7 @@ export function NotificationBell({ testId, account }: { testId: string; account:
                         </span>
                         <span data-testid={`${testId}-item-${n.id}-content`} className="flex min-w-0 flex-1 flex-col gap-0.5">
                           <span data-testid={`${testId}-item-${n.id}-text`} className={cn('break-words', unreadItem ? 'font-medium text-fg' : 'text-fg-muted')}>
-                            {sentence}
+                            <Sentence n={n} shown={shown} />
                           </span>
                           <time data-testid={`${testId}-item-${n.id}-time`} dateTime={n.created_at} className="text-xs text-fg-muted">
                             {fmt.relative(n.created_at)}
@@ -248,4 +246,25 @@ export function NotificationBell({ testId, account }: { testId: string; account:
       )}
     </div>
   )
+}
+
+/** Isolated (FSI … PDI): a Latin title or name stays whole in an Arabic sentence. */
+const isolate = (text: string) => `\u2068${text}\u2069`
+
+/**
+ * An item's sentence: the class and item titles, the alert's numbers, and
+ * the student it names (absence.limit_reached, M7-T07), whose name is read
+ * from the class's members when shown (the payload holds the member id
+ * only). Until it loads, or when the member is gone (a cached null), "Un étudiant".
+ */
+function Sentence({ n, shown }: { n: Notification; shown: Shown }) {
+  const { t } = useI18n()
+  const classId = n.class_id ?? str(n.payload.class)
+  const name = useQuery({ ...memberNameQuery(classId, shown.member ?? ''), enabled: Boolean(classId && shown.member) }).data
+  return t(shown.key, {
+    class: isolate(str(n.payload.class_title)),
+    item: isolate(shown.item),
+    student: name ? isolate(name) : t('notifications.someStudent'),
+    ...shown.numbers,
+  })
 }

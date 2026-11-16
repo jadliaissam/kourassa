@@ -37,7 +37,13 @@ export interface SchoolClass extends ClassSettings {
   updated_at: string
   /** Set by PUT …/email-settings only, never with the settings (M7-T01d4). */
   email: ClassEmail
+  /** Unexcused absences that alert the student and the professor (M7-T07); null: off. Set by PUT …/email-settings only. */
+  absence_limit: number | null
 }
+
+/** The bounds of a class's absence limit (docs/specs/attendance.md "Absence alerts"). */
+export const ABSENCE_LIMIT_MIN = 1
+export const ABSENCE_LIMIT_MAX = 50
 
 /** The settings a new class starts with (ROADMAP 2.6), as the server's. */
 export const CLASS_DEFAULTS: Omit<ClassSettings, 'title' | 'course_id' | 'semester_id'> = {
@@ -120,6 +126,13 @@ export const regenerateJoinCode = async (qc: QueryClient, id: string) =>
  */
 export const setClassEmail = async (id: string, change: Partial<ClassEmail>) =>
   (await api.put<{ class: SchoolClass }>(`/app/classes/${encodeURIComponent(id)}/email-settings`, change)).class
+
+/**
+ * Sets the class's absence limit (1–50, or null: off) on the same route as
+ * the email switches; the answer is the class (M7-T07).
+ */
+export const setAbsenceLimit = async (qc: QueryClient, id: string, limit: number | null) =>
+  saved(qc, (await api.put<{ class: SchoolClass }>(`/app/classes/${encodeURIComponent(id)}/email-settings`, { absence_limit: limit })).class)
 
 /** Archive (read-only; its open sessions close) or unarchive the class (M1-T22). */
 export const setClassArchived = async (qc: QueryClient, id: string, archive: boolean) =>

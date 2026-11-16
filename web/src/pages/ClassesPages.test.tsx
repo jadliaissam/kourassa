@@ -3,7 +3,7 @@ import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
-import type { SchoolClass } from '../workspace/classes-api'
+import { classKeys, classesQuery, type SchoolClass } from '../workspace/classes-api'
 
 const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
 const ORGS = [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }]
@@ -17,7 +17,7 @@ const cls = (over: Partial<SchoolClass> & Pick<SchoolClass, 'id' | 'title'>): Sc
   join_enabled: true, join_auto_approve: false, projector_show_names: true, default_session_minutes: 120,
   default_late_after_minutes: 10, qr_step_seconds: 20, grade_release: 'manual', archived_at: null, purge_at: null,
   created_at: '2026-10-30T10:00:00Z', updated_at: '2026-10-30T10:00:00Z',
-  email: { announcements: false, grades: false, absence: false, activity: false, join_decisions: false }, ...over,
+  email: { announcements: false, grades: false, absence: false, activity: false, join_decisions: false }, absence_limit: null, ...over,
 })
 
 function classesBackend(initial: SchoolClass[], { courses = COURSES, account = PROF, emailStatus = 200 } = {}) {
@@ -53,7 +53,12 @@ function classesBackend(initial: SchoolClass[], { courses = COURSES, account = P
         const c = classes.find((x) => x.id === id(url))!
         if (c.archived_at) return apiError(409, 'class_read_only')
         if (emailStatus !== 200) return apiError(emailStatus, 'internal')
-        c.email = { ...c.email, ...(JSON.parse(String(init!.body)) as Partial<SchoolClass['email']>) }
+        const { absence_limit: limit, ...switches } = JSON.parse(String(init!.body)) as Partial<SchoolClass['email']> & { absence_limit?: unknown }
+        if (limit !== undefined) {
+          if (limit !== null && (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 50)) return apiError(400, 'invalid_absence_limit')
+          c.absence_limit = limit
+        }
+        c.email = { ...c.email, ...switches }
         return json(200, { class: c })
       },
       'POST /app/classes/*/archive': (_init, url) => {
@@ -225,6 +230,124 @@ test('a refused class email switch goes back and says why', async () => {
   fireEvent.click(screen.getByTestId('class-email-activity'))
   await waitFor(() => expect(screen.getByTestId('class-email-activity')).not.toBeChecked())
   expect((await screen.findAllByRole('alert')).length).toBeGreaterThan(0)
+})
+
+// The class's absence limit (M7-T07): off by default, 1–50, saved on the
+// email-settings route, read-only like the switches.
+test('the absence limit: off by default, set, explained, turned off', async () => {
+  const { calls, classes } = classesBackend([cls({ id: 'k', title: 'L3 Info' })])
+  const { container, app } = renderApp('/workspace/org-a/classes/k')
+  const input = await screen.findByTestId('class-absence-limit-input')
+  await app.queryClient.prefetchInfiniteQuery(classesQuery)
+  expect(screen.getByTestId('class-absence-limit-title')).toHaveTextContent('Alerte d’absences')
+  expect(screen.getByTestId('class-absence-limit-state')).toHaveTextContent('Désactivée')
+  expect(input).toHaveValue('')
+  expect(input).toHaveAttribute('inputmode', 'numeric')
+  expect(screen.getByTestId('class-absence-limit-save')).toBeDisabled()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  expect(app.queryClient.getQueryState(classKeys.list)?.isInvalidated).toBe(false)
+  fireEvent.change(input, { target: { value: '4' } })
+  fireEvent.click(screen.getByTestId('class-absence-limit-save'))
+  expect(await screen.findByText('Limite d’absences enregistrée.')).toBeInTheDocument()
+  // The classes list is marked stale (the shared saved()).
+  expect(app.queryClient.getQueryState(classKeys.list)?.isInvalidated).toBe(true)
+  expect(JSON.parse(String(calls('PUT /app/classes/k/email-settings')[0]![1]!.body))).toEqual({ absence_limit: 4 })
+  expect(classes[0]!.absence_limit).toBe(4)
+  // The warning comes one absence before the limit.
+  expect(screen.getByTestId('class-absence-limit-state')).toHaveTextContent('averti une absence avant la limite (3), puis prévenu à la limite (4)')
+  expect(screen.getByTestId('class-absence-limit-input')).toHaveValue('4')
+  expect(screen.getByTestId('class-absence-limit-save')).toBeDisabled()
+
+  // A switch saved after keeps the limit.
+  fireEvent.click(screen.getByTestId('class-email-absence'))
+  await waitFor(() => expect(calls('PUT /app/classes/k/email-settings')).toHaveLength(2))
+  expect(JSON.parse(String(calls('PUT /app/classes/k/email-settings')[1]![1]!.body))).toEqual({ absence: true })
+  await waitFor(() => expect(screen.getByTestId('class-email-absence')).toBeChecked())
+  expect(screen.getByTestId('class-absence-limit-input')).toHaveValue('4')
+
+  // Limit 1: no warning before.
+  fireEvent.change(screen.getByTestId('class-absence-limit-input'), { target: { value: '1' } })
+  fireEvent.click(screen.getByTestId('class-absence-limit-save'))
+  await waitFor(() => expect(screen.getByTestId('class-absence-limit-state')).toHaveTextContent('sans avertissement avant'))
+
+  // Empty turns it off (null).
+  fireEvent.change(screen.getByTestId('class-absence-limit-input'), { target: { value: '' } })
+  fireEvent.click(screen.getByTestId('class-absence-limit-save'))
+  expect(await screen.findByText('Alerte d’absences désactivée.')).toBeInTheDocument()
+  expect(JSON.parse(String(calls('PUT /app/classes/k/email-settings').at(-1)![1]!.body))).toEqual({ absence_limit: null })
+  expect(classes[0]!.absence_limit).toBeNull()
+  expect(screen.getByTestId('class-absence-limit-state')).toHaveTextContent('Désactivée')
+  // The settings form never sends it.
+  expect(calls('PUT /app/classes/k')).toHaveLength(0)
+})
+
+test('the absence limit is checked in the browser, and the server’s refusal shows under the field', async () => {
+  const { calls } = classesBackend([cls({ id: 'k', title: 'L3 Info', absence_limit: 5 })])
+  renderApp('/workspace/org-a/classes/k')
+  const input = await screen.findByTestId('class-absence-limit-input')
+  expect(input).toHaveValue('5')
+  expect(screen.getByTestId('class-absence-limit-state')).toHaveTextContent('(4)')
+  // Text the browser could not read as a number (Firefox keeps "4a" in a
+  // number field and reports ""): an error, never "off".
+  for (const bad of ['0', '51', '3.5', '-2', '4a', 'abc', '٤٫٥']) {
+    fireEvent.change(screen.getByTestId('class-absence-limit-input'), { target: { value: bad } })
+    fireEvent.click(screen.getByTestId('class-absence-limit-save'))
+    expect(await screen.findByTestId('class-absence-limit-input-error')).toHaveTextContent('Un nombre entier de 1 à 50')
+    expect(screen.getByTestId('class-absence-limit-input')).toHaveAttribute('aria-invalid', 'true')
+  }
+  expect(calls('PUT /app/classes/k/email-settings')).toHaveLength(0)
+  // Typing clears the message.
+  fireEvent.change(screen.getByTestId('class-absence-limit-input'), { target: { value: '6' } })
+  expect(screen.queryByTestId('class-absence-limit-input-error')).not.toBeInTheDocument()
+  // Arabic-Indic digits are read as numbers.
+  fireEvent.change(screen.getByTestId('class-absence-limit-input'), { target: { value: '١٢' } })
+  fireEvent.click(screen.getByTestId('class-absence-limit-save'))
+  await waitFor(() => expect(calls('PUT /app/classes/k/email-settings')).toHaveLength(1))
+  expect(JSON.parse(String(calls('PUT /app/classes/k/email-settings')[0]![1]!.body))).toEqual({ absence_limit: 12 })
+  await waitFor(() => expect(screen.getByTestId('class-absence-limit-input')).toHaveValue('12'))
+})
+
+test('a refused absence limit (read-only class) says why, and the field shows the saved value once read-only', async () => {
+  const { fetchMock, classes } = classesBackend([cls({ id: 'k', title: 'L3 Info', absence_limit: 5 })])
+  renderApp('/workspace/org-a/classes/k')
+  const before = fetchMock.getMockImplementation()!
+  // Archived elsewhere meanwhile: the save is refused, the class reads archived.
+  fetchMock.mockImplementation(async (input, init) => {
+    if (init?.method === 'PUT' && String(input).endsWith('/email-settings')) {
+      classes[0]!.archived_at = '2026-11-16T10:00:00Z'
+      return apiError(409, 'class_read_only')
+    }
+    return before(input, init)
+  })
+  fireEvent.change(await screen.findByTestId('class-absence-limit-input'), { target: { value: '3' } })
+  fireEvent.click(screen.getByTestId('class-absence-limit-save'))
+  expect(await screen.findByTestId('class-absence-limit-input-error')).toHaveTextContent('lecture seule')
+  await waitFor(() => expect(screen.getByTestId('class-absence-limit-input')).toBeDisabled())
+  expect(screen.getByTestId('class-absence-limit-input')).toHaveValue('5')
+  expect(screen.queryByTestId('class-absence-limit-save')).not.toBeInTheDocument()
+})
+
+test('the absence limit is read-only on an archived class and under impersonation', async () => {
+  const { calls } = classesBackend([cls({ id: 'k', title: 'L3', archived_at: '2026-10-30T12:00:00Z', absence_limit: 4 })])
+  const { unmount } = renderApp('/workspace/org-a/classes/k')
+  const input = await screen.findByTestId('class-absence-limit-input')
+  expect(input).toBeDisabled()
+  expect(input).toHaveValue('4')
+  expect(screen.getByTestId('class-absence-limit-intro')).toHaveTextContent('Lecture seule')
+  expect(screen.queryByTestId('class-absence-limit-save')).not.toBeInTheDocument()
+  fireEvent.submit(screen.getByTestId('class-absence-limit-form'))
+  unmount()
+
+  const imp = classesBackend([cls({ id: 'k', title: 'L3' })], { account: { ...PROF, impersonator_id: 'admin-1' } })
+  renderApp('/workspace/org-a/classes/k')
+  expect(await screen.findByTestId('class-absence-limit-input')).toBeDisabled()
+  expect(screen.queryByTestId('class-absence-limit-save')).not.toBeInTheDocument()
+  fireEvent.submit(screen.getByTestId('class-absence-limit-form'))
+  await new Promise((r) => setTimeout(r, 20))
+  expect(calls('PUT /app/classes/k/email-settings')).toHaveLength(0)
+  expect(imp.calls('PUT /app/classes/k/email-settings')).toHaveLength(0)
 })
 
 test('the classes list marks an archived class', async () => {

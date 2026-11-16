@@ -1119,7 +1119,7 @@ Task format: **ID Title** · Depends · Scope · Accept (testable) · Needs (gat
 Dropped by the owner in the plan revision of 2026-11-13 (Round 106): no TA role, no per-TA permissions, no validation of TA grades. Was: M6-T01 TA role + invite to class · M6-T02 per-TA toggles · M6-T03 optional professor validation of TA grades · M6-T04 release. The number is kept; `v1.3` is not used.
 
 ### M7 — Notifications, calendar, alerts (`v1.4`)
-M7-T01 notification center (bell, unread, preferences) · M7-T02 announcements per class ✅ (local) · ~~M7-T03 PWA install~~ dropped · ~~M7-T04 web push~~ dropped (owner, 2026-11-13) · M7-T05 calendar view + per-user iCal feed ✅ (local; T05a view, T05b feed) · M7-T06 weekly timetable generating planned sessions ✅ (local; T06a server, T06b screens) · M7-T07 absence threshold alerts (student + professor) · M7-T09 the org's time zone everywhere in the web (owner, 2026-11-15) ✅ (local) · M7-T08 ★ release
+M7-T01 notification center (bell, unread, preferences) · M7-T02 announcements per class ✅ (local) · ~~M7-T03 PWA install~~ dropped · ~~M7-T04 web push~~ dropped (owner, 2026-11-13) · M7-T05 calendar view + per-user iCal feed ✅ (local; T05a view, T05b feed) · M7-T06 weekly timetable generating planned sessions ✅ (local; T06a server, T06b screens) · M7-T07 absence threshold alerts (student + professor) ✅ (local; T07a server, T07b screens) · M7-T09 the org's time zone everywhere in the web (owner, 2026-11-15) ✅ (local) · M7-T08 ★ release
 Notifications reach users through the in-app bell and email only (no PWA, no web push). Detailed plan and decisions: `docs/plans/M7.md` (2026-11-15).
 
 ### M8 — Class chat (`v1.5`)
