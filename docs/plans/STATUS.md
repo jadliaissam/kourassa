@@ -196,10 +196,10 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M7-T02a | Announcements: server (data, routes, scheduled publication, notification + email) | done 2026-11-15 (local; not deployed, rule 11) |
 | M7-T02b | Announcements: the professor's and the student's tabs | done 2026-11-15 (local; not deployed, rule 11) |
 | M7-T09 | The org's time zone everywhere in the web (owner, 2026-11-15) | done 2026-11-16 (local; not deployed, rule 11) |
-| M7-T05 | Calendar view + per-user iCal feed | split into T05a, T05b (rule 2) |
+| M7-T05 | Calendar view + per-user iCal feed | done 2026-11-16 (T05a, T05b; local, rule 11) |
 | M7-T05a | Calendar: the read and the view (student and professor) | done 2026-11-16 (local; not deployed, rule 11) |
-| M7-T05b | Calendar: the per-account iCal feed (next) | todo |
-| M7-T06 | Weekly timetable → planned sessions | todo |
+| M7-T05b | Calendar: the per-account iCal feed | done 2026-11-16 (local; not deployed, rule 11) |
+| M7-T06 | Weekly timetable → planned sessions (next) | todo |
 | M7-T07 | Absence threshold alerts | todo |
 | M7-T08 ★ | Release `v1.4` | todo |
 ## M4–M13 (post-pilot)
