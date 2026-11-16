@@ -217,7 +217,7 @@ A class's purge removes its timetable: `app_purge_class` (unchanged) deletes the
   - The slots grouped by weekday (Monday first, the locale's day names), then by start: start–end (length), the whole class or the group, the room, "À partir du …" or "Du … au …".
   - "Ajouter un créneau" and each slot's Modifier open one form: weekday, start (`HH:MM`), length (default: the class's `default_session_minutes`), group, room (≤ 60 characters, trimmed), active from (default: today in the org's zone), active to (empty: open-ended). Checked in the browser too (start, length 10–480, room, dates in order). A create sends every field; an edit sends only the changed ones (`active_to: null` when cleared), so a room-only change regenerates nothing. Supprimer asks first.
   - After a save, a toast gives the sessions created (and removed, on an edit); the slots and the sessions list are read again.
-  - Errors: each `invalid_*` code under its field; `too_many_slots`, `class_read_only` and `read_only_impersonation` above the form's buttons; a failed delete in a toast.
+  - Errors: each `invalid_*` code under its field; `too_many_slots`, `class_read_only` and `read_only_impersonation` above the form's buttons; a failed delete in a toast. A `404 not_found` on an edit or a delete (the slot was deleted elsewhere) says the slot no longer exists and reads the slots and sessions again, so it leaves the list.
   - At 50 slots "Ajouter" is disabled with "50 créneaux au plus par classe…".
   - Read-only (archived class, or an impersonation, as the other tabs decide it): the list and the zone are shown, with no add, edit or delete.
 

@@ -90,14 +90,14 @@ export function TimetableSection({ cls }: { cls: SchoolClass }) {
           )}
         </div>
         {!readOnly && (
-          <Button testId="timetable-add" variant="secondary" size="sm" disabled={!timetable.data || full} onClick={() => setEditing('new')}>
+          <Button testId="timetable-add" variant="secondary" size="sm" disabled={!timetable.data || full} aria-describedby={full ? 'timetable-full' : undefined} onClick={() => setEditing('new')}>
             <Icon testId="timetable-add-icon" name="plus" className="size-4" />
             {t('timetable.add')}
           </Button>
         )}
       </div>
       {!readOnly && full && (
-        <p data-testid="timetable-full" className="text-sm text-fg-muted">
+        <p id="timetable-full" data-testid="timetable-full" className="text-sm text-fg-muted">
           {t('timetable.full', { max: fmt.number(MAX_SLOTS) })}
         </p>
       )}
@@ -332,7 +332,6 @@ function SlotModal({ cls, slot, groups, timeZone, onClose }: { cls: SchoolClass;
             testId="timetable-room"
             label={t('timetable.roomLabel')}
             hint={t('timetable.roomHint', { max: fmt.number(MAX_ROOM) })}
-            maxLength={MAX_ROOM}
             value={draft.room}
             error={fieldError('room')}
             onChange={(e) => setDraft({ ...draft, room: e.target.value })}

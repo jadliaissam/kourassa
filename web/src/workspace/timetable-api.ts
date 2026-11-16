@@ -61,14 +61,25 @@ export async function createSlot(qc: QueryClient, classId: string, input: SlotIn
   return { ...res, removed: 0 }
 }
 
+// A slot deleted elsewhere (another tab, another device) answers 404: the
+// list is read again so it disappears, and the error is shown.
+async function goneRefresh<T>(qc: QueryClient, classId: string, call: Promise<T>): Promise<T> {
+  try {
+    return await call
+  } catch (err) {
+    if (isApiError(err) && err.code === 'not_found') await refresh(qc, classId)
+    throw err
+  }
+}
+
 export async function updateSlot(qc: QueryClient, classId: string, slotId: string, input: SlotInput) {
-  const res = await api.put<{ slot: TimetableSlot; created: number; removed: number }>(`${base(classId)}/${encodeURIComponent(slotId)}`, input)
+  const res = await goneRefresh(qc, classId, api.put<{ slot: TimetableSlot; created: number; removed: number }>(`${base(classId)}/${encodeURIComponent(slotId)}`, input))
   await refresh(qc, classId)
   return res
 }
 
 export async function deleteSlot(qc: QueryClient, classId: string, slotId: string) {
-  await api.delete(`${base(classId)}/${encodeURIComponent(slotId)}`)
+  await goneRefresh(qc, classId, api.delete(`${base(classId)}/${encodeURIComponent(slotId)}`))
   await refresh(qc, classId)
 }
 
@@ -84,6 +95,7 @@ const ERRORS: Record<string, { key: MessageKey; field: SlotField | null }> = {
   invalid_active_to: { key: 'timetable.error.activeTo', field: 'active_to' },
   too_many_slots: { key: 'timetable.error.tooMany', field: null },
   class_read_only: { key: 'class.error.readOnly', field: null },
+  not_found: { key: 'timetable.error.gone', field: null },
 }
 
 /** The message (and the field it belongs to) for a slot save's or delete's error; read_only_impersonation and the rest through errorMessageKey. */

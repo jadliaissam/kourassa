@@ -2625,6 +2625,7 @@
   "timetable.editTitle": "تعديل الحصة الأسبوعية",
   "timetable.error.activeFrom": "اختر تاريخ البداية.",
   "timetable.error.activeTo": "يجب أن يكون تاريخ النهاية بعد تاريخ البداية أو مساويًا له.",
+  "timetable.error.gone": "لم تعد هذه الحصة الأسبوعية موجودة (حُذفت من مكان آخر)؛ القائمة محدَّثة.",
   "timetable.error.room": "60 حرفًا على الأكثر، دون رجوع إلى السطر.",
   "timetable.error.startsLocal": "اختر ساعة البداية (HH:MM).",
   "timetable.error.tooMany": "50 حصة أسبوعية على الأكثر لكل قسم.",

@@ -3,11 +3,18 @@ import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
-import { wallClock, type AttendanceSession } from '../workspace/attendance-api'
+import type { AttendanceSession } from '../workspace/attendance-api'
 import type { SchoolClass } from '../workspace/classes-api'
 import type { TimetableSlot } from '../workspace/timetable-api'
 
 // The "Emploi du temps" section of the Présence tab (M7-T06b).
+
+// Only Date is faked where a test pins the clock: the queries' timers stay real.
+afterEach(() => vi.useRealTimers())
+const pinClock = (iso: string) => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date(iso))
+}
 
 const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
 const CLASS: SchoolClass = {
@@ -26,7 +33,7 @@ const planned = (over: Partial<AttendanceSession>): AttendanceSession => ({
   ends_at: '2026-12-07T10:30:00Z', late_after_minutes: 10, closed_at: null, present: 0, late: 0, absent: 0, excused: 0, slot_id: null, room: '', ...over,
 })
 
-function timetableBackend({ slots = [] as TimetableSlot[], sessions = [] as AttendanceSession[], cls = CLASS, account = PROF, zone = 'Africa/Casablanca', post = undefined as (() => Response) | undefined } = {}) {
+function timetableBackend({ slots = [] as TimetableSlot[], sessions = [] as AttendanceSession[], cls = CLASS, account = PROF, zone = 'Africa/Casablanca', post = undefined as (() => Response) | undefined, gone = false } = {}) {
   const api = fakeApi({
     account,
     routes: {
@@ -44,6 +51,11 @@ function timetableBackend({ slots = [] as TimetableSlot[], sessions = [] as Atte
         return json(201, { slot: s, created: 2 })
       },
       'PUT /app/classes/k/timetable/slots/*': (init, url) => {
+        // Deleted elsewhere: this slot is gone from the server.
+        if (gone) {
+          slots.splice(slots.findIndex((x) => x.id === url.pathname.split('/').pop()), 1)
+          return apiError(404, 'not_found')
+        }
         const s = slots.find((x) => x.id === url.pathname.split('/').pop())!
         Object.assign(s, JSON.parse(String(init!.body)))
         return json(200, { slot: s, created: 2, removed: 2 })
@@ -51,6 +63,7 @@ function timetableBackend({ slots = [] as TimetableSlot[], sessions = [] as Atte
       'DELETE /app/classes/k/timetable/slots/*': (_init, url) => {
         const i = slots.findIndex((x) => x.id === url.pathname.split('/').pop())
         slots.splice(i, 1)
+        if (gone) return apiError(404, 'not_found')
         return new Response(null, { status: 204 })
       },
     },
@@ -98,6 +111,8 @@ test('the slots by weekday and start, in the named zone; generated sessions are 
 })
 
 test('adding a slot: the defaults (class length, the org’s today), the body sent, the counts, the sessions read again', async () => {
+  // 23:30 UTC is still the 16th in Casablanca (+00), already the 17th east of UTC.
+  pinClock('2026-11-16T23:30:00Z')
   const b = timetableBackend()
   const { container } = renderApp('/workspace/org-a/classes/k?tab=attendance')
   expect(await screen.findByTestId('timetable-empty')).toBeInTheDocument()
@@ -105,7 +120,7 @@ test('adding a slot: the defaults (class length, the org’s today), the body se
   const dialog = await screen.findByTestId('timetable-modal')
   expect(within(dialog).getByTestId('timetable-form-zone')).toHaveTextContent('Africa/Casablanca')
   expect(within(dialog).getByTestId('timetable-minutes')).toHaveValue(120)
-  expect(within(dialog).getByTestId('timetable-from')).toHaveValue(wallClock(new Date(), 'Africa/Casablanca').slice(0, 10))
+  expect(within(dialog).getByTestId('timetable-from')).toHaveValue('2026-11-16')
   expect(within(dialog).getByTestId('timetable-to')).toHaveValue('')
   expectEveryElementHasTestId(container)
 
@@ -191,6 +206,7 @@ test('at 50 slots "Ajouter" is disabled and explained', async () => {
   renderApp('/workspace/org-a/classes/k?tab=attendance')
   expect(await screen.findByTestId('timetable-full')).toHaveTextContent('50 créneaux au plus par classe')
   expect(screen.getByTestId('timetable-add')).toBeDisabled()
+  expect(screen.getByTestId('timetable-add')).toHaveAttribute('aria-describedby', 'timetable-full')
 })
 
 test('a full sessions list (100) says that only the first ones are shown', async () => {
@@ -211,11 +227,32 @@ test.each([
   expect(screen.queryByTestId('timetable-slot-t1-actions')).toBeNull()
 })
 
-test('the zone named is the org’s (Pacific/Honolulu)', async () => {
+test('the zone named is the org’s (Pacific/Honolulu), and today is its day', async () => {
+  // 05:00 UTC on the 17th is 19:00 on the 16th in Honolulu.
+  pinClock('2026-11-17T05:00:00Z')
   timetableBackend({ zone: 'Pacific/Honolulu' })
   renderApp('/workspace/org-a/classes/k?tab=attendance')
   expect(await screen.findByTestId('timetable-zone')).toHaveTextContent('Heures dans le fuseau Pacific/Honolulu')
   fireEvent.click(screen.getByTestId('timetable-add'))
   const dialog = await screen.findByTestId('timetable-modal')
-  expect(within(dialog).getByTestId('timetable-from')).toHaveValue(wallClock(new Date(), 'Pacific/Honolulu').slice(0, 10))
+  expect(within(dialog).getByTestId('timetable-from')).toHaveValue('2026-11-16')
+})
+
+test('a slot deleted elsewhere: the edit and the delete say so, and the list is read again without it', async () => {
+  const b = timetableBackend({ slots: [slot({ id: 't1' }), slot({ id: 't2', weekday: 2 })], gone: true })
+  renderApp('/workspace/org-a/classes/k?tab=attendance')
+
+  fireEvent.click(await screen.findByTestId('timetable-slot-t1-edit'))
+  const dialog = await screen.findByTestId('timetable-modal')
+  fireEvent.change(within(dialog).getByTestId('timetable-room'), { target: { value: 'C3' } })
+  fireEvent.click(within(dialog).getByTestId('timetable-modal-submit'))
+  expect(await within(dialog).findByTestId('timetable-form-error')).toHaveTextContent('Ce créneau n’existe plus')
+  await waitFor(() => expect(screen.queryByTestId('timetable-slot-t1')).toBeNull())
+  fireEvent.click(within(dialog).getByTestId('timetable-modal-cancel'))
+
+  fireEvent.click(await screen.findByTestId('timetable-slot-t2-delete'))
+  fireEvent.click(within(await screen.findByTestId('timetable-delete')).getByTestId('timetable-delete-submit'))
+  expect(await screen.findByText('Ce créneau n’existe plus (supprimé ailleurs) ; la liste est à jour.')).toBeInTheDocument()
+  expect(await screen.findByTestId('timetable-empty')).toBeInTheDocument()
+  expect(b.calls('GET /app/classes/k/timetable/slots').length).toBe(3)
 })
