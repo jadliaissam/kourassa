@@ -93,3 +93,6 @@ Tests: `internal/attendance/m5_data_test.go` (`TestStudentExportM5`: the essay g
 
 ## Announcements (M7-T02a)
 A class's purge removes its announcements (`app_purge_class` unchanged: deleting the class's groups takes the group announcements, deleting the class the rest, by cascade), with their notifications. A student's deletion touches no announcement (no student data in them); their `announcement.published` notifications go with the account. The export carries no announcement (class content). Spec: `announcements.md`; test: `internal/attendance/purge_test.go`.
+
+## iCal feed (M7-T05b)
+The export's `account` says whether the student has a calendar feed (`calendar_feed`, `calendar_feed_created_at`, also in `account.csv`), never its token or hash. The deletion removes the feed: `app_purge_student` deletes the account and `calendar_feeds` cascades; while the account is `pending_deletion` the feed already answers `404`. Spec: `calendar.md` (T05b); tests: `internal/attendance/export_data_test.go`, `deletion_test.go`.
