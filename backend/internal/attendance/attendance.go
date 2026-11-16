@@ -25,6 +25,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jadliaissam/kourassa/backend/internal/absence"
 	"github.com/jadliaissam/kourassa/backend/internal/audit"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
@@ -577,10 +578,26 @@ func (s *Service) tellLabs(ctx context.Context, q *dbq.Queries, x dbq.Attendance
 // closeSession closes an open session, writes the absent records and
 // closes the session's open live labs (M4-T03), once:
 // it reports false when the session was not open (or, dueOnly, not yet due).
-// It emits, so it is the transaction's last write.
+// In the same transaction it evaluates the absence alerts of the session's
+// students (M7-T07a), the class locked first (as the professor's close
+// does) so a change of the limit is ordered with it. It emits, so it is
+// the transaction's last write.
 func closeSession(ctx context.Context, tx pgx.Tx, id, org uuid.UUID, by *uuid.UUID, now time.Time, dueOnly bool,
 	before func(dbq.AttendanceSession, int64) error) (dbq.AttendanceSession, bool, error) {
 	q := dbq.New(tx)
+	// FOR SHARE orders a close with a limit change and with the
+	// professor's actions (FOR NO KEY UPDATE), not with another close of the
+	// same class: two closes at once would each count without the other's
+	// absences and could both miss a level. The professor's closes take the
+	// class FOR NO KEY UPDATE first (classes.Locked), and the sweeper's closes
+	// run one at a time, each in its own transaction, in the single runner
+	// the sweeper's PGLocker elects (one replica at a time).
+	c, err := q.LockSessionClass(ctx, dbq.LockSessionClassParams{SessionID: id, OrgID: org})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return dbq.AttendanceSession{}, false, nil
+	} else if err != nil {
+		return dbq.AttendanceSession{}, false, err
+	}
 	x, err := q.CloseAttendanceSession(ctx, dbq.CloseAttendanceSessionParams{Now: now, ClosedBy: by, ID: id, OrgID: org, DueOnly: dueOnly})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return x, false, nil
@@ -602,12 +619,28 @@ func closeSession(ctx context.Context, tx pgx.Tx, id, org uuid.UUID, by *uuid.UU
 			return x, false, err
 		}
 	}
+	// The absence alerts (M7-T07a) of the students with a record here (the
+	// only counts the close changes).
+	var told absence.Told
+	if c.AbsenceLimit != nil {
+		members, err := q.SessionRecordMembers(ctx, dbq.SessionRecordMembersParams{SessionID: x.ID, OrgID: x.OrgID})
+		if err != nil {
+			return x, false, err
+		}
+		if told, err = absence.Evaluate(ctx, q, c, members); err != nil {
+			return x, false, err
+		}
+	}
 	if before != nil {
 		if err := before(x, n); err != nil {
 			return x, false, err
 		}
 	}
-	return x, true, emit(ctx, tx, x)
+	if err := emit(ctx, tx, x); err != nil {
+		return x, false, err
+	}
+	// Last: the bells (user: topics sort after the class: one).
+	return x, true, told.Tell(ctx, q)
 }
 
 // close answers POST .../close: the professor ends an open session before

@@ -12,6 +12,15 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AbsenceAlert struct {
+	MemberID  uuid.UUID
+	Level     string
+	OrgID     uuid.UUID
+	ClassID   uuid.UUID
+	AccountID uuid.UUID
+	At        time.Time
+}
+
 type AbsenceJustification struct {
 	ID           uuid.UUID
 	OrgID        uuid.UUID
@@ -314,6 +323,7 @@ type Class struct {
 	EmailAbsence            bool
 	EmailActivity           bool
 	EmailJoinDecisions      bool
+	AbsenceLimit            *int16
 }
 
 type ClassGroup struct {

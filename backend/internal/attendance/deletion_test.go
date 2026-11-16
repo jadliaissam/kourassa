@@ -104,6 +104,13 @@ func TestStudentDeletion(t *testing.T) {
 	if _, err := f.owner.Exec(ctx, `INSERT INTO notifications (id, account_id, org_id, class_id, kind, payload) VALUES (app_uuid_v7(), $1, $2, $3, 'join.approved', '{}')`, acct, w.A.Org.ID, class); err != nil {
 		t.Fatal(err)
 	}
+	// Her absence alerts (M7-T07a): the deletion takes them (ON DELETE
+	// CASCADE from the account, after the membership moves to the "former"
+	// account).
+	if _, err := f.owner.Exec(ctx, `INSERT INTO absence_alerts (member_id, level, org_id, class_id, account_id) VALUES ($1, 'warning', $2, $3, $4), ($1, 'limit', $2, $3, $4)`,
+		aminaID, w.A.Org.ID, class, acct); err != nil {
+		t.Fatal(err)
+	}
 
 	// s1: both absent (Amina justifies, the professor corrects with a
 	// reason); s2: Amina checks in (IP, browser); marks and notes.
@@ -391,6 +398,10 @@ func TestStudentDeletion(t *testing.T) {
 	var bells int
 	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM notifications WHERE account_id = $1`, acct).Scan(&bells); err != nil || bells != 0 {
 		t.Errorf("her notifications are still there: %d %v", bells, err)
+	}
+	var alerts int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM absence_alerts WHERE account_id = $1 OR member_id = $2`, acct, aminaID).Scan(&alerts); err != nil || alerts != 0 {
+		t.Errorf("her absence alerts are still there: %d %v", alerts, err)
 	}
 	var prefs int
 	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM notification_prefs WHERE account_id = $1`, acct).Scan(&prefs); err != nil || prefs != 0 {

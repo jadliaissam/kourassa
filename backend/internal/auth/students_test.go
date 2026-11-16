@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
@@ -208,8 +209,26 @@ func TestStudentSignupVerifyLogin(t *testing.T) {
 	if rec := f.req(nil, "POST", "/app/auth/login", string(b)); rec.Code != http.StatusUnauthorized {
 		t.Errorf("unknown org_id: %d", rec.Code)
 	}
-	if d := time.Since(start); d < 5*time.Millisecond {
-		t.Errorf("unknown org_id answered in %v: no hashing work", d)
+	d := time.Since(start)
+	// The hashing work is one argon2id verification: measured here, on this
+	// machine (a fixed bound, once 5 ms, fails on a fast one), the fastest of
+	// three; the answer must take at least half of it.
+	h := auth.NewHasher(1)
+	ctx := context.Background()
+	enc, err := h.Hash(ctx, "a long password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	verify := time.Duration(1 << 62)
+	for range 3 {
+		s := time.Now()
+		if _, err := h.Verify(ctx, "another password", enc); err != nil {
+			t.Fatal(err)
+		}
+		verify = min(verify, time.Since(s))
+	}
+	if d < verify/2 {
+		t.Errorf("unknown org_id answered in %v, a verification takes %v: no hashing work", d, verify)
 	}
 }
 

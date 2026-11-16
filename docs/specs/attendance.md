@@ -202,6 +202,72 @@ A class's purge removes its timetable: `app_purge_class` (unchanged) deletes the
 - An org's time zone changed by the admin does not move sessions already generated (as for any planned session); the next runs generate new days in the new zone.
 - After a downtime, occurrences whose start has passed are not created (by design: never in the past).
 
+## Absence alerts (M7-T07)
+T07a is the server (this section); T07b is the screens (the limit in the class settings, the bell's sentences and links in fr/ar, the student's count against the limit in their Présence view, an e2e journey). Code: `backend/internal/absence` (the evaluation), migration `00090_absence_alerts.sql`, queries `internal/db/queries/absence.sql`; evaluated from `attendance.go` (`closeSession`), `corrections.go`, `justifications.go` and `internal/classes/email.go` (the limit). Plan: `docs/plans/M7.md` decisions 10 and 11 and the controller decisions of M7-T07. Advisory only: nothing blocks the student.
+
+### Data
+- `classes.absence_limit smallint NULL`, CHECK 1–50; NULL (the default) is off. Column `UPDATE` granted to `kourassa_app`.
+- `absence_alerts(member_id, level, org_id, class_id, account_id, at)`, key `(member_id, level)`, `level` `warning` or `limit`. One row per member and level reached. FKs: `(member_id, class_id, org_id)` → `class_members` and `(class_id, org_id)` → `classes`, both `ON DELETE CASCADE`; `account_id` → `accounts` `ON DELETE CASCADE` (the student's deletion, below). Indexes on `class_id` and `account_id`.
+- Org RLS (`app_enable_org_rls`); the owner and member filters are in the queries. `kourassa_app`: `SELECT, INSERT, DELETE` (rows are never changed).
+
+### The count and the levels
+- A student's count is their `absent` records over the class's **closed** sessions; excused, late and present records do not count, nor an open session's (as `StudentAttendanceTotals` counts them).
+- Two levels: the **warning** at `limit − 1`, only when the limit is 2 or more; the **limit** at `limit`.
+- A level **fires** when the count is at or above it and no row exists: `INSERT … ON CONFLICT DO NOTHING RETURNING`, so evaluations racing over the same level write it and tell once.
+- A count below a level deletes its row: the level is **re-armed**, silently. Reaching it again tells again.
+- When one evaluation finds both levels newly reached (a limit set low or lowered, or a jump of two), both rows are written and only the limit is told. A warning newly recorded while the count is already at the limit (its limit row kept from before) is not told either.
+- **A row means "this level, at the class's current thresholds, has been told".** After any evaluation, and so after a change of the limit, a student holds exactly the rows of the levels their count reaches under the current thresholds: a level newly reached fires (the highest only), one already held stays silent, one no longer reached is deleted. Examples: limit 3 → 5 at count 3 deletes both rows silently, and the fourth absence warns; limit 4 → 6 at count 5 keeps the warning row (5 is the new warning, already told) and deletes the limit row, silently, and the sixth absence is the limit; limit 1 → 2 at count 1 warns (newly reached); a limit of 1 has no warning and a stale warning row is deleted.
+- Only the class's **active** members are evaluated. A member removed keeps their rows and is no longer evaluated; if they come back, the next evaluation corrects their rows. A student whose account is not active gets the rows and no notification.
+
+### Evaluation points (one transaction each)
+`absence.Evaluate(ctx, q, class, members)` runs in the transaction of every write that changes a count, in three statements whatever the class's size (the counts, the re-arms, the fires) plus the notifications' (below):
+- **A session's close**, by hand and by the sweeper (`attendance.close`): the students with a record in that session. The close first locks the session's class `FOR SHARE` (`LockSessionClass`), before the session, as the professor's close does (`classes.Locked`, then the session), so a change of the limit is ordered with it and the two closes never deadlock. `FOR SHARE` does not order two closes of one class with each other (each would count without the other's absences and could miss a level): the professor's closes hold the class `FOR NO KEY UPDATE`, and the sweeper's run one at a time in the single runner its `PGLocker` elects.
+- **A correction** (`PUT …/records/{memberId}`) of a **closed** session's record: that student. A correction during an open session changes no count.
+- **A justification's approval** (the record becomes excused): that student. A rejection changes no record and evaluates nothing; a decided justification is never revoked (no route).
+- **A change of the limit** (below): the whole class. Turning it off deletes the class's rows instead.
+- Not evaluated: check-in and the professor's "mark present" (open sessions only, the hot path), a session's deletion (only planned sessions, no records), reopening (no route reopens a closed session), a member's removal, group moves.
+
+### The limit (route)
+`PUT /app/classes/{id}/email-settings` (the class's notification settings, M7-T01d4) also takes `absence_limit`: an integer 1–50, or `null` (off); absent from the body, it keeps its value. Else `400 invalid_absence_limit`. The owner's class only (another professor `404`); students and the admin `403` (`authz.Professor`); impersonation `403 read_only_impersonation`; a read-only class (archived, its org archived) `409 class_read_only`. An unchanged value writes nothing. A change is audited `class.absence_limit_set`, meta `{from, to}` (numbers or null), then re-evaluates the whole class in the same transaction (off: deletes its rows). The class read (`GET /app/classes[/{id}]` and every class answer) carries `absence_limit` (number or null).
+
+### The student's read
+`GET /app/me/classes/{id}/attendance` gains `absence`: `{count, limit}` when the class has a limit and the student is an active member, else `null`.
+
+### Notifications and emails
+| Kind | To | Payload |
+|---|---|---|
+| `absence.warning` | the student, at the warning | `{class, class_title, count, limit}` |
+| `absence.limit` | the student, at the limit | `{class, class_title, count, limit}` |
+| `absence.limit_reached` | the class's owner, one per student reaching the limit | `{class, class_title, member, count, limit}` (the student by member id only) |
+
+- Written with `notify.Each` (one row per item with its own payload, one statement per 2,000 items, all in the action's transaction, so a limit change on any class size works; the professor may get several in one evaluation) and told with one `notify.Tell` over every recipient at the end of the transaction (after the close's `class:` event; the event's `kind` is `absence.limit` when a limit fired, else `absence.warning`).
+- Email: the `absence` category. The student's kinds need the class's `email_absence` switch **and** the student's own (ROADMAP §2.9 rule 12); the professor's kind is in `notify.toProfessor` and follows only the professor's own `absence` switch. Template `notification` (fr/ar sentences per kind, with the count and the limit; the professor's says "a student", no name); links: the student's class page, the professor's class in the notification's org.
+- A limit change on a large class may fire many limits at once: the professor then gets one notification (and, if on, one email) per student.
+
+### Data rights (decision 11)
+- A student's deletion removes their alerts: `app_purge_student` moves the memberships to the "former" account and then deletes the account, whose cascade takes the rows (they keep the deleted account's id until then). The export carries no alert rows (the notifications themselves are in it).
+- A class's purge removes them (the cascade from the members and the class).
+
+### Errors
+`400 invalid_absence_limit`; `404 not_found` (another's class); `403` (role, impersonation); `409 class_read_only`.
+
+### Tests
+`internal/attendance/absence_test.go` (`TestAbsenceAlerts`: off by default, nothing recorded or told and `absence: null`; with 4 the third absence warns each student once, the fourth (closed by the sweeper) tells the student and the professor once; both rows' `at` equal the session's `updated_at` (the close's transaction, by hand and the sweeper); emails only where both switches are on; a re-evaluation tells nothing; an excuse (correction) re-arms the limit and reaching it again tells again; a justification's approval re-arms; a correction below the warning re-arms it and back up tells again; lowering the limit to 2 records both levels and tells only the limit; off deletes the rows and later closes record nothing; the audits. `TestAbsenceAlertsRace`: eight evaluations at once tell each student once and the professor once per student. `TestAbsenceLimitRoute`: another professor `404`, a student and the admin `403`, impersonation `403`, 0/51/3.5/"4" `400`, an unchanged value not audited, the class read, a switch alone keeps the limit, an archived class `409`. `TestAbsenceLimitChanges`: whole-class sessions; 3 → 5 at count 3: both rows go silently, the fourth warns, the fifth is the limit; 4 → 6 at count 5: the warning kept silently, the limit row gone, the sixth is the limit; limit 1: the first absence is the limit, no warning; 1 → 2 at count 1 warns; back to 1: the warning row goes, the limit fires again), `internal/notify/email_test.go` (`TestEachChunks`: six items in chunks of two, every row and wanted email written, the recipients once; `TestAbsenceAlertEmails`: the professor's kind emailed with every class switch off once their own is on, one email per student with their count, no name; the student's need both switches; fr/ar render), `deletion_test.go` and `purge_test.go` (the rows gone), `internal/db/rls_test.go` (`absence_alerts` in the cross-tenant harness).
+
+### Decided (M7-T07a, by the implementer; the controller may overturn)
+- The limit rides on the class's notification settings route (`email-settings`), not on `PUT /app/classes/{id}`: it is a notification setting, and its change needs the alerts' evaluation (the `classes` package calls `internal/absence`, which `attendance` also uses).
+- The alerts table carries `account_id` (cascading from the account) so a student's deletion removes their rows without changing `app_purge_student`.
+- Evaluation is three statements (counts, re-arm, fire) rather than one data-modifying CTE (sqlc 1.29 cannot type it).
+- Only active members are evaluated; removal neither deletes nor re-evaluates rows; non-active accounts get rows without notifications.
+- The evaluation also runs on a read-only class's sweeper close (the count is the records'); its professor and students are told as on any close.
+- (Review, controller) A limit change re-evaluates the whole class under the new thresholds: rows follow the levels reached (above); a warning held at the new warning count stays silent (4 → 6 at count 5). `notify.Each` goes in chunks of 2,000 rather than failing a larger batch. The Arabic emails give the count as "عدد الغيابات غير المبررة: N" (no plural to agree).
+- `absence: null` on the student's read when the class has no limit (the screens show nothing then).
+- **No student name in `absence.limit_reached`** (the brief asked for a display-name label "as other producers do", but none does: `join.requested` carries the member id only). A name stored in the professor's bell would outlive the student's deletion (decision 11; the purge renames the member "Ancien étudiant #n" but never rewrites other accounts' notifications). The payload carries `member`; the bell (T07b) reads the name from the class's members at display time (a deleted student then shows as the "former" one); the email says "a student" and links to the class.
+
+### Open
+- A limit change on a large class can send the professor many notifications at once (one per student, as decided); a digest is not built.
+- A member who leaves and comes back is evaluated again only at the next write that evaluates them.
+
 ## Load (M1-T15)
 300 students checking in within 20 s (and within 2 s): no errors, no lost check-ins, p95 confirm 8–18 ms, ~100 MB API RSS, no lock waits, on a laptop. Method, results and what is not covered (the real server): `docs/perf/checkin.md`; run it with `make loadtest-checkin`.
 

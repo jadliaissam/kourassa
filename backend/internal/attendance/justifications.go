@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
+	"github.com/jadliaissam/kourassa/backend/internal/absence"
 	"github.com/jadliaissam/kourassa/backend/internal/audit"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
@@ -307,6 +308,7 @@ func (s *Service) decide(to string) httpx.HandlerFunc {
 // approval, the audit and the email; pushRow gets the roster row to push.
 func (s *Service) decideTx(r *http.Request, a auth.Actor, tx pgx.Tx, to string, note *string) (map[string]any, *RosterRow, error) {
 	var pushRow *RosterRow
+	var told absence.Told
 	cid, err := pathID(r, "id")
 	if err != nil {
 		return nil, nil, err
@@ -355,6 +357,11 @@ func (s *Service) decideTx(r *http.Request, a auth.Actor, tx pgx.Tx, to string, 
 			map[string]any{"session": j.SessionID, "member": j.MemberID, "from": rec.Status, "to": upd.Status}); err != nil {
 			return nil, nil, err
 		}
+		// The record is excused now: the student's absence alerts are
+		// re-evaluated (M7-T07a; re-armed below a level). Told at the end.
+		if told, err = absence.Evaluate(ctx, q, c, []uuid.UUID{j.MemberID}); err != nil {
+			return nil, nil, err
+		}
 		if s.pub != nil {
 			st, src := upd.Status, upd.Source
 			pushRow = &RosterRow{SessionID: j.SessionID, MemberID: j.MemberID, Status: &st, CheckedInAt: upd.CheckedInAt, Source: &src}
@@ -384,6 +391,10 @@ func (s *Service) decideTx(r *http.Request, a auth.Actor, tx pgx.Tx, to string, 
 		if _, err := mailer.Enqueue(ctx, tx, mailer.Payload{Template: "justification_" + to, To: j.Email, Locale: j.Locale, Data: data}); err != nil {
 			return nil, nil, err
 		}
+	}
+	// Last: the bells of the absence alerts, if any.
+	if err := told.Tell(ctx, q); err != nil {
+		return nil, nil, err
 	}
 	return map[string]any{"justification": map[string]any{"id": j.ID, "status": to}}, pushRow, nil
 }

@@ -1,6 +1,7 @@
 package attendance
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
@@ -33,16 +34,27 @@ type MyRecord struct {
 	Source      string     `json:"source"`
 }
 
-// mine answers GET /app/me/classes/{id}/attendance: {sessions}, the open
-// sessions of the student's groups in the class (or of the whole class).
-// Empty when the student is not an active member. The class page refetches
-// it on attendance.session (the class: topic).
+// MyAbsence is the student's count of unexcused absences (their absent
+// records over the class's closed sessions) against the class's limit
+// (M7-T07a).
+type MyAbsence struct {
+	Count int32 `json:"count"`
+	Limit int16 `json:"limit"`
+}
+
+// mine answers GET /app/me/classes/{id}/attendance: {sessions, absence},
+// the open sessions of the student's groups in the class (or of the whole
+// class), and absence: {count, limit} when the class has an absence limit
+// (null when it has none). Empty sessions and a null absence when the
+// student is not an active member. The class page refetches it on
+// attendance.session (the class: topic).
 func (s *Service) mine(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
 	cid, err := uuid.Parse(r.PathValue("id"))
 	if err != nil {
 		return httpx.NotFound("not_found")
 	}
-	rows, err := dbq.New(tx).MyOpenSessions(r.Context(), dbq.MyOpenSessionsParams{OrgID: a.ActiveOrgID, ClassID: cid, AccountID: a.AccountID, Now: s.now()})
+	q := dbq.New(tx)
+	rows, err := q.MyOpenSessions(r.Context(), dbq.MyOpenSessionsParams{OrgID: a.ActiveOrgID, ClassID: cid, AccountID: a.AccountID, Now: s.now()})
 	if err != nil {
 		return err
 	}
@@ -54,6 +66,14 @@ func (s *Service) mine(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 		}
 		out = append(out, m)
 	}
+	var mine *MyAbsence
+	c, err := q.MyAbsenceCount(r.Context(), dbq.MyAbsenceCountParams{OrgID: a.ActiveOrgID, ClassID: cid, AccountID: a.AccountID})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	if err == nil && c.AbsenceLimit != nil {
+		mine = &MyAbsence{Count: c.Absent, Limit: *c.AbsenceLimit}
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string][]MySession{"sessions": out})
+	return httpx.JSON(w, http.StatusOK, map[string]any{"sessions": out, "absence": mine})
 }

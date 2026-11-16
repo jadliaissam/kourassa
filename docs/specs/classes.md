@@ -18,12 +18,12 @@ Code: `backend/internal/classes`, migration `00015_classes.sql`, queries `intern
 | `GET /app/classes/{id}` | `{class}`. |
 | `PUT /app/classes/{id}` | Partial body over the current settings; an unchanged save writes nothing. |
 | `POST /app/classes/{id}/join-code` | A new code; the old code stops working at once. |
-| `PUT /app/classes/{id}/email-settings` (M7-T01d4) | Body: any of `announcements`, `grades`, `absence`, `activity`, `join_decisions` (booleans; the others keep their value); `{class}`, whose `email` holds the five switches (all off by default). The professor's per-class switches for the notification emails to the students: see `notifications.md` (Email). An unchanged save writes nothing. |
+| `PUT /app/classes/{id}/email-settings` (M7-T01d4) | Body: any of `announcements`, `grades`, `absence`, `activity`, `join_decisions` (booleans; the others keep their value); `{class}`, whose `email` holds the five switches (all off by default). The professor's per-class switches for the notification emails to the students: see `notifications.md` (Email). Also `absence_limit` (M7-T07a): an integer 1–50 or `null` (off, the default), else `400 invalid_absence_limit`; a change re-evaluates the class's absence alerts (`attendance.md` "Absence alerts (M7-T07)"). Every class answer carries `absence_limit`. An unchanged save writes nothing. |
 | `POST /app/classes/{id}/archive` / `unarchive` (M1-T22) | Archive (also in an archived org): `archived_at` now, `purge_at` a year later (the database's clock) (the purge: below, M3-T19c); the class becomes read-only and the sweeper closes its open sessions within ~15 s. Unarchive clears both (`409 class_read_only` while the org is archived). An archived class archived again (or the reverse) changes nothing. `{class}` (with `archived_at`, `purge_at`). |
 
 Errors: `400 invalid_title`, `invalid_course`, `invalid_semester`, `invalid_session_minutes` (10–480), `invalid_late_after_minutes` (0–120), `invalid_qr_step_seconds` (10–120), `invalid_grade_release`; `409 class_read_only`. Admin and students `403`; an impersonation reads and is refused writes.
 
-Audit (org set): `class.created` (meta course, semester), `class.updated` (changed field names), `class.join_code_regenerated`, `class.email_settings_changed` (meta `email`: the changed categories and their new on/off only), `class.archived`, `class.unarchived` (no meta).
+Audit (org set): `class.created` (meta course, semester), `class.updated` (changed field names), `class.join_code_regenerated`, `class.email_settings_changed` (meta `email`: the changed categories and their new on/off only), `class.absence_limit_set` (meta `{from, to}`, M7-T07a), `class.archived`, `class.unarchived` (no meta).
 
 **Course link (ROADMAP issue 18):** changeable for now; from M2 it is fixed once the class has a released section or a quiz (neither exists yet).
 

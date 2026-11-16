@@ -76,6 +76,20 @@ const (
 	// student's group) was published (M7-T02a), once; never the author.
 	// {class, class_title, announcement, announcement_title}; never the text.
 	AnnouncementPublished = "announcement.published"
+
+	// The absence alerts (M7-T07a), each once per student and class until
+	// re-armed (internal/absence). Counts are of unexcused absences.
+	//
+	// AbsenceWarning: the student is one absence from the class's limit.
+	// {class, class_title, count, limit}.
+	AbsenceWarning = "absence.warning"
+	// AbsenceLimit: the student reached the class's limit.
+	// {class, class_title, count, limit}.
+	AbsenceLimit = "absence.limit"
+	// AbsenceLimitReached: to the class's owner, one per student who
+	// reached the limit. {class, class_title, member, count, limit}: the
+	// student by member id only (no name stored, as JoinRequested).
+	AbsenceLimitReached = "absence.limit_reached"
 )
 
 const (
@@ -196,6 +210,60 @@ func Accounts(ctx context.Context, q *dbq.Queries, org uuid.UUID, class *uuid.UU
 	}
 	// The email, for the recipients whose category is on (M7-T01d1).
 	if err := email(ctx, q, org, class, kind, raw, to); err != nil {
+		return nil, err
+	}
+	return to, nil
+}
+
+// Notice is one notification of Each: its recipient and its own payload.
+type Notice struct {
+	Account uuid.UUID
+	Payload any
+}
+
+// eachChunk bounds one statement of Each (and its emails' recipients):
+// larger batches (a limit change on a big class) go in chunks, all in the
+// caller's transaction. A variable for the tests.
+var eachChunk = maxRecipients
+
+// Each writes one notification of kind per item, each with its own
+// payload, in org about class (nil: none), through q, bound to the
+// action's transaction: one statement per eachChunk items (one for a
+// class), however many; an account may get several (the professor told
+// about several students). It queues their emails as Accounts does. It
+// returns the recipients, sorted and each once, for Tell.
+func Each(ctx context.Context, q *dbq.Queries, org uuid.UUID, class *uuid.UUID, kind string, items []Notice) ([]uuid.UUID, error) {
+	var all []uuid.UUID
+	for chunk := range slices.Chunk(items, max(eachChunk, 1)) {
+		to, err := each(ctx, q, org, class, kind, chunk)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, to...)
+	}
+	slices.SortFunc(all, func(x, y uuid.UUID) int { return bytes.Compare(x[:], y[:]) })
+	return slices.Compact(all), nil
+}
+
+// each is one chunk of Each: one insert, its emails in one statement.
+func each(ctx context.Context, q *dbq.Queries, org uuid.UUID, class *uuid.UUID, kind string, items []Notice) ([]uuid.UUID, error) {
+	ids, to, payloads := make([]uuid.UUID, len(items)), make([]uuid.UUID, len(items)), make([]string, len(items))
+	queued := make([]mail, len(items))
+	for i, it := range items {
+		if it.Account == uuid.Nil {
+			return nil, fmt.Errorf("notify: an item without an account")
+		}
+		raw, err := encode(it.Payload)
+		if err != nil {
+			return nil, err
+		}
+		ids[i], to[i], payloads[i] = db.NewID(), it.Account, string(raw)
+		queued[i] = mail{it.Account, raw}
+	}
+	if err := q.InsertNotificationsEach(ctx, dbq.InsertNotificationsEachParams{Ids: ids, AccountIds: to, OrgID: org, ClassID: class, Kind: kind, Payloads: payloads}); err != nil {
+		return nil, err
+	}
+	if err := emailEach(ctx, q, org, class, kind, queued); err != nil {
 		return nil, err
 	}
 	return to, nil

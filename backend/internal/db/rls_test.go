@@ -403,6 +403,39 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			// Absence alerts (M7-T07a): org RLS; the owner and member filters
+			// are in the queries (internal/absence, attendance's mine).
+			Name: "absence_alerts",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				m, _, err := seedMember(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				_, err = q.FireAbsenceAlerts(ctx, dbq.FireAbsenceAlertsParams{MemberIds: []uuid.UUID{m.ID}, Levels: []string{"limit"}, OrgID: m.OrgID,
+					ClassID: m.ClassID, AccountIds: []uuid.UUID{m.AccountID}})
+				return m, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				m := h.(dbq.ClassMember)
+				rows, err := dbq.New(tx).ListAbsenceAlerts(ctx, dbq.ListAbsenceAlertsParams{ClassID: m.ClassID, OrgID: m.OrgID})
+				return len(rows) == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				// Into the victim's org (refused by WITH CHECK before the foreign keys).
+				_, err := tx.Exec(ctx, `INSERT INTO absence_alerts (member_id, level, org_id, class_id, account_id) VALUES ($1, 'limit', $2, $3, $4)`,
+					db.NewID(), b.Org.ID, db.NewID(), b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE absence_alerts SET at = now() WHERE member_id = $1", h.(dbq.ClassMember).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				m := h.(dbq.ClassMember)
+				return dbq.New(tx).DeleteClassAbsenceAlerts(ctx, dbq.DeleteClassAbsenceAlertsParams{ClassID: m.ClassID, OrgID: m.OrgID})
+			},
+		},
+		{
 			Name: "class_groups",
 			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
 				return seedGroup(ctx, q, b)

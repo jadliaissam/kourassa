@@ -312,3 +312,124 @@ func TestNotificationEmails(t *testing.T) {
 		t.Errorf("join request mail: %+v", ms)
 	}
 }
+
+// TestAbsenceAlertEmails (M7-T07a): the professor's absence.limit_reached
+// is in toProfessor: its email follows the professor's own absence switch
+// only (never the class's, T01d4 review); the student's alerts need the
+// class's absence switch and their own. Each writes one row per item with
+// its own payload; the emails carry the count and the limit (never a
+// name) and render in fr and ar.
+func TestAbsenceAlertEmails(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	org := w.A.Org.ID
+	prof := w.A.Professor.ID
+	class := f.class(t, org, prof)
+	st, _ := f.student(t, org, class, "active", "active")
+	run := func(kind string, items ...notify.Notice) {
+		t.Helper()
+		if err := withScope(t, f, db.Scope{OrgID: org}, func(tx pgx.Tx) error {
+			_, err := notify.Each(ctx, dbq.New(tx), org, &class, kind, items)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reached := func(count int) notify.Notice {
+		return notify.Notice{Account: prof, Payload: map[string]any{"class": class, "class_title": "L3", "member": uuid.New(), "count": count, "limit": 4}}
+	}
+	// Every class switch off; the professor's own absence switch off: the
+	// bell (one per student), no email.
+	notifytest.ClassEmail(t, f.owner, class, false, notify.ClassCategories()...)
+	run(notify.AbsenceLimitReached, reached(4), reached(5))
+	if n := f.count(t, `SELECT count(*) FROM notifications WHERE account_id = $1 AND kind = 'absence.limit_reached'`, prof); n != 2 {
+		t.Errorf("professor's bells: %d", n)
+	}
+	if ms := f.mails(t); len(ms) != 0 {
+		t.Fatalf("emailed with the professor's switch off: %+v", ms)
+	}
+	// The professor's switch on, the class's still off: one email per student.
+	f.exec(t, `INSERT INTO notification_prefs (account_id, category, email) VALUES ($1, 'absence', true)`, prof)
+	run(notify.AbsenceLimitReached, reached(4), reached(5))
+	ms := f.mails(t)
+	if len(ms) != 2 {
+		t.Fatalf("professor's emails: %+v", ms)
+	}
+	counts := map[string]bool{}
+	for _, m := range ms {
+		counts[m.Data["count"]] = true
+		if m.Data["kind"] != "absence.limit_reached" || m.Data["limit"] != "4" || m.Data["url"] != "http://localhost:5173/workspace/"+org.String()+"/classes/"+class.String() {
+			t.Errorf("professor's mail: %+v", m)
+		}
+	}
+	if !counts["4"] || !counts["5"] {
+		t.Errorf("one email per student, with their count: %v", counts)
+	}
+	for _, loc := range []string{"fr", "ar"} {
+		r, err := mailer.Render("notification", loc, ms[0].Data)
+		if err != nil || !strings.Contains(r.Text, "L3") || !strings.Contains(r.Text, ms[0].Data["count"]) || strings.Contains(r.Text, "<no value>") {
+			t.Errorf("%s: %v %+v", loc, err, r)
+		}
+	}
+
+	// The student's: their switch on, the class's off: none; both on: one.
+	f.exec(t, `DELETE FROM jobs`)
+	f.exec(t, `INSERT INTO notification_prefs (account_id, category, email) VALUES ($1, 'absence', true)`, st)
+	alert := notify.Notice{Account: st, Payload: map[string]any{"class": class, "class_title": "L3", "count": 3, "limit": 4}}
+	run(notify.AbsenceWarning, alert)
+	if ms := f.mails(t); len(ms) != 0 {
+		t.Fatalf("the class's switch off: %+v", ms)
+	}
+	notifytest.ClassEmail(t, f.owner, class, true, notify.CatAbsence)
+	run(notify.AbsenceWarning, alert)
+	run(notify.AbsenceLimit, notify.Notice{Account: st, Payload: map[string]any{"class": class, "class_title": "L3", "count": 4, "limit": 4}})
+	ms = f.mails(t)
+	if len(ms) != 2 {
+		t.Fatalf("student's emails: %+v", ms)
+	}
+	for _, m := range ms {
+		if m.Data["url"] != "http://localhost:5173/home/classes/"+class.String() || m.Data["limit"] != "4" {
+			t.Errorf("student's mail: %+v", m)
+		}
+		for _, loc := range []string{"fr", "ar"} {
+			r, err := mailer.Render("notification", loc, m.Data)
+			if err != nil || !strings.Contains(r.Text, "L3") || !strings.Contains(r.Text, m.Data["count"]) || strings.Contains(r.Text, "<no value>") || strings.Contains(r.Subject, "Du nouveau") {
+				t.Errorf("%s %s: %v %+v", m.Data["kind"], loc, err, r)
+			}
+		}
+	}
+}
+
+// TestEachChunks (M7-T07a review): a batch larger than one statement's
+// bound goes in chunks in the same transaction: every row written, every
+// wanted email queued, the recipients once each.
+func TestEachChunks(t *testing.T) {
+	defer notify.SetEachChunk(2)()
+	f := newFixture(t)
+	w := f.w
+	org, prof := w.A.Org.ID, w.A.Professor.ID
+	class := f.class(t, org, prof)
+	f.exec(t, `INSERT INTO notification_prefs (account_id, category, email) VALUES ($1, 'absence', true)`, prof)
+	var items []notify.Notice
+	for i := range 5 {
+		items = append(items, notify.Notice{Account: prof, Payload: map[string]any{"class": class, "class_title": "L3", "member": uuid.New(), "count": 4 + i, "limit": 4}})
+	}
+	st, _ := f.student(t, org, class, "active", "active")
+	items = append(items, notify.Notice{Account: st, Payload: map[string]any{"class": class, "class_title": "L3", "member": uuid.New(), "count": 4, "limit": 4}})
+	var to []uuid.UUID
+	if err := withScope(t, f, db.Scope{OrgID: org}, func(tx pgx.Tx) (err error) {
+		to, err = notify.Each(ctx, dbq.New(tx), org, &class, notify.AbsenceLimitReached, items)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(to) != 2 || !slices.Contains(to, prof) || !slices.Contains(to, st) {
+		t.Errorf("recipients: %v", to)
+	}
+	if n := f.count(t, `SELECT count(*) FROM notifications WHERE kind = 'absence.limit_reached' AND class_id = $1`, class); n != 6 {
+		t.Errorf("rows: %d, want 6", n)
+	}
+	if ms := f.mails(t); len(ms) != 5 {
+		t.Errorf("emails: %d, want the professor's 5", len(ms))
+	}
+}

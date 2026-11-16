@@ -100,3 +100,12 @@ SELECT w.account_id::uuid AS account_id FROM app_email_wanted(@account_ids::uuid
 -- scope-exempt: the jobs table has no org.
 INSERT INTO jobs (id, kind, payload, run_at, max_attempts)
 SELECT unnest(@ids::uuid[]), 'send_email', unnest(@payloads::text[])::jsonb, now(), @max_attempts::integer;
+
+-- One notification per item, in one statement, each with its own payload
+-- (absence alerts, M7-T07a: a count per student). ids, account_ids and
+-- payloads are parallel; an account may repeat (the professor told about
+-- several students).
+-- name: InsertNotificationsEach :exec
+INSERT INTO notifications (id, account_id, org_id, class_id, kind, payload)
+SELECT (@ids::uuid[])[g.i], (@account_ids::uuid[])[g.i], @org_id::uuid, sqlc.narg(class_id)::uuid, @kind::text, (@payloads::text[])[g.i]::jsonb
+FROM generate_subscripts(@account_ids::uuid[], 1) AS g (i);
