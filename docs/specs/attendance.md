@@ -122,7 +122,7 @@ Code: `justifications.go`, migration `00029_absence_justifications.sql`, queries
 - Tests: `internal/attendance/justifications_test.go` (`TestJustifications`: own records only, absent or late, one pending, empty, too long, a professor refused; approve → excused with the reason, audited, emailed; decide twice; reject with a note, the record kept, a new one after; approve after a correction to present refused; an archived class refused; the impersonated list without the note; the emails; access); `internal/files/justification_test.go` (the readers); `internal/db/rls_test.go`; `web/src/pages/Justifications.test.tsx` (the student with a file and a note; the professor approves with a message).
 
 ## Timetable (M7-T06)
-T06a is the server (this section); T06b is the screens (the "Emploi du temps" section of the Présence tab, the generated sessions marked in the list, an e2e journey). Code: `timetable.go`, migration `00089_timetable.sql`, queries `internal/db/queries/timetable.sql`; sweeper task `attendance.timetable_generate` (`cmd/kourassa/background.go`). Plan: `docs/plans/M7.md` decision 9 and the controller decisions of M7-T06.
+T06a is the server (this section); T06b is the screens (the "Emploi du temps" section of the Présence tab, the generated sessions marked in the list, an e2e journey; see Web below). Code: `timetable.go`, migration `00089_timetable.sql`, queries `internal/db/queries/timetable.sql`; sweeper task `attendance.timetable_generate` (`cmd/kourassa/background.go`); web `web/src/pages/ClassTimetable.tsx`, `web/src/workspace/timetable-api.ts`. Plan: `docs/plans/M7.md` decision 9 and the controller decisions of M7-T06.
 
 ### Data
 - `timetable_slots(id, org_id, class_id, group_id, weekday, starts_local, minutes, room, active_from, active_to, created_at, updated_at)`:
@@ -176,6 +176,7 @@ A class's purge removes its timetable: `app_purge_class` (unchanged) deletes the
 - `TestTimetablePrune` (review): the current list holds a hand-planned past session and a generated one ended 2 h ago, not one ended 49 h ago; the sweep prunes that one and keeps the one with a lab (25 h), the 2 h one and the hand-planned one; one event, none on a second run, no audit; the pruned occurrence is not recreated; the hand-planned past session still opens.
 - `TestTimetableSweeperRecheck` (review): a class archived between the batch and its transaction (a test hook, `SetBeforeTimetableClass`) gets nothing.
 - `TestTimetableGroupDelete` (review): a group with a slot `409 group_has_slots`; deleted once the slot is.
+- Web (T06b): `web/src/pages/ClassTimetable.test.tsx` (the list by weekday and start with the zone named, group, room and dates; add with its defaults, the body, the counts and the sessions read again; edit sends only what changed, `active_to` cleared to null; delete after a confirmation; each error code mapped; 50 slots disable "Ajouter"; a list of 100 sessions says it is capped; read-only on an archived class and under impersonation; another org zone named; generated sessions marked with their room). `e2e/tests/timetable.spec.ts`: two slots from tomorrow (org zone) on tomorrow's and the next day's weekdays → four planned sessions marked "Emploi du temps"; one deleted stays deleted after a reload, a room change (nothing regenerated) and a change of its slot's time (one removed, one created).
 - `purge_test.go` (`TestClassPurge`: a group slot, a whole-class slot, their sessions and a skip gone with the class); `internal/db/rls_test.go` (`timetable_slots` and `timetable_skips` in the cross-tenant harness); `internal/server/server_test.go` (the four routes' access).
 
 ### Decided (M7-T06a, by the implementer; the controller may overturn)
@@ -190,14 +191,14 @@ A class's purge removes its timetable: `app_purge_class` (unchanged) deletes the
 - `room` refuses every control or format character, not only NUL (accepted, review); `starts_local` is whole minutes.
 - `created_by` of a generated session is the class's owner, also from the sweeper.
 - The audit keeps counts of the sessions created and removed; never the room.
+- (T06b) The sessions list cap stays at 100: the screens offer at most 50 slots ("Ajouter" disabled at 50 with an explanation, as the server's `too_many_slots`), and the Présence tab says when the list holds 100 sessions that only the first are shown. Growing the cap is left until a class needs it.
+- (T06b) The past sessions do not need the room: their rows show the date, group and counts only, so `room` stays `''` there (no join added).
+- (T06b) The admin audit filter has a "Emploi du temps" family (`timetable.`), beside "Présence".
 
 ### Open
-- The sessions list stays capped at 100 open and planned sessions: 50 slots fill it with 100 generated ones (plus those planned by hand). The screens (T06b) should not offer more than they can show, or the cap should grow.
-- The past sessions (M1-T18) carry `slot_id` but an empty `room` (no join there): T06b decides whether it needs it.
 - Casablanca's times depend on the tzdata embedded in the binary (Go 1.27: +00 for good since 2026-09-20); a later tzdata change moves future generated starts only at their next generation (untouched ones are not regenerated unless the slot changes).
 - The calendar reads at most 1,000 rows: generated sessions count toward it (≤ 100 per class in the window).
 - A generated planned session with a live lab, ended more than 24 h ago, is neither pruned nor listed: its lab is moved to another session through the lab's picker.
-- The admin audit filter has no "timetable" family yet (`web/src/pages/AuditPage.tsx`); T06b may add one.
 - An org's time zone changed by the admin does not move sessions already generated (as for any planned session); the next runs generate new days in the new zone.
 - After a downtime, occurrences whose start has passed are not created (by design: never in the past).
 
@@ -210,6 +211,15 @@ A class's purge removes its timetable: `app_purge_class` (unchanged) deletes the
 ## Web
 - Class header: "Démarrer une séance" (disabled on an archived class) opens a dialog: group (the whole class or one group), now or later (date and time in the org's zone), length and late window with the class defaults. After a start or plan, the page goes to the Présence tab (`?tab=attendance`).
 - Présence tab: the open sessions (group, "En cours", from–to, late window, present and late counts; Modifier, Clore la séance after a confirmation) then the planned ones (date, length; Ouvrir maintenant, Modifier, Supprimer after a confirmation); "Démarrer ou planifier". The sessions list and the grid come with M1-T18.
+  - (M7-T06b) A generated planned session (`slot_id` set) carries an "Emploi du temps" badge and its room ("Salle B12") when it has one; its delete confirmation says it will not be recreated. When the list holds 100 sessions (the server's cap), a note says only the first are shown.
+- "Emploi du temps" section of the Présence tab (M7-T06b, `ClassTimetable.tsx`, between the current and the past sessions):
+  - Names the org's zone from the `GET`'s `timezone` ("Heures dans le fuseau Africa/Casablanca"); every time and date is that zone's wall clock.
+  - The slots grouped by weekday (Monday first, the locale's day names), then by start: start–end (length), the whole class or the group, the room, "À partir du …" or "Du … au …".
+  - "Ajouter un créneau" and each slot's Modifier open one form: weekday, start (`HH:MM`), length (default: the class's `default_session_minutes`), group, room (≤ 60 characters, trimmed), active from (default: today in the org's zone), active to (empty: open-ended). Checked in the browser too (start, length 10–480, room, dates in order). A create sends every field; an edit sends only the changed ones (`active_to: null` when cleared), so a room-only change regenerates nothing. Supprimer asks first.
+  - After a save, a toast gives the sessions created (and removed, on an edit); the slots and the sessions list are read again.
+  - Errors: each `invalid_*` code under its field; `too_many_slots`, `class_read_only` and `read_only_impersonation` above the form's buttons; a failed delete in a toast.
+  - At 50 slots "Ajouter" is disabled with "50 créneaux au plus par classe…".
+  - Read-only (archived class, or an impersonation, as the other tabs decide it): the list and the zone are shown, with no add, edit or delete.
 
 ## Tests
 - M1-T12: `internal/attendance/projector_test.go` (over a real socket: the ack's state and deep link; a check-in pushed with the short name, a repeat not pushed; names hidden in the push and the ticker; the student's connection is refused the projector message and receives no token, code or projector message; no stored event carries the token or code; another org's and a same-org professor `not_found` and not attached; an impersonation reads; leaving detaches; an archived class has no code; a closed session has no code; `TickerName`); `internal/realtime/hub_test.go` `TestAttachChannel`; `web/src/pages/ProjectorPage.test.tsx` (state, push rendered within one frame, refresh at the step's end despite pushes and a steady countdown, reconnect asks again, leave on unmount, a failed refresh keeps the state, planned and read-only, hidden names, closed session, remote QR, not found); `e2e/tests/classes.spec.ts` (mail catcher: the projector shows the code and QR).
