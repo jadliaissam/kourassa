@@ -123,10 +123,10 @@ function CalendarIn({ role, orgId, month: chosen, go, zone }: CalendarProps & { 
       ) : (
         <>
           {/* The month grid (laptops). */}
-          <div data-testid="calendar-grid" role="table" aria-label={monthLabel} className="hidden overflow-hidden rounded-2xl border border-border bg-surface shadow-sm lg:block">
-            <div data-testid="calendar-grid-head" role="row" className="grid grid-cols-7 border-b border-border bg-surface-muted">
+          <div data-testid="calendar-grid" role="group" aria-label={monthLabel} className="hidden overflow-hidden rounded-2xl border border-border bg-surface shadow-sm lg:block">
+            <div data-testid="calendar-grid-head" aria-hidden="true" className="grid grid-cols-7 border-b border-border bg-surface-muted">
               {weekdays.map((w, i) => (
-                <div key={i} data-testid={`calendar-weekday-${i}`} role="columnheader" className="px-2 py-1.5 text-xs font-medium text-fg-muted">
+                <div key={i} data-testid={`calendar-weekday-${i}`} className="px-2 py-1.5 text-xs font-medium text-fg-muted">
                   {w}
                 </div>
               ))}
@@ -139,7 +139,8 @@ function CalendarIn({ role, orgId, month: chosen, go, zone }: CalendarProps & { 
                   <div
                     key={d}
                     data-testid={`calendar-day-${d}`}
-                    role="cell"
+                    role="group"
+                    aria-label={dayLabel(d)}
                     aria-current={d === today ? 'date' : undefined}
                     className={cn('min-h-28 border-e border-b border-border p-1.5 [&:nth-child(7n)]:border-e-0', outside && 'bg-surface-muted/50')}
                   >
