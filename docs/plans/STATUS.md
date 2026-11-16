@@ -199,10 +199,10 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M7-T05 | Calendar view + per-user iCal feed | done 2026-11-16 (T05a, T05b; local, rule 11) |
 | M7-T05a | Calendar: the read and the view (student and professor) | done 2026-11-16 (local; not deployed, rule 11) |
 | M7-T05b | Calendar: the per-account iCal feed | done 2026-11-16 (local; not deployed, rule 11) |
-| M7-T06 | Weekly timetable → planned sessions | split into T06a, T06b (rule 2) |
+| M7-T06 | Weekly timetable → planned sessions | done 2026-11-16 (T06a, T06b; local, rule 11) |
 | M7-T06a | Timetable: server (slots, generation, sweeper, skips) | done 2026-11-16 (local; not deployed, rule 11) |
-| M7-T06b | Timetable: the screens + e2e (next) | todo |
-| M7-T07 | Absence threshold alerts | todo |
+| M7-T06b | Timetable: the screens + e2e | done 2026-11-16 (local; not deployed, rule 11) |
+| M7-T07 | Absence threshold alerts (next) | todo |
 | M7-T08 ★ | Release `v1.4` | todo |
 ## M4–M13 (post-pilot)
 M8–M13 not started (M4, M5, M7 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
