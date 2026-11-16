@@ -35,6 +35,7 @@ import {
 import { AttendanceGrid } from './AttendanceGrid'
 import { JustificationsPanel } from './Justifications'
 import { AttendanceStats } from './AttendanceStats'
+import { TimetableSection } from './ClassTimetable'
 import { groupsQuery } from '../workspace/class-members-api'
 import type { SchoolClass } from '../workspace/classes-api'
 
@@ -100,6 +101,7 @@ export function AttendanceTab({ cls }: { cls: SchoolClass }) {
         <>
           <JustificationsPanel classId={cls.id} readOnly={cls.archived_at !== null} />
           <CurrentSessions cls={cls} />
+          <TimetableSection cls={cls} />
           <PastSessions cls={cls} groupId={groupId} />
         </>
       )}
@@ -135,10 +137,19 @@ function CurrentSessions({ cls }: { cls: SchoolClass }) {
           ))}
         </ul>
       )}
+      {/* The server lists 100 at most (the timetable alone may fill it, M7-T06). */}
+      {sessions.data && sessions.data.length >= CURRENT_CAP && (
+        <p data-testid="attendance-capped" className="text-sm text-fg-muted">
+          {t('attendance.capped', { max: CURRENT_CAP })}
+        </p>
+      )}
       {starting && <SessionModal cls={cls} onClose={() => setStarting(false)} onSaved={() => undefined} />}
     </section>
   )
 }
+
+/** The server's bound on the open and planned sessions it lists. */
+const CURRENT_CAP = 100
 
 /** The closed sessions, newest first, with their counts; each opens its roster (to correct). */
 function PastSessions({ cls, groupId }: { cls: SchoolClass; groupId: string }) {
@@ -233,6 +244,16 @@ function SessionRow({ cls, session: s }: { cls: SchoolClass; session: Attendance
           <Badge testId={`attendance-session-${id}-status`} tone={open ? 'success' : 'brand'}>
             {t(`attendance.status.${s.status}`)}
           </Badge>
+          {s.slot_id && (
+            <Badge testId={`attendance-session-${id}-generated`} tone="neutral">
+              {t('attendance.generated')}
+            </Badge>
+          )}
+          {s.room && (
+            <span data-testid={`attendance-session-${id}-room`} className="text-sm text-fg-muted">
+              {t('timetable.room', { room: s.room })}
+            </span>
+          )}
         </div>
         <p data-testid={`attendance-session-${id}-when`} className="text-sm text-fg-muted">
           {open
@@ -285,7 +306,7 @@ function SessionRow({ cls, session: s }: { cls: SchoolClass; session: Attendance
         testId={`attendance-session-${id}-confirm`}
         open={confirming !== null}
         title={confirming === 'close' ? t('attendance.close') : t('attendance.deleteTitle')}
-        body={confirming === 'close' ? t('attendance.closeBody') : t('attendance.deleteBody')}
+        body={confirming === 'close' ? t('attendance.closeBody') : t(s.slot_id ? 'attendance.deleteBodyGenerated' : 'attendance.deleteBody')}
         confirmLabel={confirming === 'close' ? t('attendance.close') : t('common.delete')}
         pending={act.isPending}
         onConfirm={() => confirming && act.mutate(confirming)}

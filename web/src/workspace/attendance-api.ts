@@ -26,6 +26,10 @@ export interface AttendanceSession {
   late: number
   absent: number
   excused: number
+  /** The timetable slot that generated it (M7-T06); null: planned or started by hand, or its slot is gone. */
+  slot_id?: string | null
+  /** The slot's room ('' without one, and on past sessions). */
+  room?: string
 }
 
 /** A start or an update: planned_for is a wall-clock `YYYY-MM-DDTHH:MM` in the org's zone. */
