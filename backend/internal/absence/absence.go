@@ -130,8 +130,11 @@ func Evaluate(ctx context.Context, q *dbq.Queries, c dbq.Class, members []uuid.U
 		switch {
 		case reached[m] == LevelLimit:
 			limits = append(limits, notify.Notice{Account: x.AccountID, Payload: p})
+			// The student by member id only, as join.requested: no name is
+			// stored in the professor's bell (a deleted student's name would
+			// outlive the deletion there); the web reads it from the class.
 			owner = append(owner, notify.Notice{Account: c.OwnerID, Payload: map[string]any{"class": c.ID, "class_title": c.Title,
-				"member": m, "member_name": x.DisplayName, "count": x.Absent, "limit": lim}})
+				"member": m, "count": x.Absent, "limit": lim}})
 		case x.Absent < lim:
 			warnings = append(warnings, notify.Notice{Account: x.AccountID, Payload: p})
 		}

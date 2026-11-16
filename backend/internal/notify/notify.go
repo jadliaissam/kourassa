@@ -87,8 +87,8 @@ const (
 	// {class, class_title, count, limit}.
 	AbsenceLimit = "absence.limit"
 	// AbsenceLimitReached: to the class's owner, one per student who
-	// reached the limit. {class, class_title, member, member_name, count,
-	// limit}.
+	// reached the limit. {class, class_title, member, count, limit}: the
+	// student by member id only (no name stored, as JoinRequested).
 	AbsenceLimitReached = "absence.limit_reached"
 )
 

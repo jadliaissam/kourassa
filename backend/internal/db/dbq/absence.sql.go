@@ -14,14 +14,14 @@ import (
 
 const absenceCounts = `-- name: AbsenceCounts :many
 
-SELECT m.id AS member_id, m.account_id, a.display_name, a.status AS account_status, count(r.member_id)::integer AS absent
+SELECT m.id AS member_id, m.account_id, a.status AS account_status, count(r.member_id)::integer AS absent
 FROM class_members m
 JOIN accounts a ON a.id = m.account_id
 LEFT JOIN (attendance_records r JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id AND s.status = 'closed')
   ON r.member_id = m.id AND r.org_id = m.org_id AND r.status = 'absent'
 WHERE m.org_id = $1 AND m.class_id = $2 AND m.status = 'active'
   AND ($3::uuid[] IS NULL OR m.id = ANY ($3::uuid[]))
-GROUP BY m.id, m.account_id, a.display_name, a.status
+GROUP BY m.id, m.account_id, a.status
 ORDER BY m.id
 `
 
@@ -34,7 +34,6 @@ type AbsenceCountsParams struct {
 type AbsenceCountsRow struct {
 	MemberID      uuid.UUID
 	AccountID     uuid.UUID
-	DisplayName   string
 	AccountStatus string
 	Absent        int32
 }
@@ -60,7 +59,6 @@ func (q *Queries) AbsenceCounts(ctx context.Context, arg AbsenceCountsParams) ([
 		if err := rows.Scan(
 			&i.MemberID,
 			&i.AccountID,
-			&i.DisplayName,
 			&i.AccountStatus,
 			&i.Absent,
 		); err != nil {

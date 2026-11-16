@@ -226,8 +226,8 @@ func emailEach(ctx context.Context, q *dbq.Queries, org uuid.UUID, class *uuid.U
 		}
 		data := map[string]string{"kind": kind, "class": title, "item": item(p), "url": siteURL() + link(kind, org, p)}
 		if strings.HasPrefix(kind, "absence.") {
-			// The alert's numbers, and the student a professor is told about.
-			data["count"], data["limit"], data["student"] = num(p["count"]), num(p["limit"]), str(p["member_name"])
+			// The alert's numbers.
+			data["count"], data["limit"] = num(p["count"]), num(p["limit"])
 		}
 		msg, err := mailer.Check(mailer.Payload{Template: emailTemplate, To: r.Email, Locale: r.Locale, Data: data})
 		if err != nil {

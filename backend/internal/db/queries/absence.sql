@@ -9,14 +9,14 @@
 -- recorded, by this or a racing transaction, is not returned, so it is told
 -- once).
 -- name: AbsenceCounts :many
-SELECT m.id AS member_id, m.account_id, a.display_name, a.status AS account_status, count(r.member_id)::integer AS absent
+SELECT m.id AS member_id, m.account_id, a.status AS account_status, count(r.member_id)::integer AS absent
 FROM class_members m
 JOIN accounts a ON a.id = m.account_id
 LEFT JOIN (attendance_records r JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id AND s.status = 'closed')
   ON r.member_id = m.id AND r.org_id = m.org_id AND r.status = 'absent'
 WHERE m.org_id = @org_id AND m.class_id = @class_id AND m.status = 'active'
   AND (sqlc.narg(member_ids)::uuid[] IS NULL OR m.id = ANY (sqlc.narg(member_ids)::uuid[]))
-GROUP BY m.id, m.account_id, a.display_name, a.status
+GROUP BY m.id, m.account_id, a.status
 ORDER BY m.id;
 
 -- The rows (member_ids[i], levels[i]) go: those levels are re-armed.

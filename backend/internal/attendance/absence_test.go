@@ -213,7 +213,7 @@ func TestAbsenceAlerts(t *testing.T) {
 		badrID, s4.ID).Scan(&same); err != nil || !same {
 		t.Errorf("the limit was not written in the sweeper's close transaction: %v %v", same, err)
 	}
-	if p := f.bells(t, prof, notify.AbsenceLimitReached)[0]; p["member"] != badrID.String() || p["member_name"] != "Badr" || p["count"] != 4.0 || p["limit"] != 4.0 || p["class"] != class.String() {
+	if p := f.bells(t, prof, notify.AbsenceLimitReached)[0]; p["member"] != badrID.String() || len(p) != 5 || p["count"] != 4.0 || p["limit"] != 4.0 || p["class"] != class.String() {
 		t.Errorf("professor's payload: %v", p)
 	}
 	// Emails: Badr's warning and limit, the professor's; none to Amina.

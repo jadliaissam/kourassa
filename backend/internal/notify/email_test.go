@@ -317,8 +317,8 @@ func TestNotificationEmails(t *testing.T) {
 // is in toProfessor: its email follows the professor's own absence switch
 // only (never the class's, T01d4 review); the student's alerts need the
 // class's absence switch and their own. Each writes one row per item with
-// its own payload; the emails carry the count, the limit and the student,
-// and render in fr and ar.
+// its own payload; the emails carry the count and the limit (never a
+// name) and render in fr and ar.
 func TestAbsenceAlertEmails(t *testing.T) {
 	f := newFixture(t)
 	w := f.w
@@ -335,13 +335,13 @@ func TestAbsenceAlertEmails(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	reached := func(name string, count int) notify.Notice {
-		return notify.Notice{Account: prof, Payload: map[string]any{"class": class, "class_title": "L3", "member": uuid.New(), "member_name": name, "count": count, "limit": 4}}
+	reached := func(count int) notify.Notice {
+		return notify.Notice{Account: prof, Payload: map[string]any{"class": class, "class_title": "L3", "member": uuid.New(), "count": count, "limit": 4}}
 	}
 	// Every class switch off; the professor's own absence switch off: the
 	// bell (one per student), no email.
 	notifytest.ClassEmail(t, f.owner, class, false, notify.ClassCategories()...)
-	run(notify.AbsenceLimitReached, reached("Badr", 4), reached("Amina", 5))
+	run(notify.AbsenceLimitReached, reached(4), reached(5))
 	if n := f.count(t, `SELECT count(*) FROM notifications WHERE account_id = $1 AND kind = 'absence.limit_reached'`, prof); n != 2 {
 		t.Errorf("professor's bells: %d", n)
 	}
@@ -350,24 +350,24 @@ func TestAbsenceAlertEmails(t *testing.T) {
 	}
 	// The professor's switch on, the class's still off: one email per student.
 	f.exec(t, `INSERT INTO notification_prefs (account_id, category, email) VALUES ($1, 'absence', true)`, prof)
-	run(notify.AbsenceLimitReached, reached("Badr", 4), reached("Amina", 5))
+	run(notify.AbsenceLimitReached, reached(4), reached(5))
 	ms := f.mails(t)
 	if len(ms) != 2 {
 		t.Fatalf("professor's emails: %+v", ms)
 	}
-	students := map[string]string{}
+	counts := map[string]bool{}
 	for _, m := range ms {
-		students[m.Data["student"]] = m.Data["count"]
+		counts[m.Data["count"]] = true
 		if m.Data["kind"] != "absence.limit_reached" || m.Data["limit"] != "4" || m.Data["url"] != "http://localhost:5173/workspace/"+org.String()+"/classes/"+class.String() {
 			t.Errorf("professor's mail: %+v", m)
 		}
 	}
-	if students["Badr"] != "4" || students["Amina"] != "5" {
-		t.Errorf("one email per student, with their count: %v", students)
+	if !counts["4"] || !counts["5"] {
+		t.Errorf("one email per student, with their count: %v", counts)
 	}
 	for _, loc := range []string{"fr", "ar"} {
 		r, err := mailer.Render("notification", loc, ms[0].Data)
-		if err != nil || !strings.Contains(r.Text, ms[0].Data["student"]) || !strings.Contains(r.Text, ms[0].Data["count"]) || strings.Contains(r.Text, "<no value>") {
+		if err != nil || !strings.Contains(r.Text, "L3") || !strings.Contains(r.Text, ms[0].Data["count"]) || strings.Contains(r.Text, "<no value>") {
 			t.Errorf("%s: %v %+v", loc, err, r)
 		}
 	}
