@@ -195,8 +195,8 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M7-T02 | Announcements per class | done 2026-11-15 (T02a, T02b; local, rule 11) |
 | M7-T02a | Announcements: server (data, routes, scheduled publication, notification + email) | done 2026-11-15 (local; not deployed, rule 11) |
 | M7-T02b | Announcements: the professor's and the student's tabs | done 2026-11-15 (local; not deployed, rule 11) |
-| M7-T09 | The org's time zone everywhere in the web (owner, 2026-11-15; next) | todo |
-| M7-T05 | Calendar view + per-user iCal feed | todo |
+| M7-T09 | The org's time zone everywhere in the web (owner, 2026-11-15) | done 2026-11-16 (local; not deployed, rule 11) |
+| M7-T05 | Calendar view + per-user iCal feed (next) | todo |
 | M7-T06 | Weekly timetable → planned sessions | todo |
 | M7-T07 | Absence threshold alerts | todo |
 | M7-T08 ★ | Release `v1.4` | todo |
