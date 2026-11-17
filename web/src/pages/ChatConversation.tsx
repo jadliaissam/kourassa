@@ -50,6 +50,8 @@ interface Props {
   notice: string | null
   /** A refusal said the channel's state changed (switched off, archived): its list is read again. */
   onChannelChanged: () => void
+  /** The log's accessible name (default: "Discussion"; a DM names its student). */
+  label?: string
 }
 
 /**
@@ -63,7 +65,7 @@ export function ChatConversation(props: Props) {
 
 type Row = { kind: 'day'; key: string; at: string } | { kind: 'message'; key: string; m: ChatMessage } | { kind: 'pending'; key: string; p: PendingMessage }
 
-function Conversation({ testId, channelId, canSend, notice, onChannelChanged, tz }: Props & { tz: string | null }) {
+function Conversation({ testId, channelId, canSend, notice, onChannelChanged, label, tz }: Props & { tz: string | null }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const qc = useQueryClient()
@@ -178,7 +180,7 @@ function Conversation({ testId, channelId, canSend, notice, onChannelChanged, tz
           data-testid={`${testId}-list`}
           role="log"
           aria-live="polite"
-          aria-label={t('chat.title')}
+          aria-label={label ?? t('chat.title')}
           tabIndex={0}
           onScroll={onScroll}
           className="h-[min(60dvh,32rem)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-canvas px-3 py-3 focus-visible:shadow-glow focus-visible:outline-hidden"
@@ -286,7 +288,7 @@ function Conversation({ testId, channelId, canSend, notice, onChannelChanged, tz
   )
 }
 
-function Avatar({ testId, name }: { testId: string; name: string | null }) {
+export function ChatAvatar({ testId, name }: { testId: string; name: string | null }) {
   return (
     <span
       data-testid={testId}
@@ -339,7 +341,7 @@ function MessageRow({ testId, m, canDelete, onDelete }: { testId: string; m: Cha
     : null
   return (
     <li data-testid={testId} data-mine={m.mine || undefined} className={cn('group flex gap-2', m.mine ? 'flex-row-reverse' : 'flex-row')}>
-      {!m.mine && <Avatar testId={`${testId}-avatar`} name={name} />}
+      {!m.mine && <ChatAvatar testId={`${testId}-avatar`} name={name} />}
       <div data-testid={`${testId}-column`} className={cn('flex max-w-[80%] min-w-0 flex-col gap-0.5', m.mine ? 'items-end' : 'items-start')}>
         <div data-testid={`${testId}-meta`} className="flex flex-wrap items-center gap-x-2 text-xs text-fg-muted">
           {!m.mine && (

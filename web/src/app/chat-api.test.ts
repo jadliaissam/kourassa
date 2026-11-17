@@ -2,7 +2,7 @@ import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { events } from '../realtime/registry'
 import { SocketError, type SocketClient } from '../realtime/socket'
 import { fakeApi, json } from '../test/fakeApi'
-import { catchUp, chatMessagesKey, chatMessagesQuery, mergeNewest, sendChatMessage, splitLinks, type ChannelLog, type ChatMessage } from './chat-api'
+import { catchUp, chatMessagesKey, chatMessagesQuery, dmListKey, dmListQuery, loadOlderDms, mergeDmFirstPage, mergeNewest, sendChatMessage, splitLinks, type ChannelLog, type ChatMessage } from './chat-api'
 
 // The chat's data layer (M8-T01b): the newest page merged into what is held
 // (overlap, gap by the cursor, a refetch racing a catch-up or an ack), the
@@ -221,4 +221,60 @@ test('splitLinks: http(s) only, punctuation and unbalanced brackets left out, no
   expect(links('https://javascript:alert(1) http://data:text/html,x')).toEqual([])
   expect(links('https://exämple.test/ü')).toEqual([{ text: 'https://exämple.test/ü', href: 'https://xn--exmple-cua.test/%C3%BC' }])
   expect(splitLinks('a <b>b</b>').map((p) => p.text).join('')).toBe('a <b>b</b>')
+})
+
+describe('mergeDmFirstPage (the owner’s DM list read again on a DM event)', () => {
+  const row = (n: number, last = `l${String(n).padStart(3, '0')}`) => ({ channel_id: `dm${n}`, member_id: `m${n}`, name: `S${n}`, last_message_id: last, last_message_at: '' })
+  test('nothing held, or the whole list in one page: the page', () => {
+    const page = { dms: [row(2), row(1)], more: false }
+    expect(mergeDmFirstPage(undefined, page)).toBe(page)
+    expect(mergeDmFirstPage({ dms: [row(9)], more: true }, page)).toBe(page)
+  })
+  test('a DM moved to the top: the first page leads, held rows below it stay, no duplicate', () => {
+    // Held: two pages of 2 (5, 4 | 3, 2); 2 gets a message and moves up.
+    const cur = { dms: [row(5), row(4), row(3), row(2)], more: true }
+    const page = { dms: [row(2, 'l900'), row(5)], more: true }
+    expect(mergeDmFirstPage(cur, page)).toEqual({ dms: [row(2, 'l900'), row(5), row(4), row(3)], more: true })
+  })
+  test('every row of the page changed (more than a page moved): only the page', () => {
+    const cur = { dms: [row(5), row(4), row(3)], more: false }
+    const page = { dms: [row(7), row(6)], more: true }
+    expect(mergeDmFirstPage(cur, page)).toEqual(page)
+  })
+})
+
+test('the DM list’s first page read again while "Plus" lands keeps the older page', async () => {
+  const row = (n: number) => ({ channel_id: `dm${n}`, member_id: `m${n}`, name: `S${n}`, last_message_id: `l00${n}`, last_message_at: '' })
+  const first = deferred<Response>()
+  fakeApi({
+    routes: {
+      'GET /app/classes/k1/chat/dms': (_i, url) =>
+        url.searchParams.get('before') ? json(200, { dms: [row(1)], more: false }) : first.promise,
+    },
+  })
+  const qc = new QueryClient()
+  qc.setQueryData(dmListKey('k1'), { dms: [row(3), row(2)], more: true })
+  const refetch = qc.fetchQuery(dmListQuery(qc, 'k1'))
+  await loadOlderDms(qc, 'k1')
+  expect(qc.getQueryData<{ dms: { channel_id: string }[] }>(dmListKey('k1'))!.dms.map((d) => d.channel_id)).toEqual(['dm3', 'dm2', 'dm1'])
+  first.resolve(json(200, { dms: [row(3), row(2)], more: true }))
+  const out = await refetch
+  expect(out.dms.map((d) => d.channel_id)).toEqual(['dm3', 'dm2', 'dm1'])
+  expect(out.more).toBe(false)
+})
+
+test('an off-screen chat.deleted keeps the pending and failed sends of the log', () => {
+  const qc = new QueryClient()
+  const failed = { client_id: 'c1', body: 'Pas parti', status: 'failed' as const, error: null, at: '' }
+  qc.setQueryData(KEY, log([msg('m1')], { pending: [failed] }))
+  events.apply({ type: 'chat.deleted', topic: 'user:p1', seq: 1, ts: '', data: { channel: CH, id: 'm1' } }, qc)
+  const held = qc.getQueryData<ChannelLog>(KEY)!
+  expect(held.pending).toEqual([failed])
+  expect(held.messages).toEqual([])
+  expect(held.cursor).toBe('')
+  expect(qc.getQueryState(KEY)!.isInvalidated).toBe(true)
+  // Without pending ones, the log goes.
+  qc.setQueryData(chatMessagesKey('ch2'), log([msg('m1')]))
+  events.apply({ type: 'chat.deleted', topic: 'class:k1', seq: 1, ts: '', data: { channel: 'ch2', id: 'm1' } }, qc)
+  expect(qc.getQueryData(chatMessagesKey('ch2'))).toBeUndefined()
 })
