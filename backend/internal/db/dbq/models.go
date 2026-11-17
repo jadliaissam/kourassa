@@ -297,6 +297,30 @@ type CalendarFeed struct {
 	CreatedAt time.Time
 }
 
+type ChatChannel struct {
+	ID            uuid.UUID
+	OrgID         uuid.UUID
+	ClassID       uuid.UUID
+	Kind          string
+	MemberID      *uuid.UUID
+	LastMessageID *uuid.UUID
+	CreatedAt     time.Time
+}
+
+type ChatMessage struct {
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+	ClassID   uuid.UUID
+	ChannelID uuid.UUID
+	SenderID  *uuid.UUID
+	ClientID  string
+	Body      string
+	FileID    *uuid.UUID
+	CreatedAt time.Time
+	DeletedAt *time.Time
+	DeletedBy *uuid.UUID
+}
+
 type Class struct {
 	ID                      uuid.UUID
 	OrgID                   uuid.UUID
@@ -324,6 +348,7 @@ type Class struct {
 	EmailActivity           bool
 	EmailJoinDecisions      bool
 	AbsenceLimit            *int16
+	ChatClassEnabled        bool
 }
 
 type ClassGroup struct {

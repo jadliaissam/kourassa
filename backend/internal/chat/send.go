@@ -1,0 +1,288 @@
+package chat
+
+// Sending (M8-T01a): POST /app/chat/channels/{id}/messages and the socket
+// message chat.send run the same function, send. One transaction checks
+// the caller's access, the class's read-only state and the switch, stores
+// the message and emits chat.message on the class's topic. (sender_id,
+// client_id) is the natural idempotency key: a resend returns the stored
+// message and emits nothing (the hub's dedupe is off for chat.send).
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"math"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/classes"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/realtime"
+)
+
+const (
+	// MaxBody bounds a message (characters, after trimming; the table
+	// checks the same).
+	MaxBody = 2000
+	// SendMessage is the socket message type.
+	SendMessage = "chat.send"
+	// bodyLimit is a send's JSON body cap: 2,000 characters, escaped.
+	bodyLimit = 1 << 15
+)
+
+// clientIDs are the browser's ids for a message (a UUID, in practice).
+var clientIDs = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
+
+// Input is a send: REST takes the channel from the path.
+type Input struct {
+	ClientID string `json:"client_id"`
+	Body     string `json:"body"`
+}
+
+// Body normalizes and checks a message's text: CRLF and CR become LF, the
+// ends are trimmed, 1 to 2,000 characters remain, valid UTF-8, no control
+// character but newline and tab, and no bidi embedding, override or
+// isolate (U+202A–U+202E, U+2066–U+2069: they can disguise a message;
+// the marks LRM and RLM, ZWJ and ZWNJ stay) (400 invalid_body).
+func Body(b string) (string, error) {
+	bad := httpx.BadRequest("invalid_body", "a message of 1 to 2,000 characters is required")
+	if !utf8.ValidString(b) {
+		return "", bad
+	}
+	b = strings.ReplaceAll(b, "\r\n", "\n")
+	b = strings.ReplaceAll(b, "\r", "\n")
+	b = strings.TrimSpace(b)
+	if b == "" || utf8.RuneCountInString(b) > MaxBody || strings.ContainsFunc(b, refused) {
+		return "", bad
+	}
+	return b, nil
+}
+
+func refused(r rune) bool {
+	switch {
+	case r == '\n', r == '\t':
+		return false
+	case unicode.IsControl(r):
+		return true
+	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
+		return true
+	}
+	return false
+}
+
+// errRateLimited is the send limit's refusal; the message carries the
+// seconds to wait (an ack has no header).
+func errRateLimited(wait time.Duration) *httpx.Error {
+	return &httpx.Error{Status: http.StatusTooManyRequests, Code: "rate_limited", Message: strconv.Itoa(int(math.Ceil(wait.Seconds())))}
+}
+
+// nextID is a new message id above the channel's last one: a UUIDv7, or,
+// when the clock gave one at or below last (same millisecond, a clock
+// step back), last plus one in its random bits (the version and variant
+// bits kept). The channel is locked, so ids grow in commit order.
+// (Carrying out of the 62 random bits would take about 2^61 messages in
+// one millisecond.)
+func nextID(last *uuid.UUID) uuid.UUID {
+	id := db.NewID()
+	if last == nil || bytes.Compare(id[:], last[:]) > 0 {
+		return id
+	}
+	id = *last
+	for i := 15; i >= 8; i-- {
+		if i == 8 {
+			id[8] = id[8]&0xc0 | (id[8]+1)&0x3f
+			break
+		}
+		id[i]++
+		if id[i] != 0 {
+			break
+		}
+	}
+	return id
+}
+
+// writeTarget loads channel id for a write by a, its class shared then the
+// channel locked (ShareChatClass, ChatWriteTarget):
+// the class's owner or an active student, else 404 (a DM channel too,
+// until M8-T02). The switch and read-only checks are the caller's.
+func writeTarget(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID) (dbq.ChatWriteTargetRow, error) {
+	if err := q.ShareChatClass(ctx, dbq.ShareChatClassParams{ID: id, OrgID: a.ActiveOrgID}); err != nil {
+		return dbq.ChatWriteTargetRow{}, err
+	}
+	ch, err := q.ChatWriteTarget(ctx, dbq.ChatWriteTargetParams{ID: id, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
+	if err != nil {
+		return ch, noRows(err)
+	}
+	if ch.Kind != KindClass {
+		return ch, httpx.NotFound("not_found")
+	}
+	return ch, nil
+}
+
+// send stores in as a message of channel id from a: (the message, whether
+// it is new, the wait when the send limit refused it). A resend of a stored
+// client_id returns that message (new false), emits nothing and does not
+// count against the limit; the same client_id in another channel is 409
+// client_id_reused.
+func (s *Service) send(ctx context.Context, a auth.Actor, id uuid.UUID, in Input) (Message, bool, time.Duration, error) {
+	if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Create); err != nil {
+		return Message{}, false, 0, err
+	}
+	if !clientIDs.MatchString(in.ClientID) {
+		return Message{}, false, 0, httpx.BadRequest("invalid_client_id", "client_id is 1 to 64 letters, digits, - or _")
+	}
+	body, err := Body(in.Body)
+	if err != nil {
+		return Message{}, false, 0, err
+	}
+	var (
+		out   Message
+		fresh bool
+		wait  time.Duration
+	)
+	err = db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
+		var err error
+		out, fresh, wait, err = s.store(ctx, dbq.New(tx), a, id, in.ClientID, body)
+		return err
+	})
+	return out, fresh, wait, err
+}
+
+// store is send's transaction. Order: the channel locked and the class
+// shared with the caller's access (so the switch, an archive or a removal
+// cannot change between the checks and the insert), a resend, the send
+// limit, read-only, the switch, the insert, the channel's last id, and
+// last the class topic's event.
+func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID, clientID, body string) (Message, bool, time.Duration, error) {
+	ch, err := writeTarget(ctx, q, a, id)
+	if err != nil {
+		return Message{}, false, 0, err
+	}
+	// A resend: before the limit, the switch and the read-only checks, so a
+	// message stored just before they changed is still acknowledged.
+	if m, ok, err := s.resent(ctx, q, a, ch.ID, clientID); ok || err != nil {
+		return m, false, 0, err
+	}
+	key := a.AccountID.String()
+	if ok, wait := s.sends.Allow(key); !ok {
+		return Message{}, false, max(wait, time.Second), nil
+	}
+	if reason := readOnly(ch.ClassArchivedAt, ch.OrgArchivedAt, ch.OwnerStatus); reason != "" {
+		return Message{}, false, 0, classes.ErrReadOnly(reason)
+	}
+	if !ch.ChatClassEnabled {
+		return Message{}, false, 0, errDisabled()
+	}
+	mid := nextID(ch.LastMessageID)
+	at, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: mid, OrgID: a.ActiveOrgID, ClassID: ch.ClassID, ChannelID: ch.ID,
+		SenderID: &a.AccountID, ClientID: clientID, Body: body})
+	if errors.Is(err, pgx.ErrNoRows) {
+		// A concurrent send of the same client_id into another channel won
+		// (one into this channel waited for the lock and was a resend).
+		s.sends.Release(key)
+		m, ok, err := s.resent(ctx, q, a, ch.ID, clientID)
+		if err == nil && !ok {
+			err = errReused()
+		}
+		return m, false, 0, err
+	} else if err != nil {
+		return Message{}, false, 0, err
+	}
+	if err := q.SetChatChannelLast(ctx, dbq.SetChatChannelLastParams{LastID: &mid, ID: ch.ID, OrgID: a.ActiveOrgID}); err != nil {
+		return Message{}, false, 0, err
+	}
+	// Last: the event.
+	if err := emit(ctx, q, ch.Kind, ch.ClassID, EventMessage, map[string]uuid.UUID{"channel": ch.ID, "id": mid}); err != nil {
+		return Message{}, false, 0, err
+	}
+	return Message{ID: mid, ChannelID: ch.ID, Sender: &Sender{a.AccountID, ch.MyName, ch.MyKind}, Mine: true, Body: body, CreatedAt: at}, true, 0, nil
+}
+
+func errReused() error {
+	return httpx.Conflict("client_id_reused", "this client_id was used for another message")
+}
+
+// resent finds a's message with clientID: ok when it is in channel; another
+// channel's is 409 client_id_reused (its content is never returned).
+func (s *Service) resent(ctx context.Context, q *dbq.Queries, a auth.Actor, channel uuid.UUID, clientID string) (Message, bool, error) {
+	prev, err := q.ChatMessageByClientID(ctx, dbq.ChatMessageByClientIDParams{SenderID: &a.AccountID, ClientID: clientID, OrgID: a.ActiveOrgID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return Message{}, false, nil
+	} else if err != nil {
+		return Message{}, false, err
+	}
+	if prev.ChannelID != channel {
+		return Message{}, false, errReused()
+	}
+	x, err := q.GetChatMessage(ctx, dbq.GetChatMessageParams{ID: prev.ID, OrgID: a.ActiveOrgID})
+	if err != nil {
+		return Message{}, false, err
+	}
+	return message(a, x), true, nil
+}
+
+// post answers POST /app/chat/channels/{id}/messages {client_id, body}:
+// 201 {message}, or 200 {message} for a resend. 429 rate_limited with
+// Retry-After past the send limit.
+func (s *Service) post(w http.ResponseWriter, r *http.Request) error {
+	a, _ := auth.ActorFrom(r.Context())
+	var in Input
+	if err := httpx.DecodeJSONLimit(w, r, &in, bodyLimit); err != nil {
+		return err
+	}
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	m, fresh, wait, err := s.send(r.Context(), a, id, in)
+	if wait > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+		return httpx.TooManyRequests()
+	}
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	status := http.StatusOK
+	if fresh {
+		status = http.StatusCreated
+	}
+	return httpx.JSON(w, status, map[string]Message{"message": m})
+}
+
+// Socket registers chat.send {channel_id, client_id, body}: ack {message}.
+// No dedupe: client_id is the natural key.
+func (s *Service) Socket(h *realtime.Hub) {
+	h.Register(SendMessage, realtime.Handler{Access: authz.Academic, Write: true, Run: s.socketSend})
+}
+
+func (s *Service) socketSend(ctx context.Context, a auth.Actor, data json.RawMessage) (any, error) {
+	var in struct {
+		ChannelID uuid.UUID `json:"channel_id"`
+		Input
+	}
+	if err := json.Unmarshal(data, &in); err != nil || in.ChannelID == uuid.Nil {
+		return nil, httpx.BadRequest("invalid_message", "channel_id, client_id and body are required")
+	}
+	m, _, wait, err := s.send(ctx, a, in.ChannelID, in.Input)
+	if wait > 0 {
+		return nil, errRateLimited(wait)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return map[string]Message{"message": m}, nil
+}

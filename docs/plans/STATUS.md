@@ -212,7 +212,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | ID | Task | Status |
 |---|---|---|
 | M8-T01 | Class channel + messages over the socket | split into T01a, T01b (rule 2) |
-| M8-T01a | Class channel: server (data, routes, `chat.send`, events, rate limit) | todo |
+| M8-T01a | Class channel: server (data, routes, `chat.send`, events, rate limit) | done 2026-11-17 (local, rule 11) |
 | M8-T01b | Class channel: the screens + e2e | todo |
 | M8-T02 | Professor↔student DMs | todo |
 | M8-T03 | Attachments | todo |

@@ -155,6 +155,15 @@ func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uui
 			[]any{w.A.Org.ID, class, w.A.Professor.ID}},
 		{`INSERT INTO announcements (id, org_id, class_id, group_id, author_id, title, publish_at) SELECT gen_random_uuid(), $1, $2, g.id, $3, 'Annonce TD', now() + interval '1 day' FROM class_groups g WHERE g.class_id = $2 AND g.org_id = $1 LIMIT 1`,
 			[]any{w.A.Org.ID, class, w.A.Professor.ID}},
+		// Chat (M8-T01a): the class channel with a student's message and a
+		// DM channel (the member's: the purge deletes the members first)
+		// with the professor's; the cascades take them.
+		{`WITH ch AS (INSERT INTO chat_channels (id, org_id, class_id, kind) VALUES (gen_random_uuid(), $1, $2, 'class') RETURNING id)
+		  INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body) SELECT app_uuid_v7(), $1, $2, ch.id, m.account_id, 'purge-' || ch.id, 'Bonjour' FROM ch, class_members m WHERE m.id = $3`,
+			[]any{w.A.Org.ID, class, aminaID}},
+		{`WITH ch AS (INSERT INTO chat_channels (id, org_id, class_id, kind, member_id) VALUES (gen_random_uuid(), $1, $2, 'dm', $3) RETURNING id)
+		  INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body) SELECT app_uuid_v7(), $1, $2, ch.id, $4, 'purge-' || ch.id, 'Privé' FROM ch`,
+			[]any{w.A.Org.ID, class, aminaID, w.A.Professor.ID}},
 	} {
 		if _, err := f.owner.Exec(ctx, x.q, x.args...); err != nil {
 			t.Fatalf("%v\n%s", err, x.q)
@@ -282,7 +291,7 @@ func TestClassPurge(t *testing.T) {
 	before := census(class)
 	for _, tb := range []string{"classes", "class_members", "attendance_sessions", "attendance_records", "absence_justifications", "participation_marks",
 		"member_notes", "roster_imports", "roster_entries", "assessments", "attempts", "attempt_questions", "attempt_answers", "grades", "grade_overrides", "grade_categories",
-		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "assignment_feedback", "assignment_extensions", "answer_grades", "notifications", "announcements", "timetable_slots", "timetable_skips", "absence_alerts", "events"} {
+		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "assignment_feedback", "assignment_extensions", "answer_grades", "notifications", "announcements", "timetable_slots", "timetable_skips", "absence_alerts", "chat_channels", "chat_messages", "events"} {
 		if before[tb] == 0 {
 			t.Errorf("the class holds no %s: the test proves nothing there", tb)
 		}
