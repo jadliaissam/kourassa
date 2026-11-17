@@ -413,6 +413,26 @@ test('a resend after a reconnect is paced under the server limit, and rate_limit
   expect(ws.sent.slice(sent)).toEqual([])
 })
 
+test("failOnWait: a feature's rate_limited with a wait rejects with it; the hub's (no number) is still asked again", async () => {
+  const { client, sockets } = setup()
+  client.start()
+  const ws = sockets.last
+  ws.accept([USER])
+  const own = client.send('chat.send', 1, { failOnWait: true }).catch((e: unknown) => e)
+  const hub = client.send('chat.send', 2, { failOnWait: true })
+  const [a, b] = [ws.sent[0]!, ws.sent[1]!]
+  ws.receive({ type: 'ack', id: a.id, ok: false, error: { code: 'rate_limited', message: '7' } })
+  ws.receive({ type: 'ack', id: b.id, ok: false, error: { code: 'rate_limited', message: 'too many messages' } })
+  const err = await own
+  expect(isSocketError(err) && err.code).toBe('rate_limited')
+  expect((err as Error).message).toBe('7')
+  vi.advanceTimersByTime(1000)
+  expect(ws.sent.slice(2)).toEqual([b])
+  ws.receive({ type: 'ack', id: b.id, ok: true, data: 'ok' })
+  await expect(hub).resolves.toBe('ok')
+  expect(client.getState().pending).toBe(0)
+})
+
 test('a lost session found while a retry socket is in flight closes it and never reconnects', async () => {
   let answer!: (valid: boolean) => void
   const { client, sockets, onSessionEnded } = setup({ checkSession: () => new Promise((r) => (answer = r)) })

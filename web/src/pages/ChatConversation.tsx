@@ -1,0 +1,477 @@
+// One chat channel's conversation (M8-T01b), shared by the professor's
+// "Discussion" tab and the student's card: the messages oldest at the top and
+// newest at the bottom, older pages on scroll-up (keyset `before`), day
+// separators and times in the org's zone (ROADMAP 2.9 rule 13), sender name
+// and initials (no photos), the professor marked, one's own messages on the
+// end side, tombstones, links as plain anchors (text only, no HTML, no
+// preview), the composer (Enter sends, Shift+Enter a new line, 2,000
+// characters), the optimistic send with pending and failed states and a retry
+// that keeps the client_id, and the own delete after a confirmation.
+// Data and live updates: app/chat-api.ts. Spec: docs/specs/chat.md.
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Fragment, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type UIEvent } from 'react'
+import { FormError } from '../admin/period-ui'
+import {
+  CHAT_BODY_MAX,
+  changesChannel,
+  chatErrorText,
+  chatMessagesQuery,
+  deleteChatMessage,
+  discardPending,
+  loadOlder,
+  newClientId,
+  normalizeBody,
+  sendChatMessage,
+  splitLinks,
+  type ChatMessage,
+  type PendingMessage,
+} from '../app/chat-api'
+import { initials } from '../app/initials'
+import { useI18n } from '../i18n/i18n-context'
+import { WithTimeZone } from '../i18n/WithTimeZone'
+import { useFormat, useTimeZone } from '../i18n/time-zone'
+import { useSocket } from '../realtime/socket-context'
+import { Badge } from '../ui/Badge'
+import { Button } from '../ui/Button'
+import { cn } from '../ui/cn'
+import { Icon } from '../ui/Icon'
+import { Modal } from '../ui/Modal'
+import { SkeletonText } from '../ui/Skeleton'
+import { wallClock } from '../workspace/attendance-api'
+
+/** Characters as the server counts them (code points, after its normalization). */
+const lengthOf = (body: string) => [...normalizeBody(body)].length
+
+interface Props {
+  testId: string
+  channelId: string
+  canSend: boolean
+  /** Why nothing can be sent (read only, off, impersonation); shown in place of the composer. */
+  notice: string | null
+  /** A refusal said the channel's state changed (switched off, archived): its list is read again. */
+  onChannelChanged: () => void
+}
+
+/**
+ * The frame (list box and composer) is drawn at once with its final size;
+ * the rows wait for the org's zone and the first page inside it, so nothing
+ * below moves when they come.
+ */
+export function ChatConversation(props: Props) {
+  return <Conversation {...props} tz={useTimeZone()} />
+}
+
+type Row = { kind: 'day'; key: string; at: string } | { kind: 'message'; key: string; m: ChatMessage } | { kind: 'pending'; key: string; p: PendingMessage }
+
+function Conversation({ testId, channelId, canSend, notice, onChannelChanged, tz }: Props & { tz: string | null }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const qc = useQueryClient()
+  const socket = useSocket()
+  const log = useQuery(chatMessagesQuery(qc, channelId))
+  const [deleting, setDeleting] = useState<ChatMessage | null>(null)
+  const listRef = useRef<HTMLDivElement>(null)
+
+  // Rows: the day separators (the org's calendar day), the stored messages, then those pending.
+  const rows: Row[] = []
+  let day = ''
+  const dayOf = (at: string) => {
+    const d = wallClock(at, tz!).slice(0, 10)
+    if (d !== day) {
+      day = d
+      rows.push({ kind: 'day', key: `day-${d}`, at })
+    }
+  }
+  const ready = log.isSuccess && tz !== null
+  const messages = ready ? log.data.messages : []
+  // Hidden: a listed message of one's own stands for it until its ack.
+  const pending = ready ? log.data.pending.filter((p) => !p.shadowedBy) : []
+  for (const m of messages) {
+    dayOf(m.created_at)
+    rows.push({ kind: 'message', key: m.id, m })
+  }
+  // Pending ones go after the last stored one, on its day if the clock says earlier.
+  const lastAt = messages.at(-1)?.created_at ?? ''
+  for (const p of pending) {
+    dayOf(lastAt > p.at ? lastAt : p.at)
+    rows.push({ kind: 'pending', key: `p-${p.client_id}`, p })
+  }
+  // What "new" means for following and for the button: the last stored
+  // message and how many are pending (a failed one at the end freezes neither).
+  const lastStored = messages.at(-1)
+  const lastKey = `${lastStored?.id ?? ''}:${pending.length}`
+  const lastMine = lastStored?.mine ?? false
+  const firstId = messages[0]?.id ?? ''
+
+  // Scrolling: at the bottom it follows new messages; scrolled up, a
+  // "new messages" button appears instead. Older pages keep the reader's place.
+  const atBottomRef = useRef(true)
+  const [atBottom, setAtBottom] = useState(true)
+  const [seenKey, setSeenKey] = useState('')
+  const restoreRef = useRef<{ height: number; top: number } | null>(null)
+  // Scrolling to the top asks once; it is armed again once the reader scrolls away (or presses the button).
+  const olderArmedRef = useRef(true)
+  const older = useMutation({
+    mutationFn: () => loadOlder(qc, channelId),
+  })
+  const askOlder = () => {
+    const el = listRef.current
+    if (!el || older.isPending || !log.data?.more) return
+    restoreRef.current = { height: el.scrollHeight, top: el.scrollTop }
+    older.mutate()
+  }
+  const toBottom = () => {
+    const el = listRef.current
+    if (el) el.scrollTop = el.scrollHeight
+  }
+  useLayoutEffect(() => {
+    const el = listRef.current
+    const r = restoreRef.current
+    if (el && r) {
+      el.scrollTop = r.top + (el.scrollHeight - r.height)
+      restoreRef.current = null
+    }
+  }, [firstId])
+  useLayoutEffect(() => {
+    if (atBottomRef.current || lastMine) toBottom()
+  }, [lastKey, lastMine])
+  const onScroll = (e: UIEvent<HTMLDivElement>) => {
+    const el = e.currentTarget
+    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 48
+    if (bottom || atBottomRef.current) setSeenKey(lastKey)
+    atBottomRef.current = bottom
+    setAtBottom(bottom)
+    if (el.scrollTop >= 40) olderArmedRef.current = true
+    else if (olderArmedRef.current) {
+      olderArmedRef.current = false
+      askOlder()
+    }
+  }
+  const unseen = !atBottom && lastKey !== ':0' && lastKey !== seenKey
+
+  const remove = useMutation({
+    mutationFn: (m: ChatMessage) => deleteChatMessage(qc, channelId, m.id),
+    onSuccess: () => {
+      remove.reset()
+      setDeleting(null)
+    },
+    onError: (err) => {
+      if (changesChannel(err)) onChannelChanged()
+    },
+  })
+  const closeDelete = () => {
+    remove.reset()
+    setDeleting(null)
+  }
+  // A send (or a retry, with the same client_id) brings the end into view.
+  const send = async (clientId: string, body: string) => {
+    atBottomRef.current = true
+    const err = await sendChatMessage(socket, qc, channelId, clientId, body)
+    if (changesChannel(err)) onChannelChanged()
+  }
+
+  return (
+    <div data-testid={testId} className="flex min-h-0 flex-col gap-3">
+      <div data-testid={`${testId}-frame`} className="relative">
+        <div
+          ref={listRef}
+          data-testid={`${testId}-list`}
+          role="log"
+          aria-live="polite"
+          aria-label={t('chat.title')}
+          tabIndex={0}
+          onScroll={onScroll}
+          className="h-[min(60dvh,32rem)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-canvas px-3 py-3 focus-visible:shadow-glow focus-visible:outline-hidden"
+        >
+          {log.isError ? (
+            <FormError testId={`${testId}-error`} message={chatErrorText(t, log.error)} />
+          ) : tz === null ? (
+            // Waiting for the org's zone (or its failure, with a retry).
+            <WithTimeZone testId={testId}>{() => null}</WithTimeZone>
+          ) : !ready ? (
+            <SkeletonText testId={`${testId}-loading`} lines={4} />
+          ) : (
+            <>
+              {log.data!.more && (
+                <div data-testid={`${testId}-older-row`} className="flex justify-center pb-2">
+                  <Button testId={`${testId}-older`} variant="ghost" size="sm" loading={older.isPending} onClick={askOlder}>
+                    {t('chat.older')}
+                  </Button>
+                </div>
+              )}
+              {older.isError && <FormError testId={`${testId}-older-error`} message={chatErrorText(t, older.error)} />}
+              {rows.length === 0 ? (
+                <p data-testid={`${testId}-empty`} className="flex h-full items-center justify-center text-sm text-fg-muted">
+                  {t('chat.empty')}
+                </p>
+              ) : (
+                <ol data-testid={`${testId}-messages`} className="flex flex-col gap-2">
+                  {rows.map((r) =>
+                    r.kind === 'day' ? (
+                      <li key={r.key} data-testid={`${testId}-${r.key}`} className="flex items-center gap-3 py-1 text-xs text-fg-muted" role="separator">
+                        <span data-testid={`${testId}-${r.key}-rule-start`} aria-hidden="true" className="h-px flex-1 bg-border" />
+                        <time data-testid={`${testId}-${r.key}-label`} dateTime={wallClock(r.at, tz).slice(0, 10)}>
+                          {fmt.date(r.at, 'long')}
+                        </time>
+                        <span data-testid={`${testId}-${r.key}-rule-end`} aria-hidden="true" className="h-px flex-1 bg-border" />
+                      </li>
+                    ) : r.kind === 'message' ? (
+                      <MessageRow key={r.key} testId={`${testId}-m-${r.m.id}`} m={r.m} canDelete={canSend} onDelete={() => setDeleting(r.m)} />
+                    ) : (
+                      <PendingRow
+                        key={r.key}
+                        testId={`${testId}-p-${r.p.client_id}`}
+                        p={r.p}
+                        canSend={canSend}
+                        onRetry={() => void send(r.p.client_id, r.p.body)}
+                        onDiscard={() => discardPending(qc, channelId, r.p.client_id)}
+                      />
+                    ),
+                  )}
+                </ol>
+              )}
+            </>
+          )}
+        </div>
+        {unseen && (
+          <div data-testid={`${testId}-new-row`} className="pointer-events-none absolute inset-x-0 bottom-3 flex justify-center">
+            <Button testId={`${testId}-new`} size="sm" className="pointer-events-auto shadow-raised" onClick={toBottom}>
+              <Icon testId={`${testId}-new-icon`} name="chevronDown" className="size-4" />
+              {t('chat.newMessages')}
+            </Button>
+          </div>
+        )}
+      </div>
+      {canSend ? (
+        // Drawn while the rows load (disabled), so its place is kept.
+        <Composer testId={`${testId}-composer`} disabled={!ready} onSend={(body) => void send(newClientId(), body)} />
+      ) : (
+        notice && (
+          <p data-testid={`${testId}-notice`} role="status" className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-fg-muted">
+            {notice}
+          </p>
+        )
+      )}
+      <Modal
+        testId={`${testId}-delete`}
+        open={deleting !== null}
+        onClose={closeDelete}
+        busy={remove.isPending}
+        title={t('chat.deleteTitle')}
+        closeLabel={t('common.close')}
+        footer={
+          <>
+            <Button testId={`${testId}-delete-cancel`} variant="ghost" disabled={remove.isPending} onClick={closeDelete}>
+              {t('common.cancel')}
+            </Button>
+            <Button testId={`${testId}-delete-confirm`} variant="danger" loading={remove.isPending} onClick={() => deleting && remove.mutate(deleting)}>
+              {t('common.delete')}
+            </Button>
+          </>
+        }
+      >
+        {deleting && (
+          <div data-testid={`${testId}-delete-content`} className="flex flex-col gap-3 p-5">
+            <p data-testid={`${testId}-delete-quote`} dir="auto" className="line-clamp-3 rounded-lg bg-surface-muted px-3 py-2 text-sm whitespace-pre-wrap">
+              {deleting.body}
+            </p>
+            <p data-testid={`${testId}-delete-text`} className="text-sm text-fg-muted">
+              {t('chat.deleteBody')}
+            </p>
+            {remove.isError && <FormError testId={`${testId}-delete-error`} message={chatErrorText(t, remove.error)} />}
+          </div>
+        )}
+      </Modal>
+    </div>
+  )
+}
+
+function Avatar({ testId, name }: { testId: string; name: string | null }) {
+  return (
+    <span
+      data-testid={testId}
+      aria-hidden="true"
+      className="grid size-8 shrink-0 place-items-center rounded-full bg-brand-subtle text-xs font-semibold text-accent select-none"
+    >
+      {name ? initials({ display_name: name, email: '' }) : '?'}
+    </span>
+  )
+}
+
+/** The text with its links as anchors; React escapes the rest (never HTML). */
+function Body({ testId, body }: { testId: string; body: string }) {
+  return (
+    <p data-testid={testId} dir="auto" className="text-sm break-words whitespace-pre-wrap">
+      {splitLinks(body).map((part, i) =>
+        part.href ? (
+          <a
+            key={i}
+            data-testid={`${testId}-link-${i}`}
+            href={part.href}
+            target="_blank"
+            rel="noopener noreferrer nofollow"
+            className="text-accent underline underline-offset-2 hover:no-underline"
+          >
+            {part.text}
+          </a>
+        ) : (
+          <Fragment key={i}>{part.text}</Fragment>
+        ),
+      )}
+    </p>
+  )
+}
+
+function MessageRow({ testId, m, canDelete, onDelete }: { testId: string; m: ChatMessage; canDelete: boolean; onDelete: () => void }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const name = m.sender?.name ?? null
+  const tombstone = m.deleted
+    ? t(
+        m.deleted.by === 'author'
+          ? 'chat.deletedByAuthor'
+          : m.deleted.by === 'professor'
+            ? 'chat.deletedByProfessor'
+            : m.deleted.by === 'account'
+              ? 'chat.deletedAccount'
+              : 'chat.deletedUnknown',
+      )
+    : null
+  return (
+    <li data-testid={testId} data-mine={m.mine || undefined} className={cn('group flex gap-2', m.mine ? 'flex-row-reverse' : 'flex-row')}>
+      {!m.mine && <Avatar testId={`${testId}-avatar`} name={name} />}
+      <div data-testid={`${testId}-column`} className={cn('flex max-w-[80%] min-w-0 flex-col gap-0.5', m.mine ? 'items-end' : 'items-start')}>
+        <div data-testid={`${testId}-meta`} className="flex flex-wrap items-center gap-x-2 text-xs text-fg-muted">
+          {!m.mine && (
+            <span data-testid={`${testId}-name`} dir="auto" className="font-medium text-fg">
+              {name ?? t('chat.accountDeleted')}
+            </span>
+          )}
+          {m.sender?.role === 'professor' && (
+            <Badge testId={`${testId}-professor`} tone="brand">
+              {t('chat.professor')}
+            </Badge>
+          )}
+          <time data-testid={`${testId}-time`} dateTime={m.created_at} title={fmt.dateTime(m.created_at, 'long')}>
+            {fmt.time(m.created_at)}
+          </time>
+        </div>
+        {tombstone ? (
+          <p data-testid={`${testId}-tombstone`} className="rounded-2xl border border-dashed border-border px-3 py-2 text-sm text-fg-muted italic">
+            {tombstone}
+          </p>
+        ) : (
+          <div data-testid={`${testId}-bubble`} className={cn('flex items-start gap-1', m.mine && 'flex-row-reverse')}>
+            <div data-testid={`${testId}-bubble-box`} className={cn('rounded-2xl px-3 py-2', m.mine ? 'bg-brand-subtle' : 'border border-border bg-surface')}>
+              <Body testId={`${testId}-body`} body={m.body} />
+            </div>
+            {m.mine && canDelete && (
+              <Button
+                testId={`${testId}-delete`}
+                variant="ghost"
+                size="icon"
+                aria-label={t('chat.deleteLabel')}
+                className="opacity-60 transition-opacity duration-150 group-hover:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none"
+                onClick={onDelete}
+              >
+                <Icon testId={`${testId}-delete-icon`} name="trash" className="size-4" />
+              </Button>
+            )}
+          </div>
+        )}
+      </div>
+    </li>
+  )
+}
+
+function PendingRow({ testId, p, canSend, onRetry, onDiscard }: { testId: string; p: PendingMessage; canSend: boolean; onRetry: () => void; onDiscard: () => void }) {
+  const { t } = useI18n()
+  const failed = p.status === 'failed'
+  return (
+    <li data-testid={testId} data-mine className="flex flex-row-reverse gap-2">
+      <div data-testid={`${testId}-column`} className="flex max-w-[80%] min-w-0 flex-col items-end gap-0.5">
+        <span data-testid={`${testId}-status`} role={failed ? 'alert' : undefined} className={cn('text-xs', failed ? 'text-danger-fg' : 'text-fg-muted')}>
+          {failed ? t('chat.failed') : t('chat.sending')}
+        </span>
+        <div data-testid={`${testId}-bubble-box`} className={cn('rounded-2xl px-3 py-2', failed ? 'border border-danger bg-danger-subtle' : 'bg-brand-subtle opacity-70')}>
+          <Body testId={`${testId}-body`} body={p.body} />
+        </div>
+        {failed && (
+          <div data-testid={`${testId}-failed`} className="flex flex-col items-end gap-1">
+            <p data-testid={`${testId}-error`} className="text-xs text-danger-fg">
+              {chatErrorText(t, p.error)}
+            </p>
+            <div data-testid={`${testId}-actions`} className="flex gap-1">
+              {canSend && (
+                <Button testId={`${testId}-retry`} variant="secondary" size="sm" onClick={onRetry}>
+                  {t('chat.retry')}
+                </Button>
+              )}
+              <Button testId={`${testId}-discard`} variant="ghost" size="sm" onClick={onDiscard}>
+                {t('chat.discard')}
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+    </li>
+  )
+}
+
+function Composer({ testId, disabled, onSend }: { testId: string; disabled: boolean; onSend: (body: string) => void }) {
+  const { t } = useI18n()
+  const [text, setText] = useState('')
+  const count = lengthOf(text)
+  const over = count > CHAT_BODY_MAX
+  const ready = count > 0 && !over && !disabled
+  const submit = (e?: FormEvent) => {
+    e?.preventDefault()
+    if (!ready) return
+    onSend(text)
+    setText('')
+  }
+  const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    // Enter sends; Shift+Enter (and Enter while composing Arabic or accents) is a new line.
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault()
+      submit()
+    }
+  }
+  return (
+    <form data-testid={testId} onSubmit={submit} noValidate className="flex flex-col gap-1">
+      <div data-testid={`${testId}-row`} className="flex items-end gap-2">
+        <textarea
+          data-testid={`${testId}-input`}
+          aria-label={t('chat.composer')}
+          aria-describedby={`${testId}-hint`}
+          aria-invalid={over || undefined}
+          dir="auto"
+          rows={2}
+          value={text}
+          disabled={disabled}
+          placeholder={t('chat.placeholder')}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={onKeyDown}
+          className={cn(
+            'max-h-40 min-h-11 w-full resize-none rounded-lg border bg-surface px-3 py-2 text-sm text-fg shadow-xs transition-[border-color,box-shadow] duration-150 ease-out field-sizing-content placeholder:text-fg-muted focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none',
+            over ? 'border-danger' : 'border-border-strong focus-visible:border-ring',
+          )}
+        />
+        <Button testId={`${testId}-send`} type="submit" disabled={!ready} aria-label={t('chat.send')}>
+          <Icon testId={`${testId}-send-icon`} name="message" className="size-4" />
+          <span data-testid={`${testId}-send-label`} className="max-sm:sr-only">
+            {t('chat.send')}
+          </span>
+        </Button>
+      </div>
+      <div data-testid={`${testId}-footer`} className="flex items-center justify-between gap-2 text-xs text-fg-muted">
+        <span data-testid={`${testId}-hint`} id={`${testId}-hint`} className="max-sm:hidden">
+          {t('chat.composerHint')}
+        </span>
+        <span data-testid={`${testId}-counter`} aria-live="polite" className={cn('ms-auto tabular-nums', over && 'font-medium text-danger-fg')}>
+          {t('chat.counter', { count, max: CHAT_BODY_MAX })}
+        </span>
+      </div>
+    </form>
+  )
+}
