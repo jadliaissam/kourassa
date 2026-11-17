@@ -26,6 +26,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 )
@@ -65,6 +66,9 @@ type Service struct {
 	pool  *pgxpool.Pool
 	now   func() time.Time
 	sends *auth.Limiter
+	// files checks an attachment in the bucket (M8-T03a); nil: a send
+	// with a file is 503 files_not_configured.
+	files *files.Service
 }
 
 // New returns a Service.
@@ -74,6 +78,13 @@ func New(pool *pgxpool.Pool, cfg Config) *Service {
 	}
 	// In process: the API runs as one instance (docs/specs/chat.md).
 	return &Service{pool: pool, now: time.Now, sends: auth.NewLimiter(cfg.SendRate, SendWindow)}
+}
+
+// WithFiles lets messages carry attachments (M8-T03a): fs checks a sent
+// file in the bucket.
+func (s *Service) WithFiles(fs *files.Service) *Service {
+	s.files = fs
+	return s
 }
 
 // Routes registers the chat routes.
@@ -306,14 +317,26 @@ type Deleted struct {
 	By string `json:"by"`
 }
 
-// Message is a message as a channel shows it. A deleted one has no body.
+// File is a message's attachment (M8-T03a). Its bytes are read through
+// GET /app/files/{id}.
+type File struct {
+	ID   uuid.UUID `json:"id"`
+	Name string    `json:"name"`
+	Mime string    `json:"mime"`
+	Size int64     `json:"size"`
+}
+
+// Message is a message as a channel shows it. A deleted one has no body
+// and no file.
 type Message struct {
 	ID        uuid.UUID `json:"id"`
 	ChannelID uuid.UUID `json:"channel_id"`
 	// Sender is null when the sender's account was deleted.
-	Sender    *Sender   `json:"sender"`
-	Mine      bool      `json:"mine"`
-	Body      string    `json:"body"`
+	Sender *Sender `json:"sender"`
+	Mine   bool    `json:"mine"`
+	Body   string  `json:"body"`
+	// File is the attachment, or null (M8-T03a).
+	File      *File     `json:"file"`
 	CreatedAt time.Time `json:"created_at"`
 	Deleted   *Deleted  `json:"deleted"`
 }
@@ -324,8 +347,12 @@ func message(a auth.Actor, x dbq.GetChatMessageRow) Message {
 		m.Sender = &Sender{*x.SenderID, *x.SenderName, *x.SenderKind}
 		m.Mine = *x.SenderID == a.AccountID
 	}
+	if x.FileID != nil && x.FileName != nil && x.FileMime != nil && x.FileSize != nil {
+		m.File = &File{*x.FileID, *x.FileName, *x.FileMime, *x.FileSize}
+	}
 	if x.DeletedAt != nil {
 		m.Body = ""
+		m.File = nil
 		d := &Deleted{At: *x.DeletedAt}
 		switch {
 		case m.Sender == nil:

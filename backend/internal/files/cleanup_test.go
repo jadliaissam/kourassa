@@ -133,7 +133,8 @@ func TestUnreferencedOrgFiles(t *testing.T) {
 		t.Errorf("a file taken meanwhile: key %v, row %v, %v", key, row(late), err)
 	}
 	// Every reference to a file is one of those the functions check (six,
-	// the lab ones of M4-T01b and M4-T02b, the assignments' of M5-T02a): a
+	// the lab ones of M4-T01b and M4-T02b, the assignments' of M5-T02a, the
+	// chat's of M8-T03a): a
 	// new one must be added to them (else its files fail the cleanup hourly).
 	var refs string
 	if err := owner.QueryRow(ctx, `SELECT string_agg(conrelid::regclass::text || '.' || a.attname, ' ' ORDER BY conrelid::regclass::text || '.' || a.attname)
@@ -141,7 +142,7 @@ func TestUnreferencedOrgFiles(t *testing.T) {
 		WHERE c.contype = 'f' AND c.confrelid = 'files'::regclass`).Scan(&refs); err != nil {
 		t.Fatal(err)
 	}
-	if want := "absence_justifications.file_id accounts.photo_file_id assignment_revision_files.file_id course_files.file_id feedback.file_id lab_exercises.file_id lab_files.file_id lab_revision_files.file_id orgs.logo_file_id roster_imports.file_id"; refs != want {
+	if want := "absence_justifications.file_id accounts.photo_file_id assignment_revision_files.file_id chat_messages.file_id course_files.file_id feedback.file_id lab_exercises.file_id lab_files.file_id lab_revision_files.file_id orgs.logo_file_id roster_imports.file_id"; refs != want {
 		t.Errorf("file references: %q\nthe cleanup checks: %q (add the new one to 00062's functions)", refs, want)
 	}
 	// Once: a second run finds nothing more.

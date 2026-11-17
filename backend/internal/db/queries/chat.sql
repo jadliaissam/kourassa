@@ -106,30 +106,51 @@ FOR NO KEY UPDATE OF ch;
 UPDATE chat_channels SET last_message_id = @last_id WHERE id = @id AND org_id = @org_id;
 
 -- A new message (after ChatWriteTarget's lock; see there); no row when
--- (sender_id, client_id) exists.
+-- (sender_id, client_id) exists. file_id (M8-T03a) is checked by the
+-- caller and taken by TakeChatFile after this insert; another message's
+-- file is refused by chat_messages_file_key (23505).
 -- name: InsertChatMessage :one
-INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body)
-VALUES (@id, @org_id, @class_id, @channel_id, @sender_id, @client_id, @body)
+INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body, file_id)
+VALUES (@id, @org_id, @class_id, @channel_id, @sender_id, @client_id, @body, sqlc.narg(file_id))
 ON CONFLICT (sender_id, client_id) DO NOTHING
 RETURNING created_at;
+
+-- A sent message's file (M8-T03a), after its insert: the sender's own
+-- chat_attachment in the org, never sent before, marked uploaded (the
+-- caller checked it in the bucket) and referenced once. A chat
+-- attachment's uploaded_at is set here only, so it says the file was sent
+-- once: a file is sent at most once, even after its message is deleted.
+-- No row: not such a file (any more). The release is the table's trigger
+-- (00093): a tombstone or a deleted message gives the reference back.
+-- name: TakeChatFile :one
+UPDATE files SET uploaded_at = now(), ref_count = ref_count + 1
+WHERE id = @id AND org_id = @org_id AND owner_id = @owner_id AND purpose = 'chat_attachment' AND uploaded_at IS NULL
+RETURNING id, name, mime, size;
 
 -- The sender's message with that client id (a resend).
 -- name: ChatMessageByClientID :one
 SELECT id, channel_id FROM chat_messages WHERE sender_id = @sender_id AND client_id = @client_id AND org_id = @org_id;
 
--- One message as the channel shows it (a null sender: a deleted account).
+-- One message as the channel shows it (a null sender: a deleted account;
+-- its file, M8-T03a).
 -- name: GetChatMessage :one
-SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by
+SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
+       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
 FROM chat_messages m
 LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
+-- The attachment (M8-T03a): null when none or released.
+LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
 WHERE m.id = @id AND m.org_id = @org_id;
 
 -- A channel's page before a message, newest first (the newest page when
 -- before is null; the bound keeps it an index range).
 -- name: ChatMessagesBefore :many
-SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by
+SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
+       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
 FROM chat_messages m
 LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
+-- The attachment (M8-T03a): null when none or released.
+LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
 WHERE m.channel_id = @channel_id AND m.org_id = @org_id
   AND m.id < coalesce(sqlc.narg(before)::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)
 ORDER BY m.id DESC
@@ -137,9 +158,12 @@ LIMIT @lim;
 
 -- A channel's page after a message (oldest first).
 -- name: ChatMessagesAfter :many
-SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by
+SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
+       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
 FROM chat_messages m
 LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
+-- The attachment (M8-T03a): null when none or released.
+LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
 WHERE m.channel_id = @channel_id AND m.org_id = @org_id AND m.id > @after::uuid
 ORDER BY m.id
 LIMIT @lim;
@@ -154,9 +178,10 @@ SELECT id, channel_id, class_id, sender_id, deleted_at FROM chat_messages
 WHERE id = @id AND org_id = @org_id
 FOR NO KEY UPDATE;
 
--- The tombstone: the text goes, who and when stay.
+-- The tombstone: the text and the file go (the trigger of 00093 releases
+-- the file's reference), who and when stay.
 -- name: TombstoneChatMessage :exec
-UPDATE chat_messages SET body = '', deleted_at = @now::timestamptz, deleted_by = @by::uuid
+UPDATE chat_messages SET body = '', file_id = NULL, deleted_at = @now::timestamptz, deleted_by = @by::uuid
 WHERE id = @id AND org_id = @org_id AND deleted_at IS NULL;
 
 -- DMs (M8-T02a).

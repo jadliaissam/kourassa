@@ -313,9 +313,11 @@ func (q *Queries) ChatMessageChannel(ctx context.Context, arg ChatMessageChannel
 }
 
 const chatMessagesAfter = `-- name: ChatMessagesAfter :many
-SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by
+SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
+       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
 FROM chat_messages m
 LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
+LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
 WHERE m.channel_id = $1 AND m.org_id = $2 AND m.id > $3::uuid
 ORDER BY m.id
 LIMIT $4
@@ -338,9 +340,14 @@ type ChatMessagesAfterRow struct {
 	CreatedAt  time.Time
 	DeletedAt  *time.Time
 	DeletedBy  *uuid.UUID
+	FileID     *uuid.UUID
+	FileName   *string
+	FileMime   *string
+	FileSize   *int64
 }
 
 // A channel's page after a message (oldest first).
+// The attachment (M8-T03a): null when none or released.
 func (q *Queries) ChatMessagesAfter(ctx context.Context, arg ChatMessagesAfterParams) ([]ChatMessagesAfterRow, error) {
 	rows, err := q.db.Query(ctx, chatMessagesAfter,
 		arg.ChannelID,
@@ -365,6 +372,10 @@ func (q *Queries) ChatMessagesAfter(ctx context.Context, arg ChatMessagesAfterPa
 			&i.CreatedAt,
 			&i.DeletedAt,
 			&i.DeletedBy,
+			&i.FileID,
+			&i.FileName,
+			&i.FileMime,
+			&i.FileSize,
 		); err != nil {
 			return nil, err
 		}
@@ -377,9 +388,11 @@ func (q *Queries) ChatMessagesAfter(ctx context.Context, arg ChatMessagesAfterPa
 }
 
 const chatMessagesBefore = `-- name: ChatMessagesBefore :many
-SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by
+SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
+       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
 FROM chat_messages m
 LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
+LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
 WHERE m.channel_id = $1 AND m.org_id = $2
   AND m.id < coalesce($3::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)
 ORDER BY m.id DESC
@@ -403,10 +416,15 @@ type ChatMessagesBeforeRow struct {
 	CreatedAt  time.Time
 	DeletedAt  *time.Time
 	DeletedBy  *uuid.UUID
+	FileID     *uuid.UUID
+	FileName   *string
+	FileMime   *string
+	FileSize   *int64
 }
 
 // A channel's page before a message, newest first (the newest page when
 // before is null; the bound keeps it an index range).
+// The attachment (M8-T03a): null when none or released.
 func (q *Queries) ChatMessagesBefore(ctx context.Context, arg ChatMessagesBeforeParams) ([]ChatMessagesBeforeRow, error) {
 	rows, err := q.db.Query(ctx, chatMessagesBefore,
 		arg.ChannelID,
@@ -431,6 +449,10 @@ func (q *Queries) ChatMessagesBefore(ctx context.Context, arg ChatMessagesBefore
 			&i.CreatedAt,
 			&i.DeletedAt,
 			&i.DeletedBy,
+			&i.FileID,
+			&i.FileName,
+			&i.FileMime,
+			&i.FileSize,
 		); err != nil {
 			return nil, err
 		}
@@ -553,9 +575,11 @@ func (q *Queries) EnsureClassChannel(ctx context.Context, arg EnsureClassChannel
 }
 
 const getChatMessage = `-- name: GetChatMessage :one
-SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by
+SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
+       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
 FROM chat_messages m
 LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
+LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
 WHERE m.id = $1 AND m.org_id = $2
 `
 
@@ -574,9 +598,15 @@ type GetChatMessageRow struct {
 	CreatedAt  time.Time
 	DeletedAt  *time.Time
 	DeletedBy  *uuid.UUID
+	FileID     *uuid.UUID
+	FileName   *string
+	FileMime   *string
+	FileSize   *int64
 }
 
-// One message as the channel shows it (a null sender: a deleted account).
+// One message as the channel shows it (a null sender: a deleted account;
+// its file, M8-T03a).
+// The attachment (M8-T03a): null when none or released.
 func (q *Queries) GetChatMessage(ctx context.Context, arg GetChatMessageParams) (GetChatMessageRow, error) {
 	row := q.db.QueryRow(ctx, getChatMessage, arg.ID, arg.OrgID)
 	var i GetChatMessageRow
@@ -590,13 +620,17 @@ func (q *Queries) GetChatMessage(ctx context.Context, arg GetChatMessageParams) 
 		&i.CreatedAt,
 		&i.DeletedAt,
 		&i.DeletedBy,
+		&i.FileID,
+		&i.FileName,
+		&i.FileMime,
+		&i.FileSize,
 	)
 	return i, err
 }
 
 const insertChatMessage = `-- name: InsertChatMessage :one
-INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body, file_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (sender_id, client_id) DO NOTHING
 RETURNING created_at
 `
@@ -609,10 +643,13 @@ type InsertChatMessageParams struct {
 	SenderID  *uuid.UUID
 	ClientID  string
 	Body      string
+	FileID    *uuid.UUID
 }
 
 // A new message (after ChatWriteTarget's lock; see there); no row when
-// (sender_id, client_id) exists.
+// (sender_id, client_id) exists. file_id (M8-T03a) is checked by the
+// caller and taken by TakeChatFile after this insert; another message's
+// file is refused by chat_messages_file_key (23505).
 func (q *Queries) InsertChatMessage(ctx context.Context, arg InsertChatMessageParams) (time.Time, error) {
 	row := q.db.QueryRow(ctx, insertChatMessage,
 		arg.ID,
@@ -622,6 +659,7 @@ func (q *Queries) InsertChatMessage(ctx context.Context, arg InsertChatMessagePa
 		arg.SenderID,
 		arg.ClientID,
 		arg.Body,
+		arg.FileID,
 	)
 	var created_at time.Time
 	err := row.Scan(&created_at)
@@ -749,8 +787,46 @@ func (q *Queries) ShareChatClass(ctx context.Context, arg ShareChatClassParams) 
 	return err
 }
 
+const takeChatFile = `-- name: TakeChatFile :one
+UPDATE files SET uploaded_at = now(), ref_count = ref_count + 1
+WHERE id = $1 AND org_id = $2 AND owner_id = $3 AND purpose = 'chat_attachment' AND uploaded_at IS NULL
+RETURNING id, name, mime, size
+`
+
+type TakeChatFileParams struct {
+	ID      uuid.UUID
+	OrgID   *uuid.UUID
+	OwnerID uuid.UUID
+}
+
+type TakeChatFileRow struct {
+	ID   uuid.UUID
+	Name string
+	Mime string
+	Size int64
+}
+
+// A sent message's file (M8-T03a), after its insert: the sender's own
+// chat_attachment in the org, never sent before, marked uploaded (the
+// caller checked it in the bucket) and referenced once. A chat
+// attachment's uploaded_at is set here only, so it says the file was sent
+// once: a file is sent at most once, even after its message is deleted.
+// No row: not such a file (any more). The release is the table's trigger
+// (00093): a tombstone or a deleted message gives the reference back.
+func (q *Queries) TakeChatFile(ctx context.Context, arg TakeChatFileParams) (TakeChatFileRow, error) {
+	row := q.db.QueryRow(ctx, takeChatFile, arg.ID, arg.OrgID, arg.OwnerID)
+	var i TakeChatFileRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Mime,
+		&i.Size,
+	)
+	return i, err
+}
+
 const tombstoneChatMessage = `-- name: TombstoneChatMessage :exec
-UPDATE chat_messages SET body = '', deleted_at = $1::timestamptz, deleted_by = $2::uuid
+UPDATE chat_messages SET body = '', file_id = NULL, deleted_at = $1::timestamptz, deleted_by = $2::uuid
 WHERE id = $3 AND org_id = $4 AND deleted_at IS NULL
 `
 
@@ -761,7 +837,8 @@ type TombstoneChatMessageParams struct {
 	OrgID uuid.UUID
 }
 
-// The tombstone: the text goes, who and when stay.
+// The tombstone: the text and the file go (the trigger of 00093 releases
+// the file's reference), who and when stay.
 func (q *Queries) TombstoneChatMessage(ctx context.Context, arg TombstoneChatMessageParams) error {
 	_, err := q.db.Exec(ctx, tombstoneChatMessage,
 		arg.Now,

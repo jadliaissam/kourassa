@@ -16,7 +16,9 @@ SELECT * FROM files WHERE id = @id;
 SELECT * FROM files WHERE id = @id AND org_id = @org_id;
 
 -- MarkFileUploaded records that the object was found in the bucket with the
--- signed size and type (the first time only).
+-- signed size and type (the first time only). Never for a chat_attachment:
+-- there uploaded_at means "sent" and only TakeChatFile (chat.sql) sets it
+-- (M8-T03a).
 -- name: MarkFileUploaded :exec
 UPDATE files SET uploaded_at = coalesce(uploaded_at, now())
 WHERE id = @id AND org_id = @org_id;
@@ -68,3 +70,10 @@ SELECT d.id::uuid AS id, d.org_id::uuid AS org_id FROM app_unreferenced_org_file
 
 -- name: DeleteUnreferencedFile :one
 SELECT coalesce(app_delete_unreferenced_file(@id::uuid, @org_id::uuid, @before::timestamptz), '')::text AS object_key;
+
+-- A chat attachment's channel (M8-T03a): the live message that carries
+-- it (one at most: chat_messages_file_key). The download then checks the
+-- caller's read of that channel (ChatChannel). No row: not attached, or
+-- its message deleted.
+-- name: ChatFileChannel :one
+SELECT channel_id FROM chat_messages WHERE file_id = @file_id AND org_id = @org_id AND deleted_at IS NULL;
