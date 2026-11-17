@@ -205,9 +205,9 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M7-T07 | Absence threshold alerts | done 2026-11-16 (T07a, T07b; local, rule 11) |
 | M7-T07a | Absence alerts: server (limit, count, alerts, notifications) | done 2026-11-16 (deployed 2026-11-17, PR #110) |
 | M7-T07b | Absence alerts: the screens + e2e | done 2026-11-16 (deployed 2026-11-17, PR #110) |
-| M7-T08 ★ | Release `v1.4` | done 2026-11-16 (T08a, T08b); deployed 2026-11-17 (PR #110 `ca22478`, e2e fixes PR #111 `36ee201`, post-deploy e2e green); tag waits for the owner's production checks (`docs/releases/v1.4.md`) |
+| M7-T08 ★ | Release `v1.4` | done 2026-11-16 (T08a, T08b); deployed 2026-11-17 (PR #110 `ca22478`, e2e fixes PR #111 `36ee201`, post-deploy e2e green); tag `v1.4` set 2026-11-17 on `36ee201` (owner) |
 | M7-T08a | Data rights for M7 (export, deletion, purge) | done 2026-11-16, deployed 2026-11-17 (PR #110) |
-| M7-T08b ★ | Journey, Lighthouse, fan-out check, release note, tag `v1.4` | done 2026-11-16, deployed 2026-11-17 (PR #110, #111) except the tag (waits for the owner's production checks) |
+| M7-T08b ★ | Journey, Lighthouse, fan-out check, release note, tag `v1.4` | done 2026-11-16, deployed 2026-11-17 (PR #110, #111); tag `v1.4` set 2026-11-17 |
 ## M4–M13 (post-pilot)
 M8–M13 not started (M4, M5, M7 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
 
@@ -217,7 +217,7 @@ M8–M13 not started (M4, M5, M7 above). Coarse task lists in ROADMAP.md section
 |---|---|
 | M5 Open answers + rubrics (`v1.2`) | done, deployed 2026-11-15 (PR #107); tag `v1.2` waits for the owner's production checks |
 | M6 Teaching assistants | dropped |
-| M7 Notifications, calendar, alerts (`v1.4`) | done 2026-11-16 (plan `docs/plans/M7.md`; T03, T04 dropped); tag `v1.4` waits for the owner's production checks |
+| M7 Notifications, calendar, alerts (`v1.4`) | done 2026-11-16, deployed 2026-11-17 (plan `docs/plans/M7.md`; T03, T04 dropped); tag `v1.4` set 2026-11-17 |
 | M8 Class chat (`v1.5`) | todo (T01–T06) |
 | M9 AI assist, BYOK (`v1.6`) | todo (T01–T08) |
 | M10 Assessment depth + sharing (`v1.7`) | todo (T01–T08) |
