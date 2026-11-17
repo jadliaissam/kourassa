@@ -19,9 +19,12 @@ test('the admin creates (or reopens) an org, edits it, archives and restores it'
     await page.getByTestId('org-create-name').fill('E2E Org')
     await page.getByTestId('org-create-slug').fill(SLUG)
     await page.getByTestId('org-create-submit').click()
-  } else {
-    await page.goto(`/admin/orgs/${id}`)
+    // A creation returns to the list (the post-action navigation rule, M0-T11).
+    await expect(page.getByTestId('orgs-header')).toBeVisible()
   }
+  const orgId = id ?? (await findOrgId(page, SLUG))
+  expect(orgId).not.toBeNull()
+  await page.goto(`/admin/orgs/${orgId}`)
   await expect(page.getByTestId('org-form')).toBeVisible()
 
   // A previous run may have stopped while it was archived.
