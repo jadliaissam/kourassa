@@ -1123,7 +1123,7 @@ M7-T01 notification center (bell, unread, preferences) · M7-T02 announcements p
 Notifications reach users through the in-app bell and email only (no PWA, no web push). Detailed plan and decisions: `docs/plans/M7.md` (2026-11-15).
 
 ### M8 — Class chat (`v1.5`)
-M8-T01 group channel + messages over WS (client_id dedupe) · M8-T02 professor↔student DMs · M8-T03 attachments via R2 · M8-T04 moderation: delete with tombstone, mute, report, chat off per class · M8-T05 unread counts, typing, presence (ephemeral) · M8-T06 ★ release
+M8-T01 group channel + messages over WS (client_id dedupe) ✅ (local) · M8-T02 professor↔student DMs · M8-T03 attachments via R2 · M8-T04 moderation: delete with tombstone, mute, report, chat off per class · M8-T05 unread counts, typing, presence (ephemeral) · M8-T06 ★ release
 Detailed plan and decisions: `docs/plans/M8.md` (2026-11-17): one class channel and one DM per student, both switched off by default; ids-only events, bodies fetched over REST; no chat emails.
 
 ### M9 — AI assist, BYOK (`v1.6`)
