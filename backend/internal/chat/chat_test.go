@@ -274,7 +274,7 @@ func TestChatSettings(t *testing.T) {
 
 	ch := f.turn(t, class, true)
 	f.turn(t, class, true) // no change
-	if n := f.count(t, `SELECT count(*) FROM audit_log WHERE action = 'class.chat_settings_changed' AND target_id = $1 AND meta = '{"class_enabled": true}'`, class); n != 1 {
+	if n := f.count(t, `SELECT count(*) FROM audit_log WHERE action = 'class.chat_settings_changed' AND target_id = $1 AND meta = '{"class_enabled": true, "dm_enabled": false}'`, class); n != 1 {
 		t.Errorf("audits on: %d", n)
 	}
 	if n := f.events(t, class, chat.EventSettings); n != 1 {

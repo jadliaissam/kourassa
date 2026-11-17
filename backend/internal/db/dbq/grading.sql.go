@@ -29,7 +29,7 @@ func (q *Queries) AssignmentHasSubmissions(ctx context.Context, arg AssignmentHa
 }
 
 const autoReleaseClass = `-- name: AutoReleaseClass :one
-SELECT id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled FROM classes WHERE id = $1 AND org_id = $2 AND grade_release = 'auto' AND archived_at IS NULL FOR UPDATE
+SELECT id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled FROM classes WHERE id = $1 AND org_id = $2 AND grade_release = 'auto' AND archived_at IS NULL FOR UPDATE
 `
 
 type AutoReleaseClassParams struct {
@@ -70,6 +70,7 @@ func (q *Queries) AutoReleaseClass(ctx context.Context, arg AutoReleaseClassPara
 		&i.EmailJoinDecisions,
 		&i.AbsenceLimit,
 		&i.ChatClassEnabled,
+		&i.ChatDmEnabled,
 	)
 	return i, err
 }
@@ -1228,7 +1229,7 @@ func (q *Queries) MyAssignmentFeedback(ctx context.Context, arg MyAssignmentFeed
 }
 
 const myGradesClass = `-- name: MyGradesClass :one
-SELECT c.id, c.org_id, c.course_id, c.semester_id, c.owner_id, c.title, c.join_code, c.join_enabled, c.join_auto_approve, c.projector_show_names, c.default_session_minutes, c.default_late_after_minutes, c.qr_step_seconds, c.grade_release, c.grading_config, c.archived_at, c.purge_at, c.created_at, c.updated_at, c.purge_notice_at, c.email_announcements, c.email_grades, c.email_absence, c.email_activity, c.email_join_decisions, c.absence_limit, c.chat_class_enabled, m.id AS member_id
+SELECT c.id, c.org_id, c.course_id, c.semester_id, c.owner_id, c.title, c.join_code, c.join_enabled, c.join_auto_approve, c.projector_show_names, c.default_session_minutes, c.default_late_after_minutes, c.qr_step_seconds, c.grade_release, c.grading_config, c.archived_at, c.purge_at, c.created_at, c.updated_at, c.purge_notice_at, c.email_announcements, c.email_grades, c.email_absence, c.email_activity, c.email_join_decisions, c.absence_limit, c.chat_class_enabled, c.chat_dm_enabled, m.id AS member_id
 FROM class_members m
 JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
 WHERE m.class_id = $1 AND m.org_id = $2 AND m.account_id = $3 AND m.status = 'active'
@@ -1278,6 +1279,7 @@ func (q *Queries) MyGradesClass(ctx context.Context, arg MyGradesClassParams) (M
 		&i.Class.EmailJoinDecisions,
 		&i.Class.AbsenceLimit,
 		&i.Class.ChatClassEnabled,
+		&i.Class.ChatDmEnabled,
 		&i.MemberID,
 	)
 	return i, err
@@ -1426,7 +1428,7 @@ func (q *Queries) ReorderGradeCategories(ctx context.Context, arg ReorderGradeCa
 const setClassGrading = `-- name: SetClassGrading :one
 UPDATE classes SET grade_release = $1, grading_config = $2, updated_at = now()
 WHERE id = $3 AND org_id = $4 AND owner_id = $5
-RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled
+RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled
 `
 
 type SetClassGradingParams struct {
@@ -1475,6 +1477,7 @@ func (q *Queries) SetClassGrading(ctx context.Context, arg SetClassGradingParams
 		&i.EmailJoinDecisions,
 		&i.AbsenceLimit,
 		&i.ChatClassEnabled,
+		&i.ChatDmEnabled,
 	)
 	return i, err
 }

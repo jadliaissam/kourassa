@@ -109,6 +109,9 @@ type View struct {
 	// ChatClassEnabled: the class channel's switch (M8-T01a); set by PUT
 	// /app/classes/{id}/chat-settings only (internal/chat).
 	ChatClassEnabled bool `json:"chat_class_enabled"`
+	// ChatDMEnabled: the DMs' switch (M8-T02a); set by PUT
+	// /app/classes/{id}/chat-settings only (internal/chat).
+	ChatDMEnabled bool `json:"chat_dm_enabled"`
 }
 
 func settingsOf(c dbq.Class) Settings {
@@ -117,7 +120,7 @@ func settingsOf(c dbq.Class) Settings {
 }
 
 func view(c dbq.Class, course, semester string) View {
-	return View{c.ID, settingsOf(c), course, semester, c.JoinCode, c.ArchivedAt, c.PurgeAt, c.CreatedAt, c.UpdatedAt, emailOf(c), c.AbsenceLimit, c.ChatClassEnabled}
+	return View{c.ID, settingsOf(c), course, semester, c.JoinCode, c.ArchivedAt, c.PurgeAt, c.CreatedAt, c.UpdatedAt, emailOf(c), c.AbsenceLimit, c.ChatClassEnabled, c.ChatDmEnabled}
 }
 
 // Defaults are the settings a new class starts with (ROADMAP 2.6).

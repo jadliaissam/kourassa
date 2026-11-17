@@ -1,9 +1,11 @@
-// Package chat serves a class's chat (M8-T01a): the owner's switch, the
+// Package chat serves a class's chat (M8-T01a): the owner's switches, the
 // class channel's messages for the owner and the class's active students,
+// the DMs between the owner and each active student (M8-T02a, dm.go),
 // sending over REST or the socket (one service function, send.go), and a
 // sender's delete of their own message (a tombstone). Delivery is the
-// stored events chat.message and chat.deleted on the class's topic, ids
-// only; clients read the messages over REST. Spec: docs/specs/chat.md.
+// stored events chat.message and chat.deleted, ids only, on the class's
+// topic for the class channel and on the two participants' user: topics
+// for a DM; clients read the messages over REST. Spec: docs/specs/chat.md.
 package chat
 
 import (
@@ -31,8 +33,11 @@ import (
 const (
 	// PageSize is a page's default and maximum.
 	PageSize = 50
-	// KindClass is the class channel's kind (KindDM comes with M8-T02).
+	// KindClass is the class channel's kind.
 	KindClass = "class"
+	// KindDM is a DM channel's kind (M8-T02a): one student member and the
+	// class's owner.
+	KindDM = "dm"
 	// SendWindow is the send limit's window (Config.SendRate per window).
 	SendWindow = 10 * time.Second
 	// DefaultSendRate is the send limit without a configuration.
@@ -44,7 +49,7 @@ const (
 const (
 	EventMessage  = "chat.message"  // {channel, id}
 	EventDeleted  = "chat.deleted"  // {channel, id}
-	EventSettings = "chat.settings" // {class}: the switch changed
+	EventSettings = "chat.settings" // {class}: a switch changed
 )
 
 // Config tunes the service.
@@ -75,6 +80,8 @@ func New(pool *pgxpool.Pool, cfg Config) *Service {
 func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PUT /app/classes/{id}/chat-settings", authz.Professor, s.run(authz.Update, s.setSettings))
 	reg.Handle("GET /app/classes/{id}/chat", authz.Academic, s.run(authz.Read, s.channels))
+	reg.Handle("POST /app/classes/{id}/chat/dms", authz.Academic, s.run(authz.Create, s.openDM))
+	reg.Handle("GET /app/classes/{id}/chat/dms", authz.Professor, s.run(authz.Read, s.listDMs))
 	reg.Handle("GET /app/chat/channels/{id}/messages", authz.Academic, s.run(authz.Read, s.messages))
 	reg.Handle("POST /app/chat/channels/{id}/messages", authz.Academic, s.post)
 	reg.Handle("DELETE /app/chat/messages/{id}", authz.Academic, s.run(authz.Delete, s.delete))
@@ -120,18 +127,24 @@ func readOnly(classArchived, orgArchived *time.Time, ownerStatus string) string 
 	return classes.ReadOnlyReason(dbq.Class{ArchivedAt: classArchived}, dbq.Org{ArchivedAt: orgArchived}, ownerStatus)
 }
 
-// emit writes a chat event, last in the transaction, on the topics of a
-// channel of that kind: a class channel's on its class's topic. A DM's go
-// to its two participants' user: topics (M8-T02), never the class's: until
-// then a DM event is an error.
-func emit(ctx context.Context, q *dbq.Queries, kind string, class uuid.UUID, typ string, payload any) error {
-	if kind != KindClass {
-		return fmt.Errorf("chat: no topic for a %q channel's %s", kind, typ)
+// emit writes a chat event, last in the transaction, on the topics of the
+// write's channel: a class channel's on its class's topic; a DM's on its
+// two participants' user: topics (the class's owner and the member's
+// account), never the class's, so a DM never shows to a classmate.
+func emit(ctx context.Context, q *dbq.Queries, ch dbq.ChatWriteTargetRow, typ string, payload any) error {
+	var topics []string
+	switch {
+	case ch.Kind == KindClass:
+		topics = []string{classes.ClassTopic(ch.ClassID)}
+	case ch.Kind == KindDM && ch.DmAccountID != nil:
+		topics = []string{realtime.UserTopic(ch.OwnerID), realtime.UserTopic(*ch.DmAccountID)}
+	default:
+		return fmt.Errorf("chat: no topic for a %q channel's %s", ch.Kind, typ)
 	}
-	return realtime.EmitEach(ctx, q, []string{classes.ClassTopic(class)}, typ, payload)
+	return realtime.EmitEach(ctx, q, topics, typ, payload)
 }
 
-// emitSettings tells the class's topic that its switch changed.
+// emitSettings tells the class's topic that a switch changed.
 func emitSettings(ctx context.Context, q *dbq.Queries, class uuid.UUID) error {
 	return realtime.EmitEach(ctx, q, []string{classes.ClassTopic(class)}, EventSettings, map[string]uuid.UUID{"class": class})
 }
@@ -140,8 +153,10 @@ func emitSettings(ctx context.Context, q *dbq.Queries, class uuid.UUID) error {
 type Channel struct {
 	ID   uuid.UUID `json:"id"`
 	Kind string    `json:"kind"`
-	// Enabled: the class's switch for a class channel.
+	// Enabled: the class's switch of the channel's kind.
 	Enabled bool `json:"enabled"`
+	// MemberID: a DM's student member (absent for a class channel).
+	MemberID *uuid.UUID `json:"member_id,omitempty"`
 	// CanSend: the caller may post now (on, not read-only, not an
 	// impersonation).
 	CanSend bool `json:"can_send"`
@@ -150,6 +165,9 @@ type Channel struct {
 // Chat is a class's chat as the caller sees it.
 type Chat struct {
 	ClassEnabled bool `json:"class_enabled"`
+	// DMEnabled: the DM switch (M8-T02a). While on, a student may open
+	// their DM with the professor (POST /app/classes/{id}/chat/dms).
+	DMEnabled bool `json:"dm_enabled"`
 	// ReadOnly is why the class refuses messages ("" when it does not):
 	// class_archived, org_archived, owner_inactive.
 	ReadOnly string    `json:"read_only"`
@@ -157,12 +175,18 @@ type Chat struct {
 }
 
 func chatOf(a auth.Actor, x dbq.ChatClassRow) Chat {
-	out := Chat{ClassEnabled: x.ChatClassEnabled, ReadOnly: readOnly(x.ClassArchivedAt, x.OrgArchivedAt, x.OwnerStatus), Channels: []Channel{}}
+	out := Chat{ClassEnabled: x.ChatClassEnabled, DMEnabled: x.ChatDmEnabled, ReadOnly: readOnly(x.ClassArchivedAt, x.OrgArchivedAt, x.OwnerStatus), Channels: []Channel{}}
 	// The owner sees the class channel on or off (its history stays); a
 	// student only when it is on.
 	if x.ChannelID != nil && (x.IsOwner || x.ChatClassEnabled) {
 		out.Channels = append(out.Channels, Channel{ID: *x.ChannelID, Kind: KindClass, Enabled: x.ChatClassEnabled,
 			CanSend: x.ChatClassEnabled && out.ReadOnly == "" && !a.Impersonating()})
+	}
+	// A student's own DM, once made, while the DM switch is on. The
+	// owner's DMs are in their own list (GET .../chat/dms).
+	if x.DmChannelID != nil && !x.IsOwner && x.ChatDmEnabled {
+		out.Channels = append(out.Channels, Channel{ID: *x.DmChannelID, Kind: KindDM, Enabled: true, MemberID: x.MemberID,
+			CanSend: out.ReadOnly == "" && !a.Impersonating()})
 	}
 	return out
 }
@@ -187,21 +211,25 @@ func (s *Service) channels(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	return httpx.JSON(w, http.StatusOK, map[string]Chat{"chat": chatOf(a, x)})
 }
 
-// setSettings answers PUT /app/classes/{id}/chat-settings {class_enabled}:
-// {chat}. The owner only (another's class 404), refused on a read-only class
-// (409 class_read_only) and under impersonation (403). Turning it on makes
-// the class channel the first time. A change is audited
-// class.chat_settings_changed and told on the class's topic
-// (chat.settings); a save that changes nothing writes nothing.
+// setSettings answers PUT /app/classes/{id}/chat-settings
+// {class_enabled?, dm_enabled?}: {chat}. Each switch is optional (an absent
+// one is kept) but one is required (400 invalid_settings). The owner only
+// (another's class 404), refused on a read-only class (409
+// class_read_only) and under impersonation (403). Turning the class switch
+// on makes the class channel the first time (the DM switch makes nothing:
+// a DM is made on first use). A change is audited
+// class.chat_settings_changed with both switches and told on the class's
+// topic (chat.settings); a save that changes nothing writes nothing.
 func (s *Service) setSettings(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	var in struct {
 		ClassEnabled *bool `json:"class_enabled"`
+		DMEnabled    *bool `json:"dm_enabled"`
 	}
 	if err := httpx.DecodeJSON(w, r, &in); err != nil {
 		return err
 	}
-	if in.ClassEnabled == nil {
-		return httpx.BadRequest("invalid_settings", "class_enabled (true or false) is required")
+	if in.ClassEnabled == nil && in.DMEnabled == nil {
+		return httpx.BadRequest("invalid_settings", "class_enabled or dm_enabled (true or false) is required")
 	}
 	id, err := pathID(r)
 	if err != nil {
@@ -212,18 +240,24 @@ func (s *Service) setSettings(w http.ResponseWriter, r *http.Request, a auth.Act
 	if err != nil {
 		return err
 	}
-	on := *in.ClassEnabled
-	if on {
+	classOn, dmOn := c.ChatClassEnabled, c.ChatDmEnabled
+	if in.ClassEnabled != nil {
+		classOn = *in.ClassEnabled
+	}
+	if in.DMEnabled != nil {
+		dmOn = *in.DMEnabled
+	}
+	if classOn {
 		if err := q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: db.NewID(), OrgID: c.OrgID, ClassID: c.ID}); err != nil {
 			return err
 		}
 	}
-	changed := on != c.ChatClassEnabled
+	changed := classOn != c.ChatClassEnabled || dmOn != c.ChatDmEnabled
 	if changed {
-		if err := q.SetClassChat(ctx, dbq.SetClassChatParams{Enabled: on, ID: c.ID, OrgID: c.OrgID, OwnerID: a.AccountID}); err != nil {
+		if err := q.SetClassChat(ctx, dbq.SetClassChatParams{ClassEnabled: classOn, DmEnabled: dmOn, ID: c.ID, OrgID: c.OrgID, OwnerID: a.AccountID}); err != nil {
 			return err
 		}
-		if err := audit.Org(ctx, q, a, c.OrgID, "class.chat_settings_changed", "class", c.ID, map[string]any{"class_enabled": on}); err != nil {
+		if err := audit.Org(ctx, q, a, c.OrgID, "class.chat_settings_changed", "class", c.ID, map[string]any{"class_enabled": classOn, "dm_enabled": dmOn}); err != nil {
 			return err
 		}
 	}
@@ -232,7 +266,7 @@ func (s *Service) setSettings(w http.ResponseWriter, r *http.Request, a auth.Act
 		return err
 	}
 	if changed {
-		// Last: the students' open pages show or hide the channel.
+		// Last: the students' open pages show or hide the channels.
 		if err := emitSettings(r.Context(), q, c.ID); err != nil {
 			return err
 		}
@@ -240,19 +274,16 @@ func (s *Service) setSettings(w http.ResponseWriter, r *http.Request, a auth.Act
 	return httpx.JSON(w, http.StatusOK, map[string]Chat{"chat": chatOf(a, x)})
 }
 
-// access loads channel id for the caller: the class's owner or an active
-// student (404 otherwise, and for a DM channel until M8-T02). A student is
-// refused a channel whose switch is off (403 chat_disabled); the owner
-// keeps reading it.
+// access loads channel id for the caller (404 otherwise): a class
+// channel's owner or active student; a DM's class owner or its own member,
+// while that member is active. A student is refused a channel whose
+// switch is off (403 chat_disabled); the owner keeps reading it.
 func access(r *http.Request, q *dbq.Queries, a auth.Actor, id uuid.UUID) (dbq.ChatChannelRow, error) {
 	ch, err := q.ChatChannel(r.Context(), dbq.ChatChannelParams{ID: id, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
 	if err != nil {
 		return ch, noRows(err)
 	}
-	if ch.Kind != KindClass {
-		return ch, httpx.NotFound("not_found")
-	}
-	if !ch.IsOwner && !ch.ChatClassEnabled {
+	if !ch.IsOwner && !ch.Enabled {
 		return ch, errDisabled()
 	}
 	return ch, nil
@@ -405,7 +436,7 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	if err != nil {
 		return err
 	}
-	if !ch.IsOwner && !ch.ChatClassEnabled {
+	if !ch.IsOwner && !ch.Enabled {
 		return errDisabled()
 	}
 	m, err := q.LockChatMessage(ctx, dbq.LockChatMessageParams{ID: id, OrgID: a.ActiveOrgID})
@@ -422,7 +453,7 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		if err := q.TombstoneChatMessage(ctx, dbq.TombstoneChatMessageParams{ID: m.ID, OrgID: a.ActiveOrgID, Now: s.now(), By: a.AccountID}); err != nil {
 			return err
 		}
-		if err := emit(ctx, q, ch.Kind, ch.ClassID, EventDeleted, map[string]uuid.UUID{"channel": ch.ID, "id": m.ID}); err != nil {
+		if err := emit(ctx, q, ch, EventDeleted, map[string]uuid.UUID{"channel": ch.ID, "id": m.ID}); err != nil {
 			return err
 		}
 	}

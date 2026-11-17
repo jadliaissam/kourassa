@@ -149,32 +149,6 @@ func TestChatAfterSkipsNothing(t *testing.T) {
 	}
 }
 
-// TestChatDMChannelRefused: a DM channel (M8-T02) is 404 on every route
-// and tells nothing on the class topic.
-func TestChatDMChannelRefused(t *testing.T) {
-	f := newFixture(t)
-	c := f.cohort(t)
-	var member uuid.UUID
-	if err := f.owner.QueryRow(t.Context(), `SELECT id FROM class_members WHERE class_id = $1 AND account_id = $2`, c.class, c.amal).Scan(&member); err != nil {
-		t.Fatal(err)
-	}
-	dm, msg := db.NewID(), db.NewID()
-	f.exec(t, `INSERT INTO chat_channels (id, org_id, class_id, kind, member_id) VALUES ($1, $2, $3, 'dm', $4)`, dm, f.w.A.Org.ID, c.class, member)
-	f.exec(t, `INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body) VALUES ($1, $2, $3, $4, $5, 'dm-1', 'Privé')`,
-		msg, f.w.A.Org.ID, c.class, dm, f.w.A.Professor.ID)
-	for who, ck := range map[string]*http.Cookie{"student": c.amalC, "professor": f.w.ProfA} {
-		want(t, who+" reads", f.do("GET", msgsPath(dm), "", ck), http.StatusNotFound, "not_found")
-		want(t, who+" sends", f.post(dm, "dm-x", "x", ck), http.StatusNotFound, "not_found")
-	}
-	want(t, "professor deletes", f.do("DELETE", "/app/chat/messages/"+msg.String(), "", f.w.ProfA), http.StatusNotFound, "not_found")
-	if n := f.count(t, `SELECT count(*) FROM events WHERE topic LIKE 'class:%' AND type LIKE 'chat.%' AND type <> 'chat.settings'`); n != 0 {
-		t.Errorf("class events: %d", n)
-	}
-	if n := f.count(t, `SELECT count(*) FROM chat_messages WHERE channel_id = $1 AND deleted_at IS NULL`, dm); n != 1 {
-		t.Error("the DM message changed")
-	}
-}
-
 // TestChatDeletedAccount: a message whose sender's account is gone reads
 // as a tombstone without a sender (deleted.by "account").
 func TestChatDeletedAccount(t *testing.T) {

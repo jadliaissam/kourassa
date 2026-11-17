@@ -349,6 +349,7 @@ type Class struct {
 	EmailJoinDecisions      bool
 	AbsenceLimit            *int16
 	ChatClassEnabled        bool
+	ChatDmEnabled           bool
 }
 
 type ClassGroup struct {

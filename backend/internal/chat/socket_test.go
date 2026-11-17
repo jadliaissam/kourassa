@@ -133,54 +133,7 @@ func ackCode(m wsMsg) string {
 func TestChatSocket(t *testing.T) {
 	f := newFixture(t)
 	w := f.w
-	hub := realtime.New(f.api, f.authn, classes.Topics(f.api), realtime.Options{})
-	f.svc.Socket(hub)
-	mux := http.NewServeMux()
-	reg := authz.NewRegistry(mux, f.authn)
-	f.svc.Routes(reg)
-	classes.New(f.api).Routes(reg)
-	reg.Handle("GET /app/ws", authz.Self, hub.Serve)
-	srv := httptest.NewServer(mux)
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		hub.Listen(ctx, func(ctx context.Context) (*pgx.Conn, error) {
-			return pgx.ConnectConfig(ctx, f.api.Config().ConnConfig.Copy())
-		})
-		close(done)
-	}()
-	t.Cleanup(func() {
-		cancel()
-		<-done
-		sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer scancel()
-		hub.Shutdown(sctx)
-		srv.Close()
-	})
-	do := func(method, path, body string, c *http.Cookie) int {
-		r := httptest.NewRequest(method, path, strings.NewReader(body))
-		if body != "" {
-			r.Header.Set("Content-Type", "application/json")
-		}
-		r.AddCookie(c)
-		rec := httptest.NewRecorder()
-		mux.ServeHTTP(rec, r)
-		return rec.Code
-	}
-	dial := func(c *http.Cookie) *client {
-		t.Helper()
-		dctx, dcancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer dcancel()
-		ws, _, err := websocket.Dial(dctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/app/ws?v=1",
-			&websocket.DialOptions{HTTPHeader: http.Header{"Cookie": {c.String()}}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = ws.CloseNow() })
-		cl := newClient(ws)
-		next(t, cl, "subscribed")
-		return cl
-	}
+	dial, do := f.sockets(t)
 
 	c := f.cohort(t)
 	topic := classes.ClassTopic(c.class)
@@ -285,4 +238,59 @@ func memberOf(t *testing.T, f fixture, class, account uuid.UUID) uuid.UUID {
 		t.Fatal(err)
 	}
 	return id
+}
+
+// sockets serves the chat routes and the hub on a test server: dial opens
+// an account's socket (subscribed), do sends a REST request (its status).
+func (f fixture) sockets(t *testing.T) (dial func(*http.Cookie) *client, do func(method, path, body string, c *http.Cookie) int) {
+	t.Helper()
+	hub := realtime.New(f.api, f.authn, classes.Topics(f.api), realtime.Options{})
+	f.svc.Socket(hub)
+	mux := http.NewServeMux()
+	reg := authz.NewRegistry(mux, f.authn)
+	f.svc.Routes(reg)
+	classes.New(f.api).Routes(reg)
+	reg.Handle("GET /app/ws", authz.Self, hub.Serve)
+	srv := httptest.NewServer(mux)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		hub.Listen(ctx, func(ctx context.Context) (*pgx.Conn, error) {
+			return pgx.ConnectConfig(ctx, f.api.Config().ConnConfig.Copy())
+		})
+		close(done)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+		sctx, scancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer scancel()
+		hub.Shutdown(sctx)
+		srv.Close()
+	})
+	do = func(method, path, body string, c *http.Cookie) int {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		if body != "" {
+			r.Header.Set("Content-Type", "application/json")
+		}
+		r.AddCookie(c)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, r)
+		return rec.Code
+	}
+	dial = func(c *http.Cookie) *client {
+		t.Helper()
+		dctx, dcancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer dcancel()
+		ws, _, err := websocket.Dial(dctx, "ws"+strings.TrimPrefix(srv.URL, "http")+"/app/ws?v=1",
+			&websocket.DialOptions{HTTPHeader: http.Header{"Cookie": {c.String()}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ws.CloseNow() })
+		cl := newClient(ws)
+		next(t, cl, "subscribed")
+		return cl
+	}
+	return dial, do
 }
