@@ -262,6 +262,20 @@ func TestChatSocket(t *testing.T) {
 	if a := send(t, imp, c.channel, "i-1", "x"); ackCode(a) != authz.CodeReadOnlyImpersonation {
 		t.Errorf("impersonation: %s", a.raw)
 	}
+
+	// The switch and the read-only class answer over the socket as on REST.
+	f.turn(t, c.class, false)
+	if a := send(t, prof, c.channel, "p-off", "x"); ackCode(a) != "chat_disabled" {
+		t.Errorf("off: %s", a.raw)
+	}
+	if a := send(t, amal, c.channel, "s-off", "x"); ackCode(a) != "chat_disabled" && ackCode(a) != "rate_limited" {
+		t.Errorf("student off: %s", a.raw)
+	}
+	f.turn(t, c.class, true)
+	f.exec(t, `UPDATE classes SET archived_at = now() WHERE id = $1`, c.class)
+	if a := send(t, prof, c.channel, "p-ro", "x"); ackCode(a) != "class_read_only" {
+		t.Errorf("read-only: %s", a.raw)
+	}
 }
 
 func memberOf(t *testing.T, f fixture, class, account uuid.UUID) uuid.UUID {

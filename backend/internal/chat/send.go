@@ -53,8 +53,10 @@ type Input struct {
 }
 
 // Body normalizes and checks a message's text: CRLF and CR become LF, the
-// ends are trimmed, 1 to 2,000 characters remain, valid UTF-8 and no
-// control character but newline and tab (400 invalid_body).
+// ends are trimmed, 1 to 2,000 characters remain, valid UTF-8, no control
+// character but newline and tab, and no bidi embedding, override or
+// isolate (U+202A–U+202E, U+2066–U+2069: they can disguise a message;
+// the marks LRM and RLM, ZWJ and ZWNJ stay) (400 invalid_body).
 func Body(b string) (string, error) {
 	bad := httpx.BadRequest("invalid_body", "a message of 1 to 2,000 characters is required")
 	if !utf8.ValidString(b) {
@@ -63,11 +65,22 @@ func Body(b string) (string, error) {
 	b = strings.ReplaceAll(b, "\r\n", "\n")
 	b = strings.ReplaceAll(b, "\r", "\n")
 	b = strings.TrimSpace(b)
-	if b == "" || utf8.RuneCountInString(b) > MaxBody ||
-		strings.ContainsFunc(b, func(r rune) bool { return unicode.IsControl(r) && r != '\n' && r != '\t' }) {
+	if b == "" || utf8.RuneCountInString(b) > MaxBody || strings.ContainsFunc(b, refused) {
 		return "", bad
 	}
 	return b, nil
+}
+
+func refused(r rune) bool {
+	switch {
+	case r == '\n', r == '\t':
+		return false
+	case unicode.IsControl(r):
+		return true
+	case r >= 0x202A && r <= 0x202E, r >= 0x2066 && r <= 0x2069:
+		return true
+	}
+	return false
 }
 
 // errRateLimited is the send limit's refusal; the message carries the
@@ -78,9 +91,10 @@ func errRateLimited(wait time.Duration) *httpx.Error {
 
 // nextID is a new message id above the channel's last one: a UUIDv7, or,
 // when the clock gave one at or below last (same millisecond, a clock
-// step back), last plus one in its random bits. The channel is locked, so
-// ids grow in commit order. (Carrying out of the 62 random bits would take
-// about 2^61 messages in one millisecond.)
+// step back), last plus one in its random bits (the version and variant
+// bits kept). The channel is locked, so ids grow in commit order.
+// (Carrying out of the 62 random bits would take about 2^61 messages in
+// one millisecond.)
 func nextID(last *uuid.UUID) uuid.UUID {
 	id := db.NewID()
 	if last == nil || bytes.Compare(id[:], last[:]) > 0 {
@@ -100,10 +114,29 @@ func nextID(last *uuid.UUID) uuid.UUID {
 	return id
 }
 
+// writeTarget loads channel id for a write by a, its class shared then the
+// channel locked (ShareChatClass, ChatWriteTarget):
+// the class's owner or an active student, else 404 (a DM channel too,
+// until M8-T02). The switch and read-only checks are the caller's.
+func writeTarget(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID) (dbq.ChatWriteTargetRow, error) {
+	if err := q.ShareChatClass(ctx, dbq.ShareChatClassParams{ID: id, OrgID: a.ActiveOrgID}); err != nil {
+		return dbq.ChatWriteTargetRow{}, err
+	}
+	ch, err := q.ChatWriteTarget(ctx, dbq.ChatWriteTargetParams{ID: id, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
+	if err != nil {
+		return ch, noRows(err)
+	}
+	if ch.Kind != KindClass {
+		return ch, httpx.NotFound("not_found")
+	}
+	return ch, nil
+}
+
 // send stores in as a message of channel id from a: (the message, whether
 // it is new, the wait when the send limit refused it). A resend of a stored
-// client_id returns that message (new false) and emits nothing; the same
-// client_id in another channel is 409 client_id_reused.
+// client_id returns that message (new false), emits nothing and does not
+// count against the limit; the same client_id in another channel is 409
+// client_id_reused.
 func (s *Service) send(ctx context.Context, a auth.Actor, id uuid.UUID, in Input) (Message, bool, time.Duration, error) {
 	if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Create); err != nil {
 		return Message{}, false, 0, err
@@ -115,75 +148,67 @@ func (s *Service) send(ctx context.Context, a auth.Actor, id uuid.UUID, in Input
 	if err != nil {
 		return Message{}, false, 0, err
 	}
-	// The attempt takes a slot up front, so parallel sends cannot all pass;
-	// a resend that finds its message gives it back.
+	var (
+		out   Message
+		fresh bool
+		wait  time.Duration
+	)
+	err = db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
+		var err error
+		out, fresh, wait, err = s.store(ctx, dbq.New(tx), a, id, in.ClientID, body)
+		return err
+	})
+	return out, fresh, wait, err
+}
+
+// store is send's transaction. Order: the channel locked and the class
+// shared with the caller's access (so the switch, an archive or a removal
+// cannot change between the checks and the insert), a resend, the send
+// limit, read-only, the switch, the insert, the channel's last id, and
+// last the class topic's event.
+func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID, clientID, body string) (Message, bool, time.Duration, error) {
+	ch, err := writeTarget(ctx, q, a, id)
+	if err != nil {
+		return Message{}, false, 0, err
+	}
+	// A resend: before the limit, the switch and the read-only checks, so a
+	// message stored just before they changed is still acknowledged.
+	if m, ok, err := s.resent(ctx, q, a, ch.ID, clientID); ok || err != nil {
+		return m, false, 0, err
+	}
 	key := a.AccountID.String()
 	if ok, wait := s.sends.Allow(key); !ok {
 		return Message{}, false, max(wait, time.Second), nil
 	}
-	var (
-		out   Message
-		fresh bool
-	)
-	err = db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
-		var err error
-		out, fresh, err = s.store(ctx, dbq.New(tx), a, id, in.ClientID, body)
-		return err
-	})
-	if err == nil && !fresh {
-		s.sends.Release(key)
-	}
-	return out, fresh, 0, err
-}
-
-func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID, clientID, body string) (Message, bool, error) {
-	ch, err := q.ChatChannel(ctx, dbq.ChatChannelParams{ID: id, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
-	if err != nil {
-		return Message{}, false, noRows(err)
-	}
-	if ch.Kind != KindClass {
-		return Message{}, false, httpx.NotFound("not_found")
-	}
-	// A resend: before the switch and read-only checks, so a message
-	// stored just before they changed is still acknowledged.
-	if m, ok, err := s.resent(ctx, q, a, ch.ID, clientID); ok || err != nil {
-		return m, false, err
-	}
 	if reason := readOnly(ch.ClassArchivedAt, ch.OrgArchivedAt, ch.OwnerStatus); reason != "" {
-		return Message{}, false, classes.ErrReadOnly(reason)
+		return Message{}, false, 0, classes.ErrReadOnly(reason)
 	}
 	if !ch.ChatClassEnabled {
-		return Message{}, false, errDisabled()
+		return Message{}, false, 0, errDisabled()
 	}
-	last, err := q.LockChatChannel(ctx, dbq.LockChatChannelParams{ID: ch.ID, OrgID: a.ActiveOrgID})
-	if err != nil {
-		return Message{}, false, noRows(err)
-	}
-	mid := nextID(last)
-	_, err = q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: mid, OrgID: a.ActiveOrgID, ClassID: ch.ClassID, ChannelID: ch.ID,
-		SenderID: a.AccountID, ClientID: clientID, Body: body})
+	mid := nextID(ch.LastMessageID)
+	at, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: mid, OrgID: a.ActiveOrgID, ClassID: ch.ClassID, ChannelID: ch.ID,
+		SenderID: &a.AccountID, ClientID: clientID, Body: body})
 	if errors.Is(err, pgx.ErrNoRows) {
-		// A concurrent send with the same client_id won.
+		// A concurrent send of the same client_id into another channel won
+		// (one into this channel waited for the lock and was a resend).
+		s.sends.Release(key)
 		m, ok, err := s.resent(ctx, q, a, ch.ID, clientID)
 		if err == nil && !ok {
 			err = errReused()
 		}
-		return m, false, err
+		return m, false, 0, err
 	} else if err != nil {
-		return Message{}, false, err
+		return Message{}, false, 0, err
 	}
 	if err := q.SetChatChannelLast(ctx, dbq.SetChatChannelLastParams{LastID: &mid, ID: ch.ID, OrgID: a.ActiveOrgID}); err != nil {
-		return Message{}, false, err
+		return Message{}, false, 0, err
 	}
-	x, err := q.GetChatMessage(ctx, dbq.GetChatMessageParams{ID: mid, OrgID: a.ActiveOrgID})
-	if err != nil {
-		return Message{}, false, err
+	// Last: the event.
+	if err := emit(ctx, q, ch.Kind, ch.ClassID, EventMessage, map[string]uuid.UUID{"channel": ch.ID, "id": mid}); err != nil {
+		return Message{}, false, 0, err
 	}
-	// Last: the class's topic.
-	if err := emit(ctx, q, ch.ClassID, EventMessage, map[string]uuid.UUID{"channel": ch.ID, "id": mid}); err != nil {
-		return Message{}, false, err
-	}
-	return message(a, x), true, nil
+	return Message{ID: mid, ChannelID: ch.ID, Sender: &Sender{a.AccountID, ch.MyName, ch.MyKind}, Mine: true, Body: body, CreatedAt: at}, true, 0, nil
 }
 
 func errReused() error {
@@ -193,7 +218,7 @@ func errReused() error {
 // resent finds a's message with clientID: ok when it is in channel; another
 // channel's is 409 client_id_reused (its content is never returned).
 func (s *Service) resent(ctx context.Context, q *dbq.Queries, a auth.Actor, channel uuid.UUID, clientID string) (Message, bool, error) {
-	prev, err := q.ChatMessageByClientID(ctx, dbq.ChatMessageByClientIDParams{SenderID: a.AccountID, ClientID: clientID, OrgID: a.ActiveOrgID})
+	prev, err := q.ChatMessageByClientID(ctx, dbq.ChatMessageByClientIDParams{SenderID: &a.AccountID, ClientID: clientID, OrgID: a.ActiveOrgID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Message{}, false, nil
 	} else if err != nil {

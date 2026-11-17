@@ -312,7 +312,7 @@ type ChatMessage struct {
 	OrgID     uuid.UUID
 	ClassID   uuid.UUID
 	ChannelID uuid.UUID
-	SenderID  uuid.UUID
+	SenderID  *uuid.UUID
 	ClientID  string
 	Body      string
 	FileID    *uuid.UUID

@@ -155,6 +155,7 @@ type cohort struct {
 	class, channel, other                uuid.UUID
 	amal, badr                           uuid.UUID
 	amalC, badrC, pendC, remC, strangerC *http.Cookie
+	rejC                                 *http.Cookie
 	remMember                            uuid.UUID
 }
 
@@ -166,6 +167,7 @@ func (f fixture) cohort(t *testing.T) cohort {
 	c.amal, _, c.amalC = f.student(t, c.class, "active")
 	c.badr, _, c.badrC = f.student(t, c.class, "active")
 	_, _, c.pendC = f.student(t, c.class, "pending")
+	_, _, c.rejC = f.student(t, c.class, "rejected")
 	_, c.remMember, c.remC = f.student(t, c.class, "removed")
 	_, _, c.strangerC = f.student(t, c.other, "active")
 	c.channel = f.turn(t, c.class, true)
@@ -492,7 +494,7 @@ func TestChatAccess(t *testing.T) {
 	class, ch, del := "/app/classes/"+c.class.String()+"/chat", msgsPath(c.channel), "/app/chat/messages/"+m.ID.String()
 	for who, cookie := range map[string]*http.Cookie{
 		"other org": w.ProfB, "colleague": f.colleague(t), "another class's student": c.strangerC,
-		"pending": c.pendC, "removed": c.remC, "student of org A without class": w.StudentAC,
+		"pending": c.pendC, "removed": c.remC, "rejected": c.rejC, "student of org A without class": w.StudentAC,
 	} {
 		t.Run(who, func(t *testing.T) {
 			authztest.RunIDOR(t, f.h, cookie, []authztest.IDORCase{
@@ -553,6 +555,8 @@ func TestChatRateLimit(t *testing.T) {
 	}
 	rec := f.post(c.channel, "r-21", "x", c.amalC)
 	want(t, "21st", rec, http.StatusTooManyRequests, "rate_limited")
+	// At the limit, a resend of a stored message is still answered.
+	want(t, "resend at the limit", f.post(c.channel, "r-3", "x", c.amalC), http.StatusOK, "")
 	if ra := rec.Header().Get("Retry-After"); ra == "" || ra == "0" {
 		t.Errorf("Retry-After %q", ra)
 	}
@@ -591,18 +595,19 @@ func TestChatSendRollsBack(t *testing.T) {
 
 func TestBody(t *testing.T) {
 	for in, out := range map[string]string{
-		" a ":       "a",
-		"a\r\nb":    "a\nb",
-		"a\rb":      "a\nb",
-		"\n\tx\t\n": "x",
-		"مرحبا‏بكم": "مرحبا‏بكم",
-		"emoji 👩‍💻": "emoji 👩‍💻",
+		" a ":             "a",
+		"a\r\nb":          "a\nb",
+		"a\rb":            "a\nb",
+		"\n\tx\t\n":       "x",
+		"مرحبا‏بكم":       "مرحبا‏بكم",
+		"emoji 👩‍💻":       "emoji 👩‍💻",
+		"a\u200eb\u200cc": "a\u200eb\u200cc",
 	} {
 		if got, err := chat.Body(in); err != nil || got != out {
 			t.Errorf("Body(%q) = %q, %v; want %q", in, got, err, out)
 		}
 	}
-	for _, in := range []string{"", " \n ", "a\x1bb", "\xff", "a\u009fb"} {
+	for _, in := range []string{"", " \n ", "a\x1bb", "\xff", "a\u009fb", "a\u202eb", "a\u202ab", "a\u2066b", "a\u2069b"} {
 		if _, err := chat.Body(in); err == nil {
 			t.Errorf("Body(%q) accepted", in)
 		}

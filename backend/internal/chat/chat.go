@@ -9,6 +9,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"time"
@@ -119,9 +120,20 @@ func readOnly(classArchived, orgArchived *time.Time, ownerStatus string) string 
 	return classes.ReadOnlyReason(dbq.Class{ArchivedAt: classArchived}, dbq.Org{ArchivedAt: orgArchived}, ownerStatus)
 }
 
-// emit writes a chat event on the class's topic, last in the transaction.
-func emit(ctx context.Context, q *dbq.Queries, class uuid.UUID, typ string, payload any) error {
+// emit writes a chat event, last in the transaction, on the topics of a
+// channel of that kind: a class channel's on its class's topic. A DM's go
+// to its two participants' user: topics (M8-T02), never the class's: until
+// then a DM event is an error.
+func emit(ctx context.Context, q *dbq.Queries, kind string, class uuid.UUID, typ string, payload any) error {
+	if kind != KindClass {
+		return fmt.Errorf("chat: no topic for a %q channel's %s", kind, typ)
+	}
 	return realtime.EmitEach(ctx, q, []string{classes.ClassTopic(class)}, typ, payload)
+}
+
+// emitSettings tells the class's topic that its switch changed.
+func emitSettings(ctx context.Context, q *dbq.Queries, class uuid.UUID) error {
+	return realtime.EmitEach(ctx, q, []string{classes.ClassTopic(class)}, EventSettings, map[string]uuid.UUID{"class": class})
 }
 
 // Channel is a channel as its list shows it.
@@ -221,7 +233,7 @@ func (s *Service) setSettings(w http.ResponseWriter, r *http.Request, a auth.Act
 	}
 	if changed {
 		// Last: the students' open pages show or hide the channel.
-		if err := emit(r.Context(), q, c.ID, EventSettings, map[string]uuid.UUID{"class": c.ID}); err != nil {
+		if err := emitSettings(r.Context(), q, c.ID); err != nil {
 			return err
 		}
 	}
@@ -257,8 +269,9 @@ type Sender struct {
 // Deleted is a tombstone's facts.
 type Deleted struct {
 	At time.Time `json:"at"`
-	// By: author (the sender) or professor (M8-T04); "" when the account
-	// that deleted it is gone.
+	// By: author (the sender deleted it), professor (M8-T04), account (the
+	// sender's account was deleted: "compte supprimé"), or "" when the
+	// professor's account that deleted it is gone.
 	By string `json:"by"`
 }
 
@@ -266,7 +279,8 @@ type Deleted struct {
 type Message struct {
 	ID        uuid.UUID `json:"id"`
 	ChannelID uuid.UUID `json:"channel_id"`
-	Sender    Sender    `json:"sender"`
+	// Sender is null when the sender's account was deleted.
+	Sender    *Sender   `json:"sender"`
 	Mine      bool      `json:"mine"`
 	Body      string    `json:"body"`
 	CreatedAt time.Time `json:"created_at"`
@@ -274,14 +288,19 @@ type Message struct {
 }
 
 func message(a auth.Actor, x dbq.GetChatMessageRow) Message {
-	m := Message{ID: x.ID, ChannelID: x.ChannelID, Sender: Sender{x.SenderID, x.SenderName, x.SenderKind}, Mine: x.SenderID == a.AccountID,
-		Body: x.Body, CreatedAt: x.CreatedAt}
+	m := Message{ID: x.ID, ChannelID: x.ChannelID, Body: x.Body, CreatedAt: x.CreatedAt}
+	if x.SenderID != nil && x.SenderName != nil && x.SenderKind != nil {
+		m.Sender = &Sender{*x.SenderID, *x.SenderName, *x.SenderKind}
+		m.Mine = *x.SenderID == a.AccountID
+	}
 	if x.DeletedAt != nil {
 		m.Body = ""
 		d := &Deleted{At: *x.DeletedAt}
 		switch {
+		case m.Sender == nil:
+			d.By = "account"
 		case x.DeletedBy == nil:
-		case *x.DeletedBy == x.SenderID:
+		case *x.DeletedBy == *x.SenderID:
 			d.By = "author"
 		default:
 			d.By = "professor"
@@ -369,23 +388,31 @@ func (s *Service) messages(w http.ResponseWriter, r *http.Request, a auth.Actor,
 // their own message (another's: 403 not_author until M8-T04 lets the
 // owner moderate): the body goes, a tombstone stays, chat.deleted is told.
 // The channel's rules apply (404 without access, 403 chat_disabled for a
-// student while off, 409 class_read_only). Deleting a deleted message
-// changes nothing (204).
+// student while off, 409 class_read_only), checked before the message is
+// locked, under the channel's lock and the class's share (ChatWriteTarget).
+// Deleting a deleted message changes nothing (204).
 func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	id, err := pathID(r)
 	if err != nil {
 		return err
 	}
 	ctx := r.Context()
+	chID, err := q.ChatMessageChannel(ctx, dbq.ChatMessageChannelParams{ID: id, OrgID: a.ActiveOrgID})
+	if err != nil {
+		return noRows(err)
+	}
+	ch, err := writeTarget(ctx, q, a, chID)
+	if err != nil {
+		return err
+	}
+	if !ch.IsOwner && !ch.ChatClassEnabled {
+		return errDisabled()
+	}
 	m, err := q.LockChatMessage(ctx, dbq.LockChatMessageParams{ID: id, OrgID: a.ActiveOrgID})
 	if err != nil {
 		return noRows(err)
 	}
-	ch, err := access(r, q, a, m.ChannelID)
-	if err != nil {
-		return err
-	}
-	if m.SenderID != a.AccountID {
+	if m.SenderID == nil || *m.SenderID != a.AccountID {
 		return httpx.Forbidden("not_author")
 	}
 	if reason := readOnly(ch.ClassArchivedAt, ch.OrgArchivedAt, ch.OwnerStatus); reason != "" {
@@ -395,7 +422,7 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		if err := q.TombstoneChatMessage(ctx, dbq.TombstoneChatMessageParams{ID: m.ID, OrgID: a.ActiveOrgID, Now: s.now(), By: a.AccountID}); err != nil {
 			return err
 		}
-		if err := emit(r.Context(), q, ch.ClassID, EventDeleted, map[string]uuid.UUID{"channel": ch.ID, "id": m.ID}); err != nil {
+		if err := emit(ctx, q, ch.Kind, ch.ClassID, EventDeleted, map[string]uuid.UUID{"channel": ch.ID, "id": m.ID}); err != nil {
 			return err
 		}
 	}

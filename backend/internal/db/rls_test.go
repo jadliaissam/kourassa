@@ -477,8 +477,10 @@ func TestCrossTenant(t *testing.T) {
 				if err := q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: ch, OrgID: b.Org.ID, ClassID: c.ID}); err != nil {
 					return nil, err
 				}
-				return q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: db.NewID(), OrgID: b.Org.ID, ClassID: c.ID, ChannelID: ch,
-					SenderID: b.Professor.ID, ClientID: "seed", Body: "Bonjour"})
+				id := db.NewID()
+				_, err = q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: id, OrgID: b.Org.ID, ClassID: c.ID, ChannelID: ch,
+					SenderID: &b.Professor.ID, ClientID: "seed", Body: "Bonjour"})
+				return id, err
 			},
 			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
 				var n int

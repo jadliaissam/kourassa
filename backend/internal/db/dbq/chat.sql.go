@@ -125,7 +125,7 @@ SELECT id, channel_id FROM chat_messages WHERE sender_id = $1 AND client_id = $2
 `
 
 type ChatMessageByClientIDParams struct {
-	SenderID uuid.UUID
+	SenderID *uuid.UUID
 	ClientID string
 	OrgID    uuid.UUID
 }
@@ -143,10 +143,27 @@ func (q *Queries) ChatMessageByClientID(ctx context.Context, arg ChatMessageByCl
 	return i, err
 }
 
+const chatMessageChannel = `-- name: ChatMessageChannel :one
+SELECT channel_id FROM chat_messages WHERE id = $1 AND org_id = $2
+`
+
+type ChatMessageChannelParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// A message's channel (a delete reads it before taking the channel's lock).
+func (q *Queries) ChatMessageChannel(ctx context.Context, arg ChatMessageChannelParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, chatMessageChannel, arg.ID, arg.OrgID)
+	var channel_id uuid.UUID
+	err := row.Scan(&channel_id)
+	return channel_id, err
+}
+
 const chatMessagesAfter = `-- name: ChatMessagesAfter :many
 SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by
 FROM chat_messages m
-JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
+LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
 WHERE m.channel_id = $1 AND m.org_id = $2 AND m.id > $3::uuid
 ORDER BY m.id
 LIMIT $4
@@ -162,9 +179,9 @@ type ChatMessagesAfterParams struct {
 type ChatMessagesAfterRow struct {
 	ID         uuid.UUID
 	ChannelID  uuid.UUID
-	SenderID   uuid.UUID
-	SenderName string
-	SenderKind string
+	SenderID   *uuid.UUID
+	SenderName *string
+	SenderKind *string
 	Body       string
 	CreatedAt  time.Time
 	DeletedAt  *time.Time
@@ -210,9 +227,9 @@ func (q *Queries) ChatMessagesAfter(ctx context.Context, arg ChatMessagesAfterPa
 const chatMessagesBefore = `-- name: ChatMessagesBefore :many
 SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by
 FROM chat_messages m
-JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
+LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
 WHERE m.channel_id = $1 AND m.org_id = $2
-  AND ($3::uuid IS NULL OR m.id < $3::uuid)
+  AND m.id < coalesce($3::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)
 ORDER BY m.id DESC
 LIMIT $4
 `
@@ -227,17 +244,17 @@ type ChatMessagesBeforeParams struct {
 type ChatMessagesBeforeRow struct {
 	ID         uuid.UUID
 	ChannelID  uuid.UUID
-	SenderID   uuid.UUID
-	SenderName string
-	SenderKind string
+	SenderID   *uuid.UUID
+	SenderName *string
+	SenderKind *string
 	Body       string
 	CreatedAt  time.Time
 	DeletedAt  *time.Time
 	DeletedBy  *uuid.UUID
 }
 
-// A channel's page before a message (newest first; the newest page when
-// before is null).
+// A channel's page before a message, newest first (the newest page when
+// before is null; the bound keeps it an index range).
 func (q *Queries) ChatMessagesBefore(ctx context.Context, arg ChatMessagesBeforeParams) ([]ChatMessagesBeforeRow, error) {
 	rows, err := q.db.Query(ctx, chatMessagesBefore,
 		arg.ChannelID,
@@ -273,6 +290,71 @@ func (q *Queries) ChatMessagesBefore(ctx context.Context, arg ChatMessagesBefore
 	return items, nil
 }
 
+const chatWriteTarget = `-- name: ChatWriteTarget :one
+SELECT ch.id, ch.kind, ch.class_id, ch.last_message_id, c.chat_class_enabled, (c.owner_id = $1)::boolean AS is_owner,
+       c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
+       (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
+       me.display_name AS my_name, me.kind AS my_kind
+FROM chat_channels ch
+JOIN classes c ON c.id = ch.class_id AND c.org_id = ch.org_id
+JOIN orgs o ON o.id = ch.org_id
+JOIN accounts ow ON ow.id = c.owner_id AND ow.org_id IS NULL
+LEFT JOIN org_memberships om ON om.org_id = ch.org_id AND om.professor_id = c.owner_id
+JOIN accounts me ON me.id = $1 AND (me.org_id IS NULL OR me.org_id = ch.org_id)
+WHERE ch.id = $2 AND ch.org_id = $3 AND c.org_id = $3
+  AND (c.owner_id = $1 OR EXISTS (
+    SELECT 1 FROM class_members m
+    WHERE m.class_id = ch.class_id AND m.org_id = $3 AND m.account_id = $1 AND m.status = 'active'))
+FOR NO KEY UPDATE OF ch
+`
+
+type ChatWriteTargetParams struct {
+	AccountID uuid.UUID
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+}
+
+type ChatWriteTargetRow struct {
+	ID               uuid.UUID
+	Kind             string
+	ClassID          uuid.UUID
+	LastMessageID    *uuid.UUID
+	ChatClassEnabled bool
+	IsOwner          bool
+	ClassArchivedAt  *time.Time
+	OrgArchivedAt    *time.Time
+	OwnerStatus      string
+	MyName           string
+	MyKind           string
+}
+
+// A write's channel (a send, a delete), after ShareChatClass: the same
+// access as ChatChannel, the channel locked (writes to one channel run one
+// at a time, and read its last message id), and the writer's name and kind
+// for the reply.
+// Every insert into chat_messages must run after this lock and advance
+// the channel's last_message_id (SetChatChannelLast): the keyset ?after=
+// relies on ids growing in commit order per channel.
+// Not an org filter: a professor's account is global (org_id NULL), readable from any scope.
+func (q *Queries) ChatWriteTarget(ctx context.Context, arg ChatWriteTargetParams) (ChatWriteTargetRow, error) {
+	row := q.db.QueryRow(ctx, chatWriteTarget, arg.AccountID, arg.ID, arg.OrgID)
+	var i ChatWriteTargetRow
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.ClassID,
+		&i.LastMessageID,
+		&i.ChatClassEnabled,
+		&i.IsOwner,
+		&i.ClassArchivedAt,
+		&i.OrgArchivedAt,
+		&i.OwnerStatus,
+		&i.MyName,
+		&i.MyKind,
+	)
+	return i, err
+}
+
 const ensureClassChannel = `-- name: EnsureClassChannel :exec
 INSERT INTO chat_channels (id, org_id, class_id, kind) VALUES ($1, $2, $3, 'class')
 ON CONFLICT (class_id) WHERE kind = 'class' DO NOTHING
@@ -293,7 +375,7 @@ func (q *Queries) EnsureClassChannel(ctx context.Context, arg EnsureClassChannel
 const getChatMessage = `-- name: GetChatMessage :one
 SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by
 FROM chat_messages m
-JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
+LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
 WHERE m.id = $1 AND m.org_id = $2
 `
 
@@ -305,16 +387,16 @@ type GetChatMessageParams struct {
 type GetChatMessageRow struct {
 	ID         uuid.UUID
 	ChannelID  uuid.UUID
-	SenderID   uuid.UUID
-	SenderName string
-	SenderKind string
+	SenderID   *uuid.UUID
+	SenderName *string
+	SenderKind *string
 	Body       string
 	CreatedAt  time.Time
 	DeletedAt  *time.Time
 	DeletedBy  *uuid.UUID
 }
 
-// One message as the channel shows it.
+// One message as the channel shows it (a null sender: a deleted account).
 func (q *Queries) GetChatMessage(ctx context.Context, arg GetChatMessageParams) (GetChatMessageRow, error) {
 	row := q.db.QueryRow(ctx, getChatMessage, arg.ID, arg.OrgID)
 	var i GetChatMessageRow
@@ -336,7 +418,7 @@ const insertChatMessage = `-- name: InsertChatMessage :one
 INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body)
 VALUES ($1, $2, $3, $4, $5, $6, $7)
 ON CONFLICT (sender_id, client_id) DO NOTHING
-RETURNING id
+RETURNING created_at
 `
 
 type InsertChatMessageParams struct {
@@ -344,13 +426,14 @@ type InsertChatMessageParams struct {
 	OrgID     uuid.UUID
 	ClassID   uuid.UUID
 	ChannelID uuid.UUID
-	SenderID  uuid.UUID
+	SenderID  *uuid.UUID
 	ClientID  string
 	Body      string
 }
 
-// A new message; no row when (sender_id, client_id) exists.
-func (q *Queries) InsertChatMessage(ctx context.Context, arg InsertChatMessageParams) (uuid.UUID, error) {
+// A new message (after ChatWriteTarget's lock; see there); no row when
+// (sender_id, client_id) exists.
+func (q *Queries) InsertChatMessage(ctx context.Context, arg InsertChatMessageParams) (time.Time, error) {
 	row := q.db.QueryRow(ctx, insertChatMessage,
 		arg.ID,
 		arg.OrgID,
@@ -360,27 +443,9 @@ func (q *Queries) InsertChatMessage(ctx context.Context, arg InsertChatMessagePa
 		arg.ClientID,
 		arg.Body,
 	)
-	var id uuid.UUID
-	err := row.Scan(&id)
-	return id, err
-}
-
-const lockChatChannel = `-- name: LockChatChannel :one
-SELECT last_message_id FROM chat_channels WHERE id = $1 AND org_id = $2 FOR NO KEY UPDATE
-`
-
-type LockChatChannelParams struct {
-	ID    uuid.UUID
-	OrgID uuid.UUID
-}
-
-// A send locks its channel (sends to one channel run one at a time) and
-// reads the channel's last message id.
-func (q *Queries) LockChatChannel(ctx context.Context, arg LockChatChannelParams) (*uuid.UUID, error) {
-	row := q.db.QueryRow(ctx, lockChatChannel, arg.ID, arg.OrgID)
-	var last_message_id *uuid.UUID
-	err := row.Scan(&last_message_id)
-	return last_message_id, err
+	var created_at time.Time
+	err := row.Scan(&created_at)
+	return created_at, err
 }
 
 const lockChatMessage = `-- name: LockChatMessage :one
@@ -398,7 +463,7 @@ type LockChatMessageRow struct {
 	ID        uuid.UUID
 	ChannelID uuid.UUID
 	ClassID   uuid.UUID
-	SenderID  uuid.UUID
+	SenderID  *uuid.UUID
 	DeletedAt *time.Time
 }
 
@@ -451,6 +516,27 @@ func (q *Queries) SetClassChat(ctx context.Context, arg SetClassChatParams) erro
 		arg.OrgID,
 		arg.OwnerID,
 	)
+	return err
+}
+
+const shareChatClass = `-- name: ShareChatClass :exec
+SELECT 1 FROM classes c JOIN chat_channels ch ON ch.class_id = c.id AND ch.org_id = c.org_id
+WHERE ch.id = $1 AND ch.org_id = $2 AND c.org_id = $2
+FOR SHARE OF c
+`
+
+type ShareChatClassParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// A write's first lock: the channel's class, shared (the switch, an
+// archive and every membership change lock the class row first, so they
+// wait for the write, or the write sees them). Before the channel's lock:
+// the class purge and the switch lock the class first too, so the order is
+// always class, then channel, then message (no deadlock cycle).
+func (q *Queries) ShareChatClass(ctx context.Context, arg ShareChatClassParams) error {
+	_, err := q.db.Exec(ctx, shareChatClass, arg.ID, arg.OrgID)
 	return err
 }
 
