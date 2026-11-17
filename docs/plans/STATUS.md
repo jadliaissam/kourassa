@@ -216,7 +216,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M8-T01b | Class channel: the screens + e2e | done 2026-11-17 (local, rule 11) |
 | M8-T02 | Professor↔student DMs | doing (split T02a, T02b) |
 | M8-T02a | DMs: server (switch, channel, lists, events, refusals) | done 2026-11-17 (local, rule 11) |
-| M8-T02b | DMs: the screens + e2e | todo |
+| M8-T02b | DMs: the screens + e2e | doing |
 | M8-T03 | Attachments | todo |
 | M8-T04 | Moderation (delete, mute, report, chat off) | todo |
 | M8-T05 | Unread counts, typing, presence | todo |
