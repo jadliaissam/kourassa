@@ -30,7 +30,7 @@ import { QuizzesCard } from './StudentQuizzes'
 import { AnnouncementsCard } from './StudentAnnouncements'
 import { myAnnouncementsQuery } from '../app/announcements-api'
 import { myClassChatQuery } from '../app/chat-api'
-import { ChatCard } from './StudentChat'
+import { ChatCard, DmCard } from './StudentChat'
 
 // The Markdown renderer is a lazy chunk (never in the app shell).
 const Markdown = lazy(() => import('../markdown/Markdown'))
@@ -195,6 +195,7 @@ function StudentClassPageIn() {
                 <>
                   <AnnouncementsCard data={announcements} />
                   <ChatCard classId={classId} data={chat} />
+                  <DmCard classId={classId} data={chat} />
                   <QuizzesCard classId={classId} data={quizzes} results={results} readOnly={cls.data.read_only} />
                   <LabsCard classId={classId} data={labs} />
                   <AssignmentsCard classId={classId} data={assignments} readOnly={cls.data.read_only} />

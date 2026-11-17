@@ -2,7 +2,7 @@ import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { events } from '../realtime/registry'
 import { SocketError, type SocketClient } from '../realtime/socket'
 import { fakeApi, json } from '../test/fakeApi'
-import { catchUp, chatMessagesKey, chatMessagesQuery, mergeNewest, sendChatMessage, splitLinks, type ChannelLog, type ChatMessage } from './chat-api'
+import { catchUp, chatMessagesKey, chatMessagesQuery, mergeDmFirstPage, mergeNewest, sendChatMessage, splitLinks, type ChannelLog, type ChatMessage } from './chat-api'
 
 // The chat's data layer (M8-T01b): the newest page merged into what is held
 // (overlap, gap by the cursor, a refetch racing a catch-up or an ack), the
@@ -221,4 +221,24 @@ test('splitLinks: http(s) only, punctuation and unbalanced brackets left out, no
   expect(links('https://javascript:alert(1) http://data:text/html,x')).toEqual([])
   expect(links('https://exämple.test/ü')).toEqual([{ text: 'https://exämple.test/ü', href: 'https://xn--exmple-cua.test/%C3%BC' }])
   expect(splitLinks('a <b>b</b>').map((p) => p.text).join('')).toBe('a <b>b</b>')
+})
+
+describe('mergeDmFirstPage (the owner’s DM list read again on a DM event)', () => {
+  const row = (n: number, last = `l${String(n).padStart(3, '0')}`) => ({ channel_id: `dm${n}`, member_id: `m${n}`, name: `S${n}`, last_message_id: last, last_message_at: '' })
+  test('nothing held, or the whole list in one page: the page', () => {
+    const page = { dms: [row(2), row(1)], more: false }
+    expect(mergeDmFirstPage(undefined, page)).toBe(page)
+    expect(mergeDmFirstPage({ dms: [row(9)], more: true }, page)).toBe(page)
+  })
+  test('a DM moved to the top: the first page leads, held rows below it stay, no duplicate', () => {
+    // Held: two pages of 2 (5, 4 | 3, 2); 2 gets a message and moves up.
+    const cur = { dms: [row(5), row(4), row(3), row(2)], more: true }
+    const page = { dms: [row(2, 'l900'), row(5)], more: true }
+    expect(mergeDmFirstPage(cur, page)).toEqual({ dms: [row(2, 'l900'), row(5), row(4), row(3)], more: true })
+  })
+  test('every row of the page changed (more than a page moved): only the page', () => {
+    const cur = { dms: [row(5), row(4), row(3)], more: false }
+    const page = { dms: [row(7), row(6)], more: true }
+    expect(mergeDmFirstPage(cur, page)).toEqual(page)
+  })
 })

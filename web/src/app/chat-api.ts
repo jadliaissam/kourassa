@@ -38,12 +38,16 @@ export interface ChatChannel {
   kind: 'class' | 'dm'
   enabled: boolean
   can_send: boolean
+  /** A DM's student member (M8-T02a). */
+  member_id?: string
 }
 
 export type ChatReadOnly = '' | 'class_archived' | 'org_archived' | 'owner_inactive'
 
 export interface ClassChat {
   class_enabled: boolean
+  /** The DMs' switch (M8-T02). */
+  dm_enabled: boolean
   read_only: ChatReadOnly
   channels: ChatChannel[]
 }
@@ -104,7 +108,7 @@ export function chatErrorText(t: TranslateFn, err: unknown): string {
 /** Why a channel takes no message (off, read only, impersonation), or null when it does. */
 export function chatNotice(chat: ClassChat, channel: ChatChannel, impersonating: boolean): MessageKey | null {
   if (channel.can_send) return null
-  if (!channel.enabled) return 'chat.offNotice'
+  if (!channel.enabled) return channel.kind === 'dm' ? 'chat.dm.offNotice' : 'chat.offNotice'
   if (chat.read_only === 'class_archived') return 'chat.readOnly.archived'
   if (chat.read_only !== '') return 'chat.readOnly.class'
   if (impersonating) return 'chat.readOnly.impersonation'
@@ -127,12 +131,89 @@ const classChatFn =
 export const classChatQuery = (classId: string) => queryOptions({ queryKey: classChatKey(classId), queryFn: classChatFn(classId) })
 export const myClassChatQuery = (classId: string) => queryOptions({ queryKey: myClassChatKey(classId), queryFn: classChatFn(classId) })
 
-/** Turns the class channel on or off (the owner); the answer is the professor's list. */
-export async function setClassChat(qc: QueryClient, classId: string, enabled: boolean): Promise<ClassChat> {
-  const { chat } = await api.put<{ chat: ClassChat }>(`/app/classes/${enc(classId)}/chat-settings`, { class_enabled: enabled })
+/** Turns the class channel or the DMs on or off (the owner); the answer is the professor's list. */
+export async function setChatSettings(qc: QueryClient, classId: string, settings: { class_enabled: boolean } | { dm_enabled: boolean }): Promise<ClassChat> {
+  const { chat } = await api.put<{ chat: ClassChat }>(`/app/classes/${enc(classId)}/chat-settings`, settings)
   qc.setQueryData(classChatKey(classId), chat)
   void qc.invalidateQueries({ queryKey: classKeys.detail(classId) })
   return chat
+}
+
+/** Turns the class channel on or off (the owner). */
+export const setClassChat = (qc: QueryClient, classId: string, enabled: boolean) => setChatSettings(qc, classId, { class_enabled: enabled })
+
+// DMs (M8-T02b; server: docs/specs/chat.md "DMs (M8-T02a)").
+
+/** A row of the owner's DM list: one per student who has a message in their DM. */
+export interface DmSummary {
+  channel_id: string
+  member_id: string
+  name: string
+  last_message_id: string
+  last_message_at: string
+}
+
+/** The owner's DM list as the page holds it: newest last message first, older pages on demand. */
+export interface DmList {
+  dms: DmSummary[]
+  more: boolean
+}
+
+export const DM_PAGE = 50
+
+export const dmListKey = (classId: string) => ['classes', 'chat-dms', classId] as const
+
+function fetchDms(classId: string, before: string, signal?: AbortSignal) {
+  const q = new URLSearchParams({ limit: String(DM_PAGE) })
+  if (before) q.set('before', before)
+  return api.get<DmList>(`/app/classes/${enc(classId)}/chat/dms?${q}`, { signal })
+}
+
+/**
+ * The first page merged into what the page holds (a DM moves to the top when
+ * it gets a message, so the list drifts while paging; the first page is read
+ * again on each DM event). The first page's rows lead; held rows below its
+ * last stay (older pages the professor opened), unless every row of the page
+ * changed since (a gap: more than a page moved), then only the page is kept.
+ */
+export function mergeDmFirstPage(cur: DmList | undefined, page: DmList): DmList {
+  if (!cur || !page.more || page.dms.length === 0) return page
+  const known = new Map(cur.dms.map((d) => [d.channel_id, d.last_message_id]))
+  if (!page.dms.some((d) => known.get(d.channel_id) === d.last_message_id)) return page
+  const inPage = new Set(page.dms.map((d) => d.channel_id))
+  const bottom = page.dms.at(-1)!.last_message_id
+  const kept = cur.dms.filter((d) => !inPage.has(d.channel_id) && d.last_message_id < bottom)
+  return { dms: [...page.dms, ...kept], more: kept.length > 0 ? cur.more : page.more }
+}
+
+/** The owner's DM list of a class (read whatever the switch). */
+export const dmListQuery = (qc: QueryClient, classId: string) =>
+  queryOptions({
+    queryKey: dmListKey(classId),
+    queryFn: async ({ signal }) => mergeDmFirstPage(qc.getQueryData<DmList>(dmListKey(classId)), await fetchDms(classId, '', signal)),
+  })
+
+/** The DM list's next page (keyset on the last row's last message id). */
+export async function loadOlderDms(qc: QueryClient, classId: string): Promise<void> {
+  const last = qc.getQueryData<DmList>(dmListKey(classId))?.dms.at(-1)
+  if (!last) return
+  const page = await fetchDms(classId, last.last_message_id)
+  qc.setQueryData<DmList>(dmListKey(classId), (old) => {
+    if (!old) return old
+    const seen = new Set(old.dms.map((d) => d.channel_id))
+    return { dms: [...old.dms, ...page.dms.filter((d) => !seen.has(d.channel_id))], more: page.more }
+  })
+}
+
+/**
+ * Opens a DM, made on first use (`201`) or the existing one (`200`): the
+ * owner names the member; a student opens her own (no member).
+ */
+export async function openDm(qc: QueryClient, classId: string, memberId?: string): Promise<ChatChannel> {
+  const { channel } = await api.post<{ channel: ChatChannel }>(`/app/classes/${enc(classId)}/chat/dms`, memberId ? { member_id: memberId } : undefined)
+  // The student's list now holds it (the owner's lists only DMs with a message).
+  if (!memberId) void qc.invalidateQueries({ queryKey: myClassChatKey(classId) })
+  return channel
 }
 
 interface Page {
@@ -343,7 +424,7 @@ export async function deleteChatMessage(qc: QueryClient, channelId: string, id: 
 /** Whether a refusal means the channel's state changed (refetch the class's list). */
 export const changesChannel = (err: unknown) => isApiError(err) && ['chat_disabled', 'class_read_only', 'not_found', 'read_only_impersonation'].includes(err.code)
 
-// Live (stored events on class:{id}, ids only). An open channel reads the new
+// Live (stored events on class:{id}, a DM's on user:{id}, ids only). An open channel reads the new
 // message(s) with `after`; one not on screen is read again when it opens.
 // The switch refetches the class's list on both sides and the professor's class.
 function observed(qc: QueryClient, channelId: string) {
@@ -355,10 +436,30 @@ const channelOf = (data: unknown) => {
   return typeof d?.channel === 'string' ? { channel: d.channel, id: typeof d.id === 'string' ? d.id : '' } : null
 }
 
+/**
+ * A DM's events come on the user: topic (never class:). The owner's DM lists
+ * read their first page again (the DM moved to the top, or is new); a
+ * student's class list that does not hold the channel yet (the professor
+ * opened it) is read again.
+ */
+function dmEvent(qc: QueryClient, topic: string, channelId: string) {
+  if (!topic.startsWith('user:')) return
+  void qc.invalidateQueries({ queryKey: ['classes', 'chat-dms'] })
+  void qc.invalidateQueries({
+    predicate: (q) => {
+      const k = q.queryKey
+      if (k.length !== 4 || k[0] !== 'me' || k[1] !== 'classes' || k[3] !== 'chat') return false
+      const data = q.state.data as ClassChat | undefined
+      return data !== undefined && data.dm_enabled && !data.channels.some((ch) => ch.id === channelId)
+    },
+  })
+}
+
 const off = [
   events.on('chat.message', (event, qc) => {
     const c = channelOf(event.data)
     if (!c) return
+    dmEvent(qc, event.topic, c.channel)
     if (observed(qc, c.channel)) void catchUp(qc, c.channel)
     else void qc.invalidateQueries({ queryKey: chatMessagesKey(c.channel), refetchType: 'none' })
   }),
@@ -375,6 +476,7 @@ const off = [
     void qc.invalidateQueries({ queryKey: classChatKey(classId) })
     void qc.invalidateQueries({ queryKey: myClassChatKey(classId) })
     void qc.invalidateQueries({ queryKey: classKeys.detail(classId) })
+    void qc.invalidateQueries({ queryKey: dmListKey(classId) })
   }),
 ]
 import.meta.hot?.dispose(() => off.forEach((o) => o()))

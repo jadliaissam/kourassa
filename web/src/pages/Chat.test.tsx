@@ -65,6 +65,7 @@ const msg = (id: string, over: Partial<ChatMessage> = {}): ChatMessage => ({
 
 const on = (over: Partial<ClassChat> = {}, canSend = true): ClassChat => ({
   class_enabled: true,
+  dm_enabled: false,
   read_only: '',
   channels: [{ id: CH, kind: 'class', enabled: true, can_send: canSend }],
   ...over,
@@ -114,7 +115,7 @@ function student({ chat = on(), messages = [] as ChatMessage[], account = STUDEN
   return { ...api, ch, st }
 }
 
-function professor({ chat = { class_enabled: false, read_only: '', channels: [] } as ClassChat, messages = [] as ChatMessage[], account = PROF, archived = false } = {}) {
+function professor({ chat = { class_enabled: false, dm_enabled: false, read_only: '', channels: [] } as ClassChat, messages = [] as ChatMessage[], account = PROF, archived = false } = {}) {
   const ch = channel(messages)
   const st = { chat }
   const api = fakeApi({
@@ -123,9 +124,10 @@ function professor({ chat = { class_enabled: false, read_only: '', channels: [] 
       'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
       'GET /app/classes/k1': () => json(200, { class: { ...CLASS, archived_at: archived ? '2026-11-01T00:00:00Z' : null, chat_class_enabled: st.chat.class_enabled } }),
       'GET /app/classes/k1/chat': () => json(200, { chat: st.chat }),
+      'GET /app/classes/k1/chat/dms': () => json(200, { dms: [], more: false }),
       'PUT /app/classes/k1/chat-settings': (init) => {
         const b = JSON.parse(String(init!.body)) as { class_enabled: boolean }
-        st.chat = { class_enabled: b.class_enabled, read_only: '', channels: [{ id: CH, kind: 'class', enabled: b.class_enabled, can_send: b.class_enabled }] }
+        st.chat = { class_enabled: b.class_enabled, dm_enabled: false, read_only: '', channels: [{ id: CH, kind: 'class', enabled: b.class_enabled, can_send: b.class_enabled }] }
         return json(200, { chat: st.chat })
       },
       'GET /app/chat/channels/ch1/messages': (_init, url) => ch.page(url),
@@ -367,14 +369,14 @@ test('older messages are read with before= on demand', async () => {
 })
 
 test('the student: hidden while off, shown live by chat.settings; read only under impersonation', async () => {
-  const { st } = student({ chat: { class_enabled: false, read_only: '', channels: [] } })
+  const { st } = student({ chat: { class_enabled: false, dm_enabled: false, read_only: '', channels: [] } })
   const r = renderApp('/home/classes/k1')
   await screen.findByTestId('student-announcements')
   expect(screen.queryByTestId('student-chat')).not.toBeInTheDocument()
   st.chat = on()
   act(() => events.apply({ type: 'chat.settings', topic: 'class:k1', seq: 1, ts: '', data: { class: 'k1' } }, r.app.queryClient))
   expect(await screen.findByTestId('student-chat')).toBeInTheDocument()
-  st.chat = { class_enabled: false, read_only: '', channels: [] }
+  st.chat = { class_enabled: false, dm_enabled: false, read_only: '', channels: [] }
   act(() => events.apply({ type: 'chat.settings', topic: 'class:k1', seq: 2, ts: '', data: { class: 'k1' } }, r.app.queryClient))
   await waitFor(() => expect(screen.queryByTestId('student-chat')).not.toBeInTheDocument())
 })

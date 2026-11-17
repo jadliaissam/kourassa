@@ -19,6 +19,10 @@ import { memberProgressQuery } from '../workspace/materials-api'
 import { memberDetailsQuery, memberGradesQuery, NOTE_MAX, saveNote, type MemberAttempt, type MemberDetails, type MemberGrades } from '../workspace/member-details-api'
 import { marksQuery } from '../workspace/participation-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
+import { changesChannel, chatErrorText, chatNotice, classChatKey, classChatQuery, dmListKey, openDm, type ChatChannel } from '../app/chat-api'
+import { meQuery } from '../auth/session'
+import { Icon } from '../ui/Icon'
+import { ChatConversation } from './ChatConversation'
 import { ParticipationModal } from './ParticipationModal'
 import { JustificationsPanel } from './Justifications'
 
@@ -27,7 +31,8 @@ import { JustificationsPanel } from './Justifications'
 // session) and a private note. Spec: docs/specs/class-members.md. The
 // released materials the student marked done (M2-T08,
 // docs/specs/materials.md). Grades and quiz attempts, with the device log
-// (M3-T17).
+// (M3-T17). "Écrire" opens the student's DM in a panel here (M8-T02b,
+// docs/specs/chat.md).
 
 const route = getRouteApi('/workspace/$orgId/classes/$classId/students/$memberId')
 
@@ -63,6 +68,7 @@ function Details({ classId, d }: { classId: string; d: MemberDetails }) {
   const rate = useRate()
   const m = d.member
   const [marking, setMarking] = useState<{ id: string; name: string } | null>(null)
+  const [dm, setDm] = useState<ChatChannel | null>(null)
   return (
     <>
       <PageHeader
@@ -70,11 +76,15 @@ function Details({ classId, d }: { classId: string; d: MemberDetails }) {
         title={m.name}
         description={m.email}
         actions={
-          <Badge testId="student-details-status" tone={m.status === 'active' ? 'success' : 'warning'}>
-            {t(`details.status.${m.status}`)}
-          </Badge>
+          <>
+            {m.status === 'active' && <WriteButton classId={classId} memberId={m.member_id} onOpen={setDm} />}
+            <Badge testId="student-details-status" tone={m.status === 'active' ? 'success' : 'warning'}>
+              {t(`details.status.${m.status}`)}
+            </Badge>
+          </>
         }
       />
+      {dm && <DmPanel classId={classId} channel={dm} name={m.name} onClose={() => setDm(null)} />}
       <div data-testid="student-details-grid" className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
         <div data-testid="student-details-side" className="flex flex-col gap-6">
           <section data-testid="student-details-identity" aria-labelledby="student-details-identity-title" className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
@@ -186,6 +196,70 @@ function Details({ classId, d }: { classId: string; d: MemberDetails }) {
         onClose={() => setMarking(null)}
       />
     </>
+  )
+}
+
+/**
+ * "Écrire" (M8-T02b): opens (or makes) the student's DM while the DMs are on
+ * and the professor can write (not a read-only class, not an impersonation);
+ * the conversation shows in a panel on this page.
+ */
+function WriteButton({ classId, memberId, onOpen }: { classId: string; memberId: string; onOpen: (c: ChatChannel) => void }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
+  const chat = useQuery(classChatQuery(classId))
+  const open = useMutation({
+    mutationFn: () => openDm(qc, classId, memberId),
+    onSuccess: onOpen,
+    onError: (err) => {
+      if (changesChannel(err)) void qc.invalidateQueries({ queryKey: classChatKey(classId) })
+    },
+  })
+  if (!chat.data?.dm_enabled || chat.data.read_only !== '' || impersonating) return null
+  return (
+    <span data-testid="student-details-write-wrap" className="inline-flex flex-col items-end gap-1">
+      <Button testId="student-details-write" size="sm" variant="secondary" loading={open.isPending} onClick={() => open.mutate()}>
+        <Icon testId="student-details-write-icon" name="message" className="size-4" />
+        {t('chat.dm.write')}
+      </Button>
+      {open.isError && <FormError testId="student-details-write-error" message={chatErrorText(t, open.error)} />}
+    </span>
+  )
+}
+
+/** The student's DM, opened from "Écrire": the shared conversation, closed with "Fermer". */
+function DmPanel({ classId, channel, name, onClose }: { classId: string; channel: ChatChannel; name: string; onClose: () => void }) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
+  const chat = useQuery(classChatQuery(classId))
+  // The class's list is fresh after a switch (chat.settings); the open's answer until it is read.
+  const live: ChatChannel = chat.data ? { ...channel, enabled: chat.data.dm_enabled, can_send: chat.data.dm_enabled && chat.data.read_only === '' && !impersonating } : channel
+  const notice = chat.data ? chatNotice(chat.data, live, impersonating) : null
+  return (
+    <section data-testid="student-details-dm" aria-labelledby="student-details-dm-title" className="mb-6 flex flex-col gap-3 rounded-2xl border border-border bg-surface p-5 shadow-sm">
+      <div data-testid="student-details-dm-head" className="flex items-center justify-between gap-2">
+        <h2 data-testid="student-details-dm-title" id="student-details-dm-title" dir="auto" className="text-base font-semibold">
+          {t('chat.dm.with', { name })}
+        </h2>
+        <Button testId="student-details-dm-close" variant="ghost" size="sm" onClick={onClose}>
+          {t('chat.dm.close')}
+        </Button>
+      </div>
+      <ChatConversation
+        key={channel.id}
+        testId="student-details-dm-conversation"
+        channelId={channel.id}
+        canSend={live.can_send}
+        notice={notice && t(notice)}
+        label={t('chat.dm.with', { name })}
+        onChannelChanged={() => {
+          void qc.invalidateQueries({ queryKey: classChatKey(classId) })
+          void qc.invalidateQueries({ queryKey: dmListKey(classId) })
+        }}
+      />
+    </section>
   )
 }
 
