@@ -1,5 +1,5 @@
 import { expect, request, test } from '@playwright/test'
-import { ensureOrg, invite, requireAdminEnv, signIn } from './helpers'
+import { ensureOrg, invite, mailDir, requireAdminEnv, signIn } from './helpers'
 
 test.beforeAll(requireAdminEnv)
 
@@ -10,6 +10,7 @@ test.beforeAll(requireAdminEnv)
 
 test('subscribe, read the feed without a cookie, regenerate: the old link stops', async ({ page, browser, baseURL }) => {
   test.setTimeout(90_000)
+  test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir) to create the professor')
   await signIn(page, '/admin')
   await expect(page.getByTestId('admin-home-header')).toBeVisible()
   const orgId = await ensureOrg(page, 'e2e-calendar-feed', 'E2E Calendrier')
