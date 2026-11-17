@@ -183,31 +183,31 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | ID | Task | Status |
 |---|---|---|
 | M7-T01 | Notification center | split into T01a–T01d (rule 2) |
-| M7-T01a | Notifications core (server) + first producers | done 2026-11-15 (local; not deployed, rule 11) |
-| M7-T01b | The bell in the header | done 2026-11-15 (local; not deployed, rule 11) |
-| M7-T01c | Remaining producers | done 2026-11-15 (local; not deployed, rule 11) |
+| M7-T01a | Notifications core (server) + first producers | done 2026-11-15 (deployed 2026-11-17, PR #110) |
+| M7-T01b | The bell in the header | done 2026-11-15 (deployed 2026-11-17, PR #110) |
+| M7-T01c | Remaining producers | done 2026-11-15 (deployed 2026-11-17, PR #110) |
 | M7-T01d | Email preferences | split into T01d1, T01d2 (rule 2) |
-| M7-T01d1 | Email preferences: server (categories, routes, the emails) | done 2026-11-15 (local; not deployed, rule 11) |
-| M7-T01d2 | Email preferences: the settings screens | done 2026-11-15 (local; not deployed, rule 11) |
-| M7-T01d3 | Every notification email behind a switch, all off by default (owner, 2026-11-15) | done 2026-11-15 (local; not deployed, rule 11) |
-| M7-T01d3a | The purge warning always sent (owner, 2026-11-15) | done 2026-11-15 (local; not deployed, rule 11) |
-| M7-T01d4 | Class email switches: the professor allows each class-event email per class (owner, 2026-11-15) | done 2026-11-15 (local; not deployed, rule 11) |
+| M7-T01d1 | Email preferences: server (categories, routes, the emails) | done 2026-11-15 (deployed 2026-11-17, PR #110) |
+| M7-T01d2 | Email preferences: the settings screens | done 2026-11-15 (deployed 2026-11-17, PR #110) |
+| M7-T01d3 | Every notification email behind a switch, all off by default (owner, 2026-11-15) | done 2026-11-15 (deployed 2026-11-17, PR #110) |
+| M7-T01d3a | The purge warning always sent (owner, 2026-11-15) | done 2026-11-15 (deployed 2026-11-17, PR #110) |
+| M7-T01d4 | Class email switches: the professor allows each class-event email per class (owner, 2026-11-15) | done 2026-11-15 (deployed 2026-11-17, PR #110) |
 | M7-T02 | Announcements per class | done 2026-11-15 (T02a, T02b; local, rule 11) |
-| M7-T02a | Announcements: server (data, routes, scheduled publication, notification + email) | done 2026-11-15 (local; not deployed, rule 11) |
-| M7-T02b | Announcements: the professor's and the student's tabs | done 2026-11-15 (local; not deployed, rule 11) |
-| M7-T09 | The org's time zone everywhere in the web (owner, 2026-11-15) | done 2026-11-16 (local; not deployed, rule 11) |
+| M7-T02a | Announcements: server (data, routes, scheduled publication, notification + email) | done 2026-11-15 (deployed 2026-11-17, PR #110) |
+| M7-T02b | Announcements: the professor's and the student's tabs | done 2026-11-15 (deployed 2026-11-17, PR #110) |
+| M7-T09 | The org's time zone everywhere in the web (owner, 2026-11-15) | done 2026-11-16 (deployed 2026-11-17, PR #110) |
 | M7-T05 | Calendar view + per-user iCal feed | done 2026-11-16 (T05a, T05b; local, rule 11) |
-| M7-T05a | Calendar: the read and the view (student and professor) | done 2026-11-16 (local; not deployed, rule 11) |
-| M7-T05b | Calendar: the per-account iCal feed | done 2026-11-16 (local; not deployed, rule 11) |
+| M7-T05a | Calendar: the read and the view (student and professor) | done 2026-11-16 (deployed 2026-11-17, PR #110) |
+| M7-T05b | Calendar: the per-account iCal feed | done 2026-11-16 (deployed 2026-11-17, PR #110) |
 | M7-T06 | Weekly timetable → planned sessions | done 2026-11-16 (T06a, T06b; local, rule 11) |
-| M7-T06a | Timetable: server (slots, generation, sweeper, skips) | done 2026-11-16 (local; not deployed, rule 11) |
-| M7-T06b | Timetable: the screens + e2e | done 2026-11-16 (local; not deployed, rule 11) |
+| M7-T06a | Timetable: server (slots, generation, sweeper, skips) | done 2026-11-16 (deployed 2026-11-17, PR #110) |
+| M7-T06b | Timetable: the screens + e2e | done 2026-11-16 (deployed 2026-11-17, PR #110) |
 | M7-T07 | Absence threshold alerts | done 2026-11-16 (T07a, T07b; local, rule 11) |
-| M7-T07a | Absence alerts: server (limit, count, alerts, notifications) | done 2026-11-16 (local; not deployed, rule 11) |
-| M7-T07b | Absence alerts: the screens + e2e | done 2026-11-16 (local; not deployed, rule 11) |
-| M7-T08 ★ | Release `v1.4` | done 2026-11-16 (T08a, T08b); deployed with M7; tag waits for the owner's production checks (`docs/releases/v1.4.md`) |
-| M7-T08a | Data rights for M7 (export, deletion, purge) | done 2026-11-16 (local; deployed with M7) |
-| M7-T08b ★ | Journey, Lighthouse, fan-out check, release note, tag `v1.4` | done 2026-11-16, deployed with M7 except the tag (waits for the owner's production checks) |
+| M7-T07a | Absence alerts: server (limit, count, alerts, notifications) | done 2026-11-16 (deployed 2026-11-17, PR #110) |
+| M7-T07b | Absence alerts: the screens + e2e | done 2026-11-16 (deployed 2026-11-17, PR #110) |
+| M7-T08 ★ | Release `v1.4` | done 2026-11-16 (T08a, T08b); deployed 2026-11-17 (PR #110 `ca22478`, e2e fixes PR #111 `36ee201`, post-deploy e2e green); tag waits for the owner's production checks (`docs/releases/v1.4.md`) |
+| M7-T08a | Data rights for M7 (export, deletion, purge) | done 2026-11-16, deployed 2026-11-17 (PR #110) |
+| M7-T08b ★ | Journey, Lighthouse, fan-out check, release note, tag `v1.4` | done 2026-11-16, deployed 2026-11-17 (PR #110, #111) except the tag (waits for the owner's production checks) |
 ## M4–M13 (post-pilot)
 M8–M13 not started (M4, M5, M7 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
 
