@@ -3,7 +3,7 @@ package chat
 // Sending (M8-T01a): POST /app/chat/channels/{id}/messages and the socket
 // message chat.send run the same function, send. One transaction checks
 // the caller's access, the class's read-only state and the switch, stores
-// the message and emits chat.message on the class's topic. (sender_id,
+// the message and emits chat.message on the channel's topics (emit). (sender_id,
 // client_id) is the natural idempotency key: a resend returns the stored
 // message and emits nothing (the hub's dedupe is off for chat.send).
 
@@ -116,8 +116,8 @@ func nextID(last *uuid.UUID) uuid.UUID {
 
 // writeTarget loads channel id for a write by a, its class shared then the
 // channel locked (ShareChatClass, ChatWriteTarget):
-// the class's owner or an active student, else 404 (a DM channel too,
-// until M8-T02). The switch and read-only checks are the caller's.
+// the access of ChatChannel, else 404. The switch and read-only checks are
+// the caller's.
 func writeTarget(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID) (dbq.ChatWriteTargetRow, error) {
 	if err := q.ShareChatClass(ctx, dbq.ShareChatClassParams{ID: id, OrgID: a.ActiveOrgID}); err != nil {
 		return dbq.ChatWriteTargetRow{}, err
@@ -125,9 +125,6 @@ func writeTarget(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID
 	ch, err := q.ChatWriteTarget(ctx, dbq.ChatWriteTargetParams{ID: id, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
 	if err != nil {
 		return ch, noRows(err)
-	}
-	if ch.Kind != KindClass {
-		return ch, httpx.NotFound("not_found")
 	}
 	return ch, nil
 }
@@ -165,7 +162,7 @@ func (s *Service) send(ctx context.Context, a auth.Actor, id uuid.UUID, in Input
 // shared with the caller's access (so the switch, an archive or a removal
 // cannot change between the checks and the insert), a resend, the send
 // limit, read-only, the switch, the insert, the channel's last id, and
-// last the class topic's event.
+// last the event on the channel's topics.
 func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID, clientID, body string) (Message, bool, time.Duration, error) {
 	ch, err := writeTarget(ctx, q, a, id)
 	if err != nil {
@@ -183,7 +180,7 @@ func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uu
 	if reason := readOnly(ch.ClassArchivedAt, ch.OrgArchivedAt, ch.OwnerStatus); reason != "" {
 		return Message{}, false, 0, classes.ErrReadOnly(reason)
 	}
-	if !ch.ChatClassEnabled {
+	if !ch.Enabled {
 		return Message{}, false, 0, errDisabled()
 	}
 	mid := nextID(ch.LastMessageID)
@@ -205,7 +202,7 @@ func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uu
 		return Message{}, false, 0, err
 	}
 	// Last: the event.
-	if err := emit(ctx, q, ch.Kind, ch.ClassID, EventMessage, map[string]uuid.UUID{"channel": ch.ID, "id": mid}); err != nil {
+	if err := emit(ctx, q, ch, EventMessage, map[string]uuid.UUID{"channel": ch.ID, "id": mid}); err != nil {
 		return Message{}, false, 0, err
 	}
 	return Message{ID: mid, ChannelID: ch.ID, Sender: &Sender{a.AccountID, ch.MyName, ch.MyKind}, Mine: true, Body: body, CreatedAt: at}, true, 0, nil

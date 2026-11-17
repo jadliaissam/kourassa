@@ -13,7 +13,9 @@ import (
 )
 
 const chatChannel = `-- name: ChatChannel :one
-SELECT ch.id, ch.kind, ch.class_id, c.chat_class_enabled, (c.owner_id = $1)::boolean AS is_owner,
+SELECT ch.id, ch.kind, ch.class_id,
+       (CASE WHEN ch.kind = 'class' THEN c.chat_class_enabled ELSE c.chat_dm_enabled END)::boolean AS enabled,
+       (c.owner_id = $1)::boolean AS is_owner,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status
 FROM chat_channels ch
@@ -21,10 +23,13 @@ JOIN classes c ON c.id = ch.class_id AND c.org_id = ch.org_id
 JOIN orgs o ON o.id = ch.org_id
 JOIN accounts ow ON ow.id = c.owner_id AND ow.org_id IS NULL
 LEFT JOIN org_memberships om ON om.org_id = ch.org_id AND om.professor_id = c.owner_id
+LEFT JOIN class_members dm ON dm.id = ch.member_id AND dm.class_id = ch.class_id AND dm.org_id = ch.org_id
 WHERE ch.id = $2 AND ch.org_id = $3 AND c.org_id = $3
-  AND (c.owner_id = $1 OR EXISTS (
-    SELECT 1 FROM class_members m
-    WHERE m.class_id = ch.class_id AND m.org_id = $3 AND m.account_id = $1 AND m.status = 'active'))
+  AND CASE WHEN ch.kind = 'class' THEN
+        c.owner_id = $1 OR EXISTS (
+          SELECT 1 FROM class_members m
+          WHERE m.class_id = ch.class_id AND m.org_id = $3 AND m.account_id = $1 AND m.status = 'active')
+      ELSE coalesce(dm.status = 'active' AND (dm.account_id = $1 OR c.owner_id = $1), false) END
 `
 
 type ChatChannelParams struct {
@@ -34,18 +39,21 @@ type ChatChannelParams struct {
 }
 
 type ChatChannelRow struct {
-	ID               uuid.UUID
-	Kind             string
-	ClassID          uuid.UUID
-	ChatClassEnabled bool
-	IsOwner          bool
-	ClassArchivedAt  *time.Time
-	OrgArchivedAt    *time.Time
-	OwnerStatus      string
+	ID              uuid.UUID
+	Kind            string
+	ClassID         uuid.UUID
+	Enabled         bool
+	IsOwner         bool
+	ClassArchivedAt *time.Time
+	OrgArchivedAt   *time.Time
+	OwnerStatus     string
 }
 
-// A channel and its class, for an account that is the class's owner or one
-// of its active members (no row otherwise).
+// A channel and its class, for an account that may read it (no row
+// otherwise): a class channel's owner or active members; a DM's
+// (M8-T02a) class owner or its own member, only while that member is
+// active (a member who is not active hides the DM from both sides).
+// enabled is the switch of the channel's kind.
 // Not an org filter: a professor's account is global (org_id NULL), readable from any scope.
 func (q *Queries) ChatChannel(ctx context.Context, arg ChatChannelParams) (ChatChannelRow, error) {
 	row := q.db.QueryRow(ctx, chatChannel, arg.AccountID, arg.ID, arg.OrgID)
@@ -54,7 +62,7 @@ func (q *Queries) ChatChannel(ctx context.Context, arg ChatChannelParams) (ChatC
 		&i.ID,
 		&i.Kind,
 		&i.ClassID,
-		&i.ChatClassEnabled,
+		&i.Enabled,
 		&i.IsOwner,
 		&i.ClassArchivedAt,
 		&i.OrgArchivedAt,
@@ -65,19 +73,19 @@ func (q *Queries) ChatChannel(ctx context.Context, arg ChatChannelParams) (ChatC
 
 const chatClass = `-- name: ChatClass :one
 
-SELECT c.id, c.org_id, c.owner_id, c.chat_class_enabled, (c.owner_id = $1)::boolean AS is_owner,
+SELECT c.id, c.org_id, c.owner_id, c.chat_class_enabled, c.chat_dm_enabled, (c.owner_id = $1)::boolean AS is_owner,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
-       ch.id AS channel_id
+       ch.id AS channel_id, dm.id AS dm_channel_id
 FROM classes c
 JOIN orgs o ON o.id = c.org_id
 JOIN accounts ow ON ow.id = c.owner_id AND ow.org_id IS NULL
 LEFT JOIN org_memberships om ON om.org_id = c.org_id AND om.professor_id = c.owner_id
 LEFT JOIN chat_channels ch ON ch.class_id = c.id AND ch.org_id = c.org_id AND ch.kind = 'class'
+LEFT JOIN class_members me ON me.class_id = c.id AND me.org_id = c.org_id AND me.account_id = $1 AND me.status = 'active'
+LEFT JOIN chat_channels dm ON dm.member_id = me.id AND dm.org_id = c.org_id AND dm.kind = 'dm'
 WHERE c.id = $2 AND c.org_id = $3
-  AND (c.owner_id = $1 OR EXISTS (
-    SELECT 1 FROM class_members m
-    WHERE m.class_id = c.id AND m.org_id = $3 AND m.account_id = $1 AND m.status = 'active'))
+  AND (c.owner_id = $1 OR me.id IS NOT NULL)
 `
 
 type ChatClassParams struct {
@@ -91,18 +99,22 @@ type ChatClassRow struct {
 	OrgID            uuid.UUID
 	OwnerID          uuid.UUID
 	ChatClassEnabled bool
+	ChatDmEnabled    bool
 	IsOwner          bool
 	ClassArchivedAt  *time.Time
 	OrgArchivedAt    *time.Time
 	OwnerStatus      string
 	ChannelID        *uuid.UUID
+	DmChannelID      *uuid.UUID
 }
 
 // Class chat (M8-T01a, docs/specs/chat.md).
 // The class as the chat sees it, for an account that is its owner or one of
-// its active members (no row otherwise): the switch, what makes it
-// read-only, and its class channel (null until first turned on).
+// its active members (no row otherwise): the switches, what makes it
+// read-only, its class channel (null until first turned on) and, for a
+// member, their DM channel (null until first used, M8-T02a).
 // Not an org filter: a professor's account is global (org_id NULL), readable from any scope.
+// The caller's active membership (unique per class and account) and its DM.
 func (q *Queries) ChatClass(ctx context.Context, arg ChatClassParams) (ChatClassRow, error) {
 	row := q.db.QueryRow(ctx, chatClass, arg.AccountID, arg.ID, arg.OrgID)
 	var i ChatClassRow
@@ -111,10 +123,140 @@ func (q *Queries) ChatClass(ctx context.Context, arg ChatClassParams) (ChatClass
 		&i.OrgID,
 		&i.OwnerID,
 		&i.ChatClassEnabled,
+		&i.ChatDmEnabled,
 		&i.IsOwner,
 		&i.ClassArchivedAt,
 		&i.OrgArchivedAt,
 		&i.OwnerStatus,
+		&i.ChannelID,
+		&i.DmChannelID,
+	)
+	return i, err
+}
+
+const chatDMList = `-- name: ChatDMList :many
+SELECT ch.id, ch.member_id, a.display_name, ch.last_message_id, lm.created_at AS last_message_at
+FROM chat_channels ch
+JOIN class_members m ON m.id = ch.member_id AND m.class_id = ch.class_id AND m.org_id = ch.org_id AND m.status = 'active'
+JOIN accounts a ON a.id = m.account_id AND a.org_id = ch.org_id
+JOIN chat_messages lm ON lm.id = ch.last_message_id AND lm.org_id = ch.org_id
+WHERE ch.class_id = $1 AND ch.org_id = $2 AND ch.kind = 'dm' AND ch.last_message_id IS NOT NULL
+  AND ch.last_message_id < coalesce($3::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)
+ORDER BY ch.last_message_id DESC
+LIMIT $4
+`
+
+type ChatDMListParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+	Before  *uuid.UUID
+	Lim     int32
+}
+
+type ChatDMListRow struct {
+	ID            uuid.UUID
+	MemberID      *uuid.UUID
+	DisplayName   string
+	LastMessageID *uuid.UUID
+	LastMessageAt time.Time
+}
+
+// The owner's DMs of a class: those with a message, of active members,
+// newest last message first, keyset on last_message_id (unique: a message
+// id). The student's display name only (no email, no photo).
+func (q *Queries) ChatDMList(ctx context.Context, arg ChatDMListParams) ([]ChatDMListRow, error) {
+	rows, err := q.db.Query(ctx, chatDMList,
+		arg.ClassID,
+		arg.OrgID,
+		arg.Before,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ChatDMListRow
+	for rows.Next() {
+		var i ChatDMListRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.MemberID,
+			&i.DisplayName,
+			&i.LastMessageID,
+			&i.LastMessageAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const chatDMTarget = `-- name: ChatDMTarget :one
+
+SELECT c.id AS class_id, c.org_id, c.chat_dm_enabled, (c.owner_id = $1)::boolean AS is_owner,
+       c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
+       (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
+       m.id AS member_id, ch.id AS channel_id
+FROM classes c
+JOIN orgs o ON o.id = c.org_id
+JOIN accounts ow ON ow.id = c.owner_id AND ow.org_id IS NULL
+LEFT JOIN org_memberships om ON om.org_id = c.org_id AND om.professor_id = c.owner_id
+JOIN class_members m ON m.class_id = c.id AND m.org_id = c.org_id AND m.status = 'active'
+  AND CASE WHEN $2::uuid IS NULL THEN m.account_id = $1 ELSE m.id = $2::uuid END
+LEFT JOIN chat_channels ch ON ch.member_id = m.id AND ch.org_id = c.org_id AND ch.kind = 'dm'
+WHERE c.id = $3 AND c.org_id = $4
+  AND (c.owner_id = $1 OR m.account_id = $1)
+FOR SHARE OF c
+`
+
+type ChatDMTargetParams struct {
+	AccountID uuid.UUID
+	MemberID  *uuid.UUID
+	ID        uuid.UUID
+	OrgID     uuid.UUID
+}
+
+type ChatDMTargetRow struct {
+	ClassID         uuid.UUID
+	OrgID           uuid.UUID
+	ChatDmEnabled   bool
+	IsOwner         bool
+	ClassArchivedAt *time.Time
+	OrgArchivedAt   *time.Time
+	OwnerStatus     string
+	MemberID        uuid.UUID
+	ChannelID       *uuid.UUID
+}
+
+// DMs (M8-T02a).
+// A DM's get-or-create: the class shared (like a send's first lock: the
+// switches, an archive and every membership change lock the class row
+// first), with the target member and its DM channel (null until made). The
+// target is member_id when given, else the caller's own membership. A row
+// only when the member is active and the caller is the class's owner or
+// that member.
+// Not an org filter: a professor's account is global (org_id NULL), readable from any scope.
+func (q *Queries) ChatDMTarget(ctx context.Context, arg ChatDMTargetParams) (ChatDMTargetRow, error) {
+	row := q.db.QueryRow(ctx, chatDMTarget,
+		arg.AccountID,
+		arg.MemberID,
+		arg.ID,
+		arg.OrgID,
+	)
+	var i ChatDMTargetRow
+	err := row.Scan(
+		&i.ClassID,
+		&i.OrgID,
+		&i.ChatDmEnabled,
+		&i.IsOwner,
+		&i.ClassArchivedAt,
+		&i.OrgArchivedAt,
+		&i.OwnerStatus,
+		&i.MemberID,
 		&i.ChannelID,
 	)
 	return i, err
@@ -291,7 +433,9 @@ func (q *Queries) ChatMessagesBefore(ctx context.Context, arg ChatMessagesBefore
 }
 
 const chatWriteTarget = `-- name: ChatWriteTarget :one
-SELECT ch.id, ch.kind, ch.class_id, ch.last_message_id, c.chat_class_enabled, (c.owner_id = $1)::boolean AS is_owner,
+SELECT ch.id, ch.kind, ch.class_id, ch.last_message_id,
+       (CASE WHEN ch.kind = 'class' THEN c.chat_class_enabled ELSE c.chat_dm_enabled END)::boolean AS enabled,
+       (c.owner_id = $1)::boolean AS is_owner, c.owner_id, dm.account_id AS dm_account_id,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
        me.display_name AS my_name, me.kind AS my_kind
@@ -301,10 +445,13 @@ JOIN orgs o ON o.id = ch.org_id
 JOIN accounts ow ON ow.id = c.owner_id AND ow.org_id IS NULL
 LEFT JOIN org_memberships om ON om.org_id = ch.org_id AND om.professor_id = c.owner_id
 JOIN accounts me ON me.id = $1 AND (me.org_id IS NULL OR me.org_id = ch.org_id)
+LEFT JOIN class_members dm ON dm.id = ch.member_id AND dm.class_id = ch.class_id AND dm.org_id = ch.org_id
 WHERE ch.id = $2 AND ch.org_id = $3 AND c.org_id = $3
-  AND (c.owner_id = $1 OR EXISTS (
-    SELECT 1 FROM class_members m
-    WHERE m.class_id = ch.class_id AND m.org_id = $3 AND m.account_id = $1 AND m.status = 'active'))
+  AND CASE WHEN ch.kind = 'class' THEN
+        c.owner_id = $1 OR EXISTS (
+          SELECT 1 FROM class_members m
+          WHERE m.class_id = ch.class_id AND m.org_id = $3 AND m.account_id = $1 AND m.status = 'active')
+      ELSE coalesce(dm.status = 'active' AND (dm.account_id = $1 OR c.owner_id = $1), false) END
 FOR NO KEY UPDATE OF ch
 `
 
@@ -315,23 +462,25 @@ type ChatWriteTargetParams struct {
 }
 
 type ChatWriteTargetRow struct {
-	ID               uuid.UUID
-	Kind             string
-	ClassID          uuid.UUID
-	LastMessageID    *uuid.UUID
-	ChatClassEnabled bool
-	IsOwner          bool
-	ClassArchivedAt  *time.Time
-	OrgArchivedAt    *time.Time
-	OwnerStatus      string
-	MyName           string
-	MyKind           string
+	ID              uuid.UUID
+	Kind            string
+	ClassID         uuid.UUID
+	LastMessageID   *uuid.UUID
+	Enabled         bool
+	IsOwner         bool
+	OwnerID         uuid.UUID
+	DmAccountID     *uuid.UUID
+	ClassArchivedAt *time.Time
+	OrgArchivedAt   *time.Time
+	OwnerStatus     string
+	MyName          string
+	MyKind          string
 }
 
 // A write's channel (a send, a delete), after ShareChatClass: the same
 // access as ChatChannel, the channel locked (writes to one channel run one
-// at a time, and read its last message id), and the writer's name and kind
-// for the reply.
+// at a time, and read its last message id), the writer's name and kind
+// for the reply, and the participants of a DM (its events' user: topics).
 // Every insert into chat_messages must run after this lock and advance
 // the channel's last_message_id (SetChatChannelLast): the keyset ?after=
 // relies on ids growing in commit order per channel.
@@ -344,8 +493,10 @@ func (q *Queries) ChatWriteTarget(ctx context.Context, arg ChatWriteTargetParams
 		&i.Kind,
 		&i.ClassID,
 		&i.LastMessageID,
-		&i.ChatClassEnabled,
+		&i.Enabled,
 		&i.IsOwner,
+		&i.OwnerID,
+		&i.DmAccountID,
 		&i.ClassArchivedAt,
 		&i.OrgArchivedAt,
 		&i.OwnerStatus,
@@ -353,6 +504,22 @@ func (q *Queries) ChatWriteTarget(ctx context.Context, arg ChatWriteTargetParams
 		&i.MyKind,
 	)
 	return i, err
+}
+
+const dMChannelOf = `-- name: DMChannelOf :one
+SELECT id FROM chat_channels WHERE member_id = $1 AND org_id = $2 AND kind = 'dm'
+`
+
+type DMChannelOfParams struct {
+	MemberID *uuid.UUID
+	OrgID    uuid.UUID
+}
+
+func (q *Queries) DMChannelOf(ctx context.Context, arg DMChannelOfParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, dMChannelOf, arg.MemberID, arg.OrgID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const ensureClassChannel = `-- name: EnsureClassChannel :exec
@@ -448,6 +615,33 @@ func (q *Queries) InsertChatMessage(ctx context.Context, arg InsertChatMessagePa
 	return created_at, err
 }
 
+const insertDMChannel = `-- name: InsertDMChannel :one
+INSERT INTO chat_channels (id, org_id, class_id, kind, member_id) VALUES ($1, $2, $3, 'dm', $4)
+ON CONFLICT (member_id) WHERE kind = 'dm' DO NOTHING
+RETURNING id
+`
+
+type InsertDMChannelParams struct {
+	ID       uuid.UUID
+	OrgID    uuid.UUID
+	ClassID  uuid.UUID
+	MemberID *uuid.UUID
+}
+
+// A member's DM channel, made once (a concurrent make waits on the unique
+// index and makes nothing: no row).
+func (q *Queries) InsertDMChannel(ctx context.Context, arg InsertDMChannelParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, insertDMChannel,
+		arg.ID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.MemberID,
+	)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
 const lockChatMessage = `-- name: LockChatMessage :one
 SELECT id, channel_id, class_id, sender_id, deleted_at FROM chat_messages
 WHERE id = $1 AND org_id = $2
@@ -497,21 +691,23 @@ func (q *Queries) SetChatChannelLast(ctx context.Context, arg SetChatChannelLast
 }
 
 const setClassChat = `-- name: SetClassChat :exec
-UPDATE classes SET chat_class_enabled = $1, updated_at = now()
-WHERE id = $2 AND org_id = $3 AND owner_id = $4
+UPDATE classes SET chat_class_enabled = $1, chat_dm_enabled = $2, updated_at = now()
+WHERE id = $3 AND org_id = $4 AND owner_id = $5
 `
 
 type SetClassChatParams struct {
-	Enabled bool
-	ID      uuid.UUID
-	OrgID   uuid.UUID
-	OwnerID uuid.UUID
+	ClassEnabled bool
+	DmEnabled    bool
+	ID           uuid.UUID
+	OrgID        uuid.UUID
+	OwnerID      uuid.UUID
 }
 
-// The owner's switch.
+// The owner's switches.
 func (q *Queries) SetClassChat(ctx context.Context, arg SetClassChatParams) error {
 	_, err := q.db.Exec(ctx, setClassChat,
-		arg.Enabled,
+		arg.ClassEnabled,
+		arg.DmEnabled,
 		arg.ID,
 		arg.OrgID,
 		arg.OwnerID,

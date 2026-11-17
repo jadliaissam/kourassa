@@ -1,28 +1,35 @@
 -- Class chat (M8-T01a, docs/specs/chat.md).
 
 -- The class as the chat sees it, for an account that is its owner or one of
--- its active members (no row otherwise): the switch, what makes it
--- read-only, and its class channel (null until first turned on).
+-- its active members (no row otherwise): the switches, what makes it
+-- read-only, its class channel (null until first turned on) and, for a
+-- member, their DM channel (null until first used, M8-T02a).
 -- name: ChatClass :one
-SELECT c.id, c.org_id, c.owner_id, c.chat_class_enabled, (c.owner_id = @account_id)::boolean AS is_owner,
+SELECT c.id, c.org_id, c.owner_id, c.chat_class_enabled, c.chat_dm_enabled, (c.owner_id = @account_id)::boolean AS is_owner,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
-       ch.id AS channel_id
+       ch.id AS channel_id, dm.id AS dm_channel_id
 FROM classes c
 JOIN orgs o ON o.id = c.org_id
 -- Not an org filter: a professor's account is global (org_id NULL), readable from any scope.
 JOIN accounts ow ON ow.id = c.owner_id AND ow.org_id IS NULL
 LEFT JOIN org_memberships om ON om.org_id = c.org_id AND om.professor_id = c.owner_id
 LEFT JOIN chat_channels ch ON ch.class_id = c.id AND ch.org_id = c.org_id AND ch.kind = 'class'
+-- The caller's active membership (unique per class and account) and its DM.
+LEFT JOIN class_members me ON me.class_id = c.id AND me.org_id = c.org_id AND me.account_id = @account_id AND me.status = 'active'
+LEFT JOIN chat_channels dm ON dm.member_id = me.id AND dm.org_id = c.org_id AND dm.kind = 'dm'
 WHERE c.id = @id AND c.org_id = @org_id
-  AND (c.owner_id = @account_id OR EXISTS (
-    SELECT 1 FROM class_members m
-    WHERE m.class_id = c.id AND m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active'));
+  AND (c.owner_id = @account_id OR me.id IS NOT NULL);
 
--- A channel and its class, for an account that is the class's owner or one
--- of its active members (no row otherwise).
+-- A channel and its class, for an account that may read it (no row
+-- otherwise): a class channel's owner or active members; a DM's
+-- (M8-T02a) class owner or its own member, only while that member is
+-- active (a member who is not active hides the DM from both sides).
+-- enabled is the switch of the channel's kind.
 -- name: ChatChannel :one
-SELECT ch.id, ch.kind, ch.class_id, c.chat_class_enabled, (c.owner_id = @account_id)::boolean AS is_owner,
+SELECT ch.id, ch.kind, ch.class_id,
+       (CASE WHEN ch.kind = 'class' THEN c.chat_class_enabled ELSE c.chat_dm_enabled END)::boolean AS enabled,
+       (c.owner_id = @account_id)::boolean AS is_owner,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status
 FROM chat_channels ch
@@ -31,14 +38,17 @@ JOIN orgs o ON o.id = ch.org_id
 -- Not an org filter: a professor's account is global (org_id NULL), readable from any scope.
 JOIN accounts ow ON ow.id = c.owner_id AND ow.org_id IS NULL
 LEFT JOIN org_memberships om ON om.org_id = ch.org_id AND om.professor_id = c.owner_id
+LEFT JOIN class_members dm ON dm.id = ch.member_id AND dm.class_id = ch.class_id AND dm.org_id = ch.org_id
 WHERE ch.id = @id AND ch.org_id = @org_id AND c.org_id = @org_id
-  AND (c.owner_id = @account_id OR EXISTS (
-    SELECT 1 FROM class_members m
-    WHERE m.class_id = ch.class_id AND m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active'));
+  AND CASE WHEN ch.kind = 'class' THEN
+        c.owner_id = @account_id OR EXISTS (
+          SELECT 1 FROM class_members m
+          WHERE m.class_id = ch.class_id AND m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active')
+      ELSE coalesce(dm.status = 'active' AND (dm.account_id = @account_id OR c.owner_id = @account_id), false) END;
 
--- The owner's switch.
+-- The owner's switches.
 -- name: SetClassChat :exec
-UPDATE classes SET chat_class_enabled = @enabled, updated_at = now()
+UPDATE classes SET chat_class_enabled = @class_enabled, chat_dm_enabled = @dm_enabled, updated_at = now()
 WHERE id = @id AND org_id = @org_id AND owner_id = @owner_id;
 
 -- The class channel, made when the switch is first turned on.
@@ -58,13 +68,15 @@ FOR SHARE OF c;
 
 -- A write's channel (a send, a delete), after ShareChatClass: the same
 -- access as ChatChannel, the channel locked (writes to one channel run one
--- at a time, and read its last message id), and the writer's name and kind
--- for the reply.
+-- at a time, and read its last message id), the writer's name and kind
+-- for the reply, and the participants of a DM (its events' user: topics).
 -- Every insert into chat_messages must run after this lock and advance
 -- the channel's last_message_id (SetChatChannelLast): the keyset ?after=
 -- relies on ids growing in commit order per channel.
 -- name: ChatWriteTarget :one
-SELECT ch.id, ch.kind, ch.class_id, ch.last_message_id, c.chat_class_enabled, (c.owner_id = @account_id)::boolean AS is_owner,
+SELECT ch.id, ch.kind, ch.class_id, ch.last_message_id,
+       (CASE WHEN ch.kind = 'class' THEN c.chat_class_enabled ELSE c.chat_dm_enabled END)::boolean AS enabled,
+       (c.owner_id = @account_id)::boolean AS is_owner, c.owner_id, dm.account_id AS dm_account_id,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
        me.display_name AS my_name, me.kind AS my_kind
@@ -75,10 +87,13 @@ JOIN orgs o ON o.id = ch.org_id
 JOIN accounts ow ON ow.id = c.owner_id AND ow.org_id IS NULL
 LEFT JOIN org_memberships om ON om.org_id = ch.org_id AND om.professor_id = c.owner_id
 JOIN accounts me ON me.id = @account_id AND (me.org_id IS NULL OR me.org_id = ch.org_id)
+LEFT JOIN class_members dm ON dm.id = ch.member_id AND dm.class_id = ch.class_id AND dm.org_id = ch.org_id
 WHERE ch.id = @id AND ch.org_id = @org_id AND c.org_id = @org_id
-  AND (c.owner_id = @account_id OR EXISTS (
-    SELECT 1 FROM class_members m
-    WHERE m.class_id = ch.class_id AND m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active'))
+  AND CASE WHEN ch.kind = 'class' THEN
+        c.owner_id = @account_id OR EXISTS (
+          SELECT 1 FROM class_members m
+          WHERE m.class_id = ch.class_id AND m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active')
+      ELSE coalesce(dm.status = 'active' AND (dm.account_id = @account_id OR c.owner_id = @account_id), false) END
 FOR NO KEY UPDATE OF ch;
 
 -- name: SetChatChannelLast :exec
@@ -137,3 +152,52 @@ FOR NO KEY UPDATE;
 -- name: TombstoneChatMessage :exec
 UPDATE chat_messages SET body = '', deleted_at = @now::timestamptz, deleted_by = @by::uuid
 WHERE id = @id AND org_id = @org_id AND deleted_at IS NULL;
+
+-- DMs (M8-T02a).
+
+-- A DM's get-or-create: the class shared (like a send's first lock: the
+-- switches, an archive and every membership change lock the class row
+-- first), with the target member and its DM channel (null until made). The
+-- target is member_id when given, else the caller's own membership. A row
+-- only when the member is active and the caller is the class's owner or
+-- that member.
+-- name: ChatDMTarget :one
+SELECT c.id AS class_id, c.org_id, c.chat_dm_enabled, (c.owner_id = @account_id)::boolean AS is_owner,
+       c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
+       (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
+       m.id AS member_id, ch.id AS channel_id
+FROM classes c
+JOIN orgs o ON o.id = c.org_id
+-- Not an org filter: a professor's account is global (org_id NULL), readable from any scope.
+JOIN accounts ow ON ow.id = c.owner_id AND ow.org_id IS NULL
+LEFT JOIN org_memberships om ON om.org_id = c.org_id AND om.professor_id = c.owner_id
+JOIN class_members m ON m.class_id = c.id AND m.org_id = c.org_id AND m.status = 'active'
+  AND CASE WHEN sqlc.narg(member_id)::uuid IS NULL THEN m.account_id = @account_id ELSE m.id = sqlc.narg(member_id)::uuid END
+LEFT JOIN chat_channels ch ON ch.member_id = m.id AND ch.org_id = c.org_id AND ch.kind = 'dm'
+WHERE c.id = @id AND c.org_id = @org_id
+  AND (c.owner_id = @account_id OR m.account_id = @account_id)
+FOR SHARE OF c;
+
+-- A member's DM channel, made once (a concurrent make waits on the unique
+-- index and makes nothing: no row).
+-- name: InsertDMChannel :one
+INSERT INTO chat_channels (id, org_id, class_id, kind, member_id) VALUES (@id, @org_id, @class_id, 'dm', @member_id)
+ON CONFLICT (member_id) WHERE kind = 'dm' DO NOTHING
+RETURNING id;
+
+-- name: DMChannelOf :one
+SELECT id FROM chat_channels WHERE member_id = @member_id AND org_id = @org_id AND kind = 'dm';
+
+-- The owner's DMs of a class: those with a message, of active members,
+-- newest last message first, keyset on last_message_id (unique: a message
+-- id). The student's display name only (no email, no photo).
+-- name: ChatDMList :many
+SELECT ch.id, ch.member_id, a.display_name, ch.last_message_id, lm.created_at AS last_message_at
+FROM chat_channels ch
+JOIN class_members m ON m.id = ch.member_id AND m.class_id = ch.class_id AND m.org_id = ch.org_id AND m.status = 'active'
+JOIN accounts a ON a.id = m.account_id AND a.org_id = ch.org_id
+JOIN chat_messages lm ON lm.id = ch.last_message_id AND lm.org_id = ch.org_id
+WHERE ch.class_id = @class_id AND ch.org_id = @org_id AND ch.kind = 'dm' AND ch.last_message_id IS NOT NULL
+  AND ch.last_message_id < coalesce(sqlc.narg(before)::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)
+ORDER BY ch.last_message_id DESC
+LIMIT @lim;
