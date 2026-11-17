@@ -2,7 +2,7 @@ import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { events } from '../realtime/registry'
 import { SocketError, type SocketClient } from '../realtime/socket'
 import { fakeApi, json } from '../test/fakeApi'
-import { catchUp, chatMessagesKey, chatMessagesQuery, mergeDmFirstPage, mergeNewest, sendChatMessage, splitLinks, type ChannelLog, type ChatMessage } from './chat-api'
+import { catchUp, chatMessagesKey, chatMessagesQuery, dmListKey, dmListQuery, loadOlderDms, mergeDmFirstPage, mergeNewest, sendChatMessage, splitLinks, type ChannelLog, type ChatMessage } from './chat-api'
 
 // The chat's data layer (M8-T01b): the newest page merged into what is held
 // (overlap, gap by the cursor, a refetch racing a catch-up or an ack), the
@@ -241,4 +241,40 @@ describe('mergeDmFirstPage (the owner’s DM list read again on a DM event)', ()
     const page = { dms: [row(7), row(6)], more: true }
     expect(mergeDmFirstPage(cur, page)).toEqual(page)
   })
+})
+
+test('the DM list’s first page read again while "Plus" lands keeps the older page', async () => {
+  const row = (n: number) => ({ channel_id: `dm${n}`, member_id: `m${n}`, name: `S${n}`, last_message_id: `l00${n}`, last_message_at: '' })
+  const first = deferred<Response>()
+  fakeApi({
+    routes: {
+      'GET /app/classes/k1/chat/dms': (_i, url) =>
+        url.searchParams.get('before') ? json(200, { dms: [row(1)], more: false }) : first.promise,
+    },
+  })
+  const qc = new QueryClient()
+  qc.setQueryData(dmListKey('k1'), { dms: [row(3), row(2)], more: true })
+  const refetch = qc.fetchQuery(dmListQuery(qc, 'k1'))
+  await loadOlderDms(qc, 'k1')
+  expect(qc.getQueryData<{ dms: { channel_id: string }[] }>(dmListKey('k1'))!.dms.map((d) => d.channel_id)).toEqual(['dm3', 'dm2', 'dm1'])
+  first.resolve(json(200, { dms: [row(3), row(2)], more: true }))
+  const out = await refetch
+  expect(out.dms.map((d) => d.channel_id)).toEqual(['dm3', 'dm2', 'dm1'])
+  expect(out.more).toBe(false)
+})
+
+test('an off-screen chat.deleted keeps the pending and failed sends of the log', () => {
+  const qc = new QueryClient()
+  const failed = { client_id: 'c1', body: 'Pas parti', status: 'failed' as const, error: null, at: '' }
+  qc.setQueryData(KEY, log([msg('m1')], { pending: [failed] }))
+  events.apply({ type: 'chat.deleted', topic: 'user:p1', seq: 1, ts: '', data: { channel: CH, id: 'm1' } }, qc)
+  const held = qc.getQueryData<ChannelLog>(KEY)!
+  expect(held.pending).toEqual([failed])
+  expect(held.messages).toEqual([])
+  expect(held.cursor).toBe('')
+  expect(qc.getQueryState(KEY)!.isInvalidated).toBe(true)
+  // Without pending ones, the log goes.
+  qc.setQueryData(chatMessagesKey('ch2'), log([msg('m1')]))
+  events.apply({ type: 'chat.deleted', topic: 'class:k1', seq: 1, ts: '', data: { channel: 'ch2', id: 'm1' } }, qc)
+  expect(qc.getQueryData(chatMessagesKey('ch2'))).toBeUndefined()
 })

@@ -6,8 +6,9 @@ test.beforeAll(requireAdminEnv)
 // Private messages (M8-T02b): the professor turns them on; a student writes
 // to the teacher; the professor sees it live in "Messages privés" and
 // answers; the student sees the answer live; a classmate sees no trace of
-// it (no entry, 404 on its id); "Écrire" on a student's page; off hides the
-// students' entry. The list's paging, live refetch and read-only modes are
+// it (no entry, 404 on its id), nor does another class's student (404);
+// "Écrire" on a student's page; off hides the students' entry and refuses
+// sends from both sides. The list's paging, live refetch and read-only modes are
 // covered by the component tests and the backend's (docs/specs/chat.md).
 
 async function joinAs(browser: Browser, code: string, name: string, email: string): Promise<Page> {
@@ -53,13 +54,17 @@ test('private messages: on, a student writes, the professor answers live, a clas
 
   const course = ((await (await prof.request.post('/app/courses', { data: { title: 'Réseaux', language: 'fr' } })).json()) as { course: { id: string } }).course
   const years = (await (await page.request.get(`/app/admin/orgs/${orgId}/years`)).json()) as { years: { semesters: { id: string }[] }[] }
-  const cls = ((await (await prof.request.post('/app/classes', { data: { title: 'L3 Réseaux', course_id: course.id, semester_id: years.years[0]!.semesters[0]!.id, join_auto_approve: true } })).json()) as {
-    class: { id: string; join_code: string }
-  }).class
+  const newClass = async (title: string) =>
+    ((await (await prof.request.post('/app/classes', { data: { title, course_id: course.id, semester_id: years.years[0]!.semesters[0]!.id, join_auto_approve: true } })).json()) as {
+      class: { id: string; join_code: string }
+    }).class
+  const cls = await newClass('L3 Réseaux')
+  const other = await newClass('M1 Réseaux')
 
   const stamp = Date.now()
   const amina = await joinAs(browser, cls.join_code, 'Amina Benali', `dm-a-${stamp}@e2e.test`)
   const youssef = await joinAs(browser, cls.join_code, 'Youssef Alami', `dm-y-${stamp}@e2e.test`)
+  const karim = await joinAs(browser, other.join_code, 'Karim Idrissi', `dm-k-${stamp}@e2e.test`)
 
   // Off by default: no entry for the students.
   for (const s of [amina, youssef]) {
@@ -99,6 +104,8 @@ test('private messages: on, a student writes, the professor answers live, a clas
   expect(youssefChat.channels.map((c) => c.id)).not.toContain(dmId)
   expect((await youssef.request.get(`/app/chat/channels/${dmId}/messages`)).status()).toBe(404)
   expect((await youssef.request.get(`/app/classes/${cls.id}/chat/dms`)).status()).toBe(403)
+  // Another class's student: 404.
+  expect((await karim.request.get(`/app/chat/channels/${dmId}/messages`)).status()).toBe(404)
 
   // "Écrire" on Youssef's page: the professor writes first; Youssef reads it in his entry.
   const members = ((await (await prof.request.get(`/app/classes/${cls.id}/members`)).json()) as { members: { id: string; display_name: string }[] }).members
@@ -123,4 +130,10 @@ test('private messages: on, a student writes, the professor answers live, a clas
   await expect(prof.getByTestId('class-dm-conversation-composer')).toHaveCount(0)
   await expect(prof.getByTestId('class-dm-conversation-notice')).toBeVisible()
   expect((await amina.request.get(`/app/chat/channels/${dmId}/messages`)).status()).toBe(403)
+  // Sends refused for both sides while off.
+  for (const [who, p] of [['a', amina], ['p', prof]] as const) {
+    const res = await p.request.post(`/app/chat/channels/${dmId}/messages`, { data: { client_id: `e2e-off-${who}-${stamp}`, body: 'Encore là ?' } })
+    expect(res.status()).toBe(403)
+    expect(((await res.json()) as { error: { code: string } }).error.code).toBe('chat_disabled')
+  }
 })

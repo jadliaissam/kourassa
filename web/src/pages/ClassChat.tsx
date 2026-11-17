@@ -131,7 +131,9 @@ function DmSection({ cls, chat, readOnly, impersonating }: { cls: SchoolClass; c
   const { wanted, toggle, change } = useChatSwitch(cls.id, 'dm_enabled')
   const list = useQuery(dmListQuery(qc, cls.id))
   const more = useMutation({ mutationFn: () => loadOlderDms(qc, cls.id) })
-  const [selected, setSelected] = useState<DmSummary | null>(null)
+  const [picked, setPicked] = useState<DmSummary | null>(null)
+  // A DM that left the list (its member removed) is no longer selected.
+  const selected = (picked && list.data?.dms.find((d) => d.channel_id === picked.channel_id)) ?? null
   // The selected DM as a channel: the owner sends while on, not read only, not impersonating.
   const channel: ChatChannel | null = selected && {
     id: selected.channel_id,
@@ -179,7 +181,7 @@ function DmSection({ cls, chat, readOnly, impersonating }: { cls: SchoolClass; c
           <div data-testid="class-dm-side" className="flex min-w-0 flex-col gap-2">
             <ul data-testid="class-dm-list" aria-label={t('chat.dm.list')} className="flex flex-col gap-1">
               {list.data.dms.map((d) => (
-                <DmRow key={d.channel_id} d={d} active={selected?.channel_id === d.channel_id} onSelect={() => setSelected(d)} />
+                <DmRow key={d.channel_id} d={d} active={selected?.channel_id === d.channel_id} onSelect={() => setPicked(d)} />
               ))}
             </ul>
             {list.data.more && (
@@ -195,7 +197,7 @@ function DmSection({ cls, chat, readOnly, impersonating }: { cls: SchoolClass; c
                 <h3 data-testid="class-dm-open-title" dir="auto" className="truncate text-sm font-semibold">
                   {t('chat.dm.with', { name: selected.name })}
                 </h3>
-                <Button testId="class-dm-close" variant="ghost" size="sm" onClick={() => setSelected(null)}>
+                <Button testId="class-dm-close" variant="ghost" size="sm" onClick={() => setPicked(null)}>
                   {t('chat.dm.close')}
                 </Button>
               </div>

@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { ChatMessage, ClassChat, DmSummary } from '../app/chat-api'
 import type { Account } from '../auth/session'
 import { events } from '../realtime/registry'
-import { PROFESSOR, fakeApi, inZone, json } from '../test/fakeApi'
+import { PROFESSOR, apiError, fakeApi, inZone, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import type { MemberDetails } from '../workspace/member-details-api'
@@ -82,13 +82,15 @@ function pages(messages: ChatMessage[]) {
   }
 }
 
+type Routes = NonNullable<NonNullable<Parameters<typeof fakeApi>[0]>['routes']>
+
 const profChat = (over: Partial<ClassChat> = {}): ClassChat => ({ class_enabled: false, dm_enabled: true, read_only: '', channels: [], ...over })
 
 /**
  * The professor's side: `dms` is the whole list newest first (served by
  * pages of `limit`, keyset on last_message_id descending).
  */
-function professor({ chat = profChat(), dms = [] as DmSummary[], account = PROF, limit = 50, messages = {} as Record<string, ChatMessage[]> } = {}) {
+function professor({ chat = profChat(), dms = [] as DmSummary[], account = PROF, limit = 50, messages = {} as Record<string, ChatMessage[]>, extra = {} as Routes } = {}) {
   const st = { chat, dms, messages }
   const api = fakeApi({
     account,
@@ -107,6 +109,7 @@ function professor({ chat = profChat(), dms = [] as DmSummary[], account = PROF,
         return json(200, { chat: st.chat })
       },
       'GET /app/chat/channels/*/messages': (_i, url) => pages(st.messages[url.pathname.split('/')[4]!] ?? [])(url),
+      ...extra,
     },
   })
   return { ...api, st }
@@ -222,7 +225,7 @@ const D: MemberDetails = {
   note: null,
 }
 
-function detailsPage({ chat = profChat(), account = PROF } = {}) {
+function detailsPage({ chat = profChat(), account = PROF, extra = {} as Routes } = {}) {
   return fakeApi({
     account,
     routes: {
@@ -235,6 +238,7 @@ function detailsPage({ chat = profChat(), account = PROF } = {}) {
       'GET /app/classes/k1/chat': () => json(200, { chat }),
       'POST /app/classes/k1/chat/dms': () => json(201, { channel: { id: 'dm1', kind: 'dm', enabled: true, can_send: true, member_id: 'm1' } }),
       'GET /app/chat/channels/dm1/messages': () => json(200, { messages: [msg('a1', 'dm1', { body: 'Déjà écrit' })], more: false }),
+      ...extra,
     },
   })
 }
@@ -270,7 +274,7 @@ test.each([
 const studentChat = (over: Partial<ClassChat> = {}): ClassChat => ({ class_enabled: false, dm_enabled: true, read_only: '', channels: [], ...over })
 const DM = { id: 'dm1', kind: 'dm' as const, enabled: true, can_send: true, member_id: 'm1' }
 
-function student({ chat = studentChat(), account = STUDENT, messages = [] as ChatMessage[] } = {}) {
+function student({ chat = studentChat(), account = STUDENT, messages = [] as ChatMessage[], extra = {} as Routes } = {}) {
   const st = { chat, messages }
   const api = fakeApi({
     account,
@@ -293,6 +297,7 @@ function student({ chat = studentChat(), account = STUDENT, messages = [] as Cha
         return json(201, { channel: DM })
       },
       'GET /app/chat/channels/dm1/messages': (_i, url) => pages(st.messages)(url),
+      ...extra,
     },
   })
   return { ...api, st }
@@ -387,4 +392,99 @@ test('the student’s DM card in Arabic, right to left', async () => {
     fireEvent.click(screen.getByTestId('student-class-shell-topbar-language'))
     await waitFor(() => expect(document.documentElement).toHaveAttribute('dir', 'ltr'))
   }
+})
+
+test('a failed DM send survives switching rows and an off-screen chat.deleted', async () => {
+  professor({
+    dms: [dmRow(2), dmRow(1)],
+    messages: { dm1: [msg('a1', 'dm1')], dm2: [msg('b1', 'dm2')] },
+    extra: { 'POST /app/chat/channels/dm1/messages': () => apiError(500, 'internal') },
+  })
+  const r = renderApp('/workspace/org-a/classes/k1?tab=discussion')
+  fireEvent.click(await screen.findByTestId('class-dm-row-m1-open'))
+  await screen.findByTestId('class-dm-conversation-m-a1')
+  fireEvent.change(screen.getByTestId('class-dm-conversation-composer-input'), { target: { value: 'Pas parti' } })
+  fireEvent.keyDown(screen.getByTestId('class-dm-conversation-composer-input'), { key: 'Enter' })
+  const failed = await screen.findByText('Non envoyé')
+  expect(failed).toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('class-dm-row-m2-open'))
+  await screen.findByTestId('class-dm-conversation-m-b1')
+  act(() => events.apply({ type: 'chat.deleted', topic: 'user:p1', seq: 1, ts: '', data: { channel: 'dm1', id: 'a1' } }, r.app.queryClient))
+  fireEvent.click(screen.getByTestId('class-dm-row-m1-open'))
+  await screen.findByTestId('class-dm-conversation-m-a1')
+  expect(screen.getByText('Pas parti')).toBeInTheDocument()
+  expect(screen.getByText('Non envoyé')).toBeInTheDocument()
+})
+
+test('a selected DM that leaves the list is no longer shown', async () => {
+  const { st } = professor({ dms: [dmRow(2), dmRow(1)], messages: { dm1: [msg('a1', 'dm1')] } })
+  const r = renderApp('/workspace/org-a/classes/k1?tab=discussion')
+  fireEvent.click(await screen.findByTestId('class-dm-row-m1-open'))
+  await screen.findByTestId('class-dm-conversation-m-a1')
+  st.dms = [dmRow(2)]
+  act(() => events.apply({ type: 'chat.message', topic: 'user:p1', seq: 1, ts: '', data: { channel: 'dm2', id: 'b9' } }, r.app.queryClient))
+  await waitFor(() => expect(screen.queryByTestId('class-dm-row-m1')).not.toBeInTheDocument())
+  expect(screen.queryByTestId('class-dm-conversation')).not.toBeInTheDocument()
+})
+
+test('the student’s open refused 403 chat_disabled: the list is read again and the card goes', async () => {
+  const { st, calls } = student({
+    extra: {
+      'POST /app/classes/k1/chat/dms': () => {
+        st.chat = studentChat({ dm_enabled: false })
+        return apiError(403, 'chat_disabled')
+      },
+    },
+  })
+  renderApp('/home/classes/k1')
+  const open = await screen.findByTestId('student-dm-open')
+  const before = calls('GET /app/classes/k1/chat').length
+  fireEvent.click(open)
+  await waitFor(() => expect(screen.queryByTestId('student-dm')).not.toBeInTheDocument())
+  expect(calls('GET /app/classes/k1/chat').length).toBe(before + 1)
+  expect(calls('POST /app/classes/k1/chat/dms')).toHaveLength(1)
+})
+
+test('the student’s open refused for another reason shows the error and keeps the card', async () => {
+  student({ extra: { 'POST /app/classes/k1/chat/dms': () => apiError(429, 'rate_limited', { 'Retry-After': '7' }) } })
+  renderApp('/home/classes/k1')
+  fireEvent.click(await screen.findByTestId('student-dm-open'))
+  expect(await screen.findByTestId('student-dm-error')).toHaveTextContent('7 s')
+  expect(screen.getByTestId('student-dm-open')).toBeInTheDocument()
+})
+
+test('"Écrire" refused 404 (the member left): the student page is read again and the action goes', async () => {
+  const state = { status: 'active' }
+  const { calls } = detailsPage({
+    extra: {
+      'GET /app/classes/k1/members/m1': () => json(200, { ...D, member: { ...D.member, status: state.status } }),
+      'POST /app/classes/k1/chat/dms': () => {
+        state.status = 'removed'
+        return apiError(404, 'not_found')
+      },
+    },
+  })
+  renderApp('/workspace/org-a/classes/k1/students/m1')
+  fireEvent.click(await screen.findByTestId('student-details-write'))
+  await waitFor(() => expect(screen.queryByTestId('student-details-write')).not.toBeInTheDocument())
+  expect(calls('GET /app/classes/k1/members/m1').length).toBe(2)
+  expect(screen.queryByTestId('student-details-dm')).not.toBeInTheDocument()
+})
+
+test('"Écrire" refused 409 class_read_only: the chat settings are read again and the action goes', async () => {
+  const state = { chat: profChat() }
+  const { calls } = detailsPage({
+    extra: {
+      'GET /app/classes/k1/chat': () => json(200, { chat: state.chat }),
+      'POST /app/classes/k1/chat/dms': () => {
+        state.chat = profChat({ read_only: 'class_archived' })
+        return apiError(409, 'class_read_only')
+      },
+    },
+  })
+  renderApp('/workspace/org-a/classes/k1/students/m1')
+  fireEvent.click(await screen.findByTestId('student-details-write'))
+  await waitFor(() => expect(screen.queryByTestId('student-details-write')).not.toBeInTheDocument())
+  expect(calls('GET /app/classes/k1/chat').length).toBe(2)
+  expect(screen.queryByTestId('student-details-dm')).not.toBeInTheDocument()
 })

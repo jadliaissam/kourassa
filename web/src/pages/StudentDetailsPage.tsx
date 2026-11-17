@@ -16,10 +16,10 @@ import { SkeletonText } from '../ui/Skeleton'
 import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
 import { memberProgressQuery } from '../workspace/materials-api'
-import { memberDetailsQuery, memberGradesQuery, NOTE_MAX, saveNote, type MemberAttempt, type MemberDetails, type MemberGrades } from '../workspace/member-details-api'
+import { memberDetailsKey, memberDetailsQuery, memberGradesQuery, NOTE_MAX, saveNote, type MemberAttempt, type MemberDetails, type MemberGrades } from '../workspace/member-details-api'
 import { marksQuery } from '../workspace/participation-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
-import { changesChannel, chatErrorText, chatNotice, classChatKey, classChatQuery, dmListKey, openDm, type ChatChannel } from '../app/chat-api'
+import { changesChannel, chatErrorText, chatNotice, classChatKey, classChatQuery, dmListKey, openDm, type ChatChannel, type ClassChat } from '../app/chat-api'
 import { meQuery } from '../auth/session'
 import { Icon } from '../ui/Icon'
 import { ChatConversation } from './ChatConversation'
@@ -42,12 +42,15 @@ export function StudentDetailsPage() {
   const { t } = useI18n()
   const { orgId, classId, memberId } = route.useParams()
   const details = useQuery(memberDetailsQuery(classId, memberId))
+  // The class's chat settings (M8-T02b "Écrire") are read with the details,
+  // so the header's actions are drawn once and never shift; a refusal reads as off.
+  const chat = useQuery(classChatQuery(classId))
   return (
     <ProfessorShell orgId={orgId} active="classes">
       <BackLink testId="student-details-back" to="/workspace/$orgId/classes/$classId" params={{ orgId, classId }} search={{ tab: 'students' }}>
         {t('details.back')}
       </BackLink>
-      {details.isPending ? (
+      {details.isPending || chat.isPending ? (
         <SkeletonText testId="student-details-loading" lines={6} />
       ) : details.isError ? (
         isApiError(details.error) && details.error.status === 404 ? (
@@ -56,13 +59,13 @@ export function StudentDetailsPage() {
           <FormError testId="student-details-error" message={t(errorMessageKey(details.error))} />
         )
       ) : (
-        <Details classId={classId} d={details.data} />
+        <Details classId={classId} d={details.data} chat={chat.data} />
       )}
     </ProfessorShell>
   )
 }
 
-function Details({ classId, d }: { classId: string; d: MemberDetails }) {
+function Details({ classId, d, chat }: { classId: string; d: MemberDetails; chat: ClassChat | undefined }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const rate = useRate()
@@ -77,7 +80,7 @@ function Details({ classId, d }: { classId: string; d: MemberDetails }) {
         description={m.email}
         actions={
           <>
-            {m.status === 'active' && <WriteButton classId={classId} memberId={m.member_id} onOpen={setDm} />}
+            {m.status === 'active' && chat && <WriteButton classId={classId} memberId={m.member_id} chat={chat} onOpen={setDm} />}
             <Badge testId="student-details-status" tone={m.status === 'active' ? 'success' : 'warning'}>
               {t(`details.status.${m.status}`)}
             </Badge>
@@ -204,19 +207,21 @@ function Details({ classId, d }: { classId: string; d: MemberDetails }) {
  * and the professor can write (not a read-only class, not an impersonation);
  * the conversation shows in a panel on this page.
  */
-function WriteButton({ classId, memberId, onOpen }: { classId: string; memberId: string; onOpen: (c: ChatChannel) => void }) {
+function WriteButton({ classId, memberId, chat, onOpen }: { classId: string; memberId: string; chat: ClassChat; onOpen: (c: ChatChannel) => void }) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
-  const chat = useQuery(classChatQuery(classId))
   const open = useMutation({
     mutationFn: () => openDm(qc, classId, memberId),
     onSuccess: onOpen,
     onError: (err) => {
-      if (changesChannel(err)) void qc.invalidateQueries({ queryKey: classChatKey(classId) })
+      if (!changesChannel(err)) return
+      void qc.invalidateQueries({ queryKey: classChatKey(classId) })
+      // 404: the member is no longer active (or gone): their page is read again.
+      if (isApiError(err) && err.code === 'not_found') void qc.invalidateQueries({ queryKey: memberDetailsKey(classId, memberId), exact: true })
     },
   })
-  if (!chat.data?.dm_enabled || chat.data.read_only !== '' || impersonating) return null
+  if (!chat.dm_enabled || chat.read_only !== '' || impersonating) return null
   return (
     <span data-testid="student-details-write-wrap" className="inline-flex flex-col items-end gap-1">
       <Button testId="student-details-write" size="sm" variant="secondary" loading={open.isPending} onClick={() => open.mutate()}>

@@ -190,7 +190,11 @@ export function mergeDmFirstPage(cur: DmList | undefined, page: DmList): DmList 
 export const dmListQuery = (qc: QueryClient, classId: string) =>
   queryOptions({
     queryKey: dmListKey(classId),
-    queryFn: async ({ signal }) => mergeDmFirstPage(qc.getQueryData<DmList>(dmListKey(classId)), await fetchDms(classId, '', signal)),
+    queryFn: async ({ signal }) => {
+      const page = await fetchDms(classId, '', signal)
+      // What is held when the answer arrives: a "Plus" that landed meanwhile stays.
+      return mergeDmFirstPage(qc.getQueryData<DmList>(dmListKey(classId)), page)
+    },
   })
 
 /** The DM list's next page (keyset on the last row's last message id). */
@@ -288,6 +292,9 @@ export const chatMessagesQuery = (qc: QueryClient, channelId: string) =>
     },
     // Fresh through the events (chat.message, chat.deleted) and the socket's refetch on reconnect.
     staleTime: Infinity,
+    // Kept for the session: a log can hold pending or failed sends of a
+    // conversation that is not on screen (a DM row switched, a card hidden).
+    gcTime: Infinity,
   })
 
 /** The page before the oldest held. */
@@ -455,6 +462,18 @@ function dmEvent(qc: QueryClient, topic: string, channelId: string) {
   })
 }
 
+function dropStored(qc: QueryClient, channelId: string) {
+  const key = chatMessagesKey(channelId)
+  const log = qc.getQueryData<ChannelLog>(key)
+  if (!log?.pending.length) {
+    qc.removeQueries({ queryKey: key, exact: true })
+    return
+  }
+  // An empty cursor: the next read is the newest page, as a gap.
+  qc.setQueryData<ChannelLog>(key, { ...log, messages: [], cursor: '', more: true })
+  void qc.invalidateQueries({ queryKey: key, exact: true, refetchType: 'none' })
+}
+
 const off = [
   events.on('chat.message', (event, qc) => {
     const c = channelOf(event.data)
@@ -467,8 +486,9 @@ const off = [
     const c = channelOf(event.data)
     if (!c) return
     if (observed(qc, c.channel)) void refreshMessage(qc, c.channel, c.id).catch(() => undefined)
-    // Not on screen: read again from the newest page when it opens.
-    else qc.removeQueries({ queryKey: chatMessagesKey(c.channel), exact: true })
+    // Not on screen: read again from the newest page when it opens. Pending
+    // and failed sends stay (only the stored messages are dropped).
+    else dropStored(qc, c.channel)
   }),
   events.on('chat.settings', (event, qc) => {
     const classId = (event.data as { class?: unknown } | undefined)?.class
