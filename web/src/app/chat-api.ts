@@ -1,0 +1,401 @@
+// A class's chat (M8-T01b; backend: internal/chat, docs/specs/chat.md): the
+// class's channel list (the professor's switch and the student's view), a
+// channel's messages as one log per channel in the query cache (oldest
+// first, older pages on demand, the live catch-up with `after`), the
+// optimistic send over the socket with a browser-made client_id (REST when
+// the socket is not online; a retry keeps the client_id, so the server
+// stores one message), the own delete and the live handlers.
+import { queryOptions, type QueryClient } from '@tanstack/react-query'
+import { api, ApiError, isApiError } from '../api/client'
+import { errorMessageKey } from '../api/messages'
+import type { MessageKey } from '../i18n/messages'
+import type { TranslateFn } from '../i18n/translate'
+import { events } from '../realtime/registry'
+import { isSocketError, type SocketClient } from '../realtime/socket'
+import { classKeys } from '../workspace/classes-api'
+
+export interface ChatSender {
+  id: string
+  name: string
+  role: 'professor' | 'student'
+}
+
+export interface ChatMessage {
+  id: string
+  channel_id: string
+  /** null: the sender's account was deleted (then a tombstone). */
+  sender: ChatSender | null
+  mine: boolean
+  /** '' once deleted. */
+  body: string
+  created_at: string
+  /** by: 'author', 'account' (the sender's account was deleted), 'professor' (T04), '' (the deleting account is gone). */
+  deleted: { at: string; by: 'author' | 'account' | 'professor' | '' } | null
+}
+
+export interface ChatChannel {
+  id: string
+  kind: 'class' | 'dm'
+  enabled: boolean
+  can_send: boolean
+}
+
+export type ChatReadOnly = '' | 'class_archived' | 'org_archived' | 'owner_inactive'
+
+export interface ClassChat {
+  class_enabled: boolean
+  read_only: ChatReadOnly
+  channels: ChatChannel[]
+}
+
+/** A message sent from this page and not stored yet (or refused). */
+export interface PendingMessage {
+  client_id: string
+  body: string
+  status: 'sending' | 'failed'
+  /** The refusal (an ApiError), when failed. */
+  error: unknown
+  /** When it was written, for its place and time on screen. */
+  at: string
+}
+
+/** A channel's messages as this page holds them. */
+export interface ChannelLog {
+  /** Oldest first, ids ascending (UUIDv7: commit order per channel). */
+  messages: ChatMessage[]
+  /** Sent from this page, not stored yet, in the order written. */
+  pending: PendingMessage[]
+  /** Older messages exist on the server. */
+  more: boolean
+  /**
+   * The largest id read through a list (never an ack): the live catch-up
+   * asks `after` it, so a classmate's message committed just before one's
+   * own is never skipped. '' while nothing has been read.
+   */
+  cursor: string
+}
+
+export const CHAT_BODY_MAX = 2000
+export const CHAT_PAGE = 50
+
+/** The write and send refusals told on screen; rate_limited is told with its wait (chatErrorText). */
+export const CHAT_ERRORS: Partial<Record<string, MessageKey>> = {
+  chat_disabled: 'chat.error.disabled',
+  class_read_only: 'chat.error.readOnly',
+  read_only_impersonation: 'errors.readOnlyImpersonation',
+  invalid_body: 'chat.error.body',
+  not_found: 'chat.error.notFound',
+  not_author: 'chat.error.notAuthor',
+}
+
+/** How a refusal reads: rate_limited with its wait, the chat's codes, else the shared messages. */
+export function chatErrorText(t: TranslateFn, err: unknown): string {
+  if (isApiError(err) && err.code === 'rate_limited') return t('chat.error.rateLimited', { seconds: err.retryAfter ?? 10 })
+  return t(errorMessageKey(err, CHAT_ERRORS))
+}
+
+/** Why a channel takes no message (off, read only, impersonation), or null when it does. */
+export function chatNotice(chat: ClassChat, channel: ChatChannel, impersonating: boolean): MessageKey | null {
+  if (channel.can_send) return null
+  if (!channel.enabled) return 'chat.offNotice'
+  if (chat.read_only === 'class_archived') return 'chat.readOnly.archived'
+  if (chat.read_only !== '') return 'chat.readOnly.class'
+  if (impersonating) return 'chat.readOnly.impersonation'
+  return 'chat.readOnly.class'
+}
+
+const enc = encodeURIComponent
+
+// The professor's under 'classes' (an org switch drops it); the student's
+// under their class (membership.changed refetches it with the class page).
+export const classChatKey = (classId: string) => ['classes', 'chat', classId] as const
+export const myClassChatKey = (classId: string) => ['me', 'classes', classId, 'chat'] as const
+export const chatMessagesKey = (channelId: string) => ['chat', 'messages', channelId] as const
+
+const classChatFn =
+  (classId: string) =>
+  async ({ signal }: { signal: AbortSignal }) =>
+    (await api.get<{ chat: ClassChat }>(`/app/classes/${enc(classId)}/chat`, { signal })).chat
+
+export const classChatQuery = (classId: string) => queryOptions({ queryKey: classChatKey(classId), queryFn: classChatFn(classId) })
+export const myClassChatQuery = (classId: string) => queryOptions({ queryKey: myClassChatKey(classId), queryFn: classChatFn(classId) })
+
+/** Turns the class channel on or off (the owner); the answer is the professor's list. */
+export async function setClassChat(qc: QueryClient, classId: string, enabled: boolean): Promise<ClassChat> {
+  const { chat } = await api.put<{ chat: ClassChat }>(`/app/classes/${enc(classId)}/chat-settings`, { class_enabled: enabled })
+  qc.setQueryData(classChatKey(classId), chat)
+  void qc.invalidateQueries({ queryKey: classKeys.detail(classId) })
+  return chat
+}
+
+interface Page {
+  messages: ChatMessage[]
+  more: boolean
+}
+
+function fetchPage(channelId: string, params: { before?: string; after?: string; limit?: number }, signal?: AbortSignal) {
+  const q = new URLSearchParams({ limit: String(params.limit ?? CHAT_PAGE) })
+  if (params.before) q.set('before', params.before)
+  if (params.after) q.set('after', params.after)
+  return api.get<Page>(`/app/chat/channels/${enc(channelId)}/messages?${q}`, { signal })
+}
+
+const maxId = (a: string, b: string) => (a > b ? a : b)
+const byId = (a: ChatMessage, b: ChatMessage) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+
+/** The server's normalization of a body (CR and CRLF to LF, ends trimmed), to match a pending one. */
+export const normalizeBody = (body: string) => body.replace(/\r\n?/g, '\n').trim()
+
+/**
+ * Puts `incoming` into the log (a known id is replaced: a tombstone), ids
+ * ascending. A message of one's own that arrives through a list while still
+ * pending (its event came before its ack) takes the pending one's place.
+ */
+function upsert(log: ChannelLog, incoming: ChatMessage[], cursor = log.cursor): ChannelLog {
+  if (incoming.length === 0 && cursor === log.cursor) return log
+  const map = new Map(log.messages.map((m) => [m.id, m]))
+  let pending = log.pending
+  for (const m of incoming) {
+    if (!map.has(m.id) && m.mine && m.deleted === null) {
+      const i = pending.findIndex((p) => p.status === 'sending' && normalizeBody(p.body) === m.body)
+      if (i >= 0) pending = pending.filter((_, j) => j !== i)
+    }
+    map.set(m.id, m)
+  }
+  return { ...log, messages: [...map.values()].sort(byId), pending, cursor }
+}
+
+/** The newest page (newest first) merged into what the page holds. */
+function mergeNewest(cur: ChannelLog | undefined, page: Page): ChannelLog {
+  const newest = [...page.messages].reverse()
+  const top = newest.reduce((c, m) => maxId(c, m.id), '')
+  if (!cur) return { messages: newest, pending: [], more: page.more, cursor: top }
+  const cursor = maxId(cur.cursor, top)
+  // Everything fits in the page: it is the whole channel.
+  if (!page.more) return { ...upsert({ ...cur, messages: [] }, newest, cursor), more: false }
+  const oldest = newest[0]?.id ?? ''
+  const known = cur.messages.at(-1)?.id ?? ''
+  // A gap between what the page held and this page: start again from it.
+  if (known === '' || oldest > known) return { ...upsert({ ...cur, messages: [] }, newest, cursor), more: true }
+  // Overlapping: the page replaces its range (tombstones), older ones stay.
+  const kept = cur.messages.filter((m) => m.id < oldest)
+  return upsert({ ...cur, messages: kept }, newest, cursor)
+}
+
+/** A channel's log: the newest page first, merged into what the page already holds (a refetch keeps older pages and pending messages). */
+export const chatMessagesQuery = (qc: QueryClient, channelId: string) =>
+  queryOptions({
+    queryKey: chatMessagesKey(channelId),
+    queryFn: async ({ signal }) => {
+      const page = await fetchPage(channelId, {}, signal)
+      return mergeNewest(qc.getQueryData<ChannelLog>(chatMessagesKey(channelId)), page)
+    },
+    // Fresh through the events (chat.message, chat.deleted) and the socket's refetch on reconnect.
+    staleTime: Infinity,
+  })
+
+/** The page before the oldest held. */
+export async function loadOlder(qc: QueryClient, channelId: string): Promise<void> {
+  const key = chatMessagesKey(channelId)
+  const oldest = qc.getQueryData<ChannelLog>(key)?.messages[0]?.id
+  if (!oldest) return
+  const page = await fetchPage(channelId, { before: oldest })
+  qc.setQueryData<ChannelLog>(key, (old) => old && { ...upsert(old, page.messages), more: page.more })
+}
+
+/** One catch-up per channel at a time; an event during one asks for another after it. */
+const catchUps = new WeakMap<QueryClient, Map<string, { again: boolean }>>()
+
+/** Reads the messages after the cursor (oldest first), page by page. */
+export async function catchUp(qc: QueryClient, channelId: string): Promise<void> {
+  let running = catchUps.get(qc)
+  if (!running) catchUps.set(qc, (running = new Map()))
+  const inFlight = running.get(channelId)
+  if (inFlight) {
+    inFlight.again = true
+    return
+  }
+  const entry = { again: false }
+  running.set(channelId, entry)
+  const key = chatMessagesKey(channelId)
+  try {
+    do {
+      entry.again = false
+      // Bounded: past 20 pages behind, the newest page is read again instead.
+      for (let i = 0; ; i++) {
+        const cur = qc.getQueryData<ChannelLog>(key)
+        if (!cur || cur.cursor === '' || i === 20) {
+          await qc.invalidateQueries({ queryKey: key })
+          break
+        }
+        const page = await fetchPage(channelId, { after: cur.cursor })
+        const top = page.messages.reduce((c, m) => maxId(c, m.id), '')
+        qc.setQueryData<ChannelLog>(key, (old) => old && upsert(old, page.messages, maxId(old.cursor, top)))
+        if (!page.more) break
+      }
+    } while (entry.again)
+  } catch {
+    // The next event or the socket's refetch on reconnect reads them.
+  } finally {
+    running.delete(channelId)
+  }
+}
+
+/** Reads one message again (a tombstone): its neighbour is the cursor. */
+async function refreshMessage(qc: QueryClient, channelId: string, id: string): Promise<void> {
+  const key = chatMessagesKey(channelId)
+  const msgs = qc.getQueryData<ChannelLog>(key)?.messages ?? []
+  const i = msgs.findIndex((m) => m.id === id)
+  if (i < 0) return
+  const prev = msgs[i - 1]?.id
+  const next = msgs[i + 1]?.id
+  if (!prev && !next) {
+    await qc.invalidateQueries({ queryKey: key })
+    return
+  }
+  const page = await fetchPage(channelId, prev ? { after: prev, limit: 1 } : { before: next, limit: 1 })
+  qc.setQueryData<ChannelLog>(key, (old) => old && upsert(old, page.messages.filter((m) => m.id === id)))
+}
+
+function patchPending(qc: QueryClient, channelId: string, clientId: string, patch: (p: PendingMessage | undefined) => PendingMessage | null) {
+  qc.setQueryData<ChannelLog>(chatMessagesKey(channelId), (old) => {
+    if (!old) return old
+    const i = old.pending.findIndex((p) => p.client_id === clientId)
+    const next = patch(old.pending[i])
+    if (i < 0) return next ? { ...old, pending: [...old.pending, next] } : old
+    return { ...old, pending: next ? old.pending.map((p, j) => (j === i ? next : p)) : old.pending.filter((_, j) => j !== i) }
+  })
+}
+
+/** Socket refusals that are not the server's answer to the message: REST is tried. */
+const FALLBACK = new Set(['timeout', 'not_started', 'stopped', 'session_ended', 'internal', 'in_progress', 'unknown_type'])
+
+const STATUS: Record<string, number> = { rate_limited: 429, chat_disabled: 403, read_only_impersonation: 403, not_author: 403, not_found: 404, class_read_only: 409, client_id_reused: 409 }
+
+/** A browser-made client_id (the server's 1–64 of A–Z a–z 0–9 - _). */
+export const newClientId = () => crypto.randomUUID()
+
+/**
+ * Sends `body` with `clientId` (a retry passes the same one): shown at once
+ * as pending, over the socket when it is online, else (or when the socket
+ * gives no answer) over REST; the stored message replaces the pending one.
+ * Resolves with the refusal (an ApiError) or null.
+ */
+export async function sendChatMessage(socket: SocketClient, qc: QueryClient, channelId: string, clientId: string, body: string): Promise<unknown> {
+  const at = new Date().toISOString()
+  patchPending(qc, channelId, clientId, (p) => ({ client_id: clientId, body, status: 'sending', error: null, at: p?.at ?? at }))
+  try {
+    let message: ChatMessage | undefined
+    if (socket.getState().status === 'online') {
+      try {
+        message = (await socket.send<{ message: ChatMessage }>('chat.send', { channel_id: channelId, client_id: clientId, body }, { timeoutMs: 10_000, failOnWait: true })).message
+      } catch (err) {
+        if (!isSocketError(err)) throw err
+        if (!FALLBACK.has(err.code)) {
+          const wait = err.code === 'rate_limited' ? Number(err.message) || undefined : undefined
+          throw new ApiError(STATUS[err.code] ?? 400, err.code, err.message, wait)
+        }
+      }
+    }
+    message ??= (await api.post<{ message: ChatMessage }>(`/app/chat/channels/${enc(channelId)}/messages`, { client_id: clientId, body })).message
+    const stored = message
+    qc.setQueryData<ChannelLog>(chatMessagesKey(channelId), (old) => {
+      if (!old) return old
+      const without = { ...old, pending: old.pending.filter((p) => p.client_id !== clientId) }
+      return upsert(without, [stored])
+    })
+    return null
+  } catch (err) {
+    patchPending(qc, channelId, clientId, (p) => (p ? { ...p, status: 'failed', error: err } : null))
+    return err
+  }
+}
+
+/** Drops a failed message the writer gave up on. */
+export function discardPending(qc: QueryClient, channelId: string, clientId: string) {
+  patchPending(qc, channelId, clientId, () => null)
+}
+
+/** Deletes one's own message: a tombstone at once, then the server's (chat.deleted) when it comes. */
+export async function deleteChatMessage(qc: QueryClient, channelId: string, id: string): Promise<void> {
+  await api.delete(`/app/chat/messages/${enc(id)}`)
+  qc.setQueryData<ChannelLog>(chatMessagesKey(channelId), (old) =>
+    old && { ...old, messages: old.messages.map((m) => (m.id === id && !m.deleted ? { ...m, body: '', deleted: { at: new Date().toISOString(), by: 'author' } } : m)) },
+  )
+}
+
+/** Whether a refusal means the channel's state changed (refetch the class's list). */
+export const changesChannel = (err: unknown) => isApiError(err) && ['chat_disabled', 'class_read_only', 'not_found', 'read_only_impersonation'].includes(err.code)
+
+// Live (stored events on class:{id}, ids only). An open channel reads the new
+// message(s) with `after`; one not on screen is read again when it opens.
+// The switch refetches the class's list on both sides and the professor's class.
+function observed(qc: QueryClient, channelId: string) {
+  return (qc.getQueryCache().find({ queryKey: chatMessagesKey(channelId), exact: true })?.getObserversCount() ?? 0) > 0
+}
+
+const channelOf = (data: unknown) => {
+  const d = data as { channel?: unknown; id?: unknown } | undefined
+  return typeof d?.channel === 'string' ? { channel: d.channel, id: typeof d.id === 'string' ? d.id : '' } : null
+}
+
+const off = [
+  events.on('chat.message', (event, qc) => {
+    const c = channelOf(event.data)
+    if (!c) return
+    if (observed(qc, c.channel)) void catchUp(qc, c.channel)
+    else void qc.invalidateQueries({ queryKey: chatMessagesKey(c.channel), refetchType: 'none' })
+  }),
+  events.on('chat.deleted', (event, qc) => {
+    const c = channelOf(event.data)
+    if (!c) return
+    if (observed(qc, c.channel)) void refreshMessage(qc, c.channel, c.id).catch(() => undefined)
+    // Not on screen: read again from the newest page when it opens.
+    else qc.removeQueries({ queryKey: chatMessagesKey(c.channel), exact: true })
+  }),
+  events.on('chat.settings', (event, qc) => {
+    const classId = (event.data as { class?: unknown } | undefined)?.class
+    if (typeof classId !== 'string') return
+    void qc.invalidateQueries({ queryKey: classChatKey(classId) })
+    void qc.invalidateQueries({ queryKey: myClassChatKey(classId) })
+    void qc.invalidateQueries({ queryKey: classKeys.detail(classId) })
+  }),
+]
+import.meta.hot?.dispose(() => off.forEach((o) => o()))
+
+/** A body split into text and links (http and https only), for rendering as text nodes and anchors. */
+export type BodyPart = { text: string; href?: string }
+
+const URL_RE = /\bhttps?:\/\/[^\s<>"]+/gi
+const TRAILING = /[.,;:!?'"»…)\]}]+$/
+
+export function splitLinks(body: string): BodyPart[] {
+  const parts: BodyPart[] = []
+  let last = 0
+  for (const m of body.matchAll(URL_RE)) {
+    let raw = m[0]
+    // Trailing punctuation belongs to the sentence; a closing bracket only when unbalanced.
+    for (;;) {
+      const t = TRAILING.exec(raw)
+      if (!t) break
+      const ch = raw.at(-1)!
+      const open = ch === ')' ? '(' : ch === ']' ? '[' : ch === '}' ? '{' : ''
+      if (open && raw.split(open).length >= raw.split(ch).length) break
+      raw = raw.slice(0, -1)
+    }
+    let href: string
+    try {
+      const u = new URL(raw)
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') continue
+      href = u.href
+    } catch {
+      continue
+    }
+    const start = m.index
+    if (start > last) parts.push({ text: body.slice(last, start) })
+    parts.push({ text: raw, href })
+    last = start + raw.length
+  }
+  if (last < body.length) parts.push({ text: body.slice(last) })
+  return parts
+}

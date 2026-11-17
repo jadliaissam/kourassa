@@ -80,6 +80,12 @@ interface SendOptions {
   id?: string
   /** Give up after this many ms (the message may still run). Default 30 s; `Infinity` waits for good. */
   timeoutMs?: number
+  /**
+   * A `rate_limited` ack carrying the seconds to wait (a feature's own limit,
+   * as `chat.send`'s) rejects with it instead of being asked again; the
+   * hub's per-connection limit (no number) is still retried.
+   */
+  failOnWait?: boolean
 }
 
 interface Pending {
@@ -87,6 +93,7 @@ interface Pending {
   data: unknown
   resolve: (data: unknown) => void
   reject: (err: SocketError) => void
+  failOnWait?: boolean
   timer?: ReturnType<typeof setTimeout>
   /** A resend asked for by an `in_progress` or `rate_limited` ack. */
   retryTimer?: ReturnType<typeof setTimeout>
@@ -414,7 +421,8 @@ export class SocketClient {
     const p = this.pending.get(id)
     if (!p) return
     const code = typeof error?.code === 'string' ? error.code : 'internal'
-    if (!ok && (code === 'in_progress' || code === 'rate_limited')) {
+    const wait = code === 'rate_limited' && p.failOnWait && typeof error?.message === 'string' && /^\d+$/.test(error.message)
+    if (!ok && !wait && (code === 'in_progress' || code === 'rate_limited')) {
       // The first copy (sent before a reconnect) is still running, or the
       // server's bucket was empty: ask again until the message times out.
       // While offline, the reconnect resends it anyway.
@@ -436,13 +444,13 @@ export class SocketClient {
    * with a SocketError. While offline it waits and goes out on reconnect;
    * a message whose ack was lost is resent with the same id.
    */
-  send<T = unknown>(type: string, data: unknown, { id: givenId, timeoutMs = 30_000 }: SendOptions = {}): Promise<T> {
+  send<T = unknown>(type: string, data: unknown, { id: givenId, timeoutMs = 30_000, failOnWait = false }: SendOptions = {}): Promise<T> {
     if (this.state.status === 'idle' || this.state.status === 'ended') {
       return Promise.reject(new SocketError('not_started', 'the socket is not connected'))
     }
     const id = givenId ?? this.newId()
     return new Promise<T>((resolve, reject) => {
-      const p: Pending = { type, data, resolve: resolve as (d: unknown) => void, reject }
+      const p: Pending = { type, data, resolve: resolve as (d: unknown) => void, reject, failOnWait }
       if (Number.isFinite(timeoutMs)) {
         p.timer = setTimeout(() => {
           if (this.pending.get(id) !== p) return

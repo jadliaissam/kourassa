@@ -29,6 +29,8 @@ import { myLabsQuery } from '../auth/student-labs-api'
 import { QuizzesCard } from './StudentQuizzes'
 import { AnnouncementsCard } from './StudentAnnouncements'
 import { myAnnouncementsQuery } from '../app/announcements-api'
+import { myClassChatQuery } from '../app/chat-api'
+import { ChatCard } from './StudentChat'
 
 // The Markdown renderer is a lazy chunk (never in the app shell).
 const Markdown = lazy(() => import('../markdown/Markdown'))
@@ -130,7 +132,10 @@ function StudentClassPageIn() {
   const assignments = useQuery({ ...myAssignmentsQuery(classId), enabled: active })
   // The announcements (M7-T02b) come first, drawn with the rest.
   const announcements = useInfiniteQuery({ ...myAnnouncementsQuery(classId), enabled: active })
+  // The discussion (M8-T01b), under the announcements: its channel list is read with the rest.
+  const chat = useQuery({ ...myClassChatQuery(classId), enabled: active })
   const contentLoading =
+    chat.isLoading ||
     syllabus.isLoading || materials.isLoading || quizzes.isLoading || results.isLoading || labs.isLoading || assignments.isLoading || announcements.isLoading
   // The bell's link to an announcement (M7-T02b): #announcements, scrolled to
   // once the content is drawn.
@@ -189,6 +194,7 @@ function StudentClassPageIn() {
               ) : (
                 <>
                   <AnnouncementsCard data={announcements} />
+                  <ChatCard classId={classId} data={chat} />
                   <QuizzesCard classId={classId} data={quizzes} results={results} readOnly={cls.data.read_only} />
                   <LabsCard classId={classId} data={labs} />
                   <AssignmentsCard classId={classId} data={assignments} readOnly={cls.data.read_only} />
