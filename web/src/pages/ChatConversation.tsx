@@ -348,7 +348,7 @@ function MessageRow({ testId, m, canDelete, onDelete }: { testId: string; m: Cha
                 variant="ghost"
                 size="icon"
                 aria-label={t('chat.deleteLabel')}
-                className="opacity-60 transition-opacity duration-150 group-hover:opacity-100 focus-visible:opacity-100"
+                className="opacity-60 transition-opacity duration-150 group-hover:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none"
                 onClick={onDelete}
               >
                 <Icon testId={`${testId}-delete-icon`} name="trash" className="size-4" />

@@ -5,6 +5,7 @@
 // class and under impersonation (the server refuses both too).
 // Spec: docs/specs/chat.md.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { chatNotice, classChatKey, classChatQuery, setClassChat } from '../app/chat-api'
@@ -24,8 +25,11 @@ export function DiscussionTab({ cls }: { cls: SchoolClass }) {
   const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
   const readOnly = impersonating || cls.archived_at !== null
   const chat = useQuery(classChatQuery(cls.id))
+  // The switch shows the change at once; the answer (or a refusal's refetch) settles it.
+  const [wanted, setWanted] = useState<boolean | null>(null)
   const toggle = useMutation({
     mutationFn: (on: boolean) => setClassChat(qc, cls.id, on),
+    onSettled: () => setWanted(null),
     onSuccess: (c) => toast.push({ kind: 'success', message: t(c.class_enabled ? 'chat.enabled' : 'chat.disabled') }),
     onError: () => void qc.invalidateQueries({ queryKey: classChatKey(cls.id) }),
   })
@@ -52,10 +56,12 @@ export function DiscussionTab({ cls }: { cls: SchoolClass }) {
             role="switch"
             label={t('chat.switch')}
             hint={readOnly ? t('chat.switchReadOnly') : t('chat.switchHint')}
-            checked={toggle.isPending ? toggle.variables : chat.data.class_enabled}
+            checked={wanted ?? chat.data.class_enabled}
             disabled={readOnly || toggle.isPending}
             onChange={(e) => {
-              if (!readOnly) toggle.mutate(e.target.checked)
+              if (readOnly) return
+              setWanted(e.target.checked)
+              toggle.mutate(e.target.checked)
             }}
           />
           {toggle.isError && <FormError testId="class-chat-switch-error" message={t(errorMessageKey(toggle.error, { class_read_only: 'class.error.readOnly' }))} />}
