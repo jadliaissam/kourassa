@@ -176,6 +176,8 @@ test('the professor with the discussion off reads the history with a notice and 
 test.each([
   ['an archived class', { archived: true, chat: on({ read_only: 'class_archived' }, false) }, 'Classe archivée'],
   ['an impersonation', { account: { ...PROF, impersonator_id: 'admin-1' }, chat: on({}, false) }, 'Consultation'],
+  ['an archived org', { chat: on({ read_only: 'org_archived' }, false) }, 'La classe est en lecture seule'],
+  ['an inactive owner', { chat: on({ read_only: 'owner_inactive' }, false) }, 'La classe est en lecture seule'],
 ])('the professor in %s: the switch is disabled, the history readable, no composer', async (_name, opts, notice) => {
   professor({ ...opts, messages: [msg('m01')] })
   renderApp('/workspace/org-a/classes/k1?tab=discussion')
@@ -403,4 +405,42 @@ test('the student card in Arabic, right to left', async () => {
     fireEvent.click(screen.getByTestId('student-class-shell-topbar-language'))
     await waitFor(() => expect(document.documentElement).toHaveAttribute('dir', 'ltr'))
   }
+})
+
+test('one’s own message listed before its ack shows once', async () => {
+  const { ch } = student({ messages: [msg('m01')] })
+  const r = renderApp('/home/classes/k1')
+  await online(r)
+  await screen.findByTestId('student-chat-conversation-m-m01')
+  type('Salut')
+  enter()
+  await waitFor(() => expect(r.sockets.last.lastSent('chat.send')).toBeDefined())
+  const sent = r.sockets.last.lastSent('chat.send')!
+  const cid = (sent.data as { client_id: string }).client_id
+  const stored = msg('m02', { mine: true, body: 'Salut' })
+  ch.state.messages = [...ch.state.messages, stored]
+  act(() => events.apply({ type: 'chat.message', topic: 'class:k1', seq: 1, ts: '', data: { channel: CH, id: 'm02' } }, r.app.queryClient))
+  await screen.findByTestId('student-chat-conversation-m-m02')
+  expect(screen.queryByTestId(`student-chat-conversation-p-${cid}`)).not.toBeInTheDocument()
+  act(() => r.sockets.last.receive({ type: 'ack', id: sent.id, ok: true, data: { message: stored } }))
+  await waitFor(() => expect(screen.getAllByTestId(/^student-chat-conversation-(m-m02|p-.*)$/)).toHaveLength(1))
+})
+
+test('the composer keeps its place, disabled, while the messages load', async () => {
+  const gate: { open?: () => void } = {}
+  student({
+    extra: {
+      'GET /app/chat/channels/ch1/messages': () =>
+        new Promise<Response>((resolve) => {
+          gate.open = () => resolve(json(200, { messages: [], more: false }))
+        }),
+    },
+  })
+  renderApp('/home/classes/k1')
+  expect(await screen.findByTestId('student-chat-conversation-composer-input')).toBeDisabled()
+  expect(screen.getByTestId('student-chat-conversation-loading')).toBeInTheDocument()
+  await waitFor(() => expect(gate.open).toBeDefined())
+  act(() => gate.open!())
+  await screen.findByTestId('student-chat-conversation-empty')
+  expect(screen.getByTestId('student-chat-conversation-composer-input')).toBeEnabled()
 })

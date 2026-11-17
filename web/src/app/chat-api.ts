@@ -57,6 +57,13 @@ export interface PendingMessage {
   error: unknown
   /** When it was written, for its place and time on screen. */
   at: string
+  /**
+   * The id of a listed message of one's own with the same text that arrived
+   * before this one's ack (its event came first): the pending one is hidden
+   * meanwhile, not dropped. The ack removes it (whatever id it carries); a
+   * refusal shows it again as failed.
+   */
+  shadowedBy?: string
 }
 
 /** A channel's messages as this page holds them. */
@@ -148,38 +155,46 @@ export const normalizeBody = (body: string) => body.replace(/\r\n?/g, '\n').trim
 
 /**
  * Puts `incoming` into the log (a known id is replaced: a tombstone), ids
- * ascending. A message of one's own that arrives through a list while still
- * pending (its event came before its ack) takes the pending one's place.
+ * ascending. A message of one's own that arrives through a list while one
+ * with the same text is still being sent (its event came before its ack)
+ * hides that pending one (`shadowedBy`) until the ack or a refusal settles it.
  */
 function upsert(log: ChannelLog, incoming: ChatMessage[], cursor = log.cursor): ChannelLog {
   if (incoming.length === 0 && cursor === log.cursor) return log
   const map = new Map(log.messages.map((m) => [m.id, m]))
   let pending = log.pending
   for (const m of incoming) {
-    if (!map.has(m.id) && m.mine && m.deleted === null) {
-      const i = pending.findIndex((p) => p.status === 'sending' && normalizeBody(p.body) === m.body)
-      if (i >= 0) pending = pending.filter((_, j) => j !== i)
+    if (!map.has(m.id) && m.mine && m.deleted === null && !pending.some((p) => p.shadowedBy === m.id)) {
+      const i = pending.findIndex((p) => p.status === 'sending' && !p.shadowedBy && normalizeBody(p.body) === m.body)
+      if (i >= 0) pending = pending.map((p, j) => (j === i ? { ...p, shadowedBy: m.id } : p))
     }
     map.set(m.id, m)
   }
   return { ...log, messages: [...map.values()].sort(byId), pending, cursor }
 }
 
-/** The newest page (newest first) merged into what the page holds. */
-function mergeNewest(cur: ChannelLog | undefined, page: Page): ChannelLog {
+/**
+ * The newest page (newest first) merged into what the page holds now (read
+ * when the answer arrives, so a catch-up or an ack that landed meanwhile is
+ * kept). Held messages above the page's top always stay; a page that reaches
+ * the held ones (by the cursor, the largest id read through a list) replaces
+ * its range and keeps the older ones; one above the cursor leaves a gap: the
+ * held ones below it go and `more` is set.
+ */
+export function mergeNewest(cur: ChannelLog | undefined, page: Page): ChannelLog {
   const newest = [...page.messages].reverse()
   const top = newest.reduce((c, m) => maxId(c, m.id), '')
   if (!cur) return { messages: newest, pending: [], more: page.more, cursor: top }
   const cursor = maxId(cur.cursor, top)
-  // Everything fits in the page: it is the whole channel.
-  if (!page.more) return { ...upsert({ ...cur, messages: [] }, newest, cursor), more: false }
+  const above = cur.messages.filter((m) => m.id > top)
+  // Everything fits in the page: it is the whole channel (up to its top).
+  if (!page.more) return { ...upsert({ ...cur, messages: above }, newest, cursor), more: false }
   const oldest = newest[0]?.id ?? ''
-  const known = cur.messages.at(-1)?.id ?? ''
-  // A gap between what the page held and this page: start again from it.
-  if (known === '' || oldest > known) return { ...upsert({ ...cur, messages: [] }, newest, cursor), more: true }
-  // Overlapping: the page replaces its range (tombstones), older ones stay.
-  const kept = cur.messages.filter((m) => m.id < oldest)
-  return upsert({ ...cur, messages: kept }, newest, cursor)
+  // A gap between what was read and this page: start again from it.
+  if (cur.cursor === '' || oldest > cur.cursor) return { ...upsert({ ...cur, messages: above }, newest, cursor), more: true }
+  // Overlapping: the page replaces its range (tombstones), older and newer ones stay.
+  const kept = cur.messages.filter((m) => m.id < oldest || m.id > top)
+  return { ...upsert({ ...cur, messages: kept }, newest, cursor), more: cur.more }
 }
 
 /** A channel's log: the newest page first, merged into what the page already holds (a refetch keeps older pages and pending messages). */
@@ -283,7 +298,7 @@ export const newClientId = () => crypto.randomUUID()
  */
 export async function sendChatMessage(socket: SocketClient, qc: QueryClient, channelId: string, clientId: string, body: string): Promise<unknown> {
   const at = new Date().toISOString()
-  patchPending(qc, channelId, clientId, (p) => ({ client_id: clientId, body, status: 'sending', error: null, at: p?.at ?? at }))
+  patchPending(qc, channelId, clientId, (p) => ({ client_id: clientId, body, status: 'sending', error: null, at: p?.at ?? at, shadowedBy: p?.shadowedBy }))
   try {
     let message: ChatMessage | undefined
     if (socket.getState().status === 'online') {
@@ -306,7 +321,8 @@ export async function sendChatMessage(socket: SocketClient, qc: QueryClient, cha
     })
     return null
   } catch (err) {
-    patchPending(qc, channelId, clientId, (p) => (p ? { ...p, status: 'failed', error: err } : null))
+    // Shown again as failed even if a listed message had hidden it (or it was dropped).
+    patchPending(qc, channelId, clientId, (p) => ({ ...(p ?? { client_id: clientId, body, at }), status: 'failed', error: err, shadowedBy: undefined }))
     return err
   }
 }

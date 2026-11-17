@@ -356,7 +356,6 @@
   "chat.switchHint": "Les étudiants actifs lisent et écrivent dans la discussion. Désactivée, elle leur est masquée ; l’historique est conservé.",
   "chat.switchReadOnly": "Lecture seule : le réglage de la discussion ne peut pas être modifié.",
   "chat.title": "Discussion",
-  "chat.you": "Vous",
   "checkIn.action": "Pointer ma présence",
   "checkIn.cameraLabel": "Caméra pour scanner le QR code",
   "checkIn.codeHint": "Les 6 caractères affichés sous le QR code.",

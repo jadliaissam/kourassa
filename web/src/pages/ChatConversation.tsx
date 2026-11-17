@@ -28,8 +28,8 @@ import {
 } from '../app/chat-api'
 import { initials } from '../app/initials'
 import { useI18n } from '../i18n/i18n-context'
-import { useFormat } from '../i18n/time-zone'
 import { WithTimeZone } from '../i18n/WithTimeZone'
+import { useFormat, useTimeZone } from '../i18n/time-zone'
 import { useSocket } from '../realtime/socket-context'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -52,13 +52,18 @@ interface Props {
   onChannelChanged: () => void
 }
 
+/**
+ * The frame (list box and composer) is drawn at once with its final size;
+ * the rows wait for the org's zone and the first page inside it, so nothing
+ * below moves when they come.
+ */
 export function ChatConversation(props: Props) {
-  return <WithTimeZone testId={props.testId}>{(tz) => <Conversation {...props} tz={tz} />}</WithTimeZone>
+  return <Conversation {...props} tz={useTimeZone()} />
 }
 
 type Row = { kind: 'day'; key: string; at: string } | { kind: 'message'; key: string; m: ChatMessage } | { kind: 'pending'; key: string; p: PendingMessage }
 
-function Conversation({ testId, channelId, canSend, notice, onChannelChanged, tz }: Props & { tz: string }) {
+function Conversation({ testId, channelId, canSend, notice, onChannelChanged, tz }: Props & { tz: string | null }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const qc = useQueryClient()
@@ -71,24 +76,32 @@ function Conversation({ testId, channelId, canSend, notice, onChannelChanged, tz
   const rows: Row[] = []
   let day = ''
   const dayOf = (at: string) => {
-    const d = wallClock(at, tz).slice(0, 10)
+    const d = wallClock(at, tz!).slice(0, 10)
     if (d !== day) {
       day = d
       rows.push({ kind: 'day', key: `day-${d}`, at })
     }
   }
-  for (const m of log.data?.messages ?? []) {
+  const ready = log.isSuccess && tz !== null
+  const messages = ready ? log.data.messages : []
+  // Hidden: a listed message of one's own stands for it until its ack.
+  const pending = ready ? log.data.pending.filter((p) => !p.shadowedBy) : []
+  for (const m of messages) {
     dayOf(m.created_at)
     rows.push({ kind: 'message', key: m.id, m })
   }
-  for (const p of log.data?.pending ?? []) {
-    dayOf(p.at)
+  // Pending ones go after the last stored one, on its day if the clock says earlier.
+  const lastAt = messages.at(-1)?.created_at ?? ''
+  for (const p of pending) {
+    dayOf(lastAt > p.at ? lastAt : p.at)
     rows.push({ kind: 'pending', key: `p-${p.client_id}`, p })
   }
-  const last = rows.at(-1)
-  const lastKey = last?.key ?? ''
-  const lastMine = last?.kind === 'pending' || (last?.kind === 'message' && last.m.mine)
-  const firstId = log.data?.messages[0]?.id ?? ''
+  // What "new" means for following and for the button: the last stored
+  // message and how many are pending (a failed one at the end freezes neither).
+  const lastStored = messages.at(-1)
+  const lastKey = `${lastStored?.id ?? ''}:${pending.length}`
+  const lastMine = lastStored?.mine ?? false
+  const firstId = messages[0]?.id ?? ''
 
   // Scrolling: at the bottom it follows new messages; scrolled up, a
   // "new messages" button appears instead. Older pages keep the reader's place.
@@ -96,6 +109,8 @@ function Conversation({ testId, channelId, canSend, notice, onChannelChanged, tz
   const [atBottom, setAtBottom] = useState(true)
   const [seenKey, setSeenKey] = useState('')
   const restoreRef = useRef<{ height: number; top: number } | null>(null)
+  // Scrolling to the top asks once; it is armed again once the reader scrolls away (or presses the button).
+  const olderArmedRef = useRef(true)
   const older = useMutation({
     mutationFn: () => loadOlder(qc, channelId),
   })
@@ -126,9 +141,13 @@ function Conversation({ testId, channelId, canSend, notice, onChannelChanged, tz
     if (bottom || atBottomRef.current) setSeenKey(lastKey)
     atBottomRef.current = bottom
     setAtBottom(bottom)
-    if (el.scrollTop < 40) askOlder()
+    if (el.scrollTop >= 40) olderArmedRef.current = true
+    else if (olderArmedRef.current) {
+      olderArmedRef.current = false
+      askOlder()
+    }
   }
-  const unseen = !atBottom && lastKey !== '' && lastKey !== seenKey
+  const unseen = !atBottom && lastKey !== ':0' && lastKey !== seenKey
 
   const remove = useMutation({
     mutationFn: (m: ChatMessage) => deleteChatMessage(qc, channelId, m.id),
@@ -164,13 +183,16 @@ function Conversation({ testId, channelId, canSend, notice, onChannelChanged, tz
           onScroll={onScroll}
           className="h-[min(60dvh,32rem)] overflow-y-auto overscroll-contain rounded-xl border border-border bg-canvas px-3 py-3 focus-visible:shadow-glow focus-visible:outline-hidden"
         >
-          {log.isPending ? (
-            <SkeletonText testId={`${testId}-loading`} lines={4} />
-          ) : log.isError ? (
+          {log.isError ? (
             <FormError testId={`${testId}-error`} message={chatErrorText(t, log.error)} />
+          ) : tz === null ? (
+            // Waiting for the org's zone (or its failure, with a retry).
+            <WithTimeZone testId={testId}>{() => null}</WithTimeZone>
+          ) : !ready ? (
+            <SkeletonText testId={`${testId}-loading`} lines={4} />
           ) : (
             <>
-              {log.data.more && (
+              {log.data!.more && (
                 <div data-testid={`${testId}-older-row`} className="flex justify-center pb-2">
                   <Button testId={`${testId}-older`} variant="ghost" size="sm" loading={older.isPending} onClick={askOlder}>
                     {t('chat.older')}
@@ -220,8 +242,9 @@ function Conversation({ testId, channelId, canSend, notice, onChannelChanged, tz
           </div>
         )}
       </div>
-      {canSend && log.isSuccess ? (
-        <Composer testId={`${testId}-composer`} onSend={(body) => void send(newClientId(), body)} />
+      {canSend ? (
+        // Drawn while the rows load (disabled), so its place is kept.
+        <Composer testId={`${testId}-composer`} disabled={!ready} onSend={(body) => void send(newClientId(), body)} />
       ) : (
         notice && (
           <p data-testid={`${testId}-notice`} role="status" className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-fg-muted">
@@ -395,12 +418,12 @@ function PendingRow({ testId, p, canSend, onRetry, onDiscard }: { testId: string
   )
 }
 
-function Composer({ testId, onSend }: { testId: string; onSend: (body: string) => void }) {
+function Composer({ testId, disabled, onSend }: { testId: string; disabled: boolean; onSend: (body: string) => void }) {
   const { t } = useI18n()
   const [text, setText] = useState('')
   const count = lengthOf(text)
   const over = count > CHAT_BODY_MAX
-  const ready = count > 0 && !over
+  const ready = count > 0 && !over && !disabled
   const submit = (e?: FormEvent) => {
     e?.preventDefault()
     if (!ready) return
@@ -425,6 +448,7 @@ function Composer({ testId, onSend }: { testId: string; onSend: (body: string) =
           dir="auto"
           rows={2}
           value={text}
+          disabled={disabled}
           placeholder={t('chat.placeholder')}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}

@@ -372,7 +372,6 @@
   "chat.switchHint": "يقرأ الطلبة النشطون النقاش ويكتبون فيه. عند تعطيله يُخفى عنهم، ويُحتفظ بالسجل.",
   "chat.switchReadOnly": "للقراءة فقط: لا يمكن تغيير إعداد النقاش.",
   "chat.title": "النقاش",
-  "chat.you": "أنت",
   "checkIn.action": "سجّل حضوري",
   "checkIn.cameraLabel": "الكاميرا لمسح رمز QR",
   "checkIn.codeHint": "الأحرف الستة المعروضة تحت رمز QR.",

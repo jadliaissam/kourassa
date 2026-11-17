@@ -23,8 +23,9 @@ export function DiscussionTab({ cls }: { cls: SchoolClass }) {
   const qc = useQueryClient()
   const toast = useToast()
   const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
-  const readOnly = impersonating || cls.archived_at !== null
   const chat = useQuery(classChatQuery(cls.id))
+  // Every read-only reason: an archived class or org, an inactive owner, an impersonation.
+  const readOnly = impersonating || cls.archived_at !== null || (chat.data?.read_only ?? '') !== ''
   // The switch shows the change at once; the answer (or a refusal's refetch) settles it.
   const [wanted, setWanted] = useState<boolean | null>(null)
   const toggle = useMutation({
