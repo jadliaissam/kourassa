@@ -20,7 +20,7 @@ var ErrRolledBack = errors.New("rolled back")
 // (tests: the message and its event leave together).
 func (s *Service) StoreThenRollBack(ctx context.Context, pool *pgxpool.Pool, a auth.Actor, channel uuid.UUID, clientID, body string) error {
 	return db.InTx(ctx, pool, a.Scope(), func(tx pgx.Tx) error {
-		if _, _, _, err := s.store(ctx, dbq.New(tx), a, channel, clientID, body); err != nil {
+		if _, _, _, err := s.store(ctx, dbq.New(tx), a, channel, clientID, body, attachment{}); err != nil {
 			return err
 		}
 		return ErrRolledBack

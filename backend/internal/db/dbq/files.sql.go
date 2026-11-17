@@ -52,6 +52,26 @@ func (q *Queries) AddProfessorFileRef(ctx context.Context, arg AddProfessorFileR
 	return result.RowsAffected(), nil
 }
 
+const chatFileChannel = `-- name: ChatFileChannel :one
+SELECT channel_id FROM chat_messages WHERE file_id = $1 AND org_id = $2 AND deleted_at IS NULL
+`
+
+type ChatFileChannelParams struct {
+	FileID *uuid.UUID
+	OrgID  uuid.UUID
+}
+
+// A chat attachment's channel (M8-T03a): the live message that carries
+// it (one at most: chat_messages_file_key). The download then checks the
+// caller's read of that channel (ChatChannel). No row: not attached, or
+// its message deleted.
+func (q *Queries) ChatFileChannel(ctx context.Context, arg ChatFileChannelParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, chatFileChannel, arg.FileID, arg.OrgID)
+	var channel_id uuid.UUID
+	err := row.Scan(&channel_id)
+	return channel_id, err
+}
+
 const courseFileForStudent = `-- name: CourseFileForStudent :one
 SELECT d.object_key::text AS object_key, d.name::text AS name, d.mime::text AS mime
 FROM app_course_file_for_student($1::uuid, $2::uuid, $3::uuid) AS d (object_key, name, mime, uploaded_at)

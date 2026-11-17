@@ -23,12 +23,14 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 )
@@ -50,6 +52,27 @@ var clientIDs = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 type Input struct {
 	ClientID string `json:"client_id"`
 	Body     string `json:"body"`
+	// FileID is an attachment (M8-T03a): the sender's own uploaded
+	// chat_attachment in the active org, never sent before. With one, the
+	// body may be empty.
+	FileID *uuid.UUID `json:"file_id"`
+}
+
+// attachment is a send's file, checked before its transaction: the file,
+// or the refusal to answer when the send is not a resend.
+type attachment struct {
+	file *dbq.File
+	err  error
+}
+
+func errInvalidFile() error {
+	return httpx.BadRequest("invalid_file", "file_id is not a chat attachment of yours that can be sent")
+}
+
+// blank says whether b is only white space (a message with a file may
+// have no text).
+func blank(b string) bool {
+	return utf8.ValidString(b) && strings.TrimSpace(b) == ""
 }
 
 // Body normalizes and checks a message's text: CRLF and CR become LF, the
@@ -142,8 +165,17 @@ func (s *Service) send(ctx context.Context, a auth.Actor, id uuid.UUID, in Input
 		return Message{}, false, 0, httpx.BadRequest("invalid_client_id", "client_id is 1 to 64 letters, digits, - or _")
 	}
 	body, err := Body(in.Body)
+	if err != nil && in.FileID != nil && blank(in.Body) {
+		body, err = "", nil
+	}
 	if err != nil {
 		return Message{}, false, 0, err
+	}
+	var att attachment
+	if in.FileID != nil {
+		if att, err = s.attachment(ctx, a, *in.FileID); err != nil {
+			return Message{}, false, 0, err
+		}
 	}
 	var (
 		out   Message
@@ -152,18 +184,52 @@ func (s *Service) send(ctx context.Context, a auth.Actor, id uuid.UUID, in Input
 	)
 	err = db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
 		var err error
-		out, fresh, wait, err = s.store(ctx, dbq.New(tx), a, id, in.ClientID, body)
+		out, fresh, wait, err = s.store(ctx, dbq.New(tx), a, id, in.ClientID, body, att)
 		return err
 	})
 	return out, fresh, wait, err
 }
 
+// attachment checks file id before a send's transaction (the bucket is a
+// network round trip): a's own chat_attachment in the active org, never
+// sent (uploaded_at is set by the send that takes it, so a file is sent
+// once, never again after its message is deleted), its object in the
+// bucket with the signed size and type. A refusal (400
+// invalid_file, 409 upload_missing or upload_mismatch) is kept in the
+// result, answered only when the send is not a resend (a resend returns
+// the stored message whatever it carries); a failure is returned.
+func (s *Service) attachment(ctx context.Context, a auth.Actor, id uuid.UUID) (attachment, error) {
+	if s.files == nil {
+		return attachment{}, files.ErrNotConfigured
+	}
+	var f dbq.File
+	err := db.InTx(ctx, s.pool, db.Scope{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Role: a.Kind, ReadOnly: true}, func(tx pgx.Tx) (err error) {
+		f, err = dbq.New(tx).GetOrgFile(ctx, dbq.GetOrgFileParams{ID: id, OrgID: &a.ActiveOrgID})
+		return err
+	})
+	// uploaded_at: sent once already (TakeChatFile alone sets it).
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && (f.Purpose != files.PurposeChatAttachment || f.OwnerID != a.AccountID || f.UploadedAt != nil)) {
+		return attachment{err: errInvalidFile()}, nil
+	} else if err != nil {
+		return attachment{}, err
+	}
+	if err := s.files.CheckUploaded(ctx, f); err != nil {
+		var he *httpx.Error
+		if errors.As(err, &he) {
+			return attachment{err: err}, nil
+		}
+		return attachment{}, err
+	}
+	return attachment{file: &f}, nil
+}
+
 // store is send's transaction. Order: the channel locked and the class
 // shared with the caller's access (so the switch, an archive or a removal
-// cannot change between the checks and the insert), a resend, the send
-// limit, read-only, the switch, the insert, the channel's last id, and
-// last the event on the channel's topics.
-func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID, clientID, body string) (Message, bool, time.Duration, error) {
+// cannot change between the checks and the insert), a resend, the file's
+// refusal, the send limit, read-only, the switch, the insert, the file's
+// reference, the channel's last id, and last the event on the channel's
+// topics.
+func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID, clientID, body string, att attachment) (Message, bool, time.Duration, error) {
 	ch, err := writeTarget(ctx, q, a, id)
 	if err != nil {
 		return Message{}, false, 0, err
@@ -172,6 +238,14 @@ func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uu
 	// message stored just before they changed is still acknowledged.
 	if m, ok, err := s.resent(ctx, q, a, ch.ID, clientID); ok || err != nil {
 		return m, false, 0, err
+	}
+	// The file's refusal: before the limit, like a validation error.
+	if att.err != nil {
+		return Message{}, false, 0, att.err
+	}
+	var fileID *uuid.UUID
+	if att.file != nil {
+		fileID = &att.file.ID
 	}
 	key := a.AccountID.String()
 	if ok, wait := s.sends.Allow(key); !ok {
@@ -185,7 +259,14 @@ func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uu
 	}
 	mid := nextID(ch.LastMessageID)
 	at, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: mid, OrgID: a.ActiveOrgID, ClassID: ch.ClassID, ChannelID: ch.ID,
-		SenderID: &a.AccountID, ClientID: clientID, Body: body})
+		SenderID: &a.AccountID, ClientID: clientID, Body: body, FileID: fileID})
+	if pe := (*pgconn.PgError)(nil); errors.As(err, &pe) &&
+		(pe.ConstraintName == "chat_messages_file_key" || pe.ConstraintName == "chat_messages_file_id_fkey") {
+		// A concurrent send took the file first, or the unreferenced-file
+		// sweep removed it since the check.
+		s.sends.Release(key)
+		return Message{}, false, 0, errInvalidFile()
+	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		// A concurrent send of the same client_id into another channel won
 		// (one into this channel waited for the lock and was a resend).
@@ -198,6 +279,17 @@ func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uu
 	} else if err != nil {
 		return Message{}, false, 0, err
 	}
+	var file *File
+	if fileID != nil {
+		f, err := q.TakeChatFile(ctx, dbq.TakeChatFileParams{ID: *fileID, OrgID: &a.ActiveOrgID, OwnerID: a.AccountID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			s.sends.Release(key)
+			return Message{}, false, 0, errInvalidFile()
+		} else if err != nil {
+			return Message{}, false, 0, err
+		}
+		file = &File{f.ID, f.Name, f.Mime, f.Size}
+	}
 	if err := q.SetChatChannelLast(ctx, dbq.SetChatChannelLastParams{LastID: &mid, ID: ch.ID, OrgID: a.ActiveOrgID}); err != nil {
 		return Message{}, false, 0, err
 	}
@@ -205,7 +297,7 @@ func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uu
 	if err := emit(ctx, q, ch, EventMessage, map[string]uuid.UUID{"channel": ch.ID, "id": mid}); err != nil {
 		return Message{}, false, 0, err
 	}
-	return Message{ID: mid, ChannelID: ch.ID, Sender: &Sender{a.AccountID, ch.MyName, ch.MyKind}, Mine: true, Body: body, CreatedAt: at}, true, 0, nil
+	return Message{ID: mid, ChannelID: ch.ID, Sender: &Sender{a.AccountID, ch.MyName, ch.MyKind}, Mine: true, Body: body, File: file, CreatedAt: at}, true, 0, nil
 }
 
 func errReused() error {
@@ -231,9 +323,9 @@ func (s *Service) resent(ctx context.Context, q *dbq.Queries, a auth.Actor, chan
 	return message(a, x), true, nil
 }
 
-// post answers POST /app/chat/channels/{id}/messages {client_id, body}:
-// 201 {message}, or 200 {message} for a resend. 429 rate_limited with
-// Retry-After past the send limit.
+// post answers POST /app/chat/channels/{id}/messages {client_id, body,
+// file_id?}: 201 {message}, or 200 {message} for a resend. 429
+// rate_limited with Retry-After past the send limit.
 func (s *Service) post(w http.ResponseWriter, r *http.Request) error {
 	a, _ := auth.ActorFrom(r.Context())
 	var in Input
@@ -260,7 +352,8 @@ func (s *Service) post(w http.ResponseWriter, r *http.Request) error {
 	return httpx.JSON(w, status, map[string]Message{"message": m})
 }
 
-// Socket registers chat.send {channel_id, client_id, body}: ack {message}.
+// Socket registers chat.send {channel_id, client_id, body, file_id?}: ack
+// {message}.
 // No dedupe: client_id is the natural key.
 func (s *Service) Socket(h *realtime.Hub) {
 	h.Register(SendMessage, realtime.Handler{Access: authz.Academic, Write: true, Run: s.socketSend})

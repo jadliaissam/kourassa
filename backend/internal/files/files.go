@@ -77,7 +77,19 @@ const (
 	// read by the student and by the professor who owns the class
 	// (AssignmentFileReader).
 	PurposeAssignmentSubmission = "assignment_submission"
+	// PurposeChatAttachment is a file sent with a chat message (M8-T03a,
+	// M8 decision 7): uploaded by an account that may send in the chat
+	// channel named at upload (channel_id), org-owned, the org's types and
+	// at most ChatAttachmentMaxBytes. Readable only through a live message
+	// that carries it, by whoever may read that message's channel
+	// (ChatFileChannel, then ChatChannel); nobody else, the uploader
+	// included (the composer previews its local copy).
+	PurposeChatAttachment = "chat_attachment"
 )
+
+// ChatAttachmentMaxBytes caps a chat attachment (M8 decision 7: the org's
+// limit, at most 10 MiB).
+const ChatAttachmentMaxBytes = 10 << 20
 
 // LabSubmissionMaxBytes caps a file sent with a lab answer (owner, Round 104).
 const LabSubmissionMaxBytes = 10 << 20
@@ -305,8 +317,11 @@ func cleanName(name string) (string, string, error) {
 type createRequest struct {
 	Purpose string     `json:"purpose"`
 	OrgID   *uuid.UUID `json:"org_id"`
-	Name    string     `json:"name"`
-	Size    int64      `json:"size"`
+	// ChannelID is the chat channel a chat attachment is for (required for
+	// that purpose only).
+	ChannelID *uuid.UUID `json:"channel_id"`
+	Name      string     `json:"name"`
+	Size      int64      `json:"size"`
 }
 
 type createResponse struct {
@@ -427,6 +442,8 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 			})
 			return err
 		})
+	case PurposeChatAttachment:
+		f, err = s.createChatAttachment(r, a, in, name, ext)
 	default:
 		return httpx.BadRequest("invalid_purpose", "unknown purpose")
 	}
@@ -434,6 +451,74 @@ func (s *Service) HandleCreate(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	return httpx.JSON(w, http.StatusCreated, createResponse{File: ViewOf(f), Upload: s.store.PresignPut(f.ObjectKey, f.Size, f.Mime, uploadTTL)})
+}
+
+// createChatAttachment records a chat attachment (M8-T03a) of a in the
+// active org, for channel_id: the caller must be able to send there now,
+// with the rules of a send (docs/specs/chat.md): the channel readable by
+// them (else 404 not_found), its switch on (403 chat_disabled, the owner
+// too), the class not read-only (409 class_read_only). Impersonation and
+// the platform admin are refused by authz (a write in an org). Size: the
+// org's limit, at most ChatAttachmentMaxBytes; types: the org's. The file
+// is not tied to the channel: the send checks its own channel.
+func (s *Service) createChatAttachment(r *http.Request, a auth.Actor, in createRequest, name, ext string) (dbq.File, error) {
+	if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Create); err != nil {
+		return dbq.File{}, err
+	}
+	if a.Kind != db.RoleStudent && a.Kind != db.RoleProfessor {
+		return dbq.File{}, httpx.Forbidden(authz.CodeForbidden)
+	}
+	if in.OrgID != nil && *in.OrgID != a.ActiveOrgID {
+		return dbq.File{}, httpx.BadRequest("invalid_org_id", "this file belongs to the active org")
+	}
+	if in.ChannelID == nil {
+		return dbq.File{}, httpx.BadRequest("invalid_channel_id", "channel_id is required for a chat attachment")
+	}
+	ctx := r.Context()
+	org := a.ActiveOrgID
+	var f dbq.File
+	err := db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		ch, err := q.ChatChannel(ctx, dbq.ChatChannelParams{ID: *in.ChannelID, OrgID: org, AccountID: a.AccountID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return httpx.NotFound("not_found")
+		} else if err != nil {
+			return err
+		}
+		if !ch.Enabled {
+			return httpx.Forbidden("chat_disabled")
+		}
+		// classes.ReadOnlyReason's order (classes imports files).
+		switch {
+		case ch.ClassArchivedAt != nil:
+			return errClassReadOnly("class_archived")
+		case ch.OrgArchivedAt != nil:
+			return errClassReadOnly("org_archived")
+		case ch.OwnerStatus != "active":
+			return errClassReadOnly("owner_inactive")
+		}
+		o, err := q.GetOrg(ctx, org)
+		if err != nil {
+			return err
+		}
+		l := s.OrgLimits(o)
+		l.MaxBytes = min(l.MaxBytes, ChatAttachmentMaxBytes)
+		if err := l.check(ext, in.Size); err != nil {
+			return err
+		}
+		id := db.NewID()
+		f, err = q.CreateFile(ctx, dbq.CreateFileParams{
+			ID: id, OwnerKind: OwnerOrg, OrgID: &org, OwnerID: a.AccountID, Purpose: PurposeChatAttachment,
+			ObjectKey: "orgs/" + org.String() + "/" + id.String(), Name: name, Mime: ContentType(ext), Size: in.Size,
+		})
+		return err
+	})
+	return f, err
+}
+
+// errClassReadOnly is classes.ErrReadOnly (classes imports files).
+func errClassReadOnly(reason string) error {
+	return httpx.Conflict("class_read_only", "this class is read-only ("+reason+")")
 }
 
 // authorizeRead decides whether a may download f, from the row's own org or
@@ -448,6 +533,11 @@ func authorizeRead(a auth.Actor, f dbq.File) error {
 		// A roster lists students: its uploader only (an impersonation of
 		// them reads it too). A lab file too: students read it through a
 		// lab they see (LabFileStudentReader, in HandleDownload).
+		// A chat attachment is read only through its message (chatReader
+		// in HandleDownload), never by ownership.
+		if f.Purpose == PurposeChatAttachment {
+			return httpx.NotFound("not_found")
+		}
 		if (f.Purpose == PurposeRoster || f.Purpose == PurposeLabFile || f.Purpose == PurposeLabSubmission || f.Purpose == PurposeAssignmentSubmission) && f.OwnerID != a.AccountID {
 			return httpx.NotFound("not_found")
 		}
@@ -504,7 +594,7 @@ func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
 	}
 	a := actor(r)
 	var f dbq.File
-	classOwner, labReader := false, false
+	classOwner, labReader, chatReader := false, false, false
 	var student *dbq.CourseFileForStudentRow
 	err = db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
 		q := dbq.New(tx)
@@ -546,6 +636,14 @@ func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
 		if f.Purpose == PurposeLabFile && a.Kind == db.RoleStudent && f.OrgID != nil {
 			labReader, err = q.LabFileStudentReader(r.Context(), dbq.LabFileStudentReaderParams{FileID: f.ID, OrgID: *f.OrgID, AccountID: a.AccountID})
 		}
+		// A chat attachment (M8-T03a): whoever may read the channel of the
+		// live message that carries it, as the messages' read decides
+		// (ChatChannel: a class channel's owner and active students, a
+		// DM's owner and its active member; a student not while the
+		// channel's switch is off). In the active org only.
+		if f.Purpose == PurposeChatAttachment && f.OrgID != nil && *f.OrgID == a.ActiveOrgID {
+			chatReader, err = s.chatReader(r.Context(), q, a, f)
+		}
 		return err
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -561,7 +659,13 @@ func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
 	if f.Purpose == PurposeJustification && f.OwnerID != a.AccountID && !classOwner {
 		return httpx.NotFound("not_found")
 	}
-	if !labReader {
+	if chatReader {
+		// The channel's read was checked; the org's read still applies
+		// (the platform admin has no academic content).
+		if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: *f.OrgID}, authz.Read); err != nil {
+			return err
+		}
+	} else if !labReader {
 		if err := authorizeRead(a, f); err != nil {
 			return err
 		}
@@ -572,6 +676,24 @@ func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", fmt.Sprintf("private, max-age=%d", int(downloadCache/time.Second)))
 	http.Redirect(w, r, s.store.PresignGet(f.ObjectKey, downloadTTL, disposition(f)), http.StatusFound)
 	return nil
+}
+
+// chatReader says whether a may read chat attachment f: through the live
+// message that carries it, in a channel a may read now.
+func (s *Service) chatReader(ctx context.Context, q *dbq.Queries, a auth.Actor, f dbq.File) (bool, error) {
+	ch, err := q.ChatFileChannel(ctx, dbq.ChatFileChannelParams{FileID: &f.ID, OrgID: a.ActiveOrgID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	c, err := q.ChatChannel(ctx, dbq.ChatChannelParams{ID: ch, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, nil
+	} else if err != nil {
+		return false, err
+	}
+	return c.IsOwner || c.Enabled, nil
 }
 
 // CheckUploaded makes sure f's object is in the bucket with the signed size
