@@ -165,7 +165,22 @@ func TestChatDMs(t *testing.T) {
 	if again := f.dmOf(t, c.class, nil, c.amalC, http.StatusOK); again.ID != dm.ID {
 		t.Errorf("again: %+v", again)
 	}
-	f.do("POST", dmsPath(c.class), `{}`, c.amalC)
+	if again := f.dmOf(t, c.class, nil, c.amalC, http.StatusOK); again.ID != dm.ID {
+		t.Errorf("again: %+v", again)
+	}
+	if rec := f.do("POST", dmsPath(c.class), `{}`, c.amalC); rec.Code != http.StatusOK || channelOf(t, rec).ID != dm.ID {
+		t.Errorf("{}: %d %s", rec.Code, rec.Body)
+	}
+	// A chunked empty body (no length): her own too.
+	r := httptest.NewRequest("POST", dmsPath(c.class), strings.NewReader(""))
+	r.RemoteAddr = "192.0.2.1:1234"
+	r.ContentLength = -1
+	r.AddCookie(c.amalC)
+	chunked := httptest.NewRecorder()
+	f.h.ServeHTTP(chunked, r)
+	if chunked.Code != http.StatusOK || channelOf(t, chunked).ID != dm.ID {
+		t.Errorf("chunked empty body: %d %s", chunked.Code, chunked.Body)
+	}
 	if again := f.dmOf(t, c.class, &amalM, c.amalC, http.StatusOK); again.ID != dm.ID {
 		t.Errorf("her own member id: %+v", again)
 	}
@@ -180,7 +195,8 @@ func TestChatDMs(t *testing.T) {
 	}
 
 	// The student's list: the class channel and her DM; the owner's: no DM.
-	if ch := chatOf(t, f.do("GET", "/app/classes/"+c.class.String()+"/chat", "", c.amalC)); len(ch.Channels) != 2 || ch.Channels[1].ID != dm.ID || ch.Channels[1].Kind != chat.KindDM || !ch.Channels[1].CanSend || !ch.DMEnabled {
+	if ch := chatOf(t, f.do("GET", "/app/classes/"+c.class.String()+"/chat", "", c.amalC)); len(ch.Channels) != 2 || ch.Channels[1].ID != dm.ID || ch.Channels[1].Kind != chat.KindDM || !ch.Channels[1].CanSend || !ch.DMEnabled ||
+		ch.Channels[1].MemberID == nil || *ch.Channels[1].MemberID != amalM {
 		t.Errorf("amal's list: %+v", ch)
 	}
 	if ch := chatOf(t, f.do("GET", "/app/classes/"+c.class.String()+"/chat", "", c.badrC)); len(ch.Channels) != 2 || ch.Channels[1].ID != badrDM.ID {
@@ -448,6 +464,7 @@ func TestChatDMStudentDeleted(t *testing.T) {
 	f := newFixture(t)
 	c := f.cohort(t)
 	f.dmSwitch(t, c.class, true)
+	amalM := memberOf(t, f, c.class, c.amal)
 	dm := f.dmOf(t, c.class, nil, c.amalC, http.StatusCreated)
 	msgOf(t, f.post(dm.ID, "dm-1", "Privé", c.amalC))
 	msgOf(t, f.post(dm.ID, "dm-2", "Réponse", f.w.ProfA))
@@ -468,6 +485,23 @@ func TestChatDMStudentDeleted(t *testing.T) {
 	}
 	if p := dmPageOf(t, f.do("GET", dmsPath(c.class), "", f.w.ProfA)); len(p.DMs) != 0 {
 		t.Errorf("list after the deletion: %+v", p)
+	}
+	// Her membership stays with the "former" account: the owner cannot
+	// make a new DM with it, and a DM left there (made before the fix) is
+	// hidden from the owner's routes and list.
+	want(t, "owner opens the former member's", f.open(c.class, &amalM, f.w.ProfA), http.StatusNotFound, "not_found")
+	if n := f.count(t, `SELECT count(*) FROM chat_channels WHERE member_id = $1`, amalM); n != 0 {
+		t.Errorf("a DM made with a deleted account: %d", n)
+	}
+	stale := uuid.New()
+	f.exec(t, `INSERT INTO chat_channels (id, org_id, class_id, kind, member_id) VALUES ($1, $2, $3, 'dm', $4)`, stale, f.w.A.Org.ID, c.class, amalM)
+	f.exec(t, `INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body) VALUES (app_uuid_v7(), $1, $2, $3, $4, 'stale-1', 'x')`,
+		f.w.A.Org.ID, c.class, stale, f.w.A.Professor.ID)
+	f.exec(t, `UPDATE chat_channels SET last_message_id = (SELECT id FROM chat_messages WHERE channel_id = $1) WHERE id = $1`, stale)
+	want(t, "owner reads it", f.do("GET", msgsPath(stale), "", f.w.ProfA), http.StatusNotFound, "not_found")
+	want(t, "owner sends to it", f.post(stale, "stale-2", "x", f.w.ProfA), http.StatusNotFound, "not_found")
+	if p := dmPageOf(t, f.do("GET", dmsPath(c.class), "", f.w.ProfA)); len(p.DMs) != 0 {
+		t.Errorf("list with a deleted account's DM: %+v", p)
 	}
 }
 

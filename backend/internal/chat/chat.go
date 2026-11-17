@@ -185,7 +185,7 @@ func chatOf(a auth.Actor, x dbq.ChatClassRow) Chat {
 	// A student's own DM, once made, while the DM switch is on. The
 	// owner's DMs are in their own list (GET .../chat/dms).
 	if x.DmChannelID != nil && !x.IsOwner && x.ChatDmEnabled {
-		out.Channels = append(out.Channels, Channel{ID: *x.DmChannelID, Kind: KindDM, Enabled: true,
+		out.Channels = append(out.Channels, Channel{ID: *x.DmChannelID, Kind: KindDM, Enabled: true, MemberID: x.MemberID,
 			CanSend: out.ReadOnly == "" && !a.Impersonating()})
 	}
 	return out

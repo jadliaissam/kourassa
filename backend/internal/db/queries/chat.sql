@@ -8,7 +8,7 @@
 SELECT c.id, c.org_id, c.owner_id, c.chat_class_enabled, c.chat_dm_enabled, (c.owner_id = @account_id)::boolean AS is_owner,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
-       ch.id AS channel_id, dm.id AS dm_channel_id
+       ch.id AS channel_id, dm.id AS dm_channel_id, me.id AS member_id
 FROM classes c
 JOIN orgs o ON o.id = c.org_id
 -- Not an org filter: a professor's account is global (org_id NULL), readable from any scope.
@@ -39,12 +39,15 @@ JOIN orgs o ON o.id = ch.org_id
 JOIN accounts ow ON ow.id = c.owner_id AND ow.org_id IS NULL
 LEFT JOIN org_memberships om ON om.org_id = ch.org_id AND om.professor_id = c.owner_id
 LEFT JOIN class_members dm ON dm.id = ch.member_id AND dm.class_id = ch.class_id AND dm.org_id = ch.org_id
+-- The DM member's account: a disabled one (a deleted student's "former"
+-- account, app_purge_student) hides the DM like a member who left.
+LEFT JOIN accounts da ON da.id = dm.account_id AND da.org_id = ch.org_id
 WHERE ch.id = @id AND ch.org_id = @org_id AND c.org_id = @org_id
   AND CASE WHEN ch.kind = 'class' THEN
         c.owner_id = @account_id OR EXISTS (
           SELECT 1 FROM class_members m
           WHERE m.class_id = ch.class_id AND m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active')
-      ELSE coalesce(dm.status = 'active' AND (dm.account_id = @account_id OR c.owner_id = @account_id), false) END;
+      ELSE coalesce(dm.status = 'active' AND da.status <> 'disabled' AND (dm.account_id = @account_id OR c.owner_id = @account_id), false) END;
 
 -- The owner's switches.
 -- name: SetClassChat :exec
@@ -88,12 +91,15 @@ JOIN accounts ow ON ow.id = c.owner_id AND ow.org_id IS NULL
 LEFT JOIN org_memberships om ON om.org_id = ch.org_id AND om.professor_id = c.owner_id
 JOIN accounts me ON me.id = @account_id AND (me.org_id IS NULL OR me.org_id = ch.org_id)
 LEFT JOIN class_members dm ON dm.id = ch.member_id AND dm.class_id = ch.class_id AND dm.org_id = ch.org_id
+-- The DM member's account: a disabled one (a deleted student's "former"
+-- account, app_purge_student) hides the DM like a member who left.
+LEFT JOIN accounts da ON da.id = dm.account_id AND da.org_id = ch.org_id
 WHERE ch.id = @id AND ch.org_id = @org_id AND c.org_id = @org_id
   AND CASE WHEN ch.kind = 'class' THEN
         c.owner_id = @account_id OR EXISTS (
           SELECT 1 FROM class_members m
           WHERE m.class_id = ch.class_id AND m.org_id = @org_id AND m.account_id = @account_id AND m.status = 'active')
-      ELSE coalesce(dm.status = 'active' AND (dm.account_id = @account_id OR c.owner_id = @account_id), false) END
+      ELSE coalesce(dm.status = 'active' AND da.status <> 'disabled' AND (dm.account_id = @account_id OR c.owner_id = @account_id), false) END
 FOR NO KEY UPDATE OF ch;
 
 -- name: SetChatChannelLast :exec
@@ -159,8 +165,11 @@ WHERE id = @id AND org_id = @org_id AND deleted_at IS NULL;
 -- switches, an archive and every membership change lock the class row
 -- first), with the target member and its DM channel (null until made). The
 -- target is member_id when given, else the caller's own membership. A row
--- only when the member is active and the caller is the class's owner or
--- that member.
+-- only when the member is active, its account not disabled (a deleted
+-- student's memberships move to a disabled "former" account), and the
+-- caller is the class's owner or that member. The member row is shared
+-- too: a student's deletion (which moves the membership, then drops its
+-- DM) waits for this open's commit, or this open sees it and finds no row.
 -- name: ChatDMTarget :one
 SELECT c.id AS class_id, c.org_id, c.chat_dm_enabled, (c.owner_id = @account_id)::boolean AS is_owner,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
@@ -173,10 +182,11 @@ JOIN accounts ow ON ow.id = c.owner_id AND ow.org_id IS NULL
 LEFT JOIN org_memberships om ON om.org_id = c.org_id AND om.professor_id = c.owner_id
 JOIN class_members m ON m.class_id = c.id AND m.org_id = c.org_id AND m.status = 'active'
   AND CASE WHEN sqlc.narg(member_id)::uuid IS NULL THEN m.account_id = @account_id ELSE m.id = sqlc.narg(member_id)::uuid END
+JOIN accounts sa ON sa.id = m.account_id AND sa.org_id = c.org_id AND sa.status <> 'disabled'
 LEFT JOIN chat_channels ch ON ch.member_id = m.id AND ch.org_id = c.org_id AND ch.kind = 'dm'
 WHERE c.id = @id AND c.org_id = @org_id
   AND (c.owner_id = @account_id OR m.account_id = @account_id)
-FOR SHARE OF c;
+FOR SHARE OF c, m;
 
 -- A member's DM channel, made once (a concurrent make waits on the unique
 -- index and makes nothing: no row).
@@ -188,14 +198,15 @@ RETURNING id;
 -- name: DMChannelOf :one
 SELECT id FROM chat_channels WHERE member_id = @member_id AND org_id = @org_id AND kind = 'dm';
 
--- The owner's DMs of a class: those with a message, of active members,
+-- The owner's DMs of a class: those with a message, of active members
+-- whose account is not disabled,
 -- newest last message first, keyset on last_message_id (unique: a message
 -- id). The student's display name only (no email, no photo).
 -- name: ChatDMList :many
 SELECT ch.id, ch.member_id, a.display_name, ch.last_message_id, lm.created_at AS last_message_at
 FROM chat_channels ch
 JOIN class_members m ON m.id = ch.member_id AND m.class_id = ch.class_id AND m.org_id = ch.org_id AND m.status = 'active'
-JOIN accounts a ON a.id = m.account_id AND a.org_id = ch.org_id
+JOIN accounts a ON a.id = m.account_id AND a.org_id = ch.org_id AND a.status <> 'disabled'
 JOIN chat_messages lm ON lm.id = ch.last_message_id AND lm.org_id = ch.org_id
 WHERE ch.class_id = @class_id AND ch.org_id = @org_id AND ch.kind = 'dm' AND ch.last_message_id IS NOT NULL
   AND ch.last_message_id < coalesce(sqlc.narg(before)::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)

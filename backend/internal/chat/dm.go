@@ -7,7 +7,9 @@ package chat
 // ChatWriteTarget); its events go to the two participants' user: topics.
 
 import (
+	"bytes"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"time"
@@ -36,8 +38,9 @@ func (s *Service) openDM(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	var in struct {
 		MemberID *uuid.UUID `json:"member_id"`
 	}
+	// No body (also a chunked empty one): the caller's own DM.
 	if r.ContentLength != 0 {
-		if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		if err := decodeOptional(w, r, &in); err != nil {
 			return err
 		}
 	}
@@ -81,6 +84,20 @@ func (s *Service) openDM(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	}
 	return httpx.JSON(w, status, map[string]Channel{"channel": {ID: *ch, Kind: KindDM, Enabled: true, MemberID: &t.MemberID,
 		CanSend: !a.Impersonating()}})
+}
+
+// decodeOptional is httpx.DecodeJSON where an empty body (a chunked one
+// without a length) leaves v as it is.
+func decodeOptional(w http.ResponseWriter, r *http.Request, v any) error {
+	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 1<<12))
+	if err != nil {
+		return httpx.BadRequest("bad_request", "invalid JSON body")
+	}
+	if len(bytes.TrimSpace(b)) == 0 {
+		return nil
+	}
+	r.Body = io.NopCloser(bytes.NewReader(b))
+	return httpx.DecodeJSON(w, r, v)
 }
 
 // DM is a row of the owner's DM list.
