@@ -17,6 +17,14 @@
 -- Additive: a foreign key and an index on a column that is always NULL
 -- until this release, a grant, a trigger, new versions of two functions.
 -- Older binaries never write file_id.
+--
+-- Rollout: an older binary's own delete (its tombstone leaves file_id) of
+-- a message with a file fails the table's check (a tombstone has no file):
+-- deploys must not run the old and new versions side by side.
+--
+-- Down refuses while any message holds a file: the older sweep functions
+-- would delete attached files, and the older tombstone would fail the
+-- check. Clear those messages' files first (a decision, not a rollback).
 
 -- +goose Up
 ALTER TABLE chat_messages ADD CONSTRAINT chat_messages_file_id_fkey FOREIGN KEY (file_id) REFERENCES files (id);
@@ -97,6 +105,15 @@ $$;
 -- +goose StatementEnd
 
 -- +goose Down
+-- +goose StatementBegin
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM chat_messages WHERE file_id IS NOT NULL) THEN
+    RAISE EXCEPTION '00093 down: chat messages hold files (the older sweep would delete them and the older tombstone fails the check)';
+  END IF;
+END
+$$;
+-- +goose StatementEnd
 
 -- +goose StatementBegin
 CREATE OR REPLACE FUNCTION app_unreferenced_org_files(p_before timestamptz, p_limit integer)

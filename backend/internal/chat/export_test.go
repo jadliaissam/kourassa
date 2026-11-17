@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -25,6 +26,21 @@ func (s *Service) StoreThenRollBack(ctx context.Context, pool *pgxpool.Pool, a a
 		}
 		return ErrRolledBack
 	})
+}
+
+// StoreFile runs a send's store, committed, with file as an attachment
+// that passed the checks before the transaction (tests: the in-transaction
+// refusals of a file changed since).
+func (s *Service) StoreFile(ctx context.Context, pool *pgxpool.Pool, a auth.Actor, channel uuid.UUID, clientID string, file uuid.UUID) (Message, time.Duration, error) {
+	var (
+		m    Message
+		wait time.Duration
+	)
+	err := db.InTx(ctx, pool, a.Scope(), func(tx pgx.Tx) (err error) {
+		m, _, wait, err = s.store(ctx, dbq.New(tx), a, channel, clientID, "", attachment{file: &dbq.File{ID: file}})
+		return err
+	})
+	return m, wait, err
 }
 
 // NextID is nextID (tests).

@@ -237,7 +237,9 @@ type MarkFileUploadedParams struct {
 }
 
 // MarkFileUploaded records that the object was found in the bucket with the
-// signed size and type (the first time only).
+// signed size and type (the first time only). Never for a chat_attachment:
+// there uploaded_at means "sent" and only TakeChatFile (chat.sql) sets it
+// (M8-T03a).
 func (q *Queries) MarkFileUploaded(ctx context.Context, arg MarkFileUploadedParams) error {
 	_, err := q.db.Exec(ctx, markFileUploaded, arg.ID, arg.OrgID)
 	return err

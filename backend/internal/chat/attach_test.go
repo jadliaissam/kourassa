@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -15,10 +16,13 @@ import (
 	"github.com/coder/websocket"
 	"github.com/google/uuid"
 
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/chat"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 )
 
 // memStore is a bucket in memory (as in the profiles and feedback tests).
@@ -555,4 +559,91 @@ func TestChatAttachmentConcurrent(t *testing.T) {
 			t.Errorf("round %d: ref_count %d", round, n)
 		}
 	}
+}
+
+// TestChatAttachmentRefusedInTx: a file that changed between the checks
+// before the transaction and the insert. Swept (its row gone, its object
+// still in the bucket): the foreign key refuses it; not the sender's (or
+// sent already): TakeChatFile finds no row. Both invalid_file, nothing
+// stored or counted, and the limit's slot given back (more refusals than
+// the limit allows, then a send still passes).
+func TestChatAttachmentRefusedInTx(t *testing.T) {
+	f := newFixture(t)
+	store := f.withFiles(t)
+	c := f.cohort(t)
+	ctx := context.Background()
+	a := auth.Actor{AccountID: c.amal, Kind: db.RoleStudent, ActiveOrgID: f.w.A.Org.ID}
+	code := func(err error) string {
+		var he *httpx.Error
+		if errors.As(err, &he) {
+			return he.Code
+		}
+		return fmt.Sprint(err)
+	}
+
+	// Swept between the sign and the send: over REST the check before the
+	// transaction refuses it; in the transaction, the foreign key.
+	swept := f.attach(t, store, c.channel, "a.png", c.amalC)
+	f.exec(t, `DELETE FROM files WHERE id = $1`, swept)
+	want(t, "swept, REST", f.postFile(c.channel, "sw-0", "", swept, c.amalC), http.StatusBadRequest, "invalid_file")
+	// A classmate's file reaching the transaction: TakeChatFile, no row.
+	badrs := f.attach(t, store, c.channel, "b.png", c.badrC)
+	for i := range chat.DefaultSendRate + 5 {
+		if _, wait, err := f.svc.StoreFile(ctx, f.api, a, c.channel, fmt.Sprintf("sw-%d", i+1), swept); code(err) != "invalid_file" || wait != 0 {
+			t.Fatalf("swept, in the transaction %d: %v %v", i, wait, err)
+		}
+		if _, wait, err := f.svc.StoreFile(ctx, f.api, a, c.channel, fmt.Sprintf("tk-%d", i), badrs); code(err) != "invalid_file" || wait != 0 {
+			t.Fatalf("not hers, in the transaction %d: %v %v", i, wait, err)
+		}
+	}
+	if n := f.count(t, `SELECT count(*) FROM chat_messages WHERE sender_id = $1`, c.amal); n != 0 {
+		t.Errorf("stored: %d", n)
+	}
+	if n := f.count(t, `SELECT count(*) FROM files WHERE id = $1 AND ref_count = 0 AND uploaded_at IS NULL`, badrs); n != 1 {
+		t.Errorf("the classmate's file was taken")
+	}
+	// Badr still sends it himself.
+	want(t, "the classmate sends his", f.postFile(c.channel, "b-1", "", badrs, c.badrC), http.StatusCreated, "")
+	// The slots were given back.
+	ok := f.attach(t, store, c.channel, "c.png", c.amalC)
+	want(t, "a send after the refusals", f.postFile(c.channel, "ok-1", "", ok, c.amalC), http.StatusCreated, "")
+}
+
+// TestChatAttachmentDMOffAndArchived: signing for a DM while the DM switch
+// is off is 403 chat_disabled for both sides; an archived class's files
+// still read for its members.
+func TestChatAttachmentDMOffAndArchived(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	store := f.withFiles(t)
+	c := f.cohort(t)
+	f.dmSwitch(t, c.class, true)
+	dm := f.dmOf(t, c.class, nil, c.amalC, http.StatusCreated)
+	inDM := f.attach(t, store, dm.ID, "dm.pdf", c.amalC)
+	msgOf(t, f.postFile(dm.ID, "dm-1", "", inDM, c.amalC))
+	photo := f.attach(t, store, c.channel, "photo.jpg", c.amalC)
+	msgOf(t, f.postFile(c.channel, "c-1", "", photo, c.amalC))
+
+	f.dmSwitch(t, c.class, false)
+	want(t, "DM off, the student", f.sign(dm.ID, "a.pdf", 10, c.amalC), http.StatusForbidden, "chat_disabled")
+	want(t, "DM off, the owner", f.sign(dm.ID, "a.pdf", 10, w.ProfA), http.StatusForbidden, "chat_disabled")
+	want(t, "DM off, the class channel", f.sign(c.channel, "a.pdf", 10, c.amalC), http.StatusCreated, "")
+	f.dmSwitch(t, c.class, true)
+
+	f.exec(t, `UPDATE classes SET archived_at = now() WHERE id = $1`, c.class)
+	for name, tc := range map[string]struct {
+		file uuid.UUID
+		c    *http.Cookie
+	}{
+		"class channel, the sender": {photo, c.amalC}, "class channel, a classmate": {photo, c.badrC}, "class channel, the owner": {photo, w.ProfA},
+		"DM, the student": {inDM, c.amalC}, "DM, the owner": {inDM, w.ProfA},
+	} {
+		if code := f.download(tc.file, tc.c); code != http.StatusFound {
+			t.Errorf("archived, %s: %d", name, code)
+		}
+	}
+	if code := f.download(inDM, c.badrC); code != http.StatusNotFound {
+		t.Errorf("archived, a classmate on the DM: %d", code)
+	}
+	want(t, "archived, sign", f.sign(c.channel, "a.pdf", 10, c.amalC), http.StatusConflict, "class_read_only")
 }

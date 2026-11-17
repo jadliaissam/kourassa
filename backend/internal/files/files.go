@@ -83,7 +83,9 @@ const (
 	// at most ChatAttachmentMaxBytes. Readable only through a live message
 	// that carries it, by whoever may read that message's channel
 	// (ChatFileChannel, then ChatChannel); nobody else, the uploader
-	// included (the composer previews its local copy).
+	// included (the composer previews its local copy). Its uploaded_at
+	// means "sent": only the chat send's TakeChatFile sets it (never
+	// MarkFileUploaded), so a file is sent once.
 	PurposeChatAttachment = "chat_attachment"
 )
 
@@ -697,7 +699,8 @@ func (s *Service) chatReader(ctx context.Context, q *dbq.Queries, a auth.Actor, 
 }
 
 // CheckUploaded makes sure f's object is in the bucket with the signed size
-// and type. Consumers call it before taking the first reference to a file
+// and type. (A chat_attachment's uploaded_at means "sent": only the chat
+// send's TakeChatFile sets it, so it is looked up in the bucket until then.) Consumers call it before taking the first reference to a file
 // (outside their transaction: it is a network round trip); an already
 // checked file is not looked up again.
 func (s *Service) CheckUploaded(ctx context.Context, f dbq.File) error {

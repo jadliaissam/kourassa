@@ -16,7 +16,9 @@ SELECT * FROM files WHERE id = @id;
 SELECT * FROM files WHERE id = @id AND org_id = @org_id;
 
 -- MarkFileUploaded records that the object was found in the bucket with the
--- signed size and type (the first time only).
+-- signed size and type (the first time only). Never for a chat_attachment:
+-- there uploaded_at means "sent" and only TakeChatFile (chat.sql) sets it
+-- (M8-T03a).
 -- name: MarkFileUploaded :exec
 UPDATE files SET uploaded_at = coalesce(uploaded_at, now())
 WHERE id = @id AND org_id = @org_id;
