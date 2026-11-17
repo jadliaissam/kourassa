@@ -436,6 +436,71 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			// Chat channels (M8-T01a): org RLS; the owner and member filters
+			// are in internal/chat's queries.
+			Name: "chat_channels",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				c, err := seedClass(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				id := db.NewID()
+				return id, q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: id, OrgID: b.Org.ID, ClassID: c.ID})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM chat_channels WHERE id = $1", h.(uuid.UUID)).Scan(&n)
+				return n == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO chat_channels (id, org_id, class_id, kind) VALUES ($1, $2, $3, 'class')`, db.NewID(), b.Org.ID, db.NewID())
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE chat_channels SET last_message_id = id WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM chat_channels WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			// Chat messages (M8-T01a): org RLS like their channels.
+			Name: "chat_messages",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				c, err := seedClass(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				ch := db.NewID()
+				if err := q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: ch, OrgID: b.Org.ID, ClassID: c.ID}); err != nil {
+					return nil, err
+				}
+				return q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: db.NewID(), OrgID: b.Org.ID, ClassID: c.ID, ChannelID: ch,
+					SenderID: b.Professor.ID, ClientID: "seed", Body: "Bonjour"})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM chat_messages WHERE id = $1", h.(uuid.UUID)).Scan(&n)
+				return n == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				// Into the victim's org (refused by WITH CHECK before the foreign keys).
+				_, err := tx.Exec(ctx, `INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body) VALUES ($1, $2, $3, $4, $5, 'forged', 'Forged')`,
+					db.NewID(), b.Org.ID, db.NewID(), db.NewID(), b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE chat_messages SET body = 'hijack' WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM chat_messages WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			Name: "class_groups",
 			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
 				return seedGroup(ctx, q, b)

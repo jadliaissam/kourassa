@@ -17,6 +17,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/calendar"
+	"github.com/jadliaissam/kourassa/backend/internal/chat"
 	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/contact"
@@ -86,6 +87,8 @@ type Services struct {
 	Notify *notify.Service
 	// Announcements serves a class's announcements (M7-T02a).
 	Announcements *announcements.Service
+	// Chat serves a class's chat (M8-T01a).
+	Chat *chat.Service
 	// Calendar serves the students' and professors' calendar reads (M7-T05a).
 	Calendar *calendar.Service
 }
@@ -178,6 +181,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	if svc.Calendar != nil {
 		svc.Calendar.Routes(reg)
 	}
+	if svc.Chat != nil {
+		svc.Chat.Routes(reg)
+	}
 	if svc.Labs != nil {
 		svc.Labs.Routes(reg)
 		svc.Labs.StudentRoutes(reg)
@@ -217,6 +223,10 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	if svc.Realtime != nil && svc.Labs != nil {
 		// The progress grid's channel (M4-T04).
 		svc.Labs.Socket(svc.Realtime)
+	}
+	if svc.Realtime != nil && svc.Chat != nil {
+		// chat.send (M8-T01a).
+		svc.Chat.Socket(svc.Realtime)
 	}
 	if svc.Realtime != nil && svc.Quizzes != nil {
 		// Moved deadlines and extensions reach the live progress (M3-T11).

@@ -106,6 +106,9 @@ type View struct {
 	// AbsenceLimit: the absence alerts' limit (M7-T07a), null when off;
 	// set by PUT /app/classes/{id}/email-settings only.
 	AbsenceLimit *int16 `json:"absence_limit"`
+	// ChatClassEnabled: the class channel's switch (M8-T01a); set by PUT
+	// /app/classes/{id}/chat-settings only (internal/chat).
+	ChatClassEnabled bool `json:"chat_class_enabled"`
 }
 
 func settingsOf(c dbq.Class) Settings {
@@ -114,7 +117,7 @@ func settingsOf(c dbq.Class) Settings {
 }
 
 func view(c dbq.Class, course, semester string) View {
-	return View{c.ID, settingsOf(c), course, semester, c.JoinCode, c.ArchivedAt, c.PurgeAt, c.CreatedAt, c.UpdatedAt, emailOf(c), c.AbsenceLimit}
+	return View{c.ID, settingsOf(c), course, semester, c.JoinCode, c.ArchivedAt, c.PurgeAt, c.CreatedAt, c.UpdatedAt, emailOf(c), c.AbsenceLimit, c.ChatClassEnabled}
 }
 
 // Defaults are the settings a new class starts with (ROADMAP 2.6).

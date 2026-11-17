@@ -103,6 +103,26 @@ func TestStudentDeletion(t *testing.T) {
 	if _, err := f.owner.Exec(ctx, `INSERT INTO calendar_feeds (account_id, token_hash) VALUES ($1, sha256('her-feed'::bytea))`, acct); err != nil {
 		t.Fatal(err)
 	}
+	// Chat (M8-T01a): her messages (one live, one she deleted) go with her
+	// account (sender_id's cascade, until M8-T06's tombstone); a
+	// classmate's and the professor's stay, in the class channel and in her
+	// DM channel (the member moves to the "former" account). A row her
+	// account deleted keeps its tombstone without her (deleted_by SET NULL).
+	chatClass, chatDM := uuid.New(), uuid.New()
+	if _, err := f.owner.Exec(ctx, `INSERT INTO chat_channels (id, org_id, class_id, kind, member_id) VALUES ($1, $3, $4, 'class', NULL), ($2, $3, $4, 'dm', $5)`,
+		chatClass, chatDM, w.A.Org.ID, class, aminaID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.owner.Exec(ctx, `INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body, deleted_at, deleted_by)
+		SELECT app_uuid_v7(), $1, $2, x.ch, x.sender, x.cid, x.body, x.del, x.by FROM (VALUES
+		  ($3::uuid, $4::uuid, 'her-1', 'PII-CHAT', NULL::timestamptz, NULL::uuid),
+		  ($3, $4, 'her-2', '', now(), $4),
+		  ($3, (SELECT account_id FROM class_members WHERE id = $5), 'badr-1', '', now(), $4),
+		  ($3, $6, 'prof-1', 'Bonjour', NULL, NULL),
+		  ($7, $6, 'prof-2', 'Privé', NULL, NULL)) AS x (ch, sender, cid, body, del, by)`,
+		w.A.Org.ID, class, chatClass, acct, badrID, w.A.Professor.ID, chatDM); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.owner.Exec(ctx, `INSERT INTO notifications (id, account_id, org_id, class_id, kind, payload) VALUES (app_uuid_v7(), $1, $2, $3, 'join.approved', '{}')`, acct, w.A.Org.ID, class); err != nil {
 		t.Fatal(err)
 	}
@@ -446,6 +466,14 @@ func TestStudentDeletion(t *testing.T) {
 	var alerts int
 	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM absence_alerts WHERE account_id = $1 OR member_id = $2`, acct, aminaID).Scan(&alerts); err != nil || alerts != 0 {
 		t.Errorf("her absence alerts are still there: %d %v", alerts, err)
+	}
+	var herChat, keptChat, orphanTomb, dms int
+	if err := f.owner.QueryRow(ctx, `SELECT (SELECT count(*) FROM chat_messages WHERE sender_id = $1 OR deleted_by = $1 OR body LIKE '%PII%'),
+		  (SELECT count(*) FROM chat_messages WHERE class_id = $2),
+		  (SELECT count(*) FROM chat_messages WHERE class_id = $2 AND deleted_at IS NOT NULL AND deleted_by IS NULL),
+		  (SELECT count(*) FROM chat_channels WHERE id = $3 AND member_id = $4)`, acct, class, chatDM, aminaID).Scan(&herChat, &keptChat, &orphanTomb, &dms); err != nil ||
+		herChat != 0 || keptChat != 3 || orphanTomb != 1 || dms != 1 {
+		t.Errorf("chat after the deletion: hers %d, kept %d, tombstone without her %d, her DM channel %d, %v", herChat, keptChat, orphanTomb, dms, err)
 	}
 	var prefs int
 	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM notification_prefs WHERE account_id = $1`, acct).Scan(&prefs); err != nil || prefs != 0 {

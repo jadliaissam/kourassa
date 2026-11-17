@@ -1,0 +1,28 @@
+package chat
+
+import (
+	"context"
+	"errors"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+)
+
+// ErrRolledBack is what StoreThenRollBack returns after a successful store.
+var ErrRolledBack = errors.New("rolled back")
+
+// StoreThenRollBack runs a send's store in a transaction that then fails
+// (tests: the message and its event leave together).
+func (s *Service) StoreThenRollBack(ctx context.Context, pool *pgxpool.Pool, a auth.Actor, channel uuid.UUID, clientID, body string) error {
+	return db.InTx(ctx, pool, a.Scope(), func(tx pgx.Tx) error {
+		if _, _, err := s.store(ctx, dbq.New(tx), a, channel, clientID, body); err != nil {
+			return err
+		}
+		return ErrRolledBack
+	})
+}
