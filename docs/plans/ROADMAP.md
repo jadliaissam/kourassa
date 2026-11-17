@@ -1124,6 +1124,7 @@ Notifications reach users through the in-app bell and email only (no PWA, no web
 
 ### M8 — Class chat (`v1.5`)
 M8-T01 group channel + messages over WS (client_id dedupe) · M8-T02 professor↔student DMs · M8-T03 attachments via R2 · M8-T04 moderation: delete with tombstone, mute, report, chat off per class · M8-T05 unread counts, typing, presence (ephemeral) · M8-T06 ★ release
+Detailed plan and decisions: `docs/plans/M8.md` (2026-11-17): one class channel and one DM per student, both switched off by default; ids-only events, bodies fetched over REST; no chat emails.
 
 ### M9 — AI assist, BYOK (`v1.6`)
 M9-T01 key storage (AES-GCM, AAD bound to owner, `key_version`, last-4 only) per professor + org default · M9-T02 OpenAI-compatible adapter first, with an SSRF guard (block private IPs, pin the resolved address) · M9-T03 native adapters (Anthropic, Gemini) if still needed · M9-T04 question generation into the bank (professor reviews) · M9-T05 grading suggestions clamped to rubric levels, never auto-published for essay/code, pseudonymized prompts · M9-T06 caps + usage/cost visibility · M9-T07 per-class AI language + student disclosure · M9-T08 ★ release
