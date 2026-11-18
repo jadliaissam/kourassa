@@ -221,7 +221,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M8-T03a | Attachments: server (purpose, send with a file, read check, release) | done 2026-11-17 (local, rule 11) |
 | M8-T03b | Attachments: the screens + e2e | done 2026-11-18 (local, rule 11) |
 | M8-T04 | Moderation (delete, mute, report, chat off) | doing (T04a, T04b) |
-| M8-T04a | Moderation: server (owner delete, mute, reports, notification) | doing |
+| M8-T04a | Moderation: server (owner delete, mute, reports, notification) | done 2026-11-18 (local, rule 11) |
 | M8-T04b | Moderation: the screens + e2e | todo |
 | M8-T05 | Unread counts, typing, presence | todo |
 | M8-T07 | Web fixes: dialogs, focus, form errors (modern-web-guidance audit) | todo |
