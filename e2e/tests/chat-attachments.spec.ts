@@ -73,6 +73,9 @@ test('attachments: a photo and a PDF sent and seen by a classmate; a removed stu
   }
 
   // A photo with text: previewed in the composer, then inline for everyone, loaded from the bucket.
+  // The org's limits come with the chat list: the input accepts its types, the hint tells its size.
+  for (const ext of [/(^|,)\.png(,|$)/, /(^|,)\.pdf(,|$)/]) await expect(amina.getByTestId('student-chat-conversation-composer-file-input')).toHaveAttribute('accept', ext)
+  await expect(amina.getByTestId('student-chat-conversation-composer-attach-hint')).toContainText('10')
   await amina.getByTestId('student-chat-conversation-composer-file-input').setInputFiles({ name: 'tableau.png', mimeType: 'image/png', buffer: PNG })
   await expect(amina.getByTestId('student-chat-conversation-composer-file-name')).toHaveText('tableau.png')
   await amina.getByTestId('student-chat-conversation-composer-input').fill('Le tableau de ce matin')

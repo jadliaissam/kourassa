@@ -57,12 +57,22 @@ export interface ChatChannel {
 
 export type ChatReadOnly = '' | 'class_archived' | 'org_archived' | 'owner_inactive'
 
+/** What an attachment may be in the class's org (M8-T03b): the values the upload enforces. */
+export interface ChatUpload {
+  /** min(the org's limit, 10 MiB). */
+  max_bytes: number
+  /** Lowercased extensions. */
+  types: string[]
+}
+
 export interface ClassChat {
   class_enabled: boolean
   /** The DMs' switch (M8-T02). */
   dm_enabled: boolean
   read_only: ChatReadOnly
   channels: ChatChannel[]
+  /** null (or absent): no file storage, nothing can be attached. */
+  upload?: ChatUpload | null
 }
 
 /** A pending message's attachment: the local file (previewed from it: the uploader cannot read an unsent file). */
@@ -113,7 +123,7 @@ export interface ChannelLog {
 export const CHAT_BODY_MAX = 2000
 export const CHAT_PAGE = 50
 
-/** The platform's cap on an attachment (the org's limit can be lower: the server says so, `file_too_large`). */
+/** The platform's cap on an attachment (M8 decision 7); the org's limit can be lower (ChatUpload). */
 export const CHAT_FILE_MAX_BYTES = 10 << 20
 const FILE_NAME_MAX = 255
 
@@ -123,22 +133,37 @@ export const isInlineImage = (mime: string) => INLINE_IMAGES.has(mime)
 /** The local file's preview in the composer and a pending row: the same types, by extension (as the server derives them). */
 export const isImageName = (name: string) => /\.(png|jpe?g|gif|webp)$/i.test(name)
 
+/** A file name's lowercased extension, as the server takes it ('' without one). */
+export function extensionOf(name: string): string {
+  const base = name.trim()
+  const dot = base.lastIndexOf('.')
+  return dot < 0 || dot === base.length - 1 ? '' : base.slice(dot + 1).toLowerCase()
+}
+
+/** The `accept` of the file input: the org's extensions. */
+export const acceptOf = (upload: ChatUpload) => upload.types.map((t) => `.${t}`).join(',')
+
+/** A refusal of the browser's check, with what the message needs. */
+export type FileRefusal = { key: MessageKey; max?: number }
+
 /**
- * The browser's check before anything is sent: what the server would refuse
- * whatever the org (empty, over 10 MiB, no extension, a name too long). The
- * org's own types and a lower org limit are the server's answer to the
- * upload's signature (`type_not_allowed`, `file_too_large`), before any byte
- * is sent: the web is not told the org's settings.
+ * The browser's check before anything is sent, with the values the upload
+ * enforces in the class's org (`upload`, from the chat's list): a name of
+ * 1–255 characters, one of the org's types, not empty, at most the org's
+ * limit (10 MiB at most). The server's refusals stay the fallback.
  */
-export function checkChatFile(file: File): MessageKey | null {
+export function checkChatFile(file: File, upload: ChatUpload): FileRefusal | null {
   const name = file.name.trim()
-  if (name === '' || [...name].length > FILE_NAME_MAX) return 'files.error.invalid_name'
-  const dot = name.lastIndexOf('.')
-  if (dot <= 0 || dot === name.length - 1) return 'files.error.type_not_allowed'
-  if (file.size === 0) return 'files.error.invalid_size'
-  if (file.size > CHAT_FILE_MAX_BYTES) return 'chat.error.fileTooLarge'
+  if (name === '' || [...name].length > FILE_NAME_MAX) return { key: 'files.error.invalid_name' }
+  if (!upload.types.includes(extensionOf(name))) return { key: 'files.error.type_not_allowed' }
+  if (file.size === 0) return { key: 'files.error.invalid_size' }
+  if (file.size > upload.max_bytes) return { key: 'chat.error.fileTooLarge', max: upload.max_bytes }
   return null
 }
+
+/** Refusals a retry cannot change (the same file is refused again): the failed row offers only "Abandonner". */
+const FINAL_FILE = new Set(['type_not_allowed', 'file_too_large', 'invalid_name', 'invalid_size'])
+export const canRetry = (err: unknown) => !(isApiError(err) && FINAL_FILE.has(err.code))
 
 /** The write and send refusals told on screen; rate_limited is told with its wait (chatErrorText). */
 export const CHAT_ERRORS: Partial<Record<string, MessageKey>> = {
@@ -491,8 +516,8 @@ export async function sendChatMessage(socket: SocketClient, qc: QueryClient, cha
       let shown = 0
       const local = attached.local
       const uploaded = await uploadFile({ purpose: 'chat_attachment', channel_id: channelId, file: local }, ctrl.signal, (sent) => {
-        // Whole percents only: one cache write per step, not per network event.
-        const pct = Math.floor(sent * 100)
+        // Every 5 %: one cache write per step, not per network event.
+        const pct = Math.floor(sent * 20) * 5
         if (pct === shown) return
         shown = pct
         patchPending(qc, channelId, clientId, (p) => (p?.file ? { ...p, file: { ...p.file, progress: pct / 100 } } : (p ?? null)))

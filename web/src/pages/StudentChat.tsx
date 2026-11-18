@@ -37,6 +37,7 @@ export function ChatCard({ classId, data: chat }: { classId: string; data: UseQu
           testId="student-chat-conversation"
           channelId={channel.id}
           canSend={channel.can_send}
+          upload={chat.data.upload ?? null}
           notice={notice && t(notice)}
           onChannelChanged={() => void qc.invalidateQueries({ queryKey: myClassChatKey(classId) })}
         />
@@ -113,6 +114,7 @@ export function DmCard({ classId, data: chat }: { classId: string; data: UseQuer
             testId="student-dm-conversation"
             channelId={channel.id}
             canSend={channel.can_send}
+            upload={chat.data?.upload ?? null}
             notice={notice && t(notice)}
             label={t('chat.dm.studentTitle')}
             onChannelChanged={() => void qc.invalidateQueries({ queryKey: myClassChatKey(classId) })}

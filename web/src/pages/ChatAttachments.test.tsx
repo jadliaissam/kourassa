@@ -39,7 +39,8 @@ const msg = (id: string, over: Partial<ChatMessage> = {}): ChatMessage => ({
   ...over,
 })
 
-const CHAT: ClassChat = { class_enabled: true, dm_enabled: false, read_only: '', channels: [{ id: CH, kind: 'class', enabled: true, can_send: true }] }
+const UPLOAD = { max_bytes: 10 << 20, types: ['pdf', 'png', 'jpg', 'zip'] }
+const CHAT: ClassChat = { class_enabled: true, dm_enabled: false, read_only: '', channels: [{ id: CH, kind: 'class', enabled: true, can_send: true }], upload: UPLOAD }
 
 const signed = (id: string, name: string, mime: string, size: number) =>
   json(201, {
@@ -47,7 +48,7 @@ const signed = (id: string, name: string, mime: string, size: number) =>
     upload: { method: 'PUT', url: `http://bucket.test/b/${id}`, headers: { 'Content-Type': mime }, expires_at: '' },
   })
 
-function student({ messages = [] as ChatMessage[], extra = {}, account = STUDENT } = {}) {
+function student({ messages = [] as ChatMessage[], extra = {}, account = STUDENT, chat = CHAT } = {}) {
   return fakeApi({
     account,
     routes: {
@@ -64,7 +65,7 @@ function student({ messages = [] as ChatMessage[], extra = {}, account = STUDENT
       'GET /app/me/classes/k1/grades': () =>
         json(200, { rules: {}, categories: [], columns: [], final_ready: false, final: null, passed: null, server_time: '' }),
       'GET /app/me/classes/k1/announcements': () => json(200, { announcements: [], next: '' }),
-      'GET /app/classes/k1/chat': () => json(200, { chat: CHAT }),
+      'GET /app/classes/k1/chat': () => json(200, { chat }),
       'GET /app/chat/channels/ch1/messages': () => json(200, { messages: [...messages].reverse(), more: false }),
       ...extra,
     },
@@ -99,6 +100,10 @@ test('a photo with text: previewed locally, uploaded with progress, then shown i
   const { container } = renderApp('/home/classes/k1')
   await screen.findByTestId(`${P}-empty`)
   expect(screen.getByTestId(`${P}-composer-attach`)).toHaveAccessibleName('Joindre un fichier')
+  // The org's limit, visible and the button's description; the org's types as the input's accept.
+  expect(screen.getByTestId(`${P}-composer-attach`)).toHaveAccessibleDescription(/Pièce jointe : 10\s?Mo au plus\./)
+  expect(screen.getByTestId(`${P}-composer-attach-hint`)).toBeVisible()
+  expect(screen.getByTestId(`${P}-composer-file-input`)).toHaveAttribute('accept', '.pdf,.png,.jpg,.zip')
   pick(photo())
   expect(screen.getByTestId(`${P}-composer-file-name`)).toHaveTextContent('tableau.png')
   expect(screen.getByTestId(`${P}-composer-file-size`)).toHaveTextContent(/2/)
@@ -138,14 +143,18 @@ test('a photo with text: previewed locally, uploaded with progress, then shown i
   expectNoDuplicateTestIds(container)
 })
 
-test('the browser refuses an empty file, one over 10 MiB and one without extension before anything is sent', async () => {
-  const { calls } = student()
+test('the browser refuses, with the org’s types and limit, a type it does not allow, a file over its limit and an empty one before anything is sent', async () => {
+  const { calls } = student({ chat: { ...CHAT, upload: { max_bytes: 1000, types: ['pdf'] } } })
   renderApp('/home/classes/k1')
   await screen.findByTestId(`${P}-empty`)
+  expect(screen.getByTestId(`${P}-composer-attach-hint`)).toHaveTextContent(/1000\s?o|1\s?ko/)
+  expect(screen.getByTestId(`${P}-composer-file-input`)).toHaveAttribute('accept', '.pdf')
+  pick(new File(['x'], 'photo.png'))
+  expect(screen.getByTestId(`${P}-composer-file-error`)).toHaveTextContent('Type de fichier non autorisé.')
   pick(new File([], 'vide.pdf'))
   expect(screen.getByTestId(`${P}-composer-file-error`)).toHaveTextContent('Le fichier est vide.')
-  pick(Object.defineProperty(new File(['x'], 'gros.pdf'), 'size', { value: (10 << 20) + 1 }))
-  expect(screen.getByTestId(`${P}-composer-file-error`)).toHaveTextContent('Ce fichier dépasse 10 Mo.')
+  pick(Object.defineProperty(new File(['x'], 'gros.pdf'), 'size', { value: 1001 }))
+  expect(screen.getByTestId(`${P}-composer-file-error`)).toHaveTextContent(/Ce fichier dépasse 1000\s?o|Ce fichier dépasse 1\s?ko/)
   pick(new File(['x'], 'README'))
   expect(screen.getByTestId(`${P}-composer-file-error`)).toHaveTextContent('Type de fichier non autorisé.')
   expect(screen.queryByTestId(`${P}-composer-file`)).not.toBeInTheDocument()
@@ -158,6 +167,15 @@ test('the browser refuses an empty file, one over 10 MiB and one without extensi
   fireEvent.click(screen.getByTestId(`${P}-composer-file-remove`))
   expect(screen.getByTestId(`${P}-composer-send`)).toBeDisabled()
   expect(calls('POST /app/files')).toHaveLength(0)
+})
+
+test('without file storage (no upload limits) there is no attach button', async () => {
+  student({ chat: { ...CHAT, upload: null } })
+  renderApp('/home/classes/k1')
+  await screen.findByTestId(`${P}-empty`)
+  expect(screen.queryByTestId(`${P}-composer-attach`)).not.toBeInTheDocument()
+  expect(screen.queryByTestId(`${P}-composer-file-input`)).not.toBeInTheDocument()
+  expect(screen.queryByTestId(`${P}-composer-attach-hint`)).not.toBeInTheDocument()
 })
 
 test('a cancel during the upload aborts it and removes the pending row', async () => {
@@ -176,27 +194,54 @@ test('a cancel during the upload aborts it and removes the pending row', async (
   expect(calls('POST /app/chat/channels/ch1/messages')).toHaveLength(0)
 })
 
-test('a type the org refuses fails at the signature with its reason; the retry signs again', async () => {
-  installFakeXhr()
-  let n = 0
-  const { calls } = student({
-    extra: { 'POST /app/files': () => (++n === 1 ? apiError(400, 'type_not_allowed') : signed('f1', 'notes.zip', 'application/zip', 10)) },
-  })
-  renderApp('/home/classes/k1')
-  await screen.findByTestId(`${P}-empty`)
-  pick(new File(['0123456789'], 'notes.zip'))
-  fireEvent.click(screen.getByTestId(`${P}-composer-send`))
+const failedRow = async () => {
   const error = await waitFor(() => {
     const el = document.querySelector(`[data-testid^="${P}-p-"][data-testid$="-error"]`)
     expect(el).not.toBeNull()
     return el!
   })
+  return { error, row: `${P}-p-${error.getAttribute('data-testid')!.slice(`${P}-p-`.length, -'-error'.length)}` }
+}
+
+test('a type the server refuses (the org changed it since the list was read) fails with its reason and no retry: only discard', async () => {
+  const { calls } = student({ extra: { 'POST /app/files': () => apiError(400, 'type_not_allowed') } })
+  renderApp('/home/classes/k1')
+  await screen.findByTestId(`${P}-empty`)
+  pick(new File(['0123456789'], 'notes.zip'))
+  fireEvent.click(screen.getByTestId(`${P}-composer-send`))
+  const { error, row } = await failedRow()
   expect(error).toHaveTextContent('Type de fichier non autorisé.')
-  const cid = error.getAttribute('data-testid')!.slice(`${P}-p-`.length, -'-error'.length)
-  expect(screen.getByTestId(`${P}-p-${cid}-file-name`)).toHaveTextContent('notes.zip')
-  fireEvent.click(screen.getByTestId(`${P}-p-${cid}-retry`))
+  expect(screen.getByTestId(`${row}-file-name`)).toHaveTextContent('notes.zip')
+  expect(screen.queryByTestId(`${row}-retry`)).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId(`${row}-discard`))
+  await waitFor(() => expect(screen.queryByTestId(row)).not.toBeInTheDocument())
+  expect(calls('POST /app/files')).toHaveLength(1)
+  expect(calls('POST /app/chat/channels/ch1/messages')).toHaveLength(0)
+})
+
+test('the storage refusing the upload offers a retry, which signs and uploads again', async () => {
+  installFakeXhr()
+  let n = 0
+  const { calls } = student({
+    extra: {
+      'POST /app/files': () => signed(`f${++n}`, 'notes.zip', 'application/zip', 10),
+      'POST /app/chat/channels/ch1/messages': () => json(201, { message: msg('m01', { mine: true, file: { id: 'f2', name: 'notes.zip', mime: 'application/zip', size: 10 } }) }),
+    },
+  })
+  renderApp('/home/classes/k1')
+  await screen.findByTestId(`${P}-empty`)
+  pick(new File(['0123456789'], 'notes.zip'))
+  fireEvent.click(screen.getByTestId(`${P}-composer-send`))
   await uploadsSent(1)
+  act(() => FakeXhr.instances[0]!.respond(403))
+  const { error, row } = await failedRow()
+  expect(error).toHaveTextContent('Le stockage a refusé le fichier.')
+  fireEvent.click(screen.getByTestId(`${row}-retry`))
+  await uploadsSent(2)
+  act(() => FakeXhr.instances[1]!.respond(200))
+  expect(await screen.findByTestId(`${P}-m-m01-file-chip`)).toHaveAttribute('href', '/app/files/f2')
   expect(calls('POST /app/files')).toHaveLength(2)
+  expect(JSON.parse(String(calls('POST /app/chat/channels/ch1/messages')[0]![1]!.body))).toMatchObject({ file_id: 'f2' })
 })
 
 test('others’ files: a PDF as a download chip, an image inline; an image that fails to load becomes a chip', async () => {
@@ -228,5 +273,6 @@ test('in Arabic the attach button and the chip are translated', async () => {
   renderApp('/home/classes/k1')
   expect(await screen.findByTestId(`${P}-m-m01-file-chip`)).toHaveAccessibleName('تنزيل sujet.pdf')
   expect(screen.getByTestId(`${P}-composer-attach`)).toHaveAccessibleName('إرفاق ملف')
+  expect(screen.getByTestId(`${P}-composer-attach-hint`)).toHaveTextContent(/^مرفق: .+ على الأكثر\.$/)
   expect(document.documentElement).toHaveAttribute('dir', 'rtl')
 })

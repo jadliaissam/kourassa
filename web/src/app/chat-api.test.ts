@@ -1,9 +1,10 @@
 import { QueryClient, QueryObserver } from '@tanstack/react-query'
+import { ApiError } from '../api/client'
 import { events } from '../realtime/registry'
 import { SocketError, type SocketClient } from '../realtime/socket'
 import { fakeApi, json } from '../test/fakeApi'
 import { FakeXhr, installFakeXhr, uploadsSent } from '../test/fakeXhr'
-import { cancelChatUpload, catchUp, chatMessagesKey, checkChatFile, isInlineImage, chatMessagesQuery, dmListKey, dmListQuery, loadOlderDms, mergeDmFirstPage, mergeNewest, sendChatMessage, splitLinks, type ChannelLog, type ChatMessage } from './chat-api'
+import { acceptOf, canRetry, cancelChatUpload, catchUp, chatMessagesKey, checkChatFile, isInlineImage, chatMessagesQuery, dmListKey, dmListQuery, loadOlderDms, mergeDmFirstPage, mergeNewest, sendChatMessage, splitLinks, type ChannelLog, type ChatMessage } from './chat-api'
 
 // The chat's data layer (M8-T01b): the newest page merged into what is held
 // (overlap, gap by the cursor, a refetch racing a catch-up or an ack), the
@@ -294,19 +295,30 @@ describe('attachments', () => {
   const stored = (fileId: string) => msg('m1', { mine: true, body: '', file: { id: fileId, name: 'photo.png', mime: 'image/png', size: 400 } })
   const pending = (qc: QueryClient) => qc.getQueryData<ChannelLog>(KEY)!.pending
 
-  test('checkChatFile: empty, over 10 MiB, no extension and a long name refused; the org’s types are left to the server', () => {
-    const f = (name: string, size: number) => new File([new Uint8Array(size)], name)
-    expect(checkChatFile(f('notes.pdf', 3))).toBeNull()
-    expect(checkChatFile(f('archive.xyz', 3))).toBeNull()
-    expect(checkChatFile(f('vide.pdf', 0))).toBe('files.error.invalid_size')
-    expect(checkChatFile(f('Makefile', 3))).toBe('files.error.type_not_allowed')
-    expect(checkChatFile(f('point.', 3))).toBe('files.error.type_not_allowed')
-    expect(checkChatFile(f(`${'a'.repeat(252)}.pdf`, 3))).toBe('files.error.invalid_name')
-    expect(checkChatFile(Object.defineProperty(f('gros.pdf', 1), 'size', { value: (10 << 20) + 1 }))).toBe('chat.error.fileTooLarge')
-    expect(checkChatFile(Object.defineProperty(f('juste.pdf', 1), 'size', { value: 10 << 20 }))).toBeNull()
+  test('checkChatFile: the org’s types and limit, an empty file and a long name refused; canRetry', () => {
+    const f = (name: string, size: number) => Object.defineProperty(new File(['x'], name), 'size', { value: size })
+    const def = { max_bytes: 10 << 20, types: ['pdf', 'png', 'jpg'] }
+    expect(checkChatFile(f('notes.PDF', 3), def)).toBeNull()
+    expect(checkChatFile(f('archive.xyz', 3), def)).toEqual({ key: 'files.error.type_not_allowed' })
+    expect(checkChatFile(f('Makefile', 3), def)).toEqual({ key: 'files.error.type_not_allowed' })
+    expect(checkChatFile(f('point.', 3), def)).toEqual({ key: 'files.error.type_not_allowed' })
+    expect(checkChatFile(f('vide.pdf', 0), def)).toEqual({ key: 'files.error.invalid_size' })
+    expect(checkChatFile(f(`${'a'.repeat(252)}.pdf`, 3), def)).toEqual({ key: 'files.error.invalid_name' })
+    expect(checkChatFile(f('gros.pdf', (10 << 20) + 1), def)).toEqual({ key: 'chat.error.fileTooLarge', max: 10 << 20 })
+    expect(checkChatFile(f('juste.pdf', 10 << 20), def)).toBeNull()
+    // An org with a lower limit and narrower types.
+    const narrow = { max_bytes: 1000, types: ['pdf'] }
+    expect(checkChatFile(f('a.pdf', 1000), narrow)).toBeNull()
+    expect(checkChatFile(f('a.pdf', 1001), narrow)).toEqual({ key: 'chat.error.fileTooLarge', max: 1000 })
+    expect(checkChatFile(f('a.png', 10), narrow)).toEqual({ key: 'files.error.type_not_allowed' })
+    expect(acceptOf(narrow)).toBe('.pdf')
+    expect(acceptOf(def)).toBe('.pdf,.png,.jpg')
     expect(isInlineImage('image/webp')).toBe(true)
     expect(isInlineImage('image/svg+xml')).toBe(false)
     expect(isInlineImage('application/pdf')).toBe(false)
+    for (const code of ['type_not_allowed', 'file_too_large', 'invalid_name', 'invalid_size']) expect(canRetry(new ApiError(400, code, code))).toBe(false)
+    for (const code of ['rate_limited', 'upload_missing', 'files_not_configured', 'network']) expect(canRetry(new ApiError(400, code, code))).toBe(true)
+    expect(canRetry(new Error('x'))).toBe(true)
   })
 
   test('signs for the channel, PUTs with progress, then sends the file id; the body may be empty', async () => {

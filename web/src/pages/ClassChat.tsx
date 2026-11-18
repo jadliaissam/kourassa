@@ -105,6 +105,7 @@ export function DiscussionTab({ cls }: { cls: SchoolClass }) {
                 testId="class-chat-conversation"
                 channelId={channel.id}
                 canSend={channel.can_send}
+                upload={chat.data.upload ?? null}
                 notice={notice && t(notice)}
                 onChannelChanged={() => void qc.invalidateQueries({ queryKey: classChatKey(cls.id) })}
               />
@@ -206,6 +207,7 @@ function DmSection({ cls, chat, readOnly, impersonating }: { cls: SchoolClass; c
                 testId="class-dm-conversation"
                 channelId={channel.id}
                 canSend={channel.can_send}
+                upload={chat.upload ?? null}
                 notice={notice && t(notice)}
                 label={t('chat.dm.with', { name: selected.name })}
                 onChannelChanged={() => {

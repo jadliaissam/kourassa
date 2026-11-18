@@ -17,6 +17,8 @@ import { FormError } from '../admin/period-ui'
 import { fileUrl } from '../api/files'
 import {
   CHAT_BODY_MAX,
+  acceptOf,
+  canRetry,
   cancelChatUpload,
   changesChannel,
   checkChatFile,
@@ -33,12 +35,13 @@ import {
   splitLinks,
   type ChatFile,
   type ChatMessage,
+  type ChatUpload,
+  type FileRefusal,
   type PendingMessage,
 } from '../app/chat-api'
 import { initials } from '../app/initials'
 import { formatBytes } from '../i18n/format'
 import { useI18n } from '../i18n/i18n-context'
-import type { MessageKey } from '../i18n/messages'
 import { WithTimeZone } from '../i18n/WithTimeZone'
 import { useFormat, useTimeZone } from '../i18n/time-zone'
 import { useSocket } from '../realtime/socket-context'
@@ -57,6 +60,8 @@ interface Props {
   testId: string
   channelId: string
   canSend: boolean
+  /** What may be attached in the class's org (the chat list's `upload`); null: no attach button. */
+  upload?: ChatUpload | null
   /** Why nothing can be sent (read only, off, impersonation); shown in place of the composer. */
   notice: string | null
   /** A refusal said the channel's state changed (switched off, archived): its list is read again. */
@@ -76,7 +81,7 @@ export function ChatConversation(props: Props) {
 
 type Row = { kind: 'day'; key: string; at: string } | { kind: 'message'; key: string; m: ChatMessage } | { kind: 'pending'; key: string; p: PendingMessage }
 
-function Conversation({ testId, channelId, canSend, notice, onChannelChanged, label, tz }: Props & { tz: string | null }) {
+function Conversation({ testId, channelId, canSend, upload = null, notice, onChannelChanged, label, tz }: Props & { tz: string | null }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const qc = useQueryClient()
@@ -258,7 +263,7 @@ function Conversation({ testId, channelId, canSend, notice, onChannelChanged, la
       </div>
       {canSend ? (
         // Drawn while the rows load (disabled), so its place is kept.
-        <Composer testId={`${testId}-composer`} disabled={!ready} onSend={(body, file) => void send(newClientId(), body, file)} />
+        <Composer testId={`${testId}-composer`} disabled={!ready} upload={upload} onSend={(body, file) => void send(newClientId(), body, file)} />
       ) : (
         notice && (
           <p data-testid={`${testId}-notice`} role="status" className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-fg-muted">
@@ -454,7 +459,8 @@ function PendingRow({
               {chatErrorText(t, p.error)}
             </p>
             <div data-testid={`${testId}-actions`} className="flex gap-1">
-              {canSend && (
+              {/* A type, size or name the server refused is refused again: only "Abandonner". */}
+              {canSend && canRetry(p.error) && (
                 <Button testId={`${testId}-retry`} variant="secondary" size="sm" onClick={onRetry}>
                   {t('chat.retry')}
                 </Button>
@@ -470,12 +476,12 @@ function PendingRow({
   )
 }
 
-function Composer({ testId, disabled, onSend }: { testId: string; disabled: boolean; onSend: (body: string, file?: File) => void }) {
+function Composer({ testId, disabled, upload, onSend }: { testId: string; disabled: boolean; upload: ChatUpload | null; onSend: (body: string, file?: File) => void }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const [text, setText] = useState('')
   const [file, setFile] = useState<File | null>(null)
-  const [pickError, setPickError] = useState<MessageKey | null>(null)
+  const [pickError, setPickError] = useState<FileRefusal | null>(null)
   const picker = useRef<HTMLInputElement>(null)
   const count = lengthOf(text)
   const over = count > CHAT_BODY_MAX
@@ -496,12 +502,12 @@ function Composer({ testId, disabled, onSend }: { testId: string; disabled: bool
       submit()
     }
   }
-  // Checked here first (empty, over 10 MiB, no extension); the org's types are the server's answer.
+  // Checked here first with the org's types and limit; the server's refusals stay the fallback.
   const pick = (e: ChangeEvent<HTMLInputElement>) => {
     const chosen = e.target.files?.[0]
     e.target.value = ''
-    if (!chosen) return
-    const err = checkChatFile(chosen)
+    if (!chosen || !upload) return
+    const err = checkChatFile(chosen, upload)
     setPickError(err)
     setFile(err ? null : chosen)
   }
@@ -528,18 +534,31 @@ function Composer({ testId, disabled, onSend }: { testId: string; disabled: bool
         </div>
       )}
       <div data-testid={`${testId}-row`} className="flex items-end gap-2">
-        <input ref={picker} data-testid={`${testId}-file-input`} type="file" className="sr-only" tabIndex={-1} aria-hidden="true" onChange={pick} />
-        <Button
-          testId={`${testId}-attach`}
-          variant="ghost"
-          size="icon"
-          disabled={disabled}
-          aria-label={t('chat.attach')}
-          title={t('chat.attachHint')}
-          onClick={() => picker.current?.click()}
-        >
-          <Icon testId={`${testId}-attach-icon`} name="paperclip" className="size-5" />
-        </Button>
+        {upload && (
+          <>
+            <input
+              ref={picker}
+              data-testid={`${testId}-file-input`}
+              type="file"
+              accept={acceptOf(upload)}
+              className="sr-only"
+              tabIndex={-1}
+              aria-hidden="true"
+              onChange={pick}
+            />
+            <Button
+              testId={`${testId}-attach`}
+              variant="ghost"
+              size="icon"
+              disabled={disabled}
+              aria-label={t('chat.attach')}
+              aria-describedby={`${testId}-attach-hint`}
+              onClick={() => picker.current?.click()}
+            >
+              <Icon testId={`${testId}-attach-icon`} name="paperclip" className="size-5" />
+            </Button>
+          </>
+        )}
         <textarea
           data-testid={`${testId}-input`}
           aria-label={t('chat.composer')}
@@ -564,10 +583,18 @@ function Composer({ testId, disabled, onSend }: { testId: string; disabled: bool
           </span>
         </Button>
       </div>
-      {pickError && <FormError testId={`${testId}-file-error`} message={t(pickError)} />}
+      {pickError && <FormError testId={`${testId}-file-error`} message={t(pickError.key, { max: formatBytes(fmt, pickError.max ?? 0) })} />}
       <div data-testid={`${testId}-footer`} className="flex items-center justify-between gap-2 text-xs text-fg-muted">
-        <span data-testid={`${testId}-hint`} id={`${testId}-hint`} className="max-sm:hidden">
-          {t('chat.composerHint')}
+        <span data-testid={`${testId}-hints`} className="flex min-w-0 flex-wrap gap-x-3">
+          <span data-testid={`${testId}-hint`} id={`${testId}-hint`} className="max-sm:hidden">
+            {t('chat.composerHint')}
+          </span>
+          {/* Visible on every screen: the attach button names it (aria-describedby). */}
+          {upload && (
+            <span data-testid={`${testId}-attach-hint`} id={`${testId}-attach-hint`}>
+              {t('chat.attachHint', { max: formatBytes(fmt, upload.max_bytes) })}
+            </span>
+          )}
         </span>
         <span data-testid={`${testId}-counter`} aria-live="polite" className={cn('ms-auto tabular-nums', over && 'font-medium text-danger-fg')}>
           {t('chat.counter', { count, max: CHAT_BODY_MAX })}
