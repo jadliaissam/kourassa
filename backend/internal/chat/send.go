@@ -363,10 +363,14 @@ func (s *Service) post(w http.ResponseWriter, r *http.Request) error {
 }
 
 // Socket registers chat.send {channel_id, client_id, body, file_id?}: ack
-// {message}.
-// No dedupe: client_id is the natural key.
+// {message} (no dedupe: client_id is the natural key), and chat.typing
+// {channel_id} (M8-T05a, unread.go); the hub also serves presence.
 func (s *Service) Socket(h *realtime.Hub) {
+	s.hub = h
 	h.Register(SendMessage, realtime.Handler{Access: authz.Academic, Write: true, Run: s.socketSend})
+	// Typing (M8-T05a, unread.go): a write for the guard, so an
+	// impersonation is refused like a send.
+	h.Register(TypingMessage, realtime.Handler{Access: authz.Academic, Write: true, Run: s.socketTyping})
 }
 
 func (s *Service) socketSend(ctx context.Context, a auth.Actor, data json.RawMessage) (any, error) {

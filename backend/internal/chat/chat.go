@@ -55,6 +55,13 @@ const (
 	// mutes or unmutes them (M8-T04a): {class}; the student reads the
 	// class's chat again (muted, can_send).
 	EventMute = "chat.mute"
+	// EventRead is told on the reader's own user: topic when her read mark
+	// moves (M8-T05a): {channel, last_read_id}; her other tabs clear the
+	// channel's badge.
+	EventRead = "chat.read"
+	// EventTyping is published (never stored) to the channel's audience
+	// (M8-T05a): {channel, account_id, name}.
+	EventTyping = "chat.typing"
 )
 
 // Config tunes the service.
@@ -73,6 +80,9 @@ type Service struct {
 	// files checks an attachment in the bucket (M8-T03a); nil: a send
 	// with a file is 503 files_not_configured.
 	files *files.Service
+	// hub publishes typing and answers presence (M8-T05a, set by Socket);
+	// nil: no typing, nobody online.
+	hub *realtime.Hub
 }
 
 // New returns a Service.
@@ -105,6 +115,10 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/chat/messages/{id}/report", authz.Student, s.run(authz.Create, s.report))
 	reg.Handle("GET /app/classes/{id}/chat/reports", authz.Professor, s.run(authz.Read, s.listReports))
 	reg.Handle("PUT /app/classes/{id}/chat/reports/{reportId}/handled", authz.Professor, s.run(authz.Update, s.handleReport))
+	// Unread and presence (M8-T05a, unread.go).
+	reg.Handle("PUT /app/chat/channels/{id}/read", authz.Academic, s.run(authz.Update, s.markRead))
+	reg.Handle("GET /app/chat/unread", authz.Academic, s.run(authz.Read, s.unread))
+	reg.Handle("GET /app/classes/{id}/chat/presence", authz.Academic, s.run(authz.Read, s.presence))
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error
@@ -180,6 +194,9 @@ type Channel struct {
 	// CanSend: the caller may post now (on, not read-only, not an
 	// impersonation).
 	CanSend bool `json:"can_send"`
+	// Unread (M8-T05a): others' live messages above the caller's read
+	// mark, counted up to MaxUnread.
+	Unread int `json:"unread"`
 }
 
 // Chat is a class's chat as the caller sees it.
@@ -243,13 +260,13 @@ func chatOf(a auth.Actor, x dbq.ChatClassRow) Chat {
 	// student only when it is on.
 	if x.ChannelID != nil && (x.IsOwner || x.ChatClassEnabled) {
 		out.Channels = append(out.Channels, Channel{ID: *x.ChannelID, Kind: KindClass, Enabled: x.ChatClassEnabled,
-			CanSend: x.ChatClassEnabled && out.ReadOnly == "" && !a.Impersonating() && !out.Muted})
+			CanSend: x.ChatClassEnabled && out.ReadOnly == "" && !a.Impersonating() && !out.Muted, Unread: int(x.ClassUnread)})
 	}
 	// A student's own DM, once made, while the DM switch is on. The
 	// owner's DMs are in their own list (GET .../chat/dms).
 	if x.DmChannelID != nil && !x.IsOwner && x.ChatDmEnabled {
 		out.Channels = append(out.Channels, Channel{ID: *x.DmChannelID, Kind: KindDM, Enabled: true, MemberID: x.MemberID,
-			CanSend: out.ReadOnly == "" && !a.Impersonating()})
+			CanSend: out.ReadOnly == "" && !a.Impersonating(), Unread: int(x.DmUnread)})
 	}
 	return out
 }
@@ -350,7 +367,11 @@ func (s *Service) setSettings(w http.ResponseWriter, r *http.Request, a auth.Act
 // while that member is active. A student is refused a channel whose
 // switch is off (403 chat_disabled); the owner keeps reading it.
 func access(r *http.Request, q *dbq.Queries, a auth.Actor, id uuid.UUID) (dbq.ChatChannelRow, error) {
-	ch, err := q.ChatChannel(r.Context(), dbq.ChatChannelParams{ID: id, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
+	return accessCtx(r.Context(), q, a, id)
+}
+
+func accessCtx(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID) (dbq.ChatChannelRow, error) {
+	ch, err := q.ChatChannel(ctx, dbq.ChatChannelParams{ID: id, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
 	if err != nil {
 		return ch, noRows(err)
 	}

@@ -123,6 +123,15 @@ func TestStudentDeletion(t *testing.T) {
 		w.A.Org.ID, class, chatClass, acct, badrID, w.A.Professor.ID, chatDM); err != nil {
 		t.Fatal(err)
 	}
+	// Read marks (M8-T05a): hers (class channel and DM) go with her
+	// account, the professor's in her DM with the channel; his in the class
+	// channel stays.
+	if _, err := f.owner.Exec(ctx, `INSERT INTO chat_reads (channel_id, account_id, org_id, class_id, last_read_id)
+		SELECT x.ch, x.acc, $1, $2, (SELECT id FROM chat_messages WHERE channel_id = x.ch ORDER BY id DESC LIMIT 1)
+		FROM (VALUES ($3::uuid, $4::uuid), ($5, $4), ($5, $6), ($3, $6)) AS x (ch, acc)`,
+		w.A.Org.ID, class, chatClass, acct, chatDM, w.A.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := f.owner.Exec(ctx, `INSERT INTO notifications (id, account_id, org_id, class_id, kind, payload) VALUES (app_uuid_v7(), $1, $2, $3, 'join.approved', '{}')`, acct, w.A.Org.ID, class); err != nil {
 		t.Fatal(err)
 	}
@@ -477,6 +486,12 @@ func TestStudentDeletion(t *testing.T) {
 		herChat != 0 || keptChat != 4 || orphanTomb != 3 || noSender != 2 || live != 1 || dms != 0 {
 		t.Errorf("chat after the deletion: hers %d, in the class %d, tombstones without a deleter %d, without a sender %d, the professor's %d, her DM channel %d, %v",
 			herChat, keptChat, orphanTomb, noSender, live, dms, err)
+	}
+	var herReads, dmReads, profReads int
+	if err := f.owner.QueryRow(ctx, `SELECT (SELECT count(*) FROM chat_reads WHERE account_id = $1), (SELECT count(*) FROM chat_reads WHERE channel_id = $2),
+		  (SELECT count(*) FROM chat_reads WHERE channel_id = $3 AND account_id = $4)`, acct, chatDM, chatClass, w.A.Professor.ID).Scan(&herReads, &dmReads, &profReads); err != nil ||
+		herReads != 0 || dmReads != 0 || profReads != 1 {
+		t.Errorf("chat reads after the deletion: hers %d, her DM's %d, the professor's in the class channel %d, %v", herReads, dmReads, profReads, err)
 	}
 	var prefs int
 	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM notification_prefs WHERE account_id = $1`, acct).Scan(&prefs); err != nil || prefs != 0 {

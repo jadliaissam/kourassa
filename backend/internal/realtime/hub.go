@@ -231,6 +231,63 @@ func (h *Hub) Publish(topic, typ string, data any) int {
 	return n
 }
 
+// Online reports which of accounts have a live socket in org now, for
+// presence (M8-T05a): a connection counts while it is open and its actor
+// works in org, never an impersonation's (the platform admin's socket is
+// not the account's presence). Computed from the connections on each call,
+// never stored.
+func (h *Hub) Online(org uuid.UUID, accounts []uuid.UUID) map[uuid.UUID]bool {
+	out := make(map[uuid.UUID]bool, len(accounts))
+	if len(accounts) == 0 || org == uuid.Nil {
+		return out
+	}
+	want := make(map[uuid.UUID]struct{}, len(accounts))
+	for _, id := range accounts {
+		want[id] = struct{}{}
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	for c := range h.conns {
+		a := c.actor()
+		if _, ok := want[a.AccountID]; !ok || a.ActiveOrgID != org || a.Impersonating() || c.isClosed() {
+			continue
+		}
+		out[a.AccountID] = true
+	}
+	return out
+}
+
+// Throttle reports whether the connection running the current client
+// message (ctx is the handler's) may do key now: at most once per every,
+// per connection. A refused one is for the handler to drop silently (an
+// ephemeral signal such as chat.typing). Outside a client message it
+// allows. Keys older than every are forgotten, so the map stays small.
+func Throttle(ctx context.Context, key string, every time.Duration) bool {
+	g, ok := ctx.Value(connKey{}).(granted)
+	if !ok {
+		return true
+	}
+	c := g.c
+	now := c.hub.now()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if t, seen := c.last[key]; seen && now.Sub(t) < every {
+		return false
+	}
+	if c.last == nil {
+		c.last = map[string]time.Time{}
+	}
+	if len(c.last) >= 64 {
+		for k, t := range c.last {
+			if now.Sub(t) >= every {
+				delete(c.last, k)
+			}
+		}
+	}
+	c.last[key] = now
+	return true
+}
+
 // Resubscribe recomputes the topics of every connection of an account (after
 // a membership change or an org switch), re-reading its session; a
 // connection whose session ended is closed.

@@ -321,6 +321,15 @@ type ChatMessage struct {
 	DeletedBy *uuid.UUID
 }
 
+type ChatRead struct {
+	ChannelID  uuid.UUID
+	AccountID  uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	LastReadID uuid.UUID
+	UpdatedAt  time.Time
+}
+
 type ChatReport struct {
 	ID         uuid.UUID
 	OrgID      uuid.UUID
