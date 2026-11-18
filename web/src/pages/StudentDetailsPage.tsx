@@ -84,6 +84,11 @@ function Details({ classId, d, chat }: { classId: string; d: MemberDetails; chat
             <Badge testId="student-details-status" tone={m.status === 'active' ? 'success' : 'warning'}>
               {t(`details.status.${m.status}`)}
             </Badge>
+            {m.chat_muted_at && (
+              <Badge testId="student-details-muted" tone="warning">
+                {t('students.chatMuted')}
+              </Badge>
+            )}
           </>
         }
       />

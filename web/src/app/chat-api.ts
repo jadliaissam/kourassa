@@ -6,8 +6,10 @@
 // the socket is not online; a retry keeps the client_id, so the server
 // stores one message), the own delete and the live handlers. Attachments
 // (M8-T03b): one file per message, uploaded before the send (progress,
-// cancel), its id kept by a failed send for the retry.
-import { queryOptions, type QueryClient } from '@tanstack/react-query'
+// cancel), its id kept by a failed send for the retry. Moderation
+// (M8-T04b): the owner's delete of any message, mute and unmute, the
+// student's report, the owner's reports list and the jump to a message.
+import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api, ApiError, isApiError } from '../api/client'
 import { uploadFile } from '../api/files'
 import { errorMessageKey } from '../api/messages'
@@ -73,6 +75,8 @@ export interface ClassChat {
   channels: ChatChannel[]
   /** null (or absent): no file storage, nothing can be attached. */
   upload?: ChatUpload | null
+  /** The caller is muted in the class channel (M8-T04a; always false for the owner). */
+  muted?: boolean
 }
 
 /** A pending message's attachment: the local file (previewed from it: the uploader cannot read an unsent file). */
@@ -161,9 +165,13 @@ export function checkChatFile(file: File, upload: ChatUpload): FileRefusal | nul
   return null
 }
 
-/** Refusals a retry cannot change (the same file is refused again): the failed row offers only "Abandonner". */
-const FINAL_FILE = new Set(['type_not_allowed', 'file_too_large', 'invalid_name', 'invalid_size'])
-export const canRetry = (err: unknown) => !(isApiError(err) && FINAL_FILE.has(err.code))
+/**
+ * Refusals a retry cannot change: the same file is refused again, and a
+ * muted writer (M8-T04b) is refused until the owner lifts the mute. The
+ * failed row offers only "Abandonner".
+ */
+const FINAL = new Set(['type_not_allowed', 'file_too_large', 'invalid_name', 'invalid_size', 'chat_muted'])
+export const canRetry = (err: unknown) => !(isApiError(err) && FINAL.has(err.code))
 
 /** The write and send refusals told on screen; rate_limited is told with its wait (chatErrorText). */
 export const CHAT_ERRORS: Partial<Record<string, MessageKey>> = {
@@ -182,6 +190,12 @@ export const CHAT_ERRORS: Partial<Record<string, MessageKey>> = {
   upload_missing: 'files.error.upload_missing',
   upload_mismatch: 'files.error.upload_mismatch',
   upload_refused: 'files.error.upload_refused',
+  chat_muted: 'chat.error.muted',
+  already_reported: 'chat.error.alreadyReported',
+  message_deleted: 'chat.error.messageDeleted',
+  not_reportable: 'chat.error.notReportable',
+  invalid_reason: 'chat.error.reason',
+  member_not_found: 'chat.mute.unknown',
 }
 
 /** How a refusal reads: rate_limited with its wait, the chat's codes, else the shared messages. */
@@ -197,6 +211,8 @@ export function chatNotice(chat: ClassChat, channel: ChatChannel, impersonating:
   if (chat.read_only === 'class_archived') return 'chat.readOnly.archived'
   if (chat.read_only !== '') return 'chat.readOnly.class'
   if (impersonating) return 'chat.readOnly.impersonation'
+  // Muted (M8-T04b): the class channel only; her DM keeps its composer (offered only while the DMs are on).
+  if (chat.muted && channel.kind === 'class') return chat.dm_enabled ? 'chat.muted' : 'chat.mutedNoDm'
   return 'chat.readOnly.class'
 }
 
@@ -473,6 +489,7 @@ const STATUS: Record<string, number> = {
   upload_missing: 409,
   upload_mismatch: 409,
   files_not_configured: 503,
+  chat_muted: 403,
 }
 
 /** Refusals after which the uploaded file cannot be sent: a retry uploads it again. */
@@ -571,16 +588,131 @@ export function cancelChatUpload(qc: QueryClient, channelId: string, clientId: s
 /** Drops a failed message the writer gave up on. */
 export const discardPending = cancelChatUpload
 
-/** Deletes one's own message: a tombstone at once, then the server's (chat.deleted) when it comes. */
+/**
+ * Deletes a message: one's own, or (the class's owner, M8-T04b) anyone's in
+ * the class's channels. The tombstone at once ("par l'auteur" for one's own,
+ * "par l'enseignant" for another's), then the server's (chat.deleted).
+ */
 export async function deleteChatMessage(qc: QueryClient, channelId: string, id: string): Promise<void> {
   await api.delete(`/app/chat/messages/${enc(id)}`)
   qc.setQueryData<ChannelLog>(chatMessagesKey(channelId), (old) =>
-    old && { ...old, messages: old.messages.map((m) => (m.id === id && !m.deleted ? { ...m, body: '', file: null, deleted: { at: new Date().toISOString(), by: 'author' } } : m)) },
+    old && {
+      ...old,
+      messages: old.messages.map((m) =>
+        m.id === id && !m.deleted ? { ...m, body: '', file: null, deleted: { at: new Date().toISOString(), by: m.mine ? 'author' : 'professor' } } : m,
+      ),
+    },
   )
+  // A reported message now reads as a tombstone in the reports list.
+  void qc.invalidateQueries({ queryKey: ['classes', 'chat-reports'] })
 }
 
-/** Whether a refusal means the channel's state changed (refetch the class's list). */
-export const changesChannel = (err: unknown) => isApiError(err) && ['chat_disabled', 'class_read_only', 'not_found', 'read_only_impersonation'].includes(err.code)
+/** Whether a refusal means the channel's state changed (refetch the class's list); a mute too (M8-T04b). */
+export const changesChannel = (err: unknown) =>
+  isApiError(err) && ['chat_disabled', 'class_read_only', 'not_found', 'read_only_impersonation', 'chat_muted'].includes(err.code)
+
+// Moderation (M8-T04b; server: docs/specs/chat.md "Moderation (M8-T04a)").
+
+/** The answer of a mute or an unmute. */
+export interface ChatMute {
+  member_id: string
+  muted: boolean
+  muted_at: string | null
+}
+
+/**
+ * Mutes or unmutes a member in the class channel (the owner). The members
+ * lists and the member's details carry `chat_muted_at`: read again.
+ */
+export async function setChatMute(qc: QueryClient, classId: string, memberId: string, muted: boolean): Promise<ChatMute> {
+  const { mute } = await api.put<{ mute: ChatMute }>(`/app/classes/${enc(classId)}/members/${enc(memberId)}/chat-mute`, { muted })
+  void qc.invalidateQueries({ queryKey: ['classes', 'members', classId] })
+  void qc.invalidateQueries({ queryKey: ['classes', 'member', classId] })
+  return mute
+}
+
+export const REPORT_REASON_MAX = 300
+
+/** A reason's length as the server counts it (code points after the body's normalization). */
+export const reasonLength = (reason: string) => [...normalizeBody(reason)].length
+
+/** A student reports a classmate's (or the professor's) live message in the class channel; a blank reason is none. */
+export async function reportChatMessage(messageId: string, reason: string): Promise<void> {
+  const r = normalizeBody(reason)
+  await api.post(`/app/chat/messages/${enc(messageId)}/report`, r ? { reason: r } : {})
+}
+
+export type ReportStatus = 'open' | 'handled'
+
+/** A row of the owner's reports list. */
+export interface ChatReport {
+  id: string
+  /** As the channel shows it to the owner (a tombstone has no body and no file). */
+  message: ChatMessage
+  reporter: { id: string; name: string }
+  reason: string | null
+  created_at: string
+  handled_at: string | null
+}
+
+interface ReportsPage {
+  reports: ChatReport[]
+  more: boolean
+}
+
+export const REPORTS_PAGE = 50
+
+export const chatReportsKey = (classId: string, status: ReportStatus) => ['classes', 'chat-reports', classId, status] as const
+
+/** The owner's reports of a class, newest first, keyset on the report's id ("Plus"). */
+export const chatReportsQuery = (classId: string, status: ReportStatus) =>
+  infiniteQueryOptions({
+    queryKey: chatReportsKey(classId, status),
+    queryFn: ({ pageParam, signal }) => {
+      const q = new URLSearchParams({ status, limit: String(REPORTS_PAGE) })
+      if (pageParam) q.set('before', pageParam)
+      return api.get<ReportsPage>(`/app/classes/${enc(classId)}/chat/reports?${q}`, { signal })
+    },
+    initialPageParam: '',
+    getNextPageParam: (last) => (last.more ? last.reports.at(-1)?.id : undefined),
+  })
+
+/** Marks a report handled (idempotent); both lists are read again. */
+export async function markReportHandled(qc: QueryClient, classId: string, reportId: string): Promise<void> {
+  await api.put(`/app/classes/${enc(classId)}/chat/reports/${enc(reportId)}/handled`, undefined)
+  await qc.invalidateQueries({ queryKey: ['classes', 'chat-reports', classId] })
+}
+
+/** What the jump to a message found: held, not in the channel, or not reached (too old, a failed read, cancelled). */
+export type FindResult = 'found' | 'absent' | 'gave_up'
+
+/**
+ * Brings a message into the log for the jump from a report: older pages are
+ * read until it is held, the channel has no older message, or `maxPages`
+ * pages were read. Ids grow with time, so once the oldest held id is below
+ * it and it is not held, it is not in the channel ('absent'). The page cap,
+ * a page that brings nothing older, a failed read or the signal (checked
+ * between pages) give up.
+ */
+export async function loadUntil(qc: QueryClient, channelId: string, id: string, { signal, maxPages = 20 }: { signal?: AbortSignal; maxPages?: number } = {}): Promise<FindResult> {
+  const key = chatMessagesKey(channelId)
+  for (let i = 0; ; i++) {
+    if (signal?.aborted) return 'gave_up'
+    const log = qc.getQueryData<ChannelLog>(key)
+    if (!log) return 'gave_up'
+    if (log.messages.some((m) => m.id === id)) return 'found'
+    const oldest = log.messages[0]?.id
+    if (!log.more || (oldest !== undefined && oldest < id)) return 'absent'
+    if (i === maxPages) return 'gave_up'
+    try {
+      await loadOlder(qc, channelId)
+    } catch {
+      return 'gave_up'
+    }
+    // No progress (an empty page that still says "more"): stop rather than ask again.
+    if (qc.getQueryData<ChannelLog>(key)?.messages[0]?.id === oldest) return 'gave_up'
+  }
+}
 
 // Live (stored events on class:{id}, a DM's on user:{id}, ids only). An open channel reads the new
 // message(s) with `after`; one not on screen is read again when it opens.
@@ -640,6 +772,8 @@ const off = [
     // Not on screen: read again from the newest page when it opens. Pending
     // and failed sends stay (only the stored messages are dropped).
     else dropStored(qc, c.channel)
+    // A reported message deleted (by its author, or in another tab): the owner's reports lists show the tombstone.
+    void qc.invalidateQueries({ queryKey: ['classes', 'chat-reports'] })
   }),
   events.on('chat.settings', (event, qc) => {
     const classId = (event.data as { class?: unknown } | undefined)?.class
@@ -648,6 +782,12 @@ const off = [
     void qc.invalidateQueries({ queryKey: myClassChatKey(classId) })
     void qc.invalidateQueries({ queryKey: classKeys.detail(classId) })
     void qc.invalidateQueries({ queryKey: dmListKey(classId) })
+  }),
+  // A mute or an unmute, on the member's own user: topic (M8-T04a): her list says `muted` and `can_send`.
+  events.on('chat.mute', (event, qc) => {
+    const classId = (event.data as { class?: unknown } | undefined)?.class
+    if (typeof classId !== 'string') return
+    void qc.invalidateQueries({ queryKey: myClassChatKey(classId) })
   }),
 ]
 import.meta.hot?.dispose(() => off.forEach((o) => o()))

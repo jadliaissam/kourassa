@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
+import { getRouteApi, Link, useLocation, useNavigate } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react'
 import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
@@ -280,7 +280,11 @@ function CreateClassModal({ orgId, open, onClose }: { orgId: string; open: boole
 export function ClassPage() {
   const { t } = useI18n()
   const { orgId, classId } = detailRoute.useParams()
-  const tab: ClassTab = detailRoute.useSearch().tab ?? 'overview'
+  const search = detailRoute.useSearch()
+  const tab: ClassTab = search.tab ?? 'overview'
+  // The bell's link to a report (M8-T04b): the Discussion tab's "Signalements", once per navigation (its history key).
+  const navKey = useLocation({ select: (l) => l.state.__TSR_key ?? l.state.key ?? '' })
+  const reportsLink = search.chat === 'reports' ? navKey : null
   const navigate = useNavigate()
   const cls = useQuery(classQuery(classId))
   return (
@@ -327,7 +331,7 @@ export function ClassPage() {
                 ) : id === 'announcements' ? (
                   <AnnouncementsTab key={cls.data.id} classId={cls.data.id} readOnly={cls.data.archived_at !== null} />
                 ) : id === 'discussion' ? (
-                  <DiscussionTab key={cls.data.id} cls={cls.data} />
+                  <DiscussionTab key={cls.data.id} cls={cls.data} reportsLink={reportsLink} />
                 ) : id === 'students' ? (
                   <StudentsTab key={cls.data.id} classId={cls.data.id} />
                 ) : id === 'attendance' ? (

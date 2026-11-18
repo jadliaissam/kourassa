@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react'
+import { useEffect, useId, type ReactNode, type RefObject } from 'react'
 import { Button } from './Button'
 import { Icon } from './Icon'
 import { useDialog } from './useDialog'
@@ -16,12 +16,18 @@ interface ModalProps {
   footer?: ReactNode
   /** While true (a request in flight), Esc, the backdrop and the close button do not close it. */
   busy?: boolean
+  /** The element to focus once the dialog is open (else the browser's choice: the first focusable). */
+  initialFocus?: RefObject<HTMLElement | null>
 }
 
 /** A modal dialog on the native <dialog> element (focus trap and Esc come from the browser). */
-export function Modal({ testId, open, onClose, title, closeLabel, children, footer, busy = false }: ModalProps) {
+export function Modal({ testId, open, onClose, title, closeLabel, children, footer, busy = false, initialFocus }: ModalProps) {
   const titleId = useId()
   const { ref, onBackdropClick, onBackdropMouseDown } = useDialog(open, busy ? () => {} : onClose)
+  // After useDialog's showModal() (effects run in order): showModal() focuses the first focusable itself.
+  useEffect(() => {
+    if (open) initialFocus?.current?.focus()
+  }, [open, initialFocus])
   return (
     <dialog
       ref={ref}

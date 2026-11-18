@@ -20,7 +20,7 @@ const member = (id: string, name: string): Member => ({
 })
 
 /** A class with groups and members, kept in memory like the server. */
-function studentsBackend() {
+function studentsBackend({ archived = false, chatReadOnly = '' } = {}) {
   const groups: ClassGroup[] = [
     { id: 'td1', kind: 'td', name: 'TD1', members: 0 },
     { id: 'td2', kind: 'td', name: 'TD2', members: 0 },
@@ -31,7 +31,8 @@ function studentsBackend() {
     account: PROF,
     routes: {
       'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
-      'GET /app/classes/k': () => json(200, { class: CLASS }),
+      'GET /app/classes/k': () => json(200, { class: { ...CLASS, archived_at: archived ? '2026-11-01T00:00:00Z' : null } }),
+      'GET /app/classes/k/chat': () => json(200, { chat: { class_enabled: true, dm_enabled: false, read_only: chatReadOnly, channels: [] } }),
       'GET /app/classes/k/groups': () => {
         count()
         return json(200, { groups })
@@ -55,6 +56,13 @@ function studentsBackend() {
         return json(200, { moved: b.member_ids.length })
       },
       'DELETE /app/classes/k/groups/td1': () => apiError(409, 'group_has_slots'),
+      // The mute in the class's discussion (M8-T04b).
+      'PUT /app/classes/k/members/*/chat-mute': (init, url) => {
+        const m = members.find((x) => x.id === url.pathname.split('/')[5])!
+        const { muted } = JSON.parse(String(init!.body)) as { muted: boolean }
+        m.chat_muted_at = muted ? '2026-11-18T10:00:00Z' : null
+        return json(200, { mute: { member_id: m.id, muted, muted_at: m.chat_muted_at } })
+      },
       'POST /app/classes/k/members/*/remove': (_init, url) => {
         const i = members.findIndex((m) => m.id === url.pathname.split('/')[5])
         members.splice(i, 1)
@@ -245,4 +253,39 @@ test('closing the import while the file uploads discards the late draft', async 
   // Reopening starts from the file step.
   fireEvent.click(screen.getByTestId('students-import'))
   expect(await screen.findByTestId('roster-import-file')).toBeInTheDocument()
+})
+
+test('the Students tab shows a member muted in the discussion and mutes or unmutes her (M8-T04b)', async () => {
+  const { calls, members } = studentsBackend()
+  members[1]!.chat_muted_at = '2026-11-17T10:00:00Z'
+  const { container } = renderApp('/workspace/org-a/classes/k?tab=students')
+  expect(await screen.findByTestId('students-muted-m2')).toHaveTextContent('Muet dans la discussion')
+  expect(screen.queryByTestId('students-muted-m1')).not.toBeInTheDocument()
+  expect(await screen.findByTestId('students-mute-m2')).toHaveTextContent('Rétablir l’écriture')
+  // The accessible name starts with the visible text.
+  expect(screen.getByTestId('students-mute-m2')).toHaveAccessibleName('Rétablir l’écriture de Salma')
+  expect(screen.getByTestId('students-mute-m1')).toHaveAccessibleName('Rendre muet Amine')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  fireEvent.click(screen.getByTestId('students-mute-m1'))
+  await waitFor(() => expect(calls('PUT /app/classes/k/members/m1/chat-mute')).toHaveLength(1))
+  expect(JSON.parse(String(calls('PUT /app/classes/k/members/m1/chat-mute')[0]![1]!.body))).toEqual({ muted: true })
+  expect(await screen.findByTestId('students-muted-m1')).toBeInTheDocument()
+  expect(screen.getByTestId('students-mute-m1')).toHaveTextContent('Rétablir l’écriture')
+  fireEvent.click(screen.getByTestId('students-mute-m2'))
+  await waitFor(() => expect(screen.queryByTestId('students-muted-m2')).not.toBeInTheDocument())
+  expect(JSON.parse(String(calls('PUT /app/classes/k/members/m2/chat-mute')[0]![1]!.body))).toEqual({ muted: false })
+})
+
+test.each([
+  ['an archived class', { archived: true }],
+  ['an archived org', { chatReadOnly: 'org_archived' }],
+])('the Students tab offers no mute on %s, and still shows the mark', async (_name, opts) => {
+  const { members } = studentsBackend(opts)
+  members[1]!.chat_muted_at = '2026-11-17T10:00:00Z'
+  renderApp('/workspace/org-a/classes/k?tab=students')
+  expect(await screen.findByTestId('students-muted-m2')).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByTestId('students-actions-m1')).toBeInTheDocument())
+  expect(screen.queryByTestId('students-mute-m1')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('students-mute-m2')).not.toBeInTheDocument()
 })

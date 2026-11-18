@@ -10,6 +10,10 @@
 // Attachments (M8-T03b): the composer's attach button (checked in the
 // browser first), the local preview while uploading (progress, cancel),
 // images inline in a fixed box (lazy, no layout shift), others as a chip.
+// Moderation (M8-T04b): the owner's actions on another's message (delete
+// after a confirmation, mute or unmute its author in the class channel),
+// the student's "Signaler" (an optional reason, 300 characters), and the
+// jump to a reported message (older pages read until it is held).
 // Data and live updates: app/chat-api.ts. Spec: docs/specs/chat.md.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type UIEvent } from 'react'
@@ -29,12 +33,17 @@ import {
   isImageName,
   isInlineImage,
   loadOlder,
+  loadUntil,
   newClientId,
   normalizeBody,
+  REPORT_REASON_MAX,
+  reasonLength,
+  reportChatMessage,
   sendChatMessage,
   splitLinks,
   type ChatFile,
   type ChatMessage,
+  type ChatSender,
   type ChatUpload,
   type FileRefusal,
   type PendingMessage,
@@ -49,8 +58,11 @@ import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { cn } from '../ui/cn'
 import { Icon } from '../ui/Icon'
+import { Menu, MenuItem } from '../ui/Menu'
 import { Modal } from '../ui/Modal'
 import { SkeletonText } from '../ui/Skeleton'
+import { Textarea } from '../ui/Textarea'
+import { useToast } from '../ui/toast-context'
 import { wallClock } from '../workspace/attendance-api'
 
 /** Characters as the server counts them (code points, after its normalization). */
@@ -68,6 +80,24 @@ interface Props {
   onChannelChanged: () => void
   /** The log's accessible name (default: "Discussion"; a DM names its student). */
   label?: string
+  /** The class's owner may delete any message here (M8-T04b): not read only, not an impersonation. */
+  canModerate?: boolean
+  /** The owner's mute of a message's author (the class channel only, M8-T04b). */
+  mute?: AuthorMute
+  /** A student may report others' live messages here (the class channel, M8-T04b). */
+  canReport?: boolean
+  /** A message to bring into view and highlight (a report's "Voir le message"); `seq` repeats a jump. */
+  focus?: { id: string; seq: number } | null
+  /** The focused message is not in the channel ('absent'), or was not reached: too old, or a read failed ('gave_up'). */
+  onFocusMissing?: (why: 'absent' | 'gave_up') => void
+  /** One's own messages may be deleted (default: canSend); a muted student still deletes hers (M8-T04b). */
+  canDeleteOwn?: boolean
+}
+
+/** The owner's mute of a message's author: null when the author cannot be muted (not an active student). */
+export interface AuthorMute {
+  stateOf: (sender: ChatSender) => { muted: boolean } | null
+  set: (sender: ChatSender, muted: boolean) => Promise<void>
 }
 
 /**
@@ -81,13 +111,31 @@ export function ChatConversation(props: Props) {
 
 type Row = { kind: 'day'; key: string; at: string } | { kind: 'message'; key: string; m: ChatMessage } | { kind: 'pending'; key: string; p: PendingMessage }
 
-function Conversation({ testId, channelId, canSend, upload = null, notice, onChannelChanged, label, tz }: Props & { tz: string | null }) {
+function Conversation({
+  testId,
+  channelId,
+  canSend,
+  upload = null,
+  notice,
+  onChannelChanged,
+  label,
+  canModerate = false,
+  mute,
+  canReport = false,
+  focus = null,
+  onFocusMissing,
+  canDeleteOwn = canSend,
+  tz,
+}: Props & { tz: string | null }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const qc = useQueryClient()
   const socket = useSocket()
+  const toast = useToast()
   const log = useQuery(chatMessagesQuery(qc, channelId))
   const [deleting, setDeleting] = useState<ChatMessage | null>(null)
+  const [reporting, setReporting] = useState<ChatMessage | null>(null)
+  const [highlighted, setHighlighted] = useState<string | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
   // Rows: the day separators (the org's calendar day), the stored messages, then those pending.
@@ -167,6 +215,36 @@ function Conversation({ testId, channelId, canSend, upload = null, notice, onCha
   }
   const unseen = !atBottom && lastKey !== ':0' && lastKey !== seenKey
 
+  // The jump to a message (a report's "Voir le message"): older pages are
+  // read until it is held, then it is scrolled to, focused and highlighted.
+  const logReady = log.isSuccess
+  const onMissingRef = useRef(onFocusMissing)
+  useEffect(() => {
+    onMissingRef.current = onFocusMissing
+  })
+  useEffect(() => {
+    if (!focus || !logReady || tz === null) return
+    // Cancelled when another jump starts or the conversation leaves (checked between pages).
+    const ctrl = new AbortController()
+    void loadUntil(qc, channelId, focus.id, { signal: ctrl.signal }).then((found) => {
+      if (ctrl.signal.aborted) return
+      if (found !== 'found') {
+        setHighlighted(null)
+        onMissingRef.current?.(found)
+        return
+      }
+      setHighlighted(focus.id)
+      // After the rows are drawn.
+      requestAnimationFrame(() => {
+        const el = listRef.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(focus.id)}"]`)
+        if (!el) return
+        el.scrollIntoView?.({ block: 'center' })
+        el.focus({ preventScroll: true })
+      })
+    })
+    return () => ctrl.abort()
+  }, [focus, logReady, tz, qc, channelId])
+
   const remove = useMutation({
     mutationFn: (m: ChatMessage) => deleteChatMessage(qc, channelId, m.id),
     onSuccess: () => {
@@ -234,7 +312,18 @@ function Conversation({ testId, channelId, canSend, upload = null, notice, onCha
                         <span data-testid={`${testId}-${r.key}-rule-end`} aria-hidden="true" className="h-px flex-1 bg-border" />
                       </li>
                     ) : r.kind === 'message' ? (
-                      <MessageRow key={r.key} testId={`${testId}-m-${r.m.id}`} m={r.m} canDelete={canSend} onDelete={() => setDeleting(r.m)} />
+                      <MessageRow
+                        key={r.key}
+                        testId={`${testId}-m-${r.m.id}`}
+                        m={r.m}
+                        canDelete={canDeleteOwn || canModerate}
+                        canModerate={canModerate}
+                        mute={mute}
+                        canReport={canReport}
+                        highlighted={highlighted === r.m.id}
+                        onDelete={() => setDeleting(r.m)}
+                        onReport={() => setReporting(r.m)}
+                      />
                     ) : (
                       <PendingRow
                         key={r.key}
@@ -276,7 +365,7 @@ function Conversation({ testId, channelId, canSend, upload = null, notice, onCha
         open={deleting !== null}
         onClose={closeDelete}
         busy={remove.isPending}
-        title={t('chat.deleteTitle')}
+        title={deleting && !deleting.mine ? t('chat.deleteOtherTitle') : t('chat.deleteTitle')}
         closeLabel={t('common.close')}
         footer={
           <>
@@ -295,13 +384,115 @@ function Conversation({ testId, channelId, canSend, upload = null, notice, onCha
               {deleting.body || deleting.file?.name}
             </p>
             <p data-testid={`${testId}-delete-text`} className="text-sm text-fg-muted">
-              {t('chat.deleteBody')}
+              {deleting.mine ? t('chat.deleteBody') : t('chat.deleteOtherBody', { name: deleting.sender?.name ?? t('chat.accountDeleted') })}
             </p>
             {remove.isError && <FormError testId={`${testId}-delete-error`} message={chatErrorText(t, remove.error)} />}
           </div>
         )}
       </Modal>
+      <ReportModal
+        testId={`${testId}-report`}
+        message={reporting}
+        onClose={() => setReporting(null)}
+        onDone={() => {
+          setReporting(null)
+          toast.push({ kind: 'success', message: t('chat.report.sent') })
+        }}
+        onChannelChanged={onChannelChanged}
+      />
     </div>
+  )
+}
+
+/**
+ * "Signaler" (M8-T04b): an optional reason of 300 characters at most
+ * (counted as the server counts), then the report. A second report of the
+ * same message is told plainly (409 already_reported).
+ */
+function ReportModal({
+  testId,
+  message,
+  onClose,
+  onDone,
+  onChannelChanged,
+}: {
+  testId: string
+  message: ChatMessage | null
+  onClose: () => void
+  onDone: () => void
+  onChannelChanged: () => void
+}) {
+  const { t } = useI18n()
+  const [reason, setReason] = useState('')
+  const reasonRef = useRef<HTMLTextAreaElement>(null)
+  const count = reasonLength(reason)
+  const over = count > REPORT_REASON_MAX
+  const send = useMutation({
+    mutationFn: (m: ChatMessage) => reportChatMessage(m.id, reason),
+    onSuccess: () => {
+      setReason('')
+      send.reset()
+      onDone()
+    },
+    onError: (err) => {
+      if (changesChannel(err)) onChannelChanged()
+    },
+  })
+  const close = () => {
+    setReason('')
+    send.reset()
+    onClose()
+  }
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    if (message && !over) send.mutate(message)
+  }
+  return (
+    <Modal
+      testId={testId}
+      open={message !== null}
+      onClose={close}
+      busy={send.isPending}
+      initialFocus={reasonRef}
+      title={t('chat.report.title')}
+      closeLabel={t('common.close')}
+      footer={
+        <>
+          <Button testId={`${testId}-cancel`} variant="ghost" disabled={send.isPending} onClick={close}>
+            {t('common.cancel')}
+          </Button>
+          <Button testId={`${testId}-submit`} type="submit" form={`${testId}-form`} disabled={over} loading={send.isPending}>
+            {t('chat.report.submit')}
+          </Button>
+        </>
+      }
+    >
+      {message && (
+        <form id={`${testId}-form`} data-testid={`${testId}-form`} onSubmit={submit} noValidate className="flex flex-col gap-3">
+          <p data-testid={`${testId}-quote`} dir="auto" className="line-clamp-3 rounded-lg bg-surface-muted px-3 py-2 text-sm whitespace-pre-wrap">
+            {message.body || message.file?.name}
+          </p>
+          <p data-testid={`${testId}-text`} className="text-sm text-fg-muted">
+            {t('chat.report.body')}
+          </p>
+          <Textarea
+            testId={`${testId}-reason`}
+            label={t('chat.report.reason')}
+            hint={t('chat.report.reasonHint')}
+            dir="auto"
+            rows={3}
+            ref={reasonRef}
+            value={reason}
+            aria-invalid={over || undefined}
+            onChange={(e) => setReason(e.target.value)}
+          />
+          <span data-testid={`${testId}-counter`} aria-live="polite" className={cn('self-end text-xs tabular-nums text-fg-muted', over && 'font-medium text-danger-fg')}>
+            {t('chat.counter', { count, max: REPORT_REASON_MAX })}
+          </span>
+          {send.isError && <FormError testId={`${testId}-error`} message={chatErrorText(t, send.error)} />}
+        </form>
+      )}
+    </Modal>
   )
 }
 
@@ -341,7 +532,27 @@ function Body({ testId, body }: { testId: string; body: string }) {
   )
 }
 
-function MessageRow({ testId, m, canDelete, onDelete }: { testId: string; m: ChatMessage; canDelete: boolean; onDelete: () => void }) {
+function MessageRow({
+  testId,
+  m,
+  canDelete,
+  canModerate,
+  mute,
+  canReport,
+  highlighted,
+  onDelete,
+  onReport,
+}: {
+  testId: string
+  m: ChatMessage
+  canDelete: boolean
+  canModerate: boolean
+  mute?: AuthorMute
+  canReport: boolean
+  highlighted: boolean
+  onDelete: () => void
+  onReport: () => void
+}) {
   const { t } = useI18n()
   const fmt = useFormat()
   const name = m.sender?.name ?? null
@@ -357,7 +568,18 @@ function MessageRow({ testId, m, canDelete, onDelete }: { testId: string; m: Cha
       )
     : null
   return (
-    <li data-testid={testId} data-mine={m.mine || undefined} className={cn('group flex gap-2', m.mine ? 'flex-row-reverse' : 'flex-row')}>
+    <li
+      data-testid={testId}
+      data-message-id={m.id}
+      data-mine={m.mine || undefined}
+      data-highlighted={highlighted || undefined}
+      tabIndex={highlighted ? -1 : undefined}
+      className={cn(
+        'group flex gap-2 rounded-xl transition-[background-color,box-shadow] duration-300 motion-reduce:transition-none focus-visible:outline-hidden',
+        m.mine ? 'flex-row-reverse' : 'flex-row',
+        highlighted && 'bg-warning-subtle shadow-glow',
+      )}
+    >
       {!m.mine && <ChatAvatar testId={`${testId}-avatar`} name={name} />}
       <div data-testid={`${testId}-column`} className={cn('flex max-w-[80%] min-w-0 flex-col gap-0.5', m.mine ? 'items-end' : 'items-start')}>
         <div data-testid={`${testId}-meta`} className="flex flex-wrap items-center gap-x-2 text-xs text-fg-muted">
@@ -388,6 +610,19 @@ function MessageRow({ testId, m, canDelete, onDelete }: { testId: string; m: Cha
               {m.file && <Attachment testId={`${testId}-file`} file={m.file} />}
               {m.body !== '' && <Body testId={`${testId}-body`} body={m.body} />}
             </div>
+            {!m.mine && canModerate && <ModerationMenu testId={`${testId}-actions`} m={m} mute={mute} onDelete={onDelete} />}
+            {!m.mine && !canModerate && canReport && (
+              <Button
+                testId={`${testId}-report`}
+                variant="ghost"
+                size="icon"
+                aria-label={t('chat.report.label')}
+                className="opacity-60 transition-opacity duration-150 group-hover:opacity-100 focus-visible:opacity-100 motion-reduce:transition-none"
+                onClick={onReport}
+              >
+                <Icon testId={`${testId}-report-icon`} name="flag" className="size-4" />
+              </Button>
+            )}
             {m.mine && canDelete && (
               <Button
                 testId={`${testId}-delete`}
@@ -404,6 +639,41 @@ function MessageRow({ testId, m, canDelete, onDelete }: { testId: string; m: Cha
         )}
       </div>
     </li>
+  )
+}
+
+/** The owner's actions on another's message: delete it, and (the class channel, an active student) mute or unmute its author. */
+function ModerationMenu({ testId, m, mute, onDelete }: { testId: string; m: ChatMessage; mute?: AuthorMute; onDelete: () => void }) {
+  const { t } = useI18n()
+  const toast = useToast()
+  const sender = m.sender
+  const state = sender && mute ? mute.stateOf(sender) : null
+  const toggle = useMutation({
+    mutationFn: (muted: boolean) => mute!.set(sender!, muted),
+    onSuccess: (_, muted) => toast.push({ kind: 'success', message: t(muted ? 'chat.mute.done' : 'chat.mute.undone', { name: sender!.name }) }),
+    onError: (err) => toast.push({ kind: 'error', message: chatErrorText(t, err) }),
+  })
+  return (
+    <Menu
+      testId={testId}
+      label={t('chat.actions', { name: sender?.name ?? t('chat.accountDeleted') })}
+      align="start"
+      triggerClassName="size-8 text-fg-muted opacity-60 group-hover:opacity-100 hover:bg-surface-muted hover:text-fg focus-visible:opacity-100"
+      trigger={<Icon testId={`${testId}-icon`} name="more" className="size-5" />}
+    >
+      {(close) => (
+        <>
+          <MenuItem testId={`${testId}-delete`} close={close} onSelect={onDelete}>
+            {t('chat.deleteOther')}
+          </MenuItem>
+          {state && (
+            <MenuItem testId={`${testId}-mute`} close={close} onSelect={() => toggle.mutate(!state.muted)}>
+              {state.muted ? t('chat.mute.off', { name: sender!.name }) : t('chat.mute.on', { name: sender!.name })}
+            </MenuItem>
+          )}
+        </>
+      )}
+    </Menu>
   )
 }
 

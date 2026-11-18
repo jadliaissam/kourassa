@@ -4,7 +4,34 @@ import { events } from '../realtime/registry'
 import { SocketError, type SocketClient } from '../realtime/socket'
 import { fakeApi, json } from '../test/fakeApi'
 import { FakeXhr, installFakeXhr, uploadsSent } from '../test/fakeXhr'
-import { acceptOf, canRetry, cancelChatUpload, catchUp, chatMessagesKey, checkChatFile, isInlineImage, chatMessagesQuery, dmListKey, dmListQuery, loadOlderDms, mergeDmFirstPage, mergeNewest, sendChatMessage, splitLinks, type ChannelLog, type ChatMessage } from './chat-api'
+import {
+  acceptOf,
+  canRetry,
+  cancelChatUpload,
+  catchUp,
+  changesChannel,
+  chatMessagesKey,
+  chatNotice,
+  checkChatFile,
+  deleteChatMessage,
+  isInlineImage,
+  chatMessagesQuery,
+  dmListKey,
+  dmListQuery,
+  loadOlderDms,
+  loadUntil,
+  mergeDmFirstPage,
+  mergeNewest,
+  myClassChatKey,
+  reasonLength,
+  reportChatMessage,
+  sendChatMessage,
+  setChatMute,
+  splitLinks,
+  type ChannelLog,
+  type ChatMessage,
+  type ClassChat,
+} from './chat-api'
 
 // The chat's data layer (M8-T01b): the newest page merged into what is held
 // (overlap, gap by the cursor, a refetch racing a catch-up or an ack), the
@@ -436,5 +463,113 @@ describe('attachments', () => {
     ack.resolve({ message: { ...stored('f1'), id: 'm3' } })
     await sent
     expect(pending(qc)).toEqual([])
+  })
+})
+
+describe('moderation (M8-T04b)', () => {
+  test('a send refused chat_muted (socket or REST) fails without a retry and asks for the channel list again', async () => {
+    const qc = new QueryClient()
+    qc.setQueryData(KEY, log([]))
+    const socket = { getState: () => ({ status: 'online', pending: 0 }), send: () => Promise.reject(new SocketError('chat_muted', 'muted')) } as unknown as SocketClient
+    const err = await sendChatMessage(socket, qc, CH, 'cid-1', 'Salut')
+    expect(err).toMatchObject({ status: 403, code: 'chat_muted' })
+    expect(canRetry(err)).toBe(false)
+    expect(changesChannel(err)).toBe(true)
+    expect(qc.getQueryData<ChannelLog>(KEY)!.pending).toEqual([expect.objectContaining({ client_id: 'cid-1', status: 'failed' })])
+    expect(canRetry(new ApiError(403, 'chat_disabled', ''))).toBe(true)
+  })
+
+  test('chatNotice: muted on the class channel only; the DM keeps its composer', () => {
+    const chat: ClassChat = { class_enabled: true, dm_enabled: true, read_only: '', muted: true, channels: [] }
+    expect(chatNotice(chat, { id: 'c', kind: 'class', enabled: true, can_send: false }, false)).toBe('chat.muted')
+    // DMs off: the notice promises no private conversation.
+    expect(chatNotice({ ...chat, dm_enabled: false }, { id: 'c', kind: 'class', enabled: true, can_send: false }, false)).toBe('chat.mutedNoDm')
+    expect(chatNotice(chat, { id: 'd', kind: 'dm', enabled: true, can_send: true }, false)).toBeNull()
+    // Off and read only say why first.
+    expect(chatNotice(chat, { id: 'c', kind: 'class', enabled: false, can_send: false }, false)).toBe('chat.offNotice')
+    expect(chatNotice({ ...chat, read_only: 'class_archived' }, { id: 'c', kind: 'class', enabled: true, can_send: false }, false)).toBe('chat.readOnly.archived')
+  })
+
+  test('the owner deletes another’s message: the tombstone says "par l’enseignant" at once; her own says "par l’auteur"', async () => {
+    const qc = new QueryClient()
+    qc.setQueryData(KEY, log([msg('m1'), msg('m2', { mine: true })]))
+    const { calls } = fakeApi({ routes: { 'DELETE /app/chat/messages/m1': () => new Response(null, { status: 204 }), 'DELETE /app/chat/messages/m2': () => new Response(null, { status: 204 }) } })
+    await deleteChatMessage(qc, CH, 'm1')
+    await deleteChatMessage(qc, CH, 'm2')
+    expect(calls('DELETE /app/chat/messages/m1')).toHaveLength(1)
+    const [a, b] = qc.getQueryData<ChannelLog>(KEY)!.messages
+    expect(a).toMatchObject({ body: '', file: null, deleted: { by: 'professor' } })
+    expect(b).toMatchObject({ body: '', deleted: { by: 'author' } })
+  })
+
+  test('mute and report send what the server takes', async () => {
+    const qc = new QueryClient()
+    const { calls } = fakeApi({
+      routes: {
+        'PUT /app/classes/k1/members/mem1/chat-mute': () => json(200, { mute: { member_id: 'mem1', muted: true, muted_at: '2026-11-18T10:00:00Z' } }),
+        'POST /app/chat/messages/m1/report': () => json(201, { report: { id: 'r1', created_at: '' } }),
+      },
+    })
+    expect(await setChatMute(qc, 'k1', 'mem1', true)).toMatchObject({ muted: true })
+    expect(JSON.parse(String(calls('PUT /app/classes/k1/members/mem1/chat-mute')[0]![1]!.body))).toEqual({ muted: true })
+    await reportChatMessage('m1', '  spam\r\n ')
+    await reportChatMessage('m1', '   ')
+    const sent = calls('POST /app/chat/messages/m1/report').map(([, init]) => JSON.parse(String(init!.body)))
+    expect(sent).toEqual([{ reason: 'spam' }, {}])
+    // Counted as the server counts: code points after the normalization.
+    expect(reasonLength(' 😀\r\n ')).toBe(1)
+  })
+
+  test('chat.mute reads the student’s list of that class again', () => {
+    const qc = new QueryClient()
+    qc.setQueryData(myClassChatKey('k1'), { class_enabled: true, dm_enabled: false, read_only: '', channels: [] })
+    events.apply({ type: 'chat.mute', topic: 'user:s1', seq: 1, ts: '', data: { class: 'k1' } }, qc)
+    expect(qc.getQueryState(myClassChatKey('k1'))!.isInvalidated).toBe(true)
+  })
+
+  test('loadUntil: found after older pages, absent once below it, gave up at the page cap, without progress, on a failure or a cancel', async () => {
+    const all = Array.from({ length: 6 }, (_, i) => msg(`m${i}`))
+    const st = { fail: false, empty: false }
+    fakeApi({
+      routes: {
+        'GET /app/chat/channels/ch1/messages': (_init, url) => {
+          if (st.fail) return json(500, { error: { code: 'internal', message: '' } })
+          if (st.empty) return json(200, { messages: [], more: true })
+          const before = url.searchParams.get('before')!
+          const below = all.filter((m) => m.id < before).reverse().slice(0, 2)
+          return json(200, { messages: below, more: below.at(-1)!.id > 'm0' })
+        },
+      },
+    })
+    const qc = new QueryClient()
+    qc.setQueryData(KEY, log(all.slice(4), { more: true }))
+    expect(await loadUntil(qc, CH, 'm1')).toBe('found')
+    expect(ids(qc.getQueryData(KEY))).toEqual(['m0', 'm1', 'm2', 'm3', 'm4', 'm5'])
+    // Not in the channel: between held ids, nothing read.
+    expect(await loadUntil(qc, CH, 'm2x')).toBe('absent')
+    // The page cap.
+    qc.setQueryData(KEY, log(all.slice(4), { more: true }))
+    expect(await loadUntil(qc, CH, 'm0', { maxPages: 1 })).toBe('gave_up')
+    expect(ids(qc.getQueryData(KEY))).toEqual(['m2', 'm3', 'm4', 'm5'])
+    // A page that brings nothing older stops the loop.
+    st.empty = true
+    expect(await loadUntil(qc, CH, 'm0')).toBe('gave_up')
+    // A failed read.
+    st.empty = false
+    st.fail = true
+    expect(await loadUntil(qc, CH, 'm0')).toBe('gave_up')
+    // Cancelled: nothing read.
+    st.fail = false
+    const ctrl = new AbortController()
+    ctrl.abort()
+    expect(await loadUntil(qc, CH, 'm0', { signal: ctrl.signal })).toBe('gave_up')
+    expect(ids(qc.getQueryData(KEY))).toEqual(['m2', 'm3', 'm4', 'm5'])
+  })
+
+  test('chat.deleted reads the owner’s reports lists again (a reported message deleted by its author or in another tab)', () => {
+    const qc = new QueryClient()
+    qc.setQueryData(['classes', 'chat-reports', 'k1', 'open'], { pages: [], pageParams: [] })
+    events.apply({ type: 'chat.deleted', topic: 'class:k1', seq: 1, ts: '', data: { channel: CH, id: 'm1' } }, qc)
+    expect(qc.getQueryState(['classes', 'chat-reports', 'k1', 'open'])!.isInvalidated).toBe(true)
   })
 })

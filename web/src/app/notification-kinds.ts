@@ -6,12 +6,19 @@ import type { MessageKey } from '../i18n/messages'
 import type { IconName } from '../ui/Icon'
 import type { Notification } from './notifications-api'
 
+declare module '@tanstack/history' {
+  interface HistoryState {
+    /** The bell item that led here (NotificationBell), so a second open of the same link is a navigation too. */
+    bell?: string
+  }
+}
+
 /** Where an item leads; null: nowhere (it is only marked read). */
 type Target =
   | { to: '/home/grades'; hash: string }
   | { to: '/home/classes/$classId'; params: { classId: string }; hash?: string }
   | { to: '/home/classes/$classId/labs/$labId'; params: { classId: string; labId: string } }
-  | { to: '/workspace/$orgId/classes/$classId'; params: { orgId: string; classId: string } }
+  | { to: '/workspace/$orgId/classes/$classId'; params: { orgId: string; classId: string }; search?: { tab: 'discussion'; chat: 'reports' } }
   | { to: '/workspace/$orgId/classes/$classId/students/$memberId'; params: { orgId: string; classId: string; memberId: string } }
 
 export interface Shown {
@@ -112,6 +119,17 @@ export function describe(n: Notification, account: Account): Shown {
             : null,
       }
     }
+    case 'chat.reported':
+      // A student reported a message (M8-T04b): the class's "Signalements" in the Discussion tab. No body in the payload.
+      return {
+        icon: 'flag',
+        key: 'notifications.kind.chatReported',
+        item: '',
+        target:
+          account.kind === 'professor' && classId && account.active_org_id
+            ? { to: '/workspace/$orgId/classes/$classId', params: { orgId: account.active_org_id, classId }, search: { tab: 'discussion', chat: 'reports' } }
+            : null,
+      }
     default:
       return { icon: 'inbox', item: '', key: str(n.payload.class_title) ? 'notifications.kind.otherClass' : 'notifications.kind.other', target: null }
   }

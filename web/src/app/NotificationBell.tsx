@@ -92,7 +92,8 @@ export function NotificationBell({ testId, account }: { testId: string; account:
     if (!n.read_at && !readOnly) read.mutate(n.id)
     if (!shown.target) return
     close()
-    void navigate(shown.target)
+    // A history state of its own (M8-T04b): opening an item again where one already is still navigates, so the page can react (the reports' filter).
+    void navigate({ ...shown.target, state: { bell: crypto.randomUUID() } })
   }
 
   const label = unread === 0 ? t('notifications.bell') : unread > 99 ? t('notifications.bellUnreadMany') : t('notifications.bellUnread', { count: unread })
