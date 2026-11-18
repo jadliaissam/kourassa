@@ -1,5 +1,5 @@
 import { Link, type LinkProps } from '@tanstack/react-router'
-import type { ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
 import { Button } from '../ui/Button'
@@ -96,16 +96,19 @@ interface ConfirmModalProps {
 /** A destructive action's confirmation; parts `-cancel`, `-submit`, `-message`. */
 export function ConfirmModal({ testId, open, title, body, confirmLabel, pending, disabled, error, onConfirm, onClose }: ConfirmModalProps) {
   const { t } = useI18n()
+  // The safe choice takes the focus (ui-components/dialog): Enter on open does not destroy.
+  const cancel = useRef<HTMLButtonElement>(null)
   return (
     <Modal
       testId={testId}
       open={open}
       onClose={onClose}
+      initialFocus={cancel}
       title={title}
       closeLabel={t('common.close')}
       footer={
         <>
-          <Button testId={`${testId}-cancel`} variant="ghost" onClick={onClose}>
+          <Button ref={cancel} testId={`${testId}-cancel`} variant="ghost" onClick={onClose}>
             {t('common.cancel')}
           </Button>
           <Button testId={`${testId}-submit`} variant="danger" disabled={disabled} loading={pending} onClick={onConfirm}>

@@ -24,15 +24,19 @@ function itemsOf(id: string): HTMLElement[] {
 }
 
 /**
- * A button that opens a list of actions (role menu). Arrow keys, Home and End
- * move between the items; Escape, Tab or a click outside closes it and Escape
- * gives focus back to the button.
+ * A button that opens a list of actions (role menu). Opened from the keyboard
+ * (Enter, Space, ArrowDown), the first item takes the focus; opened with a
+ * pointer, the focus stays on the button and ArrowDown/ArrowUp enter the list.
+ * Arrow keys, Home and End move between the items; Escape, Tab or a click
+ * outside closes it and Escape gives focus back to the button.
  */
 export function Menu({ testId, label, trigger, triggerClassName, align = 'end', children, header }: MenuProps) {
   const [open, setOpen] = useState(false)
   const id = useId()
   const buttonId = `${id}-button`
   const rootRef = useRef<HTMLDivElement>(null)
+  // Whether the opening came from the keyboard: only then does the first item take the focus.
+  const fromKeyboard = useRef(false)
   const close = (focusButton = false) => {
     setOpen(false)
     if (focusButton) document.getElementById(buttonId)?.focus()
@@ -52,9 +56,9 @@ export function Menu({ testId, label, trigger, triggerClassName, align = 'end', 
     }
   }, [open])
 
-  // The first item takes the focus when the list opens.
+  // The first item takes the focus when the list opens from the keyboard.
   useEffect(() => {
-    if (open) itemsOf(id)[0]?.focus()
+    if (open && fromKeyboard.current) itemsOf(id)[0]?.focus()
   }, [open, id])
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -84,11 +88,21 @@ export function Menu({ testId, label, trigger, triggerClassName, align = 'end', 
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        onClick={() => setOpen((o) => !o)}
+        onClick={(e) => {
+          // A click from Enter or Space has no pointer press (detail 0).
+          fromKeyboard.current = e.detail === 0
+          setOpen((o) => !o)
+        }}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown' && !open) {
             e.preventDefault()
+            fromKeyboard.current = true
             setOpen(true)
+          } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && open) {
+            // Opened with a pointer: the arrows enter the list.
+            e.preventDefault()
+            const list = itemsOf(id)
+            list[e.key === 'ArrowDown' ? 0 : list.length - 1]?.focus()
           } else if (e.key === 'Escape' && open) {
             e.preventDefault()
             setOpen(false)

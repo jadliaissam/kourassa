@@ -10,6 +10,7 @@ import { Modal } from '../ui/Modal'
 import { Select } from '../ui/Select'
 import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
+import { useFieldErrors } from '../ui/useFieldErrors'
 import { correctRecord, type RecordStatus, type RosterRow } from '../workspace/attendance-api'
 
 // A correction (M1-T17): any status for a student of the session, open or
@@ -23,6 +24,13 @@ const ERRORS: Record<string, MessageKey> = {
   invalid_member: 'correction.error.member',
   session_not_open: 'attendance.error.notOpen',
   class_read_only: 'class.error.readOnly',
+}
+
+type CorrectionField = 'status' | 'reason'
+const CORRECTION_FIELDS: CorrectionField[] = ['status', 'reason']
+function checkCorrection(field: CorrectionField, v: { status: RecordStatus; reason: string; was: RecordStatus | null }): MessageKey | undefined {
+  if (field === 'status') return v.status === v.was ? 'correction.error.sameStatus' : undefined
+  return v.reason.trim().length === 0 ? 'correction.error.reason' : undefined
 }
 
 export function CorrectionModal({
@@ -73,15 +81,20 @@ function CorrectionForm({
       onClose()
     },
   })
-  // A correction changes the status (the reason alone is not a correction).
-  const valid = reason.trim().length > 0 && status !== row.status
+  // A correction changes the status (the reason alone is not a correction). Checked
+  // when a field is left and on submit; the button stays enabled.
+  const fields = useFieldErrors({ status, reason, was: row.status }, CORRECTION_FIELDS, checkCorrection)
+  const fieldError = (f: CorrectionField) => {
+    const key = fields.error(f)
+    return key && t(key)
+  }
   const err = save.error ? ((isApiError(save.error) && ERRORS[save.error.code]) || errorMessageKey(save.error)) : null
-  const submit = (e: FormEvent) => {
+  const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (valid && !save.isPending) save.mutate()
+    if (fields.submit(e.currentTarget) && !save.isPending) save.mutate()
   }
   return (
-    <form data-testid="correction-form" onSubmit={submit} className="flex flex-col gap-4">
+    <form data-testid="correction-form" noValidate onSubmit={submit} className="flex flex-col gap-4">
       <p data-testid="correction-current" className="text-sm text-fg-muted">
         {row.status ? t('correction.current', { status: t(`checkIn.status.${row.status}`) }) : t('correction.noRecord')}
       </p>
@@ -89,8 +102,12 @@ function CorrectionForm({
         testId="correction-status"
         label={t('correction.status')}
         options={STATUSES.map((s) => ({ value: s, label: t(`checkIn.status.${s}`) }))}
+        error={fieldError('status')}
         value={status}
-        onChange={(e) => setStatus(e.target.value as RecordStatus)}
+        onChange={(e) => {
+          setStatus(e.target.value as RecordStatus)
+          fields.input({ status: e.target.value as RecordStatus, reason, was: row.status })
+        }}
       />
       <Textarea
         testId="correction-reason"
@@ -99,15 +116,20 @@ function CorrectionForm({
         maxLength={REASON_MAX}
         rows={3}
         required
+        error={fieldError('reason')}
         value={reason}
-        onChange={(e) => setReason(e.target.value)}
+        onChange={(e) => {
+          setReason(e.target.value)
+          fields.input({ status, reason: e.target.value, was: row.status })
+        }}
+        onBlur={() => fields.blur('reason', reason.length > 0)}
       />
       {err && <FormError testId="correction-error" message={t(err)} />}
       <div data-testid="correction-actions" className="flex justify-end gap-2">
         <Button testId="correction-cancel" variant="ghost" onClick={onClose}>
           {t('common.cancel')}
         </Button>
-        <Button testId="correction-submit" type="submit" disabled={!valid} loading={save.isPending}>
+        <Button testId="correction-submit" type="submit" loading={save.isPending}>
           {t('correction.submit')}
         </Button>
       </div>

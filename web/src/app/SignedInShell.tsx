@@ -50,7 +50,7 @@ export function SignedInShell({ testId, nav, activeId, headerStart, drawerExtra,
       nav={nav}
       activeId={activeId}
       onNavigate={(item) => void navigate({ to: item.href })}
-      labels={{ nav: t('nav.main'), menu: t('nav.menu'), close: t('nav.close'), collapse: t('nav.collapse'), expand: t('nav.expand') }}
+      labels={{ nav: t('nav.main'), menu: t('nav.menu'), close: t('nav.close'), skip: t('nav.skip'), collapse: t('nav.collapse'), expand: t('nav.expand') }}
       sidebarFooter={drawerExtra ? (place) => (place === 'drawer' ? drawerExtra : null) : undefined}
       headerStart={headerStart}
       headerActions={

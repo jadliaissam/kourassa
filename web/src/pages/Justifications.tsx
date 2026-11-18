@@ -23,6 +23,7 @@ import { Button } from '../ui/Button'
 import { Modal } from '../ui/Modal'
 import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
+import { useFieldErrors } from '../ui/useFieldErrors'
 
 // Absence justifications (M1-T21): the student's "Mes absences" on their
 // class page (justify an absent or late record with a file and/or a note),
@@ -91,6 +92,12 @@ export function MyAbsences({ classId, readOnly = false }: { classId: string; rea
   )
 }
 
+const JUSTIFY_FIELDS = ['file', 'note'] as const
+function checkJustification(field: 'file' | 'note', v: { note: string; file: File | null }): MessageKey | undefined {
+  if (field === 'file') return v.file !== null && v.file.size > JUSTIFICATION_MAX_BYTES ? 'justify.error.fileTooLarge' : undefined
+  return v.note.trim().length === 0 && v.file === null ? 'justify.error.empty' : undefined
+}
+
 function JustifyForm({ classId, record, onDone }: { classId: string; record: MyJustifiable; onDone: () => void }) {
   const { t } = useI18n()
   const fmt = useFormat()
@@ -107,14 +114,16 @@ function JustifyForm({ classId, record, onDone }: { classId: string; record: MyJ
       onDone()
     },
   })
-  const valid = (note.trim().length > 0 || file !== null) && !tooBig
+  // Checked on submit (the button stays enabled); a too large file is said as soon as it is picked.
+  const fields = useFieldErrors({ note, file }, JUSTIFY_FIELDS, checkJustification)
+  const noteError = fields.error('note')
   const err = send.error ? ((isApiError(send.error) && SUBMIT_ERRORS[send.error.code]) || errorMessageKey(send.error)) : null
-  const submit = (e: FormEvent) => {
+  const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (valid && !send.isPending) send.mutate()
+    if (fields.submit(e.currentTarget) && !send.isPending) send.mutate()
   }
   return (
-    <form data-testid="justify-form" onSubmit={submit} className="flex flex-col gap-4">
+    <form data-testid="justify-form" noValidate onSubmit={submit} className="flex flex-col gap-4">
       <p data-testid="justify-record" className="text-sm text-fg-muted">
         {fmt.dateTime(record.opened_at)} · {t(`checkIn.status.${record.status}`)}
       </p>
@@ -128,10 +137,16 @@ function JustifyForm({ classId, record, onDone }: { classId: string; record: MyJ
           data-testid="justify-file-input"
           type="file"
           accept={JUSTIFICATION_TYPES}
-          onChange={(e) => setFile(e.target.files?.[0] ?? null)}
+          aria-invalid={tooBig || undefined}
+          aria-describedby="justify-file-hint"
+          onChange={(e) => {
+            const picked = e.target.files?.[0] ?? null
+            setFile(picked)
+            fields.input({ note, file: picked })
+          }}
           className="text-sm file:me-3 file:rounded-lg file:border-0 file:bg-surface-muted file:px-3 file:py-1.5 file:text-sm"
         />
-        <p data-testid="justify-file-hint" className={tooBig ? 'text-xs text-danger-fg' : 'text-xs text-fg-muted'}>
+        <p data-testid="justify-file-hint" id="justify-file-hint" className={tooBig ? 'text-xs text-danger-fg' : 'text-xs text-fg-muted'}>
           {tooBig ? t('justify.error.fileTooLarge') : t('justify.fileHint')}
         </p>
       </div>
@@ -139,17 +154,21 @@ function JustifyForm({ classId, record, onDone }: { classId: string; record: MyJ
         testId="justify-note"
         label={t('justify.note')}
         hint={t('justify.noteHint', { max: JUSTIFICATION_NOTE_MAX })}
+        error={noteError && t(noteError)}
         maxLength={JUSTIFICATION_NOTE_MAX}
         rows={3}
         value={note}
-        onChange={(e) => setNote(e.target.value)}
+        onChange={(e) => {
+          setNote(e.target.value)
+          fields.input({ note: e.target.value, file })
+        }}
       />
       {err && <FormError testId="justify-error" message={t(err)} />}
       <div data-testid="justify-actions" className="flex justify-end gap-2">
         <Button testId="justify-cancel" variant="ghost" onClick={onDone}>
           {t('common.cancel')}
         </Button>
-        <Button testId="justify-submit" type="submit" disabled={!valid} loading={send.isPending}>
+        <Button testId="justify-submit" type="submit" loading={send.isPending}>
           {t('justify.submit')}
         </Button>
       </div>

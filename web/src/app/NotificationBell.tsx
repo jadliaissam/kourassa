@@ -198,7 +198,8 @@ export function NotificationBell({ testId, account }: { testId: string; account:
                         data-notification-item=""
                         onClick={() => openItem(n, shown)}
                         className={cn(
-                          'flex w-full items-start gap-3 px-4 py-3 text-start transition-colors duration-150 hover:bg-surface-muted focus-visible:bg-surface-muted focus-visible:outline-hidden motion-reduce:transition-none',
+                          // Keyboard focus: the ring colour inside the row (at least 3:1), not only a tint.
+                          'flex w-full items-start gap-3 px-4 py-3 text-start transition-colors duration-150 hover:bg-surface-muted focus-visible:bg-surface-muted focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring motion-reduce:transition-none',
                           unreadItem && 'bg-brand-subtle/50',
                         )}
                       >

@@ -48,8 +48,15 @@ test('the class page: no open session, then one opens live; the typed code check
   fireEvent.click(screen.getByTestId(`${card}-check-in`))
 
   const panel = `${card}-panel`
-  expect(screen.getByTestId(`${panel}-submit`)).toBeDisabled()
+  // A wrong-length code: the submit stays enabled, says why and focuses the field (M8-T07).
+  fireEvent.change(screen.getByTestId(`${panel}-code`), { target: { value: 'k7p' } })
+  expect(screen.queryByTestId(`${panel}-code-error`)).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId(`${panel}-submit`))
+  expect(screen.getByTestId(`${panel}-code`)).toHaveFocus()
+  expect(screen.getByTestId(`${panel}-code-error`)).toHaveTextContent('6 caractères')
+  expect(r.sockets.last.lastSent('attendance.check_in')).toBeUndefined()
   fireEvent.change(screen.getByTestId(`${panel}-code`), { target: { value: 'k7p 2qx' } })
+  expect(screen.queryByTestId(`${panel}-code-error`)).not.toBeInTheDocument()
   expectEveryElementHasTestId(r.container)
   expectNoDuplicateTestIds(r.container)
   fireEvent.click(screen.getByTestId(`${panel}-submit`))

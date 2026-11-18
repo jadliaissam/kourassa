@@ -45,7 +45,11 @@ test('the student justifies an absence with a file and a note', async () => {
   })
   const { container } = renderApp('/home/classes/k1')
   fireEvent.click(await screen.findByTestId('my-absence-s1-justify'))
-  expect(screen.getByTestId('justify-submit')).toBeDisabled()
+  // Empty: the submit says what is missing on the explanation and focuses it (M8-T07).
+  fireEvent.click(screen.getByTestId('justify-submit'))
+  expect(screen.getByTestId('justify-note')).toHaveFocus()
+  expect(screen.getByTestId('justify-note-error')).toHaveTextContent('Joignez un fichier ou écrivez une explication.')
+  expect(calls).toHaveLength(0)
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
   const file = new File(['pdf'], 'certificat.pdf', { type: 'application/pdf' })

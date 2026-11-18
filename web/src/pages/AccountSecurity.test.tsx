@@ -106,15 +106,36 @@ test('the password change: rules, a wrong current password, then success signs t
   })
   const { container } = renderApp('/account')
   const submit = await screen.findByTestId('account-password-submit')
-  expect(submit).toBeDisabled()
+  // The button stays enabled (M8-T07, forms/forms §4): a submit with nothing typed
+  // shows the errors and focuses the first invalid field, whose error is then read.
+  expect(submit).toBeEnabled()
+  fireEvent.click(submit)
+  expect(screen.getByTestId('account-password-current')).toHaveFocus()
+  expect(screen.getByTestId('account-password-current')).toHaveAttribute('aria-invalid', 'true')
+  expect(screen.getByTestId('account-password-current-error')).toHaveTextContent('mot de passe actuel')
+  expect(screen.getByTestId('account-password-new-error')).toHaveTextContent('trop court')
+  expect(screen.getByTestId('account-password-current-error')).not.toHaveAttribute('role')
+  expect(api.calls('POST /app/me/password')).toHaveLength(0)
+  // Typing fixes an error at once.
   fireEvent.change(screen.getByTestId('account-password-current'), { target: { value: 'old-password-1' } })
+  expect(screen.queryByTestId('account-password-current-error')).not.toBeInTheDocument()
+  // Still flagged by the submit, the new password keeps its error until fixed.
   fireEvent.change(screen.getByTestId('account-password-new'), { target: { value: 'short' } })
   expect(screen.getByTestId('account-password-new-error')).toHaveTextContent('trop court')
   fireEvent.change(screen.getByTestId('account-password-new'), { target: { value: 'new-password-1' } })
+  expect(screen.queryByTestId('account-password-new-error')).not.toBeInTheDocument()
+  // A new error waits for the field to be left, not each keystroke.
   fireEvent.change(screen.getByTestId('account-password-confirm'), { target: { value: 'new-password-2' } })
+  expect(screen.queryByTestId('account-password-confirm-error')).not.toBeInTheDocument()
+  fireEvent.blur(screen.getByTestId('account-password-confirm'))
   expect(screen.getByTestId('account-password-confirm-error')).toHaveTextContent('ne correspondent pas')
-  expect(submit).toBeDisabled()
+  // Submitted with one wrong field: focus goes to it, nothing is sent.
+  screen.getByTestId('account-password-current').focus()
+  fireEvent.click(submit)
+  expect(screen.getByTestId('account-password-confirm')).toHaveFocus()
+  expect(api.calls('POST /app/me/password')).toHaveLength(0)
   fireEvent.change(screen.getByTestId('account-password-confirm'), { target: { value: 'new-password-1' } })
+  expect(screen.queryByTestId('account-password-confirm-error')).not.toBeInTheDocument()
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 

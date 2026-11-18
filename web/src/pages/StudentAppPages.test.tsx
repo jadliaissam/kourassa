@@ -150,8 +150,11 @@ test('Arabic: the shell is right-to-left and the tabs are translated', async () 
   fakeApi({ account: STUDENT, routes: { 'GET /app/me/classes': () => json(200, { classes: [] }) } })
   renderApp('/home')
   expect(await screen.findByTestId('home-classes-empty')).toBeInTheDocument()
+  // The skip link (M8-T07) leads, in both languages.
+  expect(screen.getByTestId('home-shell-skip')).toHaveTextContent('Aller au contenu')
   fireEvent.click(screen.getByTestId('home-shell-topbar-language'))
   expect(document.documentElement).toHaveAttribute('dir', 'rtl')
+  expect(screen.getByTestId('home-shell-skip')).toHaveTextContent('الانتقال إلى المحتوى')
   // The bar is a flow-column grid: RTL mirrors it, Classes at the right.
   expect(screen.getByTestId('home-shell-tabbar')).toHaveClass('grid-flow-col')
   expect(screen.getByTestId('home-shell-tabbar-item-grades')).toHaveTextContent('النقط')

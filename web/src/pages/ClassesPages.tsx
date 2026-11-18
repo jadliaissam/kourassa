@@ -322,6 +322,8 @@ export function ClassPage() {
           {cls.data.archived_at && <ArchivedBanner cls={cls.data} />}
           <Tabs
             testId="class-tabs"
+            // Its change navigates: Enter or Space selects, the arrows only move the focus.
+            activation="manual"
             label={t('class.tabs')}
             value={tab}
             onChange={(id) =>

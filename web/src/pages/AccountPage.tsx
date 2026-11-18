@@ -21,6 +21,7 @@ import { changePassword } from '../auth/account-api'
 import { isApiError } from '../api/client'
 import type { MessageKey } from '../i18n/messages'
 import { MIN_PASSWORD } from '../workspace/password'
+import { useFieldErrors } from '../ui/useFieldErrors'
 
 /** /account: the signed-in devices, with sign-out of one or all the others. */
 export function AccountPage() {
@@ -166,6 +167,14 @@ const PASSWORD_ERRORS: Record<string, MessageKey> = {
   no_password: 'account.password.none',
 }
 
+type PasswordField = 'current' | 'next' | 'confirm'
+const PASSWORD_FIELDS: PasswordField[] = ['current', 'next', 'confirm']
+function checkPassword(field: PasswordField, v: Record<PasswordField, string>): MessageKey | undefined {
+  if (field === 'current') return v.current.length === 0 ? 'account.password.currentRequired' : undefined
+  if (field === 'next') return v.next.length < MIN_PASSWORD ? 'account.password.tooShort' : undefined
+  return v.confirm !== v.next ? 'account.password.mismatch' : undefined
+}
+
 /** Account and security (M1-T07b): a new password; the other devices are signed out. */
 function PasswordSection({ email, onChanged }: { email: string; onChanged: () => void }) {
   const { t } = useI18n()
@@ -183,13 +192,16 @@ function PasswordSection({ email, onChanged }: { email: string; onChanged: () =>
       onChanged()
     },
   })
-  const tooShort = next.length > 0 && next.length < MIN_PASSWORD
-  const mismatch = confirm.length > 0 && confirm !== next
-  const valid = current.length > 0 && next.length >= MIN_PASSWORD && confirm === next
+  // Checked when a field is left and on submit, not on each keystroke; the button stays enabled.
+  const fields = useFieldErrors({ current, next, confirm }, PASSWORD_FIELDS, checkPassword)
+  const fieldError = (f: PasswordField) => {
+    const key = fields.error(f)
+    return key && t(key)
+  }
   const err = save.error ? ((isApiError(save.error) && PASSWORD_ERRORS[save.error.code]) || errorMessageKey(save.error)) : null
-  const submit = (e: FormEvent) => {
+  const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (valid && !save.isPending) save.mutate()
+    if (fields.submit(e.currentTarget) && !save.isPending) save.mutate()
   }
   return (
     <section data-testid="account-password" className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
@@ -199,28 +211,48 @@ function PasswordSection({ email, onChanged }: { email: string; onChanged: () =>
       <p data-testid="account-password-hint" className="mb-4 text-sm text-fg-muted">
         {t('account.password.hint')}
       </p>
-      <form data-testid="account-password-form" onSubmit={submit} onChange={() => save.error && save.reset()} className="grid gap-4 sm:grid-cols-3">
+      <form data-testid="account-password-form" noValidate onSubmit={submit} onChange={() => save.error && save.reset()} className="grid gap-4 sm:grid-cols-3">
         {/* For password managers: which entry this form updates. */}
         <input data-testid="account-password-username" type="email" autoComplete="username" value={email} readOnly hidden />
-        <Input testId="account-password-current" type="password" autoComplete="current-password" label={t('account.password.current')} value={current} onChange={(e) => setCurrent(e.target.value)} />
+        <Input
+          testId="account-password-current"
+          type="password"
+          autoComplete="current-password"
+          label={t('account.password.current')}
+          error={fieldError('current')}
+          value={current}
+          onChange={(e) => {
+            setCurrent(e.target.value)
+            fields.input({ current: e.target.value, next, confirm })
+          }}
+          onBlur={() => fields.blur('current', current.length > 0)}
+        />
         <Input
           testId="account-password-new"
           type="password"
           autoComplete="new-password"
           label={t('account.password.new')}
           hint={t('account.password.rule', { min: MIN_PASSWORD })}
-          error={tooShort ? t('account.password.tooShort') : undefined}
+          error={fieldError('next')}
           value={next}
-          onChange={(e) => setNext(e.target.value)}
+          onChange={(e) => {
+            setNext(e.target.value)
+            fields.input({ current, next: e.target.value, confirm })
+          }}
+          onBlur={() => fields.blur('next', next.length > 0)}
         />
         <Input
           testId="account-password-confirm"
           type="password"
           autoComplete="new-password"
           label={t('account.password.confirm')}
-          error={mismatch ? t('account.password.mismatch') : undefined}
+          error={fieldError('confirm')}
           value={confirm}
-          onChange={(e) => setConfirm(e.target.value)}
+          onChange={(e) => {
+            setConfirm(e.target.value)
+            fields.input({ current, next, confirm: e.target.value })
+          }}
+          onBlur={() => fields.blur('confirm', confirm.length > 0)}
         />
         {err && (
           <div data-testid="account-password-error-wrap" className="sm:col-span-3">
@@ -228,7 +260,7 @@ function PasswordSection({ email, onChanged }: { email: string; onChanged: () =>
           </div>
         )}
         <div data-testid="account-password-actions" className="sm:col-span-3">
-          <Button testId="account-password-submit" type="submit" disabled={!valid} loading={save.isPending}>
+          <Button testId="account-password-submit" type="submit" loading={save.isPending}>
             {t('account.password.submit')}
           </Button>
         </div>

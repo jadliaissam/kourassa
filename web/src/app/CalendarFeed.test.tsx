@@ -68,6 +68,8 @@ test('an existing feed shows since when, never a URL; regenerate asks first, the
 
   fireEvent.click(screen.getByTestId('account-calendar-feed-regenerate'))
   expect(await screen.findByTestId('account-calendar-feed-confirm-message')).toHaveTextContent('L’ancien lien cessera de fonctionner')
+  // The safe choice has the focus (M8-T07): Enter on open does not regenerate.
+  await waitFor(() => expect(screen.getByTestId('account-calendar-feed-confirm-cancel')).toHaveFocus())
   expect(api.calls('POST /app/me/calendar/feed')).toHaveLength(0)
   // Cancel: nothing sent.
   fireEvent.click(screen.getByTestId('account-calendar-feed-confirm-cancel'))

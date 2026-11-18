@@ -25,7 +25,7 @@ Code: `web/src/layouts/AppShell.tsx` (sidebar variant), `web/src/app/SignedInShe
 - Phones keep the drawer (unchanged).
 
 ## Menu (ui kit)
-`Menu` (button + popover; the optional header — a name, an address — sits outside the `role="menu"` list) and `MenuItem`: opens on click or ArrowDown, focuses the first item; ArrowUp/Down, Home, End move; Escape closes and returns focus to the button; Tab, an outside click or an outside focus closes. Items close the menu, then act. `menuItemClass` styles router links used as items.
+`Menu` (button + popover; the optional header — a name, an address — sits outside the `role="menu"` list) and `MenuItem`: opens on click or ArrowDown; opened from the keyboard (Enter, Space, ArrowDown) it focuses the first item, opened with a pointer the focus stays on the button and ArrowDown/ArrowUp enter the list (M8-T07); ArrowUp/Down, Home, End move; Escape closes and returns focus to the button; Tab, an outside click or an outside focus closes. Items close the menu, then act. `menuItemClass` styles router links used as items.
 
 ## Tests
 - `layouts.test.tsx`: the top bar shows on every size (only its menu button is phone-only); collapse/expand, accessible names, tooltips, footer hidden, persistence across a remount.

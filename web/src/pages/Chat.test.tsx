@@ -205,6 +205,9 @@ test('the student sends over the socket: pending at once, the ack puts the store
   expect(r.sockets.last.lastSent('chat.send')).toBeUndefined()
   type('  Bonjour à tous  ')
   expect(digits('student-chat-conversation-composer-counter')).toBe('14/2000')
+  // Enter that confirms an IME composition (keyCode 229, Safari's order) does not send (M8-T07).
+  fireEvent.keyDown(input(), { key: 'Enter', keyCode: 229 })
+  expect(input()).toHaveValue('  Bonjour à tous  ')
   enter()
   expect(input()).toHaveValue('')
   await waitFor(() => expect(r.sockets.last.lastSent('chat.send')).toBeDefined())

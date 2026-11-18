@@ -80,11 +80,12 @@ test('table with no rows renders the empty node instead', () => {
   expectEveryElementHasTestId(container)
 })
 
-function TabsHarness() {
+function TabsHarness({ activation }: { activation?: 'automatic' | 'manual' }) {
   const [value, setValue] = useState('students')
   return (
     <Tabs
       testId="class-tabs"
+      activation={activation}
       label="Class sections"
       value={value}
       onChange={setValue}
@@ -128,6 +129,28 @@ test('tabs move with the arrow keys, Home and End, wrapping around', () => {
   expect(tab('grades')).toHaveAttribute('aria-selected', 'true')
   fireEvent.keyDown(tab('grades'), { key: 'Home' })
   expect(tab('students')).toHaveAttribute('aria-selected', 'true')
+})
+
+// ui-components/tabs (M8-T07): tabs whose change navigates select on Enter or Space only.
+test('manual activation: the arrows move the focus, a click (Enter, Space) selects', () => {
+  render(<TabsHarness activation="manual" />)
+  const tab = (id: string) => screen.getByTestId(`class-tabs-tab-${id}`)
+  fireEvent.keyDown(tab('students'), { key: 'ArrowRight' })
+  expect(tab('attendance')).toHaveFocus()
+  expect(tab('students')).toHaveAttribute('aria-selected', 'true')
+  fireEvent.keyDown(tab('attendance'), { key: 'End' })
+  expect(tab('grades')).toHaveFocus()
+  expect(screen.getByTestId('class-tabs-students-text')).toBeInTheDocument()
+  fireEvent.click(tab('grades'))
+  expect(tab('grades')).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByTestId('class-tabs-grades-text')).toBeInTheDocument()
+})
+
+test('aria-controls points only at a mounted panel', () => {
+  render(<TabsHarness />)
+  const tab = (id: string) => screen.getByTestId(`class-tabs-tab-${id}`)
+  expect(tab('students')).toHaveAttribute('aria-controls', screen.getByTestId('class-tabs-panel-students').id)
+  expect(tab('attendance')).not.toHaveAttribute('aria-controls')
 })
 
 test('arrow keys are mirrored in a right-to-left page', () => {
