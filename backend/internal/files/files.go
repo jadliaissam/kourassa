@@ -288,6 +288,16 @@ func (s *Service) OrgLimits(o dbq.Org) Limits {
 	return l
 }
 
+// ChatAttachmentLimits are a chat attachment's limits in org o (M8-T03a):
+// the org's types, its size limit capped at ChatAttachmentMaxBytes. The
+// upload checks them; the chat's channel list tells them to the composer
+// (M8-T03b).
+func (s *Service) ChatAttachmentLimits(o dbq.Org) Limits {
+	l := s.OrgLimits(o)
+	l.MaxBytes = min(l.MaxBytes, ChatAttachmentMaxBytes)
+	return l
+}
+
 // check validates an upload of size bytes named with extension ext.
 func (l Limits) check(ext string, size int64) error {
 	if !l.AnyType && !slices.Contains(l.Types, ext) {
@@ -503,9 +513,7 @@ func (s *Service) createChatAttachment(r *http.Request, a auth.Actor, in createR
 		if err != nil {
 			return err
 		}
-		l := s.OrgLimits(o)
-		l.MaxBytes = min(l.MaxBytes, ChatAttachmentMaxBytes)
-		if err := l.check(ext, in.Size); err != nil {
+		if err := s.ChatAttachmentLimits(o).check(ext, in.Size); err != nil {
 			return err
 		}
 		id := db.NewID()

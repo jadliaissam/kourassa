@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -116,6 +117,47 @@ func (f fixture) refCount(t *testing.T, file uuid.UUID) int {
 func (f fixture) unreferenced(t *testing.T, file uuid.UUID) bool {
 	t.Helper()
 	return f.count(t, `SELECT count(*) FROM app_unreferenced_org_files(now() + interval '1 day', 1000) WHERE id = $1`, file) == 1
+}
+
+// TestChatUploadLimits: the class's chat list (and the settings' answer)
+// tells the composer an attachment's limits (M8-T03b): the org's types and
+// min(org limit, 10 MiB), the values the upload enforces; null without the
+// files service.
+func TestChatUploadLimits(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	c := f.cohort(t)
+	base := "/app/classes/" + c.class.String()
+	if ch := chatOf(t, f.do("GET", base+"/chat", "", c.amalC)); ch.Upload != nil {
+		t.Errorf("without files: %+v", ch.Upload)
+	}
+	f.withFiles(t)
+	for _, who := range []*http.Cookie{c.amalC, w.ProfA} {
+		ch := chatOf(t, f.do("GET", base+"/chat", "", who))
+		if ch.Upload == nil || ch.Upload.MaxBytes != files.ChatAttachmentMaxBytes || !slices.Equal(ch.Upload.Types, config.DefaultUploadTypes) {
+			t.Errorf("org default: %+v", ch.Upload)
+		}
+	}
+	// Narrower types and a lower limit: told as they are, and enforced alike.
+	f.exec(t, `UPDATE orgs SET upload_max_bytes = 1000, upload_types = '{pdf,png}' WHERE id = $1`, w.A.Org.ID)
+	defer f.exec(t, `UPDATE orgs SET upload_max_bytes = NULL, upload_types = NULL WHERE id = $1`, w.A.Org.ID)
+	ch := chatOf(t, f.do("GET", base+"/chat", "", c.amalC))
+	if ch.Upload == nil || ch.Upload.MaxBytes != 1000 || !slices.Equal(ch.Upload.Types, []string{"pdf", "png"}) {
+		t.Errorf("org override: %+v", ch.Upload)
+	}
+	want(t, "at the told limit", f.sign(c.channel, "a.png", 1000, c.amalC), http.StatusCreated, "")
+	want(t, "over the told limit", f.sign(c.channel, "a.png", 1001, c.amalC), http.StatusBadRequest, "file_too_large")
+	want(t, "a type not told", f.sign(c.channel, "a.jpg", 10, c.amalC), http.StatusBadRequest, "type_not_allowed")
+	// The settings' answer carries it too (the web keeps that answer as the list).
+	rec := f.do("PUT", base+"/chat-settings", `{"dm_enabled":true}`, w.ProfA)
+	if s := chatOf(t, rec); s.Upload == nil || s.Upload.MaxBytes != 1000 {
+		t.Errorf("settings: %d %+v", rec.Code, s.Upload)
+	}
+	// An org limit above 10 MiB is capped.
+	f.exec(t, `UPDATE orgs SET upload_max_bytes = 50 << 20 WHERE id = $1`, w.A.Org.ID)
+	if ch := chatOf(t, f.do("GET", base+"/chat", "", c.amalC)); ch.Upload == nil || ch.Upload.MaxBytes != files.ChatAttachmentMaxBytes {
+		t.Errorf("capped: %+v", ch.Upload)
+	}
 }
 
 // TestChatAttachmentUpload: POST /app/files with purpose chat_attachment

@@ -7,26 +7,40 @@
 // preview), the composer (Enter sends, Shift+Enter a new line, 2,000
 // characters), the optimistic send with pending and failed states and a retry
 // that keeps the client_id, and the own delete after a confirmation.
+// Attachments (M8-T03b): the composer's attach button (checked in the
+// browser first), the local preview while uploading (progress, cancel),
+// images inline in a fixed box (lazy, no layout shift), others as a chip.
 // Data and live updates: app/chat-api.ts. Spec: docs/specs/chat.md.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Fragment, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type UIEvent } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type UIEvent } from 'react'
 import { FormError } from '../admin/period-ui'
+import { fileUrl } from '../api/files'
 import {
   CHAT_BODY_MAX,
+  acceptOf,
+  canRetry,
+  cancelChatUpload,
   changesChannel,
+  checkChatFile,
   chatErrorText,
   chatMessagesQuery,
   deleteChatMessage,
   discardPending,
+  isImageName,
+  isInlineImage,
   loadOlder,
   newClientId,
   normalizeBody,
   sendChatMessage,
   splitLinks,
+  type ChatFile,
   type ChatMessage,
+  type ChatUpload,
+  type FileRefusal,
   type PendingMessage,
 } from '../app/chat-api'
 import { initials } from '../app/initials'
+import { formatBytes } from '../i18n/format'
 import { useI18n } from '../i18n/i18n-context'
 import { WithTimeZone } from '../i18n/WithTimeZone'
 import { useFormat, useTimeZone } from '../i18n/time-zone'
@@ -46,6 +60,8 @@ interface Props {
   testId: string
   channelId: string
   canSend: boolean
+  /** What may be attached in the class's org (the chat list's `upload`); null: no attach button. */
+  upload?: ChatUpload | null
   /** Why nothing can be sent (read only, off, impersonation); shown in place of the composer. */
   notice: string | null
   /** A refusal said the channel's state changed (switched off, archived): its list is read again. */
@@ -65,7 +81,7 @@ export function ChatConversation(props: Props) {
 
 type Row = { kind: 'day'; key: string; at: string } | { kind: 'message'; key: string; m: ChatMessage } | { kind: 'pending'; key: string; p: PendingMessage }
 
-function Conversation({ testId, channelId, canSend, notice, onChannelChanged, label, tz }: Props & { tz: string | null }) {
+function Conversation({ testId, channelId, canSend, upload = null, notice, onChannelChanged, label, tz }: Props & { tz: string | null }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const qc = useQueryClient()
@@ -166,9 +182,9 @@ function Conversation({ testId, channelId, canSend, notice, onChannelChanged, la
     setDeleting(null)
   }
   // A send (or a retry, with the same client_id) brings the end into view.
-  const send = async (clientId: string, body: string) => {
+  const send = async (clientId: string, body: string, file?: File) => {
     atBottomRef.current = true
-    const err = await sendChatMessage(socket, qc, channelId, clientId, body)
+    const err = await sendChatMessage(socket, qc, channelId, clientId, body, file)
     if (changesChannel(err)) onChannelChanged()
   }
 
@@ -227,6 +243,7 @@ function Conversation({ testId, channelId, canSend, notice, onChannelChanged, la
                         canSend={canSend}
                         onRetry={() => void send(r.p.client_id, r.p.body)}
                         onDiscard={() => discardPending(qc, channelId, r.p.client_id)}
+                        onCancel={() => cancelChatUpload(qc, channelId, r.p.client_id)}
                       />
                     ),
                   )}
@@ -246,7 +263,7 @@ function Conversation({ testId, channelId, canSend, notice, onChannelChanged, la
       </div>
       {canSend ? (
         // Drawn while the rows load (disabled), so its place is kept.
-        <Composer testId={`${testId}-composer`} disabled={!ready} onSend={(body) => void send(newClientId(), body)} />
+        <Composer testId={`${testId}-composer`} disabled={!ready} upload={upload} onSend={(body, file) => void send(newClientId(), body, file)} />
       ) : (
         notice && (
           <p data-testid={`${testId}-notice`} role="status" className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-fg-muted">
@@ -275,7 +292,7 @@ function Conversation({ testId, channelId, canSend, notice, onChannelChanged, la
         {deleting && (
           <div data-testid={`${testId}-delete-content`} className="flex flex-col gap-3 p-5">
             <p data-testid={`${testId}-delete-quote`} dir="auto" className="line-clamp-3 rounded-lg bg-surface-muted px-3 py-2 text-sm whitespace-pre-wrap">
-              {deleting.body}
+              {deleting.body || deleting.file?.name}
             </p>
             <p data-testid={`${testId}-delete-text`} className="text-sm text-fg-muted">
               {t('chat.deleteBody')}
@@ -364,8 +381,12 @@ function MessageRow({ testId, m, canDelete, onDelete }: { testId: string; m: Cha
           </p>
         ) : (
           <div data-testid={`${testId}-bubble`} className={cn('flex items-start gap-1', m.mine && 'flex-row-reverse')}>
-            <div data-testid={`${testId}-bubble-box`} className={cn('rounded-2xl px-3 py-2', m.mine ? 'bg-brand-subtle' : 'border border-border bg-surface')}>
-              <Body testId={`${testId}-body`} body={m.body} />
+            <div
+              data-testid={`${testId}-bubble-box`}
+              className={cn('flex min-w-0 flex-col gap-2 rounded-2xl px-3 py-2', m.mine ? 'items-end bg-brand-subtle' : 'items-start border border-border bg-surface')}
+            >
+              {m.file && <Attachment testId={`${testId}-file`} file={m.file} />}
+              {m.body !== '' && <Body testId={`${testId}-body`} body={m.body} />}
             </div>
             {m.mine && canDelete && (
               <Button
@@ -386,25 +407,60 @@ function MessageRow({ testId, m, canDelete, onDelete }: { testId: string; m: Cha
   )
 }
 
-function PendingRow({ testId, p, canSend, onRetry, onDiscard }: { testId: string; p: PendingMessage; canSend: boolean; onRetry: () => void; onDiscard: () => void }) {
+function PendingRow({
+  testId,
+  p,
+  canSend,
+  onRetry,
+  onDiscard,
+  onCancel,
+}: {
+  testId: string
+  p: PendingMessage
+  canSend: boolean
+  onRetry: () => void
+  onDiscard: () => void
+  onCancel: () => void
+}) {
   const { t } = useI18n()
+  const fmt = useFormat()
   const failed = p.status === 'failed'
+  const uploading = p.status === 'uploading'
   return (
     <li data-testid={testId} data-mine className="flex flex-row-reverse gap-2">
       <div data-testid={`${testId}-column`} className="flex max-w-[80%] min-w-0 flex-col items-end gap-0.5">
         <span data-testid={`${testId}-status`} role={failed ? 'alert' : undefined} className={cn('text-xs', failed ? 'text-danger-fg' : 'text-fg-muted')}>
-          {failed ? t('chat.failed') : t('chat.sending')}
+          {failed ? t('chat.failed') : uploading ? t('chat.uploading', { percent: fmt.percent(p.file?.progress ?? 0) }) : t('chat.sending')}
         </span>
-        <div data-testid={`${testId}-bubble-box`} className={cn('rounded-2xl px-3 py-2', failed ? 'border border-danger bg-danger-subtle' : 'bg-brand-subtle opacity-70')}>
-          <Body testId={`${testId}-body`} body={p.body} />
+        <div
+          data-testid={`${testId}-bubble-box`}
+          className={cn('flex min-w-0 flex-col items-end gap-2 rounded-2xl px-3 py-2', failed ? 'border border-danger bg-danger-subtle' : 'bg-brand-subtle', p.status === 'sending' && 'opacity-70')}
+        >
+          {p.file && <LocalAttachment testId={`${testId}-file`} file={p.file.local} />}
+          {p.body.trim() !== '' && <Body testId={`${testId}-body`} body={p.body} />}
         </div>
+        {uploading && p.file && (
+          <div data-testid={`${testId}-upload`} className="flex items-center gap-2">
+            <progress
+              data-testid={`${testId}-progress`}
+              max={1}
+              value={p.file.progress ?? 0}
+              aria-label={t('chat.uploadProgress', { name: p.file.local.name })}
+              className="h-1.5 w-32 accent-accent"
+            />
+            <Button testId={`${testId}-cancel`} variant="ghost" size="sm" onClick={onCancel}>
+              {t('chat.cancelUpload')}
+            </Button>
+          </div>
+        )}
         {failed && (
           <div data-testid={`${testId}-failed`} className="flex flex-col items-end gap-1">
             <p data-testid={`${testId}-error`} className="text-xs text-danger-fg">
               {chatErrorText(t, p.error)}
             </p>
             <div data-testid={`${testId}-actions`} className="flex gap-1">
-              {canSend && (
+              {/* A type, size or name the server refused is refused again: only "Abandonner". */}
+              {canSend && canRetry(p.error) && (
                 <Button testId={`${testId}-retry`} variant="secondary" size="sm" onClick={onRetry}>
                   {t('chat.retry')}
                 </Button>
@@ -420,17 +476,24 @@ function PendingRow({ testId, p, canSend, onRetry, onDiscard }: { testId: string
   )
 }
 
-function Composer({ testId, disabled, onSend }: { testId: string; disabled: boolean; onSend: (body: string) => void }) {
+function Composer({ testId, disabled, upload, onSend }: { testId: string; disabled: boolean; upload: ChatUpload | null; onSend: (body: string, file?: File) => void }) {
   const { t } = useI18n()
+  const fmt = useFormat()
   const [text, setText] = useState('')
+  const [file, setFile] = useState<File | null>(null)
+  const [pickError, setPickError] = useState<FileRefusal | null>(null)
+  const picker = useRef<HTMLInputElement>(null)
   const count = lengthOf(text)
   const over = count > CHAT_BODY_MAX
-  const ready = count > 0 && !over && !disabled
+  // A file may go without text.
+  const ready = (count > 0 || file !== null) && !over && !disabled
   const submit = (e?: FormEvent) => {
     e?.preventDefault()
     if (!ready) return
-    onSend(text)
+    onSend(text, file ?? undefined)
     setText('')
+    setFile(null)
+    setPickError(null)
   }
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
     // Enter sends; Shift+Enter (and Enter while composing Arabic or accents) is a new line.
@@ -439,9 +502,63 @@ function Composer({ testId, disabled, onSend }: { testId: string; disabled: bool
       submit()
     }
   }
+  // Checked here first with the org's types and limit; the server's refusals stay the fallback.
+  const pick = (e: ChangeEvent<HTMLInputElement>) => {
+    const chosen = e.target.files?.[0]
+    e.target.value = ''
+    if (!chosen || !upload) return
+    const err = checkChatFile(chosen, upload)
+    setPickError(err)
+    setFile(err ? null : chosen)
+  }
   return (
     <form data-testid={testId} onSubmit={submit} noValidate className="flex flex-col gap-1">
+      {file && (
+        <div data-testid={`${testId}-file`} className="flex items-center gap-2 rounded-lg border border-border bg-surface px-2 py-1.5">
+          {isImageName(file.name) ? (
+            <LocalImage testId={`${testId}-file-preview`} file={file} className="size-12 shrink-0 rounded-md object-cover" width={48} height={48} />
+          ) : (
+            <Icon testId={`${testId}-file-icon`} name="file" className="size-6 text-fg-muted" />
+          )}
+          <span data-testid={`${testId}-file-text`} className="flex min-w-0 flex-1 flex-col text-sm">
+            <bdi data-testid={`${testId}-file-name`} className="truncate">
+              {file.name}
+            </bdi>
+            <span data-testid={`${testId}-file-size`} className="text-xs text-fg-muted">
+              {formatBytes(fmt, file.size)}
+            </span>
+          </span>
+          <Button testId={`${testId}-file-remove`} variant="ghost" size="icon" aria-label={t('chat.attachRemove')} onClick={() => setFile(null)}>
+            <Icon testId={`${testId}-file-remove-icon`} name="close" className="size-4" />
+          </Button>
+        </div>
+      )}
       <div data-testid={`${testId}-row`} className="flex items-end gap-2">
+        {upload && (
+          <>
+            <input
+              ref={picker}
+              data-testid={`${testId}-file-input`}
+              type="file"
+              accept={acceptOf(upload)}
+              className="sr-only"
+              tabIndex={-1}
+              aria-hidden="true"
+              onChange={pick}
+            />
+            <Button
+              testId={`${testId}-attach`}
+              variant="ghost"
+              size="icon"
+              disabled={disabled}
+              aria-label={t('chat.attach')}
+              aria-describedby={`${testId}-attach-hint`}
+              onClick={() => picker.current?.click()}
+            >
+              <Icon testId={`${testId}-attach-icon`} name="paperclip" className="size-5" />
+            </Button>
+          </>
+        )}
         <textarea
           data-testid={`${testId}-input`}
           aria-label={t('chat.composer')}
@@ -466,14 +583,118 @@ function Composer({ testId, disabled, onSend }: { testId: string; disabled: bool
           </span>
         </Button>
       </div>
+      {pickError && <FormError testId={`${testId}-file-error`} message={t(pickError.key, { max: formatBytes(fmt, pickError.max ?? 0) })} />}
       <div data-testid={`${testId}-footer`} className="flex items-center justify-between gap-2 text-xs text-fg-muted">
-        <span data-testid={`${testId}-hint`} id={`${testId}-hint`} className="max-sm:hidden">
-          {t('chat.composerHint')}
+        <span data-testid={`${testId}-hints`} className="flex min-w-0 flex-wrap gap-x-3">
+          <span data-testid={`${testId}-hint`} id={`${testId}-hint`} className="max-sm:hidden">
+            {t('chat.composerHint')}
+          </span>
+          {/* Visible on every screen: the attach button names it (aria-describedby). */}
+          {upload && (
+            <span data-testid={`${testId}-attach-hint`} id={`${testId}-attach-hint`}>
+              {t('chat.attachHint', { max: formatBytes(fmt, upload.max_bytes) })}
+            </span>
+          )}
         </span>
         <span data-testid={`${testId}-counter`} aria-live="polite" className={cn('ms-auto tabular-nums', over && 'font-medium text-danger-fg')}>
           {t('chat.counter', { count, max: CHAT_BODY_MAX })}
         </span>
       </div>
     </form>
+  )
+}
+
+/**
+ * A local file shown as an image (the composer, a pending row): an object
+ * URL made and revoked with the element (the uploader cannot read the file
+ * from the server before it is sent).
+ */
+function LocalImage({ testId, file, className, width, height }: { testId: string; file: File; className: string; width: number; height: number }) {
+  const ref = useRef<HTMLImageElement>(null)
+  useEffect(() => {
+    const img = ref.current
+    if (!img || typeof URL.createObjectURL !== 'function') return
+    const url = URL.createObjectURL(file)
+    img.src = url
+    return () => {
+      img.removeAttribute('src')
+      URL.revokeObjectURL(url)
+    }
+  }, [file])
+  return <img ref={ref} data-testid={testId} alt={file.name} width={width} height={height} decoding="async" className={className} />
+}
+
+// Inline images sit in a fixed box (4:3, 16rem at most), so a page of them
+// never moves the log while they load; the image is contained, not cropped.
+const IMAGE_BOX = 'block aspect-[4/3] w-64 max-w-full overflow-hidden rounded-xl border border-border bg-surface-muted'
+
+/** A pending message's file: its local copy (the image, or the name and size). */
+function LocalAttachment({ testId, file }: { testId: string; file: File }) {
+  const fmt = useFormat()
+  if (isImageName(file.name)) {
+    return (
+      <span data-testid={`${testId}-box`} className={IMAGE_BOX}>
+        <LocalImage testId={`${testId}-preview`} file={file} className="size-full object-contain" width={256} height={192} />
+      </span>
+    )
+  }
+  return (
+    <span data-testid={`${testId}-chip`} className="flex max-w-64 min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-2 py-1.5 text-sm">
+      <Icon testId={`${testId}-chip-icon`} name="file" className="size-5 text-fg-muted" />
+      <bdi data-testid={`${testId}-name`} className="min-w-0 truncate">
+        {file.name}
+      </bdi>
+      <span data-testid={`${testId}-size`} className="shrink-0 text-xs text-fg-muted">
+        {formatBytes(fmt, file.size)}
+      </span>
+    </span>
+  )
+}
+
+/**
+ * A stored message's file: an image inline (lazy, in its fixed box, opening
+ * the full image), anything else (or an image that fails to load) a chip
+ * that downloads it. Both go through GET /app/files/{id} (a redirect).
+ */
+function Attachment({ testId, file }: { testId: string; file: ChatFile }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const [broken, setBroken] = useState(false)
+  const href = fileUrl(file.id)
+  if (isInlineImage(file.mime) && !broken) {
+    return (
+      <a data-testid={`${testId}-image`} href={href} target="_blank" rel="noopener noreferrer" aria-label={t('chat.openImage', { name: file.name })} className={IMAGE_BOX}>
+        <img
+          data-testid={`${testId}-image-img`}
+          src={href}
+          alt={file.name}
+          width={256}
+          height={192}
+          loading="lazy"
+          decoding="async"
+          onError={() => setBroken(true)}
+          className="size-full object-contain"
+        />
+      </a>
+    )
+  }
+  return (
+    <a
+      data-testid={`${testId}-chip`}
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label={t('chat.download', { name: file.name })}
+      className="flex max-w-64 min-w-0 items-center gap-2 rounded-lg border border-border bg-surface px-2 py-1.5 text-sm text-fg no-underline transition-colors duration-150 hover:bg-surface-muted focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none"
+    >
+      <Icon testId={`${testId}-chip-icon`} name="file" className="size-5 text-fg-muted" />
+      <bdi data-testid={`${testId}-name`} className="min-w-0 truncate">
+        {file.name}
+      </bdi>
+      <span data-testid={`${testId}-size`} className="shrink-0 text-xs text-fg-muted">
+        {formatBytes(fmt, file.size)}
+      </span>
+      <Icon testId={`${testId}-chip-download`} name="download" className="size-4 text-accent" />
+    </a>
   )
 }

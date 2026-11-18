@@ -257,6 +257,7 @@ function DmPanel({ classId, channel, name, onClose }: { classId: string; channel
         testId="student-details-dm-conversation"
         channelId={channel.id}
         canSend={live.can_send}
+        upload={chat.data?.upload ?? null}
         notice={notice && t(notice)}
         label={t('chat.dm.with', { name })}
         onChannelChanged={() => {

@@ -183,6 +183,44 @@ type Chat struct {
 	// class_archived, org_archived, owner_inactive.
 	ReadOnly string    `json:"read_only"`
 	Channels []Channel `json:"channels"`
+	// Upload is what an attachment may be (M8-T03b): the values the
+	// upload enforces (files.ChatAttachmentLimits, the class's org), so the
+	// composer checks a file before sending it. null without the files
+	// service.
+	Upload *Upload `json:"upload"`
+}
+
+// Upload is a chat attachment's limits: at most MaxBytes, one of Types
+// (lowercased extensions).
+type Upload struct {
+	MaxBytes int64    `json:"max_bytes"`
+	Types    []string `json:"types"`
+}
+
+// upload reads the limits of an attachment in the caller's active org
+// (the class's: chatClass reads the class there).
+func (s *Service) upload(ctx context.Context, q *dbq.Queries, a auth.Actor) (*Upload, error) {
+	if s.files == nil {
+		return nil, nil
+	}
+	o, err := q.GetOrg(ctx, a.ActiveOrgID)
+	if err != nil {
+		return nil, err
+	}
+	l := s.files.ChatAttachmentLimits(o)
+	types := l.Types
+	if types == nil {
+		types = []string{}
+	}
+	return &Upload{MaxBytes: l.MaxBytes, Types: types}, nil
+}
+
+// chatAnswer is chatOf with the upload limits.
+func (s *Service) chatAnswer(ctx context.Context, q *dbq.Queries, a auth.Actor, x dbq.ChatClassRow) (Chat, error) {
+	out := chatOf(a, x)
+	u, err := s.upload(ctx, q, a)
+	out.Upload = u
+	return out, err
 }
 
 func chatOf(a auth.Actor, x dbq.ChatClassRow) Chat {
@@ -219,7 +257,11 @@ func (s *Service) channels(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	if err != nil {
 		return err
 	}
-	return httpx.JSON(w, http.StatusOK, map[string]Chat{"chat": chatOf(a, x)})
+	out, err := s.chatAnswer(r.Context(), q, a, x)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]Chat{"chat": out})
 }
 
 // setSettings answers PUT /app/classes/{id}/chat-settings
@@ -282,7 +324,11 @@ func (s *Service) setSettings(w http.ResponseWriter, r *http.Request, a auth.Act
 			return err
 		}
 	}
-	return httpx.JSON(w, http.StatusOK, map[string]Chat{"chat": chatOf(a, x)})
+	out, err := s.chatAnswer(r.Context(), q, a, x)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]Chat{"chat": out})
 }
 
 // access loads channel id for the caller (404 otherwise): a class
