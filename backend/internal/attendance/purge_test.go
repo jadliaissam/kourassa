@@ -164,6 +164,11 @@ func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uui
 		{`WITH ch AS (INSERT INTO chat_channels (id, org_id, class_id, kind, member_id) VALUES (gen_random_uuid(), $1, $2, 'dm', $3) RETURNING id)
 		  INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body) SELECT app_uuid_v7(), $1, $2, ch.id, $4, 'purge-' || ch.id, 'Privé' FROM ch`,
 			[]any{w.A.Org.ID, class, aminaID, w.A.Professor.ID}},
+		// A report on the class channel's message (M8-T04a): the class's
+		// and the message's cascades take it.
+		{`INSERT INTO chat_reports (id, org_id, class_id, message_id, reporter_id) SELECT gen_random_uuid(), $1, $2, msg.id, $3
+		  FROM chat_messages msg JOIN chat_channels ch ON ch.id = msg.channel_id AND ch.kind = 'class' WHERE msg.class_id = $2`,
+			[]any{w.A.Org.ID, class, w.A.Professor.ID}},
 	} {
 		if _, err := f.owner.Exec(ctx, x.q, x.args...); err != nil {
 			t.Fatalf("%v\n%s", err, x.q)
@@ -291,7 +296,7 @@ func TestClassPurge(t *testing.T) {
 	before := census(class)
 	for _, tb := range []string{"classes", "class_members", "attendance_sessions", "attendance_records", "absence_justifications", "participation_marks",
 		"member_notes", "roster_imports", "roster_entries", "assessments", "attempts", "attempt_questions", "attempt_answers", "grades", "grade_overrides", "grade_categories",
-		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "assignment_feedback", "assignment_extensions", "answer_grades", "notifications", "announcements", "timetable_slots", "timetable_skips", "absence_alerts", "chat_channels", "chat_messages", "events"} {
+		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "assignment_feedback", "assignment_extensions", "answer_grades", "notifications", "announcements", "timetable_slots", "timetable_skips", "absence_alerts", "chat_channels", "chat_messages", "chat_reports", "events"} {
 		if before[tb] == 0 {
 			t.Errorf("the class holds no %s: the test proves nothing there", tb)
 		}

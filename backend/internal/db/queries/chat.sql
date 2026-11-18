@@ -8,7 +8,9 @@
 SELECT c.id, c.org_id, c.owner_id, c.chat_class_enabled, c.chat_dm_enabled, (c.owner_id = @account_id)::boolean AS is_owner,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
-       ch.id AS channel_id, dm.id AS dm_channel_id, me.id AS member_id
+       ch.id AS channel_id, dm.id AS dm_channel_id, me.id AS member_id,
+       -- The caller muted in the class channel (M8-T04a).
+       (me.chat_muted_at IS NOT NULL)::boolean AS muted
 FROM classes c
 JOIN orgs o ON o.id = c.org_id
 -- Not an org filter: a professor's account is global (org_id NULL), readable from any scope.
@@ -31,7 +33,11 @@ SELECT ch.id, ch.kind, ch.class_id,
        (CASE WHEN ch.kind = 'class' THEN c.chat_class_enabled ELSE c.chat_dm_enabled END)::boolean AS enabled,
        (c.owner_id = @account_id)::boolean AS is_owner,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
-       (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status
+       (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
+       -- The caller muted in this class channel (M8-T04a; never in a DM).
+       (ch.kind = 'class' AND EXISTS (
+          SELECT 1 FROM class_members mm
+          WHERE mm.class_id = ch.class_id AND mm.org_id = @org_id AND mm.account_id = @account_id AND mm.status = 'active' AND mm.chat_muted_at IS NOT NULL))::boolean AS muted
 FROM chat_channels ch
 JOIN classes c ON c.id = ch.class_id AND c.org_id = ch.org_id
 JOIN orgs o ON o.id = ch.org_id
@@ -82,7 +88,11 @@ SELECT ch.id, ch.kind, ch.class_id, ch.last_message_id,
        (c.owner_id = @account_id)::boolean AS is_owner, c.owner_id, dm.account_id AS dm_account_id,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
-       me.display_name AS my_name, me.kind AS my_kind
+       me.display_name AS my_name, me.kind AS my_kind,
+       -- The caller muted in this class channel (M8-T04a; never in a DM).
+       (ch.kind = 'class' AND EXISTS (
+          SELECT 1 FROM class_members mm
+          WHERE mm.class_id = ch.class_id AND mm.org_id = @org_id AND mm.account_id = @account_id AND mm.status = 'active' AND mm.chat_muted_at IS NOT NULL))::boolean AS muted
 FROM chat_channels ch
 JOIN classes c ON c.id = ch.class_id AND c.org_id = ch.org_id
 JOIN orgs o ON o.id = ch.org_id
@@ -172,7 +182,7 @@ LIMIT @lim;
 -- name: ChatMessageChannel :one
 SELECT channel_id FROM chat_messages WHERE id = @id AND org_id = @org_id;
 
--- A message locked for its deletion.
+-- A message locked for its deletion (or a report on it, M8-T04a).
 -- name: LockChatMessage :one
 SELECT id, channel_id, class_id, sender_id, deleted_at FROM chat_messages
 WHERE id = @id AND org_id = @org_id
@@ -237,3 +247,58 @@ WHERE ch.class_id = @class_id AND ch.org_id = @org_id AND ch.kind = 'dm' AND ch.
   AND ch.last_message_id < coalesce(sqlc.narg(before)::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)
 ORDER BY ch.last_message_id DESC
 LIMIT @lim;
+
+-- Moderation (M8-T04a).
+
+-- A member of the owner's class to mute or unmute (after the class's lock,
+-- classes.Locked): an active member whose account is not disabled.
+-- name: ChatMuteTarget :one
+SELECT m.id, m.account_id, m.chat_muted_at FROM class_members m
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status <> 'disabled'
+WHERE m.id = @member_id AND m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
+FOR NO KEY UPDATE OF m;
+
+-- name: SetChatMute :exec
+UPDATE class_members SET chat_muted_at = sqlc.narg(muted_at)::timestamptz
+WHERE id = @member_id AND class_id = @class_id AND org_id = @org_id;
+
+-- name: ChatClassTitle :one
+SELECT title FROM classes WHERE id = @id AND org_id = @org_id;
+
+-- A report, once per message and reporter (no row: already reported).
+-- name: InsertChatReport :one
+INSERT INTO chat_reports (id, org_id, class_id, message_id, reporter_id, reason)
+VALUES (@id, @org_id, @class_id, @message_id, @reporter_id, sqlc.narg(reason))
+ON CONFLICT (message_id, reporter_id) DO NOTHING
+RETURNING created_at;
+
+-- The owner's reports of a class, open or handled, newest first (keyset on
+-- the report's id, a UUIDv7), each with its message as the channel shows
+-- it and the reporter's display name.
+-- name: ListChatReports :many
+SELECT r.id, r.reason, r.created_at, r.handled_at, r.handled_by,
+       r.reporter_id, ra.display_name AS reporter_name,
+       m.id AS message_id, m.channel_id, m.sender_id, sa.display_name AS sender_name, sa.kind AS sender_kind, m.body,
+       m.created_at AS message_created_at, m.deleted_at, m.deleted_by,
+       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
+FROM chat_reports r
+-- Only messages of the report's own class channel (the report route
+-- checks it; the list does not trust it).
+JOIN chat_messages m ON m.id = r.message_id AND m.org_id = r.org_id AND m.class_id = r.class_id
+JOIN chat_channels ch ON ch.id = m.channel_id AND ch.org_id = m.org_id AND ch.class_id = r.class_id AND ch.kind = 'class'
+JOIN accounts ra ON ra.id = r.reporter_id AND ra.org_id = r.org_id
+LEFT JOIN accounts sa ON sa.id = m.sender_id AND (sa.org_id IS NULL OR sa.org_id = m.org_id)
+LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
+WHERE r.class_id = @class_id AND r.org_id = @org_id AND (r.handled_at IS NULL) = @open::boolean
+  AND r.id < coalesce(sqlc.narg(before)::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)
+ORDER BY r.id DESC
+LIMIT @lim;
+
+-- A report of the class marked handled once (no row: unknown, or already
+-- handled; ChatReport tells which).
+-- name: HandleChatReport :execrows
+UPDATE chat_reports SET handled_at = @now::timestamptz, handled_by = @by::uuid
+WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND handled_at IS NULL;
+
+-- name: ChatReport :one
+SELECT id, handled_at, handled_by FROM chat_reports WHERE id = @id AND class_id = @class_id AND org_id = @org_id;

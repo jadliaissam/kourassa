@@ -2,7 +2,7 @@
 -- carries the org.
 
 -- name: MemberDetails :one
-SELECT m.id AS member_id, m.status, m.joined_at, a.display_name, a.email,
+SELECT m.id AS member_id, m.status, m.joined_at, m.chat_muted_at, a.display_name, a.email,
        p.institutional_id, p.institutional_id_confirmed_at, p.institutional_email, p.institutional_email_verified_at,
        EXISTS (SELECT 1 FROM roster_entries e WHERE e.claimed_by = m.id AND e.org_id = m.org_id AND e.class_id = m.class_id AND e.state = 'active')::boolean AS roster_matched
 FROM class_members m

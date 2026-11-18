@@ -503,6 +503,48 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			// Chat reports (M8-T04a): org RLS; the owner and reporter
+			// filters are in internal/chat's queries.
+			Name: "chat_reports",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				c, err := seedClass(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				ch := db.NewID()
+				if err := q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: ch, OrgID: b.Org.ID, ClassID: c.ID}); err != nil {
+					return nil, err
+				}
+				m := db.NewID()
+				if _, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: m, OrgID: b.Org.ID, ClassID: c.ID, ChannelID: ch,
+					SenderID: &b.Professor.ID, ClientID: "seed", Body: "Bonjour"}); err != nil {
+					return nil, err
+				}
+				id := db.NewID()
+				_, err = q.InsertChatReport(ctx, dbq.InsertChatReportParams{ID: id, OrgID: b.Org.ID, ClassID: c.ID, MessageID: m, ReporterID: b.Professor.ID})
+				return id, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM chat_reports WHERE id = $1", h.(uuid.UUID)).Scan(&n)
+				return n == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				// Into the victim's org (refused by WITH CHECK before the foreign keys).
+				_, err := tx.Exec(ctx, `INSERT INTO chat_reports (id, org_id, class_id, message_id, reporter_id) VALUES ($1, $2, $3, $4, $5)`,
+					db.NewID(), b.Org.ID, db.NewID(), db.NewID(), b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE chat_reports SET handled_at = now() WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM chat_reports WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			Name: "class_groups",
 			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
 				return seedGroup(ctx, q, b)

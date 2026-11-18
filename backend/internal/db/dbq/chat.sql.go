@@ -17,7 +17,11 @@ SELECT ch.id, ch.kind, ch.class_id,
        (CASE WHEN ch.kind = 'class' THEN c.chat_class_enabled ELSE c.chat_dm_enabled END)::boolean AS enabled,
        (c.owner_id = $1)::boolean AS is_owner,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
-       (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status
+       (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
+       -- The caller muted in this class channel (M8-T04a; never in a DM).
+       (ch.kind = 'class' AND EXISTS (
+          SELECT 1 FROM class_members mm
+          WHERE mm.class_id = ch.class_id AND mm.org_id = $2 AND mm.account_id = $1 AND mm.status = 'active' AND mm.chat_muted_at IS NOT NULL))::boolean AS muted
 FROM chat_channels ch
 JOIN classes c ON c.id = ch.class_id AND c.org_id = ch.org_id
 JOIN orgs o ON o.id = ch.org_id
@@ -25,18 +29,18 @@ JOIN accounts ow ON ow.id = c.owner_id AND ow.org_id IS NULL
 LEFT JOIN org_memberships om ON om.org_id = ch.org_id AND om.professor_id = c.owner_id
 LEFT JOIN class_members dm ON dm.id = ch.member_id AND dm.class_id = ch.class_id AND dm.org_id = ch.org_id
 LEFT JOIN accounts da ON da.id = dm.account_id AND da.org_id = ch.org_id
-WHERE ch.id = $2 AND ch.org_id = $3 AND c.org_id = $3
+WHERE ch.id = $3 AND ch.org_id = $2 AND c.org_id = $2
   AND CASE WHEN ch.kind = 'class' THEN
         c.owner_id = $1 OR EXISTS (
           SELECT 1 FROM class_members m
-          WHERE m.class_id = ch.class_id AND m.org_id = $3 AND m.account_id = $1 AND m.status = 'active')
+          WHERE m.class_id = ch.class_id AND m.org_id = $2 AND m.account_id = $1 AND m.status = 'active')
       ELSE coalesce(dm.status = 'active' AND da.status <> 'disabled' AND (dm.account_id = $1 OR c.owner_id = $1), false) END
 `
 
 type ChatChannelParams struct {
 	AccountID uuid.UUID
-	ID        uuid.UUID
 	OrgID     uuid.UUID
+	ID        uuid.UUID
 }
 
 type ChatChannelRow struct {
@@ -48,6 +52,7 @@ type ChatChannelRow struct {
 	ClassArchivedAt *time.Time
 	OrgArchivedAt   *time.Time
 	OwnerStatus     string
+	Muted           bool
 }
 
 // A channel and its class, for an account that may read it (no row
@@ -59,7 +64,7 @@ type ChatChannelRow struct {
 // The DM member's account: a disabled one (a deleted student's "former"
 // account, app_purge_student) hides the DM like a member who left.
 func (q *Queries) ChatChannel(ctx context.Context, arg ChatChannelParams) (ChatChannelRow, error) {
-	row := q.db.QueryRow(ctx, chatChannel, arg.AccountID, arg.ID, arg.OrgID)
+	row := q.db.QueryRow(ctx, chatChannel, arg.AccountID, arg.OrgID, arg.ID)
 	var i ChatChannelRow
 	err := row.Scan(
 		&i.ID,
@@ -70,6 +75,7 @@ func (q *Queries) ChatChannel(ctx context.Context, arg ChatChannelParams) (ChatC
 		&i.ClassArchivedAt,
 		&i.OrgArchivedAt,
 		&i.OwnerStatus,
+		&i.Muted,
 	)
 	return i, err
 }
@@ -79,7 +85,9 @@ const chatClass = `-- name: ChatClass :one
 SELECT c.id, c.org_id, c.owner_id, c.chat_class_enabled, c.chat_dm_enabled, (c.owner_id = $1)::boolean AS is_owner,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
-       ch.id AS channel_id, dm.id AS dm_channel_id, me.id AS member_id
+       ch.id AS channel_id, dm.id AS dm_channel_id, me.id AS member_id,
+       -- The caller muted in the class channel (M8-T04a).
+       (me.chat_muted_at IS NOT NULL)::boolean AS muted
 FROM classes c
 JOIN orgs o ON o.id = c.org_id
 JOIN accounts ow ON ow.id = c.owner_id AND ow.org_id IS NULL
@@ -110,6 +118,7 @@ type ChatClassRow struct {
 	ChannelID        *uuid.UUID
 	DmChannelID      *uuid.UUID
 	MemberID         *uuid.UUID
+	Muted            bool
 }
 
 // Class chat (M8-T01a, docs/specs/chat.md).
@@ -135,8 +144,25 @@ func (q *Queries) ChatClass(ctx context.Context, arg ChatClassParams) (ChatClass
 		&i.ChannelID,
 		&i.DmChannelID,
 		&i.MemberID,
+		&i.Muted,
 	)
 	return i, err
+}
+
+const chatClassTitle = `-- name: ChatClassTitle :one
+SELECT title FROM classes WHERE id = $1 AND org_id = $2
+`
+
+type ChatClassTitleParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) ChatClassTitle(ctx context.Context, arg ChatClassTitleParams) (string, error) {
+	row := q.db.QueryRow(ctx, chatClassTitle, arg.ID, arg.OrgID)
+	var title string
+	err := row.Scan(&title)
+	return title, err
 }
 
 const chatDMList = `-- name: ChatDMList :many
@@ -464,13 +490,70 @@ func (q *Queries) ChatMessagesBefore(ctx context.Context, arg ChatMessagesBefore
 	return items, nil
 }
 
+const chatMuteTarget = `-- name: ChatMuteTarget :one
+
+SELECT m.id, m.account_id, m.chat_muted_at FROM class_members m
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status <> 'disabled'
+WHERE m.id = $1 AND m.class_id = $2 AND m.org_id = $3 AND m.status = 'active'
+FOR NO KEY UPDATE OF m
+`
+
+type ChatMuteTargetParams struct {
+	MemberID uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+}
+
+type ChatMuteTargetRow struct {
+	ID          uuid.UUID
+	AccountID   uuid.UUID
+	ChatMutedAt *time.Time
+}
+
+// Moderation (M8-T04a).
+// A member of the owner's class to mute or unmute (after the class's lock,
+// classes.Locked): an active member whose account is not disabled.
+func (q *Queries) ChatMuteTarget(ctx context.Context, arg ChatMuteTargetParams) (ChatMuteTargetRow, error) {
+	row := q.db.QueryRow(ctx, chatMuteTarget, arg.MemberID, arg.ClassID, arg.OrgID)
+	var i ChatMuteTargetRow
+	err := row.Scan(&i.ID, &i.AccountID, &i.ChatMutedAt)
+	return i, err
+}
+
+const chatReport = `-- name: ChatReport :one
+SELECT id, handled_at, handled_by FROM chat_reports WHERE id = $1 AND class_id = $2 AND org_id = $3
+`
+
+type ChatReportParams struct {
+	ID      uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type ChatReportRow struct {
+	ID        uuid.UUID
+	HandledAt *time.Time
+	HandledBy *uuid.UUID
+}
+
+func (q *Queries) ChatReport(ctx context.Context, arg ChatReportParams) (ChatReportRow, error) {
+	row := q.db.QueryRow(ctx, chatReport, arg.ID, arg.ClassID, arg.OrgID)
+	var i ChatReportRow
+	err := row.Scan(&i.ID, &i.HandledAt, &i.HandledBy)
+	return i, err
+}
+
 const chatWriteTarget = `-- name: ChatWriteTarget :one
 SELECT ch.id, ch.kind, ch.class_id, ch.last_message_id,
        (CASE WHEN ch.kind = 'class' THEN c.chat_class_enabled ELSE c.chat_dm_enabled END)::boolean AS enabled,
        (c.owner_id = $1)::boolean AS is_owner, c.owner_id, dm.account_id AS dm_account_id,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
-       me.display_name AS my_name, me.kind AS my_kind
+       me.display_name AS my_name, me.kind AS my_kind,
+       -- The caller muted in this class channel (M8-T04a; never in a DM).
+       (ch.kind = 'class' AND EXISTS (
+          SELECT 1 FROM class_members mm
+          WHERE mm.class_id = ch.class_id AND mm.org_id = $2 AND mm.account_id = $1 AND mm.status = 'active' AND mm.chat_muted_at IS NOT NULL))::boolean AS muted
 FROM chat_channels ch
 JOIN classes c ON c.id = ch.class_id AND c.org_id = ch.org_id
 JOIN orgs o ON o.id = ch.org_id
@@ -479,19 +562,19 @@ LEFT JOIN org_memberships om ON om.org_id = ch.org_id AND om.professor_id = c.ow
 JOIN accounts me ON me.id = $1 AND (me.org_id IS NULL OR me.org_id = ch.org_id)
 LEFT JOIN class_members dm ON dm.id = ch.member_id AND dm.class_id = ch.class_id AND dm.org_id = ch.org_id
 LEFT JOIN accounts da ON da.id = dm.account_id AND da.org_id = ch.org_id
-WHERE ch.id = $2 AND ch.org_id = $3 AND c.org_id = $3
+WHERE ch.id = $3 AND ch.org_id = $2 AND c.org_id = $2
   AND CASE WHEN ch.kind = 'class' THEN
         c.owner_id = $1 OR EXISTS (
           SELECT 1 FROM class_members m
-          WHERE m.class_id = ch.class_id AND m.org_id = $3 AND m.account_id = $1 AND m.status = 'active')
+          WHERE m.class_id = ch.class_id AND m.org_id = $2 AND m.account_id = $1 AND m.status = 'active')
       ELSE coalesce(dm.status = 'active' AND da.status <> 'disabled' AND (dm.account_id = $1 OR c.owner_id = $1), false) END
 FOR NO KEY UPDATE OF ch
 `
 
 type ChatWriteTargetParams struct {
 	AccountID uuid.UUID
-	ID        uuid.UUID
 	OrgID     uuid.UUID
+	ID        uuid.UUID
 }
 
 type ChatWriteTargetRow struct {
@@ -508,6 +591,7 @@ type ChatWriteTargetRow struct {
 	OwnerStatus     string
 	MyName          string
 	MyKind          string
+	Muted           bool
 }
 
 // A write's channel (a send, a delete), after ShareChatClass: the same
@@ -521,7 +605,7 @@ type ChatWriteTargetRow struct {
 // The DM member's account: a disabled one (a deleted student's "former"
 // account, app_purge_student) hides the DM like a member who left.
 func (q *Queries) ChatWriteTarget(ctx context.Context, arg ChatWriteTargetParams) (ChatWriteTargetRow, error) {
-	row := q.db.QueryRow(ctx, chatWriteTarget, arg.AccountID, arg.ID, arg.OrgID)
+	row := q.db.QueryRow(ctx, chatWriteTarget, arg.AccountID, arg.OrgID, arg.ID)
 	var i ChatWriteTargetRow
 	err := row.Scan(
 		&i.ID,
@@ -537,6 +621,7 @@ func (q *Queries) ChatWriteTarget(ctx context.Context, arg ChatWriteTargetParams
 		&i.OwnerStatus,
 		&i.MyName,
 		&i.MyKind,
+		&i.Muted,
 	)
 	return i, err
 }
@@ -628,6 +713,35 @@ func (q *Queries) GetChatMessage(ctx context.Context, arg GetChatMessageParams) 
 	return i, err
 }
 
+const handleChatReport = `-- name: HandleChatReport :execrows
+UPDATE chat_reports SET handled_at = $1::timestamptz, handled_by = $2::uuid
+WHERE id = $3 AND class_id = $4 AND org_id = $5 AND handled_at IS NULL
+`
+
+type HandleChatReportParams struct {
+	Now     time.Time
+	By      uuid.UUID
+	ID      uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// A report of the class marked handled once (no row: unknown, or already
+// handled; ChatReport tells which).
+func (q *Queries) HandleChatReport(ctx context.Context, arg HandleChatReportParams) (int64, error) {
+	result, err := q.db.Exec(ctx, handleChatReport,
+		arg.Now,
+		arg.By,
+		arg.ID,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const insertChatMessage = `-- name: InsertChatMessage :one
 INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body, file_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -666,6 +780,37 @@ func (q *Queries) InsertChatMessage(ctx context.Context, arg InsertChatMessagePa
 	return created_at, err
 }
 
+const insertChatReport = `-- name: InsertChatReport :one
+INSERT INTO chat_reports (id, org_id, class_id, message_id, reporter_id, reason)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (message_id, reporter_id) DO NOTHING
+RETURNING created_at
+`
+
+type InsertChatReportParams struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	MessageID  uuid.UUID
+	ReporterID uuid.UUID
+	Reason     *string
+}
+
+// A report, once per message and reporter (no row: already reported).
+func (q *Queries) InsertChatReport(ctx context.Context, arg InsertChatReportParams) (time.Time, error) {
+	row := q.db.QueryRow(ctx, insertChatReport,
+		arg.ID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.MessageID,
+		arg.ReporterID,
+		arg.Reason,
+	)
+	var created_at time.Time
+	err := row.Scan(&created_at)
+	return created_at, err
+}
+
 const insertDMChannel = `-- name: InsertDMChannel :one
 INSERT INTO chat_channels (id, org_id, class_id, kind, member_id) VALUES ($1, $2, $3, 'dm', $4)
 ON CONFLICT (member_id) WHERE kind = 'dm' DO NOTHING
@@ -693,6 +838,107 @@ func (q *Queries) InsertDMChannel(ctx context.Context, arg InsertDMChannelParams
 	return id, err
 }
 
+const listChatReports = `-- name: ListChatReports :many
+SELECT r.id, r.reason, r.created_at, r.handled_at, r.handled_by,
+       r.reporter_id, ra.display_name AS reporter_name,
+       m.id AS message_id, m.channel_id, m.sender_id, sa.display_name AS sender_name, sa.kind AS sender_kind, m.body,
+       m.created_at AS message_created_at, m.deleted_at, m.deleted_by,
+       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
+FROM chat_reports r
+JOIN chat_messages m ON m.id = r.message_id AND m.org_id = r.org_id AND m.class_id = r.class_id
+JOIN chat_channels ch ON ch.id = m.channel_id AND ch.org_id = m.org_id AND ch.class_id = r.class_id AND ch.kind = 'class'
+JOIN accounts ra ON ra.id = r.reporter_id AND ra.org_id = r.org_id
+LEFT JOIN accounts sa ON sa.id = m.sender_id AND (sa.org_id IS NULL OR sa.org_id = m.org_id)
+LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
+WHERE r.class_id = $1 AND r.org_id = $2 AND (r.handled_at IS NULL) = $3::boolean
+  AND r.id < coalesce($4::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)
+ORDER BY r.id DESC
+LIMIT $5
+`
+
+type ListChatReportsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+	Open    bool
+	Before  *uuid.UUID
+	Lim     int32
+}
+
+type ListChatReportsRow struct {
+	ID               uuid.UUID
+	Reason           *string
+	CreatedAt        time.Time
+	HandledAt        *time.Time
+	HandledBy        *uuid.UUID
+	ReporterID       uuid.UUID
+	ReporterName     string
+	MessageID        uuid.UUID
+	ChannelID        uuid.UUID
+	SenderID         *uuid.UUID
+	SenderName       *string
+	SenderKind       *string
+	Body             string
+	MessageCreatedAt time.Time
+	DeletedAt        *time.Time
+	DeletedBy        *uuid.UUID
+	FileID           *uuid.UUID
+	FileName         *string
+	FileMime         *string
+	FileSize         *int64
+}
+
+// The owner's reports of a class, open or handled, newest first (keyset on
+// the report's id, a UUIDv7), each with its message as the channel shows
+// it and the reporter's display name.
+// Only messages of the report's own class channel (the report route
+// checks it; the list does not trust it).
+func (q *Queries) ListChatReports(ctx context.Context, arg ListChatReportsParams) ([]ListChatReportsRow, error) {
+	rows, err := q.db.Query(ctx, listChatReports,
+		arg.ClassID,
+		arg.OrgID,
+		arg.Open,
+		arg.Before,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListChatReportsRow
+	for rows.Next() {
+		var i ListChatReportsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Reason,
+			&i.CreatedAt,
+			&i.HandledAt,
+			&i.HandledBy,
+			&i.ReporterID,
+			&i.ReporterName,
+			&i.MessageID,
+			&i.ChannelID,
+			&i.SenderID,
+			&i.SenderName,
+			&i.SenderKind,
+			&i.Body,
+			&i.MessageCreatedAt,
+			&i.DeletedAt,
+			&i.DeletedBy,
+			&i.FileID,
+			&i.FileName,
+			&i.FileMime,
+			&i.FileSize,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockChatMessage = `-- name: LockChatMessage :one
 SELECT id, channel_id, class_id, sender_id, deleted_at FROM chat_messages
 WHERE id = $1 AND org_id = $2
@@ -712,7 +958,7 @@ type LockChatMessageRow struct {
 	DeletedAt *time.Time
 }
 
-// A message locked for its deletion.
+// A message locked for its deletion (or a report on it, M8-T04a).
 func (q *Queries) LockChatMessage(ctx context.Context, arg LockChatMessageParams) (LockChatMessageRow, error) {
 	row := q.db.QueryRow(ctx, lockChatMessage, arg.ID, arg.OrgID)
 	var i LockChatMessageRow
@@ -738,6 +984,28 @@ type SetChatChannelLastParams struct {
 
 func (q *Queries) SetChatChannelLast(ctx context.Context, arg SetChatChannelLastParams) error {
 	_, err := q.db.Exec(ctx, setChatChannelLast, arg.LastID, arg.ID, arg.OrgID)
+	return err
+}
+
+const setChatMute = `-- name: SetChatMute :exec
+UPDATE class_members SET chat_muted_at = $1::timestamptz
+WHERE id = $2 AND class_id = $3 AND org_id = $4
+`
+
+type SetChatMuteParams struct {
+	MutedAt  *time.Time
+	MemberID uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+}
+
+func (q *Queries) SetChatMute(ctx context.Context, arg SetChatMuteParams) error {
+	_, err := q.db.Exec(ctx, setChatMute,
+		arg.MutedAt,
+		arg.MemberID,
+		arg.ClassID,
+		arg.OrgID,
+	)
 	return err
 }
 

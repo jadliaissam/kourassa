@@ -51,6 +51,10 @@ const (
 	EventMessage  = "chat.message"  // {channel, id}
 	EventDeleted  = "chat.deleted"  // {channel, id}
 	EventSettings = "chat.settings" // {class}: a switch changed
+	// EventMute is told on the member's own user: topic when the owner
+	// mutes or unmutes them (M8-T04a): {class}; the student reads the
+	// class's chat again (muted, can_send).
+	EventMute = "chat.mute"
 )
 
 // Config tunes the service.
@@ -96,6 +100,11 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/chat/channels/{id}/messages", authz.Academic, s.run(authz.Read, s.messages))
 	reg.Handle("POST /app/chat/channels/{id}/messages", authz.Academic, s.post)
 	reg.Handle("DELETE /app/chat/messages/{id}", authz.Academic, s.run(authz.Delete, s.delete))
+	// Moderation (M8-T04a, moderation.go).
+	reg.Handle("PUT /app/classes/{id}/members/{memberId}/chat-mute", authz.Professor, s.run(authz.Update, s.setMute))
+	reg.Handle("POST /app/chat/messages/{id}/report", authz.Student, s.run(authz.Create, s.report))
+	reg.Handle("GET /app/classes/{id}/chat/reports", authz.Professor, s.run(authz.Read, s.listReports))
+	reg.Handle("PUT /app/classes/{id}/chat/reports/{reportId}/handled", authz.Professor, s.run(authz.Update, s.handleReport))
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error
@@ -181,7 +190,11 @@ type Chat struct {
 	DMEnabled bool `json:"dm_enabled"`
 	// ReadOnly is why the class refuses messages ("" when it does not):
 	// class_archived, org_archived, owner_inactive.
-	ReadOnly string    `json:"read_only"`
+	ReadOnly string `json:"read_only"`
+	// Muted: the caller is muted in the class channel (M8-T04a): they
+	// read it and cannot post there (its can_send is false); their DM is
+	// unaffected. Always false for the owner.
+	Muted    bool      `json:"muted"`
 	Channels []Channel `json:"channels"`
 	// Upload is what an attachment may be (M8-T03b): the values the
 	// upload enforces (files.ChatAttachmentLimits, the class's org), so the
@@ -224,12 +237,13 @@ func (s *Service) chatAnswer(ctx context.Context, q *dbq.Queries, a auth.Actor, 
 }
 
 func chatOf(a auth.Actor, x dbq.ChatClassRow) Chat {
-	out := Chat{ClassEnabled: x.ChatClassEnabled, DMEnabled: x.ChatDmEnabled, ReadOnly: readOnly(x.ClassArchivedAt, x.OrgArchivedAt, x.OwnerStatus), Channels: []Channel{}}
+	out := Chat{ClassEnabled: x.ChatClassEnabled, DMEnabled: x.ChatDmEnabled, ReadOnly: readOnly(x.ClassArchivedAt, x.OrgArchivedAt, x.OwnerStatus),
+		Muted: x.Muted && !x.IsOwner, Channels: []Channel{}}
 	// The owner sees the class channel on or off (its history stays); a
 	// student only when it is on.
 	if x.ChannelID != nil && (x.IsOwner || x.ChatClassEnabled) {
 		out.Channels = append(out.Channels, Channel{ID: *x.ChannelID, Kind: KindClass, Enabled: x.ChatClassEnabled,
-			CanSend: x.ChatClassEnabled && out.ReadOnly == "" && !a.Impersonating()})
+			CanSend: x.ChatClassEnabled && out.ReadOnly == "" && !a.Impersonating() && !out.Muted})
 	}
 	// A student's own DM, once made, while the DM switch is on. The
 	// owner's DMs are in their own list (GET .../chat/dms).
@@ -357,7 +371,8 @@ type Sender struct {
 // Deleted is a tombstone's facts.
 type Deleted struct {
 	At time.Time `json:"at"`
-	// By: author (the sender deleted it), professor (M8-T04), account (the
+	// By: author (the sender deleted it), professor (the class's owner
+	// deleted another's message, M8-T04a), account (the
 	// sender's account was deleted: "compte supprimé"), or "" when the
 	// professor's account that deleted it is gone.
 	By string `json:"by"`
@@ -489,12 +504,16 @@ func (s *Service) messages(w http.ResponseWriter, r *http.Request, a auth.Actor,
 }
 
 // delete answers DELETE /app/chat/messages/{id}: 204. The sender deletes
-// their own message (another's: 403 not_author until M8-T04 lets the
-// owner moderate): the body goes, a tombstone stays, chat.deleted is told.
-// The channel's rules apply (404 without access, 403 chat_disabled for a
-// student while off, 409 class_read_only), checked before the message is
-// locked, under the channel's lock and the class's share (ChatWriteTarget).
-// Deleting a deleted message changes nothing (204).
+// their own message, and the class's owner any message of the class's
+// channels (M8-T04a: the class channel and every DM); anyone else 403
+// not_author. The body and the file go, a tombstone stays (deleted_by says
+// who), chat.deleted is told; the owner's deletion of another's message is
+// audited chat.message_deleted (the channel and the sender, never the
+// body). The channel's rules apply (404 without access, 403 chat_disabled
+// for a student while off; the owner moderates while off, 409
+// class_read_only), checked before the message is locked, under the
+// channel's lock and the class's share (ChatWriteTarget). Deleting a
+// deleted message changes nothing (204).
 func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	id, err := pathID(r)
 	if err != nil {
@@ -516,7 +535,8 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	if err != nil {
 		return noRows(err)
 	}
-	if m.SenderID == nil || *m.SenderID != a.AccountID {
+	own := m.SenderID != nil && *m.SenderID == a.AccountID
+	if !own && !ch.IsOwner {
 		return httpx.Forbidden("not_author")
 	}
 	if reason := readOnly(ch.ClassArchivedAt, ch.OrgArchivedAt, ch.OwnerStatus); reason != "" {
@@ -525,6 +545,13 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	if m.DeletedAt == nil {
 		if err := q.TombstoneChatMessage(ctx, dbq.TombstoneChatMessageParams{ID: m.ID, OrgID: a.ActiveOrgID, Now: s.now(), By: a.AccountID}); err != nil {
 			return err
+		}
+		if !own {
+			// A live message has a sender (the table's check).
+			if err := audit.Org(ctx, q, a, a.ActiveOrgID, "chat.message_deleted", "chat_message", m.ID,
+				map[string]any{"class": ch.ClassID, "channel": ch.ID, "sender": m.SenderID}); err != nil {
+				return err
+			}
 		}
 		if err := emit(ctx, q, ch, EventDeleted, map[string]uuid.UUID{"channel": ch.ID, "id": m.ID}); err != nil {
 			return err

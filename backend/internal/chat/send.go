@@ -224,9 +224,10 @@ func (s *Service) attachment(ctx context.Context, a auth.Actor, id uuid.UUID) (a
 }
 
 // store is send's transaction. Order: the channel locked and the class
-// shared with the caller's access (so the switch, an archive or a removal
-// cannot change between the checks and the insert), a resend, the file's
-// refusal, the send limit, read-only, the switch, the insert, the file's
+// shared with the caller's access (so the switch, an archive, a removal or
+// a mute cannot change between the checks and the insert), a resend, the
+// file's refusal, the mute (M8-T04a, on a writable channel that is on), the
+// send limit, read-only, the switch, the insert, the file's
 // reference, the channel's last id, and last the event on the channel's
 // topics.
 func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID, clientID, body string, att attachment) (Message, bool, time.Duration, error) {
@@ -246,6 +247,12 @@ func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uu
 	var fileID *uuid.UUID
 	if att.file != nil {
 		fileID = &att.file.ID
+	}
+	// Muted in the class channel (M8-T04a; a DM never is): before the
+	// limit, so refused class sends never use up her DM's budget. Only on a
+	// writable channel that is on; otherwise those refusals answer below.
+	if ch.Muted && ch.Enabled && readOnly(ch.ClassArchivedAt, ch.OrgArchivedAt, ch.OwnerStatus) == "" {
+		return Message{}, false, 0, ErrMuted()
 	}
 	key := a.AccountID.String()
 	if ok, wait := s.sends.Allow(key); !ok {
@@ -299,6 +306,9 @@ func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uu
 	}
 	return Message{ID: mid, ChannelID: ch.ID, Sender: &Sender{a.AccountID, ch.MyName, ch.MyKind}, Mine: true, Body: body, File: file, CreatedAt: at}, true, 0, nil
 }
+
+// ErrMuted is a muted student's refusal in the class channel (M8-T04a).
+func ErrMuted() error { return httpx.Forbidden("chat_muted") }
 
 func errReused() error {
 	return httpx.Conflict("client_id_reused", "this client_id was used for another message")

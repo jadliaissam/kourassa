@@ -509,6 +509,11 @@ func (s *Service) createChatAttachment(r *http.Request, a auth.Actor, in createR
 		case ch.OwnerStatus != "active":
 			return errClassReadOnly("owner_inactive")
 		}
+		// A muted student cannot post in the class channel (M8-T04a;
+		// chat.ErrMuted, chat imports files).
+		if ch.Muted {
+			return httpx.Forbidden("chat_muted")
+		}
 		o, err := q.GetOrg(ctx, org)
 		if err != nil {
 			return err
