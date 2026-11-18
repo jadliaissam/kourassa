@@ -223,7 +223,9 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M8-T04 | Moderation (delete, mute, report, chat off) | done 2026-11-18 (T04a, T04b; local, rule 11) |
 | M8-T04a | Moderation: server (owner delete, mute, reports, notification) | done 2026-11-18 (local, rule 11) |
 | M8-T04b | Moderation: the screens + e2e | done 2026-11-18 (local, rule 11) |
-| M8-T05 | Unread counts, typing, presence | todo |
+| M8-T05 | Unread counts, typing, presence | doing (T05a, T05b) |
+| M8-T05a | Unread, typing, presence: server | done 2026-11-18 (local, rule 11) |
+| M8-T05b | Unread, typing, presence: the screens + e2e | todo |
 | M8-T07 | Web fixes: dialogs, focus, form errors (modern-web-guidance audit) | todo |
 | M8-T08 | Web fixes: control sizing, fonts, images (modern-web-guidance audit) | todo |
 | M8-T09 | Trusted Types + security headers (modern-web-guidance audit) | todo |
