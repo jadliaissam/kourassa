@@ -7,16 +7,22 @@ import { useEffect, useRef, type MouseEvent } from 'react'
  * closes when it both started and ended on the backdrop (the <dialog> element
  * itself, outside its panel), so dragging a text selection out of the panel
  * does not dismiss it.
+ *
+ * While `keepOpen` is true (a busy Modal), a close the parent did not ask for
+ * reopens the dialog instead of reporting it: Chrome closes a modal on a second
+ * Esc without user activation even when `cancel` is prevented.
  */
-export function useDialog(open: boolean, onClose: () => void) {
+export function useDialog(open: boolean, onClose: () => void, keepOpen = false) {
   const ref = useRef<HTMLDialogElement>(null)
   const onCloseRef = useRef(onClose)
+  const keepOpenRef = useRef(keepOpen)
   // Close events still owed by programmatic el.close() calls: browsers fire
   // `close` in a later task, so the listener must know to skip them.
   const programmatic = useRef(0)
   const pressedOnBackdrop = useRef(false)
   useEffect(() => {
     onCloseRef.current = onClose
+    keepOpenRef.current = keepOpen
   })
 
   useEffect(() => {
@@ -37,6 +43,10 @@ export function useDialog(open: boolean, onClose: () => void) {
         programmatic.current--
         return
       }
+      if (keepOpenRef.current) {
+        if (el.isConnected && !el.open) el.showModal()
+        return
+      }
       onCloseRef.current()
     }
     el.addEventListener('close', onNativeClose)
@@ -49,7 +59,7 @@ export function useDialog(open: boolean, onClose: () => void) {
   const onBackdropClick = (e: MouseEvent<HTMLDialogElement>) => {
     const started = pressedOnBackdrop.current
     pressedOnBackdrop.current = false
-    if (started && e.target === e.currentTarget) onCloseRef.current()
+    if (started && e.target === e.currentTarget && !keepOpenRef.current) onCloseRef.current()
   }
   return { ref, onBackdropClick, onBackdropMouseDown }
 }

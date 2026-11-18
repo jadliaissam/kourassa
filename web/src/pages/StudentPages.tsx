@@ -14,6 +14,7 @@ import { Button } from '../ui/Button'
 import { buttonClasses } from '../ui/button-styles'
 import { Input } from '../ui/Input'
 import { SkeletonText } from '../ui/Skeleton'
+import { useFieldErrors } from '../ui/useFieldErrors'
 import { MIN_PASSWORD } from '../workspace/password'
 
 // Student accounts (M1-T04a): the join page's start, signup from a join code
@@ -145,31 +146,42 @@ function JoinConfirm({ code, professor }: { code: string; professor: string }) {
   )
 }
 
+const joinCode = (value: string) => value.replace(/[\s-]/g, '').toUpperCase()
+const JOIN_FIELDS = ['code'] as const
+const checkJoinCode = (_: 'code', value: string): MessageKey | undefined => (/^[A-HJ-NP-Z2-9]{8}$/.test(joinCode(value)) ? undefined : 'join.codeFormat')
+
 /** /join without a code: type the one the professor gave. */
 function CodeForm() {
   const { t } = useI18n()
   const navigate = useNavigate()
   const [value, setValue] = useState('')
-  const code = value.replace(/[\s-]/g, '').toUpperCase()
-  const valid = /^[A-HJ-NP-Z2-9]{8}$/.test(code)
-  const submit = (e: FormEvent) => {
+  const code = joinCode(value)
+  // Checked when the field is left and on submit; the button stays enabled.
+  const fields = useFieldErrors(value, JOIN_FIELDS, checkJoinCode)
+  const codeError = fields.error('code')
+  const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (valid) void navigate({ to: '/join', search: { code } })
+    if (fields.submit(e.currentTarget)) void navigate({ to: '/join', search: { code } })
   }
   return (
     <form data-testid="join-code-form" onSubmit={submit} className="flex flex-col gap-4">
       <Input
         testId="join-code-input"
         label={t('join.codeLabel')}
+        error={codeError && t(codeError)}
         autoComplete="off"
         autoCapitalize="characters"
         spellCheck={false}
         maxLength={12}
         dir="ltr"
         value={value}
-        onChange={(e) => setValue(e.target.value)}
+        onChange={(e) => {
+          setValue(e.target.value)
+          fields.input(e.target.value)
+        }}
+        onBlur={() => fields.blur('code', value.trim().length > 0)}
       />
-      <Button testId="join-code-submit" type="submit" disabled={!valid}>
+      <Button testId="join-code-submit" type="submit">
         {t('student.continue')}
       </Button>
     </form>

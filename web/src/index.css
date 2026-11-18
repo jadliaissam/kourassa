@@ -342,8 +342,14 @@
   dialog {
     color: inherit;
   }
+  /* Scrolling inside a modal (or over its backdrop) does not scroll the page behind it. */
+  dialog:modal {
+    overscroll-behavior: contain;
+  }
   dialog::backdrop {
     background-color: var(--scrim);
+    overflow: hidden;
+    overscroll-behavior: contain;
   }
 }
 

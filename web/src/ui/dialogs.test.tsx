@@ -152,3 +152,40 @@ test('drawer reports close through the close button', () => {
   fireEvent.click(screen.getByTestId('demo-drawer-close'))
   expect(onClose).toHaveBeenCalledOnce()
 })
+
+// ui-components/dialog: Chrome closes a modal on a second Esc without user
+// activation even though `cancel` is prevented; while busy, the Modal reopens.
+test('a busy modal closed by the browser (a second Esc) reopens; once idle, the close is reported', async () => {
+  const onClose = vi.fn()
+  const modal = (busy: boolean) => (
+    <Modal testId="demo-modal" open onClose={onClose} busy={busy} title="Archive?" closeLabel="Close">
+      <p data-testid="demo-modal-text-d">Saving…</p>
+    </Modal>
+  )
+  const { rerender } = render(modal(true))
+  const dialog = screen.getByTestId('demo-modal') as HTMLDialogElement
+  expect(dialog.open).toBe(true)
+
+  // The first Esc: the cancel event is prevented while busy.
+  const cancel = new Event('cancel', { cancelable: true })
+  dialog.dispatchEvent(cancel)
+  expect(cancel.defaultPrevented).toBe(true)
+
+  // The second Esc closes it anyway: it comes back, the parent is not told.
+  act(() => dialog.close())
+  await waitFor(() => expect(dialog.open).toBe(true))
+  await new Promise((r) => setTimeout(r, 20))
+  expect(dialog.open).toBe(true)
+  expect(screen.getByTestId('demo-modal-body')).toBeInTheDocument()
+  expect(onClose).not.toHaveBeenCalled()
+
+  // A backdrop click while busy does not close it either.
+  fireEvent.mouseDown(dialog)
+  fireEvent.click(dialog)
+  expect(onClose).not.toHaveBeenCalled()
+
+  // Idle again: Esc closes and the parent hears it.
+  rerender(modal(false))
+  act(() => dialog.close())
+  await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
+})

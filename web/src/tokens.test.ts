@@ -186,6 +186,15 @@ describe('index.css', () => {
       expect(failures).toEqual([])
     })
 
+    // The focus ring (menu and notification items, M8-T07): 3:1 against what it sits on (WCAG 1.4.11).
+    test.each(['light', 'dark'] as const)('%s theme focus ring meets 3:1', (theme) => {
+      const failures = ['--surface', '--surface-muted', '--canvas'].flatMap((bg) => {
+        const ratio = contrast(resolve(theme, '--ring'), resolve(theme, bg))
+        return ratio >= 3 ? [] : [`--ring on ${bg}: ${ratio.toFixed(2)}:1`]
+      })
+      expect(failures).toEqual([])
+    })
+
     test('the contrast helper matches known WCAG values', () => {
       expect(contrast('oklch(1 0 0)', 'oklch(0 0 0)')).toBeCloseTo(21, 0)
       expect(contrast('oklch(0.5 0 0)', 'oklch(0.5 0 0)')).toBeCloseTo(1, 5)
@@ -193,6 +202,12 @@ describe('index.css', () => {
       expect(contrast('oklch(0.5681 0 0)', 'oklch(1 0 0)')).toBeGreaterThan(4.4)
       expect(contrast('oklch(0.5681 0 0)', 'oklch(1 0 0)')).toBeLessThan(4.7)
     })
+  })
+
+  // ui-behaviors/prevent-page-scroll-under-modal-dialog (Modal and Drawer, M8-T07).
+  test('a modal dialog and its backdrop contain overscroll', () => {
+    expect(css).toMatch(/dialog:modal \{\s*overscroll-behavior: contain;/)
+    expect(css).toMatch(/dialog::backdrop \{[^}]*overflow: hidden;[^}]*overscroll-behavior: contain;/)
   })
 
   test('dark mode is class based and motion is reduced on request', () => {

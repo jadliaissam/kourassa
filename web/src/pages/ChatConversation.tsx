@@ -805,8 +805,10 @@ function Composer({
     setPickError(null)
   }
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    // Enter sends; Shift+Enter (and Enter while composing Arabic or accents) is a new line.
-    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+    // Enter sends; Shift+Enter is a new line. Enter that confirms an IME composition
+    // (isComposing, or keyCode 229 where Safari ends the composition first) does neither.
+    if (e.key === 'Enter' && !e.shiftKey) {
+      if (e.nativeEvent.isComposing || e.keyCode === 229) return
       e.preventDefault()
       submit()
     }

@@ -1,4 +1,4 @@
-import { useEffect, useState, type MouseEvent, type ReactNode } from 'react'
+import { useEffect, useId, useState, type MouseEvent, type ReactNode } from 'react'
 import { Button } from '../ui/Button'
 import { cn } from '../ui/cn'
 import { Drawer } from '../ui/Drawer'
@@ -19,7 +19,8 @@ interface AppShellProps {
    * data-testid of the root. Sidebar variant: `-sidebar`, `-sidebar-toggle`,
    * `-sidebar-nav`, `-sidebar-nav-item-${id}`, `-topbar`, `-topbar-start`, `-topbar-actions`,
    * `-menu`, `-drawer` (+ `-drawer-nav-item-${id}`), `-main`. Tabbar variant:
-   * `-tabbar`, `-tabbar-item-${id}`, `-main`.
+   * `-tabbar`, `-tabbar-item-${id}`, `-main`. Both start with `-skip`, the
+   * link to the main content (the first focusable element).
    */
   testId: string
   /**
@@ -40,8 +41,8 @@ interface AppShellProps {
   activeId: string
   /** Called on a plain click of a nav link; when set, the browser navigation is prevented (SPA routing). */
   onNavigate?: (item: NavItem) => void
-  /** Accessible names; `collapse` / `expand` name the sidebar toggle. */
-  labels: { nav: string; menu: string; close: string; collapse?: string; expand?: string }
+  /** Accessible names; `collapse` / `expand` name the sidebar toggle; `skip` is the skip link's text. */
+  labels: { nav: string; menu: string; close: string; skip: string; collapse?: string; expand?: string }
   /**
    * Bottom of the sidebar (expanded only) and of the phone drawer. Both can be
    * in the DOM at once (the sidebar is only hidden on phones), so pass a
@@ -86,6 +87,30 @@ function readCollapsed(): boolean {
 
 function isPlainClick(e: MouseEvent) {
   return e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey
+}
+
+/**
+ * The first focusable element of a shell (WCAG 2.4.1): hidden until focused,
+ * it moves the focus to <main> (focused by script, so the router never sees a
+ * hash change).
+ */
+function SkipLink({ testId, mainId, label }: { testId: string; mainId: string; label: string }) {
+  return (
+    <a
+      data-testid={testId}
+      href={`#${mainId}`}
+      onClick={(e) => {
+        const main = document.getElementById(mainId)
+        if (!main) return
+        e.preventDefault()
+        main.focus()
+        main.scrollIntoView?.({ block: 'start' })
+      }}
+      className="sr-only rounded-lg bg-surface px-4 py-2 text-sm font-medium text-accent shadow-lg focus:not-sr-only focus:fixed focus:start-2 focus:top-2 focus:z-50"
+    >
+      {label}
+    </a>
+  )
 }
 
 interface NavLinksProps {
@@ -175,6 +200,8 @@ export function AppShell({
 }: AppShellProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   const [collapsed, setCollapsed] = useState(readCollapsed)
+  const mainId = `${useId()}-main`
+  const skip = <SkipLink testId={`${testId}-skip`} mainId={mainId} label={labels.skip} />
   const save = (next: boolean) => {
     try {
       localStorage.setItem(SIDEBAR_KEY, next ? 'collapsed' : 'expanded')
@@ -238,7 +265,13 @@ export function AppShell({
   if (variant === 'tabbar') {
     return (
       <div data-testid={testId} className="min-h-dvh bg-canvas text-fg">
-        <main data-testid={`${testId}-main`} className="w-full animate-step-in p-4 pb-28 motion-reduce:animate-none sm:px-6">
+        {skip}
+        <main
+          data-testid={`${testId}-main`}
+          id={mainId}
+          tabIndex={-1}
+          className="w-full animate-step-in p-4 pb-28 outline-hidden motion-reduce:animate-none sm:px-6"
+        >
           {children}
         </main>
         {bottomBar}
@@ -249,6 +282,7 @@ export function AppShell({
   const toggleLabel = collapsed ? (labels.expand ?? labels.menu) : (labels.collapse ?? labels.close)
   return (
     <div data-testid={testId} data-sidebar={collapsed ? 'collapsed' : 'expanded'} className="min-h-dvh bg-canvas text-fg lg:flex">
+      {skip}
       <aside
         data-testid={`${testId}-sidebar`}
         onPointerEnter={() => setHovered(true)}
@@ -329,7 +363,9 @@ export function AppShell({
         {/* Owner rule (Round 81): pages use the full width, no centred column. */}
         <main
           data-testid={`${testId}-main`}
-          className={cn('w-full flex-1 animate-step-in p-4 motion-reduce:animate-none lg:px-8 lg:py-6', phoneTabbar && 'pb-28 lg:pb-6')}
+          id={mainId}
+          tabIndex={-1}
+          className={cn('w-full flex-1 animate-step-in p-4 outline-hidden motion-reduce:animate-none lg:px-8 lg:py-6', phoneTabbar && 'pb-28 lg:pb-6')}
         >
           {children}
         </main>

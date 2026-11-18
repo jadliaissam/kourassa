@@ -32,6 +32,16 @@ test('the header switches language and theme and opens the account menu', async 
   // Theme: a menu of three choices, the current one checked.
   const theme = screen.getByTestId('admin-shell-topbar-theme')
   expect(theme).toHaveAttribute('aria-expanded', 'false')
+  // Opened with a pointer (detail 1), the focus stays on the button; ArrowDown enters the list (M8-T07).
+  theme.focus()
+  fireEvent.click(theme, { detail: 1 })
+  expect(screen.getByTestId('admin-shell-topbar-theme-menu')).toBeInTheDocument()
+  expect(theme).toHaveFocus()
+  fireEvent.keyDown(theme, { key: 'ArrowDown' })
+  expect(screen.getByTestId('admin-shell-topbar-theme-light')).toHaveFocus()
+  fireEvent.keyDown(screen.getByTestId('admin-shell-topbar-theme-menu'), { key: 'Escape' })
+  expect(theme).toHaveFocus()
+  // From the keyboard (Enter or Space: a click without a pointer, detail 0), the first item takes the focus.
   fireEvent.click(theme)
   expect(screen.getByTestId('admin-shell-topbar-theme-system')).toHaveAttribute('aria-checked', 'true')
   expect(screen.getByTestId('admin-shell-topbar-theme-light')).toHaveFocus()

@@ -23,7 +23,7 @@ interface ModalProps {
 /** A modal dialog on the native <dialog> element (focus trap and Esc come from the browser). */
 export function Modal({ testId, open, onClose, title, closeLabel, children, footer, busy = false, initialFocus }: ModalProps) {
   const titleId = useId()
-  const { ref, onBackdropClick, onBackdropMouseDown } = useDialog(open, busy ? () => {} : onClose)
+  const { ref, onBackdropClick, onBackdropMouseDown } = useDialog(open, onClose, busy)
   // After useDialog's showModal() (effects run in order): showModal() focuses the first focusable itself.
   useEffect(() => {
     if (open) initialFocus?.current?.focus()
@@ -35,7 +35,7 @@ export function Modal({ testId, open, onClose, title, closeLabel, children, foot
       aria-labelledby={titleId}
       onMouseDown={onBackdropMouseDown}
       onClick={onBackdropClick}
-      // Esc while busy: the dialog stays open.
+      // Esc while busy: the dialog stays open (a second Esc that closes it anyway is undone by useDialog).
       onCancel={(e) => {
         if (busy) e.preventDefault()
       }}

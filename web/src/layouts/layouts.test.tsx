@@ -9,7 +9,7 @@ const NAV: NavItem[] = [
   { id: 'grades', label: 'Grades', href: '#grades', icon: 'grades' },
   { id: 'me', label: 'Me', href: '#me', icon: 'me' },
 ]
-const LABELS = { nav: 'Main', menu: 'Menu', close: 'Close' }
+const LABELS = { nav: 'Main', menu: 'Menu', close: 'Close', skip: 'Skip to content' }
 
 test('auth layout renders title, body and footer', () => {
   const { container } = render(
@@ -270,4 +270,24 @@ test('an expanded sidebar folds back by itself once the pointer has left it (own
   } finally {
     vi.useRealTimers()
   }
+})
+
+// WCAG 2.4.1 (accessibility/accessibility): the skip link is the shell's first
+// focusable element and moves the focus to <main>.
+test.each(['sidebar', 'tabbar'] as const)('the %s shell starts with a skip link to the main content', (variant) => {
+  const { container } = render(
+    <AppShell testId="skip" variant={variant} brand="Kourassa" nav={NAV} activeId="classes" labels={LABELS}>
+      <p data-testid="skip-content">Page</p>
+    </AppShell>,
+  )
+  const link = screen.getByTestId('skip-skip')
+  const focusable = container.querySelectorAll('a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])')
+  expect(focusable[0]).toBe(link)
+  expect(link).toHaveTextContent('Skip to content')
+  const main = screen.getByTestId('skip-main')
+  expect(link).toHaveAttribute('href', `#${main.id}`)
+  fireEvent.click(link)
+  expect(main).toHaveFocus()
+  expectNoDuplicateTestIds(container)
+  expectEveryElementHasTestId(container)
 })

@@ -62,7 +62,7 @@ export function Select({
         ))}
       </select>
       {error ? (
-        <p data-testid={`${testId}-error`} id={`${id}-error`} role="alert" className="animate-step-in text-sm text-danger-fg motion-reduce:animate-none">
+        <p data-testid={`${testId}-error`} id={`${id}-error`} className="animate-step-in text-sm text-danger-fg motion-reduce:animate-none">
           {error}
         </p>
       ) : hint ? (

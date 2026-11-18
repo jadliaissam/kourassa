@@ -6,7 +6,7 @@ import { ToastProvider } from '../ui/ToastProvider'
 export function AppToasts({ children }: { children: ReactNode }) {
   const { t } = useI18n()
   return (
-    <ToastProvider testId="toasts" dismissLabel={t('toast.dismiss')}>
+    <ToastProvider testId="toasts" dismissLabel={t('toast.dismiss')} regionLabel={t('toast.region')}>
       {children}
     </ToastProvider>
   )

@@ -27,7 +27,8 @@ test('input error replaces the hint and marks the field invalid', () => {
   const input = screen.getByTestId('login-password')
   expect(input).toHaveAttribute('aria-invalid', 'true')
   expect(input).toHaveAccessibleDescription('Too short')
-  expect(screen.getByTestId('login-password-error')).toHaveAttribute('role', 'alert')
+  // Not a live region (accessibility/accessible-error-announcement): focus on the field reads it.
+  expect(screen.getByTestId('login-password-error')).not.toHaveAttribute('role')
   expect(screen.queryByTestId('login-password-hint')).not.toBeInTheDocument()
   expectEveryElementHasTestId(container)
 })

@@ -20,17 +20,23 @@ interface TabsProps {
   onChange: (id: string) => void
   /** Accessible name of the tab list. */
   label: string
+  /**
+   * `automatic` (default): the arrows select the tab they reach. `manual`: the
+   * arrows only move the focus, Enter or Space selects; for tabs whose change
+   * navigates (a router search param), so arrowing past a tab does not load it.
+   */
+  activation?: 'automatic' | 'manual'
 }
 
 /** Controlled tabs with roving focus; the arrow keys follow the reading direction (mirrored in RTL). */
-export function Tabs({ testId, tabs, value, onChange, label }: TabsProps) {
+export function Tabs({ testId, tabs, value, onChange, label, activation = 'automatic' }: TabsProps) {
   const base = useId()
   const refs = useRef(new Map<string, HTMLButtonElement>())
 
   const move = (to: number) => {
     const next = tabs[(to + tabs.length) % tabs.length]
     if (!next) return
-    onChange(next.id)
+    if (activation === 'automatic') onChange(next.id)
     refs.current.get(next.id)?.focus()
   }
 
@@ -57,6 +63,8 @@ export function Tabs({ testId, tabs, value, onChange, label }: TabsProps) {
       >
         {tabs.map((t, i) => {
           const selected = t.id === value
+          // Only a mounted panel is pointed at.
+          const mounted = t.content !== undefined && (selected || !!t.keepMounted)
           return (
             <button
               key={t.id}
@@ -71,7 +79,7 @@ export function Tabs({ testId, tabs, value, onChange, label }: TabsProps) {
               aria-selected={selected}
               // With a badge, the tab's name says it in words ("Discussion 3 messages non lus").
               aria-label={t.badge ? `${t.label} ${t.badge.label}` : undefined}
-              aria-controls={`${base}-panel-${t.id}`}
+              aria-controls={mounted ? `${base}-panel-${t.id}` : undefined}
               tabIndex={selected ? 0 : -1}
               onClick={() => onChange(t.id)}
               onKeyDown={(e) => onKeyDown(e, i)}

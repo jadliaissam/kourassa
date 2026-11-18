@@ -298,6 +298,8 @@ function CourseDetail({ course }: { course: Course }) {
       <PageHeader testId="course-header" title={course.title} />
       <Tabs
         testId="course-tabs"
+        // Its change navigates: Enter or Space selects, the arrows only move the focus.
+        activation="manual"
         label={t('course.tabs')}
         value={search.tab ?? 'content'}
         onChange={(id) =>

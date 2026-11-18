@@ -8,7 +8,7 @@ import { Input } from '../ui/Input'
 import { ThemeToggle } from '../ui/ThemeToggle'
 
 const THEME_LABELS = { group: 'Theme', light: 'Light', dark: 'Dark', system: 'System' }
-const SHELL_LABELS = { nav: 'Main', menu: 'Menu', close: 'Close' }
+const SHELL_LABELS = { nav: 'Main', menu: 'Menu', close: 'Close', skip: 'Skip to content' }
 
 const PROFESSOR_NAV: NavItem[] = [
   { id: 'classes', label: 'Classes', href: '/dev/shell', icon: 'classes' },

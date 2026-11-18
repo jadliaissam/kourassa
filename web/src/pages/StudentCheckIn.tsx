@@ -22,6 +22,8 @@ import {
   type MySession,
 } from '../auth/student-attendance-api'
 import { useDialog } from '../ui/useDialog'
+import { useFieldErrors } from '../ui/useFieldErrors'
+import type { MessageKey } from '../i18n/messages'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
 import { AuthLayout } from '../layouts/AuthLayout'
@@ -379,6 +381,9 @@ function SessionCard({ session: s, onDone }: { session: MySession; onDone: (r: C
 }
 
 /** The scanner (on demand: it asks for the camera) and the typed code, for one session. */
+const CODE_FIELDS = ['code'] as const
+const checkCode = (_: 'code', value: string): MessageKey | undefined => (CODE_PATTERN.test(normalizeCode(value)) ? undefined : 'checkIn.error.codeFormat')
+
 function CheckInPanel({ testId, sessionId, onCancel, onDone }: { testId: string; sessionId: string; onCancel: () => void; onDone: (r: CheckIn) => void }) {
   const { t } = useI18n()
   const socket = useSocket()
@@ -403,10 +408,12 @@ function CheckInPanel({ testId, sessionId, onCancel, onDone }: { testId: string;
     run.mutate({ session, credential }, { onSettled: () => (busy.current = false) })
   }
   const code = normalizeCode(value)
-  const valid = CODE_PATTERN.test(code)
-  const onCode = (e: FormEvent) => {
+  // Checked when the field is left and on submit; the button stays enabled.
+  const fields = useFieldErrors(value, CODE_FIELDS, checkCode)
+  const codeError = fields.error('code')
+  const onCode = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault()
-    if (valid) submit(sessionId, { code })
+    if (fields.submit(e.currentTarget)) submit(sessionId, { code })
   }
   const onScan = (text: string) => {
     const link = parseCheckInUrl(text)
@@ -458,6 +465,7 @@ function CheckInPanel({ testId, sessionId, onCancel, onDone }: { testId: string;
           testId={`${testId}-code`}
           label={t('checkIn.codeLabel')}
           hint={t('checkIn.codeHint')}
+          error={codeError && t(codeError)}
           autoComplete="off"
           autoCapitalize="characters"
           spellCheck={false}
@@ -466,7 +474,11 @@ function CheckInPanel({ testId, sessionId, onCancel, onDone }: { testId: string;
           dir="ltr"
           className="font-mono tracking-[0.3em] uppercase"
           value={value}
-          onChange={(e) => setValue(e.target.value)}
+          onChange={(e) => {
+            setValue(e.target.value)
+            fields.input(e.target.value)
+          }}
+          onBlur={() => fields.blur('code', value.trim().length > 0)}
         />
         {run.isError && (
           <CheckInFailure
@@ -479,7 +491,7 @@ function CheckInPanel({ testId, sessionId, onCancel, onDone }: { testId: string;
           <Button testId={`${testId}-cancel`} variant="ghost" onClick={onCancel}>
             {t('common.cancel')}
           </Button>
-          <Button testId={`${testId}-submit`} type="submit" disabled={!valid} loading={run.isPending}>
+          <Button testId={`${testId}-submit`} type="submit" loading={run.isPending}>
             {t('checkIn.submit')}
           </Button>
         </div>
