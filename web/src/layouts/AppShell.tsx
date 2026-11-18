@@ -10,6 +10,8 @@ export interface NavItem {
   label: string
   href: string
   icon?: IconName
+  /** A count on the entry (`-item-${id}-badge`): `text` shown ("99+"), `label` in the link's accessible name instead (M8-T05b). */
+  badge?: { text: string; label: string }
 }
 
 interface AppShellProps {
@@ -109,6 +111,8 @@ function NavLinks({ testId, nav, activeId, label, onNavigate, layout, collapsed 
             data-testid={`${testId}-item-${item.id}`}
             href={item.href}
             aria-current={active ? 'page' : undefined}
+            // With a badge, the link's name says it in words ("Classes 3 messages non lus").
+            aria-label={item.badge ? `${item.label} ${item.badge.label}` : undefined}
             onClick={(e) => {
               if (onNavigate && isPlainClick(e)) {
                 e.preventDefault()
@@ -136,6 +140,18 @@ function NavLinks({ testId, nav, activeId, label, onNavigate, layout, collapsed 
             >
               {item.label}
             </span>
+            {item.badge && (
+              <span
+                data-testid={`${testId}-item-${item.id}-badge`}
+                aria-hidden="true"
+                className={cn(
+                  'flex h-4 min-w-4 animate-pop-in items-center justify-center rounded-full bg-danger px-1 text-[0.625rem] leading-none font-semibold text-brand-fg tabular-nums motion-reduce:animate-none',
+                  layout === 'tabs' ? 'absolute top-1.5 start-1/2 ms-1.5' : collapsed ? 'absolute -top-0.5 -end-0.5' : 'ms-auto',
+                )}
+              >
+                {item.badge.text}
+              </span>
+            )}
           </a>
         )
       })}

@@ -2,6 +2,7 @@
 // route guards (beforeLoad) and the screens. `null` means anonymous.
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api, isApiError, isUnauthenticated } from '../api/client'
+import { clearTyping } from '../app/chat-live'
 
 export type AccountKind = 'platform_admin' | 'professor' | 'student'
 
@@ -89,6 +90,8 @@ export function switchIdentity(queryClient: QueryClient, account: Account | null
   // Exactly ['me']: ['me', 'orgs'], ['me', 'sessions']… belong to the old identity.
   queryClient.removeQueries({ predicate: (q) => !(q.queryKey.length === 1 && q.queryKey[0] === meQuery.queryKey[0]) })
   queryClient.setQueryData(meQuery.queryKey, account)
+  // Who was typing, as the previous identity saw it (the chat's read marks follow the account: app/chat-api.ts readMarker).
+  clearTyping()
 }
 
 /** Landing page per role. Students get their workspace in M1. */

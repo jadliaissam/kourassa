@@ -14,6 +14,9 @@
 // after a confirmation, mute or unmute its author in the class channel),
 // the student's "Signaler" (an optional reason, 300 characters), and the
 // jump to a reported message (older pages read until it is held).
+// Unread, typing (M8-T05b): the read mark while the newest message is in
+// view and the tab visible (never under impersonation), the composer's
+// typing frames and the "… est en train d'écrire" line.
 // Data and live updates: app/chat-api.ts. Spec: docs/specs/chat.md.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ChangeEvent, type FormEvent, type KeyboardEvent, type UIEvent } from 'react'
@@ -40,6 +43,7 @@ import {
   reasonLength,
   reportChatMessage,
   sendChatMessage,
+  sendTyping,
   splitLinks,
   type ChatFile,
   type ChatMessage,
@@ -48,7 +52,10 @@ import {
   type FileRefusal,
   type PendingMessage,
 } from '../app/chat-api'
+import { TypingLine } from '../app/ChatLive'
+import { useDocumentVisible, useOnScreen, useReadMark } from '../app/chat-hooks'
 import { initials } from '../app/initials'
+import { meQuery } from '../auth/session'
 import { formatBytes } from '../i18n/format'
 import { useI18n } from '../i18n/i18n-context'
 import { WithTimeZone } from '../i18n/WithTimeZone'
@@ -92,6 +99,8 @@ interface Props {
   onFocusMissing?: (why: 'absent' | 'gave_up') => void
   /** One's own messages may be deleted (default: canSend); a muted student still deletes hers (M8-T04b). */
   canDeleteOwn?: boolean
+  /** A DM (M8-T05b): its typing line is a polite live region (the class channel's is not, too noisy). */
+  dm?: boolean
 }
 
 /** The owner's mute of a message's author: null when the author cannot be muted (not an active student). */
@@ -125,6 +134,7 @@ function Conversation({
   focus = null,
   onFocusMissing,
   canDeleteOwn = canSend,
+  dm = false,
   tz,
 }: Props & { tz: string | null }) {
   const { t } = useI18n()
@@ -214,6 +224,15 @@ function Conversation({
     }
   }
   const unseen = !atBottom && lastKey !== ':0' && lastKey !== seenKey
+
+  // The read mark (M8-T05b): the newest stored message in view (the list at
+  // its bottom and on screen), the page visible; never under impersonation.
+  const visible = useDocumentVisible()
+  const onScreen = useOnScreen(listRef)
+  useReadMark(channelId, lastStored, ready && visible && onScreen && atBottom)
+  // Typing frames from a composer that may send (canSend: on, not read only, not muted here, not an impersonation).
+  const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
+  const onTyping = canSend && !impersonating ? () => sendTyping(socket, channelId) : undefined
 
   // The jump to a message (a report's "Voir le message"): older pages are
   // read until it is held, then it is scrolled to, focused and highlighted.
@@ -350,9 +369,16 @@ function Conversation({
           </div>
         )}
       </div>
+      <TypingLine testId={`${testId}-typing`} channelId={channelId} live={dm} />
       {canSend ? (
         // Drawn while the rows load (disabled), so its place is kept.
-        <Composer testId={`${testId}-composer`} disabled={!ready} upload={upload} onSend={(body, file) => void send(newClientId(), body, file)} />
+        <Composer
+          testId={`${testId}-composer`}
+          disabled={!ready}
+          upload={upload}
+          onSend={(body, file) => void send(newClientId(), body, file)}
+          onTyping={onTyping}
+        />
       ) : (
         notice && (
           <p data-testid={`${testId}-notice`} role="status" className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-fg-muted">
@@ -746,7 +772,20 @@ function PendingRow({
   )
 }
 
-function Composer({ testId, disabled, upload, onSend }: { testId: string; disabled: boolean; upload: ChatUpload | null; onSend: (body: string, file?: File) => void }) {
+function Composer({
+  testId,
+  disabled,
+  upload,
+  onSend,
+  onTyping,
+}: {
+  testId: string
+  disabled: boolean
+  upload: ChatUpload | null
+  onSend: (body: string, file?: File) => void
+  /** The user typed (M8-T05b): the caller throttles the frames. */
+  onTyping?: () => void
+}) {
   const { t } = useI18n()
   const fmt = useFormat()
   const [text, setText] = useState('')
@@ -839,7 +878,11 @@ function Composer({ testId, disabled, upload, onSend }: { testId: string; disabl
           value={text}
           disabled={disabled}
           placeholder={t('chat.placeholder')}
-          onChange={(e) => setText(e.target.value)}
+          onChange={(e) => {
+            setText(e.target.value)
+            // Typing, not clearing the text.
+            if (e.target.value.trim() !== '') onTyping?.()
+          }}
           onKeyDown={onKeyDown}
           className={cn(
             'max-h-40 min-h-11 w-full resize-none rounded-lg border bg-surface px-3 py-2 text-sm text-fg shadow-xs transition-[border-color,box-shadow] duration-150 ease-out field-sizing-content placeholder:text-fg-muted focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none',

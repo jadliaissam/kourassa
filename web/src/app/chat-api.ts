@@ -9,6 +9,9 @@
 // cancel), its id kept by a failed send for the retry. Moderation
 // (M8-T04b): the owner's delete of any message, mute and unmute, the
 // student's report, the owner's reports list and the jump to a message.
+// Unread, typing, presence (M8-T05b): the counts (the lists' `unread` and the
+// navigation's totals) refetched on the events, coalesced; the read mark;
+// the typing frames; the presence query.
 import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api, ApiError, isApiError } from '../api/client'
 import { uploadFile } from '../api/files'
@@ -17,7 +20,9 @@ import type { MessageKey } from '../i18n/messages'
 import type { TranslateFn } from '../i18n/translate'
 import { events } from '../realtime/registry'
 import { isSocketError, type SocketClient } from '../realtime/socket'
+import { meQuery } from '../auth/session'
 import { classKeys } from '../workspace/classes-api'
+import { Debouncer, isReading, noteTyping, ReadMarker, TypingThrottle } from './chat-live'
 
 export interface ChatSender {
   id: string
@@ -55,6 +60,8 @@ export interface ChatChannel {
   can_send: boolean
   /** A DM's student member (M8-T02a). */
   member_id?: string
+  /** Others' live messages above the caller's read mark, up to 100 (M8-T05a). */
+  unread?: number
 }
 
 export type ChatReadOnly = '' | 'class_archived' | 'org_archived' | 'owner_inactive'
@@ -252,6 +259,8 @@ export interface DmSummary {
   name: string
   last_message_id: string
   last_message_at: string
+  /** The student's messages above the owner's read mark, up to 100 (M8-T05a). */
+  unread?: number
 }
 
 /** The owner's DM list as the page holds it: newest last message first, older pages on demand. */
@@ -745,6 +754,160 @@ function dmEvent(qc: QueryClient, topic: string, channelId: string) {
   })
 }
 
+// Unread, typing, presence (M8-T05b; server: docs/specs/chat.md "Unread,
+// typing, presence (M8-T05a)").
+
+/** The navigation's totals: per class (absent: 0), and the sum; each capped at 100. */
+export interface ChatUnread {
+  classes: { class_id: string; unread: number }[]
+  total: number
+}
+
+export const chatUnreadKey = ['chat', 'unread'] as const
+
+/** The totals of the active org (the server counts the caller's classes there): one entry per org, so a switch never shows the other org's. */
+export const chatUnreadQuery = (orgId: string | null | undefined) =>
+  queryOptions({
+    queryKey: [...chatUnreadKey, orgId ?? ''] as const,
+    queryFn: async ({ signal }) => api.get<ChatUnread>('/app/chat/unread', { signal }),
+  })
+
+/** A class's total in the navigation's answer. */
+export const classUnread = (data: ChatUnread | undefined, classId: string) => data?.classes.find((c) => c.class_id === classId)?.unread ?? 0
+
+const isMyClassChat = (k: readonly unknown[]) => k.length === 4 && k[0] === 'me' && k[1] === 'classes' && k[3] === 'chat'
+
+/** The lists on screen that carry `unread`: the class lists (both sides) and the owner's DM lists. Only those on screen refetch. */
+function refetchChatLists(qc: QueryClient) {
+  void qc.invalidateQueries({ queryKey: ['classes', 'chat'] })
+  void qc.invalidateQueries({ queryKey: ['classes', 'chat-dms'] })
+  void qc.invalidateQueries({ predicate: (q) => isMyClassChat(q.queryKey) })
+}
+
+/** Every count the screens show, now: the navigation's totals and the lists (a reconnect). */
+export function refetchChatCounts(qc: QueryClient) {
+  totalsDebouncer(qc).flush()
+  void qc.invalidateQueries({ queryKey: chatUnreadKey })
+  refetchChatLists(qc)
+}
+
+/** How long the lists on screen wait for more events before they are read again (a burst of messages is one refetch). */
+export const COUNTS_COALESCE_MS = 300
+/** The navigation's totals (on every page): read again 1 s after the last event, at the latest 3 s after the first of a burst. */
+export const TOTALS_DEBOUNCE_MS = 1000
+export const TOTALS_MAX_WAIT_MS = 3000
+const countTimers = new WeakMap<QueryClient, ReturnType<typeof setTimeout>>()
+const totals = new WeakMap<QueryClient, Debouncer>()
+
+function totalsDebouncer(qc: QueryClient): Debouncer {
+  let d = totals.get(qc)
+  if (!d) {
+    d = new Debouncer(() => void qc.invalidateQueries({ queryKey: chatUnreadKey }), TOTALS_DEBOUNCE_MS, TOTALS_MAX_WAIT_MS)
+    totals.set(qc, d)
+  }
+  return d
+}
+
+/**
+ * The counts are read again from the server (never by local arithmetic):
+ * the lists on screen once for the events of the next COUNTS_COALESCE_MS,
+ * the navigation's totals with a trailing debounce (TOTALS_DEBOUNCE_MS,
+ * at most TOTALS_MAX_WAIT_MS after the first event).
+ */
+export function scheduleChatCounts(qc: QueryClient) {
+  totalsDebouncer(qc).call()
+  if (countTimers.has(qc)) return
+  countTimers.set(
+    qc,
+    setTimeout(() => {
+      countTimers.delete(qc)
+      refetchChatLists(qc)
+    }, COUNTS_COALESCE_MS),
+  )
+}
+
+/** The badge of a channel this tab just marked read: 0 at once in the lists that hold it (the refetch confirms). */
+function clearChannelBadge(qc: QueryClient, channelId: string) {
+  const patchChat = (old: ClassChat | undefined) =>
+    old && old.channels.some((c) => c.id === channelId && c.unread)
+      ? { ...old, channels: old.channels.map((c) => (c.id === channelId ? { ...c, unread: 0 } : c)) }
+      : old
+  qc.setQueriesData<ClassChat>({ queryKey: ['classes', 'chat'] }, patchChat)
+  qc.setQueriesData<ClassChat>({ predicate: (q) => isMyClassChat(q.queryKey) }, patchChat)
+  qc.setQueriesData<DmList>({ queryKey: ['classes', 'chat-dms'] }, (old) =>
+    old && old.dms.some((d) => d.channel_id === channelId && d.unread)
+      ? { ...old, dms: old.dms.map((d) => (d.channel_id === channelId ? { ...d, unread: 0 } : d)) }
+      : old,
+  )
+}
+
+/** `PUT /app/chat/channels/{id}/read`: monotonic on the server; never sent under impersonation (the caller checks). */
+export async function markChannelRead(qc: QueryClient, channelId: string, lastReadId: string): Promise<void> {
+  await api.put(`/app/chat/channels/${enc(channelId)}/read`, { last_read_id: lastReadId })
+  clearChannelBadge(qc, channelId)
+  scheduleChatCounts(qc)
+}
+
+const markers = new WeakMap<QueryClient, { account: string; marker: ReadMarker }>()
+
+/**
+ * The tab's read marks: one sender per query client and account (forward
+ * only across every conversation of the tab). Another account signed in
+ * here (login, logout, impersonation) gets a new one: the old one's waiting
+ * marks are dropped, and a mark that fires after a switch is not sent.
+ */
+export function readMarker(qc: QueryClient): ReadMarker {
+  const account = qc.getQueryData(meQuery.queryKey)?.id ?? ''
+  const cur = markers.get(qc)
+  if (cur?.account === account) return cur.marker
+  cur?.marker.cancelAll()
+  const marker = new ReadMarker((channelId, id) => {
+    if ((qc.getQueryData(meQuery.queryKey)?.id ?? '') !== account) return Promise.reject(new Error('account changed'))
+    return markChannelRead(qc, channelId, id)
+  })
+  markers.set(qc, { account, marker })
+  return marker
+}
+
+const typingThrottles = new WeakMap<SocketClient, TypingThrottle>()
+
+/**
+ * The composer's typing frame (`chat.typing {channel_id}`): at most one per
+ * 3 s per channel, only while the socket is online (a frame is never queued
+ * for a reconnect: it would be stale), its answer ignored. The caller sends
+ * only from a composer that may send (not muted there, not read only, not
+ * an impersonation).
+ */
+export function sendTyping(socket: SocketClient, channelId: string) {
+  if (socket.getState().status !== 'online') return
+  let th = typingThrottles.get(socket)
+  if (!th) {
+    th = new TypingThrottle()
+    typingThrottles.set(socket, th)
+  }
+  if (!th.take(channelId)) return
+  socket.send('chat.typing', { channel_id: channelId }, { timeoutMs: 5000 }).catch(() => undefined)
+}
+
+/** `GET /app/classes/{id}/chat/presence`: the owner's online students, a student's professor. Never stored on the server. */
+export interface ChatPresence {
+  online_member_ids?: string[]
+  professor_online?: boolean
+}
+
+/** Asked again every minute while the tab is visible (TanStack pauses the interval in a hidden tab) and on the tab's return. */
+export const PRESENCE_EVERY_MS = 60_000
+
+export const chatPresenceQuery = (classId: string) =>
+  queryOptions({
+    queryKey: ['chat', 'presence', classId] as const,
+    queryFn: async ({ signal }) => api.get<ChatPresence>(`/app/classes/${enc(classId)}/chat/presence`, { signal }),
+    staleTime: 30_000,
+    refetchInterval: PRESENCE_EVERY_MS,
+    refetchIntervalInBackground: false,
+    retry: false,
+  })
+
 function dropStored(qc: QueryClient, channelId: string) {
   const key = chatMessagesKey(channelId)
   const log = qc.getQueryData<ChannelLog>(key)
@@ -764,6 +927,8 @@ const off = [
     dmEvent(qc, event.topic, c.channel)
     if (observed(qc, c.channel)) void catchUp(qc, c.channel)
     else void qc.invalidateQueries({ queryKey: chatMessagesKey(c.channel), refetchType: 'none' })
+    // The counts (M8-T05b), unless the channel is being read here: its mark follows, and its chat.read refetches them.
+    if (!isReading(c.channel)) scheduleChatCounts(qc)
   }),
   events.on('chat.deleted', (event, qc) => {
     const c = channelOf(event.data)
@@ -774,6 +939,8 @@ const off = [
     else dropStored(qc, c.channel)
     // A reported message deleted (by its author, or in another tab): the owner's reports lists show the tombstone.
     void qc.invalidateQueries({ queryKey: ['classes', 'chat-reports'] })
+    // A tombstone never counts (M8-T05a): an unread one leaves the badges.
+    scheduleChatCounts(qc)
   }),
   events.on('chat.settings', (event, qc) => {
     const classId = (event.data as { class?: unknown } | undefined)?.class
@@ -782,6 +949,18 @@ const off = [
     void qc.invalidateQueries({ queryKey: myClassChatKey(classId) })
     void qc.invalidateQueries({ queryKey: classKeys.detail(classId) })
     void qc.invalidateQueries({ queryKey: dmListKey(classId) })
+    void qc.invalidateQueries({ queryKey: chatUnreadKey })
+  }),
+  // The reader's mark moved (M8-T05a; her own user: topic, this tab's or another's): the counts are read again.
+  events.on('chat.read', (event, qc) => {
+    if (!channelOf(event.data)) return
+    scheduleChatCounts(qc)
+  }),
+  // Ephemeral: who is typing where (shown 5 s; the screen ignores the viewer's own account).
+  events.on('chat.typing', (event) => {
+    const d = event.data as { channel?: unknown; account_id?: unknown; name?: unknown } | undefined
+    if (typeof d?.channel !== 'string' || typeof d.account_id !== 'string') return
+    noteTyping(d.channel, d.account_id, typeof d.name === 'string' ? d.name : '')
   }),
   // A mute or an unmute, on the member's own user: topic (M8-T04a): her list says `muted` and `can_send`.
   events.on('chat.mute', (event, qc) => {

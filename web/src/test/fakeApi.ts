@@ -65,6 +65,8 @@ export function fakeApi({ account = null, routes = {} }: { account?: Account | n
     'GET /app/years': () => json(200, { years: [] }),
     // The bell (M7-T01b), in every signed-in header but the admin's: nothing unread.
     'GET /app/notifications/unread-count': () => json(200, { unread: 0 }),
+    // The chat's navigation totals (M8-T05b): nothing unread.
+    'GET /app/chat/unread': () => json(200, { classes: [], total: 0 }),
     'GET /app/notifications': () => json(200, { notifications: [], next: '' }),
     // The email preferences on /account (M7-T01d2): none unless a test says so.
     'GET /app/notifications/prefs': () => json(200, { prefs: [] }),

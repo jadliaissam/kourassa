@@ -8,6 +8,8 @@ export interface TabItem {
   content?: ReactNode
   /** Keeps the panel mounted (hidden) while another tab shows: for a panel holding unsaved form text. */
   keepMounted?: boolean
+  /** A count beside the label (`${testId}-tab-${id}-badge`): `text` shown, `label` in the tab's accessible name instead. */
+  badge?: { text: string; label: string }
 }
 
 interface TabsProps {
@@ -67,6 +69,8 @@ export function Tabs({ testId, tabs, value, onChange, label }: TabsProps) {
               type="button"
               role="tab"
               aria-selected={selected}
+              // With a badge, the tab's name says it in words ("Discussion 3 messages non lus").
+              aria-label={t.badge ? `${t.label} ${t.badge.label}` : undefined}
               aria-controls={`${base}-panel-${t.id}`}
               tabIndex={selected ? 0 : -1}
               onClick={() => onChange(t.id)}
@@ -74,9 +78,19 @@ export function Tabs({ testId, tabs, value, onChange, label }: TabsProps) {
               className={cn(
                 '-mb-px shrink-0 border-b-2 px-4 py-2.5 text-sm font-medium transition-[color,border-color] duration-150 ease-out focus-visible:outline-offset-[-2px] motion-reduce:transition-none',
                 selected ? 'border-brand text-accent' : 'border-transparent text-fg-muted hover:text-fg',
+                t.badge && 'inline-flex items-center gap-1.5',
               )}
             >
               {t.label}
+              {t.badge && (
+                <span
+                  data-testid={`${testId}-tab-${t.id}-badge`}
+                  aria-hidden="true"
+                  className="inline-flex h-5 min-w-5 animate-pop-in items-center justify-center rounded-full bg-danger px-1.5 text-xs leading-none font-semibold text-brand-fg tabular-nums motion-reduce:animate-none"
+                >
+                  {t.badge.text}
+                </span>
+              )}
             </button>
           )
         })}

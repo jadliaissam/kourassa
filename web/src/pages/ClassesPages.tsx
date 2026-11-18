@@ -50,6 +50,8 @@ import { AssignmentsTab } from './ClassAssignments'
 import { QuizzesTab } from './ClassQuizzes'
 import { AnnouncementsTab } from './ClassAnnouncements'
 import { DiscussionTab } from './ClassChat'
+import { chatUnreadQuery, classUnread } from '../app/chat-api'
+import { unreadBadge } from '../app/chat-hooks'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { myOrgsQuery } from '../workspace/workspace-api'
 
@@ -287,6 +289,9 @@ export function ClassPage() {
   const reportsLink = search.chat === 'reports' ? navKey : null
   const navigate = useNavigate()
   const cls = useQuery(classQuery(classId))
+  // The class's unread messages on its "Discussion" tab (M8-T05b): the navigation's totals, read once for both.
+  const unread = useQuery(chatUnreadQuery(orgId))
+  const discussionBadge = unreadBadge(t, classUnread(unread.data, classId))
   return (
     <ProfessorShell orgId={orgId} active="classes">
       <BackLink testId="class-back" to="/workspace/$orgId" params={{ orgId }}>
@@ -325,6 +330,7 @@ export function ClassPage() {
             tabs={CLASS_TABS.map((id) => ({
               id,
               label: t(`class.tab.${id}`),
+              badge: id === 'discussion' ? discussionBadge : undefined,
               content:
                 id === 'overview' ? (
                   <Overview key={cls.data.id} cls={cls.data} />

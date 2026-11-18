@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
+import { useChatNavBadge } from '../app/chat-hooks'
 import { SignedInShell } from '../app/SignedInShell'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
@@ -14,11 +15,13 @@ export type WorkspaceSection = 'classes' | 'calendar' | 'courses' | 'rubrics'
 /** SignedInShell for professors: Classes · Calendar (M7-T05a) · Courses · Rubrics, and the org switcher when they belong to 2+ orgs. */
 export function ProfessorShell({ orgId, active, children }: { orgId: string; active: WorkspaceSection; children: ReactNode }) {
   const { t } = useI18n()
+  // The chat's unread messages over the professor's classes (M8-T05b).
+  const unread = useChatNavBadge()
   return (
     <SignedInShell
       testId="prof-shell"
       nav={[
-        { id: 'classes', label: t('nav.classes'), href: `/workspace/${orgId}`, icon: 'classes' },
+        { id: 'classes', label: t('nav.classes'), href: `/workspace/${orgId}`, icon: 'classes', badge: unread },
         { id: 'calendar', label: t('nav.calendar'), href: `/workspace/${orgId}/calendar`, icon: 'calendar' },
         { id: 'courses', label: t('nav.courses'), href: `/workspace/${orgId}/courses`, icon: 'grades' },
         { id: 'rubrics', label: t('nav.rubrics'), href: `/workspace/${orgId}/rubrics`, icon: 'rubric' },
