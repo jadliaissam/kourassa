@@ -76,3 +76,14 @@ test('absence.limit_reached: the member to name, the student page in the active 
   // A student never gets a professor link.
   expect(shownOf(n('absence.limit_reached', { member: 'm1' }), STUDENT).target).toBeNull()
 })
+
+test('chat.reported (M8-T04b): the professor’s class at its "Signalements"; no link for a student', () => {
+  const x = n('chat.reported', { channel: 'ch1', message: 'm1', report: 'r1' })
+  const prof: Account = { ...PROFESSOR, active_org_id: 'org-a' }
+  const shown = shownOf(x, prof)
+  expect(shown.icon).toBe('flag')
+  expect(translate('fr', shown.key, { class: 'L3 Info', item: '' })).toBe('Un message a été signalé dans la discussion de L3 Info')
+  expect(translate('ar', shown.key, { class: 'L3 Info', item: '' })).toBe('أُبلغ عن رسالة في نقاش L3 Info')
+  expect(shown.target).toEqual({ to: '/workspace/$orgId/classes/$classId', params: { orgId: 'org-a', classId: 'k1' }, search: { tab: 'discussion', chat: 'reports' } })
+  expect(shownOf(x, STUDENT).target).toBeNull()
+})

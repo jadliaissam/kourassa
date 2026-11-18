@@ -280,7 +280,10 @@ function CreateClassModal({ orgId, open, onClose }: { orgId: string; open: boole
 export function ClassPage() {
   const { t } = useI18n()
   const { orgId, classId } = detailRoute.useParams()
-  const tab: ClassTab = detailRoute.useSearch().tab ?? 'overview'
+  const search = detailRoute.useSearch()
+  const tab: ClassTab = search.tab ?? 'overview'
+  // The bell's link to a report (M8-T04b): the Discussion tab's "Signalements".
+  const reports = search.chat === 'reports'
   const navigate = useNavigate()
   const cls = useQuery(classQuery(classId))
   return (
@@ -327,7 +330,7 @@ export function ClassPage() {
                 ) : id === 'announcements' ? (
                   <AnnouncementsTab key={cls.data.id} classId={cls.data.id} readOnly={cls.data.archived_at !== null} />
                 ) : id === 'discussion' ? (
-                  <DiscussionTab key={cls.data.id} cls={cls.data} />
+                  <DiscussionTab key={cls.data.id} cls={cls.data} showReports={reports} />
                 ) : id === 'students' ? (
                   <StudentsTab key={cls.data.id} classId={cls.data.id} />
                 ) : id === 'attendance' ? (

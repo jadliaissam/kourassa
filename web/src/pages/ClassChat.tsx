@@ -6,9 +6,13 @@
 // Below it, the private messages (M8-T02b): the DMs' switch, the list of
 // the students who have a message in their DM (newest first, "Plus" for
 // older ones), and the selected one's conversation.
+// Moderation (M8-T04b): the owner deletes any message (class channel and
+// DMs) and mutes or unmutes a student from her message in the class
+// channel; "Signalements" lists the students' reports (open or handled,
+// "Plus"), marks one handled and jumps to its message in the conversation.
 // Spec: docs/specs/chat.md.
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import {
@@ -18,14 +22,21 @@ import {
   dmListKey,
   dmListQuery,
   loadOlderDms,
+  markReportHandled,
+  setChatMute,
   setChatSettings,
+  chatReportsQuery,
+  chatErrorText,
   type ChatChannel,
+  type ChatReport,
   type ClassChat,
   type DmSummary,
+  type ReportStatus,
 } from '../app/chat-api'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
+import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Checkbox } from '../ui/Checkbox'
 import { cn } from '../ui/cn'
@@ -33,7 +44,8 @@ import { EmptyState } from '../ui/EmptyState'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
 import type { SchoolClass } from '../workspace/classes-api'
-import { ChatAvatar, ChatConversation } from './ChatConversation'
+import { membersQuery, type Member } from '../workspace/class-members-api'
+import { ChatAvatar, ChatConversation, type AuthorMute } from './ChatConversation'
 
 type Setting = 'class_enabled' | 'dm_enabled'
 
@@ -60,7 +72,37 @@ function useChatSwitch(classId: string, setting: Setting) {
   return { wanted, toggle, change }
 }
 
-export function DiscussionTab({ cls }: { cls: SchoolClass }) {
+/**
+ * The class's active members by account (the messages name their sender's
+ * account): every page of the members list, read in turn (a class's roster
+ * is bounded), for the mute from a message's author. Shared with the
+ * Students tab's cache, which a mute reads again.
+ */
+function useAuthorMute(classId: string, enabled: boolean): AuthorMute {
+  const qc = useQueryClient()
+  const members = useInfiniteQuery({ ...membersQuery(classId, 'all'), enabled })
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = members
+  useEffect(() => {
+    if (enabled && hasNextPage && !isFetchingNextPage) void fetchNextPage()
+  }, [enabled, hasNextPage, isFetchingNextPage, fetchNextPage])
+  const byAccount = useMemo(() => {
+    const map = new Map<string, Member>()
+    for (const page of members.data?.pages ?? []) for (const m of page.members) if (m.status === 'active') map.set(m.account_id, m)
+    return map
+  }, [members.data])
+  return {
+    stateOf: (sender) => {
+      const m = sender.role === 'student' ? byAccount.get(sender.id) : undefined
+      return m ? { muted: Boolean(m.chat_muted_at) } : null
+    },
+    set: async (sender, muted) => {
+      const m = byAccount.get(sender.id)
+      if (m) await setChatMute(qc, classId, m.id, muted)
+    },
+  }
+}
+
+export function DiscussionTab({ cls, showReports = false }: { cls: SchoolClass; showReports?: boolean }) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
@@ -70,6 +112,18 @@ export function DiscussionTab({ cls }: { cls: SchoolClass }) {
   const { wanted, toggle, change } = useChatSwitch(cls.id, 'class_enabled')
   const channel = chat.data?.channels.find((c) => c.kind === 'class')
   const notice = chat.data && channel ? chatNotice(chat.data, channel, impersonating) : null
+  // The owner moderates whatever the switches, never on a read-only class or under impersonation.
+  const canModerate = !readOnly
+  const mute = useAuthorMute(cls.id, canModerate && channel !== undefined)
+  // A report's "Voir le message": the conversation reads older pages until it holds it.
+  const [focus, setFocus] = useState<{ id: string; seq: number } | null>(null)
+  const [focusMissing, setFocusMissing] = useState(false)
+  const conversationRef = useRef<HTMLDivElement>(null)
+  const jump = (messageId: string) => {
+    setFocusMissing(false)
+    setFocus((f) => ({ id: messageId, seq: (f?.seq ?? 0) + 1 }))
+    conversationRef.current?.scrollIntoView?.({ block: 'start' })
+  }
   return (
     <div data-testid="class-discussion" className="flex flex-col gap-6">
       <section data-testid="class-chat" aria-labelledby="class-chat-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
@@ -100,23 +154,184 @@ export function DiscussionTab({ cls }: { cls: SchoolClass }) {
             />
             {toggle.isError && <FormError testId="class-chat-switch-error" message={t(errorMessageKey(toggle.error, { class_read_only: 'class.error.readOnly' }))} />}
             {channel ? (
-              <ChatConversation
-                key={channel.id}
-                testId="class-chat-conversation"
-                channelId={channel.id}
-                canSend={channel.can_send}
-                upload={chat.data.upload ?? null}
-                notice={notice && t(notice)}
-                onChannelChanged={() => void qc.invalidateQueries({ queryKey: classChatKey(cls.id) })}
-              />
+              <div data-testid="class-chat-conversation-wrap" ref={conversationRef} className="flex scroll-mt-20 flex-col gap-2">
+                {focusMissing && (
+                  <p data-testid="class-chat-focus-missing" role="status" className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-fg-muted">
+                    {t('chat.reports.missing')}
+                  </p>
+                )}
+                <ChatConversation
+                  key={channel.id}
+                  testId="class-chat-conversation"
+                  channelId={channel.id}
+                  canSend={channel.can_send}
+                  upload={chat.data.upload ?? null}
+                  notice={notice && t(notice)}
+                  canModerate={canModerate}
+                  mute={canModerate ? mute : undefined}
+                  focus={focus}
+                  onFocusMissing={() => setFocusMissing(true)}
+                  onChannelChanged={() => void qc.invalidateQueries({ queryKey: classChatKey(cls.id) })}
+                />
+              </div>
             ) : (
               <EmptyState testId="class-chat-never" icon="message" title={t('chat.neverOn')} />
             )}
           </>
         )}
       </section>
+      {chat.data && channel && <ReportsSection classId={cls.id} readOnly={readOnly} show={showReports} onJump={jump} />}
       {chat.data && <DmSection cls={cls} chat={chat.data} readOnly={readOnly} impersonating={impersonating} />}
     </div>
+  )
+}
+
+/**
+ * "Signalements" (M8-T04b): the students' reports of the class channel's
+ * messages, open or handled, newest first ("Plus"), each with the message
+ * (or its tombstone), the reporter, the reason and the date in the org's
+ * zone; "Marquer comme traité" and "Voir le message". A new report reads the
+ * list again (chat.reported on the owner's bell). The bell's link scrolls it
+ * into view.
+ */
+function ReportsSection({ classId, readOnly, show, onJump }: { classId: string; readOnly: boolean; show: boolean; onJump: (messageId: string) => void }) {
+  const { t } = useI18n()
+  const [status, setStatus] = useState<ReportStatus>('open')
+  const reports = useInfiniteQuery(chatReportsQuery(classId, status))
+  const rows = reports.data?.pages.flatMap((p) => p.reports) ?? []
+  const ref = useRef<HTMLElement>(null)
+  useEffect(() => {
+    if (!show) return
+    ref.current?.scrollIntoView?.({ block: 'start' })
+  }, [show])
+  return (
+    <section
+      ref={ref}
+      id="reports"
+      data-testid="class-reports"
+      aria-labelledby="class-reports-title"
+      className="flex scroll-mt-20 flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6"
+    >
+      <div data-testid="class-reports-heading" className="flex flex-wrap items-start justify-between gap-2">
+        <div data-testid="class-reports-heading-text" className="min-w-0">
+          <h2 data-testid="class-reports-title" id="class-reports-title" className="text-base font-semibold">
+            {t('chat.reports.title')}
+          </h2>
+          <p data-testid="class-reports-hint" className="text-sm text-fg-muted">
+            {t('chat.reports.hint')}
+          </p>
+        </div>
+        <div data-testid="class-reports-filter" role="group" aria-label={t('chat.reports.filter')} className="inline-flex rounded-lg border border-border p-0.5">
+          {(['open', 'handled'] as const).map((s) => (
+            <button
+              key={s}
+              type="button"
+              data-testid={`class-reports-filter-${s}`}
+              aria-pressed={status === s}
+              onClick={() => setStatus(s)}
+              className={cn(
+                'rounded-md px-3 py-1 text-sm transition-colors duration-150 focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none',
+                status === s ? 'bg-accent/10 font-medium text-accent' : 'text-fg-muted hover:text-fg',
+              )}
+            >
+              {t(`chat.reports.${s}`)}
+            </button>
+          ))}
+        </div>
+      </div>
+      {reports.isPending ? (
+        <SkeletonText testId="class-reports-loading" lines={3} />
+      ) : reports.isError ? (
+        <FormError testId="class-reports-error" message={t(errorMessageKey(reports.error))} />
+      ) : rows.length === 0 ? (
+        <EmptyState testId="class-reports-empty" icon="flag" title={t(status === 'open' ? 'chat.reports.emptyOpen' : 'chat.reports.emptyHandled')} />
+      ) : (
+        <>
+          <ul data-testid="class-reports-list" aria-label={t('chat.reports.title')} className="flex flex-col divide-y divide-border">
+            {rows.map((r) => (
+              <ReportRow key={r.id} classId={classId} r={r} readOnly={readOnly} onJump={onJump} />
+            ))}
+          </ul>
+          {reports.hasNextPage && (
+            <Button
+              testId="class-reports-more"
+              variant="ghost"
+              size="sm"
+              className="self-center"
+              loading={reports.isFetchingNextPage}
+              onClick={() => void reports.fetchNextPage()}
+            >
+              {t('chat.dm.more')}
+            </Button>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
+function ReportRow({ classId, r, readOnly, onJump }: { classId: string; r: ChatReport; readOnly: boolean; onJump: (messageId: string) => void }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const testId = `class-reports-row-${r.id}`
+  const handled = useMutation({
+    mutationFn: () => markReportHandled(qc, classId, r.id),
+    onSuccess: () => toast.push({ kind: 'success', message: t('chat.reports.handledDone') }),
+    onError: (err) => toast.push({ kind: 'error', message: chatErrorText(t, err) }),
+  })
+  const m = r.message
+  return (
+    <li data-testid={testId} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0">
+      <div data-testid={`${testId}-meta`} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-muted">
+        <span data-testid={`${testId}-reporter`}>
+          {t('chat.reports.by')} <bdi data-testid={`${testId}-reporter-name`} className="font-medium text-fg">{r.reporter.name}</bdi>
+        </span>
+        <time data-testid={`${testId}-at`} dateTime={r.created_at}>
+          {fmt.dateTime(r.created_at)}
+        </time>
+        {r.handled_at && (
+          <Badge testId={`${testId}-handled`} tone="success">
+            {t('chat.reports.handledAt', { date: fmt.dateTime(r.handled_at) })}
+          </Badge>
+        )}
+      </div>
+      <div data-testid={`${testId}-message`} className="flex flex-col gap-0.5 rounded-lg bg-surface-muted px-3 py-2">
+        <span data-testid={`${testId}-sender`} dir="auto" className="text-xs font-medium">
+          {m.sender?.name ?? t('chat.accountDeleted')}
+        </span>
+        {m.deleted ? (
+          <p data-testid={`${testId}-tombstone`} className="text-sm text-fg-muted italic">
+            {t('chat.deletedUnknown')}
+          </p>
+        ) : (
+          <p data-testid={`${testId}-body`} dir="auto" className="line-clamp-4 text-sm break-words whitespace-pre-wrap">
+            {m.body || m.file?.name}
+          </p>
+        )}
+      </div>
+      {r.reason && (
+        <p data-testid={`${testId}-reason`} className="text-sm">
+          <span data-testid={`${testId}-reason-label`} className="text-fg-muted">
+            {t('chat.reports.reason')}{' '}
+          </span>
+          <bdi data-testid={`${testId}-reason-text`} className="whitespace-pre-wrap">
+            {r.reason}
+          </bdi>
+        </p>
+      )}
+      <div data-testid={`${testId}-actions`} className="flex flex-wrap gap-2">
+        <Button testId={`${testId}-jump`} variant="secondary" size="sm" onClick={() => onJump(m.id)}>
+          {t('chat.reports.jump')}
+        </Button>
+        {!r.handled_at && !readOnly && (
+          <Button testId={`${testId}-handle`} variant="ghost" size="sm" loading={handled.isPending} onClick={() => handled.mutate()}>
+            {t('chat.reports.markHandled')}
+          </Button>
+        )}
+      </div>
+    </li>
   )
 }
 
@@ -210,6 +425,7 @@ function DmSection({ cls, chat, readOnly, impersonating }: { cls: SchoolClass; c
                 upload={chat.upload ?? null}
                 notice={notice && t(notice)}
                 label={t('chat.dm.with', { name: selected.name })}
+                canModerate={!readOnly}
                 onChannelChanged={() => {
                   void qc.invalidateQueries({ queryKey: classChatKey(cls.id) })
                   void qc.invalidateQueries({ queryKey: dmListKey(cls.id) })

@@ -210,3 +210,20 @@ test('a student who is not in the class is not found', async () => {
   renderApp('/workspace/org-a/classes/k/students/zz')
   expect(await screen.findByTestId('student-details-missing')).toBeInTheDocument()
 })
+
+test('a member muted in the discussion is marked on her page, also once removed (M8-T04b)', async () => {
+  fakeApi({
+    account: PROF,
+    routes: {
+      'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
+      'GET /app/classes/k/members/m1': () => json(200, { ...D, member: { ...D.member, status: 'removed', chat_muted_at: '2026-11-17T10:00:00Z' } }),
+      'GET /app/classes/k/participation': () => json(200, { marks: [], next: '' }),
+      'GET /app/classes/k/participation/totals': () => json(200, { totals: [] }),
+      'GET /app/classes/k/members/m1/grades': () => json(200, { ...G, columns: [], categories: [], quizzes: [] }),
+      'GET /app/classes/k/members/m1/progress': () => json(200, { released: 0, done: 0, items: [] }),
+    },
+  })
+  renderApp('/workspace/org-a/classes/k/students/m1')
+  expect(await screen.findByTestId('student-details-muted')).toHaveTextContent('Muet dans la discussion')
+  expect(screen.getByTestId('student-details-status')).toHaveTextContent('Retiré')
+})

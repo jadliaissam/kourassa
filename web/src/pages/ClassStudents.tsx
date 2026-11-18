@@ -19,6 +19,7 @@ import { SkeletonText } from '../ui/Skeleton'
 import { Table } from '../ui/Table'
 import { useToast } from '../ui/toast-context'
 import { RosterImportModal, RosterList } from './RosterImport'
+import { chatErrorText, setChatMute } from '../app/chat-api'
 import {
   createGroup,
   deleteGroup,
@@ -161,6 +162,13 @@ export function StudentsTab({ classId }: { classId: string }) {
                         <span data-testid={`students-email-${m.id}`} dir="ltr" className="text-start text-xs text-fg-muted">
                           {m.email}
                         </span>
+                        {m.chat_muted_at && (
+                          <span data-testid={`students-muted-row-${m.id}`} className="mt-1">
+                            <Badge testId={`students-muted-${m.id}`} tone="warning">
+                              {t('students.chatMuted')}
+                            </Badge>
+                          </span>
+                        )}
                       </div>
                     ),
                   },
@@ -186,7 +194,12 @@ export function StudentsTab({ classId }: { classId: string }) {
                     key: 'actions',
                     header: '',
                     align: 'end',
-                    cell: (m) => <RemoveButton classId={classId} member={m} />,
+                    cell: (m) => (
+                      <div data-testid={`students-actions-${m.id}`} className="flex flex-wrap justify-end gap-1">
+                        <MuteButton classId={classId} member={m} />
+                        <RemoveButton classId={classId} member={m} />
+                      </div>
+                    ),
                   },
                 ]}
               />
@@ -483,6 +496,36 @@ function BulkBar({ classId, groups, ids, onDone }: { classId: string; groups: Cl
         </>
       )}
     </div>
+  )
+}
+
+/**
+ * Mute or unmute in the class's discussion (M8-T04b): the student keeps
+ * reading it and writing privately to the professor; the list is read again
+ * with the new state.
+ */
+function MuteButton({ classId, member }: { classId: string; member: Member }) {
+  const { t } = useI18n()
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  const muted = Boolean(member.chat_muted_at)
+  const toggle = useMutation({
+    mutationFn: () => setChatMute(queryClient, classId, member.id, !muted),
+    onSuccess: (r) => toast.push({ kind: 'success', message: t(r.muted ? 'chat.mute.done' : 'chat.mute.undone', { name: member.display_name }) }),
+    onError: (err) => toast.push({ kind: 'error', message: chatErrorText(t, err) }),
+  })
+  return (
+    <Button
+      testId={`students-mute-${member.id}`}
+      variant="ghost"
+      size="sm"
+      aria-pressed={muted}
+      aria-label={muted ? t('chat.mute.off', { name: member.display_name }) : t('chat.mute.on', { name: member.display_name })}
+      loading={toggle.isPending}
+      onClick={() => toggle.mutate()}
+    >
+      {muted ? t('students.unmute') : t('students.mute')}
+    </Button>
   )
 }
 

@@ -70,6 +70,8 @@ const off = ['notification.created', 'notification.read'].map((type) =>
     if (type === 'notification.created' && typeof kind === 'string' && kind.startsWith('absence.')) {
       void queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'me' && q.queryKey[1] === 'classes' && q.queryKey[3] === 'attendance' })
     }
+    // A new report (M8-T04b): the owner's reports lists (chat-api's chatReportsKey) are read again.
+    if (type === 'notification.created' && kind === 'chat.reported') void queryClient.invalidateQueries({ queryKey: ['classes', 'chat-reports'] })
   }),
 )
 import.meta.hot?.dispose(() => off.forEach((o) => o()))

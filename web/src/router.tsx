@@ -398,8 +398,10 @@ type ClassTabSearch = (typeof CLASS_TABS)[number]
 const workspaceClassRoute = createRoute({
   getParentRoute: () => workspaceOrgRoute,
   path: 'classes/$classId',
-  validateSearch: (search: Record<string, unknown>): { tab?: ClassTabSearch } => ({
+  // chat=reports (M8-T04b): the bell's link to the Discussion tab's "Signalements".
+  validateSearch: (search: Record<string, unknown>): { tab?: ClassTabSearch; chat?: 'reports' } => ({
     tab: CLASS_TABS.includes(search.tab as ClassTabSearch) && search.tab !== 'overview' ? (search.tab as ClassTabSearch) : undefined,
+    chat: search.chat === 'reports' ? 'reports' : undefined,
   }),
   component: lazyRouteComponent(() => import('./pages/ClassesPages'), 'ClassPage'),
 })
