@@ -92,17 +92,28 @@ const report = (id: string, message: ChatMessage, over: Partial<ChatReport> = {}
   ...over,
 })
 
-function professor({ messages = [] as ChatMessage[], reports = [] as ChatReport[], archived = false, account = PROF } = {}) {
+function professor({ messages = [] as ChatMessage[], reports = [] as ChatReport[], archived = false, account = PROF, dmMessages = [] as ChatMessage[] } = {}) {
   const ch = channel(messages)
-  const chat: ClassChat = { class_enabled: true, dm_enabled: false, read_only: archived ? 'class_archived' : '', channels: [{ id: CH, kind: 'class', enabled: true, can_send: !archived }] }
-  const st = { reports, muted: null as string | null }
+  const dm = channel(dmMessages)
+  const chat: ClassChat = {
+    class_enabled: true,
+    dm_enabled: dmMessages.length > 0,
+    read_only: archived ? 'class_archived' : '',
+    channels: [{ id: CH, kind: 'class', enabled: true, can_send: !archived && !account.impersonator_id }],
+  }
+  const st = { reports, muted: null as string | null, failOlder: false }
   const api = fakeApi({
     account,
     routes: {
       'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
       'GET /app/classes/k1': () => json(200, { class: { ...CLASS, archived_at: archived ? '2026-11-01T00:00:00Z' : null } }),
       'GET /app/classes/k1/chat': () => json(200, { chat }),
-      'GET /app/classes/k1/chat/dms': () => json(200, { dms: [], more: false }),
+      'GET /app/classes/k1/chat/dms': () =>
+        json(200, {
+          dms: dmMessages.length ? [{ channel_id: DM, member_id: 'mem-y', name: 'Youssef Benali', last_message_id: dmMessages.at(-1)!.id, last_message_at: '2026-11-16T10:00:00Z' }] : [],
+          more: false,
+        }),
+      'GET /app/chat/channels/dm1/messages': (_init, url) => dm.page(url),
       'GET /app/classes/k1/members': () =>
         json(200, {
           members: [
@@ -117,7 +128,7 @@ function professor({ messages = [] as ChatMessage[], reports = [] as ChatReport[
       },
       'DELETE /app/chat/messages/*': (_init, url) => {
         const id = url.pathname.split('/').at(-1)!
-        ch.state.messages = ch.state.messages.map((m) => (m.id === id ? { ...m, body: '', deleted: { at: '', by: m.mine ? 'author' : 'professor' } } : m))
+        for (const c of [ch, dm]) c.state.messages = c.state.messages.map((m) => (m.id === id ? { ...m, body: '', deleted: { at: '', by: m.mine ? 'author' : 'professor' } } : m))
         return new Response(null, { status: 204 })
       },
       'GET /app/classes/k1/chat/reports': (_init, url) => {
@@ -132,7 +143,7 @@ function professor({ messages = [] as ChatMessage[], reports = [] as ChatReport[
         st.reports = st.reports.map((r) => (r.id === id ? { ...r, handled_at: '2026-11-18T11:00:00Z' } : r))
         return json(200, { report: { id, handled_at: '2026-11-18T11:00:00Z' } })
       },
-      'GET /app/chat/channels/ch1/messages': (_init, url) => ch.page(url),
+      'GET /app/chat/channels/ch1/messages': (_init, url) => (st.failOlder && url.searchParams.get('before') ? apiError(500, 'internal') : ch.page(url)),
     },
   })
   return { ...api, ch, st }
@@ -298,6 +309,57 @@ test('"Voir le message" reads older pages until the message is held, then highli
   expect(await screen.findByTestId('class-chat-focus-missing')).toHaveTextContent('Ce message n’est plus dans la discussion.')
 })
 
+test('"Voir le message" when an older page cannot be read: told it was not reached, not that it is gone', async () => {
+  const all = Array.from({ length: 120 }, (_, i) => msg(`m${String(i).padStart(3, '0')}`))
+  const { st } = professor({ messages: all, reports: [report('r2', all[5]!)] })
+  st.failOlder = true
+  renderApp('/workspace/org-a/classes/k1?tab=discussion')
+  await screen.findByTestId('class-chat-conversation-m-m119-body')
+  fireEvent.click(await screen.findByTestId('class-reports-row-r2-jump'))
+  expect(await screen.findByTestId('class-chat-focus-missing')).toHaveTextContent('Ce message est trop ancien ou n’a pas pu être chargé')
+})
+
+test('the bell’s link again shows the open reports, whatever filter was picked', async () => {
+  professor({ messages: [msg('m01')], reports: [report('r1', msg('m01'))] })
+  const r = renderApp('/workspace/org-a/classes/k1?tab=discussion&chat=reports')
+  await screen.findByTestId('class-reports-row-r1-body')
+  fireEvent.click(screen.getByTestId('class-reports-filter-handled'))
+  expect(await screen.findByTestId('class-reports-empty')).toBeInTheDocument()
+  await act(() => r.app.router.navigate({ to: '/workspace/$orgId/classes/$classId', params: { orgId: 'org-a', classId: 'k1' }, search: { tab: 'discussion', chat: 'reports' }, state: { bell: 'n1:2' } }))
+  await waitFor(() => expect(screen.getByTestId('class-reports-filter-open')).toHaveAttribute('aria-pressed', 'true'))
+  expect(await screen.findByTestId('class-reports-row-r1-body')).toBeInTheDocument()
+})
+
+test('the owner deletes a student’s message in her DM', async () => {
+  const { calls } = professor({ messages: [msg('m01')], dmMessages: [msg('d01', { channel_id: DM, body: 'Message privé' })] })
+  renderApp('/workspace/org-a/classes/k1?tab=discussion')
+  fireEvent.click(await screen.findByTestId('class-dm-row-mem-y-open'))
+  const P = 'class-dm-conversation-m-d01'
+  await screen.findByTestId(`${P}-body`)
+  fireEvent.click(screen.getByTestId(`${P}-actions`))
+  // A DM has no mute.
+  expect(screen.queryByTestId(`${P}-actions-mute`)).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId(`${P}-actions-delete`))
+  fireEvent.click(screen.getByTestId('class-dm-conversation-delete-confirm'))
+  expect(await screen.findByTestId(`${P}-tombstone`)).toHaveTextContent('Message supprimé par l’enseignant')
+  expect(calls('DELETE /app/chat/messages/d01')).toHaveLength(1)
+})
+
+test('an impersonation: the owner’s view has no action nor "Marquer comme traité"; the student’s no "Signaler"', async () => {
+  professor({ messages: [msg('m01')], reports: [report('r1', msg('m01'))], account: { ...PROF, impersonator_id: 'admin-1' } })
+  const r = renderApp('/workspace/org-a/classes/k1?tab=discussion')
+  await screen.findByTestId('class-chat-conversation-m-m01-body')
+  expect(await screen.findByTestId('class-reports-row-r1-jump')).toBeInTheDocument()
+  expect(screen.queryByTestId('class-chat-conversation-m-m01-actions')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('class-reports-row-r1-handle')).not.toBeInTheDocument()
+  r.unmount()
+
+  student({ chat: on(), messages: [msg('m01')], account: { ...STUDENT, impersonator_id: 'admin-1' } })
+  renderApp('/home/classes/k1')
+  await screen.findByTestId('student-chat-conversation-m-m01-body')
+  expect(screen.queryByTestId('student-chat-conversation-m-m01-report')).not.toBeInTheDocument()
+})
+
 test('the bell’s link (?chat=reports) opens the Discussion tab at "Signalements"', async () => {
   professor({ messages: [msg('m01')], reports: [report('r1', msg('m01'))] })
   const scrolled = vi.fn()
@@ -309,10 +371,12 @@ test('the bell’s link (?chat=reports) opens the Discussion tab at "Signalement
 })
 
 test('a muted student: the class channel says so in place of the composer, her DM keeps its composer; lifted live by chat.mute', async () => {
-  const { st } = student({ chat: muted(), messages: [msg('m01')] })
+  const { st } = student({ chat: muted(), messages: [msg('m01'), msg('m02', { mine: true, sender: { id: 's1', name: 'Amina Alaoui', role: 'student' } })] })
   const r = renderApp('/home/classes/k1')
-  expect(await screen.findByTestId('student-chat-conversation-notice')).toHaveTextContent('Vous ne pouvez plus écrire dans ce canal.')
+  expect(await screen.findByTestId('student-chat-conversation-notice')).toHaveTextContent('Vous ne pouvez plus écrire dans ce canal. Vous pouvez toujours le lire et écrire en privé')
   expect(screen.queryByTestId('student-chat-conversation-composer')).not.toBeInTheDocument()
+  // Her own delete stays (the server allows it).
+  expect(await screen.findByTestId('student-chat-conversation-m-m02-delete')).toBeInTheDocument()
   // She still reports.
   expect(await screen.findByTestId('student-chat-conversation-m-m01-report')).toBeInTheDocument()
   fireEvent.click(screen.getByTestId('student-dm-open'))

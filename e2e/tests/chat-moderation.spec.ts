@@ -102,6 +102,8 @@ test('moderation: delete, mute (DM still open), report through the bell, a stude
 
   // Amina reports Youssef's other message with a reason.
   await row(amina, 'student-chat', 'Propos à signaler').locator('[data-testid$="-report"]').click()
+  // The reason takes the focus when the dialog opens.
+  await expect(amina.getByTestId('student-chat-conversation-report-reason')).toBeFocused()
   await amina.getByTestId('student-chat-conversation-report-reason').fill('Propos insultants')
   await expect(amina.getByTestId('student-chat-conversation-report-counter')).toContainText('17')
   await amina.getByTestId('student-chat-conversation-report-submit').click()
@@ -115,9 +117,11 @@ test('moderation: delete, mute (DM still open), report through the bell, a stude
   // The professor's bell names it live and leads to "Signalements".
   const bell = 'prof-shell-topbar-bell'
   await expect(prof.getByTestId(`${bell}-badge`)).toHaveText('1')
+  // Notified once (the second report was refused): one bell item after a reload.
   await prof.goto(`/workspace/${orgId}`)
   await prof.getByTestId(bell).click()
   const item = prof.locator('[data-kind="chat.reported"]')
+  await expect(item).toHaveCount(1)
   await expect(item).toContainText(/Un message a été signalé dans la discussion de \W?L2 Systèmes/)
   await item.click()
   await expect(prof).toHaveURL(/tab=discussion/)
@@ -126,11 +130,21 @@ test('moderation: delete, mute (DM still open), report through the bell, a stude
   await expect(prof.locator('[data-testid^="class-reports-row-"][data-testid$="-reporter-name"]')).toHaveText(['Amina Benali'])
   await expect(prof.locator('[data-testid^="class-reports-row-"][data-testid$="-reason-text"]')).toHaveText(['Propos insultants'])
   await prof.locator('[data-testid^="class-reports-row-"][data-testid$="-jump"]').click()
-  await expect(row(prof, 'class-chat', 'Propos à signaler')).toHaveAttribute('data-highlighted', 'true')
+  const reported = row(prof, 'class-chat', 'Propos à signaler')
+  await expect(reported).toHaveAttribute('data-highlighted', 'true')
+  await expect(reported).toBeFocused()
+  // The professor deletes the reported message: the report stays open, on the tombstone, without its text.
+  await reported.locator('[data-testid$="-actions"]').click()
+  await prof.locator('[data-testid$="-actions-delete"]').click()
+  await prof.getByTestId('class-chat-conversation-delete-confirm').click()
+  const tombstones = prof.locator('[data-testid^="class-reports-row-"][data-testid$="-tombstone"]')
+  await expect(tombstones).toHaveText(['Message supprimé'])
+  await expect(reports).toHaveCount(0)
+  await expect(prof.getByText('Propos à signaler')).toHaveCount(0)
   await prof.locator('[data-testid^="class-reports-row-"][data-testid$="-handle"]').click()
   await expect(prof.getByTestId('class-reports-empty')).toBeVisible()
   await prof.getByTestId('class-reports-filter-handled').click()
-  await expect(reports).toHaveText(['Propos à signaler'])
+  await expect(tombstones).toHaveText(['Message supprimé'])
   await expect(prof.locator('[data-testid^="class-reports-row-"][data-testid$="-handled"]')).toHaveCount(1)
 
   // The professor mutes Youssef from the Students tab: his class composer is replaced live; his DM still sends.

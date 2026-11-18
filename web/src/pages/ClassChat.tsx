@@ -14,6 +14,7 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { FormError } from '../admin/period-ui'
+import { ApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import {
   chatNotice,
@@ -97,12 +98,15 @@ function useAuthorMute(classId: string, enabled: boolean): AuthorMute {
     },
     set: async (sender, muted) => {
       const m = byAccount.get(sender.id)
-      if (m) await setChatMute(qc, classId, m.id, muted)
+      // No longer an active member since the menu was drawn: say so, never a success.
+      if (!m) throw new ApiError(404, 'member_not_found', 'not an active member')
+      await setChatMute(qc, classId, m.id, muted)
     },
   }
 }
 
-export function DiscussionTab({ cls, showReports = false }: { cls: SchoolClass; showReports?: boolean }) {
+/** `reportsLink`: set by the bell's link to "Signalements" (a new value per navigation), else null. */
+export function DiscussionTab({ cls, reportsLink = null }: { cls: SchoolClass; reportsLink?: string | null }) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
@@ -117,10 +121,10 @@ export function DiscussionTab({ cls, showReports = false }: { cls: SchoolClass; 
   const mute = useAuthorMute(cls.id, canModerate && channel !== undefined)
   // A report's "Voir le message": the conversation reads older pages until it holds it.
   const [focus, setFocus] = useState<{ id: string; seq: number } | null>(null)
-  const [focusMissing, setFocusMissing] = useState(false)
+  const [focusMissing, setFocusMissing] = useState<'absent' | 'gave_up' | null>(null)
   const conversationRef = useRef<HTMLDivElement>(null)
   const jump = (messageId: string) => {
-    setFocusMissing(false)
+    setFocusMissing(null)
     setFocus((f) => ({ id: messageId, seq: (f?.seq ?? 0) + 1 }))
     conversationRef.current?.scrollIntoView?.({ block: 'start' })
   }
@@ -157,7 +161,7 @@ export function DiscussionTab({ cls, showReports = false }: { cls: SchoolClass; 
               <div data-testid="class-chat-conversation-wrap" ref={conversationRef} className="flex scroll-mt-20 flex-col gap-2">
                 {focusMissing && (
                   <p data-testid="class-chat-focus-missing" role="status" className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-fg-muted">
-                    {t('chat.reports.missing')}
+                    {t(focusMissing === 'absent' ? 'chat.reports.missing' : 'chat.reports.notReached')}
                   </p>
                 )}
                 <ChatConversation
@@ -170,7 +174,7 @@ export function DiscussionTab({ cls, showReports = false }: { cls: SchoolClass; 
                   canModerate={canModerate}
                   mute={canModerate ? mute : undefined}
                   focus={focus}
-                  onFocusMissing={() => setFocusMissing(true)}
+                  onFocusMissing={setFocusMissing}
                   onChannelChanged={() => void qc.invalidateQueries({ queryKey: classChatKey(cls.id) })}
                 />
               </div>
@@ -180,7 +184,7 @@ export function DiscussionTab({ cls, showReports = false }: { cls: SchoolClass; 
           </>
         )}
       </section>
-      {chat.data && channel && <ReportsSection classId={cls.id} readOnly={readOnly} show={showReports} onJump={jump} />}
+      {chat.data && channel && <ReportsSection classId={cls.id} readOnly={readOnly} link={reportsLink} onJump={jump} />}
       {chat.data && <DmSection cls={cls} chat={chat.data} readOnly={readOnly} impersonating={impersonating} />}
     </div>
   )
@@ -194,16 +198,22 @@ export function DiscussionTab({ cls, showReports = false }: { cls: SchoolClass; 
  * list again (chat.reported on the owner's bell). The bell's link scrolls it
  * into view.
  */
-function ReportsSection({ classId, readOnly, show, onJump }: { classId: string; readOnly: boolean; show: boolean; onJump: (messageId: string) => void }) {
+function ReportsSection({ classId, readOnly, link, onJump }: { classId: string; readOnly: boolean; link: string | null; onJump: (messageId: string) => void }) {
   const { t } = useI18n()
   const [status, setStatus] = useState<ReportStatus>('open')
+  // Each bell link shows the open reports (the new one), whatever filter was picked before.
+  const [seenLink, setSeenLink] = useState(link)
+  if (link !== seenLink) {
+    setSeenLink(link)
+    if (link !== null) setStatus('open')
+  }
   const reports = useInfiniteQuery(chatReportsQuery(classId, status))
   const rows = reports.data?.pages.flatMap((p) => p.reports) ?? []
   const ref = useRef<HTMLElement>(null)
   useEffect(() => {
-    if (!show) return
+    if (link === null) return
     ref.current?.scrollIntoView?.({ block: 'start' })
-  }, [show])
+  }, [link])
   return (
     <section
       ref={ref}

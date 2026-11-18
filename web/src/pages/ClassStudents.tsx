@@ -19,7 +19,9 @@ import { SkeletonText } from '../ui/Skeleton'
 import { Table } from '../ui/Table'
 import { useToast } from '../ui/toast-context'
 import { RosterImportModal, RosterList } from './RosterImport'
-import { chatErrorText, setChatMute } from '../app/chat-api'
+import { chatErrorText, classChatQuery, setChatMute } from '../app/chat-api'
+import { meQuery } from '../auth/session'
+import { classQuery } from '../workspace/classes-api'
 import {
   createGroup,
   deleteGroup,
@@ -56,6 +58,11 @@ export function StudentsTab({ classId }: { classId: string }) {
   const [importing, setImporting] = useState(false)
   const groups = useQuery(groupsQuery(classId))
   const members = useInfiniteQuery(membersQuery(classId, filter))
+  // The mute (M8-T04b) as the Discussion tab offers it: never on a read-only class (archived class or org, inactive owner) or under impersonation.
+  const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
+  const cls = useQuery(classQuery(classId))
+  const chat = useQuery(classChatQuery(classId))
+  const canMute = !impersonating && cls.data?.archived_at === null && chat.data?.read_only === ''
   const rows = members.data?.pages.flatMap((p) => p.members) ?? []
 
   const pick = (f: MemberFilter) => {
@@ -196,7 +203,7 @@ export function StudentsTab({ classId }: { classId: string }) {
                     align: 'end',
                     cell: (m) => (
                       <div data-testid={`students-actions-${m.id}`} className="flex flex-wrap justify-end gap-1">
-                        <MuteButton classId={classId} member={m} />
+                        {canMute && m.status === 'active' && <MuteButton classId={classId} member={m} />}
                         <RemoveButton classId={classId} member={m} />
                       </div>
                     ),
@@ -519,8 +526,7 @@ function MuteButton({ classId, member }: { classId: string; member: Member }) {
       testId={`students-mute-${member.id}`}
       variant="ghost"
       size="sm"
-      aria-pressed={muted}
-      aria-label={muted ? t('chat.mute.off', { name: member.display_name }) : t('chat.mute.on', { name: member.display_name })}
+      aria-label={t(muted ? 'students.unmuteLabel' : 'students.muteLabel', { name: member.display_name })}
       loading={toggle.isPending}
       onClick={() => toggle.mutate()}
     >

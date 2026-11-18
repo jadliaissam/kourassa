@@ -6,6 +6,13 @@ import type { MessageKey } from '../i18n/messages'
 import type { IconName } from '../ui/Icon'
 import type { Notification } from './notifications-api'
 
+declare module '@tanstack/history' {
+  interface HistoryState {
+    /** The bell item that led here (NotificationBell), so a second open of the same link is a navigation too. */
+    bell?: string
+  }
+}
+
 /** Where an item leads; null: nowhere (it is only marked read). */
 type Target =
   | { to: '/home/grades'; hash: string }

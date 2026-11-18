@@ -41,6 +41,8 @@ export function ChatCard({ classId, data: chat }: { classId: string; data: UseQu
           notice={notice && t(notice)}
           // "Signaler" (M8-T04b): a classmate's or the professor's live message; muted or not, never read only or under impersonation.
           canReport={chat.data.read_only === '' && !impersonating}
+          // Her own delete stays while muted (the server allows it): on, not read only, not an impersonation.
+          canDeleteOwn={channel.enabled && chat.data.read_only === '' && !impersonating}
           onChannelChanged={() => void qc.invalidateQueries({ queryKey: myClassChatKey(classId) })}
         />
       </div>

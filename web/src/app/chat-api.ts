@@ -195,6 +195,7 @@ export const CHAT_ERRORS: Partial<Record<string, MessageKey>> = {
   message_deleted: 'chat.error.messageDeleted',
   not_reportable: 'chat.error.notReportable',
   invalid_reason: 'chat.error.reason',
+  member_not_found: 'chat.mute.unknown',
 }
 
 /** How a refusal reads: rate_limited with its wait, the chat's codes, else the shared messages. */
@@ -210,8 +211,8 @@ export function chatNotice(chat: ClassChat, channel: ChatChannel, impersonating:
   if (chat.read_only === 'class_archived') return 'chat.readOnly.archived'
   if (chat.read_only !== '') return 'chat.readOnly.class'
   if (impersonating) return 'chat.readOnly.impersonation'
-  // Muted (M8-T04b): the class channel only; her DM keeps its composer.
-  if (chat.muted && channel.kind === 'class') return 'chat.muted'
+  // Muted (M8-T04b): the class channel only; her DM keeps its composer (offered only while the DMs are on).
+  if (chat.muted && channel.kind === 'class') return chat.dm_enabled ? 'chat.muted' : 'chat.mutedNoDm'
   return 'chat.readOnly.class'
 }
 
@@ -682,21 +683,34 @@ export async function markReportHandled(qc: QueryClient, classId: string, report
   await qc.invalidateQueries({ queryKey: ['classes', 'chat-reports', classId] })
 }
 
+/** What the jump to a message found: held, not in the channel, or not reached (too old, a failed read, cancelled). */
+export type FindResult = 'found' | 'absent' | 'gave_up'
+
 /**
  * Brings a message into the log for the jump from a report: older pages are
  * read until it is held, the channel has no older message, or `maxPages`
  * pages were read. Ids grow with time, so once the oldest held id is below
- * it and it is not held, it is not in the channel. Resolves whether it is held.
+ * it and it is not held, it is not in the channel ('absent'). The page cap,
+ * a page that brings nothing older, a failed read or the signal (checked
+ * between pages) give up.
  */
-export async function loadUntil(qc: QueryClient, channelId: string, id: string, maxPages = 20): Promise<boolean> {
+export async function loadUntil(qc: QueryClient, channelId: string, id: string, { signal, maxPages = 20 }: { signal?: AbortSignal; maxPages?: number } = {}): Promise<FindResult> {
   const key = chatMessagesKey(channelId)
   for (let i = 0; ; i++) {
+    if (signal?.aborted) return 'gave_up'
     const log = qc.getQueryData<ChannelLog>(key)
-    if (!log) return false
-    if (log.messages.some((m) => m.id === id)) return true
+    if (!log) return 'gave_up'
+    if (log.messages.some((m) => m.id === id)) return 'found'
     const oldest = log.messages[0]?.id
-    if (!log.more || (oldest !== undefined && oldest < id) || i === maxPages) return false
-    await loadOlder(qc, channelId)
+    if (!log.more || (oldest !== undefined && oldest < id)) return 'absent'
+    if (i === maxPages) return 'gave_up'
+    try {
+      await loadOlder(qc, channelId)
+    } catch {
+      return 'gave_up'
+    }
+    // No progress (an empty page that still says "more"): stop rather than ask again.
+    if (qc.getQueryData<ChannelLog>(key)?.messages[0]?.id === oldest) return 'gave_up'
   }
 }
 
@@ -758,6 +772,8 @@ const off = [
     // Not on screen: read again from the newest page when it opens. Pending
     // and failed sends stay (only the stored messages are dropped).
     else dropStored(qc, c.channel)
+    // A reported message deleted (by its author, or in another tab): the owner's reports lists show the tombstone.
+    void qc.invalidateQueries({ queryKey: ['classes', 'chat-reports'] })
   }),
   events.on('chat.settings', (event, qc) => {
     const classId = (event.data as { class?: unknown } | undefined)?.class

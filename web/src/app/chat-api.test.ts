@@ -482,6 +482,8 @@ describe('moderation (M8-T04b)', () => {
   test('chatNotice: muted on the class channel only; the DM keeps its composer', () => {
     const chat: ClassChat = { class_enabled: true, dm_enabled: true, read_only: '', muted: true, channels: [] }
     expect(chatNotice(chat, { id: 'c', kind: 'class', enabled: true, can_send: false }, false)).toBe('chat.muted')
+    // DMs off: the notice promises no private conversation.
+    expect(chatNotice({ ...chat, dm_enabled: false }, { id: 'c', kind: 'class', enabled: true, can_send: false }, false)).toBe('chat.mutedNoDm')
     expect(chatNotice(chat, { id: 'd', kind: 'dm', enabled: true, can_send: true }, false)).toBeNull()
     // Off and read only say why first.
     expect(chatNotice(chat, { id: 'c', kind: 'class', enabled: false, can_send: false }, false)).toBe('chat.offNotice')
@@ -525,11 +527,14 @@ describe('moderation (M8-T04b)', () => {
     expect(qc.getQueryState(myClassChatKey('k1'))!.isInvalidated).toBe(true)
   })
 
-  test('loadUntil reads older pages until the message is held, and stops once below it or out of pages', async () => {
+  test('loadUntil: found after older pages, absent once below it, gave up at the page cap, without progress, on a failure or a cancel', async () => {
     const all = Array.from({ length: 6 }, (_, i) => msg(`m${i}`))
+    const st = { fail: false, empty: false }
     fakeApi({
       routes: {
         'GET /app/chat/channels/ch1/messages': (_init, url) => {
+          if (st.fail) return json(500, { error: { code: 'internal', message: '' } })
+          if (st.empty) return json(200, { messages: [], more: true })
           const before = url.searchParams.get('before')!
           const below = all.filter((m) => m.id < before).reverse().slice(0, 2)
           return json(200, { messages: below, more: below.at(-1)!.id > 'm0' })
@@ -538,13 +543,33 @@ describe('moderation (M8-T04b)', () => {
     })
     const qc = new QueryClient()
     qc.setQueryData(KEY, log(all.slice(4), { more: true }))
-    expect(await loadUntil(qc, CH, 'm1')).toBe(true)
+    expect(await loadUntil(qc, CH, 'm1')).toBe('found')
     expect(ids(qc.getQueryData(KEY))).toEqual(['m0', 'm1', 'm2', 'm3', 'm4', 'm5'])
     // Not in the channel: between held ids, nothing read.
-    expect(await loadUntil(qc, CH, 'm2x')).toBe(false)
-    // A bound on the pages read.
+    expect(await loadUntil(qc, CH, 'm2x')).toBe('absent')
+    // The page cap.
     qc.setQueryData(KEY, log(all.slice(4), { more: true }))
-    expect(await loadUntil(qc, CH, 'm0', 1)).toBe(false)
+    expect(await loadUntil(qc, CH, 'm0', { maxPages: 1 })).toBe('gave_up')
     expect(ids(qc.getQueryData(KEY))).toEqual(['m2', 'm3', 'm4', 'm5'])
+    // A page that brings nothing older stops the loop.
+    st.empty = true
+    expect(await loadUntil(qc, CH, 'm0')).toBe('gave_up')
+    // A failed read.
+    st.empty = false
+    st.fail = true
+    expect(await loadUntil(qc, CH, 'm0')).toBe('gave_up')
+    // Cancelled: nothing read.
+    st.fail = false
+    const ctrl = new AbortController()
+    ctrl.abort()
+    expect(await loadUntil(qc, CH, 'm0', { signal: ctrl.signal })).toBe('gave_up')
+    expect(ids(qc.getQueryData(KEY))).toEqual(['m2', 'm3', 'm4', 'm5'])
+  })
+
+  test('chat.deleted reads the owner’s reports lists again (a reported message deleted by its author or in another tab)', () => {
+    const qc = new QueryClient()
+    qc.setQueryData(['classes', 'chat-reports', 'k1', 'open'], { pages: [], pageParams: [] })
+    events.apply({ type: 'chat.deleted', topic: 'class:k1', seq: 1, ts: '', data: { channel: CH, id: 'm1' } }, qc)
+    expect(qc.getQueryState(['classes', 'chat-reports', 'k1', 'open'])!.isInvalidated).toBe(true)
   })
 })

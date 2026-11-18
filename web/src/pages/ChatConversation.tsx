@@ -88,8 +88,10 @@ interface Props {
   canReport?: boolean
   /** A message to bring into view and highlight (a report's "Voir le message"); `seq` repeats a jump. */
   focus?: { id: string; seq: number } | null
-  /** The focused message is not in the channel's history the page could read. */
-  onFocusMissing?: () => void
+  /** The focused message is not in the channel ('absent'), or was not reached: too old, or a read failed ('gave_up'). */
+  onFocusMissing?: (why: 'absent' | 'gave_up') => void
+  /** One's own messages may be deleted (default: canSend); a muted student still deletes hers (M8-T04b). */
+  canDeleteOwn?: boolean
 }
 
 /** The owner's mute of a message's author: null when the author cannot be muted (not an active student). */
@@ -122,6 +124,7 @@ function Conversation({
   canReport = false,
   focus = null,
   onFocusMissing,
+  canDeleteOwn = canSend,
   tz,
 }: Props & { tz: string | null }) {
   const { t } = useI18n()
@@ -221,28 +224,25 @@ function Conversation({
   })
   useEffect(() => {
     if (!focus || !logReady || tz === null) return
-    let live = true
-    void loadUntil(qc, channelId, focus.id)
-      .catch(() => false)
-      .then((held) => {
-        if (!live) return
-        if (!held) {
-          setHighlighted(null)
-          onMissingRef.current?.()
-          return
-        }
-        setHighlighted(focus.id)
-        // After the rows are drawn.
-        requestAnimationFrame(() => {
-          const el = listRef.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(focus.id)}"]`)
-          if (!el) return
-          el.scrollIntoView?.({ block: 'center' })
-          el.focus({ preventScroll: true })
-        })
+    // Cancelled when another jump starts or the conversation leaves (checked between pages).
+    const ctrl = new AbortController()
+    void loadUntil(qc, channelId, focus.id, { signal: ctrl.signal }).then((found) => {
+      if (ctrl.signal.aborted) return
+      if (found !== 'found') {
+        setHighlighted(null)
+        onMissingRef.current?.(found)
+        return
+      }
+      setHighlighted(focus.id)
+      // After the rows are drawn.
+      requestAnimationFrame(() => {
+        const el = listRef.current?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(focus.id)}"]`)
+        if (!el) return
+        el.scrollIntoView?.({ block: 'center' })
+        el.focus({ preventScroll: true })
       })
-    return () => {
-      live = false
-    }
+    })
+    return () => ctrl.abort()
   }, [focus, logReady, tz, qc, channelId])
 
   const remove = useMutation({
@@ -316,7 +316,7 @@ function Conversation({
                         key={r.key}
                         testId={`${testId}-m-${r.m.id}`}
                         m={r.m}
-                        canDelete={canSend || canModerate}
+                        canDelete={canDeleteOwn || canModerate}
                         canModerate={canModerate}
                         mute={mute}
                         canReport={canReport}
@@ -424,6 +424,7 @@ function ReportModal({
 }) {
   const { t } = useI18n()
   const [reason, setReason] = useState('')
+  const reasonRef = useRef<HTMLTextAreaElement>(null)
   const count = reasonLength(reason)
   const over = count > REPORT_REASON_MAX
   const send = useMutation({
@@ -452,6 +453,7 @@ function ReportModal({
       open={message !== null}
       onClose={close}
       busy={send.isPending}
+      initialFocus={reasonRef}
       title={t('chat.report.title')}
       closeLabel={t('common.close')}
       footer={
@@ -479,8 +481,8 @@ function ReportModal({
             hint={t('chat.report.reasonHint')}
             dir="auto"
             rows={3}
+            ref={reasonRef}
             value={reason}
-            autoFocus
             aria-invalid={over || undefined}
             onChange={(e) => setReason(e.target.value)}
           />
