@@ -210,6 +210,7 @@ func TestChatMute(t *testing.T) {
 	badrM := memberOf(t, f, c.class, c.badr)
 	dm := f.dmOf(t, c.class, nil, c.amalC, http.StatusCreated)
 	base := "/app/classes/" + c.class.String()
+	before := msgOf(t, f.post(c.channel, "a-0", "Avant", c.amalC))
 
 	// Refusals first: nothing is written.
 	want(t, "no body", f.do("PUT", mutePath(c.class, amalM), `{}`, w.ProfA), http.StatusBadRequest, "invalid_mute")
@@ -267,12 +268,24 @@ func TestChatMute(t *testing.T) {
 	if rec := f.post(c.channel, "b-1", "Badr parle", c.badrC); rec.Code != http.StatusCreated {
 		t.Errorf("badr: %d", rec.Code)
 	}
-	if p := pageOf(t, f.do("GET", msgsPath(c.channel), "", c.amalC)); len(p.Messages) != 1 {
+	if p := pageOf(t, f.do("GET", msgsPath(c.channel), "", c.amalC)); len(p.Messages) != 2 {
 		t.Errorf("muted reads: %+v", p)
 	}
 	// A refused send stores nothing; her own delete still works.
-	if n := f.count(t, `SELECT count(*) FROM chat_messages WHERE sender_id = $1 AND channel_id = $2`, c.amal, c.channel); n != 0 {
+	if n := f.count(t, `SELECT count(*) FROM chat_messages WHERE sender_id = $1 AND channel_id = $2 AND id <> $3`, c.amal, c.channel, before.ID); n != 0 {
 		t.Errorf("stored while muted: %d", n)
+	}
+	want(t, "muted deletes her own", f.do("DELETE", delPath(before.ID), "", c.amalC), http.StatusNoContent, "")
+	if n := f.count(t, `SELECT count(*) FROM chat_messages WHERE id = $1 AND deleted_by = $2`, before.ID, c.amal); n != 1 {
+		t.Errorf("her own delete while muted")
+	}
+	// Refused class sends do not use the send limit: past it, her DM
+	// still goes through.
+	for i := range chat.DefaultSendRate + 1 {
+		want(t, "muted send", f.post(c.channel, fmt.Sprintf("mx-%d", i), "x", c.amalC), http.StatusForbidden, "chat_muted")
+	}
+	if rec := f.post(dm.ID, "m-dm-2", "Toujours là", c.amalC); rec.Code != http.StatusCreated {
+		t.Errorf("DM after %d muted attempts: %d %s", chat.DefaultSendRate+1, rec.Code, rec.Body)
 	}
 
 	// The owner's member reads.

@@ -282,7 +282,10 @@ SELECT r.id, r.reason, r.created_at, r.handled_at, r.handled_by,
        m.created_at AS message_created_at, m.deleted_at, m.deleted_by,
        m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
 FROM chat_reports r
-JOIN chat_messages m ON m.id = r.message_id AND m.org_id = r.org_id
+-- Only messages of the report's own class channel (the report route
+-- checks it; the list does not trust it).
+JOIN chat_messages m ON m.id = r.message_id AND m.org_id = r.org_id AND m.class_id = r.class_id
+JOIN chat_channels ch ON ch.id = m.channel_id AND ch.org_id = m.org_id AND ch.class_id = r.class_id AND ch.kind = 'class'
 JOIN accounts ra ON ra.id = r.reporter_id AND ra.org_id = r.org_id
 LEFT JOIN accounts sa ON sa.id = m.sender_id AND (sa.org_id IS NULL OR sa.org_id = m.org_id)
 LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
