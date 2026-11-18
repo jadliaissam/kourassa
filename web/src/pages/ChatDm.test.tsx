@@ -67,6 +67,7 @@ const msg = (id: string, channel: string, over: Partial<ChatMessage> = {}): Chat
   sender: { id: 's1', name: 'Amina Alaoui', role: 'student' },
   mine: false,
   body: `Texte ${id}`,
+  file: null,
   created_at: '2026-11-16T10:00:00Z',
   deleted: null,
   ...over,

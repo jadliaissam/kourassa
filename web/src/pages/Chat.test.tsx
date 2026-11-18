@@ -58,6 +58,7 @@ const msg = (id: string, over: Partial<ChatMessage> = {}): ChatMessage => ({
   sender: { id: 's2', name: 'Youssef Benali', role: 'student' },
   mine: false,
   body: `Texte ${id}`,
+  file: null,
   created_at: '2026-11-16T10:00:00Z',
   deleted: null,
   ...over,

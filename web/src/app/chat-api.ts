@@ -4,9 +4,12 @@
 // first, older pages on demand, the live catch-up with `after`), the
 // optimistic send over the socket with a browser-made client_id (REST when
 // the socket is not online; a retry keeps the client_id, so the server
-// stores one message), the own delete and the live handlers.
+// stores one message), the own delete and the live handlers. Attachments
+// (M8-T03b): one file per message, uploaded before the send (progress,
+// cancel), its id kept by a failed send for the retry.
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api, ApiError, isApiError } from '../api/client'
+import { uploadFile } from '../api/files'
 import { errorMessageKey } from '../api/messages'
 import type { MessageKey } from '../i18n/messages'
 import type { TranslateFn } from '../i18n/translate'
@@ -20,6 +23,14 @@ export interface ChatSender {
   role: 'professor' | 'student'
 }
 
+/** A message's attachment (M8-T03a); its bytes: GET /app/files/{id}. */
+export interface ChatFile {
+  id: string
+  name: string
+  mime: string
+  size: number
+}
+
 export interface ChatMessage {
   id: string
   channel_id: string
@@ -28,6 +39,8 @@ export interface ChatMessage {
   mine: boolean
   /** '' once deleted. */
   body: string
+  /** The attachment, or null (always null on a tombstone). */
+  file: ChatFile | null
   created_at: string
   /** by: 'author', 'account' (the sender's account was deleted), 'professor' (T04), '' (the deleting account is gone). */
   deleted: { at: string; by: 'author' | 'account' | 'professor' | '' } | null
@@ -52,11 +65,22 @@ export interface ClassChat {
   channels: ChatChannel[]
 }
 
+/** A pending message's attachment: the local file (previewed from it: the uploader cannot read an unsent file). */
+export interface PendingFile {
+  local: File
+  /** The uploaded file's id, once the bytes are in the bucket: a retry sends it again without uploading. */
+  id?: string
+  /** The share sent while uploading (0 to 1). */
+  progress?: number
+}
+
 /** A message sent from this page and not stored yet (or refused). */
 export interface PendingMessage {
   client_id: string
   body: string
-  status: 'sending' | 'failed'
+  /** The attachment (M8-T03b). */
+  file?: PendingFile
+  status: 'uploading' | 'sending' | 'failed'
   /** The refusal (an ApiError), when failed. */
   error: unknown
   /** When it was written, for its place and time on screen. */
@@ -89,6 +113,33 @@ export interface ChannelLog {
 export const CHAT_BODY_MAX = 2000
 export const CHAT_PAGE = 50
 
+/** The platform's cap on an attachment (the org's limit can be lower: the server says so, `file_too_large`). */
+export const CHAT_FILE_MAX_BYTES = 10 << 20
+const FILE_NAME_MAX = 255
+
+/** Shown inline (M8 decision 7); every other type is a download chip. */
+const INLINE_IMAGES = new Set(['image/png', 'image/jpeg', 'image/gif', 'image/webp'])
+export const isInlineImage = (mime: string) => INLINE_IMAGES.has(mime)
+/** The local file's preview in the composer and a pending row: the same types, by extension (as the server derives them). */
+export const isImageName = (name: string) => /\.(png|jpe?g|gif|webp)$/i.test(name)
+
+/**
+ * The browser's check before anything is sent: what the server would refuse
+ * whatever the org (empty, over 10 MiB, no extension, a name too long). The
+ * org's own types and a lower org limit are the server's answer to the
+ * upload's signature (`type_not_allowed`, `file_too_large`), before any byte
+ * is sent: the web is not told the org's settings.
+ */
+export function checkChatFile(file: File): MessageKey | null {
+  const name = file.name.trim()
+  if (name === '' || [...name].length > FILE_NAME_MAX) return 'files.error.invalid_name'
+  const dot = name.lastIndexOf('.')
+  if (dot <= 0 || dot === name.length - 1) return 'files.error.type_not_allowed'
+  if (file.size === 0) return 'files.error.invalid_size'
+  if (file.size > CHAT_FILE_MAX_BYTES) return 'chat.error.fileTooLarge'
+  return null
+}
+
 /** The write and send refusals told on screen; rate_limited is told with its wait (chatErrorText). */
 export const CHAT_ERRORS: Partial<Record<string, MessageKey>> = {
   chat_disabled: 'chat.error.disabled',
@@ -97,6 +148,15 @@ export const CHAT_ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_body: 'chat.error.body',
   not_found: 'chat.error.notFound',
   not_author: 'chat.error.notAuthor',
+  invalid_file: 'chat.error.file',
+  file_too_large: 'files.error.file_too_large',
+  type_not_allowed: 'files.error.type_not_allowed',
+  invalid_name: 'files.error.invalid_name',
+  invalid_size: 'files.error.invalid_size',
+  files_not_configured: 'files.error.files_not_configured',
+  upload_missing: 'files.error.upload_missing',
+  upload_mismatch: 'files.error.upload_mismatch',
+  upload_refused: 'files.error.upload_refused',
 }
 
 /** How a refusal reads: rate_limited with its wait, the chat's codes, else the shared messages. */
@@ -238,6 +298,9 @@ const byId = (a: ChatMessage, b: ChatMessage) => (a.id < b.id ? -1 : a.id > b.id
 /** The server's normalization of a body (CR and CRLF to LF, ends trimmed), to match a pending one. */
 export const normalizeBody = (body: string) => body.replace(/\r\n?/g, '\n').trim()
 
+/** A pending message and a stored one carry the same attachment (by its id once uploaded, else none on either). */
+const sameFile = (p: PendingMessage, m: ChatMessage) => (p.file?.id ?? null) === (m.file?.id ?? null)
+
 /**
  * Puts `incoming` into the log (a known id is replaced: a tombstone), ids
  * ascending. A message of one's own that arrives through a list while one
@@ -250,7 +313,7 @@ function upsert(log: ChannelLog, incoming: ChatMessage[], cursor = log.cursor): 
   let pending = log.pending
   for (const m of incoming) {
     if (!map.has(m.id) && m.mine && m.deleted === null && !pending.some((p) => p.shadowedBy === m.id)) {
-      const i = pending.findIndex((p) => p.status === 'sending' && !p.shadowedBy && normalizeBody(p.body) === m.body)
+      const i = pending.findIndex((p) => p.status === 'sending' && !p.shadowedBy && normalizeBody(p.body) === m.body && sameFile(p, m))
       if (i >= 0) pending = pending.map((p, j) => (j === i ? { ...p, shadowedBy: m.id } : p))
     }
     map.set(m.id, m)
@@ -373,25 +436,78 @@ function patchPending(qc: QueryClient, channelId: string, clientId: string, patc
 /** Socket refusals that are not the server's answer to the message: REST is tried. */
 const FALLBACK = new Set(['timeout', 'not_started', 'stopped', 'session_ended', 'internal', 'in_progress', 'unknown_type'])
 
-const STATUS: Record<string, number> = { rate_limited: 429, chat_disabled: 403, read_only_impersonation: 403, not_author: 403, not_found: 404, class_read_only: 409, client_id_reused: 409 }
+const STATUS: Record<string, number> = {
+  rate_limited: 429,
+  chat_disabled: 403,
+  read_only_impersonation: 403,
+  not_author: 403,
+  not_found: 404,
+  class_read_only: 409,
+  client_id_reused: 409,
+  invalid_file: 400,
+  upload_missing: 409,
+  upload_mismatch: 409,
+  files_not_configured: 503,
+}
+
+/** Refusals after which the uploaded file cannot be sent: a retry uploads it again. */
+const STALE_FILE = new Set(['invalid_file', 'upload_missing', 'upload_mismatch'])
+
+/** The uploads in flight, by channel and client_id: a cancel aborts the PUT. */
+const uploads = new Map<string, AbortController>()
+const uploadKey = (channelId: string, clientId: string) => `${channelId}\n${clientId}`
 
 /** A browser-made client_id (the server's 1–64 of A–Z a–z 0–9 - _). */
 export const newClientId = () => crypto.randomUUID()
 
 /**
- * Sends `body` with `clientId` (a retry passes the same one): shown at once
- * as pending, over the socket when it is online, else (or when the socket
- * gives no answer) over REST; the stored message replaces the pending one.
- * Resolves with the refusal (an ApiError) or null.
+ * Sends `body` (and `file`, or the pending one's on a retry) with `clientId`
+ * (a retry passes the same one): shown at once as pending; the file is
+ * uploaded first (progress on the pending row; `cancelChatUpload` aborts it)
+ * unless an earlier attempt already did; then over the socket when it is
+ * online, else (or when the socket gives no answer) over REST; the stored
+ * message replaces the pending one. Resolves with the refusal (an ApiError)
+ * or null (also when cancelled).
  */
-export async function sendChatMessage(socket: SocketClient, qc: QueryClient, channelId: string, clientId: string, body: string): Promise<unknown> {
+export async function sendChatMessage(socket: SocketClient, qc: QueryClient, channelId: string, clientId: string, body: string, file?: File): Promise<unknown> {
   const at = new Date().toISOString()
-  patchPending(qc, channelId, clientId, (p) => ({ client_id: clientId, body, status: 'sending', error: null, at: p?.at ?? at, shadowedBy: p?.shadowedBy }))
+  const held = qc.getQueryData<ChannelLog>(chatMessagesKey(channelId))?.pending.find((p) => p.client_id === clientId)
+  let attached: PendingFile | undefined = file ? { local: file } : held?.file
+  const upload = attached !== undefined && attached.id === undefined
+  patchPending(qc, channelId, clientId, (p) => ({
+    client_id: clientId,
+    body,
+    file: attached && { ...attached, progress: upload ? 0 : undefined },
+    status: upload ? 'uploading' : 'sending',
+    error: null,
+    at: p?.at ?? at,
+    shadowedBy: p?.shadowedBy,
+  }))
+  const key = uploadKey(channelId, clientId)
+  const ctrl = new AbortController()
   try {
+    if (attached && upload) {
+      uploads.set(key, ctrl)
+      let shown = 0
+      const local = attached.local
+      const uploaded = await uploadFile({ purpose: 'chat_attachment', channel_id: channelId, file: local }, ctrl.signal, (sent) => {
+        // Whole percents only: one cache write per step, not per network event.
+        const pct = Math.floor(sent * 100)
+        if (pct === shown) return
+        shown = pct
+        patchPending(qc, channelId, clientId, (p) => (p?.file ? { ...p, file: { ...p.file, progress: pct / 100 } } : (p ?? null)))
+      })
+      uploads.delete(key)
+      attached = { local, id: uploaded.id }
+      const done = attached
+      patchPending(qc, channelId, clientId, (p) => (p ? { ...p, file: done, status: 'sending' } : null))
+    }
+    const fileId = attached?.id
+    const payload = { client_id: clientId, body, ...(fileId ? { file_id: fileId } : {}) }
     let message: ChatMessage | undefined
     if (socket.getState().status === 'online') {
       try {
-        message = (await socket.send<{ message: ChatMessage }>('chat.send', { channel_id: channelId, client_id: clientId, body }, { timeoutMs: 10_000, failOnWait: true })).message
+        message = (await socket.send<{ message: ChatMessage }>('chat.send', { channel_id: channelId, ...payload }, { timeoutMs: 10_000, failOnWait: true })).message
       } catch (err) {
         if (!isSocketError(err)) throw err
         if (!FALLBACK.has(err.code)) {
@@ -400,7 +516,7 @@ export async function sendChatMessage(socket: SocketClient, qc: QueryClient, cha
         }
       }
     }
-    message ??= (await api.post<{ message: ChatMessage }>(`/app/chat/channels/${enc(channelId)}/messages`, { client_id: clientId, body })).message
+    message ??= (await api.post<{ message: ChatMessage }>(`/app/chat/channels/${enc(channelId)}/messages`, payload)).message
     const stored = message
     qc.setQueryData<ChannelLog>(chatMessagesKey(channelId), (old) => {
       if (!old) return old
@@ -409,22 +525,32 @@ export async function sendChatMessage(socket: SocketClient, qc: QueryClient, cha
     })
     return null
   } catch (err) {
+    // Cancelled: the pending one is already gone.
+    if (ctrl.signal.aborted) return null
+    // A file the server will not take is uploaded again by the retry.
+    const keep = attached && (isApiError(err) && STALE_FILE.has(err.code) ? { local: attached.local } : { local: attached.local, id: attached.id })
     // Shown again as failed even if a listed message had hidden it (or it was dropped).
-    patchPending(qc, channelId, clientId, (p) => ({ ...(p ?? { client_id: clientId, body, at }), status: 'failed', error: err, shadowedBy: undefined }))
+    patchPending(qc, channelId, clientId, (p) => ({ ...(p ?? { client_id: clientId, body, at }), file: keep, status: 'failed', error: err, shadowedBy: undefined }))
     return err
+  } finally {
+    if (uploads.get(key) === ctrl) uploads.delete(key)
   }
 }
 
-/** Drops a failed message the writer gave up on. */
-export function discardPending(qc: QueryClient, channelId: string, clientId: string) {
+/** Cancels an upload in flight (the PUT is aborted) and drops its pending message. */
+export function cancelChatUpload(qc: QueryClient, channelId: string, clientId: string) {
+  uploads.get(uploadKey(channelId, clientId))?.abort()
   patchPending(qc, channelId, clientId, () => null)
 }
+
+/** Drops a failed message the writer gave up on. */
+export const discardPending = cancelChatUpload
 
 /** Deletes one's own message: a tombstone at once, then the server's (chat.deleted) when it comes. */
 export async function deleteChatMessage(qc: QueryClient, channelId: string, id: string): Promise<void> {
   await api.delete(`/app/chat/messages/${enc(id)}`)
   qc.setQueryData<ChannelLog>(chatMessagesKey(channelId), (old) =>
-    old && { ...old, messages: old.messages.map((m) => (m.id === id && !m.deleted ? { ...m, body: '', deleted: { at: new Date().toISOString(), by: 'author' } } : m)) },
+    old && { ...old, messages: old.messages.map((m) => (m.id === id && !m.deleted ? { ...m, body: '', file: null, deleted: { at: new Date().toISOString(), by: 'author' } } : m)) },
   )
 }
 

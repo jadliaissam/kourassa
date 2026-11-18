@@ -2,7 +2,8 @@ import { QueryClient, QueryObserver } from '@tanstack/react-query'
 import { events } from '../realtime/registry'
 import { SocketError, type SocketClient } from '../realtime/socket'
 import { fakeApi, json } from '../test/fakeApi'
-import { catchUp, chatMessagesKey, chatMessagesQuery, dmListKey, dmListQuery, loadOlderDms, mergeDmFirstPage, mergeNewest, sendChatMessage, splitLinks, type ChannelLog, type ChatMessage } from './chat-api'
+import { FakeXhr, installFakeXhr, uploadsSent } from '../test/fakeXhr'
+import { cancelChatUpload, catchUp, chatMessagesKey, checkChatFile, isInlineImage, chatMessagesQuery, dmListKey, dmListQuery, loadOlderDms, mergeDmFirstPage, mergeNewest, sendChatMessage, splitLinks, type ChannelLog, type ChatMessage } from './chat-api'
 
 // The chat's data layer (M8-T01b): the newest page merged into what is held
 // (overlap, gap by the cursor, a refetch racing a catch-up or an ack), the
@@ -17,6 +18,7 @@ const msg = (id: string, over: Partial<ChatMessage> = {}): ChatMessage => ({
   sender: { id: 's2', name: 'Youssef', role: 'student' },
   mine: false,
   body: `Texte ${id}`,
+  file: null,
   created_at: '2026-11-16T10:00:00Z',
   deleted: null,
   ...over,
@@ -277,4 +279,150 @@ test('an off-screen chat.deleted keeps the pending and failed sends of the log',
   qc.setQueryData(chatMessagesKey('ch2'), log([msg('m1')]))
   events.apply({ type: 'chat.deleted', topic: 'class:k1', seq: 1, ts: '', data: { channel: 'ch2', id: 'm1' } }, qc)
   expect(qc.getQueryData(chatMessagesKey('ch2'))).toBeUndefined()
+})
+
+// Attachments (M8-T03b): the browser's check, the upload before the send
+// (progress, cancel), a failed send keeping the uploaded file for its retry.
+describe('attachments', () => {
+  const offline = { getState: () => ({ status: 'offline', pending: 0 }), send: vi.fn() } as unknown as SocketClient
+  const photo = () => new File([new Uint8Array(400)], 'photo.png', { type: 'image/png' })
+  const signed = (id: string) =>
+    json(201, {
+      file: { id, purpose: 'chat_attachment', name: 'photo.png', mime: 'image/png', size: 400, url: `/app/files/${id}`, created_at: '' },
+      upload: { method: 'PUT', url: `http://bucket.test/b/${id}`, headers: { 'Content-Type': 'image/png' }, expires_at: '' },
+    })
+  const stored = (fileId: string) => msg('m1', { mine: true, body: '', file: { id: fileId, name: 'photo.png', mime: 'image/png', size: 400 } })
+  const pending = (qc: QueryClient) => qc.getQueryData<ChannelLog>(KEY)!.pending
+
+  test('checkChatFile: empty, over 10 MiB, no extension and a long name refused; the org’s types are left to the server', () => {
+    const f = (name: string, size: number) => new File([new Uint8Array(size)], name)
+    expect(checkChatFile(f('notes.pdf', 3))).toBeNull()
+    expect(checkChatFile(f('archive.xyz', 3))).toBeNull()
+    expect(checkChatFile(f('vide.pdf', 0))).toBe('files.error.invalid_size')
+    expect(checkChatFile(f('Makefile', 3))).toBe('files.error.type_not_allowed')
+    expect(checkChatFile(f('point.', 3))).toBe('files.error.type_not_allowed')
+    expect(checkChatFile(f(`${'a'.repeat(252)}.pdf`, 3))).toBe('files.error.invalid_name')
+    expect(checkChatFile(Object.defineProperty(f('gros.pdf', 1), 'size', { value: (10 << 20) + 1 }))).toBe('chat.error.fileTooLarge')
+    expect(checkChatFile(Object.defineProperty(f('juste.pdf', 1), 'size', { value: 10 << 20 }))).toBeNull()
+    expect(isInlineImage('image/webp')).toBe(true)
+    expect(isInlineImage('image/svg+xml')).toBe(false)
+    expect(isInlineImage('application/pdf')).toBe(false)
+  })
+
+  test('signs for the channel, PUTs with progress, then sends the file id; the body may be empty', async () => {
+    installFakeXhr()
+    const qc = new QueryClient()
+    qc.setQueryData(KEY, log([]))
+    const { calls } = fakeApi({
+      routes: { 'POST /app/files': () => signed('f1'), 'POST /app/chat/channels/ch1/messages': () => json(201, { message: stored('f1') }) },
+    })
+    const file = photo()
+    const sent = sendChatMessage(offline, qc, CH, 'cid-1', '', file)
+    expect(pending(qc)).toEqual([expect.objectContaining({ status: 'uploading', file: { local: file, progress: 0 } })])
+    await uploadsSent(1)
+    expect(JSON.parse(String(calls('POST /app/files')[0]![1]!.body))).toEqual({ purpose: 'chat_attachment', channel_id: CH, name: 'photo.png', size: 400 })
+    const xhr = FakeXhr.instances[0]!
+    expect(xhr).toMatchObject({ method: 'PUT', url: 'http://bucket.test/b/f1', headers: { 'Content-Type': 'image/png' }, withCredentials: false, body: file })
+    xhr.progress(100, 400)
+    expect(pending(qc)[0]!.file!.progress).toBe(0.25)
+    xhr.respond(200)
+    expect(await sent).toBeNull()
+    expect(JSON.parse(String(calls('POST /app/chat/channels/ch1/messages')[0]![1]!.body))).toEqual({ client_id: 'cid-1', body: '', file_id: 'f1' })
+    expect(qc.getQueryData<ChannelLog>(KEY)).toMatchObject({ pending: [], messages: [{ id: 'm1', file: { id: 'f1' } }] })
+  })
+
+  test('a cancel aborts the PUT and drops the pending message; nothing is sent', async () => {
+    installFakeXhr()
+    const qc = new QueryClient()
+    qc.setQueryData(KEY, log([]))
+    const { calls } = fakeApi({ routes: { 'POST /app/files': () => signed('f1') } })
+    const sent = sendChatMessage(offline, qc, CH, 'cid-1', 'Voici', photo())
+    await uploadsSent(1)
+    cancelChatUpload(qc, CH, 'cid-1')
+    expect(FakeXhr.instances[0]!.aborted).toBe(true)
+    expect(await sent).toBeNull()
+    expect(pending(qc)).toEqual([])
+    expect(calls('POST /app/chat/channels/ch1/messages')).toHaveLength(0)
+  })
+
+  test('a refused send keeps the uploaded file: the retry sends the same id without uploading again', async () => {
+    installFakeXhr()
+    const qc = new QueryClient()
+    qc.setQueryData(KEY, log([]))
+    let n = 0
+    const { calls } = fakeApi({
+      routes: {
+        'POST /app/files': () => signed('f1'),
+        'POST /app/chat/channels/ch1/messages': () => (++n === 1 ? json(429, { error: { code: 'rate_limited', message: 'x' } }, { 'Retry-After': '3' }) : json(201, { message: stored('f1') })),
+      },
+    })
+    const first = sendChatMessage(offline, qc, CH, 'cid-1', '', photo())
+    await uploadsSent(1)
+    FakeXhr.instances[0]!.respond(200)
+    expect(await first).toMatchObject({ code: 'rate_limited' })
+    expect(pending(qc)).toEqual([expect.objectContaining({ status: 'failed', file: expect.objectContaining({ id: 'f1' }) })])
+    expect(await sendChatMessage(offline, qc, CH, 'cid-1', '')).toBeNull()
+    expect(calls('POST /app/files')).toHaveLength(1)
+    expect(FakeXhr.instances).toHaveLength(1)
+    expect(JSON.parse(String(calls('POST /app/chat/channels/ch1/messages')[1]![1]!.body))).toEqual({ client_id: 'cid-1', body: '', file_id: 'f1' })
+    expect(pending(qc)).toEqual([])
+  })
+
+  test.each(['upload_missing', 'upload_mismatch', 'invalid_file'])('after %s the retry uploads the file again', async (code) => {
+    installFakeXhr()
+    const qc = new QueryClient()
+    qc.setQueryData(KEY, log([]))
+    let files = 0
+    let sends = 0
+    const { calls } = fakeApi({
+      routes: {
+        'POST /app/files': () => signed(`f${++files}`),
+        'POST /app/chat/channels/ch1/messages': () => (++sends === 1 ? json(409, { error: { code, message: code } }) : json(201, { message: stored('f2') })),
+      },
+    })
+    const first = sendChatMessage(offline, qc, CH, 'cid-1', 'Photo', photo())
+    await uploadsSent(1)
+    FakeXhr.instances[0]!.respond(200)
+    expect(await first).toMatchObject({ code })
+    expect(pending(qc)[0]!.file!.id).toBeUndefined()
+    const retry = sendChatMessage(offline, qc, CH, 'cid-1', 'Photo')
+    await uploadsSent(2)
+    FakeXhr.instances[1]!.respond(200)
+    expect(await retry).toBeNull()
+    expect(JSON.parse(String(calls('POST /app/chat/channels/ch1/messages')[1]![1]!.body))).toEqual({ client_id: 'cid-1', body: 'Photo', file_id: 'f2' })
+  })
+
+  test('the bucket refusing the PUT fails the message as upload_refused; nothing is sent', async () => {
+    installFakeXhr()
+    const qc = new QueryClient()
+    qc.setQueryData(KEY, log([]))
+    const { calls } = fakeApi({ routes: { 'POST /app/files': () => signed('f1') } })
+    const sent = sendChatMessage(offline, qc, CH, 'cid-1', '', photo())
+    await uploadsSent(1)
+    FakeXhr.instances[0]!.respond(403)
+    expect(await sent).toMatchObject({ code: 'upload_refused' })
+    expect(pending(qc)).toEqual([expect.objectContaining({ status: 'failed', file: { local: expect.any(File) } })])
+    expect(calls('POST /app/chat/channels/ch1/messages')).toHaveLength(0)
+  })
+
+  test('a listed message of one’s own hides the pending one only when it carries the same file', async () => {
+    const qc = new QueryClient()
+    qc.setQueryData(KEY, log([msg('m1')]))
+    const ack = deferred<unknown>()
+    const socket = { getState: () => ({ status: 'online', pending: 0 }), send: () => ack.promise } as unknown as SocketClient
+    // Already uploaded (a retry): straight to the send.
+    qc.setQueryData<ChannelLog>(KEY, (old) => ({ ...old!, pending: [{ client_id: 'cid-1', body: '', file: { local: photo(), id: 'f1' }, status: 'failed', error: null, at: '' }] }))
+    const sent = sendChatMessage(socket, qc, CH, 'cid-1', '')
+    fakeApi({
+      routes: {
+        'GET /app/chat/channels/ch1/messages': () =>
+          json(200, { messages: [msg('m2', { mine: true, body: '', file: { id: 'f9', name: 'x.png', mime: 'image/png', size: 1 } }), stored('f1')].map((m, i) => ({ ...m, id: `m${i + 2}` })), more: false }),
+      },
+    })
+    await catchUp(qc, CH)
+    expect(pending(qc)).toEqual([expect.objectContaining({ client_id: 'cid-1', shadowedBy: 'm3' })])
+    ack.resolve({ message: { ...stored('f1'), id: 'm3' } })
+    await sent
+    expect(pending(qc)).toEqual([])
+  })
 })
