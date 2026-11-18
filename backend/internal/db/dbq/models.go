@@ -321,6 +321,18 @@ type ChatMessage struct {
 	DeletedBy *uuid.UUID
 }
 
+type ChatReport struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	MessageID  uuid.UUID
+	ReporterID uuid.UUID
+	Reason     *string
+	CreatedAt  time.Time
+	HandledAt  *time.Time
+	HandledBy  *uuid.UUID
+}
+
 type Class struct {
 	ID                      uuid.UUID
 	OrgID                   uuid.UUID
@@ -371,6 +383,7 @@ type ClassMember struct {
 	ProfessorNote *string
 	JoinedAt      time.Time
 	UpdatedAt     time.Time
+	ChatMutedAt   *time.Time
 }
 
 type ClassSectionRelease struct {

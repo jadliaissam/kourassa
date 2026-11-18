@@ -104,7 +104,7 @@ func (q *Queries) CreateClassGroup(ctx context.Context, arg CreateClassGroupPara
 
 const createClassMember = `-- name: CreateClassMember :one
 INSERT INTO class_members (id, org_id, class_id, account_id, status) VALUES ($1, $2, $3, $4, $5)
-RETURNING id, org_id, class_id, account_id, role, status, professor_note, joined_at, updated_at
+RETURNING id, org_id, class_id, account_id, role, status, professor_note, joined_at, updated_at, chat_muted_at
 `
 
 type CreateClassMemberParams struct {
@@ -135,6 +135,7 @@ func (q *Queries) CreateClassMember(ctx context.Context, arg CreateClassMemberPa
 		&i.ProfessorNote,
 		&i.JoinedAt,
 		&i.UpdatedAt,
+		&i.ChatMutedAt,
 	)
 	return i, err
 }
@@ -196,7 +197,7 @@ func (q *Queries) GetClassGroup(ctx context.Context, arg GetClassGroupParams) (C
 }
 
 const getClassMemberForUpdate = `-- name: GetClassMemberForUpdate :one
-SELECT id, org_id, class_id, account_id, role, status, professor_note, joined_at, updated_at FROM class_members WHERE id = $1 AND org_id = $2 AND class_id = $3 FOR NO KEY UPDATE
+SELECT id, org_id, class_id, account_id, role, status, professor_note, joined_at, updated_at, chat_muted_at FROM class_members WHERE id = $1 AND org_id = $2 AND class_id = $3 FOR NO KEY UPDATE
 `
 
 type GetClassMemberForUpdateParams struct {
@@ -218,6 +219,7 @@ func (q *Queries) GetClassMemberForUpdate(ctx context.Context, arg GetClassMembe
 		&i.ProfessorNote,
 		&i.JoinedAt,
 		&i.UpdatedAt,
+		&i.ChatMutedAt,
 	)
 	return i, err
 }
@@ -276,7 +278,7 @@ func (q *Queries) ListClassGroups(ctx context.Context, arg ListClassGroupsParams
 }
 
 const listClassMembers = `-- name: ListClassMembers :many
-SELECT m.id, m.account_id, m.status, m.joined_at, a.display_name, a.email, lower(a.display_name)::text AS sort_name,
+SELECT m.id, m.account_id, m.status, m.joined_at, m.chat_muted_at, a.display_name, a.email, lower(a.display_name)::text AS sort_name,
        coalesce((SELECT jsonb_agg(jsonb_build_object('id', g.id, 'kind', g.kind, 'name', g.name) ORDER BY g.kind, g.name)
                  FROM member_groups mg JOIN class_groups g ON g.id = mg.group_id AND g.org_id = mg.org_id
                  WHERE mg.member_id = m.id AND mg.org_id = m.org_id), '[]')::jsonb AS groups
@@ -308,6 +310,7 @@ type ListClassMembersRow struct {
 	AccountID   uuid.UUID
 	Status      string
 	JoinedAt    time.Time
+	ChatMutedAt *time.Time
 	DisplayName string
 	Email       string
 	SortName    string
@@ -340,6 +343,7 @@ func (q *Queries) ListClassMembers(ctx context.Context, arg ListClassMembersPara
 			&i.AccountID,
 			&i.Status,
 			&i.JoinedAt,
+			&i.ChatMutedAt,
 			&i.DisplayName,
 			&i.Email,
 			&i.SortName,
@@ -439,7 +443,7 @@ func (q *Queries) RenameClassGroup(ctx context.Context, arg RenameClassGroupPara
 const setClassMemberStatus = `-- name: SetClassMemberStatus :one
 UPDATE class_members SET status = $1, updated_at = now()
 WHERE id = $2 AND org_id = $3 AND class_id = $4
-RETURNING id, org_id, class_id, account_id, role, status, professor_note, joined_at, updated_at
+RETURNING id, org_id, class_id, account_id, role, status, professor_note, joined_at, updated_at, chat_muted_at
 `
 
 type SetClassMemberStatusParams struct {
@@ -467,6 +471,7 @@ func (q *Queries) SetClassMemberStatus(ctx context.Context, arg SetClassMemberSt
 		&i.ProfessorNote,
 		&i.JoinedAt,
 		&i.UpdatedAt,
+		&i.ChatMutedAt,
 	)
 	return i, err
 }

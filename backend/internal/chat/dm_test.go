@@ -244,7 +244,7 @@ func TestChatDMs(t *testing.T) {
 	want(t, "classmate deletes", f.do("DELETE", "/app/chat/messages/"+m1.ID.String(), "", c.badrC), http.StatusNotFound, "not_found")
 
 	// Own delete: told on both user: topics.
-	want(t, "owner deletes hers", f.do("DELETE", "/app/chat/messages/"+m1.ID.String(), "", w.ProfA), http.StatusForbidden, "not_author")
+	// (The owner's deletion of hers: TestChatModerationDelete, M8-T04a.)
 	want(t, "delete", f.do("DELETE", "/app/chat/messages/"+m1.ID.String(), "", c.amalC), http.StatusNoContent, "")
 	if f.userEvents(t, c.amal, chat.EventDeleted) != 1 || f.userEvents(t, prof, chat.EventDeleted) != 1 || f.events(t, c.class, chat.EventDeleted) != 0 {
 		t.Error("chat.deleted topics")

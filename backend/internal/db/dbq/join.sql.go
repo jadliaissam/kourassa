@@ -292,7 +292,7 @@ func (q *Queries) MyClasses(ctx context.Context, arg MyClassesParams) ([]MyClass
 const requestAgain = `-- name: RequestAgain :one
 UPDATE class_members SET status = $1, joined_at = now(), updated_at = now()
 WHERE id = $2 AND org_id = $3 AND class_id = $4 AND status IN ('pending', 'rejected')
-RETURNING id, org_id, class_id, account_id, role, status, professor_note, joined_at, updated_at
+RETURNING id, org_id, class_id, account_id, role, status, professor_note, joined_at, updated_at, chat_muted_at
 `
 
 type RequestAgainParams struct {
@@ -321,6 +321,7 @@ func (q *Queries) RequestAgain(ctx context.Context, arg RequestAgainParams) (Cla
 		&i.ProfessorNote,
 		&i.JoinedAt,
 		&i.UpdatedAt,
+		&i.ChatMutedAt,
 	)
 	return i, err
 }

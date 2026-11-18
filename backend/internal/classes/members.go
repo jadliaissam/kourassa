@@ -60,6 +60,9 @@ type Member struct {
 	Status      string        `json:"status"`
 	JoinedAt    time.Time     `json:"joined_at"`
 	Groups      []MemberGroup `json:"groups"`
+	// ChatMutedAt: muted in the class channel since then (M8-T04a), or
+	// null.
+	ChatMutedAt *time.Time `json:"chat_muted_at"`
 }
 
 // owned loads the actor's class for a read (404 otherwise).
@@ -359,7 +362,7 @@ func (s *Service) listMembers(w http.ResponseWriter, r *http.Request, a auth.Act
 		if err := json.Unmarshal(m.Groups, &groups); err != nil {
 			return err
 		}
-		out.Members = append(out.Members, Member{m.ID, m.AccountID, m.DisplayName, m.Email, m.Status, m.JoinedAt, groups})
+		out.Members = append(out.Members, Member{m.ID, m.AccountID, m.DisplayName, m.Email, m.Status, m.JoinedAt, groups, m.ChatMutedAt})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, out)

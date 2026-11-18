@@ -419,7 +419,7 @@ func TestChatMessages(t *testing.T) {
 	// Own delete: a tombstone, told once; another's: 403.
 	del := "/app/chat/messages/" + first.ID.String()
 	want(t, "badr deletes amal's", f.do("DELETE", del, "", c.badrC), http.StatusForbidden, "not_author")
-	want(t, "the professor deletes amal's (M8-T04)", f.do("DELETE", del, "", w.ProfA), http.StatusForbidden, "not_author")
+	// The owner's deletion of another's message: TestChatModerationDelete (M8-T04a).
 	w.EnsureImpersonation(t)
 	want(t, "impersonation deletes", f.do("DELETE", "/app/chat/messages/"+prof.ID.String(), "", w.ImpersonatingA), http.StatusForbidden, authz.CodeReadOnlyImpersonation)
 	want(t, "delete", f.do("DELETE", del, "", c.amalC), http.StatusNoContent, "")

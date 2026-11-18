@@ -130,6 +130,7 @@ func (s *Service) memberDetails(w http.ResponseWriter, r *http.Request, a auth.A
 			"member_id": m.MemberID, "name": m.DisplayName, "email": m.Email, "status": m.Status, "joined_at": m.JoinedAt,
 			"institutional_id": m.InstitutionalID, "institutional_id_confirmed": m.InstitutionalIDConfirmedAt != nil,
 			"institutional_email": verifiedEmail(m), "roster_matched": m.RosterMatched, "groups": gs,
+			"chat_muted_at": m.ChatMutedAt,
 		},
 		"attendance":    map[string]any{"rate": rate(int(came), int(absent)), "groups": rates, "records": records},
 		"participation": map[string]any{"plus": pt.Plus, "minus": pt.Minus, "net": pt.Plus - pt.Minus},
