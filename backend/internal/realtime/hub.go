@@ -288,6 +288,19 @@ func Throttle(ctx context.Context, key string, every time.Duration) bool {
 	return true
 }
 
+// Unthrottle forgets key on the connection running the current client
+// message: the action Throttle let through was refused, so the next one is
+// checked again rather than dropped.
+func Unthrottle(ctx context.Context, key string) {
+	g, ok := ctx.Value(connKey{}).(granted)
+	if !ok {
+		return
+	}
+	g.c.mu.Lock()
+	delete(g.c.last, key)
+	g.c.mu.Unlock()
+}
+
 // Resubscribe recomputes the topics of every connection of an account (after
 // a membership change or an org switch), re-reading its session; a
 // connection whose session ended is closed.

@@ -694,6 +694,7 @@ WITH mine AS (
   -- The owner's: the class channel, and the DMs of active members.
   SELECT ch.id AS channel_id, c.id AS class_id
   FROM classes c
+  JOIN orgs o ON o.id = c.org_id AND o.archived_at IS NULL
   JOIN chat_channels ch ON ch.class_id = c.id AND ch.org_id = c.org_id
   LEFT JOIN class_members dm ON dm.id = ch.member_id AND dm.class_id = c.id AND dm.org_id = c.org_id AND dm.status = 'active'
   LEFT JOIN accounts da ON da.id = dm.account_id AND da.org_id = c.org_id
@@ -704,6 +705,7 @@ WITH mine AS (
   SELECT ch.id, c.id
   FROM class_members me
   JOIN classes c ON c.id = me.class_id AND c.org_id = me.org_id AND c.archived_at IS NULL
+  JOIN orgs o ON o.id = c.org_id AND o.archived_at IS NULL
   JOIN chat_channels ch ON ch.class_id = c.id AND ch.org_id = c.org_id
     AND ((ch.kind = 'class' AND c.chat_class_enabled) OR (ch.kind = 'dm' AND ch.member_id = me.id AND c.chat_dm_enabled))
   WHERE me.org_id = $2 AND me.account_id = $1 AND me.status = 'active' AND c.owner_id <> $1
@@ -734,7 +736,7 @@ type ChatUnreadByClassRow struct {
 }
 
 // The caller's unread per class (the navigation), over the channels they
-// read in their classes that are not archived: as the class's owner, the
+// read in their classes that are not archived (nor their org): as the class's owner, the
 // class channel (on or off) and the DMs of active members whose account is
 // not disabled; as an active student, the class channel while on and her
 // own DM while the DM switch is on. Each channel counts others' live

@@ -217,29 +217,42 @@ func TestChatUnread(t *testing.T) {
 	}
 
 	a1 := msgOf(t, f.post(c.channel, "a-1", "Amal 1", c.amalC))
+	p1 := msgOf(t, f.post(c.channel, "p-1", "Prof 1", w.ProfA))
 	msgOf(t, f.post(c.channel, "b-1", "Badr 1", c.badrC))
 	b2 := msgOf(t, f.post(c.channel, "b-2", "Badr 2", c.badrC))
-	p1 := msgOf(t, f.post(c.channel, "p-1", "Prof 1", w.ProfA))
 	// A deleted message never counts.
 	if rec := f.do("DELETE", delPath(b2.ID), "", c.badrC); rec.Code != http.StatusNoContent {
 		t.Fatalf("delete: %d", rec.Code)
 	}
-	msgOf(t, f.post(dm.ID, "dm-a1", "Amal privé", c.amalC))
-	msgOf(t, f.post(dm.ID, "dm-a2", "Amal privé 2", c.amalC))
 	pdm := msgOf(t, f.post(dm.ID, "dm-p1", "Prof privé", w.ProfA))
-	msgOf(t, f.post(badrDM.ID, "dm-b1", "Badr privé", c.badrC))
+	msgOf(t, f.post(dm.ID, "dm-a1", "Amal privé", c.amalC))
+	da2 := msgOf(t, f.post(dm.ID, "dm-a2", "Amal privé 2", c.amalC))
+	db1 := msgOf(t, f.post(badrDM.ID, "dm-b1", "Badr privé", c.badrC))
 
-	// Amal: Badr 1 and Prof 1 in the class channel (not her own, not the
-	// tombstone), the professor's one in her DM.
-	if u := f.unreadOf(t, c.class, c.amalC); u["class"] != 2 || u["dm"] != 1 {
+	// A send moves the sender's own mark to her message (never told).
+	for _, x := range []struct {
+		ch, account, at uuid.UUID
+	}{{c.channel, c.amal, a1.ID}, {c.channel, w.A.Professor.ID, p1.ID}, {c.channel, c.badr, b2.ID}, {dm.ID, w.A.Professor.ID, pdm.ID},
+		{dm.ID, c.amal, da2.ID}, {badrDM.ID, c.badr, db1.ID}} {
+		if n := f.count(t, `SELECT count(*) FROM chat_reads WHERE channel_id = $1 AND account_id = $2 AND last_read_id = $3`, x.ch, x.account, x.at); n != 1 {
+			t.Errorf("own mark of %s in %s: not at %s", x.account, x.ch, x.at)
+		}
+	}
+	if n := f.count(t, `SELECT count(*) FROM events WHERE type = $1`, chat.EventRead); n != 0 {
+		t.Errorf("a send told chat.read: %d", n)
+	}
+
+	// Amal: Prof 1 and Badr 1 above her own (not the tombstone); her DM:
+	// nothing after her last.
+	if u := f.unreadOf(t, c.class, c.amalC); u["class"] != 2 || u["dm"] != 0 {
 		t.Errorf("amal: %v", u)
 	}
-	// Badr: Amal 1 and Prof 1; his DM: nothing from the professor.
-	if u := f.unreadOf(t, c.class, c.badrC); u["class"] != 2 || u["dm"] != 0 {
+	// Badr wrote last: nothing.
+	if u := f.unreadOf(t, c.class, c.badrC); u["class"] != 0 || u["dm"] != 0 {
 		t.Errorf("badr: %v", u)
 	}
-	// The owner: Amal 1, Badr 1 in the class channel; per DM the student's.
-	if u := f.unreadOf(t, c.class, w.ProfA); u["class"] != 2 {
+	// The owner: Badr 1 above his own; per DM the student's after his.
+	if u := f.unreadOf(t, c.class, w.ProfA); u["class"] != 1 {
 		t.Errorf("owner: %v", u)
 	}
 	if d := f.dmUnread(t, c.class); d[amalMember] != 2 || d[badrMember] != 1 {
@@ -247,15 +260,20 @@ func TestChatUnread(t *testing.T) {
 	}
 	// Per class: the student's class channel and DM; the owner's class
 	// channel and all DMs.
-	if m, total := f.totals(t, c.amalC); m[c.class] != 3 || len(m) != 1 || total != 3 {
+	if m, total := f.totals(t, c.amalC); m[c.class] != 2 || len(m) != 1 || total != 2 {
 		t.Errorf("amal's totals: %v %d", m, total)
 	}
-	if m, total := f.totals(t, w.ProfA); m[c.class] != 5 || len(m) != 1 || total != 5 {
+	if m, total := f.totals(t, w.ProfA); m[c.class] != 4 || len(m) != 1 || total != 4 {
 		t.Errorf("owner's totals: %v %d", m, total)
 	}
 	// Another class's student sees nothing of it.
 	if m, _ := f.totals(t, c.strangerC); len(m) != 0 {
 		t.Errorf("stranger's totals: %v", m)
+	}
+	// Without a mark, one's own messages still never count.
+	f.exec(t, `DELETE FROM chat_reads WHERE channel_id = $1 AND account_id = $2`, c.channel, c.amal)
+	if u := f.unreadOf(t, c.class, c.amalC); u["class"] != 2 {
+		t.Errorf("amal without a mark: %v", u)
 	}
 
 	// Marks lower the counts.
@@ -263,15 +281,16 @@ func TestChatUnread(t *testing.T) {
 	if u := f.unreadOf(t, c.class, c.amalC); u["class"] != 2 {
 		t.Errorf("marked at her own: %v", u)
 	}
-	readOf(t, f.mark(c.channel, p1.ID, c.amalC))
-	readOf(t, f.mark(dm.ID, pdm.ID, w.ProfA))
+	readOf(t, f.mark(c.channel, b2.ID, c.amalC))
+	readOf(t, f.mark(dm.ID, da2.ID, w.ProfA))
+	msgOf(t, f.post(dm.ID, "dm-p2", "Prof privé 2", w.ProfA))
 	if u := f.unreadOf(t, c.class, c.amalC); u["class"] != 0 || u["dm"] != 1 {
 		t.Errorf("after her mark: %v", u)
 	}
 	if d := f.dmUnread(t, c.class); d[amalMember] != 0 || d[badrMember] != 1 {
 		t.Errorf("owner's DMs after his mark: %v", d)
 	}
-	if m, total := f.totals(t, w.ProfA); m[c.class] != 3 || total != 3 {
+	if m, total := f.totals(t, w.ProfA); m[c.class] != 2 || total != 2 {
 		t.Errorf("owner's totals after his mark: %v %d", m, total)
 	}
 
@@ -319,9 +338,21 @@ func TestChatUnread(t *testing.T) {
 	if u := f.unreadOf(t, c.class, c.amalC); u["dm"] != 1 {
 		t.Errorf("archived chat list: %v", u)
 	}
+	// An archived org leaves the navigation too.
+	f.exec(t, `UPDATE classes SET archived_at = NULL WHERE id = $1`, c.class)
+	if m, _ := f.totals(t, c.amalC); m[c.class] != 1 {
+		t.Errorf("unarchived: %v", m)
+	}
+	f.exec(t, `UPDATE orgs SET archived_at = now() WHERE id = $1`, w.A.Org.ID)
+	if m, _ := f.totals(t, c.amalC); len(m) != 0 {
+		t.Errorf("archived org, student: %v", m)
+	}
+	if m, _ := f.totals(t, w.ProfA); len(m) != 0 {
+		t.Errorf("archived org, owner: %v", m)
+	}
+	f.exec(t, `UPDATE orgs SET archived_at = NULL WHERE id = $1`, w.A.Org.ID)
 	// A removed member's channels leave her totals; the owner's DM list
 	// drops her DM.
-	f.exec(t, `UPDATE classes SET archived_at = NULL WHERE id = $1`, c.class)
 	f.exec(t, `UPDATE class_members SET status = 'removed' WHERE class_id = $1 AND account_id = $2`, c.class, c.badr)
 	if m, _ := f.totals(t, c.badrC); len(m) != 0 {
 		t.Errorf("removed: %v", m)
@@ -354,7 +385,8 @@ func TestChatUnreadAccess(t *testing.T) {
 			}
 		})
 	}
-	if n := f.count(t, `SELECT count(*) FROM chat_reads`); n != 0 {
+	// Only Amal's own mark (her send's).
+	if n := f.count(t, `SELECT count(*) FROM chat_reads WHERE account_id <> $1`, c.amal); n != 0 {
 		t.Errorf("an intruder wrote a mark: %d", n)
 	}
 	want(t, "admin unread", f.do("GET", "/app/chat/unread", "", w.AdminC), http.StatusForbidden, authz.CodeForbidden)
@@ -488,6 +520,11 @@ func TestChatTyping(t *testing.T) {
 	if a := typing(t, stranger, c.channel); ackCode(a) != "not_found" {
 		t.Errorf("stranger: %s", a.raw)
 	}
+	for who, ck := range map[string]*http.Cookie{"removed": c.remC, "pending": c.pendC} {
+		if a := typing(t, dial(ck), c.channel); ackCode(a) != "not_found" {
+			t.Errorf("%s: %s", who, a.raw)
+		}
+	}
 	quietTyping(t, amal, c.badr)
 	quietTyping(t, prof, c.badr)
 	if code := do("PUT", mutePath(c.class, memberOf(t, f, c.class, c.badr)), `{"muted":true}`, w.ProfA); code != http.StatusOK {
@@ -496,19 +533,32 @@ func TestChatTyping(t *testing.T) {
 	if a := typing(t, badr, c.channel); ackCode(a) != "chat_muted" {
 		t.Errorf("muted in the class channel: %s", a.raw)
 	}
+	// A refusal does not use the slot: unmuted, he types at once.
+	if code := do("PUT", mutePath(c.class, memberOf(t, f, c.class, c.badr)), `{"muted":false}`, w.ProfA); code != http.StatusOK {
+		t.Fatalf("unmute: %d", code)
+	}
+	typingOK(t, typing(t, badr, c.channel))
+	typingFrom(t, amal, c.channel, c.badr)
+	if code := do("PUT", mutePath(c.class, memberOf(t, f, c.class, c.badr)), `{"muted":true}`, w.ProfA); code != http.StatusOK {
+		t.Fatalf("mute again: %d", code)
+	}
 	badrDM := f.dmOf(t, c.class, nil, c.badrC, http.StatusCreated)
 	typingOK(t, typing(t, badr, badrDM.ID))
 	typingFrom(t, prof, badrDM.ID, c.badr)
 	quietTyping(t, amal, c.badr)
 
+	// Off (her class channel's slot is taken by her last typing, which
+	// would ack ok unchecked: her DM's is free, as is the owner's).
 	f.turn(t, c.class, false)
-	if a := typing(t, amal, c.channel); ackCode(a) != "chat_disabled" {
+	f.dmSwitch(t, c.class, false)
+	if a := typing(t, amal, dm.ID); ackCode(a) != "chat_disabled" {
 		t.Errorf("student while off: %s", a.raw)
 	}
 	if a := typing(t, prof, c.channel); ackCode(a) != "chat_disabled" {
 		t.Errorf("owner while off: %s", a.raw)
 	}
 	f.turn(t, c.class, true)
+	f.dmSwitch(t, c.class, true)
 	f.exec(t, `UPDATE classes SET archived_at = now() WHERE id = $1`, c.class)
 	if a := typing(t, amal, dm.ID); ackCode(a) != "class_read_only" {
 		t.Errorf("archived: %s", a.raw)
@@ -612,4 +662,28 @@ func TestChatPresence(t *testing.T) {
 		want(t, who, f.do("GET", presencePath(c.class), "", cookie), http.StatusNotFound, "not_found")
 	}
 	want(t, "unknown class", f.do("GET", presencePath(uuid.New()), "", w.ProfA), http.StatusNotFound, "not_found")
+}
+
+// TestChatSendMarksRead: a send over the socket moves the sender's own
+// mark to the new message, as REST does (TestChatUnread), without a
+// chat.read; a resend moves nothing.
+func TestChatSendMarksRead(t *testing.T) {
+	f := newFixture(t)
+	dial, _ := f.sockets(t)
+	c := f.cohort(t)
+	amal := dial(c.amalC)
+	m := ackMessage(t, send(t, amal, c.channel, "s-1", "Bonjour"))
+	if n := f.count(t, `SELECT count(*) FROM chat_reads WHERE channel_id = $1 AND account_id = $2 AND last_read_id = $3`, c.channel, c.amal, m.ID); n != 1 {
+		t.Errorf("socket send's mark: %d", n)
+	}
+	later := msgOf(t, f.post(c.channel, "b-1", "Badr", c.badrC))
+	readOf(t, f.mark(c.channel, later.ID, c.amalC))
+	ackMessage(t, send(t, amal, c.channel, "s-1", "Bonjour")) // a resend
+	if r := readOf(t, f.mark(c.channel, m.ID, c.amalC)); r.LastReadID != later.ID {
+		t.Errorf("a resend moved the mark back: %+v", r)
+	}
+	if n := f.userEvents(t, c.amal, chat.EventRead); n != 1 {
+		t.Errorf("chat.read: %d, want only her own mark's", n)
+	}
+	quietTyping(t, amal, c.amal)
 }

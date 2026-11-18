@@ -113,7 +113,8 @@ type ClassUnread struct {
 
 // unread answers GET /app/chat/unread: {classes: [{class_id, unread}],
 // total}, the caller's unread per class over the channels they read in
-// their classes that are not archived (ChatUnreadByClass), classes without
+// their classes that are not archived, in an org that is not archived
+// (ChatUnreadByClass), classes without
 // unread left out, ordered by class id. Each count, and the total, is
 // capped at MaxUnread. One query, at most 500 classes.
 func (s *Service) unread(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
@@ -185,7 +186,8 @@ func (s *Service) presence(w http.ResponseWriter, r *http.Request, a auth.Actor,
 // nobody would read), a writable class (class_read_only) and, in the class
 // channel, not muted (chat_muted; a muted student still types in her DM).
 // An impersonation is refused by the guard (a write). At most one per
-// TypingEvery per channel and connection: extras are acked ok and dropped.
+// TypingEvery per channel and connection, checked before the database:
+// extras are acked ok and dropped; a refused one does not use the slot.
 // Published, never stored, {channel, account_id, name} to the channel's
 // audience only: the class's topic for the class channel, the owner's and
 // the member's user: topics for a DM. The ack carries nothing.
@@ -199,11 +201,33 @@ func (s *Service) socketTyping(ctx context.Context, a auth.Actor, data json.RawM
 	if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: a.ActiveOrgID}, authz.Create); err != nil {
 		return nil, err
 	}
+	// The limit first, on the channel asked for: a dropped frame costs no
+	// transaction. A refusal below gives the slot back, so refusals are
+	// always acked.
+	key := TypingMessage + ":" + in.ChannelID.String()
+	if s.hub == nil || !realtime.Throttle(ctx, key, TypingEvery) {
+		return nil, nil
+	}
+	topics, err := s.typingTopics(ctx, a, in.ChannelID)
+	if err != nil {
+		realtime.Unthrottle(ctx, key)
+		return nil, err
+	}
+	payload := map[string]any{"channel": in.ChannelID, "account_id": a.AccountID, "name": a.DisplayName}
+	for _, t := range topics {
+		s.hub.Publish(t, EventTyping, payload)
+	}
+	return nil, nil
+}
+
+// typingTopics checks a's typing in channel id (the access, then the
+// send's state) and returns the channel's audience topics.
+func (s *Service) typingTopics(ctx context.Context, a auth.Actor, id uuid.UUID) ([]string, error) {
 	scope := a.Scope()
 	scope.ReadOnly = true
 	var ch dbq.ChatChannelRow
 	err := db.InTx(ctx, s.pool, scope, func(tx pgx.Tx) (err error) {
-		ch, err = accessCtx(ctx, dbq.New(tx), a, in.ChannelID)
+		ch, err = accessCtx(ctx, dbq.New(tx), a, id)
 		return err
 	})
 	if err != nil {
@@ -218,21 +242,11 @@ func (s *Service) socketTyping(ctx context.Context, a auth.Actor, data json.RawM
 	if ch.Muted {
 		return nil, ErrMuted()
 	}
-	var topics []string
 	switch {
 	case ch.Kind == KindClass:
-		topics = []string{classes.ClassTopic(ch.ClassID)}
+		return []string{classes.ClassTopic(ch.ClassID)}, nil
 	case ch.Kind == KindDM && ch.DmAccountID != nil:
-		topics = []string{realtime.UserTopic(ch.OwnerID), realtime.UserTopic(*ch.DmAccountID)}
-	default:
-		return nil, httpx.NotFound("not_found")
+		return []string{realtime.UserTopic(ch.OwnerID), realtime.UserTopic(*ch.DmAccountID)}, nil
 	}
-	if s.hub == nil || !realtime.Throttle(ctx, TypingMessage+":"+ch.ID.String(), TypingEvery) {
-		return nil, nil
-	}
-	payload := map[string]any{"channel": ch.ID, "account_id": a.AccountID, "name": a.DisplayName}
-	for _, t := range topics {
-		s.hub.Publish(t, EventTyping, payload)
-	}
-	return nil, nil
+	return nil, httpx.NotFound("not_found")
 }
