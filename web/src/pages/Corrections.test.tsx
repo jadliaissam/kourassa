@@ -91,3 +91,23 @@ test('a status already set is not "corrected" again with only a new reason', asy
   fireEvent.change(screen.getByTestId('correction-status'), { target: { value: 'excused' } })
   expect(screen.queryByTestId('correction-status-error')).not.toBeInTheDocument()
 })
+
+// Review fix (M8-T07): the reason's native `required` does not block the submit
+// (noValidate): the app's own error shows and the field takes the focus.
+test('an empty reason: the app says why and focuses it; nothing is sent', async () => {
+  const bodies: unknown[] = []
+  await open(STATE, {
+    'PUT /app/classes/k/attendance/sessions/s1/records/m2': (init) => {
+      bodies.push(JSON.parse(String(init?.body)))
+      return json(200, {})
+    },
+  })
+  fireEvent.click(await screen.findByTestId('live-row-m2-correct'))
+  expect(await screen.findByTestId('correction-form')).toHaveAttribute('novalidate')
+  fireEvent.change(screen.getByTestId('correction-status'), { target: { value: 'excused' } })
+  fireEvent.click(screen.getByTestId('correction-submit'))
+  expect(screen.getByTestId('correction-reason')).toHaveFocus()
+  expect(screen.getByTestId('correction-reason-error')).toHaveTextContent('Indiquez un motif')
+  await new Promise((r) => setTimeout(r, 20))
+  expect(bodies).toHaveLength(0)
+})

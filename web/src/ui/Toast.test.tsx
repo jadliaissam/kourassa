@@ -161,3 +161,14 @@ test('dismissing a toast that does not hold the focus leaves the focus alone', (
   expect(pusher).toHaveFocus()
   expect(screen.getByTestId('demo-toasts-item-2')).toBeInTheDocument()
 })
+
+test('a focused toast pushed out by a new one hands the focus on like a dismiss', () => {
+  setup({ durationMs: 0 })
+  const pusher = screen.getByTestId('harness-push')
+  for (let i = 0; i < MAX_TOASTS; i++) fireEvent.click(pusher)
+  pusher.focus()
+  act(() => screen.getByTestId('demo-toasts-dismiss-1').focus())
+  fireEvent.click(pusher) // a toast pushed from elsewhere (the focus stays in toast 1)
+  expect(screen.queryByTestId('demo-toasts-item-1')).not.toBeInTheDocument()
+  expect(screen.getByTestId('demo-toasts-dismiss-2')).toHaveFocus()
+})

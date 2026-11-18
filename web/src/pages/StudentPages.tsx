@@ -164,7 +164,7 @@ function CodeForm() {
     if (fields.submit(e.currentTarget)) void navigate({ to: '/join', search: { code } })
   }
   return (
-    <form data-testid="join-code-form" onSubmit={submit} className="flex flex-col gap-4">
+    <form data-testid="join-code-form" noValidate onSubmit={submit} className="flex flex-col gap-4">
       <Input
         testId="join-code-input"
         label={t('join.codeLabel')}

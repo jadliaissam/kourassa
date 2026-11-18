@@ -58,20 +58,27 @@ export function ToastProvider({ testId, dismissLabel, regionLabel, children }: T
   const focusAfter = useRef<{ toast: string } | 'back' | null>(null)
   const moving = useRef(false)
 
-  const dismiss = useCallback((id: string) => {
-    const t = timers.current.get(id)
-    if (t?.handle) clearTimeout(t.handle)
-    timers.current.delete(id)
-    const at = itemsRef.current.findIndex((x) => x.id === id)
-    const el = regionRef.current?.querySelector(`[data-toast-id="${id}"]`)
-    if (at >= 0 && el?.contains(document.activeElement)) {
-      const rest = itemsRef.current.filter((x) => x.id !== id)
-      const next = rest[at] ?? rest[at - 1]
-      focusAfter.current = next ? { toast: next.id } : 'back'
+  /** Replaces the shown toasts; if a removed one holds the focus, it goes to the toast now in its place (else the one before), or back. */
+  const replaceItems = useCallback((next: ToastItem[]) => {
+    const prev = itemsRef.current
+    const at = prev.findIndex((x) => !next.includes(x) && regionRef.current?.querySelector(`[data-toast-id="${x.id}"]`)?.contains(document.activeElement))
+    if (at >= 0) {
+      const kept = prev.slice(at + 1).find((x) => next.includes(x)) ?? prev.slice(0, at).reverse().find((x) => next.includes(x))
+      focusAfter.current = kept ? { toast: kept.id } : 'back'
     }
-    itemsRef.current = itemsRef.current.filter((x) => x.id !== id)
-    setItems(itemsRef.current)
+    itemsRef.current = next
+    setItems(next)
   }, [])
+
+  const dismiss = useCallback(
+    (id: string) => {
+      const t = timers.current.get(id)
+      if (t?.handle) clearTimeout(t.handle)
+      timers.current.delete(id)
+      replaceItems(itemsRef.current.filter((x) => x.id !== id))
+    },
+    [replaceItems],
+  )
 
   // After a dismiss that removed the focused toast: the focus goes on (see dismiss).
   useLayoutEffect(() => {
@@ -127,8 +134,8 @@ export function ToastProvider({ testId, dismissLabel, regionLabel, children }: T
         if (t?.handle) clearTimeout(t.handle)
         timers.current.delete(dropped.id)
       }
-      itemsRef.current = next.slice(-MAX_TOASTS)
-      setItems(itemsRef.current)
+      // A pushed-out toast that holds the focus hands it on like a dismiss.
+      replaceItems(next.slice(-MAX_TOASTS))
       // An action (an undo) stays longer, so a keyboard user can reach it.
       const ms = durationMs ?? (action ? 15000 : kind === 'error' ? 8000 : 5000)
       if (ms > 0) {
@@ -137,7 +144,7 @@ export function ToastProvider({ testId, dismissLabel, regionLabel, children }: T
       }
       return id
     },
-    [start],
+    [start, replaceItems],
   )
 
   useEffect(() => {

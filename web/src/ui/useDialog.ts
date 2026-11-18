@@ -16,6 +16,7 @@ export function useDialog(open: boolean, onClose: () => void, keepOpen = false) 
   const ref = useRef<HTMLDialogElement>(null)
   const onCloseRef = useRef(onClose)
   const keepOpenRef = useRef(keepOpen)
+  const openRef = useRef(open)
   // Close events still owed by programmatic el.close() calls: browsers fire
   // `close` in a later task, so the listener must know to skip them.
   const programmatic = useRef(0)
@@ -23,6 +24,7 @@ export function useDialog(open: boolean, onClose: () => void, keepOpen = false) 
   useEffect(() => {
     onCloseRef.current = onClose
     keepOpenRef.current = keepOpen
+    openRef.current = open
   })
 
   useEffect(() => {
@@ -43,6 +45,8 @@ export function useDialog(open: boolean, onClose: () => void, keepOpen = false) 
         programmatic.current--
         return
       }
+      // The parent already closed it (open is false): nothing to reopen or report.
+      if (!openRef.current) return
       if (keepOpenRef.current) {
         if (el.isConnected && !el.open) el.showModal()
         return

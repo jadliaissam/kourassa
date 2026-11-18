@@ -189,3 +189,20 @@ test('a busy modal closed by the browser (a second Esc) reopens; once idle, the 
   act(() => dialog.close())
   await waitFor(() => expect(onClose).toHaveBeenCalledOnce())
 })
+
+test('a busy modal the parent closes is not reopened by a close the browser had queued', async () => {
+  const onClose = vi.fn()
+  const modal = (open: boolean) => (
+    <Modal testId="demo-modal" open={open} onClose={onClose} busy title="Archive?" closeLabel="Close">
+      <p data-testid="demo-modal-text-e">Saving…</p>
+    </Modal>
+  )
+  const { rerender } = render(modal(true))
+  const dialog = screen.getByTestId('demo-modal') as HTMLDialogElement
+  // The browser closes it (its close event is queued), then the parent closes it while still busy.
+  act(() => dialog.close())
+  rerender(modal(false))
+  await new Promise((r) => setTimeout(r, 20))
+  expect(dialog.open).toBe(false)
+  expect(onClose).not.toHaveBeenCalled()
+})

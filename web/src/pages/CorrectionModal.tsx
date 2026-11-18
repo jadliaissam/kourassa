@@ -94,7 +94,7 @@ function CorrectionForm({
     if (fields.submit(e.currentTarget) && !save.isPending) save.mutate()
   }
   return (
-    <form data-testid="correction-form" onSubmit={submit} className="flex flex-col gap-4">
+    <form data-testid="correction-form" noValidate onSubmit={submit} className="flex flex-col gap-4">
       <p data-testid="correction-current" className="text-sm text-fg-muted">
         {row.status ? t('correction.current', { status: t(`checkIn.status.${row.status}`) }) : t('correction.noRecord')}
       </p>

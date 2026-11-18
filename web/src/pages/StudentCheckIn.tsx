@@ -460,7 +460,7 @@ function CheckInPanel({ testId, sessionId, onCancel, onDone }: { testId: string;
           {t('checkIn.noCamera')}
         </p>
       )}
-      <form data-testid={`${testId}-code-form`} onSubmit={onCode} className="flex flex-col gap-3">
+      <form data-testid={`${testId}-code-form`} noValidate onSubmit={onCode} className="flex flex-col gap-3">
         <Input
           testId={`${testId}-code`}
           label={t('checkIn.codeLabel')}

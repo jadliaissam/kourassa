@@ -211,7 +211,7 @@ function PasswordSection({ email, onChanged }: { email: string; onChanged: () =>
       <p data-testid="account-password-hint" className="mb-4 text-sm text-fg-muted">
         {t('account.password.hint')}
       </p>
-      <form data-testid="account-password-form" onSubmit={submit} onChange={() => save.error && save.reset()} className="grid gap-4 sm:grid-cols-3">
+      <form data-testid="account-password-form" noValidate onSubmit={submit} onChange={() => save.error && save.reset()} className="grid gap-4 sm:grid-cols-3">
         {/* For password managers: which entry this form updates. */}
         <input data-testid="account-password-username" type="email" autoComplete="username" value={email} readOnly hidden />
         <Input

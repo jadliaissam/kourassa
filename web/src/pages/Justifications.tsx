@@ -123,7 +123,7 @@ function JustifyForm({ classId, record, onDone }: { classId: string; record: MyJ
     if (fields.submit(e.currentTarget) && !send.isPending) send.mutate()
   }
   return (
-    <form data-testid="justify-form" onSubmit={submit} className="flex flex-col gap-4">
+    <form data-testid="justify-form" noValidate onSubmit={submit} className="flex flex-col gap-4">
       <p data-testid="justify-record" className="text-sm text-fg-muted">
         {fmt.dateTime(record.opened_at)} · {t(`checkIn.status.${record.status}`)}
       </p>
