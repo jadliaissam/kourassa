@@ -7,13 +7,16 @@
 
 /** How long the read mark waits before it goes, gathering the messages that arrive meanwhile. */
 export const READ_MARK_DELAY_MS = 1000
+/** A channel's later marks go no more often than this (each forward mark stores a chat.read event). */
+export const READ_MARK_EVERY_MS = 3000
 /** The server drops a second typing frame of a channel within 3 s (chat.TypingEvery). */
 export const TYPING_EVERY_MS = 3000
 /** How long a typing frame is shown after it came (M8 decision 9). */
 export const TYPING_SHOWN_MS = 5000
 
 /**
- * Sends a channel's read mark at most once per `delayMs`, and only forward:
+ * Sends a channel's read mark `delayMs` after the first want, later ones no
+ * more often than every `everyMs` per channel, and only forward:
  * an id at or below the highest already sent (or in flight) is dropped (ids
  * are UUIDv7, in commit order per channel). A failed PUT gives its id back,
  * so the next want tries again; it is never retried by itself.
@@ -21,15 +24,18 @@ export const TYPING_SHOWN_MS = 5000
 export class ReadMarker {
   private sent = new Map<string, string>()
   private waiting = new Map<string, { id: string; timer: ReturnType<typeof setTimeout> }>()
+  private sentAt = new Map<string, number>()
   private readonly put: (channelId: string, id: string) => Promise<unknown>
   private readonly delayMs: number
+  private readonly everyMs: number
 
-  constructor(put: (channelId: string, id: string) => Promise<unknown>, delayMs = READ_MARK_DELAY_MS) {
+  constructor(put: (channelId: string, id: string) => Promise<unknown>, delayMs = READ_MARK_DELAY_MS, everyMs = READ_MARK_EVERY_MS) {
     this.put = put
     this.delayMs = delayMs
+    this.everyMs = everyMs
   }
 
-  /** The newest message on screen is `id`: mark it within `delayMs` (a later want in the window replaces it). */
+  /** The newest message on screen is `id`: mark it within `delayMs` (`everyMs` after the channel's last mark); a later want in the window raises it. */
   want(channelId: string, id: string) {
     if (!id || id <= (this.sent.get(channelId) ?? '')) return
     const w = this.waiting.get(channelId)
@@ -37,8 +43,16 @@ export class ReadMarker {
       if (id > w.id) w.id = id
       return
     }
-    const entry = { id, timer: setTimeout(() => this.fire(channelId), this.delayMs) }
+    const last = this.sentAt.get(channelId)
+    const delay = last === undefined ? this.delayMs : Math.max(this.delayMs, last + this.everyMs - Date.now())
+    const entry = { id, timer: setTimeout(() => this.fire(channelId), delay) }
     this.waiting.set(channelId, entry)
+  }
+
+  /** Every waiting mark is dropped (the account changed): nothing more is sent by this marker. */
+  cancelAll() {
+    for (const w of this.waiting.values()) clearTimeout(w.timer)
+    this.waiting.clear()
   }
 
   /** The channel left the screen (or the tab was hidden) before its mark went: nothing is sent. */
@@ -61,6 +75,7 @@ export class ReadMarker {
     const before = this.sent.get(channelId) ?? ''
     if (w.id <= before) return
     this.sent.set(channelId, w.id)
+    this.sentAt.set(channelId, Date.now())
     this.put(channelId, w.id).catch(() => {
       // Given back only if nothing higher went meanwhile.
       if (this.sent.get(channelId) === w.id) {
@@ -68,6 +83,45 @@ export class ReadMarker {
         else this.sent.delete(channelId)
       }
     })
+  }
+}
+
+/**
+ * A trailing debounce with a maximum wait: `run` goes `delayMs` after the
+ * last call, and never later than `maxWaitMs` after the first call of a
+ * burst (so a busy class refetches at most once per `maxWaitMs`).
+ */
+export class Debouncer {
+  private timer: ReturnType<typeof setTimeout> | undefined
+  private first: number | undefined
+  private readonly run: () => void
+  private readonly delayMs: number
+  private readonly maxWaitMs: number
+
+  constructor(run: () => void, delayMs: number, maxWaitMs: number) {
+    this.run = run
+    this.delayMs = delayMs
+    this.maxWaitMs = maxWaitMs
+  }
+
+  call(now = Date.now()) {
+    this.first ??= now
+    clearTimeout(this.timer)
+    const wait = Math.max(0, Math.min(this.delayMs, this.first + this.maxWaitMs - now))
+    this.timer = setTimeout(() => {
+      this.timer = undefined
+      this.first = undefined
+      this.run()
+    }, wait)
+  }
+
+  /** Runs now if a call is waiting. */
+  flush() {
+    if (this.timer === undefined) return
+    clearTimeout(this.timer)
+    this.timer = undefined
+    this.first = undefined
+    this.run()
   }
 }
 

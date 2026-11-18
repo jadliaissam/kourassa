@@ -468,6 +468,7 @@ function DmSection({
               <ChatConversation
                 key={channel.id}
                 testId="class-dm-conversation"
+                dm
                 channelId={channel.id}
                 canSend={channel.can_send}
                 upload={chat.upload ?? null}

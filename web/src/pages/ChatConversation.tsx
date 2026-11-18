@@ -99,6 +99,8 @@ interface Props {
   onFocusMissing?: (why: 'absent' | 'gave_up') => void
   /** One's own messages may be deleted (default: canSend); a muted student still deletes hers (M8-T04b). */
   canDeleteOwn?: boolean
+  /** A DM (M8-T05b): its typing line is a polite live region (the class channel's is not, too noisy). */
+  dm?: boolean
 }
 
 /** The owner's mute of a message's author: null when the author cannot be muted (not an active student). */
@@ -132,6 +134,7 @@ function Conversation({
   focus = null,
   onFocusMissing,
   canDeleteOwn = canSend,
+  dm = false,
   tz,
 }: Props & { tz: string | null }) {
   const { t } = useI18n()
@@ -366,7 +369,7 @@ function Conversation({
           </div>
         )}
       </div>
-      <TypingLine testId={`${testId}-typing`} channelId={channelId} />
+      <TypingLine testId={`${testId}-typing`} channelId={channelId} live={dm} />
       {canSend ? (
         // Drawn while the rows load (disabled), so its place is kept.
         <Composer

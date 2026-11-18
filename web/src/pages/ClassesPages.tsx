@@ -290,7 +290,7 @@ export function ClassPage() {
   const navigate = useNavigate()
   const cls = useQuery(classQuery(classId))
   // The class's unread messages on its "Discussion" tab (M8-T05b): the navigation's totals, read once for both.
-  const unread = useQuery(chatUnreadQuery)
+  const unread = useQuery(chatUnreadQuery(orgId))
   const discussionBadge = unreadBadge(t, classUnread(unread.data, classId))
   return (
     <ProfessorShell orgId={orgId} active="classes">

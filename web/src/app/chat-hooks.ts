@@ -33,7 +33,7 @@ export function useChatNavBadge(): BadgeContent | undefined {
   const { t } = useI18n()
   const me = useQuery({ ...meQuery, enabled: false }).data
   const enabled = Boolean(me) && me?.kind !== 'platform_admin'
-  const unread = useQuery({ ...chatUnreadQuery, enabled })
+  const unread = useQuery({ ...chatUnreadQuery(me?.active_org_id), enabled })
   useCountsAfterReconnect()
   return unreadBadge(t, enabled ? (unread.data?.total ?? 0) : 0)
 }
@@ -112,14 +112,14 @@ export function useReadMark(channelId: string, newest: { id: string; mine: boole
 
 const SEP = '\u0000'
 
-/** The names typing in a channel now (frames of the last 5 s, never the viewer's own), oldest first. */
+/** The names typing in a channel now (frames of the last 5 s, never the viewer's own), oldest first; '' for a frame without a name. */
 export function useTypingNames(channelId: string): string[] {
   const me = useQuery({ ...meQuery, enabled: false }).data?.id
-  // A string snapshot: equal by value until the shown names change (an expiry notifies the store too).
+  // A string snapshot (each name after a SEP, so an empty one still counts): equal by value until the shown names change.
   const joined = useSyncExternalStore(subscribeTyping, () =>
     typingNow(typersOf(channelId), me)
-      .map((x) => x.name)
-      .join(SEP),
+      .map((x) => SEP + x.name)
+      .join(''),
   )
-  return joined === '' ? [] : joined.split(SEP)
+  return joined === '' ? [] : joined.split(SEP).slice(1)
 }

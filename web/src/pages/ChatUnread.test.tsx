@@ -169,6 +169,7 @@ function student({ account = STUDENT, unread = 2, dmUnread = 1, professorOnline 
         return json(200, { classes: total ? [{ class_id: 'k1', unread: total }] : [], total })
       },
       'GET /app/chat/channels/ch1/messages': (_i, url) => pages(() => st.messages)(url),
+      'GET /app/chat/channels/dm1/messages': (_i, url) => pages(() => [])(url),
       'PUT /app/chat/channels/*/read': (init, url) => {
         const { last_read_id } = JSON.parse(String(init!.body)) as { last_read_id: string }
         if (url.pathname.includes(CH)) st.unread = 0
@@ -240,14 +241,17 @@ test('the open channel is marked read a second after its newest message is in vi
   st.messages = [...st.messages, msg('m03')]
   act(() => r.sockets.last.receive({ type: 'chat.message', topic: 'class:k1', seq: 1, data: { channel: CH, id: 'm03' } }))
   await screen.findByTestId('class-chat-conversation-m-m03')
-  await waitFor(() => expect(readBodies(calls)).toEqual(['m02', 'm03']), { timeout: 2000 })
+  // At most one mark per channel every 3 s.
+  await sleep(1200)
+  expect(readBodies(calls)).toEqual(['m02'])
+  await waitFor(() => expect(readBodies(calls)).toEqual(['m02', 'm03']), { timeout: 4000 })
   // One's own newest message needs no mark (the send moved it).
   st.messages = [...st.messages, msg('m04', { mine: true, sender: { id: PROF.id, name: 'Prof', role: 'professor' } })]
   act(() => r.sockets.last.receive({ type: 'chat.message', topic: 'class:k1', seq: 2, data: { channel: CH, id: 'm04' } }))
   await screen.findByTestId('class-chat-conversation-m-m04')
-  await sleep(1300)
+  await sleep(3300)
   expect(readBodies(calls)).toEqual(['m02', 'm03'])
-})
+}, 15_000)
 
 test('a hidden tab marks nothing; becoming visible marks the newest', async () => {
   setVisibility('hidden')
@@ -290,7 +294,7 @@ test('the student: the cards carry their badges and the professor’s presence; 
   st.unread = 0
   act(() => r.sockets.last.receive({ type: 'chat.read', topic: 'user:s1', seq: 1, data: { channel: CH, last_read_id: 'm02' } }))
   await waitFor(() => expect(screen.queryByTestId('student-chat-unread')).not.toBeInTheDocument())
-  await waitFor(() => expect(screen.getByTestId('student-class-shell-sidebar-nav-item-classes-badge')).toHaveTextContent('1'))
+  await waitFor(() => expect(screen.getByTestId('student-class-shell-sidebar-nav-item-classes-badge')).toHaveTextContent('1'), { timeout: 3000 })
   expect(screen.getByTestId('student-dm-unread-count')).toHaveTextContent('1')
 })
 
@@ -308,7 +312,7 @@ test('a message for a channel not on screen reads the counts again (coalesced); 
     r.sockets.last.receive({ type: 'chat.message', topic: 'user:s1', seq: 2, data: { channel: DM, id: 'd03' } })
   })
   expect(await screen.findByTestId('student-dm-unread-count')).toHaveTextContent('2')
-  await waitFor(() => expect(screen.getByTestId('student-class-shell-sidebar-nav-item-classes-badge')).toHaveTextContent('2'))
+  await waitFor(() => expect(screen.getByTestId('student-class-shell-sidebar-nav-item-classes-badge')).toHaveTextContent('2'), { timeout: 3000 })
   expect(calls('GET /app/chat/unread').length).toBe(before + 1)
   // The socket drops and comes back.
   st.dmUnread = 4
@@ -336,7 +340,9 @@ test('typing: one frame per 3 s from the composer; the line names others, never 
   expect(r.sockets.last.sent.filter((m) => m.type === 'chat.typing')).toHaveLength(1)
 
   const line = screen.getByTestId('student-chat-conversation-typing')
-  expect(line).toHaveAttribute('role', 'status')
+  // The class channel's line is plain text (a busy class would be too noisy); a DM's is a polite live region.
+  expect(line).not.toHaveAttribute('role')
+  expect(line).not.toHaveAttribute('aria-live')
   expect(line).toHaveTextContent('')
   // Her own frame (the class topic sends it back) is never shown.
   act(() => r.sockets.last.receive({ type: 'chat.typing', topic: 'class:k1', data: { channel: CH, account_id: 's1', name: 'Amina Alaoui' } }))
@@ -345,10 +351,19 @@ test('typing: one frame per 3 s from the composer; the line names others, never 
   expect(line).toHaveTextContent('Youssef Benali est en train d’écrire…')
   act(() => r.sockets.last.receive({ type: 'chat.typing', topic: 'class:k1', data: { channel: CH, account_id: 's3', name: 'Salma' } }))
   expect(line).toHaveTextContent('Youssef Benali et Salma sont en train d’écrire…')
-  // Another channel's frame is not shown here.
-  expect(screen.getByTestId('student-chat-conversation-typing')).not.toHaveTextContent('Autre')
+  // A frame without a name: "Quelqu'un". Another channel's frame is not shown here.
+  act(() => r.sockets.last.receive({ type: 'chat.typing', topic: 'class:k1', data: { channel: CH, account_id: 's4', name: '' } }))
+  expect(line).toHaveTextContent('Plusieurs personnes sont en train d’écrire…')
+  act(() => r.sockets.last.receive({ type: 'chat.typing', topic: 'user:s1', data: { channel: DM, account_id: 'p1', name: '' } }))
+  expect(line).not.toHaveTextContent('Quelqu’un')
+  fireEvent.click(screen.getByTestId('student-dm-open'))
+  const dmLine = await screen.findByTestId('student-dm-conversation-typing')
+  expect(dmLine).toHaveAttribute('role', 'status')
+  expect(dmLine).toHaveAttribute('aria-live', 'polite')
+  expect(dmLine).toHaveTextContent('Quelqu’un est en train d’écrire…')
   await waitFor(() => expect(line).toHaveTextContent(''), { timeout: 7000 })
-}, 10_000)
+  await waitFor(() => expect(dmLine).toHaveTextContent(''), { timeout: 7000 })
+}, 15_000)
 
 test('the professor offline for the student; the card in Arabic', async () => {
   setVisibility('hidden')

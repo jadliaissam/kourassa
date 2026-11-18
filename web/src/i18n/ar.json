@@ -451,6 +451,7 @@
   "chat.title": "النقاش",
   "chat.typing.many": "عدة أشخاص يكتبون الآن…",
   "chat.typing.one": "{name} يكتب الآن…",
+  "chat.typing.someone": "شخص ما",
   "chat.typing.two": "{first} و{second} يكتبان الآن…",
   "chat.unread": {
     "zero": "لا توجد رسائل غير مقروءة",

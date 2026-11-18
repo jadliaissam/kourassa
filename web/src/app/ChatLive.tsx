@@ -35,13 +35,14 @@ export function UnreadBadge({ testId, count, className }: { testId: string; coun
 
 /**
  * "Amina est en train d'écrire…" under a conversation, 5 s after the last
- * frame, never for the viewer. A polite live region always in place (one
- * line high, so nothing moves): it speaks when the names change, not on
- * every frame.
+ * frame, never for the viewer; a frame without a name reads "Quelqu'un".
+ * One line always in place, so nothing moves. In a DM it is a polite live
+ * region that speaks when the names change, not on every frame; in the
+ * class channel it is plain text (a busy class would be too noisy).
  */
-export function TypingLine({ testId, channelId }: { testId: string; channelId: string }) {
+export function TypingLine({ testId, channelId, live = false }: { testId: string; channelId: string; live?: boolean }) {
   const { t } = useI18n()
-  const names = useTypingNames(channelId)
+  const names = useTypingNames(channelId).map((n) => n || t('chat.typing.someone'))
   const text =
     names.length === 0
       ? ''
@@ -51,7 +52,14 @@ export function TypingLine({ testId, channelId }: { testId: string; channelId: s
           ? t('chat.typing.two', { first: names[0]!, second: names[1]! })
           : t('chat.typing.many')
   return (
-    <p data-testid={testId} role="status" aria-live="polite" aria-atomic="true" dir="auto" className="min-h-4 truncate text-xs text-fg-muted italic">
+    <p
+      data-testid={testId}
+      role={live ? 'status' : undefined}
+      aria-live={live ? 'polite' : undefined}
+      aria-atomic={live ? true : undefined}
+      dir="auto"
+      className="min-h-4 truncate text-xs text-fg-muted italic"
+    >
       {text}
     </p>
   )

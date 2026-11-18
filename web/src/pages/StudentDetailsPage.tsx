@@ -260,6 +260,7 @@ function DmPanel({ classId, channel, name, onClose }: { classId: string; channel
       <ChatConversation
         key={channel.id}
         testId="student-details-dm-conversation"
+        dm
         channelId={channel.id}
         canSend={live.can_send}
         upload={chat.data?.upload ?? null}

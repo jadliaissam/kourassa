@@ -158,25 +158,25 @@ test('unread badges, read marks across tabs, reconnect, typing and presence', as
   await expect(prof.getByTestId(`class-dm-row-${aminaId}-unread`)).toHaveCount(0)
   await expect(tabBadge(prof2)).toHaveCount(0)
 
-  // Typing in the DM: the professor sees it; the classmate never does.
+  // Typing in the DM: the other party sees it, both ways.
   await youssef.getByTestId('student-dm-open').click()
   await expect(youssef.getByTestId('student-dm-conversation-empty')).toBeVisible()
   await amina.getByTestId('student-dm-conversation-composer-input').fill('Je voulais aussi')
   await expect(prof.getByTestId('class-dm-conversation-typing')).toHaveText('Amina Benali est en train d’écrire…')
-  await prof.waitForTimeout(1000)
-  await expect(youssef.getByTestId('student-chat-conversation-typing')).toHaveText('')
-  await expect(youssef.getByTestId('student-dm-conversation-typing')).toHaveText('')
-  // It goes 5 s after the last frame.
-  await expect(prof.getByTestId('class-dm-conversation-typing')).toHaveText('', { timeout: 10_000 })
-
-  // The professor typing in her DM: Amina sees it.
   await prof.getByTestId('class-dm-conversation-composer-input').fill('Oui ?')
   await expect(amina.getByTestId('student-dm-conversation-typing')).toHaveText('E2E Unread Prof est en train d’écrire…')
+
+  // Then the professor types in the class channel: once that frame has reached the classmate,
+  // neither DM frame did (his DM line is empty, his class line names only the professor).
+  await prof.getByTestId('class-chat-conversation-composer-input').fill('Je réponds à tous')
+  await expect(youssef.getByTestId('student-chat-conversation-typing')).toHaveText('E2E Unread Prof est en train d’écrire…')
   await expect(youssef.getByTestId('student-dm-conversation-typing')).toHaveText('')
 
-  // Typing in the class channel: the class sees it (accepted: activity, not presence), never the typer herself.
+  // Typing in the class channel shows to the class (accepted: activity, not presence), never to the typer herself.
   await youssef.getByTestId('student-chat-conversation-composer-input').fill('Moi aussi')
   await expect(prof.getByTestId('class-chat-conversation-typing')).toHaveText('Youssef Alami est en train d’écrire…')
-  await expect(amina.getByTestId('student-chat-conversation-typing')).toHaveText('Youssef Alami est en train d’écrire…')
-  await expect(youssef.getByTestId('student-chat-conversation-typing')).toHaveText('')
+  await expect(amina.getByTestId('student-chat-conversation-typing')).toContainText('Youssef Alami')
+  await expect(youssef.getByTestId('student-chat-conversation-typing')).not.toContainText('Youssef Alami')
+  // The DM line goes 5 s after the last frame.
+  await expect(prof.getByTestId('class-dm-conversation-typing')).toHaveText('', { timeout: 10_000 })
 })

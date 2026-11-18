@@ -127,6 +127,7 @@ export function DmCard({ classId, data: chat }: { classId: string; data: UseQuer
           <ChatConversation
             key={channel.id}
             testId="student-dm-conversation"
+            dm
             channelId={channel.id}
             canSend={channel.can_send}
             upload={chat.data?.upload ?? null}

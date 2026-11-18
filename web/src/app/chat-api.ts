@@ -20,8 +20,9 @@ import type { MessageKey } from '../i18n/messages'
 import type { TranslateFn } from '../i18n/translate'
 import { events } from '../realtime/registry'
 import { isSocketError, type SocketClient } from '../realtime/socket'
+import { meQuery } from '../auth/session'
 import { classKeys } from '../workspace/classes-api'
-import { isReading, noteTyping, ReadMarker, TypingThrottle } from './chat-live'
+import { Debouncer, isReading, noteTyping, ReadMarker, TypingThrottle } from './chat-live'
 
 export interface ChatSender {
   id: string
@@ -764,36 +765,63 @@ export interface ChatUnread {
 
 export const chatUnreadKey = ['chat', 'unread'] as const
 
-export const chatUnreadQuery = queryOptions({
-  queryKey: chatUnreadKey,
-  queryFn: async ({ signal }) => api.get<ChatUnread>('/app/chat/unread', { signal }),
-})
+/** The totals of the active org (the server counts the caller's classes there): one entry per org, so a switch never shows the other org's. */
+export const chatUnreadQuery = (orgId: string | null | undefined) =>
+  queryOptions({
+    queryKey: [...chatUnreadKey, orgId ?? ''] as const,
+    queryFn: async ({ signal }) => api.get<ChatUnread>('/app/chat/unread', { signal }),
+  })
 
 /** A class's total in the navigation's answer. */
 export const classUnread = (data: ChatUnread | undefined, classId: string) => data?.classes.find((c) => c.class_id === classId)?.unread ?? 0
 
 const isMyClassChat = (k: readonly unknown[]) => k.length === 4 && k[0] === 'me' && k[1] === 'classes' && k[3] === 'chat'
 
-/** Every count the screens show: the totals, the class lists (both sides) and the owner's DM lists. Only those on screen refetch. */
-export function refetchChatCounts(qc: QueryClient) {
-  void qc.invalidateQueries({ queryKey: chatUnreadKey })
+/** The lists on screen that carry `unread`: the class lists (both sides) and the owner's DM lists. Only those on screen refetch. */
+function refetchChatLists(qc: QueryClient) {
   void qc.invalidateQueries({ queryKey: ['classes', 'chat'] })
   void qc.invalidateQueries({ queryKey: ['classes', 'chat-dms'] })
   void qc.invalidateQueries({ predicate: (q) => isMyClassChat(q.queryKey) })
 }
 
-/** How long the counts wait for more events before they are read again (a burst of messages is one refetch). */
-export const COUNTS_COALESCE_MS = 300
-const countTimers = new WeakMap<QueryClient, ReturnType<typeof setTimeout>>()
+/** Every count the screens show, now: the navigation's totals and the lists (a reconnect). */
+export function refetchChatCounts(qc: QueryClient) {
+  totalsDebouncer(qc).flush()
+  void qc.invalidateQueries({ queryKey: chatUnreadKey })
+  refetchChatLists(qc)
+}
 
-/** The counts are read again from the server, once for the events of the next COUNTS_COALESCE_MS (never by local arithmetic). */
+/** How long the lists on screen wait for more events before they are read again (a burst of messages is one refetch). */
+export const COUNTS_COALESCE_MS = 300
+/** The navigation's totals (on every page): read again 1 s after the last event, at the latest 3 s after the first of a burst. */
+export const TOTALS_DEBOUNCE_MS = 1000
+export const TOTALS_MAX_WAIT_MS = 3000
+const countTimers = new WeakMap<QueryClient, ReturnType<typeof setTimeout>>()
+const totals = new WeakMap<QueryClient, Debouncer>()
+
+function totalsDebouncer(qc: QueryClient): Debouncer {
+  let d = totals.get(qc)
+  if (!d) {
+    d = new Debouncer(() => void qc.invalidateQueries({ queryKey: chatUnreadKey }), TOTALS_DEBOUNCE_MS, TOTALS_MAX_WAIT_MS)
+    totals.set(qc, d)
+  }
+  return d
+}
+
+/**
+ * The counts are read again from the server (never by local arithmetic):
+ * the lists on screen once for the events of the next COUNTS_COALESCE_MS,
+ * the navigation's totals with a trailing debounce (TOTALS_DEBOUNCE_MS,
+ * at most TOTALS_MAX_WAIT_MS after the first event).
+ */
 export function scheduleChatCounts(qc: QueryClient) {
+  totalsDebouncer(qc).call()
   if (countTimers.has(qc)) return
   countTimers.set(
     qc,
     setTimeout(() => {
       countTimers.delete(qc)
-      refetchChatCounts(qc)
+      refetchChatLists(qc)
     }, COUNTS_COALESCE_MS),
   )
 }
@@ -820,16 +848,25 @@ export async function markChannelRead(qc: QueryClient, channelId: string, lastRe
   scheduleChatCounts(qc)
 }
 
-const markers = new WeakMap<QueryClient, ReadMarker>()
+const markers = new WeakMap<QueryClient, { account: string; marker: ReadMarker }>()
 
-/** The tab's read marks (one sender per query client: forward only across every conversation of the tab). */
+/**
+ * The tab's read marks: one sender per query client and account (forward
+ * only across every conversation of the tab). Another account signed in
+ * here (login, logout, impersonation) gets a new one: the old one's waiting
+ * marks are dropped, and a mark that fires after a switch is not sent.
+ */
 export function readMarker(qc: QueryClient): ReadMarker {
-  let m = markers.get(qc)
-  if (!m) {
-    m = new ReadMarker((channelId, id) => markChannelRead(qc, channelId, id))
-    markers.set(qc, m)
-  }
-  return m
+  const account = qc.getQueryData(meQuery.queryKey)?.id ?? ''
+  const cur = markers.get(qc)
+  if (cur?.account === account) return cur.marker
+  cur?.marker.cancelAll()
+  const marker = new ReadMarker((channelId, id) => {
+    if ((qc.getQueryData(meQuery.queryKey)?.id ?? '') !== account) return Promise.reject(new Error('account changed'))
+    return markChannelRead(qc, channelId, id)
+  })
+  markers.set(qc, { account, marker })
+  return marker
 }
 
 const typingThrottles = new WeakMap<SocketClient, TypingThrottle>()

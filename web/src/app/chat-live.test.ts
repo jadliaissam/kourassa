@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import {
   clearTyping,
+  Debouncer,
   nextTypingExpiry,
   noteTyping,
   ReadMarker,
@@ -44,11 +45,18 @@ test('the read mark waits a second, sends the newest id of the window once, and 
   m.want('ch1', 'm02')
   await vi.advanceTimersByTimeAsync(2000)
   expect(put).toHaveBeenCalledTimes(1)
-  // A higher one does, a second later.
+  // A higher one does, but no sooner than 3 s after the channel's last mark.
   m.want('ch1', 'm06')
-  await vi.advanceTimersByTimeAsync(1000)
+  await vi.advanceTimersByTimeAsync(999)
+  expect(put).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(1)
   expect(put.mock.calls.at(-1)).toEqual(['ch1', 'm06'])
-  expect(m.sentFor('ch1')).toBe('m06')
+  // Long after the last one: a second again.
+  await vi.advanceTimersByTimeAsync(10_000)
+  m.want('ch1', 'm07')
+  await vi.advanceTimersByTimeAsync(1000)
+  expect(put.mock.calls.at(-1)).toEqual(['ch1', 'm07'])
+  expect(m.sentFor('ch1')).toBe('m07')
   // Channels apart.
   m.want('ch2', 'm01')
   await vi.advanceTimersByTimeAsync(1000)
@@ -71,6 +79,51 @@ test('a cancelled mark is not sent; a failed one gives its id back for the next 
   m.want('ch1', 'm01')
   await vi.advanceTimersByTimeAsync(1000)
   expect(put).toHaveBeenCalledTimes(2)
+})
+
+test('later marks of a channel wait 3 s after its last one; cancelAll drops every waiting mark', async () => {
+  const put = vi.fn<(ch: string, id: string) => Promise<void>>(() => Promise.resolve())
+  const m = new ReadMarker(put, 1000, 3000)
+  m.want('ch1', 'm01')
+  await vi.advanceTimersByTimeAsync(1000)
+  m.want('ch1', 'm02')
+  await vi.advanceTimersByTimeAsync(2999)
+  expect(put).toHaveBeenCalledTimes(1)
+  await vi.advanceTimersByTimeAsync(1)
+  expect(put.mock.calls.at(-1)).toEqual(['ch1', 'm02'])
+  m.want('ch1', 'm03')
+  m.want('ch2', 'x01')
+  m.cancelAll()
+  await vi.advanceTimersByTimeAsync(10_000)
+  expect(put).toHaveBeenCalledTimes(2)
+})
+
+test('the totals debounce: once after the last call, never later than the max wait after the first', async () => {
+  const run = vi.fn()
+  const d = new Debouncer(run, 1000, 3000)
+  d.call()
+  await vi.advanceTimersByTimeAsync(500)
+  d.call()
+  await vi.advanceTimersByTimeAsync(999)
+  expect(run).not.toHaveBeenCalled()
+  await vi.advanceTimersByTimeAsync(1)
+  expect(run).toHaveBeenCalledTimes(1)
+  // A steady stream (a call every 500 ms for 6 s): at 3 s and 6 s, never more.
+  run.mockClear()
+  for (let i = 0; i < 12; i++) {
+    d.call()
+    await vi.advanceTimersByTimeAsync(500)
+  }
+  expect(run).toHaveBeenCalledTimes(2)
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(run).toHaveBeenCalledTimes(2)
+  // flush runs a waiting call now, and nothing when none waits.
+  d.call()
+  d.flush()
+  expect(run).toHaveBeenCalledTimes(3)
+  d.flush()
+  await vi.advanceTimersByTimeAsync(5000)
+  expect(run).toHaveBeenCalledTimes(3)
 })
 
 test('typing frames: at most one per channel every 3 s', () => {

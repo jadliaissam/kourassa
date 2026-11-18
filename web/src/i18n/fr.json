@@ -431,6 +431,7 @@
   "chat.title": "Discussion",
   "chat.typing.many": "Plusieurs personnes sont en train d’écrire…",
   "chat.typing.one": "{name} est en train d’écrire…",
+  "chat.typing.someone": "Quelqu’un",
   "chat.typing.two": "{first} et {second} sont en train d’écrire…",
   "chat.unread": {
     "one": "{count} message non lu",
