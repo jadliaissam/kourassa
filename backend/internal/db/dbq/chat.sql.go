@@ -12,10 +12,45 @@ import (
 	"github.com/google/uuid"
 )
 
+const advanceChatRead = `-- name: AdvanceChatRead :one
+INSERT INTO chat_reads (channel_id, account_id, org_id, class_id, last_read_id, updated_at)
+VALUES ($1, $2, $3, $4, $5, now())
+ON CONFLICT (channel_id, account_id) DO UPDATE SET last_read_id = excluded.last_read_id, updated_at = excluded.updated_at
+WHERE chat_reads.last_read_id < excluded.last_read_id
+RETURNING last_read_id
+`
+
+type AdvanceChatReadParams struct {
+	ChannelID  uuid.UUID
+	AccountID  uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	LastReadID uuid.UUID
+}
+
+// The reader's mark moved forward only: a row the first time, else a
+// larger id (uuid order is the ids' order); no row when it would not move
+// (the same or a lower id). The conflict's row lock makes concurrent marks
+// keep the largest.
+func (q *Queries) AdvanceChatRead(ctx context.Context, arg AdvanceChatReadParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, advanceChatRead,
+		arg.ChannelID,
+		arg.AccountID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.LastReadID,
+	)
+	var last_read_id uuid.UUID
+	err := row.Scan(&last_read_id)
+	return last_read_id, err
+}
+
 const chatChannel = `-- name: ChatChannel :one
 SELECT ch.id, ch.kind, ch.class_id,
        (CASE WHEN ch.kind = 'class' THEN c.chat_class_enabled ELSE c.chat_dm_enabled END)::boolean AS enabled,
        (c.owner_id = $1)::boolean AS is_owner,
+       -- The channel's audience (M8-T05a typing): the owner and a DM's member's account.
+       c.owner_id, dm.account_id AS dm_account_id,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
        -- The caller muted in this class channel (M8-T04a; never in a DM).
@@ -49,6 +84,8 @@ type ChatChannelRow struct {
 	ClassID         uuid.UUID
 	Enabled         bool
 	IsOwner         bool
+	OwnerID         uuid.UUID
+	DmAccountID     *uuid.UUID
 	ClassArchivedAt *time.Time
 	OrgArchivedAt   *time.Time
 	OwnerStatus     string
@@ -72,6 +109,8 @@ func (q *Queries) ChatChannel(ctx context.Context, arg ChatChannelParams) (ChatC
 		&i.ClassID,
 		&i.Enabled,
 		&i.IsOwner,
+		&i.OwnerID,
+		&i.DmAccountID,
 		&i.ClassArchivedAt,
 		&i.OrgArchivedAt,
 		&i.OwnerStatus,
@@ -87,7 +126,21 @@ SELECT c.id, c.org_id, c.owner_id, c.chat_class_enabled, c.chat_dm_enabled, (c.o
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
        ch.id AS channel_id, dm.id AS dm_channel_id, me.id AS member_id,
        -- The caller muted in the class channel (M8-T04a).
-       (me.chat_muted_at IS NOT NULL)::boolean AS muted
+       (me.chat_muted_at IS NOT NULL)::boolean AS muted,
+       -- Unread (M8-T05a): others' live messages above the caller's read
+       -- mark, counted up to 100 (the web shows 99+), 0 without a channel.
+       (SELECT count(*) FROM (
+          SELECT 1 FROM chat_messages um
+          WHERE um.channel_id = ch.id AND um.org_id = $2 AND um.deleted_at IS NULL AND um.sender_id <> $1
+            AND um.id > coalesce((SELECT r.last_read_id FROM chat_reads r WHERE r.channel_id = ch.id AND r.account_id = $1 AND r.org_id = $2),
+                                 '00000000-0000-0000-0000-000000000000'::uuid)
+          LIMIT 100) cu)::int AS class_unread,
+       (SELECT count(*) FROM (
+          SELECT 1 FROM chat_messages um
+          WHERE um.channel_id = dm.id AND um.org_id = $2 AND um.deleted_at IS NULL AND um.sender_id <> $1
+            AND um.id > coalesce((SELECT r.last_read_id FROM chat_reads r WHERE r.channel_id = dm.id AND r.account_id = $1 AND r.org_id = $2),
+                                 '00000000-0000-0000-0000-000000000000'::uuid)
+          LIMIT 100) du)::int AS dm_unread
 FROM classes c
 JOIN orgs o ON o.id = c.org_id
 JOIN accounts ow ON ow.id = c.owner_id AND ow.org_id IS NULL
@@ -95,14 +148,14 @@ LEFT JOIN org_memberships om ON om.org_id = c.org_id AND om.professor_id = c.own
 LEFT JOIN chat_channels ch ON ch.class_id = c.id AND ch.org_id = c.org_id AND ch.kind = 'class'
 LEFT JOIN class_members me ON me.class_id = c.id AND me.org_id = c.org_id AND me.account_id = $1 AND me.status = 'active'
 LEFT JOIN chat_channels dm ON dm.member_id = me.id AND dm.org_id = c.org_id AND dm.kind = 'dm'
-WHERE c.id = $2 AND c.org_id = $3
+WHERE c.id = $3 AND c.org_id = $2
   AND (c.owner_id = $1 OR me.id IS NOT NULL)
 `
 
 type ChatClassParams struct {
 	AccountID uuid.UUID
-	ID        uuid.UUID
 	OrgID     uuid.UUID
+	ID        uuid.UUID
 }
 
 type ChatClassRow struct {
@@ -119,6 +172,8 @@ type ChatClassRow struct {
 	DmChannelID      *uuid.UUID
 	MemberID         *uuid.UUID
 	Muted            bool
+	ClassUnread      int32
+	DmUnread         int32
 }
 
 // Class chat (M8-T01a, docs/specs/chat.md).
@@ -129,7 +184,7 @@ type ChatClassRow struct {
 // Not an org filter: a professor's account is global (org_id NULL), readable from any scope.
 // The caller's active membership (unique per class and account) and its DM.
 func (q *Queries) ChatClass(ctx context.Context, arg ChatClassParams) (ChatClassRow, error) {
-	row := q.db.QueryRow(ctx, chatClass, arg.AccountID, arg.ID, arg.OrgID)
+	row := q.db.QueryRow(ctx, chatClass, arg.AccountID, arg.OrgID, arg.ID)
 	var i ChatClassRow
 	err := row.Scan(
 		&i.ID,
@@ -145,6 +200,8 @@ func (q *Queries) ChatClass(ctx context.Context, arg ChatClassParams) (ChatClass
 		&i.DmChannelID,
 		&i.MemberID,
 		&i.Muted,
+		&i.ClassUnread,
+		&i.DmUnread,
 	)
 	return i, err
 }
@@ -166,22 +223,29 @@ func (q *Queries) ChatClassTitle(ctx context.Context, arg ChatClassTitleParams) 
 }
 
 const chatDMList = `-- name: ChatDMList :many
-SELECT ch.id, ch.member_id, a.display_name, ch.last_message_id, lm.created_at AS last_message_at
+SELECT ch.id, ch.member_id, a.display_name, ch.last_message_id, lm.created_at AS last_message_at,
+       (SELECT count(*) FROM (
+          SELECT 1 FROM chat_messages um
+          WHERE um.channel_id = ch.id AND um.org_id = $1 AND um.deleted_at IS NULL AND um.sender_id <> $2
+            AND um.id > coalesce((SELECT r.last_read_id FROM chat_reads r WHERE r.channel_id = ch.id AND r.account_id = $2 AND r.org_id = $1),
+                                 '00000000-0000-0000-0000-000000000000'::uuid)
+          LIMIT 100) u)::int AS unread
 FROM chat_channels ch
 JOIN class_members m ON m.id = ch.member_id AND m.class_id = ch.class_id AND m.org_id = ch.org_id AND m.status = 'active'
 JOIN accounts a ON a.id = m.account_id AND a.org_id = ch.org_id AND a.status <> 'disabled'
 JOIN chat_messages lm ON lm.id = ch.last_message_id AND lm.org_id = ch.org_id
-WHERE ch.class_id = $1 AND ch.org_id = $2 AND ch.kind = 'dm' AND ch.last_message_id IS NOT NULL
-  AND ch.last_message_id < coalesce($3::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)
+WHERE ch.class_id = $3 AND ch.org_id = $1 AND ch.kind = 'dm' AND ch.last_message_id IS NOT NULL
+  AND ch.last_message_id < coalesce($4::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)
 ORDER BY ch.last_message_id DESC
-LIMIT $4
+LIMIT $5
 `
 
 type ChatDMListParams struct {
-	ClassID uuid.UUID
-	OrgID   uuid.UUID
-	Before  *uuid.UUID
-	Lim     int32
+	OrgID     uuid.UUID
+	AccountID *uuid.UUID
+	ClassID   uuid.UUID
+	Before    *uuid.UUID
+	Lim       int32
 }
 
 type ChatDMListRow struct {
@@ -190,16 +254,20 @@ type ChatDMListRow struct {
 	DisplayName   string
 	LastMessageID *uuid.UUID
 	LastMessageAt time.Time
+	Unread        int32
 }
 
 // The owner's DMs of a class: those with a message, of active members
 // whose account is not disabled,
 // newest last message first, keyset on last_message_id (unique: a message
-// id). The student's display name only (no email, no photo).
+// id). The student's display name only (no email, no photo). unread
+// (M8-T05a): the student's live messages above the owner's read mark, up
+// to 100.
 func (q *Queries) ChatDMList(ctx context.Context, arg ChatDMListParams) ([]ChatDMListRow, error) {
 	rows, err := q.db.Query(ctx, chatDMList,
-		arg.ClassID,
 		arg.OrgID,
+		arg.AccountID,
+		arg.ClassID,
 		arg.Before,
 		arg.Lim,
 	)
@@ -216,6 +284,7 @@ func (q *Queries) ChatDMList(ctx context.Context, arg ChatDMListParams) ([]ChatD
 			&i.DisplayName,
 			&i.LastMessageID,
 			&i.LastMessageAt,
+			&i.Unread,
 		); err != nil {
 			return nil, err
 		}
@@ -336,6 +405,26 @@ func (q *Queries) ChatMessageChannel(ctx context.Context, arg ChatMessageChannel
 	var channel_id uuid.UUID
 	err := row.Scan(&channel_id)
 	return channel_id, err
+}
+
+const chatMessageInChannel = `-- name: ChatMessageInChannel :one
+
+SELECT EXISTS (SELECT 1 FROM chat_messages WHERE id = $1 AND channel_id = $2 AND org_id = $3)::boolean
+`
+
+type ChatMessageInChannelParams struct {
+	ID        uuid.UUID
+	ChannelID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+// Unread, typing, presence (M8-T05a).
+// Whether a message is one of the channel's (a read mark's target).
+func (q *Queries) ChatMessageInChannel(ctx context.Context, arg ChatMessageInChannelParams) (bool, error) {
+	row := q.db.QueryRow(ctx, chatMessageInChannel, arg.ID, arg.ChannelID, arg.OrgID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const chatMessagesAfter = `-- name: ChatMessagesAfter :many
@@ -520,6 +609,63 @@ func (q *Queries) ChatMuteTarget(ctx context.Context, arg ChatMuteTargetParams) 
 	return i, err
 }
 
+const chatPresenceMembers = `-- name: ChatPresenceMembers :many
+SELECT m.id, m.account_id FROM class_members m
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status <> 'disabled'
+WHERE m.class_id = $1 AND m.org_id = $2 AND m.status = 'active'
+ORDER BY m.id
+`
+
+type ChatPresenceMembersParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type ChatPresenceMembersRow struct {
+	ID        uuid.UUID
+	AccountID uuid.UUID
+}
+
+// The presence's audience of a class for its owner: the active student
+// members whose account is not disabled (their account, to find their
+// sockets).
+func (q *Queries) ChatPresenceMembers(ctx context.Context, arg ChatPresenceMembersParams) ([]ChatPresenceMembersRow, error) {
+	rows, err := q.db.Query(ctx, chatPresenceMembers, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ChatPresenceMembersRow
+	for rows.Next() {
+		var i ChatPresenceMembersRow
+		if err := rows.Scan(&i.ID, &i.AccountID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const chatReadOf = `-- name: ChatReadOf :one
+SELECT last_read_id FROM chat_reads WHERE channel_id = $1 AND account_id = $2 AND org_id = $3
+`
+
+type ChatReadOfParams struct {
+	ChannelID uuid.UUID
+	AccountID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+func (q *Queries) ChatReadOf(ctx context.Context, arg ChatReadOfParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, chatReadOf, arg.ChannelID, arg.AccountID, arg.OrgID)
+	var last_read_id uuid.UUID
+	err := row.Scan(&last_read_id)
+	return last_read_id, err
+}
+
 const chatReport = `-- name: ChatReport :one
 SELECT id, handled_at, handled_by FROM chat_reports WHERE id = $1 AND class_id = $2 AND org_id = $3
 `
@@ -541,6 +687,79 @@ func (q *Queries) ChatReport(ctx context.Context, arg ChatReportParams) (ChatRep
 	var i ChatReportRow
 	err := row.Scan(&i.ID, &i.HandledAt, &i.HandledBy)
 	return i, err
+}
+
+const chatUnreadByClass = `-- name: ChatUnreadByClass :many
+WITH mine AS (
+  -- The owner's: the class channel, and the DMs of active members.
+  SELECT ch.id AS channel_id, c.id AS class_id
+  FROM classes c
+  JOIN orgs o ON o.id = c.org_id AND o.archived_at IS NULL
+  JOIN chat_channels ch ON ch.class_id = c.id AND ch.org_id = c.org_id
+  LEFT JOIN class_members dm ON dm.id = ch.member_id AND dm.class_id = c.id AND dm.org_id = c.org_id AND dm.status = 'active'
+  LEFT JOIN accounts da ON da.id = dm.account_id AND da.org_id = c.org_id
+  WHERE c.org_id = $2 AND c.owner_id = $1 AND c.archived_at IS NULL
+    AND (ch.kind = 'class' OR coalesce(da.status <> 'disabled', false))
+  UNION ALL
+  -- An active student's: the class channel while on, her DM while on.
+  SELECT ch.id, c.id
+  FROM class_members me
+  JOIN classes c ON c.id = me.class_id AND c.org_id = me.org_id AND c.archived_at IS NULL
+  JOIN orgs o ON o.id = c.org_id AND o.archived_at IS NULL
+  JOIN chat_channels ch ON ch.class_id = c.id AND ch.org_id = c.org_id
+    AND ((ch.kind = 'class' AND c.chat_class_enabled) OR (ch.kind = 'dm' AND ch.member_id = me.id AND c.chat_dm_enabled))
+  WHERE me.org_id = $2 AND me.account_id = $1 AND me.status = 'active' AND c.owner_id <> $1
+)
+SELECT mine.class_id, sum(u.n)::int AS unread
+FROM mine
+LEFT JOIN chat_reads r ON r.channel_id = mine.channel_id AND r.account_id = $1 AND r.org_id = $2
+CROSS JOIN LATERAL (
+  SELECT count(*) AS n FROM (
+    SELECT 1 FROM chat_messages um
+    WHERE um.channel_id = mine.channel_id AND um.org_id = $2 AND um.deleted_at IS NULL AND um.sender_id <> $1
+      AND um.id > coalesce(r.last_read_id, '00000000-0000-0000-0000-000000000000'::uuid)
+    LIMIT 100) x) u
+GROUP BY mine.class_id
+HAVING sum(u.n) > 0
+ORDER BY mine.class_id
+LIMIT 500
+`
+
+type ChatUnreadByClassParams struct {
+	AccountID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+type ChatUnreadByClassRow struct {
+	ClassID uuid.UUID
+	Unread  int32
+}
+
+// The caller's unread per class (the navigation), over the channels they
+// read in their classes that are not archived (nor their org): as the class's owner, the
+// class channel (on or off) and the DMs of active members whose account is
+// not disabled; as an active student, the class channel while on and her
+// own DM while the DM switch is on. Each channel counts others' live
+// messages above the caller's mark, up to 100. Classes without unread are
+// left out.
+func (q *Queries) ChatUnreadByClass(ctx context.Context, arg ChatUnreadByClassParams) ([]ChatUnreadByClassRow, error) {
+	rows, err := q.db.Query(ctx, chatUnreadByClass, arg.AccountID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ChatUnreadByClassRow
+	for rows.Next() {
+		var i ChatUnreadByClassRow
+		if err := rows.Scan(&i.ClassID, &i.Unread); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const chatWriteTarget = `-- name: ChatWriteTarget :one

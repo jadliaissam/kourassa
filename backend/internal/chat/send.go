@@ -228,8 +228,8 @@ func (s *Service) attachment(ctx context.Context, a auth.Actor, id uuid.UUID) (a
 // a mute cannot change between the checks and the insert), a resend, the
 // file's refusal, the mute (M8-T04a, on a writable channel that is on), the
 // send limit, read-only, the switch, the insert, the file's
-// reference, the channel's last id, and last the event on the channel's
-// topics.
+// reference, the channel's last id, the sender's read mark (M8-T05a), and
+// last the event on the channel's topics.
 func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID, clientID, body string, att attachment) (Message, bool, time.Duration, error) {
 	ch, err := writeTarget(ctx, q, a, id)
 	if err != nil {
@@ -300,6 +300,13 @@ func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uu
 	if err := q.SetChatChannelLast(ctx, dbq.SetChatChannelLastParams{LastID: &mid, ID: ch.ID, OrgID: a.ActiveOrgID}); err != nil {
 		return Message{}, false, 0, err
 	}
+	// The sender has read up to her own message (M8-T05a): her mark moves
+	// to it (never back), so the unread counts never scan her own
+	// messages. Not told: her own messages are never unread.
+	if _, err := q.AdvanceChatRead(ctx, dbq.AdvanceChatReadParams{ChannelID: ch.ID, AccountID: a.AccountID, OrgID: a.ActiveOrgID,
+		ClassID: ch.ClassID, LastReadID: mid}); err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return Message{}, false, 0, err
+	}
 	// Last: the event.
 	if err := emit(ctx, q, ch, EventMessage, map[string]uuid.UUID{"channel": ch.ID, "id": mid}); err != nil {
 		return Message{}, false, 0, err
@@ -363,10 +370,14 @@ func (s *Service) post(w http.ResponseWriter, r *http.Request) error {
 }
 
 // Socket registers chat.send {channel_id, client_id, body, file_id?}: ack
-// {message}.
-// No dedupe: client_id is the natural key.
+// {message} (no dedupe: client_id is the natural key), and chat.typing
+// {channel_id} (M8-T05a, unread.go); the hub also serves presence.
 func (s *Service) Socket(h *realtime.Hub) {
+	s.hub = h
 	h.Register(SendMessage, realtime.Handler{Access: authz.Academic, Write: true, Run: s.socketSend})
+	// Typing (M8-T05a, unread.go): a write for the guard, so an
+	// impersonation is refused like a send.
+	h.Register(TypingMessage, realtime.Handler{Access: authz.Academic, Write: true, Run: s.socketTyping})
 }
 
 func (s *Service) socketSend(ctx context.Context, a auth.Actor, data json.RawMessage) (any, error) {

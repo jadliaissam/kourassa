@@ -10,7 +10,21 @@ SELECT c.id, c.org_id, c.owner_id, c.chat_class_enabled, c.chat_dm_enabled, (c.o
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
        ch.id AS channel_id, dm.id AS dm_channel_id, me.id AS member_id,
        -- The caller muted in the class channel (M8-T04a).
-       (me.chat_muted_at IS NOT NULL)::boolean AS muted
+       (me.chat_muted_at IS NOT NULL)::boolean AS muted,
+       -- Unread (M8-T05a): others' live messages above the caller's read
+       -- mark, counted up to 100 (the web shows 99+), 0 without a channel.
+       (SELECT count(*) FROM (
+          SELECT 1 FROM chat_messages um
+          WHERE um.channel_id = ch.id AND um.org_id = @org_id AND um.deleted_at IS NULL AND um.sender_id <> @account_id
+            AND um.id > coalesce((SELECT r.last_read_id FROM chat_reads r WHERE r.channel_id = ch.id AND r.account_id = @account_id AND r.org_id = @org_id),
+                                 '00000000-0000-0000-0000-000000000000'::uuid)
+          LIMIT 100) cu)::int AS class_unread,
+       (SELECT count(*) FROM (
+          SELECT 1 FROM chat_messages um
+          WHERE um.channel_id = dm.id AND um.org_id = @org_id AND um.deleted_at IS NULL AND um.sender_id <> @account_id
+            AND um.id > coalesce((SELECT r.last_read_id FROM chat_reads r WHERE r.channel_id = dm.id AND r.account_id = @account_id AND r.org_id = @org_id),
+                                 '00000000-0000-0000-0000-000000000000'::uuid)
+          LIMIT 100) du)::int AS dm_unread
 FROM classes c
 JOIN orgs o ON o.id = c.org_id
 -- Not an org filter: a professor's account is global (org_id NULL), readable from any scope.
@@ -32,6 +46,8 @@ WHERE c.id = @id AND c.org_id = @org_id
 SELECT ch.id, ch.kind, ch.class_id,
        (CASE WHEN ch.kind = 'class' THEN c.chat_class_enabled ELSE c.chat_dm_enabled END)::boolean AS enabled,
        (c.owner_id = @account_id)::boolean AS is_owner,
+       -- The channel's audience (M8-T05a typing): the owner and a DM's member's account.
+       c.owner_id, dm.account_id AS dm_account_id,
        c.archived_at AS class_archived_at, o.archived_at AS org_archived_at,
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
        -- The caller muted in this class channel (M8-T04a; never in a DM).
@@ -236,9 +252,17 @@ SELECT id FROM chat_channels WHERE member_id = @member_id AND org_id = @org_id A
 -- The owner's DMs of a class: those with a message, of active members
 -- whose account is not disabled,
 -- newest last message first, keyset on last_message_id (unique: a message
--- id). The student's display name only (no email, no photo).
+-- id). The student's display name only (no email, no photo). unread
+-- (M8-T05a): the student's live messages above the owner's read mark, up
+-- to 100.
 -- name: ChatDMList :many
-SELECT ch.id, ch.member_id, a.display_name, ch.last_message_id, lm.created_at AS last_message_at
+SELECT ch.id, ch.member_id, a.display_name, ch.last_message_id, lm.created_at AS last_message_at,
+       (SELECT count(*) FROM (
+          SELECT 1 FROM chat_messages um
+          WHERE um.channel_id = ch.id AND um.org_id = @org_id AND um.deleted_at IS NULL AND um.sender_id <> @account_id
+            AND um.id > coalesce((SELECT r.last_read_id FROM chat_reads r WHERE r.channel_id = ch.id AND r.account_id = @account_id AND r.org_id = @org_id),
+                                 '00000000-0000-0000-0000-000000000000'::uuid)
+          LIMIT 100) u)::int AS unread
 FROM chat_channels ch
 JOIN class_members m ON m.id = ch.member_id AND m.class_id = ch.class_id AND m.org_id = ch.org_id AND m.status = 'active'
 JOIN accounts a ON a.id = m.account_id AND a.org_id = ch.org_id AND a.status <> 'disabled'
@@ -302,3 +326,74 @@ WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND handled_at IS N
 
 -- name: ChatReport :one
 SELECT id, handled_at, handled_by FROM chat_reports WHERE id = @id AND class_id = @class_id AND org_id = @org_id;
+
+-- Unread, typing, presence (M8-T05a).
+
+-- Whether a message is one of the channel's (a read mark's target).
+-- name: ChatMessageInChannel :one
+SELECT EXISTS (SELECT 1 FROM chat_messages WHERE id = @id AND channel_id = @channel_id AND org_id = @org_id)::boolean;
+
+-- The reader's mark moved forward only: a row the first time, else a
+-- larger id (uuid order is the ids' order); no row when it would not move
+-- (the same or a lower id). The conflict's row lock makes concurrent marks
+-- keep the largest.
+-- name: AdvanceChatRead :one
+INSERT INTO chat_reads (channel_id, account_id, org_id, class_id, last_read_id, updated_at)
+VALUES (@channel_id, @account_id, @org_id, @class_id, @last_read_id, now())
+ON CONFLICT (channel_id, account_id) DO UPDATE SET last_read_id = excluded.last_read_id, updated_at = excluded.updated_at
+WHERE chat_reads.last_read_id < excluded.last_read_id
+RETURNING last_read_id;
+
+-- name: ChatReadOf :one
+SELECT last_read_id FROM chat_reads WHERE channel_id = @channel_id AND account_id = @account_id AND org_id = @org_id;
+
+-- The caller's unread per class (the navigation), over the channels they
+-- read in their classes that are not archived (nor their org): as the class's owner, the
+-- class channel (on or off) and the DMs of active members whose account is
+-- not disabled; as an active student, the class channel while on and her
+-- own DM while the DM switch is on. Each channel counts others' live
+-- messages above the caller's mark, up to 100. Classes without unread are
+-- left out.
+-- name: ChatUnreadByClass :many
+WITH mine AS (
+  -- The owner's: the class channel, and the DMs of active members.
+  SELECT ch.id AS channel_id, c.id AS class_id
+  FROM classes c
+  JOIN orgs o ON o.id = c.org_id AND o.archived_at IS NULL
+  JOIN chat_channels ch ON ch.class_id = c.id AND ch.org_id = c.org_id
+  LEFT JOIN class_members dm ON dm.id = ch.member_id AND dm.class_id = c.id AND dm.org_id = c.org_id AND dm.status = 'active'
+  LEFT JOIN accounts da ON da.id = dm.account_id AND da.org_id = c.org_id
+  WHERE c.org_id = @org_id AND c.owner_id = @account_id AND c.archived_at IS NULL
+    AND (ch.kind = 'class' OR coalesce(da.status <> 'disabled', false))
+  UNION ALL
+  -- An active student's: the class channel while on, her DM while on.
+  SELECT ch.id, c.id
+  FROM class_members me
+  JOIN classes c ON c.id = me.class_id AND c.org_id = me.org_id AND c.archived_at IS NULL
+  JOIN orgs o ON o.id = c.org_id AND o.archived_at IS NULL
+  JOIN chat_channels ch ON ch.class_id = c.id AND ch.org_id = c.org_id
+    AND ((ch.kind = 'class' AND c.chat_class_enabled) OR (ch.kind = 'dm' AND ch.member_id = me.id AND c.chat_dm_enabled))
+  WHERE me.org_id = @org_id AND me.account_id = @account_id AND me.status = 'active' AND c.owner_id <> @account_id
+)
+SELECT mine.class_id, sum(u.n)::int AS unread
+FROM mine
+LEFT JOIN chat_reads r ON r.channel_id = mine.channel_id AND r.account_id = @account_id AND r.org_id = @org_id
+CROSS JOIN LATERAL (
+  SELECT count(*) AS n FROM (
+    SELECT 1 FROM chat_messages um
+    WHERE um.channel_id = mine.channel_id AND um.org_id = @org_id AND um.deleted_at IS NULL AND um.sender_id <> @account_id
+      AND um.id > coalesce(r.last_read_id, '00000000-0000-0000-0000-000000000000'::uuid)
+    LIMIT 100) x) u
+GROUP BY mine.class_id
+HAVING sum(u.n) > 0
+ORDER BY mine.class_id
+LIMIT 500;
+
+-- The presence's audience of a class for its owner: the active student
+-- members whose account is not disabled (their account, to find their
+-- sockets).
+-- name: ChatPresenceMembers :many
+SELECT m.id, m.account_id FROM class_members m
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status <> 'disabled'
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
+ORDER BY m.id;

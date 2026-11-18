@@ -108,6 +108,9 @@ type DM struct {
 	Name          string    `json:"name"`
 	LastMessageID uuid.UUID `json:"last_message_id"`
 	LastMessageAt time.Time `json:"last_message_at"`
+	// Unread (M8-T05a): the student's live messages above the owner's read
+	// mark, counted up to MaxUnread.
+	Unread int `json:"unread"`
 }
 
 // listDMs answers GET /app/classes/{id}/chat/dms?before=&limit=: {dms,
@@ -144,7 +147,7 @@ func (s *Service) listDMs(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 		}
 		before = &u
 	}
-	rows, err := q.ChatDMList(ctx, dbq.ChatDMListParams{ClassID: c.ID, OrgID: c.OrgID, Before: before, Lim: int32(lim + 1)})
+	rows, err := q.ChatDMList(ctx, dbq.ChatDMListParams{ClassID: c.ID, OrgID: c.OrgID, AccountID: &a.AccountID, Before: before, Lim: int32(lim + 1)})
 	if err != nil {
 		return err
 	}
@@ -157,7 +160,8 @@ func (s *Service) listDMs(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 		if x.MemberID == nil || x.LastMessageID == nil {
 			continue // not a DM, no message: the query excludes both
 		}
-		out = append(out, DM{ChannelID: x.ID, MemberID: *x.MemberID, Name: x.DisplayName, LastMessageID: *x.LastMessageID, LastMessageAt: x.LastMessageAt})
+		out = append(out, DM{ChannelID: x.ID, MemberID: *x.MemberID, Name: x.DisplayName, LastMessageID: *x.LastMessageID, LastMessageAt: x.LastMessageAt,
+			Unread: int(x.Unread)})
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]any{"dms": out, "more": more})
 }

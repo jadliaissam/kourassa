@@ -48,6 +48,10 @@ type conn struct {
 	tokens float64
 	refill time.Time
 
+	// last is when a throttled action of this connection last passed
+	// (Throttle; guarded by mu).
+	last map[string]time.Time
+
 	// Guarded by hub.mu: the subscribed topics, the computed ones among them
 	// and the ephemeral channels handlers attached (slot → topic, Attach).
 	topics   map[string]struct{}
