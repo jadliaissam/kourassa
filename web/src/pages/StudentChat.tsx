@@ -3,11 +3,14 @@
 // channel is on (chat.settings hides or shows it live). The conversation has
 // a fixed height, so its messages loading never moves the cards below.
 // Read only (no composer) on a read-only class and under impersonation.
+// Unread, presence (M8-T05b): each card's unread badge and whether the
+// professor is online (the class channel's card, else the DM's).
 // Spec: docs/specs/chat.md.
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { useState } from 'react'
 import { FormError } from '../admin/period-ui'
 import { changesChannel, chatErrorText, chatNotice, myClassChatKey, openDm, type ClassChat } from '../app/chat-api'
+import { ProfessorPresence, UnreadBadge } from '../app/ChatLive'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { Button } from '../ui/Button'
@@ -28,9 +31,13 @@ export function ChatCard({ classId, data: chat }: { classId: string; data: UseQu
       aria-labelledby="student-chat-title"
       className="mb-4 scroll-mt-20 rounded-2xl border border-border bg-surface shadow-sm"
     >
-      <h2 id="student-chat-title" data-testid="student-chat-title" className="border-b border-border px-4 py-3 font-semibold">
-        {t('chat.title')}
-      </h2>
+      <div data-testid="student-chat-head" className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 border-b border-border px-4 py-3">
+        <h2 id="student-chat-title" data-testid="student-chat-title" className="flex items-center gap-2 font-semibold">
+          {t('chat.title')}
+          <UnreadBadge testId="student-chat-unread" count={channel.unread ?? 0} />
+        </h2>
+        <ProfessorPresence testId="student-chat-presence" classId={classId} />
+      </div>
       <div data-testid="student-chat-body" className="p-4">
         <ChatConversation
           key={channel.id}
@@ -75,6 +82,7 @@ export function DmCard({ classId, data: chat }: { classId: string; data: UseQuer
   const channel = chat.data.channels.find((c) => c.kind === 'dm') ?? (opening.data?.kind === 'dm' ? opening.data : undefined)
   if (!channel && (chat.data.read_only !== '' || impersonating)) return null
   const notice = channel ? chatNotice(chat.data, channel, impersonating) : null
+  const classShown = chat.data.channels.some((c) => c.kind === 'class' && c.enabled)
   return (
     <section
       id="private"
@@ -84,12 +92,15 @@ export function DmCard({ classId, data: chat }: { classId: string; data: UseQuer
     >
       <div data-testid="student-dm-head" className="flex flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3">
         <div data-testid="student-dm-heading" className="min-w-0">
-          <h2 id="student-dm-title" data-testid="student-dm-title" className="font-semibold">
+          <h2 id="student-dm-title" data-testid="student-dm-title" className="flex items-center gap-2 font-semibold">
             {t('chat.dm.studentTitle')}
+            <UnreadBadge testId="student-dm-unread" count={channel?.unread ?? 0} />
           </h2>
           <p data-testid="student-dm-hint" className="text-sm text-fg-muted">
             {t('chat.dm.studentHint')}
           </p>
+          {/* The professor's presence once, on the class channel's card while it shows. */}
+          {!classShown && <ProfessorPresence testId="student-dm-presence" classId={classId} />}
         </div>
         {open ? (
           <Button testId="student-dm-hide" variant="ghost" size="sm" onClick={() => setOpen(false)}>

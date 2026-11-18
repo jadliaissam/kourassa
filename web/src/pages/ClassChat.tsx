@@ -10,6 +10,9 @@
 // DMs) and mutes or unmutes a student from her message in the class
 // channel; "Signalements" lists the students' reports (open or handled,
 // "Plus"), marks one handled and jumps to its message in the conversation.
+// Unread, presence (M8-T05b): the class channel's and each DM's unread
+// badge, the class's online students (asked on open and every minute while
+// the tab is visible) and a dot on each online student's DM.
 // Spec: docs/specs/chat.md.
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -18,6 +21,7 @@ import { ApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import {
   chatNotice,
+  chatPresenceQuery,
   classChatKey,
   classChatQuery,
   dmListKey,
@@ -34,6 +38,7 @@ import {
   type DmSummary,
   type ReportStatus,
 } from '../app/chat-api'
+import { OnlineStudents, PresenceDot, UnreadBadge } from '../app/ChatLive'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
@@ -79,18 +84,27 @@ function useChatSwitch(classId: string, setting: Setting) {
  * is bounded), for the mute from a message's author. Shared with the
  * Students tab's cache, which a mute reads again.
  */
-function useAuthorMute(classId: string, enabled: boolean): AuthorMute {
-  const qc = useQueryClient()
+function useActiveMembers(classId: string, enabled: boolean) {
   const members = useInfiniteQuery({ ...membersQuery(classId, 'all'), enabled })
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = members
   useEffect(() => {
     if (enabled && hasNextPage && !isFetchingNextPage) void fetchNextPage()
   }, [enabled, hasNextPage, isFetchingNextPage, fetchNextPage])
-  const byAccount = useMemo(() => {
-    const map = new Map<string, Member>()
-    for (const page of members.data?.pages ?? []) for (const m of page.members) if (m.status === 'active') map.set(m.account_id, m)
-    return map
+  return useMemo(() => {
+    const byAccount = new Map<string, Member>()
+    const names = new Map<string, string>()
+    for (const page of members.data?.pages ?? [])
+      for (const m of page.members)
+        if (m.status === 'active') {
+          byAccount.set(m.account_id, m)
+          names.set(m.id, m.display_name)
+        }
+    return { byAccount, names }
   }, [members.data])
+}
+
+function useAuthorMute(classId: string, byAccount: Map<string, Member>): AuthorMute {
+  const qc = useQueryClient()
   return {
     stateOf: (sender) => {
       const m = sender.role === 'student' ? byAccount.get(sender.id) : undefined
@@ -118,7 +132,11 @@ export function DiscussionTab({ cls, reportsLink = null }: { cls: SchoolClass; r
   const notice = chat.data && channel ? chatNotice(chat.data, channel, impersonating) : null
   // The owner moderates whatever the switches, never on a read-only class or under impersonation.
   const canModerate = !readOnly
-  const mute = useAuthorMute(cls.id, canModerate && channel !== undefined)
+  // Who is online (M8-T05b): asked on open, then every minute while the tab is visible.
+  const presence = useQuery(chatPresenceQuery(cls.id))
+  const online = presence.data?.online_member_ids
+  const members = useActiveMembers(cls.id, (canModerate && channel !== undefined) || (online?.length ?? 0) > 0)
+  const mute = useAuthorMute(cls.id, members.byAccount)
   // A report's "Voir le message": the conversation reads older pages until it holds it.
   const [focus, setFocus] = useState<{ id: string; seq: number } | null>(null)
   const [focusMissing, setFocusMissing] = useState<'absent' | 'gave_up' | null>(null)
@@ -132,12 +150,14 @@ export function DiscussionTab({ cls, reportsLink = null }: { cls: SchoolClass; r
     <div data-testid="class-discussion" className="flex flex-col gap-6">
       <section data-testid="class-chat" aria-labelledby="class-chat-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
         <div data-testid="class-chat-heading">
-          <h2 data-testid="class-chat-title" id="class-chat-title" className="text-base font-semibold">
+          <h2 data-testid="class-chat-title" id="class-chat-title" className="flex items-center gap-2 text-base font-semibold">
             {t('chat.title')}
+            <UnreadBadge testId="class-chat-unread" count={channel?.unread ?? 0} />
           </h2>
           <p data-testid="class-chat-hint" className="text-sm text-fg-muted">
             {t('chat.hint')}
           </p>
+          {online && <OnlineStudents testId="class-chat-online" ids={online} names={members.names} />}
         </div>
         {chat.isPending ? (
           <SkeletonText testId="class-chat-loading" lines={3} />
@@ -185,7 +205,7 @@ export function DiscussionTab({ cls, reportsLink = null }: { cls: SchoolClass; r
         )}
       </section>
       {chat.data && channel && <ReportsSection classId={cls.id} readOnly={readOnly} link={reportsLink} onJump={jump} />}
-      {chat.data && <DmSection cls={cls} chat={chat.data} readOnly={readOnly} impersonating={impersonating} />}
+      {chat.data && <DmSection cls={cls} chat={chat.data} readOnly={readOnly} impersonating={impersonating} online={online} />}
     </div>
   )
 }
@@ -351,7 +371,19 @@ function ReportRow({ classId, r, readOnly, onJump }: { classId: string; r: ChatR
  * conversation. The owner writes while on and not read only; off, the list
  * and the conversations stay readable with a notice.
  */
-function DmSection({ cls, chat, readOnly, impersonating }: { cls: SchoolClass; chat: ClassChat; readOnly: boolean; impersonating: boolean }) {
+function DmSection({
+  cls,
+  chat,
+  readOnly,
+  impersonating,
+  online,
+}: {
+  cls: SchoolClass
+  chat: ClassChat
+  readOnly: boolean
+  impersonating: boolean
+  online: string[] | undefined
+}) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const { wanted, toggle, change } = useChatSwitch(cls.id, 'dm_enabled')
@@ -407,7 +439,13 @@ function DmSection({ cls, chat, readOnly, impersonating }: { cls: SchoolClass; c
           <div data-testid="class-dm-side" className="flex min-w-0 flex-col gap-2">
             <ul data-testid="class-dm-list" aria-label={t('chat.dm.list')} className="flex flex-col gap-1">
               {list.data.dms.map((d) => (
-                <DmRow key={d.channel_id} d={d} active={selected?.channel_id === d.channel_id} onSelect={() => setPicked(d)} />
+                <DmRow
+                  key={d.channel_id}
+                  d={d}
+                  active={selected?.channel_id === d.channel_id}
+                  online={online?.includes(d.member_id) ?? false}
+                  onSelect={() => setPicked(d)}
+                />
               ))}
             </ul>
             {list.data.more && (
@@ -449,8 +487,9 @@ function DmSection({ cls, chat, readOnly, impersonating }: { cls: SchoolClass; c
   )
 }
 
-/** A student's DM in the list: initials (no photo), the name, the last message's time in the org's zone. */
-function DmRow({ d, active, onSelect }: { d: DmSummary; active: boolean; onSelect: () => void }) {
+/** A student's DM in the list: initials (no photo) with the online dot, the name, the last message's time in the org's zone, the unread badge. */
+function DmRow({ d, active, online, onSelect }: { d: DmSummary; active: boolean; online: boolean; onSelect: () => void }) {
+  const { t } = useI18n()
   const fmt = useFormat()
   const testId = `class-dm-row-${d.member_id}`
   return (
@@ -465,15 +504,24 @@ function DmRow({ d, active, onSelect }: { d: DmSummary; active: boolean; onSelec
           active && 'bg-brand-subtle',
         )}
       >
-        <ChatAvatar testId={`${testId}-avatar`} name={d.name} />
-        <span data-testid={`${testId}-text`} className="flex min-w-0 flex-col">
+        <span data-testid={`${testId}-avatar-wrap`} className="relative shrink-0">
+          <ChatAvatar testId={`${testId}-avatar`} name={d.name} />
+          {online && <PresenceDot testId={`${testId}-online`} online className="absolute -end-0.5 -bottom-0.5 size-2.5 ring-2 ring-surface" />}
+        </span>
+        <span data-testid={`${testId}-text`} className="flex min-w-0 flex-1 flex-col">
           <span data-testid={`${testId}-name`} dir="auto" className="truncate text-sm font-medium">
             {d.name}
           </span>
           <time data-testid={`${testId}-time`} dateTime={d.last_message_at} className="text-xs text-fg-muted">
             {fmt.dateTime(d.last_message_at)}
           </time>
+          {online && (
+            <span data-testid={`${testId}-online-label`} className="sr-only">
+              {t('chat.presence.online')}
+            </span>
+          )}
         </span>
+        <UnreadBadge testId={`${testId}-unread`} count={d.unread ?? 0} />
       </button>
     </li>
   )

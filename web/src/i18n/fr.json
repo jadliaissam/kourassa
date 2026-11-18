@@ -388,6 +388,14 @@
   "chat.older": "Messages précédents",
   "chat.openImage": "Ouvrir l’image {name}",
   "chat.placeholder": "Écrire un message…",
+  "chat.presence.none": "Aucun étudiant en ligne",
+  "chat.presence.online": "En ligne",
+  "chat.presence.professorOffline": "Enseignant hors ligne",
+  "chat.presence.professorOnline": "Enseignant en ligne",
+  "chat.presence.students": {
+    "one": "{count} étudiant en ligne",
+    "other": "{count} étudiants en ligne"
+  },
   "chat.professor": "Enseignant",
   "chat.readOnly.archived": "Classe archivée : la discussion est en lecture seule.",
   "chat.readOnly.class": "La classe est en lecture seule : aucun message ne peut être envoyé.",
@@ -421,6 +429,14 @@
   "chat.switchHint": "Les étudiants actifs lisent et écrivent dans la discussion. Désactivée, elle leur est masquée ; l’historique est conservé.",
   "chat.switchReadOnly": "Lecture seule : le réglage de la discussion ne peut pas être modifié.",
   "chat.title": "Discussion",
+  "chat.typing.many": "Plusieurs personnes sont en train d’écrire…",
+  "chat.typing.one": "{name} est en train d’écrire…",
+  "chat.typing.two": "{first} et {second} sont en train d’écrire…",
+  "chat.unread": {
+    "one": "{count} message non lu",
+    "other": "{count} messages non lus"
+  },
+  "chat.unreadMany": "plus de 99 messages non lus",
   "chat.uploadProgress": "Envoi de {name}",
   "chat.uploading": "Envoi du fichier… {percent}",
   "checkIn.action": "Pointer ma présence",
