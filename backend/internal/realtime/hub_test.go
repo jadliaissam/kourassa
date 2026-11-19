@@ -208,7 +208,7 @@ func TestUpgrade(t *testing.T) {
 	waitFor(t, func() bool { return f.hub.Connections() == 0 })
 
 	// The session cookie under its plain-http (and pre-M8-T09) name.
-	f.connect(t, &http.Cookie{Name: auth.LegacyCookieName, Value: f.world.ProfA.Value})
+	f.connect(t, &http.Cookie{Name: auth.PlainCookieName, Value: f.world.ProfA.Value})
 }
 
 // Topic authorization: topics are the server's choice, a client cannot ask

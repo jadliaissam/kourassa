@@ -101,7 +101,7 @@ if [ -n "${SMOKE_LOGIN_EMAIL:-}" ] && [ -n "${SMOKE_LOGIN_PASSWORD:-}" ]; then
     curl -sS --max-time 15 -o "$TMP/body" -D "$TMP/headers" -w '%{http_code}' \
       -H 'Content-Type: application/json' --data-binary @- "$BASE/app/auth/login") || CODE=000
   # The session cookie (M8-T09): __Host-kourassa_session when Secure (https),
-  # kourassa_session over plain http. The expiry of the old name is skipped.
+  # kourassa_session over plain http.
   cookie=$(tr -d '\r' < "$TMP/headers" | grep -i -E '^set-cookie: (__Host-)?kourassa_session=[^;]' | head -n 1 | cut -d: -f2- | sed 's/^ *//')
   value=${cookie%%;*}
   if [ "$CODE" = 200 ] && [ -n "${value#*=}" ]; then

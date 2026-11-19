@@ -28,16 +28,11 @@ import (
 // (security/security §1.3). Used when COOKIE_SECURE is on (production).
 const CookieName = "__Host-kourassa_session"
 
-// LegacyCookieName is the session cookie's name before M8-T09, and the name
-// over plain http (COOKIE_SECURE=false: local dev, e2e), where a browser
-// refuses a __Host- cookie. Spec: docs/specs/auth.md ("Session cookie").
-const LegacyCookieName = "kourassa_session"
-
-// legacyCookieRollout: with COOKIE_SECURE on, a session still under the old
-// name is read for one release, then re-issued under CookieName and the old
-// cookie expired, so the rename signs nobody out. Turned off (the old name
-// then read over plain http only) in the release after v1.5.
-const legacyCookieRollout = true
+// PlainCookieName is the session cookie over plain http (COOKIE_SECURE=false:
+// local dev, e2e), where a browser refuses a __Host- cookie. It was also the
+// production name before M8-T09; production stopped reading it in M9-T01c.
+// Spec: docs/specs/auth.md ("Session cookie").
+const PlainCookieName = "kourassa_session"
 
 // touchInterval is how often a session in use is extended: the sliding expiry
 // writes at most once per interval, however many requests arrive.
