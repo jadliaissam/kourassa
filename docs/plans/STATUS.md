@@ -7,6 +7,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 ## Housekeeping (before M0-T01)
 - [ ] H1. Move `github_token.txt` and `r2_secret.txt` out of the project folder before `git init` (and rotate both credentials, since they sat in plain files)
 - [x] H2. Reconcile PLAN.md / P0.md / STATUS.md with ROADMAP.md
+- [ ] H3. CI: build once, ship what was tested (owner 2026-11-19): `ops` builds each image once, pushes `:<sha>` to GHCR and smoke-tests that image; `deploy` deploys the existing `:<sha>` without rebuilding (the rollback path); a push to `main` skips the tests when that commit already has a green `ci-ok` from its PR; a cleanup policy for unmerged PR images; README and `docs/ops/rollback.md`. Next task, before M9-T08b.
 
 ## Gate (details in ROADMAP.md section 5; G2, G3, G9 done in Round 69)
 - [ ] Replace the GHCR pull credential in CapRover with a `read:packages`-only token
@@ -267,7 +268,7 @@ M10–M13 not started (M4, M5, M7, M8, M9 above). Coarse task lists in ROADMAP.m
 | M6 Teaching assistants | dropped |
 | M7 Notifications, calendar, alerts (`v1.4`) | done 2026-11-16, deployed 2026-11-17 (plan `docs/plans/M7.md`; T03, T04 dropped); tag `v1.4` set 2026-11-17 |
 | M8 Class chat (`v1.5`) | done 2026-11-20, deployed (plan `docs/plans/M8.md`); tag `v1.5` waits for the owner's production checks |
-| M9 AI assist, BYOK (`v1.6`) | doing (plan `docs/plans/M9.md`, 2026-11-19); T01–T04, T06, T07 deployed 2026-11-19 (PR #114, `f1b664f`; `AI_KEYRING` set on captain-3; post-deploy e2e green) |
+| M9 AI assist, BYOK (`v1.6`) | doing (plan `docs/plans/M9.md`, 2026-11-19); T01–T04, T06, T07 deployed 2026-11-19 (PR #114, `f1b664f`; `AI_KEYRING` set on captain-3; post-deploy e2e green); T05, T08a deployed 2026-11-19 (PR #115, `e3a1668`; migrations 00101–00102; post-deploy e2e green) |
 | M10 Assessment depth + sharing (`v1.7`) | todo (T01–T08) |
 | M11 Engagement + early warning (`v1.8`) | todo (T01–T04) |
 | M12 Projects / internships (`v2.0`) | todo (T01–T07) |
