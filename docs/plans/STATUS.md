@@ -258,6 +258,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M9-T08 ★ | Release `v1.6` (T08a data rights, T08b journey + note) | done 2026-11-19 (T08a, T08b; T08b local, merge pending); the `v1.6` tag waits for the owner's production checks with a real key of each provider (`docs/releases/v1.6.md`) |
 | M9-T08a | Data rights for M9 (suggestions deleted with the student, migration 00102) | done 2026-11-19 (local) |
 | M9-T08b | Journey e2e (`m9.spec`), Lighthouse record, `docs/releases/v1.6.md` | done 2026-11-19 (local; implementer Sonnet, reviewer Opus: two blocking fixed (note said M9 undeployed; attribution trailer), should-fix applied) |
+| M9-T09 | Prompts: class system prompt, section prompt (generates section content), professor prompt (sent with every AI prompt, question bank included) | todo (owner request 2026-11-19; recorded in `docs/plans/M9.md`) |
 ## M10 — Assessment depth + sharing (`v1.7`; plan `docs/plans/M10.md`, written 2026-11-19 under the owner's delegation)
 | ID | Task | Status |
 |---|---|---|
