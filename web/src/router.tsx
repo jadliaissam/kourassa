@@ -534,6 +534,13 @@ const workspaceQuestionRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/QuestionPage'), 'QuestionPage'),
 })
 
+// An AI draft's form (M9-T04b): edited, then accepted into the bank.
+const workspaceAiDraftRoute = createRoute({
+  getParentRoute: () => workspaceCoursesRoute,
+  path: '$courseId/ai-drafts/$draftId',
+  component: lazyRouteComponent(() => import('./pages/QuestionPage'), 'AiDraftPage'),
+})
+
 // A page item's editor (M2-T03).
 const workspaceCourseItemRoute = createRoute({
   getParentRoute: () => workspaceCoursesRoute,
@@ -639,7 +646,7 @@ const routeTree = rootRoute.addChildren([
       workspaceSheetRoute,
       workspaceStudentRoute,
       workspaceCalendarRoute,
-      workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute, workspaceCourseItemRoute, workspaceQuestionNewRoute, workspaceQuestionRoute]),
+      workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute, workspaceCourseItemRoute, workspaceQuestionNewRoute, workspaceQuestionRoute, workspaceAiDraftRoute]),
       workspaceRubricsRoute.addChildren([workspaceRubricsListRoute, workspaceRubricNewRoute, workspaceRubricRoute]),
     ]),
   ]),

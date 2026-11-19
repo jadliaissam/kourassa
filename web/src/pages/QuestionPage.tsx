@@ -2,7 +2,8 @@
 // questions. One form: the prompt in Markdown (preview, images), the type's
 // answer part (choices with the right ones, or true/false), points and tags.
 // The type is chosen on a new question and does not change afterwards. An
-// essay or a code question takes a rubric (M5-T03b), beside the form.
+// essay or a code question takes a rubric (M5-T03b), beside the form. An AI
+// draft (M9-T04b) opens the same form: its kind fixed, saved by an accept.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, useNavigate } from '@tanstack/react-router'
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -52,12 +53,14 @@ import {
   type QuestionKind,
 } from '../workspace/questions-api'
 import { setQuestionRubric } from '../workspace/rubrics-api'
+import { acceptDraft, DRAFT_ERRORS, draftsQuery, questionOfDraft, withoutAiTag, type AiDraft } from '../workspace/ai-drafts-api'
 import { RubricAttach } from './RubricAttach'
 
 const MarkdownEditor = lazy(() => import('../markdown/MarkdownEditor'))
 const WordBagAnswer = lazy(() => import('../quiz/WordBagAnswer'))
 const newRoute = getRouteApi('/workspace/$orgId/courses/$courseId/questions/new')
 const editRoute = getRouteApi('/workspace/$orgId/courses/$courseId/questions/$questionId')
+const draftRoute = getRouteApi('/workspace/$orgId/courses/$courseId/ai-drafts/$draftId')
 
 /** A choice in the form: key is the row's own (the server's id for a stored choice). */
 interface ChoiceDraft {
@@ -156,7 +159,7 @@ function inputOf(d: Draft, creating: boolean): QuestionInput {
 type Problem = 'prompt' | 'choices' | 'duplicate' | 'answer' | 'number' | 'tolerance' | 'accepted' | 'blanks' | 'distractors' | 'maxWords' | 'guidance' | 'points' | 'tags'
 
 /** The first thing the server would refuse, so the form can say it before the request. */
-function problemOf(d: Draft): Problem | null {
+function problemOf(d: Draft, tagsMax = TAGS_MAX): Problem | null {
   if (!d.prompt.trim()) return 'prompt'
   if (d.kind === 'true_false') {
     if (d.value === null) return 'answer'
@@ -184,7 +187,7 @@ function problemOf(d: Draft): Problem | null {
   const p = Number(d.points.replace(',', '.'))
   if (!Number.isFinite(p) || p <= 0 || p > POINTS_MAX || Math.abs(p * 100 - Math.round(p * 100)) > 1e-6) return 'points'
   const tags = parseTags(d.tags)
-  if (tags.length > TAGS_MAX || tags.some((x) => x.length > TAG_MAX)) return 'tags'
+  if (tags.length > tagsMax || tags.some((x) => x.length > TAG_MAX)) return 'tags'
   return null
 }
 
@@ -239,6 +242,34 @@ export function QuestionPage() {
   )
 }
 
+/** An AI draft (M9-T04b): read from the course's live drafts; gone once accepted, discarded or expired. */
+export function AiDraftPage() {
+  const { t } = useI18n()
+  const { orgId, courseId, draftId } = draftRoute.useParams()
+  const drafts = useQuery(draftsQuery(courseId))
+  // Kept once found: the accept removes it from the list while the page navigates away.
+  const [found, setFound] = useState<AiDraft | null>(null)
+  const draft = found ?? drafts.data?.find((d) => d.id === draftId) ?? null
+  if (draft && !found) setFound(draft)
+  return (
+    <ProfessorShell orgId={orgId} active="courses">
+      <BankLink orgId={orgId} courseId={courseId} />
+      {drafts.isPending && !draft ? (
+        <SkeletonText testId="question-loading" lines={6} />
+      ) : drafts.isError && !draft ? (
+        <FormError testId="question-error" message={t(errorMessageKey(drafts.error))} />
+      ) : !draft ? (
+        <EmptyState testId="question-draft-missing" icon="inbox" title={t('aiGen.draftMissing')} description={t('aiGen.draftMissingHint')} />
+      ) : (
+        <>
+          <PageHeader testId="question-header" title={t('aiGen.draftTitle')} description={t(`questions.kind.${draft.kind}`)} />
+          <QuestionForm key={draft.id} orgId={orgId} courseId={courseId} question={null} aiDraft={draft} />
+        </>
+      )}
+    </ProfessorShell>
+  )
+}
+
 function BankLink({ orgId, courseId }: { orgId: string; courseId: string }) {
   const { t } = useI18n()
   return (
@@ -248,23 +279,38 @@ function BankLink({ orgId, courseId }: { orgId: string; courseId: string }) {
   )
 }
 
-function QuestionForm({ orgId, courseId, question }: { orgId: string; courseId: string; question: Question | null }) {
+function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; courseId: string; question: Question | null; aiDraft?: AiDraft }) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const navigate = useNavigate()
   const toast = useToast()
-  const creating = question === null
-  const [saved, setSaved] = useState<Draft>(() => (question ? draftOf(question) : blank()))
+  // An AI draft is saved by an accept: a create of its kind, with the tag IA added by the server.
+  const fromAi = aiDraft !== undefined
+  const creating = question === null && !fromAi
+  const [saved, setSaved] = useState<Draft>(() => (question ? draftOf(question) : aiDraft ? draftOf(questionOfDraft(aiDraft)) : blank()))
   const [draft, setDraft] = useState<Draft>(saved)
   // Shown once the professor has tried to save: an untouched new form is not "in error".
   const [tried, setTried] = useState(false)
   const nextKey = useRef(3)
   const setAccepted = (key: string, text: string) => setDraft((d) => ({ ...d, accepted: d.accepted.map((a) => (a.key === key ? { ...a, text } : a)) }))
-  const dirty = creating || JSON.stringify(inputOf(draft, false)) !== JSON.stringify(inputOf(saved, false))
-  const problem = problemOf(draft)
+  const dirty = creating || fromAi || JSON.stringify(inputOf(draft, false)) !== JSON.stringify(inputOf(saved, false))
+  // A typed IA is left to the server (it adds it first): not counted, not sent.
+  const problem = fromAi ? problemOf({ ...draft, tags: withoutAiTag(parseTags(draft.tags)).join(', ') }, TAGS_MAX - 1) : problemOf(draft)
   const save = useMutation({
-    mutationFn: () => (question ? updateQuestion(qc, courseId, question.id, inputOf(draft, false)) : createQuestion(qc, courseId, inputOf(draft, true))),
+    mutationFn: () => {
+      if (aiDraft) {
+        const input = inputOf(draft, false)
+        return acceptDraft(qc, courseId, aiDraft.id, { ...input, tags: withoutAiTag(input.tags) })
+      }
+      return question ? updateQuestion(qc, courseId, question.id, inputOf(draft, false)) : createQuestion(qc, courseId, inputOf(draft, true))
+    },
     onSuccess: (q) => {
+      if (fromAi) {
+        // An accept is a create: the bank's list, without filters.
+        toast.push({ kind: 'success', message: t('aiGen.accepted') })
+        void navigate({ to: '/workspace/$orgId/courses/$courseId', params: { orgId, courseId }, search: { tab: 'questions' } })
+        return
+      }
       if (creating) {
         // Owner rule: after a create, the list without filters.
         toast.push({ kind: 'success', message: t('questions.created') })
@@ -319,7 +365,12 @@ function QuestionForm({ orgId, courseId, question }: { orgId: string; courseId: 
       return { ...d, choices }
     })
   }
-  const error = tried && problem ? t(`questions.error.${problem}`) : save.isError ? t(errorMessageKey(save.error, QUESTION_ERRORS)) : null
+  const error =
+    tried && problem
+      ? t(fromAi && problem === 'tags' ? 'aiGen.error.tags' : `questions.error.${problem}`)
+      : save.isError
+        ? t(errorMessageKey(save.error, fromAi ? DRAFT_ERRORS : QUESTION_ERRORS))
+        : null
   return (
     <form ref={form} data-testid="question-form" noValidate onSubmit={submit} className="flex flex-col gap-5 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
       {creating && (
@@ -580,11 +631,11 @@ function QuestionForm({ orgId, courseId, question }: { orgId: string; courseId: 
           maxLength={6}
           onChange={(e) => set({ points: e.target.value })}
         />
-        <Input testId="question-tags" label={t('questions.field.tags')} hint={t('questions.field.tagsHint')} dir="auto" value={draft.tags} maxLength={500} onChange={(e) => set({ tags: e.target.value })} />
+        <Input testId="question-tags" label={t('questions.field.tags')} hint={fromAi ? t('aiGen.tagsHint') : t('questions.field.tagsHint')} dir="auto" value={draft.tags} maxLength={500} onChange={(e) => set({ tags: e.target.value })} />
       </div>
       {error && <FormError testId="question-save-error" message={error} />}
       <div data-testid="question-actions" className="flex justify-end gap-2">
-        {creating ? (
+        {creating || fromAi ? (
           <Button testId="question-cancel" variant="ghost" onClick={() => void navigate({ to: '/workspace/$orgId/courses/$courseId', params: { orgId, courseId }, search: { tab: 'questions' } })}>
             {t('common.cancel')}
           </Button>
@@ -603,7 +654,7 @@ function QuestionForm({ orgId, courseId, question }: { orgId: string; courseId: 
           </Button>
         )}
         <Button testId="question-save" type="submit" disabled={!dirty} loading={save.isPending}>
-          {creating ? t('common.create') : t('common.save')}
+          {fromAi ? t('aiGen.acceptToBank') : creating ? t('common.create') : t('common.save')}
         </Button>
       </div>
     </form>

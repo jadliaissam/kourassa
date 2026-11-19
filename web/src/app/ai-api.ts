@@ -252,5 +252,8 @@ const off = events.on('ai.request_done', (event, queryClient) => {
   if (typeof id === 'string') void queryClient.invalidateQueries({ queryKey: aiRequestKey(id) })
   // A settled request changes the professor's tokens (the usage card, if shown).
   void queryClient.invalidateQueries({ queryKey: ['ai', 'usage'] })
+  // A generation settled (M9-T04b): its course's list and drafts (workspace/ai-drafts-api).
+  void queryClient.invalidateQueries({ queryKey: ['ai', 'generations'] })
+  void queryClient.invalidateQueries({ queryKey: ['ai', 'drafts'] })
 })
 import.meta.hot?.dispose(off)
