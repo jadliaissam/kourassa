@@ -125,6 +125,9 @@ type newRequest struct {
 	provider string
 	key      keyRef
 	courseID *uuid.UUID
+	// orgID is the org the worker runs in (a suggestion reads the class's
+	// org data); left nil, the org key's org, if any.
+	orgID *uuid.UUID
 }
 
 // createRequest writes the request and its job in tx (the caller's request
@@ -155,7 +158,11 @@ func (s *Service) createRequest(ctx context.Context, tx pgx.Tx, owner uuid.UUID,
 	if err != nil {
 		return dbq.AiRequest{}, err
 	}
-	if _, err := jobs.Enqueue(ctx, tx, KindRequest, requestPayload{RequestID: req.ID, OwnerID: owner, OrgID: n.key.orgID}, jobs.MaxAttempts(requestAttempts)); err != nil {
+	org := n.key.orgID
+	if n.orgID != nil {
+		org = n.orgID
+	}
+	if _, err := jobs.Enqueue(ctx, tx, KindRequest, requestPayload{RequestID: req.ID, OwnerID: owner, OrgID: org}, jobs.MaxAttempts(requestAttempts)); err != nil {
 		return dbq.AiRequest{}, err
 	}
 	return req, nil
@@ -233,19 +240,31 @@ func (s *Service) getRequest(w http.ResponseWriter, r *http.Request, a auth.Acto
 // keyTestSchema is the key test's answer: {"ok": true}.
 var keyTestSchema = json.RawMessage(`{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}`)
 
-// call is what a request sends and how its answer is checked; gen is set
-// for a generation (its drafts are stored when it settles).
+// call is what a request sends and how its answer is checked; store, when
+// set, keeps a done request's result (a generation's drafts, a
+// suggestion) in the settling transaction.
 type call struct {
 	req      provider.Request
 	validate func(json.RawMessage) error
-	gen      *dbq.AiGeneration
+	store    storeFunc
 }
 
-// callFor builds a request's provider call, in the professor's scope. fail
-// is set (err nil) when the request cannot run: a kind this server does not
-// know, or a generation whose course went.
-func callFor(ctx context.Context, q *dbq.Queries, req dbq.AiRequest) (c call, fail string, err error) {
+// storeFunc keeps a done request's result (q in the professor's scope, in
+// a savepoint of the settling transaction). A goneErr fails the request
+// with its code, its tokens kept.
+type storeFunc func(ctx context.Context, q *dbq.Queries, content json.RawMessage) error
+
+// callFor builds a request's provider call, in the professor's scope (org:
+// the payload's, nil for none). fail is set (err nil) when the request
+// cannot run: a kind this server does not know, a generation whose course
+// went, a suggestion whose work went.
+func callFor(ctx context.Context, q *dbq.Queries, req dbq.AiRequest, org *uuid.UUID) (c call, fail string, err error) {
 	switch req.Kind {
+	case KindSuggest:
+		if org == nil {
+			return call{}, CodeTargetGone, nil
+		}
+		return suggestCall(ctx, q, req, *org)
 	case KindGenerate:
 		c, err = generateCall(ctx, q, req)
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -350,7 +369,7 @@ func (s *Service) runRequest(ctx context.Context, j jobs.Job) error {
 		if fail != "" {
 			return settle(ctx, tx, req, failed(fail, req.Model), nil)
 		}
-		if x.call, fail, err = callFor(ctx, q, req); err != nil {
+		if x.call, fail, err = callFor(ctx, q, req, p.OrgID); err != nil {
 			clear(x.key)
 			return err
 		}
@@ -378,7 +397,7 @@ func (s *Service) runRequest(ctx context.Context, j jobs.Job) error {
 	sctx := context.WithoutCancel(ctx)
 	sctx, cancel := context.WithTimeout(sctx, 10*time.Second)
 	defer cancel()
-	return db.InTx(sctx, s.pool, scope, func(tx pgx.Tx) error { return settle(sctx, tx, pr.req, out, pr.call.gen) })
+	return db.InTx(sctx, s.pool, scope, func(tx pgx.Tx) error { return settle(sctx, tx, pr.req, out, pr.call.store) })
 }
 
 // openKey reads and opens the request's key. fail is set (err nil) when the
@@ -457,10 +476,10 @@ func (s *Service) call(ctx context.Context, pr *prepared) outcome {
 	return out
 }
 
-// settle records a request's outcome, if it is still running, stores a
-// done generation's drafts (gen), and emits ai.request_done on its
-// professor's topic.
-func settle(ctx context.Context, tx pgx.Tx, req dbq.AiRequest, out outcome, gen *dbq.AiGeneration) error {
+// settle records a request's outcome, if it is still running, keeps a done
+// request's result (store), and emits ai.request_done on its professor's
+// topic.
+func settle(ctx context.Context, tx pgx.Tx, req dbq.AiRequest, out outcome, store storeFunc) error {
 	q := dbq.New(tx)
 	n, err := q.FinishAIRequest(ctx, dbq.FinishAIRequestParams{
 		Status: out.status, ErrorCode: optional(out.code), ProviderCode: optional(provider.SanitizeCode(out.providerCode)),
@@ -473,20 +492,22 @@ func settle(ctx context.Context, tx pgx.Tx, req dbq.AiRequest, out outcome, gen 
 	if n == 0 {
 		return nil // the sweeper failed it meanwhile
 	}
-	if gen != nil && out.status == "done" {
-		// In a savepoint: a course deleted during the call (the drafts' foreign
-		// key) fails the request with its tokens kept, rather than rolling the
-		// settle back and calling (and billing) the provider again.
+	if store != nil && out.status == "done" {
+		// In a savepoint: what the result belongs to going during the call (a
+		// generation's course, a suggestion's work) fails the request with its
+		// tokens kept, rather than rolling the settle back and calling (and
+		// billing) the provider again.
 		sp, err := tx.Begin(ctx)
 		if err != nil {
 			return err
 		}
-		if err := storeDrafts(ctx, dbq.New(sp), req, gen, out.content); err != nil {
+		if err := store(ctx, dbq.New(sp), out.content); err != nil {
 			_ = sp.Rollback(ctx)
-			if !isForeignKey(err) {
+			var gone goneErr
+			if !errors.As(err, &gone) {
 				return err
 			}
-			if err := q.FailDoneAIRequest(ctx, dbq.FailDoneAIRequestParams{ErrorCode: optional(CodeCourseGone), ID: req.ID, OwnerID: req.OwnerID}); err != nil {
+			if err := q.FailDoneAIRequest(ctx, dbq.FailDoneAIRequestParams{ErrorCode: optional(gone.code), ID: req.ID, OwnerID: req.OwnerID}); err != nil {
 				return err
 			}
 		} else if err := sp.Commit(ctx); err != nil {

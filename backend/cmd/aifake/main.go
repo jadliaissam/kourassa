@@ -11,7 +11,11 @@
 // (its schema names "questions", M9-T04) gets six French questions, one of
 // each kind the bank generates plus an invalid one (a single-choice question
 // with no right choice, second in the list), so a generation of five kinds
-// keeps five drafts and drops one.
+// keeps five drafts and drops one. A grading suggestion (its schema named
+// "grading_suggestion", M9-T05) gets, with a rubric, the highest level of
+// each criterion the prompt lists plus one repeat (dropped by the server),
+// else 14.5 points (clamped by the server to the item's points); and a
+// French comment either way.
 package main
 
 import (
@@ -21,6 +25,8 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -62,6 +68,12 @@ func main() {
 			return
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
+		if bytes.Contains(body, []byte(`grading_suggestion`)) {
+			sug := aifake.New()
+			sug.SetDefault(aifake.Reply{Content: suggestion(body), TokensIn: 700, TokensOut: 150})
+			sug.ServeHTTP(w, r)
+			return
+		}
 		if bytes.Contains(body, []byte(`"questions"`)) {
 			gen.ServeHTTP(w, r)
 			return
@@ -82,3 +94,33 @@ const generated = `{"questions":[` +
 	`{"kind":"numeric","prompt":"Combien de comparaisons au pire pour une recherche dichotomique dans 1024 éléments ?","choices":[],"value":null,"number":10,"tolerance":1,"accepted":[]},` +
 	`{"kind":"short_text","prompt":"Comment appelle-t-on une fonction qui s’appelle elle-même ?","choices":[],"value":null,"number":null,"tolerance":null,"accepted":["récursive","une fonction récursive"]}` +
 	`]}`
+
+var levelRe = regexp.MustCompile(`C(\d{1,2})-L(\d{1,2})`)
+
+// suggestion is the fake's answer to a grading suggestion: with a rubric
+// (level labels in the request), each criterion's highest level listed and
+// one repeat of the first criterion; else points.
+func suggestion(body []byte) string {
+	const comment = `"comment":"Réponse claire et bien structurée ; développez davantage les exemples."`
+	top := map[int]int{}
+	n := 0
+	for _, m := range levelRe.FindAllSubmatch(body, -1) {
+		c, _ := strconv.Atoi(string(m[1]))
+		l, _ := strconv.Atoi(string(m[2]))
+		top[c] = max(top[c], l)
+		n = max(n, c)
+	}
+	if n == 0 {
+		return `{"points":14.5,` + comment + `}`
+	}
+	var b strings.Builder
+	b.WriteString(`{"criteria":[`)
+	for c := 1; c <= n; c++ {
+		if top[c] == 0 {
+			continue
+		}
+		b.WriteString(`{"criterion":"C` + strconv.Itoa(c) + `","level":"C` + strconv.Itoa(c) + `-L` + strconv.Itoa(top[c]) + `","comment":"Critère bien traité."},`)
+	}
+	b.WriteString(`{"criterion":"C1","level":"C1-L1","comment":"Doublon."}],` + comment + `}`)
+	return b.String()
+}

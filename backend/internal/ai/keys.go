@@ -114,6 +114,11 @@ func (s *Service) Routes(reg *authz.Registry) {
 	// Question generation (M9-T04a, generate.go); the drafts' routes are the bank's (internal/courses).
 	reg.Handle("POST /app/courses/{id}/ai/generate", authz.Professor, s.ownTx(authz.Create, s.generate))
 	reg.Handle("GET /app/courses/{id}/ai/generations", authz.Professor, s.own(authz.Read, s.generations))
+	// Grading suggestions (M9-T05a, suggest.go).
+	reg.Handle("POST /app/classes/{id}/assignments/{aid}/grades/{memberId}/ai/suggest", authz.Professor, s.ownTx(authz.Create, s.suggestAssignment))
+	reg.Handle("GET /app/classes/{id}/assignments/{aid}/ai/suggestions", authz.Professor, s.own(authz.Read, s.assignmentSuggestions))
+	reg.Handle("POST /app/classes/{id}/quizzes/{qid}/attempts/{aid}/grades/{questionId}/ai/suggest", authz.Professor, s.ownTx(authz.Create, s.suggestAnswer))
+	reg.Handle("GET /app/classes/{id}/quizzes/{qid}/questions/{questionId}/ai/suggestions", authz.Professor, s.own(authz.Read, s.answerSuggestions))
 
 	const org = "/app/admin/orgs/{orgId}/ai"
 	reg.Handle("GET "+org+"/keys", authz.Platform, s.admin(authz.Read, s.listOrg))
