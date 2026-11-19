@@ -35,7 +35,8 @@ import (
 // TTL is how long an invite link works (ROADMAP 2.4: 7 days).
 const TTL = 7 * 24 * time.Hour
 
-// LookupRatePerMin bounds link lookups per client IP: tokens cannot be
+// LookupRatePerMin is the default bound on link lookups and acceptances per
+// client IP per minute (INVITE_LOOKUP_RATE_PER_MIN): tokens cannot be
 // guessed, but each lookup costs a transaction.
 const LookupRatePerMin = 30
 
@@ -45,6 +46,9 @@ type Config struct {
 	BaseURL string
 	// TrustProxyHeaders: take the client IP from X-Real-IP (see auth.ClientIP).
 	TrustProxyHeaders bool
+	// LookupPerMin: link lookups and acceptances per client IP per minute
+	// (INVITE_LOOKUP_RATE_PER_MIN; 0 means LookupRatePerMin).
+	LookupPerMin int
 	// Auth hashes new passwords and signs in a professor who accepts (nil:
 	// acceptance is not served, as in tests of the admin routes only).
 	Auth *auth.Service
@@ -61,7 +65,10 @@ type Service struct {
 // New returns a Service on pool, the request pool.
 func New(pool *pgxpool.Pool, cfg Config) *Service {
 	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
-	return &Service{pool: pool, cfg: cfg, limiter: auth.NewLimiter(LookupRatePerMin, time.Minute), now: time.Now}
+	if cfg.LookupPerMin <= 0 {
+		cfg.LookupPerMin = LookupRatePerMin
+	}
+	return &Service{pool: pool, cfg: cfg, limiter: auth.NewLimiter(cfg.LookupPerMin, time.Minute), now: time.Now}
 }
 
 // SetClock replaces the clock (tests).

@@ -15,7 +15,7 @@ Code: `backend/internal/invites`, migration `00007_invites.sql`, queries `intern
 | `POST …/invites` `{email, locale?}` | Platform | `201`. Sends the email (job queued in the same transaction). Language: the professor's own if they have an account, else `locale`, else the org's default. |
 | `POST …/invites/{id}/resend` | Platform | Revokes the invite and creates a new one with a new token (`replaces` = old id), sends the email again: **the old link stops working**. |
 | `POST …/invites/{id}/revoke` | Platform | Revokes; the link stops working. |
-| `POST /public/invites/lookup` `{token}` | Public | `200 {invite: {org_name, email, locale, expires_at}}`; `404 invite_not_found`; `410 invite_expired`, `invite_revoked`, `invite_used`, `invite_org_archived`. `no-store`. At most 30 lookups per minute per client IP (`429 rate_limited`). Proxied by nginx and Vite under `/public/` (`scripts/smoke.sh` checks it). |
+| `POST /public/invites/lookup` `{token}` | Public | `200 {invite: {org_name, email, locale, expires_at}}`; `404 invite_not_found`; `410 invite_expired`, `invite_revoked`, `invite_used`, `invite_org_archived`. `no-store`. At most 30 lookups per minute per client IP by default (`INVITE_LOOKUP_RATE_PER_MIN`, 1–10000, M8-T06b; `scripts/e2e-local.sh` sets 1000 for the suite's many invites from one IP) (`429 rate_limited`). Proxied by nginx and Vite under `/public/` (`scripts/smoke.sh` checks it). |
 
 Errors on create: `400 invalid_email` (a plain address), `400 invalid_locale`, `409 already_member` (an active member of this org), `409 not_a_professor` (the address is the platform admin's or another non-professor global account), `409 account_disabled` (a professor account that is not active), `409 invite_pending` (a live open invite exists: resend it), `409 org_archived`. Resend runs the same account checks and picks the account's current language. Resend/revoke of an accepted or revoked invite: `409 invite_closed`.
 
@@ -31,7 +31,7 @@ Org page → "Professeurs invités" → `/admin/orgs/$orgId/invites`: filter ope
 There is no Playwright journey that creates invites: each one sends a real email through the production SMTP account, after every deploy and nightly. The flow is covered by the Go tests (email queued, link states, resend/revoke) and Vitest; delivery was checked by hand once (see ROADMAP M0-T12).
 
 ## Acceptance (M0-T13)
-`POST /public/invites/accept {token, display_name?, password?}` (Public, rate-limited with the lookup, 30/min per IP). The lookup also returns `has_account` (the address already has a global account).
+`POST /public/invites/accept {token, display_name?, password?}` (Public, rate-limited with the lookup: one `INVITE_LOOKUP_RATE_PER_MIN` budget per IP, 30/min by default). The lookup also returns `has_account` (the address already has a global account).
 - A first read-only lookup gives the org and whether a password is needed; a new password is hashed **outside** the transaction (argon2id is slow on purpose).
 - The write transaction runs in the invite's org scope (`Role: professor`, no account): it looks the token up again, locks the row with `GetInviteForUpdate` and re-derives the status, then:
   - **no account:** creates a professor account (`email_verified_at` = now: the link reached the inbox; name 1–100 characters, password per `auth.ValidatePassword`), adds the membership, signs the professor in with that org active (`StartSessionInOrg`, session cookie) → `{result: "signed_in", org_id}`;

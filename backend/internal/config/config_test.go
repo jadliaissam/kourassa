@@ -60,6 +60,7 @@ func TestLoadAuthSettings(t *testing.T) {
 	t.Setenv("COOKIE_SECURE", "false")
 	t.Setenv("TRUST_PROXY_HEADERS", "true")
 	t.Setenv("LOGIN_RATE_PER_MIN", "5")
+	t.Setenv("INVITE_LOOKUP_RATE_PER_MIN", "1000")
 	t.Setenv("ARGON2_CONCURRENCY", "4")
 	t.Setenv("SEED_ADMIN_EMAIL", "admin@example.test")
 	t.Setenv("SEED_ADMIN_PASSWORD", "a long password")
@@ -73,6 +74,7 @@ func TestLoadAuthSettings(t *testing.T) {
 	want.SessionTTL, want.AdminSessionTTL = 24*time.Hour, 30*time.Minute
 	want.CookieSecure, want.TrustProxyHeaders = false, true
 	want.LoginRatePerMin, want.Argon2Concurrency = 5, 4
+	want.InviteLookupRatePerMin = 1000
 	want.SeedAdminEmail, want.SeedAdminPassword = "admin@example.test", "a long password"
 	if !reflect.DeepEqual(c, want) {
 		t.Fatalf("got %+v, want %+v", c, want)
@@ -82,7 +84,7 @@ func TestLoadAuthSettings(t *testing.T) {
 func TestAuthDefaults(t *testing.T) {
 	d := Default()
 	if d.SessionTTL != 168*time.Hour || d.AdminSessionTTL != 12*time.Hour || !d.CookieSecure ||
-		d.TrustProxyHeaders || d.LoginRatePerMin != 10 || d.APIDatabaseURL != "" {
+		d.TrustProxyHeaders || d.LoginRatePerMin != 10 || d.InviteLookupRatePerMin != 30 || d.APIDatabaseURL != "" {
 		t.Fatalf("defaults: %+v", d)
 	}
 }
@@ -91,7 +93,7 @@ func TestLoadInvalidAuthSettings(t *testing.T) {
 	for _, c := range []struct{ key, val string }{
 		{"SESSION_TTL", "a week"}, {"SESSION_TTL", "0s"}, {"SESSION_TTL", "-1h"}, {"SESSION_TTL", "90s"}, {"ADMIN_SESSION_TTL", "1m"}, {"ADMIN_SESSION_TTL", "12"},
 		{"COOKIE_SECURE", "maybe"}, {"TRUST_PROXY_HEADERS", "2"},
-		{"LOGIN_RATE_PER_MIN", "0"}, {"ARGON2_CONCURRENCY", "0"}, {"ARGON2_CONCURRENCY", "65"},
+		{"LOGIN_RATE_PER_MIN", "0"}, {"INVITE_LOOKUP_RATE_PER_MIN", "0"}, {"INVITE_LOOKUP_RATE_PER_MIN", "10001"}, {"ARGON2_CONCURRENCY", "0"}, {"ARGON2_CONCURRENCY", "65"},
 	} {
 		t.Run(c.key+"="+c.val, func(t *testing.T) {
 			setRequired(t)
