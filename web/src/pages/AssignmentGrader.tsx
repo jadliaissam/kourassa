@@ -18,6 +18,8 @@ import { EmptyState } from '../ui/EmptyState'
 import { SkeletonText } from '../ui/Skeleton'
 import { GRADER_ERRORS, gradingQueueQuery, saveAssignmentGrade, type GradingQueue, type GradingRow } from '../workspace/assignments-api'
 import { classQuery } from '../workspace/classes-api'
+import { appliedDraft } from '../workspace/ai-suggest-api'
+import { AiSuggestPanel } from '../workspace/AiSuggestPanel'
 import { PREVIEWED, rowState, type RowState } from '../workspace/grader'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { SpeedGrader, type GraderQueue } from '../workspace/SpeedGrader'
@@ -72,6 +74,8 @@ function Grader({ orgId, classId, assignmentId, queue, archived, readOnly }: { o
   const search = route.useSearch()
   const key = gradingQueueQuery(classId, assignmentId).queryKey
   const num = (n: number) => fmt.number(n, { maximumFractionDigits: 2 })
+  // As the grader's form shows numbers (no grouping: the entry reads it back).
+  const fmtNum = (n: number) => fmt.number(n, { maximumFractionDigits: 2, useGrouping: false })
   /** The queue as the shared grader reads it: a row per student, by member id. */
   const rowsOf = (q: GradingQueue): GraderQueue<GradingRow> => ({
     rubric: q.rubric,
@@ -130,6 +134,19 @@ function Grader({ orgId, classId, assignmentId, queue, archived, readOnly }: { o
         prevShortcut: t('grader.shortcuts.prev'),
       }}
       work={(row) => <Work row={row.src} closesAt={queue.assignment.closes_at} />}
+      assist={(row, apply) => (
+        <AiSuggestPanel
+          target={{ kind: 'assignment', classId, assignmentId }}
+          rowId={row.id}
+          hasText={(row.src.submission?.text_md.trim() ?? '') !== ''}
+          rev={row.src.submission?.rev ?? null}
+          rubric={queue.rubric}
+          max={row.max}
+          readOnly={readOnly}
+          locked={row.locked}
+          onApply={(s) => apply((d) => appliedDraft(d, s, queue.rubric, fmtNum))}
+        />
+      )}
       lockedNote={(row) =>
         row.src.override && (
           <p data-testid="grader-overridden" role="note" className="flex flex-wrap items-center gap-x-2 rounded-lg bg-brand-subtle px-3 py-2 text-sm">

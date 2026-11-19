@@ -89,6 +89,8 @@ export interface SpeedGraderProps<S> {
   work: (row: GraderRow<S>) => ReactNode
   /** What is said of a locked row's grade (its override). */
   lockedNote?: (row: GraderRow<S>) => ReactNode
+  /** An extra shown above the grade (the AI suggestion, M9-T05b); `apply` fills the row's form as an edit (never on a locked row): the grader's usual save follows. */
+  assist?: (row: GraderRow<S>, apply: (fn: (d: GradeDraft) => GradeDraft) => void) => ReactNode
 }
 
 type SaveState = { status: 'saving' | 'saved' } | { status: 'error'; error: unknown }
@@ -437,6 +439,11 @@ export function SpeedGrader<S>(props: SpeedGraderProps<S>) {
             {current ? (
               <>
                 {props.work(current)}
+                {props.assist?.(current, (fn) => {
+                  if (locked(current)) return
+                  update(current, fn)
+                  setBlocked(false)
+                })}
                 <GradePanel
                   row={current}
                   rubric={rubric}

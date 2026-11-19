@@ -18,6 +18,8 @@ import { fenced } from '../markdown/fence'
 import { EmptyState } from '../ui/EmptyState'
 import { SkeletonText } from '../ui/Skeleton'
 import { QUESTION_GRADER_ERRORS, questionQueueQuery, saveQueueGrade, type QuestionQueue, type QueueAnswer } from '../workspace/attempt-review-api'
+import { appliedDraft } from '../workspace/ai-suggest-api'
+import { AiSuggestPanel } from '../workspace/AiSuggestPanel'
 import { classQuery } from '../workspace/classes-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { SpeedGrader, type GraderQueue } from '../workspace/SpeedGrader'
@@ -59,6 +61,9 @@ export function QuestionGraderPage() {
 function Grader({ orgId, classId, quizId, questionId, queue, archived, readOnly }: { orgId: string; classId: string; quizId: string; questionId: string; queue: QuestionQueue; archived: boolean; readOnly: boolean }) {
   const { t } = useI18n()
   const qc = useQueryClient()
+  const fmt = useFormat()
+  // As the grader's form shows numbers (no grouping: the entry reads it back).
+  const fmtNum = (n: number) => fmt.number(n, { maximumFractionDigits: 2, useGrouping: false })
   const navigate = route.useNavigate()
   const search = route.useSearch()
   const key = questionQueueQuery(classId, quizId, questionId).queryKey
@@ -122,6 +127,19 @@ function Grader({ orgId, classId, quizId, questionId, queue, archived, readOnly 
         prevShortcut: t('qgrader.shortcuts.prev'),
       }}
       work={(row) => <Work orgId={orgId} classId={classId} quizId={quizId} question={queue.question} answer={row.src} />}
+      assist={(row, apply) => (
+        <AiSuggestPanel
+          target={{ kind: 'question', classId, quizId, questionId }}
+          rowId={row.id}
+          hasText={(row.src.answer ?? '').trim() !== ''}
+          rev={null}
+          rubric={queue.rubric}
+          max={row.max}
+          readOnly={readOnly}
+          locked={row.locked}
+          onApply={(s) => apply((d) => appliedDraft(d, s, queue.rubric, fmtNum))}
+        />
+      )}
     />
   )
 }
