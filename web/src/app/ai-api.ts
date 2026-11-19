@@ -6,6 +6,7 @@
 // Without AI_KEYRING on the server every route answers 503 ai_unavailable.
 import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query'
 import { api, isApiError } from '../api/client'
+import { events } from '../realtime/registry'
 import type { MessageKey } from '../i18n/messages'
 
 export const PROVIDERS = ['openai', 'anthropic', 'gemini'] as const
@@ -95,3 +96,45 @@ export const setAiClassOrgKey = (orgId: string, classId: string, enabled: boolea
   api.put<{ id: string; org_key_enabled: boolean }>(`/app/admin/orgs/${encodeURIComponent(orgId)}/ai/classes/${encodeURIComponent(classId)}`, {
     org_key_enabled: enabled,
   })
+
+// The key test (M9-T02c; server: docs/specs/ai.md "Request pipeline"). A
+// tiny request through the professor's own key: the POST answers 202 with the
+// request's id, the worker calls the provider, and `ai.request_done {id}` on
+// the professor's user: topic says it settled. Nothing polls: the event (or
+// the socket's refetch after a gap) reads the request again.
+export type AiRequestStatus = 'queued' | 'running' | 'done' | 'failed'
+
+export interface AiRequest {
+  id: string
+  kind: string
+  provider: Provider
+  model: string
+  status: AiRequestStatus
+  error_code: string | null
+  /** The provider's own short code (`invalid_api_key`…), when it gave one. */
+  provider_code: string | null
+  tokens_in: number
+  tokens_out: number
+  created_at: string
+  finished_at: string | null
+}
+
+export const isSettled = (r: AiRequest | undefined) => r?.status === 'done' || r?.status === 'failed'
+
+export const aiRequestKey = (id: string) => ['ai', 'requests', id] as const
+
+export const aiRequestQuery = (id: string) =>
+  queryOptions({
+    queryKey: aiRequestKey(id),
+    queryFn: ({ signal }) => api.get<AiRequest>(`/app/ai/requests/${encodeURIComponent(id)}`, { signal }),
+    // A settled request never changes again.
+    staleTime: (q) => (isSettled(q.state.data) ? Infinity : 0),
+  })
+
+export const testAiKey = (p: Provider) => api.post<{ id: string; status: AiRequestStatus }>(`/app/ai/keys/${p}/test`)
+
+const off = events.on('ai.request_done', (event, queryClient) => {
+  const id = (event.data as { id?: unknown } | undefined)?.id
+  if (typeof id === 'string') void queryClient.invalidateQueries({ queryKey: aiRequestKey(id) })
+})
+import.meta.hot?.dispose(off)

@@ -308,7 +308,7 @@ func run(ctx context.Context) error {
 	labSvc := labs.New(pool).WithFiles(fs)
 	ann := announcements.New(pool)
 	// Every AI provider call goes through the one guarded client (M9-T02a).
-	aiSvc := ai.New(pool, ring).WithClient(netguard.New(netguard.Options{AllowInsecureLocal: cfg.AIAllowInsecureLocal}))
+	aiSvc := ai.New(pool, ring).WithClient(netguard.New(netguard.Options{AllowInsecureLocal: cfg.AIAllowInsecureLocal})).WithInsecureLocal(cfg.AIAllowInsecureLocal)
 	bg, err := newBackground(pool, lockPool, m, authn, hub, att, dr, mat, crs, quizSvc, quizAttempts, grd, cls, fs, labSvc, ntf, ann, aiSvc, fs.Store(), listen)
 	if err != nil {
 		return err

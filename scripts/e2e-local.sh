@@ -9,6 +9,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 api_port=${E2E_API_PORT:-8090}
 web_port=${E2E_WEB_PORT:-4190}
+ai_port=${E2E_AI_PORT:-8199}
 db=kourassa_e2e
 work=$(mktemp -d)
 mkdir -p "$work/mail"
@@ -27,7 +28,7 @@ trap cleanup EXIT
   'mc alias set local http://localhost:9000 kourassa-dev kourassa-dev-secret >/dev/null && mc mb --ignore-existing local/kourassa-files' >/dev/null
 "${compose[@]}" exec -T postgres psql -q -U kourassa -d kourassa -c "DROP DATABASE IF EXISTS $db WITH (FORCE)" -c "CREATE DATABASE $db"
 
-(cd "$root/backend" && go build -o "$work/kourassa" ./cmd/kourassa)
+(cd "$root/backend" && go build -o "$work/kourassa" ./cmd/kourassa && go build -o "$work/aifake" ./cmd/aifake)
 (cd "$root/web" && VITE_REVISION=$rev npm run build >/dev/null)
 
 # A long revision (the shell check wants hex), and login and invite-link
@@ -36,12 +37,31 @@ trap cleanup EXIT
 # E2E_COOKIE_SECURE=true runs the suite with the production cookie
 # (__Host-kourassa_session, Secure): Chromium takes a Secure cookie from
 # http://localhost (M8-T09).
+# The fake AI provider (M9-T02c) for the key test: an OpenAI-compatible key
+# with base URL $ai_url reaches it over plain http on loopback, which only
+# AI_ALLOW_INSECURE_LOCAL allows, and the server refuses that flag with the
+# production cookie: with E2E_COOKIE_SECURE=true the AI journeys skip it.
+ai_url=""
+insecure_ai=false
+if [ "${E2E_COOKIE_SECURE:-false}" != true ]; then
+  "$work/aifake" -addr "127.0.0.1:$ai_port" >"$work/aifake.log" 2>&1 &
+  pids+=($!)
+  ai_url="http://127.0.0.1:$ai_port/v1"
+  insecure_ai=true
+  # Up before the suite (any answer: it says 404 to a GET); a taken port fails here, with its log.
+  for _ in $(seq 1 20); do
+    [ "$(curl -s -o /dev/null -w '%{http_code}' "$ai_url/up")" = 404 ] && break
+    sleep 0.5
+  done
+  [ "$(curl -s -o /dev/null -w '%{http_code}' "$ai_url/up")" = 404 ] || { cat "$work/aifake.log"; exit 1; }
+fi
+
 PORT=$api_port REVISION=$(git -C "$root" rev-parse HEAD) LOGIN_RATE_PER_MIN=1000 INVITE_LOOKUP_RATE_PER_MIN=1000 COOKIE_SECURE=${E2E_COOKIE_SECURE:-false} \
   MAILER=dir MAILER_DIR="$work/mail" PUBLIC_BASE_URL="http://localhost:$web_port" \
   SEED_ADMIN_EMAIL=e2e-admin@e2e.test SEED_ADMIN_PASSWORD=e2e-admin-password \
   DATABASE_URL="postgres://kourassa:kourassa@localhost:5432/$db?sslmode=disable" \
   S3_ENDPOINT=http://localhost:9000 S3_BUCKET=kourassa-files S3_ACCESS_KEY_ID=kourassa-dev S3_SECRET_ACCESS_KEY=kourassa-dev-secret \
-  AI_KEYRING="1:$(openssl rand -base64 32)" \
+  AI_KEYRING="1:$(openssl rand -base64 32)" AI_ALLOW_INSECURE_LOCAL=$insecure_ai \
   "$work/kourassa" >"$work/api.log" 2>&1 &
 pids+=($!)
 (cd "$root/web" && VITE_API_PROXY="http://localhost:$api_port" exec npx vite preview --port "$web_port" --strictPort >"$work/web.log" 2>&1) &
@@ -56,4 +76,4 @@ done
 cd "$root/e2e"
 # shellcheck disable=SC2086 # ARGS is a list of Playwright arguments
 PUBLIC_BASE_URL="http://localhost:$web_port" E2E_ADMIN_EMAIL=e2e-admin@e2e.test E2E_ADMIN_PASSWORD=e2e-admin-password \
-  E2E_MAIL_DIR="$work/mail" npx playwright test ${ARGS:-}
+  E2E_MAIL_DIR="$work/mail" E2E_AI_FAKE_URL="$ai_url" npx playwright test ${ARGS:-}

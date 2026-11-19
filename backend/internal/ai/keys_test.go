@@ -558,3 +558,27 @@ func TestSaveDoesNotResurrectDeletedKey(t *testing.T) {
 		t.Fatalf("resurrected: %d %v", n, err)
 	}
 }
+
+// TestBaseURLInsecureLocal: plain http is accepted on save only in
+// insecure-local mode (AI_ALLOW_INSECURE_LOCAL) and only to a loopback host,
+// as the netguard client calls it (M9-T02c, the local fake provider).
+func TestBaseURLInsecureLocal(t *testing.T) {
+	local := []string{"http://127.0.0.1:8099/v1", "http://localhost/v1", "http://[::1]:8099/v1", "http://fake.localhost/v1"}
+	for _, u := range local {
+		if _, err := cleanBaseURL(u, false); err == nil {
+			t.Errorf("%s accepted without insecure-local", u)
+		}
+		got, err := cleanBaseURL(u, true)
+		if err != nil || got != u {
+			t.Errorf("%s with insecure-local: %q %v", u, got, err)
+		}
+	}
+	for _, u := range []string{"http://10.0.0.1/v1", "http://api.example.com/v1", "http://127.0.0.1.nip.io/v1", "http://169.254.169.254/v1", "ftp://127.0.0.1/v1", "http://u:p@127.0.0.1/v1"} {
+		if _, err := cleanBaseURL(u, true); err == nil {
+			t.Errorf("%s accepted with insecure-local", u)
+		}
+	}
+	if _, err := cleanBaseURL("https://api.example.com/v1", true); err != nil {
+		t.Errorf("https refused with insecure-local: %v", err)
+	}
+}

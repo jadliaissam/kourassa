@@ -1,9 +1,10 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { Account } from '../auth/session'
 import { ADMIN, PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
-import type { AiClass, AiKey } from './ai-api'
+import { events } from '../realtime/registry'
+import type { AiClass, AiKey, AiRequest } from './ai-api'
 
 // The AI keys (M9-T01b): a professor's own on /account, an org's and the
 // per-class org-key switch on the admin's org page. The key is typed once and
@@ -143,6 +144,105 @@ test('deleting a key is confirmed', async () => {
   expect(await screen.findByText('Clé supprimée.')).toBeInTheDocument()
   expect(api.calls('DELETE /app/ai/keys/openai')).toHaveLength(1)
   expect(await screen.findByTestId('account-ai-keys-openai-add')).toBeInTheDocument()
+})
+
+// The key test (M9-T02c): 202 with an id, the result read again when
+// ai.request_done arrives. Nothing polls in between.
+function request(over: Partial<AiRequest> = {}): AiRequest {
+  return {
+    id: 'r1',
+    kind: 'key_test',
+    provider: 'openai',
+    model: 'gpt-4.1-mini',
+    status: 'queued',
+    error_code: null,
+    provider_code: null,
+    tokens_in: 0,
+    tokens_out: 0,
+    created_at: SAVED,
+    finished_at: null,
+    ...over,
+  }
+}
+
+function testBackend(state: { req: AiRequest }, start: () => Response = () => json(202, { id: 'r1', status: 'queued' })) {
+  return keysBackend('/app/ai/keys', [OPENAI], {
+    extra: {
+      'POST /app/ai/keys/*/test': () => start(),
+      'GET /app/ai/requests/r1': () => json(200, state.req),
+    },
+  })
+}
+
+test('"Tester la clé" shows the test running, then the result when ai.request_done arrives', async () => {
+  const state = { req: request() }
+  const api = testBackend(state)
+  const { app, container } = renderApp('/account')
+  fireEvent.click(await screen.findByTestId('account-ai-keys-openai-test'))
+  const result = await screen.findByTestId('account-ai-keys-openai-test-result')
+  await waitFor(() => expect(api.calls('GET /app/ai/requests/r1')).toHaveLength(1))
+  expect(result).toHaveAttribute('data-state', 'running')
+  expect(result).toHaveTextContent('Test en cours…')
+  expect(api.calls('POST /app/ai/keys/openai/test')).toHaveLength(1)
+  // No test button on a provider without a key.
+  expect(screen.queryByTestId('account-ai-keys-anthropic-test')).toBeNull()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  state.req = request({ status: 'done', tokens_in: 20, tokens_out: 5, finished_at: SAVED })
+  // Another request's event changes nothing.
+  act(() => events.apply({ type: 'ai.request_done', topic: 'user:p1', seq: 1, ts: '', data: { id: 'other' } }, app.queryClient))
+  act(() => events.apply({ type: 'ai.request_done', topic: 'user:p1', seq: 2, ts: '', data: { id: 'r1' } }, app.queryClient))
+  await waitFor(() => expect(screen.getByTestId('account-ai-keys-openai-test-result')).toHaveAttribute('data-state', 'ok'))
+  expect(screen.getByTestId('account-ai-keys-openai-test-result')).toHaveTextContent('La clé fonctionne')
+  expect(api.calls('GET /app/ai/requests/r1')).toHaveLength(2)
+})
+
+test("a failed test names the reason and the provider's code", async () => {
+  const state = { req: request({ status: 'failed', error_code: 'ai_key_rejected', provider_code: 'invalid_api_key', finished_at: SAVED }) }
+  testBackend(state)
+  renderApp('/account')
+  fireEvent.click(await screen.findByTestId('account-ai-keys-openai-test'))
+  const result = await screen.findByTestId('account-ai-keys-openai-test-result')
+  await waitFor(() => expect(result).toHaveAttribute('data-state', 'failed'))
+  expect(result).toHaveTextContent('Échec du test : le fournisseur refuse la clé')
+  expect(screen.getByTestId('account-ai-keys-openai-test-result-code-value')).toHaveTextContent('invalid_api_key')
+  expect(screen.getByTestId('account-ai-keys-openai-test-result-code-value')).toHaveAttribute('dir', 'ltr')
+})
+
+test('a test refused at the start says why; a replaced key drops the old result', async () => {
+  let answer = apiError(429, 'ai_busy')
+  const state = { req: request({ status: 'done', finished_at: SAVED }) }
+  testBackend(state, () => answer)
+  const { app } = renderApp('/account')
+  fireEvent.click(await screen.findByTestId('account-ai-keys-openai-test'))
+  expect(await screen.findByTestId('account-ai-keys-openai-test-result')).toHaveTextContent('Trois demandes à l’assistant IA sont déjà en cours')
+
+  answer = apiError(409, 'ai_unsupported')
+  fireEvent.click(screen.getByTestId('account-ai-keys-openai-test'))
+  await waitFor(() => expect(screen.getByTestId('account-ai-keys-openai-test-result')).toHaveTextContent('pas encore disponible'))
+
+  answer = json(202, { id: 'r1', status: 'queued' })
+  fireEvent.click(screen.getByTestId('account-ai-keys-openai-test'))
+  await waitFor(() => expect(screen.getByTestId('account-ai-keys-openai-test-result')).toHaveAttribute('data-state', 'ok'))
+
+  // The key replaced (another updated_at): the result belonged to the old one.
+  act(() => app.queryClient.setQueryData<AiKey[]>(['ai', 'keys', 'own'], [{ ...OPENAI, last4: 'abcd', updated_at: '2026-11-19T10:00:00Z' }]))
+  await waitFor(() => expect(screen.queryByTestId('account-ai-keys-openai-test-result')).toBeNull())
+})
+
+test('the admin has no key test on the org keys', async () => {
+  keysBackend('/app/admin/orgs/org-a/ai/keys', [OPENAI], {
+    account: ADMIN,
+    extra: {
+      'GET /app/admin/orgs/org-a': () => json(200, { org: ORG }),
+      'GET /app/admin/files/usage': () => json(200, { orgs: [], professors: [] }),
+      'GET /app/admin/orgs/org-a/ai/classes': () => json(200, { classes: [], next: null }),
+    },
+  })
+  renderApp('/admin/orgs/org-a')
+  expect(await screen.findByTestId('org-ai-keys-openai-edit')).toBeInTheDocument()
+  expect(screen.queryByTestId('org-ai-keys-openai-test')).toBeNull()
 })
 
 test('AI off on the server, or an impersonating admin, or a student: no card', async () => {
