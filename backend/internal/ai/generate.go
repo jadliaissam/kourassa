@@ -337,7 +337,14 @@ func generateCall(ctx context.Context, q *dbq.Queries, req dbq.AiRequest) (call,
 			}
 			return nil
 		},
-		gen: &g,
+		store: func(ctx context.Context, q *dbq.Queries, content json.RawMessage) error {
+			err := storeDrafts(ctx, q, req, &g, content)
+			if isForeignKey(err) {
+				// The course went during the call (the drafts' foreign key).
+				return goneErr{CodeCourseGone}
+			}
+			return err
+		},
 	}, nil
 }
 
@@ -408,10 +415,13 @@ func storeDrafts(ctx context.Context, q *dbq.Queries, req dbq.AiRequest, g *dbq.
 }
 
 // PurgeDrafts is the sweeper task: drafts past their 7 days, and
-// generations older than 7 days, are deleted.
+// generations older than 7 days, are deleted; so are grading suggestions
+// past their 7 days (M9-T05a).
 func (s *Service) PurgeDrafts(ctx context.Context) error {
 	return db.InTx(ctx, s.pool, db.Scope{}, func(tx pgx.Tx) error {
-		_, err := dbq.New(tx).PurgeAIDrafts(ctx, time.Now())
-		return err
+		if _, err := dbq.New(tx).PurgeAIDrafts(ctx, time.Now()); err != nil {
+			return err
+		}
+		return purgeSuggestions(ctx, tx)
 	})
 }

@@ -115,6 +115,29 @@ type AiRequest struct {
 	FinishedAt   *time.Time
 }
 
+type AiSuggestion struct {
+	RequestID        uuid.UUID
+	OrgID            uuid.UUID
+	ClassID          uuid.UUID
+	OwnerID          uuid.UUID
+	AssessmentID     uuid.UUID
+	MemberID         uuid.UUID
+	Target           string
+	AttemptID        *uuid.UUID
+	QuestionID       *uuid.UUID
+	Language         string
+	SubmissionRev    *int32
+	MaxPoints        pgtype.Numeric
+	RubricSourceID   *uuid.UUID
+	RubricAttachedAt *time.Time
+	Points           pgtype.Numeric
+	Criteria         []byte
+	Dropped          int32
+	Comment          *string
+	CreatedAt        time.Time
+	ExpiresAt        time.Time
+}
+
 type Announcement struct {
 	ID          uuid.UUID
 	OrgID       uuid.UUID
