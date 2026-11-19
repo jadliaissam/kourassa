@@ -9,7 +9,7 @@ import { Icon } from '../ui/Icon'
 import { Textarea } from '../ui/Textarea'
 import { applyEdit, type EditKind } from './edit'
 import { PROSE } from './prose'
-import { renderMarkdown } from './render'
+import { markdownHTML } from './trusted'
 
 interface MarkdownEditorProps {
   /** Parts: the textarea is `${testId}`, then `-toolbar`, `-bold`, `-list`, `-link`, `-code`, `-preview`. */
@@ -148,7 +148,7 @@ export default function MarkdownEditor({ testId, label, hint, error, value, maxL
           className={`${previewing ? '' : 'hidden lg:block'} min-w-0 rounded-lg border border-border bg-canvas p-4`}
         >
           {value.trim() ? (
-            <div data-testid={`${testId}-preview`} data-user-content="" className={PROSE} dangerouslySetInnerHTML={{ __html: renderMarkdown(value) }} />
+            <div data-testid={`${testId}-preview`} data-user-content="" className={PROSE} dangerouslySetInnerHTML={{ __html: markdownHTML(value) }} />
           ) : (
             <p data-testid={`${testId}-preview-empty`} className="text-sm text-fg-muted">
               {t('markdown.empty')}

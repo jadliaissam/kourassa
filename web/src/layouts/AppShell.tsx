@@ -1,4 +1,5 @@
 import { useEffect, useId, useState, type MouseEvent, type ReactNode } from 'react'
+import { SIDEBAR_KEY } from '../device-storage'
 import { Button } from '../ui/Button'
 import { cn } from '../ui/cn'
 import { Drawer } from '../ui/Drawer'
@@ -75,7 +76,7 @@ function keyboardFocus(el: EventTarget): boolean {
 }
 
 /** Where the sidebar's collapsed state is kept, per browser. */
-export const SIDEBAR_KEY = 'kourassa.sidebar'
+export { SIDEBAR_KEY }
 
 function readCollapsed(): boolean {
   try {

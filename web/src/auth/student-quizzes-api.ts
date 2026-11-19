@@ -3,6 +3,7 @@
 // resuming an attempt, and reading it.
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
+import { QUIZ_DEVICE_KEY } from '../device-storage'
 import type { MessageKey } from '../i18n/messages'
 import { events } from '../realtime/registry'
 import { myClassesKey } from './student-classes-api'
@@ -102,7 +103,7 @@ export const myQuizzesQuery = (classId: string) =>
 
 export const attemptKey = (id: string) => ['me', 'attempts', id] as const
 
-const DEVICE_KEY = 'kourassa.device'
+const DEVICE_KEY = QUIZ_DEVICE_KEY
 
 /** The device's own random id (with the user agent, it tells devices apart in the attempt's log); '' without storage. */
 export function deviceId(): string {

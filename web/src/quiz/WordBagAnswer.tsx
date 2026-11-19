@@ -7,10 +7,10 @@
 // A lazy chunk (it renders Markdown): import it with React.lazy. The
 // professor's form shows it as the student preview; the quiz screen
 // (M3-T07) uses it for the answer.
-import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent } from 'react'
 import { useI18n } from '../i18n/i18n-context'
 import { PROSE } from '../markdown/prose'
-import { renderMarkdown } from '../markdown/render'
+import { markdownHTML } from '../markdown/trusted'
 import { cn } from '../ui/cn'
 
 export interface BagWord {
@@ -29,8 +29,6 @@ interface WordBagAnswerProps {
   onChange: (value: string[]) => void
   disabled?: boolean
 }
-
-const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 
 // A blank travels through the Markdown renderer as one private-use character
 // (U+E000 + its number): no digit or letter for the code highlighter to wrap,
@@ -73,9 +71,11 @@ export default function WordBagAnswer({ testId, prompt, words, value, onChange, 
     setActive(blank)
   }
 
-  // The sanitized prompt, then a slot for each blank. The slots are built
-  // here, after the sanitizer, from digits and escaped text only.
-  const html = useMemo(() => {
+  // The sanitized prompt (TrustedHTML from the sanitize-html policy,
+  // M8-T09), then a slot for each blank. The slots are built here, after
+  // the sanitizer, as DOM nodes (createElement, textContent): no string of
+  // HTML reaches a sink, so Trusted Types has nothing to refuse.
+  const content = useMemo(() => {
     const marked = prompt.replace(MARKS, '').replace(STORED, (_m, n: string) => String.fromCharCode(MARK + Number(n)))
     const slot = (i: number) => {
       const id = value[i] && textOf.has(value[i]) ? value[i] : ''
@@ -84,14 +84,25 @@ export default function WordBagAnswer({ testId, prompt, words, value, onChange, 
       const look = word
         ? 'border-brand bg-brand-subtle text-accent'
         : cn('border-dashed text-fg-muted', i === target ? 'border-brand bg-brand-subtle' : 'border-border-strong bg-surface')
-      return (
-        `<button type="button" data-testid="${escapeHtml(testId)}-blank-${i + 1}" data-blank="${i}" data-word="${escapeHtml(id)}"` +
-        ` aria-label="${escapeHtml(label)}"${i === target && !word ? ' aria-current="true"' : ''} draggable="${word && !disabled ? 'true' : 'false'}"` +
-        `${disabled ? ' disabled' : ''} class="${SLOT} ${look}"><span dir="auto">${word ? escapeHtml(word) : '&nbsp;'}</span></button>`
-      )
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.setAttribute('data-testid', `${testId}-blank-${i + 1}`)
+      button.setAttribute('data-blank', String(i))
+      button.setAttribute('data-word', id)
+      button.setAttribute('aria-label', label)
+      if (i === target && !word) button.setAttribute('aria-current', 'true')
+      button.setAttribute('draggable', word && !disabled ? 'true' : 'false')
+      button.disabled = disabled
+      button.className = `${SLOT} ${look}`
+      const span = document.createElement('span')
+      span.dir = 'auto'
+      span.textContent = word || '\u00a0'
+      button.append(span)
+      return button
     }
     const root = document.createElement('template')
-    root.innerHTML = renderMarkdown(marked)
+    // A TrustedHTML where the browser has Trusted Types; innerHTML's DOM type is string only.
+    root.innerHTML = markdownHTML(marked) as string
     const walker = document.createTreeWalker(root.content, NodeFilter.SHOW_TEXT)
     const texts: Text[] = []
     while (walker.nextNode()) texts.push(walker.currentNode as Text)
@@ -101,26 +112,31 @@ export default function WordBagAnswer({ testId, prompt, words, value, onChange, 
       if (!HAS_MARK.test(data)) continue
       // A slot is a button: not inside a link (it would follow the link) or another button.
       const inert = node.parentElement?.closest('a, button') != null
-      const frag = document.createElement('template')
-      frag.innerHTML = data
-        .split(/([\ue000-\uf8ff])/)
-        .map((part) => {
-          const i = part.length === 1 ? part.charCodeAt(0) - MARK - 1 : -1
-          if (i < 0 || part.charCodeAt(0) < MARK) return escapeHtml(part)
+      const frag = document.createDocumentFragment()
+      for (const part of data.split(/([\ue000-\uf8ff])/)) {
+        const i = part.length === 1 ? part.charCodeAt(0) - MARK - 1 : -1
+        if (i < 0 || part.charCodeAt(0) < MARK) {
+          if (part) frag.append(part)
+        } else if (i >= blanks || seen.has(i) || inert) {
           // Each blank once, in a place where it can be a button; otherwise its marker as text.
-          if (i >= blanks || seen.has(i) || inert) return escapeHtml(`[[${i + 1}]]`)
+          frag.append(`[[${i + 1}]]`)
+        } else {
           seen.add(i)
-          return slot(i)
-        })
-        .join('')
-      node.replaceWith(frag.content)
+          frag.append(slot(i))
+        }
+      }
+      node.replaceWith(frag)
     }
-    return root.innerHTML
+    return root.content
   }, [prompt, blanks, value, textOf, target, disabled, testId, t])
 
   // The slots are rebuilt with the text: a blank tapped or cleared from the keyboard keeps the focus.
   const text = useRef<HTMLDivElement>(null)
   const refocus = useRef<number | null>(null)
+  // The prompt's nodes go in before paint; React owns the container, not its content.
+  useLayoutEffect(() => {
+    text.current?.replaceChildren(content.cloneNode(true))
+  }, [content])
   useEffect(() => {
     const blank = refocus.current
     if (blank === null) return
@@ -176,7 +192,6 @@ export default function WordBagAnswer({ testId, prompt, words, value, onChange, 
         onDragStart={onTextDragStart}
         onDragOver={(e) => blankOf(e.target) !== null && !disabled && e.preventDefault()}
         onDrop={onTextDrop}
-        dangerouslySetInnerHTML={{ __html: html }}
       />
       <div
         data-testid={`${testId}-bag`}
