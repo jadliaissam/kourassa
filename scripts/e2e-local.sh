@@ -30,12 +30,13 @@ trap cleanup EXIT
 (cd "$root/backend" && go build -o "$work/kourassa" ./cmd/kourassa)
 (cd "$root/web" && VITE_REVISION=$rev npm run build >/dev/null)
 
-# A long revision (the shell check wants hex) and a login limit the suite's
-# many sign-ins from one IP do not hit. Plain http: the session cookie keeps
-# its plain name (kourassa_session). E2E_COOKIE_SECURE=true runs the suite
-# with the production cookie (__Host-kourassa_session, Secure): Chromium
-# takes a Secure cookie from http://localhost (M8-T09).
-PORT=$api_port REVISION=$(git -C "$root" rev-parse HEAD) LOGIN_RATE_PER_MIN=1000 COOKIE_SECURE=${E2E_COOKIE_SECURE:-false} \
+# A long revision (the shell check wants hex), and login and invite-link
+# limits the suite's many sign-ins and invites from one IP do not hit. Plain
+# http: the session cookie keeps its plain name (kourassa_session).
+# E2E_COOKIE_SECURE=true runs the suite with the production cookie
+# (__Host-kourassa_session, Secure): Chromium takes a Secure cookie from
+# http://localhost (M8-T09).
+PORT=$api_port REVISION=$(git -C "$root" rev-parse HEAD) LOGIN_RATE_PER_MIN=1000 INVITE_LOOKUP_RATE_PER_MIN=1000 COOKIE_SECURE=${E2E_COOKIE_SECURE:-false} \
   MAILER=dir MAILER_DIR="$work/mail" PUBLIC_BASE_URL="http://localhost:$web_port" \
   SEED_ADMIN_EMAIL=e2e-admin@e2e.test SEED_ADMIN_PASSWORD=e2e-admin-password \
   DATABASE_URL="postgres://kourassa:kourassa@localhost:5432/$db?sslmode=disable" \

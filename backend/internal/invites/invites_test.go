@@ -386,6 +386,20 @@ func TestLookupIsRateLimited(t *testing.T) {
 	}
 }
 
+// INVITE_LOOKUP_RATE_PER_MIN: the configured bound replaces the default.
+func TestLookupRateIsConfigurable(t *testing.T) {
+	_, api := testdb.NewAPI(t)
+	authn := auth.New(config.Default(), api)
+	mux := http.NewServeMux()
+	invites.New(api, invites.Config{BaseURL: base, Auth: authn, LookupPerMin: 3}).Routes(authz.NewRegistry(mux, authn))
+	for i := range 4 {
+		rec := authztest.Request(mux, "POST", "/public/invites/lookup", `{"token":"nope"}`, nil)
+		if got, want := rec.Code == http.StatusTooManyRequests, i == 3; got != want {
+			t.Fatalf("lookup %d with a limit of 3: %d", i+1, rec.Code)
+		}
+	}
+}
+
 // Two admins invite the same address at once: one invite, one 409.
 func TestConcurrentCreatesForOneAddress(t *testing.T) {
 	f := newFixture(t)

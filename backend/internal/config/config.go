@@ -71,6 +71,9 @@ type Config struct {
 	// Trusted Types violations, M8-T09) POST /public/reports takes per
 	// client IP per minute.
 	ReportRatePerMin int
+	// InviteLookupRatePerMin (INVITE_LOOKUP_RATE_PER_MIN): invite link
+	// lookups and acceptances per client IP per minute (M8-T06b).
+	InviteLookupRatePerMin int
 	// ContactMaxPerDay (CONTACT_MAX_PER_DAY): contact emails sent per day
 	// (Africa/Casablanca) at most, all visitors together.
 	ContactMaxPerDay  int
@@ -140,7 +143,7 @@ func Default() Config {
 	return Config{
 		Port: 8080, Revision: DefaultRevision, DBMaxConns: 10,
 		SessionTTL: 168 * time.Hour, AdminSessionTTL: 12 * time.Hour,
-		CookieSecure: true, LoginRatePerMin: 10, ResetRatePerMin: 5, CheckinWrongRatePerMin: 5, FeedbackRatePerHour: 10, ContactRatePerHour: 3, CalendarFeedRatePerHour: 60, CalendarFeedIPRatePerHour: 300, ChatSendRate: 20, ReportRatePerMin: 30, ContactMaxPerDay: 100, Argon2Concurrency: 2,
+		CookieSecure: true, LoginRatePerMin: 10, ResetRatePerMin: 5, CheckinWrongRatePerMin: 5, FeedbackRatePerHour: 10, ContactRatePerHour: 3, CalendarFeedRatePerHour: 60, CalendarFeedIPRatePerHour: 300, ChatSendRate: 20, ReportRatePerMin: 30, InviteLookupRatePerMin: 30, ContactMaxPerDay: 100, Argon2Concurrency: 2,
 		Mailer: MailerLog, SMTPPort: 587,
 		PublicBaseURL: "http://localhost:5173",
 		S3Region:      "auto", UploadMaxBytes: 25 << 20, UploadTypes: DefaultUploadTypes, VideoProviders: []string{"youtube", "vimeo", "drive"},
@@ -205,6 +208,7 @@ func (l *loader) config() (Config, error) {
 	c.ChatSendRate = l.intRange("CHAT_SEND_RATE", c.ChatSendRate, 1, 1000)
 	c.ContactMaxPerDay = l.intRange("CONTACT_MAX_PER_DAY", c.ContactMaxPerDay, 1, 100000)
 	c.ReportRatePerMin = l.intRange("REPORT_RATE_PER_MIN", c.ReportRatePerMin, 1, 10000)
+	c.InviteLookupRatePerMin = l.intRange("INVITE_LOOKUP_RATE_PER_MIN", c.InviteLookupRatePerMin, 1, 10000)
 	c.SeedAdminEmail = l.str("SEED_ADMIN_EMAIL", c.SeedAdminEmail)
 	c.SeedAdminPassword = l.str("SEED_ADMIN_PASSWORD", c.SeedAdminPassword)
 	if (c.SeedAdminEmail == "") != (c.SeedAdminPassword == "") {
