@@ -107,9 +107,13 @@ type Config struct {
 	// AIKeyring (AI_KEYRING): the versioned master keys sealing AI provider
 	// keys, "1:<base64 32 bytes>,2:…" (internal/ai/keyring parses it at
 	// startup). Empty or a CHANGE_ME placeholder: AI is off (503 ai_unavailable).
-	AIKeyring      string
-	UploadMaxBytes int64    // UPLOAD_MAX_BYTES: per-file size limit (1 B..1 GiB) unless the org overrides it
-	UploadTypes    []string // UPLOAD_TYPES: allowed file extensions, comma-separated, unless the org overrides them
+	AIKeyring string
+	// AIAllowInsecureLocal (AI_ALLOW_INSECURE_LOCAL): the AI outbound client
+	// (internal/ai/netguard) also calls plain http and loopback addresses,
+	// for tests and a local fake provider. Refused with COOKIE_SECURE=true.
+	AIAllowInsecureLocal bool
+	UploadMaxBytes       int64    // UPLOAD_MAX_BYTES: per-file size limit (1 B..1 GiB) unless the org overrides it
+	UploadTypes          []string // UPLOAD_TYPES: allowed file extensions, comma-separated, unless the org overrides them
 	// VideoProviders (VIDEO_PROVIDERS): the video hosts a course may embed
 	// (M2-T05), comma-separated among youtube, vimeo, drive; all by default.
 	// The web's CSP frame-src (VIDEO_FRAME_SRC) must list their players.
@@ -231,6 +235,11 @@ func (l *loader) config() (Config, error) {
 	c.S3AccessKeyID = l.secretOrPlaceholder("S3_ACCESS_KEY_ID")
 	c.S3SecretAccessKey = l.secretOrPlaceholder("S3_SECRET_ACCESS_KEY")
 	c.AIKeyring = l.secretOrPlaceholder("AI_KEYRING")
+	c.AIAllowInsecureLocal = l.boolean("AI_ALLOW_INSECURE_LOCAL", c.AIAllowInsecureLocal)
+	if c.AIAllowInsecureLocal && c.CookieSecure {
+		// COOKIE_SECURE=true (the default) is the production signal.
+		l.fail("AI_ALLOW_INSECURE_LOCAL", errors.New("must not be true with COOKIE_SECURE=true (it is for tests and local development only)"))
+	}
 	// Placeholder-aware too: a CHANGE_ME region must never be signed with.
 	if r := l.secretOrPlaceholder("S3_REGION"); r != "" {
 		c.S3Region = r

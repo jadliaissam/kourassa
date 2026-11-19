@@ -465,3 +465,30 @@ func TestLoadFilesInvalid(t *testing.T) {
 		})
 	}
 }
+
+func TestAIAllowInsecureLocal(t *testing.T) {
+	setRequired(t)
+	if c, err := Load(); err != nil || c.AIAllowInsecureLocal {
+		t.Fatalf("default: %v, %v", c.AIAllowInsecureLocal, err)
+	}
+	t.Setenv("COOKIE_SECURE", "false")
+	t.Setenv("AI_ALLOW_INSECURE_LOCAL", "true")
+	if c, err := Load(); err != nil || !c.AIAllowInsecureLocal {
+		t.Fatalf("local: %v, %v", c.AIAllowInsecureLocal, err)
+	}
+	for _, secure := range []string{"true", ""} { // "" is the default, true
+		t.Setenv("COOKIE_SECURE", secure)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "AI_ALLOW_INSECURE_LOCAL") {
+			t.Fatalf("COOKIE_SECURE=%q: err = %v", secure, err)
+		}
+	}
+	t.Setenv("COOKIE_SECURE", "true")
+	t.Setenv("AI_ALLOW_INSECURE_LOCAL", "false")
+	if _, err := Load(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("AI_ALLOW_INSECURE_LOCAL", "maybe")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "AI_ALLOW_INSECURE_LOCAL") {
+		t.Fatalf("invalid: err = %v", err)
+	}
+}
