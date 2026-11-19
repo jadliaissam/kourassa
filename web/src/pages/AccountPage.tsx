@@ -7,6 +7,7 @@ import { StudentShell } from '../app/StudentShell'
 import { EmailPrefs } from '../app/EmailPrefs'
 import { CalendarFeed } from '../app/CalendarFeed'
 import { AiKeys } from '../app/AiKeys'
+import { AiUsage } from '../app/AiUsage'
 import type { KeyScope } from '../app/ai-api'
 import { StudentProfile } from './StudentProfile'
 import { describeAgent, devicesQuery, revokeDevice, revokeOtherDevices, type Device } from '../auth/password-api'
@@ -73,6 +74,8 @@ export function AccountPage() {
       {me?.kind === 'professor' && !me.impersonator_id && (
         <AiKeys scope={OWN} testId="account-ai-keys" title="ai.keys.title" hint="ai.keys.hint" whenOff="hide" />
       )}
+      {/* The professor's AI usage this month and the limits (M9-T06b). */}
+      {me?.kind === 'professor' && !me.impersonator_id && <AiUsage testId="account-ai-usage" />}
       <section data-testid="account-devices" className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
         <div data-testid="account-devices-heading" className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div data-testid="account-devices-text">

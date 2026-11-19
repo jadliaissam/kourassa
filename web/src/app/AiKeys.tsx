@@ -30,10 +30,12 @@ import {
   deleteAiKey,
   isAiOff,
   isSettled,
+  parsePrice,
   PROVIDER_NAME,
   PROVIDERS,
   putAiKey,
   testAiKey,
+  usageScopeKey,
   type AiKey,
   type AiKeyInput,
   type KeyScope,
@@ -68,7 +70,11 @@ export function AiKeys({ scope, testId, title, hint, whenOff }: AiKeysProps) {
       setRemoving(null)
       toast.push({ kind: 'error', message: t(errorMessageKey(err)) })
     },
-    onSettled: () => qc.invalidateQueries({ queryKey: aiKeys(scope) }),
+    onSettled: () => {
+      void qc.invalidateQueries({ queryKey: aiKeys(scope) })
+      // The estimates use the key's current prices.
+      void qc.invalidateQueries({ queryKey: usageScopeKey(scope) })
+    },
   })
 
   const off = keys.isError && isAiOff(keys.error)
@@ -235,6 +241,8 @@ const TEST_REASON: Partial<Record<string, MessageKey>> = {
 }
 const START_ERROR: Partial<Record<string, MessageKey>> = {
   ai_busy: 'ai.test.busy',
+  ai_rate_limited: 'ai.usage.rateLimited',
+  ai_cap_reached: 'ai.usage.capReached',
   ai_unsupported: 'ai.test.unsupported',
   ai_unavailable: 'ai.keys.unavailable',
 }
@@ -248,7 +256,11 @@ function useKeyTest(provider: Provider, saved: AiKey | undefined) {
   // The mutation's variables name the key version it tested.
   const start = useMutation({
     mutationFn: (at: string) => testAiKey(provider).then((r) => ({ ...r, at })),
-    onSuccess: (r) => setRun({ id: r.id, keyAt: r.at }),
+    onSuccess: (r) => {
+      setRun({ id: r.id, keyAt: r.at })
+      // The new request counts against the month at once.
+      void qc.invalidateQueries({ queryKey: ['ai', 'usage'] })
+    },
     onError: (err) => {
       // The key went meanwhile (another tab): the list is read again and the row
       // turns back to "Ajouter une clé" (its result goes with the key).
@@ -315,19 +327,23 @@ function KeyTestResult({ testId, test }: { testId: string; test: KeyTest }) {
   )
 }
 
-type Field = 'key' | 'label' | 'model' | 'base_url'
+type Field = 'key' | 'label' | 'model' | 'base_url' | 'price_in' | 'price_out'
 const FIELD_OF: Partial<Record<string, Field>> = {
   invalid_key: 'key',
   key_required: 'key',
   invalid_label: 'label',
   invalid_model: 'model',
   invalid_base_url: 'base_url',
+  invalid_price_in_per_mtok: 'price_in',
+  invalid_price_out_per_mtok: 'price_out',
 }
 const FIELD_ERROR: Partial<Record<string, MessageKey>> = {
   invalid_key: 'ai.keys.error.invalidKey',
   invalid_label: 'ai.keys.error.invalidLabel',
   invalid_model: 'ai.keys.error.invalidModel',
   invalid_base_url: 'ai.keys.error.invalidBaseUrl',
+  invalid_price_in_per_mtok: 'ai.keys.error.invalidPrice',
+  invalid_price_out_per_mtok: 'ai.keys.error.invalidPrice',
   conflict: 'ai.keys.error.conflict',
   ai_unavailable: 'ai.keys.unavailable',
 }
@@ -344,6 +360,8 @@ function KeyDialog({ testId, scope, provider, saved, onClose }: { testId: string
   const [label, setLabel] = useState(saved?.label ?? '')
   const [model, setModel] = useState(saved?.model ?? DEFAULT_MODEL[provider])
   const [baseUrl, setBaseUrl] = useState(saved?.base_url ?? '')
+  const [priceIn, setPriceIn] = useState(saved?.price_in_per_mtok != null ? String(saved.price_in_per_mtok) : '')
+  const [priceOut, setPriceOut] = useState(saved?.price_out_per_mtok != null ? String(saved.price_out_per_mtok) : '')
   const [local, setLocal] = useState<{ field: Field; message: MessageKey } | null>(null)
   const urlChanged = provider === 'openai' && baseUrl.trim().replace(/\/+$/, '') !== (saved?.base_url ?? '')
 
@@ -355,6 +373,7 @@ function KeyDialog({ testId, scope, provider, saved, onClose }: { testId: string
     onSuccess: (k) => {
       qc.setQueryData<AiKey[]>(aiKeys(scope), (old) => [...(old ?? []).filter((x) => x.provider !== provider), k])
       void qc.invalidateQueries({ queryKey: aiKeys(scope) })
+      void qc.invalidateQueries({ queryKey: usageScopeKey(scope) })
       toast.push({ kind: 'success', message: t('ai.keys.saved') })
       onClose()
     },
@@ -377,8 +396,13 @@ function KeyDialog({ testId, scope, provider, saved, onClose }: { testId: string
     if (!typed && !saved) return setLocal({ field: 'key', message: 'ai.keys.error.keyRequired' })
     if (!typed && urlChanged) return setLocal({ field: 'key', message: 'ai.keys.error.keyForUrl' })
     if (!model.trim()) return setLocal({ field: 'model', message: 'ai.keys.error.modelRequired' })
+    const pin = parsePrice(priceIn)
+    if (pin === undefined) return setLocal({ field: 'price_in', message: 'ai.keys.error.invalidPrice' })
+    const pout = parsePrice(priceOut)
+    if (pout === undefined) return setLocal({ field: 'price_out', message: 'ai.keys.error.invalidPrice' })
     setLocal(null)
-    const input: AiKeyInput = { label: label.trim(), model: model.trim() }
+    // Both prices are always sent: an empty field clears its price.
+    const input: AiKeyInput = { label: label.trim(), model: model.trim(), price_in_per_mtok: pin, price_out_per_mtok: pout }
     if (typed) input.key = typed
     if (provider === 'openai') input.base_url = baseUrl.trim() || null
     save.mutate(input)
@@ -478,6 +502,36 @@ function KeyDialog({ testId, scope, provider, saved, onClose }: { testId: string
             onChange={(e) => setBaseUrl(e.target.value)}
           />
         )}
+        <fieldset data-testid={`${testId}-prices`} className="grid gap-3 sm:grid-cols-2">
+          <legend data-testid={`${testId}-prices-legend`} className="mb-1 text-sm font-medium">
+            {t('ai.keys.prices')}
+          </legend>
+          <p data-testid={`${testId}-prices-hint`} className="text-sm text-fg-muted sm:col-span-2">
+            {t('ai.keys.pricesHint')}
+          </p>
+          <Input
+            testId={`${testId}-price-in`}
+            label={t('ai.keys.priceIn')}
+            error={fieldError('price_in')}
+            inputMode="decimal"
+            dir="ltr"
+            autoComplete="off"
+            maxLength={12}
+            value={priceIn}
+            onChange={(e) => setPriceIn(e.target.value)}
+          />
+          <Input
+            testId={`${testId}-price-out`}
+            label={t('ai.keys.priceOut')}
+            error={fieldError('price_out')}
+            inputMode="decimal"
+            dir="ltr"
+            autoComplete="off"
+            maxLength={12}
+            value={priceOut}
+            onChange={(e) => setPriceOut(e.target.value)}
+          />
+        </fieldset>
         {formError && <FormError testId={`${testId}-error`} message={formError} />}
       </form>
     </Modal>

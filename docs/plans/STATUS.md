@@ -244,10 +244,10 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M9-T02b | Request pipeline: `ai_requests`, job, sweeper, event, key test route | done 2026-11-19 (local, rule 11) |
 | M9-T02c | "Tester la clé" in the key screen + e2e | done 2026-11-19 (local, rule 11) |
 | M9-T03 | Anthropic and Gemini adapters | done 2026-11-19 (local, rule 11) |
-| M9-T06 | Caps + usage | split into T06a, T06b (rule 2) |
+| M9-T06 | Caps + usage | done 2026-11-19 (T06a, T06b; local, rule 11) |
 | M9-T06a | Caps + usage: server (caps, org budget, prices, usage routes) | done 2026-11-19 (local, rule 11) |
-| M9-T06b | Caps + usage: the screens | next |
-| M9-T07 | Class AI language + student notice | todo |
+| M9-T06b | Caps + usage: the screens | done 2026-11-19 (local, rule 11) |
+| M9-T07 | Class AI language + student notice | next |
 | M9-T04 | Question generation (T04a server, T04b screens) | todo |
 | M9-T05 | Grading suggestions (T05a server, T05b screens) | todo |
 | M9-T08 ★ | Release `v1.6` (T08a data rights, T08b journey + note) | todo |

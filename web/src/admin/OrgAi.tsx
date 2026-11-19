@@ -7,6 +7,7 @@ import { useId } from 'react'
 import { FormError } from './period-ui'
 import { aiClassesKey, aiClassesQuery, aiKeysQuery, setAiClassOrgKey, type AiClass } from '../app/ai-api'
 import { AiKeys } from '../app/AiKeys'
+import { OrgAiUsage } from './OrgAiUsage'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
 import { Badge } from '../ui/Badge'
@@ -21,6 +22,7 @@ export function OrgAi({ orgId }: { orgId: string }) {
     <>
       <AiKeys scope={{ kind: 'org', orgId }} testId="org-ai-keys" title="ai.keys.orgTitle" hint="ai.keys.orgHint" whenOff="note" />
       {keys.isSuccess && <OrgAiClasses orgId={orgId} />}
+      {keys.isSuccess && <OrgAiUsage orgId={orgId} />}
     </>
   )
 }

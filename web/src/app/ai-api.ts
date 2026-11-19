@@ -4,7 +4,7 @@
 // the same shape. The key itself is sent once and never comes back: a read
 // shows the provider, label, model, base URL and the last four characters.
 // Without AI_KEYRING on the server every route answers 503 ai_unavailable.
-import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query'
+import { infiniteQueryOptions, keepPreviousData, queryOptions } from '@tanstack/react-query'
 import { api, isApiError } from '../api/client'
 import { events } from '../realtime/registry'
 import type { MessageKey } from '../i18n/messages'
@@ -36,6 +36,9 @@ export interface AiKey {
   base_url: string | null
   last4: string
   updated_at: string
+  /** Optional prices per million tokens, USD (M9-T06a), for the usage estimate. */
+  price_in_per_mtok: number | null
+  price_out_per_mtok: number | null
 }
 
 /** A PUT's body: `key` left out keeps the stored key (label and model only). */
@@ -44,6 +47,9 @@ export interface AiKeyInput {
   label: string
   model: string
   base_url?: string | null
+  /** Left out keeps the stored price, null clears it; the dialog always sends both. */
+  price_in_per_mtok?: number | null
+  price_out_per_mtok?: number | null
 }
 
 /** Whose keys: the signed-in professor's, or an org's (platform admin). */
@@ -60,6 +66,19 @@ export const aiKeysQuery = (s: KeyScope) =>
     // 503 (AI off), 404 (an impersonating admin): an answer, not a hiccup.
     retry: false,
   })
+
+// The key dialog's price fields (M9-T06b).
+/** Arabic-Indic digits (an Arabic keyboard) as ASCII ones. */
+export const westernDigits = (s: string) => s.replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+
+/** A typed price: empty is null (no price), else 0..100000 with a dot or a comma; undefined: invalid. */
+export function parsePrice(raw: string): number | null | undefined {
+  const v = westernDigits(raw.trim()).replace(/[,\u066b]/, '.')
+  if (v === '') return null
+  if (!/^\d{1,6}(\.\d{1,4})?$/.test(v)) return undefined
+  const n = Number(v)
+  return n <= 100000 ? n : undefined
+}
 
 export const putAiKey = (s: KeyScope, p: Provider, input: AiKeyInput) => api.put<AiKey>(`${base(s)}/${p}`, input)
 export const deleteAiKey = (s: KeyScope, p: Provider) => api.delete<undefined>(`${base(s)}/${p}`)
@@ -133,8 +152,105 @@ export const aiRequestQuery = (id: string) =>
 
 export const testAiKey = (p: Provider) => api.post<{ id: string; status: AiRequestStatus }>(`/app/ai/keys/${p}/test`)
 
+// Caps and usage (M9-T06; server: docs/specs/ai.md "Caps and usage"). The
+// professor's month is Casablanca's; an org's budget and usage use the org's
+// zone. The server names the month it answered for (`month`, YYYY-MM).
+export type KeySource = 'professor' | 'org'
+
+export interface AiUsageRow {
+  provider: Provider
+  key_source: KeySource
+  requests: number
+  tokens_in: number
+  tokens_out: number
+  /** USD; only for the professor's own key, when both prices are set. */
+  estimate_usd: number | null
+}
+
+export interface AiUsage {
+  month: string
+  rows: AiUsageRow[]
+  requests: number
+  tokens_in: number
+  tokens_out: number
+  monthly_requests_limit: number
+  per_minute_limit: number
+}
+
+export interface OrgAiUsageRow {
+  professor_id: string
+  professor_name: string
+  provider: Provider
+  requests: number
+  tokens_in: number
+  tokens_out: number
+  estimate_usd: number | null
+}
+
+export interface OrgAiUsage {
+  month: string
+  rows: OrgAiUsageRow[]
+  requests: number
+  tokens_in: number
+  tokens_out: number
+  monthly_tokens: number
+}
+
+/** `null`: this month (the server's answer names it). */
+export type Month = string | null
+
+const monthQuery = (m: Month) => (m ? `?month=${encodeURIComponent(m)}` : '')
+
+/** Every usage query of a key scope (a key's prices change its estimates). */
+export const usageScopeKey = (s: KeyScope) => (s.kind === 'own' ? (['ai', 'usage'] as const) : (['admin', 'ai', s.orgId, 'usage'] as const))
+
+export const aiUsageKey = (m: Month) => ['ai', 'usage', m ?? 'current'] as const
+
+export const aiUsageQuery = (m: Month) =>
+  queryOptions({
+    queryKey: aiUsageKey(m),
+    queryFn: ({ signal }) => api.get<AiUsage>(`/app/ai/usage${monthQuery(m)}`, { signal }),
+    // Another month keeps the last answer on screen while it loads.
+    placeholderData: keepPreviousData,
+    retry: false,
+  })
+
+export const orgAiUsageKey = (orgId: string, m: Month) => ['admin', 'ai', orgId, 'usage', m ?? 'current'] as const
+
+export const orgAiUsageQuery = (orgId: string, m: Month) =>
+  queryOptions({
+    queryKey: orgAiUsageKey(orgId, m),
+    queryFn: ({ signal }) => api.get<OrgAiUsage>(`/app/admin/orgs/${encodeURIComponent(orgId)}/ai/usage${monthQuery(m)}`, { signal }),
+    placeholderData: keepPreviousData,
+    retry: false,
+  })
+
+export const setOrgAiBudget = (orgId: string, monthlyTokens: number) =>
+  api.put<{ monthly_tokens: number }>(`/app/admin/orgs/${encodeURIComponent(orgId)}/ai/budget`, { monthly_tokens: monthlyTokens })
+
+/** The months a usage page offers, newest first: from 2026-01 up to `current` (YYYY-MM). */
+export function monthsUpTo(current: string): string[] {
+  const m = /^(\d{4})-(\d{2})$/.exec(current)
+  if (!m) return []
+  let y = Number(m[1])
+  let mo = Number(m[2])
+  const out: string[] = []
+  while (y > 2026 || (y === 2026 && mo >= 1)) {
+    out.push(`${y}-${String(mo).padStart(2, '0')}`)
+    if (out.length >= 36) break
+    mo -= 1
+    if (mo === 0) {
+      mo = 12
+      y -= 1
+    }
+  }
+  return out
+}
+
 const off = events.on('ai.request_done', (event, queryClient) => {
   const id = (event.data as { id?: unknown } | undefined)?.id
   if (typeof id === 'string') void queryClient.invalidateQueries({ queryKey: aiRequestKey(id) })
+  // A settled request changes the professor's tokens (the usage card, if shown).
+  void queryClient.invalidateQueries({ queryKey: ['ai', 'usage'] })
 })
 import.meta.hot?.dispose(off)
