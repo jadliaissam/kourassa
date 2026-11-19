@@ -95,7 +95,8 @@ func (s *Service) setMute(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 		action := "chat.member_unmuted"
 		at = nil
 		if *in.Muted {
-			now := s.now()
+			// Postgres keeps microseconds: answer with what a reread returns.
+			now := s.now().Truncate(time.Microsecond)
 			at, action = &now, "chat.member_muted"
 		}
 		if err := q.SetChatMute(ctx, dbq.SetChatMuteParams{MutedAt: at, MemberID: m.ID, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
