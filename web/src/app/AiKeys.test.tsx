@@ -12,7 +12,9 @@ import type { AiClass, AiKey, AiRequest } from './ai-api'
 // server hides the professor's card and leaves a note for the admin.
 
 const SAVED = '2026-11-19T09:00:00Z'
-const OPENAI: AiKey = { provider: 'openai', label: 'Perso', model: 'gpt-4.1-mini', base_url: null, last4: 'wxyz', updated_at: SAVED }
+const OPENAI: AiKey = { provider: 'openai', label: 'Perso', model: 'gpt-4.1-mini', base_url: null, last4: 'wxyz', updated_at: SAVED, price_in_per_mtok: null, price_out_per_mtok: null }
+
+type AiKeyInputBody = { key?: string; label: string; model: string; base_url?: string | null; price_in_per_mtok?: number | null; price_out_per_mtok?: number | null }
 
 function bodiesOf(api: ReturnType<typeof fakeApi>, key: string) {
   return api.calls(key).map(([, init]) => JSON.parse(String(init?.body)))
@@ -29,11 +31,12 @@ function keysBackend(base: string, initial: AiKey[], { account = PROFESSOR, off 
       [`GET ${base}`]: () => (off ? apiError(503, 'ai_unavailable') : json(200, { keys })),
       [`PUT ${base}/*`]: (init, url) => {
         const provider = url.pathname.split('/').pop() as AiKey['provider']
-        const body = JSON.parse(String(init?.body)) as { key?: string; label: string; model: string; base_url?: string | null }
+        const body = JSON.parse(String(init?.body)) as AiKeyInputBody
         if (body.model === 'bad model') return apiError(400, 'invalid_model')
         if (body.model === 'needs-key') return apiError(400, 'key_required')
+        if (body.price_out_per_mtok === 99999) return apiError(400, 'invalid_price_out_per_mtok')
         const old = keys.find((k) => k.provider === provider)
-        const k: AiKey = { provider, label: body.label, model: body.model, base_url: body.base_url ?? null, last4: body.key ? body.key.slice(-4) : old!.last4, updated_at: SAVED }
+        const k: AiKey = { provider, label: body.label, model: body.model, base_url: body.base_url ?? null, last4: body.key ? body.key.slice(-4) : old!.last4, updated_at: SAVED, price_in_per_mtok: body.price_in_per_mtok ?? null, price_out_per_mtok: body.price_out_per_mtok ?? null }
         keys = [...keys.filter((x) => x.provider !== provider), k]
         return json(200, k)
       },
@@ -78,7 +81,7 @@ test('a professor adds a key: it is sent once, then only its last four character
   fireEvent.change(screen.getByTestId('account-ai-keys-dialog-label'), { target: { value: 'Cours ' } })
   fireEvent.click(screen.getByTestId('account-ai-keys-dialog-submit'))
   expect(await screen.findByText('Clé enregistrée.')).toBeInTheDocument()
-  expect(bodiesOf(api, 'PUT /app/ai/keys/anthropic')).toEqual([{ key: 'sk-ant-secret-1234', label: 'Cours', model: 'claude-sonnet-5-5' }])
+  expect(bodiesOf(api, 'PUT /app/ai/keys/anthropic')).toEqual([{ key: 'sk-ant-secret-1234', label: 'Cours', model: 'claude-sonnet-5-5', price_in_per_mtok: null, price_out_per_mtok: null }])
   await waitFor(() => expect(screen.queryByTestId('account-ai-keys-dialog')).toBeNull())
   expect(screen.getByTestId('account-ai-keys-anthropic-last4')).toHaveTextContent('•••• 1234')
   expect(screen.getByTestId('account-ai-keys-anthropic-label')).toHaveTextContent('Cours')
@@ -103,7 +106,7 @@ test('editing without the key keeps it; a new base URL needs the key again', asy
   fireEvent.change(screen.getByTestId('account-ai-keys-dialog-model'), { target: { value: 'gpt-4.1' } })
   fireEvent.click(screen.getByTestId('account-ai-keys-dialog-submit'))
   expect(await screen.findByText('Clé enregistrée.')).toBeInTheDocument()
-  expect(bodiesOf(api, 'PUT /app/ai/keys/openai')).toEqual([{ label: 'Perso', model: 'gpt-4.1', base_url: null }])
+  expect(bodiesOf(api, 'PUT /app/ai/keys/openai')).toEqual([{ label: 'Perso', model: 'gpt-4.1', base_url: null, price_in_per_mtok: null, price_out_per_mtok: null }])
   expect(await screen.findByTestId('account-ai-keys-openai-model')).toHaveTextContent('gpt-4.1')
   expect(screen.getByTestId('account-ai-keys-openai-last4')).toHaveTextContent('•••• wxyz')
 })
@@ -119,20 +122,46 @@ test("the server's field error shows under the field, and the dialog stays open"
 })
 
 test('a saved base URL is sent back as is without the key; a server key_required shows on the key field', async () => {
-  const api = keysBackend('/app/ai/keys', [{ ...OPENAI, base_url: 'https://llm.example.org/v1' }])
+  const api = keysBackend('/app/ai/keys', [{ ...OPENAI, base_url: 'https://llm.example.org/v1', price_in_per_mtok: null, price_out_per_mtok: null }])
   renderApp('/account')
   fireEvent.click(await screen.findByTestId('account-ai-keys-openai-edit'))
   expect(screen.getByTestId('account-ai-keys-dialog-base-url')).toHaveValue('https://llm.example.org/v1')
   fireEvent.change(screen.getByTestId('account-ai-keys-dialog-label'), { target: { value: 'Labo' } })
   fireEvent.click(screen.getByTestId('account-ai-keys-dialog-submit'))
   expect(await screen.findByText('Clé enregistrée.')).toBeInTheDocument()
-  expect(bodiesOf(api, 'PUT /app/ai/keys/openai')).toEqual([{ label: 'Labo', model: 'gpt-4.1-mini', base_url: 'https://llm.example.org/v1' }])
+  expect(bodiesOf(api, 'PUT /app/ai/keys/openai')).toEqual([{ label: 'Labo', model: 'gpt-4.1-mini', base_url: 'https://llm.example.org/v1', price_in_per_mtok: null, price_out_per_mtok: null }])
 
   await waitFor(() => expect(screen.queryByTestId('account-ai-keys-dialog')).toBeNull())
   fireEvent.click(screen.getByTestId('account-ai-keys-openai-edit'))
   fireEvent.change(screen.getByTestId('account-ai-keys-dialog-model'), { target: { value: 'needs-key' } })
   fireEvent.click(screen.getByTestId('account-ai-keys-dialog-submit'))
   expect(await screen.findByTestId('account-ai-keys-dialog-key-error')).toHaveTextContent('Collez de nouveau la clé')
+})
+
+test('prices are optional, take a comma, are always sent (empty clears), and are checked before sending', async () => {
+  const api = keysBackend('/app/ai/keys', [{ ...OPENAI, price_in_per_mtok: 2.5, price_out_per_mtok: 10 }])
+  renderApp('/account')
+  fireEvent.click(await screen.findByTestId('account-ai-keys-openai-edit'))
+  expect(screen.getByTestId('account-ai-keys-dialog-price-in')).toHaveValue('2.5')
+  expect(screen.getByTestId('account-ai-keys-dialog-price-out')).toHaveValue('10')
+
+  fireEvent.change(screen.getByTestId('account-ai-keys-dialog-price-in'), { target: { value: '-1' } })
+  fireEvent.click(screen.getByTestId('account-ai-keys-dialog-submit'))
+  expect(await screen.findByTestId('account-ai-keys-dialog-price-in-error')).toHaveTextContent('Un nombre de 0 à 100 000')
+  expect(api.calls('PUT /app/ai/keys/openai')).toHaveLength(0)
+
+  fireEvent.change(screen.getByTestId('account-ai-keys-dialog-price-in'), { target: { value: '0,075' } })
+  fireEvent.change(screen.getByTestId('account-ai-keys-dialog-price-out'), { target: { value: '' } })
+  fireEvent.click(screen.getByTestId('account-ai-keys-dialog-submit'))
+  expect(await screen.findByText('Clé enregistrée.')).toBeInTheDocument()
+  expect(bodiesOf(api, 'PUT /app/ai/keys/openai')).toEqual([{ label: 'Perso', model: 'gpt-4.1-mini', base_url: null, price_in_per_mtok: 0.075, price_out_per_mtok: null }])
+
+  // The server's refusal of a price shows under that field.
+  await waitFor(() => expect(screen.queryByTestId('account-ai-keys-dialog')).toBeNull())
+  fireEvent.click(screen.getByTestId('account-ai-keys-openai-edit'))
+  fireEvent.change(await screen.findByTestId('account-ai-keys-dialog-price-out'), { target: { value: '99999' } })
+  fireEvent.click(screen.getByTestId('account-ai-keys-dialog-submit'))
+  expect(await screen.findByTestId('account-ai-keys-dialog-price-out-error')).toHaveTextContent('Un nombre de 0 à 100 000')
 })
 
 test('deleting a key is confirmed', async () => {
@@ -221,6 +250,14 @@ test('a test refused at the start says why; a replaced key drops the old result'
   answer = apiError(409, 'ai_unsupported')
   fireEvent.click(screen.getByTestId('account-ai-keys-openai-test'))
   await waitFor(() => expect(screen.getByTestId('account-ai-keys-openai-test-result')).toHaveTextContent('pas encore disponible'))
+
+  // The caps (M9-T06a): the minute's limit and the month's.
+  answer = apiError(429, 'ai_rate_limited')
+  fireEvent.click(screen.getByTestId('account-ai-keys-openai-test'))
+  await waitFor(() => expect(screen.getByTestId('account-ai-keys-openai-test-result')).toHaveTextContent('Trop de demandes à l’assistant IA en une minute'))
+  answer = apiError(429, 'ai_cap_reached')
+  fireEvent.click(screen.getByTestId('account-ai-keys-openai-test'))
+  await waitFor(() => expect(screen.getByTestId('account-ai-keys-openai-test-result')).toHaveTextContent('La limite mensuelle de demandes'))
 
   answer = json(202, { id: 'r1', status: 'queued' })
   fireEvent.click(screen.getByTestId('account-ai-keys-openai-test'))
@@ -326,7 +363,7 @@ test("the admin sets an org key and turns it on for one class; more classes load
   fireEvent.change(await screen.findByTestId('org-ai-keys-dialog-key'), { target: { value: 'AIza-org-key-9876' } })
   fireEvent.click(screen.getByTestId('org-ai-keys-dialog-submit'))
   expect(await screen.findByTestId('org-ai-keys-gemini-last4')).toHaveTextContent('•••• 9876')
-  expect(bodiesOf(api, 'PUT /app/admin/orgs/org-a/ai/keys/gemini')).toEqual([{ key: 'AIza-org-key-9876', label: '', model: 'gemini-2.5-flash' }])
+  expect(bodiesOf(api, 'PUT /app/admin/orgs/org-a/ai/keys/gemini')).toEqual([{ key: 'AIza-org-key-9876', label: '', model: 'gemini-2.5-flash', price_in_per_mtok: null, price_out_per_mtok: null }])
 
   fireEvent.click(screen.getByTestId('org-ai-class-c1-toggle'))
   expect(await screen.findByText('Clé de l’établissement activée pour « Classe 1 ».')).toBeInTheDocument()
