@@ -166,6 +166,11 @@ func CheckURLScheme(scheme, host string, insecureLocal bool) error {
 	}
 }
 
+// IsLoopbackHost reports whether host names this machine only: `localhost`,
+// `*.localhost`, or a loopback literal (no zone). The key save uses it to
+// accept a plain-http base URL in insecure-local mode, as the call does.
+func IsLoopbackHost(host string) bool { return isLoopbackHost(host) }
+
 func isLoopbackHost(host string) bool {
 	h := strings.TrimSuffix(strings.ToLower(host), ".")
 	if h == "localhost" || strings.HasSuffix(h, ".localhost") {

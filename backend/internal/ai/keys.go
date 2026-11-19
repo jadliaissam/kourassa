@@ -23,6 +23,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jadliaissam/kourassa/backend/internal/ai/keyring"
+	"github.com/jadliaissam/kourassa/backend/internal/ai/netguard"
 	"github.com/jadliaissam/kourassa/backend/internal/audit"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
@@ -55,12 +56,22 @@ type Service struct {
 	// client is the netguard client every provider call goes through
 	// (WithClient); nil fails each call with ai_provider_error.
 	client *http.Client
+	// insecureLocal (AI_ALLOW_INSECURE_LOCAL) lets a saved base URL be plain
+	// http to a loopback host, the only plain http the client then calls.
+	insecureLocal bool
 }
 
 // WithClient sets the outbound client (a netguard client built with the
 // server's AI_ALLOW_INSECURE_LOCAL) and returns s.
 func (s *Service) WithClient(c *http.Client) *Service {
 	s.client = c
+	return s
+}
+
+// WithInsecureLocal accepts a plain-http loopback base URL on save (the
+// local fake provider; AI_ALLOW_INSECURE_LOCAL) and returns s.
+func (s *Service) WithInsecureLocal(on bool) *Service {
+	s.insecureLocal = on
 	return s
 }
 
@@ -131,7 +142,7 @@ func pathProvider(r *http.Request) (string, error) {
 	return "", httpx.NotFound("not_found")
 }
 
-func (in keyIn) parse(prov string) (parsedKey, error) {
+func (in keyIn) parse(prov string, insecureLocal bool) (parsedKey, error) {
 	var p parsedKey
 	if in.Key != nil {
 		k := strings.TrimSpace(*in.Key)
@@ -152,7 +163,7 @@ func (in keyIn) parse(prov string) (parsedKey, error) {
 		if prov != "openai" {
 			return p, httpx.BadRequest("invalid_base_url", "only an OpenAI-compatible key takes a base URL")
 		}
-		u, err := cleanBaseURL(*in.BaseURL)
+		u, err := cleanBaseURL(*in.BaseURL, insecureLocal)
 		if err != nil {
 			return p, err
 		}
@@ -161,17 +172,19 @@ func (in keyIn) parse(prov string) (parsedKey, error) {
 	return p, nil
 }
 
-// cleanBaseURL checks the shape of an OpenAI-compatible base URL: https, a
-// host, no user info, query or fragment. Where it may point is checked at
-// every call (M9-T02, the SSRF guard), not here.
-func cleanBaseURL(raw string) (string, error) {
+// cleanBaseURL checks the shape of an OpenAI-compatible base URL: https (or,
+// with insecureLocal, http to a loopback host), a host, no user info, query
+// or fragment. Where it may point is checked at every call (M9-T02, the SSRF
+// guard), not here.
+func cleanBaseURL(raw string, insecureLocal bool) (string, error) {
 	bad := httpx.BadRequest("invalid_base_url", "the base URL is an https address without user, query or fragment")
 	raw = strings.TrimSpace(raw)
 	if len(raw) > maxBaseURLLen {
 		return "", bad
 	}
 	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || u.ForceQuery {
+	scheme := err == nil && (u.Scheme == "https" || (insecureLocal && u.Scheme == "http" && netguard.IsLoopbackHost(u.Hostname())))
+	if !scheme || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" || u.ForceQuery {
 		return "", bad
 	}
 	if p := u.Port(); p != "" {
@@ -290,7 +303,7 @@ func (s *Service) putOwn(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	if err := httpx.DecodeJSONLimit(w, r, &in, maxBody); err != nil {
 		return err
 	}
-	p, err := in.parse(prov)
+	p, err := in.parse(prov, s.insecureLocal)
 	if err != nil {
 		return err
 	}
@@ -418,7 +431,7 @@ func (s *Service) putOrg(w http.ResponseWriter, x adminReq) error {
 	if err := httpx.DecodeJSONLimit(w, x.r, &in, maxBody); err != nil {
 		return err
 	}
-	p, err := in.parse(prov)
+	p, err := in.parse(prov, s.insecureLocal)
 	if err != nil {
 		return err
 	}

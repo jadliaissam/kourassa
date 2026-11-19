@@ -16,12 +16,29 @@ import type { MessageKey } from '../i18n/messages'
 import { useFormat } from '../i18n/time-zone'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { cn } from '../ui/cn'
 import { Input } from '../ui/Input'
 import { Modal } from '../ui/Modal'
 import { Icon } from '../ui/Icon'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
-import { aiKeys, aiKeysQuery, DEFAULT_MODEL, deleteAiKey, isAiOff, PROVIDER_NAME, PROVIDERS, putAiKey, type AiKey, type AiKeyInput, type KeyScope, type Provider } from './ai-api'
+import {
+  aiKeys,
+  aiKeysQuery,
+  aiRequestQuery,
+  DEFAULT_MODEL,
+  deleteAiKey,
+  isAiOff,
+  isSettled,
+  PROVIDER_NAME,
+  PROVIDERS,
+  putAiKey,
+  testAiKey,
+  type AiKey,
+  type AiKeyInput,
+  type KeyScope,
+  type Provider,
+} from './ai-api'
 
 interface AiKeysProps {
   scope: KeyScope
@@ -83,6 +100,7 @@ export function AiKeys({ scope, testId, title, hint, whenOff }: AiKeysProps) {
               testId={`${testId}-${p}`}
               provider={p}
               saved={byProvider.get(p)}
+              canTest={scope.kind === 'own'}
               onEdit={() => setEditing(p)}
               onRemove={() => setRemoving(p)}
             />
@@ -113,9 +131,25 @@ export function AiKeys({ scope, testId, title, hint, whenOff }: AiKeysProps) {
   )
 }
 
-function KeyRow({ testId, provider, saved, onEdit, onRemove }: { testId: string; provider: Provider; saved?: AiKey; onEdit: () => void; onRemove: () => void }) {
+function KeyRow({
+  testId,
+  provider,
+  saved,
+  canTest,
+  onEdit,
+  onRemove,
+}: {
+  testId: string
+  provider: Provider
+  saved?: AiKey
+  /** The key test (M9-T02c): the professor's own keys only. */
+  canTest: boolean
+  onEdit: () => void
+  onRemove: () => void
+}) {
   const { t } = useI18n()
   const fmt = useFormat()
+  const test = useKeyTest(provider, saved)
   return (
     <li data-testid={testId} className="flex flex-wrap items-center justify-between gap-3 py-3">
       <div data-testid={`${testId}-text`} className="min-w-0">
@@ -159,6 +193,11 @@ function KeyRow({ testId, provider, saved, onEdit, onRemove }: { testId: string;
       <div data-testid={`${testId}-actions`} className="flex flex-wrap gap-2">
         {saved ? (
           <>
+            {canTest && (
+              <Button testId={`${testId}-test`} variant="secondary" size="sm" loading={test.running} onClick={test.start}>
+                {t('ai.test.button')}
+              </Button>
+            )}
             <Button testId={`${testId}-edit`} variant="secondary" size="sm" onClick={onEdit}>
               {t('ai.keys.edit')}
             </Button>
@@ -172,7 +211,107 @@ function KeyRow({ testId, provider, saved, onEdit, onRemove }: { testId: string;
           </Button>
         )}
       </div>
+      {canTest && saved && test.shown && <KeyTestResult testId={`${testId}-test-result`} test={test} />}
     </li>
+  )
+}
+
+// The key test (M9-T02c; docs/specs/ai.md "Key test screen"). The POST
+// answers 202 with a request id; the result is read from GET
+// /app/ai/requests/{id}, refetched when `ai.request_done` arrives (ai-api).
+// A result belongs to the key it tested: once the key is replaced or deleted
+// (another `updated_at`), it is no longer shown.
+
+const TEST_REASON: Partial<Record<string, MessageKey>> = {
+  ai_key_rejected: 'ai.test.error.keyRejected',
+  ai_provider_busy: 'ai.test.error.providerBusy',
+  ai_provider_error: 'ai.test.error.providerError',
+  ai_bad_output: 'ai.test.error.badOutput',
+  ai_address_refused: 'ai.test.error.addressRefused',
+  ai_no_key: 'ai.test.error.noKey',
+  ai_key_unreadable: 'ai.test.error.keyUnreadable',
+  ai_timeout: 'ai.test.error.timeout',
+  ai_unsupported: 'ai.test.error.unsupported',
+}
+const START_ERROR: Partial<Record<string, MessageKey>> = {
+  ai_busy: 'ai.test.busy',
+  ai_unsupported: 'ai.test.unsupported',
+  ai_unavailable: 'ai.keys.unavailable',
+}
+
+type KeyTest = ReturnType<typeof useKeyTest>
+
+function useKeyTest(provider: Provider, saved: AiKey | undefined) {
+  const qc = useQueryClient()
+  const [run, setRun] = useState<{ id: string; keyAt: string } | null>(null)
+  const keyAt = saved?.updated_at ?? ''
+  // The mutation's variables name the key version it tested.
+  const start = useMutation({
+    mutationFn: (at: string) => testAiKey(provider).then((r) => ({ ...r, at })),
+    onSuccess: (r) => setRun({ id: r.id, keyAt: r.at }),
+    onError: (err) => {
+      // The key went meanwhile (another tab): the list is read again and the row
+      // turns back to "Ajouter une clé" (its result goes with the key).
+      if (isApiError(err) && err.status === 404) void qc.invalidateQueries({ queryKey: ['ai', 'keys', 'own'] })
+    },
+  })
+  const current = run !== null && run.keyAt === keyAt ? run.id : null
+  const startError = start.isError && start.variables === keyAt ? start.error : null
+  const request = useQuery({ ...aiRequestQuery(current ?? ''), enabled: current !== null })
+  const settled = isSettled(request.data)
+  return {
+    start: () => {
+      if (start.isPending) return
+      setRun(null)
+      start.mutate(keyAt)
+    },
+    running: start.isPending || (current !== null && !settled && !request.isError),
+    shown: start.isPending || startError !== null || current !== null,
+    startError,
+    request: current !== null ? request : null,
+  }
+}
+
+function KeyTestResult({ testId, test }: { testId: string; test: KeyTest }) {
+  const { t } = useI18n()
+  const r = test.request?.data
+  let tone: 'muted' | 'success' | 'danger' = 'muted'
+  let text: string
+  if (test.startError) {
+    tone = 'danger'
+    text = t(errorMessageKey(test.startError, START_ERROR))
+  } else if (test.request?.isError) {
+    tone = 'danger'
+    text = t(errorMessageKey(test.request.error))
+  } else if (r?.status === 'done') {
+    tone = 'success'
+    text = t('ai.test.ok')
+  } else if (r?.status === 'failed') {
+    tone = 'danger'
+    text = t('ai.test.failed', { reason: t(TEST_REASON[r.error_code ?? ''] ?? 'ai.test.error.generic') })
+  } else {
+    text = t('ai.test.running')
+  }
+  return (
+    <div
+      data-testid={testId}
+      data-state={tone === 'muted' ? 'running' : tone === 'success' ? 'ok' : 'failed'}
+      role="status"
+      className={cn(
+        'basis-full animate-fade-in rounded-lg motion-reduce:animate-none px-3 py-2 text-sm',
+        tone === 'success' ? 'bg-success-subtle text-success-fg' : tone === 'danger' ? 'bg-danger-subtle text-danger-fg' : 'bg-surface-muted text-fg-muted',
+      )}
+    >
+      <p data-testid={`${testId}-text`}>{text}</p>
+      {r?.status === 'failed' && r.provider_code && (
+        <p data-testid={`${testId}-code`} className="mt-1 text-xs">
+          {t('ai.test.providerCode')}{' '}
+          <bdi data-testid={`${testId}-code-value`} dir="ltr" className="font-mono">
+            {r.provider_code}
+          </bdi>
+        </p>
+      )}
+    </div>
   )
 }
 
