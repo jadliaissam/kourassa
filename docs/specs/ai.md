@@ -105,3 +105,26 @@ Platform admin (one org at a time, org RLS in the org's scope; unknown org `404`
 
 ### Tests
 `internal/ai/provider/contract_test.go` (the three adapters against the fake: success with usage and the key only in its header, no query; 401/403/429/500/503/400/404 mapping with a provider code; a key echoed as the code dropped; 2 MiB cut; non-JSON content; the retry; redirect refused; loopback refused without insecure-local mode; Anthropic's request body, stop reasons, 529, thinking blocks and cache tokens; Gemini's request body, model escaping checked on the wire (escaped path), `API_KEY_INVALID`, statuses, finish and block reasons, thought parts); `internal/ai/requests_test.go` `TestKeyTestAnthropicAndGemini` (the key test end to end through the worker for both, done and refused); `internal/config/config_test.go` `TestAIFakeProviderURLs`; `e2e/tests/ai-key-test.spec.ts` step 3.
+
+## Caps and usage (M9-T06a)
+
+### Decided (M9 decision 9, and in this task)
+- **Checked when a request is created** (`createRequest`, after the per-professor advisory lock, so parallel calls cannot pass a bound together), in this order after the 3-open bound (`ai_busy`):
+  - **per minute:** at most `AI_RATE_PER_MINUTE` (default 10) requests created in the last minute → `429 ai_rate_limited`;
+  - **per month:** at most `AI_MONTHLY_REQUESTS` (default 300) requests in the calendar month → `429 ai_cap_reached`. Every kind, status and key counts (a failed request may still have been billed). The professor's month is in the platform zone **Africa/Casablanca** (own-key rows have no org; every org uses that zone by default);
+  - **an org key:** the org's tokens (in + out, all professors) this month, **in the org's zone**, below the admin's budget → else `429 ai_budget_reached`. No budget row is 0: the org key serves nothing until the admin sets one.
+- **The database's clock.** The windows (the last minute, the month's start) come from the transaction's `now()`, which is also the new row's `created_at`, so a server clock drifting from the database's cannot shift them.
+- **Budget overshoot accepted.** Tokens are known only once a request settles, so requests already in flight may pass the budget by their own tokens (at most 3 open per professor). Not reserved ahead: an estimate before the call would be a guess.
+- **Budget table** `org_ai_budgets(org_id, monthly_tokens 0..10^12, updated_by, updated_at)`, org RLS, written by the platform admin; audited `ai.budget_changed` (meta: `monthly_tokens` only) when the value changes.
+- **Prices (optional)** `price_in_per_mtok`, `price_out_per_mtok` on both key tables: USD per million tokens, 0..100000, 4 decimals, entered by the key's owner on the key's `PUT`: left out keeps the stored price (like the key), `null` clears it. Shown on `KeyView`. No price list is shipped (prices change).
+- **Estimate** = tokens_in × price_in + tokens_out × price_out, per million, rounded to 4 decimals; only when **both** prices are set, with the key's **current** prices (a changed price re-prices the past month: it is an estimate). The professor's usage estimates their own keys only (org-key rows show tokens: the org's money is the admin's page).
+- **Cross-professor counting** goes through `app_org_ai_usage(org, from, to)` (security definer, ids and numbers only). It **raises** unless `org = app.org_id` of the caller's scope, so it fails closed: a scope mismatch can never read as an empty, budget-passing answer.
+
+### API
+- `GET /app/ai/usage?month=YYYY-MM` (professor; default this month; 2026-01 up to this month, else `400 invalid_month`) → `{month, rows: [{provider, key_source, requests, tokens_in, tokens_out, estimate_usd}], requests, tokens_in, tokens_out, monthly_requests_limit, per_minute_limit}` (`no-store`). Impersonation `404`, students `403`.
+- `GET /app/admin/orgs/{orgId}/ai/usage?month=YYYY-MM` (platform admin; the org's zone) → `{month, rows: [{professor_id, professor_name, provider, requests, tokens_in, tokens_out, estimate_usd}], requests, tokens_in, tokens_out, monthly_tokens}`; the org key's requests only.
+- `PUT /app/admin/orgs/{orgId}/ai/budget {monthly_tokens}` → `{monthly_tokens}`; a whole number 0..10^12 else `400 invalid_monthly_tokens`.
+- Key `PUT` bodies (professor and org) take `price_in_per_mtok`, `price_out_per_mtok` (a number sets, null clears, left out keeps; `400 invalid_price_in_per_mtok` / `invalid_price_out_per_mtok`).
+
+### Tests
+`internal/ai/usage_test.go`: the monthly cap (other months and professors not counted, settled requests still counted), the per-minute limit, the org budget (0 serves nothing, last month and own-key tokens not counted, all professors' tokens counted, raised budget serves again, another professor's tokens counted, the definer refuses another org's scope, validation, audit meta, a professor refused), usage sums and estimates (both prices only, org rows without), months (last, invalid, future), another professor's and another org's isolation, prices saved, kept when left out, cleared by null, validated; `TestOrgBudgetMonthInOrgZone` (an org on UTC+14: the budget and the admin page use the org's month); `internal/server/server_test.go` the three routes' access classes.

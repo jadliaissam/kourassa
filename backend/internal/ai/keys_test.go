@@ -470,7 +470,7 @@ func TestRekey(t *testing.T) {
 
 func TestRegistry(t *testing.T) {
 	f := newFixture(t, mustRing(t, ring1))
-	if n := authztest.CheckRegistry(t, f.h, f.w, f.reg.Routes()); n != 10 {
+	if n := authztest.CheckRegistry(t, f.h, f.w, f.reg.Routes()); n != 13 {
 		t.Fatalf("checked %d routes", n)
 	}
 }

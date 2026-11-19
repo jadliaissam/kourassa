@@ -20,6 +20,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jadliaissam/kourassa/backend/internal/ai/keyring"
@@ -62,6 +63,8 @@ type Service struct {
 	// anthropicURL and geminiURL replace the providers' fixed hosts (empty:
 	// the real APIs); set only for the local fake (WithProviderURLs).
 	anthropicURL, geminiURL string
+	// limits bound each professor's requests (WithLimits; M9-T06a).
+	limits Limits
 }
 
 // WithProviderURLs points the Anthropic and Gemini adapters at other origins
@@ -92,7 +95,7 @@ func (s *Service) Enabled() bool { return s.ring != nil }
 
 // New returns a Service; ring may be nil (AI off).
 func New(pool *pgxpool.Pool, ring *keyring.Keyring) *Service {
-	return &Service{pool: pool, ring: ring}
+	return &Service{pool: pool, ring: ring, limits: DefaultLimits}
 }
 
 // errUnavailable answers every AI route while AI_KEYRING is unset.
@@ -106,6 +109,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	// The request pipeline (M9-T02b, requests.go).
 	reg.Handle("POST /app/ai/keys/{provider}/test", authz.Professor, s.ownTx(authz.Create, s.testKey))
 	reg.Handle("GET /app/ai/requests/{id}", authz.Professor, s.own(authz.Read, s.getRequest))
+	// Caps and usage (M9-T06a, usage.go).
+	reg.Handle("GET /app/ai/usage", authz.Professor, s.own(authz.Read, s.ownUsage))
 
 	const org = "/app/admin/orgs/{orgId}/ai"
 	reg.Handle("GET "+org+"/keys", authz.Platform, s.admin(authz.Read, s.listOrg))
@@ -113,6 +118,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("DELETE "+org+"/keys/{provider}", authz.Platform, s.admin(authz.Delete, s.deleteOrg))
 	reg.Handle("GET "+org+"/classes", authz.Platform, s.admin(authz.Read, s.listClasses))
 	reg.Handle("PUT "+org+"/classes/{classId}", authz.Platform, s.admin(authz.Update, s.setClass))
+	reg.Handle("GET "+org+"/usage", authz.Platform, s.admin(authz.Read, s.orgUsage))
+	reg.Handle("PUT "+org+"/budget", authz.Platform, s.admin(authz.Update, s.setBudget))
 }
 
 // KeyView is a key as the API shows it: never the key itself.
@@ -123,6 +130,9 @@ type KeyView struct {
 	BaseURL   *string   `json:"base_url"`
 	Last4     string    `json:"last4"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// Optional prices per million tokens (USD) for the usage estimate.
+	PriceInPerMtok  *float64 `json:"price_in_per_mtok"`
+	PriceOutPerMtok *float64 `json:"price_out_per_mtok"`
 }
 
 // keyIn is the body of a PUT. Key may be left out to keep the stored key
@@ -134,14 +144,21 @@ type keyIn struct {
 	Label   string  `json:"label"`
 	Model   string  `json:"model"`
 	BaseURL *string `json:"base_url"`
+	// Prices per million tokens (USD), optional: left out keeps the stored
+	// price (like the key), null clears it.
+	PriceIn  optPrice `json:"price_in_per_mtok"`
+	PriceOut optPrice `json:"price_out_per_mtok"`
 }
 
 // parsedKey is a validated keyIn.
 type parsedKey struct {
-	key     string // "" = keep the stored key
-	label   string
-	model   string
-	baseURL *string
+	key               string // "" = keep the stored key
+	label             string
+	model             string
+	baseURL           *string
+	priceIn, priceOut pgtype.Numeric
+	// keepIn, keepOut: the price was left out, keep the stored one.
+	keepIn, keepOut bool
 }
 
 func pathProvider(r *http.Request) (string, error) {
@@ -180,6 +197,14 @@ func (in keyIn) parse(prov string, insecureLocal bool) (parsedKey, error) {
 			return p, err
 		}
 		p.baseURL = &u
+	}
+	var err error
+	p.keepIn, p.keepOut = !in.PriceIn.set, !in.PriceOut.set
+	if p.priceIn, err = parsePrice(in.PriceIn.v, "price_in_per_mtok"); err != nil {
+		return p, err
+	}
+	if p.priceOut, err = parsePrice(in.PriceOut.v, "price_out_per_mtok"); err != nil {
+		return p, err
 	}
 	return p, nil
 }
@@ -289,7 +314,8 @@ func (s *Service) ownTx(act authz.Action, h ownTxHandler) httpx.HandlerFunc {
 }
 
 func professorView(k dbq.ProfessorAiKey) KeyView {
-	return KeyView{Provider: k.Provider, Label: k.Label, Model: k.Model, BaseURL: k.BaseUrl, Last4: k.Last4, UpdatedAt: k.UpdatedAt}
+	return KeyView{Provider: k.Provider, Label: k.Label, Model: k.Model, BaseURL: k.BaseUrl, Last4: k.Last4, UpdatedAt: k.UpdatedAt,
+		PriceInPerMtok: priceOf(k.PriceInPerMtok), PriceOutPerMtok: priceOf(k.PriceOutPerMtok)}
 }
 
 func (s *Service) listOwn(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
@@ -329,6 +355,7 @@ func (s *Service) putOwn(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		if p.key == "" && !sameURL(cur.BaseUrl, p.baseURL) {
 			return httpx.BadRequest("key_required", "type the key again to change the base URL")
 		}
+		p.keepPrices(cur.PriceInPerMtok, cur.PriceOutPerMtok)
 	case errors.Is(err, pgx.ErrNoRows):
 		if p.key == "" {
 			return httpx.BadRequest("key_required", "the key is required")
@@ -343,6 +370,7 @@ func (s *Service) putOwn(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	k, err := q.UpsertProfessorAIKey(ctx, dbq.UpsertProfessorAIKeyParams{
 		ID: id, OwnerID: a.AccountID, Provider: prov, Label: p.label, BaseUrl: p.baseURL, Model: p.model,
 		Ciphertext: x.ct, Nonce: x.nonce, KeyVersion: x.version, Last4: x.last4,
+		PriceInPerMtok: p.priceIn, PriceOutPerMtok: p.priceOut,
 	})
 	if errors.Is(err, pgx.ErrNoRows) || isUnique(err) {
 		// A concurrent first save of the same provider won: try again.
@@ -417,7 +445,8 @@ func (s *Service) admin(act authz.Action, h adminHandler) httpx.HandlerFunc {
 }
 
 func orgView(k dbq.OrgAiKey) KeyView {
-	return KeyView{Provider: k.Provider, Label: k.Label, Model: k.Model, BaseURL: k.BaseUrl, Last4: k.Last4, UpdatedAt: k.UpdatedAt}
+	return KeyView{Provider: k.Provider, Label: k.Label, Model: k.Model, BaseURL: k.BaseUrl, Last4: k.Last4, UpdatedAt: k.UpdatedAt,
+		PriceInPerMtok: priceOf(k.PriceInPerMtok), PriceOutPerMtok: priceOf(k.PriceOutPerMtok)}
 }
 
 func (s *Service) listOrg(w http.ResponseWriter, x adminReq) error {
@@ -457,6 +486,7 @@ func (s *Service) putOrg(w http.ResponseWriter, x adminReq) error {
 		if p.key == "" && !sameURL(cur.BaseUrl, p.baseURL) {
 			return httpx.BadRequest("key_required", "type the key again to change the base URL")
 		}
+		p.keepPrices(cur.PriceInPerMtok, cur.PriceOutPerMtok)
 	case errors.Is(err, pgx.ErrNoRows):
 		if p.key == "" {
 			return httpx.BadRequest("key_required", "the key is required")
@@ -472,6 +502,7 @@ func (s *Service) putOrg(w http.ResponseWriter, x adminReq) error {
 	k, err := x.q.UpsertOrgAIKey(ctx, dbq.UpsertOrgAIKeyParams{
 		ID: id, OrgID: x.org, Provider: prov, Label: p.label, BaseUrl: p.baseURL, Model: p.model,
 		Ciphertext: sx.ct, Nonce: sx.nonce, KeyVersion: sx.version, Last4: sx.last4, CreatedBy: &by,
+		PriceInPerMtok: p.priceIn, PriceOutPerMtok: p.priceOut,
 	})
 	if errors.Is(err, pgx.ErrNoRows) || isUnique(err) {
 		return httpx.Conflict("conflict", "the key changed meanwhile, try again")

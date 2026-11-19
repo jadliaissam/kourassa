@@ -119,8 +119,14 @@ type Config struct {
 	// AI_ALLOW_INSECURE_LOCAL=true. Empty: the real APIs.
 	AIAnthropicBaseURL string
 	AIGeminiBaseURL    string
-	UploadMaxBytes     int64    // UPLOAD_MAX_BYTES: per-file size limit (1 B..1 GiB) unless the org overrides it
-	UploadTypes        []string // UPLOAD_TYPES: allowed file extensions, comma-separated, unless the org overrides them
+	// AIMonthlyRequests (AI_MONTHLY_REQUESTS): AI requests a professor may
+	// make per calendar month (M9-T06a), every kind and key counted.
+	AIMonthlyRequests int
+	// AIRatePerMinute (AI_RATE_PER_MINUTE): AI requests a professor may make
+	// per minute.
+	AIRatePerMinute int
+	UploadMaxBytes  int64    // UPLOAD_MAX_BYTES: per-file size limit (1 B..1 GiB) unless the org overrides it
+	UploadTypes     []string // UPLOAD_TYPES: allowed file extensions, comma-separated, unless the org overrides them
 	// VideoProviders (VIDEO_PROVIDERS): the video hosts a course may embed
 	// (M2-T05), comma-separated among youtube, vimeo, drive; all by default.
 	// The web's CSP frame-src (VIDEO_FRAME_SRC) must list their players.
@@ -158,7 +164,7 @@ func Default() Config {
 	return Config{
 		Port: 8080, Revision: DefaultRevision, DBMaxConns: 10,
 		SessionTTL: 168 * time.Hour, AdminSessionTTL: 12 * time.Hour,
-		CookieSecure: true, LoginRatePerMin: 10, ResetRatePerMin: 5, CheckinWrongRatePerMin: 5, FeedbackRatePerHour: 10, ContactRatePerHour: 3, CalendarFeedRatePerHour: 60, CalendarFeedIPRatePerHour: 300, ChatSendRate: 20, ReportRatePerMin: 30, InviteLookupRatePerMin: 30, ContactMaxPerDay: 100, Argon2Concurrency: 2,
+		CookieSecure: true, LoginRatePerMin: 10, ResetRatePerMin: 5, CheckinWrongRatePerMin: 5, FeedbackRatePerHour: 10, ContactRatePerHour: 3, CalendarFeedRatePerHour: 60, CalendarFeedIPRatePerHour: 300, ChatSendRate: 20, ReportRatePerMin: 30, InviteLookupRatePerMin: 30, ContactMaxPerDay: 100, Argon2Concurrency: 2, AIMonthlyRequests: 300, AIRatePerMinute: 10,
 		Mailer: MailerLog, SMTPPort: 587,
 		PublicBaseURL: "http://localhost:5173",
 		S3Region:      "auto", UploadMaxBytes: 25 << 20, UploadTypes: DefaultUploadTypes, VideoProviders: []string{"youtube", "vimeo", "drive"},
@@ -249,6 +255,8 @@ func (l *loader) config() (Config, error) {
 	}
 	c.AIAnthropicBaseURL = l.fakeProviderURL("AI_ANTHROPIC_BASE_URL", c.AIAllowInsecureLocal)
 	c.AIGeminiBaseURL = l.fakeProviderURL("AI_GEMINI_BASE_URL", c.AIAllowInsecureLocal)
+	c.AIMonthlyRequests = l.intRange("AI_MONTHLY_REQUESTS", c.AIMonthlyRequests, 1, 100000)
+	c.AIRatePerMinute = l.intRange("AI_RATE_PER_MINUTE", c.AIRatePerMinute, 1, 1000)
 	// Placeholder-aware too: a CHANGE_ME region must never be signed with.
 	if r := l.secretOrPlaceholder("S3_REGION"); r != "" {
 		c.S3Region = r

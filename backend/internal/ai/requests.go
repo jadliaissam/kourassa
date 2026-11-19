@@ -54,7 +54,7 @@ const (
 	CodeUnsupported   = "ai_unsupported"    // a provider or kind this server cannot run yet
 
 	// maxOpenRequests bounds a professor's queued and running requests
-	// (the monthly cap and per-minute limit come with M9-T06).
+	// (the monthly cap and per-minute limit: usage.go).
 	maxOpenRequests = 3
 	// requestAttempts: a request that keeps failing its job is not worth an
 	// hour of retries; the sweeper fails it after 10 minutes anyway.
@@ -126,8 +126,9 @@ type newRequest struct {
 
 // createRequest writes the request and its job in tx (the caller's request
 // transaction, in the professor's scope). A professor with maxOpenRequests
-// requests still open gets 429 ai_busy.
-func createRequest(ctx context.Context, tx pgx.Tx, owner uuid.UUID, n newRequest) (dbq.AiRequest, error) {
+// requests still open gets 429 ai_busy; past a cap (usage.go), 429
+// ai_rate_limited, ai_cap_reached or ai_budget_reached.
+func (s *Service) createRequest(ctx context.Context, tx pgx.Tx, owner uuid.UUID, n newRequest) (dbq.AiRequest, error) {
 	q := dbq.New(tx)
 	// One professor's requests are created one at a time, so parallel
 	// calls cannot each count below the bound and all insert.
@@ -140,6 +141,9 @@ func createRequest(ctx context.Context, tx pgx.Tx, owner uuid.UUID, n newRequest
 	}
 	if open >= maxOpenRequests {
 		return dbq.AiRequest{}, &httpx.Error{Status: http.StatusTooManyRequests, Code: "ai_busy", Message: "wait for your AI requests in progress to finish"}
+	}
+	if err := s.checkCaps(ctx, q, owner, n.key); err != nil {
+		return dbq.AiRequest{}, err
 	}
 	req, err := q.InsertAIRequest(ctx, dbq.InsertAIRequestParams{
 		ID: db.NewID(), OwnerID: owner, KeyOrgID: n.key.orgID, ClassID: n.key.classID, CourseID: n.courseID,
@@ -176,7 +180,7 @@ func (s *Service) testKey(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 	if !supported(prov) {
 		return httpx.Conflict(CodeUnsupported, "this provider is not available yet")
 	}
-	req, err := createRequest(ctx, tx, a.AccountID, newRequest{kind: KindKeyTest, provider: prov,
+	req, err := s.createRequest(ctx, tx, a.AccountID, newRequest{kind: KindKeyTest, provider: prov,
 		key: keyRef{source: sourceProfessor, id: k.ID, model: k.Model}})
 	if err != nil {
 		return err

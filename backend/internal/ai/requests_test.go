@@ -446,6 +446,10 @@ func TestResolveKeyAndOrgKey(t *testing.T) {
 	if rec := f.do("PUT", "/app/admin/orgs/"+org.String()+"/ai/keys/openai", `{"key":"sk-org-KEY-0000aaaa","model":"gpt-org","base_url":"`+base+`"}`, w.AdminC); rec.Code != 200 {
 		t.Fatalf("org key: %d %s", rec.Code, rec.Body)
 	}
+	// The org key serves only with a budget (M9-T06a).
+	if rec := f.do("PUT", "/app/admin/orgs/"+org.String()+"/ai/budget", `{"monthly_tokens":100000}`, w.AdminC); rec.Code != 200 {
+		t.Fatalf("budget: %d %s", rec.Code, rec.Body)
+	}
 	scope := db.Scope{OrgID: org, AccountID: prof, Role: db.RoleProfessor}
 	resolve := func(class *uuid.UUID) (keyRef, error) {
 		var k keyRef
@@ -492,7 +496,7 @@ func TestResolveKeyAndOrgKey(t *testing.T) {
 			if err != nil {
 				return err
 			}
-			r, err := createRequest(ctx, tx, prof, newRequest{kind: KindKeyTest, provider: "openai", key: k})
+			r, err := f.svc.createRequest(ctx, tx, prof, newRequest{kind: KindKeyTest, provider: "openai", key: k})
 			id = r.ID
 			return err
 		}); err != nil {

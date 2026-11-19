@@ -15,10 +15,11 @@ SELECT * FROM professor_ai_keys WHERE owner_id = @owner_id AND provider = @provi
 -- The id is chosen by the caller (it is part of the ciphertext's additional
 -- data); a replacement keeps the row's id, so the caller reads it first.
 -- name: UpsertProfessorAIKey :one
-INSERT INTO professor_ai_keys (id, owner_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4)
-VALUES (@id, @owner_id, @provider, @label, @base_url, @model, @ciphertext, @nonce, @key_version, @last4)
+INSERT INTO professor_ai_keys (id, owner_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, price_in_per_mtok, price_out_per_mtok)
+VALUES (@id, @owner_id, @provider, @label, @base_url, @model, @ciphertext, @nonce, @key_version, @last4, sqlc.narg(price_in_per_mtok), sqlc.narg(price_out_per_mtok))
 ON CONFLICT (owner_id, provider) DO UPDATE
 SET label = EXCLUDED.label, base_url = EXCLUDED.base_url, model = EXCLUDED.model,
+    price_in_per_mtok = EXCLUDED.price_in_per_mtok, price_out_per_mtok = EXCLUDED.price_out_per_mtok,
     ciphertext = EXCLUDED.ciphertext, nonce = EXCLUDED.nonce, key_version = EXCLUDED.key_version,
     last4 = EXCLUDED.last4, updated_at = now()
 WHERE professor_ai_keys.id = EXCLUDED.id
@@ -38,10 +39,11 @@ SELECT * FROM org_ai_keys WHERE org_id = @org_id AND provider = @provider FOR UP
 
 -- created_by is the admin who first saved the org's key for this provider.
 -- name: UpsertOrgAIKey :one
-INSERT INTO org_ai_keys (id, org_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_by)
-VALUES (@id, @org_id, @provider, @label, @base_url, @model, @ciphertext, @nonce, @key_version, @last4, @created_by)
+INSERT INTO org_ai_keys (id, org_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_by, price_in_per_mtok, price_out_per_mtok)
+VALUES (@id, @org_id, @provider, @label, @base_url, @model, @ciphertext, @nonce, @key_version, @last4, @created_by, sqlc.narg(price_in_per_mtok), sqlc.narg(price_out_per_mtok))
 ON CONFLICT (org_id, provider) DO UPDATE
 SET label = EXCLUDED.label, base_url = EXCLUDED.base_url, model = EXCLUDED.model,
+    price_in_per_mtok = EXCLUDED.price_in_per_mtok, price_out_per_mtok = EXCLUDED.price_out_per_mtok,
     ciphertext = EXCLUDED.ciphertext, nonce = EXCLUDED.nonce, key_version = EXCLUDED.key_version,
     last4 = EXCLUDED.last4, updated_at = now()
 WHERE org_ai_keys.id = EXCLUDED.id
@@ -149,3 +151,54 @@ WHERE id = @id AND owner_id = @owner_id
 -- scope-exempt: the sweeper's look-up across owners (a definer returning ids only).
 SELECT d.id::uuid AS id, d.owner_id::uuid AS owner_id
 FROM app_stale_ai_requests(@now::timestamptz, @lim::integer) AS d (id, owner_id);
+
+-- Caps and usage (M9-T06a, M9 decision 9).
+
+-- The transaction's clock (a new row's created_at): the caps' windows.
+-- name: TxNow :one
+SELECT now()::timestamptz AS now;
+
+-- A professor's requests since a time (the per-minute limit and the
+-- monthly cap; every kind and status counts).
+-- name: CountAIRequestsSince :one
+SELECT count(*)::integer FROM ai_requests WHERE owner_id = @owner_id AND created_at >= @since;
+
+-- The org's monthly token budget for its key (no row: 0).
+-- name: GetOrgAIBudget :one
+SELECT coalesce((SELECT monthly_tokens FROM org_ai_budgets WHERE org_id = @org_id), 0)::bigint AS monthly_tokens;
+
+-- name: UpsertOrgAIBudget :one
+INSERT INTO org_ai_budgets (org_id, monthly_tokens, updated_by) VALUES (@org_id, @monthly_tokens, @updated_by)
+ON CONFLICT (org_id) DO UPDATE SET monthly_tokens = EXCLUDED.monthly_tokens, updated_by = EXCLUDED.updated_by, updated_at = now()
+RETURNING *;
+
+-- The tokens the org's key served since a time, across professors (a
+-- definer that raises outside the org's scope).
+-- name: OrgAITokensSince :one
+-- scope-exempt: a definer that checks app.org_id itself and raises otherwise
+SELECT coalesce(sum(u.tokens_in + u.tokens_out), 0)::bigint AS tokens
+FROM app_org_ai_usage(@org_id::uuid, @since::timestamptz, 'infinity'::timestamptz) AS u (owner_id, provider, requests, tokens_in, tokens_out);
+
+-- The professor's own usage in a period, by provider and key source.
+-- name: OwnAIUsage :many
+SELECT provider, key_source, count(*)::integer AS requests,
+       coalesce(sum(tokens_in), 0)::bigint AS tokens_in, coalesce(sum(tokens_out), 0)::bigint AS tokens_out
+FROM ai_requests
+WHERE owner_id = @owner_id AND created_at >= @from_at AND created_at < @to_at
+GROUP BY provider, key_source
+ORDER BY provider, key_source;
+
+-- The org key's usage in a period by professor and provider, for the
+-- platform admin in the org's scope (bounded: professors x providers).
+-- name: OrgAIUsage :many
+-- scope-exempt: a definer that checks app.org_id itself; accounts joined only for each professor's name
+SELECT u.owner_id::uuid AS owner_id, u.provider::text AS provider, u.requests::integer AS requests,
+       u.tokens_in::bigint AS tokens_in, u.tokens_out::bigint AS tokens_out, a.display_name
+FROM app_org_ai_usage(@org_id::uuid, @from_at::timestamptz, @to_at::timestamptz) AS u (owner_id, provider, requests, tokens_in, tokens_out)
+JOIN accounts a ON a.id = u.owner_id
+ORDER BY a.display_name, u.owner_id, u.provider
+LIMIT 3000;
+
+-- The org's timezone (the budget's month).
+-- name: GetOrgTimezone :one
+SELECT timezone FROM orgs WHERE id = @id;
