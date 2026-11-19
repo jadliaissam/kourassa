@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 const classAllowsOrgKey = `-- name: ClassAllowsOrgKey :one
@@ -32,6 +33,24 @@ func (q *Queries) ClassAllowsOrgKey(ctx context.Context, arg ClassAllowsOrgKeyPa
 	var allowed bool
 	err := row.Scan(&allowed)
 	return allowed, err
+}
+
+const countAIRequestsSince = `-- name: CountAIRequestsSince :one
+SELECT count(*)::integer FROM ai_requests WHERE owner_id = $1 AND created_at >= $2
+`
+
+type CountAIRequestsSinceParams struct {
+	OwnerID uuid.UUID
+	Since   time.Time
+}
+
+// A professor's requests since a time (the per-minute limit and the
+// monthly cap; every kind and status counts).
+func (q *Queries) CountAIRequestsSince(ctx context.Context, arg CountAIRequestsSinceParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countAIRequestsSince, arg.OwnerID, arg.Since)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const countOpenAIRequests = `-- name: CountOpenAIRequests :one
@@ -195,8 +214,20 @@ func (q *Queries) GetClassAIOrgKey(ctx context.Context, arg GetClassAIOrgKeyPara
 	return i, err
 }
 
+const getOrgAIBudget = `-- name: GetOrgAIBudget :one
+SELECT coalesce((SELECT monthly_tokens FROM org_ai_budgets WHERE org_id = $1), 0)::bigint AS monthly_tokens
+`
+
+// The org's monthly token budget for its key (no row: 0).
+func (q *Queries) GetOrgAIBudget(ctx context.Context, orgID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, getOrgAIBudget, orgID)
+	var monthly_tokens int64
+	err := row.Scan(&monthly_tokens)
+	return monthly_tokens, err
+}
+
 const getOrgAIKey = `-- name: GetOrgAIKey :one
-SELECT id, org_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_by, created_at, updated_at FROM org_ai_keys WHERE org_id = $1 AND provider = $2
+SELECT id, org_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_by, created_at, updated_at, price_in_per_mtok, price_out_per_mtok FROM org_ai_keys WHERE org_id = $1 AND provider = $2
 `
 
 type GetOrgAIKeyParams struct {
@@ -221,12 +252,14 @@ func (q *Queries) GetOrgAIKey(ctx context.Context, arg GetOrgAIKeyParams) (OrgAi
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PriceInPerMtok,
+		&i.PriceOutPerMtok,
 	)
 	return i, err
 }
 
 const getOrgAIKeyByID = `-- name: GetOrgAIKeyByID :one
-SELECT id, org_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_by, created_at, updated_at FROM org_ai_keys WHERE id = $1 AND org_id = $2
+SELECT id, org_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_by, created_at, updated_at, price_in_per_mtok, price_out_per_mtok FROM org_ai_keys WHERE id = $1 AND org_id = $2
 `
 
 type GetOrgAIKeyByIDParams struct {
@@ -251,12 +284,14 @@ func (q *Queries) GetOrgAIKeyByID(ctx context.Context, arg GetOrgAIKeyByIDParams
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PriceInPerMtok,
+		&i.PriceOutPerMtok,
 	)
 	return i, err
 }
 
 const getOrgAIKeyForUpdate = `-- name: GetOrgAIKeyForUpdate :one
-SELECT id, org_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_by, created_at, updated_at FROM org_ai_keys WHERE org_id = $1 AND provider = $2 FOR UPDATE
+SELECT id, org_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_by, created_at, updated_at, price_in_per_mtok, price_out_per_mtok FROM org_ai_keys WHERE org_id = $1 AND provider = $2 FOR UPDATE
 `
 
 type GetOrgAIKeyForUpdateParams struct {
@@ -281,12 +316,26 @@ func (q *Queries) GetOrgAIKeyForUpdate(ctx context.Context, arg GetOrgAIKeyForUp
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PriceInPerMtok,
+		&i.PriceOutPerMtok,
 	)
 	return i, err
 }
 
+const getOrgTimezone = `-- name: GetOrgTimezone :one
+SELECT timezone FROM orgs WHERE id = $1
+`
+
+// The org's timezone (the budget's month).
+func (q *Queries) GetOrgTimezone(ctx context.Context, id uuid.UUID) (string, error) {
+	row := q.db.QueryRow(ctx, getOrgTimezone, id)
+	var timezone string
+	err := row.Scan(&timezone)
+	return timezone, err
+}
+
 const getProfessorAIKey = `-- name: GetProfessorAIKey :one
-SELECT id, owner_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_at, updated_at FROM professor_ai_keys WHERE owner_id = $1 AND provider = $2
+SELECT id, owner_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_at, updated_at, price_in_per_mtok, price_out_per_mtok FROM professor_ai_keys WHERE owner_id = $1 AND provider = $2
 `
 
 type GetProfessorAIKeyParams struct {
@@ -310,13 +359,15 @@ func (q *Queries) GetProfessorAIKey(ctx context.Context, arg GetProfessorAIKeyPa
 		&i.Last4,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PriceInPerMtok,
+		&i.PriceOutPerMtok,
 	)
 	return i, err
 }
 
 const getProfessorAIKeyByID = `-- name: GetProfessorAIKeyByID :one
 
-SELECT id, owner_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_at, updated_at FROM professor_ai_keys WHERE id = $1 AND owner_id = $2
+SELECT id, owner_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_at, updated_at, price_in_per_mtok, price_out_per_mtok FROM professor_ai_keys WHERE id = $1 AND owner_id = $2
 `
 
 type GetProfessorAIKeyByIDParams struct {
@@ -341,12 +392,14 @@ func (q *Queries) GetProfessorAIKeyByID(ctx context.Context, arg GetProfessorAIK
 		&i.Last4,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PriceInPerMtok,
+		&i.PriceOutPerMtok,
 	)
 	return i, err
 }
 
 const getProfessorAIKeyForUpdate = `-- name: GetProfessorAIKeyForUpdate :one
-SELECT id, owner_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_at, updated_at FROM professor_ai_keys WHERE owner_id = $1 AND provider = $2 FOR UPDATE
+SELECT id, owner_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_at, updated_at, price_in_per_mtok, price_out_per_mtok FROM professor_ai_keys WHERE owner_id = $1 AND provider = $2 FOR UPDATE
 `
 
 type GetProfessorAIKeyForUpdateParams struct {
@@ -372,6 +425,8 @@ func (q *Queries) GetProfessorAIKeyForUpdate(ctx context.Context, arg GetProfess
 		&i.Last4,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PriceInPerMtok,
+		&i.PriceOutPerMtok,
 	)
 	return i, err
 }
@@ -433,7 +488,7 @@ func (q *Queries) InsertAIRequest(ctx context.Context, arg InsertAIRequestParams
 }
 
 const listOrgAIKeys = `-- name: ListOrgAIKeys :many
-SELECT id, org_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_by, created_at, updated_at FROM org_ai_keys WHERE org_id = $1 ORDER BY provider
+SELECT id, org_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_by, created_at, updated_at, price_in_per_mtok, price_out_per_mtok FROM org_ai_keys WHERE org_id = $1 ORDER BY provider
 `
 
 func (q *Queries) ListOrgAIKeys(ctx context.Context, orgID uuid.UUID) ([]OrgAiKey, error) {
@@ -459,6 +514,8 @@ func (q *Queries) ListOrgAIKeys(ctx context.Context, orgID uuid.UUID) ([]OrgAiKe
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.PriceInPerMtok,
+			&i.PriceOutPerMtok,
 		); err != nil {
 			return nil, err
 		}
@@ -471,7 +528,7 @@ func (q *Queries) ListOrgAIKeys(ctx context.Context, orgID uuid.UUID) ([]OrgAiKe
 }
 
 const listOrgAIKeysToRekey = `-- name: ListOrgAIKeysToRekey :many
-SELECT id, org_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_by, created_at, updated_at FROM org_ai_keys WHERE key_version <> $1 ORDER BY id LIMIT 100
+SELECT id, org_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_by, created_at, updated_at, price_in_per_mtok, price_out_per_mtok FROM org_ai_keys WHERE key_version <> $1 ORDER BY id LIMIT 100
 `
 
 // scope-exempt: the ai-rekey command on the owner pool, across orgs (bounded batch)
@@ -498,6 +555,8 @@ func (q *Queries) ListOrgAIKeysToRekey(ctx context.Context, version int32) ([]Or
 			&i.CreatedBy,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.PriceInPerMtok,
+			&i.PriceOutPerMtok,
 		); err != nil {
 			return nil, err
 		}
@@ -569,7 +628,7 @@ func (q *Queries) ListOrgClassesForAI(ctx context.Context, arg ListOrgClassesFor
 
 const listProfessorAIKeys = `-- name: ListProfessorAIKeys :many
 
-SELECT id, owner_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_at, updated_at FROM professor_ai_keys WHERE owner_id = $1 ORDER BY provider
+SELECT id, owner_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_at, updated_at, price_in_per_mtok, price_out_per_mtok FROM professor_ai_keys WHERE owner_id = $1 ORDER BY provider
 `
 
 // AI keys (M9-T01a): professor_ai_keys (owner RLS), org_ai_keys (org RLS),
@@ -596,6 +655,8 @@ func (q *Queries) ListProfessorAIKeys(ctx context.Context, ownerID uuid.UUID) ([
 			&i.Last4,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.PriceInPerMtok,
+			&i.PriceOutPerMtok,
 		); err != nil {
 			return nil, err
 		}
@@ -608,7 +669,7 @@ func (q *Queries) ListProfessorAIKeys(ctx context.Context, ownerID uuid.UUID) ([
 }
 
 const listProfessorAIKeysToRekey = `-- name: ListProfessorAIKeysToRekey :many
-SELECT id, owner_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_at, updated_at FROM professor_ai_keys WHERE key_version <> $1 ORDER BY id LIMIT 100
+SELECT id, owner_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_at, updated_at, price_in_per_mtok, price_out_per_mtok FROM professor_ai_keys WHERE key_version <> $1 ORDER BY id LIMIT 100
 `
 
 // Rekey (`kourassa ai-rekey`, run on the owner pool, not a request path):
@@ -636,6 +697,8 @@ func (q *Queries) ListProfessorAIKeysToRekey(ctx context.Context, version int32)
 			&i.Last4,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.PriceInPerMtok,
+			&i.PriceOutPerMtok,
 		); err != nil {
 			return nil, err
 		}
@@ -656,6 +719,130 @@ SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
 func (q *Queries) LockAIRequestsOfOwner(ctx context.Context, lockKey string) error {
 	_, err := q.db.Exec(ctx, lockAIRequestsOfOwner, lockKey)
 	return err
+}
+
+const orgAITokensSince = `-- name: OrgAITokensSince :one
+SELECT coalesce(sum(u.tokens_in + u.tokens_out), 0)::bigint AS tokens
+FROM app_org_ai_usage($1::uuid, $2::timestamptz, 'infinity'::timestamptz) AS u (owner_id, provider, requests, tokens_in, tokens_out)
+`
+
+type OrgAITokensSinceParams struct {
+	OrgID uuid.UUID
+	Since time.Time
+}
+
+// The tokens the org's key served since a time, across professors (a
+// definer that raises outside the org's scope).
+// scope-exempt: a definer that checks app.org_id itself and raises otherwise
+func (q *Queries) OrgAITokensSince(ctx context.Context, arg OrgAITokensSinceParams) (int64, error) {
+	row := q.db.QueryRow(ctx, orgAITokensSince, arg.OrgID, arg.Since)
+	var tokens int64
+	err := row.Scan(&tokens)
+	return tokens, err
+}
+
+const orgAIUsage = `-- name: OrgAIUsage :many
+SELECT u.owner_id::uuid AS owner_id, u.provider::text AS provider, u.requests::integer AS requests,
+       u.tokens_in::bigint AS tokens_in, u.tokens_out::bigint AS tokens_out, a.display_name
+FROM app_org_ai_usage($1::uuid, $2::timestamptz, $3::timestamptz) AS u (owner_id, provider, requests, tokens_in, tokens_out)
+JOIN accounts a ON a.id = u.owner_id
+ORDER BY a.display_name, u.owner_id, u.provider
+LIMIT 3000
+`
+
+type OrgAIUsageParams struct {
+	OrgID  uuid.UUID
+	FromAt time.Time
+	ToAt   time.Time
+}
+
+type OrgAIUsageRow struct {
+	OwnerID     uuid.UUID
+	Provider    string
+	Requests    int32
+	TokensIn    int64
+	TokensOut   int64
+	DisplayName string
+}
+
+// The org key's usage in a period by professor and provider, for the
+// platform admin in the org's scope (bounded: professors x providers).
+// scope-exempt: a definer that checks app.org_id itself; accounts joined only for each professor's name
+func (q *Queries) OrgAIUsage(ctx context.Context, arg OrgAIUsageParams) ([]OrgAIUsageRow, error) {
+	rows, err := q.db.Query(ctx, orgAIUsage, arg.OrgID, arg.FromAt, arg.ToAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OrgAIUsageRow
+	for rows.Next() {
+		var i OrgAIUsageRow
+		if err := rows.Scan(
+			&i.OwnerID,
+			&i.Provider,
+			&i.Requests,
+			&i.TokensIn,
+			&i.TokensOut,
+			&i.DisplayName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const ownAIUsage = `-- name: OwnAIUsage :many
+SELECT provider, key_source, count(*)::integer AS requests,
+       coalesce(sum(tokens_in), 0)::bigint AS tokens_in, coalesce(sum(tokens_out), 0)::bigint AS tokens_out
+FROM ai_requests
+WHERE owner_id = $1 AND created_at >= $2 AND created_at < $3
+GROUP BY provider, key_source
+ORDER BY provider, key_source
+`
+
+type OwnAIUsageParams struct {
+	OwnerID uuid.UUID
+	FromAt  time.Time
+	ToAt    time.Time
+}
+
+type OwnAIUsageRow struct {
+	Provider  string
+	KeySource string
+	Requests  int32
+	TokensIn  int64
+	TokensOut int64
+}
+
+// The professor's own usage in a period, by provider and key source.
+func (q *Queries) OwnAIUsage(ctx context.Context, arg OwnAIUsageParams) ([]OwnAIUsageRow, error) {
+	rows, err := q.db.Query(ctx, ownAIUsage, arg.OwnerID, arg.FromAt, arg.ToAt)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OwnAIUsageRow
+	for rows.Next() {
+		var i OwnAIUsageRow
+		if err := rows.Scan(
+			&i.Provider,
+			&i.KeySource,
+			&i.Requests,
+			&i.TokensIn,
+			&i.TokensOut,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const rekeyOrgAIKey = `-- name: RekeyOrgAIKey :execrows
@@ -814,29 +1001,70 @@ func (q *Queries) StartAIRequest(ctx context.Context, arg StartAIRequestParams) 
 	return i, err
 }
 
+const txNow = `-- name: TxNow :one
+
+SELECT now()::timestamptz AS now
+`
+
+// Caps and usage (M9-T06a, M9 decision 9).
+// The transaction's clock (a new row's created_at): the caps' windows.
+func (q *Queries) TxNow(ctx context.Context) (time.Time, error) {
+	row := q.db.QueryRow(ctx, txNow)
+	var now time.Time
+	err := row.Scan(&now)
+	return now, err
+}
+
+const upsertOrgAIBudget = `-- name: UpsertOrgAIBudget :one
+INSERT INTO org_ai_budgets (org_id, monthly_tokens, updated_by) VALUES ($1, $2, $3)
+ON CONFLICT (org_id) DO UPDATE SET monthly_tokens = EXCLUDED.monthly_tokens, updated_by = EXCLUDED.updated_by, updated_at = now()
+RETURNING org_id, monthly_tokens, updated_by, updated_at
+`
+
+type UpsertOrgAIBudgetParams struct {
+	OrgID         uuid.UUID
+	MonthlyTokens int64
+	UpdatedBy     *uuid.UUID
+}
+
+func (q *Queries) UpsertOrgAIBudget(ctx context.Context, arg UpsertOrgAIBudgetParams) (OrgAiBudget, error) {
+	row := q.db.QueryRow(ctx, upsertOrgAIBudget, arg.OrgID, arg.MonthlyTokens, arg.UpdatedBy)
+	var i OrgAiBudget
+	err := row.Scan(
+		&i.OrgID,
+		&i.MonthlyTokens,
+		&i.UpdatedBy,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const upsertOrgAIKey = `-- name: UpsertOrgAIKey :one
-INSERT INTO org_ai_keys (id, org_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+INSERT INTO org_ai_keys (id, org_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_by, price_in_per_mtok, price_out_per_mtok)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 ON CONFLICT (org_id, provider) DO UPDATE
 SET label = EXCLUDED.label, base_url = EXCLUDED.base_url, model = EXCLUDED.model,
+    price_in_per_mtok = EXCLUDED.price_in_per_mtok, price_out_per_mtok = EXCLUDED.price_out_per_mtok,
     ciphertext = EXCLUDED.ciphertext, nonce = EXCLUDED.nonce, key_version = EXCLUDED.key_version,
     last4 = EXCLUDED.last4, updated_at = now()
 WHERE org_ai_keys.id = EXCLUDED.id
-RETURNING id, org_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_by, created_at, updated_at
+RETURNING id, org_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_by, created_at, updated_at, price_in_per_mtok, price_out_per_mtok
 `
 
 type UpsertOrgAIKeyParams struct {
-	ID         uuid.UUID
-	OrgID      uuid.UUID
-	Provider   string
-	Label      string
-	BaseUrl    *string
-	Model      string
-	Ciphertext []byte
-	Nonce      []byte
-	KeyVersion int32
-	Last4      string
-	CreatedBy  *uuid.UUID
+	ID              uuid.UUID
+	OrgID           uuid.UUID
+	Provider        string
+	Label           string
+	BaseUrl         *string
+	Model           string
+	Ciphertext      []byte
+	Nonce           []byte
+	KeyVersion      int32
+	Last4           string
+	CreatedBy       *uuid.UUID
+	PriceInPerMtok  pgtype.Numeric
+	PriceOutPerMtok pgtype.Numeric
 }
 
 // created_by is the admin who first saved the org's key for this provider.
@@ -853,6 +1081,8 @@ func (q *Queries) UpsertOrgAIKey(ctx context.Context, arg UpsertOrgAIKeyParams) 
 		arg.KeyVersion,
 		arg.Last4,
 		arg.CreatedBy,
+		arg.PriceInPerMtok,
+		arg.PriceOutPerMtok,
 	)
 	var i OrgAiKey
 	err := row.Scan(
@@ -869,32 +1099,37 @@ func (q *Queries) UpsertOrgAIKey(ctx context.Context, arg UpsertOrgAIKeyParams) 
 		&i.CreatedBy,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PriceInPerMtok,
+		&i.PriceOutPerMtok,
 	)
 	return i, err
 }
 
 const upsertProfessorAIKey = `-- name: UpsertProfessorAIKey :one
-INSERT INTO professor_ai_keys (id, owner_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+INSERT INTO professor_ai_keys (id, owner_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, price_in_per_mtok, price_out_per_mtok)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 ON CONFLICT (owner_id, provider) DO UPDATE
 SET label = EXCLUDED.label, base_url = EXCLUDED.base_url, model = EXCLUDED.model,
+    price_in_per_mtok = EXCLUDED.price_in_per_mtok, price_out_per_mtok = EXCLUDED.price_out_per_mtok,
     ciphertext = EXCLUDED.ciphertext, nonce = EXCLUDED.nonce, key_version = EXCLUDED.key_version,
     last4 = EXCLUDED.last4, updated_at = now()
 WHERE professor_ai_keys.id = EXCLUDED.id
-RETURNING id, owner_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_at, updated_at
+RETURNING id, owner_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_at, updated_at, price_in_per_mtok, price_out_per_mtok
 `
 
 type UpsertProfessorAIKeyParams struct {
-	ID         uuid.UUID
-	OwnerID    uuid.UUID
-	Provider   string
-	Label      string
-	BaseUrl    *string
-	Model      string
-	Ciphertext []byte
-	Nonce      []byte
-	KeyVersion int32
-	Last4      string
+	ID              uuid.UUID
+	OwnerID         uuid.UUID
+	Provider        string
+	Label           string
+	BaseUrl         *string
+	Model           string
+	Ciphertext      []byte
+	Nonce           []byte
+	KeyVersion      int32
+	Last4           string
+	PriceInPerMtok  pgtype.Numeric
+	PriceOutPerMtok pgtype.Numeric
 }
 
 // The id is chosen by the caller (it is part of the ciphertext's additional
@@ -911,6 +1146,8 @@ func (q *Queries) UpsertProfessorAIKey(ctx context.Context, arg UpsertProfessorA
 		arg.Nonce,
 		arg.KeyVersion,
 		arg.Last4,
+		arg.PriceInPerMtok,
+		arg.PriceOutPerMtok,
 	)
 	var i ProfessorAiKey
 	err := row.Scan(
@@ -926,6 +1163,8 @@ func (q *Queries) UpsertProfessorAIKey(ctx context.Context, arg UpsertProfessorA
 		&i.Last4,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PriceInPerMtok,
+		&i.PriceOutPerMtok,
 	)
 	return i, err
 }

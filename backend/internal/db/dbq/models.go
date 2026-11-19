@@ -785,20 +785,29 @@ type Org struct {
 	CreatedAt         time.Time
 }
 
+type OrgAiBudget struct {
+	OrgID         uuid.UUID
+	MonthlyTokens int64
+	UpdatedBy     *uuid.UUID
+	UpdatedAt     time.Time
+}
+
 type OrgAiKey struct {
-	ID         uuid.UUID
-	OrgID      uuid.UUID
-	Provider   string
-	Label      string
-	BaseUrl    *string
-	Model      string
-	Ciphertext []byte
-	Nonce      []byte
-	KeyVersion int32
-	Last4      string
-	CreatedBy  *uuid.UUID
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	ID              uuid.UUID
+	OrgID           uuid.UUID
+	Provider        string
+	Label           string
+	BaseUrl         *string
+	Model           string
+	Ciphertext      []byte
+	Nonce           []byte
+	KeyVersion      int32
+	Last4           string
+	CreatedBy       *uuid.UUID
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	PriceInPerMtok  pgtype.Numeric
+	PriceOutPerMtok pgtype.Numeric
 }
 
 type OrgMembership struct {
@@ -832,18 +841,20 @@ type PasswordReset struct {
 }
 
 type ProfessorAiKey struct {
-	ID         uuid.UUID
-	OwnerID    uuid.UUID
-	Provider   string
-	Label      string
-	BaseUrl    *string
-	Model      string
-	Ciphertext []byte
-	Nonce      []byte
-	KeyVersion int32
-	Last4      string
-	CreatedAt  time.Time
-	UpdatedAt  time.Time
+	ID              uuid.UUID
+	OwnerID         uuid.UUID
+	Provider        string
+	Label           string
+	BaseUrl         *string
+	Model           string
+	Ciphertext      []byte
+	Nonce           []byte
+	KeyVersion      int32
+	Last4           string
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	PriceInPerMtok  pgtype.Numeric
+	PriceOutPerMtok pgtype.Numeric
 }
 
 type Question struct {
