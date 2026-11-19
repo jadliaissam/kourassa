@@ -4,8 +4,9 @@
 
 -- What a suggestion on an assignment reads: the assignment (its statement,
 -- points, rubric), the active student's latest submission (none: rev null),
--- the student's identity for the pseudonymizer (never sent), the class's AI
--- language and whether the class (or its org) is archived or its owner no longer an
+-- the student's identity for the pseudonymizer (never sent; a deleted
+-- student's "former" member, on a disabled account, is not one: no row, M9-T08a),
+-- the class's AI language and whether the class (or its org) is archived or its owner no longer an
 -- active member of the org.
 -- name: SuggestAssignmentTarget :one
 SELECT a.title, s.body_md, a.max_points::float8 AS max_points, s.rubric,
@@ -18,15 +19,15 @@ JOIN assessments a ON a.id = s.assessment_id AND a.org_id = s.org_id
 JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
 JOIN orgs o ON o.id = c.org_id
 JOIN class_members m ON m.id = @member_id AND m.class_id = s.class_id AND m.org_id = s.org_id AND m.status = 'active'
-JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id AND acc.status <> 'disabled'
 LEFT JOIN student_profiles p ON p.account_id = acc.id AND p.org_id = m.org_id
 LEFT JOIN assignment_submissions x ON x.assessment_id = s.assessment_id AND x.member_id = m.id AND x.org_id = s.org_id
 WHERE s.assessment_id = @assessment_id AND s.class_id = @class_id AND s.org_id = @org_id AND c.owner_id = @owner_id;
 
 -- What a suggestion on an attempt's answer reads: the attempt's state, the
 -- question as the attempt froze it and its points there, the answer, the
--- active student's identity (never sent), the class's AI language and
--- state. The question's rubric is the bank's (QuestionRubricForGrade).
+-- active student's identity (never sent; not a "former" member's, as above),
+-- the class's AI language and state. The question's rubric is the bank's (QuestionRubricForGrade).
 -- name: SuggestAnswerTarget :one
 SELECT t.state, t.member_id, aq.points::float8 AS points, aq.snapshot, ans.answer,
        acc.display_name, acc.email, p.institutional_id, p.institutional_email,
@@ -38,7 +39,7 @@ JOIN classes c ON c.id = a.class_id AND c.org_id = a.org_id
 JOIN orgs o ON o.id = c.org_id
 JOIN attempt_questions aq ON aq.attempt_id = t.id AND aq.org_id = t.org_id AND aq.question_id = @question_id
 JOIN class_members m ON m.id = t.member_id AND m.org_id = t.org_id AND m.status = 'active'
-JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id
+JOIN accounts acc ON acc.id = m.account_id AND acc.org_id = m.org_id AND acc.status <> 'disabled'
 LEFT JOIN student_profiles p ON p.account_id = acc.id AND p.org_id = m.org_id
 LEFT JOIN attempt_answers ans ON ans.attempt_id = t.id AND ans.question_id = aq.question_id AND ans.org_id = t.org_id
 WHERE t.id = @attempt_id AND t.assessment_id = @quiz_id AND a.class_id = @class_id AND t.org_id = @org_id AND c.owner_id = @owner_id;

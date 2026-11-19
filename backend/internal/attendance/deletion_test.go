@@ -297,7 +297,7 @@ func TestStudentDeletion(t *testing.T) {
 		  gen_random_uuid() FROM attempt_questions q WHERE q.attempt_id = $1`, qd.attempt, class); err != nil {
 		t.Fatal(err)
 	}
-	seedQuizData(t, f, class, badrID, "Fès", "Rattrapage oral")
+	qb := seedQuizData(t, f, class, badrID, "Fès", "Rattrapage oral")
 	// A lab answer (M4-T02b): its text stays with the "former" member, the
 	// file Amina sent goes.
 	labFile := uuid.New()
@@ -336,6 +336,15 @@ func TestStudentDeletion(t *testing.T) {
 			t.Fatalf("%v\n%s", err, q)
 		}
 	}
+	// AI grading suggestions (M9-T08a, decision 12): on her assignment and on
+	// her quiz answer (their comments, one per criterion too, are about her
+	// work): the deletion takes them though her membership stays; Badr's stay.
+	// The scan below covers their text.
+	herReqs := []uuid.UUID{
+		f.assignmentSuggestion(t, class, aminaID, "PII-AI-COMMENT-ASG"),
+		f.answerSuggestion(t, class, aminaID, qd.attempt, "PII-AI-COMMENT-ANS"),
+	}
+	badrReq := f.answerSuggestion(t, class, badrID, qb.attempt, "BADR-AI-COMMENT")
 	// Labs reopened (M4-T06) for Amina (kept with the "former" member, like
 	// her attendance) and for her pending request in another class (it goes
 	// with the request, by the cascade).
@@ -353,7 +362,7 @@ func TestStudentDeletion(t *testing.T) {
 	// table (the audit log's actor and target ids aside: IDs and numbers
 	// only by design). It returns how many columns hold m.
 	markers := []string{email, "Amina-PII", "+212600000777", "PIIX12345", "amina.pii@uni.test", "pii-photo.webp",
-		"PII-JUSTIF", "PII-CORR", "PII-MARK", "PII-NOTE", "PII-LEGACY", "PII-UA", "DEVICE-ONE-PII-OVERRIDE", "PII-OVERRIDE", "pii-lab.png", "PII-FEEDBACK", "PII-GRADE", "PII-RUBRIC-ANSWER", "PII-ASG-COMMENT", "PII-RUBRIC-ASG", "PII-PENDING-FB", "pii-devoir.pdf", "PII-CHAT", "pii-chat.png", "PII-REPORT", acct.String()}
+		"PII-JUSTIF", "PII-CORR", "PII-MARK", "PII-NOTE", "PII-LEGACY", "PII-UA", "DEVICE-ONE-PII-OVERRIDE", "PII-OVERRIDE", "pii-lab.png", "PII-FEEDBACK", "PII-GRADE", "PII-RUBRIC-ANSWER", "PII-ASG-COMMENT", "PII-RUBRIC-ASG", "PII-PENDING-FB", "pii-devoir.pdf", "PII-CHAT", "pii-chat.png", "PII-REPORT", "PII-AI-COMMENT", acct.String()}
 	rows, err := f.owner.Query(ctx, `SELECT table_name, column_name FROM information_schema.columns c
 		JOIN information_schema.tables t USING (table_schema, table_name)
 		WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE'
@@ -563,6 +572,15 @@ func TestStudentDeletion(t *testing.T) {
 		   WHERE m.client_id = 'her-1' AND m.sender_id IS NULL AND m.body = '' AND m.file_id IS NULL AND m.deleted_at IS NOT NULL AND r.reason = 'Hors sujet')`, acct).Scan(&herReports, &badrReports); err != nil ||
 		herReports != 0 || badrReports != 1 {
 		t.Errorf("chat reports after the deletion: hers %d, Badr's on her tombstone %d, %v", herReports, badrReports, err)
+	}
+	// Her suggestions are gone with their text; the requests stay (ids,
+	// tokens), as does Badr's suggestion.
+	var herSugs, badrSugs, reqs int
+	if err := f.owner.QueryRow(ctx, `SELECT (SELECT count(*) FROM ai_suggestions WHERE member_id = $1 OR request_id = ANY ($2)),
+		  (SELECT count(*) FROM ai_suggestions WHERE member_id = $3 AND request_id = $4 AND comment = 'BADR-AI-COMMENT'),
+		  (SELECT count(*) FROM ai_requests WHERE id = ANY ($5))`, aminaID, herReqs, badrID, badrReq, append(append([]uuid.UUID{}, herReqs...), badrReq)).Scan(&herSugs, &badrSugs, &reqs); err != nil ||
+		herSugs != 0 || badrSugs != 1 || reqs != 3 {
+		t.Errorf("AI suggestions after the deletion: hers %d, Badr's %d, requests %d, %v", herSugs, badrSugs, reqs, err)
 	}
 	var prefs int
 	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM notification_prefs WHERE account_id = $1`, acct).Scan(&prefs); err != nil || prefs != 0 {
