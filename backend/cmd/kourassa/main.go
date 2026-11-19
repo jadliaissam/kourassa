@@ -301,7 +301,7 @@ func run(ctx context.Context) error {
 	quizAttempts := attempts.New(pool)
 	quizSvc := quizzes.New(pool)
 	grd := grading.New(pool).WithBaseURL(cfg.PublicBaseURL)
-	cls := classes.New(pool).WithBaseURL(cfg.PublicBaseURL)
+	cls := classes.New(pool).WithBaseURL(cfg.PublicBaseURL).WithAI(ring != nil)
 	ntf := notify.New(pool)
 	// The notifications' emails link back to the site (M7-T01d1).
 	notify.SetBaseURL(cfg.PublicBaseURL)

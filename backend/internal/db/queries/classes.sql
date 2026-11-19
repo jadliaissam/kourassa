@@ -41,6 +41,12 @@ UPDATE classes SET email_announcements = @email_announcements, email_grades = @e
 WHERE id = @id AND org_id = @org_id AND owner_id = @owner_id
 RETURNING *;
 
+-- The class's AI settings (M9-T07).
+-- name: SetClassAI :one
+UPDATE classes SET ai_language = @ai_language, ai_notice_enabled = @ai_notice_enabled, updated_at = now()
+WHERE id = @id AND org_id = @org_id AND owner_id = @owner_id
+RETURNING *;
+
 -- name: SetClassJoinCode :one
 UPDATE classes SET join_code = @join_code, updated_at = now()
 WHERE id = @id AND org_id = @org_id AND owner_id = @owner_id

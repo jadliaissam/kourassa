@@ -44,6 +44,9 @@ type Service struct {
 	pool *pgxpool.Pool
 	// baseURL (PUBLIC_BASE_URL) builds the links in the join emails.
 	baseURL string
+	// aiOn: AI is set up on the server (AI_KEYRING); without it the students
+	// see no AI notice, whatever the class's switch (M9-T07).
+	aiOn bool
 }
 
 // New returns a Service on pool, the request pool.
@@ -51,6 +54,10 @@ func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
 
 // WithBaseURL sets the site's address for the links in emails.
 func (s *Service) WithBaseURL(u string) *Service { s.baseURL = u; return s }
+
+// WithAI tells whether AI is set up on the server (AI_KEYRING), so that the
+// students' AI notice shows only where the assistant can run (M9-T07).
+func (s *Service) WithAI(on bool) *Service { s.aiOn = on; return s }
 
 // Routes registers the professor's class routes and the join flow's.
 func (s *Service) Routes(reg *authz.Registry) {
@@ -71,6 +78,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/classes/{id}/members/{memberId}/remove", authz.Professor, s.run(authz.Update, s.removeMember))
 	// The emails to the students (M7-T01d4).
 	reg.Handle("PUT /app/classes/{id}/email-settings", authz.Professor, s.run(authz.Update, s.setEmail))
+	// The AI comment language and the students' AI notice (M9-T07, ai.go).
+	reg.Handle("PUT /app/classes/{id}/ai-settings", authz.Professor, s.run(authz.Update, s.setAI))
 	s.joinRoutes(reg)
 	s.detailRoutes(reg)
 }
@@ -112,6 +121,11 @@ type View struct {
 	// ChatDMEnabled: the DMs' switch (M8-T02a); set by PUT
 	// /app/classes/{id}/chat-settings only (internal/chat).
 	ChatDMEnabled bool `json:"chat_dm_enabled"`
+	// AILanguage: the AI's grading comments' language, fr|ar|en (M9-T07);
+	// AINoticeEnabled: the students see the AI notice. Set by PUT
+	// /app/classes/{id}/ai-settings only.
+	AILanguage      string `json:"ai_language"`
+	AINoticeEnabled bool   `json:"ai_notice_enabled"`
 }
 
 func settingsOf(c dbq.Class) Settings {
@@ -120,7 +134,7 @@ func settingsOf(c dbq.Class) Settings {
 }
 
 func view(c dbq.Class, course, semester string) View {
-	return View{c.ID, settingsOf(c), course, semester, c.JoinCode, c.ArchivedAt, c.PurgeAt, c.CreatedAt, c.UpdatedAt, emailOf(c), c.AbsenceLimit, c.ChatClassEnabled, c.ChatDmEnabled}
+	return View{c.ID, settingsOf(c), course, semester, c.JoinCode, c.ArchivedAt, c.PurgeAt, c.CreatedAt, c.UpdatedAt, emailOf(c), c.AbsenceLimit, c.ChatClassEnabled, c.ChatDmEnabled, c.AiLanguage, c.AiNoticeEnabled}
 }
 
 // Defaults are the settings a new class starts with (ROADMAP 2.6).

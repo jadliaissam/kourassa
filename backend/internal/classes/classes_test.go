@@ -47,7 +47,7 @@ func newFixtureWith(t *testing.T, owner, api *pgxpool.Pool, svc *auth.Service) f
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, svc)
 	reg.Handle("POST /app/me/active-org", authz.Professor, svc.HandleSwitchOrg)
-	classes.New(api).Routes(reg)
+	classes.New(api).WithAI(true).Routes(reg)
 	courses.New(api).Routes(reg)
 	academic.New(api).Routes(reg)
 	w := authztest.NewWorld(t, svc, owner)

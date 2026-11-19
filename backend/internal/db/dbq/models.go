@@ -393,6 +393,8 @@ type Class struct {
 	ChatClassEnabled        bool
 	ChatDmEnabled           bool
 	AiOrgKeyEnabled         bool
+	AiLanguage              string
+	AiNoticeEnabled         bool
 }
 
 type ClassGroup struct {
