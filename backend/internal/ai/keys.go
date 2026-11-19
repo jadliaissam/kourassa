@@ -52,7 +52,20 @@ var modelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/@-]*$`)
 type Service struct {
 	pool *pgxpool.Pool
 	ring *keyring.Keyring
+	// client is the netguard client every provider call goes through
+	// (WithClient); nil fails each call with ai_provider_error.
+	client *http.Client
 }
+
+// WithClient sets the outbound client (a netguard client built with the
+// server's AI_ALLOW_INSECURE_LOCAL) and returns s.
+func (s *Service) WithClient(c *http.Client) *Service {
+	s.client = c
+	return s
+}
+
+// Enabled reports whether AI is set up (AI_KEYRING).
+func (s *Service) Enabled() bool { return s.ring != nil }
 
 // New returns a Service; ring may be nil (AI off).
 func New(pool *pgxpool.Pool, ring *keyring.Keyring) *Service {
@@ -67,6 +80,9 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/ai/keys", authz.Professor, s.own(authz.Read, s.listOwn))
 	reg.Handle("PUT /app/ai/keys/{provider}", authz.Professor, s.own(authz.Update, s.putOwn))
 	reg.Handle("DELETE /app/ai/keys/{provider}", authz.Professor, s.own(authz.Delete, s.deleteOwn))
+	// The request pipeline (M9-T02b, requests.go).
+	reg.Handle("POST /app/ai/keys/{provider}/test", authz.Professor, s.ownTx(authz.Create, s.testKey))
+	reg.Handle("GET /app/ai/requests/{id}", authz.Professor, s.own(authz.Read, s.getRequest))
 
 	const org = "/app/admin/orgs/{orgId}/ai"
 	reg.Handle("GET "+org+"/keys", authz.Platform, s.admin(authz.Read, s.listOrg))
@@ -105,7 +121,7 @@ type parsedKey struct {
 	baseURL *string
 }
 
-func provider(r *http.Request) (string, error) {
+func pathProvider(r *http.Request) (string, error) {
 	p := r.PathValue("provider")
 	for _, x := range Providers {
 		if p == x {
@@ -218,6 +234,17 @@ type ownHandler func(w http.ResponseWriter, r *http.Request, a auth.Actor, q *db
 // impersonating admin sees no key, not even its label (M9 decision 11):
 // authz refuses the writes, the reads answer 404.
 func (s *Service) own(act authz.Action, h ownHandler) httpx.HandlerFunc {
+	return s.ownTx(act, func(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+		return h(w, r, a, dbq.New(tx))
+	})
+}
+
+// ownTxHandler is an ownHandler given the transaction itself (a handler
+// that enqueues a job in it).
+type ownTxHandler func(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error
+
+// ownTx is own with the transaction passed through.
+func (s *Service) ownTx(act authz.Action, h ownTxHandler) httpx.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		a, _ := auth.ActorFrom(r.Context())
 		if err := authz.Authorize(a, authz.Resource{Category: authz.OwnedData, OwnerID: a.AccountID}, act); err != nil {
@@ -232,7 +259,7 @@ func (s *Service) own(act authz.Action, h ownHandler) httpx.HandlerFunc {
 		}
 		scope := a.Scope()
 		scope.ReadOnly = !act.IsWrite()
-		return db.InTx(r.Context(), s.pool, scope, func(tx pgx.Tx) error { return h(w, r, a, dbq.New(tx)) })
+		return db.InTx(r.Context(), s.pool, scope, func(tx pgx.Tx) error { return h(w, r, a, tx) })
 	}
 }
 
@@ -255,7 +282,7 @@ func (s *Service) listOwn(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 
 func (s *Service) putOwn(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	ctx := r.Context()
-	prov, err := provider(r)
+	prov, err := pathProvider(r)
 	if err != nil {
 		return err
 	}
@@ -306,7 +333,7 @@ func (s *Service) putOwn(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 }
 
 func (s *Service) deleteOwn(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
-	prov, err := provider(r)
+	prov, err := pathProvider(r)
 	if err != nil {
 		return err
 	}
@@ -383,7 +410,7 @@ func (s *Service) listOrg(w http.ResponseWriter, x adminReq) error {
 
 func (s *Service) putOrg(w http.ResponseWriter, x adminReq) error {
 	ctx := x.r.Context()
-	prov, err := provider(x.r)
+	prov, err := pathProvider(x.r)
 	if err != nil {
 		return err
 	}
@@ -434,7 +461,7 @@ func (s *Service) putOrg(w http.ResponseWriter, x adminReq) error {
 }
 
 func (s *Service) deleteOrg(w http.ResponseWriter, x adminReq) error {
-	prov, err := provider(x.r)
+	prov, err := pathProvider(x.r)
 	if err != nil {
 		return err
 	}

@@ -65,6 +65,27 @@ type Account struct {
 	PrefsSavedAt        *time.Time
 }
 
+type AiRequest struct {
+	ID           uuid.UUID
+	OwnerID      uuid.UUID
+	KeyOrgID     *uuid.UUID
+	ClassID      *uuid.UUID
+	CourseID     *uuid.UUID
+	Kind         string
+	KeySource    string
+	KeyID        uuid.UUID
+	Provider     string
+	Model        string
+	Status       string
+	ErrorCode    *string
+	ProviderCode *string
+	TokensIn     int32
+	TokensOut    int32
+	CreatedAt    time.Time
+	StartedAt    *time.Time
+	FinishedAt   *time.Time
+}
+
 type Announcement struct {
 	ID          uuid.UUID
 	OrgID       uuid.UUID
