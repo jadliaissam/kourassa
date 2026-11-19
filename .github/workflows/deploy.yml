@@ -1,12 +1,14 @@
 # Production deploy to CapRover.
 #
-# - Called by ci.yml on every push to main once `ci-ok` is green: builds BOTH
-#   images for the commit (regardless of ci.yml path filters), pushes them to
-#   GHCR as :<sha> and :main, deploys them.
+# Never builds. It deploys the images GHCR already holds for a sha
+# (kourassa-{api,web}:<sha>), which ci.yml's `ops` job pushed only after
+# smoke-testing them.
+# - Called by ci.yml on every push to main once `ci-ok` is green: deploys the
+#   pushed commit's images (built in that run, or in the commit's PR run when
+#   the tests were skipped).
 # - Run by hand (Actions -> deploy -> Run workflow, or
-#   `gh workflow run deploy.yml -f sha=<full sha>`) to redeploy images that
-#   already exist in GHCR without rebuilding: this is the rollback path
-#   (docs/ops/rollback.md).
+#   `gh workflow run deploy.yml -f sha=<full sha>`) to redeploy an earlier
+#   sha: this is the rollback path (docs/ops/rollback.md).
 #
 # CapRover pulls the private GHCR images itself (ghcr.io is registered on the
 # server). Repository settings used:
@@ -35,15 +37,14 @@ jobs:
     if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     permissions:
       contents: read
-      packages: write
+      packages: read
     # Never two deploys at once (a merge and a manual rollback included).
     concurrency:
       group: deploy-production
       cancel-in-progress: false
     env:
-      # Empty for the ci.yml call: deploy the pushed commit and build it.
+      # Empty for the ci.yml call: deploy the pushed commit.
       SHA: ${{ inputs.sha || github.sha }}
-      BUILD: ${{ !inputs.sha }}
       BASE_URL: ${{ vars.PUBLIC_BASE_URL }}
       CAPROVER_URL: ${{ secrets.CAPROVER_URL }}
       API_TOKEN: ${{ secrets.CAPROVER_APP_TOKEN_API }}
@@ -68,6 +69,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           ref: ${{ env.SHA }}
+          fetch-depth: 0
+
+      # GHCR also holds images of PR commits (pushed once their smoke test
+      # passed, even when their unit tests failed). Only a commit that landed
+      # on main passed the whole CI, so only those are deployable.
+      - name: check the sha is a main commit
+        run: |
+          git rev-list --first-parent origin/main | grep -qx "$SHA" ||
+            { echo "::error::$SHA is not a commit on main's first-parent history; only commits that landed on main are deployed"; exit 1; }
 
       - name: record the currently deployed shas
         id: prev
@@ -88,50 +98,13 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: docker/setup-buildx-action@v3
-        if: env.BUILD == 'true'
-
-      - name: build and push the API image
-        if: env.BUILD == 'true'
-        uses: docker/build-push-action@v6
-        with:
-          context: backend
-          platforms: linux/amd64
-          push: true
-          build-args: REVISION=${{ env.SHA }}
-          tags: |
-            ${{ steps.ref.outputs.api }}:${{ env.SHA }}
-            ${{ steps.ref.outputs.api }}:main
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ env.SHA }}
-          cache-from: type=gha,scope=kourassa-api
-          cache-to: type=gha,mode=max,scope=kourassa-api
-
-      - name: build and push the web image
-        if: env.BUILD == 'true'
-        uses: docker/build-push-action@v6
-        with:
-          context: web
-          platforms: linux/amd64
-          push: true
-          build-args: REVISION=${{ env.SHA }}
-          tags: |
-            ${{ steps.ref.outputs.web }}:${{ env.SHA }}
-            ${{ steps.ref.outputs.web }}:main
-          labels: |
-            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
-            org.opencontainers.image.revision=${{ env.SHA }}
-          cache-from: type=gha,scope=kourassa-web
-          cache-to: type=gha,mode=max,scope=kourassa-web
-
       - name: check both images exist
         env:
           API_IMAGE: ${{ steps.ref.outputs.api }}:${{ env.SHA }}
           WEB_IMAGE: ${{ steps.ref.outputs.web }}:${{ env.SHA }}
         run: |
           for img in "$API_IMAGE" "$WEB_IMAGE"; do
-            docker manifest inspect "$img" >/dev/null || { echo "::error::$img not found in GHCR"; exit 1; }
+            docker manifest inspect "$img" >/dev/null || { echo "::error::$img not found in GHCR (ci.yml's ops job pushes it once its smoke test passed)"; exit 1; }
           done
 
       - uses: actions/setup-node@v4
@@ -189,7 +162,7 @@ jobs:
         run: |
           {
             echo "### Deployed \`$SHA\`"
-            echo "- ${{ env.BUILD == 'true' && 'built and pushed both images' || 'redeployed existing images (no build)' }}"
+            echo "- deployed the images GHCR holds for this sha (no build)"
             echo "- previous: api \`$PREV_API\`, web \`$PREV_WEB\`"
             echo "- roll back: \`gh workflow run deploy.yml -f sha=<previous full sha>\` (docs/ops/rollback.md)"
           } >> "$GITHUB_STEP_SUMMARY"

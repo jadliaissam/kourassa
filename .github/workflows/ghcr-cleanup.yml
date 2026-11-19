@@ -1,0 +1,55 @@
+# Weekly cleanup of GHCR images pushed for PR commits that never reached main
+# (H3). The rules are in scripts/ghcr-cleanup.sh: only versions older than 14
+# days whose every tag is a commit sha that is neither on main's first-parent
+# history nor an open PR's head. Every main commit's images are kept (the
+# rollback path).
+#
+# Deleting needs a token allowed to delete the package versions. Either:
+#   - give this repository the Admin role on both packages (GitHub ->
+#     Packages -> kourassa-api / kourassa-web -> Package settings -> Manage
+#     Actions access), and the job's own token is enough; or
+#   - set secrets.GHCR_CLEANUP_TOKEN to a classic token with read:packages and
+#     delete:packages (used only for the package calls; open PRs are listed
+#     with the job's own token).
+# Manual runs are dry runs unless `delete` is ticked.
+name: ghcr-cleanup
+
+on:
+  schedule:
+    - cron: "15 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      delete:
+        description: Delete (unticked = dry run, only lists)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ghcr-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: delete images of unmerged PR commits
+        env:
+          GH_TOKEN: ${{ secrets.GHCR_CLEANUP_TOKEN || github.token }}
+          PR_TOKEN: ${{ github.token }}
+          MODE: ${{ (github.event_name == 'schedule' || inputs.delete) && '--delete' || '' }}
+        run: |
+          # shellcheck disable=SC2086 # empty MODE means a dry run
+          scripts/ghcr-cleanup.sh "${GITHUB_REPOSITORY_OWNER,,}" $MODE | tee -a "$GITHUB_STEP_SUMMARY"

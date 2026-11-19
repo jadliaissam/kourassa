@@ -1,8 +1,19 @@
 # Main CI workflow. backend.yml and web.yml are reusable workflows called here
 # when their paths changed, so a PR that touches one side still gets a result
-# for every check. Branch protection on main requires `ci-ok`. On a push to
-# main, a green `ci-ok` runs deploy.yml; e2e.yml runs after this workflow
-# succeeds on main.
+# for every check. Branch protection on main requires `ci-ok`.
+#
+# Build once, ship what was tested (H3):
+# - Every job checks out the commit that will land: the PR's head commit
+#   (PRs land on main by fast-forward, so that sha becomes main), or the
+#   pushed commit on main.
+# - `ops` builds each image once, smoke-tests it, and only then pushes it to
+#   GHCR as kourassa-{api,web}:<sha>.
+# - On a push to main, `tested` looks for a green PR run of this exact commit
+#   and its two images in GHCR. If both are there, the tests are skipped and
+#   the deploy ships those images. Otherwise (a merge commit, a PR from a
+#   fork, a direct push) everything runs as on a PR first.
+# - `deploy` (deploy.yml) never builds: it deploys the existing :<sha>.
+# e2e.yml runs after this workflow succeeds on main.
 name: ci
 
 on:
@@ -19,7 +30,51 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # Push to main only: was this exact commit already tested green as a PR
+  # head, with its images in GHCR? Every other event answers no.
+  tested:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      packages: read
+    outputs:
+      reuse: ${{ steps.check.outputs.reuse }}
+    steps:
+      - name: look for a green PR run of this commit and its images
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.sha }}
+        run: |
+          reuse=false
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=pull_request&status=success" --jq '.total_count')
+            echo "green PR runs of $SHA: $runs"
+            if [ "$runs" -gt 0 ]; then
+              echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin >/dev/null
+              owner="${GITHUB_REPOSITORY_OWNER,,}"
+              reuse=true
+              for app in api web; do
+                img="ghcr.io/$owner/kourassa-$app:$SHA"
+                if docker manifest inspect "$img" >/dev/null 2>&1; then
+                  echo "found $img"
+                else
+                  echo "missing $img: testing and building again"
+                  reuse=false
+                fi
+              done
+            fi
+          fi
+          echo "reuse=$reuse" | tee -a "$GITHUB_OUTPUT"
+          if [ "$reuse" = true ]; then
+            echo "Tests skipped: \`$SHA\` passed CI as a PR head; its images are deployed as they are." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
   changes:
+    needs: tested
+    if: needs.tested.outputs.reuse != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -30,6 +85,8 @@ jobs:
       web: ${{ steps.filter.outputs.web }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
       - uses: dorny/paths-filter@v3
         id: filter
         with:
@@ -55,16 +112,29 @@ jobs:
     if: needs.changes.outputs.web == 'true' || github.event_name == 'workflow_dispatch'
     uses: ./.github/workflows/web.yml
 
-  # Always runs (cheap enough, and it covers workflows, scripts and both
-  # Dockerfiles whatever changed): lints workflows and shell scripts, builds
-  # both production images and runs them with Postgres 17 the way CapRover
-  # does, then scripts/smoke.sh through nginx (scripts/stack-smoke.sh). This
-  # proves startup migrations, the API HEALTHCHECK and the proxy on every PR.
+  # Always runs unless `tested` found this commit already tested (cheap
+  # enough, and it covers workflows, scripts and both Dockerfiles whatever
+  # changed): lints workflows and shell scripts, builds both production
+  # images once and runs them with Postgres 17 the way CapRover does, then
+  # scripts/smoke.sh through nginx (scripts/stack-smoke.sh). This proves
+  # startup migrations, the API HEALTHCHECK and the proxy. Only images that
+  # passed are pushed to GHCR, and those exact images are what deploy ships.
   ops:
+    needs: tested
+    if: needs.tested.outputs.reuse != 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    env:
+      SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+      # A PR from a fork gets a read-only token: it is tested, not pushed.
+      PUSH: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.SHA }}
 
       # The image bundles shellcheck, so run: blocks are checked too.
       - name: actionlint
@@ -73,35 +143,76 @@ jobs:
       - name: shellcheck
         run: shellcheck scripts/*.sh
 
+      - name: image names
+        id: ref
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          {
+            echo "api=ghcr.io/$owner/kourassa-api:$SHA"
+            echo "web=ghcr.io/$owner/kourassa-web:$SHA"
+          } >> "$GITHUB_OUTPUT"
+
       - uses: docker/setup-buildx-action@v3
 
-      # Reads the layer cache the deploy job writes on main; never pushes.
+      # Loaded into the local Docker engine (no push yet). The layer cache is
+      # written on every build: a PR reads main's cache and its own.
       - name: build the API image
         uses: docker/build-push-action@v6
         with:
           context: backend
+          platforms: linux/amd64
           load: true
-          build-args: REVISION=${{ github.sha }}
-          tags: kourassa-api:ci
+          build-args: REVISION=${{ env.SHA }}
+          tags: ${{ steps.ref.outputs.api }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ env.SHA }}
           cache-from: type=gha,scope=kourassa-api
+          cache-to: type=gha,mode=max,scope=kourassa-api
 
       - name: build the web image
         uses: docker/build-push-action@v6
         with:
           context: web
+          platforms: linux/amd64
           load: true
-          build-args: REVISION=${{ github.sha }}
-          tags: kourassa-web:ci
+          build-args: REVISION=${{ env.SHA }}
+          tags: ${{ steps.ref.outputs.web }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ env.SHA }}
           cache-from: type=gha,scope=kourassa-web
+          cache-to: type=gha,mode=max,scope=kourassa-web
 
       - name: run api + web + postgres, smoke test
-        run: scripts/stack-smoke.sh kourassa-api:ci kourassa-web:ci "$GITHUB_SHA"
+        env:
+          API_IMAGE: ${{ steps.ref.outputs.api }}
+          WEB_IMAGE: ${{ steps.ref.outputs.web }}
+        run: scripts/stack-smoke.sh "$API_IMAGE" "$WEB_IMAGE" "$SHA"
+
+      - uses: docker/login-action@v3
+        if: env.PUSH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # The images that just passed, pushed as they are (no rebuild).
+      - name: push both images to GHCR
+        if: env.PUSH == 'true'
+        env:
+          API_IMAGE: ${{ steps.ref.outputs.api }}
+          WEB_IMAGE: ${{ steps.ref.outputs.web }}
+        run: |
+          docker push "$API_IMAGE"
+          docker push "$WEB_IMAGE"
+          echo "Pushed \`$API_IMAGE\` and \`$WEB_IMAGE\` (smoke-tested)." >> "$GITHUB_STEP_SUMMARY"
 
   # Single required status check: green when every needed job succeeded or
   # was skipped because its paths did not change.
   ci-ok:
     if: always()
-    needs: [changes, backend, web, ops]
+    needs: [tested, changes, backend, web, ops]
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
@@ -116,7 +227,8 @@ jobs:
           fi
 
   # Push to main only, after a green ci-ok (a red CI blocks the deploy).
-  # Builds and deploys both images on every merge, whatever paths changed.
+  # Deploys both images of this commit (pushed by `ops` in this run or in the
+  # commit's PR run) on every merge, whatever paths changed. No build.
   deploy:
     needs: ci-ok
     # !cancelled() avoids the implicit success(), which would skip the deploy
@@ -124,6 +236,6 @@ jobs:
     if: ${{ !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.ci-ok.result == 'success' }}
     permissions:
       contents: read
-      packages: write
+      packages: read
     uses: ./.github/workflows/deploy.yml
     secrets: inherit
