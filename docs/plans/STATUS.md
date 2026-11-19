@@ -232,8 +232,22 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M8-T06 ★ | Release `v1.5` | done 2026-11-20 (T06a, T06b; deployed); tag waits for the owner's checks (`docs/releases/v1.5.md`) |
 | M8-T06a | Data rights for M8 (chat export, deletion, purge) | done 2026-11-19 (local, rule 11) |
 | M8-T06b | Journey, load check, Lighthouse, release note, deploy | done 2026-11-20 (merged locally; deploy below) |
+## M9 — AI assist, BYOK (`v1.6`; plan `docs/plans/M9.md`, written 2026-11-19 under the owner's delegation)
+| ID | Task | Status |
+|---|---|---|
+| M9-T01 | Key storage | split into T01a, T01b, T01c (rule 2) |
+| M9-T01a | Keys: server (keyring, `ai_keys`, routes, org-key class switch, rekey) | doing |
+| M9-T01c | Stop reading the old session cookie | todo |
+| M9-T01b | Keys: the screens | todo |
+| M9-T02 | OpenAI-compatible adapter + SSRF guard + request pipeline | todo |
+| M9-T03 | Anthropic and Gemini adapters | todo |
+| M9-T06 | Caps + usage | todo |
+| M9-T07 | Class AI language + student notice | todo |
+| M9-T04 | Question generation (T04a server, T04b screens) | todo |
+| M9-T05 | Grading suggestions (T05a server, T05b screens) | todo |
+| M9-T08 ★ | Release `v1.6` (T08a data rights, T08b journey + note) | todo |
 ## M4–M13 (post-pilot)
-M9–M13 not started (M4, M5, M7, M8 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
+M10–M13 not started (M4, M5, M7, M8, M9 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
 
 **Plan revision 2026-11-13 (owner, Round 106):** kept: M4 (T05–T09), M5, M7 (T01, T02, T05–T08), M8, M9, M10, M11, M12, M13. Dropped: M6 (teaching assistants, all tasks), M7-T03 (PWA), M7-T04 (web push), M3-T18 (Apogee export). Numbers kept. M0-T15 / M1-T04b stay blocked (G4, G8); M0-T22 stays deferred (G5).
 
@@ -243,7 +257,7 @@ M9–M13 not started (M4, M5, M7, M8 above). Coarse task lists in ROADMAP.md sec
 | M6 Teaching assistants | dropped |
 | M7 Notifications, calendar, alerts (`v1.4`) | done 2026-11-16, deployed 2026-11-17 (plan `docs/plans/M7.md`; T03, T04 dropped); tag `v1.4` set 2026-11-17 |
 | M8 Class chat (`v1.5`) | done 2026-11-20, deployed (plan `docs/plans/M8.md`); tag `v1.5` waits for the owner's production checks |
-| M9 AI assist, BYOK (`v1.6`) | todo (T01–T08) |
+| M9 AI assist, BYOK (`v1.6`) | doing (plan `docs/plans/M9.md`, 2026-11-19) |
 | M10 Assessment depth + sharing (`v1.7`) | todo (T01–T08) |
 | M11 Engagement + early warning (`v1.8`) | todo (T01–T04) |
 | M12 Projects / internships (`v2.0`) | todo (T01–T07) |
