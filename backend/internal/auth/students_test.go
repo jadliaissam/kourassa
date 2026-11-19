@@ -91,7 +91,7 @@ func (f studentFixture) verifyMail(t *testing.T, to string) (code, token string,
 
 func sessionCookie(rec *httptest.ResponseRecorder) *http.Cookie {
 	for _, c := range rec.Result().Cookies() {
-		if c.Name == "kourassa_session" && c.Value != "" {
+		if c.Name == auth.LegacyCookieName && c.Value != "" {
 			return c
 		}
 	}

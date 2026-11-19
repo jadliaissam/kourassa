@@ -37,6 +37,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/profiles"
 	"github.com/jadliaissam/kourassa/backend/internal/quizzes"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
+	"github.com/jadliaissam/kourassa/backend/internal/reports"
 	"github.com/jadliaissam/kourassa/backend/internal/roster"
 	"github.com/jadliaissam/kourassa/backend/internal/rubrics"
 )
@@ -70,6 +71,7 @@ type Services struct {
 	Profiles      *profiles.Service
 	DataRights    *datarights.Service
 	Contact       *contact.Service
+	Reports       *reports.Service
 	Materials     *materials.Service
 	// Grading serves a class's grade categories and grading rules (M3-T04).
 	Grading *grading.Service
@@ -159,6 +161,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Contact != nil {
 		svc.Contact.Routes(reg)
+	}
+	if svc.Reports != nil {
+		svc.Reports.Routes(reg)
 	}
 	if svc.Materials != nil {
 		svc.Materials.Routes(reg)

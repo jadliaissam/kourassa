@@ -22,8 +22,22 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 )
 
-// CookieName is the session cookie.
-const CookieName = "kourassa_session"
+// CookieName is the session cookie (M8-T09): the __Host- prefix makes the
+// browser accept it only with Secure, Path=/ and no Domain, so a sibling
+// subdomain or a network attacker cannot plant or overwrite it
+// (security/security §1.3). Used when COOKIE_SECURE is on (production).
+const CookieName = "__Host-kourassa_session"
+
+// LegacyCookieName is the session cookie's name before M8-T09, and the name
+// over plain http (COOKIE_SECURE=false: local dev, e2e), where a browser
+// refuses a __Host- cookie. Spec: docs/specs/auth.md ("Session cookie").
+const LegacyCookieName = "kourassa_session"
+
+// legacyCookieRollout: with COOKIE_SECURE on, a session still under the old
+// name is read for one release, then re-issued under CookieName and the old
+// cookie expired, so the rename signs nobody out. Turned off (the old name
+// then read over plain http only) in the release after v1.5.
+const legacyCookieRollout = true
 
 // touchInterval is how often a session in use is extended: the sliding expiry
 // writes at most once per interval, however many requests arrive.

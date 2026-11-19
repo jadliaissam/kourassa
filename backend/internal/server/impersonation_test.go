@@ -391,3 +391,39 @@ func TestImpersonationSessionBounds(t *testing.T) {
 		t.Errorf("impersonation survived sign-out of other devices: %d", rec.Code)
 	}
 }
+
+// The session cookie rename (M8-T09): an admin still signed in under the old
+// cookie name starts an impersonation (the new name carries it, the old
+// cookie is expired) and stopping it restores the admin's own session under
+// the new name.
+func TestImpersonationAcrossTheCookieRename(t *testing.T) {
+	f := newImpFixture(t)
+	w := f.world
+	legacy := &http.Cookie{Name: auth.LegacyCookieName, Value: w.AdminC.Value}
+	if rec := f.req("POST", "/app/auth/reauth", `{"password":"`+adminPassword+`"}`, legacy); rec.Code != http.StatusNoContent {
+		t.Fatalf("reauth with the old cookie: %d %s", rec.Code, rec.Body)
+	}
+	rec := f.req("POST", "/app/admin/impersonations", f.startBody(w.A.Professor.ID, w.A.Org.ID, "Ticket 43: cookie rename"), legacy)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("start with the old cookie: %d %s", rec.Code, rec.Body)
+	}
+	imp, parked, old := setCookie(rec, auth.CookieName), setCookie(rec, auth.AdminCookieName), setCookie(rec, auth.LegacyCookieName)
+	if imp == nil || imp.Value == "" || imp.Value == w.AdminC.Value || parked == nil || parked.Value != w.AdminC.Value || old == nil || old.MaxAge >= 0 {
+		t.Fatalf("start cookies: imp %+v parked %+v old %+v", imp, parked, old)
+	}
+	impC := &http.Cookie{Name: auth.CookieName, Value: imp.Value}
+	if rec := f.req("GET", "/app/me", "", impC); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), w.A.Professor.ID.String()) {
+		t.Fatalf("me during the impersonation: %d %s", rec.Code, rec.Body)
+	}
+	rec = f.req("POST", "/app/auth/impersonation/stop", "", impC, &http.Cookie{Name: auth.AdminCookieName, Value: parked.Value})
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), w.Admin.ID.String()) {
+		t.Fatalf("stop: %d %s", rec.Code, rec.Body)
+	}
+	if c := setCookie(rec, auth.CookieName); c == nil || c.Value != w.AdminC.Value || c.MaxAge <= 0 || !c.Secure || c.Path != "/" {
+		t.Errorf("admin session not restored under %s: %+v", auth.CookieName, c)
+	}
+	// The stop answer is not a sign-out: nothing is cleared in the browser.
+	if got := rec.Header().Get("Clear-Site-Data"); got != "" {
+		t.Errorf("stop sent Clear-Site-Data %q", got)
+	}
+}
