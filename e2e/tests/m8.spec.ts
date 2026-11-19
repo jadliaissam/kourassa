@@ -45,6 +45,50 @@ async function send(p: Page, side: Side, text: string) {
   await expect(input).toHaveValue('')
 }
 
+/** Watches the page's sockets; the result tells whether its latest one has been subscribed. */
+async function watchSocket(p: Page): Promise<() => boolean> {
+  const live: { ws: WebSocketRoute; subscribed: boolean }[] = []
+  await p.routeWebSocket(/\/app\/ws\?v=1$/, (ws) => {
+    const conn = { ws, subscribed: false }
+    live.push(conn)
+    ws.connectToServer().onMessage((msg) => {
+      if (typeof msg === 'string' && msg.includes('"type":"subscribed"')) conn.subscribed = true
+      ws.send(msg)
+    })
+  })
+  return () => live.length > 0 && live.at(-1)!.subscribed
+}
+
+/** The rows of a CSV (RFC 4180: quoted fields, doubled quotes, commas and line breaks inside quotes). */
+function parseCSV(text: string): string[][] {
+  const rows: string[][] = []
+  let row: string[] = []
+  let field = ''
+  let quoted = false
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i]!
+    if (quoted) {
+      if (c === '"' && text[i + 1] === '"') {
+        field += '"'
+        i++
+      } else if (c === '"') quoted = false
+      else field += c
+    } else if (c === '"') quoted = true
+    else if (c === ',') {
+      row.push(field)
+      field = ''
+    } else if (c === '\n' || c === '\r') {
+      if (c === '\r' && text[i + 1] === '\n') i++
+      row.push(field)
+      rows.push(row)
+      row = []
+      field = ''
+    } else field += c
+  }
+  if (field !== '' || row.length > 0) rows.push([...row, field])
+  return rows
+}
+
 interface Setup {
   prof: Page
   orgId: string
@@ -88,6 +132,11 @@ test('the class channel live, a private conversation, a photo and a PDF; another
   const youssef = await joinAs(browser, cls.join_code, 'Youssef Alami', `m8-y-${unique()}@e2e.test`)
   const karim = await joinAs(browser, other.join_code, 'Karim Idrissi', `m8-k-${unique()}@e2e.test`)
 
+  // Karim's own class has its channel on: his page holds a live conversation while the exchange below happens.
+  expect((await prof.request.put(`/app/classes/${other.id}/chat-settings`, { data: { class_enabled: true } })).status()).toBe(200)
+  await karim.goto(`/home/classes/${other.id}`)
+  await expect(karim.getByTestId('student-chat-conversation-empty')).toBeVisible()
+
   // Off by default; the professor turns both switches on and the students' pages show them live.
   for (const s of [amina, youssef]) {
     await s.goto(`/home/classes/${cls.id}`)
@@ -117,9 +166,10 @@ test('the class channel live, a private conversation, a photo and a PDF; another
   // A student of another class sees nothing, on the page or through the API.
   const channels = async (p: Page) => ((await (await p.request.get(`/app/classes/${cls.id}/chat`)).json()) as { chat: { channels: { id: string; kind: string }[] } }).chat.channels
   const classChannel = (await channels(prof)).find((c) => c.kind === 'class')!.id
-  await karim.goto(`/home/classes/${other.id}`)
-  await expect(karim.getByTestId('student-announcements')).toBeVisible()
-  await expect(karim.getByTestId('student-chat')).toHaveCount(0)
+  // A positive event first: his own message shows in his class's conversation; by then none of L3's has reached it.
+  await send(karim, 'student-chat', 'Bonjour la M1')
+  await expect(bodies(karim, 'student-chat')).toHaveText(['Bonjour la M1'])
+  for (const text of ['Bonjour, le TP de chimie est pour quand ?', 'Mardi en salle B12.', 'Merci Madame']) await expect(karim.getByText(text)).toHaveCount(0)
   expect((await karim.request.get(`/app/chat/channels/${classChannel}/messages`)).status()).toBe(404)
   expect((await karim.request.get(`/app/classes/${cls.id}/chat`)).status()).toBe(404)
 
@@ -134,6 +184,8 @@ test('the class channel live, a private conversation, a photo and a PDF; another
   const dmId = (await channels(amina)).find((c) => c.kind === 'dm')!.id
   await youssef.reload()
   await expect(youssef.getByTestId('student-dm-open')).toBeVisible()
+  // His page has loaded its conversations (the class channel's three messages) before the absence is checked.
+  await expect(bodies(youssef, 'student-chat')).toHaveText(['Bonjour, le TP de chimie est pour quand ?', 'Mardi en salle B12.', 'Merci Madame'])
   await expect(youssef.getByText('Madame je serai absente mardi.')).toHaveCount(0)
   expect((await channels(youssef)).map((c) => c.id)).not.toContain(dmId)
   expect((await youssef.request.get(`/app/chat/channels/${dmId}/messages`)).status()).toBe(404)
@@ -179,21 +231,15 @@ test('unread in two tabs, typing, delete, a report from the bell, mute, chat off
     await expect(s.getByTestId('student-chat-conversation-empty')).toBeVisible()
   }
 
-  // The professor's two tabs on the class's overview, each socket watched until subscribed.
+  // The professor's two tabs on the class's overview, each tab's socket proven subscribed (as chat-unread.spec).
   const classUrl = `/workspace/${orgId}/classes/${cls.id}`
-  let subscribed = 0
-  await prof.context().routeWebSocket(/\/app\/ws\?v=1$/, (ws: WebSocketRoute) => {
-    ws.connectToServer().onMessage((msg) => {
-      if (typeof msg === 'string' && msg.includes('"type":"subscribed"')) subscribed++
-      ws.send(msg)
-    })
-  })
-  await prof.goto(classUrl)
-  await expect(prof.getByTestId('class-tabs-tab-discussion')).toBeVisible()
   const prof2 = await prof.context().newPage()
-  await prof2.goto(classUrl)
-  await expect(prof2.getByTestId('class-tabs-tab-discussion')).toBeVisible()
-  await expect.poll(() => subscribed).toBeGreaterThanOrEqual(2)
+  const subscribed = await Promise.all([prof, prof2].map(watchSocket))
+  for (const p of [prof, prof2]) {
+    await p.goto(classUrl)
+    await expect(p.getByTestId('class-tabs-tab-discussion')).toBeVisible()
+  }
+  for (const s of subscribed) await expect.poll(s).toBe(true)
 
   // Youssef writes twice: both tabs count 2 on the Discussion tab and in the navigation.
   await send(youssef, 'student-chat', 'Message hors sujet à supprimer')
@@ -269,9 +315,9 @@ test('unread in two tabs, typing, delete, a report from the bell, mute, chat off
   const res = await youssef.request.get('/app/me/export')
   expect(res.status()).toBe(200)
   const zip = unzip(await res.body())
-  const csv = zip.get('chat_messages.csv')!.replace(/^﻿/, '').trim().split(/\r?\n/)
-  expect(csv[0]).toBe('class,channel,sent_at,body,file,deleted_at,deleted_by')
-  const rows = csv.slice(1).map((l) => l.split(','))
+  const csv = parseCSV(zip.get('chat_messages.csv')!.replace(/^\uFEFF/, ''))
+  expect(csv[0]).toEqual(['class', 'channel', 'sent_at', 'body', 'file', 'deleted_at', 'deleted_by'])
+  const rows = csv.slice(1)
   expect(rows.map((r) => [r[0], r[1], r[3], r[6]])).toEqual([
     ['L2 Chimie', 'class', '', 'professor'],
     ['L2 Chimie', 'class', 'Propos à signaler', ''],
