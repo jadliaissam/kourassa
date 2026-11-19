@@ -210,8 +210,29 @@ describe('index.css', () => {
     expect(css).toMatch(/dialog::backdrop \{[^}]*overflow: hidden;[^}]*overscroll-behavior: contain;/)
   })
 
-  test('dark mode is class based and motion is reduced on request', () => {
+  test('dark mode is class based', () => {
     expect(css).toContain('@custom-variant dark (&:where(.dark, .dark *));')
-    expect(css).toContain('prefers-reduced-motion: reduce')
+  })
+
+  // ui-behaviors/motion (M8-T08): reduced motion is handled per use, by the
+  // motion-reduce: pairs that motion.test.ts checks, never by a global reset.
+  test('no global reduced-motion reset', () => {
+    expect(css).not.toMatch(/prefers-reduced-motion/)
+    expect(css).not.toMatch(/animation-duration:\s*0\.01ms/)
+  })
+
+  // visual-design/visually-stable-font-fallbacks (M8-T08).
+  test('each web font is followed by its metric-matched fallback', () => {
+    expect(css).toMatch(/html \{[^}]*font-size-adjust: from-font;/)
+    expect(css).toContain('--font-sans: "Poppins", "Poppins Fallback", "Kourassa Arabic", "Kourassa Arabic Fallback",')
+    for (const family of ['Poppins Fallback', 'Kourassa Arabic Fallback']) {
+      const faces = [...css.matchAll(/@font-face \{([^}]*)\}/g)].map((m) => m[1]!).filter((f) => f.includes(`font-family: "${family}"`))
+      expect(faces, family).toHaveLength(2)
+      for (const face of faces) {
+        for (const d of ['src: local(', 'size-adjust:', 'ascent-override:', 'descent-override:', 'line-gap-override:', 'unicode-range:']) {
+          expect(face, `${family} ${d}`).toContain(d)
+        }
+      }
+    }
   })
 })

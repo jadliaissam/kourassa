@@ -26,7 +26,7 @@ export function Textarea({ testId, label, hint, error, className, rows = 4, 'ari
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy}
         className={cn(
-          'w-full resize-y rounded-lg border bg-surface px-3 py-2 text-sm text-fg shadow-xs transition-[border-color,box-shadow] duration-150 ease-out focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none placeholder:text-fg-muted',
+          'w-full resize-y rounded-lg border bg-surface px-3 py-2 text-sm text-fg max-sm:text-base shadow-xs transition-[border-color,box-shadow] duration-150 ease-out focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none placeholder:text-fg-muted',
           'disabled:cursor-not-allowed disabled:opacity-50',
           error ? 'border-danger' : 'border-border-strong hover:border-fg-muted/40 focus-visible:border-ring',
           className,

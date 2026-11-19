@@ -38,7 +38,9 @@ export function LandingPage() {
   const [role, setRole] = useState<Role>('professor')
   const askAccess = () => {
     setRole('professor')
-    document.getElementById('contact')?.scrollIntoView?.({ behavior: 'smooth' })
+    // A smooth scroll is motion: an instant jump under reduced motion (ui-behaviors/motion).
+    const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
+    document.getElementById('contact')?.scrollIntoView?.({ behavior: reduce ? 'auto' : 'smooth' })
     document.querySelector<HTMLInputElement>('[data-testid="landing-contact-name"]')?.focus({ preventScroll: true })
   }
   return (

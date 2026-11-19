@@ -44,6 +44,60 @@
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
+/* Metric-matched fallbacks (visual-design/visually-stable-font-fallbacks):
+   local Arial resized to Poppins's and Cairo's average glyph width, with
+   their ascent, descent and line gap, so the text keeps its place when the
+   web font swaps in. Measured on the subset files in src/fonts/ (fontTools,
+   French and Arabic sample sentences); the overrides are divided by the
+   size-adjust, as size-adjust scales them too. Each face keeps its family's
+   unicode-range, so Arabic never falls into the Poppins fallback. The bold
+   faces serve weights 600-700 (500 falls back to the regular one, as with
+   the web fonts). Where Arial is missing (Android, Linux) the faces are
+   skipped and the stack goes on. */
+@font-face {
+  font-family: "Poppins Fallback";
+  font-weight: 400;
+  src: local("Arial"), local("ArialMT");
+  size-adjust: 112.11%;
+  ascent-override: 93.66%;
+  descent-override: 31.22%;
+  line-gap-override: 8.92%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Poppins Fallback";
+  font-weight: 700;
+  src: local("Arial Bold"), local("Arial-BoldMT");
+  size-adjust: 106.71%;
+  ascent-override: 98.4%;
+  descent-override: 32.8%;
+  line-gap-override: 9.37%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* Same range as ARABIC_RANGE in src/i18n/arabic-font.ts. */
+@font-face {
+  font-family: "Kourassa Arabic Fallback";
+  font-weight: 400;
+  src: local("Arial"), local("ArialMT");
+  size-adjust: 123.63%;
+  ascent-override: 105.39%;
+  descent-override: 46.18%;
+  line-gap-override: 0%;
+  unicode-range: U+0600-06FF, U+200B-200F, U+202A-202E, U+2066-2069, U+25CC;
+}
+@font-face {
+  font-family: "Kourassa Arabic Fallback";
+  font-weight: 700;
+  src: local("Arial Bold"), local("Arial-BoldMT");
+  size-adjust: 133.05%;
+  ascent-override: 97.94%;
+  descent-override: 42.92%;
+  line-gap-override: 0%;
+  unicode-range: U+0600-06FF, U+200B-200F, U+202A-202E, U+2066-2069, U+25CC;
+}
+
 /* Dark mode is class-based: public/theme-init.js (before first paint) and
    src/theme.ts toggle `.dark` on <html>. */
 @custom-variant dark (&:where(.dark, .dark *));
@@ -112,8 +166,9 @@
 
   /* Poppins has no Arabic glyphs, so Arabic text falls through to "Kourassa
      Arabic" (registered at runtime in Arabic only: src/i18n/arabic-font.ts),
-     then to the system's Arabic font. */
-  --font-sans: "Poppins", "Kourassa Arabic", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+     then to the system's Arabic font. Each web font is followed by its
+     metric-matched fallback (the @font-face rules above). */
+  --font-sans: "Poppins", "Poppins Fallback", "Kourassa Arabic", "Kourassa Arabic Fallback", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
   /* Motion. Animations are Tailwind only (ROADMAP §2.7): keyframes and
@@ -320,6 +375,8 @@
     --dir-sign: 1;
     font-family: var(--font-sans);
     font-feature-settings: "cv11", "ss01";
+    /* A fallback font is scaled to the web font's x-height. */
+    font-size-adjust: from-font;
     background-color: var(--canvas);
     color: var(--fg);
     -webkit-text-size-adjust: 100%;
@@ -328,6 +385,12 @@
   }
   html[dir="rtl"] {
     --dir-sign: -1;
+  }
+  /* x-height is a Latin measure: matching Arabic to Poppins's would make it
+     about 10% larger than Cairo is drawn. Its fallback is matched by its own
+     @font-face instead. */
+  :lang(ar) {
+    font-size-adjust: none;
   }
   body {
     min-height: 100dvh;
@@ -350,16 +413,5 @@
     background-color: var(--scrim);
     overflow: hidden;
     overscroll-behavior: contain;
-  }
-}
-
-/* Snappy animations that honor the user's motion preference. */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  ::before,
-  ::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
   }
 }

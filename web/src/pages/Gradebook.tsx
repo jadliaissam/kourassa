@@ -820,7 +820,7 @@ function GridCell({
             e.currentTarget.setSelectionRange(n > 1 ? 0 : n, n)
           }}
           className={cn(
-            'absolute inset-0.5 w-[calc(100%-0.25rem)] rounded-md border bg-surface px-1.5 text-end text-sm tabular-nums outline-hidden',
+            'absolute inset-0.5 w-[calc(100%-0.25rem)] rounded-md border bg-surface px-1.5 text-end text-sm tabular-nums outline-hidden max-sm:text-base',
             editing.invalid ? 'border-danger ring-2 ring-danger/30' : 'border-ring ring-2 ring-ring/30',
           )}
         />

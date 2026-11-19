@@ -1007,7 +1007,7 @@ function GradeCell({ memberId, name, grade }: { memberId: string; name: string; 
       onKeyDown={onKeyDown}
       onBlur={() => void commit()}
       className={cn(
-        'h-8 w-16 rounded-md border border-border-strong bg-surface px-2 text-end text-sm tabular-nums',
+        'min-h-8 w-16 rounded-md border border-border-strong bg-surface px-2 text-end text-sm tabular-nums max-sm:text-base',
         invalid && 'border-danger ring-1 ring-danger',
         saving && 'opacity-60',
         cell.status === 'missing' && draft === null && 'placeholder:text-danger-fg',

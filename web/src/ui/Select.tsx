@@ -43,7 +43,7 @@ export function Select({
         aria-invalid={error ? true : undefined}
         aria-describedby={describedBy}
         className={cn(
-          'h-10 w-full rounded-lg border bg-surface px-3 text-sm text-fg shadow-xs transition-[border-color,box-shadow] duration-150 ease-out focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none',
+          'min-h-10 w-full rounded-lg border bg-surface px-3 py-1.5 text-sm text-fg shadow-xs max-sm:min-h-12 max-sm:text-base transition-[border-color,box-shadow] duration-150 ease-out focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none',
           'disabled:cursor-not-allowed disabled:opacity-50',
           // An invalid field stays red on hover and focus.
           error ? 'border-danger' : 'border-border-strong hover:border-fg-muted/40 focus-visible:border-ring',

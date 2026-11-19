@@ -887,7 +887,7 @@ function Composer({
           }}
           onKeyDown={onKeyDown}
           className={cn(
-            'max-h-40 min-h-11 w-full resize-none rounded-lg border bg-surface px-3 py-2 text-sm text-fg shadow-xs transition-[border-color,box-shadow] duration-150 ease-out field-sizing-content placeholder:text-fg-muted focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none',
+            'max-h-40 min-h-11 w-full resize-none rounded-lg border bg-surface px-3 py-2 text-sm text-fg shadow-xs transition-[border-color,box-shadow] duration-150 ease-out field-sizing-content max-sm:text-base placeholder:text-fg-muted focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none',
             over ? 'border-danger' : 'border-border-strong focus-visible:border-ring',
           )}
         />

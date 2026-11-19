@@ -466,7 +466,7 @@ function Questions({ classId, courseId, quiz, editable, onDirty }: { classId: st
                   disabled={!editable}
                   aria-invalid={!pointsOk(points[i] ?? null) || undefined}
                   onChange={(e) => setItems((list) => list.map((x, k) => (k === i ? { ...x, points: e.target.value } : x)))}
-                  className="h-9 w-20 rounded-lg border border-border-strong bg-surface px-2 text-end text-sm tabular-nums aria-invalid:border-danger disabled:opacity-60"
+                  className="min-h-9 w-20 rounded-lg border border-border-strong bg-surface px-2 text-end text-sm tabular-nums max-sm:min-h-12 max-sm:text-base aria-invalid:border-danger disabled:opacity-60"
                 />
                 {editable && (
                   <div data-testid={`${id}-actions`} className="flex items-center">

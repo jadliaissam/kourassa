@@ -672,7 +672,7 @@ function GradePanel(p: GradePanelProps) {
                 leave()
               }
             }}
-            className="h-10 w-full rounded-lg border border-border-strong bg-surface px-3 text-end text-sm tabular-nums focus-visible:border-ring focus-visible:outline-hidden disabled:opacity-50 aria-[invalid=true]:border-danger"
+            className="min-h-10 w-full rounded-lg border border-border-strong bg-surface px-3 text-end text-sm tabular-nums max-sm:min-h-12 max-sm:text-base focus-visible:border-ring focus-visible:outline-hidden disabled:opacity-50 aria-[invalid=true]:border-danger"
           />
           {p.checked && e.pointsInvalid && (
             <p id="grader-points-error" data-testid="grader-points-error" role="alert" className="mt-1 text-sm text-danger-fg">
@@ -781,7 +781,7 @@ function RubricScorer(p: GradePanelProps & { e: Evaluation; locked: boolean; lea
                         p.leave()
                       }
                     }}
-                    className="h-8 w-full rounded-lg border border-border-strong bg-surface px-2 text-end text-sm tabular-nums focus-visible:border-ring focus-visible:outline-hidden disabled:opacity-50 aria-[invalid=true]:border-danger"
+                    className="min-h-8 w-full rounded-lg border border-border-strong bg-surface px-2 text-end text-sm tabular-nums max-sm:min-h-12 max-sm:text-base focus-visible:border-ring focus-visible:outline-hidden disabled:opacity-50 aria-[invalid=true]:border-danger"
                   />
                   {bad && (
                     <span data-testid={`${id}-override-error`} role="alert" className="text-xs text-danger-fg">
