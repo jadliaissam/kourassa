@@ -6,9 +6,12 @@ an image from GHCR tagged with the full git sha of the commit it was built from:
 - `ghcr.io/jadliaissam/kourassa-api:<sha>`
 - `ghcr.io/jadliaissam/kourassa-web:<sha>`
 
-Rolling back means redeploying the images of an earlier sha. Nothing is
-rebuilt. Migrations are expand/contract (Roadmap 2.9), so an older API still
-works on the newer schema.
+Images are built once, by CI's `ops` job, and pushed only after they passed
+the stack smoke test; deploys never build (README, Deploy). Rolling back means
+redeploying the images of an earlier sha. Nothing is rebuilt. Only commits on
+`main`'s first-parent history are deployable (PR images are refused).
+Migrations are expand/contract (Roadmap 2.9), so an older API still works on
+the newer schema.
 
 ## What is live now
 
@@ -25,7 +28,9 @@ The shell page at `/` shows both shas.
   commands in its log and job summary (Actions -> ci -> the failed run ->
   `deploy / deploy`).
 - Each successful deploy's job summary lists the sha it replaced.
-- Every commit on `main` after the deploy pipeline landed has images:
+- Every commit on `main` after the deploy pipeline landed has images, and
+  `ghcr-cleanup.yml` never deletes them (it only prunes images of PR commits
+  that never reached `main`):
   `git log --first-parent --format='%H %cs %s' origin/main`.
 - The GHCR package pages list every pushed tag: GitHub -> jadliaissam ->
   Packages -> `kourassa-api` / `kourassa-web`, or
@@ -33,9 +38,9 @@ The shell page at `/` shows both shas.
 
 ## Option 1: redeploy through GitHub Actions (preferred)
 
-Runs the same deploy job as a merge, without the build: it checks that both
-images exist, deploys api then web, waits until both shas are live and runs
-`scripts/smoke.sh`.
+Runs the same deploy job as a merge (which never builds either): it checks
+that the sha is on `main` and both images exist, deploys api then web, waits
+until both shas are live and runs `scripts/smoke.sh`.
 
 ```sh
 gh workflow run deploy.yml --repo jadliaissam/kourassa --ref main -f sha=<full 40-char sha>

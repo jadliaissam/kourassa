@@ -33,7 +33,11 @@ jobs:
       run:
         working-directory: backend
     steps:
+      # The PR's head commit, which lands on main as is (see ci.yml), not
+      # GitHub's merge preview.
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
       - uses: actions/setup-go@v5
         with:
