@@ -15,7 +15,7 @@ Code: `web/src/markdown/` — `render.ts` (Markdown to safe HTML), `Markdown.tsx
 - **Hooks:**
   - Every block (`p li h1–h6 blockquote td th`) gets `dir="auto"`, so a mixed fr/ar text sets each paragraph's direction from its first strong letter. Code blocks stay left-to-right.
   - **Links** are resolved against the app's origin (`new URL`). Another origin (including protocol-relative `//host`) or `mailto:` opens in a new tab with `rel="noopener noreferrer"`, which the hook sets: an author's `target` and `rel` are removed. The same origin or `#…` stays in the tab. Anything that is not http(s) loses its `href`.
-  - **Images:** only `/app/files/{id}` on this origin, checked after normalization: `..` and `%2e%2e` cannot climb out, and no query or fragment is allowed. Any other image is removed, so no tracking pixel and no cookie-bearing GET to another path.
+  - **Images:** only `/app/files/{id}` on this origin, checked after normalization: `..` and `%2e%2e` cannot climb out, and no query or fragment is allowed. Any other image is removed, so no tracking pixel and no cookie-bearing GET to another path. Kept images get `loading="lazy"` and `decoding="async"`, and keep `width`/`height` only as a pair of whole numbers from 1 to 10000; the source gives them as `![alt](url){width=W height=H}` (inserted by the editor after an upload, M8-T08).
   - A task-list `input` must be a disabled checkbox.
   - `class` is kept only as `hljs*` / `language-*` on `code` and `span`.
 - **Testids:** the container carries the testid and `data-user-content`. The nodes inside come from a person's text and are exempt from the testid rule (ROADMAP issue 19; the test helper skips them).
