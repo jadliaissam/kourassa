@@ -5,6 +5,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/mail"
 	"net/url"
 	"os"
@@ -112,8 +113,14 @@ type Config struct {
 	// (internal/ai/netguard) also calls plain http and loopback addresses,
 	// for tests and a local fake provider. Refused with COOKIE_SECURE=true.
 	AIAllowInsecureLocal bool
-	UploadMaxBytes       int64    // UPLOAD_MAX_BYTES: per-file size limit (1 B..1 GiB) unless the org overrides it
-	UploadTypes          []string // UPLOAD_TYPES: allowed file extensions, comma-separated, unless the org overrides them
+	// AIAnthropicBaseURL (AI_ANTHROPIC_BASE_URL) and AIGeminiBaseURL
+	// (AI_GEMINI_BASE_URL) replace the providers' fixed hosts with a local
+	// fake: an http(s) origin on a loopback host, accepted only with
+	// AI_ALLOW_INSECURE_LOCAL=true. Empty: the real APIs.
+	AIAnthropicBaseURL string
+	AIGeminiBaseURL    string
+	UploadMaxBytes     int64    // UPLOAD_MAX_BYTES: per-file size limit (1 B..1 GiB) unless the org overrides it
+	UploadTypes        []string // UPLOAD_TYPES: allowed file extensions, comma-separated, unless the org overrides them
 	// VideoProviders (VIDEO_PROVIDERS): the video hosts a course may embed
 	// (M2-T05), comma-separated among youtube, vimeo, drive; all by default.
 	// The web's CSP frame-src (VIDEO_FRAME_SRC) must list their players.
@@ -240,6 +247,8 @@ func (l *loader) config() (Config, error) {
 		// COOKIE_SECURE=true (the default) is the production signal.
 		l.fail("AI_ALLOW_INSECURE_LOCAL", errors.New("must not be true with COOKIE_SECURE=true (it is for tests and local development only)"))
 	}
+	c.AIAnthropicBaseURL = l.fakeProviderURL("AI_ANTHROPIC_BASE_URL", c.AIAllowInsecureLocal)
+	c.AIGeminiBaseURL = l.fakeProviderURL("AI_GEMINI_BASE_URL", c.AIAllowInsecureLocal)
 	// Placeholder-aware too: a CHANGE_ME region must never be signed with.
 	if r := l.secretOrPlaceholder("S3_REGION"); r != "" {
 		c.S3Region = r
@@ -507,4 +516,32 @@ func (l *loader) intRange(key string, def, lo, hi int) int {
 		return def
 	}
 	return n
+}
+
+// fakeProviderURL reads a provider host override (AI_ANTHROPIC_BASE_URL,
+// AI_GEMINI_BASE_URL): empty, or an http(s) origin on a loopback host, and
+// only with AI_ALLOW_INSECURE_LOCAL; it never points a real key elsewhere.
+func (l *loader) fakeProviderURL(key string, insecureLocal bool) string {
+	v := strings.TrimRight(strings.TrimSpace(l.str(key, "")), "/")
+	if v == "" {
+		return ""
+	}
+	if !insecureLocal {
+		l.fail(key, errors.New("is only for a local fake provider and needs AI_ALLOW_INSECURE_LOCAL=true"))
+		return ""
+	}
+	u, err := url.Parse(v)
+	host := ""
+	if err == nil {
+		host = u.Hostname()
+	}
+	loopback := host == "localhost"
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		loopback = true
+	}
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !loopback || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		l.fail(key, errors.New("must be an http(s) origin on a loopback host, e.g. http://127.0.0.1:8099"))
+		return ""
+	}
+	return v
 }

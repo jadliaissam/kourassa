@@ -215,6 +215,52 @@ func TestKeyTestFailures(t *testing.T) {
 	}
 }
 
+// M9-T03: an Anthropic and a Gemini key are tested through their own
+// adapters (their fixed hosts replaced by the fake), the key in their own
+// header, and a refusal is reported in each provider's terms.
+func TestKeyTestAnthropicAndGemini(t *testing.T) {
+	f := newFixture(t, mustRing(t, ring1))
+	w := f.w
+	fake := aifake.New()
+	origin := strings.TrimSuffix(fakeProvider(t, f, fake), "/v1")
+	f.svc.WithProviderURLs(origin, origin)
+
+	for _, c := range []struct {
+		prov, shape, header string
+		reject              aifake.Reply
+		pcode               string
+	}{
+		{"anthropic", aifake.ShapeAnthropic, "x-api-key", aifake.Reply{Status: 401, ErrorType: "authentication_error"}, "authentication_error"},
+		{"gemini", aifake.ShapeGemini, "x-goog-api-key", aifake.Reply{Status: 400, ErrorCode: "API_KEY_INVALID", ErrorType: "INVALID_ARGUMENT"}, "API_KEY_INVALID"},
+	} {
+		t.Run(c.prov, func(t *testing.T) {
+			saveKey(t, f, w.ProfA, c.prov, "")
+			fake.Push(aifake.Reply{Content: `{"ok":true}`, TokensIn: 9, TokensOut: 2})
+			id := startTest(t, f, w.ProfA, c.prov)
+			runJobs(t, f)
+			if v := getReq(t, f, w.ProfA, id); v.Status != "done" || v.ErrorCode != nil || v.Provider != c.prov || v.TokensIn != 9 || v.TokensOut != 2 {
+				t.Fatalf("done: %+v", v)
+			}
+			last, _ := fake.Last()
+			if last.Shape != c.shape || last.Header.Get(c.header) != testSecret || last.Authorization != "" || last.RawQuery != "" {
+				t.Fatalf("sent: shape %q, key in %s %v", last.Shape, c.header, last.Header.Get(c.header) == testSecret)
+			}
+
+			fake.Push(c.reject)
+			id = startTest(t, f, w.ProfA, c.prov)
+			runJobs(t, f)
+			v := getReq(t, f, w.ProfA, id)
+			if v.Status != "failed" || v.ErrorCode == nil || *v.ErrorCode != "ai_key_rejected" || v.ProviderCode == nil || *v.ProviderCode != c.pcode {
+				t.Fatalf("rejected: %+v", v)
+			}
+			rec := f.do("GET", "/app/ai/requests/"+id.String(), "", w.ProfA)
+			if strings.Contains(rec.Body.String(), testSecret) || strings.Contains(rec.Body.String(), "must not reach") {
+				t.Fatalf("leak: %s", rec.Body)
+			}
+		})
+	}
+}
+
 func TestKeyTestRefusedAddresses(t *testing.T) {
 	f := newFixture(t, mustRing(t, ring1))
 	w := f.w
@@ -234,16 +280,12 @@ func TestRequestAccess(t *testing.T) {
 	w := f.w
 	base := fakeProvider(t, f, aifake.New(aifake.Reply{Content: `{"ok":true}`}))
 
-	// No key yet: 404. A provider this server cannot call yet: 409.
+	// No key yet: 404.
 	if rec := f.do("POST", "/app/ai/keys/openai/test", "", w.ProfA); rec.Code != 404 {
 		t.Fatalf("no key: %d %s", rec.Code, rec.Body)
 	}
 	if rec := f.do("POST", "/app/ai/keys/mistral/test", "", w.ProfA); rec.Code != 404 {
 		t.Fatalf("unknown provider: %d", rec.Code)
-	}
-	saveKey(t, f, w.ProfA, "anthropic", "")
-	if rec := f.do("POST", "/app/ai/keys/anthropic/test", "", w.ProfA); rec.Code != 409 || errCode(rec) != CodeUnsupported {
-		t.Fatalf("anthropic: %d %s", rec.Code, rec.Body)
 	}
 	saveKey(t, f, w.ProfA, "openai", base)
 	id := startTest(t, f, w.ProfA, "openai")

@@ -492,3 +492,31 @@ func TestAIAllowInsecureLocal(t *testing.T) {
 		t.Fatalf("invalid: err = %v", err)
 	}
 }
+
+func TestAIFakeProviderURLs(t *testing.T) {
+	setRequired(t)
+	if c, err := Load(); err != nil || c.AIAnthropicBaseURL != "" || c.AIGeminiBaseURL != "" {
+		t.Fatalf("default: %+v, %v", c, err)
+	}
+	// Without insecure-local mode (production), any value is refused.
+	t.Setenv("AI_ANTHROPIC_BASE_URL", "http://127.0.0.1:8099")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "AI_ANTHROPIC_BASE_URL") {
+		t.Fatalf("without insecure local: err = %v", err)
+	}
+	t.Setenv("COOKIE_SECURE", "false")
+	t.Setenv("AI_ALLOW_INSECURE_LOCAL", "true")
+	t.Setenv("AI_GEMINI_BASE_URL", "http://localhost:8099/")
+	c, err := Load()
+	if err != nil || c.AIAnthropicBaseURL != "http://127.0.0.1:8099" || c.AIGeminiBaseURL != "http://localhost:8099" {
+		t.Fatalf("local: %q %q %v", c.AIAnthropicBaseURL, c.AIGeminiBaseURL, err)
+	}
+	for _, bad := range []string{
+		"https://api.anthropic.com", "http://10.0.0.1:8099", "http://169.254.169.254", "ftp://127.0.0.1",
+		"http://127.0.0.1:8099/v1", "http://u:p@127.0.0.1", "http://127.0.0.1/?x=1", "127.0.0.1:8099",
+	} {
+		t.Setenv("AI_GEMINI_BASE_URL", bad)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "AI_GEMINI_BASE_URL") {
+			t.Fatalf("%q: err = %v", bad, err)
+		}
+	}
+}

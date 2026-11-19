@@ -243,8 +243,8 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M9-T02a | Outbound: SSRF guard, provider interface, OpenAI adapter, fake provider | done 2026-11-19 (local, rule 11) |
 | M9-T02b | Request pipeline: `ai_requests`, job, sweeper, event, key test route | done 2026-11-19 (local, rule 11) |
 | M9-T02c | "Tester la clé" in the key screen + e2e | done 2026-11-19 (local, rule 11) |
-| M9-T03 | Anthropic and Gemini adapters | next |
-| M9-T06 | Caps + usage | todo |
+| M9-T03 | Anthropic and Gemini adapters | done 2026-11-19 (local, rule 11) |
+| M9-T06 | Caps + usage | next |
 | M9-T07 | Class AI language + student notice | todo |
 | M9-T04 | Question generation (T04a server, T04b screens) | todo |
 | M9-T05 | Grading suggestions (T05a server, T05b screens) | todo |

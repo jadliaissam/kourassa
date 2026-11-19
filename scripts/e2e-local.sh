@@ -38,15 +38,18 @@ trap cleanup EXIT
 # (__Host-kourassa_session, Secure): Chromium takes a Secure cookie from
 # http://localhost (M8-T09).
 # The fake AI provider (M9-T02c) for the key test: an OpenAI-compatible key
-# with base URL $ai_url reaches it over plain http on loopback, which only
+# with base URL $ai_url, and every Anthropic and Gemini key (their hosts
+# replaced by $ai_origin, M9-T03), reach it over plain http on loopback, which only
 # AI_ALLOW_INSECURE_LOCAL allows, and the server refuses that flag with the
 # production cookie: with E2E_COOKIE_SECURE=true the AI journeys skip it.
 ai_url=""
+ai_origin=""
 insecure_ai=false
 if [ "${E2E_COOKIE_SECURE:-false}" != true ]; then
   "$work/aifake" -addr "127.0.0.1:$ai_port" >"$work/aifake.log" 2>&1 &
   pids+=($!)
-  ai_url="http://127.0.0.1:$ai_port/v1"
+  ai_origin="http://127.0.0.1:$ai_port"
+  ai_url="$ai_origin/v1"
   insecure_ai=true
   # Up before the suite (any answer: it says 404 to a GET); a taken port fails here, with its log.
   for _ in $(seq 1 20); do
@@ -62,6 +65,7 @@ PORT=$api_port REVISION=$(git -C "$root" rev-parse HEAD) LOGIN_RATE_PER_MIN=1000
   DATABASE_URL="postgres://kourassa:kourassa@localhost:5432/$db?sslmode=disable" \
   S3_ENDPOINT=http://localhost:9000 S3_BUCKET=kourassa-files S3_ACCESS_KEY_ID=kourassa-dev S3_SECRET_ACCESS_KEY=kourassa-dev-secret \
   AI_KEYRING="1:$(openssl rand -base64 32)" AI_ALLOW_INSECURE_LOCAL=$insecure_ai \
+  AI_ANTHROPIC_BASE_URL="$ai_origin" AI_GEMINI_BASE_URL="$ai_origin" \
   "$work/kourassa" >"$work/api.log" 2>&1 &
 pids+=($!)
 (cd "$root/web" && VITE_API_PROXY="http://localhost:$api_port" exec npx vite preview --port "$web_port" --strictPort >"$work/web.log" 2>&1) &
