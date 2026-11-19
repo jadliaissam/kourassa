@@ -229,7 +229,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M8-T07 | Web fixes: dialogs, focus, form errors (modern-web-guidance audit) | done 2026-11-18 (local, rule 11) |
 | M8-T08 | Web fixes: control sizing, fonts, images (modern-web-guidance audit) | done 2026-11-19 (local, rule 11) |
 | M8-T09 | Trusted Types + security headers (modern-web-guidance audit) | done 2026-11-19 (local, rule 11) |
-| M8-T06 ★ | Release `v1.5` | split into T06a, T06b (rule 2) |
+| M8-T06 ★ | Release `v1.5` | done 2026-11-20 (T06a, T06b; deployed); tag waits for the owner's checks (`docs/releases/v1.5.md`) |
 | M8-T06a | Data rights for M8 (chat export, deletion, purge) | done 2026-11-19 (local, rule 11) |
 | M8-T06b | Journey, load check, Lighthouse, release note, deploy | done 2026-11-20 (merged locally; deploy below) |
 ## M4–M13 (post-pilot)
@@ -242,7 +242,7 @@ M9–M13 not started (M4, M5, M7, M8 above). Coarse task lists in ROADMAP.md sec
 | M5 Open answers + rubrics (`v1.2`) | done, deployed 2026-11-15 (PR #107); tag `v1.2` waits for the owner's production checks |
 | M6 Teaching assistants | dropped |
 | M7 Notifications, calendar, alerts (`v1.4`) | done 2026-11-16, deployed 2026-11-17 (plan `docs/plans/M7.md`; T03, T04 dropped); tag `v1.4` set 2026-11-17 |
-| M8 Class chat (`v1.5`) | doing (plan `docs/plans/M8.md`, 2026-11-17) |
+| M8 Class chat (`v1.5`) | done 2026-11-20, deployed (plan `docs/plans/M8.md`); tag `v1.5` waits for the owner's production checks |
 | M9 AI assist, BYOK (`v1.6`) | todo (T01–T08) |
 | M10 Assessment depth + sharing (`v1.7`) | todo (T01–T08) |
 | M11 Engagement + early warning (`v1.8`) | todo (T01–T04) |
