@@ -493,3 +493,91 @@ func TestSuggestOrgKeyAndPurge(t *testing.T) {
 		t.Fatalf("after purge: %d %v", n, err)
 	}
 }
+
+// TestSuggestFormerStudent (M9-T08a, decision 12): once a student is
+// deleted (the real purge: her membership moves to a disabled "former"
+// account, her suggestions go), a suggestion still queued for her settles
+// failed ai_target_gone without calling the provider, and a new one on her
+// work is refused 404.
+func TestSuggestFormerStudent(t *testing.T) {
+	f := newFixture(t, mustRing(t, ring1))
+	w := f.w
+	fake := aifake.New(aifake.Reply{Content: `{"points":3,"comment":"x"}`, TokensIn: 10, TokensOut: 2})
+	saveKey(t, f, w.ProfA, "openai", fakeProvider(t, f, fake))
+	g := seedGrading(t, f)
+	sug := g.assignmentURL() + "/grades/" + g.member.String() + "/ai/suggest"
+
+	// Two requests queued (an assignment's, an answer's), then she is
+	// deleted before the worker runs them.
+	assignment := startSuggestion(t, f, sug, w.ProfA)
+	answer := startSuggestion(t, f, g.answerSuggest(g.essay), w.ProfA)
+	if _, err := f.owner.Exec(ctx, `UPDATE accounts SET status = 'pending_deletion', deletion_requested_at = now() - interval '8 days' WHERE id = $1`, w.StudentA.ID); err != nil {
+		t.Fatal(err)
+	}
+	var former *uuid.UUID
+	if err := f.owner.QueryRow(ctx, `SELECT app_purge_student($1)`, w.StudentA.ID).Scan(&former); err != nil || former == nil {
+		t.Fatalf("purge: %v %v", former, err)
+	}
+	var left, open int
+	if err := f.owner.QueryRow(ctx, `SELECT (SELECT count(*) FROM ai_suggestions), (SELECT count(*) FROM ai_requests WHERE status = 'queued')`).Scan(&left, &open); err != nil ||
+		left != 0 || open != 2 {
+		t.Fatalf("after the purge: %d suggestions, %d queued requests, %v", left, open, err)
+	}
+	runJobs(t, f)
+	for name, id := range map[string]uuid.UUID{"assignment": assignment, "answer": answer} {
+		if v := getReq(t, f, w.ProfA, id); v.Status != "failed" || v.ErrorCode == nil || *v.ErrorCode != CodeTargetGone || v.TokensIn != 0 || v.TokensOut != 0 {
+			t.Errorf("%s queued before the deletion: %+v", name, v)
+		}
+	}
+	if n := len(fake.Requests()); n != 0 {
+		t.Fatalf("the provider was called %d times with a deleted student's work", n)
+	}
+
+	// The member is now the "former" student's: a new suggestion on her work
+	// is refused, and nothing is created.
+	var name string
+	if err := f.owner.QueryRow(ctx, `SELECT a.display_name FROM class_members m JOIN accounts a ON a.id = m.account_id WHERE m.id = $1`, g.member).Scan(&name); err != nil || name != "Ancien étudiant #1" {
+		t.Fatalf("the member after the purge: %q %v", name, err)
+	}
+	var before int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM ai_requests`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	for name, path := range map[string]string{"assignment": sug, "answer": g.answerSuggest(g.essay)} {
+		if rec := f.do("POST", path, `{"provider":"openai"}`, w.ProfA); rec.Code != http.StatusNotFound {
+			t.Errorf("a new %s suggestion on the former student: %d %s", name, rec.Code, rec.Body)
+		}
+	}
+	var after, sugs int
+	if err := f.owner.QueryRow(ctx, `SELECT (SELECT count(*) FROM ai_requests), (SELECT count(*) FROM ai_suggestions)`).Scan(&after, &sugs); err != nil || after != before || sugs != 0 {
+		t.Errorf("requests %d -> %d, suggestions %d, %v", before, after, sugs, err)
+	}
+	if n := len(fake.Requests()); n != 0 {
+		t.Fatalf("the provider was called %d times", n)
+	}
+}
+
+// A student disabled after her suggestion was queued (by the admin, or the
+// deletion racing a start): the worker reads no target, the provider is
+// never called, and the request fails ai_target_gone.
+func TestSuggestDisabledStudentAtRunTime(t *testing.T) {
+	f := newFixture(t, mustRing(t, ring1))
+	w := f.w
+	fake := aifake.New(aifake.Reply{Content: `{"points":3,"comment":"x"}`, TokensIn: 10, TokensOut: 2})
+	saveKey(t, f, w.ProfA, "openai", fakeProvider(t, f, fake))
+	g := seedGrading(t, f)
+	assignment := startSuggestion(t, f, g.assignmentURL()+"/grades/"+g.member.String()+"/ai/suggest", w.ProfA)
+	answer := startSuggestion(t, f, g.answerSuggest(g.essay), w.ProfA)
+	if _, err := f.owner.Exec(ctx, `UPDATE accounts SET status = 'disabled' WHERE id = $1`, w.StudentA.ID); err != nil {
+		t.Fatal(err)
+	}
+	runJobs(t, f)
+	for name, id := range map[string]uuid.UUID{"assignment": assignment, "answer": answer} {
+		if v := getReq(t, f, w.ProfA, id); v.Status != "failed" || v.ErrorCode == nil || *v.ErrorCode != CodeTargetGone || v.TokensIn != 0 {
+			t.Errorf("%s queued before she was disabled: %+v", name, v)
+		}
+	}
+	if n := len(fake.Requests()); n != 0 {
+		t.Fatalf("the provider was called %d times with a disabled student's work", n)
+	}
+}

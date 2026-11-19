@@ -234,6 +234,12 @@ func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uui
 		qd.attempt, class); err != nil {
 		t.Fatal(err)
 	}
+	// AI grading suggestions (M9-T08a): on her assignment and on her quiz
+	// answer, with their requests (an org key: the request names the class).
+	// The purge's cascades take the suggestions; the requests stay, their
+	// class_id cleared (TestClassPurge).
+	f.assignmentSuggestion(t, class, aminaID, "Bon travail "+tag)
+	f.answerSuggestion(t, class, aminaID, qd.attempt, "À revoir "+tag)
 	// A lab reopened for Amina (M4-T06).
 	if _, err := f.owner.Exec(ctx, `INSERT INTO lab_extensions (lab_id, member_id, org_id, class_id, until, granted_by)
 		SELECT l.id, $3, l.org_id, l.class_id, now() + interval '1 day', gen_random_uuid() FROM labs l WHERE l.class_id = $1 AND l.org_id = $2 LIMIT 1`, class, w.A.Org.ID, aminaID); err != nil {
@@ -318,9 +324,24 @@ func TestClassPurge(t *testing.T) {
 		return out
 	}
 	before := census(class)
+	// Its AI requests: ids and tokens only; they outlive the class, unlinked.
+	var aiReqs []uuid.UUID
+	rows, err = f.owner.Query(ctx, `SELECT id FROM ai_requests WHERE class_id = $1 ORDER BY id`, class)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id uuid.UUID
+		_ = rows.Scan(&id)
+		aiReqs = append(aiReqs, id)
+	}
+	rows.Close()
+	if len(aiReqs) != 2 || before["ai_suggestions"] != 2 {
+		t.Fatalf("AI before the purge: %d requests, %d suggestions", len(aiReqs), before["ai_suggestions"])
+	}
 	for _, tb := range []string{"classes", "class_members", "attendance_sessions", "attendance_records", "absence_justifications", "participation_marks",
 		"member_notes", "roster_imports", "roster_entries", "assessments", "attempts", "attempt_questions", "attempt_answers", "grades", "grade_overrides", "grade_categories",
-		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "assignment_feedback", "assignment_extensions", "answer_grades", "notifications", "announcements", "timetable_slots", "timetable_skips", "absence_alerts", "chat_channels", "chat_messages", "chat_reports", "chat_reads", "events"} {
+		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "assignment_feedback", "assignment_extensions", "answer_grades", "notifications", "announcements", "timetable_slots", "timetable_skips", "absence_alerts", "chat_channels", "chat_messages", "chat_reports", "chat_reads", "ai_suggestions", "ai_requests", "events"} {
 		if before[tb] == 0 {
 			t.Errorf("the class holds no %s: the test proves nothing there", tb)
 		}
@@ -441,6 +462,13 @@ func TestClassPurge(t *testing.T) {
 		if n != 0 {
 			t.Errorf("after the purge, %d row(s) of the class in %s", n, tb)
 		}
+	}
+	// The suggestions went with the class; their requests stay with their ids
+	// and tokens and no class (SET NULL).
+	var aiKept, aiUnlinked int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE class_id IS NULL AND tokens_in = 700 AND tokens_out = 90 AND status = 'done')
+		FROM ai_requests WHERE id = ANY ($1)`, aiReqs).Scan(&aiKept, &aiUnlinked); err != nil || aiKept != 2 || aiUnlinked != 2 {
+		t.Errorf("AI requests after the purge: %d kept, %d unlinked, %v", aiKept, aiUnlinked, err)
 	}
 	var fileRows int
 	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM files WHERE object_key = ANY ($1)`, keys).Scan(&fileRows)
