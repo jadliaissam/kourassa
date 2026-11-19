@@ -406,8 +406,15 @@ func TestStudentDeletion(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("ask: %d %s", rec.Code, rec.Body)
 	}
-	if c := rec.Result().Cookies(); len(c) != 1 || c[0].MaxAge >= 0 {
-		t.Errorf("cookie not cleared: %v", c)
+	cleared := false
+	for _, c := range rec.Result().Cookies() {
+		if c.MaxAge >= 0 {
+			t.Errorf("a cookie set, not cleared: %v", c)
+		}
+		cleared = cleared || c.Name == auth.CookieName
+	}
+	if !cleared {
+		t.Errorf("session cookie not cleared: %v", rec.Result().Cookies())
 	}
 	if rec := f.do("GET", "/app/me/classes", "", amina); rec.Code != http.StatusUnauthorized {
 		t.Errorf("frozen: the session still works (%d)", rec.Code)

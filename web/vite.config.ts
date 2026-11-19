@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
@@ -17,9 +18,25 @@ const proxy = {
   '^/revision\\.txt(\\?|$)': backend,
 }
 
+// The Trusted Types directives of the production CSP (nginx/security.conf,
+// M8-T09), enforced on `vite preview` too: the local e2e suite runs on the
+// production build under them, so a string reaching an HTML sink fails it.
+// Not on the dev server, whose client (the error overlay) writes HTML itself.
+function trustedTypesCSP(): string {
+  const conf = readFileSync(new URL('./nginx/security.conf', import.meta.url), 'utf8')
+  const csp = /add_header Content-Security-Policy "([^"]+)"/.exec(conf)?.[1] ?? ''
+  const directives = csp
+    .split(';')
+    .map((d) => d.trim())
+    .filter((d) => d.startsWith('require-trusted-types-for ') || d.startsWith('trusted-types '))
+  if (directives.length !== 2) throw new Error('nginx/security.conf: the CSP lacks its Trusted Types directives')
+  return directives.join('; ')
+}
+
 export default defineConfig({
   plugins: [react(), tailwindcss()],
   server: { proxy },
+  preview: { headers: { 'Content-Security-Policy': trustedTypesCSP() } },
   build: {
     target: 'es2022',
     sourcemap: false,

@@ -87,6 +87,10 @@ ws_upgrade() {
   CODE=${CODE:-000}
 }
 
+# The browser report receiver (M8-T09) answers through /public/.
+CODE=$(printf '[]' | curl -sS --max-time 15 -o /dev/null -w '%{http_code}' -H 'Content-Type: application/reports+json' --data-binary @- "$BASE/public/reports") || CODE=000
+if [ "$CODE" = 204 ]; then ok "POST /public/reports reaches the API"; else fail "POST /public/reports: HTTP $CODE (want 204)"; fi
+
 # The socket reaches the API through the proxy: without a session, 401.
 ws_upgrade
 if [ "$CODE" = 401 ]; then ok "/app/ws reaches the API (401 without a session)"; else fail "/app/ws without a session: HTTP $CODE (want 401)"; fi
@@ -96,25 +100,32 @@ if [ -n "${SMOKE_LOGIN_EMAIL:-}" ] && [ -n "${SMOKE_LOGIN_PASSWORD:-}" ]; then
   CODE=$(printf '{"email":"%s","password":"%s"}' "$SMOKE_LOGIN_EMAIL" "$SMOKE_LOGIN_PASSWORD" |
     curl -sS --max-time 15 -o "$TMP/body" -D "$TMP/headers" -w '%{http_code}' \
       -H 'Content-Type: application/json' --data-binary @- "$BASE/app/auth/login") || CODE=000
-  cookie=$(tr -d '\r' < "$TMP/headers" | grep -i '^set-cookie: kourassa_session=' | head -n 1 | cut -d: -f2- | sed 's/^ *//')
+  # The session cookie (M8-T09): __Host-kourassa_session when Secure (https),
+  # kourassa_session over plain http. The expiry of the old name is skipped.
+  cookie=$(tr -d '\r' < "$TMP/headers" | grep -i -E '^set-cookie: (__Host-)?kourassa_session=[^;]' | head -n 1 | cut -d: -f2- | sed 's/^ *//')
   value=${cookie%%;*}
-  if [ "$CODE" = 200 ] && [ "${value#kourassa_session=}" != "$value" ] && [ "${value#kourassa_session=}" != "" ]; then
-    ok "POST /app/auth/login"
+  if [ "$CODE" = 200 ] && [ -n "${value#*=}" ]; then
+    ok "POST /app/auth/login (${value%%=*})"
   else
     fail "POST /app/auth/login: HTTP $CODE, cookie '${value%%=*}'"
   fi
   case $cookie in *HttpOnly*) ok "session cookie is HttpOnly" ;; *) fail "session cookie lacks HttpOnly" ;; esac
   case $cookie in *SameSite=Lax*) ok "session cookie is SameSite=Lax" ;; *) fail "session cookie lacks SameSite=Lax" ;; esac
   case $BASE in
-    https://*) case $cookie in *Secure*) ok "session cookie is Secure" ;; *) fail "session cookie lacks Secure" ;; esac ;;
+    https://*)
+      case $cookie in *Secure*) ok "session cookie is Secure" ;; *) fail "session cookie lacks Secure" ;; esac
+      case $value in __Host-kourassa_session=*) ok "session cookie is __Host-kourassa_session" ;; *) fail "session cookie is '${value%%=*}', want __Host-kourassa_session" ;; esac
+      ;;
   esac
   me() { CODE=$(curl -sS --max-time 15 -o "$TMP/body" -w '%{http_code}' -H "Cookie: $value" "$BASE/app/me") || CODE=000; }
   me
   if [ "$CODE" = 200 ] && grep -q '"kind"' "$TMP/body"; then ok "GET /app/me with the session"; else fail "GET /app/me: HTTP $CODE"; fi
   ws_upgrade "$value"
   if [ "$CODE" = 101 ]; then ok "/app/ws upgrades with the session"; else fail "/app/ws with the session: HTTP $CODE (want 101)"; fi
-  CODE=$(curl -sS --max-time 15 -o /dev/null -w '%{http_code}' -X POST -H "Cookie: $value" "$BASE/app/auth/logout") || CODE=000
+  CODE=$(curl -sS --max-time 15 -o /dev/null -D "$TMP/headers" -w '%{http_code}' -X POST -H "Cookie: $value" "$BASE/app/auth/logout") || CODE=000
   if [ "$CODE" = 204 ]; then ok "POST /app/auth/logout"; else fail "POST /app/auth/logout: HTTP $CODE"; fi
+  # M8-T09 (privacy/privacy): logout clears the site's cache and storage.
+  if [ "$(header Clear-Site-Data)" = '"cache", "storage"' ]; then ok "logout sends Clear-Site-Data"; else fail "logout Clear-Site-Data: '$(header Clear-Site-Data)'"; fi
   me
   if [ "$CODE" = 401 ]; then ok "session is dead after logout"; else fail "GET /app/me after logout: HTTP $CODE (want 401)"; fi
 fi
@@ -132,6 +143,17 @@ case " $frame_src " in
   *"https://www.youtube-nocookie.com"*) ok "CSP frame-src lists the video players only ($frame_src)" ;;
   *) fail "CSP frame-src misses the video players: '$frame_src'" ;;
 esac
+# Trusted Types (M8-T09), enforced, with the two allowed policies and the
+# report receiver.
+case $csp in
+  *"require-trusted-types-for 'script'"*"trusted-types sanitize-html dompurify;"*"report-to csp-endpoint"*) ok "CSP enforces Trusted Types (sanitize-html, dompurify)" ;;
+  *) fail "CSP Trusted Types directives missing: '$csp'" ;;
+esac
+if [ -n "$(header Content-Security-Policy-Report-Only)" ]; then fail "a Report-Only CSP is left: '$(header Content-Security-Policy-Report-Only)'"; else ok "no Report-Only CSP"; fi
+# CSP reports only: no `default` endpoint (deprecation and crash reports).
+if [ "$(header Reporting-Endpoints)" = 'csp-endpoint="/public/reports"' ]; then ok "Reporting-Endpoints"; else fail "Reporting-Endpoints: '$(header Reporting-Endpoints)'"; fi
+if [ "$(header Cross-Origin-Opener-Policy)" = same-origin-allow-popups ]; then ok "Cross-Origin-Opener-Policy"; else fail "Cross-Origin-Opener-Policy: '$(header Cross-Origin-Opener-Policy)'"; fi
+if [ "$(header Cross-Origin-Resource-Policy)" = same-origin ]; then ok "Cross-Origin-Resource-Policy"; else fail "Cross-Origin-Resource-Policy: '$(header Cross-Origin-Resource-Policy)'"; fi
 case $(header Strict-Transport-Security) in
   *max-age=*) ok "Strict-Transport-Security" ;;
   *) fail "Strict-Transport-Security missing" ;;

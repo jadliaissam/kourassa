@@ -3,6 +3,7 @@ package authz_test
 import (
 	"io/fs"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -157,6 +158,28 @@ func TestOriginCheck(t *testing.T) {
 	}
 }
 
+// AllowNullOrigin (M8-T09, the report receiver): `Origin: null` passes on
+// that route only; a foreign origin is still refused there, and a route
+// without the option still refuses null.
+func TestAllowNullOrigin(t *testing.T) {
+	mux := http.NewServeMux()
+	reg := authz.NewRegistry(mux, nil)
+	reg.Handle("POST /reports", authz.Public, ok, authz.AllowNullOrigin())
+	reg.Handle("POST /other", authz.Public, ok)
+	for _, c := range []struct {
+		path, origin string
+		want         int
+	}{{"/reports", "null", 200}, {"/reports", "https://evil.example", 403}, {"/reports", "http://example.com", 200}, {"/other", "null", 403}} {
+		r := httptest.NewRequest("POST", c.path, nil)
+		r.Header.Set("Origin", c.origin)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, r)
+		if rec.Code != c.want {
+			t.Errorf("%s Origin %q: %d, want %d", c.path, c.origin, rec.Code, c.want)
+		}
+	}
+}
+
 func TestRegisterPanics(t *testing.T) {
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, nil)
@@ -165,6 +188,7 @@ func TestRegisterPanics(t *testing.T) {
 		"no path":                    func() { reg.Handle("GET x", authz.Public, ok) },
 		"authenticated without auth": func() { reg.Handle("GET /x", authz.Self, ok) },
 		"allow-list on a read":       func() { reg.Handle("GET /x", authz.Public, ok, authz.AllowDuringImpersonation()) },
+		"null origin, not public":    func() { reg.Handle("POST /y", authz.Self, ok, authz.AllowNullOrigin()) },
 	} {
 		func() {
 			defer func() {

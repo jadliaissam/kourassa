@@ -8,7 +8,7 @@ Code: `backend/internal/auth`. Tenancy side (which role runs the queries, RLS on
 | Route | Behaviour |
 |---|---|
 | `POST /app/auth/login` `{email, password}` | `200 {"account": {...}}` and the session cookie. `401 invalid_credentials` for an unknown email, a wrong password, an account without a password and a disabled account alike. `429 rate_limited` with `Retry-After`. `400 bad_request` unless the body is one `application/json` object (max 64 KiB, no unknown fields). |
-| `POST /app/auth/logout` | `204`, the session row is deleted and the cookie cleared. Harmless without a session. Other devices keep theirs. During an impersonation it also ends the admin's parked session ([`impersonation.md`](impersonation.md)). |
+| `POST /app/auth/logout` | `204`, the session row is deleted and the cookie cleared (both names during the rename's rollout, M8-T09), with `Clear-Site-Data: "cache", "storage"` (`web-app.md`). Harmless without a session. Other devices keep theirs. During an impersonation it also ends the admin's parked session ([`impersonation.md`](impersonation.md)). |
 | `GET /app/me` | `200 {"account": {id, kind, email, display_name, locale, theme, active_org_id, impersonator_id}}`, `401 unauthenticated` without a valid session. `impersonator_id` is null outside an impersonation. `active_org_timezone` (M7-T09) is the active org's IANA zone, read whatever the org's state (archived too), null without an active org; every account answer (login, signup, the org switch, impersonation) carries it. |
 | `POST /app/auth/reauth`, `POST /app/auth/impersonation/stop` | Re-authentication and the end of an impersonation: [`impersonation.md`](impersonation.md). |
 
@@ -20,9 +20,10 @@ is `accounts` with `org_id IS NULL`); student login arrives with M1-T04.
 
 ## Sessions
 
-- The token is 256 random bits, base64url, set in the cookie `kourassa_session`
-  (`HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain`, `Secure` unless
-  `COOKIE_SECURE=false`). Only its SHA-256 is stored (`sessions.token_hash`),
+- The token is 256 random bits, base64url, set in the cookie
+  `__Host-kourassa_session` (`HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain`,
+  `Secure`), or `kourassa_session` without `Secure` when `COOKIE_SECURE=false`
+  (below). Only its SHA-256 is stored (`sessions.token_hash`),
   so a database read does not yield usable sessions.
 - **Sliding expiry:** `SESSION_TTL` (168 h) for professors and students,
   counted from the last use: a request extends the session and reissues the
@@ -41,6 +42,13 @@ is `accounts` with `org_id IS NULL`); student login arrives with M1-T04.
   picks through the org switcher (M0-T13).
 - CSRF: `SameSite=Lax` keeps the cookie off cross-site POSTs, and JSON
   endpoints reject any other content type.
+
+### Session cookie (M8-T09)
+- **Name:** `__Host-kourassa_session` (`security/security` §1.3). The prefix makes a browser accept the cookie only with `Secure`, `Path=/` and no `Domain`, so a sibling subdomain of the host (CapRover's `*.captain-3.duckdns.org`) or a network attacker cannot plant or overwrite it.
+- **Plain http:** a browser refuses a `__Host-` cookie without `Secure`, so the name follows `COOKIE_SECURE`: on (production, the default) the session is set under `__Host-kourassa_session`; off (`make dev`, `make e2e-local`, the stack smoke over http, the load tests) under `kourassa_session`, as before. Reading takes the name the cookie is set under first, then the other: `__Host-kourassa_session` then `kourassa_session` with `COOKIE_SECURE` on; `kourassa_session` then `__Host-kourassa_session` over plain http. Over http the plain `clearCookie` cannot remove a `__Host-` cookie (a dead one left on `localhost` by a run with `COOKIE_SECURE` on), so it must not shadow the live plain one; once the browser signs in again, the plain cookie wins (`TestPlainCookieWinsOverHTTP`). `auth.Service.SessionToken(r)` is the one reader (`RequireSession`, the WebSocket hub, impersonation start). Chromium takes a `Secure` cookie from `http://localhost`, so `E2E_COOKIE_SECURE=true make e2e-local` runs the suite under the production name. The load tests (`scripts/loadtest/*/main.go`) make their sessions in the database, not by a login, so they send the token under both names and work whatever `COOKIE_SECURE` is.
+- **Rollout (nobody is signed out):** for one release (`legacyCookieRollout` in `service.go`), a production request that carries only the old `kourassa_session` is still served; the answer re-issues the session under `__Host-kourassa_session` with its current expiry and expires the old cookie (`Max-Age=0`, `Path=/`). Every time the session cookie is set or cleared under the new name, the old one is expired too; a dead session under the old name is a 401 that clears both. When both arrive, the `__Host-` cookie is the session (the old name is the one a sibling subdomain could plant). Logout ends the sessions of both names. **Follow-up:** the release after v1.5 sets `legacyCookieRollout = false`: with `COOKIE_SECURE` on, the old name is then neither read nor expired; a session still under it (a device not used for the whole release) has to sign in again.
+- **Not renamed:** the admin's parked impersonation cookie `kourassa_admin_session` (`Path=/app/auth/`, which `__Host-` forbids; it lives at most the admin session's 12 h).
+- **Tests:** `auth_test.go` `TestSessionCookieIsHostPrefixed`, `TestLegacySessionCookieIsReadAndReissued` (old name read and moved, new name wins over old, a dead old cookie clears both, logout with the old name), `TestCookieSecureFlagFollowsConfig` (plain-http name), `TestPlainCookieWinsOverHTTP` (a dead `__Host-` cookie over http does not lock out), `server/impersonation_test.go` `TestImpersonationAcrossTheCookieRename` (start with the old cookie, stop restores the admin under the new name), `realtime/hub_test.go` `TestUpgrade` (the socket with the plain name).
 
 ## Student accounts (M1-T04a)
 Owner rule (Round 87): students sign up and log in with only an email and a password; linking Google (and adding a password to a Google account) comes with M1-T04b and links to the same account. Round 88: signup starts from a class's join link or code, which fixes the org (one student account per org, ROADMAP 2.4); no institution list is public.

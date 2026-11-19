@@ -366,8 +366,8 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request) error {
 	if err := authz.CheckOrigin(r); err != nil {
 		return err
 	}
-	cookie, err := r.Cookie(auth.CookieName)
-	if err != nil {
+	token, ok := h.authn.SessionToken(r)
+	if !ok {
 		return httpx.Unauthorized("unauthenticated")
 	}
 	topics, err := h.topics(r.Context(), a)
@@ -400,7 +400,7 @@ func (h *Hub) Serve(w http.ResponseWriter, r *http.Request) error {
 
 	ctx, cancel := context.WithCancel(context.WithoutCancel(r.Context()))
 	c := &conn{
-		hub: h, ws: ws, token: cookie.Value, ctx: ctx, cancel: cancel,
+		hub: h, ws: ws, token: token, ctx: ctx, cancel: cancel,
 		upgrade: upgradeInfo(r),
 		send:    make(chan []byte, h.opts.SendQueue),
 		stored:  make(chan []byte),

@@ -19,6 +19,9 @@ type Route struct {
 	// ImpersonationWrite lets a read-only impersonation session use this
 	// mutating route (logout is the only one).
 	ImpersonationWrite bool
+	// NullOrigin accepts `Origin: null` on this public route (the browser's
+	// report uploads may carry an opaque origin, M8-T09).
+	NullOrigin bool
 }
 
 // Pattern is the net/http mux pattern, "METHOD /path".
@@ -26,6 +29,11 @@ func (r Route) Pattern() string { return r.Method + " " + r.Path }
 
 // Option adjusts a route at registration.
 type Option func(*Route)
+
+// AllowNullOrigin lets a public, log-only route take `Origin: null` (the
+// browser's report uploads, M8-T09). Any other cross-site Origin is still
+// refused.
+func AllowNullOrigin() Option { return func(r *Route) { r.NullOrigin = true } }
 
 // AllowDuringImpersonation puts a mutating route on the write allow-list.
 func AllowDuringImpersonation() Option { return func(r *Route) { r.ImpersonationWrite = true } }
@@ -60,6 +68,9 @@ func (g *Registry) Handle(pattern string, access Access, h httpx.HandlerFunc, op
 	if rt.ImpersonationWrite && (!rt.Mutates || access == Public) {
 		panic(fmt.Sprintf("authz: %s: AllowDuringImpersonation only applies to authenticated mutating routes", pattern))
 	}
+	if rt.NullOrigin && access != Public {
+		panic(fmt.Sprintf("authz: %s: AllowNullOrigin only applies to public routes", pattern))
+	}
 	if access != Public && g.authn == nil {
 		panic(fmt.Sprintf("authz: %s needs authentication but the registry has none", pattern))
 	}
@@ -83,6 +94,9 @@ func (g *Registry) wrap(rt Route, h httpx.HandlerFunc) httpx.HandlerFunc {
 		return inner
 	}
 	return func(w http.ResponseWriter, r *http.Request) error {
+		if rt.NullOrigin && r.Header.Get("Origin") == "null" {
+			return inner(w, r)
+		}
 		if err := CheckOrigin(r); err != nil {
 			return err
 		}

@@ -36,11 +36,11 @@ func ActorFrom(ctx context.Context) (Actor, bool) {
 // and clears a stale cookie.
 func (s *Service) RequireSession(next httpx.HandlerFunc) httpx.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) error {
-		c, err := r.Cookie(CookieName)
-		if err != nil {
+		token, ok := s.SessionToken(r)
+		if !ok {
 			return httpx.Unauthorized("unauthenticated")
 		}
-		a, refreshed, err := s.Resolve(r.Context(), c.Value)
+		a, refreshed, err := s.Resolve(r.Context(), token)
 		if errors.Is(err, ErrNoSession) {
 			s.clearCookie(w)
 			return httpx.Unauthorized("unauthenticated")
@@ -48,8 +48,12 @@ func (s *Service) RequireSession(next httpx.HandlerFunc) httpx.HandlerFunc {
 		if err != nil {
 			return err
 		}
-		if refreshed != nil {
-			s.setCookie(w, c.Value, *refreshed)
+		switch {
+		case refreshed != nil:
+			s.setCookie(w, token, *refreshed)
+		case s.carriesLegacyCookie(r):
+			// The rename's rollout: the session moves to the new name now.
+			s.setCookie(w, token, a.ExpiresAt)
 		}
 		return next(w, r.WithContext(context.WithValue(r.Context(), actorKey{}, a)))
 	}
@@ -160,7 +164,7 @@ func (s *Service) HandleLogin(w http.ResponseWriter, r *http.Request) error {
 // an impersonation also ends the admin's own session parked beside it.
 func (s *Service) HandleLogout(w http.ResponseWriter, r *http.Request) error {
 	w.Header().Set("Cache-Control", "no-store")
-	for _, name := range []string{CookieName, AdminCookieName} {
+	for _, name := range []string{CookieName, LegacyCookieName, AdminCookieName} {
 		if c, err := r.Cookie(name); err == nil {
 			if err := s.EndSession(r.Context(), c.Value); err != nil {
 				return err
@@ -169,6 +173,11 @@ func (s *Service) HandleLogout(w http.ResponseWriter, r *http.Request) error {
 	}
 	s.clearCookie(w)
 	s.clearAdminCookie(w)
+	// Nothing of the account stays in the browser (privacy/privacy): its
+	// HTTP cache and the origin's storage (localStorage, sessionStorage,
+	// IndexedDB) are cleared. The web puts back the device's own keys
+	// (theme, device ids) afterwards. Cookies are already handled above.
+	w.Header().Set("Clear-Site-Data", `"cache", "storage"`)
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
@@ -179,12 +188,58 @@ func (s *Service) SetSessionCookie(w http.ResponseWriter, sess Session) {
 	s.setCookie(w, sess.Token, sess.ExpiresAt)
 }
 
+// cookieName is the name the session cookie is set under: CookieName
+// (__Host-) when it is Secure, LegacyCookieName over plain http, where a
+// browser refuses a __Host- cookie.
+func (s *Service) cookieName() string {
+	if s.cfg.CookieSecure {
+		return CookieName
+	}
+	return LegacyCookieName
+}
+
+// SessionToken is the session token the request carries, under the name the
+// session cookie is set with first (cookieName), then under the other one:
+// with COOKIE_SECURE on, __Host-kourassa_session, then kourassa_session
+// during the rename's rollout; over plain http, kourassa_session, then
+// __Host-kourassa_session. Over http a dead __Host- cookie (left on
+// localhost by a run with COOKIE_SECURE on) is never cleared by the plain
+// clearCookie, so it must not shadow the live plain one (M8-T09 review).
+func (s *Service) SessionToken(r *http.Request) (string, bool) {
+	names := []string{CookieName, LegacyCookieName}
+	switch {
+	case !s.cfg.CookieSecure:
+		names = []string{LegacyCookieName, CookieName}
+	case !legacyCookieRollout:
+		names = names[:1]
+	}
+	for _, name := range names {
+		if c, err := r.Cookie(name); err == nil && c.Value != "" {
+			return c.Value, true
+		}
+	}
+	return "", false
+}
+
+// carriesLegacyCookie: the request still has the pre-rename cookie while the
+// session cookie is a __Host- one.
+func (s *Service) carriesLegacyCookie(r *http.Request) bool {
+	if !s.cfg.CookieSecure || !legacyCookieRollout {
+		return false
+	}
+	_, err := r.Cookie(LegacyCookieName)
+	return err == nil
+}
+
 func (s *Service) setCookie(w http.ResponseWriter, token string, expires time.Time) {
 	http.SetCookie(w, &http.Cookie{
-		Name: CookieName, Value: token, Path: "/",
+		Name: s.cookieName(), Value: token, Path: "/",
 		Expires: expires, MaxAge: max(int(expires.Sub(s.now()).Seconds()), 1),
 		HttpOnly: true, Secure: s.cfg.CookieSecure, SameSite: http.SameSiteLaxMode,
 	})
+	if s.cfg.CookieSecure && legacyCookieRollout {
+		s.expireLegacyCookie(w)
+	}
 }
 
 // ClearCookie removes the session cookie (a route that ended the session
@@ -193,7 +248,19 @@ func (s *Service) ClearCookie(w http.ResponseWriter) { s.clearCookie(w) }
 
 func (s *Service) clearCookie(w http.ResponseWriter) {
 	http.SetCookie(w, &http.Cookie{
-		Name: CookieName, Value: "", Path: "/", MaxAge: -1,
+		Name: s.cookieName(), Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, Secure: s.cfg.CookieSecure, SameSite: http.SameSiteLaxMode,
+	})
+	if s.cfg.CookieSecure && legacyCookieRollout {
+		s.expireLegacyCookie(w)
+	}
+}
+
+// expireLegacyCookie removes the pre-rename cookie (set with Path=/ and no
+// Domain, like this).
+func (s *Service) expireLegacyCookie(w http.ResponseWriter) {
+	http.SetCookie(w, &http.Cookie{
+		Name: LegacyCookieName, Value: "", Path: "/", MaxAge: -1,
 		HttpOnly: true, Secure: s.cfg.CookieSecure, SameSite: http.SameSiteLaxMode,
 	})
 }

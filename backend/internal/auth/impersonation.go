@@ -193,8 +193,8 @@ func (s *Service) HandleStartImpersonation(w http.ResponseWriter, r *http.Reques
 	if err != nil {
 		return err
 	}
-	adminCookie, err := r.Cookie(CookieName)
-	if err != nil { // RequireSession found it; only a broken client gets here
+	adminToken, ok := s.SessionToken(r)
+	if !ok { // RequireSession found it; only a broken client gets here
 		return httpx.Unauthorized("unauthenticated")
 	}
 	token, hash, err := newToken()
@@ -267,7 +267,7 @@ func (s *Service) HandleStartImpersonation(w http.ResponseWriter, r *http.Reques
 	}
 	s.setCookie(w, token, imp.ExpiresAt)
 	http.SetCookie(w, &http.Cookie{
-		Name: AdminCookieName, Value: adminCookie.Value, Path: adminCookiePath,
+		Name: AdminCookieName, Value: adminToken, Path: adminCookiePath,
 		Expires: adminExp, MaxAge: max(int(adminExp.Sub(now).Seconds()), 1),
 		HttpOnly: true, Secure: s.cfg.CookieSecure, SameSite: http.SameSiteStrictMode,
 	})

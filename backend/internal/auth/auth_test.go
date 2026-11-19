@@ -455,6 +455,10 @@ func TestLogout(t *testing.T) {
 	if cc := sessionCookie(t, rec); cc.MaxAge >= 0 || cc.Value != "" {
 		t.Errorf("cookie not cleared: %+v", cc)
 	}
+	// The browser drops the account's cache and storage too (M8-T09, privacy/privacy).
+	if got := rec.Header().Get("Clear-Site-Data"); got != `"cache", "storage"` {
+		t.Errorf("Clear-Site-Data: %q", got)
+	}
 	if rec := e.me(c); rec.Code != http.StatusUnauthorized {
 		t.Errorf("session usable after logout: %d", rec.Code)
 	}
@@ -534,11 +538,120 @@ func TestLimitKey(t *testing.T) {
 	}
 }
 
+// Over plain http (COOKIE_SECURE=false) the cookie keeps the old name: a
+// browser refuses a __Host- cookie without Secure (M8-T09).
 func TestCookieSecureFlagFollowsConfig(t *testing.T) {
 	e := newEnv(t, func(c *config.Config) { c.CookieSecure = false })
 	e.account(db.RoleProfessor, "p@example.test", testPassword)
-	if c := sessionCookie(t, e.login("p@example.test", testPassword)); c.Secure || !c.HttpOnly {
-		t.Errorf("cookie: %+v", c)
+	rec := e.login("p@example.test", testPassword)
+	cookies := rec.Result().Cookies()
+	if len(cookies) != 1 || cookies[0].Name != LegacyCookieName || cookies[0].Secure || !cookies[0].HttpOnly {
+		t.Fatalf("cookies: %v", rec.Result().Header["Set-Cookie"])
+	}
+	if rec := e.me(&http.Cookie{Name: LegacyCookieName, Value: cookies[0].Value}); rec.Code != http.StatusOK || len(rec.Result().Cookies()) != 0 {
+		t.Errorf("me over http: %d %v", rec.Code, rec.Result().Header["Set-Cookie"])
+	}
+	rec = e.do("POST", "/app/auth/logout", "", withCookie(&http.Cookie{Name: LegacyCookieName, Value: cookies[0].Value}))
+	if c := setCookies(rec)[LegacyCookieName]; rec.Code != http.StatusNoContent || c == nil || c.MaxAge >= 0 || setCookies(rec)[CookieName] != nil {
+		t.Errorf("logout over http: %d %v", rec.Code, rec.Result().Header["Set-Cookie"])
+	}
+}
+
+// Over plain http the plain cookie is read first: a dead __Host- cookie left
+// on localhost by a run with COOKIE_SECURE on (which the plain clearCookie
+// cannot remove) does not lock the browser out once it signs in again.
+func TestPlainCookieWinsOverHTTP(t *testing.T) {
+	e := newEnv(t, func(c *config.Config) { c.CookieSecure = false })
+	e.account(db.RoleProfessor, "p@example.test", testPassword)
+	dead := &http.Cookie{Name: CookieName, Value: "dead-token"}
+	if rec := e.me(dead); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("dead __Host- cookie alone: %d", rec.Code)
+	}
+	token := setCookies(e.login("p@example.test", testPassword))[LegacyCookieName].Value
+	rec := e.do("GET", "/app/me", "", withCookie(dead), withCookie(&http.Cookie{Name: LegacyCookieName, Value: token}))
+	if rec.Code != http.StatusOK {
+		t.Errorf("plain cookie beside a dead __Host- one: %d %s", rec.Code, rec.Body)
+	}
+	// Without a plain cookie the __Host- one is still read (tests, a Secure run's live session).
+	if rec := e.me(&http.Cookie{Name: CookieName, Value: token}); rec.Code != http.StatusOK {
+		t.Errorf("__Host- cookie alone over http: %d", rec.Code)
+	}
+}
+
+// setCookies maps each Set-Cookie of rec by name (the last one wins, as in a browser).
+func setCookies(rec *httptest.ResponseRecorder) map[string]*http.Cookie {
+	out := map[string]*http.Cookie{}
+	for _, c := range rec.Result().Cookies() {
+		out[c.Name] = c
+	}
+	return out
+}
+
+// The session cookie is __Host-kourassa_session (M8-T09): Secure, Path=/, no
+// Domain, HttpOnly, SameSite=Lax; each time it is set, the pre-rename cookie
+// is expired.
+func TestSessionCookieIsHostPrefixed(t *testing.T) {
+	e := newEnv(t)
+	e.account(db.RoleProfessor, "p@example.test", testPassword)
+	rec := e.login("p@example.test", testPassword)
+	got := setCookies(rec)
+	c := got[CookieName]
+	if CookieName != "__Host-kourassa_session" || c == nil || c.Value == "" || !c.Secure || c.Path != "/" || c.Domain != "" || !c.HttpOnly || c.SameSite != http.SameSiteLaxMode {
+		t.Fatalf("session cookie: %v", rec.Result().Header["Set-Cookie"])
+	}
+	if old := got[LegacyCookieName]; old == nil || old.MaxAge >= 0 || old.Path != "/" {
+		t.Errorf("legacy cookie not expired: %v", rec.Result().Header["Set-Cookie"])
+	}
+}
+
+// The rename's rollout (M8-T09): a browser still holding the old cookie
+// stays signed in; its next request moves the session to the new name and
+// expires the old cookie. The new cookie wins when both are sent.
+func TestLegacySessionCookieIsReadAndReissued(t *testing.T) {
+	e := newEnv(t)
+	e.account(db.RoleProfessor, "p@example.test", testPassword)
+	e.account(db.RoleProfessor, "q@example.test", testPassword)
+	token := sessionCookie(t, e.login("p@example.test", testPassword)).Value
+	legacy := &http.Cookie{Name: LegacyCookieName, Value: token}
+
+	rec := e.me(legacy)
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "p@example.test") {
+		t.Fatalf("me with the old cookie: %d %s", rec.Code, rec.Body)
+	}
+	got := setCookies(rec)
+	if c := got[CookieName]; c == nil || c.Value != token || !c.Secure || c.Path != "/" || c.MaxAge <= 0 {
+		t.Errorf("not re-issued under %s: %v", CookieName, rec.Result().Header["Set-Cookie"])
+	}
+	if c := got[LegacyCookieName]; c == nil || c.MaxAge >= 0 {
+		t.Errorf("old cookie not expired: %v", rec.Result().Header["Set-Cookie"])
+	}
+
+	// Already moved: the new cookie alone, nothing to set.
+	if rec := e.me(&http.Cookie{Name: CookieName, Value: token}); rec.Code != http.StatusOK || len(rec.Result().Cookies()) != 0 {
+		t.Errorf("me with the new cookie: %d %v", rec.Code, rec.Result().Header["Set-Cookie"])
+	}
+
+	// Both sent: the __Host- cookie is the session (a sibling subdomain can
+	// plant the old name, not this one).
+	other := sessionCookie(t, e.login("q@example.test", testPassword)).Value
+	rec = e.do("GET", "/app/me", "", withCookie(&http.Cookie{Name: LegacyCookieName, Value: other}), withCookie(&http.Cookie{Name: CookieName, Value: token}))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "p@example.test") {
+		t.Errorf("both cookies: %d %s", rec.Code, rec.Body)
+	}
+
+	// A dead session under the old name: 401, both names cleared.
+	rec = e.me(&http.Cookie{Name: LegacyCookieName, Value: "bogus"})
+	got = setCookies(rec)
+	if rec.Code != http.StatusUnauthorized || got[CookieName] == nil || got[CookieName].MaxAge >= 0 || got[LegacyCookieName] == nil || got[LegacyCookieName].MaxAge >= 0 {
+		t.Errorf("dead old cookie: %d %v", rec.Code, rec.Result().Header["Set-Cookie"])
+	}
+
+	// Logout with the old cookie ends the session.
+	if rec := e.do("POST", "/app/auth/logout", "", withCookie(legacy)); rec.Code != http.StatusNoContent {
+		t.Fatalf("logout with the old cookie: %d", rec.Code)
+	}
+	if rec := e.me(&http.Cookie{Name: CookieName, Value: token}); rec.Code != http.StatusUnauthorized {
+		t.Errorf("session alive after a logout with the old cookie: %d", rec.Code)
 	}
 }
 

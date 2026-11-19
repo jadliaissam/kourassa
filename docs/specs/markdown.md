@@ -3,7 +3,7 @@
 Code: `web/src/markdown/` — `render.ts` (Markdown to safe HTML), `Markdown.tsx` (the renderer component), `MarkdownEditor.tsx` (the editor), `edit.ts` (toolbar edits), `prose.ts` (typography). Dependencies: `marked` (MIT), `dompurify` (MPL-2.0/Apache-2.0), `highlight.js` (BSD-3), pinned.
 
 ## Bundle
-- One lazy chunk (`render-*.js`, about 54 KB gzip) holds the parser, the sanitizer and the highlighter. `Markdown` and `MarkdownEditor` are loaded with `React.lazy` where used (the course page, the student's class page).
+- One lazy chunk (`trusted-*.js` since M8-T09, about 54 KB gzip) holds the parser, the sanitizer, the highlighter and the Trusted Types policy. `Markdown` and `MarkdownEditor` are loaded with `React.lazy` where used (the course page, the student's class page).
 - `npm run budget` fails if the app shell holds `DOMPurify` or highlight.js (the "Markdown editor is lazy" gate, like the QR scanner's).
 
 ## Rendering (`renderMarkdown`)
@@ -18,6 +18,7 @@ Code: `web/src/markdown/` — `render.ts` (Markdown to safe HTML), `Markdown.tsx
   - **Images:** only `/app/files/{id}` on this origin, checked after normalization: `..` and `%2e%2e` cannot climb out, and no query or fragment is allowed. Any other image is removed, so no tracking pixel and no cookie-bearing GET to another path. Kept images get `loading="lazy"` and `decoding="async"`, and keep `width`/`height` only as a pair of whole numbers from 1 to 10000; the source gives them as `![alt](url){width=W height=H}` (inserted by the editor after an upload, M8-T08).
   - A task-list `input` must be a disabled checkbox.
   - `class` is kept only as `hljs*` / `language-*` on `code` and `span`.
+- **Trusted Types (M8-T09):** the components never put `renderMarkdown`'s string in the DOM; they go through `markdownHTML` (`trusted.ts`), the `sanitize-html` policy wrapping it, which yields a `TrustedHTML` for the enforcing CSP (`web-app.md`, "Trusted Types and security headers").
 - **Testids:** the container carries the testid and `data-user-content`. The nodes inside come from a person's text and are exempt from the testid rule (ROADMAP issue 19; the test helper skips them).
 
 ## Editor

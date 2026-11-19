@@ -3,6 +3,7 @@
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api, isApiError, isUnauthenticated } from '../api/client'
 import { clearTyping } from '../app/chat-live'
+import { keepingDeviceStorage } from '../device-storage'
 
 export type AccountKind = 'platform_admin' | 'professor' | 'student'
 
@@ -64,7 +65,8 @@ export async function login(queryClient: QueryClient, email: string, password: s
 
 export async function logout(queryClient: QueryClient): Promise<void> {
   try {
-    await api.post<undefined>('/app/auth/logout')
+    // The answer clears the site's cache and storage (M8-T09); the device's own keys come back.
+    await keepingDeviceStorage(() => api.post<undefined>('/app/auth/logout'))
   } finally {
     // Signed out locally even if the request failed (offline): the server session then lasts until its TTL.
     forgetSession(queryClient)

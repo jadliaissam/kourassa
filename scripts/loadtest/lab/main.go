@@ -315,7 +315,14 @@ func setup(ctx context.Context, c config, pool *pgxpool.Pool) (*fixture, error) 
 	return f, nil
 }
 
-func cookie(token string) string { return "kourassa_session=" + token }
+// cookie carries the session under both of its names (M8-T09): the API
+// reads __Host-kourassa_session, then kourassa_session (the plain-http name
+// these runs use with COOKIE_SECURE=false), so the token works whichever the
+// API was started with. The sessions are made in the database, not by a
+// login, so there is no Set-Cookie to take the name from.
+func cookie(token string) string {
+	return "__Host-kourassa_session=" + token + "; kourassa_session=" + token
+}
 
 // apiJSON calls the API as the account of token and decodes the answer.
 func apiJSON(ctx context.Context, base, token, method, path string, body, out any) error {

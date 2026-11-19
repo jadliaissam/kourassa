@@ -6,6 +6,7 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api, ApiError, isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { attendanceKeys } from '../attendance/session-event'
+import { CHECKIN_DEVICE_KEY } from '../device-storage'
 import type { MessageKey } from '../i18n/messages'
 import { isSocketError, type SocketClient } from '../realtime/socket'
 
@@ -94,7 +95,7 @@ export function deviceId(): string | undefined {
   }
 }
 
-const DEVICE_KEY = 'kourassa-device'
+const DEVICE_KEY = CHECKIN_DEVICE_KEY
 
 export async function checkIn(socket: SocketClient, qc: QueryClient, sessionId: string, credential: Credential): Promise<CheckIn> {
   const body = { session_id: sessionId, ...credential, device: deviceId() }
