@@ -375,8 +375,13 @@
     --dir-sign: 1;
     font-family: var(--font-sans);
     font-feature-settings: "cv11", "ss01";
-    /* A fallback font is scaled to the web font's x-height. */
-    font-size-adjust: from-font;
+    /* No font-size-adjust (visual-design/visually-stable-font-fallbacks
+       offers the @font-face overrides above instead): it scales every font
+       of an element to the first one's x-height, Arabic included, which
+       cancels the Arabic fallback's size-adjust (Arabic names in the French
+       UI drawn 12% smaller than Cairo) and enlarges Cairo by 8% once it is
+       registered. The metric-matched fallbacks already keep Latin text in
+       place (M8-T08 review). */
     background-color: var(--canvas);
     color: var(--fg);
     -webkit-text-size-adjust: 100%;
@@ -385,12 +390,6 @@
   }
   html[dir="rtl"] {
     --dir-sign: -1;
-  }
-  /* x-height is a Latin measure: matching Arabic to Poppins's would make it
-     about 10% larger than Cairo is drawn. Its fallback is matched by its own
-     @font-face instead. */
-  :lang(ar) {
-    font-size-adjust: none;
   }
   body {
     min-height: 100dvh;

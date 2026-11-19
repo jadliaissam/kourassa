@@ -37,7 +37,8 @@ export function Input({ testId, label, hint, error, end, className, 'aria-descri
         {label}
       </label>
       {end != null ? (
-        <div data-testid={`${testId}-control`} className="relative flex">
+        // The field's own direction (a password is dir="ltr" in Arabic too), so its end padding and the control sit on the same side.
+        <div data-testid={`${testId}-control`} dir={rest.dir} className="relative flex">
           {field}
           <div data-testid={`${testId}-end`} className="absolute inset-y-0 end-0 flex items-center pe-1">
             {end}

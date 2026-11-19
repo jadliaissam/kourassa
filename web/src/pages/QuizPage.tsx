@@ -469,7 +469,7 @@ function Questions({ classId, courseId, quiz, editable, onDirty }: { classId: st
                   className="min-h-9 w-20 rounded-lg border border-border-strong bg-surface px-2 text-end text-sm tabular-nums max-sm:min-h-12 max-sm:text-base aria-invalid:border-danger disabled:opacity-60"
                 />
                 {editable && (
-                  <div data-testid={`${id}-actions`} className="flex items-center">
+                  <div data-testid={`${id}-actions`} className="flex items-center pointer-coarse:gap-3">
                     <Button testId={`${id}-up`} variant="ghost" size="icon" className="size-9" disabled={i === 0} aria-label={t('quizzes.up', { n: i + 1 })} onClick={() => move(i, -1)}>
                       <Icon testId={`${id}-up-icon`} name="chevronUp" className="size-4" />
                     </Button>

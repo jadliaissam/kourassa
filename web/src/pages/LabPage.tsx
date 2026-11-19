@@ -438,7 +438,7 @@ function Exercises({ classId, lab, editable }: { classId: string; lab: Lab; edit
                   </div>
                 )}
                 {editable && (
-                  <div data-testid={`lab-exercise-${e.id}-actions`} className="flex items-center gap-1">
+                  <div data-testid={`lab-exercise-${e.id}-actions`} className="flex items-center gap-1 pointer-coarse:gap-3">
                     <Button testId={`lab-exercise-${e.id}-up`} variant="ghost" size="icon" aria-label={t('labs.moveUp', { title: e.title })} disabled={i === 0 || move.isPending} onClick={() => move.mutate({ from: i, to: i - 1 })}>
                       <Icon testId={`lab-exercise-${e.id}-up-icon`} name="chevronUp" className="size-4" />
                     </Button>

@@ -244,7 +244,7 @@ export function parseTags(text: string): string[] {
 export function excerptText(md: string): string {
   return md
     .replace(/\[\[\d{1,2}\]\]/g, '…')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+    .replace(/!\[[^\]]*\]\([^)]*\)(?:\{width=\d{1,5} height=\d{1,5}\})?/g, ' ')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/```\w*/g, ' ')
     .replace(/[*_`#>]/g, '')

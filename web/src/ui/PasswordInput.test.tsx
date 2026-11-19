@@ -58,3 +58,25 @@ test('Arabic labels', () => {
   fireEvent.click(screen.getByTestId('pw-toggle'))
   expect(screen.getByTestId('pw-toggle')).toHaveAccessibleName('إخفاء كلمة المرور')
 })
+
+test('in Arabic, a dir="ltr" password keeps its padding and its toggle on the same side', () => {
+  render(
+    <div data-testid="page" dir="rtl">
+      <PasswordInput testId="pw" label="كلمة المرور" dir="ltr" />
+    </div>,
+    { wrapper: wrap('ar') },
+  )
+  const input = screen.getByTestId('pw')
+  const control = screen.getByTestId('pw-control')
+  // pe-12 on the input and end-0 on the toggle both resolve in the field's direction.
+  expect(input).toHaveAttribute('dir', 'ltr')
+  expect(control).toHaveAttribute('dir', 'ltr')
+  expect(input).toHaveClass('pe-12')
+  expect(screen.getByTestId('pw-end')).toHaveClass('end-0')
+  expect(control).toContainElement(screen.getByTestId('pw-toggle'))
+})
+
+test('without a dir of its own, the field follows the page', () => {
+  render(<PasswordInput testId="pw" label="Mot de passe" />, { wrapper: wrap('fr') })
+  expect(screen.getByTestId('pw-control')).not.toHaveAttribute('dir')
+})

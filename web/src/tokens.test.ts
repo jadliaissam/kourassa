@@ -223,7 +223,8 @@ describe('index.css', () => {
 
   // visual-design/visually-stable-font-fallbacks (M8-T08).
   test('each web font is followed by its metric-matched fallback', () => {
-    expect(css).toMatch(/html \{[^}]*font-size-adjust: from-font;/)
+    // font-size-adjust would rescale Arabic too and undo its fallback's match.
+    expect(css).not.toMatch(/font-size-adjust:/)
     expect(css).toContain('--font-sans: "Poppins", "Poppins Fallback", "Kourassa Arabic", "Kourassa Arabic Fallback",')
     for (const family of ['Poppins Fallback', 'Kourassa Arabic Fallback']) {
       const faces = [...css.matchAll(/@font-face \{([^}]*)\}/g)].map((m) => m[1]!).filter((f) => f.includes(`font-family: "${family}"`))

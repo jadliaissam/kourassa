@@ -46,32 +46,57 @@ function escapeHTML(s: string): string {
 /** Largest width or height an image may declare, in CSS pixels. */
 const MAX_IMAGE_SIDE = 10000
 
+/** The size the editor writes right after an image: `{width=800 height=600}`. */
+const IMAGE_SIZE = /^\{width=(\d{1,5}) height=(\d{1,5})\}/
+
 /**
  * An image with its size, as the editor inserts it after an upload:
  * `![alt](url){width=800 height=600}`. The size lets the browser reserve the
  * image's box before it loads (html/html), so the text below does not jump.
- * A plain `![alt](url)` still renders, without a size.
+ * marked parses the image as usual; this pass takes the size from the text
+ * token right after it (one look per image, so linear in the source). A plain
+ * `![alt](url)` renders without a size.
  */
-const sizedImage = {
-  name: 'sizedImage',
-  level: 'inline' as const,
-  start: (src: string) => src.indexOf('!['),
-  tokenizer(src: string) {
-    const m = /^!\[([^\]\n]*)\]\(([^\s()]+)\)\{width=(\d{1,5}) height=(\d{1,5})\}/.exec(src)
-    if (!m) return undefined
-    return { type: 'sizedImage', raw: m[0], alt: m[1]!, href: m[2]!, width: Number(m[3]), height: Number(m[4]) }
-  },
-  renderer(token: Tokens.Generic) {
-    const t = token as unknown as { alt: string; href: string; width: number; height: number }
-    return `<img src="${escapeHTML(t.href)}" alt="${escapeHTML(t.alt)}" width="${t.width}" height="${t.height}">`
-  },
+function takeImageSizes(node: unknown) {
+  if (Array.isArray(node)) {
+    node.forEach(takeImageSizes)
+    return
+  }
+  if (node === null || typeof node !== 'object') return
+  const tokens = (node as { tokens?: unknown }).tokens
+  if (Array.isArray(tokens)) {
+    for (let i = 0; i + 1 < tokens.length; i++) {
+      const img = tokens[i] as Tokens.Image & { size?: { width: number; height: number } }
+      const next = tokens[i + 1] as Tokens.Generic
+      if (img.type !== 'image' || next.type !== 'text' || typeof next.text !== 'string' || next.tokens) continue
+      const m = IMAGE_SIZE.exec(next.text)
+      if (!m) continue
+      img.size = { width: Number(m[1]), height: Number(m[2]) }
+      next.text = next.text.slice(m[0].length)
+      next.raw = next.raw.slice(m[0].length)
+    }
+  }
+  for (const [key, value] of Object.entries(node)) {
+    if (key !== 'raw' && key !== 'text' && value !== null && typeof value === 'object') takeImageSizes(value)
+  }
 }
 
 const marked = new Marked({
   gfm: true,
   breaks: false,
-  extensions: [sizedImage],
+  hooks: {
+    processAllTokens(tokens) {
+      takeImageSizes(tokens)
+      return tokens
+    },
+  },
   renderer: {
+    // An image with a size from takeImageSizes; any other image renders as usual.
+    image(token: Tokens.Image & { size?: { width: number; height: number } }) {
+      if (!token.size) return false
+      const title = token.title ? ` title="${escapeHTML(token.title)}"` : ''
+      return `<img src="${escapeHTML(token.href)}" alt="${escapeHTML(token.text)}"${title} width="${token.size.width}" height="${token.size.height}">`
+    },
     // Raw HTML in the Markdown is text, not markup.
     html({ text }: Tokens.HTML | Tokens.Tag) {
       return escapeHTML(text)
@@ -143,7 +168,11 @@ function hook() {
     // Only images stored in Kourassa (M2-T04): no tracking pixel, no
     // outside host learning who reads.
     if (el.tagName === 'IMG' && !storedImage(el.getAttribute('src') ?? '')) el.remove()
-    if (el.tagName === 'IMG') {
+    if (el.tagName !== 'IMG') {
+      // A size is an image's only.
+      el.removeAttribute('width')
+      el.removeAttribute('height')
+    } else {
       // Loaded when about to be seen, decoded off the main thread (html/html).
       el.setAttribute('loading', 'lazy')
       el.setAttribute('decoding', 'async')

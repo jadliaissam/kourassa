@@ -219,7 +219,7 @@ function CategoryRow({
             </span>
           </span>
           {!readOnly && (
-            <div data-testid={`${id}-actions`} className="flex shrink-0 items-center gap-0.5">
+            <div data-testid={`${id}-actions`} className="flex shrink-0 items-center gap-0.5 pointer-coarse:gap-3">
               <Button testId={`${id}-up`} variant="ghost" size="icon" className="size-9" disabled={index === 0 || moving} aria-label={t('outline.up', { title: category.name })} onClick={() => onMove(-1)}>
                 <Icon testId={`${id}-up-icon`} name="chevronUp" className="size-4" />
               </Button>

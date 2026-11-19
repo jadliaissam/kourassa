@@ -23,7 +23,11 @@ const SIZES: Record<ButtonSize, string> = {
 }
 
 // On a touch screen, an invisible box centered on the button catches taps
-// within 48 x 48 px at least, whatever the button's drawn size.
+// within 48 x 48 px at least, whatever the button's drawn size. A later
+// sibling's box would cover an earlier button's edge, so neighbours narrower
+// than 48px keep drawn width + gap >= 48px on coarse pointers (a group of
+// icon buttons takes `pointer-coarse:gap-3`; the theme switch's segments grow
+// to 48px).
 const TOUCH_TARGET =
   'relative pointer-coarse:before:absolute pointer-coarse:before:top-1/2 pointer-coarse:before:start-1/2 pointer-coarse:before:size-full pointer-coarse:before:min-h-12 pointer-coarse:before:min-w-12 pointer-coarse:before:-translate-1/2 rtl:pointer-coarse:before:translate-x-1/2'
 

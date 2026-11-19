@@ -267,7 +267,7 @@ export function LiveRosterPage() {
                         </span>
                       )}
                     </button>
-                    <div data-testid={`${id}-actions`} className="flex shrink-0 items-center gap-1">
+                    <div data-testid={`${id}-actions`} className="flex shrink-0 items-center gap-1 pointer-coarse:gap-3">
                       {m.status ? (
                         <Badge testId={`${id}-status`} tone={TONE[m.status]}>
                           {m.checked_in_at

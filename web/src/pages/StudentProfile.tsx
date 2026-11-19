@@ -302,7 +302,7 @@ function EmailField({ p }: { p: Profile }) {
             <Icon testId="profile-email-badge-icon" name="check" className="me-1 size-3" />
             {t('profile.emailVerified')}
           </Badge>
-          <span data-testid="profile-email-actions" className="ms-auto flex gap-1">
+          <span data-testid="profile-email-actions" className="ms-auto flex gap-1 pointer-coarse:gap-3">
             <Button testId="profile-email-change" variant="ghost" size="sm" onClick={() => setEditing(true)}>
               {t('profile.change')}
             </Button>

@@ -102,7 +102,7 @@ export function JoinQueue({ classId }: { classId: string }) {
             <span data-testid={`join-queue-date-${m.id}`} className="text-xs text-fg-muted">
               {fmt.relative(m.joined_at)}
             </span>
-            <div data-testid={`join-queue-row-actions-${m.id}`} className="flex gap-1">
+            <div data-testid={`join-queue-row-actions-${m.id}`} className="flex gap-1 pointer-coarse:gap-3">
               <Button testId={`join-queue-approve-${m.id}`} size="sm" variant="secondary" disabled={decide.isPending} onClick={() => run('approve', [m.id])}>
                 {t('joinQueue.approve')}
               </Button>

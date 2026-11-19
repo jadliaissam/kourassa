@@ -138,9 +138,31 @@ test('images load lazily, decode async and keep a valid size', () => {
     expect(i.hasAttribute('width')).toBe(false)
     expect(i.hasAttribute('height')).toBe(false)
   }
+  // Only images keep a size: a table cell or any other tag loses it.
+  const cell = document.createElement('div')
+  cell.innerHTML = renderMarkdown('| a |\n|---|\n| b |')
+  expect(cell.querySelector('[width],[height]')).toBeNull()
   // The size syntax cannot smuggle markup or attributes.
   const evil = dom(`![x" onerror="alert(1)](${id}){width=1 height=1}`)
   expect(evil.querySelector('img')?.getAttribute('onerror')).toBeNull()
+})
+
+// The size pass stays linear: 100 KB of "![" renders about as fast as
+// without it (~60 ms here; quadratic, it took seconds).
+test('a long run of "![" renders in linear time', () => {
+  for (const src of ['!['.repeat(50000), '![ '.repeat(33000), ('![a](' + 'u'.repeat(40)).repeat(2000) + '{width=1 height=1}']) {
+    const t = performance.now()
+    renderMarkdown(src)
+    expect(performance.now() - t, src.slice(0, 6)).toBeLessThan(1000)
+  }
+})
+
+test('the size may follow an image inside a table cell, a list or emphasis', () => {
+  const id = '/app/files/0d6c2f7e-1b2a-4c3d-9e8f-001122334455'
+  const d = dom(`| a |\n|---|\n| ![t](${id}){width=10 height=20} |\n\n- ![l](${id}){width=30 height=40} suite\n\n*![e](${id}){width=50 height=60}*`)
+  expect([...d.querySelectorAll('img')].map((i) => `${i.alt}:${i.getAttribute('width')}x${i.getAttribute('height')}`)).toEqual(['t:10x20', 'l:30x40', 'e:50x60'])
+  expect(d.textContent).not.toContain('{width=')
+  expect(d.querySelector('li')!.textContent).toContain('suite')
 })
 
 test('protocol-relative and other-origin links open in a new tab; local ones stay', () => {

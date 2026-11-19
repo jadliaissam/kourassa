@@ -80,7 +80,7 @@ export default function MarkdownEditor({ testId, label, hint, error, value, maxL
   ]
   return (
     <div data-testid={`${testId}-editor`} className="flex flex-col gap-3">
-      <div data-testid={`${testId}-toolbar`} role="toolbar" aria-label={t('markdown.toolbar')} className="flex flex-wrap items-center gap-1">
+      <div data-testid={`${testId}-toolbar`} role="toolbar" aria-label={t('markdown.toolbar')} className="flex flex-wrap items-center gap-1 pointer-coarse:gap-3">
         {tools.map((tool) => (
           <Button key={tool.kind} testId={`${testId}-${tool.kind}`} variant="ghost" size="sm" aria-label={tool.label} title={tool.label} onClick={() => edit(tool.kind)}>
             <span data-testid={`${testId}-${tool.kind}-glyph`} aria-hidden="true" className={tool.kind === 'bold' ? 'font-bold' : 'font-mono'}>
