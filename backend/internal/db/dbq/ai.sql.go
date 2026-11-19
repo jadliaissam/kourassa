@@ -12,6 +12,39 @@ import (
 	"github.com/google/uuid"
 )
 
+const classAllowsOrgKey = `-- name: ClassAllowsOrgKey :one
+SELECT EXISTS (
+  SELECT 1 FROM classes
+  WHERE id = $1 AND org_id = $2 AND owner_id = $3 AND ai_org_key_enabled
+)::boolean AS allowed
+`
+
+type ClassAllowsOrgKeyParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+	OwnerID uuid.UUID
+}
+
+// Whether the org's key may serve this class for this professor (decision 3):
+// the professor owns the class, in that org, and the admin's switch is on.
+func (q *Queries) ClassAllowsOrgKey(ctx context.Context, arg ClassAllowsOrgKeyParams) (bool, error) {
+	row := q.db.QueryRow(ctx, classAllowsOrgKey, arg.ClassID, arg.OrgID, arg.OwnerID)
+	var allowed bool
+	err := row.Scan(&allowed)
+	return allowed, err
+}
+
+const countOpenAIRequests = `-- name: CountOpenAIRequests :one
+SELECT count(*)::integer FROM ai_requests WHERE owner_id = $1 AND status IN ('queued', 'running')
+`
+
+func (q *Queries) CountOpenAIRequests(ctx context.Context, ownerID uuid.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, countOpenAIRequests, ownerID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const deleteOrgAIKey = `-- name: DeleteOrgAIKey :execrows
 DELETE FROM org_ai_keys WHERE org_id = $1 AND provider = $2
 `
@@ -46,6 +79,101 @@ func (q *Queries) DeleteProfessorAIKey(ctx context.Context, arg DeleteProfessorA
 	return result.RowsAffected(), nil
 }
 
+const failStaleAIRequest = `-- name: FailStaleAIRequest :execrows
+UPDATE ai_requests SET status = 'failed', error_code = 'ai_timeout', finished_at = now()
+WHERE id = $1 AND owner_id = $2
+  AND ((status = 'running' AND started_at <= least($3::timestamptz, now() + interval '1 minute') - interval '5 minutes')
+    OR (status = 'queued' AND created_at <= least($3::timestamptz, now() + interval '1 minute') - interval '10 minutes'))
+`
+
+type FailStaleAIRequestParams struct {
+	ID      uuid.UUID
+	OwnerID uuid.UUID
+	Now     time.Time
+}
+
+// The sweeper: a stale request fails with ai_timeout (the same bounds as
+// app_stale_ai_requests, so a request settled meanwhile is left alone).
+func (q *Queries) FailStaleAIRequest(ctx context.Context, arg FailStaleAIRequestParams) (int64, error) {
+	result, err := q.db.Exec(ctx, failStaleAIRequest, arg.ID, arg.OwnerID, arg.Now)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const finishAIRequest = `-- name: FinishAIRequest :execrows
+UPDATE ai_requests
+SET status = $1, error_code = $2, provider_code = $3,
+    model = $4, tokens_in = $5, tokens_out = $6, finished_at = now()
+WHERE id = $7 AND owner_id = $8 AND status = 'running'
+`
+
+type FinishAIRequestParams struct {
+	Status       string
+	ErrorCode    *string
+	ProviderCode *string
+	Model        string
+	TokensIn     int32
+	TokensOut    int32
+	ID           uuid.UUID
+	OwnerID      uuid.UUID
+}
+
+// The worker's result; only a request still running (not failed by the
+// sweeper meanwhile) is settled.
+func (q *Queries) FinishAIRequest(ctx context.Context, arg FinishAIRequestParams) (int64, error) {
+	result, err := q.db.Exec(ctx, finishAIRequest,
+		arg.Status,
+		arg.ErrorCode,
+		arg.ProviderCode,
+		arg.Model,
+		arg.TokensIn,
+		arg.TokensOut,
+		arg.ID,
+		arg.OwnerID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const getAIRequest = `-- name: GetAIRequest :one
+SELECT id, owner_id, key_org_id, class_id, course_id, kind, key_source, key_id, provider, model, status, error_code, provider_code, tokens_in, tokens_out, created_at, started_at, finished_at FROM ai_requests WHERE id = $1 AND owner_id = $2
+`
+
+type GetAIRequestParams struct {
+	ID      uuid.UUID
+	OwnerID uuid.UUID
+}
+
+func (q *Queries) GetAIRequest(ctx context.Context, arg GetAIRequestParams) (AiRequest, error) {
+	row := q.db.QueryRow(ctx, getAIRequest, arg.ID, arg.OwnerID)
+	var i AiRequest
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.KeyOrgID,
+		&i.ClassID,
+		&i.CourseID,
+		&i.Kind,
+		&i.KeySource,
+		&i.KeyID,
+		&i.Provider,
+		&i.Model,
+		&i.Status,
+		&i.ErrorCode,
+		&i.ProviderCode,
+		&i.TokensIn,
+		&i.TokensOut,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
+	return i, err
+}
+
 const getClassAIOrgKey = `-- name: GetClassAIOrgKey :one
 SELECT id, ai_org_key_enabled FROM classes WHERE id = $1 AND org_id = $2 FOR NO KEY UPDATE
 `
@@ -78,6 +206,36 @@ type GetOrgAIKeyParams struct {
 
 func (q *Queries) GetOrgAIKey(ctx context.Context, arg GetOrgAIKeyParams) (OrgAiKey, error) {
 	row := q.db.QueryRow(ctx, getOrgAIKey, arg.OrgID, arg.Provider)
+	var i OrgAiKey
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.Provider,
+		&i.Label,
+		&i.BaseUrl,
+		&i.Model,
+		&i.Ciphertext,
+		&i.Nonce,
+		&i.KeyVersion,
+		&i.Last4,
+		&i.CreatedBy,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const getOrgAIKeyByID = `-- name: GetOrgAIKeyByID :one
+SELECT id, org_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_by, created_at, updated_at FROM org_ai_keys WHERE id = $1 AND org_id = $2
+`
+
+type GetOrgAIKeyByIDParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) GetOrgAIKeyByID(ctx context.Context, arg GetOrgAIKeyByIDParams) (OrgAiKey, error) {
+	row := q.db.QueryRow(ctx, getOrgAIKeyByID, arg.ID, arg.OrgID)
 	var i OrgAiKey
 	err := row.Scan(
 		&i.ID,
@@ -156,6 +314,37 @@ func (q *Queries) GetProfessorAIKey(ctx context.Context, arg GetProfessorAIKeyPa
 	return i, err
 }
 
+const getProfessorAIKeyByID = `-- name: GetProfessorAIKeyByID :one
+
+SELECT id, owner_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_at, updated_at FROM professor_ai_keys WHERE id = $1 AND owner_id = $2
+`
+
+type GetProfessorAIKeyByIDParams struct {
+	ID      uuid.UUID
+	OwnerID uuid.UUID
+}
+
+// AI requests (M9-T02b): owner RLS on owner_id, the professor who asked.
+func (q *Queries) GetProfessorAIKeyByID(ctx context.Context, arg GetProfessorAIKeyByIDParams) (ProfessorAiKey, error) {
+	row := q.db.QueryRow(ctx, getProfessorAIKeyByID, arg.ID, arg.OwnerID)
+	var i ProfessorAiKey
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.Provider,
+		&i.Label,
+		&i.BaseUrl,
+		&i.Model,
+		&i.Ciphertext,
+		&i.Nonce,
+		&i.KeyVersion,
+		&i.Last4,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getProfessorAIKeyForUpdate = `-- name: GetProfessorAIKeyForUpdate :one
 SELECT id, owner_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_at, updated_at FROM professor_ai_keys WHERE owner_id = $1 AND provider = $2 FOR UPDATE
 `
@@ -183,6 +372,62 @@ func (q *Queries) GetProfessorAIKeyForUpdate(ctx context.Context, arg GetProfess
 		&i.Last4,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const insertAIRequest = `-- name: InsertAIRequest :one
+INSERT INTO ai_requests (id, owner_id, key_org_id, class_id, course_id, kind, key_source, key_id, provider, model)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+RETURNING id, owner_id, key_org_id, class_id, course_id, kind, key_source, key_id, provider, model, status, error_code, provider_code, tokens_in, tokens_out, created_at, started_at, finished_at
+`
+
+type InsertAIRequestParams struct {
+	ID        uuid.UUID
+	OwnerID   uuid.UUID
+	KeyOrgID  *uuid.UUID
+	ClassID   *uuid.UUID
+	CourseID  *uuid.UUID
+	Kind      string
+	KeySource string
+	KeyID     uuid.UUID
+	Provider  string
+	Model     string
+}
+
+func (q *Queries) InsertAIRequest(ctx context.Context, arg InsertAIRequestParams) (AiRequest, error) {
+	row := q.db.QueryRow(ctx, insertAIRequest,
+		arg.ID,
+		arg.OwnerID,
+		arg.KeyOrgID,
+		arg.ClassID,
+		arg.CourseID,
+		arg.Kind,
+		arg.KeySource,
+		arg.KeyID,
+		arg.Provider,
+		arg.Model,
+	)
+	var i AiRequest
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.KeyOrgID,
+		&i.ClassID,
+		&i.CourseID,
+		&i.Kind,
+		&i.KeySource,
+		&i.KeyID,
+		&i.Provider,
+		&i.Model,
+		&i.Status,
+		&i.ErrorCode,
+		&i.ProviderCode,
+		&i.TokensIn,
+		&i.TokensOut,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
 	)
 	return i, err
 }
@@ -479,6 +724,81 @@ func (q *Queries) SetClassAIOrgKey(ctx context.Context, arg SetClassAIOrgKeyPara
 	row := q.db.QueryRow(ctx, setClassAIOrgKey, arg.Enabled, arg.ID, arg.OrgID)
 	var i SetClassAIOrgKeyRow
 	err := row.Scan(&i.ID, &i.AiOrgKeyEnabled)
+	return i, err
+}
+
+const staleAIRequests = `-- name: StaleAIRequests :many
+SELECT d.id::uuid AS id, d.owner_id::uuid AS owner_id
+FROM app_stale_ai_requests($1::timestamptz, $2::integer) AS d (id, owner_id)
+`
+
+type StaleAIRequestsParams struct {
+	Now time.Time
+	Lim int32
+}
+
+type StaleAIRequestsRow struct {
+	ID      uuid.UUID
+	OwnerID uuid.UUID
+}
+
+// scope-exempt: the sweeper's look-up across owners (a definer returning ids only).
+func (q *Queries) StaleAIRequests(ctx context.Context, arg StaleAIRequestsParams) ([]StaleAIRequestsRow, error) {
+	rows, err := q.db.Query(ctx, staleAIRequests, arg.Now, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StaleAIRequestsRow
+	for rows.Next() {
+		var i StaleAIRequestsRow
+		if err := rows.Scan(&i.ID, &i.OwnerID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const startAIRequest = `-- name: StartAIRequest :one
+UPDATE ai_requests SET status = 'running', started_at = now()
+WHERE id = $1 AND owner_id = $2 AND status IN ('queued', 'running')
+RETURNING id, owner_id, key_org_id, class_id, course_id, kind, key_source, key_id, provider, model, status, error_code, provider_code, tokens_in, tokens_out, created_at, started_at, finished_at
+`
+
+type StartAIRequestParams struct {
+	ID      uuid.UUID
+	OwnerID uuid.UUID
+}
+
+// The worker takes the request (again, after a crash: running stays
+// running). Done or failed (the sweeper was first): no row.
+func (q *Queries) StartAIRequest(ctx context.Context, arg StartAIRequestParams) (AiRequest, error) {
+	row := q.db.QueryRow(ctx, startAIRequest, arg.ID, arg.OwnerID)
+	var i AiRequest
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.KeyOrgID,
+		&i.ClassID,
+		&i.CourseID,
+		&i.Kind,
+		&i.KeySource,
+		&i.KeyID,
+		&i.Provider,
+		&i.Model,
+		&i.Status,
+		&i.ErrorCode,
+		&i.ProviderCode,
+		&i.TokensIn,
+		&i.TokensOut,
+		&i.CreatedAt,
+		&i.StartedAt,
+		&i.FinishedAt,
+	)
 	return i, err
 }
 

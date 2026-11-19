@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/jadliaissam/kourassa/backend/internal/ai"
 	"github.com/jadliaissam/kourassa/backend/internal/announcements"
 	"github.com/jadliaissam/kourassa/backend/internal/attempts"
 	"github.com/jadliaissam/kourassa/backend/internal/attendance"
@@ -72,11 +73,16 @@ func openLockPool(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error)
 }
 
 // listen opens the listener's connection (nil: no listener, in tests).
-func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, att *attendance.Service, dr *datarights.Service, mat *materials.Service, crs *courses.Service, quizSvc *quizzes.Service, quizAttempts *attempts.Service, grd *grading.Service, cls *classes.Service, fsvc *files.Service, lab *labs.Service, ntf *notify.Service, ann *announcements.Service, store files.Store, listen realtime.Connect) (*background, error) {
+func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, att *attendance.Service, dr *datarights.Service, mat *materials.Service, crs *courses.Service, quizSvc *quizzes.Service, quizAttempts *attempts.Service, grd *grading.Service, cls *classes.Service, fsvc *files.Service, lab *labs.Service, ntf *notify.Service, ann *announcements.Service, aiSvc *ai.Service, store files.Store, listen realtime.Connect) (*background, error) {
 	w := jobs.NewWorker(pool, jobs.Options{})
 	w.Register(mailer.KindSendEmail, mailer.Handler(m))
 	// A deleted file's object leaves the bucket (Round 102).
 	w.Register(files.KindDeleteObject, files.DeleteObjectHandler(store))
+	// AI requests run only when AI is set up (M9-T02b); otherwise they stay
+	// queued until the sweeper fails them.
+	if aiSvc.Enabled() {
+		w.Register(ai.KindRequest, aiSvc.RequestHandler())
+	}
 
 	// PGLocker makes each task single-run across API replicas; its connections
 	// come from lockPool, at most MaxConcurrent of them.
@@ -125,6 +131,8 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 		{Name: "ws.dedupe_prune", Interval: time.Hour, Run: hub.PruneDedupe},
 		{Name: "events.prune", Interval: time.Hour, Run: hub.PruneEvents},
 		// Notifications older than 90 days go, in bounded batches (M7-T01a).
+		// AI requests running 5 minutes or queued 10 fail with ai_timeout (M9-T02b).
+		{Name: "ai.fail_stale", Interval: ai.SweepEvery, Run: aiSvc.FailStale},
 		{Name: "notifications.prune", Interval: notify.PruneEvery, Run: ntf.Prune},
 		{Name: "jobs.prune_dead", Interval: time.Hour, Run: func(ctx context.Context) error {
 			n, err := jobs.PruneDead(ctx, pool, time.Now().Add(-deadJobRetention))

@@ -1,6 +1,6 @@
 # AI assist, bring your own key (M9)
 
-Plan and decisions: `docs/plans/M9.md`. Code: `backend/internal/ai` (routes, keys), `backend/internal/ai/keyring` (sealing), `backend/internal/ai/netguard` (outbound client), `backend/internal/ai/provider` (adapters), `backend/internal/ai/aifake` (fake provider). Migration `00096_ai_keys.sql`, queries `internal/db/queries/ai.sql`.
+Plan and decisions: `docs/plans/M9.md`. Code: `backend/internal/ai` (routes, keys, requests), `backend/internal/ai/keyring` (sealing), `backend/internal/ai/netguard` (outbound client), `backend/internal/ai/provider` (adapters), `backend/internal/ai/aifake` (fake provider). Migrations `00096_ai_keys.sql`, `00097_ai_requests.sql`, queries `internal/db/queries/ai.sql`.
 
 ## Keys (M9-T01a)
 
@@ -57,3 +57,22 @@ Platform admin (one org at a time, org RLS in the org's scope; unknown org `404`
 
 ### Tests
 `internal/ai/netguard/netguard_test.go` (refused literals, names and resolver answers with no dial; the pinned dial with a rebinding resolver; TLS by host name; insecure-local mode; redirect; no proxy function, and a proxy env ignored; the timeout; the 1 MiB cap; the ranges); `internal/ai/provider/openai_test.go` (request shape, status mapping with the provider code, a key echoed as the code dropped, 2 MiB body not retried, redirect, refused base URLs, retry and summed usage, the key in no error or print, also through a holding struct); `internal/config/config_test.go` (`TestAIAllowInsecureLocal`).
+
+## Request pipeline (M9-T02b)
+
+### Decided (M9 decisions 3 and 6, and in this task)
+- **One row per provider call** in `ai_requests` (migration `00097_ai_requests.sql`), **owner RLS** on `owner_id` (the professor who asked): `kind` (`key_test` now; `generate`, `suggest` from M9-T04/T05), `key_source` (`professor` | `org`), `key_id` (the key row; two tables, so no foreign key), `key_org_id` and `class_id` (set only for the org's key; `key_org_id` is named so it does not read as a tenancy column), `course_id`, `provider`, `model`, `status` (`queued` → `running` → `done` | `failed`), `error_code`, `provider_code`, `tokens_in`, `tokens_out`, `created_at`, `started_at`, `finished_at`. Never a prompt, an answer, a student's text or the key. The professor's account deletion takes its rows (cascade); a class or course going clears its link.
+- **Written with its job** (`ai.request`, payload `{request_id, owner_id, org_id?}`, ids only, 3 attempts) in the route's transaction. A professor has at most **3 open** (queued or running) requests: the next is `429 ai_busy` (the monthly cap and the per-minute limit come with M9-T06).
+- **The worker** (registered only when `AI_KEYRING` is set), in the professor's scope (plus the org's for an org key): takes the row (`queued` or, after a crash, `running`; a settled row is left alone), reads the key by its id and opens it in memory; then calls the provider **outside any transaction** through the one netguard client (`AI_ALLOW_INSECURE_LOCAL` passed in); then settles the row only if it is still `running` and emits `ai.request_done {id}` on `user:{professor}` in that transaction. A provider failure settles the row `failed` with the provider's code (no job retry: the professor asks again). The job's context ending before an answer (shutdown, lease) leaves the row `running` and the job runs again. Delivery is at least once: a crash after the call repeats it (and its cost).
+- **Codes added by the pipeline:** `ai_no_key` (the key went, or the org key no longer serves the class), `ai_key_unreadable` (the keyring cannot open it: a version it lacks), `ai_timeout` (the sweeper), `ai_unsupported` (a provider or kind this server cannot call yet).
+- **The sweeper** (`ai.fail_stale`, every minute): a request `running` for 5 minutes or still `queued` after 10 fails with `ai_timeout` and its professor is told. The look-up across owners is a definer returning ids (`app_stale_ai_requests`); each row is failed in its owner's scope, re-checking the same bounds.
+- **Key resolution (decision 3)** (`resolveKey`, used by the features from M9-T04): the professor's own key for the provider; otherwise the org's key, only for a class the professor owns in the active org where the admin's switch is on; none: `409 ai_no_key`. The worker checks the switch and the class's owner again before an org key is opened.
+- **The key test** is the first kind: a tiny request (`{"ok": true}` asked as a strict schema, no token limit so a reasoning model is not cut short). It uses only the professor's own key (an admin's org-key test is left out of v1.6). Anthropic and Gemini keys answer `409 ai_unsupported` until M9-T03.
+
+### API
+- `POST /app/ai/keys/{provider}/test` → `202 {id, status: "queued"}`; no own key for that provider `404`; `409 ai_unsupported`; `429 ai_busy`; impersonation `403 read_only_impersonation`; AI off `503 ai_unavailable`.
+- `GET /app/ai/requests/{id}` → `{id, kind, provider, model, status, error_code, provider_code, tokens_in, tokens_out, created_at, finished_at}` (`Cache-Control: no-store`); another professor's or unknown `404`; impersonation `404`; students `403`.
+- Event `ai.request_done {id}` on `user:{professor}`: refetch the request.
+
+### Tests
+`internal/ai/requests_test.go`: a key test end to end against `aifake` over TLS (ids-only payload, the key sent only to the provider, tokens, the event, a repeated job calls nothing); provider failures (401 with code, 429, 503, a key echoed as the code dropped, bad output twice with summed tokens, a 2 MiB answer, a redirect); refused addresses (`169.254.169.254`, `10.x`, `192.168.x`); access (no key, unknown provider, another professor, student, impersonation, three open at most, AI off); the key deleted or unreadable meanwhile; the sweeper (running and queued bounds, late jobs change nothing); a settle after the sweeper keeps `ai_timeout`; key resolution and the org-key path re-checked at run time.

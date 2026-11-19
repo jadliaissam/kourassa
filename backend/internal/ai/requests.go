@@ -1,0 +1,488 @@
+package ai
+
+// The request pipeline (M9-T02b, M9 decision 6, docs/specs/ai.md "Request
+// pipeline"). A route writes an ai_requests row and its job in one
+// transaction and answers 202 {id}. The worker takes the row, opens the key
+// in memory, calls the provider outside any transaction, settles the row
+// (done or failed with a stable code, token counts) and emits
+// ai.request_done {id} on user:{professor}; the web refetches. The sweeper
+// fails a request left running for 5 minutes, or queued for 10.
+//
+// The first kind is the key test; question generation and grading
+// suggestions (M9-T04, T05) add theirs.
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"github.com/jadliaissam/kourassa/backend/internal/ai/provider"
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/jobs"
+	"github.com/jadliaissam/kourassa/backend/internal/realtime"
+)
+
+const (
+	// KindRequest is the job running one AI request.
+	KindRequest = "ai.request"
+	// EventRequestDone tells the professor a request is settled (ids only).
+	EventRequestDone = "ai.request_done"
+	// SweepEvery is the stale-request sweeper's interval.
+	SweepEvery = time.Minute
+
+	// Request kinds.
+	KindKeyTest = "key_test"
+
+	// Key sources.
+	sourceProfessor = "professor"
+	sourceOrg       = "org"
+
+	// Error codes of the pipeline (the provider's are in package provider).
+	CodeNoKey         = "ai_no_key"         // no usable key, or it went meanwhile
+	CodeKeyUnreadable = "ai_key_unreadable" // the keyring cannot open the stored key
+	CodeTimeout       = "ai_timeout"        // the sweeper: running 5 min, or queued 10
+	CodeUnsupported   = "ai_unsupported"    // a provider or kind this server cannot run yet
+
+	// maxOpenRequests bounds a professor's queued and running requests
+	// (the monthly cap and per-minute limit come with M9-T06).
+	maxOpenRequests = 3
+	// requestAttempts: a request that keeps failing its job is not worth an
+	// hour of retries; the sweeper fails it after 10 minutes anyway.
+	requestAttempts = 3
+	staleBatch      = 100
+)
+
+// requestPayload is the job's payload: ids only (never the key or a text).
+// OrgID is set when the org's key serves the request (the worker's scope).
+type requestPayload struct {
+	RequestID uuid.UUID  `json:"request_id"`
+	OwnerID   uuid.UUID  `json:"owner_id"`
+	OrgID     *uuid.UUID `json:"org_id,omitempty"`
+}
+
+// keyRef is the key that serves a request (decision 3).
+type keyRef struct {
+	source  string
+	id      uuid.UUID
+	orgID   *uuid.UUID // the org's key only
+	classID *uuid.UUID // the class it serves (the org's key only)
+	model   string
+}
+
+// resolveKey picks the key for a professor's request (decision 3): their own
+// key for the provider; otherwise the org's key for the provider, only for a
+// class the professor owns in the transaction's org where the admin turned
+// the org key on. None: 409 ai_no_key. q runs in the professor's scope.
+func resolveKey(ctx context.Context, q *dbq.Queries, owner, org uuid.UUID, classID *uuid.UUID, prov string) (keyRef, error) {
+	k, err := q.GetProfessorAIKey(ctx, dbq.GetProfessorAIKeyParams{OwnerID: owner, Provider: prov})
+	if err == nil {
+		return keyRef{source: sourceProfessor, id: k.ID, model: k.Model}, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return keyRef{}, err
+	}
+	noKey := httpx.Conflict(CodeNoKey, "no AI key can serve this request")
+	if classID == nil || org == uuid.Nil {
+		return keyRef{}, noKey
+	}
+	ok, err := q.ClassAllowsOrgKey(ctx, dbq.ClassAllowsOrgKeyParams{ClassID: *classID, OrgID: org, OwnerID: owner})
+	if err != nil {
+		return keyRef{}, err
+	}
+	if !ok {
+		return keyRef{}, noKey
+	}
+	ok2, err := q.GetOrgAIKey(ctx, dbq.GetOrgAIKeyParams{OrgID: org, Provider: prov})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return keyRef{}, noKey
+	}
+	if err != nil {
+		return keyRef{}, err
+	}
+	o, c := org, *classID
+	return keyRef{source: sourceOrg, id: ok2.ID, orgID: &o, classID: &c, model: ok2.Model}, nil
+}
+
+// newRequest describes a request to create.
+type newRequest struct {
+	kind     string
+	provider string
+	key      keyRef
+	courseID *uuid.UUID
+}
+
+// createRequest writes the request and its job in tx (the caller's request
+// transaction, in the professor's scope). A professor with maxOpenRequests
+// requests still open gets 429 ai_busy.
+func createRequest(ctx context.Context, tx pgx.Tx, owner uuid.UUID, n newRequest) (dbq.AiRequest, error) {
+	q := dbq.New(tx)
+	open, err := q.CountOpenAIRequests(ctx, owner)
+	if err != nil {
+		return dbq.AiRequest{}, err
+	}
+	if open >= maxOpenRequests {
+		return dbq.AiRequest{}, &httpx.Error{Status: http.StatusTooManyRequests, Code: "ai_busy", Message: "wait for your AI requests in progress to finish"}
+	}
+	req, err := q.InsertAIRequest(ctx, dbq.InsertAIRequestParams{
+		ID: db.NewID(), OwnerID: owner, KeyOrgID: n.key.orgID, ClassID: n.key.classID, CourseID: n.courseID,
+		Kind: n.kind, KeySource: n.key.source, KeyID: n.key.id, Provider: n.provider, Model: n.key.model,
+	})
+	if err != nil {
+		return dbq.AiRequest{}, err
+	}
+	if _, err := jobs.Enqueue(ctx, tx, KindRequest, requestPayload{RequestID: req.ID, OwnerID: owner, OrgID: n.key.orgID}, jobs.MaxAttempts(requestAttempts)); err != nil {
+		return dbq.AiRequest{}, err
+	}
+	return req, nil
+}
+
+// supported reports whether this server has an adapter for prov (Anthropic
+// and Gemini come with M9-T03).
+func supported(prov string) bool { return prov == "openai" }
+
+// testKey answers POST /app/ai/keys/{provider}/test: a tiny request with the
+// professor's own key for that provider, 202 {id, status}. No key: 404.
+func (s *Service) testKey(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+	ctx := r.Context()
+	prov, err := pathProvider(r)
+	if err != nil {
+		return err
+	}
+	k, err := dbq.New(tx).GetProfessorAIKey(ctx, dbq.GetProfessorAIKeyParams{OwnerID: a.AccountID, Provider: prov})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.NotFound("not_found")
+	}
+	if err != nil {
+		return err
+	}
+	if !supported(prov) {
+		return httpx.Conflict(CodeUnsupported, "this provider is not available yet")
+	}
+	req, err := createRequest(ctx, tx, a.AccountID, newRequest{kind: KindKeyTest, provider: prov,
+		key: keyRef{source: sourceProfessor, id: k.ID, model: k.Model}})
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusAccepted, map[string]any{"id": req.ID, "status": req.Status})
+}
+
+// RequestView is a request as its professor sees it.
+type RequestView struct {
+	ID           uuid.UUID  `json:"id"`
+	Kind         string     `json:"kind"`
+	Provider     string     `json:"provider"`
+	Model        string     `json:"model"`
+	Status       string     `json:"status"`
+	ErrorCode    *string    `json:"error_code"`
+	ProviderCode *string    `json:"provider_code"`
+	TokensIn     int32      `json:"tokens_in"`
+	TokensOut    int32      `json:"tokens_out"`
+	CreatedAt    time.Time  `json:"created_at"`
+	FinishedAt   *time.Time `json:"finished_at"`
+}
+
+// getRequest answers GET /app/ai/requests/{id}: the professor's own request
+// (another's, or an unknown id: 404).
+func (s *Service) getRequest(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+	id, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		return httpx.NotFound("not_found")
+	}
+	x, err := q.GetAIRequest(r.Context(), dbq.GetAIRequestParams{ID: id, OwnerID: a.AccountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.NotFound("not_found")
+	}
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, RequestView{
+		ID: x.ID, Kind: x.Kind, Provider: x.Provider, Model: x.Model, Status: x.Status,
+		ErrorCode: x.ErrorCode, ProviderCode: x.ProviderCode, TokensIn: x.TokensIn, TokensOut: x.TokensOut,
+		CreatedAt: x.CreatedAt, FinishedAt: x.FinishedAt,
+	})
+}
+
+// ---- the worker ------------------------------------------------------------
+
+// keyTestSchema is the key test's answer: {"ok": true}.
+var keyTestSchema = json.RawMessage(`{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}`)
+
+// call is what a request kind sends and how its answer is checked.
+type call struct {
+	req      provider.Request
+	validate func(json.RawMessage) error
+}
+
+// callFor builds the provider call of a request kind (false: a kind this
+// server cannot run).
+func callFor(kind string) (call, bool) {
+	switch kind {
+	case KindKeyTest:
+		return call{
+			// MaxTokens is left to the provider: a reasoning model may spend a
+			// small limit before writing anything, and the answer is tiny.
+			req: provider.Request{
+				System:     `You check that an API key works. Answer only with the JSON object {"ok": true}.`,
+				User:       "ping",
+				SchemaName: "key_test",
+				Schema:     keyTestSchema,
+			},
+			validate: func(raw json.RawMessage) error {
+				var v struct {
+					OK *bool `json:"ok"`
+				}
+				if err := json.Unmarshal(raw, &v); err != nil || v.OK == nil {
+					return errors.New("not {ok}")
+				}
+				return nil
+			},
+		}, true
+	}
+	return call{}, false
+}
+
+// newProvider returns the adapter for a stored key (key already opened).
+func (s *Service) newProvider(prov, key, model string, baseURL *string) (provider.Provider, bool) {
+	if s.client == nil || !supported(prov) {
+		return nil, false
+	}
+	u := ""
+	if baseURL != nil {
+		u = *baseURL
+	}
+	return provider.NewOpenAI(key, model, u, s.client), true
+}
+
+// RequestHandler is the worker's handler for KindRequest. It is registered
+// only when AI is set up.
+func (s *Service) RequestHandler() jobs.Handler { return s.runRequest }
+
+// outcome is how a request ends.
+type outcome struct {
+	status, code, providerCode string
+	model                      string
+	usage                      provider.Usage
+}
+
+func failed(code, model string) outcome { return outcome{status: "failed", code: code, model: model} }
+
+// prepared is what the first transaction hands the provider call.
+type prepared struct {
+	req     dbq.AiRequest
+	key     []byte
+	model   string
+	baseURL *string
+}
+
+func (s *Service) runRequest(ctx context.Context, j jobs.Job) error {
+	var p requestPayload
+	if err := json.Unmarshal(j.Payload, &p); err != nil || p.RequestID == uuid.Nil || p.OwnerID == uuid.Nil {
+		return jobs.Permanent(errors.New("ai: request: bad payload"))
+	}
+	if s.ring == nil {
+		return errors.New("ai: request: AI is not set up")
+	}
+	scope := db.Scope{AccountID: p.OwnerID, Role: db.RoleProfessor}
+	if p.OrgID != nil {
+		scope.OrgID = *p.OrgID
+	}
+
+	// 1. Take the request and open its key; a request that cannot run is
+	// settled in the same transaction.
+	var pr *prepared
+	err := db.InTx(ctx, s.pool, scope, func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		req, err := q.StartAIRequest(ctx, dbq.StartAIRequestParams{ID: p.RequestID, OwnerID: p.OwnerID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil // settled already (the sweeper, or an earlier run)
+		}
+		if err != nil {
+			return err
+		}
+		x, fail, err := s.openKey(ctx, q, req, p)
+		if err != nil {
+			return err
+		}
+		if fail != "" {
+			return settle(ctx, tx, req, failed(fail, req.Model))
+		}
+		pr = &x
+		return nil
+	})
+	if err != nil || pr == nil {
+		return err
+	}
+
+	// 2. The provider call, outside any transaction.
+	out := s.call(ctx, pr)
+	if out.status == "" {
+		// The job's context ended (shutdown, lease): the job is released or
+		// retried and the request runs again; it stays running meanwhile.
+		return ctx.Err()
+	}
+
+	// 3. Settle and tell the professor. A context that ended now still
+	// settles: the provider was called and billed.
+	sctx := context.WithoutCancel(ctx)
+	sctx, cancel := context.WithTimeout(sctx, 10*time.Second)
+	defer cancel()
+	return db.InTx(sctx, s.pool, scope, func(tx pgx.Tx) error { return settle(sctx, tx, pr.req, out) })
+}
+
+// openKey reads and opens the request's key. fail is set (err nil) when the
+// request cannot run: the key went, the org key no longer serves the class,
+// or the keyring cannot open it.
+func (s *Service) openKey(ctx context.Context, q *dbq.Queries, req dbq.AiRequest, p requestPayload) (prepared, string, error) {
+	x := prepared{req: req}
+	switch req.KeySource {
+	case sourceProfessor:
+		k, err := q.GetProfessorAIKeyByID(ctx, dbq.GetProfessorAIKeyByIDParams{ID: req.KeyID, OwnerID: req.OwnerID})
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && k.Provider != req.Provider) {
+			return x, CodeNoKey, nil
+		}
+		if err != nil {
+			return x, "", err
+		}
+		key, err := s.openProfessorKey(k)
+		if err != nil {
+			return x, CodeKeyUnreadable, nil
+		}
+		x.key, x.model, x.baseURL = key, k.Model, k.BaseUrl
+	case sourceOrg:
+		// The admin's switch and the class's owner are checked again: either
+		// may have changed since the request was made.
+		if req.KeyOrgID == nil || req.ClassID == nil || p.OrgID == nil || *p.OrgID != *req.KeyOrgID {
+			return x, CodeNoKey, nil
+		}
+		ok, err := q.ClassAllowsOrgKey(ctx, dbq.ClassAllowsOrgKeyParams{ClassID: *req.ClassID, OrgID: *req.KeyOrgID, OwnerID: req.OwnerID})
+		if err != nil {
+			return x, "", err
+		}
+		if !ok {
+			return x, CodeNoKey, nil
+		}
+		k, err := q.GetOrgAIKeyByID(ctx, dbq.GetOrgAIKeyByIDParams{ID: req.KeyID, OrgID: *req.KeyOrgID})
+		if errors.Is(err, pgx.ErrNoRows) || (err == nil && k.Provider != req.Provider) {
+			return x, CodeNoKey, nil
+		}
+		if err != nil {
+			return x, "", err
+		}
+		key, err := s.openOrgKey(k)
+		if err != nil {
+			return x, CodeKeyUnreadable, nil
+		}
+		x.key, x.model, x.baseURL = key, k.Model, k.BaseUrl
+	default:
+		return x, CodeUnsupported, nil
+	}
+	return x, "", nil
+}
+
+// call runs the provider call. An empty status means ctx ended before an
+// answer: the caller lets the job run again.
+func (s *Service) call(ctx context.Context, pr *prepared) outcome {
+	// The opened key lives only for this call. (The adapter keeps a string
+	// copy, which Go cannot clear; it is dropped with the adapter.)
+	defer clear(pr.key)
+	c, ok := callFor(pr.req.Kind)
+	if !ok {
+		return failed(CodeUnsupported, pr.model)
+	}
+	p, ok := s.newProvider(pr.req.Provider, string(pr.key), pr.model, pr.baseURL)
+	if !ok {
+		return failed(CodeUnsupported, pr.model)
+	}
+	resp, err := provider.CompleteJSON(ctx, p, c.req, c.validate)
+	if err != nil && ctx.Err() != nil {
+		return outcome{}
+	}
+	out := outcome{status: "done", model: pr.model, usage: resp.Usage}
+	if err != nil {
+		out.status, out.code = "failed", provider.CodeOf(err)
+		var pe *provider.Error
+		if errors.As(err, &pe) {
+			out.providerCode = pe.ProviderCode
+		}
+	}
+	return out
+}
+
+// settle records a request's outcome, if it is still running, and emits
+// ai.request_done on its professor's topic.
+func settle(ctx context.Context, tx pgx.Tx, req dbq.AiRequest, out outcome) error {
+	q := dbq.New(tx)
+	n, err := q.FinishAIRequest(ctx, dbq.FinishAIRequestParams{
+		Status: out.status, ErrorCode: optional(out.code), ProviderCode: optional(provider.SanitizeCode(out.providerCode)),
+		Model: out.model, TokensIn: tokens(out.usage.TokensIn), TokensOut: tokens(out.usage.TokensOut),
+		ID: req.ID, OwnerID: req.OwnerID,
+	})
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return nil // the sweeper failed it meanwhile
+	}
+	_, err = realtime.Emit(ctx, tx, "user:"+req.OwnerID.String(), EventRequestDone, map[string]uuid.UUID{"id": req.ID})
+	return err
+}
+
+func optional(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
+}
+
+// tokens clamps a provider's count into the column.
+func tokens(n int) int32 {
+	switch {
+	case n < 0:
+		return 0
+	case n > 1<<31-1:
+		return 1<<31 - 1
+	}
+	return int32(n)
+}
+
+// FailStale is the sweeper task: a request running for 5 minutes, or queued
+// for 10, fails with ai_timeout and its professor is told.
+func (s *Service) FailStale(ctx context.Context) error {
+	now := time.Now()
+	var due []dbq.StaleAIRequestsRow
+	if err := db.InTx(ctx, s.pool, db.Scope{ReadOnly: true}, func(tx pgx.Tx) (err error) {
+		due, err = dbq.New(tx).StaleAIRequests(ctx, dbq.StaleAIRequestsParams{Now: now, Lim: staleBatch})
+		return err
+	}); err != nil {
+		return err
+	}
+	var first error
+	for _, d := range due {
+		err := db.InTx(ctx, s.pool, db.Scope{AccountID: d.OwnerID, Role: db.RoleProfessor}, func(tx pgx.Tx) error {
+			n, err := dbq.New(tx).FailStaleAIRequest(ctx, dbq.FailStaleAIRequestParams{ID: d.ID, OwnerID: d.OwnerID, Now: now})
+			if err != nil || n == 0 {
+				return err
+			}
+			_, err = realtime.Emit(ctx, tx, "user:"+d.OwnerID.String(), EventRequestDone, map[string]uuid.UUID{"id": d.ID})
+			return err
+		})
+		if err != nil {
+			slog.ErrorContext(ctx, "ai: failing a stale request failed", "request", d.ID, "err", err)
+			if first == nil {
+				first = fmt.Errorf("ai: stale request %s: %w", d.ID, err)
+			}
+		}
+	}
+	return first
+}

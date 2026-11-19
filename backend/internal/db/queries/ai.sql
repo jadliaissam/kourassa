@@ -88,3 +88,58 @@ SELECT * FROM org_ai_keys WHERE key_version <> @version ORDER BY id LIMIT 100;
 -- scope-exempt: the ai-rekey command on the owner pool; guarded by the old version
 UPDATE org_ai_keys SET ciphertext = @ciphertext, nonce = @nonce, key_version = @key_version
 WHERE id = @id AND key_version = @old_version;
+
+-- AI requests (M9-T02b): owner RLS on owner_id, the professor who asked.
+
+-- name: GetProfessorAIKeyByID :one
+SELECT * FROM professor_ai_keys WHERE id = @id AND owner_id = @owner_id;
+
+-- name: GetOrgAIKeyByID :one
+SELECT * FROM org_ai_keys WHERE id = @id AND org_id = @org_id;
+
+-- Whether the org's key may serve this class for this professor (decision 3):
+-- the professor owns the class, in that org, and the admin's switch is on.
+-- name: ClassAllowsOrgKey :one
+SELECT EXISTS (
+  SELECT 1 FROM classes
+  WHERE id = @class_id AND org_id = @org_id AND owner_id = @owner_id AND ai_org_key_enabled
+)::boolean AS allowed;
+
+-- name: CountOpenAIRequests :one
+SELECT count(*)::integer FROM ai_requests WHERE owner_id = @owner_id AND status IN ('queued', 'running');
+
+-- name: InsertAIRequest :one
+INSERT INTO ai_requests (id, owner_id, key_org_id, class_id, course_id, kind, key_source, key_id, provider, model)
+VALUES (@id, @owner_id, sqlc.narg(key_org_id), sqlc.narg(class_id), sqlc.narg(course_id), @kind, @key_source, @key_id, @provider, @model)
+RETURNING *;
+
+-- name: GetAIRequest :one
+SELECT * FROM ai_requests WHERE id = @id AND owner_id = @owner_id;
+
+-- The worker takes the request (again, after a crash: running stays
+-- running). Done or failed (the sweeper was first): no row.
+-- name: StartAIRequest :one
+UPDATE ai_requests SET status = 'running', started_at = now()
+WHERE id = @id AND owner_id = @owner_id AND status IN ('queued', 'running')
+RETURNING *;
+
+-- The worker's result; only a request still running (not failed by the
+-- sweeper meanwhile) is settled.
+-- name: FinishAIRequest :execrows
+UPDATE ai_requests
+SET status = @status, error_code = sqlc.narg(error_code), provider_code = sqlc.narg(provider_code),
+    model = @model, tokens_in = @tokens_in, tokens_out = @tokens_out, finished_at = now()
+WHERE id = @id AND owner_id = @owner_id AND status = 'running';
+
+-- The sweeper: a stale request fails with ai_timeout (the same bounds as
+-- app_stale_ai_requests, so a request settled meanwhile is left alone).
+-- name: FailStaleAIRequest :execrows
+UPDATE ai_requests SET status = 'failed', error_code = 'ai_timeout', finished_at = now()
+WHERE id = @id AND owner_id = @owner_id
+  AND ((status = 'running' AND started_at <= least(@now::timestamptz, now() + interval '1 minute') - interval '5 minutes')
+    OR (status = 'queued' AND created_at <= least(@now::timestamptz, now() + interval '1 minute') - interval '10 minutes'));
+
+-- name: StaleAIRequests :many
+-- scope-exempt: the sweeper's look-up across owners (a definer returning ids only).
+SELECT d.id::uuid AS id, d.owner_id::uuid AS owner_id
+FROM app_stale_ai_requests(@now::timestamptz, @lim::integer) AS d (id, owner_id);
