@@ -1,6 +1,6 @@
 # AI assist, bring your own key (M9)
 
-Plan and decisions: `docs/plans/M9.md`. Code: `backend/internal/ai` (routes, keys), `backend/internal/ai/keyring` (sealing). Migration `00096_ai_keys.sql`, queries `internal/db/queries/ai.sql`.
+Plan and decisions: `docs/plans/M9.md`. Code: `backend/internal/ai` (routes, keys), `backend/internal/ai/keyring` (sealing), `backend/internal/ai/netguard` (outbound client), `backend/internal/ai/provider` (adapters), `backend/internal/ai/aifake` (fake provider). Migration `00096_ai_keys.sql`, queries `internal/db/queries/ai.sql`.
 
 ## Keys (M9-T01a)
 
@@ -43,3 +43,17 @@ Platform admin (one org at a time, org RLS in the org's scope; unknown org `404`
 
 ### Tests
 `web/src/app/AiKeys.test.tsx` (add, keep on edit, base URL needs the key, server field error, delete, hidden when off/impersonated/student; the admin's org key, class switch, paging, the off note); `e2e/tests/ai-keys.spec.ts` (the key never in the page or the API, the Arabic layout, the org key and one class turned on; skipped without a keyring or a mail catcher).
+
+## Outbound calls (M9-T02a)
+
+### Decided (M9 decisions 4 and 5, and in this task)
+- **One client** (`internal/ai/netguard`) for every provider call. `https` only; plain `http` only to a loopback host (`localhost`, `127.0.0.0/8`, `::1`) when `AI_ALLOW_INSECURE_LOCAL=true`, which also allows loopback addresses and nothing else. The server refuses to start with it true while `COOKIE_SECURE=true` (the production signal; also the default).
+- **Resolved once, every address checked, dial pinned.** The dialer connects to the checked IP itself, never resolving again (a rebinding answer cannot move it); TLS still verifies the host name. One refused address refuses the call. Refused (IPv4-mapped IPv6 checked as IPv4; zoned and IP-literal hosts too): unspecified, loopback, private, CGNAT `100.64/10`, link-local (incl. `169.254.169.254`), multicast, `0/8`, `240/4` and broadcast, `192.0.0/24`, `192.88.99/24`, documentation and benchmark ranges, and for IPv6 anything outside `2000::/3`, ULA, NAT64 (`64:ff9b::/96`, `64:ff9b:1::/48`), 6to4, Teredo, site-local, `2001:db8::/32`.
+- **No proxy from the environment, no redirect** (refused, the request fails, `ai_provider_error`), a 60 s overall timeout (dial and TLS handshake 10 s each), an answer capped at 1 MiB read (a longer one stops reading and is `ai_bad_output`).
+- **Provider contract** (`internal/ai/provider`): `Complete(ctx, Request{System, User, SchemaName, Schema, MaxTokens}) (Response{JSON, Usage{TokensIn, TokensOut}}, error)`. Errors are `*provider.Error` with a stable code: `ai_key_rejected` (401, 403), `ai_provider_busy` (429), `ai_provider_error` (5xx, other non-2xx, transport failure, timeout, redirect), `ai_bad_output` (too large, unreadable envelope, content not JSON), `ai_address_refused` (the guard). The provider's own error code (`error.code`, else `error.type`) is carried only when it is 1–64 characters of `[A-Za-z0-9_.-]`; the provider's message is never read.
+- **One retry** (`provider.CompleteJSON`): content that is not JSON, or fails the caller's validation, is asked once more, then `ai_bad_output`. Usage of both attempts is summed and returned on error too (a bad answer is still billed). Other errors are not retried.
+- **OpenAI-compatible adapter:** `POST {base_url}/chat/completions` (default `https://api.openai.com/v1`), `Authorization: Bearer`, `response_format: json_schema` with `strict: true`, `max_completion_tokens`; content from `choices[0].message.content`, usage from `prompt_tokens`/`completion_tokens`. The key is only in memory: no error text, and the adapter prints redacted for every `fmt` verb.
+- **Fake provider** (`internal/ai/aifake`): an `http.Handler` speaking chat completions, scripted per request (content, status with error code, a large body, a redirect, usage), recording each request with its headers.
+
+### Tests
+`internal/ai/netguard/netguard_test.go` (refused literals, names and resolver answers with no dial; the pinned dial with a rebinding resolver; TLS by host name; insecure-local mode; redirect; proxy env ignored; timeout; the 1 MiB cap; the ranges); `internal/ai/provider/openai_test.go` (request shape, status mapping with the provider code, 2 MiB body, redirect, refused base URLs, retry and summed usage, the key in no error or print); `internal/config/config_test.go` (`TestAIAllowInsecureLocal`).
