@@ -675,6 +675,72 @@ func (q *Queries) ExportAttendance(ctx context.Context, arg ExportAttendancePara
 	return items, nil
 }
 
+const exportChatMessages = `-- name: ExportChatMessages :many
+SELECT c.title AS class_title, ch.kind AS channel_kind, m.created_at,
+       (CASE WHEN m.deleted_at IS NULL THEN m.body ELSE '' END)::text AS body,
+       (CASE WHEN m.deleted_at IS NULL THEN coalesce(f.name, '') ELSE '' END)::text AS file_name,
+       m.deleted_at,
+       (CASE WHEN m.deleted_at IS NULL THEN '' WHEN m.deleted_by = m.sender_id THEN 'author' ELSE 'professor' END)::text AS deleted_by
+FROM chat_messages m
+JOIN chat_channels ch ON ch.id = m.channel_id AND ch.class_id = m.class_id AND ch.org_id = m.org_id
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
+LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
+WHERE m.org_id = $1 AND m.sender_id = $2
+ORDER BY m.created_at, m.id
+LIMIT $3
+`
+
+type ExportChatMessagesParams struct {
+	OrgID     uuid.UUID
+	AccountID *uuid.UUID
+	Lim       int32
+}
+
+type ExportChatMessagesRow struct {
+	ClassTitle  string
+	ChannelKind string
+	CreatedAt   time.Time
+	Body        string
+	FileName    string
+	DeletedAt   *time.Time
+	DeletedBy   string
+}
+
+// M8 (M8-T06a, decision 11). The student's own chat messages in this org:
+// the class's current title, the channel's kind (class or dm), when sent,
+// the body and the attached file's name; a deleted message (by her or by
+// the class's owner) with its cleared body and no file, and who deleted it
+// as a kind (author or professor), never an id or a name. Only rows she
+// sent: never another person's message (the professor's in her DM
+// included). RLS backs it (the scoped org).
+func (q *Queries) ExportChatMessages(ctx context.Context, arg ExportChatMessagesParams) ([]ExportChatMessagesRow, error) {
+	rows, err := q.db.Query(ctx, exportChatMessages, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportChatMessagesRow
+	for rows.Next() {
+		var i ExportChatMessagesRow
+		if err := rows.Scan(
+			&i.ClassTitle,
+			&i.ChannelKind,
+			&i.CreatedAt,
+			&i.Body,
+			&i.FileName,
+			&i.DeletedAt,
+			&i.DeletedBy,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const exportClasses = `-- name: ExportClasses :many
 SELECT c.title, prof.display_name AS professor_name, m.status, m.joined_at,
        coalesce((SELECT string_agg(g.name, ', ' ORDER BY g.kind, g.name)

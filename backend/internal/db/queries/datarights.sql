@@ -295,3 +295,24 @@ JOIN classes c ON c.id = x.class_id AND c.org_id = x.org_id
 WHERE x.org_id = @org_id AND x.account_id = @account_id
 ORDER BY x.at, c.id, x.level
 LIMIT @lim;
+
+-- M8 (M8-T06a, decision 11). The student's own chat messages in this org:
+-- the class's current title, the channel's kind (class or dm), when sent,
+-- the body and the attached file's name; a deleted message (by her or by
+-- the class's owner) with its cleared body and no file, and who deleted it
+-- as a kind (author or professor), never an id or a name. Only rows she
+-- sent: never another person's message (the professor's in her DM
+-- included). RLS backs it (the scoped org).
+-- name: ExportChatMessages :many
+SELECT c.title AS class_title, ch.kind AS channel_kind, m.created_at,
+       (CASE WHEN m.deleted_at IS NULL THEN m.body ELSE '' END)::text AS body,
+       (CASE WHEN m.deleted_at IS NULL THEN coalesce(f.name, '') ELSE '' END)::text AS file_name,
+       m.deleted_at,
+       (CASE WHEN m.deleted_at IS NULL THEN '' WHEN m.deleted_by = m.sender_id THEN 'author' ELSE 'professor' END)::text AS deleted_by
+FROM chat_messages m
+JOIN chat_channels ch ON ch.id = m.channel_id AND ch.class_id = m.class_id AND ch.org_id = m.org_id
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
+LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
+WHERE m.org_id = @org_id AND m.sender_id = @account_id
+ORDER BY m.created_at, m.id
+LIMIT @lim;

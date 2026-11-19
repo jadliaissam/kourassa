@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -262,6 +263,23 @@ func TestClassPurge(t *testing.T) {
 
 	class, keys := f.classData(t, store, "purged")
 	other, otherKeys := f.classData(t, store, "kept")
+	// Chat attachments (M8-T03a, M8-T06a): a student's file on her message
+	// in each class's channel. The purge's cascade deletes the message and
+	// the trigger releases the file (app_purge_class does not list it); the
+	// unreferenced-file sweep then removes the row and the object.
+	chatFile := map[uuid.UUID]uuid.UUID{}
+	chatKey := map[uuid.UUID]string{}
+	for _, c := range []uuid.UUID{class, other} {
+		id, key := f.putObject(t, store, files.PurposeChatAttachment, "piece-jointe.txt")
+		chatFile[c], chatKey[c] = id, key
+		if _, err := f.owner.Exec(ctx, `WITH m AS (SELECT m.account_id FROM class_members m WHERE m.class_id = $2 AND m.org_id = $1 AND m.status = 'active' ORDER BY m.id LIMIT 1),
+			  u AS (UPDATE files SET owner_id = (SELECT account_id FROM m) WHERE id = $3)
+			INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body, file_id)
+			SELECT app_uuid_v7(), $1, $2, ch.id, m.account_id, 'file-' || $3::text, '', $3 FROM chat_channels ch, m WHERE ch.class_id = $2 AND ch.kind = 'class'`,
+			w.A.Org.ID, c, id); err != nil {
+			t.Fatal(err)
+		}
+	}
 	var tables []string
 	rows, err := f.owner.Query(ctx, `SELECT table_name FROM information_schema.columns c JOIN information_schema.tables t USING (table_schema, table_name)
 		WHERE c.table_schema = 'public' AND c.column_name = 'class_id' AND t.table_type = 'BASE TABLE' ORDER BY 1`)
@@ -464,6 +482,60 @@ func TestClassPurge(t *testing.T) {
 	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM courses WHERE owner_id = $1`, w.A.Professor.ID).Scan(&courses)
 	if students != 2 || courses == 0 {
 		t.Errorf("students %d, courses %d", students, courses)
+	}
+	// The chat attachments: the purged class's released (ref_count 0,
+	// unreferenced), the other class's still held. A day later the sweep
+	// removes the released one (row and object) and keeps the other.
+	refs := func(c uuid.UUID) (n int, unref int) {
+		t.Helper()
+		if err := f.owner.QueryRow(ctx, `SELECT ref_count, (SELECT count(*) FROM app_unreferenced_org_files(now() + interval '1 day', 1000) WHERE id = $1) FROM files WHERE id = $1`,
+			chatFile[c]).Scan(&n, &unref); err != nil {
+			t.Fatal(err)
+		}
+		return n, unref
+	}
+	if n, u := refs(class); n != 0 || u != 1 {
+		t.Errorf("the purged class's chat file: ref_count %d, unreferenced %d", n, u)
+	}
+	if n, u := refs(other); n != 1 || u != 0 {
+		t.Errorf("the other class's chat file: ref_count %d, unreferenced %d", n, u)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE files SET created_at = now() - interval '25 hours' WHERE id = ANY ($1)`, []uuid.UUID{chatFile[class], chatFile[other]}); err != nil {
+		t.Fatal(err)
+	}
+	if err := files.New(f.api, store, files.Limits{MaxBytes: 1 << 20}).CleanUnreferenced(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var chatRows int
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM files WHERE id = $1`, chatFile[class]).Scan(&chatRows)
+	if chatRows != 0 {
+		t.Errorf("the purged class's chat file row is still there")
+	}
+	if n, _ := refs(other); n != 1 {
+		t.Errorf("the other class's chat file after the sweep: ref_count %d", n)
+	}
+	var swept int
+	for _, j := range purgeJobs() {
+		var p files.DeleteObjectPayload
+		if err := json.Unmarshal(j.Payload, &p); err != nil {
+			t.Fatal(err)
+		}
+		if p.Key != chatKey[class] {
+			continue
+		}
+		swept++
+		if err := h(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if swept != 1 {
+		t.Errorf("delete jobs for the chat file: %d", swept)
+	}
+	if err := stat(chatKey[class]); !errors.Is(err, files.ErrNotFound) {
+		t.Errorf("the purged class's chat object is still in the bucket: %v", err)
+	}
+	if err := stat(chatKey[other]); err != nil {
+		t.Errorf("the other class's chat object: %v", err)
 	}
 	// Again: nothing (gone), no second audit.
 	run()

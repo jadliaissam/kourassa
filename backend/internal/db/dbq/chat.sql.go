@@ -1159,9 +1159,11 @@ func (q *Queries) ListChatReports(ctx context.Context, arg ListChatReportsParams
 }
 
 const lockChatMessage = `-- name: LockChatMessage :one
-SELECT id, channel_id, class_id, sender_id, deleted_at FROM chat_messages
-WHERE id = $1 AND org_id = $2
-FOR NO KEY UPDATE
+SELECT x.id, x.channel_id, x.class_id, x.sender_id, x.deleted_at, m.id AS sender_member_id
+FROM chat_messages x
+LEFT JOIN class_members m ON m.class_id = x.class_id AND m.org_id = x.org_id AND m.account_id = x.sender_id
+WHERE x.id = $1 AND x.org_id = $2
+FOR NO KEY UPDATE OF x
 `
 
 type LockChatMessageParams struct {
@@ -1170,14 +1172,19 @@ type LockChatMessageParams struct {
 }
 
 type LockChatMessageRow struct {
-	ID        uuid.UUID
-	ChannelID uuid.UUID
-	ClassID   uuid.UUID
-	SenderID  *uuid.UUID
-	DeletedAt *time.Time
+	ID             uuid.UUID
+	ChannelID      uuid.UUID
+	ClassID        uuid.UUID
+	SenderID       *uuid.UUID
+	DeletedAt      *time.Time
+	SenderMemberID *uuid.UUID
 }
 
 // A message locked for its deletion (or a report on it, M8-T04a).
+// sender_member_id: the sender's membership in the message's class (the
+// owner's moderation delete audits it, never the account: the member row
+// moves to the "former" account when the student is deleted, M8-T06a);
+// NULL for the owner's own message or a deleted account's.
 func (q *Queries) LockChatMessage(ctx context.Context, arg LockChatMessageParams) (LockChatMessageRow, error) {
 	row := q.db.QueryRow(ctx, lockChatMessage, arg.ID, arg.OrgID)
 	var i LockChatMessageRow
@@ -1187,6 +1194,7 @@ func (q *Queries) LockChatMessage(ctx context.Context, arg LockChatMessageParams
 		&i.ClassID,
 		&i.SenderID,
 		&i.DeletedAt,
+		&i.SenderMemberID,
 	)
 	return i, err
 }

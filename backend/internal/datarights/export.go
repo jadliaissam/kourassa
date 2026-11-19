@@ -82,6 +82,8 @@ type Export struct {
 	Notifications     []Notification     `json:"notifications"`
 	NotificationPrefs []NotificationPref `json:"notification_prefs"`
 	AbsenceAlerts     []AbsenceAlert     `json:"absence_alerts"`
+	// Chat messages (M8-T06a): the student's own only.
+	ChatMessages []ChatMessage `json:"chat_messages"`
 	// Truncated names the lists cut at rowLimit rows.
 	Truncated []string `json:"truncated"`
 }
@@ -293,6 +295,21 @@ type AbsenceAlert struct {
 	At    time.Time `json:"at"`
 }
 
+// ChatMessage is a chat message the student sent (M8-T06a): the class's
+// title, the channel's kind (class or dm), when sent, the body and the
+// attached file's name. A deleted message keeps its row with the body and
+// file cleared, when and by whom as a kind (author or professor). Never
+// another person's message, name or id.
+type ChatMessage struct {
+	Class     string     `json:"class"`
+	Channel   string     `json:"channel"`
+	SentAt    time.Time  `json:"sent_at"`
+	Body      string     `json:"body"`
+	File      string     `json:"file"`
+	DeletedAt *time.Time `json:"deleted_at"`
+	DeletedBy string     `json:"deleted_by"`
+}
+
 // feedback is the student's view of stored rubric scores over the item's
 // snapshot (nil when either is missing or they no longer match).
 func feedback(snapshot, scores []byte, itemPoints float64) (*rubrics.RubricFeedback, error) {
@@ -329,7 +346,7 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 			"answer_grades": len(out.AnswerGrades), "assignment_revisions": len(out.AssignmentRevisions), "assignment_feedback": len(out.AssignmentFeedback),
 			"assignment_files": len(out.AssignmentFiles), "assignment_extensions": len(out.AssignmentExtensions),
 			"notifications": len(out.Notifications), "notification_prefs": len(out.NotificationPrefs), "absence_alerts": len(out.AbsenceAlerts),
-			"truncated": len(out.Truncated) > 0,
+			"chat_messages": len(out.ChatMessages), "truncated": len(out.Truncated) > 0,
 		})
 	})
 	if err != nil {
@@ -590,6 +607,19 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.AbsenceAlerts = append(out.AbsenceAlerts, AbsenceAlert{x.ClassTitle, x.Level, x.At})
 	}
 
+	// Chat messages (M8-T06a, decision 11): hers only.
+	cms, err := q.ExportChatMessages(ctx, dbq.ExportChatMessagesParams{OrgID: a.ActiveOrgID, AccountID: &a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("chat_messages", len(cms)) {
+		cms = cms[:rowLimit]
+	}
+	out.ChatMessages = make([]ChatMessage, 0, len(cms))
+	for _, x := range cms {
+		out.ChatMessages = append(out.ChatMessages, ChatMessage{x.ClassTitle, x.ChannelKind, x.CreatedAt, x.Body, x.FileName, x.DeletedAt, x.DeletedBy})
+	}
+
 	return out, nil
 }
 
@@ -635,7 +665,11 @@ date ; pas leur contenu : téléchargez-les dans l’application), les
 commentaires de l’enseignant, les prolongations ; vos notifications
 (classe, type, élément, dates d’envoi et de lecture ; gardées 90 jours),
 vos choix d’e-mails par catégorie (une catégorie absente est désactivée,
-le choix par défaut) et les alertes d’absences atteintes. Les fichiers CSV en
+le choix par défaut), les alertes d’absences atteintes et vos messages de
+discussion (les vôtres seulement : classe, canal « class » ou message privé
+« dm », date, texte, nom du fichier joint ; un message supprimé y figure
+sans son texte ni son fichier, avec la date et l’auteur de la suppression,
+« author » vous-même ou « professor » l’enseignant). Les fichiers CSV en
 reprennent les listes (UTF-8, séparateur virgule). Les dates sont en UTC
 (ISO 8601).
 
@@ -645,7 +679,7 @@ ou de code y figurent une fois les notes du quiz publiées et le quiz fermé
 pour tous. Le détail de la grille (critères, niveaux, commentaires) n’y est
 que si l’enseignant le montre (« Montrer la grille »).
 
-data.json: بياناتك في هذه المؤسسة: الحساب والملف الشخصي (بما فيه وجود اشتراكك في التقويم، دون عنوانه)، الأقسام، الحضور، المبررات؛ الاختبارات: المحاولات وإجاباتك (بما فيها الإجابات المحررة والشيفرة) والنتائج؛ النقط المنشورة؛ الأعمال التطبيقية: إجاباتك بنسخها وملاحظات الأستاذ وإعادات الفتح؛ الفروض: ما سلمته بنسخه وملفاته (الاسم والنوع والحجم والتاريخ، دون المحتوى: حمّلها من التطبيق) وتعليقات الأستاذ والتمديدات؛ إشعاراتك (القسم والنوع والعنصر وتاريخا الإرسال والقراءة؛ تُحفظ 90 يومًا)، واختياراتك للبريد الإلكتروني حسب الفئة (الفئة غير المذكورة معطلة، وهو الاختيار الافتراضي)، وتنبيهات الغياب التي بلغتها. ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC.
+data.json: بياناتك في هذه المؤسسة: الحساب والملف الشخصي (بما فيه وجود اشتراكك في التقويم، دون عنوانه)، الأقسام، الحضور، المبررات؛ الاختبارات: المحاولات وإجاباتك (بما فيها الإجابات المحررة والشيفرة) والنتائج؛ النقط المنشورة؛ الأعمال التطبيقية: إجاباتك بنسخها وملاحظات الأستاذ وإعادات الفتح؛ الفروض: ما سلمته بنسخه وملفاته (الاسم والنوع والحجم والتاريخ، دون المحتوى: حمّلها من التطبيق) وتعليقات الأستاذ والتمديدات؛ إشعاراتك (القسم والنوع والعنصر وتاريخا الإرسال والقراءة؛ تُحفظ 90 يومًا)، واختياراتك للبريد الإلكتروني حسب الفئة (الفئة غير المذكورة معطلة، وهو الاختيار الافتراضي)، وتنبيهات الغياب التي بلغتها، ورسائلك في المحادثة (رسائلك أنت فقط: القسم، والقناة «class» أو الرسالة الخاصة «dm»، والتاريخ، والنص، واسم الملف المرفق؛ الرسالة المحذوفة تظهر دون نصها ولا ملفها، مع تاريخ الحذف ومن حذفها: «author» أنت أو «professor» الأستاذ). ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC.
 
 لا تظهر النقطة أو النتيجة أو تعليق الأستاذ على الفرض إلا بعد نشرها. تظهر نقطة الإجابة المحررة أو الشيفرة وتعليقها بعد نشر نقط الاختبار وإغلاقه للجميع. لا يظهر تفصيل شبكة التقييم (المعايير والمستويات والتعليقات) إلا إذا أظهره الأستاذ.
 `
@@ -837,6 +871,13 @@ func writeZip(w http.ResponseWriter, e Export) error {
 		rows = append(rows, []string{cell(x.Class), cell(x.Level), at(&x.At)})
 	}
 	if err := table("absence_alerts.csv", []string{"class", "level", "reached_at"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.ChatMessages))
+	for _, x := range e.ChatMessages {
+		rows = append(rows, []string{cell(x.Class), x.Channel, at(&x.SentAt), cell(x.Body), cell(x.File), at(x.DeletedAt), x.DeletedBy})
+	}
+	if err := table("chat_messages.csv", []string{"class", "channel", "sent_at", "body", "file", "deleted_at", "deleted_by"}, rows); err != nil {
 		return err
 	}
 	return z.Close()
