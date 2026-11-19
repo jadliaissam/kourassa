@@ -236,8 +236,8 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | ID | Task | Status |
 |---|---|---|
 | M9-T01 | Key storage | split into T01a, T01b, T01c (rule 2) |
-| M9-T01a | Keys: server (keyring, `ai_keys`, routes, org-key class switch, rekey) | doing |
-| M9-T01c | Stop reading the old session cookie | todo |
+| M9-T01a | Keys: server (keyring, `ai_keys`, routes, org-key class switch, rekey) | done 2026-11-19 (local, rule 11) |
+| M9-T01c | Stop reading the old session cookie | next |
 | M9-T01b | Keys: the screens | todo |
 | M9-T02 | OpenAI-compatible adapter + SSRF guard + request pipeline | todo |
 | M9-T03 | Anthropic and Gemini adapters | todo |

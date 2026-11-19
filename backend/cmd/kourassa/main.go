@@ -21,6 +21,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -34,6 +35,8 @@ import (
 
 	"github.com/jadliaissam/kourassa/backend/internal/academic"
 	"github.com/jadliaissam/kourassa/backend/internal/adminhome"
+	"github.com/jadliaissam/kourassa/backend/internal/ai"
+	"github.com/jadliaissam/kourassa/backend/internal/ai/keyring"
 	"github.com/jadliaissam/kourassa/backend/internal/announcements"
 	"github.com/jadliaissam/kourassa/backend/internal/assignments"
 	"github.com/jadliaissam/kourassa/backend/internal/attempts"
@@ -103,6 +106,8 @@ func main() {
 		err = runSeedAdmin(ctx)
 	case "send-test-email":
 		err = runSendTestEmail(ctx, flag.Args()[1:], os.Stdout)
+	case "ai-rekey":
+		err = runAIRekey(ctx, os.Stdout)
 	default:
 		fmt.Fprintf(os.Stderr, "unknown command %q\n", flag.Arg(0))
 		os.Exit(2)
@@ -185,6 +190,33 @@ func runSeedAdmin(ctx context.Context) error {
 	return nil
 }
 
+// runAIRekey re-seals every AI key under AI_KEYRING's newest version
+// (docs/specs/ai.md, Rotation). Idempotent; it prints only a count.
+func runAIRekey(ctx context.Context, out io.Writer) error {
+	cfg, err := config.Load()
+	if err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	ring, err := keyring.Parse(cfg.AIKeyring)
+	if err != nil {
+		return fmt.Errorf("AI_KEYRING: %w", err)
+	}
+	if ring == nil {
+		return errors.New("AI_KEYRING is not set")
+	}
+	owner, err := startup(ctx, cfg)
+	if err != nil {
+		return err
+	}
+	defer owner.Close()
+	n, err := ai.Rekey(ctx, owner, ring)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "ai-rekey: %d key(s) sealed with version %d\n", n, ring.Current())
+	return nil
+}
+
 // requestPool opens the pool the handlers use. With API_DATABASE_URL it
 // creates that restricted LOGIN role first (as the owner) and refuses to run
 // if the role could bypass RLS; without it the pool uses DATABASE_URL and RLS
@@ -240,6 +272,10 @@ func run(ctx context.Context) error {
 		return err
 	}
 	authn := auth.New(cfg, pool)
+	ring, err := keyring.Parse(cfg.AIKeyring)
+	if err != nil {
+		return fmt.Errorf("AI_KEYRING: %w", err)
+	}
 	// The sweeper's advisory locks live on their own small pool, so they can
 	// never take connections from requests (docs/specs/jobs.md).
 	lockPool, err := openLockPool(ctx, cfg)
@@ -286,7 +322,7 @@ func run(ctx context.Context) error {
 	// its own, stop them too.
 	bctx, stopBackground := context.WithCancel(ctx)
 	bgDone := bg.start(bctx)
-	err = serve(ctx, ln, server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool, fs), Files: fs, Academic: academic.New(pool), Invites: invites.New(pool, invites.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, LookupPerMin: cfg.InviteLookupRatePerMin, Auth: authn}), Professors: professors.New(pool), Realtime: hub, AdminHome: adminhome.New(pool, cfg.Revision, hub.Connections), Courses: crs, Classes: cls, Roster: roster.New(pool, fs), Attendance: att, Participation: participation.New(pool), Feedback: feedback.New(pool, fs, feedback.Config{BaseURL: cfg.PublicBaseURL, PerHour: cfg.FeedbackRatePerHour}), Profiles: profiles.New(pool, fs), DataRights: dr, Materials: mat, Grading: grd, Quizzes: quizSvc, Labs: labSvc, Assignments: assignments.New(pool).WithFiles(fs), Rubrics: rubrics.New(pool), Notify: ntf, Announcements: ann, Chat: chat.New(pool, chat.Config{SendRate: cfg.ChatSendRate}).WithFiles(fs), Calendar: calendar.New(pool).WithFeed(calendar.FeedConfig{BaseURL: cfg.PublicBaseURL, PerHour: cfg.CalendarFeedRatePerHour, PerIPHour: cfg.CalendarFeedIPRatePerHour, TrustProxyHeaders: cfg.TrustProxyHeaders}), Attempts: quizAttempts, Contact: contact.New(pool, contact.Config{PerHour: cfg.ContactRatePerHour, MaxPerDay: cfg.ContactMaxPerDay, TrustProxyHeaders: cfg.TrustProxyHeaders}), Reports: reports.New(reports.Config{PerMin: cfg.ReportRatePerMin, TrustProxyHeaders: cfg.TrustProxyHeaders})}), hub.Shutdown)
+	err = serve(ctx, ln, server.New(cfg, pool, server.Services{Auth: authn, Orgs: orgs.New(pool, fs), Files: fs, Academic: academic.New(pool), Invites: invites.New(pool, invites.Config{BaseURL: cfg.PublicBaseURL, TrustProxyHeaders: cfg.TrustProxyHeaders, LookupPerMin: cfg.InviteLookupRatePerMin, Auth: authn}), Professors: professors.New(pool), Realtime: hub, AdminHome: adminhome.New(pool, cfg.Revision, hub.Connections), Courses: crs, Classes: cls, Roster: roster.New(pool, fs), Attendance: att, Participation: participation.New(pool), Feedback: feedback.New(pool, fs, feedback.Config{BaseURL: cfg.PublicBaseURL, PerHour: cfg.FeedbackRatePerHour}), Profiles: profiles.New(pool, fs), DataRights: dr, Materials: mat, Grading: grd, Quizzes: quizSvc, Labs: labSvc, Assignments: assignments.New(pool).WithFiles(fs), Rubrics: rubrics.New(pool), AI: ai.New(pool, ring), Notify: ntf, Announcements: ann, Chat: chat.New(pool, chat.Config{SendRate: cfg.ChatSendRate}).WithFiles(fs), Calendar: calendar.New(pool).WithFeed(calendar.FeedConfig{BaseURL: cfg.PublicBaseURL, PerHour: cfg.CalendarFeedRatePerHour, PerIPHour: cfg.CalendarFeedIPRatePerHour, TrustProxyHeaders: cfg.TrustProxyHeaders}), Attempts: quizAttempts, Contact: contact.New(pool, contact.Config{PerHour: cfg.ContactRatePerHour, MaxPerDay: cfg.ContactMaxPerDay, TrustProxyHeaders: cfg.TrustProxyHeaders}), Reports: reports.New(reports.Config{PerMin: cfg.ReportRatePerMin, TrustProxyHeaders: cfg.TrustProxyHeaders})}), hub.Shutdown)
 	stopBackground()
 	select {
 	case <-bgDone:
