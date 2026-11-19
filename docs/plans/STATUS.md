@@ -248,7 +248,9 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M9-T06a | Caps + usage: server (caps, org budget, prices, usage routes) | done 2026-11-19 (local, rule 11) |
 | M9-T06b | Caps + usage: the screens | done 2026-11-19 (local, rule 11) |
 | M9-T07 | Class AI language + student notice | done 2026-11-19 (local, rule 11) |
-| M9-T04 | Question generation (T04a server, T04b screens) | next |
+| M9-T04 | Question generation (T04a server, T04b screens) | doing |
+| M9-T04a | Question generation: server (request, prompt, schema, drafts, accept/discard) | done 2026-11-19 (local, rule 11) |
+| M9-T04b | Question generation: the screens | next |
 | M9-T05 | Grading suggestions (T05a server, T05b screens) | todo |
 | M9-T08 ★ | Release `v1.6` (T08a data rights, T08b journey + note) | todo |
 ## M4–M13 (post-pilot)

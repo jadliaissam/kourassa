@@ -418,7 +418,7 @@ func TestSettleAfterSweeperKeepsTimeout(t *testing.T) {
 	}
 	req := dbq.AiRequest{ID: id, OwnerID: w.A.Professor.ID}
 	if err := db.InTx(ctx, f.svc.pool, db.Scope{AccountID: w.A.Professor.ID, Role: db.RoleProfessor}, func(tx pgx.Tx) error {
-		return settle(ctx, tx, req, outcome{status: "done", model: "gpt-test"})
+		return settle(ctx, tx, req, outcome{status: "done", model: "gpt-test"}, nil)
 	}); err != nil {
 		t.Fatal(err)
 	}

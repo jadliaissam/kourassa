@@ -61,8 +61,11 @@ const (
 	requestAttempts = 3
 	staleBatch      = 100
 	// WorkerConcurrency is the AI worker's parallel calls (its own worker,
-	// apart from mail and files).
-	WorkerConcurrency = 4
+	// apart from mail and files). A generation may hold a slot for two
+	// 120 s calls, so a few professors generating at once must not hold
+	// every slot (M9-T04a review); each slot waits on the network, and a
+	// database connection is taken only around the calls.
+	WorkerConcurrency = 8
 )
 
 // requestPayload is the job's payload: ids only (never the key or a text).
@@ -230,16 +233,25 @@ func (s *Service) getRequest(w http.ResponseWriter, r *http.Request, a auth.Acto
 // keyTestSchema is the key test's answer: {"ok": true}.
 var keyTestSchema = json.RawMessage(`{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"],"additionalProperties":false}`)
 
-// call is what a request kind sends and how its answer is checked.
+// call is what a request sends and how its answer is checked; gen is set
+// for a generation (its drafts are stored when it settles).
 type call struct {
 	req      provider.Request
 	validate func(json.RawMessage) error
+	gen      *dbq.AiGeneration
 }
 
-// callFor builds the provider call of a request kind (false: a kind this
-// server cannot run).
-func callFor(kind string) (call, bool) {
-	switch kind {
+// callFor builds a request's provider call, in the professor's scope. fail
+// is set (err nil) when the request cannot run: a kind this server does not
+// know, or a generation whose course went.
+func callFor(ctx context.Context, q *dbq.Queries, req dbq.AiRequest) (c call, fail string, err error) {
+	switch req.Kind {
+	case KindGenerate:
+		c, err = generateCall(ctx, q, req)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return call{}, CodeCourseGone, nil
+		}
+		return c, "", err
 	case KindKeyTest:
 		return call{
 			// MaxTokens is left to the provider: a reasoning model may spend a
@@ -259,9 +271,9 @@ func callFor(kind string) (call, bool) {
 				}
 				return nil
 			},
-		}, true
+		}, "", nil
 	}
-	return call{}, false
+	return call{}, CodeUnsupported, nil
 }
 
 // newProvider returns the adapter for a stored key (key already opened).
@@ -286,11 +298,12 @@ func (s *Service) newProvider(prov, key, model string, baseURL *string) (provide
 // only when AI is set up.
 func (s *Service) RequestHandler() jobs.Handler { return s.runRequest }
 
-// outcome is how a request ends.
+// outcome is how a request ends; content is a done request's JSON.
 type outcome struct {
 	status, code, providerCode string
 	model                      string
 	usage                      provider.Usage
+	content                    json.RawMessage
 }
 
 func failed(code, model string) outcome { return outcome{status: "failed", code: code, model: model} }
@@ -301,6 +314,7 @@ type prepared struct {
 	key     []byte
 	model   string
 	baseURL *string
+	call    call
 }
 
 func (s *Service) runRequest(ctx context.Context, j jobs.Job) error {
@@ -334,7 +348,15 @@ func (s *Service) runRequest(ctx context.Context, j jobs.Job) error {
 			return err
 		}
 		if fail != "" {
-			return settle(ctx, tx, req, failed(fail, req.Model))
+			return settle(ctx, tx, req, failed(fail, req.Model), nil)
+		}
+		if x.call, fail, err = callFor(ctx, q, req); err != nil {
+			clear(x.key)
+			return err
+		}
+		if fail != "" {
+			clear(x.key)
+			return settle(ctx, tx, req, failed(fail, req.Model), nil)
 		}
 		pr = &x
 		return nil
@@ -356,7 +378,7 @@ func (s *Service) runRequest(ctx context.Context, j jobs.Job) error {
 	sctx := context.WithoutCancel(ctx)
 	sctx, cancel := context.WithTimeout(sctx, 10*time.Second)
 	defer cancel()
-	return db.InTx(sctx, s.pool, scope, func(tx pgx.Tx) error { return settle(sctx, tx, pr.req, out) })
+	return db.InTx(sctx, s.pool, scope, func(tx pgx.Tx) error { return settle(sctx, tx, pr.req, out, pr.call.gen) })
 }
 
 // openKey reads and opens the request's key. fail is set (err nil) when the
@@ -415,10 +437,7 @@ func (s *Service) call(ctx context.Context, pr *prepared) outcome {
 	// The opened key lives only for this call. (The adapter keeps a string
 	// copy, which Go cannot clear; it is dropped with the adapter.)
 	defer clear(pr.key)
-	c, ok := callFor(pr.req.Kind)
-	if !ok {
-		return failed(CodeUnsupported, pr.model)
-	}
+	c := pr.call
 	p, ok := s.newProvider(pr.req.Provider, string(pr.key), pr.model, pr.baseURL)
 	if !ok {
 		return failed(CodeUnsupported, pr.model)
@@ -427,7 +446,7 @@ func (s *Service) call(ctx context.Context, pr *prepared) outcome {
 	if err != nil && ctx.Err() != nil {
 		return outcome{}
 	}
-	out := outcome{status: "done", model: pr.model, usage: resp.Usage}
+	out := outcome{status: "done", model: pr.model, usage: resp.Usage, content: resp.JSON}
 	if err != nil {
 		out.status, out.code = "failed", provider.CodeOf(err)
 		var pe *provider.Error
@@ -438,9 +457,10 @@ func (s *Service) call(ctx context.Context, pr *prepared) outcome {
 	return out
 }
 
-// settle records a request's outcome, if it is still running, and emits
-// ai.request_done on its professor's topic.
-func settle(ctx context.Context, tx pgx.Tx, req dbq.AiRequest, out outcome) error {
+// settle records a request's outcome, if it is still running, stores a
+// done generation's drafts (gen), and emits ai.request_done on its
+// professor's topic.
+func settle(ctx context.Context, tx pgx.Tx, req dbq.AiRequest, out outcome, gen *dbq.AiGeneration) error {
 	q := dbq.New(tx)
 	n, err := q.FinishAIRequest(ctx, dbq.FinishAIRequestParams{
 		Status: out.status, ErrorCode: optional(out.code), ProviderCode: optional(provider.SanitizeCode(out.providerCode)),
@@ -453,8 +473,34 @@ func settle(ctx context.Context, tx pgx.Tx, req dbq.AiRequest, out outcome) erro
 	if n == 0 {
 		return nil // the sweeper failed it meanwhile
 	}
+	if gen != nil && out.status == "done" {
+		// In a savepoint: a course deleted during the call (the drafts' foreign
+		// key) fails the request with its tokens kept, rather than rolling the
+		// settle back and calling (and billing) the provider again.
+		sp, err := tx.Begin(ctx)
+		if err != nil {
+			return err
+		}
+		if err := storeDrafts(ctx, dbq.New(sp), req, gen, out.content); err != nil {
+			_ = sp.Rollback(ctx)
+			if !isForeignKey(err) {
+				return err
+			}
+			if err := q.FailDoneAIRequest(ctx, dbq.FailDoneAIRequestParams{ErrorCode: optional(CodeCourseGone), ID: req.ID, OwnerID: req.OwnerID}); err != nil {
+				return err
+			}
+		} else if err := sp.Commit(ctx); err != nil {
+			return err
+		}
+	}
 	_, err = realtime.Emit(ctx, tx, "user:"+req.OwnerID.String(), EventRequestDone, map[string]uuid.UUID{"id": req.ID})
 	return err
+}
+
+// isForeignKey reports a foreign key violation (a row's parent went).
+func isForeignKey(err error) bool {
+	var pe interface{ SQLState() string }
+	return errors.As(err, &pe) && pe.SQLState() == "23503"
 }
 
 func optional(s string) *string {

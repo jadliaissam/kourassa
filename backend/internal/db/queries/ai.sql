@@ -102,9 +102,12 @@ SELECT * FROM org_ai_keys WHERE id = @id AND org_id = @org_id;
 -- Whether the org's key may serve this class for this professor (decision 3):
 -- the professor owns the class, in that org, and the admin's switch is on.
 -- name: ClassAllowsOrgKey :one
+-- Since M9-T04a also: the class is not archived and the professor is still
+-- an active member of the org.
 SELECT EXISTS (
-  SELECT 1 FROM classes
-  WHERE id = @class_id AND org_id = @org_id AND owner_id = @owner_id AND ai_org_key_enabled
+  SELECT 1 FROM classes c
+  WHERE c.id = @class_id AND c.org_id = @org_id AND c.owner_id = @owner_id AND c.ai_org_key_enabled AND c.archived_at IS NULL
+    AND EXISTS (SELECT 1 FROM org_memberships m WHERE m.org_id = c.org_id AND m.professor_id = c.owner_id AND m.status = 'active')
 )::boolean AS allowed;
 
 -- Serializes one professor's request creation (the open-request bound),
@@ -202,3 +205,69 @@ LIMIT 3000;
 -- The org's timezone (the budget's month).
 -- name: GetOrgTimezone :one
 SELECT timezone FROM orgs WHERE id = @id;
+
+-- Question generation (M9-T04a): owner RLS on every table, owner_id named.
+
+-- The course a generation reads from, owned by the professor.
+-- name: GetOwnCourse :one
+SELECT id, title FROM courses WHERE id = @id AND owner_id = @owner_id;
+
+-- A class of the course in the active org, owned by the professor (the
+-- org key's class for a generation).
+-- name: ClassOfCourse :one
+SELECT EXISTS (
+  SELECT 1 FROM classes WHERE id = @class_id AND org_id = @org_id AND owner_id = @owner_id AND course_id = @course_id
+)::boolean AS ok;
+
+-- The chosen material pages of a course (pages only), in the given order.
+-- name: GenerationItems :many
+SELECT i.id, i.title, i.body_md FROM course_items i
+JOIN unnest(@ids::uuid[]) WITH ORDINALITY AS x (id, n) ON x.id = i.id
+WHERE i.course_id = @course_id AND i.owner_id = @owner_id AND i.kind = 'page'
+ORDER BY x.n;
+
+-- name: InsertAIGeneration :exec
+INSERT INTO ai_generations (request_id, owner_id, course_id, topic, item_ids, kinds, count, language)
+VALUES (@request_id, @owner_id, @course_id, @topic, @item_ids, @kinds, @count, @language);
+
+-- name: GetAIGeneration :one
+SELECT * FROM ai_generations WHERE request_id = @request_id AND owner_id = @owner_id;
+
+-- name: SetAIGenerationResult :exec
+UPDATE ai_generations SET drafts = @drafts, dropped = @dropped WHERE request_id = @request_id AND owner_id = @owner_id;
+
+-- A done generation whose drafts could not be stored (its course went
+-- during the call): failed, its tokens kept.
+-- name: FailDoneAIRequest :exec
+UPDATE ai_requests SET status = 'failed', error_code = @error_code
+WHERE id = @id AND owner_id = @owner_id AND status = 'done';
+
+-- name: InsertAIQuestionDraft :exec
+INSERT INTO ai_question_drafts (id, owner_id, course_id, request_id, position, kind, prompt_md, data, answer_key, default_points)
+VALUES (@id, @owner_id, @course_id, @request_id, @position, @kind, @prompt_md, @data, @answer_key, @default_points);
+
+-- A course's live drafts, newest generation first.
+-- name: ListAIQuestionDrafts :many
+SELECT * FROM ai_question_drafts
+WHERE course_id = @course_id AND owner_id = @owner_id AND expires_at > now()
+ORDER BY created_at DESC, position, id
+LIMIT 200;
+
+-- The course's recent generations, newest first, with their request's state.
+-- name: ListAIGenerations :many
+SELECT g.request_id, g.topic, g.kinds, g.count, g.language, g.drafts, g.dropped, g.created_at,
+       r.status, r.error_code, r.provider_code, r.provider
+FROM ai_generations g JOIN ai_requests r ON r.id = g.request_id AND r.owner_id = g.owner_id
+WHERE g.course_id = @course_id AND g.owner_id = @owner_id AND g.created_at > now() - interval '7 days'
+ORDER BY g.created_at DESC
+LIMIT 20;
+
+-- Taking a draft (accept or discard): one caller gets it, once.
+-- name: TakeAIQuestionDraft :one
+DELETE FROM ai_question_drafts
+WHERE id = @id AND course_id = @course_id AND owner_id = @owner_id AND expires_at > now()
+RETURNING *;
+
+-- name: PurgeAIDrafts :one
+-- scope-exempt: the sweeper's purge across owners (a definer returning a count).
+SELECT app_purge_ai_drafts(@now::timestamptz)::integer AS purged;
