@@ -230,8 +230,8 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M8-T08 | Web fixes: control sizing, fonts, images (modern-web-guidance audit) | done 2026-11-19 (local, rule 11) |
 | M8-T09 | Trusted Types + security headers (modern-web-guidance audit) | done 2026-11-19 (local, rule 11) |
 | M8-T06 ★ | Release `v1.5` | split into T06a, T06b (rule 2) |
-| M8-T06a | Data rights for M8 (chat export, deletion, purge) | doing |
-| M8-T06b | Journey, load check, Lighthouse, release note, deploy | todo |
+| M8-T06a | Data rights for M8 (chat export, deletion, purge) | done 2026-11-19 (local, rule 11) |
+| M8-T06b | Journey, load check, Lighthouse, release note, deploy | doing |
 ## M4–M13 (post-pilot)
 M9–M13 not started (M4, M5, M7, M8 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
 
