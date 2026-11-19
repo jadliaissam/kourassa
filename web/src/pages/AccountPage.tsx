@@ -6,6 +6,8 @@ import { SignedInShell } from '../app/SignedInShell'
 import { StudentShell } from '../app/StudentShell'
 import { EmailPrefs } from '../app/EmailPrefs'
 import { CalendarFeed } from '../app/CalendarFeed'
+import { AiKeys } from '../app/AiKeys'
+import type { KeyScope } from '../app/ai-api'
 import { StudentProfile } from './StudentProfile'
 import { describeAgent, devicesQuery, revokeDevice, revokeOtherDevices, type Device } from '../auth/password-api'
 import { homePath, meQuery } from '../auth/session'
@@ -23,6 +25,8 @@ import { isApiError } from '../api/client'
 import type { MessageKey } from '../i18n/messages'
 import { MIN_PASSWORD } from '../workspace/password'
 import { useFieldErrors } from '../ui/useFieldErrors'
+
+const OWN: KeyScope = { kind: 'own' }
 
 /** /account: the signed-in devices, with sign-out of one or all the others. */
 export function AccountPage() {
@@ -65,6 +69,10 @@ export function AccountPage() {
       {me && !me.impersonator_id && <PasswordSection email={me.email} onChanged={refresh} />}
       {me && me.kind !== 'platform_admin' && <EmailPrefs readOnly={!!me.impersonator_id} student={me.kind === 'student'} />}
       {me && me.kind !== 'platform_admin' && <CalendarFeed readOnly={!!me.impersonator_id} />}
+      {/* The professor's own AI keys (M9-T01b); an impersonating admin sees none. */}
+      {me?.kind === 'professor' && !me.impersonator_id && (
+        <AiKeys scope={OWN} testId="account-ai-keys" title="ai.keys.title" hint="ai.keys.hint" whenOff="hide" />
+      )}
       <section data-testid="account-devices" className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
         <div data-testid="account-devices-heading" className="mb-4 flex flex-wrap items-center justify-between gap-3">
           <div data-testid="account-devices-text">

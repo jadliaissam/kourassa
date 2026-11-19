@@ -4,6 +4,8 @@
 DEV_DB := postgres://kourassa:kourassa@localhost:5432/kourassa?sslmode=disable
 # Local MinIO (docker-compose.dev.yml; dev-only credentials) as the files bucket.
 DEV_S3 := S3_ENDPOINT=http://localhost:9000 S3_BUCKET=kourassa-files S3_ACCESS_KEY_ID=kourassa-dev S3_SECRET_ACCESS_KEY=kourassa-dev-secret
+# A dev-only AI keyring (M9: seals AI keys saved locally); never a real one.
+DEV_AI := AI_KEYRING=1:a291cmFzc2EtZGV2LWFpLWtleXJpbmctMzJieXRlcyE=
 REVISION ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/jadliaissam/kourassa/backend/internal/config.BuildRevision=$(REVISION)
 
@@ -15,7 +17,7 @@ web/node_modules: web/package.json web/package-lock.json
 # API). Ctrl-C stops both.
 dev: web/node_modules
 	@trap 'kill 0' INT TERM; \
-	(cd backend && REVISION=$(REVISION) COOKIE_SECURE=false DATABASE_URL='$(DEV_DB)' $(DEV_S3) go run ./cmd/kourassa) & \
+	(cd backend && REVISION=$(REVISION) COOKIE_SECURE=false DATABASE_URL='$(DEV_DB)' $(DEV_S3) $(DEV_AI) go run ./cmd/kourassa) & \
 	(cd web && npm run dev) & \
 	wait
 
@@ -28,7 +30,7 @@ seed-reset:
 	cd backend && go run ./cmd/seed -db '$(DEV_DB)' -reset
 
 backend-dev:
-	cd backend && REVISION=$(REVISION) COOKIE_SECURE=false DATABASE_URL='$(DEV_DB)' $(DEV_S3) go run ./cmd/kourassa
+	cd backend && REVISION=$(REVISION) COOKIE_SECURE=false DATABASE_URL='$(DEV_DB)' $(DEV_S3) $(DEV_AI) go run ./cmd/kourassa
 
 web-dev: web/node_modules
 	cd web && npm run dev

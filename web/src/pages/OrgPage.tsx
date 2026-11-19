@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link } from '@tanstack/react-router'
 import { useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from 'react'
 import { AdminShell } from '../admin/AdminShell'
+import { OrgAi } from '../admin/OrgAi'
 import { orgSaveError } from '../admin/org-form'
 import {
   MAX_UPLOAD_BYTES,
@@ -333,6 +334,10 @@ function OrgSettingsForm({ org }: { org: Org }) {
           </Button>
         </div>
       </form>
+      {/* The org's AI keys and the per-class switch (M9-T01b). */}
+      <div data-testid="org-ai" className="mt-5 flex flex-col gap-5">
+        <OrgAi orgId={org.id} />
+      </div>
       <Modal
         testId="org-archive-confirm"
         open={confirmArchive}
