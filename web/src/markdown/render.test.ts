@@ -122,6 +122,27 @@ test('images stored in Kourassa stay; anything else goes', () => {
   expect(imgs[0]!.getAttribute('alt')).toBe('plan')
 })
 
+// M8-T08 (html/html): lazy, async-decoded images that reserve their box.
+test('images load lazily, decode async and keep a valid size', () => {
+  const id = '/app/files/0d6c2f7e-1b2a-4c3d-9e8f-001122334455'
+  const d = dom(`![a](${id}){width=800 height=600}\n\n![b](${id})\n\n![c](${id}){width=0 height=600}\n\n![d](https://cdn.test/a.png){width=800 height=600}`)
+  const imgs = [...d.querySelectorAll('img')]
+  expect(imgs.map((i) => i.getAttribute('alt'))).toEqual(['a', 'b', 'c'])
+  for (const i of imgs) {
+    expect(i.getAttribute('loading')).toBe('lazy')
+    expect(i.getAttribute('decoding')).toBe('async')
+  }
+  expect([imgs[0]!.getAttribute('width'), imgs[0]!.getAttribute('height')]).toEqual(['800', '600'])
+  // No size given, or one out of range: none at all (never half a pair).
+  for (const i of imgs.slice(1)) {
+    expect(i.hasAttribute('width')).toBe(false)
+    expect(i.hasAttribute('height')).toBe(false)
+  }
+  // The size syntax cannot smuggle markup or attributes.
+  const evil = dom(`![x" onerror="alert(1)](${id}){width=1 height=1}`)
+  expect(evil.querySelector('img')?.getAttribute('onerror')).toBeNull()
+})
+
 test('protocol-relative and other-origin links open in a new tab; local ones stay', () => {
   const d = dom(`[a](//evil.test) [b](https://moodle.test) [c](/home) [d](${location.origin}/home)`)
   const [a, b, c, e] = [...d.querySelectorAll('a')]

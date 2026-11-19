@@ -13,7 +13,7 @@ export function PageHeader({ testId, title, description, actions }: PageHeaderPr
   return (
     <header data-testid={testId} className="mb-6 flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
       <div className="min-w-0 flex-1" data-testid={`${testId}-text`}>
-        <h1 data-testid={`${testId}-title`} className="text-2xl font-semibold tracking-tight">
+        <h1 data-testid={`${testId}-title`} className="text-2xl font-semibold tracking-tight text-balance">
           {title}
         </h1>
         {description && (

@@ -95,6 +95,10 @@ test('the queue: the students in order, the work rendered, next and previous by 
   expect(screen.getByTestId('grader-file-f1')).toHaveAttribute('href', '/files/f1')
   expect(screen.queryByTestId('grader-file-f1-preview')).toBeNull()
   expect(screen.getByTestId('grader-file-f2-preview')).toHaveAttribute('src', '/files/f2')
+  // Its box is reserved before it loads (M8-T08).
+  expect(screen.getByTestId('grader-file-f2-preview')).toHaveAttribute('width', '480')
+  expect(screen.getByTestId('grader-file-f2-preview')).toHaveAttribute('height', '320')
+  expect(screen.getByTestId('grader-file-f2-preview')).toHaveAttribute('decoding', 'async')
   expect(screen.getByTestId('grader-prev')).toBeDisabled()
   expectEveryElementHasTestId(r.container)
   expectNoDuplicateTestIds(r.container)

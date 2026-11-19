@@ -157,6 +157,23 @@ test("the editor's image button uploads an image and inserts it as Markdown", as
   await waitFor(() => expect(body).toHaveValue('Avant\n\n![schéma tri](/app/files/img1)'))
 })
 
+test("the editor inserts the image's size when the browser can read it (M8-T08)", async () => {
+  backend()
+  const close = vi.fn()
+  vi.stubGlobal('createImageBitmap', vi.fn(async () => ({ width: 1200, height: 800, close })))
+  renderApp('/workspace/org-a/courses/c1')
+  fireEvent.click(await screen.findByTestId('outline-item-s1-content'))
+  fireEvent.click(await screen.findByTestId('items-s1-add-page'))
+  fireEvent.change(screen.getByTestId('items-s1-add-title'), { target: { value: 'Tri' } })
+  fireEvent.click(screen.getByTestId('items-s1-add-submit'))
+  fireEvent.click(await screen.findByTestId('item-i1-open'))
+  const body = await screen.findByTestId('item-body')
+  const image = new File(['png'], 'plan.png', { type: 'image/png' })
+  fireEvent.change(screen.getByTestId('item-body-image-input'), { target: { files: [image] } })
+  await waitFor(() => expect(body).toHaveValue('![plan](/app/files/img1){width=1200 height=800}'))
+  expect(close).toHaveBeenCalled()
+})
+
 test('a video item: the address checked, then its page shows the sandboxed 16:9 player', async () => {
   backend()
   const { container } = renderApp('/workspace/org-a/courses/c1')
