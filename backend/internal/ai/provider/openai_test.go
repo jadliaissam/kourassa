@@ -17,7 +17,9 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/ai/netguard"
 )
 
-const testKey = "sk-test-SECRET-key-0123456789"
+// testKey has the legacy OpenAI shape: "sk-" and 48 letters and digits, no
+// space, so it would pass a plain character check as an error code.
+const testKey = "sk-SECRETabcdefghijklmnopqrstuvwxyz0123456789ABCDE"
 
 var testReq = Request{
 	System: "You write questions.", User: "Topic: fractions", SchemaName: "questions",
@@ -28,15 +30,34 @@ var testReq = Request{
 // fakeAdapter serves fake over httptest and returns an adapter pointing at it.
 func fakeAdapter(t *testing.T, fake *aifake.Server) *OpenAI {
 	t.Helper()
+	return fakeAdapterWithKey(t, fake, testKey)
+}
+
+func fakeAdapterWithKey(t *testing.T, fake *aifake.Server, key string) *OpenAI {
+	t.Helper()
 	srv := httptest.NewServer(fake)
 	t.Cleanup(srv.Close)
-	return NewOpenAI(testKey, "gpt-test", srv.URL+"/v1/", netguard.New(netguard.Options{AllowInsecureLocal: true}))
+	return NewOpenAI(key, "gpt-test", srv.URL+"/v1/", netguard.New(netguard.Options{AllowInsecureLocal: true}))
 }
 
 // assertNoKey fails when the key shows in err or in the adapter's printing.
 func assertNoKey(t *testing.T, err error, o *OpenAI) {
 	t.Helper()
-	texts := []string{fmt.Sprintf("%v", o), fmt.Sprintf("%+v", o), fmt.Sprintf("%#v", o), fmt.Sprintf("%s", o), fmt.Sprintf("%+v", *o), o.String()}
+	type embedded struct {
+		OpenAI
+		n int
+	}
+	type hidden struct {
+		o  OpenAI
+		p  *OpenAI
+		os []OpenAI
+	}
+	texts := []string{
+		fmt.Sprintf("%v", o), fmt.Sprintf("%+v", o), fmt.Sprintf("%#v", o), fmt.Sprintf("%s", o), fmt.Sprintf("%+v", *o), o.String(),
+		fmt.Sprintf("%+v", embedded{OpenAI: *o}), fmt.Sprintf("%#v", embedded{OpenAI: *o}),
+		fmt.Sprintf("%+v", hidden{o: *o, p: o, os: []OpenAI{*o}}), fmt.Sprintf("%#v", hidden{o: *o, p: o, os: []OpenAI{*o}}),
+		fmt.Sprintf("%v", []any{o, *o}), fmt.Sprintf("%+v", map[string]OpenAI{"k": *o}),
+	}
 	if err != nil {
 		texts = append(texts, err.Error(), fmt.Sprintf("%+v", err), fmt.Sprintf("%#v", err))
 		for e := errors.Unwrap(err); e != nil; e = errors.Unwrap(e) {
@@ -110,7 +131,10 @@ func TestOpenAIStatusErrors(t *testing.T) {
 		{500, "", "server_error", CodeProviderError, "server_error"},
 		{503, "", "", CodeProviderError, ""},
 		{400, "bad value with spaces " + testKey, "invalid_request_error", CodeProviderError, "invalid_request_error"},
-		{404, strings.Repeat("x", 65), "", CodeProviderError, ""},
+		{404, strings.Repeat("x", 41), "", CodeProviderError, ""},
+		{401, testKey, "", CodeKeyRejected, ""},
+		{401, "", testKey, CodeKeyRejected, ""},
+		{429, testKey, "rate_limit", CodeProviderBusy, "rate_limit"},
 	} {
 		t.Run(fmt.Sprint(c.status), func(t *testing.T) {
 			o := fakeAdapter(t, aifake.New(aifake.Reply{Status: c.status, ErrorCode: c.code, ErrorType: c.typ}))
@@ -124,6 +148,31 @@ func TestOpenAIStatusErrors(t *testing.T) {
 			}
 			assertNoKey(t, err, o)
 		})
+	}
+}
+
+// A short key (≤ 40 characters) passes the code check, so an echo of it, or
+// of 8 characters or more of it, is dropped by the key comparison.
+func TestOpenAIKeyEchoDropped(t *testing.T) {
+	const short = "sk-SECRETshortkey123"
+	for _, c := range []struct{ code, typ, want string }{
+		{short, "", ""},
+		{"", short, ""},
+		{"x" + short + "x", "", ""},
+		{"sk-SECRE", "", ""},
+		{"ETshortk", "fallback", "fallback"},
+		{"sk-SECR", "", "sk-SECR"}, // 7 characters: too short to tell, kept
+		{"invalid_api_key", "", "invalid_api_key"},
+	} {
+		o := fakeAdapterWithKey(t, aifake.New(aifake.Reply{Status: 401, ErrorCode: c.code, ErrorType: c.typ}), short)
+		_, err := o.Complete(t.Context(), testReq)
+		var e *Error
+		if !errors.As(err, &e) || e.Code != CodeKeyRejected || e.ProviderCode != c.want {
+			t.Fatalf("code %q type %q: err = %v, want provider code %q", c.code, c.typ, err, c.want)
+		}
+		if strings.Contains(err.Error(), short) {
+			t.Fatalf("key in %q", err.Error())
+		}
 	}
 }
 
@@ -265,6 +314,32 @@ func TestCompleteJSONTwiceInvalid(t *testing.T) {
 	}
 }
 
+func TestCompleteJSONNoRetryOnTooLarge(t *testing.T) {
+	fake := aifake.New(aifake.Reply{BodyBytes: 2 << 20}, aifake.Reply{Content: `{"ok":true}`})
+	_, err := CompleteJSON(t.Context(), fakeAdapter(t, fake), testReq, nil)
+	if CodeOf(err) != CodeBadOutput || !errors.Is(err, netguard.ErrTooLarge) || len(fake.Requests()) != 1 {
+		t.Fatalf("err %v, %d requests", err, len(fake.Requests()))
+	}
+}
+
+func TestCompleteJSONRetriesBrokenEnvelope(t *testing.T) {
+	var n atomic.Int32
+	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if n.Add(1) == 1 {
+			_, _ = w.Write([]byte(`{"choices": [`))
+			return
+		}
+		aifake.New(aifake.Reply{Content: `{"ok":true}`, TokensIn: 2, TokensOut: 1}).ServeHTTP(w, r)
+	})
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	o := NewOpenAI(testKey, "m", srv.URL, netguard.New(netguard.Options{AllowInsecureLocal: true}))
+	resp, err := CompleteJSON(t.Context(), o, testReq, nil)
+	if err != nil || n.Load() != 2 || resp.Usage != (Usage{2, 1}) {
+		t.Fatalf("err %v, %d requests, usage %+v", err, n.Load(), resp.Usage)
+	}
+}
+
 func TestCompleteJSONNoRetryOnOtherErrors(t *testing.T) {
 	fake := aifake.New(aifake.Reply{Status: 429, ErrorCode: "rate_limit_exceeded"})
 	_, err := CompleteJSON(t.Context(), fakeAdapter(t, fake), testReq, nil)
@@ -276,7 +351,7 @@ func TestCompleteJSONNoRetryOnOtherErrors(t *testing.T) {
 func TestSanitizeCode(t *testing.T) {
 	for in, want := range map[string]string{
 		"invalid_api_key": "invalid_api_key", "model.not-found_2": "model.not-found_2",
-		"": "", "has space": "", "quote\"": "", "é": "", strings.Repeat("a", 64): strings.Repeat("a", 64), strings.Repeat("a", 65): "",
+		"": "", "has space": "", "quote\"": "", "é": "", strings.Repeat("a", 40): strings.Repeat("a", 40), strings.Repeat("a", 41): "",
 	} {
 		if got := SanitizeCode(in); got != want {
 			t.Errorf("SanitizeCode(%q) = %q", in, got)
@@ -284,5 +359,8 @@ func TestSanitizeCode(t *testing.T) {
 	}
 	if CodeOf(nil) != "" || CodeOf(errors.New("x")) != CodeProviderError {
 		t.Error("CodeOf")
+	}
+	if codeWithoutKey("abc", "") != "abc" || codeWithoutKey("", "key") != "" {
+		t.Error("codeWithoutKey without a key or a code")
 	}
 }

@@ -4,8 +4,8 @@
 // client in insecure-local mode.
 //
 // Each request takes the next scripted Reply; when the script is used up,
-// Default answers. Every request is recorded (headers included) so tests can
-// check what was sent.
+// the default reply (SetDefault) answers. Every request is recorded (headers
+// included) so tests can check what was sent.
 package aifake
 
 import (
@@ -52,12 +52,20 @@ type Request struct {
 type Server struct {
 	mu       sync.Mutex
 	script   []Reply
-	Default  Reply
+	def      Reply
 	requests []Request
 }
 
-// New returns a fake answering replies in order, then Default.
+// New returns a fake answering replies in order, then the default reply
+// (the zero Reply unless SetDefault).
 func New(replies ...Reply) *Server { return &Server{script: replies} }
+
+// SetDefault sets the reply used once the script is used up.
+func (s *Server) SetDefault(r Reply) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.def = r
+}
 
 // Push appends replies to the script.
 func (s *Server) Push(replies ...Reply) {
@@ -88,7 +96,7 @@ func (s *Server) next(r Request) Reply {
 	defer s.mu.Unlock()
 	s.requests = append(s.requests, r)
 	if len(s.script) == 0 {
-		return s.Default
+		return s.def
 	}
 	rep := s.script[0]
 	s.script = s.script[1:]

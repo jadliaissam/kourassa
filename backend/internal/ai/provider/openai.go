@@ -16,10 +16,19 @@ import (
 // DefaultOpenAIBaseURL is used when a key has no base URL.
 const DefaultOpenAIBaseURL = "https://api.openai.com/v1"
 
+// secret holds a key. It is reached only through a pointer, so fmt printing
+// any struct that holds it (even through unexported fields, where fmt cannot
+// call methods) shows an address, never the text; its own methods redact.
+type secret struct{ v string }
+
+func (*secret) Format(f fmt.State, _ rune) { _, _ = io.WriteString(f, "[redacted]") }
+func (*secret) String() string             { return "[redacted]" }
+func (*secret) GoString() string           { return "[redacted]" }
+
 // OpenAI is the OpenAI-compatible chat completions adapter. The key is held
 // only in memory and never printed: %v, %+v, %#v and %s show it redacted.
 type OpenAI struct {
-	key     string
+	key     *secret
 	model   string
 	baseURL string
 	client  *http.Client
@@ -32,7 +41,7 @@ func NewOpenAI(key, model, baseURL string, client *http.Client) *OpenAI {
 	if baseURL == "" {
 		baseURL = DefaultOpenAIBaseURL
 	}
-	return &OpenAI{key: key, model: model, baseURL: baseURL, client: client}
+	return &OpenAI{key: &secret{v: key}, model: model, baseURL: baseURL, client: client}
 }
 
 // Format prints the adapter without its key, for every verb.
@@ -99,7 +108,7 @@ func (o *OpenAI) Complete(ctx context.Context, req Request) (Response, error) {
 		// Only a malformed stored base URL gets here; refuse it like the guard.
 		return Response{}, NewError(CodeAddressRefused, "", netguard.ErrAddressRefused)
 	}
-	httpReq.Header.Set("Authorization", "Bearer "+o.key)
+	httpReq.Header.Set("Authorization", "Bearer "+o.key.v)
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Accept", "application/json")
 
@@ -116,7 +125,7 @@ func (o *OpenAI) Complete(ctx context.Context, req Request) (Response, error) {
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		code := ""
 		if err == nil {
-			code = openAIErrorCode(data)
+			code = openAIErrorCode(data, o.key.v)
 		}
 		return Response{}, statusError(resp.StatusCode, code)
 	}
@@ -142,9 +151,9 @@ func (o *OpenAI) Complete(ctx context.Context, req Request) (Response, error) {
 }
 
 // openAIErrorCode reads error.code, else error.type, from an error body
-// (`{"error": {"message": …, "type": …, "code": …}}`); the message is
-// never read.
-func openAIErrorCode(data []byte) string {
+// (`{"error": {"message": …, "type": …, "code": …}}`), skipping a value that
+// is not a code or may be the key; the message is never read.
+func openAIErrorCode(data []byte, key string) string {
 	var env struct {
 		Error struct {
 			Code json.RawMessage `json:"code"`
@@ -157,7 +166,7 @@ func openAIErrorCode(data []byte) string {
 	for _, raw := range []json.RawMessage{env.Error.Code, env.Error.Type} {
 		var s string
 		if json.Unmarshal(raw, &s) == nil {
-			if c := SanitizeCode(s); c != "" {
+			if c := codeWithoutKey(SanitizeCode(s), key); c != "" {
 				return c
 			}
 		}

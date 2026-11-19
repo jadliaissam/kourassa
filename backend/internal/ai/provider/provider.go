@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 
 	"github.com/jadliaissam/kourassa/backend/internal/ai/netguard"
 )
@@ -62,7 +63,7 @@ type Provider interface {
 // header or the key.
 type Error struct {
 	Code         string // one of the Code* constants
-	ProviderCode string // the provider's error code or type, [A-Za-z0-9_.-]{1,64}, or ""
+	ProviderCode string // the provider's error code or type, [A-Za-z0-9_.-]{1,40}, or ""
 	cause        error
 }
 
@@ -96,15 +97,29 @@ func CodeOf(err error) string {
 	return CodeProviderError
 }
 
-var codeRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+var codeRe = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,40}$`)
 
-// SanitizeCode keeps a provider error code only when it is 1–64 characters
+// SanitizeCode keeps a provider error code only when it is 1–40 characters
 // of [A-Za-z0-9_.-]; anything else (a sentence, an echoed value) is dropped.
+// An adapter also drops a code that looks like its key (codeWithoutKey).
 func SanitizeCode(s string) string {
 	if codeRe.MatchString(s) {
 		return s
 	}
 	return ""
+}
+
+// codeWithoutKey returns code unless it may be (part of) the key: it
+// contains the key, or is 8 characters or more and the key contains it (an
+// echoing gateway must not put the key into a stored error code).
+func codeWithoutKey(code, key string) string {
+	if code == "" || key == "" {
+		return code
+	}
+	if strings.Contains(code, key) || (len(code) >= 8 && strings.Contains(key, code)) {
+		return ""
+	}
+	return code
 }
 
 // transportError maps a failed HTTP call: a guard refusal is
@@ -141,8 +156,9 @@ func statusError(status int, providerCode string) *Error {
 }
 
 // CompleteJSON calls p and checks the answer with validate (nil: any JSON).
-// An answer that is not JSON, or fails validate, is asked once more; a
-// second failure is ai_bad_output. The usage of both attempts is summed in
+// An answer that is not JSON (or an unreadable envelope), or fails validate,
+// is asked once more; a second failure is ai_bad_output. An answer over the
+// size cap is not asked again (it would likely be as large, and as slow). The usage of both attempts is summed in
 // the returned Response, also on error.
 func CompleteJSON(ctx context.Context, p Provider, req Request, validate func(json.RawMessage) error) (Response, error) {
 	var total Usage
@@ -158,7 +174,7 @@ func CompleteJSON(ctx context.Context, p Provider, req Request, validate func(js
 			resp.Usage = total
 			return resp, nil
 		}
-		if CodeOf(err) != CodeBadOutput || attempt >= 1 {
+		if CodeOf(err) != CodeBadOutput || errors.Is(err, netguard.ErrTooLarge) || attempt >= 1 {
 			return Response{Usage: total}, err
 		}
 		if ctx.Err() != nil {

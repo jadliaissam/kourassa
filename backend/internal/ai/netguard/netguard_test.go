@@ -205,12 +205,24 @@ func TestRedirectRefused(t *testing.T) {
 }
 
 func TestProxyIgnored(t *testing.T) {
-	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1")
-	t.Setenv("HTTP_PROXY", "http://127.0.0.1:1")
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }))
-	defer srv.Close()
-	if err := get(t, New(Options{AllowInsecureLocal: true}), srv.URL); err != nil {
-		t.Fatalf("err = %v (the proxy was used?)", err)
+	sc, ok := New(Options{}).Transport.(*schemeCheck)
+	if !ok {
+		t.Fatal("the client's transport is not the scheme check")
+	}
+	tr, ok := sc.next.(*http.Transport)
+	if !ok || tr.Proxy != nil {
+		t.Fatal("the transport has a proxy function")
+	}
+	// And in use: with a proxy in the environment, a public name is still
+	// dialed at its own checked address.
+	t.Setenv("HTTPS_PROXY", "http://93.184.215.99:3128")
+	t.Setenv("HTTP_PROXY", "http://93.184.215.99:3128")
+	t.Setenv("NO_PROXY", "")
+	res := &fakeResolver{answers: [][]string{{"93.184.215.14"}}}
+	d := &recordingDial{}
+	_ = get(t, New(Options{Resolver: res, Dial: d.dial}), "https://api.example.test/v1")
+	if got := d.dialed(); len(got) != 1 || got[0] != "93.184.215.14:443" {
+		t.Fatalf("dialed %v, want only the checked address", got)
 	}
 }
 
@@ -221,8 +233,9 @@ func TestTimeout(t *testing.T) {
 	defer close(release)
 	start := time.Now()
 	err := get(t, New(Options{AllowInsecureLocal: true, Timeout: 100 * time.Millisecond}), srv.URL)
-	if err == nil || time.Since(start) > 5*time.Second {
-		t.Fatalf("err = %v after %v", err, time.Since(start))
+	var ne net.Error
+	if !errors.As(err, &ne) || !ne.Timeout() || time.Since(start) > 5*time.Second {
+		t.Fatalf("err = %v after %v, want a timeout", err, time.Since(start))
 	}
 	if New(Options{}).Timeout != DefaultTimeout {
 		t.Fatal("the default timeout is not 60 s")
