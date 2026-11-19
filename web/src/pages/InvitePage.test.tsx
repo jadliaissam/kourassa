@@ -45,25 +45,25 @@ test('a new professor sets a name and password and lands in the org, signed in',
   expectNoDuplicateTestIds(container)
   expectEveryElementHasTestId(container)
 
-  fireEvent.change(screen.getByTestId('invite-name'), { target: { value: ' Nouvelle Prof ' } })
-  fireEvent.change(screen.getByTestId('invite-password'), { target: { value: 'long-enough-pw' } })
-  fireEvent.change(screen.getByTestId('invite-confirm'), { target: { value: 'different-pw!' } })
-  fireEvent.click(screen.getByTestId('invite-submit'))
-  expect(await screen.findByTestId('invite-confirm-error')).toHaveTextContent('pas identiques')
-  expect(bodies).toEqual([])
+  // One password field with a show/hide button, no confirmation (M8-T08, forms/autofill-sign-up-form).
+  expect(screen.queryByTestId('invite-confirm')).not.toBeInTheDocument()
+  expect(screen.getByTestId('invite-username')).toHaveAttribute('autocomplete', 'username')
+  expect(screen.getByTestId('invite-username')).toHaveValue('new@univ.test')
+  expect(screen.getByTestId('invite-username')).not.toBeVisible()
+  expect(screen.getByTestId('invite-name')).toHaveAttribute('autocomplete', 'name')
+  expect(screen.getByTestId('invite-password')).toHaveAttribute('autocomplete', 'new-password')
 
+  fireEvent.change(screen.getByTestId('invite-name'), { target: { value: ' Nouvelle Prof ' } })
   fireEvent.change(screen.getByTestId('invite-password'), { target: { value: 'short' } })
-  fireEvent.change(screen.getByTestId('invite-confirm'), { target: { value: 'short' } })
   fireEvent.click(screen.getByTestId('invite-submit'))
   expect(await screen.findByTestId('invite-password-error')).toHaveTextContent('au moins 10')
 
   fireEvent.change(screen.getByTestId('invite-password'), { target: { value: 'long-enough-pw' } })
-  fireEvent.change(screen.getByTestId('invite-confirm'), { target: { value: 'long-enough-pw' } })
   fireEvent.click(screen.getByTestId('invite-submit'))
 
   expect(await screen.findByTestId('classes-empty')).toBeInTheDocument()
   expect(app.router.state.location.pathname).toBe('/workspace/org-a')
-  expect(bodies[1]).toEqual({ token: 'tok-123', display_name: 'Nouvelle Prof', password: 'long-enough-pw' })
+  expect(bodies.at(-1)).toEqual({ token: 'tok-123', display_name: 'Nouvelle Prof', password: 'long-enough-pw' })
 })
 
 test('an existing professor joins, then signs in and comes back to the org', async () => {

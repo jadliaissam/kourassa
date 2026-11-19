@@ -16,7 +16,6 @@ test('the admin impersonates a professor read-only, under the banner, and stops'
   await prof.goto(`/invite#${await invite(page, orgId, email)}`)
   await prof.getByTestId('invite-name').fill('E2E Impersonated')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
-  await prof.getByTestId('invite-confirm').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-empty')).toBeVisible()
 

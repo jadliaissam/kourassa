@@ -53,7 +53,6 @@ test('unread badges, read marks across tabs, reconnect, typing and presence', as
   await prof.goto(`/invite#${await invite(page, orgId, `unread-prof-${Date.now()}@e2e.test`)}`)
   await prof.getByTestId('invite-name').fill('E2E Unread Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
-  await prof.getByTestId('invite-confirm').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()
 

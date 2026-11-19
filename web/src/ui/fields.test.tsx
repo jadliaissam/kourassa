@@ -99,3 +99,22 @@ test('a real option whose value is "empty" does not collide with the placeholder
   expect(screen.getByTestId('demo-select-option-empty')).toHaveTextContent('Nothing')
   expectNoDuplicateTestIds(container)
 })
+
+// M8-T08 (forms/forms §5, visual-design/typography): minimum heights, and
+// 16px text with a 48px height on phones so iOS does not zoom on focus.
+test('text fields grow with their text and are phone-sized below the sm breakpoint', () => {
+  render(
+    <>
+      <Input testId="f-input" label="A" />
+      <Select testId="f-select" label="B" options={[{ value: 'x', label: 'X' }]} />
+    </>,
+  )
+  for (const id of ['f-input', 'f-select']) {
+    const el = screen.getByTestId(id)
+    expect(el).toHaveClass('min-h-10', 'max-sm:min-h-12', 'max-sm:text-base')
+    expect(el.className).not.toMatch(/(?:^|\s)h-\d/)
+  }
+  // An override of the desktop size keeps the phone floor.
+  render(<Input testId="f-small" label="C" className="text-xs" />)
+  expect(screen.getByTestId('f-small')).toHaveClass('text-xs', 'max-sm:text-base')
+})

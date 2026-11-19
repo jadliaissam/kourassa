@@ -37,7 +37,6 @@ test('an assignment graded with a rubric, and a quiz essay reviewed with its key
   await prof.goto(`/invite#${await invite(page, orgId, `m5-prof-${unique()}@e2e.test`)}`)
   await prof.getByTestId('invite-name').fill('E2E M5 Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
-  await prof.getByTestId('invite-confirm').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()
 

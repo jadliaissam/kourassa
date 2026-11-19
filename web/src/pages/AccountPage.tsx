@@ -17,6 +17,7 @@ import { Button } from '../ui/Button'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
 import { Input } from '../ui/Input'
+import { PasswordInput } from '../ui/PasswordInput'
 import { changePassword } from '../auth/account-api'
 import { isApiError } from '../api/client'
 import type { MessageKey } from '../i18n/messages'
@@ -167,12 +168,12 @@ const PASSWORD_ERRORS: Record<string, MessageKey> = {
   no_password: 'account.password.none',
 }
 
-type PasswordField = 'current' | 'next' | 'confirm'
-const PASSWORD_FIELDS: PasswordField[] = ['current', 'next', 'confirm']
+// One new-password field with a show/hide button, no confirmation field (forms/autofill-sign-up-form, M8-T08).
+type PasswordField = 'current' | 'next'
+const PASSWORD_FIELDS: PasswordField[] = ['current', 'next']
 function checkPassword(field: PasswordField, v: Record<PasswordField, string>): MessageKey | undefined {
   if (field === 'current') return v.current.length === 0 ? 'account.password.currentRequired' : undefined
-  if (field === 'next') return v.next.length < MIN_PASSWORD ? 'account.password.tooShort' : undefined
-  return v.confirm !== v.next ? 'account.password.mismatch' : undefined
+  return v.next.length < MIN_PASSWORD ? 'account.password.tooShort' : undefined
 }
 
 /** Account and security (M1-T07b): a new password; the other devices are signed out. */
@@ -181,19 +182,17 @@ function PasswordSection({ email, onChanged }: { email: string; onChanged: () =>
   const toast = useToast()
   const [current, setCurrent] = useState('')
   const [next, setNext] = useState('')
-  const [confirm, setConfirm] = useState('')
   const save = useMutation({
     mutationFn: () => changePassword(current, next),
     onSuccess: (r) => {
       setCurrent('')
       setNext('')
-      setConfirm('')
       toast.push({ kind: 'success', message: r.sessions_ended === 0 ? t('account.password.changedAlone') : t('account.password.changed', { count: r.sessions_ended }) })
       onChanged()
     },
   })
   // Checked when a field is left and on submit, not on each keystroke; the button stays enabled.
-  const fields = useFieldErrors({ current, next, confirm }, PASSWORD_FIELDS, checkPassword)
+  const fields = useFieldErrors({ current, next }, PASSWORD_FIELDS, checkPassword)
   const fieldError = (f: PasswordField) => {
     const key = fields.error(f)
     return key && t(key)
@@ -211,7 +210,7 @@ function PasswordSection({ email, onChanged }: { email: string; onChanged: () =>
       <p data-testid="account-password-hint" className="mb-4 text-sm text-fg-muted">
         {t('account.password.hint')}
       </p>
-      <form data-testid="account-password-form" noValidate onSubmit={submit} onChange={() => save.error && save.reset()} className="grid gap-4 sm:grid-cols-3">
+      <form data-testid="account-password-form" noValidate onSubmit={submit} onChange={() => save.error && save.reset()} className="grid gap-4 sm:grid-cols-2">
         {/* For password managers: which entry this form updates. */}
         <input data-testid="account-password-username" type="email" autoComplete="username" value={email} readOnly hidden />
         <Input
@@ -223,13 +222,12 @@ function PasswordSection({ email, onChanged }: { email: string; onChanged: () =>
           value={current}
           onChange={(e) => {
             setCurrent(e.target.value)
-            fields.input({ current: e.target.value, next, confirm })
+            fields.input({ current: e.target.value, next })
           }}
           onBlur={() => fields.blur('current', current.length > 0)}
         />
-        <Input
+        <PasswordInput
           testId="account-password-new"
-          type="password"
           autoComplete="new-password"
           label={t('account.password.new')}
           hint={t('account.password.rule', { min: MIN_PASSWORD })}
@@ -237,29 +235,16 @@ function PasswordSection({ email, onChanged }: { email: string; onChanged: () =>
           value={next}
           onChange={(e) => {
             setNext(e.target.value)
-            fields.input({ current, next: e.target.value, confirm })
+            fields.input({ current, next: e.target.value })
           }}
           onBlur={() => fields.blur('next', next.length > 0)}
         />
-        <Input
-          testId="account-password-confirm"
-          type="password"
-          autoComplete="new-password"
-          label={t('account.password.confirm')}
-          error={fieldError('confirm')}
-          value={confirm}
-          onChange={(e) => {
-            setConfirm(e.target.value)
-            fields.input({ current, next, confirm: e.target.value })
-          }}
-          onBlur={() => fields.blur('confirm', confirm.length > 0)}
-        />
         {err && (
-          <div data-testid="account-password-error-wrap" className="sm:col-span-3">
+          <div data-testid="account-password-error-wrap" className="sm:col-span-2">
             <FormError testId="account-password-error" message={t(err)} />
           </div>
         )}
-        <div data-testid="account-password-actions" className="sm:col-span-3">
+        <div data-testid="account-password-actions" className="sm:col-span-2">
           <Button testId="account-password-submit" type="submit" loading={save.isPending}>
             {t('account.password.submit')}
           </Button>

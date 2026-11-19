@@ -47,12 +47,9 @@ test('reset: a new password, then back to login with a notice', async () => {
   const { app } = renderApp('/reset#tok-1')
   fireEvent.change(await screen.findByTestId('reset-password'), { target: { value: 'brand-new-password' } })
   expect(window.location.hash).toBe('')
-  fireEvent.change(screen.getByTestId('reset-confirm'), { target: { value: 'something-else' } })
-  fireEvent.click(screen.getByTestId('reset-submit'))
-  expect(await screen.findByTestId('reset-confirm-error')).toHaveTextContent('pas identiques')
-  expect(bodies).toEqual([])
-
-  fireEvent.change(screen.getByTestId('reset-confirm'), { target: { value: 'brand-new-password' } })
+  // One password field with a show/hide button, no confirmation (M8-T08).
+  expect(screen.queryByTestId('reset-confirm')).not.toBeInTheDocument()
+  expect(screen.getByTestId('reset-password')).toHaveAttribute('autocomplete', 'new-password')
   fireEvent.click(screen.getByTestId('reset-submit'))
   expect(await screen.findByTestId('login-reset-done')).toBeInTheDocument()
   expect(app.router.state.location.pathname).toBe('/login')
@@ -67,7 +64,6 @@ test.each([
   fakeApi({ routes: { 'POST /public/password/reset': () => apiError(status, code) } })
   renderApp('/reset#tok')
   fireEvent.change(await screen.findByTestId('reset-password'), { target: { value: 'brand-new-password' } })
-  fireEvent.change(screen.getByTestId('reset-confirm'), { target: { value: 'brand-new-password' } })
   fireEvent.click(screen.getByTestId('reset-submit'))
   expect(await screen.findByTestId('reset-error')).toHaveTextContent(text)
   expect(screen.getByTestId('reset-again')).toHaveAttribute('href', '/forgot')

@@ -47,7 +47,6 @@ test('the class discussion: on, live between two students and the professor, pri
   await prof.goto(`/invite#${await invite(page, orgId, `chat-prof-${Date.now()}@e2e.test`)}`)
   await prof.getByTestId('invite-name').fill('E2E Discussion Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
-  await prof.getByTestId('invite-confirm').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()
 

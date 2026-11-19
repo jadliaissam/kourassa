@@ -21,7 +21,6 @@ test('a professor creates a class, edits it, regenerates its join code and runs 
   await prof.goto(`/invite#${await invite(page, orgId, `classes-${Date.now()}@e2e.test`)}`)
   await prof.getByTestId('invite-name').fill('E2E Classes Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
-  await prof.getByTestId('invite-confirm').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
 
   // No course yet: the classes page points to the courses.

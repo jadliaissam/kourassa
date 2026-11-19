@@ -53,7 +53,6 @@ test('a professor types grades with the keyboard and overrides a quiz cell; the 
   await prof.goto(`/invite#${await invite(page, orgId, `grades-prof-${Date.now()}@e2e.test`)}`)
   await prof.getByTestId('invite-name').fill('E2E Grades Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
-  await prof.getByTestId('invite-confirm').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()
 

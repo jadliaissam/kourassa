@@ -36,7 +36,6 @@ test('a professor resets a forgotten password; other sessions end', async ({ pag
   await first.goto(`/invite#${await linkTo(email, 'invite', '/invite')}`)
   await first.getByTestId('invite-name').fill('Reset Prof')
   await first.getByTestId('invite-password').fill('first-password-1')
-  await first.getByTestId('invite-confirm').fill('first-password-1')
   await first.getByTestId('invite-submit').click()
   await expect(first.getByTestId('classes-empty')).toBeVisible()
 
@@ -49,7 +48,6 @@ test('a professor resets a forgotten password; other sessions end', async ({ pag
   await expect(other.getByTestId('forgot-sent')).toBeVisible()
   await other.goto(`/reset#${await linkTo(email, 'password_reset', '/reset')}`)
   await other.getByTestId('reset-password').fill('second-password-2')
-  await other.getByTestId('reset-confirm').fill('second-password-2')
   await other.getByTestId('reset-submit').click()
   await expect(other.getByTestId('login-reset-done')).toBeVisible()
   await other.getByTestId('login-email').fill(email)
