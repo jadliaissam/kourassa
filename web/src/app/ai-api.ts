@@ -255,5 +255,7 @@ const off = events.on('ai.request_done', (event, queryClient) => {
   // A generation settled (M9-T04b): its course's list and drafts (workspace/ai-drafts-api).
   void queryClient.invalidateQueries({ queryKey: ['ai', 'generations'] })
   void queryClient.invalidateQueries({ queryKey: ['ai', 'drafts'] })
+  // A grading suggestion settled (M9-T05b): the grader's list (workspace/ai-suggest-api).
+  void queryClient.invalidateQueries({ queryKey: ['ai', 'suggestions'] })
 })
 import.meta.hot?.dispose(off)
