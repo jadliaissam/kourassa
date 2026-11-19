@@ -42,6 +42,9 @@ trap cleanup EXIT
 # replaced by $ai_origin, M9-T03), reach it over plain http on loopback, which only
 # AI_ALLOW_INSECURE_LOCAL allows, and the server refuses that flag with the
 # production cookie: with E2E_COOKIE_SECURE=true the AI journeys skip it.
+# A monthly limit of 20 (the cap check of m9.spec.ts reaches it in seconds; no
+# professor of the suite makes that many) and 100 a minute (so the per-minute
+# limit does not come first).
 ai_url=""
 ai_origin=""
 insecure_ai=false
@@ -65,6 +68,7 @@ PORT=$api_port REVISION=$(git -C "$root" rev-parse HEAD) LOGIN_RATE_PER_MIN=1000
   DATABASE_URL="postgres://kourassa:kourassa@localhost:5432/$db?sslmode=disable" \
   S3_ENDPOINT=http://localhost:9000 S3_BUCKET=kourassa-files S3_ACCESS_KEY_ID=kourassa-dev S3_SECRET_ACCESS_KEY=kourassa-dev-secret \
   AI_KEYRING="1:$(openssl rand -base64 32)" AI_ALLOW_INSECURE_LOCAL=$insecure_ai \
+  AI_MONTHLY_REQUESTS=20 AI_RATE_PER_MINUTE=100 \
   AI_ANTHROPIC_BASE_URL="$ai_origin" AI_GEMINI_BASE_URL="$ai_origin" \
   "$work/kourassa" >"$work/api.log" 2>&1 &
 pids+=($!)

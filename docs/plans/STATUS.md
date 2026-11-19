@@ -7,7 +7,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 ## Housekeeping (before M0-T01)
 - [ ] H1. Move `github_token.txt` and `r2_secret.txt` out of the project folder before `git init` (and rotate both credentials, since they sat in plain files)
 - [x] H2. Reconcile PLAN.md / P0.md / STATUS.md with ROADMAP.md
-- [ ] H3. CI: build once, ship what was tested (owner 2026-11-19): `ops` builds each image once, pushes `:<sha>` to GHCR and smoke-tests that image; `deploy` deploys the existing `:<sha>` without rebuilding (the rollback path); a push to `main` skips the tests when that commit already has a green `ci-ok` from its PR; a cleanup policy for unmerged PR images; README and `docs/ops/rollback.md`. Next task, before M9-T08b.
+- [x] H3. CI: build once, ship what was tested (owner 2026-11-19): `ops` builds each image once, pushes `:<sha>` to GHCR and smoke-tests that image; `deploy` deploys the existing `:<sha>` without rebuilding (the rollback path); a push to `main` skips the tests when that commit already has a green `ci-ok` from its PR; a cleanup policy for unmerged PR images; README and `docs/ops/rollback.md`. Done 2026-11-19 (PR #116, c66758e).
 
 ## Gate (details in ROADMAP.md section 5; G2, G3, G9 done in Round 69)
 - [ ] Replace the GHCR pull credential in CapRover with a `read:packages`-only token
@@ -255,8 +255,9 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M9-T05 | Grading suggestions (T05a server, T05b screens) | done 2026-11-19 (T05a, T05b; local, rule 11) |
 | M9-T05a | Grading suggestions: server (pseudonymized prompt, levels and points checked, `ai_suggestions`, routes) | done 2026-11-19 (local, rule 11) |
 | M9-T05b | Grading suggestions: the screens (speed graders' panel, Suggérer, Appliquer) | done 2026-11-19 (local, rule 11) |
-| M9-T08 ★ | Release `v1.6` (T08a data rights, T08b journey + note) | doing (T08a done; next: T08b) |
+| M9-T08 ★ | Release `v1.6` (T08a data rights, T08b journey + note) | done 2026-11-19 (T08a, T08b; T08b local, merge pending); the `v1.6` tag waits for the owner's production checks with a real key of each provider (`docs/releases/v1.6.md`) |
 | M9-T08a | Data rights for M9 (suggestions deleted with the student, migration 00102) | done 2026-11-19 (local) |
+| M9-T08b | Journey e2e (`m9.spec`), Lighthouse record, `docs/releases/v1.6.md` | done 2026-11-19 (local; implementer Sonnet, reviewer Opus: two blocking fixed (note said M9 undeployed; attribution trailer), should-fix applied) |
 ## M4–M13 (post-pilot)
 M10–M13 not started (M4, M5, M7, M8, M9 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
 
