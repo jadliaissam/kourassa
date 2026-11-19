@@ -84,7 +84,7 @@ export function Tabs({ testId, tabs, value, onChange, label, activation = 'autom
               onClick={() => onChange(t.id)}
               onKeyDown={(e) => onKeyDown(e, i)}
               className={cn(
-                '-mb-px shrink-0 border-b-2 px-4 py-2.5 text-sm font-medium transition-[color,border-color] duration-150 ease-out focus-visible:outline-offset-[-2px] motion-reduce:transition-none',
+                '-mb-px min-h-10 shrink-0 border-b-2 px-4 py-2.5 text-sm font-medium max-sm:min-h-12 transition-[color,border-color] duration-150 ease-out focus-visible:outline-offset-[-2px] motion-reduce:transition-none',
                 selected ? 'border-brand text-accent' : 'border-transparent text-fg-muted hover:text-fg',
                 t.badge && 'inline-flex items-center gap-1.5',
               )}
