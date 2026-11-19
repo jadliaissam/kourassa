@@ -557,6 +557,27 @@ func TestCookieSecureFlagFollowsConfig(t *testing.T) {
 	}
 }
 
+// Over plain http the plain cookie is read first: a dead __Host- cookie left
+// on localhost by a run with COOKIE_SECURE on (which the plain clearCookie
+// cannot remove) does not lock the browser out once it signs in again.
+func TestPlainCookieWinsOverHTTP(t *testing.T) {
+	e := newEnv(t, func(c *config.Config) { c.CookieSecure = false })
+	e.account(db.RoleProfessor, "p@example.test", testPassword)
+	dead := &http.Cookie{Name: CookieName, Value: "dead-token"}
+	if rec := e.me(dead); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("dead __Host- cookie alone: %d", rec.Code)
+	}
+	token := setCookies(e.login("p@example.test", testPassword))[LegacyCookieName].Value
+	rec := e.do("GET", "/app/me", "", withCookie(dead), withCookie(&http.Cookie{Name: LegacyCookieName, Value: token}))
+	if rec.Code != http.StatusOK {
+		t.Errorf("plain cookie beside a dead __Host- one: %d %s", rec.Code, rec.Body)
+	}
+	// Without a plain cookie the __Host- one is still read (tests, a Secure run's live session).
+	if rec := e.me(&http.Cookie{Name: CookieName, Value: token}); rec.Code != http.StatusOK {
+		t.Errorf("__Host- cookie alone over http: %d", rec.Code)
+	}
+}
+
 // setCookies maps each Set-Cookie of rec by name (the last one wins, as in a browser).
 func setCookies(rec *httptest.ResponseRecorder) map[string]*http.Cookie {
 	out := map[string]*http.Cookie{}

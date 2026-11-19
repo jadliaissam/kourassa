@@ -198,18 +198,25 @@ func (s *Service) cookieName() string {
 	return LegacyCookieName
 }
 
-// SessionToken is the session token the request carries: the __Host-
-// cookie first (a browser sends it over https only), else LegacyCookieName
-// over plain http or during the rename's rollout.
+// SessionToken is the session token the request carries, under the name the
+// session cookie is set with first (cookieName), then under the other one:
+// with COOKIE_SECURE on, __Host-kourassa_session, then kourassa_session
+// during the rename's rollout; over plain http, kourassa_session, then
+// __Host-kourassa_session. Over http a dead __Host- cookie (left on
+// localhost by a run with COOKIE_SECURE on) is never cleared by the plain
+// clearCookie, so it must not shadow the live plain one (M8-T09 review).
 func (s *Service) SessionToken(r *http.Request) (string, bool) {
-	if c, err := r.Cookie(CookieName); err == nil && c.Value != "" {
-		return c.Value, true
+	names := []string{CookieName, LegacyCookieName}
+	switch {
+	case !s.cfg.CookieSecure:
+		names = []string{LegacyCookieName, CookieName}
+	case !legacyCookieRollout:
+		names = names[:1]
 	}
-	if s.cfg.CookieSecure && !legacyCookieRollout {
-		return "", false
-	}
-	if c, err := r.Cookie(LegacyCookieName); err == nil && c.Value != "" {
-		return c.Value, true
+	for _, name := range names {
+		if c, err := r.Cookie(name); err == nil && c.Value != "" {
+			return c.Value, true
+		}
 	}
 	return "", false
 }

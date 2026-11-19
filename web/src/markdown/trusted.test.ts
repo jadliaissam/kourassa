@@ -79,11 +79,44 @@ test('every HTML sink takes the sanitize-html policy', () => {
     }
   }
   expect(sinks.length).toBeGreaterThan(0)
-  const allowed = (s: string) => /: __html (markdownHTML\(\w+\)|html)$/.test(s) || /: innerHTML markdownHTML\(\w+\)( as string)?$/.test(s)
+  const allowed = (s: string) => /: __html (markdownHTML\(\w+\)|html|previewHTML)$/.test(s) || /: innerHTML markdownHTML\(\w+\)( as string)?$/.test(s)
   expect(sinks.filter((s) => !allowed(s))).toEqual([])
-  // `__html: html` is only Markdown.tsx, where html is markdownHTML's value.
+  // `__html: html` / `previewHTML` hold markdownHTML's value, memoised.
+  for (const s of sinks.filter((x) => x.endsWith('__html previewHTML'))) {
+    const file = s.split(':')[0]
+    expect(code.find((c) => c.file === file)?.src).toMatch(/const previewHTML = useMemo\(\(\) => \(value\.trim\(\) \? markdownHTML\(value\)/)
+  }
   for (const s of sinks.filter((x) => x.endsWith('__html html'))) {
     const file = s.split(':')[0]
     expect(code.find((c) => c.file === file)?.src).toMatch(/const html = useMemo\(\(\) => markdownHTML\(/)
   }
+})
+
+// A TrustedHTML is an object: a new one on every render would make React
+// rewrite innerHTML each time (images reload, the selection goes). The
+// editor's preview keeps its nodes across a render that does not change the
+// text (M8-T09 review).
+test('the editor preview is not rewritten by an unrelated re-render', async () => {
+  vi.stubGlobal('trustedTypes', {
+    createPolicy: (_name: string, rules: { createHTML: (s: string) => string }) => ({
+      createHTML: (s: string) => {
+        const html = rules.createHTML(s)
+        return { toString: () => html }
+      },
+    }),
+  })
+  const { render, screen } = await import('@testing-library/react')
+  const { createElement } = await import('react')
+  const { I18nProvider } = await import('../i18n/I18nProvider')
+  const { default: MarkdownEditor } = await import('./MarkdownEditor')
+  const ui = (label: string, value: string) =>
+    createElement(I18nProvider, { initialLocale: 'fr', children: createElement(MarkdownEditor, { testId: 'ed', label, value, maxLength: 1000, onChange: () => {} }) })
+  const { rerender } = render(ui('Texte', 'Un **gras**'))
+  const first = screen.getByTestId('ed-preview').firstChild
+  expect(screen.getByTestId('ed-preview').innerHTML).toContain('<strong>gras</strong>')
+  rerender(ui('Autre libellé', 'Un **gras**'))
+  expect(screen.getByTestId('ed-preview').firstChild).toBe(first)
+  rerender(ui('Autre libellé', 'Un *autre*'))
+  expect(screen.getByTestId('ed-preview').firstChild).not.toBe(first)
+  expect(screen.getByTestId('ed-preview').innerHTML).toContain('<em>autre</em>')
 })

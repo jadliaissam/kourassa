@@ -1,7 +1,7 @@
 // The Markdown editor (M2-T01): a textarea, a small toolbar (bold, list,
 // link, code) and a live preview. A lazy chunk with the renderer: import it
 // with React.lazy, never from the app shell.
-import { useRef, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { useI18n } from '../i18n/i18n-context'
 import { FormError } from '../admin/period-ui'
 import { Button } from '../ui/Button'
@@ -36,6 +36,10 @@ export default function MarkdownEditor({ testId, label, hint, error, value, maxL
   const { t } = useI18n()
   const area = useRef<HTMLTextAreaElement>(null)
   const [previewing, setPreviewing] = useState(false)
+  // One TrustedHTML per text (M8-T09): a new object on each render would make
+  // React rewrite the preview's innerHTML every time (images reload, a
+  // selection in the preview is lost).
+  const previewHTML = useMemo(() => (value.trim() ? markdownHTML(value) : null), [value])
   const picker = useRef<HTMLInputElement>(null)
   const [uploading, setUploading] = useState(false)
   const [imageFailed, setImageFailed] = useState<string | null>(null)
@@ -147,8 +151,8 @@ export default function MarkdownEditor({ testId, label, hint, error, value, maxL
           aria-label={t('markdown.preview')}
           className={`${previewing ? '' : 'hidden lg:block'} min-w-0 rounded-lg border border-border bg-canvas p-4`}
         >
-          {value.trim() ? (
-            <div data-testid={`${testId}-preview`} data-user-content="" className={PROSE} dangerouslySetInnerHTML={{ __html: markdownHTML(value) }} />
+          {previewHTML !== null ? (
+            <div data-testid={`${testId}-preview`} data-user-content="" className={PROSE} dangerouslySetInnerHTML={{ __html: previewHTML }} />
           ) : (
             <p data-testid={`${testId}-preview-empty`} className="text-sm text-fg-muted">
               {t('markdown.empty')}

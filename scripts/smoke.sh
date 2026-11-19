@@ -150,10 +150,8 @@ case $csp in
   *) fail "CSP Trusted Types directives missing: '$csp'" ;;
 esac
 if [ -n "$(header Content-Security-Policy-Report-Only)" ]; then fail "a Report-Only CSP is left: '$(header Content-Security-Policy-Report-Only)'"; else ok "no Report-Only CSP"; fi
-case $(header Reporting-Endpoints) in
-  *'csp-endpoint="/public/reports"'*) ok "Reporting-Endpoints" ;;
-  *) fail "Reporting-Endpoints: '$(header Reporting-Endpoints)'" ;;
-esac
+# CSP reports only: no `default` endpoint (deprecation and crash reports).
+if [ "$(header Reporting-Endpoints)" = 'csp-endpoint="/public/reports"' ]; then ok "Reporting-Endpoints"; else fail "Reporting-Endpoints: '$(header Reporting-Endpoints)'"; fi
 if [ "$(header Cross-Origin-Opener-Policy)" = same-origin-allow-popups ]; then ok "Cross-Origin-Opener-Policy"; else fail "Cross-Origin-Opener-Policy: '$(header Cross-Origin-Opener-Policy)'"; fi
 if [ "$(header Cross-Origin-Resource-Policy)" = same-origin ]; then ok "Cross-Origin-Resource-Policy"; else fail "Cross-Origin-Resource-Policy: '$(header Cross-Origin-Resource-Policy)'"; fi
 case $(header Strict-Transport-Security) in

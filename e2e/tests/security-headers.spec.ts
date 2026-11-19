@@ -187,7 +187,7 @@ test('every page carries the security headers', async ({ page }) => {
   if (h['strict-transport-security']) {
     expect(h['cross-origin-opener-policy']).toBe('same-origin-allow-popups')
     expect(h['cross-origin-resource-policy']).toBe('same-origin')
-    expect(h['reporting-endpoints']).toContain('csp-endpoint="/public/reports"')
+    expect(h['reporting-endpoints']).toBe('csp-endpoint="/public/reports"')
     expect(h['content-security-policy']).toContain('report-to csp-endpoint')
   }
 })

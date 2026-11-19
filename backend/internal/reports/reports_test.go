@@ -100,7 +100,7 @@ func TestReportsAreBounded(t *testing.T) {
 	if rec := post(h, "192.0.2.2", "application/reports+json", "{nope"); rec.Code != http.StatusBadRequest {
 		t.Errorf("bad JSON: %d", rec.Code)
 	}
-	batch := "[" + strings.TrimSuffix(strings.Repeat(`{"type":"deprecation","url":"https://kourassa.test/","body":{"id":"X"}},`, 15), ",") + "]"
+	batch := "[" + strings.TrimSuffix(strings.Repeat(`{"type":"csp-violation","url":"https://kourassa.test/","body":{"effectiveDirective":"img-src"}},`, 15), ",") + "]"
 	if rec := post(h, "192.0.2.2", "application/reports+json", batch); rec.Code != http.StatusNoContent {
 		t.Errorf("batch: %d %s", rec.Code, rec.Body)
 	}
@@ -133,5 +133,23 @@ func TestReportOrigin(t *testing.T) {
 	}
 	if rec := post(h, "192.0.2.1", "application/reports+json", "[]", "Origin", "http://example.com"); rec.Code != http.StatusNoContent {
 		t.Errorf("same origin: %d %s", rec.Code, rec.Body)
+	}
+	// An opaque origin: accepted on this log-only route.
+	if rec := post(h, "192.0.2.1", "application/reports+json", ttReport, "Origin", "null"); rec.Code != http.StatusNoContent {
+		t.Errorf("Origin: null: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// Only CSP reports are logged: deprecation, intervention and crash reports
+// (Reporting-Endpoints names no default endpoint) are dropped unlogged.
+func TestOtherReportTypesAreDropped(t *testing.T) {
+	logs := capture(t)
+	h := serve(New(Config{}))
+	body := `[{"type":"deprecation","url":"https://kourassa.test/","body":{"id":"X"}},{"type":"crash","url":"https://kourassa.test/","body":{"reason":"oom"}},{"type":"intervention","url":"https://kourassa.test/","body":{"id":"Y"}}]`
+	if rec := post(h, "192.0.2.1", "application/reports+json", body); rec.Code != http.StatusNoContent {
+		t.Fatalf("other types: %d %s", rec.Code, rec.Body)
+	}
+	if strings.Contains(logs.String(), "browser report") {
+		t.Errorf("other types logged:\n%s", logs)
 	}
 }

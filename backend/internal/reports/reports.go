@@ -1,6 +1,7 @@
 // Package reports receives the browser's reports (M8-T09): the
 // Reporting-Endpoints header of the web nginx points CSP and Trusted Types
-// violations (and the browser's deprecation and crash reports) here. Nothing
+// violations here. Reports of any other type (deprecation, intervention,
+// crash: a client could still send them) are dropped unlogged. Nothing
 // is stored: each report is logged as a short summary, without query
 // strings, fragments or the user's text. Spec: docs/specs/web-app.md
 // ("Trusted Types and security headers").
@@ -59,7 +60,7 @@ func New(cfg Config) *Service {
 
 // Routes registers the public route.
 func (s *Service) Routes(reg *authz.Registry) {
-	reg.Handle("POST /public/reports", authz.Public, s.handle)
+	reg.Handle("POST /public/reports", authz.Public, s.handle, authz.AllowNullOrigin())
 }
 
 // report is one report of the Reporting API (application/reports+json).
@@ -78,7 +79,8 @@ var legacyKeys = map[string]string{
 	"line-number": "lineNumber", "column-number": "columnNumber", "status-code": "statusCode", "script-sample": "sample",
 }
 
-// handle answers POST /public/reports: 204 once the reports are logged; 429
+// handle answers POST /public/reports: 204 once the CSP reports are logged
+// (`Origin: null` is accepted: an opaque-origin upload); 429
 // past REPORT_RATE_PER_MIN per client IP (or the global cap), 415 for
 // another media type, 400 for a body over 64 KiB or not JSON.
 func (s *Service) handle(w http.ResponseWriter, r *http.Request) error {
@@ -110,15 +112,30 @@ func (s *Service) handle(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return httpx.BadRequest("bad_request", "invalid report body")
 	}
-	for i, rep := range reports {
-		if i == maxLogged {
-			slog.InfoContext(r.Context(), "browser report: more dropped", "dropped", len(reports)-maxLogged)
+	logged := 0
+	for _, rep := range reports {
+		if rep.Type != "csp-violation" {
+			continue
+		}
+		if logged == maxLogged {
+			slog.InfoContext(r.Context(), "browser report: more dropped", "dropped", countCSP(reports)-maxLogged)
 			break
 		}
 		slog.InfoContext(r.Context(), "browser report", summary(rep, r.UserAgent())...)
+		logged++
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+func countCSP(reports []report) int {
+	n := 0
+	for _, rep := range reports {
+		if rep.Type == "csp-violation" {
+			n++
+		}
+	}
+	return n
 }
 
 // parse reads a Reporting API array, or a single report-uri object.
@@ -164,12 +181,6 @@ func summary(rep report, ua string) []any {
 	for _, k := range []string{"lineNumber", "columnNumber", "statusCode"} {
 		if n, ok := b[k].(float64); ok {
 			attrs = append(attrs, k, int64(n))
-		}
-	}
-	// Deprecation, intervention and crash reports.
-	for _, k := range []string{"id", "reason"} {
-		if v := str(b[k]); v != "" {
-			attrs = append(attrs, k, clip(v))
 		}
 	}
 	if strings.HasPrefix(str(b["effectiveDirective"]), "require-trusted-types-for") || str(b["effectiveDirective"]) == "trusted-types" {
