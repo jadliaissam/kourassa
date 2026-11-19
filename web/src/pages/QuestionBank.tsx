@@ -18,8 +18,9 @@ import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
 import { bankQuery, deleteQuestion, excerptText, isQuestionKind, questionUsesKey, questionUsesQuery, setQuestionRetired, QUESTION_ERRORS, QUESTION_KINDS, type BankFilter, type QuestionRow, type QuestionUse } from '../workspace/questions-api'
 import { removeQuizItem } from '../workspace/quizzes-api'
+import { AiBankPanel } from './AiDrafts'
 
-export function QuestionBank({ orgId, courseId, filter }: { orgId: string; courseId: string; filter: BankFilter }) {
+export function QuestionBank({ orgId, courseId, courseLanguage, filter }: { orgId: string; courseId: string; courseLanguage?: string; filter: BankFilter }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const qc = useQueryClient()
@@ -75,6 +76,7 @@ export function QuestionBank({ orgId, courseId, filter }: { orgId: string; cours
           {t('questions.new')}
         </Link>
       </div>
+      {!filter.retired && <AiBankPanel orgId={orgId} courseId={courseId} courseLanguage={courseLanguage} />}
       {retire.isError && <FormError testId="bank-action-error" message={t(errorMessageKey(retire.error, QUESTION_ERRORS))} />}
       {bank.isPending ? (
         <SkeletonText testId="bank-loading" lines={4} />

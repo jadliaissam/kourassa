@@ -248,10 +248,10 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M9-T06a | Caps + usage: server (caps, org budget, prices, usage routes) | done 2026-11-19 (local, rule 11) |
 | M9-T06b | Caps + usage: the screens | done 2026-11-19 (local, rule 11) |
 | M9-T07 | Class AI language + student notice | done 2026-11-19 (local, rule 11) |
-| M9-T04 | Question generation (T04a server, T04b screens) | doing |
+| M9-T04 | Question generation (T04a server, T04b screens) | done 2026-11-19 (T04a, T04b; local, rule 11) |
 | M9-T04a | Question generation: server (request, prompt, schema, drafts, accept/discard) | done 2026-11-19 (local, rule 11) |
-| M9-T04b | Question generation: the screens | next |
-| M9-T05 | Grading suggestions (T05a server, T05b screens) | todo |
+| M9-T04b | Question generation: the screens | done 2026-11-19 (local, rule 11) |
+| M9-T05 | Grading suggestions (T05a server, T05b screens) | todo (next: T05a) |
 | M9-T08 ★ | Release `v1.6` (T08a data rights, T08b journey + note) | todo |
 ## M4–M13 (post-pilot)
 M10–M13 not started (M4, M5, M7, M8, M9 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
