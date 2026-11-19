@@ -195,9 +195,12 @@ test('every page carries the security headers', async ({ page }) => {
 test('logout clears the site storage but keeps the device keys', async ({ page }) => {
   await signIn(page, '/admin')
   await expect(page.getByTestId('admin-home-header')).toBeVisible()
-  // The session cookie: __Host- over https, its plain name over http.
-  const names = (await page.context().cookies()).map((c) => c.name)
-  expect(names).toContain(new URL(page.url()).protocol === 'https:' ? '__Host-kourassa_session' : 'kourassa_session')
+  // The session cookie: __Host- over https; over http, its plain name unless
+  // the API runs with COOKIE_SECURE (E2E_COOKIE_SECURE=true make e2e-local).
+  const session = (await page.context().cookies()).filter((c) => c.name === '__Host-kourassa_session' || c.name === 'kourassa_session')
+  expect(session).toHaveLength(1)
+  if (new URL(page.url()).protocol === 'https:') expect(session[0]!.name).toBe('__Host-kourassa_session')
+  if (session[0]!.name.startsWith('__Host-')) expect(session[0]).toMatchObject({ secure: true, path: '/', httpOnly: true, sameSite: 'Lax' })
 
   await page.evaluate(() => {
     localStorage.setItem('kourassa-theme', 'dark')
@@ -219,7 +222,7 @@ test('logout clears the site storage but keeps the device keys', async ({ page }
     session: sessionStorage.getItem('e2e-account-session'),
   }))
   expect(left).toEqual({ theme: 'dark', device: 'e2e-device-id-0001', account: null, session: null })
-  expect((await page.context().cookies()).map((c) => c.name)).not.toContain('kourassa_session')
+  expect((await page.context().cookies()).map((c) => c.name).filter((n) => n.endsWith('kourassa_session'))).toEqual([])
   // The browser consumes the header; the API client sees it.
   const again = await page.request.post('/app/auth/logout')
   expect(again.headers()['clear-site-data']).toBe('"cache", "storage"')
