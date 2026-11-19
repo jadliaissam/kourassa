@@ -296,7 +296,7 @@ func TestDevices(t *testing.T) {
 	for range 3 {
 		rec := f.login(prof.Email, "devices-password-1")
 		for _, c := range rec.Result().Cookies() {
-			if c.Name == auth.LegacyCookieName {
+			if c.Name == auth.PlainCookieName {
 				cookies = append(cookies, &http.Cookie{Name: c.Name, Value: c.Value})
 			}
 		}

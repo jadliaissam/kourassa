@@ -392,24 +392,27 @@ func TestImpersonationSessionBounds(t *testing.T) {
 	}
 }
 
-// The session cookie rename (M8-T09): an admin still signed in under the old
-// cookie name starts an impersonation (the new name carries it, the old
-// cookie is expired) and stopping it restores the admin's own session under
-// the new name.
-func TestImpersonationAcrossTheCookieRename(t *testing.T) {
+// The session cookie (M8-T09, M9-T01c): the pre-rename name no longer
+// signs an admin in; under __Host-kourassa_session an impersonation starts
+// (the new name carries it, the old one is not touched) and stopping it
+// restores the admin's own session under that name.
+func TestImpersonationUnderTheHostCookie(t *testing.T) {
 	f := newImpFixture(t)
 	w := f.world
-	legacy := &http.Cookie{Name: auth.LegacyCookieName, Value: w.AdminC.Value}
-	if rec := f.req("POST", "/app/auth/reauth", `{"password":"`+adminPassword+`"}`, legacy); rec.Code != http.StatusNoContent {
-		t.Fatalf("reauth with the old cookie: %d %s", rec.Code, rec.Body)
+	old := &http.Cookie{Name: auth.PlainCookieName, Value: w.AdminC.Value}
+	if rec := f.req("POST", "/app/auth/reauth", `{"password":"`+adminPassword+`"}`, old); rec.Code != http.StatusUnauthorized {
+		t.Fatalf("reauth with the old cookie name: %d %s", rec.Code, rec.Body)
 	}
-	rec := f.req("POST", "/app/admin/impersonations", f.startBody(w.A.Professor.ID, w.A.Org.ID, "Ticket 43: cookie rename"), legacy)
+	if rec := f.req("POST", "/app/auth/reauth", `{"password":"`+adminPassword+`"}`, w.AdminC); rec.Code != http.StatusNoContent {
+		t.Fatalf("reauth: %d %s", rec.Code, rec.Body)
+	}
+	rec := f.req("POST", "/app/admin/impersonations", f.startBody(w.A.Professor.ID, w.A.Org.ID, "Ticket 43: cookie rename"), w.AdminC)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("start with the old cookie: %d %s", rec.Code, rec.Body)
+		t.Fatalf("start: %d %s", rec.Code, rec.Body)
 	}
-	imp, parked, old := setCookie(rec, auth.CookieName), setCookie(rec, auth.AdminCookieName), setCookie(rec, auth.LegacyCookieName)
-	if imp == nil || imp.Value == "" || imp.Value == w.AdminC.Value || parked == nil || parked.Value != w.AdminC.Value || old == nil || old.MaxAge >= 0 {
-		t.Fatalf("start cookies: imp %+v parked %+v old %+v", imp, parked, old)
+	imp, parked := setCookie(rec, auth.CookieName), setCookie(rec, auth.AdminCookieName)
+	if imp == nil || imp.Value == "" || imp.Value == w.AdminC.Value || parked == nil || parked.Value != w.AdminC.Value || setCookie(rec, auth.PlainCookieName) != nil {
+		t.Fatalf("start cookies: imp %+v parked %+v %v", imp, parked, rec.Result().Header["Set-Cookie"])
 	}
 	impC := &http.Cookie{Name: auth.CookieName, Value: imp.Value}
 	if rec := f.req("GET", "/app/me", "", impC); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), w.A.Professor.ID.String()) {

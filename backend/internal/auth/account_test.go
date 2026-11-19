@@ -20,7 +20,7 @@ func (f *resetFixture) signIn(t *testing.T, email, password string, n int) []*ht
 			t.Fatalf("login %s: %d %s", email, rec.Code, rec.Body)
 		}
 		for _, c := range rec.Result().Cookies() {
-			if c.Name == auth.LegacyCookieName {
+			if c.Name == auth.PlainCookieName {
 				out = append(out, &http.Cookie{Name: c.Name, Value: c.Value})
 			}
 		}

@@ -316,7 +316,7 @@ func setup(ctx context.Context, c config, pool *pgxpool.Pool) (*fixture, error) 
 }
 
 // cookie carries the session under both of its names (M8-T09): the API
-// reads __Host-kourassa_session, then kourassa_session (the plain-http name
+// reads __Host-kourassa_session (COOKIE_SECURE on) or kourassa_session (the plain-http name
 // these runs use with COOKIE_SECURE=false), so the token works whichever the
 // API was started with. The sessions are made in the database, not by a
 // login, so there is no Set-Cookie to take the name from.
