@@ -18,6 +18,9 @@ import (
 
 	"github.com/jadliaissam/kourassa/backend/internal/attendance"
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
+	"github.com/jadliaissam/kourassa/backend/internal/chat"
 	"github.com/jadliaissam/kourassa/backend/internal/datarights"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 )
@@ -138,6 +141,24 @@ func TestStudentDeletion(t *testing.T) {
 		VALUES (app_uuid_v7(), $1, $2, $3, $4, 'her-3', 'PII-CHAT-FILE', $5), (app_uuid_v7(), $1, $2, $6, $7, 'prof-3', '', $8)`,
 		w.A.Org.ID, class, chatClass, acct, chatFile, chatDM, w.A.Professor.ID, profChatFile); err != nil {
 		t.Fatal(err)
+	}
+	// The owner's moderation delete of a message of hers, over HTTP (M8-T04a):
+	// its audit row names her by class member id, never her account id
+	// (M8-T06a: the audit log outlives her; the scan below checks it).
+	var moderated uuid.UUID
+	if err := f.owner.QueryRow(ctx, `INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body)
+		VALUES (app_uuid_v7(), $1, $2, $3, $4, 'her-6', 'PII-MODERATED') RETURNING id`, w.A.Org.ID, class, chatClass, acct).Scan(&moderated); err != nil {
+		t.Fatal(err)
+	}
+	chatMux := http.NewServeMux()
+	chat.New(f.api, chat.Config{}).Routes(authz.NewRegistry(chatMux, f.authn))
+	if rec := authztest.Request(chatMux, "DELETE", "/app/chat/messages/"+moderated.String(), "", w.ProfA); rec.Code != http.StatusNoContent {
+		t.Fatalf("the owner's moderation delete: %d %s", rec.Code, rec.Body)
+	}
+	var modMeta string
+	if err := f.owner.QueryRow(ctx, `SELECT meta::text FROM audit_log WHERE action = 'chat.message_deleted' AND target_id = $1`, moderated).Scan(&modMeta); err != nil ||
+		!strings.Contains(modMeta, aminaID.String()) || strings.Contains(modMeta, acct.String()) {
+		t.Fatalf("chat.message_deleted meta: %s %v", modMeta, err)
 	}
 	// Reports (M8-T04a): hers on the professor's message goes with her
 	// account; Badr's on her message stays, on the tombstone.
@@ -511,10 +532,10 @@ func TestStudentDeletion(t *testing.T) {
 	if err := f.owner.QueryRow(ctx, `SELECT (SELECT count(*) FROM chat_messages WHERE sender_id = $1 OR deleted_by = $1 OR body LIKE '%PII%'),
 		  (SELECT count(*) FROM chat_messages WHERE class_id = $2),
 		  (SELECT count(*) FROM chat_messages WHERE class_id = $2 AND deleted_at IS NOT NULL AND deleted_by IS NULL AND body = ''),
-		  (SELECT count(*) FROM chat_messages WHERE class_id = $2 AND sender_id IS NULL AND client_id IN ('her-1', 'her-2', 'her-3') AND deleted_at IS NOT NULL),
+		  (SELECT count(*) FROM chat_messages WHERE class_id = $2 AND sender_id IS NULL AND client_id IN ('her-1', 'her-2', 'her-3', 'her-6') AND deleted_at IS NOT NULL),
 		  (SELECT count(*) FROM chat_messages WHERE class_id = $2 AND deleted_at IS NULL AND client_id = 'prof-1'),
 		  (SELECT count(*) FROM chat_channels WHERE id = $3)`, acct, class, chatDM).Scan(&herChat, &keptChat, &orphanTomb, &noSender, &live, &dms); err != nil ||
-		herChat != 0 || keptChat != 5 || orphanTomb != 4 || noSender != 3 || live != 1 || dms != 0 {
+		herChat != 0 || keptChat != 6 || orphanTomb != 5 || noSender != 4 || live != 1 || dms != 0 {
 		t.Errorf("chat after the deletion: hers %d, in the class %d, tombstones without a deleter %d, without a sender %d, the professor's %d, her DM channel %d, %v",
 			herChat, keptChat, orphanTomb, noSender, live, dms, err)
 	}

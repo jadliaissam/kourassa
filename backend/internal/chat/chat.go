@@ -529,8 +529,8 @@ func (s *Service) messages(w http.ResponseWriter, r *http.Request, a auth.Actor,
 // channels (M8-T04a: the class channel and every DM); anyone else 403
 // not_author. The body and the file go, a tombstone stays (deleted_by says
 // who), chat.deleted is told; the owner's deletion of another's message is
-// audited chat.message_deleted (the channel and the sender, never the
-// body). The channel's rules apply (404 without access, 403 chat_disabled
+// audited chat.message_deleted (the class, the channel and the sender's
+// class member id, never the account id nor the body). The channel's rules apply (404 without access, 403 chat_disabled
 // for a student while off; the owner moderates while off, 409
 // class_read_only), checked before the message is locked, under the
 // channel's lock and the class's share (ChatWriteTarget). Deleting a
@@ -568,9 +568,16 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 			return err
 		}
 		if !own {
-			// A live message has a sender (the table's check).
-			if err := audit.Org(ctx, q, a, a.ActiveOrgID, "chat.message_deleted", "chat_message", m.ID,
-				map[string]any{"class": ch.ClassID, "channel": ch.ID, "sender": m.SenderID}); err != nil {
+			// The sender as the class member, never the account id: the
+			// audit log outlives a student's deletion, and her member row
+			// moves to the "former" account then (M8-T06a). A live message
+			// of another than the owner is a member's (only members and the
+			// owner write); a member id is always there.
+			meta := map[string]any{"class": ch.ClassID, "channel": ch.ID}
+			if m.SenderMemberID != nil {
+				meta["member"] = *m.SenderMemberID
+			}
+			if err := audit.Org(ctx, q, a, a.ActiveOrgID, "chat.message_deleted", "chat_message", m.ID, meta); err != nil {
 				return err
 			}
 		}

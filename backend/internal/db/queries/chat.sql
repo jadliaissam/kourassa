@@ -199,10 +199,16 @@ LIMIT @lim;
 SELECT channel_id FROM chat_messages WHERE id = @id AND org_id = @org_id;
 
 -- A message locked for its deletion (or a report on it, M8-T04a).
+-- sender_member_id: the sender's membership in the message's class (the
+-- owner's moderation delete audits it, never the account: the member row
+-- moves to the "former" account when the student is deleted, M8-T06a);
+-- NULL for the owner's own message or a deleted account's.
 -- name: LockChatMessage :one
-SELECT id, channel_id, class_id, sender_id, deleted_at FROM chat_messages
-WHERE id = @id AND org_id = @org_id
-FOR NO KEY UPDATE;
+SELECT x.id, x.channel_id, x.class_id, x.sender_id, x.deleted_at, m.id AS sender_member_id
+FROM chat_messages x
+LEFT JOIN class_members m ON m.class_id = x.class_id AND m.org_id = x.org_id AND m.account_id = x.sender_id
+WHERE x.id = @id AND x.org_id = @org_id
+FOR NO KEY UPDATE OF x;
 
 -- The tombstone: the text and the file go (the trigger of 00093 releases
 -- the file's reference), who and when stay.

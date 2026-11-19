@@ -128,8 +128,8 @@ func TestChatModerationDelete(t *testing.T) {
 		t.Errorf("audits: %d", n)
 	}
 	if n := f.count(t, `SELECT count(*) FROM audit_log WHERE action = 'chat.message_deleted' AND target_type = 'chat_message' AND target_id = $1
-		AND actor_id = $2 AND meta->>'channel' = $3 AND meta->>'sender' = $4 AND meta->>'class' = $5`,
-		secret.ID, w.A.Professor.ID, c.channel.String(), c.amal.String(), c.class.String()); n != 1 {
+		AND actor_id = $2 AND meta->>'channel' = $3 AND meta->>'member' = $4 AND meta->>'class' = $5 AND NOT meta ? 'sender'`,
+		secret.ID, w.A.Professor.ID, c.channel.String(), memberOf(t, f, c.class, c.amal).String(), c.class.String()); n != 1 {
 		t.Errorf("audit of the class message: %d", n)
 	}
 	if n := f.count(t, `SELECT count(*) FROM audit_log WHERE action = 'chat.message_deleted' AND target_id = $1 AND meta->>'channel' = $2`, dmMsg.ID, dm.ID.String()); n != 1 {
@@ -137,6 +137,11 @@ func TestChatModerationDelete(t *testing.T) {
 	}
 	if n := f.count(t, `SELECT count(*) FROM audit_log WHERE meta::text LIKE '%SECRET%'`); n != 0 {
 		t.Errorf("a body in the audit log")
+	}
+	// Never the sender's account id (M8-T06a: the audit log outlives her
+	// deletion; the member row moves to the "former" account).
+	if n := f.count(t, `SELECT count(*) FROM audit_log WHERE action = 'chat.message_deleted' AND meta::text LIKE '%' || $1::text || '%'`, c.amal); n != 0 {
+		t.Errorf("the sender's account id in %d chat.message_deleted rows", n)
 	}
 	if n := f.count(t, `SELECT count(*) FROM audit_log WHERE action = 'chat.message_deleted' AND target_id = $1`, own.ID); n != 0 {
 		t.Errorf("own deletion audited")

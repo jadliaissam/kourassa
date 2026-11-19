@@ -12,8 +12,9 @@ import (
 // TestStudentExportM8 (M8-T06a, decision 11): the export holds the
 // student's own chat messages (class channel and her DM, oldest first: the
 // class's title, the channel's kind, when sent, the body, the attached
-// file's name), a deleted one (by her or by the professor) with its body
-// and file cleared and who deleted it as a kind; never a classmate's or the
+// file's name), a deleted one (by her, one that carried a file; by the
+// professor, also one whose account is gone since) with its body and file
+// cleared and who deleted it as a kind; never a classmate's or the
 // professor's message, file or name, nor an id; a formula neutralized; the
 // count in the audit row.
 func TestStudentExportM8(t *testing.T) {
@@ -42,7 +43,7 @@ func TestStudentExportM8(t *testing.T) {
 		// then deleted: released), the professor's in her DM, Badr's.
 		{`INSERT INTO files (id, owner_kind, org_id, owner_id, purpose, object_key, name, mime, size, ref_count, uploaded_at)
 		  SELECT x.id, 'org', $1, x.owner, 'chat_attachment', 'orgs/x/' || x.id::text, x.name, 'application/pdf', 10, x.refs, now()
-		  FROM (VALUES ($2::uuid, $3::uuid, 'rapport-amina.pdf', 1), ($4, $3, 'GONE-FILE.pdf', 0), ($5, $6, 'PROF-FILE.pdf', 1), ($7, $8, 'BADR-FILE.pdf', 1)) AS x (id, owner, name, refs)`,
+		  FROM (VALUES ($2::uuid, $3::uuid, 'rapport-amina.pdf', 1), ($4, $3, 'GONE-FILE.pdf', 1), ($5, $6, 'PROF-FILE.pdf', 1), ($7, $8, 'BADR-FILE.pdf', 1)) AS x (id, owner, name, refs)`,
 			[]any{w.A.Org.ID, herFile, acct, herGoneFile, profFile, w.A.Professor.ID, badrFile, badrAcct}},
 		{`INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body, file_id, created_at, deleted_at, deleted_by)
 		  SELECT app_uuid_v7(), $1, $2, x.ch, x.sender, x.cid, x.body, x.file, now() + x.n * interval '1 minute', x.del, x.by FROM (VALUES
@@ -51,16 +52,27 @@ func TestStudentExportM8(t *testing.T) {
 		    (3, $3, $7, 'prof-1', 'PROF-MSG', NULL, NULL, NULL),
 		    (4, $3, $5, 'her-2', '=1+1 formule', NULL, NULL, NULL),
 		    (5, $3, $5, 'her-3', '', $8, NULL, NULL),
-		    (6, $3, $5, 'her-4', '', NULL, now(), $5),
+		    (6, $3, $5, 'her-4', 'Effacé', $12, NULL, NULL),
 		    (7, $3, $5, 'her-5', '', NULL, now(), $7),
 		    (8, $4, $7, 'prof-dm', 'PROF-DM', $10, NULL, NULL),
 		    (9, $4, $5, 'her-dm', 'Question privée', NULL, NULL, NULL),
-		    (10, $11, $6, 'badr-dm', 'BADR-DM', NULL, NULL, NULL)) AS x (n, ch, sender, cid, body, file, del, by)`,
-			[]any{w.A.Org.ID, class, chatClass, herDM, acct, badrAcct, w.A.Professor.ID, herFile, badrFile, profFile, badrDM}},
+		    (10, $11, $6, 'badr-dm', 'BADR-DM', NULL, NULL, NULL),
+		    (11, $3, $5, 'her-6', '', NULL, now(), NULL)) AS x (n, ch, sender, cid, body, file, del, by)`,
+			[]any{w.A.Org.ID, class, chatClass, herDM, acct, badrAcct, w.A.Professor.ID, herFile, badrFile, profFile, badrDM, herGoneFile}},
+		// She deletes her-4, which carried a file: the own delete's
+		// tombstone (TombstoneChatMessage) clears the body and the file;
+		// the file's name must not come back in the export.
+		{`UPDATE chat_messages SET body = '', file_id = NULL, deleted_at = now(), deleted_by = sender_id WHERE client_id = 'her-4' AND sender_id = $1`, []any{acct}},
+		// her-6 was deleted by a professor whose account is gone since
+		// (deleted_by SET NULL): still "professor".
 	} {
 		if _, err := f.owner.Exec(ctx, x.q, x.args...); err != nil {
 			t.Fatalf("%v\n%s", err, x.q)
 		}
+	}
+	var goneRefs int
+	if err := f.owner.QueryRow(ctx, `SELECT ref_count FROM files WHERE id = $1`, herGoneFile).Scan(&goneRefs); err != nil || goneRefs != 0 {
+		t.Fatalf("her deleted message's file not released: %d %v", goneRefs, err)
 	}
 
 	files, e := exportFiles(t, f, amina)
@@ -79,6 +91,7 @@ func TestStudentExportM8(t *testing.T) {
 		{"class", "", "", "author", true},
 		{"class", "", "", "professor", true},
 		{"dm", "Question privée", "", "", false},
+		{"class", "", "", "professor", true},
 	}
 	if len(e.ChatMessages) != len(wants) {
 		t.Fatalf("chat messages: %+v", e.ChatMessages)
@@ -93,7 +106,7 @@ func TestStudentExportM8(t *testing.T) {
 		}
 	}
 	lines := strings.Split(strings.TrimSpace(strings.TrimPrefix(csv, "\xef\xbb\xbf")), "\n")
-	if len(lines) != 7 || lines[0] != "class,channel,sent_at,body,file,deleted_at,deleted_by" {
+	if len(lines) != 8 || lines[0] != "class,channel,sent_at,body,file,deleted_at,deleted_by" {
 		t.Fatalf("chat_messages.csv: %q", csv)
 	}
 	for i, x := range []struct{ prefix, suffix string }{
@@ -103,6 +116,7 @@ func TestStudentExportM8(t *testing.T) {
 		{title + ",class,", ",author"},
 		{title + ",class,", ",professor"},
 		{title + ",dm,", ",Question privée,,,"},
+		{title + ",class,", ",professor"},
 	} {
 		if l := lines[i+1]; !strings.HasPrefix(l, x.prefix) || !strings.HasSuffix(l, x.suffix) {
 			t.Errorf("chat_messages.csv line %d: %q, want %q…%q", i+1, l, x.prefix, x.suffix)
@@ -115,7 +129,7 @@ func TestStudentExportM8(t *testing.T) {
 	for _, b := range files {
 		all.WriteString(b)
 	}
-	for _, leak := range []string{"BADR-MSG", "PROF-MSG", "PROF-DM", "BADR-DM", "PROF-FILE", "BADR-FILE", "GONE-FILE",
+	for _, leak := range []string{"BADR-MSG", "PROF-MSG", "PROF-DM", "BADR-DM", "PROF-FILE", "BADR-FILE", "GONE-FILE", "Effacé",
 		chatClass.String(), herDM.String(), badrDM.String(), herFile.String(), profFile.String(), acct.String(), w.A.Professor.ID.String(), aminaID.String()} {
 		if strings.Contains(all.String(), leak) {
 			t.Errorf("the export holds %q", leak)
@@ -128,7 +142,7 @@ func TestStudentExportM8(t *testing.T) {
 	}
 	var meta string
 	if err := f.owner.QueryRow(ctx, `SELECT meta::text FROM audit_log WHERE action = 'student.data_exported' ORDER BY at DESC, id DESC LIMIT 1`).Scan(&meta); err != nil ||
-		!strings.Contains(meta, `"chat_messages": 6`) {
+		!strings.Contains(meta, `"chat_messages": 7`) {
 		t.Errorf("audit meta: %s %v", meta, err)
 	}
 }
