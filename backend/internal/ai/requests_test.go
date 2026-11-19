@@ -1,12 +1,15 @@
 package ai
 
 import (
+	"context"
 	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,7 +27,7 @@ import (
 // fakeProvider serves fake over TLS on loopback and points f's service at
 // it through a netguard client (insecure-local: loopback allowed). It
 // returns the base URL a key should be saved with.
-func fakeProvider(t *testing.T, f fixture, fake *aifake.Server) string {
+func fakeProvider(t *testing.T, f fixture, fake http.Handler) string {
 	t.Helper()
 	srv := httptest.NewTLSServer(fake)
 	t.Cleanup(srv.Close)
@@ -484,4 +487,69 @@ func errCodeOf(err error) string {
 		return he.Code
 	}
 	return ""
+}
+
+// TestJobContextEnds: a job whose context ends during the provider call
+// (shutdown, lease) returns the context's error and leaves the request
+// running; its next run settles it, the first start kept for the sweeper.
+func TestJobContextEnds(t *testing.T) {
+	f := newFixture(t, mustRing(t, ring1))
+	w := f.w
+	fake := aifake.New()
+	fake.SetDefault(aifake.Reply{Content: `{"ok":true}`})
+	jobCtx, cancel := context.WithCancel(ctx)
+	var hang atomic.Bool
+	hang.Store(true)
+	release := make(chan struct{})
+	h := http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if hang.Load() {
+			cancel()
+			select {
+			case <-r.Context().Done():
+			case <-release:
+			}
+			return
+		}
+		fake.ServeHTTP(rw, r)
+	})
+	saveKey(t, f, w.ProfA, "openai", fakeProvider(t, f, h))
+	t.Cleanup(func() { close(release) }) // before the server's Close (cleanups run last first)
+	id := startTest(t, f, w.ProfA, "openai")
+	var payload []byte
+	if err := f.owner.QueryRow(ctx, `DELETE FROM jobs WHERE kind = $1 RETURNING payload`, KindRequest).Scan(&payload); err != nil {
+		t.Fatal(err)
+	}
+	job := jobs.Job{Kind: KindRequest, Payload: payload, Attempt: 1}
+	if err := f.svc.RequestHandler()(jobCtx, job); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled run: %v", err)
+	}
+	var started time.Time
+	if err := f.owner.QueryRow(ctx, `SELECT started_at FROM ai_requests WHERE id = $1 AND status = 'running'`, id).Scan(&started); err != nil {
+		t.Fatalf("still running: %v", err)
+	}
+	hang.Store(false)
+	if err := f.svc.RequestHandler()(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	var again time.Time
+	if err := f.owner.QueryRow(ctx, `SELECT started_at FROM ai_requests WHERE id = $1 AND status = 'done'`, id).Scan(&again); err != nil || !again.Equal(started) {
+		t.Fatalf("rerun: %v %v %v", again, started, err)
+	}
+}
+
+// TestOpenBoundUnderConcurrency: parallel key tests never pass the bound.
+func TestOpenBoundUnderConcurrency(t *testing.T) {
+	f := newFixture(t, mustRing(t, ring1))
+	w := f.w
+	saveKey(t, f, w.ProfA, "openai", fakeProvider(t, f, aifake.New()))
+	var wg sync.WaitGroup
+	codes := make([]int, 8)
+	for i := range codes {
+		wg.Go(func() { codes[i] = f.do("POST", "/app/ai/keys/openai/test", "", w.ProfA).Code })
+	}
+	wg.Wait()
+	var n int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM ai_requests WHERE owner_id = $1`, w.A.Professor.ID).Scan(&n); err != nil || n != maxOpenRequests {
+		t.Fatalf("rows %d (codes %v) %v", n, codes, err)
+	}
 }

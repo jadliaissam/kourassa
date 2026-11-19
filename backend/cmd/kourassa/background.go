@@ -41,8 +41,10 @@ const (
 // running next to the HTTP server in the API process (the first two on the
 // request pool, the listener on its own connection).
 type background struct {
-	worker  *jobs.Worker
-	sweeper *sweeper.Sweeper
+	worker *jobs.Worker
+	// aiWorker runs only AI requests (nil: AI off).
+	aiWorker *jobs.Worker
+	sweeper  *sweeper.Sweeper
 	// quick runs the quiz auto-submit alone (M3-T09).
 	quick  *sweeper.Sweeper
 	hub    *realtime.Hub
@@ -78,10 +80,14 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 	w.Register(mailer.KindSendEmail, mailer.Handler(m))
 	// A deleted file's object leaves the bucket (Round 102).
 	w.Register(files.KindDeleteObject, files.DeleteObjectHandler(store))
-	// AI requests run only when AI is set up (M9-T02b); otherwise they stay
-	// queued until the sweeper fails them.
+	// AI requests run on a worker of their own (M9-T02b): a slow provider
+	// (up to 60 s a call, twice) never holds the mail and file jobs. It runs
+	// only when AI is set up; otherwise requests stay queued until the
+	// sweeper fails them.
+	var aiWorker *jobs.Worker
 	if aiSvc.Enabled() {
-		w.Register(ai.KindRequest, aiSvc.RequestHandler())
+		aiWorker = jobs.NewWorker(pool, jobs.Options{Concurrency: ai.WorkerConcurrency})
+		aiWorker.Register(ai.KindRequest, aiSvc.RequestHandler())
 	}
 
 	// PGLocker makes each task single-run across API replicas; its connections
@@ -146,7 +152,7 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 			return nil, fmt.Errorf("sweeper: %w", err)
 		}
 	}
-	return &background{worker: w, sweeper: s, quick: quick, hub: hub, listen: listen}, nil
+	return &background{worker: w, aiWorker: aiWorker, sweeper: s, quick: quick, hub: hub, listen: listen}, nil
 }
 
 // start runs the worker and the sweeper until ctx ends. The returned channel
@@ -155,6 +161,9 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 func (b *background) start(ctx context.Context) <-chan struct{} {
 	var wg sync.WaitGroup
 	wg.Go(func() { _ = b.worker.Run(ctx) })
+	if b.aiWorker != nil {
+		wg.Go(func() { _ = b.aiWorker.Run(ctx) })
+	}
 	wg.Go(func() { _ = b.sweeper.Run(ctx) })
 	wg.Go(func() { _ = b.quick.Run(ctx) })
 	if b.listen != nil {

@@ -647,6 +647,17 @@ func (q *Queries) ListProfessorAIKeysToRekey(ctx context.Context, version int32)
 	return items, nil
 }
 
+const lockAIRequestsOfOwner = `-- name: LockAIRequestsOfOwner :exec
+SELECT pg_advisory_xact_lock(hashtextextended($1::text, 0))
+`
+
+// Serializes one professor's request creation (the open-request bound),
+// until the end of the transaction.
+func (q *Queries) LockAIRequestsOfOwner(ctx context.Context, lockKey string) error {
+	_, err := q.db.Exec(ctx, lockAIRequestsOfOwner, lockKey)
+	return err
+}
+
 const rekeyOrgAIKey = `-- name: RekeyOrgAIKey :execrows
 UPDATE org_ai_keys SET ciphertext = $1, nonce = $2, key_version = $3
 WHERE id = $4 AND key_version = $5
@@ -764,7 +775,7 @@ func (q *Queries) StaleAIRequests(ctx context.Context, arg StaleAIRequestsParams
 }
 
 const startAIRequest = `-- name: StartAIRequest :one
-UPDATE ai_requests SET status = 'running', started_at = now()
+UPDATE ai_requests SET status = 'running', started_at = coalesce(started_at, now())
 WHERE id = $1 AND owner_id = $2 AND status IN ('queued', 'running')
 RETURNING id, owner_id, key_org_id, class_id, course_id, kind, key_source, key_id, provider, model, status, error_code, provider_code, tokens_in, tokens_out, created_at, started_at, finished_at
 `
@@ -775,7 +786,8 @@ type StartAIRequestParams struct {
 }
 
 // The worker takes the request (again, after a crash: running stays
-// running). Done or failed (the sweeper was first): no row.
+// running, and its first start stays the sweeper's bound). Done or failed
+// (the sweeper was first): no row.
 func (q *Queries) StartAIRequest(ctx context.Context, arg StartAIRequestParams) (AiRequest, error) {
 	row := q.db.QueryRow(ctx, startAIRequest, arg.ID, arg.OwnerID)
 	var i AiRequest

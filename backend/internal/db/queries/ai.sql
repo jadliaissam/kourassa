@@ -105,6 +105,11 @@ SELECT EXISTS (
   WHERE id = @class_id AND org_id = @org_id AND owner_id = @owner_id AND ai_org_key_enabled
 )::boolean AS allowed;
 
+-- Serializes one professor's request creation (the open-request bound),
+-- until the end of the transaction.
+-- name: LockAIRequestsOfOwner :exec
+SELECT pg_advisory_xact_lock(hashtextextended(@lock_key::text, 0));
+
 -- name: CountOpenAIRequests :one
 SELECT count(*)::integer FROM ai_requests WHERE owner_id = @owner_id AND status IN ('queued', 'running');
 
@@ -117,9 +122,10 @@ RETURNING *;
 SELECT * FROM ai_requests WHERE id = @id AND owner_id = @owner_id;
 
 -- The worker takes the request (again, after a crash: running stays
--- running). Done or failed (the sweeper was first): no row.
+-- running, and its first start stays the sweeper's bound). Done or failed
+-- (the sweeper was first): no row.
 -- name: StartAIRequest :one
-UPDATE ai_requests SET status = 'running', started_at = now()
+UPDATE ai_requests SET status = 'running', started_at = coalesce(started_at, now())
 WHERE id = @id AND owner_id = @owner_id AND status IN ('queued', 'running')
 RETURNING *;
 

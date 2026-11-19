@@ -21,6 +21,7 @@
 --
 -- Data rights: a professor's requests go with the account (cascade); the
 -- class and course links are cleared when those go. No student data.
+-- key_org_id has no delete action: orgs are archived, never deleted.
 -- Additive: a new table and function; older binaries never read them.
 
 -- +goose Up

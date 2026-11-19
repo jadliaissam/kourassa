@@ -60,6 +60,9 @@ const (
 	// hour of retries; the sweeper fails it after 10 minutes anyway.
 	requestAttempts = 3
 	staleBatch      = 100
+	// WorkerConcurrency is the AI worker's parallel calls (its own worker,
+	// apart from mail and files).
+	WorkerConcurrency = 4
 )
 
 // requestPayload is the job's payload: ids only (never the key or a text).
@@ -102,7 +105,7 @@ func resolveKey(ctx context.Context, q *dbq.Queries, owner, org uuid.UUID, class
 	if !ok {
 		return keyRef{}, noKey
 	}
-	ok2, err := q.GetOrgAIKey(ctx, dbq.GetOrgAIKeyParams{OrgID: org, Provider: prov})
+	orgKey, err := q.GetOrgAIKey(ctx, dbq.GetOrgAIKeyParams{OrgID: org, Provider: prov})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return keyRef{}, noKey
 	}
@@ -110,7 +113,7 @@ func resolveKey(ctx context.Context, q *dbq.Queries, owner, org uuid.UUID, class
 		return keyRef{}, err
 	}
 	o, c := org, *classID
-	return keyRef{source: sourceOrg, id: ok2.ID, orgID: &o, classID: &c, model: ok2.Model}, nil
+	return keyRef{source: sourceOrg, id: orgKey.ID, orgID: &o, classID: &c, model: orgKey.Model}, nil
 }
 
 // newRequest describes a request to create.
@@ -126,6 +129,11 @@ type newRequest struct {
 // requests still open gets 429 ai_busy.
 func createRequest(ctx context.Context, tx pgx.Tx, owner uuid.UUID, n newRequest) (dbq.AiRequest, error) {
 	q := dbq.New(tx)
+	// One professor's requests are created one at a time, so parallel
+	// calls cannot each count below the bound and all insert.
+	if err := q.LockAIRequestsOfOwner(ctx, "ai_requests:"+owner.String()); err != nil {
+		return dbq.AiRequest{}, err
+	}
 	open, err := q.CountOpenAIRequests(ctx, owner)
 	if err != nil {
 		return dbq.AiRequest{}, err
@@ -291,7 +299,8 @@ func (s *Service) runRequest(ctx context.Context, j jobs.Job) error {
 		return jobs.Permanent(errors.New("ai: request: bad payload"))
 	}
 	if s.ring == nil {
-		return errors.New("ai: request: AI is not set up")
+		// Not reached: the handler is registered only with a keyring.
+		return jobs.Permanent(errors.New("ai: request: AI is not set up"))
 	}
 	scope := db.Scope{AccountID: p.OwnerID, Role: db.RoleProfessor}
 	if p.OrgID != nil {
