@@ -184,11 +184,15 @@ function StudentClassPageIn() {
             </p>
           )}
           {cls.data.status === 'pending' ? (
-            <p data-testid="student-class-pending" role="status" className="rounded-lg bg-warning-subtle px-3 py-2 text-sm text-warning-fg">
-              {t('studentClass.pending')}
-            </p>
+            <>
+              <p data-testid="student-class-pending" role="status" className="rounded-lg bg-warning-subtle px-3 py-2 text-sm text-warning-fg">
+                {t('studentClass.pending')}
+              </p>
+              {cls.data.ai_notice && <AiNotice className="mt-4" />}
+            </>
           ) : (
             <>
+              {cls.data.ai_notice && <AiNotice className="mb-4" />}
               {contentLoading ? (
                 <SkeletonText testId="student-class-content-loading" lines={4} />
               ) : (
@@ -236,6 +240,17 @@ function StudentClassPageIn() {
         </>
       )}
     </StudentShell>
+  )
+}
+
+/** The class's AI notice (M9-T07): the professor may use an AI assistant; the grade stays theirs. */
+function AiNotice({ className }: { className: string }) {
+  const { t } = useI18n()
+  return (
+    <p data-testid="student-class-ai-notice" className={cn('flex items-start gap-2 rounded-lg bg-brand-subtle px-3 py-2 text-sm text-fg', className)}>
+      <Icon testId="student-class-ai-notice-icon" name="info" className="mt-0.5 size-4 shrink-0 text-accent" />
+      <span data-testid="student-class-ai-notice-text">{t('studentClass.aiNotice')}</span>
+    </p>
   )
 }
 

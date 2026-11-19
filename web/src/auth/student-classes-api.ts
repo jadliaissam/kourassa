@@ -24,6 +24,8 @@ export interface MyClass {
   open_labs?: { id: string; closes_at: string | null }[]
   /** The IANA time zone of the class's org (M7-T09): the class's dates are read and written in it. */
   timezone: string
+  /** The class shows the students' AI notice (M9-T07): its switch, and AI set up on the server. */
+  ai_notice?: boolean
 }
 
 export const myClassesKey = ['me', 'classes'] as const
