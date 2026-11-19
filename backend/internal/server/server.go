@@ -10,6 +10,7 @@ import (
 
 	"github.com/jadliaissam/kourassa/backend/internal/academic"
 	"github.com/jadliaissam/kourassa/backend/internal/adminhome"
+	"github.com/jadliaissam/kourassa/backend/internal/ai"
 	"github.com/jadliaissam/kourassa/backend/internal/announcements"
 	"github.com/jadliaissam/kourassa/backend/internal/assignments"
 	"github.com/jadliaissam/kourassa/backend/internal/attempts"
@@ -89,6 +90,8 @@ type Services struct {
 	Notify *notify.Service
 	// Announcements serves a class's announcements (M7-T02a).
 	Announcements *announcements.Service
+	// AI serves the AI keys (M9-T01a).
+	AI *ai.Service
 	// Chat serves a class's chat (M8-T01a).
 	Chat *chat.Service
 	// Calendar serves the students' and professors' calendar reads (M7-T05a).
@@ -188,6 +191,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Chat != nil {
 		svc.Chat.Routes(reg)
+	}
+	if svc.AI != nil {
+		svc.AI.Routes(reg)
 	}
 	if svc.Labs != nil {
 		svc.Labs.Routes(reg)

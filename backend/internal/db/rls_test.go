@@ -586,6 +586,34 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			// AI org keys (M9-T01a): org RLS; written by the platform admin
+			// in the org's scope.
+			Name: "org_ai_keys",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				k, err := q.UpsertOrgAIKey(ctx, dbq.UpsertOrgAIKeyParams{ID: db.NewID(), OrgID: b.Org.ID, Provider: "openai", Model: "m",
+					Ciphertext: make([]byte, 32), Nonce: make([]byte, 12), KeyVersion: 1, Last4: "abcd"})
+				return k.ID, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM org_ai_keys WHERE id = $1", h.(uuid.UUID)).Scan(&n)
+				return n == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO org_ai_keys (id, org_id, provider, model, ciphertext, nonce, key_version, last4)
+					VALUES ($1, $2, 'gemini', 'm', $3, $4, 1, 'abcd')`, db.NewID(), b.Org.ID, make([]byte, 32), make([]byte, 12))
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE org_ai_keys SET label = 'x' WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM org_ai_keys WHERE id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			Name: "class_groups",
 			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
 				return seedGroup(ctx, q, b)

@@ -371,6 +371,7 @@ type Class struct {
 	AbsenceLimit            *int16
 	ChatClassEnabled        bool
 	ChatDmEnabled           bool
+	AiOrgKeyEnabled         bool
 }
 
 type ClassGroup struct {
@@ -763,6 +764,22 @@ type Org struct {
 	CreatedAt         time.Time
 }
 
+type OrgAiKey struct {
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	Provider   string
+	Label      string
+	BaseUrl    *string
+	Model      string
+	Ciphertext []byte
+	Nonce      []byte
+	KeyVersion int32
+	Last4      string
+	CreatedBy  *uuid.UUID
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+}
+
 type OrgMembership struct {
 	OrgID       uuid.UUID
 	ProfessorID uuid.UUID
@@ -791,6 +808,21 @@ type PasswordReset struct {
 	UsedAt      *time.Time
 	RequestedBy *uuid.UUID
 	CreatedAt   time.Time
+}
+
+type ProfessorAiKey struct {
+	ID         uuid.UUID
+	OwnerID    uuid.UUID
+	Provider   string
+	Label      string
+	BaseUrl    *string
+	Model      string
+	Ciphertext []byte
+	Nonce      []byte
+	KeyVersion int32
+	Last4      string
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
 }
 
 type Question struct {
