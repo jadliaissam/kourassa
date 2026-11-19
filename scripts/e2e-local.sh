@@ -41,6 +41,7 @@ PORT=$api_port REVISION=$(git -C "$root" rev-parse HEAD) LOGIN_RATE_PER_MIN=1000
   SEED_ADMIN_EMAIL=e2e-admin@e2e.test SEED_ADMIN_PASSWORD=e2e-admin-password \
   DATABASE_URL="postgres://kourassa:kourassa@localhost:5432/$db?sslmode=disable" \
   S3_ENDPOINT=http://localhost:9000 S3_BUCKET=kourassa-files S3_ACCESS_KEY_ID=kourassa-dev S3_SECRET_ACCESS_KEY=kourassa-dev-secret \
+  AI_KEYRING="1:$(openssl rand -base64 32)" \
   "$work/kourassa" >"$work/api.log" 2>&1 &
 pids+=($!)
 (cd "$root/web" && VITE_API_PROXY="http://localhost:$api_port" exec npx vite preview --port "$web_port" --strictPort >"$work/web.log" 2>&1) &
