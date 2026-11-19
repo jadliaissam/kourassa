@@ -1,0 +1,134 @@
+{
+  "when": "2026-11-19T06:09:42.197667Z",
+  "base": "http://localhost:8094",
+  "students": 300,
+  "sockets": 301,
+  "rounds": 10,
+  "fetch_after_event": true,
+  "errors": 0,
+  "events_expected": 3010,
+  "events_seen": 3010,
+  "fetches_expected": 3010,
+  "fetches_seen": 3010,
+  "ack_ms": {
+    "P50": 27.8,
+    "P95": 33.6,
+    "P99": 33.6,
+    "Max": 33.6,
+    "Mean": 25.3
+  },
+  "last_event_ms": {
+    "P50": 41.9,
+    "P95": 49,
+    "P99": 49,
+    "Max": 49,
+    "Mean": 39.7
+  },
+  "last_fetch_ms": {
+    "P50": 237.9,
+    "P95": 325.6,
+    "P99": 325.6,
+    "Max": 325.6,
+    "Mean": 247.8
+  },
+  "event_ms": {
+    "P50": 36.1,
+    "P95": 46.2,
+    "P99": 48.1,
+    "Max": 49,
+    "Mean": 34.5
+  },
+  "fetch_ms": {
+    "P50": 191.9,
+    "P95": 244.3,
+    "P99": 303,
+    "Max": 325.6,
+    "Mean": 193.9
+  },
+  "per_round": [
+    {
+      "sender": "professor",
+      "ack_ms": 14.9,
+      "last_event_ms": 22.3,
+      "last_fetch_ms": 325.6,
+      "events": 301,
+      "fetches": 301
+    },
+    {
+      "sender": "student",
+      "ack_ms": 26.7,
+      "last_event_ms": 43.7,
+      "last_fetch_ms": 237.2,
+      "events": 301,
+      "fetches": 301
+    },
+    {
+      "sender": "professor",
+      "ack_ms": 29,
+      "last_event_ms": 41.9,
+      "last_fetch_ms": 256.9,
+      "events": 301,
+      "fetches": 301
+    },
+    {
+      "sender": "student",
+      "ack_ms": 33.6,
+      "last_event_ms": 49,
+      "last_fetch_ms": 237.9,
+      "events": 301,
+      "fetches": 301
+    },
+    {
+      "sender": "professor",
+      "ack_ms": 30,
+      "last_event_ms": 43.7,
+      "last_fetch_ms": 238.5,
+      "events": 301,
+      "fetches": 301
+    },
+    {
+      "sender": "student",
+      "ack_ms": 29.3,
+      "last_event_ms": 48.6,
+      "last_fetch_ms": 244.1,
+      "events": 301,
+      "fetches": 301
+    },
+    {
+      "sender": "professor",
+      "ack_ms": 27.8,
+      "last_event_ms": 39.1,
+      "last_fetch_ms": 232.9,
+      "events": 301,
+      "fetches": 301
+    },
+    {
+      "sender": "student",
+      "ack_ms": 28,
+      "last_event_ms": 43.6,
+      "last_fetch_ms": 253.2,
+      "events": 301,
+      "fetches": 301
+    },
+    {
+      "sender": "professor",
+      "ack_ms": 10.9,
+      "last_event_ms": 29.1,
+      "last_fetch_ms": 215.5,
+      "events": 301,
+      "fetches": 301
+    },
+    {
+      "sender": "student",
+      "ack_ms": 23.2,
+      "last_event_ms": 35.7,
+      "last_fetch_ms": 236.1,
+      "events": 301,
+      "fetches": 301
+    }
+  ],
+  "api_rss_before_mb": 90,
+  "api_rss_max_mb": 183.6,
+  "db_active_max": 5,
+  "pass": true
+}

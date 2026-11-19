@@ -1,6 +1,7 @@
-import { expect, type Page } from '@playwright/test'
+import { expect, type Browser, type Page } from '@playwright/test'
 import { readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { inflateRawSync } from 'node:zlib'
 
 // The seeded platform admin (CapRover SEED_ADMIN_*), given to CI as secrets.
 export const adminEmail = process.env.E2E_ADMIN_EMAIL
@@ -112,4 +113,44 @@ export async function ensureSemester(admin: Page, orgId: string) {
     const res = await admin.request.post(`${base}/${year!.id}/semesters`, { data: { label: 'S1', starts_on: '2025-09-01', ends_on: '2026-01-31' } })
     if (res.status() !== 409) expect(res.status()).toBe(201)
   }
+}
+
+/** A student signs up from the class's join link on a phone-sized page (the mail catcher gives the code) and joins. */
+export async function joinAs(browser: Browser, code: string, name: string, email: string): Promise<Page> {
+  const s = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage()
+  await s.goto(`/join?code=${code}`)
+  await s.getByTestId('join-signup').click()
+  await s.getByTestId('signup-name').fill(name)
+  await s.getByTestId('signup-email').fill(email)
+  await s.getByTestId('signup-password').fill('e2e-student-password')
+  await s.getByTestId('signup-submit').click()
+  const mail = await findMail(email, 'verify_email', '')
+  await s.getByTestId('verify-code').fill(/\b(\d{6})\b/.exec(mail.text)![1]!)
+  await s.getByTestId('verify-submit').click()
+  await s.getByTestId('join-submit').click()
+  await expect(s.getByTestId('join-status')).toBeVisible()
+  return s
+}
+
+/** The entries of a zip (the export), by name. */
+export function unzip(buf: Buffer): Map<string, string> {
+  let eocd = buf.length - 22
+  while (eocd >= 0 && buf.readUInt32LE(eocd) !== 0x06054b50) eocd--
+  expect(eocd).toBeGreaterThanOrEqual(0)
+  const count = buf.readUInt16LE(eocd + 10)
+  let at = buf.readUInt32LE(eocd + 16)
+  const out = new Map<string, string>()
+  for (let i = 0; i < count; i++) {
+    expect(buf.readUInt32LE(at)).toBe(0x02014b50)
+    const method = buf.readUInt16LE(at + 10)
+    const size = buf.readUInt32LE(at + 20)
+    const [n, x, c] = [buf.readUInt16LE(at + 28), buf.readUInt16LE(at + 30), buf.readUInt16LE(at + 32)]
+    const local = buf.readUInt32LE(at + 42)
+    const name = buf.toString('utf8', at + 46, at + 46 + n)
+    const start = local + 30 + buf.readUInt16LE(local + 26) + buf.readUInt16LE(local + 28)
+    const data = buf.subarray(start, start + size)
+    out.set(name, (method === 8 ? inflateRawSync(data) : data).toString('utf8'))
+    at += 46 + n + x + c
+  }
+  return out
 }

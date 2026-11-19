@@ -323,7 +323,8 @@ function Conversation({
                 <ol data-testid={`${testId}-messages`} className="flex flex-col gap-2">
                   {rows.map((r) =>
                     r.kind === 'day' ? (
-                      <li key={r.key} data-testid={`${testId}-${r.key}`} className="flex items-center gap-3 py-1 text-xs text-fg-muted" role="separator">
+                      // A list item (not role="separator": an <ol> holds list items only, M8-T06b Lighthouse); the date is its text.
+                      <li key={r.key} data-testid={`${testId}-${r.key}`} className="flex items-center gap-3 py-1 text-xs text-fg-muted">
                         <span data-testid={`${testId}-${r.key}-rule-start`} aria-hidden="true" className="h-px flex-1 bg-border" />
                         <time data-testid={`${testId}-${r.key}-label`} dateTime={wallClock(r.at, tz).slice(0, 10)}>
                           {fmt.date(r.at, 'long')}
