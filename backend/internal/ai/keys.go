@@ -59,6 +59,18 @@ type Service struct {
 	// insecureLocal (AI_ALLOW_INSECURE_LOCAL) lets a saved base URL be plain
 	// http to a loopback host, the only plain http the client then calls.
 	insecureLocal bool
+	// anthropicURL and geminiURL replace the providers' fixed hosts (empty:
+	// the real APIs); set only for the local fake (WithProviderURLs).
+	anthropicURL, geminiURL string
+}
+
+// WithProviderURLs points the Anthropic and Gemini adapters at other origins
+// (AI_ANTHROPIC_BASE_URL, AI_GEMINI_BASE_URL: the local fake, accepted by
+// config only with AI_ALLOW_INSECURE_LOCAL) and returns s. Empty keeps the
+// real API.
+func (s *Service) WithProviderURLs(anthropic, gemini string) *Service {
+	s.anthropicURL, s.geminiURL = anthropic, gemini
+	return s
 }
 
 // WithClient sets the outbound client (a netguard client built with the

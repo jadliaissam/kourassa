@@ -1,16 +1,12 @@
 package provider
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
-
-	"github.com/jadliaissam/kourassa/backend/internal/ai/netguard"
 )
 
 // DefaultOpenAIBaseURL is used when a key has no base URL.
@@ -99,41 +95,13 @@ func (o *OpenAI) Complete(ctx context.Context, req Request) (Response, error) {
 	body.ResponseFormat.JSONSchema.Schema = req.Schema
 	body.ResponseFormat.JSONSchema.Strict = true
 	body.MaxCompletionTokens = req.MaxTokens
-	raw, err := json.Marshal(body)
+	h := http.Header{}
+	h.Set("Authorization", "Bearer "+o.key.v)
+	data, err := post(ctx, o.client, o.baseURL+"/chat/completions", h, body, func(_ int, b []byte) (int, string) {
+		return 0, openAIErrorCode(b, o.key.v)
+	})
 	if err != nil {
-		return Response{}, fmt.Errorf("ai: encoding the request: %w", err)
-	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, o.baseURL+"/chat/completions", bytes.NewReader(raw))
-	if err != nil {
-		// Only a malformed stored base URL gets here; refuse it like the guard.
-		return Response{}, NewError(CodeAddressRefused, "", netguard.ErrAddressRefused)
-	}
-	httpReq.Header.Set("Authorization", "Bearer "+o.key.v)
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Accept", "application/json")
-
-	resp, err := o.client.Do(httpReq)
-	if err != nil {
-		return Response{}, transportError(err)
-	}
-	defer func() {
-		// Drain a little so the connection can be reused, then close.
-		_, _ = io.CopyN(io.Discard, resp.Body, 4096)
-		_ = resp.Body.Close()
-	}()
-	data, err := netguard.ReadBody(resp.Body, netguard.MaxBody)
-	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		code := ""
-		if err == nil {
-			code = openAIErrorCode(data, o.key.v)
-		}
-		return Response{}, statusError(resp.StatusCode, code)
-	}
-	if err != nil {
-		if errors.Is(err, netguard.ErrTooLarge) {
-			return Response{}, NewError(CodeBadOutput, "", netguard.ErrTooLarge)
-		}
-		return Response{}, transportError(err)
+		return Response{}, err
 	}
 	var env openAIResponse
 	if err := json.Unmarshal(data, &env); err != nil {
@@ -163,13 +131,5 @@ func openAIErrorCode(data []byte, key string) string {
 	if json.Unmarshal(data, &env) != nil {
 		return ""
 	}
-	for _, raw := range []json.RawMessage{env.Error.Code, env.Error.Type} {
-		var s string
-		if json.Unmarshal(raw, &s) == nil {
-			if c := codeWithoutKey(SanitizeCode(s), key); c != "" {
-				return c
-			}
-		}
-	}
-	return ""
+	return firstCode(key, env.Error.Code, env.Error.Type)
 }

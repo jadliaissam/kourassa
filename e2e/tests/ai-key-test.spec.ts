@@ -3,8 +3,9 @@ import { ensureOrg, ensureSemester, invite, mailDir, requireAdminEnv, signIn } f
 
 test.beforeAll(requireAdminEnv)
 
-// "Tester la clé" (M9-T02c; docs/specs/ai.md "Key test screen"): a professor
-// tests an OpenAI-compatible key against the local fake provider
+// "Tester la clé" (M9-T02c, M9-T03; docs/specs/ai.md "Key test screen"): a
+// professor tests an OpenAI-compatible, an Anthropic and a Gemini key against
+// the local fake provider
 // (cmd/aifake, started by make e2e-local): a good key works, a key the
 // provider refuses names the reason and the provider's code, the result
 // arrives over the socket (ai.request_done), and the key never comes back.
@@ -74,11 +75,25 @@ test('a professor tests a key: it works, a refused key says why', async ({ page,
   await prof.getByTestId(/-shell-topbar-language$/).click()
   await expect(prof.locator('html')).toHaveAttribute('dir', 'ltr')
 
-  // 3. A provider whose test is not available yet (until M9-T03).
+  // 3. Anthropic and Gemini (M9-T03): their fixed hosts are the fake here
+  // (AI_ANTHROPIC_BASE_URL, AI_GEMINI_BASE_URL). A good Anthropic key works;
+  // a Gemini key the provider refuses says so with Gemini's own code.
+  const claude = `sk-ant-e2e-${unique()}`
   await prof.getByTestId('account-ai-keys-anthropic-add').click()
-  await prof.getByTestId('account-ai-keys-dialog-key').fill(`sk-ant-e2e-${unique()}`)
+  await prof.getByTestId('account-ai-keys-dialog-key').fill(claude)
   await prof.getByTestId('account-ai-keys-dialog-submit').click()
   await expect(prof.getByTestId('account-ai-keys-dialog')).toHaveCount(0)
   await prof.getByTestId('account-ai-keys-anthropic-test').click()
-  await expect(prof.getByTestId('account-ai-keys-anthropic-test-result')).toHaveText('Le test de ce fournisseur n’est pas encore disponible.')
+  await expect(prof.getByTestId('account-ai-keys-anthropic-test-result')).toHaveAttribute('data-state', 'ok')
+  await expect(prof.getByTestId('account-ai-keys-anthropic-test-result')).toHaveText('La clé fonctionne : le fournisseur a répondu.')
+
+  await prof.getByTestId('account-ai-keys-gemini-add').click()
+  await prof.getByTestId('account-ai-keys-dialog-key').fill(`AIza-e2e-reject-${unique()}`)
+  await prof.getByTestId('account-ai-keys-dialog-submit').click()
+  await expect(prof.getByTestId('account-ai-keys-dialog')).toHaveCount(0)
+  await prof.getByTestId('account-ai-keys-gemini-test').click()
+  await expect(prof.getByTestId('account-ai-keys-gemini-test-result')).toHaveAttribute('data-state', 'failed')
+  await expect(prof.getByTestId('account-ai-keys-gemini-test-result')).toContainText('Échec du test : le fournisseur refuse la clé')
+  await expect(prof.getByTestId('account-ai-keys-gemini-test-result-code-value')).toHaveText('API_KEY_INVALID')
+  expect(await prof.content()).not.toContain(claude)
 })

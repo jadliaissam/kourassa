@@ -156,7 +156,7 @@ func createRequest(ctx context.Context, tx pgx.Tx, owner uuid.UUID, n newRequest
 
 // supported reports whether this server has an adapter for prov (Anthropic
 // and Gemini come with M9-T03).
-func supported(prov string) bool { return prov == "openai" }
+func supported(prov string) bool { return prov == "openai" || prov == "anthropic" || prov == "gemini" }
 
 // testKey answers POST /app/ai/keys/{provider}/test: a tiny request with the
 // professor's own key for that provider, 202 {id, status}. No key: 404.
@@ -264,6 +264,12 @@ func callFor(kind string) (call, bool) {
 func (s *Service) newProvider(prov, key, model string, baseURL *string) (provider.Provider, bool) {
 	if s.client == nil || !supported(prov) {
 		return nil, false
+	}
+	switch prov {
+	case "anthropic":
+		return provider.NewAnthropic(key, model, s.anthropicURL, s.client), true
+	case "gemini":
+		return provider.NewGemini(key, model, s.geminiURL, s.client), true
 	}
 	u := ""
 	if baseURL != nil {

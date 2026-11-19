@@ -6,8 +6,10 @@ DEV_DB := postgres://kourassa:kourassa@localhost:5432/kourassa?sslmode=disable
 DEV_S3 := S3_ENDPOINT=http://localhost:9000 S3_BUCKET=kourassa-files S3_ACCESS_KEY_ID=kourassa-dev S3_SECRET_ACCESS_KEY=kourassa-dev-secret
 # A dev-only AI keyring (M9: seals AI keys saved locally); never a real one. The fake AI provider
 # (cmd/aifake, started by `make dev` on :8099) is reached over plain http on loopback: an OpenAI key
-# with base URL http://127.0.0.1:8099/v1 ("reject" in the key: refused).
-DEV_AI := AI_KEYRING=1:a291cmFzc2EtZGV2LWFpLWtleXJpbmctMzJieXRlcyE= AI_ALLOW_INSECURE_LOCAL=true
+# with base URL http://127.0.0.1:8099/v1 ("reject" in the key: refused). Anthropic and Gemini keys
+# always reach the fake locally (AI_ANTHROPIC_BASE_URL, AI_GEMINI_BASE_URL), never the real APIs.
+DEV_AI := AI_KEYRING=1:a291cmFzc2EtZGV2LWFpLWtleXJpbmctMzJieXRlcyE= AI_ALLOW_INSECURE_LOCAL=true \
+	AI_ANTHROPIC_BASE_URL=http://127.0.0.1:8099 AI_GEMINI_BASE_URL=http://127.0.0.1:8099
 REVISION ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X github.com/jadliaissam/kourassa/backend/internal/config.BuildRevision=$(REVISION)
 
