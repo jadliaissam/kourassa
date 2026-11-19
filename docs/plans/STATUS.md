@@ -228,7 +228,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M8-T05b | Unread, typing, presence: the screens + e2e | done 2026-11-18 (local, rule 11) |
 | M8-T07 | Web fixes: dialogs, focus, form errors (modern-web-guidance audit) | done 2026-11-18 (local, rule 11) |
 | M8-T08 | Web fixes: control sizing, fonts, images (modern-web-guidance audit) | done 2026-11-19 (local, rule 11) |
-| M8-T09 | Trusted Types + security headers (modern-web-guidance audit) | todo |
+| M8-T09 | Trusted Types + security headers (modern-web-guidance audit) | done 2026-11-19 (local, rule 11) |
 | M8-T06 ★ | Release `v1.5` | todo |
 ## M4–M13 (post-pilot)
 M9–M13 not started (M4, M5, M7, M8 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
