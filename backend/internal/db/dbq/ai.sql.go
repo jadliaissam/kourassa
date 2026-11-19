@@ -15,8 +15,9 @@ import (
 
 const classAllowsOrgKey = `-- name: ClassAllowsOrgKey :one
 SELECT EXISTS (
-  SELECT 1 FROM classes
-  WHERE id = $1 AND org_id = $2 AND owner_id = $3 AND ai_org_key_enabled
+  SELECT 1 FROM classes c
+  WHERE c.id = $1 AND c.org_id = $2 AND c.owner_id = $3 AND c.ai_org_key_enabled AND c.archived_at IS NULL
+    AND EXISTS (SELECT 1 FROM org_memberships m WHERE m.org_id = c.org_id AND m.professor_id = c.owner_id AND m.status = 'active')
 )::boolean AS allowed
 `
 
@@ -28,11 +29,40 @@ type ClassAllowsOrgKeyParams struct {
 
 // Whether the org's key may serve this class for this professor (decision 3):
 // the professor owns the class, in that org, and the admin's switch is on.
+// Since M9-T04a also: the class is not archived and the professor is still
+// an active member of the org.
 func (q *Queries) ClassAllowsOrgKey(ctx context.Context, arg ClassAllowsOrgKeyParams) (bool, error) {
 	row := q.db.QueryRow(ctx, classAllowsOrgKey, arg.ClassID, arg.OrgID, arg.OwnerID)
 	var allowed bool
 	err := row.Scan(&allowed)
 	return allowed, err
+}
+
+const classOfCourse = `-- name: ClassOfCourse :one
+SELECT EXISTS (
+  SELECT 1 FROM classes WHERE id = $1 AND org_id = $2 AND owner_id = $3 AND course_id = $4
+)::boolean AS ok
+`
+
+type ClassOfCourseParams struct {
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+	OwnerID  uuid.UUID
+	CourseID uuid.UUID
+}
+
+// A class of the course in the active org, owned by the professor (the
+// org key's class for a generation).
+func (q *Queries) ClassOfCourse(ctx context.Context, arg ClassOfCourseParams) (bool, error) {
+	row := q.db.QueryRow(ctx, classOfCourse,
+		arg.ClassID,
+		arg.OrgID,
+		arg.OwnerID,
+		arg.CourseID,
+	)
+	var ok bool
+	err := row.Scan(&ok)
+	return ok, err
 }
 
 const countAIRequestsSince = `-- name: CountAIRequestsSince :one
@@ -98,6 +128,24 @@ func (q *Queries) DeleteProfessorAIKey(ctx context.Context, arg DeleteProfessorA
 	return result.RowsAffected(), nil
 }
 
+const failDoneAIRequest = `-- name: FailDoneAIRequest :exec
+UPDATE ai_requests SET status = 'failed', error_code = $1
+WHERE id = $2 AND owner_id = $3 AND status = 'done'
+`
+
+type FailDoneAIRequestParams struct {
+	ErrorCode *string
+	ID        uuid.UUID
+	OwnerID   uuid.UUID
+}
+
+// A done generation whose drafts could not be stored (its course went
+// during the call): failed, its tokens kept.
+func (q *Queries) FailDoneAIRequest(ctx context.Context, arg FailDoneAIRequestParams) error {
+	_, err := q.db.Exec(ctx, failDoneAIRequest, arg.ErrorCode, arg.ID, arg.OwnerID)
+	return err
+}
+
 const failStaleAIRequest = `-- name: FailStaleAIRequest :execrows
 UPDATE ai_requests SET status = 'failed', error_code = 'ai_timeout', finished_at = now()
 WHERE id = $1 AND owner_id = $2
@@ -156,6 +204,74 @@ func (q *Queries) FinishAIRequest(ctx context.Context, arg FinishAIRequestParams
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const generationItems = `-- name: GenerationItems :many
+SELECT i.id, i.title, i.body_md FROM course_items i
+JOIN unnest($1::uuid[]) WITH ORDINALITY AS x (id, n) ON x.id = i.id
+WHERE i.course_id = $2 AND i.owner_id = $3 AND i.kind = 'page'
+ORDER BY x.n
+`
+
+type GenerationItemsParams struct {
+	Ids      []uuid.UUID
+	CourseID uuid.UUID
+	OwnerID  uuid.UUID
+}
+
+type GenerationItemsRow struct {
+	ID     uuid.UUID
+	Title  string
+	BodyMd string
+}
+
+// The chosen material pages of a course (pages only), in the given order.
+func (q *Queries) GenerationItems(ctx context.Context, arg GenerationItemsParams) ([]GenerationItemsRow, error) {
+	rows, err := q.db.Query(ctx, generationItems, arg.Ids, arg.CourseID, arg.OwnerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GenerationItemsRow
+	for rows.Next() {
+		var i GenerationItemsRow
+		if err := rows.Scan(&i.ID, &i.Title, &i.BodyMd); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const getAIGeneration = `-- name: GetAIGeneration :one
+SELECT request_id, owner_id, course_id, topic, item_ids, kinds, count, language, drafts, dropped, created_at FROM ai_generations WHERE request_id = $1 AND owner_id = $2
+`
+
+type GetAIGenerationParams struct {
+	RequestID uuid.UUID
+	OwnerID   uuid.UUID
+}
+
+func (q *Queries) GetAIGeneration(ctx context.Context, arg GetAIGenerationParams) (AiGeneration, error) {
+	row := q.db.QueryRow(ctx, getAIGeneration, arg.RequestID, arg.OwnerID)
+	var i AiGeneration
+	err := row.Scan(
+		&i.RequestID,
+		&i.OwnerID,
+		&i.CourseID,
+		&i.Topic,
+		&i.ItemIds,
+		&i.Kinds,
+		&i.Count,
+		&i.Language,
+		&i.Drafts,
+		&i.Dropped,
+		&i.CreatedAt,
+	)
+	return i, err
 }
 
 const getAIRequest = `-- name: GetAIRequest :one
@@ -334,6 +450,30 @@ func (q *Queries) GetOrgTimezone(ctx context.Context, id uuid.UUID) (string, err
 	return timezone, err
 }
 
+const getOwnCourse = `-- name: GetOwnCourse :one
+
+SELECT id, title FROM courses WHERE id = $1 AND owner_id = $2
+`
+
+type GetOwnCourseParams struct {
+	ID      uuid.UUID
+	OwnerID uuid.UUID
+}
+
+type GetOwnCourseRow struct {
+	ID    uuid.UUID
+	Title string
+}
+
+// Question generation (M9-T04a): owner RLS on every table, owner_id named.
+// The course a generation reads from, owned by the professor.
+func (q *Queries) GetOwnCourse(ctx context.Context, arg GetOwnCourseParams) (GetOwnCourseRow, error) {
+	row := q.db.QueryRow(ctx, getOwnCourse, arg.ID, arg.OwnerID)
+	var i GetOwnCourseRow
+	err := row.Scan(&i.ID, &i.Title)
+	return i, err
+}
+
 const getProfessorAIKey = `-- name: GetProfessorAIKey :one
 SELECT id, owner_id, provider, label, base_url, model, ciphertext, nonce, key_version, last4, created_at, updated_at, price_in_per_mtok, price_out_per_mtok FROM professor_ai_keys WHERE owner_id = $1 AND provider = $2
 `
@@ -431,6 +571,70 @@ func (q *Queries) GetProfessorAIKeyForUpdate(ctx context.Context, arg GetProfess
 	return i, err
 }
 
+const insertAIGeneration = `-- name: InsertAIGeneration :exec
+INSERT INTO ai_generations (request_id, owner_id, course_id, topic, item_ids, kinds, count, language)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+`
+
+type InsertAIGenerationParams struct {
+	RequestID uuid.UUID
+	OwnerID   uuid.UUID
+	CourseID  uuid.UUID
+	Topic     string
+	ItemIds   []uuid.UUID
+	Kinds     []string
+	Count     int32
+	Language  string
+}
+
+func (q *Queries) InsertAIGeneration(ctx context.Context, arg InsertAIGenerationParams) error {
+	_, err := q.db.Exec(ctx, insertAIGeneration,
+		arg.RequestID,
+		arg.OwnerID,
+		arg.CourseID,
+		arg.Topic,
+		arg.ItemIds,
+		arg.Kinds,
+		arg.Count,
+		arg.Language,
+	)
+	return err
+}
+
+const insertAIQuestionDraft = `-- name: InsertAIQuestionDraft :exec
+INSERT INTO ai_question_drafts (id, owner_id, course_id, request_id, position, kind, prompt_md, data, answer_key, default_points)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+`
+
+type InsertAIQuestionDraftParams struct {
+	ID            uuid.UUID
+	OwnerID       uuid.UUID
+	CourseID      uuid.UUID
+	RequestID     *uuid.UUID
+	Position      int32
+	Kind          string
+	PromptMd      string
+	Data          []byte
+	AnswerKey     []byte
+	DefaultPoints pgtype.Numeric
+}
+
+func (q *Queries) InsertAIQuestionDraft(ctx context.Context, arg InsertAIQuestionDraftParams) error {
+	_, err := q.db.Exec(ctx, insertAIQuestionDraft,
+		arg.ID,
+		arg.OwnerID,
+		arg.CourseID,
+		arg.RequestID,
+		arg.Position,
+		arg.Kind,
+		arg.PromptMd,
+		arg.Data,
+		arg.AnswerKey,
+		arg.DefaultPoints,
+	)
+	return err
+}
+
 const insertAIRequest = `-- name: InsertAIRequest :one
 INSERT INTO ai_requests (id, owner_id, key_org_id, class_id, course_id, kind, key_source, key_id, provider, model)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -485,6 +689,115 @@ func (q *Queries) InsertAIRequest(ctx context.Context, arg InsertAIRequestParams
 		&i.FinishedAt,
 	)
 	return i, err
+}
+
+const listAIGenerations = `-- name: ListAIGenerations :many
+SELECT g.request_id, g.topic, g.kinds, g.count, g.language, g.drafts, g.dropped, g.created_at,
+       r.status, r.error_code, r.provider_code, r.provider
+FROM ai_generations g JOIN ai_requests r ON r.id = g.request_id AND r.owner_id = g.owner_id
+WHERE g.course_id = $1 AND g.owner_id = $2 AND g.created_at > now() - interval '7 days'
+ORDER BY g.created_at DESC
+LIMIT 20
+`
+
+type ListAIGenerationsParams struct {
+	CourseID uuid.UUID
+	OwnerID  uuid.UUID
+}
+
+type ListAIGenerationsRow struct {
+	RequestID    uuid.UUID
+	Topic        string
+	Kinds        []string
+	Count        int32
+	Language     string
+	Drafts       int32
+	Dropped      int32
+	CreatedAt    time.Time
+	Status       string
+	ErrorCode    *string
+	ProviderCode *string
+	Provider     string
+}
+
+// The course's recent generations, newest first, with their request's state.
+func (q *Queries) ListAIGenerations(ctx context.Context, arg ListAIGenerationsParams) ([]ListAIGenerationsRow, error) {
+	rows, err := q.db.Query(ctx, listAIGenerations, arg.CourseID, arg.OwnerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAIGenerationsRow
+	for rows.Next() {
+		var i ListAIGenerationsRow
+		if err := rows.Scan(
+			&i.RequestID,
+			&i.Topic,
+			&i.Kinds,
+			&i.Count,
+			&i.Language,
+			&i.Drafts,
+			&i.Dropped,
+			&i.CreatedAt,
+			&i.Status,
+			&i.ErrorCode,
+			&i.ProviderCode,
+			&i.Provider,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAIQuestionDrafts = `-- name: ListAIQuestionDrafts :many
+SELECT id, owner_id, course_id, request_id, position, kind, prompt_md, data, answer_key, default_points, created_at, expires_at FROM ai_question_drafts
+WHERE course_id = $1 AND owner_id = $2 AND expires_at > now()
+ORDER BY created_at DESC, position, id
+LIMIT 200
+`
+
+type ListAIQuestionDraftsParams struct {
+	CourseID uuid.UUID
+	OwnerID  uuid.UUID
+}
+
+// A course's live drafts, newest generation first.
+func (q *Queries) ListAIQuestionDrafts(ctx context.Context, arg ListAIQuestionDraftsParams) ([]AiQuestionDraft, error) {
+	rows, err := q.db.Query(ctx, listAIQuestionDrafts, arg.CourseID, arg.OwnerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []AiQuestionDraft
+	for rows.Next() {
+		var i AiQuestionDraft
+		if err := rows.Scan(
+			&i.ID,
+			&i.OwnerID,
+			&i.CourseID,
+			&i.RequestID,
+			&i.Position,
+			&i.Kind,
+			&i.PromptMd,
+			&i.Data,
+			&i.AnswerKey,
+			&i.DefaultPoints,
+			&i.CreatedAt,
+			&i.ExpiresAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listOrgAIKeys = `-- name: ListOrgAIKeys :many
@@ -845,6 +1158,18 @@ func (q *Queries) OwnAIUsage(ctx context.Context, arg OwnAIUsageParams) ([]OwnAI
 	return items, nil
 }
 
+const purgeAIDrafts = `-- name: PurgeAIDrafts :one
+SELECT app_purge_ai_drafts($1::timestamptz)::integer AS purged
+`
+
+// scope-exempt: the sweeper's purge across owners (a definer returning a count).
+func (q *Queries) PurgeAIDrafts(ctx context.Context, now time.Time) (int32, error) {
+	row := q.db.QueryRow(ctx, purgeAIDrafts, now)
+	var purged int32
+	err := row.Scan(&purged)
+	return purged, err
+}
+
 const rekeyOrgAIKey = `-- name: RekeyOrgAIKey :execrows
 UPDATE org_ai_keys SET ciphertext = $1, nonce = $2, key_version = $3
 WHERE id = $4 AND key_version = $5
@@ -899,6 +1224,27 @@ func (q *Queries) RekeyProfessorAIKey(ctx context.Context, arg RekeyProfessorAIK
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const setAIGenerationResult = `-- name: SetAIGenerationResult :exec
+UPDATE ai_generations SET drafts = $1, dropped = $2 WHERE request_id = $3 AND owner_id = $4
+`
+
+type SetAIGenerationResultParams struct {
+	Drafts    int32
+	Dropped   int32
+	RequestID uuid.UUID
+	OwnerID   uuid.UUID
+}
+
+func (q *Queries) SetAIGenerationResult(ctx context.Context, arg SetAIGenerationResultParams) error {
+	_, err := q.db.Exec(ctx, setAIGenerationResult,
+		arg.Drafts,
+		arg.Dropped,
+		arg.RequestID,
+		arg.OwnerID,
+	)
+	return err
 }
 
 const setClassAIOrgKey = `-- name: SetClassAIOrgKey :one
@@ -997,6 +1343,39 @@ func (q *Queries) StartAIRequest(ctx context.Context, arg StartAIRequestParams) 
 		&i.CreatedAt,
 		&i.StartedAt,
 		&i.FinishedAt,
+	)
+	return i, err
+}
+
+const takeAIQuestionDraft = `-- name: TakeAIQuestionDraft :one
+DELETE FROM ai_question_drafts
+WHERE id = $1 AND course_id = $2 AND owner_id = $3 AND expires_at > now()
+RETURNING id, owner_id, course_id, request_id, position, kind, prompt_md, data, answer_key, default_points, created_at, expires_at
+`
+
+type TakeAIQuestionDraftParams struct {
+	ID       uuid.UUID
+	CourseID uuid.UUID
+	OwnerID  uuid.UUID
+}
+
+// Taking a draft (accept or discard): one caller gets it, once.
+func (q *Queries) TakeAIQuestionDraft(ctx context.Context, arg TakeAIQuestionDraftParams) (AiQuestionDraft, error) {
+	row := q.db.QueryRow(ctx, takeAIQuestionDraft, arg.ID, arg.CourseID, arg.OwnerID)
+	var i AiQuestionDraft
+	err := row.Scan(
+		&i.ID,
+		&i.OwnerID,
+		&i.CourseID,
+		&i.RequestID,
+		&i.Position,
+		&i.Kind,
+		&i.PromptMd,
+		&i.Data,
+		&i.AnswerKey,
+		&i.DefaultPoints,
+		&i.CreatedAt,
+		&i.ExpiresAt,
 	)
 	return i, err
 }

@@ -65,6 +65,35 @@ type Account struct {
 	PrefsSavedAt        *time.Time
 }
 
+type AiGeneration struct {
+	RequestID uuid.UUID
+	OwnerID   uuid.UUID
+	CourseID  uuid.UUID
+	Topic     string
+	ItemIds   []uuid.UUID
+	Kinds     []string
+	Count     int32
+	Language  string
+	Drafts    int32
+	Dropped   int32
+	CreatedAt time.Time
+}
+
+type AiQuestionDraft struct {
+	ID            uuid.UUID
+	OwnerID       uuid.UUID
+	CourseID      uuid.UUID
+	RequestID     *uuid.UUID
+	Position      int32
+	Kind          string
+	PromptMd      string
+	Data          []byte
+	AnswerKey     []byte
+	DefaultPoints pgtype.Numeric
+	CreatedAt     time.Time
+	ExpiresAt     time.Time
+}
+
 type AiRequest struct {
 	ID           uuid.UUID
 	OwnerID      uuid.UUID

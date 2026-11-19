@@ -102,6 +102,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	s.itemRoutes(reg)
 	s.fileRoutes(reg)
 	s.questionRoutes(reg)
+	// The AI question drafts (M9-T04a, drafts.go).
+	s.draftRoutes(reg)
 }
 
 // View is a course as the API returns it.

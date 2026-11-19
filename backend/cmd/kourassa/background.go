@@ -139,6 +139,7 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 		// Notifications older than 90 days go, in bounded batches (M7-T01a).
 		// AI requests running 5 minutes or queued 10 fail with ai_timeout (M9-T02b).
 		{Name: "ai.fail_stale", Interval: ai.SweepEvery, Run: aiSvc.FailStale},
+		{Name: "ai.purge_drafts", Interval: ai.PurgeEvery, Run: aiSvc.PurgeDrafts},
 		{Name: "notifications.prune", Interval: notify.PruneEvery, Run: ntf.Prune},
 		{Name: "jobs.prune_dead", Interval: time.Hour, Run: func(ctx context.Context) error {
 			n, err := jobs.PruneDead(ctx, pool, time.Now().Add(-deadJobRetention))
