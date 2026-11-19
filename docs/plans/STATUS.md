@@ -264,7 +264,7 @@ M10–M13 not started (M4, M5, M7, M8, M9 above). Coarse task lists in ROADMAP.m
 | M6 Teaching assistants | dropped |
 | M7 Notifications, calendar, alerts (`v1.4`) | done 2026-11-16, deployed 2026-11-17 (plan `docs/plans/M7.md`; T03, T04 dropped); tag `v1.4` set 2026-11-17 |
 | M8 Class chat (`v1.5`) | done 2026-11-20, deployed (plan `docs/plans/M8.md`); tag `v1.5` waits for the owner's production checks |
-| M9 AI assist, BYOK (`v1.6`) | doing (plan `docs/plans/M9.md`, 2026-11-19) |
+| M9 AI assist, BYOK (`v1.6`) | doing (plan `docs/plans/M9.md`, 2026-11-19); T01–T04, T06, T07 deployed 2026-11-19 (PR #114, `f1b664f`; `AI_KEYRING` set on captain-3; post-deploy e2e green) |
 | M10 Assessment depth + sharing (`v1.7`) | todo (T01–T08) |
 | M11 Engagement + early warning (`v1.8`) | todo (T01–T04) |
 | M12 Projects / internships (`v2.0`) | todo (T01–T07) |
