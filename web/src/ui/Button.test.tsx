@@ -47,7 +47,12 @@ test('variants and sizes only change classes, never the test id', () => {
       </Button>
     </>,
   )
-  expect(screen.getByTestId('demo-a')).toHaveClass('bg-danger', 'h-8')
+  expect(screen.getByTestId('demo-a')).toHaveClass('bg-danger', 'min-h-8')
+  // Minimum heights only (M8-T08): larger text grows the button, never clips it.
+  expect(screen.getByTestId('demo-a').className).not.toMatch(/(?:^|\s)h-\d/)
+  expect(screen.getByTestId('demo-a').className).not.toMatch(/text-\[\d+px\]/)
+  // A 48px touch area on touch screens.
+  expect(screen.getByTestId('demo-b')).toHaveClass('relative', 'pointer-coarse:before:min-h-12', 'pointer-coarse:before:min-w-12')
   expect(screen.getByTestId('demo-b')).toHaveAttribute('aria-label', 'Close')
   expectNoDuplicateTestIds(container)
 })

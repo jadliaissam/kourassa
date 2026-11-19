@@ -31,7 +31,7 @@ export function AuthLayout({ testId, title, subtitle, children, footer }: AuthLa
         className="flex w-full max-w-sm animate-pop-in flex-col gap-5 rounded-2xl border border-border bg-surface p-6 shadow-md motion-reduce:animate-none sm:p-8"
       >
         <div className="flex flex-col gap-1" data-testid={`${testId}-heading`}>
-          <h1 data-testid={`${testId}-title`} className="text-xl font-semibold">
+          <h1 data-testid={`${testId}-title`} className="text-xl font-semibold text-balance">
             {title}
           </h1>
           {subtitle && (

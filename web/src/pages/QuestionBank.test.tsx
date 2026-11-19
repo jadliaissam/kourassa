@@ -550,4 +550,6 @@ test('tags from text and a prompt as a line of text', () => {
   expect(['', '1,234.5', '1e3', 'trois', '3²', '-'].map(numberOf)).toEqual([null, null, null, null, null, null])
   expect(parseTags(' Tris, tris ,, Chapitre  1 ، الفصل الأول')).toEqual(['Tris', 'Chapitre 1', 'الفصل الأول'])
   expect(excerptText('## Tri\n\n![schéma](/app/files/x) Quelle est la **complexité** de `sort` ? [doc](https://a.test)')).toBe('Tri Quelle est la complexité de sort ? doc')
+  // With the size the editor writes after an upload (M8-T08).
+  expect(excerptText('![schéma](/app/files/x){width=800 height=600} Quelle complexité ?')).toBe('Quelle complexité ?')
 })

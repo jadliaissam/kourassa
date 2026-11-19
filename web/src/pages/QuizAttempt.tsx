@@ -464,7 +464,7 @@ function QuestionAnswer({
             dir="ltr"
             autoComplete="off"
             maxLength={40}
-            className="h-12 text-lg"
+            className="min-h-12 text-lg max-sm:text-lg"
             value={typeof value === 'string' ? value : ''}
             disabled={disabled}
             onChange={(e) => onChange(e.target.value)}
@@ -497,7 +497,7 @@ function QuestionAnswer({
             autoCapitalize="off"
             spellCheck={false}
             maxLength={200}
-            className="h-12 text-lg"
+            className="min-h-12 text-lg max-sm:text-lg"
             value={typeof value === 'string' ? value : ''}
             disabled={disabled}
             onChange={(e) => onChange(e.target.value)}

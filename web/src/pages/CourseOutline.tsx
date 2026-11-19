@@ -205,7 +205,7 @@ function Row({ courseId, item, siblings, index, onDelete }: { courseId: string; 
           <Button testId={`${id}-content`} variant="ghost" size="sm" aria-expanded={showItems} onClick={() => setShowItems((v) => !v)}>
             {t('items.toggle', { count: item.items })}
           </Button>
-          <div data-testid={`${id}-actions`} className="flex shrink-0 items-center gap-0.5">
+          <div data-testid={`${id}-actions`} className="flex shrink-0 items-center gap-0.5 pointer-coarse:gap-3">
             <Button
               ref={up}
               testId={`${id}-up`}

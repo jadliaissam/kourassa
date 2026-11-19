@@ -20,7 +20,6 @@ test('a professor accepts an invite, joins a second org and switches between the
   await expect(prof.getByTestId('invite-intro')).toContainText('E2E Invite A')
   await prof.getByTestId('invite-name').fill('E2E Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
-  await prof.getByTestId('invite-confirm').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-empty')).toBeVisible()
   await expect(prof).toHaveURL(new RegExp(`/workspace/${orgA}$`))

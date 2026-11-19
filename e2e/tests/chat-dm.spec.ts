@@ -48,7 +48,6 @@ test('private messages: on, a student writes, the professor answers live, a clas
   await prof.goto(`/invite#${await invite(page, orgId, `dm-prof-${Date.now()}@e2e.test`)}`)
   await prof.getByTestId('invite-name').fill('E2E DM Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
-  await prof.getByTestId('invite-confirm').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()
 

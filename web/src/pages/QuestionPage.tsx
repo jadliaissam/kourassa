@@ -456,7 +456,7 @@ function QuestionForm({ orgId, courseId, question }: { orgId: string; courseId: 
                     value={a.text}
                     maxLength={ANSWER_TEXT_MAX}
                     onChange={(e) => setAccepted(a.key, e.target.value)}
-                    className="h-10 min-w-0 flex-1 rounded-lg border border-border-strong bg-surface px-3 text-sm text-fg shadow-xs transition-[border-color,box-shadow] duration-150 ease-out placeholder:text-fg-muted hover:border-fg-muted/40 focus-visible:border-ring focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none"
+                    className="min-h-10 min-w-0 flex-1 rounded-lg border border-border-strong bg-surface px-3 text-sm text-fg max-sm:min-h-12 max-sm:text-base shadow-xs transition-[border-color,box-shadow] duration-150 ease-out placeholder:text-fg-muted hover:border-fg-muted/40 focus-visible:border-ring focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none"
                   />
                   <Button
                     testId={`${id}-remove`}
@@ -518,9 +518,9 @@ function QuestionForm({ orgId, courseId, question }: { orgId: string; courseId: 
                     value={c.text}
                     maxLength={CHOICE_TEXT_MAX}
                     onChange={(e) => setChoice(c.key, { text: e.target.value })}
-                    className="h-10 min-w-0 flex-1 rounded-lg border border-border-strong bg-surface px-3 text-sm text-fg shadow-xs transition-[border-color,box-shadow] duration-150 ease-out placeholder:text-fg-muted hover:border-fg-muted/40 focus-visible:border-ring focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none"
+                    className="min-h-10 min-w-0 flex-1 rounded-lg border border-border-strong bg-surface px-3 text-sm text-fg max-sm:min-h-12 max-sm:text-base shadow-xs transition-[border-color,box-shadow] duration-150 ease-out placeholder:text-fg-muted hover:border-fg-muted/40 focus-visible:border-ring focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none"
                   />
-                  <div data-testid={`${id}-actions`} className="flex shrink-0 items-center">
+                  <div data-testid={`${id}-actions`} className="flex shrink-0 items-center pointer-coarse:gap-3">
                     <Button testId={`${id}-up`} variant="ghost" size="icon" className="size-9" disabled={i === 0} aria-label={t('questions.choice.up', { n })} onClick={() => move(i, -1)}>
                       <Icon testId={`${id}-up-icon`} name="chevronUp" className="size-4" />
                     </Button>

@@ -628,7 +628,7 @@ function MessageRow({
             {tombstone}
           </p>
         ) : (
-          <div data-testid={`${testId}-bubble`} className={cn('flex items-start gap-1', m.mine && 'flex-row-reverse')}>
+          <div data-testid={`${testId}-bubble`} className={cn('flex items-start gap-1 pointer-coarse:gap-3', m.mine && 'flex-row-reverse')}>
             <div
               data-testid={`${testId}-bubble-box`}
               className={cn('flex min-w-0 flex-col gap-2 rounded-2xl px-3 py-2', m.mine ? 'items-end bg-brand-subtle' : 'items-start border border-border bg-surface')}
@@ -754,7 +754,7 @@ function PendingRow({
             <p data-testid={`${testId}-error`} className="text-xs text-danger-fg">
               {chatErrorText(t, p.error)}
             </p>
-            <div data-testid={`${testId}-actions`} className="flex gap-1">
+            <div data-testid={`${testId}-actions`} className="flex gap-1 pointer-coarse:gap-3">
               {/* A type, size or name the server refused is refused again: only "Abandonner". */}
               {canSend && canRetry(p.error) && (
                 <Button testId={`${testId}-retry`} variant="secondary" size="sm" onClick={onRetry}>
@@ -887,7 +887,7 @@ function Composer({
           }}
           onKeyDown={onKeyDown}
           className={cn(
-            'max-h-40 min-h-11 w-full resize-none rounded-lg border bg-surface px-3 py-2 text-sm text-fg shadow-xs transition-[border-color,box-shadow] duration-150 ease-out field-sizing-content placeholder:text-fg-muted focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none',
+            'max-h-40 min-h-11 w-full resize-none rounded-lg border bg-surface px-3 py-2 text-sm text-fg shadow-xs transition-[border-color,box-shadow] duration-150 ease-out field-sizing-content max-sm:text-base placeholder:text-fg-muted focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none',
             over ? 'border-danger' : 'border-border-strong focus-visible:border-ring',
           )}
         />

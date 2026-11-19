@@ -124,18 +124,27 @@ test('the password change: rules, a wrong current password, then success signs t
   expect(screen.getByTestId('account-password-new-error')).toHaveTextContent('trop court')
   fireEvent.change(screen.getByTestId('account-password-new'), { target: { value: 'new-password-1' } })
   expect(screen.queryByTestId('account-password-new-error')).not.toBeInTheDocument()
+  // One new-password field, no confirmation (M8-T08).
+  expect(screen.queryByTestId('account-password-confirm')).not.toBeInTheDocument()
+  expect(screen.getByTestId('account-password-new')).toHaveAttribute('autocomplete', 'new-password')
+  expect(screen.getByTestId('account-password-current')).toHaveAttribute('autocomplete', 'current-password')
   // A new error waits for the field to be left, not each keystroke.
-  fireEvent.change(screen.getByTestId('account-password-confirm'), { target: { value: 'new-password-2' } })
-  expect(screen.queryByTestId('account-password-confirm-error')).not.toBeInTheDocument()
-  fireEvent.blur(screen.getByTestId('account-password-confirm'))
-  expect(screen.getByTestId('account-password-confirm-error')).toHaveTextContent('ne correspondent pas')
-  // Submitted with one wrong field: focus goes to it, nothing is sent.
+  fireEvent.change(screen.getByTestId('account-password-current'), { target: { value: '' } })
+  expect(screen.queryByTestId('account-password-current-error')).not.toBeInTheDocument()
+  fireEvent.blur(screen.getByTestId('account-password-current'))
+  expect(screen.queryByTestId('account-password-current-error')).not.toBeInTheDocument()
+  fireEvent.change(screen.getByTestId('account-password-new'), { target: { value: 'short' } })
+  expect(screen.queryByTestId('account-password-new-error')).not.toBeInTheDocument()
+  fireEvent.blur(screen.getByTestId('account-password-new'))
+  expect(screen.getByTestId('account-password-new-error')).toHaveTextContent('trop court')
+  // Submitted with wrong fields: focus goes to the first, nothing is sent.
+  fireEvent.change(screen.getByTestId('account-password-current'), { target: { value: 'old-password-1' } })
   screen.getByTestId('account-password-current').focus()
   fireEvent.click(submit)
-  expect(screen.getByTestId('account-password-confirm')).toHaveFocus()
+  expect(screen.getByTestId('account-password-new')).toHaveFocus()
   expect(api.calls('POST /app/me/password')).toHaveLength(0)
-  fireEvent.change(screen.getByTestId('account-password-confirm'), { target: { value: 'new-password-1' } })
-  expect(screen.queryByTestId('account-password-confirm-error')).not.toBeInTheDocument()
+  fireEvent.change(screen.getByTestId('account-password-new'), { target: { value: 'new-password-1' } })
+  expect(screen.queryByTestId('account-password-new-error')).not.toBeInTheDocument()
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 
@@ -148,7 +157,7 @@ test('the password change: rules, a wrong current password, then success signs t
   await waitFor(() => expect(api.calls('GET /app/me/sessions').length).toBeGreaterThan(sessionsBefore))
   expect(JSON.parse(String(api.calls('POST /app/me/password')[1]![1]!.body))).toEqual({ current_password: 'old-password-1', new_password: 'new-password-1' })
   // Alone on this device: no count.
-  for (const [id, v] of [['current', 'new-password-1'], ['new', 'new-password-2'], ['confirm', 'new-password-2']]) {
+  for (const [id, v] of [['current', 'new-password-1'], ['new', 'new-password-2']]) {
     fireEvent.change(screen.getByTestId(`account-password-${id}`), { target: { value: v } })
   }
   fireEvent.click(screen.getByTestId('account-password-submit'))

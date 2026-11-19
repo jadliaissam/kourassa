@@ -8,6 +8,7 @@ import { Checkbox } from '../ui/Checkbox'
 import { Drawer } from '../ui/Drawer'
 import { EmptyState } from '../ui/EmptyState'
 import { Input } from '../ui/Input'
+import { PasswordInput } from '../ui/PasswordInput'
 import { Modal } from '../ui/Modal'
 import { Select } from '../ui/Select'
 import { Skeleton, SkeletonText } from '../ui/Skeleton'
@@ -96,7 +97,7 @@ export function KitGalleryPage() {
         <Section id="fields" title="Fields">
           <div data-testid="kit-fields-grid" className="grid w-full gap-4 sm:grid-cols-2">
             <Input testId="kit-input" label="Email" type="email" placeholder="name@example.com" hint="We never share it." />
-            <Input testId="kit-input-error" label="Password" type="password" error="At least 10 characters." />
+            <PasswordInput testId="kit-input-error" label="Password" autoComplete="new-password" error="At least 10 characters." />
             <Select
               testId="kit-select"
               label="Language"

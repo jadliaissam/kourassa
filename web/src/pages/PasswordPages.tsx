@@ -10,6 +10,7 @@ import type { MessageKey } from '../i18n/messages'
 import { AuthLayout } from '../layouts/AuthLayout'
 import { Button } from '../ui/Button'
 import { Input } from '../ui/Input'
+import { PasswordInput } from '../ui/PasswordInput'
 import { MIN_PASSWORD } from '../workspace/password'
 
 function Notice({ testId, tone, children }: { testId: string; tone: 'ok' | 'error'; children: string }) {
@@ -98,8 +99,6 @@ export function ResetPage() {
     if (window.location.hash) window.history.replaceState(window.history.state, '', window.location.pathname)
   }, [])
   const [password, setPassword] = useState('')
-  const [confirm, setConfirm] = useState('')
-  const [mismatch, setMismatch] = useState(false)
   const reset = useMutation({
     mutationFn: () => resetPassword(token, password),
     onSuccess: () => void navigate({ to: '/login', search: { reset: true }, replace: true }),
@@ -110,11 +109,6 @@ export function ResetPage() {
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (password !== confirm) {
-      setMismatch(true)
-      return
-    }
-    setMismatch(false)
     if (!reset.isPending) reset.mutate()
   }
 
@@ -134,11 +128,10 @@ export function ResetPage() {
           <p data-testid="reset-intro" className="text-sm text-fg-muted">
             {t('reset.intro')}
           </p>
-          <Input
+          <PasswordInput
             testId="reset-password"
             label={t('reset.password')}
             hint={t('inviteAccept.passwordHint', { min: String(MIN_PASSWORD) })}
-            type="password"
             required
             minLength={MIN_PASSWORD}
             autoComplete="new-password"
@@ -146,17 +139,6 @@ export function ResetPage() {
             value={password}
             error={pwErr ? t('inviteAccept.error.password', { min: String(MIN_PASSWORD) }) : undefined}
             onChange={(e) => setPassword(e.target.value)}
-          />
-          <Input
-            testId="reset-confirm"
-            label={t('inviteAccept.confirm')}
-            type="password"
-            required
-            autoComplete="new-password"
-            dir="ltr"
-            value={confirm}
-            error={mismatch ? t('inviteAccept.error.mismatch') : undefined}
-            onChange={(e) => setConfirm(e.target.value)}
           />
           {err && !pwErr && (
             <Notice testId="reset-failed" tone="error">

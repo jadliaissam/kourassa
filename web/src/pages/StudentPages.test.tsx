@@ -31,6 +31,13 @@ test('an anonymous visitor on a join link sees the class and can create an accou
 
   fireEvent.click(screen.getByTestId('join-signup'))
   await screen.findByTestId('signup-form')
+  // Autofill (forms/autofill-sign-up-form, M8-T08): the email is the password manager's username.
+  expect(screen.getByTestId('signup-name')).toHaveAttribute('autocomplete', 'name')
+  expect(screen.getByTestId('signup-email')).toHaveAttribute('autocomplete', 'username')
+  expect(screen.getByTestId('signup-email')).toHaveAttribute('type', 'email')
+  expect(screen.getByTestId('signup-email')).toHaveAttribute('spellcheck', 'false')
+  expect(screen.getByTestId('signup-password')).toHaveAttribute('autocomplete', 'new-password')
+  expect(screen.getByTestId('signup-password-toggle')).toBeInTheDocument()
   fireEvent.change(screen.getByTestId('signup-name'), { target: { value: ' Amina Benali ' } })
   fireEvent.change(screen.getByTestId('signup-email'), { target: { value: 'amina@etu.test' } })
   fireEvent.change(screen.getByTestId('signup-password'), { target: { value: 'a long password' } })

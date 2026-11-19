@@ -57,7 +57,7 @@ function HeaderOrgSwitcher({ testId, orgId }: { testId: string; orgId: string })
         value={orgId}
         onChange={(e) => go(e.target.value)}
         className={cn(
-          'h-9 max-w-56 cursor-pointer appearance-none truncate rounded-lg border border-border bg-surface ps-8 pe-3 text-sm font-medium text-fg shadow-xs',
+          'min-h-9 max-w-56 cursor-pointer appearance-none truncate rounded-lg border border-border bg-surface ps-8 pe-3 text-sm font-medium text-fg shadow-xs',
           'transition-[border-color,box-shadow] duration-150 hover:border-fg-muted/40 focus-visible:border-ring focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none',
         )}
       >

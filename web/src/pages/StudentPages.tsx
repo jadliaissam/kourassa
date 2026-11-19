@@ -13,6 +13,7 @@ import { AuthLayout } from '../layouts/AuthLayout'
 import { Button } from '../ui/Button'
 import { buttonClasses } from '../ui/button-styles'
 import { Input } from '../ui/Input'
+import { PasswordInput } from '../ui/PasswordInput'
 import { SkeletonText } from '../ui/Skeleton'
 import { useFieldErrors } from '../ui/useFieldErrors'
 import { MIN_PASSWORD } from '../workspace/password'
@@ -237,16 +238,16 @@ export function SignupPage() {
               testId="signup-email"
               label={t('login.email')}
               type="email"
-              autoComplete="email"
+              autoComplete="username"
+              spellCheck={false}
               dir="ltr"
               required
               value={email}
               onChange={(e) => setEmail(e.target.value)}
             />
-            <Input
+            <PasswordInput
               testId="signup-password"
               label={t('login.password')}
-              type="password"
               autoComplete="new-password"
               dir="ltr"
               required

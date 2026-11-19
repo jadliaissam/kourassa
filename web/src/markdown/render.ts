@@ -7,7 +7,8 @@
 //   - DOMPurify, a vetted sanitizer, has the last word on the HTML: a small
 //     allow-list of tags and attributes. Its hooks give every block
 //     dir="auto" (mixed fr/ar paragraphs), open links in a new tab with
-//     rel="noopener noreferrer", and keep only images stored in Kourassa.
+//     rel="noopener noreferrer", and keep only images stored in Kourassa
+//     (lazy, decoded async, with their size when the source gives one).
 // Spec: docs/specs/markdown.md.
 import DOMPurify from 'dompurify'
 import hljs from 'highlight.js/lib/core'
@@ -42,10 +43,60 @@ function escapeHTML(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;')
 }
 
+/** Largest width or height an image may declare, in CSS pixels. */
+const MAX_IMAGE_SIDE = 10000
+
+/** The size the editor writes right after an image: `{width=800 height=600}`. */
+const IMAGE_SIZE = /^\{width=(\d{1,5}) height=(\d{1,5})\}/
+
+/**
+ * An image with its size, as the editor inserts it after an upload:
+ * `![alt](url){width=800 height=600}`. The size lets the browser reserve the
+ * image's box before it loads (html/html), so the text below does not jump.
+ * marked parses the image as usual; this pass takes the size from the text
+ * token right after it (one look per image, so linear in the source). A plain
+ * `![alt](url)` renders without a size.
+ */
+function takeImageSizes(node: unknown) {
+  if (Array.isArray(node)) {
+    node.forEach(takeImageSizes)
+    return
+  }
+  if (node === null || typeof node !== 'object') return
+  const tokens = (node as { tokens?: unknown }).tokens
+  if (Array.isArray(tokens)) {
+    for (let i = 0; i + 1 < tokens.length; i++) {
+      const img = tokens[i] as Tokens.Image & { size?: { width: number; height: number } }
+      const next = tokens[i + 1] as Tokens.Generic
+      if (img.type !== 'image' || next.type !== 'text' || typeof next.text !== 'string' || next.tokens) continue
+      const m = IMAGE_SIZE.exec(next.text)
+      if (!m) continue
+      img.size = { width: Number(m[1]), height: Number(m[2]) }
+      next.text = next.text.slice(m[0].length)
+      next.raw = next.raw.slice(m[0].length)
+    }
+  }
+  for (const [key, value] of Object.entries(node)) {
+    if (key !== 'raw' && key !== 'text' && value !== null && typeof value === 'object') takeImageSizes(value)
+  }
+}
+
 const marked = new Marked({
   gfm: true,
   breaks: false,
+  hooks: {
+    processAllTokens(tokens) {
+      takeImageSizes(tokens)
+      return tokens
+    },
+  },
   renderer: {
+    // An image with a size from takeImageSizes; any other image renders as usual.
+    image(token: Tokens.Image & { size?: { width: number; height: number } }) {
+      if (!token.size) return false
+      const title = token.title ? ` title="${escapeHTML(token.title)}"` : ''
+      return `<img src="${escapeHTML(token.href)}" alt="${escapeHTML(token.text)}"${title} width="${token.size.width}" height="${token.size.height}">`
+    },
     // Raw HTML in the Markdown is text, not markup.
     html({ text }: Tokens.HTML | Tokens.Tag) {
       return escapeHTML(text)
@@ -64,7 +115,7 @@ const TAGS = [
   'p', 'br', 'hr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'strong', 'em', 'del', 's', 'code', 'pre', 'blockquote',
   'ul', 'ol', 'li', 'a', 'img', 'table', 'thead', 'tbody', 'tr', 'th', 'td', 'span', 'input',
 ]
-const ATTRS = ['href', 'src', 'alt', 'title', 'class', 'dir', 'align', 'start', 'type', 'checked', 'disabled']
+const ATTRS = ['href', 'src', 'alt', 'title', 'width', 'height', 'class', 'dir', 'align', 'start', 'type', 'checked', 'disabled']
 /** The blocks that get dir="auto": each one takes the direction of its first strong character. */
 const BLOCKS = new Set(['P', 'LI', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'BLOCKQUOTE', 'TD', 'TH'])
 
@@ -117,6 +168,24 @@ function hook() {
     // Only images stored in Kourassa (M2-T04): no tracking pixel, no
     // outside host learning who reads.
     if (el.tagName === 'IMG' && !storedImage(el.getAttribute('src') ?? '')) el.remove()
+    if (el.tagName !== 'IMG') {
+      // A size is an image's only.
+      el.removeAttribute('width')
+      el.removeAttribute('height')
+    } else {
+      // Loaded when about to be seen, decoded off the main thread (html/html).
+      el.setAttribute('loading', 'lazy')
+      el.setAttribute('decoding', 'async')
+      // A size is kept only as a pair of whole numbers in range, so the box keeps the image's ratio.
+      const side = (name: string) => {
+        const v = el.getAttribute(name) ?? ''
+        return /^\d{1,5}$/.test(v) && Number(v) >= 1 && Number(v) <= MAX_IMAGE_SIDE
+      }
+      if (!side('width') || !side('height')) {
+        el.removeAttribute('width')
+        el.removeAttribute('height')
+      }
+    }
     // GFM task lists: a read-only checkbox only.
     if (el.tagName === 'INPUT' && (el.getAttribute('type') !== 'checkbox' || !el.hasAttribute('disabled'))) el.remove()
     if (el.tagName === 'CODE' || el.tagName === 'SPAN') {

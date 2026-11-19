@@ -11,6 +11,7 @@ import type { MessageKey } from '../i18n/messages'
 import { AuthLayout } from '../layouts/AuthLayout'
 import { Button } from '../ui/Button'
 import { Input } from '../ui/Input'
+import { PasswordInput } from '../ui/PasswordInput'
 import { MIN_PASSWORD } from '../workspace/password'
 import { acceptInvite, lookupInvite, type AcceptResult, type InviteLink } from '../workspace/invite-api'
 import { myOrgsQuery } from '../workspace/workspace-api'
@@ -76,8 +77,6 @@ function InviteForm({ token, link }: { token: string; link: InviteLink }) {
   const me = useQuery(meQuery).data
   const [name, setName] = useState('')
   const [password, setPassword] = useState('')
-  const [confirm, setConfirm] = useState('')
-  const [mismatch, setMismatch] = useState(false)
 
   // The invite's language, unless the visitor already chose one.
   useEffect(() => {
@@ -107,11 +106,6 @@ function InviteForm({ token, link }: { token: string; link: InviteLink }) {
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (!link.has_account && password !== confirm) {
-      setMismatch(true)
-      return
-    }
-    setMismatch(false)
     if (!accept.isPending) accept.mutate()
   }
 
@@ -142,6 +136,8 @@ function InviteForm({ token, link }: { token: string; link: InviteLink }) {
         </p>
       ) : (
         <>
+          {/* For password managers: the account the new password belongs to. */}
+          <input data-testid="invite-username" type="email" autoComplete="username" value={link.email} readOnly hidden />
           <Input
             testId="invite-name"
             label={t('inviteAccept.name')}
@@ -152,11 +148,10 @@ function InviteForm({ token, link }: { token: string; link: InviteLink }) {
             error={fieldErr('invalid_display_name') && t('inviteAccept.error.name')}
             onChange={(e) => setName(e.target.value)}
           />
-          <Input
+          <PasswordInput
             testId="invite-password"
             label={t('inviteAccept.password')}
             hint={t('inviteAccept.passwordHint', { min: String(MIN_PASSWORD) })}
-            type="password"
             required
             minLength={MIN_PASSWORD}
             autoComplete="new-password"
@@ -164,17 +159,6 @@ function InviteForm({ token, link }: { token: string; link: InviteLink }) {
             value={password}
             error={fieldErr('invalid_password') && t('inviteAccept.error.password', { min: String(MIN_PASSWORD) })}
             onChange={(e) => setPassword(e.target.value)}
-          />
-          <Input
-            testId="invite-confirm"
-            label={t('inviteAccept.confirm')}
-            type="password"
-            required
-            autoComplete="new-password"
-            dir="ltr"
-            value={confirm}
-            error={mismatch ? t('inviteAccept.error.mismatch') : undefined}
-            onChange={(e) => setConfirm(e.target.value)}
           />
         </>
       )}

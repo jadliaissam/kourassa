@@ -196,7 +196,17 @@ function Work({ row, closesAt }: { row: GradingRow; closesAt: string | null }) {
                       {f.name} <span data-testid={`${id}-size`} className="text-xs font-normal tabular-nums text-fg-muted">({formatBytes(fmt, f.size)})</span>
                     </a>
                     {PREVIEWED.includes(f.mime) && (
-                      <img data-testid={`${id}-preview`} src={f.url} alt={f.name} loading="lazy" className="max-h-80 max-w-full self-start rounded-lg border border-border object-contain" />
+                      // A fixed 3:2 box (20rem tall at most), so the panel does not move while the image loads; the image is contained, not cropped.
+                      <img
+                        data-testid={`${id}-preview`}
+                        src={f.url}
+                        alt={f.name}
+                        width={480}
+                        height={320}
+                        loading="lazy"
+                        decoding="async"
+                        className="aspect-[3/2] h-auto max-h-80 w-full max-w-[30rem] self-start rounded-lg border border-border bg-surface-muted object-contain"
+                      />
                     )}
                   </li>
                 )

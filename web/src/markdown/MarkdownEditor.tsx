@@ -46,9 +46,10 @@ export default function MarkdownEditor({ testId, label, hint, error, value, maxL
     setUploading(true)
     setImageFailed(null)
     try {
-      const url = await onImage(file)
+      const [url, size] = await Promise.all([onImage(file), imageSize(file)])
       const alt = file.name.replace(/\.[^.]+$/, '').replace(/[[\]\\\r\n]/g, '')
-      const md = `![${alt}](${url})`
+      // With its size, the reader reserves the image's box before it loads (render.ts).
+      const md = `![${alt}](${url})${size ? `{width=${size.width} height=${size.height}}` : ''}`
       // A block of its own: blank lines around it unless at an edge.
       const before = value.slice(0, at)
       const after = value.slice(at)
@@ -79,7 +80,7 @@ export default function MarkdownEditor({ testId, label, hint, error, value, maxL
   ]
   return (
     <div data-testid={`${testId}-editor`} className="flex flex-col gap-3">
-      <div data-testid={`${testId}-toolbar`} role="toolbar" aria-label={t('markdown.toolbar')} className="flex flex-wrap items-center gap-1">
+      <div data-testid={`${testId}-toolbar`} role="toolbar" aria-label={t('markdown.toolbar')} className="flex flex-wrap items-center gap-1 pointer-coarse:gap-3">
         {tools.map((tool) => (
           <Button key={tool.kind} testId={`${testId}-${tool.kind}`} variant="ghost" size="sm" aria-label={tool.label} title={tool.label} onClick={() => edit(tool.kind)}>
             <span data-testid={`${testId}-${tool.kind}-glyph`} aria-hidden="true" className={tool.kind === 'bold' ? 'font-bold' : 'font-mono'}>
@@ -157,4 +158,17 @@ export default function MarkdownEditor({ testId, label, hint, error, value, maxL
       </div>
     </div>
   )
+}
+
+/** The image's size in pixels, or null where the browser cannot tell (it is then inserted without one). */
+async function imageSize(file: File): Promise<{ width: number; height: number } | null> {
+  if (typeof createImageBitmap !== 'function') return null
+  try {
+    const bitmap = await createImageBitmap(file)
+    const size = { width: bitmap.width, height: bitmap.height }
+    bitmap.close()
+    return size.width > 0 && size.height > 0 && size.width <= 10000 && size.height <= 10000 ? size : null
+  } catch {
+    return null
+  }
 }

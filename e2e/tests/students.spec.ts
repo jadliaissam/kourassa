@@ -23,7 +23,6 @@ test('a student signs up from a join link, verifies the address and logs in agai
   await prof.goto(`/invite#${await invite(page, orgId, `students-prof-${Date.now()}@e2e.test`)}`)
   await prof.getByTestId('invite-name').fill('E2E Students Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
-  await prof.getByTestId('invite-confirm').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()
   const course = (await (await prof.request.post('/app/courses', { data: { title: 'Algo', language: 'fr' } })).json()) as { course: { id: string } }

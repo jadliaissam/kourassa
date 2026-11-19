@@ -31,7 +31,7 @@ export function ThemeToggle({ testId, labels }: ThemeToggleProps) {
           testId={`${testId}-${o.pref}`}
           variant={pref === o.pref ? 'secondary' : 'ghost'}
           size="icon"
-          className="size-8 rounded-lg"
+          className="size-8 rounded-lg pointer-coarse:size-12"
           aria-label={labels[o.pref]}
           aria-pressed={pref === o.pref}
           onClick={() => setPref(o.pref)}

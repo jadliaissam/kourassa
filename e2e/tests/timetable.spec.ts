@@ -30,7 +30,6 @@ test('two slots plan two weeks of sessions; a deleted generated session stays de
   await prof.goto(`/invite#${await invite(page, orgId, `tt-prof-${Date.now()}@e2e.test`)}`)
   await prof.getByTestId('invite-name').fill('E2E Timetable Prof')
   await prof.getByTestId('invite-password').fill('e2e-prof-password')
-  await prof.getByTestId('invite-confirm').fill('e2e-prof-password')
   await prof.getByTestId('invite-submit').click()
   await expect(prof.getByTestId('classes-to-courses')).toBeVisible()
 
