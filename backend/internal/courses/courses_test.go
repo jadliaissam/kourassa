@@ -588,7 +588,7 @@ func TestQuestions(t *testing.T) {
 		t.Fatalf("multiple, true/false: %+v %+v", multi, tf)
 	}
 	for name, tc := range map[string]struct{ body, code string }{
-		"kind":             {`{"kind":"matching","prompt_md":"x"}`, "invalid_kind"},
+		"kind":             {`{"kind":"cloze","prompt_md":"x"}`, "invalid_kind"},
 		"no blank":         {`{"kind":"word_bag","prompt_md":"x"}`, "invalid_blanks"},
 		"distractor":       {`{"kind":"word_bag","prompt_md":"[[a]]","distractors":["a"]}`, "invalid_distractors"},
 		"no number":        {`{"kind":"numeric","prompt_md":"x"}`, "invalid_answer"},
@@ -700,7 +700,7 @@ func TestQuestions(t *testing.T) {
 	if f2 := decode[bankResp](t, f.do("GET", base+"?tag=Tris&limit=1&cursor="+f1.Next, "", w.ProfA)); len(f2.Questions) != 1 || f2.Questions[0].ID != single.ID || f2.Next != "" {
 		t.Errorf("filtered page 2: %+v", f2)
 	}
-	for _, bad := range []string{"?limit=0", "?limit=51", "?cursor=x", "?kind=matching", "?tag=%00", "?tag=%ff", "?tag=a,b", "?tag=" + strings.Repeat("x", 41)} {
+	for _, bad := range []string{"?limit=0", "?limit=51", "?cursor=x", "?kind=cloze", "?tag=%00", "?tag=%ff", "?tag=a,b", "?tag=" + strings.Repeat("x", 41)} {
 		if rec := f.do("GET", base+bad, "", w.ProfA); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d", bad, rec.Code)
 		}

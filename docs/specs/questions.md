@@ -4,7 +4,7 @@ Code: `backend/internal/questions` (types, checks, grading: pure), `backend/inte
 
 ## Data
 - `questions(id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, created_at, updated_at)`: one bank per course, professor-owned like the course (no `org_id`).
-- `kind`: `single`, `multiple`, `true_false` (M3-T01), `numeric`, `short_text` (M3-T02, migration `00045`). `word_bag` (M3-T03, migration `00046`). `essay`, `code` (M5-T01a, migration `00071`: graded by the professor, below).
+- `kind`: `single`, `multiple`, `true_false` (M3-T01), `numeric`, `short_text` (M3-T02, migration `00045`). `word_bag` (M3-T03, migration `00046`). `essay`, `code` (M5-T01a, migration `00071`: graded by the professor, below). `matching`, `ordering` (M10-T02a, migration `00105`: below).
 - `prompt_md`: Markdown, 1–20,000 characters, rendered in the browser (`docs/specs/markdown.md`). It may show the course's images (`/app/files/{id}`).
 - `data` (jsonb) is what a student may see; `answer_key` (jsonb) is what only the professor and the grader see. They are separate columns so that a student read can never select the key by accident.
 
@@ -17,6 +17,8 @@ Code: `backend/internal/questions` (types, checks, grading: pure), `backend/inte
 | `short_text` | `{}` | `{"accepted": ["…", …]}` (1 to 10) |
 
 | `word_bag` | `{"blanks": n, "words": [{"id", "text"}]}` | `{"blanks": [word id, …]}` |
+| `matching` | `{"premises": [{"id", "text"}], "responses": [{"id", "text"}], "partial_credit": bool}` | `{"pairs": {premise id: response id}}` |
+| `ordering` | `{"items": [{"id", "text"}], "partial_credit": bool}` | `{"order": [item id, …]}` (the right order) |
 | `essay` | `{"max_words": n}` (left out: no limit) | `{"guidance": "…"}` (left out: none) |
 | `code` | `{"language": "python"…}` | `{"guidance": "…"}` |
 
@@ -58,6 +60,7 @@ The share of the question's points an answer earns, from 0 to 1. Choices are com
 - `true_false`: 1 for the right value.
 - `numeric`: the student's text is read as a number (`ParseNumber`); 1 when it is within the tolerance of the key's number (the bounds included; the slack covers only float rounding, a few units in the last place, so an exact question stays exact for large numbers). Text that is not a number earns 0.
 - `short_text`: 1 when the student's text equals an accepted answer once both are normalized.
+- `matching`, `ordering`: below (partial credit per question).
 - A pick that is not one of the question's choices counts as a wrong pick; no answer earns 0.
 
 ## Word bag (M3-T03)
@@ -67,6 +70,19 @@ The share of the question's points an answer earns, from 0 to 1. Choices are com
 - **Grading** (`gradeWordBag`): the share of the blanks holding their word, so partial credit is the rule. A blank is right when the word in it reads as its right word: with a word in two blanks, either copy fits either blank. A tile counts once (the first blank naming it); an unknown ID or an empty blank earns nothing.
 - **Answering** (`web/src/quiz/WordBagAnswer.tsx`, a lazy chunk; the professor's form shows it as "Aperçu côté étudiant", the quiz screen of M3-T07 will use it): the prompt with a slot per blank and the bag under it. Tap (phone): a word goes into the selected blank, the first empty one by default; a filled blank tapped gives its word back. Drag (mouse): a word onto a blank, from blank to blank, or back to the bag. Slots and tiles are buttons (keyboard: the same as tapping; the focus follows to the next empty blank), at least 44 px high. A blank goes through the Markdown renderer as one private-use character and its slot is then put in text nodes only, by the marker's own number: a marker in a highlighted code block keeps its blank; one in an attribute (an image's alt, a link's title) or inside a link is not a slot. The slots are built after the sanitizer from digits and escaped text only.
 - A marker inside a code block is a blank too. Brackets escaped in Markdown (`\[\[x\]\]`) are text, not a blank.
+
+## Matching and ordering (M10-T02a)
+Code: `internal/questions/matching.go`, migration `00105_question_kinds_matching_ordering.sql` (additive: widens `questions_kind_check`; its Down deletes the rows of the two kinds, as `00071`'s). Decisions 5 and 6 of `docs/plans/M10.md`.
+- **Matching:** 2 to 10 pairs (`pairs: [{id?, premise, response}]`), each premise with exactly one right response (one to one), plus 0 to 5 extra responses (`distractors`, reused). Premises, responses and extras are plain text on one line, 1 to 300 characters (spaces trimmed and collapsed; control and bidi-override characters refused), no two premises alike, no two responses alike (extras included; an extra equal to a right response is `invalid_distractors`, a repeated extra is kept once). Errors: `400 invalid_pairs` (count, bounds, an unknown or repeated premise id), `duplicate_pairs`, `invalid_distractors`.
+- **Ordering:** 2 to 10 `items: [{id?, text}]` written in the right order, same text rules, no two alike. Errors: `400 invalid_items` (count, bounds, an unknown or repeated id), `duplicate_items`.
+- **Stored:** matching `data.premises` in the author's order, `data.responses` (right and extra ones) ordered by text, `answer_key.pairs` mapping premise id to response id; ordering `data.items` sorted by their random ids (an order that says nothing), `answer_key.order` the item ids in the right order. All ids are random UUIDs (`uuid.NewString`, never time-ordered). `partial_credit` (in `data`) is the per-question switch for both kinds; the API takes `partial_credit` (a bool: absent is `false`; the form's default for a new question is on, T02b).
+- **Ids are stable:** a premise or an item sent with its id keeps it (an id the question does not hold is refused, so a client cannot choose ids); a response keeps its id by its text (one id per text, as the word bag's words); anything new gets a new random id. The key follows the ids.
+- **API:** no new route. The question gains `pairs: [{id, premise, response}]` (in the premises' order), `items: [{id, text}]` (in the right order), `distractors` (matching's extras) and `partial_credit`; empty arrays for the other kinds. The list gains nothing but the kinds (`kind=matching|ordering` filter). `questions.AuthoredPairs` and `AuthoredItems` give the professor back what was written.
+- **Grading** (`gradeMatching`, `gradeOrdering`):
+  - matching, partial credit (default of the form): the share of the premises given their right response; a premise left out is unanswered; a response given to two premises can be right for one only. Without: 1 only when every premise is right.
+  - ordering, partial credit: the share of the n-1 neighbouring pairs of the right order that stand next to each other, in that order, in the answer (moving the last of five items to the front earns 3/4, the middle one to the end 2/4, two neighbours swapped 1/4, a reversed order 0; a random order earns about 1/n). An answer that is not a permutation of the items earns 0. Without partial credit: 1 only for the exact order.
+- **Answers and attempts:** `docs/specs/attempts.md` (Matching and ordering answers).
+- **Import:** a quiz import copies the question as it is (kind, data and key with their ids), like any kind. **AI generation** keeps its five kinds. **Export, deletion, purge:** the saved answer is stored JSON (an object for matching, an array for ordering) in `answers.csv` and `data.json` as for the other kinds; the attempts and answers follow the existing deletion and class purge rules (nothing kind-specific).
 
 ## Normalization (`questions.Normalize`, M3-T02)
 Two short answers are the same when they differ only by:
@@ -87,12 +103,12 @@ Known limit: two seats for the same hamza are two spellings (`مسؤول` and `�
 | Route | Behaviour |
 |---|---|
 | `GET /app/courses/{id}/questions?tag=&kind=&cursor=&limit=` | `{questions: [{id, kind, excerpt, points, tags, updated_at}], tags, next}`: newest first, 50 per page at most (keyset on `id`, UUIDv7). `excerpt` is the first 300 characters of the prompt; no choices, no key. `tags` are the whole bank's (500 at most). |
-| `POST /app/courses/{id}/questions` `{kind, prompt_md, choices?: [{text, correct}], partial_credit?, value?, number?, tolerance?, accepted?, distractors?, points?, tags?}` | `201 {question}`. |
-| `GET /app/courses/{id}/questions/{qid}` | `{question}` with `choices: [{id, text, correct}]`, `partial_credit`, `value`, `number`, `tolerance`, `accepted`, `distractors`. A word bag's `excerpt` in the list shows `[[n]]` markers (the web shows `…`). |
+| `POST /app/courses/{id}/questions` `{kind, prompt_md, choices?: [{text, correct}], partial_credit?, value?, number?, tolerance?, accepted?, distractors?, pairs?, items?, points?, tags?}` | `201 {question}`. |
+| `GET /app/courses/{id}/questions/{qid}` | `{question}` with `choices: [{id, text, correct}]`, `partial_credit`, `value`, `number`, `tolerance`, `accepted`, `distractors`, `pairs`, `items`. A word bag's `excerpt` in the list shows `[[n]]` markers (the web shows `…`). |
 | `PUT /app/courses/{id}/questions/{qid}` (same body, `choices[].id` for kept choices) | `200 {question}`; the kind stays (`400 invalid_kind`). |
 | `DELETE /app/courses/{id}/questions/{qid}` | `204`. |
 
-Errors: `400 invalid_kind`, `invalid_prompt`, `invalid_choices`, `duplicate_choices`, `invalid_answer`, `invalid_tolerance`, `invalid_blanks`, `invalid_distractors`, `invalid_max_words`, `invalid_language`, `invalid_guidance`, `invalid_points`, `invalid_tags`, `bad_cursor`, `bad_limit`; `409 too_many`; another owner's course or question `404`. The admin and students get `403`; an impersonation reads and is refused writes.
+Errors: `400 invalid_kind`, `invalid_prompt`, `invalid_choices`, `duplicate_choices`, `invalid_answer`, `invalid_tolerance`, `invalid_blanks`, `invalid_distractors`, `invalid_pairs`, `duplicate_pairs`, `invalid_items`, `duplicate_items`, `invalid_max_words`, `invalid_language`, `invalid_guidance`, `invalid_points`, `invalid_tags`, `bad_cursor`, `bad_limit`; `409 too_many`; another owner's course or question `404`. The admin and students get `403`; an impersonation reads and is refused writes.
 
 Audit (IDs only, never the text): `course.question_created` (question, kind), `course.question_updated`, `course.question_deleted`.
 

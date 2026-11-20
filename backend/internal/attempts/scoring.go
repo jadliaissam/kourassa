@@ -69,6 +69,10 @@ func asAnswer(kind string, raw []byte) questions.Answer {
 		_ = json.Unmarshal(raw, &a.Text)
 	case questions.WordBag:
 		_ = json.Unmarshal(raw, &a.Blanks)
+	case questions.Matching:
+		_ = json.Unmarshal(raw, &a.Pairs)
+	case questions.Ordering:
+		_ = json.Unmarshal(raw, &a.Order)
 	}
 	return a
 }

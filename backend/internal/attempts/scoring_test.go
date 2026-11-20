@@ -25,6 +25,8 @@ func TestPoints(t *testing.T) {
 	num := `{"kind":"numeric","data":{},"key":{"number":2.5,"tolerance":0.1}}`
 	text := `{"kind":"short_text","data":{},"key":{"accepted":["Tri rapide"]}}`
 	bag := `{"kind":"word_bag","data":{"blanks":2,"words":[{"id":"w1","text":"fusion"},{"id":"w2","text":"log"},{"id":"w3","text":"bulles"}]},"key":{"blanks":["w1","w2"]}}`
+	match := `{"kind":"matching","data":{"premises":[{"id":"p1"},{"id":"p2"}],"responses":[{"id":"r1"},{"id":"r2"},{"id":"r3"}],"partial_credit":true},"key":{"pairs":{"p1":"r1","p2":"r2"}}}`
+	ordering := `{"kind":"ordering","data":{"items":[{"id":"c"},{"id":"a"},{"id":"b"}],"partial_credit":true},"key":{"order":["a","b","c"]}}`
 	for _, tc := range []struct {
 		name, snap string
 		points     float64
@@ -51,6 +53,12 @@ func TestPoints(t *testing.T) {
 		{"word bag, both", bag, 2, `["w1","w2"]`, 2},
 		{"word bag, one", bag, 2, `["w1",""]`, 1},
 		{"word bag, swapped", bag, 2, `["w2","w1"]`, 0},
+		{"matching, all", match, 4, `{"p1":"r1","p2":"r2"}`, 4},
+		{"matching, one of two", match, 4, `{"p1":"r1","p2":"r1"}`, 2},
+		{"matching, none", match, 4, `null`, 0},
+		{"ordering, exact", ordering, 4, `["a","b","c"]`, 4},
+		{"ordering, one neighbour pair of two", ordering, 4, `["c","a","b"]`, 2},
+		{"ordering, reversed", ordering, 4, `["c","b","a"]`, 0},
 		{"cleared", tf, 1, `null`, 0},
 	} {
 		got, err := attempts.Points([]byte(tc.snap), tc.points, []byte(tc.answer))

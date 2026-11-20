@@ -69,7 +69,7 @@ func TestBuildChoices(t *testing.T) {
 		"an unknown id":      {questions.Single, two(questions.ChoiceInput{ID: "mine", Text: "a", Correct: true}, questions.ChoiceInput{Text: "b"}), &d, "invalid_choices"},
 		"an id twice":        {questions.Single, two(questions.ChoiceInput{ID: "c1", Text: "a", Correct: true}, questions.ChoiceInput{ID: "c1", Text: "b"}), &d, "invalid_choices"},
 		"true/false, unset":  {questions.TrueFalse, questions.Input{}, nil, "invalid_answer"},
-		"an unknown kind":    {"matching", questions.Input{}, nil, "invalid_kind"},
+		"an unknown kind":    {"cloze", questions.Input{}, nil, "invalid_kind"},
 		"word bag, by Build": {questions.WordBag, questions.Input{}, nil, "invalid_kind"},
 	} {
 		if _, _, err := questions.Build(tc.kind, tc.in, tc.prev, ids()); code(err) != tc.want {
