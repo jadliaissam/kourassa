@@ -767,6 +767,8 @@ function GridCell({
   const below = typed === undefined && (counts !== undefined ? counts < passMark : cell.status === 'missing' || (cell.status === 'graded' && cell.value !== null && cell.value < passMark))
   // Handed in and not graded (M5-T02d): the cell says so, it is left out of the averages until graded.
   const toGrade = cell.to_grade === true && typed === undefined
+  // One of the category's lowest cells, left out of its average (drop-lowest): the grade shows, struck, and the cell says so.
+  const dropped = cell.dropped === true && typed === undefined
   const status = t(toGrade ? 'gradebook.status.toGrade' : `gradebook.status.${cell.status}`)
   return (
     <div
@@ -776,6 +778,7 @@ function GridCell({
       data-overridden={cell.overridden ? 'true' : undefined}
       data-below={below ? 'true' : undefined}
       data-counts={counts}
+      data-dropped={dropped ? 'true' : undefined}
       role="gridcell"
       tabIndex={tabStop && !editing ? 0 : -1}
       aria-selected={active}
@@ -783,7 +786,8 @@ function GridCell({
       aria-label={
         t('gradebook.cell', { name: student.name, column: column.title, value: text || '–', status }) +
         (cell.overridden ? ` ${t('gradebook.overriddenBy', { reason: cell.reason ?? '' })}` : '') +
-        (counts !== undefined ? ` ${t('gradebook.countsWith', { grade: num(counts), scale: SCALE })}` : '')
+        (counts !== undefined ? ` ${t('gradebook.countsWith', { grade: num(counts), scale: SCALE })}` : '') +
+        (dropped ? ` ${t('gradebook.droppedNote')}` : '')
       }
       title={cell.overridden ? t('gradebook.overriddenBy', { reason: cell.reason ?? '' }) : cell.status === 'missing' ? t('gradebook.status.missing') : toGrade ? t('gradebook.status.toGrade') : undefined}
       onFocus={onFocus}
@@ -839,7 +843,13 @@ function GridCell({
               {t('gradebook.missingShort')}
             </span>
           )}
-          <span data-testid={`${id}-value`} className={cn(counts !== undefined && cell.value !== counts && 'text-fg-muted line-through')}>
+          {dropped && (
+            <span data-testid={`${id}-dropped`} title={t('gradebook.droppedNote')} className="me-auto inline-flex items-center gap-0.5 text-[0.65rem] font-semibold text-fg-muted">
+              <Icon testId={`${id}-dropped-icon`} name="eyeOff" className="size-3" />
+              {t('gradebook.dropped')}
+            </span>
+          )}
+          <span data-testid={`${id}-value`} className={cn((dropped || (counts !== undefined && cell.value !== counts)) && 'text-fg-muted line-through')}>
             {text}
           </span>
           {counts !== undefined && cell.value !== counts && (
@@ -870,6 +880,11 @@ function ActiveLine({ student, column, cell, num }: { student: BookStudent; colu
       {cell.counts !== undefined && (
         <span data-testid="gradebook-active-counts" className="ms-2">
           {t('gradebook.countsWith', { grade: num(cell.counts), scale: SCALE })}
+        </span>
+      )}
+      {cell.dropped && (
+        <span data-testid="gradebook-active-dropped" className="ms-2">
+          {t('gradebook.droppedNote')}
         </span>
       )}
       {cell.overridden && (

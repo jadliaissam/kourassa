@@ -130,3 +130,54 @@ func TestGradebookExport(t *testing.T) {
 		t.Errorf("audits: %d", n)
 	}
 }
+
+// A cell the category's drop-lowest left out is marked in the file, and the
+// average agrees with the book (M10-T05).
+func TestGradebookExportDropLowest(t *testing.T) {
+	f := newBookFixture(t)
+	f.exec(t, `UPDATE classes SET grading_config = '{"scale":20,"pass_mark":10,"rattrapage_rule":"best_of_two","final_rounding":0}' WHERE id = $1`, f.class)
+	cc := f.category(t, "CC", 1, 0)
+	f.exec(t, `UPDATE grade_categories SET drop_lowest = 1 WHERE id = $1`, cc)
+	past := f.now.Add(-time.Hour)
+	a, b := f.manual(t, &cc, 20, &past), f.manual(t, &cc, 20, &past)
+	amina := f.member(t, "Amina", "active")
+	f.grade(t, a, amina, 12)
+	f.grade(t, b, amina, 4)
+	rec := f.do("GET", "/app/classes/"+f.class.String()+"/gradebook/export?format=csv", "", f.w.ProfA)
+	r := csv.NewReader(bytes.NewReader(rec.Body.Bytes()[3:]))
+	r.Comma = ';'
+	lines, err := r.ReadAll()
+	if err != nil || len(lines) != 2 {
+		t.Fatalf("lines %q %v", lines, err)
+	}
+	if got := strings.Join(lines[1], "|"); got != "Amina||12|4 (non comptée)|12|12|Validé" {
+		t.Errorf("line: %q", got)
+	}
+}
+
+// An exam dropped through its rattrapage count is marked once, after the
+// "→ compte" text (M10-T05).
+func TestGradebookExportDropLowestRattrapage(t *testing.T) {
+	f := newBookFixture(t)
+	f.exec(t, `UPDATE classes SET grading_config = '{"scale":20,"pass_mark":10,"rattrapage_rule":"best_of_two","final_rounding":0}' WHERE id = $1`, f.class)
+	cc := f.category(t, "CC", 1, 0)
+	f.exec(t, `UPDATE grade_categories SET drop_lowest = 1 WHERE id = $1`, cc)
+	past := f.now.Add(-time.Hour)
+	exam, other := f.manual(t, &cc, 20, &past), f.manual(t, &cc, 20, &past)
+	ratt := f.manual(t, nil, 20, nil)
+	f.exec(t, `UPDATE assessments SET title = 'Rattrapage', replaces_assessment_id = $2 WHERE id = $1`, ratt, exam)
+	amina := f.member(t, "Amina", "active")
+	f.grade(t, exam, amina, 6)
+	f.grade(t, ratt, amina, 8)
+	f.grade(t, other, amina, 15)
+	rec := f.do("GET", "/app/classes/"+f.class.String()+"/gradebook/export?format=csv", "", f.w.ProfA)
+	r := csv.NewReader(bytes.NewReader(rec.Body.Bytes()[3:]))
+	r.Comma = ';'
+	lines, err := r.ReadAll()
+	if err != nil || len(lines) != 2 {
+		t.Fatalf("lines %q %v", lines, err)
+	}
+	if got := strings.Join(lines[1], "|"); !strings.Contains(got, "6 → compte 8 (non comptée)") || strings.Count(got, "non comptée") != 1 {
+		t.Errorf("line: %q", got)
+	}
+}

@@ -11,6 +11,7 @@ import { errorMessageKey } from '../api/messages'
 import { myGradesQuery, type GradeFeedback, type GradeStats, type MyGradeColumn, type MyGrades } from '../auth/student-grades-api'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
+import { Icon } from '../ui/Icon'
 import { Badge } from '../ui/Badge'
 import { cn } from '../ui/cn'
 import { SkeletonText } from '../ui/Skeleton'
@@ -126,7 +127,7 @@ function GradeRow({ testId, c, g, replaces }: { testId: string; c: MyGradeColumn
         </div>
         <div data-testid={`${testId}-grade`} className="flex flex-col items-end">
           {cell.status === 'graded' && cell.value !== null ? (
-            <bdi data-testid={`${testId}-value`} dir="ltr" className={cn('text-lg font-semibold tabular-nums', below && 'text-danger-fg')}>
+            <bdi data-testid={`${testId}-value`} dir="ltr" className={cn('text-lg font-semibold tabular-nums', below && 'text-danger-fg', cell.dropped && 'text-fg-muted line-through')}>
               {own
                 ? t('myGrades.grade', { grade: num(cell.points!), max: num(c.max_points) })
                 : t('myGrades.grade', { grade: num(cell.value), max: scale })}
@@ -149,6 +150,12 @@ function GradeRow({ testId, c, g, replaces }: { testId: string; c: MyGradeColumn
           {cell.overridden && cell.raw !== undefined && (
             <span data-testid={`${testId}-own`} className="text-xs text-fg-muted">
               {t('take.ownResult', { score: num(cell.raw), scale })}
+            </span>
+          )}
+          {cell.dropped && (
+            <span data-testid={`${testId}-dropped`} title={t('myGrades.droppedNote')} className="inline-flex items-center gap-1 text-xs text-fg-muted">
+              <Icon testId={`${testId}-dropped-icon`} name="eyeOff" className="size-3.5" />
+              {t('myGrades.dropped')}
             </span>
           )}
           {cell.counts !== undefined && (

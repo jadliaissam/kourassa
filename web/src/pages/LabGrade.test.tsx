@@ -19,7 +19,7 @@ const CLASS = {
   grade_release: 'manual', archived_at: null as string | null, purge_at: null, created_at: '', updated_at: '',
 }
 const RULES = { scale: 20, pass_mark: 10, rattrapage_rule: 'best_of_two', final_rounding: 0, grade_release: 'manual' } as const
-const CATEGORIES = [{ id: 'cat-tp', name: 'TP', weight: 1, position: 0 }, { id: 'cat-ex', name: 'Examen', weight: 2, position: 1 }]
+const CATEGORIES = [{ id: 'cat-tp', name: 'TP', weight: 1, position: 0, drop_lowest: 0 }, { id: 'cat-ex', name: 'Examen', weight: 2, position: 1, drop_lowest: 0 }]
 const LAB: Lab = {
   id: 'l1', kind: 'normal', title: 'TP Jointures', state: 'open', session_id: null, session_status: null, session_at: null, opens_at: null, closes_at: null,
   exercises: 1, updated_at: '', body_md: '', created_at: '', files: [],

@@ -96,6 +96,11 @@ type StudentCell struct {
 	// Counts: what the cell counts for with the student's rattrapage grade,
 	// once the rattrapage column is published too.
 	Counts *float64 `json:"counts,omitempty"`
+	// Dropped: the category's drop-lowest left the cell out of its average
+	// ("non comptée"). Sent only once the category is complete (every column
+	// published): before, it would tell where the cell stands among grades
+	// not yet shown.
+	Dropped bool `json:"dropped,omitempty"`
 }
 
 // StudentColumn is a published column with the student's cell and the
@@ -229,6 +234,11 @@ func StudentGrades(book Book, member uuid.UUID) (StudentGradesView, bool) {
 		// but only once StatsMin cells are graded (M3-T23, Round 104): a 0
 		// for each absent classmate would otherwise tell one graded student
 		// that the others scored nothing.
+		if cell.Dropped {
+			if i, ok := catAt[*c.CategoryID]; ok && published[i] == total[i] {
+				col.Cell.Dropped = true
+			}
+		}
 		values = values[:0]
 		graded := 0
 		for _, s := range book.Students {

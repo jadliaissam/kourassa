@@ -29,7 +29,7 @@ interface Override {
  * given per student) and the manual columns; the final is the mean of the
  * counted cells. `missing` students have no quiz score after its close.
  */
-function backend({ students = 3, archived = false, quiz = {} as Record<string, number>, missing = [] as string[], groups = false, toGrade = [] as string[] } = {}) {
+function backend({ students = 3, archived = false, quiz = {} as Record<string, number>, missing = [] as string[], groups = false, toGrade = [] as string[], dropped = [] as string[] } = {}) {
   const names = Array.from({ length: students }, (_, i) => ({ member_id: `m${i + 1}`, name: `Étudiant ${String(i + 1).padStart(2, '0')}`, group_ids: groups && i % 2 === 0 ? ['g-td1'] : [] }))
   let columns: Omit<BookColumn, 'graded' | 'mean'>[] = [
     { id: 'q1', kind: 'quiz', title: 'Quiz 1', category_id: 'cat', replaces_id: null, max_points: 10, state: 'closed', closes_at: '2026-11-01T10:00:00Z', published_at: null },
@@ -48,6 +48,8 @@ function backend({ students = 3, archived = false, quiz = {} as Record<string, n
     else if (missing.includes(m)) out = { status: 'missing', value: 0 }
     // Handed in and not graded (`member:column`): pending, marked.
     if (out.status === 'pending' && toGrade.includes(key)) out = { ...out, to_grade: true }
+    // Left out of the category's average (`member:column`).
+    if (dropped.includes(key)) out = { ...out, dropped: true }
     const o = overrides.get(key)
     if (!o) return out
     const raw = out.status === 'pending' ? {} : { raw: out.value ?? 0 }
@@ -75,7 +77,7 @@ function backend({ students = 3, archived = false, quiz = {} as Record<string, n
   }
   const book = (): Gradebook => ({
     rules: RULES,
-    categories: [{ id: 'cat', name: 'Examens', weight: 1, position: 0 }],
+    categories: [{ id: 'cat', name: 'Examens', weight: 1, position: 0, drop_lowest: 0 }],
     columns: columns.map(col),
     students: names.map(row),
     server_time: '2026-11-12T10:00:00Z',
@@ -388,6 +390,24 @@ test('a missing grade counts 0 and is marked; the group filter keeps its student
   screen.getByTestId(cellId('m1', 'q1')).focus()
   key('ArrowDown')
   await focusIs(cellId('m3', 'q1'))
+})
+
+test('a cell the category leaves out is marked "non comptée" with its grade struck, and said when active', async () => {
+  backend({ students: 2, quiz: { m1: 15, m2: 8 }, dropped: ['m2:q1'] })
+  const { container } = renderApp('/workspace/org-a/classes/k?tab=grades')
+  const id = cellId('m2', 'q1')
+  const cell = await screen.findByTestId(id)
+  expect(cell).toHaveAttribute('data-dropped', 'true')
+  expect(screen.getByTestId(`${id}-dropped`)).toHaveTextContent('non comptée')
+  expect(screen.getByTestId(`${id}-value`)).toHaveTextContent('8')
+  expect(screen.getByTestId(`${id}-value`)).toHaveClass('line-through')
+  expect(cell).toHaveAttribute('aria-label', expect.stringContaining('Non comptée'))
+  expect(screen.getByTestId(cellId('m1', 'q1'))).not.toHaveAttribute('data-dropped')
+  expect(screen.queryByTestId(`${cellId('m1', 'q1')}-dropped`)).not.toBeInTheDocument()
+  cell.focus()
+  expect(await screen.findByTestId('gradebook-active-dropped')).toHaveTextContent('Non comptée')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
 })
 
 test('a manual column is added, changed and deleted', async () => {

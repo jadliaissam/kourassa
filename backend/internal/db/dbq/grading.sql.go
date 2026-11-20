@@ -155,6 +155,24 @@ func (q *Queries) ColumnHasRattrapage(ctx context.Context, arg ColumnHasRattrapa
 	return exists, err
 }
 
+const countCategoryColumns = `-- name: CountCategoryColumns :one
+SELECT count(*)::integer FROM assessments WHERE category_id = $1 AND class_id = $2 AND org_id = $3
+`
+
+type CountCategoryColumnsParams struct {
+	CategoryID *uuid.UUID
+	ClassID    uuid.UUID
+	OrgID      uuid.UUID
+}
+
+// The columns of a category (a rattrapage has none: it follows its exam).
+func (q *Queries) CountCategoryColumns(ctx context.Context, arg CountCategoryColumnsParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countCategoryColumns, arg.CategoryID, arg.ClassID, arg.OrgID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const countGradeCategories = `-- name: CountGradeCategories :one
 SELECT count(*)::integer FROM grade_categories WHERE class_id = $1 AND org_id = $2
 `
@@ -211,17 +229,18 @@ func (q *Queries) CountManualColumns(ctx context.Context, arg CountManualColumns
 }
 
 const createGradeCategory = `-- name: CreateGradeCategory :exec
-INSERT INTO grade_categories (id, org_id, class_id, name, weight, position)
-VALUES ($1, $2, $3, $4, ($5::float8)::numeric(6,2), $6)
+INSERT INTO grade_categories (id, org_id, class_id, name, weight, position, drop_lowest)
+VALUES ($1, $2, $3, $4, ($5::float8)::numeric(6,2), $6, $7)
 `
 
 type CreateGradeCategoryParams struct {
-	ID       uuid.UUID
-	OrgID    uuid.UUID
-	ClassID  uuid.UUID
-	Name     string
-	Weight   float64
-	Position int32
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	Name       string
+	Weight     float64
+	Position   int32
+	DropLowest int32
 }
 
 func (q *Queries) CreateGradeCategory(ctx context.Context, arg CreateGradeCategoryParams) error {
@@ -232,6 +251,7 @@ func (q *Queries) CreateGradeCategory(ctx context.Context, arg CreateGradeCatego
 		arg.Name,
 		arg.Weight,
 		arg.Position,
+		arg.DropLowest,
 	)
 	return err
 }
@@ -381,7 +401,7 @@ func (q *Queries) DueGradePublications(ctx context.Context, arg DueGradePublicat
 }
 
 const getGradeCategoryForUpdate = `-- name: GetGradeCategoryForUpdate :one
-SELECT id, name, weight::float8 AS weight, position FROM grade_categories
+SELECT id, name, weight::float8 AS weight, position, drop_lowest FROM grade_categories
 WHERE id = $1 AND class_id = $2 AND org_id = $3 FOR UPDATE
 `
 
@@ -392,10 +412,11 @@ type GetGradeCategoryForUpdateParams struct {
 }
 
 type GetGradeCategoryForUpdateRow struct {
-	ID       uuid.UUID
-	Name     string
-	Weight   float64
-	Position int32
+	ID         uuid.UUID
+	Name       string
+	Weight     float64
+	Position   int32
+	DropLowest int32
 }
 
 func (q *Queries) GetGradeCategoryForUpdate(ctx context.Context, arg GetGradeCategoryForUpdateParams) (GetGradeCategoryForUpdateRow, error) {
@@ -406,6 +427,7 @@ func (q *Queries) GetGradeCategoryForUpdate(ctx context.Context, arg GetGradeCat
 		&i.Name,
 		&i.Weight,
 		&i.Position,
+		&i.DropLowest,
 	)
 	return i, err
 }
@@ -977,7 +999,7 @@ func (q *Queries) IsAssignment(ctx context.Context, arg IsAssignmentParams) (boo
 
 const listGradeCategories = `-- name: ListGradeCategories :many
 
-SELECT id, name, weight::float8 AS weight, position, updated_at
+SELECT id, name, weight::float8 AS weight, position, drop_lowest, updated_at
 FROM grade_categories
 WHERE class_id = $1 AND org_id = $2
 ORDER BY position, id
@@ -990,11 +1012,12 @@ type ListGradeCategoriesParams struct {
 }
 
 type ListGradeCategoriesRow struct {
-	ID        uuid.UUID
-	Name      string
-	Weight    float64
-	Position  int32
-	UpdatedAt time.Time
+	ID         uuid.UUID
+	Name       string
+	Weight     float64
+	Position   int32
+	DropLowest int32
+	UpdatedAt  time.Time
 }
 
 // Grade categories and the class grading rules (M3-T04). Every query names
@@ -1013,6 +1036,7 @@ func (q *Queries) ListGradeCategories(ctx context.Context, arg ListGradeCategori
 			&i.Name,
 			&i.Weight,
 			&i.Position,
+			&i.DropLowest,
 			&i.UpdatedAt,
 		); err != nil {
 			return nil, err
@@ -1559,23 +1583,25 @@ func (q *Queries) UnpublishedColumnIDs(ctx context.Context, arg UnpublishedColum
 }
 
 const updateGradeCategory = `-- name: UpdateGradeCategory :execrows
-UPDATE grade_categories SET name = $1, weight = ($2::float8)::numeric(6,2), updated_at = now()
-WHERE id = $3 AND class_id = $4 AND org_id = $5
-  AND (name <> $1 OR weight <> ($2::float8)::numeric(6,2))
+UPDATE grade_categories SET name = $1, weight = ($2::float8)::numeric(6,2), drop_lowest = $3, updated_at = now()
+WHERE id = $4 AND class_id = $5 AND org_id = $6
+  AND (name <> $1 OR weight <> ($2::float8)::numeric(6,2) OR drop_lowest <> $3)
 `
 
 type UpdateGradeCategoryParams struct {
-	Name    string
-	Weight  float64
-	ID      uuid.UUID
-	ClassID uuid.UUID
-	OrgID   uuid.UUID
+	Name       string
+	Weight     float64
+	DropLowest int32
+	ID         uuid.UUID
+	ClassID    uuid.UUID
+	OrgID      uuid.UUID
 }
 
 func (q *Queries) UpdateGradeCategory(ctx context.Context, arg UpdateGradeCategoryParams) (int64, error) {
 	result, err := q.db.Exec(ctx, updateGradeCategory,
 		arg.Name,
 		arg.Weight,
+		arg.DropLowest,
 		arg.ID,
 		arg.ClassID,
 		arg.OrgID,

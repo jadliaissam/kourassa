@@ -776,3 +776,36 @@ func TestStatsGradedThreshold(t *testing.T) {
 		t.Errorf("five graded, one missing: %+v", s)
 	}
 }
+
+// A dropped cell is shown to the student as "non comptée" only once the
+// category is complete (every column published): before, it would tell
+// where the cell stands among grades not yet shown (M10-T05).
+func TestStudentGradesDropped(t *testing.T) {
+	cs := []grading.BookCategory{{ID: catA, Name: "CC", Weight: 1, DropLowest: 1}}
+	cols := []grading.BookColumn{manual(1, &catA, 20, nil), manual(2, &catA, 20, nil), manual(3, &catA, 20, nil)}
+	for i := range cols {
+		p := bookNow
+		cols[i].PublishedAt = &p
+	}
+	cols[2].PublishedAt = nil
+	facts := grading.Facts{Grades: map[grading.CellKey]float64{key(1, student): 4, key(2, student): 14, key(3, student): 9}}
+	view := func() grading.StudentGradesView {
+		v, _ := grading.StudentGrades(grading.Compute(grading.DefaultConfig(), cs, cols, one(student), facts, bookNow), student)
+		return v
+	}
+	for _, c := range view().Columns {
+		if c.Cell.Dropped {
+			t.Fatalf("a column shown as dropped before the category is complete: %+v", c)
+		}
+	}
+	p := bookNow
+	cols[2].PublishedAt = &p
+	v := view()
+	got := map[uuid.UUID]bool{}
+	for _, c := range v.Columns {
+		got[c.ID] = c.Cell.Dropped
+	}
+	if !got[bid(1)] || got[bid(2)] || got[bid(3)] || v.Categories[0].Average == nil || *v.Categories[0].Average != 11.5 {
+		t.Errorf("dropped %v, categories %+v", got, v.Categories[0])
+	}
+}

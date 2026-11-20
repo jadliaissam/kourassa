@@ -73,7 +73,7 @@ func LoadBook(ctx context.Context, q *dbq.Queries, c dbq.Class, now time.Time) (
 
 	cats := make([]BookCategory, len(catRows))
 	for i, x := range catRows {
-		cats[i] = BookCategory{ID: x.ID, Name: x.Name, Weight: x.Weight, Position: x.Position}
+		cats[i] = BookCategory{ID: x.ID, Name: x.Name, Weight: x.Weight, Position: x.Position, DropLowest: int(x.DropLowest)}
 	}
 	cols := make([]BookColumn, len(colRows))
 	for i, x := range colRows {

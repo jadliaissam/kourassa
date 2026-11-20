@@ -227,3 +227,24 @@ test('a member muted in the discussion is marked on her page, also once removed 
   expect(await screen.findByTestId('student-details-muted')).toHaveTextContent('Muet dans la discussion')
   expect(screen.getByTestId('student-details-status')).toHaveTextContent('Retiré')
 })
+
+test('grades: a cell the category left out is marked "non comptée" with its grade struck', async () => {
+  const dropped: MemberGrades = { ...G, columns: [{ ...G.columns[0]!, id: 'd1', cell: { status: 'graded', value: 4, dropped: true } }, { ...G.columns[0]!, id: 'd2', cell: { status: 'graded', value: 14 } }] }
+  fakeApi({
+    account: { ...PROF, locale: 'fr', prefs_saved: true },
+    routes: {
+      'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
+      'GET /app/classes/k/members/m1': () => json(200, D),
+      'GET /app/classes/k/members/m1/grades': () => json(200, dropped),
+      'GET /app/classes/k/participation': () => json(200, { marks: [], next: '' }),
+      'GET /app/classes/k/members/m1/progress': () => json(200, { released: 0, done: 0, items: [] }),
+    },
+  })
+  const { container } = renderApp('/workspace/org-a/classes/k/students/m1')
+  expect(await screen.findByTestId('student-details-grade-d1-dropped')).toHaveTextContent('non comptée')
+  expect(screen.getByTestId('student-details-grade-d1-dropped-icon')).toBeInTheDocument()
+  expect(screen.getByTestId('student-details-grade-d1-value')).toHaveClass('line-through')
+  expect(screen.queryByTestId('student-details-grade-d2-dropped')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})

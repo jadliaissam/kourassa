@@ -243,3 +243,18 @@ test('an uncapped rubric total in Arabic', async () => {
   expect(screen.getByTestId('grades-k1-col-a1-feedback-rubric-total')).toHaveTextContent('مجموع الشبكة')
   expectEveryElementHasTestId(r.container)
 })
+
+test('a cell the category left out is marked "non comptée" with its grade struck', async () => {
+  setup({
+    ...ALL,
+    columns: [col('q1', { kind: 'quiz', title: 'Quiz 1', cell: { status: 'graded', value: 4, dropped: true } }), col('q2', { kind: 'quiz', title: 'Quiz 2', cell: { status: 'graded', value: 14 } })],
+  }, { ...STUDENT, locale: 'fr', prefs_saved: true })
+  const { container } = renderApp('/home/grades')
+  const id = 'grades-k1'
+  expect(await screen.findByTestId(`${id}-col-q1-dropped`)).toHaveTextContent('non comptée')
+  expect(screen.getByTestId(`${id}-col-q1-dropped-icon`)).toBeInTheDocument()
+  expect(screen.getByTestId(`${id}-col-q1-value`)).toHaveClass('line-through')
+  expect(screen.queryByTestId(`${id}-col-q2-dropped`)).not.toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})

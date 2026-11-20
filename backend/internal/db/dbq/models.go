@@ -612,14 +612,15 @@ type Grade struct {
 }
 
 type GradeCategory struct {
-	ID        uuid.UUID
-	OrgID     uuid.UUID
-	ClassID   uuid.UUID
-	Name      string
-	Weight    pgtype.Numeric
-	Position  int32
-	CreatedAt time.Time
-	UpdatedAt time.Time
+	ID         uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	Name       string
+	Weight     pgtype.Numeric
+	Position   int32
+	CreatedAt  time.Time
+	UpdatedAt  time.Time
+	DropLowest int32
 }
 
 type GradeOverride struct {

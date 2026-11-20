@@ -16,6 +16,12 @@ package grading
 // weighted by their shares over the categories where that student has a
 // counted cell (Shares), kept exact, then rounded by the class's rule.
 //
+// A category may leave out each student's lowest N counted cells
+// (drop_lowest, M10-T05): graded and missing-as-zero cells compete, excused
+// and pending ones never do, a rattrapage's counts is the value compared,
+// one cell at least always stays, and on a tie the earlier column of the
+// book is the one dropped.
+//
 // A rattrapage column (M3-T15) is a manual column that replaces another
 // one: where a student has a rattrapage grade, the replaced column counts
 // for what the class's rule makes of the two (Config.Rattrapage); the
@@ -95,6 +101,10 @@ type BookCategory struct {
 	Name     string
 	Weight   float64
 	Position int32
+	// DropLowest: how many of a student's lowest counted cells the
+	// category's average leaves out (0: none). Capped at compute time so
+	// that one cell at least always counts.
+	DropLowest int
 }
 
 // BookColumn is an assessment of the class as stored. A draft quiz is not a
@@ -209,6 +219,10 @@ type Cell struct {
 	// or code answer). Left out of the averages and the final until graded:
 	// the grid marks it and a publication warns (M5-T02d).
 	ToGrade bool `json:"to_grade,omitempty"`
+	// Dropped: the cell is counted but is one of the category's lowest and
+	// is left out of its average and the final (the category's DropLowest).
+	// Its Value stays what it is.
+	Dropped bool `json:"dropped,omitempty"`
 }
 
 // BookColumnView is a column as the book lists it.
@@ -247,6 +261,8 @@ type BookCategoryView struct {
 	Name     string    `json:"name"`
 	Weight   float64   `json:"weight"`
 	Position int32     `json:"position"`
+	// DropLowest as stored (the cap for a student is applied per cell).
+	DropLowest int `json:"drop_lowest"`
 }
 
 // BookRow is a student's line.
@@ -321,7 +337,7 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 	for i, c := range cats {
 		catIndex[c.ID] = i
 		weights[i] = c.Weight
-		book.Categories[i] = BookCategoryView{ID: c.ID, Name: c.Name, Weight: c.Weight, Position: c.Position}
+		book.Categories[i] = BookCategoryView{ID: c.ID, Name: c.Name, Weight: c.Weight, Position: c.Position, DropLowest: c.DropLowest}
 	}
 
 	// The columns that count, in order; catOf[j] is column j's category
@@ -402,6 +418,9 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 
 	colSum, exact := make([]float64, len(kept)), make([]float64, len(kept))
 	sums, counts, counted := make([]float64, len(cats)), make([]int, len(cats)), make([]bool, len(cats))
+	// members[i]: the columns that count in category i for the student, in
+	// column order, with their counted values in use.
+	members, use := make([][]int, len(cats)), make([]float64, len(kept))
 	for _, s := range live {
 		row := BookRow{MemberID: s.MemberID, Name: s.Name, GroupIDs: append([]uuid.UUID{}, s.GroupIDs...), Cells: make([]Cell, len(kept)), Averages: make([]*float64, len(cats))}
 		// One block for the row's numbers: value, points, raw and counts of
@@ -409,6 +428,9 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 		nums := make([]float64, 4*len(kept))
 		clear(sums)
 		clear(counts)
+		for i := range members {
+			members[i] = members[i][:0]
+		}
 		for j, c := range kept {
 			cell, v := cellOf(c, CellKey{Assessment: c.ID, Member: s.MemberID}, f, now, nums[4*j:4*j+3])
 			row.Cells[j], exact[j] = cell, v
@@ -439,6 +461,25 @@ func Compute(cfg Config, cats []BookCategory, cols []BookColumn, students []Book
 			if i := catOf[j]; i >= 0 && has {
 				sums[i] += v
 				counts[i]++
+				members[i] = append(members[i], j)
+				use[j] = v
+			}
+		}
+		// Drop-lowest: the category's lowest N counted cells leave its
+		// average, at least one cell always staying. Ties: the earlier
+		// column (book order) is dropped first. Excused and pending cells
+		// are not in members, so never dropped.
+		for i, cat := range cats {
+			n := min(cat.DropLowest, len(members[i])-1)
+			if n <= 0 {
+				continue
+			}
+			order := slices.Clone(members[i])
+			slices.SortStableFunc(order, func(a, b int) int { return cmp.Compare(use[a], use[b]) })
+			for _, j := range order[:n] {
+				row.Cells[j].Dropped = true
+				sums[i] -= use[j]
+				counts[i]--
 			}
 		}
 		some := false

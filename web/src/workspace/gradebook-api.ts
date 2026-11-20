@@ -25,6 +25,8 @@ export interface BookCell {
   counts?: number
   /** A pending cell whose work is handed in and waits for the professor's grade (a submitted assignment, an essay or code answer): left out of the averages until graded. */
   to_grade?: boolean
+  /** Counted but one of the category's lowest: left out of its average and the final (drop-lowest). */
+  dropped?: boolean
 }
 
 export interface BookColumn {
@@ -55,6 +57,8 @@ export interface BookCategory {
   name: string
   weight: number
   position: number
+  /** How many of a student's lowest counted cells the category's average leaves out. */
+  drop_lowest: number
 }
 
 export interface BookStudent {
