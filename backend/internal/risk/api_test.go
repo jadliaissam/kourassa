@@ -291,10 +291,10 @@ func TestRiskRules(t *testing.T) {
 	audits := func() int {
 		return f.count(t, `SELECT count(*) FROM audit_log WHERE action = 'risk.rules_updated' AND target_id = $1`, class)
 	}
-	// No row: off, the defaults.
+	// No row: on, the defaults (plan decision 7).
 	rec := f.do("GET", path, "", w.ProfA)
 	g := decode[settingsBody](t, rec)
-	if rec.Code != http.StatusOK || g.Risk.Enabled || g.Risk.Rules != risk.Defaults() || g.Defaults != risk.Defaults() || g.Risk.UpdatedAt != nil ||
+	if rec.Code != http.StatusOK || !g.Risk.Enabled || g.Risk.Rules != risk.Defaults() || g.Defaults != risk.Defaults() || g.Risk.UpdatedAt != nil ||
 		!slices.Equal(g.Kinds, risk.Kinds) || rec.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("defaults: %d %s", rec.Code, rec.Body)
 	}
@@ -308,29 +308,29 @@ func TestRiskRules(t *testing.T) {
 		}
 	}
 	// A save that changes nothing writes nothing.
-	if rec := f.do("PUT", path, `{"enabled":false,"rules":`+defaultsJSON()+`}`, w.ProfA); rec.Code != http.StatusOK || audits() != 0 ||
+	if rec := f.do("PUT", path, `{"enabled":true,"rules":`+defaultsJSON()+`}`, w.ProfA); rec.Code != http.StatusOK || audits() != 0 ||
 		f.count(t, `SELECT count(*) FROM class_risk`) != 0 {
 		t.Fatalf("no-op: %d %s, %d audits", rec.Code, rec.Body, audits())
 	}
 	rules := risk.Defaults()
 	rules.Silence = risk.SilenceRule{On: false, Days: 30}
 	b, _ := json.Marshal(rules)
-	rec = f.do("PUT", path, `{"enabled":true,"rules":`+string(b)+`}`, w.ProfA)
+	rec = f.do("PUT", path, `{"enabled":false,"rules":`+string(b)+`}`, w.ProfA)
 	saved := decode[settingsBody](t, rec)
-	if rec.Code != http.StatusOK || !saved.Risk.Enabled || saved.Risk.Rules != rules || saved.Risk.UpdatedAt == nil || audits() != 1 {
+	if rec.Code != http.StatusOK || saved.Risk.Enabled || saved.Risk.Rules != rules || saved.Risk.UpdatedAt == nil || audits() != 1 {
 		t.Fatalf("save: %d %s, %d audits", rec.Code, rec.Body, audits())
 	}
 	var meta string
 	if err := f.owner.QueryRow(context.Background(), `SELECT meta::text FROM audit_log WHERE action = 'risk.rules_updated' AND target_id = $1`, class).Scan(&meta); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(meta, `"enabled": true`) || !strings.Contains(meta, `"silence": {"on": false, "days": 30}`) || strings.Contains(meta, "absences") {
+	if !strings.Contains(meta, `"enabled": false`) || !strings.Contains(meta, `"silence": {"on": false, "days": 30}`) || strings.Contains(meta, "absences") {
 		t.Errorf("audit meta %s: want the changed values only", meta)
 	}
-	if rec := f.do("PUT", path, `{"enabled":true}`, w.ProfA); rec.Code != http.StatusOK || audits() != 1 {
+	if rec := f.do("PUT", path, `{"enabled":false}`, w.ProfA); rec.Code != http.StatusOK || audits() != 1 {
 		t.Errorf("repeat: %d, %d audits", rec.Code, audits())
 	}
-	if g := decode[settingsBody](t, f.do("GET", path, "", w.ProfA)); g.Risk.Rules != rules || !g.Risk.Enabled {
+	if g := decode[settingsBody](t, f.do("GET", path, "", w.ProfA)); g.Risk.Rules != rules || g.Risk.Enabled {
 		t.Errorf("read back: %+v", g)
 	}
 	// An impersonation reads and may not write.
@@ -338,14 +338,14 @@ func TestRiskRules(t *testing.T) {
 	if rec := f.do("GET", path, "", w.ImpersonatingA); rec.Code != http.StatusOK {
 		t.Errorf("impersonation read: %d", rec.Code)
 	}
-	if rec := f.do("PUT", path, `{"enabled":false}`, w.ImpersonatingA); rec.Code != http.StatusForbidden || errCode(rec) != authz.CodeReadOnlyImpersonation {
+	if rec := f.do("PUT", path, `{"enabled":true}`, w.ImpersonatingA); rec.Code != http.StatusForbidden || errCode(rec) != authz.CodeReadOnlyImpersonation {
 		t.Errorf("impersonation write: %d %s", rec.Code, rec.Body)
 	}
 	// An archived class is read-only; its rules and flags still read.
 	if rec := f.do("POST", "/app/classes/"+class.String()+"/archive", "", w.ProfA); rec.Code != http.StatusOK {
 		t.Fatalf("archive: %d %s", rec.Code, rec.Body)
 	}
-	if rec := f.do("PUT", path, `{"enabled":false}`, w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "class_read_only" {
+	if rec := f.do("PUT", path, `{"enabled":true}`, w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "class_read_only" {
 		t.Errorf("archived: %d %s", rec.Code, rec.Body)
 	}
 	if rec := f.do("GET", riskPath(class), "", w.ProfA); rec.Code != http.StatusOK {
@@ -441,19 +441,12 @@ func TestRiskFlags(t *testing.T) {
 	f := newFixture(t)
 	w := f.world
 	x := seedFlagged(t, f)
-	// Off by default: nothing computed.
+	// On by default: a class without a row is flagged at once.
 	rec := f.do("GET", riskPath(x.class), "", w.ProfA)
-	if b := decode[riskBody](t, rec); rec.Code != http.StatusOK || b.Enabled || len(b.Members) != 0 || b.Rules != risk.Defaults() ||
-		!strings.Contains(rec.Body.String(), `"members":[]`) || rec.Header().Get("Cache-Control") != "no-store" {
-		t.Fatalf("off: %d %s", rec.Code, rec.Body)
-	}
-	if rec := f.do("PUT", rulesPath(x.class), `{"enabled":true}`, w.ProfA); rec.Code != http.StatusOK {
-		t.Fatal(rec.Body)
-	}
-	rec = f.do("GET", riskPath(x.class), "", w.ProfA)
 	body := rec.Body.String()
 	b := decode[riskBody](t, rec)
-	if rec.Code != http.StatusOK || !b.Enabled || len(b.Members) != 4 {
+	if rec.Code != http.StatusOK || !b.Enabled || len(b.Members) != 4 || b.Rules != risk.Defaults() || rec.Header().Get("Cache-Control") != "no-store" ||
+		f.count(t, `SELECT count(*) FROM class_risk`) != 0 {
 		t.Fatalf("on: %d %s", rec.Code, body)
 	}
 	for m, want := range map[uuid.UUID][]string{x.amina: {"absences"}, x.badr: {"deadlines"}, x.chams: {"grades"}, x.dina: {"silence"}} {
@@ -522,12 +515,20 @@ func TestRiskFlags(t *testing.T) {
 	if got, _, _ := b.of(x.amina); !slices.Equal(got, []string{"absences"}) {
 		t.Errorf("count 1: amina %v", got)
 	}
-	// Off again: nothing.
+	// Switched off: nothing computed.
 	if rec := f.do("PUT", rulesPath(x.class), `{"enabled":false}`, w.ProfA); rec.Code != http.StatusOK {
 		t.Fatal(rec.Body)
 	}
-	if b := decode[riskBody](t, f.do("GET", riskPath(x.class), "", w.ProfA)); b.Enabled || len(b.Members) != 0 {
-		t.Errorf("off again: %+v", b)
+	rec = f.do("GET", riskPath(x.class), "", w.ProfA)
+	if b := decode[riskBody](t, rec); b.Enabled || len(b.Members) != 0 || !strings.Contains(rec.Body.String(), `"members":[]`) {
+		t.Errorf("off: %s", rec.Body)
+	}
+	// Back on: flagged again.
+	if rec := f.do("PUT", rulesPath(x.class), `{"enabled":true}`, w.ProfA); rec.Code != http.StatusOK {
+		t.Fatal(rec.Body)
+	}
+	if b := decode[riskBody](t, f.do("GET", riskPath(x.class), "", w.ProfA)); !b.Enabled || len(b.Members) == 0 {
+		t.Errorf("on again: %+v", b)
 	}
 }
 
@@ -535,9 +536,6 @@ func TestRiskSnooze(t *testing.T) {
 	f := newFixture(t)
 	w := f.world
 	x := seedFlagged(t, f)
-	if rec := f.do("PUT", rulesPath(x.class), `{"enabled":true}`, w.ProfA); rec.Code != http.StatusOK {
-		t.Fatal(rec.Body)
-	}
 	path := snoozePath(x.class, x.badr, "deadlines")
 	audits := func(action string) int {
 		return f.count(t, `SELECT count(*) FROM audit_log WHERE action = $1 AND target_id = $2`, action, x.class)
@@ -635,9 +633,6 @@ func TestRiskIsolation(t *testing.T) {
 	w := f.world
 	ctx := context.Background()
 	x := seedFlagged(t, f)
-	if rec := f.do("PUT", rulesPath(x.class), `{"enabled":true}`, w.ProfA); rec.Code != http.StatusOK {
-		t.Fatal(rec.Body)
-	}
 	if rec := f.do("PUT", snoozePath(x.class, x.chams, "grades"), `{"note":"vu"}`, w.ProfA); rec.Code != http.StatusOK {
 		t.Fatal(rec.Body)
 	}
@@ -675,7 +670,7 @@ func TestRiskIsolation(t *testing.T) {
 	if n := f.count(t, `SELECT count(*) FROM member_flag_snoozes WHERE class_id = $1`, x.class); n != 1 {
 		t.Errorf("%d snoozes after refused writes", n)
 	}
-	if n := f.count(t, `SELECT count(*) FROM audit_log WHERE action LIKE 'risk.%' AND target_id = $1`, x.class); n != 2 {
+	if n := f.count(t, `SELECT count(*) FROM audit_log WHERE action LIKE 'risk.%' AND target_id = $1`, x.class); n != 1 {
 		t.Errorf("%d audits after refused writes", n)
 	}
 	// The registry's access matrix on the five routes.
@@ -700,8 +695,11 @@ func TestRiskDatabaseRules(t *testing.T) {
 	w := f.world
 	ctx := context.Background()
 	x := seedFlagged(t, f)
-	if rec := f.do("PUT", rulesPath(x.class), `{"enabled":true}`, w.ProfA); rec.Code != http.StatusOK {
-		t.Fatal(rec.Body)
+	// A row (off then on again), so there is something to refuse.
+	for _, body := range []string{`{"enabled":false}`, `{"enabled":true}`} {
+		if rec := f.do("PUT", rulesPath(x.class), body, w.ProfA); rec.Code != http.StatusOK {
+			t.Fatal(rec.Body)
+		}
 	}
 	if rec := f.do("PUT", snoozePath(x.class, x.amina, "absences"), `{}`, w.ProfA); rec.Code != http.StatusOK {
 		t.Fatal(rec.Body)

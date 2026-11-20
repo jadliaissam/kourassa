@@ -98,7 +98,7 @@ type GetClassRiskParams struct {
 // At-risk flags (M11-T03a, docs/specs/early-warning.md): a class's rules,
 // the rows the rules read, and the professor's snoozes. Every query runs in
 // the class owner's scope (the restrictive policies admit no one else).
-// A class's risk settings; no row: the defaults (off, the default rules).
+// A class's risk settings; no row: the defaults (on, the default rules).
 func (q *Queries) GetClassRisk(ctx context.Context, arg GetClassRiskParams) (ClassRisk, error) {
 	row := q.db.QueryRow(ctx, getClassRisk, arg.ClassID, arg.OrgID)
 	var i ClassRisk

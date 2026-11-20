@@ -3,7 +3,7 @@
 --
 --   class_risk            a class's switch and rule thresholds, one row per
 --                         class, read and written by the class's owner only.
---                         No row is the default: off, the default rules (in
+--                         No row is the default: on, the default rules (in
 --                         code, internal/risk). Flags are never stored: they
 --                         are derived from the class's records on every read.
 --   member_flag_snoozes   the professor's snooze of one member's flag of one
@@ -15,7 +15,7 @@
 CREATE TABLE class_risk (
   class_id   uuid PRIMARY KEY,
   org_id     uuid NOT NULL,
-  enabled    boolean NOT NULL DEFAULT false,
+  enabled    boolean NOT NULL DEFAULT true,
   -- {rule: {on, thresholds...}} (the API validates; a read takes the
   -- defaults for anything odd).
   rules      jsonb NOT NULL CHECK (jsonb_typeof(rules) = 'object'),

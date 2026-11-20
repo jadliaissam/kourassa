@@ -78,12 +78,12 @@ type Settings struct {
 	UpdatedAt *time.Time `json:"updated_at"`
 }
 
-// load reads the class's settings: the defaults (off, the default rules)
-// without a row.
+// load reads the class's settings: the defaults (on, the default rules)
+// without a row (plan decision 7).
 func load(ctx context.Context, q *dbq.Queries, c dbq.Class) (Settings, error) {
 	x, err := q.GetClassRisk(ctx, dbq.GetClassRiskParams{ClassID: c.ID, OrgID: c.OrgID})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return Settings{Rules: Defaults()}, nil
+		return Settings{Enabled: true, Rules: Defaults()}, nil
 	} else if err != nil {
 		return Settings{}, err
 	}

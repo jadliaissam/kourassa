@@ -2,7 +2,7 @@
 -- the rows the rules read, and the professor's snoozes. Every query runs in
 -- the class owner's scope (the restrictive policies admit no one else).
 
--- A class's risk settings; no row: the defaults (off, the default rules).
+-- A class's risk settings; no row: the defaults (on, the default rules).
 -- name: GetClassRisk :one
 SELECT * FROM class_risk WHERE class_id = @class_id AND org_id = @org_id;
 
