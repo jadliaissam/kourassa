@@ -32,6 +32,7 @@ import { AnnouncementsCard } from './StudentAnnouncements'
 import { myAnnouncementsQuery } from '../app/announcements-api'
 import { myClassChatQuery } from '../app/chat-api'
 import { ChatCard, DmCard } from './StudentChat'
+import { MyBadges, MyLeaderboard } from './StudentBadges'
 import { MyPoints } from './StudentPoints'
 
 // The Markdown renderer is a lazy chunk (never in the app shell).
@@ -203,6 +204,8 @@ function StudentClassPageIn() {
               ) : (
                 <>
                   <MyPoints data={points} />
+                  <MyBadges data={points} />
+                  <MyLeaderboard classId={classId} active={active && points.data?.enabled === true} readOnly={cls.data.read_only} />
                   <AnnouncementsCard data={announcements} />
                   <ChatCard classId={classId} data={chat} />
                   <DmCard classId={classId} data={chat} />

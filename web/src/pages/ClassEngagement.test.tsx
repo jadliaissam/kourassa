@@ -40,8 +40,9 @@ function backend(c: SchoolClass, { account = PROF, refuse = '' } = {}) {
       'GET /app/classes/k/engagement': () => json(200, { engagement: state, preset: ENGAGEMENT_PRESET, kinds: Object.keys(ENGAGEMENT_PRESET) }),
       [PUT]: (init) => {
         if (refuse) return apiError(refuse === 'class_read_only' ? 409 : 400, refuse)
-        const b = JSON.parse(String(init!.body)) as { enabled?: boolean; rules?: EngagementRules }
+        const b = JSON.parse(String(init!.body)) as { enabled?: boolean; leaderboard?: boolean; rules?: EngagementRules }
         if (b.enabled !== undefined) state.enabled = b.enabled
+        if (b.leaderboard !== undefined) state.leaderboard = b.leaderboard
         if (b.rules) state.rules = b.rules
         state.updated_at = '2026-11-20T10:00:00Z'
         return json(200, { engagement: state, preset: ENGAGEMENT_PRESET, kinds: Object.keys(ENGAGEMENT_PRESET) })
@@ -63,8 +64,8 @@ test('the card: off by default; turning it on fills the preset and saves nothing
   // The two statements of decisions 2 and 3, always there.
   expect(screen.getByTestId('class-engagement-never-grades')).toHaveTextContent('Les points ne comptent jamais dans les notes')
   expect(screen.getByTestId('class-engagement-history')).toHaveTextContent('Les règles s’appliquent à tout l’historique de la classe, même si vous les changez plus tard')
-  // No leaderboard switch here (M11-T02b).
-  expect(screen.queryByText(/classement/i)).toBeNull()
+  // The leaderboard switch only shows with the rules (M11-T02b).
+  expect(screen.queryByTestId('class-engagement-leaderboard')).toBeNull()
 
   fireEvent.click(sw)
   expect(rule('attendance-present')).toHaveValue('2')
@@ -122,6 +123,26 @@ test('the card: off by default; turning it on fills the preset and saves nothing
   fireEvent.click(screen.getByTestId('class-engagement-preset'))
   expect(rule('lab-on-time')).toHaveValue('3')
   expect(rule('attendance-present')).toHaveValue('2')
+})
+
+test('the card: the leaderboard switch (off by default) is saved alone, and with the switch when turned on together', async () => {
+  const api = backend(cls())
+  renderApp('/workspace/org-a/classes/k')
+  fireEvent.click(await screen.findByTestId('class-engagement-enabled'))
+  const lb = screen.getByTestId('class-engagement-leaderboard')
+  expect(lb).not.toBeChecked()
+  expect(screen.getByRole('switch', { name: /Activer le classement/ })).toBe(lb)
+  fireEvent.click(lb)
+  fireEvent.click(screen.getByTestId('class-engagement-save'))
+  await waitFor(() => expect(bodies(api)).toHaveLength(1))
+  expect(bodies(api)[0]).toEqual({ enabled: true, leaderboard: true })
+  await waitFor(() => expect(screen.getByTestId('class-engagement-save')).toBeDisabled())
+  expect(screen.getByTestId('class-engagement-leaderboard')).toBeChecked()
+  // Alone: nothing else is sent.
+  fireEvent.click(screen.getByTestId('class-engagement-leaderboard'))
+  fireEvent.click(screen.getByTestId('class-engagement-save'))
+  await waitFor(() => expect(bodies(api)).toHaveLength(2))
+  expect(bodies(api)[1]).toEqual({ leaderboard: false })
 })
 
 test('the card: a refused save says why (invalid_rules, class_read_only)', async () => {

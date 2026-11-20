@@ -17,7 +17,10 @@ import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
 import { memberProgressQuery } from '../workspace/materials-api'
 import { memberDetailsKey, memberDetailsQuery, memberGradesQuery, NOTE_MAX, saveNote, type MemberAttempt, type MemberDetails, type MemberGrades } from '../workspace/member-details-api'
-import { classPointsQuery, engagementQuery } from '../workspace/engagement-api'
+import { engagementKeys } from '../engagement/engagement-event'
+import { classKeys, classQuery } from '../workspace/classes-api'
+import { BADGES, classPointsQuery, engagementQuery, removeBadge, type BadgeKind, type EarnedBadge, type MemberPoints } from '../workspace/engagement-api'
+import { Modal } from '../ui/Modal'
 import { marksQuery } from '../workspace/participation-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { changesChannel, chatErrorText, chatNotice, classChatKey, classChatQuery, dmListKey, openDm, type ChatChannel, type ClassChat } from '../app/chat-api'
@@ -220,12 +223,21 @@ function Details({ orgId, classId, d, chat }: { orgId: string; classId: string; 
  * the events behind it under the class's current rules. Never in grades.
  */
 function PointsSection({ classId, memberId }: { classId: string; memberId: string }) {
-  const { t } = useI18n()
   const settings = useQuery(engagementQuery(classId))
   const on = settings.data?.enabled === true
   const points = useQuery(classPointsQuery(classId, on))
   const mine = points.data?.find((p) => p.member_id === memberId)
   if (!on || !mine) return null
+  return (
+    <>
+      <PointsCard mine={mine} />
+      <BadgesCard classId={classId} memberId={memberId} badges={mine.badges ?? []} optin={mine.leaderboard_optin} leaderboard={settings.data?.leaderboard === true} />
+    </>
+  )
+}
+
+function PointsCard({ mine }: { mine: MemberPoints }) {
+  const { t } = useI18n()
   return (
     <section data-testid="student-details-points" aria-labelledby="student-details-points-title" className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
       <h2 data-testid="student-details-points-title" id="student-details-points-title" className="mb-2 text-base font-semibold">
@@ -246,6 +258,98 @@ function PointsSection({ classId, memberId }: { classId: string; memberId: strin
           {t('engagement.details.empty')}
         </p>
       )}
+    </section>
+  )
+}
+
+/**
+ * The student's badges (M11-T02b), with "Retirer" (the class's owner, a
+ * writable class, no impersonation). A removed badge is awarded again by the
+ * next sweep when its condition still holds (said in the dialog).
+ */
+function BadgesCard({ classId, memberId, badges, optin, leaderboard }: { classId: string; memberId: string; badges: EarnedBadge[]; optin: boolean | undefined; leaderboard: boolean }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const qc = useQueryClient()
+  const toast = useToast()
+  const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
+  const cls = useQuery(classQuery(classId))
+  const canRemove = !impersonating && cls.data?.archived_at === null
+  const [removing, setRemoving] = useState<BadgeKind | null>(null)
+  const remove = useMutation({
+    mutationFn: (badge: BadgeKind) => removeBadge(qc, classId, memberId, badge),
+    onSuccess: () => {
+      toast.push({ kind: 'success', message: t('badges.removed') })
+      setRemoving(null)
+    },
+    onError: (err) => {
+      // 404: already gone (another tab); the class turned read-only: read again.
+      if (isApiError(err) && (err.code === 'not_found' || err.code === 'class_read_only')) {
+        void qc.invalidateQueries({ queryKey: engagementKeys.points(classId) })
+        void qc.invalidateQueries({ queryKey: classKeys.detail(classId) })
+      }
+    },
+  })
+  const held = new Map(badges.map((b) => [b.badge, b.earned_at]))
+  const shown = BADGES.filter((b) => held.has(b))
+  return (
+    <section data-testid="student-details-badges" aria-labelledby="student-details-badges-title" className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
+      <h2 data-testid="student-details-badges-title" id="student-details-badges-title" className="mb-2 text-base font-semibold">
+        {t('badges.details.title')}
+      </h2>
+      {leaderboard && optin !== undefined && (
+        <p data-testid="student-details-badges-optin" className="mb-2 text-sm text-fg-muted">
+          {t(optin ? 'badges.details.optinYes' : 'badges.details.optinNo')}
+        </p>
+      )}
+      {shown.length === 0 ? (
+        <p data-testid="student-details-badges-empty" className="text-sm text-fg-muted">
+          {t('badges.details.empty')}
+        </p>
+      ) : (
+        <ul data-testid="student-details-badges-list" className="flex flex-col divide-y divide-border text-sm">
+          {shown.map((b) => (
+            <li key={b} data-testid={`student-details-badge-${b}`} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <span data-testid={`student-details-badge-${b}-text`} className="min-w-0">
+                <span data-testid={`student-details-badge-${b}-name`} className="font-medium">
+                  {t(`badge.name.${b}`)}
+                </span>
+                <span data-testid={`student-details-badge-${b}-date`} className="ms-2 text-xs text-fg-muted">
+                  {fmt.date(held.get(b) ?? '', 'medium')}
+                </span>
+              </span>
+              {canRemove && (
+                <Button testId={`student-details-badge-${b}-remove`} size="sm" variant="ghost" onClick={() => setRemoving(b)}>
+                  {t('badges.remove')}
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      <Modal
+        testId="student-details-badge-dialog"
+        open={removing !== null}
+        onClose={() => !remove.isPending && setRemoving(null)}
+        title={removing ? t('badges.removeTitle', { name: t(`badge.name.${removing}`) }) : ''}
+        closeLabel={t('common.close')}
+        busy={remove.isPending}
+        footer={
+          <>
+            <Button testId="student-details-badge-cancel" variant="ghost" disabled={remove.isPending} onClick={() => setRemoving(null)}>
+              {t('common.cancel')}
+            </Button>
+            <Button testId="student-details-badge-confirm" variant="danger" loading={remove.isPending} onClick={() => removing && remove.mutate(removing)}>
+              {t('badges.remove')}
+            </Button>
+          </>
+        }
+      >
+        <p data-testid="student-details-badge-dialog-text" className="text-sm">
+          {t('badges.removeBody')}
+        </p>
+        {remove.isError && <FormError testId="student-details-badge-error" message={t(errorMessageKey(remove.error, { class_read_only: 'class.error.readOnly' }))} />}
+      </Modal>
     </section>
   )
 }
