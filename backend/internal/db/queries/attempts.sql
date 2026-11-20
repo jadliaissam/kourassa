@@ -47,12 +47,22 @@ SELECT d.question_id::uuid AS question_id, d.points::float8 AS points, d.item_po
 FROM app_attempt_questions(@quiz_id::uuid, @org_id::uuid, @account_id::uuid)
   AS d (question_id, points, item_position, kind, prompt_md, data, answer_key);
 
+-- The candidates of the quiz's draws, with their draw (M10-T01a).
+-- name: SnapshotPoolQuestions :many
+SELECT d.pool_id::uuid AS pool_id, d.pool_position::integer AS pool_position, d.pick_count::integer AS pick_count, d.points::float8 AS points,
+       d.question_id::uuid AS question_id, d.kind::text AS kind, d.prompt_md::text AS prompt_md, d.data::jsonb AS data, d.answer_key::jsonb AS answer_key
+FROM app_attempt_pool_questions(@quiz_id::uuid, @org_id::uuid, @account_id::uuid)
+  AS d (pool_id, pool_position, pick_count, points, question_id, kind, prompt_md, data, answer_key);
+
+-- pool_ids[k] is the draw of question k, or the nil UUID for a hand-picked one.
 -- name: InsertAttemptQuestions :exec
-INSERT INTO attempt_questions (attempt_id, org_id, position, question_id, points, snapshot)
-SELECT @attempt_id, @org_id, (x.ord - 1)::integer, x.question_id, p.points::numeric(6,2), s.snapshot
+INSERT INTO attempt_questions (attempt_id, org_id, position, question_id, points, snapshot, pool_id)
+SELECT @attempt_id, @org_id, (x.ord - 1)::integer, x.question_id, p.points::numeric(6,2), s.snapshot,
+       nullif(l.pool_id, '00000000-0000-0000-0000-000000000000'::uuid)
 FROM unnest(@question_ids::uuid[]) WITH ORDINALITY AS x (question_id, ord)
 JOIN unnest(@points::float8[]) WITH ORDINALITY AS p (points, ord) ON p.ord = x.ord
-JOIN unnest(@snapshots::jsonb[]) WITH ORDINALITY AS s (snapshot, ord) ON s.ord = x.ord;
+JOIN unnest(@snapshots::jsonb[]) WITH ORDINALITY AS s (snapshot, ord) ON s.ord = x.ord
+JOIN unnest(@pool_ids::uuid[]) WITH ORDINALITY AS l (pool_id, ord) ON l.ord = x.ord;
 
 -- A student's attempt: their own only (through their membership).
 -- name: GetMyAttempt :one
@@ -80,7 +90,8 @@ UPDATE attempts SET device_log = @device_log WHERE id = @id AND org_id = @org_id
 -- name: MyClassQuizzes :many
 SELECT a.id, a.title, a.opens_at, a.closes_at, a.time_limit_s, a.max_attempts,
        coalesce(e.extension_s, 0)::integer AS extension_s,
-       (SELECT count(*) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id)::integer AS questions,
+       ((SELECT count(*) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id)
+        + (SELECT coalesce(sum(pl.pick_count), 0) FROM assessment_pools pl WHERE pl.assessment_id = a.id AND pl.org_id = a.org_id))::integer AS questions,
        (SELECT count(*) FROM attempts t WHERE t.assessment_id = a.id AND t.org_id = a.org_id AND t.member_id = m.id)::integer AS attempts_used,
        p.id AS attempt_id, p.deadline_at AS attempt_deadline_at
 FROM class_members m
@@ -306,11 +317,14 @@ WHERE t.assessment_id = @quiz_id AND t.org_id = @org_id AND aq.question_id = @qu
 ORDER BY t.started_at DESC, t.id DESC
 LIMIT 1;
 
--- The question as the quiz's item (no attempt holds it yet).
+-- The question as the quiz's item, or as a candidate of one of its draws (no
+-- attempt holds it yet).
 -- name: QuizItemQuestion :one
-SELECT q.kind, q.prompt_md, q.data FROM assessment_items i
-JOIN questions q ON q.id = i.question_id AND q.owner_id = @owner_id
-WHERE i.assessment_id = @quiz_id AND i.question_id = @question_id AND i.org_id = @org_id;
+SELECT q.kind, q.prompt_md, q.data FROM questions q
+WHERE q.id = @question_id AND q.owner_id = @owner_id
+  AND (EXISTS (SELECT 1 FROM assessment_items i WHERE i.assessment_id = @quiz_id AND i.question_id = q.id AND i.org_id = @org_id)
+    OR EXISTS (SELECT 1 FROM assessment_pool_questions c JOIN assessment_pools p ON p.id = c.pool_id AND p.org_id = c.org_id
+               WHERE p.assessment_id = @quiz_id AND c.question_id = q.id AND p.org_id = @org_id));
 
 -- The grading queue of one question of a quiz: every submitted attempt
 -- (grading or scored) of an active student that holds it, by the

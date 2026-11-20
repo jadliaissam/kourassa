@@ -407,11 +407,13 @@ func (q *Queries) GetMyAttempt(ctx context.Context, arg GetMyAttemptParams) (Get
 }
 
 const insertAttemptQuestions = `-- name: InsertAttemptQuestions :exec
-INSERT INTO attempt_questions (attempt_id, org_id, position, question_id, points, snapshot)
-SELECT $1, $2, (x.ord - 1)::integer, x.question_id, p.points::numeric(6,2), s.snapshot
+INSERT INTO attempt_questions (attempt_id, org_id, position, question_id, points, snapshot, pool_id)
+SELECT $1, $2, (x.ord - 1)::integer, x.question_id, p.points::numeric(6,2), s.snapshot,
+       nullif(l.pool_id, '00000000-0000-0000-0000-000000000000'::uuid)
 FROM unnest($3::uuid[]) WITH ORDINALITY AS x (question_id, ord)
 JOIN unnest($4::float8[]) WITH ORDINALITY AS p (points, ord) ON p.ord = x.ord
 JOIN unnest($5::jsonb[]) WITH ORDINALITY AS s (snapshot, ord) ON s.ord = x.ord
+JOIN unnest($6::uuid[]) WITH ORDINALITY AS l (pool_id, ord) ON l.ord = x.ord
 `
 
 type InsertAttemptQuestionsParams struct {
@@ -420,8 +422,10 @@ type InsertAttemptQuestionsParams struct {
 	QuestionIds []uuid.UUID
 	Points      []float64
 	Snapshots   [][]byte
+	PoolIds     []uuid.UUID
 }
 
+// pool_ids[k] is the draw of question k, or the nil UUID for a hand-picked one.
 func (q *Queries) InsertAttemptQuestions(ctx context.Context, arg InsertAttemptQuestionsParams) error {
 	_, err := q.db.Exec(ctx, insertAttemptQuestions,
 		arg.AttemptID,
@@ -429,6 +433,7 @@ func (q *Queries) InsertAttemptQuestions(ctx context.Context, arg InsertAttemptQ
 		arg.QuestionIds,
 		arg.Points,
 		arg.Snapshots,
+		arg.PoolIds,
 	)
 	return err
 }
@@ -667,7 +672,8 @@ func (q *Queries) MemberAttempts(ctx context.Context, arg MemberAttemptsParams) 
 const myClassQuizzes = `-- name: MyClassQuizzes :many
 SELECT a.id, a.title, a.opens_at, a.closes_at, a.time_limit_s, a.max_attempts,
        coalesce(e.extension_s, 0)::integer AS extension_s,
-       (SELECT count(*) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id)::integer AS questions,
+       ((SELECT count(*) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id)
+        + (SELECT coalesce(sum(pl.pick_count), 0) FROM assessment_pools pl WHERE pl.assessment_id = a.id AND pl.org_id = a.org_id))::integer AS questions,
        (SELECT count(*) FROM attempts t WHERE t.assessment_id = a.id AND t.org_id = a.org_id AND t.member_id = m.id)::integer AS attempts_used,
        p.id AS attempt_id, p.deadline_at AS attempt_deadline_at
 FROM class_members m
@@ -1152,15 +1158,17 @@ func (q *Queries) QuestionRubricForGrade(ctx context.Context, arg QuestionRubric
 }
 
 const quizItemQuestion = `-- name: QuizItemQuestion :one
-SELECT q.kind, q.prompt_md, q.data FROM assessment_items i
-JOIN questions q ON q.id = i.question_id AND q.owner_id = $1
-WHERE i.assessment_id = $2 AND i.question_id = $3 AND i.org_id = $4
+SELECT q.kind, q.prompt_md, q.data FROM questions q
+WHERE q.id = $1 AND q.owner_id = $2
+  AND (EXISTS (SELECT 1 FROM assessment_items i WHERE i.assessment_id = $3 AND i.question_id = q.id AND i.org_id = $4)
+    OR EXISTS (SELECT 1 FROM assessment_pool_questions c JOIN assessment_pools p ON p.id = c.pool_id AND p.org_id = c.org_id
+               WHERE p.assessment_id = $3 AND c.question_id = q.id AND p.org_id = $4))
 `
 
 type QuizItemQuestionParams struct {
+	QuestionID uuid.UUID
 	OwnerID    uuid.UUID
 	QuizID     uuid.UUID
-	QuestionID uuid.UUID
 	OrgID      uuid.UUID
 }
 
@@ -1170,12 +1178,13 @@ type QuizItemQuestionRow struct {
 	Data     []byte
 }
 
-// The question as the quiz's item (no attempt holds it yet).
+// The question as the quiz's item, or as a candidate of one of its draws (no
+// attempt holds it yet).
 func (q *Queries) QuizItemQuestion(ctx context.Context, arg QuizItemQuestionParams) (QuizItemQuestionRow, error) {
 	row := q.db.QueryRow(ctx, quizItemQuestion,
+		arg.QuestionID,
 		arg.OwnerID,
 		arg.QuizID,
-		arg.QuestionID,
 		arg.OrgID,
 	)
 	var i QuizItemQuestionRow
@@ -1640,6 +1649,62 @@ func (q *Queries) SetGradedAttempt(ctx context.Context, arg SetGradedAttemptPara
 		arg.OrgID,
 	)
 	return err
+}
+
+const snapshotPoolQuestions = `-- name: SnapshotPoolQuestions :many
+SELECT d.pool_id::uuid AS pool_id, d.pool_position::integer AS pool_position, d.pick_count::integer AS pick_count, d.points::float8 AS points,
+       d.question_id::uuid AS question_id, d.kind::text AS kind, d.prompt_md::text AS prompt_md, d.data::jsonb AS data, d.answer_key::jsonb AS answer_key
+FROM app_attempt_pool_questions($1::uuid, $2::uuid, $3::uuid)
+  AS d (pool_id, pool_position, pick_count, points, question_id, kind, prompt_md, data, answer_key)
+`
+
+type SnapshotPoolQuestionsParams struct {
+	QuizID    uuid.UUID
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+}
+
+type SnapshotPoolQuestionsRow struct {
+	PoolID       uuid.UUID
+	PoolPosition int32
+	PickCount    int32
+	Points       float64
+	QuestionID   uuid.UUID
+	Kind         string
+	PromptMd     string
+	Data         []byte
+	AnswerKey    []byte
+}
+
+// The candidates of the quiz's draws, with their draw (M10-T01a).
+func (q *Queries) SnapshotPoolQuestions(ctx context.Context, arg SnapshotPoolQuestionsParams) ([]SnapshotPoolQuestionsRow, error) {
+	rows, err := q.db.Query(ctx, snapshotPoolQuestions, arg.QuizID, arg.OrgID, arg.AccountID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SnapshotPoolQuestionsRow
+	for rows.Next() {
+		var i SnapshotPoolQuestionsRow
+		if err := rows.Scan(
+			&i.PoolID,
+			&i.PoolPosition,
+			&i.PickCount,
+			&i.Points,
+			&i.QuestionID,
+			&i.Kind,
+			&i.PromptMd,
+			&i.Data,
+			&i.AnswerKey,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const snapshotQuestions = `-- name: SnapshotQuestions :many

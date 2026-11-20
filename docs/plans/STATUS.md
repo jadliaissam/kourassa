@@ -258,8 +258,27 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M9-T08 ★ | Release `v1.6` (T08a data rights, T08b journey + note) | done 2026-11-19 (T08a, T08b; T08b local, merge pending); the `v1.6` tag waits for the owner's production checks with a real key of each provider (`docs/releases/v1.6.md`) |
 | M9-T08a | Data rights for M9 (suggestions deleted with the student, migration 00102) | done 2026-11-19 (local) |
 | M9-T08b | Journey e2e (`m9.spec`), Lighthouse record, `docs/releases/v1.6.md` | done 2026-11-19 (local; implementer Sonnet, reviewer Opus: two blocking fixed (note said M9 undeployed; attribution trailer), should-fix applied) |
+| M9-T09 | Prompts: class system prompt, section prompt (generates section content), professor prompt (sent with every AI prompt, question bank included) | todo (owner request 2026-11-19; recorded in `docs/plans/M9.md`) |
+## M10 — Assessment depth + sharing (`v1.7`; plan `docs/plans/M10.md`, written 2026-11-19 under the owner's delegation)
+| ID | Task | Status |
+|---|---|---|
+| M10-T01 | Question pools (pick N) | split into T01a, T01b, T01c (rule 2) |
+| M10-T01a | Pools: server (draws in a quiz, the draw at the start, totals, purge) | todo |
+| M10-T01b | Pools: import, uses, retire and removal over draws | todo |
+| M10-T01c | Pools: the builder's screens | todo |
+| M10-T02 | Matching + ordering types | split into T02a, T02b (rule 2) |
+| M10-T02a | Matching + ordering: server (kinds, checks, grading, attempts, review key) | todo |
+| M10-T02b | Matching + ordering: the screens (form, answers, reviews) + e2e | todo |
+| M10-T03 | Cloze type | split into T03a, T03b (rule 2) |
+| M10-T03a | Cloze: server (`{{…}}` parser, typed and list blanks, grading, attempts) | todo |
+| M10-T03b | Cloze: the screens (form, inline answers, reviews) + e2e | todo |
+| M10-T04 | Course / bank sharing with named professors (read/copy/edit) | todo (split before start) |
+| M10-T05 | Drop-lowest per category (off by default) | todo |
+| M10-T06 | Progress-prerequisite release | todo (split before start) |
+| M10-T07 | Admin merge of duplicate student accounts | todo (split T07a, T07b) |
+| M10-T08 ★ | Release `v1.7` (T08a data rights, T08b journey + note) | todo |
 ## M4–M13 (post-pilot)
-M10–M13 not started (M4, M5, M7, M8, M9 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
+M10 planned (`docs/plans/M10.md`, above); M11–M13 not started (M4, M5, M7, M8, M9, M10 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
 
 **Plan revision 2026-11-13 (owner, Round 106):** kept: M4 (T05–T09), M5, M7 (T01, T02, T05–T08), M8, M9, M10, M11, M12, M13. Dropped: M6 (teaching assistants, all tasks), M7-T03 (PWA), M7-T04 (web push), M3-T18 (Apogee export). Numbers kept. M0-T15 / M1-T04b stay blocked (G4, G8); M0-T22 stays deferred (G5).
 
@@ -270,7 +289,7 @@ M10–M13 not started (M4, M5, M7, M8, M9 above). Coarse task lists in ROADMAP.m
 | M7 Notifications, calendar, alerts (`v1.4`) | done 2026-11-16, deployed 2026-11-17 (plan `docs/plans/M7.md`; T03, T04 dropped); tag `v1.4` set 2026-11-17 |
 | M8 Class chat (`v1.5`) | done 2026-11-20, deployed (plan `docs/plans/M8.md`); tag `v1.5` waits for the owner's production checks |
 | M9 AI assist, BYOK (`v1.6`) | doing (plan `docs/plans/M9.md`, 2026-11-19); T01–T04, T06, T07 deployed 2026-11-19 (PR #114, `f1b664f`; `AI_KEYRING` set on captain-3; post-deploy e2e green); T05, T08a deployed 2026-11-19 (PR #115, `e3a1668`; migrations 00101–00102; post-deploy e2e green) |
-| M10 Assessment depth + sharing (`v1.7`) | todo (T01–T08) |
+| M10 Assessment depth + sharing (`v1.7`) | todo (plan `docs/plans/M10.md`, 2026-11-19; T01–T08, T01–T03 split into server and screens) |
 | M11 Engagement + early warning (`v1.8`) | todo (T01–T04) |
 | M12 Projects / internships (`v2.0`) | todo (T01–T07) |
 | M13 PhD supervision (`v2.1`) | todo (T01–T06) |

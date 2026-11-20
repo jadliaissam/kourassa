@@ -99,17 +99,37 @@ func (q *Queries) CloseQuizItemGap(ctx context.Context, arg CloseQuizItemGapPara
 	return err
 }
 
-const countQuizItems = `-- name: CountQuizItems :one
-SELECT count(*)::integer FROM assessment_items WHERE assessment_id = $1 AND org_id = $2
+const closeQuizPoolGap = `-- name: CloseQuizPoolGap :exec
+UPDATE assessment_pools SET position = position - 1
+WHERE assessment_id = $1 AND org_id = $2 AND position > $3
 `
 
-type CountQuizItemsParams struct {
+type CloseQuizPoolGapParams struct {
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+	Position     int32
+}
+
+// The layout's positions are one sequence over the items and the draws: a
+// gap closed in one closes in the other.
+func (q *Queries) CloseQuizPoolGap(ctx context.Context, arg CloseQuizPoolGapParams) error {
+	_, err := q.db.Exec(ctx, closeQuizPoolGap, arg.AssessmentID, arg.OrgID, arg.Position)
+	return err
+}
+
+const countQuizSlots = `-- name: CountQuizSlots :one
+SELECT ((SELECT count(*) FROM assessment_items i WHERE i.assessment_id = $1 AND i.org_id = $2)
+      + (SELECT count(*) FROM assessment_pools p WHERE p.assessment_id = $1 AND p.org_id = $2))::integer
+`
+
+type CountQuizSlotsParams struct {
 	AssessmentID uuid.UUID
 	OrgID        uuid.UUID
 }
 
-func (q *Queries) CountQuizItems(ctx context.Context, arg CountQuizItemsParams) (int32, error) {
-	row := q.db.QueryRow(ctx, countQuizItems, arg.AssessmentID, arg.OrgID)
+// What the layout holds: items and draws (a publish needs one).
+func (q *Queries) CountQuizSlots(ctx context.Context, arg CountQuizSlotsParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countQuizSlots, arg.AssessmentID, arg.OrgID)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -126,6 +146,25 @@ type CountQuizzesParams struct {
 
 func (q *Queries) CountQuizzes(ctx context.Context, arg CountQuizzesParams) (int32, error) {
 	row := q.db.QueryRow(ctx, countQuizzes, arg.ClassID, arg.OrgID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const countShortQuizPools = `-- name: CountShortQuizPools :one
+SELECT count(*)::integer FROM assessment_pools p
+WHERE p.assessment_id = $1 AND p.org_id = $2
+  AND p.pick_count > (SELECT count(*) FROM assessment_pool_questions c WHERE c.pool_id = p.id AND c.org_id = p.org_id)
+`
+
+type CountShortQuizPoolsParams struct {
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+}
+
+// Draws whose candidates are fewer than what they draw (a publish refuses).
+func (q *Queries) CountShortQuizPools(ctx context.Context, arg CountShortQuizPoolsParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countShortQuizPools, arg.AssessmentID, arg.OrgID)
 	var column_1 int32
 	err := row.Scan(&column_1)
 	return column_1, err
@@ -199,6 +238,20 @@ type DeleteQuizItemsParams struct {
 
 func (q *Queries) DeleteQuizItems(ctx context.Context, arg DeleteQuizItemsParams) error {
 	_, err := q.db.Exec(ctx, deleteQuizItems, arg.AssessmentID, arg.OrgID)
+	return err
+}
+
+const deleteQuizPools = `-- name: DeleteQuizPools :exec
+DELETE FROM assessment_pools WHERE assessment_id = $1 AND org_id = $2
+`
+
+type DeleteQuizPoolsParams struct {
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+}
+
+func (q *Queries) DeleteQuizPools(ctx context.Context, arg DeleteQuizPoolsParams) error {
+	_, err := q.db.Exec(ctx, deleteQuizPools, arg.AssessmentID, arg.OrgID)
 	return err
 }
 
@@ -351,12 +404,13 @@ func (q *Queries) GradeCategoryInUse(ctx context.Context, arg GradeCategoryInUse
 
 const insertQuizItems = `-- name: InsertQuizItems :execrows
 INSERT INTO assessment_items (assessment_id, org_id, class_id, question_id, points, position)
-SELECT $1, $2, $3, q.id, p.points::numeric(6,2), (x.ord - 1)::integer
+SELECT $1, $2, $3, q.id, p.points::numeric(6,2), n.position
 FROM unnest($4::uuid[]) WITH ORDINALITY AS x (question_id, ord)
 JOIN unnest($5::float8[]) WITH ORDINALITY AS p (points, ord) ON p.ord = x.ord
-JOIN questions q ON q.id = x.question_id AND q.course_id = $6 AND q.owner_id = $7
+JOIN unnest($6::integer[]) WITH ORDINALITY AS n (position, ord) ON n.ord = x.ord
+JOIN questions q ON q.id = x.question_id AND q.course_id = $7 AND q.owner_id = $8
   -- A retired question stays in a quiz that has it, and joins no other (M3-T05a).
-  AND (q.retired_at IS NULL OR q.id = ANY($8::uuid[]))
+  AND (q.retired_at IS NULL OR q.id = ANY($9::uuid[]))
 `
 
 type InsertQuizItemsParams struct {
@@ -365,6 +419,7 @@ type InsertQuizItemsParams struct {
 	ClassID      uuid.UUID
 	QuestionIds  []uuid.UUID
 	Points       []float64
+	Positions    []int32
 	CourseID     uuid.UUID
 	OwnerID      uuid.UUID
 	KeptIds      []uuid.UUID
@@ -372,6 +427,7 @@ type InsertQuizItemsParams struct {
 
 // The given questions, in the given order, each with its points; only those
 // of the course and of the owner are taken (the caller compares the count).
+// The place in the layout (draws take positions too, M10-T01a).
 func (q *Queries) InsertQuizItems(ctx context.Context, arg InsertQuizItemsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, insertQuizItems,
 		arg.AssessmentID,
@@ -379,6 +435,7 @@ func (q *Queries) InsertQuizItems(ctx context.Context, arg InsertQuizItemsParams
 		arg.ClassID,
 		arg.QuestionIds,
 		arg.Points,
+		arg.Positions,
 		arg.CourseID,
 		arg.OwnerID,
 		arg.KeptIds,
@@ -387,6 +444,88 @@ func (q *Queries) InsertQuizItems(ctx context.Context, arg InsertQuizItemsParams
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const insertQuizPoolQuestions = `-- name: InsertQuizPoolQuestions :execrows
+INSERT INTO assessment_pool_questions (pool_id, org_id, question_id, position)
+SELECT x.pool_id, $1, q.id, x.position
+FROM (
+  SELECT a.pool_id, b.question_id, c.position
+  FROM unnest($2::uuid[]) WITH ORDINALITY AS a (pool_id, ord)
+  JOIN unnest($3::uuid[]) WITH ORDINALITY AS b (question_id, ord) ON b.ord = a.ord
+  JOIN unnest($4::integer[]) WITH ORDINALITY AS c (position, ord) ON c.ord = a.ord
+) x
+JOIN questions q ON q.id = x.question_id AND q.course_id = $5 AND q.owner_id = $6
+  AND (q.retired_at IS NULL OR q.id = ANY($7::uuid[]))
+`
+
+type InsertQuizPoolQuestionsParams struct {
+	OrgID       uuid.UUID
+	PoolIds     []uuid.UUID
+	QuestionIds []uuid.UUID
+	Positions   []int32
+	CourseID    uuid.UUID
+	OwnerID     uuid.UUID
+	KeptIds     []uuid.UUID
+}
+
+// The candidates (pool_ids[k] takes question_ids[k] at positions[k]); only
+// questions of the course and the owner are taken (the caller compares the
+// count); a retired one only where it already was.
+func (q *Queries) InsertQuizPoolQuestions(ctx context.Context, arg InsertQuizPoolQuestionsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertQuizPoolQuestions,
+		arg.OrgID,
+		arg.PoolIds,
+		arg.QuestionIds,
+		arg.Positions,
+		arg.CourseID,
+		arg.OwnerID,
+		arg.KeptIds,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const insertQuizPools = `-- name: InsertQuizPools :exec
+INSERT INTO assessment_pools (id, assessment_id, org_id, class_id, title, pick_count, points, position)
+SELECT x.id, $1, $2, $3, x.title, x.pick_count, x.points::numeric(6,2), x.position
+FROM (
+  SELECT a.id, b.title, c.pick_count, d.points, e.position
+  FROM unnest($4::uuid[]) WITH ORDINALITY AS a (id, ord)
+  JOIN unnest($5::text[]) WITH ORDINALITY AS b (title, ord) ON b.ord = a.ord
+  JOIN unnest($6::integer[]) WITH ORDINALITY AS c (pick_count, ord) ON c.ord = a.ord
+  JOIN unnest($7::float8[]) WITH ORDINALITY AS d (points, ord) ON d.ord = a.ord
+  JOIN unnest($8::integer[]) WITH ORDINALITY AS e (position, ord) ON e.ord = a.ord
+) x
+`
+
+type InsertQuizPoolsParams struct {
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	Ids          []uuid.UUID
+	Titles       []string
+	PickCounts   []int32
+	Points       []float64
+	Positions    []int32
+}
+
+// The draws in the order given (position = index in the layout, given
+// per draw). Their candidates come after, in one insert.
+func (q *Queries) InsertQuizPools(ctx context.Context, arg InsertQuizPoolsParams) error {
+	_, err := q.db.Exec(ctx, insertQuizPools,
+		arg.AssessmentID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.Ids,
+		arg.Titles,
+		arg.PickCounts,
+		arg.Points,
+		arg.Positions,
+	)
+	return err
 }
 
 const listQuizExtensions = `-- name: ListQuizExtensions :many
@@ -494,11 +633,115 @@ func (q *Queries) ListQuizItems(ctx context.Context, arg ListQuizItemsParams) ([
 	return items, nil
 }
 
+const listQuizPoolQuestions = `-- name: ListQuizPoolQuestions :many
+SELECT c.pool_id, c.question_id, q.kind, left(q.prompt_md, 300)::text AS excerpt, q.tags, (q.rubric IS NOT NULL)::boolean AS has_rubric
+FROM assessment_pool_questions c
+JOIN assessment_pools p ON p.id = c.pool_id AND p.org_id = c.org_id
+JOIN questions q ON q.id = c.question_id AND q.owner_id = $1
+WHERE p.assessment_id = $2 AND p.org_id = $3 AND c.org_id = $3
+ORDER BY p.position, p.id, c.position, c.question_id
+LIMIT 4000
+`
+
+type ListQuizPoolQuestionsParams struct {
+	OwnerID      uuid.UUID
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+}
+
+type ListQuizPoolQuestionsRow struct {
+	PoolID     uuid.UUID
+	QuestionID uuid.UUID
+	Kind       string
+	Excerpt    string
+	Tags       []string
+	HasRubric  bool
+}
+
+// The candidates of a quiz's draws, as the builder shows an item (the
+// professor's own questions; no choices, no key).
+func (q *Queries) ListQuizPoolQuestions(ctx context.Context, arg ListQuizPoolQuestionsParams) ([]ListQuizPoolQuestionsRow, error) {
+	rows, err := q.db.Query(ctx, listQuizPoolQuestions, arg.OwnerID, arg.AssessmentID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListQuizPoolQuestionsRow
+	for rows.Next() {
+		var i ListQuizPoolQuestionsRow
+		if err := rows.Scan(
+			&i.PoolID,
+			&i.QuestionID,
+			&i.Kind,
+			&i.Excerpt,
+			&i.Tags,
+			&i.HasRubric,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listQuizPools = `-- name: ListQuizPools :many
+SELECT id, title, pick_count, points::float8 AS points, position
+FROM assessment_pools
+WHERE assessment_id = $1 AND org_id = $2
+ORDER BY position, id
+LIMIT 20
+`
+
+type ListQuizPoolsParams struct {
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+}
+
+type ListQuizPoolsRow struct {
+	ID        uuid.UUID
+	Title     string
+	PickCount int32
+	Points    float64
+	Position  int32
+}
+
+// A quiz's draws in order (the candidates are listed apart).
+func (q *Queries) ListQuizPools(ctx context.Context, arg ListQuizPoolsParams) ([]ListQuizPoolsRow, error) {
+	rows, err := q.db.Query(ctx, listQuizPools, arg.AssessmentID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListQuizPoolsRow
+	for rows.Next() {
+		var i ListQuizPoolsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Title,
+			&i.PickCount,
+			&i.Points,
+			&i.Position,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listQuizzes = `-- name: ListQuizzes :many
 
 SELECT a.id, a.title, a.category_id, a.max_points::float8 AS max_points, a.opens_at, a.closes_at, a.time_limit_s, a.max_attempts,
        a.state, a.updated_at,
-       (SELECT count(*) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id)::integer AS questions
+       -- What an attempt holds: the items plus what each draw picks (M10-T01a).
+       ((SELECT count(*) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id)
+        + (SELECT coalesce(sum(p.pick_count), 0) FROM assessment_pools p WHERE p.assessment_id = a.id AND p.org_id = a.org_id))::integer AS questions
 FROM assessments a
 WHERE a.class_id = $1 AND a.org_id = $2 AND a.kind = 'quiz'
 ORDER BY a.created_at DESC, a.id DESC
@@ -618,7 +861,11 @@ func (q *Queries) QuizExtensionOf(ctx context.Context, arg QuizExtensionOfParams
 }
 
 const quizItemIDs = `-- name: QuizItemIDs :many
-SELECT question_id FROM assessment_items WHERE assessment_id = $1 AND org_id = $2
+SELECT i.question_id FROM assessment_items i WHERE i.assessment_id = $1 AND i.org_id = $2
+UNION
+SELECT c.question_id FROM assessment_pool_questions c
+JOIN assessment_pools p ON p.id = c.pool_id AND p.org_id = c.org_id
+WHERE p.assessment_id = $1 AND p.org_id = $2
 `
 
 type QuizItemIDsParams struct {
@@ -626,7 +873,8 @@ type QuizItemIDsParams struct {
 	OrgID        uuid.UUID
 }
 
-// The questions a quiz has now.
+// The questions a quiz has now, in its items and as a draw's candidates (a
+// retired one stays where it is, M3-T05a).
 func (q *Queries) QuizItemIDs(ctx context.Context, arg QuizItemIDsParams) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, quizItemIDs, arg.AssessmentID, arg.OrgID)
 	if err != nil {
@@ -837,7 +1085,8 @@ func (q *Queries) SetAttemptExtension(ctx context.Context, arg SetAttemptExtensi
 }
 
 const setQuizMaxPoints = `-- name: SetQuizMaxPoints :exec
-UPDATE assessments a SET max_points = coalesce((SELECT sum(i.points) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id), 0),
+UPDATE assessments a SET max_points = coalesce((SELECT sum(i.points) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id), 0)
+    + coalesce((SELECT sum(p.pick_count * p.points) FROM assessment_pools p WHERE p.assessment_id = a.id AND p.org_id = a.org_id), 0),
   updated_at = now()
 WHERE a.id = $1 AND a.class_id = $2 AND a.org_id = $3
 `

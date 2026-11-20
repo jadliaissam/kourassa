@@ -141,6 +141,14 @@ type world struct {
 // extra questions (kind, prompt, data; an empty key) join the quiz after the four.
 func (f fixture) world(t *testing.T, shuffle bool, extra ...[3]string) world {
 	t.Helper()
+	return f.worldWith(t, shuffle, nil, extra...)
+}
+
+// worldWith is world with entries added to the quiz's layout after the
+// items: layout gets the course's questions maker and returns the extra
+// entries (JSON), e.g. draws (M10-T01a).
+func (f fixture) worldWith(t *testing.T, shuffle bool, layout func(add func(kind, prompt, data, key string) uuid.UUID) []string, extra ...[3]string) world {
+	t.Helper()
 	ctx := context.Background()
 	q := dbq.New(f.owner)
 	prof, org := f.w.A.Professor.ID, f.w.A.Org.ID
@@ -190,6 +198,9 @@ func (f fixture) world(t *testing.T, shuffle bool, extra ...[3]string) world {
 	items := []string{}
 	for i, id := range qs {
 		items = append(items, fmt.Sprintf(`{"question_id":%q,"points":%d}`, id, i+1))
+	}
+	if layout != nil {
+		items = append(items, layout(question)...)
 	}
 	if rec := f.do("PUT", one+"/items", `{"items":[`+strings.Join(items, ",")+`]}`, f.w.ProfA); rec.Code != http.StatusOK {
 		t.Fatal(rec.Body)
