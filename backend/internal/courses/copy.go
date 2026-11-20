@@ -116,7 +116,9 @@ func planCopy(rows []dbq.CourseSection, picked map[uuid.UUID]bool, next int32) c
 // source's), too_large (past MaxCopySections / MaxCopyItems / MaxCopyBytes);
 // 403 forbidden (a source shared at role read); 404 not_found (a source that
 // is neither the professor's nor shared with them); 409 too_many (past
-// MaxSections), file_gone (a source file went meanwhile).
+// MaxSections), file_gone (a source file went meanwhile), invalid_selection
+// (the source changed meanwhile: a section or item went, or a copied page
+// shows a source file the copy did not map).
 func (s *Service) copySections(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	var in struct {
 		SourceID   uuid.UUID   `json:"source_id"`
@@ -216,6 +218,16 @@ func (s *Service) copySections(w http.ResponseWriter, r *http.Request, a auth.Ac
 			return sourceChanged(err)
 		}
 		if int(n) != len(items) {
+			return httpx.Conflict("invalid_selection", "the source course changed")
+		}
+		// A page edited since the mapping was read may show a source file
+		// the copy did not map: refused, the transaction rolls back.
+		k, err := q.CopiedItemsUnmappedFiles(ctx, dbq.CopiedItemsUnmappedFilesParams{Ids: dst, TargetID: target, OwnerID: ca.Owner,
+			SourceID: src.CourseID, SourceOwnerID: src.Owner})
+		if err != nil {
+			return err
+		}
+		if k > 0 {
 			return httpx.Conflict("invalid_selection", "the source course changed")
 		}
 	}

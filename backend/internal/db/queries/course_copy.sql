@@ -150,3 +150,32 @@ SELECT (@dst::uuid[])[m.k], @target_id, @owner_id, q.kind,
        CASE WHEN @keep_rubric::boolean THEN q.rubric END
 FROM unnest(@src::uuid[]) WITH ORDINALITY AS m (src, k)
 JOIN questions q ON q.id = m.src AND q.course_id = @source_id AND q.owner_id = @source_owner_id AND q.retired_at IS NULL;
+
+-- After a copy's inserts (M10-T04b): the copied texts' images
+-- (/app/files/{id}) that name a file of the source course the target does not
+-- link, counted over the rows just inserted (ids). The file mapping is read
+-- before the inserts and a copy from a shared course holds no lock on the
+-- source, so a page or prompt edited in between can show a source file the
+-- copy did not map: the caller refuses (409) rather than keep a link the
+-- copier's students cannot open. A reference that is no file of the source
+-- course (already broken there) is not counted. Between the caller's own
+-- courses the source is locked and its files are linked to the target, so
+-- this counts none.
+-- name: CopiedItemsUnmappedFiles :one
+SELECT count(*)::integer FROM (
+  SELECT DISTINCT m[1]::uuid AS id FROM course_items i,
+    regexp_matches(i.body_md, '/app/files/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})', 'g') AS m
+  WHERE i.id = ANY(@ids::uuid[]) AND i.course_id = @target_id AND i.owner_id = @owner_id AND i.kind = 'page'
+) u
+WHERE EXISTS (SELECT 1 FROM course_files s WHERE s.course_id = @source_id AND s.owner_id = @source_owner_id AND s.file_id = u.id)
+  AND NOT EXISTS (SELECT 1 FROM course_files t WHERE t.course_id = @target_id AND t.owner_id = @owner_id AND t.file_id = u.id);
+
+-- CopiedItemsUnmappedFiles for the copied questions' prompts.
+-- name: CopiedQuestionsUnmappedFiles :one
+SELECT count(*)::integer FROM (
+  SELECT DISTINCT m[1]::uuid AS id FROM questions q,
+    regexp_matches(q.prompt_md, '/app/files/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})', 'g') AS m
+  WHERE q.id = ANY(@ids::uuid[]) AND q.course_id = @target_id AND q.owner_id = @owner_id
+) u
+WHERE EXISTS (SELECT 1 FROM course_files s WHERE s.course_id = @source_id AND s.owner_id = @source_owner_id AND s.file_id = u.id)
+  AND NOT EXISTS (SELECT 1 FROM course_files t WHERE t.course_id = @target_id AND t.owner_id = @owner_id AND t.file_id = u.id);

@@ -63,7 +63,9 @@ GRANT EXECUTE ON FUNCTION app_rewrite_file_refs(text, uuid[], uuid[]) TO kourass
 
 -- +goose Down
 -- Fails while two rows share an object (a copy from a shared course exists):
--- those rows must go first, or the copiers would lose their files.
+-- those rows must go first, or the copiers would lose their files. Roll it
+-- back with the code: without app_file_object_in_use, the files.delete_object
+-- job (internal/files/delete_job.go) fails on every object.
 DROP FUNCTION app_rewrite_file_refs(text, uuid[], uuid[]);
 DROP FUNCTION app_file_object_in_use(text);
 ALTER TABLE files DROP CONSTRAINT files_object_key_owner_key;

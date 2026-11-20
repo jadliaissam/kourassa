@@ -58,6 +58,79 @@ func (q *Queries) AdoptSourceFiles(ctx context.Context, arg AdoptSourceFilesPara
 	return err
 }
 
+const copiedItemsUnmappedFiles = `-- name: CopiedItemsUnmappedFiles :one
+SELECT count(*)::integer FROM (
+  SELECT DISTINCT m[1]::uuid AS id FROM course_items i,
+    regexp_matches(i.body_md, '/app/files/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})', 'g') AS m
+  WHERE i.id = ANY($1::uuid[]) AND i.course_id = $2 AND i.owner_id = $3 AND i.kind = 'page'
+) u
+WHERE EXISTS (SELECT 1 FROM course_files s WHERE s.course_id = $4 AND s.owner_id = $5 AND s.file_id = u.id)
+  AND NOT EXISTS (SELECT 1 FROM course_files t WHERE t.course_id = $2 AND t.owner_id = $3 AND t.file_id = u.id)
+`
+
+type CopiedItemsUnmappedFilesParams struct {
+	Ids           []uuid.UUID
+	TargetID      uuid.UUID
+	OwnerID       uuid.UUID
+	SourceID      uuid.UUID
+	SourceOwnerID uuid.UUID
+}
+
+// After a copy's inserts (M10-T04b): the copied texts' images
+// (/app/files/{id}) that name a file of the source course the target does not
+// link, counted over the rows just inserted (ids). The file mapping is read
+// before the inserts and a copy from a shared course holds no lock on the
+// source, so a page or prompt edited in between can show a source file the
+// copy did not map: the caller refuses (409) rather than keep a link the
+// copier's students cannot open. A reference that is no file of the source
+// course (already broken there) is not counted. Between the caller's own
+// courses the source is locked and its files are linked to the target, so
+// this counts none.
+func (q *Queries) CopiedItemsUnmappedFiles(ctx context.Context, arg CopiedItemsUnmappedFilesParams) (int32, error) {
+	row := q.db.QueryRow(ctx, copiedItemsUnmappedFiles,
+		arg.Ids,
+		arg.TargetID,
+		arg.OwnerID,
+		arg.SourceID,
+		arg.SourceOwnerID,
+	)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const copiedQuestionsUnmappedFiles = `-- name: CopiedQuestionsUnmappedFiles :one
+SELECT count(*)::integer FROM (
+  SELECT DISTINCT m[1]::uuid AS id FROM questions q,
+    regexp_matches(q.prompt_md, '/app/files/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})', 'g') AS m
+  WHERE q.id = ANY($1::uuid[]) AND q.course_id = $2 AND q.owner_id = $3
+) u
+WHERE EXISTS (SELECT 1 FROM course_files s WHERE s.course_id = $4 AND s.owner_id = $5 AND s.file_id = u.id)
+  AND NOT EXISTS (SELECT 1 FROM course_files t WHERE t.course_id = $2 AND t.owner_id = $3 AND t.file_id = u.id)
+`
+
+type CopiedQuestionsUnmappedFilesParams struct {
+	Ids           []uuid.UUID
+	TargetID      uuid.UUID
+	OwnerID       uuid.UUID
+	SourceID      uuid.UUID
+	SourceOwnerID uuid.UUID
+}
+
+// CopiedItemsUnmappedFiles for the copied questions' prompts.
+func (q *Queries) CopiedQuestionsUnmappedFiles(ctx context.Context, arg CopiedQuestionsUnmappedFilesParams) (int32, error) {
+	row := q.db.QueryRow(ctx, copiedQuestionsUnmappedFiles,
+		arg.Ids,
+		arg.TargetID,
+		arg.OwnerID,
+		arg.SourceID,
+		arg.SourceOwnerID,
+	)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const copyBankQuestions = `-- name: CopyBankQuestions :execrows
 INSERT INTO questions (id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, rubric)
 SELECT ($1::uuid[])[m.k], $2, $3, q.kind,

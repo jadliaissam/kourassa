@@ -55,7 +55,9 @@ type QuestionsCopied struct {
 // MaxCopyQuestions, or not the source's), too_large (past MaxCopyBytes);
 // 403 forbidden (a source shared at role read); 404 not_found (a source
 // neither the professor's nor shared with them); 409 too_many (past
-// MaxQuestions / MaxAllQuestions), file_gone.
+// MaxQuestions / MaxAllQuestions), file_gone, invalid_selection (the source
+// changed meanwhile: a question went or was retired, or a copied prompt shows
+// a source file the copy did not map).
 func (s *Service) copyQuestions(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	var in struct {
 		SourceID    uuid.UUID   `json:"source_id"`
@@ -149,6 +151,16 @@ func (s *Service) copyQuestions(w http.ResponseWriter, r *http.Request, a auth.A
 			return err
 		}
 		if int(k) != len(src2) {
+			return httpx.Conflict("invalid_selection", "the source course changed")
+		}
+		// A prompt edited since the mapping was read may show a source file
+		// the copy did not map: refused, the transaction rolls back.
+		u, err := q.CopiedQuestionsUnmappedFiles(ctx, dbq.CopiedQuestionsUnmappedFilesParams{Ids: dst, TargetID: target, OwnerID: ca.Owner,
+			SourceID: src.CourseID, SourceOwnerID: src.Owner})
+		if err != nil {
+			return err
+		}
+		if u > 0 {
 			return httpx.Conflict("invalid_selection", "the source course changed")
 		}
 		out.Copied.Questions, out.Copied.Files = len(src2), fm.linked
