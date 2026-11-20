@@ -219,6 +219,18 @@ function OrgSettingsForm({ org }: { org: Org }) {
               <Icon testId="org-years-icon" name="calendar" className="size-4" />
               {t('years.title')}
             </Link>
+            <Link
+              data-testid="org-student-merge"
+              to="/admin/orgs/$orgId/student-merge"
+              params={{ orgId: org.id }}
+              disabled={dirty}
+              aria-disabled={dirty || undefined}
+              title={dirty ? t('org.saveFirst') : undefined}
+              className={buttonClasses('secondary', 'md', dirty ? 'pointer-events-none opacity-50' : undefined)}
+            >
+              <Icon testId="org-student-merge-icon" name="userPlus" className="size-4" />
+              {t('merge.link')}
+            </Link>
             {org.archived_at ? (
               <Button
                 testId="org-unarchive"
