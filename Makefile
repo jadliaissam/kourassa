@@ -1,4 +1,4 @@
-.PHONY: ux-compare e2e-local loadtest-checkin loadtest-quiz loadtest-lab loadtest-chat seed seed-reset dev backend-dev web-dev test backend-test web-test lint backend-lint web-lint build backend-build web-build docker-build stack-smoke sqlc db-up db-down
+.PHONY: seed-ux seed-ux-reset ux-compare e2e-local loadtest-checkin loadtest-quiz loadtest-lab loadtest-chat seed seed-reset dev backend-dev web-dev test backend-test web-test lint backend-lint web-lint build backend-build web-build docker-build stack-smoke sqlc db-up db-down
 
 # Local dev database (docker-compose.dev.yml; dev-only credentials).
 DEV_DB := postgres://kourassa:kourassa@localhost:5432/kourassa?sslmode=disable
@@ -33,6 +33,14 @@ seed:
 
 seed-reset:
 	cd backend && go run ./cmd/seed -db '$(DEV_DB)' -reset
+
+# The base pilot plus the demo organisation drawn in the UX mockups (UX0-T03;
+# docs/ui-redesign/README.md). Same local-only guard as seed; idempotent.
+seed-ux:
+	cd backend && go run ./cmd/seed -db '$(DEV_DB)' -ux
+
+seed-ux-reset:
+	cd backend && go run ./cmd/seed -db '$(DEV_DB)' -ux -reset
 
 # Mockup beside the running dev app (UX0-T02; see docs/ui-redesign/README.md):
 # make ux-compare SCREEN=Main ROUTE=/classes/<id> [VARIANT=rtl|dark]

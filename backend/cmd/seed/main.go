@@ -5,6 +5,7 @@
 // mixed attendance, justifications, participation marks, and one session
 // open now. It writes as the database owner, like the migrations.
 //
+//	make seed-ux   adds the demo data of the UX mockups (UX0-T03; see docs/ui-redesign/README.md)
 //	make seed   (or: cd backend && go run ./cmd/seed -db postgres://kourassa:kourassa@localhost:5432/kourassa?sslmode=disable [-reset])
 //
 // -reset drops every table first (local hosts only). Without it, a seeded
@@ -49,6 +50,7 @@ var lastNames = []string{"Benali", "El Amrani", "Idrissi", "Alaoui", "Bennani", 
 
 func main() {
 	reset := flag.Bool("reset", false, "drop every table first (local databases only)")
+	ux := flag.Bool("ux", false, "also add the UX demo data drawn in docs/ui-redesign/mockups (make seed-ux)")
 	dsnFlag := flag.String("db", "", "the local database URL (make seed passes it)")
 	flag.Parse()
 	dsn := *dsnFlag
@@ -79,30 +81,47 @@ func main() {
 		log.Fatal(err)
 	}
 	defer pool.Close()
-	var seeded bool
-	if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM orgs WHERE slug = $1)`, marker).Scan(&seeded); err != nil {
-		log.Fatal(err)
+	exists := func(slug string) bool {
+		var found bool
+		if err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM orgs WHERE slug = $1)`, slug).Scan(&found); err != nil {
+			log.Fatal(err)
+		}
+		return found
 	}
-	if seeded {
+	// Each part runs in its own transaction: the base pilot, then (with -ux)
+	// the mockups' demo organisation, which needs the base professor.
+	apply := func(name string, run func(*seeder) error) {
+		s := &seeder{ctx: ctx, hasher: auth.NewHasher(2)}
+		tx, err := pool.Begin(ctx)
+		if err != nil {
+			log.Fatal(err)
+		}
+		s.tx = tx
+		if err := run(s); err != nil {
+			_ = tx.Rollback(ctx)
+			log.Fatal("seed: ", err)
+		}
+		if err := tx.Commit(ctx); err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println("seed: " + name + " done")
+	}
+	if exists(marker) {
 		fmt.Println("seed: already seeded (run with -reset to start over)")
-		printLogins()
-		return
+	} else {
+		apply("pilot", (*seeder).run)
 	}
-	s := &seeder{ctx: ctx, hasher: auth.NewHasher(2)}
-	tx, err := pool.Begin(ctx)
-	if err != nil {
-		log.Fatal(err)
+	if *ux {
+		if exists(uxMarker) {
+			fmt.Println("seed: UX demo data already present (run make seed-ux-reset to start over)")
+		} else {
+			apply("UX demo data", (*seeder).runUX)
+		}
 	}
-	s.tx = tx
-	if err := s.run(); err != nil {
-		_ = tx.Rollback(ctx)
-		log.Fatal("seed: ", err)
-	}
-	if err := tx.Commit(ctx); err != nil {
-		log.Fatal(err)
-	}
-	fmt.Println("seed: done")
 	printLogins()
+	if *ux {
+		fmt.Println(`UX demo: organisation "Université Hassan II — FS", professor nadia@kourassa.local; students ux.etudiant1…48@kourassa.local (L3), ux.gi2.1…38@kourassa.local (GI2)`)
+	}
 }
 
 func printLogins() {
