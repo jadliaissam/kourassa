@@ -16,6 +16,8 @@ export const engagementKeys = {
   points: (classId: string) => ['classes', 'engagement', classId, 'points'] as const,
   /** The student's own points (under the student's classes: membership.changed refetches it too). */
   mine: (classId: string) => ['me', 'classes', classId, 'engagement'] as const,
+  /** The student's leaderboard card, under `mine`: whatever refreshes the points refreshes it. */
+  leaderboard: (classId: string) => ['me', 'classes', classId, 'engagement', 'leaderboard'] as const,
 }
 
 /** Reads a class's points again, on both sides (a settings change, a session's close). */
@@ -29,3 +31,15 @@ const off = events.on('engagement.changed', (event, queryClient) => {
   if (classId) refreshEngagement(queryClient, classId)
 })
 import.meta.hot?.dispose(off)
+
+// A badge earned or removed (M11-T02, user: topic, payload {class_id, badge}):
+// the student's shelf is read again. No event goes out for a leaderboard
+// opt-in (the spec: it would tell classmates who joined).
+for (const type of ['badge.earned', 'badge.removed']) {
+  const offBadge = events.on(type, (event, queryClient) => {
+    const classId = (event.data as { class_id?: unknown } | undefined)?.class_id
+    if (typeof classId === 'string' && classId) void queryClient.invalidateQueries({ queryKey: engagementKeys.mine(classId) })
+    else void queryClient.invalidateQueries({ predicate: (q) => q.queryKey[0] === 'me' && q.queryKey[1] === 'classes' && q.queryKey[3] === 'engagement' })
+  })
+  import.meta.hot?.dispose(offBadge)
+}

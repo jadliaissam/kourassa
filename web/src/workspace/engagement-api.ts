@@ -44,7 +44,7 @@ export const ENGAGEMENT_PRESET: EngagementRules = {
 
 export interface EngagementSettings {
   enabled: boolean
-  /** Stored for M11-T02 (the leaderboard); no switch for it here. */
+  /** The leaderboard switch (M11-T02): students may opt in while it is on. */
   leaderboard: boolean
   rules: EngagementRules
   updated_at: string | null
@@ -58,10 +58,22 @@ export interface PointsLine {
   points: number
 }
 
+/** The fixed catalogue of badges, in display order (the server's `badge_kinds`). */
+export const BADGES = ['first_checkin', 'steady_5', 'quiz_ace', 'on_time_3', 'reader', 'participant'] as const
+export type BadgeKind = (typeof BADGES)[number]
+
+export interface EarnedBadge {
+  badge: BadgeKind
+  earned_at: string
+}
+
 export interface MemberPoints {
   member_id: string
   total: number
   breakdown: PointsLine[]
+  /** The member's badges and leaderboard opt-in (M11-T02; the professor sees both whatever the opt-in). */
+  badges?: EarnedBadge[]
+  leaderboard_optin?: boolean
 }
 
 const base = (classId: string) => `/app/classes/${encodeURIComponent(classId)}/engagement`
@@ -84,7 +96,7 @@ export const classPointsQuery = (classId: string, enabled = true) =>
  * Saves some of the settings (an absent one is kept; the rules are sent whole);
  * the answer replaces the cached settings and every points read is refreshed.
  */
-export async function saveEngagement(qc: QueryClient, classId: string, change: { enabled?: boolean; rules?: EngagementRules }) {
+export async function saveEngagement(qc: QueryClient, classId: string, change: { enabled?: boolean; leaderboard?: boolean; rules?: EngagementRules }) {
   const { engagement } = await api.put<{ engagement: EngagementSettings }>(base(classId), change)
   qc.setQueryData(engagementKeys.settings(classId), engagement)
   await qc.invalidateQueries({ queryKey: engagementKeys.all(classId) })
@@ -100,4 +112,14 @@ export function parsePoints(draft: string): number {
   if (!/^\d+$/.test(v)) return Number.NaN
   const n = Number(v)
   return n >= POINTS_MIN && n <= POINTS_MAX ? n : Number.NaN
+}
+
+/**
+ * Removes a member's badge (the owner; audited). The next sweep awards it
+ * again when its condition still holds. The points read, which carries the
+ * badges, is read again.
+ */
+export async function removeBadge(qc: QueryClient, classId: string, memberId: string, badge: BadgeKind) {
+  await api.delete(`/app/classes/${encodeURIComponent(classId)}/members/${encodeURIComponent(memberId)}/badges/${badge}`)
+  await qc.invalidateQueries({ queryKey: engagementKeys.points(classId) })
 }

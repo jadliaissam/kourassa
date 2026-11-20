@@ -4,8 +4,9 @@
 // with the preset, and nothing is saved until "Enregistrer": the form keeps a
 // draft. Points never count in grades, and the rules apply to the class's
 // whole history (both said here). Read-only on an archived class and under
-// impersonation (the server refuses both too). The leaderboard switch is
-// M11-T02b's.
+// impersonation (the server refuses both too). The leaderboard switch
+// (M11-T02b) shows under the rules while points are on; students opt in
+// themselves.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
 import { FormError } from '../admin/period-ui'
@@ -31,7 +32,7 @@ import {
   type EngagementRules,
 } from '../workspace/engagement-api'
 
-type Draft = { enabled: boolean; rules: Record<EngagementKind, string> }
+type Draft = { enabled: boolean; leaderboard: boolean; rules: Record<EngagementKind, string> }
 
 const asText = (r: EngagementRules): Draft['rules'] => Object.fromEntries(ENGAGEMENT_KINDS.map((k) => [k, String(r[k])])) as Draft['rules']
 
@@ -53,7 +54,7 @@ export function ClassEngagement({ cls }: { cls: SchoolClass }) {
   const [invalid, setInvalid] = useState<ReadonlySet<EngagementKind>>(new Set())
   const [error, setError] = useState<MessageKey | null>(null)
   const save = useMutation({
-    mutationFn: (change: { enabled?: boolean; rules?: EngagementRules }) => saveEngagement(qc, cls.id, change),
+    mutationFn: (change: { enabled?: boolean; leaderboard?: boolean; rules?: EngagementRules }) => saveEngagement(qc, cls.id, change),
     onSuccess: (data) => {
       setDraft(null)
       setError(null)
@@ -68,10 +69,10 @@ export function ClassEngagement({ cls }: { cls: SchoolClass }) {
 
   const saved = settings.data
   // A read-only class shows the saved settings, never a draft.
-  const shown: Draft | null = saved ? (readOnly || draft === null ? { enabled: saved.enabled, rules: asText(saved.rules) } : draft) : null
+  const shown: Draft | null = saved ? (readOnly || draft === null ? { enabled: saved.enabled, leaderboard: saved.leaderboard, rules: asText(saved.rules) } : draft) : null
   const typed = shown && Object.fromEntries(ENGAGEMENT_KINDS.map((k) => [k, parsePoints(shown.rules[k])])) as Record<EngagementKind, number>
   const rulesChanged = Boolean(saved && typed && ENGAGEMENT_KINDS.some((k) => typed[k] !== saved.rules[k]))
-  const dirty = !readOnly && draft !== null && saved !== undefined && (draft.enabled !== saved.enabled || (draft.enabled && rulesChanged))
+  const dirty = !readOnly && draft !== null && saved !== undefined && (draft.enabled !== saved.enabled || (draft.enabled && (rulesChanged || draft.leaderboard !== saved.leaderboard)))
 
   const edit = (change: Partial<Draft>) => {
     if (readOnly || !shown) return
@@ -89,6 +90,7 @@ export function ClassEngagement({ cls }: { cls: SchoolClass }) {
     setError(null)
     save.mutate({
       ...(draft.enabled !== saved.enabled && { enabled: draft.enabled }),
+      ...(draft.enabled && draft.leaderboard !== saved.leaderboard && { leaderboard: draft.leaderboard }),
       ...(draft.enabled && rulesChanged && { rules: typed }),
     })
   }
@@ -163,6 +165,15 @@ export function ClassEngagement({ cls }: { cls: SchoolClass }) {
                   />
                 ))}
               </div>
+              <Checkbox
+                testId="class-engagement-leaderboard"
+                role="switch"
+                label={t('engagement.leaderboard.label')}
+                hint={t('engagement.leaderboard.hint')}
+                checked={shown.leaderboard}
+                disabled={readOnly}
+                onChange={(e) => edit({ leaderboard: e.target.checked })}
+              />
               <p data-testid="class-engagement-students-see" className="rounded-lg bg-brand-subtle px-3 py-2 text-sm text-fg">
                 {t('engagement.studentsSee')}
               </p>

@@ -33,6 +33,15 @@ export interface Shown {
   member?: string
 }
 
+const BADGE_KEYS: Record<string, MessageKey | undefined> = {
+  first_checkin: 'notifications.kind.badge.first_checkin',
+  steady_5: 'notifications.kind.badge.steady_5',
+  quiz_ace: 'notifications.kind.badge.quiz_ace',
+  on_time_3: 'notifications.kind.badge.on_time_3',
+  reader: 'notifications.kind.badge.reader',
+  participant: 'notifications.kind.badge.participant',
+}
+
 export const str = (v: unknown) => (typeof v === 'string' ? v : '')
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : 0)
 
@@ -118,6 +127,11 @@ export function describe(n: Notification, account: Account): Shown {
               : { to: '/workspace/$orgId/classes/$classId', params: { orgId, classId } }
             : null,
       }
+    }
+    case 'badge.earned': {
+      // A badge earned (M11-T02a; bell only, never emailed): the student's class page. The badge's name is in the sentence's own key.
+      const known = BADGE_KEYS[str(p.badge)]
+      return { icon: 'award', key: known ?? 'notifications.kind.badgeEarned', item: '', target: classPage }
     }
     case 'chat.reported':
       // A student reported a message (M8-T04b): the class's "Signalements" in the Discussion tab. No body in the payload.
