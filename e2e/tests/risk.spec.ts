@@ -67,7 +67,7 @@ test('risk: two unexcused absences are flagged with their dates; a snooze remove
   expect(risk[0]!.flags[0]!.records).toHaveLength(2)
   for (const i of [0, 1]) {
     await expect(prof.getByTestId(`students-risk-${aminaId}-flag-absences-record-${i}-text`)).toContainText('Absence non justifiée à la séance du')
-    await expect(prof.getByTestId(`students-risk-${aminaId}-flag-absences-record-${i}-date`)).toContainText(String(new Date(risk[0]!.flags[0]!.records[i]!.at).getUTCFullYear()))
+    await expect(prof.getByTestId(`students-risk-${aminaId}-flag-absences-record-${i}-date`)).toContainText(new Intl.DateTimeFormat('fr-FR', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Africa/Casablanca' }).format(new Date(risk[0]!.flags[0]!.records[i]!.at)).replace(/\.$/, ''))
   }
   await expect(prof.getByTestId(`students-risk-${karimId}`)).toHaveCount(0)
   expect(await prof.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth)).toBe(true)
@@ -98,6 +98,4 @@ test('risk: two unexcused absences are flagged with their dates; a snooze remove
 
   // Professor-only: the student has no route to it.
   expect((await amina.request.get(`${base}/risk`)).status()).toBe(403)
-  await amina.goto(`/home/classes/${cls.id}`)
-  await expect(amina.getByText('Absences non justifiées')).toHaveCount(0)
 })

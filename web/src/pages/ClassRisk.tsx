@@ -107,7 +107,7 @@ export function ClassRisk({ cls }: { cls: SchoolClass }) {
           {t('risk.title')}
         </h2>
         <p data-testid="class-risk-hint" className="text-sm text-fg-muted">
-          {readOnly ? t('risk.readOnly') : t('risk.intro')}
+          {impersonating ? t('errors.readOnlyImpersonation') : readOnly ? t('risk.readOnly') : t('risk.intro')}
         </p>
       </div>
       <ul data-testid="class-risk-notes" className="flex flex-col gap-1 rounded-lg bg-surface-muted px-3 py-2 text-sm">

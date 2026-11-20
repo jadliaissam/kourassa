@@ -223,7 +223,7 @@ function SnoozeDialog({ classId, memberId, name, rule, prefix, onClose }: { clas
   const qc = useQueryClient()
   const toast = useToast()
   const [note, setNote] = useState('')
-  const tooLong = note.trim().length > NOTE_MAX
+  const tooLong = [...note.trim()].length > NOTE_MAX
   const save = useMutation({
     mutationFn: () => snoozeFlag(qc, classId, memberId, rule, note),
     onSuccess: () => {

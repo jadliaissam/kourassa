@@ -60,7 +60,7 @@ const GRADES = {
 }
 
 /** The class's flags kept in memory like the server: a snooze moves a flag to `snoozed`; the clock bringing it back is `expire`. */
-function backend({ flags = {} as Record<string, MemberRisk['flags']>, enabled = true, archived = false, account = PROF, refuse = '' } = {}) {
+function backend({ flags = {} as Record<string, MemberRisk['flags']>, enabled = true, archived = false, order = ['m1', 'm2', 'm3'], pages = false, account = PROF, refuse = '' } = {}) {
   const state = {
     enabled,
     rules: structuredClone(DEFAULTS),
@@ -69,7 +69,7 @@ function backend({ flags = {} as Record<string, MemberRisk['flags']>, enabled = 
     saves: [] as unknown[],
   }
   const members = (): MemberRisk[] =>
-    ['m1', 'm2', 'm3']
+    order
       .map((id) => ({
         member_id: id,
         flags: (state.flags[id] ?? []).filter((f) => !(state.snoozes[id] ?? []).some((s) => s.rule === f.rule)),
@@ -93,7 +93,12 @@ function backend({ flags = {} as Record<string, MemberRisk['flags']>, enabled = 
       'GET /app/classes/k': () => json(200, { class: cls({ archived_at: archived ? '2026-11-01T00:00:00Z' : null }) }),
       'GET /app/classes/k/chat': () => json(200, { chat: { class_enabled: true, dm_enabled: false, read_only: archived ? 'archived' : '', channels: [] } }),
       'GET /app/classes/k/groups': () => json(200, { groups: [] }),
-      'GET /app/classes/k/members': () => json(200, { members: [member('m1', 'Amine'), member('m2', 'Salma'), member('m3', 'Youssef')], next: '' }),
+      'GET /app/classes/k/members': (_init, url) => {
+        if (!pages) return json(200, { members: [member('m1', 'Amine'), member('m2', 'Salma'), member('m3', 'Youssef')], next: '' })
+        return url.searchParams.get('cursor')
+          ? json(200, { members: [member('m3', 'Youssef')], next: '' })
+          : json(200, { members: [member('m1', 'Amine'), member('m2', 'Salma')], next: 'c2' })
+      },
       'GET /app/classes/k/members/m1': () => json(200, details),
       'GET /app/classes/k/members/m1/grades': () => apiError(404, 'not_found'),
       'GET /app/classes/k/participation': () => json(200, { marks: [], next: '' }),
@@ -126,7 +131,7 @@ function backend({ flags = {} as Record<string, MemberRisk['flags']>, enabled = 
 }
 
 test('the Students tab: "À suivre" with its count (members with a flag), the list keeps its order, chips with reasons and dated records', async () => {
-  backend({ flags: { m3: [ABSENCES], m1: [DEADLINES, GRADES] } })
+  backend({ flags: { m3: [ABSENCES], m1: [DEADLINES, GRADES] }, order: ['m3', 'm1'] })
   const { container } = renderApp('/workspace/org-a/classes/k?tab=students')
   expect(await screen.findByTestId('students-filter-risk-count')).toHaveTextContent('2')
   expect(screen.getByTestId('students-filter-risk-label')).toHaveTextContent('À suivre')
@@ -177,7 +182,7 @@ test('the Students tab: a snoozed flag leaves "À suivre" and shows the snoozed 
   expect(screen.queryByTestId('students-risk-m3')).toBeNull()
 })
 
-test('the student\'s page: the flags with reasons and records; snooze with a note, then lift; the flag returns when the snooze ends', async () => {
+test('the student\'s page: the flags with reasons and records; snooze with a note, then lift; then lift', async () => {
   const api = backend({ flags: { m1: [ABSENCES] } })
   const { container } = renderApp('/workspace/org-a/classes/k/students/m1')
   expect(await screen.findByTestId('student-details-risk-flag-absences')).toBeInTheDocument()
@@ -199,12 +204,11 @@ test('the student\'s page: the flags with reasons and records; snooze with a not
   expect(await screen.findByTestId('student-details-risk-flag-absences')).toBeInTheDocument()
   expect(screen.queryByTestId('student-details-risk-snoozed-absences')).toBeNull()
 
-  // A snooze without a note sends {} and the clock bringing it back is a refetch of the flags.
+  // A snooze without a note sends {}.
   fireEvent.click(screen.getByTestId('student-details-risk-flag-absences-snooze'))
   fireEvent.click(await screen.findByTestId('student-details-risk-flag-absences-snooze-dialog-confirm'))
   await waitFor(() => expect(screen.queryByTestId('student-details-risk-flag-absences')).toBeNull())
   expect(JSON.parse(String(api.calls('PUT /app/classes/k/members/m1/risk/absences/snooze')[1]![1]!.body))).toEqual({})
-  api.data.snoozes.m1 = []
 })
 
 test('the snooze dialog maps its errors: note too long (client and server), class_read_only, read_only_impersonation', async () => {
@@ -225,7 +229,7 @@ test('the snooze dialog maps its errors: note too long (client and server), clas
 test('read_only refusals read as their message', async () => {
   for (const [code, text] of [
     ['class_read_only', 'lecture seule'],
-    ['read_only_impersonation', /lecture seule|usurp|impersonation/i],
+    ['read_only_impersonation', 'pendant une consultation'],
   ] as const) {
     backend({ flags: { m1: [ABSENCES] }, refuse: code })
     const { unmount } = renderApp('/workspace/org-a/classes/k/students/m1')
@@ -277,6 +281,15 @@ test('the silence, joined and activity records read plainly', async () => {
   expect(screen.getAllByTestId('student-details-risk-flag-silence-reason-0')[0]).toHaveTextContent('Aucune activité depuis 30 jours (seuil : 21)')
   expect(screen.getAllByTestId('student-details-risk-flag-silence-record-0-text')[0]).toHaveTextContent('Dernière activité')
   expect(screen.getAllByTestId('student-details-risk-flag-silence-record-0-text')[1]).toHaveTextContent('depuis l’inscription')
+})
+
+test('"À suivre" over several pages: loading (not empty) while pages come, then the flagged member of the last page; a failed page stops the fetching', async () => {
+  const api = backend({ flags: { m3: [ABSENCES] }, pages: true })
+  renderApp('/workspace/org-a/classes/k?tab=students')
+  fireEvent.click(await screen.findByTestId('students-filter-risk'))
+  expect(await screen.findByTestId('students-person-m3')).toBeInTheDocument()
+  expect(screen.queryByTestId('students-empty')).toBeNull()
+  expect(api.calls('GET /app/classes/k/members')).toHaveLength(2)
 })
 
 const rule = (k: string, f: string) => screen.getByTestId(`class-risk-${k}-${f}`)

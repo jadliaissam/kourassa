@@ -80,8 +80,8 @@ export function StudentsTab({ classId }: { classId: string }) {
   // The filter reads the whole list: the next pages are fetched while it is on.
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = members
   useEffect(() => {
-    if (showAtRisk && hasNextPage && !isFetchingNextPage) void fetchNextPage()
-  }, [showAtRisk, hasNextPage, isFetchingNextPage, fetchNextPage])
+    if (showAtRisk && hasNextPage && !isFetchingNextPage && !members.isError) void fetchNextPage()
+  }, [showAtRisk, hasNextPage, isFetchingNextPage, fetchNextPage, members.isError])
   // The Points column (M11-T01b), only where the class has points on: read once, then on engagement.changed and a session's close.
   const engagement = useQuery(engagementQuery(classId))
   const pointsOn = engagement.data?.enabled === true
@@ -90,6 +90,8 @@ export function StudentsTab({ classId }: { classId: string }) {
 
   const pick = (f: MemberFilter) => {
     setFilter(f)
+    // A group is picked on its own: "À suivre" is cleared (its chip then shows the intersection when set again).
+    setAtRisk(false)
     setSelected(new Set())
   }
   const toggle = (id: string, on: boolean) =>
@@ -150,7 +152,7 @@ export function StudentsTab({ classId }: { classId: string }) {
         ) : (
           <>
             {picked.length > 0 && <BulkBar classId={classId} groups={groups.data ?? []} ids={picked} onDone={() => setSelected(new Set())} />}
-            {members.isPending ? (
+            {members.isPending || (showAtRisk && rows.length === 0 && !members.isError && (hasNextPage || isFetchingNextPage)) ? (
               <SkeletonText testId="students-loading" lines={4} />
             ) : members.isError ? (
               <FormError testId="students-error" message={t(errorMessageKey(members.error))} />
