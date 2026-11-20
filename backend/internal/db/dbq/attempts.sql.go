@@ -1310,6 +1310,56 @@ func (q *Queries) QuizQuestionSnapshot(ctx context.Context, arg QuizQuestionSnap
 	return snapshot, err
 }
 
+const reviewAttemptQuestions = `-- name: ReviewAttemptQuestions :many
+SELECT aq.position, aq.question_id, aq.points::float8 AS points, aq.snapshot, p.title AS pool_title
+FROM attempt_questions aq
+LEFT JOIN assessment_pools p ON p.id = aq.pool_id AND p.org_id = aq.org_id
+WHERE aq.attempt_id = $1 AND aq.org_id = $2
+ORDER BY aq.position
+LIMIT 100
+`
+
+type ReviewAttemptQuestionsParams struct {
+	AttemptID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+type ReviewAttemptQuestionsRow struct {
+	Position   int32
+	QuestionID uuid.UUID
+	Points     float64
+	Snapshot   []byte
+	PoolTitle  *string
+}
+
+// The professor's read of an attempt: each question with its draw's title when
+// it was drawn (M10-T01c; NULL: hand-picked; ” a draw without a title).
+func (q *Queries) ReviewAttemptQuestions(ctx context.Context, arg ReviewAttemptQuestionsParams) ([]ReviewAttemptQuestionsRow, error) {
+	rows, err := q.db.Query(ctx, reviewAttemptQuestions, arg.AttemptID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ReviewAttemptQuestionsRow
+	for rows.Next() {
+		var i ReviewAttemptQuestionsRow
+		if err := rows.Scan(
+			&i.Position,
+			&i.QuestionID,
+			&i.Points,
+			&i.Snapshot,
+			&i.PoolTitle,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const reviewGrades = `-- name: ReviewGrades :many
 SELECT attempt_id, question_id, points::float8 AS points, comment, rubric_scores FROM answer_grades
 WHERE attempt_id = ANY($1::uuid[]) AND org_id = $2

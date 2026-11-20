@@ -222,6 +222,7 @@ export const QUESTION_ERRORS: Partial<Record<string, MessageKey>> = {
   not_found: 'questions.error.gone',
   question_in_use: 'questions.error.inUse',
   quiz_locked: 'quizzes.error.locked',
+  pool_too_small: 'quizzes.error.poolTooSmallTakeOut',
   no_questions: 'quizzes.error.noQuestions',
   class_read_only: 'class.error.readOnly',
 }

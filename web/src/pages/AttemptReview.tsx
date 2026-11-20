@@ -94,6 +94,11 @@ function QuestionCard({ classId, quizId, review, q, readOnly }: { classId: strin
           {q.earned === null ? t('review.notGraded', { max: fmt.number(q.points) }) : t('review.earned', { earned: fmt.number(q.earned, { maximumFractionDigits: 2 }), max: fmt.number(q.points) })}
         </span>
       </div>
+      {q.pool_title !== null && (
+        <p data-testid={`${id}-pool`} dir="auto" className="text-sm text-fg-muted">
+          {q.pool_title === '' ? t('review.poolUntitled') : t('review.pool', { title: q.pool_title })}
+        </p>
+      )}
       <Suspense fallback={<SkeletonText testId={`${id}-prompt-loading`} lines={2} />}>
         <Markdown testId={`${id}-prompt`} source={q.prompt_md} />
       </Suspense>

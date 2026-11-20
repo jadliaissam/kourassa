@@ -2330,6 +2330,9 @@
   "quizzes.error.locked": "حالة الاختبار لم تعد تسمح بهذا التغيير: الصفحة محدّثة.",
   "quizzes.error.noQuestions": "يضم الاختبار المنشور سؤالًا واحدًا على الأقل.",
   "quizzes.error.points": "نقاط أكبر من 0 و100 على الأكثر (برقمين عشريين على الأكثر).",
+  "quizzes.error.pool": "للسحب من 1 إلى 200 سؤال، ويسحب سؤالًا واحدًا على الأقل وما لا يزيد على عدد أسئلته؛ وعنوانه سطر واحد من 60 حرفًا على الأكثر.",
+  "quizzes.error.poolTooSmall": "في سحب أسئلة أقل مما يسحبه: صحّحه قبل النشر.",
+  "quizzes.error.poolTooSmallTakeOut": "سيسحب هذا السحب أسئلة أكثر مما سيبقى فيه: عدّل السحب داخل الاختبار.",
   "quizzes.error.reviewMode": "اختر ما يراه الطلبة.",
   "quizzes.error.timeLimit": "مدة من 1 إلى 480 دقيقة، أو فارغة.",
   "quizzes.error.title": "يلزم عنوان من 1 إلى 200 حرف.",
@@ -2394,6 +2397,22 @@
     "many": "اختير {count} اختبارًا: 50 على الأكثر في كل استيراد.",
     "other": "اختير {count} اختبار: 50 على الأكثر في كل استيراد."
   },
+  "quizzes.import.pools": {
+    "zero": "لم يُنسخ أي سحب.",
+    "one": "نُسخ سحب واحد.",
+    "two": "نُسخ سحبان.",
+    "few": "نُسخت {count} سحوبات.",
+    "many": "نُسخ {count} سحبًا.",
+    "other": "نُسخ {count} سحب."
+  },
+  "quizzes.import.poolsShort": {
+    "zero": "لا سحب فيه أسئلة أقل مما يسحبه.",
+    "one": "في سحب واحد أسئلة أقل مما يسحبه: صحّحه قبل النشر.",
+    "two": "في سحبين أسئلة أقل مما يسحبانه: صحّحهما قبل النشر.",
+    "few": "في {count} سحوبات أسئلة أقل مما تسحبه: صحّحها قبل النشر.",
+    "many": "في {count} سحبًا أسئلة أقل مما تسحبه: صحّحها قبل النشر.",
+    "other": "في {count} سحب أسئلة أقل مما تسحبه: صحّحها قبل النشر."
+  },
   "quizzes.import.source": "القسم المصدر",
   "quizzes.import.sourcePlaceholder": "اختر قسمًا",
   "quizzes.import.submit": "استيراد",
@@ -2412,6 +2431,50 @@
   "quizzes.policy.average": "معدل المحاولات",
   "quizzes.policy.best": "أفضل محاولة",
   "quizzes.policy.last": "آخر محاولة",
+  "quizzes.pool.add": "إضافة سحب",
+  "quizzes.pool.addTag": "إضافة كل أسئلة هذا الوسم",
+  "quizzes.pool.addedNone": "لا توجد أسئلة جديدة بالوسم «{tag}».",
+  "quizzes.pool.addedTag": {
+    "zero": "لم تُضف أسئلة من الوسم «{tag}».",
+    "one": "أُضيف سؤال واحد من الوسم «{tag}».",
+    "two": "أُضيف سؤالان من الوسم «{tag}».",
+    "few": "أُضيفت {count} أسئلة من الوسم «{tag}».",
+    "many": "أُضيف {count} سؤالًا من الوسم «{tag}».",
+    "other": "أُضيف {count} سؤال من الوسم «{tag}»."
+  },
+  "quizzes.pool.advice": "نصيحة: ما لا يقل عن ضعف عدد الأسئلة المسحوبة.",
+  "quizzes.pool.among": {
+    "zero": "سؤال من بين {total}",
+    "one": "سؤال واحد من بين {total}",
+    "two": "سؤالين من بين {total}",
+    "few": "أسئلة من بين {total}",
+    "many": "سؤالًا من بين {total}",
+    "other": "سؤال من بين {total}"
+  },
+  "quizzes.pool.badge": "سحب",
+  "quizzes.pool.candidates": "الأسئلة المرشحة",
+  "quizzes.pool.candidatesEmpty": "لا توجد أسئلة مرشحة: أضف أسئلة من البنك.",
+  "quizzes.pool.closePicker": "إغلاق البنك",
+  "quizzes.pool.down": "خفض السحب {n}",
+  "quizzes.pool.error.empty": "يحتاج السحب إلى أسئلة مرشحة.",
+  "quizzes.pool.error.pick": {
+    "zero": "اسحب من 1 إلى {count} سؤال (عددًا صحيحًا).",
+    "one": "اسحب سؤالًا واحدًا بالضبط.",
+    "two": "اسحب من 1 إلى {count} (عددًا صحيحًا).",
+    "few": "اسحب من 1 إلى {count} أسئلة (عددًا صحيحًا).",
+    "many": "اسحب من 1 إلى {count} سؤالًا (عددًا صحيحًا).",
+    "other": "اسحب من 1 إلى {count} سؤال (عددًا صحيحًا)."
+  },
+  "quizzes.pool.error.tooManyPools": "يضم الاختبار 20 سحبًا على الأكثر.",
+  "quizzes.pool.gradeLabel": "تصحيح الإجابات عن «{title}»",
+  "quizzes.pool.openPicker": "إضافة أسئلة إلى السحب",
+  "quizzes.pool.pick": "سحب",
+  "quizzes.pool.points": "نقاط كل سؤال",
+  "quizzes.pool.remove": "إزالة السحب {n}",
+  "quizzes.pool.removeCandidate": "إزالة «{title}» من السحب",
+  "quizzes.pool.title": "عنوان السحب",
+  "quizzes.pool.titlePlaceholder": "اختياري، 60 حرفًا على الأكثر",
+  "quizzes.pool.up": "رفع السحب {n}",
   "quizzes.publish": "نشر",
   "quizzes.questions": "الأسئلة",
   "quizzes.questionsCount": {
@@ -2448,13 +2511,13 @@
     "many": "{count} سؤالًا · {points} ن",
     "other": "{count} سؤال · {points} ن"
   },
-  "quizzes.total": {
-    "zero": "{count} سؤال · {points} ن",
-    "one": "سؤال واحد · {points} ن",
-    "two": "سؤالان · {points} ن",
-    "few": "{count} أسئلة · {points} ن",
-    "many": "{count} سؤالًا · {points} ن",
-    "other": "{count} سؤال · {points} ن"
+  "quizzes.totalPerAttempt": {
+    "zero": "المجموع: {points} ن، {count} سؤال في كل محاولة",
+    "one": "المجموع: {points} ن، سؤال واحد في كل محاولة",
+    "two": "المجموع: {points} ن، سؤالان في كل محاولة",
+    "few": "المجموع: {points} ن، {count} أسئلة في كل محاولة",
+    "many": "المجموع: {points} ن، {count} سؤالًا في كل محاولة",
+    "other": "المجموع: {points} ن، {count} سؤال في كل محاولة"
   },
   "quizzes.unpublish": "إرجاع إلى مسودة",
   "quizzes.up": "رفع السؤال {n}",
@@ -2492,6 +2555,8 @@
   "review.noAnswer": "لا إجابة.",
   "review.notGraded": "غير مصححة · من {max} ن",
   "review.points": "النقاط (من {max})",
+  "review.pool": "السحب: {title}",
+  "review.poolUntitled": "سحب",
   "review.question": "السؤال {n}",
   "review.right": "الإجابة الصحيحة",
   "review.save": "حفظ النقطة",

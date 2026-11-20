@@ -19,10 +19,10 @@ const REVIEW: Review = {
   id: 'a1', member_id: 'm1', name: 'Amal Idrissi', attempt_no: 1, state: 'grading', started_at: '2026-04-06T09:20:00Z', submitted_at: '2026-04-06T09:40:00Z',
   score: 3, max_points: 14, ungraded: 2,
   questions: [
-    { question_id: 'q1', position: 0, kind: 'single', prompt_md: 'Complexité ?', points: 1, data: { choices: [{ id: 'c1', text: 'O(n)' }, { id: 'c2', text: 'O(n log n)' }] }, key: { correct: ['c2'] }, answer: 'c1', earned: 0, grade: null },
-    { question_id: 'q2', position: 1, kind: 'true_false', prompt_md: 'Un tas est complet.', points: 3, data: {}, key: { value: true }, answer: 'true', earned: 3, grade: null },
-    { question_id: 'q3', position: 2, kind: 'essay', prompt_md: 'Comparez.', points: 5, data: { max_words: 50 }, key: { guidance: 'Stabilité.' }, answer: 'Le tri fusion est stable.', earned: null, grade: null },
-    { question_id: 'q4', position: 3, kind: 'code', prompt_md: 'Écrivez tri().', points: 5, data: { language: 'python' }, key: {}, answer: 'def tri(t):\n    return sorted(t)', earned: null, grade: null },
+    { question_id: 'q1', position: 0, kind: 'single', prompt_md: 'Complexité ?', points: 1, data: { choices: [{ id: 'c1', text: 'O(n)' }, { id: 'c2', text: 'O(n log n)' }] }, key: { correct: ['c2'] }, answer: 'c1', earned: 0, grade: null, pool_title: null },
+    { question_id: 'q2', position: 1, kind: 'true_false', prompt_md: 'Un tas est complet.', points: 3, data: {}, key: { value: true }, answer: 'true', earned: 3, grade: null, pool_title: null },
+    { question_id: 'q3', position: 2, kind: 'essay', prompt_md: 'Comparez.', points: 5, data: { max_words: 50 }, key: { guidance: 'Stabilité.' }, answer: 'Le tri fusion est stable.', earned: null, grade: null, pool_title: null },
+    { question_id: 'q4', position: 3, kind: 'code', prompt_md: 'Écrivez tri().', points: 5, data: { language: 'python' }, key: {}, answer: 'def tri(t):\n    return sorted(t)', earned: null, grade: null, pool_title: null },
   ],
 }
 
@@ -32,8 +32,8 @@ const CLASS = {
   grade_release: 'manual', archived_at: null as string | null, purge_at: null, created_at: '', updated_at: '',
 }
 
-function backend(archived = false) {
-  let review = REVIEW
+function backend(archived = false, seed: Review = REVIEW) {
+  let review = seed
   return fakeApi({
     account: PROF,
     routes: {
@@ -111,4 +111,17 @@ test('the review keys exist in both languages', () => {
   const keys = (d: Record<string, unknown>) => Object.keys(d).filter((k) => k.startsWith('review.') || k === 'progress.grade' || k === 'progress.review')
   expect(keys(ar)).toEqual(keys(fr))
   expect(keys(fr).length).toBeGreaterThan(20)
+})
+
+test('a drawn question says which draw it came from, a hand-picked one says nothing (M10-T01c)', async () => {
+  backend(false, {
+    ...REVIEW,
+    questions: REVIEW.questions.map((q) => (q.question_id === 'q2' ? { ...q, pool_title: 'Structures' } : q.question_id === 'q1' ? { ...q, pool_title: '' } : q)),
+  })
+  const r = renderApp(URL_)
+  expect(await screen.findByTestId('review-q-q2-pool')).toHaveTextContent('Tirage : Structures')
+  expect(screen.getByTestId('review-q-q1-pool')).toHaveTextContent(/^Tirage$/)
+  expect(screen.queryByTestId('review-q-q3-pool')).toBeNull()
+  expectEveryElementHasTestId(r.container)
+  expectNoDuplicateTestIds(r.container)
 })

@@ -44,7 +44,7 @@ function backend(answer: () => Response | Promise<Response>, me: Account = PROF)
   return api
 }
 
-const ok = () => json(201, { quizzes: [], copied: { quizzes: 2, questions_copied: 3, questions_reused: 0, items_left_out: 1 } })
+const ok = () => json(201, { quizzes: [], copied: { quizzes: 2, questions_copied: 3, questions_reused: 0, items_left_out: 1, pools: 0, pools_short: 0 } })
 
 test('quizzes of another class are imported: every class offered, the quizzes ticked, the list read again', async () => {
   const { calls } = backend(ok)
@@ -68,6 +68,16 @@ test('quizzes of another class are imported: every class offered, the quizzes ti
   expect(JSON.parse(String(calls('POST /app/classes/k/quizzes/import')[0]![1]!.body))).toEqual({ source_class_id: 'src', quiz_ids: ['a', 'b'] })
   expect(await screen.findByTestId('quizzes-q-n2')).toHaveTextContent('Quiz A')
   await waitFor(() => expect(screen.queryByTestId('quizzes-import-source')).not.toBeInTheDocument())
+})
+
+test('an import with draws says how many were copied and how many are short (M10-T01b)', async () => {
+  backend(() => json(201, { quizzes: [], copied: { quizzes: 1, questions_copied: 0, questions_reused: 4, items_left_out: 0, pools: 2, pools_short: 1 } }))
+  renderApp('/workspace/org-a/classes/k?tab=quizzes')
+  fireEvent.click(await screen.findByTestId('quizzes-import-open'))
+  fireEvent.change(await screen.findByTestId('quizzes-import-source'), { target: { value: 'src' } })
+  fireEvent.click(await screen.findByTestId('quizzes-import-q-a'))
+  fireEvent.click(screen.getByTestId('quizzes-import-submit'))
+  expect(await screen.findByText('1 quiz importé en brouillon. 2 tirages copiés. 1 tirage a moins de questions qu’il n’en tire : corrigez-le avant de publier.')).toBeInTheDocument()
 })
 
 test('the import cannot be closed while it runs, and a refusal is shown in the dialog', async () => {

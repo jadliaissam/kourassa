@@ -4,7 +4,7 @@
 // points, its state (publish, back to draft, close), and per-student
 // extensions. What attempts rest on is locked once the quiz opens. What
 // students see after the publication (M5-T06) changes in any state.
-import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
@@ -29,13 +29,17 @@ import { classQuery } from '../workspace/classes-api'
 import { gradingQuery, ROUNDINGS } from '../workspace/grading-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { QuizProgress } from './QuizProgress'
-import { bankQuery, excerptText, numberOf, type QuestionKind } from '../workspace/questions-api'
+import { excerptText, numberOf } from '../workspace/questions-api'
+import { layoutOf, layoutProblem, perAttempt, pointsOk, poolCount, requestOf, takenIds, totalPoints, type Entry, type ItemEntry, type PoolEntry } from '../workspace/quiz-layout'
+import { BankPicker } from './QuizBankPicker'
+import { PoolBlock } from './QuizPool'
 import {
   ATTEMPTS_MAX,
   deleteQuiz,
   EXTENSION_MAX,
   LIMIT_MAX,
   NAVIGATIONS,
+  POOLS_MAX,
   QUIZ_ERRORS,
   QUIZ_ITEMS_MAX,
   quizQuery,
@@ -104,7 +108,7 @@ function Builder({ classId, courseId, quiz, readOnly }: { classId: string; cours
       <PageHeader
         testId="quiz-header"
         title={quiz.title}
-        description={t('quizzes.summary', { count: quiz.items.length, points: fmt.number(quiz.max_points) })}
+        description={t('quizzes.summary', { count: quiz.questions, points: fmt.number(quiz.max_points) })}
         actions={
           !readOnly && (
             <div data-testid="quiz-actions" className="flex flex-wrap items-center gap-2">
@@ -371,72 +375,93 @@ function SettingsForm({ classId, quiz, readOnly, onDirty, tz }: { classId: strin
   )
 }
 
-interface ItemDraft {
-  question_id: string
-  kind: QuestionKind
-  excerpt: string
-  points: string
-}
-
 function Questions({ classId, courseId, quiz, editable, onDirty }: { classId: string; courseId: string; quiz: Quiz; editable: boolean; onDirty: (dirty: boolean) => void }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const qc = useQueryClient()
   const toast = useToast()
   const { orgId } = route.useParams()
-  const draftOf = (q: Quiz): ItemDraft[] => q.items.map((i) => ({ question_id: i.question_id, kind: i.kind, excerpt: i.excerpt, points: String(i.points) }))
-  const [saved, setSaved] = useState(() => draftOf(quiz))
-  const [items, setItems] = useState(saved)
-  // The stored questions changed elsewhere: an untouched list follows them.
-  const fresh = draftOf(quiz)
-  if (JSON.stringify(fresh) !== JSON.stringify(saved) && JSON.stringify(items) === JSON.stringify(saved)) {
+  const [saved, setSaved] = useState(() => layoutOf(quiz))
+  const [entries, setEntries] = useState(saved)
+  // The stored layout changed elsewhere: an untouched list follows it.
+  const fresh = layoutOf(quiz)
+  if (JSON.stringify(fresh) !== JSON.stringify(saved) && JSON.stringify(entries) === JSON.stringify(saved)) {
     setSaved(fresh)
-    setItems(fresh)
+    setEntries(fresh)
   }
-  const dirty = JSON.stringify(items) !== JSON.stringify(saved)
+  const dirty = JSON.stringify(entries) !== JSON.stringify(saved)
   useEffect(() => onDirty(dirty), [dirty, onDirty])
-  const points = items.map((i) => numberOf(i.points))
-  const pointsOk = (p: number | null) => p !== null && p > 0 && p <= 100 && Math.abs(p * 100 - Math.round(p * 100)) < 1e-6
-  const allOk = points.every(pointsOk)
-  const total = points.reduce<number>((s, p) => s + (p ?? 0), 0)
+  const problem = layoutProblem(entries)
+  const taken = takenIds(entries)
+  const attempt = perAttempt(entries)
+  // Essay and code questions of the stored quiz: their answers' speed grader (M5-T04c).
+  const stored = new Set([...quiz.items, ...quiz.pools.flatMap((p) => p.questions)].filter((q) => q.kind === 'essay' || q.kind === 'code').map((q) => q.question_id))
   const save = useMutation({
-    mutationFn: () => saveItems(qc, classId, quiz.id, items.map((i, k) => ({ question_id: i.question_id, points: points[k]! }))),
+    mutationFn: () => saveItems(qc, classId, quiz.id, requestOf(entries)),
     onSuccess: (q) => {
-      const next = draftOf(q)
+      const next = layoutOf(q)
       setSaved(next)
-      setItems(next)
+      setEntries(next)
       toast.push({ kind: 'success', message: t('quizzes.questionsSaved') })
     },
   })
   const move = (i: number, by: -1 | 1) =>
-    setItems((list) => {
+    setEntries((list) => {
       const next = [...list]
       const j = i + by
       if (j < 0 || j >= next.length) return list
       ;[next[i], next[j]] = [next[j]!, next[i]!]
       return next
     })
+  const patch = (i: number, p: Partial<ItemEntry> | Partial<PoolEntry>) => setEntries((list) => list.map((x, k) => (k === i ? ({ ...x, ...p } as Entry) : x)))
+  const remove = (i: number) => setEntries((list) => list.filter((_, k) => k !== i))
+  const addPool = () => setEntries((list) => [...list, { type: 'pool', key: `new-${crypto.randomUUID()}`, title: '', pick: '1', points: '1', candidates: [] }])
+  const pools = poolCount(entries)
+  let itemNo = -1
+  let poolNo = -1
   return (
     <section data-testid="quiz-questions" aria-labelledby="quiz-questions-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
       <div data-testid="quiz-questions-heading" className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 id="quiz-questions-title" data-testid="quiz-questions-title" className="text-base font-semibold">
           {t('quizzes.questions')}
         </h2>
-        <span data-testid="quiz-questions-total" className="text-sm tabular-nums text-fg-muted">
-          {t('quizzes.total', { count: items.length, points: fmt.number(Math.round(total * 100) / 100) })}
+        <span data-testid="quiz-total" className="text-sm tabular-nums text-fg-muted">
+          {t('quizzes.totalPerAttempt', { count: attempt, points: fmt.number(totalPoints(entries)) })}
         </span>
       </div>
-      {items.length === 0 ? (
+      {entries.length === 0 ? (
         <p data-testid="quiz-questions-empty" className="text-sm text-fg-muted">
           {t('quizzes.questionsEmpty')}
         </p>
       ) : (
         <ol data-testid="quiz-questions-list" className="flex flex-col divide-y divide-border">
-          {items.map((it, i) => {
-            const id = `quiz-item-${i}`
+          {entries.map((it, i) => {
+            if (it.type === 'pool') {
+              poolNo++
+              return (
+                <PoolBlock
+                  key={it.key}
+                  n={poolNo}
+                  place={i}
+                  pool={it}
+                  editable={editable}
+                  courseId={courseId}
+                  taken={taken}
+                  graded={stored}
+                  link={(questionId) => ({ orgId, classId, quizId: quiz.id, questionId })}
+                  onChange={(p) => patch(i, p)}
+                  onMove={(by) => move(i, by)}
+                  onRemove={() => remove(i)}
+                  canUp={i > 0}
+                  canDown={i < entries.length - 1}
+                />
+              )
+            }
+            itemNo++
+            const id = `quiz-item-${itemNo}`
             const text = excerptText(it.excerpt) || t('questions.untitled')
             return (
-              <li key={it.question_id} data-testid={id} className="flex flex-wrap items-center gap-2 py-2">
+              <li key={it.key} data-testid={id} className="flex flex-wrap items-center gap-2 py-2">
                 <span data-testid={`${id}-number`} className="w-6 shrink-0 text-sm tabular-nums text-fg-muted">
                   {i + 1}.
                 </span>
@@ -444,7 +469,6 @@ function Questions({ classId, courseId, quiz, editable, onDirty }: { classId: st
                   {text}
                 </span>
                 <Badge testId={`${id}-kind`}>{t(`questions.kind.${it.kind}`)}</Badge>
-                {/* An essay or a code question of the stored quiz: its answers' speed grader (M5-T04c). */}
                 {(it.kind === 'essay' || it.kind === 'code') && quiz.items.some((x) => x.question_id === it.question_id) && (
                   <Link
                     data-testid={`${id}-grade`}
@@ -464,8 +488,8 @@ function Questions({ classId, courseId, quiz, editable, onDirty }: { classId: st
                   maxLength={6}
                   value={it.points}
                   disabled={!editable}
-                  aria-invalid={!pointsOk(points[i] ?? null) || undefined}
-                  onChange={(e) => setItems((list) => list.map((x, k) => (k === i ? { ...x, points: e.target.value } : x)))}
+                  aria-invalid={!pointsOk(it.points) || undefined}
+                  onChange={(e) => patch(i, { points: e.target.value })}
                   className="min-h-9 w-20 rounded-lg border border-border-strong bg-surface px-2 text-end text-sm tabular-nums max-sm:min-h-12 max-sm:text-base aria-invalid:border-danger disabled:opacity-60"
                 />
                 {editable && (
@@ -478,20 +502,13 @@ function Questions({ classId, courseId, quiz, editable, onDirty }: { classId: st
                       variant="ghost"
                       size="icon"
                       className="size-9"
-                      disabled={i === items.length - 1}
+                      disabled={i === entries.length - 1}
                       aria-label={t('quizzes.down', { n: i + 1 })}
                       onClick={() => move(i, 1)}
                     >
                       <Icon testId={`${id}-down-icon`} name="chevronDown" className="size-4" />
                     </Button>
-                    <Button
-                      testId={`${id}-remove`}
-                      variant="ghost"
-                      size="icon"
-                      className="size-9"
-                      aria-label={t('quizzes.remove', { n: i + 1 })}
-                      onClick={() => setItems((list) => list.filter((_, k) => k !== i))}
-                    >
+                    <Button testId={`${id}-remove`} variant="ghost" size="icon" className="size-9" aria-label={t('quizzes.remove', { n: i + 1 })} onClick={() => remove(i)}>
                       <Icon testId={`${id}-remove-icon`} name="trash" className="size-4" />
                     </Button>
                   </div>
@@ -503,103 +520,30 @@ function Questions({ classId, courseId, quiz, editable, onDirty }: { classId: st
       )}
       {editable && (
         <>
-          {!allOk && <FormError testId="quiz-questions-points-error" message={t('quizzes.error.points')} />}
+          {problem === 'points' && <FormError testId="quiz-questions-points-error" message={t('quizzes.error.points')} />}
+          {problem === 'tooMany' && <FormError testId="quiz-questions-too-many" message={t(pools > POOLS_MAX ? 'quizzes.pool.error.tooManyPools' : 'quizzes.error.tooManyItems')} />}
           {save.isError && <FormError testId="quiz-questions-error" message={t(errorMessageKey(save.error, QUIZ_ERRORS))} />}
-          <div data-testid="quiz-questions-actions" className="flex justify-end gap-2">
-            <Button testId="quiz-questions-reset" variant="ghost" disabled={!dirty || save.isPending} onClick={() => setItems(saved)}>
+          <div data-testid="quiz-questions-actions" className="flex flex-wrap justify-end gap-2">
+            <Button testId="quiz-pool-add" variant="secondary" className="me-auto" disabled={pools >= POOLS_MAX} onClick={addPool}>
+              <Icon testId="quiz-pool-add-icon" name="plus" className="size-4" />
+              {t('quizzes.pool.add')}
+            </Button>
+            <Button testId="quiz-questions-reset" variant="ghost" disabled={!dirty || save.isPending} onClick={() => setEntries(saved)}>
               {t('common.cancel')}
             </Button>
-            <Button testId="quiz-questions-save" disabled={!dirty || !allOk} loading={save.isPending} onClick={() => save.mutate()}>
+            <Button testId="quiz-questions-save" disabled={!dirty || problem !== null} loading={save.isPending} onClick={() => save.mutate()}>
               {t('quizzes.saveQuestions')}
             </Button>
           </div>
           <BankPicker
             courseId={courseId}
-            taken={items.map((i) => i.question_id)}
-            full={items.length >= QUIZ_ITEMS_MAX}
-            onAdd={(row) => setItems((list) => [...list, { question_id: row.id, kind: row.kind, excerpt: row.excerpt, points: String(row.points) }])}
+            taken={taken}
+            full={attempt >= QUIZ_ITEMS_MAX}
+            onAdd={(row) => setEntries((list) => [...list, { type: 'item', key: row.id, question_id: row.id, kind: row.kind, excerpt: row.excerpt, points: String(row.points) }])}
           />
         </>
       )}
     </section>
-  )
-}
-
-/** The bank of the class's course, with its tag filter: a question not yet in the quiz is added with its default points. */
-function BankPicker({
-  courseId,
-  taken,
-  full,
-  onAdd,
-}: {
-  courseId: string
-  taken: string[]
-  full: boolean
-  onAdd: (row: { id: string; kind: QuestionKind; excerpt: string; points: number }) => void
-}) {
-  const { t } = useI18n()
-  const fmt = useFormat()
-  const [tag, setTag] = useState('')
-  // The list stays while another tag's loads.
-  const bank = useInfiniteQuery({ ...bankQuery(courseId, { tag: tag || undefined }), placeholderData: keepPreviousData })
-  const rows = (bank.data?.pages.flatMap((p) => p.questions) ?? []).filter((q) => !taken.includes(q.id))
-  const tags = bank.data?.pages[0]?.tags ?? []
-  return (
-    <div data-testid="quiz-bank" className="flex flex-col gap-3 rounded-xl border border-border bg-canvas p-4">
-      <div data-testid="quiz-bank-bar" className="flex flex-wrap items-end justify-between gap-3">
-        <h3 data-testid="quiz-bank-title" className="text-sm font-semibold">
-          {t('quizzes.fromBank')}
-        </h3>
-        <div data-testid="quiz-bank-filter" className="w-full sm:w-56">
-          <Select
-            testId="quiz-bank-tag"
-            label={t('questions.filter.tag')}
-            placeholder={t('questions.filter.allTags')}
-            value={tag}
-            options={tags.map((x) => ({ value: x, label: x }))}
-            onChange={(e) => setTag(e.target.value)}
-          />
-        </div>
-      </div>
-      {bank.isPending ? (
-        <SkeletonText testId="quiz-bank-loading" lines={3} />
-      ) : bank.isError ? (
-        <FormError testId="quiz-bank-error" message={t(errorMessageKey(bank.error))} />
-      ) : rows.length === 0 ? (
-        <p data-testid="quiz-bank-empty" className="text-sm text-fg-muted">
-          {t('quizzes.bankEmpty')}
-        </p>
-      ) : (
-        <ul data-testid="quiz-bank-list" className="flex flex-col divide-y divide-border">
-          {rows.map((q) => {
-            const id = `quiz-bank-q-${q.id}`
-            const text = excerptText(q.excerpt) || t('questions.untitled')
-            return (
-              <li key={q.id} data-testid={id} className="flex flex-wrap items-center gap-2 py-2">
-                <span data-testid={`${id}-text`} dir="auto" className="min-w-0 flex-1 basis-48 truncate text-sm">
-                  {text}
-                </span>
-                <Badge testId={`${id}-kind`}>{t(`questions.kind.${q.kind}`)}</Badge>
-                <span data-testid={`${id}-points`} className="text-xs tabular-nums text-fg-muted">
-                  {t('questions.pointsValue', { points: fmt.number(q.points) })}
-                </span>
-                <Button testId={`${id}-add`} variant="secondary" size="sm" disabled={full} aria-label={t('quizzes.addOf', { title: text })} onClick={() => onAdd(q)}>
-                  <Icon testId={`${id}-add-icon`} name="plus" className="size-4" />
-                  {t('quizzes.add')}
-                </Button>
-              </li>
-            )
-          })}
-        </ul>
-      )}
-      {bank.hasNextPage && (
-        <div data-testid="quiz-bank-more" className="flex justify-center">
-          <Button testId="quiz-bank-load-more" variant="secondary" size="sm" loading={bank.isFetchingNextPage} onClick={() => void bank.fetchNextPage()}>
-            {t('orgs.loadMore')}
-          </Button>
-        </div>
-      )}
-    </div>
   )
 }
 
@@ -615,7 +559,7 @@ function Review({ classId, quiz, readOnly }: { classId: string; quiz: Quiz; read
   const set = useMutation({ mutationFn: (body: { review_mode?: ReviewMode; show_rubric?: boolean }) => setReview(qc, classId, quiz.id, body) })
   const mode = set.isPending && set.variables.review_mode ? set.variables.review_mode : quiz.review_mode
   const show = set.isPending && set.variables.show_rubric !== undefined ? set.variables.show_rubric : quiz.show_rubric
-  const rubric = quiz.items.some((i) => i.has_rubric)
+  const rubric = [...quiz.items, ...quiz.pools.flatMap((p) => p.questions)].some((i) => i.has_rubric)
   return (
     <section data-testid="quiz-review-settings" aria-labelledby="quiz-review-settings-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
       <div data-testid="quiz-review-settings-heading">

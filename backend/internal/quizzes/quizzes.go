@@ -163,6 +163,9 @@ type Item struct {
 	Excerpt    string    `json:"excerpt"`
 	Tags       []string  `json:"tags"`
 	Points     float64   `json:"points"`
+	// Position: the item's place in the layout, in one sequence with the
+	// draws' (M10-T01c); a draw's candidates carry their order in the draw.
+	Position int32 `json:"position"`
 	// HasRubric: an essay or code question with a rubric attached (the
 	// "Montrer la grille" setting applies to it, M5-T06).
 	HasRubric bool `json:"has_rubric"`
@@ -299,7 +302,7 @@ func (s *Service) load(ctx context.Context, q *dbq.Queries, a auth.Actor, c dbq.
 		if tags == nil {
 			tags = []string{}
 		}
-		out.Items = append(out.Items, Item{QuestionID: i.QuestionID, Kind: i.Kind, Excerpt: i.Excerpt, Tags: tags, Points: i.Points, HasRubric: i.HasRubric})
+		out.Items = append(out.Items, Item{QuestionID: i.QuestionID, Kind: i.Kind, Excerpt: i.Excerpt, Tags: tags, Points: i.Points, Position: i.Position, HasRubric: i.HasRubric})
 	}
 	byPool := make(map[uuid.UUID]int, len(pools))
 	for _, p := range pools {
