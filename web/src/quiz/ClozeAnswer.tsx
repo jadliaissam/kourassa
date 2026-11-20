@@ -40,8 +40,8 @@ interface ClozeAnswerProps {
 }
 
 const MARK = 0xe000
-const MARKS = /[-]/g
-const HAS_MARK = /[-]/
+const MARKS = /[\ue000-\uf8ff]/g
+const HAS_MARK = /[\ue000-\uf8ff]/
 // A backslash escapes "{" and itself, as the server reads it: \{\{1}} is text.
 const MARKER = /\\[{\\]|\{\{(\d{1,2})\}\}/g
 const TEXT_MAX = 200
@@ -65,8 +65,9 @@ function build(prompt: string, count: number, testId: string) {
     // A field is not put in code (a highlighted block keeps its text), a link or a button.
     const inert = node.parentElement?.closest('a, button, code, pre') != null
     const frag = document.createDocumentFragment()
-    for (const part of data.split(/([-])/)) {
-      const i = part.length === 1 && part.charCodeAt(0) > MARK ? part.charCodeAt(0) - MARK - 1 : -1
+    for (const part of data.split(/([\ue000-\uf8ff])/)) {
+      // Only a private-use character is a marker: a lone Arabic presentation form or fullwidth sign between two blanks is text.
+      const i = part.length === 1 && HAS_MARK.test(part) && part.charCodeAt(0) > MARK ? part.charCodeAt(0) - MARK - 1 : -1
       if (i < 0) {
         if (part) frag.append(part)
       } else if (i >= count || slots.has(i) || inert) {
@@ -81,6 +82,13 @@ function build(prompt: string, count: number, testId: string) {
       }
     }
     node.replaceWith(frag)
+  }
+  // A marker in an image's alt or an element's title reads as written, not as a private-use character.
+  for (const el of root.content.querySelectorAll('[alt], [title]')) {
+    for (const name of ['alt', 'title']) {
+      const v = el.getAttribute(name)
+      if (v !== null && HAS_MARK.test(v)) el.setAttribute(name, v.replace(MARKS, (c) => `{{${c.charCodeAt(0) - MARK}}}`))
+    }
   }
   return { nodes: [...root.content.childNodes], slots }
 }

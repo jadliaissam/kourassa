@@ -115,7 +115,7 @@ export default function WordBagAnswer({ testId, prompt, words, value, onChange, 
       const frag = document.createDocumentFragment()
       for (const part of data.split(/([\ue000-\uf8ff])/)) {
         const i = part.length === 1 ? part.charCodeAt(0) - MARK - 1 : -1
-        if (i < 0 || part.charCodeAt(0) < MARK) {
+        if (i < 0 || part.charCodeAt(0) < MARK || part.charCodeAt(0) > 0xf8ff) {
           if (part) frag.append(part)
         } else if (i >= blanks || seen.has(i) || inert) {
           // Each blank once, in a place where it can be a button; otherwise its marker as text.

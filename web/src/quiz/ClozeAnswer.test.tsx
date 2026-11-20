@@ -128,6 +128,31 @@ test('a marker in code, a link, an image alt or escaped text stays text; the bla
   expect(container.querySelectorAll('[data-testid^="cz-extra-"][data-testid$="-label"]')).toHaveLength(4)
 })
 
+test("a marker in a link's title reads as written, not as a private-use character", async () => {
+  const blanks: ClozeBlankView[] = [{ kind: 'text' }]
+  render(
+    <I18nProvider initialLocale="fr">
+      <ClozeAnswer testId="cz" prompt={'[lien](https://x.y "voir {{1}}")'} blanks={blanks} value={[]} onChange={() => {}} />
+    </I18nProvider>,
+  )
+  const text = await screen.findByTestId('cz-text')
+  expect(text.querySelector('a')).toHaveAttribute('title', 'voir {{1}}')
+})
+
+test('a lone fullwidth sign or Arabic presentation form between two blanks is text, not a marker', async () => {
+  const blanks: ClozeBlankView[] = Array.from({ length: 4 }, () => ({ kind: 'text' }))
+  render(
+    <I18nProvider initialLocale="fr">
+      <ClozeAnswer testId="cz" prompt={'{{1}}\uff0c{{2}} {{3}}\ufeed{{4}}'} blanks={blanks} value={[]} onChange={() => {}} />
+    </I18nProvider>,
+  )
+  const text = await screen.findByTestId('cz-text')
+  expect(text.querySelectorAll('input')).toHaveLength(4)
+  expect(text).toHaveTextContent('\uff0c')
+  expect(text).toHaveTextContent('\ufeed')
+  expect(text).not.toHaveTextContent('{{')
+})
+
 test('a hostile prompt or option shows as text, never as markup', async () => {
   const blanks: ClozeBlankView[] = [{ kind: 'list', options: [{ id: 'x', text: '<img src=x onerror="alert(1)">' }, { id: 'y', text: '"><b>gras</b>' }] }]
   renderCloze({ prompt: '<script>alert(1)</script> {{1}} <img src=x onerror=alert(2)>', blanks, value: ['x'] })
