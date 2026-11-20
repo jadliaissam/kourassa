@@ -274,7 +274,9 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M10-T03b | Cloze: the screens (form, inline answers, reviews) + e2e | done 2026-11-20 (local, rule 11; implementer Sonnet, reviewer Opus: nothing blocking; should-fix applied: only a private-use character is a blank marker, also in the word bag; alt/title markers read as written). Web 1293 tests; e2e cloze, matching-ordering, quiz-take, quiz-pools green on main. Decisions: typed fields fixed width (no lengths sent, no key hint); a marker in code or a link answered below the text; per-blank review marks computed in the browser with the ported Normalize (points stay the server's) |
 | M10-T04 | Course / bank sharing with named professors (read/copy/edit) | todo (split before start) |
 | M10-T05 | Drop-lowest per category (off by default) | done 2026-11-20 (local, rule 11; implementer Sonnet, reviewer Opus: one blocking fixed (export marks a dropped exam with a rattrapage), should-fix applied: bound checked only when the value changes, absent `drop_lowest` keeps the stored one, the professor's student page marks the cell; migration 00107). Web 1298 tests, backend green. Decisions: the student's dropped mark shows once the category is complete; no e2e (the gradebook e2e needs the mail catcher) |
-| M10-T06 | Progress-prerequisite release | todo (split before start) |
+| M10-T06 | Progress-prerequisite release | split into T06a, T06b (rule 2) |
+| M10-T06a | Prerequisite release: server (`after_item` mode, `app_section_visible` per student, unlock event, hidden-prerequisite refusal) | doing (migration 00108 reserved) |
+| M10-T06b | Prerequisite release: the screens (release settings, the reader's lock line) + e2e | todo |
 | M10-T07 | Admin merge of duplicate student accounts | todo (split T07a, T07b) |
 | M10-T08 ★ | Release `v1.7` (T08a data rights, T08b journey + note) | todo |
 ## M4–M13 (post-pilot)
