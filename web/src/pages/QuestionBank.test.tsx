@@ -27,6 +27,8 @@ function backend(seed: Question[] = [], initialUses: QuestionUse[] = []) {
     tolerance: b.tolerance ?? 0,
     accepted: b.accepted ?? [],
     distractors: b.distractors ?? [],
+    pairs: (b.pairs ?? []).map((x) => ({ id: x.id ?? `pr${++c}`, premise: x.premise, response: x.response })),
+    items: (b.items ?? []).map((x) => ({ id: x.id ?? `it${++c}`, text: x.text })),
     max_words: b.max_words ?? 0,
     language: b.language ?? '',
     guidance: b.guidance ?? '',
@@ -109,6 +111,8 @@ const SINGLE: Question = {
   tolerance: 0,
   accepted: [],
   distractors: [],
+  pairs: [],
+  items: [],
   max_words: 0,
   language: '',
   guidance: '',
@@ -451,6 +455,176 @@ test('a word-bag question (M3-T03): blanks written [[mot]], distractors, and the
     tags: [],
   })
   expect(screen.getByTestId('bank-q-q1-kind')).toHaveTextContent('Texte à trous')
+})
+
+test('a matching question (M10-T02b): pairs and extras, partial credit sent explicitly (on by default), the student preview, ids kept on an edit', async () => {
+  const { calls } = backend()
+  const { container } = renderApp('/workspace/org-a/courses/c1/questions/new')
+  fireEvent.change(await screen.findByTestId('question-kind'), { target: { value: 'matching' } })
+  expect(screen.getByTestId('question-partial')).toBeChecked()
+  fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'Associez.' } })
+  fireEvent.click(screen.getByTestId('question-save'))
+  expect(screen.getByTestId('question-save-error')).toHaveTextContent('2 à 10 paires')
+  fireEvent.change(screen.getByTestId('question-pair-0-premise'), { target: { value: ' Rabat ' } })
+  fireEvent.change(screen.getByTestId('question-pair-0-response'), { target: { value: 'Maroc' } })
+  fireEvent.change(screen.getByTestId('question-pair-1-premise'), { target: { value: 'Tunis' } })
+  fireEvent.change(screen.getByTestId('question-pair-1-response'), { target: { value: 'Maroc' } })
+  fireEvent.click(screen.getByTestId('question-save'))
+  expect(screen.getByTestId('question-save-error')).toHaveTextContent('identiques')
+  fireEvent.change(screen.getByTestId('question-pair-1-response'), { target: { value: 'Tunisie' } })
+  fireEvent.change(screen.getByTestId('question-pair-extra'), { target: { value: 'Algérie\n\nTunisie' } })
+  fireEvent.click(screen.getByTestId('question-save'))
+  expect(screen.getByTestId('question-save-error')).toHaveTextContent('réponses en trop')
+  fireEvent.change(screen.getByTestId('question-pair-extra'), { target: { value: 'Algérie\n\nLibye' } })
+  // Add and remove a pair; a third row is moved up.
+  fireEvent.click(screen.getByTestId('question-pair-add'))
+  fireEvent.change(screen.getByTestId('question-pair-2-premise'), { target: { value: 'Alger' } })
+  fireEvent.change(screen.getByTestId('question-pair-2-response'), { target: { value: 'Algérie' } })
+  expect(screen.getByTestId('question-save-error')).toHaveTextContent('réponses en trop')
+  fireEvent.click(screen.getByTestId('question-pair-2-remove'))
+  expect(screen.queryByTestId('question-pair-2')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('question-pair-1-up'))
+  expect(screen.getByTestId('question-pair-0-premise')).toHaveValue('Tunis')
+  expect(screen.getByTestId('question-pair-0-up-icon')).toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('question-pair-1-up'))
+  expect(screen.getByTestId('question-pair-0-premise')).toHaveValue(' Rabat ')
+
+  // The preview: the responses in an order that says nothing, scored as the server would.
+  const first = (await screen.findByTestId('preview-match-0-select')) as HTMLSelectElement
+  expect([...first.options].map((o) => o.textContent)).toEqual(['—', 'Algérie', 'Libye', 'Maroc', 'Tunisie'])
+  fireEvent.change(first, { target: { value: 'Maroc' } })
+  expect(screen.getByTestId('question-matching-preview-score')).toHaveTextContent('1 / 2')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  fireEvent.click(screen.getByTestId('question-save'))
+  await screen.findByTestId('bank-q-q1')
+  expect(body(calls('POST /app/courses/c1/questions')[0])).toEqual({
+    kind: 'matching',
+    prompt_md: 'Associez.',
+    pairs: [
+      { premise: 'Rabat', response: 'Maroc' },
+      { premise: 'Tunis', response: 'Tunisie' },
+    ],
+    distractors: ['Algérie', 'Libye'],
+    partial_credit: true,
+    points: 1,
+    tags: [],
+  })
+})
+
+test('a matching question edited keeps its premises ids; partial credit off is sent as false', async () => {
+  const MATCH: Question = {
+    ...SINGLE,
+    id: 'q9',
+    kind: 'matching',
+    prompt_md: 'Associez.',
+    choices: [],
+    partial_credit: true,
+    pairs: [
+      { id: 'pa', premise: 'Rabat', response: 'Maroc' },
+      { id: 'pb', premise: 'Tunis', response: 'Tunisie' },
+    ],
+    distractors: ['Libye'],
+  }
+  const { calls } = backend([MATCH])
+  renderApp('/workspace/org-a/courses/c1/questions/q9')
+  fireEvent.change(await screen.findByTestId('question-pair-1-response'), { target: { value: 'Tunisie (Afrique)' } })
+  fireEvent.click(screen.getByTestId('question-partial'))
+  fireEvent.click(screen.getByTestId('question-save'))
+  await screen.findByText('Question enregistrée.')
+  expect(body(calls('PUT /app/courses/c1/questions/q9')[0])).toEqual({
+    prompt_md: 'Associez.',
+    pairs: [
+      { id: 'pa', premise: 'Rabat', response: 'Maroc' },
+      { id: 'pb', premise: 'Tunis', response: 'Tunisie (Afrique)' },
+    ],
+    distractors: ['Libye'],
+    partial_credit: false,
+    points: 2,
+    tags: ['Tris'],
+  })
+})
+
+test('an ordering question edited keeps its item ids (moved, reworded) and a hidden character is named before the request', async () => {
+  const ORDER: Question = {
+    ...SINGLE,
+    id: 'q8',
+    kind: 'ordering',
+    prompt_md: 'Classez.',
+    choices: [],
+    partial_credit: true,
+    items: [
+      { id: 'ia', text: 'Un' },
+      { id: 'ib', text: 'Deux' },
+      { id: 'ic', text: 'Trois' },
+    ],
+  }
+  const { calls } = backend([ORDER])
+  renderApp('/workspace/org-a/courses/c1/questions/q8')
+  fireEvent.click(await screen.findByTestId('question-item-2-up'))
+  fireEvent.change(screen.getByTestId('question-item-0-text'), { target: { value: 'Un\u200F' } })
+  fireEvent.click(screen.getByTestId('question-save'))
+  expect(screen.getByTestId('question-save-error')).toHaveTextContent('invisible')
+  expect(calls('PUT /app/courses/c1/questions/q8')).toHaveLength(0)
+  fireEvent.change(screen.getByTestId('question-item-0-text'), { target: { value: 'Un (début)' } })
+  fireEvent.click(screen.getByTestId('question-save'))
+  await screen.findByText('Question enregistrée.')
+  expect(body(calls('PUT /app/courses/c1/questions/q8')[0])).toMatchObject({
+    items: [
+      { id: 'ia', text: 'Un (début)' },
+      { id: 'ic', text: 'Trois' },
+      { id: 'ib', text: 'Deux' },
+    ],
+    partial_credit: true,
+  })
+})
+
+test('an ordering question (M10-T02b): 3 to 10 items in the right order, moved, partial credit sent, a preview that starts scrambled', async () => {
+  const { calls } = backend()
+  const { container } = renderApp('/workspace/org-a/courses/c1/questions/new')
+  fireEvent.change(await screen.findByTestId('question-kind'), { target: { value: 'ordering' } })
+  expect(screen.getByTestId('question-partial')).toBeChecked()
+  fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'Classez.' } })
+  fireEvent.change(screen.getByTestId('question-item-0-text'), { target: { value: 'Premier' } })
+  fireEvent.change(screen.getByTestId('question-item-1-text'), { target: { value: 'Deuxième' } })
+  fireEvent.click(screen.getByTestId('question-save'))
+  expect(screen.getByTestId('question-save-error')).toHaveTextContent('3 à 10 éléments')
+  // The third item is added: the form is complete.
+  fireEvent.change(screen.getByTestId('question-item-2-text'), { target: { value: 'Troisième' } })
+  expect(screen.queryByTestId('question-save-error')).not.toBeInTheDocument()
+  // Three is the least: nothing can be removed until a fourth is added.
+  expect(screen.getByTestId('question-item-0-remove')).toBeDisabled()
+  fireEvent.click(screen.getByTestId('question-item-add'))
+  expect(screen.getByTestId('question-item-0-remove')).toBeEnabled()
+  fireEvent.click(screen.getByTestId('question-item-3-remove'))
+  expect(screen.queryByTestId('question-item-3')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('question-item-2-up'))
+  fireEvent.click(screen.getByTestId('question-item-1-down'))
+  expect([0, 1, 2].map((i) => (screen.getByTestId(`question-item-${i}-text`) as HTMLInputElement).value)).toEqual(['Premier', 'Deuxième', 'Troisième'])
+
+  // The preview starts in the reverse of the right order; nothing counts before the first move.
+  await screen.findByTestId('preview-order-0')
+  expect([0, 1, 2].map((i) => screen.getByTestId(`preview-order-${i}-text`).textContent)).toEqual(['Troisième', 'Deuxième', 'Premier'])
+  expect(screen.queryByTestId('question-ordering-preview-score')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('preview-order-0-down'))
+  // Deuxième, Troisième, Premier: one neighbouring pair of the right order stands.
+  expect(screen.getByTestId('question-ordering-preview-score')).toHaveTextContent('1 / 2')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  fireEvent.click(screen.getByTestId('question-partial'))
+  fireEvent.click(screen.getByTestId('question-partial'))
+  fireEvent.click(screen.getByTestId('question-save'))
+  await screen.findByTestId('bank-q-q1')
+  expect(body(calls('POST /app/courses/c1/questions')[0])).toEqual({
+    kind: 'ordering',
+    prompt_md: 'Classez.',
+    items: [{ text: 'Premier' }, { text: 'Deuxième' }, { text: 'Troisième' }],
+    partial_credit: true,
+    points: 1,
+    tags: [],
+  })
 })
 
 test('word-bag blanks keep their number wherever Markdown puts them: highlighted code, escaped brackets, attributes, links', async () => {

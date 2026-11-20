@@ -125,3 +125,30 @@ test('a drawn question says which draw it came from, a hand-picked one says noth
   expectEveryElementHasTestId(r.container)
   expectNoDuplicateTestIds(r.container)
 })
+
+test('matching and ordering as the professor reads them (M10-T02b): pairs with the right response, ordering marked by neighbouring pairs, the hint', async () => {
+  backend(false, {
+    ...REVIEW,
+    questions: [
+      { question_id: 'm1', position: 0, kind: 'matching', prompt_md: 'Associez.', points: 2, data: { premises: [{ id: 'p1', text: 'Rabat' }, { id: 'p2', text: 'Tunis' }], responses: [{ id: 'r1', text: 'Maroc' }, { id: 'r2', text: 'Tunisie' }, { id: 'r3', text: 'Libye' }] }, key: { pairs: { p1: 'r1', p2: 'r2' } }, answer: { p1: 'r1', p2: 'r3' }, earned: 1, grade: null, pool_title: null },
+      { question_id: 'o1', position: 1, kind: 'ordering', prompt_md: 'Classez.', points: 4, data: { items: ['a', 'b', 'c', 'd', 'e'].map((x) => ({ id: x, text: x.toUpperCase() })) }, key: { order: ['a', 'b', 'c', 'd', 'e'] }, answer: ['e', 'a', 'b', 'c', 'd'], earned: 3, grade: null, pool_title: null },
+    ],
+  })
+  const r = renderApp(URL_)
+  expect(await screen.findByTestId('review-q-m1-match-0-mark')).toHaveTextContent('Juste')
+  expect(screen.getByTestId('review-q-m1-match-0-text')).toHaveTextContent('Rabat')
+  expect(screen.getByTestId('review-q-m1-match-1-mark')).toHaveTextContent('Faux')
+  expect(screen.getByTestId('review-q-m1-match-1-expected')).toHaveTextContent('Tunisie')
+  const o = 'review-q-o1-order-given'
+  // The last of five moved to the front: 3 of 4 neighbouring pairs kept; the first item has no mark.
+  expect(screen.queryByTestId(`${o}-0-mark`)).toBeNull()
+  expect([1, 2, 3, 4].map((i) => screen.getByTestId(`${o}-${i}-mark`).textContent)).toEqual([
+    'Ne suit pas le précédent',
+    'Suit bien le précédent',
+    'Suit bien le précédent',
+    'Suit bien le précédent',
+  ])
+  expect(screen.getByTestId('review-q-o1-order-hint')).toBeInTheDocument()
+  expectEveryElementHasTestId(r.container)
+  expectNoDuplicateTestIds(r.container)
+})

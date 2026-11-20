@@ -41,6 +41,8 @@ import { fenced } from '../markdown/fence'
 // Lazy chunks: the Markdown renderer and the word bag (which renders Markdown).
 const Markdown = lazy(() => import('../markdown/Markdown'))
 const WordBagAnswer = lazy(() => import('../quiz/WordBagAnswer'))
+const MatchingAnswer = lazy(() => import('../quiz/MatchingAnswer'))
+const OrderingAnswer = lazy(() => import('../quiz/OrderingAnswer'))
 
 export function QuizAttemptPage() {
   const { t } = useI18n()
@@ -149,7 +151,7 @@ function AttemptScreen({ attempt, receivedAt }: { attempt: Attempt; receivedAt: 
     top.current?.focus({ preventScroll: true })
   }, [at])
 
-  const set = (value: Answer) => save.set(question.question_id, value)
+  const set = (value: Answer | null) => save.set(question.question_id, value)
   const last = at === count - 1
 
   const qc = useQueryClient()
@@ -361,7 +363,7 @@ function QuestionAnswer({
 }: {
   question: AttemptQuestion
   value: Answer | undefined
-  onChange: (v: Answer) => void
+  onChange: (v: Answer | null) => void
   disabled: boolean
 }) {
   const { t } = useI18n()
@@ -379,6 +381,30 @@ function QuestionAnswer({
           disabled={disabled}
         />
       </Suspense>
+    )
+  }
+  if (question.kind === 'matching' || question.kind === 'ordering') {
+    const matching = question.kind === 'matching'
+    return (
+      <>
+        <Suspense fallback={<SkeletonText testId={`${id}-prompt-loading`} lines={2} />}>
+          <Markdown testId={`${id}-prompt`} source={question.prompt_md} className="text-base" />
+        </Suspense>
+        <Suspense fallback={<SkeletonText testId={`${id}-loading`} lines={3} />}>
+          {matching ? (
+            <MatchingAnswer
+              testId="answer-match"
+              premises={question.premises ?? []}
+              responses={question.responses ?? []}
+              value={value && typeof value === 'object' && !Array.isArray(value) ? value : {}}
+              onChange={onChange}
+              disabled={disabled}
+            />
+          ) : (
+            <OrderingAnswer testId="answer-order" items={question.items ?? []} value={Array.isArray(value) ? value : undefined} onChange={onChange} disabled={disabled} />
+          )}
+        </Suspense>
+      </>
     )
   }
   const prompt = (

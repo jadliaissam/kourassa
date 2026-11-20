@@ -154,3 +154,67 @@ test('in Arabic', async () => {
   expect(await screen.findByTestId('quiz-review-attempt-2-q-0-choice-c2-right')).toHaveTextContent('الإجابة الصحيحة')
   expect(screen.getByTestId('quiz-review-attempt-2-q-0-choice-c1-chosen')).toHaveTextContent('اختيارك')
 })
+
+const MATCH_REVIEW = (mode: 'answers' | 'key'): QuizReview => ({
+  quiz_id: 'z1',
+  title: 'Quiz 1 : tris',
+  mode,
+  attempts: [
+    {
+      id: 'a1', attempt_no: 1, state: 'scored', submitted_at: NOW, score: 10,
+      questions: [
+        { question_id: 'm1', position: 0, kind: 'matching', prompt_md: 'Associez.', points: 2,
+          premises: [{ id: 'p1', text: 'Rabat' }, { id: 'p2', text: 'Tunis' }],
+          responses: [{ id: 'r1', text: 'Maroc' }, { id: 'r2', text: 'Tunisie' }, { id: 'r3', text: 'Libye' }],
+          answer: { p1: 'r1', p2: 'r3' }, earned: 1, key: mode === 'key' ? { pairs: { p1: 'r1', p2: 'r2' } } : undefined },
+        { question_id: 'o1', position: 1, kind: 'ordering', prompt_md: 'Classez.', points: 3,
+          items: [{ id: 'i1', text: 'Un' }, { id: 'i2', text: 'Deux' }, { id: 'i3', text: 'Trois' }],
+          answer: ['i1', 'i3', 'i2'], earned: 1, key: mode === 'key' ? { order: ['i1', 'i2', 'i3'] } : undefined },
+      ],
+    },
+  ],
+})
+
+test('matching and ordering in the key mode: each pair and position marked by a word and an icon, the right answers shown', async () => {
+  document.cookie = 'kourassa-locale=fr; path=/'
+  backend(() => json(200, { review: MATCH_REVIEW('key') }))
+  const { container } = renderApp('/home/classes/k1/quizzes/z1/review')
+  const m = 'quiz-review-attempt-1-q-0'
+  expect(await screen.findByTestId(`${m}-match-0-mark`)).toHaveTextContent('Juste')
+  expect(screen.getByTestId(`${m}-match-0-mark-icon`)).toBeInTheDocument()
+  expect(screen.getByTestId(`${m}-match-1-mark`)).toHaveTextContent('Faux')
+  expect(screen.getByTestId(`${m}-match-1-given`)).toHaveTextContent('Libye')
+  expect(screen.getByTestId(`${m}-match-1-key-text`)).toHaveTextContent('Tunisie')
+  const o = 'quiz-review-attempt-1-q-1-order'
+  expect([0, 1, 2].map((i) => screen.getByTestId(`${o}-given-${i}-text`).textContent)).toEqual(['Un', 'Trois', 'Deux'])
+  // Marks follow the scoring: neighbouring pairs, not positions. The first item has none.
+  expect(screen.queryByTestId(`${o}-given-0-mark`)).not.toBeInTheDocument()
+  expect(screen.getByTestId(`${o}-given-1-mark`)).toHaveTextContent('Ne suit pas le précédent')
+  expect(screen.getByTestId(`${o}-given-2-mark`)).toHaveTextContent('Ne suit pas le précédent')
+  expect(screen.getByTestId(`${o}-given-1-mark-icon`)).toBeInTheDocument()
+  expect(screen.getByTestId(`${o}-hint`)).toHaveTextContent('paires')
+  expect([0, 1, 2].map((i) => screen.getByTestId(`${o}-key-${i}-text`).textContent)).toEqual(['Un', 'Deux', 'Trois'])
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})
+
+test('matching and ordering in the answers mode show no right answer', async () => {
+  document.cookie = 'kourassa-locale=fr; path=/'
+  backend(() => json(200, { review: MATCH_REVIEW('answers') }))
+  renderApp('/home/classes/k1/quizzes/z1/review')
+  expect(await screen.findByTestId('quiz-review-attempt-1-q-0-match-1-given')).toHaveTextContent('Libye')
+  expect(screen.queryByTestId('quiz-review-attempt-1-q-0-match-1-key')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('quiz-review-attempt-1-q-0-match-0-mark')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('quiz-review-attempt-1-q-1-order-key')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('quiz-review-attempt-1-q-1-order-hint')).not.toBeInTheDocument()
+})
+
+test('a matching question with no answer says so, as the other kinds do', async () => {
+  document.cookie = 'kourassa-locale=fr; path=/'
+  const review = MATCH_REVIEW('answers')
+  review.attempts[0]!.questions[0]!.answer = null
+  backend(() => json(200, { review }))
+  renderApp('/home/classes/k1/quizzes/z1/review')
+  expect(await screen.findByTestId('quiz-review-attempt-1-q-0-none')).toHaveTextContent('Pas de réponse.')
+  expect(screen.queryByTestId('quiz-review-attempt-1-q-0-matches')).not.toBeInTheDocument()
+})
