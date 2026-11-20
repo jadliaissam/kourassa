@@ -101,6 +101,13 @@ const SPEC_ALIASES = [
   '--danger-fg',
   '--danger-subtle',
   '--danger-border',
+  '--danger-faint',
+  '--warning-banner',
+  '--warning-banner-fg',
+  '--warning-banner-border',
+  '--cyan-fg',
+  '--cyan-subtle',
+  '--draft',
   '--orange',
   '--teal',
   ...['peach', 'green', 'indigo', 'pink', 'blue', 'sand'].flatMap((t) => [`--avatar-${t}`, `--avatar-${t}-fg`]),
@@ -198,7 +205,7 @@ describe('index.css', () => {
 
   test('type scale utilities set size, line height, tracking and weight', async () => {
     const compiler = await compile(css, { base: SRC, onDependency: () => {} })
-    const steps = ['display', 'title-1', 'title-1-m', 'title-2', 'title-3', 'heading-lg', 'heading', 'body', 'body-sm', 'caption', 'micro', 'overline', 'overline-date']
+    const steps = ['display', 'title-1', 'title-1-m', 'title-2', 'title-dialog', 'title-3', 'heading-lg', 'heading', 'body', 'body-sm', 'caption', 'micro', 'overline', 'overline-date']
     const out = compiler.build(steps.map((s) => `text-${s}`))
     for (const s of steps) {
       const rule = new RegExp(`\\.text-${s} \\{([^}]*)\\}`).exec(out)?.[1] ?? ''
@@ -216,6 +223,12 @@ describe('index.css', () => {
     const theme = values(block('@theme'))
     const px = (n: string) => Number(theme.get(n)!.replace('rem', '')) * 16
     expect({
+      '4xs': px('--radius-4xs'),
+      '3xs': px('--radius-3xs'),
+      '2xs': px('--radius-2xs'),
+      code: px('--radius-code'),
+      'tile-sm': px('--radius-tile-sm'),
+      dialog: px('--radius-dialog'),
       xs: px('--radius-xs'),
       sm: px('--radius-sm'),
       'control-sm': px('--radius-control-sm'),
@@ -227,7 +240,7 @@ describe('index.css', () => {
       '2xl': px('--radius-2xl'),
       '3xl': px('--radius-3xl'),
       sheet: px('--radius-sheet'),
-    }).toEqual({ xs: 6, sm: 8, 'control-sm': 9, md: 10, control: 11, lg: 12, 'control-lg': 13, xl: 14, '2xl': 16, '3xl': 18, sheet: 24 })
+    }).toEqual({ '4xs': 2, '3xs': 3, '2xs': 4, code: 5, 'tile-sm': 7, dialog: 22, xs: 6, sm: 8, 'control-sm': 9, md: 10, control: 11, lg: 12, 'control-lg': 13, xl: 14, '2xl': 16, '3xl': 18, sheet: 24 })
     expect(theme.get('--radius-pill')).toBe('999px')
   })
 

@@ -8,8 +8,8 @@ import { extendTailwindMerge } from 'tailwind-merge'
 const twMerge = extendTailwindMerge({
   extend: {
     theme: {
-      text: ['display', 'title-1', 'title-1-m', 'title-2', 'title-3', 'heading-lg', 'heading', 'body', 'body-sm', 'caption', 'micro', 'overline', 'overline-date'],
-      radius: ['control-sm', 'control', 'control-lg', 'sheet', 'pill'],
+      text: ['display', 'title-1', 'title-1-m', 'title-2', 'title-dialog', 'title-3', 'heading-lg', 'heading', 'body', 'body-sm', 'caption', 'micro', 'overline', 'overline-date'],
+      radius: ['4xs', '3xs', '2xs', 'code', 'tile-sm', 'control-sm', 'control', 'control-lg', 'dialog', 'sheet', 'pill'],
       shadow: ['fab', 'glow'],
     },
   },

@@ -220,6 +220,21 @@
   --color-amber-600: oklch(0.6658 0.1574 58.32); /* hex D97706 */
   --color-amber-800: oklch(0.4792 0.1111 59.1); /* hex 8A4B05 */
   --color-amber-950: oklch(0.28 0.055 65); /* dark: warning-subtle */
+  --color-amber-25: oklch(0.9869 0.0214 95.28); /* hex FFFBEB */
+  --color-amber-200: oklch(0.9243 0.1151 95.75); /* hex FDE68A */
+  --color-amber-900: oklch(0.4016 0.0916 60.03); /* hex 6B3A04 */
+  --color-amber-925: oklch(0.4 0.075 80); /* dark: warning-banner-border */
+  --color-amber-975: oklch(0.25 0.045 85); /* dark: warning-banner */
+
+  /* Info: cyan. */
+  --color-cyan-100: oklch(0.9563 0.0443 203.39); /* hex CFFAFE */
+  --color-cyan-300: oklch(0.82 0.1 210); /* dark: cyan-fg */
+  --color-cyan-700: oklch(0.5198 0.0936 223.13); /* hex 0E7490 */
+  --color-cyan-950: oklch(0.28 0.05 215); /* dark: cyan-subtle */
+
+  /* Drafts: grey. */
+  --color-gray-400: oklch(0.7137 0.0192 261.32); /* hex 9CA3AF */
+  --color-gray-500: oklch(0.6 0.015 262); /* dark: draft */
 
   /* To grade: orange. */
   --color-orange-50: oklch(0.9405 0.0359 64.67); /* hex FDE7D3 */
@@ -230,6 +245,7 @@
   --color-orange-950: oklch(0.29 0.06 45); /* dark: todo-subtle */
 
   /* Danger: red. */
+  --color-red-10: oklch(0.9791 0.0087 26.02); /* hex FEF6F5 */
   --color-red-25: oklch(0.9725 0.0119 23.7); /* hex FEF3F2 */
   --color-red-50: oklch(0.9478 0.023 17.56); /* hex FDE8E8 */
   --color-red-200: oklch(0.904 0.0431 25.06); /* hex FBD5D1 */
@@ -238,6 +254,7 @@
   --color-red-700: oklch(0.5003 0.1821 29.51); /* hex B42318 */
   --color-red-900: oklch(0.3975 0.1183 31.52); /* hex 7A271A */
   --color-red-950: oklch(0.27 0.065 25); /* dark: danger-subtle */
+  --color-red-975: oklch(0.235 0.035 25); /* dark: danger-faint */
 
   /* Teal (the "TP" category, an accent option). */
   --color-teal-300: oklch(0.76 0.11 184); /* dark: teal */
@@ -267,9 +284,17 @@
 
   /* Radii (design-spec §1.3, in rem so they follow the OS text scale).
      sm/md/lg/xl/2xl/3xl are the panel steps; the control steps are the
-     odd values the buttons and inputs use (9, 11, 13 px). */
+     odd values the buttons and inputs use (9, 11, 13 px); the small steps
+     are the dots, tags and tiles under 30px. Chat bubbles and histogram bars
+     (4px/5px on one side) compose these per corner with logical utilities
+     (rounded-3xl rounded-ss-2xs), so they mirror in RTL. */
+  --radius-4xs: 0.125rem; /* 2px: 3px-wide stripes, 8px bars */
+  --radius-3xs: 0.1875rem; /* 3px: 8-10px squares (legend keys, mini checks) */
+  --radius-2xs: 0.25rem; /* 4px: 24px tags, the bubble's pointed corner */
+  --radius-code: 0.3125rem; /* 5px: inline code, histogram bar tops */
   --radius-xs: 0.375rem; /* 6px: chart bars, kbd, small tags */
   --radius-sm: 0.5rem; /* 8px: menu items, code boxes */
+  --radius-tile-sm: 0.4375rem; /* 7px: 24px icon tiles, 28px inline fields */
   --radius-control-sm: 0.5625rem; /* 9px: small buttons (h34), the logo tile */
   --radius-md: 0.625rem; /* 10px: header controls (h36), segmented track */
   --radius-control: 0.6875rem; /* 11px: buttons (h40), inputs (h42) */
@@ -277,7 +302,8 @@
   --radius-control-lg: 0.8125rem; /* 13px: phone primary buttons (h48) */
   --radius-xl: 0.875rem; /* 14px: KPI cards */
   --radius-2xl: 1rem; /* 16px: section cards, phone cards */
-  --radius-3xl: 1.125rem; /* 18px: desktop panels, dialogs */
+  --radius-3xl: 1.125rem; /* 18px: desktop panels, lists, tables, dashed create box */
+  --radius-dialog: 1.375rem; /* 22px: desktop dialogs (all four dialog artboards) */
   --radius-sheet: 1.5rem; /* 24px: phone bottom sheets (top corners) */
   --radius-pill: 999px;
 
@@ -299,7 +325,10 @@
   --text-title-2: 1.25rem; /* 20px phone h1 (app header) */
   --text-title-2--line-height: 1.2;
   --text-title-2--font-weight: 600;
-  --text-title-3: 1.125rem; /* 18px sheet and dialog title */
+  --text-title-dialog: 1.25rem; /* 20px desktop dialog title (inherits 1.45) */
+  --text-title-dialog--line-height: 1.45;
+  --text-title-dialog--font-weight: 600;
+  --text-title-3: 1.125rem; /* 18px phone sheet title (the sheets draw 17-19px) */
   --text-title-3--line-height: 1.35;
   --text-title-3--font-weight: 600;
   --text-heading-lg: 1rem; /* 16px panel h2 */
@@ -485,6 +514,17 @@
   --danger-subtle: var(--color-red-50);
   --danger-subtle-alt: var(--color-red-25);
   --danger-border: var(--color-red-200);
+  /* Absent cells (gradebook, attendance grid). */
+  --danger-faint: var(--color-red-10);
+  /* The warning banner (callouts with an amber border). */
+  --warning-banner: var(--color-amber-25);
+  --warning-banner-fg: var(--color-amber-900);
+  --warning-banner-border: var(--color-amber-200);
+  /* Info tags (cyan). */
+  --cyan-fg: var(--color-cyan-700);
+  --cyan-subtle: var(--color-cyan-100);
+  /* Draft status dot (decorative: the status is also written). */
+  --draft: var(--color-gray-400);
   --orange: var(--color-orange-700);
   --teal: var(--color-teal-600);
   --teal-fg: var(--color-teal-700);
@@ -580,6 +620,13 @@
   --danger-subtle: var(--color-red-950);
   --danger-subtle-alt: var(--color-red-950);
   --danger-border: var(--color-red-900);
+  --danger-faint: var(--color-red-975);
+  --warning-banner: var(--color-amber-975);
+  --warning-banner-fg: var(--color-amber-300);
+  --warning-banner-border: var(--color-amber-925);
+  --cyan-fg: var(--color-cyan-300);
+  --cyan-subtle: var(--color-cyan-950);
+  --draft: var(--color-gray-500);
   --orange: var(--color-orange-400);
   --teal: var(--color-teal-300);
   --teal-fg: var(--color-teal-300);
@@ -662,6 +709,13 @@
   --color-danger-subtle: var(--danger-subtle);
   --color-danger-subtle-alt: var(--danger-subtle-alt);
   --color-danger-border: var(--danger-border);
+  --color-danger-faint: var(--danger-faint);
+  --color-warning-banner: var(--warning-banner);
+  --color-warning-banner-fg: var(--warning-banner-fg);
+  --color-warning-banner-border: var(--warning-banner-border);
+  --color-cyan-fg: var(--cyan-fg);
+  --color-cyan-subtle: var(--cyan-subtle);
+  --color-draft: var(--draft);
   --color-orange: var(--orange);
   --color-teal: var(--teal);
   --color-teal-fg: var(--teal-fg);

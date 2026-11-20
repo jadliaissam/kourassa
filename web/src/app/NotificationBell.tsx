@@ -144,7 +144,7 @@ export function NotificationBell({ testId, account }: { testId: string; account:
           onKeyDown={onKeyDown}
           className={cn(
             // Phones: a sheet under the header, its full width; larger: a popover at the bell.
-            'absolute inset-x-0 top-full z-40 flex max-h-[calc(100dvh-3.5rem-var(--banner-h,0px))] animate-pop-in flex-col border-b border-border bg-surface text-sm shadow-lg outline-hidden motion-reduce:animate-none',
+            'absolute inset-x-0 top-full z-40 flex max-h-[calc(100dvh-3.5rem-var(--banner-h,0px))] animate-pop-in flex-col border-b border-border bg-surface text-sm shadow-md outline-hidden motion-reduce:animate-none',
             'sm:inset-x-auto sm:end-0 sm:mt-2 sm:max-h-[70vh] sm:w-96 sm:rounded-xl sm:border',
           )}
         >

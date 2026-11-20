@@ -14,7 +14,7 @@ test('the kit gallery renders every component with unique test ids (dev only rou
   expect(screen.getByTestId('kit-tokens-light')).toHaveClass('light')
   expect(screen.getByTestId('kit-tokens-dark')).toHaveClass('dark')
   for (const theme of ['light', 'dark']) {
-    for (const name of ['canvas', 'surface-subtle', 'divider', 'fg-secondary', 'accent-soft', 'todo-fg', 'danger-border', 'category-tp', 'projection-bg']) {
+    for (const name of ['canvas', 'surface-subtle', 'divider', 'fg-secondary', 'accent-soft', 'todo-fg', 'danger-border', 'category-tp', 'projection-bg', 'danger-faint', 'warning-banner-border', 'cyan-fg', 'draft']) {
       expect(screen.getByTestId(`kit-tokens-${theme}-swatch-${name}`)).toBeInTheDocument()
     }
     expect(screen.getByTestId(`kit-tokens-${theme}-avatar-sand`)).toBeInTheDocument()

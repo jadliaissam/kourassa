@@ -101,7 +101,7 @@ Kourassa is a **multi-tenant academic workspace for university professors in Mor
 - The look follows **smsgate** (`../smsgate/web`): a violet-indigo `brand` (hue 278), cool `ink` neutrals, emerald/amber/rose, and layered soft shadows (Round 73).
 - Use many small animations (120–300 ms). Animations are done **only with Tailwind** (`@theme` keyframes plus utilities): no JS animation library, no inline style animation, no per-component CSS. Always honor `prefers-reduced-motion`.
 - Use oklch tokens. Raw palette colors in components fail `tokens.test.ts`. Dark mode is class-based and is set before first paint.
-- Fonts: **Poppins** for Latin and **Cairo** for Arabic (Round 87). Use logical CSS only (`ms-*`, `pe-*`, …); lint enforces it.
+- Fonts: **Inter** (body), **Space Grotesk** (titles, figures) and **JetBrains Mono** (codes) for Latin, **Cairo** for Arabic (UX decision 2; supersedes Round 87's Poppins). Use logical CSS only (`ms-*`, `pe-*`, …); lint enforces it.
 - Navigation after CRUD (Round 75): **after an edit, go to the item's detail page; after a create or delete, go to the list without filters.**
 - Pages always use **the full width** beside the sidebar. In the header, the org switcher is at the start, opposite the language, theme and user controls (Round 81).
 - Bundle budget: 350 KB gzip JS / 60 KB CSS for the app shell. Heavy features (QR, scanner, editor, charts) load as lazy chunks.

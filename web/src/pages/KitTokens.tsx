@@ -54,6 +54,13 @@ const COLOR_GROUPS: { id: string; title: string; names: string[] }[] = [
       'danger-subtle',
       'danger-subtle-alt',
       'danger-border',
+      'danger-faint',
+      'warning-banner',
+      'warning-banner-fg',
+      'warning-banner-border',
+      'cyan-fg',
+      'cyan-subtle',
+      'draft',
       'orange',
       'teal',
       'teal-fg',
@@ -83,6 +90,9 @@ const PAIRS: [string, string][] = [
   ['warning-fg', 'warning-subtle'],
   ['todo-fg', 'todo-subtle'],
   ['danger-fg', 'danger-subtle'],
+  ['fg', 'danger-faint'],
+  ['warning-banner-fg', 'warning-banner'],
+  ['cyan-fg', 'cyan-subtle'],
   ['projection-fg-muted', 'projection-bg'],
 ]
 
@@ -93,7 +103,8 @@ const TYPE: { id: string; className: string; sample: string }[] = [
   { id: 'title-1', className: 'font-display text-title-1', sample: 'L3 Informatique — Algorithmique' },
   { id: 'title-1-m', className: 'font-display text-title-1-m', sample: 'Mon compte' },
   { id: 'title-2', className: 'font-display text-title-2', sample: 'Devoirs' },
-  { id: 'title-3', className: 'font-display text-title-3', sample: 'Importer des étudiants' },
+  { id: 'title-dialog', className: 'font-display text-title-dialog', sample: 'Importer des étudiants' },
+  { id: 'title-3', className: 'font-display text-title-3', sample: 'Sections épinglées' },
   { id: 'heading-lg', className: 'text-heading-lg', sample: 'Présence par séance' },
   { id: 'heading', className: 'text-heading', sample: 'À traiter' },
   { id: 'body', className: 'text-body', sample: 'Prochaine séance : jeudi 20 novembre, 10:00, salle B12.' },
@@ -105,8 +116,13 @@ const TYPE: { id: string; className: string; sample: string }[] = [
 ]
 
 const RADII: { id: string; className: string }[] = [
+  { id: '4xs', className: 'rounded-4xs' },
+  { id: '3xs', className: 'rounded-3xs' },
+  { id: '2xs', className: 'rounded-2xs' },
+  { id: 'code', className: 'rounded-code' },
   { id: 'xs', className: 'rounded-xs' },
   { id: 'sm', className: 'rounded-sm' },
+  { id: 'tile-sm', className: 'rounded-tile-sm' },
   { id: 'control-sm', className: 'rounded-control-sm' },
   { id: 'md', className: 'rounded-md' },
   { id: 'control', className: 'rounded-control' },
@@ -115,6 +131,8 @@ const RADII: { id: string; className: string }[] = [
   { id: 'xl', className: 'rounded-xl' },
   { id: '2xl', className: 'rounded-2xl' },
   { id: '3xl', className: 'rounded-3xl' },
+  { id: 'dialog', className: 'rounded-dialog' },
+  { id: 'bubble', className: 'rounded-3xl rounded-ss-2xs' },
   { id: 'sheet', className: 'rounded-t-sheet' },
   { id: 'pill', className: 'rounded-pill' },
 ]

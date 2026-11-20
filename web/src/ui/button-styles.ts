@@ -4,9 +4,10 @@ export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger'
 export type ButtonSize = 'sm' | 'md' | 'icon'
 
 const VARIANTS: Record<ButtonVariant, string> = {
-  // Top-lit gradient that deepens on hover, with a soft brand glow (smsgate).
+  // Top-lit gradient that deepens on hover. No hover glow: shadow-glow is the
+  // focus halo (UX0-T01), and the button's focus ring is the global outline.
   primary:
-    'bg-brand bg-linear-to-b from-brand to-brand-strong text-brand-fg shadow-xs inset-ring inset-ring-brand-fg/10 hover:to-brand-hover hover:shadow-glow',
+    'bg-brand bg-linear-to-b from-brand to-brand-strong text-brand-fg shadow-xs inset-ring inset-ring-brand-fg/10 hover:to-brand-hover',
   secondary: 'border border-border bg-surface text-fg shadow-xs hover:border-border-strong hover:bg-surface-muted',
   ghost: 'text-fg-muted hover:bg-surface-muted hover:text-fg',
   danger: 'bg-danger text-brand-fg shadow-xs inset-ring inset-ring-brand-fg/10 hover:bg-danger-hover',

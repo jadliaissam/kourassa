@@ -26,6 +26,8 @@ test('cn knows the design-spec type, radius and shadow steps (UX0-T01)', () => {
   expect(cn('rounded-control-lg', 'rounded-pill')).toBe('rounded-pill')
   expect(cn('shadow-sm', 'shadow-fab')).toBe('shadow-fab')
   expect(cn('font-sans', 'font-display font-semibold')).toBe('font-display font-semibold')
+  expect(cn('rounded-sm', 'rounded-dialog')).toBe('rounded-dialog')
+  expect(cn('text-title-3', 'text-title-dialog')).toBe('text-title-dialog')
 })
 
 test('a caller className overrides the Icon default size', () => {

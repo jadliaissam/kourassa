@@ -23,7 +23,8 @@ Type scale (tallies: 13px ×1689, 12px ×1153, 11px ×782, 14px ×770, 10px ×39
 | `title-1` | 28px / 1.45 | 600, −0.02em | SG | desktop page h1 |
 | `title-1-m` | 22px / 1.45 | 600 | SG | KPI value mobile, account title |
 | `title-2` | 20px / 1.2 | 600 | SG | mobile page h1 (app header) |
-| `title-3` | 18px / 1.35 | 600 | SG | sheet / dialog title |
+| `title-dialog` | 20px / 1.45 | 600 | SG | desktop dialog title (all four dialog artboards: GradebookPublish, GradebookAddColumn, QuestionGenerate, StudentsImport) |
+| `title-3` | 18px / 1.35 | 600 | SG | phone sheet title (the sheets draw 17px: MobileStudentActions, 18px: MobileSections, 19px: MobileReport, MobileSlot; no single value, so 18 is the token and a screen task follows its own artboard) |
 | `heading-lg` | 16px / 1.45 | 600 | Inter | panel h2 (32 artboard h2s) |
 | `heading` | 15px / 1.45 | 600 | Inter | card/section h2, list item title |
 | `body` | 14px / 1.45 | 400–500 | Inter | default text, buttons, tabs |
@@ -40,7 +41,7 @@ Numbers use `font-variant-numeric: tabular-nums` in tables, KPIs and timers. Fre
 ### 1.2 Colors (light; see §1.6 for dark)
 Exact hexes and their OKLCH conversions are in §4. Semantic names (the alias layer in `web/src/index.css`, kept as today's names where the role is the same; each exists as a Tailwind color utility, `bg-surface-subtle`, `text-todo-fg`…):
 
-**As built (UX0-T01):** `accent` is accent-colored **text and icons** (and the fill in light); `brand` stays the **fill** of primary controls with `brand-fg` (white) on it, because in dark the accent text becomes lighter (`#A5B4FC`) while the fill must stay `#4F46E5` for white text. `brand-subtle` = `accent-subtle`; `ring` (focus) = `accent`. `fg` as the inverse fill is the alias pair `inverse` / `inverse-fg` (in dark: a light fill with dark text). The `accent-soft` values are two aliases: `accent-soft` (`#E3E1FB`, avatar fill, selected card borders) and `accent-soft-strong` (`#DCDAF9`, chart bars). `danger` is the solid `#DC2626` (fills and dots, white text 4.8:1), `danger-fg` the `#B42318` text (and `danger-hover`); `danger-subtle-alt` is `#FEF3F2` and `danger-border` `#FBD5D1`. `success-soft` is `#D8EFE3`, `warning-bright` `#F59E0B`, `teal-fg` `#0F766E`. The projection has `projection-bg`, `projection-surface`, `projection-fg` (white), `projection-fg-muted` (`#B9B6E6`) and `projection-ring` (`#A5B4FC`), the same in both themes. Avatar tones are `avatar-<tone>` / `avatar-<tone>-fg` (peach, green, indigo, pink, blue, sand); categories `category-cc`, `category-tp`, `category-exam`.
+**As built (UX0-T01):** `accent` is accent-colored **text and icons** (and the fill in light); `brand` stays the **fill** of primary controls with `brand-fg` (white) on it, because in dark the accent text becomes lighter (`#A5B4FC`) while the fill must stay `#4F46E5` for white text. `brand-subtle` = `accent-subtle`; `ring` (focus) = `accent`. `fg` as the inverse fill is the alias pair `inverse` / `inverse-fg` (in dark: a light fill with dark text). The `accent-soft` values are two aliases: `accent-soft` (`#E3E1FB`, avatar fill, selected card borders) and `accent-soft-strong` (`#DCDAF9`, chart bars). `danger` is the solid `#DC2626` (fills and dots, white text 4.8:1), `danger-fg` the `#B42318` text (and `danger-hover`); `danger-subtle-alt` is `#FEF3F2` and `danger-border` `#FBD5D1`. `success-soft` is `#D8EFE3`, `warning-bright` `#F59E0B`, `teal-fg` `#0F766E`. The projection has `projection-bg`, `projection-surface`, `projection-fg` (white), `projection-fg-muted` (`#B9B6E6`) and `projection-ring` (`#A5B4FC`), the same in both themes. Also added for frequent artboard colors (UX0-T01 review): `warning-banner` / `warning-banner-fg` / `warning-banner-border` (`#FFFBEB` / `#6B3A04` / `#FDE68A`, amber callouts), `cyan-fg` / `cyan-subtle` (`#0E7490` / `#CFFAFE`, info tags), `draft` (`#9CA3AF`, the draft status dot: 2.5:1 on white, decorative because the status is also written) and `danger-faint` (`#FEF6F5`, absent cells). Avatar tones are `avatar-<tone>` / `avatar-<tone>-fg` (peach, green, indigo, pink, blue, sand); categories `category-cc`, `category-tp`, `category-exam`.
 
 | Alias | Hex | Role |
 |---|---|---|
@@ -84,8 +85,13 @@ One token per measured value (UX0-T01), so the kit uses no arbitrary radii (`rou
 |---|---|---|
 | `radius-pill` | 999px | chips, badges, progress bars, toggles |
 | `rounded-full` | 50% | avatars, dots (Tailwind's) |
+| `radius-4xs` | 2px | 3px-wide stripes, 8px bars (33 uses) |
+| `radius-3xs` | 3px | 8–10px squares: legend keys, mini checks (80) |
+| `radius-2xs` | 4px | 24px tags; the bubble's pointed corner (47) |
+| `radius-code` | 5px | inline code, histogram bar tops (46) |
 | `radius-xs` | 6px | chart bars, kbd, small tags |
 | `radius-sm` | 8px | menu items, code character boxes |
+| `radius-tile-sm` | 7px | 24px icon tiles, 28px inline fields (58) |
 | `radius-control-sm` | 9px | small buttons (34px), logo tile |
 | `radius-md` | 10px | header controls (36px), segmented track |
 | `radius-control` | 11px | buttons 40px and inputs 42px |
@@ -94,8 +100,9 @@ One token per measured value (UX0-T01), so the kit uses no arbitrary radii (`rou
 | `radius-xl` | 14px | KPI cards |
 | `radius-2xl` | 16px | section cards (desktop chart cards), all mobile cards |
 | `radius-3xl` | 18px | main desktop panels (lists, tables, dashed create box) |
+| `radius-dialog` | 22px | desktop dialogs (all four dialog artboards) |
 | `radius-sheet` | 24px (top corners: `rounded-t-sheet`) | mobile bottom sheets |
-| `radius-bubble` | 4px 18px 18px 18px / 18px 4px 18px 18px | chat bubbles (other / mine) |
+| (bubble, composed) | 4px 18px 18px 18px / 18px 4px 18px 18px | chat bubbles (other / mine). **No token:** a four-value radius is physical and would not mirror in RTL; compose `rounded-3xl rounded-ss-2xs` (other) and `rounded-3xl rounded-se-2xs` (mine). Histogram bars (`5px 5px 2px 2px`) likewise: `rounded-t-code rounded-b-4xs`. |
 
 ### 1.4 Spacing and sizes
 - Spacing steps used: 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 28 px (gaps 4/6/8/10 dominate). Tailwind's 4px scale covers them (`gap-1.5` = 6px, `gap-2.5` = 10px, `p-3.5` = 14px, `p-4.5` = 18px).
@@ -144,7 +151,7 @@ Measured patterns, by the number of artboards they appear in. "New" = no equival
 | **MobileAppHeader** (new) | sticky white, bottom border, `8px 8px 8px 4px`: back 44, then two lines (12px muted context, 20px SG title ellipsis), trailing icon buttons 44. |
 | **MobileBottomNav** (new) | sticky, 4 columns, `6px 8px 22px`, items min-h48, icon + 11px label, active `accent` 600. |
 | **StickyActionBar** (new, mobile) | sticky bottom white bar, top border, one or two `lg` buttons. |
-| **BottomSheet** (new, mobile dialogs) | scrim, white sheet r24 top, grabber 40×5 `#D6D4CE`, title SG 18 + close 44, `8px 16px 28px`. Desktop counterpart = **Dialog** (r18, max-w ~560–720, header with title SG 18–20 + close, footer actions right, shadow `0 30px 80px rgba(0,0,0,.25)`). |
+| **BottomSheet** (new, mobile dialogs) | scrim, white sheet r24 top, grabber 40×5 `#D6D4CE`, title SG 18 (`title-3`; 17–19 in the artboards) + close 44, `8px 16px 28px`. Desktop counterpart = **Dialog** (r22 `radius-dialog`, max-w ~560–720, header with title SG 20 (`title-dialog`) + close, footer actions right, shadow `0 30px 80px rgba(0,0,0,.25)`). |
 | **Stepper** (new) | − value + (AI counts, participation points): buttons 30–34 round/r9, value SG/Inter 600. |
 | **EmptyState / InfoBanner** | banner: r12–14, tone bg (warning/danger/accent subtle), icon, text 13px, inline action link. |
 | **Kbd** | JBM 11px, white, 1px border, r6, px6. |
