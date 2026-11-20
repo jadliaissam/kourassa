@@ -166,9 +166,9 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 				// grid shows it: "6 → compte 14".
 				if cell.Counts != nil && (cell.Value == nil || *cell.Counts != *cell.Value) {
 					line = append(line, xlsx.Text(strings.TrimSpace(exportNum(cell.Value)+" → "+L.counts+" "+exportNum(cell.Counts))))
-					continue
+				} else {
+					line = append(line, num(cell.Value))
 				}
-				line = append(line, num(cell.Value))
 			}
 			// A cell the category's drop-lowest left out says so, as text
 			// ("12 (non comptée)"): the file agrees with the averages.

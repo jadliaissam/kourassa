@@ -223,9 +223,9 @@ func (s *Service) setConfig(w http.ResponseWriter, r *http.Request, a auth.Actor
 type categoryInput struct {
 	Name   string   `json:"name"`
 	Weight *float64 `json:"weight"`
-	// DropLowest: absent is 0. At most the category's columns less one
+	// DropLowest: absent is 0 on create and keeps the stored value on update. At most the category's columns less one
 	// (checked against the stored columns on save).
-	DropLowest int `json:"drop_lowest"`
+	DropLowest *int `json:"drop_lowest"`
 }
 
 func (in *categoryInput) check() error {
@@ -237,7 +237,7 @@ func (in *categoryInput) check() error {
 	if in.Weight == nil || !ValidWeight(*in.Weight) {
 		return httpx.BadRequest("invalid_weight", "a weight is more than 0 and at most 1000, with two decimals at most")
 	}
-	if in.DropLowest < 0 || in.DropLowest > MaxCategoryColumns {
+	if in.DropLowest != nil && (*in.DropLowest < 0 || *in.DropLowest > MaxCategoryColumns) {
 		return httpx.BadRequest("invalid_drop_lowest", "drop_lowest is a whole number from 0 up to the category's columns less one")
 	}
 	// As stored: two decimals.
@@ -308,11 +308,11 @@ func (s *Service) createCategory(w http.ResponseWriter, r *http.Request, a auth.
 		return err
 	}
 	// A new category has no column yet: only 0 fits.
-	if in.DropLowest != 0 {
+	if in.DropLowest != nil && *in.DropLowest != 0 {
 		return httpx.BadRequest("invalid_drop_lowest", "a new category has no column yet: drop_lowest is 0")
 	}
 	cat := db.NewID()
-	if err := q.CreateGradeCategory(ctx, dbq.CreateGradeCategoryParams{ID: cat, OrgID: c.OrgID, ClassID: c.ID, Name: in.Name, Weight: *in.Weight, Position: n, DropLowest: int32(in.DropLowest)}); err != nil {
+	if err := q.CreateGradeCategory(ctx, dbq.CreateGradeCategoryParams{ID: cat, OrgID: c.OrgID, ClassID: c.ID, Name: in.Name, Weight: *in.Weight, Position: n, DropLowest: 0}); err != nil {
 		return err
 	}
 	if err := audit.Org(ctx, q, a, c.OrgID, "class.grade_category_created", "class", c.ID, map[string]any{"category": cat, "weight": *in.Weight}); err != nil {
@@ -344,7 +344,8 @@ func (s *Service) updateCategory(w http.ResponseWriter, r *http.Request, a auth.
 	if err != nil {
 		return err
 	}
-	if _, err := q.GetGradeCategoryForUpdate(ctx, dbq.GetGradeCategoryForUpdateParams{ID: cid, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+	cur, err := q.GetGradeCategoryForUpdate(ctx, dbq.GetGradeCategoryForUpdateParams{ID: cid, ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return httpx.NotFound("not_found")
 		}
@@ -353,15 +354,23 @@ func (s *Service) updateCategory(w http.ResponseWriter, r *http.Request, a auth.
 	if err := nameFree(r, q, c, in.Name, cid); err != nil {
 		return err
 	}
-	if err := dropFits(r, q, c, cid, in.DropLowest); err != nil {
-		return err
+	// Absent keeps the stored value; the bound is checked only on a change,
+	// so a stale value never blocks a rename or a reweigh.
+	drop := int(cur.DropLowest)
+	if in.DropLowest != nil {
+		drop = *in.DropLowest
 	}
-	n, err := q.UpdateGradeCategory(ctx, dbq.UpdateGradeCategoryParams{ID: cid, ClassID: c.ID, OrgID: c.OrgID, Name: in.Name, Weight: *in.Weight, DropLowest: int32(in.DropLowest)})
+	if drop != int(cur.DropLowest) {
+		if err := dropFits(r, q, c, cid, drop); err != nil {
+			return err
+		}
+	}
+	n, err := q.UpdateGradeCategory(ctx, dbq.UpdateGradeCategoryParams{ID: cid, ClassID: c.ID, OrgID: c.OrgID, Name: in.Name, Weight: *in.Weight, DropLowest: int32(drop)})
 	if err != nil {
 		return err
 	}
 	if n > 0 {
-		if err := audit.Org(ctx, q, a, c.OrgID, "class.grade_category_updated", "class", c.ID, map[string]any{"category": cid, "weight": *in.Weight, "drop_lowest": in.DropLowest}); err != nil {
+		if err := audit.Org(ctx, q, a, c.OrgID, "class.grade_category_updated", "class", c.ID, map[string]any{"category": cid, "weight": *in.Weight, "drop_lowest": drop}); err != nil {
 			return err
 		}
 	}

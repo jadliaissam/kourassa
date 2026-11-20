@@ -1,6 +1,7 @@
 package grading_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -201,6 +202,22 @@ func TestCategoryDropLowestAPI(t *testing.T) {
 	f.do("PUT", cats+"/"+cat, `{"name":"CC","weight":1,"drop_lowest":1}`, w.ProfA)
 	if n := f.audits(t, "class.grade_category_updated"); n != 1 {
 		t.Errorf("%d update audits, want 1", n)
+	}
+	// Absent keeps the stored value; a stale one (the columns went since)
+	// never blocks a rename or a reweigh, only a change of the value is checked.
+	rec = f.do("PUT", cats+"/"+cat, `{"name":"CC","weight":2}`, w.ProfA)
+	if rec.Code != http.StatusOK || view(t, rec).Categories[0].DropLowest != 1 {
+		t.Fatalf("absent drop_lowest: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := f.owner.Exec(context.Background(), `DELETE FROM assessments WHERE category_id = $1`, cat); err != nil {
+		t.Fatal(err)
+	}
+	rec = f.do("PUT", cats+"/"+cat, `{"name":"CC2","weight":2,"drop_lowest":1}`, w.ProfA)
+	if rec.Code != http.StatusOK || view(t, rec).Categories[0].DropLowest != 1 || view(t, rec).Categories[0].Name != "CC2" {
+		t.Fatalf("stale unchanged value: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("PUT", cats+"/"+cat, `{"name":"CC2","weight":2,"drop_lowest":2}`, w.ProfA); rec.Code != http.StatusBadRequest {
+		t.Errorf("a changed value is checked: %d", rec.Code)
 	}
 	// The book carries it.
 	rec = f.do("GET", root+"/gradebook", "", w.ProfA)

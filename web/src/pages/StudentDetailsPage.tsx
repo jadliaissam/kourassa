@@ -359,6 +359,12 @@ function MemberGradesBody({ g }: { g: MemberGrades }) {
                         {t('gradebook.activeOverride', { reason: c.cell.reason ?? '' })}
                       </span>
                     )}
+                    {c.cell.dropped && (
+                      <span data-testid={`${id}-dropped`} title={t('gradebook.droppedNote')} className="inline-flex items-center gap-1 text-xs text-fg-muted">
+                        <Icon testId={`${id}-dropped-icon`} name="eyeOff" className="size-3.5" />
+                        {t('gradebook.dropped')}
+                      </span>
+                    )}
                     {c.cell.counts !== undefined && (
                       <span data-testid={`${id}-counts`} className="block text-xs text-fg-muted">
                         {t('myGrades.counts', { grade: num(c.cell.counts), max: scale })}
@@ -370,7 +376,7 @@ function MemberGradesBody({ g }: { g: MemberGrades }) {
                       <bdi
                         data-testid={`${id}-value`}
                         dir="ltr"
-                        className={cn('font-semibold tabular-nums', counted !== null && counted < g.rules.pass_mark && 'text-danger-fg')}
+                        className={cn('font-semibold tabular-nums', counted !== null && counted < g.rules.pass_mark && 'text-danger-fg', c.cell.dropped && 'text-fg-muted line-through')}
                       >
                         {t('myGrades.grade', { grade: num(c.cell.value), max: scale })}
                       </bdi>
