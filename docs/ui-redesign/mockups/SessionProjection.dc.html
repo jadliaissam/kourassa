@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Séance — projection plein écran</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@500;600;700&amp;family=JetBrains+Mono:wght@500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#0E0D24}
+a{color:#C7D2FE;text-decoration:none}
+button{font-family:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="position: relative; width: 1440px; height: 900px; overflow: hidden; display: flex; flex-direction: column; background: #0E0D24; color: #FFFFFF; font-family: Inter, system-ui, sans-serif">
+  <header style="display: flex; align-items: center; gap: 16px; padding: 28px 48px 0">
+    <div style="flex: 1"><div style="font-family: 'Space Grotesk', sans-serif; font-size: 34px; font-weight: 600; letter-spacing: -0.02em">L3 Informatique — Algorithmique</div><div style="margin-top: 2px; font-size: 18px; color: #B9B6E6">Toute la classe · Salle RC3 · 15:49 – 17:49</div></div>
+    <a href="Session.dc.html" style="display: inline-flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; border-radius: 11px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); color: #E4E2FA; font-size: 14px"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"></path></svg>Quitter <span style="font-family: 'JetBrains Mono', monospace; font-size: 11px; padding: 2px 6px; border-radius: 5px; background: rgba(255,255,255,0.1)">Échap</span></a>
+  </header>
+  <div style="flex: 1; display: flex; align-items: center; gap: 64px; padding: 0 48px">
+    <div style="flex: 0 0 auto; display: flex; flex-direction: column; align-items: center">
+      <div style="font-size: 24px; font-weight: 600">Scannez pour signaler votre présence</div>
+      <div style="position: relative; margin-top: 20px; padding: 26px; border-radius: 28px; background: #FFFFFF"><img src="/_blob/80a80ced8ee21fa4e4f107086dff4b95" width="440" height="440" alt="QR code de présence" style="display: block; width: 440px; height: 440px; image-rendering: pixelated"><span style="position: absolute; right: -26px; top: -26px; padding: 4px; border-radius: 50%; background: #0E0D24"><span style="position: relative; width: 56px; height: 56px; display: inline-flex; align-items: center; justify-content: center"><svg width="56" height="56" viewBox="0 0 44 44" aria-hidden="true" style="position: absolute; inset: 0; transform: rotate(-90deg)"><circle cx="22" cy="22" r="18" fill="none" stroke="rgba(255,255,255,0.15)" stroke-width="4"></circle><circle cx="22" cy="22" r="18" fill="none" stroke="#A5B4FC" stroke-width="4" stroke-linecap="round" stroke-dasharray="113.1" stroke-dashoffset="33.9"></circle></svg><span style="font-size: 12px; font-weight: 700; color: #FFFFFF">14s</span></span></span></div>
+      <div style="margin-top: 22px; font-size: 18px; color: #B9B6E6">ou saisissez le code sur kourassa.app</div>
+      <div aria-label="Code Q R H B F 3" style="display: flex; gap: 10px; margin-top: 12px; font-family: 'JetBrains Mono', monospace; font-size: 52px; font-weight: 700; color: #C7D2FE"><span style="width: 66px; height: 82px; border-radius: 10px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); display: flex; align-items: center; justify-content: center">Q</span><span style="width: 66px; height: 82px; border-radius: 10px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); display: flex; align-items: center; justify-content: center">R</span><span style="width: 66px; height: 82px; border-radius: 10px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); display: flex; align-items: center; justify-content: center">H</span><span style="width: 66px; height: 82px; border-radius: 10px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); display: flex; align-items: center; justify-content: center">B</span><span style="width: 66px; height: 82px; border-radius: 10px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); display: flex; align-items: center; justify-content: center">F</span><span style="width: 66px; height: 82px; border-radius: 10px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16); display: flex; align-items: center; justify-content: center">3</span></div>
+    </div>
+    <div style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 22px">
+      <div style="display: flex; gap: 16px">
+        <div style="flex: 1; padding: 22px; border-radius: 22px; background: rgba(74,222,128,0.12)"><div style="font-family: 'Space Grotesk', sans-serif; font-size: 72px; font-weight: 600; line-height: 1; color: #4ADE80">23</div><div style="margin-top: 6px; font-size: 18px; color: #BBF7D0">Présents</div></div>
+        <div style="flex: 1; padding: 22px; border-radius: 22px; background: rgba(251,191,36,0.12)"><div style="font-family: 'Space Grotesk', sans-serif; font-size: 72px; font-weight: 600; line-height: 1; color: #FBBF24">2</div><div style="margin-top: 6px; font-size: 18px; color: #FDE68A">En retard</div></div>
+      </div>
+      <div style="display: flex; align-items: center; gap: 16px; padding: 18px 22px; border-radius: 18px; background: rgba(255,255,255,0.06)"><span style="color: #FDE68A; display: flex"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg></span><span style="flex: 1; font-size: 20px">Retard dans</span><span style="font-family: 'JetBrains Mono', monospace; font-size: 44px; font-weight: 700">7:44</span></div>
+      <div>
+        <div style="display: flex; align-items: center; gap: 10px; font-size: 14px; font-weight: 600; letter-spacing: 0.1em; color: #B9B6E6"><span style="position: relative; width: 10px; height: 10px; border-radius: 50%; background: #16A34A; box-shadow: 0 0 0 4px rgba(22,163,74,0.18)"></span>DERNIERS ARRIVÉS</div>
+        <div style="display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px"><span style="display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px 0 6px; border-radius: 999px; background: rgba(255,255,255,0.14); font-size: 15px"><span style="flex: 0 0 auto; width: 28px; height: 28px; border-radius: 50%; background: #FCE1EC; color: #9D174D; font-size: 10px; font-weight: 600; display: flex; align-items: center; justify-content: center">AB</span>Asmae Benali</span><span style="display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px 0 6px; border-radius: 999px; background: rgba(255,255,255,0.14); font-size: 15px"><span style="flex: 0 0 auto; width: 28px; height: 28px; border-radius: 50%; background: #DDEBF7; color: #1E4E79; font-size: 10px; font-weight: 600; display: flex; align-items: center; justify-content: center">GA</span>Ghita Ait Ahmed</span><span style="display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px 0 6px; border-radius: 999px; background: rgba(255,255,255,0.07); font-size: 15px"><span style="flex: 0 0 auto; width: 28px; height: 28px; border-radius: 50%; background: #EDE9DF; color: #5B4A1E; font-size: 10px; font-weight: 600; display: flex; align-items: center; justify-content: center">CT</span>Chaimae Tazi</span><span style="display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px 0 6px; border-radius: 999px; background: rgba(255,255,255,0.07); font-size: 15px"><span style="flex: 0 0 auto; width: 28px; height: 28px; border-radius: 50%; background: #FDE7D3; color: #8A4B05; font-size: 10px; font-weight: 600; display: flex; align-items: center; justify-content: center">HE</span>Hajar El Fassi</span><span style="display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px 0 6px; border-radius: 999px; background: rgba(255,255,255,0.07); font-size: 15px"><span style="flex: 0 0 auto; width: 28px; height: 28px; border-radius: 50%; background: #D8EFE3; color: #0F5B3B; font-size: 10px; font-weight: 600; display: flex; align-items: center; justify-content: center">AZ</span>Anas Zniber</span><span style="display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 14px 0 6px; border-radius: 999px; background: rgba(255,255,255,0.07); font-size: 15px"><span style="flex: 0 0 auto; width: 28px; height: 28px; border-radius: 50%; background: #E3E1FB; color: #3730A3; font-size: 10px; font-weight: 600; display: flex; align-items: center; justify-content: center">BB</span>Bilal Berrada</span></div>
+      </div>
+    </div>
+  </div>
+  <footer style="display: flex; align-items: center; justify-content: space-between; padding: 0 48px 24px; font-size: 13px; color: #8E8AC4"><span>Le QR change toutes les 20 s : une photo partagée ne fonctionne pas.</span><span>Télécommande : ouvrez cette séance sur votre téléphone</span></footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return {};
+  }
+}
+</script>
+</body>
+</html>

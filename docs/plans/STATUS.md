@@ -274,14 +274,29 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M10-T03b | Cloze: the screens (form, inline answers, reviews) + e2e | done 2026-11-20 (local, rule 11; implementer Sonnet, reviewer Opus: nothing blocking; should-fix applied: only a private-use character is a blank marker, also in the word bag; alt/title markers read as written). Web 1293 tests; e2e cloze, matching-ordering, quiz-take, quiz-pools green on main. Decisions: typed fields fixed width (no lengths sent, no key hint); a marker in code or a link answered below the text; per-blank review marks computed in the browser with the ported Normalize (points stay the server's) |
 | M10-T04 | Course / bank sharing with named professors (read/copy/edit) | split into T04a, T04b, T04c (M10.md) |
 | M10-T04a | Sharing: server (`course_collaborators`, collaborator RLS, routes, lookup within shared orgs, audit) | done 2026-11-20 (local, rule 11; implementer Opus, reviewer Opus: nothing blocking; should-fix applied: files policy through a definer (no scan of course_files), an editor cannot delete content that classes release or use as a prerequisite (409 `used_by_classes`), no rubric for non-owners, IDOR and refusal tests; migrations 00109, 00110). Backend tests green. Decisions: title/description/language owner-only at the API only; uploads owner-only; `copy` = `read` until T04b; lookup is a POST; for T04c: warn editors about deleting released content, owner-only routes give 403 |
-| M10-T04b | Sharing: copying from a shared course | doing (migration 00111 reserved) |
-| M10-T04c | Sharing: the screens | todo |
+| M10-T04b | Sharing: copying from a shared course | done 2026-11-20 (local, rule 11; implementer Opus, reviewer Opus: nothing blocking; should-fix applied: a copied text naming a source-course file outside the copy's mapping (the source edited mid-copy) refused 409, tests for file_gone under the object lock, the mapping check, the delete job keeping an object a copier names, reverse reuse, impersonation; down-migration note; migration 00111). Backend `go test ./...` green. Decisions: the copier gets their own files rows over the owner's objects (no bytes copied; an object goes with its last row); a pre-existing broken image reference is copied as it is. For T04c: map `file_gone`, `403 forbidden`, `404 not_found` (was 400 for another professor's course) in the copy dialogs; a copier sees no "Copiée de" course when the origin is the owner's unshared course |
+| M10-T04c | Sharing: the screens | todo (next) |
 | M10-T05 | Drop-lowest per category (off by default) | done 2026-11-20 (local, rule 11; implementer Sonnet, reviewer Opus: one blocking fixed (export marks a dropped exam with a rattrapage), should-fix applied: bound checked only when the value changes, absent `drop_lowest` keeps the stored one, the professor's student page marks the cell; migration 00107). Web 1298 tests, backend green. Decisions: the student's dropped mark shows once the category is complete; no e2e (the gradebook e2e needs the mail catcher) |
 | M10-T06 | Progress-prerequisite release | split into T06a, T06b (rule 2) |
 | M10-T06a | Prerequisite release: server (`after_item` mode, `app_section_visible` per student, unlock event, hidden-prerequisite refusal) | done 2026-11-20 (local, rule 11; implementer Opus, reviewer Opus: nothing blocking, no leak found; should-fix applied: user-topic events carry the class id, refetch contract in the spec; migration 00108). Backend `go test ./...` green. Decisions: no chains (the prerequisite's section must be released to the whole class); hiding a held section refused; deleting the prerequisite hides the dependent. For T06b: refetch the outline on class and user-topic events, the type knows `after_item`, delete confirmation names the sections that would close, a lock hint `unlocks` only (no hidden title) unless the owner decides otherwise |
 | M10-T06b | Prerequisite release: the screens (release settings, the reader's hint) | done 2026-11-20 (local, rule 11; implementer Sonnet, reviewer Opus: nothing blocking; should-fix applied: parent-hidden badge first, picker loading/error/retry, the date state, the picker stays open after a refusal, candidate-filter tests, neutral delete wording). Web 1308 tests. Not done: no e2e (two live students); the delete confirmation does not name the dependent sections (needs a small dependents read, candidate for a later task); students see only an `unlocks` hint, no lock line (spec) |
 | M10-T07 | Admin merge of duplicate student accounts | todo (split T07a, T07b) |
 | M10-T08 ★ | Release `v1.7` (T08a data rights, T08b journey + note) | todo |
+
+## UX — The mockup redesign (plan `docs/plans/UX.md`, written 2026-11-20 at the owner's request)
+Reference: Design canvas https://claude.ai/artifact/ACzJ3BvbpJFcnBMkNqzC6U, snapshot in `docs/ui-redesign/mockups/` (70 artboards), spec `docs/ui-redesign/design-spec.md`, gaps `docs/ui-redesign/screen-map.md`. Owner 2026-11-20: starts **after all of M10** (T04b–T08); the rail holds Classes, Calendrier, Cours, Grilles (D3, D16).
+| ID | Task | Status |
+|---|---|---|
+| UX0-T01 | Tokens and fonts (Inter, Space Grotesk, JetBrains Mono; palette; dark derived) | todo |
+| UX0-T02 | Visual comparison harness (`render.mjs`, `make ux-compare`) | todo |
+| UX0-T03 | Demo seed matching the mockups (`make seed-ux`) | todo |
+| UX0-T04 | Kit primitives restyled (+ icons) | todo |
+| UX0-T05 | Kit additions (Switch, SegmentedControl, FilterChip, StatCard, ProgressBar, ListRow, SelectionBar…) | todo |
+| UX0-T06 | Overlays, phone patterns, page layout | todo |
+| UX0-T07 | DataTable restyle + hand-rolled charts | todo |
+| UX0-T08 | Formatting utilities (fr/ar, org zone) | todo |
+| UX1–UX13 | Shell, class home, discussion, students, presence, course/supports, bank/AI, quizzes, assignments, labs, gradebook, calendar/classes/rubrics/account, screens without artboards + release | todo (≈65 tasks listed in `UX.md`) |
+
 ## M4–M13 (post-pilot)
 M10 planned (`docs/plans/M10.md`, above); M11–M13 not started (M4, M5, M7, M8, M9, M10 above). Coarse task lists in ROADMAP.md section 4b; each milestone gets `M<n>.md` before it starts.
 

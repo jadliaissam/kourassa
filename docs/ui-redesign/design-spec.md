@@ -1,0 +1,250 @@
+# Kourassa UI redesign — design spec (from the mockups)
+
+**Source of truth:** the Design canvas "Kourassa — Accueil de classe" (https://claude.ai/artifact/ACzJ3BvbpJFcnBMkNqzC6U), snapshot of 2026-11-20 in `docs/ui-redesign/mockups/` (70 artboards `*.dc.html` + `canvas.json`). Every value below was measured from those files (`grep` tallies over all 70 artboards); when this spec and an artboard disagree, **the artboard wins** and this file is corrected. Plan and tasks: `docs/plans/UX.md`. Screen-by-screen gaps: `docs/ui-redesign/screen-map.md`.
+
+**Reading an artboard:** each `.dc.html` is plain HTML with inline styles; the only template value is `{{accent}}` = `#4F46E5`. `docs/ui-redesign/render.mjs` (UX0-T02) renders any artboard locally at its `$preview` size for side-by-side screenshots. Desktop artboards are 1440 wide (`expand: fill`, i.e. fluid pages), mobile ones 390 wide.
+
+## 1. Foundations
+
+### 1.1 Type
+| Family | Use | Weights |
+|---|---|---|
+| **Inter** | everything by default (body, controls, tables) | 400, 500, 600, 700 |
+| **Space Grotesk** | page titles (h1), sheet/dialog titles, KPI numbers, big figures, the brand wordmark, avatar initials in large avatars | 500, 600, 700 |
+| **JetBrains Mono** | join/check-in codes, `⌘K` hint, code, file extensions, fixed-width figures | 500, 700 |
+| Cairo (existing) | Arabic script, unchanged (mockups are French only) | as today |
+
+Self-hosted woff2 subsets (no Google Fonts request: privacy and CSP), metric-matched fallbacks as today. Root: `font-size 14px; line-height 1.45; color fg; background canvas`.
+
+Type scale (tallies: 13px ×1689, 12px ×1153, 11px ×782, 14px ×770, 10px ×396, 15px ×172, 16px ×129, 20/22/28/30px headings):
+| Token | Size / line | Weight | Family | Use |
+|---|---|---|---|---|
+| `display` | 32px / 1 | 600, −0.02em | SG | KPI value (desktop) |
+| `title-1` | 28px / 1.2 | 600, −0.02em | SG | desktop page h1 |
+| `title-1-m` | 22px / 1.2 | 600 | SG | KPI value mobile, account title |
+| `title-2` | 20px / 1.2 | 600 | SG | mobile page h1 (app header) |
+| `title-3` | 18px | 600 | SG | sheet / dialog title |
+| `heading` | 15px | 600 | Inter | card/section h2, list item title |
+| `body` | 14px / 1.45 | 400–500 | Inter | default text, buttons, tabs |
+| `body-sm` | 13px | 400–500 | Inter | secondary text, chips, table cells, links in cards |
+| `caption` | 12px | 400–600 | Inter | meta lines, field labels (600), dates |
+| `micro` | 11px | 500–600 | Inter | badges, chart labels, hints |
+| `overline` | 10–11px uppercase | 600–700, +0.04…0.08em | Inter | group labels ("MESSAGES PRIVÉS", "TYPES"), date chips ("JEU 20 NOV") |
+
+Numbers use `font-variant-numeric: tabular-nums` in tables, KPIs and timers. French formatting: decimal comma (`14,6`), thin space before `%` (`87 %`), `/20` suffix in `fg-muted` at 18px next to a 32px value.
+
+### 1.2 Colors (light; see §1.6 for dark)
+Exact hexes and their OKLCH conversions are in §4. Semantic names (the alias layer in `web/src/index.css`, kept as today's names where the role is the same):
+
+| Alias | Hex | Role |
+|---|---|---|
+| `canvas` | `#F6F6F3` | page background |
+| `surface` | `#FFFFFF` | cards, header, sheets, inputs |
+| `surface-muted` | `#F3F2EE` | search field fill, icon tiles, progress track (alt) |
+| `surface-subtle` | `#FAFAF8` / `#FBFAF7` | table header rows, hovered rows, inset panels |
+| `border` | `#E7E6E1` | card and control borders, header bottom |
+| `divider` | `#F0EFEB` | row separators inside cards, progress tracks |
+| `border-strong` | `#D6D4CE` | dashed "create" boxes, switch off, sheet grabber |
+| `border-input-strong` | `#C9C7C0` | radio/checkbox outlines, disabled/placeholder glyphs |
+| `fg` | `#15151A` | primary text; also the **inverse fill** (dark primary buttons, selected chips, selection bar) |
+| `fg-secondary` | `#3F3E46` | long secondary text |
+| `fg-muted` | `#5F5E66` | meta text, inactive tabs, icons |
+| `accent` | `#4F46E5` | primary buttons, active tab underline, active nav, links in UI, toggles on, avatar of the user |
+| `accent-hover` / `link` | `#4338CA` | link color; primary hover |
+| `link-hover` | `#312E81` | link hover |
+| `accent-fg-strong` | `#3730A3` | text on `accent-subtle` |
+| `accent-subtle` | `#EEEDFF` | selected rows, info pills, "Prolongé" badge |
+| `accent-soft` | `#E3E1FB`, `#DCDAF9`, `#E0DDFB`, `#E4E2FA` | chart bars, avatar fill, selected card borders |
+| `accent-bright` | `#6366F1`, `#A5B4FC` | progress (in progress), projection ring |
+| `success` | `#16A34A` | solid dots, "rendu" progress, live dot |
+| `success-fg` / `success-subtle` | `#0F5B3B` / `#E6F4EC` (`#D8EFE3`, `#F0FDF4`) | "Ouvert", "Présent", "Activé", "Validé" pills |
+| `warning` | `#D97706` (`#F59E0B`) | solid dots ("3 demandes"), late |
+| `warning-fg` / `warning-subtle` | `#8A4B05` / `#FDF0DC` | "Date passée", "En retard", "Retard · à noter" |
+| `todo-fg` / `todo-subtle` | `#7C2D12` / `#FDE7D3` | "11 à noter" (to-grade) pills |
+| `danger` | `#B42318` (text), `#DC2626` (solid dot/bar) | below-threshold values, destructive text buttons, unread dot |
+| `danger-subtle` | `#FDE8E8`, `#FEF3F2`, `#FEF6F5`; border `#FBD5D1` | "Non rendu", "Absent", sensitive zone, alert banners |
+| `orange` | `#C2410C` | accent option / warning icons |
+| `teal` | `#0D9488`, `#0F766E` | the "TP" category stripe, accent option |
+| `projection-bg` | `#0E0D24` (+ `#17153B`) | full-screen projection mode |
+
+**Avatar palette** (initials avatars; bg / text), cycled by a stable hash of the member id: peach `#FDE7D3/#8A4B05`, green `#D8EFE3/#0F5B3B`, indigo `#E3E1FB/#3730A3`, pink `#FCE1EC/#9D174D`, blue `#DDEBF7/#1E4E79`, sand `#EDE9DF/#5B4A1E`. The signed-in user's avatar is `accent` with white text.
+
+**Category stripes** (gradebook column groups, calendar events): `inset 3px 0 0 <color>` with `accent` (CC), `teal #0D9488` (TP), `fg #15151A` (exam).
+
+### 1.3 Radii (tallies: 999px ×779, 50% ×533, 9px ×435, 12px ×285, 8px/10px ×278, 6px ×177, 11px ×167, 18px ×146, 14px ×107, 16px ×98)
+| Token | Value | Use |
+|---|---|---|
+| `radius-pill` | 999px | chips, badges, progress bars, toggles |
+| `radius-full` | 50% | avatars, dots |
+| `radius-xs` | 6px | chart bars, kbd, small tags |
+| `radius-sm` | 8–9px | small buttons (34px), menu items, logo tile (9px) |
+| `radius-md` | 10–11px | header controls (10), buttons 40px and inputs 42px (11) |
+| `radius-lg` | 12–13px | icon buttons 44px (12), mobile primary 48px (13), selection bar |
+| `radius-xl` | 14px | KPI cards |
+| `radius-2xl` | 16px | section cards (desktop chart cards), all mobile cards |
+| `radius-3xl` | 18px | main desktop panels (lists, tables, dashed create box) |
+| `radius-sheet` | 24px 24px 0 0 | mobile bottom sheets |
+| `radius-bubble` | 4px 18px 18px 18px / 18px 4px 18px 18px | chat bubbles (other / mine) |
+
+### 1.4 Spacing and sizes
+- Spacing steps used: 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 28 px (gaps 4/6/8/10 dominate). Tailwind's 4px scale covers them (`gap-1.5` = 6px, `gap-2.5` = 10px, `p-3.5` = 14px, `p-4.5` = 18px).
+- Control heights: 22 (badge), 24 (switch), 28, 30 (avatar in lists), 32 (logo), 34 (chip, small button, header avatar), 36 (header controls), 40 (button), 42 (input), 44 (tab, icon button, touch target), 48 (mobile primary / bottom nav item), 56–60 (mobile list rows).
+- Page: header `padding 12px 24px`; main `padding 20px 28px 40px` (desktop with rail) or `16px 28px 40px`; content `max-width 1400px; margin 0 auto`. Rail 64px wide, `padding 20px 0`, items 44×44 radius 12, active item = white tile with `border` and `accent` icon.
+- Mobile: page side padding 16px; card padding `14px 16px`; stacked gap 12px; sticky bottom bar `padding 10px 16px 22px`, white with top border.
+
+### 1.5 Elevation and lines
+The look is **flat**: borders, not shadows. Shadows only for: dialogs/sheets `0 30px 80px rgba(0,0,0,.25)`; the primary floating action `0 8px 24px rgba(79,70,229,.35)`; tiny lifts `0 1px 2px rgba(0,0,0,.06–.08)` (switch knob, segmented selected); focus/live rings `0 0 0 4px rgba(22,163,74,.18)` (live dot). Lines: `1px solid border` for cards/controls, `1px solid divider` between rows, `1px dashed border` chart baselines, `1.5px dashed border-strong` for create boxes. Scrim `rgba(21,21,26,.45)`.
+
+### 1.6 Dark theme, RTL, motion
+- **Dark** (the mockups are light only; the theme toggle is in Main's header): derived in UX0-T01 by mapping each alias to a dark counterpart of the same hue family (canvas ≈ oklch(0.17 0.006 285), surface ≈ 0.20, borders as white alpha 0.08/0.14, fg ≈ 0.97, accent text lighter `#A5B4FC`-like), contrast ≥ 4.5:1 for text checked by a test.
+- **RTL:** logical properties only (existing lint); chevrons and slide directions mirror; the bubble radii swap.
+- **Motion:** unchanged rules of ROADMAP §2.7 (Tailwind-only, reduced-motion), restyled: no glow shadows; press scale 0.98; 150–200 ms.
+
+## 2. Components (kit `web/src/ui/`, every part with `data-testid`)
+Measured patterns, by the number of artboards they appear in. "New" = no equivalent today.
+
+| Component | Spec (from the artboards) |
+|---|---|
+| **Button** | `primary`: h40, px14, radius 11, bg `accent`, white, 600 14px, icon 16 gap 8. `dark`: same on `fg` ("Créer", "Lancer l’appel"). `secondary`: white, 1px `border`, `fg`, 500. `ghost`: transparent, `fg`. `danger-text`: transparent, `#B42318`, 600. `danger-outline`: white, border `#FBD5D1`, text `#B42318`. Sizes: `sm` h34 px12 radius 9 13px; `md` h40; `lg` (mobile) h48 radius 13 full-width. On `fg` surfaces (selection bar): bg `rgba(255,255,255,.1)`, white. |
+| **IconButton** | 36×36 r10 (header), 44×44 r12 (mobile header, rail), 30–34 in rows; transparent, `fg`; `aria-label` required. |
+| **Input / Field** | h42, px12, r11, 1px `border`, label above: 12px 600 `fg-muted` mb6. Inline-number field (points): small width, unit suffix "pt". Date field shows `jj/mm/aaaa, --:--` with calendar icon. Char counter "0 / 2000" 11–12px muted. |
+| **SearchField** | h36 r10 filled `surface-muted`, no border, 16px icon, placeholder 13px; variant bordered h40 inside panels; header variant with `⌘K` kbd (JBM 11px, white, 1px border, r6, px6). Clear button in search mode. |
+| **Select / Menu button** | chip-style "Groupe : tous ▾", "Novembre ▾" (h34 pill) or field-style (h42) opening a Menu. |
+| **Textarea** | r11 border, 14px, min rows by context; markdown toolbar variant (icon buttons Gras, Liste, Lien, Code, Formule, Image). |
+| **Checkbox / Radio** | 18px, border `#C9C7C0` 2px, checked `accent`. **RadioCard** / **OptionRow**: label with title (14 600) + description (12 muted), border r12, selected = `accent` 1.5–2px inset ring + `accent-subtle` bg (moderation decision, correction mode, type picker). |
+| **Switch** (new) | 40×24, padding 2, r999; off `#D6D4CE`, on `accent`; knob 20 white; `aria-pressed`. Row pattern: title 14 600 + description 12 muted, min-h 56, divider top. |
+| **SegmentedControl** (new) | pill group: "Séances · Grille · Statistiques", "Mois · Semaine · Agenda", "Prêtes seulement · Toutes", "Ordinateur · Téléphone". Track `surface-muted` r10, selected white + tiny shadow, 13px 500/600. |
+| **FilterChip** (new) | h34 px12 r999 13px 500, `aria-pressed`; off: white + 1px `border` + `fg`; on: bg/border `fg`, white; count inline with opacity .7 ("Tous 38"). Horizontal scroll row on mobile (no wrap). |
+| **Badge / StatusPill** | h22 px8 r999 11px 600, optional 6px dot, tones: success, warning (late), todo (to grade), danger, accent, neutral (`surface-muted`/`fg-muted`), dark. |
+| **Avatar** | 30 (rows), 34 (header), 72 (account), round, initials 10–13px 600 (SG in big ones), palette §1.2; stack variant with "+8". |
+| **Tabs** (restyle) | underline tabs h44 px14, 14px; active `fg` 600 + 2px `accent` bottom; inactive `fg-muted` 500; optional count; container bottom border; horizontal scroll; last tab pushed to the end ("Réglages"). Mobile: same inside white bar. |
+| **Card / Panel** | white, 1px `border`; r18 desktop panel (p16–18), r16 section (p18), r14 KPI (p16); mobile r16 p`14px 16px`. Header row: h2 15/600 + right link 13/500. Dashed variant for create. |
+| **StatCard** (new) | label 13 500 muted; value SG 32/600 −0.02em lh1 (mobile 22) with unit 18 muted; footnote 12 muted or a colored link with a 6px dot. Grid `repeat(auto-fit,minmax(170px,1fr))` gap 12; mobile 2 columns gap 10. |
+| **ListRow** | flex row, gap 10–20, py16 px18 (desktop panels) / min-h 56–60 (mobile), `divider` top border, hover `surface-subtle`, trailing chevron 18 `fg-muted`. Variants: entity row (avatar + name + meta + value), item row (title 15/600 + badges + meta line 12 with icons). |
+| **DataTable** (restyle) | header row 12px 600 muted on `surface-subtle`, sortable ("Nom ↑"), cell 13px, rows divider, selection checkboxes, row actions menu, sticky first column (gradebook), pagination footer "1–10 sur 36 ‹ ›" / "12 sur 38 · Afficher tout". |
+| **SelectionBar** (new) | inside the table card: margin 8, r12, bg `fg`, white, "2 sélectionnés" 13/600 + action buttons (on-dark style) + clear icon. |
+| **ProgressBar** (new) | h6 r999 track `divider`; stacked variant (green done + accent in progress); w80 inline or full width; mobile h6. |
+| **Charts** (new, hand-rolled SVG/HTML) | `BarChart` (attendance per session: bars r6 `#DCDAF9`, last/current `accent`, values 11px above, labels S1…S8, dashed baseline, h150); `Histogram` (notes per 2-point bin, below-10 bins `danger`); `HBarList` (success per question, hardest in red); `RingTimer` (QR renewal, 44/56 px); `Sparkline`-free. |
+| **PageHeader** (restyle) | breadcrumb 13px muted with `/`; h1 SG 28/600 −0.02em; subtitle line `fg-muted` with `·` separators; actions right (wrap). |
+| **AppHeader (desktop)** | white bar, bottom border, `12px 24px`: logo tile 32 r9 `fg` "K" (SG 700 16) + "Kourassa" SG 600 16; org switcher button h36 r10 bordered; search (flex 1, max 420); end: language (text button), theme, bell (red 8px dot with white 2px ring), avatar 34 `accent`. |
+| **NavRail** (new; replaces the sidebar) | 64px column; icons 44×44 r12; active white tile + border + accent icon; tooltips; order: Classes, Calendrier, Statistiques, Carnet de notes (+ Cours, Grilles: UX decision D3). |
+| **MobileAppHeader** (new) | sticky white, bottom border, `8px 8px 8px 4px`: back 44, then two lines (12px muted context, 20px SG title ellipsis), trailing icon buttons 44. |
+| **MobileBottomNav** (new) | sticky, 4 columns, `6px 8px 22px`, items min-h48, icon + 11px label, active `accent` 600. |
+| **StickyActionBar** (new, mobile) | sticky bottom white bar, top border, one or two `lg` buttons. |
+| **BottomSheet** (new, mobile dialogs) | scrim, white sheet r24 top, grabber 40×5 `#D6D4CE`, title SG 18 + close 44, `8px 16px 28px`. Desktop counterpart = **Dialog** (r18, max-w ~560–720, header with title SG 18–20 + close, footer actions right, shadow `0 30px 80px rgba(0,0,0,.25)`). |
+| **Stepper** (new) | − value + (AI counts, participation points): buttons 30–34 round/r9, value SG/Inter 600. |
+| **EmptyState / InfoBanner** | banner: r12–14, tone bg (warning/danger/accent subtle), icon, text 13px, inline action link. |
+| **Kbd** | JBM 11px, white, 1px border, r6, px6. |
+| **CodeChars** | join/check-in code split per character: JBM 700, boxes r8 (e.g. `M P E 8 N W M 6`). |
+| **Timeline / DayBadge** | date tile ("JEU 20 NOV"): overline + day; used in sessions lists, calendar agenda. |
+| **ChatBubble set** | message rows with avatar 30, name 13/600 + time 11 muted, bubble r(4,18,18,18) `surface-muted`, mine `accent-subtle`; teacher answer marked "Marqué comme réponse" (success); deleted "Message supprimé…" italic muted; reactions chips; hover actions (Réagir, Répondre, Répondre en privé, ⋯); typing line; composer (attach, input with emoji, send 40 accent). |
+
+## 3. Utilities
+- `formatNumber` (fr: comma, `14,6`; drops trailing zeros: `13`, `17,75`), `formatPercent` (`87 %`, NBSP), `formatGrade` (`/20` suffix), `formatShortDate` (`jeu. 19 nov.`, `19/11`, `19/11/2026 · 10:00`), `formatRelative` (`il y a 2 h`, `Hier`, `Mar.`, `dans 3 h`, `dans 1 j 4 h`), `formatDuration` (`64 min`, `12:40`), `formatBytes` (`1,2 Mo`, `4 Ko`) — fr and ar, org time zone (rule 13).
+- `initials(name)`, `avatarTone(id)` (stable hash → 6 tones).
+- `pluralize` with Arabic plural forms (exists in i18n runtime; verify).
+- `useMediaQuery('(min-width: 48rem)')` for the phone/desktop split (D5).
+
+## 4. Color inventory (all 98 colors, exact OKLCH)
+Generated from the 70 artboards (`fill`/`stroke`/`style` uses). `tokens.test.ts` keeps its rule (palette values in `index.css` only, OKLCH only); these are the values to paste.
+
+| Hex | OKLCH | Uses (bg / text / border / svg) | Total |
+|---|---|---|---|
+| `#5F5E66` | `oklch(0.4856 0.0127 291.67)` | text 1969, svg-stroke 4 | 1973 |
+| `#15151A` | `oklch(0.1980 0.0100 285.46)` | text 1467, bg 125, border 45, shadow 8 | 1645 |
+| `#FFFFFF` | `oklch(1.0000 0 0)` | bg 1077, text 362, border 72 | 1511 |
+| `#F0EFEB` | `oklch(0.9518 0.0054 95.10)` | border 1036, bg 223 | 1259 |
+| `#E7E6E1` | `oklch(0.9243 0.0068 97.36)` | border 1143, bg 34 | 1177 |
+| `#B42318` | `oklch(0.5003 0.1821 29.51)` | text 399, bg 1 | 400 |
+| `#0F5B3B` | `oklch(0.4185 0.0888 159.55)` | text 306, bg 10 | 316 |
+| `#3F3E46` | `oklch(0.3679 0.0136 291.46)` | text 284 | 284 |
+| `#F6F6F3` | `oklch(0.9723 0.0040 106.47)` | bg 226 | 226 |
+| `#C9C7C0` | `oklch(0.8293 0.0099 93.59)` | text 166, border 34 | 200 |
+| `#8A4B05` | `oklch(0.4792 0.1111 59.10)` | text 177 | 177 |
+| `#3730A3` | `oklch(0.3984 0.1773 277.37)` | text 163, border 2 | 165 |
+| `#E6F4EC` | `oklch(0.9545 0.0182 161.12)` | bg 161 | 161 |
+| `#16A34A` | `oklch(0.6271 0.1699 149.21)` | bg 141, text 17, border 3 | 161 |
+| `#4F46E5` | `oklch(0.5106 0.2301 276.97)` | accent 69, bg 39, shadow 15, border 2 | 125 |
+| `#EEEDFF` | `oklch(0.9522 0.0241 288.49)` | bg 116 | 116 |
+| `#FDE7D3` | `oklch(0.9405 0.0359 64.67)` | bg 101 | 101 |
+| `#FDF0DC` | `oklch(0.9601 0.0299 78.79)` | bg 96 | 96 |
+| `#4338CA` | `oklch(0.4568 0.2146 277.02)` | bg 69, text 18 | 87 |
+| `#FEF6F5` | `oklch(0.9791 0.0087 26.02)` | bg 87 | 87 |
+| `#9D174D` | `oklch(0.4587 0.1697 3.82)` | text 82 | 82 |
+| `#FCE1EC` | `oklch(0.9348 0.0328 351.16)` | bg 81 | 81 |
+| `#1E4E79` | `oklch(0.4133 0.0888 248.73)` | text 77 | 77 |
+| `#DDEBF7` | `oklch(0.9332 0.0221 243.81)` | bg 76 | 76 |
+| `#FAFAF8` | `oklch(0.9845 0.0026 106.45)` | bg 72 | 72 |
+| `#F3F2EE` | `oklch(0.9608 0.0054 95.10)` | bg 71 | 71 |
+| `#FBFAF7` | `oklch(0.9850 0.0041 91.45)` | bg 71 | 71 |
+| `#312E81` | `oklch(0.3588 0.1354 278.70)` | text-decoration 69 | 69 |
+| `#D8EFE3` | `oklch(0.9319 0.0291 163.21)` | bg 53 | 53 |
+| `#7C2D12` | `oklch(0.4084 0.1165 38.17)` | text 51 | 51 |
+| `#6366F1` | `oklch(0.5854 0.2041 277.12)` | bg 40, text 10, border 1 | 51 |
+| `#E3E1FB` | `oklch(0.9192 0.0352 289.22)` | bg 48 | 48 |
+| `#5B4A1E` | `oklch(0.4169 0.0653 88.11)` | text 47 | 47 |
+| `#DC2626` | `oklch(0.5771 0.2152 27.33)` | bg 46 | 46 |
+| `#EDE9DF` | `oklch(0.9344 0.0140 88.69)` | bg 46 | 46 |
+| `#F59E0B` | `oklch(0.7686 0.1647 70.08)` | bg 38, shadow 2 | 40 |
+| `#0D9488` | `oklch(0.6002 0.1038 184.70)` | bg 30, shadow 5, border 2 | 37 |
+| `#D97706` | `oklch(0.6658 0.1574 58.32)` | bg 32, border 2, shadow 2 | 36 |
+| `#D6D4CE` | `oklch(0.8698 0.0085 91.49)` | border 22, bg 9 | 31 |
+| `#FDE8E8` | `oklch(0.9478 0.0230 17.56)` | bg 29 | 29 |
+| `#C2410C` | `oklch(0.5534 0.1739 38.40)` | bg 16, text 11, accent-color 1 | 28 |
+| `#6B3A04` | `oklch(0.4016 0.0916 60.03)` | text 27 | 27 |
+| `#FEF3F2` | `oklch(0.9725 0.0119 23.70)` | bg 25 | 25 |
+| `#9CA3AF` | `oklch(0.7137 0.0192 261.32)` | bg 24 | 24 |
+| `#DCDAF9` | `oklch(0.8995 0.0422 288.48)` | bg 14, border 6 | 20 |
+| `#B9B6E6` | `oklch(0.7950 0.0676 287.62)` | text 18, svg-stroke 1 | 19 |
+| `#F0FDF4` | `oklch(0.9819 0.0181 155.83)` | bg 18 | 18 |
+| `#DB2777` | `oklch(0.5916 0.2180 0.58)` | bg 17 | 17 |
+| `#0E7490` | `oklch(0.5198 0.0936 223.13)` | text 16 | 16 |
+| `#F5F5FF` | `oklch(0.9730 0.0133 286.15)` | bg 15 | 15 |
+| `#FDE68A` | `oklch(0.9243 0.1151 95.75)` | bg 11, text 4 | 15 |
+| `#CFFAFE` | `oklch(0.9563 0.0443 203.39)` | bg 15 | 15 |
+| `#F1F0EC` | `oklch(0.9548 0.0054 95.10)` | bg 15 | 15 |
+| `#E0DDFB` | `oklch(0.9091 0.0408 290.15)` | border 11, shadow 2, bg 1 | 14 |
+| `#EEF2FF` | `oklch(0.9619 0.0179 272.31)` | bg 13 | 13 |
+| `#F7F6FF` | `oklch(0.9765 0.0120 291.29)` | bg 12 | 12 |
+| `#FFFBEB` | `oklch(0.9869 0.0214 95.28)` | bg 12 | 12 |
+| `#F3E3B3` | `oklch(0.9170 0.0646 91.81)` | border 12 | 12 |
+| `#1E40AF` | `oklch(0.4244 0.1809 265.64)` | text 12 | 12 |
+| `#B5B4BB` | `oklch(0.7729 0.0099 292.74)` | text 12 | 12 |
+| `#FBD5D1` | `oklch(0.9040 0.0431 25.06)` | border 12 | 12 |
+| `#FCA5A5` | `oklch(0.8077 0.1035 19.57)` | bg 10 | 10 |
+| `#EDECE8` | `oklch(0.9427 0.0054 95.10)` | bg 9 | 9 |
+| `#17153B` | `oklch(0.2235 0.0710 281.35)` | bg 6, text 3 | 9 |
+| `#E4E2FA` | `oklch(0.9216 0.0325 289.57)` | text 9 | 9 |
+| `#8E8D95` | `oklch(0.6468 0.0118 291.82)` | bg 9 | 9 |
+| `#FAFAFF` | `oklch(0.9865 0.0066 286.28)` | bg 8 | 8 |
+| `#A5B4FC` | `oklch(0.7853 0.1041 274.71)` | bg 4, svg-stroke 3, accent-color 1 | 8 |
+| `#9A99A0` | `oklch(0.6860 0.0102 292.70)` | text 7 | 7 |
+| `#FDBA74` | `oklch(0.8366 0.1165 66.29)` | border 5, shadow 2 | 7 |
+| `#64748B` | `oklch(0.5544 0.0407 257.42)` | bg 7 | 7 |
+| `#DDF4F1` | `oklch(0.9495 0.0244 187.31)` | bg 6 | 6 |
+| `#86EFAC` | `oklch(0.8712 0.1363 154.45)` | text 4, border 2 | 6 |
+| `#FDF3E2` | `oklch(0.9674 0.0249 81.13)` | bg 6 | 6 |
+| `#2563EB` | `oklch(0.5461 0.2152 262.88)` | bg 5 | 5 |
+| `#BBF7D0` | `oklch(0.9250 0.0806 155.99)` | text 5 | 5 |
+| `#8B5CF6` | `oklch(0.6056 0.2189 292.72)` | bg 5 | 5 |
+| `#0F2A1D` | `oklch(0.2593 0.0416 160.53)` | bg 3, text 2 | 5 |
+| `#60A5FA` | `oklch(0.7137 0.1434 254.62)` | bg 5 | 5 |
+| `#7A271A` | `oklch(0.3975 0.1183 31.52)` | text 5 | 5 |
+| `#FBD9A8` | `oklch(0.9022 0.0738 76.64)` | border 4 | 4 |
+| `#FFFBF3` | `oklch(0.9890 0.0114 84.58)` | bg 4 | 4 |
+| `#DBEAFE` | `oklch(0.9319 0.0316 255.59)` | bg 4 | 4 |
+| `#FFF8EE` | `oklch(0.9818 0.0152 77.07)` | bg 3 | 3 |
+| `#0F5B53` | `oklch(0.4258 0.0705 184.09)` | text 3 | 3 |
+| `#0E0D24` | `oklch(0.1754 0.0463 282.47)` | bg 3 | 3 |
+| `#C7D2FE` | `oklch(0.8699 0.0622 274.04)` | text 2, bg 1 | 3 |
+| `#4ADE80` | `oklch(0.8003 0.1821 151.71)` | bg 2, text 1 | 3 |
+| `#FBBF24` | `oklch(0.8369 0.1644 84.43)` | bg 2, text 1 | 3 |
+| `#FECACA` | `oklch(0.8845 0.0593 18.33)` | text 2 | 2 |
+| `#FFF7ED` | `oklch(0.9796 0.0158 73.68)` | bg 2 | 2 |
+| `#34D399` | `oklch(0.7729 0.1535 163.22)` | bg 2 | 2 |
+| `#FCD34D` | `oklch(0.8790 0.1534 91.61)` | text 2 | 2 |
+| `#FEF9C3` | `oklch(0.9729 0.0693 103.19)` | bg 2 | 2 |
+| `#8E8AC4` | `oklch(0.6590 0.0855 286.96)` | text 1 | 1 |
+| `#9A3412` | `oklch(0.4698 0.1430 37.30)` | text 1 | 1 |
+| `#A8AEB8` | `oklch(0.7491 0.0159 260.73)` | bg 1 | 1 |
+| `#2B2B30` | `oklch(0.2911 0.0090 285.83)` | text 1 | 1 |
