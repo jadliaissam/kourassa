@@ -112,9 +112,10 @@ const classOutline = `-- name: ClassOutline :many
 
 SELECT s.id, s.parent_id, s.title, s.position, s.depth,
        (SELECT count(*) FROM course_items i WHERE i.section_id = s.id AND i.owner_id = s.owner_id)::integer AS items,
-       r.mode, r.opens_at, r.released_at
+       r.mode, r.opens_at, r.released_at, r.prerequisite_item_id, pi.title AS prerequisite_title
 FROM course_sections s
 LEFT JOIN class_section_release r ON r.class_id = $1 AND r.org_id = $2 AND r.section_id = s.id
+LEFT JOIN course_items pi ON pi.id = r.prerequisite_item_id AND pi.owner_id = s.owner_id
 WHERE s.course_id = $3 AND s.owner_id = $4
 ORDER BY s.depth, s.position, s.id
 LIMIT 5100
@@ -128,15 +129,17 @@ type ClassOutlineParams struct {
 }
 
 type ClassOutlineRow struct {
-	ID         uuid.UUID
-	ParentID   *uuid.UUID
-	Title      string
-	Position   int32
-	Depth      *int16
-	Items      int32
-	Mode       *string
-	OpensAt    *time.Time
-	ReleasedAt *time.Time
+	ID                 uuid.UUID
+	ParentID           *uuid.UUID
+	Title              string
+	Position           int32
+	Depth              *int16
+	Items              int32
+	Mode               *string
+	OpensAt            *time.Time
+	ReleasedAt         *time.Time
+	PrerequisiteItemID *uuid.UUID
+	PrerequisiteTitle  *string
 }
 
 // Class release settings (M2-T06). The class's rows carry its org; the
@@ -166,10 +169,45 @@ func (q *Queries) ClassOutline(ctx context.Context, arg ClassOutlineParams) ([]C
 			&i.Mode,
 			&i.OpensAt,
 			&i.ReleasedAt,
+			&i.PrerequisiteItemID,
+			&i.PrerequisiteTitle,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const classPrerequisites = `-- name: ClassPrerequisites :many
+SELECT DISTINCT r.prerequisite_item_id::uuid AS item_id FROM class_section_release r
+WHERE r.class_id = $1 AND r.org_id = $2 AND r.mode = 'after_item'
+LIMIT 5100
+`
+
+type ClassPrerequisitesParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// The prerequisite items of the class's after_item releases (the student
+// reader marks them: done, they open something).
+func (q *Queries) ClassPrerequisites(ctx context.Context, arg ClassPrerequisitesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, classPrerequisites, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var item_id uuid.UUID
+		if err := rows.Scan(&item_id); err != nil {
+			return nil, err
+		}
+		items = append(items, item_id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -223,6 +261,88 @@ func (q *Queries) DeleteRelease(ctx context.Context, arg DeleteReleaseParams) (i
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const dependentReleases = `-- name: DependentReleases :many
+SELECT r.section_id FROM class_section_release r
+JOIN course_items i ON i.id = r.prerequisite_item_id AND i.owner_id = $1
+JOIN course_sections s ON s.id = i.section_id AND s.owner_id = $1
+WHERE r.class_id = $2 AND r.org_id = $3 AND r.mode = 'after_item'
+  AND (s.id = $4 OR s.parent_id = $4)
+ORDER BY r.section_id
+LIMIT 100
+`
+
+type DependentReleasesParams struct {
+	OwnerID   uuid.UUID
+	ClassID   uuid.UUID
+	OrgID     uuid.UUID
+	SectionID uuid.UUID
+}
+
+// The class's after_item releases whose prerequisite is an item of the
+// section or of one of its chapters (refusing a stricter rule on it).
+func (q *Queries) DependentReleases(ctx context.Context, arg DependentReleasesParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, dependentReleases,
+		arg.OwnerID,
+		arg.ClassID,
+		arg.OrgID,
+		arg.SectionID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var section_id uuid.UUID
+		if err := rows.Scan(&section_id); err != nil {
+			return nil, err
+		}
+		items = append(items, section_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const dueAfterItemReleases = `-- name: DueAfterItemReleases :many
+SELECT d.class_id::uuid AS class_id, d.org_id::uuid AS org_id, d.section_id::uuid AS section_id
+FROM app_due_after_item_releases($1::timestamptz, $2::integer) AS d (class_id, org_id, section_id)
+`
+
+type DueAfterItemReleasesParams struct {
+	Now time.Time
+	Lim int32
+}
+
+type DueAfterItemReleasesRow struct {
+	ClassID   uuid.UUID
+	OrgID     uuid.UUID
+	SectionID uuid.UUID
+}
+
+// The sweeper's batch of after_item releases whose date passed (SECURITY
+// DEFINER, migration 00108).
+func (q *Queries) DueAfterItemReleases(ctx context.Context, arg DueAfterItemReleasesParams) ([]DueAfterItemReleasesRow, error) {
+	rows, err := q.db.Query(ctx, dueAfterItemReleases, arg.Now, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DueAfterItemReleasesRow
+	for rows.Next() {
+		var i DueAfterItemReleasesRow
+		if err := rows.Scan(&i.ClassID, &i.OrgID, &i.SectionID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const dueReleases = `-- name: DueReleases :many
@@ -291,7 +411,7 @@ func (q *Queries) GetOwnSection(ctx context.Context, arg GetOwnSectionParams) (C
 }
 
 const getRelease = `-- name: GetRelease :one
-SELECT class_id, org_id, section_id, mode, opens_at, released_at, updated_by, updated_at FROM class_section_release WHERE class_id = $1 AND org_id = $2 AND section_id = $3
+SELECT class_id, org_id, section_id, mode, opens_at, released_at, updated_by, updated_at, prerequisite_item_id FROM class_section_release WHERE class_id = $1 AND org_id = $2 AND section_id = $3
 `
 
 type GetReleaseParams struct {
@@ -312,8 +432,36 @@ func (q *Queries) GetRelease(ctx context.Context, arg GetReleaseParams) (ClassSe
 		&i.ReleasedAt,
 		&i.UpdatedBy,
 		&i.UpdatedAt,
+		&i.PrerequisiteItemID,
 	)
 	return i, err
+}
+
+const markAfterItemReleased = `-- name: MarkAfterItemReleased :execrows
+UPDATE class_section_release SET released_at = $1
+WHERE class_id = $2 AND org_id = $3 AND section_id = $4
+  AND mode = 'after_item' AND released_at IS NULL AND opens_at <= $1
+`
+
+type MarkAfterItemReleasedParams struct {
+	Now       *time.Time
+	ClassID   uuid.UUID
+	OrgID     uuid.UUID
+	SectionID uuid.UUID
+}
+
+// Stamps an after_item release's date as passed (once).
+func (q *Queries) MarkAfterItemReleased(ctx context.Context, arg MarkAfterItemReleasedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markAfterItemReleased,
+		arg.Now,
+		arg.ClassID,
+		arg.OrgID,
+		arg.SectionID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const markItemDone = `-- name: MarkItemDone :execrows
@@ -375,7 +523,7 @@ LEFT JOIN course_sections ps ON ps.id = s.parent_id AND ps.owner_id = s.owner_id
 JOIN course_items i ON i.section_id = s.id AND i.owner_id = s.owner_id
 LEFT JOIN item_progress p ON p.item_id = i.id AND p.member_id = $1 AND p.class_id = $2 AND p.org_id = $3
 WHERE s.course_id = $4 AND s.owner_id = $5
-  AND app_section_visible($2::uuid, $3::uuid, s.id, $6::timestamptz)
+  AND app_section_visible($2::uuid, $3::uuid, s.id, $6::timestamptz, $1::uuid)
 ORDER BY COALESCE(ps.position, s.position), COALESCE(ps.id, s.id), s.depth, s.position, s.id, i.position, i.id
 LIMIT 20000
 `
@@ -434,6 +582,48 @@ func (q *Queries) MemberItemProgress(ctx context.Context, arg MemberItemProgress
 	return items, nil
 }
 
+const membersSeeing = `-- name: MembersSeeing :many
+SELECT m.account_id FROM class_members m
+WHERE m.class_id = $1 AND m.org_id = $2 AND m.status = 'active'
+  AND app_section_visible(m.class_id, m.org_id, $3::uuid, $4::timestamptz, m.id)
+ORDER BY m.account_id
+LIMIT 5000
+`
+
+type MembersSeeingParams struct {
+	ClassID   uuid.UUID
+	OrgID     uuid.UUID
+	SectionID uuid.UUID
+	Now       time.Time
+}
+
+// The accounts of the class's active students who see a section now (the
+// after_item ones: content.released on each student's own topic).
+func (q *Queries) MembersSeeing(ctx context.Context, arg MembersSeeingParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, membersSeeing,
+		arg.ClassID,
+		arg.OrgID,
+		arg.SectionID,
+		arg.Now,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var account_id uuid.UUID
+		if err := rows.Scan(&account_id); err != nil {
+			return nil, err
+		}
+		items = append(items, account_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const myProgress = `-- name: MyProgress :many
 
 SELECT p.item_id, p.done_at FROM item_progress p
@@ -474,6 +664,104 @@ func (q *Queries) MyProgress(ctx context.Context, arg MyProgressParams) ([]MyPro
 		return nil, err
 	}
 	return items, nil
+}
+
+const prerequisiteDependents = `-- name: PrerequisiteDependents :many
+SELECT r.section_id, app_section_visible(r.class_id, r.org_id, r.section_id, $1::timestamptz, $2::uuid)::boolean AS visible
+FROM class_section_release r
+WHERE r.class_id = $3 AND r.org_id = $4 AND r.mode = 'after_item' AND r.prerequisite_item_id = $5
+ORDER BY r.section_id
+LIMIT 100
+`
+
+type PrerequisiteDependentsParams struct {
+	Now      time.Time
+	MemberID uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+	ItemID   *uuid.UUID
+}
+
+type PrerequisiteDependentsRow struct {
+	SectionID uuid.UUID
+	Visible   bool
+}
+
+// The class's after_item releases on one prerequisite, each with whether the
+// member sees the section now (the unlock event, M10-T06a).
+func (q *Queries) PrerequisiteDependents(ctx context.Context, arg PrerequisiteDependentsParams) ([]PrerequisiteDependentsRow, error) {
+	rows, err := q.db.Query(ctx, prerequisiteDependents,
+		arg.Now,
+		arg.MemberID,
+		arg.ClassID,
+		arg.OrgID,
+		arg.ItemID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PrerequisiteDependentsRow
+	for rows.Next() {
+		var i PrerequisiteDependentsRow
+		if err := rows.Scan(&i.SectionID, &i.Visible); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const prerequisiteItem = `-- name: PrerequisiteItem :one
+WITH ord AS (
+  SELECT s.id, s.parent_id,
+         row_number() OVER (ORDER BY COALESCE(ps.position, s.position), COALESCE(ps.id, s.id), s.depth, s.position, s.id) AS n
+  FROM course_sections s
+  LEFT JOIN course_sections ps ON ps.id = s.parent_id AND ps.owner_id = s.owner_id
+  WHERE s.course_id = $3 AND s.owner_id = $4
+)
+SELECT i.id, i.section_id, oi.parent_id, (oi.n < od.n)::boolean AS earlier
+FROM course_items i
+JOIN ord oi ON oi.id = i.section_id
+JOIN ord od ON od.id = $1::uuid
+WHERE i.id = $2 AND i.course_id = $3 AND i.owner_id = $4
+`
+
+type PrerequisiteItemParams struct {
+	SectionID uuid.UUID
+	ItemID    uuid.UUID
+	CourseID  uuid.UUID
+	OwnerID   uuid.UUID
+}
+
+type PrerequisiteItemRow struct {
+	ID        uuid.UUID
+	SectionID uuid.UUID
+	ParentID  *uuid.UUID
+	Earlier   bool
+}
+
+// The prerequisite of an after_item release (M10-T06a): an item of the
+// class's course, its section and parent, and whether its section comes
+// before the released one in reading order (a section, then its chapters).
+func (q *Queries) PrerequisiteItem(ctx context.Context, arg PrerequisiteItemParams) (PrerequisiteItemRow, error) {
+	row := q.db.QueryRow(ctx, prerequisiteItem,
+		arg.SectionID,
+		arg.ItemID,
+		arg.CourseID,
+		arg.OwnerID,
+	)
+	var i PrerequisiteItemRow
+	err := row.Scan(
+		&i.ID,
+		&i.SectionID,
+		&i.ParentID,
+		&i.Earlier,
+	)
+	return i, err
 }
 
 const releaseNotice = `-- name: ReleaseNotice :one
@@ -571,6 +859,33 @@ func (q *Queries) SectionVisible(ctx context.Context, arg SectionVisibleParams) 
 	return visible, err
 }
 
+const sectionVisibleTo = `-- name: SectionVisibleTo :one
+SELECT app_section_visible($1::uuid, $2::uuid, $3::uuid, $4::timestamptz, $5::uuid)::boolean AS visible
+`
+
+type SectionVisibleToParams struct {
+	ClassID   uuid.UUID
+	OrgID     uuid.UUID
+	SectionID uuid.UUID
+	Now       time.Time
+	MemberID  uuid.UUID
+}
+
+// Whether a section is visible to one member of the class (M10-T06a: the
+// after_item mode opens per student; SECURITY DEFINER).
+func (q *Queries) SectionVisibleTo(ctx context.Context, arg SectionVisibleToParams) (bool, error) {
+	row := q.db.QueryRow(ctx, sectionVisibleTo,
+		arg.ClassID,
+		arg.OrgID,
+		arg.SectionID,
+		arg.Now,
+		arg.MemberID,
+	)
+	var visible bool
+	err := row.Scan(&visible)
+	return visible, err
+}
+
 const unmarkItemDone = `-- name: UnmarkItemDone :execrows
 DELETE FROM item_progress WHERE member_id = $1 AND item_id = $2 AND class_id = $3 AND org_id = $4
 `
@@ -596,21 +911,23 @@ func (q *Queries) UnmarkItemDone(ctx context.Context, arg UnmarkItemDoneParams) 
 }
 
 const upsertRelease = `-- name: UpsertRelease :one
-INSERT INTO class_section_release (class_id, org_id, section_id, mode, opens_at, released_at, updated_by)
-VALUES ($1, $2, $3, $4, $5, $6, $7)
+INSERT INTO class_section_release (class_id, org_id, section_id, mode, opens_at, released_at, prerequisite_item_id, updated_by)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 ON CONFLICT (class_id, section_id) DO UPDATE SET mode = excluded.mode, opens_at = excluded.opens_at,
-  released_at = excluded.released_at, updated_by = excluded.updated_by, updated_at = now()
-RETURNING class_id, org_id, section_id, mode, opens_at, released_at, updated_by, updated_at
+  released_at = excluded.released_at, prerequisite_item_id = excluded.prerequisite_item_id,
+  updated_by = excluded.updated_by, updated_at = now()
+RETURNING class_id, org_id, section_id, mode, opens_at, released_at, updated_by, updated_at, prerequisite_item_id
 `
 
 type UpsertReleaseParams struct {
-	ClassID    uuid.UUID
-	OrgID      uuid.UUID
-	SectionID  uuid.UUID
-	Mode       string
-	OpensAt    *time.Time
-	ReleasedAt *time.Time
-	UpdatedBy  uuid.UUID
+	ClassID            uuid.UUID
+	OrgID              uuid.UUID
+	SectionID          uuid.UUID
+	Mode               string
+	OpensAt            *time.Time
+	ReleasedAt         *time.Time
+	PrerequisiteItemID *uuid.UUID
+	UpdatedBy          uuid.UUID
 }
 
 func (q *Queries) UpsertRelease(ctx context.Context, arg UpsertReleaseParams) (ClassSectionRelease, error) {
@@ -621,6 +938,7 @@ func (q *Queries) UpsertRelease(ctx context.Context, arg UpsertReleaseParams) (C
 		arg.Mode,
 		arg.OpensAt,
 		arg.ReleasedAt,
+		arg.PrerequisiteItemID,
 		arg.UpdatedBy,
 	)
 	var i ClassSectionRelease
@@ -633,6 +951,7 @@ func (q *Queries) UpsertRelease(ctx context.Context, arg UpsertReleaseParams) (C
 		&i.ReleasedAt,
 		&i.UpdatedBy,
 		&i.UpdatedAt,
+		&i.PrerequisiteItemID,
 	)
 	return i, err
 }

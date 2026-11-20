@@ -13,6 +13,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/classes"
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 )
 
 // studentRoutes registers the student reader's routes (M2-T07).
@@ -32,7 +33,9 @@ type StudentFile struct {
 }
 
 // StudentItem is an item of a released section; Done says whether the
-// student marked it done. BodyMD is on one item's answer only.
+// student marked it done; Unlocks that marking it done opens more of the
+// course (it is a prerequisite of an after_item release, M10-T06a; what it
+// opens is not said). BodyMD is on one item's answer only.
 type StudentItem struct {
 	ID      uuid.UUID    `json:"id"`
 	Kind    string       `json:"kind"`
@@ -40,6 +43,7 @@ type StudentItem struct {
 	URL     *string      `json:"url"`
 	File    *StudentFile `json:"file"`
 	Done    bool         `json:"done"`
+	Unlocks bool         `json:"unlocks,omitempty"`
 	BodyMD  *string      `json:"body_md,omitempty"`
 	Section *string      `json:"section,omitempty"`
 }
@@ -71,6 +75,19 @@ func progress(r *http.Request, q *dbq.Queries, a auth.Actor, class uuid.UUID) (m
 		done[x.ItemID] = true
 	}
 	return done, nil
+}
+
+// prerequisites is the set of the class's after_item prerequisites.
+func prerequisites(r *http.Request, q *dbq.Queries, a auth.Actor, class uuid.UUID) (map[uuid.UUID]bool, error) {
+	ids, err := q.ClassPrerequisites(r.Context(), dbq.ClassPrerequisitesParams{ClassID: class, OrgID: a.ActiveOrgID})
+	if err != nil {
+		return nil, err
+	}
+	set := make(map[uuid.UUID]bool, len(ids))
+	for _, id := range ids {
+		set[id] = true
+	}
+	return set, nil
 }
 
 // myMaterials answers GET /app/me/classes/{id}/materials: {sections}, the
@@ -128,6 +145,10 @@ func (s *Service) myMaterials(w http.ResponseWriter, r *http.Request, a auth.Act
 	if err != nil {
 		return err
 	}
+	unlocks, err := prerequisites(r, q, a, cid)
+	if err != nil {
+		return err
+	}
 	// Rows come sections first, then chapters, each with its items in order.
 	out := []StudentSection{}
 	sections := map[uuid.UUID]int{}
@@ -160,7 +181,7 @@ func (s *Service) myMaterials(w http.ResponseWriter, r *http.Request, a auth.Act
 			continue
 		}
 		sec.Items = append(sec.Items, StudentItem{ID: *x.itemID, Kind: *x.kind, Title: *x.itemTitle, URL: x.url,
-			File: studentFile(x.fileID, x.fileName, x.fileMime, x.fileSize), Done: done[*x.itemID]})
+			File: studentFile(x.fileID, x.fileName, x.fileMime, x.fileSize), Done: done[*x.itemID], Unlocks: unlocks[*x.itemID]})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string][]StudentSection{"sections": out})
@@ -209,11 +230,16 @@ func (s *Service) myItem(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 	if err != nil {
 		return err
 	}
-	done, err := progress(r, dbq.New(tx), a, cid)
+	q := dbq.New(tx)
+	done, err := progress(r, q, a, cid)
 	if err != nil {
 		return err
 	}
-	it.Done = done[it.ID]
+	unlocks, err := prerequisites(r, q, a, cid)
+	if err != nil {
+		return err
+	}
+	it.Done, it.Unlocks = done[it.ID], unlocks[it.ID]
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string]StudentItem{"item": it})
 }
@@ -250,18 +276,63 @@ func (s *Service) setDone(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 	if reason := classes.ReadOnlyReason(dbq.Class{ArchivedAt: ro.ClassArchivedAt}, dbq.Org{ArchivedAt: ro.OrgArchivedAt}, ro.OwnerStatus); reason != "" {
 		return classes.ErrReadOnly(reason)
 	}
+	now := s.now()
+	// M10-T06a: the sections that open after this item, and whether this
+	// student sees each before the change.
+	deps := dbq.PrerequisiteDependentsParams{ClassID: cid, OrgID: a.ActiveOrgID, ItemID: &iid, MemberID: member, Now: now}
+	before, err := q.PrerequisiteDependents(ctx, deps)
+	if err != nil {
+		return err
+	}
+	var changed int64
 	if in.Done {
-		_, err = q.MarkItemDone(ctx, dbq.MarkItemDoneParams{MemberID: member, ItemID: iid, ClassID: cid, OrgID: a.ActiveOrgID})
+		changed, err = q.MarkItemDone(ctx, dbq.MarkItemDoneParams{MemberID: member, ItemID: iid, ClassID: cid, OrgID: a.ActiveOrgID})
 	} else {
-		_, err = q.UnmarkItemDone(ctx, dbq.UnmarkItemDoneParams{MemberID: member, ItemID: iid, ClassID: cid, OrgID: a.ActiveOrgID})
+		changed, err = q.UnmarkItemDone(ctx, dbq.UnmarkItemDoneParams{MemberID: member, ItemID: iid, ClassID: cid, OrgID: a.ActiveOrgID})
 	}
 	if err != nil {
 		return err
 	}
+	if changed > 0 && len(before) > 0 {
+		if err := s.tellUnlock(r, tx, q, a, before, deps); err != nil {
+			return err
+		}
+	}
 	var at *time.Time
 	if in.Done {
-		t := s.now()
-		at = &t
+		at = &now
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]any{"done": in.Done, "done_at": at})
+}
+
+// tellUnlock emits, on the student's own topic (never the class topic:
+// classmates see nothing new), content.released {class, section} for each
+// section the change opened for them and content.hidden {class, section} for each it
+// closed (an unmarked prerequisite).
+func (s *Service) tellUnlock(r *http.Request, tx pgx.Tx, q *dbq.Queries, a auth.Actor, before []dbq.PrerequisiteDependentsRow, deps dbq.PrerequisiteDependentsParams) error {
+	ctx := r.Context()
+	after, err := q.PrerequisiteDependents(ctx, deps)
+	if err != nil {
+		return err
+	}
+	was := make(map[uuid.UUID]bool, len(before))
+	for _, x := range before {
+		was[x.SectionID] = x.Visible
+	}
+	topic := realtime.UserTopic(a.AccountID)
+	for _, x := range after {
+		typ := ""
+		switch {
+		case x.Visible && !was[x.SectionID]:
+			typ = ContentReleased
+		case !x.Visible && was[x.SectionID]:
+			typ = ContentHidden
+		default:
+			continue
+		}
+		if _, err := realtime.Emit(ctx, tx, topic, typ, map[string]any{"class": deps.ClassID, "section": x.SectionID}); err != nil {
+			return err
+		}
+	}
+	return nil
 }

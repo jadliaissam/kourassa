@@ -5,9 +5,10 @@
 -- name: ClassOutline :many
 SELECT s.id, s.parent_id, s.title, s.position, s.depth,
        (SELECT count(*) FROM course_items i WHERE i.section_id = s.id AND i.owner_id = s.owner_id)::integer AS items,
-       r.mode, r.opens_at, r.released_at
+       r.mode, r.opens_at, r.released_at, r.prerequisite_item_id, pi.title AS prerequisite_title
 FROM course_sections s
 LEFT JOIN class_section_release r ON r.class_id = @class_id AND r.org_id = @org_id AND r.section_id = s.id
+LEFT JOIN course_items pi ON pi.id = r.prerequisite_item_id AND pi.owner_id = s.owner_id
 WHERE s.course_id = @course_id AND s.owner_id = @owner_id
 ORDER BY s.depth, s.position, s.id
 LIMIT 5100;
@@ -16,10 +17,11 @@ LIMIT 5100;
 SELECT * FROM course_sections WHERE id = @id AND course_id = @course_id AND owner_id = @owner_id;
 
 -- name: UpsertRelease :one
-INSERT INTO class_section_release (class_id, org_id, section_id, mode, opens_at, released_at, updated_by)
-VALUES (@class_id, @org_id, @section_id, @mode, sqlc.narg(opens_at), sqlc.narg(released_at), @updated_by)
+INSERT INTO class_section_release (class_id, org_id, section_id, mode, opens_at, released_at, prerequisite_item_id, updated_by)
+VALUES (@class_id, @org_id, @section_id, @mode, sqlc.narg(opens_at), sqlc.narg(released_at), sqlc.narg(prerequisite_item_id), @updated_by)
 ON CONFLICT (class_id, section_id) DO UPDATE SET mode = excluded.mode, opens_at = excluded.opens_at,
-  released_at = excluded.released_at, updated_by = excluded.updated_by, updated_at = now()
+  released_at = excluded.released_at, prerequisite_item_id = excluded.prerequisite_item_id,
+  updated_by = excluded.updated_by, updated_at = now()
 RETURNING *;
 
 -- name: GetRelease :one
@@ -42,6 +44,76 @@ WHERE class_id = @class_id AND org_id = @org_id AND section_id = @section_id
 -- Whether a section is visible to the class's students (SECURITY DEFINER).
 -- name: SectionVisible :one
 SELECT app_section_visible(@class_id::uuid, @org_id::uuid, @section_id::uuid, @now::timestamptz)::boolean AS visible;
+
+-- Whether a section is visible to one member of the class (M10-T06a: the
+-- after_item mode opens per student; SECURITY DEFINER).
+-- name: SectionVisibleTo :one
+SELECT app_section_visible(@class_id::uuid, @org_id::uuid, @section_id::uuid, @now::timestamptz, @member_id::uuid)::boolean AS visible;
+
+-- The prerequisite of an after_item release (M10-T06a): an item of the
+-- class's course, its section and parent, and whether its section comes
+-- before the released one in reading order (a section, then its chapters).
+-- name: PrerequisiteItem :one
+WITH ord AS (
+  SELECT s.id, s.parent_id,
+         row_number() OVER (ORDER BY COALESCE(ps.position, s.position), COALESCE(ps.id, s.id), s.depth, s.position, s.id) AS n
+  FROM course_sections s
+  LEFT JOIN course_sections ps ON ps.id = s.parent_id AND ps.owner_id = s.owner_id
+  WHERE s.course_id = @course_id AND s.owner_id = @owner_id
+)
+SELECT i.id, i.section_id, oi.parent_id, (oi.n < od.n)::boolean AS earlier
+FROM course_items i
+JOIN ord oi ON oi.id = i.section_id
+JOIN ord od ON od.id = @section_id::uuid
+WHERE i.id = @item_id AND i.course_id = @course_id AND i.owner_id = @owner_id;
+
+-- The class's after_item releases whose prerequisite is an item of the
+-- section or of one of its chapters (refusing a stricter rule on it).
+-- name: DependentReleases :many
+SELECT r.section_id FROM class_section_release r
+JOIN course_items i ON i.id = r.prerequisite_item_id AND i.owner_id = @owner_id
+JOIN course_sections s ON s.id = i.section_id AND s.owner_id = @owner_id
+WHERE r.class_id = @class_id AND r.org_id = @org_id AND r.mode = 'after_item'
+  AND (s.id = @section_id OR s.parent_id = @section_id)
+ORDER BY r.section_id
+LIMIT 100;
+
+-- The class's after_item releases on one prerequisite, each with whether the
+-- member sees the section now (the unlock event, M10-T06a).
+-- name: PrerequisiteDependents :many
+SELECT r.section_id, app_section_visible(r.class_id, r.org_id, r.section_id, @now::timestamptz, @member_id::uuid)::boolean AS visible
+FROM class_section_release r
+WHERE r.class_id = @class_id AND r.org_id = @org_id AND r.mode = 'after_item' AND r.prerequisite_item_id = @item_id
+ORDER BY r.section_id
+LIMIT 100;
+
+-- The prerequisite items of the class's after_item releases (the student
+-- reader marks them: done, they open something).
+-- name: ClassPrerequisites :many
+SELECT DISTINCT r.prerequisite_item_id::uuid AS item_id FROM class_section_release r
+WHERE r.class_id = @class_id AND r.org_id = @org_id AND r.mode = 'after_item'
+LIMIT 5100;
+
+-- The accounts of the class's active students who see a section now (the
+-- after_item ones: content.released on each student's own topic).
+-- name: MembersSeeing :many
+SELECT m.account_id FROM class_members m
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
+  AND app_section_visible(m.class_id, m.org_id, @section_id::uuid, @now::timestamptz, m.id)
+ORDER BY m.account_id
+LIMIT 5000;
+
+-- The sweeper's batch of after_item releases whose date passed (SECURITY
+-- DEFINER, migration 00108).
+-- name: DueAfterItemReleases :many
+SELECT d.class_id::uuid AS class_id, d.org_id::uuid AS org_id, d.section_id::uuid AS section_id
+FROM app_due_after_item_releases(@now::timestamptz, @lim::integer) AS d (class_id, org_id, section_id);
+
+-- Stamps an after_item release's date as passed (once).
+-- name: MarkAfterItemReleased :execrows
+UPDATE class_section_release SET released_at = @now
+WHERE class_id = @class_id AND org_id = @org_id AND section_id = @section_id
+  AND mode = 'after_item' AND released_at IS NULL AND opens_at <= @now;
 
 -- The classes that released a section or its chapters (the delete
 -- confirmation; SECURITY DEFINER, across the owner's orgs).
@@ -108,7 +180,7 @@ LEFT JOIN course_sections ps ON ps.id = s.parent_id AND ps.owner_id = s.owner_id
 JOIN course_items i ON i.section_id = s.id AND i.owner_id = s.owner_id
 LEFT JOIN item_progress p ON p.item_id = i.id AND p.member_id = @member_id AND p.class_id = @class_id AND p.org_id = @org_id
 WHERE s.course_id = @course_id AND s.owner_id = @owner_id
-  AND app_section_visible(@class_id::uuid, @org_id::uuid, s.id, @now::timestamptz)
+  AND app_section_visible(@class_id::uuid, @org_id::uuid, s.id, @now::timestamptz, @member_id::uuid)
 ORDER BY COALESCE(ps.position, s.position), COALESCE(ps.id, s.id), s.depth, s.position, s.id, i.position, i.id
 LIMIT 20000;
 
