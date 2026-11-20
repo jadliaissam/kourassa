@@ -30,6 +30,12 @@ type Imported struct {
 	// ItemsLeftOut: items whose question is retired (in the source, or its
 	// copy in the target): a retired question joins no other quiz.
 	ItemsLeftOut int `json:"items_left_out"`
+	// Pools: draws copied; PoolsShort: of those, the ones left with fewer
+	// candidates than they draw (the copy is a draft; its publish refuses
+	// until the professor fixes the draw). Candidates left out count in
+	// ItemsLeftOut.
+	Pools      int `json:"pools"`
+	PoolsShort int `json:"pools_short"`
 }
 
 // lockCourses takes the courses' row locks in id order (as the course
@@ -61,7 +67,8 @@ func changed() error {
 // before (or the origin of a copy, whatever courses it came through) is
 // reused, else the question is copied into the bank (copied_from: its
 // origin), once; its prompt's images are shared with the
-// course (course_files, ref_count + 1). Retired questions are left out. One
+// course (course_files, ref_count + 1). Retired questions are left out. The
+// draws are copied with their candidates mapped the same way (M10-T01b). One
 // transaction. 201 {quizzes, copied}.
 //
 // 400 invalid_source (the same class), invalid_items (1 to 50 distinct
@@ -113,13 +120,6 @@ func (s *Service) importQuizzes(w http.ResponseWriter, r *http.Request, a auth.A
 	if len(picked) != len(in.QuizIDs) {
 		return httpx.BadRequest("invalid_items", "pick quizzes of the source class")
 	}
-	// A draw is not copied yet (M10-T01b): a quiz that has one is refused
-	// whole, so nothing is copied without it.
-	if has, err := q.ImportSourceHasPools(ctx, dbq.ImportSourceHasPoolsParams{QuizIds: in.QuizIDs, OrgID: src.OrgID}); err != nil {
-		return err
-	} else if has {
-		return httpx.Conflict("has_pools", "a quiz with draws cannot be imported yet")
-	}
 	n, err := q.CountQuizzes(ctx, dbq.CountQuizzesParams{ClassID: c.ID, OrgID: c.OrgID})
 	if err != nil {
 		return err
@@ -132,18 +132,35 @@ func (s *Service) importQuizzes(w http.ResponseWriter, r *http.Request, a auth.A
 		return err
 	}
 
-	// Each source question once, in the order met; a retired one has no
-	// target. Its origin is the question it was first copied from (or itself).
+	// The draws (M10-T01b): their candidates are mapped exactly as items.
+	pools, err := q.ImportSourcePools(ctx, dbq.ImportSourcePoolsParams{QuizIds: in.QuizIDs, OrgID: src.OrgID})
+	if err != nil {
+		return err
+	}
+	cands, err := q.ImportSourcePoolQuestions(ctx, dbq.ImportSourcePoolQuestionsParams{OwnerID: a.AccountID, QuizIds: in.QuizIDs, OrgID: src.OrgID})
+	if err != nil {
+		return err
+	}
+
+	// Each source question once, in the order met (items, then candidates); a
+	// retired one has no target. Its origin is the question it was first
+	// copied from (or itself).
 	var questions []uuid.UUID
 	origin := map[uuid.UUID]uuid.UUID{}
-	for _, it := range items {
-		if _, ok := origin[it.QuestionID]; !it.Retired && !ok {
-			origin[it.QuestionID] = it.QuestionID
-			if it.CopiedFrom != nil {
-				origin[it.QuestionID] = *it.CopiedFrom
+	meet := func(id uuid.UUID, retired bool, copiedFrom *uuid.UUID) {
+		if _, ok := origin[id]; !retired && !ok {
+			origin[id] = id
+			if copiedFrom != nil {
+				origin[id] = *copiedFrom
 			}
-			questions = append(questions, it.QuestionID)
+			questions = append(questions, id)
 		}
+	}
+	for _, it := range items {
+		meet(it.QuestionID, it.Retired, it.CopiedFrom)
+	}
+	for _, c := range cands {
+		meet(c.QuestionID, c.Retired, c.CopiedFrom)
 	}
 	target := make(map[uuid.UUID]uuid.UUID, len(questions))
 	var copySrc, copyDst []uuid.UUID
@@ -212,8 +229,17 @@ func (s *Service) importQuizzes(w http.ResponseWriter, r *http.Request, a auth.A
 			want++
 		}
 	}
-	copied.ItemsLeftOut = len(items) - want
-	if want > 0 {
+	// The draws' candidates with a target, per source draw.
+	wantCands := 0
+	left := map[uuid.UUID]int{}
+	for _, c := range cands {
+		if _, ok := target[c.QuestionID]; ok {
+			wantCands++
+			left[c.PoolID]++
+		}
+	}
+	copied.ItemsLeftOut = len(items) - want + len(cands) - wantCands
+	if want > 0 || len(pools) > 0 {
 		srcQ := make([]uuid.UUID, 0, len(target))
 		dstQ := make([]uuid.UUID, 0, len(target))
 		for x, t := range target {
@@ -227,14 +253,47 @@ func (s *Service) importQuizzes(w http.ResponseWriter, r *http.Request, a auth.A
 		if int(k) != want {
 			return changed()
 		}
+		if len(pools) > 0 {
+			srcP := make([]uuid.UUID, 0, len(pools))
+			dstP := make([]uuid.UUID, 0, len(pools))
+			for _, p := range pools {
+				srcP, dstP = append(srcP, p.ID), append(dstP, db.NewID())
+				copied.Pools++
+				if left[p.ID] < int(p.PickCount) {
+					copied.PoolsShort++
+				}
+			}
+			k, err := q.ImportQuizPools(ctx, dbq.ImportQuizPoolsParams{DstPools: dstP, DstQuizzes: dstQuizzes, OrgID: c.OrgID, ClassID: c.ID,
+				SrcPools: srcP, SrcQuizzes: srcQuizzes, SrcQuestions: srcQ, DstQuestions: dstQ, CourseID: c.CourseID, OwnerID: a.AccountID})
+			if err != nil {
+				return err
+			}
+			if int(k) != len(pools) {
+				return changed()
+			}
+			if wantCands > 0 {
+				k, err := q.ImportQuizPoolQuestions(ctx, dbq.ImportQuizPoolQuestionsParams{DstPools: dstP, OrgID: c.OrgID, SrcPools: srcP,
+					SrcQuestions: srcQ, DstQuestions: dstQ, CourseID: c.CourseID, OwnerID: a.AccountID})
+				if err != nil {
+					return err
+				}
+				if int(k) != wantCands {
+					return changed()
+				}
+			}
+		}
 	}
 	if err := q.SetImportedMaxPoints(ctx, dbq.SetImportedMaxPointsParams{Ids: dstQuizzes, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
 		return err
 	}
-	if err := audit.Org(ctx, q, a, c.OrgID, "quiz.imported", "class", c.ID, map[string]any{
+	meta := map[string]any{
 		"source_class": src.ID, "quizzes": copied.Quizzes, "questions_copied": copied.QuestionsCopied,
 		"questions_reused": copied.QuestionsReused, "left_out": copied.ItemsLeftOut,
-	}); err != nil {
+	}
+	if copied.Pools > 0 {
+		meta["pools"], meta["pools_short"] = copied.Pools, copied.PoolsShort
+	}
+	if err := audit.Org(ctx, q, a, c.OrgID, "quiz.imported", "class", c.ID, meta); err != nil {
 		return err
 	}
 	rows, err := q.ListQuizzes(ctx, dbq.ListQuizzesParams{ClassID: c.ID, OrgID: c.OrgID})

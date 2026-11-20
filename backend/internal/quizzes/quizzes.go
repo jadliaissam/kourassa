@@ -775,6 +775,8 @@ func (s *Service) setItems(w http.ResponseWriter, r *http.Request, a auth.Actor,
 // removeItem answers DELETE .../items/{questionId}: 200 {quiz}, the question
 // out of a quiz that has not opened (409 quiz_locked otherwise), the ones
 // after it moved up. A scheduled quiz keeps at least one (409 no_questions).
+// A question that is a candidate of a draw comes out of the draw, unless the
+// draw would hold fewer than it picks (409 pool_too_small).
 func (s *Service) removeItem(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	question, err := pathID(r, "questionId")
 	if err != nil {
@@ -795,6 +797,22 @@ func (s *Service) removeItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 	state := Effective(x.State, x.OpensAt, x.ClosesAt, s.now())
 	if state == Open || state == Closed {
 		return locked(state)
+	}
+	// A candidate of a draw comes out of it (M10-T01b), never below what the
+	// draw picks; the layout does not change, so the totals stay.
+	if d, err := q.QuizCandidateDraw(ctx, dbq.QuizCandidateDrawParams{AssessmentID: qid, OrgID: c.OrgID, QuestionID: question}); err == nil {
+		if d.Candidates <= d.PickCount {
+			return httpx.Conflict("pool_too_small", "a draw keeps at least as many questions as it draws: edit the draw instead")
+		}
+		if _, err := q.RemoveQuizCandidate(ctx, dbq.RemoveQuizCandidateParams{PoolID: d.ID, OrgID: c.OrgID, QuestionID: question}); err != nil {
+			return err
+		}
+		if err := audit.Org(ctx, q, a, c.OrgID, "quiz.item_removed", "assessment", qid, map[string]any{"question": question, "pool": d.ID}); err != nil {
+			return err
+		}
+		return s.answer(w, r, a, q, c, qid, http.StatusOK)
+	} else if !errors.Is(err, pgx.ErrNoRows) {
+		return err
 	}
 	n, err := q.CountQuizSlots(ctx, dbq.CountQuizSlotsParams{AssessmentID: qid, OrgID: c.OrgID})
 	if err != nil {

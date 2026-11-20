@@ -54,6 +54,12 @@ SELECT d.pool_id::uuid AS pool_id, d.pool_position::integer AS pool_position, d.
 FROM app_attempt_pool_questions(@quiz_id::uuid, @org_id::uuid, @account_id::uuid)
   AS d (pool_id, pool_position, pick_count, points, question_id, kind, prompt_md, data, answer_key);
 
+-- How many draws the quiz has: a start compares it with the draws that have
+-- candidates, so a draw with none is not skipped silently (M10-T01b). Org RLS
+-- scopes the read; only the count leaves.
+-- name: CountQuizPoolsForStart :one
+SELECT count(*)::integer FROM assessment_pools p WHERE p.assessment_id = @quiz_id AND p.org_id = @org_id;
+
 -- pool_ids[k] is the draw of question k, or the nil UUID for a hand-picked one.
 -- name: InsertAttemptQuestions :exec
 INSERT INTO attempt_questions (attempt_id, org_id, position, question_id, points, snapshot, pool_id)

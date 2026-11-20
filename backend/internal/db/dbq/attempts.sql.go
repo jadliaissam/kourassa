@@ -286,6 +286,25 @@ func (q *Queries) AttemptQuestions(ctx context.Context, arg AttemptQuestionsPara
 	return items, nil
 }
 
+const countQuizPoolsForStart = `-- name: CountQuizPoolsForStart :one
+SELECT count(*)::integer FROM assessment_pools p WHERE p.assessment_id = $1 AND p.org_id = $2
+`
+
+type CountQuizPoolsForStartParams struct {
+	QuizID uuid.UUID
+	OrgID  uuid.UUID
+}
+
+// How many draws the quiz has: a start compares it with the draws that have
+// candidates, so a draw with none is not skipped silently (M10-T01b). Org RLS
+// scopes the read; only the count leaves.
+func (q *Queries) CountQuizPoolsForStart(ctx context.Context, arg CountQuizPoolsForStartParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countQuizPoolsForStart, arg.QuizID, arg.OrgID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const createAttempt = `-- name: CreateAttempt :exec
 INSERT INTO attempts (id, org_id, class_id, assessment_id, member_id, attempt_no, started_at, deadline_at, extension_s, device_log)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)

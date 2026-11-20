@@ -819,6 +819,34 @@ func (q *Queries) LockQuiz(ctx context.Context, arg LockQuizParams) (uuid.UUID, 
 	return id, err
 }
 
+const quizCandidateDraw = `-- name: QuizCandidateDraw :one
+SELECT p.id, p.pick_count, (SELECT count(*) FROM assessment_pool_questions x WHERE x.pool_id = p.id AND x.org_id = p.org_id)::integer AS candidates
+FROM assessment_pool_questions c
+JOIN assessment_pools p ON p.id = c.pool_id AND p.org_id = c.org_id
+WHERE p.assessment_id = $1 AND p.org_id = $2 AND c.question_id = $3
+`
+
+type QuizCandidateDrawParams struct {
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+	QuestionID   uuid.UUID
+}
+
+type QuizCandidateDrawRow struct {
+	ID         uuid.UUID
+	PickCount  int32
+	Candidates int32
+}
+
+// The draw that has the question as a candidate in this quiz, with how many
+// candidates it holds and what it draws (M10-T01b): no row when it is not one.
+func (q *Queries) QuizCandidateDraw(ctx context.Context, arg QuizCandidateDrawParams) (QuizCandidateDrawRow, error) {
+	row := q.db.QueryRow(ctx, quizCandidateDraw, arg.AssessmentID, arg.OrgID, arg.QuestionID)
+	var i QuizCandidateDrawRow
+	err := row.Scan(&i.ID, &i.PickCount, &i.Candidates)
+	return i, err
+}
+
 const quizExtensionAccount = `-- name: QuizExtensionAccount :one
 SELECT m.account_id
 FROM class_members m
@@ -1015,6 +1043,25 @@ func (q *Queries) RecomputeAttemptDeadlines(ctx context.Context, arg RecomputeAt
 		return nil, err
 	}
 	return items, nil
+}
+
+const removeQuizCandidate = `-- name: RemoveQuizCandidate :execrows
+DELETE FROM assessment_pool_questions WHERE pool_id = $1 AND org_id = $2 AND question_id = $3
+`
+
+type RemoveQuizCandidateParams struct {
+	PoolID     uuid.UUID
+	OrgID      uuid.UUID
+	QuestionID uuid.UUID
+}
+
+// Takes a candidate out of a draw (the draw's other candidates keep their order).
+func (q *Queries) RemoveQuizCandidate(ctx context.Context, arg RemoveQuizCandidateParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removeQuizCandidate, arg.PoolID, arg.OrgID, arg.QuestionID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const removeQuizItem = `-- name: RemoveQuizItem :one
