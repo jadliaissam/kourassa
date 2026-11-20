@@ -286,6 +286,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M10-T07 | Admin merge of duplicate student accounts | split into T07a, T07b (spec `docs/specs/student-merge.md`) |
 | M10-T07a | Merge: server (look-up, preview, merge definer, per-table test, audit; migration 00113) | doing (implementer Opus, reviewer Opus) |
 | M10-T07b | Merge: the admin's screen + e2e | todo |
+| M10-T07c | A professor deletes a student from a class permanently (owner request 2026-11-20; warning with counts, typed name and password; membership and its records only, never the account) | todo (after T07b; M10.md) |
 | M10-T08 ★ | Release `v1.7` (T08a data rights, T08b journey + note) | todo |
 
 ## UX — The mockup redesign (plan `docs/plans/UX.md`, written 2026-11-20 at the owner's request)
