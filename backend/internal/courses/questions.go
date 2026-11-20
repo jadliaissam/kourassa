@@ -68,8 +68,14 @@ type Question struct {
 	Number    *float64 `json:"number"`
 	Tolerance float64  `json:"tolerance"`
 	Accepted  []string `json:"accepted"`
-	// Distractors: word_bag (its right words are in PromptMD, as [[word]]).
+	// Distractors: word_bag (its right words are in PromptMD, as [[word]]);
+	// matching: the extra responses.
 	Distractors []string `json:"distractors"`
+	// Pairs: matching (premise, its response; the premise's id is stable).
+	// Items: ordering, in the right order (M10-T02a). PartialCredit above
+	// serves multiple, matching and ordering.
+	Pairs []questions.AuthoredPair `json:"pairs"`
+	Items []questions.Choice       `json:"items"`
 	// MaxWords (essay), Language (code), Guidance (both; M5-T01a).
 	MaxWords  int        `json:"max_words"`
 	Language  string     `json:"language"`
@@ -162,9 +168,16 @@ func questionView(x dbq.Question) (Question, error) {
 		v.Choices = append(v.Choices, QuestionChoice{ID: c.ID, Text: c.Text, Correct: slices.Contains(k.Correct, c.ID)})
 	}
 	v.Distractors = []string{}
-	if x.Kind == questions.WordBag {
+	v.Pairs = []questions.AuthoredPair{}
+	v.Items = []questions.Choice{}
+	switch x.Kind {
+	case questions.WordBag:
 		// The professor reads the prompt as written: each blank with its word.
 		v.PromptMD, v.Distractors = questions.Authored(x.PromptMd, d, k)
+	case questions.Matching:
+		v.Pairs, v.Distractors = questions.AuthoredPairs(d, k)
+	case questions.Ordering:
+		v.Items = questions.AuthoredItems(d, k)
 	}
 	return v, nil
 }
@@ -283,7 +296,7 @@ func (s *Service) listQuestions(w http.ResponseWriter, r *http.Request, a auth.A
 	}
 	if k := qs.Get("kind"); k != "" {
 		if !slices.Contains(questions.Kinds, k) {
-			return httpx.BadRequest("invalid_kind", "kind is single, multiple, true_false, numeric, short_text, word_bag, essay or code")
+			return httpx.BadRequest("invalid_kind", "kind is single, multiple, true_false, numeric, short_text, word_bag, essay, code, matching or ordering")
 		}
 		p.Kind = &k
 	}

@@ -223,6 +223,40 @@ func checkAnswer(sn snapshot, raw json.RawMessage) ([]byte, error) {
 			seen[id] = true
 		}
 		return json.Marshal(v)
+	case questions.Matching:
+		// {premise id: response id}: known ids only; a premise left out is
+		// unanswered; a response may be given to two premises.
+		var v map[string]string
+		if err := json.Unmarshal(raw, &v); err != nil || v == nil {
+			return nil, bad
+		}
+		premises, responses := ids(sn.Data.Premises), ids(sn.Data.Responses)
+		for p, r := range v {
+			if !slices.Contains(premises, p) || !slices.Contains(responses, r) {
+				return nil, bad
+			}
+		}
+		if len(v) == 0 {
+			// Nothing matched: unanswered, as a cleared answer (not counted
+			// by the live progress nor the sequential lock).
+			return []byte("null"), nil
+		}
+		return json.Marshal(v)
+	case questions.Ordering:
+		// A permutation: every item once.
+		var v []string
+		if err := json.Unmarshal(raw, &v); err != nil || len(v) != len(sn.Data.Items) {
+			return nil, bad
+		}
+		allowed := ids(sn.Data.Items)
+		seen := map[string]bool{}
+		for _, id := range v {
+			if !slices.Contains(allowed, id) || seen[id] {
+				return nil, bad
+			}
+			seen[id] = true
+		}
+		return json.Marshal(v)
 	}
 	return nil, bad
 }

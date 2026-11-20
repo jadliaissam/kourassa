@@ -46,10 +46,13 @@ const (
 	// by the professor (M5-T01): never auto-graded, and code never run.
 	Essay = "essay" // a written answer
 	Code  = "code"  // code, shown highlighted in its language
+	// Matching and Ordering (M10-T02a): auto-graded, with partial credit.
+	Matching = "matching" // premises, each matched to one response
+	Ordering = "ordering" // items to put in the right order
 )
 
 // Kinds are the question types, in the order the form lists them.
-var Kinds = []string{Single, Multiple, TrueFalse, Numeric, ShortText, WordBag, Essay, Code}
+var Kinds = []string{Single, Multiple, TrueFalse, Numeric, ShortText, WordBag, Essay, Code, Matching, Ordering}
 
 // Manual reports whether a kind is graded by the professor, not by Grade.
 func Manual(kind string) bool { return kind == Essay || kind == Code }
@@ -69,7 +72,7 @@ type Choice struct {
 // column).
 type Data struct {
 	Choices []Choice `json:"choices,omitempty"`
-	// PartialCredit (multiple only): right picks earn a share, wrong picks
+	// PartialCredit (multiple, matching, ordering): for multiple, right picks earn a share, wrong picks
 	// take one away.
 	PartialCredit bool `json:"partial_credit,omitempty"`
 	// Blanks and Words are a word_bag question's: the number of blanks of
@@ -81,6 +84,13 @@ type Data struct {
 	// question's (one of Languages), for its highlighting.
 	MaxWords int    `json:"max_words,omitempty"`
 	Language string `json:"language,omitempty"`
+	// Premises and Responses are a matching question's (Responses: the right
+	// ones and the extra ones, stored ordered by text); Items an ordering
+	// question's (stored in an order that says nothing). PartialCredit also
+	// serves both (M10-T02a).
+	Premises  []Choice `json:"premises,omitempty"`
+	Responses []Choice `json:"responses,omitempty"`
+	Items     []Choice `json:"items,omitempty"`
 }
 
 // Key is the answer key (the questions.answer_key column): never sent to a
@@ -101,6 +111,10 @@ type Key struct {
 	// Guidance is an essay or a code question's notes for grading (a model
 	// answer, what to look for): the professor's only.
 	Guidance string `json:"guidance,omitempty"`
+	// Pairs is a matching question's key: premise ID to its response's ID.
+	Pairs map[string]string `json:"pairs,omitempty"`
+	// Order is an ordering question's key: the item IDs in the right order.
+	Order []string `json:"order,omitempty"`
 }
 
 // Answer is a student's answer to a question.
@@ -114,6 +128,10 @@ type Answer struct {
 	// Blanks holds, for a word_bag question, the ID of the word put in each
 	// blank ("" for a blank left empty).
 	Blanks []string `json:"blanks,omitempty"`
+	// Pairs (matching): premise ID to the response ID chosen; Order
+	// (ordering): every item's ID, in the student's order.
+	Pairs map[string]string `json:"pairs,omitempty"`
+	Order []string          `json:"order,omitempty"`
 }
 
 // ChoiceInput is a choice as the form sends it: ID is empty for a new choice
@@ -139,6 +157,9 @@ type Input struct {
 	MaxWords *int   `json:"max_words"`
 	Language string `json:"language"`
 	Guidance string `json:"guidance"`
+	// Pairs (matching) and Items (ordering, in the right order): M10-T02a.
+	Pairs []PairInput `json:"pairs"`
+	Items []ItemInput `json:"items"`
 }
 
 func bad(code, msg string) error { return httpx.BadRequest(code, msg) }
@@ -222,9 +243,13 @@ func Build(kind string, in Input, prev *Data, newID func() string) (Data, Key, e
 		return buildShortText(in)
 	case Essay, Code:
 		return buildManual(kind, in)
+	case Matching:
+		return buildMatching(in, prev, newID)
+	case Ordering:
+		return buildOrdering(in, prev, newID)
 	case Single, Multiple:
 	default:
-		return Data{}, Key{}, bad("invalid_kind", "kind is single, multiple, true_false, numeric, short_text, word_bag, essay or code")
+		return Data{}, Key{}, bad("invalid_kind", "kind is single, multiple, true_false, numeric, short_text, word_bag, essay, code, matching or ordering")
 	}
 	if n := len(in.Choices); n < MinChoices || n > MaxChoices {
 		return Data{}, Key{}, bad("invalid_choices", "a question has 2 to 10 choices")
@@ -360,6 +385,11 @@ func buildShortText(in Input) (Data, Key, error) {
 //   - short_text: 1 for a text equal to an accepted answer once both are
 //     normalized (Normalize).
 //   - word_bag: the share of the blanks holding their word (gradeWordBag).
+//   - matching: the share of the premises given their response (all or
+//     nothing without partial credit).
+//   - ordering: the share of the right order's neighbouring pairs that are
+//     still neighbours, in order, in the answer (the exact order without
+//     partial credit).
 //
 // A pick that is not one of the question's choices counts as a wrong pick.
 //
@@ -373,6 +403,10 @@ func Grade(kind string, d Data, k Key, a Answer) float64 {
 		return 0
 	case WordBag:
 		return gradeWordBag(d, k, a)
+	case Matching:
+		return gradeMatching(d, k, a)
+	case Ordering:
+		return gradeOrdering(d, k, a)
 	case Numeric:
 		got, ok := ParseNumber(a.Text)
 		if !ok || k.Number == nil {

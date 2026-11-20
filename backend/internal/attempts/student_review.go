@@ -75,6 +75,10 @@ type ReviewKeyView struct {
 	Tolerance *float64 `json:"tolerance,omitempty"`
 	Accepted  []string `json:"accepted,omitempty"`
 	Blanks    []string `json:"blanks,omitempty"`
+	// Pairs (matching: premise id to its response's id) and Order (ordering:
+	// the item ids in the right order), in this attempt's ids (M10-T02a).
+	Pairs map[string]string `json:"pairs,omitempty"`
+	Order []string          `json:"order,omitempty"`
 }
 
 // keyView reduces a snapshot's key to what the student may read.
@@ -91,6 +95,10 @@ func keyView(kind string, k questions.Key) *ReviewKeyView {
 		return &ReviewKeyView{Accepted: k.Accepted}
 	case questions.WordBag:
 		return &ReviewKeyView{Blanks: k.Blanks}
+	case questions.Matching:
+		return &ReviewKeyView{Pairs: k.Pairs}
+	case questions.Ordering:
+		return &ReviewKeyView{Order: k.Order}
 	}
 	return nil // essay and code: no key (their notes are the professor's)
 }
@@ -109,6 +117,9 @@ type ReviewItem struct {
 	Choices    []questions.Choice      `json:"choices,omitempty"`
 	Blanks     int                     `json:"blanks,omitempty"`
 	Words      []questions.Choice      `json:"words,omitempty"`
+	Premises   []questions.Choice      `json:"premises,omitempty"`
+	Responses  []questions.Choice      `json:"responses,omitempty"`
+	Items      []questions.Choice      `json:"items,omitempty"`
 	MaxWords   int                     `json:"max_words,omitempty"`
 	Language   string                  `json:"language,omitempty"`
 	Answer     json.RawMessage         `json:"answer"`
@@ -222,6 +233,10 @@ func (s *Service) myReview(w http.ResponseWriter, r *http.Request, a auth.Actor,
 			v.Choices = sn.Data.Choices
 		case questions.WordBag:
 			v.Blanks, v.Words = sn.Data.Blanks, sn.Data.Words
+		case questions.Matching:
+			v.Premises, v.Responses = sn.Data.Premises, sn.Data.Responses
+		case questions.Ordering:
+			v.Items = sn.Data.Items
 		case questions.Essay:
 			v.MaxWords = sn.Data.MaxWords
 		case questions.Code:

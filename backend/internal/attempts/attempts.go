@@ -170,6 +170,11 @@ type Question struct {
 	Choices    []questions.Choice `json:"choices,omitempty"`
 	Blanks     int                `json:"blanks,omitempty"`
 	Words      []questions.Choice `json:"words,omitempty"`
+	// Premises and Responses (matching), Items (ordering): in this attempt's
+	// order and IDs, never the pairs nor the right order (M10-T02a).
+	Premises  []questions.Choice `json:"premises,omitempty"`
+	Responses []questions.Choice `json:"responses,omitempty"`
+	Items     []questions.Choice `json:"items,omitempty"`
 	// MaxWords (essay) and Language (code): M5-T01b.
 	MaxWords int    `json:"max_words,omitempty"`
 	Language string `json:"language,omitempty"`
@@ -211,6 +216,9 @@ func fresh(sn *snapshot) {
 	}
 	renew(sn.Data.Choices)
 	renew(sn.Data.Words)
+	renew(sn.Data.Premises)
+	renew(sn.Data.Responses)
+	renew(sn.Data.Items)
 	mapped := func(list []string) []string {
 		out := make([]string, 0, len(list))
 		for _, id := range list {
@@ -223,6 +231,57 @@ func fresh(sn *snapshot) {
 	}
 	if sn.Key.Blanks != nil {
 		sn.Key.Blanks = mapped(sn.Key.Blanks)
+	}
+	if sn.Key.Order != nil {
+		sn.Key.Order = mapped(sn.Key.Order)
+	}
+	if sn.Key.Pairs != nil {
+		pairs := make(map[string]string, len(sn.Key.Pairs))
+		for p, r := range sn.Key.Pairs {
+			pairs[ids[p]] = ids[r]
+		}
+		sn.Key.Pairs = pairs
+	}
+}
+
+// shuffleParts mixes a matching or an ordering question's parts for an
+// attempt (before fresh): the responses and the items always (the stored
+// order says nothing, but the attempt never relies on it), the premises with
+// shuffle_choices. An ordering is never shown in its right order: it is
+// shuffled again while equal to it.
+func (s *Service) shuffleParts(sn *snapshot, shuffleChoices bool) {
+	swap := func(l []questions.Choice) func(i, j int) {
+		return func(i, j int) { l[i], l[j] = l[j], l[i] }
+	}
+	if shuffleChoices {
+		s.shuffle(len(sn.Data.Premises), swap(sn.Data.Premises))
+	}
+	s.shuffle(len(sn.Data.Responses), swap(sn.Data.Responses))
+	items := sn.Data.Items
+	if len(items) < 2 {
+		return
+	}
+	inOrder := func() bool {
+		if len(items) != len(sn.Key.Order) {
+			return false
+		}
+		for i, it := range items {
+			if it.ID != sn.Key.Order[i] {
+				return false
+			}
+		}
+		return true
+	}
+	for range 100 {
+		s.shuffle(len(items), swap(items))
+		if !inOrder() {
+			return
+		}
+	}
+	// Practically unreachable: a rotation is never the identity.
+	items[0], items[len(items)-1] = items[len(items)-1], items[0]
+	if inOrder() {
+		items[0], items[1] = items[1], items[0]
 	}
 }
 
@@ -436,6 +495,7 @@ func (s *Service) start(w http.ResponseWriter, r *http.Request, a auth.Actor, q 
 			s.shuffle(len(sn.Data.Choices), func(i, j int) { sn.Data.Choices[i], sn.Data.Choices[j] = sn.Data.Choices[j], sn.Data.Choices[i] })
 			s.shuffle(len(sn.Data.Words), func(i, j int) { sn.Data.Words[i], sn.Data.Words[j] = sn.Data.Words[j], sn.Data.Words[i] })
 		}
+		s.shuffleParts(&sn, x.ShuffleChoices)
 		fresh(&sn)
 		raw, err := json.Marshal(sn)
 		if err != nil {
@@ -511,6 +571,10 @@ func (s *Service) answer(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 			v.Choices = sn.Data.Choices
 		case questions.WordBag:
 			v.Blanks, v.Words = sn.Data.Blanks, sn.Data.Words
+		case questions.Matching:
+			v.Premises, v.Responses = sn.Data.Premises, sn.Data.Responses
+		case questions.Ordering:
+			v.Items = sn.Data.Items
 		case questions.Essay:
 			v.MaxWords = sn.Data.MaxWords
 		case questions.Code:
