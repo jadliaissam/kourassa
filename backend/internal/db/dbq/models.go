@@ -518,6 +518,16 @@ type Course struct {
 	SyllabusMd  string
 }
 
+type CourseCollaborator struct {
+	CourseID    uuid.UUID
+	OwnerID     uuid.UUID
+	ProfessorID uuid.UUID
+	Role        string
+	CreatedBy   uuid.UUID
+	CreatedAt   time.Time
+	UpdatedAt   time.Time
+}
+
 type CourseFile struct {
 	CourseID  uuid.UUID
 	OwnerID   uuid.UUID

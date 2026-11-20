@@ -51,8 +51,16 @@ func removedFrom(before, after string) []uuid.UUID {
 // deleting a file deletes the real file). Candidates come from saved text or
 // deleted items only, so an image uploaded into an unsaved draft is never
 // touched.
-func releaseCourseFiles(ctx context.Context, q *dbq.Queries, a auth.Actor, course uuid.UUID, candidates []uuid.UUID) error {
-	return release(ctx, q, a.AccountID, &a, course, candidates)
+//
+// Only the owner releases here: an edit collaborator cannot change the
+// owner's files (M10-T04a, read-only to them under RLS), so a link their
+// change leaves unused is released by the hourly cleanup
+// (CleanOrphanFiles), in the owner's scope.
+func releaseCourseFiles(ctx context.Context, q *dbq.Queries, a auth.Actor, c Access, candidates []uuid.UUID) error {
+	if !c.IsOwner() {
+		return nil
+	}
+	return release(ctx, q, c.Owner, &a, c.CourseID, candidates)
 }
 
 // release is releaseCourseFiles for owner; a nil actor is the sweeper's

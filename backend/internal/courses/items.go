@@ -34,12 +34,12 @@ var ItemKinds = []string{"page", "link", "file", "video"}
 
 // itemRoutes registers the item routes (M2-T03).
 func (s *Service) itemRoutes(reg *authz.Registry) {
-	reg.Handle("GET /app/courses/{id}/sections/{sid}/items", authz.Professor, s.run(authz.Read, s.listItems))
-	reg.Handle("POST /app/courses/{id}/sections/{sid}/items", authz.Professor, s.run(authz.Create, s.createItem))
-	reg.Handle("PUT /app/courses/{id}/sections/{sid}/items/order", authz.Professor, s.run(authz.Update, s.reorderItems))
-	reg.Handle("GET /app/courses/{id}/items/{iid}", authz.Professor, s.run(authz.Read, s.getItem))
-	reg.Handle("PUT /app/courses/{id}/items/{iid}", authz.Professor, s.run(authz.Update, s.updateItem))
-	reg.Handle("DELETE /app/courses/{id}/items/{iid}", authz.Professor, s.run(authz.Delete, s.deleteItem))
+	reg.Handle("GET /app/courses/{id}/sections/{sid}/items", authz.Professor, s.course(needRead, authz.Read, s.listItems))
+	reg.Handle("POST /app/courses/{id}/sections/{sid}/items", authz.Professor, s.course(needEdit, authz.Create, s.createItem))
+	reg.Handle("PUT /app/courses/{id}/sections/{sid}/items/order", authz.Professor, s.course(needEdit, authz.Update, s.reorderItems))
+	reg.Handle("GET /app/courses/{id}/items/{iid}", authz.Professor, s.course(needRead, authz.Read, s.getItem))
+	reg.Handle("PUT /app/courses/{id}/items/{iid}", authz.Professor, s.course(needEdit, authz.Update, s.updateItem))
+	reg.Handle("DELETE /app/courses/{id}/items/{iid}", authz.Professor, s.course(needEdit, authz.Delete, s.deleteItem))
 }
 
 // Item is a course item as the API returns it. BodyMD is on one item's
@@ -141,18 +141,18 @@ func (in *itemInput) normalize(kind string, providers []string) (*string, error)
 }
 
 // sectionOf loads one of the course's sections or chapters (404 otherwise).
-func sectionOf(r *http.Request, a auth.Actor, q *dbq.Queries, course uuid.UUID) (dbq.CourseSection, error) {
+func sectionOf(r *http.Request, ca Access, q *dbq.Queries, course uuid.UUID) (dbq.CourseSection, error) {
 	sid, err := pathUUID(r, "sid")
 	if err != nil {
 		return dbq.CourseSection{}, err
 	}
-	x, err := q.GetSectionForUpdate(r.Context(), dbq.GetSectionForUpdateParams{ID: sid, CourseID: course, OwnerID: a.AccountID})
+	x, err := q.GetSectionForUpdate(r.Context(), dbq.GetSectionForUpdateParams{ID: sid, CourseID: course, OwnerID: ca.Owner})
 	return x, notFoundIfNoRows(err)
 }
 
 // listItems answers GET /app/courses/{id}/sections/{sid}/items: {items} in
 // order, without the page bodies.
-func (s *Service) listItems(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) listItems(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	id, err := courseID(r)
 	if err != nil {
 		return err
@@ -162,10 +162,10 @@ func (s *Service) listItems(w http.ResponseWriter, r *http.Request, a auth.Actor
 		return err
 	}
 	ctx := r.Context()
-	if _, err := q.GetSection(ctx, dbq.GetSectionParams{ID: sid, CourseID: id, OwnerID: a.AccountID}); err != nil {
+	if _, err := q.GetSection(ctx, dbq.GetSectionParams{ID: sid, CourseID: id, OwnerID: ca.Owner}); err != nil {
 		return notFoundIfNoRows(err)
 	}
-	rows, err := q.ListItems(ctx, dbq.ListItemsParams{SectionID: sid, CourseID: id, OwnerID: a.AccountID})
+	rows, err := q.ListItems(ctx, dbq.ListItemsParams{SectionID: sid, CourseID: id, OwnerID: ca.Owner})
 	if err != nil {
 		return err
 	}
@@ -181,7 +181,7 @@ func (s *Service) listItems(w http.ResponseWriter, r *http.Request, a auth.Actor
 // createItem answers POST /app/courses/{id}/sections/{sid}/items {kind,
 // title, body_md?, url?}: 201 {item}, last in its section. 409 too_many past
 // MaxItems.
-func (s *Service) createItem(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) createItem(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	var in itemInput
 	if err := httpx.DecodeJSONLimit(w, r, &in, itemsLimit); err != nil {
 		return err
@@ -197,17 +197,17 @@ func (s *Service) createItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 		return err
 	}
 	ctx := r.Context()
-	c, err := lockedCourse(r, a, q)
+	c, err := lockedCourse(r, ca, q)
 	if err != nil {
 		return err
 	}
-	sec, err := sectionOf(r, a, q, c.ID)
+	sec, err := sectionOf(r, ca, q, c.ID)
 	if err != nil {
 		return err
 	}
 	var file *dbq.File
 	if in.FileID != nil {
-		f, err := q.GetCourseFile(ctx, dbq.GetCourseFileParams{CourseID: c.ID, OwnerID: a.AccountID, FileID: *in.FileID})
+		f, err := q.GetCourseFile(ctx, dbq.GetCourseFileParams{CourseID: c.ID, OwnerID: ca.Owner, FileID: *in.FileID})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return httpx.BadRequest("invalid_file", "the file is not one of this course's (upload and confirm it first)")
 		} else if err != nil {
@@ -215,14 +215,14 @@ func (s *Service) createItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 		}
 		file = &f
 	}
-	n, err := q.CountSectionItems(ctx, dbq.CountSectionItemsParams{SectionID: sec.ID, CourseID: c.ID, OwnerID: a.AccountID})
+	n, err := q.CountSectionItems(ctx, dbq.CountSectionItemsParams{SectionID: sec.ID, CourseID: c.ID, OwnerID: ca.Owner})
 	if err != nil {
 		return err
 	}
 	if int(n) >= MaxItems {
 		return httpx.Conflict("too_many", "this section has too many items")
 	}
-	x, err := q.CreateItem(ctx, dbq.CreateItemParams{ID: db.NewID(), CourseID: c.ID, OwnerID: a.AccountID, SectionID: sec.ID,
+	x, err := q.CreateItem(ctx, dbq.CreateItemParams{ID: db.NewID(), CourseID: c.ID, OwnerID: ca.Owner, SectionID: sec.ID,
 		Kind: in.Kind, Title: in.Title, BodyMd: in.body, Url: u, FileID: in.FileID, Position: n})
 	if err != nil {
 		return err
@@ -234,7 +234,7 @@ func (s *Service) createItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 	if err := audit.Platform(ctx, q, a, "course.item_created", "course", c.ID, map[string]any{"item": x.ID, "section": sec.ID, "kind": x.Kind}); err != nil {
 		return err
 	}
-	if err := contentChanged(ctx, q, a.AccountID, c.ID); err != nil {
+	if err := contentChanged(ctx, q, ca); err != nil {
 		return err
 	}
 	return httpx.JSON(w, http.StatusCreated, map[string]Item{"item": v})
@@ -242,7 +242,7 @@ func (s *Service) createItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 
 // getItem answers GET /app/courses/{id}/items/{iid}: {item}, a page with
 // its body.
-func (s *Service) getItem(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) getItem(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	id, err := courseID(r)
 	if err != nil {
 		return err
@@ -251,13 +251,13 @@ func (s *Service) getItem(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 	if err != nil {
 		return err
 	}
-	x, err := q.GetItem(r.Context(), dbq.GetItemParams{ID: iid, CourseID: id, OwnerID: a.AccountID})
+	x, err := q.GetItem(r.Context(), dbq.GetItemParams{ID: iid, CourseID: id, OwnerID: ca.Owner})
 	if err != nil {
 		return notFoundIfNoRows(err)
 	}
 	v := itemView(x)
 	if x.FileID != nil {
-		if f, err := q.GetOwnFile(r.Context(), dbq.GetOwnFileParams{ID: *x.FileID, OwnerID: a.AccountID}); err == nil {
+		if f, err := q.GetOwnFile(r.Context(), dbq.GetOwnFileParams{ID: *x.FileID, OwnerID: ca.Owner}); err == nil {
 			v.File = itemFile(&f.ID, &f.Name, &f.Mime, &f.Size)
 		}
 	}
@@ -267,7 +267,7 @@ func (s *Service) getItem(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 
 // updateItem answers PUT /app/courses/{id}/items/{iid} {title, body_md?,
 // url?}: the item's kind stays; an unchanged save writes nothing.
-func (s *Service) updateItem(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) updateItem(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	iid, err := pathUUID(r, "iid")
 	if err != nil {
 		return err
@@ -277,11 +277,11 @@ func (s *Service) updateItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 		return err
 	}
 	ctx := r.Context()
-	c, err := lockedCourse(r, a, q)
+	c, err := lockedCourse(r, ca, q)
 	if err != nil {
 		return err
 	}
-	x, err := q.GetItemForUpdate(ctx, dbq.GetItemForUpdateParams{ID: iid, CourseID: c.ID, OwnerID: a.AccountID})
+	x, err := q.GetItemForUpdate(ctx, dbq.GetItemForUpdateParams{ID: iid, CourseID: c.ID, OwnerID: ca.Owner})
 	if err != nil {
 		return notFoundIfNoRows(err)
 	}
@@ -298,17 +298,17 @@ func (s *Service) updateItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 	same := in.Title == x.Title && in.body == x.BodyMd && ((u == nil && x.Url == nil) || (u != nil && x.Url != nil && *u == *x.Url))
 	if !same {
 		before := x.BodyMd
-		if x, err = q.UpdateItem(ctx, dbq.UpdateItemParams{ID: iid, CourseID: c.ID, OwnerID: a.AccountID, Title: in.Title, BodyMd: in.body, Url: u}); err != nil {
+		if x, err = q.UpdateItem(ctx, dbq.UpdateItemParams{ID: iid, CourseID: c.ID, OwnerID: ca.Owner, Title: in.Title, BodyMd: in.body, Url: u}); err != nil {
 			return err
 		}
 		// Images taken out of the saved page.
-		if err := releaseCourseFiles(ctx, q, a, c.ID, removedFrom(before, x.BodyMd)); err != nil {
+		if err := releaseCourseFiles(ctx, q, a, ca, removedFrom(before, x.BodyMd)); err != nil {
 			return err
 		}
 		if err := audit.Platform(ctx, q, a, "course.item_updated", "course", c.ID, map[string]any{"item": iid}); err != nil {
 			return err
 		}
-		if err := contentChanged(ctx, q, a.AccountID, c.ID); err != nil {
+		if err := contentChanged(ctx, q, ca); err != nil {
 			return err
 		}
 	}
@@ -318,7 +318,7 @@ func (s *Service) updateItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 // reorderItems answers PUT /app/courses/{id}/sections/{sid}/items/order
 // {ids}: the section's items in that order; ids must be exactly them (400
 // invalid_order). 200 {items}.
-func (s *Service) reorderItems(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) reorderItems(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	var in struct {
 		IDs []uuid.UUID `json:"ids"`
 	}
@@ -326,15 +326,15 @@ func (s *Service) reorderItems(w http.ResponseWriter, r *http.Request, a auth.Ac
 		return err
 	}
 	ctx := r.Context()
-	c, err := lockedCourse(r, a, q)
+	c, err := lockedCourse(r, ca, q)
 	if err != nil {
 		return err
 	}
-	sec, err := sectionOf(r, a, q, c.ID)
+	sec, err := sectionOf(r, ca, q, c.ID)
 	if err != nil {
 		return err
 	}
-	current, err := q.SectionItemIDs(ctx, dbq.SectionItemIDsParams{SectionID: sec.ID, CourseID: c.ID, OwnerID: a.AccountID})
+	current, err := q.SectionItemIDs(ctx, dbq.SectionItemIDsParams{SectionID: sec.ID, CourseID: c.ID, OwnerID: ca.Owner})
 	if err != nil {
 		return err
 	}
@@ -345,7 +345,7 @@ func (s *Service) reorderItems(w http.ResponseWriter, r *http.Request, a auth.Ac
 	if len(given) == 0 || !slices.Equal(given, have) {
 		return httpx.BadRequest("invalid_order", "ids must be exactly the section's items, each once")
 	}
-	n, err := q.ReorderItems(ctx, dbq.ReorderItemsParams{Ids: in.IDs, CourseID: c.ID, OwnerID: a.AccountID})
+	n, err := q.ReorderItems(ctx, dbq.ReorderItemsParams{Ids: in.IDs, CourseID: c.ID, OwnerID: ca.Owner})
 	if err != nil {
 		return err
 	}
@@ -353,30 +353,30 @@ func (s *Service) reorderItems(w http.ResponseWriter, r *http.Request, a auth.Ac
 		if err := audit.Platform(ctx, q, a, "course.items_reordered", "course", c.ID, map[string]any{"section": sec.ID, "moved": n}); err != nil {
 			return err
 		}
-		if err := contentChanged(ctx, q, a.AccountID, c.ID); err != nil {
+		if err := contentChanged(ctx, q, ca); err != nil {
 			return err
 		}
 	}
-	return s.listItems(w, r, a, q)
+	return s.listItems(w, r, a, ca, q)
 }
 
 // deleteItem answers DELETE /app/courses/{id}/items/{iid}: 204; the items
 // after it move up.
-func (s *Service) deleteItem(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) deleteItem(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	iid, err := pathUUID(r, "iid")
 	if err != nil {
 		return err
 	}
 	ctx := r.Context()
-	c, err := lockedCourse(r, a, q)
+	c, err := lockedCourse(r, ca, q)
 	if err != nil {
 		return err
 	}
-	x, err := q.GetItemForUpdate(ctx, dbq.GetItemForUpdateParams{ID: iid, CourseID: c.ID, OwnerID: a.AccountID})
+	x, err := q.GetItemForUpdate(ctx, dbq.GetItemForUpdateParams{ID: iid, CourseID: c.ID, OwnerID: ca.Owner})
 	if err != nil {
 		return notFoundIfNoRows(err)
 	}
-	gone, err := q.DeleteItem(ctx, dbq.DeleteItemParams{ID: iid, CourseID: c.ID, OwnerID: a.AccountID})
+	gone, err := q.DeleteItem(ctx, dbq.DeleteItemParams{ID: iid, CourseID: c.ID, OwnerID: ca.Owner})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return httpx.NotFound("not_found")
 	} else if err != nil {
@@ -387,16 +387,16 @@ func (s *Service) deleteItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 	if x.FileID != nil {
 		candidates = append(candidates, *x.FileID)
 	}
-	if err := releaseCourseFiles(ctx, q, a, c.ID, candidates); err != nil {
+	if err := releaseCourseFiles(ctx, q, a, ca, candidates); err != nil {
 		return err
 	}
-	if err := q.CloseItemGap(ctx, dbq.CloseItemGapParams{SectionID: gone.SectionID, CourseID: c.ID, OwnerID: a.AccountID, Position: gone.Position}); err != nil {
+	if err := q.CloseItemGap(ctx, dbq.CloseItemGapParams{SectionID: gone.SectionID, CourseID: c.ID, OwnerID: ca.Owner, Position: gone.Position}); err != nil {
 		return err
 	}
 	if err := audit.Platform(ctx, q, a, "course.item_deleted", "course", c.ID, map[string]any{"item": iid}); err != nil {
 		return err
 	}
-	if err := contentChanged(ctx, q, a.AccountID, c.ID); err != nil {
+	if err := contentChanged(ctx, q, ca); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)

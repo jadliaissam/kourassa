@@ -100,7 +100,9 @@ Purpose `justification`: a student's absence justification (PDF, PNG, JPG, WebP;
 - **Download** `GET /app/files/{id}` is allowed for:
   - the owner;
   - a **student who is an active member of a class of a course that uses the file**, in their active org. Professor files are invisible to students under RLS, so `app_course_file_for_student(file, account, org)` (SECURITY DEFINER, uploaded course files only) decides, and the API presigns from its row.
+  - a **professor the course is shared with** (M10-T04a, any role, while the share is active): RLS shows them the row (`collaborator_read` on `files`, a professor `course_file` linked to a shared course) and `SharedCourseFileReader` checks the link to a course shared with them;
   - Anyone else gets `404`: another professor, a student outside the class, a removed member, another org's student. From M2-T06 the release settings narrow the students' access.
+- Uploads (sign and confirm) are the owner's only (`403` for a collaborator). An edit collaborator's change that leaves a file unused does not release it: the hourly cleanup below does, in the owner's scope (`docs/specs/courses.md`, "Sharing with named professors").
 - Tests: `internal/files/course_files_test.go` `TestCourseFiles` covers sign, confirm before and after the upload, idempotence and the reference count, image types, file items, the readers (the owner and a member get a presigned URL; an outsider, another professor and a removed member get 404), and the usage.
 
 ## Deleting files (owner, Round 102)

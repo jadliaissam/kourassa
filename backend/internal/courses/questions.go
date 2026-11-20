@@ -36,16 +36,16 @@ const (
 // questionRoutes registers the question bank's routes (M3-T01). The bank is
 // the professor's alone: no student route reads it.
 func (s *Service) questionRoutes(reg *authz.Registry) {
-	reg.Handle("GET /app/courses/{id}/questions", authz.Professor, s.run(authz.Read, s.listQuestions))
-	reg.Handle("POST /app/courses/{id}/questions", authz.Professor, s.run(authz.Create, s.createQuestion))
-	reg.Handle("GET /app/courses/{id}/questions/{qid}", authz.Professor, s.run(authz.Read, s.getQuestion))
-	reg.Handle("PUT /app/courses/{id}/questions/{qid}", authz.Professor, s.run(authz.Update, s.updateQuestion))
-	reg.Handle("DELETE /app/courses/{id}/questions/{qid}", authz.Professor, s.run(authz.Delete, s.deleteQuestion))
-	reg.Handle("GET /app/courses/{id}/questions/{qid}/uses", authz.Professor, s.run(authz.Read, s.questionUses))
-	reg.Handle("POST /app/courses/{id}/questions/{qid}/retire", authz.Professor, s.run(authz.Update, s.setRetired(true)))
-	reg.Handle("POST /app/courses/{id}/questions/{qid}/restore", authz.Professor, s.run(authz.Update, s.setRetired(false)))
-	reg.Handle("PUT /app/courses/{id}/questions/{qid}/rubric", authz.Professor, s.run(authz.Update, s.setQuestionRubric))
-	reg.Handle("DELETE /app/courses/{id}/questions/{qid}/rubric", authz.Professor, s.run(authz.Update, s.setQuestionRubric))
+	reg.Handle("GET /app/courses/{id}/questions", authz.Professor, s.course(needRead, authz.Read, s.listQuestions))
+	reg.Handle("POST /app/courses/{id}/questions", authz.Professor, s.course(needEdit, authz.Create, s.createQuestion))
+	reg.Handle("GET /app/courses/{id}/questions/{qid}", authz.Professor, s.course(needRead, authz.Read, s.getQuestion))
+	reg.Handle("PUT /app/courses/{id}/questions/{qid}", authz.Professor, s.course(needEdit, authz.Update, s.updateQuestion))
+	reg.Handle("DELETE /app/courses/{id}/questions/{qid}", authz.Professor, s.course(needEdit, authz.Delete, s.deleteQuestion))
+	reg.Handle("GET /app/courses/{id}/questions/{qid}/uses", authz.Professor, s.course(needOwner, authz.Read, s.questionUses))
+	reg.Handle("POST /app/courses/{id}/questions/{qid}/retire", authz.Professor, s.course(needEdit, authz.Update, s.setRetired(true)))
+	reg.Handle("POST /app/courses/{id}/questions/{qid}/restore", authz.Professor, s.course(needEdit, authz.Update, s.setRetired(false)))
+	reg.Handle("PUT /app/courses/{id}/questions/{qid}/rubric", authz.Professor, s.course(needOwner, authz.Update, s.setQuestionRubric))
+	reg.Handle("DELETE /app/courses/{id}/questions/{qid}/rubric", authz.Professor, s.course(needOwner, authz.Update, s.setQuestionRubric))
 }
 
 // QuestionChoice is a choice as the professor's form reads it, with the key.
@@ -274,13 +274,13 @@ func (in questionInput) build(kind string, prev *questions.Data) (built, error) 
 // listQuestions answers GET /app/courses/{id}/questions?tag=&kind=&cursor=&limit=:
 // {questions, tags, next}, newest first, QuestionsPage at most per page;
 // tags are the whole bank's, for the filter.
-func (s *Service) listQuestions(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) listQuestions(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	id, err := courseID(r)
 	if err != nil {
 		return err
 	}
 	ctx := r.Context()
-	if _, err := q.GetCourse(ctx, dbq.GetCourseParams{ID: id, OwnerID: a.AccountID}); err != nil {
+	if _, err := q.GetCourse(ctx, dbq.GetCourseParams{ID: id, OwnerID: ca.Owner}); err != nil {
 		return notFoundIfNoRows(err)
 	}
 	qs := r.URL.Query()
@@ -294,7 +294,7 @@ func (s *Service) listQuestions(w http.ResponseWriter, r *http.Request, a auth.A
 	}
 	// retired=1: the retired questions, instead of the active ones (M3-T05a).
 	retired := qs.Get("retired") == "1"
-	p := dbq.ListQuestionsParams{CourseID: id, OwnerID: a.AccountID, Lim: int32(lim + 1), Retired: retired}
+	p := dbq.ListQuestionsParams{CourseID: id, OwnerID: ca.Owner, Lim: int32(lim + 1), Retired: retired}
 	if t := qs.Get("tag"); t != "" {
 		// Checked as a stored tag is: anything else matches nothing anyway.
 		tags, err := questions.Tags([]string{t})
@@ -320,7 +320,7 @@ func (s *Service) listQuestions(w http.ResponseWriter, r *http.Request, a auth.A
 	if err != nil {
 		return err
 	}
-	tags, err := q.QuestionTags(ctx, dbq.QuestionTagsParams{CourseID: id, OwnerID: a.AccountID, Retired: retired})
+	tags, err := q.QuestionTags(ctx, dbq.QuestionTagsParams{CourseID: id, OwnerID: ca.Owner, Retired: retired})
 	if err != nil {
 		return err
 	}
@@ -347,7 +347,7 @@ func (s *Service) listQuestions(w http.ResponseWriter, r *http.Request, a auth.A
 // createQuestion answers POST /app/courses/{id}/questions {kind, prompt_md,
 // choices?, partial_credit?, value?, points?, tags?}: 201 {question}. 409
 // too_many past MaxQuestions.
-func (s *Service) createQuestion(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) createQuestion(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	var in questionInput
 	if err := httpx.DecodeJSONLimit(w, r, &in, questionsLimit); err != nil {
 		return err
@@ -359,18 +359,18 @@ func (s *Service) createQuestion(w http.ResponseWriter, r *http.Request, a auth.
 	ctx := r.Context()
 	// The course's lock: the count below holds, and the file cleanup (which
 	// takes it too) sees this prompt's images as used.
-	c, err := lockedCourse(r, a, q)
+	c, err := lockedCourse(r, ca, q)
 	if err != nil {
 		return err
 	}
-	n, err := q.CountQuestions(ctx, dbq.CountQuestionsParams{CourseID: c.ID, OwnerID: a.AccountID})
+	n, err := q.CountQuestions(ctx, dbq.CountQuestionsParams{CourseID: c.ID, OwnerID: ca.Owner})
 	if err != nil {
 		return err
 	}
 	if int(n.Active) >= MaxQuestions || int(n.Total) >= MaxAllQuestions {
 		return httpx.Conflict("too_many", "this course has too many questions")
 	}
-	x, err := q.CreateQuestion(ctx, dbq.CreateQuestionParams{ID: db.NewID(), CourseID: c.ID, OwnerID: a.AccountID, Kind: in.Kind,
+	x, err := q.CreateQuestion(ctx, dbq.CreateQuestionParams{ID: db.NewID(), CourseID: c.ID, OwnerID: ca.Owner, Kind: in.Kind,
 		PromptMd: b.prompt, Data: b.data, AnswerKey: b.key, DefaultPoints: numeric(b.points), Tags: b.tags})
 	if err != nil {
 		return err
@@ -387,7 +387,7 @@ func (s *Service) createQuestion(w http.ResponseWriter, r *http.Request, a auth.
 
 // getQuestion answers GET /app/courses/{id}/questions/{qid}: {question},
 // with its choices and its key.
-func (s *Service) getQuestion(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) getQuestion(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	id, err := courseID(r)
 	if err != nil {
 		return err
@@ -396,11 +396,11 @@ func (s *Service) getQuestion(w http.ResponseWriter, r *http.Request, a auth.Act
 	if err != nil {
 		return err
 	}
-	x, err := q.GetQuestion(r.Context(), dbq.GetQuestionParams{ID: qid, CourseID: id, OwnerID: a.AccountID})
+	x, err := q.GetQuestion(r.Context(), dbq.GetQuestionParams{ID: qid, CourseID: id, OwnerID: ca.Owner})
 	if err != nil {
 		return notFoundIfNoRows(err)
 	}
-	v, err := sourcedView(r.Context(), q, a.AccountID, x)
+	v, err := sourcedView(r.Context(), q, ca.Owner, x)
 	if err != nil {
 		return err
 	}
@@ -412,7 +412,7 @@ func (s *Service) getQuestion(w http.ResponseWriter, r *http.Request, a auth.Act
 // choices?, …}: the kind stays. A choice sent with its id keeps it (its text
 // and its place may change); one sent without an id is new; one left out is
 // gone.
-func (s *Service) updateQuestion(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) updateQuestion(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	qid, err := pathUUID(r, "qid")
 	if err != nil {
 		return err
@@ -422,11 +422,11 @@ func (s *Service) updateQuestion(w http.ResponseWriter, r *http.Request, a auth.
 		return err
 	}
 	ctx := r.Context()
-	c, err := lockedCourse(r, a, q)
+	c, err := lockedCourse(r, ca, q)
 	if err != nil {
 		return err
 	}
-	x, err := q.GetQuestionForUpdate(ctx, dbq.GetQuestionForUpdateParams{ID: qid, CourseID: c.ID, OwnerID: a.AccountID})
+	x, err := q.GetQuestionForUpdate(ctx, dbq.GetQuestionForUpdateParams{ID: qid, CourseID: c.ID, OwnerID: ca.Owner})
 	if err != nil {
 		return notFoundIfNoRows(err)
 	}
@@ -442,18 +442,18 @@ func (s *Service) updateQuestion(w http.ResponseWriter, r *http.Request, a auth.
 		return err
 	}
 	before := x.PromptMd
-	if x, err = q.UpdateQuestion(ctx, dbq.UpdateQuestionParams{ID: qid, CourseID: c.ID, OwnerID: a.AccountID,
+	if x, err = q.UpdateQuestion(ctx, dbq.UpdateQuestionParams{ID: qid, CourseID: c.ID, OwnerID: ca.Owner,
 		PromptMd: b.prompt, Data: b.data, AnswerKey: b.key, DefaultPoints: numeric(b.points), Tags: b.tags}); err != nil {
 		return err
 	}
 	// Images taken out of the saved prompt.
-	if err := releaseCourseFiles(ctx, q, a, c.ID, removedFrom(before, x.PromptMd)); err != nil {
+	if err := releaseCourseFiles(ctx, q, a, ca, removedFrom(before, x.PromptMd)); err != nil {
 		return err
 	}
 	if err := audit.Platform(ctx, q, a, "course.question_updated", "course", c.ID, map[string]any{"question": qid}); err != nil {
 		return err
 	}
-	v, err := sourcedView(ctx, q, a.AccountID, x)
+	v, err := sourcedView(ctx, q, ca.Owner, x)
 	if err != nil {
 		return err
 	}
@@ -461,21 +461,21 @@ func (s *Service) updateQuestion(w http.ResponseWriter, r *http.Request, a auth.
 }
 
 // deleteQuestion answers DELETE /app/courses/{id}/questions/{qid}: 204.
-func (s *Service) deleteQuestion(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) deleteQuestion(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	qid, err := pathUUID(r, "qid")
 	if err != nil {
 		return err
 	}
 	ctx := r.Context()
-	c, err := lockedCourse(r, a, q)
+	c, err := lockedCourse(r, ca, q)
 	if err != nil {
 		return err
 	}
-	x, err := q.GetQuestionForUpdate(ctx, dbq.GetQuestionForUpdateParams{ID: qid, CourseID: c.ID, OwnerID: a.AccountID})
+	x, err := q.GetQuestionForUpdate(ctx, dbq.GetQuestionForUpdateParams{ID: qid, CourseID: c.ID, OwnerID: ca.Owner})
 	if err != nil {
 		return notFoundIfNoRows(err)
 	}
-	if n, err := q.DeleteQuestion(ctx, dbq.DeleteQuestionParams{ID: qid, CourseID: c.ID, OwnerID: a.AccountID}); err != nil {
+	if n, err := q.DeleteQuestion(ctx, dbq.DeleteQuestionParams{ID: qid, CourseID: c.ID, OwnerID: ca.Owner}); err != nil {
 		// A quiz uses it (M3-T05), in any of the professor's classes and
 		// orgs: the foreign key refuses, whatever this scope can see.
 		if pe := new(pgconn.PgError); errors.As(err, &pe) && pe.Code == "23503" {
@@ -486,7 +486,7 @@ func (s *Service) deleteQuestion(w http.ResponseWriter, r *http.Request, a auth.
 		return httpx.NotFound("not_found")
 	}
 	// Its prompt's images may now be unused: delete them.
-	if err := releaseCourseFiles(ctx, q, a, c.ID, fileIDsIn(x.PromptMd)); err != nil {
+	if err := releaseCourseFiles(ctx, q, a, ca, fileIDsIn(x.PromptMd)); err != nil {
 		return err
 	}
 	if err := audit.Platform(ctx, q, a, "course.question_deleted", "course", c.ID, map[string]any{"question": qid}); err != nil {
@@ -499,7 +499,7 @@ func (s *Service) deleteQuestion(w http.ResponseWriter, r *http.Request, a auth.
 // questionUses answers GET /app/courses/{id}/questions/{qid}/uses: {uses},
 // the quizzes using the question, in any of the professor's orgs (50 at
 // most), newest first.
-func (s *Service) questionUses(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) questionUses(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	id, err := courseID(r)
 	if err != nil {
 		return err
@@ -509,10 +509,10 @@ func (s *Service) questionUses(w http.ResponseWriter, r *http.Request, a auth.Ac
 		return err
 	}
 	ctx := r.Context()
-	if _, err := q.GetQuestion(ctx, dbq.GetQuestionParams{ID: qid, CourseID: id, OwnerID: a.AccountID}); err != nil {
+	if _, err := q.GetQuestion(ctx, dbq.GetQuestionParams{ID: qid, CourseID: id, OwnerID: ca.Owner}); err != nil {
 		return notFoundIfNoRows(err)
 	}
-	rows, err := q.QuestionUses(ctx, dbq.QuestionUsesParams{QuestionID: qid, OwnerID: a.AccountID, Now: time.Now()})
+	rows, err := q.QuestionUses(ctx, dbq.QuestionUsesParams{QuestionID: qid, OwnerID: ca.Owner, Now: time.Now()})
 	if err != nil {
 		return err
 	}
@@ -526,23 +526,23 @@ func (s *Service) questionUses(w http.ResponseWriter, r *http.Request, a auth.Ac
 
 // setRetired answers POST .../retire and .../restore: 200 {question}. Doing
 // it twice changes nothing. Restoring past the bank's cap is 409 too_many.
-func (s *Service) setRetired(retire bool) handler {
-	return func(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) setRetired(retire bool) courseHandler {
+	return func(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 		qid, err := pathUUID(r, "qid")
 		if err != nil {
 			return err
 		}
 		ctx := r.Context()
-		c, err := lockedCourse(r, a, q)
+		c, err := lockedCourse(r, ca, q)
 		if err != nil {
 			return err
 		}
-		x, err := q.GetQuestionForUpdate(ctx, dbq.GetQuestionForUpdateParams{ID: qid, CourseID: c.ID, OwnerID: a.AccountID})
+		x, err := q.GetQuestionForUpdate(ctx, dbq.GetQuestionForUpdateParams{ID: qid, CourseID: c.ID, OwnerID: ca.Owner})
 		if err != nil {
 			return notFoundIfNoRows(err)
 		}
 		if !retire && x.RetiredAt != nil {
-			n, err := q.CountQuestions(ctx, dbq.CountQuestionsParams{CourseID: c.ID, OwnerID: a.AccountID})
+			n, err := q.CountQuestions(ctx, dbq.CountQuestionsParams{CourseID: c.ID, OwnerID: ca.Owner})
 			if err != nil {
 				return err
 			}
@@ -550,7 +550,7 @@ func (s *Service) setRetired(retire bool) handler {
 				return httpx.Conflict("too_many", "this course has too many questions")
 			}
 		}
-		n, err := q.SetQuestionRetired(ctx, dbq.SetQuestionRetiredParams{ID: qid, CourseID: c.ID, OwnerID: a.AccountID, Retire: retire})
+		n, err := q.SetQuestionRetired(ctx, dbq.SetQuestionRetiredParams{ID: qid, CourseID: c.ID, OwnerID: ca.Owner, Retire: retire})
 		if err != nil {
 			return err
 		}
@@ -563,10 +563,10 @@ func (s *Service) setRetired(retire bool) handler {
 				return err
 			}
 		}
-		if x, err = q.GetQuestion(ctx, dbq.GetQuestionParams{ID: qid, CourseID: c.ID, OwnerID: a.AccountID}); err != nil {
+		if x, err = q.GetQuestion(ctx, dbq.GetQuestionParams{ID: qid, CourseID: c.ID, OwnerID: ca.Owner}); err != nil {
 			return err
 		}
-		v, err := sourcedView(ctx, q, a.AccountID, x)
+		v, err := sourcedView(ctx, q, ca.Owner, x)
 		if err != nil {
 			return err
 		}
@@ -584,7 +584,7 @@ func (s *Service) setRetired(retire bool) handler {
 // shared, so the two never cross.
 // The same rubric unchanged writes nothing; detaching none writes nothing.
 // item_points is the question's default points (a quiz may give it others).
-func (s *Service) setQuestionRubric(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) setQuestionRubric(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	remove := r.Method == http.MethodDelete
 	var in rubrics.AttachInput
 	if !remove {
@@ -597,11 +597,11 @@ func (s *Service) setQuestionRubric(w http.ResponseWriter, r *http.Request, a au
 		return err
 	}
 	ctx := r.Context()
-	c, err := lockedCourse(r, a, q)
+	c, err := lockedCourse(r, ca, q)
 	if err != nil {
 		return err
 	}
-	x, err := q.GetQuestionForUpdate(ctx, dbq.GetQuestionForUpdateParams{ID: qid, CourseID: c.ID, OwnerID: a.AccountID})
+	x, err := q.GetQuestionForUpdate(ctx, dbq.GetQuestionForUpdateParams{ID: qid, CourseID: c.ID, OwnerID: ca.Owner})
 	if err != nil {
 		return notFoundIfNoRows(err)
 	}
@@ -615,7 +615,7 @@ func (s *Service) setQuestionRubric(w http.ResponseWriter, r *http.Request, a au
 		return err
 	}
 	graded := func() (bool, error) {
-		return q.QuestionGraded(ctx, dbq.QuestionGradedParams{QuestionID: qid, OwnerID: a.AccountID})
+		return q.QuestionGraded(ctx, dbq.QuestionGradedParams{QuestionID: qid, OwnerID: ca.Owner})
 	}
 	var ch rubrics.Change
 	if remove {
@@ -628,7 +628,7 @@ func (s *Service) setQuestionRubric(w http.ResponseWriter, r *http.Request, a au
 	}
 	stored := x.Rubric
 	if ch.Changed {
-		y, err := q.SetQuestionRubric(ctx, dbq.SetQuestionRubricParams{ID: qid, CourseID: c.ID, OwnerID: a.AccountID, Rubric: ch.Stored})
+		y, err := q.SetQuestionRubric(ctx, dbq.SetQuestionRubricParams{ID: qid, CourseID: c.ID, OwnerID: ca.Owner, Rubric: ch.Stored})
 		if err != nil {
 			return err
 		}

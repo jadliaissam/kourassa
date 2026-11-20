@@ -75,7 +75,8 @@ rows. Using the owner pool directly bypasses RLS: only migrations, startup
 | Platform | `orgs`, `sessions`, `jobs` | None. `orgs` and `sessions` are read before a scope exists (session by token hash, org by slug or join link); access control is in `authorize()` (M0-T05), and queries filter explicitly. `jobs` (migration 00005) is background work, not tenant data: the request role enqueues and the worker claims under an empty scope, with `SELECT, INSERT, UPDATE, DELETE` and no `TRUNCATE`; see [`jobs.md`](jobs.md). |
 | Org-scoped | `accounts`, `org_memberships`, `audit_log` | Enabled and forced (below) |
 | Org or owner (`files`, migration 00013) | `files` | Org files: the standard org rule; professor files (`org_id` NULL): `owner_id = app_account_id()`; the platform admin reads every row (usage). See [`files.md`](files.md). |
-| Professor-owned (M1+: `courses`, `sections`, ...) | none yet | `SELECT app_enable_owner_rls('<table>')` |
+| Professor-owned (M1+: `courses`, `sections`, ...) | `courses`, `course_sections`, `course_items`, `course_files`, `questions`, ... | `SELECT app_enable_owner_rls('<table>')`; the shared course content also has the collaborator policies (below, M10-T04a) |
+| Course shares (`course_collaborators`, migration 00109) | `course_collaborators` | The owner (`owner_id = app_account_id()`) for every command; the collaborator reads their own rows (`professor_id = app_account_id()`) |
 | Org-scoped (M1+: `classes`, `attendance_*`, ...) | none yet | `SELECT app_enable_org_rls('<table>')` |
 
 Every table not listed as a platform table in `TestSchemaTenancyRules` must
@@ -121,6 +122,33 @@ Policies in place:
   superuser, who can disable or drop it. Inserts do
   not use `RETURNING`, because returned rows must also pass the SELECT
   policy.
+
+- **Course collaborators** (migration 00109, M10-T04a, `docs/specs/courses.md`
+  "Sharing with named professors"): extra permissive policies, so the owner's
+  `owner_isolation` is unchanged and they only add the shared courses' rows
+  for their collaborator. Each asks `app_shared_courses(p_edit)` (SECURITY
+  DEFINER, `search_path` pinned) through an uncorrelated sub-select, so it
+  runs once per statement: the courses whose share row names
+  `app_account_id()` in a professor scope (`app_role() = 'professor'`), the
+  `edit` ones when `p_edit`, while the collaborator and the owner both hold an
+  active membership in one org that is not archived and both accounts are
+  active (`app_professors_share_org`, executable by the definers only, so a
+  request cannot ask it about any pair). A share row written for a professor
+  of another org, a student or an admin scope gives nothing.
+
+  | Table | Every role | `edit` only |
+  |---|---|---|
+  | `courses` | SELECT | UPDATE (the course lock and the syllabus; the column grants are unchanged and the API keeps the title, description and language the owner's) |
+  | `course_sections`, `course_items`, `questions` | SELECT | INSERT, UPDATE, DELETE (rows keep the owner's `owner_id`: the `(course_id, owner_id)` foreign keys hold it) |
+  | `course_files` | SELECT | none |
+  | `files` | SELECT of a professor `course_file` linked to a shared course | none (uploads, links and their release stay the owner's; the restrictive delete policy is unchanged) |
+
+  Nothing on `classes`, quizzes, attempts, rubrics, AI drafts or releases.
+  `app_colleague(p)` and `app_find_colleague(email)` (definers) answer for the
+  transaction's account only; `app_shared_course_class_ids(course)` lists the
+  owner's classes of a course for its edit collaborators (`content.updated`).
+  The definers read `course_collaborators` through `share_lookup` (SELECT to
+  the migrating role), like the other `*_lookup` policies.
 
 `FORCE ROW LEVEL SECURITY` is defense in depth: it makes a non-superuser
 owner subject to the policies too. It does not affect the production

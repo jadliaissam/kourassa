@@ -87,6 +87,16 @@ tenants are not confirmed to exist; a missing id gives the same 404).
 Domain packages add finer rules on top when they add their resources (class
 membership, the read-only class predicate for student writes).
 
+**Shared courses (M10-T04a):** a course route first resolves the caller's
+role on the course from the database (`courses.Access`: `owner`, or the share
+role `read`, `copy`, `edit`). An `OwnedData` course another professor shares
+with the caller is then served per role: unknown or not shared `404`, shared
+but the role is short of the route's (`read` or `copy` on a write, any
+collaborator on the owner's routes: settings, uploads, sharing, releases,
+uses, rubrics, AI drafts) `403 forbidden`. The table of routes per role is in
+`docs/specs/courses.md` ("Sharing with named professors"); the course files'
+download follows it (`docs/specs/files.md`).
+
 ## Isolation harness (`authztest`)
 
 - `NewWorld` seeds orgs A and B (each with a professor member), a platform admin, a

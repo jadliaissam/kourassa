@@ -43,17 +43,6 @@ const (
 // content), so it says nothing about content a class keeps hidden.
 const ContentUpdated = realtime.ContentUpdated
 
-// contentChanged emits ContentUpdated on each class of the course, across
-// the owner's orgs, in the transaction of the change: two statements however
-// many classes (realtime.EmitEach). Call it last, after the audit row.
-func contentChanged(ctx context.Context, q *dbq.Queries, owner, course uuid.UUID) error {
-	topics, err := q.CourseClassTopics(ctx, dbq.CourseClassTopicsParams{CourseID: course, OwnerID: owner})
-	if err != nil {
-		return err
-	}
-	return realtime.EmitEach(ctx, q, topics, ContentUpdated, nil)
-}
-
 // Languages a course can be taught in.
 var Languages = []string{"fr", "ar", "en"}
 
@@ -95,15 +84,18 @@ func (s *Service) WithFiles(fs *files.Service) *Service {
 func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/courses", authz.Professor, s.run(authz.Read, s.list))
 	reg.Handle("POST /app/courses", authz.Professor, s.run(authz.Create, s.create))
-	reg.Handle("GET /app/courses/{id}", authz.Professor, s.run(authz.Read, s.get))
-	reg.Handle("PUT /app/courses/{id}", authz.Professor, s.run(authz.Update, s.update))
-	reg.Handle("PUT /app/courses/{id}/syllabus", authz.Professor, s.run(authz.Update, s.setSyllabus))
+	reg.Handle("GET /app/courses/{id}", authz.Professor, s.course(needRead, authz.Read, s.get))
+	// The title, description and language stay the owner's (M10-T04a).
+	reg.Handle("PUT /app/courses/{id}", authz.Professor, s.course(needOwner, authz.Update, s.update))
+	reg.Handle("PUT /app/courses/{id}/syllabus", authz.Professor, s.course(needEdit, authz.Update, s.setSyllabus))
 	s.sectionRoutes(reg)
 	s.itemRoutes(reg)
 	s.fileRoutes(reg)
 	s.questionRoutes(reg)
 	// The AI question drafts (M9-T04a, drafts.go).
 	s.draftRoutes(reg)
+	// Sharing with named professors (M10-T04a, sharing.go).
+	s.shareRoutes(reg)
 }
 
 // View is a course as the API returns it.
@@ -117,6 +109,17 @@ type View struct {
 	// SyllabusMD is the syllabus (M2-T01), Markdown: on one course's
 	// answers, not in the list.
 	SyllabusMD *string `json:"syllabus_md,omitempty"`
+	// Access is the caller's role on the course (M10-T04a): owner, read,
+	// copy or edit, so the web can adapt.
+	Access string `json:"access,omitempty"`
+	// Owner is a shared course's owner (absent on one's own courses).
+	Owner *CourseOwner `json:"owner,omitempty"`
+}
+
+// CourseOwner is the professor who owns a shared course.
+type CourseOwner struct {
+	ID          uuid.UUID `json:"id"`
+	DisplayName string    `json:"display_name"`
 }
 
 func view(c dbq.Course) View {
@@ -199,7 +202,9 @@ func parseCursor(c string) (*time.Time, *uuid.UUID, error) {
 }
 
 // list answers GET /app/courses?cursor=&limit=: the professor's courses,
-// newest first, PageSize at most per page.
+// newest first, PageSize at most per page. With shared=1 (M10-T04a) it
+// lists the courses shared with the professor instead, each with its access
+// and its owner, in the same shape and order.
 func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	qs := r.URL.Query()
 	lim := PageSize
@@ -210,27 +215,58 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, q *
 		}
 		lim = n
 	}
-	p := dbq.ListCoursesParams{OwnerID: a.AccountID, Lim: int32(lim + 1)}
+	var beforeAt *time.Time
+	var beforeID *uuid.UUID
 	if c := qs.Get("cursor"); c != "" {
 		var err error
-		if p.BeforeAt, p.BeforeID, err = parseCursor(c); err != nil {
+		if beforeAt, beforeID, err = parseCursor(c); err != nil {
 			return err
 		}
 	}
-	rows, err := q.ListCourses(r.Context(), p)
-	if err != nil {
-		return err
+	var shared bool
+	switch qs.Get("shared") {
+	case "", "0":
+	case "1":
+		shared = true
+	default:
+		return httpx.BadRequest("bad_shared", "shared is 0 or 1")
+	}
+	var rows []View
+	var last []dbq.Course
+	if shared {
+		got, err := q.ListSharedCourses(r.Context(), dbq.ListSharedCoursesParams{AccountID: a.AccountID, BeforeAt: beforeAt, BeforeID: beforeID, Lim: int32(lim + 1)})
+		if err != nil {
+			return err
+		}
+		for _, x := range got {
+			v := view(x.Course)
+			v.Access = x.Role
+			v.Owner = &CourseOwner{ID: x.Course.OwnerID, DisplayName: x.OwnerName}
+			rows = append(rows, v)
+			last = append(last, x.Course)
+		}
+	} else {
+		got, err := q.ListCourses(r.Context(), dbq.ListCoursesParams{OwnerID: a.AccountID, BeforeAt: beforeAt, BeforeID: beforeID, Lim: int32(lim + 1)})
+		if err != nil {
+			return err
+		}
+		for _, c := range got {
+			v := view(c)
+			v.Access = RoleOwner
+			rows = append(rows, v)
+			last = append(last, c)
+		}
 	}
 	out := struct {
 		Courses []View `json:"courses"`
 		Next    string `json:"next"`
 	}{Courses: []View{}}
-	for i, c := range rows {
+	for i, v := range rows {
 		if i == lim {
-			out.Next = cursor(rows[i-1])
+			out.Next = cursor(last[i-1])
 			break
 		}
-		out.Courses = append(out.Courses, view(c))
+		out.Courses = append(out.Courses, v)
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, out)
@@ -253,7 +289,9 @@ func (s *Service) create(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	if err := audit.Platform(r.Context(), q, a, "course.created", "course", c.ID, nil); err != nil {
 		return err
 	}
-	return httpx.JSON(w, http.StatusCreated, map[string]View{"course": view(c)})
+	v := view(c)
+	v.Access = RoleOwner
+	return httpx.JSON(w, http.StatusCreated, map[string]View{"course": v})
 }
 
 // courseID parses {id}; anything else is the same 404 as another owner's course.
@@ -272,26 +310,37 @@ func notFoundIfNoRows(err error) error {
 	return err
 }
 
-func (s *Service) get(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
-	id, err := courseID(r)
-	if err != nil {
-		return err
-	}
-	c, err := q.GetCourse(r.Context(), dbq.GetCourseParams{ID: id, OwnerID: a.AccountID})
+func (s *Service) get(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
+	c, err := q.GetCourse(r.Context(), dbq.GetCourseParams{ID: ca.CourseID, OwnerID: ca.Owner})
 	if err != nil {
 		return notFoundIfNoRows(err)
 	}
+	v, err := fullFor(r.Context(), q, ca, c)
+	if err != nil {
+		return err
+	}
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string]View{"course": full(c)})
+	return httpx.JSON(w, http.StatusOK, map[string]View{"course": v})
+}
+
+// fullFor is full with the caller's access and, on a shared course, its owner.
+func fullFor(ctx context.Context, q *dbq.Queries, ca Access, c dbq.Course) (View, error) {
+	v := full(c)
+	v.Access = ca.Role
+	if !ca.IsOwner() {
+		name, err := q.ProfessorName(ctx, c.OwnerID)
+		if err != nil {
+			return v, err
+		}
+		v.Owner = &CourseOwner{ID: c.OwnerID, DisplayName: name}
+	}
+	return v, nil
 }
 
 // update answers PUT /app/courses/{id}; a save that changes nothing writes
 // nothing (no update, no audit row).
-func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
-	id, err := courseID(r)
-	if err != nil {
-		return err
-	}
+func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
+	id := ca.CourseID
 	var in input
 	if err := httpx.DecodeJSON(w, r, &in); err != nil {
 		return err
@@ -300,7 +349,7 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		return err
 	}
 	ctx := r.Context()
-	before, err := q.GetCourseForUpdate(ctx, dbq.GetCourseForUpdateParams{ID: id, OwnerID: a.AccountID})
+	before, err := q.GetCourseForUpdate(ctx, dbq.GetCourseForUpdateParams{ID: id, OwnerID: ca.Owner})
 	if err != nil {
 		return notFoundIfNoRows(err)
 	}
@@ -317,18 +366,22 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	c := before
 	if len(fields) > 0 {
 		if c, err = q.UpdateCourse(ctx, dbq.UpdateCourseParams{
-			ID: id, OwnerID: a.AccountID, Title: in.Title, Description: in.Description, Language: in.Language,
+			ID: id, OwnerID: ca.Owner, Title: in.Title, Description: in.Description, Language: in.Language,
 		}); err != nil {
 			return err
 		}
 		if err := audit.Platform(ctx, q, a, "course.updated", "course", id, map[string]any{"fields": fields}); err != nil {
 			return err
 		}
-		if err := contentChanged(ctx, q, a.AccountID, id); err != nil {
+		if err := contentChanged(ctx, q, ca); err != nil {
 			return err
 		}
 	}
-	return httpx.JSON(w, http.StatusOK, map[string]View{"course": full(c)})
+	v, err := fullFor(ctx, q, ca, c)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]View{"course": v})
 }
 
 // MaxSyllabus bounds a syllabus, in characters.
@@ -339,11 +392,8 @@ const MaxSyllabus = 50000
 // control character but newline and tab). Rendering and sanitizing happen in
 // the browser. A save that changes nothing writes nothing; a change is
 // audited (course.syllabus_updated, its length only).
-func (s *Service) setSyllabus(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
-	id, err := courseID(r)
-	if err != nil {
-		return err
-	}
+func (s *Service) setSyllabus(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
+	id := ca.CourseID
 	var in struct {
 		SyllabusMD string `json:"syllabus_md"`
 	}
@@ -357,25 +407,29 @@ func (s *Service) setSyllabus(w http.ResponseWriter, r *http.Request, a auth.Act
 		return httpx.BadRequest("invalid_syllabus", "the syllabus has at most 50000 characters")
 	}
 	ctx := r.Context()
-	c, err := q.GetCourseForUpdate(ctx, dbq.GetCourseForUpdateParams{ID: id, OwnerID: a.AccountID})
+	c, err := q.GetCourseForUpdate(ctx, dbq.GetCourseForUpdateParams{ID: id, OwnerID: ca.Owner})
 	if err != nil {
 		return notFoundIfNoRows(err)
 	}
 	if c.SyllabusMd != md {
 		before := c.SyllabusMd
-		if c, err = q.SetCourseSyllabus(ctx, dbq.SetCourseSyllabusParams{ID: id, OwnerID: a.AccountID, SyllabusMd: md}); err != nil {
+		if c, err = q.SetCourseSyllabus(ctx, dbq.SetCourseSyllabusParams{ID: id, OwnerID: ca.Owner, SyllabusMd: md}); err != nil {
 			return err
 		}
 		// Images taken out of the saved syllabus.
-		if err := releaseCourseFiles(ctx, q, a, id, removedFrom(before, md)); err != nil {
+		if err := releaseCourseFiles(ctx, q, a, ca, removedFrom(before, md)); err != nil {
 			return err
 		}
 		if err := audit.Platform(ctx, q, a, "course.syllabus_updated", "course", id, map[string]any{"length": utf8.RuneCountInString(md)}); err != nil {
 			return err
 		}
-		if err := contentChanged(ctx, q, a.AccountID, id); err != nil {
+		if err := contentChanged(ctx, q, ca); err != nil {
 			return err
 		}
 	}
-	return httpx.JSON(w, http.StatusOK, map[string]View{"course": full(c)})
+	v, err := fullFor(ctx, q, ca, c)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]View{"course": v})
 }
