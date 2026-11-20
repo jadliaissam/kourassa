@@ -12,7 +12,7 @@ LEFT JOIN student_profiles p ON p.account_id = a.id AND p.org_id = a.org_id
 WHERE a.id = @account_id AND a.org_id = @org_id AND a.kind = 'student';
 
 -- name: ExportClasses :many
-SELECT c.title, prof.display_name AS professor_name, m.status, m.joined_at,
+SELECT c.title, prof.display_name AS professor_name, m.status, m.joined_at, m.leaderboard_optin,
        coalesce((SELECT string_agg(g.name, ', ' ORDER BY g.kind, g.name)
                  FROM member_groups mg JOIN class_groups g ON g.id = mg.group_id AND g.org_id = mg.org_id
                  WHERE mg.member_id = m.id AND mg.org_id = m.org_id), '')::text AS groups
@@ -324,3 +324,15 @@ LIMIT @lim;
 -- name: ExportItemProgress :many
 SELECT d.class_title::text AS class_title, d.item_title::text AS item_title, d.done_at::timestamptz AS done_at
 FROM app_export_item_progress(@org_id::uuid, @account_id::uuid, @lim::integer) AS d (class_title, item_title, done_at);
+
+-- M11 (M11-T04a). The badges of her memberships in this org (her own rows,
+-- member_badges_own): the class's current title, the badge's key, when
+-- earned. Never an id.
+-- name: ExportBadges :many
+SELECT c.title AS class_title, b.badge, b.earned_at
+FROM member_badges b
+JOIN class_members m ON m.id = b.member_id AND m.class_id = b.class_id AND m.org_id = b.org_id
+JOIN classes c ON c.id = b.class_id AND c.org_id = b.org_id
+WHERE m.org_id = @org_id AND m.account_id = @account_id
+ORDER BY b.earned_at, c.id, b.badge
+LIMIT @lim;

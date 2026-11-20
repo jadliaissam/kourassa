@@ -675,6 +675,51 @@ func (q *Queries) ExportAttendance(ctx context.Context, arg ExportAttendancePara
 	return items, nil
 }
 
+const exportBadges = `-- name: ExportBadges :many
+SELECT c.title AS class_title, b.badge, b.earned_at
+FROM member_badges b
+JOIN class_members m ON m.id = b.member_id AND m.class_id = b.class_id AND m.org_id = b.org_id
+JOIN classes c ON c.id = b.class_id AND c.org_id = b.org_id
+WHERE m.org_id = $1 AND m.account_id = $2
+ORDER BY b.earned_at, c.id, b.badge
+LIMIT $3
+`
+
+type ExportBadgesParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportBadgesRow struct {
+	ClassTitle string
+	Badge      string
+	EarnedAt   time.Time
+}
+
+// M11 (M11-T04a). The badges of her memberships in this org (her own rows,
+// member_badges_own): the class's current title, the badge's key, when
+// earned. Never an id.
+func (q *Queries) ExportBadges(ctx context.Context, arg ExportBadgesParams) ([]ExportBadgesRow, error) {
+	rows, err := q.db.Query(ctx, exportBadges, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportBadgesRow
+	for rows.Next() {
+		var i ExportBadgesRow
+		if err := rows.Scan(&i.ClassTitle, &i.Badge, &i.EarnedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const exportChatMessages = `-- name: ExportChatMessages :many
 SELECT c.title AS class_title, ch.kind AS channel_kind, m.created_at,
        (CASE WHEN m.deleted_at IS NULL THEN m.body ELSE '' END)::text AS body,
@@ -742,7 +787,7 @@ func (q *Queries) ExportChatMessages(ctx context.Context, arg ExportChatMessages
 }
 
 const exportClasses = `-- name: ExportClasses :many
-SELECT c.title, prof.display_name AS professor_name, m.status, m.joined_at,
+SELECT c.title, prof.display_name AS professor_name, m.status, m.joined_at, m.leaderboard_optin,
        coalesce((SELECT string_agg(g.name, ', ' ORDER BY g.kind, g.name)
                  FROM member_groups mg JOIN class_groups g ON g.id = mg.group_id AND g.org_id = mg.org_id
                  WHERE mg.member_id = m.id AND mg.org_id = m.org_id), '')::text AS groups
@@ -761,11 +806,12 @@ type ExportClassesParams struct {
 }
 
 type ExportClassesRow struct {
-	Title         string
-	ProfessorName string
-	Status        string
-	JoinedAt      time.Time
-	Groups        string
+	Title            string
+	ProfessorName    string
+	Status           string
+	JoinedAt         time.Time
+	LeaderboardOptin bool
+	Groups           string
 }
 
 // Not an org filter: a professor's account is global (org_id NULL).
@@ -783,6 +829,7 @@ func (q *Queries) ExportClasses(ctx context.Context, arg ExportClassesParams) ([
 			&i.ProfessorName,
 			&i.Status,
 			&i.JoinedAt,
+			&i.LeaderboardOptin,
 			&i.Groups,
 		); err != nil {
 			return nil, err
