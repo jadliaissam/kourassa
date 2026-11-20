@@ -436,6 +436,42 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			// Engagement settings (M11-T01a): org RLS, owner-only writes
+			// (restrictive policies; TestDatabaseRefusesOthersWrites in
+			// internal/engagement covers the same org).
+			Name: "class_engagement",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				c, err := seedClass(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				return q.SaveClassEngagement(ctx, dbq.SaveClassEngagementParams{Enabled: true, Leaderboard: false, Rules: []byte(`{}`),
+					UpdatedBy: b.Professor.ID, ClassID: c.ID, OrgID: c.OrgID})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				e := h.(dbq.ClassEngagement)
+				_, err := dbq.New(tx).GetClassEngagement(ctx, dbq.GetClassEngagementParams{ClassID: e.ClassID, OrgID: e.OrgID})
+				if errors.Is(err, pgx.ErrNoRows) {
+					return false, nil
+				}
+				return err == nil, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO class_engagement (class_id, org_id, rules, updated_by) VALUES ($1, $2, '{}', $3)`,
+					db.NewID(), b.Org.ID, b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE class_engagement SET enabled = false WHERE class_id = $1", h.(dbq.ClassEngagement).ClassID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				// kourassa_app has no DELETE on class_engagement: 0 rows or a refusal.
+				tag, err := tx.Exec(ctx, "DELETE FROM class_engagement WHERE class_id = $1", h.(dbq.ClassEngagement).ClassID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			// Chat channels (M8-T01a): org RLS; the owner and member filters
 			// are in internal/chat's queries.
 			Name: "chat_channels",
