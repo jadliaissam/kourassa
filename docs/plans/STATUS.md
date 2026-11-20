@@ -271,7 +271,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M10-T02b | Matching + ordering: the screens (form, answers, reviews) + e2e | done 2026-11-20 (local, rule 11; implementer Sonnet, reviewer Opus: nothing blocking; should-fix applied: ordering review marks follow the scored neighbouring pairs (controller decision, delegated), hidden Cc/Cf characters refused in the form as on the server, matching extras error, arrow per language). Web 1217 tests; e2e matching-ordering, quiz-pools, quiz-take, quiz-badges green on main. Risk: text with ZWNJ/RLM is refused (server rule since T02a) |
 | M10-T03 | Cloze type | split into T03a, T03b (rule 2) |
 | M10-T03a | Cloze: server (`{{…}}` parser, typed and list blanks, grading, attempts) | done 2026-11-20 (local, rule 11; implementer Sonnet, reviewer Opus: nothing blocking; should-fix applied: every blank empty is stored as unanswered; migration 00106). Backend `go test ./...` green. For T03b: render only real `{{n}}` markers, explain escaping `{{` in code |
-| M10-T03b | Cloze: the screens (form, inline answers, reviews) + e2e | todo |
+| M10-T03b | Cloze: the screens (form, inline answers, reviews) + e2e | doing (implementer Sonnet, branch feature/m10-t03b-cloze-screens) |
 | M10-T04 | Course / bank sharing with named professors (read/copy/edit) | todo (split before start) |
 | M10-T05 | Drop-lowest per category (off by default) | todo |
 | M10-T06 | Progress-prerequisite release | todo (split before start) |
