@@ -25,6 +25,7 @@ import { Icon } from '../ui/Icon'
 import { ChatConversation } from './ChatConversation'
 import { ParticipationModal } from './ParticipationModal'
 import { JustificationsPanel } from './Justifications'
+import { MemberDeleteSection } from './MemberDeleteDialog'
 
 // The professor's page for one student of a class (M1-T20): identity and
 // profile, attendance with rates, participation (net, history, +/− without a
@@ -59,19 +60,22 @@ export function StudentDetailsPage() {
           <FormError testId="student-details-error" message={t(errorMessageKey(details.error))} />
         )
       ) : (
-        <Details classId={classId} d={details.data} chat={chat.data} />
+        <Details orgId={orgId} classId={classId} d={details.data} chat={chat.data} />
       )}
     </ProfessorShell>
   )
 }
 
-function Details({ classId, d, chat }: { classId: string; d: MemberDetails; chat: ClassChat | undefined }) {
+function Details({ orgId, classId, d, chat }: { orgId: string; classId: string; d: MemberDetails; chat: ClassChat | undefined }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const rate = useRate()
   const m = d.member
   const [marking, setMarking] = useState<{ id: string; name: string } | null>(null)
   const [dm, setDm] = useState<ChatChannel | null>(null)
+  // The permanent delete (M10-T07c2): never in a read-only class (archived class or org) nor under impersonation; a failed chat read reads as off.
+  const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
+  const canDelete = chat?.read_only === '' && !impersonating
   return (
     <>
       <PageHeader
@@ -196,6 +200,7 @@ function Details({ classId, d, chat }: { classId: string; d: MemberDetails; chat
         </section>
         <GradesSection classId={classId} memberId={m.member_id} />
         <ProgressSection classId={classId} memberId={m.member_id} />
+        {canDelete && <MemberDeleteSection orgId={orgId} classId={classId} memberId={m.member_id} name={m.name} />}
         </div>
       </div>
       <ParticipationModal
