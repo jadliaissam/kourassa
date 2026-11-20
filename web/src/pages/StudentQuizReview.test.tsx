@@ -218,3 +218,59 @@ test('a matching question with no answer says so, as the other kinds do', async 
   expect(await screen.findByTestId('quiz-review-attempt-1-q-0-none')).toHaveTextContent('Pas de réponse.')
   expect(screen.queryByTestId('quiz-review-attempt-1-q-0-matches')).not.toBeInTheDocument()
 })
+
+const CLOZE_REVIEW = (mode: 'answers' | 'key'): QuizReview => ({
+  quiz_id: 'z1',
+  title: 'Quiz 1 : tris',
+  mode,
+  attempts: [
+    {
+      id: 'a1', attempt_no: 1, state: 'scored', submitted_at: NOW, score: 10,
+      questions: [
+        { question_id: 'c1', position: 0, kind: 'cloze', prompt_md: 'Capitale {{1}}, ville {{2}}.', points: 2,
+          cloze: [{ kind: 'text' }, { kind: 'list', options: [{ id: 'o1', text: 'Fès' }, { id: 'o2', text: 'Rabat' }] }],
+          answer: ['الرباط', 'o1'], earned: 1, key: mode === 'key' ? { cloze: [{ accepted: ['Rabat', 'الرباط'] }, { correct: 'o2' }] } : undefined },
+      ],
+    },
+  ],
+})
+
+test('a cloze in the key mode: each blank marked by a word and an icon, with the accepted answers or the right option', async () => {
+  document.cookie = 'kourassa-locale=fr; path=/'
+  backend(() => json(200, { review: CLOZE_REVIEW('key') }))
+  const { container } = renderApp('/home/classes/k1/quizzes/z1/review')
+  const c = 'quiz-review-attempt-1-q-0-cloze'
+  expect(await screen.findByTestId(`${c}-1-mark`)).toHaveTextContent('Juste')
+  expect(screen.getByTestId(`${c}-1-mark-icon`)).toBeInTheDocument()
+  expect(screen.getByTestId(`${c}-1-label`)).toHaveTextContent('Trou 1 :')
+  expect(screen.getByTestId(`${c}-1-answer`)).toHaveTextContent('الرباط')
+  expect(screen.getByTestId(`${c}-1-key-text`)).toHaveTextContent('Rabat / الرباط')
+  expect(screen.getByTestId(`${c}-2-mark`)).toHaveTextContent('Faux')
+  expect(screen.getByTestId(`${c}-2-mark-icon`)).toBeInTheDocument()
+  expect(screen.getByTestId(`${c}-2-answer`)).toHaveTextContent('Fès')
+  expect(screen.getByTestId(`${c}-2-key-text`)).toHaveTextContent('Rabat')
+  expect(screen.getByTestId(`${c}-2-key-mark`)).toHaveTextContent('Bonne réponse')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})
+
+test('a cloze in the answers mode shows the answers only: no mark, no right answer', async () => {
+  document.cookie = 'kourassa-locale=fr; path=/'
+  backend(() => json(200, { review: CLOZE_REVIEW('answers') }))
+  renderApp('/home/classes/k1/quizzes/z1/review')
+  const c = 'quiz-review-attempt-1-q-0-cloze'
+  expect(await screen.findByTestId(`${c}-2-answer`)).toHaveTextContent('Fès')
+  expect(screen.queryByTestId(`${c}-1-mark`)).not.toBeInTheDocument()
+  expect(screen.queryByTestId(`${c}-1-key`)).not.toBeInTheDocument()
+  expect(screen.queryByTestId(`${c}-2-key`)).not.toBeInTheDocument()
+})
+
+test('a cloze with no answer says so', async () => {
+  document.cookie = 'kourassa-locale=fr; path=/'
+  const review = CLOZE_REVIEW('answers')
+  review.attempts[0]!.questions[0]!.answer = null
+  backend(() => json(200, { review }))
+  renderApp('/home/classes/k1/quizzes/z1/review')
+  expect(await screen.findByTestId('quiz-review-attempt-1-q-0-none')).toHaveTextContent('Pas de réponse.')
+  expect(screen.queryByTestId('quiz-review-attempt-1-q-0-cloze')).not.toBeInTheDocument()
+})

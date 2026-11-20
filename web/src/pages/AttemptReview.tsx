@@ -24,6 +24,7 @@ import { useToast } from '../ui/toast-context'
 import { GRADE_COMMENT_MAX, REVIEW_ERRORS, reviewQuery, setAnswerGrade, type Review, type ReviewQuestion } from '../workspace/attempt-review-api'
 import { classQuery } from '../workspace/classes-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
+import { blankRight } from '../workspace/cloze'
 import { keptNeighbours, numberOf } from '../workspace/questions-api'
 
 const Markdown = lazy(() => import('../markdown/Markdown'))
@@ -272,6 +273,39 @@ function Answer({ id, q }: { id: string; q: ReviewQuestion }) {
             {t('review.orderHint')}
           </p>
         </div>
+      )
+    }
+    case 'cloze': {
+      const options = new Map((q.data.cloze ?? []).flatMap((b) => (b.options ?? []).map((o) => [o.id, o.text] as const)))
+      const given = Array.isArray(a) ? a : []
+      return (
+        <ol data-testid={`${id}-cloze`} className="flex flex-col gap-1.5 text-sm">
+          {(q.data.cloze ?? []).map((b, i) => {
+            const n = i + 1
+            const mine = given[i] ?? ''
+            const shown = b.kind === 'list' ? (options.get(mine) ?? '') : mine
+            const k = q.key.cloze?.[i]
+            const right = blankRight(b.kind, mine, k)
+            const expectedText = k ? (b.kind === 'list' ? (options.get(k.correct ?? '') ?? '') : (k.accepted ?? []).join(' / ')) : ''
+            return (
+              <li key={i} data-testid={`${id}-cloze-${n}`} data-kind={b.kind} className="flex flex-wrap items-center gap-2">
+                <span data-testid={`${id}-cloze-${n}-given`}>
+                  {t('review.clozeBlank', { n })}{' '}
+                  <bdi data-testid={`${id}-cloze-${n}-answer`} dir="auto">
+                    {shown.trim() || '—'}
+                  </bdi>
+                </span>
+                <Badge testId={`${id}-cloze-${n}-mark`} tone={right ? 'success' : 'warning'}>
+                  <Icon testId={`${id}-cloze-${n}-mark-icon`} name={right ? 'check' : 'close'} className="size-3.5" />
+                  {t(right ? 'review.correct' : 'review.wrong')}
+                </Badge>
+                <span data-testid={`${id}-cloze-${n}-expected`}>
+                  {t('review.expected', { answer: '\u2068' + expectedText + '\u2069' })}
+                </span>
+              </li>
+            )
+          })}
+        </ol>
       )
     }
     case 'essay':

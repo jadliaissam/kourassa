@@ -152,3 +152,38 @@ test('matching and ordering as the professor reads them (M10-T02b): pairs with t
   expectEveryElementHasTestId(r.container)
   expectNoDuplicateTestIds(r.container)
 })
+
+test('a cloze as the professor reads it (M10-T03b): each blank with its answer, a word and an icon, the accepted answers or the right option', async () => {
+  backend(false, {
+    ...REVIEW,
+    questions: [
+      {
+        question_id: 'z1', position: 0, kind: 'cloze', prompt_md: 'Capitale {{1}}, ville {{2}}, pays {{3}}.', points: 3,
+        data: {
+          cloze: [
+            { kind: 'text' },
+            { kind: 'list', options: [{ id: 'o1', text: 'Fès' }, { id: 'o2', text: 'Rabat' }] },
+            { kind: 'text' },
+          ],
+        },
+        key: { cloze: [{ accepted: ['Rabat', 'الرباط'] }, { correct: 'o2' }, { accepted: ['Maroc'] }] },
+        answer: ['الرِّباط', 'o1', ''], earned: 1, grade: null, pool_title: null,
+      },
+    ],
+  })
+  const r = renderApp(URL_)
+  const id = 'review-q-z1-cloze'
+  // A typed answer right once normalized (diacritics ignored), as the server scores it.
+  expect(await screen.findByTestId(`${id}-1-mark`)).toHaveTextContent('Juste')
+  expect(screen.getByTestId(`${id}-1-mark-icon`)).toBeInTheDocument()
+  expect(screen.getByTestId(`${id}-1-given`)).toHaveTextContent('Trou 1 : الرِّباط')
+  expect(screen.getByTestId(`${id}-1-expected`)).toHaveTextContent('Rabat / الرباط')
+  expect(screen.getByTestId(`${id}-2-mark`)).toHaveTextContent('Faux')
+  expect(screen.getByTestId(`${id}-2-given`)).toHaveTextContent('Fès')
+  expect(screen.getByTestId(`${id}-2-expected`)).toHaveTextContent('Rabat')
+  // An empty blank shows a dash and counts wrong.
+  expect(screen.getByTestId(`${id}-3-given`)).toHaveTextContent('Trou 3 : —')
+  expect(screen.getByTestId(`${id}-3-mark`)).toHaveTextContent('Faux')
+  expectEveryElementHasTestId(r.container)
+  expectNoDuplicateTestIds(r.container)
+})

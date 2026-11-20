@@ -627,6 +627,106 @@ test('an ordering question (M10-T02b): 3 to 10 items in the right order, moved, 
   })
 })
 
+test('a cloze question (M10-T03b): the syntax legend, a live summary per blank that names a malformed one, partial credit on by default and sent, the student preview', async () => {
+  const { calls } = backend()
+  const { container } = renderApp('/workspace/org-a/courses/c1/questions/new')
+  const kind = (await screen.findByTestId('question-kind')) as HTMLSelectElement
+  expect([...kind.options].map((o) => o.value)).toContain('cloze')
+  fireEvent.change(kind, { target: { value: 'cloze' } })
+  // The legend of the syntax, in the form.
+  const legend = screen.getByTestId('question-cloze-legend')
+  expect(legend).toHaveTextContent('{{Rabat|الرباط}}')
+  expect(legend).toHaveTextContent('{{Rabat|~Fès|~Tanger}}')
+  expect(screen.getByTestId('question-cloze-syntax-escape')).toHaveTextContent('\\{\\{')
+  expect(screen.getByTestId('question-cloze-syntax-limits')).toHaveTextContent('sans { ni }')
+  expect(screen.getByTestId('question-partial')).toBeChecked()
+  expect(screen.getByTestId('question-cloze-summary-empty')).toHaveTextContent('Aucun trou')
+
+  fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'La capitale est {{Rabat|الرباط}}.' } })
+  expect(screen.getByTestId('question-cloze-blank-1')).toHaveTextContent(/^Trou 1 : à saisir — Rabat, الرباط$/)
+  // A malformed blank is named at once, and again when saving is tried; nothing is sent.
+  fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'La capitale est {{Rabat|الرباط}}, ou {{Fès|Tanger|~Meknès}}.' } })
+  expect(screen.getByTestId('question-cloze-blank-2')).toHaveAttribute('data-state', 'error')
+  expect(screen.getByTestId('question-cloze-blank-2-text')).toHaveTextContent('Trou 2 : une liste n’a qu’une seule bonne option')
+  expect(screen.getByTestId('question-cloze-blank-2-icon')).toBeInTheDocument()
+  expect(screen.getByTestId('question-cloze-preview-empty')).toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('question-save'))
+  expect(screen.getByTestId('question-save-error')).toHaveTextContent('Trou 2 : une liste n’a qu’une seule bonne option')
+  expect(calls('POST /app/courses/c1/questions')).toHaveLength(0)
+  fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'La capitale est {{Rabat|الرباط}}, ou {{ Rabat | ~Fès | ~Tanger }}. {{Fès|~Tanger' } })
+  expect(screen.getByTestId('question-cloze-summary-problem')).toHaveTextContent('n’est pas fermé')
+  fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'La capitale est {{Rabat|الرباط}}, ou {{ Rabat | ~Fès | ~Tanger }}.' } })
+  expect(screen.queryByTestId('question-save-error')).not.toBeInTheDocument()
+  expect(screen.getByTestId('question-cloze-blank-2')).toHaveTextContent(/^Trou 2 : liste — Rabat ✓\(bonne option\), Fès, Tanger$/)
+
+  // The preview: the stored prompt (markers), a text field and a select, scored as the server would.
+  const text = await screen.findByTestId('preview-cloze-text')
+  expect(text).not.toHaveTextContent('Rabat|')
+  fireEvent.change(screen.getByTestId('preview-cloze-1'), { target: { value: ' الرِّباط ' } })
+  expect(screen.getByTestId('question-cloze-preview-score')).toHaveTextContent('1 / 2')
+  const select = screen.getByTestId('preview-cloze-2') as HTMLSelectElement
+  expect([...select.options].map((o) => o.textContent)).toEqual(['—', 'Fès', 'Rabat', 'Tanger'])
+  fireEvent.change(select, { target: { value: [...select.options].find((o) => o.textContent === 'Tanger')!.value } })
+  expect(screen.getByTestId('question-cloze-preview-score')).toHaveTextContent('1 / 2')
+  fireEvent.change(select, { target: { value: [...select.options].find((o) => o.textContent === 'Rabat')!.value } })
+  expect(screen.getByTestId('question-cloze-preview-score')).toHaveTextContent('2 / 2')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  // Partial credit is sent explicitly, on by default; the prompt goes as written.
+  fireEvent.click(screen.getByTestId('question-save'))
+  await screen.findByTestId('bank-q-q1')
+  expect(body(calls('POST /app/courses/c1/questions')[0])).toEqual({
+    kind: 'cloze',
+    prompt_md: 'La capitale est {{Rabat|الرباط}}, ou {{ Rabat | ~Fès | ~Tanger }}.',
+    partial_credit: true,
+    points: 1,
+    tags: [],
+  })
+  expect(screen.getByTestId('bank-q-q1-kind')).toHaveTextContent('Texte à trous (saisie ou liste)')
+})
+
+test('a cloze question edited: the prompt as written fills the form, partial credit off is sent as false, the server\'s refusal of a blank is explained', async () => {
+  const CLOZE: Question = {
+    ...SINGLE,
+    id: 'q7',
+    kind: 'cloze',
+    prompt_md: 'La capitale est {{Rabat|الرباط}} ({{Rabat|~Fès}}).',
+    choices: [],
+    partial_credit: true,
+    blanks: [
+      { kind: 'text', accepted: ['Rabat', 'الرباط'] },
+      { kind: 'list', options: [{ text: 'Rabat', correct: true }, { text: 'Fès', correct: false }] },
+    ],
+  }
+  const { calls } = backend([CLOZE])
+  renderApp('/workspace/org-a/courses/c1/questions/q7')
+  expect(await screen.findByTestId('question-prompt')).toHaveValue('La capitale est {{Rabat|الرباط}} ({{Rabat|~Fès}}).')
+  expect(screen.getByTestId('question-partial')).toBeChecked()
+  expect(screen.getByTestId('question-cloze-blank-1')).toHaveTextContent('à saisir')
+  expect(screen.getByTestId('question-cloze-blank-2')).toHaveTextContent('liste — Rabat')
+  fireEvent.click(screen.getByTestId('question-partial'))
+  fireEvent.click(screen.getByTestId('question-save'))
+  await screen.findByText('Question enregistrée.')
+  expect(body(calls('PUT /app/courses/c1/questions/q7')[0])).toEqual({
+    prompt_md: 'La capitale est {{Rabat|الرباط}} ({{Rabat|~Fès}}).',
+    partial_credit: false,
+    points: 2,
+    tags: ['Tris'],
+  })
+})
+
+test('a hidden character in a blank is named before the request; the cloze kind is a filter of the bank', async () => {
+  const CLOZE: Question = { ...SINGLE, id: 'q7', kind: 'cloze', prompt_md: 'A {{1}} et {{2}}', choices: [], partial_credit: true }
+  backend([SINGLE, CLOZE])
+  renderApp('/workspace/org-a/courses/c1?tab=questions')
+  fireEvent.change(await screen.findByTestId('bank-kind'), { target: { value: 'cloze' } })
+  await waitFor(() => expect(screen.queryByTestId('bank-q-q1')).not.toBeInTheDocument())
+  expect(screen.getByTestId('bank-q-q7-kind')).toHaveTextContent('Texte à trous (saisie ou liste)')
+  // The excerpt shows a marker as an ellipsis, as the word bag's.
+  expect(screen.getByTestId('bank-q-q7-open')).toHaveTextContent('A … et …')
+})
+
 test('word-bag blanks keep their number wherever Markdown puts them: highlighted code, escaped brackets, attributes, links', async () => {
   backend()
   renderApp('/workspace/org-a/courses/c1/questions/new')
@@ -725,6 +825,7 @@ test('a question that does not exist', async () => {
 
 test('tags from text and a prompt as a line of text', () => {
   expect(excerptText('Le tri [[1]] est en O(n [[2]] n).')).toBe('Le tri … est en O(n … n).')
+  expect(excerptText('La capitale est {{1}} ou {{2}}, et {{3')).toBe('La capitale est … ou …, et …')
   expect(wordBagOf('[[a]] puis [[ b ]] puis [[a]]', ['x', 'x'])).toEqual({
     prompt: '[[1]] puis [[2]] puis [[3]]',
     words: [{ id: 'r0', text: 'a' }, { id: 'r2', text: 'a' }, { id: 'r1', text: 'b' }, { id: 'd0', text: 'x' }],
