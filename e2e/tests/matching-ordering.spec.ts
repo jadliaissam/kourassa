@@ -56,13 +56,20 @@ async function pick(page: Page, premise: string, response: string) {
 /** Moves the items, with the buttons, until they stand in `target` order. */
 async function arrange(page: Page, target: string[]) {
   const texts = () => page.locator('[data-testid^="answer-order-"][data-testid$="-text"]').allTextContents()
+  let moved = false
   for (let i = 0; i < target.length; i++) {
     let at = (await texts()).indexOf(target[i]!)
     while (at > i) {
       await page.getByTestId(`answer-order-${at}-up`).click()
+      moved = true
       at--
       await expect.poll(async () => (await texts())[at]).toBe(target[i])
     }
+  }
+  // The shuffle may already show the target (nothing to move, so nothing answered): swap the first two and back.
+  if (!moved) {
+    await page.getByTestId('answer-order-0-down').click()
+    await arrange(page, target)
   }
 }
 
