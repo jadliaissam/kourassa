@@ -227,8 +227,9 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"item_progress.member_id": followsMembership, "lab_extensions.member_id": followsMembership,
 		"lab_submissions.member_id": followsMembership, "member_groups.member_id": followsMembership,
 		"member_notes.member_id": followsMembership, "participation_marks.member_id": followsMembership,
-		"member_badges.member_id":   followsMembership, // M11-T02a; the opt-in is a column of the membership
-		"roster_entries.claimed_by": followsMembership,
+		"member_badges.member_id":       followsMembership, // M11-T02a; the opt-in is a column of the membership
+		"member_flag_snoozes.member_id": followsMembership, // M11-T03a
+		"roster_entries.claimed_by":     followsMembership,
 		// Moved (decision 3).
 		"class_members.account_id": moved, "files.owner_id": moved, "chat_messages.sender_id": moved,
 		"chat_messages.deleted_by": moved, "chat_reads.account_id": moved, "chat_reports.reporter_id": moved,
@@ -247,6 +248,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"assignment_feedback.updated_by": notStudent, "attendance_records.corrected_by": notStudent,
 		"attendance_sessions.closed_by": notStudent, "attendance_sessions.created_by": notStudent,
 		"chat_reports.handled_by": notStudent, "class_section_release.updated_by": notStudent, "class_engagement.updated_by": notStudent,
+		"class_risk.updated_by": notStudent, "member_flag_snoozes.snoozed_by": notStudent,
 		"classes.owner_id": notStudent, "course_collaborators.created_by": notStudent,
 		"course_collaborators.owner_id": notStudent, "course_collaborators.professor_id": notStudent,
 		"course_files.owner_id": notStudent, "course_items.owner_id": notStudent, "course_sections.owner_id": notStudent,

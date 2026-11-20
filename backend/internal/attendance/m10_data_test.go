@@ -319,7 +319,10 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"lab_extensions.member_id": kept, "lab_submissions.member_id": kept, "member_groups.member_id": kept,
 		// Badges (M11-T02a): kept with the "former" member for now, never shown
 		// (no leaderboard, no sweep for a disabled account); T04a deletes them.
-		"member_badges.member_id":          kept,
+		"member_badges.member_id": kept,
+		// Risk snoozes (M11-T03a): as the badges, kept with the "former"
+		// member (never flagged: a disabled account); T04a deletes them.
+		"member_flag_snoozes.member_id":    kept,
 		"absence_justifications.member_id": deleted, "ai_suggestions.member_id": deleted, "chat_channels.member_id": deleted,
 		"member_notes.member_id":        deleted,
 		"assignment_feedback.member_id": scrubbed, "attempts.member_id": scrubbed, "attendance_records.member_id": scrubbed,
@@ -341,6 +344,7 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"assignment_feedback.updated_by": notStudent, "attendance_records.corrected_by": notStudent,
 		"attendance_sessions.closed_by": notStudent, "attendance_sessions.created_by": notStudent,
 		"chat_reports.handled_by": notStudent, "class_section_release.updated_by": notStudent, "class_engagement.updated_by": notStudent,
+		"class_risk.updated_by": notStudent, "member_flag_snoozes.snoozed_by": notStudent,
 		"classes.owner_id": notStudent, "course_collaborators.created_by": notStudent,
 		"course_collaborators.owner_id": notStudent, "course_collaborators.professor_id": notStudent,
 		"course_files.owner_id": notStudent, "course_items.owner_id": notStudent, "course_sections.owner_id": notStudent,
