@@ -770,8 +770,9 @@ func TestIsolation(t *testing.T) {
 	mux := http.NewServeMux()
 	reg := authz.NewRegistry(mux, f.authn)
 	engagement.New(f.api).Routes(reg)
-	if n := authztest.CheckRegistry(t, mux, w, reg.Routes()); n != 4 {
-		t.Errorf("checked %d routes, want 4", n)
+	// Four routes of T01a and three of T02a (TestBadgeIsolation).
+	if n := authztest.CheckRegistry(t, mux, w, reg.Routes()); n != 7 {
+		t.Errorf("checked %d routes, want 7", n)
 	}
 }
 

@@ -57,6 +57,7 @@ func TestMemberDeleteCoversEveryReference(t *testing.T) {
 		"class_members>lab_submissions.member_id":        deleted,
 		"class_members>member_groups.member_id":          cascade,
 		"class_members>member_notes.member_id":           cascade,
+		"class_members>member_badges.member_id":          cascade,
 		"class_members>participation_marks.member_id":    deleted,
 		"class_members>roster_entries.claimed_by":        released,
 		// Below the membership's records.

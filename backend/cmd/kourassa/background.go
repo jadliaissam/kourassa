@@ -19,6 +19,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/courses"
 	"github.com/jadliaissam/kourassa/backend/internal/datarights"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/engagement"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/grading"
 	"github.com/jadliaissam/kourassa/backend/internal/jobs"
@@ -75,7 +76,7 @@ func openLockPool(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error)
 }
 
 // listen opens the listener's connection (nil: no listener, in tests).
-func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, att *attendance.Service, dr *datarights.Service, mat *materials.Service, crs *courses.Service, quizSvc *quizzes.Service, quizAttempts *attempts.Service, grd *grading.Service, cls *classes.Service, fsvc *files.Service, lab *labs.Service, ntf *notify.Service, ann *announcements.Service, aiSvc *ai.Service, store files.Store, listen realtime.Connect) (*background, error) {
+func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Service, hub *realtime.Hub, att *attendance.Service, dr *datarights.Service, mat *materials.Service, crs *courses.Service, quizSvc *quizzes.Service, quizAttempts *attempts.Service, grd *grading.Service, cls *classes.Service, fsvc *files.Service, lab *labs.Service, ntf *notify.Service, ann *announcements.Service, aiSvc *ai.Service, eng *engagement.Service, store files.Store, listen realtime.Connect) (*background, error) {
 	w := jobs.NewWorker(pool, jobs.Options{})
 	w.Register(mailer.KindSendEmail, mailer.Handler(m))
 	// A deleted file's object leaves the bucket (Round 102).
@@ -134,6 +135,8 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 		{Name: "quizzes.close_inactive_owners", Interval: quizzes.CloseInactiveEvery, Run: quizSvc.CloseInactiveOwners},
 		// Classes in auto mode: closed, fully scored quizzes are published (M3-T16).
 		{Name: "grading.publish_due", Interval: grading.PublishEvery, Run: grd.PublishDue},
+		// Classes with engagement on: newly earned badges, once each (M11-T02a).
+		{Name: "engagement.award_badges", Interval: engagement.SweepEvery, Timeout: engagement.SweepTimeout, Run: eng.AwardBadges},
 		{Name: "ws.dedupe_prune", Interval: time.Hour, Run: hub.PruneDedupe},
 		{Name: "events.prune", Interval: time.Hour, Run: hub.PruneEvents},
 		// Notifications older than 90 days go, in bounded batches (M7-T01a).

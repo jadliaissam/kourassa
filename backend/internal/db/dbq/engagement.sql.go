@@ -7,15 +7,501 @@ package dbq
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
 
+const awardBadges = `-- name: AwardBadges :many
+INSERT INTO member_badges (member_id, class_id, org_id, badge, earned_at)
+SELECT m.id, m.class_id, m.org_id, b.badge, $1::timestamptz
+FROM class_members m
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status = 'active'
+JOIN class_engagement e ON e.class_id = m.class_id AND e.org_id = m.org_id AND e.enabled
+CROSS JOIN unnest($2::text[]) AS b (badge)
+WHERE m.id = $3 AND m.class_id = $4 AND m.org_id = $5 AND m.status = 'active'
+ON CONFLICT (member_id, badge) DO NOTHING
+RETURNING badge
+`
+
+type AwardBadgesParams struct {
+	Now      time.Time
+	Badges   []string
+	MemberID uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+}
+
+// Awards a member's newly earned badges, once: only an active membership of
+// an active account in a class with engagement on; a badge held already is
+// skipped (ON CONFLICT DO NOTHING). Returns the badges written now.
+func (q *Queries) AwardBadges(ctx context.Context, arg AwardBadgesParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, awardBadges,
+		arg.Now,
+		arg.Badges,
+		arg.MemberID,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var badge string
+		if err := rows.Scan(&badge); err != nil {
+			return nil, err
+		}
+		items = append(items, badge)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const badgeAttempts = `-- name: BadgeAttempts :many
+SELECT t.member_id, t.assessment_id AS quiz_id, t.score::float8 AS score,
+       coalesce((SELECT sum(q.points) FROM attempt_questions q WHERE q.attempt_id = t.id AND q.org_id = t.org_id), 0)::float8 AS total,
+       (a.grades_published_at IS NOT NULL)::boolean AS published
+FROM attempts t
+JOIN assessments a ON a.id = t.assessment_id AND a.org_id = t.org_id
+WHERE a.class_id = $1 AND a.org_id = $2 AND a.kind = 'quiz' AND a.state <> 'draft'
+  AND t.state = 'scored' AND t.score IS NOT NULL
+`
+
+type BadgeAttemptsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type BadgeAttemptsRow struct {
+	MemberID  uuid.UUID
+	QuizID    uuid.UUID
+	Score     float64
+	Total     float64
+	Published bool
+}
+
+// Scored attempts at the class's quizzes (not drafts), each with its own total.
+func (q *Queries) BadgeAttempts(ctx context.Context, arg BadgeAttemptsParams) ([]BadgeAttemptsRow, error) {
+	rows, err := q.db.Query(ctx, badgeAttempts, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BadgeAttemptsRow
+	for rows.Next() {
+		var i BadgeAttemptsRow
+		if err := rows.Scan(
+			&i.MemberID,
+			&i.QuizID,
+			&i.Score,
+			&i.Total,
+			&i.Published,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const badgeExtensions = `-- name: BadgeExtensions :many
+SELECT e.lab_id AS work_id, e.member_id, e.until FROM lab_extensions e
+WHERE e.class_id = $1 AND e.org_id = $2
+UNION ALL
+SELECT e.assessment_id, e.member_id, e.until FROM assignment_extensions e
+WHERE e.class_id = $1 AND e.org_id = $2
+`
+
+type BadgeExtensionsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type BadgeExtensionsRow struct {
+	WorkID   uuid.UUID
+	MemberID uuid.UUID
+	Until    time.Time
+}
+
+// The members' reopens and extensions of the class's labs and assignments.
+func (q *Queries) BadgeExtensions(ctx context.Context, arg BadgeExtensionsParams) ([]BadgeExtensionsRow, error) {
+	rows, err := q.db.Query(ctx, badgeExtensions, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BadgeExtensionsRow
+	for rows.Next() {
+		var i BadgeExtensionsRow
+		if err := rows.Scan(&i.WorkID, &i.MemberID, &i.Until); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const badgeFirstSaves = `-- name: BadgeFirstSaves :many
+SELECT s.lab_id AS work_id, s.member_id, min(s.created_at)::timestamptz AS first_at FROM lab_submissions s
+WHERE s.class_id = $1 AND s.org_id = $2
+GROUP BY s.lab_id, s.member_id
+UNION ALL
+SELECT s.assessment_id, s.member_id, min(s.created_at)::timestamptz FROM assignment_submissions s
+WHERE s.class_id = $1 AND s.org_id = $2
+GROUP BY s.assessment_id, s.member_id
+`
+
+type BadgeFirstSavesParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type BadgeFirstSavesRow struct {
+	WorkID   uuid.UUID
+	MemberID uuid.UUID
+	FirstAt  time.Time
+}
+
+// Each member's first save of each lab and assignment of the class.
+func (q *Queries) BadgeFirstSaves(ctx context.Context, arg BadgeFirstSavesParams) ([]BadgeFirstSavesRow, error) {
+	rows, err := q.db.Query(ctx, badgeFirstSaves, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BadgeFirstSavesRow
+	for rows.Next() {
+		var i BadgeFirstSavesRow
+		if err := rows.Scan(&i.WorkID, &i.MemberID, &i.FirstAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const badgeMembers = `-- name: BadgeMembers :many
+SELECT m.id, m.account_id, m.joined_at FROM class_members m
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status = 'active'
+WHERE m.class_id = $1 AND m.org_id = $2 AND m.status = 'active'
+ORDER BY m.id
+LIMIT 2000
+`
+
+type BadgeMembersParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type BadgeMembersRow struct {
+	ID        uuid.UUID
+	AccountID uuid.UUID
+	JoinedAt  time.Time
+}
+
+// The members the sweep may award: active memberships of active accounts
+// (never a pending, removed or "former" member).
+func (q *Queries) BadgeMembers(ctx context.Context, arg BadgeMembersParams) ([]BadgeMembersRow, error) {
+	rows, err := q.db.Query(ctx, badgeMembers, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BadgeMembersRow
+	for rows.Next() {
+		var i BadgeMembersRow
+		if err := rows.Scan(&i.ID, &i.AccountID, &i.JoinedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const badgePlusMarks = `-- name: BadgePlusMarks :many
+SELECT p.member_id FROM participation_marks p
+WHERE p.class_id = $1 AND p.org_id = $2 AND p.value = 1
+`
+
+type BadgePlusMarksParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// The class's +1 marks (one row per mark).
+func (q *Queries) BadgePlusMarks(ctx context.Context, arg BadgePlusMarksParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, badgePlusMarks, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var member_id uuid.UUID
+		if err := rows.Scan(&member_id); err != nil {
+			return nil, err
+		}
+		items = append(items, member_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const badgeSections = `-- name: BadgeSections :many
+SELECT d.member_id::uuid AS member_id, d.section_id::uuid AS section_id, d.items::integer AS items, d.done::integer AS done
+FROM app_engagement_sections($1::uuid, $2::uuid, $3::timestamptz) AS d (member_id, section_id, items, done)
+`
+
+type BadgeSectionsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+	Now     time.Time
+}
+
+type BadgeSectionsRow struct {
+	MemberID  uuid.UUID
+	SectionID uuid.UUID
+	Items     int32
+	Done      int32
+}
+
+// Each active member's visible sections with their items and done counts
+// (SECURITY DEFINER; the sweep's scope only).
+func (q *Queries) BadgeSections(ctx context.Context, arg BadgeSectionsParams) ([]BadgeSectionsRow, error) {
+	rows, err := q.db.Query(ctx, badgeSections, arg.ClassID, arg.OrgID, arg.Now)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BadgeSectionsRow
+	for rows.Next() {
+		var i BadgeSectionsRow
+		if err := rows.Scan(
+			&i.MemberID,
+			&i.SectionID,
+			&i.Items,
+			&i.Done,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const badgeSessions = `-- name: BadgeSessions :many
+SELECT r.member_id, r.session_id, coalesce(s.opened_at, s.ends_at)::timestamptz AS at,
+       (s.status = 'closed')::boolean AS closed, r.status
+FROM attendance_records r
+JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id
+WHERE r.class_id = $1 AND r.org_id = $2 AND s.class_id = $1
+`
+
+type BadgeSessionsParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type BadgeSessionsRow struct {
+	MemberID  uuid.UUID
+	SessionID uuid.UUID
+	At        time.Time
+	Closed    bool
+	Status    string
+}
+
+// The class's attendance records with their session's time and state.
+func (q *Queries) BadgeSessions(ctx context.Context, arg BadgeSessionsParams) ([]BadgeSessionsRow, error) {
+	rows, err := q.db.Query(ctx, badgeSessions, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BadgeSessionsRow
+	for rows.Next() {
+		var i BadgeSessionsRow
+		if err := rows.Scan(
+			&i.MemberID,
+			&i.SessionID,
+			&i.At,
+			&i.Closed,
+			&i.Status,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const badgeSweepClass = `-- name: BadgeSweepClass :one
+SELECT c.title FROM classes c
+JOIN class_engagement e ON e.class_id = c.id AND e.org_id = c.org_id AND e.enabled
+WHERE c.id = $1 AND c.org_id = $2
+`
+
+type BadgeSweepClassParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// The class's title when engagement is still on (the sweep's re-check).
+func (q *Queries) BadgeSweepClass(ctx context.Context, arg BadgeSweepClassParams) (string, error) {
+	row := q.db.QueryRow(ctx, badgeSweepClass, arg.ClassID, arg.OrgID)
+	var title string
+	err := row.Scan(&title)
+	return title, err
+}
+
+const badgeWorks = `-- name: BadgeWorks :many
+SELECT l.id AS work_id, least(l.closes_at, l.closed_at)::timestamptz AS due, true AS lab
+FROM labs l
+WHERE l.class_id = $1 AND l.org_id = $2 AND l.kind = 'normal' AND l.state <> 'draft'
+  AND least(l.closes_at, l.closed_at) IS NOT NULL
+UNION ALL
+SELECT a.id, a.closes_at::timestamptz, false
+FROM assessments a JOIN assignments g ON g.assessment_id = a.id AND g.org_id = a.org_id
+WHERE a.class_id = $1 AND a.org_id = $2 AND g.state = 'open' AND a.closes_at IS NOT NULL
+`
+
+type BadgeWorksParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type BadgeWorksRow struct {
+	WorkID uuid.UUID
+	Due    time.Time
+	Lab    bool
+}
+
+// The class's works with a deadline: normal labs (not drafts; the earlier of
+// the due date and the close) and open assignments (their due date). Live
+// labs (a session's, often one group's) are left out.
+func (q *Queries) BadgeWorks(ctx context.Context, arg BadgeWorksParams) ([]BadgeWorksRow, error) {
+	rows, err := q.db.Query(ctx, badgeWorks, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BadgeWorksRow
+	for rows.Next() {
+		var i BadgeWorksRow
+		if err := rows.Scan(&i.WorkID, &i.Due, &i.Lab); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const classBadges = `-- name: ClassBadges :many
+SELECT member_id, badge, earned_at FROM member_badges
+WHERE class_id = $1 AND org_id = $2
+ORDER BY member_id, earned_at, badge
+`
+
+type ClassBadgesParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type ClassBadgesRow struct {
+	MemberID uuid.UUID
+	Badge    string
+	EarnedAt time.Time
+}
+
+// Every badge held in the class (the sweep skips them; the professor reads them).
+func (q *Queries) ClassBadges(ctx context.Context, arg ClassBadgesParams) ([]ClassBadgesRow, error) {
+	rows, err := q.db.Query(ctx, classBadges, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClassBadgesRow
+	for rows.Next() {
+		var i ClassBadgesRow
+		if err := rows.Scan(&i.MemberID, &i.Badge, &i.EarnedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const deleteMemberBadge = `-- name: DeleteMemberBadge :one
+WITH d AS (
+  DELETE FROM member_badges b
+  WHERE b.member_id = $1 AND b.class_id = $2 AND b.org_id = $3 AND b.badge = $4
+  RETURNING b.member_id, b.org_id, b.earned_at)
+SELECT m.account_id, d.earned_at FROM d JOIN class_members m ON m.id = d.member_id AND m.org_id = d.org_id
+`
+
+type DeleteMemberBadgeParams struct {
+	MemberID uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+	Badge    string
+}
+
+type DeleteMemberBadgeRow struct {
+	AccountID uuid.UUID
+	EarnedAt  time.Time
+}
+
+// The professor's removal of a member's badge (the class locked as the
+// actor's own before; the restrictive policy admits the owner only).
+// Returns the member's account for the student's event.
+func (q *Queries) DeleteMemberBadge(ctx context.Context, arg DeleteMemberBadgeParams) (DeleteMemberBadgeRow, error) {
+	row := q.db.QueryRow(ctx, deleteMemberBadge,
+		arg.MemberID,
+		arg.ClassID,
+		arg.OrgID,
+		arg.Badge,
+	)
+	var i DeleteMemberBadgeRow
+	err := row.Scan(&i.AccountID, &i.EarnedAt)
+	return i, err
+}
+
 const engagementCounts = `-- name: EngagementCounts :many
 WITH m AS (
-  SELECT cm.id FROM class_members cm
+  SELECT cm.id, cm.leaderboard_optin FROM class_members cm
   WHERE cm.class_id = $1 AND cm.org_id = $2 AND cm.status = 'active'
     AND ($3::uuid IS NULL OR cm.id = $3::uuid)
+    AND ($4::boolean IS NOT TRUE
+      OR (cm.leaderboard_optin AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = cm.account_id AND a.org_id = cm.org_id AND a.status = 'active')))
   ORDER BY cm.id
   LIMIT 2000
 ),
@@ -37,7 +523,7 @@ quiz AS (
   SELECT t.member_id,
          count(DISTINCT t.assessment_id) FILTER (WHERE t.state <> 'in_progress') AS submitted,
          count(DISTINCT t.assessment_id) FILTER (WHERE t.state = 'scored' AND a.grades_published_at IS NOT NULL
-           AND tot.total > 0 AND t.score * 20 >= ($4::float8)::numeric * tot.total) AS passed
+           AND tot.total > 0 AND t.score * 20 >= ($5::float8)::numeric * tot.total) AS passed
   FROM assessments a
   JOIN attempts t ON t.assessment_id = a.id AND t.org_id = a.org_id
   JOIN m ON m.id = t.member_id
@@ -74,7 +560,7 @@ mat AS (
   WHERE p.class_id = $1 AND p.org_id = $2
   GROUP BY p.member_id
 )
-SELECT m.id AS member_id,
+SELECT m.id AS member_id, m.leaderboard_optin,
        coalesce(att.present, 0)::integer AS attendance_present,
        coalesce(att.late, 0)::integer AS attendance_late,
        coalesce(quiz.submitted, 0)::integer AS quiz_submitted,
@@ -95,14 +581,16 @@ ORDER BY m.id
 `
 
 type EngagementCountsParams struct {
-	ClassID  uuid.UUID
-	OrgID    uuid.UUID
-	MemberID *uuid.UUID
-	PassMark float64
+	ClassID   uuid.UUID
+	OrgID     uuid.UUID
+	MemberID  *uuid.UUID
+	OptinOnly *bool
+	PassMark  float64
 }
 
 type EngagementCountsRow struct {
 	MemberID           uuid.UUID
+	LeaderboardOptin   bool
 	AttendancePresent  int32
 	AttendanceLate     int32
 	QuizSubmitted      int32
@@ -129,11 +617,14 @@ type EngagementCountsRow struct {
 //	                            date or the member's extension, the later one
 //	material_done               an item marked done
 //	participation_plus / _minus a +1 / −1 mark
+//	(optin_only true: the leaderboard's members only, opted in with an
+//	active account, M11-T02a.)
 func (q *Queries) EngagementCounts(ctx context.Context, arg EngagementCountsParams) ([]EngagementCountsRow, error) {
 	rows, err := q.db.Query(ctx, engagementCounts,
 		arg.ClassID,
 		arg.OrgID,
 		arg.MemberID,
+		arg.OptinOnly,
 		arg.PassMark,
 	)
 	if err != nil {
@@ -145,6 +636,7 @@ func (q *Queries) EngagementCounts(ctx context.Context, arg EngagementCountsPara
 		var i EngagementCountsRow
 		if err := rows.Scan(
 			&i.MemberID,
+			&i.LeaderboardOptin,
 			&i.AttendancePresent,
 			&i.AttendanceLate,
 			&i.QuizSubmitted,
@@ -155,6 +647,40 @@ func (q *Queries) EngagementCounts(ctx context.Context, arg EngagementCountsPara
 			&i.ParticipationPlus,
 			&i.ParticipationMinus,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const engagementSweepClasses = `-- name: EngagementSweepClasses :many
+
+SELECT d.class_id::uuid AS class_id, d.org_id::uuid AS org_id
+FROM app_engagement_classes($1::integer) AS d (class_id, org_id)
+`
+
+type EngagementSweepClassesRow struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// Badges and the leaderboard (M11-T02a, docs/specs/engagement.md "Badges",
+// "Leaderboard").
+// The classes the badge sweep visits (SECURITY DEFINER, ids only).
+func (q *Queries) EngagementSweepClasses(ctx context.Context, lim int32) ([]EngagementSweepClassesRow, error) {
+	rows, err := q.db.Query(ctx, engagementSweepClasses, lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []EngagementSweepClassesRow
+	for rows.Next() {
+		var i EngagementSweepClassesRow
+		if err := rows.Scan(&i.ClassID, &i.OrgID); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -194,6 +720,83 @@ func (q *Queries) GetClassEngagement(ctx context.Context, arg GetClassEngagement
 	return i, err
 }
 
+const leaderboardNames = `-- name: LeaderboardNames :many
+SELECT m.id AS member_id, a.display_name FROM class_members m
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status = 'active'
+WHERE m.class_id = $1 AND m.org_id = $2 AND m.status = 'active' AND m.leaderboard_optin
+ORDER BY m.id
+LIMIT 2000
+`
+
+type LeaderboardNamesParams struct {
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type LeaderboardNamesRow struct {
+	MemberID    uuid.UUID
+	DisplayName string
+}
+
+// The leaderboard's names: opted-in active members of active accounts.
+func (q *Queries) LeaderboardNames(ctx context.Context, arg LeaderboardNamesParams) ([]LeaderboardNamesRow, error) {
+	rows, err := q.db.Query(ctx, leaderboardNames, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LeaderboardNamesRow
+	for rows.Next() {
+		var i LeaderboardNamesRow
+		if err := rows.Scan(&i.MemberID, &i.DisplayName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const memberBadges = `-- name: MemberBadges :many
+SELECT badge, earned_at FROM member_badges
+WHERE member_id = $1 AND class_id = $2 AND org_id = $3
+ORDER BY earned_at, badge
+`
+
+type MemberBadgesParams struct {
+	MemberID uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+}
+
+type MemberBadgesRow struct {
+	Badge    string
+	EarnedAt time.Time
+}
+
+// A member's own badges, earliest first.
+func (q *Queries) MemberBadges(ctx context.Context, arg MemberBadgesParams) ([]MemberBadgesRow, error) {
+	rows, err := q.db.Query(ctx, memberBadges, arg.MemberID, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []MemberBadgesRow
+	for rows.Next() {
+		var i MemberBadgesRow
+		if err := rows.Scan(&i.Badge, &i.EarnedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const myEngagementMembership = `-- name: MyEngagementMembership :one
 SELECT m.id AS member_id, c.grading_config, e.enabled AS enabled, e.rules AS rules
 FROM class_members m
@@ -224,6 +827,55 @@ func (q *Queries) MyEngagementMembership(ctx context.Context, arg MyEngagementMe
 		&i.MemberID,
 		&i.GradingConfig,
 		&i.Enabled,
+		&i.Rules,
+	)
+	return i, err
+}
+
+const myLeaderboardMembership = `-- name: MyLeaderboardMembership :one
+SELECT m.id AS member_id, m.leaderboard_optin, c.grading_config, c.archived_at AS class_archived_at,
+       o.archived_at AS org_archived_at, ow.status AS owner_status,
+       e.enabled AS enabled, e.leaderboard AS leaderboard, e.rules AS rules
+FROM class_members m
+JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
+JOIN orgs o ON o.id = c.org_id
+JOIN accounts ow ON ow.id = c.owner_id
+LEFT JOIN class_engagement e ON e.class_id = c.id AND e.org_id = c.org_id
+WHERE m.class_id = $1 AND m.org_id = $2 AND c.org_id = $2 AND m.account_id = $3 AND m.status = 'active'
+`
+
+type MyLeaderboardMembershipParams struct {
+	ClassID   uuid.UUID
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+}
+
+type MyLeaderboardMembershipRow struct {
+	MemberID         uuid.UUID
+	LeaderboardOptin bool
+	GradingConfig    []byte
+	ClassArchivedAt  *time.Time
+	OrgArchivedAt    *time.Time
+	OwnerStatus      string
+	Enabled          *bool
+	Leaderboard      *bool
+	Rules            []byte
+}
+
+// A student's own active membership with the class's switches, rules, pass
+// mark and whether it accepts changes (null switches: no row).
+func (q *Queries) MyLeaderboardMembership(ctx context.Context, arg MyLeaderboardMembershipParams) (MyLeaderboardMembershipRow, error) {
+	row := q.db.QueryRow(ctx, myLeaderboardMembership, arg.ClassID, arg.OrgID, arg.AccountID)
+	var i MyLeaderboardMembershipRow
+	err := row.Scan(
+		&i.MemberID,
+		&i.LeaderboardOptin,
+		&i.GradingConfig,
+		&i.ClassArchivedAt,
+		&i.OrgArchivedAt,
+		&i.OwnerStatus,
+		&i.Enabled,
+		&i.Leaderboard,
 		&i.Rules,
 	)
 	return i, err
@@ -269,4 +921,30 @@ func (q *Queries) SaveClassEngagement(ctx context.Context, arg SaveClassEngageme
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const setLeaderboardOptin = `-- name: SetLeaderboardOptin :execrows
+UPDATE class_members SET leaderboard_optin = $1, updated_at = now()
+WHERE id = $2 AND org_id = $3 AND account_id = $4 AND status = 'active'
+`
+
+type SetLeaderboardOptinParams struct {
+	Optin     bool
+	MemberID  uuid.UUID
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+}
+
+// The student's own opt-in (the trigger keeps it the student's).
+func (q *Queries) SetLeaderboardOptin(ctx context.Context, arg SetLeaderboardOptinParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setLeaderboardOptin,
+		arg.Optin,
+		arg.MemberID,
+		arg.OrgID,
+		arg.AccountID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

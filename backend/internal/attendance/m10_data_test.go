@@ -317,6 +317,9 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"absence_alerts.member_id": kept, "assessment_extensions.member_id": kept, "assignment_extensions.member_id": kept,
 		"assignment_submissions.member_id": kept, "grades.member_id": kept, "item_progress.member_id": kept,
 		"lab_extensions.member_id": kept, "lab_submissions.member_id": kept, "member_groups.member_id": kept,
+		// Badges (M11-T02a): kept with the "former" member for now, never shown
+		// (no leaderboard, no sweep for a disabled account); T04a deletes them.
+		"member_badges.member_id":          kept,
 		"absence_justifications.member_id": deleted, "ai_suggestions.member_id": deleted, "chat_channels.member_id": deleted,
 		"member_notes.member_id":        deleted,
 		"assignment_feedback.member_id": scrubbed, "attempts.member_id": scrubbed, "attendance_records.member_id": scrubbed,

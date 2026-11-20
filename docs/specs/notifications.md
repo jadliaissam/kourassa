@@ -39,6 +39,7 @@ The payload holds ids and short labels taken at write time; never a grade, a sco
 | `absence.limit` | the student, once when they reach the class's limit; again only after a re-arm | `{class, class_title, count, limit}` | `absence.Evaluate` |
 | `absence.limit_reached` | the class's owner, one per student reaching the limit | `{class, class_title, member, count, limit}` (the student by member id, as `join.requested`: no name stored) | `absence.Evaluate` |
 | `chat.reported` | the class's owner, once per message and reporter: a student reported a class-channel message (M8-T04a); no email | `{class, class_title, channel, message, report}`; never the message nor the reason | `chat.report` (`docs/specs/chat.md` "Moderation") |
+| `badge.earned` | the student (active member, active account), once per badge, when the badge sweep `engagement.award_badges` awards it (M11-T02a); the bell only, no email category (never emailed) | `{class, class_title, badge}` (the catalogue key) | `engagement.awardClass` (`docs/specs/engagement.md` "Badges") |
 
 All carry `class_id`. The absence alerts (T07a): `docs/specs/attendance.md` "Absence alerts (M7-T07)"; they are written by `notify.Each` (one row per item with its own payload, in one statement). Announcements: `docs/specs/announcements.md`.
 

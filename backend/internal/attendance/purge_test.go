@@ -305,6 +305,11 @@ func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uui
 		class, w.A.Org.ID, w.A.Professor.ID); err != nil {
 		t.Fatal(err)
 	}
+	// Amina's badge (M11-T02a): the cascade from her membership takes it.
+	if _, err := f.owner.Exec(ctx, `INSERT INTO member_badges (member_id, class_id, org_id, badge) VALUES ($1, $2, $3, 'first_checkin')`,
+		aminaID, class, w.A.Org.ID); err != nil {
+		t.Fatal(err)
+	}
 	return class, []string{jk, rk, lk, ek, ak, sk}
 }
 
@@ -400,7 +405,7 @@ func TestClassPurge(t *testing.T) {
 	}
 	for _, tb := range []string{"classes", "class_members", "attendance_sessions", "attendance_records", "absence_justifications", "participation_marks",
 		"member_notes", "roster_imports", "roster_entries", "assessments", "assessment_pools", "assessment_pool_questions", "attempts", "attempt_questions", "attempt_answers", "item_progress", "class_section_release", "grades", "grade_overrides", "grade_categories",
-		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "assignment_feedback", "assignment_extensions", "answer_grades", "notifications", "announcements", "timetable_slots", "timetable_skips", "absence_alerts", "chat_channels", "chat_messages", "chat_reports", "chat_reads", "ai_suggestions", "ai_requests", "class_engagement", "events"} {
+		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "assignment_feedback", "assignment_extensions", "answer_grades", "notifications", "announcements", "timetable_slots", "timetable_skips", "absence_alerts", "chat_channels", "chat_messages", "chat_reports", "chat_reads", "ai_suggestions", "ai_requests", "class_engagement", "member_badges", "events"} {
 		if before[tb] == 0 {
 			t.Errorf("the class holds no %s: the test proves nothing there", tb)
 		}

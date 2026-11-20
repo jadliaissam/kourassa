@@ -23,6 +23,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/courses"
 	"github.com/jadliaissam/kourassa/backend/internal/datarights"
 	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/engagement"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/grading"
 	"github.com/jadliaissam/kourassa/backend/internal/labs"
@@ -42,7 +43,7 @@ func TestBackgroundRunsAndStops(t *testing.T) {
 	owner, api := testdb.NewAPI(t)
 	ctx := context.Background()
 	authn := auth.New(config.Default(), api)
-	bg, err := newBackground(api, api, mailer.Log{}, authn, realtime.New(api, authn, nil, realtime.Options{}), attendance.New(api, attendance.Config{}), datarights.New(api, datarights.Config{}), materials.New(api), courses.New(api), quizzes.New(api), attempts.New(api), grading.New(api), classes.New(api), files.New(api, nil, files.Limits{}), labs.New(api), notify.New(api), announcements.New(api), ai.New(api, nil), nil, nil)
+	bg, err := newBackground(api, api, mailer.Log{}, authn, realtime.New(api, authn, nil, realtime.Options{}), attendance.New(api, attendance.Config{}), datarights.New(api, datarights.Config{}), materials.New(api), courses.New(api), quizzes.New(api), attempts.New(api), grading.New(api), classes.New(api), files.New(api, nil, files.Limits{}), labs.New(api), notify.New(api), announcements.New(api), ai.New(api, nil), engagement.New(api), nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
