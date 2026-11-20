@@ -1,4 +1,19 @@
-import { twMerge } from 'tailwind-merge'
+import { extendTailwindMerge } from 'tailwind-merge'
+
+// The theme steps index.css adds to Tailwind's (UX0-T01). Without them
+// tailwind-merge would read `text-caption` as a text color and drop it next to
+// `text-fg-muted`, and would not see `rounded-control` and `rounded-md` as the
+// same property. Keep in sync with the --text-*, --radius-* and --shadow-*
+// tokens of index.css (cn.test.tsx checks a few).
+const twMerge = extendTailwindMerge({
+  extend: {
+    theme: {
+      text: ['display', 'title-1', 'title-1-m', 'title-2', 'title-3', 'heading-lg', 'heading', 'body', 'body-sm', 'caption', 'micro', 'overline', 'overline-date'],
+      radius: ['control-sm', 'control', 'control-lg', 'sheet', 'pill'],
+      shadow: ['fab', 'glow'],
+    },
+  },
+})
 
 /**
  * Joins class names, skipping falsy values. Conflicting Tailwind utilities

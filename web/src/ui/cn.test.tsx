@@ -17,6 +17,17 @@ test('cn lets the last conflicting utility win and keeps the others', () => {
   expect(cn('bg-surface text-fg', 'bg-brand')).toBe('text-fg bg-brand')
 })
 
+test('cn knows the design-spec type, radius and shadow steps (UX0-T01)', () => {
+  // A type step is a font size, not a color: both survive.
+  expect(cn('text-caption', 'text-fg-muted')).toBe('text-caption text-fg-muted')
+  expect(cn('text-body text-todo-fg', 'text-title-1')).toBe('text-todo-fg text-title-1')
+  expect(cn('text-sm', 'text-body-sm')).toBe('text-body-sm')
+  expect(cn('rounded-md', 'rounded-control')).toBe('rounded-control')
+  expect(cn('rounded-control-lg', 'rounded-pill')).toBe('rounded-pill')
+  expect(cn('shadow-sm', 'shadow-fab')).toBe('shadow-fab')
+  expect(cn('font-sans', 'font-display font-semibold')).toBe('font-display font-semibold')
+})
+
 test('a caller className overrides the Icon default size', () => {
   render(<Icon testId="demo-icon" name="close" className="size-4" />)
   const svg = screen.getByTestId('demo-icon')

@@ -3,80 +3,131 @@
 /* Test fixtures contain sample class names (physical, palette) on purpose. */
 @source not "./**/*.test.*";
 
-/* Self-hosted Latin font (OFL, src/fonts/OFL-Poppins.txt): Poppins, latin
-   subset, the four weights the app uses (owner rule, Round 87: Poppins in all
-   the system). The browser fetches a weight only when Latin text in it is on
-   screen. Any other weight uses the nearest of the four. */
+/* Self-hosted Latin fonts (UX decision 2, docs/ui-redesign/design-spec.md
+   §1.1; supersedes Round 87's Poppins): Inter for the body, Space Grotesk for
+   titles and figures, JetBrains Mono for codes. Latin subsets from the
+   Fontsource 5.3.0 releases of the Google Fonts builds (OFL:
+   src/fonts/OFL-*.txt). Inter and Space Grotesk are variable fonts (one file
+   serves every weight; the opsz axis is not included, so Inter is drawn at its
+   default optical size, as the mockups' Google Fonts request does). JetBrains
+   Mono has two static cuts, 500 and 700. The browser fetches a file only when
+   Latin text in that family (and weight) is on screen. */
 @font-face {
-  font-family: "Poppins";
+  font-family: "Inter";
   font-style: normal;
   font-display: swap;
-  font-weight: 400;
-  src: url("./fonts/poppins-latin-400.woff2") format("woff2");
+  font-weight: 400 700;
+  src: url("./fonts/inter-latin-wght.woff2") format("woff2");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
-  font-family: "Poppins";
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500 700;
+  src: url("./fonts/space-grotesk-latin-wght.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "JetBrains Mono";
   font-style: normal;
   font-display: swap;
   font-weight: 500;
-  src: url("./fonts/poppins-latin-500.woff2") format("woff2");
+  src: url("./fonts/jetbrains-mono-latin-500.woff2") format("woff2");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
-  font-family: "Poppins";
-  font-style: normal;
-  font-display: swap;
-  font-weight: 600;
-  src: url("./fonts/poppins-latin-600.woff2") format("woff2");
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
-    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: "Poppins";
+  font-family: "JetBrains Mono";
   font-style: normal;
   font-display: swap;
   font-weight: 700;
-  src: url("./fonts/poppins-latin-700.woff2") format("woff2");
+  src: url("./fonts/jetbrains-mono-latin-700.woff2") format("woff2");
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 
-/* Metric-matched fallbacks (visual-design/visually-stable-font-fallbacks):
-   local Arial resized to Poppins's and Cairo's average glyph width, with
-   their ascent, descent and line gap, so the text keeps its place when the
-   web font swaps in. Measured on the subset files in src/fonts/ (fontTools,
-   French and Arabic sample sentences); the overrides are divided by the
-   size-adjust, as size-adjust scales them too. Each face keeps its family's
-   unicode-range, so Arabic never falls into the Poppins fallback. The bold
-   faces serve weights 600-700 (500 falls back to the regular one, as with
-   the web fonts). Where Arial is missing (Android, Linux) the faces are
-   skipped and the stack goes on. */
+/* Metric-matched fallbacks (visual-design/visually-stable-font-fallbacks): a
+   local system font resized to the web font's average glyph width, with its
+   ascent, descent and line gap, so text keeps its place when the web font
+   swaps in. Measured with fontTools on the files in src/fonts/ against macOS
+   Arial / Courier New, on a French sample sentence (UX0-T01); the overrides
+   are divided by the size-adjust, as size-adjust scales them too. Inter's
+   regular face is measured at 400 and its bold face at 600 (the mockups' most
+   used weight); Space Grotesk's at 500 and 600. A bold face serves 600-700,
+   the regular one 400-500. Each face keeps its family's unicode-range, so
+   Arabic never falls into a Latin fallback. Where the local font is missing
+   (Android, Linux) the faces are skipped and the stack goes on. */
 @font-face {
-  font-family: "Poppins Fallback";
+  font-family: "Inter Fallback";
   font-weight: 400;
   src: local("Arial"), local("ArialMT");
-  size-adjust: 112.11%;
-  ascent-override: 93.66%;
-  descent-override: 31.22%;
-  line-gap-override: 8.92%;
+  size-adjust: 106.04%;
+  ascent-override: 91.36%;
+  descent-override: 22.75%;
+  line-gap-override: 0%;
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
 @font-face {
-  font-family: "Poppins Fallback";
+  font-family: "Inter Fallback";
   font-weight: 700;
   src: local("Arial Bold"), local("Arial-BoldMT");
-  size-adjust: 106.71%;
-  ascent-override: 98.4%;
-  descent-override: 32.8%;
-  line-gap-override: 9.37%;
+  size-adjust: 101.55%;
+  ascent-override: 95.39%;
+  descent-override: 23.75%;
+  line-gap-override: 0%;
   unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
     U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
-/* Same range as ARABIC_RANGE in src/i18n/arabic-font.ts. */
+@font-face {
+  font-family: "Space Grotesk Fallback";
+  font-weight: 400;
+  src: local("Arial"), local("ArialMT");
+  size-adjust: 107.27%;
+  ascent-override: 91.73%;
+  descent-override: 27.22%;
+  line-gap-override: 0%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "Space Grotesk Fallback";
+  font-weight: 700;
+  src: local("Arial Bold"), local("Arial-BoldMT");
+  size-adjust: 100.93%;
+  ascent-override: 97.49%;
+  descent-override: 28.93%;
+  line-gap-override: 0%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* JetBrains Mono and Courier New share the 0.6 em advance: no resize. */
+@font-face {
+  font-family: "JetBrains Mono Fallback";
+  font-weight: 400;
+  src: local("Courier New"), local("CourierNewPSMT");
+  size-adjust: 100%;
+  ascent-override: 102%;
+  descent-override: 30%;
+  line-gap-override: 0%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+@font-face {
+  font-family: "JetBrains Mono Fallback";
+  font-weight: 700;
+  src: local("Courier New Bold"), local("CourierNewPS-BoldMT");
+  size-adjust: 100%;
+  ascent-override: 102%;
+  descent-override: 30%;
+  line-gap-override: 0%;
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
+}
+/* Same range as ARABIC_RANGE in src/i18n/arabic-font.ts (Cairo, unchanged). */
 @font-face {
   font-family: "Kourassa Arabic Fallback";
   font-weight: 400;
@@ -99,59 +150,114 @@
 }
 
 /* Dark mode is class-based: public/theme-init.js (before first paint) and
-   src/theme.ts toggle `.dark` on <html>. */
+   src/theme.ts toggle `.dark` on <html>. A `.light` element forces the light
+   tokens inside a dark page (the /dev/kit gallery shows both themes side by
+   side). */
 @custom-variant dark (&:where(.dark, .dark *));
 
 /* Palette. Only oklch values, and only in this file: tokens.test.ts fails the
    build on a raw color anywhere else. `--color-*: initial` drops Tailwind's
-   default palette, so only the names below exist as utilities. */
+   default palette, so only the names below exist as utilities. Pages never
+   use these steps (tokens.test.ts flags `bg-indigo-600` and the like): they
+   use the semantic aliases below. The light steps are the mockups' colors
+   (docs/ui-redesign/design-spec.md §4, exact conversions; the hex is noted
+   for reference); the steps marked "dark" are derived for the dark theme
+   (UX decision 4: the mockups are light only). Supersedes the smsgate
+   palette (Round 73). */
 @theme {
   --color-*: initial;
 
-  /* Palette from smsgate (owner requirement, ROADMAP §2.7). */
-  /* Brand: violet-indigo. */
-  --color-brand-50: oklch(0.97 0.018 282);
-  --color-brand-100: oklch(0.942 0.037 281);
-  --color-brand-200: oklch(0.89 0.068 280);
-  --color-brand-300: oklch(0.81 0.11 279);
-  --color-brand-400: oklch(0.71 0.163 278);
-  --color-brand-500: oklch(0.62 0.2 278);
-  --color-brand-600: oklch(0.55 0.22 278);
-  --color-brand-700: oklch(0.48 0.205 278);
-  --color-brand-800: oklch(0.41 0.175 278);
-  --color-brand-900: oklch(0.35 0.14 279);
-  --color-brand-950: oklch(0.25 0.1 280);
+  /* Warm neutrals (surfaces and lines). */
+  --color-stone-50: oklch(0.9845 0.0026 106.45); /* hex FAFAF8 */
+  --color-stone-75: oklch(0.9723 0.004 106.47); /* hex F6F6F3 */
+  --color-stone-100: oklch(0.9608 0.0054 95.1); /* hex F3F2EE */
+  --color-stone-150: oklch(0.9518 0.0054 95.1); /* hex F0EFEB */
+  --color-stone-200: oklch(0.9243 0.0068 97.36); /* hex E7E6E1 */
+  --color-stone-300: oklch(0.8698 0.0085 91.49); /* hex D6D4CE */
+  --color-stone-400: oklch(0.8293 0.0099 93.59); /* hex C9C7C0 */
 
-  /* Ink: cool neutrals for text and surfaces. */
-  --color-ink-50: oklch(0.985 0.003 265);
-  --color-ink-100: oklch(0.967 0.005 265);
-  --color-ink-200: oklch(0.925 0.009 265);
-  --color-ink-300: oklch(0.87 0.013 265);
-  --color-ink-400: oklch(0.71 0.018 265);
-  --color-ink-500: oklch(0.54 0.021 265);
-  --color-ink-600: oklch(0.45 0.021 265);
-  --color-ink-700: oklch(0.37 0.02 265);
-  --color-ink-800: oklch(0.28 0.017 265);
-  --color-ink-850: oklch(0.235 0.015 265);
-  --color-ink-900: oklch(0.205 0.014 265);
-  --color-ink-925: oklch(0.175 0.012 265);
-  --color-ink-950: oklch(0.145 0.01 265);
+  /* Ink (text) and the dark theme's surfaces. */
+  --color-zinc-50: oklch(0.97 0.004 286); /* dark: fg */
+  --color-zinc-200: oklch(0.87 0.008 286); /* dark: fg-secondary */
+  --color-zinc-400: oklch(0.74 0.012 288); /* dark: fg-muted */
+  --color-zinc-500: oklch(0.4856 0.0127 291.67); /* hex 5F5E66 */
+  --color-zinc-700: oklch(0.3679 0.0136 291.46); /* hex 3F3E46 */
+  --color-zinc-750: oklch(0.26 0.009 286); /* dark: surface-muted */
+  --color-zinc-800: oklch(0.235 0.008 286); /* dark: surface-subtle */
+  --color-zinc-850: oklch(0.212 0.007 286); /* dark: surface */
+  --color-zinc-900: oklch(0.1980 0.01 285.46); /* hex 15151A */
+  --color-zinc-950: oklch(0.17 0.006 286); /* dark: canvas */
 
-  /* Status: emerald (success), amber (warning), rose (danger). */
-  --color-emerald-50: oklch(0.979 0.021 166);
-  --color-emerald-300: oklch(0.845 0.143 165);
-  --color-emerald-700: oklch(0.508 0.118 165.6);
-  --color-emerald-800: oklch(0.432 0.095 167);
-  --color-emerald-950: oklch(0.262 0.051 172.5);
-  --color-amber-50: oklch(0.987 0.022 95);
-  --color-amber-300: oklch(0.879 0.169 91.6);
-  --color-amber-800: oklch(0.473 0.137 46.2);
-  --color-amber-950: oklch(0.279 0.077 45.6);
-  --color-rose-50: oklch(0.969 0.015 12.4);
-  --color-rose-300: oklch(0.81 0.117 11.6);
-  --color-rose-600: oklch(0.586 0.253 17.6);
-  --color-rose-700: oklch(0.514 0.222 16.9);
-  --color-rose-950: oklch(0.271 0.105 12.1);
+  /* Accent: indigo. */
+  --color-indigo-50: oklch(0.9522 0.0241 288.49); /* hex EEEDFF */
+  --color-indigo-100: oklch(0.9192 0.0352 289.22); /* hex E3E1FB */
+  --color-indigo-150: oklch(0.8995 0.0422 288.48); /* hex DCDAF9 */
+  --color-indigo-200: oklch(0.8699 0.0622 274.04); /* hex C7D2FE */
+  --color-indigo-300: oklch(0.7853 0.1041 274.71); /* hex A5B4FC */
+  --color-indigo-500: oklch(0.5854 0.2041 277.12); /* hex 6366F1 */
+  --color-indigo-600: oklch(0.5106 0.2301 276.97); /* hex 4F46E5 */
+  --color-indigo-700: oklch(0.4568 0.2146 277.02); /* hex 4338CA */
+  --color-indigo-800: oklch(0.3984 0.1773 277.37); /* hex 3730A3 */
+  --color-indigo-900: oklch(0.3588 0.1354 278.7); /* hex 312E81 */
+  --color-indigo-925: oklch(0.3 0.09 280); /* dark: accent-subtle */
+  --color-indigo-950: oklch(0.2235 0.071 281.35); /* hex 17153B */
+  --color-indigo-975: oklch(0.1754 0.0463 282.47); /* hex 0E0D24 */
+
+  /* Success: green. */
+  --color-green-50: oklch(0.9545 0.0182 161.12); /* hex E6F4EC */
+  --color-green-100: oklch(0.9319 0.0291 163.21); /* hex D8EFE3 */
+  --color-green-300: oklch(0.8712 0.1363 154.45); /* hex 86EFAC */
+  --color-green-400: oklch(0.8003 0.1821 151.71); /* hex 4ADE80 */
+  --color-green-600: oklch(0.6271 0.1699 149.21); /* hex 16A34A */
+  --color-green-800: oklch(0.4185 0.0888 159.55); /* hex 0F5B3B */
+  --color-green-900: oklch(0.31 0.055 160); /* dark: success-soft */
+  --color-green-950: oklch(0.2593 0.0416 160.53); /* hex 0F2A1D */
+
+  /* Warning: amber. */
+  --color-amber-50: oklch(0.9601 0.0299 78.79); /* hex FDF0DC */
+  --color-amber-300: oklch(0.8369 0.1644 84.43); /* hex FBBF24 */
+  --color-amber-500: oklch(0.7686 0.1647 70.08); /* hex F59E0B */
+  --color-amber-600: oklch(0.6658 0.1574 58.32); /* hex D97706 */
+  --color-amber-800: oklch(0.4792 0.1111 59.1); /* hex 8A4B05 */
+  --color-amber-950: oklch(0.28 0.055 65); /* dark: warning-subtle */
+
+  /* To grade: orange. */
+  --color-orange-50: oklch(0.9405 0.0359 64.67); /* hex FDE7D3 */
+  --color-orange-300: oklch(0.8366 0.1165 66.29); /* hex FDBA74 */
+  --color-orange-400: oklch(0.75 0.14 50); /* dark: orange */
+  --color-orange-700: oklch(0.5534 0.1739 38.4); /* hex C2410C */
+  --color-orange-900: oklch(0.4084 0.1165 38.17); /* hex 7C2D12 */
+  --color-orange-950: oklch(0.29 0.06 45); /* dark: todo-subtle */
+
+  /* Danger: red. */
+  --color-red-25: oklch(0.9725 0.0119 23.7); /* hex FEF3F2 */
+  --color-red-50: oklch(0.9478 0.023 17.56); /* hex FDE8E8 */
+  --color-red-200: oklch(0.904 0.0431 25.06); /* hex FBD5D1 */
+  --color-red-300: oklch(0.8077 0.1035 19.57); /* hex FCA5A5 */
+  --color-red-600: oklch(0.5771 0.2152 27.33); /* hex DC2626 */
+  --color-red-700: oklch(0.5003 0.1821 29.51); /* hex B42318 */
+  --color-red-900: oklch(0.3975 0.1183 31.52); /* hex 7A271A */
+  --color-red-950: oklch(0.27 0.065 25); /* dark: danger-subtle */
+
+  /* Teal (the "TP" category, an accent option). */
+  --color-teal-300: oklch(0.76 0.11 184); /* dark: teal */
+  --color-teal-600: oklch(0.6002 0.1038 184.7); /* hex 0D9488 */
+  --color-teal-700: oklch(0.5109 0.0861 186.39); /* hex 0F766E */
+
+  /* Avatar tones without a status family. */
+  --color-pink-100: oklch(0.9348 0.0328 351.16); /* hex FCE1EC */
+  --color-pink-200: oklch(0.87 0.06 355); /* dark: avatar text */
+  --color-pink-800: oklch(0.4587 0.1697 3.82); /* hex 9D174D */
+  --color-pink-900: oklch(0.32 0.075 355); /* dark: avatar fill */
+  --color-blue-100: oklch(0.9332 0.0221 243.81); /* hex DDEBF7 */
+  --color-blue-200: oklch(0.87 0.05 245); /* dark: avatar text */
+  --color-blue-800: oklch(0.4133 0.0888 248.73); /* hex 1E4E79 */
+  --color-blue-900: oklch(0.32 0.06 245); /* dark: avatar fill */
+  --color-sand-100: oklch(0.9344 0.014 88.69); /* hex EDE9DF */
+  --color-sand-200: oklch(0.88 0.035 88); /* dark: avatar text */
+  --color-sand-800: oklch(0.4169 0.0653 88.11); /* hex 5B4A1E */
+  --color-sand-900: oklch(0.32 0.035 88); /* dark: avatar fill */
+  --color-lilac-300: oklch(0.795 0.0676 287.62); /* hex B9B6E6, projection meta text */
 
   --color-white: oklch(1 0 0);
   --color-black: oklch(0 0 0);
@@ -159,17 +265,74 @@
   --color-qr-light: oklch(1 0 0);
   --color-qr-dark: oklch(0 0 0);
 
-  --radius-sm: 0.375rem;
-  --radius-md: 0.5rem;
-  --radius-lg: 0.75rem;
-  --radius-xl: 1rem;
+  /* Radii (design-spec §1.3, in rem so they follow the OS text scale).
+     sm/md/lg/xl/2xl/3xl are the panel steps; the control steps are the
+     odd values the buttons and inputs use (9, 11, 13 px). */
+  --radius-xs: 0.375rem; /* 6px: chart bars, kbd, small tags */
+  --radius-sm: 0.5rem; /* 8px: menu items, code boxes */
+  --radius-control-sm: 0.5625rem; /* 9px: small buttons (h34), the logo tile */
+  --radius-md: 0.625rem; /* 10px: header controls (h36), segmented track */
+  --radius-control: 0.6875rem; /* 11px: buttons (h40), inputs (h42) */
+  --radius-lg: 0.75rem; /* 12px: icon buttons (h44), banners, selection bar */
+  --radius-control-lg: 0.8125rem; /* 13px: phone primary buttons (h48) */
+  --radius-xl: 0.875rem; /* 14px: KPI cards */
+  --radius-2xl: 1rem; /* 16px: section cards, phone cards */
+  --radius-3xl: 1.125rem; /* 18px: desktop panels, dialogs */
+  --radius-sheet: 1.5rem; /* 24px: phone bottom sheets (top corners) */
+  --radius-pill: 999px;
 
-  /* Poppins has no Arabic glyphs, so Arabic text falls through to "Kourassa
-     Arabic" (registered at runtime in Arabic only: src/i18n/arabic-font.ts),
-     then to the system's Arabic font. Each web font is followed by its
-     metric-matched fallback (the @font-face rules above). */
-  --font-sans: "Poppins", "Poppins Fallback", "Kourassa Arabic", "Kourassa Arabic Fallback", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  /* Type scale (design-spec §1.1, measured on the artboards). Pair the title
+     steps and `display` with `font-display` (Space Grotesk); the others are
+     Inter. Where an artboard leaves the line height to the root (1.45), the
+     token says so. */
+  --text-display: 2rem; /* 32px KPI value */
+  --text-display--line-height: 1;
+  --text-display--letter-spacing: -0.02em;
+  --text-display--font-weight: 600;
+  --text-title-1: 1.75rem; /* 28px desktop h1 */
+  --text-title-1--line-height: 1.45;
+  --text-title-1--letter-spacing: -0.02em;
+  --text-title-1--font-weight: 600;
+  --text-title-1-m: 1.375rem; /* 22px phone KPI value, account title */
+  --text-title-1-m--line-height: 1.45;
+  --text-title-1-m--font-weight: 600;
+  --text-title-2: 1.25rem; /* 20px phone h1 (app header) */
+  --text-title-2--line-height: 1.2;
+  --text-title-2--font-weight: 600;
+  --text-title-3: 1.125rem; /* 18px sheet and dialog title */
+  --text-title-3--line-height: 1.35;
+  --text-title-3--font-weight: 600;
+  --text-heading-lg: 1rem; /* 16px panel h2 */
+  --text-heading-lg--line-height: 1.45;
+  --text-heading-lg--font-weight: 600;
+  --text-heading: 0.9375rem; /* 15px card h2, list item title */
+  --text-heading--line-height: 1.45;
+  --text-heading--font-weight: 600;
+  --text-body: 0.875rem; /* 14px */
+  --text-body--line-height: 1.45;
+  --text-body-sm: 0.8125rem; /* 13px */
+  --text-body-sm--line-height: 1.45;
+  --text-caption: 0.75rem; /* 12px */
+  --text-caption--line-height: 1.45;
+  --text-micro: 0.6875rem; /* 11px */
+  --text-micro--line-height: 1.45;
+  --text-overline: 0.625rem; /* 10px group labels ("MESSAGES PRIVÉS") */
+  --text-overline--line-height: 1.45;
+  --text-overline--letter-spacing: 0.04em;
+  --text-overline--font-weight: 700;
+  --text-overline-date: 0.6875rem; /* 11px date chips ("JEU 20 NOV") */
+  --text-overline-date--line-height: 1.45;
+  --text-overline-date--letter-spacing: 0.08em;
+  --text-overline-date--font-weight: 600;
+
+  /* Arabic: none of the Latin fonts has Arabic glyphs, so Arabic text falls
+     through to "Kourassa Arabic" (Cairo, registered at runtime in Arabic
+     only: src/i18n/arabic-font.ts), then to the system's Arabic font. Each
+     web font is followed by its metric-matched fallback (the @font-face rules
+     above). */
+  --font-sans: "Inter", "Inter Fallback", "Kourassa Arabic", "Kourassa Arabic Fallback", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Space Grotesk", "Space Grotesk Fallback", "Kourassa Arabic", "Kourassa Arabic Fallback", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", "JetBrains Mono Fallback", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 
   /* Motion. Animations are Tailwind only (ROADMAP §2.7): keyframes and
      --animate-* tokens live here, components use the utilities. Keep them
@@ -261,103 +424,267 @@
   }
 }
 
-/* Semantic aliases: components use these names (bg-canvas, text-fg, ...), never
-   the palette steps, so a theme is one block of variables. `brand` is the fill
-   of primary controls (white text on it in both themes); `accent` is
-   brand-colored text and icons on surfaces. */
-:root {
-  --canvas: var(--color-ink-50);
+/* Semantic aliases (design-spec §1.2): components use these names (bg-canvas,
+   text-fg, ...), never the palette steps, so a theme is one block of
+   variables. `brand` is the fill of primary controls (white text on it in
+   both themes); `accent` is accent-colored text and icons on surfaces (the
+   same indigo in light, a lighter one in dark). The names kept from before
+   the redesign (brand-*, danger-hover, ...) keep the pages that use them
+   working until UX1+ restyles them. */
+:root,
+.light {
+  /* Surfaces and lines. */
+  --canvas: var(--color-stone-75);
   --surface: var(--color-white);
-  --surface-muted: var(--color-ink-100);
-  --border: var(--color-ink-200);
-  --border-strong: var(--color-ink-300);
-  --fg: var(--color-ink-950);
-  --fg-muted: oklch(0.48 0.021 265);
-  --brand: var(--color-brand-600);
-  --brand-strong: var(--color-brand-700);
-  --brand-hover: var(--color-brand-800);
-  --brand-subtle: var(--color-brand-50);
-  --brand-fg: var(--color-white);
-  --accent: var(--color-brand-600);
-  --ring: var(--color-brand-500);
-  --danger: var(--color-rose-600);
-  --danger-hover: var(--color-rose-700);
-  --danger-subtle: var(--color-rose-50);
-  --danger-fg: var(--color-rose-700);
-  --success-subtle: var(--color-emerald-50);
-  --success-fg: var(--color-emerald-800);
-  --warning-subtle: var(--color-amber-50);
-  --warning-fg: var(--color-amber-800);
-  --scrim: oklch(0.2 0.02 265 / 0.4);
+  --surface-muted: var(--color-stone-100);
+  --surface-subtle: var(--color-stone-50);
+  --border: var(--color-stone-200);
+  --divider: var(--color-stone-150);
+  --border-strong: var(--color-stone-300);
+  --border-input-strong: var(--color-stone-400);
 
-  /* Layered soft shadows (smsgate): a top highlight, a contact shadow and
-     one or two soft ones. */
-  --elevation-xs: 0 1px 2px 0 oklch(0.25 0.03 265 / 0.06);
-  --elevation-sm: inset 0 1px 0 0 oklch(1 0 0 / 0.7), 0 1px 2px 0 oklch(0.25 0.03 265 / 0.06),
-    0 1px 3px 0 oklch(0.25 0.03 265 / 0.04);
-  --elevation-md: inset 0 1px 0 0 oklch(1 0 0 / 0.7), 0 2px 4px -1px oklch(0.25 0.03 265 / 0.06),
-    0 8px 16px -4px oklch(0.25 0.03 265 / 0.1), 0 16px 32px -8px oklch(0.25 0.03 265 / 0.04);
-  --elevation-lg: 0 0 0 1px oklch(0.25 0.03 265 / 0.06), 0 12px 24px -6px oklch(0.25 0.03 265 / 0.1),
-    0 32px 64px -12px oklch(0.25 0.03 265 / 0.18);
-  --elevation-glow: 0 0 0 1px oklch(0.62 0.2 278 / 0.25), 0 8px 24px -6px oklch(0.55 0.22 278 / 0.45);
+  /* Text. `inverse` is the dark fill of the "dark" buttons, selected chips
+     and the selection bar (fg in light), with `inverse-fg` on it. */
+  --fg: var(--color-zinc-900);
+  --fg-secondary: var(--color-zinc-700);
+  --fg-muted: var(--color-zinc-500);
+  --inverse: var(--color-zinc-900);
+  --inverse-fg: var(--color-white);
+
+  /* Accent family. */
+  --accent: var(--color-indigo-600);
+  --accent-hover: var(--color-indigo-700);
+  --link: var(--color-indigo-700);
+  --link-hover: var(--color-indigo-900);
+  --accent-fg-strong: var(--color-indigo-800);
+  --accent-subtle: var(--color-indigo-50);
+  --accent-soft: var(--color-indigo-100);
+  --accent-soft-strong: var(--color-indigo-150);
+  --accent-bright: var(--color-indigo-500);
+  --brand: var(--color-indigo-600);
+  --brand-strong: var(--color-indigo-700);
+  --brand-hover: var(--color-indigo-700);
+  --brand-subtle: var(--color-indigo-50);
+  --brand-fg: var(--color-white);
+  --ring: var(--color-indigo-600);
+
+  /* Status families: a solid (dots, bars), a text color and a tint. */
+  --success: var(--color-green-600);
+  --success-fg: var(--color-green-800);
+  --success-subtle: var(--color-green-50);
+  --success-soft: var(--color-green-100);
+  --warning: var(--color-amber-600);
+  --warning-bright: var(--color-amber-500);
+  --warning-fg: var(--color-amber-800);
+  --warning-subtle: var(--color-amber-50);
+  --todo-fg: var(--color-orange-900);
+  --todo-subtle: var(--color-orange-50);
+  --danger: var(--color-red-600);
+  --danger-hover: var(--color-red-700);
+  --danger-fg: var(--color-red-700);
+  --danger-subtle: var(--color-red-50);
+  --danger-subtle-alt: var(--color-red-25);
+  --danger-border: var(--color-red-200);
+  --orange: var(--color-orange-700);
+  --teal: var(--color-teal-600);
+  --teal-fg: var(--color-teal-700);
+
+  /* Avatar palette (bg / text), picked by a stable hash of the member id;
+     the signed-in user's avatar is brand with brand-fg. */
+  --avatar-peach: var(--color-orange-50);
+  --avatar-peach-fg: var(--color-amber-800);
+  --avatar-green: var(--color-green-100);
+  --avatar-green-fg: var(--color-green-800);
+  --avatar-indigo: var(--color-indigo-100);
+  --avatar-indigo-fg: var(--color-indigo-800);
+  --avatar-pink: var(--color-pink-100);
+  --avatar-pink-fg: var(--color-pink-800);
+  --avatar-blue: var(--color-blue-100);
+  --avatar-blue-fg: var(--color-blue-800);
+  --avatar-sand: var(--color-sand-100);
+  --avatar-sand-fg: var(--color-sand-800);
+
+  /* Category stripes (gradebook column groups, calendar events). */
+  --category-cc: var(--color-indigo-600);
+  --category-tp: var(--color-teal-600);
+  --category-exam: var(--color-zinc-900);
+
+  /* Projection mode: dark in both themes. */
+  --projection-bg: var(--color-indigo-975);
+  --projection-surface: var(--color-indigo-950);
+  --projection-fg: var(--color-white);
+  --projection-fg-muted: var(--color-lilac-300);
+  --projection-ring: var(--color-indigo-300);
+
+  --scrim: oklch(0.198 0.01 285.46 / 0.45);
+
+  /* Elevation (design-spec §1.5): the look is flat, borders instead of
+     shadows. xs is the tiny lift (switch knob, segmented selected); sm (the
+     old card shadow) is none; md is a popover or menu; lg a dialog or sheet;
+     fab the primary floating action; glow is the focus halo (a 1px accent
+     line and a soft 4px ring; components use focus-visible:shadow-glow as
+     their focus indicator). */
+  --elevation-xs: 0 1px 2px 0 oklch(0 0 0 / 0.06);
+  --elevation-sm: 0 0 0 0 oklch(0 0 0 / 0);
+  --elevation-md: 0 16px 40px 0 oklch(0.198 0.01 285.46 / 0.16);
+  --elevation-lg: 0 30px 80px 0 oklch(0 0 0 / 0.25);
+  --elevation-fab: 0 8px 24px 0 oklch(0.5106 0.2301 276.97 / 0.35);
+  --elevation-glow: 0 0 0 1px oklch(0.5106 0.2301 276.97 / 0.7), 0 0 0 4px oklch(0.5106 0.2301 276.97 / 0.18);
 }
 
 .dark {
-  --canvas: var(--color-ink-950);
-  --surface: var(--color-ink-925);
-  --surface-muted: var(--color-ink-850);
-  --border: oklch(1 0 0 / 0.08);
-  --border-strong: oklch(1 0 0 / 0.14);
-  --fg: var(--color-ink-50);
-  --fg-muted: var(--color-ink-400);
-  --brand: var(--color-brand-600);
-  --brand-strong: var(--color-brand-700);
-  --brand-hover: var(--color-brand-800);
-  --brand-subtle: var(--color-brand-950);
+  --canvas: var(--color-zinc-950);
+  --surface: var(--color-zinc-850);
+  --surface-muted: var(--color-zinc-750);
+  --surface-subtle: var(--color-zinc-800);
+  --border: oklch(1 0 0 / 0.1);
+  --divider: oklch(1 0 0 / 0.06);
+  --border-strong: oklch(1 0 0 / 0.16);
+  --border-input-strong: oklch(1 0 0 / 0.26);
+
+  --fg: var(--color-zinc-50);
+  --fg-secondary: var(--color-zinc-200);
+  --fg-muted: var(--color-zinc-400);
+  --inverse: var(--color-zinc-50);
+  --inverse-fg: var(--color-zinc-900);
+
+  --accent: var(--color-indigo-300);
+  --accent-hover: var(--color-indigo-200);
+  --link: var(--color-indigo-300);
+  --link-hover: var(--color-indigo-200);
+  --accent-fg-strong: var(--color-indigo-200);
+  --accent-subtle: var(--color-indigo-925);
+  --accent-soft: var(--color-indigo-900);
+  --accent-soft-strong: var(--color-indigo-800);
+  --accent-bright: var(--color-indigo-300);
+  --brand: var(--color-indigo-600);
+  --brand-strong: var(--color-indigo-700);
+  --brand-hover: var(--color-indigo-700);
+  --brand-subtle: var(--color-indigo-925);
   --brand-fg: var(--color-white);
-  --accent: var(--color-brand-300);
-  --ring: var(--color-brand-400);
-  --danger: var(--color-rose-600);
-  --danger-hover: var(--color-rose-700);
-  --danger-subtle: var(--color-rose-950);
-  --danger-fg: var(--color-rose-300);
-  --success-subtle: var(--color-emerald-950);
-  --success-fg: var(--color-emerald-300);
-  --warning-subtle: var(--color-amber-950);
+  --ring: var(--color-indigo-300);
+
+  --success: var(--color-green-400);
+  --success-fg: var(--color-green-300);
+  --success-subtle: var(--color-green-950);
+  --success-soft: var(--color-green-900);
+  --warning: var(--color-amber-500);
+  --warning-bright: var(--color-amber-300);
   --warning-fg: var(--color-amber-300);
-  --scrim: oklch(0.08 0.01 265 / 0.6);
+  --warning-subtle: var(--color-amber-950);
+  --todo-fg: var(--color-orange-300);
+  --todo-subtle: var(--color-orange-950);
+  --danger: var(--color-red-600);
+  --danger-hover: var(--color-red-700);
+  --danger-fg: var(--color-red-300);
+  --danger-subtle: var(--color-red-950);
+  --danger-subtle-alt: var(--color-red-950);
+  --danger-border: var(--color-red-900);
+  --orange: var(--color-orange-400);
+  --teal: var(--color-teal-300);
+  --teal-fg: var(--color-teal-300);
+
+  --avatar-peach: var(--color-orange-950);
+  --avatar-peach-fg: var(--color-orange-300);
+  --avatar-green: var(--color-green-900);
+  --avatar-green-fg: var(--color-green-300);
+  --avatar-indigo: var(--color-indigo-900);
+  --avatar-indigo-fg: var(--color-indigo-200);
+  --avatar-pink: var(--color-pink-900);
+  --avatar-pink-fg: var(--color-pink-200);
+  --avatar-blue: var(--color-blue-900);
+  --avatar-blue-fg: var(--color-blue-200);
+  --avatar-sand: var(--color-sand-900);
+  --avatar-sand-fg: var(--color-sand-200);
+
+  --category-cc: var(--color-indigo-300);
+  --category-tp: var(--color-teal-300);
+  --category-exam: var(--color-zinc-50);
+
+  --projection-bg: var(--color-indigo-975);
+  --projection-surface: var(--color-indigo-950);
+  --projection-fg: var(--color-white);
+  --projection-fg-muted: var(--color-lilac-300);
+  --projection-ring: var(--color-indigo-300);
+
+  --scrim: oklch(0 0 0 / 0.6);
 
   --elevation-xs: 0 1px 2px 0 oklch(0 0 0 / 0.3);
-  --elevation-sm: inset 0 1px 0 0 oklch(1 0 0 / 0.05), 0 1px 2px 0 oklch(0 0 0 / 0.3), 0 1px 3px 0 oklch(0 0 0 / 0.2);
-  --elevation-md: inset 0 1px 0 0 oklch(1 0 0 / 0.05), 0 2px 4px -1px oklch(0 0 0 / 0.3),
-    0 8px 16px -4px oklch(0 0 0 / 0.4), 0 16px 32px -8px oklch(0 0 0 / 0.2);
-  --elevation-lg: 0 0 0 1px oklch(1 0 0 / 0.08), 0 12px 24px -6px oklch(0 0 0 / 0.4), 0 32px 64px -12px oklch(0 0 0 / 0.55);
-  --elevation-glow: 0 0 0 1px oklch(0.62 0.2 278 / 0.3), 0 8px 24px -6px oklch(0.55 0.22 278 / 0.55);
+  --elevation-sm: 0 0 0 0 oklch(0 0 0 / 0);
+  --elevation-md: 0 16px 40px 0 oklch(0 0 0 / 0.45);
+  --elevation-lg: 0 30px 80px 0 oklch(0 0 0 / 0.55);
+  --elevation-fab: 0 8px 24px 0 oklch(0.5106 0.2301 276.97 / 0.45);
+  --elevation-glow: 0 0 0 1px oklch(0.7853 0.1041 274.71 / 0.8), 0 0 0 4px oklch(0.7853 0.1041 274.71 / 0.22);
 }
 
 @theme inline {
   --color-canvas: var(--canvas);
   --color-surface: var(--surface);
   --color-surface-muted: var(--surface-muted);
+  --color-surface-subtle: var(--surface-subtle);
   --color-border: var(--border);
+  --color-divider: var(--divider);
   --color-border-strong: var(--border-strong);
+  --color-border-input-strong: var(--border-input-strong);
   --color-fg: var(--fg);
+  --color-fg-secondary: var(--fg-secondary);
   --color-fg-muted: var(--fg-muted);
+  --color-inverse: var(--inverse);
+  --color-inverse-fg: var(--inverse-fg);
+  --color-accent: var(--accent);
+  --color-accent-hover: var(--accent-hover);
+  --color-link: var(--link);
+  --color-link-hover: var(--link-hover);
+  --color-accent-fg-strong: var(--accent-fg-strong);
+  --color-accent-subtle: var(--accent-subtle);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-soft-strong: var(--accent-soft-strong);
+  --color-accent-bright: var(--accent-bright);
   --color-brand: var(--brand);
   --color-brand-strong: var(--brand-strong);
   --color-brand-hover: var(--brand-hover);
   --color-brand-subtle: var(--brand-subtle);
   --color-brand-fg: var(--brand-fg);
-  --color-accent: var(--accent);
   --color-ring: var(--ring);
+  --color-success: var(--success);
+  --color-success-fg: var(--success-fg);
+  --color-success-subtle: var(--success-subtle);
+  --color-success-soft: var(--success-soft);
+  --color-warning: var(--warning);
+  --color-warning-bright: var(--warning-bright);
+  --color-warning-fg: var(--warning-fg);
+  --color-warning-subtle: var(--warning-subtle);
+  --color-todo-fg: var(--todo-fg);
+  --color-todo-subtle: var(--todo-subtle);
   --color-danger: var(--danger);
   --color-danger-hover: var(--danger-hover);
-  --color-danger-subtle: var(--danger-subtle);
   --color-danger-fg: var(--danger-fg);
-  --color-success-subtle: var(--success-subtle);
-  --color-success-fg: var(--success-fg);
-  --color-warning-subtle: var(--warning-subtle);
-  --color-warning-fg: var(--warning-fg);
+  --color-danger-subtle: var(--danger-subtle);
+  --color-danger-subtle-alt: var(--danger-subtle-alt);
+  --color-danger-border: var(--danger-border);
+  --color-orange: var(--orange);
+  --color-teal: var(--teal);
+  --color-teal-fg: var(--teal-fg);
+  --color-avatar-peach: var(--avatar-peach);
+  --color-avatar-peach-fg: var(--avatar-peach-fg);
+  --color-avatar-green: var(--avatar-green);
+  --color-avatar-green-fg: var(--avatar-green-fg);
+  --color-avatar-indigo: var(--avatar-indigo);
+  --color-avatar-indigo-fg: var(--avatar-indigo-fg);
+  --color-avatar-pink: var(--avatar-pink);
+  --color-avatar-pink-fg: var(--avatar-pink-fg);
+  --color-avatar-blue: var(--avatar-blue);
+  --color-avatar-blue-fg: var(--avatar-blue-fg);
+  --color-avatar-sand: var(--avatar-sand);
+  --color-avatar-sand-fg: var(--avatar-sand-fg);
+  --color-category-cc: var(--category-cc);
+  --color-category-tp: var(--category-tp);
+  --color-category-exam: var(--category-exam);
+  --color-projection-bg: var(--projection-bg);
+  --color-projection-surface: var(--projection-surface);
+  --color-projection-fg: var(--projection-fg);
+  --color-projection-fg-muted: var(--projection-fg-muted);
+  --color-projection-ring: var(--projection-ring);
   --color-scrim: var(--scrim);
 
   /* Referenced, not copied: Tailwind would otherwise inline the light values
@@ -366,6 +693,7 @@
   --shadow-sm: var(--elevation-sm);
   --shadow-md: var(--elevation-md);
   --shadow-lg: var(--elevation-lg);
+  --shadow-fab: var(--elevation-fab);
   --shadow-glow: var(--elevation-glow);
 }
 
@@ -374,7 +702,6 @@
     /* Sign of the inline direction, for the logical slide keyframes. */
     --dir-sign: 1;
     font-family: var(--font-sans);
-    font-feature-settings: "cv11", "ss01";
     /* No font-size-adjust (visual-design/visually-stable-font-fallbacks
        offers the @font-face overrides above instead): it scales every font
        of an element to the first one's x-height, Arabic included, which
@@ -391,11 +718,16 @@
   html[dir="rtl"] {
     --dir-sign: -1;
   }
+  /* The mockups' root text: 14px / 1.45 (design-spec §1.1). On body, not
+     html, so 1rem stays the OS text size and Tailwind's spacing scale is
+     unchanged. */
   body {
     min-height: 100dvh;
+    font-size: var(--text-body);
+    line-height: var(--text-body--line-height);
   }
   ::selection {
-    background-color: oklch(0.62 0.2 278 / 0.25);
+    background-color: oklch(0.5106 0.2301 276.97 / 0.22);
   }
   :focus-visible {
     outline: 2px solid var(--ring);

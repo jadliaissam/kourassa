@@ -17,6 +17,7 @@ import { Tabs } from '../ui/Tabs'
 import { ThemeToggle } from '../ui/ThemeToggle'
 import { ToastProvider } from '../ui/ToastProvider'
 import { useToast } from '../ui/toast-context'
+import { KitTokens } from './KitTokens'
 
 const THEME_LABELS = { group: 'Theme', light: 'Light', dark: 'Dark', system: 'System' }
 
@@ -71,6 +72,10 @@ export function KitGalleryPage() {
           description="Dev-only gallery. Toggle the theme and the page direction to review each component."
           actions={<ThemeToggle testId="kit-theme" labels={THEME_LABELS} />}
         />
+
+        <Section id="tokens" title="Tokens (both themes)">
+          <KitTokens />
+        </Section>
 
         <Section id="buttons" title="Buttons">
           <Button testId="kit-button-primary">Primary</Button>
