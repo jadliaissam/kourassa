@@ -472,6 +472,47 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			// Badges (M11-T02a): org RLS, a student's own only, inserted by
+			// the sweep's scope only, deleted by the class's owner only, never
+			// updated (TestBadgeDatabaseRules in internal/engagement covers
+			// the same org).
+			Name: "member_badges",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				m, _, err := seedMember(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				if _, err := q.SaveClassEngagement(ctx, dbq.SaveClassEngagementParams{Enabled: true, Rules: []byte(`{}`),
+					UpdatedBy: b.Professor.ID, ClassID: m.ClassID, OrgID: m.OrgID}); err != nil {
+					return nil, err
+				}
+				got, err := q.AwardBadges(ctx, dbq.AwardBadgesParams{Now: time.Now(), Badges: []string{"reader"}, MemberID: m.ID, ClassID: m.ClassID, OrgID: m.OrgID})
+				if err == nil && len(got) != 1 {
+					err = errors.New("the badge was not seeded")
+				}
+				return m, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				m := h.(dbq.ClassMember)
+				rows, err := dbq.New(tx).ClassBadges(ctx, dbq.ClassBadgesParams{ClassID: m.ClassID, OrgID: m.OrgID})
+				return len(rows) > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO member_badges (member_id, class_id, org_id, badge) VALUES ($1, $2, $3, 'reader')`,
+					db.NewID(), db.NewID(), b.Org.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				// kourassa_app has no UPDATE on member_badges: 0 rows or a refusal.
+				tag, err := tx.Exec(ctx, "UPDATE member_badges SET earned_at = now() WHERE member_id = $1", h.(dbq.ClassMember).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM member_badges WHERE member_id = $1", h.(dbq.ClassMember).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			// Chat channels (M8-T01a): org RLS; the owner and member filters
 			// are in internal/chat's queries.
 			Name: "chat_channels",

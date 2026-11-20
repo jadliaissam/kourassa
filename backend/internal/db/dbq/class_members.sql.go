@@ -104,7 +104,7 @@ func (q *Queries) CreateClassGroup(ctx context.Context, arg CreateClassGroupPara
 
 const createClassMember = `-- name: CreateClassMember :one
 INSERT INTO class_members (id, org_id, class_id, account_id, status) VALUES ($1, $2, $3, $4, $5)
-RETURNING id, org_id, class_id, account_id, role, status, professor_note, joined_at, updated_at, chat_muted_at
+RETURNING id, org_id, class_id, account_id, role, status, professor_note, joined_at, updated_at, chat_muted_at, leaderboard_optin
 `
 
 type CreateClassMemberParams struct {
@@ -136,6 +136,7 @@ func (q *Queries) CreateClassMember(ctx context.Context, arg CreateClassMemberPa
 		&i.JoinedAt,
 		&i.UpdatedAt,
 		&i.ChatMutedAt,
+		&i.LeaderboardOptin,
 	)
 	return i, err
 }
@@ -221,7 +222,7 @@ func (q *Queries) GetClassGroup(ctx context.Context, arg GetClassGroupParams) (C
 }
 
 const getClassMemberForUpdate = `-- name: GetClassMemberForUpdate :one
-SELECT id, org_id, class_id, account_id, role, status, professor_note, joined_at, updated_at, chat_muted_at FROM class_members WHERE id = $1 AND org_id = $2 AND class_id = $3 FOR NO KEY UPDATE
+SELECT id, org_id, class_id, account_id, role, status, professor_note, joined_at, updated_at, chat_muted_at, leaderboard_optin FROM class_members WHERE id = $1 AND org_id = $2 AND class_id = $3 FOR NO KEY UPDATE
 `
 
 type GetClassMemberForUpdateParams struct {
@@ -244,6 +245,7 @@ func (q *Queries) GetClassMemberForUpdate(ctx context.Context, arg GetClassMembe
 		&i.JoinedAt,
 		&i.UpdatedAt,
 		&i.ChatMutedAt,
+		&i.LeaderboardOptin,
 	)
 	return i, err
 }
@@ -528,7 +530,7 @@ func (q *Queries) RenameClassGroup(ctx context.Context, arg RenameClassGroupPara
 const setClassMemberStatus = `-- name: SetClassMemberStatus :one
 UPDATE class_members SET status = $1, updated_at = now()
 WHERE id = $2 AND org_id = $3 AND class_id = $4
-RETURNING id, org_id, class_id, account_id, role, status, professor_note, joined_at, updated_at, chat_muted_at
+RETURNING id, org_id, class_id, account_id, role, status, professor_note, joined_at, updated_at, chat_muted_at, leaderboard_optin
 `
 
 type SetClassMemberStatusParams struct {
@@ -557,6 +559,7 @@ func (q *Queries) SetClassMemberStatus(ctx context.Context, arg SetClassMemberSt
 		&i.JoinedAt,
 		&i.UpdatedAt,
 		&i.ChatMutedAt,
+		&i.LeaderboardOptin,
 	)
 	return i, err
 }

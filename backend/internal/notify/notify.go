@@ -90,6 +90,12 @@ const (
 	// reached the limit. {class, class_title, member, count, limit}: the
 	// student by member id only (no name stored, as JoinRequested).
 	AbsenceLimitReached = "absence.limit_reached"
+
+	// BadgeEarned: the student earned a badge of the class's engagement
+	// (M11-T02a, the badge sweep), once per badge. {class, class_title,
+	// badge}: the catalogue key only. The bell only: no email category
+	// (Category is ""), so it never emails.
+	BadgeEarned = "badge.earned"
 )
 
 const (

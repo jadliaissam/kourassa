@@ -27,11 +27,18 @@ import (
 // changed the settings (no payload): the class's screens refetch.
 const ChangedEvent = "engagement.changed"
 
-// Service serves a class's engagement settings and points.
-type Service struct{ pool *pgxpool.Pool }
+// Service serves a class's engagement settings, points, badges and
+// leaderboard, and runs the badge sweep.
+type Service struct {
+	pool *pgxpool.Pool
+	now  func() time.Time
+}
 
 // New returns the service.
-func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool} }
+func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool, now: time.Now} }
+
+// WithClock sets the service's clock (tests).
+func (s *Service) WithClock(now func() time.Time) *Service { s.now = now; return s }
 
 // Routes registers the professor's routes (the class's owner, active org)
 // and the student's.
@@ -40,6 +47,10 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PUT /app/classes/{id}/engagement", authz.Professor, s.run(authz.Update, s.put))
 	reg.Handle("GET /app/classes/{id}/engagement/points", authz.Professor, s.run(authz.Read, s.points))
 	reg.Handle("GET /app/me/classes/{id}/engagement", authz.Student, s.run(authz.Read, s.mine))
+	// Badges and the leaderboard (M11-T02a).
+	reg.Handle("DELETE /app/classes/{id}/members/{memberId}/badges/{badge}", authz.Professor, s.run(authz.Delete, s.removeBadge))
+	reg.Handle("GET /app/me/classes/{id}/leaderboard", authz.Student, s.leaderboard)
+	reg.Handle("PUT /app/me/classes/{id}/engagement/leaderboard", authz.Student, s.setOptin)
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error
@@ -213,38 +224,70 @@ func (s *Service) put(w http.ResponseWriter, r *http.Request, a auth.Actor, tx p
 	return settingsJSON(w, st)
 }
 
-// counts runs the one statement (EngagementCounts) for the class, or for one
-// member of it.
-func counts(ctx context.Context, q *dbq.Queries, classID, orgID uuid.UUID, member *uuid.UUID, passMark float64) (map[uuid.UUID]Counts, []uuid.UUID, error) {
-	rows, err := q.EngagementCounts(ctx, dbq.EngagementCountsParams{ClassID: classID, OrgID: orgID, MemberID: member, PassMark: passMark})
-	if err != nil {
-		return nil, nil, err
+// memberCounts is one member's counts and leaderboard opt-in.
+type memberCounts struct {
+	ID     uuid.UUID
+	Optin  bool
+	Counts Counts
+}
+
+// countsQuery selects the members EngagementCounts reads: the class's active
+// members, or one of them (member), or the leaderboard's (optinOnly).
+type countsQuery struct {
+	member    *uuid.UUID
+	optinOnly bool
+}
+
+// counts runs the one statement (EngagementCounts) for the class, or for
+// the members cq selects, in member id order.
+func counts(ctx context.Context, q *dbq.Queries, classID, orgID uuid.UUID, cq countsQuery, passMark float64) ([]memberCounts, error) {
+	var optin *bool
+	if cq.optinOnly {
+		optin = &cq.optinOnly
 	}
-	out := make(map[uuid.UUID]Counts, len(rows))
-	order := make([]uuid.UUID, 0, len(rows))
+	rows, err := q.EngagementCounts(ctx, dbq.EngagementCountsParams{ClassID: classID, OrgID: orgID, MemberID: cq.member, OptinOnly: optin, PassMark: passMark})
+	if err != nil {
+		return nil, err
+	}
+	out := make([]memberCounts, 0, len(rows))
 	for _, x := range rows {
-		out[x.MemberID] = Counts{
+		out = append(out, memberCounts{ID: x.MemberID, Optin: x.LeaderboardOptin, Counts: Counts{
 			AttendancePresent: int(x.AttendancePresent), AttendanceLate: int(x.AttendanceLate),
 			QuizSubmitted: int(x.QuizSubmitted), QuizPass: int(x.QuizPass),
 			LabOnTime: int(x.LabOnTime), AssignmentOnTime: int(x.AssignmentOnTime), MaterialDone: int(x.MaterialDone),
 			ParticipationPlus: int(x.ParticipationPlus), ParticipationMinus: int(x.ParticipationMinus),
-		}
-		order = append(order, x.MemberID)
+		}})
 	}
-	return out, order, nil
+	return out, nil
 }
 
 // LoadCounts is every active member's counts in the class (the class's pass
 // mark from its grading config); the professor's route and the tests.
 func LoadCounts(ctx context.Context, q *dbq.Queries, c dbq.Class) (map[uuid.UUID]Counts, error) {
-	m, _, err := counts(ctx, q, c.ID, c.OrgID, nil, grading.ParseConfig(c.GradingConfig).PassMark)
-	return m, err
+	rows, err := counts(ctx, q, c.ID, c.OrgID, countsQuery{}, grading.ParseConfig(c.GradingConfig).PassMark)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]Counts, len(rows))
+	for _, x := range rows {
+		out[x.ID] = x.Counts
+	}
+	return out, nil
 }
 
-// MemberPoints is one member's points.
+// MemberPoints is one member's points, badges and leaderboard opt-in (the
+// professor's view).
 type MemberPoints struct {
 	MemberID uuid.UUID `json:"member_id"`
 	Points
+	Badges           []Badge `json:"badges"`
+	LeaderboardOptin bool    `json:"leaderboard_optin"`
+}
+
+// Badge is an earned badge: its catalogue key and when it was awarded.
+type Badge struct {
+	Badge    string    `json:"badge"`
+	EarnedAt time.Time `json:"earned_at"`
 }
 
 // points answers GET /app/classes/{id}/engagement/points: {enabled, rules,
@@ -266,16 +309,28 @@ func (s *Service) points(w http.ResponseWriter, r *http.Request, a auth.Actor, t
 	if err != nil {
 		return err
 	}
-	byMember, order, err := counts(ctx, q, c.ID, c.OrgID, nil, grading.ParseConfig(c.GradingConfig).PassMark)
+	rows, err := counts(ctx, q, c.ID, c.OrgID, countsQuery{}, grading.ParseConfig(c.GradingConfig).PassMark)
 	if err != nil {
 		return err
 	}
-	out := make([]MemberPoints, 0, len(order))
-	for _, m := range order {
-		out = append(out, MemberPoints{MemberID: m, Points: Score(st.Rules, byMember[m])})
+	held, err := q.ClassBadges(ctx, dbq.ClassBadgesParams{ClassID: c.ID, OrgID: c.OrgID})
+	if err != nil {
+		return err
+	}
+	badges := map[uuid.UUID][]Badge{}
+	for _, b := range held {
+		badges[b.MemberID] = append(badges[b.MemberID], Badge{Badge: b.Badge, EarnedAt: b.EarnedAt})
+	}
+	out := make([]MemberPoints, 0, len(rows))
+	for _, m := range rows {
+		bs := badges[m.ID]
+		if bs == nil {
+			bs = []Badge{}
+		}
+		out = append(out, MemberPoints{MemberID: m.ID, Points: Score(st.Rules, m.Counts), Badges: bs, LeaderboardOptin: m.Optin})
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string]any{"enabled": st.Enabled, "rules": st.Rules, "members": out})
+	return httpx.JSON(w, http.StatusOK, map[string]any{"enabled": st.Enabled, "leaderboard": st.Leaderboard, "rules": st.Rules, "badge_kinds": Badges, "members": out})
 }
 
 // Mine is a student's own points in a class: off, or on with the total and
@@ -286,6 +341,8 @@ type Mine struct {
 	Total   *int `json:"total,omitempty"`
 	// A pointer, so that points on with every rule at 0 sends `[]` and points off sends nothing.
 	Breakdown *[]Line `json:"breakdown,omitempty"`
+	// The student's own badges, earliest first (M11-T02a); absent when off.
+	Badges *[]Badge `json:"badges,omitempty"`
 }
 
 // mine answers GET /app/me/classes/{id}/engagement: {engagement}, the
@@ -307,18 +364,30 @@ func (s *Service) mine(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	}
 	out := Mine{}
 	if me.Enabled != nil && *me.Enabled {
-		byMember, _, err := counts(ctx, q, id, a.ActiveOrgID, &me.MemberID, grading.ParseConfig(me.GradingConfig).PassMark)
+		rows, err := counts(ctx, q, id, a.ActiveOrgID, countsQuery{member: &me.MemberID}, grading.ParseConfig(me.GradingConfig).PassMark)
 		if err != nil {
 			return err
 		}
-		p := Score(StoredRules(me.Rules), byMember[me.MemberID])
+		var c Counts
+		if len(rows) == 1 {
+			c = rows[0].Counts
+		}
+		p := Score(StoredRules(me.Rules), c)
 		lines := []Line{}
 		for _, l := range p.Breakdown {
 			if l.Each > 0 {
 				lines = append(lines, l)
 			}
 		}
-		out.Enabled, out.Total, out.Breakdown = true, &p.Total, &lines
+		held, err := q.MemberBadges(ctx, dbq.MemberBadgesParams{MemberID: me.MemberID, ClassID: id, OrgID: a.ActiveOrgID})
+		if err != nil {
+			return err
+		}
+		badges := make([]Badge, 0, len(held))
+		for _, b := range held {
+			badges = append(badges, Badge{Badge: b.Badge, EarnedAt: b.EarnedAt})
+		}
+		out.Enabled, out.Total, out.Breakdown, out.Badges = true, &p.Total, &lines, &badges
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string]Mine{"engagement": out})

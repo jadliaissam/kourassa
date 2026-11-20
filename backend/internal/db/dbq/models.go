@@ -488,16 +488,17 @@ type ClassGroup struct {
 }
 
 type ClassMember struct {
-	ID            uuid.UUID
-	OrgID         uuid.UUID
-	ClassID       uuid.UUID
-	AccountID     uuid.UUID
-	Role          string
-	Status        string
-	ProfessorNote *string
-	JoinedAt      time.Time
-	UpdatedAt     time.Time
-	ChatMutedAt   *time.Time
+	ID               uuid.UUID
+	OrgID            uuid.UUID
+	ClassID          uuid.UUID
+	AccountID        uuid.UUID
+	Role             string
+	Status           string
+	ProfessorNote    *string
+	JoinedAt         time.Time
+	UpdatedAt        time.Time
+	ChatMutedAt      *time.Time
+	LeaderboardOptin bool
 }
 
 type ClassSectionRelease struct {
@@ -829,6 +830,14 @@ type LabSubmission struct {
 	TextMd     string
 	CreatedAt  time.Time
 	UpdatedAt  time.Time
+}
+
+type MemberBadge struct {
+	MemberID uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+	Badge    string
+	EarnedAt time.Time
 }
 
 type MemberGroup struct {
