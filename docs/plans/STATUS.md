@@ -314,7 +314,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 Reference: Design canvas https://claude.ai/artifact/ACzJ3BvbpJFcnBMkNqzC6U, snapshot in `docs/ui-redesign/mockups/` (70 artboards), spec `docs/ui-redesign/design-spec.md`, gaps `docs/ui-redesign/screen-map.md`. Owner 2026-11-20 (final): starts **right after M11** (M12 and M13 after the redesign; supersedes the earlier "after M13"); a feature with no artboard gets a design in the new system (screens without artboards: M10 sharing, M11 points, badges, leaderboard, risk); the canvas was re-fetched the same day and is identical to the snapshot; the rail holds Classes, Calendrier, Cours, Grilles (D3, D16).
 | ID | Task | Status |
 |---|---|---|
-| UX0-T01 | Tokens and fonts (Inter, Space Grotesk, JetBrains Mono; palette; dark derived) | todo |
+| UX0-T01 | Tokens and fonts (Inter, Space Grotesk, JetBrains Mono; palette; dark derived) | doing |
 | UX0-T02 | Visual comparison harness (`render.mjs`, `make ux-compare`) | todo |
 | UX0-T03 | Demo seed matching the mockups (`make seed-ux`) | todo |
 | UX0-T04 | Kit primitives restyled (+ icons) | todo |
