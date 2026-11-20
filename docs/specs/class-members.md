@@ -96,6 +96,15 @@ Tests (Go, against the dev database):
 - **Live:** the deleted student's socket loses `class:{id}` (as `TestRemovalRevokesTopicLive`).
 - **After the delete** the admin's merge preview no longer reports that class as a conflict.
 
+### Settled in implementation (T07c1)
+- **Tombstones:** the student's live messages in the class channel get `deleted_by` = the professor who deleted the membership (they read "supprimé par l'enseignant"); a message already deleted keeps its tombstone as it was. No `chat.deleted` is sent (decision 8: nothing on the class topic); open chat views show the tombstones on their next read.
+- **`chat_messages` count:** every message of the DM channel (both sides, tombstones included: the rows go) plus the student's live messages in the class channel.
+- **Files:** chosen as the class purge does, by checking every table that references `files` (not by `ref_count`, which lab and assignment revision files never take); checked twice, when chosen (the preview's count, `app_member_delete_files`) and again when deleted, so a reference added meanwhile keeps its file and `counts.files` in the answer says what really went. A deleted justification gives its file's reference back (`ref_count - 1`); chat attachments are released by 00093's trigger.
+- **Confirmation:** both names trimmed, NFC, then Unicode simple case folding (Go `strings.EqualFold`). The screen can compare `normalize('NFC').trim().toLowerCase()`, which agrees for real names.
+- **`400 invalid_body`** (malformed JSON, an unknown field, not `application/json`) is answered before decision 6's checks; it reveals nothing.
+- **Definer:** `app_delete_class_member` also re-checks that the class is the actor's (`not_found` otherwise) and writes the `class.member_deleted` row itself, as the merge does; the preview is `app_member_deletion_preview` (both `EXECUTE` to `kourassa_app` only; two invoker helpers without grant). Notifications deleted are those with `class_id` = the class.
+- **Accepted race:** a chat send reads the membership without locking it, so a message the student sends to the class channel in the instant of the delete can stay live (her name kept, the account exists); after the commit she can no longer send there.
+
 ### Web (T07c2)
 On the professor's page for one student (`StudentDetailsPage`), a "Zone sensible" section at the end with "Supprimer définitivement de la classe" (hidden in a read-only class and during an impersonation). The dialog:
 - the student's name and email, the counts above 0 (from the preview, read when the dialog opens),
