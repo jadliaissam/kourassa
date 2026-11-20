@@ -236,6 +236,11 @@ func checkAnswer(sn snapshot, raw json.RawMessage) ([]byte, error) {
 				return nil, bad
 			}
 		}
+		if len(v) == 0 {
+			// Nothing matched: unanswered, as a cleared answer (not counted
+			// by the live progress nor the sequential lock).
+			return []byte("null"), nil
+		}
 		return json.Marshal(v)
 	case questions.Cloze:
 		// One string per blank: a typed blank's text (at most 200 characters),

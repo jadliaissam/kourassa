@@ -2210,6 +2210,9 @@
   "quizzes.error.locked": "L’état du quiz ne permet plus ce changement : la page est à jour.",
   "quizzes.error.noQuestions": "Un quiz publié a au moins une question.",
   "quizzes.error.points": "Des points supérieurs à 0 et d’au plus 100 (deux décimales au plus).",
+  "quizzes.error.pool": "Un tirage a de 1 à 200 questions, en tire au moins une et au plus autant qu’il en a ; son titre tient sur une ligne de 60 caractères au plus.",
+  "quizzes.error.poolTooSmall": "Un tirage a moins de questions qu’il n’en tire : corrigez-le avant de publier.",
+  "quizzes.error.poolTooSmallTakeOut": "Ce tirage tirerait plus de questions qu’il n’en resterait : modifiez le tirage dans le quiz.",
   "quizzes.error.reviewMode": "Choisissez ce que voient les étudiants.",
   "quizzes.error.timeLimit": "Une durée de 1 à 480 minutes, ou vide.",
   "quizzes.error.title": "Un titre de 1 à 200 caractères est requis.",
@@ -2262,6 +2265,14 @@
     "one": "{count} quiz choisi : 50 au plus par import.",
     "other": "{count} quiz choisis : 50 au plus par import."
   },
+  "quizzes.import.pools": {
+    "one": "{count} tirage copié.",
+    "other": "{count} tirages copiés."
+  },
+  "quizzes.import.poolsShort": {
+    "one": "{count} tirage a moins de questions qu’il n’en tire : corrigez-le avant de publier.",
+    "other": "{count} tirages ont moins de questions qu’ils n’en tirent : corrigez-les avant de publier."
+  },
   "quizzes.import.source": "Classe source",
   "quizzes.import.sourcePlaceholder": "Choisir une classe",
   "quizzes.import.submit": "Importer",
@@ -2280,6 +2291,38 @@
   "quizzes.policy.average": "La moyenne des tentatives",
   "quizzes.policy.best": "La meilleure tentative",
   "quizzes.policy.last": "La dernière tentative",
+  "quizzes.pool.add": "Ajouter un tirage",
+  "quizzes.pool.addTag": "Ajouter toutes les questions de ce tag",
+  "quizzes.pool.addedNone": "Aucune nouvelle question avec le tag « {tag} ».",
+  "quizzes.pool.addedTag": {
+    "one": "{count} question du tag « {tag} » ajoutée.",
+    "other": "{count} questions du tag « {tag} » ajoutées."
+  },
+  "quizzes.pool.advice": "Conseil : au moins deux fois plus de questions que le tirage.",
+  "quizzes.pool.among": {
+    "one": "question parmi {total}",
+    "other": "questions parmi {total}"
+  },
+  "quizzes.pool.badge": "Tirage",
+  "quizzes.pool.candidates": "Questions candidates",
+  "quizzes.pool.candidatesEmpty": "Aucune question candidate : ajoutez-en depuis la banque.",
+  "quizzes.pool.closePicker": "Fermer la banque",
+  "quizzes.pool.down": "Descendre le tirage {n}",
+  "quizzes.pool.error.empty": "Un tirage a besoin de questions candidates.",
+  "quizzes.pool.error.pick": {
+    "one": "Tirez exactement 1 question.",
+    "other": "Tirez de 1 à {count} questions (un nombre entier)."
+  },
+  "quizzes.pool.error.tooManyPools": "Un quiz compte 20 tirages au plus.",
+  "quizzes.pool.gradeLabel": "Noter les réponses à « {title} »",
+  "quizzes.pool.openPicker": "Ajouter des questions au tirage",
+  "quizzes.pool.pick": "Tirer",
+  "quizzes.pool.points": "Points par question",
+  "quizzes.pool.remove": "Retirer le tirage {n}",
+  "quizzes.pool.removeCandidate": "Retirer « {title} » du tirage",
+  "quizzes.pool.title": "Titre du tirage",
+  "quizzes.pool.titlePlaceholder": "Facultatif, 60 caractères au plus",
+  "quizzes.pool.up": "Monter le tirage {n}",
   "quizzes.publish": "Publier",
   "quizzes.questions": "Questions",
   "quizzes.questionsCount": {
@@ -2308,9 +2351,9 @@
     "one": "{count} question · {points} pts",
     "other": "{count} questions · {points} pts"
   },
-  "quizzes.total": {
-    "one": "{count} question · {points} pts",
-    "other": "{count} questions · {points} pts"
+  "quizzes.totalPerAttempt": {
+    "one": "Total : {points} pts, {count} question par tentative",
+    "other": "Total : {points} pts, {count} questions par tentative"
   },
   "quizzes.unpublish": "Repasser en brouillon",
   "quizzes.up": "Monter la question {n}",
@@ -2348,6 +2391,8 @@
   "review.noAnswer": "Pas de réponse.",
   "review.notGraded": "Non corrigée · sur {max} pts",
   "review.points": "Points (sur {max})",
+  "review.pool": "Tirage : {title}",
+  "review.poolUntitled": "Tirage",
   "review.question": "Question {n}",
   "review.right": "Bonne réponse",
   "review.save": "Enregistrer la note",

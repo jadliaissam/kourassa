@@ -222,3 +222,69 @@ func TestPoolGradingQueue(t *testing.T) {
 		t.Errorf("another professor: %d", rec.Code)
 	}
 }
+
+// TestPoolEmptyDrawRefusesStart (M10-T01b): a draw with no candidate left in
+// the database is not skipped silently: the start is refused and no attempt
+// is written.
+func TestPoolEmptyDrawRefusesStart(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	ctx := context.Background()
+	x := f.worldWith(t, true, drawLayout(2, 4, 1))
+	*f.now = at(9, 30)
+	if _, err := f.owner.Exec(ctx, `DELETE FROM assessment_pool_questions`); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.do("POST", x.start, "", w.StudentAC)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "pool_too_small") {
+		t.Fatalf("start with an empty draw: %d %s", rec.Code, rec.Body)
+	}
+	var n int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM attempts WHERE assessment_id = $1`, x.quiz).Scan(&n); err != nil || n != 0 {
+		t.Errorf("a refused start wrote %d attempts: %v", n, err)
+	}
+}
+
+// TestPoolTitleInProfessorRead (M10-T01c): the professor's read of an attempt
+// names the draw of each drawn question and nothing for a hand-picked one.
+func TestPoolTitleInProfessorRead(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	x := f.worldWith(t, true, drawLayout(2, 4, 1))
+	*f.now = at(9, 30)
+	a := attempt(t, f.do("POST", x.start, "", w.StudentAC))
+	var out struct {
+		Attempt struct {
+			Questions []struct {
+				QuestionID uuid.UUID `json:"question_id"`
+				PoolTitle  *string   `json:"pool_title"`
+			} `json:"questions"`
+		} `json:"attempt"`
+	}
+	rec := f.do("GET", "/app/classes/"+x.class.String()+"/quizzes/"+x.quiz.String()+"/attempts/"+a.ID.String(), "", w.ProfA)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("read: %d %s", rec.Code, rec.Body)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	fixed := map[uuid.UUID]bool{}
+	for _, id := range x.questions {
+		fixed[id] = true
+	}
+	drawn := 0
+	for _, q := range out.Attempt.Questions {
+		switch {
+		case fixed[q.QuestionID] && q.PoolTitle != nil:
+			t.Errorf("a hand-picked question has the draw title %q", *q.PoolTitle)
+		case !fixed[q.QuestionID]:
+			drawn++
+			if q.PoolTitle == nil || *q.PoolTitle != "Tirage" {
+				t.Errorf("a drawn question's pool_title %v", q.PoolTitle)
+			}
+		}
+	}
+	if drawn != 2 {
+		t.Errorf("%d drawn questions, want 2", drawn)
+	}
+}

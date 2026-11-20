@@ -161,8 +161,15 @@ func TestMatchingOrderingAttempt(t *testing.T) {
 	if r := s.rev(s.save(a.ID, match, 2, nil)); r != 2 {
 		t.Fatalf("clear: %d", r)
 	}
-	if r := s.rev(s.save(a.ID, match, 3, map[string]string{pr["Rabat"]: rs["Maroc"], pr["Paris"]: rs["France"], pr["Madrid"]: rs["Espagne"], pr["Rome"]: rs["Portugal"]})); r != 3 {
-		t.Fatalf("matching save 3: %d", r)
+	// An empty object is stored as unanswered (null), like a clear.
+	if r := s.rev(s.save(a.ID, match, 3, map[string]string{})); r != 3 {
+		t.Fatalf("empty save: %d", r)
+	}
+	if _, got := storedAnswer(attempt(t, f.do("GET", "/app/attempts/"+a.ID.String(), "", w.StudentAC)), match); got != "null" {
+		t.Errorf("an empty matching answer is stored as %s", got)
+	}
+	if r := s.rev(s.save(a.ID, match, 4, map[string]string{pr["Rabat"]: rs["Maroc"], pr["Paris"]: rs["France"], pr["Madrid"]: rs["Espagne"], pr["Rome"]: rs["Portugal"]})); r != 4 {
+		t.Fatalf("matching save 4: %d", r)
 	}
 	// The last item moved to the front: 3 of 4 neighbours.
 	byText := map[string]string{}

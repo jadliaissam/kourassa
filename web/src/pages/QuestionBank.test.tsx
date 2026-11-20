@@ -80,6 +80,8 @@ function backend(seed: Question[] = [], initialUses: QuestionUse[] = []) {
         q.retired_at = null
         return json(200, { question: q })
       },
+      // A candidate of a draw that would fall under its pick count (M10-T01b).
+      'DELETE /app/classes/k/quizzes/z5/items/*': () => apiError(409, 'pool_too_small'),
       'DELETE /app/classes/k/quizzes/z2/items/*': () => {
         uses = uses.filter((u) => u.quiz_id !== 'z2')
         return json(200, { quiz: {} })
@@ -514,6 +516,17 @@ test('deleting a question quizzes use: the dialog lists them; a quiz not yet ope
   await waitFor(() => expect(screen.getByTestId('bank-delete-submit')).toBeEnabled())
   fireEvent.click(screen.getByTestId('bank-delete-submit'))
   await waitFor(() => expect(screen.queryByTestId('bank-q-q1')).not.toBeInTheDocument())
+})
+
+test('a question that is a draw’s candidate: "Retirer de ce quiz" says to edit the draw when the draw would be too small', async () => {
+  const use: QuestionUse = { quiz_id: 'z5', class_id: 'k', org_id: 'org-a', title: 'Quiz tirage', class_title: 'L3 Info', opened: false }
+  const { calls } = backend([SINGLE], [use])
+  renderApp('/workspace/org-a/courses/c1?tab=questions')
+  fireEvent.click(await screen.findByTestId('bank-q-q1-delete'))
+  fireEvent.click(await screen.findByTestId('bank-delete-use-z5-take-out'))
+  expect(await screen.findByTestId('bank-delete-error')).toHaveTextContent('modifiez le tirage')
+  expect(calls('DELETE /app/classes/k/quizzes/z5/items/q1')).toHaveLength(1)
+  expect(screen.getByTestId('bank-delete-use-z5')).toBeInTheDocument()
 })
 
 test('a question an opened quiz keeps cannot be deleted, only retired; another institution’s quiz is named', async () => {

@@ -52,6 +52,8 @@ export interface ReviewQuestion {
   answer: string | string[] | null
   earned: number | null
   grade: AnswerGrade | null
+  /** The draw this question was drawn from (M10-T01c); null: hand-picked; '' a draw without a title. */
+  pool_title: string | null
 }
 
 export interface Review {

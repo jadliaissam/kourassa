@@ -46,7 +46,7 @@ function backend(zone = '') {
       'POST /app/classes/k/quizzes': (init) => {
         const { title } = JSON.parse(String(init!.body)) as { title: string }
         quiz = { id: 'z1', title, state: 'draft', category_id: null, opens_at: null, closes_at: null, time_limit_minutes: null, max_attempts: 1, questions: 0,
-          max_points: 0, updated_at: '', scoring_policy: 'best', navigation: 'free', shuffle_questions: true, shuffle_choices: true, score_rounding: 0, published_at: null, review_mode: 'score', show_rubric: false, items: [], extensions: [] }
+          max_points: 0, updated_at: '', scoring_policy: 'best', navigation: 'free', shuffle_questions: true, shuffle_choices: true, score_rounding: 0, published_at: null, review_mode: 'score', show_rubric: false, items: [], pools: [], extensions: [] }
         return json(201, { quiz })
       },
       'GET /app/classes/k/quizzes/z1': () => (quiz ? json(200, { quiz }) : apiError(404, 'not_found')),
@@ -58,7 +58,7 @@ function backend(zone = '') {
       },
       'PUT /app/classes/k/quizzes/z1/items': (init) => {
         const { items } = JSON.parse(String(init!.body)) as { items: { question_id: string; points: number }[] }
-        const all = items.map((i) => ({ question_id: i.question_id, points: i.points, kind: BANK.find((b) => b.id === i.question_id)!.kind, excerpt: BANK.find((b) => b.id === i.question_id)!.excerpt, tags: [], has_rubric: false }))
+        const all = items.map((i) => ({ question_id: i.question_id, points: i.points, kind: BANK.find((b) => b.id === i.question_id)!.kind, excerpt: BANK.find((b) => b.id === i.question_id)!.excerpt, tags: [], has_rubric: false, position: 0 }))
         quiz = { ...quiz!, items: all as Quiz['items'], max_points: items.reduce((s, i) => s + i.points, 0) }
         return json(200, { quiz })
       },
@@ -117,7 +117,7 @@ test('a quiz is created from the tab, gets questions from the bank, cannot be pu
   // An added question leaves the picker.
   expect(screen.queryByTestId('quiz-bank-q-qa')).not.toBeInTheDocument()
   expect(screen.getByTestId('quiz-item-0-points')).toHaveValue('2')
-  expect(screen.getByTestId('quiz-questions-total')).toHaveTextContent('3 pts')
+  expect(screen.getByTestId('quiz-total')).toHaveTextContent('3 pts')
   // Points with a decimal comma; the order changed.
   fireEvent.change(screen.getByTestId('quiz-item-1-points'), { target: { value: '0' } })
   expect(screen.getByTestId('quiz-questions-save')).toBeDisabled()
@@ -210,10 +210,10 @@ test('what students see after the publication (M5-T06): changed in a closed quiz
   let quiz: Quiz = {
     id: 'z1', title: 'Quiz 1', state: 'closed', category_id: null, opens_at: '2026-04-06T09:00:00Z', closes_at: '2026-04-06T11:00:00Z', time_limit_minutes: null,
     max_attempts: 1, questions: 2, max_points: 6, updated_at: '', scoring_policy: 'best', navigation: 'free', shuffle_questions: true, shuffle_choices: true,
-    score_rounding: 0, published_at: '2026-04-05T10:00:00Z', review_mode: 'score', show_rubric: false, extensions: [],
+    score_rounding: 0, published_at: '2026-04-05T10:00:00Z', review_mode: 'score', show_rubric: false, pools: [], extensions: [],
     items: [
-      { question_id: 'qa', kind: 'single', excerpt: 'Complexité ?', tags: [], points: 2, has_rubric: false },
-      { question_id: 'qd', kind: 'essay', excerpt: 'Discutez.', tags: [], points: 4, has_rubric: false },
+      { question_id: 'qa', kind: 'single', excerpt: 'Complexité ?', tags: [], points: 2, position: 0, has_rubric: false },
+      { question_id: 'qd', kind: 'essay', excerpt: 'Discutez.', tags: [], points: 4, position: 1, has_rubric: false },
     ],
   }
   let refuse = false

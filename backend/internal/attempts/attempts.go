@@ -276,12 +276,15 @@ func (s *Service) shuffleParts(sn *snapshot, shuffleChoices bool) {
 		return
 	}
 	inOrder := func() bool {
+		if len(items) != len(sn.Key.Order) {
+			return false
+		}
 		for i, it := range items {
 			if it.ID != sn.Key.Order[i] {
 				return false
 			}
 		}
-		return len(items) == len(sn.Key.Order)
+		return true
 	}
 	for range 100 {
 		s.shuffle(len(items), swap(items))
@@ -427,6 +430,22 @@ func (s *Service) start(w http.ResponseWriter, r *http.Request, a auth.Actor, q 
 	var slots []slot
 	for _, it := range items {
 		slots = append(slots, slot{it.QuestionID, uuid.Nil, it.Points, it.Kind, it.PromptMd, it.Data, it.AnswerKey})
+	}
+	// A draw with no candidate at all has no row in picks: compare with the
+	// quiz's list of draws, so it is refused, not skipped (a quiz built before
+	// a candidate was taken out cannot reach here, but the database may).
+	nPools, err := q.CountQuizPoolsForStart(ctx, dbq.CountQuizPoolsForStartParams{QuizID: qid, OrgID: org})
+	if err != nil {
+		return err
+	}
+	seen := 0
+	for i := range picks {
+		if i == 0 || picks[i].PoolID != picks[i-1].PoolID {
+			seen++
+		}
+	}
+	if seen != int(nPools) {
+		return httpx.Conflict("pool_too_small", "a draw has fewer questions than it draws")
 	}
 	if len(picks) > 0 {
 		// Layout order: items and draws share their positions. Items come

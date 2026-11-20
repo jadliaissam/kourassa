@@ -54,6 +54,12 @@ SELECT d.pool_id::uuid AS pool_id, d.pool_position::integer AS pool_position, d.
 FROM app_attempt_pool_questions(@quiz_id::uuid, @org_id::uuid, @account_id::uuid)
   AS d (pool_id, pool_position, pick_count, points, question_id, kind, prompt_md, data, answer_key);
 
+-- How many draws the quiz has: a start compares it with the draws that have
+-- candidates, so a draw with none is not skipped silently (M10-T01b). Org RLS
+-- scopes the read; only the count leaves.
+-- name: CountQuizPoolsForStart :one
+SELECT count(*)::integer FROM assessment_pools p WHERE p.assessment_id = @quiz_id AND p.org_id = @org_id;
+
 -- pool_ids[k] is the draw of question k, or the nil UUID for a hand-picked one.
 -- name: InsertAttemptQuestions :exec
 INSERT INTO attempt_questions (attempt_id, org_id, position, question_id, points, snapshot, pool_id)
@@ -77,6 +83,16 @@ WHERE t.id = @id AND t.org_id = @org_id;
 SELECT position, question_id, points::float8 AS points, snapshot FROM attempt_questions
 WHERE attempt_id = @attempt_id AND org_id = @org_id
 ORDER BY position
+LIMIT 100;
+
+-- The professor's read of an attempt: each question with its draw's title when
+-- it was drawn (M10-T01c; NULL: hand-picked; '' a draw without a title).
+-- name: ReviewAttemptQuestions :many
+SELECT aq.position, aq.question_id, aq.points::float8 AS points, aq.snapshot, p.title AS pool_title
+FROM attempt_questions aq
+LEFT JOIN assessment_pools p ON p.id = aq.pool_id AND p.org_id = aq.org_id
+WHERE aq.attempt_id = @attempt_id AND aq.org_id = @org_id
+ORDER BY aq.position
 LIMIT 100;
 
 -- name: SetAttemptDeviceLog :exec

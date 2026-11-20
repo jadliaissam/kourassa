@@ -58,8 +58,8 @@ func TestMatchingOrderingBank(t *testing.T) {
 	if rec := f.do("PUT", base+"/"+m.ID.String(), fmt.Sprintf(`{"prompt_md":"x","pairs":[{"id":%q,"premise":"Paris","response":"France"},{"premise":"a","response":"b"}]}`, m.Pairs[1].ID), w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != "invalid_pairs" {
 		t.Errorf("a dropped premise id: %d %s", rec.Code, rec.Body)
 	}
-	rec = f.do("PUT", base+"/"+o.ID.String(), fmt.Sprintf(`{"prompt_md":"Le cycle.","items":[{"id":%q,"text":"Tests"},{"id":%q,"text":"Analyse"}],"partial_credit":true}`, o.Items[2].ID, o.Items[0].ID), w.ProfA)
-	if og := decode[questionResp](t, rec).Question; rec.Code != http.StatusOK || len(og.Items) != 2 || og.Items[0].ID != o.Items[2].ID || !og.PartialCredit {
+	rec = f.do("PUT", base+"/"+o.ID.String(), fmt.Sprintf(`{"prompt_md":"Le cycle.","items":[{"id":%q,"text":"Tests"},{"id":%q,"text":"Analyse"},{"text":"Livraison"}],"partial_credit":true}`, o.Items[2].ID, o.Items[0].ID), w.ProfA)
+	if og := decode[questionResp](t, rec).Question; rec.Code != http.StatusOK || len(og.Items) != 3 || og.Items[0].ID != o.Items[2].ID || !og.PartialCredit {
 		t.Errorf("ordering update: %d %s", rec.Code, rec.Body)
 	}
 	if rec := f.do("PUT", base+"/"+o.ID.String(), `{"kind":"matching","prompt_md":"x","pairs":[{"premise":"a","response":"1"},{"premise":"b","response":"2"}]}`, w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != "invalid_kind" {
@@ -71,8 +71,8 @@ func TestMatchingOrderingBank(t *testing.T) {
 		"distractor":    {`{"kind":"matching","prompt_md":"x","pairs":[{"premise":"a","response":"1"},{"premise":"b","response":"2"}],"distractors":["1"]}`, "invalid_distractors"},
 		"a client id":   {`{"kind":"matching","prompt_md":"x","pairs":[{"id":"mine","premise":"a","response":"1"},{"premise":"b","response":"2"}]}`, "invalid_pairs"},
 		"one item":      {`{"kind":"ordering","prompt_md":"x","items":[{"text":"a"}]}`, "invalid_items"},
-		"same items":    {`{"kind":"ordering","prompt_md":"x","items":[{"text":"a"},{"text":"a"}]}`, "duplicate_items"},
-		"item id":       {`{"kind":"ordering","prompt_md":"x","items":[{"id":"mine","text":"a"},{"text":"b"}]}`, "invalid_items"},
+		"same items":    {`{"kind":"ordering","prompt_md":"x","items":[{"text":"a"},{"text":"b"},{"text":"a"}]}`, "duplicate_items"},
+		"item id":       {`{"kind":"ordering","prompt_md":"x","items":[{"id":"mine","text":"a"},{"text":"b"},{"text":"c"}]}`, "invalid_items"},
 	} {
 		if code, _, e := create(tc.body); code != http.StatusBadRequest || e != tc.code {
 			t.Errorf("%s: %d %s", name, code, e)

@@ -63,6 +63,9 @@ type ReviewQuestion struct {
 	Answer     json.RawMessage `json:"answer"`
 	Earned     *float64        `json:"earned"`
 	Grade      *AnswerGrade    `json:"grade"`
+	// PoolTitle: the title of the draw the question was drawn from (M10-T01c);
+	// null for a hand-picked question, "" for a draw without a title.
+	PoolTitle *string `json:"pool_title"`
 }
 
 // Review is an attempt as its professor reads it. Score: the points so far
@@ -130,7 +133,7 @@ func review(ctx context.Context, q *dbq.Queries, org, qid, aid uuid.UUID) (Revie
 	if err != nil {
 		return Review{}, noRows(err)
 	}
-	rows, err := q.AttemptQuestions(ctx, dbq.AttemptQuestionsParams{AttemptID: aid, OrgID: org})
+	rows, err := q.ReviewAttemptQuestions(ctx, dbq.ReviewAttemptQuestionsParams{AttemptID: aid, OrgID: org})
 	if err != nil {
 		return Review{}, err
 	}
@@ -165,7 +168,7 @@ func review(ctx context.Context, q *dbq.Queries, org, qid, aid uuid.UUID) (Revie
 			return Review{}, err
 		}
 		v := ReviewQuestion{QuestionID: x.QuestionID, Position: x.Position, Kind: sn.Kind, PromptMD: sn.PromptMD, Points: x.Points, Data: sn.Data, Key: sn.Key,
-			Answer: json.RawMessage("null")}
+			Answer: json.RawMessage("null"), PoolTitle: x.PoolTitle}
 		if a := answers[x.QuestionID]; len(a) > 0 {
 			v.Answer = a
 		}
