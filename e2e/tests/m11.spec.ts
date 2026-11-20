@@ -37,7 +37,6 @@ const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.
 
 test('M11 journey: points, leaderboard, flags, badge, data rights', async ({ page, browser }) => {
   test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir) to create the accounts')
-  test.slow()
   test.setTimeout(720_000)
 
   await signIn(page, '/admin')
@@ -117,9 +116,12 @@ test('M11 journey: points, leaderboard, flags, badge, data rights', async ({ pag
   await expect(prof.getByTestId(`students-points-${saraId}`)).toHaveText('0')
 
   // Points never reach the gradebook: its export has no points column.
-  const exported = await prof.request.get(`${base}/gradebook/export`)
+  const exported = await prof.request.get(`${base}/gradebook/export?format=csv`)
   expect(exported.status()).toBe(200)
-  expect((await exported.text()).split(/\r?\n/)[0]).not.toMatch(/point/i)
+  // The CSV (the default is xlsx): a header row of the gradebook's columns, semicolon-separated.
+  const exportHeader = (await exported.text()).replace(/^\uFEFF/, '').split(/\r?\n/)[0]!
+  expect(exportHeader.split(';').length).toBeGreaterThan(1)
+  expect(exportHeader).not.toMatch(/point/i)
 
   // 3. The leaderboard: Amina and Karim opt in and see each other; Sara sees only her own points and a join control.
   for (const s of [amina, karim, sara]) {
@@ -208,9 +210,13 @@ test('M11 journey: points, leaderboard, flags, badge, data rights', async ({ pag
   const optin = classes[0]!.split(',').indexOf('leaderboard_optin')
   expect(optin).toBeGreaterThanOrEqual(0)
   expect(classes.slice(1).some((l) => l.includes('L3 Réseaux M11,') && l.split(',')[optin] === 'true')).toBe(true)
-  // Nothing of a classmate's in it.
-  expect(zip.get('badges.csv')).not.toContain('Karim')
-  expect(zip.get('data.json')).not.toContain('Justificatif attendu')
+  // The professor's flags and snooze note are not in a student's export: Sara's (flagged, snoozed with a note) holds none.
+  const saraZip = unzip(await (await sara.request.get('/app/me/export')).body())
+  for (const [name, text] of saraZip) {
+    expect(text, name).not.toContain('Justificatif attendu')
+    expect(text, name).not.toMatch(/snooze/i)
+    expect(text, name).not.toMatch(/risk|flag/i)
+  }
 
   // The professor removes the badge (live on her shelf), then deletes her from the class.
   expect((await prof.request.delete(`${base}/members/${aminaId}/badges/first_checkin`)).status()).toBeLessThan(300)
