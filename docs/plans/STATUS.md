@@ -283,7 +283,9 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M10-T06 | Progress-prerequisite release | split into T06a, T06b (rule 2) |
 | M10-T06a | Prerequisite release: server (`after_item` mode, `app_section_visible` per student, unlock event, hidden-prerequisite refusal) | done 2026-11-20 (local, rule 11; implementer Opus, reviewer Opus: nothing blocking, no leak found; should-fix applied: user-topic events carry the class id, refetch contract in the spec; migration 00108). Backend `go test ./...` green. Decisions: no chains (the prerequisite's section must be released to the whole class); hiding a held section refused; deleting the prerequisite hides the dependent. For T06b: refetch the outline on class and user-topic events, the type knows `after_item`, delete confirmation names the sections that would close, a lock hint `unlocks` only (no hidden title) unless the owner decides otherwise |
 | M10-T06b | Prerequisite release: the screens (release settings, the reader's hint) | done 2026-11-20 (local, rule 11; implementer Sonnet, reviewer Opus: nothing blocking; should-fix applied: parent-hidden badge first, picker loading/error/retry, the date state, the picker stays open after a refusal, candidate-filter tests, neutral delete wording). Web 1308 tests. Not done: no e2e (two live students); the delete confirmation does not name the dependent sections (needs a small dependents read, candidate for a later task); students see only an `unlocks` hint, no lock line (spec) |
-| M10-T07 | Admin merge of duplicate student accounts | todo (split T07a, T07b) |
+| M10-T07 | Admin merge of duplicate student accounts | split into T07a, T07b (spec `docs/specs/student-merge.md`) |
+| M10-T07a | Merge: server (look-up, preview, merge definer, per-table test, audit; migration 00113) | doing (implementer Opus, reviewer Opus) |
+| M10-T07b | Merge: the admin's screen + e2e | todo |
 | M10-T08 ★ | Release `v1.7` (T08a data rights, T08b journey + note) | todo |
 
 ## UX — The mockup redesign (plan `docs/plans/UX.md`, written 2026-11-20 at the owner's request)
