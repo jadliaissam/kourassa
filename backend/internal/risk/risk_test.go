@@ -259,6 +259,9 @@ func TestGrades(t *testing.T) {
 		{"an unpublished column is out", []col{c(30, g(11), true), c(20, g(9), false), c(10, g(8), true)}, 0, nil},
 		{"a drop of exactly 4", []col{c(20, g(16), true), c(10, g(12), true)}, 0, []string{"drop"}},
 		{"a drop of 3.99", []col{c(20, g(15.99), true), c(10, g(12), true)}, 0, nil},
+		// 3.996 is under 4: no flag (a rounding to hundredths would say 4).
+		{"a drop of 3.996", []col{c(20, g(15.996), true), c(10, g(12), true)}, 0, nil},
+		{"a drop of 4 from decimals", []col{c(20, g(12.3), true), c(10, g(8.3), true)}, 0, []string{"drop"}},
 		{"one grade only", []col{c(10, g(2), true)}, 0, nil},
 		{"the order is by date, not the book's", []col{c(10, g(8), true), c(20, g(9), true), c(30, g(16), true)}, 0, []string{"under_pass"}},
 		{"excused is out", []col{c(30, g(16), true), c(20, g(9), true), {id: uuid.New(), at: d(10), published: true, excused: true}}, 0, []string{"drop"}},

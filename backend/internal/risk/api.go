@@ -227,11 +227,11 @@ func LoadFacts(ctx context.Context, q *dbq.Queries, c dbq.Class, now time.Time) 
 	if err != nil {
 		return Facts{}, err
 	}
-	exts, err := q.BadgeExtensions(ctx, dbq.BadgeExtensionsParams{ClassID: cid, OrgID: oid})
+	exts, err := q.RiskExtensions(ctx, dbq.RiskExtensionsParams{ClassID: cid, OrgID: oid})
 	if err != nil {
 		return Facts{}, err
 	}
-	saves, err := q.BadgeFirstSaves(ctx, dbq.BadgeFirstSavesParams{ClassID: cid, OrgID: oid})
+	saves, err := q.RiskSaves(ctx, dbq.RiskSavesParams{ClassID: cid, OrgID: oid})
 	if err != nil {
 		return Facts{}, err
 	}

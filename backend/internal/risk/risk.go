@@ -381,14 +381,14 @@ func Grades(r GradesRule, passMark float64, series []Grade) (Flag, bool) {
 		return Flag{}, false
 	}
 	prev, last := series[len(series)-2], series[len(series)-1]
+	// To the millionth, as the gradebook's numbers (16 − 12 is exactly 4
+	// whatever the float error); the flag compares this same number.
 	drop := math.Round((prev.Value-last.Value)*1e6) / 1e6
 	var reasons []string
 	if prev.Value < passMark && last.Value < passMark {
 		reasons = append(reasons, "under_pass")
 	}
-	// Compared in hundredths, so 16 − 12 = 4 is a drop of 4 whatever the
-	// float error.
-	if r.Drop > 0 && math.Round((prev.Value-last.Value)*100) >= float64(r.Drop*100) {
+	if r.Drop > 0 && drop >= float64(r.Drop) {
 		reasons = append(reasons, "drop")
 	}
 	if len(reasons) == 0 {

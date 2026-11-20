@@ -25,12 +25,14 @@ WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
 ORDER BY m.id
 LIMIT 2000;
 
--- The class's attendance records in closed sessions, with the session's time.
+-- The class's attendance records in closed sessions, with the session's
+-- time. Through the class's sessions (attendance_sessions_class_idx, then
+-- the records' key): attendance_records has no class index.
 -- name: RiskAttendance :many
 SELECT r.member_id, r.session_id, coalesce(s.opened_at, s.ends_at)::timestamptz AS at, r.status
-FROM attendance_records r
-JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id AND s.class_id = r.class_id
-WHERE r.class_id = @class_id AND r.org_id = @org_id AND s.status = 'closed';
+FROM attendance_sessions s
+JOIN attendance_records r ON r.session_id = s.id AND r.org_id = s.org_id AND r.class_id = s.class_id
+WHERE s.class_id = @class_id AND s.org_id = @org_id AND s.status = 'closed';
 
 -- The class's works with a deadline: normal labs (not drafts; the earlier of
 -- the due date and the close) and open assignments (their due date). Live
@@ -48,27 +50,53 @@ WHERE a.class_id = @class_id AND a.org_id = @org_id AND g.state = 'open' AND a.c
 -- Each member's last activity in the class: an attendance record present or
 -- late (its session's time), a lab or assignment save, a quiz attempt
 -- (started or submitted) and an item marked done. A member without any has
--- no row.
+-- no row. Each branch starts from the class's indexed rows (sessions, labs,
+-- assessments, item_progress_class_idx) and reaches the records by their
+-- keys: the record tables have no class index.
 -- name: RiskActivity :many
 SELECT x.member_id, max(x.at)::timestamptz AS last_at FROM (
   SELECT r.member_id, coalesce(s.opened_at, s.ends_at) AS at
-  FROM attendance_records r
-  JOIN attendance_sessions s ON s.id = r.session_id AND s.org_id = r.org_id AND s.class_id = r.class_id
-  WHERE r.class_id = @class_id AND r.org_id = @org_id AND r.status IN ('present', 'late')
+  FROM attendance_sessions s
+  JOIN attendance_records r ON r.session_id = s.id AND r.org_id = s.org_id AND r.class_id = s.class_id
+  WHERE s.class_id = @class_id AND s.org_id = @org_id AND r.status IN ('present', 'late')
   UNION ALL
-  SELECT ls.member_id, greatest(ls.created_at, ls.updated_at) FROM lab_submissions ls
-  WHERE ls.class_id = @class_id AND ls.org_id = @org_id
+  SELECT ls.member_id, greatest(ls.created_at, ls.updated_at)
+  FROM labs l JOIN lab_submissions ls ON ls.lab_id = l.id AND ls.org_id = l.org_id AND ls.class_id = l.class_id
+  WHERE l.class_id = @class_id AND l.org_id = @org_id
   UNION ALL
-  SELECT s.member_id, greatest(s.created_at, s.updated_at) FROM assignment_submissions s
-  WHERE s.class_id = @class_id AND s.org_id = @org_id
+  SELECT sb.member_id, greatest(sb.created_at, sb.updated_at)
+  FROM assessments a JOIN assignment_submissions sb ON sb.assessment_id = a.id AND sb.org_id = a.org_id AND sb.class_id = a.class_id
+  WHERE a.class_id = @class_id AND a.org_id = @org_id
   UNION ALL
-  SELECT t.member_id, greatest(t.started_at, t.submitted_at) FROM attempts t
-  WHERE t.class_id = @class_id AND t.org_id = @org_id
+  SELECT t.member_id, greatest(t.started_at, t.submitted_at)
+  FROM assessments a JOIN attempts t ON t.assessment_id = a.id AND t.org_id = a.org_id AND t.class_id = a.class_id
+  WHERE a.class_id = @class_id AND a.org_id = @org_id
   UNION ALL
   SELECT p.member_id, p.done_at FROM item_progress p
   WHERE p.class_id = @class_id AND p.org_id = @org_id
 ) x
 GROUP BY x.member_id;
+
+-- The works each member saved (any save, a late one too), and the members'
+-- reopens and extensions, through the class's labs and assessments and the
+-- tables' keys.
+-- name: RiskSaves :many
+SELECT DISTINCT ls.lab_id AS work_id, ls.member_id
+FROM labs l JOIN lab_submissions ls ON ls.lab_id = l.id AND ls.org_id = l.org_id
+WHERE l.class_id = @class_id AND l.org_id = @org_id
+UNION ALL
+SELECT sb.assessment_id, sb.member_id
+FROM assessments a JOIN assignment_submissions sb ON sb.assessment_id = a.id AND sb.org_id = a.org_id
+WHERE a.class_id = @class_id AND a.org_id = @org_id;
+
+-- name: RiskExtensions :many
+SELECT e.lab_id AS work_id, e.member_id, e.until
+FROM labs l JOIN lab_extensions e ON e.lab_id = l.id AND e.org_id = l.org_id
+WHERE l.class_id = @class_id AND l.org_id = @org_id
+UNION ALL
+SELECT e.assessment_id, e.member_id, e.until
+FROM assessments a JOIN assignment_extensions e ON e.assessment_id = a.id AND e.org_id = a.org_id
+WHERE a.class_id = @class_id AND a.org_id = @org_id;
 
 -- The class's live snoozes (until after now).
 -- name: ClassRiskSnoozes :many

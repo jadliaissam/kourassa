@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -769,4 +770,117 @@ func TestRiskDatabaseRules(t *testing.T) {
 		x.badr, x.class, w.A.Org.ID, w.A.Professor.ID); err == nil {
 		t.Error("an unknown rule was stored")
 	}
+}
+
+// TestRiskReadTime300: GET /risk on a class of 300 active members with a
+// term's records, timed; and the rule queries reach the record tables by
+// their keys (no sequential scan of attendance_records, attempts,
+// lab_submissions or assignment_submissions once the planner is told to
+// avoid one: an index path exists for a class).
+func TestRiskReadTime300(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	ctx := context.Background()
+	class := f.newClass(t, w.ProfA)
+	org, prof := w.A.Org.ID, w.A.Professor.ID
+	for _, sql := range []string{
+		`WITH a AS (INSERT INTO accounts (id, kind, org_id, email, display_name)
+		   SELECT gen_random_uuid(), 'student', $1, 'perf-' || g || '@test', 'Étudiant ' || g FROM generate_series(1, 300) g RETURNING id)
+		 INSERT INTO class_members (id, org_id, class_id, account_id, status, joined_at) SELECT gen_random_uuid(), $1, $2, a.id, 'active', now() - interval '90 days' FROM a WHERE $3::uuid IS NOT NULL`,
+		`INSERT INTO attendance_sessions (id, org_id, class_id, status, opened_at, ends_at, late_after_minutes, secret, created_by, closed_at)
+		 SELECT gen_random_uuid(), $1, $2, 'closed', now() - (g || ' days')::interval, now() - (g || ' days')::interval + interval '2 hours', 10,
+		   decode(repeat('ab', 32), 'hex'), $3, now() - (g || ' days')::interval + interval '2 hours' FROM generate_series(1, 30) g`,
+		`INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, source)
+		 SELECT s.id, m.id, $2, $1, (ARRAY['present','present','present','late','absent','excused'])[1 + floor(random() * 6)::int], 'manual'
+		 FROM attendance_sessions s, class_members m WHERE s.class_id = $2 AND m.class_id = $2 AND $3::uuid IS NOT NULL`,
+		`INSERT INTO assessments (id, org_id, class_id, kind, title, state, opens_at, closes_at, grades_published_at)
+		 SELECT gen_random_uuid(), $1, $2, 'quiz', 'Quiz ' || g, 'closed', now() - interval '2 days' - (g || ' days')::interval, now() - (g || ' days')::interval, now() FROM generate_series(1, 10) g WHERE $3::uuid IS NOT NULL`,
+		`INSERT INTO attempts (id, org_id, class_id, assessment_id, member_id, attempt_no, started_at, deadline_at, state, submitted_at, score)
+		 SELECT gen_random_uuid(), $1, $2, a.id, m.id, 1, now() - interval '20 days', now() - interval '19 days', 'scored', now() - interval '19 days', floor(random() * 21)
+		 FROM assessments a, class_members m WHERE a.class_id = $2 AND a.kind = 'quiz' AND m.class_id = $2 AND $3::uuid IS NOT NULL`,
+		`INSERT INTO attempt_questions (attempt_id, org_id, position, question_id, points, snapshot)
+		 SELECT t.id, $1, g, gen_random_uuid(), 2, '{}' FROM attempts t, generate_series(0, 9) g WHERE t.class_id = $2 AND $3::uuid IS NOT NULL`,
+		`INSERT INTO labs (id, org_id, class_id, kind, title, closes_at, state) SELECT gen_random_uuid(), $1, $2, 'normal', 'TP ' || g, now() - (g || ' days')::interval, 'open' FROM generate_series(1, 6) g WHERE $3::uuid IS NOT NULL`,
+		`INSERT INTO lab_exercises (id, org_id, class_id, lab_id, position, title) SELECT gen_random_uuid(), $1, $2, l.id, g, 'Ex' FROM labs l, generate_series(0, 2) g WHERE l.class_id = $2 AND $3::uuid IS NOT NULL`,
+		`INSERT INTO lab_submissions (id, org_id, class_id, lab_id, exercise_id, member_id, rev) SELECT gen_random_uuid(), $1, $2, e.lab_id, e.id, m.id, 1
+		 FROM lab_exercises e, class_members m WHERE e.class_id = $2 AND m.class_id = $2 AND random() < 0.8 AND $3::uuid IS NOT NULL`,
+		`WITH a AS (INSERT INTO assessments (id, org_id, class_id, kind, title, max_points, closes_at, grades_published_at)
+		   SELECT gen_random_uuid(), $1, $2, 'manual', 'Devoir ' || g, 20, now() - (g || ' days')::interval, now() FROM generate_series(1, 6) g RETURNING id)
+		 INSERT INTO assignments (assessment_id, org_id, class_id, state) SELECT a.id, $1, $2, 'open' FROM a WHERE $3::uuid IS NOT NULL`,
+		`INSERT INTO assignment_submissions (id, org_id, class_id, assessment_id, member_id, rev) SELECT gen_random_uuid(), $1, $2, a.assessment_id, m.id, 1
+		 FROM assignments a, class_members m WHERE a.class_id = $2 AND m.class_id = $2 AND random() < 0.8 AND $3::uuid IS NOT NULL`,
+		`INSERT INTO grades (assessment_id, member_id, org_id, class_id, value, updated_by) SELECT a.assessment_id, m.id, $1, $2, floor(random() * 21), $3
+		 FROM assignments a, class_members m WHERE a.class_id = $2 AND m.class_id = $2`,
+		`WITH s AS (INSERT INTO course_sections (id, course_id, owner_id, title, position) SELECT gen_random_uuid(), c.course_id, c.owner_id, 'Chapitre', 0 FROM classes c WHERE c.id = $2 RETURNING id, course_id, owner_id),
+		   i AS (INSERT INTO course_items (id, course_id, owner_id, section_id, kind, title, position) SELECT gen_random_uuid(), s.course_id, s.owner_id, s.id, 'page', 'Page ' || g, g FROM s, generate_series(0, 39) g RETURNING id)
+		 INSERT INTO item_progress (member_id, item_id, class_id, org_id) SELECT m.id, i.id, $2, $1 FROM i, class_members m WHERE m.class_id = $2 AND $3::uuid IS NOT NULL`,
+	} {
+		f.exec(t, sql, org, class, prof)
+	}
+	f.exec(t, `ANALYZE`)
+	var times []time.Duration
+	for range 7 {
+		start := time.Now()
+		rec := f.do("GET", riskPath(class), "", w.ProfA)
+		times = append(times, time.Since(start))
+		if b := decode[riskBody](t, rec); rec.Code != http.StatusOK || !b.Enabled || len(b.Members) == 0 {
+			t.Fatalf("%d %d members", rec.Code, len(b.Members))
+		}
+	}
+	slices.Sort(times)
+	median := times[len(times)/2]
+	t.Logf("GET /risk, 300 members (9000 records, 3000 attempts, ~4300 lab saves, ~1400 assignments, 1800 grades, 12000 items done): median %v, min %v, max %v",
+		median, times[0], times[len(times)-1])
+	if median > 2*time.Second {
+		t.Errorf("median %v over 2 s", median)
+	}
+
+	// The plans, with sequential scans discouraged: a table without an
+	// index path for the class would still be scanned.
+	err := db.InTx(ctx, f.api, db.Scope{OrgID: org, AccountID: prof, Role: db.RoleProfessor, ReadOnly: true}, func(tx pgx.Tx) error {
+		if _, err := tx.Exec(ctx, `SET LOCAL enable_seqscan = off`); err != nil {
+			return err
+		}
+		for _, name := range []string{"RiskAttendance", "RiskActivity", "RiskSaves", "RiskExtensions"} {
+			var plan strings.Builder
+			rows, err := tx.Query(ctx, `EXPLAIN `+riskQuery(t, name), class, org)
+			if err != nil {
+				return err
+			}
+			for rows.Next() {
+				var line string
+				if err := rows.Scan(&line); err != nil {
+					return err
+				}
+				plan.WriteString(line + "\n")
+			}
+			rows.Close()
+			for _, tb := range []string{"attendance_records", "attempts", "lab_submissions", "assignment_submissions", "lab_extensions", "assignment_extensions"} {
+				if strings.Contains(plan.String(), "Seq Scan on "+tb) {
+					t.Errorf("%s scans %s:\n%s", name, tb, plan.String())
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// riskQuery is a named query of queries/risk.sql with its parameters as
+// $1 (class) and $2 (org).
+func riskQuery(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile("../db/queries/risk.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, rest, ok := strings.Cut(string(raw), "-- name: "+name+" ")
+	if !ok {
+		t.Fatalf("no query %s", name)
+	}
+	_, body, _ := strings.Cut(rest, "\n")
+	body, _, _ = strings.Cut(body, ";")
+	return strings.NewReplacer("@class_id", "$1", "@org_id", "$2").Replace(body)
 }
