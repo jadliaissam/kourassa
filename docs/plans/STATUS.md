@@ -263,7 +263,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | ID | Task | Status |
 |---|---|---|
 | M10-T01 | Question pools (pick N) | split into T01a, T01b, T01c (rule 2) |
-| M10-T01a | Pools: server (draws in a quiz, the draw at the start, totals, purge) | todo |
+| M10-T01a | Pools: server (draws in a quiz, the draw at the start, totals, purge) | done 2026-11-20 (local, rule 11; implementer Sonnet, reviewer Opus: nothing blocking; spec errors, mixed-entry 400, stronger tests applied). Open: T01c must ship before this reaches users (the web builder save drops draws); T01b candidate removal must keep a draw at or above its pick count |
 | M10-T01b | Pools: import, uses, retire and removal over draws | todo |
 | M10-T01c | Pools: the builder's screens | todo |
 | M10-T02 | Matching + ordering types | split into T02a, T02b (rule 2) |
