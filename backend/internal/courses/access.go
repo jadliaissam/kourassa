@@ -110,3 +110,23 @@ func contentChanged(ctx context.Context, q *dbq.Queries, c Access) error {
 	}
 	return realtime.EmitEach(ctx, q, topics, ContentUpdated, nil)
 }
+
+// notUsedByClasses refuses an edit collaborator's delete of content the
+// owner's classes use (M10-T04a review): a section or chapter a class
+// releases (any mode), or one holding an after_item prerequisite; an item in
+// such a section, or a prerequisite itself. The delete would cascade into
+// those classes (their release rows, the students' progress). The owner's
+// delete is unchanged (the web confirms it, naming the classes).
+func notUsedByClasses(ctx context.Context, q *dbq.Queries, c Access, section, item *uuid.UUID) error {
+	if c.IsOwner() {
+		return nil
+	}
+	used, err := q.CourseContentInUse(ctx, dbq.CourseContentInUseParams{CourseID: c.CourseID, SectionID: section, ItemID: item})
+	if err != nil {
+		return err
+	}
+	if used {
+		return httpx.Conflict("used_by_classes", "a class of the course's owner uses this content: only the owner can delete it")
+	}
+	return nil
+}

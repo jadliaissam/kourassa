@@ -102,6 +102,11 @@ func TestSharing(t *testing.T) {
 	if rec := f.do("PUT", base+"/syllabus", `{"syllabus_md":"Programme"}`, w.ProfA); rec.Code != http.StatusOK {
 		t.Fatal(rec.Body)
 	}
+	// The owner's other course, never shared.
+	otherBase := "/app/courses/" + decode[one](t, f.do("POST", "/app/courses", `{"title":"Privé","language":"fr"}`, w.ProfA)).Course.ID.String()
+	otherSec := decode[struct{ Section courses.Section }](t, f.do("POST", otherBase+"/sections", `{"title":"PRIVATE-SECTION"}`, w.ProfA)).Section.ID.String()
+	otherItem := decode[itemResp](t, f.do("POST", otherBase+"/sections/"+otherSec+"/items", `{"kind":"page","title":"P","body_md":"PRIVATE-PAGE"}`, w.ProfA)).Item.ID.String()
+	otherQ := decode[questionResp](t, f.do("POST", otherBase+"/questions", `{"kind":"true_false","prompt_md":"PRIVATE-Q","value":true}`, w.ProfA)).Question.ID.String()
 
 	// The look-up: a colleague of org A only, the address in any case.
 	lookup := func(email string, c *http.Cookie) (int, *courses.Colleague) {
@@ -193,7 +198,7 @@ func TestSharing(t *testing.T) {
 	if len(shared.Courses) != 1 || shared.Courses[0].ID.String() != course || shared.Courses[0].Access != "read" || shared.Courses[0].Owner == nil {
 		t.Errorf("shared with me: %+v", shared)
 	}
-	if own := decode[page](t, f.do("GET", "/app/courses", "", w.ProfA)); len(own.Courses) != 1 || own.Courses[0].Access != "owner" || own.Courses[0].Owner != nil {
+	if own := decode[page](t, f.do("GET", "/app/courses", "", w.ProfA)); len(own.Courses) != 2 || own.Courses[0].Access != "owner" || own.Courses[0].Owner != nil {
 		t.Errorf("the owner's list: %+v", own)
 	}
 	if rec := f.do("GET", "/app/courses?shared=2", "", cc); rec.Code != http.StatusBadRequest {
@@ -216,6 +221,7 @@ func TestSharing(t *testing.T) {
 		{"PUT", base + "/questions/" + qn, `{"prompt_md":"Pris","value":false}`},
 		{"DELETE", base + "/questions/" + qn, ""},
 		{"POST", base + "/questions/" + qn + "/retire", ""},
+		{"POST", base + "/questions/" + qn + "/restore", ""},
 		{"POST", base + "/files", `{"name":"x.pdf","size":10}`},
 		{"POST", base + "/sections/copy", fmt.Sprintf(`{"source_id":%q,"section_ids":[%q]}`, course, sec)},
 	}
@@ -231,6 +237,8 @@ func TestSharing(t *testing.T) {
 		{"PUT", base + "/questions/" + qn + "/rubric", fmt.Sprintf(`{"rubric_id":%q}`, uuid.New())},
 		{"DELETE", base + "/questions/" + qn + "/rubric", ""},
 		{"GET", base + "/ai/drafts", ""},
+		{"POST", base + "/ai/drafts/" + uuid.NewString() + "/accept", ""},
+		{"DELETE", base + "/ai/drafts/" + uuid.NewString(), ""},
 		{"POST", base + "/files", `{"name":"x.pdf","size":10}`},
 		{"POST", base + "/sections/copy", fmt.Sprintf(`{"source_id":%q,"section_ids":[%q]}`, course, sec)},
 	}
@@ -320,6 +328,77 @@ func TestSharing(t *testing.T) {
 	// What the editor wrote is still the owner's (owner_id), never theirs.
 	if n := count(t, f.owner, `SELECT (SELECT count(*) FROM course_sections WHERE owner_id = $1) + (SELECT count(*) FROM course_items WHERE owner_id = $1) + (SELECT count(*) FROM questions WHERE owner_id = $1)`, colleague.ID); n != 0 {
 		t.Errorf("rows owned by the editor: %d", n)
+	}
+
+	// Another course's rows addressed under the shared course's id: 404,
+	// nothing leaked or changed.
+	for _, x := range []struct{ method, path, body string }{
+		{"GET", base + "/sections/" + otherSec + "/items", ""},
+		{"PUT", base + "/sections/" + otherSec, `{"title":"x"}`},
+		{"DELETE", base + "/sections/" + otherSec, ""},
+		{"POST", base + "/sections/" + otherSec + "/items", `{"kind":"page","title":"x","body_md":"x"}`},
+		{"GET", base + "/items/" + otherItem, ""},
+		{"PUT", base + "/items/" + otherItem, `{"title":"x","body_md":"x"}`},
+		{"DELETE", base + "/items/" + otherItem, ""},
+		{"GET", base + "/questions/" + otherQ, ""},
+		{"PUT", base + "/questions/" + otherQ, `{"prompt_md":"x","value":false}`},
+		{"DELETE", base + "/questions/" + otherQ, ""},
+		{"POST", base + "/questions/" + otherQ + "/retire", ""},
+	} {
+		rec := f.do(x.method, x.path, x.body, cc)
+		if rec.Code != http.StatusNotFound || strings.Contains(rec.Body.String(), "PRIVATE-") {
+			t.Errorf("editor %s %s (another course's id): %d %s", x.method, x.path, rec.Code, rec.Body)
+		}
+	}
+	if n := count(t, f.owner, `SELECT (SELECT count(*) FROM course_sections WHERE id = $1 AND title = 'PRIVATE-SECTION') + (SELECT count(*) FROM course_items WHERE id = $2 AND body_md = 'PRIVATE-PAGE') + (SELECT count(*) FROM questions WHERE id = $3 AND prompt_md = 'PRIVATE-Q' AND retired_at IS NULL)`, otherSec, otherItem, otherQ); n != 3 {
+		t.Errorf("the other course changed: %d of 3 rows as they were", n)
+	}
+
+	// Content the owner's classes use: an editor's delete is 409
+	// used_by_classes (it would cascade into those classes); content no class
+	// uses is theirs to delete; the owner deletes either.
+	release := func(section string, prereq *string) {
+		t.Helper()
+		mode := "visible"
+		if prereq != nil {
+			mode = "after_item"
+		}
+		if _, err := f.owner.Exec(ctx, `INSERT INTO class_section_release (class_id, org_id, section_id, mode, prerequisite_item_id, updated_by) VALUES ($1, $2, $3, $4, $5, $6)`,
+			class, w.A.Org.ID, section, mode, prereq, w.A.Professor.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inUse := func(path string) {
+		t.Helper()
+		if rec := f.do("DELETE", path, "", cc); rec.Code != http.StatusConflict || errCode(rec) != "used_by_classes" {
+			t.Errorf("editor DELETE %s: %d %s", path, rec.Code, rec.Body)
+		}
+	}
+	release(sec, nil)
+	inUse(base + "/sections/" + sec)
+	inUse(base + "/items/" + item)
+	newSection := func(title string) string {
+		return decode[struct{ Section courses.Section }](t, f.do("POST", base+"/sections", fmt.Sprintf(`{"title":%q}`, title), cc)).Section.ID.String()
+	}
+	newPage := func(section string) string {
+		return decode[itemResp](t, f.do("POST", base+"/sections/"+section+"/items", `{"kind":"page","title":"P","body_md":"x"}`, cc)).Item.ID.String()
+	}
+	held, after := newSection("Prérequis"), newSection("Ensuite")
+	pre := newPage(held)
+	release(after, &pre) // held itself is not released: its item is a prerequisite
+	inUse(base + "/items/" + pre)
+	inUse(base + "/sections/" + held)
+	inUse(base + "/sections/" + after)
+	if n := count(t, f.owner, `SELECT count(*) FROM class_section_release WHERE class_id = $1`, class); n != 2 {
+		t.Errorf("the refusals touched the releases: %d rows", n)
+	}
+	free := newSection("Libre")
+	ok(http.StatusNoContent, "DELETE", base+"/items/"+newPage(free), "")
+	ok(http.StatusNoContent, "DELETE", base+"/sections/"+free, "")
+	for _, p := range []string{base + "/sections/" + after, base + "/sections/" + held} {
+		if rec := f.do("DELETE", p, "", w.ProfA); rec.Code != http.StatusNoContent {
+			t.Errorf("the owner's DELETE %s: %d %s", p, rec.Code, rec.Body)
+		}
 	}
 
 	// Outsiders: another professor of the org, another org's, a student, the admin.

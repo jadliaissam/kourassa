@@ -190,13 +190,15 @@ func questionView(x dbq.Question) (Question, error) {
 
 // sourcedView is questionView with the course a copy came from (M3-T12)
 // and, for an essay or a code question, its rubric and whether it is graded
-// (M5-T03b).
-func sourcedView(ctx context.Context, q *dbq.Queries, owner uuid.UUID, x dbq.Question) (Question, error) {
+// (M5-T03b). A collaborator of a shared course (M10-T04a) gets neither: a
+// share never reaches the owner's rubrics (rubric stays null, graded false).
+func sourcedView(ctx context.Context, q *dbq.Queries, ca Access, x dbq.Question) (Question, error) {
+	owner := ca.Owner
 	v, err := questionView(x)
 	if err != nil {
 		return v, err
 	}
-	if questions.Manual(x.Kind) {
+	if questions.Manual(x.Kind) && ca.IsOwner() {
 		if v.Rubric, err = rubrics.Describe(ctx, q, owner, x.Rubric); err != nil {
 			return v, err
 		}
@@ -400,7 +402,7 @@ func (s *Service) getQuestion(w http.ResponseWriter, r *http.Request, a auth.Act
 	if err != nil {
 		return notFoundIfNoRows(err)
 	}
-	v, err := sourcedView(r.Context(), q, ca.Owner, x)
+	v, err := sourcedView(r.Context(), q, ca, x)
 	if err != nil {
 		return err
 	}
@@ -453,7 +455,7 @@ func (s *Service) updateQuestion(w http.ResponseWriter, r *http.Request, a auth.
 	if err := audit.Platform(ctx, q, a, "course.question_updated", "course", c.ID, map[string]any{"question": qid}); err != nil {
 		return err
 	}
-	v, err := sourcedView(ctx, q, ca.Owner, x)
+	v, err := sourcedView(ctx, q, ca, x)
 	if err != nil {
 		return err
 	}
@@ -566,7 +568,7 @@ func (s *Service) setRetired(retire bool) courseHandler {
 		if x, err = q.GetQuestion(ctx, dbq.GetQuestionParams{ID: qid, CourseID: c.ID, OwnerID: ca.Owner}); err != nil {
 			return err
 		}
-		v, err := sourcedView(ctx, q, ca.Owner, x)
+		v, err := sourcedView(ctx, q, ca, x)
 		if err != nil {
 			return err
 		}

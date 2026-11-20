@@ -376,6 +376,9 @@ func (s *Service) deleteItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 	if err != nil {
 		return notFoundIfNoRows(err)
 	}
+	if err := notUsedByClasses(ctx, q, ca, nil, &iid); err != nil {
+		return err
+	}
 	gone, err := q.DeleteItem(ctx, dbq.DeleteItemParams{ID: iid, CourseID: c.ID, OwnerID: ca.Owner})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return httpx.NotFound("not_found")

@@ -60,6 +60,25 @@ func (q *Queries) CourseAccess(ctx context.Context, arg CourseAccessParams) (Cou
 	return i, err
 }
 
+const courseContentInUse = `-- name: CourseContentInUse :one
+SELECT app_course_content_in_use($1::uuid, $2::uuid, $3::uuid)::boolean AS in_use
+`
+
+type CourseContentInUseParams struct {
+	CourseID  uuid.UUID
+	SectionID *uuid.UUID
+	ItemID    *uuid.UUID
+}
+
+// Whether the owner's classes use a section (and its chapters) or an item
+// (SECURITY DEFINER, 00110): an edit collaborator's delete is refused then.
+func (q *Queries) CourseContentInUse(ctx context.Context, arg CourseContentInUseParams) (bool, error) {
+	row := q.db.QueryRow(ctx, courseContentInUse, arg.CourseID, arg.SectionID, arg.ItemID)
+	var in_use bool
+	err := row.Scan(&in_use)
+	return in_use, err
+}
+
 const deleteCollaborator = `-- name: DeleteCollaborator :execrows
 DELETE FROM course_collaborators WHERE course_id = $1 AND owner_id = $2 AND professor_id = $3
 `

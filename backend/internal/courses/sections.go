@@ -271,6 +271,9 @@ func (s *Service) deleteSection(w http.ResponseWriter, r *http.Request, a auth.A
 	if err != nil {
 		return err
 	}
+	if err := notUsedByClasses(ctx, q, ca, &sid, nil); err != nil {
+		return err
+	}
 	// The files its items use (and its chapters'), before the cascade.
 	used, err := q.SectionItemsFiles(ctx, dbq.SectionItemsFilesParams{CourseID: c.ID, OwnerID: ca.Owner, SectionID: sid})
 	if err != nil {

@@ -143,6 +143,15 @@ Policies in place:
   | `course_files` | SELECT | none |
   | `files` | SELECT of a professor `course_file` linked to a shared course | none (uploads, links and their release stay the owner's; the restrictive delete policy is unchanged) |
 
+  The `files` policy (replaced by migration 00110) asks the definer
+  `app_shared_course_file(id)` per candidate row, after its cheap column tests
+  (`org_id IS NULL`, `purpose`, `app_role() = 'professor'`, not the caller's
+  own file): one probe of `course_files_file_idx`. 00109's uncorrelated
+  sub-select made every files query (the owner's, a student's, the chat's)
+  build a scan of `course_files`; a definer is never inlined, so the planner
+  cannot turn it back into one (checked with `EXPLAIN` as `kourassa_app`: a
+  download by id is one index scan on `files`, no `course_files` scan).
+
   Nothing on `classes`, quizzes, attempts, rubrics, AI drafts or releases.
   `app_colleague(p)` and `app_find_colleague(email)` (definers) answer for the
   transaction's account only; `app_shared_course_class_ids(course)` lists the

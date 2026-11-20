@@ -97,6 +97,18 @@ func TestSharedCourseFiles(t *testing.T) {
 			}
 		}
 	}
+	// A reader (and a copier) neither signs nor confirms.
+	for _, role := range []string{"read", "copy"} {
+		if code, b := do("PUT", base+"/collaborators/"+colleague.ID.String(), fmt.Sprintf(`{"role":%q}`, role), w.ProfA); code/100 != 2 {
+			t.Fatalf("share %s: %d %s", role, code, b)
+		}
+		if code, _ := do("POST", base+"/files", `{"name":"x.pdf","size":10}`, cc); code != http.StatusForbidden {
+			t.Errorf("a %s collaborator signs: %d", role, code)
+		}
+		if code, _ := do("POST", base+"/files/"+doc+"/confirm", "", cc); code != http.StatusForbidden {
+			t.Errorf("a %s collaborator confirms: %d", role, code)
+		}
+	}
 	if code, b := do("GET", items, "", cc); code != http.StatusOK || !strings.Contains(b, `"name":"cours.pdf"`) {
 		t.Errorf("the reader's items: %d %s", code, b)
 	}

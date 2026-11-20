@@ -90,3 +90,8 @@ SELECT EXISTS (
   SELECT 1 FROM course_files cf
   WHERE cf.file_id = @file_id AND cf.course_id IN (SELECT app_shared_courses(false))
 )::boolean AS ok;
+
+-- Whether the owner's classes use a section (and its chapters) or an item
+-- (SECURITY DEFINER, 00110): an edit collaborator's delete is refused then.
+-- name: CourseContentInUse :one
+SELECT app_course_content_in_use(@course_id::uuid, sqlc.narg(section_id)::uuid, sqlc.narg(item_id)::uuid)::boolean AS in_use;
