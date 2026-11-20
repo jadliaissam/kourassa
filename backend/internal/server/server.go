@@ -24,6 +24,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/contact"
 	"github.com/jadliaissam/kourassa/backend/internal/courses"
 	"github.com/jadliaissam/kourassa/backend/internal/datarights"
+	"github.com/jadliaissam/kourassa/backend/internal/engagement"
 	"github.com/jadliaissam/kourassa/backend/internal/feedback"
 	"github.com/jadliaissam/kourassa/backend/internal/files"
 	"github.com/jadliaissam/kourassa/backend/internal/grading"
@@ -100,6 +101,8 @@ type Services struct {
 	// StudentMerge serves the admin's merge of duplicate student accounts
 	// (M10-T07a).
 	StudentMerge *studentmerge.Service
+	// Engagement serves a class's points settings and points (M11-T01a).
+	Engagement *engagement.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -231,6 +234,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.StudentMerge != nil {
 		svc.StudentMerge.Routes(reg)
+	}
+	if svc.Engagement != nil {
+		svc.Engagement.Routes(reg)
 	}
 	if svc.Realtime != nil && svc.Attendance != nil {
 		svc.Attendance.Socket(svc.Realtime)

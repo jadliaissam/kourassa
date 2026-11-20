@@ -297,7 +297,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | ID | Task | Status |
 |---|---|---|
 | M11-T01 | Points with professor-defined rules | split into T01a, T01b |
-| M11-T01a | Points: server (rules, derived totals, routes, preset; migration 00116 reserved) | doing |
+| M11-T01a | Points: server (rules, derived totals, routes, preset; migration 00116) | done 2026-11-20 (local, rule 11; implementer Opus, reviewer Opus: nothing blocking; should-fix applied: `breakdown` is `[]` when points are on with every rule at 0, spec cost note). Backend `go vet` and full `go test ./...` green, 11 new tests none skipped; 300-member read ≈ 30–50 ms. Decisions: spec `docs/specs/engagement.md`; students see a participation event only when its rule is above 0 (controller-accepted; T01b's card must say so); `quiz_pass` counts only once the quiz's grades are published; each event counts once per record; the points route answers even when off (professor preview). Risks: `attendance_records` has no class index (re-measure on a large table if a screen polls the points); `quiz_pass` uses any scored attempt, not the gradebook cell's policy; a due date moved earlier can retroactively remove points. Dev DB at migration 00116 only after an API restart |
 | M11-T01b | Points: the screens (settings card, professor's columns, the student's strip) + e2e | todo |
 | M11-T02 | Badges + leaderboard | split into T02a, T02b |
 | M11-T02a | Badges + leaderboard: server | todo |

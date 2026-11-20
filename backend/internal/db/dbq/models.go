@@ -468,6 +468,16 @@ type Class struct {
 	AiNoticeEnabled         bool
 }
 
+type ClassEngagement struct {
+	ClassID     uuid.UUID
+	OrgID       uuid.UUID
+	Enabled     bool
+	Leaderboard bool
+	Rules       []byte
+	UpdatedBy   uuid.UUID
+	UpdatedAt   time.Time
+}
+
 type ClassGroup struct {
 	ID        uuid.UUID
 	OrgID     uuid.UUID
