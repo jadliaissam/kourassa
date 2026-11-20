@@ -513,6 +513,73 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			// Risk settings (M11-T03a): org RLS, owner-only reads and writes
+			// (restrictive policies; TestRiskDatabaseRules in internal/risk
+			// covers the same org).
+			Name: "class_risk",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				c, err := seedClass(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				return q.SaveClassRisk(ctx, dbq.SaveClassRiskParams{Enabled: true, Rules: []byte(`{}`), UpdatedBy: b.Professor.ID, ClassID: c.ID, OrgID: c.OrgID})
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				x := h.(dbq.ClassRisk)
+				_, err := dbq.New(tx).GetClassRisk(ctx, dbq.GetClassRiskParams{ClassID: x.ClassID, OrgID: x.OrgID})
+				if errors.Is(err, pgx.ErrNoRows) {
+					return false, nil
+				}
+				return err == nil, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO class_risk (class_id, org_id, rules, updated_by) VALUES ($1, $2, '{}', $3)`,
+					db.NewID(), b.Org.ID, b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE class_risk SET enabled = false WHERE class_id = $1", h.(dbq.ClassRisk).ClassID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				// kourassa_app has no DELETE on class_risk: 0 rows or a refusal.
+				tag, err := tx.Exec(ctx, "DELETE FROM class_risk WHERE class_id = $1", h.(dbq.ClassRisk).ClassID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			// Risk snoozes (M11-T03a): org RLS, the class's owner only for
+			// every command (TestRiskDatabaseRules covers the same org).
+			Name: "member_flag_snoozes",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				m, _, err := seedMember(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				_, err = q.SaveRiskSnooze(ctx, dbq.SaveRiskSnoozeParams{Rule: "absences", Until: time.Now().Add(time.Hour), SnoozedBy: b.Professor.ID,
+					MemberID: m.ID, ClassID: m.ClassID, OrgID: m.OrgID})
+				return m, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				m := h.(dbq.ClassMember)
+				rows, err := dbq.New(tx).ClassRiskSnoozes(ctx, dbq.ClassRiskSnoozesParams{ClassID: m.ClassID, OrgID: m.OrgID, Now: time.Now()})
+				return len(rows) > 0, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				_, err := tx.Exec(ctx, `INSERT INTO member_flag_snoozes (member_id, class_id, org_id, rule, until, snoozed_by) VALUES ($1, $2, $3, 'grades', now(), $4)`,
+					db.NewID(), db.NewID(), b.Org.ID, b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE member_flag_snoozes SET until = now() WHERE member_id = $1", h.(dbq.ClassMember).ID)
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM member_flag_snoozes WHERE member_id = $1", h.(dbq.ClassMember).ID)
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			// Chat channels (M8-T01a): org RLS; the owner and member filters
 			// are in internal/chat's queries.
 			Name: "chat_channels",

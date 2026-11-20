@@ -40,6 +40,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/quizzes"
 	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 	"github.com/jadliaissam/kourassa/backend/internal/reports"
+	"github.com/jadliaissam/kourassa/backend/internal/risk"
 	"github.com/jadliaissam/kourassa/backend/internal/roster"
 	"github.com/jadliaissam/kourassa/backend/internal/rubrics"
 	"github.com/jadliaissam/kourassa/backend/internal/studentmerge"
@@ -103,6 +104,8 @@ type Services struct {
 	StudentMerge *studentmerge.Service
 	// Engagement serves a class's points settings and points (M11-T01a).
 	Engagement *engagement.Service
+	// Risk serves a class's at-risk rules, flags and snoozes (M11-T03a).
+	Risk *risk.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -237,6 +240,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Engagement != nil {
 		svc.Engagement.Routes(reg)
+	}
+	if svc.Risk != nil {
+		svc.Risk.Routes(reg)
 	}
 	if svc.Realtime != nil && svc.Attendance != nil {
 		svc.Attendance.Socket(svc.Realtime)

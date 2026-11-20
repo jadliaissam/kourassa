@@ -501,6 +501,15 @@ type ClassMember struct {
 	LeaderboardOptin bool
 }
 
+type ClassRisk struct {
+	ClassID   uuid.UUID
+	OrgID     uuid.UUID
+	Enabled   bool
+	Rules     []byte
+	UpdatedBy uuid.UUID
+	UpdatedAt time.Time
+}
+
 type ClassSectionRelease struct {
 	ClassID            uuid.UUID
 	OrgID              uuid.UUID
@@ -838,6 +847,17 @@ type MemberBadge struct {
 	OrgID    uuid.UUID
 	Badge    string
 	EarnedAt time.Time
+}
+
+type MemberFlagSnooze struct {
+	MemberID  uuid.UUID
+	ClassID   uuid.UUID
+	OrgID     uuid.UUID
+	Rule      string
+	Until     time.Time
+	Note      *string
+	SnoozedBy uuid.UUID
+	CreatedAt time.Time
 }
 
 type MemberGroup struct {
