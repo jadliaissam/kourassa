@@ -1,0 +1,371 @@
+// Package studentmerge is the platform admin's merge of two student
+// accounts of one org (M10-T07a, docs/specs/student-merge.md): a look-up,
+// a preview and the merge itself. Every route is authz.Platform.
+//
+// The work is in two SECURITY DEFINER functions (migration 00113):
+// app_student_merge_preview reads, app_merge_students re-checks under the
+// accounts' locks and moves everything in one transaction, in which this
+// package also spends the admin's re-authentication and emits the kept
+// account's membership.changed events.
+package studentmerge
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jadliaissam/kourassa/backend/internal/auth"
+	"github.com/jadliaissam/kourassa/backend/internal/authz"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
+	"github.com/jadliaissam/kourassa/backend/internal/httpx"
+	"github.com/jadliaissam/kourassa/backend/internal/realtime"
+)
+
+// Limits of the look-up.
+const (
+	minQuery    = 2
+	maxQuery    = 100
+	maxStudents = 20
+)
+
+// Service serves the merge routes on the request pool.
+type Service struct {
+	pool *pgxpool.Pool
+	now  func() time.Time
+}
+
+// New returns a Service on pool, the request pool.
+func New(pool *pgxpool.Pool) *Service { return &Service{pool: pool, now: time.Now} }
+
+// SetClock replaces the clock the re-authentication window is read with
+// (tests).
+func (s *Service) SetClock(now func() time.Time) { s.now = now }
+
+// Routes registers the admin's merge routes.
+func (s *Service) Routes(reg *authz.Registry) {
+	reg.Handle("GET /app/admin/orgs/{id}/students", authz.Platform, s.handleSearch)
+	reg.Handle("POST /app/admin/orgs/{id}/student-merges/preview", authz.Platform, s.handlePreview)
+	reg.Handle("POST /app/admin/orgs/{id}/student-merges", authz.Platform, s.handleMerge)
+}
+
+// Student is one account of the look-up.
+type Student struct {
+	ID              uuid.UUID  `json:"id"`
+	DisplayName     string     `json:"display_name"`
+	Email           string     `json:"email"`
+	Status          string     `json:"status"`
+	InstitutionalID *string    `json:"institutional_id"`
+	CreatedAt       time.Time  `json:"created_at"`
+	LastSeenAt      *time.Time `json:"last_seen_at"`
+	// Classes counts the account's memberships (any status).
+	Classes int32 `json:"classes"`
+}
+
+// Account is one side of the preview, with its identity.
+type Account struct {
+	ID                 uuid.UUID  `json:"id"`
+	DisplayName        string     `json:"display_name"`
+	Email              string     `json:"email"`
+	Status             string     `json:"status"`
+	InstitutionalID    *string    `json:"institutional_id"`
+	InstitutionalEmail *string    `json:"institutional_email"`
+	CreatedAt          time.Time  `json:"created_at"`
+	LastSeenAt         *time.Time `json:"last_seen_at"`
+}
+
+// Counts is what moves, per kind (the preview's and the merge's).
+type Counts struct {
+	Memberships    int64 `json:"memberships"`
+	Attendance     int64 `json:"attendance"`
+	Participation  int64 `json:"participation"`
+	Justifications int64 `json:"justifications"`
+	Attempts       int64 `json:"attempts"`
+	// Grades counts the grades and the overrides.
+	Grades int64 `json:"grades"`
+	// Submissions are assignment submissions.
+	Submissions int64 `json:"submissions"`
+	// LabAnswers are lab submissions.
+	LabAnswers    int64 `json:"lab_answers"`
+	ChatMessages  int64 `json:"chat_messages"`
+	Notifications int64 `json:"notifications"`
+	// Files are the absorbed account's files, its photo aside (released).
+	Files int64 `json:"files"`
+}
+
+// Class is a membership of the absorbed account that moves.
+type Class struct {
+	ID     uuid.UUID `json:"id"`
+	Title  string    `json:"title"`
+	Status string    `json:"status"`
+}
+
+// DroppedRequest is a join request (pending or rejected, holding no record)
+// deleted because the other account is in the same class. Side says whose:
+// "keep" or "absorb".
+type DroppedRequest struct {
+	ClassID uuid.UUID `json:"class_id"`
+	Title   string    `json:"title"`
+	Side    string    `json:"side"`
+}
+
+// Conflict is a class where both accounts hold a membership the merge
+// cannot drop.
+type Conflict struct {
+	ClassID      uuid.UUID `json:"class_id"`
+	Title        string    `json:"title"`
+	KeepStatus   string    `json:"keep_status"`
+	AbsorbStatus string    `json:"absorb_status"`
+}
+
+// Preview is the answer of the preview route.
+type Preview struct {
+	Keep            Account          `json:"keep"`
+	Absorb          Account          `json:"absorb"`
+	Classes         []Class          `json:"classes"`
+	Counts          Counts           `json:"counts"`
+	DroppedRequests []DroppedRequest `json:"dropped_requests"`
+	Conflicts       []Conflict       `json:"conflicts"`
+}
+
+// Result is the answer of the merge.
+type Result struct {
+	KeptID uuid.UUID `json:"kept_id"`
+	Counts Counts    `json:"counts"`
+}
+
+// plan is what the definers return: an error code, or the plan.
+type plan struct {
+	Error           string           `json:"error"`
+	Classes         []Class          `json:"classes"`
+	Counts          Counts           `json:"counts"`
+	DroppedRequests []DroppedRequest `json:"dropped_requests"`
+	Conflicts       []Conflict       `json:"conflicts"`
+}
+
+// refusal maps a definer's error code to the API error.
+func refusal(code string) error {
+	switch code {
+	case "same_account":
+		return httpx.BadRequest("same_account", "the two accounts are the same")
+	case "not_found":
+		return httpx.NotFound("not_found")
+	case "pending_deletion":
+		return httpx.Conflict("pending_deletion", "an account is being deleted")
+	case "account_not_active":
+		return httpx.Conflict("account_not_active", "the account to keep is not active")
+	}
+	return fmt.Errorf("studentmerge: unknown refusal %q", code)
+}
+
+// conflictError is a 409 merge_conflict, rendered with the conflicts.
+type conflictError struct{ conflicts []Conflict }
+
+func (e *conflictError) Error() string { return "merge_conflict" }
+
+// orgTx runs fn in a transaction scoped to the URL's org (404 for a
+// malformed or unknown org), as the admin.
+func (s *Service) orgTx(r *http.Request, write bool, fn func(q *dbq.Queries, tx pgx.Tx, a auth.Actor, org uuid.UUID) error) error {
+	a, _ := auth.ActorFrom(r.Context())
+	act := authz.Read
+	if write {
+		act = authz.Update
+	}
+	if err := authz.Authorize(a, authz.Resource{Category: authz.PlatformData}, act); err != nil {
+		return err
+	}
+	org, err := uuid.Parse(r.PathValue("id"))
+	if err != nil {
+		return httpx.NotFound("not_found")
+	}
+	scope := db.Scope{OrgID: org, AccountID: a.AccountID, Role: db.RolePlatformAdmin, ReadOnly: !write}
+	return db.InTx(r.Context(), s.pool, scope, func(tx pgx.Tx) error {
+		q := dbq.New(tx)
+		if _, err := q.GetOrg(r.Context(), org); errors.Is(err, pgx.ErrNoRows) {
+			return httpx.NotFound("not_found")
+		} else if err != nil {
+			return err
+		}
+		return fn(q, tx, a, org)
+	})
+}
+
+// handleSearch answers GET /app/admin/orgs/{id}/students?q=: at most 20 of
+// the org's students whose name, email or institutional ID holds q (2 to
+// 100 characters, trimmed), by name. Former-student accounts are never
+// listed.
+func (s *Service) handleSearch(w http.ResponseWriter, r *http.Request) error {
+	w.Header().Set("Cache-Control", "no-store")
+	text := strings.TrimSpace(r.URL.Query().Get("q"))
+	if n := utf8.RuneCountInString(text); n < minQuery || n > maxQuery {
+		return httpx.BadRequest("invalid_query", "q: 2 to 100 characters")
+	}
+	pattern := "%" + strings.NewReplacer(`\`, `\\`, `%`, `\%`, `_`, `\_`).Replace(strings.ToLower(text)) + "%"
+	out := []Student{}
+	err := s.orgTx(r, false, func(q *dbq.Queries, _ pgx.Tx, _ auth.Actor, org uuid.UUID) error {
+		rows, err := q.SearchMergeStudents(r.Context(), dbq.SearchMergeStudentsParams{OrgID: org, Pattern: pattern, Lim: maxStudents})
+		for _, x := range rows {
+			out = append(out, Student{ID: x.ID, DisplayName: x.DisplayName, Email: x.Email, Status: x.Status,
+				InstitutionalID: x.InstitutionalID, CreatedAt: x.CreatedAt, LastSeenAt: x.LastSeenAt, Classes: x.Classes})
+		}
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string][]Student{"students": out})
+}
+
+// pair reads {keep_id, absorb_id}: 400 invalid_ids when one is missing or
+// malformed, 400 same_account when they are equal.
+func pair(w http.ResponseWriter, r *http.Request) (keep, absorb uuid.UUID, err error) {
+	var in struct {
+		KeepID   string `json:"keep_id"`
+		AbsorbID string `json:"absorb_id"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return uuid.Nil, uuid.Nil, err
+	}
+	keep, kerr := uuid.Parse(in.KeepID)
+	absorb, aerr := uuid.Parse(in.AbsorbID)
+	if kerr != nil || aerr != nil || keep == uuid.Nil || absorb == uuid.Nil {
+		return uuid.Nil, uuid.Nil, httpx.BadRequest("invalid_ids", "keep_id and absorb_id must be account ids")
+	}
+	if keep == absorb {
+		return uuid.Nil, uuid.Nil, refusal("same_account")
+	}
+	return keep, absorb, nil
+}
+
+func decodePlan(raw []byte) (plan, error) {
+	var p plan
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return p, fmt.Errorf("studentmerge: decode plan: %w", err)
+	}
+	if p.Classes == nil {
+		p.Classes = []Class{}
+	}
+	if p.DroppedRequests == nil {
+		p.DroppedRequests = []DroppedRequest{}
+	}
+	if p.Conflicts == nil {
+		p.Conflicts = []Conflict{}
+	}
+	return p, nil
+}
+
+func accountOf(x dbq.GetMergeStudentRow) Account {
+	return Account{ID: x.ID, DisplayName: x.DisplayName, Email: x.Email, Status: x.Status, InstitutionalID: x.InstitutionalID,
+		InstitutionalEmail: x.InstitutionalEmail, CreatedAt: x.CreatedAt, LastSeenAt: x.LastSeenAt}
+}
+
+// handlePreview answers POST /app/admin/orgs/{id}/student-merges/preview
+// {keep_id, absorb_id}: reads only. 200 with the conflicts (empty when the
+// merge can run); the merge's other errors otherwise.
+func (s *Service) handlePreview(w http.ResponseWriter, r *http.Request) error {
+	w.Header().Set("Cache-Control", "no-store")
+	keep, absorb, err := pair(w, r)
+	if err != nil {
+		return err
+	}
+	var out Preview
+	err = s.orgTx(r, false, func(q *dbq.Queries, _ pgx.Tx, _ auth.Actor, org uuid.UUID) error {
+		ctx := r.Context()
+		raw, err := q.StudentMergePreview(ctx, dbq.StudentMergePreviewParams{OrgID: org, KeepID: keep, AbsorbID: absorb})
+		if err != nil {
+			return err
+		}
+		p, err := decodePlan(raw)
+		if err != nil {
+			return err
+		}
+		if p.Error != "" {
+			return refusal(p.Error)
+		}
+		k, err := q.GetMergeStudent(ctx, dbq.GetMergeStudentParams{OrgID: org, ID: keep})
+		if err != nil {
+			return err
+		}
+		a, err := q.GetMergeStudent(ctx, dbq.GetMergeStudentParams{OrgID: org, ID: absorb})
+		if err != nil {
+			return err
+		}
+		out = Preview{Keep: accountOf(k), Absorb: accountOf(a), Classes: p.Classes, Counts: p.Counts,
+			DroppedRequests: p.DroppedRequests, Conflicts: p.Conflicts}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, out)
+}
+
+// handleMerge answers POST /app/admin/orgs/{id}/student-merges {keep_id,
+// absorb_id}: after a re-authentication of this session within
+// auth.ReauthWindow (spent here, only when the merge happens), the absorbed
+// account's classes and records move to the kept account and the absorbed
+// account is deleted, in one transaction; membership.changed on the kept
+// account's user: topic for each class that moved; audit student.merged.
+// 200 {kept_id, counts}.
+func (s *Service) handleMerge(w http.ResponseWriter, r *http.Request) error {
+	w.Header().Set("Cache-Control", "no-store")
+	keep, absorb, err := pair(w, r)
+	if err != nil {
+		return err
+	}
+	var out Result
+	err = s.orgTx(r, true, func(q *dbq.Queries, tx pgx.Tx, a auth.Actor, org uuid.UUID) error {
+		ctx := r.Context()
+		// Any refusal below returns an error: the transaction rolls back and
+		// the re-authentication is not spent.
+		since := s.now().Add(-auth.ReauthWindow)
+		if _, err := q.SpendSessionReauth(ctx, dbq.SpendSessionReauthParams{ID: a.SessionID, Since: &since}); errors.Is(err, pgx.ErrNoRows) {
+			return httpx.Forbidden("reauth_required")
+		} else if err != nil {
+			return err
+		}
+		raw, err := q.MergeStudents(ctx, dbq.MergeStudentsParams{OrgID: org, KeepID: keep, AbsorbID: absorb, ActorID: a.AccountID})
+		if err != nil {
+			return err
+		}
+		p, err := decodePlan(raw)
+		if err != nil {
+			return err
+		}
+		switch {
+		case p.Error == "merge_conflict":
+			return &conflictError{conflicts: p.Conflicts}
+		case p.Error != "":
+			return refusal(p.Error)
+		}
+		// Decision 6: a signed-in kept account subscribes to the new classes
+		// at once (emitted last, in the merge's transaction).
+		for _, c := range p.Classes {
+			if _, err := realtime.Emit(ctx, tx, realtime.UserTopic(keep), realtime.MembershipChanged,
+				map[string]any{"class": c.ID, "status": c.Status}); err != nil {
+				return err
+			}
+		}
+		out = Result{KeptID: keep, Counts: p.Counts}
+		return nil
+	})
+	var ce *conflictError
+	if errors.As(err, &ce) {
+		return httpx.JSON(w, http.StatusConflict, map[string]any{
+			"error":     map[string]string{"code": "merge_conflict", "message": "both accounts are members of the same class"},
+			"conflicts": ce.conflicts,
+		})
+	}
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, out)
+}

@@ -41,6 +41,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/reports"
 	"github.com/jadliaissam/kourassa/backend/internal/roster"
 	"github.com/jadliaissam/kourassa/backend/internal/rubrics"
+	"github.com/jadliaissam/kourassa/backend/internal/studentmerge"
 )
 
 // Pinger checks the database (*pgxpool.Pool implements it).
@@ -96,6 +97,9 @@ type Services struct {
 	Chat *chat.Service
 	// Calendar serves the students' and professors' calendar reads (M7-T05a).
 	Calendar *calendar.Service
+	// StudentMerge serves the admin's merge of duplicate student accounts
+	// (M10-T07a).
+	StudentMerge *studentmerge.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -224,6 +228,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.AdminHome != nil {
 		svc.AdminHome.Routes(reg)
+	}
+	if svc.StudentMerge != nil {
+		svc.StudentMerge.Routes(reg)
 	}
 	if svc.Realtime != nil && svc.Attendance != nil {
 		svc.Attendance.Socket(svc.Realtime)
