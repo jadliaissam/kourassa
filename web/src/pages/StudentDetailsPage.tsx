@@ -19,6 +19,7 @@ import { memberProgressQuery } from '../workspace/materials-api'
 import { memberDetailsKey, memberDetailsQuery, memberGradesQuery, NOTE_MAX, saveNote, type MemberAttempt, type MemberDetails, type MemberGrades } from '../workspace/member-details-api'
 import { engagementKeys } from '../engagement/engagement-event'
 import { classKeys, classQuery } from '../workspace/classes-api'
+import { riskQuery } from '../workspace/risk-api'
 import { BADGES, classPointsQuery, engagementQuery, removeBadge, type BadgeKind, type EarnedBadge, type MemberPoints } from '../workspace/engagement-api'
 import { Modal } from '../ui/Modal'
 import { marksQuery } from '../workspace/participation-api'
@@ -28,6 +29,8 @@ import { meQuery } from '../auth/session'
 import { Icon } from '../ui/Icon'
 import { ChatConversation } from './ChatConversation'
 import { EngagementBreakdown } from './EngagementBreakdown'
+import { FlagView, SnoozedView } from './RiskFlags'
+import { useRiskWritable } from './risk-hooks'
 import { ParticipationModal } from './ParticipationModal'
 import { JustificationsPanel } from './Justifications'
 import { MemberDeleteSection } from './MemberDeleteDialog'
@@ -151,6 +154,7 @@ function Details({ orgId, classId, d, chat }: { orgId: string; classId: string; 
             <LatestMarks classId={classId} memberId={m.member_id} />
           </section>
           {m.status === 'active' && <PointsSection classId={classId} memberId={m.member_id} />}
+          {m.status === 'active' && <RiskSection orgId={orgId} classId={classId} memberId={m.member_id} name={m.name} />}
           <NoteSection key={d.note?.updated_at ?? 'none'} classId={classId} memberId={m.member_id} note={d.note} />
         </div>
         <div data-testid="student-details-main" className="flex flex-col gap-6">
@@ -233,6 +237,44 @@ function PointsSection({ classId, memberId }: { classId: string; memberId: strin
       <PointsCard mine={mine} />
       <BadgesCard classId={classId} memberId={memberId} badges={mine.badges ?? []} optin={mine.leaderboard_optin} leaderboard={settings.data?.leaderboard === true} />
     </>
+  )
+}
+
+/**
+ * The student's at-risk flags (M11-T03b), professor-only: each with its reasons
+ * and records, and "Mettre en pause" / "Réactiver" where the class is writable.
+ * Nothing shows while the class has the flags off.
+ */
+function RiskSection({ orgId, classId, memberId, name }: { orgId: string; classId: string; memberId: string; name: string }) {
+  const { t } = useI18n()
+  const risk = useQuery(riskQuery(classId))
+  const canWrite = useRiskWritable(classId)
+  if (risk.data?.enabled !== true) return null
+  const mine = risk.data.members.find((r) => r.member_id === memberId)
+  const prefix = 'student-details-risk'
+  return (
+    <section data-testid={prefix} aria-labelledby={`${prefix}-title`} className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-5 shadow-sm">
+      <h2 data-testid={`${prefix}-title`} id={`${prefix}-title`} className="text-base font-semibold">
+        {t('risk.details.title')}
+      </h2>
+      <p data-testid={`${prefix}-hint`} className="text-xs text-fg-muted">
+        {t('risk.details.hint')}
+      </p>
+      {!mine || (mine.flags.length === 0 && mine.snoozed.length === 0) ? (
+        <p data-testid={`${prefix}-empty`} className="text-sm text-fg-muted">
+          {t('risk.details.empty')}
+        </p>
+      ) : (
+        <>
+          {mine.flags.map((f) => (
+            <FlagView key={f.rule} orgId={orgId} classId={classId} memberId={memberId} name={name} flag={f} prefix={prefix} canSnooze={canWrite} />
+          ))}
+          {mine.snoozed.map((s) => (
+            <SnoozedView key={s.rule} classId={classId} memberId={memberId} name={name} snooze={s} prefix={prefix} canLift={canWrite} />
+          ))}
+        </>
+      )}
+    </section>
   )
 }
 

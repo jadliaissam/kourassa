@@ -1,7 +1,9 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link } from '@tanstack/react-router'
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { RosterMatches } from './RosterMatches'
+import { FlagView, SnoozedView } from './RiskFlags'
+import { useRiskWritable } from './risk-hooks'
 import { ConfirmModal, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
@@ -23,6 +25,7 @@ import { chatErrorText, classChatQuery, setChatMute } from '../app/chat-api'
 import { meQuery } from '../auth/session'
 import { classQuery } from '../workspace/classes-api'
 import { classPointsQuery, engagementQuery } from '../workspace/engagement-api'
+import { riskQuery, type MemberRisk } from '../workspace/risk-api'
 import {
   createGroup,
   deleteGroup,
@@ -64,7 +67,21 @@ export function StudentsTab({ classId }: { classId: string }) {
   const cls = useQuery(classQuery(classId))
   const chat = useQuery(classChatQuery(classId))
   const canMute = !impersonating && cls.data?.archived_at === null && chat.data?.read_only === ''
-  const rows = members.data?.pages.flatMap((p) => p.members) ?? []
+  // "À suivre" (M11-T03b): the members with at least one flag, in the list's own order; never a score. Flags are on by default and the professor can switch them off.
+  const risk = useQuery(riskQuery(classId))
+  const riskOn = risk.data?.enabled === true
+  const riskById = new Map((risk.data?.members ?? []).map((r) => [r.member_id, r]))
+  const flaggedIds = new Set((risk.data?.members ?? []).filter((r) => r.flags.length > 0).map((r) => r.member_id))
+  const [atRisk, setAtRisk] = useState(false)
+  const showAtRisk = atRisk && riskOn
+  const canSnooze = useRiskWritable(classId)
+  const loaded = members.data?.pages.flatMap((p) => p.members) ?? []
+  const rows = showAtRisk ? loaded.filter((m) => flaggedIds.has(m.id)) : loaded
+  // The filter reads the whole list: the next pages are fetched while it is on.
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = members
+  useEffect(() => {
+    if (showAtRisk && hasNextPage && !isFetchingNextPage) void fetchNextPage()
+  }, [showAtRisk, hasNextPage, isFetchingNextPage, fetchNextPage])
   // The Points column (M11-T01b), only where the class has points on: read once, then on engagement.changed and a session's close.
   const engagement = useQuery(engagementQuery(classId))
   const pointsOn = engagement.data?.enabled === true
@@ -88,7 +105,14 @@ export function StudentsTab({ classId }: { classId: string }) {
 
   return (
     <div data-testid="students" className="grid gap-6 xl:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
-      <GroupsPanel classId={classId} groups={groups.data ?? []} loading={groups.isPending} filter={filter} onFilter={pick} />
+      <GroupsPanel
+        classId={classId}
+        groups={groups.data ?? []}
+        loading={groups.isPending}
+        filter={filter}
+        onFilter={pick}
+        risk={riskOn ? { count: flaggedIds.size, on: atRisk, toggle: () => { setAtRisk((v) => !v); setSelected(new Set()) } } : undefined}
+      />
       <section data-testid="students-list" aria-label={t('students.title')} className="flex min-w-0 flex-col gap-4">
         <div data-testid="students-toolbar" className="flex flex-wrap items-center justify-between gap-2">
           <div data-testid="students-views" role="group" aria-label={t('students.views')} className="inline-flex rounded-lg border border-border p-0.5">
@@ -140,8 +164,8 @@ export function StudentsTab({ classId }: { classId: string }) {
                   <EmptyState
                     testId="students-empty"
                     icon="me"
-                    title={filter === 'all' ? t('students.empty') : t('students.emptyFilter')}
-                    description={filter === 'all' ? t('students.emptyHint') : undefined}
+                    title={showAtRisk ? t('risk.list.empty') : filter === 'all' ? t('students.empty') : t('students.emptyFilter')}
+                    description={filter === 'all' && !showAtRisk ? t('students.emptyHint') : undefined}
                   />
                 }
                 columns={[
@@ -175,6 +199,7 @@ export function StudentsTab({ classId }: { classId: string }) {
                         <span data-testid={`students-email-${m.id}`} dir="ltr" className="text-start text-xs text-fg-muted">
                           {m.email}
                         </span>
+                        <RiskCell orgId={orgId} classId={classId} member={m} risk={riskById.get(m.id)} canSnooze={canSnooze} />
                         {m.chat_muted_at && (
                           <span data-testid={`students-muted-row-${m.id}`} className="mt-1">
                             <Badge testId={`students-muted-${m.id}`} tone="warning">
@@ -256,18 +281,37 @@ export function StudentsTab({ classId }: { classId: string }) {
   )
 }
 
+/** A member's flags and live snoozes under their name (professor-only; none for a member with neither). */
+function RiskCell({ orgId, classId, member, risk, canSnooze }: { orgId: string; classId: string; member: Member; risk: MemberRisk | undefined; canSnooze: boolean }) {
+  if (!risk || (risk.flags.length === 0 && risk.snoozed.length === 0)) return null
+  const prefix = `students-risk-${member.id}`
+  return (
+    <div data-testid={prefix} className="mt-2 flex min-w-0 flex-col gap-1.5">
+      {risk.flags.map((f) => (
+        <FlagView key={f.rule} orgId={orgId} classId={classId} memberId={member.id} name={member.display_name} flag={f} prefix={prefix} compact canSnooze={canSnooze} />
+      ))}
+      {risk.snoozed.map((s) => (
+        <SnoozedView key={s.rule} classId={classId} memberId={member.id} name={member.display_name} snooze={s} prefix={prefix} canLift={canSnooze} />
+      ))}
+    </div>
+  )
+}
+
 function GroupsPanel({
   classId,
   groups,
   loading,
   filter,
   onFilter,
+  risk,
 }: {
   classId: string
   groups: ClassGroup[]
   loading: boolean
   filter: MemberFilter
   onFilter: (f: MemberFilter) => void
+  /** The "À suivre" filter (M11-T03b): absent while the flags are off. */
+  risk?: { count: number; on: boolean; toggle: () => void }
 }) {
   const { t } = useI18n()
   const [editing, setEditing] = useState<ClassGroup | 'new' | null>(null)
@@ -311,6 +355,25 @@ function GroupsPanel({
       <nav data-testid="students-filters" aria-label={t('students.filter')} className="flex flex-col gap-1">
         {chip('all', t('students.all'))}
         {chip('unassigned', t('students.unassigned'))}
+        {risk && (
+          <button
+            type="button"
+            data-testid="students-filter-risk"
+            aria-pressed={risk.on}
+            onClick={risk.toggle}
+            className={cn(
+              'flex w-full items-center justify-between gap-2 rounded-lg px-3 py-1.5 text-start text-sm transition-colors duration-150 motion-reduce:transition-none',
+              risk.on ? 'bg-accent/10 font-medium text-accent' : 'hover:bg-surface-muted',
+            )}
+          >
+            <span data-testid="students-filter-risk-label" className="truncate">
+              {t('risk.filter')}
+            </span>
+            <span data-testid="students-filter-risk-count" className="text-xs text-fg-muted">
+              {risk.count}
+            </span>
+          </button>
+        )}
       </nav>
       {loading ? (
         <SkeletonText testId="students-groups-loading" lines={3} />
