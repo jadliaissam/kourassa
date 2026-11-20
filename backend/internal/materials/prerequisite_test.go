@@ -23,9 +23,24 @@ import (
 // section.
 func (f fixture) userEvents(t *testing.T, account, section uuid.UUID, typ string) int {
 	t.Helper()
+	var n, noClass int
+	if err := f.owner.QueryRow(context.Background(), `SELECT count(*), count(*) FILTER (WHERE payload->>'class' IS NULL) FROM events WHERE topic = $1 AND type = $2 AND payload->>'section' = $3`,
+		"user:"+account.String(), typ, section.String()).Scan(&n, &noClass); err != nil {
+		t.Fatal(err)
+	}
+	if noClass > 0 {
+		t.Errorf("%d %s on a user topic without the class id", noClass, typ)
+	}
+	return n
+}
+
+// userEventsOf counts the events of a type on an account's own topic that
+// name the class and the section.
+func (f fixture) userEventsOf(t *testing.T, account, class, section uuid.UUID, typ string) int {
+	t.Helper()
 	var n int
-	if err := f.owner.QueryRow(context.Background(), `SELECT count(*) FROM events WHERE topic = $1 AND type = $2 AND payload->>'section' = $3`,
-		"user:"+account.String(), typ, section.String()).Scan(&n); err != nil {
+	if err := f.owner.QueryRow(context.Background(), `SELECT count(*) FROM events WHERE topic = $1 AND type = $2 AND payload->>'section' = $3 AND payload->>'class' = $4`,
+		"user:"+account.String(), typ, section.String(), class.String()).Scan(&n); err != nil {
 		t.Fatal(err)
 	}
 	return n
@@ -224,7 +239,7 @@ func TestPrerequisiteRelease(t *testing.T) {
 	if !f.visibleTo(t, class, suite, mA, w.StudentA.ID) || !f.visibleTo(t, class, suiteCh, mA, w.StudentA.ID) || f.visibleTo(t, class, suite, mB, accB.ID) || f.visible(t, class, suite) {
 		t.Error("the rule per member")
 	}
-	if f.userEvents(t, w.StudentA.ID, suite, materials.ContentReleased) != 1 || f.userEvents(t, accB.ID, suite, materials.ContentReleased) != 0 ||
+	if f.userEventsOf(t, w.StudentA.ID, class, suite, materials.ContentReleased) != 1 || f.userEvents(t, accB.ID, suite, materials.ContentReleased) != 0 ||
 		f.classEvents(t, class, suite, materials.ContentReleased) != classBefore {
 		t.Error("content.released: once on A's topic, never on B's or the class's")
 	}
@@ -243,7 +258,7 @@ func TestPrerequisiteRelease(t *testing.T) {
 
 	// A un-marks it: closed again, content.hidden on A's topic.
 	f.do("PUT", me+"/items/"+pre.String()+"/done", `{"done":false}`, w.StudentAC)
-	if sees(w.StudentAC) || f.userEvents(t, w.StudentA.ID, suite, materials.ContentHidden) != 1 {
+	if sees(w.StudentAC) || f.userEventsOf(t, w.StudentA.ID, class, suite, materials.ContentHidden) != 1 {
 		t.Error("un-marking re-locks")
 	}
 
@@ -265,8 +280,8 @@ func TestPrerequisiteRelease(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if f.userEvents(t, w.StudentA.ID, suite, materials.ContentReleased) != 2 || f.userEvents(t, accB.ID, suite, materials.ContentReleased) != 0 {
-		t.Error("the sweeper tells A once, and not B")
+	if f.userEventsOf(t, w.StudentA.ID, class, suite, materials.ContentReleased) != 2 || f.userEvents(t, accB.ID, suite, materials.ContentReleased) != 0 {
+		t.Error("the sweeper tells A once (with the class id), and not B")
 	}
 	if n := f.classEvents(t, class, suite, materials.ContentReleased); n != 0 {
 		t.Errorf("the sweeper: %d class events", n)

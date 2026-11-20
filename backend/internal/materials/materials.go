@@ -353,7 +353,7 @@ func (s *Service) set(w http.ResponseWriter, r *http.Request, a auth.Actor, tx p
 	return httpx.JSON(w, http.StatusOK, map[string]Release{"release": after})
 }
 
-// emitUnlocked emits content.released {section} on the user: topic of each
+// emitUnlocked emits content.released {class, section} on the user: topic of each
 // active student of the class who sees the section now (an after_item one:
 // never on the class topic, which every student reads).
 func emitUnlocked(ctx context.Context, q *dbq.Queries, org, class, section uuid.UUID, now time.Time) error {
@@ -365,7 +365,7 @@ func emitUnlocked(ctx context.Context, q *dbq.Queries, org, class, section uuid.
 	for _, id := range accounts {
 		topics = append(topics, realtime.UserTopic(id))
 	}
-	return realtime.EmitEach(ctx, q, topics, ContentReleased, map[string]any{"section": section})
+	return realtime.EmitEach(ctx, q, topics, ContentReleased, map[string]any{"class": class, "section": section})
 }
 
 // prerequisite checks an after_item release's prerequisite_item_id: an item

@@ -306,8 +306,8 @@ func (s *Service) setDone(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 }
 
 // tellUnlock emits, on the student's own topic (never the class topic:
-// classmates see nothing new), content.released {section} for each section
-// the change opened for them and content.hidden {section} for each it
+// classmates see nothing new), content.released {class, section} for each
+// section the change opened for them and content.hidden {class, section} for each it
 // closed (an unmarked prerequisite).
 func (s *Service) tellUnlock(r *http.Request, tx pgx.Tx, q *dbq.Queries, a auth.Actor, before []dbq.PrerequisiteDependentsRow, deps dbq.PrerequisiteDependentsParams) error {
 	ctx := r.Context()
@@ -330,7 +330,7 @@ func (s *Service) tellUnlock(r *http.Request, tx pgx.Tx, q *dbq.Queries, a auth.
 		default:
 			continue
 		}
-		if _, err := realtime.Emit(ctx, tx, topic, typ, map[string]any{"section": x.SectionID}); err != nil {
+		if _, err := realtime.Emit(ctx, tx, topic, typ, map[string]any{"class": deps.ClassID, "section": x.SectionID}); err != nil {
 			return err
 		}
 	}
