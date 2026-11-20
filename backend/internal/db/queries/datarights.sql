@@ -316,3 +316,11 @@ LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
 WHERE m.org_id = @org_id AND m.sender_id = @account_id
 ORDER BY m.created_at, m.id
 LIMIT @lim;
+
+-- M10 (M10-T08a). The course items the student marked done in her classes
+-- (which open a section released after an item, M10-T06): the class's and
+-- the item's current titles, when. Course items are the professor's, so a
+-- definer reads them for the transaction's own account (00115). No id.
+-- name: ExportItemProgress :many
+SELECT d.class_title::text AS class_title, d.item_title::text AS item_title, d.done_at::timestamptz AS done_at
+FROM app_export_item_progress(@org_id::uuid, @account_id::uuid, @lim::integer) AS d (class_title, item_title, done_at);

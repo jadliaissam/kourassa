@@ -84,6 +84,8 @@ type Export struct {
 	AbsenceAlerts     []AbsenceAlert     `json:"absence_alerts"`
 	// Chat messages (M8-T06a): the student's own only.
 	ChatMessages []ChatMessage `json:"chat_messages"`
+	// Item progress (M10-T08a): the course items she marked done.
+	ItemProgress []ItemProgress `json:"item_progress"`
 	// Truncated names the lists cut at rowLimit rows.
 	Truncated []string `json:"truncated"`
 }
@@ -310,6 +312,15 @@ type ChatMessage struct {
 	DeletedBy string     `json:"deleted_by"`
 }
 
+// ItemProgress is a course item the student marked done in a class (M2;
+// since M10-T06 it may open a section released after it): the class's and
+// the item's current titles, and when. Never an id.
+type ItemProgress struct {
+	Class  string    `json:"class"`
+	Item   string    `json:"item"`
+	DoneAt time.Time `json:"done_at"`
+}
+
 // feedback is the student's view of stored rubric scores over the item's
 // snapshot (nil when either is missing or they no longer match).
 func feedback(snapshot, scores []byte, itemPoints float64) (*rubrics.RubricFeedback, error) {
@@ -346,7 +357,7 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 			"answer_grades": len(out.AnswerGrades), "assignment_revisions": len(out.AssignmentRevisions), "assignment_feedback": len(out.AssignmentFeedback),
 			"assignment_files": len(out.AssignmentFiles), "assignment_extensions": len(out.AssignmentExtensions),
 			"notifications": len(out.Notifications), "notification_prefs": len(out.NotificationPrefs), "absence_alerts": len(out.AbsenceAlerts),
-			"chat_messages": len(out.ChatMessages), "truncated": len(out.Truncated) > 0,
+			"chat_messages": len(out.ChatMessages), "item_progress": len(out.ItemProgress), "truncated": len(out.Truncated) > 0,
 		})
 	})
 	if err != nil {
@@ -620,6 +631,20 @@ func (s *Service) collect(r *http.Request, a auth.Actor, tx pgx.Tx) (Export, err
 		out.ChatMessages = append(out.ChatMessages, ChatMessage{x.ClassTitle, x.ChannelKind, x.CreatedAt, x.Body, x.FileName, x.DeletedAt, x.DeletedBy})
 	}
 
+	// Item progress (M10-T08a): the items she marked done, through a
+	// definer (course items are the professor's).
+	ips, err := q.ExportItemProgress(ctx, dbq.ExportItemProgressParams{OrgID: a.ActiveOrgID, AccountID: a.AccountID, Lim: lim})
+	if err != nil {
+		return out, err
+	}
+	if cut("item_progress", len(ips)) {
+		ips = ips[:rowLimit]
+	}
+	out.ItemProgress = make([]ItemProgress, 0, len(ips))
+	for _, x := range ips {
+		out.ItemProgress = append(out.ItemProgress, ItemProgress{x.ClassTitle, x.ItemTitle, x.DoneAt})
+	}
+
 	return out, nil
 }
 
@@ -669,9 +694,10 @@ le choix par défaut), les alertes d’absences atteintes et vos messages de
 discussion (les vôtres seulement : classe, canal « class » ou message privé
 « dm », date, texte, nom du fichier joint ; un message supprimé y figure
 sans son texte ni son fichier, avec la date et l’auteur de la suppression,
-« author » vous-même ou « professor » l’enseignant). Les fichiers CSV en
-reprennent les listes (UTF-8, séparateur virgule). Les dates sont en UTC
-(ISO 8601).
+« author » vous-même ou « professor » l’enseignant) et les éléments de
+cours que vous avez marqués comme terminés (classe, élément, date). Les
+fichiers CSV en reprennent les listes (UTF-8, séparateur virgule). Les
+dates sont en UTC (ISO 8601).
 
 Une note, un score ou le commentaire d’un devoir n’y figure qu’une fois
 publié par l’enseignant. La note et le commentaire d’une réponse rédigée
@@ -679,7 +705,7 @@ ou de code y figurent une fois les notes du quiz publiées et le quiz fermé
 pour tous. Le détail de la grille (critères, niveaux, commentaires) n’y est
 que si l’enseignant le montre (« Montrer la grille »).
 
-data.json: بياناتك في هذه المؤسسة: الحساب والملف الشخصي (بما فيه وجود اشتراكك في التقويم، دون عنوانه)، الأقسام، الحضور، المبررات؛ الاختبارات: المحاولات وإجاباتك (بما فيها الإجابات المحررة والشيفرة) والنتائج؛ النقط المنشورة؛ الأعمال التطبيقية: إجاباتك بنسخها وملاحظات الأستاذ وإعادات الفتح؛ الفروض: ما سلمته بنسخه وملفاته (الاسم والنوع والحجم والتاريخ، دون المحتوى: حمّلها من التطبيق) وتعليقات الأستاذ والتمديدات؛ إشعاراتك (القسم والنوع والعنصر وتاريخا الإرسال والقراءة؛ تُحفظ 90 يومًا)، واختياراتك للبريد الإلكتروني حسب الفئة (الفئة غير المذكورة معطلة، وهو الاختيار الافتراضي)، وتنبيهات الغياب التي بلغتها، ورسائلك في المحادثة (رسائلك أنت فقط: القسم، والقناة «class» أو الرسالة الخاصة «dm»، والتاريخ، والنص، واسم الملف المرفق؛ الرسالة المحذوفة تظهر دون نصها ولا ملفها، مع تاريخ الحذف ومن حذفها: «author» أنت أو «professor» الأستاذ). ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC.
+data.json: بياناتك في هذه المؤسسة: الحساب والملف الشخصي (بما فيه وجود اشتراكك في التقويم، دون عنوانه)، الأقسام، الحضور، المبررات؛ الاختبارات: المحاولات وإجاباتك (بما فيها الإجابات المحررة والشيفرة) والنتائج؛ النقط المنشورة؛ الأعمال التطبيقية: إجاباتك بنسخها وملاحظات الأستاذ وإعادات الفتح؛ الفروض: ما سلمته بنسخه وملفاته (الاسم والنوع والحجم والتاريخ، دون المحتوى: حمّلها من التطبيق) وتعليقات الأستاذ والتمديدات؛ إشعاراتك (القسم والنوع والعنصر وتاريخا الإرسال والقراءة؛ تُحفظ 90 يومًا)، واختياراتك للبريد الإلكتروني حسب الفئة (الفئة غير المذكورة معطلة، وهو الاختيار الافتراضي)، وتنبيهات الغياب التي بلغتها، ورسائلك في المحادثة (رسائلك أنت فقط: القسم، والقناة «class» أو الرسالة الخاصة «dm»، والتاريخ، والنص، واسم الملف المرفق؛ الرسالة المحذوفة تظهر دون نصها ولا ملفها، مع تاريخ الحذف ومن حذفها: «author» أنت أو «professor» الأستاذ)، وعناصر الدروس التي أشرت إلى إتمامها (القسم والعنصر والتاريخ). ملفات CSV تتضمن القوائم نفسها (UTF-8). التواريخ بتوقيت UTC.
 
 لا تظهر النقطة أو النتيجة أو تعليق الأستاذ على الفرض إلا بعد نشرها. تظهر نقطة الإجابة المحررة أو الشيفرة وتعليقها بعد نشر نقط الاختبار وإغلاقه للجميع. لا يظهر تفصيل شبكة التقييم (المعايير والمستويات والتعليقات) إلا إذا أظهره الأستاذ.
 `
@@ -878,6 +904,13 @@ func writeZip(w http.ResponseWriter, e Export) error {
 		rows = append(rows, []string{cell(x.Class), x.Channel, at(&x.SentAt), cell(x.Body), cell(x.File), at(x.DeletedAt), x.DeletedBy})
 	}
 	if err := table("chat_messages.csv", []string{"class", "channel", "sent_at", "body", "file", "deleted_at", "deleted_by"}, rows); err != nil {
+		return err
+	}
+	rows = make([][]string, 0, len(e.ItemProgress))
+	for _, x := range e.ItemProgress {
+		rows = append(rows, []string{cell(x.Class), cell(x.Item), at(&x.DoneAt)})
+	}
+	if err := table("item_progress.csv", []string{"class", "item", "done_at"}, rows); err != nil {
 		return err
 	}
 	return z.Close()
