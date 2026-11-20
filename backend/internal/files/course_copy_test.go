@@ -239,8 +239,9 @@ func TestCopySections(t *testing.T) {
 		code       int
 		err        string
 	}{
-		"from another professor's course": {w.ProfA, dst, copyBody(otherID, tris), http.StatusBadRequest, "invalid_source"},
-		"another professor takes A's":     {w.ProfB, other, copyBody(srcID, tris), http.StatusBadRequest, "invalid_source"},
+		// A course neither theirs nor shared with them (M10-T04b: 404).
+		"from another professor's course": {w.ProfA, dst, copyBody(otherID, tris), http.StatusNotFound, "not_found"},
+		"another professor takes A's":     {w.ProfB, other, copyBody(srcID, tris), http.StatusNotFound, "not_found"},
 		"into another professor's course": {w.ProfB, dst, copyBody(srcID, tris), http.StatusNotFound, "not_found"},
 		"into the same course":            {w.ProfA, dst, copyBody(dstID, triCopy.ID), http.StatusBadRequest, "invalid_source"},
 		"an empty selection":              {w.ProfA, dst, copyBody(srcID), http.StatusBadRequest, "invalid_selection"},

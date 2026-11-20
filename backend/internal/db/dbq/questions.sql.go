@@ -173,8 +173,8 @@ const listQuestions = `-- name: ListQuestions :many
 SELECT q.id, q.kind, left(q.prompt_md, 300)::text AS excerpt, q.default_points, q.tags, q.updated_at, q.retired_at,
        c.id AS copied_from_course_id, c.title AS copied_from_course_title
 FROM questions q
-LEFT JOIN questions s ON s.id = q.copied_from AND s.owner_id = $1
-LEFT JOIN courses c ON c.id = s.course_id AND c.owner_id = $1
+LEFT JOIN questions s ON s.id = q.copied_from AND (s.owner_id = $1 OR s.course_id IN (SELECT app_shared_courses(false)))
+LEFT JOIN courses c ON c.id = s.course_id AND c.owner_id = s.owner_id
 WHERE q.course_id = $2 AND q.owner_id = $1 AND (q.retired_at IS NOT NULL) = $3::boolean
   AND ($4::text IS NULL OR EXISTS (SELECT 1 FROM unnest(q.tags) AS t (tag) WHERE lower(t.tag) = lower($4::text)))
   AND ($5::text IS NULL OR q.kind = $5::text)
@@ -211,7 +211,8 @@ type ListQuestionsRow struct {
 // key: the start of each prompt only. tag (whatever the case) and kind
 // narrow it; a bank holds 2,000 questions at most, so the tag needs no index.
 // copied_from_*: the course a copy came from (M3-T12), while its source
-// question is still there (owner RLS: the professor's own).
+// question is still there and the caller sees it: the professor's own, or
+// one of a course shared with the caller (M10-T04b).
 func (q *Queries) ListQuestions(ctx context.Context, arg ListQuestionsParams) ([]ListQuestionsRow, error) {
 	rows, err := q.db.Query(ctx, listQuestions,
 		arg.OwnerID,
@@ -270,13 +271,13 @@ func (q *Queries) QuestionGraded(ctx context.Context, arg QuestionGradedParams) 
 
 const questionSourceCourse = `-- name: QuestionSourceCourse :one
 SELECT c.id, c.title FROM questions s
-JOIN courses c ON c.id = s.course_id AND c.owner_id = $1
-WHERE s.id = $2 AND s.owner_id = $1
+JOIN courses c ON c.id = s.course_id AND c.owner_id = s.owner_id
+WHERE s.id = $1 AND (s.owner_id = $2 OR s.course_id IN (SELECT app_shared_courses(false)))
 `
 
 type QuestionSourceCourseParams struct {
-	OwnerID uuid.UUID
 	ID      uuid.UUID
+	OwnerID uuid.UUID
 }
 
 type QuestionSourceCourseRow struct {
@@ -285,9 +286,10 @@ type QuestionSourceCourseRow struct {
 }
 
 // The course a copied question came from (M3-T12): no row once its source
-// question or course is gone.
+// question or course is gone, or no longer shared with the caller (a copy
+// from a shared course, M10-T04b).
 func (q *Queries) QuestionSourceCourse(ctx context.Context, arg QuestionSourceCourseParams) (QuestionSourceCourseRow, error) {
-	row := q.db.QueryRow(ctx, questionSourceCourse, arg.OwnerID, arg.ID)
+	row := q.db.QueryRow(ctx, questionSourceCourse, arg.ID, arg.OwnerID)
 	var i QuestionSourceCourseRow
 	err := row.Scan(&i.ID, &i.Title)
 	return i, err

@@ -30,34 +30,118 @@ func (q *Queries) AddProfessorFileRefs(ctx context.Context, arg AddProfessorFile
 	return result.RowsAffected(), nil
 }
 
+const adoptSourceFiles = `-- name: AdoptSourceFiles :exec
+INSERT INTO files (id, owner_kind, org_id, owner_id, purpose, object_key, name, mime, size, sha256, uploaded_at)
+SELECT ($1::uuid[])[m.k], 'professor', NULL, $2, 'course_file', f.object_key, f.name, f.mime, f.size, f.sha256, now()
+FROM unnest($3::uuid[]) WITH ORDINALITY AS m (src, k)
+JOIN files f ON f.id = m.src AND f.org_id IS NULL AND f.owner_id = $4 AND f.purpose = 'course_file' AND f.uploaded_at IS NOT NULL
+ON CONFLICT (object_key, owner_id) DO NOTHING
+`
+
+type AdoptSourceFilesParams struct {
+	Dst           []uuid.UUID
+	OwnerID       uuid.UUID
+	Src           []uuid.UUID
+	SourceOwnerID uuid.UUID
+}
+
+// The caller's rows for the source files src[k] (new ids dst[k]): the same
+// object, name, type, size and checksum, uploaded. A row the caller already
+// holds for the object (an earlier copy) is kept, not doubled.
+func (q *Queries) AdoptSourceFiles(ctx context.Context, arg AdoptSourceFilesParams) error {
+	_, err := q.db.Exec(ctx, adoptSourceFiles,
+		arg.Dst,
+		arg.OwnerID,
+		arg.Src,
+		arg.SourceOwnerID,
+	)
+	return err
+}
+
+const copyBankQuestions = `-- name: CopyBankQuestions :execrows
+INSERT INTO questions (id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, rubric)
+SELECT ($1::uuid[])[m.k], $2, $3, q.kind,
+       CASE WHEN cardinality($4::uuid[]) = 0 THEN q.prompt_md ELSE app_rewrite_file_refs(q.prompt_md, $4::uuid[], $5::uuid[]) END,
+       q.data, q.answer_key, q.default_points, q.tags, coalesce(q.copied_from, q.id),
+       CASE WHEN $6::boolean THEN q.rubric END
+FROM unnest($7::uuid[]) WITH ORDINALITY AS m (src, k)
+JOIN questions q ON q.id = m.src AND q.course_id = $8 AND q.owner_id = $9 AND q.retired_at IS NULL
+`
+
+type CopyBankQuestionsParams struct {
+	Dst           []uuid.UUID
+	TargetID      uuid.UUID
+	OwnerID       uuid.UUID
+	FileSrc       []uuid.UUID
+	FileDst       []uuid.UUID
+	KeepRubric    bool
+	Src           []uuid.UUID
+	SourceID      uuid.UUID
+	SourceOwnerID uuid.UUID
+}
+
+// Copies source questions into the target bank: dst[k] copies src[k] (kind,
+// prompt, data, key, points, tags), copied_from its origin. The prompts'
+// images map to the caller's files (file_src -> file_dst; empty: kept). A
+// rubric's snapshot is kept only between the caller's own courses
+// (keep_rubric); a share never carries the owner's rubric.
+func (q *Queries) CopyBankQuestions(ctx context.Context, arg CopyBankQuestionsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, copyBankQuestions,
+		arg.Dst,
+		arg.TargetID,
+		arg.OwnerID,
+		arg.FileSrc,
+		arg.FileDst,
+		arg.KeepRubric,
+		arg.Src,
+		arg.SourceID,
+		arg.SourceOwnerID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const copyItems = `-- name: CopyItems :execrows
 INSERT INTO course_items (id, course_id, owner_id, section_id, kind, title, body_md, url, file_id, position)
-SELECT ($1::uuid[])[m.k], $2, $3, ($4::uuid[])[m.k], i.kind, i.title, i.body_md, i.url, i.file_id, ($5::integer[])[m.k]
-FROM unnest($6::uuid[]) WITH ORDINALITY AS m (src, k)
-JOIN course_items i ON i.id = m.src AND i.course_id = $7 AND i.owner_id = $3
+SELECT ($1::uuid[])[m.k], $2, $3, ($4::uuid[])[m.k], i.kind, i.title,
+       CASE WHEN cardinality($5::uuid[]) = 0 THEN i.body_md ELSE app_rewrite_file_refs(i.body_md, $5::uuid[], $6::uuid[]) END,
+       i.url, coalesce(($6::uuid[])[array_position($5::uuid[], i.file_id)], i.file_id), ($7::integer[])[m.k]
+FROM unnest($8::uuid[]) WITH ORDINALITY AS m (src, k)
+JOIN course_items i ON i.id = m.src AND i.course_id = $9 AND i.owner_id = $10
 `
 
 type CopyItemsParams struct {
-	Dst      []uuid.UUID
-	TargetID uuid.UUID
-	OwnerID  uuid.UUID
-	Section  []uuid.UUID
-	Pos      []int32
-	Src      []uuid.UUID
-	SourceID uuid.UUID
+	Dst           []uuid.UUID
+	TargetID      uuid.UUID
+	OwnerID       uuid.UUID
+	Section       []uuid.UUID
+	FileSrc       []uuid.UUID
+	FileDst       []uuid.UUID
+	Pos           []int32
+	Src           []uuid.UUID
+	SourceID      uuid.UUID
+	SourceOwnerID uuid.UUID
 }
 
 // Creates the copies of the source items: dst[k] copies item src[k] into
-// section[k] at pos[k] (kind, title, body, URL, file).
+// section[k] at pos[k] (kind, title, body, URL, file). A copy from a shared
+// course maps the source's files to the caller's (file_src[j] ->
+// file_dst[j]): a file item's file and the pages' images; empty arrays keep
+// them (the same owner's files).
 func (q *Queries) CopyItems(ctx context.Context, arg CopyItemsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, copyItems,
 		arg.Dst,
 		arg.TargetID,
 		arg.OwnerID,
 		arg.Section,
+		arg.FileSrc,
+		arg.FileDst,
 		arg.Pos,
 		arg.Src,
 		arg.SourceID,
+		arg.SourceOwnerID,
 	)
 	if err != nil {
 		return 0, err
@@ -70,17 +154,18 @@ INSERT INTO course_sections (id, course_id, owner_id, parent_id, title, position
 SELECT ($1::uuid[])[m.k], $2, $3, NULLIF(($4::uuid[])[m.k], '00000000-0000-0000-0000-000000000000'::uuid),
        s.title, ($5::integer[])[m.k]
 FROM unnest($6::uuid[]) WITH ORDINALITY AS m (src, k)
-JOIN course_sections s ON s.id = m.src AND s.course_id = $7 AND s.owner_id = $3
+JOIN course_sections s ON s.id = m.src AND s.course_id = $7 AND s.owner_id = $8
 `
 
 type CopySectionsParams struct {
-	Dst      []uuid.UUID
-	TargetID uuid.UUID
-	OwnerID  uuid.UUID
-	Parent   []uuid.UUID
-	Pos      []int32
-	Src      []uuid.UUID
-	SourceID uuid.UUID
+	Dst           []uuid.UUID
+	TargetID      uuid.UUID
+	OwnerID       uuid.UUID
+	Parent        []uuid.UUID
+	Pos           []int32
+	Src           []uuid.UUID
+	SourceID      uuid.UUID
+	SourceOwnerID uuid.UUID
 }
 
 // Creates the copies of the source sections: dst[k] copies src[k]'s title at
@@ -95,6 +180,7 @@ func (q *Queries) CopySections(ctx context.Context, arg CopySectionsParams) (int
 		arg.Pos,
 		arg.Src,
 		arg.SourceID,
+		arg.SourceOwnerID,
 	)
 	if err != nil {
 		return 0, err
@@ -168,7 +254,11 @@ type CopySourceItemsRow struct {
 
 // Copying sections between a professor's courses (M2-T09). Both courses are
 // the caller's (owner RLS backs the owner_id filter every query carries),
-// and the caller holds both courses' row locks.
+// and the caller holds both courses' row locks. Since M10-T04b the source
+// may also be a course shared with the caller (copy or edit): its queries
+// filter by the source's owner (the collaborator policies back it), the
+// copies are the caller's (owner_id), and the caller holds the target's
+// lock only.
 // The items of the copied sections and chapters, in their order, with the
 // size of each page's body (the caller asks for one more than its cap, to
 // refuse a copy too large, and caps the bytes it copies).
@@ -195,6 +285,71 @@ func (q *Queries) CopySourceItems(ctx context.Context, arg CopySourceItemsParams
 		return nil, err
 	}
 	return items, nil
+}
+
+const copySourceQuestions = `-- name: CopySourceQuestions :many
+
+SELECT id, (retired_at IS NOT NULL)::boolean AS retired, coalesce(copied_from, id)::uuid AS origin,
+       (octet_length(prompt_md) + octet_length(data::text) + octet_length(answer_key::text))::integer AS bytes
+FROM questions
+WHERE id = ANY($1::uuid[]) AND course_id = $2 AND owner_id = $3
+ORDER BY id
+`
+
+type CopySourceQuestionsParams struct {
+	Ids      []uuid.UUID
+	CourseID uuid.UUID
+	OwnerID  uuid.UUID
+}
+
+type CopySourceQuestionsRow struct {
+	ID      uuid.UUID
+	Retired bool
+	Origin  uuid.UUID
+	Bytes   int32
+}
+
+// Copying bank questions into one of the caller's courses (M10-T04b): from
+// another of their courses or one shared with them (copy, edit).
+// The picked questions of the source, in creation order, with their origin
+// (the question a copy was first made from) and their size.
+func (q *Queries) CopySourceQuestions(ctx context.Context, arg CopySourceQuestionsParams) ([]CopySourceQuestionsRow, error) {
+	rows, err := q.db.Query(ctx, copySourceQuestions, arg.Ids, arg.CourseID, arg.OwnerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CopySourceQuestionsRow
+	for rows.Next() {
+		var i CopySourceQuestionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Retired,
+			&i.Origin,
+			&i.Bytes,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const fileObjectInUse = `-- name: FileObjectInUse :one
+SELECT app_file_object_in_use($1::text)::boolean AS used
+`
+
+// Whether a files row still names the object (any owner): the delete job's
+// check (SECURITY DEFINER, migration 00111).
+// scope-exempt: a definer answering yes or no about one object key
+func (q *Queries) FileObjectInUse(ctx context.Context, key string) (bool, error) {
+	row := q.db.QueryRow(ctx, fileObjectInUse, key)
+	var used bool
+	err := row.Scan(&used)
+	return used, err
 }
 
 const linkCourseFiles = `-- name: LinkCourseFiles :many
@@ -232,6 +387,21 @@ func (q *Queries) LinkCourseFiles(ctx context.Context, arg LinkCourseFilesParams
 	return items, nil
 }
 
+const lockFileObjects = `-- name: LockFileObjects :exec
+SELECT pg_advisory_xact_lock(x.h) FROM (
+  SELECT DISTINCT hashtextextended('files.object:' || k, 0) AS h FROM unnest($1::text[]) AS k
+) x ORDER BY x.h
+`
+
+// Transaction locks on the objects, in key order: the delete job takes the
+// same lock before it checks that no row names the object any more, so a
+// copy that adds a row for it after this lock either sees the source row
+// (and the job then sees the copy's) or sees it gone.
+func (q *Queries) LockFileObjects(ctx context.Context, keys []string) error {
+	_, err := q.db.Exec(ctx, lockFileObjects, keys)
+	return err
+}
+
 const lockProfessorFiles = `-- name: LockProfessorFiles :many
 SELECT id FROM files
 WHERE id = ANY($1::uuid[]) AND org_id IS NULL AND owner_id = $2
@@ -260,6 +430,119 @@ func (q *Queries) LockProfessorFiles(ctx context.Context, arg LockProfessorFiles
 			return nil, err
 		}
 		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const ownFilesByObject = `-- name: OwnFilesByObject :many
+SELECT id, object_key FROM files
+WHERE object_key = ANY($1::text[]) AND org_id IS NULL AND owner_id = $2 AND purpose = 'course_file' AND uploaded_at IS NOT NULL
+ORDER BY id
+FOR NO KEY UPDATE
+`
+
+type OwnFilesByObjectParams struct {
+	Keys    []string
+	OwnerID uuid.UUID
+}
+
+type OwnFilesByObjectRow struct {
+	ID        uuid.UUID
+	ObjectKey string
+}
+
+// The caller's rows for those objects, locked in id order (as the release
+// takes them).
+func (q *Queries) OwnFilesByObject(ctx context.Context, arg OwnFilesByObjectParams) ([]OwnFilesByObjectRow, error) {
+	rows, err := q.db.Query(ctx, ownFilesByObject, arg.Keys, arg.OwnerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []OwnFilesByObjectRow
+	for rows.Next() {
+		var i OwnFilesByObjectRow
+		if err := rows.Scan(&i.ID, &i.ObjectKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const sourceFileObjects = `-- name: SourceFileObjects :many
+
+SELECT id, object_key FROM files
+WHERE id = ANY($1::uuid[]) AND org_id IS NULL AND owner_id = $2 AND purpose = 'course_file' AND uploaded_at IS NOT NULL
+ORDER BY id
+`
+
+type SourceFileObjectsParams struct {
+	Ids     []uuid.UUID
+	OwnerID uuid.UUID
+}
+
+type SourceFileObjectsRow struct {
+	ID        uuid.UUID
+	ObjectKey string
+}
+
+// Files of a copy from a shared course (M10-T04b, migration 00111): the
+// caller gets their own files row for each source file, naming the same
+// object (docs/specs/files.md).
+// The source's files by id (its owner's, uploaded), with their objects.
+func (q *Queries) SourceFileObjects(ctx context.Context, arg SourceFileObjectsParams) ([]SourceFileObjectsRow, error) {
+	rows, err := q.db.Query(ctx, sourceFileObjects, arg.Ids, arg.OwnerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []SourceFileObjectsRow
+	for rows.Next() {
+		var i SourceFileObjectsRow
+		if err := rows.Scan(&i.ID, &i.ObjectKey); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const targetQuestionOrigins = `-- name: TargetQuestionOrigins :many
+SELECT DISTINCT coalesce(copied_from, id)::uuid AS origin FROM questions
+WHERE course_id = $1 AND owner_id = $2 AND coalesce(copied_from, id) = ANY($3::uuid[])
+`
+
+type TargetQuestionOriginsParams struct {
+	CourseID uuid.UUID
+	OwnerID  uuid.UUID
+	Origins  []uuid.UUID
+}
+
+// The origins among these that the target bank already holds (the origin
+// itself, or a copy of it), retired ones included.
+func (q *Queries) TargetQuestionOrigins(ctx context.Context, arg TargetQuestionOriginsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, targetQuestionOrigins, arg.CourseID, arg.OwnerID, arg.Origins)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var origin uuid.UUID
+		if err := rows.Scan(&origin); err != nil {
+			return nil, err
+		}
+		items = append(items, origin)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

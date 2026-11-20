@@ -6,6 +6,11 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/jadliaissam/kourassa/backend/internal/db"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/jobs"
 )
 
@@ -20,8 +25,13 @@ type DeleteObjectPayload struct {
 	Key string `json:"key"`
 }
 
-// DeleteObjectHandler removes the job's object from store.
-func DeleteObjectHandler(store Store) jobs.Handler {
+// DeleteObjectHandler removes the job's object from store, unless a files
+// row still names it (M10-T04b, migration 00111: a professor who copied from
+// a shared course holds their own row for the owner's object). The check runs
+// under the object's advisory lock, which a copy takes before it adds such a
+// row, and the delete happens before that lock is released: a copy waiting
+// on it then sees the source row gone.
+func DeleteObjectHandler(store Store, pool *pgxpool.Pool) jobs.Handler {
 	return func(ctx context.Context, j jobs.Job) error {
 		var p DeleteObjectPayload
 		if err := json.Unmarshal(j.Payload, &p); err != nil || p.Key == "" || strings.Contains(p.Key, "..") {
@@ -30,6 +40,16 @@ func DeleteObjectHandler(store Store) jobs.Handler {
 		if store == nil {
 			return errors.New("files: delete_object: no storage configured")
 		}
-		return store.Delete(ctx, p.Key)
+		return db.InTx(ctx, pool, db.Scope{}, func(tx pgx.Tx) error {
+			q := dbq.New(tx)
+			if err := q.LockFileObjects(ctx, []string{p.Key}); err != nil {
+				return err
+			}
+			used, err := q.FileObjectInUse(ctx, p.Key)
+			if err != nil || used {
+				return err
+			}
+			return store.Delete(ctx, p.Key)
+		})
 	}
 }

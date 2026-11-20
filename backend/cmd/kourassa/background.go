@@ -79,7 +79,7 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 	w := jobs.NewWorker(pool, jobs.Options{})
 	w.Register(mailer.KindSendEmail, mailer.Handler(m))
 	// A deleted file's object leaves the bucket (Round 102).
-	w.Register(files.KindDeleteObject, files.DeleteObjectHandler(store))
+	w.Register(files.KindDeleteObject, files.DeleteObjectHandler(store, pool))
 	// AI requests run on a worker of their own (M9-T02b): a slow provider
 	// (up to 60 s a call, twice) never holds the mail and file jobs. It runs
 	// only when AI is set up; otherwise requests stay queued until the

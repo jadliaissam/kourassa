@@ -241,6 +241,8 @@ func TestSharing(t *testing.T) {
 		{"DELETE", base + "/ai/drafts/" + uuid.NewString(), ""},
 		{"POST", base + "/files", `{"name":"x.pdf","size":10}`},
 		{"POST", base + "/sections/copy", fmt.Sprintf(`{"source_id":%q,"section_ids":[%q]}`, course, sec)},
+		// Copying into the shared course is the owner's (M10-T04b).
+		{"POST", base + "/questions/copy", fmt.Sprintf(`{"source_id":%q,"question_ids":[%q]}`, course, qn)},
 	}
 	refused := func(who string, c *http.Cookie, cases []struct{ method, path, body string }) {
 		t.Helper()
@@ -267,7 +269,8 @@ func TestSharing(t *testing.T) {
 		t.Errorf("a reader changed the course: %s -> %s", before, after)
 	}
 
-	// copy is read here (copying is M10-T04b).
+	// copy reads as read does (it copies into the collaborator's own
+	// courses: internal/files/course_copy_share_test.go, M10-T04b).
 	if rec := share(colleague.ID, "copy", w.ProfA); rec.Code != http.StatusOK {
 		t.Fatal(rec.Body)
 	}
