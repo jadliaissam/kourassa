@@ -10,9 +10,11 @@
 package studentmerge
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"strings"
 	"time"
@@ -20,6 +22,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/jadliaissam/kourassa/backend/internal/auth"
@@ -308,11 +311,57 @@ func (s *Service) handlePreview(w http.ResponseWriter, r *http.Request) error {
 	return httpx.JSON(w, http.StatusOK, out)
 }
 
+// mergeAttempts is the merge's first try and its retries on a deadlock.
+const mergeAttempts = 1 + 3
+
+// isDeadlock reports Postgres's deadlock abort (SQLSTATE 40P01).
+func isDeadlock(err error) bool {
+	var pe *pgconn.PgError
+	return errors.As(err, &pe) && pe.Code == "40P01"
+}
+
+// retryDeadlock runs fn, a whole transaction, and runs it again (up to
+// mergeAttempts in all, after sleep) when Postgres aborted it as a
+// deadlock's victim. The merge locks both accounts, then their
+// memberships; a transaction taking them the other way round (the absorbed
+// student's deletion request: the session, then the account; a professor's
+// decision on a request: the membership, then a notification needing the
+// account's key) can deadlock with it. Still deadlocked after the last
+// attempt: 409 merge_busy. Any other result is returned as is.
+func retryDeadlock(ctx context.Context, sleep func(ctx context.Context, attempt int) error, fn func() error) error {
+	for attempt := 1; ; attempt++ {
+		err := fn()
+		if !isDeadlock(err) {
+			return err
+		}
+		if attempt == mergeAttempts {
+			return httpx.Conflict("merge_busy", "the accounts are busy, try again")
+		}
+		if err := sleep(ctx, attempt); err != nil {
+			return err
+		}
+	}
+}
+
+// backoff waits a short, jittered time before the attempt-th retry.
+func (s *Service) backoff(ctx context.Context, attempt int) error {
+	d := time.Duration(attempt)*50*time.Millisecond + rand.N(50*time.Millisecond)
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
 // handleMerge answers POST /app/admin/orgs/{id}/student-merges {keep_id,
 // absorb_id}: after a re-authentication of this session within
 // auth.ReauthWindow (spent here, only when the merge happens), the absorbed
 // account's classes and records move to the kept account and the absorbed
-// account is deleted, in one transaction; membership.changed on the kept
+// account is deleted, in one transaction (retried on a deadlock, 409
+// merge_busy when it keeps failing); membership.changed on the kept
 // account's user: topic for each class that moved; audit student.merged.
 // 200 {kept_id, counts}.
 func (s *Service) handleMerge(w http.ResponseWriter, r *http.Request) error {
@@ -322,40 +371,44 @@ func (s *Service) handleMerge(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	var out Result
-	err = s.orgTx(r, true, func(q *dbq.Queries, tx pgx.Tx, a auth.Actor, org uuid.UUID) error {
-		ctx := r.Context()
-		// Any refusal below returns an error: the transaction rolls back and
-		// the re-authentication is not spent.
-		since := s.now().Add(-auth.ReauthWindow)
-		if _, err := q.SpendSessionReauth(ctx, dbq.SpendSessionReauthParams{ID: a.SessionID, Since: &since}); errors.Is(err, pgx.ErrNoRows) {
-			return httpx.Forbidden("reauth_required")
-		} else if err != nil {
-			return err
-		}
-		raw, err := q.MergeStudents(ctx, dbq.MergeStudentsParams{OrgID: org, KeepID: keep, AbsorbID: absorb, ActorID: a.AccountID})
-		if err != nil {
-			return err
-		}
-		p, err := decodePlan(raw)
-		if err != nil {
-			return err
-		}
-		switch {
-		case p.Error == "merge_conflict":
-			return &conflictError{conflicts: p.Conflicts}
-		case p.Error != "":
-			return refusal(p.Error)
-		}
-		// Decision 6: a signed-in kept account subscribes to the new classes
-		// at once (emitted last, in the merge's transaction).
-		for _, c := range p.Classes {
-			if _, err := realtime.Emit(ctx, tx, realtime.UserTopic(keep), realtime.MembershipChanged,
-				map[string]any{"class": c.ID, "status": c.Status}); err != nil {
+	// The whole transaction, re-authentication included (it rolls back with
+	// a failed attempt), is retried on a deadlock: see retryDeadlock.
+	err = retryDeadlock(r.Context(), s.backoff, func() error {
+		return s.orgTx(r, true, func(q *dbq.Queries, tx pgx.Tx, a auth.Actor, org uuid.UUID) error {
+			ctx := r.Context()
+			// Any refusal below returns an error: the transaction rolls back and
+			// the re-authentication is not spent.
+			since := s.now().Add(-auth.ReauthWindow)
+			if _, err := q.SpendSessionReauth(ctx, dbq.SpendSessionReauthParams{ID: a.SessionID, Since: &since}); errors.Is(err, pgx.ErrNoRows) {
+				return httpx.Forbidden("reauth_required")
+			} else if err != nil {
 				return err
 			}
-		}
-		out = Result{KeptID: keep, Counts: p.Counts}
-		return nil
+			raw, err := q.MergeStudents(ctx, dbq.MergeStudentsParams{OrgID: org, KeepID: keep, AbsorbID: absorb, ActorID: a.AccountID})
+			if err != nil {
+				return err
+			}
+			p, err := decodePlan(raw)
+			if err != nil {
+				return err
+			}
+			switch {
+			case p.Error == "merge_conflict":
+				return &conflictError{conflicts: p.Conflicts}
+			case p.Error != "":
+				return refusal(p.Error)
+			}
+			// Decision 6: a signed-in kept account subscribes to the new classes
+			// at once (emitted last, in the merge's transaction).
+			for _, c := range p.Classes {
+				if _, err := realtime.Emit(ctx, tx, realtime.UserTopic(keep), realtime.MembershipChanged,
+					map[string]any{"class": c.ID, "status": c.Status}); err != nil {
+					return err
+				}
+			}
+			out = Result{KeptID: keep, Counts: p.Counts}
+			return nil
+		})
 	})
 	var ce *conflictError
 	if errors.As(err, &ce) {

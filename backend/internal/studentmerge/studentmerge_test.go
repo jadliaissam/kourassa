@@ -214,6 +214,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		goesWithAccount   = "goes_with_account"  // deleted with the absorbed account (cascade or the purge's steps)
 		notStudent        = "not_student"        // a professor's or the admin's: untouched (NO ACTION rolls back)
 		history           = "history"            // the audit log: ids kept as they are
+		notAccount        = "not_account"        // an array of other ids (caught by the uuid[] rule)
 	)
 	want := map[string]string{
 		// The membership's records.
@@ -258,6 +259,30 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"rubrics.owner_id": notStudent, "sessions.impersonator_id": notStudent,
 		// History.
 		"audit_log.actor_id": history, "audit_log.target_id": history,
+		// uuid[] columns: none holds an account.
+		"ai_generations.item_ids": notAccount, "grade_publications.assessment_ids": notAccount, "roster_entries.group_ids": notAccount,
+	}
+	// A not_student FK whose deletion would not fail on the absorbed id (it
+	// cascades or sets null): allowed only for these, each for a reason.
+	// Every other not_student FK must be NO ACTION, so a student id found
+	// there rolls the merge back instead of silently losing a row.
+	notStudentOnDelete := map[string]string{
+		"ai_requests.owner_id":         "c", // a professor's AI usage: the professor's own rows, never a student's
+		"ai_generations.owner_id":      "c", // a professor's AI question generation
+		"ai_question_drafts.owner_id":  "c", // a professor's AI question drafts
+		"ai_suggestions.owner_id":      "c", // the professor who asked for a grading suggestion
+		"professor_ai_keys.owner_id":   "c", // a professor's own provider keys
+		"sessions.impersonator_id":     "c", // the admin impersonating: a platform admin, never a student
+		"password_resets.requested_by": "n", // the admin who sent a professor a reset link
+		"chat_reports.handled_by":      "n", // the class's professor who handled a report
+		"org_ai_keys.created_by":       "n", // the admin who set an org's key
+		"org_ai_budgets.updated_by":    "n", // the admin who set an org's AI budget
+	}
+	// Not account references, though named like one: excluded from the scan.
+	excluded := map[string]string{
+		"audit_log.impersonator_id":  "history: the admin of an impersonation, kept as is like actor_id",
+		"impersonations.admin_id":    "the platform admin who impersonated, never a student",
+		"sessions.parent_session_id": "a session id, not an account",
 	}
 	// Every column with a FK to accounts or class_members (the org and class
 	// parts of a composite key aside), the known account columns without
@@ -271,10 +296,13 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		UNION
 		SELECT c.table_name || '.' || c.column_name, '', ''
 		FROM information_schema.columns c JOIN information_schema.tables t USING (table_schema, table_name)
-		WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE' AND c.data_type = 'uuid'
-		  AND (c.column_name ~ '(account|student|member)' OR c.column_name LIKE '%\_by' OR c.column_name IN ('owner_id', 'sender_id', 'reporter_id', 'author_id')
-		       OR c.table_name || '.' || c.column_name IN ('answer_grades.graded_by', 'assignment_extensions.granted_by', 'assignment_feedback.updated_by',
-		         'audit_log.actor_id', 'audit_log.target_id', 'impersonations.account_id', 'lab_extensions.granted_by', 'lab_feedback.given_by'))`)
+		WHERE c.table_schema = 'public' AND t.table_type = 'BASE TABLE'
+		  AND ((c.data_type = 'ARRAY' AND c.udt_name = '_uuid')
+		    OR (c.data_type = 'uuid'
+		      AND (c.column_name ~ '(account|student|member|user|recipient|viewer|actor|creator|author|admin|owner)' OR c.column_name LIKE '%\_by'
+		           OR c.column_name IN ('sender_id', 'reporter_id')
+		           OR c.table_name || '.' || c.column_name IN ('answer_grades.graded_by', 'assignment_extensions.granted_by', 'assignment_feedback.updated_by',
+		             'audit_log.actor_id', 'audit_log.target_id', 'impersonations.account_id', 'lab_extensions.granted_by', 'lab_feedback.given_by'))))`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -284,6 +312,9 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		var col, target, del string
 		if err := rows.Scan(&col, &target, &del); err != nil {
 			t.Fatal(err)
+		}
+		if _, skip := excluded[col]; skip {
+			continue
 		}
 		if r, ok := found[col]; !ok || r.target == "" {
 			found[col] = ref{target, del}
@@ -323,6 +354,17 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 			if !strings.Contains(src, "UPDATE "+table+" SET "+column+" = p_keep") {
 				t.Errorf("%s is classified %s but app_merge_students does not re-point it", col, kind)
 			}
+		case notStudent:
+			if r.target == "" {
+				break
+			}
+			want := "a"
+			if d, ok := notStudentOnDelete[col]; ok {
+				want = d
+			}
+			if r.onDelete != want {
+				t.Errorf("%s is classified %s: its FK's ON DELETE is %q, want %q (NO ACTION, so a student id there rolls the merge back; or allow-list it with a reason)", col, kind, r.onDelete, want)
+			}
 		case goesWithAccount:
 			if r.target == "accounts" && r.onDelete != "c" {
 				t.Errorf("%s is classified %s but its FK does not cascade (%q)", col, kind, r.onDelete)
@@ -330,6 +372,11 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 			if r.target == "" && !strings.Contains(src, "DELETE FROM "+table+" WHERE "+column+" = p_absorb") {
 				t.Errorf("%s is classified %s but has no FK and app_merge_students does not delete it", col, kind)
 			}
+		}
+	}
+	for col := range notStudentOnDelete {
+		if want[col] != notStudent {
+			t.Errorf("%s is allow-listed for its ON DELETE but is not classified not_student", col)
 		}
 	}
 	for col := range want {
@@ -565,14 +612,23 @@ func TestMergeDropsRequests(t *testing.T) {
 	f.mark(t, x, absorbX)
 	keepY := f.member(t, y, keep, "active")
 	absorbY := f.member(t, y, absorb, "rejected")
+	// The rejected request's DM holds a message of the absorbed account: the
+	// drop takes it (the channel cascades), so neither the preview nor the
+	// merge counts it; its message in Solo's class channel moves.
+	f.exec(t, `INSERT INTO chat_channels (id, org_id, class_id, kind, member_id) VALUES (gen_random_uuid(), $1, $2, 'dm', $3)`, w.A.Org.ID, y, absorbY)
+	f.exec(t, `INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body)
+		SELECT app_uuid_v7(), $1, $2, ch.id, $3, 'dropped-dm', 'Hors classe' FROM chat_channels ch WHERE ch.member_id = $4`, w.A.Org.ID, y, absorb, absorbY)
 	keepZ := f.member(t, z, keep, "pending")
 	absorbZ := f.member(t, z, absorb, "pending")
 	absorbSolo := f.member(t, solo, absorb, "active")
+	f.exec(t, `INSERT INTO chat_channels (id, org_id, class_id, kind) VALUES (gen_random_uuid(), $1, $2, 'class')`, w.A.Org.ID, solo)
+	f.exec(t, `INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body)
+		SELECT app_uuid_v7(), $1, $2, ch.id, $3, 'solo-1', 'Bonjour' FROM chat_channels ch WHERE ch.class_id = $2 AND ch.kind = 'class'`, w.A.Org.ID, solo, absorb)
 	// The kept request's roster claim is released.
 	f.exec(t, `INSERT INTO roster_entries (id, org_id, class_id, name, email, claimed_by) VALUES (gen_random_uuid(), $1, $2, 'Keep', 'k@roster.test', $3)`, w.A.Org.ID, x, keepX)
 
 	code, e, p := f.preview(t, keep, absorb)
-	if code != http.StatusOK || len(p.Conflicts) != 0 || len(p.DroppedRequests) != 3 || len(p.Classes) != 2 || p.Counts.Memberships != 2 || p.Counts.Participation != 1 {
+	if code != http.StatusOK || len(p.Conflicts) != 0 || len(p.DroppedRequests) != 3 || len(p.Classes) != 2 || p.Counts.Memberships != 2 || p.Counts.Participation != 1 || p.Counts.ChatMessages != 1 {
 		t.Fatalf("preview: %d %s %+v", code, e, p)
 	}
 	sides := map[string]string{}
@@ -598,6 +654,11 @@ func TestMergeDropsRequests(t *testing.T) {
 	}
 	if f.reauthenticated(t) {
 		t.Error("the re-authentication was not spent")
+	}
+	var moved, dropped int
+	if err := f.owner.QueryRow(ctx, `SELECT (SELECT count(*) FROM chat_messages WHERE sender_id = $1),
+		  (SELECT (meta->>'dropped')::int FROM audit_log WHERE action = 'student.merged' AND target_id = $1)`, keep).Scan(&moved, &dropped); err != nil || moved != 1 || dropped != 3 {
+		t.Errorf("messages moved %d (counted %d), audit dropped %d, %v", moved, res.Counts.ChatMessages, dropped, err)
 	}
 	rows, err := f.owner.Query(ctx, `SELECT id, account_id, status FROM class_members WHERE class_id = ANY ($1) ORDER BY id`, []uuid.UUID{x, y, z, solo})
 	if err != nil {
@@ -645,6 +706,58 @@ func TestMergeDropsRequests(t *testing.T) {
 	f.reauth(t)
 	if rec := f.merge(keep, absorb); rec.Code != http.StatusNotFound {
 		t.Errorf("again: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// TestMergeDeadlockRetried: a professor's decision on the absorbed
+// account's request (its membership row, then a notification needing the
+// account's key) taken against the merge's lock order deadlocks with it;
+// the merge, made the victim (the other side waits longer before checking),
+// is retried and succeeds after the decision commits, with the decision's
+// notification moved.
+func TestMergeDeadlockRetried(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	ctx := context.Background()
+	keep, absorb := f.student(t, "Keep", "active"), f.student(t, "Absorb", "active")
+	class := f.class(t, "Decided")
+	member := f.member(t, class, absorb, "pending")
+	decision, err := f.owner.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = decision.Rollback(ctx) }()
+	if _, err := decision.Exec(ctx, `SET LOCAL deadlock_timeout = '10s'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := decision.Exec(ctx, `UPDATE class_members SET status = 'active', updated_at = now() WHERE id = $1`, member); err != nil {
+		t.Fatal(err)
+	}
+	f.reauth(t)
+	done := make(chan *httptest.ResponseRecorder, 1)
+	go func() { done <- f.merge(keep, absorb) }()
+	time.Sleep(300 * time.Millisecond) // the merge holds both accounts and waits on the membership
+	if _, err := decision.Exec(ctx, `INSERT INTO notifications (id, account_id, org_id, class_id, kind, payload) VALUES (app_uuid_v7(), $1, $2, $3, 'join.approved', '{}')`,
+		absorb, w.A.Org.ID, class); err != nil {
+		t.Fatalf("the decision was the deadlock's victim: %v", err)
+	}
+	if err := decision.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	rec := <-done
+	var res studentmerge.Result
+	_ = json.Unmarshal(rec.Body.Bytes(), &res)
+	if rec.Code != http.StatusOK || res.Counts.Memberships != 1 || res.Counts.Notifications != 1 {
+		t.Fatalf("the merge after a deadlock: %d %s", rec.Code, rec.Body)
+	}
+	var status string
+	var bells int
+	if err := f.owner.QueryRow(ctx, `SELECT (SELECT status FROM class_members WHERE id = $1 AND account_id = $2), (SELECT count(*) FROM notifications WHERE account_id = $2)`,
+		member, keep).Scan(&status, &bells); err != nil || status != "active" || bells != 1 {
+		t.Errorf("after: %q %d %v", status, bells, err)
+	}
+	if f.reauthenticated(t) {
+		t.Error("the re-authentication was not spent")
 	}
 }
 

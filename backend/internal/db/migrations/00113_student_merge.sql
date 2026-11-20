@@ -15,7 +15,7 @@
 -- (invoker functions, no grant: they run inside the definers only):
 --   app_member_holds_record(member, org) -> boolean: the purge's definition
 --     of a request "holding a record" (00102).
---   app_student_merge_counts(org, absorb, members[]) -> jsonb
+--   app_student_merge_counts(org, absorb, members[], dropped[]) -> jsonb
 --   app_student_merge_plan(org, keep, absorb) -> jsonb: the checks, the
 --     classes that move, the requests dropped, the conflicts, the counts.
 --
@@ -44,9 +44,11 @@ REVOKE ALL ON FUNCTION app_member_holds_record(uuid, uuid) FROM PUBLIC;
 
 -- What moves, per kind of the preview: the records of the memberships that
 -- move, and the absorbed account's own messages, notifications and files
--- (its photo aside: released, not kept).
+-- (its photo aside: released, not kept). The counts are those after
+-- decision 2's drops: a dropped request's DM channel goes with its
+-- messages, so those are not counted (p_dropped: the dropped members).
 -- +goose StatementBegin
-CREATE FUNCTION app_student_merge_counts(p_org uuid, p_absorb uuid, p_members uuid[])
+CREATE FUNCTION app_student_merge_counts(p_org uuid, p_absorb uuid, p_members uuid[], p_dropped uuid[])
 RETURNS jsonb
 LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
   SELECT jsonb_build_object(
@@ -59,13 +61,14 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, public, pg_temp AS $$
             + (SELECT count(*) FROM grade_overrides x WHERE x.org_id = p_org AND x.member_id = ANY (p_members)),
     'submissions', (SELECT count(*) FROM assignment_submissions x WHERE x.org_id = p_org AND x.member_id = ANY (p_members)),
     'lab_answers', (SELECT count(*) FROM lab_submissions x WHERE x.org_id = p_org AND x.member_id = ANY (p_members)),
-    'chat_messages', (SELECT count(*) FROM chat_messages x WHERE x.sender_id = p_absorb),
+    'chat_messages', (SELECT count(*) FROM chat_messages x WHERE x.sender_id = p_absorb
+                       AND NOT EXISTS (SELECT 1 FROM chat_channels ch WHERE ch.id = x.channel_id AND ch.kind = 'dm' AND ch.member_id = ANY (p_dropped))),
     'notifications', (SELECT count(*) FROM notifications x WHERE x.account_id = p_absorb),
     'files', (SELECT count(*) FROM files f WHERE f.owner_id = p_absorb
                AND f.id IS DISTINCT FROM (SELECT a.photo_file_id FROM accounts a WHERE a.id = p_absorb)))
 $$;
 -- +goose StatementEnd
-REVOKE ALL ON FUNCTION app_student_merge_counts(uuid, uuid, uuid[]) FROM PUBLIC;
+REVOKE ALL ON FUNCTION app_student_merge_counts(uuid, uuid, uuid[], uuid[]) FROM PUBLIC;
 
 -- The plan: {error} when decision 1 refuses, otherwise {classes, counts,
 -- dropped_requests, conflicts}. A class where both accounts hold a row is
@@ -131,7 +134,8 @@ BEGIN
     AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements(v_dropped) d WHERE (d->>'member_id')::uuid = m.id);
 
   RETURN jsonb_build_object('classes', v_classes, 'dropped_requests', v_dropped, 'conflicts', v_conflicts,
-                            'counts', app_student_merge_counts(p_org, p_absorb, v_moving));
+                            'counts', app_student_merge_counts(p_org, p_absorb, v_moving,
+                              ARRAY(SELECT (d->>'member_id')::uuid FROM jsonb_array_elements(v_dropped) d)));
 END
 $$;
 -- +goose StatementEnd
@@ -158,7 +162,6 @@ LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp 
 DECLARE
   v_plan   jsonb;
   v_drop   uuid[];
-  v_moving uuid[];
   v_counts jsonb;
   v_photo  uuid;
   v_n      bigint;
@@ -166,10 +169,16 @@ BEGIN
   IF p_keep = p_absorb THEN
     RETURN jsonb_build_object('error', 'same_account');
   END IF;
-  -- Both accounts, in id order (two merges at once never deadlock): a join
-  -- (its membership's foreign key), a deletion request or a login waits,
-  -- then sees the merge. Then their memberships: a professor's decision on
-  -- a request, or a record written for one, waits too, so the plan holds.
+  -- Both accounts, in id order (two merges at once never deadlock), then
+  -- their memberships, so the plan holds. A join (its membership's foreign
+  -- key) or a record written for a membership waits, then sees the merge.
+  -- A transaction that takes these rows in the other order can deadlock
+  -- with the merge instead: the absorbed student's deletion request (its
+  -- session row, then the account; the account's deletion here cascades to
+  -- that session), or a professor's decision on a request (the membership,
+  -- then a notification needing the account's key). Postgres aborts one
+  -- side (40P01); the Go handler retries the merge's whole transaction a
+  -- few times, then answers 409 merge_busy.
   PERFORM 1 FROM accounts a
   WHERE a.id IN (p_keep, p_absorb) AND a.org_id = p_org AND a.kind = 'student'
   ORDER BY a.id FOR UPDATE;
@@ -198,14 +207,16 @@ BEGIN
     RAISE EXCEPTION 'student merge: % of % requests dropped', v_n, cardinality(v_drop);
   END IF;
 
-  -- The counts of what moves, now that the requests are gone.
-  SELECT coalesce(array_agg(m.id), '{}') INTO v_moving FROM class_members m
-  WHERE m.org_id = p_org AND m.account_id = p_absorb;
-  v_counts := app_student_merge_counts(p_org, p_absorb, v_moving);
+  -- The counts are the plan's (the preview's): taken as after the drops.
+  v_counts := v_plan->'counts';
 
   -- The one update every class record follows.
   UPDATE class_members SET account_id = p_keep, updated_at = now()
   WHERE org_id = p_org AND account_id = p_absorb;
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  IF v_n <> (v_counts->>'memberships')::bigint THEN
+    RAISE EXCEPTION 'student merge: % memberships moved, % planned', v_n, v_counts->>'memberships';
+  END IF;
 
   -- Decision 3, the account's own rows. The photo is released (the sweep
   -- removes it after its grace, as a replaced photo); then every file of
@@ -259,7 +270,7 @@ BEGIN
   -- Decision 7: ids and numbers only.
   INSERT INTO audit_log (id, org_id, actor_id, action, target_type, target_id, meta)
   VALUES (gen_random_uuid(), p_org, p_actor, 'student.merged', 'account', p_keep,
-          jsonb_build_object('absorbed', p_absorb, 'counts', v_counts));
+          jsonb_build_object('absorbed', p_absorb, 'counts', v_counts, 'dropped', cardinality(v_drop)));
 
   RETURN jsonb_build_object('counts', v_counts,
     'classes', (SELECT coalesce(jsonb_agg(jsonb_build_object('id', c->'id', 'status', c->'status')), '[]')
@@ -326,5 +337,5 @@ DROP POLICY merge_students ON accounts;
 DROP FUNCTION app_merge_students(uuid, uuid, uuid, uuid);
 DROP FUNCTION app_student_merge_preview(uuid, uuid, uuid);
 DROP FUNCTION app_student_merge_plan(uuid, uuid, uuid);
-DROP FUNCTION app_student_merge_counts(uuid, uuid, uuid[]);
+DROP FUNCTION app_student_merge_counts(uuid, uuid, uuid[], uuid[]);
 DROP FUNCTION app_member_holds_record(uuid, uuid);
