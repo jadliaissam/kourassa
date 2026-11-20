@@ -36,7 +36,7 @@ export const TAKE_ERRORS: Partial<Record<string, MessageKey>> = {
   not_found: 'take.error.notFound',
 }
 
-export type QuestionKind = 'single' | 'multiple' | 'true_false' | 'numeric' | 'short_text' | 'word_bag' | 'matching' | 'ordering' | 'essay' | 'code'
+export type QuestionKind = 'single' | 'multiple' | 'true_false' | 'numeric' | 'short_text' | 'word_bag' | 'matching' | 'ordering' | 'cloze' | 'essay' | 'code'
 
 export interface AttemptQuestion {
   question_id: string
@@ -52,6 +52,8 @@ export interface AttemptQuestion {
   responses?: { id: string; text: string }[]
   /** ordering: the items, shuffled, never in the right order. */
   items?: { id: string; text: string }[]
+  /** cloze (M10-T03a): one entry per blank, in the order of the prompt's {{1}} … {{n}} markers; a list's options carry this attempt's ids. */
+  cloze?: { kind: 'text' | 'list'; options?: { id: string; text: string }[] }[]
   /** essay (M5-T01b): its word limit (left out: none). */
   max_words?: number
   /** code: its language, for the highlighted preview (never run). */
@@ -94,7 +96,8 @@ export interface Attempt {
  * An answer as the screen holds it: a choice id (single, true/false as
  * 'true' | 'false'), choice ids (multiple), text (numeric, short text), or
  * the word id in each blank (word bag), the response id of each premise id
- * (matching), or every item id in the student's order (ordering).
+ * (matching), every item id in the student's order (ordering), or the text
+ * typed or the option id in each blank (cloze).
  */
 export type Answer = string | string[] | Record<string, string>
 
@@ -157,8 +160,8 @@ export function validOrder(items: { id: string }[], value: string[] | undefined)
   return value.every((v) => ids.has(v)) && new Set(value).size === value.length ? value : null
 }
 
-/** Whether a question is answered: a word bag only once every blank is filled. */
-export function answered(a: Answer | undefined, q: Pick<AttemptQuestion, 'kind' | 'blanks' | 'premises' | 'items'>): boolean {
+/** Whether a question is answered: a word bag or a cloze only once every blank is filled. */
+export function answered(a: Answer | undefined, q: Pick<AttemptQuestion, 'kind' | 'blanks' | 'premises' | 'items' | 'cloze'>): boolean {
   if (a === undefined || a === null) return false
   if (q.kind === 'matching') {
     if (typeof a !== 'object' || Array.isArray(a)) return false
@@ -166,6 +169,7 @@ export function answered(a: Answer | undefined, q: Pick<AttemptQuestion, 'kind' 
   }
   if (q.kind === 'ordering') return Array.isArray(a) && validOrder(q.items ?? [], a) !== null
   if (typeof a === 'object' && !Array.isArray(a)) return false
+  if (q.kind === 'cloze') return Array.isArray(a) && (q.cloze ?? []).length > 0 && (q.cloze ?? []).every((_b, i) => typeof a[i] === 'string' && a[i]!.trim() !== '')
   if (q.kind === 'word_bag') return Array.isArray(a) && a.length >= (q.blanks ?? 0) && a.slice(0, q.blanks ?? 0).every((v) => v !== '')
   if (Array.isArray(a)) return a.length > 0
   return a.trim() !== ''
@@ -220,6 +224,8 @@ export interface ReviewKey {
   pairs?: Record<string, string>
   /** ordering: the item ids in the right order. */
   order?: string[]
+  /** cloze: per blank, the accepted answers of a typed one or the right option's id of a list. */
+  cloze?: { accepted?: string[]; correct?: string }[]
 }
 
 /** One question of an attempt as its student reviews it (M5-T06). */

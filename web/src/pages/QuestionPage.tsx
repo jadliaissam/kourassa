@@ -58,8 +58,11 @@ import {
   type QuestionInput,
   type QuestionKind,
 } from '../workspace/questions-api'
+import { parseCloze } from '../workspace/cloze'
 import { setQuestionRubric } from '../workspace/rubrics-api'
 import { acceptDraft, DRAFT_ERRORS, draftsQuery, questionOfDraft, withoutAiTag, type AiDraft } from '../workspace/ai-drafts-api'
+import { ClozeFields } from './ClozeFields'
+import { clozeProblemText } from './cloze-problem'
 import { MatchingFields, OrderingFields } from './MatchingOrderingFields'
 import { RubricAttach } from './RubricAttach'
 
@@ -155,6 +158,9 @@ const draftOf = (q: Question): Draft => ({
   tags: q.tags.join(', '),
 })
 
+/** The route's error codes, for a cloze: its blanks and its typed answers are named apart from the word bag's. */
+const CLOZE_ERRORS = { ...QUESTION_ERRORS, invalid_blanks: 'questions.error.clozeBlanks', invalid_answer: 'questions.error.clozeAnswer' } as const
+
 /** What the server compares: the form's text fields trimmed as it trims them. */
 function inputOf(d: Draft, creating: boolean): QuestionInput {
   const input: QuestionInput = { prompt_md: d.prompt, points: Number(d.points.replace(',', '.')), tags: parseTags(d.tags) }
@@ -175,6 +181,9 @@ function inputOf(d: Draft, creating: boolean): QuestionInput {
   } else if (d.kind === 'ordering') {
     input.items = d.items.map((i) => ({ ...(i.id ? { id: i.id } : {}), text: partText(i.text) }))
     input.partial_credit = d.partial
+  } else if (d.kind === 'cloze') {
+    // The prompt as written carries the blanks; the server reads an absent partial_credit as false: the switch is always sent.
+    input.partial_credit = d.partial
   } else if (d.kind === 'short_text') {
     input.accepted = d.accepted.map((a) => a.text.trim().replace(/\s+/g, ' ')).filter(Boolean)
   } else if (d.kind === 'essay' || d.kind === 'code') {
@@ -188,7 +197,7 @@ function inputOf(d: Draft, creating: boolean): QuestionInput {
   return input
 }
 
-type Problem = 'prompt' | 'choices' | 'duplicate' | 'answer' | 'number' | 'tolerance' | 'accepted' | 'blanks' | 'distractors' | 'pairs' | 'duplicatePairs' | 'matchExtras' | 'items' | 'duplicateItems' | 'hiddenChars' | 'maxWords' | 'guidance' | 'points' | 'tags'
+type Problem = 'prompt' | 'choices' | 'duplicate' | 'answer' | 'number' | 'tolerance' | 'accepted' | 'blanks' | 'distractors' | 'pairs' | 'duplicatePairs' | 'matchExtras' | 'items' | 'duplicateItems' | 'hiddenChars' | 'cloze' | 'maxWords' | 'guidance' | 'points' | 'tags'
 
 /** The first thing the server would refuse, so the form can say it before the request. */
 function problemOf(d: Draft, tagsMax = TAGS_MAX): Problem | null {
@@ -211,6 +220,8 @@ function problemOf(d: Draft, tagsMax = TAGS_MAX): Problem | null {
   } else if (d.kind === 'ordering') {
     const bad = itemsProblem(d.items)
     if (bad) return bad
+  } else if (d.kind === 'cloze') {
+    if (parseCloze(d.prompt).problem) return 'cloze'
   } else if (d.kind === 'essay' || d.kind === 'code') {
     const w = d.maxWords.trim()
     if (d.kind === 'essay' && w !== '' && (!/^\d+$/.test(w) || Number(w) > MAX_WORDS)) return 'maxWords'
@@ -375,9 +386,9 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
     setDraft((d) => {
       // Single keeps one right choice only: the first ticked.
       const first = d.choices.find((c) => c.correct)?.key
-      // Matching and ordering start with partial credit on (the default of the form).
-      const was = d.kind === 'matching' || d.kind === 'ordering'
-      const partial = kind === 'matching' || kind === 'ordering' ? true : was ? false : d.partial
+      // Matching, ordering and cloze start with partial credit on (the default of the form).
+      const withPartial = (k: QuestionKind) => k === 'matching' || k === 'ordering' || k === 'cloze'
+      const partial = withPartial(kind) ? true : withPartial(d.kind) ? false : d.partial
       return { ...d, kind, partial, choices: kind === 'single' ? d.choices.map((c) => ({ ...c, correct: c.key === first })) : d.choices }
     })
   const markRight = (key: string, on: boolean) =>
@@ -408,9 +419,11 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
   }
   const error =
     tried && problem
-      ? t(fromAi && problem === 'tags' ? 'aiGen.error.tags' : `questions.error.${problem}`)
+      ? problem === 'cloze'
+        ? clozeProblemText(t, parseCloze(draft.prompt).problem)
+        : t(fromAi && problem === 'tags' ? 'aiGen.error.tags' : `questions.error.${problem}`)
       : save.isError
-        ? t(errorMessageKey(save.error, fromAi ? DRAFT_ERRORS : draft.kind === 'matching' ? { ...QUESTION_ERRORS, invalid_distractors: 'questions.error.matchExtras' } : QUESTION_ERRORS))
+        ? t(errorMessageKey(save.error, fromAi ? DRAFT_ERRORS : draft.kind === 'matching' ? { ...QUESTION_ERRORS, invalid_distractors: 'questions.error.matchExtras' } : draft.kind === 'cloze' ? CLOZE_ERRORS : QUESTION_ERRORS))
         : null
   return (
     <form ref={form} data-testid="question-form" noValidate onSubmit={submit} className="flex flex-col gap-5 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
@@ -430,7 +443,7 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
         <MarkdownEditor
           testId="question-prompt"
           label={t('questions.field.prompt')}
-          hint={draft.kind === 'word_bag' ? t('questions.field.wordBagHint') : undefined}
+          hint={draft.kind === 'word_bag' ? t('questions.field.wordBagHint') : draft.kind === 'cloze' ? t('questions.cloze.promptHint') : undefined}
           value={draft.prompt}
           maxLength={PROMPT_MAX}
           rows={7}
@@ -542,6 +555,8 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
           onPartial={(partial) => set({ partial })}
           newKey={() => `i${nextKey.current++}`}
         />
+      ) : draft.kind === 'cloze' ? (
+        <ClozeFields prompt={draft.prompt} partial={draft.partial} onPartial={(partial) => set({ partial })} />
       ) : draft.kind === 'word_bag' ? (
         <WordBagFields key={draft.kind} prompt={draft.prompt} distractors={draft.distractors} onDistractors={(distractors) => set({ distractors })} />
       ) : draft.kind === 'short_text' ? (

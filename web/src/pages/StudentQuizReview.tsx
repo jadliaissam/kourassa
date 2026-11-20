@@ -23,6 +23,7 @@ import { Badge } from '../ui/Badge'
 import { Icon } from '../ui/Icon'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
+import { blankRight } from '../workspace/cloze'
 import { keptNeighbours } from '../workspace/questions-api'
 import { Feedback } from './StudentGrades'
 
@@ -352,6 +353,45 @@ function Answer({ id, q, keyed }: { id: string; q: ReviewQuestion; keyed: boolea
             </p>
           )}
         </div>
+      )
+    }
+    case 'cloze': {
+      const options = new Map((q.cloze ?? []).flatMap((b) => (b.options ?? []).map((o) => [o.id, o.text] as const)))
+      const given = Array.isArray(a) ? a : []
+      if (empty && !key) return none
+      return (
+        <>
+          {empty && none}
+          <ol data-testid={`${id}-cloze`} className="flex flex-col gap-2 text-sm">
+            {(q.cloze ?? []).map((b, i) => {
+              const n = i + 1
+              const mine = given[i] ?? ''
+              const shown = b.kind === 'list' ? (options.get(mine) ?? '') : mine
+              const k = key?.cloze?.[i]
+              const right = k ? blankRight(b.kind, mine, k) : false
+              const expectedText = k ? (b.kind === 'list' ? (options.get(k.correct ?? '') ?? '') : (k.accepted ?? []).join(' / ')) : ''
+              return (
+                <li key={i} data-testid={`${id}-cloze-${n}`} data-kind={b.kind} className="flex flex-col gap-1 rounded-lg border border-border px-3 py-2">
+                  <span data-testid={`${id}-cloze-${n}-given`} className="flex flex-wrap items-center gap-2">
+                    <span data-testid={`${id}-cloze-${n}-label`}>{t('review.clozeBlank', { n })}</span>
+                    <bdi data-testid={`${id}-cloze-${n}-answer`} dir="auto" className="font-medium">
+                      {shown.trim() || '—'}
+                    </bdi>
+                    {k && <Mark testId={`${id}-cloze-${n}-mark`} kind={right ? 'correct' : 'wrong'} />}
+                  </span>
+                  {k && expectedText && (
+                    <span data-testid={`${id}-cloze-${n}-key`} className="flex flex-wrap items-center gap-2">
+                      <Mark testId={`${id}-cloze-${n}-key-mark`} kind="right" />
+                      <bdi data-testid={`${id}-cloze-${n}-key-text`} dir="auto">
+                        {expectedText}
+                      </bdi>
+                    </span>
+                  )}
+                </li>
+              )
+            })}
+          </ol>
+        </>
       )
     }
     case 'essay':

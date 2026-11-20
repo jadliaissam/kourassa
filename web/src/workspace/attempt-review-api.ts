@@ -47,8 +47,8 @@ export interface ReviewQuestion {
   kind: QuestionKind
   prompt_md: string
   points: number
-  data: { choices?: { id: string; text: string }[]; partial_credit?: boolean; blanks?: number; words?: { id: string; text: string }[]; max_words?: number; language?: string; premises?: { id: string; text: string }[]; responses?: { id: string; text: string }[]; items?: { id: string; text: string }[] }
-  key: { pairs?: Record<string, string>; order?: string[]; correct?: string[]; value?: boolean; number?: number; tolerance?: number; accepted?: string[]; blanks?: string[]; guidance?: string }
+  data: { choices?: { id: string; text: string }[]; partial_credit?: boolean; blanks?: number; words?: { id: string; text: string }[]; max_words?: number; language?: string; premises?: { id: string; text: string }[]; responses?: { id: string; text: string }[]; items?: { id: string; text: string }[]; cloze?: { kind: 'text' | 'list'; options?: { id: string; text: string }[] }[] }
+  key: { cloze?: { accepted?: string[]; correct?: string }[]; pairs?: Record<string, string>; order?: string[]; correct?: string[]; value?: boolean; number?: number; tolerance?: number; accepted?: string[]; blanks?: string[]; guidance?: string }
   answer: string | string[] | Record<string, string> | null
   earned: number | null
   grade: AnswerGrade | null

@@ -267,3 +267,34 @@ test('results: the score on 20 once released, a note otherwise; refreshed when a
   act(() => r.sockets.last.receive({ type: 'attempt.scored', topic: 'user:s1', seq: 4, id: 'e4', data: {} }))
   await waitFor(() => expect(calls('GET /app/me/classes/k1/quiz-results').length).toBeGreaterThan(then))
 })
+
+test('a cloze question (M10-T03b): typed and picked blanks in the text, one string per blank saved, answered once every blank is', async () => {
+  const base = attemptOf('free')
+  const attempt: Attempt = {
+    ...base,
+    questions: [
+      {
+        question_id: 'q1', position: 0, kind: 'cloze', prompt_md: 'La capitale est {{1}} (ville : {{2}}).', points: 2,
+        cloze: [{ kind: 'text' }, { kind: 'list', options: [{ id: 'o1', text: 'Fès' }, { id: 'o2', text: 'Rabat' }] }],
+      },
+    ],
+  }
+  backend(attempt)
+  const { container } = renderApp('/home/attempts/a1')
+  const input = (await screen.findByTestId('answer-cloze-1')) as HTMLInputElement
+  expect(screen.getByTestId('attempt-question')).toHaveAttribute('data-kind', 'cloze')
+  expect(screen.getByTestId('attempt-map-1')).toHaveAttribute('aria-label', 'Question 1, sans réponse')
+  fireEvent.change(input, { target: { value: 'Rabat' } })
+  // One blank of two: not answered yet; the saved answer is the array, an empty string for the blank left.
+  expect(screen.getByTestId('attempt-map-1')).toHaveAttribute('aria-label', 'Question 1, sans réponse')
+  expect(JSON.parse(sessionStorage.getItem('kourassa.attempt.a1')!)).toMatchObject({ q1: { answer: ['Rabat', ''], saved: false } })
+  fireEvent.change(screen.getByTestId('answer-cloze-2'), { target: { value: 'o2' } })
+  expect(screen.getByTestId('attempt-map-1')).toHaveAttribute('aria-label', 'Question 1, répondue')
+  expect(JSON.parse(sessionStorage.getItem('kourassa.attempt.a1')!)).toMatchObject({ q1: { answer: ['Rabat', 'o2'] } })
+  // Every blank emptied: unanswered, saved as null.
+  fireEvent.change(input, { target: { value: '' } })
+  fireEvent.change(screen.getByTestId('answer-cloze-2'), { target: { value: '' } })
+  expect(JSON.parse(sessionStorage.getItem('kourassa.attempt.a1')!)).toMatchObject({ q1: { answer: null } })
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})

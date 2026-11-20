@@ -43,6 +43,7 @@ const Markdown = lazy(() => import('../markdown/Markdown'))
 const WordBagAnswer = lazy(() => import('../quiz/WordBagAnswer'))
 const MatchingAnswer = lazy(() => import('../quiz/MatchingAnswer'))
 const OrderingAnswer = lazy(() => import('../quiz/OrderingAnswer'))
+const ClozeAnswer = lazy(() => import('../quiz/ClozeAnswer'))
 
 export function QuizAttemptPage() {
   const { t } = useI18n()
@@ -380,6 +381,13 @@ function QuestionAnswer({
           onChange={onChange}
           disabled={disabled}
         />
+      </Suspense>
+    )
+  }
+  if (question.kind === 'cloze') {
+    return (
+      <Suspense fallback={<SkeletonText testId={`${id}-loading`} lines={3} />}>
+        <ClozeAnswer testId="answer-cloze" prompt={question.prompt_md} blanks={question.cloze ?? []} value={Array.isArray(value) ? value : []} onChange={onChange} disabled={disabled} />
       </Suspense>
     )
   }

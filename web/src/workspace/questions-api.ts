@@ -5,8 +5,8 @@ import { api } from '../api/client'
 import type { MessageKey } from '../i18n/messages'
 import type { AttachedRubric } from './rubrics-api'
 
-export type QuestionKind = 'single' | 'multiple' | 'true_false' | 'numeric' | 'short_text' | 'word_bag' | 'matching' | 'ordering' | 'essay' | 'code'
-export const QUESTION_KINDS: QuestionKind[] = ['single', 'multiple', 'true_false', 'numeric', 'short_text', 'word_bag', 'matching', 'ordering', 'essay', 'code']
+export type QuestionKind = 'single' | 'multiple' | 'true_false' | 'numeric' | 'short_text' | 'word_bag' | 'matching' | 'ordering' | 'cloze' | 'essay' | 'code'
+export const QUESTION_KINDS: QuestionKind[] = ['single', 'multiple', 'true_false', 'numeric', 'short_text', 'word_bag', 'matching', 'ordering', 'cloze', 'essay', 'code']
 
 /** Essay and code (M5-T01a): answered in the editor, graded by the professor (code never run). */
 export const isManualKind = (k: QuestionKind) => k === 'essay' || k === 'code'
@@ -35,12 +35,14 @@ export interface Question {
   prompt_md: string
   /** single and multiple. */
   choices: QuestionChoice[]
-  /** multiple, matching, ordering. */
+  /** multiple, matching, ordering, cloze. */
   partial_credit: boolean
   /** matching (M10-T02a): the pairs in the premises' order, each with its stable id (the premise's). */
   pairs: { id: string; premise: string; response: string }[]
   /** ordering: the items in the right order. */
   items: { id: string; text: string }[]
+  /** cloze (M10-T03a): the blanks as the form's summary reads them; prompt_md is the prompt as written ({{Rabat|~Fès}}). */
+  blanks?: { kind: 'text' | 'list'; accepted?: string[]; options?: { text: string; correct: boolean }[] }[]
   /** true_false: the right answer. */
   value: boolean | null
   /** numeric (M3-T02): an answer within tolerance of number is right (0: exactly). */
@@ -262,7 +264,8 @@ export function parseTags(text: string): string[] {
 /** The first lines of a prompt as one line of text: Markdown marks and images taken out. */
 export function excerptText(md: string): string {
   return md
-    .replace(/\[\[\d{1,2}\]\]/g, '…')
+    .replace(/\[\[\d{1,2}\]\]|\{\{\d{1,2}\}\}/g, '…')
+    .replace(/\{\{\d{0,2}\}?$/, '…')
     .replace(/!\[[^\]]*\]\([^)]*\)(?:\{width=\d{1,5} height=\d{1,5}\})?/g, ' ')
     .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
     .replace(/```\w*/g, ' ')
