@@ -314,8 +314,8 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 Reference: Design canvas https://claude.ai/artifact/ACzJ3BvbpJFcnBMkNqzC6U, snapshot in `docs/ui-redesign/mockups/` (70 artboards), spec `docs/ui-redesign/design-spec.md`, gaps `docs/ui-redesign/screen-map.md`. Owner 2026-11-20 (final): starts **right after M11** (M12 and M13 after the redesign; supersedes the earlier "after M13"); a feature with no artboard gets a design in the new system (screens without artboards: M10 sharing, M11 points, badges, leaderboard, risk); the canvas was re-fetched the same day and is identical to the snapshot; the rail holds Classes, Calendrier, Cours, Grilles (D3, D16).
 | ID | Task | Status |
 |---|---|---|
-| UX0-T01 | Tokens and fonts (Inter, Space Grotesk, JetBrains Mono; palette; dark derived) | doing |
-| UX0-T02 | Visual comparison harness (`render.mjs`, `make ux-compare`) | todo |
+| UX0-T01 | Tokens and fonts (Inter, Space Grotesk, JetBrains Mono; palette; dark derived) | done 2026-11-20 (local; implementer Opus, reviewer Opus: nothing blocking; should-fix applied: no glow on button hover, 22 px dialog radius and `title-dialog`, small-radius tokens, popover shadows, extra aliases (warning banner, cyan, draft, danger-faint), Poppins references, favicon). Web 1395 tests, lint, typecheck, build, budget (CSS 17.4 KB gzip, Latin fonts 111.6 KB under a new 128 KB budget); e2e smoke `courses`, `quiz-take`, `header` green (owner rule: no full suite before the milestone). Decisions: artboard wins over the spec (title line height 1.45, `heading-lg`, two overline styles, `accent` vs `brand`); body text now 14 px; old token names kept until screens are restyled. Risks: derived dark theme not seen by the owner; U+202F missing in the fonts; existing screens change slightly (radii, shadows, 14 px base) |
+| UX0-T02 | Visual comparison harness (`render.mjs`, `make ux-compare`) | doing |
 | UX0-T03 | Demo seed matching the mockups (`make seed-ux`) | todo |
 | UX0-T04 | Kit primitives restyled (+ icons) | todo |
 | UX0-T05 | Kit additions (Switch, SegmentedControl, FilterChip, StatCard, ProgressBar, ListRow, SelectionBar…) | todo |
