@@ -128,6 +128,7 @@ Known limit: two seats for the same hamza are two spellings (`مسؤول` and `�
 | `GET /app/courses/{id}/questions/{qid}` | `{question}` with `choices: [{id, text, correct}]`, `partial_credit`, `value`, `number`, `tolerance`, `accepted`, `distractors`, `pairs`, `items`, `blanks`. A word bag's `excerpt` in the list shows `[[n]]` markers (the web shows `…`). |
 | `PUT /app/courses/{id}/questions/{qid}` (same body, `choices[].id` for kept choices) | `200 {question}`; the kind stays (`400 invalid_kind`). |
 | `DELETE /app/courses/{id}/questions/{qid}` | `204`. |
+| `POST /app/courses/{id}/questions/copy` `{source_id, question_ids}` | `200 {questions, copied, skipped}`: copies of the picked questions of another of the professor's courses, or of a course shared with them at `copy`/`edit`, into this one (the owner's). Origin by `copied_from`, retired and already-held origins skipped (M10-T04b; `docs/specs/courses.md`, "Copying from a shared course"). |
 
 Errors: `400 invalid_kind`, `invalid_prompt`, `invalid_choices`, `duplicate_choices`, `invalid_answer`, `invalid_tolerance`, `invalid_blanks` (word bag and cloze), `invalid_distractors`, `invalid_pairs`, `duplicate_pairs`, `invalid_items`, `duplicate_items`, `invalid_max_words`, `invalid_language`, `invalid_guidance`, `invalid_points`, `invalid_tags`, `bad_cursor`, `bad_limit`; `409 too_many`; another owner's course or question `404`. The admin and students get `403`; an impersonation reads and is refused writes.
 

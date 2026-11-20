@@ -38,6 +38,8 @@ const (
 func (s *Service) questionRoutes(reg *authz.Registry) {
 	reg.Handle("GET /app/courses/{id}/questions", authz.Professor, s.course(needRead, authz.Read, s.listQuestions))
 	reg.Handle("POST /app/courses/{id}/questions", authz.Professor, s.course(needEdit, authz.Create, s.createQuestion))
+	// Copies from another course's bank into this one, the owner's (M10-T04b).
+	reg.Handle("POST /app/courses/{id}/questions/copy", authz.Professor, s.course(needOwner, authz.Create, s.copyQuestions))
 	reg.Handle("GET /app/courses/{id}/questions/{qid}", authz.Professor, s.course(needRead, authz.Read, s.getQuestion))
 	reg.Handle("PUT /app/courses/{id}/questions/{qid}", authz.Professor, s.course(needEdit, authz.Update, s.updateQuestion))
 	reg.Handle("DELETE /app/courses/{id}/questions/{qid}", authz.Professor, s.course(needEdit, authz.Delete, s.deleteQuestion))

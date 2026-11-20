@@ -93,6 +93,8 @@ export const ITEM_ERRORS: Partial<Record<string, MessageKey>> = {
   too_many: 'items.error.tooMany',
   invalid_order: 'items.error.order',
   not_found: 'items.error.gone',
+  used_by_classes: 'items.error.usedByClasses',
+  forbidden: 'items.error.forbidden',
   invalid_file: 'items.error.file',
   invalid_video: 'items.error.video',
   file_too_large: 'items.error.fileTooLarge',

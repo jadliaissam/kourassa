@@ -77,14 +77,14 @@ func count(t *testing.T, owner *pgxpool.Pool, sql string, args ...any) int {
 	return n
 }
 
-// TestSharing (M10-T04a acceptance): the owner finds a colleague of a shared
-// org by email (nobody outside those orgs), shares the course read, copy or
+// TestSharing (M10-T04a acceptance): the owner finds a professor by email
+// (any org since migration 00112; never a student), shares the course read, copy or
 // edit, changes the role and unshares it (audited); a read or copy
 // collaborator reads the course, its outline, items and bank and writes
 // nothing (403); an editor changes the content and the bank but not the
 // course's settings nor who it is shared with; anyone else gets 404, a
-// student 403; unsharing, a membership disabled or an org archived ends the
-// access at once.
+// student 403; unsharing ends the access at once, and a membership disabled or
+// an org archived does not.
 func TestSharing(t *testing.T) {
 	f := newShareFixture(t)
 	w := f.world
@@ -108,7 +108,7 @@ func TestSharing(t *testing.T) {
 	otherItem := decode[itemResp](t, f.do("POST", otherBase+"/sections/"+otherSec+"/items", `{"kind":"page","title":"P","body_md":"PRIVATE-PAGE"}`, w.ProfA)).Item.ID.String()
 	otherQ := decode[questionResp](t, f.do("POST", otherBase+"/questions", `{"kind":"true_false","prompt_md":"PRIVATE-Q","value":true}`, w.ProfA)).Question.ID.String()
 
-	// The look-up: a colleague of org A only, the address in any case.
+	// The look-up: a professor, the address in any case.
 	lookup := func(email string, c *http.Cookie) (int, *courses.Colleague) {
 		rec := f.do("POST", base+"/collaborators/lookup", fmt.Sprintf(`{"email":%q}`, email), c)
 		if rec.Code != http.StatusOK {
@@ -120,29 +120,31 @@ func TestSharing(t *testing.T) {
 		t.Errorf("the colleague: %d %+v", code, p)
 	}
 	for name, email := range map[string]string{
-		"a professor of org B only": w.B.Professor.Email,
-		"an unknown address":        "personne@nulle-part.test",
-		"the owner":                 w.A.Professor.Email,
-		"a student of org A":        w.StudentA.Email,
+		"an unknown address": "personne@nulle-part.test",
+		"the owner":          w.A.Professor.Email,
+		"a student of org A": w.StudentA.Email,
 	} {
 		rec := f.do("POST", base+"/collaborators/lookup", fmt.Sprintf(`{"email":%q}`, email), w.ProfA)
 		if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"professor":null}` {
 			t.Errorf("%s: %d %s", name, rec.Code, rec.Body)
 		}
 	}
+	// Another org's professor is found too (owner, 2026-11-20).
+	if code, p := lookup(w.B.Professor.Email, w.ProfA); code != http.StatusOK || p == nil || p.ID != w.B.Professor.ID {
+		t.Errorf("a professor of org B: %d %+v", code, p)
+	}
 	if rec := f.do("POST", base+"/collaborators/lookup", `{"email":"x"}`, w.ProfA); rec.Code != http.StatusBadRequest || errCode(rec) != "invalid_email" {
 		t.Errorf("a bad address: %d %s", rec.Code, rec.Body)
 	}
 
-	// Sharing with anyone but a colleague is 404, as an unknown id.
+	// Sharing with anyone but a professor is 404, as an unknown id.
 	share := func(pid uuid.UUID, role string, c *http.Cookie) *httptest.ResponseRecorder {
 		return f.do("PUT", base+"/collaborators/"+pid.String(), fmt.Sprintf(`{"role":%q}`, role), c)
 	}
 	for name, pid := range map[string]uuid.UUID{
-		"a professor of org B only": w.B.Professor.ID,
-		"the owner":                 w.A.Professor.ID,
-		"a student":                 w.StudentA.ID,
-		"an unknown id":             uuid.New(),
+		"the owner":     w.A.Professor.ID,
+		"a student":     w.StudentA.ID,
+		"an unknown id": uuid.New(),
 	} {
 		if rec := share(pid, "read", w.ProfA); rec.Code != http.StatusNotFound {
 			t.Errorf("share with %s: %d %s", name, rec.Code, rec.Body)
@@ -241,6 +243,8 @@ func TestSharing(t *testing.T) {
 		{"DELETE", base + "/ai/drafts/" + uuid.NewString(), ""},
 		{"POST", base + "/files", `{"name":"x.pdf","size":10}`},
 		{"POST", base + "/sections/copy", fmt.Sprintf(`{"source_id":%q,"section_ids":[%q]}`, course, sec)},
+		// Copying into the shared course is the owner's (M10-T04b).
+		{"POST", base + "/questions/copy", fmt.Sprintf(`{"source_id":%q,"question_ids":[%q]}`, course, qn)},
 	}
 	refused := func(who string, c *http.Cookie, cases []struct{ method, path, body string }) {
 		t.Helper()
@@ -267,7 +271,8 @@ func TestSharing(t *testing.T) {
 		t.Errorf("a reader changed the course: %s -> %s", before, after)
 	}
 
-	// copy is read here (copying is M10-T04b).
+	// copy reads as read does (it copies into the collaborator's own
+	// courses: internal/files/course_copy_share_test.go, M10-T04b).
 	if rec := share(colleague.ID, "copy", w.ProfA); rec.Code != http.StatusOK {
 		t.Fatal(rec.Body)
 	}
@@ -421,38 +426,47 @@ func TestSharing(t *testing.T) {
 		}
 	}
 
-	// A membership disabled, or the shared org archived: no access, the
-	// share kept but shown suspended; restored, the access is back.
-	suspended := func(why, sql string) {
+	// A membership disabled, or the shared org archived, changes nothing: a
+	// course has no org and the share is between two professors (migration
+	// 00112); the share stays live and active.
+	unaffected := func(why, sql string) {
 		t.Helper()
 		if _, err := f.owner.Exec(ctx, sql, w.A.Org.ID, colleague.ID); err != nil {
 			t.Fatal(err)
 		}
-		if rec := f.do("GET", base, "", cc); rec.Code != http.StatusNotFound {
+		if rec := f.do("GET", base, "", cc); rec.Code != http.StatusOK {
 			t.Errorf("%s: the collaborator reads: %d", why, rec.Code)
 		}
-		if rec := f.do("PUT", base+"/sections/"+sec, `{"title":"x"}`, cc); rec.Code != http.StatusNotFound {
-			t.Errorf("%s: the collaborator writes: %d", why, rec.Code)
+		if rec := f.do("PUT", base+"/sections/"+sec, `{"title":"Tris"}`, cc); rec.Code != http.StatusOK {
+			t.Errorf("%s: the collaborator writes: %d %s", why, rec.Code, rec.Body)
 		}
-		if s := decode[page](t, f.do("GET", "/app/courses?shared=1", "", cc)); len(s.Courses) != 0 {
+		if s := decode[page](t, f.do("GET", "/app/courses?shared=1", "", cc)); len(s.Courses) != 1 {
 			t.Errorf("%s: shared list: %+v", why, s)
 		}
-		if l := decode[collaboratorsResp](t, f.do("GET", base+"/collaborators", "", w.ProfA)).Collaborators; len(l) != 1 || l[0].Active {
+		if l := decode[collaboratorsResp](t, f.do("GET", base+"/collaborators", "", w.ProfA)).Collaborators; len(l) != 1 || !l[0].Active {
 			t.Errorf("%s: collaborators: %+v", why, l)
 		}
-		if code, p := lookup(colleague.Email, w.ProfA); code != http.StatusOK || p != nil {
-			t.Errorf("%s: found: %+v", why, p)
-		}
 	}
-	suspended("membership disabled", `UPDATE org_memberships SET status = 'disabled' WHERE org_id = $1 AND professor_id = $2`)
+	unaffected("membership disabled", `UPDATE org_memberships SET status = 'disabled' WHERE org_id = $1 AND professor_id = $2`)
 	if _, err := f.owner.Exec(ctx, `UPDATE org_memberships SET status = 'active' WHERE org_id = $1 AND professor_id = $2`, w.A.Org.ID, colleague.ID); err != nil {
 		t.Fatal(err)
 	}
-	if rec := f.do("GET", base, "", cc); rec.Code != http.StatusOK {
-		t.Errorf("membership back: %d", rec.Code)
-	}
-	suspended("org archived", `UPDATE orgs SET archived_at = now() WHERE id = $1 AND $2::uuid IS NOT NULL`)
+	unaffected("org archived", `UPDATE orgs SET archived_at = now() WHERE id = $1 AND $2::uuid IS NOT NULL`)
 	if _, err := f.owner.Exec(ctx, `UPDATE orgs SET archived_at = NULL WHERE id = $1`, w.A.Org.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The collaborator's account deactivated: the share is shown suspended and
+	// the look-up no longer finds them; reactivated, all is back.
+	if _, err := f.owner.Exec(ctx, `UPDATE accounts SET status = 'disabled' WHERE id = $1`, colleague.ID); err != nil {
+		t.Fatal(err)
+	}
+	if l := decode[collaboratorsResp](t, f.do("GET", base+"/collaborators", "", w.ProfA)).Collaborators; len(l) != 1 || l[0].Active {
+		t.Errorf("the collaborator disabled: collaborators: %+v", l)
+	}
+	if code, p := lookup(colleague.Email, w.ProfA); code != http.StatusOK || p != nil {
+		t.Errorf("the collaborator disabled: found: %+v", p)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE accounts SET status = 'active' WHERE id = $1`, colleague.ID); err != nil {
 		t.Fatal(err)
 	}
 	// The owner's account disabled (the collaborator's own cannot sign in).
@@ -485,6 +499,56 @@ func TestSharing(t *testing.T) {
 	}
 	if s := decode[page](t, f.do("GET", "/app/courses?shared=1", "", cc)); len(s.Courses) != 0 {
 		t.Errorf("after the unshare, shared list: %+v", s)
+	}
+}
+
+// TestSharingAcrossOrgs (owner, 2026-11-20, migration 00112): a course is
+// shared with a professor of another org, who shares no org with the owner:
+// found by email, shared, reads (and edits at the edit role), sees it in
+// "shared with me"; ending the share ends the access. A student is still
+// never found.
+func TestSharingAcrossOrgs(t *testing.T) {
+	f := newShareFixture(t)
+	w := f.world
+	base := "/app/courses/" + decode[one](t, f.do("POST", "/app/courses", `{"title":"Entre universités","language":"fr"}`, w.ProfA)).Course.ID.String()
+	sec := decode[struct{ Section courses.Section }](t, f.do("POST", base+"/sections", `{"title":"Intro"}`, w.ProfA)).Section.ID.String()
+
+	rec := f.do("POST", base+"/collaborators/lookup", fmt.Sprintf(`{"email":%q}`, w.B.Professor.Email), w.ProfA)
+	if p := decode[lookupResp](t, rec).Professor; rec.Code != http.StatusOK || p == nil || p.ID != w.B.Professor.ID {
+		t.Fatalf("the other org's professor: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("POST", base+"/collaborators/lookup", fmt.Sprintf(`{"email":%q}`, w.StudentA.Email), w.ProfA); strings.TrimSpace(rec.Body.String()) != `{"professor":null}` {
+		t.Errorf("a student: %s", rec.Body)
+	}
+	if rec := f.do("GET", base, "", w.ProfB); rec.Code != http.StatusNotFound {
+		t.Fatalf("before the share: %d", rec.Code)
+	}
+	if rec := f.do("PUT", base+"/collaborators/"+w.B.Professor.ID.String(), `{"role":"read"}`, w.ProfA); rec.Code != http.StatusCreated {
+		t.Fatalf("share across orgs: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("GET", base, "", w.ProfB); rec.Code != http.StatusOK {
+		t.Errorf("the reader of org B: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("PUT", base+"/sections/"+sec, `{"title":"x"}`, w.ProfB); rec.Code != http.StatusForbidden {
+		t.Errorf("a reader writes: %d", rec.Code)
+	}
+	if s := decode[page](t, f.do("GET", "/app/courses?shared=1", "", w.ProfB)); len(s.Courses) != 1 {
+		t.Errorf("shared with me: %+v", s)
+	}
+	if rec := f.do("PUT", base+"/collaborators/"+w.B.Professor.ID.String(), `{"role":"edit"}`, w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("change the role: %d %s", rec.Code, rec.Body)
+	}
+	if rec := f.do("PUT", base+"/sections/"+sec, `{"title":"Introduction"}`, w.ProfB); rec.Code != http.StatusOK {
+		t.Errorf("an editor of org B: %d %s", rec.Code, rec.Body)
+	}
+	if l := decode[collaboratorsResp](t, f.do("GET", base+"/collaborators", "", w.ProfA)).Collaborators; len(l) != 1 || !l[0].Active {
+		t.Errorf("collaborators: %+v", l)
+	}
+	if rec := f.do("DELETE", base+"/collaborators/"+w.B.Professor.ID.String(), "", w.ProfA); rec.Code != http.StatusNoContent {
+		t.Fatalf("unshare: %d", rec.Code)
+	}
+	if rec := f.do("GET", base, "", w.ProfB); rec.Code != http.StatusNotFound {
+		t.Errorf("after the unshare: %d", rec.Code)
 	}
 }
 

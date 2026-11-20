@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>MGradebookSettings</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@500;600;700&amp;family=JetBrains+Mono:wght@500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F6F6F3}
+a{color:#4338CA;text-decoration:none}a:hover{color:#312E81}
+button{font-family:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width: 390px; min-height: 1000px; display: flex; flex-direction: column; background: #F6F6F3; color: #15151A; font-family: Inter, system-ui, sans-serif; font-size: 14px; line-height: 1.45">
+  <header style="position: sticky; top: 0; z-index: 3; display: flex; align-items: center; gap: 4px; padding: 8px 8px 8px 4px; background: #FFFFFF; border-bottom: 1px solid #E7E6E1"><a href="MGradebook.dc.html" aria-label="Retour" style="flex: 0 0 auto; width: 44px; height: 44px; border-radius: 12px; color: #15151A; display: flex; align-items: center; justify-content: center"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg></a><div style="flex: 1; min-width: 0"><div style="font-size: 12px; color: #5F5E66; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Admin. et optimisation des BD — GI2</div><h1 style="margin: 0; font-family: Space Grotesk, sans-serif; font-size: 20px; font-weight: 600; line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Catégories et règles</h1></div></header>
+  <div style="display: flex; flex-direction: column; gap: 12px; padding: 4px 16px 24px"><section style="padding: 14px 16px; background: #FFFFFF; border: 1px solid #E7E6E1; border-radius: 16px"><div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px"><h2 style="margin: 0; font-size: 15px; font-weight: 600">Catégories</h2></div><div style="display: flex; height: 28px; border-radius: 8px; overflow: hidden; font-size: 11px; font-weight: 600; color: #FFFFFF"><span style="width: 30%; background: #6366F1; display: flex; align-items: center; padding-left: 6px">CC 30</span><span style="width: 20%; background: #F59E0B; display: flex; align-items: center; padding-left: 6px">TP 20</span><span style="width: 50%; background: #9CA3AF; display: flex; align-items: center; padding-left: 6px">Examen 50</span></div><div style="display: flex; align-items: center; gap: 10px; min-height: 52px; border-top: 1px solid #F0EFEB; margin-top: 8px"><span style="width: 10px; height: 10px; border-radius: 3px; background: #6366F1"></span><span style="flex: 1; min-width: 0"><span style="display: block; font-weight: 600; font-size: 14px">Contrôle continu</span><span style="font-size: 11px; color: #5F5E66">8 évaluations</span></span><input value="30" aria-label="Poids" style="width: 52px; height: 36px; box-sizing: border-box; padding: 0 8px; border: 1px solid #E7E6E1; border-radius: 9px; font: inherit; text-align: right"></div><div style="display: flex; align-items: center; gap: 10px; min-height: 52px; border-top: 1px solid #F0EFEB; margin-top: 8px"><span style="width: 10px; height: 10px; border-radius: 3px; background: #F59E0B"></span><span style="flex: 1; min-width: 0"><span style="display: block; font-weight: 600; font-size: 14px">Travaux pratiques</span><span style="font-size: 11px; color: #5F5E66">1 évaluation</span></span><input value="20" aria-label="Poids" style="width: 52px; height: 36px; box-sizing: border-box; padding: 0 8px; border: 1px solid #E7E6E1; border-radius: 9px; font: inherit; text-align: right"></div><div style="display: flex; align-items: center; gap: 10px; min-height: 52px; border-top: 1px solid #F0EFEB; margin-top: 8px"><span style="width: 10px; height: 10px; border-radius: 3px; background: #9CA3AF"></span><span style="flex: 1; min-width: 0"><span style="display: block; font-weight: 600; font-size: 14px">Examen final</span><span style="font-size: 11px; color: #5F5E66">aucune évaluation · ne compte pas encore</span></span><input value="50" aria-label="Poids" style="width: 52px; height: 36px; box-sizing: border-box; padding: 0 8px; border: 1px solid #E7E6E1; border-radius: 9px; font: inherit; text-align: right"></div><button type="button" style="margin-top: 8px; height: 40px; border: 0; background: transparent; color: #4338CA; font-weight: 600">+ Ajouter une catégorie</button></section><section style="padding: 14px 16px; background: #FFFFFF; border: 1px solid #E7E6E1; border-radius: 16px"><div style="display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px"><h2 style="margin: 0; font-size: 15px; font-weight: 600">Règles</h2></div><div style="display: flex; align-items: center; justify-content: space-between; min-height: 48px"><span style="font-size: 14px">Note de validation</span><strong>10 / 20</strong></div><div style="display: flex; align-items: center; justify-content: space-between; min-height: 48px; border-top: 1px solid #F0EFEB"><span style="font-size: 14px">Arrondi</span><span style="font-size: 13px; color: #5F5E66">Deux décimales ›</span></div><div style="display: flex; align-items: center; justify-content: space-between; min-height: 48px; border-top: 1px solid #F0EFEB"><span style="font-size: 14px">Rattrapage</span><span style="font-size: 13px; color: #5F5E66">Remplace l’examen ›</span></div><div style="display: flex; align-items: center; justify-content: space-between; min-height: 48px; border-top: 1px solid #F0EFEB"><span style="font-size: 14px">Publication</span><span style="font-size: 13px; color: #5F5E66">Manuelle ›</span></div></section></div>
+  <div style="position: sticky; bottom: 0; display: flex; gap: 8px; padding: 10px 16px 22px; background: #FFFFFF; border-top: 1px solid #E7E6E1"><a href="#" style="flex: 1; display: flex; align-items: center; justify-content: center; height: 48px; border-radius: 13px; background: {{accent}}; color: #FFFFFF; font-weight: 600; font-size: 14px">Enregistrer</a></div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#4F46E5","options":["#4F46E5","#0F766E","#C2410C","#15151A"]},"$preview":{"width":390,"height":1000}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { accent: this.props.accent ?? '#4F46E5' };
+  }
+}
+</script>
+</body>
+</html>

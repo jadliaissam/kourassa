@@ -214,6 +214,23 @@ export async function setQuestionRetired(qc: QueryClient, courseId: string, ques
   return question
 }
 
+/** What a bank copy did (docs/specs/courses.md, "Copying from a shared course"). */
+export interface QuestionsCopied {
+  questions: { source_id: string; id: string }[]
+  copied: { questions: number; files: number }
+  skipped: { retired: number; existing: number }
+}
+
+/** Copies questions of another course (the caller's own, or one shared at `copy`/`edit`) into this bank. */
+export async function copyQuestions(qc: QueryClient, courseId: string, sourceId: string, ids: string[]): Promise<QuestionsCopied> {
+  const out = await api.post<QuestionsCopied>(`${bank(courseId)}/copy`, { source_id: sourceId, question_ids: ids })
+  await qc.invalidateQueries({ queryKey: bankKey(courseId) })
+  return out
+}
+
+/** The most questions one copy takes (the server's MaxCopyQuestions). */
+export const COPY_QUESTIONS_MAX = 200
+
 export async function deleteQuestion(qc: QueryClient, courseId: string, questionId: string) {
   await api.delete(`${bank(courseId)}/${encodeURIComponent(questionId)}`)
   qc.removeQueries({ queryKey: questionKey(courseId, questionId) })
@@ -241,6 +258,7 @@ export const QUESTION_ERRORS: Partial<Record<string, MessageKey>> = {
   too_many: 'questions.error.tooMany',
   not_found: 'questions.error.gone',
   question_in_use: 'questions.error.inUse',
+  forbidden: 'items.error.forbidden',
   quiz_locked: 'quizzes.error.locked',
   pool_too_small: 'quizzes.error.poolTooSmallTakeOut',
   no_questions: 'quizzes.error.noQuestions',

@@ -105,6 +105,15 @@ Purpose `justification`: a student's absence justification (PDF, PNG, JPG, WebP;
 - Uploads (sign and confirm) are the owner's only (`403` for a collaborator). An edit collaborator's change that leaves a file unused does not release it: the hourly cleanup below does, in the owner's scope (`docs/specs/courses.md`, "Sharing with named professors").
 - Tests: `internal/files/course_files_test.go` `TestCourseFiles` covers sign, confirm before and after the upload, idempotence and the reference count, image types, file items, the readers (the owner and a member get a presigned URL; an outsider, another professor and a removed member get 404), and the usage.
 
+## Files of a copy from a shared course (M10-T04b)
+Migration `00111_course_copy_shared.sql`; code `internal/courses/copy.go` (`copyFiles`), `internal/files/delete_job.go`; queries `course_copy.sql` (`SourceFileObjects`, `LockFileObjects`, `AdoptSourceFiles`, `OwnFilesByObject`).
+- **One row per owner, one object shared.** A professor who copies sections or questions from a course shared with them (`docs/specs/courses.md`, "Copying from a shared course") gets **their own `files` row** for each source file the copies use: the same `object_key`, name, type, size and checksum, `owner_id` = the copier, uploaded at the copy. No bytes are copied. `object_key` is unique per owner (`UNIQUE (object_key, owner_id)`), so a professor holds at most one row per object, and a second copy reuses it.
+- The copier's rows behave as their uploads: `course_files` links and `ref_count` per course of theirs, release and the hourly cleanup in their scope, their usage figure (professors have no storage quota; the usage counts the row's size).
+- **The object stays while any row names it.** `files.delete_object` checks `app_file_object_in_use(key)` (SECURITY DEFINER, yes/no only) under a transaction advisory lock on the key and deletes the object only when no row is left, before releasing the lock. A copy takes the same locks (`LockFileObjects`, in key order) before it reads the source rows again and adds the copier's: either the copy sees the source row gone (`409 file_gone`, nothing written) or the job sees the copier's row and keeps the object.
+- A copied page or prompt naming a source file outside the copy's mapping (edited mid-copy) is refused (`409 invalid_selection`, `docs/specs/courses.md`), so no copier's text keeps the owner's file id.
+- Down migration fails while two rows share an object (they must go first, or a copier would lose files); roll it back only with the code, since `files.delete_object` calls `app_file_object_in_use`.
+- Tests: `internal/files/course_copy_share_test.go`, `course_copy_share_more_test.go` (MinIO; the delete job directly, the reverse-direction reuse of the owner's row).
+
 ## Deleting files (owner, Round 102)
 - **"Deleting a file deletes the real file in the bucket."** A course lets go of a file it no longer uses (`courses/release.go`):
   - when its file item is deleted, or the section or chapter holding it;

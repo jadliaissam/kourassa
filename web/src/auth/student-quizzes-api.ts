@@ -275,7 +275,7 @@ const off = events.on('attempt.scored', (_event, queryClient) => {
   // The quiz lists and results only: 300 students scored at one deadline must not each reload their whole class page.
   void queryClient.invalidateQueries({
     queryKey: myClassesKey,
-    predicate: (q) => ['quizzes', 'quiz-results', 'quiz-review'].includes(String(q.queryKey.at(-1))),
+    predicate: (q) => ['quizzes', 'quiz-results', 'quiz-review', 'engagement'].includes(String(q.queryKey.at(-1))),
   })
 })
 import.meta.hot?.dispose(off)
@@ -292,7 +292,7 @@ for (const type of ['grade.published', 'grade.unpublished']) {
     const classId = (event.data as { class?: string } | undefined)?.class
     void queryClient.invalidateQueries({
       queryKey: classId ? [...myClassesKey, classId] : myClassesKey,
-      predicate: (q) => ['quiz-results', 'grades', 'quiz-review'].includes(String(q.queryKey.at(-1))),
+      predicate: (q) => ['quiz-results', 'grades', 'quiz-review', 'engagement'].includes(String(q.queryKey.at(-1))),
     })
   })
   import.meta.hot?.dispose(offPublication)

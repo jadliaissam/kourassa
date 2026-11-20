@@ -33,13 +33,13 @@ test('a professor creates a course and edits it', async ({ page, browser }) => {
   const link = prof.locator('[data-testid^="courses-link-"]', { hasText: 'Algorithmique' })
   await expect(link).toBeVisible()
   await link.click()
-  await expect(prof.getByTestId('course-header')).toHaveText('Algorithmique')
+  await expect(prof.getByTestId('course-header-title')).toHaveText('Algorithmique')
   await expect(prof.getByTestId('course-language')).toHaveValue('ar')
 
   // Edited: the page stays (owner rule) and shows the new title.
   await prof.getByTestId('course-title').fill('Algorithmique avancée')
   await prof.getByTestId('course-save').click()
-  await expect(prof.getByTestId('course-header')).toHaveText('Algorithmique avancée')
+  await expect(prof.getByTestId('course-header-title')).toHaveText('Algorithmique avancée')
   await prof.reload()
   await expect(prof.getByTestId('course-title')).toHaveValue('Algorithmique avancée')
 

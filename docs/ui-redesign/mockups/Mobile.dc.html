@@ -1,0 +1,248 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>Classe — mobile</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Space+Grotesk:wght@500;600;700&amp;family=JetBrains+Mono:wght@500;700&amp;display=swap" rel="stylesheet">
+<style>
+body{margin:0;background:#F6F6F3}
+a{color:#4338CA;text-decoration:none}a:hover{color:#312E81}
+button{font-family:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="width: 390px; min-height: 1880px; box-sizing: border-box; background: #F6F6F3; color: #15151A; font-family: Inter, system-ui, sans-serif; font-size: 14px; line-height: 1.45; display: flex; flex-direction: column">
+
+  <!-- App bar -->
+  <header style="display: flex; align-items: center; gap: 8px; padding: 10px 12px; background: #FFFFFF; border-bottom: 1px solid #E7E6E1">
+    <a href="#" aria-label="Retour aux classes" style="width: 44px; height: 44px; border-radius: 12px; color: #15151A; display: flex; align-items: center; justify-content: center">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"></path></svg>
+    </a>
+    <div style="flex: 1; min-width: 0; font-weight: 600; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">Classes</div>
+    <button type="button" aria-label="Rechercher" style="width: 44px; height: 44px; border: 0; border-radius: 12px; background: transparent; color: #15151A; display: flex; align-items: center; justify-content: center">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="m20 20-3.5-3.5"></path></svg>
+    </button>
+    <button type="button" aria-label="Notifications, 3 non lues" style="position: relative; width: 44px; height: 44px; border: 0; border-radius: 12px; background: transparent; color: #15151A; display: flex; align-items: center; justify-content: center">
+      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 1 1 12 0c0 7 3 9 3 9H3s3-2 3-9M10.3 21a1.9 1.9 0 0 0 3.4 0"></path></svg>
+      <span style="position: absolute; top: 10px; right: 11px; width: 8px; height: 8px; border-radius: 50%; background: #DC2626; border: 2px solid #FFFFFF"></span>
+    </button>
+    <div style="width: 32px; height: 32px; border-radius: 50%; background: {{accent}}; color: #FFFFFF; display: flex; align-items: center; justify-content: center; font-weight: 600; font-size: 12px">NB</div>
+  </header>
+
+  <!-- Hero -->
+  <div style="padding: 18px 16px 0">
+    <span style="display: inline-flex; align-items: center; height: 24px; padding: 0 10px; border-radius: 999px; background: #EEEDFF; color: #3730A3; font-weight: 600; font-size: 12px">S1 · 2026–2027</span>
+    <h1 style="margin: 10px 0 0; font-family: 'Space Grotesk', sans-serif; font-size: 26px; font-weight: 600; letter-spacing: -0.02em; line-height: 1.15">L3 Informatique — Algorithmique</h1>
+    <div style="margin-top: 6px; color: #5F5E66">Algorithmique et structures de données</div>
+    <div style="display: flex; gap: 14px; margin-top: 6px; color: #5F5E66; font-size: 13px">
+      <span>48 étudiants</span>
+      <span>Amphi B</span>
+    </div>
+    <button type="button" style="display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; height: 48px; margin-top: 16px; border: 0; border-radius: 14px; background: {{accent}}; color: #FFFFFF; font-size: 15px; font-weight: 600">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M7 4.5v15a1 1 0 0 0 1.5.9l12-7.5a1 1 0 0 0 0-1.8l-12-7.5A1 1 0 0 0 7 4.5Z"></path></svg>
+      Démarrer une séance
+    </button>
+  </div>
+
+  <!-- Section bar: 4 pinned sections + "Plus" sheet -->
+  <nav aria-label="Sections de la classe" style="position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); margin-top: 16px; padding: 0 4px; background: #FFFFFF; border-top: 1px solid #E7E6E1; border-bottom: 1px solid #E7E6E1">
+      <a href="#" aria-current="page" style="position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 56px; color: {{accent}}; font-size: 11px; font-weight: 600">
+        <span aria-hidden="true" style="position: absolute; top: 0; left: 22%; right: 22%; height: 3px; border-radius: 0 0 3px 3px; background: {{accent}}"></span><span style="position: relative; display: flex">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1.5"></rect><rect x="14" y="3" width="7" height="5" rx="1.5"></rect><rect x="14" y="12" width="7" height="9" rx="1.5"></rect><rect x="3" y="16" width="7" height="5" rx="1.5"></rect></svg>
+          
+        </span>
+        Aperçu
+      </a>
+      <a href="#" style="position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 56px; color: #5F5E66; font-size: 11px; font-weight: 500">
+        <span style="position: relative; display: flex">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="4"></circle><path d="M2 21a7 7 0 0 1 14 0M17 4a4 4 0 0 1 0 8M22 21a7 7 0 0 0-4-6.3"></path></svg>
+          
+        </span>
+        Étudiants
+      </a>
+      <a href="#" style="position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 56px; color: #5F5E66; font-size: 11px; font-weight: 500">
+        <span style="position: relative; display: flex">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="4" width="14" height="17" rx="2"></rect><path d="M9 3h6v3H9zM9 14l2 2 4-4"></path></svg>
+          <span style="position: absolute; top: -6px; left: 12px; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 999px; background: #C2410C; color: #FFFFFF; font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center; border: 2px solid #FFFFFF">12</span>
+        </span>
+        Devoirs
+      </a>
+      <a href="MobileDiscussion.dc.html" style="position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 56px; color: #5F5E66; font-size: 11px; font-weight: 500">
+        <span style="position: relative; display: flex">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z"></path></svg>
+          <span style="position: absolute; top: -6px; left: 12px; min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box; border-radius: 999px; background: {{accent}}; color: #FFFFFF; font-size: 10px; font-weight: 700; display: flex; align-items: center; justify-content: center; border: 2px solid #FFFFFF">4</span>
+        </span>
+        Discussion
+      </a>
+      <a href="MobileSections.dc.html" style="position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 56px; color: #5F5E66; font-size: 11px; font-weight: 500">
+        <span style="position: relative; display: flex">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="5" cy="12" r="1.6"></circle><circle cx="12" cy="12" r="1.6"></circle><circle cx="19" cy="12" r="1.6"></circle></svg>
+          
+        </span>
+        Plus
+      </a>
+  </nav>
+
+  <div style="flex: 1; display: flex; flex-direction: column; gap: 14px; padding: 16px">
+
+    <!-- Next session -->
+    <section style="display: flex; gap: 14px; padding: 14px; background: #FFFFFF; border: 1px solid #E7E6E1; border-radius: 16px">
+      <div style="flex: 0 0 52px; height: 60px; border-radius: 12px; background: #F3F2EE; display: flex; flex-direction: column; align-items: center; justify-content: center">
+        <span style="font-size: 10px; font-weight: 600; letter-spacing: 0.08em; color: #5F5E66">JEU</span>
+        <span style="font-family: 'Space Grotesk', sans-serif; font-size: 22px; font-weight: 600; line-height: 1.05">20</span>
+        <span style="font-size: 10px; font-weight: 600; letter-spacing: 0.08em; color: #5F5E66">NOV</span>
+      </div>
+      <div style="flex: 1; min-width: 0">
+        <div style="font-size: 11px; font-weight: 600; color: #3730A3; letter-spacing: 0.02em">PROCHAINE SÉANCE · DANS 3 H</div>
+        <div style="margin-top: 2px; font-weight: 600; font-size: 15px">Arbres binaires de recherche</div>
+        <div style="margin-top: 2px; font-size: 13px; color: #5F5E66">08:30 – 10:30 · Amphi B</div>
+        <button type="button" style="height: 36px; margin-top: 10px; padding: 0 14px; border: 0; border-radius: 10px; background: #15151A; color: #FFFFFF; font-size: 13px; font-weight: 600">Lancer l’appel</button>
+      </div>
+    </section>
+
+    <!-- Join card (compact) -->
+    <section aria-labelledby="m-join" style="padding: 16px; border-radius: 18px; background: #17153B; color: #FFFFFF">
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 8px">
+        <h2 id="m-join" style="margin: 0; font-family: 'Space Grotesk', sans-serif; font-size: 16px; font-weight: 600">Rejoindre la classe</h2>
+        <span style="display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 9px; border-radius: 999px; background: rgba(255,255,255,0.1); font-size: 11px; font-weight: 500; color: #E4E2FA">
+          <span style="width: 6px; height: 6px; border-radius: 50%; background: #34D399"></span>
+          Ouvert · validation
+        </span>
+      </div>
+      <div style="display: flex; align-items: center; gap: 14px; margin-top: 14px">
+        <div style="flex: 0 0 auto; padding: 8px; border-radius: 12px; background: #FFFFFF">
+          <img src="/_blob/80a80ced8ee21fa4e4f107086dff4b95" width="104" height="104" alt="QR code d’inscription" style="display: block; width: 104px; height: 104px; image-rendering: pixelated">
+        </div>
+        <div style="flex: 1; min-width: 0">
+          <div style="font-size: 10px; font-weight: 600; letter-spacing: 0.1em; color: #B9B6E6">CODE</div>
+          <div aria-label="Code d’inscription M P E 8 N W M 6" style="margin-top: 4px; font-family: 'JetBrains Mono', monospace; font-size: 24px; font-weight: 700; letter-spacing: 0.08em; line-height: 1.1">MPE8<br>NWM6</div>
+          <div style="margin-top: 8px; font-family: 'JetBrains Mono', monospace; font-size: 11px; color: #B9B6E6; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">kourassa.app/j/MPE8NWM6</div>
+        </div>
+      </div>
+      <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 14px">
+        <button type="button" style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; height: 56px; border: 0; border-radius: 12px; background: #FFFFFF; color: #17153B; font-size: 12px; font-weight: 600">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2"></rect><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"></path></svg>
+          Copier
+        </button>
+        <button type="button" style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; height: 56px; border: 1px solid rgba(255,255,255,0.22); border-radius: 12px; background: transparent; color: #FFFFFF; font-size: 12px; font-weight: 600">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M16 6l-4-4-4 4M12 2v13"></path></svg>
+          Partager
+        </button>
+        <button type="button" style="display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; height: 56px; border: 1px solid rgba(255,255,255,0.22); border-radius: 12px; background: transparent; color: #FFFFFF; font-size: 12px; font-weight: 600">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"></path></svg>
+          Plein écran
+        </button>
+      </div>
+    </section>
+
+    <!-- KPIs 2x2 -->
+    <section aria-label="Indicateurs" style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px">
+      <div style="padding: 14px; background: #FFFFFF; border: 1px solid #E7E6E1; border-radius: 14px">
+        <div style="color: #5F5E66; font-size: 12px; font-weight: 500">Inscrits</div>
+        <div style="margin-top: 6px; font-family: 'Space Grotesk', sans-serif; font-size: 26px; font-weight: 600; line-height: 1">48</div>
+        <div style="margin-top: 8px; font-size: 11px; font-weight: 600; color: #8A4B05">3 en attente</div>
+      </div>
+      <div style="padding: 14px; background: #FFFFFF; border: 1px solid #E7E6E1; border-radius: 14px">
+        <div style="color: #5F5E66; font-size: 12px; font-weight: 500">Présence</div>
+        <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 6px; margin-top: 6px">
+          <div style="font-family: 'Space Grotesk', sans-serif; font-size: 26px; font-weight: 600; line-height: 1">87<span style="font-size: 15px; color: #5F5E66"> %</span></div>
+          <svg width="52" height="22" viewBox="0 0 72 28" role="img" aria-label="Tendance de présence sur 8 séances"><polyline points="2,6 11,11 21,8 31,14 41,20 51,9 61,15 70,11" fill="none" stroke="{{accent}}" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"></polyline></svg>
+        </div>
+        <div style="margin-top: 8px; font-size: 11px; color: #5F5E66">8 dernières séances</div>
+      </div>
+      <div style="padding: 14px; background: #FFFFFF; border: 1px solid #E7E6E1; border-radius: 14px">
+        <div style="color: #5F5E66; font-size: 12px; font-weight: 500">À corriger</div>
+        <div style="margin-top: 6px; font-family: 'Space Grotesk', sans-serif; font-size: 26px; font-weight: 600; line-height: 1">12</div>
+        <div style="margin-top: 8px; font-size: 11px; color: #5F5E66">Devoir 3</div>
+      </div>
+      <div style="padding: 14px; background: #FFFFFF; border: 1px solid #E7E6E1; border-radius: 14px">
+        <div style="color: #5F5E66; font-size: 12px; font-weight: 500">Dernier quiz</div>
+        <div style="margin-top: 6px; font-family: 'Space Grotesk', sans-serif; font-size: 26px; font-weight: 600; line-height: 1">13,4<span style="font-size: 15px; color: #5F5E66">/20</span></div>
+        <div style="margin-top: 8px; font-size: 11px; color: #5F5E66">41 / 48 rendus</div>
+      </div>
+    </section>
+
+    <!-- To-do -->
+    <section style="padding: 14px 16px; background: #FFFFFF; border: 1px solid #E7E6E1; border-radius: 16px">
+      <h2 style="margin: 0; font-size: 15px; font-weight: 600">À traiter</h2>
+      <div style="display: flex; flex-direction: column; margin-top: 4px">
+        <div style="display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #F0EFEB">
+          <div style="display: flex">
+            <span style="width: 26px; height: 26px; border-radius: 50%; background: #FDE7D3; color: #8A4B05; font-size: 10px; font-weight: 600; display: flex; align-items: center; justify-content: center; border: 2px solid #FFFFFF">YA</span>
+            <span style="width: 26px; height: 26px; margin-left: -8px; border-radius: 50%; background: #D8EFE3; color: #0F5B3B; font-size: 10px; font-weight: 600; display: flex; align-items: center; justify-content: center; border: 2px solid #FFFFFF">SE</span>
+          </div>
+          <div style="flex: 1; min-width: 0; font-weight: 600; font-size: 13px">3 demandes d’inscription</div>
+          <button type="button" style="height: 36px; padding: 0 12px; border: 0; border-radius: 10px; background: #EEEDFF; color: #3730A3; font-size: 13px; font-weight: 600">Valider</button>
+        </div>
+        <div style="padding: 12px 0; border-bottom: 1px solid #F0EFEB">
+          <div style="display: flex; justify-content: space-between; gap: 8px; font-weight: 600; font-size: 13px"><span>Devoir 3 · demain 23:59</span><span style="font-weight: 500; color: #5F5E66">36/48</span></div>
+          <div style="height: 6px; margin-top: 8px; border-radius: 999px; background: #F0EFEB"><div style="width: 75%; height: 6px; border-radius: 999px; background: {{accent}}"></div></div>
+        </div>
+        <a href="#" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; padding-top: 6px; color: #15151A; font-weight: 600; font-size: 13px; border-bottom: 1px solid #F0EFEB">
+          4 nouvelles questions en discussion
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5F5E66" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>
+        </a>
+        <a href="#" style="display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; color: #15151A; font-weight: 600; font-size: 13px">
+          TP 5 en brouillon · à publier
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5F5E66" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"></path></svg>
+        </a>
+      </div>
+    </section>
+
+    <!-- Attendance chart -->
+    <section style="padding: 14px 16px; background: #FFFFFF; border: 1px solid #E7E6E1; border-radius: 16px">
+      <div style="display: flex; align-items: baseline; justify-content: space-between">
+        <h2 style="margin: 0; font-size: 15px; font-weight: 600">Présence par séance</h2>
+        <a href="#" style="font-size: 13px; font-weight: 500">Détails</a>
+      </div>
+      <div style="display: flex; align-items: flex-end; gap: 8px; height: 110px; margin-top: 14px; padding-bottom: 6px; border-bottom: 1px dashed #E7E6E1">
+        <div style="flex: 1; height: 85px; border-radius: 5px; background: #DCDAF9"></div>
+        <div style="flex: 1; height: 79px; border-radius: 5px; background: #DCDAF9"></div>
+        <div style="flex: 1; height: 82px; border-radius: 5px; background: #DCDAF9"></div>
+        <div style="flex: 1; height: 75px; border-radius: 5px; background: #DCDAF9"></div>
+        <div style="flex: 1; height: 66px; border-radius: 5px; background: #DCDAF9"></div>
+        <div style="flex: 1; height: 81px; border-radius: 5px; background: #DCDAF9"></div>
+        <div style="flex: 1; height: 74px; border-radius: 5px; background: #DCDAF9"></div>
+        <div style="flex: 1; height: 78px; border-radius: 5px; background: {{accent}}"></div>
+      </div>
+      <div style="display: flex; gap: 8px; margin-top: 6px; font-size: 11px; color: #5F5E66">
+        <span style="flex: 1; text-align: center">S1</span><span style="flex: 1; text-align: center">S2</span><span style="flex: 1; text-align: center">S3</span><span style="flex: 1; text-align: center">S4</span><span style="flex: 1; text-align: center">S5</span><span style="flex: 1; text-align: center">S6</span><span style="flex: 1; text-align: center">S7</span><span style="flex: 1; text-align: center; color: #15151A; font-weight: 600">S8</span>
+      </div>
+    </section>
+  </div>
+
+  <!-- Bottom nav (replaces the desktop rail) -->
+  <nav aria-label="Navigation principale" style="position: sticky; bottom: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); padding: 6px 8px 22px; background: #FFFFFF; border-top: 1px solid #E7E6E1">
+    <a href="#" style="display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 48px; justify-content: center; color: {{accent}}; font-size: 11px; font-weight: 600">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5V5a2 2 0 0 1 2-2h14v15H6.5A2.5 2.5 0 0 0 4 20.5 2.5 2.5 0 0 0 6.5 23H20v-5"></path></svg>
+      Classes
+    </a>
+    <a href="#" style="display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 48px; justify-content: center; color: #5F5E66; font-size: 11px; font-weight: 500">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"></rect><path d="M3 10h18M8 3v4M16 3v4"></path></svg>
+      Agenda
+    </a>
+    <a href="#" style="display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 48px; justify-content: center; color: #5F5E66; font-size: 11px; font-weight: 500">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 20V10M12 20V4M19 20v-7"></path></svg>
+      Statistiques
+    </a>
+    <a href="#" style="display: flex; flex-direction: column; align-items: center; gap: 2px; min-height: 48px; justify-content: center; color: #5F5E66; font-size: 11px; font-weight: 500">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M3 10h18M3 15h18M9 4v16"></path></svg>
+      Notes
+    </a>
+  </nav>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#4F46E5","options":["#4F46E5","#0F766E","#C2410C","#15151A"]},"$preview":{"width":390,"height":1880}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { accent: this.props.accent ?? '#4F46E5' };
+  }
+}
+</script>
+</body>
+</html>

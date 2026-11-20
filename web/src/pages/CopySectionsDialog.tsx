@@ -2,7 +2,7 @@
 // professor's other courses, tick its sections and chapters, copy. A ticked
 // section takes its chapters; a chapter ticked alone becomes a section.
 // Native checkboxes and a select: keyboard-accessible as they are.
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
@@ -14,7 +14,7 @@ import { Modal } from '../ui/Modal'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
-import { coursesQuery } from '../workspace/courses-api'
+import { sourceLabel, useCopySources } from '../workspace/copy-sources'
 import { copySections, sectionsKey, sectionsQuery, type Section } from '../workspace/sections-api'
 
 const ERRORS: Partial<Record<string, MessageKey>> = {
@@ -23,6 +23,8 @@ const ERRORS: Partial<Record<string, MessageKey>> = {
   too_large: 'copy.error.tooLarge',
   too_many: 'copy.error.tooMany',
   file_gone: 'copy.error.fileGone',
+  forbidden: 'copy.error.forbidden',
+  not_found: 'copy.error.sourceGone',
 }
 
 /** The most sections and chapters one copy creates (the server's MaxCopySections). */
@@ -36,8 +38,8 @@ export function CopySectionsDialog({ courseId, open, onClose }: { courseId: stri
   const toast = useToast()
   const [source, setSource] = useState('')
   const [picked, setPicked] = useState<Set<string>>(new Set())
-  const courses = useInfiniteQuery({ ...coursesQuery, enabled: open })
-  const others = (courses.data?.pages.flatMap((p) => p.courses) ?? []).filter((c) => c.id !== courseId)
+  const courses = useCopySources(courseId, open)
+  const others = courses.sources
   const outline = useQuery({ ...sectionsQuery(source), enabled: open && source !== '' })
   const close = () => {
     setSource('')
@@ -98,9 +100,9 @@ export function CopySectionsDialog({ courseId, open, onClose }: { courseId: stri
         <p data-testid={`${ID}-hint`} className="text-sm text-fg-muted">
           {t('copy.hint')}
         </p>
-        {courses.isPending ? (
+        {courses.pending ? (
           <SkeletonText testId={`${ID}-courses-loading`} lines={1} />
-        ) : courses.isError ? (
+        ) : courses.error ? (
           <FormError testId={`${ID}-courses-error`} message={t(errorMessageKey(courses.error))} />
         ) : others.length === 0 ? (
           <p data-testid={`${ID}-no-courses`} className="text-sm text-fg-muted">
@@ -113,21 +115,21 @@ export function CopySectionsDialog({ courseId, open, onClose }: { courseId: stri
               label={t('copy.source')}
               placeholder={t('copy.sourcePlaceholder')}
               value={source}
-              options={others.map((c) => ({ value: c.id, label: c.title }))}
+              options={others.map((c) => ({ value: c.id, label: sourceLabel(c) }))}
               onChange={(e) => {
                 setSource(e.target.value)
                 setPicked(new Set())
                 copy.reset()
               }}
             />
-            {courses.hasNextPage && (
+            {courses.hasMore && (
               <Button
                 testId={`${ID}-more-courses`}
                 variant="ghost"
                 size="sm"
                 className="self-start"
-                loading={courses.isFetchingNextPage}
-                onClick={() => void courses.fetchNextPage()}
+                loading={courses.fetchingMore}
+                onClick={courses.fetchMore}
               >
                 {t('copy.moreCourses')}
               </Button>

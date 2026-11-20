@@ -18,7 +18,9 @@ import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
 import { bankQuery, deleteQuestion, excerptText, isQuestionKind, questionUsesKey, questionUsesQuery, setQuestionRetired, QUESTION_ERRORS, QUESTION_KINDS, type BankFilter, type QuestionRow, type QuestionUse } from '../workspace/questions-api'
 import { removeQuizItem } from '../workspace/quizzes-api'
+import { useCourseAccess } from '../workspace/course-access'
 import { AiBankPanel } from './AiDrafts'
+import { CopyQuestionsDialog } from './CopyQuestionsDialog'
 
 export function QuestionBank({ orgId, courseId, courseLanguage, filter }: { orgId: string; courseId: string; courseLanguage?: string; filter: BankFilter }) {
   const { t } = useI18n()
@@ -26,7 +28,9 @@ export function QuestionBank({ orgId, courseId, courseLanguage, filter }: { orgI
   const qc = useQueryClient()
   const navigate = useNavigate()
   const bank = useInfiniteQuery(bankQuery(courseId, filter))
+  const { owner, canEdit } = useCourseAccess(courseId)
   const [deleting, setDeleting] = useState<QuestionRow | null>(null)
+  const [copying, setCopying] = useState(false)
   const retire = useMutation({ mutationFn: (q: QuestionRow) => setQuestionRetired(qc, courseId, q.id, !filter.retired) })
   const setFilter = (next: BankFilter) =>
     void navigate({
@@ -71,12 +75,19 @@ export function QuestionBank({ orgId, courseId, courseLanguage, filter }: { orgI
             onChange={(e) => setFilter({ ...filter, tag: undefined, retired: e.target.value === 'retired' || undefined })}
           />
         </div>
-        <Link data-testid="bank-new" to="/workspace/$orgId/courses/$courseId/questions/new" params={{ orgId, courseId }} className={buttonClasses()}>
-          <Icon testId="bank-new-icon" name="plus" className="size-4" />
-          {t('questions.new')}
-        </Link>
+        {owner && (
+          <Button testId="bank-copy" variant="secondary" onClick={() => setCopying(true)}>
+            {t('qcopy.open')}
+          </Button>
+        )}
+        {canEdit && (
+          <Link data-testid="bank-new" to="/workspace/$orgId/courses/$courseId/questions/new" params={{ orgId, courseId }} className={buttonClasses()}>
+            <Icon testId="bank-new-icon" name="plus" className="size-4" />
+            {t('questions.new')}
+          </Link>
+        )}
       </div>
-      {!filter.retired && <AiBankPanel orgId={orgId} courseId={courseId} courseLanguage={courseLanguage} />}
+      {owner && !filter.retired && <AiBankPanel orgId={orgId} courseId={courseId} courseLanguage={courseLanguage} />}
       {retire.isError && <FormError testId="bank-action-error" message={t(errorMessageKey(retire.error, QUESTION_ERRORS))} />}
       {bank.isPending ? (
         <SkeletonText testId="bank-loading" lines={4} />
@@ -134,6 +145,7 @@ export function QuestionBank({ orgId, courseId, courseLanguage, filter }: { orgI
                     ))}
                   </div>
                 </div>
+                {canEdit && (
                 <Button
                   testId={`${id}-retire`}
                   variant="ghost"
@@ -148,9 +160,12 @@ export function QuestionBank({ orgId, courseId, courseLanguage, filter }: { orgI
                 >
                   <Icon testId={`${id}-retire-icon`} name="archive" className="size-4" />
                 </Button>
+                )}
+                {canEdit && (
                 <Button testId={`${id}-delete`} variant="ghost" size="icon" aria-label={t('questions.deleteOf', { title: text })} onClick={() => setDeleting(q)}>
                   <Icon testId={`${id}-delete-icon`} name="trash" className="size-4" />
                 </Button>
+                )}
               </li>
             )
           })}
@@ -163,7 +178,8 @@ export function QuestionBank({ orgId, courseId, courseLanguage, filter }: { orgI
           </Button>
         </div>
       )}
-      {deleting && <DeleteQuestion key={deleting.id} orgId={orgId} courseId={courseId} question={deleting} retired={Boolean(filter.retired)} onClose={() => setDeleting(null)} />}
+      {deleting && <DeleteQuestion key={deleting.id} orgId={orgId} courseId={courseId} owner={owner} question={deleting} retired={Boolean(filter.retired)} onClose={() => setDeleting(null)} />}
+      {owner && <CopyQuestionsDialog courseId={courseId} open={copying} onClose={() => setCopying(false)} />}
     </section>
   )
 }
@@ -173,10 +189,11 @@ export function QuestionBank({ orgId, courseId, courseLanguage, filter }: { orgI
  * which ones do: a quiz not yet open (of this institution) can give it back
  * here; one that has opened keeps it, and the question can be retired.
  */
-function DeleteQuestion({ orgId, courseId, question, retired, onClose }: { orgId: string; courseId: string; question: QuestionRow; retired: boolean; onClose: () => void }) {
+function DeleteQuestion({ orgId, courseId, owner, question, retired, onClose }: { orgId: string; courseId: string; owner: boolean; question: QuestionRow; retired: boolean; onClose: () => void }) {
   const { t } = useI18n()
   const qc = useQueryClient()
-  const uses = useQuery(questionUsesQuery(courseId, question.id))
+  // The quizzes are the owner's: an editor cannot read the uses and is told by a 409 (question_in_use).
+  const uses = useQuery({ ...questionUsesQuery(courseId, question.id), enabled: owner })
   const remove = useMutation({ mutationFn: () => deleteQuestion(qc, courseId, question.id), onSuccess: onClose })
   const retire = useMutation({ mutationFn: () => setQuestionRetired(qc, courseId, question.id, true), onSuccess: onClose })
   const takeOut = useMutation({
@@ -214,7 +231,7 @@ function DeleteQuestion({ orgId, courseId, question, retired, onClose }: { orgId
               {t('questions.retire')}
             </Button>
           )}
-          <Button testId="bank-delete-submit" variant="danger" disabled={uses.isPending || uses.isError || list.length > 0} loading={remove.isPending} onClick={() => {
+          <Button testId="bank-delete-submit" variant="danger" disabled={owner && (uses.isPending || uses.isError || list.length > 0)} loading={remove.isPending} onClick={() => {
               clear()
               remove.mutate()
             }}>
@@ -226,8 +243,8 @@ function DeleteQuestion({ orgId, courseId, question, retired, onClose }: { orgId
       <p data-testid="bank-delete-message" dir="auto" className="text-sm text-fg-muted">
         {list.length > 0 ? text : `${text} — ${t('questions.deleteBody')}`}
       </p>
-      {uses.isPending && <SkeletonText testId="bank-delete-loading" lines={2} />}
-      {uses.isError && <FormError testId="bank-delete-uses-error" message={t(errorMessageKey(uses.error))} />}
+      {owner && uses.isPending && <SkeletonText testId="bank-delete-loading" lines={2} />}
+      {owner && uses.isError && <FormError testId="bank-delete-uses-error" message={t(errorMessageKey(uses.error))} />}
       {list.length > 0 && (
         <div data-testid="bank-delete-uses" className="mt-3 flex flex-col gap-2">
           <p data-testid="bank-delete-uses-hint" className="text-sm font-medium">

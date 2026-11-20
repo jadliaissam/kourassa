@@ -3,6 +3,7 @@
 // course, one item, and "done" per item. Live: content.released,
 // content.hidden and content.updated (M2-T10a: the professor edited the
 // course) on the class: topic refetch what the student reads.
+import { engagementKeys } from '../engagement/engagement-event'
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import { events } from '../realtime/registry'
@@ -84,6 +85,8 @@ export async function setItemDone(qc: QueryClient, classId: string, itemId: stri
   qc.setQueryData<StudentItem>(itemKey, (i) => (i ? { ...i, done } : i))
   try {
     await api.put(`/app/me/classes/${enc(classId)}/items/${enc(itemId)}/done`, { done })
+    // The class's points count the items done (M11): the strip on this page follows.
+    void qc.invalidateQueries({ queryKey: engagementKeys.mine(classId) })
     // A prerequisite opens (or closes) sections for this student: read the outline again, never patch it.
     if (findItem(before, itemId)?.unlocks) void qc.invalidateQueries({ queryKey: key })
   } catch (err) {

@@ -143,6 +143,37 @@ func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uui
 		t.Fatalf("pool: %v", err)
 	}
 	poolCandidate[class] = cand
+	// M10-T08a: Amina's attempt drew that candidate (pool_id set); she
+	// marked a page of the course done, the prerequisite of a section the
+	// class releases after it (M10-T06); the course is shared with a
+	// professor of another org (M10-T04a). The purge takes the drawn
+	// question with the attempt, the progress with the member, the release
+	// with the class; the course, its page and the share stay.
+	for _, x := range []struct {
+		q    string
+		args []any
+	}{
+		{`INSERT INTO attempt_questions (attempt_id, org_id, position, question_id, points, snapshot, pool_id)
+		  SELECT $1, $2, 1, $3, 2, '{"kind":"true_false","prompt_md":"Tirée"}', p.id FROM assessment_pools p WHERE p.assessment_id = $4`,
+			[]any{qd.attempt, w.A.Org.ID, cand, qd.quiz}},
+		{`WITH s AS (INSERT INTO course_sections (id, course_id, owner_id, title, position)
+		    SELECT gen_random_uuid(), c.course_id, c.owner_id, 'Prérequis ' || $3::text, 0 FROM classes c WHERE c.id = $2 RETURNING id, course_id, owner_id),
+		  s2 AS (INSERT INTO course_sections (id, course_id, owner_id, title, position)
+		    SELECT gen_random_uuid(), s.course_id, s.owner_id, 'Après ' || $3::text, 1 FROM s RETURNING id),
+		  i AS (INSERT INTO course_items (id, course_id, owner_id, section_id, kind, title, position)
+		    SELECT gen_random_uuid(), s.course_id, s.owner_id, s.id, 'page', 'Page ' || $3::text, 0 FROM s RETURNING id),
+		  r AS (INSERT INTO class_section_release (class_id, org_id, section_id, mode, prerequisite_item_id, updated_by)
+		    SELECT $2, $1, s2.id, 'after_item', i.id, $5 FROM s2, i)
+		  INSERT INTO item_progress (member_id, item_id, class_id, org_id) SELECT $4, i.id, $2, $1 FROM i`,
+			[]any{w.A.Org.ID, class, tag, aminaID, w.A.Professor.ID}},
+		{`INSERT INTO course_collaborators (course_id, owner_id, professor_id, role, created_by)
+		  SELECT c.course_id, c.owner_id, $2, 'copy', c.owner_id FROM classes c WHERE c.id = $1 ON CONFLICT DO NOTHING`,
+			[]any{class, w.B.Professor.ID}},
+	} {
+		if _, err := f.owner.Exec(ctx, x.q, x.args...); err != nil {
+			t.Fatalf("%v\n%s", err, x.q)
+		}
+	}
 	// The gradebook's other links: a category holding the exam, a
 	// rattrapage of it (the self-reference), a publication, an extension.
 	for _, x := range []struct {
@@ -269,6 +300,11 @@ func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uui
 		class, w.A.Org.ID, aminaID, w.A.Professor.ID); err != nil {
 		t.Fatal(err)
 	}
+	// The class's engagement settings (M11-T01a): the purge's cascade takes them.
+	if _, err := f.owner.Exec(ctx, `INSERT INTO class_engagement (class_id, org_id, enabled, rules, updated_by) VALUES ($1, $2, true, '{}', $3)`,
+		class, w.A.Org.ID, w.A.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
 	return class, []string{jk, rk, lk, ek, ak, sk}
 }
 
@@ -363,8 +399,8 @@ func TestClassPurge(t *testing.T) {
 		t.Fatalf("AI before the purge: %d requests, %d suggestions", len(aiReqs), before["ai_suggestions"])
 	}
 	for _, tb := range []string{"classes", "class_members", "attendance_sessions", "attendance_records", "absence_justifications", "participation_marks",
-		"member_notes", "roster_imports", "roster_entries", "assessments", "assessment_pools", "assessment_pool_questions", "attempts", "attempt_questions", "attempt_answers", "grades", "grade_overrides", "grade_categories",
-		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "assignment_feedback", "assignment_extensions", "answer_grades", "notifications", "announcements", "timetable_slots", "timetable_skips", "absence_alerts", "chat_channels", "chat_messages", "chat_reports", "chat_reads", "ai_suggestions", "ai_requests", "events"} {
+		"member_notes", "roster_imports", "roster_entries", "assessments", "assessment_pools", "assessment_pool_questions", "attempts", "attempt_questions", "attempt_answers", "item_progress", "class_section_release", "grades", "grade_overrides", "grade_categories",
+		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "assignment_feedback", "assignment_extensions", "answer_grades", "notifications", "announcements", "timetable_slots", "timetable_skips", "absence_alerts", "chat_channels", "chat_messages", "chat_reports", "chat_reads", "ai_suggestions", "ai_requests", "class_engagement", "events"} {
 		if before[tb] == 0 {
 			t.Errorf("the class holds no %s: the test proves nothing there", tb)
 		}
@@ -476,6 +512,17 @@ func TestClassPurge(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// M10-T08a: another professor's files row naming the lab material's
+	// object (one row per owner, one object shared: M10-T04b). The purge's
+	// object deletes go through files.delete_object, which keeps an object
+	// while any row names it: this one stays until that row goes.
+	sharedKey := keys[2]
+	copierRow := uuid.New()
+	if _, err := f.owner.Exec(ctx, `INSERT INTO files (id, owner_kind, owner_id, purpose, object_key, name, mime, size, uploaded_at)
+		VALUES ($1, 'professor', $2, 'course_file', $3, 'sujet.pdf', 'application/pdf', 10, now())`, copierRow, w.B.Professor.ID, sharedKey); err != nil {
+		t.Fatal(err)
+	}
+
 	// 30 days after the prompt: purged.
 	if _, err := f.owner.Exec(ctx, `UPDATE classes SET archived_at = now() - interval '31 days', purge_notice_at = now() - interval '30 days 1 minute' WHERE id = $1`, class); err != nil {
 		t.Fatal(err)
@@ -494,7 +541,7 @@ func TestClassPurge(t *testing.T) {
 		t.Errorf("AI requests after the purge: %d kept, %d unlinked, %v", aiKept, aiUnlinked, err)
 	}
 	var fileRows int
-	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM files WHERE object_key = ANY ($1)`, keys).Scan(&fileRows)
+	_ = f.owner.QueryRow(ctx, `SELECT count(*) FROM files WHERE object_key = ANY ($1) AND id <> $2`, keys, copierRow).Scan(&fileRows)
 	if fileRows != 0 {
 		t.Errorf("%d file rows left", fileRows)
 	}
@@ -508,21 +555,48 @@ func TestClassPurge(t *testing.T) {
 	if len(js) != 6 {
 		t.Fatalf("delete jobs: %d", len(js))
 	}
-	h := files.DeleteObjectHandler(store)
+	h := files.DeleteObjectHandler(store, f.api)
 	for _, j := range js {
 		if err := h(ctx, j); err != nil {
 			t.Fatal(err)
 		}
 	}
 	for _, k := range keys {
+		if k == sharedKey {
+			continue
+		}
 		if err := stat(k); !errors.Is(err, files.ErrNotFound) {
 			t.Errorf("object %s still in the bucket: %v", k, err)
 		}
+	}
+	// The shared object stays while the other professor's row names it,
+	// and goes with that last row.
+	if err := stat(sharedKey); err != nil {
+		t.Errorf("the object another professor's row names: %v", err)
+	}
+	if _, err := f.owner.Exec(ctx, `DELETE FROM files WHERE id = $1`, copierRow); err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := json.Marshal(files.DeleteObjectPayload{Key: sharedKey})
+	if err := h(ctx, jobs.Job{Kind: files.KindDeleteObject, Payload: payload}); err != nil {
+		t.Fatal(err)
+	}
+	if err := stat(sharedKey); !errors.Is(err, files.ErrNotFound) {
+		t.Errorf("the shared object after its last row: %v", err)
 	}
 	// The draw's candidate is the course's question: it stays.
 	var kept int
 	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM questions WHERE id = $1`, poolCandidate[class]).Scan(&kept); err != nil || kept != 1 {
 		t.Errorf("the purged class's draw candidate: %d rows, %v", kept, err)
+	}
+	// M10-T08a: the course is the professor's: its prerequisite page and its
+	// share with the other org's professor stay (a class purge never reaches
+	// courses nor course_collaborators).
+	var pages, shares int
+	if err := f.owner.QueryRow(ctx, `SELECT (SELECT count(*) FROM course_items WHERE title = 'Page purged'),
+		  (SELECT count(*) FROM course_collaborators WHERE professor_id = $1 AND role = 'copy'
+		    AND course_id = (SELECT course_id FROM course_items WHERE title = 'Page purged'))`, w.B.Professor.ID).Scan(&pages, &shares); err != nil || pages != 1 || shares != 1 {
+		t.Errorf("the course after the purge: prerequisite page %d, shares %d, %v", pages, shares, err)
 	}
 	// Nothing else went: the other class, its objects, the students, the course.
 	if got := census(other); fmt.Sprint(got) != fmt.Sprint(otherBefore) {

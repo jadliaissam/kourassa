@@ -91,3 +91,20 @@ LIMIT 500;
 -- name: ReleaseRosterClaim :exec
 UPDATE roster_entries SET claimed_by = NULL, updated_at = now()
 WHERE org_id = @org_id AND class_id = @class_id AND claimed_by = @member_id;
+
+-- Deleting a student from a class permanently (M10-T07c1,
+-- docs/specs/class-members.md): the member as the preview and the
+-- confirmation read it (any status).
+-- name: GetMemberForDeletion :one
+SELECT m.id, m.account_id, m.status, a.display_name, a.email
+FROM class_members m
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
+WHERE m.id = @id AND m.org_id = @org_id AND m.class_id = @class_id;
+
+-- name: MemberDeletionPreview :one
+-- scope-exempt: a definer that checks the class is p_actor's in p_org and the member is the class's before reading counts
+SELECT app_member_deletion_preview(@org_id::uuid, @class_id::uuid, @member_id::uuid, @actor_id::uuid)::jsonb AS preview;
+
+-- name: DeleteClassMember :one
+-- scope-exempt: a definer that checks the class is p_actor's in p_org and the member is the class's before writing
+SELECT app_delete_class_member(@org_id::uuid, @class_id::uuid, @member_id::uuid, @actor_id::uuid)::jsonb AS result;

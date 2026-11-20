@@ -278,7 +278,7 @@ func TestCourseFileDeletion(t *testing.T) {
 		}
 		rows.Close()
 		for _, p := range payloads {
-			if err := files.DeleteObjectHandler(store)(ctx, jobs.Job{Kind: files.KindDeleteObject, Payload: p}); err != nil {
+			if err := files.DeleteObjectHandler(store, api)(ctx, jobs.Job{Kind: files.KindDeleteObject, Payload: p}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -488,7 +488,7 @@ func TestOrphanCleanup(t *testing.T) {
 		t.Fatalf("%d delete jobs, want 2", len(payloads))
 	}
 	for _, p := range payloads {
-		if err := files.DeleteObjectHandler(store)(ctx, jobs.Job{Payload: p}); err != nil {
+		if err := files.DeleteObjectHandler(store, api)(ctx, jobs.Job{Payload: p}); err != nil {
 			t.Fatal(err)
 		}
 	}

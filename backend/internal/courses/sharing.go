@@ -69,10 +69,9 @@ func (s *Service) listCollaborators(w http.ResponseWriter, r *http.Request, a au
 }
 
 // lookupColleague answers POST /app/courses/{id}/collaborators/lookup
-// {email}: 200 {professor}, the professor with that address among the orgs
-// the owner belongs to, or {professor: null} for anyone else (an unknown
-// address, a professor of another org only, a student, the owner): the same
-// answer, so it says nothing about accounts outside those orgs.
+// {email}: 200 {professor}, the active professor with that address in any org
+// (migration 00112), or {professor: null} for anyone else (an unknown
+// address, a deactivated professor, a student, the owner).
 func (s *Service) lookupColleague(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	var in struct {
 		Email string `json:"email"`
@@ -101,8 +100,8 @@ func (s *Service) lookupColleague(w http.ResponseWriter, r *http.Request, a auth
 // shareCourse answers PUT /app/courses/{id}/collaborators/{professorId}
 // {role}: shares the course with a colleague (201 {collaborator}, audited
 // course.shared) or changes their role (200, course.share_changed; the same
-// role writes nothing). A professor who is not a colleague (no active org in
-// common, another org's only, a student, the owner, an unknown id) is 404;
+// role writes nothing). Anyone who is not an active professor (a student, the
+// owner, a deactivated professor, an unknown id) is 404;
 // 409 too_many past MaxCollaborators.
 func (s *Service) shareCourse(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	pid, err := pathUUID(r, "professorId")

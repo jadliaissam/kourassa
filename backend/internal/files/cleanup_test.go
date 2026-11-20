@@ -106,7 +106,7 @@ func TestUnreferencedOrgFiles(t *testing.T) {
 	if len(js) != 2 {
 		t.Fatalf("delete jobs: %d", len(js))
 	}
-	h := files.DeleteObjectHandler(store)
+	h := files.DeleteObjectHandler(store, api)
 	for _, j := range js {
 		if err := h(ctx, j); err != nil {
 			t.Fatal(err)
