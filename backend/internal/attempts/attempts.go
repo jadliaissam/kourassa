@@ -175,6 +175,9 @@ type Question struct {
 	Premises  []questions.Choice `json:"premises,omitempty"`
 	Responses []questions.Choice `json:"responses,omitempty"`
 	Items     []questions.Choice `json:"items,omitempty"`
+	// Cloze (cloze): each blank's kind and, for a list, its options in this
+	// attempt's order and IDs; never the accepted answers nor the right one.
+	Cloze []questions.ClozeBlank `json:"cloze,omitempty"`
 	// MaxWords (essay) and Language (code): M5-T01b.
 	MaxWords int    `json:"max_words,omitempty"`
 	Language string `json:"language,omitempty"`
@@ -219,6 +222,9 @@ func fresh(sn *snapshot) {
 	renew(sn.Data.Premises)
 	renew(sn.Data.Responses)
 	renew(sn.Data.Items)
+	for _, b := range sn.Data.Cloze {
+		renew(b.Options)
+	}
 	mapped := func(list []string) []string {
 		out := make([]string, 0, len(list))
 		for _, id := range list {
@@ -234,6 +240,11 @@ func fresh(sn *snapshot) {
 	}
 	if sn.Key.Order != nil {
 		sn.Key.Order = mapped(sn.Key.Order)
+	}
+	for i := range sn.Key.Cloze {
+		if c := sn.Key.Cloze[i].Correct; c != "" {
+			sn.Key.Cloze[i].Correct = ids[c]
+		}
 	}
 	if sn.Key.Pairs != nil {
 		pairs := make(map[string]string, len(sn.Key.Pairs))
@@ -255,6 +266,9 @@ func (s *Service) shuffleParts(sn *snapshot, shuffleChoices bool) {
 	}
 	if shuffleChoices {
 		s.shuffle(len(sn.Data.Premises), swap(sn.Data.Premises))
+		for _, b := range sn.Data.Cloze {
+			s.shuffle(len(b.Options), swap(b.Options))
+		}
 	}
 	s.shuffle(len(sn.Data.Responses), swap(sn.Data.Responses))
 	items := sn.Data.Items
@@ -556,6 +570,8 @@ func (s *Service) answer(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 			v.Premises, v.Responses = sn.Data.Premises, sn.Data.Responses
 		case questions.Ordering:
 			v.Items = sn.Data.Items
+		case questions.Cloze:
+			v.Cloze = sn.Data.Cloze
 		case questions.Essay:
 			v.MaxWords = sn.Data.MaxWords
 		case questions.Code:

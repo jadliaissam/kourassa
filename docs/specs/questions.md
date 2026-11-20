@@ -4,7 +4,7 @@ Code: `backend/internal/questions` (types, checks, grading: pure), `backend/inte
 
 ## Data
 - `questions(id, course_id, owner_id, kind, prompt_md, data, answer_key, default_points, tags, copied_from, created_at, updated_at)`: one bank per course, professor-owned like the course (no `org_id`).
-- `kind`: `single`, `multiple`, `true_false` (M3-T01), `numeric`, `short_text` (M3-T02, migration `00045`). `word_bag` (M3-T03, migration `00046`). `essay`, `code` (M5-T01a, migration `00071`: graded by the professor, below). `matching`, `ordering` (M10-T02a, migration `00105`: below).
+- `kind`: `single`, `multiple`, `true_false` (M3-T01), `numeric`, `short_text` (M3-T02, migration `00045`). `word_bag` (M3-T03, migration `00046`). `essay`, `code` (M5-T01a, migration `00071`: graded by the professor, below). `matching`, `ordering` (M10-T02a, migration `00105`: below). `cloze` (M10-T03a, migration `00106`: below).
 - `prompt_md`: Markdown, 1–20,000 characters, rendered in the browser (`docs/specs/markdown.md`). It may show the course's images (`/app/files/{id}`).
 - `data` (jsonb) is what a student may see; `answer_key` (jsonb) is what only the professor and the grader see. They are separate columns so that a student read can never select the key by accident.
 
@@ -19,6 +19,7 @@ Code: `backend/internal/questions` (types, checks, grading: pure), `backend/inte
 | `word_bag` | `{"blanks": n, "words": [{"id", "text"}]}` | `{"blanks": [word id, …]}` |
 | `matching` | `{"premises": [{"id", "text"}], "responses": [{"id", "text"}], "partial_credit": bool}` | `{"pairs": {premise id: response id}}` |
 | `ordering` | `{"items": [{"id", "text"}], "partial_credit": bool}` | `{"order": [item id, …]}` (the right order) |
+| `cloze` | `{"cloze": [{"kind": "text"} \| {"kind": "list", "options": [{"id", "text"}]}], "partial_credit": bool}` | `{"cloze": [{"accepted": ["…"]} \| {"correct": option id}]}` |
 | `essay` | `{"max_words": n}` (left out: no limit) | `{"guidance": "…"}` (left out: none) |
 | `code` | `{"language": "python"…}` | `{"guidance": "…"}` |
 
@@ -84,6 +85,19 @@ Code: `internal/questions/matching.go`, migration `00105_question_kinds_matching
 - **Answers and attempts:** `docs/specs/attempts.md` (Matching and ordering answers).
 - **Import:** a quiz import copies the question as it is (kind, data and key with their ids), like any kind. **AI generation** keeps its five kinds. **Export, deletion, purge:** the saved answer is stored JSON (an object for matching, an array for ordering) in `answers.csv` and `data.json` as for the other kinds; the attempts and answers follow the existing deletion and class purge rules (nothing kind-specific).
 
+## Cloze (M10-T03a)
+Code: `internal/questions/cloze.go`, migration `00106_question_kind_cloze.sql` (additive: widens `questions_kind_check` to all eleven kinds; its Down deletes the `cloze` rows and restores the ten-kind list). Decision 7 of `docs/plans/M10.md`.
+- **Written** in the prompt between double braces, beside (and apart from) the word bag's `[[…]]`:
+  - `{{Rabat}}` or `{{Rabat|الرباط}}`: a **typed** blank; any listed answer is right, compared as a short text (`Normalize`). 1 to 10 answers of 1 to 200 characters on one line; two answers equal once normalized are kept once (the first). A bad answer (too long, nothing left once normalized, more than 10) is `400 invalid_answer`.
+  - `{{Rabat|~Fès|~Tanger}}`: a **list** blank (a select): exactly one option without `~` (the right one, anywhere in the list) and 1 to 9 with `~` (wrong ones), 1 to 100 characters each, none equal to another once normalized.
+  - 1 to 20 blanks. A blank holds one line and no `{` or `}` (`|` separates, a leading `~` marks a wrong option). An empty blank or part, an unclosed `{{` (no `}}` on its line), a list without exactly one right or without a wrong option, a control or bidi-override character: `400 invalid_blanks`. `\{` escapes: `\{\{x}}` is text (as Markdown reads it), `\\` is a backslash. `[[x]]` stays text in a cloze, `{{x}}` stays text in a word bag.
+  - The server reads the raw prompt: a blank in a code block is a blank; it does not look for links or image alts (the web renders a marker there as text, as the word bag's, and the form's summary names the blank so the author sees it: T03b).
+- **Stored:** `prompt_md` with numbered markers (`{{1}}` … `{{n}}`, so it can go to a student as it is); `data.cloze` one entry per blank (`{kind: text}` or `{kind: list, options}`, deviating from decision 7's `data.blanks`, which the word bag already uses as a count); `answer_key.cloze` the accepted answers or the right option's id. List options are stored ordered by text with random UUIDs (an order that says nothing); typed answers keep the author's order.
+- **Ids are stable:** a list option keeps its id by text across an update (one id per copy, as the word bag's words, whichever blank it is now in); anything new gets a new random id. A blank has no id: the key and the answer follow the blanks' order.
+- **API:** no new route. The body takes `prompt_md` with the blanks as written and `partial_credit` (a bool: absent is `false`; the form's default for a new question is on, T03b). The read gives `prompt_md` as written (`questions.AuthoredCloze`: the right option first in a list) and `blanks: [{kind, accepted?}|{kind, options: [{text, correct}]}]` for the form's summary; an empty array for the other kinds. `kind=cloze` filters the bank.
+- **Grading** (`gradeCloze`): the share of the blanks right with partial credit, else 1 only when all are. A typed blank is right when `Normalize` of the text equals `Normalize` of an accepted answer (an empty text is wrong); a list blank when the id is the right option of that very blank (an id of another blank, or `""`, is wrong).
+- **Answers and attempts:** `docs/specs/attempts.md` (Cloze answers). **Import:** copied as it is, like any kind. **AI generation** keeps its five kinds. **Export, deletion, purge:** the saved answer is a JSON array of strings in `answers.csv` and `data.json` (the cell starts with `[`, so never a formula); the attempts and answers follow the existing deletion and class purge rules (nothing kind-specific).
+
 ## Normalization (`questions.Normalize`, M3-T02)
 Two short answers are the same when they differ only by:
 - case and accents (`Épée` = `epee`), ligatures and width forms (NFKD; `cœur` = `coeur`, `æ` = `ae`, `ß` = `ss`);
@@ -103,12 +117,12 @@ Known limit: two seats for the same hamza are two spellings (`مسؤول` and `�
 | Route | Behaviour |
 |---|---|
 | `GET /app/courses/{id}/questions?tag=&kind=&cursor=&limit=` | `{questions: [{id, kind, excerpt, points, tags, updated_at}], tags, next}`: newest first, 50 per page at most (keyset on `id`, UUIDv7). `excerpt` is the first 300 characters of the prompt; no choices, no key. `tags` are the whole bank's (500 at most). |
-| `POST /app/courses/{id}/questions` `{kind, prompt_md, choices?: [{text, correct}], partial_credit?, value?, number?, tolerance?, accepted?, distractors?, pairs?, items?, points?, tags?}` | `201 {question}`. |
-| `GET /app/courses/{id}/questions/{qid}` | `{question}` with `choices: [{id, text, correct}]`, `partial_credit`, `value`, `number`, `tolerance`, `accepted`, `distractors`, `pairs`, `items`. A word bag's `excerpt` in the list shows `[[n]]` markers (the web shows `…`). |
+| `POST /app/courses/{id}/questions` `{kind, prompt_md, choices?: [{text, correct}], partial_credit?, value?, number?, tolerance?, accepted?, distractors?, pairs?, items?, points?, tags?}` | `201 {question}`. A cloze takes its blanks in `prompt_md`. |
+| `GET /app/courses/{id}/questions/{qid}` | `{question}` with `choices: [{id, text, correct}]`, `partial_credit`, `value`, `number`, `tolerance`, `accepted`, `distractors`, `pairs`, `items`, `blanks`. A word bag's `excerpt` in the list shows `[[n]]` markers (the web shows `…`). |
 | `PUT /app/courses/{id}/questions/{qid}` (same body, `choices[].id` for kept choices) | `200 {question}`; the kind stays (`400 invalid_kind`). |
 | `DELETE /app/courses/{id}/questions/{qid}` | `204`. |
 
-Errors: `400 invalid_kind`, `invalid_prompt`, `invalid_choices`, `duplicate_choices`, `invalid_answer`, `invalid_tolerance`, `invalid_blanks`, `invalid_distractors`, `invalid_pairs`, `duplicate_pairs`, `invalid_items`, `duplicate_items`, `invalid_max_words`, `invalid_language`, `invalid_guidance`, `invalid_points`, `invalid_tags`, `bad_cursor`, `bad_limit`; `409 too_many`; another owner's course or question `404`. The admin and students get `403`; an impersonation reads and is refused writes.
+Errors: `400 invalid_kind`, `invalid_prompt`, `invalid_choices`, `duplicate_choices`, `invalid_answer`, `invalid_tolerance`, `invalid_blanks`, `invalid_distractors`, `invalid_pairs`, `duplicate_pairs`, `invalid_items`, `duplicate_items`, `invalid_blanks` (also cloze), `invalid_max_words`, `invalid_language`, `invalid_guidance`, `invalid_points`, `invalid_tags`, `bad_cursor`, `bad_limit`; `409 too_many`; another owner's course or question `404`. The admin and students get `403`; an impersonation reads and is refused writes.
 
 Audit (IDs only, never the text): `course.question_created` (question, kind), `course.question_updated`, `course.question_deleted`.
 
@@ -124,6 +138,7 @@ A prompt's images are course files (`docs/specs/files.md`): uploaded through `PO
 - The form names the first problem once a save was tried, before any request. Owner rules: after a create, the bank without filters; after an edit, the question's page.
 
 ## Tests
+- `internal/questions/cloze_test.go` (M10-T03a): the parser tables (alternatives, list blanks, escaped braces, markers in code, a link and an image alt, `[[x]]` and `{{x}}` left as text, Arabic with diacritics, bounds and every `invalid_blanks` / `invalid_answer` case), the round trip through `AuthoredCloze`, ids stable across an update, grading (all, some, none, partial off, another blank's option); `internal/courses/cloze_test.go` (the bank's routes, stored shape, access); `internal/quizzes/import_cloze_test.go`; `internal/datarights/cloze_export_test.go`.
 - `internal/questions/questions_test.go`: the checks of each kind, choice IDs across an update, grading by ID (stored order, shuffled order and pick order change nothing), prompt, tags and points.
 - `internal/questions/normalize_test.go`: the normalization tables in French and in Arabic (what is the same, what stays different), numbers as typed, numeric and short-text checks and grading.
 - `internal/questions/wordbag_test.go`: blanks to markers and back, the bag's order, word IDs across an update, the checks, and the grading per blank (twin words, a tile used twice, unknown IDs, a shuffled bag).
