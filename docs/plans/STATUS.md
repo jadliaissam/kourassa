@@ -275,8 +275,8 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M10-T04 | Course / bank sharing with named professors (read/copy/edit) | todo (split before start) |
 | M10-T05 | Drop-lowest per category (off by default) | done 2026-11-20 (local, rule 11; implementer Sonnet, reviewer Opus: one blocking fixed (export marks a dropped exam with a rattrapage), should-fix applied: bound checked only when the value changes, absent `drop_lowest` keeps the stored one, the professor's student page marks the cell; migration 00107). Web 1298 tests, backend green. Decisions: the student's dropped mark shows once the category is complete; no e2e (the gradebook e2e needs the mail catcher) |
 | M10-T06 | Progress-prerequisite release | split into T06a, T06b (rule 2) |
-| M10-T06a | Prerequisite release: server (`after_item` mode, `app_section_visible` per student, unlock event, hidden-prerequisite refusal) | doing (migration 00108 reserved) |
-| M10-T06b | Prerequisite release: the screens (release settings, the reader's lock line) + e2e | todo |
+| M10-T06a | Prerequisite release: server (`after_item` mode, `app_section_visible` per student, unlock event, hidden-prerequisite refusal) | done 2026-11-20 (local, rule 11; implementer Opus, reviewer Opus: nothing blocking, no leak found; should-fix applied: user-topic events carry the class id, refetch contract in the spec; migration 00108). Backend `go test ./...` green. Decisions: no chains (the prerequisite's section must be released to the whole class); hiding a held section refused; deleting the prerequisite hides the dependent. For T06b: refetch the outline on class and user-topic events, the type knows `after_item`, delete confirmation names the sections that would close, a lock hint `unlocks` only (no hidden title) unless the owner decides otherwise |
+| M10-T06b | Prerequisite release: the screens (release settings, the reader's lock line) + e2e | doing |
 | M10-T07 | Admin merge of duplicate student accounts | todo (split T07a, T07b) |
 | M10-T08 ★ | Release `v1.7` (T08a data rights, T08b journey + note) | todo |
 ## M4–M13 (post-pilot)
