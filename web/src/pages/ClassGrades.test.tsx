@@ -3,7 +3,7 @@ import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
-import { passMarkOf, weightOf, type GradeCategory, type GradingRules } from '../workspace/grading-api'
+import { dropLowestOf, passMarkOf, weightOf, type GradeCategory, type GradingRules } from '../workspace/grading-api'
 
 // The class's Grades tab (M3-T04): grade categories with relative weights,
 // and the class's grading rules.
@@ -17,7 +17,7 @@ const CLASS = {
 
 function backend({ archived = false, seed = [] as [string, number][] } = {}) {
   let rules: GradingRules = { scale: 20, pass_mark: 10, rattrapage_rule: 'best_of_two', final_rounding: 0, grade_release: 'manual' }
-  let cats: Omit<GradeCategory, 'share' | 'position'>[] = seed.map(([name, weight], i) => ({ id: `g${i + 1}`, name, weight, updated_at: '' }))
+  let cats: Omit<GradeCategory, 'share' | 'position'>[] = seed.map(([name, weight], i) => ({ id: `g${i + 1}`, name, weight, drop_lowest: 0, updated_at: '' }))
   let n = cats.length
   const view = () => {
     const total = cats.reduce((s, c) => s + c.weight, 0)
@@ -40,7 +40,7 @@ function backend({ archived = false, seed = [] as [string, number][] } = {}) {
       'POST /app/classes/k/grade-categories': (init) => {
         const b = JSON.parse(String(init!.body)) as { name: string; weight: number }
         if (taken(b.name)) return apiError(409, 'name_taken')
-        cats.push({ id: `g${++n}`, name: b.name.trim(), weight: b.weight, updated_at: '' })
+        cats.push({ id: `g${++n}`, name: b.name.trim(), weight: b.weight, drop_lowest: 0, updated_at: '' })
         return json(201, view())
       },
       'PUT /app/classes/k/grade-categories/order': (init) => {
@@ -50,9 +50,9 @@ function backend({ archived = false, seed = [] as [string, number][] } = {}) {
       },
       'PUT /app/classes/k/grade-categories/*': (init, url) => {
         const id = url.pathname.split('/').pop()!
-        const b = JSON.parse(String(init!.body)) as { name: string; weight: number }
+        const b = JSON.parse(String(init!.body)) as { name: string; weight: number; drop_lowest?: number }
         if (taken(b.name, id)) return apiError(409, 'name_taken')
-        cats = cats.map((c) => (c.id === id ? { ...c, name: b.name, weight: b.weight } : c))
+        cats = cats.map((c) => (c.id === id ? { ...c, name: b.name, weight: b.weight, drop_lowest: b.drop_lowest ?? 0 } : c))
         return json(200, view())
       },
       'DELETE /app/classes/k/grade-categories/*': (_init, url) => {
@@ -106,7 +106,7 @@ test('grade categories: added with a weight, their shares follow the total, edit
   expectNoDuplicateTestIds(container)
   fireEvent.click(screen.getByTestId('grading-category-g2-save'))
   await waitFor(() => expect(screen.getByTestId('grading-category-g2-label')).toHaveTextContent('Examen final'))
-  expect(body(calls('PUT /app/classes/k/grade-categories/g2')[0])).toEqual({ name: 'Examen final', weight: 20 })
+  expect(body(calls('PUT /app/classes/k/grade-categories/g2')[0])).toEqual({ name: 'Examen final', weight: 20, drop_lowest: 0 })
   expect(screen.getByTestId('grading-category-g1-share')).toHaveTextContent('66,7 %')
   expect(screen.getByTestId('grading-category-g2-share')).toHaveTextContent('33,3 %')
 
@@ -117,6 +117,24 @@ test('grade categories: added with a weight, their shares follow the total, edit
   fireEvent.click(screen.getByTestId('grading-category-delete-submit'))
   await waitFor(() => expect(screen.queryByTestId('grading-category-g1')).not.toBeInTheDocument())
   expect(screen.getByTestId('grading-category-g2-share')).toHaveTextContent('100 %')
+})
+
+test('a category\'s dropped cells: typed whole, sent with the save, and said on its line', async () => {
+  const { calls } = backend({ seed: [['Contrôle continu', 40]] })
+  const { container } = renderApp('/workspace/org-a/classes/k?tab=grades')
+  expect(await screen.findByTestId('grading-category-g1-label')).toBeInTheDocument()
+  expect(screen.queryByTestId('grading-category-g1-drop-value')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('grading-category-g1-edit'))
+  expect(screen.getByTestId('grading-category-g1-drop')).toHaveValue('0')
+  fireEvent.change(screen.getByTestId('grading-category-g1-drop'), { target: { value: '1,5' } })
+  expect(screen.getByTestId('grading-category-g1-drop-error')).toHaveTextContent('nombre entier')
+  expect(screen.getByTestId('grading-category-g1-save')).toBeDisabled()
+  fireEvent.change(screen.getByTestId('grading-category-g1-drop'), { target: { value: '1' } })
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  fireEvent.click(screen.getByTestId('grading-category-g1-save'))
+  expect(await screen.findByTestId('grading-category-g1-drop-value')).toHaveTextContent('notes écartées : 1')
+  expect(body(calls('PUT /app/classes/k/grade-categories/g1')[0])).toEqual({ name: 'Contrôle continu', weight: 40, drop_lowest: 1 })
 })
 
 test('grading rules: the defaults, changed and saved; a pass mark out of the scale is not sent', async () => {
@@ -173,4 +191,10 @@ test('weights and pass marks as typed', () => {
   expect(['40', '2,5', ' 0.25 ', '1000', '٤٠'].map(weightOf)).toEqual([40, 2.5, 0.25, 1000, 40])
   expect(['0', '-1', '1000,5', '33.333', 'abc', ''].map(weightOf)).toEqual([null, null, null, null, null, null])
   expect(['10', '12,5', '20', '0', '20.01', '9.995'].map(passMarkOf)).toEqual([10, 12.5, 20, null, null, null])
+})
+
+test('a number of dropped cells as typed', () => {
+  expect(dropLowestOf('')).toBe(0)
+  expect(dropLowestOf(' 2 ')).toBe(2)
+  for (const bad of ['-1', '1,5', 'a', '1000', '500']) expect(dropLowestOf(bad)).toBeNull()
 })

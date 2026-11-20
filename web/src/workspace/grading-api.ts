@@ -28,6 +28,8 @@ export interface GradeCategory {
   /** The part of the final grade when every category counts, 0 to 1. */
   share: number
   position: number
+  /** How many of a student's lowest counted cells the average leaves out (0: none). */
+  drop_lowest: number
   updated_at: string
 }
 
@@ -42,6 +44,7 @@ export type RulesInput = Omit<GradingRules, 'scale'>
 export const CATEGORIES_MAX = 12
 export const CATEGORY_NAME_MAX = 60
 export const WEIGHT_MAX = 1000
+export const DROP_LOWEST_MAX = 499
 export const SCALE = 20
 
 const root = (classId: string) => `/app/classes/${encodeURIComponent(classId)}`
@@ -74,7 +77,7 @@ export async function saveRules(qc: QueryClient, classId: string, input: RulesIn
 export const createCategory = async (qc: QueryClient, classId: string, input: { name: string; weight: number }) =>
   store(qc, classId, await api.post<Grading>(`${root(classId)}/grade-categories`, input))
 
-export const updateCategory = async (qc: QueryClient, classId: string, id: string, input: { name: string; weight: number }) =>
+export const updateCategory = async (qc: QueryClient, classId: string, id: string, input: { name: string; weight: number; drop_lowest?: number }) =>
   store(qc, classId, await api.put<Grading>(`${root(classId)}/grade-categories/${encodeURIComponent(id)}`, input))
 
 export const deleteCategory = async (qc: QueryClient, classId: string, id: string) =>
@@ -96,6 +99,13 @@ export function weightOf(text: string): number | null {
   return n !== null && n > 0 && n <= WEIGHT_MAX && Math.abs(n * 100 - Math.round(n * 100)) < 1e-6 ? n : null
 }
 
+/** A number of dropped cells as typed (empty: 0): a whole number from 0 to DROP_LOWEST_MAX; null otherwise. */
+export function dropLowestOf(text: string): number | null {
+  const s = text.trim()
+  if (s === '') return 0
+  return /^\d{1,3}$/.test(s) && Number(s) <= DROP_LOWEST_MAX ? Number(s) : null
+}
+
 /** A pass mark as typed: more than 0, at most 20, two decimals at most; null otherwise. */
 export function passMarkOf(text: string): number | null {
   const n = numberOf(text)
@@ -106,6 +116,7 @@ export function passMarkOf(text: string): number | null {
 export const GRADING_ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_name: 'grading.error.name',
   invalid_weight: 'grading.error.weight',
+  invalid_drop_lowest: 'grading.error.dropLowest',
   name_taken: 'grading.error.nameTaken',
   too_many: 'grading.error.tooMany',
   invalid_order: 'grading.error.order',

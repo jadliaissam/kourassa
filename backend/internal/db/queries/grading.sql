@@ -2,7 +2,7 @@
 -- org_id; the class is checked as the actor's own before (classes.Owned).
 
 -- name: ListGradeCategories :many
-SELECT id, name, weight::float8 AS weight, position, updated_at
+SELECT id, name, weight::float8 AS weight, position, drop_lowest, updated_at
 FROM grade_categories
 WHERE class_id = @class_id AND org_id = @org_id
 ORDER BY position, id
@@ -21,16 +21,20 @@ SELECT EXISTS (
   WHERE class_id = @class_id AND org_id = @org_id AND lower(name) = lower(@name::text) AND id <> @except_id);
 
 -- name: CreateGradeCategory :exec
-INSERT INTO grade_categories (id, org_id, class_id, name, weight, position)
-VALUES (@id, @org_id, @class_id, @name, (@weight::float8)::numeric(6,2), @position);
+INSERT INTO grade_categories (id, org_id, class_id, name, weight, position, drop_lowest)
+VALUES (@id, @org_id, @class_id, @name, (@weight::float8)::numeric(6,2), @position, @drop_lowest);
+
+-- The columns of a category (a rattrapage has none: it follows its exam).
+-- name: CountCategoryColumns :one
+SELECT count(*)::integer FROM assessments WHERE category_id = @category_id AND class_id = @class_id AND org_id = @org_id;
 
 -- name: UpdateGradeCategory :execrows
-UPDATE grade_categories SET name = @name, weight = (@weight::float8)::numeric(6,2), updated_at = now()
+UPDATE grade_categories SET name = @name, weight = (@weight::float8)::numeric(6,2), drop_lowest = @drop_lowest, updated_at = now()
 WHERE id = @id AND class_id = @class_id AND org_id = @org_id
-  AND (name <> @name OR weight <> (@weight::float8)::numeric(6,2));
+  AND (name <> @name OR weight <> (@weight::float8)::numeric(6,2) OR drop_lowest <> @drop_lowest);
 
 -- name: GetGradeCategoryForUpdate :one
-SELECT id, name, weight::float8 AS weight, position FROM grade_categories
+SELECT id, name, weight::float8 AS weight, position, drop_lowest FROM grade_categories
 WHERE id = @id AND class_id = @class_id AND org_id = @org_id FOR UPDATE;
 
 -- name: ReorderGradeCategories :execrows

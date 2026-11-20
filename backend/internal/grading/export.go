@@ -27,12 +27,12 @@ import (
 )
 
 type exportLabel struct {
-	student, id, average, final, result, passed, failed, excused, missing, draft, rattrapage, counts, sheet string
+	student, id, average, final, result, passed, failed, excused, missing, draft, rattrapage, counts, sheet, dropped string
 }
 
 var exportLabels = map[string]exportLabel{
-	"fr": {"Étudiant", "N° étudiant", "Moyenne", "Moyenne générale (/20)", "Résultat", "Validé", "Non validé", "Dispensé", "Absent", "brouillon", "rattrapage de", "compte", "Notes"},
-	"ar": {"الطالب", "رقم الطالب", "معدل", "المعدل العام (/20)", "النتيجة", "ناجح", "غير ناجح", "معفى", "غائب", "مسودة", "استدراك", "يُحتسب", "النقط"},
+	"fr": {"Étudiant", "N° étudiant", "Moyenne", "Moyenne générale (/20)", "Résultat", "Validé", "Non validé", "Dispensé", "Absent", "brouillon", "rattrapage de", "compte", "Notes", "non comptée"},
+	"ar": {"الطالب", "رقم الطالب", "معدل", "المعدل العام (/20)", "النتيجة", "ناجح", "غير ناجح", "معفى", "غائب", "مسودة", "استدراك", "يُحتسب", "النقط", "غير محتسبة"},
 }
 
 // exportText keeps free text (names, titles) from starting a spreadsheet
@@ -151,6 +151,7 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 		line := make([]xlsx.Cell, 0, len(header))
 		line = append(line, xlsx.Text(exportText(st.Name)), xlsx.Text(exportText(ids[st.MemberID])))
 		for _, cell := range st.Cells {
+			n := len(line)
 			switch cell.Status {
 			case Excused:
 				line = append(line, xlsx.Text(L.excused))
@@ -168,6 +169,16 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 					continue
 				}
 				line = append(line, num(cell.Value))
+			}
+			// A cell the category's drop-lowest left out says so, as text
+			// ("12 (non comptée)"): the file agrees with the averages.
+			if cell.Dropped {
+				c := line[n]
+				t := c.Text
+				if c.Num != nil {
+					t = exportNum(c.Num)
+				}
+				line[n] = xlsx.Text(t + " (" + L.dropped + ")")
 			}
 		}
 		for _, avg := range st.Averages {

@@ -88,6 +88,8 @@ export interface MemberGradeCell {
   raw?: number
   reason?: string
   counts?: number
+  /** Left out of the category's average by its drop-lowest. */
+  dropped?: boolean
 }
 
 export interface MemberAttempt {

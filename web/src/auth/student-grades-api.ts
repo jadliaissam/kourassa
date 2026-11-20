@@ -16,6 +16,8 @@ export interface GradeStats {
 }
 
 export interface MyGradeCell {
+  /** The category's drop-lowest left this cell out of its average (sent once the category is complete). */
+  dropped?: boolean
   status: 'graded' | 'missing' | 'excused' | 'pending'
   /** On 20: the grade (the professor's when overridden), 0 when missing, null when pending or excused. */
   value: number | null

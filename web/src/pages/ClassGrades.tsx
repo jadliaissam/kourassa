@@ -19,6 +19,7 @@ import {
   CATEGORIES_MAX,
   CATEGORY_NAME_MAX,
   createCategory,
+  dropLowestOf,
   deleteCategory,
   GRADING_ERRORS,
   gradingKey,
@@ -163,20 +164,22 @@ function CategoryRow({
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState(category.name)
   const [weight, setWeight] = useState(String(category.weight))
+  const [drop, setDrop] = useState(String(category.drop_lowest))
   const parsed = weightOf(weight)
+  const dropParsed = dropLowestOf(drop)
   const save = useMutation({
-    mutationFn: () => updateCategory(qc, classId, category.id, { name, weight: parsed! }),
+    mutationFn: () => updateCategory(qc, classId, category.id, { name, weight: parsed!, drop_lowest: dropParsed! }),
     onSuccess: () => setEditing(false),
   })
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (parsed !== null && !save.isPending) save.mutate()
+    if (parsed !== null && dropParsed !== null && !save.isPending) save.mutate()
   }
   const error = save.error ?? moveError
   return (
     <li data-testid={id} className="flex flex-col gap-2 py-3">
       {editing ? (
-        <form data-testid={`${id}-form`} noValidate onSubmit={submit} className="grid gap-2 sm:grid-cols-[2fr_1fr_auto] sm:items-start">
+        <form data-testid={`${id}-form`} noValidate onSubmit={submit} className="grid gap-2 sm:grid-cols-[2fr_1fr_1fr_auto] sm:items-start">
           <Input testId={`${id}-name`} label={t('grading.field.name')} dir="auto" value={name} maxLength={CATEGORY_NAME_MAX} onChange={(e) => setName(e.target.value)} />
           <Input
             testId={`${id}-weight`}
@@ -188,8 +191,18 @@ function CategoryRow({
             error={parsed === null ? t('grading.error.weight') : undefined}
             onChange={(e) => setWeight(e.target.value)}
           />
+          <Input
+            testId={`${id}-drop`}
+            label={t('grading.field.dropLowest')}
+            inputMode="numeric"
+            dir="ltr"
+            value={drop}
+            maxLength={3}
+            error={dropParsed === null ? t('grading.error.dropLowest') : undefined}
+            onChange={(e) => setDrop(e.target.value)}
+          />
           <div data-testid={`${id}-form-actions`} className="flex gap-2 sm:mt-7">
-            <Button testId={`${id}-save`} type="submit" size="sm" disabled={parsed === null || !name.trim()} loading={save.isPending}>
+            <Button testId={`${id}-save`} type="submit" size="sm" disabled={parsed === null || dropParsed === null || !name.trim()} loading={save.isPending}>
               {t('common.save')}
             </Button>
             <Button
@@ -218,6 +231,11 @@ function CategoryRow({
               {t('grading.weightValue', { weight: fmt.number(category.weight) })}
             </span>
           </span>
+          {category.drop_lowest > 0 && (
+            <span data-testid={`${id}-drop-value`} className="shrink-0 text-xs text-fg-muted">
+              {t('grading.dropLowestValue', { count: category.drop_lowest })}
+            </span>
+          )}
           {!readOnly && (
             <div data-testid={`${id}-actions`} className="flex shrink-0 items-center gap-0.5 pointer-coarse:gap-3">
               <Button testId={`${id}-up`} variant="ghost" size="icon" className="size-9" disabled={index === 0 || moving} aria-label={t('outline.up', { title: category.name })} onClick={() => onMove(-1)}>
@@ -243,6 +261,7 @@ function CategoryRow({
                 onClick={() => {
                   setName(category.name)
                   setWeight(String(category.weight))
+                  setDrop(String(category.drop_lowest))
                   setEditing(true)
                 }}
               >
