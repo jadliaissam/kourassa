@@ -8,6 +8,7 @@ import { ClassTimeZone } from '../app/ClassTimeZone'
 import { TimeZoneProvider } from '../i18n/TimeZoneProvider'
 import { StudentShell } from '../app/StudentShell'
 import { myClassesQuery, myClassQuery, mySyllabusQuery } from '../auth/student-classes-api'
+import { myEngagementQuery } from '../auth/student-engagement-api'
 import { myMaterialsQuery } from '../auth/student-materials-api'
 import { myQuizzesQuery, myResultsQuery } from '../auth/student-quizzes-api'
 import { useI18n } from '../i18n/i18n-context'
@@ -31,6 +32,7 @@ import { AnnouncementsCard } from './StudentAnnouncements'
 import { myAnnouncementsQuery } from '../app/announcements-api'
 import { myClassChatQuery } from '../app/chat-api'
 import { ChatCard, DmCard } from './StudentChat'
+import { MyPoints } from './StudentPoints'
 
 // The Markdown renderer is a lazy chunk (never in the app shell).
 const Markdown = lazy(() => import('../markdown/Markdown'))
@@ -134,8 +136,11 @@ function StudentClassPageIn() {
   const announcements = useInfiniteQuery({ ...myAnnouncementsQuery(classId), enabled: active })
   // The discussion (M8-T01b), under the announcements: its channel list is read with the rest.
   const chat = useQuery({ ...myClassChatQuery(classId), enabled: active })
+  // "Mes points" (M11-T01b): drawn with the rest (never pushing it down); nothing while the class has points off.
+  const points = useQuery({ ...myEngagementQuery(classId), enabled: active })
   const contentLoading =
     chat.isLoading ||
+    points.isLoading ||
     syllabus.isLoading || materials.isLoading || quizzes.isLoading || results.isLoading || labs.isLoading || assignments.isLoading || announcements.isLoading
   // The bell's link to an announcement (M7-T02b): #announcements, scrolled to
   // once the content is drawn.
@@ -197,6 +202,7 @@ function StudentClassPageIn() {
                 <SkeletonText testId="student-class-content-loading" lines={4} />
               ) : (
                 <>
+                  <MyPoints data={points} />
                   <AnnouncementsCard data={announcements} />
                   <ChatCard classId={classId} data={chat} />
                   <DmCard classId={classId} data={chat} />

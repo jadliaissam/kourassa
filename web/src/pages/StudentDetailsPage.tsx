@@ -17,12 +17,14 @@ import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
 import { memberProgressQuery } from '../workspace/materials-api'
 import { memberDetailsKey, memberDetailsQuery, memberGradesQuery, NOTE_MAX, saveNote, type MemberAttempt, type MemberDetails, type MemberGrades } from '../workspace/member-details-api'
+import { classPointsQuery, engagementQuery } from '../workspace/engagement-api'
 import { marksQuery } from '../workspace/participation-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { changesChannel, chatErrorText, chatNotice, classChatKey, classChatQuery, dmListKey, openDm, type ChatChannel, type ClassChat } from '../app/chat-api'
 import { meQuery } from '../auth/session'
 import { Icon } from '../ui/Icon'
 import { ChatConversation } from './ChatConversation'
+import { EngagementBreakdown } from './EngagementBreakdown'
 import { ParticipationModal } from './ParticipationModal'
 import { JustificationsPanel } from './Justifications'
 import { MemberDeleteSection } from './MemberDeleteDialog'
@@ -145,6 +147,7 @@ function Details({ orgId, classId, d, chat }: { orgId: string; classId: string; 
             </p>
             <LatestMarks classId={classId} memberId={m.member_id} />
           </section>
+          {m.status === 'active' && <PointsSection classId={classId} memberId={m.member_id} />}
           <NoteSection key={d.note?.updated_at ?? 'none'} classId={classId} memberId={m.member_id} note={d.note} />
         </div>
         <div data-testid="student-details-main" className="flex flex-col gap-6">
@@ -209,6 +212,41 @@ function Details({ orgId, classId, d, chat }: { orgId: string; classId: string; 
         onClose={() => setMarking(null)}
       />
     </>
+  )
+}
+
+/**
+ * The student's points (M11-T01b), where the class has them on: the total and
+ * the events behind it under the class's current rules. Never in grades.
+ */
+function PointsSection({ classId, memberId }: { classId: string; memberId: string }) {
+  const { t } = useI18n()
+  const settings = useQuery(engagementQuery(classId))
+  const on = settings.data?.enabled === true
+  const points = useQuery(classPointsQuery(classId, on))
+  const mine = points.data?.find((p) => p.member_id === memberId)
+  if (!on || !mine) return null
+  return (
+    <section data-testid="student-details-points" aria-labelledby="student-details-points-title" className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
+      <h2 data-testid="student-details-points-title" id="student-details-points-title" className="mb-2 text-base font-semibold">
+        {t('engagement.details.title')}
+      </h2>
+      <p data-testid="student-details-points-total" className="mb-2 text-2xl font-semibold tabular-nums">
+        <bdi data-testid="student-details-points-total-value" dir="ltr">
+          {mine.total}
+        </bdi>
+      </p>
+      <p data-testid="student-details-points-hint" className="mb-2 text-xs text-fg-muted">
+        {t('engagement.details.hint')}
+      </p>
+      {mine.breakdown.some((l) => l.count > 0) ? (
+        <EngagementBreakdown testId="student-details-points-lines" label={t('engagement.details.breakdown')} lines={mine.breakdown} />
+      ) : (
+        <p data-testid="student-details-points-empty" className="text-sm text-fg-muted">
+          {t('engagement.details.empty')}
+        </p>
+      )}
+    </section>
   )
 }
 

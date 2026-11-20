@@ -22,6 +22,7 @@ import { RosterImportModal, RosterList } from './RosterImport'
 import { chatErrorText, classChatQuery, setChatMute } from '../app/chat-api'
 import { meQuery } from '../auth/session'
 import { classQuery } from '../workspace/classes-api'
+import { classPointsQuery, engagementQuery } from '../workspace/engagement-api'
 import {
   createGroup,
   deleteGroup,
@@ -64,6 +65,11 @@ export function StudentsTab({ classId }: { classId: string }) {
   const chat = useQuery(classChatQuery(classId))
   const canMute = !impersonating && cls.data?.archived_at === null && chat.data?.read_only === ''
   const rows = members.data?.pages.flatMap((p) => p.members) ?? []
+  // The Points column (M11-T01b), only where the class has points on: read once, then on engagement.changed and a session's close.
+  const engagement = useQuery(engagementQuery(classId))
+  const pointsOn = engagement.data?.enabled === true
+  const points = useQuery(classPointsQuery(classId, pointsOn))
+  const totals = new Map((points.data ?? []).map((p) => [p.member_id, p.total]))
 
   const pick = (f: MemberFilter) => {
     setFilter(f)
@@ -197,6 +203,20 @@ export function StudentsTab({ classId }: { classId: string }) {
                         </span>
                       ),
                   },
+                  ...(pointsOn
+                    ? [
+                        {
+                          key: 'points',
+                          header: t('engagement.column'),
+                          align: 'end' as const,
+                          cell: (m: Member) => (
+                            <bdi data-testid={`students-points-${m.id}`} dir="ltr" className="font-medium tabular-nums">
+                              {points.data ? (totals.get(m.id) ?? '–') : ''}
+                            </bdi>
+                          ),
+                        },
+                      ]
+                    : []),
                   {
                     key: 'actions',
                     header: '',
