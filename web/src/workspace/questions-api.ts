@@ -345,17 +345,21 @@ export interface ItemDraft {
 /** A premise, response or item as the server reads it: spaces trimmed and collapsed. */
 export const partText = (s: string) => s.trim().replace(/\s+/g, ' ')
 
-/** 1 to 300 characters on one line, without control or bidi-override characters (backend: questions/matching.go). */
-const partOk = (s: string) => s.length > 0 && [...s].length <= PART_MAX && !/[\p{Cc}‪-‮⁦-⁩]/u.test(s)
+/** Control and format characters (bidi marks and overrides, zero-width joiners): the server refuses them in one-line text (questions.go invalidText). */
+export const hasHiddenChars = (s: string) => /[\p{Cc}\p{Cf}]/u.test(s)
+
+/** 1 to 300 characters (the hidden characters are checked apart, to be named). */
+const partOk = (s: string) => s.length > 0 && [...s].length <= PART_MAX
 
 /** The extra responses written one per line, as the server would keep them (empty lines out). */
 export const extrasOf = (text: string) => text.split(/\r?\n/).map(partText).filter(Boolean)
 
 /** What the server would refuse in a matching question (backend: questions.BuildMatching), if anything. */
-export function matchingProblem(pairs: { premise: string; response: string }[], extrasText: string): 'pairs' | 'duplicatePairs' | 'matchExtras' | null {
+export function matchingProblem(pairs: { premise: string; response: string }[], extrasText: string): 'pairs' | 'duplicatePairs' | 'matchExtras' | 'hiddenChars' | null {
   if (pairs.length < PAIRS_MIN || pairs.length > PAIRS_MAX) return 'pairs'
   const premises = pairs.map((p) => partText(p.premise))
   const responses = pairs.map((p) => partText(p.response))
+  if ([...premises, ...responses, ...extrasOf(extrasText)].some(hasHiddenChars)) return 'hiddenChars'
   if (![...premises, ...responses].every(partOk)) return 'pairs'
   if (new Set(premises).size !== premises.length || new Set(responses).size !== responses.length) return 'duplicatePairs'
   const unique = [...new Set(extrasOf(extrasText))]
@@ -364,9 +368,10 @@ export function matchingProblem(pairs: { premise: string; response: string }[], 
 }
 
 /** What the server would refuse in an ordering question (backend: questions.BuildOrdering), if anything. */
-export function itemsProblem(items: { text: string }[]): 'items' | 'duplicateItems' | null {
+export function itemsProblem(items: { text: string }[]): 'items' | 'duplicateItems' | 'hiddenChars' | null {
   if (items.length < ITEMS_MIN || items.length > ITEMS_MAX) return 'items'
   const texts = items.map((i) => partText(i.text))
+  if (texts.some(hasHiddenChars)) return 'hiddenChars'
   if (!texts.every(partOk)) return 'items'
   return new Set(texts).size !== texts.length ? 'duplicateItems' : null
 }
@@ -380,4 +385,17 @@ export function orderingPairs(order: string[], right: string[]): { right: number
     if (at !== -1 && order[at + 1] === right[i + 1]) n++
   }
   return { right: n, total }
+}
+
+/**
+ * Ordering's review marks, as the scoring counts them (neighbouring pairs, not positions): for each item of the
+ * student's order after the first, whether it stands right after the item before it in the right order.
+ * The first item has none (null).
+ */
+export function keptNeighbours(given: string[], right: string[]): (boolean | null)[] {
+  return given.map((id, i) => {
+    if (i === 0) return null
+    const at = right.indexOf(given[i - 1]!)
+    return at !== -1 && right[at + 1] === id
+  })
 }

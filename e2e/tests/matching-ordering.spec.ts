@@ -257,6 +257,10 @@ test('matching and ordering: written in the bank, answered on a phone in French 
     await expect(s.locator('[data-testid$="-order-given-2-text"]')).toContainText(ORDER[3]!)
     await expect(s.locator('[data-testid$="-order-key-2-text"]')).toContainText(ORDER[2]!)
     if (lang === 'fr') {
+      // The marks follow the scoring's neighbouring pairs: given order 1, 2, 4, 3 keeps the first pair only.
+      await expect(s.locator('[data-testid$="-order-given-0-mark"]')).toHaveCount(0)
+      await expect(s.locator('[data-testid$="-order-given-1-mark"]')).toContainText('Suit bien le précédent')
+      await expect(s.locator('[data-testid$="-order-given-2-mark"]')).toContainText('Ne suit pas le précédent')
       await expect(s.locator('[data-testid$="-match-0-mark"]')).toContainText(/Juste|Faux/)
       // The questions are shuffled: compare as a set.
       const earned = (await cards.locator('[data-testid$="-earned"]').allInnerTexts()).map((x) => x.replace(/\s+/g, ' ').trim()).sort()

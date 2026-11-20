@@ -546,6 +546,40 @@ test('a matching question edited keeps its premises ids; partial credit off is s
   })
 })
 
+test('an ordering question edited keeps its item ids (moved, reworded) and a hidden character is named before the request', async () => {
+  const ORDER: Question = {
+    ...SINGLE,
+    id: 'q8',
+    kind: 'ordering',
+    prompt_md: 'Classez.',
+    choices: [],
+    partial_credit: true,
+    items: [
+      { id: 'ia', text: 'Un' },
+      { id: 'ib', text: 'Deux' },
+      { id: 'ic', text: 'Trois' },
+    ],
+  }
+  const { calls } = backend([ORDER])
+  renderApp('/workspace/org-a/courses/c1/questions/q8')
+  fireEvent.click(await screen.findByTestId('question-item-2-up'))
+  fireEvent.change(screen.getByTestId('question-item-0-text'), { target: { value: 'Un\u200F' } })
+  fireEvent.click(screen.getByTestId('question-save'))
+  expect(screen.getByTestId('question-save-error')).toHaveTextContent('invisible')
+  expect(calls('PUT /app/courses/c1/questions/q8')).toHaveLength(0)
+  fireEvent.change(screen.getByTestId('question-item-0-text'), { target: { value: 'Un (début)' } })
+  fireEvent.click(screen.getByTestId('question-save'))
+  await screen.findByText('Question enregistrée.')
+  expect(body(calls('PUT /app/courses/c1/questions/q8')[0])).toMatchObject({
+    items: [
+      { id: 'ia', text: 'Un (début)' },
+      { id: 'ic', text: 'Trois' },
+      { id: 'ib', text: 'Deux' },
+    ],
+    partial_credit: true,
+  })
+})
+
 test('an ordering question (M10-T02b): 3 to 10 items in the right order, moved, partial credit sent, a preview that starts scrambled', async () => {
   const { calls } = backend()
   const { container } = renderApp('/workspace/org-a/courses/c1/questions/new')

@@ -4,6 +4,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { expect, test, vi } from 'vitest'
 import { answered } from '../auth/student-quizzes-api'
+import { keptNeighbours, orderingPairs } from '../workspace/questions-api'
 import { I18nProvider } from '../i18n/I18nProvider'
 import MatchingAnswer from './MatchingAnswer'
 import OrderingAnswer from './OrderingAnswer'
@@ -112,4 +113,17 @@ test('answered(): matching needs every premise, ordering a full permutation', ()
   expect(answered(['a', 'b'], o)).toBe(false)
   expect(answered(['c', 'a', 'b'], o)).toBe(true)
   expect(answered(undefined, o)).toBe(false)
+})
+
+test('keptNeighbours marks the neighbouring pairs the scoring counts: the last of five moved to the front keeps 3 of 4', () => {
+  const right = ['a', 'b', 'c', 'd', 'e']
+  const given = ['e', 'a', 'b', 'c', 'd']
+  // The first item has no mark; a, b, c, d each follow the one before in the right order, except a after e.
+  expect(keptNeighbours(given, right)).toEqual([null, false, true, true, true])
+  const kept = keptNeighbours(given, right).filter((k) => k === true).length
+  expect(kept).toBe(orderingPairs(given, right).right)
+  expect(orderingPairs(given, right)).toEqual({ right: 3, total: 4 })
+  // A reversed order keeps none; the right order keeps all.
+  expect(keptNeighbours([...right].reverse(), right).filter((k) => k === true)).toHaveLength(0)
+  expect(keptNeighbours(right, right)).toEqual([null, true, true, true, true])
 })

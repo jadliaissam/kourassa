@@ -23,6 +23,7 @@ import { Badge } from '../ui/Badge'
 import { Icon } from '../ui/Icon'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
+import { keptNeighbours } from '../workspace/questions-api'
 import { Feedback } from './StudentGrades'
 
 const Markdown = lazy(() => import('../markdown/Markdown'))
@@ -151,11 +152,11 @@ function QuestionCard({ id, q, keyed }: { id: string; q: ReviewQuestion; keyed: 
 }
 
 /** A mark beside a choice or an answer: a word and an icon, never a colour alone. */
-function Mark({ testId, kind }: { testId: string; kind: 'chosen' | 'right' | 'correct' | 'wrong' | 'inPlace' | 'outOfPlace' }) {
+function Mark({ testId, kind }: { testId: string; kind: 'chosen' | 'right' | 'correct' | 'wrong' | 'kept' | 'broken' }) {
   const { t } = useI18n()
-  const good = kind === 'right' || kind === 'correct' || kind === 'inPlace'
-  const bad = kind === 'wrong' || kind === 'outOfPlace'
-  const label = { chosen: 'myReview.chosen', right: 'myReview.right', correct: 'review.correct', wrong: 'review.wrong', inPlace: 'review.inPlace', outOfPlace: 'review.outOfPlace' } as const
+  const good = kind === 'right' || kind === 'correct' || kind === 'kept'
+  const bad = kind === 'wrong' || kind === 'broken'
+  const label = { chosen: 'myReview.chosen', right: 'myReview.right', correct: 'review.correct', wrong: 'review.wrong', kept: 'review.followsPrevious', broken: 'review.notFollowsPrevious' } as const
   return (
     <span
       data-testid={testId}
@@ -284,7 +285,10 @@ function Answer({ id, q, keyed }: { id: string; q: ReviewQuestion; keyed: boolea
     case 'matching': {
       const responses = new Map((q.responses ?? []).map((r) => [r.id, r.text]))
       const given = a && typeof a === 'object' && !Array.isArray(a) ? a : {}
+      if (empty && !key) return none
       return (
+        <>
+        {empty && none}
         <ol data-testid={`${id}-matches`} className="flex flex-col gap-2 text-sm">
           {(q.premises ?? []).map((p, i) => {
             const mine = given[p.id]
@@ -310,12 +314,14 @@ function Answer({ id, q, keyed }: { id: string; q: ReviewQuestion; keyed: boolea
             )
           })}
         </ol>
+        </>
       )
     }
     case 'ordering': {
       const items = new Map((q.items ?? []).map((x) => [x.id, x.text]))
       const given = Array.isArray(a) ? a : []
       const right = key?.order
+      const kept = right ? keptNeighbours(given, right) : []
       const list = (testId: string, title: string, ids: string[], mark: boolean) => (
         <div data-testid={testId} className="flex flex-col gap-1.5">
           <h4 data-testid={`${testId}-title`} className="text-sm font-medium">
@@ -330,7 +336,7 @@ function Answer({ id, q, keyed }: { id: string; q: ReviewQuestion; keyed: boolea
                 <span data-testid={`${testId}-${i}-text`} dir="auto" className="min-w-0 flex-1 break-words">
                   {items.get(x) ?? ''}
                 </span>
-                {mark && right && <Mark testId={`${testId}-${i}-mark`} kind={right[i] === x ? 'inPlace' : 'outOfPlace'} />}
+                {mark && right && kept[i] != null && <Mark testId={`${testId}-${i}-mark`} kind={kept[i] ? 'kept' : 'broken'} />}
               </li>
             ))}
           </ol>
@@ -340,6 +346,11 @@ function Answer({ id, q, keyed }: { id: string; q: ReviewQuestion; keyed: boolea
         <div data-testid={`${id}-order`} className="flex flex-col gap-3">
           {given.length === 0 ? none : list(`${id}-order-given`, t('myReview.orderGiven'), given, true)}
           {right && list(`${id}-order-key`, t('myReview.orderRight'), right, false)}
+          {right && (
+            <p data-testid={`${id}-order-hint`} className="text-sm text-fg-muted">
+              {t('review.orderHint')}
+            </p>
+          )}
         </div>
       )
     }

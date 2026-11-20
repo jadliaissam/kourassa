@@ -188,7 +188,7 @@ function inputOf(d: Draft, creating: boolean): QuestionInput {
   return input
 }
 
-type Problem = 'prompt' | 'choices' | 'duplicate' | 'answer' | 'number' | 'tolerance' | 'accepted' | 'blanks' | 'distractors' | 'pairs' | 'duplicatePairs' | 'matchExtras' | 'items' | 'duplicateItems' | 'maxWords' | 'guidance' | 'points' | 'tags'
+type Problem = 'prompt' | 'choices' | 'duplicate' | 'answer' | 'number' | 'tolerance' | 'accepted' | 'blanks' | 'distractors' | 'pairs' | 'duplicatePairs' | 'matchExtras' | 'items' | 'duplicateItems' | 'hiddenChars' | 'maxWords' | 'guidance' | 'points' | 'tags'
 
 /** The first thing the server would refuse, so the form can say it before the request. */
 function problemOf(d: Draft, tagsMax = TAGS_MAX): Problem | null {
@@ -410,7 +410,7 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
     tried && problem
       ? t(fromAi && problem === 'tags' ? 'aiGen.error.tags' : `questions.error.${problem}`)
       : save.isError
-        ? t(errorMessageKey(save.error, fromAi ? DRAFT_ERRORS : QUESTION_ERRORS))
+        ? t(errorMessageKey(save.error, fromAi ? DRAFT_ERRORS : draft.kind === 'matching' ? { ...QUESTION_ERRORS, invalid_distractors: 'questions.error.matchExtras' } : QUESTION_ERRORS))
         : null
   return (
     <form ref={form} data-testid="question-form" noValidate onSubmit={submit} className="flex flex-col gap-5 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">

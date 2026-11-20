@@ -24,7 +24,7 @@ import { useToast } from '../ui/toast-context'
 import { GRADE_COMMENT_MAX, REVIEW_ERRORS, reviewQuery, setAnswerGrade, type Review, type ReviewQuestion } from '../workspace/attempt-review-api'
 import { classQuery } from '../workspace/classes-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
-import { numberOf } from '../workspace/questions-api'
+import { keptNeighbours, numberOf } from '../workspace/questions-api'
 
 const Markdown = lazy(() => import('../markdown/Markdown'))
 const route = getRouteApi('/workspace/$orgId/classes/$classId/quizzes/$quizId/attempts/$attemptId')
@@ -220,7 +220,7 @@ function Answer({ id, q }: { id: string; q: ReviewQuestion }) {
             return (
               <li key={p.id} data-testid={`${id}-match-${i}`} className="flex flex-wrap items-center gap-2">
                 <span data-testid={`${id}-match-${i}-text`} dir="auto">
-                  {p.text} → {(mine && responses.get(mine)) || '—'}
+                  {t('myReview.match', { premise: '\u2068' + p.text + '\u2069', response: '\u2068' + ((mine && responses.get(mine)) || '—') + '\u2069' })}
                 </span>
                 <Badge testId={`${id}-match-${i}-mark`} tone={mine === right ? 'success' : 'warning'}>
                   <Icon testId={`${id}-match-${i}-mark-icon`} name={mine === right ? 'check' : 'close'} className="size-3.5" />
@@ -241,6 +241,7 @@ function Answer({ id, q }: { id: string; q: ReviewQuestion }) {
       const items = new Map((q.data.items ?? []).map((x) => [x.id, x.text]))
       const given = Array.isArray(a) ? a : []
       const right = q.key.order ?? []
+      const kept = keptNeighbours(given, right)
       const list = (testId: string, title: string, ids: string[], mark: boolean) => (
         <div data-testid={testId} className="flex flex-col gap-1">
           <h3 data-testid={`${testId}-title`} className="text-sm font-medium">
@@ -252,10 +253,10 @@ function Answer({ id, q }: { id: string; q: ReviewQuestion }) {
                 <span data-testid={`${testId}-${i}-text`} dir="auto">
                   {i + 1}. {items.get(x) ?? ''}
                 </span>
-                {mark && (
-                  <Badge testId={`${testId}-${i}-mark`} tone={right[i] === x ? 'success' : 'warning'}>
-                    <Icon testId={`${testId}-${i}-mark-icon`} name={right[i] === x ? 'check' : 'close'} className="size-3.5" />
-                    {t(right[i] === x ? 'review.inPlace' : 'review.outOfPlace')}
+                {mark && kept[i] != null && (
+                  <Badge testId={`${testId}-${i}-mark`} tone={kept[i] ? 'success' : 'warning'}>
+                    <Icon testId={`${testId}-${i}-mark-icon`} name={kept[i] ? 'check' : 'close'} className="size-3.5" />
+                    {t(kept[i] ? 'review.followsPrevious' : 'review.notFollowsPrevious')}
                   </Badge>
                 )}
               </li>
@@ -267,6 +268,9 @@ function Answer({ id, q }: { id: string; q: ReviewQuestion }) {
         <div data-testid={`${id}-order`} className="flex flex-col gap-3">
           {list(`${id}-order-given`, t('review.orderGiven'), given, true)}
           {list(`${id}-order-key`, t('review.orderRight'), right, false)}
+          <p data-testid={`${id}-order-hint`} className="text-sm text-fg-muted">
+            {t('review.orderHint')}
+          </p>
         </div>
       )
     }

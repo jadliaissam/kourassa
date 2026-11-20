@@ -187,8 +187,12 @@ test('matching and ordering in the key mode: each pair and position marked by a 
   expect(screen.getByTestId(`${m}-match-1-key-text`)).toHaveTextContent('Tunisie')
   const o = 'quiz-review-attempt-1-q-1-order'
   expect([0, 1, 2].map((i) => screen.getByTestId(`${o}-given-${i}-text`).textContent)).toEqual(['Un', 'Trois', 'Deux'])
-  expect(screen.getByTestId(`${o}-given-0-mark`)).toHaveTextContent('À sa place')
-  expect(screen.getByTestId(`${o}-given-1-mark`)).toHaveTextContent('Mal placé')
+  // Marks follow the scoring: neighbouring pairs, not positions. The first item has none.
+  expect(screen.queryByTestId(`${o}-given-0-mark`)).not.toBeInTheDocument()
+  expect(screen.getByTestId(`${o}-given-1-mark`)).toHaveTextContent('Ne suit pas le précédent')
+  expect(screen.getByTestId(`${o}-given-2-mark`)).toHaveTextContent('Ne suit pas le précédent')
+  expect(screen.getByTestId(`${o}-given-1-mark-icon`)).toBeInTheDocument()
+  expect(screen.getByTestId(`${o}-hint`)).toHaveTextContent('paires')
   expect([0, 1, 2].map((i) => screen.getByTestId(`${o}-key-${i}-text`).textContent)).toEqual(['Un', 'Deux', 'Trois'])
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
@@ -202,4 +206,15 @@ test('matching and ordering in the answers mode show no right answer', async () 
   expect(screen.queryByTestId('quiz-review-attempt-1-q-0-match-1-key')).not.toBeInTheDocument()
   expect(screen.queryByTestId('quiz-review-attempt-1-q-0-match-0-mark')).not.toBeInTheDocument()
   expect(screen.queryByTestId('quiz-review-attempt-1-q-1-order-key')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('quiz-review-attempt-1-q-1-order-hint')).not.toBeInTheDocument()
+})
+
+test('a matching question with no answer says so, as the other kinds do', async () => {
+  document.cookie = 'kourassa-locale=fr; path=/'
+  const review = MATCH_REVIEW('answers')
+  review.attempts[0]!.questions[0]!.answer = null
+  backend(() => json(200, { review }))
+  renderApp('/home/classes/k1/quizzes/z1/review')
+  expect(await screen.findByTestId('quiz-review-attempt-1-q-0-none')).toHaveTextContent('Pas de réponse.')
+  expect(screen.queryByTestId('quiz-review-attempt-1-q-0-matches')).not.toBeInTheDocument()
 })
