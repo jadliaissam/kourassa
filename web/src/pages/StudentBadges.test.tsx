@@ -136,17 +136,26 @@ test('the leaderboard card: a joined student sees the list, ties share a rank, c
 })
 
 test('the leaderboard card: refusals are said (leaderboard_off, class_read_only, impersonation)', async () => {
-  const off = backend({ board: { enabled: true, opted_in: false, points: 3 }, put: () => apiError(409, 'leaderboard_off') })
+  const off: ReturnType<typeof backend> = backend({
+    board: { enabled: true, opted_in: false, points: 3 },
+    put: () => {
+      off.data.board = { enabled: false } // the professor switched it off meanwhile
+      return apiError(409, 'leaderboard_off')
+    },
+  })
   const first = renderApp('/home/classes/k1')
   fireEvent.click(await screen.findByTestId('student-leaderboard-join'))
-  expect(await screen.findByTestId('student-leaderboard-error')).toHaveTextContent('désactivé par l’enseignant')
-  off.data.board = { enabled: false }
+  // The board is read again, now off: the card goes and a notice stays.
+  await waitFor(() => expect(screen.queryByTestId('student-leaderboard')).toBeNull())
+  expect(screen.getByTestId('student-leaderboard-off-notice')).toHaveTextContent('désactivé par l’enseignant')
   first.unmount()
 
-  backend({ board: { enabled: true, opted_in: false, points: 3 }, put: () => apiError(409, 'class_read_only') })
+  const ro = backend({ board: { enabled: true, opted_in: false, points: 3 }, put: () => apiError(409, 'class_read_only') })
   const second = renderApp('/home/classes/k1')
   fireEvent.click(await screen.findByTestId('student-leaderboard-join'))
   expect(await screen.findByTestId('student-leaderboard-error')).toHaveTextContent('lecture seule')
+  // The class is read again (so the join goes once it reads read-only).
+  await waitFor(() => expect(ro.calls('GET /app/me/classes/k1').length).toBeGreaterThan(1))
   second.unmount()
 
   backend({ board: { enabled: true, opted_in: false, points: 3 }, put: () => apiError(403, 'read_only_impersonation') })
@@ -221,7 +230,7 @@ test("the student's page for the professor: the badges and the opt-in, \"Retirer
   const { container } = renderApp('/workspace/org-a/classes/k/students/m1')
   expect(await screen.findByTestId('student-details-badge-steady_5-name')).toHaveTextContent('Assidu')
   expect(screen.getByTestId('student-details-badge-first_checkin')).toBeInTheDocument()
-  expect(screen.getByTestId('student-details-badges-optin')).toHaveTextContent('y figure')
+  expect(screen.getByTestId('student-details-badges-optin')).toHaveTextContent('Classement : l’étudiant y figure.')
   await waitFor(() => expect(screen.getByTestId('student-details-badge-steady_5-remove')).toBeInTheDocument())
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
@@ -241,12 +250,34 @@ test("the student's page for the professor: the badges and the opt-in, \"Retirer
   expect(screen.getByTestId('student-details-badge-first_checkin')).toBeInTheDocument()
 })
 
+test("the student's page: a member who did not join the leaderboard reads \"n’y figure pas\"", async () => {
+  const api = profBackend()
+  api.data.members = [{ ...api.data.members[0]!, leaderboard_optin: false }]
+  renderApp('/workspace/org-a/classes/k/students/m1')
+  const line = await screen.findByTestId('student-details-badges-optin')
+  expect(line).toHaveTextContent('Classement : l’étudiant n’y figure pas.')
+  expect(line).not.toHaveTextContent('Classement : l’étudiant y figure.')
+})
+
+test("the student's page: a removal already done (404) closes the dialog; a reopened dialog shows no stale error", async () => {
+  profBackend({ refuse: 'not_found' })
+  renderApp('/workspace/org-a/classes/k/students/m1')
+  fireEvent.click(await screen.findByTestId('student-details-badge-steady_5-remove'))
+  fireEvent.click(await screen.findByTestId('student-details-badge-confirm'))
+  await waitFor(() => expect(screen.queryByTestId('student-details-badge-dialog-title')).toBeNull())
+})
+
 test("the student's page: a refused removal says why; no remove button on an archived class or under impersonation", async () => {
   profBackend({ refuse: 'class_read_only' })
   const first = renderApp('/workspace/org-a/classes/k/students/m1')
   fireEvent.click(await screen.findByTestId('student-details-badge-steady_5-remove'))
   fireEvent.click(await screen.findByTestId('student-details-badge-confirm'))
   expect(await screen.findByTestId('student-details-badge-error')).toHaveTextContent('lecture seule')
+  // Closed and opened again: the stale error is gone.
+  fireEvent.click(screen.getByTestId('student-details-badge-cancel'))
+  fireEvent.click(await screen.findByTestId('student-details-badge-steady_5-remove'))
+  await screen.findByTestId('student-details-badge-dialog-title')
+  expect(screen.queryByTestId('student-details-badge-error')).toBeNull()
   first.unmount()
 
   profBackend({ archived: true })

@@ -87,7 +87,8 @@ test('leaderboard: two students who joined see each other; a third sees only the
   // The professor sees the opt-in on the student's page.
   const members = ((await (await prof.request.get(`/app/classes/${cls.id}/members`)).json()) as { members: { id: string; display_name: string }[] }).members
   await prof.goto(`/workspace/${orgId}/classes/${cls.id}/students/${members.find((m) => m.display_name === 'Amina Benali')!.id}`)
-  await expect(prof.getByTestId('student-details-badges-optin')).toContainText('y figure')
+  await expect(prof.getByTestId('student-details-badges-optin')).toHaveText('Classement : l’étudiant y figure.')
+  await expect(prof.getByTestId('student-details-badges-optin')).not.toContainText('n’y figure pas')
 
   // Off: the card goes for every student.
   await prof.goto(`/workspace/${orgId}/classes/${cls.id}`)
@@ -101,6 +102,8 @@ test('leaderboard: two students who joined see each other; a third sees only the
 
 test('badges: first_checkin appears live on the shelf and in the bell after the sweep; the professor removes it', async ({ page, browser }) => {
   test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir) to create the accounts')
+  // Slow: no hook runs the badge sweep (every 5 minutes); a configurable sweep interval for e2e is a follow-up.
+  test.slow()
   test.setTimeout(540_000)
   const { prof, orgId, cls } = await setup(page, browser, 'e2e-badges-shelf', false)
   const base = `/app/classes/${cls.id}`

@@ -87,3 +87,32 @@ test('chat.reported (M8-T04b): the professor’s class at its "Signalements"; no
   expect(shown.target).toEqual({ to: '/workspace/$orgId/classes/$classId', params: { orgId: 'org-a', classId: 'k1' }, search: { tab: 'discussion', chat: 'reports' } })
   expect(shownOf(x, STUDENT).target).toBeNull()
 })
+
+// M11-T02a: a badge earned; bell only, the student's class page.
+test.each([
+  ['first_checkin', 'Badge « Première présence » obtenu en L3 Info', 'نلت شارة «أول حضور» في L3 Info'],
+  ['steady_5', 'Badge « Assidu » obtenu en L3 Info', 'نلت شارة «مواظب» في L3 Info'],
+  ['quiz_ace', 'Badge « As du quiz » obtenu en L3 Info', 'نلت شارة «بطل الاختبارات» في L3 Info'],
+  ['on_time_3', 'Badge « Toujours à l’heure » obtenu en L3 Info', 'نلت شارة «دائم الالتزام بالمواعيد» في L3 Info'],
+  ['reader', 'Badge « Lecteur » obtenu en L3 Info', 'نلت شارة «قارئ» في L3 Info'],
+  ['participant', 'Badge « Participant » obtenu en L3 Info', 'نلت شارة «مشارك» في L3 Info'],
+])('badge.earned %s: fr and ar sentence with the class, the class page for a student, nowhere for a professor', (badge, fr, ar) => {
+  const x = n('badge.earned', { badge })
+  const shown = shownOf(x, STUDENT)
+  const params = { class: 'L3 Info', item: shown.item }
+  expect(shown.icon).toBe('award')
+  expect(translate('fr', shown.key, params)).toBe(fr)
+  expect(translate('ar', shown.key, params)).toBe(ar)
+  expect(shown.target).toEqual(classPage)
+  expect(shownOf(x, PROFESSOR).target).toBeNull()
+})
+
+test('badge.earned: an unknown or missing badge reads generically, still linking to the class', () => {
+  const params = { class: 'L3 Info', item: '' }
+  for (const payload of [{ badge: 'later' }, {}]) {
+    const shown = shownOf(n('badge.earned', payload), STUDENT)
+    expect(translate('fr', shown.key, params)).toBe('Nouveau badge obtenu en L3 Info')
+    expect(translate('ar', shown.key, params)).toBe('شارة جديدة في L3 Info')
+    expect(shown.target).toEqual(classPage)
+  }
+})

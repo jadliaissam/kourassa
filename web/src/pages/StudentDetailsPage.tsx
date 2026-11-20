@@ -280,7 +280,7 @@ function BadgesCard({ classId, memberId, badges, optin, leaderboard }: { classId
     mutationFn: (badge: BadgeKind) => removeBadge(qc, classId, memberId, badge),
     onSuccess: () => {
       toast.push({ kind: 'success', message: t('badges.removed') })
-      setRemoving(null)
+      closeDialog()
     },
     onError: (err) => {
       // 404: already gone (another tab); the class turned read-only: read again.
@@ -288,8 +288,18 @@ function BadgesCard({ classId, memberId, badges, optin, leaderboard }: { classId
         void qc.invalidateQueries({ queryKey: engagementKeys.points(classId) })
         void qc.invalidateQueries({ queryKey: classKeys.detail(classId) })
       }
+      // Already gone: nothing left to confirm.
+      if (isApiError(err) && err.code === 'not_found') closeDialog()
     },
   })
+  const openDialog = (b: BadgeKind) => {
+    remove.reset()
+    setRemoving(b)
+  }
+  function closeDialog() {
+    remove.reset()
+    setRemoving(null)
+  }
   const held = new Map(badges.map((b) => [b.badge, b.earned_at]))
   const shown = BADGES.filter((b) => held.has(b))
   return (
@@ -319,7 +329,7 @@ function BadgesCard({ classId, memberId, badges, optin, leaderboard }: { classId
                 </span>
               </span>
               {canRemove && (
-                <Button testId={`student-details-badge-${b}-remove`} size="sm" variant="ghost" onClick={() => setRemoving(b)}>
+                <Button testId={`student-details-badge-${b}-remove`} size="sm" variant="ghost" onClick={() => openDialog(b)}>
                   {t('badges.remove')}
                 </Button>
               )}
@@ -330,13 +340,13 @@ function BadgesCard({ classId, memberId, badges, optin, leaderboard }: { classId
       <Modal
         testId="student-details-badge-dialog"
         open={removing !== null}
-        onClose={() => !remove.isPending && setRemoving(null)}
+        onClose={() => !remove.isPending && closeDialog()}
         title={removing ? t('badges.removeTitle', { name: t(`badge.name.${removing}`) }) : ''}
         closeLabel={t('common.close')}
         busy={remove.isPending}
         footer={
           <>
-            <Button testId="student-details-badge-cancel" variant="ghost" disabled={remove.isPending} onClick={() => setRemoving(null)}>
+            <Button testId="student-details-badge-cancel" variant="ghost" disabled={remove.isPending} onClick={closeDialog}>
               {t('common.cancel')}
             </Button>
             <Button testId="student-details-badge-confirm" variant="danger" loading={remove.isPending} onClick={() => removing && remove.mutate(removing)}>

@@ -5,10 +5,12 @@
 // off. Never a rank or a name for a student who did not join. Joining is
 // refused on a read-only class and under impersonation (leaving never is,
 // except under impersonation, which is read-only).
+import { useState } from 'react'
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
 import { FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
+import { myClassQuery } from '../auth/student-classes-api'
 import { leaderboardQuery, setLeaderboardOptin, type MyEngagement } from '../auth/student-engagement-api'
 import { meQuery } from '../auth/session'
 import { engagementKeys } from '../engagement/engagement-event'
@@ -79,11 +81,23 @@ export function MyLeaderboard({ classId, active, readOnly }: { classId: string; 
   const qc = useQueryClient()
   const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
   const board = useQuery({ ...leaderboardQuery(classId), enabled: active })
+  // The board switched off under a join: the card goes, this notice stays.
+  const [offNotice, setOffNotice] = useState(false)
   const change = useMutation({
     mutationFn: (optin: boolean) => setLeaderboardOptin(qc, classId, optin),
+    onSuccess: () => setOffNotice(false),
     onError: (err) => {
+      if (!isApiError(err)) return
       // The professor switched the board off (or the class became read-only) meanwhile: read it again.
-      if (isApiError(err) && (err.code === 'leaderboard_off' || err.code === 'class_read_only')) void qc.invalidateQueries({ queryKey: engagementKeys.leaderboard(classId) })
+      if (err.code === 'leaderboard_off') {
+        setOffNotice(true)
+        void qc.invalidateQueries({ queryKey: engagementKeys.leaderboard(classId) })
+      }
+      if (err.code === 'class_read_only') {
+        void qc.invalidateQueries({ queryKey: engagementKeys.leaderboard(classId) })
+        // The class page's own read-only flag, so "Rejoindre" goes.
+        void qc.invalidateQueries({ queryKey: myClassQuery(classId).queryKey })
+      }
     },
   })
   const b = board.data
@@ -94,7 +108,12 @@ export function MyLeaderboard({ classId, active, readOnly }: { classId: string; 
         <FormError testId="student-leaderboard-load-error" message={t(errorMessageKey(board.error))} />
       </section>
     )
-  if (!b?.enabled) return null
+  if (!b?.enabled)
+    return offNotice ? (
+      <p data-testid="student-leaderboard-off-notice" role="status" className="mb-4 rounded-lg bg-surface-muted px-3 py-2 text-sm text-fg-muted">
+        {t('leaderboard.error.off')}
+      </p>
+    ) : null
   const joined = b.opted_in === true
   const locked = impersonating
   return (
