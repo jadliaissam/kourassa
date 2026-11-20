@@ -807,6 +807,10 @@ func (s *Service) removeItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 		if _, err := q.RemoveQuizCandidate(ctx, dbq.RemoveQuizCandidateParams{PoolID: d.ID, OrgID: c.OrgID, QuestionID: question}); err != nil {
 			return err
 		}
+		// The quiz changed: its updated_at moves (the totals are the same).
+		if err := q.SetQuizMaxPoints(ctx, dbq.SetQuizMaxPointsParams{ID: qid, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
+			return err
+		}
 		if err := audit.Org(ctx, q, a, c.OrgID, "quiz.item_removed", "assessment", qid, map[string]any{"question": question, "pool": d.ID}); err != nil {
 			return err
 		}

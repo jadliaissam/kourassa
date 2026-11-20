@@ -378,7 +378,7 @@ func TestPoolsImport(t *testing.T) {
 	if rec := f.do("POST", "/app/classes/"+w.same.String()+"/quizzes/"+short.String()+"/publish", "", f.w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "pool_too_small" {
 		t.Errorf("publish a short copy: %d %s", rec.Code, rec.Body)
 	}
-	// Nothing is written when the import is refused (the audit counts what was copied).
+	// The audit counts the draws and the short ones.
 	var meta string
 	if err := f.owner.QueryRow(context.Background(), `SELECT meta::text FROM audit_log WHERE action = 'quiz.imported' ORDER BY at DESC, id DESC LIMIT 1`).Scan(&meta); err != nil ||
 		!strings.Contains(meta, `"pools_short": 2`) && !strings.Contains(meta, `"pools_short":2`) {
@@ -429,6 +429,15 @@ func TestPoolsUsesAndRemoval(t *testing.T) {
 	if uses(cands[3]) != 1 || f.count(t, `SELECT count(*) FROM assessment_pool_questions WHERE question_id = $1`, cands[3]) != 1 {
 		t.Error("a retired candidate left its draw")
 	}
+	// Taking a candidate out changes the quiz: its updated_at moves.
+	if _, err := f.owner.Exec(context.Background(), `UPDATE assessments SET updated_at = '2000-01-01' WHERE class_id = $1`, class); err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if n := f.count(t, `SELECT count(*) FROM assessments WHERE class_id = $1 AND updated_at > '2001-01-01'`, class); n != 1 {
+			t.Errorf("removing a candidate did not touch updated_at")
+		}
+	}()
 	// Taking candidates out: 4 -> 3 -> 2, then the draw (picks 2) is held.
 	for _, c := range cands[:2] {
 		rec := f.do("DELETE", one+"/items/"+c.String(), "", w.ProfA)
@@ -465,5 +474,74 @@ func TestPoolsUsesAndRemoval(t *testing.T) {
 	}
 	if rec := f.do("DELETE", one+"/items/"+cands[2].String(), "", w.ProfA); rec.Code != http.StatusConflict || errCode(rec) != "quiz_locked" {
 		t.Errorf("take out of a published quiz: %d %s", rec.Code, rec.Body)
+	}
+}
+
+// TestPoolsImportEdges (M10-T01b): a candidate whose origin another candidate
+// already stands for is left out and counted; a retired question joins no
+// new draw but stays in one that has it; an item left out between two draws
+// leaves one closed-up sequence for items and draws.
+func TestPoolsImportEdges(t *testing.T) {
+	f := newFixture(t)
+	w := f.importWorld(t)
+	ctx := context.Background()
+	root := "/app/classes/" + w.src.String() + "/quizzes"
+	newQuiz := func(title, layout string) (uuid.UUID, *httptest.ResponseRecorder) {
+		id := quiz(t, f.do("POST", root, fmt.Sprintf(`{"title":%q}`, title), f.w.ProfA)).ID
+		return id, f.do("PUT", root+"/"+id.String()+"/items", `{"items":[`+layout+`]}`, f.w.ProfA)
+	}
+	// (a) Two candidates of one origin (two copies of q1 in the source course).
+	dup := f.moreQuestions(t, w.src, 2)
+	if _, err := f.owner.Exec(ctx, `UPDATE questions SET copied_from = $1 WHERE id = ANY($2)`, w.q1, dup); err != nil {
+		t.Fatal(err)
+	}
+	a, rec := newQuiz("Doublons", pool("D", 1, 1, w.q2, dup[0], dup[1]))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("layout a: %d %s", rec.Code, rec.Body)
+	}
+	rec, out := f.importQuizzes(t, w.other, w.src, a)
+	if rec.Code != http.StatusCreated || out.Copied.ItemsLeftOut != 1 || out.Copied.Pools != 1 || out.Copied.PoolsShort != 0 {
+		t.Fatalf("same origin: %d %s", rec.Code, rec.Body)
+	}
+	if got := strings.Join(f.layoutOf(t, out.Quizzes[0].ID), ","); got != "p:D:2" {
+		t.Errorf("same origin layout: %s", got)
+	}
+	// (b) A retired question joins no new draw; one already there is kept by a re-save.
+	r := f.moreQuestions(t, w.src, 3)
+	layout := pool("R", 1, 1, r[0], r[1], r[2])
+	b, rec := newQuiz("Retirée", layout)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("layout b: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE questions SET retired_at = now() WHERE id = $1`, r[2]); err != nil {
+		t.Fatal(err)
+	}
+	if rec := f.do("PUT", root+"/"+b.String()+"/items", `{"items":[`+layout+`]}`, f.w.ProfA); rec.Code != http.StatusOK {
+		t.Errorf("re-save with a retired candidate: %d %s", rec.Code, rec.Body)
+	}
+	if got := f.count(t, `SELECT count(*) FROM assessment_pool_questions c JOIN assessment_pools p ON p.id = c.pool_id WHERE p.assessment_id = $1`, b); got != 3 {
+		t.Errorf("a re-save lost candidates: %d", got)
+	}
+	if _, rec := newQuiz("Nouvelle", pool("N", 1, 1, r[0], r[2])); rec.Code != http.StatusBadRequest || errCode(rec) != "invalid_items" {
+		t.Errorf("retired question in a new draw: %d %s", rec.Code, rec.Body)
+	}
+	// (c) draw, item (retired: left out), draw, item: one sequence.
+	e := f.moreQuestions(t, w.src, 4)
+	c, rec := newQuiz("Mélange", pool("A", 1, 1, e[0], e[1])+","+fixed(w.q3, 1)+","+pool("B", 1, 1, e[2], e[3])+","+fixed(w.q1, 1))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("layout c: %d %s", rec.Code, rec.Body)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE questions SET retired_at = now() WHERE id = $1`, w.q3); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []uuid.UUID{w.same, w.other} {
+		rec, out = f.importQuizzes(t, target, w.src, c)
+		if rec.Code != http.StatusCreated || out.Copied.ItemsLeftOut != 1 || out.Copied.Pools != 2 {
+			t.Fatalf("mixed import: %d %s", rec.Code, rec.Body)
+		}
+		got := f.layoutOf(t, out.Quizzes[0].ID) // also checks the positions are 0, 1, 2
+		if len(got) != 3 || got[0] != "p:A:2" || got[1] != "p:B:2" || !strings.HasPrefix(got[2], "i:") {
+			t.Errorf("mixed layout: %v", got)
+		}
 	}
 }
