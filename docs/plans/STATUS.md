@@ -267,7 +267,7 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M10-T01b | Pools: import, uses, retire and removal over draws | done 2026-11-20 (local, rule 11; implementer Sonnet, reviewer Opus: nothing blocking; four should-fix applied in a follow-up commit; migration 00104) |
 | M10-T01c | Pools: the builder's screens | todo |
 | M10-T02 | Matching + ordering types | split into T02a, T02b (rule 2) |
-| M10-T02a | Matching + ordering: server (kinds, checks, grading, attempts, review key) | todo |
+| M10-T02a | Matching + ordering: server (kinds, checks, grading, attempts, review key) | done 2026-11-20 (local, rule 11; implementer Sonnet, reviewer Opus: nothing blocking; ordering now 3 to 10 items, empty matching answer stored null, nits applied; migration 00105). Partial credit defaults off at the API: the T02b form sends true |
 | M10-T02b | Matching + ordering: the screens (form, answers, reviews) + e2e | todo |
 | M10-T03 | Cloze type | split into T03a, T03b (rule 2) |
 | M10-T03a | Cloze: server (`{{…}}` parser, typed and list blanks, grading, attempts) | todo |
