@@ -257,6 +257,10 @@ func checkAnswer(sn snapshot, raw json.RawMessage) ([]byte, error) {
 				return nil, bad
 			}
 		}
+		// Every blank empty (or only spaces) is unanswered, like a clear.
+		if !slices.ContainsFunc(v, func(s string) bool { return strings.TrimSpace(s) != "" }) {
+			return []byte("null"), nil
+		}
 		return json.Marshal(v)
 	case questions.Ordering:
 		// A permutation: every item once.

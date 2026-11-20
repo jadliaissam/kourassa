@@ -123,7 +123,7 @@ Known limit: two seats for the same hamza are two spellings (`مسؤول` and `�
 | `PUT /app/courses/{id}/questions/{qid}` (same body, `choices[].id` for kept choices) | `200 {question}`; the kind stays (`400 invalid_kind`). |
 | `DELETE /app/courses/{id}/questions/{qid}` | `204`. |
 
-Errors: `400 invalid_kind`, `invalid_prompt`, `invalid_choices`, `duplicate_choices`, `invalid_answer`, `invalid_tolerance`, `invalid_blanks`, `invalid_distractors`, `invalid_pairs`, `duplicate_pairs`, `invalid_items`, `duplicate_items`, `invalid_blanks` (also cloze), `invalid_max_words`, `invalid_language`, `invalid_guidance`, `invalid_points`, `invalid_tags`, `bad_cursor`, `bad_limit`; `409 too_many`; another owner's course or question `404`. The admin and students get `403`; an impersonation reads and is refused writes.
+Errors: `400 invalid_kind`, `invalid_prompt`, `invalid_choices`, `duplicate_choices`, `invalid_answer`, `invalid_tolerance`, `invalid_blanks` (word bag and cloze), `invalid_distractors`, `invalid_pairs`, `duplicate_pairs`, `invalid_items`, `duplicate_items`, `invalid_max_words`, `invalid_language`, `invalid_guidance`, `invalid_points`, `invalid_tags`, `bad_cursor`, `bad_limit`; `409 too_many`; another owner's course or question `404`. The admin and students get `403`; an impersonation reads and is refused writes.
 
 Audit (IDs only, never the text): `course.question_created` (question, kind), `course.question_updated`, `course.question_deleted`.
 

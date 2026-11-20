@@ -124,8 +124,15 @@ func TestClozeAttempt(t *testing.T) {
 	if r := s.rev(s.save(a.ID, cl, 2, nil)); r != 2 {
 		t.Fatalf("clear: %d", r)
 	}
-	if r := s.rev(s.save(a.ID, cl, 3, []string{" rabat. ", opt["Fès"], "pizza"})); r != 3 {
-		t.Fatalf("save 3: %d", r)
+	// Every blank empty is stored as unanswered (null), like a clear.
+	if r := s.rev(s.save(a.ID, cl, 3, []string{" ", "", ""})); r != 3 {
+		t.Fatalf("empty save: %d", r)
+	}
+	if _, got := storedAnswer(attempt(t, f.do("GET", "/app/attempts/"+a.ID.String(), "", w.StudentAC)), cl); got != "null" {
+		t.Errorf("an empty cloze answer is stored as %s", got)
+	}
+	if r := s.rev(s.save(a.ID, cl, 4, []string{" rabat. ", opt["Fès"], "pizza"})); r != 4 {
+		t.Fatalf("save 4: %d", r)
 	}
 	var o2 string
 	for _, o := range q2.Cloze[1].Options {
