@@ -1,12 +1,13 @@
 # Class release settings (M2-T06)
 
-Code: `backend/internal/materials` (routes and the sweeper task `materials.release_due`), migration `00040_class_release.sql`, queries `materials.sql`; web `web/src/pages/ClassMaterials.tsx` (the class's "Supports" tab), `web/src/workspace/materials-api.ts`.
+Code: `backend/internal/materials` (routes and the sweeper task `materials.release_due`), migrations `00040_class_release.sql` and `00108_release_after_item.sql` (M10-T06a), queries `materials.sql`; web `web/src/pages/ClassMaterials.tsx` (the class's "Supports" tab), `web/src/workspace/materials-api.ts`.
 
 ## Data
 - `class_section_release (class_id, org_id, section_id, mode, opens_at, released_at, updated_by, updated_at)` is org-scoped (the class's org, org RLS). Its primary key is `(class_id, section_id)`, and it is deleted with its class or its section.
   - **No row = hidden** (the default).
   - `mode`: `visible` (now) or `scheduled` (from `opens_at`; the database keeps `opens_at` exactly on scheduled rows).
   - `released_at`: when `content.released` went out (at once, or by the sweeper).
+  - `after_item` (M10-T06a): opens **per student**, see "After an item" below; `prerequisite_item_id` names the item, `opens_at` is an optional "not before" date.
 - The section is the professor's (owner RLS). The API checks it belongs to the class's course.
 
 ## The rule
@@ -15,13 +16,34 @@ Code: `backend/internal/materials` (routes and the sweeper task `materials.relea
   - Course files: `app_course_file_for_student` (M2-T04) now also requires the file to be the syllabus' image, a released item's file, or an image of a released page.
   - The syllabus is always visible (issue 17).
   - The student reader (M2-T07) uses the same function.
+- Since M10-T06a the rule takes the member: `app_section_visible(class, org, section, now, member)`. The four-argument form is the same rule for no member (the class-wide answer: what every student sees), in which an `after_item` section is never visible. Every student read passes the reading member: the reader (`app_student_materials`, `app_student_item`), course files and page images (`app_course_file_for_student`), the professor's view of one student's progress. The class-wide form serves the professor's `visible` flag, the `content.released` bell (`app_release_notice`) and a prerequisite's own section.
 - Times are absolute (UTC in the database). A date is typed as a local wall-clock time in the **org's time zone** (`YYYY-MM-DDTHH:MM`, Go's embedded tzdata: the 2026 Casablanca shifts are the build's) and stored as that instant. A wall-clock time that does not exist (the hour skipped at a time change) is taken as Go's `time.ParseInLocation` resolves it; it is not refused.
+
+## After an item (M10-T06a)
+Migration `00108_release_after_item.sql`; decision 12 of `docs/plans/M10.md`.
+- **The rule:** an `after_item` section (or chapter) is open to a member when the member has marked the prerequisite item done (`item_progress`), its `opens_at` (if any) has passed, and the prerequisite's own section is visible to the whole class (the class-wide answer: never per student, so the rule goes one level deep and cannot loop). A chapter still needs its section open to the same member; a chapter of an `after_item` section opens with it.
+- **Checked at save** (`PUT …/materials/{sid}` `{mode: "after_item", prerequisite_item_id, opens_at?}`):
+  - an item of the class's course, owned by the professor: else `400 invalid_prerequisite` (an item of another course or another professor is not found under owner RLS);
+  - in a section that comes **before** the released one in reading order (a section, then its chapters, as the reader lists them): else `400 prerequisite_not_earlier` (its own items and its own chapters' items are not earlier);
+  - its section, and that section's parent for a chapter, released to the whole class (`visible` or `scheduled`): else `409 prerequisite_hidden`. A hidden prerequisite could never be done; one behind its own prerequisite would chain (refused: no chains in v1.7).
+  - A section holding a prerequisite (an item of it or of one of its chapters) of an `after_item` release of the class cannot then be set `hidden` or `after_item`: `409 prerequisite_in_use` (change the dependent first). Setting it `scheduled` stays allowed: until its date the dependent is closed for everyone (the rule checks the prerequisite's section at read time).
+  - The save takes the class's lock, so two saves of one class never cross.
+- **Deleting** the prerequisite item, or its section, deletes the release row (`ON DELETE CASCADE`): the section goes back to **hidden**, never open. The course edit sends `content.updated` to every class, so open pages refetch.
+- **Reordering** sections after the save keeps the release: the earlier-section check is at save time only; at read time the prerequisite only has to be visible to the class, so no reorder can open hidden content.
+- Changing a class's course: the old course's sections and items are not the class's course any more, so nothing of them opens.
+- `released_at` on an `after_item` row is when its date passed (the save time without a date); the professor's `visible` is `false` (no student sees it as a class).
+- **Events:** never `content.released` on the class topic for an `after_item` release (classmates see nothing new).
+  - A student's done mark (`PUT /app/me/classes/{id}/items/{iid}/done`) that opens a section for them emits `content.released {section}` on **their** `user:{account}` topic; un-marking it emits `content.hidden {section}` there. Repeating a mark changes nothing and emits nothing.
+  - The sweeper (`materials.release_due`) stamps an `after_item` date once it passes (`app_due_after_item_releases`), audits `class.material_released` `{section, mode: after_item}` and emits `content.released` on the topic of each active student who sees it then. No bell: the class as a whole sees nothing new.
+  - A save to `after_item` emits `content.released` on the topics of the students it opens for now (those who already marked the prerequisite done); a save that takes a section away from some students (visible → `after_item`, another prerequisite, hidden, a later date) emits `content.hidden` on the class topic (IDs only; each student's refetch shows them the truth). Saving the same `after_item` again emits nothing.
+- **The student reader** marks a prerequisite: `unlocks: true` on an item whose done mark opens more of the course. What it opens (the section's title or id) is not said until it opens.
+- Audit: `class.material_release` `{section, mode, prerequisite}`.
 
 ## API (Professor, owner of the class)
 | Route | Behaviour |
 |---|---|
-| `GET /app/classes/{id}/materials` | `{course_id, sections}`: the class's course outline in order. Each section and chapter has `release {mode, opens_at, released_at}` (`mode` is `hidden` without a row), `visible` (what the students see now, the parent rule applied) and `items`. |
-| `PUT /app/classes/{id}/materials/{sid}` `{mode, opens_at?}` | `hidden` deletes the row; `visible` releases now; `scheduled` with `opens_at` (a past date releases at once). `200 {release}`. Errors: `400 invalid_mode`, `invalid_opens_at`; `404` for a section of another course; `409 class_read_only`. Audit `class.material_release` `{section, mode}`. |
+| `GET /app/classes/{id}/materials` | `{course_id, sections}`: the class's course outline in order. Each section and chapter has `release {mode, opens_at, released_at, prerequisite_item_id, prerequisite_title?}` (`mode` is `hidden` without a row; `prerequisite_*` on `after_item`), `visible` (what the whole class sees now, the parent rule applied; `false` for `after_item`) and `items`. |
+| `PUT /app/classes/{id}/materials/{sid}` `{mode, opens_at?, prerequisite_item_id?}` | `hidden` deletes the row; `visible` releases now; `scheduled` with `opens_at` (a past date releases at once); `after_item` with `prerequisite_item_id` and an optional `opens_at` (M10-T06a). `200 {release}`. Errors: `400 invalid_mode`, `invalid_opens_at`, `invalid_prerequisite`, `prerequisite_not_earlier`; `404` for a section of another course; `409 class_read_only`, `prerequisite_hidden`, `prerequisite_in_use`. Audit `class.material_release` `{section, mode, prerequisite?}`. |
 | `GET /app/courses/{id}/sections/{sid}/releases` | `{classes: [{class_id, title, org_name}]}`: the classes, in any of the owner's orgs, that released the section or one of its chapters (`app_section_release_classes`). The delete confirmation names them (M2-T02). |
 
 ## Events
@@ -51,6 +73,8 @@ Code: `backend/internal/materials` (routes and the sweeper task `materials.relea
   - hiding (`content.hidden`), refusals, access, a read-only class, the releasing classes.
 - `internal/files/course_files_test.go`: a member gets `404` while the file's section is hidden, then reads it once it is released.
 - `internal/materials/content_updated_test.go` `TestContentUpdated` (M2-T10a): one `content.updated` per class of the course for each kind of edit, none for a no-op save or a refused change, none on another course's class; an empty payload; each class topic's seq has no gap, `content.released` included.
+- `internal/materials/prerequisite_test.go` `TestPrerequisiteRelease` (M10-T06a): student A marks the prerequisite done and sees the section and its chapter at once (reader list, items, the rule), student B does not; `content.released` once on A's topic, never on B's or the class topic; un-marking closes it (`content.hidden` on A's topic); a "not before" date holds it, the sweeper tells A once; every refusal (another course's or professor's item, a later section, its own chapter, a hidden section or parent, a chain, a bad date); a held prerequisite section cannot be hidden; a later date on it closes the dependent; the professor's view of each student's progress; another professor `404`, a student `403`; deleting the prerequisite hides the section.
+- `internal/files/course_files_test.go`: a file of an `after_item` section reaches the member who marked the prerequisite done, not a classmate, and not after un-marking.
 - `web/src/pages/ClassMaterials.test.tsx`.
 
 # Progress for the professor (M2-T08)
@@ -65,7 +89,7 @@ Code: `backend/internal/materials/progress.go`, queries `materials.sql` (no migr
 | Route | Behaviour |
 |---|---|
 | `GET /app/classes/{id}/progress` | `{students, items: [{id, section_id, kind, title, done}]}`: the number of active students and **every** item of the class's course, hidden ones too, with how many of those students marked it done. |
-| `GET /app/classes/{id}/members/{memberId}/progress` | `{released, done, items: [{id, section_id, section_title, kind, title, done_at}]}`: the items the students see now (`app_section_visible`) in reading order, each with when this member marked it done (`null` if not), the number released and the number done among them. A member of any status (a removed student keeps their history). Progress on items now hidden is neither listed nor counted. |
+| `GET /app/classes/{id}/members/{memberId}/progress` | `{released, done, items: [{id, section_id, section_title, kind, title, done_at}]}`: the items this member sees now (`app_section_visible` for the member, M10-T06a: an `after_item` section counts for a student who opened it) in reading order, each with when this member marked it done (`null` if not), the number released and the number done among them. A member of any status (a removed student keeps their history). Progress on items now hidden is neither listed nor counted. |
 
 - Both use `classes.Owned`: another professor, in the same org or another, gets `404`; a student gets `403`. An unknown member or a member of another class gets `404`.
 - Reads only, so no audit entry.

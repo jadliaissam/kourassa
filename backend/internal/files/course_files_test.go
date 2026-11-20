@@ -126,6 +126,53 @@ func TestCourseFiles(t *testing.T) {
 	if code, _ := do("GET", "/app/files/"+fileID, "", w.StudentAC); code != http.StatusNotFound {
 		t.Errorf("a member, the section hidden: %d", code)
 	}
+	// M10-T06a: the section released after an item of another section (the
+	// API checks it is earlier; inserted here directly):
+	// the file reaches the member once they marked that item done (the rule
+	// per member), and not a classmate; un-marked, it is 404 again.
+	pre := decode[struct{ Section courses.Section }](t, authztest.Request(mux, "POST", base+"/sections", `{"title":"Avant"}`, w.ProfA)).Section
+	preItem := decode[struct{ Item courses.Item }](t, authztest.Request(mux, "POST", base+"/sections/"+pre.ID.String()+"/items", `{"kind":"page","title":"Lisez-moi","body_md":"x"}`, w.ProfA)).Item.ID
+	if _, err := owner.Exec(ctx, `INSERT INTO class_section_release (class_id, org_id, section_id, mode, updated_by) VALUES ($1, $2, $3, 'visible', $4)`,
+		class.ID, org, pre.ID, w.A.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.Exec(ctx, `INSERT INTO class_section_release (class_id, org_id, section_id, mode, prerequisite_item_id, updated_by) VALUES ($1, $2, $3, 'after_item', $4, $5)`,
+		class.ID, org, sec.ID, preItem, w.A.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
+	classmate, err := q.CreateAccount(ctx, dbq.CreateAccountParams{ID: db.NewID(), Kind: db.RoleStudent, OrgID: &org, Email: "voisin@etu.test", DisplayName: "Voisin"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.CreateClassMember(ctx, dbq.CreateClassMemberParams{ID: db.NewID(), OrgID: org, ClassID: class.ID, AccountID: classmate.ID, Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	sess, _, err := svc.StartSession(ctx, classmate, auth.Client{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	classmateC := &http.Cookie{Name: auth.CookieName, Value: sess.Token}
+	if code, _ := do("GET", "/app/files/"+fileID, "", w.StudentAC); code != http.StatusNotFound {
+		t.Errorf("after an item not done: %d", code)
+	}
+	if _, err := owner.Exec(ctx, `INSERT INTO item_progress (member_id, item_id, class_id, org_id) VALUES ($1, $2, $3, $4)`, member.ID, preItem, class.ID, org); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := do("GET", "/app/files/"+fileID, "", w.StudentAC); code != http.StatusFound {
+		t.Errorf("after the item done: %d", code)
+	}
+	if code, _ := do("GET", "/app/files/"+fileID, "", classmateC); code != http.StatusNotFound {
+		t.Errorf("a classmate who did not: %d", code)
+	}
+	if _, err := owner.Exec(ctx, `DELETE FROM item_progress WHERE member_id = $1`, member.ID); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := do("GET", "/app/files/"+fileID, "", w.StudentAC); code != http.StatusNotFound {
+		t.Errorf("un-marked: %d", code)
+	}
+	if _, err := owner.Exec(ctx, `DELETE FROM class_section_release WHERE class_id = $1`, class.ID); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := owner.Exec(ctx, `INSERT INTO class_section_release (class_id, org_id, section_id, mode, updated_by) VALUES ($1, $2, $3, 'visible', $4)`,
 		class.ID, org, sec.ID, w.A.Professor.ID); err != nil {
 		t.Fatal(err)

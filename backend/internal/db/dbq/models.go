@@ -491,14 +491,15 @@ type ClassMember struct {
 }
 
 type ClassSectionRelease struct {
-	ClassID    uuid.UUID
-	OrgID      uuid.UUID
-	SectionID  uuid.UUID
-	Mode       string
-	OpensAt    *time.Time
-	ReleasedAt *time.Time
-	UpdatedBy  uuid.UUID
-	UpdatedAt  time.Time
+	ClassID            uuid.UUID
+	OrgID              uuid.UUID
+	SectionID          uuid.UUID
+	Mode               string
+	OpensAt            *time.Time
+	ReleasedAt         *time.Time
+	UpdatedBy          uuid.UUID
+	UpdatedAt          time.Time
+	PrerequisiteItemID *uuid.UUID
 }
 
 type ContactDaily struct {
