@@ -40,6 +40,7 @@ import { coursesQuery } from '../workspace/courses-api'
 import { AttendanceTab, StartSessionButton } from './ClassAttendance'
 import { ClassAbsenceLimit, ClassEmailSettings } from './ClassEmailSettings'
 import { ClassAiSettings } from './ClassAiSettings'
+import { ClassEngagement } from './ClassEngagement'
 import { useRate } from '../attendance/rate'
 import { statsQuery } from '../workspace/attendance-api'
 import { StudentsTab } from './ClassStudents'
@@ -377,6 +378,7 @@ function Overview({ cls }: { cls: SchoolClass }) {
       <ClassEmailSettings cls={cls} />
       <ClassAbsenceLimit cls={cls} />
       <ClassAiSettings cls={cls} />
+      <ClassEngagement cls={cls} />
       {/* Last: the other cards keep their places. */}
       <ClassAttendanceRate classId={cls.id} />
       {!cls.archived_at && <ArchiveCard cls={cls} />}

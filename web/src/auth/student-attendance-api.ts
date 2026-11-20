@@ -7,6 +7,7 @@ import { api, ApiError, isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { attendanceKeys } from '../attendance/session-event'
 import { CHECKIN_DEVICE_KEY } from '../device-storage'
+import { engagementKeys } from '../engagement/engagement-event'
 import type { MessageKey } from '../i18n/messages'
 import { isSocketError, type SocketClient } from '../realtime/socket'
 
@@ -124,6 +125,8 @@ export async function checkIn(socket: SocketClient, qc: QueryClient, sessionId: 
     },
   )
   void qc.invalidateQueries({ queryKey: attendanceKeys.mine(done.class_id) })
+  // The present record counts for the class's points at once (M11-T01b).
+  void qc.invalidateQueries({ queryKey: engagementKeys.mine(done.class_id) })
   return done
 }
 
