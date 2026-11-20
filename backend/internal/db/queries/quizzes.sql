@@ -5,7 +5,9 @@
 -- name: ListQuizzes :many
 SELECT a.id, a.title, a.category_id, a.max_points::float8 AS max_points, a.opens_at, a.closes_at, a.time_limit_s, a.max_attempts,
        a.state, a.updated_at,
-       (SELECT count(*) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id)::integer AS questions
+       -- What an attempt holds: the items plus what each draw picks (M10-T01a).
+       ((SELECT count(*) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id)
+        + (SELECT coalesce(sum(p.pick_count), 0) FROM assessment_pools p WHERE p.assessment_id = a.id AND p.org_id = a.org_id))::integer AS questions
 FROM assessments a
 WHERE a.class_id = @class_id AND a.org_id = @org_id AND a.kind = 'quiz'
 ORDER BY a.created_at DESC, a.id DESC
@@ -66,9 +68,14 @@ WHERE i.assessment_id = @assessment_id AND i.org_id = @org_id
 ORDER BY i.position, i.question_id
 LIMIT 200;
 
--- The questions a quiz has now.
+-- The questions a quiz has now, in its items and as a draw's candidates (a
+-- retired one stays where it is, M3-T05a).
 -- name: QuizItemIDs :many
-SELECT question_id FROM assessment_items WHERE assessment_id = @assessment_id AND org_id = @org_id;
+SELECT i.question_id FROM assessment_items i WHERE i.assessment_id = @assessment_id AND i.org_id = @org_id
+UNION
+SELECT c.question_id FROM assessment_pool_questions c
+JOIN assessment_pools p ON p.id = c.pool_id AND p.org_id = c.org_id
+WHERE p.assessment_id = @assessment_id AND p.org_id = @org_id;
 
 -- Takes one question out of a quiz: its position back, for closing the gap.
 -- name: RemoveQuizItem :one
@@ -82,24 +89,93 @@ WHERE assessment_id = @assessment_id AND org_id = @org_id AND position > @positi
 -- name: DeleteQuizItems :exec
 DELETE FROM assessment_items WHERE assessment_id = @assessment_id AND org_id = @org_id;
 
+-- The layout's positions are one sequence over the items and the draws: a
+-- gap closed in one closes in the other.
+-- name: CloseQuizPoolGap :exec
+UPDATE assessment_pools SET position = position - 1
+WHERE assessment_id = @assessment_id AND org_id = @org_id AND position > @position;
+
+-- A quiz's draws in order (the candidates are listed apart).
+-- name: ListQuizPools :many
+SELECT id, title, pick_count, points::float8 AS points, position
+FROM assessment_pools
+WHERE assessment_id = @assessment_id AND org_id = @org_id
+ORDER BY position, id
+LIMIT 20;
+
+-- The candidates of a quiz's draws, as the builder shows an item (the
+-- professor's own questions; no choices, no key).
+-- name: ListQuizPoolQuestions :many
+SELECT c.pool_id, c.question_id, q.kind, left(q.prompt_md, 300)::text AS excerpt, q.tags, (q.rubric IS NOT NULL)::boolean AS has_rubric
+FROM assessment_pool_questions c
+JOIN assessment_pools p ON p.id = c.pool_id AND p.org_id = c.org_id
+JOIN questions q ON q.id = c.question_id AND q.owner_id = @owner_id
+WHERE p.assessment_id = @assessment_id AND p.org_id = @org_id AND c.org_id = @org_id
+ORDER BY p.position, p.id, c.position, c.question_id
+LIMIT 4000;
+
+-- name: DeleteQuizPools :exec
+DELETE FROM assessment_pools WHERE assessment_id = @assessment_id AND org_id = @org_id;
+
+-- The draws in the order given (position = index in the layout, given
+-- per draw). Their candidates come after, in one insert.
+-- name: InsertQuizPools :exec
+INSERT INTO assessment_pools (id, assessment_id, org_id, class_id, title, pick_count, points, position)
+SELECT x.id, @assessment_id, @org_id, @class_id, x.title, x.pick_count, x.points::numeric(6,2), x.position
+FROM (
+  SELECT a.id, b.title, c.pick_count, d.points, e.position
+  FROM unnest(@ids::uuid[]) WITH ORDINALITY AS a (id, ord)
+  JOIN unnest(@titles::text[]) WITH ORDINALITY AS b (title, ord) ON b.ord = a.ord
+  JOIN unnest(@pick_counts::integer[]) WITH ORDINALITY AS c (pick_count, ord) ON c.ord = a.ord
+  JOIN unnest(@points::float8[]) WITH ORDINALITY AS d (points, ord) ON d.ord = a.ord
+  JOIN unnest(@positions::integer[]) WITH ORDINALITY AS e (position, ord) ON e.ord = a.ord
+) x;
+
+-- The candidates (pool_ids[k] takes question_ids[k] at positions[k]); only
+-- questions of the course and the owner are taken (the caller compares the
+-- count); a retired one only where it already was.
+-- name: InsertQuizPoolQuestions :execrows
+INSERT INTO assessment_pool_questions (pool_id, org_id, question_id, position)
+SELECT x.pool_id, @org_id, q.id, x.position
+FROM (
+  SELECT a.pool_id, b.question_id, c.position
+  FROM unnest(@pool_ids::uuid[]) WITH ORDINALITY AS a (pool_id, ord)
+  JOIN unnest(@question_ids::uuid[]) WITH ORDINALITY AS b (question_id, ord) ON b.ord = a.ord
+  JOIN unnest(@positions::integer[]) WITH ORDINALITY AS c (position, ord) ON c.ord = a.ord
+) x
+JOIN questions q ON q.id = x.question_id AND q.course_id = @course_id AND q.owner_id = @owner_id
+  AND (q.retired_at IS NULL OR q.id = ANY(@kept_ids::uuid[]));
+
+-- Draws whose candidates are fewer than what they draw (a publish refuses).
+-- name: CountShortQuizPools :one
+SELECT count(*)::integer FROM assessment_pools p
+WHERE p.assessment_id = @assessment_id AND p.org_id = @org_id
+  AND p.pick_count > (SELECT count(*) FROM assessment_pool_questions c WHERE c.pool_id = p.id AND c.org_id = p.org_id);
+
+-- What the layout holds: items and draws (a publish needs one).
+-- name: CountQuizSlots :one
+SELECT ((SELECT count(*) FROM assessment_items i WHERE i.assessment_id = @assessment_id AND i.org_id = @org_id)
+      + (SELECT count(*) FROM assessment_pools p WHERE p.assessment_id = @assessment_id AND p.org_id = @org_id))::integer;
+
 -- The given questions, in the given order, each with its points; only those
 -- of the course and of the owner are taken (the caller compares the count).
 -- name: InsertQuizItems :execrows
 INSERT INTO assessment_items (assessment_id, org_id, class_id, question_id, points, position)
-SELECT @assessment_id, @org_id, @class_id, q.id, p.points::numeric(6,2), (x.ord - 1)::integer
+SELECT @assessment_id, @org_id, @class_id, q.id, p.points::numeric(6,2), n.position
 FROM unnest(@question_ids::uuid[]) WITH ORDINALITY AS x (question_id, ord)
 JOIN unnest(@points::float8[]) WITH ORDINALITY AS p (points, ord) ON p.ord = x.ord
+-- The place in the layout (draws take positions too, M10-T01a).
+JOIN unnest(@positions::integer[]) WITH ORDINALITY AS n (position, ord) ON n.ord = x.ord
 JOIN questions q ON q.id = x.question_id AND q.course_id = @course_id AND q.owner_id = @owner_id
   -- A retired question stays in a quiz that has it, and joins no other (M3-T05a).
   AND (q.retired_at IS NULL OR q.id = ANY(@kept_ids::uuid[]));
 
 -- name: SetQuizMaxPoints :exec
-UPDATE assessments a SET max_points = coalesce((SELECT sum(i.points) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id), 0),
+UPDATE assessments a SET max_points = coalesce((SELECT sum(i.points) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id), 0)
+    + coalesce((SELECT sum(p.pick_count * p.points) FROM assessment_pools p WHERE p.assessment_id = a.id AND p.org_id = a.org_id), 0),
   updated_at = now()
 WHERE a.id = @id AND a.class_id = @class_id AND a.org_id = @org_id;
 
--- name: CountQuizItems :one
-SELECT count(*)::integer FROM assessment_items WHERE assessment_id = @assessment_id AND org_id = @org_id;
 
 -- A quiz's extensions with the students' names.
 -- name: ListQuizExtensions :many

@@ -113,6 +113,13 @@ func (s *Service) importQuizzes(w http.ResponseWriter, r *http.Request, a auth.A
 	if len(picked) != len(in.QuizIDs) {
 		return httpx.BadRequest("invalid_items", "pick quizzes of the source class")
 	}
+	// A draw is not copied yet (M10-T01b): a quiz that has one is refused
+	// whole, so nothing is copied without it.
+	if has, err := q.ImportSourceHasPools(ctx, dbq.ImportSourceHasPoolsParams{QuizIds: in.QuizIDs, OrgID: src.OrgID}); err != nil {
+		return err
+	} else if has {
+		return httpx.Conflict("has_pools", "a quiz with draws cannot be imported yet")
+	}
 	n, err := q.CountQuizzes(ctx, dbq.CountQuizzesParams{ClassID: c.ID, OrgID: c.OrgID})
 	if err != nil {
 		return err

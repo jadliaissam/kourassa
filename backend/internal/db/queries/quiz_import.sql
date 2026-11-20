@@ -92,3 +92,8 @@ WHERE i.assessment_id = ANY(@src_quizzes::uuid[]) AND i.org_id = @org_id;
 -- name: SetImportedMaxPoints :exec
 UPDATE assessments a SET max_points = coalesce((SELECT sum(i.points) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id), 0)
 WHERE a.id = ANY(@ids::uuid[]) AND a.class_id = @class_id AND a.org_id = @org_id;
+
+-- Whether any of those quizzes has a draw (M10-T01a: the import refuses them
+-- until M10-T01b copies draws).
+-- name: ImportSourceHasPools :one
+SELECT EXISTS (SELECT 1 FROM assessment_pools p WHERE p.assessment_id = ANY(@quiz_ids::uuid[]) AND p.org_id = @org_id);

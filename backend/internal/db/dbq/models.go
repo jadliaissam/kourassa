@@ -215,6 +215,24 @@ type AssessmentItem struct {
 	Position     int32
 }
 
+type AssessmentPool struct {
+	ID           uuid.UUID
+	AssessmentID uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	Title        string
+	PickCount    int32
+	Points       pgtype.Numeric
+	Position     int32
+}
+
+type AssessmentPoolQuestion struct {
+	PoolID     uuid.UUID
+	OrgID      uuid.UUID
+	QuestionID uuid.UUID
+	Position   int32
+}
+
 type Assignment struct {
 	AssessmentID uuid.UUID
 	OrgID        uuid.UUID
@@ -313,6 +331,7 @@ type AttemptQuestion struct {
 	QuestionID uuid.UUID
 	Points     pgtype.Numeric
 	Snapshot   []byte
+	PoolID     *uuid.UUID
 }
 
 type AttendanceRecord struct {

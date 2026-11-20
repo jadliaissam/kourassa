@@ -267,10 +267,20 @@ func TestScoredResults(t *testing.T) {
 // TestSubmitDue (M3-T09 acceptance): 300 attempts expiring together are all
 // submitted and scored within 5 s by the sweeper's task, from their saved
 // answers; one a save holds waits for the next run.
-func TestSubmitDue(t *testing.T) {
+func TestSubmitDue(t *testing.T) { submitDue(t, false) }
+
+// TestSubmitDueWithDraws: the same with draws in the quiz (M10-T01a).
+func TestSubmitDueWithDraws(t *testing.T) { submitDue(t, true) }
+
+func submitDue(t *testing.T, draws bool) {
 	f := newFixture(t)
 	w := f.w
-	x := f.world(t, false)
+	var x world
+	if draws {
+		x = f.worldWith(t, false, drawLayout(4, 12, 1.5))
+	} else {
+		x = f.world(t, false)
+	}
 	ctx := context.Background()
 	*f.now = at(9, 30)
 	a := attempt(t, f.do("POST", x.start, "", w.StudentAC))
@@ -289,10 +299,30 @@ func TestSubmitDue(t *testing.T) {
 		  INSERT INTO attempts (id, org_id, class_id, assessment_id, member_id, attempt_no, started_at, deadline_at)
 		  SELECT gen_random_uuid(), $1, $2, $3, mem.id, 1, $4, $5 FROM mem
 		  RETURNING id)
-		INSERT INTO attempt_questions (attempt_id, org_id, position, question_id, points, snapshot)
-		SELECT att.id, q.org_id, q.position, q.question_id, q.points, q.snapshot FROM att CROSS JOIN attempt_questions q WHERE q.attempt_id = $6`,
+		INSERT INTO attempt_questions (attempt_id, org_id, position, question_id, points, snapshot, pool_id)
+		SELECT att.id, q.org_id, q.position, q.question_id, q.points, q.snapshot, q.pool_id FROM att CROSS JOIN attempt_questions q WHERE q.attempt_id = $6`,
 		w.A.Org.ID, x.class, x.quiz, a.StartedAt, a.DeadlineAt, a.ID); err != nil {
 		t.Fatal(err)
+	}
+	if draws {
+		// Each classmate holds its own draw, not a copy of the first one's:
+		// the drawn rows are moved to other candidates (two steps: the
+		// attempt's questions are unique).
+		if _, err := f.owner.Exec(ctx, `UPDATE attempt_questions SET question_id = gen_random_uuid() WHERE pool_id IS NOT NULL AND attempt_id <> $1`, a.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.owner.Exec(ctx, `
+			WITH cands AS (SELECT array_agg(question_id ORDER BY position) AS a FROM assessment_pool_questions),
+			pr AS (SELECT attempt_id, position, dense_rank() OVER (ORDER BY attempt_id) AS n, row_number() OVER (PARTITION BY attempt_id ORDER BY position) AS r
+			       FROM attempt_questions WHERE pool_id IS NOT NULL AND attempt_id <> $1)
+			UPDATE attempt_questions aq SET question_id = (SELECT cands.a[1 + ((pr.n + pr.r) % 12)] FROM cands)
+			FROM pr WHERE aq.attempt_id = pr.attempt_id AND aq.position = pr.position`, a.ID); err != nil {
+			t.Fatal(err)
+		}
+		var sets int
+		if err := f.owner.QueryRow(ctx, `SELECT count(DISTINCT drawn) FROM (SELECT attempt_id, array_agg(question_id ORDER BY question_id) AS drawn FROM attempt_questions WHERE pool_id IS NOT NULL GROUP BY attempt_id) x`).Scan(&sets); err != nil || sets < 10 {
+			t.Fatalf("distinct draws among the attempts: %d %v", sets, err)
+		}
 	}
 	if _, err := f.owner.Exec(ctx, `
 		INSERT INTO attempt_answers (attempt_id, org_id, question_id, rev, answer)

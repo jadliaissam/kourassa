@@ -35,7 +35,10 @@ import (
 // Bounds of a class's quizzes.
 const (
 	MaxQuizzes          = 200 // per class
-	MaxItems            = 100 // questions per quiz
+	MaxItems            = 100 // questions per quiz (what an attempt holds: items plus drawn)
+	MaxPools            = 20  // draws per quiz (M10-T01a)
+	MaxPoolQuestions    = 200 // candidates per draw
+	maxPoolTitleLen     = 60
 	MaxAttempts         = 10
 	MinLimitMinutes     = 1
 	MaxLimitMinutes     = 480
@@ -165,6 +168,17 @@ type Item struct {
 	HasRubric bool `json:"has_rubric"`
 }
 
+// Pool is a draw of a quiz ("tirage"): its candidates, how many each attempt
+// draws and the points of each drawn question (M10-T01a).
+type Pool struct {
+	ID        uuid.UUID `json:"id"`
+	Title     string    `json:"title"`
+	PickCount int32     `json:"pick_count"`
+	Points    float64   `json:"points"`
+	Position  int32     `json:"position"`
+	Questions []Item    `json:"questions"`
+}
+
 // Extension is a student's extra time on a quiz.
 type Extension struct {
 	MemberID uuid.UUID `json:"member_id"`
@@ -189,6 +203,7 @@ type Quiz struct {
 	ReviewMode string      `json:"review_mode"`
 	ShowRubric bool        `json:"show_rubric"`
 	Items      []Item      `json:"items"`
+	Pools      []Pool      `json:"pools"`
 	Extensions []Extension `json:"extensions"`
 }
 
@@ -255,16 +270,29 @@ func (s *Service) load(ctx context.Context, q *dbq.Queries, a auth.Actor, c dbq.
 	if err != nil {
 		return Quiz{}, x, err
 	}
+	pools, err := q.ListQuizPools(ctx, dbq.ListQuizPoolsParams{AssessmentID: x.ID, OrgID: c.OrgID})
+	if err != nil {
+		return Quiz{}, x, err
+	}
+	candidates, err := q.ListQuizPoolQuestions(ctx, dbq.ListQuizPoolQuestionsParams{AssessmentID: x.ID, OrgID: c.OrgID, OwnerID: a.AccountID})
+	if err != nil {
+		return Quiz{}, x, err
+	}
 	exts, err := q.ListQuizExtensions(ctx, dbq.ListQuizExtensionsParams{AssessmentID: x.ID, OrgID: c.OrgID})
 	if err != nil {
 		return Quiz{}, x, err
 	}
+	// What an attempt holds: the items and what each draw picks.
+	perAttempt := len(items)
+	for _, p := range pools {
+		perAttempt += int(p.PickCount)
+	}
 	out := Quiz{
 		Summary: Summary{ID: x.ID, Title: x.Title, State: Effective(x.State, x.OpensAt, x.ClosesAt, s.now()), CategoryID: x.CategoryID, OpensAt: x.OpensAt,
-			ClosesAt: x.ClosesAt, TimeLimit: minutes(x.TimeLimitS), MaxAttempts: x.MaxAttempts, Questions: int32(len(items)), MaxPoints: x.MaxPoints, UpdatedAt: x.UpdatedAt},
+			ClosesAt: x.ClosesAt, TimeLimit: minutes(x.TimeLimitS), MaxAttempts: x.MaxAttempts, Questions: int32(perAttempt), MaxPoints: x.MaxPoints, UpdatedAt: x.UpdatedAt},
 		ScoringPolicy: x.ScoringPolicy, Navigation: x.Navigation, ShuffleQuestions: x.ShuffleQuestions, ShuffleChoices: x.ShuffleChoices, ScoreRounding: x.ScoreRounding, PublishedAt: x.PublishedAt,
 		ReviewMode: x.ReviewMode, ShowRubric: x.ShowRubric,
-		Items: make([]Item, 0, len(items)), Extensions: make([]Extension, 0, len(exts)),
+		Items: make([]Item, 0, len(items)), Pools: make([]Pool, 0, len(pools)), Extensions: make([]Extension, 0, len(exts)),
 	}
 	for _, i := range items {
 		tags := i.Tags
@@ -272,6 +300,19 @@ func (s *Service) load(ctx context.Context, q *dbq.Queries, a auth.Actor, c dbq.
 			tags = []string{}
 		}
 		out.Items = append(out.Items, Item{QuestionID: i.QuestionID, Kind: i.Kind, Excerpt: i.Excerpt, Tags: tags, Points: i.Points, HasRubric: i.HasRubric})
+	}
+	byPool := make(map[uuid.UUID]int, len(pools))
+	for _, p := range pools {
+		byPool[p.ID] = len(out.Pools)
+		out.Pools = append(out.Pools, Pool{ID: p.ID, Title: p.Title, PickCount: p.PickCount, Points: p.Points, Position: p.Position, Questions: []Item{}})
+	}
+	for _, cq := range candidates {
+		tags := cq.Tags
+		if tags == nil {
+			tags = []string{}
+		}
+		i := byPool[cq.PoolID]
+		out.Pools[i].Questions = append(out.Pools[i].Questions, Item{QuestionID: cq.QuestionID, Kind: cq.Kind, Excerpt: cq.Excerpt, Tags: tags, Points: out.Pools[i].Points, HasRubric: cq.HasRubric})
 	}
 	for _, e := range exts {
 		out.Extensions = append(out.Extensions, Extension{MemberID: e.MemberID, Name: e.DisplayName, Minutes: e.ExtensionS / 60})
@@ -572,34 +613,102 @@ func (s *Service) update(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 }
 
 // setItems answers PUT /app/classes/{id}/quizzes/{qid}/items {items:
-// [{question_id, points}]}: the quiz's questions, in that order: 200 {quiz}.
-// Each is a question of the class's course, once. Only while the quiz is a
-// draft or scheduled (409 quiz_locked); a scheduled quiz keeps at least one.
+// [{question_id, points} | {pool: {title, pick_count, points,
+// question_ids}}]}: the quiz's layout, in that order: 200 {quiz}. A body of
+// questions only works as it always did. Each question is of the class's
+// course and stands once in the whole quiz (in the items or in one draw).
+// A draw has 1 to 200 candidates and draws 1 to as many (400 invalid_pool);
+// at most 20 draws, and the questions an attempt holds (items plus drawn)
+// at most 100 (400 too_many_items). Only while the quiz is a draft or
+// scheduled (409 quiz_locked); a scheduled quiz keeps at least one entry.
 func (s *Service) setItems(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
 	var in struct {
 		Items []struct {
 			QuestionID uuid.UUID `json:"question_id"`
 			Points     float64   `json:"points"`
+			Pool       *struct {
+				Title       string      `json:"title"`
+				PickCount   int         `json:"pick_count"`
+				Points      float64     `json:"points"`
+				QuestionIDs []uuid.UUID `json:"question_ids"`
+			} `json:"pool"`
 		} `json:"items"`
 	}
 	if err := httpx.DecodeJSON(w, r, &in); err != nil {
 		return err
 	}
-	if len(in.Items) > MaxItems {
+	if len(in.Items) > MaxItems+MaxPools {
 		return httpx.BadRequest("too_many_items", "a quiz has at most 100 questions")
 	}
-	ids := make([]uuid.UUID, 0, len(in.Items))
-	points := make([]float64, 0, len(in.Items))
-	for _, it := range in.Items {
-		c := math.Round(it.Points * 100)
-		if math.Abs(it.Points*100-c) > 1e-6 || c < 1 || c > 100*100 {
-			return httpx.BadRequest("invalid_points", "points are more than 0 and at most 100, with two decimals at most")
+	points := func(v float64) (float64, error) {
+		c := math.Round(v * 100)
+		if math.Abs(v*100-c) > 1e-6 || c < 1 || c > 100*100 {
+			return 0, httpx.BadRequest("invalid_points", "points are more than 0 and at most 100, with two decimals at most")
 		}
-		if slices.Contains(ids, it.QuestionID) {
+		return c / 100, nil
+	}
+	var ids []uuid.UUID
+	var itemPoints []float64
+	var itemPositions []int32
+	var (
+		poolIDs, poolOf, candidates []uuid.UUID
+		poolTitles                  []string
+		poolPicks, poolPositions    []int32
+		poolPoints                  []float64
+		candidatePositions          []int32
+	)
+	seen := map[uuid.UUID]bool{}
+	taken := func(id uuid.UUID) error {
+		if seen[id] {
 			return httpx.BadRequest("invalid_items", "a question is in a quiz once")
 		}
-		ids = append(ids, it.QuestionID)
-		points = append(points, c/100)
+		seen[id] = true
+		return nil
+	}
+	drawn := 0
+	for pos, it := range in.Items {
+		if it.Pool != nil && it.QuestionID != uuid.Nil {
+			return httpx.BadRequest("invalid_items", "an entry is a question or a draw, not both")
+		}
+		if p := it.Pool; p != nil {
+			title := strings.TrimSpace(p.Title)
+			if utf8.RuneCountInString(title) > maxPoolTitleLen || strings.ContainsFunc(title, func(r rune) bool { return unicode.IsControl(r) || unicode.Is(unicode.Cf, r) }) {
+				return httpx.BadRequest("invalid_pool", "a draw's title is one line of at most 60 characters")
+			}
+			if len(poolIDs) >= MaxPools {
+				return httpx.BadRequest("too_many_items", "a quiz has at most 20 draws")
+			}
+			if n := len(p.QuestionIDs); n < 1 || n > MaxPoolQuestions || p.PickCount < 1 || p.PickCount > n {
+				return httpx.BadRequest("invalid_pool", "a draw has 1 to 200 candidates and draws at least 1 and at most as many")
+			}
+			pts, err := points(p.Points)
+			if err != nil {
+				return err
+			}
+			id := db.NewID()
+			poolIDs, poolTitles, poolPicks, poolPoints, poolPositions = append(poolIDs, id), append(poolTitles, title), append(poolPicks, int32(p.PickCount)),
+				append(poolPoints, pts), append(poolPositions, int32(pos))
+			for k, qid := range p.QuestionIDs {
+				if err := taken(qid); err != nil {
+					return err
+				}
+				poolOf, candidates, candidatePositions = append(poolOf, id), append(candidates, qid), append(candidatePositions, int32(k))
+			}
+			drawn += p.PickCount
+			continue
+		}
+		pts, err := points(it.Points)
+		if err != nil {
+			return err
+		}
+		if err := taken(it.QuestionID); err != nil {
+			return err
+		}
+		ids, itemPoints, itemPositions = append(ids, it.QuestionID), append(itemPoints, pts), append(itemPositions, int32(pos))
+		drawn++
+	}
+	if drawn > MaxItems {
+		return httpx.BadRequest("too_many_items", "a quiz has at most 100 questions")
 	}
 	c, qid, err := target(r, a, q, true)
 	if err != nil {
@@ -616,7 +725,7 @@ func (s *Service) setItems(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	switch state := Effective(x.State, x.OpensAt, x.ClosesAt, s.now()); {
 	case state == Open || state == Closed:
 		return locked(state)
-	case state == Scheduled && len(ids) == 0:
+	case state == Scheduled && len(in.Items) == 0:
 		return httpx.Conflict("no_questions", "a published quiz keeps at least one question")
 	}
 	// A retired question stays in a quiz that has it, and joins no other.
@@ -624,12 +733,15 @@ func (s *Service) setItems(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	if err != nil {
 		return err
 	}
+	if err := q.DeleteQuizPools(ctx, dbq.DeleteQuizPoolsParams{AssessmentID: qid, OrgID: c.OrgID}); err != nil {
+		return err
+	}
 	if err := q.DeleteQuizItems(ctx, dbq.DeleteQuizItemsParams{AssessmentID: qid, OrgID: c.OrgID}); err != nil {
 		return err
 	}
 	if len(ids) > 0 {
-		n, err := q.InsertQuizItems(ctx, dbq.InsertQuizItemsParams{AssessmentID: qid, OrgID: c.OrgID, ClassID: c.ID, QuestionIds: ids, Points: points,
-			CourseID: c.CourseID, OwnerID: a.AccountID, KeptIds: kept})
+		n, err := q.InsertQuizItems(ctx, dbq.InsertQuizItemsParams{AssessmentID: qid, OrgID: c.OrgID, ClassID: c.ID, QuestionIds: ids, Points: itemPoints,
+			Positions: itemPositions, CourseID: c.CourseID, OwnerID: a.AccountID, KeptIds: kept})
 		if err != nil {
 			return err
 		}
@@ -637,10 +749,24 @@ func (s *Service) setItems(w http.ResponseWriter, r *http.Request, a auth.Actor,
 			return httpx.BadRequest("invalid_items", "every question is one of the bank of the class's course")
 		}
 	}
+	if len(poolIDs) > 0 {
+		if err := q.InsertQuizPools(ctx, dbq.InsertQuizPoolsParams{AssessmentID: qid, OrgID: c.OrgID, ClassID: c.ID, Ids: poolIDs, Titles: poolTitles,
+			PickCounts: poolPicks, Points: poolPoints, Positions: poolPositions}); err != nil {
+			return err
+		}
+		n, err := q.InsertQuizPoolQuestions(ctx, dbq.InsertQuizPoolQuestionsParams{OrgID: c.OrgID, PoolIds: poolOf, QuestionIds: candidates, Positions: candidatePositions,
+			CourseID: c.CourseID, OwnerID: a.AccountID, KeptIds: kept})
+		if err != nil {
+			return err
+		}
+		if int(n) != len(candidates) {
+			return httpx.BadRequest("invalid_items", "every question is one of the bank of the class's course")
+		}
+	}
 	if err := q.SetQuizMaxPoints(ctx, dbq.SetQuizMaxPointsParams{ID: qid, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
 		return err
 	}
-	if err := audit.Org(ctx, q, a, c.OrgID, "quiz.items_set", "assessment", qid, map[string]any{"questions": len(ids)}); err != nil {
+	if err := audit.Org(ctx, q, a, c.OrgID, "quiz.items_set", "assessment", qid, map[string]any{"count": len(ids), "pools": len(poolIDs), "drawn": drawn - len(ids)}); err != nil {
 		return err
 	}
 	return s.answer(w, r, a, q, c, qid, http.StatusOK)
@@ -670,7 +796,7 @@ func (s *Service) removeItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 	if state == Open || state == Closed {
 		return locked(state)
 	}
-	n, err := q.CountQuizItems(ctx, dbq.CountQuizItemsParams{AssessmentID: qid, OrgID: c.OrgID})
+	n, err := q.CountQuizSlots(ctx, dbq.CountQuizSlotsParams{AssessmentID: qid, OrgID: c.OrgID})
 	if err != nil {
 		return err
 	}
@@ -682,6 +808,9 @@ func (s *Service) removeItem(w http.ResponseWriter, r *http.Request, a auth.Acto
 		return noRows(err)
 	}
 	if err := q.CloseQuizItemGap(ctx, dbq.CloseQuizItemGapParams{AssessmentID: qid, OrgID: c.OrgID, Position: pos}); err != nil {
+		return err
+	}
+	if err := q.CloseQuizPoolGap(ctx, dbq.CloseQuizPoolGapParams{AssessmentID: qid, OrgID: c.OrgID, Position: pos}); err != nil {
 		return err
 	}
 	if err := q.SetQuizMaxPoints(ctx, dbq.SetQuizMaxPointsParams{ID: qid, ClassID: c.ID, OrgID: c.OrgID}); err != nil {
@@ -721,12 +850,19 @@ func (s *Service) transition(action string) handler {
 			if state != Draft {
 				return httpx.Conflict("already_published", "the quiz is already published")
 			}
-			n, err := q.CountQuizItems(ctx, dbq.CountQuizItemsParams{AssessmentID: qid, OrgID: c.OrgID})
+			n, err := q.CountQuizSlots(ctx, dbq.CountQuizSlotsParams{AssessmentID: qid, OrgID: c.OrgID})
 			if err != nil {
 				return err
 			}
 			if n == 0 {
 				return httpx.Conflict("no_questions", "a quiz needs at least one question to be published")
+			}
+			// A draw cannot draw more than it has (M10-T01a; the save checks
+			// it too, the candidates can only shrink by a removal, M10-T01b).
+			if short, err := q.CountShortQuizPools(ctx, dbq.CountShortQuizPoolsParams{AssessmentID: qid, OrgID: c.OrgID}); err != nil {
+				return err
+			} else if short > 0 {
+				return httpx.Conflict("pool_too_small", "a draw has fewer questions than it draws")
 			}
 			if err := window(x.OpensAt, x.ClosesAt, now); err != nil {
 				return err

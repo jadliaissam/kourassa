@@ -83,6 +83,10 @@ func (f fixture) putObject(t *testing.T, store *files.S3, purpose, name string) 
 	return id, key
 }
 
+// poolCandidate: the question a class's draw holds (the draw's rows carry no
+// class, so a census finds them by it).
+var poolCandidate = map[uuid.UUID]uuid.UUID{}
+
 // classData gives a class every kind of record: two students (one with a
 // note, a mark and a justification with its file), a closed session with
 // its records, a roster import with its file, quizzes and grades.
@@ -126,6 +130,19 @@ func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uui
 	}
 	qd := seedQuizData(t, f, class, aminaID, "Rabat", "raison "+tag)
 	seedQuizData(t, f, class, badrID, "Fès", "raison B "+tag)
+	// A draw in the quiz with a candidate of the class's course (M10-T01a):
+	// the purge removes the draw and keeps the question (the course's).
+	var cand uuid.UUID
+	if err := f.owner.QueryRow(ctx, `
+		WITH q AS (INSERT INTO questions (id, course_id, owner_id, kind, prompt_md, answer_key)
+		  SELECT gen_random_uuid(), c.course_id, c.owner_id, 'true_false', 'Tirée ' || $4::text, '{"value":true}' FROM classes c WHERE c.id = $2 RETURNING id),
+		p AS (INSERT INTO assessment_pools (id, assessment_id, org_id, class_id, title, pick_count, points, position)
+		  VALUES (gen_random_uuid(), $3, $1, $2, 'Tirage', 1, 2, 0) RETURNING id)
+		INSERT INTO assessment_pool_questions (pool_id, org_id, question_id, position) SELECT p.id, $1, q.id, 0 FROM p, q RETURNING question_id`,
+		w.A.Org.ID, class, qd.quiz, tag).Scan(&cand); err != nil {
+		t.Fatalf("pool: %v", err)
+	}
+	poolCandidate[class] = cand
 	// The gradebook's other links: a category holding the exam, a
 	// rattrapage of it (the self-reference), a publication, an extension.
 	for _, x := range []struct {
@@ -305,18 +322,24 @@ func TestClassPurge(t *testing.T) {
 	census := func(c uuid.UUID) map[string]int {
 		t.Helper()
 		out := map[string]int{}
-		for _, tb := range append(tables, "classes", "events", "attempt_questions", "attempt_answers") {
+		for _, tb := range append(tables, "classes", "events", "attempt_questions", "attempt_answers", "assessment_pool_questions") {
 			var n int
 			q := fmt.Sprintf(`SELECT count(*) FROM %s WHERE class_id = $1`, pgx.Identifier{tb}.Sanitize())
 			switch tb {
 			case "classes":
 				q = `SELECT count(*) FROM classes WHERE id = $1`
+			case "assessment_pool_questions":
+				q = `SELECT count(*) FROM assessment_pool_questions WHERE question_id = $1`
 			case "events":
 				q = `SELECT count(*) FROM events WHERE topic = 'class:' || $1::text`
 			case "attempt_questions", "attempt_answers":
 				q = fmt.Sprintf(`SELECT count(*) FROM %s x JOIN attempts a ON a.id = x.attempt_id WHERE a.class_id = $1`, pgx.Identifier{tb}.Sanitize())
 			}
-			if err := f.owner.QueryRow(ctx, q, c).Scan(&n); err != nil {
+			args := []any{c}
+			if tb == "assessment_pool_questions" {
+				args = []any{poolCandidate[c]}
+			}
+			if err := f.owner.QueryRow(ctx, q, args...).Scan(&n); err != nil {
 				t.Fatalf("%s: %v", tb, err)
 			}
 			out[tb] = n
@@ -340,7 +363,7 @@ func TestClassPurge(t *testing.T) {
 		t.Fatalf("AI before the purge: %d requests, %d suggestions", len(aiReqs), before["ai_suggestions"])
 	}
 	for _, tb := range []string{"classes", "class_members", "attendance_sessions", "attendance_records", "absence_justifications", "participation_marks",
-		"member_notes", "roster_imports", "roster_entries", "assessments", "attempts", "attempt_questions", "attempt_answers", "grades", "grade_overrides", "grade_categories",
+		"member_notes", "roster_imports", "roster_entries", "assessments", "assessment_pools", "assessment_pool_questions", "attempts", "attempt_questions", "attempt_answers", "grades", "grade_overrides", "grade_categories",
 		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "assignment_feedback", "assignment_extensions", "answer_grades", "notifications", "announcements", "timetable_slots", "timetable_skips", "absence_alerts", "chat_channels", "chat_messages", "chat_reports", "chat_reads", "ai_suggestions", "ai_requests", "events"} {
 		if before[tb] == 0 {
 			t.Errorf("the class holds no %s: the test proves nothing there", tb)
@@ -495,6 +518,11 @@ func TestClassPurge(t *testing.T) {
 		if err := stat(k); !errors.Is(err, files.ErrNotFound) {
 			t.Errorf("object %s still in the bucket: %v", k, err)
 		}
+	}
+	// The draw's candidate is the course's question: it stays.
+	var kept int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM questions WHERE id = $1`, poolCandidate[class]).Scan(&kept); err != nil || kept != 1 {
+		t.Errorf("the purged class's draw candidate: %d rows, %v", kept, err)
 	}
 	// Nothing else went: the other class, its objects, the students, the course.
 	if got := census(other); fmt.Sprint(got) != fmt.Sprint(otherBefore) {

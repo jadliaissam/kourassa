@@ -14,6 +14,7 @@ import (
 	"errors"
 	"math/rand/v2"
 	"net/http"
+	"slices"
 	"sync"
 	"time"
 
@@ -336,21 +337,77 @@ func (s *Service) start(w http.ResponseWriter, r *http.Request, a auth.Actor, q 
 	if err != nil {
 		return err
 	}
-	if len(items) == 0 {
+	// The draws (M10-T01a): each draws its questions on its own, uniformly
+	// without replacement; every question drawn is worth the draw's points.
+	// A draw sits at its place in the layout, its questions in the order
+	// drawn; ShuffleQuestions then shuffles the whole attempt.
+	picks, err := q.SnapshotPoolQuestions(ctx, dbq.SnapshotPoolQuestionsParams{QuizID: qid, OrgID: org, AccountID: a.AccountID})
+	if err != nil {
+		return err
+	}
+	type slot struct {
+		QuestionID uuid.UUID
+		PoolID     uuid.UUID // nil for a hand-picked question
+		Points     float64
+		Kind       string
+		PromptMd   string
+		Data       []byte
+		AnswerKey  []byte
+	}
+	var slots []slot
+	for _, it := range items {
+		slots = append(slots, slot{it.QuestionID, uuid.Nil, it.Points, it.Kind, it.PromptMd, it.Data, it.AnswerKey})
+	}
+	if len(picks) > 0 {
+		// Layout order: items and draws share their positions. Items come
+		// as they are, a draw's questions at its place.
+		type at struct {
+			pos   int32
+			slots []slot
+		}
+		var layout []at
+		for _, it := range items {
+			layout = append(layout, at{it.ItemPosition, []slot{{it.QuestionID, uuid.Nil, it.Points, it.Kind, it.PromptMd, it.Data, it.AnswerKey}}})
+		}
+		for i := 0; i < len(picks); {
+			j := i
+			for j < len(picks) && picks[j].PoolID == picks[i].PoolID {
+				j++
+			}
+			group := picks[i:j]
+			if len(group) < int(group[0].PickCount) {
+				return httpx.Conflict("pool_too_small", "a draw has fewer questions than it draws")
+			}
+			s.shuffle(len(group), func(a, b int) { group[a], group[b] = group[b], group[a] })
+			var drawn []slot
+			for _, c := range group[:group[0].PickCount] {
+				drawn = append(drawn, slot{c.QuestionID, c.PoolID, c.Points, c.Kind, c.PromptMd, c.Data, c.AnswerKey})
+			}
+			layout = append(layout, at{group[0].PoolPosition, drawn})
+			i = j
+		}
+		slices.SortStableFunc(layout, func(x, y at) int { return int(x.pos) - int(y.pos) })
+		slots = slots[:0]
+		for _, l := range layout {
+			slots = append(slots, l.slots...)
+		}
+	}
+	if len(slots) == 0 {
 		return httpx.Conflict("no_questions", "the quiz has no questions")
 	}
-	order := make([]int, len(items))
+	order := make([]int, len(slots))
 	for i := range order {
 		order[i] = i
 	}
 	if x.ShuffleQuestions {
 		s.shuffle(len(order), func(i, j int) { order[i], order[j] = order[j], order[i] })
 	}
-	ids := make([]uuid.UUID, 0, len(items))
-	points := make([]float64, 0, len(items))
-	snaps := make([][]byte, 0, len(items))
+	ids := make([]uuid.UUID, 0, len(slots))
+	pools := make([]uuid.UUID, 0, len(slots))
+	points := make([]float64, 0, len(slots))
+	snaps := make([][]byte, 0, len(slots))
 	for _, i := range order {
-		it := items[i]
+		it := slots[i]
 		var sn snapshot
 		sn.Kind, sn.PromptMD = it.Kind, it.PromptMd
 		if err := json.Unmarshal(it.Data, &sn.Data); err != nil {
@@ -369,6 +426,7 @@ func (s *Service) start(w http.ResponseWriter, r *http.Request, a auth.Actor, q 
 			return err
 		}
 		ids = append(ids, it.QuestionID)
+		pools = append(pools, it.PoolID)
 		points = append(points, it.Points)
 		snaps = append(snaps, raw)
 	}
@@ -381,7 +439,7 @@ func (s *Service) start(w http.ResponseWriter, r *http.Request, a auth.Actor, q 
 		StartedAt: now, DeadlineAt: Deadline(now, x.TimeLimitS, *x.ClosesAt, x.ExtensionS), ExtensionS: x.ExtensionS, DeviceLog: log}); err != nil {
 		return err
 	}
-	if err := q.InsertAttemptQuestions(ctx, dbq.InsertAttemptQuestionsParams{AttemptID: id, OrgID: org, QuestionIds: ids, Points: points, Snapshots: snaps}); err != nil {
+	if err := q.InsertAttemptQuestions(ctx, dbq.InsertAttemptQuestionsParams{AttemptID: id, OrgID: org, QuestionIds: ids, Points: points, Snapshots: snaps, PoolIds: pools}); err != nil {
 		return err
 	}
 	if err := s.pushAfter(ctx, q, org, id); err != nil {

@@ -216,6 +216,24 @@ func (q *Queries) ImportQuizzes(ctx context.Context, arg ImportQuizzesParams) (i
 	return result.RowsAffected(), nil
 }
 
+const importSourceHasPools = `-- name: ImportSourceHasPools :one
+SELECT EXISTS (SELECT 1 FROM assessment_pools p WHERE p.assessment_id = ANY($1::uuid[]) AND p.org_id = $2)
+`
+
+type ImportSourceHasPoolsParams struct {
+	QuizIds []uuid.UUID
+	OrgID   uuid.UUID
+}
+
+// Whether any of those quizzes has a draw (M10-T01a: the import refuses them
+// until M10-T01b copies draws).
+func (q *Queries) ImportSourceHasPools(ctx context.Context, arg ImportSourceHasPoolsParams) (bool, error) {
+	row := q.db.QueryRow(ctx, importSourceHasPools, arg.QuizIds, arg.OrgID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const importSourceItems = `-- name: ImportSourceItems :many
 SELECT i.assessment_id, i.question_id, (q.retired_at IS NOT NULL)::boolean AS retired, q.copied_from
 FROM assessment_items i
