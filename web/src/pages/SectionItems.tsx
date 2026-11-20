@@ -65,7 +65,7 @@ export function SectionItems({ courseId, sectionId }: { courseId: string; sectio
         testId={`${id}-delete`}
         open={deleting !== null}
         title={deleting ? t('items.deleteTitle', { title: deleting.title }) : ''}
-        body={t('items.deleteBody')}
+        body={`${t('items.deleteBody')} ${t('items.deleteUnlocks')}`}
         confirmLabel={t('common.delete')}
         pending={remove.isPending}
         error={remove.isError ? t(errorMessageKey(remove.error, ITEM_ERRORS)) : undefined}

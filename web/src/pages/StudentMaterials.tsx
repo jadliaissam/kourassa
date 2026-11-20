@@ -131,7 +131,7 @@ function ItemRow({ classId, item, readOnly }: { classId: string; item: StudentIt
   const linkClass =
     'flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 hover:bg-surface-muted focus-visible:outline-2 focus-visible:outline-accent'
   return (
-    <li data-testid={id} className="flex items-center gap-1">
+    <li data-testid={id} className="flex flex-wrap items-center gap-1">
       {item.kind === 'page' || item.kind === 'video' ? (
         <Link data-testid={`${id}-open`} to="/home/classes/$classId/items/$itemId" params={{ classId, itemId: item.id }} className={linkClass}>
           {label}
@@ -153,7 +153,18 @@ function ItemRow({ classId, item, readOnly }: { classId: string; item: StudentIt
         </a>
       )}
       <DoneToggle classId={classId} item={item} readOnly={readOnly} testId={`${id}-done`} compact />
+      {item.unlocks && <UnlocksHint testId={`${id}-unlocks`} />}
     </li>
+  )
+}
+
+/** M10-T06b: this item is a prerequisite. Never says what it opens (a hidden section reveals nothing). */
+function UnlocksHint({ testId }: { testId: string }) {
+  const { t } = useI18n()
+  return (
+    <p data-testid={testId} className="basis-full px-2 text-xs text-fg-muted">
+      {t('reader.unlocks')}
+    </p>
   )
 }
 
@@ -269,6 +280,7 @@ function StudentItemPageIn() {
           ) : null}
           <div data-testid="student-item-actions" className="flex flex-col items-start gap-2">
             <DoneToggle classId={classId} item={item.data} readOnly={cls.data?.read_only ?? false} testId="student-item-done" />
+            {item.data.unlocks && <UnlocksHint testId="student-item-unlocks" />}
           </div>
         </article>
       )}

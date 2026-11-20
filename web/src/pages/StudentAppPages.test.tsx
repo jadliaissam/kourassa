@@ -254,3 +254,52 @@ test('materials (M2-T07): released sections with their items; done toggles; a pa
   expect(await screen.findByTestId('student-item-header-title')).toHaveTextContent('Bienvenue')
   expect(await screen.findByTestId('student-item-content')).toHaveTextContent('Bonjour')
 })
+
+// M10-T06b: a prerequisite item and the section it opens for this student.
+test('materials (M10-T06b): the prerequisite shows a hint; a user-topic event with the class refetches the outline; another class does not', async () => {
+  const gate = { id: 'i1', kind: 'page', title: 'Bienvenue', url: null, file: null, done: false, unlocks: true }
+  let sections: unknown[] = [{ id: 's1', title: 'Introduction', items: [gate], chapters: [] }]
+  let opened = false
+  let reads = 0
+  fakeApi({
+    account: STUDENT,
+    routes: {
+      'GET /app/me/classes': () => json(200, { classes: [{ ...ACTIVE, read_only: false, timezone: 'Africa/Casablanca' }] }),
+      'GET /app/me/classes/k1': () => json(200, { class: { ...ACTIVE, read_only: false, timezone: 'Africa/Casablanca' } }),
+      'GET /app/me/sessions': () => json(200, { sessions: [] }),
+      'GET /app/me/classes/k1/materials': () => {
+        reads++
+        return json(200, { sections })
+      },
+      'PUT /app/me/classes/k1/items/i1/done': () => {
+        opened = true
+        return json(200, { done: true })
+      },
+    },
+  })
+  const { container, app } = renderApp('/home/classes/k1')
+  expect(await screen.findByTestId('student-item-i1-unlocks')).toHaveTextContent('Terminer cet élément ouvre la suite du cours.')
+  // Nothing of the hidden section: no title, no date, no lock line.
+  expect(screen.queryByTestId('student-materials-section-s2')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  // Another student's class (a payload of another class) changes nothing here.
+  const { events } = await import('../realtime/registry')
+  const before = reads
+  act(() => events.apply({ type: 'content.released', topic: 'user:acc', ts: '', data: { class: 'other', section: 's2' } }, app.queryClient))
+  await new Promise((r) => setTimeout(r, 20))
+  expect(reads).toBe(before)
+
+  // The server opens the section once the student is done; its event names the class on the user topic.
+  sections = [...sections, { id: 's2', title: 'Tris', items: [], chapters: [] }]
+  fireEvent.click(screen.getByTestId('student-item-i1-done'))
+  await waitFor(() => expect(opened).toBe(true))
+  act(() => events.apply({ type: 'content.released', topic: 'user:acc', ts: '', data: { class: 'k1', section: 's2' } }, app.queryClient))
+  expect(await screen.findByTestId('student-materials-section-s2-title')).toHaveTextContent('Tris')
+
+  // Un-marking closes it again (content.hidden on the user topic): the refetch shows the truth.
+  sections = sections.slice(0, 1)
+  act(() => events.apply({ type: 'content.hidden', topic: 'user:acc', ts: '', data: { class: 'k1', section: 's2' } }, app.queryClient))
+  await waitFor(() => expect(screen.queryByTestId('student-materials-section-s2')).not.toBeInTheDocument())
+})

@@ -87,6 +87,8 @@ test('the outline: sections and chapters added, moved with the keyboard, renamed
   // Delete "Introduction" and its chapter, after a confirmation that says so.
   fireEvent.click(screen.getByTestId('outline-item-s1-delete'))
   expect(await screen.findByTestId('outline-delete-message')).toHaveTextContent('Son chapitre et son contenu seront supprimés aussi.')
+  // M10-T06b: a section opening after one of its items goes back to hidden.
+  expect(screen.getByTestId('outline-delete-message')).toHaveTextContent('elle repassera masquée')
   fireEvent.click(screen.getByTestId('outline-delete-submit'))
   await waitFor(() => expect(screen.queryByTestId('outline-section-s1')).not.toBeInTheDocument())
   expect(screen.getByTestId('outline-section-s2')).toBeInTheDocument()
