@@ -9,11 +9,15 @@
 -- class purge already take both tables (cascade, 00117 and 00118).
 --
 -- A removal: the opt-in is consent to appear on the class's leaderboard; a
--- member who leaves the active status (removed, rejected, pending) loses it,
--- so a re-admitted student is not listed again without opting in again.
--- A BEFORE trigger on the status (every path: the professor's removal, the
--- join decisions, a definer) clears it; the request role never writes the
--- column, so the guard of 00117 is not involved. Existing rows are cleared
+-- member who leaves the active status (removed, rejected, pending) loses it.
+-- No path re-admits a removed member today (classes/join.go answers 409
+-- member_removed), so this protects in depth: a re-admission added later
+-- would not list the student again without a new opt-in.
+-- A BEFORE trigger on the status and the opt-in (every path: the
+-- professor's removal, the join decisions, an owner's or a definer's write
+-- of the opt-in) clears it on a row that is not active; it only changes
+-- NEW, so the guard of 00117 still decides who may write the column, and a
+-- student opting in on her own active row is untouched. Existing rows are cleared
 -- the same way (non-active memberships and the "former" members), and the
 -- "former" members' badges and snoozes already in the table are deleted.
 --
@@ -187,7 +191,7 @@ BEGIN
 END
 $$;
 -- +goose StatementEnd
-CREATE TRIGGER class_members_leaderboard_optin_reset BEFORE INSERT OR UPDATE OF status ON class_members
+CREATE TRIGGER class_members_leaderboard_optin_reset BEFORE INSERT OR UPDATE OF status, leaderboard_optin ON class_members
   FOR EACH ROW EXECUTE FUNCTION app_leaderboard_optin_reset();
 
 -- Existing rows (as the owner: the guard of 00117 admits it).

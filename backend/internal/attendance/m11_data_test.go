@@ -4,15 +4,18 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/jadliaissam/kourassa/backend/internal/authz"
 	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
 	"github.com/jadliaissam/kourassa/backend/internal/datarights"
+	"github.com/jadliaissam/kourassa/backend/internal/db"
 	"github.com/jadliaissam/kourassa/backend/internal/studentmerge"
 )
 
@@ -191,13 +194,41 @@ func TestStudentMergeM11(t *testing.T) {
 	keep, dup := f.accountOf(t, keepM), f.accountOf(t, dupM)
 	seedM11(t, f, keepClass, keepM, "K", false, "first_checkin")
 	seedM11(t, f, dupClass, dupM, "D", true, "first_checkin", "reader")
+	// The absorbed account's request in the kept class, holding no record:
+	// dropped by the merge (its rows with it); the kept membership untouched.
+	pendM := uuid.New()
+	if _, err := f.owner.Exec(ctx, `INSERT INTO class_members (id, org_id, class_id, account_id, status) VALUES ($1, $2, $3, $4, 'pending')`,
+		pendM, w.A.Org.ID, keepClass, dup); err != nil {
+		t.Fatal(err)
+	}
 	keepBefore, dupBefore := f.m11State(t, keepM), f.m11State(t, dupM)
+	merge := func(keep, absorb uuid.UUID) *httptest.ResponseRecorder {
+		return authztest.Request(mux, "POST", "/app/admin/orgs/"+w.A.Org.ID.String()+"/student-merges", fmt.Sprintf(`{"keep_id":%q,"absorb_id":%q}`, keep, absorb), w.AdminC)
+	}
 	if _, err := f.owner.Exec(ctx, `UPDATE sessions SET reauthenticated_at = now() WHERE account_id = $1 AND impersonator_id IS NULL`, w.Admin.ID); err != nil {
 		t.Fatal(err)
 	}
-	rec := authztest.Request(mux, "POST", "/app/admin/orgs/"+w.A.Org.ID.String()+"/student-merges", fmt.Sprintf(`{"keep_id":%q,"absorb_id":%q}`, keep, dup), w.AdminC)
+	// Two active memberships of one class, both holding badges: refused,
+	// nothing changed (so a badge is never duplicated).
+	_, xM := f.namedStudent(t, dupClass, dupTD, "active", "Xavier")
+	_, yM := f.namedStudent(t, dupClass, dupTD, "active", "Yasmine")
+	seedM11(t, f, dupClass, xM, "X", true, "first_checkin")
+	seedM11(t, f, dupClass, yM, "Y", false, "first_checkin", "steady_5")
+	xBefore, yBefore := f.m11State(t, xM), f.m11State(t, yM)
+	if rec := merge(f.accountOf(t, xM), f.accountOf(t, yM)); rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "merge_conflict") {
+		t.Errorf("same-class merge: %d %s", rec.Code, rec.Body)
+	}
+	if gx, gy := f.m11State(t, xM), f.m11State(t, yM); gx != xBefore || gy != yBefore {
+		t.Errorf("after the refused merge: %+v %+v, before %+v %+v", gx, gy, xBefore, yBefore)
+	}
+
+	rec := merge(keep, dup)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("merge: %d %s", rec.Code, rec.Body)
+	}
+	var pend int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM class_members WHERE id = $1`, pendM).Scan(&pend); err != nil || pend != 0 {
+		t.Errorf("the absorbed request in the kept class: %d rows %v, want dropped", pend, err)
 	}
 	if got := f.accountOf(t, dupM); got != keep {
 		t.Fatalf("the absorbed membership's account: %s, want %s", got, keep)
@@ -220,10 +251,13 @@ func TestStudentMergeM11(t *testing.T) {
 }
 
 // TestLeaderboardOptinResetOnRemoval (M11-T04a, the T02a known limit): the
-// professor's removal clears the opt-in, so a re-admitted student is not
-// listed again without opting in again; any non-active status clears it
-// (the trigger on the status), an active member's status update keeps it,
-// and the badges and snoozes stay with the membership.
+// professor's removal clears the opt-in; an owner's (or a definer's) write
+// of the opt-in on a removed row is cleared too; a row set back to active
+// by hand (no route re-admits today: 409 member_removed, so the reset is in
+// depth) is not opted in; any non-active status clears it, an active
+// member's status update keeps it, and the badges and snoozes stay with the
+// membership. The 00117 guard still lets the student opt in on her own
+// active row and refuses a professor's scope.
 func TestLeaderboardOptinResetOnRemoval(t *testing.T) {
 	f := newFixture(t)
 	ctx := context.Background()
@@ -243,7 +277,14 @@ func TestLeaderboardOptinResetOnRemoval(t *testing.T) {
 	if got := f.m11State(t, badrID); !got.optin {
 		t.Errorf("a classmate's opt-in cleared: %+v", got)
 	}
-	// Re-admitted: still not opted in.
+	// The opt-in written on the removed row (as the owner, as a definer would).
+	if _, err := f.owner.Exec(ctx, `UPDATE class_members SET leaderboard_optin = true WHERE id = $1`, aminaID); err != nil {
+		t.Fatal(err)
+	}
+	if f.m11State(t, aminaID).optin {
+		t.Error("an opt-in written on a removed row was kept")
+	}
+	// Set back to active by hand: still not opted in.
 	if _, err := f.owner.Exec(ctx, `UPDATE class_members SET status = 'active' WHERE id = $1`, aminaID); err != nil {
 		t.Fatal(err)
 	}
@@ -279,5 +320,34 @@ func TestLeaderboardOptinResetOnRemoval(t *testing.T) {
 	if err := f.owner.QueryRow(ctx, `INSERT INTO class_members (id, org_id, class_id, account_id, status, leaderboard_optin)
 		VALUES ($1, $2, $3, $4, 'removed', true) RETURNING leaderboard_optin`, carimID, f.world.A.Org.ID, class, carim).Scan(&optin); err != nil || optin {
 		t.Errorf("inserted removed with the opt-in: %v %v", optin, err)
+	}
+
+	// The guard (00117) and the reset together: the student opts in on her
+	// own active row; a professor's scope is refused.
+	scoped := func(account uuid.UUID, role string) error {
+		t.Helper()
+		var optin bool
+		err := db.InTx(ctx, f.api, db.Scope{OrgID: f.world.A.Org.ID, AccountID: account, Role: role}, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(ctx, `UPDATE class_members SET leaderboard_optin = true WHERE id = $1`, aminaID); err != nil {
+				return err
+			}
+			if err := tx.QueryRow(ctx, `SELECT leaderboard_optin FROM class_members WHERE id = $1`, aminaID).Scan(&optin); err != nil {
+				return err
+			}
+			if !optin {
+				t.Errorf("the %s's opt-in on an active row was cleared", role)
+			}
+			return nil
+		})
+		return err
+	}
+	if err := scoped(f.accountOf(t, aminaID), db.RoleStudent); err != nil || !f.m11State(t, aminaID).optin {
+		t.Errorf("the student's own opt-in: %v", err)
+	}
+	if _, err := f.owner.Exec(ctx, `UPDATE class_members SET leaderboard_optin = false WHERE id = $1`, aminaID); err != nil {
+		t.Fatal(err)
+	}
+	if err := scoped(f.world.A.Professor.ID, db.RoleProfessor); err == nil || !strings.Contains(err.Error(), "42501") {
+		t.Errorf("a professor's scope wrote the opt-in: %v", err)
 	}
 }
