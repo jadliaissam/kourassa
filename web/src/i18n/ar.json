@@ -3206,5 +3206,20 @@
   "years.empty.description": "أضف السنة الحالية ثم أسداسها.",
   "years.empty.title": "لا توجد أي سنة جامعية",
   "years.new": "سنة جديدة",
-  "years.title": "السنوات الجامعية"
+  "years.title": "السنوات الجامعية",
+  "materials.mode.afterItem": "بعد إنهاء عنصر",
+  "materials.prerequisite": "العنصر الواجب إنهاؤه أولًا",
+  "materials.prerequisite.placeholder": "اختر عنصرًا",
+  "materials.prerequisite.none": "لا يوجد عنصر متاح: يلزم قسم سابق ظاهر أو مجدول يحتوي على عنصر.",
+  "materials.notBefore": "ليس قبل (اختياري، {zone})",
+  "materials.status.afterItem": "بعد إنهاء عنصر",
+  "materials.rule.afterItem": "يُفتح بعد «{title}»",
+  "materials.rule.afterItemDate": "يُفتح بعد «{title}»، ليس قبل {date}",
+  "materials.error.invalidPrerequisite": "هذا العنصر لا ينتمي إلى مقرر القسم الدراسي.",
+  "materials.error.prerequisiteNotEarlier": "اختر عنصرًا من قسم يسبق هذا القسم في المقرر.",
+  "materials.error.prerequisiteHidden": "يجب أن يكون قسم هذا العنصر ظاهرًا أو مجدولًا لجميع طلبة القسم الدراسي أولًا.",
+  "materials.error.prerequisiteInUse": "محتوى آخر في هذا القسم الدراسي يُفتح بعد عنصر من هذا القسم: عدّله أولًا.",
+  "reader.unlocks": "إنهاء هذا العنصر يفتح الجزء التالي من المقرر.",
+  "items.deleteUnlocks": "إذا كان قسم في أقسامك الدراسية يُفتح بعد هذا العنصر فسيعود مخفيًا.",
+  "outline.deleteUnlocks": "إذا كان قسم في أقسامك الدراسية يُفتح بعد عنصر من هذا القسم فسيعود مخفيًا."
 }

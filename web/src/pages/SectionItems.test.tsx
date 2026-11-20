@@ -105,6 +105,8 @@ test("a section's content: a page and a link added, the link opens a new tab wit
   fireEvent.click(screen.getByTestId('item-i2-up'))
   await waitFor(() => expect(JSON.parse(String(calls('PUT /app/courses/c1/sections/s1/items/order')[0]![1]!.body))).toEqual({ ids: ['i2', 'i1'] }))
   fireEvent.click(screen.getByTestId('item-i1-delete'))
+  // M10-T06b: a section opening after this item goes back to hidden.
+  expect(await screen.findByTestId('items-s1-delete-message')).toHaveTextContent('elle repassera masquée')
   fireEvent.click(await screen.findByTestId('items-s1-delete-submit'))
   await waitFor(() => expect(screen.queryByTestId('item-i1')).not.toBeInTheDocument())
 })

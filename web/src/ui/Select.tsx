@@ -5,6 +5,8 @@ export interface SelectOption {
   value: string
   label: string
   disabled?: boolean
+  /** Consecutive options with the same group sit under one <optgroup> labelled with it. */
+  group?: string
 }
 
 interface SelectProps extends Omit<ComponentProps<'select'>, 'data-testid' | 'id' | 'children'> {
@@ -55,11 +57,17 @@ export function Select({
             {placeholder}
           </option>
         )}
-        {options.map((o) => (
-          <option key={o.value} data-testid={`${testId}-option-${o.value}`} value={o.value} disabled={o.disabled}>
-            {o.label}
-          </option>
-        ))}
+        {groupOptions(options).map((g, n) =>
+          g.label === undefined ? (
+            g.options.map((o) => <Option key={o.value} testId={testId} option={o} />)
+          ) : (
+            <optgroup key={`${n}:${g.label}`} data-testid={`${testId}-group-${n}`} label={g.label}>
+              {g.options.map((o) => (
+                <Option key={o.value} testId={testId} option={o} />
+              ))}
+            </optgroup>
+          ),
+        )}
       </select>
       {error ? (
         <p data-testid={`${testId}-error`} id={`${id}-error`} className="animate-step-in text-sm text-danger-fg motion-reduce:animate-none">
@@ -72,4 +80,22 @@ export function Select({
       ) : null}
     </div>
   )
+}
+
+function Option({ testId, option: o }: { testId: string; option: SelectOption }) {
+  return (
+    <option data-testid={`${testId}-option-${o.value}`} value={o.value} disabled={o.disabled}>
+      {o.label}
+    </option>
+  )
+}
+
+function groupOptions(options: SelectOption[]): { label?: string; options: SelectOption[] }[] {
+  const out: { label?: string; options: SelectOption[] }[] = []
+  for (const o of options) {
+    const last = out[out.length - 1]
+    if (last && last.label === o.group) last.options.push(o)
+    else out.push({ label: o.group, options: [o] })
+  }
+  return out
 }

@@ -122,3 +122,90 @@ test('while the org zone is unknown, no date field is drawn', async () => {
   expect(screen.queryByTestId('materials-node-a1-mode')).not.toBeInTheDocument()
   expect(api.calls('PUT /app/classes/k/materials/a1')).toHaveLength(0)
 })
+
+// M10-T06b: the mode "Après un élément".
+function afterItemBackend(failWith?: { status: number; code: string }) {
+  const rel = (mode: ReleaseMode, extra = {}) => ({ mode, opens_at: null, released_at: null, ...extra })
+  const sections: MaterialNode[] = [
+    { id: 'a', title: 'Intro', items: 2, release: rel('visible'), visible: true },
+    { id: 'b', title: 'Tris', items: 1, release: rel('hidden'), visible: false },
+    { id: 'c', title: 'Graphes', items: 1, release: rel('hidden'), visible: false },
+    {
+      id: 'd', title: 'Arbres', items: 0, visible: false,
+      release: rel('after_item', { opens_at: '2026-12-01T09:00:00Z', prerequisite_item_id: 'i1', prerequisite_title: 'Bienvenue' }),
+    },
+  ]
+  const api = fakeApi({
+    account: PROF,
+    routes: {
+      'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
+      'GET /app/classes/k': () => json(200, { class: CLASS }),
+      'GET /app/classes/k/groups': () => json(200, { groups: [] }),
+      'GET /app/classes/k/materials': () => json(200, { course_id: 'c1', sections }),
+      'GET /app/classes/k/progress': () =>
+        json(200, {
+          students: 30,
+          items: [
+            { id: 'i1', section_id: 'a', kind: 'page', title: 'Bienvenue', done: 12 },
+            { id: 'i2', section_id: 'a', kind: 'link', title: 'Wikipédia', done: 0 },
+            { id: 'i3', section_id: 'b', kind: 'video', title: 'Cours tris', done: 3 },
+            { id: 'i4', section_id: 'c', kind: 'video', title: 'Cours graphes', done: 3 },
+          ],
+        }),
+      'PUT /app/classes/k/materials/*': () =>
+        failWith ? json(failWith.status, { error: { code: failWith.code, message: 'x' } }) : json(200, { release: rel('after_item') }),
+    },
+  })
+  return inZone(api, 'Africa/Casablanca')
+}
+
+test('after an item: only items of earlier, visible or scheduled sections, grouped by section; the saved rule shows', async () => {
+  const { calls } = afterItemBackend()
+  const { container } = renderApp('/workspace/org-a/classes/k?tab=materials')
+  // The saved rule, with its date.
+  expect(await screen.findByTestId('materials-node-d-rule')).toHaveTextContent('S’ouvre après « Bienvenue », pas avant le')
+  expect(screen.getByTestId('materials-node-d-status')).toHaveTextContent('Après un élément')
+  await screen.findByTestId('materials-item-i4-done')
+
+  fireEvent.change(screen.getByTestId('materials-node-c-mode'), { target: { value: 'after_item' } })
+  // Nothing is saved until an item is chosen.
+  expect(calls('PUT /app/classes/k/materials/c')).toHaveLength(0)
+  expect(screen.getByTestId('materials-node-c-save')).toBeDisabled()
+  // Section "Tris" is hidden (not released to the class): its item is not offered; "Intro" is, as one group.
+  expect(screen.getByTestId('materials-node-c-prerequisite-option-i1')).toBeInTheDocument()
+  expect(screen.getByTestId('materials-node-c-prerequisite-option-i2')).toBeInTheDocument()
+  expect(screen.queryByTestId('materials-node-c-prerequisite-option-i3')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('materials-node-c-prerequisite-option-i4')).not.toBeInTheDocument()
+  expect(screen.getByTestId('materials-node-c-prerequisite-group-0')).toHaveAttribute('label', 'Intro')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+
+  fireEvent.change(screen.getByTestId('materials-node-c-prerequisite'), { target: { value: 'i2' } })
+  fireEvent.change(screen.getByTestId('materials-node-c-date'), { target: { value: '2026-12-02T10:30' } })
+  fireEvent.click(screen.getByTestId('materials-node-c-save'))
+  await waitFor(() => expect(calls('PUT /app/classes/k/materials/c')).toHaveLength(1))
+  expect(JSON.parse(String(calls('PUT /app/classes/k/materials/c')[0]![1]!.body))).toEqual({
+    mode: 'after_item',
+    prerequisite_item_id: 'i2',
+    opens_at: '2026-12-02T10:30',
+  })
+
+  // The first section has no earlier section: nothing to choose.
+  fireEvent.change(screen.getByTestId('materials-node-a-mode'), { target: { value: 'after_item' } })
+  expect(screen.getByTestId('materials-node-a-prerequisite-hint')).toBeInTheDocument()
+  expect(screen.getByTestId('materials-node-a-save')).toBeDisabled()
+})
+
+test.each([
+  ['invalid_prerequisite', 400, 'Cet élément n’appartient pas au cours de la classe.'],
+  ['prerequisite_not_earlier', 400, 'Choisissez un élément d’une section située avant celle-ci dans le cours.'],
+  ['prerequisite_hidden', 409, 'La section de cet élément doit d’abord être visible ou programmée pour tous les étudiants de la classe.'],
+  ['prerequisite_in_use', 409, 'Un autre contenu de la classe s’ouvre après un élément de cette section : modifiez d’abord celui-là.'],
+])('after an item: the refusal %s is explained', async (code, status, message) => {
+  afterItemBackend({ status, code })
+  renderApp('/workspace/org-a/classes/k?tab=materials')
+  fireEvent.change(await screen.findByTestId('materials-node-c-mode'), { target: { value: 'after_item' } })
+  fireEvent.change(await screen.findByTestId('materials-node-c-prerequisite'), { target: { value: 'i1' } })
+  fireEvent.click(screen.getByTestId('materials-node-c-save'))
+  expect(await screen.findByTestId('materials-node-c-error')).toHaveTextContent(message)
+})

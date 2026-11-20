@@ -25,6 +25,8 @@ export interface StudentItem {
   url: string | null
   file: StudentFile | null
   done: boolean
+  /** Marking it done opens more of the course (M10-T06b); what it opens is not said. */
+  unlocks?: boolean
   /** One item's answer only (a page). */
   body_md?: string
   section?: string
@@ -64,6 +66,14 @@ function patchDone(sections: StudentSection[] | undefined, itemId: string, done:
   return sections.map(walk)
 }
 
+function findItem(sections: StudentSection[] | undefined, itemId: string): StudentItem | undefined {
+  for (const s of sections ?? []) {
+    const hit = s.items.find((i) => i.id === itemId) ?? findItem(s.chapters, itemId)
+    if (hit) return hit
+  }
+  return undefined
+}
+
 /** Marks an item done (or not); the cache follows at once, and back on an error. */
 export async function setItemDone(qc: QueryClient, classId: string, itemId: string, done: boolean): Promise<void> {
   const key = myMaterialsKey(classId)
@@ -74,6 +84,8 @@ export async function setItemDone(qc: QueryClient, classId: string, itemId: stri
   qc.setQueryData<StudentItem>(itemKey, (i) => (i ? { ...i, done } : i))
   try {
     await api.put(`/app/me/classes/${enc(classId)}/items/${enc(itemId)}/done`, { done })
+    // A prerequisite opens (or closes) sections for this student: read the outline again, never patch it.
+    if (findItem(before, itemId)?.unlocks) void qc.invalidateQueries({ queryKey: key })
   } catch (err) {
     qc.setQueryData(key, before)
     qc.setQueryData(itemKey, beforeItem)
@@ -82,10 +94,22 @@ export async function setItemDone(qc: QueryClient, classId: string, itemId: stri
 }
 
 // A section appeared or disappeared for the class's students: refetch the
-// outline and any open item (a hidden one becomes not found).
-const refetch = (event: { topic: string }, queryClient: QueryClient) => {
-  if (!event.topic.startsWith('class:')) return
-  void queryClient.invalidateQueries({ queryKey: myMaterialsKey(event.topic.slice('class:'.length)) })
+// whole outline and any open item (a hidden one becomes not found), never a
+// patch from the payload (M10-T06a: a prerequisite moved to a later date
+// closes its dependents without an event of their own). The event comes on
+// the class topic, or (an after_item section opening for this student alone)
+// on the student's user topic with the class id in its payload.
+const classOf = (event: { topic: string; data?: unknown }): string | undefined => {
+  if (event.topic.startsWith('class:')) return event.topic.slice('class:'.length)
+  if (event.topic.startsWith('user:')) {
+    const c = (event.data as { class?: unknown } | undefined)?.class
+    return typeof c === 'string' && c !== '' ? c : undefined
+  }
+  return undefined
+}
+const refetch = (event: { topic: string; data?: unknown }, queryClient: QueryClient) => {
+  const classId = classOf(event)
+  if (classId) void queryClient.invalidateQueries({ queryKey: myMaterialsKey(classId) })
 }
 // The professor edited the course (content.updated, empty payload): the
 // outline, any open item and the syllabus refetch.

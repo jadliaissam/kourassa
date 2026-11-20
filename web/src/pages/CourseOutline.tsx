@@ -104,7 +104,10 @@ export function CourseOutline({ courseId }: { courseId: string }) {
             ? t('outline.deleteBodyChapters', {
                 count: deleting.chapters!.length,
               })
-            : t('outline.deleteBody')) + releasedIn
+            : t('outline.deleteBody')) +
+          releasedIn +
+          ' ' +
+          t('outline.deleteUnlocks')
         }
         confirmLabel={t('common.delete')}
         pending={remove.isPending}
