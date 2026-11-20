@@ -51,7 +51,13 @@ export function ImportQuizzesDialog({ classId, open, onClose }: { classId: strin
     mutationFn: () => importQuizzes(qc, classId, source, chosen),
     onSuccess: ({ copied }) => {
       const done = t('quizzes.import.done', { count: copied.quizzes })
-      toast.push({ kind: 'success', message: copied.items_left_out > 0 ? `${done} ${t('quizzes.import.leftOut', { count: copied.items_left_out })}` : done })
+      // The count, then what needs the professor's eye: draws copied (M10-T01b), draws left short, questions left out.
+      const notes = [
+        copied.pools > 0 ? t('quizzes.import.pools', { count: copied.pools }) : '',
+        copied.pools_short > 0 ? t('quizzes.import.poolsShort', { count: copied.pools_short }) : '',
+        copied.items_left_out > 0 ? t('quizzes.import.leftOut', { count: copied.items_left_out }) : '',
+      ].filter(Boolean)
+      toast.push({ kind: 'success', message: [done, ...notes].join(' ') })
       close()
     },
     // Either list may have changed meanwhile: show both as they are.

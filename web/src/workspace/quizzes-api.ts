@@ -36,9 +36,24 @@ export interface QuizItem {
   excerpt: string
   tags: string[]
   points: number
+  /** Its place in the layout, in one sequence with the draws' (M10-T01c). */
+  position: number
   /** An essay or code question with a rubric attached (M5-T06: "Montrer la grille" applies). */
   has_rubric: boolean
 }
+
+/** A draw ("tirage", M10-T01): a set of candidates, how many each attempt picks and the points of each drawn question. */
+export interface QuizPool {
+  id: string
+  title: string
+  pick_count: number
+  points: number
+  position: number
+  questions: QuizItem[]
+}
+
+/** One entry of the layout the server takes: a question or a draw, in order. */
+export type LayoutEntry = { question_id: string; points: number } | { pool: { title: string; pick_count: number; points: number; question_ids: string[] } }
 
 export interface QuizExtension {
   member_id: string
@@ -59,6 +74,7 @@ export interface Quiz extends QuizSummary {
   /** The rubric's detail of their essay and code answers (M5-T05's setting). */
   show_rubric: boolean
   items: QuizItem[]
+  pools: QuizPool[]
   extensions: QuizExtension[]
 }
 
@@ -79,6 +95,9 @@ export interface QuizSettings {
 
 /** The server's limits. */
 export const QUIZ_ITEMS_MAX = 100
+export const POOLS_MAX = 20
+export const POOL_QUESTIONS_MAX = 200
+export const POOL_TITLE_MAX = 60
 export const ATTEMPTS_MAX = 10
 export const LIMIT_MAX = 480
 export const EXTENSION_MAX = 480
@@ -114,7 +133,7 @@ export async function createQuiz(qc: QueryClient, classId: string, title: string
 export const saveSettings = async (qc: QueryClient, classId: string, quizId: string, s: QuizSettings) =>
   stored(qc, classId, (await api.put<{ quiz: Quiz }>(one(classId, quizId), s)).quiz)
 
-export const saveItems = async (qc: QueryClient, classId: string, quizId: string, items: { question_id: string; points: number }[]) =>
+export const saveItems = async (qc: QueryClient, classId: string, quizId: string, items: LayoutEntry[]) =>
   stored(qc, classId, (await api.put<{ quiz: Quiz }>(`${one(classId, quizId)}/items`, { items })).quiz)
 
 /** Takes one question out of a quiz that has not opened (M3-T05a). */
@@ -146,6 +165,10 @@ export interface ImportCounts {
   questions_reused: number
   /** Items left out: their question is retired. */
   items_left_out: number
+  /** Draws copied (M10-T01b). */
+  pools: number
+  /** Copied draws left with fewer candidates than they pick: the copy cannot be published until fixed. */
+  pools_short: number
 }
 
 /** The most quizzes one import takes (the server's MaxImport). */
@@ -169,6 +192,8 @@ export const QUIZ_ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_category: 'quizzes.error.category',
   invalid_items: 'quizzes.error.items',
   invalid_points: 'quizzes.error.points',
+  invalid_pool: 'quizzes.error.pool',
+  pool_too_small: 'quizzes.error.poolTooSmall',
   too_many_items: 'quizzes.error.tooManyItems',
   too_many: 'quizzes.error.tooMany',
   no_questions: 'quizzes.error.noQuestions',

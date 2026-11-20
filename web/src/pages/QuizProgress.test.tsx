@@ -21,7 +21,7 @@ const NOW = '2026-04-06T09:30:00Z'
 const QUIZ: Quiz = {
   id: 'z1', title: 'Quiz 1', state: 'open', category_id: null, opens_at: '2026-04-06T09:00:00Z', closes_at: '2026-04-06T11:00:00Z', time_limit_minutes: 20,
   max_attempts: 1, questions: 4, max_points: 4, updated_at: '', scoring_policy: 'best', navigation: 'free', shuffle_questions: true, shuffle_choices: true,
-  score_rounding: 0, published_at: '2026-04-05T10:00:00Z', review_mode: 'score', show_rubric: false, items: [], extensions: [],
+  score_rounding: 0, published_at: '2026-04-05T10:00:00Z', review_mode: 'score', show_rubric: false, items: [], pools: [], extensions: [],
 }
 const AMAL: ProgressRow = {
   member_id: 'm1', name: 'Amal Idrissi', extension_minutes: 0, attempts_used: 1, attempt_id: 'a1', attempt_no: 1, state: 'in_progress',

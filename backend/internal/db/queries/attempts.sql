@@ -85,6 +85,16 @@ WHERE attempt_id = @attempt_id AND org_id = @org_id
 ORDER BY position
 LIMIT 100;
 
+-- The professor's read of an attempt: each question with its draw's title when
+-- it was drawn (M10-T01c; NULL: hand-picked; '' a draw without a title).
+-- name: ReviewAttemptQuestions :many
+SELECT aq.position, aq.question_id, aq.points::float8 AS points, aq.snapshot, p.title AS pool_title
+FROM attempt_questions aq
+LEFT JOIN assessment_pools p ON p.id = aq.pool_id AND p.org_id = aq.org_id
+WHERE aq.attempt_id = @attempt_id AND aq.org_id = @org_id
+ORDER BY aq.position
+LIMIT 100;
+
 -- name: SetAttemptDeviceLog :exec
 UPDATE attempts SET device_log = @device_log WHERE id = @id AND org_id = @org_id;
 
