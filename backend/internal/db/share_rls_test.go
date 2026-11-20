@@ -14,10 +14,10 @@ import (
 
 // TestCourseCollaboratorPolicies (M10-T04a): the collaborator policies of
 // migration 00109, in the database alone. A share gives its professor reads
-// (every role) and content writes (edit only) on that course's rows, while
-// they share an active org with the owner; nothing on the owner's other
-// courses or files, nothing for a share across orgs, a student or admin
-// scope, and never the share rows' writes, a course delete or an owner change.
+// (every role) and content writes (edit only) on that course's rows while
+// both accounts are active professors (migration 00112 dropped the shared-org
+// rule: a share across orgs works); nothing on the owner's other courses or
+// files, nothing for a student or admin scope or a deactivated account, and never the share rows' writes, a course delete or an owner change.
 func TestCourseCollaboratorPolicies(t *testing.T) {
 	pool := testdb.New(t)
 	q := dbq.New(pool)
@@ -181,27 +181,52 @@ func TestCourseCollaboratorPolicies(t *testing.T) {
 		}
 	}
 
-	// A share across orgs (written behind the API's back): no access.
+	// A share across orgs (owner, 2026-11-20, migration 00112): the same
+	// access as one inside the org; the other org's membership never mattered.
+	mine := visible(cs, course)
 	share(b.Professor.ID, "edit")
-	if n := visible(b.Scope(), course); n != 0 {
-		t.Errorf("a share across orgs gives %d rows", n)
+	if n := visible(b.Scope(), course); n != mine || n == 0 {
+		t.Errorf("a share across orgs gives %d rows, want %d", n, mine)
 	}
-	if n, _ := writes(b.Scope()); n != 0 {
-		t.Errorf("a share across orgs wrote %d rows", n)
+	if n, _ := writes(b.Scope()); n == 0 {
+		t.Error("an editor of another org wrote nothing")
+	}
+	if _, err := pool.Exec(ctx, `DELETE FROM course_collaborators WHERE professor_id = $1`, b.Professor.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := visible(b.Scope(), course); n != 0 {
+		t.Errorf("after the share across orgs ended: %d rows", n)
 	}
 
-	// The membership disabled: nothing at once; back, back.
+	// Memberships and orgs do not matter: a disabled membership and an
+	// archived org leave the access as it was.
 	if _, err := pool.Exec(ctx, `UPDATE org_memberships SET status = 'disabled' WHERE professor_id = $1`, colleague.ID); err != nil {
 		t.Fatal(err)
 	}
-	if n := visible(cs, course); n != 0 {
-		t.Errorf("membership disabled: %d rows", n)
+	if _, err := pool.Exec(ctx, `UPDATE orgs SET archived_at = now() WHERE id = $1`, a.Org.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := visible(cs, course); n != mine {
+		t.Errorf("membership disabled and org archived: %d rows, want %d", n, mine)
 	}
 	if _, err := pool.Exec(ctx, `UPDATE org_memberships SET status = 'active' WHERE professor_id = $1`, colleague.ID); err != nil {
 		t.Fatal(err)
 	}
-	if n := visible(cs, course); n == 0 {
-		t.Error("membership back: no rows")
+	if _, err := pool.Exec(ctx, `UPDATE orgs SET archived_at = NULL WHERE id = $1`, a.Org.ID); err != nil {
+		t.Fatal(err)
+	}
+	// The collaborator's account deactivated: nothing; back, back.
+	if _, err := pool.Exec(ctx, `UPDATE accounts SET status = 'disabled' WHERE id = $1`, colleague.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := visible(cs, course); n != 0 {
+		t.Errorf("account disabled: %d rows", n)
+	}
+	if _, err := pool.Exec(ctx, `UPDATE accounts SET status = 'active' WHERE id = $1`, colleague.ID); err != nil {
+		t.Fatal(err)
+	}
+	if n := visible(cs, course); n != mine {
+		t.Errorf("account back: %d rows, want %d", n, mine)
 	}
 	// The share removed: nothing.
 	if _, err := pool.Exec(ctx, `DELETE FROM course_collaborators WHERE professor_id = $1`, colleague.ID); err != nil {
@@ -217,7 +242,7 @@ func TestCourseCollaboratorPolicies(t *testing.T) {
 		t.Errorf("the owner sees %d rows", n)
 	}
 
-	// The helpers: the pair check is internal; the look-up finds colleagues only.
+	// The helpers: the pair check is internal; the look-up finds professors only.
 	err = inTx(t, pool, cs, func(_ *dbq.Queries, tx pgx.Tx) error {
 		var ok bool
 		return tx.QueryRow(ctx, `SELECT app_professors_share_org($1, $2)`, owner, b.Professor.ID).Scan(&ok)
@@ -226,8 +251,8 @@ func TestCourseCollaboratorPolicies(t *testing.T) {
 		t.Errorf("app_professors_share_org from a request: %v", err)
 	}
 	mustInTx(t, pool, b.Scope(), func(q *dbq.Queries, _ pgx.Tx) error {
-		if _, err := q.FindColleague(ctx, "c@share-a.test"); err != pgx.ErrNoRows {
-			t.Errorf("B finds A's professor: %v", err)
+		if x, err := q.FindColleague(ctx, "c@share-a.test"); err != nil || x.ID != colleague.ID {
+			t.Errorf("B finds A's professor (across orgs, 00112): %+v %v", x, err)
 		}
 		return nil
 	})
@@ -235,8 +260,8 @@ func TestCourseCollaboratorPolicies(t *testing.T) {
 		if x, err := q.FindColleague(ctx, "C@SHARE-A.TEST"); err != nil || x.ID != colleague.ID {
 			t.Errorf("A finds its colleague: %+v %v", x, err)
 		}
-		if _, err := q.FindColleague(ctx, "prof@share-b.test"); err != pgx.ErrNoRows {
-			t.Errorf("A finds B's professor: %v", err)
+		if x, err := q.FindColleague(ctx, "prof@share-b.test"); err != nil || x.ID != b.Professor.ID {
+			t.Errorf("A finds B's professor (across orgs, 00112): %+v %v", x, err)
 		}
 		return nil
 	})

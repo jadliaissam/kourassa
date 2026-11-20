@@ -114,7 +114,7 @@ test('the owner shares: a look-up that finds nobody, then a colleague at a role'
 
   fireEvent.change(screen.getByTestId('share-email'), { target: { value: 'nobody@elsewhere.example' } })
   fireEvent.click(screen.getByTestId('share-find'))
-  expect(await screen.findByTestId('share-not-found')).toHaveTextContent('Aucun collègue trouvé')
+  expect(await screen.findByTestId('share-not-found')).toHaveTextContent('Aucun professeur trouvé')
   expect(screen.queryByTestId('share-found')).not.toBeInTheDocument()
 
   fireEvent.change(screen.getByTestId('share-email'), { target: { value: ' Leila@UH2.example ' } })

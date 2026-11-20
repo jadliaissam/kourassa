@@ -130,11 +130,11 @@ Policies in place:
   DEFINER, `search_path` pinned) through an uncorrelated sub-select, so it
   runs once per statement: the courses whose share row names
   `app_account_id()` in a professor scope (`app_role() = 'professor'`), the
-  `edit` ones when `p_edit`, while the collaborator and the owner both hold an
-  active membership in one org that is not archived and both accounts are
-  active (`app_professors_share_org`, executable by the definers only, so a
-  request cannot ask it about any pair). A share row written for a professor
-  of another org, a student or an admin scope gives nothing.
+  `edit` ones when `p_edit`, while both accounts are active professors
+  (`app_professors_share_org`, executable by the definers only, so a request
+  cannot ask it about any pair; since migration 00112, 2026-11-20, org
+  memberships and orgs no longer matter: a share across orgs works, as the
+  owner asked). A share row naming a student or an admin scope gives nothing.
 
   | Table | Every role | `edit` only |
   |---|---|---|
