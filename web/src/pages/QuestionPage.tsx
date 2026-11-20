@@ -59,6 +59,7 @@ import {
   type QuestionKind,
 } from '../workspace/questions-api'
 import { parseCloze } from '../workspace/cloze'
+import { useCourseAccess } from '../workspace/course-access'
 import { setQuestionRubric } from '../workspace/rubrics-api'
 import { acceptDraft, DRAFT_ERRORS, draftsQuery, questionOfDraft, withoutAiTag, type AiDraft } from '../workspace/ai-drafts-api'
 import { ClozeFields } from './ClozeFields'
@@ -256,6 +257,7 @@ export function QuestionPage() {
   const { t } = useI18n()
   const { orgId, courseId, questionId } = editRoute.useParams()
   const question = useQuery(questionQuery(courseId, questionId))
+  const { owner } = useCourseAccess(courseId)
   const qc = useQueryClient()
   return (
     <ProfessorShell orgId={orgId} active="courses">
@@ -272,7 +274,7 @@ export function QuestionPage() {
         <>
           <PageHeader testId="question-header" title={t('questions.edit')} description={t(`questions.kind.${question.data.kind}`)} />
           <QuestionForm key={question.data.id} orgId={orgId} courseId={courseId} question={question.data} />
-          {isManualKind(question.data.kind) && (
+          {owner && isManualKind(question.data.kind) && (
             <RubricAttach
               testId="question-rubric"
               orgId={orgId}
@@ -336,6 +338,9 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
   // An AI draft is saved by an accept: a create of its kind, with the tag IA added by the server.
   const fromAi = aiDraft !== undefined
   const creating = question === null && !fromAi
+  // A `read` or `copy` collaborator sees the question and cannot change it; an editor does not upload images (the owner's).
+  const { owner, canEdit } = useCourseAccess(courseId)
+  const readOnly = !canEdit
   const [saved, setSaved] = useState<Draft>(() => (question ? draftOf(question) : aiDraft ? draftOf(questionOfDraft(aiDraft)) : blank()))
   const [draft, setDraft] = useState<Draft>(saved)
   // Shown once the professor has tried to save: an untouched new form is not "in error".
@@ -427,6 +432,7 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
         : null
   return (
     <form ref={form} data-testid="question-form" noValidate onSubmit={submit} className="flex flex-col gap-5 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+      <fieldset data-testid="question-fields" disabled={readOnly} className="m-0 contents min-w-0 border-0 p-0">
       {creating && (
         <div data-testid="question-kind-row" className="max-w-xs">
           <Select
@@ -448,7 +454,7 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
           maxLength={PROMPT_MAX}
           rows={7}
           onChange={(prompt) => set({ prompt })}
-          onImage={async (file) => (await uploadCourseFile(courseId, file, true)).url}
+          onImage={owner ? async (file) => (await uploadCourseFile(courseId, file, true)).url : undefined}
           imageError={(err) => t(errorMessageKey(err, ITEM_ERRORS))}
         />
       </Suspense>
@@ -707,7 +713,9 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
         />
         <Input testId="question-tags" label={t('questions.field.tags')} hint={fromAi ? t('aiGen.tagsHint') : t('questions.field.tagsHint')} dir="auto" value={draft.tags} maxLength={500} onChange={(e) => set({ tags: e.target.value })} />
       </div>
+      </fieldset>
       {error && <FormError testId="question-save-error" message={error} />}
+      {!readOnly && (
       <div data-testid="question-actions" className="flex justify-end gap-2">
         {creating || fromAi ? (
           <Button testId="question-cancel" variant="ghost" onClick={() => void navigate({ to: '/workspace/$orgId/courses/$courseId', params: { orgId, courseId }, search: { tab: 'questions' } })}>
@@ -731,6 +739,7 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
           {fromAi ? t('aiGen.acceptToBank') : creating ? t('common.create') : t('common.save')}
         </Button>
       </div>
+      )}
     </form>
   )
 }

@@ -33,6 +33,9 @@ test('a professor shares a course with a colleague, then ends the share', async 
   await owner.getByTestId('course-new-title').fill('Cours partagé')
   await owner.getByTestId('course-create-submit').click()
   await owner.locator('[data-testid^="courses-link-"]', { hasText: 'Cours partagé' }).click()
+  await owner.getByTestId('outline-add-section-title').fill('Chapitre partagé')
+  await owner.getByTestId('outline-add-section-submit').click()
+  await expect(owner.locator('[data-testid^="outline-item-"][data-testid$="-title"]')).toHaveText('Chapitre partagé')
 
   await owner.getByTestId('course-share').click()
   await owner.getByTestId('share-email').fill('nobody-here@e2e.test')
@@ -53,6 +56,24 @@ test('a professor shares a course with a colleague, then ends the share', async 
   await expect(colleague.getByTestId('course-shared-by')).toContainText('Owner Prof')
   await expect(colleague.getByTestId('course-title')).toHaveAttribute('readonly', '')
   await expect(colleague.getByTestId('course-share')).toHaveCount(0)
+  // The role's limits: the outline and the bank offer no write controls.
+  await expect(colleague.locator('[data-testid^="outline-item-"][data-testid$="-title"]')).toHaveText('Chapitre partagé')
+  await expect(colleague.getByTestId('outline-add-section')).toHaveCount(0)
+  await expect(colleague.getByTestId('outline-copy')).toHaveCount(0)
+
+  // Raised to `copy`: the colleague copies the section into a course of their own.
+  await owner.locator('[data-testid^="share-row-"][data-testid$="-role"]').selectOption('copy')
+  await expect(owner.getByText('modifié')).toBeVisible()
+  await colleague.goto(`/workspace/${orgId}/courses`)
+  await colleague.getByTestId('courses-new').click()
+  await colleague.getByTestId('course-new-title').fill('Mon cours')
+  await colleague.getByTestId('course-create-submit').click()
+  await colleague.locator('[data-testid^="courses-link-"]', { hasText: 'Mon cours' }).click()
+  await colleague.getByTestId('outline-copy').click()
+  await colleague.getByTestId('copy-sections-source').selectOption({ label: 'Cours partagé — Owner Prof' })
+  await colleague.locator('input[data-testid^="copy-sections-section-"]').first().check()
+  await colleague.getByTestId('copy-sections-submit').click()
+  await expect(colleague.locator('[data-testid^="outline-item-"][data-testid$="-title"]')).toHaveText('Chapitre partagé')
 
   // Ending the share: the colleague's list is empty at once.
   await owner.locator('[data-testid^="share-row-"][data-testid$="-remove"]').click()

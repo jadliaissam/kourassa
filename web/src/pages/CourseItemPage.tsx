@@ -15,10 +15,12 @@ import { Input } from '../ui/Input'
 import { SkeletonText } from '../ui/Skeleton'
 import { VideoEmbed } from '../ui/VideoEmbed'
 import { useToast } from '../ui/toast-context'
+import { useCourseAccess } from '../workspace/course-access'
 import { ITEM_ERRORS, itemQuery, PAGE_MAX, updateItem, uploadCourseFile, type Item } from '../workspace/items-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 
 const MarkdownEditor = lazy(() => import('../markdown/MarkdownEditor'))
+const Markdown = lazy(() => import('../markdown/Markdown'))
 const route = getRouteApi('/workspace/$orgId/courses/$courseId/items/$itemId')
 
 export function CourseItemPage() {
@@ -61,6 +63,8 @@ function PageEditor({ courseId, item }: { courseId: string; item: Item }) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const toast = useToast()
+  // A `read` or `copy` collaborator reads the page; an `edit` one writes the text (uploads are the owner's).
+  const { owner, canEdit } = useCourseAccess(courseId)
   const [title, setTitle] = useState(item.title)
   const [body, setBody] = useState(item.body_md ?? '')
   const dirty = title !== item.title || body !== (item.body_md ?? '')
@@ -76,6 +80,17 @@ function PageEditor({ courseId, item }: { courseId: string; item: Item }) {
     e.preventDefault()
     if (dirty && !save.isPending) save.mutate()
   }
+  if (!canEdit)
+    return (
+      <>
+        <PageHeader testId="item-header" title={item.title} description={t('items.pageKind')} />
+        <article data-testid="item-readonly" className="rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+          <Suspense fallback={<SkeletonText testId="item-readonly-loading" lines={8} />}>
+            <Markdown testId="item-rendered" source={item.body_md ?? ''} />
+          </Suspense>
+        </article>
+      </>
+    )
   return (
     <>
       <PageHeader testId="item-header" title={item.title} description={t('items.pageKind')} />
@@ -88,7 +103,7 @@ function PageEditor({ courseId, item }: { courseId: string; item: Item }) {
             value={body}
             maxLength={PAGE_MAX}
             onChange={setBody}
-            onImage={async (file) => (await uploadCourseFile(courseId, file, true)).url}
+            onImage={owner ? async (file) => (await uploadCourseFile(courseId, file, true)).url : undefined}
             imageError={(err) => t(errorMessageKey(err, ITEM_ERRORS))}
           />
         </Suspense>

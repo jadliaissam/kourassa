@@ -12,6 +12,7 @@ import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
+import { useCourseAccess } from '../workspace/course-access'
 import { CopySectionsDialog } from './CopySectionsDialog'
 import { SectionItems } from './SectionItems'
 import { createSection, deleteSection, moveSection, renameSection, sectionReleasesQuery, sectionsKey, sectionsQuery, type Section } from '../workspace/sections-api'
@@ -26,6 +27,7 @@ const ERRORS: Partial<Record<string, MessageKey>> = {
 export function CourseOutline({ courseId }: { courseId: string }) {
   const { t } = useI18n()
   const outline = useQuery(sectionsQuery(courseId))
+  const { owner, canEdit } = useCourseAccess(courseId)
   const [deleting, setDeleting] = useState<Section | null>(null)
   const [copying, setCopying] = useState(false)
   const qc = useQueryClient()
@@ -41,7 +43,8 @@ export function CourseOutline({ courseId }: { courseId: string }) {
   })
   const sections = outline.data ?? []
   // The classes whose students see (or will see) it: the confirmation names them.
-  const releasing = useQuery({ ...sectionReleasesQuery(courseId, deleting?.id ?? ''), enabled: deleting !== null }).data ?? []
+  // Owner only: the classes are the owner's (an editor is told by a 409 when a class uses the content).
+  const releasing = useQuery({ ...sectionReleasesQuery(courseId, deleting?.id ?? ''), enabled: owner && deleting !== null }).data ?? []
   const releasedIn = releasing.length > 0 ? ' ' + t('outline.deleteReleased', { classes: releasing.map((c) => `${c.title} (${c.org_name})`).join(', ') }) : ''
   return (
     <section
@@ -58,9 +61,11 @@ export function CourseOutline({ courseId }: { courseId: string }) {
             {t('outline.hint')}
           </p>
         </div>
-        <Button testId="outline-copy" variant="secondary" size="sm" onClick={() => setCopying(true)}>
-          {t('copy.open')}
-        </Button>
+        {owner && (
+          <Button testId="outline-copy" variant="secondary" size="sm" onClick={() => setCopying(true)}>
+            {t('copy.open')}
+          </Button>
+        )}
       </div>
       {outline.isPending ? (
         <SkeletonText testId="outline-loading" lines={3} />
@@ -76,22 +81,22 @@ export function CourseOutline({ courseId }: { courseId: string }) {
             <ol data-testid="outline-sections" className="flex flex-col gap-3">
               {sections.map((s, i) => (
                 <li key={s.id} data-testid={`outline-section-${s.id}`} className="rounded-xl border border-border bg-canvas p-3">
-                  <Row courseId={courseId} item={s} siblings={sections} index={i} onDelete={() => setDeleting(s)} />
+                  <Row courseId={courseId} item={s} siblings={sections} index={i} canEdit={canEdit} onDelete={() => setDeleting(s)} />
                   {(s.chapters?.length ?? 0) > 0 && (
                     <ol data-testid={`outline-chapters-${s.id}`} className="mt-2 flex flex-col gap-1 border-s-2 border-border ps-4">
                       {s.chapters!.map((c, j) => (
                         <li key={c.id} data-testid={`outline-chapter-${c.id}`}>
-                          <Row courseId={courseId} item={c} siblings={s.chapters!} index={j} onDelete={() => setDeleting(c)} />
+                          <Row courseId={courseId} item={c} siblings={s.chapters!} index={j} canEdit={canEdit} onDelete={() => setDeleting(c)} />
                         </li>
                       ))}
                     </ol>
                   )}
-                  <AddForm courseId={courseId} parent={s} />
+                  {canEdit && <AddForm courseId={courseId} parent={s} />}
                 </li>
               ))}
             </ol>
           )}
-          <AddForm courseId={courseId} parent={null} />
+          {canEdit && <AddForm courseId={courseId} parent={null} />}
         </>
       )}
       <CopySectionsDialog courseId={courseId} open={copying} onClose={() => setCopying(false)} />
@@ -117,6 +122,7 @@ export function CourseOutline({ courseId }: { courseId: string }) {
             ? t(
                 errorMessageKey(remove.error, {
                   not_found: 'outline.error.gone',
+                  used_by_classes: 'outline.error.usedByClasses',
                 }),
               )
             : undefined
@@ -131,7 +137,7 @@ export function CourseOutline({ courseId }: { courseId: string }) {
 }
 
 /** One section or chapter: its title (renamed in place), move up/down, delete. */
-function Row({ courseId, item, siblings, index, onDelete }: { courseId: string; item: Section; siblings: Section[]; index: number; onDelete: () => void }) {
+function Row({ courseId, item, siblings, index, canEdit, onDelete }: { courseId: string; item: Section; siblings: Section[]; index: number; canEdit: boolean; onDelete: () => void }) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const id = `outline-item-${item.id}`
@@ -208,6 +214,7 @@ function Row({ courseId, item, siblings, index, onDelete }: { courseId: string; 
           <Button testId={`${id}-content`} variant="ghost" size="sm" aria-expanded={showItems} onClick={() => setShowItems((v) => !v)}>
             {t('items.toggle', { count: item.items })}
           </Button>
+          {canEdit && (
           <div data-testid={`${id}-actions`} className="flex shrink-0 items-center gap-0.5 pointer-coarse:gap-3">
             <Button
               ref={up}
@@ -247,6 +254,7 @@ function Row({ courseId, item, siblings, index, onDelete }: { courseId: string; 
               <Icon testId={`${id}-delete-icon`} name="trash" className="size-4" />
             </Button>
           </div>
+          )}
         </div>
       )}
       {error && <FormError testId={`${id}-error`} message={t(errorMessageKey(error, ERRORS))} />}

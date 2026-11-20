@@ -9,6 +9,7 @@ import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
 import { Button } from '../ui/Button'
+import { useCourseAccess } from '../workspace/course-access'
 import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { SkeletonText } from '../ui/Skeleton'
@@ -19,6 +20,7 @@ export function SectionItems({ courseId, sectionId }: { courseId: string; sectio
   const { t } = useI18n()
   const qc = useQueryClient()
   const items = useQuery(itemsQuery(courseId, sectionId))
+  const { owner, canEdit } = useCourseAccess(courseId)
   const [deleting, setDeleting] = useState<Item | null>(null)
   const remove = useMutation({
     mutationFn: (item: Item) => deleteItem(qc, courseId, item),
@@ -52,6 +54,7 @@ export function SectionItems({ courseId, sectionId }: { courseId: string; sectio
               item={item}
               count={list.length}
               index={i}
+              canEdit={canEdit}
               moving={move.isPending}
               moveError={move.variables?.item.id === item.id ? move.error : null}
               onMove={(by) => move.mutate({ item, by })}
@@ -60,7 +63,7 @@ export function SectionItems({ courseId, sectionId }: { courseId: string; sectio
           ))}
         </ul>
       )}
-      <AddItem courseId={courseId} sectionId={sectionId} />
+      {canEdit && <AddItem courseId={courseId} sectionId={sectionId} owner={owner} />}
       <ConfirmModal
         testId={`${id}-delete`}
         open={deleting !== null}
@@ -84,6 +87,7 @@ function ItemRow({
   item,
   count,
   index,
+  canEdit,
   moving,
   moveError,
   onMove,
@@ -93,6 +97,7 @@ function ItemRow({
   item: Item
   count: number
   index: number
+  canEdit: boolean
   moving: boolean
   moveError: Error | null
   onMove: (by: -1 | 1) => void
@@ -157,6 +162,7 @@ function ItemRow({
               {item.title}
             </a>
           )}
+          {canEdit && (
           <div data-testid={`${id}-actions`} className="flex shrink-0 items-center gap-0.5 pointer-coarse:gap-3">
             <Button testId={`${id}-up`} variant="ghost" size="icon" disabled={index === 0 || moving} aria-label={t('outline.up', { title: item.title })} onClick={() => onMove(-1)}>
               <Icon testId={`${id}-up-icon`} name="chevronUp" className="size-4" />
@@ -190,6 +196,7 @@ function ItemRow({
               <Icon testId={`${id}-delete-icon`} name="trash" className="size-4" />
             </Button>
           </div>
+          )}
         </div>
       )}
       {error && <FormError testId={`${id}-error`} message={t(errorMessageKey(error, ITEM_ERRORS))} />}
@@ -198,7 +205,8 @@ function ItemRow({
 }
 
 /** Adds a page (title; written on its page) or a link (title and URL), last. */
-function AddItem({ courseId, sectionId }: { courseId: string; sectionId: string }) {
+/** `owner` false: no file upload (uploads to a course are its owner's). */
+function AddItem({ courseId, sectionId, owner }: { courseId: string; sectionId: string; owner: boolean }) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const [kind, setKind] = useState<ItemKind | null>(null)
@@ -237,10 +245,12 @@ function AddItem({ courseId, sectionId }: { courseId: string; sectionId: string 
           <Icon testId={`${id}-video-icon`} name="plus" className="size-4" />
           {t('items.addVideo')}
         </Button>
-        <Button testId={`${id}-file`} variant="secondary" size="sm" onClick={() => setKind('file')}>
-          <Icon testId={`${id}-file-icon`} name="plus" className="size-4" />
-          {t('items.addFile')}
-        </Button>
+        {owner && (
+          <Button testId={`${id}-file`} variant="secondary" size="sm" onClick={() => setKind('file')}>
+            <Icon testId={`${id}-file-icon`} name="plus" className="size-4" />
+            {t('items.addFile')}
+          </Button>
+        )}
       </div>
     )
   return (
