@@ -18,7 +18,7 @@ import (
 // fileRoutes registers the course file routes (M2-T04): sign an upload,
 // then confirm it once the browser has sent the bytes.
 func (s *Service) fileRoutes(reg *authz.Registry) {
-	reg.Handle("POST /app/courses/{id}/files", authz.Professor, s.run(authz.Create, s.signFile))
+	reg.Handle("POST /app/courses/{id}/files", authz.Professor, s.course(needOwner, authz.Create, s.signFile))
 	reg.Handle("POST /app/courses/{id}/files/{fid}/confirm", authz.Professor, s.confirmFile)
 }
 
@@ -27,7 +27,7 @@ func (s *Service) fileRoutes(reg *authz.Registry) {
 // image (for a page) takes the raster types and 10 MB; a file the env
 // limits (UPLOAD_MAX_BYTES, UPLOAD_TYPES). The file is the professor's
 // (no org); confirm links it to the course.
-func (s *Service) signFile(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) signFile(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	if s.files == nil {
 		return files.ErrNotConfigured
 	}
@@ -44,7 +44,7 @@ func (s *Service) signFile(w http.ResponseWriter, r *http.Request, a auth.Actor,
 		return err
 	}
 	ctx := r.Context()
-	if _, err := q.GetCourse(ctx, dbq.GetCourseParams{ID: id, OwnerID: a.AccountID}); err != nil {
+	if _, err := q.GetCourse(ctx, dbq.GetCourseParams{ID: id, OwnerID: ca.Owner}); err != nil {
 		return notFoundIfNoRows(err)
 	}
 	signed, err := s.files.SignCourseFile(ctx, q, a.AccountID, in.Name, in.Size, in.Image)
@@ -79,6 +79,10 @@ func (s *Service) confirmFile(w http.ResponseWriter, r *http.Request) error {
 	// transaction).
 	var f dbq.File
 	if err := s.inScope(r, a, true, func(q *dbq.Queries) error {
+		// Uploads are the owner's (M10-T04a): a collaborator gets 403.
+		if _, err := courseAccess(r, a, q, needOwner); err != nil {
+			return err
+		}
 		if _, err := q.GetCourse(ctx, dbq.GetCourseParams{ID: id, OwnerID: a.AccountID}); err != nil {
 			return notFoundIfNoRows(err)
 		}

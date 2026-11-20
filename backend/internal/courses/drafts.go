@@ -32,9 +32,9 @@ import (
 const AITag = "IA"
 
 func (s *Service) draftRoutes(reg *authz.Registry) {
-	reg.Handle("GET /app/courses/{id}/ai/drafts", authz.Professor, s.run(authz.Read, s.listDrafts))
-	reg.Handle("POST /app/courses/{id}/ai/drafts/{did}/accept", authz.Professor, s.run(authz.Create, s.acceptDraft))
-	reg.Handle("DELETE /app/courses/{id}/ai/drafts/{did}", authz.Professor, s.run(authz.Delete, s.discardDraft))
+	reg.Handle("GET /app/courses/{id}/ai/drafts", authz.Professor, s.course(needOwner, authz.Read, s.listDrafts))
+	reg.Handle("POST /app/courses/{id}/ai/drafts/{did}/accept", authz.Professor, s.course(needOwner, authz.Create, s.acceptDraft))
+	reg.Handle("DELETE /app/courses/{id}/ai/drafts/{did}", authz.Professor, s.course(needOwner, authz.Delete, s.discardDraft))
 }
 
 // Draft is a generated question waiting for the professor: the bank's
@@ -77,16 +77,16 @@ func draftView(x dbq.AiQuestionDraft) (Draft, error) {
 
 // listDrafts answers GET /app/courses/{id}/ai/drafts: {drafts}, the course's
 // live drafts, newest generation first (200 at most).
-func (s *Service) listDrafts(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) listDrafts(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	id, err := courseID(r)
 	if err != nil {
 		return err
 	}
 	ctx := r.Context()
-	if _, err := q.GetCourse(ctx, dbq.GetCourseParams{ID: id, OwnerID: a.AccountID}); err != nil {
+	if _, err := q.GetCourse(ctx, dbq.GetCourseParams{ID: id, OwnerID: ca.Owner}); err != nil {
 		return notFoundIfNoRows(err)
 	}
-	rows, err := q.ListAIQuestionDrafts(ctx, dbq.ListAIQuestionDraftsParams{CourseID: id, OwnerID: a.AccountID})
+	rows, err := q.ListAIQuestionDrafts(ctx, dbq.ListAIQuestionDraftsParams{CourseID: id, OwnerID: ca.Owner})
 	if err != nil {
 		return err
 	}
@@ -109,7 +109,7 @@ func (s *Service) listDrafts(w http.ResponseWriter, r *http.Request, a auth.Acto
 // draft as generated. The tag "IA" is added. Taking the draft deletes it in
 // the same transaction, so two accepts create one question (the second 404).
 // Audited course.question_created {question, kind, ai: true}.
-func (s *Service) acceptDraft(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) acceptDraft(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	did, err := pathUUID(r, "did")
 	if err != nil {
 		return err
@@ -129,11 +129,11 @@ func (s *Service) acceptDraft(w http.ResponseWriter, r *http.Request, a auth.Act
 		in = &x
 	}
 	ctx := r.Context()
-	c, err := lockedCourse(r, a, q)
+	c, err := lockedCourse(r, ca, q)
 	if err != nil {
 		return err
 	}
-	d, err := q.TakeAIQuestionDraft(ctx, dbq.TakeAIQuestionDraftParams{ID: did, CourseID: c.ID, OwnerID: a.AccountID})
+	d, err := q.TakeAIQuestionDraft(ctx, dbq.TakeAIQuestionDraftParams{ID: did, CourseID: c.ID, OwnerID: ca.Owner})
 	if err != nil {
 		return notFoundIfNoRows(err)
 	}
@@ -154,14 +154,14 @@ func (s *Service) acceptDraft(w http.ResponseWriter, r *http.Request, a auth.Act
 	} else {
 		b = built{prompt: d.PromptMd, data: d.Data, key: d.AnswerKey, points: hundredths(d.DefaultPoints), tags: []string{AITag}}
 	}
-	n, err := q.CountQuestions(ctx, dbq.CountQuestionsParams{CourseID: c.ID, OwnerID: a.AccountID})
+	n, err := q.CountQuestions(ctx, dbq.CountQuestionsParams{CourseID: c.ID, OwnerID: ca.Owner})
 	if err != nil {
 		return err
 	}
 	if int(n.Active) >= MaxQuestions || int(n.Total) >= MaxAllQuestions {
 		return httpx.Conflict("too_many", "this course has too many questions")
 	}
-	x, err := q.CreateQuestion(ctx, dbq.CreateQuestionParams{ID: db.NewID(), CourseID: c.ID, OwnerID: a.AccountID, Kind: d.Kind,
+	x, err := q.CreateQuestion(ctx, dbq.CreateQuestionParams{ID: db.NewID(), CourseID: c.ID, OwnerID: ca.Owner, Kind: d.Kind,
 		PromptMd: b.prompt, Data: b.data, AnswerKey: b.key, DefaultPoints: numeric(b.points), Tags: b.tags})
 	if err != nil {
 		return err
@@ -178,7 +178,7 @@ func (s *Service) acceptDraft(w http.ResponseWriter, r *http.Request, a auth.Act
 
 // discardDraft answers DELETE /app/courses/{id}/ai/drafts/{did}: 204; an
 // unknown, expired or another professor's draft 404.
-func (s *Service) discardDraft(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) discardDraft(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	id, err := courseID(r)
 	if err != nil {
 		return err
@@ -187,7 +187,7 @@ func (s *Service) discardDraft(w http.ResponseWriter, r *http.Request, a auth.Ac
 	if err != nil {
 		return err
 	}
-	if _, err := q.TakeAIQuestionDraft(r.Context(), dbq.TakeAIQuestionDraftParams{ID: did, CourseID: id, OwnerID: a.AccountID}); err != nil {
+	if _, err := q.TakeAIQuestionDraft(r.Context(), dbq.TakeAIQuestionDraftParams{ID: did, CourseID: id, OwnerID: ca.Owner}); err != nil {
 		return notFoundIfNoRows(err)
 	}
 	w.WriteHeader(http.StatusNoContent)

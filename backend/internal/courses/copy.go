@@ -109,7 +109,7 @@ func planCopy(rows []dbq.CourseSection, picked map[uuid.UUID]bool, next int32) c
 // 400 invalid_source (not one of the professor's other courses),
 // invalid_selection (empty, or not the source's), too_large (past
 // MaxCopySections / MaxCopyItems / MaxCopyBytes); 409 too_many (past MaxSections).
-func (s *Service) copySections(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error {
+func (s *Service) copySections(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	var in struct {
 		SourceID   uuid.UUID   `json:"source_id"`
 		SectionIDs []uuid.UUID `json:"section_ids"`
@@ -130,7 +130,7 @@ func (s *Service) copySections(w http.ResponseWriter, r *http.Request, a auth.Ac
 	}
 	ctx := r.Context()
 	// The target first: another professor's is 404, whatever the source.
-	if _, err := q.GetCourse(ctx, dbq.GetCourseParams{ID: target, OwnerID: a.AccountID}); err != nil {
+	if _, err := q.GetCourse(ctx, dbq.GetCourseParams{ID: target, OwnerID: ca.Owner}); err != nil {
 		return notFoundIfNoRows(err)
 	}
 	// Both rows locked, in a fixed order (two copies the other way round
@@ -141,7 +141,7 @@ func (s *Service) copySections(w http.ResponseWriter, r *http.Request, a auth.Ac
 		first, second = second, first
 	}
 	for _, id := range []uuid.UUID{first, second} {
-		if _, err := q.GetCourseForUpdate(ctx, dbq.GetCourseForUpdateParams{ID: id, OwnerID: a.AccountID}); err != nil {
+		if _, err := q.GetCourseForUpdate(ctx, dbq.GetCourseForUpdateParams{ID: id, OwnerID: ca.Owner}); err != nil {
 			if !errors.Is(err, pgx.ErrNoRows) {
 				return err
 			}
@@ -152,7 +152,7 @@ func (s *Service) copySections(w http.ResponseWriter, r *http.Request, a auth.Ac
 			return httpx.BadRequest("invalid_source", "copy from another of your courses")
 		}
 	}
-	rows, err := q.ListSections(ctx, dbq.ListSectionsParams{CourseID: in.SourceID, OwnerID: a.AccountID})
+	rows, err := q.ListSections(ctx, dbq.ListSectionsParams{CourseID: in.SourceID, OwnerID: ca.Owner})
 	if err != nil {
 		return err
 	}
@@ -167,7 +167,7 @@ func (s *Service) copySections(w http.ResponseWriter, r *http.Request, a auth.Ac
 		}
 		picked[id] = true
 	}
-	next, err := q.CountSiblings(ctx, dbq.CountSiblingsParams{CourseID: target, OwnerID: a.AccountID})
+	next, err := q.CountSiblings(ctx, dbq.CountSiblingsParams{CourseID: target, OwnerID: ca.Owner})
 	if err != nil {
 		return err
 	}
@@ -180,7 +180,7 @@ func (s *Service) copySections(w http.ResponseWriter, r *http.Request, a auth.Ac
 	}
 
 	// The items, in their section's order (one more than the cap: too many).
-	items, err := q.CopySourceItems(ctx, dbq.CopySourceItemsParams{CourseID: in.SourceID, OwnerID: a.AccountID, Sections: plan.src, Lim: int32(lim.Items) + 1})
+	items, err := q.CopySourceItems(ctx, dbq.CopySourceItemsParams{CourseID: in.SourceID, OwnerID: ca.Owner, Sections: plan.src, Lim: int32(lim.Items) + 1})
 	if err != nil {
 		return err
 	}
@@ -195,21 +195,21 @@ func (s *Service) copySections(w http.ResponseWriter, r *http.Request, a auth.Ac
 		return httpx.BadRequest("too_large", "copy at most 5 MB of page text at once")
 	}
 	// The files first: a file item points to one of its course's files.
-	used, err := q.CopySourceFiles(ctx, dbq.CopySourceFilesParams{CourseID: in.SourceID, OwnerID: a.AccountID, Sections: plan.src})
+	used, err := q.CopySourceFiles(ctx, dbq.CopySourceFilesParams{CourseID: in.SourceID, OwnerID: ca.Owner, Sections: plan.src})
 	if err != nil {
 		return err
 	}
 	linked := []uuid.UUID{}
 	if len(used) > 0 {
 		// The file rows in id order, as the release takes them.
-		if _, err := q.LockProfessorFiles(ctx, dbq.LockProfessorFilesParams{Ids: used, OwnerID: a.AccountID}); err != nil {
+		if _, err := q.LockProfessorFiles(ctx, dbq.LockProfessorFilesParams{Ids: used, OwnerID: ca.Owner}); err != nil {
 			return err
 		}
-		if linked, err = q.LinkCourseFiles(ctx, dbq.LinkCourseFilesParams{CourseID: target, OwnerID: a.AccountID, Ids: used}); err != nil {
+		if linked, err = q.LinkCourseFiles(ctx, dbq.LinkCourseFilesParams{CourseID: target, OwnerID: ca.Owner, Ids: used}); err != nil {
 			return err
 		}
 		if len(linked) > 0 {
-			n, err := q.AddProfessorFileRefs(ctx, dbq.AddProfessorFileRefsParams{Ids: linked, OwnerID: a.AccountID})
+			n, err := q.AddProfessorFileRefs(ctx, dbq.AddProfessorFileRefsParams{Ids: linked, OwnerID: ca.Owner})
 			if err != nil {
 				return err
 			}
@@ -219,7 +219,7 @@ func (s *Service) copySections(w http.ResponseWriter, r *http.Request, a auth.Ac
 		}
 	}
 	n, err := q.CopySections(ctx, dbq.CopySectionsParams{Src: plan.src, Dst: plan.dst, Parent: plan.parent, Pos: plan.pos,
-		TargetID: target, SourceID: in.SourceID, OwnerID: a.AccountID})
+		TargetID: target, SourceID: in.SourceID, OwnerID: ca.Owner})
 	if err != nil {
 		return err
 	}
@@ -240,7 +240,7 @@ func (s *Service) copySections(w http.ResponseWriter, r *http.Request, a auth.Ac
 			at[it.SectionID]++
 		}
 		n, err := q.CopyItems(ctx, dbq.CopyItemsParams{Src: src, Dst: dst, Section: section, Pos: pos,
-			TargetID: target, SourceID: in.SourceID, OwnerID: a.AccountID})
+			TargetID: target, SourceID: in.SourceID, OwnerID: ca.Owner})
 		if err != nil {
 			return err
 		}
@@ -254,10 +254,10 @@ func (s *Service) copySections(w http.ResponseWriter, r *http.Request, a auth.Ac
 	}); err != nil {
 		return err
 	}
-	if err := contentChanged(ctx, q, a.AccountID, target); err != nil {
+	if err := contentChanged(ctx, q, ca); err != nil {
 		return err
 	}
-	out, err := loadOutline(r, q, target, a.AccountID)
+	out, err := loadOutline(r, q, target, ca.Owner)
 	if err != nil {
 		return err
 	}

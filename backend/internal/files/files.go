@@ -609,7 +609,7 @@ func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
 	}
 	a := actor(r)
 	var f dbq.File
-	classOwner, labReader, chatReader := false, false, false
+	classOwner, labReader, chatReader, courseReader := false, false, false, false
 	var student *dbq.CourseFileForStudentRow
 	err = db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) error {
 		q := dbq.New(tx)
@@ -628,6 +628,13 @@ func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
 				}
 			}
 			return err
+		}
+		// A course file: also a professor a course using it is shared with
+		// (M10-T04a, any role; RLS shows them the row for the same reason).
+		if f.Purpose == PurposeCourseFile && f.OwnerKind == OwnerProfessor && f.OwnerID != a.AccountID && a.Kind == db.RoleProfessor {
+			if courseReader, err = q.SharedCourseFileReader(r.Context(), f.ID); err != nil {
+				return err
+			}
 		}
 		// A justification: also the professor who owns its class.
 		if f.Purpose == PurposeJustification && f.OwnerID != a.AccountID && a.Kind == db.RoleProfessor && f.OrgID != nil {
@@ -680,7 +687,7 @@ func (s *Service) HandleDownload(w http.ResponseWriter, r *http.Request) error {
 		if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: *f.OrgID}, authz.Read); err != nil {
 			return err
 		}
-	} else if !labReader {
+	} else if !labReader && !courseReader {
 		if err := authorizeRead(a, f); err != nil {
 			return err
 		}
