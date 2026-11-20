@@ -293,6 +293,20 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M10-T08b | Journey `m10.spec`, Lighthouse record `docs/perf/quiz-m10.md`, release note `docs/releases/v1.7.md` | done 2026-11-20 (local, rule 11; implementer Sonnet, reviewer Opus: nothing blocking; should-fix applied: realtime and routes lists completed in the note, the merge's class-check wording, spec lookups by id). `m10.spec` green on 3 runs; Lighthouse: accessibility and best practices 100, performance 84–85 phone and 99 desktop, phone layout shift 0.040–0.046 on matching and ordering (not investigated). Risks: Lighthouse raw runs not committed; the journey's prerequisite and merge steps go through the API |
 | M10-T08 ★ | Release `v1.7` (T08a data rights, T08b journey + note) | done 2026-11-20 (local; tag `v1.7` set locally, pushed with the final deploy after M13, owner 2026-11-20) |
 
+## M11 — Engagement + early warning (`v1.8`; plan `docs/plans/M11.md`, 2026-11-20)
+| ID | Task | Status |
+|---|---|---|
+| M11-T01 | Points with professor-defined rules | split into T01a, T01b |
+| M11-T01a | Points: server (rules, derived totals, routes, preset; migration 00116 reserved) | doing |
+| M11-T01b | Points: the screens (settings card, professor's columns, the student's strip) + e2e | todo |
+| M11-T02 | Badges + leaderboard | split into T02a, T02b |
+| M11-T02a | Badges + leaderboard: server | todo |
+| M11-T02b | Badges + leaderboard: screens + e2e | todo |
+| M11-T03 | Transparent at-risk flags | split into T03a, T03b |
+| M11-T03a | At-risk flags: server | todo |
+| M11-T03b | At-risk flags: screens + e2e | todo |
+| M11-T04 ★ | Release `v1.8` (T04a data rights, T04b journey + note) | todo |
+
 ## UX — The mockup redesign (plan `docs/plans/UX.md`, written 2026-11-20 at the owner's request)
 Reference: Design canvas https://claude.ai/artifact/ACzJ3BvbpJFcnBMkNqzC6U, snapshot in `docs/ui-redesign/mockups/` (70 artboards), spec `docs/ui-redesign/design-spec.md`, gaps `docs/ui-redesign/screen-map.md`. Owner 2026-11-20: starts **after all of M10 (T04b–T08) and M11, M12 and M13** (revised the same day); the rail holds Classes, Calendrier, Cours, Grilles (D3, D16).
 | ID | Task | Status |
