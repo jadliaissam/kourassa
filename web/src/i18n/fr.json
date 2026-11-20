@@ -2985,5 +2985,8 @@
   "materials.error.prerequisiteInUse": "Un autre contenu de la classe s’ouvre après un élément de cette section : modifiez d’abord celui-là.",
   "reader.unlocks": "Terminer cet élément ouvre la suite du cours.",
   "items.deleteUnlocks": "Si une section de vos classes s’ouvre après cet élément, elle repassera masquée.",
-  "outline.deleteUnlocks": "Si une section de vos classes s’ouvre après un élément de celle-ci, elle repassera masquée."
+  "outline.deleteUnlocks": "Si une section de vos classes s’ouvre après l’un de ses éléments, elle repassera masquée.",
+  "materials.prerequisite.loading": "Chargement des éléments…",
+  "materials.prerequisite.error": "Les éléments n’ont pas pu être chargés.",
+  "materials.prerequisite.retry": "Réessayer"
 }

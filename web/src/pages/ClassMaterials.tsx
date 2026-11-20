@@ -49,6 +49,7 @@ export function MaterialsTab({ classId, readOnly }: { classId: string; readOnly:
   // The counts are extra: the release settings show without them.
   const progressQuery = useQuery(classProgressQuery(classId))
   const progress = progressQuery.data
+  const progressStatus: 'loading' | 'error' | 'ok' = progressQuery.isError ? 'error' : progressQuery.isPending ? 'loading' : 'ok'
   const bySection = useMemo(() => {
     const m = new Map<string, ItemCount[]>()
     for (const it of progress?.items ?? []) {
@@ -94,12 +95,12 @@ export function MaterialsTab({ classId, readOnly }: { classId: string; readOnly:
         <ol data-testid="materials-sections" className="flex flex-col gap-3">
           {sections.map((s) => (
             <li key={s.id} data-testid={`materials-section-${s.id}`} className="rounded-xl border border-border bg-canvas p-3">
-              <ReleaseRow key={rowKey(s)} classId={classId} node={s} parentVisible readOnly={readOnly} progress={counts(s.id)} prerequisites={prerequisites(s.id)} />
+              <ReleaseRow key={rowKey(s)} classId={classId} node={s} parentVisible parentHidden={false} readOnly={readOnly} progress={counts(s.id)} prerequisites={prerequisites(s.id)} progressStatus={progressStatus} onRetry={() => void progressQuery.refetch()} />
               {(s.chapters?.length ?? 0) > 0 && (
                 <ol data-testid={`materials-chapters-${s.id}`} className="mt-2 flex flex-col gap-2 border-s-2 border-border ps-4">
                   {s.chapters!.map((c) => (
                     <li key={c.id} data-testid={`materials-chapter-${c.id}`}>
-                      <ReleaseRow key={rowKey(c)} classId={classId} node={c} parentVisible={s.visible} readOnly={readOnly} progress={counts(c.id)} prerequisites={prerequisites(c.id)} />
+                      <ReleaseRow key={rowKey(c)} classId={classId} node={c} parentVisible={s.visible} parentHidden={s.release.mode === 'hidden'} readOnly={readOnly} progress={counts(c.id)} prerequisites={prerequisites(c.id)} progressStatus={progressStatus} onRetry={() => void progressQuery.refetch()} />
                     </li>
                   ))}
                 </ol>
@@ -120,10 +121,15 @@ interface ReleaseRowProps {
   classId: string
   node: MaterialNode
   parentVisible: boolean
+  /** The parent's own setting is hidden (an after_item or scheduled parent is not). */
+  parentHidden: boolean
   readOnly: boolean
   progress?: { items: ItemCount[]; students: number }
   /** Items of earlier sections the release may wait for. */
   prerequisites: Prerequisite[]
+  /** The progress read the candidates come from. */
+  progressStatus: 'loading' | 'error' | 'ok'
+  onRetry: () => void
 }
 
 /** One section or chapter: its setting, what the students see now, and its items' done counts. */
@@ -132,26 +138,32 @@ function ReleaseRow(props: ReleaseRowProps) {
   return <WithTimeZone testId={`materials-node-${props.node.id}`}>{(timeZone) => <ReleaseRowIn {...props} timeZone={timeZone} />}</WithTimeZone>
 }
 
-function ReleaseRowIn({ classId, node, parentVisible, readOnly, progress, prerequisites, timeZone }: ReleaseRowProps & { timeZone: string }) {
+function ReleaseRowIn({ classId, node, parentVisible, readOnly, progress, prerequisites, progressStatus, onRetry, parentHidden, timeZone }: ReleaseRowProps & { timeZone: string }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const qc = useQueryClient()
   const id = `materials-node-${node.id}`
   const [mode, setMode] = useState<ReleaseMode>(node.release.mode)
-  const [date, setDate] = useState(node.release.opens_at ? wallClock(node.release.opens_at, timeZone) : '')
+  const saved = node.release.opens_at ? wallClock(node.release.opens_at, timeZone) : ''
+  // Separate dates: a scheduled date never becomes an after_item "not before".
+  const [date, setDate] = useState(node.release.mode === 'after_item' ? '' : saved)
+  const [notBefore, setNotBefore] = useState(node.release.mode === 'after_item' ? saved : '')
   const [prereq, setPrereq] = useState(node.release.prerequisite_item_id ?? '')
   const save = useMutation({
     mutationFn: (next: ReleaseInput) => setRelease(qc, classId, node.id, next),
-    onError: () => {
-      // Back to what the server has (the error says why).
-      setMode(node.release.mode)
+    onError: (_err, next) => {
+      // An immediate mode goes back to what the server has (the error says why); a
+      // date or item picker stays open so the professor can correct and retry.
+      if (next.mode !== 'scheduled' && next.mode !== 'after_item') setMode(node.release.mode)
       void qc.invalidateQueries({ queryKey: materialsKey(classId) })
     },
   })
   const afterItem = node.release.mode === 'after_item'
   const status: { tone: 'success' | 'warning' | 'neutral'; text: string } = node.visible
     ? { tone: 'success', text: t('materials.status.visible') }
-    : afterItem
+    : node.release.mode !== 'hidden' && parentHidden
+      ? { tone: 'neutral', text: t('materials.status.parentHidden') }
+      : afterItem
       ? { tone: 'warning', text: t('materials.status.afterItem') }
       : node.release.mode === 'scheduled' && node.release.opens_at && parentVisible
         ? { tone: 'warning', text: t('materials.status.opens', { date: fmt.dateTime(node.release.opens_at) }) }
@@ -229,24 +241,30 @@ function ReleaseRowIn({ classId, node, parentVisible, readOnly, progress, prereq
               value={prereq}
               disabled={readOnly || save.isPending}
               placeholder={t('materials.prerequisite.placeholder')}
-              hint={options.length === 0 ? t('materials.prerequisite.none') : undefined}
+              hint={progressStatus === 'loading' ? t('materials.prerequisite.loading') : progressStatus === 'ok' && options.length === 0 ? t('materials.prerequisite.none') : undefined}
+              error={progressStatus === 'error' && options.length === 0 ? t('materials.prerequisite.error') : undefined}
               onChange={(e) => setPrereq(e.target.value)}
               options={options}
             />
+            {progressStatus === 'error' && (
+              <Button testId={`${id}-prerequisite-retry`} size="sm" variant="secondary" onClick={onRetry}>
+                {t('materials.prerequisite.retry')}
+              </Button>
+            )}
             <Input
               testId={`${id}-date`}
               label={t('materials.notBefore', { zone: timeZone })}
               type="datetime-local"
-              value={date}
-              disabled={readOnly}
-              onChange={(e) => setDate(e.target.value)}
+              value={notBefore}
+              disabled={readOnly || save.isPending}
+              onChange={(e) => setNotBefore(e.target.value)}
             />
             <Button
               testId={`${id}-save`}
               size="sm"
               disabled={readOnly || !prereq}
               loading={save.isPending}
-              onClick={() => save.mutate({ mode: 'after_item', prerequisite: prereq, date })}
+              onClick={() => save.mutate({ mode: 'after_item', prerequisite: prereq, date: notBefore })}
             >
               {t('common.save')}
             </Button>

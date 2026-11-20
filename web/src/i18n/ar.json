@@ -3221,5 +3221,8 @@
   "materials.error.prerequisiteInUse": "محتوى آخر في هذا القسم الدراسي يُفتح بعد عنصر من هذا القسم: عدّله أولًا.",
   "reader.unlocks": "إنهاء هذا العنصر يفتح الجزء التالي من المقرر.",
   "items.deleteUnlocks": "إذا كان قسم في أقسامك الدراسية يُفتح بعد هذا العنصر فسيعود مخفيًا.",
-  "outline.deleteUnlocks": "إذا كان قسم في أقسامك الدراسية يُفتح بعد عنصر من هذا القسم فسيعود مخفيًا."
+  "outline.deleteUnlocks": "إذا كان قسم في أقسامك الدراسية يُفتح بعد أحد عناصره فسيعود مخفيًا.",
+  "materials.prerequisite.loading": "جارٍ تحميل العناصر…",
+  "materials.prerequisite.error": "تعذّر تحميل العناصر.",
+  "materials.prerequisite.retry": "إعادة المحاولة"
 }
