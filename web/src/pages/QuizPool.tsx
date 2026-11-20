@@ -27,6 +27,7 @@ export function PoolBlock({
   graded,
   link,
   onChange,
+  onAddCandidates,
   onMove,
   onRemove,
   canUp,
@@ -42,6 +43,8 @@ export function PoolBlock({
   graded: Set<string>
   link: (questionId: string) => { orgId: string; classId: string; quizId: string; questionId: string }
   onChange: (patch: Partial<PoolEntry>) => void
+  /** Adds bank questions against the layout as it stands when applied. */
+  onAddCandidates: (fresh: Candidate[]) => void
   onMove: (by: -1 | 1) => void
   onRemove: () => void
   canUp: boolean
@@ -54,7 +57,7 @@ export function PoolBlock({
   const addRows = (rows: BankRow[]) => {
     const room = POOL_QUESTIONS_MAX - pool.candidates.length
     const fresh: Candidate[] = rows.slice(0, Math.max(room, 0)).map((r) => ({ question_id: r.id, kind: r.kind, excerpt: r.excerpt }))
-    if (fresh.length > 0) onChange({ candidates: [...pool.candidates, ...fresh] })
+    if (fresh.length > 0) onAddCandidates(fresh)
     return fresh.length
   }
   return (

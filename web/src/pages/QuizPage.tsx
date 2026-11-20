@@ -30,7 +30,7 @@ import { gradingQuery, ROUNDINGS } from '../workspace/grading-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { QuizProgress } from './QuizProgress'
 import { excerptText, numberOf } from '../workspace/questions-api'
-import { layoutOf, layoutProblem, perAttempt, pointsOk, poolCount, requestOf, takenIds, totalPoints, type Entry, type ItemEntry, type PoolEntry } from '../workspace/quiz-layout'
+import { layoutOf, layoutProblem, perAttempt, pointsOk, poolCount, requestOf, takenIds, totalPoints, type Candidate, type Entry, type ItemEntry, type PoolEntry } from '../workspace/quiz-layout'
 import { BankPicker } from './QuizBankPicker'
 import { PoolBlock } from './QuizPool'
 import {
@@ -42,6 +42,7 @@ import {
   POOLS_MAX,
   QUIZ_ERRORS,
   QUIZ_ITEMS_MAX,
+  POOL_QUESTIONS_MAX,
   quizQuery,
   REVIEW_MODES,
   saveItems,
@@ -413,7 +414,18 @@ function Questions({ classId, courseId, quiz, editable, onDirty }: { classId: st
       ;[next[i], next[j]] = [next[j]!, next[i]!]
       return next
     })
-  const patch = (i: number, p: Partial<ItemEntry> | Partial<PoolEntry>) => setEntries((list) => list.map((x, k) => (k === i ? ({ ...x, ...p } as Entry) : x)))
+  // By key, not place: a change that lands late (a whole tag loading) still reaches its own entry.
+  const patch = (key: string, p: Partial<ItemEntry> | Partial<PoolEntry>) => setEntries((list) => list.map((x) => (x.key === key ? ({ ...x, ...p } as Entry) : x)))
+  // Candidates join a draw against the layout as it is then, so none is taken twice.
+  const addCandidates = (key: string, fresh: Candidate[]) =>
+    setEntries((list) => {
+      const used = new Set(takenIds(list))
+      return list.map((x) => {
+        if (x.type !== 'pool' || x.key !== key) return x
+        const add = fresh.filter((c) => !used.has(c.question_id) && used.add(c.question_id))
+        return { ...x, candidates: [...x.candidates, ...add].slice(0, POOL_QUESTIONS_MAX) }
+      })
+    })
   const remove = (i: number) => setEntries((list) => list.filter((_, k) => k !== i))
   const addPool = () => setEntries((list) => [...list, { type: 'pool', key: `new-${crypto.randomUUID()}`, title: '', pick: '1', points: '1', candidates: [] }])
   const pools = poolCount(entries)
@@ -449,7 +461,8 @@ function Questions({ classId, courseId, quiz, editable, onDirty }: { classId: st
                   taken={taken}
                   graded={stored}
                   link={(questionId) => ({ orgId, classId, quizId: quiz.id, questionId })}
-                  onChange={(p) => patch(i, p)}
+                  onChange={(p) => patch(it.key, p)}
+                  onAddCandidates={(fresh) => addCandidates(it.key, fresh)}
                   onMove={(by) => move(i, by)}
                   onRemove={() => remove(i)}
                   canUp={i > 0}
@@ -489,7 +502,7 @@ function Questions({ classId, courseId, quiz, editable, onDirty }: { classId: st
                   value={it.points}
                   disabled={!editable}
                   aria-invalid={!pointsOk(it.points) || undefined}
-                  onChange={(e) => patch(i, { points: e.target.value })}
+                  onChange={(e) => patch(it.key, { points: e.target.value })}
                   className="min-h-9 w-20 rounded-lg border border-border-strong bg-surface px-2 text-end text-sm tabular-nums max-sm:min-h-12 max-sm:text-base aria-invalid:border-danger disabled:opacity-60"
                 />
                 {editable && (

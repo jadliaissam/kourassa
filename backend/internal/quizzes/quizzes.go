@@ -164,7 +164,8 @@ type Item struct {
 	Tags       []string  `json:"tags"`
 	Points     float64   `json:"points"`
 	// Position: the item's place in the layout, in one sequence with the
-	// draws' (M10-T01c); a draw's candidates carry their order in the draw.
+	// draws' (M10-T01c); unset (0) on a draw's candidates, which come in
+	// their order in the draw.
 	Position int32 `json:"position"`
 	// HasRubric: an essay or code question with a rubric attached (the
 	// "Montrer la grille" setting applies to it, M5-T06).
