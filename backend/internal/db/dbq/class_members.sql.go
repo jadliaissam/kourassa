@@ -158,6 +158,30 @@ func (q *Queries) DeleteClassGroup(ctx context.Context, arg DeleteClassGroupPara
 	return result.RowsAffected(), nil
 }
 
+const deleteClassMember = `-- name: DeleteClassMember :one
+SELECT app_delete_class_member($1::uuid, $2::uuid, $3::uuid, $4::uuid)::jsonb AS result
+`
+
+type DeleteClassMemberParams struct {
+	OrgID    uuid.UUID
+	ClassID  uuid.UUID
+	MemberID uuid.UUID
+	ActorID  uuid.UUID
+}
+
+// scope-exempt: a definer that checks the class is p_actor's in p_org and the member is the class's before writing
+func (q *Queries) DeleteClassMember(ctx context.Context, arg DeleteClassMemberParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, deleteClassMember,
+		arg.OrgID,
+		arg.ClassID,
+		arg.MemberID,
+		arg.ActorID,
+	)
+	var result []byte
+	err := row.Scan(&result)
+	return result, err
+}
+
 const deleteMemberGroups = `-- name: DeleteMemberGroups :exec
 DELETE FROM member_groups WHERE member_id = $1 AND org_id = $2
 `
@@ -220,6 +244,43 @@ func (q *Queries) GetClassMemberForUpdate(ctx context.Context, arg GetClassMembe
 		&i.JoinedAt,
 		&i.UpdatedAt,
 		&i.ChatMutedAt,
+	)
+	return i, err
+}
+
+const getMemberForDeletion = `-- name: GetMemberForDeletion :one
+SELECT m.id, m.account_id, m.status, a.display_name, a.email
+FROM class_members m
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
+WHERE m.id = $1 AND m.org_id = $2 AND m.class_id = $3
+`
+
+type GetMemberForDeletionParams struct {
+	ID      uuid.UUID
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+}
+
+type GetMemberForDeletionRow struct {
+	ID          uuid.UUID
+	AccountID   uuid.UUID
+	Status      string
+	DisplayName string
+	Email       string
+}
+
+// Deleting a student from a class permanently (M10-T07c1,
+// docs/specs/class-members.md): the member as the preview and the
+// confirmation read it (any status).
+func (q *Queries) GetMemberForDeletion(ctx context.Context, arg GetMemberForDeletionParams) (GetMemberForDeletionRow, error) {
+	row := q.db.QueryRow(ctx, getMemberForDeletion, arg.ID, arg.OrgID, arg.ClassID)
+	var i GetMemberForDeletionRow
+	err := row.Scan(
+		&i.ID,
+		&i.AccountID,
+		&i.Status,
+		&i.DisplayName,
+		&i.Email,
 	)
 	return i, err
 }
@@ -357,6 +418,30 @@ func (q *Queries) ListClassMembers(ctx context.Context, arg ListClassMembersPara
 		return nil, err
 	}
 	return items, nil
+}
+
+const memberDeletionPreview = `-- name: MemberDeletionPreview :one
+SELECT app_member_deletion_preview($1::uuid, $2::uuid, $3::uuid, $4::uuid)::jsonb AS preview
+`
+
+type MemberDeletionPreviewParams struct {
+	OrgID    uuid.UUID
+	ClassID  uuid.UUID
+	MemberID uuid.UUID
+	ActorID  uuid.UUID
+}
+
+// scope-exempt: a definer that checks the class is p_actor's in p_org and the member is the class's before reading counts
+func (q *Queries) MemberDeletionPreview(ctx context.Context, arg MemberDeletionPreviewParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, memberDeletionPreview,
+		arg.OrgID,
+		arg.ClassID,
+		arg.MemberID,
+		arg.ActorID,
+	)
+	var preview []byte
+	err := row.Scan(&preview)
+	return preview, err
 }
 
 const moveMembersToGroup = `-- name: MoveMembersToGroup :execrows

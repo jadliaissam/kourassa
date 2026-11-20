@@ -47,6 +47,9 @@ type Service struct {
 	// aiOn: AI is set up on the server (AI_KEYRING); without it the students
 	// see no AI notice, whatever the class's switch (M9-T07).
 	aiOn bool
+	// now reads the re-authentication window of a member's deletion
+	// (M10-T07c1); nil is time.Now (SetClock, tests).
+	now func() time.Time
 }
 
 // New returns a Service on pool, the request pool.
@@ -76,6 +79,10 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/classes/{id}/members", authz.Professor, s.run(authz.Read, s.listMembers))
 	reg.Handle("POST /app/classes/{id}/members/move", authz.Professor, s.run(authz.Update, s.moveMembers))
 	reg.Handle("POST /app/classes/{id}/members/{memberId}/remove", authz.Professor, s.run(authz.Update, s.removeMember))
+	// Deleting a student from the class permanently (M10-T07c1): the delete
+	// runs its own transaction (retried on a deadlock).
+	reg.Handle("GET /app/classes/{id}/members/{memberId}/deletion-preview", authz.Professor, s.run(authz.Read, s.deletionPreview))
+	reg.Handle("POST /app/classes/{id}/members/{memberId}/delete", authz.Professor, s.deleteMember)
 	// The emails to the students (M7-T01d4).
 	reg.Handle("PUT /app/classes/{id}/email-settings", authz.Professor, s.run(authz.Update, s.setEmail))
 	// The AI comment language and the students' AI notice (M9-T07, ai.go).
