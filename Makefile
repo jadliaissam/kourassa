@@ -1,4 +1,4 @@
-.PHONY: e2e-local loadtest-checkin loadtest-quiz loadtest-lab loadtest-chat seed seed-reset dev backend-dev web-dev test backend-test web-test lint backend-lint web-lint build backend-build web-build docker-build stack-smoke sqlc db-up db-down
+.PHONY: ux-compare e2e-local loadtest-checkin loadtest-quiz loadtest-lab loadtest-chat seed seed-reset dev backend-dev web-dev test backend-test web-test lint backend-lint web-lint build backend-build web-build docker-build stack-smoke sqlc db-up db-down
 
 # Local dev database (docker-compose.dev.yml; dev-only credentials).
 DEV_DB := postgres://kourassa:kourassa@localhost:5432/kourassa?sslmode=disable
@@ -33,6 +33,12 @@ seed:
 
 seed-reset:
 	cd backend && go run ./cmd/seed -db '$(DEV_DB)' -reset
+
+# Mockup beside the running dev app (UX0-T02; see docs/ui-redesign/README.md):
+# make ux-compare SCREEN=Main ROUTE=/classes/<id> [VARIANT=rtl|dark]
+ux-compare:
+	@test -n '$(SCREEN)' -a -n '$(ROUTE)' || { echo 'usage: make ux-compare SCREEN=<Artboard> ROUTE=<path> [VARIANT=rtl|dark]'; exit 2; }
+	scripts/ux-compare.sh '$(SCREEN)' '$(ROUTE)' $(VARIANT)
 
 backend-dev:
 	cd backend && REVISION=$(REVISION) COOKIE_SECURE=false DATABASE_URL='$(DEV_DB)' $(DEV_S3) $(DEV_AI) go run ./cmd/kourassa
