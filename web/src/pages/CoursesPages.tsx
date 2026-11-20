@@ -22,14 +22,17 @@ import { useToast } from '../ui/toast-context'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { CourseOutline } from './CourseOutline'
 import { QuestionBank } from './QuestionBank'
+import { ShareCourseDialog } from './ShareCourseDialog'
 import { ITEM_ERRORS, uploadCourseFile } from '../workspace/items-api'
 import {
   COURSE_LANGUAGES,
   courseError,
   courseQuery,
-  coursesQuery,
   createCourse,
+  isOwner,
+  canEditContent,
   saveSyllabus,
+  coursesListQuery,
   SYLLABUS_MAX,
   updateCourse,
   type Course,
@@ -38,6 +41,7 @@ import {
 
 // The Markdown editor is a lazy chunk (never in the app shell).
 const MarkdownEditor = lazy(() => import('../markdown/MarkdownEditor'))
+const Markdown = lazy(() => import('../markdown/Markdown'))
 
 const listRoute = getRouteApi('/workspace/$orgId/courses/')
 const detailRoute = getRouteApi('/workspace/$orgId/courses/$courseId')
@@ -50,11 +54,14 @@ function CourseFields({
   value,
   onChange,
   error,
+  readOnly = false,
 }: {
   testId: string
   value: CourseInput
   onChange: (v: CourseInput) => void
   error: ReturnType<typeof courseError>
+  /** A collaborator reads these; only the owner changes them. */
+  readOnly?: boolean
 }) {
   const { t } = useI18n()
   const fieldError = (f: keyof CourseInput) => (error?.field === f ? t(error.key) : undefined)
@@ -65,6 +72,7 @@ function CourseFields({
         label={t('course.field.title')}
         required
         maxLength={200}
+        readOnly={readOnly}
         value={value.title}
         error={fieldError('title')}
         onChange={(e) => onChange({ ...value, title: e.target.value })}
@@ -74,6 +82,7 @@ function CourseFields({
         label={t('course.field.description')}
         hint={t('course.field.descriptionHint')}
         maxLength={5000}
+        readOnly={readOnly}
         value={value.description}
         error={fieldError('description')}
         onChange={(e) => onChange({ ...value, description: e.target.value })}
@@ -83,6 +92,7 @@ function CourseFields({
         label={t('course.field.language')}
         hint={t('course.field.languageHint')}
         value={value.language}
+        disabled={readOnly}
         error={fieldError('language')}
         onChange={(e) => onChange({ ...value, language: e.target.value as CourseInput['language'] })}
         options={COURSE_LANGUAGES.map((l) => ({ value: l, label: t(`course.language.${l}`) }))}
@@ -93,11 +103,9 @@ function CourseFields({
 
 export function CoursesPage() {
   const { t } = useI18n()
-  const fmt = useFormat()
   const { orgId } = listRoute.useParams()
-  const courses = useInfiniteQuery(coursesQuery)
   const [creating, setCreating] = useState(false)
-  const rows = courses.data?.pages.flatMap((p) => p.courses) ?? []
+  const [list, setList] = useState<'mine' | 'shared'>('mine')
 
   return (
     <ProfessorShell orgId={orgId} active="courses">
@@ -112,24 +120,55 @@ export function CoursesPage() {
           </Button>
         }
       />
+      <Tabs
+        testId="courses-lists"
+        label={t('courses.list.tabs')}
+        value={list}
+        onChange={(id) => setList(id === 'shared' ? 'shared' : 'mine')}
+        tabs={[
+          { id: 'mine', label: t('courses.list.mine'), content: <CoursesTable orgId={orgId} shared={false} /> },
+          { id: 'shared', label: t('courses.list.shared'), content: <CoursesTable orgId={orgId} shared /> },
+        ]}
+      />
+      <CreateCourseModal orgId={orgId} open={creating} onClose={() => setCreating(false)} />
+    </ProfessorShell>
+  )
+}
+
+/** The professor's own courses, or (shared) the colleagues' courses shared with them, with the owner and the access. */
+function CoursesTable({ orgId, shared }: { orgId: string; shared: boolean }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const courses = useInfiniteQuery(coursesListQuery(shared))
+  const rows = courses.data?.pages.flatMap((p) => p.courses) ?? []
+  // Ids and test ids of the own list are unchanged; the shared list's carry `shared-`.
+  const p = shared ? 'courses-shared' : 'courses'
+  return (
+    <div data-testid={`${p}-list`} className="mt-4">
       {courses.isPending ? (
-        <SkeletonText testId="courses-loading" lines={4} />
+        <SkeletonText testId={`${p}-loading`} lines={4} />
       ) : courses.isError ? (
-        <FormError testId="courses-error" message={t(errorMessageKey(courses.error))} />
+        <FormError testId={`${p}-error`} message={t(errorMessageKey(courses.error))} />
       ) : (
         <Table<Course>
-          testId="courses-table"
-          caption={t('workspace.courses.title')}
+          testId={`${p}-table`}
+          caption={t(shared ? 'courses.list.shared' : 'workspace.courses.title')}
           rows={rows}
           rowKey={(c) => c.id}
-          empty={<EmptyState testId="courses-empty" icon="grades" title={t('workspace.courses.empty')} description={t('workspace.courses.emptyHint')} />}
+          empty={
+            shared ? (
+              <EmptyState testId="courses-shared-empty" icon="grades" title={t('courses.shared.empty')} description={t('courses.shared.emptyHint')} />
+            ) : (
+              <EmptyState testId="courses-empty" icon="grades" title={t('workspace.courses.empty')} description={t('workspace.courses.emptyHint')} />
+            )
+          }
           columns={[
             {
               key: 'title',
               header: t('course.field.title'),
               cell: (c) => (
                 <Link
-                  data-testid={`courses-link-${c.id}`}
+                  data-testid={`${p}-link-${c.id}`}
                   to="/workspace/$orgId/courses/$courseId"
                   params={{ orgId, courseId: c.id }}
                   className="font-medium text-fg transition-colors duration-150 hover:text-accent motion-reduce:transition-none"
@@ -138,11 +177,33 @@ export function CoursesPage() {
                 </Link>
               ),
             },
+            ...(shared
+              ? [
+                  {
+                    key: 'owner',
+                    header: t('course.col.owner'),
+                    cell: (c: Course) => (
+                      <span data-testid={`courses-shared-owner-${c.id}`} dir="auto">
+                        {c.owner?.display_name}
+                      </span>
+                    ),
+                  },
+                  {
+                    key: 'access',
+                    header: t('course.col.access'),
+                    cell: (c: Course) => (
+                      <Badge testId={`courses-shared-access-${c.id}`} tone="brand">
+                        {t(`course.access.${c.access ?? 'read'}`)}
+                      </Badge>
+                    ),
+                  },
+                ]
+              : []),
             {
               key: 'language',
               header: t('course.field.language'),
               cell: (c) => (
-                <Badge testId={`courses-language-${c.id}`} tone="neutral">
+                <Badge testId={`${p}-language-${c.id}`} tone="neutral">
                   {t(`course.language.${c.language}`)}
                 </Badge>
               ),
@@ -151,7 +212,7 @@ export function CoursesPage() {
               key: 'updated',
               header: t('course.col.updated'),
               cell: (c) => (
-                <span data-testid={`courses-updated-${c.id}`} className="whitespace-nowrap tabular-nums text-fg-muted">
+                <span data-testid={`${p}-updated-${c.id}`} className="whitespace-nowrap tabular-nums text-fg-muted">
                   {fmt.dateTime(c.updated_at)}
                 </span>
               ),
@@ -160,14 +221,13 @@ export function CoursesPage() {
         />
       )}
       {courses.hasNextPage && (
-        <div data-testid="courses-more" className="mt-4 flex justify-center">
-          <Button testId="courses-load-more" variant="secondary" loading={courses.isFetchingNextPage} onClick={() => void courses.fetchNextPage()}>
+        <div data-testid={`${p}-more`} className="mt-4 flex justify-center">
+          <Button testId={`${p}-load-more`} variant="secondary" loading={courses.isFetchingNextPage} onClick={() => void courses.fetchNextPage()}>
             {t('orgs.loadMore')}
           </Button>
         </div>
       )}
-      <CreateCourseModal orgId={orgId} open={creating} onClose={() => setCreating(false)} />
-    </ProfessorShell>
+    </div>
   )
 }
 
@@ -257,6 +317,8 @@ function CourseDetail({ course }: { course: Course }) {
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const toast = useToast()
+  const owner = isOwner(course)
+  const [sharing, setSharing] = useState(false)
   const saved = inputOf(course)
   const [draft, setDraft] = useState(saved)
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved)
@@ -272,22 +334,28 @@ function CourseDetail({ course }: { course: Course }) {
 
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (dirty && !save.isPending) save.mutate()
+    if (owner && dirty && !save.isPending) save.mutate()
   }
 
   const content = (
     <>
       <form data-testid="course-form" onSubmit={submit} className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
-        <CourseFields testId="course" value={draft} onChange={setDraft} error={err} />
+        <CourseFields testId="course" value={draft} onChange={setDraft} error={err} readOnly={!owner} />
         {err && err.field === null && <FormError testId="course-save-error" message={t(err.key)} />}
-        <div data-testid="course-actions" className="flex justify-end gap-2">
-          <Button testId="course-reset" variant="ghost" disabled={!dirty || save.isPending} onClick={() => setDraft(saved)}>
-            {t('common.cancel')}
-          </Button>
-          <Button testId="course-save" type="submit" disabled={!dirty} loading={save.isPending}>
-            {t('common.save')}
-          </Button>
-        </div>
+        {owner ? (
+          <div data-testid="course-actions" className="flex justify-end gap-2">
+            <Button testId="course-reset" variant="ghost" disabled={!dirty || save.isPending} onClick={() => setDraft(saved)}>
+              {t('common.cancel')}
+            </Button>
+            <Button testId="course-save" type="submit" disabled={!dirty} loading={save.isPending}>
+              {t('common.save')}
+            </Button>
+          </div>
+        ) : (
+          <p data-testid="course-owner-only" className="text-sm text-fg-muted">
+            {t('course.ownerOnlyHint')}
+          </p>
+        )}
       </form>
       <CourseOutline courseId={course.id} />
       <SyllabusCard course={course} />
@@ -295,7 +363,25 @@ function CourseDetail({ course }: { course: Course }) {
   )
   return (
     <>
-      <PageHeader testId="course-header" title={course.title} />
+      <PageHeader
+        testId="course-header"
+        title={course.title}
+        actions={
+          owner ? (
+            <Button testId="course-share" variant="secondary" onClick={() => setSharing(true)}>
+              <Icon testId="course-share-icon" name="userPlus" className="size-4" />
+              {t('share.open')}
+            </Button>
+          ) : undefined
+        }
+      />
+      {!owner && (
+        <p data-testid="course-shared-by" role="status" className="mb-4 flex flex-wrap items-center gap-2 rounded-xl bg-brand-subtle px-3 py-2 text-sm text-accent">
+          <Icon testId="course-shared-by-icon" name="info" className="size-4 shrink-0" />
+          <span data-testid="course-shared-by-text" dir="auto">{t('course.sharedBy', { name: course.owner?.display_name ?? '', access: t(`course.access.${course.access ?? 'read'}`) })}</span>
+        </p>
+      )}
+      {owner && <ShareCourseDialog courseId={course.id} open={sharing} onClose={() => setSharing(false)} />}
       <Tabs
         testId="course-tabs"
         // Its change navigates: Enter or Space selects, the arrows only move the focus.
@@ -318,6 +404,8 @@ function CourseDetail({ course }: { course: Course }) {
 /** The syllabus (M2-T01): edited in Markdown; every linked class's students read it. */
 function SyllabusCard({ course }: { course: Course }) {
   const { t } = useI18n()
+  const owner = isOwner(course)
+  const canEdit = canEditContent(course)
   const queryClient = useQueryClient()
   const toast = useToast()
   const saved = course.syllabus_md ?? ''
@@ -332,7 +420,25 @@ function SyllabusCard({ course }: { course: Course }) {
   })
   const submit = (e: FormEvent) => {
     e.preventDefault()
-    if (dirty && !save.isPending) save.mutate()
+    if (canEdit && dirty && !save.isPending) save.mutate()
+  }
+  if (!canEdit) {
+    // `read` and `copy` collaborators: the rendered text, no editor.
+    return (
+      <section data-testid="syllabus-readonly" aria-labelledby="syllabus-title" className="mt-6 flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+        <div data-testid="syllabus-ro-heading">
+          <h2 data-testid="syllabus-ro-title" id="syllabus-title" className="text-base font-semibold">
+            {t('syllabus.title')}
+          </h2>
+          <p data-testid="syllabus-ro-hint" className="text-sm text-fg-muted">
+            {t('course.syllabus.readOnly')}
+          </p>
+        </div>
+        <Suspense fallback={<SkeletonText testId="syllabus-ro-loading" lines={6} />}>
+          <Markdown testId="syllabus-rendered" source={saved} />
+        </Suspense>
+      </section>
+    )
   }
   return (
     <form data-testid="syllabus-form" onSubmit={submit} className="mt-6 flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
@@ -352,7 +458,8 @@ function SyllabusCard({ course }: { course: Course }) {
           maxLength={SYLLABUS_MAX}
           error={save.isError ? t(errorMessageKey(save.error, { invalid_syllabus: 'syllabus.error' })) : undefined}
           onChange={setDraft}
-          onImage={async (file) => (await uploadCourseFile(course.id, file, true)).url}
+          // Uploads to a course are its owner's: an editor writes text only.
+          onImage={owner ? async (file) => (await uploadCourseFile(course.id, file, true)).url : undefined}
           imageError={(err) => t(errorMessageKey(err, ITEM_ERRORS))}
         />
       </Suspense>

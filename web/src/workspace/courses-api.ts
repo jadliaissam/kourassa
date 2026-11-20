@@ -8,6 +8,11 @@ import type { MessageKey } from '../i18n/messages'
 export type CourseLanguage = 'fr' | 'ar' | 'en'
 export const COURSE_LANGUAGES: CourseLanguage[] = ['fr', 'ar', 'en']
 
+/** What the caller may do with a course: the owner's, or a share's role (M10-T04a). */
+export type CourseAccess = 'owner' | 'read' | 'copy' | 'edit'
+export type ShareRole = 'read' | 'copy' | 'edit'
+export const SHARE_ROLES: ShareRole[] = ['read', 'copy', 'edit']
+
 export interface Course {
   id: string
   title: string
@@ -15,6 +20,10 @@ export interface Course {
   language: CourseLanguage
   created_at: string
   updated_at: string
+  /** The caller's access; absent only in older fixtures (read as the owner's). */
+  access?: CourseAccess
+  /** Present on a shared course: whose it is. */
+  owner?: { id: string; display_name: string }
   /** The syllabus (M2-T01), Markdown: on one course's answers, not in the list. */
   syllabus_md?: string
 }
@@ -27,16 +36,32 @@ export type CourseInput = Pick<Course, 'title' | 'description' | 'language'>
 export const courseKeys = {
   all: ['courses'] as const,
   list: ['courses', 'list'] as const,
+  shared: ['courses', 'shared'] as const,
   detail: (id: string) => ['courses', 'detail', id] as const,
 }
 
-export const coursesQuery = infiniteQueryOptions({
-  queryKey: courseKeys.list,
-  queryFn: ({ pageParam, signal }) =>
-    api.get<{ courses: Course[]; next: string }>(`/app/courses${pageParam ? `?cursor=${encodeURIComponent(pageParam)}` : ''}`, { signal }),
-  initialPageParam: '',
-  getNextPageParam: (last) => last.next || undefined,
-})
+/** The caller's own courses, or (`shared`) the courses shared with them (M10-T04a: `?shared=1`, each with `access` and `owner`). */
+export const coursesListQuery = (shared: boolean) =>
+  infiniteQueryOptions({
+    queryKey: (shared ? courseKeys.shared : courseKeys.list) as readonly string[],
+    queryFn: ({ pageParam, signal }) => {
+      const params = new URLSearchParams()
+      if (shared) params.set('shared', '1')
+      if (pageParam) params.set('cursor', pageParam)
+      const q = params.toString()
+      return api.get<{ courses: Course[]; next: string }>(`/app/courses${q ? `?${q}` : ''}`, { signal })
+    },
+    initialPageParam: '',
+    getNextPageParam: (last) => last.next || undefined,
+  })
+
+export const coursesQuery = coursesListQuery(false)
+
+/** True unless the course is a colleague's (an absent `access` is the owner's). */
+export const isOwner = (c: Pick<Course, 'access'>): boolean => (c.access ?? 'owner') === 'owner'
+
+/** May the caller change the course's content (syllabus, outline, items, bank)? */
+export const canEditContent = (c: Pick<Course, 'access'>): boolean => c.access === undefined || c.access === 'owner' || c.access === 'edit'
 
 export const courseQuery = (id: string) =>
   queryOptions({
@@ -75,4 +100,51 @@ export function courseError(err: unknown): { key: MessageKey; field: keyof Cours
   if (!err) return null
   const known = isApiError(err) ? FIELD_ERRORS[err.code] : undefined
   return known ?? { key: errorMessageKey(err), field: null }
+}
+
+// --- Sharing with named professors (M10-T04: docs/specs/courses.md) ---
+
+export interface Colleague {
+  id: string
+  display_name: string
+  email: string
+}
+
+export interface Collaborator {
+  professor: Colleague
+  role: ShareRole
+  /** False while the professor no longer shares an active org with the owner: the share gives no access then. */
+  active: boolean
+  created_at: string
+  updated_at: string
+}
+
+export const collaboratorsKey = (courseId: string) => ['courses', 'collaborators', courseId] as const
+
+export const collaboratorsQuery = (courseId: string) =>
+  queryOptions({
+    queryKey: collaboratorsKey(courseId),
+    queryFn: async ({ signal }) =>
+      (await api.get<{ collaborators: Collaborator[] }>(`/app/courses/${encodeURIComponent(courseId)}/collaborators`, { signal })).collaborators,
+  })
+
+/** The colleague with this address, or null: the same answer for anyone the owner cannot share with. */
+export async function lookupColleague(courseId: string, email: string): Promise<Colleague | null> {
+  const { professor } = await api.post<{ professor: Colleague | null }>(`/app/courses/${encodeURIComponent(courseId)}/collaborators/lookup`, { email })
+  return professor
+}
+
+/** Shares the course with the professor at the role, or changes the role. */
+export async function shareCourse(qc: QueryClient, courseId: string, professorId: string, role: ShareRole): Promise<Collaborator> {
+  const { collaborator } = await api.put<{ collaborator: Collaborator }>(
+    `/app/courses/${encodeURIComponent(courseId)}/collaborators/${encodeURIComponent(professorId)}`,
+    { role },
+  )
+  await qc.invalidateQueries({ queryKey: collaboratorsKey(courseId) })
+  return collaborator
+}
+
+export async function unshareCourse(qc: QueryClient, courseId: string, professorId: string): Promise<void> {
+  await api.delete(`/app/courses/${encodeURIComponent(courseId)}/collaborators/${encodeURIComponent(professorId)}`)
+  await qc.invalidateQueries({ queryKey: collaboratorsKey(courseId) })
 }
