@@ -122,7 +122,7 @@ export function Menu({ testId, label, trigger, triggerClassName, align = 'end', 
           data-testid={`${testId}-popover`}
           onKeyDown={onKeyDown}
           className={cn(
-            'absolute top-full z-40 mt-2 min-w-52 animate-pop-in rounded-xl border border-border bg-surface p-1 text-sm shadow-lg motion-reduce:animate-none',
+            'absolute top-full z-40 mt-2 min-w-52 animate-pop-in rounded-xl border border-border bg-surface p-1 text-sm shadow-md motion-reduce:animate-none',
             align === 'end' ? 'end-0' : 'start-0',
           )}
         >

@@ -1,6 +1,7 @@
 // Bundle budget gate (`npm run budget`, after `npm run build`). Roadmap 2.7:
 // the app shell must stay within 350 KB gzip JS and 60 KB gzip CSS (raised from
-// 200/40 by the owner, Round 74).
+// 200/40 by the owner, Round 74), and the Latin web fonts within 128 KB
+// (56 KB per file; UX0-T01, see the fonts section below).
 // "App shell" = every script dist/index.html loads up front (the entry module
 // plus its modulepreload chunks). Lazy chunks are reported, not budgeted:
 // heavy features live there with their own reported sizes.
@@ -35,9 +36,9 @@ if (initial.size === 0) {
 }
 
 let failed = false
-const check = (label, size, limit) => {
+const check = (label, size, limit, unit = 'gzip') => {
   const ok = size <= limit
-  console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}: ${kb(size)} gzip (limit ${kb(limit)})`)
+  console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}: ${kb(size)} ${unit} (limit ${kb(limit)})`)
   if (!ok) failed = true
 }
 
@@ -58,9 +59,16 @@ for (const f of files.filter((f) => f.endsWith('.js') && !initial.has(f))) {
   console.log(`info lazy ${f}: ${kb(gz(join(assets, f)))} gzip (not budgeted)`)
 }
 
-// Fonts are separate assets, reported but not budgeted. The CSS may only pull
-// in the Latin font: the Arabic one is registered from JS in Arabic sessions
-// (src/i18n/arabic-font.ts), so a French session never downloads it.
+// Fonts are separate assets (woff2 is already compressed: raw sizes). The CSS
+// may only pull in the four Latin files (UX decision 2: Inter and Space
+// Grotesk variable, JetBrains Mono 500 and 700); the Arabic one is registered
+// from JS in Arabic sessions (src/i18n/arabic-font.ts), so a French session
+// never downloads it. Budget (UX0-T01, new): 128 KB for the Latin files
+// together and 56 KB for any one, about 114 KB and 48 KB at introduction.
+// The browser fetches a family only when text in it is on screen, so a page
+// without codes skips the 2 x 22 KB of JetBrains Mono.
+const LIMIT_FONTS = 128 * KB
+const LIMIT_FONT = 56 * KB
 const fonts = files.filter((f) => f.endsWith('.woff2'))
 for (const f of fonts) console.log(`info font ${f}: ${kb(readFileSync(join(assets, f)).length)} (woff2)`)
 const cssText = files
@@ -68,13 +76,23 @@ const cssText = files
   .map((f) => readFileSync(join(assets, f), 'utf8'))
   .join('\n')
 const cssFonts = [...cssText.matchAll(/url\(([^)]*\.woff2?)\)/g)].map((m) => m[1])
-const stray = cssFonts.filter((u) => !/\/poppins-latin-[^/]*$/.test(u))
-if (stray.length > 0 || cssFonts.length !== 4 || /U\+06/i.test(cssText)) {
-  console.log(`FAIL the CSS must load the four Poppins weights and nothing else (Arabic is loaded from JS): ${stray.join(', ') || (cssFonts.length !== 4 ? `${cssFonts.length} fonts` : 'Arabic unicode-range found')}`)
+const LATIN = [/\/inter-latin-wght-[^/]*$/, /\/space-grotesk-latin-wght-[^/]*$/, /\/jetbrains-mono-latin-500-[^/]*$/, /\/jetbrains-mono-latin-700-[^/]*$/]
+const stray = cssFonts.filter((u) => !LATIN.some((re) => re.test(u)))
+const missing = LATIN.filter((re) => !cssFonts.some((u) => re.test(u)))
+if (stray.length > 0 || missing.length > 0 || cssFonts.length !== LATIN.length || /U\+06/i.test(cssText)) {
+  console.log(`FAIL the CSS must load the four Latin font files and nothing else (Arabic is loaded from JS): ${stray.join(', ') || (missing.length > 0 ? `missing ${missing.join(', ')}` : cssFonts.length !== LATIN.length ? `${cssFonts.length} fonts` : 'Arabic unicode-range found')}`)
   failed = true
 } else {
   console.log(`ok   CSS loads only Latin fonts (${cssFonts.length}); Arabic is JS-loaded in Arabic only`)
 }
+let latinFonts = 0
+for (const u of cssFonts) {
+  const name = u.split('/').pop()
+  const size = existsSync(join(assets, name)) ? readFileSync(join(assets, name)).length : 0
+  check(`font ${name}`, size, LIMIT_FONT, 'woff2')
+  latinFonts += size
+}
+check('Latin fonts total', latinFonts, LIMIT_FONTS, 'woff2')
 
 // Dev-only code (the kit gallery and the layout demos, registered behind
 // import.meta.env.DEV) must not reach production, in any chunk.

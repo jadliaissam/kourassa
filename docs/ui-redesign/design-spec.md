@@ -14,27 +14,34 @@
 | **JetBrains Mono** | join/check-in codes, `⌘K` hint, code, file extensions, fixed-width figures | 500, 700 |
 | Cairo (existing) | Arabic script, unchanged (mockups are French only) | as today |
 
-Self-hosted woff2 subsets (no Google Fonts request: privacy and CSP), metric-matched fallbacks as today. Root: `font-size 14px; line-height 1.45; color fg; background canvas`.
+Self-hosted woff2 subsets (no Google Fonts request: privacy and CSP), metric-matched fallbacks as today. Inter and Space Grotesk are variable files (`wght` only, Inter at its default optical size, as the artboards' Google Fonts request draws it); JetBrains Mono is two static cuts. Utilities: `font-sans` (Inter, the default), `font-display` (Space Grotesk), `font-mono` (JetBrains Mono). Root: `font-size 14px; line-height 1.45; color fg; background canvas` (set on `body`, so `1rem` stays the OS text size).
 
 Type scale (tallies: 13px ×1689, 12px ×1153, 11px ×782, 14px ×770, 10px ×396, 15px ×172, 16px ×129, 20/22/28/30px headings):
 | Token | Size / line | Weight | Family | Use |
 |---|---|---|---|---|
 | `display` | 32px / 1 | 600, −0.02em | SG | KPI value (desktop) |
-| `title-1` | 28px / 1.2 | 600, −0.02em | SG | desktop page h1 |
-| `title-1-m` | 22px / 1.2 | 600 | SG | KPI value mobile, account title |
+| `title-1` | 28px / 1.45 | 600, −0.02em | SG | desktop page h1 |
+| `title-1-m` | 22px / 1.45 | 600 | SG | KPI value mobile, account title |
 | `title-2` | 20px / 1.2 | 600 | SG | mobile page h1 (app header) |
-| `title-3` | 18px | 600 | SG | sheet / dialog title |
-| `heading` | 15px | 600 | Inter | card/section h2, list item title |
+| `title-dialog` | 20px / 1.45 | 600 | SG | desktop dialog title (all four dialog artboards: GradebookPublish, GradebookAddColumn, QuestionGenerate, StudentsImport) |
+| `title-3` | 18px / 1.35 | 600 | SG | phone sheet title (the sheets draw 17px: MobileStudentActions, 18px: MobileSections, 19px: MobileReport, MobileSlot; no single value, so 18 is the token and a screen task follows its own artboard) |
+| `heading-lg` | 16px / 1.45 | 600 | Inter | panel h2 (32 artboard h2s) |
+| `heading` | 15px / 1.45 | 600 | Inter | card/section h2, list item title |
 | `body` | 14px / 1.45 | 400–500 | Inter | default text, buttons, tabs |
 | `body-sm` | 13px | 400–500 | Inter | secondary text, chips, table cells, links in cards |
 | `caption` | 12px | 400–600 | Inter | meta lines, field labels (600), dates |
 | `micro` | 11px | 500–600 | Inter | badges, chart labels, hints |
-| `overline` | 10–11px uppercase | 600–700, +0.04…0.08em | Inter | group labels ("MESSAGES PRIVÉS", "TYPES"), date chips ("JEU 20 NOV") |
+| `overline` | 10px, capitals in the copy | 700, +0.04em | Inter | group labels ("MESSAGES PRIVÉS", "TYPES") |
+| `overline-date` | 11px, capitals in the copy | 600, +0.08em | Inter | date chips ("JEU 20 NOV") |
+
+**Corrections from the artboards (UX0-T01):** the 28px and 22px titles declare no line height, so they inherit the root's 1.45 (27 of 27 desktop h1s; 23 of 27 22px figures); the type tokens follow the artboards. The 16px h2 (32 uses) had no token: `heading-lg`. The overline is two styles, not a range: 10px/700/0.04em (114 uses) and 11px/600/0.08em (31). The artboards write the capitals in the copy (no `text-transform`). The title tokens set size, line height, tracking and weight; pair them with `font-display`.
 
 Numbers use `font-variant-numeric: tabular-nums` in tables, KPIs and timers. French formatting: decimal comma (`14,6`), thin space before `%` (`87 %`), `/20` suffix in `fg-muted` at 18px next to a 32px value.
 
 ### 1.2 Colors (light; see §1.6 for dark)
-Exact hexes and their OKLCH conversions are in §4. Semantic names (the alias layer in `web/src/index.css`, kept as today's names where the role is the same):
+Exact hexes and their OKLCH conversions are in §4. Semantic names (the alias layer in `web/src/index.css`, kept as today's names where the role is the same; each exists as a Tailwind color utility, `bg-surface-subtle`, `text-todo-fg`…):
+
+**As built (UX0-T01):** `accent` is accent-colored **text and icons** (and the fill in light); `brand` stays the **fill** of primary controls with `brand-fg` (white) on it, because in dark the accent text becomes lighter (`#A5B4FC`) while the fill must stay `#4F46E5` for white text. `brand-subtle` = `accent-subtle`; `ring` (focus) = `accent`. `fg` as the inverse fill is the alias pair `inverse` / `inverse-fg` (in dark: a light fill with dark text). The `accent-soft` values are two aliases: `accent-soft` (`#E3E1FB`, avatar fill, selected card borders) and `accent-soft-strong` (`#DCDAF9`, chart bars). `danger` is the solid `#DC2626` (fills and dots, white text 4.8:1), `danger-fg` the `#B42318` text (and `danger-hover`); `danger-subtle-alt` is `#FEF3F2` and `danger-border` `#FBD5D1`. `success-soft` is `#D8EFE3`, `warning-bright` `#F59E0B`, `teal-fg` `#0F766E`. The projection has `projection-bg`, `projection-surface`, `projection-fg` (white), `projection-fg-muted` (`#B9B6E6`) and `projection-ring` (`#A5B4FC`), the same in both themes. Also added for frequent artboard colors (UX0-T01 review): `warning-banner` / `warning-banner-fg` / `warning-banner-border` (`#FFFBEB` / `#6B3A04` / `#FDE68A`, amber callouts), `cyan-fg` / `cyan-subtle` (`#0E7490` / `#CFFAFE`, info tags), `draft` (`#9CA3AF`, the draft status dot: 2.5:1 on white, decorative because the status is also written) and `danger-faint` (`#FEF6F5`, absent cells). Avatar tones are `avatar-<tone>` / `avatar-<tone>-fg` (peach, green, indigo, pink, blue, sand); categories `category-cc`, `category-tp`, `category-exam`.
 
 | Alias | Hex | Role |
 |---|---|---|
@@ -72,19 +79,30 @@ Exact hexes and their OKLCH conversions are in §4. Semantic names (the alias la
 **Category stripes** (gradebook column groups, calendar events): `inset 3px 0 0 <color>` with `accent` (CC), `teal #0D9488` (TP), `fg #15151A` (exam).
 
 ### 1.3 Radii (tallies: 999px ×779, 50% ×533, 9px ×435, 12px ×285, 8px/10px ×278, 6px ×177, 11px ×167, 18px ×146, 14px ×107, 16px ×98)
+One token per measured value (UX0-T01), so the kit uses no arbitrary radii (`rounded-<token>`):
+
 | Token | Value | Use |
 |---|---|---|
 | `radius-pill` | 999px | chips, badges, progress bars, toggles |
-| `radius-full` | 50% | avatars, dots |
+| `rounded-full` | 50% | avatars, dots (Tailwind's) |
+| `radius-4xs` | 2px | 3px-wide stripes, 8px bars (33 uses) |
+| `radius-3xs` | 3px | 8–10px squares: legend keys, mini checks (80) |
+| `radius-2xs` | 4px | 24px tags; the bubble's pointed corner (47) |
+| `radius-code` | 5px | inline code, histogram bar tops (46) |
 | `radius-xs` | 6px | chart bars, kbd, small tags |
-| `radius-sm` | 8–9px | small buttons (34px), menu items, logo tile (9px) |
-| `radius-md` | 10–11px | header controls (10), buttons 40px and inputs 42px (11) |
-| `radius-lg` | 12–13px | icon buttons 44px (12), mobile primary 48px (13), selection bar |
+| `radius-sm` | 8px | menu items, code character boxes |
+| `radius-tile-sm` | 7px | 24px icon tiles, 28px inline fields (58) |
+| `radius-control-sm` | 9px | small buttons (34px), logo tile |
+| `radius-md` | 10px | header controls (36px), segmented track |
+| `radius-control` | 11px | buttons 40px and inputs 42px |
+| `radius-lg` | 12px | icon buttons 44px, selection bar, banners |
+| `radius-control-lg` | 13px | mobile primary 48px |
 | `radius-xl` | 14px | KPI cards |
 | `radius-2xl` | 16px | section cards (desktop chart cards), all mobile cards |
 | `radius-3xl` | 18px | main desktop panels (lists, tables, dashed create box) |
-| `radius-sheet` | 24px 24px 0 0 | mobile bottom sheets |
-| `radius-bubble` | 4px 18px 18px 18px / 18px 4px 18px 18px | chat bubbles (other / mine) |
+| `radius-dialog` | 22px | desktop dialogs (all four dialog artboards) |
+| `radius-sheet` | 24px (top corners: `rounded-t-sheet`) | mobile bottom sheets |
+| (bubble, composed) | 4px 18px 18px 18px / 18px 4px 18px 18px | chat bubbles (other / mine). **No token:** a four-value radius is physical and would not mirror in RTL; compose `rounded-3xl rounded-ss-2xs` (other) and `rounded-3xl rounded-se-2xs` (mine). Histogram bars (`5px 5px 2px 2px`) likewise: `rounded-t-code rounded-b-4xs`. |
 
 ### 1.4 Spacing and sizes
 - Spacing steps used: 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 24, 28 px (gaps 4/6/8/10 dominate). Tailwind's 4px scale covers them (`gap-1.5` = 6px, `gap-2.5` = 10px, `p-3.5` = 14px, `p-4.5` = 18px).
@@ -95,8 +113,10 @@ Exact hexes and their OKLCH conversions are in §4. Semantic names (the alias la
 ### 1.5 Elevation and lines
 The look is **flat**: borders, not shadows. Shadows only for: dialogs/sheets `0 30px 80px rgba(0,0,0,.25)`; the primary floating action `0 8px 24px rgba(79,70,229,.35)`; tiny lifts `0 1px 2px rgba(0,0,0,.06–.08)` (switch knob, segmented selected); focus/live rings `0 0 0 4px rgba(22,163,74,.18)` (live dot). Lines: `1px solid border` for cards/controls, `1px solid divider` between rows, `1px dashed border` chart baselines, `1.5px dashed border-strong` for create boxes. Scrim `rgba(21,21,26,.45)`.
 
+Tokens (UX0-T01, `shadow-<name>` utilities, dark overrides in `.dark`): `xs` the tiny lift; `sm` none (the old card shadow: cards are flat); `md` popovers and menus `0 16px 40px rgba(21,21,26,.16)` (the artboards' menu shadow); `lg` dialogs and sheets; `fab` the primary floating action; `glow` the **focus halo** (1px accent line + 4px soft ring), which the existing controls use as `focus-visible:shadow-glow` (the artboards draw no focus state).
+
 ### 1.6 Dark theme, RTL, motion
-- **Dark** (the mockups are light only; the theme toggle is in Main's header): derived in UX0-T01 by mapping each alias to a dark counterpart of the same hue family (canvas ≈ oklch(0.17 0.006 285), surface ≈ 0.20, borders as white alpha 0.08/0.14, fg ≈ 0.97, accent text lighter `#A5B4FC`-like), contrast ≥ 4.5:1 for text checked by a test.
+- **Dark** (the mockups are light only; the theme toggle is in Main's header): derived in UX0-T01 by mapping each alias to a dark counterpart of the same hue family: canvas oklch(0.17 0.006 286), surface 0.212, surface-subtle 0.235, surface-muted 0.26; border/divider/border-strong as white alpha 0.10/0.06/0.16; fg 0.97, fg-secondary 0.87, fg-muted 0.74; accent text `#A5B4FC` (link hover `#C7D2FE`); tints as deep oklch(≈0.26–0.31) of each hue with the light 300-step as text (`#86EFAC`, `#FBBF24`, `#FDBA74`, `#FCA5A5`); the primary and danger fills keep their light values (white text). `contrast.test.ts` checks every text pair at 4.5:1 and the large figures, dots and the focus ring at 3:1, in both themes. One light exception, kept as drawn: the warning amber `#D97706` is 3.2:1 on white cards and 2.9:1 on the canvas, so it is drawn only inside cards. The `/dev/kit` gallery shows every token in a light and a dark panel (`.light` forces the light tokens on a subtree).
 - **RTL:** logical properties only (existing lint); chevrons and slide directions mirror; the bubble radii swap.
 - **Motion:** unchanged rules of ROADMAP §2.7 (Tailwind-only, reduced-motion), restyled: no glow shadows; press scale 0.98; 150–200 ms.
 
@@ -131,7 +151,7 @@ Measured patterns, by the number of artboards they appear in. "New" = no equival
 | **MobileAppHeader** (new) | sticky white, bottom border, `8px 8px 8px 4px`: back 44, then two lines (12px muted context, 20px SG title ellipsis), trailing icon buttons 44. |
 | **MobileBottomNav** (new) | sticky, 4 columns, `6px 8px 22px`, items min-h48, icon + 11px label, active `accent` 600. |
 | **StickyActionBar** (new, mobile) | sticky bottom white bar, top border, one or two `lg` buttons. |
-| **BottomSheet** (new, mobile dialogs) | scrim, white sheet r24 top, grabber 40×5 `#D6D4CE`, title SG 18 + close 44, `8px 16px 28px`. Desktop counterpart = **Dialog** (r18, max-w ~560–720, header with title SG 18–20 + close, footer actions right, shadow `0 30px 80px rgba(0,0,0,.25)`). |
+| **BottomSheet** (new, mobile dialogs) | scrim, white sheet r24 top, grabber 40×5 `#D6D4CE`, title SG 18 (`title-3`; 17–19 in the artboards) + close 44, `8px 16px 28px`. Desktop counterpart = **Dialog** (r22 `radius-dialog`, max-w ~560–720, header with title SG 20 (`title-dialog`) + close, footer actions right, shadow `0 30px 80px rgba(0,0,0,.25)`). |
 | **Stepper** (new) | − value + (AI counts, participation points): buttons 30–34 round/r9, value SG/Inter 600. |
 | **EmptyState / InfoBanner** | banner: r12–14, tone bg (warning/danger/accent subtle), icon, text 13px, inline action link. |
 | **Kbd** | JBM 11px, white, 1px border, r6, px6. |

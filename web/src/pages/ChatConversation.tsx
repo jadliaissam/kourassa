@@ -604,7 +604,7 @@ function MessageRow({
       className={cn(
         'group flex gap-2 rounded-xl transition-[background-color,box-shadow] duration-300 motion-reduce:transition-none focus-visible:outline-hidden',
         m.mine ? 'flex-row-reverse' : 'flex-row',
-        highlighted && 'bg-warning-subtle shadow-glow',
+        highlighted && 'bg-warning-subtle ring-1 ring-warning-fg/30',
       )}
     >
       {!m.mine && <ChatAvatar testId={`${testId}-avatar`} name={name} />}

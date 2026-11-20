@@ -17,7 +17,8 @@ export const ARABIC_FAMILY = 'Kourassa Arabic'
 // `{ url: regular, weight: '400 500' }, { url: semibold, weight: '600 700' }`.
 const ARABIC_FACES = [{ url: cairo, weight: '400 700' }]
 
-// Arabic script only: Latin letters and digits keep using Poppins.
+// Arabic script only: Latin letters and digits keep using the Latin fonts
+// (Inter, Space Grotesk, JetBrains Mono).
 const ARABIC_RANGE = 'U+0600-06FF, U+200B-200F, U+202A-202E, U+2066-2069, U+25CC'
 
 let started = false
