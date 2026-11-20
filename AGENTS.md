@@ -25,13 +25,10 @@ for routes; RLS and ownership checks; `data-testid` coverage; no AI
 attribution in commits or PRs; and no push/deploy unless the owner has
 authorized it. Read the project plan and relevant feature spec before work.
 
-## Parallel work (owner, 2026-11-20)
+## One task at a time (owner, 2026-11-20)
 
-Keep the three-role approach and advance as fast as possible (ROADMAP §2.9
-rule 14): run independent tasks in parallel, each on its own branch in its own
-git worktree; start the next task as soon as the previous one is done or in
-review; sequence only where changes would collide (same files, migration
-numbers, generated code, `STATUS.md` and plan records, or a review fix on a
-branch another task builds on). The controller reserves migration numbers and
-alone edits the task records. Merge in dependency order and restart the dev
-server after each merge to `main`.
+Parallel tasks in separate worktrees were tried on 2026-11-20 and withdrawn
+the same day (ROADMAP §2.9 rules 10 and 14): keep one task in flight, with the
+three roles above. Merge it to `main`, restart the dev server, update the task
+records, then start the next task. The controller reserves migration numbers
+and alone edits the task records.

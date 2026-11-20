@@ -265,12 +265,12 @@ Legend: `todo` · `doing` · `review` · `done` · `blocked (reason)`. ★ = rel
 | M10-T01 | Question pools (pick N) | split into T01a, T01b, T01c (rule 2) |
 | M10-T01a | Pools: server (draws in a quiz, the draw at the start, totals, purge) | done 2026-11-20 (local, rule 11; implementer Sonnet, reviewer Opus: nothing blocking; spec errors, mixed-entry 400, stronger tests applied). Open: T01c must ship before this reaches users (the web builder save drops draws); T01b candidate removal must keep a draw at or above its pick count |
 | M10-T01b | Pools: import, uses, retire and removal over draws | done 2026-11-20 (local, rule 11; implementer Sonnet, reviewer Opus: nothing blocking; four should-fix applied in a follow-up commit; migration 00104) |
-| M10-T01c | Pools: the builder's screens | todo |
+| M10-T01c | Pools: the builder's screens | done 2026-11-20 (local, rule 11; implementer Sonnet, reviewer Opus: nothing blocking; should-fix applied: a draw's edits and a tag's questions land by the draw's key against the current layout; nits applied). Web 1205 tests, lint, `quiz-pools` e2e green on 3 reruns (two earlier runs timed out at the login page, not reproduced) |
 | M10-T02 | Matching + ordering types | split into T02a, T02b (rule 2) |
 | M10-T02a | Matching + ordering: server (kinds, checks, grading, attempts, review key) | done 2026-11-20 (local, rule 11; implementer Sonnet, reviewer Opus: nothing blocking; ordering now 3 to 10 items, empty matching answer stored null, nits applied; migration 00105). Partial credit defaults off at the API: the T02b form sends true |
 | M10-T02b | Matching + ordering: the screens (form, answers, reviews) + e2e | todo |
 | M10-T03 | Cloze type | split into T03a, T03b (rule 2) |
-| M10-T03a | Cloze: server (`{{…}}` parser, typed and list blanks, grading, attempts) | todo |
+| M10-T03a | Cloze: server (`{{…}}` parser, typed and list blanks, grading, attempts) | done 2026-11-20 (local, rule 11; implementer Sonnet, reviewer Opus: nothing blocking; should-fix applied: every blank empty is stored as unanswered; migration 00106). Backend `go test ./...` green. For T03b: render only real `{{n}}` markers, explain escaping `{{` in code |
 | M10-T03b | Cloze: the screens (form, inline answers, reviews) + e2e | todo |
 | M10-T04 | Course / bank sharing with named professors (read/copy/edit) | todo (split before start) |
 | M10-T05 | Drop-lowest per category (off by default) | todo |
