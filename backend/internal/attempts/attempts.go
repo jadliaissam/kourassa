@@ -262,12 +262,15 @@ func (s *Service) shuffleParts(sn *snapshot, shuffleChoices bool) {
 		return
 	}
 	inOrder := func() bool {
+		if len(items) != len(sn.Key.Order) {
+			return false
+		}
 		for i, it := range items {
 			if it.ID != sn.Key.Order[i] {
 				return false
 			}
 		}
-		return len(items) == len(sn.Key.Order)
+		return true
 	}
 	for range 100 {
 		s.shuffle(len(items), swap(items))

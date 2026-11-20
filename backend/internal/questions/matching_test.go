@@ -141,14 +141,15 @@ func TestBuildOrdering(t *testing.T) {
 		want string
 	}{
 		"one":         {questions.Input{Items: items("A")}, "invalid_items"},
+		"two":         {questions.Input{Items: items("A", "B")}, "invalid_items"},
 		"eleven":      {questions.Input{Items: items("a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k")}, "invalid_items"},
-		"empty":       {questions.Input{Items: items("A", " ")}, "invalid_items"},
-		"two lines":   {questions.Input{Items: items("A", "B\nC")}, "invalid_items"},
-		"control":     {questions.Input{Items: items("A", "B\x07")}, "invalid_items"},
-		"too long":    {questions.Input{Items: items("A", strings.Repeat("é", 301))}, "invalid_items"},
+		"empty":       {questions.Input{Items: items("A", "B", " ")}, "invalid_items"},
+		"two lines":   {questions.Input{Items: items("A", "B", "C\nD")}, "invalid_items"},
+		"control":     {questions.Input{Items: items("A", "B", "C\x07")}, "invalid_items"},
+		"too long":    {questions.Input{Items: items("A", "B", strings.Repeat("é", 301))}, "invalid_items"},
 		"same":        {questions.Input{Items: items("A", "B", " A")}, "duplicate_items"},
-		"unknown id":  {questions.Input{Items: []questions.ItemInput{{ID: "x", Text: "A"}, {Text: "B"}}}, "invalid_items"},
-		"repeated id": {questions.Input{Items: []questions.ItemInput{{ID: d.Items[0].ID, Text: "A"}, {ID: d.Items[0].ID, Text: "B"}}}, "invalid_items"},
+		"unknown id":  {questions.Input{Items: []questions.ItemInput{{ID: "x", Text: "A"}, {Text: "B"}, {Text: "C"}}}, "invalid_items"},
+		"repeated id": {questions.Input{Items: []questions.ItemInput{{ID: d.Items[0].ID, Text: "A"}, {ID: d.Items[0].ID, Text: "B"}, {Text: "C"}}}, "invalid_items"},
 	} {
 		if _, _, err := questions.Build(questions.Ordering, tc.in, &d, ids()); code(err) != tc.want {
 			t.Errorf("%s: %v, want %s", name, err, tc.want)

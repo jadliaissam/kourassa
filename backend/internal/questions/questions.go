@@ -72,7 +72,7 @@ type Choice struct {
 // column).
 type Data struct {
 	Choices []Choice `json:"choices,omitempty"`
-	// PartialCredit (multiple only): right picks earn a share, wrong picks
+	// PartialCredit (multiple, matching, ordering): for multiple, right picks earn a share, wrong picks
 	// take one away.
 	PartialCredit bool `json:"partial_credit,omitempty"`
 	// Blanks and Words are a word_bag question's: the number of blanks of

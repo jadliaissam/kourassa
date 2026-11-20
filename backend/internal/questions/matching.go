@@ -12,7 +12,7 @@ const (
 	MaxPairs         = 10
 	MaxMatchDistract = 5
 	MaxPartText      = 300 // characters of a premise, a response or an item
-	MinItems         = 2
+	MinItems         = 3
 	MaxItems         = 10
 )
 
@@ -128,14 +128,14 @@ func buildMatching(in Input, prev *Data, newID func() string) (Data, Key, error)
 	return d, k, nil
 }
 
-// buildOrdering checks an ordering question: 2 to 10 items written in the
+// buildOrdering checks an ordering question: 3 to 10 items written in the
 // right order. The key holds that order; the items are stored sorted by
 // their random IDs, a stored order that says nothing (an attempt shuffles
 // them again and never shows the right order).
 func buildOrdering(in Input, prev *Data, newID func() string) (Data, Key, error) {
 	fail := func(code, msg string) (Data, Key, error) { return Data{}, Key{}, bad(code, msg) }
 	if n := len(in.Items); n < MinItems || n > MaxItems {
-		return fail("invalid_items", "an ordering question has 2 to 10 items")
+		return fail("invalid_items", "an ordering question has 3 to 10 items")
 	}
 	known := map[string]bool{}
 	if prev != nil {
