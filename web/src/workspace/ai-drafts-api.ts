@@ -124,6 +124,8 @@ export const questionOfDraft = (d: AiDraft): Question => ({
   tolerance: d.tolerance,
   accepted: d.accepted,
   distractors: [],
+  pairs: [],
+  items: [],
   max_words: 0,
   language: '',
   guidance: '',

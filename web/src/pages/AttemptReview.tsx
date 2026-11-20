@@ -16,6 +16,7 @@ import { fenced } from '../markdown/fence'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
+import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { SkeletonText } from '../ui/Skeleton'
 import { Textarea } from '../ui/Textarea'
@@ -143,7 +144,7 @@ function Answer({ id, q }: { id: string; q: ReviewQuestion }) {
       {t('review.noAnswer')}
     </p>
   )
-  if (a === null || (typeof a === 'string' && a.trim() === '') || (Array.isArray(a) && a.every((x) => x === ''))) {
+  if (a === null || (typeof a === 'string' && a.trim() === '') || (Array.isArray(a) && a.every((x) => x === '')) || (typeof a === 'object' && a !== null && !Array.isArray(a) && Object.keys(a).length === 0)) {
     if (q.kind !== 'single' && q.kind !== 'multiple') return none
   }
   switch (q.kind) {
@@ -206,6 +207,67 @@ function Answer({ id, q }: { id: string; q: ReviewQuestion }) {
             </li>
           ))}
         </ol>
+      )
+    }
+    case 'matching': {
+      const responses = new Map((q.data.responses ?? []).map((r) => [r.id, r.text]))
+      const given = a && typeof a === 'object' && !Array.isArray(a) ? a : {}
+      return (
+        <ol data-testid={`${id}-matches`} className="flex flex-col gap-1 text-sm">
+          {(q.data.premises ?? []).map((p, i) => {
+            const mine = given[p.id]
+            const right = q.key.pairs?.[p.id]
+            return (
+              <li key={p.id} data-testid={`${id}-match-${i}`} className="flex flex-wrap items-center gap-2">
+                <span data-testid={`${id}-match-${i}-text`} dir="auto">
+                  {p.text} → {(mine && responses.get(mine)) || '—'}
+                </span>
+                <Badge testId={`${id}-match-${i}-mark`} tone={mine === right ? 'success' : 'warning'}>
+                  <Icon testId={`${id}-match-${i}-mark-icon`} name={mine === right ? 'check' : 'close'} className="size-3.5" />
+                  {t(mine === right ? 'review.correct' : 'review.wrong')}
+                </Badge>
+                {mine !== right && (
+                  <span data-testid={`${id}-match-${i}-expected`} dir="auto">
+                    {t('review.expected', { answer: (right && responses.get(right)) || '' })}
+                  </span>
+                )}
+              </li>
+            )
+          })}
+        </ol>
+      )
+    }
+    case 'ordering': {
+      const items = new Map((q.data.items ?? []).map((x) => [x.id, x.text]))
+      const given = Array.isArray(a) ? a : []
+      const right = q.key.order ?? []
+      const list = (testId: string, title: string, ids: string[], mark: boolean) => (
+        <div data-testid={testId} className="flex flex-col gap-1">
+          <h3 data-testid={`${testId}-title`} className="text-sm font-medium">
+            {title}
+          </h3>
+          <ol data-testid={`${testId}-list`} className="flex flex-col gap-1 text-sm">
+            {ids.map((x, i) => (
+              <li key={`${x}-${i}`} data-testid={`${testId}-${i}`} className="flex flex-wrap items-center gap-2">
+                <span data-testid={`${testId}-${i}-text`} dir="auto">
+                  {i + 1}. {items.get(x) ?? ''}
+                </span>
+                {mark && (
+                  <Badge testId={`${testId}-${i}-mark`} tone={right[i] === x ? 'success' : 'warning'}>
+                    <Icon testId={`${testId}-${i}-mark-icon`} name={right[i] === x ? 'check' : 'close'} className="size-3.5" />
+                    {t(right[i] === x ? 'review.inPlace' : 'review.outOfPlace')}
+                  </Badge>
+                )}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )
+      return (
+        <div data-testid={`${id}-order`} className="flex flex-col gap-3">
+          {list(`${id}-order-given`, t('review.orderGiven'), given, true)}
+          {list(`${id}-order-key`, t('review.orderRight'), right, false)}
+        </div>
       )
     }
     case 'essay':

@@ -33,11 +33,15 @@ import {
   createQuestion,
   GUIDANCE_MAX,
   isManualKind,
+  extrasOf,
   isQuestionKind,
+  itemsProblem,
+  matchingProblem,
   MAX_WORDS,
   NUMBER_MAX,
   numberOf,
   parseTags,
+  partText,
   POINTS_MAX,
   PROMPT_MAX,
   QUESTION_ERRORS,
@@ -48,12 +52,15 @@ import {
   TAGS_MAX,
   updateQuestion,
   wordBagOf,
+  type ItemDraft,
+  type PairDraft,
   type Question,
   type QuestionInput,
   type QuestionKind,
 } from '../workspace/questions-api'
 import { setQuestionRubric } from '../workspace/rubrics-api'
 import { acceptDraft, DRAFT_ERRORS, draftsQuery, questionOfDraft, withoutAiTag, type AiDraft } from '../workspace/ai-drafts-api'
+import { MatchingFields, OrderingFields } from './MatchingOrderingFields'
 import { RubricAttach } from './RubricAttach'
 
 const MarkdownEditor = lazy(() => import('../markdown/MarkdownEditor'))
@@ -83,6 +90,10 @@ interface Draft {
   accepted: { key: string; text: string }[]
   /** word_bag: the wrong words, comma-separated. */
   distractors: string
+  /** matching: the pairs; the extra responses one per line. ordering: the items in the right order. */
+  pairs: PairDraft[]
+  extras: string
+  items: ItemDraft[]
   /** essay: the word limit as typed ('' or 0: none); code: its language; both: the grading notes. */
   maxWords: string
   language: string
@@ -107,6 +118,16 @@ const blank = (): Draft => ({
   tolerance: '0',
   accepted: [{ key: 'a1', text: '' }],
   distractors: '',
+  pairs: [
+    { key: 'p1', premise: '', response: '' },
+    { key: 'p2', premise: '', response: '' },
+  ],
+  extras: '',
+  items: [
+    { key: 'i1', text: '' },
+    { key: 'i2', text: '' },
+    { key: 'i3', text: '' },
+  ],
   maxWords: '',
   language: 'python',
   guidance: '',
@@ -124,6 +145,9 @@ const draftOf = (q: Question): Draft => ({
   tolerance: String(q.tolerance),
   accepted: q.accepted.length ? q.accepted.map((text, i) => ({ key: `s${i}`, text })) : [{ key: 'a1', text: '' }],
   distractors: q.distractors.join(', '),
+  pairs: q.pairs.length ? q.pairs.map((p) => ({ key: p.id, id: p.id, premise: p.premise, response: p.response })) : blank().pairs,
+  extras: q.kind === 'matching' ? q.distractors.join('\n') : '',
+  items: q.items.length ? q.items.map((i) => ({ key: i.id, id: i.id, text: i.text })) : blank().items,
   maxWords: q.max_words ? String(q.max_words) : '',
   language: q.language || 'python',
   guidance: q.guidance,
@@ -143,6 +167,14 @@ function inputOf(d: Draft, creating: boolean): QuestionInput {
     input.tolerance = numberOf(d.tolerance || '0') ?? 0
   } else if (d.kind === 'word_bag') {
     input.distractors = parseTags(d.distractors)
+  } else if (d.kind === 'matching') {
+    input.pairs = d.pairs.map((p) => ({ ...(p.id ? { id: p.id } : {}), premise: partText(p.premise), response: partText(p.response) }))
+    input.distractors = [...new Set(extrasOf(d.extras))]
+    // The server reads an absent value as false: the switch is always sent.
+    input.partial_credit = d.partial
+  } else if (d.kind === 'ordering') {
+    input.items = d.items.map((i) => ({ ...(i.id ? { id: i.id } : {}), text: partText(i.text) }))
+    input.partial_credit = d.partial
   } else if (d.kind === 'short_text') {
     input.accepted = d.accepted.map((a) => a.text.trim().replace(/\s+/g, ' ')).filter(Boolean)
   } else if (d.kind === 'essay' || d.kind === 'code') {
@@ -156,7 +188,7 @@ function inputOf(d: Draft, creating: boolean): QuestionInput {
   return input
 }
 
-type Problem = 'prompt' | 'choices' | 'duplicate' | 'answer' | 'number' | 'tolerance' | 'accepted' | 'blanks' | 'distractors' | 'maxWords' | 'guidance' | 'points' | 'tags'
+type Problem = 'prompt' | 'choices' | 'duplicate' | 'answer' | 'number' | 'tolerance' | 'accepted' | 'blanks' | 'distractors' | 'pairs' | 'duplicatePairs' | 'matchExtras' | 'items' | 'duplicateItems' | 'maxWords' | 'guidance' | 'points' | 'tags'
 
 /** The first thing the server would refuse, so the form can say it before the request. */
 function problemOf(d: Draft, tagsMax = TAGS_MAX): Problem | null {
@@ -173,6 +205,12 @@ function problemOf(d: Draft, tagsMax = TAGS_MAX): Problem | null {
   } else if (d.kind === 'word_bag') {
     const bag = wordBagOf(d.prompt, parseTags(d.distractors))
     if (bag.problem) return bag.problem
+  } else if (d.kind === 'matching') {
+    const bad = matchingProblem(d.pairs, d.extras)
+    if (bad) return bad
+  } else if (d.kind === 'ordering') {
+    const bad = itemsProblem(d.items)
+    if (bad) return bad
   } else if (d.kind === 'essay' || d.kind === 'code') {
     const w = d.maxWords.trim()
     if (d.kind === 'essay' && w !== '' && (!/^\d+$/.test(w) || Number(w) > MAX_WORDS)) return 'maxWords'
@@ -291,7 +329,7 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
   const [draft, setDraft] = useState<Draft>(saved)
   // Shown once the professor has tried to save: an untouched new form is not "in error".
   const [tried, setTried] = useState(false)
-  const nextKey = useRef(3)
+  const nextKey = useRef(10)
   const setAccepted = (key: string, text: string) => setDraft((d) => ({ ...d, accepted: d.accepted.map((a) => (a.key === key ? { ...a, text } : a)) }))
   const dirty = creating || fromAi || JSON.stringify(inputOf(draft, false)) !== JSON.stringify(inputOf(saved, false))
   // A typed IA is left to the server (it adds it first): not counted, not sent.
@@ -337,7 +375,10 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
     setDraft((d) => {
       // Single keeps one right choice only: the first ticked.
       const first = d.choices.find((c) => c.correct)?.key
-      return { ...d, kind, choices: kind === 'single' ? d.choices.map((c) => ({ ...c, correct: c.key === first })) : d.choices }
+      // Matching and ordering start with partial credit on (the default of the form).
+      const was = d.kind === 'matching' || d.kind === 'ordering'
+      const partial = kind === 'matching' || kind === 'ordering' ? true : was ? false : d.partial
+      return { ...d, kind, partial, choices: kind === 'single' ? d.choices.map((c) => ({ ...c, correct: c.key === first })) : d.choices }
     })
   const markRight = (key: string, on: boolean) =>
     setDraft((d) => ({ ...d, choices: d.choices.map((c) => (d.kind === 'single' ? { ...c, correct: c.key === key } : c.key === key ? { ...c, correct: on } : c)) }))
@@ -483,6 +524,24 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
             onChange={(e) => set({ guidance: e.target.value })}
           />
         </fieldset>
+      ) : draft.kind === 'matching' ? (
+        <MatchingFields
+          pairs={draft.pairs}
+          extras={draft.extras}
+          partial={draft.partial}
+          onPairs={(u) => setDraft((d) => ({ ...d, pairs: typeof u === 'function' ? u(d.pairs) : u }))}
+          onExtras={(extras) => set({ extras })}
+          onPartial={(partial) => set({ partial })}
+          newKey={() => `p${nextKey.current++}`}
+        />
+      ) : draft.kind === 'ordering' ? (
+        <OrderingFields
+          items={draft.items}
+          partial={draft.partial}
+          onItems={(u) => setDraft((d) => ({ ...d, items: typeof u === 'function' ? u(d.items) : u }))}
+          onPartial={(partial) => set({ partial })}
+          newKey={() => `i${nextKey.current++}`}
+        />
       ) : draft.kind === 'word_bag' ? (
         <WordBagFields key={draft.kind} prompt={draft.prompt} distractors={draft.distractors} onDistractors={(distractors) => set({ distractors })} />
       ) : draft.kind === 'short_text' ? (

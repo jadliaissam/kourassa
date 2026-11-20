@@ -36,7 +36,7 @@ export const TAKE_ERRORS: Partial<Record<string, MessageKey>> = {
   not_found: 'take.error.notFound',
 }
 
-export type QuestionKind = 'single' | 'multiple' | 'true_false' | 'numeric' | 'short_text' | 'word_bag' | 'essay' | 'code'
+export type QuestionKind = 'single' | 'multiple' | 'true_false' | 'numeric' | 'short_text' | 'word_bag' | 'matching' | 'ordering' | 'essay' | 'code'
 
 export interface AttemptQuestion {
   question_id: string
@@ -47,6 +47,11 @@ export interface AttemptQuestion {
   choices?: { id: string; text: string }[]
   blanks?: number
   words?: { id: string; text: string }[]
+  /** matching (M10-T02a): the premises and the responses, in this attempt's order and ids. */
+  premises?: { id: string; text: string }[]
+  responses?: { id: string; text: string }[]
+  /** ordering: the items, shuffled, never in the right order. */
+  items?: { id: string; text: string }[]
   /** essay (M5-T01b): its word limit (left out: none). */
   max_words?: number
   /** code: its language, for the highlighted preview (never run). */
@@ -88,9 +93,10 @@ export interface Attempt {
 /**
  * An answer as the screen holds it: a choice id (single, true/false as
  * 'true' | 'false'), choice ids (multiple), text (numeric, short text), or
- * the word id in each blank (word bag).
+ * the word id in each blank (word bag), the response id of each premise id
+ * (matching), or every item id in the student's order (ordering).
  */
-export type Answer = string | string[]
+export type Answer = string | string[] | Record<string, string>
 
 export const myQuizzesQuery = (classId: string) =>
   queryOptions({
@@ -144,9 +150,22 @@ export async function startAttempt(qc: QueryClient, classId: string, quizId: str
   return attempt
 }
 
+/** The saved order of an ordering when it is a permutation of the items (every id once); otherwise null. */
+export function validOrder(items: { id: string }[], value: string[] | undefined): string[] | null {
+  if (!value || value.length !== items.length) return null
+  const ids = new Set(items.map((i) => i.id))
+  return value.every((v) => ids.has(v)) && new Set(value).size === value.length ? value : null
+}
+
 /** Whether a question is answered: a word bag only once every blank is filled. */
-export function answered(a: Answer | undefined, q: Pick<AttemptQuestion, 'kind' | 'blanks'>): boolean {
-  if (a === undefined) return false
+export function answered(a: Answer | undefined, q: Pick<AttemptQuestion, 'kind' | 'blanks' | 'premises' | 'items'>): boolean {
+  if (a === undefined || a === null) return false
+  if (q.kind === 'matching') {
+    if (typeof a !== 'object' || Array.isArray(a)) return false
+    return (q.premises ?? []).length > 0 && (q.premises ?? []).every((p) => Boolean(a[p.id]))
+  }
+  if (q.kind === 'ordering') return Array.isArray(a) && validOrder(q.items ?? [], a) !== null
+  if (typeof a === 'object' && !Array.isArray(a)) return false
   if (q.kind === 'word_bag') return Array.isArray(a) && a.length >= (q.blanks ?? 0) && a.slice(0, q.blanks ?? 0).every((v) => v !== '')
   if (Array.isArray(a)) return a.length > 0
   return a.trim() !== ''
@@ -197,6 +216,10 @@ export interface ReviewKey {
   accepted?: string[]
   /** word bag: the right word's id per blank. */
   blanks?: string[]
+  /** matching: the right response's id per premise id. */
+  pairs?: Record<string, string>
+  /** ordering: the item ids in the right order. */
+  order?: string[]
 }
 
 /** One question of an attempt as its student reviews it (M5-T06). */

@@ -171,7 +171,7 @@ test('an archived class without a rubric says none', async () => {
 
 const COURSE = { id: 'c1', title: 'Algo', description: '', language: 'fr', created_at: '', updated_at: '', syllabus_md: '' }
 const ESSAY: Question = {
-  id: 'q1', kind: 'essay', prompt_md: 'Comparez les tris.', choices: [], partial_credit: false, value: null, number: null, tolerance: 0, accepted: [], distractors: [],
+  id: 'q1', kind: 'essay', prompt_md: 'Comparez les tris.', choices: [], partial_credit: false, value: null, number: null, tolerance: 0, accepted: [], distractors: [], pairs: [], items: [],
   max_words: 0, language: '', guidance: '', points: 2, tags: [], created_at: '', updated_at: '', retired_at: null, rubric: null, graded: false,
 }
 

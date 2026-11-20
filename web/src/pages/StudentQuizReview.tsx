@@ -151,19 +151,24 @@ function QuestionCard({ id, q, keyed }: { id: string; q: ReviewQuestion; keyed: 
 }
 
 /** A mark beside a choice or an answer: a word and an icon, never a colour alone. */
-function Mark({ testId, kind }: { testId: string; kind: 'chosen' | 'right' }) {
+function Mark({ testId, kind }: { testId: string; kind: 'chosen' | 'right' | 'correct' | 'wrong' | 'inPlace' | 'outOfPlace' }) {
   const { t } = useI18n()
+  const good = kind === 'right' || kind === 'correct' || kind === 'inPlace'
+  const bad = kind === 'wrong' || kind === 'outOfPlace'
+  const label = { chosen: 'myReview.chosen', right: 'myReview.right', correct: 'review.correct', wrong: 'review.wrong', inPlace: 'review.inPlace', outOfPlace: 'review.outOfPlace' } as const
   return (
     <span
       data-testid={testId}
       className={
-        kind === 'right'
+        good
           ? 'inline-flex items-center gap-1 rounded-full bg-success-subtle px-2 py-0.5 text-xs font-medium text-success-fg'
-          : 'inline-flex items-center gap-1 rounded-full bg-brand-subtle px-2 py-0.5 text-xs font-medium text-accent'
+          : bad
+            ? 'inline-flex items-center gap-1 rounded-full bg-warning-subtle px-2 py-0.5 text-xs font-medium text-warning-fg'
+            : 'inline-flex items-center gap-1 rounded-full bg-brand-subtle px-2 py-0.5 text-xs font-medium text-accent'
       }
     >
-      <Icon testId={`${testId}-icon`} name={kind === 'right' ? 'check' : 'me'} className="size-3.5 shrink-0" />
-      {t(kind === 'right' ? 'myReview.right' : 'myReview.chosen')}
+      <Icon testId={`${testId}-icon`} name={good ? 'check' : bad ? 'close' : 'me'} className="size-3.5 shrink-0" />
+      {t(label[kind])}
     </span>
   )
 }
@@ -174,7 +179,7 @@ function Answer({ id, q, keyed }: { id: string; q: ReviewQuestion; keyed: boolea
   const fmt = useFormat()
   const a = q.answer
   const key = keyed ? q.key : undefined
-  const empty = a === null || (typeof a === 'string' && a.trim() === '') || (Array.isArray(a) && a.every((x) => x === ''))
+  const empty = a === null || (typeof a === 'string' && a.trim() === '') || (Array.isArray(a) && a.every((x) => x === '')) || (a !== null && typeof a === 'object' && !Array.isArray(a) && Object.keys(a).length === 0)
   const none = (
     <p data-testid={`${id}-none`} className="text-sm text-fg-muted">
       {t('review.noAnswer')}
@@ -274,6 +279,68 @@ function Answer({ id, q, keyed }: { id: string; q: ReviewQuestion; keyed: boolea
             )
           })}
         </ol>
+      )
+    }
+    case 'matching': {
+      const responses = new Map((q.responses ?? []).map((r) => [r.id, r.text]))
+      const given = a && typeof a === 'object' && !Array.isArray(a) ? a : {}
+      return (
+        <ol data-testid={`${id}-matches`} className="flex flex-col gap-2 text-sm">
+          {(q.premises ?? []).map((p, i) => {
+            const mine = given[p.id]
+            const right = key?.pairs?.[p.id]
+            return (
+              <li key={p.id} data-testid={`${id}-match-${i}`} className="flex flex-col gap-1 rounded-lg border border-border px-3 py-2">
+                <span data-testid={`${id}-match-${i}-premise`} dir="auto" className="font-medium">
+                  {p.text}
+                </span>
+                <span data-testid={`${id}-match-${i}-given`} dir="auto" className="flex flex-wrap items-center gap-2">
+                  {t('review.given', { answer: (mine && responses.get(mine)) || '—' })}
+                  {right !== undefined && <Mark testId={`${id}-match-${i}-mark`} kind={mine === right ? 'correct' : 'wrong'} />}
+                </span>
+                {right !== undefined && mine !== right && (
+                  <span data-testid={`${id}-match-${i}-key`} className="flex flex-wrap items-center gap-2">
+                    <Mark testId={`${id}-match-${i}-key-mark`} kind="right" />
+                    <bdi data-testid={`${id}-match-${i}-key-text`} dir="auto">
+                      {responses.get(right) ?? ''}
+                    </bdi>
+                  </span>
+                )}
+              </li>
+            )
+          })}
+        </ol>
+      )
+    }
+    case 'ordering': {
+      const items = new Map((q.items ?? []).map((x) => [x.id, x.text]))
+      const given = Array.isArray(a) ? a : []
+      const right = key?.order
+      const list = (testId: string, title: string, ids: string[], mark: boolean) => (
+        <div data-testid={testId} className="flex flex-col gap-1.5">
+          <h4 data-testid={`${testId}-title`} className="text-sm font-medium">
+            {title}
+          </h4>
+          <ol data-testid={`${testId}-list`} className="flex flex-col gap-1.5 text-sm">
+            {ids.map((x, i) => (
+              <li key={`${x}-${i}`} data-testid={`${testId}-${i}`} className="flex flex-wrap items-center gap-2 rounded-lg border border-border px-3 py-2">
+                <span data-testid={`${testId}-${i}-rank`} className="tabular-nums text-fg-muted">
+                  {i + 1}.
+                </span>
+                <span data-testid={`${testId}-${i}-text`} dir="auto" className="min-w-0 flex-1 break-words">
+                  {items.get(x) ?? ''}
+                </span>
+                {mark && right && <Mark testId={`${testId}-${i}-mark`} kind={right[i] === x ? 'inPlace' : 'outOfPlace'} />}
+              </li>
+            ))}
+          </ol>
+        </div>
+      )
+      return (
+        <div data-testid={`${id}-order`} className="flex flex-col gap-3">
+          {given.length === 0 ? none : list(`${id}-order-given`, t('myReview.orderGiven'), given, true)}
+          {right && list(`${id}-order-key`, t('myReview.orderRight'), right, false)}
+        </div>
       )
     }
     case 'essay':

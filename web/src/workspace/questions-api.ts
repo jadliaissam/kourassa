@@ -5,8 +5,8 @@ import { api } from '../api/client'
 import type { MessageKey } from '../i18n/messages'
 import type { AttachedRubric } from './rubrics-api'
 
-export type QuestionKind = 'single' | 'multiple' | 'true_false' | 'numeric' | 'short_text' | 'word_bag' | 'essay' | 'code'
-export const QUESTION_KINDS: QuestionKind[] = ['single', 'multiple', 'true_false', 'numeric', 'short_text', 'word_bag', 'essay', 'code']
+export type QuestionKind = 'single' | 'multiple' | 'true_false' | 'numeric' | 'short_text' | 'word_bag' | 'matching' | 'ordering' | 'essay' | 'code'
+export const QUESTION_KINDS: QuestionKind[] = ['single', 'multiple', 'true_false', 'numeric', 'short_text', 'word_bag', 'matching', 'ordering', 'essay', 'code']
 
 /** Essay and code (M5-T01a): answered in the editor, graded by the professor (code never run). */
 export const isManualKind = (k: QuestionKind) => k === 'essay' || k === 'code'
@@ -35,8 +35,12 @@ export interface Question {
   prompt_md: string
   /** single and multiple. */
   choices: QuestionChoice[]
-  /** multiple only. */
+  /** multiple, matching, ordering. */
   partial_credit: boolean
+  /** matching (M10-T02a): the pairs in the premises' order, each with its stable id (the premise's). */
+  pairs: { id: string; premise: string; response: string }[]
+  /** ordering: the items in the right order. */
+  items: { id: string; text: string }[]
   /** true_false: the right answer. */
   value: boolean | null
   /** numeric (M3-T02): an answer within tolerance of number is right (0: exactly). */
@@ -90,6 +94,9 @@ export interface QuestionInput {
   /** A kept choice names its id; a new one has none. */
   choices?: { id?: string; text: string; correct: boolean }[]
   partial_credit?: boolean
+  /** A kept premise or item names its id; a new one has none. */
+  pairs?: { id?: string; premise: string; response: string }[]
+  items?: { id?: string; text: string }[]
   value?: boolean
   number?: number
   tolerance?: number
@@ -115,6 +122,13 @@ export const ANSWER_TEXT_MAX = 200
 export const NUMBER_MAX = 1e12
 export const BLANKS_MAX = 20
 export const DISTRACTORS_MAX = 20
+/** Matching and ordering (M10-T02a). */
+export const PAIRS_MIN = 2
+export const PAIRS_MAX = 10
+export const MATCH_DISTRACTORS_MAX = 5
+export const ITEMS_MIN = 3
+export const ITEMS_MAX = 10
+export const PART_MAX = 300
 export const WORD_MAX = 60
 export const MAX_WORDS = 1500
 export const GUIDANCE_MAX = 5000
@@ -213,6 +227,10 @@ export const QUESTION_ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_tolerance: 'questions.error.tolerance',
   invalid_blanks: 'questions.error.blanks',
   invalid_distractors: 'questions.error.distractors',
+  invalid_pairs: 'questions.error.pairs',
+  duplicate_pairs: 'questions.error.duplicatePairs',
+  invalid_items: 'questions.error.items',
+  duplicate_items: 'questions.error.duplicateItems',
   invalid_points: 'questions.error.points',
   invalid_max_words: 'questions.error.maxWords',
   invalid_language: 'questions.error.language',
@@ -307,4 +325,59 @@ export function wordBagOf(authored: string, distractors: string[]): WordBagDraft
     a.text < b.text ? -1 : a.text > b.text ? 1 : a.id < b.id ? -1 : 1,
   )
   return { prompt, words, key, problem }
+}
+
+/** A matching pair as the form holds it: a kept pair names the id the server gave its premise. */
+export interface PairDraft {
+  key: string
+  id?: string
+  premise: string
+  response: string
+}
+
+/** An ordering item as the form holds it, in the right order. */
+export interface ItemDraft {
+  key: string
+  id?: string
+  text: string
+}
+
+/** A premise, response or item as the server reads it: spaces trimmed and collapsed. */
+export const partText = (s: string) => s.trim().replace(/\s+/g, ' ')
+
+/** 1 to 300 characters on one line, without control or bidi-override characters (backend: questions/matching.go). */
+const partOk = (s: string) => s.length > 0 && [...s].length <= PART_MAX && !/[\p{Cc}‪-‮⁦-⁩]/u.test(s)
+
+/** The extra responses written one per line, as the server would keep them (empty lines out). */
+export const extrasOf = (text: string) => text.split(/\r?\n/).map(partText).filter(Boolean)
+
+/** What the server would refuse in a matching question (backend: questions.BuildMatching), if anything. */
+export function matchingProblem(pairs: { premise: string; response: string }[], extrasText: string): 'pairs' | 'duplicatePairs' | 'matchExtras' | null {
+  if (pairs.length < PAIRS_MIN || pairs.length > PAIRS_MAX) return 'pairs'
+  const premises = pairs.map((p) => partText(p.premise))
+  const responses = pairs.map((p) => partText(p.response))
+  if (![...premises, ...responses].every(partOk)) return 'pairs'
+  if (new Set(premises).size !== premises.length || new Set(responses).size !== responses.length) return 'duplicatePairs'
+  const unique = [...new Set(extrasOf(extrasText))]
+  if (unique.length > MATCH_DISTRACTORS_MAX || !unique.every(partOk) || unique.some((x) => responses.includes(x))) return 'matchExtras'
+  return null
+}
+
+/** What the server would refuse in an ordering question (backend: questions.BuildOrdering), if anything. */
+export function itemsProblem(items: { text: string }[]): 'items' | 'duplicateItems' | null {
+  if (items.length < ITEMS_MIN || items.length > ITEMS_MAX) return 'items'
+  const texts = items.map((i) => partText(i.text))
+  if (!texts.every(partOk)) return 'items'
+  return new Set(texts).size !== texts.length ? 'duplicateItems' : null
+}
+
+/** Ordering's partial credit: the neighbouring pairs of the right order that stand next to each other, in that order, in the answer. */
+export function orderingPairs(order: string[], right: string[]): { right: number; total: number } {
+  const total = Math.max(0, right.length - 1)
+  let n = 0
+  for (let i = 0; i < total; i++) {
+    const at = order.indexOf(right[i]!)
+    if (at !== -1 && order[at + 1] === right[i + 1]) n++
+  }
+  return { right: n, total }
 }
