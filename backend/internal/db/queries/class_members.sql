@@ -102,8 +102,8 @@ JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
 WHERE m.id = @id AND m.org_id = @org_id AND m.class_id = @class_id;
 
 -- name: MemberDeletionPreview :one
--- scope-exempt: a definer reading one member of p_class in p_org, counts only; the caller has checked the class is the actor's
-SELECT app_member_deletion_preview(@org_id::uuid, @class_id::uuid, @member_id::uuid)::jsonb AS preview;
+-- scope-exempt: a definer that checks the class is p_actor's in p_org and the member is the class's before reading counts
+SELECT app_member_deletion_preview(@org_id::uuid, @class_id::uuid, @member_id::uuid, @actor_id::uuid)::jsonb AS preview;
 
 -- name: DeleteClassMember :one
 -- scope-exempt: a definer that checks the class is p_actor's in p_org and the member is the class's before writing

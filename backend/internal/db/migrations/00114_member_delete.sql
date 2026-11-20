@@ -19,7 +19,7 @@
 --   app_member_delete_counts(org, class, member, account) -> jsonb
 --     invoker helpers, no grant (they run inside the definers only), so the
 --     preview's numbers are the delete's.
---   app_member_deletion_preview(org, class, member) -> jsonb  (definer)
+--   app_member_deletion_preview(org, class, member, actor) -> jsonb  (definer)
 --   app_delete_class_member(org, class, member, actor) -> jsonb (definer)
 --
 -- Additive: functions and owner-role policies only, no table change. The
@@ -112,15 +112,21 @@ $$;
 -- +goose StatementEnd
 REVOKE ALL ON FUNCTION app_member_delete_counts(uuid, uuid, uuid, uuid) FROM PUBLIC;
 
--- The preview: reads only, no lock. {error: not_found} for a member not in
--- the class and org, otherwise {counts}.
+-- The preview: reads only, no lock. {error: not_found} for a class that is
+-- not p_actor's or a member not in the class and org, otherwise {counts}.
+-- Like the delete, it checks the owner itself: it bypasses RLS, so no
+-- caller can read another professor's member through it.
 -- +goose StatementBegin
-CREATE FUNCTION app_member_deletion_preview(p_org uuid, p_class uuid, p_member uuid)
+CREATE FUNCTION app_member_deletion_preview(p_org uuid, p_class uuid, p_member uuid, p_actor uuid)
 RETURNS jsonb
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, public, pg_temp AS $$
 DECLARE
   v_account uuid;
 BEGIN
+  PERFORM 1 FROM classes c WHERE c.id = p_class AND c.org_id = p_org AND c.owner_id = p_actor;
+  IF NOT FOUND THEN
+    RETURN jsonb_build_object('error', 'not_found');
+  END IF;
   SELECT m.account_id INTO v_account FROM class_members m
   WHERE m.id = p_member AND m.org_id = p_org AND m.class_id = p_class;
   IF NOT FOUND THEN
@@ -130,8 +136,8 @@ BEGIN
 END
 $$;
 -- +goose StatementEnd
-REVOKE ALL ON FUNCTION app_member_deletion_preview(uuid, uuid, uuid) FROM PUBLIC;
-GRANT EXECUTE ON FUNCTION app_member_deletion_preview(uuid, uuid, uuid) TO kourassa_app;
+REVOKE ALL ON FUNCTION app_member_deletion_preview(uuid, uuid, uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION app_member_deletion_preview(uuid, uuid, uuid, uuid) TO kourassa_app;
 
 -- The delete (decision 7). The caller has locked the class (its own,
 -- writable) and checked the confirmation and the re-authentication.
@@ -345,6 +351,6 @@ DROP POLICY member_delete ON attendance_records;
 DROP POLICY member_delete ON absence_justifications;
 DROP POLICY member_delete ON class_members;
 DROP FUNCTION app_delete_class_member(uuid, uuid, uuid, uuid);
-DROP FUNCTION app_member_deletion_preview(uuid, uuid, uuid);
+DROP FUNCTION app_member_deletion_preview(uuid, uuid, uuid, uuid);
 DROP FUNCTION app_member_delete_counts(uuid, uuid, uuid, uuid);
 DROP FUNCTION app_member_delete_files(uuid, uuid, uuid, uuid);

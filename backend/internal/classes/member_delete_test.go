@@ -395,6 +395,28 @@ func TestMemberDeleteRefusals(t *testing.T) {
 	}
 }
 
+// TestMemberDeleteArchivedOrg: an archived organisation makes its classes
+// read-only too (the org branch of ReadOnlyReason): the delete answers 409
+// class_read_only, writes nothing and does not spend the re-authentication.
+func TestMemberDeleteArchivedOrg(t *testing.T) {
+	f := newFixture(t)
+	d := newDeleteFixture(t, f)
+	w := f.world
+	d.reauth(t)
+	d.exec(t, `UPDATE orgs SET archived_at = now() WHERE id = $1`, w.A.Org.ID)
+	before := f.dump(t)
+	rec := f.do("POST", d.path(d.member)+"/delete", confirmBody("Élodie Martin"), w.ProfA)
+	if rec.Code != http.StatusConflict || errCode(rec) != "class_read_only" {
+		t.Fatalf("%d %s, want 409 class_read_only", rec.Code, rec.Body)
+	}
+	if ch := changed(before, f.dump(t)); len(ch) > 0 {
+		t.Errorf("a refusal wrote to %v", ch)
+	}
+	if !d.reauthenticated(t) {
+		t.Error("a refusal spent the re-authentication")
+	}
+}
+
 // TestMemberDeleteAnyStatus (decision 4): a pending, a removed and a
 // rejected membership are deleted, and so is the membership of an account
 // pending deletion.

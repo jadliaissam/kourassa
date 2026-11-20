@@ -128,7 +128,7 @@ func (s *Service) deletionPreview(w http.ResponseWriter, r *http.Request, a auth
 	if err != nil {
 		return notFoundIfNoRows(err)
 	}
-	raw, err := q.MemberDeletionPreview(ctx, dbq.MemberDeletionPreviewParams{OrgID: c.OrgID, ClassID: c.ID, MemberID: m.ID})
+	raw, err := q.MemberDeletionPreview(ctx, dbq.MemberDeletionPreviewParams{OrgID: c.OrgID, ClassID: c.ID, MemberID: m.ID, ActorID: a.AccountID})
 	if err != nil {
 		return err
 	}

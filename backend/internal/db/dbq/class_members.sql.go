@@ -421,18 +421,24 @@ func (q *Queries) ListClassMembers(ctx context.Context, arg ListClassMembersPara
 }
 
 const memberDeletionPreview = `-- name: MemberDeletionPreview :one
-SELECT app_member_deletion_preview($1::uuid, $2::uuid, $3::uuid)::jsonb AS preview
+SELECT app_member_deletion_preview($1::uuid, $2::uuid, $3::uuid, $4::uuid)::jsonb AS preview
 `
 
 type MemberDeletionPreviewParams struct {
 	OrgID    uuid.UUID
 	ClassID  uuid.UUID
 	MemberID uuid.UUID
+	ActorID  uuid.UUID
 }
 
-// scope-exempt: a definer reading one member of p_class in p_org, counts only; the caller has checked the class is the actor's
+// scope-exempt: a definer that checks the class is p_actor's in p_org and the member is the class's before reading counts
 func (q *Queries) MemberDeletionPreview(ctx context.Context, arg MemberDeletionPreviewParams) ([]byte, error) {
-	row := q.db.QueryRow(ctx, memberDeletionPreview, arg.OrgID, arg.ClassID, arg.MemberID)
+	row := q.db.QueryRow(ctx, memberDeletionPreview,
+		arg.OrgID,
+		arg.ClassID,
+		arg.MemberID,
+		arg.ActorID,
+	)
 	var preview []byte
 	err := row.Scan(&preview)
 	return preview, err
