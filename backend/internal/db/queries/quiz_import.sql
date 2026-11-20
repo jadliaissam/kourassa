@@ -73,27 +73,93 @@ SELECT (@dst::uuid[])[m.k], @org_id, @class_id, 'quiz', a.title, a.time_limit_s,
 FROM unnest(@src::uuid[]) WITH ORDINALITY AS m (src, k)
 JOIN assessments a ON a.id = m.src AND a.class_id = @source_class_id AND a.org_id = @org_id AND a.kind = 'quiz';
 
--- The items of the new quizzes: each source item whose question has a
--- target (src_questions[k] -> dst_questions[k]) goes to its quiz's copy
--- (src_quizzes[k] -> dst_quizzes[k]) with its points, in its order, the
--- positions closed up. The target question is of the class's course and
--- active (a retired question joins no other quiz).
+-- The layout of the new quizzes, items and draws in one sequence: each
+-- source item whose question has a target (src_questions[k] ->
+-- dst_questions[k]) and each draw (all of them, even one left short), in
+-- their source positions, renumbered from 0 per quiz (the positions closed
+-- up). The target question is of the class's course and active (a retired
+-- question joins no other quiz). ImportQuizItems and ImportQuizPools both
+-- number this same sequence.
 -- name: ImportQuizItems :execrows
 INSERT INTO assessment_items (assessment_id, org_id, class_id, question_id, points, position)
-SELECT (@dst_quizzes::uuid[])[qm.k], @org_id, @class_id, t.id, i.points,
-       (row_number() OVER (PARTITION BY qm.k ORDER BY i.position, i.question_id) - 1)::integer
-FROM assessment_items i
-JOIN unnest(@src_quizzes::uuid[]) WITH ORDINALITY AS qm (src, k) ON qm.src = i.assessment_id
-JOIN unnest(@src_questions::uuid[]) WITH ORDINALITY AS mm (src, k) ON mm.src = i.question_id
-JOIN questions t ON t.id = (@dst_questions::uuid[])[mm.k] AND t.course_id = @course_id AND t.owner_id = @owner_id AND t.retired_at IS NULL
-WHERE i.assessment_id = ANY(@src_quizzes::uuid[]) AND i.org_id = @org_id;
+SELECT (@dst_quizzes::uuid[])[s.qk], @org_id, @class_id, s.target_id, s.points, s.pos
+FROM (
+  SELECT x.qk, x.target_id, x.points, (row_number() OVER (PARTITION BY x.qk ORDER BY x.position, x.kind, x.slot_id) - 1)::integer AS pos, x.kind
+  FROM (
+    SELECT qm.k AS qk, t.id AS target_id, i.points, i.position, 0 AS kind, i.question_id AS slot_id
+    FROM assessment_items i
+    JOIN unnest(@src_quizzes::uuid[]) WITH ORDINALITY AS qm (src, k) ON qm.src = i.assessment_id
+    JOIN unnest(@src_questions::uuid[]) WITH ORDINALITY AS mm (src, k) ON mm.src = i.question_id
+    JOIN questions t ON t.id = (@dst_questions::uuid[])[mm.k] AND t.course_id = @course_id AND t.owner_id = @owner_id AND t.retired_at IS NULL
+    WHERE i.assessment_id = ANY(@src_quizzes::uuid[]) AND i.org_id = @org_id
+    UNION ALL
+    SELECT qm.k, NULL::uuid, NULL::numeric, p.position, 1, p.id
+    FROM assessment_pools p
+    JOIN unnest(@src_quizzes::uuid[]) WITH ORDINALITY AS qm (src, k) ON qm.src = p.assessment_id
+    WHERE p.org_id = @org_id
+  ) x
+) s
+WHERE s.kind = 0;
 
--- The new quizzes' max_points: the sum of their items' points.
+-- The draws of the source quizzes, in their order (20 per quiz at most).
+-- name: ImportSourcePools :many
+SELECT p.id, p.assessment_id, p.pick_count
+FROM assessment_pools p
+WHERE p.assessment_id = ANY(@quiz_ids::uuid[]) AND p.org_id = @org_id
+ORDER BY p.assessment_id, p.position, p.id;
+
+-- Their candidates, with whether the question is retired and the question
+-- it was copied from.
+-- name: ImportSourcePoolQuestions :many
+SELECT c.pool_id, c.question_id, (q.retired_at IS NOT NULL)::boolean AS retired, q.copied_from
+FROM assessment_pool_questions c
+JOIN assessment_pools p ON p.id = c.pool_id AND p.org_id = c.org_id
+JOIN questions q ON q.id = c.question_id AND q.owner_id = @owner_id
+WHERE p.assessment_id = ANY(@quiz_ids::uuid[]) AND p.org_id = @org_id
+ORDER BY c.pool_id, c.position, c.question_id;
+
+-- The draws of the new quizzes (src_pools[k] -> dst_pools[k], in
+-- the quiz mapping src_quizzes[k] -> dst_quizzes[k]) with their title, pick count
+-- and points, at their place in the layout ImportQuizItems numbers.
+-- name: ImportQuizPools :execrows
+INSERT INTO assessment_pools (id, assessment_id, org_id, class_id, title, pick_count, points, position)
+SELECT (@dst_pools::uuid[])[s.pk], (@dst_quizzes::uuid[])[s.qk], @org_id, @class_id, s.title, s.pick_count, s.points, s.pos
+FROM (
+  SELECT x.pk, x.qk, x.title, x.pick_count, x.points, x.kind,
+         (row_number() OVER (PARTITION BY x.qk ORDER BY x.position, x.kind, x.slot_id) - 1)::integer AS pos
+  FROM (
+    SELECT pm.k AS pk, qm.k AS qk, p.title, p.pick_count, p.points, p.position, 1 AS kind, p.id AS slot_id
+    FROM assessment_pools p
+    JOIN unnest(@src_pools::uuid[]) WITH ORDINALITY AS pm (src, k) ON pm.src = p.id
+    JOIN unnest(@src_quizzes::uuid[]) WITH ORDINALITY AS qm (src, k) ON qm.src = p.assessment_id
+    WHERE p.org_id = @org_id
+    UNION ALL
+    SELECT NULL::bigint, qm.k, NULL, NULL::integer, NULL::numeric, i.position, 0, i.question_id
+    FROM assessment_items i
+    JOIN unnest(@src_quizzes::uuid[]) WITH ORDINALITY AS qm (src, k) ON qm.src = i.assessment_id
+    JOIN unnest(@src_questions::uuid[]) WITH ORDINALITY AS mm (src, k) ON mm.src = i.question_id
+    JOIN questions t ON t.id = (@dst_questions::uuid[])[mm.k] AND t.course_id = @course_id AND t.owner_id = @owner_id AND t.retired_at IS NULL
+    WHERE i.org_id = @org_id
+  ) x
+) s
+WHERE s.kind = 1;
+
+-- The candidates of the new draws: each source candidate whose question has
+-- a target goes to its draw's copy (src_pools[k] -> dst_pools[k]), in its
+-- order. The target is of the class's course and active.
+-- name: ImportQuizPoolQuestions :execrows
+INSERT INTO assessment_pool_questions (pool_id, org_id, question_id, position)
+SELECT (@dst_pools::uuid[])[pm.k], @org_id, t.id,
+       (row_number() OVER (PARTITION BY pm.k ORDER BY c.position, c.question_id) - 1)::integer
+FROM assessment_pool_questions c
+JOIN unnest(@src_pools::uuid[]) WITH ORDINALITY AS pm (src, k) ON pm.src = c.pool_id
+JOIN unnest(@src_questions::uuid[]) WITH ORDINALITY AS mm (src, k) ON mm.src = c.question_id
+JOIN questions t ON t.id = (@dst_questions::uuid[])[mm.k] AND t.course_id = @course_id AND t.owner_id = @owner_id AND t.retired_at IS NULL
+WHERE c.org_id = @org_id;
+
+-- The new quizzes' max_points: their items' points plus what their draws
+-- hold (pick count times points).
 -- name: SetImportedMaxPoints :exec
 UPDATE assessments a SET max_points = coalesce((SELECT sum(i.points) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id), 0)
+    + coalesce((SELECT sum(p.pick_count * p.points) FROM assessment_pools p WHERE p.assessment_id = a.id AND p.org_id = a.org_id), 0)
 WHERE a.id = ANY(@ids::uuid[]) AND a.class_id = @class_id AND a.org_id = @org_id;
-
--- Whether any of those quizzes has a draw (M10-T01a: the import refuses them
--- until M10-T01b copies draws).
--- name: ImportSourceHasPools :one
-SELECT EXISTS (SELECT 1 FROM assessment_pools p WHERE p.assessment_id = ANY(@quiz_ids::uuid[]) AND p.org_id = @org_id);

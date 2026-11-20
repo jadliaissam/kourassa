@@ -82,6 +82,18 @@ WHERE p.assessment_id = @assessment_id AND p.org_id = @org_id;
 DELETE FROM assessment_items WHERE assessment_id = @assessment_id AND org_id = @org_id AND question_id = @question_id
 RETURNING position;
 
+-- The draw that has the question as a candidate in this quiz, with how many
+-- candidates it holds and what it draws (M10-T01b): no row when it is not one.
+-- name: QuizCandidateDraw :one
+SELECT p.id, p.pick_count, (SELECT count(*) FROM assessment_pool_questions x WHERE x.pool_id = p.id AND x.org_id = p.org_id)::integer AS candidates
+FROM assessment_pool_questions c
+JOIN assessment_pools p ON p.id = c.pool_id AND p.org_id = c.org_id
+WHERE p.assessment_id = @assessment_id AND p.org_id = @org_id AND c.question_id = @question_id;
+
+-- Takes a candidate out of a draw (the draw's other candidates keep their order).
+-- name: RemoveQuizCandidate :execrows
+DELETE FROM assessment_pool_questions WHERE pool_id = @pool_id AND org_id = @org_id AND question_id = @question_id;
+
 -- name: CloseQuizItemGap :exec
 UPDATE assessment_items SET position = position - 1
 WHERE assessment_id = @assessment_id AND org_id = @org_id AND position > @position;

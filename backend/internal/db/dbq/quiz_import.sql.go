@@ -140,13 +140,24 @@ func (q *Queries) ImportQuestionMatches(ctx context.Context, arg ImportQuestionM
 
 const importQuizItems = `-- name: ImportQuizItems :execrows
 INSERT INTO assessment_items (assessment_id, org_id, class_id, question_id, points, position)
-SELECT ($1::uuid[])[qm.k], $2, $3, t.id, i.points,
-       (row_number() OVER (PARTITION BY qm.k ORDER BY i.position, i.question_id) - 1)::integer
-FROM assessment_items i
-JOIN unnest($4::uuid[]) WITH ORDINALITY AS qm (src, k) ON qm.src = i.assessment_id
-JOIN unnest($5::uuid[]) WITH ORDINALITY AS mm (src, k) ON mm.src = i.question_id
-JOIN questions t ON t.id = ($6::uuid[])[mm.k] AND t.course_id = $7 AND t.owner_id = $8 AND t.retired_at IS NULL
-WHERE i.assessment_id = ANY($4::uuid[]) AND i.org_id = $2
+SELECT ($1::uuid[])[s.qk], $2, $3, s.target_id, s.points, s.pos
+FROM (
+  SELECT x.qk, x.target_id, x.points, (row_number() OVER (PARTITION BY x.qk ORDER BY x.position, x.kind, x.slot_id) - 1)::integer AS pos, x.kind
+  FROM (
+    SELECT qm.k AS qk, t.id AS target_id, i.points, i.position, 0 AS kind, i.question_id AS slot_id
+    FROM assessment_items i
+    JOIN unnest($4::uuid[]) WITH ORDINALITY AS qm (src, k) ON qm.src = i.assessment_id
+    JOIN unnest($5::uuid[]) WITH ORDINALITY AS mm (src, k) ON mm.src = i.question_id
+    JOIN questions t ON t.id = ($6::uuid[])[mm.k] AND t.course_id = $7 AND t.owner_id = $8 AND t.retired_at IS NULL
+    WHERE i.assessment_id = ANY($4::uuid[]) AND i.org_id = $2
+    UNION ALL
+    SELECT qm.k, NULL::uuid, NULL::numeric, p.position, 1, p.id
+    FROM assessment_pools p
+    JOIN unnest($4::uuid[]) WITH ORDINALITY AS qm (src, k) ON qm.src = p.assessment_id
+    WHERE p.org_id = $2
+  ) x
+) s
+WHERE s.kind = 0
 `
 
 type ImportQuizItemsParams struct {
@@ -160,16 +171,117 @@ type ImportQuizItemsParams struct {
 	OwnerID      uuid.UUID
 }
 
-// The items of the new quizzes: each source item whose question has a
-// target (src_questions[k] -> dst_questions[k]) goes to its quiz's copy
-// (src_quizzes[k] -> dst_quizzes[k]) with its points, in its order, the
-// positions closed up. The target question is of the class's course and
-// active (a retired question joins no other quiz).
+// The layout of the new quizzes, items and draws in one sequence: each
+// source item whose question has a target (src_questions[k] ->
+// dst_questions[k]) and each draw (all of them, even one left short), in
+// their source positions, renumbered from 0 per quiz (the positions closed
+// up). The target question is of the class's course and active (a retired
+// question joins no other quiz). ImportQuizItems and ImportQuizPools both
+// number this same sequence.
 func (q *Queries) ImportQuizItems(ctx context.Context, arg ImportQuizItemsParams) (int64, error) {
 	result, err := q.db.Exec(ctx, importQuizItems,
 		arg.DstQuizzes,
 		arg.OrgID,
 		arg.ClassID,
+		arg.SrcQuizzes,
+		arg.SrcQuestions,
+		arg.DstQuestions,
+		arg.CourseID,
+		arg.OwnerID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const importQuizPoolQuestions = `-- name: ImportQuizPoolQuestions :execrows
+INSERT INTO assessment_pool_questions (pool_id, org_id, question_id, position)
+SELECT ($1::uuid[])[pm.k], $2, t.id,
+       (row_number() OVER (PARTITION BY pm.k ORDER BY c.position, c.question_id) - 1)::integer
+FROM assessment_pool_questions c
+JOIN unnest($3::uuid[]) WITH ORDINALITY AS pm (src, k) ON pm.src = c.pool_id
+JOIN unnest($4::uuid[]) WITH ORDINALITY AS mm (src, k) ON mm.src = c.question_id
+JOIN questions t ON t.id = ($5::uuid[])[mm.k] AND t.course_id = $6 AND t.owner_id = $7 AND t.retired_at IS NULL
+WHERE c.org_id = $2
+`
+
+type ImportQuizPoolQuestionsParams struct {
+	DstPools     []uuid.UUID
+	OrgID        uuid.UUID
+	SrcPools     []uuid.UUID
+	SrcQuestions []uuid.UUID
+	DstQuestions []uuid.UUID
+	CourseID     uuid.UUID
+	OwnerID      uuid.UUID
+}
+
+// The candidates of the new draws: each source candidate whose question has
+// a target goes to its draw's copy (src_pools[k] -> dst_pools[k]), in its
+// order. The target is of the class's course and active.
+func (q *Queries) ImportQuizPoolQuestions(ctx context.Context, arg ImportQuizPoolQuestionsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, importQuizPoolQuestions,
+		arg.DstPools,
+		arg.OrgID,
+		arg.SrcPools,
+		arg.SrcQuestions,
+		arg.DstQuestions,
+		arg.CourseID,
+		arg.OwnerID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const importQuizPools = `-- name: ImportQuizPools :execrows
+INSERT INTO assessment_pools (id, assessment_id, org_id, class_id, title, pick_count, points, position)
+SELECT ($1::uuid[])[s.pk], ($2::uuid[])[s.qk], $3, $4, s.title, s.pick_count, s.points, s.pos
+FROM (
+  SELECT x.pk, x.qk, x.title, x.pick_count, x.points, x.kind,
+         (row_number() OVER (PARTITION BY x.qk ORDER BY x.position, x.kind, x.slot_id) - 1)::integer AS pos
+  FROM (
+    SELECT pm.k AS pk, qm.k AS qk, p.title, p.pick_count, p.points, p.position, 1 AS kind, p.id AS slot_id
+    FROM assessment_pools p
+    JOIN unnest($5::uuid[]) WITH ORDINALITY AS pm (src, k) ON pm.src = p.id
+    JOIN unnest($6::uuid[]) WITH ORDINALITY AS qm (src, k) ON qm.src = p.assessment_id
+    WHERE p.org_id = $3
+    UNION ALL
+    SELECT NULL::bigint, qm.k, NULL, NULL::integer, NULL::numeric, i.position, 0, i.question_id
+    FROM assessment_items i
+    JOIN unnest($6::uuid[]) WITH ORDINALITY AS qm (src, k) ON qm.src = i.assessment_id
+    JOIN unnest($7::uuid[]) WITH ORDINALITY AS mm (src, k) ON mm.src = i.question_id
+    JOIN questions t ON t.id = ($8::uuid[])[mm.k] AND t.course_id = $9 AND t.owner_id = $10 AND t.retired_at IS NULL
+    WHERE i.org_id = $3
+  ) x
+) s
+WHERE s.kind = 1
+`
+
+type ImportQuizPoolsParams struct {
+	DstPools     []uuid.UUID
+	DstQuizzes   []uuid.UUID
+	OrgID        uuid.UUID
+	ClassID      uuid.UUID
+	SrcPools     []uuid.UUID
+	SrcQuizzes   []uuid.UUID
+	SrcQuestions []uuid.UUID
+	DstQuestions []uuid.UUID
+	CourseID     uuid.UUID
+	OwnerID      uuid.UUID
+}
+
+// The draws of the new quizzes (src_pools[k] -> dst_pools[k], in
+// the quiz mapping src_quizzes[k] -> dst_quizzes[k]) with their title, pick count
+// and points, at their place in the layout ImportQuizItems numbers.
+func (q *Queries) ImportQuizPools(ctx context.Context, arg ImportQuizPoolsParams) (int64, error) {
+	result, err := q.db.Exec(ctx, importQuizPools,
+		arg.DstPools,
+		arg.DstQuizzes,
+		arg.OrgID,
+		arg.ClassID,
+		arg.SrcPools,
 		arg.SrcQuizzes,
 		arg.SrcQuestions,
 		arg.DstQuestions,
@@ -216,24 +328,6 @@ func (q *Queries) ImportQuizzes(ctx context.Context, arg ImportQuizzesParams) (i
 	return result.RowsAffected(), nil
 }
 
-const importSourceHasPools = `-- name: ImportSourceHasPools :one
-SELECT EXISTS (SELECT 1 FROM assessment_pools p WHERE p.assessment_id = ANY($1::uuid[]) AND p.org_id = $2)
-`
-
-type ImportSourceHasPoolsParams struct {
-	QuizIds []uuid.UUID
-	OrgID   uuid.UUID
-}
-
-// Whether any of those quizzes has a draw (M10-T01a: the import refuses them
-// until M10-T01b copies draws).
-func (q *Queries) ImportSourceHasPools(ctx context.Context, arg ImportSourceHasPoolsParams) (bool, error) {
-	row := q.db.QueryRow(ctx, importSourceHasPools, arg.QuizIds, arg.OrgID)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
 const importSourceItems = `-- name: ImportSourceItems :many
 SELECT i.assessment_id, i.question_id, (q.retired_at IS NOT NULL)::boolean AS retired, q.copied_from
 FROM assessment_items i
@@ -272,6 +366,94 @@ func (q *Queries) ImportSourceItems(ctx context.Context, arg ImportSourceItemsPa
 			&i.Retired,
 			&i.CopiedFrom,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const importSourcePoolQuestions = `-- name: ImportSourcePoolQuestions :many
+SELECT c.pool_id, c.question_id, (q.retired_at IS NOT NULL)::boolean AS retired, q.copied_from
+FROM assessment_pool_questions c
+JOIN assessment_pools p ON p.id = c.pool_id AND p.org_id = c.org_id
+JOIN questions q ON q.id = c.question_id AND q.owner_id = $1
+WHERE p.assessment_id = ANY($2::uuid[]) AND p.org_id = $3
+ORDER BY c.pool_id, c.position, c.question_id
+`
+
+type ImportSourcePoolQuestionsParams struct {
+	OwnerID uuid.UUID
+	QuizIds []uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type ImportSourcePoolQuestionsRow struct {
+	PoolID     uuid.UUID
+	QuestionID uuid.UUID
+	Retired    bool
+	CopiedFrom *uuid.UUID
+}
+
+// Their candidates, with whether the question is retired and the question
+// it was copied from.
+func (q *Queries) ImportSourcePoolQuestions(ctx context.Context, arg ImportSourcePoolQuestionsParams) ([]ImportSourcePoolQuestionsRow, error) {
+	rows, err := q.db.Query(ctx, importSourcePoolQuestions, arg.OwnerID, arg.QuizIds, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ImportSourcePoolQuestionsRow
+	for rows.Next() {
+		var i ImportSourcePoolQuestionsRow
+		if err := rows.Scan(
+			&i.PoolID,
+			&i.QuestionID,
+			&i.Retired,
+			&i.CopiedFrom,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const importSourcePools = `-- name: ImportSourcePools :many
+SELECT p.id, p.assessment_id, p.pick_count
+FROM assessment_pools p
+WHERE p.assessment_id = ANY($1::uuid[]) AND p.org_id = $2
+ORDER BY p.assessment_id, p.position, p.id
+`
+
+type ImportSourcePoolsParams struct {
+	QuizIds []uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type ImportSourcePoolsRow struct {
+	ID           uuid.UUID
+	AssessmentID uuid.UUID
+	PickCount    int32
+}
+
+// The draws of the source quizzes, in their order (20 per quiz at most).
+func (q *Queries) ImportSourcePools(ctx context.Context, arg ImportSourcePoolsParams) ([]ImportSourcePoolsRow, error) {
+	rows, err := q.db.Query(ctx, importSourcePools, arg.QuizIds, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ImportSourcePoolsRow
+	for rows.Next() {
+		var i ImportSourcePoolsRow
+		if err := rows.Scan(&i.ID, &i.AssessmentID, &i.PickCount); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -328,6 +510,7 @@ func (q *Queries) LockImportQuizzes(ctx context.Context, arg LockImportQuizzesPa
 
 const setImportedMaxPoints = `-- name: SetImportedMaxPoints :exec
 UPDATE assessments a SET max_points = coalesce((SELECT sum(i.points) FROM assessment_items i WHERE i.assessment_id = a.id AND i.org_id = a.org_id), 0)
+    + coalesce((SELECT sum(p.pick_count * p.points) FROM assessment_pools p WHERE p.assessment_id = a.id AND p.org_id = a.org_id), 0)
 WHERE a.id = ANY($1::uuid[]) AND a.class_id = $2 AND a.org_id = $3
 `
 
@@ -337,7 +520,8 @@ type SetImportedMaxPointsParams struct {
 	OrgID   uuid.UUID
 }
 
-// The new quizzes' max_points: the sum of their items' points.
+// The new quizzes' max_points: their items' points plus what their draws
+// hold (pick count times points).
 func (q *Queries) SetImportedMaxPoints(ctx context.Context, arg SetImportedMaxPointsParams) error {
 	_, err := q.db.Exec(ctx, setImportedMaxPoints, arg.Ids, arg.ClassID, arg.OrgID)
 	return err

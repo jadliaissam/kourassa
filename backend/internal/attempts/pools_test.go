@@ -222,3 +222,25 @@ func TestPoolGradingQueue(t *testing.T) {
 		t.Errorf("another professor: %d", rec.Code)
 	}
 }
+
+// TestPoolEmptyDrawRefusesStart (M10-T01b): a draw with no candidate left in
+// the database is not skipped silently: the start is refused and no attempt
+// is written.
+func TestPoolEmptyDrawRefusesStart(t *testing.T) {
+	f := newFixture(t)
+	w := f.w
+	ctx := context.Background()
+	x := f.worldWith(t, true, drawLayout(2, 4, 1))
+	*f.now = at(9, 30)
+	if _, err := f.owner.Exec(ctx, `DELETE FROM assessment_pool_questions`); err != nil {
+		t.Fatal(err)
+	}
+	rec := f.do("POST", x.start, "", w.StudentAC)
+	if rec.Code != http.StatusConflict || !strings.Contains(rec.Body.String(), "pool_too_small") {
+		t.Fatalf("start with an empty draw: %d %s", rec.Code, rec.Body)
+	}
+	var n int
+	if err := f.owner.QueryRow(ctx, `SELECT count(*) FROM attempts WHERE assessment_id = $1`, x.quiz).Scan(&n); err != nil || n != 0 {
+		t.Errorf("a refused start wrote %d attempts: %v", n, err)
+	}
+}
