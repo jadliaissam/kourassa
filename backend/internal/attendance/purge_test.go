@@ -508,7 +508,7 @@ func TestClassPurge(t *testing.T) {
 	if len(js) != 6 {
 		t.Fatalf("delete jobs: %d", len(js))
 	}
-	h := files.DeleteObjectHandler(store)
+	h := files.DeleteObjectHandler(store, f.api)
 	for _, j := range js {
 		if err := h(ctx, j); err != nil {
 			t.Fatal(err)
