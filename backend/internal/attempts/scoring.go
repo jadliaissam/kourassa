@@ -73,6 +73,8 @@ func asAnswer(kind string, raw []byte) questions.Answer {
 		_ = json.Unmarshal(raw, &a.Pairs)
 	case questions.Ordering:
 		_ = json.Unmarshal(raw, &a.Order)
+	case questions.Cloze:
+		_ = json.Unmarshal(raw, &a.Cloze)
 	}
 	return a
 }

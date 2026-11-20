@@ -242,6 +242,26 @@ func checkAnswer(sn snapshot, raw json.RawMessage) ([]byte, error) {
 			return []byte("null"), nil
 		}
 		return json.Marshal(v)
+	case questions.Cloze:
+		// One string per blank: a typed blank's text (at most 200 characters),
+		// a list blank's "" or one of its own option ids.
+		var v []string
+		if err := json.Unmarshal(raw, &v); err != nil || len(v) != len(sn.Data.Cloze) {
+			return nil, bad
+		}
+		for i, s := range v {
+			if utf8.RuneCountInString(s) > maxAnswerText || strings.ContainsRune(s, 0) {
+				return nil, bad
+			}
+			if sn.Data.Cloze[i].Kind == questions.ClozeList && s != "" && !slices.Contains(ids(sn.Data.Cloze[i].Options), s) {
+				return nil, bad
+			}
+		}
+		// Every blank empty (or only spaces) is unanswered, like a clear.
+		if !slices.ContainsFunc(v, func(s string) bool { return strings.TrimSpace(s) != "" }) {
+			return []byte("null"), nil
+		}
+		return json.Marshal(v)
 	case questions.Ordering:
 		// A permutation: every item once.
 		var v []string

@@ -49,10 +49,12 @@ const (
 	// Matching and Ordering (M10-T02a): auto-graded, with partial credit.
 	Matching = "matching" // premises, each matched to one response
 	Ordering = "ordering" // items to put in the right order
+	// Cloze (M10-T03a): blanks typed or picked from a list, written {{…}}.
+	Cloze = "cloze"
 )
 
 // Kinds are the question types, in the order the form lists them.
-var Kinds = []string{Single, Multiple, TrueFalse, Numeric, ShortText, WordBag, Essay, Code, Matching, Ordering}
+var Kinds = []string{Single, Multiple, TrueFalse, Numeric, ShortText, WordBag, Essay, Code, Matching, Ordering, Cloze}
 
 // Manual reports whether a kind is graded by the professor, not by Grade.
 func Manual(kind string) bool { return kind == Essay || kind == Code }
@@ -91,6 +93,9 @@ type Data struct {
 	Premises  []Choice `json:"premises,omitempty"`
 	Responses []Choice `json:"responses,omitempty"`
 	Items     []Choice `json:"items,omitempty"`
+	// Cloze is a cloze question's blanks, in the order of the prompt's
+	// markers ({{1}} … {{n}}); PartialCredit serves it too (M10-T03a).
+	Cloze []ClozeBlank `json:"cloze,omitempty"`
 }
 
 // Key is the answer key (the questions.answer_key column): never sent to a
@@ -115,6 +120,8 @@ type Key struct {
 	Pairs map[string]string `json:"pairs,omitempty"`
 	// Order is an ordering question's key: the item IDs in the right order.
 	Order []string `json:"order,omitempty"`
+	// Cloze is a cloze question's key, one entry per blank (M10-T03a).
+	Cloze []ClozeKey `json:"cloze,omitempty"`
 }
 
 // Answer is a student's answer to a question.
@@ -132,6 +139,9 @@ type Answer struct {
 	// (ordering): every item's ID, in the student's order.
 	Pairs map[string]string `json:"pairs,omitempty"`
 	Order []string          `json:"order,omitempty"`
+	// Cloze (cloze): one string per blank, the text typed or the option's
+	// ID ("" for a blank left empty).
+	Cloze []string `json:"cloze,omitempty"`
 }
 
 // ChoiceInput is a choice as the form sends it: ID is empty for a new choice
@@ -249,7 +259,7 @@ func Build(kind string, in Input, prev *Data, newID func() string) (Data, Key, e
 		return buildOrdering(in, prev, newID)
 	case Single, Multiple:
 	default:
-		return Data{}, Key{}, bad("invalid_kind", "kind is single, multiple, true_false, numeric, short_text, word_bag, essay, code, matching or ordering")
+		return Data{}, Key{}, bad("invalid_kind", "kind is single, multiple, true_false, numeric, short_text, word_bag, essay, code, matching, ordering or cloze")
 	}
 	if n := len(in.Choices); n < MinChoices || n > MaxChoices {
 		return Data{}, Key{}, bad("invalid_choices", "a question has 2 to 10 choices")
@@ -387,6 +397,8 @@ func buildShortText(in Input) (Data, Key, error) {
 //   - word_bag: the share of the blanks holding their word (gradeWordBag).
 //   - matching: the share of the premises given their response (all or
 //     nothing without partial credit).
+//   - cloze: the share of the blanks right (all or nothing without partial
+//     credit): a typed blank by Normalize, a list blank by option ID.
 //   - ordering: the share of the right order's neighbouring pairs that are
 //     still neighbours, in order, in the answer (the exact order without
 //     partial credit).
@@ -407,6 +419,8 @@ func Grade(kind string, d Data, k Key, a Answer) float64 {
 		return gradeMatching(d, k, a)
 	case Ordering:
 		return gradeOrdering(d, k, a)
+	case Cloze:
+		return gradeCloze(d, k, a)
 	case Numeric:
 		got, ok := ParseNumber(a.Text)
 		if !ok || k.Number == nil {

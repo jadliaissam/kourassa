@@ -76,6 +76,9 @@ type Question struct {
 	// serves multiple, matching and ordering.
 	Pairs []questions.AuthoredPair `json:"pairs"`
 	Items []questions.Choice       `json:"items"`
+	// Blanks: cloze, a summary for the form (kind, accepted answers or
+	// options); its prompt is given as written (M10-T03a).
+	Blanks []questions.AuthoredBlank `json:"blanks"`
 	// MaxWords (essay), Language (code), Guidance (both; M5-T01a).
 	MaxWords  int        `json:"max_words"`
 	Language  string     `json:"language"`
@@ -170,6 +173,7 @@ func questionView(x dbq.Question) (Question, error) {
 	v.Distractors = []string{}
 	v.Pairs = []questions.AuthoredPair{}
 	v.Items = []questions.Choice{}
+	v.Blanks = []questions.AuthoredBlank{}
 	switch x.Kind {
 	case questions.WordBag:
 		// The professor reads the prompt as written: each blank with its word.
@@ -178,6 +182,8 @@ func questionView(x dbq.Question) (Question, error) {
 		v.Pairs, v.Distractors = questions.AuthoredPairs(d, k)
 	case questions.Ordering:
 		v.Items = questions.AuthoredItems(d, k)
+	case questions.Cloze:
+		v.PromptMD, v.Blanks = questions.AuthoredCloze(x.PromptMd, d, k)
 	}
 	return v, nil
 }
@@ -248,6 +254,9 @@ func (in questionInput) build(kind string, prev *questions.Data) (built, error) 
 		// The bag's IDs are random (not UUIDv7): a student sees them, and
 		// their order must not tell which words came first, the right ones.
 		b.prompt, d, k, err = questions.BuildWordBag(b.prompt, in.Distractors, prev, func() string { return uuid.NewString() })
+	} else if kind == questions.Cloze {
+		// The blanks are in the prompt too: stored with numbered markers.
+		b.prompt, d, k, err = questions.BuildCloze(b.prompt, in.PartialCredit, prev, func() string { return uuid.NewString() })
 	} else {
 		// Choice IDs are random: an ID's rank must not tell the order the choices were written in.
 		d, k, err = questions.Build(kind, in.Input, prev, func() string { return uuid.NewString() })
@@ -296,7 +305,7 @@ func (s *Service) listQuestions(w http.ResponseWriter, r *http.Request, a auth.A
 	}
 	if k := qs.Get("kind"); k != "" {
 		if !slices.Contains(questions.Kinds, k) {
-			return httpx.BadRequest("invalid_kind", "kind is single, multiple, true_false, numeric, short_text, word_bag, essay, code, matching or ordering")
+			return httpx.BadRequest("invalid_kind", "kind is single, multiple, true_false, numeric, short_text, word_bag, essay, code, matching, ordering or cloze")
 		}
 		p.Kind = &k
 	}
