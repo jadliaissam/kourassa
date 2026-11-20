@@ -870,6 +870,47 @@ func (q *Queries) ExportGrades(ctx context.Context, arg ExportGradesParams) ([]E
 	return items, nil
 }
 
+const exportItemProgress = `-- name: ExportItemProgress :many
+SELECT d.class_title::text AS class_title, d.item_title::text AS item_title, d.done_at::timestamptz AS done_at
+FROM app_export_item_progress($1::uuid, $2::uuid, $3::integer) AS d (class_title, item_title, done_at)
+`
+
+type ExportItemProgressParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportItemProgressRow struct {
+	ClassTitle string
+	ItemTitle  string
+	DoneAt     time.Time
+}
+
+// M10 (M10-T08a). The course items the student marked done in her classes
+// (which open a section released after an item, M10-T06): the class's and
+// the item's current titles, when. Course items are the professor's, so a
+// definer reads them for the transaction's own account (00115). No id.
+func (q *Queries) ExportItemProgress(ctx context.Context, arg ExportItemProgressParams) ([]ExportItemProgressRow, error) {
+	rows, err := q.db.Query(ctx, exportItemProgress, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportItemProgressRow
+	for rows.Next() {
+		var i ExportItemProgressRow
+		if err := rows.Scan(&i.ClassTitle, &i.ItemTitle, &i.DoneAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const exportJustifications = `-- name: ExportJustifications :many
 SELECT c.title AS class_title, s.opened_at, j.note, f.name AS file_name, j.status, j.created_at, j.decided_at, j.decision_note
 FROM absence_justifications j
