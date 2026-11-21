@@ -59,6 +59,13 @@ const (
 	// moves (M8-T05a): {channel, last_read_id}; her other tabs clear the
 	// channel's badge.
 	EventRead = "chat.read"
+	// The reactions, pins and answers (UX3-T01s, extras.go); payloads in
+	// docs/specs/chat.md. Stored, on the channel's topics like chat.message.
+	EventReaction = "chat.message_reaction" // {channel, id, emoji, count}: never who
+	// EventReactionMine is told on the reactor's own user: topic: {channel, id, emoji, active}.
+	EventReactionMine = "chat.reaction_mine"
+	EventPinned       = "chat.message_pinned"   // {channel, id, pinned}
+	EventAnswered     = "chat.message_answered" // {channel, id, question_id, answered}
 	// EventTyping is published (never stored) to the channel's audience
 	// (M8-T05a): {channel, account_id, name}.
 	EventTyping = "chat.typing"
@@ -77,6 +84,10 @@ type Service struct {
 	pool  *pgxpool.Pool
 	now   func() time.Time
 	sends *auth.Limiter
+	// reacts limits reactions (UX3-T01s): twice the send rate, per account.
+	reacts *auth.Limiter
+	// bulks limits the students list's bulk messages (UX4-T01s), per account.
+	bulks *auth.Limiter
 	// files checks an attachment in the bucket (M8-T03a); nil: a send
 	// with a file is 503 files_not_configured.
 	files *files.Service
@@ -91,8 +102,13 @@ func New(pool *pgxpool.Pool, cfg Config) *Service {
 		cfg.SendRate = DefaultSendRate
 	}
 	// In process: the API runs as one instance (docs/specs/chat.md).
-	return &Service{pool: pool, now: time.Now, sends: auth.NewLimiter(cfg.SendRate, SendWindow)}
+	return &Service{pool: pool, now: time.Now, sends: auth.NewLimiter(cfg.SendRate, SendWindow), reacts: auth.NewLimiter(2*cfg.SendRate, SendWindow),
+		bulks: auth.NewLimiter(BulkMessageRate, BulkMessageWindow)}
 }
+
+// SetClock replaces the clock (tests): the end of a mute and the decisions'
+// times are read with it.
+func (s *Service) SetClock(now func() time.Time) { s.now = now }
 
 // WithFiles lets messages carry attachments (M8-T03a): fs checks a sent
 // file in the bucket.
@@ -115,10 +131,25 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/chat/messages/{id}/report", authz.Student, s.run(authz.Create, s.report))
 	reg.Handle("GET /app/classes/{id}/chat/reports", authz.Professor, s.run(authz.Read, s.listReports))
 	reg.Handle("PUT /app/classes/{id}/chat/reports/{reportId}/handled", authz.Professor, s.run(authz.Update, s.handleReport))
+	// Moderation v2 (UX3-T04s, decisions.go).
+	reg.Handle("GET /app/classes/{id}/chat/reports/{reportId}", authz.Professor, s.run(authz.Read, s.review))
+	reg.Handle("POST /app/classes/{id}/chat/reports/{reportId}/decision", authz.Professor, s.run(authz.Update, s.decide))
+	reg.Handle("GET /app/classes/{id}/chat/decisions", authz.Professor, s.run(authz.Read, s.recent))
 	// Unread and presence (M8-T05a, unread.go).
 	reg.Handle("PUT /app/chat/channels/{id}/read", authz.Academic, s.run(authz.Update, s.markRead))
 	reg.Handle("GET /app/chat/unread", authz.Academic, s.run(authz.Read, s.unread))
 	reg.Handle("GET /app/classes/{id}/chat/presence", authz.Academic, s.run(authz.Read, s.presence))
+	// Reactions, pins, accepted answers (UX3-T01s, extras.go).
+	reg.Handle("PUT /app/chat/messages/{id}/reaction", authz.Academic, s.run(authz.Create, s.react))
+	reg.Handle("GET /app/chat/channels/{id}/pins", authz.Academic, s.run(authz.Read, s.pins))
+	reg.Handle("PUT /app/chat/messages/{id}/pin", authz.Professor, s.run(authz.Update, s.pin))
+	reg.Handle("DELETE /app/chat/messages/{id}/pin", authz.Professor, s.run(authz.Update, s.unpin))
+	reg.Handle("PUT /app/chat/messages/{id}/answer", authz.Professor, s.run(authz.Update, s.markAnswer))
+	reg.Handle("DELETE /app/chat/messages/{id}/answer", authz.Professor, s.run(authz.Update, s.unmarkAnswer))
+	// Search, jump to a message, shared files (UX3-T03s, search.go).
+	reg.Handle("GET /app/classes/{id}/chat/search", authz.Academic, s.run(authz.Read, s.search))
+	reg.Handle("GET /app/chat/channels/{id}/around/{messageId}", authz.Academic, s.run(authz.Read, s.window))
+	reg.Handle("GET /app/chat/channels/{id}/files", authz.Academic, s.run(authz.Read, s.sharedFiles))
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error
@@ -211,13 +242,20 @@ type Chat struct {
 	// Muted: the caller is muted in the class channel (M8-T04a): they
 	// read it and cannot post there (its can_send is false); their DM is
 	// unaffected. Always false for the owner.
-	Muted    bool      `json:"muted"`
-	Channels []Channel `json:"channels"`
+	Muted bool `json:"muted"`
+	// MutedUntil (UX3-T04s): when the mute ends; null while it has no end
+	// or the caller is not muted. A mute is over once this time has passed
+	// (the next read says muted false; no event is sent at the end).
+	MutedUntil *time.Time `json:"muted_until"`
+	Channels   []Channel  `json:"channels"`
 	// Upload is what an attachment may be (M8-T03b): the values the
 	// upload enforces (files.ChatAttachmentLimits, the class's org), so the
 	// composer checks a file before sending it. null without the files
 	// service.
 	Upload *Upload `json:"upload"`
+	// ReactionEmojis is the set a message may be reacted to with
+	// (UX3-T01s), in display order.
+	ReactionEmojis []string `json:"reaction_emojis"`
 }
 
 // Upload is a chat attachment's limits: at most MaxBytes, one of Types
@@ -255,7 +293,10 @@ func (s *Service) chatAnswer(ctx context.Context, q *dbq.Queries, a auth.Actor, 
 
 func chatOf(a auth.Actor, x dbq.ChatClassRow) Chat {
 	out := Chat{ClassEnabled: x.ChatClassEnabled, DMEnabled: x.ChatDmEnabled, ReadOnly: readOnly(x.ClassArchivedAt, x.OrgArchivedAt, x.OwnerStatus),
-		Muted: x.Muted && !x.IsOwner, Channels: []Channel{}}
+		Muted: x.Muted && !x.IsOwner, Channels: []Channel{}, ReactionEmojis: ReactionEmojis}
+	if t, ok := x.MutedUntil.(time.Time); ok && out.Muted {
+		out.MutedUntil = &t
+	}
 	// The owner sees the class channel on or off (its history stays); a
 	// student only when it is on.
 	if x.ChannelID != nil && (x.IsOwner || x.ChatClassEnabled) {
@@ -271,8 +312,8 @@ func chatOf(a auth.Actor, x dbq.ChatClassRow) Chat {
 	return out
 }
 
-func chatClass(r *http.Request, q *dbq.Queries, a auth.Actor, id uuid.UUID) (dbq.ChatClassRow, error) {
-	x, err := q.ChatClass(r.Context(), dbq.ChatClassParams{ID: id, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
+func (s *Service) chatClass(r *http.Request, q *dbq.Queries, a auth.Actor, id uuid.UUID) (dbq.ChatClassRow, error) {
+	x, err := q.ChatClass(r.Context(), dbq.ChatClassParams{ID: id, OrgID: a.ActiveOrgID, AccountID: a.AccountID, Now: s.now()})
 	return x, noRows(err)
 }
 
@@ -284,7 +325,7 @@ func (s *Service) channels(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	if err != nil {
 		return err
 	}
-	x, err := chatClass(r, q, a, id)
+	x, err := s.chatClass(r, q, a, id)
 	if err != nil {
 		return err
 	}
@@ -345,7 +386,7 @@ func (s *Service) setSettings(w http.ResponseWriter, r *http.Request, a auth.Act
 			return err
 		}
 	}
-	x, err := chatClass(r, q, a, c.ID)
+	x, err := s.chatClass(r, q, a, c.ID)
 	if err != nil {
 		return err
 	}
@@ -366,12 +407,12 @@ func (s *Service) setSettings(w http.ResponseWriter, r *http.Request, a auth.Act
 // channel's owner or active student; a DM's class owner or its own member,
 // while that member is active. A student is refused a channel whose
 // switch is off (403 chat_disabled); the owner keeps reading it.
-func access(r *http.Request, q *dbq.Queries, a auth.Actor, id uuid.UUID) (dbq.ChatChannelRow, error) {
-	return accessCtx(r.Context(), q, a, id)
+func (s *Service) access(r *http.Request, q *dbq.Queries, a auth.Actor, id uuid.UUID) (dbq.ChatChannelRow, error) {
+	return s.accessCtx(r.Context(), q, a, id)
 }
 
-func accessCtx(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID) (dbq.ChatChannelRow, error) {
-	ch, err := q.ChatChannel(ctx, dbq.ChatChannelParams{ID: id, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
+func (s *Service) accessCtx(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID) (dbq.ChatChannelRow, error) {
+	ch, err := q.ChatChannel(ctx, dbq.ChatChannelParams{ID: id, OrgID: a.ActiveOrgID, AccountID: a.AccountID, Now: s.now()})
 	if err != nil {
 		return ch, noRows(err)
 	}
@@ -421,10 +462,22 @@ type Message struct {
 	File      *File     `json:"file"`
 	CreatedAt time.Time `json:"created_at"`
 	Deleted   *Deleted  `json:"deleted"`
+	// Reactions (UX3-T01s): per emoji, its count and whether the caller is
+	// among them; never null, empty when none, none on a deleted message.
+	Reactions []Reaction `json:"reactions"`
+	// ReplyTo is the message this one answers, or null.
+	ReplyTo *ReplyTo `json:"reply_to"`
+	// Pinned: the owner pinned it in the class channel.
+	Pinned bool `json:"pinned"`
+	// Answer is set when the owner marked this message as the answer to
+	// the question it replies to.
+	Answer *Answer `json:"answer"`
+	// AnswerID is the reply marked as the answer to this message, or null.
+	AnswerID *uuid.UUID `json:"answer_id"`
 }
 
 func message(a auth.Actor, x dbq.GetChatMessageRow) Message {
-	m := Message{ID: x.ID, ChannelID: x.ChannelID, Body: x.Body, CreatedAt: x.CreatedAt}
+	m := Message{ID: x.ID, ChannelID: x.ChannelID, Body: x.Body, CreatedAt: x.CreatedAt, Reactions: []Reaction{}}
 	if x.SenderID != nil && x.SenderName != nil && x.SenderKind != nil {
 		m.Sender = &Sender{*x.SenderID, *x.SenderName, *x.SenderKind}
 		m.Mine = *x.SenderID == a.AccountID
@@ -446,7 +499,14 @@ func message(a auth.Actor, x dbq.GetChatMessageRow) Message {
 			d.By = "professor"
 		}
 		m.Deleted = d
+		return m
 	}
+	m.Pinned = x.Pinned
+	m.ReplyTo = replyOf(x)
+	if x.AnswerOf != nil && x.AnswerAt != nil {
+		m.Answer = &Answer{QuestionID: *x.AnswerOf, At: *x.AnswerAt}
+	}
+	m.AnswerID = x.AnswerID
 	return m
 }
 
@@ -459,7 +519,7 @@ func (s *Service) messages(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	if err != nil {
 		return err
 	}
-	ch, err := access(r, q, a, id)
+	ch, err := s.access(r, q, a, id)
 	if err != nil {
 		return err
 	}
@@ -521,6 +581,9 @@ func (s *Service) messages(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	for _, x := range rows {
 		out = append(out, message(a, x))
 	}
+	if err := attachReactions(ctx, q, a, out); err != nil {
+		return err
+	}
 	return httpx.JSON(w, http.StatusOK, map[string]any{"messages": out, "more": more})
 }
 
@@ -545,7 +608,7 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	if err != nil {
 		return noRows(err)
 	}
-	ch, err := writeTarget(ctx, q, a, chID)
+	ch, err := s.writeTarget(ctx, q, a, chID)
 	if err != nil {
 		return err
 	}
@@ -564,27 +627,37 @@ func (s *Service) delete(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		return classes.ErrReadOnly(reason)
 	}
 	if m.DeletedAt == nil {
-		if err := q.TombstoneChatMessage(ctx, dbq.TombstoneChatMessageParams{ID: m.ID, OrgID: a.ActiveOrgID, Now: s.now(), By: a.AccountID}); err != nil {
-			return err
-		}
-		if !own {
-			// The sender as the class member, never the account id: the
-			// audit log outlives a student's deletion, and her member row
-			// moves to the "former" account then (M8-T06a). A live message
-			// of another than the owner is a member's (only members and the
-			// owner write); a member id is always there.
-			meta := map[string]any{"class": ch.ClassID, "channel": ch.ID}
-			if m.SenderMemberID != nil {
-				meta["member"] = *m.SenderMemberID
-			}
-			if err := audit.Org(ctx, q, a, a.ActiveOrgID, "chat.message_deleted", "chat_message", m.ID, meta); err != nil {
-				return err
-			}
-		}
-		if err := emit(ctx, q, ch, EventDeleted, map[string]uuid.UUID{"channel": ch.ID, "id": m.ID}); err != nil {
+		if err := s.tombstone(ctx, q, a, ch, m, own); err != nil {
 			return err
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
+}
+
+// tombstone deletes live message m of channel ch as a (the sender, or the
+// class's owner moderating, own false): the body and the file go, who and
+// when stay, a moderation deletion is audited chat.message_deleted (the
+// class, the channel and the sender's class member id, never the account
+// id nor the body), and chat.deleted is told. The caller has the channel
+// locked and checked the rights (delete, and a report's delete decision).
+func (s *Service) tombstone(ctx context.Context, q *dbq.Queries, a auth.Actor, ch dbq.ChatWriteTargetRow, m dbq.LockChatMessageRow, own bool) error {
+	if err := q.TombstoneChatMessage(ctx, dbq.TombstoneChatMessageParams{ID: m.ID, OrgID: a.ActiveOrgID, Now: s.now(), By: a.AccountID}); err != nil {
+		return err
+	}
+	if !own {
+		// The sender as the class member, never the account id: the
+		// audit log outlives a student's deletion, and her member row
+		// moves to the "former" account then (M8-T06a). A live message
+		// of another than the owner is a member's (only members and the
+		// owner write); a member id is always there.
+		meta := map[string]any{"class": ch.ClassID, "channel": ch.ID}
+		if m.SenderMemberID != nil {
+			meta["member"] = *m.SenderMemberID
+		}
+		if err := audit.Org(ctx, q, a, a.ActiveOrgID, "chat.message_deleted", "chat_message", m.ID, meta); err != nil {
+			return err
+		}
+	}
+	return emit(ctx, q, ch, EventDeleted, map[string]uuid.UUID{"channel": ch.ID, "id": m.ID})
 }

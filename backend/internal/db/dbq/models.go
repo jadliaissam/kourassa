@@ -390,6 +390,16 @@ type CalendarFeed struct {
 	CreatedAt time.Time
 }
 
+type ChatAnswer struct {
+	QuestionID uuid.UUID
+	MessageID  uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	ChannelID  uuid.UUID
+	MarkedBy   *uuid.UUID
+	MarkedAt   time.Time
+}
+
 type ChatChannel struct {
 	ID            uuid.UUID
 	OrgID         uuid.UUID
@@ -412,6 +422,26 @@ type ChatMessage struct {
 	CreatedAt time.Time
 	DeletedAt *time.Time
 	DeletedBy *uuid.UUID
+	ReplyToID *uuid.UUID
+}
+
+type ChatPin struct {
+	MessageID uuid.UUID
+	OrgID     uuid.UUID
+	ClassID   uuid.UUID
+	ChannelID uuid.UUID
+	PinnedBy  *uuid.UUID
+	PinnedAt  time.Time
+}
+
+type ChatReaction struct {
+	MessageID uuid.UUID
+	AccountID uuid.UUID
+	Emoji     string
+	OrgID     uuid.UUID
+	ClassID   uuid.UUID
+	ChannelID uuid.UUID
+	CreatedAt time.Time
 }
 
 type ChatRead struct {
@@ -433,6 +463,11 @@ type ChatReport struct {
 	CreatedAt  time.Time
 	HandledAt  *time.Time
 	HandledBy  *uuid.UUID
+	Kind       *string
+	AuthorID   *uuid.UUID
+	Decision   *string
+	Warned     bool
+	MuteUntil  *time.Time
 }
 
 type Class struct {
@@ -502,6 +537,7 @@ type ClassMember struct {
 	UpdatedAt        time.Time
 	ChatMutedAt      *time.Time
 	LeaderboardOptin bool
+	ChatMutedUntil   *time.Time
 }
 
 type ClassRisk struct {

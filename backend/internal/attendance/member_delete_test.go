@@ -146,8 +146,15 @@ func TestMemberDelete(t *testing.T) {
 		SELECT $1, x.a, $3, $4, (SELECT id FROM chat_messages WHERE channel_id = $1 ORDER BY id DESC LIMIT 1) FROM (VALUES ($2::uuid), ($5::uuid)) AS x (a)`,
 		chatClass, amina, w.A.Org.ID, class, badr)
 	exec(`INSERT INTO chat_reports (id, org_id, class_id, message_id, reporter_id, reason) SELECT gen_random_uuid(), $1, $2, m.id, $3, 'Spam' FROM chat_messages m WHERE m.client_id = 'badr-1'`, w.A.Org.ID, class, amina)
+	// A report Badr made about her message (UX3-T04s: author_id, a decision).
+	exec(`INSERT INTO chat_reports (id, org_id, class_id, message_id, reporter_id, author_id, reason, handled_at, handled_by, decision) SELECT gen_random_uuid(), $1, $2, m.id, $3, $4, 'ABOUT-HER', now(), $5, 'dismiss' FROM chat_messages m WHERE m.client_id = 'del-1' AND m.sender_id = $4`, w.A.Org.ID, class, badr, amina, w.A.Professor.ID)
 	exec(`INSERT INTO notifications (id, account_id, org_id, class_id, kind, payload) VALUES (app_uuid_v7(), $1, $2, $3, 'join.approved', '{}'), (app_uuid_v7(), $1, $2, $4, 'join.approved', '{}')`,
 		amina, w.A.Org.ID, class, otherClass)
+	// Reactions (UX3-T01s): hers on Badr's message and in her DM, Badr's on
+	// his own message and on hers.
+	exec(`INSERT INTO chat_reactions (message_id, account_id, emoji, org_id, class_id, channel_id)
+		SELECT m.id, x.acc, '👍', $1, $2, m.channel_id FROM (VALUES ('badr-1', $3::uuid), ('del-dm', $3), ('badr-1', $4::uuid), ('del-1', $4)) AS x (cid, acc)
+		JOIN chat_messages m ON m.client_id = x.cid AND m.class_id = $2`, w.A.Org.ID, class, amina, badr)
 
 	// The merge preview: the class is a conflict while both are members.
 	mux := http.NewServeMux()
@@ -275,9 +282,17 @@ func TestMemberDelete(t *testing.T) {
 	if n := count(`SELECT count(*) FROM chat_messages WHERE client_id = 'del-0' AND sender_id = $1 AND deleted_by IS NULL`, amina); n != 1 {
 		t.Errorf("the already deleted message changed: %d", n)
 	}
-	if n := count(`SELECT (SELECT count(*) FROM chat_reads WHERE account_id = $1) + (SELECT count(*) FROM chat_reports WHERE reporter_id = $1)
+	if n := count(`SELECT (SELECT count(*) FROM chat_reads WHERE account_id = $1) + (SELECT count(*) FROM chat_reports WHERE reporter_id = $1 OR author_id = $1 OR reason = 'ABOUT-HER')
 		+ (SELECT count(*) FROM notifications WHERE account_id = $1 AND class_id = $2) + (SELECT count(*) FROM chat_channels WHERE id = $3)`, amina, class, chatDM); n != 0 {
 		t.Errorf("%d of her traces in the class remain", n)
+	}
+	// Her reactions are gone, with the ones on her tombstoned message; Badr's
+	// on his own message stays.
+	if n := count(`SELECT count(*) FROM chat_reactions WHERE account_id = $1`, amina); n != 0 {
+		t.Errorf("%d of her reactions remain", n)
+	}
+	if n := count(`SELECT count(*) FROM chat_reactions WHERE account_id = $1 AND class_id = $2`, badr, class); n != 1 {
+		t.Errorf("Badr's reactions in the class: %d, want the one on his own message", n)
 	}
 	if n := count(`SELECT count(*) FROM member_notes WHERE body = 'DEL-NOTE'`); n != 0 {
 		t.Error("the note remains")

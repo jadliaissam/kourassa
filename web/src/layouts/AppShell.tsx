@@ -166,7 +166,8 @@ export function AppShell({ testId, brand, nav, activeId, onNavigate, labels, hea
   const home = nav[0]
   const hasNav = nav.length > 0
   return (
-    <div data-testid={testId} className="flex min-h-dvh flex-col bg-canvas text-fg">
+    // data-app-shell: a full-screen layer (the phone Discussion) makes the shell inert while it is open.
+    <div data-testid={testId} data-app-shell="" className="flex min-h-dvh flex-col bg-canvas text-fg">
       <SkipLink testId={`${testId}-skip`} mainId={mainId} label={labels.skip} />
       <header
         data-testid={`${testId}-topbar`}

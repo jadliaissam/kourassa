@@ -602,6 +602,9 @@
   /* F3E3B3: the border of all 12 drawn amber callouts (UX0-T05; FDE68A is
      the search highlight fill, not a border). */
   --warning-banner-border: var(--color-amber-150);
+  /* The search highlight (FDE68A fill, ink text; a deep amber with light text in dark). */
+  --mark: var(--color-amber-200);
+  --mark-fg: var(--color-zinc-900);
   /* The red banner's text (7A271A; its fill and border are danger-subtle-alt
      and danger-border). */
   --danger-banner-fg: var(--color-red-900);
@@ -709,6 +712,8 @@
   --warning-bright: var(--color-amber-300);
   --warning-fg: var(--color-amber-300);
   --warning-subtle: var(--color-amber-950);
+  --mark: var(--color-amber-925);
+  --mark-fg: var(--color-zinc-50);
   --todo-fg: var(--color-orange-300);
   --todo-subtle: var(--color-orange-950);
   --danger: var(--color-red-600);
@@ -826,6 +831,8 @@
   --color-warning-banner: var(--warning-banner);
   --color-warning-banner-fg: var(--warning-banner-fg);
   --color-warning-banner-border: var(--warning-banner-border);
+  --color-mark: var(--mark);
+  --color-mark-fg: var(--mark-fg);
   --color-danger-banner-fg: var(--danger-banner-fg);
   --color-cyan-fg: var(--cyan-fg);
   --color-cyan-subtle: var(--cyan-subtle);

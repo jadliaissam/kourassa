@@ -17,6 +17,7 @@ export interface MemberDetails {
     groups: { id: string; kind: 'cours' | 'td' | 'tp'; name: string }[]
     /** Muted in the class channel since then (M8-T04a), or null; kept through a removal. */
     chat_muted_at?: string | null
+    chat_muted_until?: string | null
   }
   attendance: {
     rate: number | null

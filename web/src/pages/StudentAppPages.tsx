@@ -114,6 +114,8 @@ export function StudentClassPage() {
 }
 
 function StudentClassPageIn() {
+  // A private result of the discussion's search opens the DM card below it.
+  const [dmSignal, setDmSignal] = useState(0)
   const { t } = useI18n()
   const { classId } = useParams({ from: '/home/classes/$classId' })
   const cls = useQuery(myClassQuery(classId))
@@ -207,8 +209,15 @@ function StudentClassPageIn() {
                   <MyBadges data={points} />
                   <MyLeaderboard classId={classId} active={active && points.data?.enabled === true} readOnly={cls.data.read_only} />
                   <AnnouncementsCard data={announcements} />
-                  <ChatCard classId={classId} data={chat} />
-                  <DmCard classId={classId} data={chat} />
+                  <ChatCard
+                    classId={classId}
+                    data={chat}
+                    onOpenDm={() => {
+                      setDmSignal((n) => n + 1)
+                      requestAnimationFrame(() => document.getElementById('private')?.scrollIntoView?.({ block: 'start' }))
+                    }}
+                  />
+                  <DmCard classId={classId} data={chat} openSignal={dmSignal} />
                   <QuizzesCard classId={classId} data={quizzes} results={results} readOnly={cls.data.read_only} />
                   <LabsCard classId={classId} data={labs} />
                   <AssignmentsCard classId={classId} data={assignments} readOnly={cls.data.read_only} />

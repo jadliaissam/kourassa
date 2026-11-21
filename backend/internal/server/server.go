@@ -46,6 +46,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/rubrics"
 	"github.com/jadliaissam/kourassa/backend/internal/search"
 	"github.com/jadliaissam/kourassa/backend/internal/studentmerge"
+	"github.com/jadliaissam/kourassa/backend/internal/students"
 )
 
 // Pinger checks the database (*pgxpool.Pool implements it).
@@ -112,6 +113,8 @@ type Services struct {
 	Search *search.Service
 	// Overview serves a class's overview read (UX2-T01s).
 	Overview *overview.Service
+	// Students serves the students list and its bulk actions (UX4-T01s).
+	Students *students.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -256,6 +259,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Overview != nil {
 		svc.Overview.Routes(reg)
+	}
+	if svc.Students != nil {
+		svc.Students.Routes(reg)
 	}
 	if svc.Realtime != nil && svc.Attendance != nil {
 		svc.Attendance.Socket(svc.Realtime)

@@ -19,6 +19,7 @@ import { Input } from '../ui/Input'
 import { Kbd } from '../ui/Kbd'
 import { MarkdownToolbar, type MarkdownTool } from '../ui/MarkdownToolbar'
 import { Menu, MenuItem, MenuSeparator } from '../ui/Menu'
+import { Highlight } from '../ui/Highlight'
 import { SearchField } from '../ui/SearchField'
 import { Select } from '../ui/Select'
 import { Tabs } from '../ui/Tabs'
@@ -242,6 +243,9 @@ function SearchDemo({ p }: { p: string }) {
       <SearchField testId={`${p}-bordered`} label="Rechercher un étudiant" placeholder="Nom, e-mail ou Apogée" variant="bordered" size="lg" value={q2} onChange={setQ2} clearLabel="Effacer la recherche" className="max-w-75" />
       <SearchField testId={`${p}-md`} label="Rechercher un quiz" placeholder="Rechercher un quiz" size="md" value="" onChange={() => {}} className="max-w-65" />
       <SearchField testId={`${p}-pill`} label="Rechercher dans la conversation" placeholder="Rechercher dans la conversation" pill size="md" value="" onChange={() => {}} className="max-w-75" />
+      <p data-testid={`${p}-highlight`} className="text-body-sm">
+        <Highlight testId={`${p}-highlight-text`} parts={[{ text: 'Le ', mark: false }, { text: 'tri fusion', mark: true }, { text: ' est stable.', mark: false }]} />
+      </p>
       <p data-testid={`${p}-kbd`} className="flex items-center gap-2 text-body-sm text-fg-muted">
         Raccourci <Kbd testId={`${p}-kbd-k`}>⌘K</Kbd> <Kbd testId={`${p}-kbd-esc`}>Échap</Kbd>
       </p>

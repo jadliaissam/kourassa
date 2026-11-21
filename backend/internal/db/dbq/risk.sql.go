@@ -266,7 +266,7 @@ const riskMembers = `-- name: RiskMembers :many
 SELECT m.id, m.joined_at FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status = 'active'
 WHERE m.class_id = $1 AND m.org_id = $2 AND m.status = 'active'
-ORDER BY m.id
+ORDER BY lower(a.display_name), m.id
 LIMIT 2000
 `
 
@@ -281,7 +281,9 @@ type RiskMembersRow struct {
 }
 
 // The members the rules evaluate: active memberships of active accounts
-// (never a pending, removed or "former" member).
+// (never a pending, removed or "former" member). The first 2000 by name, as
+// the gradebook's and the students list's own cap (UX4-T01s): the same
+// students are read by all three.
 func (q *Queries) RiskMembers(ctx context.Context, arg RiskMembersParams) ([]RiskMembersRow, error) {
 	rows, err := q.db.Query(ctx, riskMembers, arg.ClassID, arg.OrgID)
 	if err != nil {

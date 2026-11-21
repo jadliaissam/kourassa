@@ -578,6 +578,7 @@ func TestChatTyping(t *testing.T) {
 type presenceAnswer struct {
 	ProfessorOnline *bool       `json:"professor_online"`
 	OnlineMemberIDs []uuid.UUID `json:"online_member_ids"`
+	OnlineCount     int         `json:"online_count"`
 	raw             string
 }
 
@@ -619,7 +620,7 @@ func TestChatPresence(t *testing.T) {
 	c := f.cohort(t)
 	amalMember := memberOf(t, f, c.class, c.amal)
 
-	if p := f.presenceOf(t, c.class, w.ProfA); p.OnlineMemberIDs == nil || len(p.OnlineMemberIDs) != 0 || p.ProfessorOnline != nil {
+	if p := f.presenceOf(t, c.class, w.ProfA); p.OnlineMemberIDs == nil || len(p.OnlineMemberIDs) != 0 || p.OnlineCount != 0 || p.ProfessorOnline != nil {
 		t.Errorf("owner, nobody online: %s", p.raw)
 	}
 	if p := f.presenceOf(t, c.class, c.badrC); p.ProfessorOnline == nil || *p.ProfessorOnline || p.OnlineMemberIDs != nil {
@@ -628,23 +629,23 @@ func TestChatPresence(t *testing.T) {
 	amal := dial(c.amalC)
 	dial(c.remC)      // a removed member's socket: not listed
 	dial(c.strangerC) // another class's student: not listed
-	if p := f.presenceOf(t, c.class, w.ProfA); len(p.OnlineMemberIDs) != 1 || p.OnlineMemberIDs[0] != amalMember {
+	if p := f.presenceOf(t, c.class, w.ProfA); len(p.OnlineMemberIDs) != 1 || p.OnlineMemberIDs[0] != amalMember || p.OnlineCount != 1 {
 		t.Errorf("owner, amal online: %s", p.raw)
 	}
 	// A classmate learns nothing of Amal: only the professor's state.
 	if p := f.presenceOf(t, c.class, c.badrC); strings.Contains(p.raw, c.amal.String()) || strings.Contains(p.raw, amalMember.String()) ||
-		strings.Count(p.raw, ":") != 1 || *p.ProfessorOnline {
+		strings.Count(p.raw, ":") != 2 || *p.ProfessorOnline || p.OnlineCount != 1 {
 		t.Errorf("student sees a classmate: %s", p.raw)
 	}
 	// The impersonation of the professor is not the professor.
 	w.EnsureImpersonation(t)
 	dial(w.ImpersonatingA)
-	if p := f.presenceOf(t, c.class, c.badrC); *p.ProfessorOnline {
+	if p := f.presenceOf(t, c.class, c.badrC); *p.ProfessorOnline || p.OnlineCount != 1 {
 		t.Errorf("impersonation counted: %s", p.raw)
 	}
 	dial(w.ProfA)
-	if p := f.presenceOf(t, c.class, c.badrC); !*p.ProfessorOnline {
-		t.Errorf("professor online: %s", p.raw)
+	if p := f.presenceOf(t, c.class, c.badrC); !*p.ProfessorOnline || p.OnlineCount != 2 {
+		t.Errorf("professor online (and Amal, not the removed member nor the stranger): %s", p.raw)
 	}
 	// Amal leaves.
 	_ = amal.ws.Close(websocket.StatusNormalClosure, "")

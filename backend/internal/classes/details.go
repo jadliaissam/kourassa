@@ -73,7 +73,7 @@ func (s *Service) memberDetails(w http.ResponseWriter, r *http.Request, a auth.A
 	if err != nil {
 		return err
 	}
-	m, err := q.MemberDetails(ctx, dbq.MemberDetailsParams{MemberID: mid, ClassID: c.ID, OrgID: c.OrgID})
+	m, err := q.MemberDetails(ctx, dbq.MemberDetailsParams{MemberID: mid, ClassID: c.ID, OrgID: c.OrgID, Now: s.clock()})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return httpx.NotFound("not_found")
 	} else if err != nil {
@@ -130,7 +130,7 @@ func (s *Service) memberDetails(w http.ResponseWriter, r *http.Request, a auth.A
 			"member_id": m.MemberID, "name": m.DisplayName, "email": m.Email, "status": m.Status, "joined_at": m.JoinedAt,
 			"institutional_id": m.InstitutionalID, "institutional_id_confirmed": m.InstitutionalIDConfirmedAt != nil,
 			"institutional_email": verifiedEmail(m), "roster_matched": m.RosterMatched, "groups": gs,
-			"chat_muted_at": m.ChatMutedAt,
+			"chat_muted_at": mutedTime(m.ChatMutedAt), "chat_muted_until": mutedTime(m.ChatMutedUntil),
 		},
 		"attendance":    map[string]any{"rate": rate(int(came), int(absent)), "groups": rates, "records": records},
 		"participation": map[string]any{"plus": pt.Plus, "minus": pt.Minus, "net": pt.Plus - pt.Minus},
@@ -168,7 +168,7 @@ func (s *Service) setNote(w http.ResponseWriter, r *http.Request, a auth.Actor, 
 	if err != nil {
 		return err
 	}
-	if _, err := q.MemberDetails(ctx, dbq.MemberDetailsParams{MemberID: mid, ClassID: c.ID, OrgID: c.OrgID}); errors.Is(err, pgx.ErrNoRows) {
+	if _, err := q.MemberDetails(ctx, dbq.MemberDetailsParams{MemberID: mid, ClassID: c.ID, OrgID: c.OrgID, Now: s.clock()}); errors.Is(err, pgx.ErrNoRows) {
 		return httpx.NotFound("not_found")
 	} else if err != nil {
 		return err

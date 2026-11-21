@@ -40,7 +40,7 @@ export function UnreadBadge({ testId, count, className }: { testId: string; coun
  * region that speaks when the names change, not on every frame; in the
  * class channel it is plain text (a busy class would be too noisy).
  */
-export function TypingLine({ testId, channelId, live = false }: { testId: string; channelId: string; live?: boolean }) {
+export function TypingLine({ testId, channelId, live = false, className }: { testId: string; channelId: string; live?: boolean; className?: string }) {
   const { t } = useI18n()
   const names = useTypingNames(channelId).map((n) => n || t('chat.typing.someone'))
   const text =
@@ -58,7 +58,7 @@ export function TypingLine({ testId, channelId, live = false }: { testId: string
       aria-live={live ? 'polite' : undefined}
       aria-atomic={live ? true : undefined}
       dir="auto"
-      className="min-h-4 truncate text-xs text-fg-muted italic"
+      className={cn('min-h-4 truncate text-xs text-fg-muted italic', className)}
     >
       {text}
     </p>

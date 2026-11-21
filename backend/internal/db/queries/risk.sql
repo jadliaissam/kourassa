@@ -17,12 +17,14 @@ ON CONFLICT (class_id) DO UPDATE SET enabled = EXCLUDED.enabled, rules = EXCLUDE
 RETURNING *;
 
 -- The members the rules evaluate: active memberships of active accounts
--- (never a pending, removed or "former" member).
+-- (never a pending, removed or "former" member). The first 2000 by name, as
+-- the gradebook's and the students list's own cap (UX4-T01s): the same
+-- students are read by all three.
 -- name: RiskMembers :many
 SELECT m.id, m.joined_at FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status = 'active'
 WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
-ORDER BY m.id
+ORDER BY lower(a.display_name), m.id
 LIMIT 2000;
 
 -- The class's attendance records in closed sessions, with the session's

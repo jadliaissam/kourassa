@@ -162,11 +162,38 @@ func TestStudentDeletion(t *testing.T) {
 	}
 	// Reports (M8-T04a): hers on the professor's message goes with her
 	// account; Badr's on her message stays, on the tombstone.
-	if _, err := f.owner.Exec(ctx, `INSERT INTO chat_reports (id, org_id, class_id, message_id, reporter_id, reason)
-		SELECT gen_random_uuid(), $1, $2, m.id, x.reporter, x.reason FROM (VALUES ('prof-1', $3::uuid, 'PII-REPORT'), ('her-1', (SELECT account_id FROM class_members WHERE id = $4), 'Hors sujet')) AS x (cid, reporter, reason)
+	if _, err := f.owner.Exec(ctx, `INSERT INTO chat_reports (id, org_id, class_id, message_id, reporter_id, reason, author_id)
+		SELECT gen_random_uuid(), $1, $2, m.id, x.reporter, x.reason, x.author FROM (VALUES ('prof-1', $3::uuid, 'PII-REPORT', NULL::uuid), ('her-1', (SELECT account_id FROM class_members WHERE id = $4), 'Hors sujet', $3::uuid)) AS x (cid, reporter, reason, author)
 		JOIN chat_messages m ON m.client_id = x.cid AND m.channel_id = $5`,
 		w.A.Org.ID, class, acct, badrID, chatClass); err != nil {
 		t.Fatal(err)
+	}
+	// Reactions, a pin and an answer (UX3-T01s): her reaction on the
+	// professor's message goes with her account, Badr's on it stays; Badr's
+	// and the professor's reactions on her message, the pins and the answer
+	// link on it go with its tombstone; the pin on the professor's message
+	// stays. The professor's message replies to hers and is marked as its
+	// answer.
+	for _, x := range []struct {
+		q    string
+		args []any
+	}{
+		{`INSERT INTO chat_reactions (message_id, account_id, emoji, org_id, class_id, channel_id)
+		  SELECT m.id, x.acc, '👍', $1, $2, $3 FROM (VALUES ('prof-1', $4::uuid), ('prof-1', (SELECT account_id FROM class_members WHERE id = $5)),
+		    ('her-1', (SELECT account_id FROM class_members WHERE id = $5)), ('her-1', $6::uuid)) AS x (cid, acc) JOIN chat_messages m ON m.client_id = x.cid AND m.channel_id = $3`,
+			[]any{w.A.Org.ID, class, chatClass, acct, badrID, w.A.Professor.ID}},
+		{`INSERT INTO chat_pins (message_id, org_id, class_id, channel_id, pinned_by)
+		  SELECT m.id, $1, $2, $3, $4 FROM chat_messages m WHERE m.channel_id = $3 AND m.client_id IN ('her-1', 'prof-1')`,
+			[]any{w.A.Org.ID, class, chatClass, w.A.Professor.ID}},
+		{`UPDATE chat_messages SET reply_to_id = (SELECT id FROM chat_messages WHERE channel_id = $1 AND client_id = 'her-1') WHERE channel_id = $1 AND client_id = 'prof-1'`,
+			[]any{chatClass}},
+		{`INSERT INTO chat_answers (question_id, message_id, org_id, class_id, channel_id, marked_by)
+		  SELECT q.id, a.id, $1, $2, $3, $4 FROM chat_messages q, chat_messages a WHERE q.channel_id = $3 AND q.client_id = 'her-1' AND a.channel_id = $3 AND a.client_id = 'prof-1'`,
+			[]any{w.A.Org.ID, class, chatClass, w.A.Professor.ID}},
+	} {
+		if _, err := f.owner.Exec(ctx, x.q, x.args...); err != nil {
+			t.Fatalf("%v\n%s", err, x.q)
+		}
 	}
 	// Read marks (M8-T05a): hers (class channel and DM) go with her
 	// account, the professor's in her DM with the channel; his in the class
@@ -554,6 +581,15 @@ func TestStudentDeletion(t *testing.T) {
 		herReads != 0 || dmReads != 0 || profReads != 1 {
 		t.Errorf("chat reads after the deletion: hers %d, her DM's %d, the professor's in the class channel %d, %v", herReads, dmReads, profReads, err)
 	}
+	var herReactions, keptReactions, keptPins, keptAnswers int
+	if err := f.owner.QueryRow(ctx, `SELECT (SELECT count(*) FROM chat_reactions WHERE account_id = $1),
+		  (SELECT count(*) FROM chat_reactions WHERE class_id = $2),
+		  (SELECT count(*) FROM chat_pins WHERE class_id = $2),
+		  (SELECT count(*) FROM chat_answers WHERE class_id = $2)`, acct, class).Scan(&herReactions, &keptReactions, &keptPins, &keptAnswers); err != nil ||
+		herReactions != 0 || keptReactions != 1 || keptPins != 1 || keptAnswers != 0 {
+		t.Errorf("reactions after the deletion: hers %d, in the class %d (want Badr's on the professor's message), pins %d (want the professor's message's), answers %d, %v",
+			herReactions, keptReactions, keptPins, keptAnswers, err)
+	}
 	// Her tombstones hold no file; her file is gone (row and object), the
 	// professor's in her DM released (ref_count 0, listed for the sweep).
 	var withFile, herFiles, profRefs, profUnref int
@@ -565,11 +601,12 @@ func TestStudentDeletion(t *testing.T) {
 		t.Errorf("chat files after the deletion: messages with a file %d, her files %d, the professor's ref_count %d, unreferenced %d, %v", withFile, herFiles, profRefs, profUnref, err)
 	}
 	// Her report goes; Badr's on her message stays, on a sender-less
-	// tombstone without body.
+	// tombstone without body, its details (what Badr wrote about her)
+	// cleared and its author unlinked (UX3-T04s).
 	var herReports, badrReports int
 	if err := f.owner.QueryRow(ctx, `SELECT (SELECT count(*) FROM chat_reports WHERE reporter_id = $1 OR reason = 'PII-REPORT'),
 		  (SELECT count(*) FROM chat_reports r JOIN chat_messages m ON m.id = r.message_id
-		   WHERE m.client_id = 'her-1' AND m.sender_id IS NULL AND m.body = '' AND m.file_id IS NULL AND m.deleted_at IS NOT NULL AND r.reason = 'Hors sujet')`, acct).Scan(&herReports, &badrReports); err != nil ||
+		   WHERE m.client_id = 'her-1' AND m.sender_id IS NULL AND m.body = '' AND m.file_id IS NULL AND m.deleted_at IS NOT NULL AND r.reason IS NULL AND r.author_id IS NULL)`, acct).Scan(&herReports, &badrReports); err != nil ||
 		herReports != 0 || badrReports != 1 {
 		t.Errorf("chat reports after the deletion: hers %d, Badr's on her tombstone %d, %v", herReports, badrReports, err)
 	}

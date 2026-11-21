@@ -104,7 +104,7 @@ func (q *Queries) CreateClassGroup(ctx context.Context, arg CreateClassGroupPara
 
 const createClassMember = `-- name: CreateClassMember :one
 INSERT INTO class_members (id, org_id, class_id, account_id, status) VALUES ($1, $2, $3, $4, $5)
-RETURNING id, org_id, class_id, account_id, role, status, professor_note, joined_at, updated_at, chat_muted_at, leaderboard_optin
+RETURNING id, org_id, class_id, account_id, role, status, professor_note, joined_at, updated_at, chat_muted_at, leaderboard_optin, chat_muted_until
 `
 
 type CreateClassMemberParams struct {
@@ -137,6 +137,7 @@ func (q *Queries) CreateClassMember(ctx context.Context, arg CreateClassMemberPa
 		&i.UpdatedAt,
 		&i.ChatMutedAt,
 		&i.LeaderboardOptin,
+		&i.ChatMutedUntil,
 	)
 	return i, err
 }
@@ -222,7 +223,7 @@ func (q *Queries) GetClassGroup(ctx context.Context, arg GetClassGroupParams) (C
 }
 
 const getClassMemberForUpdate = `-- name: GetClassMemberForUpdate :one
-SELECT id, org_id, class_id, account_id, role, status, professor_note, joined_at, updated_at, chat_muted_at, leaderboard_optin FROM class_members WHERE id = $1 AND org_id = $2 AND class_id = $3 FOR NO KEY UPDATE
+SELECT id, org_id, class_id, account_id, role, status, professor_note, joined_at, updated_at, chat_muted_at, leaderboard_optin, chat_muted_until FROM class_members WHERE id = $1 AND org_id = $2 AND class_id = $3 FOR NO KEY UPDATE
 `
 
 type GetClassMemberForUpdateParams struct {
@@ -246,6 +247,7 @@ func (q *Queries) GetClassMemberForUpdate(ctx context.Context, arg GetClassMembe
 		&i.UpdatedAt,
 		&i.ChatMutedAt,
 		&i.LeaderboardOptin,
+		&i.ChatMutedUntil,
 	)
 	return i, err
 }
@@ -341,23 +343,25 @@ func (q *Queries) ListClassGroups(ctx context.Context, arg ListClassGroupsParams
 }
 
 const listClassMembers = `-- name: ListClassMembers :many
-SELECT m.id, m.account_id, m.status, m.joined_at, m.chat_muted_at, a.display_name, a.email, lower(a.display_name)::text AS sort_name,
+SELECT m.id, m.account_id, m.status, m.joined_at, (CASE WHEN m.chat_muted_at IS NOT NULL AND (m.chat_muted_until IS NULL OR m.chat_muted_until > $1::timestamptz) THEN m.chat_muted_at END) AS chat_muted_at,
+       (CASE WHEN m.chat_muted_at IS NOT NULL AND m.chat_muted_until > $1::timestamptz THEN m.chat_muted_until END) AS chat_muted_until, a.display_name, a.email, lower(a.display_name)::text AS sort_name,
        coalesce((SELECT jsonb_agg(jsonb_build_object('id', g.id, 'kind', g.kind, 'name', g.name) ORDER BY g.kind, g.name)
                  FROM member_groups mg JOIN class_groups g ON g.id = mg.group_id AND g.org_id = mg.org_id
                  WHERE mg.member_id = m.id AND mg.org_id = m.org_id), '[]')::jsonb AS groups
 FROM class_members m
 JOIN accounts a ON a.id = m.account_id
-WHERE m.org_id = $1 AND m.class_id = $2 AND m.status = $3
-  AND ($4::uuid IS NULL OR EXISTS (
-        SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = $4::uuid))
-  AND (NOT $5::boolean OR NOT EXISTS (
+WHERE m.org_id = $2 AND m.class_id = $3 AND m.status = $4
+  AND ($5::uuid IS NULL OR EXISTS (
+        SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id AND mg.group_id = $5::uuid))
+  AND (NOT $6::boolean OR NOT EXISTS (
         SELECT 1 FROM member_groups mg WHERE mg.member_id = m.id AND mg.org_id = m.org_id))
-  AND ($6::uuid IS NULL OR (lower(a.display_name), m.id) > ($7::text, $6::uuid))
+  AND ($7::uuid IS NULL OR (lower(a.display_name), m.id) > ($8::text, $7::uuid))
 ORDER BY lower(a.display_name), m.id
-LIMIT $8
+LIMIT $9
 `
 
 type ListClassMembersParams struct {
+	Now        time.Time
 	OrgID      uuid.UUID
 	ClassID    uuid.UUID
 	Status     string
@@ -369,15 +373,16 @@ type ListClassMembersParams struct {
 }
 
 type ListClassMembersRow struct {
-	ID          uuid.UUID
-	AccountID   uuid.UUID
-	Status      string
-	JoinedAt    time.Time
-	ChatMutedAt *time.Time
-	DisplayName string
-	Email       string
-	SortName    string
-	Groups      []byte
+	ID             uuid.UUID
+	AccountID      uuid.UUID
+	Status         string
+	JoinedAt       time.Time
+	ChatMutedAt    interface{}
+	ChatMutedUntil interface{}
+	DisplayName    string
+	Email          string
+	SortName       string
+	Groups         []byte
 }
 
 // A page of members with their groups (kind, name), by name; keyset on
@@ -385,6 +390,7 @@ type ListClassMembersRow struct {
 // members in no group.
 func (q *Queries) ListClassMembers(ctx context.Context, arg ListClassMembersParams) ([]ListClassMembersRow, error) {
 	rows, err := q.db.Query(ctx, listClassMembers,
+		arg.Now,
 		arg.OrgID,
 		arg.ClassID,
 		arg.Status,
@@ -407,6 +413,7 @@ func (q *Queries) ListClassMembers(ctx context.Context, arg ListClassMembersPara
 			&i.Status,
 			&i.JoinedAt,
 			&i.ChatMutedAt,
+			&i.ChatMutedUntil,
 			&i.DisplayName,
 			&i.Email,
 			&i.SortName,
@@ -530,7 +537,7 @@ func (q *Queries) RenameClassGroup(ctx context.Context, arg RenameClassGroupPara
 const setClassMemberStatus = `-- name: SetClassMemberStatus :one
 UPDATE class_members SET status = $1, updated_at = now()
 WHERE id = $2 AND org_id = $3 AND class_id = $4
-RETURNING id, org_id, class_id, account_id, role, status, professor_note, joined_at, updated_at, chat_muted_at, leaderboard_optin
+RETURNING id, org_id, class_id, account_id, role, status, professor_note, joined_at, updated_at, chat_muted_at, leaderboard_optin, chat_muted_until
 `
 
 type SetClassMemberStatusParams struct {
@@ -560,6 +567,7 @@ func (q *Queries) SetClassMemberStatus(ctx context.Context, arg SetClassMemberSt
 		&i.UpdatedAt,
 		&i.ChatMutedAt,
 		&i.LeaderboardOptin,
+		&i.ChatMutedUntil,
 	)
 	return i, err
 }

@@ -200,14 +200,19 @@ type Service struct {
 	pool     *pgxpool.Pool
 	store    Store // nil: not configured
 	defaults Limits
+	// now is the clock of a chat mute's expiry (UX3-T04s); tests set it.
+	now func() time.Time
 }
 
 // New returns the service. store nil means file storage is not configured:
 // the routes answer 503 files_not_configured. defaults are the env limits
 // (UPLOAD_MAX_BYTES, UPLOAD_TYPES).
 func New(pool *pgxpool.Pool, store Store, defaults Limits) *Service {
-	return &Service{pool: pool, store: store, defaults: defaults}
+	return &Service{pool: pool, store: store, defaults: defaults, now: time.Now}
 }
+
+// SetClock replaces the clock (tests): the end of a chat mute is read with it.
+func (s *Service) SetClock(now func() time.Time) { s.now = now }
 
 // Store is the file storage (nil: not configured), for a service that
 // removes files (the student purge, M1-T23b).
@@ -491,7 +496,7 @@ func (s *Service) createChatAttachment(r *http.Request, a auth.Actor, in createR
 	var f dbq.File
 	err := db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
 		q := dbq.New(tx)
-		ch, err := q.ChatChannel(ctx, dbq.ChatChannelParams{ID: *in.ChannelID, OrgID: org, AccountID: a.AccountID})
+		ch, err := q.ChatChannel(ctx, dbq.ChatChannelParams{ID: *in.ChannelID, OrgID: org, AccountID: a.AccountID, Now: s.now()})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return httpx.NotFound("not_found")
 		} else if err != nil {
@@ -709,7 +714,7 @@ func (s *Service) chatReader(ctx context.Context, q *dbq.Queries, a auth.Actor, 
 	} else if err != nil {
 		return false, err
 	}
-	c, err := q.ChatChannel(ctx, dbq.ChatChannelParams{ID: ch, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
+	c, err := q.ChatChannel(ctx, dbq.ChatChannelParams{ID: ch, OrgID: a.ActiveOrgID, AccountID: a.AccountID, Now: s.now()})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	} else if err != nil {

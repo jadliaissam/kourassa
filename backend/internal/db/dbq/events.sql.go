@@ -155,6 +155,22 @@ func (q *Queries) InsertEventEach(ctx context.Context, arg InsertEventEachParams
 	return items, nil
 }
 
+const lockTopicSeqs = `-- name: LockTopicSeqs :exec
+INSERT INTO topic_seq (topic, last_seq)
+SELECT t.topic, 0 FROM unnest($1::text[]) AS t (topic) ORDER BY t.topic
+ON CONFLICT (topic) DO UPDATE SET last_seq = topic_seq.last_seq
+`
+
+// Takes the topic_seq rows of topics (made at 0 when absent) in topic order
+// and holds them until the commit (realtime.LockTopics): a transaction that
+// emits to many topics one at a time takes them first, in order, so it cannot
+// deadlock with another that does the same or uses EmitEach.
+// scope-exempt: platform table; the topics are chosen by the emitting service
+func (q *Queries) LockTopicSeqs(ctx context.Context, topics []string) error {
+	_, err := q.db.Exec(ctx, lockTopicSeqs, topics)
+	return err
+}
+
 const nextTopicSeq = `-- name: NextTopicSeq :one
 INSERT INTO topic_seq (topic, last_seq) VALUES ($1, 1)
 ON CONFLICT (topic) DO UPDATE SET last_seq = topic_seq.last_seq + 1

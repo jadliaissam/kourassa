@@ -405,9 +405,13 @@ const workspaceClassRoute = createRoute({
   getParentRoute: () => workspaceOrgRoute,
   path: 'classes/$classId',
   // chat=reports (M8-T04b): the bell's link to the Discussion tab's "Signalements".
-  validateSearch: (search: Record<string, unknown>): { tab?: ClassTabSearch; chat?: 'reports' } => ({
+  // UX3-T07: the phone Discussion's place (thread = class or a member id, chat = search or reports, report = the one under review).
+  validateSearch: (search: Record<string, unknown>): { tab?: ClassTabSearch; chat?: 'reports' | 'search'; thread?: string; report?: string; preview?: '1' } => ({
     tab: CLASS_TABS.includes(search.tab as ClassTabSearch) && search.tab !== 'overview' ? (search.tab as ClassTabSearch) : undefined,
-    chat: search.chat === 'reports' ? 'reports' : undefined,
+    chat: search.chat === 'reports' || search.chat === 'search' ? search.chat : undefined,
+    thread: typeof search.thread === 'string' && search.thread !== '' && search.thread.length <= 64 ? search.thread : undefined,
+    report: typeof search.report === 'string' && search.report !== '' && search.report.length <= 64 ? search.report : undefined,
+    preview: search.preview === '1' || search.preview === 1 ? '1' : undefined,
   }),
   component: lazyRouteComponent(() => import('./pages/ClassesPages'), 'ClassPage'),
 })

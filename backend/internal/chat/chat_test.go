@@ -36,6 +36,7 @@ type fixture struct {
 	w     *authztest.World
 	svc   *chat.Service
 	reg   *authz.Registry
+	cls   *classes.Service
 }
 
 func newFixture(t *testing.T) fixture {
@@ -49,8 +50,9 @@ func newFixture(t *testing.T) fixture {
 	reg := authz.NewRegistry(mux, authn)
 	svc.Routes(reg)
 	// The professor's class read (chat_class_enabled).
-	classes.New(api).Routes(reg)
-	return fixture{h: mux, api: api, owner: owner, authn: authn, w: authztest.NewWorld(t, authn, owner), svc: svc, reg: reg}
+	cls := classes.New(api)
+	cls.Routes(reg)
+	return fixture{cls: cls, h: mux, api: api, owner: owner, authn: authn, w: authztest.NewWorld(t, authn, owner), svc: svc, reg: reg}
 }
 
 func (f fixture) do(method, path, body string, c *http.Cookie) *httptest.ResponseRecorder {
@@ -91,9 +93,14 @@ func want(t *testing.T, what string, rec *httptest.ResponseRecorder, status int,
 // class makes a class of org A's professor.
 func (f fixture) class(t *testing.T, title string) uuid.UUID {
 	t.Helper()
+	return f.classIn(t, f.w.A.Org.ID, f.w.A.Professor.ID, title)
+}
+
+// classIn makes a class of professor prof in org.
+func (f fixture) classIn(t *testing.T, org, prof uuid.UUID, title string) uuid.UUID {
+	t.Helper()
 	ctx := context.Background()
 	q := dbq.New(f.owner)
-	org, prof := f.w.A.Org.ID, f.w.A.Professor.ID
 	var semID uuid.UUID
 	if err := f.owner.QueryRow(ctx, `SELECT id FROM semesters WHERE org_id = $1 LIMIT 1`, org).Scan(&semID); err != nil {
 		start := time.Date(2025, 9, 1, 0, 0, 0, 0, time.UTC)

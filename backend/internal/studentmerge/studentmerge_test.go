@@ -232,7 +232,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"roster_entries.claimed_by":     followsMembership,
 		// Moved (decision 3).
 		"class_members.account_id": moved, "files.owner_id": moved, "chat_messages.sender_id": moved,
-		"chat_messages.deleted_by": moved, "chat_reads.account_id": moved, "chat_reports.reporter_id": moved,
+		"chat_messages.deleted_by": moved, "chat_reads.account_id": moved, "chat_reactions.account_id": moved, "chat_reports.reporter_id": moved, "chat_reports.author_id": moved,
 		"notifications.account_id": moved, "absence_alerts.account_id": moved, "feedback.account_id": moved,
 		// Gone with the absorbed account.
 		"sessions.account_id": goesWithAccount, "student_profiles.account_id": goesWithAccount,
@@ -247,7 +247,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"assessment_extensions.updated_by": notStudent, "assignment_extensions.granted_by": notStudent,
 		"assignment_feedback.updated_by": notStudent, "attendance_records.corrected_by": notStudent,
 		"attendance_sessions.closed_by": notStudent, "attendance_sessions.created_by": notStudent,
-		"chat_reports.handled_by": notStudent, "class_section_release.updated_by": notStudent, "class_engagement.updated_by": notStudent,
+		"chat_reports.handled_by": notStudent, "chat_pins.pinned_by": notStudent, "chat_answers.marked_by": notStudent, "class_section_release.updated_by": notStudent, "class_engagement.updated_by": notStudent,
 		"class_risk.updated_by": notStudent, "member_flag_snoozes.snoozed_by": notStudent,
 		"classes.owner_id": notStudent, "course_collaborators.created_by": notStudent,
 		"course_collaborators.owner_id": notStudent, "course_collaborators.professor_id": notStudent,
@@ -278,6 +278,8 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"sessions.impersonator_id":     "c", // the admin impersonating: a platform admin, never a student
 		"password_resets.requested_by": "n", // the admin who sent a professor a reset link
 		"chat_reports.handled_by":      "n", // the class's professor who handled a report
+		"chat_pins.pinned_by":          "n", // the class's owner who pinned a message
+		"chat_answers.marked_by":       "n", // the class's owner who marked an answer
 		"org_ai_keys.created_by":       "n", // the admin who set an org's key
 		"org_ai_budgets.updated_by":    "n", // the admin who set an org's AI budget
 	}

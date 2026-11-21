@@ -21,7 +21,7 @@ var ErrRolledBack = errors.New("rolled back")
 // (tests: the message and its event leave together).
 func (s *Service) StoreThenRollBack(ctx context.Context, pool *pgxpool.Pool, a auth.Actor, channel uuid.UUID, clientID, body string) error {
 	return db.InTx(ctx, pool, a.Scope(), func(tx pgx.Tx) error {
-		if _, _, _, err := s.store(ctx, dbq.New(tx), a, channel, clientID, body, attachment{}); err != nil {
+		if _, _, _, err := s.store(ctx, dbq.New(tx), a, channel, clientID, body, attachment{}, nil); err != nil {
 			return err
 		}
 		return ErrRolledBack
@@ -37,7 +37,7 @@ func (s *Service) StoreFile(ctx context.Context, pool *pgxpool.Pool, a auth.Acto
 		wait time.Duration
 	)
 	err := db.InTx(ctx, pool, a.Scope(), func(tx pgx.Tx) (err error) {
-		m, _, wait, err = s.store(ctx, dbq.New(tx), a, channel, clientID, "", attachment{file: &dbq.File{ID: file}})
+		m, _, wait, err = s.store(ctx, dbq.New(tx), a, channel, clientID, "", attachment{file: &dbq.File{ID: file}}, nil)
 		return err
 	})
 	return m, wait, err

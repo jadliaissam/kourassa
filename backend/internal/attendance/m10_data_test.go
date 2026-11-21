@@ -326,9 +326,9 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"grade_overrides.member_id": scrubbed, "participation_marks.member_id": scrubbed, "roster_entries.claimed_by": scrubbed,
 		// The account's own rows.
 		"class_members.account_id": moved, "files.owner_id": deleted, "impersonations.account_id": deleted,
-		"chat_messages.sender_id": setNull, "chat_messages.deleted_by": setNull,
+		"chat_messages.sender_id": setNull, "chat_messages.deleted_by": setNull, "chat_reports.author_id": setNull,
 		"absence_alerts.account_id": cascade, "calendar_feeds.account_id": cascade, "chat_reads.account_id": cascade,
-		"chat_reports.reporter_id": cascade, "email_verifications.account_id": cascade, "identity_reviews.account_id": cascade,
+		"chat_reports.reporter_id": cascade, "chat_reactions.account_id": cascade, "email_verifications.account_id": cascade, "identity_reviews.account_id": cascade,
 		"institutional_email_codes.account_id": cascade, "notification_prefs.account_id": cascade, "notifications.account_id": cascade,
 		"password_resets.account_id": cascade, "sessions.account_id": cascade, "student_profiles.account_id": cascade,
 		"ws_dedupe.account_id": cascade,
@@ -340,7 +340,7 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"assessment_extensions.updated_by": notStudent, "assignment_extensions.granted_by": notStudent,
 		"assignment_feedback.updated_by": notStudent, "attendance_records.corrected_by": notStudent,
 		"attendance_sessions.closed_by": notStudent, "attendance_sessions.created_by": notStudent,
-		"chat_reports.handled_by": notStudent, "class_section_release.updated_by": notStudent, "class_engagement.updated_by": notStudent,
+		"chat_reports.handled_by": notStudent, "chat_pins.pinned_by": notStudent, "chat_answers.marked_by": notStudent, "class_section_release.updated_by": notStudent, "class_engagement.updated_by": notStudent,
 		"class_risk.updated_by": notStudent, "member_flag_snoozes.snoozed_by": notStudent,
 		"classes.owner_id": notStudent, "course_collaborators.created_by": notStudent,
 		"course_collaborators.owner_id": notStudent, "course_collaborators.professor_id": notStudent,
@@ -361,7 +361,7 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 	notStudentOnDelete := map[string]string{
 		"ai_requests.owner_id": "c", "ai_generations.owner_id": "c", "ai_question_drafts.owner_id": "c",
 		"ai_suggestions.owner_id": "c", "professor_ai_keys.owner_id": "c", "sessions.impersonator_id": "c",
-		"password_resets.requested_by": "n", "chat_reports.handled_by": "n", "org_ai_keys.created_by": "n", "org_ai_budgets.updated_by": "n",
+		"password_resets.requested_by": "n", "chat_reports.handled_by": "n", "chat_pins.pinned_by": "n", "chat_answers.marked_by": "n", "org_ai_keys.created_by": "n", "org_ai_budgets.updated_by": "n",
 	}
 	excluded := map[string]bool{"audit_log.impersonator_id": true, "impersonations.admin_id": true, "sessions.parent_session_id": true}
 	rows, err := pool.Query(ctx, `

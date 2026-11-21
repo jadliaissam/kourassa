@@ -72,7 +72,7 @@ func (s *Service) markRead(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	if err != nil {
 		return err
 	}
-	ch, err := access(r, q, a, id)
+	ch, err := s.access(r, q, a, id)
 	if err != nil {
 		return err
 	}
@@ -141,9 +141,9 @@ func (s *Service) online(org uuid.UUID, accounts []uuid.UUID) map[uuid.UUID]bool
 }
 
 // presence answers GET /app/classes/{id}/chat/presence. The class's owner:
-// {online_member_ids}, the class's active students (account not disabled)
+// {online_member_ids, online_count}, the class's active students (account not disabled)
 // with a live socket in the class's org now, in member id order. An active
-// student: {professor_online}, whether the owner has one, while either
+// student: {professor_online, online_count}, whether the owner has one, while either
 // switch is on (403 chat_disabled when both are off); never her
 // classmates'. Anyone else 404. From the hub on each call, never stored; an
 // impersonation's socket is nobody's presence.
@@ -152,32 +152,41 @@ func (s *Service) presence(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	if err != nil {
 		return err
 	}
-	x, err := chatClass(r, q, a, id)
+	x, err := s.chatClass(r, q, a, id)
 	if err != nil {
 		return err
 	}
+	if !x.IsOwner && !x.ChatClassEnabled && !x.ChatDmEnabled {
+		return errDisabled()
+	}
+	ms, err := q.ChatPresenceMembers(r.Context(), dbq.ChatPresenceMembersParams{ClassID: x.ID, OrgID: x.OrgID})
+	if err != nil {
+		return err
+	}
+	accounts := make([]uuid.UUID, 0, len(ms)+1)
+	for _, m := range ms {
+		accounts = append(accounts, m.AccountID)
+	}
+	accounts = append(accounts, x.OwnerID)
+	on := s.online(x.OrgID, accounts)
+	// The count: the class's people with a live socket, its active
+	// students and its professor (UX3-T02s). Nobody's identity.
+	count := 0
+	for _, acc := range accounts {
+		if on[acc] {
+			count++
+		}
+	}
 	if x.IsOwner {
-		ms, err := q.ChatPresenceMembers(r.Context(), dbq.ChatPresenceMembersParams{ClassID: x.ID, OrgID: x.OrgID})
-		if err != nil {
-			return err
-		}
-		accounts := make([]uuid.UUID, 0, len(ms))
-		for _, m := range ms {
-			accounts = append(accounts, m.AccountID)
-		}
-		on := s.online(x.OrgID, accounts)
 		ids := []uuid.UUID{}
 		for _, m := range ms {
 			if on[m.AccountID] {
 				ids = append(ids, m.ID)
 			}
 		}
-		return httpx.JSON(w, http.StatusOK, map[string][]uuid.UUID{"online_member_ids": ids})
+		return httpx.JSON(w, http.StatusOK, map[string]any{"online_member_ids": ids, "online_count": count})
 	}
-	if !x.ChatClassEnabled && !x.ChatDmEnabled {
-		return errDisabled()
-	}
-	return httpx.JSON(w, http.StatusOK, map[string]bool{"professor_online": s.online(x.OrgID, []uuid.UUID{x.OwnerID})[x.OwnerID]})
+	return httpx.JSON(w, http.StatusOK, map[string]any{"professor_online": on[x.OwnerID], "online_count": count})
 }
 
 // socketTyping handles chat.typing {channel_id}: the caller is typing in
@@ -227,7 +236,7 @@ func (s *Service) typingTopics(ctx context.Context, a auth.Actor, id uuid.UUID) 
 	scope.ReadOnly = true
 	var ch dbq.ChatChannelRow
 	err := db.InTx(ctx, s.pool, scope, func(tx pgx.Tx) (err error) {
-		ch, err = accessCtx(ctx, dbq.New(tx), a, id)
+		ch, err = s.accessCtx(ctx, dbq.New(tx), a, id)
 		return err
 	})
 	if err != nil {

@@ -101,8 +101,8 @@ test('moderation: delete, mute (DM still open), report through the bell, a stude
 
   // Amina reports Youssef's other message with a reason.
   await row(amina, 'student-chat', 'Propos à signaler').locator('[data-testid$="-report"]').click()
-  // The reason takes the focus when the dialog opens.
-  await expect(amina.getByTestId('student-chat-conversation-report-reason')).toBeFocused()
+  // On the phone sheet (UX3-T07) the details field is not focused on open: the keyboard would cover the kinds.
+  await expect(amina.getByTestId('student-chat-conversation-report-reason')).not.toBeFocused()
   await amina.getByTestId('student-chat-conversation-report-reason').fill('Propos insultants')
   await expect(amina.getByTestId('student-chat-conversation-report-counter')).toContainText('17')
   await amina.getByTestId('student-chat-conversation-report-submit').click()
@@ -126,10 +126,11 @@ test('moderation: delete, mute (DM still open), report through the bell, a stude
   await item.click()
   await expect(prof).toHaveURL(/tab=discussion/)
   const reports = prof.locator('[data-testid^="class-reports-row-"][data-testid$="-body"]')
-  await expect(reports).toHaveText(['Propos à signaler'])
-  await expect(prof.locator('[data-testid^="class-reports-row-"][data-testid$="-reporter-name"]')).toHaveText(['Amina Benali'])
-  await expect(prof.locator('[data-testid^="class-reports-row-"][data-testid$="-reason-text"]')).toHaveText(['Propos insultants'])
-  await prof.locator('[data-testid^="class-reports-row-"][data-testid$="-jump"]').click()
+  await expect(reports).toHaveText(['« Propos à signaler »'])
+  // The reporter and his note are the owner's review (UX3-T06), never the list's.
+  await expect(prof.getByTestId('class-report-review-fact-reporters-value')).toHaveText('Amina B.')
+  await expect(prof.getByTestId('class-report-review-note')).toContainText('Propos insultants')
+  await prof.getByTestId('class-report-review-jump').click()
   const reported = row(prof, 'class-chat', 'Propos à signaler')
   await expect(reported).toHaveAttribute('data-highlighted', 'true')
   await expect(reported).toBeFocused()
@@ -137,15 +138,49 @@ test('moderation: delete, mute (DM still open), report through the bell, a stude
   await reported.locator('[data-testid$="-actions"]').click()
   await prof.locator('[data-testid$="-actions-delete"]').click()
   await prof.getByTestId('class-chat-conversation-delete-confirm').click()
+  await prof.getByTestId('class-discussion-reports-examine').click()
   const tombstones = prof.locator('[data-testid^="class-reports-row-"][data-testid$="-tombstone"]')
   await expect(tombstones).toHaveText(['Message supprimé'])
   await expect(reports).toHaveCount(0)
   await expect(prof.getByText('Propos à signaler')).toHaveCount(0)
-  await prof.locator('[data-testid^="class-reports-row-"][data-testid$="-handle"]').click()
+  // "Classer sans suite" closes it, with no action on the message.
+  await prof.getByTestId('class-report-review-decision-dismiss').check({ force: true })
+  await prof.getByTestId('class-report-review-apply').click()
   await expect(prof.getByTestId('class-reports-empty')).toBeVisible()
   await prof.getByTestId('class-reports-filter-handled').click()
   await expect(tombstones).toHaveText(['Message supprimé'])
   await expect(prof.locator('[data-testid^="class-reports-row-"][data-testid$="-handled"]')).toHaveCount(1)
+
+  // Search (UX3-T06): live messages only, highlighted, the thread around the hit.
+  await prof.goto(`/workspace/${orgId}/classes/${cls.id}?tab=discussion`)
+  await prof.getByTestId('class-chat-search-open').click()
+  await prof.getByTestId('discussion-search-input').fill('bonjour')
+  const hit = prof.locator('[data-testid^="discussion-search-hit-"][data-testid$="-excerpt"]')
+  await expect(hit).toHaveCount(1)
+  await expect(hit.locator('mark')).toHaveText('Bonjour')
+  await expect(prof.getByTestId('discussion-search-banner-position')).toHaveText('1 sur 1')
+  await expect(prof.locator('[data-testid^="discussion-search-msg-"][data-highlighted]')).toContainText('Bonjour à tous')
+  // A deleted message is never a result.
+  await prof.getByTestId('discussion-search-input').fill('Propos')
+  await expect(prof.getByTestId('discussion-search-empty')).toBeVisible()
+
+  // A decision (UX3-T06): Youssef reports Amina's message; "Avertir en privé" sends the text as written.
+  await row(youssef, 'student-chat', 'Bonjour à tous').locator('[data-testid$="-report"]').click()
+  await youssef.getByTestId('student-chat-conversation-report-submit').click()
+  await expect(youssef.getByText('Message signalé à l’enseignant.')).toBeVisible()
+  await prof.goto(`/workspace/${orgId}/classes/${cls.id}?tab=discussion&chat=reports`)
+  await expect(prof.getByTestId('class-report-review-fact-reporters-value')).toHaveText('Youssef A.')
+  // Warning needs the author: enabled once the review is read.
+  await expect(prof.getByTestId('class-report-review-decision-warn')).toBeEnabled()
+  await prof.getByTestId('class-report-review-decision-warn').check({ force: true })
+  await prof.getByTestId('class-report-review-warn-text').fill('Merci de rester courtois.')
+  await prof.getByTestId('class-report-review-apply').click()
+  await expect(prof.getByText('Avertissement envoyé en privé.')).toBeVisible()
+  await expect(prof.getByTestId('class-reports-empty')).toBeVisible()
+  await expect(prof.locator('[data-testid^="class-report-aside-recent-"][data-testid$="-badge"]').first()).toHaveText('Averti')
+  // Amina now has a private conversation with the professor.
+  const aminaChat = (await (await amina.request.get(`/app/classes/${cls.id}/chat`)).json()) as { chat: { channels: { kind: string }[] } }
+  expect(aminaChat.chat.channels.some((c) => c.kind === 'dm')).toBe(true)
 
   // The professor mutes Youssef from the Students tab: his class composer is replaced live; his DM still sends.
   await prof.goto(`/workspace/${orgId}/classes/${cls.id}?tab=students`)

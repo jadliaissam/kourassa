@@ -10,20 +10,26 @@ SELECT c.id, c.org_id, c.owner_id, c.chat_class_enabled, c.chat_dm_enabled, (c.o
        (CASE WHEN ow.status <> 'active' THEN ow.status WHEN om.status IS DISTINCT FROM 'active' THEN 'disabled' ELSE 'active' END)::text AS owner_status,
        ch.id AS channel_id, dm.id AS dm_channel_id, me.id AS member_id,
        -- The caller muted in the class channel (M8-T04a).
-       (me.chat_muted_at IS NOT NULL)::boolean AS muted,
+       -- A mute ends at chat_muted_until (UX3-T04s): the comparison is the expiry.
+       (me.chat_muted_at IS NOT NULL AND (me.chat_muted_until IS NULL OR me.chat_muted_until > @now::timestamptz))::boolean AS muted,
+       (CASE WHEN me.chat_muted_at IS NOT NULL AND me.chat_muted_until > @now::timestamptz THEN me.chat_muted_until END) AS muted_until,
        -- Unread (M8-T05a): others' live messages above the caller's read
        -- mark, counted up to 100 (the web shows 99+), 0 without a channel.
+       -- ORDER BY id makes the planner walk chat_messages_channel_idx from the
+       -- mark (UX3-T04s: without it a plan scanned the whole table).
        (SELECT count(*) FROM (
           SELECT 1 FROM chat_messages um
           WHERE um.channel_id = ch.id AND um.org_id = @org_id AND um.deleted_at IS NULL AND um.sender_id <> @account_id
             AND um.id > coalesce((SELECT r.last_read_id FROM chat_reads r WHERE r.channel_id = ch.id AND r.account_id = @account_id AND r.org_id = @org_id),
                                  '00000000-0000-0000-0000-000000000000'::uuid)
+          ORDER BY um.id
           LIMIT 100) cu)::int AS class_unread,
        (SELECT count(*) FROM (
           SELECT 1 FROM chat_messages um
           WHERE um.channel_id = dm.id AND um.org_id = @org_id AND um.deleted_at IS NULL AND um.sender_id <> @account_id
             AND um.id > coalesce((SELECT r.last_read_id FROM chat_reads r WHERE r.channel_id = dm.id AND r.account_id = @account_id AND r.org_id = @org_id),
                                  '00000000-0000-0000-0000-000000000000'::uuid)
+          ORDER BY um.id
           LIMIT 100) du)::int AS dm_unread
 FROM classes c
 JOIN orgs o ON o.id = c.org_id
@@ -53,7 +59,8 @@ SELECT ch.id, ch.kind, ch.class_id,
        -- The caller muted in this class channel (M8-T04a; never in a DM).
        (ch.kind = 'class' AND EXISTS (
           SELECT 1 FROM class_members mm
-          WHERE mm.class_id = ch.class_id AND mm.org_id = @org_id AND mm.account_id = @account_id AND mm.status = 'active' AND mm.chat_muted_at IS NOT NULL))::boolean AS muted
+          WHERE mm.class_id = ch.class_id AND mm.org_id = @org_id AND mm.account_id = @account_id AND mm.status = 'active' AND mm.chat_muted_at IS NOT NULL
+            AND (mm.chat_muted_until IS NULL OR mm.chat_muted_until > @now::timestamptz)))::boolean AS muted
 FROM chat_channels ch
 JOIN classes c ON c.id = ch.class_id AND c.org_id = ch.org_id
 JOIN orgs o ON o.id = ch.org_id
@@ -108,7 +115,8 @@ SELECT ch.id, ch.kind, ch.class_id, ch.last_message_id,
        -- The caller muted in this class channel (M8-T04a; never in a DM).
        (ch.kind = 'class' AND EXISTS (
           SELECT 1 FROM class_members mm
-          WHERE mm.class_id = ch.class_id AND mm.org_id = @org_id AND mm.account_id = @account_id AND mm.status = 'active' AND mm.chat_muted_at IS NOT NULL))::boolean AS muted
+          WHERE mm.class_id = ch.class_id AND mm.org_id = @org_id AND mm.account_id = @account_id AND mm.status = 'active' AND mm.chat_muted_at IS NOT NULL
+            AND (mm.chat_muted_until IS NULL OR mm.chat_muted_until > @now::timestamptz)))::boolean AS muted
 FROM chat_channels ch
 JOIN classes c ON c.id = ch.class_id AND c.org_id = ch.org_id
 JOIN orgs o ON o.id = ch.org_id
@@ -136,8 +144,8 @@ UPDATE chat_channels SET last_message_id = @last_id WHERE id = @id AND org_id = 
 -- caller and taken by TakeChatFile after this insert; another message's
 -- file is refused by chat_messages_file_key (23505).
 -- name: InsertChatMessage :one
-INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body, file_id)
-VALUES (@id, @org_id, @class_id, @channel_id, @sender_id, @client_id, @body, sqlc.narg(file_id))
+INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body, file_id, reply_to_id)
+VALUES (@id, @org_id, @class_id, @channel_id, @sender_id, @client_id, @body, sqlc.narg(file_id), sqlc.narg(reply_to_id))
 ON CONFLICT (sender_id, client_id) DO NOTHING
 RETURNING created_at;
 
@@ -161,22 +169,54 @@ SELECT id, channel_id FROM chat_messages WHERE sender_id = @sender_id AND client
 -- its file, M8-T03a).
 -- name: GetChatMessage :one
 SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
-       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
+       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size,
+       -- The reply's parent (UX3-T01s): its sender, a 141-character excerpt
+       -- (the handler cuts it), its attachment's name; deleted_at set: a
+       -- tombstone (no text is read).
+       m.reply_to_id, pm.deleted_at AS reply_deleted_at, pa.display_name AS reply_sender_name,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN left(btrim(regexp_replace(pm.body, '\s+', ' ', 'g')), 141) END, '')::text AS reply_excerpt,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN pf.name END, '')::text AS reply_file_name,
+       (pin.message_id IS NOT NULL)::boolean AS pinned,
+       -- This message is the answer to answer_of (marked at answer_at); it is
+       -- a question whose answer is answer_id.
+       ans.question_id AS answer_of, ans.marked_at AS answer_at, acc.message_id AS answer_id
 FROM chat_messages m
 LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
 -- The attachment (M8-T03a): null when none or released.
 LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
+LEFT JOIN chat_messages pm ON pm.id = m.reply_to_id AND pm.org_id = m.org_id AND pm.channel_id = m.channel_id
+LEFT JOIN accounts pa ON pa.id = pm.sender_id AND (pa.org_id IS NULL OR pa.org_id = pm.org_id)
+LEFT JOIN files pf ON pf.id = pm.file_id AND pf.org_id = pm.org_id
+LEFT JOIN chat_pins pin ON pin.message_id = m.id
+LEFT JOIN chat_answers ans ON ans.message_id = m.id
+LEFT JOIN chat_answers acc ON acc.question_id = m.id
 WHERE m.id = @id AND m.org_id = @org_id;
 
 -- A channel's page before a message, newest first (the newest page when
 -- before is null; the bound keeps it an index range).
 -- name: ChatMessagesBefore :many
 SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
-       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
+       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size,
+       -- The reply's parent (UX3-T01s): its sender, a 141-character excerpt
+       -- (the handler cuts it), its attachment's name; deleted_at set: a
+       -- tombstone (no text is read).
+       m.reply_to_id, pm.deleted_at AS reply_deleted_at, pa.display_name AS reply_sender_name,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN left(btrim(regexp_replace(pm.body, '\s+', ' ', 'g')), 141) END, '')::text AS reply_excerpt,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN pf.name END, '')::text AS reply_file_name,
+       (pin.message_id IS NOT NULL)::boolean AS pinned,
+       -- This message is the answer to answer_of (marked at answer_at); it is
+       -- a question whose answer is answer_id.
+       ans.question_id AS answer_of, ans.marked_at AS answer_at, acc.message_id AS answer_id
 FROM chat_messages m
 LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
 -- The attachment (M8-T03a): null when none or released.
 LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
+LEFT JOIN chat_messages pm ON pm.id = m.reply_to_id AND pm.org_id = m.org_id AND pm.channel_id = m.channel_id
+LEFT JOIN accounts pa ON pa.id = pm.sender_id AND (pa.org_id IS NULL OR pa.org_id = pm.org_id)
+LEFT JOIN files pf ON pf.id = pm.file_id AND pf.org_id = pm.org_id
+LEFT JOIN chat_pins pin ON pin.message_id = m.id
+LEFT JOIN chat_answers ans ON ans.message_id = m.id
+LEFT JOIN chat_answers acc ON acc.question_id = m.id
 WHERE m.channel_id = @channel_id AND m.org_id = @org_id
   AND m.id < coalesce(sqlc.narg(before)::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)
 ORDER BY m.id DESC
@@ -185,11 +225,27 @@ LIMIT @lim;
 -- A channel's page after a message (oldest first).
 -- name: ChatMessagesAfter :many
 SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
-       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
+       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size,
+       -- The reply's parent (UX3-T01s): its sender, a 141-character excerpt
+       -- (the handler cuts it), its attachment's name; deleted_at set: a
+       -- tombstone (no text is read).
+       m.reply_to_id, pm.deleted_at AS reply_deleted_at, pa.display_name AS reply_sender_name,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN left(btrim(regexp_replace(pm.body, '\s+', ' ', 'g')), 141) END, '')::text AS reply_excerpt,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN pf.name END, '')::text AS reply_file_name,
+       (pin.message_id IS NOT NULL)::boolean AS pinned,
+       -- This message is the answer to answer_of (marked at answer_at); it is
+       -- a question whose answer is answer_id.
+       ans.question_id AS answer_of, ans.marked_at AS answer_at, acc.message_id AS answer_id
 FROM chat_messages m
 LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
 -- The attachment (M8-T03a): null when none or released.
 LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
+LEFT JOIN chat_messages pm ON pm.id = m.reply_to_id AND pm.org_id = m.org_id AND pm.channel_id = m.channel_id
+LEFT JOIN accounts pa ON pa.id = pm.sender_id AND (pa.org_id IS NULL OR pa.org_id = pm.org_id)
+LEFT JOIN files pf ON pf.id = pm.file_id AND pf.org_id = pm.org_id
+LEFT JOIN chat_pins pin ON pin.message_id = m.id
+LEFT JOIN chat_answers ans ON ans.message_id = m.id
+LEFT JOIN chat_answers acc ON acc.question_id = m.id
 WHERE m.channel_id = @channel_id AND m.org_id = @org_id AND m.id > @after::uuid
 ORDER BY m.id
 LIMIT @lim;
@@ -204,7 +260,7 @@ SELECT channel_id FROM chat_messages WHERE id = @id AND org_id = @org_id;
 -- moves to the "former" account when the student is deleted, M8-T06a);
 -- NULL for the owner's own message or a deleted account's.
 -- name: LockChatMessage :one
-SELECT x.id, x.channel_id, x.class_id, x.sender_id, x.deleted_at, m.id AS sender_member_id
+SELECT x.id, x.channel_id, x.class_id, x.sender_id, x.deleted_at, x.reply_to_id, m.id AS sender_member_id
 FROM chat_messages x
 LEFT JOIN class_members m ON m.class_id = x.class_id AND m.org_id = x.org_id AND m.account_id = x.sender_id
 WHERE x.id = @id AND x.org_id = @org_id
@@ -283,13 +339,13 @@ LIMIT @lim;
 -- A member of the owner's class to mute or unmute (after the class's lock,
 -- classes.Locked): an active member whose account is not disabled.
 -- name: ChatMuteTarget :one
-SELECT m.id, m.account_id, m.chat_muted_at FROM class_members m
+SELECT m.id, m.account_id, m.chat_muted_at, m.chat_muted_until FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status <> 'disabled'
 WHERE m.id = @member_id AND m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
 FOR NO KEY UPDATE OF m;
 
 -- name: SetChatMute :exec
-UPDATE class_members SET chat_muted_at = sqlc.narg(muted_at)::timestamptz
+UPDATE class_members SET chat_muted_at = sqlc.narg(muted_at)::timestamptz, chat_muted_until = sqlc.narg(muted_until)::timestamptz
 WHERE id = @member_id AND class_id = @class_id AND org_id = @org_id;
 
 -- name: ChatClassTitle :one
@@ -297,16 +353,19 @@ SELECT title FROM classes WHERE id = @id AND org_id = @org_id;
 
 -- A report, once per message and reporter (no row: already reported).
 -- name: InsertChatReport :one
-INSERT INTO chat_reports (id, org_id, class_id, message_id, reporter_id, reason)
-VALUES (@id, @org_id, @class_id, @message_id, @reporter_id, sqlc.narg(reason))
+INSERT INTO chat_reports (id, org_id, class_id, message_id, reporter_id, author_id, kind, reason)
+VALUES (@id, @org_id, @class_id, @message_id, @reporter_id, sqlc.narg(author_id), sqlc.narg(kind), sqlc.narg(reason))
 ON CONFLICT (message_id, reporter_id) DO NOTHING
 RETURNING created_at;
 
 -- The owner's reports of a class, open or handled, newest first (keyset on
--- the report's id, a UUIDv7), each with its message as the channel shows
--- it and the reporter's display name.
--- name: ListChatReports :many
-SELECT r.id, r.reason, r.created_at, r.handled_at, r.handled_by,
+-- the report's id, a UUIDv7: before is the previous page's last id, the
+-- greatest uuid for the first page), each with its message as the channel
+-- shows it and the reporter's display name. One query per status so the
+-- partial indexes chat_reports_open_idx and chat_reports_handled_idx serve
+-- them in any plan (UX3-T04s).
+-- name: ListOpenChatReports :many
+SELECT r.id, r.kind, r.reason, r.created_at, r.handled_at, r.handled_by, r.decision, r.warned, r.mute_until,
        r.reporter_id, ra.display_name AS reporter_name,
        m.id AS message_id, m.channel_id, m.sender_id, sa.display_name AS sender_name, sa.kind AS sender_kind, m.body,
        m.created_at AS message_created_at, m.deleted_at, m.deleted_by,
@@ -319,15 +378,30 @@ JOIN chat_channels ch ON ch.id = m.channel_id AND ch.org_id = m.org_id AND ch.cl
 JOIN accounts ra ON ra.id = r.reporter_id AND ra.org_id = r.org_id
 LEFT JOIN accounts sa ON sa.id = m.sender_id AND (sa.org_id IS NULL OR sa.org_id = m.org_id)
 LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
-WHERE r.class_id = @class_id AND r.org_id = @org_id AND (r.handled_at IS NULL) = @open::boolean
-  AND r.id < coalesce(sqlc.narg(before)::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)
+WHERE r.class_id = @class_id AND r.org_id = @org_id AND r.handled_at IS NULL AND r.id < @before::uuid
+ORDER BY r.id DESC
+LIMIT @lim;
+
+-- name: ListHandledChatReports :many
+SELECT r.id, r.kind, r.reason, r.created_at, r.handled_at, r.handled_by, r.decision, r.warned, r.mute_until,
+       r.reporter_id, ra.display_name AS reporter_name,
+       m.id AS message_id, m.channel_id, m.sender_id, sa.display_name AS sender_name, sa.kind AS sender_kind, m.body,
+       m.created_at AS message_created_at, m.deleted_at, m.deleted_by,
+       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
+FROM chat_reports r
+JOIN chat_messages m ON m.id = r.message_id AND m.org_id = r.org_id AND m.class_id = r.class_id
+JOIN chat_channels ch ON ch.id = m.channel_id AND ch.org_id = m.org_id AND ch.class_id = r.class_id AND ch.kind = 'class'
+JOIN accounts ra ON ra.id = r.reporter_id AND ra.org_id = r.org_id
+LEFT JOIN accounts sa ON sa.id = m.sender_id AND (sa.org_id IS NULL OR sa.org_id = m.org_id)
+LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
+WHERE r.class_id = @class_id AND r.org_id = @org_id AND r.handled_at IS NOT NULL AND r.id < @before::uuid
 ORDER BY r.id DESC
 LIMIT @lim;
 
 -- A report of the class marked handled once (no row: unknown, or already
 -- handled; ChatReport tells which).
 -- name: HandleChatReport :execrows
-UPDATE chat_reports SET handled_at = @now::timestamptz, handled_by = @by::uuid
+UPDATE chat_reports SET handled_at = @now::timestamptz, handled_by = @by::uuid, decision = 'dismiss'
 WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND handled_at IS NULL;
 
 -- name: ChatReport :one
@@ -403,3 +477,210 @@ SELECT m.id, m.account_id FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status <> 'disabled'
 WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
 ORDER BY m.id;
+
+-- Reactions, replies, pins, accepted answers (UX3-T01s).
+
+-- A reply's parent: a live message of the channel (no row otherwise), with
+-- what the reply shows of it.
+-- name: ChatReplyTarget :one
+SELECT m.id, pa.display_name AS sender_name,
+       left(btrim(regexp_replace(m.body, '\s+', ' ', 'g')), 141)::text AS excerpt, coalesce(f.name, '')::text AS file_name
+FROM chat_messages m
+LEFT JOIN accounts pa ON pa.id = m.sender_id AND (pa.org_id IS NULL OR pa.org_id = m.org_id)
+LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
+WHERE m.id = @id AND m.channel_id = @channel_id AND m.org_id = @org_id AND m.deleted_at IS NULL;
+
+-- A page's reactions in one query (the ids are at most a page): the count
+-- per message and emoji, whether the caller is among them, in the order of
+-- the first reaction.
+-- name: ChatReactionsOf :many
+SELECT message_id, emoji, count(*)::int AS n, bool_or(account_id = @account_id)::boolean AS mine
+FROM chat_reactions
+WHERE org_id = @org_id AND message_id = ANY (@ids::uuid[])
+GROUP BY message_id, emoji
+ORDER BY message_id, min(created_at), emoji;
+
+-- A reaction of the caller on a live message (no row: the message is
+-- deleted or unknown; already there: nothing). The channel, the class and
+-- the org are the message's.
+-- name: AddChatReaction :execrows
+INSERT INTO chat_reactions (message_id, account_id, emoji, org_id, class_id, channel_id)
+SELECT m.id, @account_id, @emoji, m.org_id, m.class_id, m.channel_id
+FROM chat_messages m WHERE m.id = @message_id AND m.org_id = @org_id AND m.deleted_at IS NULL
+ON CONFLICT (message_id, account_id, emoji) DO NOTHING;
+
+-- name: RemoveChatReaction :execrows
+DELETE FROM chat_reactions WHERE message_id = @message_id AND account_id = @account_id AND emoji = @emoji AND org_id = @org_id;
+
+-- name: CountChatPins :one
+SELECT count(*)::int FROM chat_pins WHERE channel_id = @channel_id AND org_id = @org_id;
+
+-- name: AddChatPin :execrows
+INSERT INTO chat_pins (message_id, org_id, class_id, channel_id, pinned_by)
+VALUES (@message_id, @org_id, @class_id, @channel_id, @pinned_by)
+ON CONFLICT (message_id) DO NOTHING;
+
+-- name: RemoveChatPin :execrows
+DELETE FROM chat_pins WHERE message_id = @message_id AND org_id = @org_id;
+
+-- A channel's pinned messages as the channel shows them, newest pin first,
+-- at most lim.
+-- name: ChatPinned :many
+SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
+       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size,
+       m.reply_to_id, pm.deleted_at AS reply_deleted_at, pa.display_name AS reply_sender_name,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN left(btrim(regexp_replace(pm.body, '\s+', ' ', 'g')), 141) END, '')::text AS reply_excerpt,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN pf.name END, '')::text AS reply_file_name,
+       (pin.message_id IS NOT NULL)::boolean AS pinned,
+       ans.question_id AS answer_of, ans.marked_at AS answer_at, acc.message_id AS answer_id
+FROM chat_pins pin
+JOIN chat_messages m ON m.id = pin.message_id AND m.org_id = pin.org_id
+LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
+LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
+LEFT JOIN chat_messages pm ON pm.id = m.reply_to_id AND pm.org_id = m.org_id AND pm.channel_id = m.channel_id
+LEFT JOIN accounts pa ON pa.id = pm.sender_id AND (pa.org_id IS NULL OR pa.org_id = pm.org_id)
+LEFT JOIN files pf ON pf.id = pm.file_id AND pf.org_id = pm.org_id
+LEFT JOIN chat_answers ans ON ans.message_id = m.id
+LEFT JOIN chat_answers acc ON acc.question_id = m.id
+WHERE pin.channel_id = @channel_id AND pin.org_id = @org_id
+ORDER BY pin.pinned_at DESC, pin.message_id DESC
+LIMIT @lim;
+
+-- A question of the channel, locked (a tombstone waits for the answer's
+-- commit, or this sees it); no row: unknown or of another channel.
+-- name: ChatQuestionLive :one
+SELECT (deleted_at IS NULL)::boolean FROM chat_messages WHERE id = @id AND channel_id = @channel_id AND org_id = @org_id
+FOR SHARE;
+
+-- The answer marked on a question (no row: none).
+-- name: ChatAnswerOf :one
+SELECT message_id FROM chat_answers WHERE question_id = @question_id AND org_id = @org_id;
+
+-- name: AddChatAnswer :exec
+INSERT INTO chat_answers (question_id, message_id, org_id, class_id, channel_id, marked_by)
+VALUES (@question_id, @message_id, @org_id, @class_id, @channel_id, @marked_by);
+
+-- The answer mark of a message that is one (its question; no row: none).
+-- name: RemoveChatAnswer :one
+DELETE FROM chat_answers WHERE message_id = @message_id AND org_id = @org_id RETURNING question_id;
+
+-- name: RemoveChatAnswerOfQuestion :exec
+DELETE FROM chat_answers WHERE question_id = @question_id AND org_id = @org_id;
+
+-- Moderation v2 (UX3-T04s, docs/specs/chat.md "Moderation v2").
+
+-- The open and handled counts of a class's reports: index-only ranges of
+-- chat_reports_open_idx and chat_reports_handled_idx, the class's own reports
+-- (a class's reports are one per message and reporter, a few hundred at most).
+-- name: ChatReportCounts :one
+SELECT
+  (SELECT count(*) FROM (SELECT 1 FROM chat_reports r
+     WHERE r.class_id = @class_id AND r.org_id = @org_id AND r.handled_at IS NULL) o)::int AS open,
+  (SELECT count(*) FROM (SELECT 1 FROM chat_reports r
+     WHERE r.class_id = @class_id AND r.org_id = @org_id AND r.handled_at IS NOT NULL) h)::int AS handled;
+
+-- A report of the owner's class locked for its decision, with the facts the
+-- decision needs about the message and its sender's membership (the
+-- membership of any status; the decision's own checks say what it needs).
+-- Only reports on the class channel's messages.
+-- name: ChatReportForDecision :one
+SELECT r.id, r.handled_at, r.message_id, m.channel_id, m.sender_id, m.deleted_at AS message_deleted_at,
+       mem.id AS author_member_id
+FROM chat_reports r
+JOIN chat_messages m ON m.id = r.message_id AND m.org_id = r.org_id AND m.class_id = r.class_id
+JOIN chat_channels ch ON ch.id = m.channel_id AND ch.org_id = m.org_id AND ch.class_id = r.class_id AND ch.kind = 'class'
+LEFT JOIN class_members mem ON mem.class_id = r.class_id AND mem.org_id = r.org_id AND mem.account_id = m.sender_id
+WHERE r.id = @id AND r.class_id = @class_id AND r.org_id = @org_id
+FOR NO KEY UPDATE OF r;
+
+-- A decision, once (no row: already handled).
+-- name: DecideChatReport :execrows
+UPDATE chat_reports SET handled_at = @now::timestamptz, handled_by = @by::uuid, decision = @decision::text,
+       warned = @warned::boolean, mute_until = sqlc.narg(mute_until)::timestamptz
+WHERE id = @id AND class_id = @class_id AND org_id = @org_id AND handled_at IS NULL;
+
+-- One report for the review screen: ListChatReports's row plus the author.
+-- name: ChatReportReview :one
+SELECT r.id, r.kind, r.reason, r.created_at, r.handled_at, r.handled_by, r.decision, r.warned, r.mute_until,
+       r.reporter_id, ra.display_name AS reporter_name, r.author_id,
+       aa.display_name AS author_name, mem.id AS author_member_id,
+       m.id AS message_id, m.channel_id, m.sender_id, sa.display_name AS sender_name, sa.kind AS sender_kind, m.body,
+       m.created_at AS message_created_at, m.deleted_at, m.deleted_by,
+       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
+FROM chat_reports r
+JOIN chat_messages m ON m.id = r.message_id AND m.org_id = r.org_id AND m.class_id = r.class_id
+JOIN chat_channels ch ON ch.id = m.channel_id AND ch.org_id = m.org_id AND ch.class_id = r.class_id AND ch.kind = 'class'
+JOIN accounts ra ON ra.id = r.reporter_id AND ra.org_id = r.org_id
+LEFT JOIN accounts aa ON aa.id = r.author_id AND aa.org_id = r.org_id
+LEFT JOIN class_members mem ON mem.class_id = r.class_id AND mem.org_id = r.org_id AND mem.account_id = r.author_id
+LEFT JOIN accounts sa ON sa.id = m.sender_id AND (sa.org_id IS NULL OR sa.org_id = m.org_id)
+LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
+WHERE r.id = @id AND r.class_id = @class_id AND r.org_id = @org_id;
+
+-- The author's other reports in the class, newest first, bounded by lim
+-- (chat_reports_author_idx). No reporter, no details.
+-- name: ChatAuthorHistory :many
+SELECT r.id, r.kind, r.created_at, r.handled_at, r.decision, r.warned, r.mute_until, r.message_id
+FROM chat_reports r
+WHERE r.author_id = @author_id AND r.class_id = @class_id AND r.org_id = @org_id AND r.id <> @except_id
+ORDER BY r.id DESC
+LIMIT @lim;
+
+-- The class's semester as a time window in the org's zone (the semester's
+-- first day at 00:00 to the day after its last).
+-- name: ChatSemesterWindow :one
+SELECT s.label, (s.starts_on::timestamp AT TIME ZONE o.timezone)::timestamptz AS since,
+       ((s.ends_on + 1)::timestamp AT TIME ZONE o.timezone)::timestamptz AS until
+FROM classes c
+JOIN semesters s ON s.id = c.semester_id AND s.org_id = c.org_id
+JOIN orgs o ON o.id = c.org_id
+WHERE c.id = @id AND c.org_id = @org_id;
+
+-- The author's semester counts: her messages in the class channel (live or
+-- deleted; at most 10000 counted, chat_messages_author_idx, index-only), and,
+-- from her latest 1000 reports in the class (chat_reports_author_idx, newest
+-- first), those received in the window and the decisions taken in it (a
+-- report handled before UX3-T04s with no decision counts as dismissed).
+-- name: ChatAuthorStats :one
+SELECT mm.n::int AS messages, r.reports::int AS reports, r.deleted::int AS deleted, r.muted::int AS muted, r.warned::int AS warned, r.dismissed::int AS dismissed
+FROM (SELECT count(*) AS n FROM (SELECT 1 FROM chat_messages x
+        WHERE x.sender_id = @author_id AND x.channel_id = @channel_id AND x.created_at >= @since::timestamptz AND x.created_at < @until::timestamptz
+        LIMIT 10000) a) mm
+CROSS JOIN (
+  SELECT count(*) FILTER (WHERE y.created_at >= @since::timestamptz AND y.created_at < @until::timestamptz) AS reports,
+         count(*) FILTER (WHERE y.handled_at >= @since::timestamptz AND y.handled_at < @until::timestamptz AND coalesce(y.decision, 'dismiss') = 'delete') AS deleted,
+         count(*) FILTER (WHERE y.handled_at >= @since::timestamptz AND y.handled_at < @until::timestamptz AND coalesce(y.decision, 'dismiss') = 'mute') AS muted,
+         count(*) FILTER (WHERE y.handled_at >= @since::timestamptz AND y.handled_at < @until::timestamptz AND y.warned) AS warned,
+         count(*) FILTER (WHERE y.handled_at >= @since::timestamptz AND y.handled_at < @until::timestamptz AND coalesce(y.decision, 'dismiss') = 'dismiss') AS dismissed
+  FROM (SELECT z.created_at, z.handled_at, z.decision, z.warned FROM chat_reports z
+        WHERE z.author_id = @author_id AND z.class_id = @class_id AND z.org_id = @org_id
+        ORDER BY z.id DESC LIMIT 1000) y) r;
+
+-- The class's recent decisions, newest first, keyset on (handled_at, id)
+-- (chat_reports_decided_idx). The report's own columns are the record; the
+-- audit row (chat.report_decided) is written with it. The first page and the
+-- pages after a cursor are two queries: a row comparison with parameters in
+-- it is an index condition even in a generic plan, a coalesce around them
+-- is not.
+-- name: ChatRecentDecisions :many
+SELECT r.id, r.kind, r.handled_at, r.decision, r.warned, r.mute_until, r.message_id, r.author_id,
+       ha.display_name AS handled_by_name, aa.display_name AS author_name, mem.id AS author_member_id
+FROM chat_reports r
+LEFT JOIN accounts ha ON ha.id = r.handled_by AND (ha.org_id IS NULL OR ha.org_id = r.org_id)
+LEFT JOIN accounts aa ON aa.id = r.author_id AND aa.org_id = r.org_id
+LEFT JOIN class_members mem ON mem.class_id = r.class_id AND mem.org_id = r.org_id AND mem.account_id = r.author_id
+WHERE r.class_id = @class_id AND r.org_id = @org_id AND r.handled_at IS NOT NULL
+ORDER BY r.handled_at DESC, r.id DESC
+LIMIT @lim;
+
+-- name: ChatRecentDecisionsBefore :many
+SELECT r.id, r.kind, r.handled_at, r.decision, r.warned, r.mute_until, r.message_id, r.author_id,
+       ha.display_name AS handled_by_name, aa.display_name AS author_name, mem.id AS author_member_id
+FROM chat_reports r
+LEFT JOIN accounts ha ON ha.id = r.handled_by AND (ha.org_id IS NULL OR ha.org_id = r.org_id)
+LEFT JOIN accounts aa ON aa.id = r.author_id AND aa.org_id = r.org_id
+LEFT JOIN class_members mem ON mem.class_id = r.class_id AND mem.org_id = r.org_id AND mem.account_id = r.author_id
+WHERE r.class_id = @class_id AND r.org_id = @org_id AND r.handled_at IS NOT NULL
+  AND (r.handled_at, r.id) < (@before_at::timestamptz, @before_id::uuid)
+ORDER BY r.handled_at DESC, r.id DESC
+LIMIT @lim;

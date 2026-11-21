@@ -61,8 +61,11 @@ type Member struct {
 	JoinedAt    time.Time     `json:"joined_at"`
 	Groups      []MemberGroup `json:"groups"`
 	// ChatMutedAt: muted in the class channel since then (M8-T04a), or
-	// null.
+	// null; an expired mute (UX3-T04s) reads as null.
 	ChatMutedAt *time.Time `json:"chat_muted_at"`
+	// ChatMutedUntil: when the mute ends (UX3-T04s), null when it has no end
+	// or the member is not muted.
+	ChatMutedUntil *time.Time `json:"chat_muted_until"`
 }
 
 // owned loads the actor's class for a read (404 otherwise).
@@ -345,6 +348,7 @@ func (s *Service) listMembers(w http.ResponseWriter, r *http.Request, a auth.Act
 			return err
 		}
 	}
+	p.Now = s.clock()
 	rows, err := q.ListClassMembers(ctx, p)
 	if err != nil {
 		return err
@@ -362,7 +366,7 @@ func (s *Service) listMembers(w http.ResponseWriter, r *http.Request, a auth.Act
 		if err := json.Unmarshal(m.Groups, &groups); err != nil {
 			return err
 		}
-		out.Members = append(out.Members, Member{m.ID, m.AccountID, m.DisplayName, m.Email, m.Status, m.JoinedAt, groups, m.ChatMutedAt})
+		out.Members = append(out.Members, Member{m.ID, m.AccountID, m.DisplayName, m.Email, m.Status, m.JoinedAt, groups, mutedTime(m.ChatMutedAt), mutedTime(m.ChatMutedUntil)})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, out)
@@ -393,31 +397,21 @@ func (s *Service) moveMembers(w http.ResponseWriter, r *http.Request, a auth.Act
 	if err != nil {
 		return err
 	}
-	live, err := q.CountLiveClassMembers(ctx, dbq.CountLiveClassMembersParams{OrgID: c.OrgID, ClassID: c.ID, Ids: ids})
-	if err != nil {
-		return err
-	}
-	if live != int64(len(ids)) {
-		return httpx.BadRequest("invalid_members", "every member_id must be a member of this class")
-	}
 	meta := map[string]any{"count": len(ids)}
 	if in.GroupID != nil {
-		g, err := q.GetClassGroup(ctx, dbq.GetClassGroupParams{ID: *in.GroupID, OrgID: c.OrgID, ClassID: c.ID})
-		if errors.Is(err, pgx.ErrNoRows) {
-			return httpx.BadRequest("invalid_group", "group_id is not a group of this class")
-		} else if err != nil {
-			return err
-		}
-		n, err := q.MoveMembersToGroup(ctx, dbq.MoveMembersToGroupParams{GroupID: g.ID, Kind: g.Kind, OrgID: c.OrgID, ClassID: c.ID, Ids: ids})
+		g, err := MoveIntoGroup(ctx, q, c, ids, *in.GroupID)
 		if err != nil {
 			return err
 		}
-		if n != int64(len(ids)) {
-			// A member left between the count and the move: all or nothing.
-			return httpx.BadRequest("invalid_members", "every member_id must be a member of this class")
-		}
 		meta["group"] = g.ID
 	} else {
+		live, err := q.CountLiveClassMembers(ctx, dbq.CountLiveClassMembersParams{OrgID: c.OrgID, ClassID: c.ID, Ids: ids})
+		if err != nil {
+			return err
+		}
+		if live != int64(len(ids)) {
+			return httpx.BadRequest("invalid_members", "every member_id must be a member of this class")
+		}
 		if !isKind(in.Kind) {
 			return httpx.BadRequest("invalid_group_kind", "without group_id, kind (cours, td or tp) says which group to leave")
 		}
@@ -430,6 +424,37 @@ func (s *Service) moveMembers(w http.ResponseWriter, r *http.Request, a auth.Act
 		return err
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]int{"moved": len(ids)})
+}
+
+// MoveIntoGroup puts the pending or active members ids of the class into the
+// group, each leaving its other group of that kind: one statement, all or
+// nothing (400 invalid_members when an id is not a live member of the class,
+// checked before the move and again by its row count; 400 invalid_group for a
+// group of another class). The caller holds the class's lock. The students
+// list's bulk action (UX4-T01s) and POST .../members/move share it.
+func MoveIntoGroup(ctx context.Context, q *dbq.Queries, c dbq.Class, ids []uuid.UUID, groupID uuid.UUID) (dbq.ClassGroup, error) {
+	live, err := q.CountLiveClassMembers(ctx, dbq.CountLiveClassMembersParams{OrgID: c.OrgID, ClassID: c.ID, Ids: ids})
+	if err != nil {
+		return dbq.ClassGroup{}, err
+	}
+	if live != int64(len(ids)) {
+		return dbq.ClassGroup{}, httpx.BadRequest("invalid_members", "every member_id must be a member of this class")
+	}
+	g, err := q.GetClassGroup(ctx, dbq.GetClassGroupParams{ID: groupID, OrgID: c.OrgID, ClassID: c.ID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return g, httpx.BadRequest("invalid_group", "group_id is not a group of this class")
+	} else if err != nil {
+		return g, err
+	}
+	n, err := q.MoveMembersToGroup(ctx, dbq.MoveMembersToGroupParams{GroupID: g.ID, Kind: g.Kind, OrgID: c.OrgID, ClassID: c.ID, Ids: ids})
+	if err != nil {
+		return g, err
+	}
+	if n != int64(len(ids)) {
+		// A member left between the count and the move: all or nothing.
+		return g, httpx.BadRequest("invalid_members", "every member_id must be a member of this class")
+	}
+	return g, nil
 }
 
 func dedupe(ids []uuid.UUID) []uuid.UUID {
@@ -519,3 +544,12 @@ func Topics(pool *pgxpool.Pool) realtime.Topics {
 
 // ClassTopic is the topic of one class's stored events.
 func ClassTopic(id uuid.UUID) string { return "class:" + id.String() }
+
+// mutedTime reads a mute column the queries compute with a CASE (an
+// expired mute is NULL): a time or nil.
+func mutedTime(v any) *time.Time {
+	if t, ok := v.(time.Time); ok {
+		return &t
+	}
+	return nil
+}
