@@ -13,7 +13,7 @@ import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
 import { Button } from '../ui/Button'
-import { Checkbox } from '../ui/Checkbox'
+import { Switch } from '../ui/Switch'
 import { Input } from '../ui/Input'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
@@ -122,7 +122,7 @@ export function ClassRisk({ cls }: { cls: SchoolClass }) {
         <FormError testId="class-risk-load-error" message={t(errorMessageKey(settings.error))} />
       ) : (
         <form data-testid="class-risk-form" onSubmit={submit} noValidate className="flex flex-col gap-4">
-          <Checkbox testId="class-risk-enabled" role="switch" label={t('risk.switchLabel')} hint={t('risk.switchHint')} checked={shown.enabled} disabled={readOnly} onChange={(e) => edit({ enabled: e.target.checked })} />
+          <Switch testId="class-risk-enabled" label={t('risk.switchLabel')} hint={t('risk.switchHint')} checked={shown.enabled} disabled={readOnly} onChange={(e) => edit({ enabled: e.target.checked })} />
           {shown.enabled && (
             <div data-testid="class-risk-rules" className="flex flex-col gap-4">
               {RISK_RULES.map((k) => (
@@ -130,9 +130,8 @@ export function ClassRisk({ cls }: { cls: SchoolClass }) {
                   <legend data-testid={`class-risk-rule-${k}-legend`} className="px-1 text-sm font-semibold">
                     {t(`risk.rule.${k}`)}
                   </legend>
-                  <Checkbox
+                  <Switch
                     testId={`class-risk-rule-${k}-on`}
-                    role="switch"
                     label={t('risk.ruleOn')}
                     hint={t(`risk.ruleText.${k}`)}
                     checked={shown.rules[k].on}

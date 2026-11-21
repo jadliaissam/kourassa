@@ -16,7 +16,7 @@ import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
 import { Button } from '../ui/Button'
-import { Checkbox } from '../ui/Checkbox'
+import { Switch } from '../ui/Switch'
 import { Input } from '../ui/Input'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
@@ -117,9 +117,8 @@ export function ClassEngagement({ cls }: { cls: SchoolClass }) {
         <FormError testId="class-engagement-load-error" message={t(errorMessageKey(settings.error))} />
       ) : (
         <form data-testid="class-engagement-form" onSubmit={submit} noValidate className="flex flex-col gap-4">
-          <Checkbox
+          <Switch
             testId="class-engagement-enabled"
-            role="switch"
             label={t('engagement.switchLabel')}
             hint={t('engagement.switchHint')}
             checked={shown.enabled}
@@ -165,9 +164,8 @@ export function ClassEngagement({ cls }: { cls: SchoolClass }) {
                   />
                 ))}
               </div>
-              <Checkbox
+              <Switch
                 testId="class-engagement-leaderboard"
-                role="switch"
                 label={t('engagement.leaderboard.label')}
                 hint={t('engagement.leaderboard.hint')}
                 checked={shown.leaderboard}

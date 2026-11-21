@@ -109,10 +109,20 @@ const SPEC_ALIASES = [
   '--warning-banner',
   '--warning-banner-fg',
   '--warning-banner-border',
+  // The kit additions (UX0-T05).
+  '--danger-banner-fg',
+  '--inverse-danger',
+  '--inverse-danger-fg',
+  '--segmented-track',
+  '--accent-muted',
+  '--switch-on',
+  '--switch-off',
+  '--radio-ring',
   '--cyan-fg',
   '--cyan-subtle',
   '--draft',
   '--orange',
+  '--count-alert',
   '--teal',
   ...['peach', 'green', 'indigo', 'pink', 'blue', 'sand'].flatMap((t) => [`--avatar-${t}`, `--avatar-${t}-fg`]),
   '--category-cc',
@@ -121,6 +131,7 @@ const SPEC_ALIASES = [
   '--projection-bg',
   '--projection-surface',
   '--projection-fg',
+  '--projection-code',
   '--scrim',
 ]
 // Names the pages used before the redesign: they must keep working until

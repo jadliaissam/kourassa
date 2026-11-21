@@ -52,6 +52,19 @@ const TEXT: [string, string][] = [
   ['--danger-fg', '--danger-faint'],
   ['--warning-banner-fg', '--warning-banner'],
   ['--warning-banner-fg', '--surface'],
+  // The kit additions (UX0-T05): the segmented track and its two segment
+  // looks, the red banner, the selection bar's destructive action (on the
+  // ink fill under its 18% tint), the filter chips' counts (opacity 0.7 of
+  // their text, checked as the plain text here and by eye on /dev/kit).
+  ['--fg', '--segmented-track'],
+  ['--fg-muted', '--segmented-track'],
+  ['--danger-banner-fg', '--danger-subtle-alt'],
+  ['--danger-banner-fg', '--surface'],
+  ['--inverse-danger-fg', '--inverse'],
+  // The segmented control's alert count (white on C2410C, Students "Demandes 3").
+  ['--brand-fg', '--count-alert'],
+  ['--warning-banner-fg', '--canvas'],
+  ['--accent-fg-strong', '--surface'],
   ['--cyan-fg', '--cyan-subtle'],
   ['--cyan-fg', '--surface'],
   ...['peach', 'green', 'indigo', 'pink', 'blue', 'sand'].map((t): [string, string] => [`--avatar-${t}-fg`, `--avatar-${t}`]),
@@ -59,6 +72,8 @@ const TEXT: [string, string][] = [
   ['--projection-fg', '--projection-surface'],
   ['--projection-fg-muted', '--projection-bg'],
   ['--projection-fg-muted', '--projection-surface'],
+  ['--projection-code', '--projection-bg'],
+  ['--projection-code', '--projection-surface'],
 ]
 
 // Solid status and accent colors drawn as large figures or as UI graphics
@@ -70,6 +85,15 @@ const LARGE: [string, string][] = [
     ['--surface', '--canvas'].filter((bg) => fg !== '--warning' || bg !== '--canvas').map((bg): [string, string] => [fg, bg]),
   ),
   ['--projection-ring', '--projection-bg'],
+  // The switch and the drawn radio (UX0-T05): the on and off tracks and the
+  // unchecked ring are the controls' boundaries (WCAG 1.4.11), so 3:1 on the
+  // surfaces; the white knob on the on track. Documented exception (progress
+  // fills only): the drawn fills A5B4FC and F59E0B are under 3:1 and are not
+  // checked here; a progress bar always has its figure written beside it.
+  ...['--switch-off', '--radio-ring'].flatMap((fg) => ['--surface', '--canvas', '--surface-subtle'].map((bg): [string, string] => [fg, bg])),
+  ['--switch-on', '--surface'],
+  ['--switch-on', '--canvas'],
+  ['--brand-fg', '--switch-on'],
   ...['--surface', '--surface-muted', '--surface-subtle', '--canvas'].map((bg): [string, string] => ['--ring', bg]),
 ]
 

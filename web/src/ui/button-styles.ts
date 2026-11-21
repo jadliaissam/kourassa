@@ -9,11 +9,13 @@ import { cn } from './cn'
  * - `danger-text`: no fill, red 600 text ("Retirer de la classe").
  * - `danger-outline`: white, red-tinted border, red 600 text.
  * - `on-dark`: on an ink surface (the selection bar): a 10% light fill.
+ * - `on-dark-danger`: a destructive action on that ink surface ("Retirer"):
+ *   red text on a red tint (UX0-T05, Students).
  * - `danger`: the solid red fill, kept for the confirm buttons of the
  *   destructive dialogs that already use it.
  * Flat, as drawn: no gradient and no shadow; hover only shifts the fill.
  */
-export type ButtonVariant = 'primary' | 'dark' | 'secondary' | 'ghost' | 'danger' | 'danger-text' | 'danger-outline' | 'on-dark'
+export type ButtonVariant = 'primary' | 'dark' | 'secondary' | 'ghost' | 'danger' | 'danger-text' | 'danger-outline' | 'on-dark' | 'on-dark-danger'
 /**
  * sm 34px, md 40px, lg 48px (phone actions, full width), hero 44px (a page
  * header's main action: Main's "Démarrer une séance", r12, px18), icon 36px
@@ -30,6 +32,7 @@ const VARIANTS: Record<ButtonVariant, string> = {
   'danger-text': 'font-semibold text-danger-fg hover:bg-danger-subtle-alt',
   'danger-outline': 'border border-danger-border bg-surface font-semibold text-danger-fg hover:bg-danger-subtle-alt',
   'on-dark': 'bg-inverse-fg/10 font-medium text-inverse-fg hover:bg-inverse-fg/20',
+  'on-dark-danger': 'bg-inverse-danger font-medium text-inverse-danger-fg hover:text-inverse-fg',
 }
 
 // Heights are minimums (min-h-*), never fixed, so larger text (browser

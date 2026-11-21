@@ -27,7 +27,7 @@ import { Textarea } from '../ui/Textarea'
 type Theme = 'light' | 'dark'
 
 /** Draws `children` once per theme, side by side on wide screens. */
-function ThemePanels({ id, children }: { id: string; children: (p: string, theme: Theme) => ReactNode }) {
+export function ThemePanels({ id, children }: { id: string; children: (p: string, theme: Theme) => ReactNode }) {
   return (
     <div data-testid={`kit-${id}-themes`} className="grid w-full gap-4 xl:grid-cols-2">
       {(['light', 'dark'] as const).map((theme) => (
@@ -46,7 +46,7 @@ function ThemePanels({ id, children }: { id: string; children: (p: string, theme
   )
 }
 
-function Row({ testId, label, children }: { testId: string; label: string; children: ReactNode }) {
+export function Row({ testId, label, children }: { testId: string; label: string; children: ReactNode }) {
   return (
     <div data-testid={testId} className="flex flex-col gap-2">
       <p data-testid={`${testId}-label`} className="text-caption font-semibold text-fg-muted">

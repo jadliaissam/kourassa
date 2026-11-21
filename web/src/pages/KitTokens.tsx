@@ -12,7 +12,7 @@ const COLOR_GROUPS: { id: string; title: string; names: string[] }[] = [
     title: 'Surfaces and lines',
     names: ['canvas', 'surface', 'surface-muted', 'surface-subtle', 'border', 'divider', 'border-strong', 'border-input-strong', 'neutral-subtle', 'border-input'],
   },
-  { id: 'text', title: 'Text', names: ['fg', 'fg-secondary', 'fg-muted', 'inverse', 'inverse-fg'] },
+  { id: 'text', title: 'Text', names: ['fg', 'fg-secondary', 'fg-muted', 'inverse', 'inverse-fg', 'inverse-danger', 'inverse-danger-fg', 'segmented-track', 'switch-off', 'radio-ring'] },
   {
     id: 'accent',
     title: 'Accent',
@@ -26,6 +26,8 @@ const COLOR_GROUPS: { id: string; title: string; names: string[] }[] = [
       'accent-soft',
       'accent-soft-strong',
       'accent-bright',
+      'accent-muted',
+      'switch-on',
       'brand',
       'brand-strong',
       'brand-hover',
@@ -58,10 +60,12 @@ const COLOR_GROUPS: { id: string; title: string; names: string[] }[] = [
       'warning-banner',
       'warning-banner-fg',
       'warning-banner-border',
+      'danger-banner-fg',
       'cyan-fg',
       'cyan-subtle',
       'draft',
       'orange',
+      'count-alert',
       'teal',
       'teal-fg',
     ],
@@ -70,7 +74,7 @@ const COLOR_GROUPS: { id: string; title: string; names: string[] }[] = [
   {
     id: 'projection',
     title: 'Projection and scrim',
-    names: ['projection-bg', 'projection-surface', 'projection-fg', 'projection-fg-muted', 'projection-ring', 'scrim'],
+    names: ['projection-bg', 'projection-surface', 'projection-fg', 'projection-fg-muted', 'projection-ring', 'projection-code', 'scrim'],
   },
 ]
 
@@ -93,6 +97,9 @@ const PAIRS: [string, string][] = [
   ['danger-fg', 'danger-subtle'],
   ['fg', 'danger-faint'],
   ['warning-banner-fg', 'warning-banner'],
+  ['danger-banner-fg', 'danger-subtle-alt'],
+  ['inverse-danger-fg', 'inverse'],
+  ['fg-muted', 'segmented-track'],
   ['cyan-fg', 'cyan-subtle'],
   ['projection-fg-muted', 'projection-bg'],
 ]

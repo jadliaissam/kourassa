@@ -18,6 +18,7 @@ import { ThemeToggle } from '../ui/ThemeToggle'
 import { ToastProvider } from '../ui/ToastProvider'
 import { useToast } from '../ui/toast-context'
 import { KitAvatars, KitBadges, KitButtons, KitCards, KitFields, KitIconButtons, KitIcons, KitMenus, KitSearch, KitTabs } from './KitComponents'
+import { KitAdditionSections } from './KitAdditions'
 import { KitTokens } from './KitTokens'
 
 const THEME_LABELS = { group: 'Theme', light: 'Light', dark: 'Dark', system: 'System' }
@@ -127,6 +128,8 @@ export function KitGalleryPage() {
         <Section id="icons" title="Icons">
           <KitIcons />
         </Section>
+
+        <KitAdditionSections Section={Section} />
 
         <Section id="overlays" title="Modal, drawer, toast">
           <Button testId="kit-open-modal" variant="secondary" onClick={() => setModal(true)}>

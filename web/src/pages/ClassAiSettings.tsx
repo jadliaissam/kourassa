@@ -11,7 +11,7 @@ import { errorMessageKey } from '../api/messages'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
-import { Checkbox } from '../ui/Checkbox'
+import { Switch } from '../ui/Switch'
 import { Select } from '../ui/Select'
 import { useToast } from '../ui/toast-context'
 import { CLASS_AI_LANGUAGES, classKeys, setClassAi, type ClassAiLanguage, type SchoolClass } from '../workspace/classes-api'
@@ -79,9 +79,8 @@ export function ClassAiSettings({ cls }: { cls: SchoolClass }) {
         options={CLASS_AI_LANGUAGES.map((l) => ({ value: l, label: t(LANGUAGE[l]) }))}
         onChange={(e) => change({ ai_language: e.target.value as ClassAiLanguage })}
       />
-      <Checkbox
+      <Switch
         testId="class-ai-notice"
-        role="switch"
         label={t('classAi.noticeLabel')}
         hint={t('classAi.noticeHint')}
         checked={cls.ai_notice_enabled ?? true}
