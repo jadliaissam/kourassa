@@ -3,6 +3,7 @@
 // "Examiner", the pinned messages, the shared files and the two switches.
 import { useI18n } from '../i18n/i18n-context'
 import { AvatarStack } from '../ui/Avatar'
+import { cn } from '../ui/cn'
 import { Icon } from '../ui/Icon'
 import { Switch } from '../ui/Switch'
 import { FormError } from '../admin/period-ui'
@@ -31,6 +32,10 @@ interface Props {
   onJump: (messageId: string) => void
   classSwitch: SwitchState
   dmSwitch: SwitchState
+  /** The phone's details sheet (UX3-T07): the same blocks without the column's border and height. */
+  sheet?: boolean
+  /** Sheet: "Rechercher dans la conversation" (the thread's search lives here on a phone). */
+  onSearch?: () => void
 }
 
 export function DiscussionDetails(p: Props) {
@@ -45,7 +50,7 @@ export function DiscussionDetails(p: Props) {
           ? 'dmOnly'
           : 'off'
   return (
-    <aside data-testid="class-discussion-details" aria-label={t('discussion.details')} className="min-w-0 flex-[1_1_260px] overflow-y-auto border-s border-border p-4.5 md:h-170 md:max-w-75">
+    <aside data-testid="class-discussion-details" aria-label={t('discussion.details')} className={cn('min-w-0', p.sheet ? 'pb-2' : 'flex-[1_1_260px] overflow-y-auto border-s border-border p-4.5 md:h-170 md:max-w-75')}>
       <div data-testid="class-discussion-card" className="flex flex-col items-center text-center">
         {p.dm ? (
           <ChatAvatar testId="class-discussion-card-avatar" name={p.dm.name} toneKey={p.dm.memberId} size={72} />
@@ -76,6 +81,18 @@ export function DiscussionDetails(p: Props) {
         )}
       </div>
 
+      {p.onSearch && (
+        <button
+          type="button"
+          data-testid="class-discussion-details-search"
+          onClick={p.onSearch}
+          className="mt-4 flex min-h-11 w-full items-center gap-2.5 rounded-xl bg-surface-muted px-3 text-start text-body-sm font-semibold focus-visible:shadow-glow focus-visible:outline-hidden"
+        >
+          <Icon testId="class-discussion-details-search-icon" name="search" size={16} />
+          {t('discussion.search.open')}
+        </button>
+      )}
+
       {p.reports && (
         <div data-testid="class-discussion-reports" className="mt-5 rounded-xl bg-warning-subtle p-3 text-warning-fg">
           <div data-testid="class-discussion-reports-head" className="flex items-center justify-between gap-2">
@@ -91,7 +108,7 @@ export function DiscussionDetails(p: Props) {
           <p data-testid="class-discussion-reports-summary" className="mt-1 text-caption">
             {p.reports.open > 0 ? t('discussion.reports.summary', { count: p.reports.open }) : t('discussion.reports.none')}
           </p>
-          <button type="button" data-testid="class-discussion-reports-examine" onClick={p.onExamine} className="mt-2 text-body-sm font-semibold underline-offset-2 hover:underline focus-visible:shadow-glow focus-visible:outline-hidden">
+          <button type="button" data-testid="class-discussion-reports-examine" onClick={p.onExamine} className={cn('mt-2 text-body-sm font-semibold underline-offset-2 hover:underline focus-visible:shadow-glow focus-visible:outline-hidden', p.sheet && 'inline-flex min-h-11 items-center')}>
             {t('discussion.reports.examine')}
           </button>
         </div>

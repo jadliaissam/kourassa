@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { getRouteApi, Link, useLocation, useNavigate } from '@tanstack/react-router'
+import { getRouteApi, Link, useLocation, useNavigate, useRouter } from '@tanstack/react-router'
 import { useEffect, useState, type FormEvent } from 'react'
 import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
@@ -51,6 +51,7 @@ import { AssignmentsTab } from './ClassAssignments'
 import { QuizzesTab } from './ClassQuizzes'
 import { AnnouncementsTab } from './ClassAnnouncements'
 import { DiscussionTab } from './ClassChat'
+import type { DiscussionNav, DiscussionPlace } from './discussion-nav'
 import { unreadBadge } from '../app/chat-hooks'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { myOrgsQuery } from '../workspace/workspace-api'
@@ -60,6 +61,13 @@ import type { TranslateFn } from '../i18n/translate'
 
 const listRoute = getRouteApi('/workspace/$orgId/')
 const detailRoute = getRouteApi('/workspace/$orgId/classes/$classId')
+
+declare module '@tanstack/history' {
+  interface HistoryState {
+    /** This entry was pushed from inside the phone Discussion's flow (UX3-T07): the bar's back is the browser's back. */
+    chatFlow?: boolean
+  }
+}
 
 /** The class page's tabs, in the artboard's order; the settings come last, pushed to the end (UX2-T02). */
 const CLASS_TABS = ['overview', 'announcements', 'discussion', 'students', 'attendance', 'materials', 'quizzes', 'assignments', 'labs', 'grades', 'settings'] as const
@@ -313,6 +321,26 @@ export function ClassPage() {
   const navKey = useLocation({ select: (l) => l.state.__TSR_key ?? l.state.key ?? '' })
   const reportsLink = search.chat === 'reports' ? navKey : null
   const navigate = useNavigate()
+  const router = useRouter()
+  // The phone Discussion's place lives in the URL (UX3-T07): a step into the flow is a history entry, so back and reload work.
+  const discussionNav: DiscussionNav = {
+    chat: search.chat,
+    thread: search.thread,
+    report: search.report,
+    preview: search.preview,
+    go: (next: DiscussionPlace, how) =>
+      void navigate({
+        to: '/workspace/$orgId/classes/$classId',
+        params: { orgId, classId },
+        search: { tab: 'discussion', ...next },
+        replace: how === 'replace',
+        state: how === 'push' ? { chatFlow: true } : router.state.location.state.chatFlow ? { chatFlow: true } : {},
+      }),
+    back: (fallback) => {
+      if (router.state.location.state.chatFlow) router.history.back()
+      else void navigate({ to: '/workspace/$orgId/classes/$classId', params: { orgId, classId }, search: { tab: 'discussion', ...fallback }, replace: true })
+    },
+  }
   const cls = useQuery(classQuery(classId))
   const years = useQuery(orgYearsQuery)
   // The counts on the tabs, the student count and the room: one read (UX2-T01s), kept right by useRefreshOverviewOnChange.
@@ -332,7 +360,7 @@ export function ClassPage() {
     ) : id === 'announcements' ? (
       <AnnouncementsTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
     ) : id === 'discussion' ? (
-      <DiscussionTab key={c.id} cls={c} reportsLink={reportsLink} />
+      <DiscussionTab key={c.id} cls={c} reportsLink={reportsLink} nav={discussionNav} onExit={() => goTab('overview')} />
     ) : id === 'students' ? (
       <StudentsTab key={c.id} classId={c.id} />
     ) : id === 'attendance' ? (

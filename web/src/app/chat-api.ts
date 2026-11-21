@@ -782,9 +782,10 @@ export const REPORT_REASON_MAX = 300
 export const reasonLength = (reason: string) => [...normalizeBody(reason)].length
 
 /** A student reports a classmate's (or the professor's) live message in the class channel; a blank reason is none. */
-export async function reportChatMessage(messageId: string, reason: string): Promise<void> {
+export async function reportChatMessage(messageId: string, reason: string, kind?: ReportKind): Promise<void> {
   const r = normalizeBody(reason)
-  await api.post(`/app/chat/messages/${enc(messageId)}/report`, r ? { reason: r } : {})
+  // The phone sheet (UX3-T07) names the kind; the desktop dialog sends the note alone.
+  await api.post(`/app/chat/messages/${enc(messageId)}/report`, { ...(kind && { kind }), ...(r && { reason: r }) })
 }
 
 export type ReportStatus = 'open' | 'handled'

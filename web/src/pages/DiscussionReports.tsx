@@ -7,7 +7,7 @@
 // sends these reads to the owner alone.
 // Server: docs/specs/chat.md "Moderation v2 (UX3-T04s)".
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type InfiniteData, type UseInfiniteQueryResult } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import { ApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { FormError } from '../admin/period-ui'
@@ -30,6 +30,7 @@ import { useI18n } from '../i18n/i18n-context'
 import { useFormat, useTimeZone } from '../i18n/time-zone'
 import { zonedToday } from './discussion-search'
 import { Badge, type BadgeTone } from '../ui/Badge'
+import { BottomSheet } from '../ui/BottomSheet'
 import { Button } from '../ui/Button'
 import { Checkbox } from '../ui/Checkbox'
 import { cn } from '../ui/cn'
@@ -43,6 +44,7 @@ import { SkeletonText } from '../ui/Skeleton'
 import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
 import { ChatAvatar } from './ChatConversation'
+import { PhoneBar } from './DiscussionPhone'
 
 interface Props {
   classId: string
@@ -54,6 +56,11 @@ interface Props {
   onJump: (messageId: string) => void
   /** "Retour aux discussions". */
   onBack: () => void
+  /** The phone's flow (UX3-T07, MobileReportReview): one report per screen, the decisions as cards with their sheets. */
+  phone?: boolean
+  /** Phone: the report under review (from the address) and the change of it. */
+  reportId?: string | null
+  onReport?: (id: string | null) => void
 }
 
 const TONES: Record<ReportDecisionKind, BadgeTone> = { delete: 'danger', mute: 'accent', warn: 'warning', dismiss: 'neutral' }
@@ -68,7 +75,9 @@ export function DiscussionReportsMode(p: Props) {
     setSeenLink(p.link)
     if (p.link !== null) setStatus('open')
   }
-  const [picked, setPicked] = useState<string | null>(null)
+  const [pickedState, setPicked] = useState<string | null>(null)
+  const picked = p.phone ? (p.reportId ?? null) : pickedState
+  const pick = (id: string | null) => (p.phone ? p.onReport?.(id) : setPicked(id))
   const reports = useInfiniteQuery(chatReportsQuery(p.classId, status))
   const rows = useMemo(() => reports.data?.pages.flatMap((pg) => pg.reports) ?? [], [reports.data])
   const counts = reports.data?.pages[0]?.counts
@@ -78,7 +87,26 @@ export function DiscussionReportsMode(p: Props) {
   const next = current && rows.length > 1 ? rows[(rows.findIndex((r) => r.id === current.id) + 1) % rows.length] : null
   const changeStatus = (s: ReportStatus) => {
     setStatus(s)
-    setPicked(null)
+    pick(null)
+  }
+  if (p.phone) {
+    return (
+      <PhoneReports
+        p={p}
+        status={status}
+        onStatus={changeStatus}
+        reports={reports}
+        rows={rows}
+        counts={counts}
+        current={current}
+        siblings={siblings}
+        review={current ? (review.data ?? null) : null}
+        reviewState={review.isPending ? 'loading' : review.isError ? 'error' : 'ready'}
+        reviewError={review.isError ? t(errorMessageKey(review.error)) : null}
+        next={next ?? null}
+        onPick={pick}
+      />
+    )
   }
   return (
     <>
@@ -101,7 +129,7 @@ export function DiscussionReportsMode(p: Props) {
             reviewError={review.isError ? t(errorMessageKey(review.error)) : null}
             readOnly={p.readOnly}
             onJump={p.onJump}
-            onLater={next ? () => setPicked(next.id) : null}
+            onLater={next ? () => pick(next.id) : null}
           />
         )}
       </section>
@@ -262,7 +290,6 @@ function ReviewPane({ classId, report: r, reporters, review, reviewState, review
   const fmt = useFormat()
   const m = r.message
   const handled = r.handled_at !== null
-  const details = detailsOf(r)
   const sender = m.sender?.name ?? t('chat.accountDeleted')
   const history = review?.history.filter((h) => h.id !== r.id) ?? []
   return (
@@ -290,62 +317,7 @@ function ReviewPane({ classId, report: r, reporters, review, reviewState, review
             value={reviewState === 'loading' ? '…' : history.length === 0 ? t('chat.review.noHistory') : t('chat.review.historyCount', { count: history.length })}
           />
         </div>
-        <div data-testid="class-report-review-context" className="flex flex-col gap-3 rounded-2xl border border-border p-3.5">
-          <div data-testid="class-report-review-context-head" className="flex items-center justify-between text-micro font-semibold tracking-[0.08em] text-fg-muted">
-            {t('chat.review.context')}
-            <button
-              type="button"
-              data-testid="class-report-review-jump"
-              onClick={() => onJump(m.id)}
-              className="text-caption font-normal tracking-normal text-link hover:text-link-hover focus-visible:shadow-glow focus-visible:outline-hidden"
-            >
-              {t('chat.reports.jumpInChat')}
-            </button>
-          </div>
-          {reviewState === 'loading' ? (
-            <SkeletonText testId="class-report-review-context-loading" lines={3} />
-          ) : reviewState === 'error' ? (
-            <FormError testId="class-report-review-context-error" message={reviewError ?? ''} />
-          ) : (
-            [...(review?.context.messages ?? [])].reverse().map((c) => {
-              const target = c.id === review?.context.target
-              return (
-                <div
-                  key={c.id}
-                  data-testid={`class-report-review-ctx-${c.id}`}
-                  data-reported={target || undefined}
-                  className={cn('flex gap-2.5', target ? '-mx-2.5 rounded-xl bg-warning-subtle p-2.5 ring-1 ring-warning-fg/30 ring-inset' : 'opacity-55')}
-                >
-                  <ChatAvatar testId={`class-report-review-ctx-${c.id}-avatar`} name={c.sender?.name ?? null} toneKey={c.sender?.id} size={28} />
-                  <div data-testid={`class-report-review-ctx-${c.id}-text`} className="min-w-0">
-                    <div data-testid={`class-report-review-ctx-${c.id}-meta`} className="text-caption">
-                      <strong data-testid={`class-report-review-ctx-${c.id}-name`} dir="auto">
-                        {c.sender?.name ?? t('chat.accountDeleted')}
-                      </strong>{' '}
-                      <time data-testid={`class-report-review-ctx-${c.id}-time`} className="text-fg-muted" dateTime={c.created_at}>
-                        {fmt.time(c.created_at)}
-                      </time>
-                    </div>
-                    {c.deleted ? (
-                      <p data-testid={`class-report-review-ctx-${c.id}-tombstone`} className="mt-0.5 text-body-sm text-fg-muted italic">
-                        {t('chat.deletedUnknown')}
-                      </p>
-                    ) : (
-                      <p data-testid={`class-report-review-ctx-${c.id}-body`} dir="auto" className={cn('mt-0.5 break-words whitespace-pre-wrap', target ? 'text-body' : 'text-body-sm')}>
-                        {c.body || c.file?.name}
-                      </p>
-                    )}
-                  </div>
-                </div>
-              )
-            })
-          )}
-          {details && (
-            <p data-testid="class-report-review-note" className="ps-9.5 text-caption text-fg-muted">
-              <bdi data-testid="class-report-review-note-text">{t('chat.review.note', { name: firstName(r.reporter.name), text: details })}</bdi>
-            </p>
-          )}
-        </div>
+        <ReviewContext report={r} review={review} reviewState={reviewState} reviewError={reviewError} onJump={onJump} />
         {handled ? (
           <DecisionSummary decision={r.decision ?? null} handledAt={r.handled_at!} />
         ) : (
@@ -353,6 +325,87 @@ function ReviewPane({ classId, report: r, reporters, review, reviewState, review
         )}
       </div>
     </>
+  )
+}
+
+/** The reported message in its context (the messages around it, the reporter's note); `footer` closes the card (the phone's "Signalé par"). */
+function ReviewContext({
+  report: r,
+  review,
+  reviewState,
+  reviewError,
+  onJump,
+  footer,
+}: {
+  report: ChatReport
+  review: ReportReview | null
+  reviewState: 'loading' | 'error' | 'ready'
+  reviewError: string | null
+  onJump: (messageId: string) => void
+  footer?: ReactNode
+}) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const m = r.message
+  const details = detailsOf(r)
+  return (
+  <div data-testid="class-report-review-context" className="flex flex-col gap-3 rounded-2xl border border-border p-3.5">
+    <div data-testid="class-report-review-context-head" className="flex items-center justify-between text-micro font-semibold tracking-[0.08em] text-fg-muted">
+      {t('chat.review.context')}
+      <button
+        type="button"
+        data-testid="class-report-review-jump"
+        onClick={() => onJump(m.id)}
+        className="text-caption font-normal tracking-normal text-link hover:text-link-hover focus-visible:shadow-glow focus-visible:outline-hidden"
+      >
+        {t('chat.reports.jumpInChat')}
+      </button>
+    </div>
+    {reviewState === 'loading' ? (
+      <SkeletonText testId="class-report-review-context-loading" lines={3} />
+    ) : reviewState === 'error' ? (
+      <FormError testId="class-report-review-context-error" message={reviewError ?? ''} />
+    ) : (
+      [...(review?.context.messages ?? [])].reverse().map((c) => {
+        const target = c.id === review?.context.target
+        return (
+          <div
+            key={c.id}
+            data-testid={`class-report-review-ctx-${c.id}`}
+            data-reported={target || undefined}
+            className={cn('flex gap-2.5', target ? '-mx-2.5 rounded-xl bg-warning-subtle p-2.5 ring-1 ring-warning-fg/30 ring-inset' : 'opacity-55')}
+          >
+            <ChatAvatar testId={`class-report-review-ctx-${c.id}-avatar`} name={c.sender?.name ?? null} toneKey={c.sender?.id} size={28} />
+            <div data-testid={`class-report-review-ctx-${c.id}-text`} className="min-w-0">
+              <div data-testid={`class-report-review-ctx-${c.id}-meta`} className="text-caption">
+                <strong data-testid={`class-report-review-ctx-${c.id}-name`} dir="auto">
+                  {c.sender?.name ?? t('chat.accountDeleted')}
+                </strong>{' '}
+                <time data-testid={`class-report-review-ctx-${c.id}-time`} className="text-fg-muted" dateTime={c.created_at}>
+                  {fmt.time(c.created_at)}
+                </time>
+              </div>
+              {c.deleted ? (
+                <p data-testid={`class-report-review-ctx-${c.id}-tombstone`} className="mt-0.5 text-body-sm text-fg-muted italic">
+                  {t('chat.deletedUnknown')}
+                </p>
+              ) : (
+                <p data-testid={`class-report-review-ctx-${c.id}-body`} dir="auto" className={cn('mt-0.5 break-words whitespace-pre-wrap', target ? 'text-body' : 'text-body-sm')}>
+                  {c.body || c.file?.name}
+                </p>
+              )}
+            </div>
+          </div>
+        )
+      })
+    )}
+    {details && (
+      <p data-testid="class-report-review-note" className="ps-9.5 text-caption text-fg-muted">
+        <bdi data-testid="class-report-review-note-text">{t('chat.review.note', { name: firstName(r.reporter.name), text: details })}</bdi>
+      </p>
+    )}
+    {footer}
+  </div>
   )
 }
 
@@ -397,7 +450,21 @@ function DecisionSummary({ decision, handledAt }: { decision: ReportDecision | n
   )
 }
 
-function DecisionForm({ classId, report: r, review, readOnly, onLater }: { classId: string; report: ChatReport; review: ReportReview | null; readOnly: boolean; onLater: (() => void) | null }) {
+/** The decision's choices and the request that applies it, shared by the desktop form and the phone's sheets. */
+function useDecision({
+  classId,
+  report: r,
+  review,
+  readOnly,
+  onApplied,
+}: {
+  classId: string
+  report: ChatReport
+  review: ReportReview | null
+  readOnly: boolean
+  /** The request ended: `ok` false on a refusal (the desktop closes its confirmation, the phone keeps its sheet and its message). */
+  onApplied: (ok: boolean) => void
+}) {
   const { t } = useI18n()
   const fmt = useFormat()
   const tz = useTimeZone() ?? 'UTC'
@@ -414,24 +481,23 @@ function DecisionForm({ classId, report: r, review, readOnly, onLater }: { class
   const quote = m.deleted ? '' : (m.body.replace(/\s+/g, ' ').trim() || m.file?.name || '').slice(0, 140)
   const [text, setText] = useState<string | null>(null)
   const warnText = text ?? t(quote ? 'chat.review.warnText' : 'chat.review.warnTextNoQuote', { name: firstName(authorName), quote })
-  const [confirming, setConfirming] = useState(false)
   const untilOk = useMemo(() => (choice === 'date' ? muteEndOk(day ? muteUntil('date', new Date(), day, tz) : null, new Date()) : true), [choice, day, tz])
   const sendsWarning = decision === 'warn' || (alsoWarn && authorOk)
   const apply = useMutation({
-    mutationFn: () => {
-      const input: ReportDecisionInput = { decision }
-      if (decision === 'mute') {
+    mutationFn: (kind: ReportDecisionKind) => {
+      const input: ReportDecisionInput = { decision: kind }
+      if (kind === 'mute') {
         // The end is read at send time (a 24 h mute is 24 h from now, not from when the form opened).
         const end = muteUntil(choice, new Date(), day, tz)
         if (end === null || !muteEndOk(end, new Date())) throw new ApiError(400, 'invalid_until', 'invalid until')
         input.mute_until = end
       }
-      if (sendsWarning) input.warn = { text: warnText.trim() }
+      if (kind === 'warn' || (alsoWarn && authorOk)) input.warn = { text: warnText.trim() }
       const authorDm = qc.getQueryData<DmList>(dmListKey(classId))?.dms.find((d) => d.member_id === review?.author?.member_id)?.channel_id
       return decideReport(qc, classId, { id: r.id, channelId: m.channel_id, dmChannelId: authorDm }, input)
     },
     onSuccess: (res) => {
-      setConfirming(false)
+      onApplied(true)
       const key = res.decision.kind
       toast.push({
         kind: 'success',
@@ -444,7 +510,7 @@ function DecisionForm({ classId, report: r, review, readOnly, onLater }: { class
       })
     },
     onError: (err) => {
-      setConfirming(false)
+      onApplied(false)
       // Also a toast: the list's re-read can move the report out of the tab and remount this form with its inline error.
       toast.push({ kind: 'error', message: t(errorMessageKey(err, DECISION_ERRORS)) })
       // The state may have changed under us (handled elsewhere, chat switched off): read it again.
@@ -456,6 +522,16 @@ function DecisionForm({ classId, report: r, review, readOnly, onLater }: { class
   const invalid = (decision === 'mute' && !untilOk) || (sendsWarning && (warnText.trim() === '' || [...warnText].length > 2000)) || (needsAuthor && !authorOk)
   const disabled = readOnly || apply.isPending || invalid
   const error = apply.isError ? t(errorMessageKey(apply.error, DECISION_ERRORS)) : null
+  return { authorOk, authorName, decision, setDecision, choice, setChoice, day, setDay, alsoWarn, setAlsoWarn, warnText, setText, untilOk, sendsWarning, apply, disabled, error, tz }
+}
+
+
+function DecisionForm({ classId, report: r, review, readOnly, onLater }: { classId: string; report: ChatReport; review: ReportReview | null; readOnly: boolean; onLater: (() => void) | null }) {
+  const { t } = useI18n()
+  const m = r.message
+  const [confirming, setConfirming] = useState(false)
+  const d = useDecision({ classId, report: r, review, readOnly, onApplied: () => setConfirming(false) })
+  const { decision, setDecision, choice, setChoice, day, setDay, alsoWarn, setAlsoWarn, warnText, setText, authorOk, authorName, untilOk, sendsWarning, apply, disabled, error, tz } = d
   return (
     <form
       data-testid="class-report-review-form"
@@ -464,7 +540,7 @@ function DecisionForm({ classId, report: r, review, readOnly, onLater }: { class
         e.preventDefault()
         if (disabled) return
         if (decision === 'delete') setConfirming(true)
-        else apply.mutate()
+        else apply.mutate(decision)
       }}
     >
       <RadioCardGroup
@@ -551,7 +627,7 @@ function DecisionForm({ classId, report: r, review, readOnly, onLater }: { class
             <Button testId="class-report-review-confirm-cancel" variant="ghost" disabled={apply.isPending} onClick={() => setConfirming(false)}>
               {t('common.cancel')}
             </Button>
-            <Button testId="class-report-review-confirm-apply" variant="danger" loading={apply.isPending} onClick={() => apply.mutate()}>
+            <Button testId="class-report-review-confirm-apply" variant="danger" loading={apply.isPending} onClick={() => apply.mutate(decision)}>
               {t('chat.review.delete')}
             </Button>
           </>
@@ -565,8 +641,268 @@ function DecisionForm({ classId, report: r, review, readOnly, onLater }: { class
   )
 }
 
+const DECISION_ICONS = { delete: 'trash', warn: 'lock', mute: 'ban', dismiss: 'check' } as const
+
+interface PhoneReportsProps {
+  p: Props
+  status: ReportStatus
+  onStatus: (s: ReportStatus) => void
+  reports: UseInfiniteQueryResult<InfiniteData<ReportsPage>>
+  rows: ChatReport[]
+  counts: { open: number; handled: number } | undefined
+  current: ChatReport | null
+  siblings: ChatReport[]
+  review: ReportReview | null
+  reviewState: 'loading' | 'error' | 'ready'
+  reviewError: string | null
+  next: ChatReport | null
+  onPick: (id: string | null) => void
+}
+
+/**
+ * MobileReportReview: one report per screen under the bar ("Signalement",
+ * "1 sur 2 à traiter", the status), its facts as chips, the message in its
+ * context, then "Que voulez-vous faire ?" with the four decisions as cards,
+ * each opening its sheet (confirmation, read-only until, warning text).
+ */
+function PhoneReports({ p, status, onStatus, reports, rows, counts, current, siblings, review, reviewState, reviewError, next, onPick }: PhoneReportsProps) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const [history, setHistory] = useState(false)
+  const handled = current?.handled_at != null
+  const total = (status === 'open' ? counts?.open : counts?.handled) ?? rows.length
+  const at = current ? rows.findIndex((r) => r.id === current.id) : -1
+  const reporters = [...new Set(siblings.map((r) => r.reporter.name))]
+  const chip = 'inline-flex min-h-7 items-center rounded-pill border border-border bg-surface px-3 text-caption font-semibold text-fg'
+  return (
+    <>
+      <PhoneBar
+        testId="class-reports-bar"
+        back={{ label: t('chat.reports.back'), onClick: p.onBack }}
+        title={t('chat.review.phone.title')}
+        subtitle={current && at >= 0 ? <span data-testid="class-reports-bar-position">{t(status === 'open' ? 'chat.review.phone.positionOpen' : 'chat.review.phone.positionHandled', { n: at + 1, total })}</span> : undefined}
+        actions={
+          current && (
+            <Badge testId="class-report-review-status" tone={handled ? 'success' : 'todo'} className="me-1">
+              {t(handled ? 'chat.reports.handled' : 'chat.reports.open')}
+            </Badge>
+          )
+        }
+      />
+      <div data-testid="class-reports-phone-body" className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-canvas pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+        <div data-testid="class-reports-phone-head" className="px-4 pt-3">
+          <SegmentedControl
+            testId="class-reports-filter"
+            label={t('chat.reports.filter')}
+            semantics="tabs"
+            fill
+            value={status}
+            controls={() => 'class-reports-phone-panel'}
+            onChange={(v) => onStatus(v as ReportStatus)}
+            options={[
+              { value: 'open', label: t('chat.reports.open'), count: counts ? { text: String(counts.open), label: t('chat.reports.countLabel', { count: counts.open }) } : undefined },
+              { value: 'handled', label: t('chat.reports.handled'), count: counts ? { text: String(counts.handled), label: t('chat.reports.countLabel', { count: counts.handled }) } : undefined },
+            ]}
+          />
+        </div>
+        <div data-testid="class-reports-phone-panel" id="class-reports-phone-panel" role="tabpanel" aria-label={t(`chat.reports.${status}`)}>
+          {reports.isPending ? (
+            <div data-testid="class-reports-phone-loading-wrap" className="p-4">
+              <SkeletonText testId="class-reports-phone-loading" lines={5} />
+            </div>
+          ) : reports.isError ? (
+            <div data-testid="class-reports-phone-error-wrap" className="p-4">
+              <FormError testId="class-reports-phone-error" message={t(errorMessageKey(reports.error))} />
+            </div>
+          ) : current === null ? (
+            <EmptyState testId="class-report-review-empty" icon="flag" title={t(status === 'open' ? 'chat.reports.emptyOpen' : 'chat.reports.emptyHandled')} />
+          ) : (
+            <div key={current.id} data-testid="class-report-review-phone" className="flex flex-col gap-4 px-4 pt-3">
+              <div data-testid="class-report-review-chips" className="flex flex-wrap gap-2">
+                <span data-testid="class-report-review-chip-kind" className={chip}>
+                  {t(`chat.report.kind.${kindOf(current)}`)}
+                </span>
+                <span data-testid="class-report-review-chip-count" className={chip}>
+                  {t('chat.review.phone.count', { count: siblings.length })}
+                </span>
+                <span data-testid="class-report-review-chip-when" className={chip}>
+                  {t('chat.review.sub', { when: fmt.dateTime(current.message.created_at) })}
+                </span>
+              </div>
+              <ReviewContext
+                report={current}
+                review={review}
+                reviewState={reviewState}
+                reviewError={reviewError}
+                onJump={p.onJump}
+                footer={
+                  <p data-testid="class-report-review-reporters" className="border-t border-divider pt-2.5 text-caption text-fg-muted">
+                    <bdi data-testid="class-report-review-reporters-text">{`${t('chat.reports.by')} ${reporters.map(shortName).join(', ')}`}</bdi>
+                  </p>
+                }
+              />
+              {handled ? (
+                <DecisionSummary decision={current.decision ?? null} handledAt={current.handled_at!} />
+              ) : (
+                <PhoneDecisions key={current.id} classId={p.classId} report={current} review={review} readOnly={p.readOnly} onLater={next ? () => onPick(next.id) : null} />
+              )}
+              <button
+                type="button"
+                data-testid="class-report-review-history"
+                onClick={() => setHistory(true)}
+                className="flex min-h-12 items-center justify-between gap-2 rounded-2xl border border-border bg-surface px-4 text-start text-body-sm font-semibold focus-visible:shadow-glow focus-visible:outline-hidden"
+              >
+                {t('chat.review.aside')}
+                <Icon testId="class-report-review-history-icon" name="chevronRight" size={16} mirror />
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+      <BottomSheet testId="class-report-history" open={history} onClose={() => setHistory(false)} title={t('chat.review.aside')} closeLabel={t('common.close')}>
+        <ModerationAside classId={p.classId} review={review} loading={current !== null && reviewState === 'loading'} sheet />
+      </BottomSheet>
+    </>
+  )
+}
+
+function PhoneDecisions({ classId, report: r, review, readOnly, onLater }: { classId: string; report: ChatReport; review: ReportReview | null; readOnly: boolean; onLater: (() => void) | null }) {
+  const { t } = useI18n()
+  const [sheet, setSheet] = useState<ReportDecisionKind | null>(null)
+  const d = useDecision({ classId, report: r, review, readOnly, onApplied: (ok) => ok && setSheet(null) })
+  const first = firstName(d.authorName)
+  const cards: { kind: ReportDecisionKind; title: string; desc: string; off: boolean }[] = [
+    { kind: 'delete', title: t('chat.review.delete'), desc: t('chat.review.delete.desc'), off: readOnly },
+    // The artboard's words, with the author's first name (the warning really is sent from its sheet: its text is editable there).
+    { kind: 'warn', title: t('chat.review.phone.warn'), desc: first ? t('chat.review.phone.warnDesc', { name: first }) : t('chat.review.warn.desc'), off: readOnly || !d.authorOk },
+    { kind: 'mute', title: t(`chat.review.mute.title.${d.choice}`), desc: first ? t('chat.review.phone.muteDesc', { name: first }) : t('chat.review.mute.desc'), off: readOnly || !d.authorOk },
+    { kind: 'dismiss', title: t('chat.review.dismiss'), desc: t('chat.review.dismiss.desc'), off: readOnly },
+  ]
+  const close = () => {
+    if (!d.apply.isPending) {
+      d.apply.reset()
+      setSheet(null)
+    }
+  }
+  return (
+    <section data-testid="class-report-phone-decisions" aria-labelledby="class-report-phone-decisions-title" className="flex flex-col gap-2.5">
+      <h3 id="class-report-phone-decisions-title" data-testid="class-report-phone-decisions-title" className="text-body font-semibold">
+        {t('chat.review.phone.question')}
+      </h3>
+      {cards.map((c) => (
+        <button
+          key={c.kind}
+          type="button"
+          data-testid={`class-report-phone-decision-${c.kind}`}
+          disabled={c.off}
+          onClick={() => {
+            d.setDecision(c.kind)
+            setSheet(c.kind)
+          }}
+          className="flex min-h-14 w-full items-center gap-3 rounded-2xl border border-border bg-surface p-3 text-start focus-visible:shadow-glow focus-visible:outline-hidden disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <span data-testid={`class-report-phone-decision-${c.kind}-icon-wrap`} className={cn('grid size-10 shrink-0 place-items-center rounded-xl', c.kind === 'delete' ? 'bg-danger-subtle text-danger-fg' : 'bg-surface-muted text-fg')}>
+            <Icon testId={`class-report-phone-decision-${c.kind}-icon`} name={DECISION_ICONS[c.kind]} size={18} />
+          </span>
+          <span data-testid={`class-report-phone-decision-${c.kind}-text`} className="flex min-w-0 flex-1 flex-col">
+            <span data-testid={`class-report-phone-decision-${c.kind}-title`} className={cn('text-body font-semibold', c.kind === 'delete' && 'text-danger-fg')}>
+              {c.title}
+            </span>
+            <span data-testid={`class-report-phone-decision-${c.kind}-desc`} className="text-caption text-fg-muted">
+              {c.desc}
+            </span>
+          </span>
+        </button>
+      ))}
+      {readOnly && (
+        <p data-testid="class-report-phone-readonly" role="status" className="rounded-lg bg-surface-muted px-3 py-2 text-body-sm text-fg-muted">
+          {t('chat.review.readOnly')}
+        </p>
+      )}
+      {review !== null && !d.authorOk && (
+        <p data-testid="class-report-phone-author-gone" role="status" className="text-caption text-fg-muted">
+          {t(r.message.sender?.role === 'professor' ? 'chat.review.ownMessage' : 'chat.review.error.authorUnavailable')}
+        </p>
+      )}
+      <Button testId="class-report-review-later" variant="secondary" size="lg" disabled={onLater === null} onClick={() => onLater?.()}>
+        {t('chat.review.later')}
+      </Button>
+      <BottomSheet
+        testId="class-report-phone-sheet"
+        open={sheet !== null}
+        onClose={close}
+        busy={d.apply.isPending}
+        title={sheet === 'delete' ? t('chat.deleteOtherTitle') : sheet === 'warn' ? t('chat.review.phone.warn') : sheet === 'mute' ? t('chat.review.phone.muteTitle') : t('chat.review.dismiss')}
+        closeLabel={t('common.close')}
+        footer={
+          <div data-testid="class-report-phone-sheet-actions" className="flex w-full flex-col gap-1">
+            <Button
+              testId="class-report-phone-sheet-apply"
+              variant={sheet === 'delete' ? 'danger' : 'dark'}
+              size="lg"
+              disabled={d.disabled}
+              loading={d.apply.isPending}
+              onClick={() => sheet && d.apply.mutate(sheet)}
+            >
+              {sheet === 'delete' ? t('chat.review.delete') : t('chat.review.apply')}
+            </Button>
+            <Button testId="class-report-phone-sheet-cancel" variant="ghost" size="lg" disabled={d.apply.isPending} onClick={close}>
+              {t('common.cancel')}
+            </Button>
+          </div>
+        }
+      >
+        <div data-testid="class-report-phone-sheet-content" className="flex flex-col gap-3 pb-1">
+          {(sheet === 'delete' || sheet === 'dismiss') && (
+            <p data-testid="class-report-phone-sheet-text" className="text-body">
+              {sheet === 'delete' ? t('chat.deleteOtherBody', { name: d.authorName }) : t('chat.review.dismiss.desc')}
+            </p>
+          )}
+          {sheet === 'mute' && (
+            <div data-testid="class-report-phone-mute" className="flex flex-col gap-2.5">
+              <SegmentedControl
+                testId="class-report-review-mute-choice"
+                label={t('chat.review.muteDuration')}
+                fill
+                value={d.choice}
+                onChange={(v) => d.setChoice(v as MuteChoice)}
+                options={[
+                  { value: 'h24', label: t('chat.review.mute.h24') },
+                  { value: 'd7', label: t('chat.review.mute.d7') },
+                  { value: 'date', label: t('chat.review.mute.date') },
+                ]}
+              />
+              {d.choice === 'date' && (
+                <Input
+                  testId="class-report-review-mute-day"
+                  type="date"
+                  label={t('chat.review.mute.until')}
+                  value={d.day}
+                  min={zonedToday(new Date(), d.tz)}
+                  onChange={(e) => d.setDay(e.target.value)}
+                  error={d.day && !d.untilOk ? t('chat.review.error.invalidUntil') : undefined}
+                />
+              )}
+              <p data-testid="class-report-phone-mute-hint" className="text-caption text-fg-muted">
+                {t('chat.review.mute.hint')}
+              </p>
+            </div>
+          )}
+          {sheet !== null && sheet !== 'warn' && d.authorOk && (
+            <Checkbox testId="class-report-review-also-warn" label={t('chat.review.alsoWarn')} checked={d.alsoWarn} disabled={readOnly} onChange={(e) => d.setAlsoWarn(e.target.checked)} />
+          )}
+          {d.sendsWarning && (
+            <Textarea testId="class-report-review-warn-text" label={t('chat.review.warnLabel')} hint={t('chat.review.warnHint')} value={d.warnText} rows={5} maxLength={2000} onChange={(e) => d.setText(e.target.value)} />
+          )}
+          {d.error && <FormError testId="class-report-review-error" message={d.error} />}
+        </div>
+      </BottomSheet>
+    </section>
+  )
+}
+
 /** The right column: the author's semester, her history and the recent decisions. */
-function ModerationAside({ classId, review, loading }: { classId: string; review: ReportReview | null; loading: boolean }) {
+function ModerationAside({ classId, review, loading, sheet = false }: { classId: string; review: ReportReview | null; loading: boolean; sheet?: boolean }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const decisions = useInfiniteQuery(chatDecisionsQuery(classId))
@@ -574,7 +910,7 @@ function ModerationAside({ classId, review, loading }: { classId: string; review
   const stats = review?.stats
   const handledTotal = stats ? stats.deleted + stats.muted + stats.warned + stats.dismissed : 0
   return (
-    <aside data-testid="class-report-aside" aria-label={t('chat.review.aside')} className="min-w-0 flex-[1_1_260px] overflow-y-auto border-s border-border p-4.5 md:h-170 md:max-w-75">
+    <aside data-testid="class-report-aside" aria-label={t('chat.review.aside')} className={cn('min-w-0', !sheet && 'flex-[1_1_260px] overflow-y-auto border-s border-border p-4.5 md:h-170 md:max-w-75')}>
       <h2 data-testid="class-report-aside-title" className="text-heading font-semibold">
         {t('chat.review.semester')}
       </h2>

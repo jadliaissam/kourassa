@@ -6,6 +6,10 @@ import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import { zonedDayStart } from '../i18n/format'
 import { shortName } from '../app/chat-reports-api'
+import { stubDesktopViewport } from '../test/viewport'
+
+// The columns of the Discussion are the desktop layout; the phone flow has its own tests (DiscussionPhone.test.tsx).
+stubDesktopViewport()
 
 // The reports review (UX3-T06): tabs with counts, cards with kind, the review
 // (reporter and note for the owner only, the message in context, the author's

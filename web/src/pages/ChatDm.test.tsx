@@ -6,6 +6,10 @@ import { PROFESSOR, apiError, fakeApi, inZone, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import type { MemberDetails } from '../workspace/member-details-api'
+import { stubDesktopViewport } from '../test/viewport'
+
+// The columns of the Discussion are the desktop layout; the phone flow has its own tests (DiscussionPhone.test.tsx).
+stubDesktopViewport()
 
 // DM screens (M8-T02b): the professor's "Messages privés" (switch, list,
 // "Plus", live refetch, the conversation), "Écrire" on the student's page,

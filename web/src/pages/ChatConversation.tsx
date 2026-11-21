@@ -56,6 +56,7 @@ import {
   type ChatUpload,
   type FileRefusal,
   type PendingMessage,
+  type ReportKind,
 } from '../app/chat-api'
 import { EmojiPicker } from '../app/ChatEmoji'
 import { COMPOSER_EMOJIS } from '../app/chat-emoji-set'
@@ -67,17 +68,23 @@ import { useI18n } from '../i18n/i18n-context'
 import { WithTimeZone } from '../i18n/WithTimeZone'
 import { useFormat, useTimeZone } from '../i18n/time-zone'
 import { useSocket } from '../realtime/socket-context'
+import { REPORT_KINDS } from '../app/chat-reports-api'
 import { Avatar, type AvatarSize } from '../ui/Avatar'
 import { Badge } from '../ui/Badge'
+import { BottomSheet } from '../ui/BottomSheet'
 import { Button } from '../ui/Button'
 import { cn } from '../ui/cn'
 import { Icon } from '../ui/Icon'
 import { Menu, MenuItem } from '../ui/Menu'
 import { Modal } from '../ui/Modal'
+import { RadioCardGroup } from '../ui/RadioCard'
 import { SkeletonText } from '../ui/Skeleton'
 import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
+import { useIsPhone } from '../ui/useIsPhone'
 import { wallClock } from '../workspace/attendance-api'
+
+const kebab = (k: string) => k.replaceAll('_', '-')
 
 /** Characters as the server counts them (code points, after its normalization). */
 const lengthOf = (body: string) => [...normalizeBody(body)].length
@@ -110,6 +117,8 @@ interface Props {
   dm?: boolean
   /** The professor's screen (UX3-T05): the thread fills its column instead of a fixed-height box. */
   fill?: boolean
+  /** The phone thread (UX3-T07, MobileChat): a tap on a message shows its actions under it, the composer keeps the safe area. */
+  phone?: boolean
   /** The emoji a message may be reacted to with (the class's `reaction_emojis`); none: no reaction button. */
   emojis?: string[]
   /** May react and reply (default: canSend; a muted or read-only reader may not). */
@@ -161,6 +170,7 @@ function Conversation({
   canDeleteOwn = canSend,
   dm = false,
   fill = false,
+  phone = false,
   emojis = [],
   canReact = canSend,
   canPin = false,
@@ -180,6 +190,8 @@ function Conversation({
   const [deleting, setDeleting] = useState<ChatMessage | null>(null)
   const [reporting, setReporting] = useState<ChatMessage | null>(null)
   const [highlighted, setHighlighted] = useState<string | null>(null)
+  // Phone: the message whose actions are shown (a tap on its bubble toggles them).
+  const [tapped, setTapped] = useState<string | null>(null)
   const [replyTo, setReplyTo] = useState<ChatMessage | null>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
@@ -259,6 +271,18 @@ function Conversation({
     }
   }
   const unseen = !atBottom && lastKey !== ':0' && lastKey !== seenKey
+
+  // Phone: the virtual keyboard shrinks the visible screen; a reader at the bottom stays at the bottom, above the composer.
+  useEffect(() => {
+    const vv = phone ? window.visualViewport : null
+    if (!vv) return
+    const keep = () => {
+      const el = listRef.current
+      if (el && atBottomRef.current) el.scrollTop = el.scrollHeight
+    }
+    vv.addEventListener('resize', keep)
+    return () => vv.removeEventListener('resize', keep)
+  }, [phone])
 
   // The read mark (M8-T05b): the newest stored message in view (the list at
   // its bottom and on screen), the page visible; never under impersonation.
@@ -360,7 +384,7 @@ function Conversation({
           onScroll={onScroll}
           className={cn(
             'overflow-y-auto overscroll-contain focus-visible:shadow-glow focus-visible:outline-hidden',
-            fill ? 'h-full px-5 py-4.5' : 'h-[min(60dvh,32rem)] rounded-xl border border-border bg-canvas px-3 py-3',
+            fill ? (phone ? 'h-full px-3.5 py-3' : 'h-full px-5 py-4.5') : 'h-[min(60dvh,32rem)] rounded-xl border border-border bg-canvas px-3 py-3',
           )}
         >
           {log.isError ? (
@@ -406,6 +430,9 @@ function Conversation({
                         mute={mute}
                         canReport={canReport}
                         highlighted={highlighted === r.m.id}
+                        phone={phone}
+                        tapped={tapped === r.m.id}
+                        onTap={() => setTapped((cur) => (cur === r.m.id ? null : r.m.id))}
                         emojis={emojis}
                         canReact={canReact}
                         canReply={canSend}
@@ -447,7 +474,7 @@ function Conversation({
           </div>
         )}
       </div>
-      <TypingLine testId={`${testId}-typing`} channelId={channelId} live={dm} className={fill ? 'px-5' : undefined} />
+      <TypingLine testId={`${testId}-typing`} channelId={channelId} live={dm} className={fill ? (phone ? 'px-3.5' : 'px-5') : undefined} />
       {canSend ? (
         // Drawn while the rows load (disabled), so its place is kept.
         <Composer
@@ -458,6 +485,7 @@ function Conversation({
           onCancelReply={() => setReplyTo(null)}
           text={composerText}
           fill={fill}
+          phone={phone}
           onSend={(body, file) => {
             const q = replyTo && { id: replyTo.id, author: replyTo.sender?.name ?? null, excerpt: excerptOf(replyTo), deleted: false }
             setReplyTo(null)
@@ -535,14 +563,18 @@ function ReportModal({
   onChannelChanged: () => void
 }) {
   const { t } = useI18n()
+  const phone = useIsPhone()
   const [reason, setReason] = useState('')
+  // The phone sheet (MobileReport) names the kind; the first one is preselected as the artboard draws it.
+  const [kind, setKind] = useState<ReportKind>('disrespectful')
   const reasonRef = useRef<HTMLTextAreaElement>(null)
   const count = reasonLength(reason)
   const over = count > REPORT_REASON_MAX
   const send = useMutation({
-    mutationFn: (m: ChatMessage) => reportChatMessage(m.id, reason),
+    mutationFn: (m: ChatMessage) => reportChatMessage(m.id, reason, phone ? kind : undefined),
     onSuccess: () => {
       setReason('')
+      setKind('disrespectful')
       send.reset()
       onDone()
     },
@@ -552,12 +584,76 @@ function ReportModal({
   })
   const close = () => {
     setReason('')
+    setKind('disrespectful')
     send.reset()
     onClose()
   }
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (message && !over) send.mutate(message)
+  }
+  if (phone) {
+    return (
+      <BottomSheet
+        testId={testId}
+        open={message !== null}
+        onClose={close}
+        busy={send.isPending}
+        // No focus on the details field: the phone keyboard would cover the kinds. The sheet takes it (its first control).
+        title={t('chat.report.label')}
+        closeLabel={t('common.close')}
+        leading={
+          <span data-testid={`${testId}-leading-tile`} className="grid size-10 place-items-center rounded-xl bg-warning-subtle text-warning-fg">
+            <Icon testId={`${testId}-leading-tile-icon`} name="flag" size={20} />
+          </span>
+        }
+        description={t('chat.report.sheet.privacy')}
+        footer={
+          <div data-testid={`${testId}-actions`} className="flex w-full flex-col gap-1">
+            <Button testId={`${testId}-submit`} type="submit" form={`${testId}-form`} variant="dark" size="lg" disabled={over} loading={send.isPending}>
+              {t('chat.report.send')}
+            </Button>
+            <Button testId={`${testId}-cancel`} variant="ghost" size="lg" disabled={send.isPending} onClick={close}>
+              {t('common.cancel')}
+            </Button>
+          </div>
+        }
+      >
+        {message && (
+          <form id={`${testId}-form`} data-testid={`${testId}-form`} onSubmit={submit} noValidate className="flex flex-col gap-3">
+            <p data-testid={`${testId}-quote`} dir="auto" className="line-clamp-2 rounded-lg bg-surface-muted px-3 py-2 text-body-sm whitespace-pre-wrap">
+              {message.body || message.file?.name}
+            </p>
+            <RadioCardGroup
+              testId={`${testId}-kind`}
+              legend={t('chat.report.kindLegend')}
+              hideLegend
+              name={`${testId}-kind`}
+              variant="row"
+              // Test ids are kebab-case: the kind's value personal_data reads personal-data here.
+              value={kebab(kind)}
+              onChange={(v) => setKind(REPORT_KINDS.find((k) => kebab(k) === v) ?? 'other')}
+              options={REPORT_KINDS.map((k) => ({ value: kebab(k), title: t(`chat.report.kindFull.${k}`) }))}
+            />
+            <Textarea
+              testId={`${testId}-reason`}
+              label={t('chat.report.details')}
+              placeholder={t('chat.report.detailsPlaceholder')}
+              dir="auto"
+              rows={3}
+              ref={reasonRef}
+              value={reason}
+              aria-invalid={over || undefined}
+              onChange={(e) => setReason(e.target.value)}
+            />
+            <span data-testid={`${testId}-counter`} aria-live="polite" className={cn('self-end text-xs tabular-nums text-fg-muted', over && 'font-medium text-danger-fg')}>
+              {t('chat.counter', { count, max: REPORT_REASON_MAX })}
+            </span>
+            {send.isError && <FormError testId={`${testId}-error`} message={chatErrorText(t, send.error)} />}
+          </form>
+        )}
+      </BottomSheet>
+    )
   }
   return (
     <Modal
@@ -675,6 +771,9 @@ function MessageRow({
   mute,
   canReport,
   highlighted,
+  phone,
+  tapped,
+  onTap,
   emojis,
   canReact,
   canReply,
@@ -696,6 +795,9 @@ function MessageRow({
   mute?: AuthorMute
   canReport: boolean
   highlighted: boolean
+  phone: boolean
+  tapped: boolean
+  onTap: () => void
   emojis: string[]
   canReact: boolean
   canReply: boolean
@@ -730,6 +832,10 @@ function MessageRow({
   const quoted = Boolean(m.reply_to && !m.reply_to.deleted)
   const ownDelete = m.mine && canDelete
   const report = !m.mine && !canModerate && canReport
+  // Phone: 44 px buttons in a bar under the tapped message, instead of the hover bar over it.
+  const btn = phone ? 'size-11' : 'size-7.5'
+  const hasToolbar = react || canReply || Boolean(onReplyPrivate) || menu || ownDelete || report || (canPin && m.mine)
+  const tapToggle = phone && hasToolbar
   return (
     <li
       data-testid={testId}
@@ -772,6 +878,7 @@ function MessageRow({
           </p>
         ) : (
           <div data-testid={`${testId}-bubble`} className="relative flex max-w-full min-w-0 flex-col gap-1.5">
+            <div data-testid={`${testId}-bubble-row`} className={cn('flex min-w-0 items-end gap-1', m.mine && 'flex-row-reverse')}>
             <div
               data-testid={`${testId}-bubble-box`}
               className={cn(
@@ -783,12 +890,44 @@ function MessageRow({
               {m.file && <Attachment testId={`${testId}-file`} file={m.file} />}
               {m.body !== '' && <Body testId={`${testId}-body`} body={m.body} onAccent={m.mine} />}
             </div>
-            {(react || canReply || onReplyPrivate || menu || ownDelete || report || (canPin && m.mine)) && (
+            {tapToggle && (
+              <button
+                type="button"
+                data-testid={`${testId}-actions-toggle`}
+                aria-label={t('discussion.messageActions')}
+                aria-expanded={tapped}
+                aria-controls={`${testId}-toolbar`}
+                onClick={onTap}
+                className="grid size-11 shrink-0 place-items-center rounded-full text-fg-muted hover:bg-surface-muted focus-visible:shadow-glow focus-visible:outline-hidden"
+              >
+                <Icon testId={`${testId}-actions-toggle-icon`} name="more" size={18} />
+              </button>
+            )}
+            </div>
+            {hasToolbar && (!phone || tapped) && (
               <div
                 data-testid={`${testId}-toolbar`}
+                id={`${testId}-toolbar`}
+                role={phone ? 'group' : undefined}
+                aria-label={phone ? t('discussion.messageActions') : undefined}
+                onKeyDown={
+                  phone
+                    ? (e) => {
+                        if (e.key === 'Escape') {
+                          e.stopPropagation()
+                          onTap()
+                          document.querySelector<HTMLElement>(`[data-testid="${CSS.escape(`${testId}-actions-toggle`)}"]`)?.focus()
+                        }
+                      }
+                    : undefined
+                }
                 className={cn(
-                  'absolute -top-4 z-10 flex items-center gap-0.5 rounded-md border border-border bg-surface p-0.5 opacity-0 shadow-raised has-[[aria-expanded=true]]:opacity-100 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100 motion-reduce:transition-none',
-                  m.mine ? 'start-2' : 'end-2',
+                  phone
+                    ? cn('z-10 flex flex-wrap items-center gap-0.5 rounded-2xl border border-border bg-surface p-1 shadow-raised', m.mine ? 'self-end' : 'self-start')
+                    : cn(
+                        'absolute -top-4 z-10 flex items-center gap-0.5 rounded-md border border-border bg-surface p-0.5 opacity-0 shadow-raised has-[[aria-expanded=true]]:opacity-100 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100 pointer-coarse:opacity-100 motion-reduce:transition-none',
+                        m.mine ? 'start-2' : 'end-2',
+                      ),
                 )}
               >
                 {react && (
@@ -798,7 +937,7 @@ function MessageRow({
                     emojis={emojis}
                     onPick={onReact}
                     iconSize={16}
-                    triggerClassName="size-7.5 rounded-lg"
+                    triggerClassName={cn(btn, 'rounded-lg')}
                   />
                 )}
                 {canReply && (
@@ -808,7 +947,7 @@ function MessageRow({
                     aria-label={t('discussion.reply')}
                     title={t('discussion.reply')}
                     onClick={onReply}
-                    className="grid size-7.5 place-items-center rounded-lg text-fg-muted hover:bg-surface-muted hover:text-fg focus-visible:shadow-glow focus-visible:outline-hidden"
+                    className={cn('grid place-items-center rounded-lg text-fg-muted hover:bg-surface-muted hover:text-fg focus-visible:shadow-glow focus-visible:outline-hidden', btn)}
                   >
                     <Icon testId={`${testId}-reply-icon`} name="reply" size={16} mirror />
                   </button>
@@ -818,13 +957,13 @@ function MessageRow({
                     type="button"
                     data-testid={`${testId}-reply-private`}
                     onClick={onReplyPrivate}
-                    className="inline-flex h-7.5 items-center gap-1.5 rounded-lg bg-accent-subtle px-2.5 text-caption font-semibold whitespace-nowrap text-accent-fg-strong focus-visible:shadow-glow focus-visible:outline-hidden"
+                    className={cn('inline-flex items-center gap-1.5 rounded-lg bg-accent-subtle px-2.5 text-caption font-semibold whitespace-nowrap text-accent-fg-strong focus-visible:shadow-glow focus-visible:outline-hidden', phone ? 'h-11' : 'h-7.5')}
                   >
                     <Icon testId={`${testId}-reply-private-icon`} name="lock" size={14} />
                     {t('discussion.replyPrivate')}
                   </button>
                 )}
-                {menu && <ModerationMenu testId={`${testId}-actions`} m={m} mute={mute} canPin={canPin} canPinNew={canPinNew} onDelete={onDelete} onPin={onPin} onAnswer={onAnswer} />}
+                {menu && <ModerationMenu testId={`${testId}-actions`} size={btn} m={m} mute={mute} canPin={canPin} canPinNew={canPinNew} onDelete={onDelete} onPin={onPin} onAnswer={onAnswer} />}
                 {m.mine && canPin && (m.pinned || canPinNew) && (
                   <button
                     type="button"
@@ -833,7 +972,7 @@ function MessageRow({
                     aria-label={m.pinned ? t('discussion.unpin') : t('discussion.pin')}
                     title={m.pinned ? t('discussion.unpin') : t('discussion.pin')}
                     onClick={() => onPin(!m.pinned)}
-                    className={cn('grid size-7.5 place-items-center rounded-lg hover:bg-surface-muted focus-visible:shadow-glow focus-visible:outline-hidden', m.pinned ? 'text-accent' : 'text-fg-muted hover:text-fg')}
+                    className={cn('grid place-items-center rounded-lg hover:bg-surface-muted focus-visible:shadow-glow focus-visible:outline-hidden', btn, m.pinned ? 'text-accent' : 'text-fg-muted hover:text-fg')}
                   >
                     <Icon testId={`${testId}-pin-icon`} name="pin" size={16} />
                   </button>
@@ -846,7 +985,7 @@ function MessageRow({
                     aria-label={m.answer ? t('discussion.unmarkAnswer') : t('discussion.markAnswer')}
                     title={m.answer ? t('discussion.unmarkAnswer') : t('discussion.markAnswer')}
                     onClick={() => onAnswer(!m.answer)}
-                    className={cn('grid size-7.5 place-items-center rounded-lg hover:bg-surface-muted focus-visible:shadow-glow focus-visible:outline-hidden', m.answer ? 'text-success-fg' : 'text-fg-muted hover:text-fg')}
+                    className={cn('grid place-items-center rounded-lg hover:bg-surface-muted focus-visible:shadow-glow focus-visible:outline-hidden', btn, m.answer ? 'text-success-fg' : 'text-fg-muted hover:text-fg')}
                   >
                     <Icon testId={`${testId}-answer-icon`} name="check" size={16} />
                   </button>
@@ -857,14 +996,14 @@ function MessageRow({
                     variant="ghost"
                     size="icon"
                     aria-label={t('chat.report.label')}
-                    className="size-7.5"
+                    className={btn}
                     onClick={onReport}
                   >
                     <Icon testId={`${testId}-report-icon`} name="flag" className="size-4" />
                   </Button>
                 )}
                 {ownDelete && (
-                  <Button testId={`${testId}-delete`} variant="ghost" size="icon" aria-label={t('chat.deleteLabel')} className="size-7.5" onClick={onDelete}>
+                  <Button testId={`${testId}-delete`} variant="ghost" size="icon" aria-label={t('chat.deleteLabel')} className={btn} onClick={onDelete}>
                     <Icon testId={`${testId}-delete-icon`} name="trash" className="size-4" />
                   </Button>
                 )}
@@ -912,6 +1051,7 @@ function MessageRow({
 /** The owner's actions on a message: delete another's, mute its author (class channel, an active student), pin it, mark it as the answer. */
 function ModerationMenu({
   testId,
+  size,
   m,
   mute,
   canPin,
@@ -921,6 +1061,8 @@ function ModerationMenu({
   onAnswer,
 }: {
   testId: string
+  /** The trigger's size class (44 px on the phone). */
+  size: string
   m: ChatMessage
   mute?: AuthorMute
   canPin: boolean
@@ -944,7 +1086,7 @@ function ModerationMenu({
       testId={testId}
       label={t('chat.actions', { name: sender?.name ?? t('chat.accountDeleted') })}
       align="start"
-      triggerClassName="size-7.5 text-fg-muted hover:bg-surface-muted hover:text-fg focus-visible:opacity-100"
+      triggerClassName={cn(size, 'text-fg-muted hover:bg-surface-muted hover:text-fg focus-visible:opacity-100')}
       trigger={<Icon testId={`${testId}-icon`} name="more" className="size-4" />}
     >
       {(close) => (
@@ -1063,6 +1205,7 @@ function Composer({
   onCancelReply,
   text: texts,
   fill,
+  phone,
   onSend,
   onTyping,
 }: {
@@ -1075,6 +1218,7 @@ function Composer({
   /** The professor screen's placeholder, accessible name, help line and draft text. */
   text?: { placeholder?: string; label?: string; help?: string; draft?: { text: string; seq: number } }
   fill: boolean
+  phone: boolean
   onSend: (body: string, file?: File) => void
   /** The user typed (M8-T05b): the caller throttles the frames. */
   onTyping?: () => void
@@ -1143,7 +1287,7 @@ function Composer({
     })
   }
   return (
-    <form data-testid={testId} onSubmit={submit} noValidate className={cn('flex flex-col gap-1', fill && 'border-t border-border px-4 pt-3 pb-3.5')}>
+    <form data-testid={testId} onSubmit={submit} noValidate className={cn('flex flex-col gap-1', fill && (phone ? 'border-t border-border bg-surface px-3 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]' : 'border-t border-border px-4 pt-3 pb-3.5'))}>
       {reply && (
         <div data-testid={`${testId}-reply`} className="flex items-center gap-2 rounded-lg border-s-2 border-accent bg-surface-muted px-2.5 py-1.5">
           <span data-testid={`${testId}-reply-text`} className="flex min-w-0 flex-1 flex-col">
@@ -1242,19 +1386,19 @@ function Composer({
         </Button>
       </div>
       {pickError && <FormError testId={`${testId}-file-error`} message={t(pickError.key, { max: formatBytes(fmt, pickError.max ?? 0) })} />}
-      <div data-testid={`${testId}-footer`} className="flex items-center justify-between gap-2 px-1 text-micro text-fg-muted sm:px-13">
-        <span data-testid={`${testId}-hints`} className="flex min-w-0 flex-wrap gap-x-3">
-          <span data-testid={`${testId}-hint`} id={`${testId}-hint`} className="max-sm:hidden">
+      <div data-testid={`${testId}-footer`} className={cn('flex items-center justify-between gap-2 px-1 text-micro text-fg-muted', !phone && 'sm:px-13')}>
+        <span data-testid={`${testId}-hints`} className={cn('flex min-w-0 flex-wrap gap-x-3', phone && 'flex-1 justify-center text-center')}>
+          <span data-testid={`${testId}-hint`} id={`${testId}-hint`} className={phone ? undefined : 'max-sm:hidden'}>
             {texts?.help ?? t('chat.composerHint')}
           </span>
           {/* Visible on every screen: the attach button names it (aria-describedby). */}
           {upload && (
-            <span data-testid={`${testId}-attach-hint`} id={`${testId}-attach-hint`}>
+            <span data-testid={`${testId}-attach-hint`} id={`${testId}-attach-hint`} className={phone ? 'sr-only' : undefined}>
               {t('chat.attachHint', { max: formatBytes(fmt, upload.max_bytes) })}
             </span>
           )}
         </span>
-        <span data-testid={`${testId}-counter`} aria-live="polite" className={cn('ms-auto tabular-nums', over && 'font-medium text-danger-fg')}>
+        <span data-testid={`${testId}-counter`} aria-live="polite" className={cn('ms-auto tabular-nums', over && 'font-medium text-danger-fg', phone && count === 0 && 'sr-only')}>
           {t('chat.counter', { count, max: CHAT_BODY_MAX })}
         </span>
       </div>

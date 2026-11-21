@@ -20,7 +20,7 @@ export function PinnedBanner({ testId, channelId, onJump }: { testId: string; ch
       type="button"
       data-testid={testId}
       onClick={() => onJump(top.id)}
-      className="flex w-full items-center gap-2.5 border-b border-border bg-canvas px-4 py-2.5 text-start text-body-sm text-fg hover:bg-surface-muted focus-visible:shadow-glow focus-visible:outline-hidden"
+      className="flex w-full items-center gap-2.5 border-b max-md:min-h-11 border-border bg-canvas px-4 py-2.5 text-start text-body-sm text-fg hover:bg-surface-muted focus-visible:shadow-glow focus-visible:outline-hidden"
     >
       <span data-testid={`${testId}-icon-wrap`} className="flex text-accent">
         <Icon testId={`${testId}-icon`} name="pin" size={16} />
@@ -68,7 +68,7 @@ export function PinnedList({ testId, channelId, onJump }: { testId: string; chan
                 type="button"
                 data-testid={`${testId}-item-${m.id}-open`}
                 onClick={() => onJump(m.id)}
-                className="flex w-full gap-2.5 py-2 text-start text-body-sm text-fg hover:text-accent focus-visible:shadow-glow focus-visible:outline-hidden"
+                className="flex w-full gap-2.5 py-2 text-start text-body-sm text-fg hover:text-accent max-md:min-h-11 max-md:items-center focus-visible:shadow-glow focus-visible:outline-hidden"
               >
                 <span data-testid={`${testId}-item-${m.id}-icon-wrap`} className="flex text-accent">
                   <Icon testId={`${testId}-item-${m.id}-icon`} name="pin" size={16} />
