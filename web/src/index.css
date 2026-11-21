@@ -384,6 +384,7 @@
   --text-initials--line-height: 1;
   --text-initials-xl: 1.5625rem; /* 25px */
   --text-initials-xl--line-height: 1;
+  --tracking-brand: -0.01em; /* the header's "Kourassa" wordmark */
 
   /* Arabic: none of the Latin fonts has Arabic glyphs, so Arabic text falls
      through to "Kourassa Arabic" (Cairo, registered at runtime in Arabic

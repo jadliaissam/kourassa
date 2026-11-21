@@ -58,7 +58,7 @@ test('the directory searches and filters through the URL', async () => {
   const { app, container } = renderApp('/admin/professors')
   expect(await screen.findByTestId('professors-email-p1')).toHaveTextContent('ali@univ.test')
   expect(screen.getByTestId('professors-badge-p2')).toHaveTextContent('Désactivé')
-  expect(screen.getByTestId('admin-shell-sidebar-nav-item-professors')).toHaveAttribute('aria-current', 'page')
+  expect(screen.getByTestId('admin-shell-rail-item-professors')).toHaveAttribute('aria-current', 'page')
   expectNoDuplicateTestIds(container)
   expectEveryElementHasTestId(container)
 

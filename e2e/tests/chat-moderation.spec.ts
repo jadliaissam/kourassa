@@ -115,7 +115,8 @@ test('moderation: delete, mute (DM still open), report through the bell, a stude
 
   // The professor's bell names it live and leads to "Signalements".
   const bell = 'prof-shell-topbar-bell'
-  await expect(prof.getByTestId(`${bell}-badge`)).toHaveText('1')
+  await expect(prof.getByTestId(`${bell}-badge`)).toBeVisible()
+  await expect(prof.getByTestId(bell)).toHaveAccessibleName('Notifications, 1 non lue')
   // Notified once (the second report was refused): one bell item after a reload.
   await prof.goto(`/workspace/${orgId}`)
   await prof.getByTestId(bell).click()

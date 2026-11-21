@@ -3,15 +3,15 @@ import type { Account } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import type { Locale } from '../i18n/messages'
 import { useThemePref, type ThemePref } from '../theme'
+import { Avatar } from '../ui/Avatar'
+import { PRESS, TOUCH_TARGET } from '../ui/button-styles'
 import { cn } from '../ui/cn'
 import { Icon, type IconName } from '../ui/Icon'
+import { iconButtonClasses } from '../ui/icon-button-styles'
 import { Menu, MenuItem } from '../ui/Menu'
 import { menuItemClass } from '../ui/menu-styles'
-import { initials } from './initials'
 
-const iconButton = 'size-9 text-fg-muted hover:bg-surface-muted hover:text-fg'
-
-/** One button that switches to the other language, named in that language (Français ↔ العربية). */
+/** One text button that switches to the other language, named in that language (Français ↔ العربية). */
 export function LanguageSwitch({ testId }: { testId: string }) {
   const { t, locale, setLocale } = useI18n()
   const other: Locale = locale === 'fr' ? 'ar' : 'fr'
@@ -24,8 +24,10 @@ export function LanguageSwitch({ testId }: { testId: string }) {
       title={t('header.switchLanguage', { language: name })}
       onClick={() => setLocale(other)}
       className={cn(
-        'inline-flex h-9 items-center rounded-lg px-2.5 text-sm font-medium text-fg-muted transition-[background-color,color,scale] duration-150 ease-out motion-reduce:transition-none',
-        'hover:bg-surface-muted hover:text-fg focus-visible:shadow-glow focus-visible:outline-hidden motion-safe:active:scale-95',
+        'inline-flex h-9 items-center rounded-md px-2 text-body text-fg md:px-2.5',
+        TOUCH_TARGET,
+        PRESS,
+        'hover:bg-surface-muted focus-visible:shadow-glow focus-visible:outline-hidden',
       )}
     >
       <span data-testid={`${testId}-name`} lang={other}>
@@ -50,8 +52,8 @@ export function ThemeMenu({ testId }: { testId: string }) {
     <Menu
       testId={testId}
       label={t('theme.group')}
-      triggerClassName={iconButton}
-      trigger={<Icon testId={`${testId}-icon`} name={current.icon} className="size-5" />}
+      triggerClassName={iconButtonClasses({ size: 'md' })}
+      trigger={<Icon testId={`${testId}-icon`} name={current.icon} size={18} />}
     >
       {(close) =>
         THEMES.map((o) => (
@@ -65,24 +67,15 @@ export function ThemeMenu({ testId }: { testId: string }) {
   )
 }
 
-/** The signed-in account as a round avatar with initials, opening: name and address, account, sign out. */
-/** The account menu; `onFeedback` adds "Send feedback" (professors, M1-T24). */
+/** The signed-in account as the accent avatar with its initials, opening: name and address, account, sign out. `onFeedback` adds "Send feedback" (professors, M1-T24). */
 export function UserMenu({ testId, account, onSignOut, onFeedback }: { testId: string; account: Account; onSignOut: () => void; onFeedback?: () => void }) {
   const { t } = useI18n()
   return (
     <Menu
       testId={testId}
       label={t('header.userMenu', { name: account.display_name })}
-      triggerClassName="size-9 rounded-full"
-      trigger={
-        <span
-          data-testid={`${testId}-initials`}
-          aria-hidden="true"
-          className="flex size-8 items-center justify-center rounded-full bg-brand text-xs font-semibold text-brand-fg shadow-xs"
-        >
-          {initials(account)}
-        </span>
-      }
+      triggerClassName={cn('ms-1.5 rounded-full', TOUCH_TARGET)}
+      trigger={<Avatar testId={`${testId}-initials`} name={account.display_name.trim() || account.email} size={34} self />}
       header={
         <>
           <p data-testid={`${testId}-name`} className="truncate font-medium">

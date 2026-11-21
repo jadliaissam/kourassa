@@ -245,7 +245,7 @@ test('unread in two tabs, typing, delete, a report from the bell, mute, chat off
   await send(youssef, 'student-chat', 'Message hors sujet à supprimer')
   await send(youssef, 'student-chat', 'Propos à signaler')
   const tabBadge = (p: Page) => p.getByTestId('class-tabs-tab-discussion-badge')
-  const navBadge = (p: Page) => p.getByTestId('prof-shell-sidebar-nav-item-classes-badge')
+  const navBadge = (p: Page) => p.getByTestId('prof-shell-rail-item-classes-badge')
   for (const p of [prof, prof2]) {
     await expect(tabBadge(p)).toHaveText('2')
     await expect(navBadge(p)).toHaveText('2')
@@ -280,7 +280,8 @@ test('unread in two tabs, typing, delete, a report from the bell, mute, chat off
   await amina.getByTestId('student-chat-conversation-report-submit').click()
   await expect(amina.getByText('Message signalé à l’enseignant.')).toBeVisible()
   const bell = 'prof-shell-topbar-bell'
-  await expect(prof.getByTestId(`${bell}-badge`)).toHaveText('1')
+  await expect(prof.getByTestId(`${bell}-badge`)).toBeVisible()
+  await expect(prof.getByTestId(bell)).toHaveAccessibleName('Notifications, 1 non lue')
   await prof.goto(`/workspace/${orgId}`)
   await prof.getByTestId(bell).click()
   await expect(prof.locator('[data-kind="chat.reported"]')).toHaveCount(1)

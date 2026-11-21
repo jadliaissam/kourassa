@@ -13,22 +13,20 @@ interface SignedInShellProps {
    * Root data-testid; see AppShell for the parts. The header adds
    * `-topbar-language`, `-topbar-theme` (+ `-light|dark|system`) and
    * `-topbar-user` (+ `-initials`, `-menu`, `-name`, `-email`, `-account`, `-logout`);
-   * students and professors also get `-topbar-bell` (+ `-badge`, `-panel`, `-item-${id}`, `-mark-all`, `-more`).
+   * students and professors also get `-topbar-bell` (+ `-badge`, the unread dot, `-panel`, `-item-${id}`, `-mark-all`, `-more`).
    */
   testId: string
   nav: NavItem[]
   activeId: string
-  /** The header's start, opposite the user controls (the professor's org switcher, tablets and laptops). */
+  /** The header's start, after the logo (the professor's org button). */
   headerStart?: ReactNode
-  /** In the phone drawer, where the header has no room (the org switcher again). */
-  drawerExtra?: ReactNode
-  /** Students (M1-T06): a bottom tab bar on phones instead of the drawer. */
-  phoneTabbar?: boolean
+  /** The header's search slot (UX1-T02). */
+  search?: ReactNode
   children: ReactNode
 }
 
-/** AppShell (sidebar variant) with the header's language, theme and account menu. */
-export function SignedInShell({ testId, nav, activeId, headerStart, drawerExtra, phoneTabbar, children }: SignedInShellProps) {
+/** AppShell with the header's language, theme, bell and account menu. */
+export function SignedInShell({ testId, nav, activeId, headerStart, search, children }: SignedInShellProps) {
   const { t } = useI18n()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -44,15 +42,13 @@ export function SignedInShell({ testId, nav, activeId, headerStart, drawerExtra,
   return (
     <AppShell
       testId={testId}
-      variant="sidebar"
-      phoneTabbar={phoneTabbar}
       brand="Kourassa"
       nav={nav}
       activeId={activeId}
       onNavigate={(item) => void navigate({ to: item.href })}
-      labels={{ nav: t('nav.main'), menu: t('nav.menu'), close: t('nav.close'), skip: t('nav.skip'), collapse: t('nav.collapse'), expand: t('nav.expand') }}
-      sidebarFooter={drawerExtra ? (place) => (place === 'drawer' ? drawerExtra : null) : undefined}
+      labels={{ nav: t('nav.main'), skip: t('nav.skip') }}
       headerStart={headerStart}
+      search={search}
       headerActions={
         <>
           <LanguageSwitch testId={`${testId}-topbar-language`} />

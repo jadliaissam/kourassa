@@ -34,7 +34,7 @@ export function ImpersonationBanner() {
   })
   const ref = useRef<HTMLDivElement>(null)
   const shown = Boolean(me?.impersonator_id)
-  // The sticky app header and sidebar sit below the banner: publish its height.
+  // The sticky app header and rail sit below the banner: publish its height.
   useLayoutEffect(() => {
     const el = ref.current
     const root = document.documentElement

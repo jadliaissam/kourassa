@@ -37,7 +37,7 @@ async function send(p: Page, side: string, text: string) {
   await expect(input).toHaveValue('')
 }
 
-const navBadge = (p: Page) => p.getByTestId('prof-shell-sidebar-nav-item-classes-badge')
+const navBadge = (p: Page) => p.getByTestId('prof-shell-rail-item-classes-badge')
 const tabBadge = (p: Page) => p.getByTestId('class-tabs-tab-discussion-badge')
 
 test('unread badges, read marks across tabs, reconnect, typing and presence', async ({ page, browser }) => {

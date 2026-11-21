@@ -128,7 +128,8 @@ test('badges: first_checkin appears live on the shelf and in the bell after the 
   const bell = 'student-class-shell-topbar-bell'
   await expect(amina.getByTestId('student-badge-first_checkin')).toHaveAttribute('data-earned', 'true', { timeout: 380_000 })
   await expect(amina.getByTestId('student-badges-count')).toHaveText('1 / 6')
-  await expect(amina.getByTestId(`${bell}-badge`)).toHaveText('1')
+  await expect(amina.getByTestId(`${bell}-badge`)).toBeVisible()
+  await expect(amina.getByTestId(bell)).toHaveAccessibleName('Notifications, 1 non lue')
   await amina.getByTestId(bell).click()
   const item = amina.locator(`[data-testid^="${bell}-item-"][data-kind="badge.earned"]`)
   await expect(item).toHaveCount(1)

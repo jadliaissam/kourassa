@@ -1,9 +1,10 @@
-import { useEffect, useId, useState, type MouseEvent, type ReactNode } from 'react'
-import { SIDEBAR_KEY } from '../device-storage'
-import { Button } from '../ui/Button'
+import { useId, type ReactNode } from 'react'
+import { PRESS, TOUCH_TARGET } from '../ui/button-styles'
 import { cn } from '../ui/cn'
-import { Drawer } from '../ui/Drawer'
 import { Icon, type IconName } from '../ui/Icon'
+import { MobileBottomNav } from '../ui/MobileBottomNav'
+import { isPlainClick } from '../ui/plain-click'
+import { useIsPhone } from '../ui/useIsPhone'
 import { PAGE_COLUMN, pagePadding } from './page-container'
 
 export interface NavItem {
@@ -11,85 +12,38 @@ export interface NavItem {
   id: string
   label: string
   href: string
-  icon?: IconName
+  icon: IconName
   /** A count on the entry (`-item-${id}-badge`): `text` shown ("99+"), `label` in the link's accessible name instead (M8-T05b). */
   badge?: { text: string; label: string }
 }
 
 interface AppShellProps {
   /**
-   * data-testid of the root. Sidebar variant: `-sidebar`, `-sidebar-toggle`,
-   * `-sidebar-nav`, `-sidebar-nav-item-${id}`, `-topbar`, `-topbar-start`, `-topbar-actions`,
-   * `-menu`, `-drawer` (+ `-drawer-nav-item-${id}`), `-main` (+ `-page`, the 1400px column). Tabbar variant:
-   * `-tabbar`, `-tabbar-item-${id}`, `-main`. Both start with `-skip`, the
-   * link to the main content (the first focusable element).
+   * data-testid of the root. Parts: `-skip` (the link to the main content, the
+   * first focusable element), `-topbar` (+ `-brand`, `-start`, `-search`,
+   * `-actions`), `-rail` (+ `-item-${id}`) from 768px, `-tabbar` (+
+   * `-item-${id}`) below it, `-main` (+ `-page`, the 1400px column).
    */
   testId: string
-  /**
-   * `sidebar`: sidebar on laptops, top bar with a drawer on phones (professors
-   * and admin). `tabbar`: bottom tab bar on every size (students:
-   * Classes · Grades · Me).
-   */
-  variant: 'sidebar' | 'tabbar'
-  /**
-   * Sidebar variant only: on phones, a bottom tab bar (`-tabbar`,
-   * `-tabbar-item-${id}`) replaces the menu button and its drawer; laptops
-   * keep the sidebar (students, M1-T06). There is no drawer then, so the
-   * drawer copy of `sidebarFooter` is not rendered on phones.
-   */
-  phoneTabbar?: boolean
+  /** The wordmark; on phones it is only the home link's accessible name. */
   brand: string
   nav: NavItem[]
   activeId: string
   /** Called on a plain click of a nav link; when set, the browser navigation is prevented (SPA routing). */
   onNavigate?: (item: NavItem) => void
-  /** Accessible names; `collapse` / `expand` name the sidebar toggle; `skip` is the skip link's text. */
-  labels: { nav: string; menu: string; close: string; skip: string; collapse?: string; expand?: string }
-  /**
-   * Bottom of the sidebar (expanded only) and of the phone drawer. Both can be
-   * in the DOM at once (the sidebar is only hidden on phones), so pass a
-   * function to give each place its own test ids.
-   */
-  sidebarFooter?: ReactNode | ((place: 'sidebar' | 'drawer') => ReactNode)
-  /** The header's start, after the phone brand: the org switcher (owner rule, Round 81: opposite the user controls). */
+  /** Accessible names: `nav` names the rail and the bottom bar, `skip` is the skip link's text. */
+  labels: { nav: string; skip: string }
+  /** The header's start, after the logo: the org button (professors). */
   headerStart?: ReactNode
-  /** The header's end: language, theme, the user's menu. On every size. */
+  /** The header's search slot (flex 1, 420px at most). Nothing is drawn when it is absent. */
+  search?: ReactNode
+  /** The header's end: language, theme, bell, the account's avatar. On every size. */
   headerActions?: ReactNode
   children: ReactNode
 }
 
-/** Laptops (Tailwind `lg`): the sidebar shows, a phone tab bar hides. */
-const LAPTOP = '(min-width: 64rem)'
-
-/**
- * How long an expanded sidebar stays open once the pointer has left it and
- * the focus is elsewhere (owner, Round 102): then it folds back to icons.
- * While it is hovered or holds the focus, it stays open.
- */
-export const SIDEBAR_AUTO_COLLAPSE_MS = 8000
-
-function keyboardFocus(el: EventTarget): boolean {
-  try {
-    return el instanceof Element && el.matches(':focus-visible')
-  } catch {
-    return false // an engine without :focus-visible
-  }
-}
-
-/** Where the sidebar's collapsed state is kept, per browser. */
-export { SIDEBAR_KEY }
-
-function readCollapsed(): boolean {
-  try {
-    return localStorage.getItem(SIDEBAR_KEY) === 'collapsed'
-  } catch {
-    return false
-  }
-}
-
-function isPlainClick(e: MouseEvent) {
-  return e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey
-}
+/** Where the rail sticks: below the header (Main: 12px around the 36px controls, plus the 1px border = 61px) and the impersonation banner. */
+const RAIL_TOP = 'top-[calc(var(--banner-h,0px)+3.8125rem)]'
 
 /**
  * The first focusable element of a shell (WCAG 2.4.1): hidden until focused,
@@ -108,34 +62,41 @@ function SkipLink({ testId, mainId, label }: { testId: string; mainId: string; l
         main.focus()
         main.scrollIntoView?.({ block: 'start' })
       }}
-      className="sr-only rounded-lg bg-surface px-4 py-2 text-sm font-medium text-accent shadow-lg focus:not-sr-only focus:fixed focus:start-2 focus:top-2 focus:z-50"
+      className="sr-only rounded-lg bg-surface px-4 py-2 text-body font-medium text-accent shadow-lg focus:not-sr-only focus:fixed focus:start-2 focus:top-2 focus:z-50"
     >
       {label}
     </a>
   )
 }
 
-interface NavLinksProps {
+interface NavProps {
   testId: string
   nav: NavItem[]
   activeId: string
   label: string
   onNavigate?: (item: NavItem) => void
-  layout: 'list' | 'tabs'
-  /** List layout with icons only: the label becomes a tooltip (still the link's accessible name). */
-  collapsed?: boolean
 }
 
-/** The nav links, as a vertical list (sidebar, drawer) or a row of icon tabs (bottom bar). */
-function NavLinks({ testId, nav, activeId, label, onNavigate, layout, collapsed = false }: NavLinksProps) {
+/**
+ * Main's icon rail (D3): a 64px column of 44px r12 tiles; the active one is a
+ * white tile with a 1px border and an accent icon. The label is a tooltip on
+ * hover and keyboard focus, and the link's accessible name.
+ */
+function Rail({ testId, nav, activeId, label, onNavigate }: NavProps) {
   return (
-    <nav data-testid={testId} aria-label={label} className={layout === 'tabs' ? 'grid grid-flow-col auto-cols-fr' : 'flex flex-col gap-1'}>
+    <nav
+      data-testid={`${testId}-rail`}
+      aria-label={label}
+      // z-10 keeps the tooltips above the page and under the header (z-20).
+      className={cn('sticky z-10 hidden w-16 shrink-0 flex-col items-center gap-1.5 self-start py-5 md:flex', RAIL_TOP)}
+    >
       {nav.map((item) => {
         const active = item.id === activeId
+        const id = `${testId}-rail-item-${item.id}`
         return (
           <a
             key={item.id}
-            data-testid={`${testId}-item-${item.id}`}
+            data-testid={id}
             href={item.href}
             aria-current={active ? 'page' : undefined}
             // With a badge, the link's name says it in words ("Classes 3 messages non lus").
@@ -147,34 +108,25 @@ function NavLinks({ testId, nav, activeId, label, onNavigate, layout, collapsed 
               }
             }}
             className={cn(
-              'group relative flex items-center gap-3 rounded-lg text-sm font-medium',
-              'transition-[background-color,color,scale] duration-150 ease-out motion-safe:active:scale-[0.98] motion-reduce:transition-none',
-              layout === 'tabs' ? 'min-h-14 flex-col justify-center gap-1 px-2 text-xs' : collapsed ? 'size-10 justify-center' : 'px-3 py-2.5',
-              active ? 'bg-brand-subtle text-accent' : 'text-fg-muted hover:bg-surface-muted hover:text-fg',
+              'group flex size-11 items-center justify-center rounded-lg border',
+              TOUCH_TARGET,
+              PRESS,
+              'focus-visible:shadow-glow focus-visible:outline-hidden',
+              active ? 'border-border bg-surface text-accent' : 'border-transparent text-fg-muted hover:bg-surface-muted hover:text-fg',
             )}
           >
-            {item.icon && (
-              <Icon testId={`${testId}-item-${item.id}-icon`} name={item.icon} className={active ? 'animate-pop-in motion-reduce:animate-none' : undefined} />
-            )}
+            <Icon testId={`${id}-icon`} name={item.icon} size={20} />
             <span
-              data-testid={`${testId}-item-${item.id}-label`}
-              className={
-                collapsed
-                  ? // A tooltip beside the icon, on hover and keyboard focus.
-                    'pointer-events-none absolute start-full z-30 ms-3 whitespace-nowrap rounded-md bg-fg px-2 py-1 text-xs text-canvas opacity-0 shadow-md transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none'
-                  : undefined
-              }
+              data-testid={`${id}-label`}
+              className="pointer-events-none absolute start-full top-1/2 z-30 ms-3 -translate-y-1/2 whitespace-nowrap rounded-xs bg-inverse px-2 py-1 text-caption text-inverse-fg opacity-0 transition-opacity duration-150 group-hover:opacity-100 group-focus-visible:opacity-100 motion-reduce:transition-none"
             >
               {item.label}
             </span>
             {item.badge && (
               <span
-                data-testid={`${testId}-item-${item.id}-badge`}
+                data-testid={`${id}-badge`}
                 aria-hidden="true"
-                className={cn(
-                  'flex h-4 min-w-4 animate-pop-in items-center justify-center rounded-full bg-danger px-1 text-[0.625rem] leading-none font-semibold text-brand-fg tabular-nums motion-reduce:animate-none',
-                  layout === 'tabs' ? 'absolute top-1.5 start-1/2 ms-1.5' : collapsed ? 'absolute -top-0.5 -end-0.5' : 'ms-auto',
-                )}
+                className="absolute -top-1 -end-1 flex h-4 min-w-4 items-center justify-center rounded-pill border-2 border-canvas bg-brand px-1 text-overline leading-none tracking-normal text-brand-fg tabular-nums"
               >
                 {item.badge.text}
               </span>
@@ -186,189 +138,88 @@ function NavLinks({ testId, nav, activeId, label, onNavigate, layout, collapsed 
   )
 }
 
-export function AppShell({
-  testId,
-  variant,
-  phoneTabbar = false,
-  brand,
-  nav,
-  activeId,
-  onNavigate,
-  labels,
-  sidebarFooter,
-  headerStart,
-  headerActions,
-  children,
-}: AppShellProps) {
-  const [menuOpen, setMenuOpen] = useState(false)
-  const [collapsed, setCollapsed] = useState(readCollapsed)
-  const mainId = `${useId()}-main`
-  const skip = <SkipLink testId={`${testId}-skip`} mainId={mainId} label={labels.skip} />
-  const save = (next: boolean) => {
-    try {
-      localStorage.setItem(SIDEBAR_KEY, next ? 'collapsed' : 'expanded')
-    } catch {
-      // Private mode: the choice lasts until the reload.
-    }
-  }
-  const toggle = () => {
-    setCollapsed((c) => {
-      save(!c)
-      return !c
-    })
-  }
-  // Expanded, it folds back by itself SIDEBAR_AUTO_COLLAPSE_MS after the
-  // pointer leaves it, unless the focus is inside (keyboard use).
-  const [hovered, setHovered] = useState(false)
-  const [focused, setFocused] = useState(false)
-  useEffect(() => {
-    if (collapsed || hovered || focused) return
-    const id = window.setTimeout(() => {
-      setCollapsed(true)
-      save(true)
-    }, SIDEBAR_AUTO_COLLAPSE_MS)
-    return () => window.clearTimeout(id)
-  }, [collapsed, hovered, focused])
-  const footer = (place: 'sidebar' | 'drawer') => (typeof sidebarFooter === 'function' ? sidebarFooter(place) : sidebarFooter)
-  const navigate = (item: NavItem) => {
-    setMenuOpen(false)
-    onNavigate?.(item)
-  }
-
-  // Tell fixed overlays (the toast viewport) how much room the bottom tab bar
-  // takes: its 3.5rem items, the 1px border and the device safe area.
-  // A phone tab bar only while it shows (below lg).
-  const tabbar = variant === 'tabbar' || phoneTabbar
-  useEffect(() => {
-    if (!tabbar) return
-    const root = document.documentElement
-    const laptop = variant === 'tabbar' ? null : window.matchMedia?.(LAPTOP)
-    const apply = () => {
-      if (laptop?.matches) root.style.removeProperty('--bottom-bar-height')
-      else root.style.setProperty('--bottom-bar-height', 'calc(3.5rem + 1px + env(safe-area-inset-bottom))')
-    }
-    apply()
-    laptop?.addEventListener('change', apply)
-    return () => {
-      laptop?.removeEventListener('change', apply)
-      root.style.removeProperty('--bottom-bar-height')
-    }
-  }, [tabbar, variant])
-
-  const bottomBar = (
-    <div
-      data-testid={`${testId}-tabbar-wrap`}
-      className={cn('fixed inset-x-0 bottom-0 z-30 border-t border-border bg-surface pb-[env(safe-area-inset-bottom)] shadow-md', phoneTabbar && 'lg:hidden')}
-    >
-      <NavLinks testId={`${testId}-tabbar`} nav={nav} activeId={activeId} label={labels.nav} onNavigate={onNavigate} layout="tabs" />
-    </div>
-  )
-
-  if (variant === 'tabbar') {
-    return (
-      <div data-testid={testId} className="min-h-dvh bg-canvas text-fg">
-        {skip}
-        <main
-          data-testid={`${testId}-main`}
-          id={mainId}
-          tabIndex={-1}
-          className="w-full animate-step-in p-4 pb-28 outline-hidden motion-reduce:animate-none sm:px-6"
-        >
-          {children}
-        </main>
-        {bottomBar}
-      </div>
-    )
-  }
-
-  const toggleLabel = collapsed ? (labels.expand ?? labels.menu) : (labels.collapse ?? labels.close)
+/** The phone's bottom nav: the same entries as the rail (a badge becomes the accent pill). */
+function PhoneNav({ testId, nav, activeId, label, onNavigate }: NavProps) {
   return (
-    <div data-testid={testId} data-sidebar={collapsed ? 'collapsed' : 'expanded'} className="min-h-dvh bg-canvas text-fg lg:flex">
-      {skip}
-      <aside
-        data-testid={`${testId}-sidebar`}
-        onPointerEnter={() => setHovered(true)}
-        onPointerLeave={() => setHovered(false)}
-        // Keyboard focus only: a mouse click on the toggle leaves the focus
-        // on it, and the sidebar must still fold back.
-        onFocus={(e) => setFocused(keyboardFocus(e.target))}
-        onBlur={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setFocused(false)
-        }}
+    <MobileBottomNav
+      testId={`${testId}-tabbar`}
+      label={label}
+      activeId={activeId}
+      items={nav.map((n) => ({ id: n.id, label: n.label, href: n.href, icon: n.icon, badge: n.badge && { label: n.badge.label, count: n.badge.text, tone: 'accent' as const } }))}
+      onNavigate={(m) => {
+        const item = nav.find((n) => n.id === m.id)
+        if (item) onNavigate?.(item)
+      }}
+    />
+  )
+}
+
+/**
+ * The signed-in frame (UX1-T01): Main's header, its 64px icon rail from 768px
+ * (UX decision 5) and Mobile's bottom nav below it. Professors, students and
+ * the admin use it with their own entries. A shell without entries (the org
+ * picker) has neither rail nor bottom nav.
+ */
+export function AppShell({ testId, brand, nav, activeId, onNavigate, labels, headerStart, search, headerActions, children }: AppShellProps) {
+  const mainId = `${useId()}-main`
+  const phone = useIsPhone()
+  const home = nav[0]
+  const hasNav = nav.length > 0
+  return (
+    <div data-testid={testId} className="flex min-h-dvh flex-col bg-canvas text-fg">
+      <SkipLink testId={`${testId}-skip`} mainId={mainId} label={labels.skip} />
+      <header
+        data-testid={`${testId}-topbar`}
         className={cn(
-          // Below the impersonation banner when it shows (--banner-h); z-10 keeps the
-          // collapsed tooltips above the page, under the header (z-20).
-          'sticky top-[var(--banner-h,0px)] hidden h-[calc(100dvh-var(--banner-h,0px))] shrink-0 flex-col gap-6 border-e border-border bg-surface py-4 lg:z-10 lg:flex',
-          'transition-[width,padding] duration-200 ease-out motion-reduce:transition-none',
-          collapsed ? 'w-16 items-center px-3' : 'w-64 px-4',
+          // Relative on phones: the bell's panel spans the header. Sticky from 768px, below the impersonation banner (--banner-h).
+          'relative z-20 flex h-13.25 items-center gap-2 border-b border-border bg-surface px-3 md:sticky md:top-[var(--banner-h,0px)] md:h-15.25 md:gap-5 md:px-6',
         )}
       >
-        <div data-testid={`${testId}-sidebar-head`} className={cn('flex h-10 items-center', collapsed ? 'justify-center' : 'justify-between gap-2')}>
-          {!collapsed && (
-            <span
-              data-testid={`${testId}-sidebar-brand`}
-              className="animate-fade-in px-3 text-xl font-semibold tracking-tight text-accent motion-reduce:animate-none"
-            >
-              {brand}
-            </span>
-          )}
-          <Button
-            testId={`${testId}-sidebar-toggle`}
-            variant="ghost"
-            size="icon"
-            aria-label={toggleLabel}
-            title={toggleLabel}
-            aria-expanded={!collapsed}
-            onClick={toggle}
-          >
-            <Icon testId={`${testId}-sidebar-toggle-icon`} name="sidebar" className="size-5 rtl:-scale-x-100" />
-          </Button>
-        </div>
-        <NavLinks
-          testId={`${testId}-sidebar-nav`}
-          nav={nav}
-          activeId={activeId}
-          label={labels.nav}
-          onNavigate={onNavigate}
-          layout="list"
-          collapsed={collapsed}
-        />
-        {sidebarFooter && !collapsed && (
-          <div data-testid={`${testId}-sidebar-footer`} className="mt-auto flex flex-col gap-3">
-            {footer('sidebar')}
-          </div>
-        )}
-      </aside>
-
-      <div className="flex min-w-0 flex-1 flex-col" data-testid={`${testId}-column`}>
-        <header
-          data-testid={`${testId}-topbar`}
-          className="sticky top-[var(--banner-h,0px)] z-20 flex h-14 items-center gap-2 border-b border-border bg-surface/85 px-3 backdrop-blur lg:px-6"
+        <a
+          data-testid={`${testId}-topbar-brand`}
+          href={home?.href ?? '/'}
+          onClick={(e) => {
+            if (home && onNavigate && isPlainClick(e)) {
+              e.preventDefault()
+              onNavigate(home)
+            }
+          }}
+          className="flex shrink-0 items-center gap-2.5 rounded-md focus-visible:shadow-glow focus-visible:outline-hidden"
         >
-          {!phoneTabbar && (
-            <Button testId={`${testId}-menu`} variant="ghost" size="icon" className="lg:hidden" aria-label={labels.menu} onClick={() => setMenuOpen(true)}>
-              <Icon testId={`${testId}-menu-icon`} name="menu" />
-            </Button>
-          )}
-          <span data-testid={`${testId}-topbar-brand`} className="text-lg font-semibold tracking-tight text-accent lg:hidden">
+          <span
+            data-testid={`${testId}-topbar-brand-logo`}
+            aria-hidden="true"
+            className="flex size-8 items-center justify-center rounded-control-sm bg-inverse font-display text-heading-lg font-bold text-inverse-fg"
+          >
+            K
+          </span>
+          <span data-testid={`${testId}-topbar-brand-name`} className="font-display text-heading-lg tracking-brand max-md:sr-only">
             {brand}
           </span>
-          {headerStart && (
-            <div data-testid={`${testId}-topbar-start`} className="flex min-w-0 items-center empty:hidden">
-              {headerStart}
-            </div>
-          )}
-          <div data-testid={`${testId}-topbar-actions`} className="ms-auto flex items-center gap-1.5 sm:gap-2">
-            {headerActions}
+        </a>
+        {headerStart && (
+          <div data-testid={`${testId}-topbar-start`} className="flex min-w-0 items-center empty:hidden">
+            {headerStart}
           </div>
-        </header>
-        {/* UX decision 5 (superseding Round 81's full width): <main> fills the
-            width beside the sidebar, its content sits in the 1400px column. */}
+        )}
+        {search && (
+          <div data-testid={`${testId}-topbar-search`} className="min-w-0 max-w-105 flex-1">
+            {search}
+          </div>
+        )}
+        <div data-testid={`${testId}-topbar-actions`} className="ms-auto flex shrink-0 items-center gap-0.5 md:gap-1">
+          {headerActions}
+        </div>
+      </header>
+
+      <div data-testid={`${testId}-column`} className="flex min-w-0 flex-1">
+        {hasNav && <Rail testId={testId} nav={nav} activeId={activeId} label={labels.nav} onNavigate={onNavigate} />}
+        {/* UX decision 5: <main> fills the width beside the rail, its content sits in the 1400px column. */}
         <main
           data-testid={`${testId}-main`}
           id={mainId}
           tabIndex={-1}
-          className={cn('w-full flex-1 animate-step-in outline-hidden motion-reduce:animate-none', pagePadding(), phoneTabbar && 'pb-28 lg:pb-10')}
+          className={cn('min-w-0 flex-1 animate-step-in outline-hidden motion-reduce:animate-none', pagePadding(true))}
         >
           <div data-testid={`${testId}-page`} className={PAGE_COLUMN}>
             {children}
@@ -376,20 +227,8 @@ export function AppShell({
         </main>
       </div>
 
-      {phoneTabbar && bottomBar}
-
-      {!phoneTabbar && (
-        <Drawer testId={`${testId}-drawer`} open={menuOpen} onClose={() => setMenuOpen(false)} title={brand} closeLabel={labels.close} side="start">
-          <div data-testid={`${testId}-drawer-content`} className="flex h-full flex-col gap-6">
-            <NavLinks testId={`${testId}-drawer-nav`} nav={nav} activeId={activeId} label={labels.nav} onNavigate={navigate} layout="list" />
-            {sidebarFooter && (
-              <div data-testid={`${testId}-drawer-footer`} className="mt-auto flex flex-col gap-3">
-                {footer('drawer')}
-              </div>
-            )}
-          </div>
-        </Drawer>
-      )}
+      {/* Only on phones: the bar publishes --bottom-bar-height (toasts and sticky action bars sit above it). */}
+      {hasNav && phone && <PhoneNav testId={testId} nav={nav} activeId={activeId} label={labels.nav} onNavigate={onNavigate} />}
     </div>
   )
 }

@@ -195,10 +195,10 @@ test('the professor: badges on the navigation, the Discussion tab, the class cha
   setVisibility('hidden')
   professor({ unread: 3, dmUnread: 120, total: 100 })
   const { container } = renderApp('/workspace/org-a/classes/k1?tab=discussion')
-  const nav = await screen.findByTestId('prof-shell-sidebar-nav-item-classes-badge')
+  const nav = await screen.findByTestId('prof-shell-rail-item-classes-badge')
   expect(nav).toHaveTextContent('99+')
   expect(nav).toHaveAttribute('aria-hidden', 'true')
-  expect(screen.getByTestId('prof-shell-sidebar-nav-item-classes')).toHaveAccessibleName('Classes plus de 99 messages non lus')
+  expect(screen.getByTestId('prof-shell-rail-item-classes')).toHaveAccessibleName('Classes plus de 99 messages non lus')
   expect(await screen.findByTestId('class-tabs-tab-discussion-badge')).toHaveTextContent('99+')
   expect(screen.getByTestId('class-tabs-tab-discussion')).toHaveAccessibleName('Discussion plus de 99 messages non lus')
   expect(await screen.findByTestId('class-chat-unread-count')).toHaveTextContent('3')
@@ -222,7 +222,7 @@ test('no badge when nothing is unread; nobody online is said', async () => {
   expect(screen.queryByTestId('class-chat-unread')).not.toBeInTheDocument()
   expect(screen.queryByTestId('class-dm-row-mem-y-unread')).not.toBeInTheDocument()
   expect(screen.queryByTestId('class-tabs-tab-discussion-badge')).not.toBeInTheDocument()
-  expect(screen.queryByTestId('prof-shell-sidebar-nav-item-classes-badge')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('prof-shell-rail-item-classes-badge')).not.toBeInTheDocument()
   expect(screen.queryByTestId('class-dm-row-mem-y-online')).not.toBeInTheDocument()
 })
 
@@ -285,7 +285,7 @@ test('the student: the cards carry their badges and the professor’s presence; 
   expect(await screen.findByTestId('student-chat-unread-count')).toHaveTextContent('2')
   expect(screen.getByTestId('student-chat-unread-label')).toHaveTextContent('2 messages non lus')
   expect(screen.getByTestId('student-dm-unread-label')).toHaveTextContent('1 message non lu')
-  expect(await screen.findByTestId('student-class-shell-sidebar-nav-item-classes-badge')).toHaveTextContent('3')
+  expect(await screen.findByTestId('student-class-shell-rail-item-classes-badge')).toHaveTextContent('3')
   expect(await screen.findByTestId('student-chat-presence-text')).toHaveTextContent('Enseignant en ligne')
   expect(screen.getByTestId('student-chat-presence')).toHaveAttribute('data-online', 'true')
   // Shown once: on the class channel's card.
@@ -294,7 +294,7 @@ test('the student: the cards carry their badges and the professor’s presence; 
   st.unread = 0
   act(() => r.sockets.last.receive({ type: 'chat.read', topic: 'user:s1', seq: 1, data: { channel: CH, last_read_id: 'm02' } }))
   await waitFor(() => expect(screen.queryByTestId('student-chat-unread')).not.toBeInTheDocument())
-  await waitFor(() => expect(screen.getByTestId('student-class-shell-sidebar-nav-item-classes-badge')).toHaveTextContent('1'), { timeout: 3000 })
+  await waitFor(() => expect(screen.getByTestId('student-class-shell-rail-item-classes-badge')).toHaveTextContent('1'), { timeout: 3000 })
   expect(screen.getByTestId('student-dm-unread-count')).toHaveTextContent('1')
 })
 
@@ -312,14 +312,14 @@ test('a message for a channel not on screen reads the counts again (coalesced); 
     r.sockets.last.receive({ type: 'chat.message', topic: 'user:s1', seq: 2, data: { channel: DM, id: 'd03' } })
   })
   expect(await screen.findByTestId('student-dm-unread-count')).toHaveTextContent('2')
-  await waitFor(() => expect(screen.getByTestId('student-class-shell-sidebar-nav-item-classes-badge')).toHaveTextContent('2'), { timeout: 3000 })
+  await waitFor(() => expect(screen.getByTestId('student-class-shell-rail-item-classes-badge')).toHaveTextContent('2'), { timeout: 3000 })
   expect(calls('GET /app/chat/unread').length).toBe(before + 1)
   // The socket drops and comes back.
   st.dmUnread = 4
   act(() => r.sockets.last.drop())
   await waitFor(() => expect(r.sockets.sockets.length).toBe(2))
   act(() => r.sockets.last.accept(['user:s1', 'class:k1']))
-  await waitFor(() => expect(screen.getByTestId('student-class-shell-sidebar-nav-item-classes-badge')).toHaveTextContent('4'))
+  await waitFor(() => expect(screen.getByTestId('student-class-shell-rail-item-classes-badge')).toHaveTextContent('4'))
 })
 
 test('typing: one frame per 3 s from the composer; the line names others, never the viewer, and goes after 5 s', async () => {
@@ -377,7 +377,7 @@ test('the professor offline for the student; the card in Arabic', async () => {
   try {
     expect(screen.getByTestId('student-chat-presence-text')).toHaveTextContent('الأستاذ غير متصل')
     expect(screen.getByTestId('student-chat-unread-label')).toHaveTextContent('4 رسائل غير مقروءة')
-    expect(screen.getByTestId('student-class-shell-sidebar-nav-item-classes')).toHaveAccessibleName('الأقسام 5 رسائل غير مقروءة')
+    expect(screen.getByTestId('student-class-shell-rail-item-classes')).toHaveAccessibleName('الأقسام 5 رسائل غير مقروءة')
     expectEveryElementHasTestId(container)
   } finally {
     fireEvent.click(screen.getByTestId('student-class-shell-topbar-language'))

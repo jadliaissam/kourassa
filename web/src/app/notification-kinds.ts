@@ -149,8 +149,3 @@ export function describe(n: Notification, account: Account): Shown {
   }
 }
 
-/** The badge's text: the count, "99+" above 99 (the server counts exactly to 100). */
-export function badgeText(unread: number): string {
-  return unread > 99 ? '99+' : String(unread)
-}
-

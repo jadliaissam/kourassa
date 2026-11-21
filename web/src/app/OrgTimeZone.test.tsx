@@ -71,7 +71,8 @@ describe('the professor', () => {
     fireEvent.click(screen.getByTestId('attendance-modal-cancel'))
 
     // The switcher: org B (Honolulu).
-    fireEvent.change(screen.getByTestId('prof-shell-topbar-org'), { target: { value: 'org-b' } })
+    fireEvent.click(screen.getByTestId('prof-shell-topbar-org'))
+    fireEvent.click(screen.getByTestId('prof-shell-topbar-org-option-org-b'))
     await waitFor(() => expect(app.router.state.location.pathname).toBe('/workspace/org-b'))
     expect(calls('POST /app/me/active-org')).toHaveLength(1)
     await app.router.navigate({ to: '/workspace/$orgId/classes/$classId', params: { orgId: 'org-b', classId: 'k' }, search: { tab: 'attendance' } })

@@ -11,10 +11,9 @@ afterEach(() => {
   sessionStorage.clear()
 })
 
-test('logout keeps the theme, the sidebar and the device ids, not the account storage', async () => {
-  expect(DEVICE_KEYS).toEqual([THEME_STORAGE_KEY, 'kourassa.sidebar', 'kourassa-device', 'kourassa.device'])
+test('logout keeps the theme and the device ids, not the account storage', async () => {
+  expect(DEVICE_KEYS).toEqual([THEME_STORAGE_KEY, 'kourassa-device', 'kourassa.device'])
   localStorage.setItem(THEME_STORAGE_KEY, 'dark')
-  localStorage.setItem('kourassa.sidebar', 'collapsed')
   localStorage.setItem('kourassa-device', 'abcdefghijklmnop')
   localStorage.setItem('kourassa.device', 'quiz-device')
   localStorage.setItem('something-of-the-account', 'x')
@@ -30,7 +29,6 @@ test('logout keeps the theme, the sidebar and the device ids, not the account st
   )
   await logout(new QueryClient())
   expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('dark')
-  expect(localStorage.getItem('kourassa.sidebar')).toBe('collapsed')
   expect(localStorage.getItem('kourassa-device')).toBe('abcdefghijklmnop')
   expect(localStorage.getItem('kourassa.device')).toBe('quiz-device')
   expect(localStorage.getItem('something-of-the-account')).toBeNull()
