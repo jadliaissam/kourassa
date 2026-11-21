@@ -3430,5 +3430,48 @@
   "risk.lifted": "Signal réactivé.",
   "risk.details.title": "À suivre",
   "risk.details.hint": "Visible de vous seul : l’étudiant ne voit jamais ces signaux.",
-  "risk.details.empty": "Aucun signal pour cet étudiant."
+  "risk.details.empty": "Aucun signal pour cet étudiant.",
+  "class.sections.title": "Sections de la classe",
+  "class.sections.more": "Plus",
+  "class.sections.settings": "Réglages de la classe",
+  "class.sections.settingsHint": "Inscription, présence, publication des notes",
+  "class.sections.pin": "Choisir les 4 sections épinglées",
+  "class.sections.pinTitle": "Sections épinglées",
+  "class.sections.pinHint": "Choisissez 4 sections pour la barre de la classe.",
+  "class.sections.pinCount": "{count} sur {max} choisies",
+  "class.sections.pinSave": "Enregistrer",
+  "class.sections.pinSaved": "Sections épinglées enregistrées.",
+  "class.sections.sum.overview": "Tableau de bord",
+  "class.sections.sum.discussion": {
+    "one": "{count} nouvelle",
+    "other": "{count} nouvelles"
+  },
+  "class.sections.sum.students": {
+    "one": "{count} inscrit",
+    "other": "{count} inscrits"
+  },
+  "class.sections.sum.materials": {
+    "one": "{count} élément",
+    "other": "{count} éléments"
+  },
+  "class.sections.sum.quizzes": {
+    "one": "{count} quiz",
+    "other": "{count} quiz"
+  },
+  "class.sections.sum.toGrade": {
+    "one": "{count} à corriger",
+    "other": "{count} à corriger"
+  },
+  "class.sections.sum.assignments": {
+    "one": "{count} devoir",
+    "other": "{count} devoirs"
+  },
+  "class.sections.sum.labs": {
+    "one": "{count} TP",
+    "other": "{count} TP"
+  },
+  "overview.join.fullscreen": "Plein écran",
+  "overview.join.share": "Partager",
+  "overview.join.shareText": "Rejoignez la classe {title} avec le code {code}.",
+  "class.joinShareFailed": "Partage impossible."
 }

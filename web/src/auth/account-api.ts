@@ -16,3 +16,8 @@ export async function savePreferences(prefs: Partial<Pick<Account, 'locale' | 't
   return (await api.put<{ account: Account }>('/app/me/preferences', prefs)).account
 }
 
+
+/** Saves the four class sections pinned on the phone (UX2-T04); the answer is the account. */
+export async function savePinnedSections(sections: readonly string[]): Promise<Account> {
+  return (await api.put<{ account: Account }>('/app/me/pinned-sections', { sections })).account
+}

@@ -69,6 +69,8 @@ type accountView struct {
 	EmailVerified  bool       `json:"email_verified"`
 	// PrefsSaved: locale and theme were saved by the account (M1-T07b).
 	PrefsSaved bool `json:"prefs_saved"`
+	// PinnedSections: the four class sections pinned on the phone (UX2-T04); null until chosen.
+	PinnedSections []string `json:"pinned_sections"`
 	// ActiveOrgTimezone is the IANA zone of the active org (M7-T09), read
 	// whatever the org's state (an archived org is still read): the web
 	// shows the account's dates in it. Null without an active org.
@@ -81,7 +83,7 @@ func (s *Service) writeAccount(w http.ResponseWriter, ctx context.Context, statu
 	v := accountView{
 		ID: a.AccountID, Kind: a.Kind, Email: a.Email, DisplayName: a.DisplayName,
 		Locale: a.Locale, Theme: a.Theme, ActiveOrgID: uuidPtr(a.ActiveOrgID), ImpersonatorID: uuidPtr(a.ImpersonatorID),
-		EmailVerified: a.EmailVerified, PrefsSaved: a.PrefsSaved,
+		EmailVerified: a.EmailVerified, PrefsSaved: a.PrefsSaved, PinnedSections: a.PinnedSections,
 	}
 	if a.ActiveOrgID != uuid.Nil {
 		err := db.InTx(ctx, s.pool, db.Scope{ReadOnly: true}, func(tx pgx.Tx) error {

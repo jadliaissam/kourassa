@@ -189,3 +189,60 @@ func TestPreferences(t *testing.T) {
 		t.Errorf("impersonation: %d", rec.Code)
 	}
 }
+
+// TestPinnedSections (UX2-T04): the professor's four pinned class sections
+// are the account's, on every device, and leave the language and theme alone.
+func TestPinnedSections(t *testing.T) {
+	f := newResetFixture(t)
+	type acct struct {
+		Account struct {
+			PinnedSections []string `json:"pinned_sections"`
+			PrefsSaved     bool     `json:"prefs_saved"`
+		} `json:"account"`
+	}
+	var a acct
+	_ = json.Unmarshal(f.req(f.world.ProfA, "GET", "/app/me", "").Body.Bytes(), &a)
+	if a.Account.PinnedSections != nil {
+		t.Errorf("nothing chosen yet: %v", a.Account.PinnedSections)
+	}
+	saved := a.Account.PrefsSaved
+	rec := f.req(f.world.ProfA, "PUT", "/app/me/pinned-sections", `{"sections":["overview","labs","grades","discussion"]}`)
+	_ = json.Unmarshal(rec.Body.Bytes(), &a)
+	if rec.Code != http.StatusOK || len(a.Account.PinnedSections) != 4 || a.Account.PinnedSections[1] != "labs" {
+		t.Fatalf("pin: %d %s", rec.Code, rec.Body)
+	}
+	if a.Account.PrefsSaved != saved {
+		t.Errorf("pinning is not a language or theme save: %s", rec.Body)
+	}
+	a = acct{}
+	_ = json.Unmarshal(f.req(f.world.ProfA, "GET", "/app/me", "").Body.Bytes(), &a)
+	if len(a.Account.PinnedSections) != 4 || a.Account.PinnedSections[3] != "discussion" {
+		t.Errorf("read back: %v", a.Account.PinnedSections)
+	}
+	for name, body := range map[string]string{
+		"three":     `{"sections":["overview","labs","grades"]}`,
+		"five":      `{"sections":["overview","labs","grades","discussion","quizzes"]}`,
+		"duplicate": `{"sections":["overview","labs","labs","discussion"]}`,
+		"unknown":   `{"sections":["overview","labs","settings","discussion"]}`,
+		"empty":     `{}`,
+	} {
+		if rec := f.req(f.world.ProfA, "PUT", "/app/me/pinned-sections", body); rec.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d", name, rec.Code)
+		}
+	}
+	// Another professor's choice is theirs; students and an impersonation cannot.
+	_ = json.Unmarshal(f.req(f.world.ProfB, "GET", "/app/me", "").Body.Bytes(), &a)
+	if a.Account.PinnedSections != nil {
+		t.Errorf("another professor: %v", a.Account.PinnedSections)
+	}
+	ok := `{"sections":["overview","labs","grades","discussion"]}`
+	st := f.world.StudentA
+	f.setPassword(t, st.ID, "pin-password-1")
+	student := f.signIn(t, st.Email, "pin-password-1", 1)[0]
+	if rec := f.req(student, "PUT", "/app/me/pinned-sections", ok); rec.Code != http.StatusForbidden {
+		t.Errorf("student: %d", rec.Code)
+	}
+	if rec := f.req(f.world.ImpersonatingA, "PUT", "/app/me/pinned-sections", ok); rec.Code != http.StatusForbidden {
+		t.Errorf("impersonation: %d", rec.Code)
+	}
+}

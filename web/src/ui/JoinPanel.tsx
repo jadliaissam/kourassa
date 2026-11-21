@@ -77,7 +77,7 @@ export function JoinPanel({ testId, title, state, stateTone, qr, caption, overli
           <Icon testId={`${testId}-link-copy-icon`} name="copy" size={15} />
         </button>
       </div>
-      <div data-testid={`${testId}-actions`} className="mt-2.5 mb-4 grid grid-cols-2 gap-2">
+      <div data-testid={`${testId}-actions`} className="mt-2.5 mb-4 grid auto-cols-fr grid-flow-col gap-2">
         {actions}
       </div>
       <div data-testid={`${testId}-footer`} className="mt-auto flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-t border-projection-fg/10 pt-3.5 text-caption text-projection-fg-muted">

@@ -42,6 +42,8 @@ import { ClassEngagement } from './ClassEngagement'
 import { ClassRisk } from './ClassRisk'
 import { StudentsTab } from './ClassStudents'
 import { ClassOverview } from './ClassOverview'
+import { ClassSectionNav } from './ClassSectionNav'
+import { useIsPhone } from '../ui/useIsPhone'
 import { MaterialsTab } from './ClassMaterials'
 import { GradesTab } from './ClassGrades'
 import { LabsTab } from './ClassLabs'
@@ -318,6 +320,34 @@ export function ClassPage() {
   useRefreshOverviewOnChange(classId)
   const counts = overview.data?.counts
   const readOnly = cls.data ? cls.data.archived_at !== null : false
+  // On a phone the tab row gives way to the section nav and its sheet (UX2-T04).
+  const phone = useIsPhone()
+  const goTab = (id: string) =>
+    void navigate({ to: '/workspace/$orgId/classes/$classId', params: { orgId, classId }, search: { tab: id === 'overview' ? undefined : (id as ClassTab) }, replace: true })
+  const contentOf = (c: SchoolClass, id: ClassTab) =>
+    id === 'overview' ? (
+      <ClassOverview key={c.id} cls={c} readOnly={readOnly} />
+    ) : id === 'settings' ? (
+      <SettingsTab key={c.id} cls={c} />
+    ) : id === 'announcements' ? (
+      <AnnouncementsTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
+    ) : id === 'discussion' ? (
+      <DiscussionTab key={c.id} cls={c} reportsLink={reportsLink} />
+    ) : id === 'students' ? (
+      <StudentsTab key={c.id} classId={c.id} />
+    ) : id === 'attendance' ? (
+      <AttendanceTab key={c.id} cls={c} />
+    ) : id === 'materials' ? (
+      <MaterialsTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
+    ) : id === 'quizzes' ? (
+      <QuizzesTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
+    ) : id === 'assignments' ? (
+      <AssignmentsTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
+    ) : id === 'labs' ? (
+      <LabsTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
+    ) : (
+      <GradesTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
+    )
   return (
     <ProfessorShell orgId={orgId} active="classes">
       {cls.isPending ? (
@@ -379,55 +409,47 @@ export function ClassPage() {
             ].filter(Boolean)}
             actions={
               // Owner rule: after a create, the list without filters: the Attendance tab's sessions.
+              <div data-testid="class-header-start" className="w-full md:w-auto">
               <StartSessionButton
+                className="w-full md:w-auto"
                 cls={cls.data}
                 readOnly={readOnly || Boolean(overview.data?.read_only)}
                 onStarted={() => void navigate({ to: '/workspace/$orgId/classes/$classId', params: { orgId, classId }, search: { tab: 'attendance' }, replace: true })}
               />
+              </div>
             }
           />
           {cls.data.archived_at && <ArchivedBanner cls={cls.data} />}
+          {phone ? (
+            <>
+              <ClassSectionNav
+                active={tab}
+                counts={counts}
+                hrefFor={(id) => `/workspace/${encodeURIComponent(orgId)}/classes/${encodeURIComponent(classId)}${id === 'overview' ? '' : `?tab=${id}`}`}
+                onSelect={goTab}
+              />
+              <div key={tab} data-testid={`class-phone-panel-${tab}`} className="animate-step-in motion-reduce:animate-none">
+                {contentOf(cls.data, tab)}
+              </div>
+            </>
+          ) : (
           <Tabs
             testId="class-tabs"
             // Its change navigates: Enter or Space selects, the arrows only move the focus.
             activation="manual"
             label={t('class.tabs')}
             value={tab}
-            onChange={(id) =>
-              void navigate({ to: '/workspace/$orgId/classes/$classId', params: { orgId, classId }, search: { tab: id === 'overview' ? undefined : (id as ClassTab) }, replace: true })
-            }
+            onChange={goTab}
             tabs={CLASS_TABS.map((id) => ({
               id,
               label: t(`class.tab.${id}`),
               badge: tabBadge(t, (n) => fmt.number(n), id, counts),
               // The settings tab is pushed to the end of the row, with its icon (D8).
               ...(id === 'settings' ? { end: true, icon: 'settings' as const } : {}),
-              content:
-                id === 'overview' ? (
-                  <ClassOverview key={cls.data.id} cls={cls.data} readOnly={readOnly} />
-                ) : id === 'settings' ? (
-                  <SettingsTab key={cls.data.id} cls={cls.data} />
-                ) : id === 'announcements' ? (
-                  <AnnouncementsTab key={cls.data.id} classId={cls.data.id} readOnly={cls.data.archived_at !== null} />
-                ) : id === 'discussion' ? (
-                  <DiscussionTab key={cls.data.id} cls={cls.data} reportsLink={reportsLink} />
-                ) : id === 'students' ? (
-                  <StudentsTab key={cls.data.id} classId={cls.data.id} />
-                ) : id === 'attendance' ? (
-                  <AttendanceTab key={cls.data.id} cls={cls.data} />
-                ) : id === 'materials' ? (
-                  <MaterialsTab key={cls.data.id} classId={cls.data.id} readOnly={cls.data.archived_at !== null} />
-                ) : id === 'quizzes' ? (
-                  <QuizzesTab key={cls.data.id} classId={cls.data.id} readOnly={cls.data.archived_at !== null} />
-                ) : id === 'assignments' ? (
-                  <AssignmentsTab key={cls.data.id} classId={cls.data.id} readOnly={cls.data.archived_at !== null} />
-                ) : id === 'labs' ? (
-                  <LabsTab key={cls.data.id} classId={cls.data.id} readOnly={cls.data.archived_at !== null} />
-                ) : (
-                  <GradesTab key={cls.data.id} classId={cls.data.id} readOnly={cls.data.archived_at !== null} />
-                ),
+              content: contentOf(cls.data, id),
             }))}
           />
+          )}
         </>
       )}
     </ProfessorShell>

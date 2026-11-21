@@ -6,6 +6,9 @@ import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/t
 import { classKeys, classesQuery, type SchoolClass } from '../workspace/classes-api'
 import { overviewFixture } from '../test/overview'
 import type { ClassOverview, ClassOverviewCounts } from '../workspace/overview-api'
+import { stubDesktopViewport } from '../test/viewport'
+
+stubDesktopViewport()
 
 const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
 const ORGS = [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }]

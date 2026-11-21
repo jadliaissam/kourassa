@@ -45,6 +45,14 @@ UPDATE accounts SET locale = coalesce(sqlc.narg(locale), locale), theme = coales
 WHERE id = @id
 RETURNING locale, theme;
 
+-- The four class sections the professor pins on the phone (UX2-T04). Not a
+-- language/theme save: prefs_saved_at stays as it is.
+-- name: SetAccountPinnedClassSections :one
+-- scope-exempt: by primary key; RLS (account_update) limits it to the account itself or the platform admin
+UPDATE accounts SET pinned_class_sections = @sections::text[]
+WHERE id = @id
+RETURNING pinned_class_sections;
+
 -- The password change (M1-T07b): only if the hash is still the one the
 -- current password was checked against (a reset in between wins).
 -- name: ChangeAccountPassword :execrows

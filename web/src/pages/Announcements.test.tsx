@@ -5,6 +5,9 @@ import { events } from '../realtime/registry'
 import { PROFESSOR, apiError, fakeApi, inZone, json, wallToInstant } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
+import { stubDesktopViewport } from '../test/viewport'
+
+stubDesktopViewport()
 
 // Announcements (M7-T02b): the professor's "Annonces" tab (list, create now
 // or scheduled, edit, a published one's locked group and date, delete after

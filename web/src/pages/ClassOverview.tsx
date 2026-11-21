@@ -20,6 +20,7 @@ import { ListRow } from '../ui/ListRow'
 import { ProgressBar } from '../ui/ProgressBar'
 import { Skeleton } from '../ui/Skeleton'
 import { StatCard, StatGrid } from '../ui/StatCard'
+import { useIsPhone } from '../ui/useIsPhone'
 import { useNow } from '../ui/useNow'
 import { useToast } from '../ui/toast-context'
 import { openSession, sessionError } from '../workspace/attendance-api'
@@ -43,43 +44,69 @@ export function ClassOverview({ cls, readOnly: classReadOnly }: { cls: SchoolCla
   const overview = useQuery({ ...overviewQuery(cls.id), refetchOnMount: false })
   const data = overview.data
   const readOnly = classReadOnly || Boolean(data?.read_only)
+  // On a phone (Mobile, UX2-T04) one column: the hero, the join card, the KPIs, then the panels.
+  const phone = useIsPhone()
+  const joinCard = <ClassJoinCard cls={cls} join={data?.join} joinPending={overview.isPending} readOnly={readOnly} />
   return (
-    <div data-testid="class-overview" className="grid items-stretch gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,22.5rem)]">
-      <div data-testid="overview-main" className="flex min-w-0 flex-col gap-4">
-        {data ? (
-          <Dashboard cls={cls} data={data} readOnly={readOnly} />
-        ) : overview.isError ? (
-          <Card testId="overview-error-card" className="flex flex-col items-start gap-3">
-            <p data-testid="overview-error" role="alert" className="text-body text-danger-fg">
-              {t(errorMessageKey(overview.error))}
-            </p>
-            <Button testId="overview-retry" variant="secondary" size="sm" onClick={() => void overview.refetch()}>
-              {t('overview.retry')}
-            </Button>
-          </Card>
+    <div data-testid="class-overview" className={phone ? 'flex flex-col gap-4' : 'grid items-stretch gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,22.5rem)]'}>
+      {phone ? (
+        data ? (
+          <Dashboard cls={cls} data={data} readOnly={readOnly} joinCard={joinCard} />
         ) : (
-          <DashboardSkeleton />
-        )}
-      </div>
-      <aside data-testid="overview-aside" className="flex min-w-0 flex-col">
-        <ClassJoinCard cls={cls} join={data?.join} joinPending={overview.isPending} readOnly={readOnly} />
-      </aside>
+          <>
+            {overviewState(overview, t)}
+            {joinCard}
+          </>
+        )
+      ) : (
+        <>
+          <div data-testid="overview-main" className="flex min-w-0 flex-col gap-4">
+            {data ? <Dashboard cls={cls} data={data} readOnly={readOnly} /> : overviewState(overview, t)}
+          </div>
+          <aside data-testid="overview-aside" className="flex min-w-0 flex-col">
+            {joinCard}
+          </aside>
+        </>
+      )}
     </div>
   )
 }
 
-function Dashboard({ cls, data, readOnly }: { cls: SchoolClass; data: Overview; readOnly: boolean }) {
+/** The error card (with its retry) or the skeleton, while the overview has no data. */
+function overviewState(overview: { isError: boolean; error: unknown; refetch: () => Promise<unknown> }, t: TranslateFn): ReactNode {
+  if (!overview.isError) return <DashboardSkeleton />
+  return (
+    <Card testId="overview-error-card" className="flex flex-col items-start gap-3">
+      <p data-testid="overview-error" role="alert" className="text-body text-danger-fg">
+        {t(errorMessageKey(overview.error))}
+      </p>
+      <Button testId="overview-retry" variant="secondary" size="sm" onClick={() => void overview.refetch()}>
+        {t('overview.retry')}
+      </Button>
+    </Card>
+  )
+}
+
+function Dashboard({ cls, data, readOnly, joinCard }: { cls: SchoolClass; data: Overview; readOnly: boolean; joinCard?: ReactNode }) {
   const fmt = useFormat()
   // Deadlines and the session's start: the labels change on time.
   const now = useNow([data.next_session?.starts_at, data.next_session?.ends_at, ...data.todo.map((i) => (i.type === 'assignment_closing' ? i.closes_at : null))])
   return (
     <>
       <NextSession cls={cls} next={data.next_session} readOnly={readOnly} fmt={fmt} now={now} />
+      {joinCard}
       <Kpis cls={cls} data={data} fmt={fmt} />
+      {joinCard ? (
+        <>
+          <TodoPanel cls={cls} todo={data.todo} readOnly={readOnly} fmt={fmt} now={now} />
+          <AttendancePanel cls={cls} data={data} fmt={fmt} />
+        </>
+      ) : (
       <div data-testid="overview-panels" className="grid items-stretch gap-4 grid-cols-[repeat(auto-fit,minmax(min(100%,18.75rem),1fr))]">
         <AttendancePanel cls={cls} data={data} fmt={fmt} />
         <TodoPanel cls={cls} todo={data.todo} readOnly={readOnly} fmt={fmt} now={now} />
       </div>
+      )}
     </>
   )
 }

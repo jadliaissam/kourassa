@@ -7,6 +7,9 @@ import { PROFESSOR, fakeApi, json } from '../test/fakeApi'
 import { overviewFixture } from '../test/overview'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
+import { stubDesktopViewport } from '../test/viewport'
+
+stubDesktopViewport()
 
 // Unread, typing, presence screens (M8-T05b): the badges (navigation, the
 // Discussion tab, the class channel, each DM, the student's cards; "99+"
