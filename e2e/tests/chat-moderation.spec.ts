@@ -149,8 +149,9 @@ test('moderation: delete, mute (DM still open), report through the bell, a stude
 
   // The professor mutes Youssef from the Students tab: his class composer is replaced live; his DM still sends.
   await prof.goto(`/workspace/${orgId}/classes/${cls.id}?tab=students`)
+  await prof.getByTestId(`students-table-actions-${youssefId}`).click()
   await prof.getByTestId(`students-mute-${youssefId}`).click()
-  await expect(prof.getByTestId(`students-muted-${youssefId}`)).toHaveText('Muet dans la discussion')
+  await expect(prof.getByTestId(`students-muted-${youssefId}`)).toHaveText('Muet')
   await expect(youssef.getByTestId('student-chat-conversation-notice')).toHaveText(/Vous ne pouvez plus écrire dans ce canal/)
   await expect(youssef.getByTestId('student-chat-conversation-composer')).toHaveCount(0)
   await expect(amina.getByTestId('student-chat-conversation-composer-input')).toBeVisible()
@@ -164,6 +165,7 @@ test('moderation: delete, mute (DM still open), report through the bell, a stude
   await expect(youssef.locator('[data-testid^="student-dm-conversation-m-"][data-testid$="-body"]')).toHaveText(['Madame, je suis désolé.'])
 
   // The mute is lifted: the composer comes back live.
+  await prof.getByTestId(`students-table-actions-${youssefId}`).click()
   await prof.getByTestId(`students-mute-${youssefId}`).click()
   await expect(prof.getByTestId(`students-muted-${youssefId}`)).toHaveCount(0)
   await expect(youssef.getByTestId('student-chat-conversation-composer-input')).toBeVisible()

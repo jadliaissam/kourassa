@@ -19,7 +19,9 @@ import { Modal } from '../ui/Modal'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
 import { Table } from '../ui/Table'
+import { useIsPhone } from '../ui/useIsPhone'
 import { useToast } from '../ui/toast-context'
+import { StudentsDesktop } from './StudentsDesktop'
 import { RosterImportModal, RosterList } from './RosterImport'
 import { chatErrorText, classChatQuery, setChatMute } from '../app/chat-api'
 import { meQuery } from '../auth/session'
@@ -54,6 +56,12 @@ const groupError = (err: unknown): MessageKey => (isApiError(err) && GROUP_ERROR
 const classRoute = getRouteApi('/workspace/$orgId/classes/$classId')
 
 export function StudentsTab({ classId }: { classId: string }) {
+  // From 768 px the redesigned list (UX4-T02); the phone keeps this one until UX4-T07.
+  const phone = useIsPhone()
+  return phone ? <PhoneStudentsTab classId={classId} /> : <StudentsDesktop classId={classId} />
+}
+
+function PhoneStudentsTab({ classId }: { classId: string }) {
   const { orgId } = classRoute.useParams()
   const { t } = useI18n()
   const [filter, setFilter] = useState<MemberFilter>('all')
@@ -284,7 +292,7 @@ export function StudentsTab({ classId }: { classId: string }) {
 }
 
 /** A member's flags and live snoozes under their name (professor-only; none for a member with neither). */
-function RiskCell({ orgId, classId, member, risk, canSnooze }: { orgId: string; classId: string; member: Member; risk: MemberRisk | undefined; canSnooze: boolean }) {
+export function RiskCell({ orgId, classId, member, risk, canSnooze }: { orgId: string; classId: string; member: Pick<Member, 'id' | 'display_name'>; risk: MemberRisk | undefined; canSnooze: boolean }) {
   if (!risk || (risk.flags.length === 0 && risk.snoozed.length === 0)) return null
   const prefix = `students-risk-${member.id}`
   return (
@@ -415,7 +423,7 @@ function GroupsPanel({
   )
 }
 
-function GroupModal({
+export function GroupModal({
   classId,
   group,
   onClose,

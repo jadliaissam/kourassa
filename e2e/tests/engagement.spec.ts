@@ -59,7 +59,7 @@ test('points: the preset, an attendance and a mark give the total live; a rule a
 
   // The Students tab, open before the points arrive: the column is there.
   await prof.goto(`/workspace/${orgId}/classes/${cls.id}?tab=students`)
-  await expect(prof.getByTestId('students-table-head-points')).toHaveText('Points')
+  await expect(prof.getByTestId('students-table-head-points')).toContainText('Participation')
   await expect(prof.getByTestId(`students-points-${member}`)).toHaveText('0')
 
   // A +1 mark and an attendance session with her marked present, then closed.

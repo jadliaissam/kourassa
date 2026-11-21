@@ -3149,6 +3149,105 @@
   "students.view.members": "Inscrits",
   "students.view.roster": "Liste officielle",
   "students.views": "Affichage",
+  "students.listLabel": "Liste des étudiants",
+  "students.summary.enrolled": {
+    "one": "{count} inscrit",
+    "other": "{count} inscrits"
+  },
+  "students.summary.pending": {
+    "one": "{count} demande en attente",
+    "other": "{count} demandes en attente"
+  },
+  "students.summary.matches": {
+    "one": "{count} correspondance à vérifier",
+    "other": "{count} correspondances à vérifier"
+  },
+  "students.view.requests": "Demandes",
+  "students.search.label": "Rechercher un étudiant",
+  "students.search.placeholder": "Nom, e-mail ou n° Apogée",
+  "students.search.clear": "Effacer la recherche",
+  "students.groupFilter.all": "Groupe : tous",
+  "students.groupFilter.one": "Groupe : {name}",
+  "students.groupFilter.label": "Filtrer par groupe",
+  "students.chip.attendance": "Présence < 70 %",
+  "students.chip.average": "Moyenne < 10",
+  "students.chip.muted": "Muets",
+  "students.chip.unmatched": "Non rapprochés",
+  "students.noKind": "Sans groupe {kind}",
+  "students.dragHint": "Glissez des étudiants sur un groupe pour les y ajouter.",
+  "students.col.attendance": "Présence",
+  "students.col.average": "Moyenne",
+  "students.col.participation": "Participation",
+  "students.col.status": "Statut",
+  "students.col.actions": "Actions",
+  "students.pts": "pts",
+  "students.status.unmatched": "Non rapproché",
+  "students.status.muted": "Muet",
+  "students.status.noKind": "Sans {kind}",
+  "students.attendanceBar": "Présence de {name}",
+  "students.rowActions": "Actions pour {name}",
+  "students.bulk.selected": {
+    "one": "{count} sélectionné",
+    "other": "{count} sélectionnés"
+  },
+  "students.bulk.clear": "Annuler la sélection",
+  "students.bulk.addToGroup": "Ajouter au groupe",
+  "students.bulk.message": "Message",
+  "students.bulk.points": "Points",
+  "students.bulk.mute": "Rendre muet",
+  "students.bulk.remove": "Retirer",
+  "students.bulk.partial": "{done} sur {total} étudiants traités ; {failed} ont échoué.",
+  "students.bulk.muted": {
+    "one": "{count} étudiant ne peut plus écrire dans la discussion.",
+    "other": "{count} étudiants ne peuvent plus écrire dans la discussion."
+  },
+  "students.bulk.removed": {
+    "one": "{count} étudiant retiré de la classe.",
+    "other": "{count} étudiants retirés de la classe."
+  },
+  "students.bulk.pointsDone": {
+    "one": "Points enregistrés pour {count} étudiant.",
+    "other": "Points enregistrés pour {count} étudiants."
+  },
+  "students.bulk.messaged": {
+    "one": "Message envoyé à {count} étudiant.",
+    "other": "Message envoyé à {count} étudiants."
+  },
+  "students.menu.profile": "Voir le profil",
+  "students.menu.message": "Message privé",
+  "students.menu.move": "Changer de groupe",
+  "students.menu.points": "Points de participation",
+  "students.menu.mute": "Rendre muet dans la discussion",
+  "students.menu.unmute": "Rétablir l’écriture",
+  "students.menu.remove": "Retirer de la classe",
+  "students.dialog.for": {
+    "one": "Pour {count} étudiant",
+    "other": "Pour {count} étudiants"
+  },
+  "students.moveDialog.title": "Ajouter au groupe",
+  "students.pointsDialog.title": "Points de participation",
+  "students.pointsDialog.value": "Valeur",
+  "students.pointsDialog.plus": "+1 point",
+  "students.pointsDialog.minus": "−1 point",
+  "students.pointsDialog.note": "Note (facultatif)",
+  "students.pointsDialog.submit": "Enregistrer",
+  "students.messageDialog.title": "Message privé",
+  "students.messageDialog.label": "Message",
+  "students.messageDialog.hint": "Envoyé en privé à chaque étudiant.",
+  "students.messageDialog.submit": "Envoyer",
+  "students.confirm.removeTitle": {
+    "one": "Retirer {count} étudiant de la classe ?",
+    "other": "Retirer {count} étudiants de la classe ?"
+  },
+  "students.confirm.muteTitle": {
+    "one": "Rendre muet {count} étudiant dans la discussion ?",
+    "other": "Rendre muets {count} étudiants dans la discussion ?"
+  },
+  "students.confirm.muteBody": "Ils continuent de lire la discussion et d’écrire en privé au professeur.",
+  "students.retry": "Réessayer",
+  "students.resetFilters": "Réinitialiser les filtres",
+  "students.requests.empty": "Aucune demande en attente",
+  "students.requests.emptyHint": "Les nouvelles demandes d’inscription apparaissent ici.",
   "syllabus.error": "Le programme compte 50 000 caractères au plus.",
   "syllabus.hint": "Écrit en Markdown (titres, listes, tableaux, code). Les étudiants de chaque classe liée à ce cours le voient toujours.",
   "syllabus.label": "Programme",
