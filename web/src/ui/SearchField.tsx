@@ -12,7 +12,7 @@ import { Kbd } from './Kbd'
  * Heights 36 (`sm`, r10), 38 (`md`, r10) and 40 (`lg`, r11); `pill` rounds
  * it fully (the discussion search). `shortcut` draws the header's "⌘K" key
  * hint; `clearLabel` adds a clear button while there is text (Escape clears
- * too). Keyboard focus draws the accent halo around the whole field.
+ * too, unless `onKeyDown` already handled the key). Keyboard focus draws the accent halo around the whole field.
  */
 interface SearchFieldProps extends Omit<ComponentProps<'input'>, 'data-testid' | 'type' | 'size' | 'value' | 'onChange' | 'aria-label'> {
   /** data-testid of the <input>; parts are `${testId}-field`, `-icon`, `-shortcut`, `-clear`. */
@@ -77,11 +77,12 @@ export function SearchField({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={(e: KeyboardEvent<HTMLInputElement>) => {
-          if (e.key === 'Escape' && clearLabel && value) {
+          onKeyDown?.(e)
+          // A caller that used the key (closing a popover with it) keeps the text.
+          if (e.key === 'Escape' && clearLabel && value && !e.defaultPrevented) {
             e.preventDefault()
             onChange('')
           }
-          onKeyDown?.(e)
         }}
         className={cn(
           'min-w-0 flex-1 bg-transparent px-0.5 py-1 text-body-sm text-fg outline-hidden placeholder:text-fg-muted max-sm:text-base',

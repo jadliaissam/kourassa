@@ -20,13 +20,15 @@ interface SignedInShellProps {
   activeId: string
   /** The header's start, after the logo (the professor's org button). */
   headerStart?: ReactNode
-  /** The header's search slot (UX1-T02). */
+  /** The header's search slot (UX1-T02), from 768px. */
   search?: ReactNode
+  /** First in the header's actions, before the language (the phone's search icon). */
+  actionsStart?: ReactNode
   children: ReactNode
 }
 
 /** AppShell with the header's language, theme, bell and account menu. */
-export function SignedInShell({ testId, nav, activeId, headerStart, search, children }: SignedInShellProps) {
+export function SignedInShell({ testId, nav, activeId, headerStart, search, actionsStart, children }: SignedInShellProps) {
   const { t } = useI18n()
   const navigate = useNavigate()
   const queryClient = useQueryClient()
@@ -51,6 +53,7 @@ export function SignedInShell({ testId, nav, activeId, headerStart, search, chil
       search={search}
       headerActions={
         <>
+          {actionsStart}
           <LanguageSwitch testId={`${testId}-topbar-language`} />
           <ThemeMenu testId={`${testId}-topbar-theme`} />
           {/* The bell (M7-T01b): every signed-in account but the platform admin, who is never notified. */}

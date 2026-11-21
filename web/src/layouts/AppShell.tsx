@@ -35,7 +35,7 @@ interface AppShellProps {
   labels: { nav: string; skip: string }
   /** The header's start, after the logo: the org button (professors). */
   headerStart?: ReactNode
-  /** The header's search slot (flex 1, 420px at most). Nothing is drawn when it is absent. */
+  /** The header's search slot (flex 1, 420px at most, from 768px). Nothing is drawn when it is absent. */
   search?: ReactNode
   /** The header's end: language, theme, bell, the account's avatar. On every size. */
   headerActions?: ReactNode
@@ -203,7 +203,8 @@ export function AppShell({ testId, brand, nav, activeId, onNavigate, labels, hea
           </div>
         )}
         {search && (
-          <div data-testid={`${testId}-topbar-search`} className="min-w-0 max-w-105 flex-1">
+          // Phones have no field in the bar: the page's own search icon (an action) opens the search page.
+          <div data-testid={`${testId}-topbar-search`} className="min-w-0 max-w-105 flex-1 max-md:hidden">
             {search}
           </div>
         )}
