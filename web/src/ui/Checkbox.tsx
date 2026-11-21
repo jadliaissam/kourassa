@@ -11,13 +11,15 @@ interface CheckboxProps extends Omit<ComponentProps<'input'>, 'data-testid' | 'i
 /**
  * The artboards' checkbox and radio: the native 18px control in the accent
  * (`accent-color`, 41 of the 43 drawn), with the label (14px) and an optional
- * hint (12px muted) beside it. The whole row is the label, so it is a large
- * target; on touch screens the row is at least 44px tall.
+ * hint (12px muted) beside it. The label's ::after box covers the whole row
+ * (control, label and hint), so a tap anywhere on the row toggles it; on
+ * touch screens the row is at least 44px tall. The hint stays out of the
+ * accessible name (it is the description).
  */
 function ChoiceControl({ type, testId, label, hint, className, 'aria-describedby': describedByProp, ...rest }: CheckboxProps & { type: 'checkbox' | 'radio' }) {
   const id = useId()
   return (
-    <div data-testid={`${testId}-field`} className="flex items-start gap-2.5 pointer-coarse:min-h-11">
+    <div data-testid={`${testId}-field`} className="relative isolate flex items-start gap-2.5 pointer-coarse:min-h-11">
       <input
         {...rest}
         data-testid={testId}
@@ -25,12 +27,13 @@ function ChoiceControl({ type, testId, label, hint, className, 'aria-describedby
         type={type}
         aria-describedby={[describedByProp, hint ? `${id}-hint` : undefined].filter(Boolean).join(' ') || undefined}
         className={cn(
-          'mt-px size-4.5 shrink-0 cursor-pointer accent-brand transition-transform duration-150 motion-safe:active:scale-90 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none',
+          // Above the label's row-wide ::after box, so the control itself takes its own clicks (and automation sees it unobstructed).
+          'relative z-10 mt-px size-4.5 shrink-0 cursor-pointer accent-brand transition-transform duration-150 motion-safe:active:scale-90 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none',
           className,
         )}
       />
       <div data-testid={`${testId}-text`} className="flex flex-col gap-0.5">
-        <label data-testid={`${testId}-label`} htmlFor={id} className="cursor-pointer text-body font-medium text-fg">
+        <label data-testid={`${testId}-label`} htmlFor={id} className="cursor-pointer text-body font-medium text-fg after:absolute after:inset-0">
           {label}
         </label>
         {hint && (

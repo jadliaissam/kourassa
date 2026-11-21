@@ -155,8 +155,17 @@ test("the editor's image button uploads an image and inserts it as Markdown", as
   const body = await screen.findByTestId('item-body')
   fireEvent.change(body, { target: { value: 'Avant' } })
   const image = new File(['png'], 'schéma [tri].png', { type: 'image/png' })
+  const button = screen.getByTestId('item-body-image')
+  button.focus()
   fireEvent.change(screen.getByTestId('item-body-image-input'), { target: { files: [image] } })
+  // Busy while it uploads, not disabled: the focus and the toolbar's tab stop stay on it (UX0-T04).
+  expect(button).toHaveAttribute('aria-busy', 'true')
+  expect(screen.getByTestId('item-body-image-spinner')).toBeInTheDocument()
+  expect(button).toBeEnabled()
+  expect(button).toHaveFocus()
   await waitFor(() => expect(body).toHaveValue('Avant\n\n![schéma tri](/app/files/img1)'))
+  expect(button).not.toHaveAttribute('aria-busy')
+  expect(screen.getByTestId('item-body-image-icon')).toBeInTheDocument()
 })
 
 test("the editor inserts the image's size when the browser can read it (M8-T08)", async () => {

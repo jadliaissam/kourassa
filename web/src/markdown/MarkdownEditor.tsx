@@ -76,15 +76,18 @@ export default function MarkdownEditor({ testId, label, hint, error, value, maxL
       el.setSelectionRange(next.start, next.end)
     })
   }
-  const tools: { tool: MarkdownTool; label: string; disabled?: boolean }[] = [
+  const tools: { tool: MarkdownTool; label: string; busy?: boolean }[] = [
     { tool: 'bold', label: t('markdown.bold') },
     { tool: 'list', label: t('markdown.list') },
     { tool: 'link', label: t('markdown.link') },
     { tool: 'code', label: t('markdown.code') },
-    ...(onImage ? [{ tool: 'image' as const, label: t('markdown.image'), disabled: uploading }] : []),
+    // Busy, not disabled, while an image uploads: the button keeps the focus and the toolbar its tab stop.
+    ...(onImage ? [{ tool: 'image' as const, label: t('markdown.image'), busy: uploading }] : []),
   ]
   const onTool = (tool: MarkdownTool) => {
-    if (tool === 'image') picker.current?.click()
+    if (tool === 'image') {
+      if (!uploading) picker.current?.click()
+    }
     else if (tool !== 'formula') edit(tool)
   }
   return (

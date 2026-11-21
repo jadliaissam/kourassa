@@ -90,7 +90,7 @@ export function MaterialsTab({ classId, readOnly }: { classId: string; readOnly:
         </Link>
       </div>
       {sections.length === 0 ? (
-        <EmptyState testId="materials-empty" icon="grades" title={t('materials.empty')} />
+        <EmptyState testId="materials-empty" icon="folder" title={t('materials.empty')} />
       ) : (
         <ol data-testid="materials-sections" className="flex flex-col gap-3">
           {sections.map((s) => (

@@ -17,7 +17,7 @@ export function controlClasses(error: string | undefined, className?: string): s
     'transition-[border-color,box-shadow] duration-150 ease-out focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none',
     'disabled:cursor-not-allowed disabled:bg-surface-subtle disabled:opacity-60',
     // An invalid field stays red on hover and focus.
-    error ? 'border-danger' : 'border-border hover:border-border-strong focus-visible:border-ring',
+    error ? 'border-danger' : 'border-border-input hover:border-border-strong focus-visible:border-ring',
     className,
   )
 }

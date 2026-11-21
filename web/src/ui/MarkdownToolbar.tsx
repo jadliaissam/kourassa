@@ -20,7 +20,8 @@ interface MarkdownToolbarProps {
   /** Accessible name of the toolbar. */
   label: string
   /** The tools shown, in order, each with its accessible name ("Gras"). */
-  tools: { tool: MarkdownTool; label: string; disabled?: boolean }[]
+  /** `busy`: an action of the tool is running (an image uploading): a spinner, aria-busy, still focusable. */
+  tools: { tool: MarkdownTool; label: string; disabled?: boolean; busy?: boolean }[]
   onTool: (tool: MarkdownTool) => void
   /** Test id prefix of the buttons, when it differs from the toolbar's (default `testId`). */
   toolTestId?: string
@@ -73,6 +74,7 @@ export function MarkdownToolbar({ testId, label, tools, onTool, toolTestId = tes
           size="sm"
           tone="secondary"
           disabled={t.disabled}
+          loading={t.busy}
           tabIndex={i === first ? 0 : -1}
           className="hover:bg-surface"
           onClick={() => onTool(t.tool)}

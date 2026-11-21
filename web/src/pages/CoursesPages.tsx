@@ -157,9 +157,9 @@ function CoursesTable({ orgId, shared }: { orgId: string; shared: boolean }) {
           rowKey={(c) => c.id}
           empty={
             shared ? (
-              <EmptyState testId="courses-shared-empty" icon="grades" title={t('courses.shared.empty')} description={t('courses.shared.emptyHint')} />
+              <EmptyState testId="courses-shared-empty" icon="fileText" title={t('courses.shared.empty')} description={t('courses.shared.emptyHint')} />
             ) : (
-              <EmptyState testId="courses-empty" icon="grades" title={t('workspace.courses.empty')} description={t('workspace.courses.emptyHint')} />
+              <EmptyState testId="courses-empty" icon="fileText" title={t('workspace.courses.empty')} description={t('workspace.courses.emptyHint')} />
             )
           }
           columns={[
@@ -299,7 +299,7 @@ export function CoursePage() {
         <SkeletonText testId="course-loading" lines={4} />
       ) : course.isError ? (
         isApiError(course.error) && course.error.status === 404 ? (
-          <EmptyState testId="course-missing" icon="grades" title={t('course.missing')} />
+          <EmptyState testId="course-missing" icon="fileText" title={t('course.missing')} />
         ) : (
           <FormError testId="course-error" message={t(errorMessageKey(course.error))} />
         )

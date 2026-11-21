@@ -168,7 +168,7 @@ describe('fields', () => {
     }
     const { container } = render(<Demo />)
     const input = screen.getByLabelText('Titre')
-    expect(input).toHaveClass('min-h-10.5', 'rounded-control', 'border-border')
+    expect(input).toHaveClass('min-h-10.5', 'rounded-control', 'border-border-input')
     expect(screen.getByTestId('t-label')).toHaveClass('text-body-sm', 'font-semibold')
     expect(screen.getByTestId('t-counter')).toHaveTextContent('3 / 120')
     expect(input).toHaveAccessibleDescription('Visible par la classe 3 / 120')
@@ -312,6 +312,34 @@ describe('MarkdownToolbar keyboard', () => {
   })
 })
 
+describe('review fixes', () => {
+  test('a checkbox or radio row is one tap target: the label covers the row, the hint stays the description', () => {
+    render(<Checkbox testId="c" label="Prévenir" hint="Par e-mail" />)
+    expect(screen.getByTestId('c-field')).toHaveClass('relative', 'pointer-coarse:min-h-11')
+    expect(screen.getByTestId('c-label')).toHaveClass('after:absolute', 'after:inset-0')
+    expect(screen.getByTestId('c')).toHaveClass('relative', 'z-10')
+    expect(screen.getByRole('checkbox', { name: 'Prévenir' })).toHaveAccessibleDescription('Par e-mail')
+    fireEvent.click(screen.getByTestId('c-label'))
+    expect(screen.getByRole('checkbox')).toBeChecked()
+  })
+
+  test('the chip select has 16px text on phones and a 44px floor on touch screens', () => {
+    render(<Select testId="g" variant="chip" label="Groupe" options={[{ value: 'a', label: 'Groupe : tous' }]} />)
+    expect(screen.getByTestId('g')).toHaveClass('max-sm:text-base', 'pointer-coarse:min-h-11', 'min-h-8.5')
+  })
+
+  test('a busy tool shows a spinner and keeps its focus and tab stop', () => {
+    const onTool = vi.fn()
+    render(<MarkdownToolbar testId="tb" label="Outils" onTool={onTool} tools={[{ tool: 'image', label: 'Image', busy: true }, { tool: 'bold', label: 'Gras' }]} />)
+    const image = screen.getByRole('button', { name: 'Image' })
+    expect(image).toHaveAttribute('aria-busy', 'true')
+    expect(image).toBeEnabled()
+    expect(image).toHaveAttribute('tabindex', '0')
+    expect(screen.getByTestId('tb-image-spinner')).toHaveAttribute('aria-hidden', 'true')
+    expect(screen.queryByTestId('tb-image-icon')).not.toBeInTheDocument()
+  })
+})
+
 describe('SearchField', () => {
   test('named by its label; clear button and Escape empty it; the key hint is decorative', () => {
     function Demo() {
@@ -343,7 +371,7 @@ describe('SearchField', () => {
       </>,
     )
     expect(screen.getByTestId('a-field')).toHaveClass('bg-surface-muted', 'min-h-9', 'rounded-md', 'focus-within:shadow-glow')
-    expect(screen.getByTestId('b-field')).toHaveClass('border-border', 'bg-surface', 'min-h-10', 'rounded-pill')
+    expect(screen.getByTestId('b-field')).toHaveClass('border-border-input', 'bg-surface', 'min-h-10', 'rounded-pill')
   })
 })
 

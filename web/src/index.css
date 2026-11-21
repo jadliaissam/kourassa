@@ -490,6 +490,11 @@
   /* The neutral badge fill (UX0-T04: the artboards' 92 neutral pills are
      F0EFEB with fg-secondary text); solid in dark too, unlike the divider. */
   --neutral-subtle: var(--color-stone-150);
+  /* The text-control border (inputs, selects, textareas, the bordered search
+     and the chip select). The artboards draw it as the card border (E7E6E1,
+     1.25:1 on white): a documented contrast exception (design-spec §1.6);
+     the owner can switch it to a 3:1 line here alone. */
+  --border-input: var(--color-stone-200);
 
   /* Text. `inverse` is the dark fill of the "dark" buttons, selected chips
      and the selection bar (fg in light), with `inverse-fg` on it. */
@@ -601,6 +606,7 @@
   --border-strong: oklch(1 0 0 / 0.16);
   --border-input-strong: oklch(1 0 0 / 0.26);
   --neutral-subtle: var(--color-zinc-750);
+  --border-input: oklch(1 0 0 / 0.1);
 
   --fg: var(--color-zinc-50);
   --fg-secondary: var(--color-zinc-200);
@@ -694,6 +700,7 @@
   --color-border-strong: var(--border-strong);
   --color-border-input-strong: var(--border-input-strong);
   --color-neutral-subtle: var(--neutral-subtle);
+  --color-border-input: var(--border-input);
   --color-fg: var(--fg);
   --color-fg-secondary: var(--fg-secondary);
   --color-fg-muted: var(--fg-muted);

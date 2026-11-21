@@ -11,7 +11,7 @@ export function AdminShell({ active, children }: { active: AdminSection; childre
     <SignedInShell
       testId="admin-shell"
       nav={[
-        { id: 'home', label: t('nav.adminHome'), href: '/admin', icon: 'home' },
+        { id: 'home', label: t('nav.adminHome'), href: '/admin', icon: 'dashboard' },
         { id: 'orgs', label: t('nav.orgs'), href: '/admin/orgs', icon: 'building' },
         { id: 'professors', label: t('nav.professors'), href: '/admin/professors', icon: 'me' },
         { id: 'audit', label: t('nav.audit'), href: '/admin/audit', icon: 'inbox' },

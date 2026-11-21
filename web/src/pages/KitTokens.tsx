@@ -10,7 +10,7 @@ const COLOR_GROUPS: { id: string; title: string; names: string[] }[] = [
   {
     id: 'surfaces',
     title: 'Surfaces and lines',
-    names: ['canvas', 'surface', 'surface-muted', 'surface-subtle', 'border', 'divider', 'border-strong', 'border-input-strong', 'neutral-subtle'],
+    names: ['canvas', 'surface', 'surface-muted', 'surface-subtle', 'border', 'divider', 'border-strong', 'border-input-strong', 'neutral-subtle', 'border-input'],
   },
   { id: 'text', title: 'Text', names: ['fg', 'fg-secondary', 'fg-muted', 'inverse', 'inverse-fg'] },
   {

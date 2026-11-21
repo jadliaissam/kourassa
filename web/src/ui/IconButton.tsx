@@ -39,7 +39,7 @@ const TONES: Record<IconButtonTone, string> = {
 }
 
 interface IconButtonProps extends Omit<ComponentProps<'button'>, 'data-testid' | 'aria-label' | 'children'> {
-  /** data-testid of the button; the icon is `${testId}-icon`. */
+  /** data-testid of the button; the icon is `${testId}-icon`, the spinner `${testId}-spinner`. */
   testId: string
   /** The accessible name (required: the button has no text). */
   label: string
@@ -53,6 +53,12 @@ interface IconButtonProps extends Omit<ComponentProps<'button'>, 'data-testid' |
   iconSize?: IconSize
   /** Flips the icon in RTL (a back chevron). */
   mirror?: boolean
+  /**
+   * An action is running: a spinner replaces the icon and aria-busy is set.
+   * The button stays enabled (and focusable, so a toolbar keeps its tab
+   * stop); the caller ignores clicks meanwhile.
+   */
+  loading?: boolean
 }
 
 export function IconButton({
@@ -65,6 +71,7 @@ export function IconButton({
   round = false,
   iconSize,
   mirror,
+  loading = false,
   type = 'button',
   className,
   ...rest
@@ -76,6 +83,7 @@ export function IconButton({
       data-testid={testId}
       type={type}
       aria-label={label}
+      aria-busy={loading || undefined}
       className={cn(
         'inline-flex shrink-0 select-none items-center justify-center',
         TOUCH_TARGET,
@@ -87,7 +95,15 @@ export function IconButton({
         className,
       )}
     >
-      <Icon testId={`${testId}-icon`} name={icon} size={iconSize ?? s.icon} mirror={mirror} />
+      {loading ? (
+        <span
+          data-testid={`${testId}-spinner`}
+          aria-hidden="true"
+          className="size-4 animate-spin rounded-full border-2 border-current border-e-transparent motion-reduce:animate-none"
+        />
+      ) : (
+        <Icon testId={`${testId}-icon`} name={icon} size={iconSize ?? s.icon} mirror={mirror} />
+      )}
     </button>
   )
 }

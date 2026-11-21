@@ -62,7 +62,7 @@ export function SearchField({
         'flex items-center gap-2 ps-3 pe-1.5 text-fg-muted transition-[background-color,border-color,box-shadow] duration-150 ease-out focus-within:shadow-glow motion-reduce:transition-none',
         SIZES[size],
         pill && 'rounded-pill',
-        variant === 'filled' ? 'bg-surface-muted focus-within:bg-surface' : 'border border-border bg-surface hover:border-border-strong focus-within:border-ring',
+        variant === 'filled' ? 'bg-surface-muted focus-within:bg-surface' : 'border border-border-input bg-surface hover:border-border-strong focus-within:border-ring',
         !clearLabel && !shortcut && 'pe-3',
         className,
       )}

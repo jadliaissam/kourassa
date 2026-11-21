@@ -76,6 +76,8 @@ const SPEC_ALIASES = [
   '--border-input-strong',
   // The neutral badge fill (UX0-T04).
   '--neutral-subtle',
+  // The text-control border, one token (UX0-T04 review: a documented contrast exception).
+  '--border-input',
   '--fg',
   '--fg-secondary',
   '--fg-muted',

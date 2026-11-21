@@ -52,10 +52,14 @@ export function Select({
         aria-label={chip ? label : undefined}
         aria-invalid={error ? true : undefined}
         aria-describedby={chip ? describedByProp : describedBy(id, describedByProp, hint, error)}
+        // A native <select> renders no ::before, so it cannot take the buttons'
+        // invisible 48px touch area (TOUCH_TARGET): on touch screens the chip
+        // itself grows to 44px instead. 16px text on phones keeps iOS from
+        // zooming on focus, as in the other fields.
         className={
           chip
             ? cn(
-                'min-h-8.5 cursor-pointer appearance-none rounded-pill border border-border bg-surface ps-3 pe-8 text-body-sm font-medium text-fg hover:border-border-strong',
+                'min-h-8.5 cursor-pointer appearance-none rounded-pill border border-border-input bg-surface ps-3 pe-8 text-body-sm font-medium text-fg hover:border-border-strong pointer-coarse:min-h-11 max-sm:text-base',
                 'transition-[border-color,box-shadow] duration-150 ease-out focus-visible:border-ring focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none',
                 'disabled:cursor-not-allowed disabled:opacity-60',
                 className,
