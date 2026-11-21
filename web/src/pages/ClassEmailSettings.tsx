@@ -12,7 +12,7 @@ import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
 import { Button } from '../ui/Button'
-import { Checkbox } from '../ui/Checkbox'
+import { Switch } from '../ui/Switch'
 import { Input } from '../ui/Input'
 import { useToast } from '../ui/toast-context'
 import {
@@ -73,9 +73,8 @@ export function ClassEmailSettings({ cls }: { cls: SchoolClass }) {
       <ul data-testid="class-email-list" className="flex flex-col gap-4">
         {CLASS_EMAIL_CATEGORIES.map((c) => (
           <li data-testid={`${testIdOf(c)}-row`} key={c}>
-            <Checkbox
+            <Switch
               testId={testIdOf(c)}
-              role="switch"
               label={t(LABELS[c].label)}
               hint={t(LABELS[c].hint)}
               checked={cls.email?.[c] ?? false}

@@ -44,7 +44,7 @@ import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
-import { Checkbox } from '../ui/Checkbox'
+import { Switch } from '../ui/Switch'
 import { cn } from '../ui/cn'
 import { EmptyState } from '../ui/EmptyState'
 import { SkeletonText } from '../ui/Skeleton'
@@ -165,9 +165,8 @@ export function DiscussionTab({ cls, reportsLink = null }: { cls: SchoolClass; r
           <FormError testId="class-chat-error" message={t(errorMessageKey(chat.error))} />
         ) : (
           <>
-            <Checkbox
+            <Switch
               testId="class-chat-switch"
-              role="switch"
               label={t('chat.switch')}
               hint={readOnly ? t('chat.switchReadOnly') : t('chat.switchHint')}
               checked={wanted ?? chat.data.class_enabled}
@@ -411,9 +410,8 @@ function DmSection({
           {t('chat.dm.hint')}
         </p>
       </div>
-      <Checkbox
+      <Switch
         testId="class-dm-switch"
-        role="switch"
         label={t('chat.dm.switch')}
         hint={readOnly ? t('chat.switchReadOnly') : t('chat.dm.switchHint')}
         checked={wanted ?? chat.dm_enabled}

@@ -23,6 +23,37 @@ test('the kit gallery renders every component with unique test ids (dev only rou
     expect(screen.getByTestId(`kit-${theme}-icons-users-icon`)).toBeInTheDocument()
     expect(screen.getByTestId(`kit-${theme}-avatars-online-more`)).toHaveTextContent('+8 en ligne')
   }
+  // The kit additions (UX0-T05), every variant in a light and a dark panel.
+  const additions = ['switches', 'segmented', 'chips', 'radio-cards', 'stats', 'progress', 'list-rows', 'selection', 'steppers', 'banners', 'codes', 'days', 'pagination', 'empty-state']
+  for (const id of additions) expect(screen.getByTestId(`kit-section-${id}`)).toBeInTheDocument()
+  for (const theme of ['light', 'dark']) {
+    const p = (id: string) => `kit-${theme}-${id}`
+    for (const id of additions) expect(screen.getByTestId(p(id))).toHaveClass(theme)
+    expect(screen.getByTestId(p('switches-absences'))).toHaveAttribute('role', 'switch')
+    expect(screen.getByTestId(p('switches-bare-on'))).toBeChecked()
+    for (const id of ['presence', 'calendar', 'students']) expect(screen.getByTestId(p(`segmented-${id}`))).toHaveAttribute('role', 'tablist')
+    expect(screen.getByTestId(p('segmented-language'))).toHaveAttribute('role', 'radiogroup')
+    expect(screen.getByTestId(p('segmented-students-requests-count'))).toHaveTextContent('3')
+    expect(screen.getByTestId(p('chips-all'))).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByTestId(p('chips-all-count'))).toHaveTextContent('38')
+    expect(screen.getByTestId(p('chips-gi2-swatch'))).toHaveClass('bg-category-cc')
+    for (const g of ['ratt', 'see', 'decision', 'reason']) expect(screen.getByTestId(p(`radio-cards-${g}`)).tagName).toBe('FIELDSET')
+    expect(screen.getByTestId(p('radio-cards-decision-delete-icon'))).toBeInTheDocument()
+    expect(screen.getByTestId(p('stats-quiz-value'))).toHaveTextContent('13,4/20')
+    expect(screen.getByTestId(p('stats-students-note-dot'))).toBeInTheDocument()
+    for (const tone of ['accent', 'success', 'danger', 'warning', 'lg', 'stacked', 'labs']) expect(screen.getByTestId(p(`progress-${tone}`))).toHaveAttribute('role', 'progressbar')
+    expect(screen.getByTestId(p('list-rows-entity-ar-chevron'))).toBeInTheDocument()
+    expect(screen.getByTestId(p('list-rows-item-d2-title'))).toHaveClass('text-heading')
+    expect(screen.getByTestId(p('selection-bar'))).toHaveAttribute('role', 'toolbar')
+    expect(screen.getByTestId(p('selection-remove'))).toHaveClass('text-inverse-danger-fg')
+    for (const id of ['single', 'points', 'phone']) expect(screen.getByTestId(p(`steppers-${id}`))).toHaveAttribute('role', 'group')
+    for (const tone of ['warning', 'danger', 'info', 'success']) expect(screen.getByTestId(p(`banners-${tone}`))).toBeInTheDocument()
+    for (const size of ['md', 'lg', 'xl']) expect(screen.getByTestId(p(`codes-${size}`))).toHaveClass('font-mono')
+    expect(screen.getByTestId(p('days-today'))).toHaveAccessibleName('jeudi 19 novembre')
+    expect(screen.getByTestId(p('pagination-pages-range'))).toHaveTextContent('1–10 sur 36')
+    expect(screen.getByTestId(p('pagination-all-count'))).toHaveTextContent('12 sur 38 · Afficher tout')
+    expect(screen.getByTestId(p('empty-state-state-title'))).toHaveTextContent('Aucun devoir')
+  }
   expect(screen.getByTestId('kit-table-row-b2')).toBeInTheDocument()
   // Every design token, in a light and a dark panel.
   expect(screen.getByTestId('kit-tokens-light')).toHaveClass('light')

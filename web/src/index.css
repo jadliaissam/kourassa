@@ -172,6 +172,7 @@
   --color-stone-75: oklch(0.9723 0.004 106.47); /* hex F6F6F3 */
   --color-stone-100: oklch(0.9608 0.0054 95.1); /* hex F3F2EE */
   --color-stone-150: oklch(0.9518 0.0054 95.1); /* hex F0EFEB */
+  --color-stone-175: oklch(0.9427 0.0054 95.1); /* hex EDECE8, segmented track */
   --color-stone-200: oklch(0.9243 0.0068 97.36); /* hex E7E6E1 */
   --color-stone-300: oklch(0.8698 0.0085 91.49); /* hex D6D4CE */
   --color-stone-400: oklch(0.8293 0.0099 93.59); /* hex C9C7C0 */
@@ -187,6 +188,7 @@
   --color-zinc-850: oklch(0.212 0.007 286); /* dark: surface */
   --color-zinc-900: oklch(0.1980 0.01 285.46); /* hex 15151A */
   --color-zinc-950: oklch(0.17 0.006 286); /* dark: canvas */
+  --color-zinc-975: oklch(0.145 0.006 286); /* dark: segmented track */
 
   /* Accent: indigo. */
   --color-indigo-50: oklch(0.9522 0.0241 288.49); /* hex EEEDFF */
@@ -221,6 +223,7 @@
   --color-amber-800: oklch(0.4792 0.1111 59.1); /* hex 8A4B05 */
   --color-amber-950: oklch(0.28 0.055 65); /* dark: warning-subtle */
   --color-amber-25: oklch(0.9869 0.0214 95.28); /* hex FFFBEB */
+  --color-amber-150: oklch(0.917 0.0646 91.81); /* hex F3E3B3, warning banner border */
   --color-amber-200: oklch(0.9243 0.1151 95.75); /* hex FDE68A */
   --color-amber-900: oklch(0.4016 0.0916 60.03); /* hex 6B3A04 */
   --color-amber-925: oklch(0.4 0.075 80); /* dark: warning-banner-border */
@@ -248,6 +251,7 @@
   --color-red-10: oklch(0.9791 0.0087 26.02); /* hex FEF6F5 */
   --color-red-25: oklch(0.9725 0.0119 23.7); /* hex FEF3F2 */
   --color-red-50: oklch(0.9478 0.023 17.56); /* hex FDE8E8 */
+  --color-red-100: oklch(0.8845 0.0593 18.33); /* hex FECACA, danger text on ink */
   --color-red-200: oklch(0.904 0.0431 25.06); /* hex FBD5D1 */
   --color-red-300: oklch(0.8077 0.1035 19.57); /* hex FCA5A5 */
   --color-red-600: oklch(0.5771 0.2152 27.33); /* hex DC2626 */
@@ -503,6 +507,12 @@
   --fg-muted: var(--color-zinc-500);
   --inverse: var(--color-zinc-900);
   --inverse-fg: var(--color-white);
+  /* A destructive action on the ink selection bar ("Retirer"): red text
+     on a red tint (EF4444 at 18%). */
+  --inverse-danger: oklch(0.6368 0.2078 25.33 / 0.18);
+  --inverse-danger-fg: var(--color-red-100);
+  /* The segmented control's track (EDECE8); its selected segment is surface. */
+  --segmented-track: var(--color-stone-175);
 
   /* Accent family. */
   --accent: var(--color-indigo-600);
@@ -514,6 +524,11 @@
   --accent-soft: var(--color-indigo-100);
   --accent-soft-strong: var(--color-indigo-150);
   --accent-bright: var(--color-indigo-500);
+  /* The "in progress" part of a stacked progress bar (A5B4FC, Labs). */
+  --accent-muted: var(--color-indigo-300);
+  /* The switch's "on" track (the accent fill; a lighter indigo in dark,
+     so the track keeps 3:1 on the dark surfaces with the white knob on it). */
+  --switch-on: var(--color-indigo-600);
   --brand: var(--color-indigo-600);
   --brand-strong: var(--color-indigo-700);
   --brand-hover: var(--color-indigo-700);
@@ -543,13 +558,20 @@
   /* The warning banner (callouts with an amber border). */
   --warning-banner: var(--color-amber-25);
   --warning-banner-fg: var(--color-amber-900);
-  --warning-banner-border: var(--color-amber-200);
+  /* F3E3B3: the border of all 12 drawn amber callouts (UX0-T05; FDE68A is
+     the search highlight fill, not a border). */
+  --warning-banner-border: var(--color-amber-150);
+  /* The red banner's text (7A271A; its fill and border are danger-subtle-alt
+     and danger-border). */
+  --danger-banner-fg: var(--color-red-900);
   /* Info tags (cyan). */
   --cyan-fg: var(--color-cyan-700);
   --cyan-subtle: var(--color-cyan-100);
   /* Draft status dot (decorative: the status is also written). */
   --draft: var(--color-gray-400);
   --orange: var(--color-orange-700);
+  /* The orange count pill (white text: "Demandes 3"); the same fill in dark. */
+  --count-alert: var(--color-orange-700);
   --teal: var(--color-teal-600);
   --teal-fg: var(--color-teal-700);
 
@@ -579,6 +601,7 @@
   --projection-fg: var(--color-white);
   --projection-fg-muted: var(--color-lilac-300);
   --projection-ring: var(--color-indigo-300);
+  --projection-code: var(--color-indigo-200);
 
   --scrim: oklch(0.198 0.01 285.46 / 0.45);
 
@@ -613,6 +636,9 @@
   --fg-muted: var(--color-zinc-400);
   --inverse: var(--color-zinc-50);
   --inverse-fg: var(--color-zinc-900);
+  --inverse-danger: oklch(0.5771 0.2152 27.33 / 0.14);
+  --inverse-danger-fg: var(--color-red-700);
+  --segmented-track: var(--color-zinc-975);
 
   --accent: var(--color-indigo-300);
   --accent-hover: var(--color-indigo-200);
@@ -623,6 +649,8 @@
   --accent-soft: var(--color-indigo-900);
   --accent-soft-strong: var(--color-indigo-800);
   --accent-bright: var(--color-indigo-300);
+  --accent-muted: var(--color-indigo-500);
+  --switch-on: var(--color-indigo-500);
   --brand: var(--color-indigo-600);
   --brand-strong: var(--color-indigo-700);
   --brand-hover: var(--color-indigo-700);
@@ -650,10 +678,12 @@
   --warning-banner: var(--color-amber-975);
   --warning-banner-fg: var(--color-amber-300);
   --warning-banner-border: var(--color-amber-925);
+  --danger-banner-fg: var(--color-red-300);
   --cyan-fg: var(--color-cyan-300);
   --cyan-subtle: var(--color-cyan-950);
   --draft: var(--color-gray-500);
   --orange: var(--color-orange-400);
+  --count-alert: var(--color-orange-700);
   --teal: var(--color-teal-300);
   --teal-fg: var(--color-teal-300);
 
@@ -679,6 +709,7 @@
   --projection-fg: var(--color-white);
   --projection-fg-muted: var(--color-lilac-300);
   --projection-ring: var(--color-indigo-300);
+  --projection-code: var(--color-indigo-200);
 
   --scrim: oklch(0 0 0 / 0.6);
 
@@ -706,6 +737,9 @@
   --color-fg-muted: var(--fg-muted);
   --color-inverse: var(--inverse);
   --color-inverse-fg: var(--inverse-fg);
+  --color-inverse-danger: var(--inverse-danger);
+  --color-inverse-danger-fg: var(--inverse-danger-fg);
+  --color-segmented-track: var(--segmented-track);
   --color-accent: var(--accent);
   --color-accent-hover: var(--accent-hover);
   --color-link: var(--link);
@@ -715,6 +749,8 @@
   --color-accent-soft: var(--accent-soft);
   --color-accent-soft-strong: var(--accent-soft-strong);
   --color-accent-bright: var(--accent-bright);
+  --color-accent-muted: var(--accent-muted);
+  --color-switch-on: var(--switch-on);
   --color-brand: var(--brand);
   --color-brand-strong: var(--brand-strong);
   --color-brand-hover: var(--brand-hover);
@@ -741,10 +777,12 @@
   --color-warning-banner: var(--warning-banner);
   --color-warning-banner-fg: var(--warning-banner-fg);
   --color-warning-banner-border: var(--warning-banner-border);
+  --color-danger-banner-fg: var(--danger-banner-fg);
   --color-cyan-fg: var(--cyan-fg);
   --color-cyan-subtle: var(--cyan-subtle);
   --color-draft: var(--draft);
   --color-orange: var(--orange);
+  --color-count-alert: var(--count-alert);
   --color-teal: var(--teal);
   --color-teal-fg: var(--teal-fg);
   --color-avatar-peach: var(--avatar-peach);
@@ -767,6 +805,7 @@
   --color-projection-fg: var(--projection-fg);
   --color-projection-fg-muted: var(--projection-fg-muted);
   --color-projection-ring: var(--projection-ring);
+  --color-projection-code: var(--projection-code);
   --color-scrim: var(--scrim);
 
   /* Referenced, not copied: Tailwind would otherwise inline the light values

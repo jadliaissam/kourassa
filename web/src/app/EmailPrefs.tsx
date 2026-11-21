@@ -11,7 +11,7 @@ import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
-import { Checkbox } from '../ui/Checkbox'
+import { Switch } from '../ui/Switch'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
 import { emailPrefsKey, emailPrefsQuery, setEmailPref, type EmailPref, type PrefCategory } from './notifications-api'
@@ -74,9 +74,8 @@ export function EmailPrefs({ readOnly, student = false }: { readOnly: boolean; s
             if (!l) return null
             return (
               <li data-testid={`account-email-pref-${p.category}-row`} key={p.category}>
-                <Checkbox
+                <Switch
                   testId={`account-email-pref-${p.category}`}
-                  role="switch"
                   label={t(l.label)}
                   hint={t(l.hint)}
                   checked={p.email}

@@ -11,6 +11,7 @@ import { SocketError } from '../realtime/socket'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { buttonClasses } from '../ui/button-styles'
+import { FilterChip } from '../ui/FilterChip'
 import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { SkeletonText } from '../ui/Skeleton'
@@ -219,18 +220,11 @@ export function LiveRosterPage() {
             </section>
           )}
           <div data-testid="live-tools" className="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <div data-testid="live-filters" role="group" aria-label={t('live.filter')} className="flex flex-wrap gap-1">
+            <div data-testid="live-filters" role="group" aria-label={t('live.filter')} className="flex flex-wrap gap-2">
               {FILTERS.map((f) => (
-                <Button
-                  key={f}
-                  testId={`live-filter-${f}`}
-                  size="sm"
-                  variant={filter === f ? 'primary' : 'secondary'}
-                  aria-pressed={filter === f}
-                  onClick={() => setFilter(f)}
-                >
+                <FilterChip key={f} testId={`live-filter-${f}`} pressed={filter === f} onClick={() => setFilter(f)}>
                   {t(`live.filter.${f}`)}
-                </Button>
+                </FilterChip>
               ))}
             </div>
             <div data-testid="live-search-wrap" className="sm:ms-auto sm:w-64">
