@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import type { ReactNode } from 'react'
 import { useChatNavBadge } from '../app/chat-hooks'
+import { HeaderSearch, PhoneSearchButton } from '../app/HeaderSearch'
 import { SignedInShell } from '../app/SignedInShell'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
@@ -10,9 +11,10 @@ import { Icon } from '../ui/Icon'
 import { Menu, MenuItem } from '../ui/Menu'
 import { myOrgsQuery } from './workspace-api'
 
-export type WorkspaceSection = 'classes' | 'calendar' | 'courses' | 'rubrics'
+/** `search` is the search page: it highlights no entry. */
+export type WorkspaceSection = 'classes' | 'calendar' | 'courses' | 'rubrics' | 'search'
 
-/** SignedInShell for professors: Classes · Calendar (M7-T05a) · Courses · Rubrics (owner decision D3), and the org button. */
+/** SignedInShell for professors (with the search of UX1-T02): Classes · Calendar (M7-T05a) · Courses · Rubrics (owner decision D3), and the org button. */
 export function ProfessorShell({ orgId, active, children }: { orgId: string; active: WorkspaceSection; children: ReactNode }) {
   const { t } = useI18n()
   // The chat's unread messages over the professor's classes (M8-T05b).
@@ -28,6 +30,8 @@ export function ProfessorShell({ orgId, active, children }: { orgId: string; act
       ]}
       activeId={active}
       headerStart={<HeaderOrg testId="prof-shell-topbar-org" orgId={orgId} />}
+      search={<HeaderSearch testId="prof-shell-topbar-search" orgId={orgId} />}
+      actionsStart={<PhoneSearchButton testId="prof-shell-topbar-search-open" orgId={orgId} />}
     >
       {children}
     </SignedInShell>
@@ -47,8 +51,13 @@ function useOrgSwitch(orgId: string) {
   }
 }
 
-/** Main's org button: h36 r10, a building icon and the org's name (cut with an ellipsis on phones). */
-const orgButton = 'inline-flex h-9 min-w-0 max-w-36 items-center gap-2 rounded-md border border-border bg-surface px-3 text-body-sm font-medium text-fg md:max-w-72'
+/**
+ * Main's org button: h36 r10, a building icon and the org's name (cut with an
+ * ellipsis from 768px). On phones the bar has no room for the name beside the
+ * search icon and the controls at 360px: the button is the icon (and the
+ * chevron of a switcher) and the name is its accessible name.
+ */
+const orgButton = 'inline-flex h-9 min-w-0 items-center gap-2 rounded-md border border-border bg-surface px-3 text-body-sm font-medium text-fg md:max-w-72'
 
 /**
  * The header's org button: always the current org's name. With two or more
@@ -62,7 +71,7 @@ function HeaderOrg({ testId, orgId }: { testId: string; orgId: string }) {
   const face = (
     <>
       <Icon testId={`${testId}-icon`} name="building" size={16} />
-      <span data-testid={`${testId}-name`} className="truncate">
+      <span data-testid={`${testId}-name`} className="truncate max-md:sr-only">
         {current.name}
       </span>
     </>

@@ -3,6 +3,7 @@
 import { QueryClient } from '@tanstack/react-query'
 import { afterEach, expect, test, vi } from 'vitest'
 import { logout } from './auth/session'
+import { recentsKey } from './app/search-recents'
 import { DEVICE_KEYS } from './device-storage'
 import { THEME_STORAGE_KEY } from './theme'
 
@@ -42,4 +43,18 @@ test('a failed logout (offline) still keeps the device keys and signs out locall
   await expect(logout(qc)).rejects.toBeTruthy()
   expect(localStorage.getItem('kourassa-device')).toBe('abcdefghijklmnop')
   expect(qc.getQueryData(['me'])).toBeNull()
+})
+
+test('the recent searches are the account\'s storage: a sign-out drops them (they are not a device key)', async () => {
+  const key = recentsKey('a1')
+  localStorage.setItem(key, JSON.stringify(['salma']))
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => {
+      localStorage.clear()
+      return new Response(null, { status: 204, headers: { 'Clear-Site-Data': '"cache", "storage"' } })
+    }),
+  )
+  await logout(new QueryClient())
+  expect(localStorage.getItem(key)).toBeNull()
 })

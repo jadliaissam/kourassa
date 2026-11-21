@@ -502,6 +502,13 @@ const workspaceCalendarRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/CalendarPage'), 'ProfessorCalendarPage'),
 })
 
+// The search page (UX1-T02): the phone's search (the header's field from 768px).
+const workspaceSearchRoute = createRoute({
+  getParentRoute: () => workspaceOrgRoute,
+  path: 'search',
+  component: lazyRouteComponent(() => import('./pages/SearchPage'), 'SearchPage'),
+})
+
 const workspaceCoursesRoute = createRoute({
   getParentRoute: () => workspaceOrgRoute,
   path: 'courses',
@@ -658,6 +665,7 @@ const routeTree = rootRoute.addChildren([
       workspaceSheetRoute,
       workspaceStudentRoute,
       workspaceCalendarRoute,
+      workspaceSearchRoute,
       workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute, workspaceCourseItemRoute, workspaceQuestionNewRoute, workspaceQuestionRoute, workspaceAiDraftRoute]),
       workspaceRubricsRoute.addChildren([workspaceRubricsListRoute, workspaceRubricNewRoute, workspaceRubricRoute]),
     ]),
