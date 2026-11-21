@@ -75,10 +75,26 @@ func TestStudentExportM8(t *testing.T) {
 		t.Fatalf("her deleted message's file not released: %d %v", goneRefs, err)
 	}
 
+	// Reactions (UX3-T01s): hers on a class message and in her DM are
+	// exported (class, channel, emoji, date; never the message); a
+	// classmate's is not.
+	for _, x := range []struct {
+		ch  uuid.UUID
+		acc uuid.UUID
+	}{{chatClass, acct}, {herDM, acct}, {chatClass, badrAcct}} {
+		if _, err := f.owner.Exec(ctx, `INSERT INTO chat_reactions (message_id, account_id, emoji, org_id, class_id, channel_id)
+			SELECT id, $2, '👍', $3, $4, $1 FROM chat_messages WHERE channel_id = $1 ORDER BY id LIMIT 1`, x.ch, x.acc, w.A.Org.ID, class); err != nil {
+			t.Fatal(err)
+		}
+	}
 	files, e := exportFiles(t, f, amina)
 	csv, ok := files["chat_messages.csv"]
 	if !ok {
 		t.Fatal("missing chat_messages.csv")
+	}
+	if rc, ok := files["chat_reactions.csv"]; !ok || len(e.ChatReactions) != 2 || e.ChatReactions[0].Class != title || e.ChatReactions[0].Emoji != "👍" ||
+		e.ChatReactions[0].Channel != "class" || e.ChatReactions[1].Channel != "dm" || strings.Count(rc, "\n") != 3 {
+		t.Errorf("reactions export: %+v %q", e.ChatReactions, rc)
 	}
 	type want struct {
 		channel, body, file, by string

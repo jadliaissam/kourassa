@@ -136,8 +136,8 @@ UPDATE chat_channels SET last_message_id = @last_id WHERE id = @id AND org_id = 
 -- caller and taken by TakeChatFile after this insert; another message's
 -- file is refused by chat_messages_file_key (23505).
 -- name: InsertChatMessage :one
-INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body, file_id)
-VALUES (@id, @org_id, @class_id, @channel_id, @sender_id, @client_id, @body, sqlc.narg(file_id))
+INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body, file_id, reply_to_id)
+VALUES (@id, @org_id, @class_id, @channel_id, @sender_id, @client_id, @body, sqlc.narg(file_id), sqlc.narg(reply_to_id))
 ON CONFLICT (sender_id, client_id) DO NOTHING
 RETURNING created_at;
 
@@ -161,22 +161,54 @@ SELECT id, channel_id FROM chat_messages WHERE sender_id = @sender_id AND client
 -- its file, M8-T03a).
 -- name: GetChatMessage :one
 SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
-       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
+       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size,
+       -- The reply's parent (UX3-T01s): its sender, a 141-character excerpt
+       -- (the handler cuts it), its attachment's name; deleted_at set: a
+       -- tombstone (no text is read).
+       m.reply_to_id, pm.deleted_at AS reply_deleted_at, pa.display_name AS reply_sender_name,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN left(btrim(regexp_replace(pm.body, '\s+', ' ', 'g')), 141) END, '')::text AS reply_excerpt,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN pf.name END, '')::text AS reply_file_name,
+       (pin.message_id IS NOT NULL)::boolean AS pinned,
+       -- This message is the answer to answer_of (marked at answer_at); it is
+       -- a question whose answer is answer_id.
+       ans.question_id AS answer_of, ans.marked_at AS answer_at, acc.message_id AS answer_id
 FROM chat_messages m
 LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
 -- The attachment (M8-T03a): null when none or released.
 LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
+LEFT JOIN chat_messages pm ON pm.id = m.reply_to_id AND pm.org_id = m.org_id AND pm.channel_id = m.channel_id
+LEFT JOIN accounts pa ON pa.id = pm.sender_id AND (pa.org_id IS NULL OR pa.org_id = pm.org_id)
+LEFT JOIN files pf ON pf.id = pm.file_id AND pf.org_id = pm.org_id
+LEFT JOIN chat_pins pin ON pin.message_id = m.id
+LEFT JOIN chat_answers ans ON ans.message_id = m.id
+LEFT JOIN chat_answers acc ON acc.question_id = m.id
 WHERE m.id = @id AND m.org_id = @org_id;
 
 -- A channel's page before a message, newest first (the newest page when
 -- before is null; the bound keeps it an index range).
 -- name: ChatMessagesBefore :many
 SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
-       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
+       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size,
+       -- The reply's parent (UX3-T01s): its sender, a 141-character excerpt
+       -- (the handler cuts it), its attachment's name; deleted_at set: a
+       -- tombstone (no text is read).
+       m.reply_to_id, pm.deleted_at AS reply_deleted_at, pa.display_name AS reply_sender_name,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN left(btrim(regexp_replace(pm.body, '\s+', ' ', 'g')), 141) END, '')::text AS reply_excerpt,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN pf.name END, '')::text AS reply_file_name,
+       (pin.message_id IS NOT NULL)::boolean AS pinned,
+       -- This message is the answer to answer_of (marked at answer_at); it is
+       -- a question whose answer is answer_id.
+       ans.question_id AS answer_of, ans.marked_at AS answer_at, acc.message_id AS answer_id
 FROM chat_messages m
 LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
 -- The attachment (M8-T03a): null when none or released.
 LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
+LEFT JOIN chat_messages pm ON pm.id = m.reply_to_id AND pm.org_id = m.org_id AND pm.channel_id = m.channel_id
+LEFT JOIN accounts pa ON pa.id = pm.sender_id AND (pa.org_id IS NULL OR pa.org_id = pm.org_id)
+LEFT JOIN files pf ON pf.id = pm.file_id AND pf.org_id = pm.org_id
+LEFT JOIN chat_pins pin ON pin.message_id = m.id
+LEFT JOIN chat_answers ans ON ans.message_id = m.id
+LEFT JOIN chat_answers acc ON acc.question_id = m.id
 WHERE m.channel_id = @channel_id AND m.org_id = @org_id
   AND m.id < coalesce(sqlc.narg(before)::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)
 ORDER BY m.id DESC
@@ -185,11 +217,27 @@ LIMIT @lim;
 -- A channel's page after a message (oldest first).
 -- name: ChatMessagesAfter :many
 SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
-       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
+       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size,
+       -- The reply's parent (UX3-T01s): its sender, a 141-character excerpt
+       -- (the handler cuts it), its attachment's name; deleted_at set: a
+       -- tombstone (no text is read).
+       m.reply_to_id, pm.deleted_at AS reply_deleted_at, pa.display_name AS reply_sender_name,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN left(btrim(regexp_replace(pm.body, '\s+', ' ', 'g')), 141) END, '')::text AS reply_excerpt,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN pf.name END, '')::text AS reply_file_name,
+       (pin.message_id IS NOT NULL)::boolean AS pinned,
+       -- This message is the answer to answer_of (marked at answer_at); it is
+       -- a question whose answer is answer_id.
+       ans.question_id AS answer_of, ans.marked_at AS answer_at, acc.message_id AS answer_id
 FROM chat_messages m
 LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
 -- The attachment (M8-T03a): null when none or released.
 LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
+LEFT JOIN chat_messages pm ON pm.id = m.reply_to_id AND pm.org_id = m.org_id AND pm.channel_id = m.channel_id
+LEFT JOIN accounts pa ON pa.id = pm.sender_id AND (pa.org_id IS NULL OR pa.org_id = pm.org_id)
+LEFT JOIN files pf ON pf.id = pm.file_id AND pf.org_id = pm.org_id
+LEFT JOIN chat_pins pin ON pin.message_id = m.id
+LEFT JOIN chat_answers ans ON ans.message_id = m.id
+LEFT JOIN chat_answers acc ON acc.question_id = m.id
 WHERE m.channel_id = @channel_id AND m.org_id = @org_id AND m.id > @after::uuid
 ORDER BY m.id
 LIMIT @lim;
@@ -204,7 +252,7 @@ SELECT channel_id FROM chat_messages WHERE id = @id AND org_id = @org_id;
 -- moves to the "former" account when the student is deleted, M8-T06a);
 -- NULL for the owner's own message or a deleted account's.
 -- name: LockChatMessage :one
-SELECT x.id, x.channel_id, x.class_id, x.sender_id, x.deleted_at, m.id AS sender_member_id
+SELECT x.id, x.channel_id, x.class_id, x.sender_id, x.deleted_at, x.reply_to_id, m.id AS sender_member_id
 FROM chat_messages x
 LEFT JOIN class_members m ON m.class_id = x.class_id AND m.org_id = x.org_id AND m.account_id = x.sender_id
 WHERE x.id = @id AND x.org_id = @org_id
@@ -403,3 +451,92 @@ SELECT m.id, m.account_id FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status <> 'disabled'
 WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
 ORDER BY m.id;
+
+-- Reactions, replies, pins, accepted answers (UX3-T01s).
+
+-- A reply's parent: a live message of the channel (no row otherwise), with
+-- what the reply shows of it.
+-- name: ChatReplyTarget :one
+SELECT m.id, pa.display_name AS sender_name,
+       left(btrim(regexp_replace(m.body, '\s+', ' ', 'g')), 141)::text AS excerpt, coalesce(f.name, '')::text AS file_name
+FROM chat_messages m
+LEFT JOIN accounts pa ON pa.id = m.sender_id AND (pa.org_id IS NULL OR pa.org_id = m.org_id)
+LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
+WHERE m.id = @id AND m.channel_id = @channel_id AND m.org_id = @org_id AND m.deleted_at IS NULL;
+
+-- A page's reactions in one query (the ids are at most a page): the count
+-- per message and emoji, whether the caller is among them, in the order of
+-- the first reaction.
+-- name: ChatReactionsOf :many
+SELECT message_id, emoji, count(*)::int AS n, bool_or(account_id = @account_id)::boolean AS mine
+FROM chat_reactions
+WHERE org_id = @org_id AND message_id = ANY (@ids::uuid[])
+GROUP BY message_id, emoji
+ORDER BY message_id, min(created_at), emoji;
+
+-- A reaction of the caller on a live message (no row: the message is
+-- deleted or unknown; already there: nothing). The channel, the class and
+-- the org are the message's.
+-- name: AddChatReaction :execrows
+INSERT INTO chat_reactions (message_id, account_id, emoji, org_id, class_id, channel_id)
+SELECT m.id, @account_id, @emoji, m.org_id, m.class_id, m.channel_id
+FROM chat_messages m WHERE m.id = @message_id AND m.org_id = @org_id AND m.deleted_at IS NULL
+ON CONFLICT (message_id, account_id, emoji) DO NOTHING;
+
+-- name: RemoveChatReaction :execrows
+DELETE FROM chat_reactions WHERE message_id = @message_id AND account_id = @account_id AND emoji = @emoji AND org_id = @org_id;
+
+-- name: CountChatPins :one
+SELECT count(*)::int FROM chat_pins WHERE channel_id = @channel_id AND org_id = @org_id;
+
+-- name: AddChatPin :execrows
+INSERT INTO chat_pins (message_id, org_id, class_id, channel_id, pinned_by)
+VALUES (@message_id, @org_id, @class_id, @channel_id, @pinned_by)
+ON CONFLICT (message_id) DO NOTHING;
+
+-- name: RemoveChatPin :execrows
+DELETE FROM chat_pins WHERE message_id = @message_id AND org_id = @org_id;
+
+-- A channel's pinned messages as the channel shows them, newest pin first,
+-- at most lim.
+-- name: ChatPinned :many
+SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
+       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size,
+       m.reply_to_id, pm.deleted_at AS reply_deleted_at, pa.display_name AS reply_sender_name,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN left(btrim(regexp_replace(pm.body, '\s+', ' ', 'g')), 141) END, '')::text AS reply_excerpt,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN pf.name END, '')::text AS reply_file_name,
+       (pin.message_id IS NOT NULL)::boolean AS pinned,
+       ans.question_id AS answer_of, ans.marked_at AS answer_at, acc.message_id AS answer_id
+FROM chat_pins pin
+JOIN chat_messages m ON m.id = pin.message_id AND m.org_id = pin.org_id
+LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
+LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
+LEFT JOIN chat_messages pm ON pm.id = m.reply_to_id AND pm.org_id = m.org_id AND pm.channel_id = m.channel_id
+LEFT JOIN accounts pa ON pa.id = pm.sender_id AND (pa.org_id IS NULL OR pa.org_id = pm.org_id)
+LEFT JOIN files pf ON pf.id = pm.file_id AND pf.org_id = pm.org_id
+LEFT JOIN chat_answers ans ON ans.message_id = m.id
+LEFT JOIN chat_answers acc ON acc.question_id = m.id
+WHERE pin.channel_id = @channel_id AND pin.org_id = @org_id
+ORDER BY pin.pinned_at DESC, pin.message_id DESC
+LIMIT @lim;
+
+-- A question of the channel, locked (a tombstone waits for the answer's
+-- commit, or this sees it); no row: unknown or of another channel.
+-- name: ChatQuestionLive :one
+SELECT (deleted_at IS NULL)::boolean FROM chat_messages WHERE id = @id AND channel_id = @channel_id AND org_id = @org_id
+FOR SHARE;
+
+-- The answer marked on a question (no row: none).
+-- name: ChatAnswerOf :one
+SELECT message_id FROM chat_answers WHERE question_id = @question_id AND org_id = @org_id;
+
+-- name: AddChatAnswer :exec
+INSERT INTO chat_answers (question_id, message_id, org_id, class_id, channel_id, marked_by)
+VALUES (@question_id, @message_id, @org_id, @class_id, @channel_id, @marked_by);
+
+-- The answer mark of a message that is one (its question; no row: none).
+-- name: RemoveChatAnswer :one
+DELETE FROM chat_answers WHERE message_id = @message_id AND org_id = @org_id RETURNING question_id;
+
+-- name: RemoveChatAnswerOfQuestion :exec
+DELETE FROM chat_answers WHERE question_id = @question_id AND org_id = @org_id;

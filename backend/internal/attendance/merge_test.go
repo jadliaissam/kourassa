@@ -146,6 +146,11 @@ func TestStudentMerge(t *testing.T) {
 		w.A.Org.ID, class, chatClass, chatDM, dup, w.A.Professor.ID, chatFile)
 	exec(`INSERT INTO chat_reads (channel_id, account_id, org_id, class_id, last_read_id) SELECT $1, $2, $3, $4, (SELECT id FROM chat_messages WHERE channel_id = $1 ORDER BY id DESC LIMIT 1)`, chatClass, dup, w.A.Org.ID, class)
 	exec(`INSERT INTO chat_reports (id, org_id, class_id, message_id, reporter_id, reason) SELECT gen_random_uuid(), $1, $2, m.id, $3, 'Spam' FROM chat_messages m WHERE m.client_id = 'prof-1'`, w.A.Org.ID, class, dup)
+	// Reactions (UX3-T01s): the absorbed account's on the professor's message
+	// (the kept account has the same one) and on its own message.
+	exec(`INSERT INTO chat_reactions (message_id, account_id, emoji, org_id, class_id, channel_id)
+		SELECT m.id, x.acc, '👍', $1, $2, m.channel_id FROM (VALUES ('prof-1', $3::uuid), ('prof-1', $4::uuid), ('dup-1', $3)) AS x (cid, acc)
+		JOIN chat_messages m ON m.client_id = x.cid AND m.class_id = $2 AND m.channel_id = $5`, w.A.Org.ID, class, dup, keep, chatClass)
 	exec(`INSERT INTO notifications (id, account_id, org_id, class_id, kind, payload) VALUES (app_uuid_v7(), $1, $2, $3, 'join.approved', jsonb_build_object('class', $3::uuid))`, dup, w.A.Org.ID, class)
 	exec(`INSERT INTO absence_alerts (member_id, level, org_id, class_id, account_id) VALUES ($1, 'warning', $2, $3, $4)`, dupM, w.A.Org.ID, class, dup)
 
@@ -251,6 +256,12 @@ func TestStudentMerge(t *testing.T) {
 	}
 	if members != 3 || msgs != 2 || files != 5 || refs != 0 || unref != 1 || deletes != 0 {
 		t.Errorf("after: members %d, messages %d, files %d, photo refs %d unreferenced %d, object deletes %d", members, msgs, files, refs, unref, deletes)
+	}
+	// The absorbed account's reactions moved; the duplicate was dropped.
+	var reactionsKept, reactionsGone int
+	if err := f.owner.QueryRow(ctx, `SELECT (SELECT count(*) FROM chat_reactions WHERE account_id = $1), (SELECT count(*) FROM chat_reactions WHERE account_id = $2)`, keep, dup).Scan(&reactionsKept, &reactionsGone); err != nil ||
+		reactionsKept != 2 || reactionsGone != 0 {
+		t.Errorf("reactions after: kept %d (want 2), absorbed %d, %v", reactionsKept, reactionsGone, err)
 	}
 	var group, progress, alerts, reads, reports, bells int
 	if err := f.owner.QueryRow(ctx, `SELECT (SELECT count(*) FROM member_groups WHERE member_id = $2),

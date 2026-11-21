@@ -56,6 +56,9 @@ type Input struct {
 	// chat_attachment in the active org, never sent before. With one, the
 	// body may be empty.
 	FileID *uuid.UUID `json:"file_id"`
+	// ReplyTo is the message this one answers (UX3-T01s): a live message
+	// of the same channel (400 invalid_reply otherwise).
+	ReplyTo *string `json:"reply_to"`
 }
 
 // attachment is a send's file, checked before its transaction: the file,
@@ -63,6 +66,10 @@ type Input struct {
 type attachment struct {
 	file *dbq.File
 	err  error
+}
+
+func errInvalidReply() error {
+	return httpx.BadRequest("invalid_reply", "reply_to must be a message of this channel that is not deleted")
 }
 
 func errInvalidFile() error {
@@ -171,6 +178,14 @@ func (s *Service) send(ctx context.Context, a auth.Actor, id uuid.UUID, in Input
 	if err != nil {
 		return Message{}, false, 0, err
 	}
+	var reply *uuid.UUID
+	if in.ReplyTo != nil {
+		u, err := uuid.Parse(*in.ReplyTo)
+		if err != nil {
+			return Message{}, false, 0, errInvalidReply()
+		}
+		reply = &u
+	}
 	var att attachment
 	if in.FileID != nil {
 		if att, err = s.attachment(ctx, a, *in.FileID); err != nil {
@@ -184,7 +199,7 @@ func (s *Service) send(ctx context.Context, a auth.Actor, id uuid.UUID, in Input
 	)
 	err = db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
 		var err error
-		out, fresh, wait, err = s.store(ctx, dbq.New(tx), a, id, in.ClientID, body, att)
+		out, fresh, wait, err = s.store(ctx, dbq.New(tx), a, id, in.ClientID, body, att, reply)
 		return err
 	})
 	return out, fresh, wait, err
@@ -230,7 +245,7 @@ func (s *Service) attachment(ctx context.Context, a auth.Actor, id uuid.UUID) (a
 // send limit, read-only, the switch, the insert, the file's
 // reference, the channel's last id, the sender's read mark (M8-T05a), and
 // last the event on the channel's topics.
-func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID, clientID, body string, att attachment) (Message, bool, time.Duration, error) {
+func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID, clientID, body string, att attachment, replyTo *uuid.UUID) (Message, bool, time.Duration, error) {
 	ch, err := writeTarget(ctx, q, a, id)
 	if err != nil {
 		return Message{}, false, 0, err
@@ -243,6 +258,18 @@ func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uu
 	// The file's refusal: before the limit, like a validation error.
 	if att.err != nil {
 		return Message{}, false, 0, att.err
+	}
+	// The reply's parent: a live message of this channel, a validation error
+	// like the file's (before the limit).
+	var parent *dbq.ChatReplyTargetRow
+	if replyTo != nil {
+		p, err := q.ChatReplyTarget(ctx, dbq.ChatReplyTargetParams{ID: *replyTo, ChannelID: ch.ID, OrgID: a.ActiveOrgID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return Message{}, false, 0, errInvalidReply()
+		} else if err != nil {
+			return Message{}, false, 0, err
+		}
+		parent = &p
 	}
 	var fileID *uuid.UUID
 	if att.file != nil {
@@ -266,7 +293,7 @@ func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uu
 	}
 	mid := nextID(ch.LastMessageID)
 	at, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: mid, OrgID: a.ActiveOrgID, ClassID: ch.ClassID, ChannelID: ch.ID,
-		SenderID: &a.AccountID, ClientID: clientID, Body: body, FileID: fileID})
+		SenderID: &a.AccountID, ClientID: clientID, Body: body, FileID: fileID, ReplyToID: replyTo})
 	if pe := (*pgconn.PgError)(nil); errors.As(err, &pe) &&
 		(pe.ConstraintName == "chat_messages_file_key" || pe.ConstraintName == "chat_messages_file_id_fkey") {
 		// A concurrent send took the file first, or the unreferenced-file
@@ -311,7 +338,11 @@ func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uu
 	if err := emit(ctx, q, ch, EventMessage, map[string]uuid.UUID{"channel": ch.ID, "id": mid}); err != nil {
 		return Message{}, false, 0, err
 	}
-	return Message{ID: mid, ChannelID: ch.ID, Sender: &Sender{a.AccountID, ch.MyName, ch.MyKind}, Mine: true, Body: body, File: file, CreatedAt: at}, true, 0, nil
+	out := Message{ID: mid, ChannelID: ch.ID, Sender: &Sender{a.AccountID, ch.MyName, ch.MyKind}, Mine: true, Body: body, File: file, CreatedAt: at, Reactions: []Reaction{}}
+	if parent != nil {
+		out.ReplyTo = &ReplyTo{ID: parent.ID, Author: parent.SenderName, Excerpt: excerptOf(parent.Excerpt, parent.FileName)}
+	}
+	return out, true, 0, nil
 }
 
 // ErrMuted is a muted student's refusal in the class channel (M8-T04a).
@@ -337,7 +368,11 @@ func (s *Service) resent(ctx context.Context, q *dbq.Queries, a auth.Actor, chan
 	if err != nil {
 		return Message{}, false, err
 	}
-	return message(a, x), true, nil
+	m := []Message{message(a, x)}
+	if err := attachReactions(ctx, q, a, m); err != nil {
+		return Message{}, false, err
+	}
+	return m[0], true, nil
 }
 
 // post answers POST /app/chat/channels/{id}/messages {client_id, body,

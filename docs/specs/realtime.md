@@ -36,6 +36,11 @@ Only `user:{id}` and `class:{id}` topics keep events; everything else is ephemer
 - **Resume:** the client sends `{id, type:"resume", data:{topics:{topic: last_seq}}}`. The server acks `{resync, ignored}` (sorted) first, then, for each topic the connection is subscribed to, sends the events after `last_seq` in order, followed by live events without a gap. **Client rule (M0-T19):** until the resume ack, ignore stored events of the topics being resumed (a live event can arrive before the replay; it is sent again in order after the ack); after it, ignore events with a seq at or below the last one applied. Topics the connection does not hold are ignored (a client cannot widen its topics). When `last_seq` is beyond the replay window (older than the oldest stored event) or ahead of the server (after a restore), it sends `{type:"resync", topic, seq}` instead: the client refetches that topic over REST and continues from `seq`. Events: `{v, type, topic, seq, id, ts, data}`.
 - **Prune:** the sweeper task `events.prune` (hourly) deletes events older than 7 days; `topic_seq` keeps the counter.
 
+**Chat reaction, pin and answer events (UX3-T01s; payloads in `chat.md`, "Reactions, replies, pins, answers"):** stored through `EmitEach` like `chat.message`, last in their transaction.
+- `chat.message_reaction {channel, id, emoji, count}`: on `class:{id}` for a class channel, on the two participants' `user:` topics for a DM. A count only, never who reacted.
+- `chat.reaction_mine {channel, id, emoji, active}`: on the reactor's own `user:{id}` topic only, so her other tabs set "mine".
+- `chat.message_pinned {channel, id, pinned}` and `chat.message_answered {channel, id, question_id, answered}`: on `class:{id}` (the class channel only; a DM has neither).
+
 ## Client messages
 `Hub.Register(type, Handler{Access, Write, ImpersonationWrite, Dedupe, Run})`. Per message, in order (messages of one connection run one at a time):
 0. Once the server has started closing the socket, arriving frames are not run.
