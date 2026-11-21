@@ -37,6 +37,7 @@ func TestMemberDeleteCoversEveryReference(t *testing.T) {
 		cascade  = "cascade"  // ON DELETE CASCADE from its parent
 		deleted  = "deleted"  // deleted by the definer before its parent
 		released = "released" // set to NULL by the definer (the row stays)
+		setNull  = "set_null" // ON DELETE SET NULL, by the foreign key itself (the row stays, with its parent gone)
 	)
 	// parent>child.columns (the org and class parts of a composite key aside).
 	want := map[string]string{
@@ -76,6 +77,13 @@ func TestMemberDeleteCoversEveryReference(t *testing.T) {
 		"chat_channels>chat_messages.channel_id":                         cascade,
 		"chat_channels>chat_reads.channel_id":                            cascade,
 		"chat_messages>chat_reports.message_id":                          cascade,
+		// Reactions, pins, answers and replies (UX3-T01s): a DM's cascade
+		// takes them with its channel and messages; a reply's parent goes in
+		// the same cascade (SET NULL, harmless).
+		"chat_channels>chat_reactions.channel_id": cascade, "chat_channels>chat_pins.channel_id": cascade,
+		"chat_channels>chat_answers.channel_id": cascade, "chat_messages>chat_reactions.message_id": cascade,
+		"chat_messages>chat_pins.message_id": cascade, "chat_messages>chat_answers.question_id": cascade,
+		"chat_messages>chat_answers.message_id": cascade, "chat_messages>chat_messages.reply_to_id": setNull,
 	}
 	type fk struct{ child, cols, del string }
 	refs := func(parent string) []fk {
@@ -117,6 +125,8 @@ func TestMemberDeleteCoversEveryReference(t *testing.T) {
 				continue
 			case kind == cascade && r.del != "c":
 				t.Errorf("%s is classified cascade but its ON DELETE is %q", key, r.del)
+			case kind == setNull && r.del != "n":
+				t.Errorf("%s is classified set_null but its ON DELETE is %q", key, r.del)
 			case kind == deleted && !strings.Contains(src, "DELETE FROM "+r.child+" WHERE org_id = p_org AND class_id = p_class AND member_id = p_member"):
 				t.Errorf("%s is classified deleted but app_delete_class_member does not delete it", key)
 			case kind == released && !strings.Contains(src, "UPDATE "+r.child+" SET "+r.cols+" = NULL"):

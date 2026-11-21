@@ -224,6 +224,22 @@ func (f fixture) classData(t *testing.T, store *files.S3, tag string) (class uui
 		  SELECT msg.channel_id, CASE WHEN ch.kind = 'class' THEN m.account_id ELSE $3::uuid END, $1, $2, msg.id
 		  FROM chat_messages msg JOIN chat_channels ch ON ch.id = msg.channel_id, class_members m WHERE msg.class_id = $2 AND m.id = $4`,
 			[]any{w.A.Org.ID, class, w.A.Professor.ID, aminaID}},
+		// Reactions, a pin and an answer (UX3-T01s): the professor's
+		// reaction and pin on the class channel's message, a reply to it
+		// marked as its answer; the messages' and the channels' cascades
+		// take them.
+		{`INSERT INTO chat_reactions (message_id, account_id, emoji, org_id, class_id, channel_id)
+		  SELECT msg.id, $3, '👍', $1, $2, msg.channel_id FROM chat_messages msg JOIN chat_channels ch ON ch.id = msg.channel_id AND ch.kind = 'class' WHERE msg.class_id = $2`,
+			[]any{w.A.Org.ID, class, w.A.Professor.ID}},
+		{`INSERT INTO chat_pins (message_id, org_id, class_id, channel_id, pinned_by)
+		  SELECT msg.id, $1, $2, msg.channel_id, $3 FROM chat_messages msg JOIN chat_channels ch ON ch.id = msg.channel_id AND ch.kind = 'class' WHERE msg.class_id = $2`,
+			[]any{w.A.Org.ID, class, w.A.Professor.ID}},
+		{`INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body, reply_to_id)
+		  SELECT app_uuid_v7(), $1, $2, msg.channel_id, $3, 'purge-answer-' || msg.channel_id, 'Reponse', msg.id FROM chat_messages msg JOIN chat_channels ch ON ch.id = msg.channel_id AND ch.kind = 'class' WHERE msg.class_id = $2 ORDER BY msg.id LIMIT 1`,
+			[]any{w.A.Org.ID, class, w.A.Professor.ID}},
+		{`INSERT INTO chat_answers (question_id, message_id, org_id, class_id, channel_id, marked_by)
+		  SELECT q.id, a.id, $1, $2, a.channel_id, $3 FROM chat_messages a JOIN chat_messages q ON q.id = a.reply_to_id WHERE a.class_id = $2 AND a.client_id LIKE 'purge-answer-%'`,
+			[]any{w.A.Org.ID, class, w.A.Professor.ID}},
 	} {
 		if _, err := f.owner.Exec(ctx, x.q, x.args...); err != nil {
 			t.Fatalf("%v\n%s", err, x.q)
@@ -414,7 +430,7 @@ func TestClassPurge(t *testing.T) {
 	}
 	for _, tb := range []string{"classes", "class_members", "attendance_sessions", "attendance_records", "absence_justifications", "participation_marks",
 		"member_notes", "roster_imports", "roster_entries", "assessments", "assessment_pools", "assessment_pool_questions", "attempts", "attempt_questions", "attempt_answers", "item_progress", "class_section_release", "grades", "grade_overrides", "grade_categories",
-		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "assignment_feedback", "assignment_extensions", "answer_grades", "notifications", "announcements", "timetable_slots", "timetable_skips", "absence_alerts", "chat_channels", "chat_messages", "chat_reports", "chat_reads", "ai_suggestions", "ai_requests", "class_engagement", "member_badges", "class_risk", "member_flag_snoozes", "events"} {
+		"grade_publications", "assessment_extensions", "member_groups", "class_groups", "labs", "lab_exercises", "lab_submissions", "lab_revisions", "lab_feedback", "lab_extensions", "assignments", "assignment_submissions", "assignment_revisions", "assignment_revision_files", "assignment_feedback", "assignment_extensions", "answer_grades", "notifications", "announcements", "timetable_slots", "timetable_skips", "absence_alerts", "chat_channels", "chat_messages", "chat_reports", "chat_reads", "chat_reactions", "chat_pins", "chat_answers", "ai_suggestions", "ai_requests", "class_engagement", "member_badges", "class_risk", "member_flag_snoozes", "events"} {
 		if before[tb] == 0 {
 			t.Errorf("the class holds no %s: the test proves nothing there", tb)
 		}

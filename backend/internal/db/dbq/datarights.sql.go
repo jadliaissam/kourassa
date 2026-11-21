@@ -786,6 +786,56 @@ func (q *Queries) ExportChatMessages(ctx context.Context, arg ExportChatMessages
 	return items, nil
 }
 
+const exportChatReactions = `-- name: ExportChatReactions :many
+SELECT c.title AS class_title, ch.kind AS channel_kind, r.emoji, r.created_at
+FROM chat_reactions r
+JOIN chat_channels ch ON ch.id = r.channel_id AND ch.class_id = r.class_id AND ch.org_id = r.org_id
+JOIN classes c ON c.id = r.class_id AND c.org_id = r.org_id
+WHERE r.org_id = $1 AND r.account_id = $2
+ORDER BY r.created_at, r.message_id, r.emoji
+LIMIT $3
+`
+
+type ExportChatReactionsParams struct {
+	OrgID     uuid.UUID
+	AccountID uuid.UUID
+	Lim       int32
+}
+
+type ExportChatReactionsRow struct {
+	ClassTitle  string
+	ChannelKind string
+	Emoji       string
+	CreatedAt   time.Time
+}
+
+// UX3-T01s. The emoji the student reacted with: the class's title, the
+// channel's kind, the emoji and when; never the message nor its author.
+func (q *Queries) ExportChatReactions(ctx context.Context, arg ExportChatReactionsParams) ([]ExportChatReactionsRow, error) {
+	rows, err := q.db.Query(ctx, exportChatReactions, arg.OrgID, arg.AccountID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExportChatReactionsRow
+	for rows.Next() {
+		var i ExportChatReactionsRow
+		if err := rows.Scan(
+			&i.ClassTitle,
+			&i.ChannelKind,
+			&i.Emoji,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const exportClasses = `-- name: ExportClasses :many
 SELECT c.title, prof.display_name AS professor_name, m.status, m.joined_at, m.leaderboard_optin,
        coalesce((SELECT string_agg(g.name, ', ' ORDER BY g.kind, g.name)

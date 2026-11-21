@@ -689,6 +689,132 @@ func TestCrossTenant(t *testing.T) {
 			},
 		},
 		{
+			// Chat reactions (UX3-T01s): org RLS; the reactor's own row is the handler's.
+			Name: "chat_reactions",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				c, err := seedClass(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				ch := db.NewID()
+				if err := q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: ch, OrgID: b.Org.ID, ClassID: c.ID}); err != nil {
+					return nil, err
+				}
+				m := db.NewID()
+				if _, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: m, OrgID: b.Org.ID, ClassID: c.ID, ChannelID: ch,
+					SenderID: &b.Professor.ID, ClientID: "seed", Body: "Bonjour"}); err != nil {
+					return nil, err
+				}
+				_, err = q.AddChatReaction(ctx, dbq.AddChatReactionParams{MessageID: m, AccountID: b.Professor.ID, Emoji: "👍", OrgID: b.Org.ID})
+				return m, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM chat_reactions WHERE message_id = $1", h.(uuid.UUID)).Scan(&n)
+				return n == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				// Into the victim's org (refused by WITH CHECK before the foreign keys).
+				_, err := tx.Exec(ctx, `INSERT INTO chat_reactions (message_id, account_id, emoji, org_id, class_id, channel_id) VALUES ($1, $2, '👍', $3, $4, $5)`,
+					db.NewID(), b.Professor.ID, b.Org.ID, db.NewID(), db.NewID())
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				// No column is granted for UPDATE: refused outright, or no row visible.
+				tag, err := tx.Exec(ctx, "UPDATE chat_reactions SET emoji = 'x' WHERE message_id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM chat_reactions WHERE message_id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			// Chat pins (UX3-T01s): org RLS; the owner check is the handler's.
+			Name: "chat_pins",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				c, err := seedClass(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				ch := db.NewID()
+				if err := q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: ch, OrgID: b.Org.ID, ClassID: c.ID}); err != nil {
+					return nil, err
+				}
+				m := db.NewID()
+				if _, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: m, OrgID: b.Org.ID, ClassID: c.ID, ChannelID: ch,
+					SenderID: &b.Professor.ID, ClientID: "seed", Body: "Bonjour"}); err != nil {
+					return nil, err
+				}
+				_, err = q.AddChatPin(ctx, dbq.AddChatPinParams{MessageID: m, OrgID: b.Org.ID, ClassID: c.ID, ChannelID: ch, PinnedBy: &b.Professor.ID})
+				return m, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM chat_pins WHERE message_id = $1", h.(uuid.UUID)).Scan(&n)
+				return n == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				// Into the victim's org (refused by WITH CHECK before the foreign keys).
+				_, err := tx.Exec(ctx, `INSERT INTO chat_pins (message_id, org_id, class_id, channel_id, pinned_by) VALUES ($1, $2, $3, $4, $5)`,
+					db.NewID(), b.Org.ID, db.NewID(), db.NewID(), b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE chat_pins SET pinned_at = now() WHERE message_id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM chat_pins WHERE message_id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
+			// Chat answers (UX3-T01s): org RLS; the owner check is the handler's.
+			Name: "chat_answers",
+			Seed: func(ctx context.Context, q *dbq.Queries, b testdb.Tenant) (any, error) {
+				c, err := seedClass(ctx, q, b)
+				if err != nil {
+					return nil, err
+				}
+				ch := db.NewID()
+				if err := q.EnsureClassChannel(ctx, dbq.EnsureClassChannelParams{ID: ch, OrgID: b.Org.ID, ClassID: c.ID}); err != nil {
+					return nil, err
+				}
+				m := db.NewID()
+				if _, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: m, OrgID: b.Org.ID, ClassID: c.ID, ChannelID: ch,
+					SenderID: &b.Professor.ID, ClientID: "seed", Body: "Bonjour"}); err != nil {
+					return nil, err
+				}
+				r := db.NewID()
+				if _, err := q.InsertChatMessage(ctx, dbq.InsertChatMessageParams{ID: r, OrgID: b.Org.ID, ClassID: c.ID, ChannelID: ch,
+					SenderID: &b.Professor.ID, ClientID: "seed-reply", Body: "Reponse", ReplyToID: &m}); err != nil {
+					return nil, err
+				}
+				err = q.AddChatAnswer(ctx, dbq.AddChatAnswerParams{QuestionID: m, MessageID: r, OrgID: b.Org.ID, ClassID: c.ID, ChannelID: ch, MarkedBy: &b.Professor.ID})
+				return m, err
+			},
+			Read: func(ctx context.Context, tx pgx.Tx, h any) (bool, error) {
+				var n int
+				err := tx.QueryRow(ctx, "SELECT count(*) FROM chat_answers WHERE question_id = $1", h.(uuid.UUID)).Scan(&n)
+				return n == 1, err
+			},
+			Insert: func(ctx context.Context, tx pgx.Tx, b testdb.Tenant) error {
+				// Into the victim's org (refused by WITH CHECK before the foreign keys).
+				_, err := tx.Exec(ctx, `INSERT INTO chat_answers (question_id, message_id, org_id, class_id, channel_id, marked_by) VALUES ($1, $2, $3, $4, $5, $6)`,
+					db.NewID(), db.NewID(), b.Org.ID, db.NewID(), db.NewID(), b.Professor.ID)
+				return err
+			},
+			Update: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "UPDATE chat_answers SET marked_at = now() WHERE question_id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+			Delete: func(ctx context.Context, tx pgx.Tx, h any) (int64, error) {
+				tag, err := tx.Exec(ctx, "DELETE FROM chat_answers WHERE question_id = $1", h.(uuid.UUID))
+				return tag.RowsAffected(), err
+			},
+		},
+		{
 			// Chat read marks (M8-T05a): org RLS; the reader filter is in
 			// internal/chat's queries.
 			Name: "chat_reads",

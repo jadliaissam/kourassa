@@ -317,6 +317,17 @@ WHERE m.org_id = @org_id AND m.sender_id = @account_id
 ORDER BY m.created_at, m.id
 LIMIT @lim;
 
+-- UX3-T01s. The emoji the student reacted with: the class's title, the
+-- channel's kind, the emoji and when; never the message nor its author.
+-- name: ExportChatReactions :many
+SELECT c.title AS class_title, ch.kind AS channel_kind, r.emoji, r.created_at
+FROM chat_reactions r
+JOIN chat_channels ch ON ch.id = r.channel_id AND ch.class_id = r.class_id AND ch.org_id = r.org_id
+JOIN classes c ON c.id = r.class_id AND c.org_id = r.org_id
+WHERE r.org_id = @org_id AND r.account_id = @account_id
+ORDER BY r.created_at, r.message_id, r.emoji
+LIMIT @lim;
+
 -- M10 (M10-T08a). The course items the student marked done in her classes
 -- (which open a section released after an item, M10-T06): the class's and
 -- the item's current titles, when. Course items are the professor's, so a

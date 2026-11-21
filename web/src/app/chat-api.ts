@@ -51,6 +51,30 @@ export interface ChatMessage {
   created_at: string
   /** by: 'author', 'account' (the sender's account was deleted), 'professor' (T04), '' (the deleting account is gone). */
   deleted: { at: string; by: 'author' | 'account' | 'professor' | '' } | null
+  /** Reactions (UX3-T01s): per emoji, its count and whether the caller is among them. Absent from older fixtures. */
+  reactions?: ChatReaction[]
+  /** The quoted parent of a reply (UX3-T01s). */
+  reply_to?: ChatReplyTo | null
+  /** Pinned in the class channel by the owner (UX3-T01s). */
+  pinned?: boolean
+  /** Set when the owner marked this message as the answer to question_id (UX3-T01s). */
+  answer?: { question_id: string; at: string } | null
+  /** On a question: the reply marked as its answer (UX3-T01s). */
+  answer_id?: string | null
+}
+
+export interface ChatReaction {
+  emoji: string
+  count: number
+  mine: boolean
+}
+
+/** author is null for a deleted account; a deleted parent has no excerpt. */
+export interface ChatReplyTo {
+  id: string
+  author: string | null
+  excerpt: string
+  deleted: boolean
 }
 
 export interface ChatChannel {
@@ -84,6 +108,8 @@ export interface ClassChat {
   upload?: ChatUpload | null
   /** The caller is muted in the class channel (M8-T04a; always false for the owner). */
   muted?: boolean
+  /** The emoji a message may be reacted to with, in display order (UX3-T01s). */
+  reaction_emojis?: string[]
 }
 
 /** A pending message's attachment: the local file (previewed from it: the uploader cannot read an unsent file). */

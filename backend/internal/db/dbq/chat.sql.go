@@ -12,6 +12,90 @@ import (
 	"github.com/google/uuid"
 )
 
+const addChatAnswer = `-- name: AddChatAnswer :exec
+INSERT INTO chat_answers (question_id, message_id, org_id, class_id, channel_id, marked_by)
+VALUES ($1, $2, $3, $4, $5, $6)
+`
+
+type AddChatAnswerParams struct {
+	QuestionID uuid.UUID
+	MessageID  uuid.UUID
+	OrgID      uuid.UUID
+	ClassID    uuid.UUID
+	ChannelID  uuid.UUID
+	MarkedBy   *uuid.UUID
+}
+
+func (q *Queries) AddChatAnswer(ctx context.Context, arg AddChatAnswerParams) error {
+	_, err := q.db.Exec(ctx, addChatAnswer,
+		arg.QuestionID,
+		arg.MessageID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.ChannelID,
+		arg.MarkedBy,
+	)
+	return err
+}
+
+const addChatPin = `-- name: AddChatPin :execrows
+INSERT INTO chat_pins (message_id, org_id, class_id, channel_id, pinned_by)
+VALUES ($1, $2, $3, $4, $5)
+ON CONFLICT (message_id) DO NOTHING
+`
+
+type AddChatPinParams struct {
+	MessageID uuid.UUID
+	OrgID     uuid.UUID
+	ClassID   uuid.UUID
+	ChannelID uuid.UUID
+	PinnedBy  *uuid.UUID
+}
+
+func (q *Queries) AddChatPin(ctx context.Context, arg AddChatPinParams) (int64, error) {
+	result, err := q.db.Exec(ctx, addChatPin,
+		arg.MessageID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.ChannelID,
+		arg.PinnedBy,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const addChatReaction = `-- name: AddChatReaction :execrows
+INSERT INTO chat_reactions (message_id, account_id, emoji, org_id, class_id, channel_id)
+SELECT m.id, $1, $2, m.org_id, m.class_id, m.channel_id
+FROM chat_messages m WHERE m.id = $3 AND m.org_id = $4 AND m.deleted_at IS NULL
+ON CONFLICT (message_id, account_id, emoji) DO NOTHING
+`
+
+type AddChatReactionParams struct {
+	AccountID uuid.UUID
+	Emoji     string
+	MessageID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+// A reaction of the caller on a live message (no row: the message is
+// deleted or unknown; already there: nothing). The channel, the class and
+// the org are the message's.
+func (q *Queries) AddChatReaction(ctx context.Context, arg AddChatReactionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, addChatReaction,
+		arg.AccountID,
+		arg.Emoji,
+		arg.MessageID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const advanceChatRead = `-- name: AdvanceChatRead :one
 INSERT INTO chat_reads (channel_id, account_id, org_id, class_id, last_read_id, updated_at)
 VALUES ($1, $2, $3, $4, $5, now())
@@ -43,6 +127,23 @@ func (q *Queries) AdvanceChatRead(ctx context.Context, arg AdvanceChatReadParams
 	var last_read_id uuid.UUID
 	err := row.Scan(&last_read_id)
 	return last_read_id, err
+}
+
+const chatAnswerOf = `-- name: ChatAnswerOf :one
+SELECT message_id FROM chat_answers WHERE question_id = $1 AND org_id = $2
+`
+
+type ChatAnswerOfParams struct {
+	QuestionID uuid.UUID
+	OrgID      uuid.UUID
+}
+
+// The answer marked on a question (no row: none).
+func (q *Queries) ChatAnswerOf(ctx context.Context, arg ChatAnswerOfParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, chatAnswerOf, arg.QuestionID, arg.OrgID)
+	var message_id uuid.UUID
+	err := row.Scan(&message_id)
+	return message_id, err
 }
 
 const chatChannel = `-- name: ChatChannel :one
@@ -429,10 +530,26 @@ func (q *Queries) ChatMessageInChannel(ctx context.Context, arg ChatMessageInCha
 
 const chatMessagesAfter = `-- name: ChatMessagesAfter :many
 SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
-       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
+       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size,
+       -- The reply's parent (UX3-T01s): its sender, a 141-character excerpt
+       -- (the handler cuts it), its attachment's name; deleted_at set: a
+       -- tombstone (no text is read).
+       m.reply_to_id, pm.deleted_at AS reply_deleted_at, pa.display_name AS reply_sender_name,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN left(btrim(regexp_replace(pm.body, '\s+', ' ', 'g')), 141) END, '')::text AS reply_excerpt,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN pf.name END, '')::text AS reply_file_name,
+       (pin.message_id IS NOT NULL)::boolean AS pinned,
+       -- This message is the answer to answer_of (marked at answer_at); it is
+       -- a question whose answer is answer_id.
+       ans.question_id AS answer_of, ans.marked_at AS answer_at, acc.message_id AS answer_id
 FROM chat_messages m
 LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
 LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
+LEFT JOIN chat_messages pm ON pm.id = m.reply_to_id AND pm.org_id = m.org_id AND pm.channel_id = m.channel_id
+LEFT JOIN accounts pa ON pa.id = pm.sender_id AND (pa.org_id IS NULL OR pa.org_id = pm.org_id)
+LEFT JOIN files pf ON pf.id = pm.file_id AND pf.org_id = pm.org_id
+LEFT JOIN chat_pins pin ON pin.message_id = m.id
+LEFT JOIN chat_answers ans ON ans.message_id = m.id
+LEFT JOIN chat_answers acc ON acc.question_id = m.id
 WHERE m.channel_id = $1 AND m.org_id = $2 AND m.id > $3::uuid
 ORDER BY m.id
 LIMIT $4
@@ -446,19 +563,28 @@ type ChatMessagesAfterParams struct {
 }
 
 type ChatMessagesAfterRow struct {
-	ID         uuid.UUID
-	ChannelID  uuid.UUID
-	SenderID   *uuid.UUID
-	SenderName *string
-	SenderKind *string
-	Body       string
-	CreatedAt  time.Time
-	DeletedAt  *time.Time
-	DeletedBy  *uuid.UUID
-	FileID     *uuid.UUID
-	FileName   *string
-	FileMime   *string
-	FileSize   *int64
+	ID              uuid.UUID
+	ChannelID       uuid.UUID
+	SenderID        *uuid.UUID
+	SenderName      *string
+	SenderKind      *string
+	Body            string
+	CreatedAt       time.Time
+	DeletedAt       *time.Time
+	DeletedBy       *uuid.UUID
+	FileID          *uuid.UUID
+	FileName        *string
+	FileMime        *string
+	FileSize        *int64
+	ReplyToID       *uuid.UUID
+	ReplyDeletedAt  *time.Time
+	ReplySenderName *string
+	ReplyExcerpt    string
+	ReplyFileName   string
+	Pinned          bool
+	AnswerOf        *uuid.UUID
+	AnswerAt        *time.Time
+	AnswerID        *uuid.UUID
 }
 
 // A channel's page after a message (oldest first).
@@ -491,6 +617,15 @@ func (q *Queries) ChatMessagesAfter(ctx context.Context, arg ChatMessagesAfterPa
 			&i.FileName,
 			&i.FileMime,
 			&i.FileSize,
+			&i.ReplyToID,
+			&i.ReplyDeletedAt,
+			&i.ReplySenderName,
+			&i.ReplyExcerpt,
+			&i.ReplyFileName,
+			&i.Pinned,
+			&i.AnswerOf,
+			&i.AnswerAt,
+			&i.AnswerID,
 		); err != nil {
 			return nil, err
 		}
@@ -504,10 +639,26 @@ func (q *Queries) ChatMessagesAfter(ctx context.Context, arg ChatMessagesAfterPa
 
 const chatMessagesBefore = `-- name: ChatMessagesBefore :many
 SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
-       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
+       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size,
+       -- The reply's parent (UX3-T01s): its sender, a 141-character excerpt
+       -- (the handler cuts it), its attachment's name; deleted_at set: a
+       -- tombstone (no text is read).
+       m.reply_to_id, pm.deleted_at AS reply_deleted_at, pa.display_name AS reply_sender_name,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN left(btrim(regexp_replace(pm.body, '\s+', ' ', 'g')), 141) END, '')::text AS reply_excerpt,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN pf.name END, '')::text AS reply_file_name,
+       (pin.message_id IS NOT NULL)::boolean AS pinned,
+       -- This message is the answer to answer_of (marked at answer_at); it is
+       -- a question whose answer is answer_id.
+       ans.question_id AS answer_of, ans.marked_at AS answer_at, acc.message_id AS answer_id
 FROM chat_messages m
 LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
 LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
+LEFT JOIN chat_messages pm ON pm.id = m.reply_to_id AND pm.org_id = m.org_id AND pm.channel_id = m.channel_id
+LEFT JOIN accounts pa ON pa.id = pm.sender_id AND (pa.org_id IS NULL OR pa.org_id = pm.org_id)
+LEFT JOIN files pf ON pf.id = pm.file_id AND pf.org_id = pm.org_id
+LEFT JOIN chat_pins pin ON pin.message_id = m.id
+LEFT JOIN chat_answers ans ON ans.message_id = m.id
+LEFT JOIN chat_answers acc ON acc.question_id = m.id
 WHERE m.channel_id = $1 AND m.org_id = $2
   AND m.id < coalesce($3::uuid, 'ffffffff-ffff-ffff-ffff-ffffffffffff'::uuid)
 ORDER BY m.id DESC
@@ -522,19 +673,28 @@ type ChatMessagesBeforeParams struct {
 }
 
 type ChatMessagesBeforeRow struct {
-	ID         uuid.UUID
-	ChannelID  uuid.UUID
-	SenderID   *uuid.UUID
-	SenderName *string
-	SenderKind *string
-	Body       string
-	CreatedAt  time.Time
-	DeletedAt  *time.Time
-	DeletedBy  *uuid.UUID
-	FileID     *uuid.UUID
-	FileName   *string
-	FileMime   *string
-	FileSize   *int64
+	ID              uuid.UUID
+	ChannelID       uuid.UUID
+	SenderID        *uuid.UUID
+	SenderName      *string
+	SenderKind      *string
+	Body            string
+	CreatedAt       time.Time
+	DeletedAt       *time.Time
+	DeletedBy       *uuid.UUID
+	FileID          *uuid.UUID
+	FileName        *string
+	FileMime        *string
+	FileSize        *int64
+	ReplyToID       *uuid.UUID
+	ReplyDeletedAt  *time.Time
+	ReplySenderName *string
+	ReplyExcerpt    string
+	ReplyFileName   string
+	Pinned          bool
+	AnswerOf        *uuid.UUID
+	AnswerAt        *time.Time
+	AnswerID        *uuid.UUID
 }
 
 // A channel's page before a message, newest first (the newest page when
@@ -568,6 +728,15 @@ func (q *Queries) ChatMessagesBefore(ctx context.Context, arg ChatMessagesBefore
 			&i.FileName,
 			&i.FileMime,
 			&i.FileSize,
+			&i.ReplyToID,
+			&i.ReplyDeletedAt,
+			&i.ReplySenderName,
+			&i.ReplyExcerpt,
+			&i.ReplyFileName,
+			&i.Pinned,
+			&i.AnswerOf,
+			&i.AnswerAt,
+			&i.AnswerID,
 		); err != nil {
 			return nil, err
 		}
@@ -607,6 +776,104 @@ func (q *Queries) ChatMuteTarget(ctx context.Context, arg ChatMuteTargetParams) 
 	var i ChatMuteTargetRow
 	err := row.Scan(&i.ID, &i.AccountID, &i.ChatMutedAt)
 	return i, err
+}
+
+const chatPinned = `-- name: ChatPinned :many
+SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
+       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size,
+       m.reply_to_id, pm.deleted_at AS reply_deleted_at, pa.display_name AS reply_sender_name,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN left(btrim(regexp_replace(pm.body, '\s+', ' ', 'g')), 141) END, '')::text AS reply_excerpt,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN pf.name END, '')::text AS reply_file_name,
+       (pin.message_id IS NOT NULL)::boolean AS pinned,
+       ans.question_id AS answer_of, ans.marked_at AS answer_at, acc.message_id AS answer_id
+FROM chat_pins pin
+JOIN chat_messages m ON m.id = pin.message_id AND m.org_id = pin.org_id
+LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
+LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
+LEFT JOIN chat_messages pm ON pm.id = m.reply_to_id AND pm.org_id = m.org_id AND pm.channel_id = m.channel_id
+LEFT JOIN accounts pa ON pa.id = pm.sender_id AND (pa.org_id IS NULL OR pa.org_id = pm.org_id)
+LEFT JOIN files pf ON pf.id = pm.file_id AND pf.org_id = pm.org_id
+LEFT JOIN chat_answers ans ON ans.message_id = m.id
+LEFT JOIN chat_answers acc ON acc.question_id = m.id
+WHERE pin.channel_id = $1 AND pin.org_id = $2
+ORDER BY pin.pinned_at DESC, pin.message_id DESC
+LIMIT $3
+`
+
+type ChatPinnedParams struct {
+	ChannelID uuid.UUID
+	OrgID     uuid.UUID
+	Lim       int32
+}
+
+type ChatPinnedRow struct {
+	ID              uuid.UUID
+	ChannelID       uuid.UUID
+	SenderID        *uuid.UUID
+	SenderName      *string
+	SenderKind      *string
+	Body            string
+	CreatedAt       time.Time
+	DeletedAt       *time.Time
+	DeletedBy       *uuid.UUID
+	FileID          *uuid.UUID
+	FileName        *string
+	FileMime        *string
+	FileSize        *int64
+	ReplyToID       *uuid.UUID
+	ReplyDeletedAt  *time.Time
+	ReplySenderName *string
+	ReplyExcerpt    string
+	ReplyFileName   string
+	Pinned          bool
+	AnswerOf        *uuid.UUID
+	AnswerAt        *time.Time
+	AnswerID        *uuid.UUID
+}
+
+// A channel's pinned messages as the channel shows them, newest pin first,
+// at most lim.
+func (q *Queries) ChatPinned(ctx context.Context, arg ChatPinnedParams) ([]ChatPinnedRow, error) {
+	rows, err := q.db.Query(ctx, chatPinned, arg.ChannelID, arg.OrgID, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ChatPinnedRow
+	for rows.Next() {
+		var i ChatPinnedRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ChannelID,
+			&i.SenderID,
+			&i.SenderName,
+			&i.SenderKind,
+			&i.Body,
+			&i.CreatedAt,
+			&i.DeletedAt,
+			&i.DeletedBy,
+			&i.FileID,
+			&i.FileName,
+			&i.FileMime,
+			&i.FileSize,
+			&i.ReplyToID,
+			&i.ReplyDeletedAt,
+			&i.ReplySenderName,
+			&i.ReplyExcerpt,
+			&i.ReplyFileName,
+			&i.Pinned,
+			&i.AnswerOf,
+			&i.AnswerAt,
+			&i.AnswerID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const chatPresenceMembers = `-- name: ChatPresenceMembers :many
@@ -649,6 +916,75 @@ func (q *Queries) ChatPresenceMembers(ctx context.Context, arg ChatPresenceMembe
 	return items, nil
 }
 
+const chatQuestionLive = `-- name: ChatQuestionLive :one
+SELECT (deleted_at IS NULL)::boolean FROM chat_messages WHERE id = $1 AND channel_id = $2 AND org_id = $3
+FOR SHARE
+`
+
+type ChatQuestionLiveParams struct {
+	ID        uuid.UUID
+	ChannelID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+// A question of the channel, locked (a tombstone waits for the answer's
+// commit, or this sees it); no row: unknown or of another channel.
+func (q *Queries) ChatQuestionLive(ctx context.Context, arg ChatQuestionLiveParams) (bool, error) {
+	row := q.db.QueryRow(ctx, chatQuestionLive, arg.ID, arg.ChannelID, arg.OrgID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
+const chatReactionsOf = `-- name: ChatReactionsOf :many
+SELECT message_id, emoji, count(*)::int AS n, bool_or(account_id = $1)::boolean AS mine
+FROM chat_reactions
+WHERE org_id = $2 AND message_id = ANY ($3::uuid[])
+GROUP BY message_id, emoji
+ORDER BY message_id, min(created_at), emoji
+`
+
+type ChatReactionsOfParams struct {
+	AccountID uuid.UUID
+	OrgID     uuid.UUID
+	Ids       []uuid.UUID
+}
+
+type ChatReactionsOfRow struct {
+	MessageID uuid.UUID
+	Emoji     string
+	N         int32
+	Mine      bool
+}
+
+// A page's reactions in one query (the ids are at most a page): the count
+// per message and emoji, whether the caller is among them, in the order of
+// the first reaction.
+func (q *Queries) ChatReactionsOf(ctx context.Context, arg ChatReactionsOfParams) ([]ChatReactionsOfRow, error) {
+	rows, err := q.db.Query(ctx, chatReactionsOf, arg.AccountID, arg.OrgID, arg.Ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ChatReactionsOfRow
+	for rows.Next() {
+		var i ChatReactionsOfRow
+		if err := rows.Scan(
+			&i.MessageID,
+			&i.Emoji,
+			&i.N,
+			&i.Mine,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const chatReadOf = `-- name: ChatReadOf :one
 SELECT last_read_id FROM chat_reads WHERE channel_id = $1 AND account_id = $2 AND org_id = $3
 `
@@ -664,6 +1000,44 @@ func (q *Queries) ChatReadOf(ctx context.Context, arg ChatReadOfParams) (uuid.UU
 	var last_read_id uuid.UUID
 	err := row.Scan(&last_read_id)
 	return last_read_id, err
+}
+
+const chatReplyTarget = `-- name: ChatReplyTarget :one
+
+SELECT m.id, pa.display_name AS sender_name,
+       left(btrim(regexp_replace(m.body, '\s+', ' ', 'g')), 141)::text AS excerpt, coalesce(f.name, '')::text AS file_name
+FROM chat_messages m
+LEFT JOIN accounts pa ON pa.id = m.sender_id AND (pa.org_id IS NULL OR pa.org_id = m.org_id)
+LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
+WHERE m.id = $1 AND m.channel_id = $2 AND m.org_id = $3 AND m.deleted_at IS NULL
+`
+
+type ChatReplyTargetParams struct {
+	ID        uuid.UUID
+	ChannelID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+type ChatReplyTargetRow struct {
+	ID         uuid.UUID
+	SenderName *string
+	Excerpt    string
+	FileName   string
+}
+
+// Reactions, replies, pins, accepted answers (UX3-T01s).
+// A reply's parent: a live message of the channel (no row otherwise), with
+// what the reply shows of it.
+func (q *Queries) ChatReplyTarget(ctx context.Context, arg ChatReplyTargetParams) (ChatReplyTargetRow, error) {
+	row := q.db.QueryRow(ctx, chatReplyTarget, arg.ID, arg.ChannelID, arg.OrgID)
+	var i ChatReplyTargetRow
+	err := row.Scan(
+		&i.ID,
+		&i.SenderName,
+		&i.Excerpt,
+		&i.FileName,
+	)
+	return i, err
 }
 
 const chatReport = `-- name: ChatReport :one
@@ -845,6 +1219,22 @@ func (q *Queries) ChatWriteTarget(ctx context.Context, arg ChatWriteTargetParams
 	return i, err
 }
 
+const countChatPins = `-- name: CountChatPins :one
+SELECT count(*)::int FROM chat_pins WHERE channel_id = $1 AND org_id = $2
+`
+
+type CountChatPinsParams struct {
+	ChannelID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+func (q *Queries) CountChatPins(ctx context.Context, arg CountChatPinsParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countChatPins, arg.ChannelID, arg.OrgID)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const dMChannelOf = `-- name: DMChannelOf :one
 SELECT id FROM chat_channels WHERE member_id = $1 AND org_id = $2 AND kind = 'dm'
 `
@@ -880,10 +1270,26 @@ func (q *Queries) EnsureClassChannel(ctx context.Context, arg EnsureClassChannel
 
 const getChatMessage = `-- name: GetChatMessage :one
 SELECT m.id, m.channel_id, m.sender_id, a.display_name AS sender_name, a.kind AS sender_kind, m.body, m.created_at, m.deleted_at, m.deleted_by,
-       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size
+       m.file_id, f.name AS file_name, f.mime AS file_mime, f.size AS file_size,
+       -- The reply's parent (UX3-T01s): its sender, a 141-character excerpt
+       -- (the handler cuts it), its attachment's name; deleted_at set: a
+       -- tombstone (no text is read).
+       m.reply_to_id, pm.deleted_at AS reply_deleted_at, pa.display_name AS reply_sender_name,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN left(btrim(regexp_replace(pm.body, '\s+', ' ', 'g')), 141) END, '')::text AS reply_excerpt,
+       coalesce(CASE WHEN pm.deleted_at IS NULL THEN pf.name END, '')::text AS reply_file_name,
+       (pin.message_id IS NOT NULL)::boolean AS pinned,
+       -- This message is the answer to answer_of (marked at answer_at); it is
+       -- a question whose answer is answer_id.
+       ans.question_id AS answer_of, ans.marked_at AS answer_at, acc.message_id AS answer_id
 FROM chat_messages m
 LEFT JOIN accounts a ON a.id = m.sender_id AND (a.org_id IS NULL OR a.org_id = m.org_id)
 LEFT JOIN files f ON f.id = m.file_id AND f.org_id = m.org_id
+LEFT JOIN chat_messages pm ON pm.id = m.reply_to_id AND pm.org_id = m.org_id AND pm.channel_id = m.channel_id
+LEFT JOIN accounts pa ON pa.id = pm.sender_id AND (pa.org_id IS NULL OR pa.org_id = pm.org_id)
+LEFT JOIN files pf ON pf.id = pm.file_id AND pf.org_id = pm.org_id
+LEFT JOIN chat_pins pin ON pin.message_id = m.id
+LEFT JOIN chat_answers ans ON ans.message_id = m.id
+LEFT JOIN chat_answers acc ON acc.question_id = m.id
 WHERE m.id = $1 AND m.org_id = $2
 `
 
@@ -893,19 +1299,28 @@ type GetChatMessageParams struct {
 }
 
 type GetChatMessageRow struct {
-	ID         uuid.UUID
-	ChannelID  uuid.UUID
-	SenderID   *uuid.UUID
-	SenderName *string
-	SenderKind *string
-	Body       string
-	CreatedAt  time.Time
-	DeletedAt  *time.Time
-	DeletedBy  *uuid.UUID
-	FileID     *uuid.UUID
-	FileName   *string
-	FileMime   *string
-	FileSize   *int64
+	ID              uuid.UUID
+	ChannelID       uuid.UUID
+	SenderID        *uuid.UUID
+	SenderName      *string
+	SenderKind      *string
+	Body            string
+	CreatedAt       time.Time
+	DeletedAt       *time.Time
+	DeletedBy       *uuid.UUID
+	FileID          *uuid.UUID
+	FileName        *string
+	FileMime        *string
+	FileSize        *int64
+	ReplyToID       *uuid.UUID
+	ReplyDeletedAt  *time.Time
+	ReplySenderName *string
+	ReplyExcerpt    string
+	ReplyFileName   string
+	Pinned          bool
+	AnswerOf        *uuid.UUID
+	AnswerAt        *time.Time
+	AnswerID        *uuid.UUID
 }
 
 // One message as the channel shows it (a null sender: a deleted account;
@@ -928,6 +1343,15 @@ func (q *Queries) GetChatMessage(ctx context.Context, arg GetChatMessageParams) 
 		&i.FileName,
 		&i.FileMime,
 		&i.FileSize,
+		&i.ReplyToID,
+		&i.ReplyDeletedAt,
+		&i.ReplySenderName,
+		&i.ReplyExcerpt,
+		&i.ReplyFileName,
+		&i.Pinned,
+		&i.AnswerOf,
+		&i.AnswerAt,
+		&i.AnswerID,
 	)
 	return i, err
 }
@@ -962,8 +1386,8 @@ func (q *Queries) HandleChatReport(ctx context.Context, arg HandleChatReportPara
 }
 
 const insertChatMessage = `-- name: InsertChatMessage :one
-INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body, file_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body, file_id, reply_to_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 ON CONFLICT (sender_id, client_id) DO NOTHING
 RETURNING created_at
 `
@@ -977,6 +1401,7 @@ type InsertChatMessageParams struct {
 	ClientID  string
 	Body      string
 	FileID    *uuid.UUID
+	ReplyToID *uuid.UUID
 }
 
 // A new message (after ChatWriteTarget's lock; see there); no row when
@@ -993,6 +1418,7 @@ func (q *Queries) InsertChatMessage(ctx context.Context, arg InsertChatMessagePa
 		arg.ClientID,
 		arg.Body,
 		arg.FileID,
+		arg.ReplyToID,
 	)
 	var created_at time.Time
 	err := row.Scan(&created_at)
@@ -1159,7 +1585,7 @@ func (q *Queries) ListChatReports(ctx context.Context, arg ListChatReportsParams
 }
 
 const lockChatMessage = `-- name: LockChatMessage :one
-SELECT x.id, x.channel_id, x.class_id, x.sender_id, x.deleted_at, m.id AS sender_member_id
+SELECT x.id, x.channel_id, x.class_id, x.sender_id, x.deleted_at, x.reply_to_id, m.id AS sender_member_id
 FROM chat_messages x
 LEFT JOIN class_members m ON m.class_id = x.class_id AND m.org_id = x.org_id AND m.account_id = x.sender_id
 WHERE x.id = $1 AND x.org_id = $2
@@ -1177,6 +1603,7 @@ type LockChatMessageRow struct {
 	ClassID        uuid.UUID
 	SenderID       *uuid.UUID
 	DeletedAt      *time.Time
+	ReplyToID      *uuid.UUID
 	SenderMemberID *uuid.UUID
 }
 
@@ -1194,9 +1621,82 @@ func (q *Queries) LockChatMessage(ctx context.Context, arg LockChatMessageParams
 		&i.ClassID,
 		&i.SenderID,
 		&i.DeletedAt,
+		&i.ReplyToID,
 		&i.SenderMemberID,
 	)
 	return i, err
+}
+
+const removeChatAnswer = `-- name: RemoveChatAnswer :one
+DELETE FROM chat_answers WHERE message_id = $1 AND org_id = $2 RETURNING question_id
+`
+
+type RemoveChatAnswerParams struct {
+	MessageID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+// The answer mark of a message that is one (its question; no row: none).
+func (q *Queries) RemoveChatAnswer(ctx context.Context, arg RemoveChatAnswerParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, removeChatAnswer, arg.MessageID, arg.OrgID)
+	var question_id uuid.UUID
+	err := row.Scan(&question_id)
+	return question_id, err
+}
+
+const removeChatAnswerOfQuestion = `-- name: RemoveChatAnswerOfQuestion :exec
+DELETE FROM chat_answers WHERE question_id = $1 AND org_id = $2
+`
+
+type RemoveChatAnswerOfQuestionParams struct {
+	QuestionID uuid.UUID
+	OrgID      uuid.UUID
+}
+
+func (q *Queries) RemoveChatAnswerOfQuestion(ctx context.Context, arg RemoveChatAnswerOfQuestionParams) error {
+	_, err := q.db.Exec(ctx, removeChatAnswerOfQuestion, arg.QuestionID, arg.OrgID)
+	return err
+}
+
+const removeChatPin = `-- name: RemoveChatPin :execrows
+DELETE FROM chat_pins WHERE message_id = $1 AND org_id = $2
+`
+
+type RemoveChatPinParams struct {
+	MessageID uuid.UUID
+	OrgID     uuid.UUID
+}
+
+func (q *Queries) RemoveChatPin(ctx context.Context, arg RemoveChatPinParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removeChatPin, arg.MessageID, arg.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const removeChatReaction = `-- name: RemoveChatReaction :execrows
+DELETE FROM chat_reactions WHERE message_id = $1 AND account_id = $2 AND emoji = $3 AND org_id = $4
+`
+
+type RemoveChatReactionParams struct {
+	MessageID uuid.UUID
+	AccountID uuid.UUID
+	Emoji     string
+	OrgID     uuid.UUID
+}
+
+func (q *Queries) RemoveChatReaction(ctx context.Context, arg RemoveChatReactionParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removeChatReaction,
+		arg.MessageID,
+		arg.AccountID,
+		arg.Emoji,
+		arg.OrgID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const setChatChannelLast = `-- name: SetChatChannelLast :exec

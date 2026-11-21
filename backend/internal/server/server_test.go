@@ -415,7 +415,10 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"PUT /app/classes/{id}/members/{memberId}/chat-mute": authz.Professor, "POST /app/chat/messages/{id}/report": authz.Student,
 		"GET /app/classes/{id}/chat/reports": authz.Professor, "PUT /app/classes/{id}/chat/reports/{reportId}/handled": authz.Professor,
 		"PUT /app/chat/channels/{id}/read": authz.Academic, "GET /app/chat/unread": authz.Academic,
-		"GET /app/classes/{id}/chat/presence": authz.Academic,
+		"GET /app/classes/{id}/chat/presence":  authz.Academic,
+		"PUT /app/chat/messages/{id}/reaction": authz.Academic, "GET /app/chat/channels/{id}/pins": authz.Academic,
+		"PUT /app/chat/messages/{id}/pin": authz.Professor, "DELETE /app/chat/messages/{id}/pin": authz.Professor,
+		"PUT /app/chat/messages/{id}/answer": authz.Professor, "DELETE /app/chat/messages/{id}/answer": authz.Professor,
 	}
 	got := map[string]authz.Access{}
 	for _, r := range reg.Routes() {

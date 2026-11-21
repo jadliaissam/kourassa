@@ -59,6 +59,13 @@ const (
 	// moves (M8-T05a): {channel, last_read_id}; her other tabs clear the
 	// channel's badge.
 	EventRead = "chat.read"
+	// The reactions, pins and answers (UX3-T01s, extras.go); payloads in
+	// docs/specs/chat.md. Stored, on the channel's topics like chat.message.
+	EventReaction = "chat.message_reaction" // {channel, id, emoji, count}: never who
+	// EventReactionMine is told on the reactor's own user: topic: {channel, id, emoji, active}.
+	EventReactionMine = "chat.reaction_mine"
+	EventPinned       = "chat.message_pinned"   // {channel, id, pinned}
+	EventAnswered     = "chat.message_answered" // {channel, id, question_id, answered}
 	// EventTyping is published (never stored) to the channel's audience
 	// (M8-T05a): {channel, account_id, name}.
 	EventTyping = "chat.typing"
@@ -77,6 +84,8 @@ type Service struct {
 	pool  *pgxpool.Pool
 	now   func() time.Time
 	sends *auth.Limiter
+	// reacts limits reactions (UX3-T01s): twice the send rate, per account.
+	reacts *auth.Limiter
 	// files checks an attachment in the bucket (M8-T03a); nil: a send
 	// with a file is 503 files_not_configured.
 	files *files.Service
@@ -91,7 +100,7 @@ func New(pool *pgxpool.Pool, cfg Config) *Service {
 		cfg.SendRate = DefaultSendRate
 	}
 	// In process: the API runs as one instance (docs/specs/chat.md).
-	return &Service{pool: pool, now: time.Now, sends: auth.NewLimiter(cfg.SendRate, SendWindow)}
+	return &Service{pool: pool, now: time.Now, sends: auth.NewLimiter(cfg.SendRate, SendWindow), reacts: auth.NewLimiter(2*cfg.SendRate, SendWindow)}
 }
 
 // WithFiles lets messages carry attachments (M8-T03a): fs checks a sent
@@ -119,6 +128,13 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PUT /app/chat/channels/{id}/read", authz.Academic, s.run(authz.Update, s.markRead))
 	reg.Handle("GET /app/chat/unread", authz.Academic, s.run(authz.Read, s.unread))
 	reg.Handle("GET /app/classes/{id}/chat/presence", authz.Academic, s.run(authz.Read, s.presence))
+	// Reactions, pins, accepted answers (UX3-T01s, extras.go).
+	reg.Handle("PUT /app/chat/messages/{id}/reaction", authz.Academic, s.run(authz.Create, s.react))
+	reg.Handle("GET /app/chat/channels/{id}/pins", authz.Academic, s.run(authz.Read, s.pins))
+	reg.Handle("PUT /app/chat/messages/{id}/pin", authz.Professor, s.run(authz.Update, s.pin))
+	reg.Handle("DELETE /app/chat/messages/{id}/pin", authz.Professor, s.run(authz.Update, s.unpin))
+	reg.Handle("PUT /app/chat/messages/{id}/answer", authz.Professor, s.run(authz.Update, s.markAnswer))
+	reg.Handle("DELETE /app/chat/messages/{id}/answer", authz.Professor, s.run(authz.Update, s.unmarkAnswer))
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error
@@ -218,6 +234,9 @@ type Chat struct {
 	// composer checks a file before sending it. null without the files
 	// service.
 	Upload *Upload `json:"upload"`
+	// ReactionEmojis is the set a message may be reacted to with
+	// (UX3-T01s), in display order.
+	ReactionEmojis []string `json:"reaction_emojis"`
 }
 
 // Upload is a chat attachment's limits: at most MaxBytes, one of Types
@@ -255,7 +274,7 @@ func (s *Service) chatAnswer(ctx context.Context, q *dbq.Queries, a auth.Actor, 
 
 func chatOf(a auth.Actor, x dbq.ChatClassRow) Chat {
 	out := Chat{ClassEnabled: x.ChatClassEnabled, DMEnabled: x.ChatDmEnabled, ReadOnly: readOnly(x.ClassArchivedAt, x.OrgArchivedAt, x.OwnerStatus),
-		Muted: x.Muted && !x.IsOwner, Channels: []Channel{}}
+		Muted: x.Muted && !x.IsOwner, Channels: []Channel{}, ReactionEmojis: ReactionEmojis}
 	// The owner sees the class channel on or off (its history stays); a
 	// student only when it is on.
 	if x.ChannelID != nil && (x.IsOwner || x.ChatClassEnabled) {
@@ -421,10 +440,22 @@ type Message struct {
 	File      *File     `json:"file"`
 	CreatedAt time.Time `json:"created_at"`
 	Deleted   *Deleted  `json:"deleted"`
+	// Reactions (UX3-T01s): per emoji, its count and whether the caller is
+	// among them; never null, empty when none, none on a deleted message.
+	Reactions []Reaction `json:"reactions"`
+	// ReplyTo is the message this one answers, or null.
+	ReplyTo *ReplyTo `json:"reply_to"`
+	// Pinned: the owner pinned it in the class channel.
+	Pinned bool `json:"pinned"`
+	// Answer is set when the owner marked this message as the answer to
+	// the question it replies to.
+	Answer *Answer `json:"answer"`
+	// AnswerID is the reply marked as the answer to this message, or null.
+	AnswerID *uuid.UUID `json:"answer_id"`
 }
 
 func message(a auth.Actor, x dbq.GetChatMessageRow) Message {
-	m := Message{ID: x.ID, ChannelID: x.ChannelID, Body: x.Body, CreatedAt: x.CreatedAt}
+	m := Message{ID: x.ID, ChannelID: x.ChannelID, Body: x.Body, CreatedAt: x.CreatedAt, Reactions: []Reaction{}}
 	if x.SenderID != nil && x.SenderName != nil && x.SenderKind != nil {
 		m.Sender = &Sender{*x.SenderID, *x.SenderName, *x.SenderKind}
 		m.Mine = *x.SenderID == a.AccountID
@@ -446,7 +477,14 @@ func message(a auth.Actor, x dbq.GetChatMessageRow) Message {
 			d.By = "professor"
 		}
 		m.Deleted = d
+		return m
 	}
+	m.Pinned = x.Pinned
+	m.ReplyTo = replyOf(x)
+	if x.AnswerOf != nil && x.AnswerAt != nil {
+		m.Answer = &Answer{QuestionID: *x.AnswerOf, At: *x.AnswerAt}
+	}
+	m.AnswerID = x.AnswerID
 	return m
 }
 
@@ -520,6 +558,9 @@ func (s *Service) messages(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	out := make([]Message, 0, len(rows))
 	for _, x := range rows {
 		out = append(out, message(a, x))
+	}
+	if err := attachReactions(ctx, q, a, out); err != nil {
+		return err
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]any{"messages": out, "more": more})
 }
