@@ -86,6 +86,8 @@ type Service struct {
 	sends *auth.Limiter
 	// reacts limits reactions (UX3-T01s): twice the send rate, per account.
 	reacts *auth.Limiter
+	// bulks limits the students list's bulk messages (UX4-T01s), per account.
+	bulks *auth.Limiter
 	// files checks an attachment in the bucket (M8-T03a); nil: a send
 	// with a file is 503 files_not_configured.
 	files *files.Service
@@ -100,7 +102,8 @@ func New(pool *pgxpool.Pool, cfg Config) *Service {
 		cfg.SendRate = DefaultSendRate
 	}
 	// In process: the API runs as one instance (docs/specs/chat.md).
-	return &Service{pool: pool, now: time.Now, sends: auth.NewLimiter(cfg.SendRate, SendWindow), reacts: auth.NewLimiter(2*cfg.SendRate, SendWindow)}
+	return &Service{pool: pool, now: time.Now, sends: auth.NewLimiter(cfg.SendRate, SendWindow), reacts: auth.NewLimiter(2*cfg.SendRate, SendWindow),
+		bulks: auth.NewLimiter(BulkMessageRate, BulkMessageWindow)}
 }
 
 // SetClock replaces the clock (tests): the end of a mute and the decisions'

@@ -56,3 +56,13 @@ SELECT coalesce(min(seq), 0)::bigint FROM events WHERE topic = @topic;
 -- name: PruneEvents :execrows
 -- scope-exempt: TTL sweep over a platform table
 DELETE FROM events WHERE created_at < @before;
+
+-- Takes the topic_seq rows of topics (made at 0 when absent) in topic order
+-- and holds them until the commit (realtime.LockTopics): a transaction that
+-- emits to many topics one at a time takes them first, in order, so it cannot
+-- deadlock with another that does the same or uses EmitEach.
+-- name: LockTopicSeqs :exec
+-- scope-exempt: platform table; the topics are chosen by the emitting service
+INSERT INTO topic_seq (topic, last_seq)
+SELECT t.topic, 0 FROM unnest(@topics::text[]) AS t (topic) ORDER BY t.topic
+ON CONFLICT (topic) DO UPDATE SET last_seq = topic_seq.last_seq;
