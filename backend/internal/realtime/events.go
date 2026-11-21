@@ -117,6 +117,27 @@ func EmitEach(ctx context.Context, q *dbq.Queries, topics []string, typ string, 
 	return q.AddEventTopics(ctx, sorted)
 }
 
+// LockTopics takes the topic_seq rows of topics in sorted order and holds them
+// until the commit. A transaction that must emit to many topics with
+// payloads that differ (one Emit per recipient) calls it first, so every row
+// it will emit to is already locked in the order EmitEach uses: it can
+// neither deadlock with another transaction on overlapping topics nor be the
+// cause of one. Same topic rules as Emit.
+func LockTopics(ctx context.Context, q *dbq.Queries, topics []string) error {
+	sorted := slices.Clone(topics)
+	slices.Sort(sorted)
+	sorted = slices.Compact(sorted)
+	if len(sorted) == 0 {
+		return nil
+	}
+	for _, t := range sorted {
+		if !IsStored(t) || strings.Contains(t, ",") {
+			return fmt.Errorf("realtime: %q is not a stored-event topic", t)
+		}
+	}
+	return q.LockTopicSeqs(ctx, sorted)
+}
+
 // PruneEvents deletes events older than the replay window (sweeper task
 // events.prune). Platform table: an empty scope suffices.
 func (h *Hub) PruneEvents(ctx context.Context) error {

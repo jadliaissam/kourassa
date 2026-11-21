@@ -211,9 +211,26 @@ func (s *Service) putRules(w http.ResponseWriter, r *http.Request, a auth.Actor,
 }
 
 // LoadFacts reads the rows the rules read for the class at now, in a fixed
-// number of queries (the gradebook's, then six), in the caller's scope (the
+// number of queries (the gradebook's, then seven), in the caller's scope (the
 // class's owner).
 func LoadFacts(ctx context.Context, q *dbq.Queries, c dbq.Class, now time.Time) (Facts, error) {
+	book, err := grading.LoadBook(ctx, q, c, now)
+	if err != nil {
+		return Facts{}, err
+	}
+	return LoadFactsWithBook(ctx, q, c, now, book)
+}
+
+// LoadSettings reads the class's risk settings: the defaults (on, the
+// default rules) without a row.
+func LoadSettings(ctx context.Context, q *dbq.Queries, c dbq.Class) (Settings, error) {
+	return load(ctx, q, c)
+}
+
+// LoadFactsWithBook is LoadFacts for a caller that has loaded the gradebook
+// already (the students list reads its averages from the same book): the
+// seven queries without a second set of the gradebook's.
+func LoadFactsWithBook(ctx context.Context, q *dbq.Queries, c dbq.Class, now time.Time, book grading.Book) (Facts, error) {
 	cid, oid := c.ID, c.OrgID
 	members, err := q.RiskMembers(ctx, dbq.RiskMembersParams{ClassID: cid, OrgID: oid})
 	if err != nil {
@@ -240,10 +257,6 @@ func LoadFacts(ctx context.Context, q *dbq.Queries, c dbq.Class, now time.Time) 
 		return Facts{}, err
 	}
 	snoozes, err := q.ClassRiskSnoozes(ctx, dbq.ClassRiskSnoozesParams{ClassID: cid, OrgID: oid, Now: now})
-	if err != nil {
-		return Facts{}, err
-	}
-	book, err := grading.LoadBook(ctx, q, c, now)
 	if err != nil {
 		return Facts{}, err
 	}

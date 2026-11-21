@@ -122,3 +122,109 @@ export async function decideJoins(qc: QueryClient, classId: string, memberIds: s
   await refresh(qc, classId)
   return decided
 }
+
+// The students list (UX4-T01s, backend: internal/students). Types and request
+// helpers only; the screen is UX4-T02.
+export interface StudentRow {
+  id: string
+  display_name: string
+  email: string
+  status: 'active'
+  joined_at: string
+  groups: { id: string; kind: GroupKind; name: string }[]
+  muted: boolean
+  muted_at: string | null
+  muted_until: string | null
+  /** Matched with the official list; null when the class has none. */
+  matched: boolean | null
+  attendance: { rate: number | null; attended: number; counted: number }
+  /** The provisional average on 20 (the gradebook's rounded final), null without a grade. */
+  average: number | null
+  participation: { plus: number; minus: number; net: number }
+  /** At-risk rule kinds flagging the student now. */
+  flags: string[]
+  account_active: boolean
+}
+
+export interface StudentList {
+  students: StudentRow[]
+  next: string
+  total: number
+  /** 1-based position of the page's first student, 0 when empty. */
+  from: number
+  counts: {
+    all: number
+    pending: number
+    no_group: { cours: number; td: number; tp: number }
+    low_attendance: number
+    low_average: number
+    muted: number
+    unmatched: number
+    flagged: number
+  }
+  groups: ClassGroup[]
+  has_roster: boolean
+  risk_enabled: boolean
+  capped: boolean
+  low_attendance_threshold: number
+  low_average_threshold: number
+  server_time: string
+}
+
+export type StudentSort = 'name' | 'attendance' | 'average' | 'participation' | 'joined'
+
+export interface StudentListParams {
+  sort?: StudentSort
+  dir?: 'asc' | 'desc'
+  limit?: number
+  cursor?: string
+  group?: string
+  no_group?: GroupKind
+  low_attendance?: boolean
+  low_average?: boolean
+  muted?: boolean
+  unmatched?: boolean
+  flagged?: boolean
+  q?: string
+}
+
+export const studentsKey = (classId: string, params: StudentListParams = {}) => ['classes', 'students', classId, params] as const
+
+export const studentsQuery = (classId: string, params: StudentListParams = {}) =>
+  queryOptions({
+    queryKey: studentsKey(classId, params),
+    queryFn: ({ signal }) => {
+      const q = new URLSearchParams()
+      for (const [k, v] of Object.entries(params)) {
+        if (v === undefined || v === false || v === '') continue
+        q.set(k, v === true ? '1' : String(v))
+      }
+      const qs = q.toString()
+      return api.get<StudentList>(`${base(classId)}/students${qs ? `?${qs}` : ''}`, { signal })
+    },
+  })
+
+/** At most 200 ids per request (100 for a message); each action is all or nothing. */
+export const BULK_MAX = 200
+export const BULK_MESSAGE_MAX = 100
+
+export interface BulkMessageResult {
+  sent: number
+  already: number
+  skipped: { member_id: string; reason: 'not_active' | 'account_disabled' | 'unavailable' }[]
+}
+
+const bulk = <T>(classId: string, action: string, body: object) => api.post<T>(`${base(classId)}/students/bulk/${action}`, body)
+
+export const bulkGroup = (classId: string, memberIds: string[], groupId: string) =>
+  bulk<{ moved: number }>(classId, 'group', { member_ids: memberIds, group_id: groupId })
+/** clientId is the idempotency key: a retry or double click stores no mark twice (`already`). */
+export const bulkPoints = (classId: string, memberIds: string[], value: 1 | -1, clientId: string, extra: { tag?: string; note?: string } = {}) =>
+  bulk<{ awarded: number; already: number }>(classId, 'points', { member_ids: memberIds, value, client_id: clientId, ...extra })
+export const bulkMute = (classId: string, memberIds: string[], muted: boolean, until?: string) =>
+  bulk<{ changed: number; unchanged: number }>(classId, 'mute', { member_ids: memberIds, muted, ...(until ? { until } : {}) })
+export const bulkRemove = (classId: string, memberIds: string[]) =>
+  bulk<{ removed: number; unchanged: number }>(classId, 'remove', { member_ids: memberIds })
+/** clientId is the idempotency key: resending the same request stores nothing twice. */
+export const bulkMessage = (classId: string, memberIds: string[], body: string, clientId: string) =>
+  bulk<BulkMessageResult>(classId, 'message', { member_ids: memberIds, body, client_id: clientId })
