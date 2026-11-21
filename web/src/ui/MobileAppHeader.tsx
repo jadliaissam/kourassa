@@ -28,6 +28,8 @@ interface MobileAppHeaderProps {
   actions?: ReactNode
   /** Sticks to the top while the page scrolls (every phone detail page). Default true. */
   sticky?: boolean
+  /** The title's heading level: 1 (default), or 2 when another h1 is on the page (a preview frame). */
+  headingLevel?: 1 | 2
 }
 
 /**
@@ -40,12 +42,13 @@ interface MobileAppHeaderProps {
  * The top padding grows with the device's safe area (notch); it sits under
  * the impersonation banner (--banner-h).
  */
-export function MobileAppHeader({ testId, title, context, back, actions, sticky = true }: MobileAppHeaderProps) {
+export function MobileAppHeader({ testId, title, context, back, actions, sticky = true, headingLevel = 1 }: MobileAppHeaderProps) {
   const contextLine = context && (
     <div data-testid={`${testId}-context`} className="truncate text-caption text-fg-muted">
       {context}
     </div>
   )
+  const Heading = headingLevel === 2 ? 'h2' : 'h1'
   const backClasses = iconButtonClasses({ size: 'lg' })
   const backIcon = <Icon testId={`${testId}-back-icon`} name="chevronLeft" size={22} mirror />
   return (
@@ -80,9 +83,9 @@ export function MobileAppHeader({ testId, title, context, back, actions, sticky 
         ))}
       <div data-testid={`${testId}-text`} className="min-w-0 flex-1">
         {back && contextLine}
-        <h1 data-testid={`${testId}-title`} className={cn('truncate font-display', back ? 'text-title-2' : 'text-title-root')}>
+        <Heading data-testid={`${testId}-title`} className={cn('truncate font-display', back ? 'text-title-2' : 'text-title-root')}>
           {title}
-        </h1>
+        </Heading>
         {!back && contextLine}
       </div>
       {actions && (

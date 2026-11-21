@@ -11,9 +11,9 @@ const THEME_LABELS = { group: 'Theme', light: 'Light', dark: 'Dark', system: 'Sy
 const SHELL_LABELS = { nav: 'Main', menu: 'Menu', close: 'Close', skip: 'Skip to content' }
 
 const PROFESSOR_NAV: NavItem[] = [
-  { id: 'classes', label: 'Classes', href: '/dev/shell', icon: 'classes' },
-  { id: 'grades', label: 'Grades', href: '/dev/shell#grades', icon: 'grades' },
-  { id: 'me', label: 'Account', href: '/dev/shell#me', icon: 'me' },
+  { id: 'classes', label: 'Classes', href: '/dev/app-shell', icon: 'classes' },
+  { id: 'grades', label: 'Grades', href: '/dev/app-shell#grades', icon: 'grades' },
+  { id: 'me', label: 'Account', href: '/dev/app-shell#me', icon: 'me' },
 ]
 
 const STUDENT_NAV: NavItem[] = [

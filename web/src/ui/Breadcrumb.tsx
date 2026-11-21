@@ -55,6 +55,11 @@ export function Breadcrumb({ testId, label, items, onNavigate, className }: Brea
                 <span data-testid={id} aria-current="page" className="min-w-0 text-fg">
                   {item.label}
                 </span>
+              ) : !item.href ? (
+                <span data-testid={id} className={cn('min-w-0 text-fg-muted', item.back && 'inline-flex items-center gap-1.5')}>
+                  {icon}
+                  {item.label}
+                </span>
               ) : (
                 <a
                   data-testid={id}

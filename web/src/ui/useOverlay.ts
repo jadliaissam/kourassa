@@ -12,7 +12,8 @@ import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type RefObject 
  * - Escape closes (not while `busy`, and not when an inner control, such as
  *   an open Menu or a search field, already used the key);
  * - the page behind does not scroll (a counted lock, for stacked overlays);
- * - on close, the focus returns to the element that had it before.
+ * - once the dialog is closed (not before: while it is still open the page
+ *   behind is inert), the focus returns to the element that had it before.
  */
 const TABBABLE = [
   'a[href]',
@@ -94,18 +95,40 @@ export function useOverlay(ref: RefObject<HTMLDialogElement | null>, { open, onC
   useEffect(() => {
     if (!open) return
     const el = ref.current
-    const back = opener.current
     const unlock = lockScroll()
     if (initialFocus?.current) initialFocus.current.focus()
     else if (el && !el.contains(document.activeElement)) (tabbables(el)[0] ?? el).focus()
-    return () => {
-      unlock()
-      // Back to the opener, unless the caller moved the focus somewhere on purpose.
-      const now = document.activeElement
-      const lost = !now || now === document.body || (el?.contains(now) ?? false)
-      if (lost && back?.isConnected) back.focus()
-    }
+    return unlock
   }, [open, ref, initialFocus])
+
+  // Back to the opener once the dialog is closed, unless the caller moved the
+  // focus somewhere on purpose. A passive effect after useDialog's (which
+  // calls el.close() when `open` turns false): the opener is no longer inert.
+  const wasOpen = useRef(false)
+  const restoreFocus = (el: HTMLDialogElement | null) => {
+    const back = opener.current
+    opener.current = null
+    const now = document.activeElement
+    const lost = !now || now === document.body || (el?.contains(now) ?? false)
+    if (lost && back?.isConnected) back.focus()
+  }
+  useEffect(() => {
+    if (open) {
+      wasOpen.current = true
+      return
+    }
+    if (!wasOpen.current) return
+    wasOpen.current = false
+    restoreFocus(ref.current)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open])
+  // Unmounted while open: the dialog goes with it.
+  useEffect(
+    () => () => {
+      if (wasOpen.current) restoreFocus(null)
+    },
+    [],
+  )
 
   return (e: KeyboardEvent<HTMLDialogElement>) => {
     const el = ref.current

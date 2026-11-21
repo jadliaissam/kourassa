@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { cn } from './cn'
 import { Icon, type IconName } from './Icon'
 import { isPlainClick } from './plain-click'
@@ -37,10 +38,20 @@ interface MobileBottomNavProps {
 /**
  * The phone navigation bars (UX0-T06). Equal columns, a 20px icon over an
  * 11px label; active `accent` 600 (`aria-current="page"`), others
- * `fg-muted` 500. The items are given by the shell (UX1-T01).
+ * `fg-muted` 500. The items are given by the shell (UX1-T01). The `app`
+ * variant sets `--bottom-bar-height` on the root while it shows.
  */
 export function MobileBottomNav({ testId, label, items, activeId, onNavigate, variant = 'app' }: MobileBottomNavProps) {
   const app = variant === 'app'
+  // Publishes its height like AppShell's tab bar, so a StickyActionBar sits above it.
+  useEffect(() => {
+    if (!app) return
+    const root = document.documentElement
+    root.style.setProperty('--bottom-bar-height', 'calc(0.375rem + 3rem + 1px + max(1.375rem, env(safe-area-inset-bottom)))')
+    return () => {
+      root.style.removeProperty('--bottom-bar-height')
+    }
+  }, [app])
   return (
     <nav
       data-testid={testId}

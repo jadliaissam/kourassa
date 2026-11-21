@@ -99,6 +99,19 @@ describe.each<Kind>(['dialog', 'sheet'])('%s modal behaviour', (kind) => {
     html.style.overflow = ''
   })
 
+  test('the focus returns to the opener only after the dialog is closed (the page is inert before)', () => {
+    render(<Harness kind={kind} />)
+    const dialog = openFromButton()
+    const opener = screen.getByTestId('opener')
+    let openWhenFocused: boolean | null = null
+    opener.addEventListener('focus', () => {
+      openWhenFocused = dialog.open
+    })
+    fireEvent.keyDown(screen.getByTestId('ov-first'), { key: 'Escape' })
+    expect(opener).toHaveFocus()
+    expect(openWhenFocused).toBe(false)
+  })
+
   test('an Escape an inner control used (a menu, a search field) does not close it', () => {
     render(<Harness kind={kind} />)
     const dialog = openFromButton()
@@ -323,9 +336,22 @@ test('sticky action bar: bottom, safe area, named group when labelled', () => {
     </StickyActionBar>,
   )
   const bar = screen.getByTestId('bar')
-  expect(bar).toHaveClass('sticky', 'bottom-0', 'border-t')
+  expect(bar).toHaveClass('sticky', 'border-t')
   expect(bar.className).toContain('safe-area-inset-bottom')
   expect(screen.getByRole('group', { name: 'Actions du devoir' })).toBe(bar)
+})
+
+test('the sticky action bar sits above the bottom nav (--bottom-bar-height), which publishes it while it shows', () => {
+  const items = [{ id: 'classes', label: 'Classes', href: '/classes', icon: 'classes' as const }]
+  const root = document.documentElement
+  render(<StickyActionBar testId="bar">x</StickyActionBar>)
+  expect(screen.getByTestId('bar')).toHaveClass('bottom-[var(--bottom-bar-height,0px)]')
+  const { rerender, unmount } = render(<MobileBottomNav testId="nav" label="Nav" items={items} activeId="classes" variant="sections" />)
+  expect(root.style.getPropertyValue('--bottom-bar-height')).toBe('')
+  rerender(<MobileBottomNav testId="nav" label="Nav" items={items} activeId="classes" />)
+  expect(root.style.getPropertyValue('--bottom-bar-height')).toContain('3rem')
+  unmount()
+  expect(root.style.getPropertyValue('--bottom-bar-height')).toBe('')
 })
 
 test('mobile bottom nav: active item, badge dot and count said in the name, SPA routing', () => {

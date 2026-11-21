@@ -139,19 +139,22 @@ function DesktopPage({ open, setOpen }: { open: string | null; setOpen: (v: stri
 function PhonePage({ open, setOpen, frame }: { open: string | null; setOpen: (v: string | null) => void; frame?: boolean }) {
   const [nav, setNav] = useState('classes')
   const close = () => setOpen(null)
+  // In the desktop preview the page already has its <main> and <h1>.
+  const Tag = frame ? 'div' : 'main'
   const body: ReactNode = (
     <>
       <MobileAppHeader
         testId="shell-phone-header"
         title="Devoir 1 — Plan de sauvegarde"
         context="Date passée · 06/11 23:59 · 20 pts"
+        headingLevel={frame ? 2 : 1}
         back={{ label: 'Retour', href: '#' }}
         actions={<IconButton testId="shell-phone-more" label="Plus" icon="more" size="lg" onClick={() => setOpen('sheet')} />}
       />
-      <main data-testid="shell-phone-main" className="flex flex-1 flex-col gap-3 px-4 py-4">
+      <Tag data-testid="shell-phone-main" className="flex flex-1 flex-col gap-3 px-4 py-4">
         <Stats p="shell-phone" />
         <Submissions p="shell-phone" />
-      </main>
+      </Tag>
       <StickyActionBar testId="shell-phone-actions">
         <Button testId="shell-phone-grade" size="lg">
           Noter les 11 rendus
