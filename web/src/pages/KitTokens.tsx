@@ -71,6 +71,7 @@ const COLOR_GROUPS: { id: string; title: string; names: string[] }[] = [
     ],
   },
   { id: 'category', title: 'Categories', names: ['category-cc', 'category-tp', 'category-exam'] },
+  { id: 'data', title: 'Data display', names: ['row-selected', 'chart-low'] },
   {
     id: 'projection',
     title: 'Projection and scrim',

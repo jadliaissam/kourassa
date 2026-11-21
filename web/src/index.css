@@ -193,6 +193,7 @@
   --color-zinc-975: oklch(0.145 0.006 286); /* dark: segmented track */
 
   /* Accent: indigo. */
+  --color-indigo-25: oklch(0.9765 0.012 291.29); /* hex F7F6FF, selected table rows */
   --color-indigo-50: oklch(0.9522 0.0241 288.49); /* hex EEEDFF */
   --color-indigo-100: oklch(0.9192 0.0352 289.22); /* hex E3E1FB */
   --color-indigo-150: oklch(0.8995 0.0422 288.48); /* hex DCDAF9 */
@@ -204,6 +205,7 @@
   --color-indigo-800: oklch(0.3984 0.1773 277.37); /* hex 3730A3 */
   --color-indigo-900: oklch(0.3588 0.1354 278.7); /* hex 312E81 */
   --color-indigo-925: oklch(0.3 0.09 280); /* dark: accent-subtle */
+  --color-indigo-940: oklch(0.26 0.05 282); /* dark: row-selected */
   --color-indigo-950: oklch(0.2235 0.071 281.35); /* hex 17153B */
   --color-indigo-975: oklch(0.1754 0.0463 282.47); /* hex 0E0D24 */
 
@@ -577,6 +579,12 @@
   --danger-border: var(--color-red-200);
   /* Absent cells (gradebook, attendance grid). */
   --danger-faint: var(--color-red-10);
+  /* Data display (UX0-T07): a selected table row (F7F6FF, Students and
+     the question bank) and the histogram's below-threshold bins (FCA5A5,
+     QuizResults; decorative like the progress fills: every bin's count is
+     written above it). */
+  --row-selected: var(--color-indigo-25);
+  --chart-low: var(--color-red-300);
   /* The warning banner (callouts with an amber border). */
   --warning-banner: var(--color-amber-25);
   --warning-banner-fg: var(--color-amber-900);
@@ -699,6 +707,8 @@
   --danger-subtle-alt: var(--color-red-950);
   --danger-border: var(--color-red-900);
   --danger-faint: var(--color-red-975);
+  --row-selected: var(--color-indigo-940);
+  --chart-low: var(--color-red-300);
   --warning-banner: var(--color-amber-975);
   --warning-banner-fg: var(--color-amber-300);
   --warning-banner-border: var(--color-amber-925);
@@ -800,6 +810,8 @@
   --color-danger-subtle-alt: var(--danger-subtle-alt);
   --color-danger-border: var(--danger-border);
   --color-danger-faint: var(--danger-faint);
+  --color-row-selected: var(--row-selected);
+  --color-chart-low: var(--chart-low);
   --color-warning-banner: var(--warning-banner);
   --color-warning-banner-fg: var(--warning-banner-fg);
   --color-warning-banner-border: var(--warning-banner-border);
