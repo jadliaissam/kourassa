@@ -141,4 +141,37 @@ if (mdInShell.length > 0 || mdChunks.length === 0) {
   console.log(`ok   Markdown editor is lazy (${mdChunks.join(', ')})`)
 }
 
+// The hand-rolled charts (src/ui/charts, UX0-T07) may sit in the app shell
+// while they stay within 5 KB gzip; above that they must be a lazy chunk.
+// They are measured alone (bundled by Vite in library mode, React and the
+// class helpers external), so the report shows their size even before a page
+// uses them; the `data-chart` attribute marks them in the built scripts.
+const LIMIT_CHARTS = 5 * KB
+const { build } = await import('vite')
+const chartsBuild = await build({
+  configFile: false,
+  logLevel: 'silent',
+  build: {
+    write: false,
+    minify: true,
+    lib: { entry: fileURLToPath(new URL('../src/ui/charts/index.ts', import.meta.url)), formats: ['es'], fileName: 'charts' },
+    rolldownOptions: { external: (id) => /^(react|react-dom|tailwind-merge|clsx)(\/|$)/.test(id) },
+  },
+})
+const chartsCode = (Array.isArray(chartsBuild) ? chartsBuild : [chartsBuild])
+  .flatMap((o) => o.output)
+  .filter((c) => c.type === 'chunk')
+  .map((c) => c.code)
+  .join('\n')
+const chartsSize = gzipSync(chartsCode, { level: 9 }).length
+const chartsInShell = [...initial].filter((f) => readFileSync(join(assets, f), 'utf8').includes('data-chart'))
+const chartsLazy = files.filter((f) => f.endsWith('.js') && !initial.has(f) && readFileSync(join(assets, f), 'utf8').includes('data-chart'))
+const where = chartsInShell.length > 0 ? `in the app shell (${chartsInShell.join(', ')})` : chartsLazy.length > 0 ? `lazy (${chartsLazy.join(', ')})` : 'not used by any page yet'
+if (chartsSize > LIMIT_CHARTS && chartsInShell.length > 0) {
+  console.log(`FAIL charts: ${kb(chartsSize)} gzip, over ${kb(LIMIT_CHARTS)}, must be a lazy chunk; ${where}`)
+  failed = true
+} else {
+  console.log(`ok   charts: ${kb(chartsSize)} gzip (lazy chunk required above ${kb(LIMIT_CHARTS)}); ${where}`)
+}
+
 if (failed) process.exit(1)

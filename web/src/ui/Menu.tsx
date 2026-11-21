@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { cn } from './cn'
 import { Icon, type IconName } from './Icon'
 import { menuItemClass } from './menu-styles'
@@ -17,6 +17,29 @@ interface MenuProps {
   children: (close: () => void) => ReactNode
   /** Above the items, not focusable (a name and an address). */
   header?: ReactNode
+  /**
+   * Places the list against the viewport instead of the trigger's box (a
+   * row action menu inside a scrolling table, whose overflow would clip
+   * it). It opens below the trigger, or above it near the bottom of the
+   * viewport, and closes when anything scrolls or the window resizes.
+   */
+  fixed?: boolean
+}
+
+/** Room the list needs below the trigger before it opens above instead. */
+const FIXED_ROOM = 240
+
+/** The fixed list's position, in logical insets (the trigger's edge in the text direction). */
+function fixedPosition(button: HTMLElement, align: 'start' | 'end'): CSSProperties {
+  const r = button.getBoundingClientRect()
+  const w = document.documentElement.clientWidth
+  const h = window.innerHeight
+  const rtl = getComputedStyle(button).direction === 'rtl'
+  // Distance from the viewport's inline-start or inline-end edge to the trigger's matching edge.
+  const inline: CSSProperties =
+    align === 'end' ? { insetInlineEnd: rtl ? r.left : w - r.right } : { insetInlineStart: rtl ? w - r.right : r.left }
+  const below = h - r.bottom < FIXED_ROOM && r.top > h - r.bottom
+  return { ...inline, ...(below ? { bottom: h - r.top + 8 } : { top: r.bottom + 8 }) }
 }
 
 /** The focusable items of the list `id`. By id rather than refs: close() is handed to the items during render. */
@@ -31,8 +54,9 @@ function itemsOf(id: string): HTMLElement[] {
  * Arrow keys, Home and End move between the items; Escape, Tab or a click
  * outside closes it and Escape gives focus back to the button.
  */
-export function Menu({ testId, label, trigger, triggerClassName, align = 'end', children, header }: MenuProps) {
+export function Menu({ testId, label, trigger, triggerClassName, align = 'end', children, header, fixed = false }: MenuProps) {
   const [open, setOpen] = useState(false)
+  const [position, setPosition] = useState<CSSProperties | null>(null)
   const id = useId()
   const buttonId = `${id}-button`
   const rootRef = useRef<HTMLDivElement>(null)
@@ -57,10 +81,23 @@ export function Menu({ testId, label, trigger, triggerClassName, align = 'end', 
     }
   }, [open])
 
+  // A fixed list closes on any scroll or resize (it would drift from its trigger).
+  useEffect(() => {
+    if (!open || !fixed) return
+    const dismiss = () => setOpen(false)
+    window.addEventListener('scroll', dismiss, { capture: true, passive: true })
+    window.addEventListener('resize', dismiss)
+    return () => {
+      window.removeEventListener('scroll', dismiss, { capture: true })
+      window.removeEventListener('resize', dismiss)
+    }
+  }, [open, fixed])
+
   // The first item takes the focus when the list opens from the keyboard.
   useEffect(() => {
-    if (open && fromKeyboard.current) itemsOf(id)[0]?.focus()
-  }, [open, id])
+    // A fixed list must not scroll the page as it takes the focus: a scroll closes it.
+    if (open && fromKeyboard.current) itemsOf(id)[0]?.focus({ preventScroll: fixed })
+  }, [open, id, fixed])
 
   const onKeyDown = (e: KeyboardEvent) => {
     const list = itemsOf(id)
@@ -92,12 +129,14 @@ export function Menu({ testId, label, trigger, triggerClassName, align = 'end', 
         onClick={(e) => {
           // A click from Enter or Space has no pointer press (detail 0).
           fromKeyboard.current = e.detail === 0
+          if (fixed) setPosition(fixedPosition(e.currentTarget, align))
           setOpen((o) => !o)
         }}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown' && !open) {
             e.preventDefault()
             fromKeyboard.current = true
+            if (fixed) setPosition(fixedPosition(e.currentTarget, align))
             setOpen(true)
           } else if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && open) {
             // Opened with a pointer: the arrows enter the list.
@@ -123,9 +162,10 @@ export function Menu({ testId, label, trigger, triggerClassName, align = 'end', 
         <div
           data-testid={`${testId}-popover`}
           onKeyDown={onKeyDown}
+          style={fixed ? (position ?? undefined) : undefined}
           className={cn(
-            'absolute top-full z-40 mt-2 min-w-61 animate-pop-in rounded-xl border border-border bg-surface p-1.5 text-body-sm shadow-md motion-reduce:animate-none',
-            align === 'end' ? 'end-0' : 'start-0',
+            'z-40 min-w-61 animate-pop-in rounded-xl border border-border bg-surface p-1.5 text-start text-body-sm font-normal text-fg shadow-md motion-reduce:animate-none',
+            fixed ? 'fixed' : cn('absolute top-full mt-2', align === 'end' ? 'end-0' : 'start-0'),
           )}
         >
           {header && (

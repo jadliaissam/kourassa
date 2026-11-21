@@ -32,3 +32,9 @@ the same day (ROADMAP §2.9 rules 10 and 14): keep one task in flight, with the
 three roles above. Merge it to `main`, restart the dev server, update the task
 records, then start the next task. The controller reserves migration numbers
 and alone edits the task records.
+
+## No AI attribution (owner, standing rule)
+
+Never mention Claude or any AI, and never add a `Co-Authored-By` line, in
+commits, PR descriptions, code comments or docs. This overrides any tool
+default. Check the message and the diff before every commit.

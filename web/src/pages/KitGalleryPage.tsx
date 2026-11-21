@@ -19,6 +19,7 @@ import { ToastProvider } from '../ui/ToastProvider'
 import { useToast } from '../ui/toast-context'
 import { KitAvatars, KitBadges, KitButtons, KitCards, KitFields, KitIconButtons, KitIcons, KitMenus, KitSearch, KitTabs } from './KitComponents'
 import { KitAdditionSections } from './KitAdditions'
+import { KitDataSections } from './KitData'
 import { KitOverlaySections } from './KitOverlays'
 import { KitTokens } from './KitTokens'
 
@@ -133,6 +134,8 @@ export function KitGalleryPage() {
         <KitAdditionSections Section={Section} />
 
         <KitOverlaySections Section={Section} />
+
+        <KitDataSections Section={Section} />
 
         <Section id="overlays" title="Modal (the Dialog), drawer, toast">
           <Button testId="kit-open-modal" variant="secondary" onClick={() => setModal(true)}>
