@@ -23,6 +23,12 @@ LEFT JOIN org_memberships om ON om.org_id = c.org_id AND om.professor_id = c.own
 LEFT JOIN class_members m ON m.class_id = c.id AND m.org_id = c.org_id AND m.account_id = @account_id
 WHERE c.id = @class_id AND c.org_id = @org_id;
 
+-- A join that made a pending or active membership is one use of the code
+-- (UX2-T01s). The class is locked by LockJoinClass in this transaction, so
+-- concurrent joins add up; updated_at is the class settings', not touched.
+-- name: BumpJoinCodeUses :exec
+UPDATE classes SET join_code_uses = join_code_uses + 1 WHERE id = @id AND org_id = @org_id;
+
 -- A student's classes (pending and active), newest first, with their groups;
 -- class_id narrows it to one (the student's class page, M1-T06).
 -- name: MyClasses :many

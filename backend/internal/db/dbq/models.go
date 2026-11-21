@@ -466,6 +466,8 @@ type Class struct {
 	AiOrgKeyEnabled         bool
 	AiLanguage              string
 	AiNoticeEnabled         bool
+	JoinCodeCreatedAt       time.Time
+	JoinCodeUses            int32
 }
 
 type ClassEngagement struct {

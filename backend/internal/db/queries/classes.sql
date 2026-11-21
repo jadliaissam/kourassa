@@ -47,8 +47,9 @@ UPDATE classes SET ai_language = @ai_language, ai_notice_enabled = @ai_notice_en
 WHERE id = @id AND org_id = @org_id AND owner_id = @owner_id
 RETURNING *;
 
+-- A new code starts its own count and date (UX2-T01s).
 -- name: SetClassJoinCode :one
-UPDATE classes SET join_code = @join_code, updated_at = now()
+UPDATE classes SET join_code = @join_code, join_code_created_at = now(), join_code_uses = 0, updated_at = now()
 WHERE id = @id AND org_id = @org_id AND owner_id = @owner_id
 RETURNING *;
 

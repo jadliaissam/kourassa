@@ -141,6 +141,14 @@ func (s *Service) join(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	if err != nil {
 		return err
 	}
+	// The code's use counter (UX2-T01s): a new member, or a rejected student
+	// asking again. A pending request let in by auto-approval was counted when
+	// it was made.
+	if c.MemberStatus != "pending" {
+		if err := q.BumpJoinCodeUses(ctx, dbq.BumpJoinCodeUsesParams{ID: c.ID, OrgID: c.OrgID}); err != nil {
+			return err
+		}
+	}
 	action := "class.join_requested"
 	if status == "active" {
 		action = "class.joined"
