@@ -11,6 +11,7 @@ import { useState } from 'react'
 import { FormError } from '../admin/period-ui'
 import { changesChannel, chatErrorText, chatNotice, myClassChatKey, openDm, type ClassChat } from '../app/chat-api'
 import { ProfessorPresence, UnreadBadge } from '../app/ChatLive'
+import { PinnedBanner } from '../app/ChatPinned'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { Button } from '../ui/Button'
@@ -21,6 +22,7 @@ export function ChatCard({ classId, data: chat }: { classId: string; data: UseQu
   const { t } = useI18n()
   const qc = useQueryClient()
   const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
+  const [focus, setFocus] = useState<{ id: string; seq: number } | null>(null)
   const channel = chat.data?.channels.find((c) => c.kind === 'class' && c.enabled)
   if (!chat.data || !channel) return null
   const notice = chatNotice(chat.data, channel, impersonating)
@@ -38,10 +40,15 @@ export function ChatCard({ classId, data: chat }: { classId: string; data: UseQu
         </h2>
         <ProfessorPresence testId="student-chat-presence" classId={classId} />
       </div>
+      {/* The owner's pins, read only (UX3-T05); a click brings the message into view. */}
+      <PinnedBanner testId="student-chat-pinned" channelId={channel.id} onJump={(id) => setFocus((f) => ({ id, seq: (f?.seq ?? 0) + 1 }))} />
       <div data-testid="student-chat-body" className="p-4">
         <ChatConversation
           key={channel.id}
           testId="student-chat-conversation"
+          focus={focus}
+          onFocusDone={() => setFocus(null)}
+          emojis={chat.data.reaction_emojis ?? []}
           channelId={channel.id}
           canSend={channel.can_send}
           upload={chat.data.upload ?? null}
@@ -133,6 +140,7 @@ export function DmCard({ classId, data: chat }: { classId: string; data: UseQuer
             upload={chat.data?.upload ?? null}
             notice={notice && t(notice)}
             label={t('chat.dm.studentTitle')}
+            emojis={chat.data?.reaction_emojis ?? []}
             onChannelChanged={() => void qc.invalidateQueries({ queryKey: myClassChatKey(classId) })}
           />
         </div>

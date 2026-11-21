@@ -180,6 +180,8 @@ test('the class channel live, a private conversation, a photo and a PDF; another
   await prof.locator('[data-testid^="class-dm-row-"][data-testid$="-open"]').first().click()
   await expect(bodies(prof, 'class-dm')).toHaveText(['Madame je serai absente mardi.'])
   await send(prof, 'class-dm', 'Bien noté.')
+  // The thread column shows one conversation (UX3-T05): back to the class channel.
+  await prof.getByTestId('class-chat-row-open').click()
   await expect(bodies(amina, 'student-dm')).toHaveText(['Madame je serai absente mardi.', 'Bien noté.'])
   const dmId = (await channels(amina)).find((c) => c.kind === 'dm')!.id
   await youssef.reload()

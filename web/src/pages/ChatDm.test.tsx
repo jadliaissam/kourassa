@@ -149,7 +149,7 @@ test('the list: names with initials, the time in the org zone, "Plus" for older 
   expect(within(row).getByTestId('class-dm-row-m3-name')).toHaveTextContent('Youssef Benali')
   expect(within(row).getByTestId('class-dm-row-m3-avatar')).toHaveTextContent('YB')
   // 09:05 UTC is 23:05 on the 15th in Honolulu (UTC−10).
-  expect(within(row).getByTestId('class-dm-row-m3-time')).toHaveTextContent('15 nov. 2026, 23:05')
+  expect(within(row).getByTestId('class-dm-row-m3-time')).toHaveAttribute('title', '15 nov. 2026, 23:05')
   expect(screen.queryByTestId('class-dm-row-m1')).not.toBeInTheDocument()
   fireEvent.click(screen.getByTestId('class-dm-more'))
   expect(await screen.findByTestId('class-dm-row-m1')).toBeInTheDocument()
@@ -158,13 +158,12 @@ test('the list: names with initials, the time in the org zone, "Plus" for older 
 
   fireEvent.click(screen.getByTestId('class-dm-row-m3-open'))
   expect(await screen.findByTestId('class-dm-conversation-m-a1-body')).toHaveTextContent('Bonjour madame')
-  expect(screen.getByTestId('class-dm-open-title')).toHaveTextContent('Conversation avec Youssef Benali')
+  expect(screen.getByTestId('class-dm-open-title')).toHaveTextContent('Youssef Benali')
+  expect(screen.getByTestId('class-dm-conversation-list')).toHaveAccessibleName('Conversation avec Youssef Benali')
   expect(screen.getByTestId('class-dm-row-m3-open')).toHaveAttribute('aria-current', 'true')
   expect(screen.getByTestId('class-dm-conversation-composer-input')).toBeInTheDocument()
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
-  fireEvent.click(screen.getByTestId('class-dm-close'))
-  expect(screen.queryByTestId('class-dm-conversation')).not.toBeInTheDocument()
 })
 
 test('live: a DM event on the user topic reads the first page again and appends to the open DM', async () => {
