@@ -135,6 +135,10 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("DELETE /app/chat/messages/{id}/pin", authz.Professor, s.run(authz.Update, s.unpin))
 	reg.Handle("PUT /app/chat/messages/{id}/answer", authz.Professor, s.run(authz.Update, s.markAnswer))
 	reg.Handle("DELETE /app/chat/messages/{id}/answer", authz.Professor, s.run(authz.Update, s.unmarkAnswer))
+	// Search, jump to a message, shared files (UX3-T03s, search.go).
+	reg.Handle("GET /app/classes/{id}/chat/search", authz.Academic, s.run(authz.Read, s.search))
+	reg.Handle("GET /app/chat/channels/{id}/around/{messageId}", authz.Academic, s.run(authz.Read, s.window))
+	reg.Handle("GET /app/chat/channels/{id}/files", authz.Academic, s.run(authz.Read, s.sharedFiles))
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, q *dbq.Queries) error
