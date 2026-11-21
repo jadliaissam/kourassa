@@ -17,7 +17,7 @@
 // thread, details), see DiscussionList.tsx and DiscussionDetails.tsx.
 // Spec: docs/specs/chat.md.
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useIsPhone } from '../ui/useIsPhone'
 import { FormError } from '../admin/period-ui'
 import { ApiError } from '../api/client'
@@ -31,7 +31,6 @@ import {
   dmListKey,
   dmListQuery,
   loadOlderDms,
-  markReportHandled,
   openDm,
   setChatMute,
   setChatSettings,
@@ -39,18 +38,13 @@ import {
   chatErrorText,
   type ChatChannel,
   type ChatMessage,
-  type ChatReport,
   type DmSummary,
-  type ReportStatus,
 } from '../app/chat-api'
 import { PresenceDot } from '../app/ChatLive'
 import { PinnedBanner } from '../app/ChatPinned'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
-import { useFormat } from '../i18n/time-zone'
-import { Badge } from '../ui/Badge'
-import { Button } from '../ui/Button'
-import { cn } from '../ui/cn'
+import { IconButton } from '../ui/IconButton'
 import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
 import { Modal } from '../ui/Modal'
@@ -64,6 +58,10 @@ import { ChatAvatar, ChatConversation, type AuthorMute } from './ChatConversatio
 import { DiscussionDetails, type SwitchState } from './DiscussionDetails'
 import { DiscussionList } from './DiscussionList'
 import { fold, type ClassRow, type DiscussionFilter } from './discussion-filters'
+
+// The search and the reports review are their own chunks: the tab opens without them.
+const DiscussionSearchMode = lazy(() => import('./DiscussionSearch').then((m) => ({ default: m.DiscussionSearchMode })))
+const DiscussionReportsMode = lazy(() => import('./DiscussionReports').then((m) => ({ default: m.DiscussionReportsMode })))
 
 type Setting = 'class_enabled' | 'dm_enabled'
 
@@ -162,6 +160,30 @@ export function DiscussionTab({ cls, reportsLink = null }: { cls: SchoolClass; r
   const [filter, setFilter] = useState<DiscussionFilter>('all')
   const [query, setQuery] = useState('')
   const [newDm, setNewDm] = useState(false)
+  // The three screens of the tab: the conversations, the message search and the reports review (UX3-T06).
+  const [mode, setMode] = useState<'chat' | 'search' | 'reports'>(reportsLink !== null ? 'reports' : 'chat')
+  // The control that opened a screen takes the focus back when its own button (Annuler, Retour, Esc) closes it.
+  const opener = useRef<string | null>(null)
+  const enter = (next: 'search' | 'reports') => {
+    opener.current = document.activeElement?.getAttribute('data-testid') ?? null
+    setMode(next)
+  }
+  const leave = () => {
+    const id = opener.current
+    setMode('chat')
+    if (id) requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-testid="${CSS.escape(id)}"]`)?.focus())
+  }
+  const [searchSeed, setSearchSeed] = useState('')
+  const [seenLink, setSeenLink] = useState(reportsLink)
+  if (reportsLink !== seenLink) {
+    setSeenLink(reportsLink)
+    if (reportsLink !== null) setMode('reports')
+  }
+  const meId = useQuery({ ...meQuery, enabled: false }).data?.id ?? ''
+  const openSearch = (q = '') => {
+    setSearchSeed(q)
+    enter('search')
+  }
   const [draft, setDraft] = useState<{ text: string; seq: number; channelId: string } | null>(null)
   // A DM that left the list (its member removed) is no longer selected; one just opened, without a message yet, stays.
   const listed = dmList.data?.dms ?? []
@@ -236,6 +258,28 @@ export function DiscussionTab({ cls, reportsLink = null }: { cls: SchoolClass; r
     void qc.invalidateQueries({ queryKey: classChatKey(cls.id) })
     void qc.invalidateQueries({ queryKey: dmListKey(cls.id) })
   }
+  const details = (channelId: string | null, dm: { name: string; memberId: string } | null): ReactNode => (
+    <DiscussionDetails
+      channelId={channelId}
+      dm={dm ? { ...dm, online: online?.includes(dm.memberId) ?? false } : null}
+      classTitle={cls.title}
+      onlineIds={online}
+      names={members.names}
+      reports={channel ? { open: reportCount } : null}
+      onExamine={() => enter('reports')}
+      onJump={(id) => {
+        setMode('chat')
+        jump(id)
+      }}
+      classSwitch={switchState(classSwitch, chat.data?.class_enabled ?? false)}
+      dmSwitch={switchState(dmSwitch, chat.data?.dm_enabled ?? false)}
+    />
+  )
+  const openDmOf = (dm: { channelId: string; memberId: string; name: string }) => {
+    const existing = dmList.data?.dms.find((d) => d.channel_id === dm.channelId)
+    select({ kind: 'dm', dm: existing ?? { channel_id: dm.channelId, member_id: dm.memberId, name: dm.name, last_message_id: '', last_message_at: '' } })
+    setMode('chat')
+  }
   const emojis = chat.data?.reaction_emojis ?? []
   return (
     <div data-testid="class-discussion" className="flex flex-col gap-6">
@@ -249,6 +293,37 @@ export function DiscussionTab({ cls, reportsLink = null }: { cls: SchoolClass; r
         </section>
       ) : (
         <div data-testid="class-chat" className="flex flex-wrap overflow-hidden rounded-4xl border border-border bg-surface">
+          {mode === 'search' ? (
+            <Suspense fallback={<ModeFallback />}>
+              <DiscussionSearchMode
+                classId={cls.id}
+                initialQuery={searchSeed}
+                people={[...members.byAccount.values()].map((m) => ({ accountId: m.account_id, name: m.display_name }))}
+                meId={meId}
+                onClose={leave}
+                onOpenDm={openDmOf}
+                onOpenClassMessage={(id) => {
+                  setMode('chat')
+                  jump(id)
+                }}
+                details={(pick) => details(pick?.channelId ?? null, pick?.kind === 'dm' && pick.memberId ? { name: pick.name ?? '', memberId: pick.memberId } : null)}
+              />
+            </Suspense>
+          ) : mode === 'reports' ? (
+            <Suspense fallback={<ModeFallback />}>
+              <DiscussionReportsMode
+                classId={cls.id}
+                readOnly={readOnly}
+                link={reportsLink}
+                onBack={leave}
+                onJump={(id) => {
+                  setMode('chat')
+                  jump(id)
+                }}
+              />
+            </Suspense>
+          ) : (
+            <>
           <DiscussionList
             classRow={classRow}
             classSelected={classShown}
@@ -270,6 +345,7 @@ export function DiscussionTab({ cls, reportsLink = null }: { cls: SchoolClass; r
             onQuery={setQuery}
             dmOff={!chat.data.dm_enabled}
             onNewDm={dmsOn ? () => setNewDm(true) : null}
+            onSearch={openSearch}
           />
           <section
             ref={threadRef}
@@ -291,6 +367,7 @@ export function DiscussionTab({ cls, reportsLink = null }: { cls: SchoolClass; r
                     {online?.includes(dmSel.member_id) ? t('chat.presence.online') : t('discussion.dmWith')}
                   </p>
                 </div>
+                <IconButton testId="class-dm-open-search" label={t('discussion.search.open')} icon="search" tone="muted" onClick={() => openSearch()} />
               </div>
             ) : (
               <div data-testid="class-chat-heading" className="flex items-center gap-3 border-b border-border px-4 py-3">
@@ -308,6 +385,7 @@ export function DiscussionTab({ cls, reportsLink = null }: { cls: SchoolClass; r
                     </p>
                   )}
                 </div>
+                <IconButton testId="class-chat-search-open" label={t('discussion.search.open')} icon="search" tone="muted" onClick={() => openSearch()} />
               </div>
             )}
             {classShown && channel && <PinnedBanner testId="class-chat-pinned" channelId={channel.id} onJump={jump} />}
@@ -371,21 +449,11 @@ export function DiscussionTab({ cls, reportsLink = null }: { cls: SchoolClass; r
               <EmptyState testId="class-chat-never" icon="message" title={t('chat.neverOn')} />
             )}
           </section>
-          <DiscussionDetails
-            channelId={dmSel ? dmSel.channel_id : (channel?.id ?? null)}
-            dm={dmSel ? { name: dmSel.name, memberId: dmSel.member_id, online: online?.includes(dmSel.member_id) ?? false } : null}
-            classTitle={cls.title}
-            onlineIds={online}
-            names={members.names}
-            reports={channel ? { open: reportCount } : null}
-            onExamine={() => document.getElementById('reports')?.scrollIntoView?.({ block: 'start' })}
-            onJump={jump}
-            classSwitch={switchState(classSwitch, chat.data.class_enabled)}
-            dmSwitch={switchState(dmSwitch, chat.data.dm_enabled)}
-          />
+          {details(dmSel ? dmSel.channel_id : (channel?.id ?? null), dmSel ? { name: dmSel.name, memberId: dmSel.member_id } : null)}
+            </>
+          )}
         </div>
       )}
-      {chat.data && channel && <ReportsSection classId={cls.id} readOnly={readOnly} link={reportsLink} onJump={jump} />}
       <NewDmDialog
         open={newDm}
         onClose={() => setNewDm(false)}
@@ -437,158 +505,11 @@ function NewDmDialog({ open, onClose, members, busy, onPick }: { open: boolean; 
   )
 }
 
-/**
- * "Signalements" (M8-T04b): the students' reports of the class channel's
- * messages, open or handled, newest first ("Plus"), each with the message
- * (or its tombstone), the reporter, the reason and the date in the org's
- * zone; "Marquer comme traité" and "Voir le message". A new report reads the
- * list again (chat.reported on the owner's bell). The bell's link scrolls it
- * into view.
- */
-function ReportsSection({ classId, readOnly, link, onJump }: { classId: string; readOnly: boolean; link: string | null; onJump: (messageId: string) => void }) {
-  const { t } = useI18n()
-  const [status, setStatus] = useState<ReportStatus>('open')
-  // Each bell link shows the open reports (the new one), whatever filter was picked before.
-  const [seenLink, setSeenLink] = useState(link)
-  if (link !== seenLink) {
-    setSeenLink(link)
-    if (link !== null) setStatus('open')
-  }
-  const reports = useInfiniteQuery(chatReportsQuery(classId, status))
-  const rows = reports.data?.pages.flatMap((p) => p.reports) ?? []
-  const ref = useRef<HTMLElement>(null)
-  useEffect(() => {
-    if (link === null) return
-    ref.current?.scrollIntoView?.({ block: 'start' })
-  }, [link])
+/** The columns of the search or the reports review while their chunk loads. */
+function ModeFallback() {
   return (
-    <section
-      ref={ref}
-      id="reports"
-      data-testid="class-reports"
-      aria-labelledby="class-reports-title"
-      className="flex scroll-mt-20 flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6"
-    >
-      <div data-testid="class-reports-heading" className="flex flex-wrap items-start justify-between gap-2">
-        <div data-testid="class-reports-heading-text" className="min-w-0">
-          <h2 data-testid="class-reports-title" id="class-reports-title" className="text-base font-semibold">
-            {t('chat.reports.title')}
-          </h2>
-          <p data-testid="class-reports-hint" className="text-sm text-fg-muted">
-            {t('chat.reports.hint')}
-          </p>
-        </div>
-        <div data-testid="class-reports-filter" role="group" aria-label={t('chat.reports.filter')} className="inline-flex rounded-lg border border-border p-0.5">
-          {(['open', 'handled'] as const).map((s) => (
-            <button
-              key={s}
-              type="button"
-              data-testid={`class-reports-filter-${s}`}
-              aria-pressed={status === s}
-              onClick={() => setStatus(s)}
-              className={cn(
-                'rounded-md px-3 py-1 text-sm transition-colors duration-150 focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none',
-                status === s ? 'bg-accent/10 font-medium text-accent' : 'text-fg-muted hover:text-fg',
-              )}
-            >
-              {t(`chat.reports.${s}`)}
-            </button>
-          ))}
-        </div>
-      </div>
-      {reports.isPending ? (
-        <SkeletonText testId="class-reports-loading" lines={3} />
-      ) : reports.isError ? (
-        <FormError testId="class-reports-error" message={t(errorMessageKey(reports.error))} />
-      ) : rows.length === 0 ? (
-        <EmptyState testId="class-reports-empty" icon="flag" title={t(status === 'open' ? 'chat.reports.emptyOpen' : 'chat.reports.emptyHandled')} />
-      ) : (
-        <>
-          <ul data-testid="class-reports-list" aria-label={t('chat.reports.title')} className="flex flex-col divide-y divide-border">
-            {rows.map((r) => (
-              <ReportRow key={r.id} classId={classId} r={r} readOnly={readOnly} onJump={onJump} />
-            ))}
-          </ul>
-          {reports.hasNextPage && (
-            <Button
-              testId="class-reports-more"
-              variant="ghost"
-              size="sm"
-              className="self-center"
-              loading={reports.isFetchingNextPage}
-              onClick={() => void reports.fetchNextPage()}
-            >
-              {t('chat.dm.more')}
-            </Button>
-          )}
-        </>
-      )}
-    </section>
+    <div data-testid="class-chat-mode-loading" className="min-h-96 flex-1 p-5 md:h-170">
+      <SkeletonText testId="class-chat-mode-loading-text" lines={4} />
+    </div>
   )
 }
-
-function ReportRow({ classId, r, readOnly, onJump }: { classId: string; r: ChatReport; readOnly: boolean; onJump: (messageId: string) => void }) {
-  const { t } = useI18n()
-  const fmt = useFormat()
-  const qc = useQueryClient()
-  const toast = useToast()
-  const testId = `class-reports-row-${r.id}`
-  const handled = useMutation({
-    mutationFn: () => markReportHandled(qc, classId, r.id),
-    onSuccess: () => toast.push({ kind: 'success', message: t('chat.reports.handledDone') }),
-    onError: (err) => toast.push({ kind: 'error', message: chatErrorText(t, err) }),
-  })
-  const m = r.message
-  return (
-    <li data-testid={testId} className="flex flex-col gap-2 py-3 first:pt-0 last:pb-0">
-      <div data-testid={`${testId}-meta`} className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-fg-muted">
-        <span data-testid={`${testId}-reporter`}>
-          {t('chat.reports.by')} <bdi data-testid={`${testId}-reporter-name`} className="font-medium text-fg">{r.reporter.name}</bdi>
-        </span>
-        <time data-testid={`${testId}-at`} dateTime={r.created_at}>
-          {fmt.dateTime(r.created_at)}
-        </time>
-        {r.handled_at && (
-          <Badge testId={`${testId}-handled`} tone="success">
-            {t('chat.reports.handledAt', { date: fmt.dateTime(r.handled_at) })}
-          </Badge>
-        )}
-      </div>
-      <div data-testid={`${testId}-message`} className="flex flex-col gap-0.5 rounded-lg bg-surface-muted px-3 py-2">
-        <span data-testid={`${testId}-sender`} dir="auto" className="text-xs font-medium">
-          {m.sender?.name ?? t('chat.accountDeleted')}
-        </span>
-        {m.deleted ? (
-          <p data-testid={`${testId}-tombstone`} className="text-sm text-fg-muted italic">
-            {t('chat.deletedUnknown')}
-          </p>
-        ) : (
-          <p data-testid={`${testId}-body`} dir="auto" className="line-clamp-4 text-sm break-words whitespace-pre-wrap">
-            {m.body || m.file?.name}
-          </p>
-        )}
-      </div>
-      {r.reason && (
-        <p data-testid={`${testId}-reason`} className="text-sm">
-          <span data-testid={`${testId}-reason-label`} className="text-fg-muted">
-            {t('chat.reports.reason')}{' '}
-          </span>
-          <bdi data-testid={`${testId}-reason-text`} className="whitespace-pre-wrap">
-            {r.reason}
-          </bdi>
-        </p>
-      )}
-      <div data-testid={`${testId}-actions`} className="flex flex-wrap gap-2">
-        <Button testId={`${testId}-jump`} variant="secondary" size="sm" onClick={() => onJump(m.id)}>
-          {t('chat.reports.jump')}
-        </Button>
-        {!r.handled_at && !readOnly && (
-          <Button testId={`${testId}-handle`} variant="ghost" size="sm" loading={handled.isPending} onClick={() => handled.mutate()}>
-            {t('chat.reports.markHandled')}
-          </Button>
-        )}
-      </div>
-    </li>
-  )
-}
-

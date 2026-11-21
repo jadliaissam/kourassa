@@ -897,12 +897,6 @@ export const chatReportsQuery = (classId: string, status: ReportStatus) =>
     getNextPageParam: (last) => (last.more ? last.reports.at(-1)?.id : undefined),
   })
 
-/** Marks a report handled (idempotent); both lists are read again. */
-export async function markReportHandled(qc: QueryClient, classId: string, reportId: string): Promise<void> {
-  await api.put(`/app/classes/${enc(classId)}/chat/reports/${enc(reportId)}/handled`, undefined)
-  await qc.invalidateQueries({ queryKey: ['classes', 'chat-reports', classId] })
-}
-
 /** What the jump to a message found: held, not in the channel, or not reached (too old, a failed read, cancelled). */
 export type FindResult = 'found' | 'absent' | 'gave_up'
 

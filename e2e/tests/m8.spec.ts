@@ -289,9 +289,10 @@ test('unread in two tabs, typing, delete, a report from the bell, mute, chat off
   await expect(prof.locator('[data-kind="chat.reported"]')).toHaveCount(1)
   await prof.locator('[data-kind="chat.reported"]').click()
   await expect(prof).toHaveURL(/tab=discussion/)
-  await expect(prof.locator('[data-testid^="class-reports-row-"][data-testid$="-body"]')).toHaveText(['Propos à signaler'])
-  await expect(prof.locator('[data-testid^="class-reports-row-"][data-testid$="-reporter-name"]')).toHaveText(['Amina Benali'])
-  await prof.locator('[data-testid^="class-reports-row-"][data-testid$="-handle"]').click()
+  await expect(prof.locator('[data-testid^="class-reports-row-"][data-testid$="-body"]')).toHaveText(['« Propos à signaler »'])
+  await expect(prof.getByTestId('class-report-review-fact-reporters-value')).toHaveText('Amina B.')
+  await prof.getByTestId('class-report-review-decision-dismiss').check({ force: true })
+  await prof.getByTestId('class-report-review-apply').click()
   await expect(prof.getByTestId('class-reports-empty')).toBeVisible()
 
   // The professor mutes Youssef: his class composer goes, live; he still writes privately.
