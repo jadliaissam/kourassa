@@ -1,6 +1,6 @@
 // The class overview read (UX2-T01s; docs/specs/class-overview.md): the tab
-// counts and the room for the class header. The dashboard (UX2-T03) reads
-// the rest of the same answer.
+// counts and the room for the class header (UX2-T02), and the rest of the
+// same answer for the dashboard (UX2-T03).
 import { queryOptions, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { api } from '../api/client'
@@ -20,6 +20,56 @@ export interface ClassOverviewCounts {
   drafts: number
 }
 
+/** The planned or open session the hero shows; `materials` is 0 until UX6 links materials to sessions. */
+export interface OverviewNextSession {
+  id: string
+  status: 'open' | 'planned'
+  /** The session's number among the class's held sessions ("Séance 9"); there is no session title. */
+  number: number
+  starts_at: string
+  ends_at: string
+  minutes: number
+  room: string | null
+  group: { id: string; name: string; kind: string } | null
+  qr_step_seconds: number
+  materials: number
+}
+
+export interface OverviewAttendanceSession {
+  id: string
+  number: number
+  at: string
+  /** Present rate in %, null when nothing counts (an empty class, only excused). */
+  rate: number | null
+  present: number
+  late: number
+  absent: number
+  excused: number
+}
+
+export interface OverviewKpis {
+  /** The pooled rate in % over the last closed sessions (at most 8), null without a counted record. */
+  attendance: { rate: number | null; sessions: number }
+  to_grade: { count: number; assessment: { id: string; title: string; kind: 'assignment' | 'quiz'; count: number } | null }
+  last_quiz: { id: string; title: string; mean: number | null; submitted: number; enrolled: number; closes_at: string } | null
+}
+
+/** The "À traiter" queue, in the server's order; each item has the fields of its type only. */
+export type OverviewTodo =
+  | { type: 'join_requests'; count: number; requesters: { member_id: string; name: string }[]; code: string }
+  | { type: 'assignment_closing'; id: string; title: string; closes_at: string; submitted: number; enrolled: number }
+  | { type: 'discussion'; count: number; title?: string }
+  | { type: 'draft_lab'; id: string; title: string; updated_at: string }
+
+export interface OverviewJoin {
+  code: string
+  enabled: boolean
+  auto_approve: boolean
+  created_at: string
+  /** How many joins the current code brought. */
+  uses: number
+}
+
 export interface ClassOverview {
   server_time: string
   /** Why the class is read-only: `class_archived`, `org_archived`, or empty. */
@@ -27,6 +77,11 @@ export interface ClassOverview {
   /** The class's usual room (the timetable's), or null. */
   room: string | null
   counts: ClassOverviewCounts
+  next_session: OverviewNextSession | null
+  kpis: OverviewKpis
+  attendance: { sessions: OverviewAttendanceSession[]; late_last: number; under_rate: number; threshold: number }
+  todo: OverviewTodo[]
+  join: OverviewJoin
 }
 
 // Under the class: switching org drops it with the rest of 'classes'.

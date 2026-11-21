@@ -4,6 +4,7 @@ import type { ChatMessage, ClassChat, DmSummary } from '../app/chat-api'
 import { clearTyping } from '../app/chat-live'
 import type { Account } from '../auth/session'
 import { PROFESSOR, fakeApi, json } from '../test/fakeApi'
+import { overviewFixture } from '../test/overview'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 
@@ -112,7 +113,7 @@ function professor({ account = PROF, unread = 3, dmUnread = 2, total = 5, online
       'GET /app/classes/k1': () => json(200, { class: CLASS }),
       // The tab counts (UX2-T02): the Discussion tab's is the overview's unread, the same sum as the navigation's for this class.
       'GET /app/classes/k1/overview': () =>
-        json(200, { server_time: '', read_only: '', room: null, counts: { unread: st.total, students: 0, pending_requests: 0, to_grade: 0, materials: 0, quizzes: 0, assignments: 0, labs: 0, drafts: 0 } }),
+        json(200, overviewFixture({ counts: { unread: st.total } })),
       'GET /app/classes/k1/chat': () => json(200, { chat: chat() }),
       'GET /app/classes/k1/chat/dms': () => json(200, { dms: [dm({ unread: st.dmUnread })], more: false }),
       'GET /app/classes/k1/chat/presence': () => json(200, { online_member_ids: st.online }),

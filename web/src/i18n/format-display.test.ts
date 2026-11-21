@@ -3,6 +3,7 @@ import { initials, avatarTone } from '../ui/avatar-tone'
 import {
   createFormatters,
   formatBytes,
+  formatDayParts,
   formatDuration,
   formatGrade,
   formatNumber,
@@ -184,5 +185,20 @@ describe('initials and avatarTone', () => {
     expect(avatarTone('member-1')).toBe(avatarTone('member-1'))
     const tones = new Set(Array.from({ length: 200 }, (_, i) => avatarTone(`m${i}`)))
     expect(tones.size).toBe(6)
+  })
+})
+
+describe('formatDayParts', () => {
+  test('the date tile: capitals without the period, in the org zone', () => {
+    expect(formatDayParts(fr, '2026-11-19T10:00:00Z')).toEqual({ weekday: 'JEU', day: '19', month: 'NOV', label: 'jeudi 19 novembre' })
+    // 23:30 UTC is still the 19th in Casablanca (UTC+0), the 20th in Paris.
+    expect(formatDayParts(createFormatters('fr', 'Europe/Paris'), '2026-11-19T23:30:00Z')?.day).toBe('20')
+    expect(formatDayParts(fr, '2026-11-19T23:30:00Z')?.day).toBe('19')
+  })
+  test('Arabic keeps its words; invalid dates and an unknown zone give nothing', () => {
+    expect(formatDayParts(ar, '2026-11-19T10:00:00Z')?.day).toBe('19')
+    expect(formatDayParts(fr, null)).toBeNull()
+    expect(formatDayParts(fr, 'nope')).toBeNull()
+    expect(formatDayParts(createFormatters('fr', null), '2026-11-19T10:00:00Z')).toBeNull()
   })
 })

@@ -4,6 +4,7 @@ import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import { classKeys, classesQuery, type SchoolClass } from '../workspace/classes-api'
+import { overviewFixture } from '../test/overview'
 import type { ClassOverview, ClassOverviewCounts } from '../workspace/overview-api'
 
 const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
@@ -21,16 +22,8 @@ const cls = (over: Partial<SchoolClass> & Pick<SchoolClass, 'id' | 'title'>): Sc
   email: { announcements: false, grades: false, absence: false, activity: false, join_decisions: false }, absence_limit: null, ...over,
 })
 
-const COUNTS: ClassOverviewCounts = { unread: 0, students: 0, pending_requests: 0, to_grade: 0, materials: 0, quizzes: 0, assignments: 0, labs: 0, drafts: 0 }
-
-/** The overview read the header and the tab counts use (UX2-T01s); `null`: the read fails. */
-const overviewOf = (counts: Partial<ClassOverviewCounts> = {}, over: Partial<ClassOverview> = {}): ClassOverview => ({
-  server_time: '2026-11-21T09:00:00Z',
-  read_only: '',
-  room: null,
-  counts: { ...COUNTS, ...counts },
-  ...over,
-})
+/** The overview read the header, the tab counts and the dashboard use (UX2-T01s); `null`: the read fails. */
+const overviewOf = (counts: Partial<ClassOverviewCounts> = {}, over: Partial<Omit<ClassOverview, 'counts'>> = {}): ClassOverview => overviewFixture({ counts, ...over })
 
 function classesBackend(initial: SchoolClass[], { courses = COURSES, account = PROF, emailStatus = 200, overview = overviewOf() as ClassOverview | null } = {}) {
   const classes = structuredClone(initial)
@@ -129,8 +122,8 @@ test('the class page: tabs in the URL (the settings last), the join card on the 
   expect(await screen.findByTestId('class-header')).toHaveTextContent('L3 Info')
   const tabs = within(screen.getByTestId('class-tabs')).getAllByRole('tab')
   expect(tabs.map((t) => t.textContent)).toEqual(['Aperçu', 'Annonces', 'Discussion', 'Étudiants', 'Présence', 'Supports', 'Quiz', 'Devoirs', 'TP', 'Notes', 'Réglages'])
-  expect(screen.getByTestId('class-join-code')).toHaveTextContent('ABCD2345')
-  expect(screen.getByTestId('class-join-state')).toHaveTextContent('avec validation')
+  expect(screen.getByTestId('class-join-code')).toHaveAttribute('data-code', 'ABCD2345')
+  expect(screen.getByTestId('overview-join-state')).toHaveTextContent('Ouvert · avec validation')
   // The settings are not on the overview any more.
   expect(screen.queryByTestId('class-form')).not.toBeInTheDocument()
   expect(screen.queryByTestId('class-archive-card')).not.toBeInTheDocument()
@@ -157,11 +150,11 @@ test('the class page: tabs in the URL (the settings last), the join card on the 
   // Back on the overview, the join card says it; a new join code, after a confirmation.
   fireEvent.click(screen.getByTestId('class-tabs-tab-overview'))
   await waitFor(() => expect(app.router.state.location.search).toEqual({}))
-  expect(await screen.findByTestId('class-join-state')).toHaveTextContent('sans validation')
+  expect(await screen.findByTestId('overview-join-state')).toHaveTextContent('Ouvert · acceptation automatique')
   fireEvent.click(screen.getByTestId('class-join-regenerate'))
   fireEvent.click(await screen.findByTestId('class-join-confirm-submit'))
   expect(await screen.findByText("Nouveau code créé ; l'ancien ne fonctionne plus.")).toBeInTheDocument()
-  expect(screen.getByTestId('class-join-code')).toHaveTextContent('NEWCQDE9')
+  expect(screen.getByTestId('class-join-code')).toHaveAttribute('data-code', 'NEWCQDE9')
 
   // Tabs: the URL keeps the tab (the Quizzes tab is M3-T05's: QuizBuilder.test.tsx).
   fireEvent.click(screen.getByTestId('class-tabs-tab-quizzes'))
@@ -242,10 +235,10 @@ test('the Réglages tab holds every settings card, and the overview keeps the jo
   for (const id of ['class-form', 'class-email', 'class-absence-limit', 'class-engagement', 'class-risk', 'class-archive-card']) {
     expect(await within(panel).findByTestId(id), id).toBeInTheDocument()
   }
-  expect(screen.queryByTestId('class-join')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('overview-join')).not.toBeInTheDocument()
   fireEvent.click(screen.getByTestId('class-tabs-tab-overview'))
   expect(await screen.findByTestId('class-overview')).toBeInTheDocument()
-  expect(screen.getByTestId('class-join')).toBeInTheDocument()
+  expect(screen.getByTestId('overview-join')).toBeInTheDocument()
   expect(screen.queryByTestId('class-settings')).not.toBeInTheDocument()
 })
 
@@ -531,7 +524,7 @@ test('the join QR code enlarges, and the join link copies', async () => {
   expect(await screen.findByTestId('class-join-qr-large')).toHaveAttribute('data-value', `${location.origin}/join?code=ABCD2345`)
   expect(screen.getByTestId('class-join-link')).toHaveTextContent('/join?code=ABCD2345')
   fireEvent.click(screen.getByTestId('class-join-qr-modal-close'))
-  fireEvent.click(screen.getByTestId('class-join-copy-link'))
+  fireEvent.click(screen.getByTestId('overview-join-link-copy'))
   expect(await screen.findByText('Lien copié.')).toBeInTheDocument()
   expect(writeText).toHaveBeenCalledWith(`${location.origin}/join?code=ABCD2345`)
 })

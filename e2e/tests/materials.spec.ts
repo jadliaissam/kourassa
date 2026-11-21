@@ -122,6 +122,7 @@ test('a course released differently in two classes is read on a phone and its pr
   await student.getByTestId('join-submit').click()
   await expect(student.getByTestId('join-status')).toBeVisible()
   await prof.goto(`/workspace/${orgId}/classes/${clsA.id}`)
+  await prof.getByTestId('overview-todo-item-join-requests-action').click()
   await prof.getByTestId('join-queue-approve').click()
   await expect(prof.getByTestId('join-queue')).toHaveCount(0)
 

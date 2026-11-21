@@ -83,12 +83,6 @@ test('the stats view: rates, the trend with its table, the students sorted, the 
   expect(screen.getByTestId('attendance-sheet')).toHaveAttribute('href', '/workspace/org-a/classes/k/sheet?group=td1')
 })
 
-test('the class overview shows the attendance rate', async () => {
-  backend()
-  renderApp('/workspace/org-a/classes/k')
-  expect(await screen.findByTestId('class-overview-rate-value')).toHaveTextContent(/67\s?%/)
-})
-
 test('the sign-in sheet: a line per student with a signature box, in French then Arabic (right to left)', async () => {
   backend()
   const print = vi.spyOn(window, 'print').mockImplementation(() => {})

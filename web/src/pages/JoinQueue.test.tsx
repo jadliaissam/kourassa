@@ -1,6 +1,7 @@
 import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import type { Account } from '../auth/session'
 import { PROFESSOR, fakeApi, json } from '../test/fakeApi'
+import { overviewFixture } from '../test/overview'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import type { Member } from '../workspace/class-members-api'
@@ -26,6 +27,15 @@ function queueBackend(initial: Member[]) {
     routes: {
       'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
       'GET /app/classes/k': () => json(200, { class: CLASS }),
+      // The "À traiter" item that opens the queue (UX2-T03) follows the pending rows.
+      'GET /app/classes/k/overview': () =>
+        json(
+          200,
+          overviewFixture({
+            counts: { pending_requests: rows.length },
+            todo: rows.length ? [{ type: 'join_requests', count: rows.length, requesters: rows.slice(0, 3).map((m) => ({ member_id: m.id, name: m.display_name })), code: 'ABCD2345' }] : [],
+          }),
+        ),
       'GET /app/classes/k/members': (_init, url) => json(200, { members: url.searchParams.get('status') === 'pending' ? rows : [], next: '' }),
       'POST /app/classes/k/members/*': (init) => {
         const ids = (JSON.parse(String(init!.body)) as { member_ids: string[] }).member_ids
@@ -41,21 +51,26 @@ function queueBackend(initial: Member[]) {
 test('the queue is hidden while nothing waits, and appears live on join.requested', async () => {
   const api = queueBackend([])
   const { sockets } = renderApp('/workspace/org-a/classes/k')
-  await screen.findByTestId('class-join')
-  await waitFor(() => expect(api.calls('GET /app/classes/k/members')).toHaveLength(1))
+  await screen.findByTestId('overview-join')
+  await waitFor(() => expect(api.calls('GET /app/classes/k/overview')).toHaveLength(1))
+  expect(screen.queryByTestId('overview-todo-item-join-requests')).not.toBeInTheDocument()
   expect(screen.queryByTestId('join-queue')).not.toBeInTheDocument()
   await waitFor(() => expect(sockets.sockets).toHaveLength(1))
   act(() => sockets.last.accept(['user:p1']))
 
   api.add(pending('m1', 'Amina'))
   act(() => sockets.last.receive({ type: 'join.requested', topic: 'user:p1', seq: 1, data: { class: 'k' } }))
+  // The request shows in the "À traiter" list; "Valider" opens the queue in a dialog.
+  fireEvent.click(await screen.findByTestId('overview-todo-item-join-requests-action'))
   expect(await screen.findByTestId('join-queue-name-m1')).toHaveTextContent('Amina')
+  expect(screen.getByTestId('overview-join-queue-dialog')).toContainElement(screen.getByTestId('join-queue'))
   expect(screen.getByTestId('join-queue-title')).toHaveTextContent('1 demande')
 })
 
 test('bulk approve of the selection, then reject one; the toasts count them', async () => {
   const api = queueBackend([pending('m1', 'Amina'), pending('m2', 'Salma'), pending('m3', 'Youssef')])
   const { container } = renderApp('/workspace/org-a/classes/k')
+  fireEvent.click(await screen.findByTestId('overview-todo-item-join-requests-action'))
   expect(await screen.findByTestId('join-queue-title')).toHaveTextContent('3 demandes')
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
@@ -73,5 +88,8 @@ test('bulk approve of the selection, then reject one; the toasts count them', as
 
   fireEvent.click(screen.getByTestId('join-queue-reject-m3'))
   expect(await screen.findByText('1 demande refusée.')).toBeInTheDocument()
+  // Nobody waits any more: the dialog closes and the item leaves the list.
   await waitFor(() => expect(screen.queryByTestId('join-queue')).not.toBeInTheDocument())
+  await waitFor(() => expect(screen.queryByTestId('overview-join-queue-dialog')).not.toBeVisible())
+  await waitFor(() => expect(screen.queryByTestId('overview-todo-item-join-requests')).not.toBeInTheDocument())
 })
