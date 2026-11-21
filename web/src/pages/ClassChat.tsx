@@ -13,14 +13,18 @@
 // Unread, presence (M8-T05b): the class channel's and each DM's unread
 // badge, the class's online students (asked on open and every minute while
 // the tab is visible) and a dot on each online student's DM.
+// Discussion screen (UX3-T05): the three columns of the artboard (conversations,
+// thread, details), see DiscussionList.tsx and DiscussionDetails.tsx.
 // Spec: docs/specs/chat.md.
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { useIsPhone } from '../ui/useIsPhone'
 import { FormError } from '../admin/period-ui'
 import { ApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import {
   chatNotice,
+  chatMessagesQuery,
   chatPresenceQuery,
   classChatKey,
   classChatQuery,
@@ -28,30 +32,38 @@ import {
   dmListQuery,
   loadOlderDms,
   markReportHandled,
+  openDm,
   setChatMute,
   setChatSettings,
   chatReportsQuery,
   chatErrorText,
   type ChatChannel,
+  type ChatMessage,
   type ChatReport,
-  type ClassChat,
   type DmSummary,
   type ReportStatus,
 } from '../app/chat-api'
-import { OnlineStudents, PresenceDot, UnreadBadge } from '../app/ChatLive'
+import { PresenceDot } from '../app/ChatLive'
+import { PinnedBanner } from '../app/ChatPinned'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
-import { Switch } from '../ui/Switch'
 import { cn } from '../ui/cn'
 import { EmptyState } from '../ui/EmptyState'
+import { Icon } from '../ui/Icon'
+import { Modal } from '../ui/Modal'
+import { SearchField } from '../ui/SearchField'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
 import type { SchoolClass } from '../workspace/classes-api'
 import { membersQuery, type Member } from '../workspace/class-members-api'
+import { overviewQuery } from '../workspace/overview-api'
 import { ChatAvatar, ChatConversation, type AuthorMute } from './ChatConversation'
+import { DiscussionDetails, type SwitchState } from './DiscussionDetails'
+import { DiscussionList } from './DiscussionList'
+import { fold, type ClassRow, type DiscussionFilter } from './discussion-filters'
 
 type Setting = 'class_enabled' | 'dm_enabled'
 
@@ -123,76 +135,234 @@ function useAuthorMute(classId: string, byAccount: Map<string, Member>): AuthorM
 export function DiscussionTab({ cls, reportsLink = null }: { cls: SchoolClass; reportsLink?: string | null }) {
   const { t } = useI18n()
   const qc = useQueryClient()
+  const toast = useToast()
   const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
   const chat = useQuery(classChatQuery(cls.id))
   // Every read-only reason: an archived class or org, an inactive owner, an impersonation.
   const readOnly = impersonating || cls.archived_at !== null || (chat.data?.read_only ?? '') !== ''
-  const { wanted, toggle, change } = useChatSwitch(cls.id, 'class_enabled')
+  const classSwitch = useChatSwitch(cls.id, 'class_enabled')
+  const dmSwitch = useChatSwitch(cls.id, 'dm_enabled')
   const channel = chat.data?.channels.find((c) => c.kind === 'class')
   const notice = chat.data && channel ? chatNotice(chat.data, channel, impersonating) : null
   // The owner moderates whatever the switches, never on a read-only class or under impersonation.
   const canModerate = !readOnly
-  // Who is online (M8-T05b): asked on open, then every minute while the tab is visible.
+  // Who is online (M8-T05b, UX3-T02s): asked on open, then every minute while the tab is visible.
   const presence = useQuery(chatPresenceQuery(cls.id))
   const online = presence.data?.online_member_ids
   const members = useActiveMembers(cls.id, (canModerate && channel !== undefined) || (online?.length ?? 0) > 0)
   const mute = useAuthorMute(cls.id, members.byAccount)
-  // A report's "Voir le message": the conversation reads older pages until it holds it.
+  const memberCount = useQuery(overviewQuery(cls.id)).data?.counts.students
+  // The conversations: the DMs (read whatever the switch) and the class channel's last message (its log is held live).
+  const dmList = useQuery(dmListQuery(qc, cls.id))
+  const olderDms = useMutation({ mutationFn: () => loadOlderDms(qc, cls.id) })
+  const classLog = useQuery({ ...chatMessagesQuery(qc, channel?.id ?? ''), enabled: channel !== undefined })
+  const reportsOpen = useInfiniteQuery(chatReportsQuery(cls.id, 'open'))
+  const reportCount = reportsOpen.data?.pages[0]?.counts?.open ?? reportsOpen.data?.pages.flatMap((p) => p.reports).length ?? 0
+  const [pick, setPick] = useState<{ kind: 'class' } | { kind: 'dm'; dm: DmSummary }>({ kind: 'class' })
+  const [filter, setFilter] = useState<DiscussionFilter>('all')
+  const [query, setQuery] = useState('')
+  const [newDm, setNewDm] = useState(false)
+  const [draft, setDraft] = useState<{ text: string; seq: number; channelId: string } | null>(null)
+  // A DM that left the list (its member removed) is no longer selected; one just opened, without a message yet, stays.
+  const listed = dmList.data?.dms ?? []
+  const dmSel = pick.kind === 'dm' ? (listed.find((d) => d.channel_id === pick.dm.channel_id) ?? (pick.dm.last_message_id === '' ? pick.dm : null)) : null
+  const dms = dmSel && !listed.some((d) => d.channel_id === dmSel.channel_id) ? [dmSel, ...listed] : listed
+  const classShown = dmSel === null
+  // Phone (T07 redoes its layout): the columns stack, so a picked conversation scrolls its thread into view.
+  const phone = useIsPhone()
+  const threadRef = useRef<HTMLElement>(null)
+  const select = (next: { kind: 'class' } | { kind: 'dm'; dm: DmSummary }) => {
+    setPick(next)
+    // An old jump does not fire again in the other conversation.
+    setFocus(null)
+    if (phone) requestAnimationFrame(() => threadRef.current?.scrollIntoView?.({ block: 'start' }))
+  }
+  // A report's "Voir le message" and a pin: the class channel, older pages read until it is held.
   const [focus, setFocus] = useState<{ id: string; seq: number } | null>(null)
   const [focusMissing, setFocusMissing] = useState<'absent' | 'gave_up' | null>(null)
-  const conversationRef = useRef<HTMLDivElement>(null)
   const jump = (messageId: string) => {
     setFocusMissing(null)
+    setPick({ kind: 'class' })
     setFocus((f) => ({ id: messageId, seq: (f?.seq ?? 0) + 1 }))
-    conversationRef.current?.scrollIntoView?.({ block: 'start' })
   }
+  // "Répondre en privé" and the new message button: the student's DM, made on first use.
+  const openDmWith = useMutation({
+    mutationFn: async (v: { memberId: string; name: string; quote?: string }) => ({ ...v, ch: await openDm(qc, cls.id, v.memberId) }),
+    onSuccess: ({ ch, memberId, name, quote }) => {
+      const existing = dmList.data?.dms.find((d) => d.channel_id === ch.id)
+      select({ kind: 'dm', dm: existing ?? { channel_id: ch.id, member_id: memberId, name, last_message_id: '', last_message_at: '' } })
+      setDraft(quote ? { text: quote, seq: (draft?.seq ?? 0) + 1, channelId: ch.id } : null)
+      setNewDm(false)
+      setFilter('all')
+      setQuery('')
+    },
+    onError: (err) => toast.push({ kind: 'error', message: chatErrorText(t, err) }),
+  })
+  const dmsOn = (chat.data?.dm_enabled ?? false) && !readOnly
+  const replyPrivate = dmsOn
+    ? (m: ChatMessage) => {
+        const member = m.sender ? members.byAccount.get(m.sender.id) : undefined
+        if (!member || !m.sender) return
+        const text = m.body.replace(/\s+/g, ' ').trim() || m.file?.name || ''
+        openDmWith.mutate({ memberId: member.id, name: m.sender.name, quote: `${t('discussion.quote', { text: text.length > 140 ? `${text.slice(0, 139)}…` : text })}\n` })
+      }
+    : undefined
+  const last = classLog.data?.messages.at(-1)
+  const classRow: ClassRow | null = channel
+    ? {
+        channelId: channel.id,
+        unread: channel.unread ?? 0,
+        at: last?.created_at ?? null,
+        preview: !last
+          ? ''
+          : last.deleted
+            ? t('chat.deletedUnknown')
+            : t(last.mine ? 'discussion.you' : 'discussion.from', { name: last.sender?.name.split(' ')[0] ?? t('chat.accountDeleted'), text: last.body || last.file?.name || t('discussion.file') }),
+      }
+    : null
+  const unreadTotal = (channel?.unread ?? 0) + listed.reduce((n, d) => n + (d.unread ?? 0), 0)
+  const switchState = (sw: typeof classSwitch, current: boolean): SwitchState => ({
+    checked: sw.wanted ?? current,
+    disabled: readOnly || sw.toggle.isPending,
+    hint: readOnly ? t('chat.switchReadOnly') : t(sw === classSwitch ? 'chat.switchHint' : 'chat.dm.switchHint'),
+    onChange: (on) => {
+      if (!readOnly) sw.change(on)
+    },
+    error: sw.toggle.isError ? t(errorMessageKey(sw.toggle.error, { class_read_only: 'class.error.readOnly' })) : null,
+  })
+  const dmChannel: ChatChannel | null = dmSel && chat.data ? { id: dmSel.channel_id, kind: 'dm', member_id: dmSel.member_id, enabled: chat.data.dm_enabled, can_send: chat.data.dm_enabled && !readOnly } : null
+  const dmNotice = chat.data && dmChannel ? chatNotice(chat.data, dmChannel, impersonating) : null
+  const onChannelChanged = () => {
+    void qc.invalidateQueries({ queryKey: classChatKey(cls.id) })
+    void qc.invalidateQueries({ queryKey: dmListKey(cls.id) })
+  }
+  const emojis = chat.data?.reaction_emojis ?? []
   return (
     <div data-testid="class-discussion" className="flex flex-col gap-6">
-      <section data-testid="class-chat" aria-labelledby="class-chat-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
-        <div data-testid="class-chat-heading">
-          <h2 data-testid="class-chat-title" id="class-chat-title" className="flex items-center gap-2 text-base font-semibold">
-            {t('chat.title')}
-            <UnreadBadge testId="class-chat-unread" count={channel?.unread ?? 0} />
-          </h2>
-          <p data-testid="class-chat-hint" className="text-sm text-fg-muted">
-            {t('chat.hint')}
-          </p>
-          {online && <OnlineStudents testId="class-chat-online" ids={online} names={members.names} />}
-        </div>
-        {chat.isPending ? (
+      {chat.isPending ? (
+        <section data-testid="class-chat-state" aria-label={t('chat.title')} className="rounded-4xl border border-border bg-surface p-5">
           <SkeletonText testId="class-chat-loading" lines={3} />
-        ) : chat.isError ? (
+        </section>
+      ) : chat.isError ? (
+        <section data-testid="class-chat-failed" aria-label={t('chat.title')} className="rounded-4xl border border-border bg-surface p-5">
           <FormError testId="class-chat-error" message={t(errorMessageKey(chat.error))} />
-        ) : (
-          <>
-            <Switch
-              testId="class-chat-switch"
-              label={t('chat.switch')}
-              hint={readOnly ? t('chat.switchReadOnly') : t('chat.switchHint')}
-              checked={wanted ?? chat.data.class_enabled}
-              disabled={readOnly || toggle.isPending}
-              onChange={(e) => {
-                if (!readOnly) change(e.target.checked)
-              }}
-            />
-            {toggle.isError && <FormError testId="class-chat-switch-error" message={t(errorMessageKey(toggle.error, { class_read_only: 'class.error.readOnly' }))} />}
-            {channel ? (
-              <div data-testid="class-chat-conversation-wrap" ref={conversationRef} className="flex scroll-mt-20 flex-col gap-2">
-                {focusMissing && (
-                  <p data-testid="class-chat-focus-missing" role="status" className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-fg-muted">
-                    {t(focusMissing === 'absent' ? 'chat.reports.missing' : 'chat.reports.notReached')}
+        </section>
+      ) : (
+        <div data-testid="class-chat" className="flex flex-wrap overflow-hidden rounded-4xl border border-border bg-surface">
+          <DiscussionList
+            classRow={classRow}
+            classSelected={classShown}
+            onSelectClass={() => select({ kind: 'class' })}
+            dms={dms}
+            dmsLoading={dmList.isPending}
+            dmsError={dmList.isError ? t(errorMessageKey(dmList.error)) : null}
+            dmsMore={dmList.data?.more ?? false}
+            moreLoading={olderDms.isPending}
+            moreError={olderDms.isError ? t(errorMessageKey(olderDms.error)) : null}
+            onMore={() => olderDms.mutate()}
+            selectedDm={dmSel?.channel_id ?? null}
+            onSelectDm={(d) => select({ kind: 'dm', dm: d })}
+            online={online}
+            filter={filter}
+            onFilter={setFilter}
+            counts={{ unread: unreadTotal, reported: reportCount }}
+            query={query}
+            onQuery={setQuery}
+            dmOff={!chat.data.dm_enabled}
+            onNewDm={dmsOn ? () => setNewDm(true) : null}
+          />
+          <section
+            ref={threadRef}
+            data-testid="class-discussion-thread"
+            aria-label={t('discussion.conversation', { name: dmSel ? dmSel.name : t('discussion.allClass') })}
+            className="flex h-136 min-w-0 flex-[999_1_440px] flex-col md:h-170"
+          >
+            {dmSel ? (
+              <div data-testid="class-dm-open-head" className="flex items-center gap-3 border-b border-border px-4 py-3">
+                <span data-testid="class-dm-open-avatar-wrap" className="relative shrink-0">
+                  <ChatAvatar testId="class-dm-open-avatar" name={dmSel.name} toneKey={dmSel.member_id} size={40} />
+                  {online?.includes(dmSel.member_id) && <PresenceDot testId="class-dm-open-online" online className="absolute -end-px -bottom-px size-2.75 border-2 border-surface bg-success" />}
+                </span>
+                <div data-testid="class-dm-open-text" className="min-w-0 flex-1">
+                  <h3 data-testid="class-dm-open-title" dir="auto" className="truncate text-heading font-semibold">
+                    {dmSel.name}
+                  </h3>
+                  <p data-testid="class-dm-open-sub" className="text-caption text-fg-muted">
+                    {online?.includes(dmSel.member_id) ? t('chat.presence.online') : t('discussion.dmWith')}
                   </p>
-                )}
+                </div>
+              </div>
+            ) : (
+              <div data-testid="class-chat-heading" className="flex items-center gap-3 border-b border-border px-4 py-3">
+                <span data-testid="class-chat-heading-icon-wrap" className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent text-brand-fg">
+                  <Icon testId="class-chat-heading-icon" name="users" size={20} />
+                </span>
+                <div data-testid="class-chat-heading-text" className="min-w-0 flex-1">
+                  <h3 data-testid="class-chat-title" className="text-heading font-semibold">
+                    {t('discussion.allClass')}
+                  </h3>
+                  {memberCount !== undefined && (
+                    <p data-testid="class-chat-presence" className="flex items-center gap-1.5 text-caption text-fg-muted">
+                      {presence.data?.online_count !== undefined && <PresenceDot testId="class-chat-presence-dot" online={presence.data.online_count > 0} className="size-1.75 bg-success" />}
+                      {presence.data?.online_count !== undefined ? t('discussion.presence', { online: presence.data.online_count, count: memberCount }) : t('class.studentsCount', { count: memberCount })}
+                    </p>
+                  )}
+                </div>
+              </div>
+            )}
+            {classShown && channel && <PinnedBanner testId="class-chat-pinned" channelId={channel.id} onJump={jump} />}
+            {focusMissing && classShown && (
+              <p data-testid="class-chat-focus-missing" role="status" className="bg-surface-muted px-4 py-2 text-sm text-fg-muted">
+                {t(focusMissing === 'absent' ? 'chat.reports.missing' : 'chat.reports.notReached')}
+              </p>
+            )}
+            {dmSel && dmChannel ? (
+              <div data-testid="class-dm-open" className="flex min-h-0 flex-1 flex-col">
+                <ChatConversation
+                  key={dmChannel.id}
+                  testId="class-dm-conversation"
+                  dm
+                  fill
+                  channelId={dmChannel.id}
+                  canSend={dmChannel.can_send}
+                  upload={chat.data.upload ?? null}
+                  notice={dmNotice && t(dmNotice)}
+                  label={t('chat.dm.with', { name: dmSel.name })}
+                  canModerate={!readOnly}
+                  emojis={emojis}
+                  composer={{
+                    placeholder: t('discussion.placeholder.dm', { name: dmSel.name }),
+                    label: t('discussion.label.dm', { name: dmSel.name }),
+                    help: t('discussion.help.noFile', { who: t('discussion.who.dm', { name: dmSel.name }) }),
+                    draft: draft?.channelId === dmChannel.id ? draft : undefined,
+                  }}
+                  onChannelChanged={onChannelChanged}
+                />
+              </div>
+            ) : channel ? (
+              <div data-testid="class-chat-conversation-wrap" className="flex min-h-0 flex-1 flex-col">
                 <ChatConversation
                   key={channel.id}
                   testId="class-chat-conversation"
+                  fill
                   channelId={channel.id}
                   canSend={channel.can_send}
                   upload={chat.data.upload ?? null}
                   notice={notice && t(notice)}
                   canModerate={canModerate}
+                  canPin={canModerate}
+                  canPinNew={chat.data.class_enabled}
                   mute={canModerate ? mute : undefined}
+                  emojis={emojis}
+                  onReplyPrivate={replyPrivate}
+                  canReplyPrivate={(m) => Boolean(m.sender && members.byAccount.has(m.sender.id))}
+                  composer={{
+                    placeholder: t('discussion.placeholder.class'),
+                    label: t('discussion.label.class'),
+                    help: memberCount !== undefined ? t('discussion.help.noFile', { who: t('discussion.who.class', { count: memberCount }) }) : undefined,
+                  }}
                   focus={focus}
+                  onFocusDone={() => setFocus(null)}
                   onFocusMissing={setFocusMissing}
                   onChannelChanged={() => void qc.invalidateQueries({ queryKey: classChatKey(cls.id) })}
                 />
@@ -200,12 +370,70 @@ export function DiscussionTab({ cls, reportsLink = null }: { cls: SchoolClass; r
             ) : (
               <EmptyState testId="class-chat-never" icon="message" title={t('chat.neverOn')} />
             )}
-          </>
-        )}
-      </section>
+          </section>
+          <DiscussionDetails
+            channelId={dmSel ? dmSel.channel_id : (channel?.id ?? null)}
+            dm={dmSel ? { name: dmSel.name, memberId: dmSel.member_id, online: online?.includes(dmSel.member_id) ?? false } : null}
+            classTitle={cls.title}
+            onlineIds={online}
+            names={members.names}
+            reports={channel ? { open: reportCount } : null}
+            onExamine={() => document.getElementById('reports')?.scrollIntoView?.({ block: 'start' })}
+            onJump={jump}
+            classSwitch={switchState(classSwitch, chat.data.class_enabled)}
+            dmSwitch={switchState(dmSwitch, chat.data.dm_enabled)}
+          />
+        </div>
+      )}
       {chat.data && channel && <ReportsSection classId={cls.id} readOnly={readOnly} link={reportsLink} onJump={jump} />}
-      {chat.data && <DmSection cls={cls} chat={chat.data} readOnly={readOnly} impersonating={impersonating} online={online} />}
+      <NewDmDialog
+        open={newDm}
+        onClose={() => setNewDm(false)}
+        members={[...members.byAccount.values()]}
+        busy={openDmWith.isPending}
+        onPick={(m) => openDmWith.mutate({ memberId: m.id, name: m.display_name })}
+      />
     </div>
+  )
+}
+
+/** "Nouveau message privé": the class's active students, narrowed by name; a pick opens (or makes) the DM. */
+function NewDmDialog({ open, onClose, members, busy, onPick }: { open: boolean; onClose: () => void; members: Member[]; busy: boolean; onPick: (m: Member) => void }) {
+  const { t } = useI18n()
+  const [q, setQ] = useState('')
+  const shown = members.filter((m) => fold(m.display_name).includes(fold(q.trim()))).sort((a, b) => a.display_name.localeCompare(b.display_name))
+  const close = () => {
+    setQ('')
+    onClose()
+  }
+  return (
+    <Modal testId="class-discussion-new-dialog" open={open} onClose={close} busy={busy} title={t('discussion.newDm.title')} closeLabel={t('common.close')}>
+      <div data-testid="class-discussion-new-dialog-body" className="flex flex-col gap-3 p-5">
+        <SearchField testId="class-discussion-new-search" label={t('discussion.newDm.search')} placeholder={t('discussion.newDm.search')} value={q} onChange={setQ} variant="bordered" />
+        {shown.length === 0 ? (
+          <p data-testid="class-discussion-new-empty" className="text-sm text-fg-muted">
+            {t('discussion.newDm.empty')}
+          </p>
+        ) : (
+          <ul data-testid="class-discussion-new-list" className="flex max-h-72 flex-col overflow-y-auto">
+            {shown.map((m) => (
+              <li key={m.id} data-testid={`class-discussion-new-item-${m.id}`}>
+                <button
+                  type="button"
+                  data-testid={`class-discussion-new-pick-${m.id}`}
+                  disabled={busy}
+                  onClick={() => onPick(m)}
+                  className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-start hover:bg-surface-muted focus-visible:shadow-glow focus-visible:outline-hidden"
+                >
+                  <ChatAvatar testId={`class-discussion-new-avatar-${m.id}`} name={m.display_name} toneKey={m.id} size={34} />
+                  <bdi data-testid={`class-discussion-new-name-${m.id}`}>{m.display_name}</bdi>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </Modal>
   )
 }
 
@@ -364,164 +592,3 @@ function ReportRow({ classId, r, readOnly, onJump }: { classId: string; r: ChatR
   )
 }
 
-/**
- * The private messages: the switch, the list (read whatever the switch, the
- * first page again on each DM event: app/chat-api.ts) and the selected
- * conversation. The owner writes while on and not read only; off, the list
- * and the conversations stay readable with a notice.
- */
-function DmSection({
-  cls,
-  chat,
-  readOnly,
-  impersonating,
-  online,
-}: {
-  cls: SchoolClass
-  chat: ClassChat
-  readOnly: boolean
-  impersonating: boolean
-  online: string[] | undefined
-}) {
-  const { t } = useI18n()
-  const qc = useQueryClient()
-  const { wanted, toggle, change } = useChatSwitch(cls.id, 'dm_enabled')
-  const list = useQuery(dmListQuery(qc, cls.id))
-  const more = useMutation({ mutationFn: () => loadOlderDms(qc, cls.id) })
-  const [picked, setPicked] = useState<DmSummary | null>(null)
-  // A DM that left the list (its member removed) is no longer selected.
-  const selected = (picked && list.data?.dms.find((d) => d.channel_id === picked.channel_id)) ?? null
-  // The selected DM as a channel: the owner sends while on, not read only, not impersonating.
-  const channel: ChatChannel | null = selected && {
-    id: selected.channel_id,
-    kind: 'dm',
-    member_id: selected.member_id,
-    enabled: chat.dm_enabled,
-    can_send: chat.dm_enabled && !readOnly,
-  }
-  const notice = channel && chatNotice(chat, channel, impersonating)
-  return (
-    <section data-testid="class-dm" aria-labelledby="class-dm-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
-      <div data-testid="class-dm-heading">
-        <h2 data-testid="class-dm-title" id="class-dm-title" className="text-base font-semibold">
-          {t('chat.dm.title')}
-        </h2>
-        <p data-testid="class-dm-hint" className="text-sm text-fg-muted">
-          {t('chat.dm.hint')}
-        </p>
-      </div>
-      <Switch
-        testId="class-dm-switch"
-        label={t('chat.dm.switch')}
-        hint={readOnly ? t('chat.switchReadOnly') : t('chat.dm.switchHint')}
-        checked={wanted ?? chat.dm_enabled}
-        disabled={readOnly || toggle.isPending}
-        onChange={(e) => {
-          if (!readOnly) change(e.target.checked)
-        }}
-      />
-      {toggle.isError && <FormError testId="class-dm-switch-error" message={t(errorMessageKey(toggle.error, { class_read_only: 'class.error.readOnly' }))} />}
-      {!chat.dm_enabled && (
-        <p data-testid="class-dm-off" role="status" className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-fg-muted">
-          {t('chat.dm.offList')}
-        </p>
-      )}
-      {list.isPending ? (
-        <SkeletonText testId="class-dm-loading" lines={3} />
-      ) : list.isError ? (
-        <FormError testId="class-dm-error" message={t(errorMessageKey(list.error))} />
-      ) : list.data.dms.length === 0 && !selected ? (
-        <EmptyState testId="class-dm-empty" icon="message" title={t('chat.dm.empty')} />
-      ) : (
-        <div data-testid="class-dm-layout" className="grid gap-4 md:grid-cols-[minmax(0,16rem)_minmax(0,1fr)]">
-          <div data-testid="class-dm-side" className="flex min-w-0 flex-col gap-2">
-            <ul data-testid="class-dm-list" aria-label={t('chat.dm.list')} className="flex flex-col gap-1">
-              {list.data.dms.map((d) => (
-                <DmRow
-                  key={d.channel_id}
-                  d={d}
-                  active={selected?.channel_id === d.channel_id}
-                  online={online?.includes(d.member_id) ?? false}
-                  onSelect={() => setPicked(d)}
-                />
-              ))}
-            </ul>
-            {list.data.more && (
-              <Button testId="class-dm-more" variant="ghost" size="sm" loading={more.isPending} onClick={() => more.mutate()}>
-                {t('chat.dm.more')}
-              </Button>
-            )}
-            {more.isError && <FormError testId="class-dm-more-error" message={t(errorMessageKey(more.error))} />}
-          </div>
-          {selected && channel && (
-            <div data-testid="class-dm-open" className="flex min-w-0 flex-col gap-3">
-              <div data-testid="class-dm-open-head" className="flex items-center justify-between gap-2">
-                <h3 data-testid="class-dm-open-title" dir="auto" className="truncate text-sm font-semibold">
-                  {t('chat.dm.with', { name: selected.name })}
-                </h3>
-                <Button testId="class-dm-close" variant="ghost" size="sm" onClick={() => setPicked(null)}>
-                  {t('chat.dm.close')}
-                </Button>
-              </div>
-              <ChatConversation
-                key={channel.id}
-                testId="class-dm-conversation"
-                dm
-                channelId={channel.id}
-                canSend={channel.can_send}
-                upload={chat.upload ?? null}
-                notice={notice && t(notice)}
-                label={t('chat.dm.with', { name: selected.name })}
-                canModerate={!readOnly}
-                onChannelChanged={() => {
-                  void qc.invalidateQueries({ queryKey: classChatKey(cls.id) })
-                  void qc.invalidateQueries({ queryKey: dmListKey(cls.id) })
-                }}
-              />
-            </div>
-          )}
-        </div>
-      )}
-    </section>
-  )
-}
-
-/** A student's DM in the list: initials (no photo) with the online dot, the name, the last message's time in the org's zone, the unread badge. */
-function DmRow({ d, active, online, onSelect }: { d: DmSummary; active: boolean; online: boolean; onSelect: () => void }) {
-  const { t } = useI18n()
-  const fmt = useFormat()
-  const testId = `class-dm-row-${d.member_id}`
-  return (
-    <li data-testid={testId}>
-      <button
-        type="button"
-        data-testid={`${testId}-open`}
-        aria-current={active || undefined}
-        onClick={onSelect}
-        className={cn(
-          'flex w-full items-center gap-2 rounded-lg px-2 py-2 text-start hover:bg-surface-muted focus-visible:shadow-glow focus-visible:outline-hidden',
-          active && 'bg-brand-subtle',
-        )}
-      >
-        <span data-testid={`${testId}-avatar-wrap`} className="relative shrink-0">
-          <ChatAvatar testId={`${testId}-avatar`} name={d.name} />
-          {online && <PresenceDot testId={`${testId}-online`} online className="absolute -end-0.5 -bottom-0.5 size-2.5 ring-2 ring-surface" />}
-        </span>
-        <span data-testid={`${testId}-text`} className="flex min-w-0 flex-1 flex-col">
-          <span data-testid={`${testId}-name`} dir="auto" className="truncate text-sm font-medium">
-            {d.name}
-          </span>
-          <time data-testid={`${testId}-time`} dateTime={d.last_message_at} className="text-xs text-fg-muted">
-            {fmt.dateTime(d.last_message_at)}
-          </time>
-          {online && (
-            <span data-testid={`${testId}-online-label`} className="sr-only">
-              {t('chat.presence.online')}
-            </span>
-          )}
-        </span>
-        <UnreadBadge testId={`${testId}-unread`} count={d.unread ?? 0} />
-      </button>
-    </li>
-  )
-}

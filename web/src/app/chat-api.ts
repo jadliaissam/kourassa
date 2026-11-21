@@ -129,6 +129,8 @@ export interface PendingMessage {
   body: string
   /** The attachment (M8-T03b). */
   file?: PendingFile
+  /** The message it replies to (UX3-T05): quoted while pending, sent as `reply_to`, kept by a retry. */
+  reply?: ChatReplyTo
   status: 'uploading' | 'sending' | 'failed'
   /** The refusal (an ApiError), when failed. */
   error: unknown
@@ -205,7 +207,7 @@ export function checkChatFile(file: File, upload: ChatUpload): FileRefusal | nul
  * muted writer (M8-T04b) is refused until the owner lifts the mute. The
  * failed row offers only "Abandonner".
  */
-const FINAL = new Set(['type_not_allowed', 'file_too_large', 'invalid_name', 'invalid_size', 'chat_muted'])
+const FINAL = new Set(['type_not_allowed', 'file_too_large', 'invalid_name', 'invalid_size', 'chat_muted', 'invalid_reply'])
 export const canRetry = (err: unknown) => !(isApiError(err) && FINAL.has(err.code))
 
 /** The write and send refusals told on screen; rate_limited is told with its wait (chatErrorText). */
@@ -231,6 +233,11 @@ export const CHAT_ERRORS: Partial<Record<string, MessageKey>> = {
   not_reportable: 'chat.error.notReportable',
   invalid_reason: 'chat.error.reason',
   member_not_found: 'chat.mute.unknown',
+  invalid_reply: 'chat.error.invalidReply',
+  invalid_emoji: 'chat.error.invalidEmoji',
+  pin_limit: 'chat.error.pinLimit',
+  not_a_reply: 'chat.error.notAReply',
+  not_class_channel: 'chat.error.notClassChannel',
 }
 
 /** How a refusal reads: rate_limited with its wait, the chat's codes, else the shared messages. */
@@ -527,6 +534,7 @@ const STATUS: Record<string, number> = {
   upload_mismatch: 409,
   files_not_configured: 503,
   chat_muted: 403,
+  invalid_reply: 400,
 }
 
 /** Refusals after which the uploaded file cannot be sent: a retry uploads it again. */
@@ -548,15 +556,26 @@ export const newClientId = () => crypto.randomUUID()
  * message replaces the pending one. Resolves with the refusal (an ApiError)
  * or null (also when cancelled).
  */
-export async function sendChatMessage(socket: SocketClient, qc: QueryClient, channelId: string, clientId: string, body: string, file?: File): Promise<unknown> {
+export async function sendChatMessage(
+  socket: SocketClient,
+  qc: QueryClient,
+  channelId: string,
+  clientId: string,
+  body: string,
+  file?: File,
+  /** `null`: no quote, whatever a failed attempt held (the quoted message is gone). */
+  replyTo?: ChatReplyTo | null,
+): Promise<unknown> {
   const at = new Date().toISOString()
   const held = qc.getQueryData<ChannelLog>(chatMessagesKey(channelId))?.pending.find((p) => p.client_id === clientId)
+  const reply = replyTo === null ? undefined : (replyTo ?? held?.reply)
   let attached: PendingFile | undefined = file ? { local: file } : held?.file
   const upload = attached !== undefined && attached.id === undefined
   patchPending(qc, channelId, clientId, (p) => ({
     client_id: clientId,
     body,
     file: attached && { ...attached, progress: upload ? 0 : undefined },
+    reply,
     status: upload ? 'uploading' : 'sending',
     error: null,
     at: p?.at ?? at,
@@ -582,7 +601,7 @@ export async function sendChatMessage(socket: SocketClient, qc: QueryClient, cha
       patchPending(qc, channelId, clientId, (p) => (p ? { ...p, file: done, status: 'sending' } : null))
     }
     const fileId = attached?.id
-    const payload = { client_id: clientId, body, ...(fileId ? { file_id: fileId } : {}) }
+    const payload = { client_id: clientId, body, ...(fileId ? { file_id: fileId } : {}), ...(reply ? { reply_to: reply.id } : {}) }
     let message: ChatMessage | undefined
     if (socket.getState().status === 'online') {
       try {
@@ -602,6 +621,7 @@ export async function sendChatMessage(socket: SocketClient, qc: QueryClient, cha
       const without = { ...old, pending: old.pending.filter((p) => p.client_id !== clientId) }
       return upsert(without, [stored])
     })
+    if (stored.file) void qc.invalidateQueries({ queryKey: ['chat', 'files', channelId] })
     return null
   } catch (err) {
     // Cancelled: the pending one is already gone.
@@ -609,7 +629,7 @@ export async function sendChatMessage(socket: SocketClient, qc: QueryClient, cha
     // A file the server will not take is uploaded again by the retry.
     const keep = attached && (isApiError(err) && STALE_FILE.has(err.code) ? { local: attached.local } : { local: attached.local, id: attached.id })
     // Shown again as failed even if a listed message had hidden it (or it was dropped).
-    patchPending(qc, channelId, clientId, (p) => ({ ...(p ?? { client_id: clientId, body, at }), file: keep, status: 'failed', error: err, shadowedBy: undefined }))
+    patchPending(qc, channelId, clientId, (p) => ({ ...(p ?? { client_id: clientId, body, at }), file: keep, reply, status: 'failed', error: err, shadowedBy: undefined }))
     return err
   } finally {
     if (uploads.get(key) === ctrl) uploads.delete(key)
@@ -640,8 +660,94 @@ export async function deleteChatMessage(qc: QueryClient, channelId: string, id: 
       ),
     },
   )
+  clearAnswerLinks(qc, channelId, id)
+  void qc.invalidateQueries({ queryKey: ['chat', 'files', channelId] })
   // A reported message now reads as a tombstone in the reports list.
   void qc.invalidateQueries({ queryKey: ['classes', 'chat-reports'] })
+}
+
+// Reactions, pins, answers (UX3-T05; server: docs/specs/chat.md "Reactions, replies, pins, answers").
+
+/** A pinned message as one line of text: its body, else its file's name. */
+export const pinText = (m: ChatMessage) => (m.body.replace(/\s+/g, ' ').trim() || m.file?.name || '').trim()
+
+export const chatPinsKey = (channelId: string) => ['chat', 'pins', channelId] as const
+
+/** The pinned messages of the class channel, newest pin first (at most 10). */
+export const chatPinsQuery = (channelId: string) =>
+  queryOptions({
+    queryKey: chatPinsKey(channelId),
+    queryFn: ({ signal }) => api.get<{ messages: ChatMessage[] }>(`/app/chat/channels/${enc(channelId)}/pins`, { signal }),
+    retry: false,
+  })
+
+/** Changes a held message (the thread's log and the pinned list), if held. */
+export function patchMessage(qc: QueryClient, channelId: string, id: string, fn: (m: ChatMessage) => ChatMessage) {
+  qc.setQueryData<ChannelLog>(chatMessagesKey(channelId), (old) => old && { ...old, messages: old.messages.map((m) => (m.id === id ? fn(m) : m)) })
+  qc.setQueryData<{ messages: ChatMessage[] }>(chatPinsKey(channelId), (old) => old && { messages: old.messages.map((m) => (m.id === id ? fn(m) : m)) })
+}
+
+/** A reaction's count set (a chip leaves at 0); `mine` is kept. */
+export function withReactionCount(m: ChatMessage, emoji: string, count: number): ChatMessage {
+  const cur = m.reactions ?? []
+  const has = cur.some((r) => r.emoji === emoji)
+  const next = has ? cur.map((r) => (r.emoji === emoji ? { ...r, count } : r)) : [...cur, { emoji, count, mine: false }]
+  return { ...m, reactions: next.filter((r) => r.count > 0) }
+}
+
+export function withReactionMine(m: ChatMessage, emoji: string, active: boolean): ChatMessage {
+  const cur = m.reactions ?? []
+  if (!cur.some((r) => r.emoji === emoji)) return active ? { ...m, reactions: [...cur, { emoji, count: 1, mine: true }] } : m
+  return { ...m, reactions: cur.map((r) => (r.emoji === emoji ? { ...r, mine: active } : r)) }
+}
+
+/** The owner's mark of a reply as the answer to `questionId` (or its removal), on the answer and on the question. */
+export function applyAnswered(qc: QueryClient, channelId: string, id: string, questionId: string, answered: boolean) {
+  qc.setQueryData<ChannelLog>(chatMessagesKey(channelId), (old) =>
+    old && {
+      ...old,
+      messages: old.messages.map((m) => {
+        if (m.id === id) return { ...m, answer: answered ? { question_id: questionId, at: new Date().toISOString() } : null }
+        // The mark moves: the question's earlier answer loses it.
+        if (answered && m.answer?.question_id === questionId) return { ...m, answer: null }
+        if (m.id === questionId) return answered ? { ...m, answer_id: id } : m.answer_id === id ? { ...m, answer_id: null } : m
+        return m
+      }),
+    },
+  )
+}
+
+/**
+ * A deleted message's links go with it: its question loses `answer_id`, its
+ * replies lose `answer`, and the replies quoting it say "deleted" (no excerpt).
+ */
+function clearAnswerLinks(qc: QueryClient, channelId: string, id: string) {
+  const quoted = (m: ChatMessage): ChatMessage => (m.reply_to?.id === id ? { ...m, reply_to: { ...m.reply_to, deleted: true, excerpt: '' } } : m)
+  const clear = (m: ChatMessage): ChatMessage => quoted(m.answer_id === id ? { ...m, answer_id: null } : m.answer?.question_id === id ? { ...m, answer: null } : m)
+  qc.setQueryData<ChannelLog>(chatMessagesKey(channelId), (old) => old && { ...old, messages: old.messages.map(clear) })
+  qc.setQueryData<{ messages: ChatMessage[] }>(chatPinsKey(channelId), (old) => old && { messages: old.messages.filter((m) => m.id !== id).map(clear) })
+}
+
+/** Toggles (or sets, with `on`) the caller's reaction; the answer's full list replaces the message's. */
+export async function toggleReaction(qc: QueryClient, channelId: string, id: string, emoji: string, on?: boolean): Promise<void> {
+  const r = await api.put<{ reactions: ChatReaction[] }>(`/app/chat/messages/${enc(id)}/reaction`, { emoji, ...(on === undefined ? {} : { on }) })
+  patchMessage(qc, channelId, id, (m) => ({ ...m, reactions: r.reactions }))
+}
+
+/** Pins or unpins (the owner, class channel); the pinned list is read again. */
+export async function setPinned(qc: QueryClient, channelId: string, id: string, pinned: boolean): Promise<void> {
+  if (pinned) await api.put(`/app/chat/messages/${enc(id)}/pin`, undefined)
+  else await api.delete(`/app/chat/messages/${enc(id)}/pin`)
+  patchMessage(qc, channelId, id, (m) => ({ ...m, pinned }))
+  await qc.invalidateQueries({ queryKey: chatPinsKey(channelId) })
+}
+
+/** Marks a reply as the answer to its question, or removes the mark (the owner). */
+export async function setAnswered(qc: QueryClient, channelId: string, m: ChatMessage, answered: boolean): Promise<void> {
+  if (answered) await api.put(`/app/chat/messages/${enc(m.id)}/answer`, undefined)
+  else await api.delete(`/app/chat/messages/${enc(m.id)}/answer`)
+  const q = m.reply_to?.id ?? m.answer?.question_id
+  if (q) applyAnswered(qc, channelId, m.id, q, answered)
 }
 
 /** Whether a refusal means the channel's state changed (refetch the class's list); a mute too (M8-T04b). */
@@ -767,9 +873,11 @@ export interface RecentDecision {
   author: ReportAuthor | null
 }
 
-interface ReportsPage {
+export interface ReportsPage {
   reports: ChatReport[]
   more: boolean
+  /** Open and handled totals (UX3-T04s), for the filters' counts. */
+  counts?: { open: number; handled: number }
 }
 
 export const REPORTS_PAGE = 50
@@ -1030,14 +1138,22 @@ const off = [
     const c = channelOf(event.data)
     if (!c) return
     dmEvent(qc, event.topic, c.channel)
-    if (observed(qc, c.channel)) void catchUp(qc, c.channel)
-    else void qc.invalidateQueries({ queryKey: chatMessagesKey(c.channel), refetchType: 'none' })
+    if (observed(qc, c.channel)) {
+      // The shared files change only when a new message carries a file.
+      const held = new Set(qc.getQueryData<ChannelLog>(chatMessagesKey(c.channel))?.messages.map((m) => m.id))
+      void catchUp(qc, c.channel).then(() => {
+        const log = qc.getQueryData<ChannelLog>(chatMessagesKey(c.channel))
+        if (log?.messages.some((m) => m.file && !held.has(m.id))) void qc.invalidateQueries({ queryKey: ['chat', 'files', c.channel] })
+      })
+    } else void qc.invalidateQueries({ queryKey: chatMessagesKey(c.channel), refetchType: 'none' })
     // The counts (M8-T05b), unless the channel is being read here: its mark follows, and its chat.read refetches them.
     if (!isReading(c.channel)) scheduleChatCounts(qc)
   }),
   events.on('chat.deleted', (event, qc) => {
     const c = channelOf(event.data)
     if (!c) return
+    clearAnswerLinks(qc, c.channel, c.id)
+    void qc.invalidateQueries({ queryKey: ['chat', 'files', c.channel] })
     if (observed(qc, c.channel)) void refreshMessage(qc, c.channel, c.id).catch(() => undefined)
     // Not on screen: read again from the newest page when it opens. Pending
     // and failed sends stay (only the stored messages are dropped).
@@ -1046,6 +1162,30 @@ const off = [
     void qc.invalidateQueries({ queryKey: ['classes', 'chat-reports'] })
     // A tombstone never counts (M8-T05a): an unread one leaves the badges.
     scheduleChatCounts(qc)
+  }),
+  events.on('chat.message_reaction', (event, qc) => {
+    const d = event.data as { channel?: unknown; id?: unknown; emoji?: unknown; count?: unknown } | undefined
+    if (typeof d?.channel !== 'string' || typeof d.id !== 'string' || typeof d.emoji !== 'string' || typeof d.count !== 'number') return
+    const { emoji, count } = d
+    patchMessage(qc, d.channel, d.id, (m) => withReactionCount(m, emoji, count))
+  }),
+  events.on('chat.reaction_mine', (event, qc) => {
+    const d = event.data as { channel?: unknown; id?: unknown; emoji?: unknown; active?: unknown } | undefined
+    if (typeof d?.channel !== 'string' || typeof d.id !== 'string' || typeof d.emoji !== 'string' || typeof d.active !== 'boolean') return
+    const { emoji, active } = d
+    patchMessage(qc, d.channel, d.id, (m) => withReactionMine(m, emoji, active))
+  }),
+  events.on('chat.message_pinned', (event, qc) => {
+    const d = event.data as { channel?: unknown; id?: unknown; pinned?: unknown } | undefined
+    if (typeof d?.channel !== 'string' || typeof d.id !== 'string' || typeof d.pinned !== 'boolean') return
+    const pinned = d.pinned
+    patchMessage(qc, d.channel, d.id, (m) => ({ ...m, pinned }))
+    void qc.invalidateQueries({ queryKey: chatPinsKey(d.channel) })
+  }),
+  events.on('chat.message_answered', (event, qc) => {
+    const d = event.data as { channel?: unknown; id?: unknown; question_id?: unknown; answered?: unknown } | undefined
+    if (typeof d?.channel !== 'string' || typeof d.id !== 'string' || typeof d.question_id !== 'string' || typeof d.answered !== 'boolean') return
+    applyAnswered(qc, d.channel, d.id, d.question_id, d.answered)
   }),
   events.on('chat.settings', (event, qc) => {
     const classId = (event.data as { class?: unknown } | undefined)?.class

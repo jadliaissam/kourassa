@@ -104,7 +104,8 @@ test('unread badges, read marks across tabs, reconnect, typing and presence', as
     await expect(s.getByTestId('class-chat-online')).toHaveCount(0)
   }
   const classmateView = (await (await youssef.request.get(`/app/classes/${cls.id}/chat/presence`)).json()) as Record<string, unknown>
-  expect(Object.keys(classmateView)).toEqual(['professor_online'])
+  // A classmate learns the professor's state and the people count (UX3-T02s), never another student's id.
+  expect(Object.keys(classmateView).sort()).toEqual(['online_count', 'professor_online'])
 
   // Amina writes twice: both professor tabs show 2 on the Discussion tab and in the navigation.
   await send(amina, 'student-chat', 'Bonjour, une question sur le TP.')
@@ -167,6 +168,8 @@ test('unread badges, read marks across tabs, reconnect, typing and presence', as
 
   // Then the professor types in the class channel: once that frame has reached the classmate,
   // neither DM frame did (his DM line is empty, his class line names only the professor).
+  // One conversation shows in the thread column (UX3-T05): back to the class channel first.
+  await prof.getByTestId('class-chat-row-open').click()
   await prof.getByTestId('class-chat-conversation-composer-input').fill('Je réponds à tous')
   await expect(youssef.getByTestId('student-chat-conversation-typing')).toHaveText('E2E Unread Prof est en train d’écrire…')
   await expect(youssef.getByTestId('student-dm-conversation-typing')).toHaveText('')
@@ -176,6 +179,7 @@ test('unread badges, read marks across tabs, reconnect, typing and presence', as
   await expect(prof.getByTestId('class-chat-conversation-typing')).toHaveText('Youssef Alami est en train d’écrire…')
   await expect(amina.getByTestId('student-chat-conversation-typing')).toContainText('Youssef Alami')
   await expect(youssef.getByTestId('student-chat-conversation-typing')).not.toContainText('Youssef Alami')
-  // The DM line goes 5 s after the last frame.
+  // The DM line goes 5 s after the last frame: back in the DM, its line is empty.
+  await prof.locator('[data-testid^="class-dm-row-"][data-testid$="-open"]').first().click()
   await expect(prof.getByTestId('class-dm-conversation-typing')).toHaveText('', { timeout: 10_000 })
 })

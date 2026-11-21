@@ -1,7 +1,7 @@
 // Chat search, jump to a message and shared files (UX3-T03s). Types and
 // fetchers only: UX3-T06 builds the screens. Server: docs/specs/chat.md
 // ("Search, jump, shared files (UX3-T03s)").
-import { queryOptions } from '@tanstack/react-query'
+import { infiniteQueryOptions, queryOptions } from '@tanstack/react-query'
 import { api } from '../api/client'
 import type { ChatFile, ChatMessage, ChatSender } from './chat-api'
 
@@ -155,5 +155,16 @@ export const chatSharedFilesQuery = (channelId: string, before?: string) =>
   queryOptions({
     queryKey: ['chat', 'files', channelId, before ?? null] as const,
     queryFn: ({ signal }) => api.get<ChatSharedFiles>(`/app/chat/channels/${enc(channelId)}/files${before ? `?before=${enc(before)}` : ''}`, { signal }),
+    retry: false,
+  })
+
+/** The shared files read page by page ("Voir plus"): keyset on the last row's message id. */
+export const chatSharedFilesInfiniteQuery = (channelId: string) =>
+  infiniteQueryOptions({
+    queryKey: ['chat', 'files', channelId, 'pages'] as const,
+    queryFn: ({ pageParam, signal }) =>
+      api.get<ChatSharedFiles>(`/app/chat/channels/${enc(channelId)}/files${pageParam ? `?before=${enc(pageParam)}` : ''}`, { signal }),
+    initialPageParam: '',
+    getNextPageParam: (last) => (last.more ? last.files.at(-1)?.message_id : undefined),
     retry: false,
   })
