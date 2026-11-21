@@ -176,7 +176,8 @@ test('an announcement to one TD group and grades published: the bell live, the e
   await expect(prof.locator('[data-testid^="announcements-a-"][data-testid$="-state"]')).toHaveText(['Publiée'])
 
   // TD A's student: the badge rises live (no reload), the bell names it, the email arrives.
-  await expect(amina.page.getByTestId(`${bell}-badge`)).toHaveText('1')
+  await expect(amina.page.getByTestId(`${bell}-badge`)).toBeVisible()
+  await expect(amina.page.getByTestId(bell)).toHaveAccessibleName('Notifications, 1 non lue')
   await amina.page.getByTestId(bell).click()
   const item = (p: Page, shell: string, kind: string) => p.locator(`[data-testid^="${shell}-item-"][data-kind="${kind}"]`)
   await expect(item(amina.page, bell, 'announcement.published')).toContainText(/Nouvelle annonce « \u2068?Examen déplacé en amphi A\u2069? »/)
@@ -207,14 +208,16 @@ test('an announcement to one TD group and grades published: the bell live, the e
   }
   const shell = 'student-class-shell-topbar-bell'
   await publishGrades('Contrôle 1')
-  await expect(amina.page.getByTestId(`${shell}-badge`)).toHaveText('1')
+  await expect(amina.page.getByTestId(`${shell}-badge`)).toBeVisible()
+  await expect(amina.page.getByTestId(shell)).toHaveAccessibleName('Notifications, 1 non lue')
   const gradesMail = await findMail(amina.email, 'grades_published', 'L3 BD Annonces')
   expect(gradesMail.text).not.toMatch(/\b14\b/)
 
   // She turns the grades email off: the next publication reaches the bell only.
   await emailPref(amina.page, 'grades', false)
   await publishGrades('Contrôle 2')
-  await expect(amina.page.getByTestId('account-shell-topbar-bell-badge')).toHaveText('2')
+  await expect(amina.page.getByTestId('account-shell-topbar-bell-badge')).toBeVisible()
+  await expect(amina.page.getByTestId('account-shell-topbar-bell')).toHaveAccessibleName('Notifications, 2 non lues')
   await amina.page.getByTestId('account-shell-topbar-bell').click()
   await expect(item(amina.page, 'account-shell-topbar-bell', 'grades.published')).toHaveCount(2)
   // The first publication's email came within a second or two: watch the

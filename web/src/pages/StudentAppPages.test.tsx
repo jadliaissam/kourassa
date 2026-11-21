@@ -58,7 +58,7 @@ test('the classes home: cards with group and status open the class page; the tab
   expect(screen.queryByTestId('home-class-groups-k2')).not.toBeInTheDocument()
   expect(screen.getByTestId('home-class-status-k2')).toHaveTextContent('En attente')
   expect(screen.getByTestId('home-join')).toHaveAttribute('href', '/join')
-  // Tabs in the bar (phones) and the sidebar (laptops), Classes current.
+  // The entries in the bottom nav (phones) and the icon rail (from 768px), Classes current.
   const bar = screen.getByTestId('home-shell-tabbar')
   expect(
     within(bar)
@@ -66,8 +66,8 @@ test('the classes home: cards with group and status open the class page; the tab
       .map((a) => a.getAttribute('href')),
   ).toEqual(['/home', '/home/grades', '/home/calendar', '/account'])
   expect(screen.getByTestId('home-shell-tabbar-item-classes')).toHaveAttribute('aria-current', 'page')
-  expect(screen.getByTestId('home-shell-sidebar-nav-item-grades')).toBeInTheDocument()
-  expect(screen.queryByTestId('home-shell-menu')).not.toBeInTheDocument()
+  expect(screen.getByTestId('home-shell-rail-item-grades')).toBeInTheDocument()
+  expect(screen.queryByTestId('home-shell-menu')).not.toBeInTheDocument() // no drawer menu button any more
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 
@@ -167,8 +167,10 @@ test('a professor on the account page keeps the professor shell', async () => {
   fakeApi({ account: PROFESSOR, routes: { 'GET /app/me/sessions': () => json(200, { sessions: [] }) } })
   renderApp('/account')
   expect(await screen.findByTestId('account-header')).toBeInTheDocument()
-  expect(screen.queryByTestId('account-shell-tabbar')).not.toBeInTheDocument()
-  expect(screen.getByTestId('account-shell-menu')).toBeInTheDocument()
+  // A professor's account page: home and account entries, not the student's four tabs.
+  expect(screen.getByTestId('account-shell-rail-item-home')).toBeInTheDocument()
+  expect(screen.getByTestId('account-shell-rail-item-account')).toHaveAttribute('aria-current', 'page')
+  expect(screen.queryByTestId('account-shell-rail-item-grades')).not.toBeInTheDocument()
 })
 
 test('the class page shows the course syllabus, folded, rendered when opened (M2-T01, M2-T10a)', async () => {

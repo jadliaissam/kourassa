@@ -9,9 +9,10 @@ import { Button } from '../ui/Button'
 import { cn } from '../ui/cn'
 import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
+import { iconButtonClasses } from '../ui/icon-button-styles'
 import { SkeletonText } from '../ui/Skeleton'
 import { memberNameQuery } from '../workspace/member-details-api'
-import { badgeText, describe, str, type Shown } from './notification-kinds'
+import { describe, str, type Shown } from './notification-kinds'
 import { markAllRead, markRead, notificationsQuery, unreadCountQuery, type Notification } from './notifications-api'
 
 // The bell (M7-T01b): the unread count, and a panel with the latest
@@ -117,20 +118,16 @@ export function NotificationBell({ testId, account }: { testId: string; account:
             setOpen(false)
           }
         }}
-        className={cn(
-          'relative inline-flex size-9 items-center justify-center rounded-lg text-fg-muted transition-[background-color,color,scale] duration-150 ease-out motion-reduce:transition-none',
-          'hover:bg-surface-muted hover:text-fg focus-visible:shadow-glow focus-visible:outline-hidden motion-safe:active:scale-95',
-        )}
+        className={cn(iconButtonClasses({ size: 'md' }), 'focus-visible:shadow-glow focus-visible:outline-hidden')}
       >
-        <Icon testId={`${testId}-icon`} name="bell" className="size-5" />
+        <Icon testId={`${testId}-icon`} name="bell" size={18} />
+        {/* Main's dot: something is unread. The count is in the button's name ("Notifications, 3 non lues"). */}
         {unread > 0 && (
           <span
             data-testid={`${testId}-badge`}
             aria-hidden="true"
-            className="absolute -end-0.5 -top-0.5 flex h-4 min-w-4 animate-pop-in items-center justify-center rounded-full bg-danger px-1 text-[0.625rem] leading-none font-semibold text-brand-fg tabular-nums motion-reduce:animate-none"
-          >
-            {badgeText(unread)}
-          </span>
+            className="absolute end-2 top-1.75 size-2 animate-pop-in rounded-full bg-danger ring-2 ring-surface motion-reduce:animate-none"
+          />
         )}
       </button>
       {open && (
@@ -144,7 +141,7 @@ export function NotificationBell({ testId, account }: { testId: string; account:
           onKeyDown={onKeyDown}
           className={cn(
             // Phones: a sheet under the header, its full width; larger: a popover at the bell.
-            'absolute inset-x-0 top-full z-40 flex max-h-[calc(100dvh-3.5rem-var(--banner-h,0px))] animate-pop-in flex-col border-b border-border bg-surface text-sm shadow-md outline-hidden motion-reduce:animate-none',
+            'absolute inset-x-0 top-full z-40 flex max-h-[calc(100dvh-3.3125rem-var(--banner-h,0px))] animate-pop-in flex-col border-b border-border bg-surface text-sm shadow-md outline-hidden motion-reduce:animate-none',
             'sm:inset-x-auto sm:end-0 sm:mt-2 sm:max-h-[70vh] sm:w-96 sm:rounded-xl sm:border',
           )}
         >

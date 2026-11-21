@@ -7,12 +7,12 @@ import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { cn } from '../ui/cn'
 import { Icon } from '../ui/Icon'
-import { Select } from '../ui/Select'
+import { Menu, MenuItem } from '../ui/Menu'
 import { myOrgsQuery } from './workspace-api'
 
 export type WorkspaceSection = 'classes' | 'calendar' | 'courses' | 'rubrics'
 
-/** SignedInShell for professors: Classes · Calendar (M7-T05a) · Courses · Rubrics, and the org switcher when they belong to 2+ orgs. */
+/** SignedInShell for professors: Classes · Calendar (M7-T05a) · Courses · Rubrics (owner decision D3), and the org button. */
 export function ProfessorShell({ orgId, active, children }: { orgId: string; active: WorkspaceSection; children: ReactNode }) {
   const { t } = useI18n()
   // The chat's unread messages over the professor's classes (M8-T05b).
@@ -27,64 +27,75 @@ export function ProfessorShell({ orgId, active, children }: { orgId: string; act
         { id: 'rubrics', label: t('nav.rubrics'), href: `/workspace/${orgId}/rubrics`, icon: 'clipboardCheck' },
       ]}
       activeId={active}
-      headerStart={<HeaderOrgSwitcher testId="prof-shell-topbar-org" orgId={orgId} />}
-      drawerExtra={<OrgSwitcher testId="prof-shell-drawer-org" orgId={orgId} />}
+      headerStart={<HeaderOrg testId="prof-shell-topbar-org" orgId={orgId} />}
     >
       {children}
     </SignedInShell>
   )
 }
 
-function useOrgSwitch() {
+function useOrgSwitch(orgId: string) {
   const navigate = useNavigate()
   const orgs = useQuery(myOrgsQuery).data ?? []
-  // A read-only impersonation cannot switch orgs (the server refuses): no switcher.
+  // A read-only impersonation cannot switch orgs (the server refuses): the name stays, as a plain label.
   const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
-  return { orgs: impersonating ? [] : orgs, go: (id: string) => void navigate({ to: '/workspace/$orgId', params: { orgId: id } }) }
+  return {
+    orgs,
+    current: orgs.find((o) => o.id === orgId),
+    canSwitch: !impersonating && orgs.length >= 2,
+    go: (id: string) => void navigate({ to: '/workspace/$orgId', params: { orgId: id } }),
+  }
 }
 
-/** The header's compact switcher (tablets and laptops), shown only with two or more orgs. */
-function HeaderOrgSwitcher({ testId, orgId }: { testId: string; orgId: string }) {
+/** Main's org button: h36 r10, a building icon and the org's name (cut with an ellipsis on phones). */
+const orgButton = 'inline-flex h-9 min-w-0 max-w-36 items-center gap-2 rounded-md border border-border bg-surface px-3 text-body-sm font-medium text-fg md:max-w-72'
+
+/**
+ * The header's org button: always the current org's name. With two or more
+ * orgs it opens a menu of them (choosing one opens its workspace); with one,
+ * or during an impersonation, it is a plain label.
+ */
+function HeaderOrg({ testId, orgId }: { testId: string; orgId: string }) {
   const { t } = useI18n()
-  const { orgs, go } = useOrgSwitch()
-  if (orgs.length < 2) return null
-  return (
-    <label data-testid={`${testId}-wrap`} className="relative hidden min-w-0 items-center sm:flex">
-      <Icon testId={`${testId}-icon`} name="building" className="pointer-events-none absolute start-2.5 size-4 text-fg-muted" />
-      <select
-        data-testid={testId}
-        aria-label={t('workspace.org')}
-        value={orgId}
-        onChange={(e) => go(e.target.value)}
-        className={cn(
-          'min-h-9 max-w-56 cursor-pointer appearance-none truncate rounded-lg border border-border bg-surface ps-8 pe-3 text-sm font-medium text-fg shadow-xs',
-          'transition-[border-color,box-shadow] duration-150 hover:border-fg-muted/40 focus-visible:border-ring focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none',
-        )}
-      >
-        {orgs.map((o) => (
-          <option key={o.id} data-testid={`${testId}-option-${o.id}`} value={o.id}>
-            {o.name}
-          </option>
-        ))}
-      </select>
-    </label>
+  const { orgs, current, canSwitch, go } = useOrgSwitch(orgId)
+  if (!current) return null
+  const face = (
+    <>
+      <Icon testId={`${testId}-icon`} name="building" size={16} />
+      <span data-testid={`${testId}-name`} className="truncate">
+        {current.name}
+      </span>
+    </>
   )
-}
-
-/** The full switcher for the phone drawer; shown only with two or more orgs. Choosing one opens its workspace. */
-export function OrgSwitcher({ testId, orgId }: { testId: string; orgId: string }) {
-  const { t } = useI18n()
-  const { orgs, go } = useOrgSwitch()
-  if (orgs.length < 2) return null
+  if (!canSwitch) {
+    return (
+      <span data-testid={`${testId}-label`} className={orgButton}>
+        {face}
+      </span>
+    )
+  }
   return (
-    <div data-testid={`${testId}-wrap`} className="px-1">
-      <Select
-        testId={testId}
-        label={t('workspace.org')}
-        value={orgId}
-        onChange={(e) => go(e.target.value)}
-        options={orgs.map((o) => ({ value: o.id, label: o.name }))}
-      />
-    </div>
+    <Menu
+      testId={testId}
+      label={`${t('workspace.org')} : ${current.name}`}
+      align="start"
+      triggerClassName={cn(orgButton, 'rounded-md hover:border-border-strong hover:bg-surface-subtle')}
+      trigger={
+        <>
+          {face}
+          <Icon testId={`${testId}-chevron`} name="chevronDown" size={14} className="text-fg-muted" />
+        </>
+      }
+    >
+      {(close) =>
+        orgs.map((o) => (
+          <MenuItem key={o.id} testId={`${testId}-option-${o.id}`} checked={o.id === orgId} close={close} onSelect={() => go(o.id)}>
+            <span data-testid={`${testId}-option-${o.id}-name`} className="truncate">
+              {o.name}
+            </span>
+          </MenuItem>
+        ))
+      }
+    </Menu>
   )
 }

@@ -8,7 +8,7 @@ import { Input } from '../ui/Input'
 import { ThemeToggle } from '../ui/ThemeToggle'
 
 const THEME_LABELS = { group: 'Theme', light: 'Light', dark: 'Dark', system: 'System' }
-const SHELL_LABELS = { nav: 'Main', menu: 'Menu', close: 'Close', skip: 'Skip to content' }
+const SHELL_LABELS = { nav: 'Main', skip: 'Skip to content' }
 
 const PROFESSOR_NAV: NavItem[] = [
   { id: 'classes', label: 'Classes', href: '/dev/app-shell', icon: 'classes' },
@@ -41,17 +41,16 @@ export function AuthDemoPage() {
   )
 }
 
-/** The current sidebar shell (replaced by the rail in UX1-T01). */
+/** The shell with a professor's entries: the header, the icon rail (the bottom nav on phones). */
 export function AppShellDemoPage() {
   return (
     <AppShell
       testId="demo-shell"
-      variant="sidebar"
       brand="Kourassa"
       nav={PROFESSOR_NAV}
       activeId="classes"
       labels={SHELL_LABELS}
-      sidebarFooter={<ThemeToggle testId="demo-shell-theme" labels={THEME_LABELS} />}
+      headerActions={<ThemeToggle testId="demo-shell-theme" labels={THEME_LABELS} />}
     >
       <PageHeader
         testId="demo-shell-header"
@@ -66,9 +65,10 @@ export function AppShellDemoPage() {
   )
 }
 
+/** The same shell with a student's entries. */
 export function StudentShellDemoPage() {
   return (
-    <AppShell testId="demo-student" variant="tabbar" brand="Kourassa" nav={STUDENT_NAV} activeId="classes" labels={SHELL_LABELS}>
+    <AppShell testId="demo-student" brand="Kourassa" nav={STUDENT_NAV} activeId="classes" labels={SHELL_LABELS}>
       <PageHeader
         testId="demo-student-header"
         title="Classes"

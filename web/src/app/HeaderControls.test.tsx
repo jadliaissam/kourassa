@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react'
-import { ADMIN, fakeApi } from '../test/fakeApi'
+import { ADMIN, PROFESSOR, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId } from '../test/testids'
 import { initials } from './initials'
@@ -70,4 +70,37 @@ test('the header switches language and theme and opens the account menu', async 
   fireEvent.click(user)
   fireEvent.mouseDown(screen.getByTestId('admin-shell-main'))
   expect(screen.queryByTestId('admin-shell-topbar-user-menu')).not.toBeInTheDocument()
+})
+
+// Main's header (UX1-T01): the logo and wordmark, the org button, then language as text,
+// theme, the bell (a dot, its count in the name) and the accent avatar.
+test('the professor header: logo, org button, language text, theme, bell, accent avatar', async () => {
+  fakeApi({
+    account: { ...PROFESSOR, display_name: 'Nadia Benali', active_org_id: 'org-a' },
+    routes: {
+      'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'Université Hassan II — FS', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
+      'GET /app/notifications/unread-count': () => json(200, { unread: 3 }),
+    },
+  })
+  renderApp('/workspace/org-a')
+  const bar = await screen.findByTestId('prof-shell-topbar')
+  expect(screen.getByTestId('prof-shell-topbar-brand-logo')).toHaveTextContent('K')
+  expect(screen.getByTestId('prof-shell-topbar-brand-name')).toHaveTextContent('Kourassa')
+  expect(await screen.findByTestId('prof-shell-topbar-org-label')).toHaveTextContent('Université Hassan II — FS')
+  const actions = screen.getByTestId('prof-shell-topbar-actions')
+  expect(
+    [...actions.querySelectorAll<HTMLElement>('[data-testid]')]
+      .map((e) => e.dataset.testid)
+      .filter((id) => /^prof-shell-topbar-(language|theme|bell|user)$/.test(id!)),
+  ).toEqual(['prof-shell-topbar-language', 'prof-shell-topbar-theme', 'prof-shell-topbar-bell', 'prof-shell-topbar-user'])
+  expect(screen.getByTestId('prof-shell-topbar-language')).toHaveTextContent('العربية')
+  expect(screen.getByTestId('prof-shell-topbar-theme')).toHaveAccessibleName('Thème')
+  expect(await screen.findByTestId('prof-shell-topbar-bell-badge')).toBeInTheDocument()
+  expect(screen.getByTestId('prof-shell-topbar-bell')).toHaveAccessibleName('Notifications, 3 non lues')
+  // The avatar: 34px, the accent (self) tone, the initials.
+  const avatar = screen.getByTestId('prof-shell-topbar-user-initials')
+  expect(avatar).toHaveTextContent('NB')
+  expect(avatar).toHaveClass('size-8.5', 'bg-brand', 'rounded-full')
+  expect(screen.getByTestId('prof-shell-topbar-user')).toHaveAccessibleName('Compte de Nadia Benali')
+  expectEveryElementHasTestId(bar)
 })

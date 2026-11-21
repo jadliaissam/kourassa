@@ -3,7 +3,6 @@ import type { Account } from '../auth/session'
 import { ADMIN, PROFESSOR, fakeApi, json, apiError } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
-import { badgeText } from './notification-kinds'
 import type { Notification } from './notifications-api'
 
 // The bell (M7-T01b): count, panel, sentences per kind (fr/ar), links, read
@@ -57,25 +56,23 @@ function setup(account: Account, { unread = 2, pages = [[n('n1', 'grades.publish
   return { ...api, state }
 }
 
-test('badge text: the count, 99+ above 99', () => {
-  expect(badgeText(1)).toBe('1')
-  expect(badgeText(99)).toBe('99')
-  expect(badgeText(100)).toBe('99+')
-})
-
-test('the badge shows the unread count with an accessible name', async () => {
+test('unread: a dot on the bell, the count in its accessible name', async () => {
   setup(STUDENT, { unread: 3 })
   renderApp('/home')
   const bell = await screen.findByTestId(BELL)
-  expect(await screen.findByTestId(`${BELL}-badge`)).toHaveTextContent('3')
+  const dot = await screen.findByTestId(`${BELL}-badge`)
+  // Main's dot: no number drawn, it is decorative; the name says the count.
+  expect(dot).toHaveTextContent('')
+  expect(dot).toHaveAttribute('aria-hidden', 'true')
+  expect(dot).toHaveClass('bg-danger', 'size-2')
   expect(bell).toHaveAccessibleName('Notifications, 3 non lues')
   expect(bell).toHaveAttribute('aria-expanded', 'false')
 })
 
-test('99+ and the empty state', async () => {
+test('more than 99 and the empty state', async () => {
   setup(STUDENT, { unread: 100, pages: [[]] })
   renderApp('/home')
-  expect(await screen.findByTestId(`${BELL}-badge`)).toHaveTextContent('99+')
+  expect(await screen.findByTestId(`${BELL}-badge`)).toBeInTheDocument()
   expect(screen.getByTestId(BELL)).toHaveAccessibleName('Notifications, plus de 99 non lues')
   fireEvent.click(screen.getByTestId(BELL))
   expect(await screen.findByTestId(`${BELL}-empty-title`)).toHaveTextContent('Aucune notification')
@@ -252,7 +249,8 @@ test('under impersonation the list shows and nothing is ever marked', async () =
 test('live: notification.created and notification.read refresh the count and an open list', async () => {
   const api = setup(STUDENT, { unread: 1, pages: [[n('n1', 'grades.published')]] })
   const r = renderApp('/home')
-  expect(await screen.findByTestId(`${BELL}-badge`)).toHaveTextContent('1')
+  expect(await screen.findByTestId(`${BELL}-badge`)).toBeInTheDocument()
+  expect(screen.getByTestId(BELL)).toHaveAccessibleName('Notifications, 1 non lue')
   await waitFor(() => expect(r.sockets.sockets).toHaveLength(1))
   act(() => r.sockets.last.accept(['user:s1']))
   fireEvent.click(screen.getByTestId(BELL))
@@ -262,7 +260,7 @@ test('live: notification.created and notification.read refresh the count and an 
   api.state.pages = [[n('n7', 'join.approved', { created_at: at(0) }), n('n1', 'grades.published')]]
   act(() => r.sockets.last.receive({ type: 'notification.created', topic: 'user:s1', seq: 1, data: { kind: 'join.approved' } }))
   expect(await screen.findByTestId(`${BELL}-item-n7`)).toBeInTheDocument()
-  await waitFor(() => expect(screen.getByTestId(`${BELL}-badge`)).toHaveTextContent('2'))
+  await waitFor(() => expect(screen.getByTestId(BELL)).toHaveAccessibleName('Notifications, 2 non lues'))
 
   // Read in another tab.
   api.state.unread = 0
@@ -343,8 +341,10 @@ test('an org switch reads the bell again in the new org', async () => {
     },
   })
   renderApp('/workspace/org-a')
-  expect(await screen.findByTestId('prof-shell-topbar-bell-badge')).toHaveTextContent('1')
-  fireEvent.change(await screen.findByTestId('prof-shell-topbar-org'), { target: { value: 'org-b' } })
-  await waitFor(() => expect(screen.getByTestId('prof-shell-topbar-bell-badge')).toHaveTextContent('4'))
+  expect(await screen.findByTestId('prof-shell-topbar-bell-badge')).toBeInTheDocument()
+  expect(screen.getByTestId('prof-shell-topbar-bell')).toHaveAccessibleName('Notifications, 1 non lue')
+  fireEvent.click(await screen.findByTestId('prof-shell-topbar-org'))
+  fireEvent.click(screen.getByTestId('prof-shell-topbar-org-option-org-b'))
+  await waitFor(() => expect(screen.getByTestId('prof-shell-topbar-bell')).toHaveAccessibleName('Notifications, 4 non lues'))
   expect(api.calls('GET /app/notifications/unread-count').length).toBeGreaterThanOrEqual(2)
 })

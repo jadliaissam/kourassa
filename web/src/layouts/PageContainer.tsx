@@ -15,8 +15,8 @@ interface PageContainerProps {
 
 /**
  * A page's paddings and its centered 1400px column (every desktop artboard:
- * `main` padded, then `max-width: 1400px; margin: 0 auto`). The sidebar
- * shell (AppShell) applies the same classes to its <main>, so pages inside
+ * `main` padded, then `max-width: 1400px; margin: 0 auto`). The shell
+ * (AppShell) applies the same classes to its <main>, so pages inside
  * it do not add this; it is for pages outside a shell and the UX1 shell.
  */
 export function PageContainer({ testId, rail = false, as: As = 'div', className, children }: PageContainerProps) {

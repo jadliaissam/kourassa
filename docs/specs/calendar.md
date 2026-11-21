@@ -33,7 +33,7 @@ T05a is the read and the view; T05b (below) the iCal feed (`GET /cal/{token}.ics
 - The admin and the other role: `403`; signed out `401`.
 
 ## Screens
-- **Nav:** "Calendrier" (ar "التقويم", the calendar icon) after Grades in the student's tabs (`/home/calendar`) and after Classes in the professor's sidebar (`/workspace/$orgId/calendar`).
+- **Nav:** "Calendrier" (ar "التقويم", the calendar icon) after Grades in the student's tabs (`/home/calendar`) and after Classes in the professor's rail (`/workspace/$orgId/calendar`).
 - **Month:** `?month=YYYY-MM` (none: this month in the org's zone). The toolbar: previous, next, "Aujourd'hui" (back to this month, disabled on it), the month's name. The read's window is the grid's days (whole weeks from Monday, 28 to 42 days), from midnight in the org's zone. Drawn once the zone is known (`WithTimeZone`, `calendar-zone-loading` / `-zone-failed`).
 - **Laptops (`lg`):** a 7-column month grid; the neighbouring months' days dimmed, today marked (`aria-current="date"`). **Phones:** an agenda of the month's days that have something, or "Rien de prévu ce mois-ci".
 - **Entries:** an item shows on its start's day and its end's day (once when the same, and a point once): "19:00–21:00", "Début 08:00", "Fin 08:00", "À rendre 23:59"; an item running across all the days shows once on the first, "En cours". Each with its kind (badge), title ("Séance · TD G1" for a session), class, and "Prolongé pour vous" when the student's extension moved it. Times in the item's zone (above).

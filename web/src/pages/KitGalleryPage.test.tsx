@@ -119,7 +119,7 @@ test('the layout demos render', async () => {
   shell.unmount()
 
   const { container, unmount } = renderApp('/dev/app-shell')
-  expect(await screen.findByTestId('demo-shell-sidebar-nav')).toBeInTheDocument()
+  expect(await screen.findByTestId('demo-shell-rail')).toBeInTheDocument()
   expectNoDuplicateTestIds(container)
   expectEveryElementHasTestId(container)
   unmount()

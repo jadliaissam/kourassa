@@ -149,7 +149,9 @@ describe('workspace and org switcher', () => {
     const { app, container } = renderApp('/workspace')
     expect(await screen.findByTestId('classes-header-description')).toHaveTextContent('UH2')
     expect(app.router.state.location.pathname).toBe('/workspace/org-a')
+    // The org's name stays in the header, as a plain label (nothing to switch to).
     expect(screen.queryByTestId('prof-shell-topbar-org')).not.toBeInTheDocument()
+    expect(await screen.findByTestId('prof-shell-topbar-org-label')).toHaveTextContent('UH2')
     expectNoDuplicateTestIds(container)
     expectEveryElementHasTestId(container)
   })
@@ -158,12 +160,16 @@ describe('workspace and org switcher', () => {
     const switches = workspaceBackend([ORG_A, ORG_B], 'org-a')
     const { app } = renderApp('/workspace/org-a/courses')
 
-    const select = await screen.findByTestId('prof-shell-topbar-org')
-    expect(select).toHaveValue('org-a')
-    // Owner rule (Round 81): the switcher sits at the header's start, opposite the user controls.
-    expect(screen.getByTestId('prof-shell-topbar-start')).toContainElement(select)
-    expect(screen.getByTestId('prof-shell-topbar-actions')).not.toContainElement(select)
-    fireEvent.change(select, { target: { value: 'org-b' } })
+    // Main's org button: the current org's name and a menu of the orgs, at the header's start.
+    const button = await screen.findByTestId('prof-shell-topbar-org')
+    expect(button).toHaveTextContent('UH2')
+    expect(button).toHaveAccessibleName('Établissement : UH2')
+    expect(screen.getByTestId('prof-shell-topbar-start')).toContainElement(button)
+    expect(screen.getByTestId('prof-shell-topbar-actions')).not.toContainElement(button)
+    fireEvent.click(button)
+    expect(screen.getByTestId('prof-shell-topbar-org-option-org-a')).toHaveAttribute('aria-checked', 'true')
+    expect(screen.getByTestId('prof-shell-topbar-org-option-org-b')).toHaveAttribute('aria-checked', 'false')
+    fireEvent.click(screen.getByTestId('prof-shell-topbar-org-option-org-b'))
     await waitFor(() => expect(app.router.state.location.pathname).toBe('/workspace/org-b'))
     expect(await screen.findByTestId('classes-header-description')).toHaveTextContent('UM5')
     expect(switches).toEqual(['org-b'])

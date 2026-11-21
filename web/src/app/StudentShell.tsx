@@ -8,9 +8,9 @@ import { SignedInShell } from './SignedInShell'
 export type StudentTab = 'classes' | 'grades' | 'calendar' | 'me'
 
 /**
- * The student app shell (M1-T06): a bottom tab bar Classes · Grades · Calendar · Me on
- * phones (mirrored in RTL by the grid), the same items in the sidebar on
- * laptops. Me is the account page until M1-T07 adds the profile.
+ * The student app shell (M1-T06): the bottom nav Classes · Grades · Calendar · Me on
+ * phones (mirrored in RTL by the grid), the same items in the icon rail from
+ * 768px. Me is the account page until M1-T07 adds the profile.
  * Spec: docs/specs/web-app.md.
  */
 export function StudentShell({ testId, activeId, children }: { testId: string; activeId: StudentTab; children: ReactNode }) {
@@ -24,7 +24,7 @@ export function StudentShell({ testId, activeId, children }: { testId: string; a
     { id: 'me', label: t('nav.me'), href: '/account', icon: 'me' },
   ]
   return (
-    <SignedInShell testId={testId} nav={nav} activeId={activeId} phoneTabbar>
+    <SignedInShell testId={testId} nav={nav} activeId={activeId}>
       {children}
     </SignedInShell>
   )

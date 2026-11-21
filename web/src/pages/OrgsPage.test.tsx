@@ -78,7 +78,7 @@ test('lists the active orgs by default and filters by status', async () => {
   expect(await screen.findByTestId('orgs-link-uh2')).toHaveTextContent('Université Hassan II')
   expect(screen.getByTestId('orgs-badge-uh2')).toHaveTextContent('Actif')
   expect(screen.queryByTestId('orgs-link-old')).not.toBeInTheDocument()
-  expect(screen.getByTestId('admin-shell-sidebar-nav-item-orgs')).toHaveAttribute('aria-current', 'page')
+  expect(screen.getByTestId('admin-shell-rail-item-orgs')).toHaveAttribute('aria-current', 'page')
   expectNoDuplicateTestIds(container)
   expectEveryElementHasTestId(container)
 

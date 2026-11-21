@@ -118,8 +118,8 @@ test('no banner on a professor session of their own', async () => {
 })
 
 // The header sticks below the banner (--banner-h), and a read-only
-// impersonation is offered no org switcher (the server refuses a switch).
-test('during an impersonation the header sits below the banner and has no org switcher', async () => {
+// impersonation is offered no org switcher (the server refuses a switch): the org's name stays, as a label.
+test('during an impersonation the header sits below the banner and the org is a plain label', async () => {
   const orgs = [
     { id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' },
     { id: 'org-b', name: 'UM5', slug: 'um5', timezone: 'Africa/Casablanca' },
@@ -128,6 +128,8 @@ test('during an impersonation the header sits below the banner and has no org sw
   renderApp('/workspace/org-a')
   expect(await screen.findByTestId('impersonation-banner')).toBeInTheDocument()
   await waitFor(() => expect(document.documentElement.style.getPropertyValue('--banner-h')).toMatch(/px$/))
-  expect(screen.getByTestId('prof-shell-topbar')).toHaveClass('top-[var(--banner-h,0px)]')
+  expect(screen.getByTestId('prof-shell-topbar')).toHaveClass('md:top-[var(--banner-h,0px)]')
+  expect(screen.getByTestId('prof-shell-rail')).toHaveClass('top-[calc(var(--banner-h,0px)+3.8125rem)]')
+  expect(await screen.findByTestId('prof-shell-topbar-org-label')).toHaveTextContent('UH2')
   expect(screen.queryByTestId('prof-shell-topbar-org')).not.toBeInTheDocument()
 })

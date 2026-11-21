@@ -71,7 +71,7 @@ describe('the professor', () => {
     expect(screen.queryByTestId('calendar-agenda-2026-12-02')).not.toBeInTheDocument()
     expect(screen.getByTestId('calendar-month')).toHaveTextContent('décembre 2026')
     // The nav entry.
-    expect(screen.getByTestId('prof-shell-sidebar-nav-item-calendar')).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByTestId('prof-shell-rail-item-calendar')).toHaveAttribute('aria-current', 'page')
     expectEveryElementHasTestId(container)
     expectNoDuplicateTestIds(container)
 
