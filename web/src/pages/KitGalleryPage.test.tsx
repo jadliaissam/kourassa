@@ -54,6 +54,27 @@ test('the kit gallery renders every component with unique test ids (dev only rou
     expect(screen.getByTestId(p('pagination-all-count'))).toHaveTextContent('12 sur 38 · Afficher tout')
     expect(screen.getByTestId(p('empty-state-state-title'))).toHaveTextContent('Aucun devoir')
   }
+  // Overlays, phone patterns and layout (UX0-T06), in both themes.
+  const overlays = ['dialogs', 'sheets', 'app-headers', 'action-bars', 'bottom-navs', 'breadcrumbs', 'page-headers']
+  for (const id of overlays) expect(screen.getByTestId(`kit-section-${id}`)).toBeInTheDocument()
+  for (const theme of ['light', 'dark']) {
+    const p = (id: string) => `kit-${theme}-${id}`
+    for (const id of overlays) expect(screen.getByTestId(p(id))).toHaveClass(theme)
+    expect(screen.getByTestId(p('app-headers-back-header-back'))).toHaveAccessibleName('Retour')
+    expect(screen.getByTestId(p('app-headers-root-header-title'))).toHaveClass('text-title-root')
+    expect(screen.getByTestId(p('action-bars-two-bar'))).toContainElement(screen.getByTestId(p('action-bars-two-publish')))
+    expect(screen.getByTestId(p('bottom-navs-app-nav-item-classes'))).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByTestId(p('bottom-navs-sections-nav-item-assignments-badge'))).toHaveTextContent('12')
+    expect(screen.getByTestId(p('breadcrumbs-trail-nav-item-here'))).toHaveAttribute('aria-current', 'page')
+    expect(screen.getByTestId(p('page-headers-detail-header-meta-2'))).toHaveTextContent('à rendre')
+    fireEvent.click(screen.getByTestId(p('dialogs-open-publish')))
+    expect((screen.getByTestId(p('dialogs-publish')) as HTMLDialogElement).open).toBe(true)
+    expect(screen.getByTestId(p('dialogs-publish-footer-note'))).toHaveTextContent('32 étudiants')
+    fireEvent.click(screen.getByTestId(p('dialogs-publish-close')))
+    fireEvent.click(screen.getByTestId(p('sheets-open-report')))
+    expect(screen.getByTestId(p('sheets-report-grabber'))).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId(p('sheets-report-close')))
+  }
   expect(screen.getByTestId('kit-table-row-b2')).toBeInTheDocument()
   // Every design token, in a light and a dark panel.
   expect(screen.getByTestId('kit-tokens-light')).toHaveClass('light')
@@ -82,10 +103,22 @@ test('the kit gallery renders every component with unique test ids (dev only rou
   expect((screen.getByTestId('kit-modal') as HTMLDialogElement).open).toBe(true)
   expectNoDuplicateTestIds(container)
   expectEveryElementHasTestId(container)
-})
+  // The whole gallery (~2.5 s alone) runs longer when the suite loads the machine.
+}, 20_000)
 
 test('the layout demos render', async () => {
-  const { container, unmount } = renderApp('/dev/shell')
+  // jsdom's matchMedia matches nothing: /dev/shell shows its phone page.
+  const shell = renderApp('/dev/shell')
+  expect(await screen.findByTestId('shell-phone-header')).toBeInTheDocument()
+  expect(screen.getByTestId('shell-phone-nav')).toBeInTheDocument()
+  expect(screen.getByTestId('shell-phone-actions')).toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('shell-phone-more'))
+  expect((screen.getByTestId('shell-sheet') as HTMLDialogElement).open).toBe(true)
+  expectNoDuplicateTestIds(shell.container)
+  expectEveryElementHasTestId(shell.container)
+  shell.unmount()
+
+  const { container, unmount } = renderApp('/dev/app-shell')
   expect(await screen.findByTestId('demo-shell-sidebar-nav')).toBeInTheDocument()
   expectNoDuplicateTestIds(container)
   expectEveryElementHasTestId(container)
@@ -101,3 +134,22 @@ test('the layout demos render', async () => {
   expectNoDuplicateTestIds(auth.container)
   expectEveryElementHasTestId(auth.container)
 })
+
+test('/dev/shell from 768px: the desktop page, with the phone page in a frame under it', async () => {
+  const original = window.matchMedia
+  window.matchMedia = ((query: string) => ({ ...original(query), matches: query === '(min-width: 48rem)' })) as typeof window.matchMedia
+  try {
+    const { container } = renderApp('/dev/shell')
+    expect(await screen.findByTestId('shell-desktop-header')).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('shell-desktop-add'))
+    expect(screen.getByTestId('shell-desktop-column')).toHaveClass('max-w-page')
+    expect(screen.getByTestId('shell-desktop-crumbs-item-here')).toHaveAttribute('aria-current', 'page')
+    expect((screen.getByTestId('shell-dialog') as HTMLDialogElement).open).toBe(true)
+    expect(screen.getByTestId('shell-demo-phone')).toContainElement(screen.getByTestId('shell-phone-nav'))
+    expectNoDuplicateTestIds(container)
+    expectEveryElementHasTestId(container)
+  } finally {
+    window.matchMedia = original
+  }
+})
+

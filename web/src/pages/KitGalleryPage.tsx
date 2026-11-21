@@ -19,6 +19,7 @@ import { ToastProvider } from '../ui/ToastProvider'
 import { useToast } from '../ui/toast-context'
 import { KitAvatars, KitBadges, KitButtons, KitCards, KitFields, KitIconButtons, KitIcons, KitMenus, KitSearch, KitTabs } from './KitComponents'
 import { KitAdditionSections } from './KitAdditions'
+import { KitOverlaySections } from './KitOverlays'
 import { KitTokens } from './KitTokens'
 
 const THEME_LABELS = { group: 'Theme', light: 'Light', dark: 'Dark', system: 'System' }
@@ -131,7 +132,9 @@ export function KitGalleryPage() {
 
         <KitAdditionSections Section={Section} />
 
-        <Section id="overlays" title="Modal, drawer, toast">
+        <KitOverlaySections Section={Section} />
+
+        <Section id="overlays" title="Modal (the Dialog), drawer, toast">
           <Button testId="kit-open-modal" variant="secondary" onClick={() => setModal(true)}>
             Open modal
           </Button>

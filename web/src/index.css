@@ -318,6 +318,10 @@
      `border-create border-dashed border-border-strong`. */
   --border-width-create: 1.5px;
 
+  /* The page column (UX decision 5, UX0-T06): every desktop artboard puts
+     its content in a centered 1400px column (`max-w-page`). */
+  --container-page: 87.5rem;
+
   /* Type scale (design-spec §1.1, measured on the artboards). Pair the title
      steps and `display` with `font-display` (Space Grotesk); the others are
      Inter. Where an artboard leaves the line height to the root (1.45), the
@@ -336,6 +340,9 @@
   --text-title-2: 1.25rem; /* 20px phone h1 (app header) */
   --text-title-2--line-height: 1.2;
   --text-title-2--font-weight: 600;
+  --text-title-root: 1.5rem; /* 24px phone root page title, no back button (MClasses, 8 phone h1s) */
+  --text-title-root--line-height: 1.45;
+  --text-title-root--font-weight: 600;
   --text-title-dialog: 1.25rem; /* 20px desktop dialog title (inherits 1.45) */
   --text-title-dialog--line-height: 1.45;
   --text-title-dialog--font-weight: 600;
@@ -396,6 +403,7 @@
   --animate-pop-in: pop-in 200ms var(--ease-snappy) backwards;
   --animate-slide-in-start: slide-in-start 250ms var(--ease-snappy) backwards;
   --animate-slide-in-end: slide-in-end 250ms var(--ease-snappy) backwards;
+  --animate-sheet-in: sheet-in 250ms var(--ease-snappy) backwards;
   --animate-toast-in: toast-in 220ms var(--ease-snappy) backwards;
   --animate-step-in: step-in 280ms var(--ease-snappy) backwards;
   --animate-success-pop: success-pop 420ms var(--ease-snappy) backwards;
@@ -423,6 +431,12 @@
   @keyframes slide-in-end {
     from {
       transform: translateX(calc(100% * var(--dir-sign, 1)));
+    }
+  }
+  /* A bottom sheet rises from the bottom edge (UX0-T06). */
+  @keyframes sheet-in {
+    from {
+      transform: translateY(100%);
     }
   }
   @keyframes toast-in {

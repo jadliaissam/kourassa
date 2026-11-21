@@ -595,7 +595,12 @@ const devRoutes = import.meta.env.DEV
       createRoute({
         getParentRoute: () => rootRoute,
         path: '/dev/shell',
-        component: lazyRouteComponent(() => import('./pages/LayoutDemoPages'), 'ProfessorShellDemoPage'),
+        component: lazyRouteComponent(() => import('./pages/ShellDemoPage'), 'ProfessorShellDemoPage'),
+      }),
+      createRoute({
+        getParentRoute: () => rootRoute,
+        path: '/dev/app-shell',
+        component: lazyRouteComponent(() => import('./pages/LayoutDemoPages'), 'AppShellDemoPage'),
       }),
       createRoute({
         getParentRoute: () => rootRoute,

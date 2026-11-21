@@ -110,6 +110,7 @@ const TYPE: { id: string; className: string; sample: string }[] = [
   { id: 'display', className: 'font-display text-display tabular-nums', sample: '14,6 /20' },
   { id: 'title-1', className: 'font-display text-title-1', sample: 'L3 Informatique — Algorithmique' },
   { id: 'title-1-m', className: 'font-display text-title-1-m', sample: 'Mon compte' },
+  { id: 'title-root', className: 'font-display text-title-root', sample: 'Classes' },
   { id: 'title-2', className: 'font-display text-title-2', sample: 'Devoirs' },
   { id: 'title-dialog', className: 'font-display text-title-dialog', sample: 'Importer des étudiants' },
   { id: 'title-3', className: 'font-display text-title-3', sample: 'Sections épinglées' },

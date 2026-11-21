@@ -165,7 +165,7 @@ test('phoneTabbar: the sidebar for laptops, a phone tab bar instead of the drawe
   expect(screen.queryByTestId('stu-menu')).not.toBeInTheDocument()
   expect(screen.queryByTestId('stu-drawer')).not.toBeInTheDocument()
   // Room for the bar on phones only; overlays told its height (no matchMedia in jsdom: a phone).
-  expect(screen.getByTestId('stu-main')).toHaveClass('pb-28', 'lg:pb-6')
+  expect(screen.getByTestId('stu-main')).toHaveClass('pb-28', 'lg:pb-10')
   expect(root.style.getPropertyValue('--bottom-bar-height')).toContain('3.5rem')
   expectNoDuplicateTestIds(container)
   expectEveryElementHasTestId(container)

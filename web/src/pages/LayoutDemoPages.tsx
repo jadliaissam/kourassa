@@ -1,4 +1,4 @@
-// Dev-only demos of the layouts (routes /dev/auth, /dev/shell, /dev/student-shell).
+// Dev-only demos of the layouts (routes /dev/auth, /dev/shell, /dev/app-shell, /dev/student-shell).
 import { AppShell, type NavItem } from '../layouts/AppShell'
 import { AuthLayout } from '../layouts/AuthLayout'
 import { PageHeader } from '../layouts/PageHeader'
@@ -11,9 +11,9 @@ const THEME_LABELS = { group: 'Theme', light: 'Light', dark: 'Dark', system: 'Sy
 const SHELL_LABELS = { nav: 'Main', menu: 'Menu', close: 'Close', skip: 'Skip to content' }
 
 const PROFESSOR_NAV: NavItem[] = [
-  { id: 'classes', label: 'Classes', href: '/dev/shell', icon: 'classes' },
-  { id: 'grades', label: 'Grades', href: '/dev/shell#grades', icon: 'grades' },
-  { id: 'me', label: 'Account', href: '/dev/shell#me', icon: 'me' },
+  { id: 'classes', label: 'Classes', href: '/dev/app-shell', icon: 'classes' },
+  { id: 'grades', label: 'Grades', href: '/dev/app-shell#grades', icon: 'grades' },
+  { id: 'me', label: 'Account', href: '/dev/app-shell#me', icon: 'me' },
 ]
 
 const STUDENT_NAV: NavItem[] = [
@@ -41,7 +41,8 @@ export function AuthDemoPage() {
   )
 }
 
-export function ProfessorShellDemoPage() {
+/** The current sidebar shell (replaced by the rail in UX1-T01). */
+export function AppShellDemoPage() {
   return (
     <AppShell
       testId="demo-shell"
