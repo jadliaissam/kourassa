@@ -51,7 +51,7 @@ test('limit 4: the third absence warns, the fourth tells the student and the pro
   const base = `/app/classes/${cls.id}`
 
   // The limit, in the Overview: off by default, then 4.
-  await prof.goto(`/workspace/${orgId}/classes/${cls.id}`)
+  await prof.goto(`/workspace/${orgId}/classes/${cls.id}?tab=settings`)
   await expect(prof.getByTestId('class-absence-limit-state')).toHaveText('Désactivée : aucune alerte d’absences.')
   await prof.getByTestId('class-absence-limit-input').fill('4')
   await prof.getByTestId('class-absence-limit-save').click()

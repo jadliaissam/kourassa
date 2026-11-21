@@ -49,8 +49,12 @@ test('a professor creates a class, edits it, regenerates its join code and runs 
   await expect(code).toHaveText(/^[A-HJ-NP-Z2-9]{8}$/)
   const before = await code.textContent()
 
+  // The settings are in the Réglages tab (UX2-T02); the join card stays on the overview.
+  await prof.getByTestId('class-tabs-tab-settings').click()
   await prof.getByTestId('class-join-auto-approve').check()
   await prof.getByTestId('class-save').click()
+  await expect(prof.getByText('Classe enregistrée.')).toBeVisible()
+  await prof.getByTestId('class-tabs-tab-overview').click()
   await expect(prof.getByTestId('class-join-state')).toContainText('sans validation')
 
   await prof.getByTestId('class-join-regenerate').click()

@@ -677,6 +677,7 @@
   "class.archived": "Archivée",
   "class.archivedBody": "Classe archivée, en lecture seule. Elle sera supprimée le {date}.",
   "class.archivedToast": "Classe archivée.",
+  "class.breadcrumb": "Fil d’Ariane",
   "class.attendanceSettings": "Présence",
   "class.createHint": "Les réglages (inscription, présence, notes) se modifient ensuite sur la page de la classe.",
   "class.created": "Classe créée.",
@@ -726,6 +727,10 @@
   "class.new": "Nouvelle classe",
   "class.saved": "Classe enregistrée.",
   "class.settings": "Réglages",
+  "class.studentsCount": {
+    "one": "{count} étudiant",
+    "other": "{count} étudiants"
+  },
   "class.tab.announcements": "Annonces",
   "class.tab.assignments": "Devoirs",
   "class.tab.attendance": "Présence",
@@ -735,8 +740,17 @@
   "class.tab.materials": "Supports",
   "class.tab.overview": "Aperçu",
   "class.tab.quizzes": "Quiz",
+  "class.tab.settings": "Réglages",
   "class.tab.students": "Étudiants",
   "class.tabSoon": "Cette section arrive bientôt.",
+  "class.tabCount.students": {
+    "one": "{count} inscrit",
+    "other": "{count} inscrits"
+  },
+  "class.tabCount.toGrade": {
+    "one": "{count} à noter",
+    "other": "{count} à noter"
+  },
   "class.tabs": "Sections de la classe",
   "class.unarchive": "Désarchiver",
   "class.unarchived": "Classe désarchivée.",

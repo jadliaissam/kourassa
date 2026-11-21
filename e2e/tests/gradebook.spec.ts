@@ -83,8 +83,8 @@ test('a professor types grades with the keyboard and overrides a quiz cell; the 
   await join(browser, cls.join_code, 'Youssef Alami')
 
   // The class lets its students be emailed about grades (off by default,
-  // M7-T01d4): the professor turns it on in the class's overview.
-  await prof.goto(`/workspace/${orgId}/classes/${cls.id}`)
+  // M7-T01d4): the professor turns it on in the class's Réglages tab.
+  await prof.goto(`/workspace/${orgId}/classes/${cls.id}?tab=settings`)
   const classGrades = prof.getByTestId('class-email-grades')
   await expect(classGrades).not.toBeChecked()
   const switched = prof.waitForResponse((r) => r.url().endsWith(`${root}/email-settings`) && r.request().method() === 'PUT' && r.ok())

@@ -38,7 +38,7 @@ test('the students see the AI notice until the professor turns it off', async ({
   )
 
   // The professor: Arabic comments, then the notice off.
-  await prof.goto(`/workspace/${orgId}/classes/${cls.id}`)
+  await prof.goto(`/workspace/${orgId}/classes/${cls.id}?tab=settings`)
   await expect(prof.getByTestId('class-ai-notice')).toBeChecked()
   await prof.getByTestId('class-ai-language').selectOption('ar')
   await expect.poll(async () => ((await (await prof.request.get(`/app/classes/${cls.id}`)).json()) as { class: { ai_language: string } }).class.ai_language).toBe('ar')

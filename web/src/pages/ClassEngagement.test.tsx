@@ -54,7 +54,7 @@ function backend(c: SchoolClass, { account = PROF, refuse = '' } = {}) {
 
 test('the card: off by default; turning it on fills the preset and saves nothing until "Enregistrer"; the body is the change only', async () => {
   const api = backend(cls())
-  const { container } = renderApp('/workspace/org-a/classes/k')
+  const { container } = renderApp('/workspace/org-a/classes/k?tab=settings')
   expect(await screen.findByTestId('class-engagement-title')).toHaveTextContent('Points d’engagement')
   const sw = await screen.findByTestId('class-engagement-enabled')
   expect(sw).not.toBeChecked()
@@ -127,7 +127,7 @@ test('the card: off by default; turning it on fills the preset and saves nothing
 
 test('the card: the leaderboard switch (off by default) is saved alone, and with the switch when turned on together', async () => {
   const api = backend(cls())
-  renderApp('/workspace/org-a/classes/k')
+  renderApp('/workspace/org-a/classes/k?tab=settings')
   fireEvent.click(await screen.findByTestId('class-engagement-enabled'))
   const lb = screen.getByTestId('class-engagement-leaderboard')
   expect(lb).not.toBeChecked()
@@ -147,7 +147,7 @@ test('the card: the leaderboard switch (off by default) is saved alone, and with
 
 test('the card: a refused save says why (invalid_rules, class_read_only)', async () => {
   backend(cls(), { refuse: 'invalid_rules' })
-  const first = renderApp('/workspace/org-a/classes/k')
+  const first = renderApp('/workspace/org-a/classes/k?tab=settings')
   fireEvent.click(await screen.findByTestId('class-engagement-enabled'))
   fireEvent.click(screen.getByTestId('class-engagement-save'))
   expect(await screen.findByTestId('class-engagement-error')).toHaveTextContent('Règles refusées')
@@ -157,7 +157,7 @@ test('the card: a refused save says why (invalid_rules, class_read_only)', async
   first.unmount()
 
   backend(cls(), { refuse: 'class_read_only' })
-  renderApp('/workspace/org-a/classes/k')
+  renderApp('/workspace/org-a/classes/k?tab=settings')
   fireEvent.click(await screen.findByTestId('class-engagement-enabled'))
   fireEvent.click(screen.getByTestId('class-engagement-save'))
   expect(await screen.findByTestId('class-engagement-error')).toHaveTextContent('Cette classe est en lecture seule')
@@ -165,7 +165,7 @@ test('the card: a refused save says why (invalid_rules, class_read_only)', async
 
 test('the card: read-only on an archived class and under impersonation (no save, nothing sent)', async () => {
   const archived = backend(cls({ archived_at: '2026-10-30T12:00:00Z' }))
-  const first = renderApp('/workspace/org-a/classes/k')
+  const first = renderApp('/workspace/org-a/classes/k?tab=settings')
   expect(await screen.findByTestId('class-engagement-enabled')).toBeDisabled()
   expect(screen.getByTestId('class-engagement-hint')).toHaveTextContent('lecture seule')
   expect(screen.queryByTestId('class-engagement-save')).toBeNull()
@@ -176,7 +176,7 @@ test('the card: read-only on an archived class and under impersonation (no save,
 
   const imp = backend(cls(), { account: { ...PROF, impersonator_id: 'admin-1' } })
   imp.data.enabled = true
-  const second = renderApp('/workspace/org-a/classes/k')
+  const second = renderApp('/workspace/org-a/classes/k?tab=settings')
   expect(await screen.findByTestId('class-engagement-enabled')).toBeDisabled()
   expect(screen.getByTestId('class-engagement-enabled')).toBeChecked()
   expect(rule('attendance-present')).toBeDisabled()

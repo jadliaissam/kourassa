@@ -35,7 +35,7 @@ test('points: the preset, an attendance and a mark give the total live; a rule a
   const base = `/app/classes/${cls.id}`
 
   // Off by default: the card says so and nothing is saved until "Enregistrer".
-  await prof.goto(`/workspace/${orgId}/classes/${cls.id}`)
+  await prof.goto(`/workspace/${orgId}/classes/${cls.id}?tab=settings`)
   await expect(prof.getByTestId('class-engagement-never-grades')).toHaveText('Les points ne comptent jamais dans les notes : ni dans le carnet de notes, ni dans l’export, ni dans la note de passage.')
   await expect(prof.getByTestId('class-engagement-enabled')).not.toBeChecked()
   await prof.getByTestId('class-engagement-enabled').check()
@@ -87,7 +87,7 @@ test('points: the preset, an attendance and a mark give the total live; a rule a
 
   // A rule saved at 0: its points go, live for the student, in the Students tab and on this page.
   const overview = await prof.context().newPage()
-  await overview.goto(`/workspace/${orgId}/classes/${cls.id}`)
+  await overview.goto(`/workspace/${orgId}/classes/${cls.id}?tab=settings`)
   await expect(overview.getByTestId('class-engagement-enabled')).toBeChecked()
   await overview.getByTestId('class-engagement-rule-attendance-present').fill('0')
   await overview.getByTestId('class-engagement-save').click()

@@ -296,7 +296,7 @@ const rule = (k: string, f: string) => screen.getByTestId(`class-risk-${k}-${f}`
 
 test('the rules card: on by default with the four rules and their text; only the changed set is sent; ranges are checked first', async () => {
   const api = backend()
-  const { container } = renderApp('/workspace/org-a/classes/k')
+  const { container } = renderApp('/workspace/org-a/classes/k?tab=settings')
   expect(await screen.findByTestId('class-risk-title')).toHaveTextContent('Étudiants à suivre')
   const sw = await screen.findByTestId('class-risk-enabled')
   expect(sw).toBeChecked()
@@ -342,14 +342,14 @@ test('the rules card: on by default with the four rules and their text; only the
 
 test('the rules card: a server refusal reads as its message; read-only class and impersonation: no save, fields locked', async () => {
   backend({ refuse: 'invalid_rules' })
-  const first = renderApp('/workspace/org-a/classes/k')
+  const first = renderApp('/workspace/org-a/classes/k?tab=settings')
   fireEvent.change(await screen.findByTestId('class-risk-absences-count'), { target: { value: '5' } })
   fireEvent.click(screen.getByTestId('class-risk-save'))
   expect(await screen.findByTestId('class-risk-error')).toHaveTextContent('ne sont pas valides')
   first.unmount()
 
   backend({ archived: true })
-  const second = renderApp('/workspace/org-a/classes/k')
+  const second = renderApp('/workspace/org-a/classes/k?tab=settings')
   expect(await screen.findByTestId('class-risk-hint')).toHaveTextContent('lecture seule')
   expect(await screen.findByTestId('class-risk-enabled')).toBeDisabled()
   expect(screen.queryByTestId('class-risk-save')).toBeNull()
@@ -357,7 +357,7 @@ test('the rules card: a server refusal reads as its message; read-only class and
   second.unmount()
 
   backend({ account: { ...PROF, impersonator_id: 'admin-1' } as Account })
-  renderApp('/workspace/org-a/classes/k')
+  renderApp('/workspace/org-a/classes/k?tab=settings')
   await screen.findByTestId('class-risk-rules')
   expect(screen.queryByTestId('class-risk-save')).toBeNull()
 })

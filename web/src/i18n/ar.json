@@ -705,6 +705,7 @@
   "class.archived": "مؤرشف",
   "class.archivedBody": "قسم مؤرشف، للقراءة فقط. سيُحذف في {date}.",
   "class.archivedToast": "تمت أرشفة القسم.",
+  "class.breadcrumb": "مسار التنقل",
   "class.attendanceSettings": "الحضور",
   "class.createHint": "تُعدَّل الإعدادات (التسجيل، الحضور، النقط) لاحقًا في صفحة القسم.",
   "class.created": "تم إنشاء القسم.",
@@ -754,6 +755,14 @@
   "class.new": "قسم جديد",
   "class.saved": "تم حفظ القسم.",
   "class.settings": "الإعدادات",
+  "class.studentsCount": {
+    "zero": "لا طلبة",
+    "one": "طالب واحد",
+    "two": "طالبان",
+    "few": "{count} طلبة",
+    "many": "{count} طالباً",
+    "other": "{count} طالب"
+  },
   "class.tab.announcements": "الإعلانات",
   "class.tab.assignments": "الفروض",
   "class.tab.attendance": "الحضور",
@@ -763,8 +772,25 @@
   "class.tab.materials": "الموارد",
   "class.tab.overview": "نظرة عامة",
   "class.tab.quizzes": "الاختبارات",
+  "class.tab.settings": "الإعدادات",
   "class.tab.students": "الطلبة",
   "class.tabSoon": "هذه الصفحة قادمة قريبًا.",
+  "class.tabCount.students": {
+    "zero": "لا مسجلين",
+    "one": "مسجل واحد",
+    "two": "مسجلان",
+    "few": "{count} مسجلين",
+    "many": "{count} مسجلاً",
+    "other": "{count} مسجل"
+  },
+  "class.tabCount.toGrade": {
+    "zero": "لا شيء للتنقيط",
+    "one": "واحد للتنقيط",
+    "two": "اثنان للتنقيط",
+    "few": "{count} للتنقيط",
+    "many": "{count} للتنقيط",
+    "other": "{count} للتنقيط"
+  },
   "class.tabs": "صفحات القسم",
   "class.unarchive": "إلغاء الأرشفة",
   "class.unarchived": "تم إلغاء أرشفة القسم.",

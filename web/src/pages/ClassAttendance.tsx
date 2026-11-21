@@ -45,13 +45,12 @@ import type { SchoolClass } from '../workspace/classes-api'
 // sessions list and grid with M1-T18.
 
 /** The class header's button: starts a session now or plans one. */
-export function StartSessionButton({ cls, onStarted }: { cls: SchoolClass; onStarted: () => void }) {
+export function StartSessionButton({ cls, onStarted, readOnly = false }: { cls: SchoolClass; onStarted: () => void; readOnly?: boolean }) {
   const { t } = useI18n()
   const [open, setOpen] = useState(false)
   return (
     <>
-      <Button testId="attendance-start" disabled={cls.archived_at !== null} onClick={() => setOpen(true)}>
-        <Icon testId="attendance-start-icon" name="play" className="size-4" />
+      <Button testId="attendance-start" size="hero" icon="play" disabled={readOnly || cls.archived_at !== null} onClick={() => setOpen(true)}>
         {t('attendance.start')}
       </Button>
       {open && <SessionModal cls={cls} onClose={() => setOpen(false)} onSaved={onStarted} />}
