@@ -5,6 +5,10 @@ import { events } from '../realtime/registry'
 import { PROFESSOR, apiError, fakeApi, inZone, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
+import { stubDesktopViewport } from '../test/viewport'
+
+// The columns of the Discussion are the desktop layout; the phone flow has its own tests (DiscussionPhone.test.tsx).
+stubDesktopViewport()
 
 // Moderation screens (M8-T04b): the owner's delete of another's message
 // (confirm, tombstone "par l'enseignant"), the mute from a message's author,

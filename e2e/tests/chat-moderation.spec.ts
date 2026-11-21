@@ -101,8 +101,8 @@ test('moderation: delete, mute (DM still open), report through the bell, a stude
 
   // Amina reports Youssef's other message with a reason.
   await row(amina, 'student-chat', 'Propos à signaler').locator('[data-testid$="-report"]').click()
-  // The reason takes the focus when the dialog opens.
-  await expect(amina.getByTestId('student-chat-conversation-report-reason')).toBeFocused()
+  // On the phone sheet (UX3-T07) the details field is not focused on open: the keyboard would cover the kinds.
+  await expect(amina.getByTestId('student-chat-conversation-report-reason')).not.toBeFocused()
   await amina.getByTestId('student-chat-conversation-report-reason').fill('Propos insultants')
   await expect(amina.getByTestId('student-chat-conversation-report-counter')).toContainText('17')
   await amina.getByTestId('student-chat-conversation-report-submit').click()

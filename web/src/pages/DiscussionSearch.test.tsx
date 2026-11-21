@@ -5,6 +5,10 @@ import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, inZone, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
+import { stubDesktopViewport } from '../test/viewport'
+
+// The columns of the Discussion are the desktop layout; the phone flow has its own tests (DiscussionPhone.test.tsx).
+stubDesktopViewport()
 
 // The Discussion's message search (UX3-T06): opens from the header button or
 // the list's field, scopes with counts, highlights from the server's spans

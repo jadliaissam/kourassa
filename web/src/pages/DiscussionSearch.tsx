@@ -29,9 +29,10 @@ import { formatBytes } from '../i18n/format'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat, useTimeZone } from '../i18n/time-zone'
 import { Avatar } from '../ui/Avatar'
+import { BottomSheet } from '../ui/BottomSheet'
 import { Button } from '../ui/Button'
 import { cn } from '../ui/cn'
-import { FilterChip } from '../ui/FilterChip'
+import { ChipRow, FilterChip } from '../ui/FilterChip'
 import { Highlight } from '../ui/Highlight'
 import { Icon } from '../ui/Icon'
 import { IconButton } from '../ui/IconButton'
@@ -40,6 +41,7 @@ import { SearchField } from '../ui/SearchField'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
 import { ChatAvatar } from './ChatConversation'
+import { PhoneBar } from './DiscussionPhone'
 import { countText, findMatches, highlightParts, partialSince, partsOf, periodRange, PERIODS, type Period } from './discussion-search'
 
 /** A class member the "De" filter can name (by account: the filter is the author's account id). */
@@ -72,6 +74,11 @@ interface Props {
   viewer?: 'professor' | 'student'
   /** The right column for the picked conversation. */
   details: (pick: SearchPick | null) => ReactNode
+  /** The phone's screens (UX3-T07, MobileSearch): the results alone, the filters in a sheet; a pick opens its thread preview full screen. */
+  phone?: boolean
+  /** Phone: whether the result preview is open and how it opens and closes (the address, so back returns to the results); local state without. */
+  previewing?: boolean
+  onPreview?: (open: boolean) => void
 }
 
 export const SEARCH_MIN = 2
@@ -91,6 +98,10 @@ export function DiscussionSearchMode(p: Props) {
   const [custom, setCustom] = useState({ from: '', to: '' })
   const [channel, setChannel] = useState<string | null>(null)
   const [sel, setSel] = useState<Sel | null>(null)
+  // Phone: a picked result shows its thread (the window around it) full screen, with the result navigation.
+  const [localPreview, setLocalPreview] = useState(false)
+  const [filtersOpen, setFiltersOpen] = useState(false)
+  const phone = p.phone === true
   const qc = useQueryClient()
   const viewer = p.viewer ?? 'professor'
   const peer = (c: ChatSearchChannel | undefined) => (viewer === 'student' ? t('chat.professor') : (c?.member_name ?? ''))
@@ -172,6 +183,201 @@ export function DiscussionSearchMode(p: Props) {
     else if (pick.memberId || viewer === 'student') p.onOpenDm({ channelId: pick.channelId, memberId: pick.memberId ?? '', name: pick.name ?? '' })
   }
 
+  const previewing = phone && (p.previewing ?? localPreview) && selected !== null
+  const setPreviewing = (open: boolean) => (p.onPreview ? p.onPreview(open) : setLocalPreview(open))
+  const pickMessage = (h: ChatMessageHit) => {
+    setSel({ channelId: h.channel_id, messageId: h.id })
+    if (phone) setPreviewing(true)
+  }
+  const pickFile = (h: ChatFileHit) => {
+    setSel({ channelId: h.channel_id, messageId: h.message_id })
+    if (phone) setPreviewing(true)
+  }
+  const activeFilters = (from ? 1 : 0) + (period !== 'all' ? 1 : 0)
+  const fromSelect = (
+    <Select
+      testId="discussion-search-from"
+      variant={phone ? 'field' : 'chip'}
+      label={t('discussion.search.from')}
+      value={from}
+      onChange={(e) => change(() => setFrom(e.target.value))}
+      options={[
+        { value: '', label: t('discussion.search.from.all') },
+        { value: p.meId, label: t('discussion.search.from.me') },
+        ...p.people.filter((x) => x.accountId !== p.meId).map((x) => ({ value: x.accountId, label: t('discussion.search.from.person', { name: x.name }) })),
+      ]}
+    />
+  )
+  const periodSelect = (
+    <Select
+      testId="discussion-search-period"
+      variant={phone ? 'field' : 'chip'}
+      label={t('discussion.search.period')}
+      value={period}
+      onChange={(e) => change(() => setPeriod(e.target.value as Period))}
+      options={PERIODS.map((v) => ({ value: v, label: t(`discussion.search.period.${v}`) }))}
+    />
+  )
+  const customDates = period === 'custom' && (
+    <div data-testid="discussion-search-custom" className="mt-2 grid grid-cols-2 gap-2">
+      <Input testId="discussion-search-since" type="date" label={t('discussion.search.since')} value={custom.from} onChange={(e) => change(() => setCustom((c) => ({ ...c, from: e.target.value })))} />
+      <Input testId="discussion-search-until" type="date" label={t('discussion.search.until')} value={custom.to} onChange={(e) => change(() => setCustom((c) => ({ ...c, to: e.target.value })))} />
+    </div>
+  )
+  const periodInvalid = range === undefined && (
+    <p data-testid="discussion-search-period-invalid" role="alert" className="mt-2 text-caption text-danger-fg">
+      {t('discussion.search.periodInvalid')}
+    </p>
+  )
+  const channelNote = channel && (
+    <div data-testid="discussion-search-channel" className="mt-2 flex items-center gap-1.5 text-caption text-fg-muted">
+      {t('discussion.search.inChannel', { name: chanLabel(t, chanOf(channel), peer(chanOf(channel))) })}
+      <IconButton testId="discussion-search-channel-clear" label={t('discussion.search.channelClear')} icon="close" size="xs" tone="muted" onClick={() => change(() => setChannel(null))} />
+    </div>
+  )
+  const scopes = (['all', 'messages', 'people', 'files'] as const).map((sc) => (
+    <FilterChip
+      key={sc}
+      testId={`discussion-search-scope-${sc}`}
+      pressed={scope === sc}
+      count={totals && totals[sc] > 0 ? countText(totals[sc], totals.capped) : undefined}
+      onClick={() => change(() => setScope(sc))}
+    >
+      {t(`discussion.search.scope.${sc}`)}
+    </FilterChip>
+  ))
+  const field = (
+    <SearchField
+      testId="discussion-search-input"
+      label={t('discussion.search.field')}
+      placeholder={t('discussion.search.field')}
+      value={input}
+      onChange={(v) => change(() => setInput(v))}
+      clearLabel={t('discussion.search.clear')}
+      pill
+      variant="bordered"
+      size="lg"
+      maxLength={SEARCH_MAX}
+      autoFocus
+      className={phone ? 'min-w-0 flex-1 border-2 border-accent' : 'mt-3 border-2 border-accent'}
+    />
+  )
+  const results = (
+    <Results
+      ready={ready}
+      q={q}
+      search={search}
+      scope={scope}
+      totals={totals}
+      channels={channels}
+      messageHits={messageHits}
+      fileHits={fileHits}
+      people={people}
+      selected={selected}
+      meId={p.meId}
+      onPickMessage={pickMessage}
+      onPickFile={pickFile}
+      onPickChannel={(c) => {
+        const h = messageHits.find((x) => x.channel_id === c.id)
+        if (h) pickMessage(h)
+        else setChannel(c.id)
+      }}
+      onScope={(sc) => change(() => setScope(sc))}
+      onOpenDm={p.onOpenDm}
+      peer={peer}
+      viewer={viewer}
+    />
+  )
+  const thread = (
+    <SearchThread
+      q={q}
+      selected={selected}
+      pick={pick}
+      index={index}
+      total={total}
+      capped={totals?.capped ?? false}
+      canPrev={canPrev}
+      canNext={canNext}
+      onPrev={() => void go(-1)}
+      onNext={() => void go(1)}
+      onOpen={openConversation}
+      phone={phone}
+      onBack={() => setPreviewing(false)}
+    />
+  )
+  const live = (
+    <p data-testid="discussion-search-live" role="status" aria-live="polite" className="sr-only">
+      {totals ? t('discussion.search.live', { count: totals.all }) : ''}
+    </p>
+  )
+
+  if (phone) {
+    // MobileSearch: the field with "Annuler", the scopes and the filters chip in one scrolling row, the results; a pick opens its thread.
+    return previewing ? (
+      thread
+    ) : (
+      <aside
+        data-testid="discussion-search-phone"
+        aria-label={t('discussion.search.results')}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && !e.defaultPrevented) p.onClose()
+        }}
+        className="flex min-h-0 flex-1 flex-col"
+      >
+        {live}
+        <div data-testid="discussion-search-phone-head" className="shrink-0 pt-[max(0.75rem,env(safe-area-inset-top))]">
+          <h1 data-testid="discussion-search-phone-title" className="sr-only">
+            {t('discussion.search.title')}
+          </h1>
+          <div data-testid="discussion-search-phone-title-row" className="flex items-center gap-1 ps-4 pe-2">
+            {field}
+            <button
+              type="button"
+              data-testid="discussion-search-phone-cancel"
+              onClick={p.onClose}
+              className="inline-flex min-h-11 shrink-0 items-center px-2 text-body font-semibold text-link hover:text-link-hover focus-visible:shadow-glow focus-visible:outline-hidden"
+            >
+              {t('discussion.search.cancel')}
+            </button>
+          </div>
+          <ChipRow testId="discussion-search-scopes" label={t('discussion.search.scopes')}>
+            {scopes}
+            <FilterChip testId="discussion-search-filters-open" pressed={activeFilters > 0} count={activeFilters > 0 ? activeFilters : undefined} onClick={() => setFiltersOpen(true)}>
+              {t('discussion.search.filters')}
+            </FilterChip>
+          </ChipRow>
+          {channelNote && (
+            <div data-testid="discussion-search-phone-channel-wrap" className="px-4 pb-1">
+              {channelNote}
+            </div>
+          )}
+        </div>
+        <div data-testid="discussion-search-phone-body" className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2 pt-1 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          {results}
+        </div>
+        <BottomSheet
+          testId="discussion-search-filters-sheet"
+          open={filtersOpen}
+          onClose={() => setFiltersOpen(false)}
+          title={t('discussion.search.filters')}
+          closeLabel={t('common.close')}
+          footer={
+            <Button testId="discussion-search-filters-done" variant="dark" size="lg" className="w-full" onClick={() => setFiltersOpen(false)}>
+              {t('discussion.search.filtersDone')}
+            </Button>
+          }
+        >
+          <div data-testid="discussion-search-phone-filters" className="flex flex-col gap-3 pb-1">
+            {fromSelect}
+            {periodSelect}
+            {customDates}
+            {periodInvalid}
+          </div>
+        </BottomSheet>
+      </aside>
+    )
+  }
+
   return (
     <>
       <aside
@@ -181,11 +387,9 @@ export function DiscussionSearchMode(p: Props) {
         onKeyDown={(e) => {
           if (e.key === 'Escape' && !e.defaultPrevented) p.onClose()
         }}
-        className="flex min-w-0 flex-[1_1_300px] flex-col border-e border-border max-md:max-h-[36rem] md:h-170 md:max-w-85"
+        className="flex min-w-0 flex-[1_1_300px] flex-col border-e border-border md:h-170 md:max-w-85"
       >
-        <p data-testid="discussion-search-live" role="status" aria-live="polite" className="sr-only">
-          {totals ? t('discussion.search.live', { count: totals.all }) : ''}
-        </p>
+        {live}
         <div data-testid="discussion-search-head" className="px-4 pt-4 pb-2">
           <div data-testid="discussion-search-title-row" className="flex items-center justify-between">
             <h1 data-testid="discussion-search-title" className="font-display text-title-1-m font-semibold">
@@ -195,113 +399,23 @@ export function DiscussionSearchMode(p: Props) {
               {t('discussion.search.cancel')}
             </button>
           </div>
-          <SearchField
-            testId="discussion-search-input"
-            label={t('discussion.search.field')}
-            placeholder={t('discussion.search.field')}
-            value={input}
-            onChange={(v) => change(() => setInput(v))}
-            clearLabel={t('discussion.search.clear')}
-            pill
-            variant="bordered"
-            size="lg"
-            maxLength={SEARCH_MAX}
-            autoFocus
-            className="mt-3 border-2 border-accent"
-          />
+          {field}
           <div data-testid="discussion-search-scopes" role="group" aria-label={t('discussion.search.scopes')} className="mt-3 flex flex-wrap gap-1.5">
-            {(['all', 'messages', 'people', 'files'] as const).map((s) => (
-              <FilterChip
-                key={s}
-                testId={`discussion-search-scope-${s}`}
-                pressed={scope === s}
-                count={totals && totals[s] > 0 ? countText(totals[s], totals.capped) : undefined}
-                onClick={() => change(() => setScope(s))}
-              >
-                {t(`discussion.search.scope.${s}`)}
-              </FilterChip>
-            ))}
+            {scopes}
           </div>
           <div data-testid="discussion-search-filters" className="mt-2.5 flex flex-wrap gap-2">
-            <Select
-              testId="discussion-search-from"
-              variant="chip"
-              label={t('discussion.search.from')}
-              value={from}
-              onChange={(e) => change(() => setFrom(e.target.value))}
-              options={[
-                { value: '', label: t('discussion.search.from.all') },
-                { value: p.meId, label: t('discussion.search.from.me') },
-                ...p.people.filter((x) => x.accountId !== p.meId).map((x) => ({ value: x.accountId, label: t('discussion.search.from.person', { name: x.name }) })),
-              ]}
-            />
-            <Select
-              testId="discussion-search-period"
-              variant="chip"
-              label={t('discussion.search.period')}
-              value={period}
-              onChange={(e) => change(() => setPeriod(e.target.value as Period))}
-              options={PERIODS.map((v) => ({ value: v, label: t(`discussion.search.period.${v}`) }))}
-            />
+            {fromSelect}
+            {periodSelect}
           </div>
-          {period === 'custom' && (
-            <div data-testid="discussion-search-custom" className="mt-2 grid grid-cols-2 gap-2">
-              <Input testId="discussion-search-since" type="date" label={t('discussion.search.since')} value={custom.from} onChange={(e) => change(() => setCustom((c) => ({ ...c, from: e.target.value })))} />
-              <Input testId="discussion-search-until" type="date" label={t('discussion.search.until')} value={custom.to} onChange={(e) => change(() => setCustom((c) => ({ ...c, to: e.target.value })))} />
-            </div>
-          )}
-          {range === undefined && (
-            <p data-testid="discussion-search-period-invalid" role="alert" className="mt-2 text-caption text-danger-fg">
-              {t('discussion.search.periodInvalid')}
-            </p>
-          )}
-          {channel && (
-            <div data-testid="discussion-search-channel" className="mt-2 flex items-center gap-1.5 text-caption text-fg-muted">
-              {t('discussion.search.inChannel', { name: chanLabel(t, chanOf(channel), peer(chanOf(channel))) })}
-              <IconButton testId="discussion-search-channel-clear" label={t('discussion.search.channelClear')} icon="close" size="xs" tone="muted" onClick={() => change(() => setChannel(null))} />
-            </div>
-          )}
+          {customDates}
+          {periodInvalid}
+          {channelNote}
         </div>
         <div data-testid="discussion-search-body" className="min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-3">
-          <Results
-            ready={ready}
-            q={q}
-            search={search}
-            scope={scope}
-            totals={totals}
-            channels={channels}
-            messageHits={messageHits}
-            fileHits={fileHits}
-            people={people}
-            selected={selected}
-            meId={p.meId}
-            onPickMessage={(h) => setSel({ channelId: h.channel_id, messageId: h.id })}
-            onPickFile={(h) => setSel({ channelId: h.channel_id, messageId: h.message_id })}
-            onPickChannel={(c) => {
-              const h = messageHits.find((x) => x.channel_id === c.id)
-              if (h) setSel({ channelId: c.id, messageId: h.id })
-              else setChannel(c.id)
-            }}
-            onScope={(s) => change(() => setScope(s))}
-            onOpenDm={p.onOpenDm}
-            peer={peer}
-            viewer={viewer}
-          />
+          {results}
         </div>
       </aside>
-      <SearchThread
-        q={q}
-        selected={selected}
-        pick={pick}
-        index={index}
-        total={total}
-        capped={totals?.capped ?? false}
-        canPrev={canPrev}
-        canNext={canNext}
-        onPrev={() => void go(-1)}
-        onNext={() => void go(1)}
-        onOpen={openConversation}
-      />
+      {thread}
       {p.details(pick)}
     </>
   )
@@ -588,9 +702,13 @@ interface ThreadProps {
   onPrev: () => void
   onNext: () => void
   onOpen: () => void
+  /** Phone: the thread of a picked result takes the screen, under a bar with a back arrow; "Voir dans la conversation" sits at the bottom. */
+  phone?: boolean
+  onBack?: () => void
 }
 
 function SearchThread(p: ThreadProps) {
+  const phone = p.phone === true
   const { t } = useI18n()
   const fmt = useFormat()
   const win = useQuery({ ...chatWindowQuery(p.selected?.channelId ?? '', p.selected?.messageId ?? '', 10), enabled: p.selected !== null })
@@ -610,7 +728,30 @@ function SearchThread(p: ThreadProps) {
   const tombstone = (m: ChatMessage) =>
     t(m.deleted?.by === 'author' ? 'chat.deletedByAuthor' : m.deleted?.by === 'professor' ? 'chat.deletedByProfessor' : m.deleted?.by === 'account' ? 'chat.deletedAccount' : 'chat.deletedUnknown')
   return (
-    <section data-testid="discussion-search-thread" aria-label={t('discussion.conversation', { name: title })} className="flex h-136 min-w-0 flex-[999_1_440px] flex-col md:h-170">
+    <section
+      data-testid="discussion-search-thread"
+      aria-label={t('discussion.conversation', { name: title })}
+      // Phone: Esc leaves the preview for the results.
+      onKeyDown={phone ? (e) => e.key === 'Escape' && !e.defaultPrevented && p.onBack?.() : undefined}
+      className={cn('flex min-w-0 flex-col', phone ? 'min-h-0 flex-1' : 'h-136 flex-[999_1_440px] md:h-170')}
+    >
+      {phone ? (
+        <PhoneBar
+          testId="discussion-search-thread-head"
+          back={{ label: t('discussion.search.backToResults'), onClick: () => p.onBack?.() }}
+          leading={
+            dm ? (
+              <ChatAvatar testId="discussion-search-phone-thread-avatar" name={title} toneKey={p.pick?.memberId} size={40} />
+            ) : (
+              <span data-testid="discussion-search-phone-thread-icon-wrap" className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent text-brand-fg">
+                <Icon testId="discussion-search-phone-thread-icon" name="users" size={20} />
+              </span>
+            )
+          }
+          title={title}
+          titleDir="auto"
+        />
+      ) : (
       <div data-testid="discussion-search-thread-head" className="flex items-center gap-3 border-b border-border px-4 py-3">
         {dm ? (
           <ChatAvatar testId="discussion-search-thread-avatar" name={title} toneKey={p.pick?.memberId} size={40} />
@@ -630,6 +771,7 @@ function SearchThread(p: ThreadProps) {
           </Button>
         )}
       </div>
+      )}
       {p.index >= 0 && (
         <div data-testid="discussion-search-banner" role="status" className="flex items-center gap-2.5 border-b border-warning-banner-border bg-warning-banner py-2 ps-4 pe-3 text-body-sm text-warning-banner-fg">
           <Icon testId="discussion-search-banner-icon" name="search" size={16} />
@@ -637,11 +779,11 @@ function SearchThread(p: ThreadProps) {
             {t('discussion.search.banner.prefix')} <strong data-testid="discussion-search-banner-position">{t('discussion.search.banner.position', { n: p.index + 1, total: countText(p.total, p.capped) })}</strong>{' '}
             {t('discussion.search.banner.suffix', { q: p.q })}
           </span>
-          <IconButton testId="discussion-search-prev" label={t('discussion.search.prev')} icon="chevronUp" size="sm" disabled={!p.canPrev} onClick={p.onPrev} />
-          <IconButton testId="discussion-search-next" label={t('discussion.search.next')} icon="chevronDown" size="sm" disabled={!p.canNext} onClick={p.onNext} />
+          <IconButton testId="discussion-search-prev" label={t('discussion.search.prev')} icon="chevronUp" size={phone ? 'lg' : 'sm'} disabled={!p.canPrev} onClick={p.onPrev} />
+          <IconButton testId="discussion-search-next" label={t('discussion.search.next')} icon="chevronDown" size={phone ? 'lg' : 'sm'} disabled={!p.canNext} onClick={p.onNext} />
         </div>
       )}
-      <div ref={listRef} data-testid="discussion-search-window" className="relative flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto px-5 py-4.5">
+      <div ref={listRef} data-testid="discussion-search-window" className={cn('relative flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto overscroll-contain', phone ? 'px-3.5 py-3' : 'px-5 py-4.5')}>
         {!p.selected ? (
           <p data-testid="discussion-search-thread-empty" className="m-auto text-body-sm text-fg-muted">
             {t('discussion.search.noSelection')}
@@ -726,6 +868,13 @@ function SearchThread(p: ThreadProps) {
           </>
         )}
       </div>
+      {phone && p.selected && (
+        <div data-testid="discussion-search-open-bar" className="shrink-0 border-t border-border bg-surface px-4 pt-2.5 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+          <Button testId="discussion-search-open" variant="dark" size="lg" className="w-full" onClick={p.onOpen}>
+            {t('discussion.search.openConversation')}
+          </Button>
+        </div>
+      )}
     </section>
   )
 }

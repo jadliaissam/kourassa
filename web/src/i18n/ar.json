@@ -4058,5 +4058,47 @@
     "few": "{count} نتائج",
     "many": "{count} نتيجة",
     "other": "{count} نتيجة"
-  }
+  },
+  "chat.report.sheet.privacy": "الأستاذ وحده يتلقى بلاغك. لن يعرف صاحب الرسالة ولا القسم من أرسله.",
+  "chat.report.send": "إرسال البلاغ",
+  "chat.report.kindLegend": "سبب البلاغ",
+  "chat.report.kindFull.disrespectful": "كلام غير محترم أو مضايقة",
+  "chat.report.kindFull.spam": "رسائل مزعجة أو خارج الموضوع",
+  "chat.report.kindFull.cheating": "غش: تبادل الإجابات",
+  "chat.report.kindFull.personal_data": "معلومات شخصية",
+  "chat.report.kindFull.other": "أخرى",
+  "chat.report.details": "توضيحات (اختياري)",
+  "chat.report.detailsPlaceholder": "أضف سياقًا للأستاذ…",
+  "discussion.help.phone": "يراها {who}",
+  "discussion.phone.back": "رجوع",
+  "discussion.phone.backToClass": "العودة إلى القسم",
+  "discussion.phone.reportBanner": {
+    "zero": "لا رسائل مبلَّغ عنها للفحص",
+    "one": "رسالة مبلَّغ عنها للفحص",
+    "two": "رسالتان مبلَّغ عنهما للفحص",
+    "few": "رسائل مبلَّغ عنها للفحص",
+    "many": "رسائل مبلَّغ عنها للفحص",
+    "other": "رسائل مبلَّغ عنها للفحص"
+  },
+  "chat.review.phone.title": "بلاغ",
+  "chat.review.phone.positionOpen": "{n} من {total} للمعالجة",
+  "chat.review.phone.positionHandled": "{n} من {total} معالَج",
+  "chat.review.phone.question": "ماذا تريد أن تفعل؟",
+  "chat.review.phone.muteTitle": "قراءة فقط",
+  "chat.review.phone.count": {
+    "zero": "لا بلاغات",
+    "one": "بلاغ واحد",
+    "two": "بلاغان",
+    "few": "{count} بلاغات",
+    "many": "{count} بلاغًا",
+    "other": "{count} بلاغ"
+  },
+  "discussion.search.filters": "عوامل التصفية",
+  "discussion.search.filtersDone": "تم",
+  "discussion.search.backToResults": "العودة إلى النتائج",
+  "discussion.phone.searchPlaceholder": "بحث",
+  "discussion.messageActions": "إجراءات الرسالة",
+  "chat.review.phone.warn": "تنبيه على انفراد",
+  "chat.review.phone.warnDesc": "يفتح رسالة خاصة إلى {name}",
+  "chat.review.phone.muteDesc": "{name} يستطيع القراءة ولا يستطيع الكتابة"
 }

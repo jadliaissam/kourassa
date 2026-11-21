@@ -9,7 +9,7 @@ import { conversationStamp } from '../app/chat-stamp'
 import { Button } from '../ui/Button'
 import { cn } from '../ui/cn'
 import { EmptyState } from '../ui/EmptyState'
-import { FilterChip } from '../ui/FilterChip'
+import { ChipRow, FilterChip } from '../ui/FilterChip'
 import { Icon } from '../ui/Icon'
 import { SearchField } from '../ui/SearchField'
 import { SkeletonText } from '../ui/Skeleton'
@@ -45,6 +45,12 @@ interface Props {
   onNewDm: (() => void) | null
   /** Opens the message search (UX3-T06), with the text typed in the field (Entrée or the "Rechercher dans les messages" row). */
   onSearch: (q: string) => void
+  /** The phone screen (UX3-T07, MobileDiscussion): no column chrome or title (the app header above has them), the class card, the reports banner. */
+  phone?: boolean
+  /** Phone: "12 en ligne · 48 membres" under the class row (null: not known yet), with the green dot when someone is online. */
+  classMeta?: { text: string; online: boolean } | null
+  /** Phone: the reports banner (null: the owner has none to examine or may not). */
+  onReports?: (() => void) | null
 }
 
 /** A conversation's time, by calendar day in the org's zone (app/chat-stamp.ts). */
@@ -67,9 +73,26 @@ export function DiscussionList(p: Props) {
     return q === '' || fold(d.name).includes(q)
   })
   const filtering = p.filter !== 'all' || q !== ''
+  const phone = p.phone === true
+  const filters = FILTERS.map((f) => (
+    <FilterChip
+      key={f}
+      testId={`class-discussion-filter-${f}`}
+      pressed={p.filter === f}
+      count={f === 'unread' && p.counts.unread > 0 ? p.counts.unread : f === 'reported' && p.counts.reported > 0 ? p.counts.reported : undefined}
+      onClick={() => p.onFilter(f)}
+    >
+      {t(`discussion.filter.${f}`)}
+    </FilterChip>
+  ))
   return (
-    <aside data-testid="class-discussion-list" aria-label={t('discussion.conversations')} className="flex min-w-0 flex-[1_1_300px] flex-col border-e border-border max-md:max-h-96 md:h-170 md:max-w-85">
-      <div data-testid="class-discussion-list-head" className="px-4 pt-4 pb-2">
+    <aside
+      data-testid="class-discussion-list"
+      aria-label={t('discussion.conversations')}
+      className={cn('flex min-w-0 flex-col', phone ? 'min-h-0 flex-1' : 'flex-[1_1_300px] border-e border-border md:h-170 md:max-w-85')}
+    >
+      <div data-testid="class-discussion-list-head" className={phone ? 'px-4 pt-3' : 'px-4 pt-4 pb-2'}>
+        {!phone && (
         <div data-testid="class-discussion-list-title-row" className="flex items-center justify-between">
           <h2 data-testid="class-discussion-list-title" className="font-display text-title-1-m font-semibold">
             {t('discussion.title')}
@@ -87,34 +110,33 @@ export function DiscussionList(p: Props) {
             </button>
           )}
         </div>
+        )}
         <SearchField
           testId="class-discussion-search"
           label={t('discussion.searchLabel')}
-          placeholder={t('discussion.search')}
+          placeholder={t(phone ? 'discussion.phone.searchPlaceholder' : 'discussion.search')}
           value={p.query}
           onChange={p.onQuery}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && p.query.trim().length >= 2) p.onSearch(p.query.trim())
           }}
           pill
-          size="md"
-          className="mt-3"
+          size={phone ? 'lg' : 'md'}
+          className={phone ? undefined : 'mt-3'}
         />
-        <div data-testid="class-discussion-filters" role="group" aria-label={t('discussion.filters')} className="mt-3 flex flex-wrap gap-1.5">
-          {FILTERS.map((f) => (
-            <FilterChip
-              key={f}
-              testId={`class-discussion-filter-${f}`}
-              pressed={p.filter === f}
-              count={f === 'unread' && p.counts.unread > 0 ? p.counts.unread : f === 'reported' && p.counts.reported > 0 ? p.counts.reported : undefined}
-              onClick={() => p.onFilter(f)}
-            >
-              {t(`discussion.filter.${f}`)}
-            </FilterChip>
-          ))}
-        </div>
+        {phone ? (
+          <div data-testid="class-discussion-filters-wrap" className="-mx-4">
+            <ChipRow testId="class-discussion-filters" label={t('discussion.filters')}>
+              {filters}
+            </ChipRow>
+          </div>
+        ) : (
+          <div data-testid="class-discussion-filters" role="group" aria-label={t('discussion.filters')} className="mt-3 flex flex-wrap gap-1.5">
+            {filters}
+          </div>
+        )}
       </div>
-      <div data-testid="class-discussion-list-body" className="min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-3">
+      <div data-testid="class-discussion-list-body" className={cn('min-h-0 flex-1 overflow-y-auto pt-1', phone ? 'px-3 pb-[max(1rem,env(safe-area-inset-bottom))]' : 'px-2 pb-3')}>
         {p.query.trim().length >= 2 && (
           <button
             type="button"
@@ -132,7 +154,7 @@ export function DiscussionList(p: Props) {
         )}
         {p.classRow && showClass && (
           <>
-            <h3 data-testid="class-discussion-section-class" className="px-3 pt-2 pb-1 text-micro font-semibold tracking-[0.08em] text-fg-muted uppercase">
+            <h3 data-testid="class-discussion-section-class" className={cn('px-3 pt-2 pb-1 text-micro font-semibold tracking-[0.08em] text-fg-muted uppercase', phone && 'sr-only')}>
               {t('discussion.section.class')}
             </h3>
             <button
@@ -140,9 +162,12 @@ export function DiscussionList(p: Props) {
               data-testid="class-chat-row-open"
               aria-current={p.classSelected || undefined}
               onClick={p.onSelectClass}
-              className={cn('flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-start focus-visible:shadow-glow focus-visible:outline-hidden', p.classSelected ? 'bg-accent-subtle' : 'hover:bg-surface-muted')}
+              className={cn(
+                'flex w-full items-center gap-3 text-start focus-visible:shadow-glow focus-visible:outline-hidden',
+                phone ? 'min-h-18 rounded-2xl bg-accent-subtle p-3' : cn('rounded-xl px-3 py-2.5', p.classSelected ? 'bg-accent-subtle' : 'hover:bg-surface-muted'),
+              )}
             >
-              <span data-testid="class-chat-row-icon-wrap" className="grid size-10 shrink-0 place-items-center rounded-xl bg-accent text-brand-fg">
+              <span data-testid="class-chat-row-icon-wrap" className={cn('grid shrink-0 place-items-center rounded-xl bg-accent text-brand-fg', phone ? 'size-12' : 'size-10')}>
                 <Icon testId="class-chat-row-icon" name="users" size={20} />
               </span>
               <span data-testid="class-chat-row-text" className="flex min-w-0 flex-1 flex-col gap-px">
@@ -160,9 +185,31 @@ export function DiscussionList(p: Props) {
                   </span>
                   <UnreadBadge testId="class-chat-unread" count={p.classRow.unread} className="bg-accent" />
                 </span>
+                {phone && p.classMeta && (
+                  <span data-testid="class-chat-row-meta" className="flex items-center gap-1.5 text-caption text-accent-fg-strong">
+                    {p.classMeta.online && <PresenceDot testId="class-chat-row-meta-dot" online className="size-1.75 bg-success" />}
+                    {p.classMeta.text}
+                  </span>
+                )}
               </span>
             </button>
           </>
+        )}
+        {phone && p.onReports && p.counts.reported > 0 && (
+          <button
+            type="button"
+            data-testid="class-discussion-reports-banner"
+            onClick={p.onReports}
+            className="mt-3 flex min-h-12 w-full items-center gap-3 rounded-xl bg-warning-subtle px-3 py-2.5 text-start text-body-sm font-semibold text-warning-fg focus-visible:shadow-glow focus-visible:outline-hidden"
+          >
+            <span data-testid="class-discussion-reports-banner-count" className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-orange px-1.5 text-micro font-bold text-brand-fg tabular-nums">
+              {p.counts.reported}
+            </span>
+            <span data-testid="class-discussion-reports-banner-text" className="min-w-0 flex-1">
+              {t('discussion.phone.reportBanner', { count: p.counts.reported })}
+            </span>
+            <Icon testId="class-discussion-reports-banner-icon" name="chevronRight" size={16} mirror />
+          </button>
         )}
         {p.filter !== 'reported' && (
           <h3 data-testid="class-dm-title" className="px-3 pt-3.5 pb-1 text-micro font-semibold tracking-[0.08em] text-fg-muted uppercase">
@@ -188,7 +235,7 @@ export function DiscussionList(p: Props) {
           <>
             <ul data-testid="class-dm-list" aria-label={t('chat.dm.list')} className="flex flex-col gap-0.5">
               {dms.map((d) => (
-                <DmRow key={d.channel_id} d={d} active={p.selectedDm === d.channel_id} online={p.online?.includes(d.member_id) ?? false} stamp={stamp} onSelect={() => p.onSelectDm(d)} />
+                <DmRow key={d.channel_id} d={d} phone={phone} active={p.selectedDm === d.channel_id && !phone} online={p.online?.includes(d.member_id) ?? false} stamp={stamp} onSelect={() => p.onSelectDm(d)} />
               ))}
             </ul>
             {dms.length === 0 && filtering && (
@@ -219,7 +266,7 @@ export function DiscussionList(p: Props) {
 }
 
 /** A student's DM in the list: initials with the online dot, the name, the last message's time, the unread badge. */
-function DmRow({ d, active, online, stamp, onSelect }: { d: DmSummary; active: boolean; online: boolean; stamp: (at: string | null) => string; onSelect: () => void }) {
+function DmRow({ d, active, phone, online, stamp, onSelect }: { d: DmSummary; active: boolean; phone: boolean; online: boolean; stamp: (at: string | null) => string; onSelect: () => void }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const testId = `class-dm-row-${d.member_id}`
@@ -231,7 +278,7 @@ function DmRow({ d, active, online, stamp, onSelect }: { d: DmSummary; active: b
         data-testid={`${testId}-open`}
         aria-current={active || undefined}
         onClick={onSelect}
-        className={cn('flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-start focus-visible:shadow-glow focus-visible:outline-hidden', active ? 'bg-accent-subtle' : 'hover:bg-surface-muted')}
+        className={cn('flex w-full items-center gap-3 rounded-xl text-start focus-visible:shadow-glow focus-visible:outline-hidden', phone ? 'min-h-16 px-3 py-3' : 'px-3 py-2.5', active ? 'bg-accent-subtle' : 'hover:bg-surface-muted')}
       >
         <span data-testid={`${testId}-avatar-wrap`} className="relative shrink-0">
           <ChatAvatar testId={`${testId}-avatar`} name={d.name} toneKey={d.member_id} size={40} />
