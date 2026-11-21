@@ -66,7 +66,7 @@ test('M11 journey: points, leaderboard, flags, badge, data rights', async ({ pag
   const classUrl = `/workspace/${orgId}/classes/${cls.id}`
 
   // 1. Points and the leaderboard on, with the preset (present 2, plus 1), through the card.
-  await prof.goto(classUrl)
+  await prof.goto(`${classUrl}?tab=settings`)
   await expect(prof.getByTestId('class-engagement-enabled')).not.toBeChecked()
   await prof.getByTestId('class-engagement-enabled').check()
   await expect(prof.getByTestId('class-engagement-rule-attendance-present')).toHaveValue('2')

@@ -8,6 +8,7 @@ import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
 import type { MessageKey } from '../i18n/messages'
 import { PageHeader } from '../layouts/PageHeader'
+import { Breadcrumb } from '../ui/Breadcrumb'
 import { buttonClasses } from '../ui/button-styles'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
@@ -53,10 +54,12 @@ import { AssignmentsTab } from './ClassAssignments'
 import { QuizzesTab } from './ClassQuizzes'
 import { AnnouncementsTab } from './ClassAnnouncements'
 import { DiscussionTab } from './ClassChat'
-import { chatUnreadQuery, classUnread } from '../app/chat-api'
 import { unreadBadge } from '../app/chat-hooks'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import { myOrgsQuery } from '../workspace/workspace-api'
+import { overviewQuery, useRefreshOverviewOnChange, type ClassOverviewCounts } from '../workspace/overview-api'
+import type { TabItem } from '../ui/Tabs'
+import type { TranslateFn } from '../i18n/translate'
 
 // The QR renderer is a lazy chunk (ROADMAP 2.7).
 const QrCode = lazy(() => import('../ui/QrCode'))
@@ -64,8 +67,8 @@ const QrCode = lazy(() => import('../ui/QrCode'))
 const listRoute = getRouteApi('/workspace/$orgId/')
 const detailRoute = getRouteApi('/workspace/$orgId/classes/$classId')
 
-/** The class page's tabs, in order; the overview (M1-T02), students (M1-T03) and attendance (M1-T10) have content. */
-const CLASS_TABS = ['overview', 'announcements', 'discussion', 'students', 'attendance', 'materials', 'quizzes', 'assignments', 'labs', 'grades'] as const
+/** The class page's tabs, in the artboard's order; the settings come last, pushed to the end (UX2-T02). */
+const CLASS_TABS = ['overview', 'announcements', 'discussion', 'students', 'attendance', 'materials', 'quizzes', 'assignments', 'labs', 'grades', 'settings'] as const
 type ClassTab = (typeof CLASS_TABS)[number]
 
 type FieldError = ReturnType<typeof classError>
@@ -282,8 +285,33 @@ function CreateClassModal({ orgId, open, onClose }: { orgId: string; open: boole
   )
 }
 
+/** "S1 · 2026–2027": the semester and its year, as the header's pill draws them (the year's label alone when the semester's year is not known yet). */
+function semesterPill(cls: SchoolClass, years: { label: string; semesters: { id: string }[] }[] | undefined): string {
+  const year = years?.find((y) => y.semesters.some((s) => s.id === cls.semester_id))?.label
+  return year ? `${cls.semester_label} · ${year.replace(/(\d{4})\s*-\s*(\d{4})/, '$1–$2')}` : cls.semester_label
+}
+
+/**
+ * The tab counts as the artboard draws them (UX2-T02): the Discussion's unread
+ * messages (accent pill), the students (a plain count), the copies to grade on
+ * Devoirs (the alert pill). Nothing before the overview is read, nothing at 0,
+ * and nothing if the read failed: the tabs work without their counts.
+ */
+function tabBadge(t: TranslateFn, count: (n: number) => string, id: ClassTab, counts: ClassOverviewCounts | undefined): TabItem['badge'] {
+  if (!counts) return undefined
+  if (id === 'discussion') return unreadBadge(t, counts.unread)
+  if (id === 'students' && counts.students > 0) {
+    return { text: count(counts.students), label: t('class.tabCount.students', { count: counts.students }), tone: 'muted' }
+  }
+  if (id === 'assignments' && counts.to_grade > 0) {
+    return { text: count(counts.to_grade), label: t('class.tabCount.toGrade', { count: counts.to_grade }), tone: 'warning' }
+  }
+  return undefined
+}
+
 export function ClassPage() {
   const { t } = useI18n()
+  const fmt = useFormat()
   const { orgId, classId } = detailRoute.useParams()
   const search = detailRoute.useSearch()
   const tab: ClassTab = search.tab ?? 'overview'
@@ -292,32 +320,76 @@ export function ClassPage() {
   const reportsLink = search.chat === 'reports' ? navKey : null
   const navigate = useNavigate()
   const cls = useQuery(classQuery(classId))
-  // The class's unread messages on its "Discussion" tab (M8-T05b): the navigation's totals, read once for both.
-  const unread = useQuery(chatUnreadQuery(orgId))
-  const discussionBadge = unreadBadge(t, classUnread(unread.data, classId))
+  const years = useQuery(orgYearsQuery)
+  // The counts on the tabs, the student count and the room: one read (UX2-T01s), kept right by useRefreshOverviewOnChange.
+  const overview = useQuery(overviewQuery(classId))
+  useRefreshOverviewOnChange(classId)
+  const counts = overview.data?.counts
+  const readOnly = cls.data ? cls.data.archived_at !== null : false
   return (
     <ProfessorShell orgId={orgId} active="classes">
-      <BackLink testId="class-back" to="/workspace/$orgId" params={{ orgId }}>
-        {t('workspace.classes.title')}
-      </BackLink>
       {cls.isPending ? (
-        <SkeletonText testId="class-loading" lines={4} />
+        <>
+          <BackLink testId="class-back" to="/workspace/$orgId" params={{ orgId }}>
+            {t('workspace.classes.title')}
+          </BackLink>
+          <SkeletonText testId="class-loading" lines={4} />
+        </>
       ) : cls.isError ? (
-        isApiError(cls.error) && cls.error.status === 404 ? (
-          <EmptyState testId="class-missing" icon="classes" title={t('class.missing')} />
-        ) : (
-          <FormError testId="class-error" message={t(errorMessageKey(cls.error))} />
-        )
+        <>
+          <BackLink testId="class-back" to="/workspace/$orgId" params={{ orgId }}>
+            {t('workspace.classes.title')}
+          </BackLink>
+          {isApiError(cls.error) && cls.error.status === 404 ? (
+            <EmptyState testId="class-missing" icon="classes" title={t('class.missing')} />
+          ) : (
+            <FormError testId="class-error" message={t(errorMessageKey(cls.error))} />
+          )}
+        </>
       ) : (
         <>
           <PageHeader
             testId="class-header"
+            breadcrumb={
+              <Breadcrumb
+                testId="class-crumbs"
+                label={t('class.breadcrumb')}
+                items={[
+                  { id: 'classes', label: t('workspace.classes.title'), href: `/workspace/${encodeURIComponent(orgId)}` },
+                  { id: 'class', label: cls.data.title },
+                ]}
+                onNavigate={() => void navigate({ to: '/workspace/$orgId', params: { orgId } })}
+              />
+            }
             title={cls.data.title}
-            description={`${cls.data.course_title} · ${cls.data.semester_label}`}
+            metaSize="md"
+            titleSize="lg"
+            align="end"
+            meta={[
+              <Badge key="semester" testId="class-header-semester" tone="accent" className="min-h-6.5 px-2.5 text-caption">
+                {semesterPill(cls.data, years.data)}
+              </Badge>,
+              <span key="course" data-testid="class-header-course">
+                {cls.data.course_title}
+              </span>,
+              counts && (
+                <span key="students" data-testid="class-header-students" className="inline-flex items-center gap-1.5">
+                  <Icon testId="class-header-students-icon" name="users" size={15} />
+                  {t('class.studentsCount', { count: counts.students })}
+                </span>
+              ),
+              overview.data?.room && (
+                <span key="room" data-testid="class-header-room" className="inline-flex items-center gap-1.5">
+                  <Icon testId="class-header-room-icon" name="mapPin" size={15} />
+                  {overview.data.room}
+                </span>
+              ),
+            ].filter(Boolean)}
             actions={
               // Owner rule: after a create, the list without filters: the Attendance tab's sessions.
               <StartSessionButton
                 cls={cls.data}
+                readOnly={readOnly || Boolean(overview.data?.read_only)}
                 onStarted={() => void navigate({ to: '/workspace/$orgId/classes/$classId', params: { orgId, classId }, search: { tab: 'attendance' }, replace: true })}
               />
             }
@@ -335,10 +407,14 @@ export function ClassPage() {
             tabs={CLASS_TABS.map((id) => ({
               id,
               label: t(`class.tab.${id}`),
-              badge: id === 'discussion' ? discussionBadge : undefined,
+              badge: tabBadge(t, (n) => fmt.number(n), id, counts),
+              // The settings tab is pushed to the end of the row, with its icon (D8).
+              ...(id === 'settings' ? { end: true, icon: 'settings' as const } : {}),
               content:
                 id === 'overview' ? (
                   <Overview key={cls.data.id} cls={cls.data} />
+                ) : id === 'settings' ? (
+                  <SettingsTab key={cls.data.id} cls={cls.data} />
                 ) : id === 'announcements' ? (
                   <AnnouncementsTab key={cls.data.id} classId={cls.data.id} readOnly={cls.data.archived_at !== null} />
                 ) : id === 'discussion' ? (
@@ -355,12 +431,8 @@ export function ClassPage() {
                   <AssignmentsTab key={cls.data.id} classId={cls.data.id} readOnly={cls.data.archived_at !== null} />
                 ) : id === 'labs' ? (
                   <LabsTab key={cls.data.id} classId={cls.data.id} readOnly={cls.data.archived_at !== null} />
-                ) : id === 'grades' ? (
-                  <GradesTab key={cls.data.id} classId={cls.data.id} readOnly={cls.data.archived_at !== null} />
                 ) : (
-                  <div data-testid={`class-${id}-card`} className="rounded-2xl border border-border bg-surface shadow-sm">
-                    <EmptyState testId={`class-${id}-empty`} icon="inbox" title={t(`class.tab.${id}`)} description={t('class.tabSoon')} />
-                  </div>
+                  <GradesTab key={cls.data.id} classId={cls.data.id} readOnly={cls.data.archived_at !== null} />
                 ),
             }))}
           />
@@ -370,19 +442,27 @@ export function ClassPage() {
   )
 }
 
+/** The operational part of the class home: the join queue and code, the attendance rate. The dashboard (UX2-T03) replaces it. */
 function Overview({ cls }: { cls: SchoolClass }) {
   return (
     <div data-testid="class-overview" className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
       <JoinQueue classId={cls.id} />
       <JoinCodeCard cls={cls} />
+      <ClassAttendanceRate classId={cls.id} />
+    </div>
+  )
+}
+
+/** The class's configuration (UX2-T02, D8): the cards that sat on the Overview, moved as they were. */
+function SettingsTab({ cls }: { cls: SchoolClass }) {
+  return (
+    <div data-testid="class-settings" className="grid items-start gap-6 xl:grid-cols-2">
       <SettingsForm cls={cls} />
       <ClassEmailSettings cls={cls} />
       <ClassAbsenceLimit cls={cls} />
       <ClassAiSettings cls={cls} />
       <ClassEngagement cls={cls} />
       <ClassRisk cls={cls} />
-      {/* Last: the other cards keep their places. */}
-      <ClassAttendanceRate classId={cls.id} />
       {!cls.archived_at && <ArchiveCard cls={cls} />}
     </div>
   )

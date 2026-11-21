@@ -398,7 +398,7 @@ const workspaceClassesRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/ClassesPages'), 'ClassesPage'),
 })
 
-const CLASS_TABS = ['overview', 'announcements', 'discussion', 'students', 'attendance', 'materials', 'quizzes', 'assignments', 'labs', 'grades'] as const
+const CLASS_TABS = ['overview', 'announcements', 'discussion', 'students', 'attendance', 'materials', 'quizzes', 'assignments', 'labs', 'grades', 'settings'] as const
 type ClassTabSearch = (typeof CLASS_TABS)[number]
 
 const workspaceClassRoute = createRoute({

@@ -158,7 +158,7 @@ test('a professor with the three keys generates questions, gets a grading sugges
   // 4. The class's student sees the AI notice; turned off, it is gone.
   await student.goto(`/home/classes/${cls.id}`)
   await expect(student.getByTestId('student-class-ai-notice')).toBeVisible()
-  await prof.goto(`/workspace/${w.orgId}/classes/${cls.id}`)
+  await prof.goto(`/workspace/${w.orgId}/classes/${cls.id}?tab=settings`)
   await prof.getByTestId('class-ai-language').selectOption('ar')
   await expect.poll(async () => ((await (await prof.request.get(`/app/classes/${cls.id}`)).json()) as { class: { ai_language: string } }).class.ai_language).toBe('ar')
   await prof.getByTestId('class-ai-notice').click()

@@ -27,7 +27,7 @@ async function setup(page: Page, browser: Browser, slug: string, leaderboard: bo
   expect(created.status()).toBe(201)
   const cls = ((await created.json()) as { class: { id: string; join_code: string } }).class
   // The switches through the card, as the professor does.
-  await prof.goto(`/workspace/${orgId}/classes/${cls.id}`)
+  await prof.goto(`/workspace/${orgId}/classes/${cls.id}?tab=settings`)
   await prof.getByTestId('class-engagement-enabled').check()
   if (leaderboard) await prof.getByTestId('class-engagement-leaderboard').check()
   await prof.getByTestId('class-engagement-save').click()
@@ -91,7 +91,7 @@ test('leaderboard: two students who joined see each other; a third sees only the
   await expect(prof.getByTestId('student-details-badges-optin')).not.toContainText('n’y figure pas')
 
   // Off: the card goes for every student.
-  await prof.goto(`/workspace/${orgId}/classes/${cls.id}`)
+  await prof.goto(`/workspace/${orgId}/classes/${cls.id}?tab=settings`)
   await prof.getByTestId('class-engagement-leaderboard').uncheck()
   await prof.getByTestId('class-engagement-save').click()
   await expect(prof.getByText('Points enregistrés.')).toBeVisible()

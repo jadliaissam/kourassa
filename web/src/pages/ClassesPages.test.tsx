@@ -4,6 +4,7 @@ import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import { classKeys, classesQuery, type SchoolClass } from '../workspace/classes-api'
+import type { ClassOverview, ClassOverviewCounts } from '../workspace/overview-api'
 
 const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
 const ORGS = [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }]
@@ -20,7 +21,18 @@ const cls = (over: Partial<SchoolClass> & Pick<SchoolClass, 'id' | 'title'>): Sc
   email: { announcements: false, grades: false, absence: false, activity: false, join_decisions: false }, absence_limit: null, ...over,
 })
 
-function classesBackend(initial: SchoolClass[], { courses = COURSES, account = PROF, emailStatus = 200 } = {}) {
+const COUNTS: ClassOverviewCounts = { unread: 0, students: 0, pending_requests: 0, to_grade: 0, materials: 0, quizzes: 0, assignments: 0, labs: 0, drafts: 0 }
+
+/** The overview read the header and the tab counts use (UX2-T01s); `null`: the read fails. */
+const overviewOf = (counts: Partial<ClassOverviewCounts> = {}, over: Partial<ClassOverview> = {}): ClassOverview => ({
+  server_time: '2026-11-21T09:00:00Z',
+  read_only: '',
+  room: null,
+  counts: { ...COUNTS, ...counts },
+  ...over,
+})
+
+function classesBackend(initial: SchoolClass[], { courses = COURSES, account = PROF, emailStatus = 200, overview = overviewOf() as ClassOverview | null } = {}) {
   const classes = structuredClone(initial)
   const bodies: unknown[] = []
   let n = 0
@@ -39,6 +51,7 @@ function classesBackend(initial: SchoolClass[], { courses = COURSES, account = P
         classes.unshift(c)
         return json(201, { class: c })
       },
+      'GET /app/classes/*/overview': () => (overview ? json(200, overview) : apiError(500, 'internal')),
       'GET /app/classes/*': (_init, url) => {
         const c = classes.find((x) => x.id === id(url))
         return c ? json(200, { class: c }) : apiError(404, 'not_found')
@@ -110,32 +123,41 @@ test('a new class (course, semester) returns to the list', async () => {
   expect(bodies[0]).toMatchObject({ title: 'L3 Info', course_id: 'algo', semester_id: 's1', join_enabled: true, default_session_minutes: 120 })
 })
 
-test('the class page: tabs in the URL, settings saved in place, a new join code', async () => {
+test('the class page: tabs in the URL (the settings last), the join card on the overview, settings saved in the Réglages tab, a new join code', async () => {
   const { calls } = classesBackend([cls({ id: 'k', title: 'L3 Info' })])
   const { app, container } = renderApp('/workspace/org-a/classes/k')
   expect(await screen.findByTestId('class-header')).toHaveTextContent('L3 Info')
-  expect(screen.getByTestId('class-header-description')).toHaveTextContent('Algorithmique · S1')
   const tabs = within(screen.getByTestId('class-tabs')).getAllByRole('tab')
-  expect(tabs.map((t) => t.textContent)).toEqual(['Aperçu', 'Annonces', 'Discussion', 'Étudiants', 'Présence', 'Supports', 'Quiz', 'Devoirs', 'TP', 'Notes'])
+  expect(tabs.map((t) => t.textContent)).toEqual(['Aperçu', 'Annonces', 'Discussion', 'Étudiants', 'Présence', 'Supports', 'Quiz', 'Devoirs', 'TP', 'Notes', 'Réglages'])
   expect(screen.getByTestId('class-join-code')).toHaveTextContent('ABCD2345')
   expect(screen.getByTestId('class-join-state')).toHaveTextContent('avec validation')
+  // The settings are not on the overview any more.
+  expect(screen.queryByTestId('class-form')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('class-archive-card')).not.toBeInTheDocument()
   // The join QR code: the join link with the code built in (lazy chunk).
   expect(await screen.findByTestId('class-join-qr')).toHaveAttribute('data-value', `${location.origin}/join?code=ABCD2345`)
-  await screen.findByTestId('class-course-option-algo')
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 
-  // Settings: saved on this page (owner rule).
+  // Réglages: the URL keeps the tab; settings are saved on this page (owner rule).
+  fireEvent.click(screen.getByTestId('class-tabs-tab-settings'))
+  await waitFor(() => expect(app.router.state.location.search).toEqual({ tab: 'settings' }))
+  await screen.findByTestId('class-course-option-algo')
+  expect(screen.queryByTestId('class-join-code')).not.toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
   expect(screen.getByTestId('class-save')).toBeDisabled()
   fireEvent.click(screen.getByTestId('class-join-auto-approve'))
   fireEvent.change(screen.getByTestId('class-qr-step-seconds'), { target: { value: '30' } })
   fireEvent.click(screen.getByTestId('class-save'))
   expect(await screen.findByText('Classe enregistrée.')).toBeInTheDocument()
-  expect(screen.getByTestId('class-join-state')).toHaveTextContent('sans validation')
   expect(JSON.parse(String(calls('PUT /app/classes/k')[0]![1]!.body))).toMatchObject({ join_auto_approve: true, qr_step_seconds: 30 })
   expect(app.router.state.location.pathname).toBe('/workspace/org-a/classes/k')
 
-  // A new join code, after a confirmation.
+  // Back on the overview, the join card says it; a new join code, after a confirmation.
+  fireEvent.click(screen.getByTestId('class-tabs-tab-overview'))
+  await waitFor(() => expect(app.router.state.location.search).toEqual({}))
+  expect(await screen.findByTestId('class-join-state')).toHaveTextContent('sans validation')
   fireEvent.click(screen.getByTestId('class-join-regenerate'))
   fireEvent.click(await screen.findByTestId('class-join-confirm-submit'))
   expect(await screen.findByText("Nouveau code créé ; l'ancien ne fonctionne plus.")).toBeInTheDocument()
@@ -149,9 +171,119 @@ test('the class page: tabs in the URL, settings saved in place, a new join code'
   await waitFor(() => expect(app.router.state.location.search).toEqual({}))
 })
 
+// The header (UX2-T02): breadcrumb, title, the meta line and the hero action.
+test('the class header: breadcrumb, semester pill with its year, course, students and room; no room line without a room', async () => {
+  classesBackend([cls({ id: 'k', title: 'L3 Informatique — Algorithmique' })], { overview: overviewOf({ students: 48 }, { room: 'Amphi B' }) })
+  const first = renderApp('/workspace/org-a/classes/k')
+  expect(await screen.findByTestId('class-header-room')).toHaveTextContent('Amphi B')
+  expect(screen.getByTestId('class-header-title')).toHaveTextContent('L3 Informatique — Algorithmique')
+  expect(screen.getByTestId('class-crumbs-item-classes')).toHaveAttribute('href', '/workspace/org-a')
+  expect(screen.getByTestId('class-crumbs-item-class')).toHaveAttribute('aria-current', 'page')
+  expect(screen.getByTestId('class-header-semester')).toHaveTextContent('S1 · 2025–2026')
+  expect(screen.getByTestId('class-header-course')).toHaveTextContent('Algorithmique')
+  expect(screen.getByTestId('class-header-students')).toHaveTextContent('48 étudiants')
+  expect(screen.getByTestId('attendance-start')).toHaveTextContent('Démarrer une séance')
+  expect(screen.getByTestId('attendance-start')).toBeEnabled()
+  first.unmount()
+
+  // One student reads in the singular; without a room there is no room line.
+  classesBackend([cls({ id: 'k', title: 'L3' })], { overview: overviewOf({ students: 1 }) })
+  renderApp('/workspace/org-a/classes/k')
+  expect(await screen.findByTestId('class-header-students')).toHaveTextContent('1 étudiant')
+  expect(screen.getByTestId('class-header-students')).not.toHaveTextContent('1 étudiants')
+  expect(screen.queryByTestId('class-header-room')).not.toBeInTheDocument()
+})
+
+test('the tab counts: unread on Discussion, students, copies to grade on Devoirs (the alert tone); none at 0', async () => {
+  classesBackend([cls({ id: 'k', title: 'L3 Info' })], { overview: overviewOf({ unread: 4, students: 48, to_grade: 12, quizzes: 3, pending_requests: 2 }) })
+  const { container } = renderApp('/workspace/org-a/classes/k')
+  expect(await screen.findByTestId('class-tabs-tab-discussion-badge')).toHaveTextContent('4')
+  expect(screen.getByTestId('class-tabs-tab-discussion')).toHaveAccessibleName('Discussion 4 messages non lus')
+  expect(screen.getByTestId('class-tabs-tab-students-badge')).toHaveTextContent('48')
+  expect(screen.getByTestId('class-tabs-tab-students')).toHaveAccessibleName('Étudiants 48 inscrits')
+  expect(screen.getByTestId('class-tabs-tab-assignments-badge')).toHaveTextContent('12')
+  expect(screen.getByTestId('class-tabs-tab-assignments-badge').className).toContain('bg-warning-subtle')
+  expect(screen.getByTestId('class-tabs-tab-assignments')).toHaveAccessibleName('Devoirs 12 à noter')
+  // The other tabs show no count, even with something behind them.
+  for (const id of ['overview', 'announcements', 'attendance', 'materials', 'quizzes', 'labs', 'grades', 'settings']) {
+    expect(screen.queryByTestId(`class-tabs-tab-${id}-badge`)).not.toBeInTheDocument()
+  }
+  // The settings tab is the last, with its icon.
+  const tabs = within(screen.getByTestId('class-tabs')).getAllByRole('tab')
+  expect(tabs[tabs.length - 1]).toBe(screen.getByTestId('class-tabs-tab-settings'))
+  expect(screen.getByTestId('class-tabs-tab-settings-icon')).toBeInTheDocument()
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+})
+
+test('no count at 0, none while the overview is read, and none (the tabs still work) when the read fails', async () => {
+  classesBackend([cls({ id: 'k', title: 'L3 Info' })], { overview: overviewOf() })
+  const zero = renderApp('/workspace/org-a/classes/k')
+  expect(await screen.findByTestId('class-header-students')).toHaveTextContent('0 étudiant')
+  expect(zero.container.querySelector('[data-testid$="-badge"][data-testid^="class-tabs-tab-"]')).toBeNull()
+  zero.unmount()
+
+  classesBackend([cls({ id: 'k', title: 'L3 Info' })], { overview: null })
+  const { app } = renderApp('/workspace/org-a/classes/k')
+  expect(await screen.findByTestId('class-header-title')).toHaveTextContent('L3 Info')
+  await new Promise((r) => setTimeout(r, 50))
+  expect(screen.queryByTestId('class-header-students')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('class-tabs-tab-students-badge')).not.toBeInTheDocument()
+  expect(screen.getByTestId('attendance-start')).toBeEnabled()
+  fireEvent.click(screen.getByTestId('class-tabs-tab-settings'))
+  await waitFor(() => expect(app.router.state.location.search).toEqual({ tab: 'settings' }))
+  expect(await screen.findByTestId('class-form')).toBeInTheDocument()
+})
+
+test('the Réglages tab holds every settings card, and the overview keeps the join code', async () => {
+  classesBackend([cls({ id: 'k', title: 'L3 Info' })])
+  renderApp('/workspace/org-a/classes/k?tab=settings')
+  const panel = await screen.findByTestId('class-settings')
+  for (const id of ['class-form', 'class-email', 'class-absence-limit', 'class-engagement', 'class-risk', 'class-archive-card']) {
+    expect(await within(panel).findByTestId(id), id).toBeInTheDocument()
+  }
+  expect(screen.queryByTestId('class-join')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('class-tabs-tab-overview'))
+  expect(await screen.findByTestId('class-overview')).toBeInTheDocument()
+  expect(screen.getByTestId('class-join')).toBeInTheDocument()
+  expect(screen.queryByTestId('class-settings')).not.toBeInTheDocument()
+})
+
+test('read-only: an archived class or an archived org disables the hero action; the banner stays above the tabs', async () => {
+  classesBackend([cls({ id: 'k', title: 'L3', archived_at: '2026-10-30T12:00:00Z', purge_at: '2027-10-30T12:00:00Z' })])
+  const first = renderApp('/workspace/org-a/classes/k')
+  expect(await screen.findByTestId('class-archived')).toBeInTheDocument()
+  expect(screen.getByTestId('attendance-start')).toBeDisabled()
+  first.unmount()
+
+  classesBackend([cls({ id: 'k', title: 'L3' })], { overview: overviewOf({}, { read_only: 'org_archived' }) })
+  renderApp('/workspace/org-a/classes/k')
+  await waitFor(() => expect(screen.getByTestId('attendance-start')).toBeDisabled())
+})
+
+test('the counts are read again when another query of the class is invalidated (a burst is one read)', async () => {
+  const { calls } = classesBackend([cls({ id: 'k', title: 'L3 Info' })], { overview: overviewOf({ students: 3 }) })
+  const { app } = renderApp('/workspace/org-a/classes/k')
+  await screen.findByTestId('class-tabs-tab-students-badge')
+  expect(calls('GET /app/classes/k/overview')).toHaveLength(1)
+  const qc = app.queryClient
+  for (const key of [['classes', 'members', 'k'], ['classes', 'grading', 'k'], ['classes', 'members', 'other'], ['chat', 'unread', 'org-a']]) qc.setQueryData(key, {})
+  void qc.invalidateQueries({ queryKey: ['classes', 'members', 'k'] })
+  void qc.invalidateQueries({ queryKey: ['classes', 'grading', 'k'] })
+  await waitFor(() => expect(calls('GET /app/classes/k/overview')).toHaveLength(2))
+  await new Promise((r) => setTimeout(r, 400))
+  expect(calls('GET /app/classes/k/overview')).toHaveLength(2)
+  // Another class's lists and the chat's totals of another page do not matter; the chat's totals do.
+  void qc.invalidateQueries({ queryKey: ['classes', 'members', 'other'] })
+  await new Promise((r) => setTimeout(r, 400))
+  expect(calls('GET /app/classes/k/overview')).toHaveLength(2)
+  void qc.invalidateQueries({ queryKey: ['chat', 'unread', 'org-a'] })
+  await waitFor(() => expect(calls('GET /app/classes/k/overview')).toHaveLength(3))
+})
+
 test('archiving (after a confirmation) shows the read-only banner and the purge date; unarchiving restores', async () => {
   const { calls } = classesBackend([cls({ id: 'k', title: 'L3 Info' })])
-  const { container } = renderApp('/workspace/org-a/classes/k')
+  const { container } = renderApp('/workspace/org-a/classes/k?tab=settings')
   fireEvent.click(await screen.findByTestId('class-archive'))
   fireEvent.click(await screen.findByTestId('class-archive-confirm-submit'))
   expect(await screen.findByTestId('class-archived-message')).toHaveTextContent('supprimée le 5 novembre 2027')
@@ -170,7 +302,7 @@ test('archiving (after a confirmation) shows the read-only banner and the purge 
 // The professor's switches for the emails to the class's students (M7-T01d4).
 test('the class email switches: all off, each saved on its own', async () => {
   const { calls, classes } = classesBackend([cls({ id: 'k', title: 'L3 Info' })])
-  const { container } = renderApp('/workspace/org-a/classes/k')
+  const { container } = renderApp('/workspace/org-a/classes/k?tab=settings')
   const list = await screen.findByTestId('class-email-list')
   expect(screen.getByTestId('class-email-title')).toHaveTextContent('E-mails aux étudiants')
   expect(screen.getByTestId('class-email-hint')).toHaveTextContent('Chaque étudiant doit aussi l’activer')
@@ -204,7 +336,7 @@ test('the class email switches are read-only on an archived class and under impe
   const { calls } = classesBackend([
     cls({ id: 'k', title: 'L3', archived_at: '2026-10-30T12:00:00Z', email: { announcements: false, grades: true, absence: false, activity: false, join_decisions: false } }),
   ])
-  const { unmount } = renderApp('/workspace/org-a/classes/k')
+  const { unmount } = renderApp('/workspace/org-a/classes/k?tab=settings')
   await screen.findByTestId('class-email-list')
   for (const sw of screen.getAllByRole('switch')) expect(sw).toBeDisabled()
   expect(screen.getByTestId('class-email-hint')).toHaveTextContent('Lecture seule')
@@ -213,7 +345,7 @@ test('the class email switches are read-only on an archived class and under impe
   unmount()
 
   const imp = classesBackend([cls({ id: 'k', title: 'L3' })], { account: { ...PROF, impersonator_id: 'admin-1' } })
-  renderApp('/workspace/org-a/classes/k')
+  renderApp('/workspace/org-a/classes/k?tab=settings')
   await screen.findByTestId('class-email-list')
   expect(screen.getByTestId('class-email-hint')).toHaveTextContent('Lecture seule')
   for (const sw of screen.getAllByRole('switch')) expect(sw).toBeDisabled()
@@ -225,7 +357,7 @@ test('the class email switches are read-only on an archived class and under impe
 
 test('a refused class email switch goes back and says why', async () => {
   classesBackend([cls({ id: 'k', title: 'L3' })], { emailStatus: 500 })
-  renderApp('/workspace/org-a/classes/k')
+  renderApp('/workspace/org-a/classes/k?tab=settings')
   await screen.findByTestId('class-email-list')
   fireEvent.click(screen.getByTestId('class-email-activity'))
   await waitFor(() => expect(screen.getByTestId('class-email-activity')).not.toBeChecked())
@@ -236,7 +368,7 @@ test('a refused class email switch goes back and says why', async () => {
 // email-settings route, read-only like the switches.
 test('the absence limit: off by default, set, explained, turned off', async () => {
   const { calls, classes } = classesBackend([cls({ id: 'k', title: 'L3 Info' })])
-  const { container, app } = renderApp('/workspace/org-a/classes/k')
+  const { container, app } = renderApp('/workspace/org-a/classes/k?tab=settings')
   const input = await screen.findByTestId('class-absence-limit-input')
   await app.queryClient.prefetchInfiniteQuery(classesQuery)
   expect(screen.getByTestId('class-absence-limit-title')).toHaveTextContent('Alerte d’absences')
@@ -285,7 +417,7 @@ test('the absence limit: off by default, set, explained, turned off', async () =
 
 test('the absence limit is checked in the browser, and the server’s refusal shows under the field', async () => {
   const { calls } = classesBackend([cls({ id: 'k', title: 'L3 Info', absence_limit: 5 })])
-  renderApp('/workspace/org-a/classes/k')
+  renderApp('/workspace/org-a/classes/k?tab=settings')
   const input = await screen.findByTestId('class-absence-limit-input')
   expect(input).toHaveValue('5')
   expect(screen.getByTestId('class-absence-limit-state')).toHaveTextContent('(4)')
@@ -311,7 +443,7 @@ test('the absence limit is checked in the browser, and the server’s refusal sh
 
 test('a refused absence limit (read-only class) says why, and the field shows the saved value once read-only', async () => {
   const { fetchMock, classes } = classesBackend([cls({ id: 'k', title: 'L3 Info', absence_limit: 5 })])
-  renderApp('/workspace/org-a/classes/k')
+  renderApp('/workspace/org-a/classes/k?tab=settings')
   const before = fetchMock.getMockImplementation()!
   // Archived elsewhere meanwhile: the save is refused, the class reads archived.
   fetchMock.mockImplementation(async (input, init) => {
@@ -331,7 +463,7 @@ test('a refused absence limit (read-only class) says why, and the field shows th
 
 test('the absence limit is read-only on an archived class and under impersonation', async () => {
   const { calls } = classesBackend([cls({ id: 'k', title: 'L3', archived_at: '2026-10-30T12:00:00Z', absence_limit: 4 })])
-  const { unmount } = renderApp('/workspace/org-a/classes/k')
+  const { unmount } = renderApp('/workspace/org-a/classes/k?tab=settings')
   const input = await screen.findByTestId('class-absence-limit-input')
   expect(input).toBeDisabled()
   expect(input).toHaveValue('4')
@@ -341,7 +473,7 @@ test('the absence limit is read-only on an archived class and under impersonatio
   unmount()
 
   const imp = classesBackend([cls({ id: 'k', title: 'L3' })], { account: { ...PROF, impersonator_id: 'admin-1' } })
-  renderApp('/workspace/org-a/classes/k')
+  renderApp('/workspace/org-a/classes/k?tab=settings')
   expect(await screen.findByTestId('class-absence-limit-input')).toBeDisabled()
   expect(screen.queryByTestId('class-absence-limit-save')).not.toBeInTheDocument()
   fireEvent.submit(screen.getByTestId('class-absence-limit-form'))
@@ -359,11 +491,12 @@ test('the classes list marks an archived class', async () => {
 
 test('an archived class takes no save nor new code; an unknown class is not found', async () => {
   const { calls } = classesBackend([cls({ id: 'k', title: 'L3', archived_at: '2026-10-30T12:00:00Z' })])
-  const { unmount } = renderApp('/workspace/org-a/classes/k?tab=overview')
+  const { unmount } = renderApp('/workspace/org-a/classes/k?tab=settings')
   fireEvent.change(await screen.findByTestId('class-title'), { target: { value: 'L3 bis' } })
   expect(screen.getByTestId('class-save')).toBeDisabled()
   fireEvent.submit(screen.getByTestId('class-form'))
-  expect(screen.getByTestId('class-join-regenerate')).toBeDisabled()
+  fireEvent.click(screen.getByTestId('class-tabs-tab-overview'))
+  expect(await screen.findByTestId('class-join-regenerate')).toBeDisabled()
   expect(calls('PUT /app/classes/k')).toHaveLength(0)
   unmount()
 
@@ -373,7 +506,7 @@ test('an archived class takes no save nor new code; an unknown class is not foun
 
 test('an emptied number field is an error, not a silent 0', async () => {
   const { calls } = classesBackend([cls({ id: 'k', title: 'L3' })])
-  renderApp('/workspace/org-a/classes/k')
+  renderApp('/workspace/org-a/classes/k?tab=settings')
   const late = await screen.findByTestId('class-default-late-after-minutes')
   fireEvent.change(late, { target: { value: '' } })
   fireEvent.change(screen.getByTestId('class-title'), { target: { value: 'L3 bis' } })

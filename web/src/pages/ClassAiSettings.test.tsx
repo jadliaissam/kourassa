@@ -58,7 +58,7 @@ const bodies = (api: ReturnType<typeof fakeApi>) => api.calls('PUT /app/classes/
 
 test('the class AI card: French and the notice on by default; each change saved on its own', async () => {
   const api = backend(cls())
-  const { container } = renderApp('/workspace/org-a/classes/k')
+  const { container } = renderApp('/workspace/org-a/classes/k?tab=settings')
   expect(await screen.findByTestId('class-ai-title')).toHaveTextContent('Assistant IA')
   expect(screen.getByTestId('class-ai-language')).toHaveValue('fr')
   expect(screen.getByTestId('class-ai-language-option-ar')).toHaveTextContent('العربية')
@@ -79,7 +79,7 @@ test('the class AI card: French and the notice on by default; each change saved 
 
 test('read-only on an archived class and under impersonation; hidden when AI is off; a refused change goes back', async () => {
   const archived = backend(cls({ archived_at: '2026-10-30T12:00:00Z' }))
-  const first = renderApp('/workspace/org-a/classes/k')
+  const first = renderApp('/workspace/org-a/classes/k?tab=settings')
   expect(await screen.findByTestId('class-ai-hint')).toHaveTextContent('lecture seule')
   expect(screen.getByTestId('class-ai-language')).toBeDisabled()
   expect(screen.getByTestId('class-ai-notice')).toBeDisabled()
@@ -88,19 +88,19 @@ test('read-only on an archived class and under impersonation; hidden when AI is 
   first.unmount()
 
   const imp = backend(cls(), { account: { ...PROF, impersonator_id: 'admin-1' } })
-  const second = renderApp('/workspace/org-a/classes/k')
+  const second = renderApp('/workspace/org-a/classes/k?tab=settings')
   expect(await screen.findByTestId('class-ai-notice')).toBeDisabled()
   expect(imp.calls('GET /app/ai/keys')).toHaveLength(0)
   second.unmount()
 
   backend(cls(), { aiOff: true })
-  const third = renderApp('/workspace/org-a/classes/k')
+  const third = renderApp('/workspace/org-a/classes/k?tab=settings')
   expect(await screen.findByTestId('class-email')).toBeInTheDocument()
   await waitFor(() => expect(screen.queryByTestId('class-ai')).toBeNull())
   third.unmount()
 
   backend(cls(), { fail: true })
-  renderApp('/workspace/org-a/classes/k')
+  renderApp('/workspace/org-a/classes/k?tab=settings')
   fireEvent.click(await screen.findByTestId('class-ai-notice'))
   await waitFor(() => expect(screen.getByTestId('class-ai-notice')).toBeChecked())
   expect((await screen.findAllByRole('alert')).length).toBeGreaterThan(0)

@@ -34,7 +34,7 @@ test('risk: two unexcused absences are flagged with their dates; a snooze remove
   const base = `/app/classes/${cls.id}`
 
   // The rules card: on by default, the four rules with their text, and the professor-only note.
-  await prof.goto(`/workspace/${orgId}/classes/${cls.id}`)
+  await prof.goto(`/workspace/${orgId}/classes/${cls.id}?tab=settings`)
   await expect(prof.getByTestId('class-risk-enabled')).toBeChecked()
   await expect(prof.getByTestId('class-risk-professor-only')).toContainText('jamais envoyés aux étudiants')
   await expect(prof.getByTestId('class-risk-absences-count')).toHaveValue('2')
