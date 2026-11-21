@@ -4,6 +4,7 @@ import { Button } from '../ui/Button'
 import { cn } from '../ui/cn'
 import { Drawer } from '../ui/Drawer'
 import { Icon, type IconName } from '../ui/Icon'
+import { PAGE_COLUMN, pagePadding } from './page-container'
 
 export interface NavItem {
   /** Used in test ids (`...-item-${id}`); kebab-case. */
@@ -19,7 +20,7 @@ interface AppShellProps {
   /**
    * data-testid of the root. Sidebar variant: `-sidebar`, `-sidebar-toggle`,
    * `-sidebar-nav`, `-sidebar-nav-item-${id}`, `-topbar`, `-topbar-start`, `-topbar-actions`,
-   * `-menu`, `-drawer` (+ `-drawer-nav-item-${id}`), `-main`. Tabbar variant:
+   * `-menu`, `-drawer` (+ `-drawer-nav-item-${id}`), `-main` (+ `-page`, the 1400px column). Tabbar variant:
    * `-tabbar`, `-tabbar-item-${id}`, `-main`. Both start with `-skip`, the
    * link to the main content (the first focusable element).
    */
@@ -361,14 +362,17 @@ export function AppShell({
             {headerActions}
           </div>
         </header>
-        {/* Owner rule (Round 81): pages use the full width, no centred column. */}
+        {/* UX decision 5 (superseding Round 81's full width): <main> fills the
+            width beside the sidebar, its content sits in the 1400px column. */}
         <main
           data-testid={`${testId}-main`}
           id={mainId}
           tabIndex={-1}
-          className={cn('w-full flex-1 animate-step-in p-4 outline-hidden motion-reduce:animate-none lg:px-8 lg:py-6', phoneTabbar && 'pb-28 lg:pb-6')}
+          className={cn('w-full flex-1 animate-step-in outline-hidden motion-reduce:animate-none', pagePadding(), phoneTabbar && 'pb-28 lg:pb-10')}
         >
-          {children}
+          <div data-testid={`${testId}-page`} className={PAGE_COLUMN}>
+            {children}
+          </div>
         </main>
       </div>
 

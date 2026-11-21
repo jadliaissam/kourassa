@@ -1,4 +1,4 @@
-// Dev-only demos of the layouts (routes /dev/auth, /dev/shell, /dev/student-shell).
+// Dev-only demos of the layouts (routes /dev/auth, /dev/shell, /dev/app-shell, /dev/student-shell).
 import { AppShell, type NavItem } from '../layouts/AppShell'
 import { AuthLayout } from '../layouts/AuthLayout'
 import { PageHeader } from '../layouts/PageHeader'
@@ -41,7 +41,8 @@ export function AuthDemoPage() {
   )
 }
 
-export function ProfessorShellDemoPage() {
+/** The current sidebar shell (replaced by the rail in UX1-T01). */
+export function AppShellDemoPage() {
   return (
     <AppShell
       testId="demo-shell"
