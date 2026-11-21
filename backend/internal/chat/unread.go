@@ -72,7 +72,7 @@ func (s *Service) markRead(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	if err != nil {
 		return err
 	}
-	ch, err := access(r, q, a, id)
+	ch, err := s.access(r, q, a, id)
 	if err != nil {
 		return err
 	}
@@ -152,7 +152,7 @@ func (s *Service) presence(w http.ResponseWriter, r *http.Request, a auth.Actor,
 	if err != nil {
 		return err
 	}
-	x, err := chatClass(r, q, a, id)
+	x, err := s.chatClass(r, q, a, id)
 	if err != nil {
 		return err
 	}
@@ -236,7 +236,7 @@ func (s *Service) typingTopics(ctx context.Context, a auth.Actor, id uuid.UUID) 
 	scope.ReadOnly = true
 	var ch dbq.ChatChannelRow
 	err := db.InTx(ctx, s.pool, scope, func(tx pgx.Tx) (err error) {
-		ch, err = accessCtx(ctx, dbq.New(tx), a, id)
+		ch, err = s.accessCtx(ctx, dbq.New(tx), a, id)
 		return err
 	})
 	if err != nil {

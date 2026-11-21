@@ -25,7 +25,8 @@ DELETE FROM class_groups WHERE id = @id AND org_id = @org_id AND class_id = @cla
 -- (lower(display_name), id). group_id filters one group; unassigned keeps
 -- members in no group.
 -- name: ListClassMembers :many
-SELECT m.id, m.account_id, m.status, m.joined_at, m.chat_muted_at, a.display_name, a.email, lower(a.display_name)::text AS sort_name,
+SELECT m.id, m.account_id, m.status, m.joined_at, (CASE WHEN m.chat_muted_at IS NOT NULL AND (m.chat_muted_until IS NULL OR m.chat_muted_until > @now::timestamptz) THEN m.chat_muted_at END) AS chat_muted_at,
+       (CASE WHEN m.chat_muted_at IS NOT NULL AND m.chat_muted_until > @now::timestamptz THEN m.chat_muted_until END) AS chat_muted_until, a.display_name, a.email, lower(a.display_name)::text AS sort_name,
        coalesce((SELECT jsonb_agg(jsonb_build_object('id', g.id, 'kind', g.kind, 'name', g.name) ORDER BY g.kind, g.name)
                  FROM member_groups mg JOIN class_groups g ON g.id = mg.group_id AND g.org_id = mg.org_id
                  WHERE mg.member_id = m.id AND mg.org_id = m.org_id), '[]')::jsonb AS groups

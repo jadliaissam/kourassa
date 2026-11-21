@@ -120,12 +120,12 @@ func attachReactions(ctx context.Context, q *dbq.Queries, a auth.Actor, ms []Mes
 // lockMessage loads message id for a write by a: its channel's class shared
 // and the channel locked (writeTarget: 404 without access), then the message
 // locked (404 unknown).
-func lockMessage(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID) (dbq.ChatWriteTargetRow, dbq.LockChatMessageRow, error) {
+func (s *Service) lockMessage(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID) (dbq.ChatWriteTargetRow, dbq.LockChatMessageRow, error) {
 	chID, err := q.ChatMessageChannel(ctx, dbq.ChatMessageChannelParams{ID: id, OrgID: a.ActiveOrgID})
 	if err != nil {
 		return dbq.ChatWriteTargetRow{}, dbq.LockChatMessageRow{}, noRows(err)
 	}
-	ch, err := writeTarget(ctx, q, a, chID)
+	ch, err := s.writeTarget(ctx, q, a, chID)
 	if err != nil {
 		return ch, dbq.LockChatMessageRow{}, err
 	}
@@ -207,7 +207,7 @@ func (s *Service) react(w http.ResponseWriter, r *http.Request, a auth.Actor, q 
 		return err
 	}
 	ctx := r.Context()
-	ch, m, err := lockMessage(ctx, q, a, id)
+	ch, m, err := s.lockMessage(ctx, q, a, id)
 	if err != nil {
 		return err
 	}
@@ -296,7 +296,7 @@ func (s *Service) pins(w http.ResponseWriter, r *http.Request, a auth.Actor, q *
 	if err != nil {
 		return err
 	}
-	ch, err := access(r, q, a, id)
+	ch, err := s.access(r, q, a, id)
 	if err != nil {
 		return err
 	}
@@ -325,7 +325,7 @@ func (s *Service) pin(w http.ResponseWriter, r *http.Request, a auth.Actor, q *d
 		return err
 	}
 	ctx := r.Context()
-	ch, m, err := lockMessage(ctx, q, a, id)
+	ch, m, err := s.lockMessage(ctx, q, a, id)
 	if err != nil {
 		return err
 	}
@@ -368,7 +368,7 @@ func (s *Service) unpin(w http.ResponseWriter, r *http.Request, a auth.Actor, q 
 		return err
 	}
 	ctx := r.Context()
-	ch, m, err := lockMessage(ctx, q, a, id)
+	ch, m, err := s.lockMessage(ctx, q, a, id)
 	if err != nil {
 		return err
 	}
@@ -404,7 +404,7 @@ func (s *Service) markAnswer(w http.ResponseWriter, r *http.Request, a auth.Acto
 		return err
 	}
 	ctx := r.Context()
-	ch, m, err := lockMessage(ctx, q, a, id)
+	ch, m, err := s.lockMessage(ctx, q, a, id)
 	if err != nil {
 		return err
 	}
@@ -467,7 +467,7 @@ func (s *Service) unmarkAnswer(w http.ResponseWriter, r *http.Request, a auth.Ac
 		return err
 	}
 	ctx := r.Context()
-	ch, m, err := lockMessage(ctx, q, a, id)
+	ch, m, err := s.lockMessage(ctx, q, a, id)
 	if err != nil {
 		return err
 	}

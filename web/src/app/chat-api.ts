@@ -108,6 +108,8 @@ export interface ClassChat {
   upload?: ChatUpload | null
   /** The caller is muted in the class channel (M8-T04a; always false for the owner). */
   muted?: boolean
+  /** When the mute ends (UX3-T04s); null while it has no end or the caller is not muted. */
+  muted_until?: string | null
   /** The emoji a message may be reacted to with, in display order (UX3-T01s). */
   reaction_emojis?: string[]
 }
@@ -653,6 +655,8 @@ export interface ChatMute {
   member_id: string
   muted: boolean
   muted_at: string | null
+  /** When the mute ends (UX3-T04s); null when it has no end or the member is not muted. */
+  until?: string | null
 }
 
 /**
@@ -685,9 +689,82 @@ export interface ChatReport {
   /** As the channel shows it to the owner (a tombstone has no body and no file). */
   message: ChatMessage
   reporter: { id: string; name: string }
+  /** The details the reporter wrote (the old name of `details`). */
   reason: string | null
+  /** The reason enum (UX3-T04s), never null ("other" for a report made without one). */
+  kind?: ReportKind
+  details?: string | null
   created_at: string
   handled_at: string | null
+  /** What the owner decided (UX3-T04s); null while open. */
+  decision?: ReportDecision | null
+}
+
+/** Moderation v2 (UX3-T04s; server: docs/specs/chat.md "Moderation v2 (UX3-T04s)"). Types only: the screens are UX3-T06 and UX3-T07. */
+export type ReportKind = 'disrespectful' | 'spam' | 'cheating' | 'personal_data' | 'other'
+export type ReportDecisionKind = 'delete' | 'mute' | 'warn' | 'dismiss'
+
+export interface ReportDecision {
+  kind: ReportDecisionKind
+  /** The author was also warned by private message (always true for `warn`). */
+  warned: boolean
+  /** The end of the mute decided; null: no end, or not a mute. */
+  mute_until: string | null
+  at: string
+}
+
+/** The body of POST .../chat/reports/{reportId}/decision. */
+export interface ReportDecisionInput {
+  decision: ReportDecisionKind
+  /** With `mute` only: in the future, within a year; none: no end. */
+  mute_until?: string
+  /** The warning's text (pre-filled by the client, edited by the owner); required for `warn`, optional alongside any other decision. */
+  warn?: { text: string }
+}
+
+export interface ReportAuthor {
+  member_id: string
+  name: string
+}
+
+export interface ReportHistoryItem {
+  id: string
+  kind: ReportKind
+  created_at: string
+  handled_at: string | null
+  decision: ReportDecision | null
+  message_id: string
+}
+
+export interface ReportStats {
+  semester: string
+  since: string
+  until: string
+  messages: number
+  reports: number
+  deleted: number
+  muted: number
+  warned: number
+  dismissed: number
+}
+
+/** GET .../chat/reports/{reportId}: the report in context, the author's history (at most 20) and semester stats; `author` is null when she is gone. */
+export interface ReportReview {
+  report: ChatReport
+  author: ReportAuthor | null
+  stats: ReportStats | null
+  history: ReportHistoryItem[]
+  context: { messages: ChatMessage[]; more: boolean; more_after: boolean; target: string }
+}
+
+/** A row of GET .../chat/decisions (keyset on `before_at` + `before`, the previous page's last decision time and report id). */
+export interface RecentDecision {
+  report_id: string
+  message_id: string
+  kind: ReportKind
+  decision: ReportDecision
+  decided_by: string | null
+  author: ReportAuthor | null
 }
 
 interface ReportsPage {

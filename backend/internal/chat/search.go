@@ -335,7 +335,7 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	if err != nil {
 		return err
 	}
-	x, err := chatClass(r, q, a, id)
+	x, err := s.chatClass(r, q, a, id)
 	if err != nil {
 		return err
 	}
@@ -413,7 +413,7 @@ func (s *Service) search(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		if _, ok := kinds[*channel]; !ok {
 			// As access(): 404 for a channel the caller may not read,
 			// 403 chat_disabled for a student's channel whose switch is off.
-			ch, err := access(r, q, a, *channel)
+			ch, err := s.access(r, q, a, *channel)
 			if err != nil {
 				return err
 			}
@@ -789,7 +789,7 @@ func (s *Service) window(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	if err != nil {
 		return httpx.NotFound("not_found")
 	}
-	ch, err := access(r, q, a, id)
+	ch, err := s.access(r, q, a, id)
 	if err != nil {
 		return err
 	}
@@ -797,21 +797,31 @@ func (s *Service) window(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	if err != nil {
 		return err
 	}
-	ctx := r.Context()
+	out, moreOlder, moreNewer, err := windowAround(r.Context(), q, a, ch, target, side)
+	if err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusOK, map[string]any{"messages": out, "more": moreOlder, "more_after": moreNewer, "target": target})
+}
+
+// windowAround reads side messages on each side of target in channel ch
+// and target itself, newest first, with their reactions; the report review
+// (UX3-T04s) shares it with the jump. 404 when target is not in ch.
+func windowAround(ctx context.Context, q *dbq.Queries, a auth.Actor, ch dbq.ChatChannelRow, target uuid.UUID, side int) ([]Message, bool, bool, error) {
 	t, err := q.GetChatMessage(ctx, dbq.GetChatMessageParams{ID: target, OrgID: a.ActiveOrgID})
 	if err != nil {
-		return noRows(err)
+		return nil, false, false, noRows(err)
 	}
 	if t.ChannelID != ch.ID {
-		return httpx.NotFound("not_found")
+		return nil, false, false, httpx.NotFound("not_found")
 	}
 	older, err := q.ChatMessagesBefore(ctx, dbq.ChatMessagesBeforeParams{ChannelID: ch.ID, OrgID: a.ActiveOrgID, Before: &target, Lim: int32(side + 1)})
 	if err != nil {
-		return err
+		return nil, false, false, err
 	}
 	newer, err := q.ChatMessagesAfter(ctx, dbq.ChatMessagesAfterParams{ChannelID: ch.ID, OrgID: a.ActiveOrgID, After: target, Lim: int32(side + 1)})
 	if err != nil {
-		return err
+		return nil, false, false, err
 	}
 	moreOlder, moreNewer := len(older) > side, len(newer) > side
 	if moreOlder {
@@ -829,9 +839,9 @@ func (s *Service) window(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 		out = append(out, message(a, dbq.GetChatMessageRow(x)))
 	}
 	if err := attachReactions(ctx, q, a, out); err != nil {
-		return err
+		return nil, false, false, err
 	}
-	return httpx.JSON(w, http.StatusOK, map[string]any{"messages": out, "more": moreOlder, "more_after": moreNewer, "target": target})
+	return out, moreOlder, moreNewer, nil
 }
 
 // SharedFile is an attachment shared in a channel.
@@ -851,7 +861,7 @@ func (s *Service) sharedFiles(w http.ResponseWriter, r *http.Request, a auth.Act
 	if err != nil {
 		return err
 	}
-	ch, err := access(r, q, a, id)
+	ch, err := s.access(r, q, a, id)
 	if err != nil {
 		return err
 	}

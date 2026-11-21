@@ -32,27 +32,31 @@ type pa struct {
 
 var paramRe = regexp.MustCompile(`sqlc\.narg\((\w+)\)|@(\w+)`)
 
-// realQuery returns the SQL of the named query of chat_search.sql with
+// realQuery returns the SQL of the named query of chat_search.sql or chat.sql with
 // $1... parameters, and their names in order.
 func realQuery(t *testing.T, name string) (string, []string) {
 	t.Helper()
-	b, err := os.ReadFile("../db/queries/chat_search.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := strings.Split(string(b), "\n")
 	var body []string
-	in := false
-	for _, l := range lines {
-		if strings.HasPrefix(l, "-- name: ") {
-			if in {
-				break
-			}
-			in = strings.HasPrefix(l, "-- name: "+name+" ")
-			continue
+	for _, file := range []string{"chat_search.sql", "chat.sql"} {
+		b, err := os.ReadFile("../db/queries/" + file)
+		if err != nil {
+			t.Fatal(err)
 		}
-		if in && !strings.HasPrefix(strings.TrimSpace(l), "--") {
-			body = append(body, l)
+		in := false
+		for _, l := range strings.Split(string(b), "\n") {
+			if strings.HasPrefix(l, "-- name: ") {
+				if in {
+					break
+				}
+				in = strings.HasPrefix(l, "-- name: "+name+" ")
+				continue
+			}
+			if in && !strings.HasPrefix(strings.TrimSpace(l), "--") {
+				body = append(body, l)
+			}
+		}
+		if len(body) > 0 {
+			break
 		}
 	}
 	if len(body) == 0 {

@@ -61,8 +61,11 @@ type Member struct {
 	JoinedAt    time.Time     `json:"joined_at"`
 	Groups      []MemberGroup `json:"groups"`
 	// ChatMutedAt: muted in the class channel since then (M8-T04a), or
-	// null.
+	// null; an expired mute (UX3-T04s) reads as null.
 	ChatMutedAt *time.Time `json:"chat_muted_at"`
+	// ChatMutedUntil: when the mute ends (UX3-T04s), null when it has no end
+	// or the member is not muted.
+	ChatMutedUntil *time.Time `json:"chat_muted_until"`
 }
 
 // owned loads the actor's class for a read (404 otherwise).
@@ -345,6 +348,7 @@ func (s *Service) listMembers(w http.ResponseWriter, r *http.Request, a auth.Act
 			return err
 		}
 	}
+	p.Now = s.clock()
 	rows, err := q.ListClassMembers(ctx, p)
 	if err != nil {
 		return err
@@ -362,7 +366,7 @@ func (s *Service) listMembers(w http.ResponseWriter, r *http.Request, a auth.Act
 		if err := json.Unmarshal(m.Groups, &groups); err != nil {
 			return err
 		}
-		out.Members = append(out.Members, Member{m.ID, m.AccountID, m.DisplayName, m.Email, m.Status, m.JoinedAt, groups, m.ChatMutedAt})
+		out.Members = append(out.Members, Member{m.ID, m.AccountID, m.DisplayName, m.Email, m.Status, m.JoinedAt, groups, mutedTime(m.ChatMutedAt), mutedTime(m.ChatMutedUntil)})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, out)
@@ -519,3 +523,12 @@ func Topics(pool *pgxpool.Pool) realtime.Topics {
 
 // ClassTopic is the topic of one class's stored events.
 func ClassTopic(id uuid.UUID) string { return "class:" + id.String() }
+
+// mutedTime reads a mute column the queries compute with a CASE (an
+// expired mute is NULL): a time or nil.
+func mutedTime(v any) *time.Time {
+	if t, ok := v.(time.Time); ok {
+		return &t
+	}
+	return nil
+}

@@ -36,6 +36,7 @@ type fixture struct {
 	w     *authztest.World
 	svc   *chat.Service
 	reg   *authz.Registry
+	cls   *classes.Service
 }
 
 func newFixture(t *testing.T) fixture {
@@ -49,8 +50,9 @@ func newFixture(t *testing.T) fixture {
 	reg := authz.NewRegistry(mux, authn)
 	svc.Routes(reg)
 	// The professor's class read (chat_class_enabled).
-	classes.New(api).Routes(reg)
-	return fixture{h: mux, api: api, owner: owner, authn: authn, w: authztest.NewWorld(t, authn, owner), svc: svc, reg: reg}
+	cls := classes.New(api)
+	cls.Routes(reg)
+	return fixture{cls: cls, h: mux, api: api, owner: owner, authn: authn, w: authztest.NewWorld(t, authn, owner), svc: svc, reg: reg}
 }
 
 func (f fixture) do(method, path, body string, c *http.Cookie) *httptest.ResponseRecorder {

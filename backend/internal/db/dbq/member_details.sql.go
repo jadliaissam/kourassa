@@ -118,16 +118,18 @@ func (q *Queries) MemberAttendance(ctx context.Context, arg MemberAttendancePara
 
 const memberDetails = `-- name: MemberDetails :one
 
-SELECT m.id AS member_id, m.status, m.joined_at, m.chat_muted_at, a.display_name, a.email,
+SELECT m.id AS member_id, m.status, m.joined_at, (CASE WHEN m.chat_muted_at IS NOT NULL AND (m.chat_muted_until IS NULL OR m.chat_muted_until > $1::timestamptz) THEN m.chat_muted_at END) AS chat_muted_at,
+       (CASE WHEN m.chat_muted_at IS NOT NULL AND m.chat_muted_until > $1::timestamptz THEN m.chat_muted_until END) AS chat_muted_until, a.display_name, a.email,
        p.institutional_id, p.institutional_id_confirmed_at, p.institutional_email, p.institutional_email_verified_at,
        EXISTS (SELECT 1 FROM roster_entries e WHERE e.claimed_by = m.id AND e.org_id = m.org_id AND e.class_id = m.class_id AND e.state = 'active')::boolean AS roster_matched
 FROM class_members m
 JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id
 LEFT JOIN student_profiles p ON p.account_id = a.id AND p.org_id = m.org_id
-WHERE m.id = $1 AND m.class_id = $2 AND m.org_id = $3
+WHERE m.id = $2 AND m.class_id = $3 AND m.org_id = $4
 `
 
 type MemberDetailsParams struct {
+	Now      time.Time
 	MemberID uuid.UUID
 	ClassID  uuid.UUID
 	OrgID    uuid.UUID
@@ -137,7 +139,8 @@ type MemberDetailsRow struct {
 	MemberID                     uuid.UUID
 	Status                       string
 	JoinedAt                     time.Time
-	ChatMutedAt                  *time.Time
+	ChatMutedAt                  interface{}
+	ChatMutedUntil               interface{}
 	DisplayName                  string
 	Email                        string
 	InstitutionalID              *string
@@ -150,13 +153,19 @@ type MemberDetailsRow struct {
 // The professor's page for one student of a class (M1-T20). Every query
 // carries the org.
 func (q *Queries) MemberDetails(ctx context.Context, arg MemberDetailsParams) (MemberDetailsRow, error) {
-	row := q.db.QueryRow(ctx, memberDetails, arg.MemberID, arg.ClassID, arg.OrgID)
+	row := q.db.QueryRow(ctx, memberDetails,
+		arg.Now,
+		arg.MemberID,
+		arg.ClassID,
+		arg.OrgID,
+	)
 	var i MemberDetailsRow
 	err := row.Scan(
 		&i.MemberID,
 		&i.Status,
 		&i.JoinedAt,
 		&i.ChatMutedAt,
+		&i.ChatMutedUntil,
 		&i.DisplayName,
 		&i.Email,
 		&i.InstitutionalID,

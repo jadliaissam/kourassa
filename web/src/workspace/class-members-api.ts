@@ -25,6 +25,7 @@ export interface Member {
   groups: { id: string; kind: GroupKind; name: string }[]
   /** Muted in the class channel since then (M8-T04a), or null; kept through a removal. */
   chat_muted_at?: string | null
+  chat_muted_until?: string | null
 }
 
 /** The list's filter: every member, those in no group, or one group's id. */
