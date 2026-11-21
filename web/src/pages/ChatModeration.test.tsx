@@ -136,7 +136,26 @@ function professor({ messages = [] as ChatMessage[], reports = [] as ChatReport[
         const before = url.searchParams.get('before')
         const limit = Number(url.searchParams.get('limit'))
         const rows = st.reports.filter((r) => (status === 'handled') === (r.handled_at !== null) && (!before || r.id < before))
-        return json(200, { reports: rows.slice(0, limit), more: rows.length > limit })
+        return json(200, { reports: rows.slice(0, limit), more: rows.length > limit, counts: { open: st.reports.filter((r) => r.handled_at === null).length, handled: st.reports.filter((r) => r.handled_at !== null).length } })
+      },
+      'GET /app/classes/k1/chat/reports/*': (_init, url) => {
+        const r = st.reports.find((x) => x.id === url.pathname.split('/').at(-1))
+        if (!r) return apiError(404, 'not_found')
+        return json(200, {
+          report: r,
+          author: r.message.sender && { member_id: 'mem-y', name: r.message.sender.name },
+          stats: { semester: 'S1', since: '', until: '', messages: 3, reports: 1, deleted: 0, muted: 0, warned: 0, dismissed: 0 },
+          history: [],
+          context: { messages: [r.message], more: false, more_after: false, target: r.message.id },
+        })
+      },
+      'GET /app/classes/k1/chat/decisions': () => json(200, { decisions: [], more: false }),
+      'POST /app/classes/k1/chat/reports/*/decision': (init, url) => {
+        const id = url.pathname.split('/').at(-2)!
+        const body = JSON.parse(String(init!.body)) as { decision: 'dismiss' }
+        const decision = { kind: body.decision, warned: false, mute_until: null, at: '2026-11-18T11:00:00Z' }
+        st.reports = st.reports.map((r) => (r.id === id ? { ...r, handled_at: decision.at, decision } : r))
+        return json(200, { report: { id, handled_at: decision.at, decision } })
       },
       'PUT /app/classes/k1/chat/reports/*/handled': (_init, url) => {
         const id = url.pathname.split('/').at(-2)!
@@ -171,6 +190,21 @@ function student({ chat, messages = [] as ChatMessage[], account = STUDENT, repo
       'GET /app/chat/channels/ch1/messages': (_init, url) => ch.page(url),
       'GET /app/chat/channels/dm1/messages': () => json(200, { messages: [], more: false }),
       'POST /app/chat/messages/*/report': () => reportAnswer(),
+      'GET /app/classes/k1/chat/search': () =>
+        json(200, {
+          query: 'texte',
+          scope: 'all',
+          totals: { all: 1, messages: 1, people: 0, files: 0, capped: false },
+          channels: [{ id: CH, kind: 'class', matches: 1, partial: false, searched_from: '2026-09-01T00:00:00Z' }],
+          messages: {
+            hits: [{ id: 'm01', channel_id: CH, channel_kind: 'class', sender: { id: 'acc-y', name: 'Youssef Benali', role: 'student' }, mine: false, created_at: '2026-11-16T10:00:00Z', excerpt: { text: 'Texte m01', cut_start: false, cut_end: false, matches: [{ start: 0, end: 5 }] }, file: null }],
+            more: false,
+            next_cursor: '',
+          },
+          files: { hits: [], more: false, next_cursor: '' },
+          people: [],
+        }),
+      'GET /app/chat/channels/ch1/around/*': () => json(200, { messages: [msg('m01')], more: false, more_after: false, target: 'm01' }),
     },
   })
   return { ...api, ch, st }
@@ -241,16 +275,18 @@ test('the owner mutes and unmutes a student from her message (the class channel)
   expect(screen.queryByTestId('class-chat-conversation-m-m02-actions-mute')).not.toBeInTheDocument()
 })
 
-test('an archived class or an impersonation: no moderation action; the reports read without "Marquer comme traité"', async () => {
+test('an archived class: no moderation action in the thread; the reports read and their decisions are off', async () => {
   professor({ messages: [msg('m01')], reports: [report('r1', msg('m01'))], archived: true })
   renderApp('/workspace/org-a/classes/k1?tab=discussion')
   await screen.findByTestId('class-chat-conversation-m-m01-body')
   expect(screen.queryByTestId('class-chat-conversation-m-m01-actions')).not.toBeInTheDocument()
-  expect(await screen.findByTestId('class-reports-row-r1-jump')).toBeInTheDocument()
-  expect(screen.queryByTestId('class-reports-row-r1-handle')).not.toBeInTheDocument()
+  fireEvent.click(await screen.findByTestId('class-discussion-reports-examine'))
+  expect(await screen.findByTestId('class-reports-row-r1-body')).toBeInTheDocument()
+  expect(await screen.findByTestId('class-report-review-readonly')).toBeInTheDocument()
+  expect(screen.getByTestId('class-report-review-apply')).toBeDisabled()
 })
 
-test('"Signalements": open and handled, the message or its tombstone, the reporter, the date in the org’s zone, "Plus", marked handled', async () => {
+test('"Signalements": the message or its tombstone, the date in the org’s zone, "Plus", dismissed from the review', async () => {
   const many = Array.from({ length: 51 }, (_, i) => report(`r${String(100 - i).padStart(3, '0')}`, msg('m01')))
   const { calls } = inZone(professor({
     messages: [msg('m01'), msg('m02', { body: '', deleted: { at: '', by: 'professor' } })],
@@ -261,17 +297,18 @@ test('"Signalements": open and handled, the message or its tombstone, the report
       report('r010', msg('m01'), { handled_at: '2026-11-17T09:00:00Z' }),
     ],
   }), 'Asia/Tokyo')
-  const { container } = renderApp('/workspace/org-a/classes/k1?tab=discussion')
+  const { container } = renderApp('/workspace/org-a/classes/k1?tab=discussion&chat=reports')
   const R = 'class-reports-row-r900'
   expect(await screen.findByTestId(`${R}-body`)).toHaveTextContent('Texte m01')
-  expect(screen.getByTestId(`${R}-reporter`)).toHaveTextContent('Signalé par Amina Alaoui')
   expect(screen.getByTestId(`${R}-sender`)).toHaveTextContent('Youssef Benali')
-  expect(screen.getByTestId(`${R}-reason-text`)).toHaveTextContent('Insultant')
-  // In the org's zone (rule 13): 10:30 UTC is 19:30 in Tokyo.
-  expect(screen.getByTestId(`${R}-at`)).toHaveTextContent('19:30')
+  // The reporter and his note are the owner's review, not the list's.
+  expect(await screen.findByTestId('class-report-review-fact-reporters-value')).toHaveTextContent('Amina A.')
+  expect(screen.getByTestId('class-report-review-note')).toHaveTextContent('Insultant')
+  // In the org's zone (rule 13): 10:00 UTC is 19:00 in Tokyo.
+  expect(screen.getByTestId('class-report-review-sub')).toHaveTextContent('19:00')
   expect(screen.getByTestId('class-reports-row-r800-tombstone')).toHaveTextContent('Message supprimé')
   expect(screen.queryByTestId('class-reports-row-r800-body')).not.toBeInTheDocument()
-  expect(screen.getByTestId('class-reports-filter-open')).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByTestId('class-reports-filter-open')).toHaveAttribute('aria-selected', 'true')
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 
@@ -281,53 +318,72 @@ test('"Signalements": open and handled, the message or its tombstone, the report
   await waitFor(() => expect(calls('GET /app/classes/k1/chat/reports').some(([u]) => new URL(String(u), 'http://x').searchParams.get('before') !== null)).toBe(true))
   expect(screen.queryByTestId('class-reports-more')).not.toBeInTheDocument()
 
-  fireEvent.click(screen.getByTestId(`${R}-handle`))
-  await waitFor(() => expect(calls('PUT /app/classes/k1/chat/reports/r900/handled')).toHaveLength(1))
+  fireEvent.click(screen.getByTestId('class-report-review-decision-dismiss'))
+  fireEvent.click(screen.getByTestId('class-report-review-apply'))
+  await waitFor(() => expect(calls('POST /app/classes/k1/chat/reports/r900/decision')).toHaveLength(1))
   await waitFor(() => expect(screen.queryByTestId(R)).not.toBeInTheDocument())
-  expect(await screen.findByText('Signalement marqué comme traité.')).toBeInTheDocument()
+  expect(await screen.findByText('Signalement classé sans suite.')).toBeInTheDocument()
 
   fireEvent.click(screen.getByTestId('class-reports-filter-handled'))
   expect(await screen.findByTestId(`${R}-handled`)).toHaveTextContent('Traité le')
   expect(screen.getByTestId('class-reports-row-r010-handled')).toBeInTheDocument()
-  expect(screen.queryByTestId(`${R}-handle`)).not.toBeInTheDocument()
 })
 
-test('"Voir le message" reads older pages until the message is held, then highlights it; a missing one is told', async () => {
+test('"Voir dans la conversation" reads older pages until the message is held, then highlights it; a missing one is told', async () => {
   const all = Array.from({ length: 120 }, (_, i) => msg(`m${String(i).padStart(3, '0')}`))
   const { calls } = professor({ messages: all, reports: [report('r2', all[5]!), report('r1', msg('m0001x'))] })
   renderApp('/workspace/org-a/classes/k1?tab=discussion')
   await screen.findByTestId('class-chat-conversation-m-m119-body')
   expect(screen.queryByTestId('class-chat-conversation-m-m005')).not.toBeInTheDocument()
-  fireEvent.click(await screen.findByTestId('class-reports-row-r2-jump'))
+  fireEvent.click(await screen.findByTestId('class-discussion-reports-examine'))
+  fireEvent.click(await screen.findByTestId('class-report-review-jump'))
   await waitFor(() => expect(screen.getByTestId('class-chat-conversation-m-m005')).toHaveAttribute('data-highlighted', 'true'))
   // Two older pages read (50 + 50 + the first).
   expect(calls('GET /app/chat/channels/ch1/messages').filter(([u]) => String(u).includes('before='))).toHaveLength(2)
   await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('class-chat-conversation-m-m005')))
   expect(screen.queryByTestId('class-chat-focus-missing')).not.toBeInTheDocument()
 
-  fireEvent.click(screen.getByTestId('class-reports-row-r1-jump'))
+  fireEvent.click(await screen.findByTestId('class-discussion-reports-examine'))
+  fireEvent.click(await screen.findByTestId('class-reports-row-r1-open'))
+  fireEvent.click(await screen.findByTestId('class-report-review-jump'))
   expect(await screen.findByTestId('class-chat-focus-missing')).toHaveTextContent('Ce message n’est plus dans la discussion.')
 })
 
-test('"Voir le message" when an older page cannot be read: told it was not reached, not that it is gone', async () => {
+test('"Voir dans la conversation" when an older page cannot be read: told it was not reached, not that it is gone', async () => {
   const all = Array.from({ length: 120 }, (_, i) => msg(`m${String(i).padStart(3, '0')}`))
   const { st } = professor({ messages: all, reports: [report('r2', all[5]!)] })
   st.failOlder = true
   renderApp('/workspace/org-a/classes/k1?tab=discussion')
   await screen.findByTestId('class-chat-conversation-m-m119-body')
-  fireEvent.click(await screen.findByTestId('class-reports-row-r2-jump'))
+  fireEvent.click(await screen.findByTestId('class-discussion-reports-examine'))
+  fireEvent.click(await screen.findByTestId('class-report-review-jump'))
   expect(await screen.findByTestId('class-chat-focus-missing')).toHaveTextContent('Ce message est trop ancien ou n’a pas pu être chargé')
 })
 
-test('the bell’s link again shows the open reports, whatever filter was picked', async () => {
-  professor({ messages: [msg('m01')], reports: [report('r1', msg('m01'))] })
-  const r = renderApp('/workspace/org-a/classes/k1?tab=discussion&chat=reports')
-  await screen.findByTestId('class-reports-row-r1-body')
-  fireEvent.click(screen.getByTestId('class-reports-filter-handled'))
-  expect(await screen.findByTestId('class-reports-empty')).toBeInTheDocument()
-  await act(() => r.app.router.navigate({ to: '/workspace/$orgId/classes/$classId', params: { orgId: 'org-a', classId: 'k1' }, search: { tab: 'discussion', chat: 'reports' }, state: { bell: 'n1:2' } }))
-  await waitFor(() => expect(screen.getByTestId('class-reports-filter-open')).toHaveAttribute('aria-pressed', 'true'))
+test('an impersonation: the owner’s view has no action in the thread and no decision; the student’s no "Signaler"', async () => {
+  professor({ messages: [msg('m01')], reports: [report('r1', msg('m01'))], account: { ...PROF, impersonator_id: 'admin-1' } })
+  const r = renderApp('/workspace/org-a/classes/k1?tab=discussion')
+  // The thread: no action on a student's message.
+  await screen.findByTestId('class-chat-conversation-m-m01-body')
+  expect(screen.queryByTestId('class-chat-conversation-m-m01-actions')).not.toBeInTheDocument()
+  fireEvent.click(await screen.findByTestId('class-discussion-reports-examine'))
   expect(await screen.findByTestId('class-reports-row-r1-body')).toBeInTheDocument()
+  expect(await screen.findByTestId('class-report-review-readonly')).toBeInTheDocument()
+  expect(screen.getByTestId('class-report-review-apply')).toBeDisabled()
+  r.unmount()
+
+  student({ chat: on(), messages: [msg('m01')], account: { ...STUDENT, impersonator_id: 'admin-1' } })
+  renderApp('/home/classes/k1')
+  await screen.findByTestId('student-chat-conversation-m-m01-body')
+  expect(screen.queryByTestId('student-chat-conversation-m-m01-report')).not.toBeInTheDocument()
+})
+
+test('the bell’s link (?chat=reports) opens the Discussion tab at the reports review', async () => {
+  professor({ messages: [msg('m01')], reports: [report('r1', msg('m01'))] })
+  renderApp('/workspace/org-a/classes/k1?tab=discussion&chat=reports')
+  expect(await screen.findByTestId('class-reports')).toBeInTheDocument()
+  expect(await screen.findByTestId('class-report-review-form')).toBeInTheDocument()
+  expect(screen.queryByTestId('class-discussion-list')).not.toBeInTheDocument()
 })
 
 test('the owner deletes a student’s message in her DM', async () => {
@@ -343,31 +399,6 @@ test('the owner deletes a student’s message in her DM', async () => {
   fireEvent.click(screen.getByTestId('class-dm-conversation-delete-confirm'))
   expect(await screen.findByTestId(`${P}-tombstone`)).toHaveTextContent('Message supprimé par l’enseignant')
   expect(calls('DELETE /app/chat/messages/d01')).toHaveLength(1)
-})
-
-test('an impersonation: the owner’s view has no action nor "Marquer comme traité"; the student’s no "Signaler"', async () => {
-  professor({ messages: [msg('m01')], reports: [report('r1', msg('m01'))], account: { ...PROF, impersonator_id: 'admin-1' } })
-  const r = renderApp('/workspace/org-a/classes/k1?tab=discussion')
-  await screen.findByTestId('class-chat-conversation-m-m01-body')
-  expect(await screen.findByTestId('class-reports-row-r1-jump')).toBeInTheDocument()
-  expect(screen.queryByTestId('class-chat-conversation-m-m01-actions')).not.toBeInTheDocument()
-  expect(screen.queryByTestId('class-reports-row-r1-handle')).not.toBeInTheDocument()
-  r.unmount()
-
-  student({ chat: on(), messages: [msg('m01')], account: { ...STUDENT, impersonator_id: 'admin-1' } })
-  renderApp('/home/classes/k1')
-  await screen.findByTestId('student-chat-conversation-m-m01-body')
-  expect(screen.queryByTestId('student-chat-conversation-m-m01-report')).not.toBeInTheDocument()
-})
-
-test('the bell’s link (?chat=reports) opens the Discussion tab at "Signalements"', async () => {
-  professor({ messages: [msg('m01')], reports: [report('r1', msg('m01'))] })
-  const scrolled = vi.fn()
-  Element.prototype.scrollIntoView = scrolled
-  renderApp('/workspace/org-a/classes/k1?tab=discussion&chat=reports')
-  expect(await screen.findByTestId('class-reports')).toHaveAttribute('id', 'reports')
-  await waitFor(() => expect(scrolled).toHaveBeenCalled())
-  delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView
 })
 
 test('a muted student: the class channel says so in place of the composer, her DM keeps its composer; lifted live by chat.mute', async () => {
@@ -389,7 +420,7 @@ test('a muted student: the class channel says so in place of the composer, her D
 })
 
 test('a student reports a classmate’s message: optional reason with its counter; not her own, not a tombstone; no owner action', async () => {
-  const { calls } = student({
+  const { calls, fetchMock } = student({
     chat: on(),
     messages: [
       msg('m01'),
@@ -422,6 +453,8 @@ test('a student reports a classmate’s message: optional reason with its counte
   await waitFor(() => expect(calls('POST /app/chat/messages/m01/report')).toHaveLength(1))
   expect(JSON.parse(String(calls('POST /app/chat/messages/m01/report')[0]![1]!.body))).toEqual({ reason: 'Propos insultants' })
   expect(await screen.findByText('Message signalé à l’enseignant.')).toBeInTheDocument()
+  // Anonymity: the reporter's name lives in the owner's reads only; a student never reads them.
+  expect(fetchMock.mock.calls.some(([u]) => /\/chat\/(reports|decisions)/.test(String(u)))).toBe(false)
 })
 
 test('a second report of the same message is told plainly (409 already_reported)', async () => {
@@ -433,9 +466,61 @@ test('a second report of the same message is told plainly (409 already_reported)
   expect(screen.getByTestId('student-chat-conversation-report')).toBeVisible()
 })
 
+test('a student’s private result is labelled with the professor, never with her own name, and opens her DM card', async () => {
+  const api = student({ chat: on(), messages: [msg('m01')] })
+  const base = api.fetchMock.getMockImplementation()!
+  api.fetchMock.mockImplementation(async (input, init) => {
+    const url = new URL(String(input), 'http://localhost')
+    if (url.pathname === '/app/classes/k1/chat/search') {
+      return json(200, {
+        query: 'texte',
+        scope: 'all',
+        totals: { all: 2, messages: 1, people: 1, files: 0, capped: false },
+        // The API names the DM's student: here, herself.
+        channels: [{ id: DM, kind: 'dm', member_id: 'm1', member_name: 'Amina Alaoui', matches: 1, partial: false, searched_from: null }],
+        messages: {
+          hits: [{ id: 'd1', channel_id: DM, channel_kind: 'dm', sender: { id: 'p1', name: 'Nadia Prof', role: 'professor' }, mine: false, created_at: '2026-11-16T10:00:00Z', excerpt: { text: 'Texte privé', cut_start: false, cut_end: false, matches: [{ start: 0, end: 5 }] }, file: null }],
+          more: false,
+          next_cursor: '',
+        },
+        files: { hits: [], more: false, next_cursor: '' },
+        people: [{ id: 'p1', name: { text: 'Nadia Prof', cut_start: false, cut_end: false, matches: [] }, role: 'professor', dm_channel_id: DM }],
+      })
+    }
+    if (url.pathname === '/app/chat/channels/dm1/around/d1') return json(200, { messages: [msg('d1', { channel_id: DM, body: 'Texte privé' })], more: false, more_after: false, target: 'd1' })
+    return base(input, init)
+  })
+  renderApp('/home/classes/k1')
+  fireEvent.click(await screen.findByTestId('student-chat-search-open'))
+  fireEvent.change(await screen.findByTestId('discussion-search-input'), { target: { value: 'texte' } })
+  expect(await screen.findByTestId('discussion-search-hit-d1-channel')).toHaveTextContent('Privé · Enseignant')
+  expect(screen.getByTestId('discussion-search-conversation-dm1-name')).toHaveTextContent('Enseignant')
+  expect(document.body.textContent).not.toContain('Amina Alaoui')
+  expect(await screen.findByTestId('discussion-search-thread-title')).toHaveTextContent('Enseignant')
+  // The thread's button opens her DM card, which shows its conversation.
+  fireEvent.click(screen.getByTestId('discussion-search-open'))
+  expect(await screen.findByTestId('student-dm-conversation')).toBeInTheDocument()
+  expect(screen.queryByTestId('discussion-search')).not.toBeInTheDocument()
+})
+
 test('in Arabic the muted notice and the report are translated', async () => {
   student({ chat: muted(), messages: [msg('m01')], account: { ...STUDENT, locale: 'ar', prefs_saved: true } })
   renderApp('/home/classes/k1')
   expect(await screen.findByTestId('student-chat-conversation-notice')).toHaveTextContent('لم يعد بإمكانك الكتابة في هذه القناة')
   expect(await screen.findByTestId('student-chat-conversation-m-m01-report')).toHaveAttribute('aria-label', 'الإبلاغ عن هذه الرسالة')
+})
+
+test('a student searches what she can read in the same panel, in her card', async () => {
+  const { calls } = student({ chat: on(), messages: [msg('m01')] })
+  renderApp('/home/classes/k1')
+  fireEvent.click(await screen.findByTestId('student-chat-search-open'))
+  fireEvent.change(await screen.findByTestId('discussion-search-input'), { target: { value: 'texte' } })
+  expect(await screen.findByTestId('discussion-search-hit-m01-excerpt-mark-0')).toHaveTextContent('Texte')
+  expect(await screen.findByTestId('discussion-search-msg-m01')).toHaveAttribute('data-highlighted', 'true')
+  expect(calls('GET /app/classes/k1/chat/search')).toHaveLength(1)
+  // The student's thread stays under the panel, hidden while searching; "Annuler" brings it back.
+  expect(screen.getByTestId('student-chat-body')).not.toBeVisible()
+  fireEvent.click(screen.getByTestId('discussion-search-cancel'))
+  expect(await screen.findByTestId('student-chat-conversation-m-m01-body')).toBeVisible()
+  expect(screen.queryByTestId('discussion-search')).not.toBeInTheDocument()
 })

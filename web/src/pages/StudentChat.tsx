@@ -7,7 +7,7 @@
 // professor is online (the class channel's card, else the DM's).
 // Spec: docs/specs/chat.md.
 import { useMutation, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query'
-import { useState } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { FormError } from '../admin/period-ui'
 import { changesChannel, chatErrorText, chatNotice, myClassChatKey, openDm, type ClassChat } from '../app/chat-api'
 import { ProfessorPresence, UnreadBadge } from '../app/ChatLive'
@@ -15,14 +15,22 @@ import { PinnedBanner } from '../app/ChatPinned'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { Button } from '../ui/Button'
+import { IconButton } from '../ui/IconButton'
+import { SkeletonText } from '../ui/Skeleton'
 import { ChatConversation } from './ChatConversation'
 
+// The message search (UX3-T06) is its own chunk, shared with the professor's.
+const DiscussionSearchMode = lazy(() => import('./DiscussionSearch').then((m) => ({ default: m.DiscussionSearchMode })))
+
 /** The page reads the channel list with the rest of its content and hands it here. */
-export function ChatCard({ classId, data: chat }: { classId: string; data: UseQueryResult<ClassChat> }) {
+export function ChatCard({ classId, data: chat, onOpenDm }: { classId: string; data: UseQueryResult<ClassChat>; onOpenDm?: () => void }) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
   const [focus, setFocus] = useState<{ id: string; seq: number } | null>(null)
+  // A student searches what she can already read (the server decides): the same panel, in her card.
+  const [searching, setSearching] = useState(false)
+  const meId = useQuery({ ...meQuery, enabled: false }).data?.id ?? ''
   const channel = chat.data?.channels.find((c) => c.kind === 'class' && c.enabled)
   if (!chat.data || !channel) return null
   const notice = chatNotice(chat.data, channel, impersonating)
@@ -38,11 +46,44 @@ export function ChatCard({ classId, data: chat }: { classId: string; data: UseQu
           {t('chat.title')}
           <UnreadBadge testId="student-chat-unread" count={channel.unread ?? 0} />
         </h2>
-        <ProfessorPresence testId="student-chat-presence" classId={classId} />
+        <div data-testid="student-chat-head-actions" className="flex items-center gap-2">
+          <ProfessorPresence testId="student-chat-presence" classId={classId} />
+          <IconButton testId="student-chat-search-open" label={t('discussion.search.open')} icon="search" tone="muted" onClick={() => setSearching(true)} />
+        </div>
       </div>
       {/* The owner's pins, read only (UX3-T05); a click brings the message into view. */}
       <PinnedBanner testId="student-chat-pinned" channelId={channel.id} onJump={(id) => setFocus((f) => ({ id, seq: (f?.seq ?? 0) + 1 }))} />
-      <div data-testid="student-chat-body" className="p-4">
+      {searching && (
+        <div data-testid="student-chat-search" className="flex flex-wrap">
+          <Suspense
+            fallback={
+              <div data-testid="student-chat-search-loading" className="min-h-48 flex-1 p-4">
+                <SkeletonText testId="student-chat-search-loading-text" lines={3} />
+              </div>
+            }
+          >
+            <DiscussionSearchMode
+              classId={classId}
+              initialQuery=""
+              people={[]}
+              meId={meId}
+              onClose={() => setSearching(false)}
+              viewer="student"
+              // A private result opens the student's own DM card (opened by the page), never a name read from the API (it is hers).
+              onOpenDm={() => {
+                setSearching(false)
+                onOpenDm?.()
+              }}
+              onOpenClassMessage={(id) => {
+                setSearching(false)
+                setFocus((f) => ({ id, seq: (f?.seq ?? 0) + 1 }))
+              }}
+              details={() => null}
+            />
+          </Suspense>
+        </div>
+      )}
+      <div data-testid="student-chat-body" hidden={searching} className="p-4">
         <ChatConversation
           key={channel.id}
           testId="student-chat-conversation"
@@ -72,7 +113,7 @@ export function ChatCard({ classId, data: chat }: { classId: string; data: UseQu
  * (`kind: "dm"`). Collapsed until asked, so the page keeps its layout. A
  * read-only class or an impersonation reads an existing DM and opens none.
  */
-export function DmCard({ classId, data: chat }: { classId: string; data: UseQueryResult<ClassChat> }) {
+export function DmCard({ classId, data: chat, openSignal = 0 }: { classId: string; data: UseQueryResult<ClassChat>; openSignal?: number }) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
@@ -84,6 +125,13 @@ export function DmCard({ classId, data: chat }: { classId: string; data: UseQuer
       if (changesChannel(err)) void qc.invalidateQueries({ queryKey: myClassChatKey(classId) })
     },
   })
+  // The search's "open the private conversation" (a new value each time): the card opens, once it has a channel.
+  const [seenSignal, setSeenSignal] = useState(openSignal)
+  const hasDm = chat.data?.channels.some((c) => c.kind === 'dm') ?? false
+  if (openSignal !== seenSignal && hasDm) {
+    setSeenSignal(openSignal)
+    setOpen(true)
+  }
   if (!chat.data?.dm_enabled) return null
   // The list's (fresh after a switch) or, until the list is read again, the open's answer.
   const channel = chat.data.channels.find((c) => c.kind === 'dm') ?? (opening.data?.kind === 'dm' ? opening.data : undefined)

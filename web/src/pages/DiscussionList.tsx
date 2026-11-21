@@ -43,6 +43,8 @@ interface Props {
   dmOff: boolean
   /** The new private message button (null: not offered: DMs off or read only). */
   onNewDm: (() => void) | null
+  /** Opens the message search (UX3-T06), with the text typed in the field (Entrée or the "Rechercher dans les messages" row). */
+  onSearch: (q: string) => void
 }
 
 /** A conversation's time, by calendar day in the org's zone (app/chat-stamp.ts). */
@@ -85,7 +87,19 @@ export function DiscussionList(p: Props) {
             </button>
           )}
         </div>
-        <SearchField testId="class-discussion-search" label={t('discussion.searchLabel')} placeholder={t('discussion.search')} value={p.query} onChange={p.onQuery} pill size="md" className="mt-3" />
+        <SearchField
+          testId="class-discussion-search"
+          label={t('discussion.searchLabel')}
+          placeholder={t('discussion.search')}
+          value={p.query}
+          onChange={p.onQuery}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && p.query.trim().length >= 2) p.onSearch(p.query.trim())
+          }}
+          pill
+          size="md"
+          className="mt-3"
+        />
         <div data-testid="class-discussion-filters" role="group" aria-label={t('discussion.filters')} className="mt-3 flex flex-wrap gap-1.5">
           {FILTERS.map((f) => (
             <FilterChip
@@ -101,6 +115,21 @@ export function DiscussionList(p: Props) {
         </div>
       </div>
       <div data-testid="class-discussion-list-body" className="min-h-0 flex-1 overflow-y-auto px-2 pt-1 pb-3">
+        {p.query.trim().length >= 2 && (
+          <button
+            type="button"
+            data-testid="class-discussion-search-messages"
+            onClick={() => p.onSearch(p.query.trim())}
+            className="flex w-full items-center gap-3 rounded-xl px-3 py-2.5 text-start text-body-sm font-semibold hover:bg-surface-muted focus-visible:shadow-glow focus-visible:outline-hidden"
+          >
+            <span data-testid="class-discussion-search-messages-icon-wrap" className="grid size-9 shrink-0 place-items-center rounded-full bg-accent-subtle text-accent">
+              <Icon testId="class-discussion-search-messages-icon" name="search" size={16} />
+            </span>
+            <bdi data-testid="class-discussion-search-messages-text" className="min-w-0 flex-1 truncate">
+              {t('discussion.search.inMessages', { q: p.query.trim() })}
+            </bdi>
+          </button>
+        )}
         {p.classRow && showClass && (
           <>
             <h3 data-testid="class-discussion-section-class" className="px-3 pt-2 pb-1 text-micro font-semibold tracking-[0.08em] text-fg-muted uppercase">

@@ -51,6 +51,7 @@ const TEXT: [string, string][] = [
   ['--fg', '--danger-faint'],
   ['--danger-fg', '--danger-faint'],
   ['--warning-banner-fg', '--warning-banner'],
+  ['--mark-fg', '--mark'],
   ['--warning-banner-fg', '--surface'],
   // The kit additions (UX0-T05): the segmented track and its two segment
   // looks, the red banner, the selection bar's destructive action (on the

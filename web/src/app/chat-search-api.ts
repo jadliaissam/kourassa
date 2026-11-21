@@ -168,3 +168,20 @@ export const chatSharedFilesInfiniteQuery = (channelId: string) =>
     getNextPageParam: (last) => (last.more ? last.files.at(-1)?.message_id : undefined),
     retry: false,
   })
+
+/**
+ * The search read page by page ("Voir plus"): the first page carries the totals
+ * and the channels, the next ones (scope messages or files only) the `cursor`
+ * the previous page gave, as the server wants it (URL-encoded by URLSearchParams).
+ */
+export const chatSearchInfiniteQuery = (classId: string, p: Omit<ChatSearchParams, 'cursor'>) =>
+  infiniteQueryOptions({
+    queryKey: ['chat', 'search', classId, p, 'pages'] as const,
+    queryFn: ({ pageParam, signal }) => api.get<ChatSearchResult>(chatSearchPath(classId, { ...p, cursor: pageParam || undefined }), { signal }),
+    initialPageParam: '',
+    getNextPageParam: (last) => {
+      const page = last.scope === 'messages' ? last.messages : last.scope === 'files' ? last.files : null
+      return page?.more && page.next_cursor ? page.next_cursor : undefined
+    },
+    retry: false,
+  })
