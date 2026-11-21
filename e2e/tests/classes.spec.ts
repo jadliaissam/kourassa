@@ -46,8 +46,8 @@ test('a professor creates a class, edits it, regenerates its join code and runs 
 
   await expect(prof.getByTestId('class-header-title')).toHaveText('L3 Info')
   const code = prof.getByTestId('class-join-code')
-  await expect(code).toHaveText(/^[A-HJ-NP-Z2-9]{8}$/)
-  const before = await code.textContent()
+  await expect(code).toHaveAttribute('data-code', /^[A-HJ-NP-Z2-9]{8}$/)
+  const before = await code.getAttribute('data-code')
 
   // The settings are in the Réglages tab (UX2-T02); the join card stays on the overview.
   await prof.getByTestId('class-tabs-tab-settings').click()
@@ -55,11 +55,11 @@ test('a professor creates a class, edits it, regenerates its join code and runs 
   await prof.getByTestId('class-save').click()
   await expect(prof.getByText('Classe enregistrée.')).toBeVisible()
   await prof.getByTestId('class-tabs-tab-overview').click()
-  await expect(prof.getByTestId('class-join-state')).toContainText('sans validation')
+  await expect(prof.getByTestId('overview-join-state')).toContainText('acceptation automatique')
 
   await prof.getByTestId('class-join-regenerate').click()
   await prof.getByTestId('class-join-confirm-submit').click()
-  await expect(code).not.toHaveText(before!)
+  await expect(code).not.toHaveAttribute('data-code', before!)
 
   // M3-T04: grade categories with relative weights, and the grading rules.
   await prof.getByTestId('class-tabs-tab-grades').click()

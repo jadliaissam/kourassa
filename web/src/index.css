@@ -311,6 +311,7 @@
   --radius-xl: 0.875rem; /* 14px: KPI cards */
   --radius-2xl: 1rem; /* 16px: section cards, phone cards */
   --radius-3xl: 1.125rem; /* 18px: desktop panels, lists, tables, dashed create box */
+  --radius-4xl: 1.25rem; /* 20px: the join card (Main) */
   --radius-dialog: 1.375rem; /* 22px: desktop dialogs (all four dialog artboards) */
   --radius-sheet: 1.5rem; /* 24px: phone bottom sheets (top corners) */
   --radius-pill: 999px;
@@ -336,6 +337,9 @@
   --text-title-1--line-height: 1.45;
   --text-title-1--letter-spacing: -0.02em;
   --text-title-1--font-weight: 600;
+  --text-display-sm: 1.625rem; /* 26px the next-session date tile's day (Main) */
+  --text-display-sm--line-height: 1.05;
+  --text-display-sm--font-weight: 600;
   --text-title-1-m: 1.375rem; /* 22px phone KPI value, account title */
   --text-title-1-m--line-height: 1.45;
   --text-title-1-m--font-weight: 600;
@@ -354,6 +358,12 @@
   --text-heading-lg: 1rem; /* 16px panel h2 */
   --text-heading-lg--line-height: 1.45;
   --text-heading-lg--font-weight: 600;
+  --text-heading-2xl: 1.1875rem; /* 19px next-session title (Space Grotesk) */
+  --text-heading-2xl--line-height: 1.45;
+  --text-heading-2xl--font-weight: 600;
+  --text-heading-xl: 1.0625rem; /* 17px join card title (Space Grotesk) */
+  --text-heading-xl--line-height: 1.45;
+  --text-heading-xl--font-weight: 600;
   --text-heading: 0.9375rem; /* 15px card h2, list item title */
   --text-heading--line-height: 1.45;
   --text-heading--font-weight: 600;

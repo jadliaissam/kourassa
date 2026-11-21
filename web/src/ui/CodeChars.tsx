@@ -35,7 +35,7 @@ export function CodeChars({ testId, code, label, size = 'md', group, tone = 'def
   const chars = [...code]
   const s = SIZES[size]
   return (
-    <div data-testid={testId} dir="ltr" className={cn('flex items-center font-mono font-bold', s.gap, tone === 'projection' ? 'text-projection-code' : 'text-projection-fg', className)}>
+    <div data-testid={testId} data-code={code} dir="ltr" className={cn('flex items-center font-mono font-bold', s.gap, tone === 'projection' ? 'text-projection-code' : 'text-projection-fg', className)}>
       <span data-testid={`${testId}-label`} className="sr-only">
         {`${label}, ${chars.join(' ')}`}
       </span>

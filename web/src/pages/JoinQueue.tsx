@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
@@ -11,9 +11,11 @@ import { decideJoins, pendingQuery } from '../workspace/class-members-api'
 
 // The professor's join queue on the class Overview (M1-T05): the pending
 // requests with bulk approve and reject. Live: join.requested refetches it.
-// Hidden while nothing waits. Spec: docs/specs/class-members.md.
+// Hidden while nothing waits. Spec: docs/specs/class-members.md. Since
+// UX2-T03 the Overview opens it in a dialog from the "À traiter" item
+// (`onEmpty`: the dialog closes once it is empty).
 
-export function JoinQueue({ classId }: { classId: string }) {
+export function JoinQueue({ classId, onEmpty }: { classId: string; onEmpty?: () => void }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const queryClient = useQueryClient()
@@ -32,7 +34,12 @@ export function JoinQueue({ classId }: { classId: string }) {
     onError: (err) => toast.push({ kind: 'error', message: t(classError(err)?.key ?? errorMessageKey(err)) }),
   })
 
-  if (pending.isPending || (pending.isSuccess && rows.length === 0)) return null
+  const empty = pending.isSuccess && rows.length === 0
+  useEffect(() => {
+    if (empty) onEmpty?.()
+  }, [empty, onEmpty])
+
+  if (pending.isPending || empty) return null
   if (pending.isError) return <FormError testId="join-queue-error" message={t(errorMessageKey(pending.error))} />
 
   const all = picked.length === rows.length
@@ -51,7 +58,7 @@ export function JoinQueue({ classId }: { classId: string }) {
     <section
       data-testid="join-queue"
       aria-labelledby="join-queue-title"
-      className="animate-step-in flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm motion-reduce:animate-none xl:col-span-2"
+      className="flex flex-col gap-4"
     >
       <div data-testid="join-queue-head" className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="join-queue-title" data-testid="join-queue-title" className="text-base font-semibold">

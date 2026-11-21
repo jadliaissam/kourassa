@@ -7,7 +7,7 @@ import { useState, type ComponentType, type ReactNode } from 'react'
 import { Avatar } from '../ui/Avatar'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
-import { BarChart, HBarList, Histogram, RingTimer, type HBarItem } from '../ui/charts'
+import { BarChart, HBarList, Histogram, RingTimer, Sparkline, type HBarItem } from '../ui/charts'
 import { Icon, type IconName } from '../ui/Icon'
 import { MenuItem, MenuSeparator } from '../ui/Menu'
 import { Pagination, ShowAllFooter } from '../ui/Pagination'
@@ -383,6 +383,18 @@ function Charts({ p }: { p: string }) {
       >
         <HBarList testId={`${p}-questions-list`} label="Réussite par question" items={items} />
       </ChartCard>
+      <ChartCard testId={`${p}-sparkline`} title="Tendance (Sparkline)">
+        <div data-testid={`${p}-sparkline-row`} className="flex items-end justify-between gap-2">
+          <p data-testid={`${p}-sparkline-value`} className="font-display text-display tabular-nums">
+            87<span data-testid={`${p}-sparkline-unit`} className="text-title-3 text-fg-muted">&nbsp;%</span>
+          </p>
+          <Sparkline testId={`${p}-sparkline-chart`} label="Tendance de présence sur 8 séances" values={ATTENDANCE} />
+        </div>
+        <p data-testid={`${p}-sparkline-flat`} className="mt-3 flex items-center justify-between gap-2 text-caption text-fg-muted">
+          Une série plate reste plate, une valeur manquante est sautée
+          <Sparkline testId={`${p}-sparkline-gap`} label="Série incomplète" values={[90, null, 90, 90, null, 90]} />
+        </p>
+      </ChartCard>
       <section data-testid={`${p}-rings`} className="flex min-w-0 flex-1 basis-75 flex-wrap items-center gap-6 rounded-2xl bg-projection-surface p-4.5 text-projection-fg">
         {([34, 44, 56] as const).map((size) => (
           <span key={size} data-testid={`${p}-rings-${size}-wrap`} className="flex flex-col items-center gap-1.5 text-micro text-projection-fg-muted">
@@ -411,7 +423,7 @@ const KIT_DATA: { id: string; title: string; render: (p: string) => ReactNode }[
       </>
     ),
   },
-  { id: 'charts', title: 'Charts (BarChart, Histogram, HBarList, RingTimer)', render: (p) => <Charts p={p} /> },
+  { id: 'charts', title: 'Charts (BarChart, Histogram, HBarList, RingTimer, Sparkline)', render: (p) => <Charts p={p} /> },
 ]
 
 export function KitDataSections({ Section }: { Section: ComponentType<{ id: string; title: string; children: ReactNode }> }) {

@@ -55,6 +55,7 @@ test('a student signs up from a join link, verifies the address and logs in agai
   await student.getByTestId('join-home').click()
   await expect(student.getByTestId(`home-class-status-${created.id}`)).toHaveText('En attente')
   await prof.goto(`/workspace/${orgId}/classes/${created.id}`)
+  await prof.getByTestId('overview-todo-item-join-requests-action').click()
   await expect(prof.getByTestId('join-queue-list')).toContainText('Amina Benali')
   await prof.getByTestId('join-queue-approve').click()
   await expect(prof.getByTestId('join-queue')).toHaveCount(0)

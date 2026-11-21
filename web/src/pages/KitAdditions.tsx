@@ -12,6 +12,7 @@ import { EmptyState } from '../ui/EmptyState'
 import { ChipRow, FilterChip } from '../ui/FilterChip'
 import { Icon } from '../ui/Icon'
 import { InfoBanner } from '../ui/InfoBanner'
+import { JoinPanel } from '../ui/JoinPanel'
 import { ListRow } from '../ui/ListRow'
 import { Pagination, ShowAllFooter } from '../ui/Pagination'
 import { ProgressBar, StackedProgressBar } from '../ui/ProgressBar'
@@ -530,12 +531,48 @@ function Codes({ p }: { p: string }) {
   )
 }
 
+function JoinPanels({ p }: { p: string }) {
+  return (
+    <div data-testid={`${p}-join-panel`} className="w-full max-w-85">
+      <JoinPanel
+        testId={`${p}-join-card`}
+        title="Rejoindre la classe"
+        state="Ouvert · avec validation"
+        stateTone="open"
+        qr={<div data-testid={`${p}-join-card-qr-sample`} className="aspect-square w-full bg-qr-dark" />}
+        caption="Scannez avec l’appareil photo du téléphone"
+        overline="OU SAISISSEZ LE CODE"
+        code={<CodeChars testId={`${p}-join-card-chars`} code="MPE8NWM6" label="Code d’inscription" group={4} />}
+        link={{ text: 'kourassa.app/j/MPE8NWM6', copyLabel: 'Copier le lien', onCopy: () => undefined }}
+        actions={
+          <>
+            <Button testId={`${p}-join-card-copy`} variant="projection" size="hero" icon="copy">
+              Copier le code
+            </Button>
+            <Button testId={`${p}-join-card-project`} variant="projection-outline" size="hero" icon="expand">
+              Projeter
+            </Button>
+          </>
+        }
+        footer="Code créé le 2 sept. · utilisé 51 fois"
+        footerAction={
+          <Button testId={`${p}-join-card-renew`} variant="projection-ghost" size="sm" icon="refresh" className="min-h-8 rounded-sm px-2 text-caption">
+            Nouveau code
+          </Button>
+        }
+      />
+    </div>
+  )
+}
+
 function Days({ p }: { p: string }) {
   return (
     <>
       <DayBadge testId={`${p}-today`} weekday="JEU" day="19" month="NOV" label="jeudi 19 novembre" tone="accent" />
       <DayBadge testId={`${p}-next`} weekday="MAR" day="24" month="NOV" label="mardi 24 novembre" />
       <DayBadge testId={`${p}-lg`} weekday="JEU" day="20" month="NOV" label="jeudi 20 novembre" size="lg" />
+      <DayBadge testId={`${p}-xl`} weekday="JEU" day="20" month="NOV" label="jeudi 20 novembre" size="xl" />
+      <DayBadge testId={`${p}-xl-live`} weekday="JEU" day="20" month="NOV" label="jeudi 20 novembre" size="xl" tone="accent" />
     </>
   )
 }
@@ -571,6 +608,7 @@ const KIT_ADDITIONS = [
   { id: 'steppers', title: 'Stepper', render: (p: string) => <Steppers p={p} /> },
   { id: 'banners', title: 'Info banners', render: (p: string) => <Banners p={p} /> },
   { id: 'codes', title: 'Code characters', render: (p: string) => <Codes p={p} /> },
+  { id: 'join-panel', title: 'Join panel (JoinPanel on the projection palette)', render: (p: string) => <JoinPanels p={p} /> },
   { id: 'days', title: 'Day badges', render: (p: string) => <Days p={p} /> },
   { id: 'pagination', title: 'Pagination', render: (p: string) => <Paging p={p} /> },
   {

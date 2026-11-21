@@ -11,11 +11,15 @@ import { cn } from './cn'
  * - `on-dark`: on an ink surface (the selection bar): a 10% light fill.
  * - `on-dark-danger`: a destructive action on that ink surface ("Retirer"):
  *   red text on a red tint (UX0-T05, Students).
+ * - `projection`, `projection-outline` and `projection-ghost`: on the dark join
+ *   card (Main's "Copier le code" white fill, "Projeter" outlined, "Nouveau code" bare), the projection palette
+ *   in both themes.
+ * - `soft`: the accent tint (Main's "Valider" in the to-do list).
  * - `danger`: the solid red fill, kept for the confirm buttons of the
  *   destructive dialogs that already use it.
  * Flat, as drawn: no gradient and no shadow; hover only shifts the fill.
  */
-export type ButtonVariant = 'primary' | 'dark' | 'secondary' | 'ghost' | 'danger' | 'danger-text' | 'danger-outline' | 'on-dark' | 'on-dark-danger'
+export type ButtonVariant = 'primary' | 'dark' | 'secondary' | 'ghost' | 'danger' | 'danger-text' | 'danger-outline' | 'on-dark' | 'on-dark-danger' | 'projection' | 'projection-outline' | 'projection-ghost' | 'soft'
 /**
  * sm 34px, md 40px, lg 48px (phone actions, full width), hero 44px (a page
  * header's main action: Main's "Démarrer une séance", r12, px18), icon 36px
@@ -33,6 +37,10 @@ const VARIANTS: Record<ButtonVariant, string> = {
   'danger-outline': 'border border-danger-border bg-surface font-semibold text-danger-fg hover:bg-danger-subtle-alt',
   'on-dark': 'bg-inverse-fg/10 font-medium text-inverse-fg hover:bg-inverse-fg/20',
   'on-dark-danger': 'bg-inverse-danger font-medium text-inverse-danger-fg hover:text-inverse-fg',
+  projection: 'bg-projection-fg font-semibold text-projection-surface hover:bg-projection-fg/90',
+  soft: 'bg-accent-subtle font-semibold text-accent-fg-strong hover:bg-accent-soft',
+  'projection-ghost': 'font-semibold text-projection-fg hover:bg-projection-fg/10',
+  'projection-outline': 'border border-projection-fg/20 font-semibold text-projection-fg hover:bg-projection-fg/10',
 }
 
 // Heights are minimums (min-h-*), never fixed, so larger text (browser

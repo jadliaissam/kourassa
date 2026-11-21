@@ -335,6 +335,34 @@ export function formatRelative(fmt: Formatters, d: DateInput | null | undefined,
   return fmt.relativeCompact(d ?? Number.NaN, now)
 }
 
+export interface DayParts {
+  /** `JEU`: the short weekday in capitals, without its period. */
+  weekday: string
+  /** `20`. */
+  day: string
+  /** `NOV`. */
+  month: string
+  /** The full date for assistive tech: `jeudi 20 novembre`. */
+  label: string
+}
+
+/** The three lines of a date tile (DayBadge) in the org's zone; null for a missing or invalid date, or while the zone is not known. */
+export function formatDayParts(fmt: Formatters, d: DateInput | null | undefined): DayParts | null {
+  const p = parse(d ?? Number.NaN)
+  if (Number.isNaN(p.ms) || Math.abs(p.ms) > 8.64e15 || (fmt.timeZone === null && !p.dateOnly)) return null
+  const tag = INTL_TAG[fmt.locale] + INTL_EXTENSION
+  const timeZone = p.dateOnly ? 'UTC' : intlZone(fmt.timeZone!, p.ms)
+  const part = (options: Intl.DateTimeFormatOptions) =>
+    cached(dateTimeFormats, { tag, timeZone, ...options }, () => new Intl.DateTimeFormat(tag, { timeZone, ...options })).format(p.ms)
+  const capitals = (s: string) => s.replace(/\.$/, '').toLocaleUpperCase(tag)
+  return {
+    weekday: capitals(part({ weekday: 'short' })),
+    day: part({ day: 'numeric' }),
+    month: capitals(part({ month: 'short' })),
+    label: part({ weekday: 'long', day: 'numeric', month: 'long' }),
+  }
+}
+
 /**
  * A length of time from seconds: `45 s`, `64 min` (rounded to the minute), or
  * with `clock` the timer form `12:40` (`1:04:05` from an hour).

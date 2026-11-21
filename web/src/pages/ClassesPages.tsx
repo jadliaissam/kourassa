@@ -1,12 +1,11 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link, useLocation, useNavigate } from '@tanstack/react-router'
-import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
-import type { MessageKey } from '../i18n/messages'
 import { PageHeader } from '../layouts/PageHeader'
 import { Breadcrumb } from '../ui/Breadcrumb'
 import { buttonClasses } from '../ui/button-styles'
@@ -18,7 +17,7 @@ import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { Modal } from '../ui/Modal'
 import { Select } from '../ui/Select'
-import { Skeleton, SkeletonText } from '../ui/Skeleton'
+import { SkeletonText } from '../ui/Skeleton'
 import { Table } from '../ui/Table'
 import { Tabs } from '../ui/Tabs'
 import { useToast } from '../ui/toast-context'
@@ -28,9 +27,7 @@ import {
   classesQuery,
   classQuery,
   createClass,
-  joinUrl,
   orgYearsQuery,
-  regenerateJoinCode,
   setClassArchived,
   settingsOf,
   updateClass,
@@ -43,10 +40,8 @@ import { ClassAbsenceLimit, ClassEmailSettings } from './ClassEmailSettings'
 import { ClassAiSettings } from './ClassAiSettings'
 import { ClassEngagement } from './ClassEngagement'
 import { ClassRisk } from './ClassRisk'
-import { useRate } from '../attendance/rate'
-import { statsQuery } from '../workspace/attendance-api'
 import { StudentsTab } from './ClassStudents'
-import { JoinQueue } from './JoinQueue'
+import { ClassOverview } from './ClassOverview'
 import { MaterialsTab } from './ClassMaterials'
 import { GradesTab } from './ClassGrades'
 import { LabsTab } from './ClassLabs'
@@ -60,9 +55,6 @@ import { myOrgsQuery } from '../workspace/workspace-api'
 import { overviewQuery, useRefreshOverviewOnChange, type ClassOverviewCounts } from '../workspace/overview-api'
 import type { TabItem } from '../ui/Tabs'
 import type { TranslateFn } from '../i18n/translate'
-
-// The QR renderer is a lazy chunk (ROADMAP 2.7).
-const QrCode = lazy(() => import('../ui/QrCode'))
 
 const listRoute = getRouteApi('/workspace/$orgId/')
 const detailRoute = getRouteApi('/workspace/$orgId/classes/$classId')
@@ -412,7 +404,7 @@ export function ClassPage() {
               ...(id === 'settings' ? { end: true, icon: 'settings' as const } : {}),
               content:
                 id === 'overview' ? (
-                  <Overview key={cls.data.id} cls={cls.data} />
+                  <ClassOverview key={cls.data.id} cls={cls.data} readOnly={readOnly} />
                 ) : id === 'settings' ? (
                   <SettingsTab key={cls.data.id} cls={cls.data} />
                 ) : id === 'announcements' ? (
@@ -442,17 +434,6 @@ export function ClassPage() {
   )
 }
 
-/** The operational part of the class home: the join queue and code, the attendance rate. The dashboard (UX2-T03) replaces it. */
-function Overview({ cls }: { cls: SchoolClass }) {
-  return (
-    <div data-testid="class-overview" className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-      <JoinQueue classId={cls.id} />
-      <JoinCodeCard cls={cls} />
-      <ClassAttendanceRate classId={cls.id} />
-    </div>
-  )
-}
-
 /** The class's configuration (UX2-T02, D8): the cards that sat on the Overview, moved as they were. */
 function SettingsTab({ cls }: { cls: SchoolClass }) {
   return (
@@ -465,112 +446,6 @@ function SettingsTab({ cls }: { cls: SchoolClass }) {
       <ClassRisk cls={cls} />
       {!cls.archived_at && <ArchiveCard cls={cls} />}
     </div>
-  )
-}
-
-/** The class's attendance rate (M1-T19), on the Overview. */
-function ClassAttendanceRate({ classId }: { classId: string }) {
-  const { t } = useI18n()
-  const rate = useRate()
-  const stats = useQuery(statsQuery(classId, ''))
-  if (!stats.data || stats.data.class.rate === null) return null
-  return (
-    <div data-testid="class-overview-rate" className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
-      <p data-testid="class-overview-rate-label" className="text-sm text-fg-muted">
-        {t('stats.classRate')}
-      </p>
-      <p data-testid="class-overview-rate-value" className="text-3xl font-semibold tabular-nums">
-        {rate(stats.data.class.rate)}
-      </p>
-    </div>
-  )
-}
-
-function JoinCodeCard({ cls }: { cls: SchoolClass }) {
-  const { t } = useI18n()
-  const queryClient = useQueryClient()
-  const toast = useToast()
-  const [confirming, setConfirming] = useState(false)
-  const regenerate = useMutation({
-    mutationFn: () => regenerateJoinCode(queryClient, cls.id),
-    onSuccess: () => {
-      setConfirming(false)
-      toast.push({ kind: 'success', message: t('class.joinCodeRegenerated') })
-    },
-    onError: (err) => {
-      setConfirming(false)
-      toast.push({ kind: 'error', message: t(classError(err)!.key) })
-    },
-  })
-  const [enlarged, setEnlarged] = useState(false)
-  const link = joinUrl(cls.join_code)
-  const copy = async (text: string, done: MessageKey) => {
-    try {
-      await navigator.clipboard.writeText(text)
-      toast.push({ kind: 'success', message: t(done) })
-    } catch {
-      toast.push({ kind: 'error', message: t('class.joinCodeCopyFailed') })
-    }
-  }
-  return (
-    <section data-testid="class-join" aria-labelledby="class-join-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm">
-      <h2 id="class-join-title" data-testid="class-join-title" className="text-base font-semibold">
-        {t('class.joinCode')}
-      </h2>
-      <p data-testid="class-join-code" dir="ltr" className="text-center font-mono text-3xl font-semibold tracking-[0.3em] text-accent">
-        {cls.join_code}
-      </p>
-      <button
-        type="button"
-        data-testid="class-join-qr-open"
-        aria-label={t('class.joinQrEnlarge')}
-        onClick={() => setEnlarged(true)}
-        className="mx-auto rounded-xl border border-border bg-qr-light p-2 transition hover:shadow-md focus-visible:outline-2 focus-visible:outline-accent motion-reduce:transition-none"
-      >
-        <Suspense fallback={<Skeleton testId="class-join-qr-loading" className="size-40" />}>
-          <QrCode testId="class-join-qr" value={link} label={t('class.joinQrLabel')} className="size-40" />
-        </Suspense>
-      </button>
-      <p data-testid="class-join-state" className="text-sm text-fg-muted">
-        {cls.join_enabled ? (cls.join_auto_approve ? t('class.joinOpenAuto') : t('class.joinOpen')) : t('class.joinClosed')}
-      </p>
-      <div data-testid="class-join-actions" className="flex flex-wrap gap-2">
-        <Button testId="class-join-copy" variant="secondary" size="sm" onClick={() => void copy(cls.join_code, 'class.joinCodeCopied')}>
-          {t('class.joinCodeCopy')}
-        </Button>
-        <Button testId="class-join-copy-link" variant="secondary" size="sm" onClick={() => void copy(link, 'class.joinLinkCopied')}>
-          {t('class.joinLinkCopy')}
-        </Button>
-        <Button testId="class-join-regenerate" variant="ghost" size="sm" disabled={cls.archived_at !== null} onClick={() => setConfirming(true)}>
-          {t('class.joinCodeRegenerate')}
-        </Button>
-      </div>
-      <ConfirmModal
-        testId="class-join-confirm"
-        open={confirming}
-        title={t('class.joinCodeRegenerate')}
-        body={t('class.joinCodeRegenerateBody')}
-        confirmLabel={t('class.joinCodeRegenerate')}
-        pending={regenerate.isPending}
-        onConfirm={() => regenerate.mutate()}
-        onClose={() => setConfirming(false)}
-      />
-      <Modal testId="class-join-qr-modal" open={enlarged} onClose={() => setEnlarged(false)} title={t('class.joinQrTitle')} closeLabel={t('common.close')}>
-        <div data-testid="class-join-qr-modal-body" className="flex flex-col items-center gap-4 p-5">
-          <div data-testid="class-join-qr-modal-frame" className="w-full max-w-sm rounded-xl bg-qr-light p-3">
-            <Suspense fallback={<Skeleton testId="class-join-qr-modal-loading" className="aspect-square w-full" />}>
-              <QrCode testId="class-join-qr-large" value={link} label={t('class.joinQrLabel')} className="aspect-square w-full" />
-            </Suspense>
-          </div>
-          <p data-testid="class-join-qr-modal-code" dir="ltr" className="font-mono text-3xl font-semibold tracking-[0.3em] text-accent">
-            {cls.join_code}
-          </p>
-          <p data-testid="class-join-link" dir="ltr" className="break-all text-center text-sm text-fg-muted">
-            {link}
-          </p>
-        </div>
-      </Modal>
-    </section>
   )
 }
 

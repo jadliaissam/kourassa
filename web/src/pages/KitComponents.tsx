@@ -59,7 +59,7 @@ export function Row({ testId, label, children }: { testId: string; label: string
   )
 }
 
-const BUTTON_VARIANTS: ButtonVariant[] = ['primary', 'dark', 'secondary', 'ghost', 'danger-text', 'danger-outline', 'danger']
+const BUTTON_VARIANTS: ButtonVariant[] = ['primary', 'dark', 'secondary', 'soft', 'ghost', 'danger-text', 'danger-outline', 'danger']
 
 export function KitButtons() {
   return (
@@ -70,7 +70,7 @@ export function KitButtons() {
             <Row key={size} testId={`${p}-${size}`} label={size === 'md' ? 'md · 40px' : 'sm · 34px'}>
               {BUTTON_VARIANTS.map((v) => (
                 <Button key={v} testId={`${p}-${size}-${v}`} variant={v} size={size} icon={v === 'primary' ? 'play' : v === 'dark' ? 'plus' : undefined}>
-                  {v === 'primary' ? 'Démarrer une séance' : v === 'dark' ? 'Créer' : v === 'danger-text' || v === 'danger-outline' ? 'Retirer' : v}
+                  {v === 'primary' ? 'Démarrer une séance' : v === 'dark' ? 'Créer' : v === 'danger-text' || v === 'danger-outline' ? 'Retirer' : v === 'soft' ? 'Valider' : v}
                 </Button>
               ))}
             </Row>
