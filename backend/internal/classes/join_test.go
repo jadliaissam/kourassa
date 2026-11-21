@@ -720,3 +720,123 @@ func TestMyClassTimeZone(t *testing.T) {
 		}
 	}
 }
+
+// The join code's use counter (UX2-T01s, docs/specs/class-overview.md): one
+// use per join that creates a pending or active membership, none for a
+// repeat, an approval or an auto-approved upgrade of a counted request, a
+// refusal or an invalid code; a new code starts from 0.
+func TestJoinCodeUses(t *testing.T) {
+	f, svc := joinFixture(t)
+	w := f.world
+	ctx := context.Background()
+	c := f.create(t, w.ProfA, body("L3", f.course(t, w.ProfA, "Algo"), f.semA, ""))
+	path := "/app/classes/" + c.ID.String()
+	state := func() (uses int, at time.Time) {
+		t.Helper()
+		if err := f.owner.QueryRow(ctx, `SELECT join_code_uses, join_code_created_at FROM classes WHERE id = $1`, c.ID).Scan(&uses, &at); err != nil {
+			t.Fatal(err)
+		}
+		return uses, at
+	}
+	uses, created0 := state()
+	if uses != 0 || time.Since(created0) > time.Minute {
+		t.Fatalf("a new class: %d uses, code made %v", uses, created0)
+	}
+
+	// A new member, then the same student again (two taps at once): one use.
+	st, _ := f.verifiedStudent(t, svc, w.A.Org.ID, true)
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() { f.joinReq(st, c.JoinCode) })
+	}
+	wg.Wait()
+	m1 := decode[joined](t, f.joinReq(st, c.JoinCode)).Class.MemberID
+	if uses, _ = state(); uses != 1 {
+		t.Errorf("one student, five taps: %d uses", uses)
+	}
+
+	// An unverified student, a wrong code and a closed class count nothing.
+	unverified, _ := f.verifiedStudent(t, svc, w.A.Org.ID, false)
+	f.joinReq(unverified, c.JoinCode)
+	other, _ := f.verifiedStudent(t, svc, w.A.Org.ID, true)
+	f.joinReq(other, "ZZZZZZZZ")
+	if uses, _ = state(); uses != 1 {
+		t.Errorf("refused joins: %d uses", uses)
+	}
+
+	// A second student: rejected, then asking again, is two uses (two requests
+	// made); the approval of the first is none.
+	m2 := decode[joined](t, f.joinReq(other, c.JoinCode)).Class.MemberID
+	if uses, _ = state(); uses != 2 {
+		t.Errorf("two students: %d uses", uses)
+	}
+	if rec := f.do("POST", path+"/members/approve", `{"member_ids":`+idsJSON([]uuid.UUID{m1})+`}`, w.ProfA); rec.Code != http.StatusOK {
+		t.Fatal(rec.Body)
+	}
+	if uses, _ = state(); uses != 2 {
+		t.Errorf("an approval is not a use: %d", uses)
+	}
+	if rec := f.do("POST", path+"/members/reject", `{"member_ids":`+idsJSON([]uuid.UUID{m2})+`}`, w.ProfA); rec.Code != http.StatusOK {
+		t.Fatal(rec.Body)
+	}
+	if again := decode[joined](t, f.joinReq(other, c.JoinCode)).Class; again.Status != "pending" || again.MemberID != m2 {
+		t.Fatalf("ask again: %+v", again)
+	}
+	if uses, _ = state(); uses != 3 {
+		t.Errorf("a rejected student asking again: %d uses", uses)
+	}
+	// An active member joining again changes nothing.
+	f.joinReq(st, c.JoinCode)
+	if uses, _ = state(); uses != 3 {
+		t.Errorf("an active member's repeat: %d uses", uses)
+	}
+
+	// Auto-approval switched on: a pending request counted already is let in
+	// without another use; a new student is one use, active at once.
+	if rec := f.do("PUT", path, body("L3", c.CourseID, f.semA, `,"join_auto_approve":true`), w.ProfA); rec.Code != http.StatusOK {
+		t.Fatalf("auto approve: %d %s", rec.Code, rec.Body)
+	}
+	if again := decode[joined](t, f.joinReq(other, c.JoinCode)).Class; again.Status != "active" {
+		t.Fatalf("pending upgraded: %+v", again)
+	}
+	if uses, _ = state(); uses != 3 {
+		t.Errorf("a pending request let in by auto-approval: %d uses", uses)
+	}
+	third, _ := f.verifiedStudent(t, svc, w.A.Org.ID, true)
+	if got := decode[joined](t, f.joinReq(third, c.JoinCode)).Class; got.Status != "active" {
+		t.Fatalf("auto joined: %+v", got)
+	}
+	if uses, _ = state(); uses != 4 {
+		t.Errorf("an auto-approved join: %d uses", uses)
+	}
+
+	// A removed member is refused and not counted.
+	if rec := f.do("POST", path+"/members/"+m1.String()+"/remove", "", w.ProfA); rec.Code != http.StatusNoContent {
+		t.Fatal(rec.Body)
+	}
+	f.joinReq(st, c.JoinCode)
+	if uses, _ = state(); uses != 4 {
+		t.Errorf("a removed member: %d uses", uses)
+	}
+
+	// A new code starts its own count and date; the old code counts nothing.
+	rec := f.do("POST", path+"/join-code", "", w.ProfA)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("regenerate: %d %s", rec.Code, rec.Body)
+	}
+	if uses, at := state(); uses != 0 || !at.After(created0) {
+		t.Errorf("after a new code: %d uses, made %v (was %v)", uses, at, created0)
+	}
+	late, _ := f.verifiedStudent(t, svc, w.A.Org.ID, true)
+	f.joinReq(late, c.JoinCode)
+	if uses, _ = state(); uses != 0 {
+		t.Errorf("the old code: %d uses", uses)
+	}
+	fresh := decode[map[string]classes.View](t, rec)["class"].JoinCode
+	if got := f.joinReq(late, fresh); got.Code != http.StatusOK {
+		t.Fatal(got.Body)
+	}
+	if uses, _ = state(); uses != 1 {
+		t.Errorf("the new code's first use: %d", uses)
+	}
+}

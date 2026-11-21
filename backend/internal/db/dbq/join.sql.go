@@ -12,6 +12,23 @@ import (
 	"github.com/google/uuid"
 )
 
+const bumpJoinCodeUses = `-- name: BumpJoinCodeUses :exec
+UPDATE classes SET join_code_uses = join_code_uses + 1 WHERE id = $1 AND org_id = $2
+`
+
+type BumpJoinCodeUsesParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// A join that made a pending or active membership is one use of the code
+// (UX2-T01s). The class is locked by LockJoinClass in this transaction, so
+// concurrent joins add up; updated_at is the class settings', not touched.
+func (q *Queries) BumpJoinCodeUses(ctx context.Context, arg BumpJoinCodeUsesParams) error {
+	_, err := q.db.Exec(ctx, bumpJoinCodeUses, arg.ID, arg.OrgID)
+	return err
+}
+
 const classSyllabus = `-- name: ClassSyllabus :one
 
 SELECT d.course_title::text AS course_title, d.syllabus_md::text AS syllabus_md, d.updated_at::timestamptz AS updated_at

@@ -34,6 +34,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/materials"
 	"github.com/jadliaissam/kourassa/backend/internal/notify"
 	"github.com/jadliaissam/kourassa/backend/internal/orgs"
+	"github.com/jadliaissam/kourassa/backend/internal/overview"
 	"github.com/jadliaissam/kourassa/backend/internal/participation"
 	"github.com/jadliaissam/kourassa/backend/internal/professors"
 	"github.com/jadliaissam/kourassa/backend/internal/profiles"
@@ -109,6 +110,8 @@ type Services struct {
 	Risk *risk.Service
 	// Search serves the professor's global search (UX1-T02s).
 	Search *search.Service
+	// Overview serves a class's overview read (UX2-T01s).
+	Overview *overview.Service
 }
 
 // New returns the root handler for cfg, using database for health checks.
@@ -249,6 +252,9 @@ func Routes(reg *authz.Registry, cfg config.Config, database Pinger, svc Service
 	}
 	if svc.Search != nil {
 		svc.Search.Routes(reg)
+	}
+	if svc.Overview != nil {
+		svc.Overview.Routes(reg)
 	}
 	if svc.Realtime != nil && svc.Attendance != nil {
 		svc.Attendance.Socket(svc.Realtime)
