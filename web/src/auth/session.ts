@@ -21,6 +21,8 @@ export interface Account {
   email_verified?: boolean
   /** The account has saved its language and theme (M1-T07b); until then the device's choice wins at sign-in. */
   prefs_saved?: boolean
+  /** The four class sections the professor pinned on the phone (UX2-T04); null until chosen. */
+  pinned_sections?: string[] | null
   /** The active org's IANA zone (M7-T09), whatever the org's state; null without an active org. */
   active_org_timezone?: string | null
 }

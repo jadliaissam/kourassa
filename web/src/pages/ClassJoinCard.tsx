@@ -9,6 +9,7 @@ import { CodeChars } from '../ui/CodeChars'
 import { JoinPanel } from '../ui/JoinPanel'
 import { Modal } from '../ui/Modal'
 import { Skeleton } from '../ui/Skeleton'
+import { useIsPhone } from '../ui/useIsPhone'
 import { useToast } from '../ui/toast-context'
 import { classError, joinUrl, regenerateJoinCode, type SchoolClass } from '../workspace/classes-api'
 import { overviewKey, type OverviewJoin } from '../workspace/overview-api'
@@ -52,6 +53,17 @@ export function ClassJoinCard({ cls, join, joinPending, readOnly }: { cls: Schoo
       toast.push({ kind: 'error', message: t('class.joinCodeCopyFailed') })
     }
   }
+  // Partager (Mobile): the phone's share sheet, only where the browser has one.
+  const phone = useIsPhone()
+  const canShare = phone && typeof navigator.share === 'function'
+  const share = async () => {
+    try {
+      await navigator.share({ title: cls.title, text: t('overview.join.shareText', { title: cls.title, code: cls.join_code }), url: link })
+    } catch (err) {
+      // Closing the share sheet is not a failure.
+      if (!(err instanceof DOMException && err.name === 'AbortError')) toast.push({ kind: 'error', message: t('class.joinShareFailed') })
+    }
+  }
   const state = cls.join_enabled ? (cls.join_auto_approve ? 'overview.join.openAuto' : 'overview.join.open') : 'overview.join.closed'
   return (
     <>
@@ -82,8 +94,13 @@ export function ClassJoinCard({ cls, join, joinPending, readOnly }: { cls: Schoo
             <Button testId="class-join-copy" variant="projection" size="hero" icon="copy" className="gap-2 px-2" onClick={() => void copy(cls.join_code, 'class.joinCodeCopied')}>
               {t('class.joinCodeCopy')}
             </Button>
+            {canShare && (
+              <Button testId="class-join-share" variant="projection-outline" size="hero" icon="share" className="gap-2 px-2" onClick={() => void share()}>
+                {t('overview.join.share')}
+              </Button>
+            )}
             <Button testId="class-join-project" variant="projection-outline" size="hero" icon="expand" className="gap-2 px-2" onClick={() => setEnlarged(true)}>
-              {t('overview.join.project')}
+              {t(phone ? 'overview.join.fullscreen' : 'overview.join.project')}
             </Button>
           </>
         }

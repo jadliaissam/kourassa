@@ -63,6 +63,7 @@ type Account struct {
 	LastSeenAt          *time.Time
 	CreatedAt           time.Time
 	PrefsSavedAt        *time.Time
+	PinnedClassSections []string
 }
 
 type AiGeneration struct {

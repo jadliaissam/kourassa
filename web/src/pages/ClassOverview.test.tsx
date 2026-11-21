@@ -8,6 +8,9 @@ import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/t
 import type { Member } from '../workspace/class-members-api'
 import type { SchoolClass } from '../workspace/classes-api'
 import type { ClassOverview, OverviewTodo } from '../workspace/overview-api'
+import { stubDesktopViewport } from '../test/viewport'
+
+stubDesktopViewport()
 
 // The class Overview dashboard (UX2-T03): the next-session hero, the KPIs, the
 // attendance chart, "À traiter" and the join card, over the one overview read.

@@ -79,6 +79,9 @@ type Actor struct {
 	// PrefsSaved: the account has saved its language and theme (M1-T07b);
 	// until then the device's choice wins at sign-in.
 	PrefsSaved bool
+	// PinnedSections: the four class sections the professor pinned on the
+	// phone (UX2-T04); nil until chosen.
+	PinnedSections []string
 }
 
 // Impersonating reports whether a platform admin is acting as this account.
@@ -462,7 +465,7 @@ func actorOf(a dbq.Account, activeOrg uuid.UUID) Actor {
 	return Actor{
 		AccountID: a.ID, Kind: a.Kind, Email: a.Email, DisplayName: a.DisplayName,
 		Locale: a.Locale, Theme: a.Theme, ActiveOrgID: activeOrg, EmailVerified: a.EmailVerifiedAt != nil,
-		PrefsSaved: a.PrefsSavedAt != nil,
+		PrefsSaved: a.PrefsSavedAt != nil, PinnedSections: a.PinnedClassSections,
 	}
 }
 

@@ -137,3 +137,49 @@ func (s *Service) HandlePreferences(w http.ResponseWriter, r *http.Request) erro
 	w.Header().Set("Cache-Control", "no-store")
 	return s.writeAccount(w, r.Context(), http.StatusOK, a)
 }
+
+// classSections are the class tabs a professor can pin on the phone
+// (UX2-T04): every tab of the class page but the settings, which the
+// sections sheet reaches on its own row. The web's ClassSection list.
+var classSections = map[string]bool{
+	"overview": true, "announcements": true, "discussion": true, "students": true, "attendance": true,
+	"materials": true, "quizzes": true, "assignments": true, "labs": true, "grades": true,
+}
+
+// HandlePinnedSections answers PUT /app/me/pinned-sections {sections: [4 ids]}
+// (Professor): the four class sections of the phone's section nav, saved on
+// the account. Exactly four distinct known ids, in the order shown; the
+// answer is the account as /app/me gives it. Not a language/theme save.
+func (s *Service) HandlePinnedSections(w http.ResponseWriter, r *http.Request) error {
+	a, _ := ActorFrom(r.Context())
+	var in struct {
+		Sections []string `json:"sections"`
+	}
+	if err := httpx.DecodeJSON(w, r, &in); err != nil {
+		return err
+	}
+	seen := map[string]bool{}
+	for _, id := range in.Sections {
+		if !classSections[id] || seen[id] {
+			return httpx.BadRequest("invalid_sections", "sections are distinct class sections")
+		}
+		seen[id] = true
+	}
+	if len(in.Sections) != 4 {
+		return httpx.BadRequest("invalid_sections", "exactly four sections")
+	}
+	ctx := r.Context()
+	err := db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
+		sections, err := dbq.New(tx).SetAccountPinnedClassSections(ctx, dbq.SetAccountPinnedClassSectionsParams{ID: a.AccountID, Sections: in.Sections})
+		if err != nil {
+			return err
+		}
+		a.PinnedSections = sections
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return s.writeAccount(w, r.Context(), http.StatusOK, a)
+}

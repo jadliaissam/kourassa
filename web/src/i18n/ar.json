@@ -3726,5 +3726,76 @@
   "risk.lifted": "أُعيد تفعيل التنبيه.",
   "risk.details.title": "للمتابعة",
   "risk.details.hint": "لا يراها غيرك: لا يرى الطالب هذه التنبيهات أبداً.",
-  "risk.details.empty": "لا تنبيهات لهذا الطالب."
+  "risk.details.empty": "لا تنبيهات لهذا الطالب.",
+  "class.sections.title": "أقسام الفصل",
+  "class.sections.more": "المزيد",
+  "class.sections.settings": "إعدادات الفصل",
+  "class.sections.settingsHint": "التسجيل والحضور ونشر النقاط",
+  "class.sections.pin": "اختيار الأقسام الأربعة المثبتة",
+  "class.sections.pinTitle": "الأقسام المثبتة",
+  "class.sections.pinHint": "اختر 4 أقسام لشريط الفصل.",
+  "class.sections.pinCount": "تم اختيار {count} من {max}",
+  "class.sections.pinSave": "حفظ",
+  "class.sections.pinSaved": "تم حفظ الأقسام المثبتة.",
+  "class.sections.sum.overview": "لوحة المتابعة",
+  "class.sections.sum.discussion": {
+    "zero": "لا جديد",
+    "one": "رسالة جديدة",
+    "two": "رسالتان جديدتان",
+    "few": "{count} رسائل جديدة",
+    "many": "{count} رسالة جديدة",
+    "other": "{count} رسالة جديدة"
+  },
+  "class.sections.sum.students": {
+    "zero": "لا مسجلين",
+    "one": "مسجل واحد",
+    "two": "مسجلان",
+    "few": "{count} مسجلين",
+    "many": "{count} مسجلاً",
+    "other": "{count} مسجل"
+  },
+  "class.sections.sum.materials": {
+    "zero": "لا عناصر",
+    "one": "عنصر واحد",
+    "two": "عنصران",
+    "few": "{count} عناصر",
+    "many": "{count} عنصرًا",
+    "other": "{count} عنصر"
+  },
+  "class.sections.sum.quizzes": {
+    "zero": "لا اختبارات",
+    "one": "اختبار واحد",
+    "two": "اختباران",
+    "few": "{count} اختبارات",
+    "many": "{count} اختبارًا",
+    "other": "{count} اختبار"
+  },
+  "class.sections.sum.toGrade": {
+    "zero": "لا شيء للتصحيح",
+    "one": "واحد للتصحيح",
+    "two": "اثنان للتصحيح",
+    "few": "{count} للتصحيح",
+    "many": "{count} للتصحيح",
+    "other": "{count} للتصحيح"
+  },
+  "class.sections.sum.assignments": {
+    "zero": "لا واجبات",
+    "one": "واجب واحد",
+    "two": "واجبان",
+    "few": "{count} واجبات",
+    "many": "{count} واجبًا",
+    "other": "{count} واجب"
+  },
+  "class.sections.sum.labs": {
+    "zero": "لا أعمال تطبيقية",
+    "one": "عمل تطبيقي واحد",
+    "two": "عملان تطبيقيان",
+    "few": "{count} أعمال تطبيقية",
+    "many": "{count} عملًا تطبيقيًا",
+    "other": "{count} عمل تطبيقي"
+  },
+  "overview.join.fullscreen": "ملء الشاشة",
+  "overview.join.share": "مشاركة",
+  "overview.join.shareText": "انضم إلى الفصل {title} بالرمز {code}.",
+  "class.joinShareFailed": "تعذرت المشاركة."
 }

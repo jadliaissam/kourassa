@@ -5,6 +5,9 @@ import { events } from '../realtime/registry'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
+import { stubDesktopViewport } from '../test/viewport'
+
+stubDesktopViewport()
 
 // Class chat screens (M8-T01b): the professor's "Discussion" tab (the switch,
 // the conversation, read-only states) and the student's card (shown while on,
