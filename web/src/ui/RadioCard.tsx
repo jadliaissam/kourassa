@@ -42,7 +42,7 @@ function RadioMark({ testId, size }: { testId: string; size: 'md' | 'lg' | 'xl' 
       data-testid={testId}
       aria-hidden="true"
       className={cn(
-        'flex shrink-0 items-center justify-center rounded-full border-2 border-border-input-strong peer-checked:border-accent peer-checked:*:scale-100',
+        'flex shrink-0 items-center justify-center rounded-full border-2 border-radio-ring peer-checked:border-accent peer-checked:*:scale-100',
         size === 'xl' ? 'size-5.5' : size === 'lg' ? 'size-5' : 'size-4.5',
       )}
     >

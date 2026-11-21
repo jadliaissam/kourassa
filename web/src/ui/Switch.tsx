@@ -20,9 +20,10 @@ interface SwitchProps extends Omit<ComponentProps<'input'>, 'data-testid' | 'id'
 
 /**
  * The artboards' toggle (UX0-T05; Account, MAccount, Presence, Supports):
- * a 40x24 pill track with 2px padding, off `border-strong` (D6D4CE), on the
- * accent, and a 20px white knob; in a row, the title and description first
- * and the switch at the end (gap 12, min-h 56 on phones as MAccount draws).
+ * a 40x24 pill track with 2px padding, off `switch-off` (8E8B84 for 3:1;
+ * the artboards draw D6D4CE: design-spec §1.6), on the accent, and a 20px
+ * white knob; in a row, the title and description first and the switch at
+ * the end (gap 12, min-h 56 on phones as MAccount draws).
  * Built on a native checkbox with role="switch", so it keeps the Checkbox
  * API (checked, onChange(e), disabled) and its test ids: Space toggles it
  * natively, Enter too. The label's ::after box covers the row, so a tap
@@ -37,7 +38,7 @@ export function Switch({ testId, label, hint, hideLabel = false, divider = false
     e.currentTarget.click()
   }
   const control = (
-    <span data-testid={`${testId}-track`} className={cn('relative inline-flex shrink-0', hideLabel && TOUCH_TARGET)}>
+    <span data-testid={`${testId}-track`} className="relative inline-flex shrink-0">
       <input
         {...rest}
         data-testid={testId}
@@ -48,7 +49,7 @@ export function Switch({ testId, label, hint, hideLabel = false, divider = false
         onKeyDown={onKey}
         className={cn(
           // Above the label's row-wide ::after box, so the control takes its own clicks.
-          'peer relative z-10 h-6 w-10 cursor-pointer appearance-none rounded-pill bg-border-strong transition-colors duration-150 ease-out checked:bg-switch-on disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none',
+          'peer relative z-10 h-6 w-10 cursor-pointer appearance-none rounded-pill bg-switch-off transition-colors duration-150 ease-out checked:bg-switch-on disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none',
           className,
         )}
       />
@@ -60,18 +61,23 @@ export function Switch({ testId, label, hint, hideLabel = false, divider = false
     </span>
   )
   if (hideLabel) {
+    // The label wraps the track and carries the 48px touch box, so a tap
+    // near the switch toggles it; its text is for assistive tech only.
     return (
-      <span data-testid={`${testId}-field`} className="inline-flex">
-        {control}
-        <label data-testid={`${testId}-label`} htmlFor={id} className="sr-only">
-          {label}
+      <>
+        <label data-testid={`${testId}-field`} className={cn('inline-flex shrink-0 cursor-pointer', TOUCH_TARGET)}>
+          {control}
+          <span data-testid={`${testId}-label`} className="sr-only">
+            {label}
+          </span>
         </label>
+        {/* Outside the label, so it stays out of the name (it is the description). */}
         {hint && (
           <span data-testid={`${testId}-hint`} id={`${id}-hint`} className="sr-only">
             {hint}
           </span>
         )}
-      </span>
+      </>
     )
   }
   return (

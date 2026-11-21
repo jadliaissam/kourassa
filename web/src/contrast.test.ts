@@ -85,11 +85,12 @@ const LARGE: [string, string][] = [
     ['--surface', '--canvas'].filter((bg) => fg !== '--warning' || bg !== '--canvas').map((bg): [string, string] => [fg, bg]),
   ),
   ['--projection-ring', '--projection-bg'],
-  // The switch (UX0-T05): its "on" track on the surfaces, the white knob on
-  // it. The off track (border-strong, as drawn) and the drawn progress fills
-  // A5B4FC and F59E0B are under 3:1: the switch's state is also its knob's
-  // side and its accessible checked state, and a progress bar always comes
-  // with its value written beside it (design-spec §1.6).
+  // The switch and the drawn radio (UX0-T05): the on and off tracks and the
+  // unchecked ring are the controls' boundaries (WCAG 1.4.11), so 3:1 on the
+  // surfaces; the white knob on the on track. Documented exception (progress
+  // fills only): the drawn fills A5B4FC and F59E0B are under 3:1 and are not
+  // checked here; a progress bar always has its figure written beside it.
+  ...['--switch-off', '--radio-ring'].flatMap((fg) => ['--surface', '--canvas', '--surface-subtle'].map((bg): [string, string] => [fg, bg])),
   ['--switch-on', '--surface'],
   ['--switch-on', '--canvas'],
   ['--brand-fg', '--switch-on'],

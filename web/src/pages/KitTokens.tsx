@@ -12,7 +12,7 @@ const COLOR_GROUPS: { id: string; title: string; names: string[] }[] = [
     title: 'Surfaces and lines',
     names: ['canvas', 'surface', 'surface-muted', 'surface-subtle', 'border', 'divider', 'border-strong', 'border-input-strong', 'neutral-subtle', 'border-input'],
   },
-  { id: 'text', title: 'Text', names: ['fg', 'fg-secondary', 'fg-muted', 'inverse', 'inverse-fg', 'inverse-danger', 'inverse-danger-fg', 'segmented-track'] },
+  { id: 'text', title: 'Text', names: ['fg', 'fg-secondary', 'fg-muted', 'inverse', 'inverse-fg', 'inverse-danger', 'inverse-danger-fg', 'segmented-track', 'switch-off', 'radio-ring'] },
   {
     id: 'accent',
     title: 'Accent',

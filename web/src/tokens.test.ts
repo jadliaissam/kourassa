@@ -116,6 +116,8 @@ const SPEC_ALIASES = [
   '--segmented-track',
   '--accent-muted',
   '--switch-on',
+  '--switch-off',
+  '--radio-ring',
   '--cyan-fg',
   '--cyan-subtle',
   '--draft',

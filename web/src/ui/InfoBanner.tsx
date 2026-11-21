@@ -29,6 +29,10 @@ interface InfoBannerProps {
    * `alert` (default for warning and danger, as drawn) announces the banner
    * when it appears; `status` politely (default for info and success); `none`
    * for a banner that is part of the page from the start and must not be read out.
+   * Page-level banners present at load (a page's standing warning, a
+   * profile's absence alert) pass `live="none"`: an alert role there is read
+   * out on every visit. Keep the defaults for banners that appear after an
+   * action or a live event.
    */
   live?: 'alert' | 'status' | 'none'
   className?: string

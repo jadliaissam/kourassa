@@ -82,7 +82,8 @@ export function SegmentedControl({ testId, label, options, value, onChange, sema
       aria-label={label}
       className={cn(
         'gap-0.5 rounded-lg bg-segmented-track p-1 pointer-coarse:gap-1',
-        fill ? 'grid auto-cols-fr grid-flow-col' : 'inline-flex max-w-full overflow-x-auto',
+        // No overflow box: it would clip the segments' 48px touch areas on coarse pointers.
+        fill ? 'grid auto-cols-fr grid-flow-col' : 'inline-flex max-w-full',
         className,
       )}
     >

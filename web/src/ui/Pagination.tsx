@@ -26,12 +26,12 @@ export function Pagination({ testId, page, pageSize, total, onPageChange, labels
   const { t } = useI18n()
   const pages = Math.max(1, Math.ceil(total / pageSize))
   const current = Math.min(Math.max(1, page), pages)
-  const from = total === 0 ? 0 : (current - 1) * pageSize + 1
+  const from = (current - 1) * pageSize + 1
   const to = Math.min(total, current * pageSize)
   return (
     <nav data-testid={testId} aria-label={t('pagination.label')} className={cn(FOOTER, className)}>
       <span data-testid={`${testId}-range`} aria-live="polite" className="tabular-nums">
-        {t('pagination.range', { from, to, total })}
+        {total === 0 ? t('pagination.shown', { shown: 0, total: 0 }) : t('pagination.range', { from, to, total })}
       </span>
       <div data-testid={`${testId}-buttons`} className="flex gap-1.5 pointer-coarse:gap-3">
         <IconButton

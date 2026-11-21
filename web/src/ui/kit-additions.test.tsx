@@ -40,7 +40,7 @@ describe('Switch', () => {
     expect(sw).toHaveAccessibleDescription('Alertes d’absences')
     expect(sw).not.toBeChecked()
     // 40x24 track, off border-strong, on the switch-on fill; the knob moves to the end (a logical inset: mirrored in RTL).
-    expect(sw).toHaveClass('h-6', 'w-10', 'rounded-pill', 'bg-border-strong', 'checked:bg-switch-on')
+    expect(sw).toHaveClass('h-6', 'w-10', 'rounded-pill', 'bg-switch-off', 'checked:bg-switch-on')
     expect(screen.getByTestId('sw-knob')).toHaveClass('size-5', 'start-0.5', 'peer-checked:start-4.5')
     expect(screen.getByTestId('sw-field')).toHaveClass('border-t', 'border-divider')
     fireEvent.click(sw)
@@ -63,7 +63,24 @@ describe('Switch', () => {
     rerender(<Switch testId="bare" label="Publier au fil des séances" hideLabel checked readOnly />)
     expect(screen.getByRole('switch', { name: 'Publier au fil des séances' })).toBeChecked()
     expect(screen.getByTestId('bare-label')).toHaveClass('sr-only')
-    expect(screen.getByTestId('bare-track')).toHaveClass('pointer-coarse:before:min-h-12')
+  })
+
+  test('a bare switch: the label wrapping the track is the 48px tap target', () => {
+    function Bare() {
+      const [on, setOn] = useState(false)
+      return <Switch testId="bare" label="Publier" hint="Au fil des séances" hideLabel checked={on} onChange={(e) => setOn(e.target.checked)} />
+    }
+    const { container } = render(<Bare />)
+    const field = screen.getByTestId('bare-field')
+    expect(field.tagName).toBe('LABEL')
+    expect(field).toHaveClass('pointer-coarse:before:min-h-12', 'pointer-coarse:before:min-w-12')
+    expect(field).toContainElement(screen.getByTestId('bare'))
+    const sw = screen.getByRole('switch', { name: 'Publier' })
+    expect(sw).toHaveAccessibleDescription('Au fil des séances')
+    // A tap on the touch box (the label, outside the 40x24 track) toggles it.
+    fireEvent.click(field)
+    expect(sw).toBeChecked()
+    expectEveryElementHasTestId(container)
   })
 })
 
@@ -107,6 +124,8 @@ describe('SegmentedControl', () => {
     fireEvent.keyDown(a!, { key: 'ArrowLeft' })
     expect(c).toHaveFocus()
     expect(group).toHaveClass('bg-segmented-track', 'rounded-lg', 'p-1')
+    // No overflow box around the segments: their 48px touch areas stay whole.
+    expect(group.className).not.toMatch(/overflow/)
     expectEveryElementHasTestId(container)
   })
 
@@ -285,7 +304,7 @@ describe('ListRow', () => {
   })
 })
 
-test('SelectionBar: a toolbar named by its count, the count announced, a clear button', () => {
+test('SelectionBar: a group named by its count, the count announced, a clear button', () => {
   const onClear = vi.fn()
   const { container } = render(
     <SelectionBar testId="sel" countText="2 sélectionnés" clearLabel="Annuler la sélection" onClear={onClear}>
@@ -297,7 +316,7 @@ test('SelectionBar: a toolbar named by its count, the count announced, a clear b
       </Button>
     </SelectionBar>,
   )
-  const bar = screen.getByRole('toolbar', { name: '2 sélectionnés' })
+  const bar = screen.getByRole('group', { name: '2 sélectionnés' })
   expect(bar).toHaveClass('bg-inverse', 'text-inverse-fg', 'rounded-lg', 'm-2')
   expect(screen.getByTestId('sel-count')).toHaveAttribute('aria-live', 'polite')
   expect(screen.getByTestId('sel-remove')).toHaveClass('bg-inverse-danger', 'text-inverse-danger-fg')
@@ -424,7 +443,8 @@ describe('Pagination', () => {
 
   test('empty list and Arabic strings', () => {
     render(<Paged total={0} />, { wrapper: i18n('ar') })
-    expect(screen.getByTestId('pg-range')).toHaveTextContent('0–0 من 0')
+    expect(screen.getByTestId('pg-range')).toHaveTextContent('0 من 0')
+    expect(screen.getByTestId('pg-range')).not.toHaveTextContent('–')
     expect(screen.getByRole('button', { name: 'الصفحة التالية' })).toBeDisabled()
   })
 

@@ -44,7 +44,7 @@ test('the kit gallery renders every component with unique test ids (dev only rou
     for (const tone of ['accent', 'success', 'danger', 'warning', 'lg', 'stacked', 'labs']) expect(screen.getByTestId(p(`progress-${tone}`))).toHaveAttribute('role', 'progressbar')
     expect(screen.getByTestId(p('list-rows-entity-ar-chevron'))).toBeInTheDocument()
     expect(screen.getByTestId(p('list-rows-item-d2-title'))).toHaveClass('text-heading')
-    expect(screen.getByTestId(p('selection-bar'))).toHaveAttribute('role', 'toolbar')
+    expect(screen.getByTestId(p('selection-bar'))).toHaveAttribute('role', 'group')
     expect(screen.getByTestId(p('selection-remove'))).toHaveClass('text-inverse-danger-fg')
     for (const id of ['single', 'points', 'phone']) expect(screen.getByTestId(p(`steppers-${id}`))).toHaveAttribute('role', 'group')
     for (const tone of ['warning', 'danger', 'info', 'success']) expect(screen.getByTestId(p(`banners-${tone}`))).toBeInTheDocument()

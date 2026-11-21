@@ -176,12 +176,14 @@
   --color-stone-200: oklch(0.9243 0.0068 97.36); /* hex E7E6E1 */
   --color-stone-300: oklch(0.8698 0.0085 91.49); /* hex D6D4CE */
   --color-stone-400: oklch(0.8293 0.0099 93.59); /* hex C9C7C0 */
+  --color-stone-600: oklch(0.6372 0.0109 87.5); /* hex 8E8B84, 3:1 control lines */
 
   /* Ink (text) and the dark theme's surfaces. */
   --color-zinc-50: oklch(0.97 0.004 286); /* dark: fg */
   --color-zinc-200: oklch(0.87 0.008 286); /* dark: fg-secondary */
   --color-zinc-400: oklch(0.74 0.012 288); /* dark: fg-muted */
   --color-zinc-500: oklch(0.4856 0.0127 291.67); /* hex 5F5E66 */
+  --color-zinc-600: oklch(0.58 0.01 286); /* dark: switch-off, radio-ring */
   --color-zinc-700: oklch(0.3679 0.0136 291.46); /* hex 3F3E46 */
   --color-zinc-750: oklch(0.26 0.009 286); /* dark: surface-muted */
   --color-zinc-800: oklch(0.235 0.008 286); /* dark: surface-subtle */
@@ -300,9 +302,9 @@
   --radius-sm: 0.5rem; /* 8px: menu items, code boxes */
   --radius-tile-sm: 0.4375rem; /* 7px: 24px icon tiles, 28px inline fields */
   --radius-control-sm: 0.5625rem; /* 9px: small buttons (h34), the logo tile */
-  --radius-md: 0.625rem; /* 10px: header controls (h36), segmented track */
+  --radius-md: 0.625rem; /* 10px: header controls (h36), code boxes (Session) */
   --radius-control: 0.6875rem; /* 11px: buttons (h40), inputs (h42) */
-  --radius-lg: 0.75rem; /* 12px: icon buttons (h44), banners, selection bar */
+  --radius-lg: 0.75rem; /* 12px: icon buttons (h44), banners, selection bar, segmented track */
   --radius-control-lg: 0.8125rem; /* 13px: phone primary buttons (h48) */
   --radius-xl: 0.875rem; /* 14px: KPI cards */
   --radius-2xl: 1rem; /* 16px: section cards, phone cards */
@@ -511,6 +513,12 @@
      on a red tint (EF4444 at 18%). */
   --inverse-danger: oklch(0.6368 0.2078 25.33 / 0.18);
   --inverse-danger-fg: var(--color-red-100);
+  /* The switch's off track and the unchecked drawn radio ring (UX0-T05
+     review): 8E8B84, 3:1 on white and the canvas (WCAG 1.4.11). The
+     artboards draw D6D4CE and C9C7C0 (under 2:1); to follow them instead,
+     point these two at --border-strong and --border-input-strong. */
+  --switch-off: var(--color-stone-600);
+  --radio-ring: var(--color-stone-600);
   /* The segmented control's track (EDECE8); its selected segment is surface. */
   --segmented-track: var(--color-stone-175);
 
@@ -639,6 +647,8 @@
   --inverse-danger: oklch(0.5771 0.2152 27.33 / 0.14);
   --inverse-danger-fg: var(--color-red-700);
   --segmented-track: var(--color-zinc-975);
+  --switch-off: var(--color-zinc-600);
+  --radio-ring: var(--color-zinc-600);
 
   --accent: var(--color-indigo-300);
   --accent-hover: var(--color-indigo-200);
@@ -740,6 +750,8 @@
   --color-inverse-danger: var(--inverse-danger);
   --color-inverse-danger-fg: var(--inverse-danger-fg);
   --color-segmented-track: var(--segmented-track);
+  --color-switch-off: var(--switch-off);
+  --color-radio-ring: var(--radio-ring);
   --color-accent: var(--accent);
   --color-accent-hover: var(--accent-hover);
   --color-link: var(--link);

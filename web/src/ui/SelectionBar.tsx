@@ -19,13 +19,14 @@ interface SelectionBarProps {
  * The bulk-action bar (UX0-T05; Students, StudentsImport): inside the table
  * card, margin 8, r12, the ink fill with white text, padding 6 6 6 14, gap 8,
  * wrapping; the count 13/600, the on-dark actions, the clear icon pushed to
- * the end. A labelled toolbar.
+ * the end. A labelled group (not a toolbar: its buttons keep their own tab
+ * stops, no arrow-key roving).
  */
 export function SelectionBar({ testId, countText, clearLabel, onClear, children, className }: SelectionBarProps) {
   return (
     <div
       data-testid={testId}
-      role="toolbar"
+      role="group"
       aria-label={countText}
       className={cn('m-2 flex flex-wrap items-center gap-2 rounded-lg bg-inverse py-1.5 ps-3.5 pe-1.5 text-inverse-fg', className)}
     >
