@@ -162,8 +162,8 @@ func TestStudentDeletion(t *testing.T) {
 	}
 	// Reports (M8-T04a): hers on the professor's message goes with her
 	// account; Badr's on her message stays, on the tombstone.
-	if _, err := f.owner.Exec(ctx, `INSERT INTO chat_reports (id, org_id, class_id, message_id, reporter_id, reason)
-		SELECT gen_random_uuid(), $1, $2, m.id, x.reporter, x.reason FROM (VALUES ('prof-1', $3::uuid, 'PII-REPORT'), ('her-1', (SELECT account_id FROM class_members WHERE id = $4), 'Hors sujet')) AS x (cid, reporter, reason)
+	if _, err := f.owner.Exec(ctx, `INSERT INTO chat_reports (id, org_id, class_id, message_id, reporter_id, reason, author_id)
+		SELECT gen_random_uuid(), $1, $2, m.id, x.reporter, x.reason, x.author FROM (VALUES ('prof-1', $3::uuid, 'PII-REPORT', NULL::uuid), ('her-1', (SELECT account_id FROM class_members WHERE id = $4), 'Hors sujet', $3::uuid)) AS x (cid, reporter, reason, author)
 		JOIN chat_messages m ON m.client_id = x.cid AND m.channel_id = $5`,
 		w.A.Org.ID, class, acct, badrID, chatClass); err != nil {
 		t.Fatal(err)
@@ -601,11 +601,12 @@ func TestStudentDeletion(t *testing.T) {
 		t.Errorf("chat files after the deletion: messages with a file %d, her files %d, the professor's ref_count %d, unreferenced %d, %v", withFile, herFiles, profRefs, profUnref, err)
 	}
 	// Her report goes; Badr's on her message stays, on a sender-less
-	// tombstone without body.
+	// tombstone without body, its details (what Badr wrote about her)
+	// cleared and its author unlinked (UX3-T04s).
 	var herReports, badrReports int
 	if err := f.owner.QueryRow(ctx, `SELECT (SELECT count(*) FROM chat_reports WHERE reporter_id = $1 OR reason = 'PII-REPORT'),
 		  (SELECT count(*) FROM chat_reports r JOIN chat_messages m ON m.id = r.message_id
-		   WHERE m.client_id = 'her-1' AND m.sender_id IS NULL AND m.body = '' AND m.file_id IS NULL AND m.deleted_at IS NOT NULL AND r.reason = 'Hors sujet')`, acct).Scan(&herReports, &badrReports); err != nil ||
+		   WHERE m.client_id = 'her-1' AND m.sender_id IS NULL AND m.body = '' AND m.file_id IS NULL AND m.deleted_at IS NOT NULL AND r.reason IS NULL AND r.author_id IS NULL)`, acct).Scan(&herReports, &badrReports); err != nil ||
 		herReports != 0 || badrReports != 1 {
 		t.Errorf("chat reports after the deletion: hers %d, Badr's on her tombstone %d, %v", herReports, badrReports, err)
 	}

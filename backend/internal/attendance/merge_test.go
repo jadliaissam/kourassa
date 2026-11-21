@@ -146,6 +146,8 @@ func TestStudentMerge(t *testing.T) {
 		w.A.Org.ID, class, chatClass, chatDM, dup, w.A.Professor.ID, chatFile)
 	exec(`INSERT INTO chat_reads (channel_id, account_id, org_id, class_id, last_read_id) SELECT $1, $2, $3, $4, (SELECT id FROM chat_messages WHERE channel_id = $1 ORDER BY id DESC LIMIT 1)`, chatClass, dup, w.A.Org.ID, class)
 	exec(`INSERT INTO chat_reports (id, org_id, class_id, message_id, reporter_id, reason) SELECT gen_random_uuid(), $1, $2, m.id, $3, 'Spam' FROM chat_messages m WHERE m.client_id = 'prof-1'`, w.A.Org.ID, class, dup)
+	// A report about the absorbed account's message (UX3-T04s: author_id).
+	exec(`INSERT INTO chat_reports (id, org_id, class_id, message_id, reporter_id, author_id, reason) SELECT gen_random_uuid(), $1, $2, m.id, $3, $4, 'ABOUT-DUP' FROM chat_messages m WHERE m.client_id = 'dup-1'`, w.A.Org.ID, class, w.A.Professor.ID, dup)
 	// Reactions (UX3-T01s): the absorbed account's on the professor's message
 	// (the kept account has the same one) and on its own message.
 	exec(`INSERT INTO chat_reactions (message_id, account_id, emoji, org_id, class_id, channel_id)
@@ -271,6 +273,11 @@ func TestStudentMerge(t *testing.T) {
 		  (SELECT count(*) FROM chat_reports WHERE reporter_id = $1),
 		  (SELECT count(*) FROM notifications WHERE account_id = $1 AND kind = 'join.approved')`, keep, dupM).Scan(&group, &progress, &alerts, &reads, &reports, &bells); err != nil {
 		t.Fatal(err)
+	}
+	var aboutKept, aboutAbsorbed int
+	if err := f.owner.QueryRow(ctx, `SELECT (SELECT count(*) FROM chat_reports WHERE author_id = $1 AND reason = 'ABOUT-DUP'), (SELECT count(*) FROM chat_reports WHERE author_id = $2)`, keep, dup).Scan(&aboutKept, &aboutAbsorbed); err != nil ||
+		aboutKept != 1 || aboutAbsorbed != 0 {
+		t.Errorf("reports about the absorbed account's message: kept %d (want 1), absorbed %d, %v", aboutKept, aboutAbsorbed, err)
 	}
 	if group != 1 || progress != 1 || alerts != 1 || reads != 1 || reports != 1 || bells != 1 {
 		t.Errorf("after: group %d, progress %d, alert %d, read %d, report %d, notification %d", group, progress, alerts, reads, reports, bells)

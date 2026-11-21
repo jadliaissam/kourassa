@@ -8,6 +8,7 @@ package chat
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -63,27 +64,36 @@ func (s *Service) openDM(w http.ResponseWriter, r *http.Request, a auth.Actor, q
 	if !t.ChatDmEnabled {
 		return errDisabled()
 	}
-	status := http.StatusOK
-	ch := t.ChannelID
-	if ch == nil {
-		made, err := q.InsertDMChannel(ctx, dbq.InsertDMChannelParams{ID: db.NewID(), OrgID: t.OrgID, ClassID: t.ClassID, MemberID: &t.MemberID})
-		switch {
-		case err == nil:
-			status = http.StatusCreated
-		case errors.Is(err, pgx.ErrNoRows):
-			// A parallel open made it first (and has committed: the insert
-			// waited for it).
-			made, err = q.DMChannelOf(ctx, dbq.DMChannelOfParams{MemberID: &t.MemberID, OrgID: t.OrgID})
-			if err != nil {
-				return err
-			}
-		default:
-			return err
-		}
-		ch = &made
+	ch, created, err := ensureDM(ctx, q, t)
+	if err != nil {
+		return err
 	}
-	return httpx.JSON(w, status, map[string]Channel{"channel": {ID: *ch, Kind: KindDM, Enabled: true, MemberID: &t.MemberID,
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	return httpx.JSON(w, status, map[string]Channel{"channel": {ID: ch, Kind: KindDM, Enabled: true, MemberID: &t.MemberID,
 		CanSend: !a.Impersonating()}})
+}
+
+// ensureDM is the member's DM channel of target t (ChatDMTarget, so the
+// class and member are shared-locked), made the first time (created true).
+// Parallel makes produce one channel (the unique index).
+func ensureDM(ctx context.Context, q *dbq.Queries, t dbq.ChatDMTargetRow) (uuid.UUID, bool, error) {
+	if t.ChannelID != nil {
+		return *t.ChannelID, false, nil
+	}
+	made, err := q.InsertDMChannel(ctx, dbq.InsertDMChannelParams{ID: db.NewID(), OrgID: t.OrgID, ClassID: t.ClassID, MemberID: &t.MemberID})
+	switch {
+	case err == nil:
+		return made, true, nil
+	case errors.Is(err, pgx.ErrNoRows):
+		// A parallel open made it first (and has committed: the insert
+		// waited for it).
+		made, err = q.DMChannelOf(ctx, dbq.DMChannelOfParams{MemberID: &t.MemberID, OrgID: t.OrgID})
+		return made, false, err
+	}
+	return uuid.Nil, false, err
 }
 
 // decodeOptional is httpx.DecodeJSON where an empty body (a chunked one

@@ -148,11 +148,11 @@ func nextID(last *uuid.UUID) uuid.UUID {
 // channel locked (ShareChatClass, ChatWriteTarget):
 // the access of ChatChannel, else 404. The switch and read-only checks are
 // the caller's.
-func writeTarget(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID) (dbq.ChatWriteTargetRow, error) {
+func (s *Service) writeTarget(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID) (dbq.ChatWriteTargetRow, error) {
 	if err := q.ShareChatClass(ctx, dbq.ShareChatClassParams{ID: id, OrgID: a.ActiveOrgID}); err != nil {
 		return dbq.ChatWriteTargetRow{}, err
 	}
-	ch, err := q.ChatWriteTarget(ctx, dbq.ChatWriteTargetParams{ID: id, OrgID: a.ActiveOrgID, AccountID: a.AccountID})
+	ch, err := q.ChatWriteTarget(ctx, dbq.ChatWriteTargetParams{ID: id, OrgID: a.ActiveOrgID, AccountID: a.AccountID, Now: s.now()})
 	if err != nil {
 		return ch, noRows(err)
 	}
@@ -246,7 +246,7 @@ func (s *Service) attachment(ctx context.Context, a auth.Actor, id uuid.UUID) (a
 // reference, the channel's last id, the sender's read mark (M8-T05a), and
 // last the event on the channel's topics.
 func (s *Service) store(ctx context.Context, q *dbq.Queries, a auth.Actor, id uuid.UUID, clientID, body string, att attachment, replyTo *uuid.UUID) (Message, bool, time.Duration, error) {
-	ch, err := writeTarget(ctx, q, a, id)
+	ch, err := s.writeTarget(ctx, q, a, id)
 	if err != nil {
 		return Message{}, false, 0, err
 	}

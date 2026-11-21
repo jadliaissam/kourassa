@@ -463,6 +463,11 @@ type ChatReport struct {
 	CreatedAt  time.Time
 	HandledAt  *time.Time
 	HandledBy  *uuid.UUID
+	Kind       *string
+	AuthorID   *uuid.UUID
+	Decision   *string
+	Warned     bool
+	MuteUntil  *time.Time
 }
 
 type Class struct {
@@ -532,6 +537,7 @@ type ClassMember struct {
 	UpdatedAt        time.Time
 	ChatMutedAt      *time.Time
 	LeaderboardOptin bool
+	ChatMutedUntil   *time.Time
 }
 
 type ClassRisk struct {
