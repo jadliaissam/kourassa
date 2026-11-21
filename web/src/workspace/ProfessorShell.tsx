@@ -23,8 +23,8 @@ export function ProfessorShell({ orgId, active, children }: { orgId: string; act
       nav={[
         { id: 'classes', label: t('nav.classes'), href: `/workspace/${orgId}`, icon: 'classes', badge: unread },
         { id: 'calendar', label: t('nav.calendar'), href: `/workspace/${orgId}/calendar`, icon: 'calendar' },
-        { id: 'courses', label: t('nav.courses'), href: `/workspace/${orgId}/courses`, icon: 'grades' },
-        { id: 'rubrics', label: t('nav.rubrics'), href: `/workspace/${orgId}/rubrics`, icon: 'rubric' },
+        { id: 'courses', label: t('nav.courses'), href: `/workspace/${orgId}/courses`, icon: 'fileText' },
+        { id: 'rubrics', label: t('nav.rubrics'), href: `/workspace/${orgId}/rubrics`, icon: 'clipboardCheck' },
       ]}
       activeId={active}
       headerStart={<HeaderOrgSwitcher testId="prof-shell-topbar-org" orgId={orgId} />}

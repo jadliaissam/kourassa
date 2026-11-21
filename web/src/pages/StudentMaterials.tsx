@@ -28,7 +28,7 @@ const Markdown = lazy(() => import('../markdown/Markdown'))
 
 const ERRORS: Partial<Record<string, MessageKey>> = { class_read_only: 'class.error.readOnly' }
 
-const KIND_ICON: Record<StudentItem['kind'], IconName> = { page: 'grades', file: 'inbox', video: 'play', link: 'message' }
+const KIND_ICON: Record<StudentItem['kind'], IconName> = { page: 'fileText', file: 'file', video: 'video', link: 'link' }
 
 const count = (s: StudentSection): [number, number] =>
   [s, ...(s.chapters ?? [])].reduce<[number, number]>(([d, n], x) => [d + x.items.filter((i) => i.done).length, n + x.items.length], [0, 0])

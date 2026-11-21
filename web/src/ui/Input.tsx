@@ -1,41 +1,47 @@
 import { useId, type ComponentProps, type ReactNode } from 'react'
 import { cn } from './cn'
+import { Field } from './Field'
+import { controlClasses, describedBy, useCounter } from './field-styles'
 
 interface InputProps extends Omit<ComponentProps<'input'>, 'data-testid' | 'id'> {
-  /** data-testid of the <input>; parts are `${testId}-field`, `-label`, `-hint`, `-error`. */
+  /** data-testid of the <input>; parts are `${testId}-field`, `-label`, `-hint`, `-error`, `-counter`. */
   testId: string
   label: string
   hint?: string
   error?: string
   /** A control inside the field at its inline end (PasswordInput's show/hide button); the text keeps clear of it. */
   end?: ReactNode
+  /** Shows "n / maxLength" at the end of the hint line (needs maxLength). */
+  counter?: boolean
 }
 
-export function Input({ testId, label, hint, error, end, className, 'aria-describedby': describedByProp, ...rest }: InputProps) {
+/** A labelled text field, 42px tall (design-spec §2 Input / Field). */
+export function Input({
+  testId,
+  label,
+  hint,
+  error,
+  end,
+  counter: withCounter = false,
+  className,
+  'aria-describedby': describedByProp,
+  ...rest
+}: InputProps) {
   const id = useId()
-  const describedBy = [describedByProp, error ? `${id}-error` : hint ? `${id}-hint` : undefined].filter(Boolean).join(' ') || undefined
+  const { counter, onChange } = useCounter<HTMLInputElement>(withCounter, rest.maxLength, rest.value, rest.defaultValue, rest.onChange)
   const field = (
     <input
       {...rest}
+      onChange={onChange}
       data-testid={testId}
       id={id}
       aria-invalid={error ? true : undefined}
-      aria-describedby={describedBy}
-      className={cn(
-        'min-h-10 w-full rounded-lg border bg-surface px-3 py-1.5 text-sm text-fg shadow-xs max-sm:min-h-12 max-sm:text-base transition-[border-color,box-shadow] duration-150 ease-out focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none placeholder:text-fg-muted',
-        'disabled:cursor-not-allowed disabled:opacity-50',
-        // An invalid field stays red on hover and focus.
-        error ? 'border-danger' : 'border-border-strong hover:border-fg-muted/40 focus-visible:border-ring',
-        end != null && 'pe-12',
-        className,
-      )}
+      aria-describedby={describedBy(id, describedByProp, hint, error, counter)}
+      className={controlClasses(error, cn('min-h-10.5 py-1.5 max-sm:min-h-12', end != null && 'pe-12', className))}
     />
   )
   return (
-    <div data-testid={`${testId}-field`} className="flex flex-col gap-1.5">
-      <label data-testid={`${testId}-label`} htmlFor={id} className="text-sm font-medium">
-        {label}
-      </label>
+    <Field testId={testId} id={id} label={label} hint={hint} error={error} counter={counter}>
       {end != null ? (
         // The field's own direction (a password is dir="ltr" in Arabic too), so its end padding and the control sit on the same side.
         <div data-testid={`${testId}-control`} dir={rest.dir} className="relative flex">
@@ -47,15 +53,6 @@ export function Input({ testId, label, hint, error, end, className, 'aria-descri
       ) : (
         field
       )}
-      {error ? (
-        <p data-testid={`${testId}-error`} id={`${id}-error`} className="animate-step-in text-sm text-danger-fg motion-reduce:animate-none">
-          {error}
-        </p>
-      ) : hint ? (
-        <p data-testid={`${testId}-hint`} id={`${id}-hint`} className="text-sm text-fg-muted">
-          {hint}
-        </p>
-      ) : null}
-    </div>
+    </Field>
   )
 }

@@ -119,7 +119,10 @@ test('a student signs up from a join link, verifies the address and logs in agai
   await expect(prof.getByTestId('sheet-actions')).toBeHidden()
   await prof.emulateMedia({ media: 'screen' })
   await prof.goto(`/workspace/${orgId}/classes/${created.id}`)
+  // The language is saved to the account: wait for the save, so the next load reads Arabic.
+  const toArabic = prof.waitForResponse((r) => r.url().endsWith('/app/me/preferences') && r.request().method() === 'PUT')
   await prof.getByTestId(/-shell-topbar-language$/).click()
+  await toArabic
   await expect(prof.locator('html')).toHaveAttribute('dir', 'rtl')
   await prof.goto(sheet)
   await prof.emulateMedia({ media: 'print' })
@@ -128,7 +131,9 @@ test('a student signs up from a join link, verifies the address and logs in agai
   if (shots) await prof.screenshot({ path: `${shots}/sheet-ar-print.png`, fullPage: true })
   await prof.emulateMedia({ media: 'screen' })
   await prof.goto(`/workspace/${orgId}/classes/${created.id}`)
+  const toFrench = prof.waitForResponse((r) => r.url().endsWith('/app/me/preferences') && r.request().method() === 'PUT')
   await prof.getByTestId(/-shell-topbar-language$/).click()
+  await toFrench
   await expect(prof.locator('html')).toHaveAttribute('dir', 'ltr')
 
   // Check-in (M1-T13), on the phone. A session for the whole class: the

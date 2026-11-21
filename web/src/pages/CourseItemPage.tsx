@@ -36,7 +36,7 @@ export function CourseItemPage() {
         <SkeletonText testId="item-loading" lines={6} />
       ) : item.isError ? (
         isApiError(item.error) && item.error.status === 404 ? (
-          <EmptyState testId="item-missing" icon="grades" title={t('items.missing')} />
+          <EmptyState testId="item-missing" icon="fileText" title={t('items.missing')} />
         ) : (
           <FormError testId="item-error" message={t(errorMessageKey(item.error))} />
         )

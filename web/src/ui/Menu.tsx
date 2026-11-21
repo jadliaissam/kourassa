@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { cn } from './cn'
+import { Icon, type IconName } from './Icon'
 import { menuItemClass } from './menu-styles'
 
 interface MenuProps {
@@ -118,16 +119,17 @@ export function Menu({ testId, label, trigger, triggerClassName, align = 'end', 
       </button>
       {open && (
         // The header (a name, an address) sits outside role="menu": a menu holds items only.
+        // 244px: the artboards' 230px content-box menus with 6px padding and a 1px border.
         <div
           data-testid={`${testId}-popover`}
           onKeyDown={onKeyDown}
           className={cn(
-            'absolute top-full z-40 mt-2 min-w-52 animate-pop-in rounded-xl border border-border bg-surface p-1 text-sm shadow-md motion-reduce:animate-none',
+            'absolute top-full z-40 mt-2 min-w-61 animate-pop-in rounded-xl border border-border bg-surface p-1.5 text-body-sm shadow-md motion-reduce:animate-none',
             align === 'end' ? 'end-0' : 'start-0',
           )}
         >
           {header && (
-            <div data-testid={`${testId}-menu-header`} className="mb-1 border-b border-border px-3 pt-2 pb-3">
+            <div data-testid={`${testId}-menu-header`} className="mb-1.5 border-b border-divider px-3 pt-2 pb-3">
               {header}
             </div>
           )}
@@ -146,11 +148,15 @@ interface MenuItemProps {
   close: () => void
   /** For a choice among several (theme): rendered as menuitemradio with aria-checked. */
   checked?: boolean
+  /** A leading 16px icon (`${testId}-icon`). */
+  icon?: IconName
+  /** `danger`: a destructive action, in red ("Retirer de la classe"). */
+  tone?: 'default' | 'danger'
   children: ReactNode
 }
 
 /** One action of a Menu; it closes the menu, then runs. */
-export function MenuItem({ testId, onSelect, close, checked, children }: MenuItemProps) {
+export function MenuItem({ testId, onSelect, close, checked, icon, tone = 'default', children }: MenuItemProps) {
   return (
     <button
       type="button"
@@ -162,9 +168,15 @@ export function MenuItem({ testId, onSelect, close, checked, children }: MenuIte
         close()
         onSelect()
       }}
-      className={cn(menuItemClass, checked && 'font-medium text-accent')}
+      className={cn(menuItemClass, tone === 'danger' && 'text-danger-fg', checked && 'font-semibold text-accent')}
     >
+      {icon && <Icon testId={`${testId}-icon`} name={icon} size={16} />}
       {children}
     </button>
   )
+}
+
+/** A line between groups of items. */
+export function MenuSeparator({ testId }: { testId: string }) {
+  return <div data-testid={testId} role="separator" className="-mx-1.5 my-1.5 h-px bg-divider" />
 }

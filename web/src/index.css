@@ -307,6 +307,11 @@
   --radius-sheet: 1.5rem; /* 24px: phone bottom sheets (top corners) */
   --radius-pill: 999px;
 
+  /* Line widths beyond Tailwind's whole pixels (UX0-T04): the artboards draw
+     the dashed "create" boxes (and the 22px check tiles) with 1.5px lines.
+     `border-create border-dashed border-border-strong`. */
+  --border-width-create: 1.5px;
+
   /* Type scale (design-spec §1.1, measured on the artboards). Pair the title
      steps and `display` with `font-display` (Space Grotesk); the others are
      Inter. Where an artboard leaves the line height to the root (1.45), the
@@ -353,6 +358,17 @@
   --text-overline-date--line-height: 1.45;
   --text-overline-date--letter-spacing: 0.08em;
   --text-overline-date--font-weight: 600;
+  /* Avatar initials (UX0-T04): the artboards size them with the avatar (22px
+     avatar 7px, 26-28px 9px, 30px 10px, 72px 25px Space Grotesk); the other
+     avatar sizes use micro, caption, body-sm and body. */
+  --text-initials-xs: 0.4375rem; /* 7px */
+  --text-initials-xs--line-height: 1;
+  --text-initials-sm: 0.5625rem; /* 9px */
+  --text-initials-sm--line-height: 1;
+  --text-initials: 0.625rem; /* 10px */
+  --text-initials--line-height: 1;
+  --text-initials-xl: 1.5625rem; /* 25px */
+  --text-initials-xl--line-height: 1;
 
   /* Arabic: none of the Latin fonts has Arabic glyphs, so Arabic text falls
      through to "Kourassa Arabic" (Cairo, registered at runtime in Arabic
@@ -471,6 +487,14 @@
   --divider: var(--color-stone-150);
   --border-strong: var(--color-stone-300);
   --border-input-strong: var(--color-stone-400);
+  /* The neutral badge fill (UX0-T04: the artboards' 92 neutral pills are
+     F0EFEB with fg-secondary text); solid in dark too, unlike the divider. */
+  --neutral-subtle: var(--color-stone-150);
+  /* The text-control border (inputs, selects, textareas, the bordered search
+     and the chip select). The artboards draw it as the card border (E7E6E1,
+     1.25:1 on white): a documented contrast exception (design-spec §1.6);
+     the owner can switch it to a 3:1 line here alone. */
+  --border-input: var(--color-stone-200);
 
   /* Text. `inverse` is the dark fill of the "dark" buttons, selected chips
      and the selection bar (fg in light), with `inverse-fg` on it. */
@@ -581,6 +605,8 @@
   --divider: oklch(1 0 0 / 0.06);
   --border-strong: oklch(1 0 0 / 0.16);
   --border-input-strong: oklch(1 0 0 / 0.26);
+  --neutral-subtle: var(--color-zinc-750);
+  --border-input: oklch(1 0 0 / 0.1);
 
   --fg: var(--color-zinc-50);
   --fg-secondary: var(--color-zinc-200);
@@ -673,6 +699,8 @@
   --color-divider: var(--divider);
   --color-border-strong: var(--border-strong);
   --color-border-input-strong: var(--border-input-strong);
+  --color-neutral-subtle: var(--neutral-subtle);
+  --color-border-input: var(--border-input);
   --color-fg: var(--fg);
   --color-fg-secondary: var(--fg-secondary);
   --color-fg-muted: var(--fg-muted);

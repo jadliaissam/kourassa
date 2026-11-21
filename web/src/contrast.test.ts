@@ -14,6 +14,8 @@ const TEXT: [string, string][] = [
     ['--canvas', '--surface', '--surface-muted', '--surface-subtle'].map((bg): [string, string] => [fg, bg]),
   ),
   ['--fg', '--accent-subtle'],
+  // The neutral badge (UX0-T04).
+  ['--fg-secondary', '--neutral-subtle'],
   ['--fg-muted', '--accent-subtle'],
   ['--accent', '--canvas'],
   ['--accent', '--surface'],

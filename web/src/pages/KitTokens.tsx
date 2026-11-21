@@ -10,7 +10,7 @@ const COLOR_GROUPS: { id: string; title: string; names: string[] }[] = [
   {
     id: 'surfaces',
     title: 'Surfaces and lines',
-    names: ['canvas', 'surface', 'surface-muted', 'surface-subtle', 'border', 'divider', 'border-strong', 'border-input-strong'],
+    names: ['canvas', 'surface', 'surface-muted', 'surface-subtle', 'border', 'divider', 'border-strong', 'border-input-strong', 'neutral-subtle', 'border-input'],
   },
   { id: 'text', title: 'Text', names: ['fg', 'fg-secondary', 'fg-muted', 'inverse', 'inverse-fg'] },
   {
@@ -80,6 +80,7 @@ const AVATARS = ['peach', 'green', 'indigo', 'pink', 'blue', 'sand']
 const PAIRS: [string, string][] = [
   ['fg', 'canvas'],
   ['fg-secondary', 'surface'],
+  ['fg-secondary', 'neutral-subtle'],
   ['fg-muted', 'surface-muted'],
   ['accent', 'surface'],
   ['link', 'surface'],
@@ -113,6 +114,10 @@ const TYPE: { id: string; className: string; sample: string }[] = [
   { id: 'micro', className: 'text-micro font-semibold', sample: 'En retard' },
   { id: 'overline', className: 'text-overline text-fg-muted', sample: 'MESSAGES PRIVÉS' },
   { id: 'overline-date', className: 'text-overline-date text-fg-muted', sample: 'JEU 20 NOV' },
+  { id: 'initials-xs', className: 'text-initials-xs font-semibold', sample: 'SB (avatar 22)' },
+  { id: 'initials-sm', className: 'text-initials-sm font-semibold', sample: 'SB (avatar 26-28)' },
+  { id: 'initials', className: 'text-initials font-semibold', sample: 'SB (avatar 30)' },
+  { id: 'initials-xl', className: 'font-display text-initials-xl font-semibold', sample: 'NB (avatar 72)' },
 ]
 
 const RADII: { id: string; className: string }[] = [

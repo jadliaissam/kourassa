@@ -137,7 +137,7 @@ function ItemRow({
         </form>
       ) : (
         <div data-testid={`${id}-line`} className="flex items-center gap-2">
-          <Icon testId={`${id}-kind`} name={item.kind === 'page' ? 'grades' : item.kind === 'file' ? 'inbox' : item.kind === 'video' ? 'play' : 'message'} className="size-4 shrink-0 text-fg-muted" />
+          <Icon testId={`${id}-kind`} name={item.kind === 'page' ? 'fileText' : item.kind === 'file' ? 'file' : item.kind === 'video' ? 'video' : 'link'} className="size-4 shrink-0 text-fg-muted" />
           {item.kind === 'file' ? (
             <a data-testid={`${id}-open`} href={item.file?.url} target="_blank" rel="noopener noreferrer" dir="auto" className="min-w-0 flex-1 truncate text-sm font-medium hover:text-accent">
               {item.title}

@@ -47,7 +47,7 @@ test('variants and sizes only change classes, never the test id', () => {
       </Button>
     </>,
   )
-  expect(screen.getByTestId('demo-a')).toHaveClass('bg-danger', 'min-h-8')
+  expect(screen.getByTestId('demo-a')).toHaveClass('bg-danger', 'min-h-8.5')
   // Minimum heights only (M8-T08): larger text grows the button, never clips it.
   expect(screen.getByTestId('demo-a').className).not.toMatch(/(?:^|\s)h-\d/)
   expect(screen.getByTestId('demo-a').className).not.toMatch(/text-\[\d+px\]/)
