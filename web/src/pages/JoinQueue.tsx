@@ -15,7 +15,7 @@ import { decideJoins, pendingQuery } from '../workspace/class-members-api'
 // UX2-T03 the Overview opens it in a dialog from the "À traiter" item
 // (`onEmpty`: the dialog closes once it is empty).
 
-export function JoinQueue({ classId, onEmpty }: { classId: string; onEmpty?: () => void }) {
+export function JoinQueue({ classId, onEmpty, readOnly = false }: { classId: string; onEmpty?: () => void; readOnly?: boolean }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const queryClient = useQueryClient()
@@ -66,10 +66,10 @@ export function JoinQueue({ classId, onEmpty }: { classId: string; onEmpty?: () 
           {pending.data?.next ? '+' : ''}
         </h2>
         <div data-testid="join-queue-actions" className="flex flex-wrap gap-2">
-          <Button testId="join-queue-approve" size="sm" disabled={decide.isPending} onClick={() => run('approve', picked.length ? picked : rows.map((m) => m.id))}>
+          <Button testId="join-queue-approve" size="sm" disabled={readOnly || decide.isPending} onClick={() => run('approve', picked.length ? picked : rows.map((m) => m.id))}>
             {picked.length ? t('joinQueue.approveSelected', { count: picked.length }) : t('joinQueue.approveAll')}
           </Button>
-          <Button testId="join-queue-reject" variant="secondary" size="sm" disabled={decide.isPending || picked.length === 0} onClick={() => run('reject', picked)}>
+          <Button testId="join-queue-reject" variant="secondary" size="sm" disabled={readOnly || decide.isPending || picked.length === 0} onClick={() => run('reject', picked)}>
             {t('joinQueue.rejectSelected', { count: picked.length })}
           </Button>
         </div>
@@ -110,10 +110,10 @@ export function JoinQueue({ classId, onEmpty }: { classId: string; onEmpty?: () 
               {fmt.relative(m.joined_at)}
             </span>
             <div data-testid={`join-queue-row-actions-${m.id}`} className="flex gap-1 pointer-coarse:gap-3">
-              <Button testId={`join-queue-approve-${m.id}`} size="sm" variant="secondary" disabled={decide.isPending} onClick={() => run('approve', [m.id])}>
+              <Button testId={`join-queue-approve-${m.id}`} size="sm" variant="secondary" disabled={readOnly || decide.isPending} onClick={() => run('approve', [m.id])}>
                 {t('joinQueue.approve')}
               </Button>
-              <Button testId={`join-queue-reject-${m.id}`} size="sm" variant="ghost" disabled={decide.isPending} onClick={() => run('reject', [m.id])}>
+              <Button testId={`join-queue-reject-${m.id}`} size="sm" variant="ghost" disabled={readOnly || decide.isPending} onClick={() => run('reject', [m.id])}>
                 {t('joinQueue.reject')}
               </Button>
             </div>
