@@ -22,6 +22,7 @@ import {
 import { forgetSession } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { Badge } from '../ui/Badge'
+import { initials } from '../ui/avatar-tone'
 import { buttonClasses } from '../ui/button-styles'
 import { Button } from '../ui/Button'
 import { Icon } from '../ui/Icon'
@@ -117,12 +118,7 @@ function ContactCard({ p }: { p: Profile }) {
     e.preventDefault()
     contact.mutate()
   }
-  const initials = p.display_name
-    .split(' ')
-    .map((w) => w[0])
-    .slice(0, 2)
-    .join('')
-    .toUpperCase()
+  const nameInitials = initials(p.display_name)
 
   return (
     <Card testId="profile-contact" title={t('profile.title')}>
@@ -136,7 +132,7 @@ function ContactCard({ p }: { p: Profile }) {
           />
         ) : (
           <span data-testid="profile-photo-initials" aria-hidden="true" className="grid size-16 place-items-center rounded-full bg-brand-subtle text-lg font-semibold text-accent">
-            {initials}
+            {nameInitials}
           </span>
         )}
         <div data-testid="profile-photo-actions" className="flex flex-wrap gap-2">

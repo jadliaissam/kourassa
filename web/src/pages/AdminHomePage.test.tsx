@@ -61,8 +61,8 @@ test('the admin home shows health, storage, onboarding, activity and recent audi
   expect(screen.getByTestId('admin-home-backup-none')).toHaveTextContent('Pas encore configurées')
   expect(screen.getByTestId('admin-home-db-value')).toHaveTextContent(/12,5\s?Mo/)
   expect(screen.getByTestId('admin-home-ws-value')).toHaveTextContent('4')
-  expect(screen.getByTestId('admin-home-files-value')).toHaveTextContent(/3 · 2\s?ko/)
-  expect(screen.getByTestId('admin-home-storage-org-org-a')).toHaveTextContent(/UH2.*1,5\s?ko/)
+  expect(screen.getByTestId('admin-home-files-value')).toHaveTextContent(/3 · 2\s?Ko/)
+  expect(screen.getByTestId('admin-home-storage-org-org-a')).toHaveTextContent(/UH2.*1,5\s?Ko/)
   expect(screen.getByTestId('admin-home-storage-prof-prof-a')).toHaveTextContent('Prof A')
 
   expect(screen.getByTestId('admin-home-onboarding-pending')).toHaveTextContent('En attente : 1')
