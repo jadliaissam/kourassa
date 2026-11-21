@@ -74,6 +74,8 @@ const SPEC_ALIASES = [
   '--divider',
   '--border-strong',
   '--border-input-strong',
+  // The neutral badge fill (UX0-T04).
+  '--neutral-subtle',
   '--fg',
   '--fg-secondary',
   '--fg-muted',
@@ -205,7 +207,8 @@ describe('index.css', () => {
 
   test('type scale utilities set size, line height, tracking and weight', async () => {
     const compiler = await compile(css, { base: SRC, onDependency: () => {} })
-    const steps = ['display', 'title-1', 'title-1-m', 'title-2', 'title-dialog', 'title-3', 'heading-lg', 'heading', 'body', 'body-sm', 'caption', 'micro', 'overline', 'overline-date']
+    // The initials steps size the avatar letters (UX0-T04).
+    const steps = ['display', 'title-1', 'title-1-m', 'title-2', 'title-dialog', 'title-3', 'heading-lg', 'heading', 'body', 'body-sm', 'caption', 'micro', 'overline', 'overline-date', 'initials-xs', 'initials-sm', 'initials', 'initials-xl']
     const out = compiler.build(steps.map((s) => `text-${s}`))
     for (const s of steps) {
       const rule = new RegExp(`\\.text-${s} \\{([^}]*)\\}`).exec(out)?.[1] ?? ''
@@ -217,6 +220,15 @@ describe('index.css', () => {
     expect(title).toContain('--text-title-1--font-weight')
     expect(out).toContain('--text-title-1: 1.75rem;')
     expect(out).toContain('--text-display: 2rem;')
+    expect(out).toContain('--text-initials-sm: 0.5625rem;')
+  })
+
+  // The dashed "create" boxes draw a 1.5px line (UX0-T04): a width token, not an arbitrary value.
+  test('the create-box line width is a token', async () => {
+    expect(values(block('@theme')).get('--border-width-create')).toBe('1.5px')
+    const compiler = await compile(css, { base: SRC, onDependency: () => {} })
+    const out = compiler.build(['border-create'])
+    expect(/\.border-create \{([^}]*)\}/.exec(out)?.[1]).toContain('border-width: var(--border-width-create);')
   })
 
   test('radii follow the design spec', () => {

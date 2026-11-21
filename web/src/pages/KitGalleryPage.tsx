@@ -17,6 +17,7 @@ import { Tabs } from '../ui/Tabs'
 import { ThemeToggle } from '../ui/ThemeToggle'
 import { ToastProvider } from '../ui/ToastProvider'
 import { useToast } from '../ui/toast-context'
+import { KitAvatars, KitBadges, KitButtons, KitCards, KitFields, KitIconButtons, KitIcons, KitMenus, KitSearch, KitTabs } from './KitComponents'
 import { KitTokens } from './KitTokens'
 
 const THEME_LABELS = { group: 'Theme', light: 'Light', dark: 'Dark', system: 'System' }
@@ -78,28 +79,15 @@ export function KitGalleryPage() {
         </Section>
 
         <Section id="buttons" title="Buttons">
-          <Button testId="kit-button-primary">Primary</Button>
-          <Button testId="kit-button-secondary" variant="secondary">
-            Secondary
-          </Button>
-          <Button testId="kit-button-ghost" variant="ghost">
-            Ghost
-          </Button>
-          <Button testId="kit-button-danger" variant="danger">
-            Danger
-          </Button>
-          <Button testId="kit-button-small" size="sm">
-            Small
-          </Button>
-          <Button testId="kit-button-loading" loading>
-            Loading
-          </Button>
-          <Button testId="kit-button-disabled" disabled>
-            Disabled
-          </Button>
+          <KitButtons />
         </Section>
 
-        <Section id="fields" title="Fields">
+        <Section id="icon-buttons" title="Icon buttons">
+          <KitIconButtons />
+        </Section>
+
+        <Section id="fields" title="Fields (Input, Select, Textarea and its Markdown toolbar, Checkbox, Radio)">
+          <KitFields />
           <div data-testid="kit-fields-grid" className="grid w-full gap-4 sm:grid-cols-2">
             <Input testId="kit-input" label="Email" type="email" placeholder="name@example.com" hint="We never share it." />
             <PasswordInput testId="kit-input-error" label="Password" autoComplete="new-password" error="At least 10 characters." />
@@ -116,20 +104,28 @@ export function KitGalleryPage() {
           </div>
         </Section>
 
-        <Section id="badges" title="Badges">
-          <Badge testId="kit-badge-neutral">Neutral</Badge>
-          <Badge testId="kit-badge-brand" tone="brand">
-            Brand
-          </Badge>
-          <Badge testId="kit-badge-success" tone="success">
-            Present
-          </Badge>
-          <Badge testId="kit-badge-warning" tone="warning">
-            Late
-          </Badge>
-          <Badge testId="kit-badge-danger" tone="danger">
-            Absent
-          </Badge>
+        <Section id="search" title="Search fields and Kbd">
+          <KitSearch />
+        </Section>
+
+        <Section id="menus" title="Menu">
+          <KitMenus />
+        </Section>
+
+        <Section id="badges" title="Badges and status pills">
+          <KitBadges />
+        </Section>
+
+        <Section id="avatars" title="Avatars">
+          <KitAvatars />
+        </Section>
+
+        <Section id="cards" title="Cards and panels">
+          <KitCards />
+        </Section>
+
+        <Section id="icons" title="Icons">
+          <KitIcons />
         </Section>
 
         <Section id="overlays" title="Modal, drawer, toast">
@@ -169,6 +165,7 @@ export function KitGalleryPage() {
         </Section>
 
         <Section id="tabs" title="Tabs">
+          <KitTabs />
           <div data-testid="kit-tabs-wrap" className="w-full">
             <Tabs
               testId="kit-tabs"

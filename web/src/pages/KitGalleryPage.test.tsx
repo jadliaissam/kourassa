@@ -6,8 +6,22 @@ import { block, LIGHT, names } from '../test/tokens-css'
 test('the kit gallery renders every component with unique test ids (dev only route)', async () => {
   const { container } = renderApp('/dev/kit')
   expect(await screen.findByTestId('kit-gallery')).toBeInTheDocument()
-  for (const id of ['tokens', 'buttons', 'fields', 'badges', 'overlays', 'tabs', 'table', 'states']) {
+  for (const id of ['tokens', 'buttons', 'icon-buttons', 'fields', 'search', 'menus', 'badges', 'avatars', 'cards', 'icons', 'overlays', 'tabs', 'table', 'states']) {
     expect(screen.getByTestId(`kit-section-${id}`)).toBeInTheDocument()
+  }
+  // The kit primitives (UX0-T04), every variant in a light and a dark panel.
+  for (const theme of ['light', 'dark']) {
+    for (const id of ['buttons', 'icon-buttons', 'fields', 'search', 'menus', 'badges', 'avatars', 'tabs', 'cards', 'icons']) {
+      expect(screen.getByTestId(`kit-${theme}-${id}`)).toHaveClass(theme)
+    }
+    for (const v of ['primary', 'dark', 'secondary', 'ghost', 'danger-text', 'danger-outline']) {
+      expect(screen.getByTestId(`kit-${theme}-buttons-md-${v}`)).toBeInTheDocument()
+      expect(screen.getByTestId(`kit-${theme}-buttons-sm-${v}`)).toBeInTheDocument()
+    }
+    expect(screen.getByTestId(`kit-${theme}-buttons-on-dark-group`)).toBeInTheDocument()
+    expect(screen.getByTestId(`kit-${theme}-buttons-lg-primary`)).toBeInTheDocument()
+    expect(screen.getByTestId(`kit-${theme}-icons-users-icon`)).toBeInTheDocument()
+    expect(screen.getByTestId(`kit-${theme}-avatars-online-more`)).toHaveTextContent('+8 en ligne')
   }
   expect(screen.getByTestId('kit-table-row-b2')).toBeInTheDocument()
   // Every design token, in a light and a dark panel.

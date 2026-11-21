@@ -5,14 +5,14 @@ import { useMemo, useRef, useState } from 'react'
 import { useI18n } from '../i18n/i18n-context'
 import { FormError } from '../admin/period-ui'
 import { Button } from '../ui/Button'
-import { Icon } from '../ui/Icon'
+import { MarkdownToolbar, type MarkdownTool } from '../ui/MarkdownToolbar'
 import { Textarea } from '../ui/Textarea'
 import { applyEdit, type EditKind } from './edit'
 import { PROSE } from './prose'
 import { markdownHTML } from './trusted'
 
 interface MarkdownEditorProps {
-  /** Parts: the textarea is `${testId}`, then `-toolbar`, `-bold`, `-list`, `-link`, `-code`, `-preview`. */
+  /** Parts: the textarea is `${testId}`, then `-toolbar`, `-bold`, `-list`, `-link`, `-code`, `-image`, `-toggle`, `-preview`. */
   testId: string
   label: string
   hint?: string
@@ -76,48 +76,34 @@ export default function MarkdownEditor({ testId, label, hint, error, value, maxL
       el.setSelectionRange(next.start, next.end)
     })
   }
-  const tools: { kind: EditKind; label: string; text: string }[] = [
-    { kind: 'bold', label: t('markdown.bold'), text: 'B' },
-    { kind: 'list', label: t('markdown.list'), text: '•' },
-    { kind: 'link', label: t('markdown.link'), text: '🔗' },
-    { kind: 'code', label: t('markdown.code'), text: '</>' },
+  const tools: { tool: MarkdownTool; label: string; disabled?: boolean }[] = [
+    { tool: 'bold', label: t('markdown.bold') },
+    { tool: 'list', label: t('markdown.list') },
+    { tool: 'link', label: t('markdown.link') },
+    { tool: 'code', label: t('markdown.code') },
+    ...(onImage ? [{ tool: 'image' as const, label: t('markdown.image'), disabled: uploading }] : []),
   ]
+  const onTool = (tool: MarkdownTool) => {
+    if (tool === 'image') picker.current?.click()
+    else if (tool !== 'formula') edit(tool)
+  }
   return (
     <div data-testid={`${testId}-editor`} className="flex flex-col gap-3">
-      <div data-testid={`${testId}-toolbar`} role="toolbar" aria-label={t('markdown.toolbar')} className="flex flex-wrap items-center gap-1 pointer-coarse:gap-3">
-        {tools.map((tool) => (
-          <Button key={tool.kind} testId={`${testId}-${tool.kind}`} variant="ghost" size="sm" aria-label={tool.label} title={tool.label} onClick={() => edit(tool.kind)}>
-            <span data-testid={`${testId}-${tool.kind}-glyph`} aria-hidden="true" className={tool.kind === 'bold' ? 'font-bold' : 'font-mono'}>
-              {tool.text}
-            </span>
-          </Button>
-        ))}
+      <div data-testid={`${testId}-toolbar-row`} className="flex flex-wrap items-center gap-2">
+        <MarkdownToolbar testId={`${testId}-toolbar`} toolTestId={testId} label={t('markdown.toolbar')} tools={tools} onTool={onTool} />
         {onImage && (
-          <>
-            <Button
-              testId={`${testId}-image`}
-              variant="ghost"
-              size="sm"
-              aria-label={t('markdown.image')}
-              title={t('markdown.image')}
-              loading={uploading}
-              onClick={() => picker.current?.click()}
-            >
-              <Icon testId={`${testId}-image-icon`} name="image" className="size-4" />
-            </Button>
-            <input
-              ref={picker}
-              data-testid={`${testId}-image-input`}
-              type="file"
-              accept="image/png,image/jpeg,image/webp"
-              hidden
-              onChange={(e) => {
-                const f = e.target.files?.[0]
-                e.target.value = ''
-                if (f) void insertImage(f)
-              }}
-            />
-          </>
+          <input
+            ref={picker}
+            data-testid={`${testId}-image-input`}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0]
+              e.target.value = ''
+              if (f) void insertImage(f)
+            }}
+          />
         )}
         {/* Small screens: one pane at a time; large ones show both side by side. */}
         <Button testId={`${testId}-toggle`} variant="secondary" size="sm" className="ms-auto lg:hidden" aria-pressed={previewing} onClick={() => setPreviewing((p) => !p)}>

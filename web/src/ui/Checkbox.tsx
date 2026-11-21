@@ -2,34 +2,92 @@ import { useId, type ComponentProps } from 'react'
 import { cn } from './cn'
 
 interface CheckboxProps extends Omit<ComponentProps<'input'>, 'data-testid' | 'id' | 'type' | 'children'> {
-  /** data-testid of the <input>; parts are `${testId}-field`, `-label`, `-hint`. */
+  /** data-testid of the <input>; parts are `${testId}-field`, `-text`, `-label`, `-hint`. */
   testId: string
   label: string
   hint?: string
 }
 
-export function Checkbox({ testId, label, hint, className, 'aria-describedby': describedByProp, ...rest }: CheckboxProps) {
+/**
+ * The artboards' checkbox and radio: the native 18px control in the accent
+ * (`accent-color`, 41 of the 43 drawn), with the label (14px) and an optional
+ * hint (12px muted) beside it. The whole row is the label, so it is a large
+ * target; on touch screens the row is at least 44px tall.
+ */
+function ChoiceControl({ type, testId, label, hint, className, 'aria-describedby': describedByProp, ...rest }: CheckboxProps & { type: 'checkbox' | 'radio' }) {
   const id = useId()
   return (
-    <div data-testid={`${testId}-field`} className="flex items-start gap-2.5">
+    <div data-testid={`${testId}-field`} className="flex items-start gap-2.5 pointer-coarse:min-h-11">
       <input
         {...rest}
         data-testid={testId}
         id={id}
-        type="checkbox"
+        type={type}
         aria-describedby={[describedByProp, hint ? `${id}-hint` : undefined].filter(Boolean).join(' ') || undefined}
-        className={cn('mt-0.5 size-4 shrink-0 rounded-sm accent-brand transition-transform duration-150 motion-safe:active:scale-90 disabled:opacity-50 motion-reduce:transition-none', className)}
+        className={cn(
+          'mt-px size-4.5 shrink-0 cursor-pointer accent-brand transition-transform duration-150 motion-safe:active:scale-90 disabled:cursor-not-allowed disabled:opacity-50 motion-reduce:transition-none',
+          className,
+        )}
       />
       <div data-testid={`${testId}-text`} className="flex flex-col gap-0.5">
-        <label data-testid={`${testId}-label`} htmlFor={id} className="text-sm font-medium">
+        <label data-testid={`${testId}-label`} htmlFor={id} className="cursor-pointer text-body font-medium text-fg">
           {label}
         </label>
         {hint && (
-          <p data-testid={`${testId}-hint`} id={`${id}-hint`} className="text-sm text-fg-muted">
+          <p data-testid={`${testId}-hint`} id={`${id}-hint`} className="text-caption text-fg-muted">
             {hint}
           </p>
         )}
       </div>
     </div>
+  )
+}
+
+export function Checkbox(props: CheckboxProps) {
+  return <ChoiceControl {...props} type="checkbox" />
+}
+
+interface RadioProps extends CheckboxProps {
+  /** The group's name (radios with one name are one choice; the arrow keys move between them). */
+  name: string
+  value: string
+}
+
+export function Radio(props: RadioProps) {
+  return <ChoiceControl {...props} type="radio" />
+}
+
+interface RadioGroupProps {
+  /** data-testid of the <fieldset>; the legend is `${testId}-legend`, each radio `${testId}-${value}`. */
+  testId: string
+  legend: string
+  name: string
+  value: string
+  onChange: (value: string) => void
+  options: { value: string; label: string; hint?: string; disabled?: boolean }[]
+  className?: string
+}
+
+/** A labelled group of radios (a fieldset with its legend). */
+export function RadioGroup({ testId, legend, name, value, onChange, options, className }: RadioGroupProps) {
+  return (
+    <fieldset data-testid={testId} className={cn('flex flex-col gap-2.5', className)}>
+      <legend data-testid={`${testId}-legend`} className="mb-1.5 text-body-sm font-semibold text-fg">
+        {legend}
+      </legend>
+      {options.map((o) => (
+        <Radio
+          key={o.value}
+          testId={`${testId}-${o.value}`}
+          name={name}
+          value={o.value}
+          label={o.label}
+          hint={o.hint}
+          disabled={o.disabled}
+          checked={value === o.value}
+          onChange={() => onChange(o.value)}
+        />
+      ))}
+    </fieldset>
   )
 }
