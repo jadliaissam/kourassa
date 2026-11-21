@@ -3161,7 +3161,7 @@
   },
   "students.view.requests": "Demandes",
   "students.search.label": "Rechercher un étudiant",
-  "students.search.placeholder": "Nom, e-mail ou n° Apogée",
+  "students.search.placeholder": "Nom ou e-mail",
   "students.search.clear": "Effacer la recherche",
   "students.groupFilter.all": "Groupe : tous",
   "students.groupFilter.one": "Groupe : {name}",
@@ -3193,7 +3193,6 @@
   "students.bulk.points": "Points",
   "students.bulk.mute": "Rendre muet",
   "students.bulk.remove": "Retirer",
-  "students.bulk.partial": "{done} sur {total} étudiants traités ; {failed} ont échoué.",
   "students.bulk.muted": {
     "one": "{count} étudiant ne peut plus écrire dans la discussion.",
     "other": "{count} étudiants ne peuvent plus écrire dans la discussion."
@@ -3240,8 +3239,35 @@
     "one": "Rendre muet {count} étudiant dans la discussion ?",
     "other": "Rendre muets {count} étudiants dans la discussion ?"
   },
-  "students.confirm.muteBody": "Ils continuent de lire la discussion et d’écrire en privé au professeur.",
+  "students.confirm.muteBody": {
+    "one": "Il continue de lire la discussion et d’écrire en privé au professeur.",
+    "other": "Ils continuent de lire la discussion et d’écrire en privé au professeur."
+  },
   "students.retry": "Réessayer",
+  "students.error.readOnly": "La classe est en lecture seule : rien ne peut être modifié.",
+  "students.error.invalidGroup": "Ce groupe n’existe plus : actualisez la liste.",
+  "students.error.dmDisabled": "Les messages privés sont désactivés pour cette classe (Réglages).",
+  "students.error.note": "La note ne peut pas dépasser 200 caractères.",
+  "students.error.points": "Ces points ne peuvent pas être enregistrés.",
+  "students.bulk.sent": {
+    "one": "{count} envoyé",
+    "other": "{count} envoyés"
+  },
+  "students.bulk.skipped": {
+    "one": "{count} ignoré",
+    "other": "{count} ignorés"
+  },
+  "students.bulk.skippedLine": "{name} : {reason}",
+  "students.skip.other": "message non envoyé",
+  "students.skip.unknownStudent": "Un étudiant",
+  "students.error.invalidMembers": "La sélection n’est plus à jour : actualisez la liste.",
+  "students.error.noRecipients": "Aucun de ces étudiants ne peut recevoir le message.",
+  "students.bulk.tooMany": "Cette action accepte {max} étudiants au plus.",
+  "students.capped": "La classe compte plus d’étudiants que la liste n’en affiche : seuls les 2 000 premiers (par nom) sont listés.",
+  "students.bulk.messageResult": "{sent}, {skipped}",
+  "students.skip.not_active": "n’est plus inscrit",
+  "students.skip.account_disabled": "compte désactivé",
+  "students.skip.unavailable": "indisponible",
   "students.resetFilters": "Réinitialiser les filtres",
   "students.requests.empty": "Aucune demande en attente",
   "students.requests.emptyHint": "Les nouvelles demandes d’inscription apparaissent ici.",

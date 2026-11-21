@@ -1,65 +1,43 @@
-// The Students list's data (UX4-T02), in one place so that wiring the new
-// roster read (UX4-T01s) is a change to this file only.
-//
-// THE CONTRACT THE SCREEN CODES AGAINST. `StudentRow`, `StudentCounts`,
-// `StudentsRequest` and `StudentsList` are what the UI consumes. UX4-T01s is
-// expected to serve, from one bounded aggregate read under the class:
-//   - per student: `attendance_pct` (0-100 or null when nothing counts),
-//     `average` (provisional, out of 20, or null), `participation` (the
-//     participation total, may be negative), `muted`, `matched` (against the
-//     official list; null when the class has none), `institutional_id`;
-//   - filter counts for the whole class: all, no TP group, muted, attendance
-//     under 70 %, average under 10, unmatched, flagged;
-//   - server filtering (group, no-kind group, the four flags, the search `q` on
-//     name, e-mail and institutional id), sorting (name, attendance, average,
-//     participation) and keyset pagination with a `total`;
-//   - bulk writes, each owner-only, audited and one request for the selection:
-//     add to a group, participation marks +1 or -1, mute or unmute, remove,
-//     message (a DM to each).
-// Until it lands, `useStudentsList` builds the same shape from the reads that
-// exist (members, class points, matches, roster, risk), filtering, sorting and
-// paging in memory, with `attendance_pct` and `average` null; and the bulk
-// helpers below call the existing per-student endpoints one by one.
-// RE-VERIFY WHEN UX4-T01s MERGES: every `ADAPTER` comment in this file.
-import { useInfiniteQuery, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo } from 'react'
-import { openDm, sendChatMessage, setChatMute } from '../app/chat-api'
-import type { SocketClient } from '../realtime/socket'
-import { memberKeys, membersQuery, moveMembers, removeMember, type ClassGroup, type GroupKind, type Member } from './class-members-api'
-import { classPointsQuery } from './engagement-api'
-import { addMark } from './participation-api'
-import { matchesQuery, reviewsQuery, rosterQuery } from './roster-api'
+// The Students list's data (UX4-T02) on the server read and the bulk actions
+// of UX4-T01s (docs/specs/class-members.md "The students list"): filtering,
+// sorting, keyset paging and the figures are the server's; the screen only
+// keeps the cursor stack behind its page numbers.
+import { keepPreviousData, useQuery, type QueryClient } from '@tanstack/react-query'
+import { useMemo, useState } from 'react'
+import { classChatKey, dmListKey } from '../app/chat-api'
+import {
+  bulkGroup,
+  bulkMessage as sendBulkMessage,
+  bulkMute as sendBulkMute,
+  bulkPoints as sendBulkPoints,
+  bulkRemove as sendBulkRemove,
+  memberKeys,
+  moveMembers,
+  studentsQuery,
+  type BulkMessageResult,
+  type ClassGroup,
+  type GroupKind,
+  type StudentList,
+  type StudentListParams,
+  type StudentRow,
+  type StudentSort,
+} from './class-members-api'
+import { overviewKey } from './overview-api'
+import { engagementKeys } from '../engagement/engagement-event'
+import { participationKeys } from './participation-api'
+import { progressKey } from './materials-api'
+
+export type { StudentRow }
+export { BULK_MAX, BULK_MESSAGE_MAX } from './class-members-api'
 
 /** The drag payload: the JSON list of the member ids being moved. */
 export const DRAG_TYPE = 'application/x-kourassa-students'
 /** The rows per page ("1–10 sur 36", as the artboard draws it). */
 export const STUDENTS_PAGE_SIZE = 10
-/** A student is "low" in attendance under this percentage, and in average under this grade (the artboard's chips). */
-export const ATTENDANCE_LOW = 70
-export const AVERAGE_LOW = 10
-
-export interface StudentRow {
-  id: string
-  display_name: string
-  email: string
-  /** The Apogée number, or null (the list then shows the e-mail). ADAPTER: always null (the members read has none). */
-  institutional_id: string | null
-  groups: Member['groups']
-  muted: boolean
-  /** Matched against the official list; null when the class has no official list. */
-  matched: boolean | null
-  /** 0-100, null when nothing counts. ADAPTER: always null. */
-  attendance_pct: number | null
-  /** The provisional average out of 20, null when none. ADAPTER: always null. */
-  average: number | null
-  /** The participation total (marks and points), null while unknown or when the class has none on. ADAPTER: the class points total while points are on. */
-  participation: number | null
-}
 
 export type GroupFilter = 'all' | `no-kind:${GroupKind}` | (string & {})
-export type StudentsSortKey = 'name' | 'attendance' | 'average' | 'points'
 export interface StudentsSort {
-  key: StudentsSortKey
+  key: StudentSort
   direction: 'asc' | 'desc'
 }
 
@@ -70,28 +48,31 @@ export interface StudentsFilters {
   averageLow: boolean
   muted: boolean
   unmatched: boolean
-  /** "À suivre": the students with a flag (the risk read; its ids are given to the list). */
+  /** "À suivre": the students with an at-risk flag. */
   atRisk: boolean
 }
 
 export const NO_FILTERS: StudentsFilters = { group: 'all', q: '', attendanceLow: false, averageLow: false, muted: false, unmatched: false, atRisk: false }
 
-export interface StudentCounts {
-  all: number
-  /** Students with no group of a kind, for each kind. */
-  noKind: Record<GroupKind, number>
-  muted: number
-  attendanceLow: number
-  averageLow: number
-  unmatched: number
-  atRisk: number
-}
-
 export interface StudentsRequest {
   filters: StudentsFilters
   sort: StudentsSort
-  /** 1-based; the hook keeps the keyset cursors behind it. */
-  page: number
+}
+
+/** The request's query parameters (the cursor aside). */
+export function listParams({ filters: f, sort }: Pick<StudentsRequest, 'filters' | 'sort'>): StudentListParams {
+  return {
+    sort: sort.key,
+    dir: sort.direction,
+    limit: STUDENTS_PAGE_SIZE,
+    ...(f.group.startsWith('no-kind:') ? { no_group: f.group.slice('no-kind:'.length) as GroupKind } : f.group !== 'all' ? { group: f.group } : {}),
+    ...(f.q.trim() ? { q: f.q.trim() } : {}),
+    low_attendance: f.attendanceLow,
+    low_average: f.averageLow,
+    muted: f.muted,
+    unmatched: f.unmatched,
+    flagged: f.atRisk,
+  }
 }
 
 export interface StudentsList {
@@ -103,193 +84,104 @@ export interface StudentsList {
   rows: StudentRow[]
   /** Matching the filters, all pages. */
   total: number
-  /** The class's, whatever the filters. */
-  counts: StudentCounts
-  /** The page shown (clamped to the pages there are). */
+  /** The class's figures, whatever the filters (the sidebar's and chips' counts). */
+  counts: StudentList['counts'] | undefined
   page: number
-  /** Whether the official list has entries (Non rapprochés only means something then). */
+  /** Shows page `p` (1-based): the next one by the server's cursor, an earlier one by the cursors kept; anything else is ignored. */
+  goTo: (p: number) => void
+  /** The class has an official list (Non rapprochés only means something then). */
   hasOfficialList: boolean
-  /** Suggested matches and ID reviews waiting (the "Correspondances" tab). */
-  matchesToCheck: number
+  riskEnabled: boolean
+  /** The class holds more students than the server lists (the first 2 000 by name). */
+  capped: boolean
 }
-
-const normalize = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
-
-/** Whether `row` is in the group filter (a group's id, or the students with no group of a kind). */
-export function inGroup(row: StudentRow, group: GroupFilter): boolean {
-  if (group === 'all') return true
-  if (group.startsWith('no-kind:')) return !row.groups.some((g) => g.kind === group.slice('no-kind:'.length))
-  return row.groups.some((g) => g.id === group)
-}
-
-/** The flags that narrow the list (a student must pass every one that is on). */
-export function matchesFilters(row: StudentRow, f: StudentsFilters, atRiskIds: ReadonlySet<string>): boolean {
-  if (!inGroup(row, f.group)) return false
-  if (f.attendanceLow && !(row.attendance_pct !== null && row.attendance_pct < ATTENDANCE_LOW)) return false
-  if (f.averageLow && !(row.average !== null && row.average < AVERAGE_LOW)) return false
-  if (f.muted && !row.muted) return false
-  if (f.unmatched && row.matched !== false) return false
-  if (f.atRisk && !atRiskIds.has(row.id)) return false
-  const q = normalize(f.q.trim())
-  if (q && ![row.display_name, row.email, row.institutional_id ?? ''].some((s) => normalize(s).includes(q))) return false
-  return true
-}
-
-const collator = new Intl.Collator('fr', { sensitivity: 'base', numeric: true })
-
-/** Orders rows; a missing figure goes last whichever the direction, ties fall back on the name. */
-export function sortStudents(rows: StudentRow[], sort: StudentsSort): StudentRow[] {
-  const dir = sort.direction === 'asc' ? 1 : -1
-  const figure = (r: StudentRow) => (sort.key === 'attendance' ? r.attendance_pct : sort.key === 'average' ? r.average : r.participation)
-  return [...rows].sort((a, b) => {
-    if (sort.key !== 'name') {
-      const x = figure(a)
-      const y = figure(b)
-      if (x === null && y !== null) return 1
-      if (x !== null && y === null) return -1
-      if (x !== null && y !== null && x !== y) return (x - y) * dir
-    }
-    const byName = collator.compare(a.display_name, b.display_name)
-    return sort.key === 'name' ? byName * dir : byName
-  })
-}
-
-export function countStudents(rows: StudentRow[], atRiskIds: ReadonlySet<string>): StudentCounts {
-  const noKind = (k: GroupKind) => rows.filter((r) => !r.groups.some((g) => g.kind === k)).length
-  return {
-    all: rows.length,
-    noKind: { cours: noKind('cours'), td: noKind('td'), tp: noKind('tp') },
-    muted: rows.filter((r) => r.muted).length,
-    attendanceLow: rows.filter((r) => r.attendance_pct !== null && r.attendance_pct < ATTENDANCE_LOW).length,
-    averageLow: rows.filter((r) => r.average !== null && r.average < AVERAGE_LOW).length,
-    unmatched: rows.filter((r) => r.matched === false).length,
-    atRisk: rows.filter((r) => atRiskIds.has(r.id)).length,
-  }
-}
-
-/** The most pages of members the adapter reads (a safety bound: 50 per page on the server). */
-const MAX_MEMBER_PAGES = 40
 
 /**
- * ADAPTER (replaced by the roster read of UX4-T01s): every active member from
- * the existing members read (all its pages), joined with the class points
- * (while on), the roster match state, and filtered, sorted and cut in memory.
+ * One page of the list. The server's cursor is opaque and forward only, so the
+ * hook remembers the cursor of each page reached: going back reuses them, and
+ * a change of filter or sort starts again from page 1.
  */
-export function useStudentsList(
-  classId: string,
-  request: StudentsRequest,
-  options: { pointsOn: boolean; atRiskIds: ReadonlySet<string> },
-): StudentsList {
-  const members = useInfiniteQuery(membersQuery(classId, 'all'))
-  const { hasNextPage, isFetchingNextPage, fetchNextPage, isError: membersFailed } = members
-  const pagesRead = members.data?.pages.length ?? 0
-  // The whole list is wanted: the next pages are fetched as they come.
-  useEffect(() => {
-    if (hasNextPage && !isFetchingNextPage && !membersFailed && pagesRead < MAX_MEMBER_PAGES) void fetchNextPage()
-  }, [hasNextPage, isFetchingNextPage, membersFailed, pagesRead, fetchNextPage])
-  const points = useQuery(classPointsQuery(classId, options.pointsOn))
-  const roster = useInfiniteQuery({ ...rosterQuery(classId), enabled: true })
-  const matches = useQuery(matchesQuery(classId))
-  const reviews = useQuery(reviewsQuery(classId))
-
-  const hasOfficialList = (roster.data?.pages[0]?.total ?? 0) > 0
-  const unmatchedIds = useMemo(() => new Set((matches.data?.unmatched ?? []).map((m) => m.id)), [matches.data])
-  const totals = useMemo(() => new Map((points.data ?? []).map((p) => [p.member_id, p.total])), [points.data])
-  const all = useMemo<StudentRow[]>(
-    () =>
-      (members.data?.pages.flatMap((p) => p.members) ?? [])
-        .filter((m) => m.status === 'active')
-        .map((m) => ({
-          id: m.id,
-          display_name: m.display_name,
-          email: m.email,
-          institutional_id: null,
-          groups: m.groups,
-          muted: Boolean(m.chat_muted_at),
-          matched: hasOfficialList && matches.data ? !unmatchedIds.has(m.id) : null,
-          attendance_pct: null,
-          average: null,
-          participation: options.pointsOn && points.data ? (totals.get(m.id) ?? 0) : null,
-        })),
-    [members.data, hasOfficialList, matches.data, unmatchedIds, options.pointsOn, points.data, totals],
-  )
-
-  const { atRiskIds } = options
-  const counts = useMemo(() => countStudents(all, atRiskIds), [all, atRiskIds])
-  const filtered = useMemo(
-    () => sortStudents(all.filter((r) => matchesFilters(r, request.filters, atRiskIds)), request.sort),
-    [all, request.filters, request.sort, atRiskIds],
-  )
-  const pages = Math.max(1, Math.ceil(filtered.length / STUDENTS_PAGE_SIZE))
-  const page = Math.min(Math.max(1, request.page), pages)
-  const rows = filtered.slice((page - 1) * STUDENTS_PAGE_SIZE, page * STUDENTS_PAGE_SIZE)
-
-  // Pending while the first page is not here, or while the rest is still being read and the answer would shift.
-  const pending = members.isPending || (hasNextPage === true && !membersFailed)
+export function useStudentsList(classId: string, request: StudentsRequest): StudentsList {
+  const base = useMemo(() => listParams(request), [request])
+  const shape = JSON.stringify(base)
+  const [state, setState] = useState<{ shape: string; cursors: string[]; page: number }>({ shape, cursors: [''], page: 1 })
+  // A new filter or sort starts at page 1, and forgets the cursors of the old one (going back to it later starts at page 1 too).
+  let current = state
+  if (state.shape !== shape) {
+    current = { shape, cursors: [''], page: 1 }
+    setState(current)
+  }
+  const { cursors, page } = current
+  const query = useQuery({ ...studentsQuery(classId, { ...base, cursor: cursors[page - 1] || undefined }), placeholderData: keepPreviousData })
+  const data = query.data
+  // The page emptied under us (its students left): back one page, never "no students" while others match.
+  if (data && !query.isPlaceholderData && data.students.length === 0 && data.total > 0 && page > 1) setState({ shape, cursors, page: page - 1 })
+  const next = data?.next
+  const goTo = (p: number) => {
+    if (p === page + 1 && next && !query.isPlaceholderData) setState({ shape, cursors: [...cursors.slice(0, page), next], page: p })
+    else if (p >= 1 && p <= page) setState({ shape, cursors, page: p })
+  }
   return {
-    isPending: pending,
-    isError: members.isError,
-    error: members.error,
-    refetch: () => void members.refetch(),
-    rows,
-    total: filtered.length,
-    counts,
-    page,
-    hasOfficialList,
-    matchesToCheck: (matches.data?.matches.length ?? 0) + (reviews.data?.length ?? 0),
+    isPending: query.isPending,
+    isError: query.isError,
+    error: query.error,
+    refetch: () => void query.refetch(),
+    rows: data?.students ?? [],
+    total: data?.total ?? 0,
+    counts: data?.counts,
+    // The page of the rows on show: while the next one loads the old rows stay, and so does their range.
+    page: data && data.from > 0 ? Math.floor((data.from - 1) / STUDENTS_PAGE_SIZE) + 1 : page,
+    goTo,
+    hasOfficialList: data?.has_roster ?? false,
+    riskEnabled: data?.risk_enabled ?? false,
+    capped: data?.capped ?? false,
   }
 }
 
-/** What a bulk write did: how many students it reached, and which it did not. */
-export interface BulkResult {
-  done: number
-  failed: string[]
+/** After a bulk write: what the list, the sidebar, the tabs and the discussion read. */
+function refresh(qc: QueryClient, classId: string, also: 'points' | 'chat' | 'remove' | 'group') {
+  // Fire and forget: a bulk action settles on its own response, the heavy list is read again in the background.
+  const keys: (readonly unknown[])[] = [memberKeys.members(classId), memberKeys.groups(classId), overviewKey(classId)]
+  if (also === 'points') keys.push(participationKeys.all(classId), engagementKeys.points(classId))
+  if (also === 'chat') keys.push(classChatKey(classId), dmListKey(classId))
+  if (also === 'remove') keys.push(progressKey(classId), classChatKey(classId))
+  for (const queryKey of keys) void qc.invalidateQueries({ queryKey })
 }
 
-/** ADAPTER: runs `one` for each id, a few at a time; a refusal is counted, not thrown. */
-async function eachStudent(ids: string[], one: (id: string) => Promise<unknown>): Promise<BulkResult> {
-  const failed: string[] = []
-  const queue = [...ids]
-  const worker = async () => {
-    for (let id = queue.shift(); id !== undefined; id = queue.shift()) {
-      try {
-        await one(id)
-      } catch {
-        failed.push(id)
-      }
-    }
+/** Into a group (one audited request), or out of a kind's group (the move route). Resolves to how many changed. */
+export async function moveStudents(qc: QueryClient, classId: string, ids: string[], to: { group: ClassGroup } | { leave: GroupKind }): Promise<number> {
+  if ('group' in to) {
+    const { moved } = await bulkGroup(classId, ids, to.group.id)
+    refresh(qc, classId, 'group')
+    return moved
   }
-  await Promise.all(Array.from({ length: Math.min(4, ids.length) }, worker))
-  return { done: ids.length - failed.length, failed }
-}
-
-/** Into a group (leaving the kind's other group), or out of a kind's group: one request already. */
-export async function bulkMove(qc: QueryClient, classId: string, ids: string[], to: { group: ClassGroup } | { leave: GroupKind }): Promise<BulkResult> {
   await moveMembers(qc, classId, ids, to)
-  return { done: ids.length, failed: [] }
+  // The members and groups were read again by moveMembers; the overview's counts remain.
+  void qc.invalidateQueries({ queryKey: overviewKey(classId) })
+  return ids.length
 }
 
-/** ADAPTER: one participation mark (+1 or -1, with an optional note) per student. */
-export const bulkPoints = (qc: QueryClient, classId: string, ids: string[], value: 1 | -1, note: string): Promise<BulkResult> =>
-  eachStudent(ids, (id) => addMark(qc, classId, { member_id: id, value, ...(note.trim() ? { note: note.trim() } : {}) }))
+/** `clientId` is made per user action (a double click or a retry stores nothing twice). */
+export async function awardPoints(qc: QueryClient, classId: string, ids: string[], value: 1 | -1, note: string, clientId: string): Promise<number> {
+  const r = await sendBulkPoints(classId, ids, value, clientId, note.trim() ? { note: note.trim() } : {})
+  refresh(qc, classId, 'points')
+  return r.awarded + r.already
+}
 
-/** ADAPTER: mutes or unmutes each in the class's discussion. */
-export const bulkMute = (qc: QueryClient, classId: string, ids: string[], muted: boolean): Promise<BulkResult> =>
-  eachStudent(ids, (id) => setChatMute(qc, classId, id, muted))
+export async function muteStudents(qc: QueryClient, classId: string, ids: string[], muted: boolean): Promise<number> {
+  const r = await sendBulkMute(classId, ids, muted)
+  refresh(qc, classId, 'chat')
+  return r.changed
+}
 
-/** ADAPTER: removes each from the class (their history is kept). */
-export const bulkRemove = (qc: QueryClient, classId: string, ids: string[]): Promise<BulkResult> => eachStudent(ids, (id) => removeMember(qc, classId, id))
+export async function removeStudents(qc: QueryClient, classId: string, ids: string[]): Promise<number> {
+  const r = await sendBulkRemove(classId, ids)
+  refresh(qc, classId, 'remove')
+  return r.removed
+}
 
-/** ADAPTER: opens each student's DM and sends the same message. */
-export const bulkMessage = (socket: SocketClient, qc: QueryClient, classId: string, ids: string[], body: string): Promise<BulkResult> =>
-  eachStudent(ids, async (id) => {
-    const channel = await openDm(qc, classId, id)
-    const refusal = await sendChatMessage(socket, qc, channel.id, crypto.randomUUID(), body)
-    if (refusal) throw refusal
-  })
-
-/** After a bulk write: the lists read again (the single writes already do for their own part). */
-export function useRefreshStudents(classId: string) {
-  const qc = useQueryClient()
-  return () => qc.invalidateQueries({ queryKey: memberKeys.members(classId) })
+export async function messageStudents(qc: QueryClient, classId: string, ids: string[], body: string, clientId: string): Promise<BulkMessageResult> {
+  const r = await sendBulkMessage(classId, ids, body, clientId)
+  refresh(qc, classId, 'chat')
+  return r
 }

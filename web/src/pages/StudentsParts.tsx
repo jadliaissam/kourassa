@@ -1,5 +1,6 @@
 import { useState, type DragEvent } from 'react'
 import { useI18n } from '../i18n/i18n-context'
+import type { MessageKey } from '../i18n/messages'
 import { Button } from '../ui/Button'
 import { cn } from '../ui/cn'
 import { Dialog } from '../ui/Dialog'
@@ -9,8 +10,8 @@ import { Select } from '../ui/Select'
 import { SegmentedControl } from '../ui/SegmentedControl'
 import { SkeletonText } from '../ui/Skeleton'
 import { Textarea } from '../ui/Textarea'
-import { GROUP_KINDS, type ClassGroup, type GroupKind } from '../workspace/class-members-api'
-import { DRAG_TYPE, type GroupFilter, type StudentCounts } from '../workspace/students-api'
+import { GROUP_KINDS, type BulkMessageResult, type StudentList, type ClassGroup, type GroupKind } from '../workspace/class-members-api'
+import { DRAG_TYPE, type GroupFilter } from '../workspace/students-api'
 
 const KIND_DOT: Record<GroupKind, string> = { cours: 'bg-accent', td: 'bg-success', tp: 'bg-orange' }
 
@@ -35,7 +36,7 @@ export function StudentsSidebar({
 }: {
   groups: ClassGroup[]
   loading: boolean
-  counts: StudentCounts
+  counts: StudentList['counts'] | undefined
   group: GroupFilter
   onGroup: (g: GroupFilter) => void
   muted: boolean
@@ -91,11 +92,11 @@ export function StudentsSidebar({
         <SkeletonText testId="students-groups-loading" lines={3} />
       ) : (
         <nav data-testid="students-filters" aria-label={t('students.filter')} className="flex flex-col gap-0.5">
-          {item('students-filter-all', t('students.all'), counts.all, group === 'all', () => onGroup('all'))}
-          {GROUP_KINDS.filter((k) => (k === 'tp' ? hasTp : counts.noKind[k] > 0 && groups.some((g) => g.kind === k))).map((k) =>
-            item(`students-filter-no-${k}`, t('students.noKind', { kind: t(`students.kind.${k}`) }), counts.noKind[k], group === `no-kind:${k}`, () => onGroup(`no-kind:${k}`)),
+          {item('students-filter-all', t('students.all'), (counts?.all ?? 0), group === 'all', () => onGroup('all'))}
+          {GROUP_KINDS.filter((k) => (k === 'tp' ? hasTp : (counts?.no_group[k] ?? 0) > 0 && groups.some((g) => g.kind === k))).map((k) =>
+            item(`students-filter-no-${k}`, t('students.noKind', { kind: t(`students.kind.${k}`) }), counts?.no_group[k] ?? 0, group === `no-kind:${k}`, () => onGroup(`no-kind:${k}`)),
           )}
-          {item('students-filter-muted', t('students.chip.muted'), counts.muted, muted, onMuted)}
+          {item('students-filter-muted', t('students.chip.muted'), counts?.muted ?? 0, muted, onMuted)}
           {GROUP_KINDS.map((kind) => {
             const ofKind = groups.filter((g) => g.kind === kind)
             if (ofKind.length === 0) return null
@@ -266,7 +267,7 @@ export function PointsDialog({
         </>
       }
     >
-      <div data-testid="students-points-body" className="flex flex-col gap-4">
+      <div data-testid="students-points-form" className="flex flex-col gap-4">
         <SegmentedControl
           testId="students-points-value"
           label={t('students.pointsDialog.value')}
@@ -283,12 +284,19 @@ export function PointsDialog({
   )
 }
 
+const SKIP_REASONS: Record<string, MessageKey> = {
+  not_active: 'students.skip.not_active',
+  account_disabled: 'students.skip.account_disabled',
+  unavailable: 'students.skip.unavailable',
+}
+
 /** A private message sent to each student. */
 export function MessageDialog({
   open,
   count,
   pending,
   offReason,
+  result,
   onClose,
   onSend,
 }: {
@@ -297,6 +305,8 @@ export function MessageDialog({
   pending: boolean
   /** Why DMs cannot be sent now (off, read only), or null. */
   offReason: string | null
+  /** The partial result (some students skipped), shown instead of the form; `names` is by member id. */
+  result: (BulkMessageResult & { names: Map<string, string> }) | null
   onClose: () => void
   onSend: (body: string) => void
 }) {
@@ -312,23 +322,42 @@ export function MessageDialog({
       description={t('students.dialog.for', { count })}
       closeLabel={t('common.close')}
       footer={
-        <>
-          <Button testId="students-message-cancel" variant="ghost" onClick={onClose} disabled={pending}>
-            {t('common.cancel')}
+        result ? (
+          <Button testId="students-message-done" onClick={onClose}>
+            {t('common.close')}
           </Button>
-          <Button testId="students-message-submit" disabled={offReason !== null || body.trim() === ''} loading={pending} onClick={() => onSend(body.trim())}>
-            <Icon testId="students-message-submit-icon" name="send" size={15} />
-            {t('students.messageDialog.submit')}
-          </Button>
-        </>
+        ) : (
+          <>
+            <Button testId="students-message-cancel" variant="ghost" onClick={onClose} disabled={pending}>
+              {t('common.cancel')}
+            </Button>
+            <Button testId="students-message-submit" disabled={offReason !== null || body.trim() === ''} loading={pending} onClick={() => onSend(body.trim())}>
+              <Icon testId="students-message-submit-icon" name="send" size={15} />
+              {t('students.messageDialog.submit')}
+            </Button>
+          </>
+        )
       }
     >
-      {offReason !== null ? (
+      {result ? (
+        <div data-testid="students-message-result" role="status" className="flex flex-col gap-2 text-body-sm">
+          <p data-testid="students-message-result-summary" className="font-semibold text-fg">
+            {t('students.bulk.messageResult', { sent: t('students.bulk.sent', { count: result.sent + result.already }), skipped: t('students.bulk.skipped', { count: result.skipped.length }) })}
+          </p>
+          <ul data-testid="students-message-result-skipped" className="flex flex-col gap-1 text-fg-muted">
+            {result.skipped.map((k) => (
+              <li key={k.member_id} data-testid={`students-message-skipped-${k.member_id}`}>
+                {t('students.bulk.skippedLine', { name: result.names.get(k.member_id) ?? t('students.skip.unknownStudent'), reason: SKIP_REASONS[k.reason] ? t(SKIP_REASONS[k.reason]!) : t('students.skip.other') })}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : offReason !== null ? (
         <p data-testid="students-message-off" role="status" className="rounded-lg bg-surface-muted px-3 py-2 text-body-sm text-fg-muted">
           {offReason}
         </p>
       ) : (
-        <Textarea testId="students-message-body" label={t('students.messageDialog.label')} hint={t('students.messageDialog.hint')} value={body} rows={4} maxLength={2000} onChange={(e) => setBody(e.target.value)} />
+        <Textarea testId="students-message-text" label={t('students.messageDialog.label')} hint={t('students.messageDialog.hint')} value={body} rows={4} maxLength={2000} onChange={(e) => setBody(e.target.value)} />
       )}
     </Dialog>
   )

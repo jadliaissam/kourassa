@@ -75,9 +75,19 @@ export const pendingQuery = (classId: string) =>
 
 // Live: a student asked to join one of the professor's classes (join.requested
 // on the professor's user: topic, data {class}).
+// A burst of requests is one read (the students list is a heavy one).
+export const JOIN_COALESCE_MS = 300
+const joinTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const off = events.on('join.requested', (event, queryClient) => {
   const classId = (event.data as { class?: string } | undefined)?.class
-  if (classId) void queryClient.invalidateQueries({ queryKey: memberKeys.members(classId) })
+  if (!classId || joinTimers.has(classId)) return
+  joinTimers.set(
+    classId,
+    setTimeout(() => {
+      joinTimers.delete(classId)
+      void queryClient.invalidateQueries({ queryKey: memberKeys.members(classId) })
+    }, JOIN_COALESCE_MS),
+  )
 })
 import.meta.hot?.dispose(off)
 
@@ -188,7 +198,8 @@ export interface StudentListParams {
   q?: string
 }
 
-export const studentsKey = (classId: string, params: StudentListParams = {}) => ['classes', 'students', classId, params] as const
+// Under the members' key, so every change that refreshes the members (a join decision, a move, a removal, a confirmed roster match) refreshes the list too.
+export const studentsKey = (classId: string, params: StudentListParams = {}) => [...memberKeys.members(classId), 'students', params] as const
 
 export const studentsQuery = (classId: string, params: StudentListParams = {}) =>
   queryOptions({
