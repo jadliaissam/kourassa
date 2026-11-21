@@ -42,7 +42,7 @@
 7. **Accessibility.** Names on icon buttons, visible focus, 44 px touch targets on phones, text contrast ≥ 4.5:1 (test), keyboard paths for drag and drop.
 8. **Checks.** `npm run lint`, `typecheck`, `test`, `budget`, and `make e2e-local` for the touched journeys.
 
-**Every server task (`…s`):** spec first in `docs/specs/<area>.md`; additive migration (number reserved by the controller; next free is 00112); routes in `authz.Registry`; RLS and ownership, with tests from another org and another professor; audit for sensitive actions; bounded, keyset-paginated reads with no N+1; `go test ./...` green; context-fresh reviewer.
+**Every server task (`…s`):** spec first in `docs/specs/<area>.md`; additive migration (number reserved by the controller; next free is 00122, see STATUS.md); routes in `authz.Registry`; RLS and ownership, with tests from another org and another professor; audit for sensitive actions; bounded, keyset-paginated reads with no N+1; `go test ./...` green; context-fresh reviewer.
 
 ## UX0 — Foundation (before any screen)
 Each task leaves the app working. After T01, every screen already shows the new colors and fonts.
