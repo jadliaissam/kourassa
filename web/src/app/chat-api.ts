@@ -919,6 +919,8 @@ export function sendTyping(socket: SocketClient, channelId: string) {
 export interface ChatPresence {
   online_member_ids?: string[]
   professor_online?: boolean
+  /** People of the class with a live socket now (active students and the professor); no identity. Computed per call. */
+  online_count: number
 }
 
 /** Asked again every minute while the tab is visible (TanStack pauses the interval in a hidden tab) and on the tab's return. */
