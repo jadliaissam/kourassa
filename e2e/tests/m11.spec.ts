@@ -153,8 +153,10 @@ test('M11 journey: points, leaderboard, flags, badge, data rights', async ({ pag
   await prof.goto(`${classUrl}?tab=students`)
   await expect(prof.getByTestId('students-filter-risk-count')).toHaveText('1')
   const flag = prof.getByTestId(`students-risk-${saraId}-flag-absences`)
+  // The flag is an icon named by its sentence; the tooltip opens on focus with the reason and the records.
+  await expect(flag.getByTestId(`students-risk-${saraId}-flag-absences-trigger`)).toHaveAccessibleName(/Absences non justifiées : 2 \(seuil : 2\)/)
+  await flag.getByTestId(`students-risk-${saraId}-flag-absences-trigger`).focus()
   await expect(flag.getByTestId(`students-risk-${saraId}-flag-absences-reason-0`)).toHaveText('Absences non justifiées : 2 (seuil : 2)')
-  await flag.getByTestId(`students-risk-${saraId}-flag-absences-details-summary`).click()
   const risk = ((await (await prof.request.get(`${base}/risk`)).json()) as { members: { member_id: string; flags: { records: { at: string }[] }[] }[] }).members
   expect(risk.map((m) => m.member_id)).toEqual([saraId])
   expect(risk[0]!.flags[0]!.records).toHaveLength(2)

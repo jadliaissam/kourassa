@@ -2,7 +2,6 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { getRouteApi, Link } from '@tanstack/react-router'
 import { useEffect, useState } from 'react'
 import { RosterMatches } from './RosterMatches'
-import { useRiskWritable } from './risk-hooks'
 import { ConfirmModal, FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
@@ -66,7 +65,6 @@ function PhoneStudentsTab({ classId }: { classId: string }) {
   const flaggedIds = new Set((risk.data?.members ?? []).filter((r) => r.flags.length > 0).map((r) => r.member_id))
   const [atRisk, setAtRisk] = useState(false)
   const showAtRisk = atRisk && riskOn
-  const canSnooze = useRiskWritable(classId)
   const loaded = members.data?.pages.flatMap((p) => p.members) ?? []
   const rows = showAtRisk ? loaded.filter((m) => flaggedIds.has(m.id)) : loaded
   // The filter reads the whole list: the next pages are fetched while it is on.
@@ -182,18 +180,20 @@ function PhoneStudentsTab({ classId }: { classId: string }) {
                     header: t('students.name'),
                     cell: (m) => (
                       <div data-testid={`students-person-${m.id}`} className="flex flex-col">
-                        <Link
-                          data-testid={`students-name-${m.id}`}
-                          to="/workspace/$orgId/classes/$classId/students/$memberId"
-                          params={{ orgId, classId, memberId: m.id }}
-                          className="font-medium hover:text-accent"
-                        >
-                          {m.display_name}
-                        </Link>
+                        <div data-testid={`students-name-row-${m.id}`} className="flex min-w-0 items-center justify-between gap-2">
+                          <Link
+                            data-testid={`students-name-${m.id}`}
+                            to="/workspace/$orgId/classes/$classId/students/$memberId"
+                            params={{ orgId, classId, memberId: m.id }}
+                            className="min-w-0 truncate font-medium hover:text-accent"
+                          >
+                            {m.display_name}
+                          </Link>
+                          <RiskCell member={m} risk={riskById.get(m.id)} />
+                        </div>
                         <span data-testid={`students-email-${m.id}`} dir="ltr" className="text-start text-xs text-fg-muted">
                           {m.email}
                         </span>
-                        <RiskCell orgId={orgId} classId={classId} member={m} risk={riskById.get(m.id)} canSnooze={canSnooze} />
                         {m.chat_muted_at && (
                           <span data-testid={`students-muted-row-${m.id}`} className="mt-1">
                             <Badge testId={`students-muted-${m.id}`} tone="warning">

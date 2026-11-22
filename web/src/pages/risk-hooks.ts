@@ -1,10 +1,19 @@
 // Shared hooks of the at-risk screens (M11-T03b).
-import { useQuery } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { isApiError } from '../api/client'
+import { errorMessageKey } from '../api/messages'
+import type { MessageKey } from '../i18n/messages'
+import { useToast } from '../ui/toast-context'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
-import { classQuery } from '../workspace/classes-api'
-import type { RiskFlag } from '../workspace/risk-api'
+import { classKeys, classQuery } from '../workspace/classes-api'
+import { liftSnooze, riskKeys, type RiskFlag, type RiskRule } from '../workspace/risk-api'
+
+export const RISK_ERRORS: Partial<Record<string, MessageKey>> = {
+  invalid_note: 'risk.error.note',
+  class_read_only: 'class.error.readOnly',
+}
 
 /** Whether the professor can write: a writable class (not archived, loaded) and no impersonation. */
 export function useRiskWritable(classId: string) {
@@ -40,3 +49,23 @@ export function useReasonTexts() {
     })
   }
 }
+
+/** Lifts a snooze (the student's page and the row menu): the flags are read again; a gone or read-only case refreshes the class too. */
+export function useLiftSnooze(classId: string) {
+  const { t } = useI18n()
+  const qc = useQueryClient()
+  const toast = useToast()
+  return useMutation({
+    mutationFn: ({ memberId, rule }: { memberId: string; rule: RiskRule }) => liftSnooze(qc, classId, memberId, rule),
+    onSuccess: () => toast.push({ kind: 'success', message: t('risk.lifted') }),
+    onError: (err) => {
+      // Already lifted elsewhere, or the class turned read-only: read again.
+      if (isApiError(err) && (err.code === 'not_found' || err.code === 'class_read_only')) {
+        void qc.invalidateQueries({ queryKey: riskKeys.flags(classId) })
+        void qc.invalidateQueries({ queryKey: classKeys.detail(classId) })
+      }
+      toast.push({ kind: 'error', message: t(errorMessageKey(err, { ...RISK_ERRORS, not_found: 'risk.error.gone' })) })
+    },
+  })
+}
+

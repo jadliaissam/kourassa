@@ -55,7 +55,7 @@ test('the kit gallery renders every component with unique test ids (dev only rou
     expect(screen.getByTestId(p('empty-state-state-title'))).toHaveTextContent('Aucun devoir')
   }
   // Overlays, phone patterns and layout (UX0-T06), in both themes.
-  const overlays = ['dialogs', 'sheets', 'app-headers', 'action-bars', 'bottom-navs', 'breadcrumbs', 'page-headers']
+  const overlays = ['tooltips', 'dialogs', 'sheets', 'app-headers', 'action-bars', 'bottom-navs', 'breadcrumbs', 'page-headers']
   for (const id of overlays) expect(screen.getByTestId(`kit-section-${id}`)).toBeInTheDocument()
   for (const theme of ['light', 'dark']) {
     const p = (id: string) => `kit-${theme}-${id}`
@@ -67,6 +67,8 @@ test('the kit gallery renders every component with unique test ids (dev only rou
     expect(screen.getByTestId(p('bottom-navs-sections-nav-item-assignments-badge'))).toHaveTextContent('12')
     expect(screen.getByTestId(p('breadcrumbs-trail-nav-item-here'))).toHaveAttribute('aria-current', 'page')
     expect(screen.getByTestId(p('page-headers-detail-header-meta-2'))).toHaveTextContent('à rendre')
+    fireEvent.focus(screen.getByTestId(p('tooltips-warning-trigger')))
+    expect(screen.getByTestId(p('tooltips-warning-reason'))).toHaveTextContent('Absences non justifiées : 4 (seuil : 2)')
     fireEvent.click(screen.getByTestId(p('dialogs-open-publish')))
     expect((screen.getByTestId(p('dialogs-publish')) as HTMLDialogElement).open).toBe(true)
     expect(screen.getByTestId(p('dialogs-publish-footer-note'))).toHaveTextContent('32 étudiants')
