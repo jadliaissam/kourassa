@@ -3235,6 +3235,7 @@
   "students.noKind": "Sans groupe {kind}",
   "students.dragHint": "Glissez des étudiants sur un groupe pour les y ajouter.",
   "students.col.attendance": "Présence",
+  "students.toggle.average": "Afficher la moyenne",
   "students.col.average": "Moyenne",
   "students.col.participation": "Participation",
   "students.col.status": "Statut",

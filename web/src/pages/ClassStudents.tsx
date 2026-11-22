@@ -16,7 +16,7 @@ import { Table } from '../ui/Table'
 import { useIsPhone } from '../ui/useIsPhone'
 import { useToast } from '../ui/toast-context'
 import { StudentsDesktop } from './StudentsDesktop'
-import { GroupModal, RiskCell } from './StudentsShared'
+import { GroupModal, RiskCell, StatusIcon } from './StudentsShared'
 import { RosterImportModal, RosterList } from './RosterImport'
 import { chatErrorText, classChatQuery, setChatMute } from '../app/chat-api'
 import { meQuery } from '../auth/session'
@@ -192,14 +192,9 @@ function PhoneStudentsTab({ classId }: { classId: string }) {
                           </Link>
                           <RiskCell member={m} risk={riskById.get(m.id)} />
                         </div>
-                        <span data-testid={`students-email-${m.id}`} dir="ltr" className="text-start text-xs text-fg-muted">
-                          {m.email}
-                        </span>
                         {m.chat_muted_at && (
                           <span data-testid={`students-muted-row-${m.id}`} className="mt-1">
-                            <Badge testId={`students-muted-${m.id}`} tone="warning">
-                              {t('students.chatMuted')}
-                            </Badge>
+                            <StatusIcon id={`students-status-muted-${m.id}`} legacyId={`students-muted-${m.id}`} icon="volumeOff" tone="warning" label={t('students.chatMuted')} />
                           </span>
                         )}
                       </div>

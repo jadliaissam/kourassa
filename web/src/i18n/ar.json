@@ -3531,6 +3531,7 @@
   "students.noKind": "بدون مجموعة {kind}",
   "students.dragHint": "اسحب الطلبة إلى مجموعة لإضافتهم إليها.",
   "students.col.attendance": "الحضور",
+  "students.toggle.average": "إظهار المعدل",
   "students.col.average": "المعدل",
   "students.col.participation": "المشاركة",
   "students.col.status": "الحالة",
