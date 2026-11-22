@@ -87,7 +87,7 @@ Each task leaves the app working. After T01, every screen already shows the new 
 - **UX4-T08 Risk flags as icons** (owner request, 2026-11-21; `web/src/pages/RiskFlags.tsx`). The at-risk list no longer prints each flag's text inline ("Absences non justifiées : 4 (seuil : 2)", "Présence de 53,3 % sur 15 séances (seuil : 60 %)", the "Enregistrements en cause" groups Amphi/TD1/TP1). Each flag kind becomes a meaningful icon (absences, low attendance, and one per other flag kind; severity shown by tone, not by text), and the full sentence moves into a tooltip that also opens on keyboard focus and tap (phone), with an `aria-label` carrying the same text so screen readers and tests still read it. The row keeps the student's name and email, and the groups that cause the flag stay available in the tooltip. Same data, same order, no backend change; fr and ar copy reused; data-testids per icon (`risk-flag-<kind>`); RTL-safe; unit tests for tooltip content and a11y. Standalone web task (kit Tooltip from UX0), can run any time after UX3.
 
 ## UX5 — Presence and sessions
-- **UX5-T01s Attendance automation** (auto-open and auto-close per class, org closed days and breaks, the "to verify" flag, check-in method if not stored, mark the rest absent).
+- **UX5-T01s Attendance automation** (auto-open and auto-close per class; owner 2026-11-22: org closed days and breaks left out for now; the "to verify" flag, check-in method if not stored, mark the rest absent).
 - **UX5-T02 Presence page** (Presence).
 - **UX5-T03 Live session and projection** (Session, SessionProjection).
 - **UX5-T04 Phone presence, remote and slot sheet** (MobilePresence, MobileSession, MobileSlot).
