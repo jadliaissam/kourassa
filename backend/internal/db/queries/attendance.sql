@@ -16,6 +16,7 @@ SELECT * FROM attendance_sessions WHERE id = @id AND org_id = @org_id AND class_
 -- name: ListCurrentAttendanceSessions :many
 SELECT s.id, s.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, s.status, s.planned_for, s.opened_at, s.ends_at,
        s.late_after_minutes, s.closed_at, s.created_at, s.slot_id, coalesce(t.room, '')::text AS room,
+       (s.auto_opened_at IS NOT NULL)::boolean AS auto_opened, (s.to_verify_at IS NOT NULL AND s.verified_at IS NULL)::boolean AS to_verify,
        count(r.member_id) FILTER (WHERE r.status = 'present') AS present,
        count(r.member_id) FILTER (WHERE r.status = 'late') AS late,
        count(r.member_id) FILTER (WHERE r.status = 'absent') AS absent,
@@ -42,6 +43,62 @@ RETURNING *;
 UPDATE attendance_sessions SET status = 'open', opened_at = sqlc.arg(now)::timestamptz,
   ends_at = sqlc.arg(now)::timestamptz + (ends_at - planned_for), updated_at = now()
 WHERE id = sqlc.arg(id) AND org_id = sqlc.arg(org_id) AND class_id = sqlc.arg(class_id) AND status = 'planned'
+RETURNING *;
+
+-- The sweeper's auto-open (UX5-T01s): a planned session of a switched-on class
+-- opens, keeping its planned end. It counts as opened at its planned start when
+-- the open is prompt (within a minute of it), else now: a switch turned on
+-- mid-slot must not make everyone late. auto_opened_at records it (information
+-- only; it does not flag the session). status = 'planned' makes a manual open or
+-- a delete that won the race a no-row result. The window is re-checked here:
+-- planned_for <= now < ends_at.
+-- name: AutoOpenAttendanceSession :one
+UPDATE attendance_sessions SET status = 'open',
+  opened_at = CASE WHEN sqlc.arg(now)::timestamptz - planned_for <= interval '1 minute' THEN planned_for ELSE sqlc.arg(now)::timestamptz END,
+  auto_opened_at = sqlc.arg(now)::timestamptz, updated_at = now()
+WHERE id = sqlc.arg(id) AND org_id = sqlc.arg(org_id) AND status = 'planned'
+  AND planned_for <= sqlc.arg(now)::timestamptz AND ends_at > sqlc.arg(now)::timestamptz
+RETURNING *;
+
+-- The sweeper's batch (UX5-T01s): planned sessions of auto-open classes whose
+-- start has come, across orgs (SECURITY DEFINER, migration 00129).
+-- name: DueAutoOpenSessions :many
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id
+FROM app_auto_open_attendance_sessions(@now::timestamptz, @lim::integer) AS d (id, org_id);
+
+-- Re-checks, in the auto-open's transaction, that the session's class still
+-- has the switch on and is writable; FOR SHARE orders it with the owner's
+-- switch change, an archive and a manual open (FOR NO KEY UPDATE).
+-- name: AutoOpenClassState :one
+SELECT c.attendance_auto_open AS auto_open,
+       (c.archived_at IS NOT NULL OR o.archived_at IS NOT NULL OR a.status <> 'active' OR om.status IS DISTINCT FROM 'active')::boolean AS read_only
+FROM attendance_sessions s
+JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+JOIN orgs o ON o.id = s.org_id
+JOIN accounts a ON a.id = c.owner_id AND a.org_id IS NULL
+LEFT JOIN org_memberships om ON om.org_id = s.org_id AND om.professor_id = c.owner_id
+WHERE s.id = @id AND s.org_id = @org_id
+FOR SHARE OF c;
+
+-- The sweeper's close flags the session "to verify" when nobody checked in
+-- (no present or late record; absent and excused ones do not count) and the
+-- class was writable. Called in the close's transaction, the class locked.
+-- name: FlagSessionToVerify :execrows
+UPDATE attendance_sessions s SET to_verify_at = sqlc.arg(now)::timestamptz, verified_at = NULL, updated_at = now()
+WHERE s.id = sqlc.arg(id) AND s.org_id = sqlc.arg(org_id) AND s.status = 'closed' AND s.closed_by IS NULL
+  AND NOT EXISTS (SELECT 1 FROM attendance_records r WHERE r.session_id = s.id AND r.org_id = s.org_id AND r.status IN ('present', 'late'))
+  AND EXISTS (SELECT 1 FROM classes c
+              JOIN orgs o ON o.id = c.org_id
+              JOIN accounts a ON a.id = c.owner_id AND a.org_id IS NULL
+              JOIN org_memberships om ON om.org_id = c.org_id AND om.professor_id = c.owner_id AND om.status = 'active'
+              WHERE c.id = s.class_id AND c.org_id = s.org_id AND c.archived_at IS NULL AND o.archived_at IS NULL AND a.status = 'active');
+
+-- The professor confirms a flagged session (verify, a mark, a correction, a
+-- close by hand). Only a flagged, unconfirmed one changes: no row otherwise.
+-- name: VerifyAttendanceSession :one
+UPDATE attendance_sessions SET verified_at = sqlc.arg(now)::timestamptz, updated_at = now()
+WHERE id = sqlc.arg(id) AND org_id = sqlc.arg(org_id) AND class_id = sqlc.arg(class_id)
+  AND to_verify_at IS NOT NULL AND verified_at IS NULL
 RETURNING *;
 
 -- Closes an open session once: a second close (or the sweeper racing the
@@ -150,7 +207,8 @@ WHERE s.id = @id AND s.org_id = @org_id AND s.class_id = @class_id;
 -- name: GetProjectorSession :one
 SELECT s.id, s.class_id, s.status, s.opened_at, s.ends_at, s.late_after_minutes, s.secret,
        c.title AS class_title, c.qr_step_seconds, c.projector_show_names, coalesce(g.name, '')::text AS group_name,
-       c.archived_at AS class_archived_at
+       c.archived_at AS class_archived_at,
+       (s.auto_opened_at IS NOT NULL)::boolean AS auto_opened, (s.to_verify_at IS NOT NULL AND s.verified_at IS NULL)::boolean AS to_verify
 FROM attendance_sessions s
 JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
 LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
@@ -240,7 +298,9 @@ LIMIT 2000;
 -- sessions' records are read).
 -- name: ListPastAttendanceSessions :many
 SELECT p.id, p.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, p.status, p.planned_for, p.opened_at, p.ends_at,
-       p.late_after_minutes, p.closed_at, p.created_at, p.slot_id, c.present, c.late, c.absent, c.excused
+       p.late_after_minutes, p.closed_at, p.created_at, p.slot_id,
+       (p.auto_opened_at IS NOT NULL)::boolean AS auto_opened, (p.to_verify_at IS NOT NULL AND p.verified_at IS NULL)::boolean AS to_verify,
+       c.present, c.late, c.absent, c.excused
 FROM (
   SELECT s.* FROM attendance_sessions s
   WHERE s.org_id = @org_id AND s.class_id = @class_id AND s.status = 'closed'
@@ -259,9 +319,44 @@ CROSS JOIN LATERAL (
 ) c
 ORDER BY p.opened_at DESC, p.id DESC;
 
+-- The same, only the closed sessions the system acted on that the professor
+-- has not confirmed (the "à vérifier" filter; the literal predicate is the
+-- partial index's, UX5-T01s).
+-- name: ListPastToVerifySessions :many
+SELECT p.id, p.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, p.status, p.planned_for, p.opened_at, p.ends_at,
+       p.late_after_minutes, p.closed_at, p.created_at, p.slot_id,
+       (p.auto_opened_at IS NOT NULL)::boolean AS auto_opened, (p.to_verify_at IS NOT NULL AND p.verified_at IS NULL)::boolean AS to_verify,
+       c.present, c.late, c.absent, c.excused
+FROM (
+  SELECT s.* FROM attendance_sessions s
+  WHERE s.org_id = @org_id AND s.class_id = @class_id AND s.status = 'closed'
+    AND s.to_verify_at IS NOT NULL AND s.verified_at IS NULL
+    AND (sqlc.narg(group_id)::uuid IS NULL OR s.group_id = sqlc.narg(group_id)::uuid OR s.group_id IS NULL)
+    AND (sqlc.narg(before_at)::timestamptz IS NULL OR (s.opened_at, s.id) < (sqlc.narg(before_at)::timestamptz, sqlc.narg(before_id)::uuid))
+  ORDER BY s.opened_at DESC, s.id DESC
+  LIMIT @lim
+) p
+LEFT JOIN class_groups g ON g.id = p.group_id AND g.org_id = p.org_id
+CROSS JOIN LATERAL (
+  SELECT count(*) FILTER (WHERE r.status = 'present') AS present,
+         count(*) FILTER (WHERE r.status = 'late') AS late,
+         count(*) FILTER (WHERE r.status = 'absent') AS absent,
+         count(*) FILTER (WHERE r.status = 'excused') AS excused
+  FROM attendance_records r WHERE r.session_id = p.id AND r.org_id = p.org_id
+) c
+ORDER BY p.opened_at DESC, p.id DESC;
+
+-- How many past sessions are to verify (UX5-T01s), with the same group filter.
+-- name: CountPastToVerifySessions :one
+SELECT count(*) FROM attendance_sessions s
+WHERE s.org_id = @org_id AND s.class_id = @class_id AND s.status = 'closed'
+  AND s.to_verify_at IS NOT NULL AND s.verified_at IS NULL
+  AND (sqlc.narg(group_id)::uuid IS NULL OR s.group_id = sqlc.narg(group_id)::uuid OR s.group_id IS NULL);
+
 -- The grid's columns (M1-T18): the latest opened sessions (open or closed).
 -- name: GridSessions :many
-SELECT s.id, s.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, s.status, s.opened_at
+SELECT s.id, s.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, s.status, s.opened_at,
+       (s.auto_opened_at IS NOT NULL)::boolean AS auto_opened, (s.to_verify_at IS NOT NULL AND s.verified_at IS NULL)::boolean AS to_verify
 FROM attendance_sessions s
 LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
 WHERE s.org_id = @org_id AND s.class_id = @class_id AND s.status <> 'planned'

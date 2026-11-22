@@ -87,6 +87,8 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PUT /app/classes/{id}/email-settings", authz.Professor, s.run(authz.Update, s.setEmail))
 	// The AI comment language and the students' AI notice (M9-T07, ai.go).
 	reg.Handle("PUT /app/classes/{id}/ai-settings", authz.Professor, s.run(authz.Update, s.setAI))
+	// The attendance automation switch (UX5-T01s, attendance_settings.go).
+	reg.Handle("PUT /app/classes/{id}/attendance-settings", authz.Professor, s.run(authz.Update, s.setAttendance))
 	s.joinRoutes(reg)
 	s.detailRoutes(reg)
 }
@@ -133,6 +135,10 @@ type View struct {
 	// /app/classes/{id}/ai-settings only.
 	AILanguage      string `json:"ai_language"`
 	AINoticeEnabled bool   `json:"ai_notice_enabled"`
+	// AttendanceAutoOpen: the sweeper opens the class's planned sessions at
+	// their start (UX5-T01s); off by default. Set by PUT
+	// /app/classes/{id}/attendance-settings only.
+	AttendanceAutoOpen bool `json:"attendance_auto_open"`
 }
 
 func settingsOf(c dbq.Class) Settings {
@@ -141,7 +147,7 @@ func settingsOf(c dbq.Class) Settings {
 }
 
 func view(c dbq.Class, course, semester string) View {
-	return View{c.ID, settingsOf(c), course, semester, c.JoinCode, c.ArchivedAt, c.PurgeAt, c.CreatedAt, c.UpdatedAt, emailOf(c), c.AbsenceLimit, c.ChatClassEnabled, c.ChatDmEnabled, c.AiLanguage, c.AiNoticeEnabled}
+	return View{c.ID, settingsOf(c), course, semester, c.JoinCode, c.ArchivedAt, c.PurgeAt, c.CreatedAt, c.UpdatedAt, emailOf(c), c.AbsenceLimit, c.ChatClassEnabled, c.ChatDmEnabled, c.AiLanguage, c.AiNoticeEnabled, c.AttendanceAutoOpen}
 }
 
 // Defaults are the settings a new class starts with (ROADMAP 2.6).

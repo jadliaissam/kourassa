@@ -111,6 +111,8 @@ func newBackground(pool, lockPool *pgxpool.Pool, m mailer.Mailer, authn *auth.Se
 		}},
 		// Open attendance sessions close at their end, with absent records (M1-T10).
 		{Name: "attendance.close_due", Interval: attendance.CloseEvery, Run: att.CloseDue},
+		// Planned sessions of classes with the auto-open switch open at their start (UX5-T01s).
+		{Name: "attendance.open_due", Interval: attendance.AutoOpenEvery, Run: att.AutoOpenDue},
 		// The weekly timetable's planned sessions of the next 14 days (M7-T06a).
 		{Name: "attendance.timetable_generate", Interval: attendance.TimetableEvery, Run: att.GenerateTimetable},
 		// Archived classes: the owner prompted 30 days ahead, then purged (M3-T19c).

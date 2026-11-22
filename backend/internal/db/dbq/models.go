@@ -370,6 +370,9 @@ type AttendanceSession struct {
 	UpdatedAt        time.Time
 	SlotID           *uuid.UUID
 	OccursOn         *time.Time
+	AutoOpenedAt     *time.Time
+	ToVerifyAt       *time.Time
+	VerifiedAt       *time.Time
 }
 
 type AuditLog struct {
@@ -504,6 +507,7 @@ type Class struct {
 	AiNoticeEnabled         bool
 	JoinCodeCreatedAt       time.Time
 	JoinCodeUses            int32
+	AttendanceAutoOpen      bool
 }
 
 type ClassEngagement struct {

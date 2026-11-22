@@ -84,6 +84,88 @@ func (q *Queries) AttendanceSessionHasLabs(ctx context.Context, arg AttendanceSe
 	return column_1, err
 }
 
+const autoOpenAttendanceSession = `-- name: AutoOpenAttendanceSession :one
+UPDATE attendance_sessions SET status = 'open',
+  opened_at = CASE WHEN $1::timestamptz - planned_for <= interval '1 minute' THEN planned_for ELSE $1::timestamptz END,
+  auto_opened_at = $1::timestamptz, updated_at = now()
+WHERE id = $2 AND org_id = $3 AND status = 'planned'
+  AND planned_for <= $1::timestamptz AND ends_at > $1::timestamptz
+RETURNING id, org_id, class_id, group_id, status, planned_for, opened_at, ends_at, late_after_minutes, secret, created_by, closed_by, closed_at, created_at, updated_at, slot_id, occurs_on, auto_opened_at, to_verify_at, verified_at
+`
+
+type AutoOpenAttendanceSessionParams struct {
+	Now   time.Time
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// The sweeper's auto-open (UX5-T01s): a planned session of a switched-on class
+// opens, keeping its planned end. It counts as opened at its planned start when
+// the open is prompt (within a minute of it), else now: a switch turned on
+// mid-slot must not make everyone late. auto_opened_at records it (information
+// only; it does not flag the session). status = 'planned' makes a manual open or
+// a delete that won the race a no-row result. The window is re-checked here:
+// planned_for <= now < ends_at.
+func (q *Queries) AutoOpenAttendanceSession(ctx context.Context, arg AutoOpenAttendanceSessionParams) (AttendanceSession, error) {
+	row := q.db.QueryRow(ctx, autoOpenAttendanceSession, arg.Now, arg.ID, arg.OrgID)
+	var i AttendanceSession
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.ClassID,
+		&i.GroupID,
+		&i.Status,
+		&i.PlannedFor,
+		&i.OpenedAt,
+		&i.EndsAt,
+		&i.LateAfterMinutes,
+		&i.Secret,
+		&i.CreatedBy,
+		&i.ClosedBy,
+		&i.ClosedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SlotID,
+		&i.OccursOn,
+		&i.AutoOpenedAt,
+		&i.ToVerifyAt,
+		&i.VerifiedAt,
+	)
+	return i, err
+}
+
+const autoOpenClassState = `-- name: AutoOpenClassState :one
+SELECT c.attendance_auto_open AS auto_open,
+       (c.archived_at IS NOT NULL OR o.archived_at IS NOT NULL OR a.status <> 'active' OR om.status IS DISTINCT FROM 'active')::boolean AS read_only
+FROM attendance_sessions s
+JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
+JOIN orgs o ON o.id = s.org_id
+JOIN accounts a ON a.id = c.owner_id AND a.org_id IS NULL
+LEFT JOIN org_memberships om ON om.org_id = s.org_id AND om.professor_id = c.owner_id
+WHERE s.id = $1 AND s.org_id = $2
+FOR SHARE OF c
+`
+
+type AutoOpenClassStateParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+type AutoOpenClassStateRow struct {
+	AutoOpen bool
+	ReadOnly bool
+}
+
+// Re-checks, in the auto-open's transaction, that the session's class still
+// has the switch on and is writable; FOR SHARE orders it with the owner's
+// switch change, an archive and a manual open (FOR NO KEY UPDATE).
+func (q *Queries) AutoOpenClassState(ctx context.Context, arg AutoOpenClassStateParams) (AutoOpenClassStateRow, error) {
+	row := q.db.QueryRow(ctx, autoOpenClassState, arg.ID, arg.OrgID)
+	var i AutoOpenClassStateRow
+	err := row.Scan(&i.AutoOpen, &i.ReadOnly)
+	return i, err
+}
+
 const checkIn = `-- name: CheckIn :one
 INSERT INTO attendance_records (session_id, member_id, class_id, org_id, status, checked_in_at, source, check_in_ip, check_in_user_agent, check_in_device)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
@@ -222,7 +304,7 @@ func (q *Queries) ClassMemberGroups(ctx context.Context, arg ClassMemberGroupsPa
 const closeAttendanceSession = `-- name: CloseAttendanceSession :one
 UPDATE attendance_sessions SET status = 'closed', closed_at = $1::timestamptz, closed_by = $2, updated_at = now()
 WHERE id = $3 AND org_id = $4 AND status = 'open' AND (NOT $5::boolean OR ends_at <= $1::timestamptz)
-RETURNING id, org_id, class_id, group_id, status, planned_for, opened_at, ends_at, late_after_minutes, secret, created_by, closed_by, closed_at, created_at, updated_at, slot_id, occurs_on
+RETURNING id, org_id, class_id, group_id, status, planned_for, opened_at, ends_at, late_after_minutes, secret, created_by, closed_by, closed_at, created_at, updated_at, slot_id, occurs_on, auto_opened_at, to_verify_at, verified_at
 `
 
 type CloseAttendanceSessionParams struct {
@@ -263,6 +345,9 @@ func (q *Queries) CloseAttendanceSession(ctx context.Context, arg CloseAttendanc
 		&i.UpdatedAt,
 		&i.SlotID,
 		&i.OccursOn,
+		&i.AutoOpenedAt,
+		&i.ToVerifyAt,
+		&i.VerifiedAt,
 	)
 	return i, err
 }
@@ -351,12 +436,33 @@ func (q *Queries) CountAttendanceRecords(ctx context.Context, arg CountAttendanc
 	return items, nil
 }
 
+const countPastToVerifySessions = `-- name: CountPastToVerifySessions :one
+SELECT count(*) FROM attendance_sessions s
+WHERE s.org_id = $1 AND s.class_id = $2 AND s.status = 'closed'
+  AND s.to_verify_at IS NOT NULL AND s.verified_at IS NULL
+  AND ($3::uuid IS NULL OR s.group_id = $3::uuid OR s.group_id IS NULL)
+`
+
+type CountPastToVerifySessionsParams struct {
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+	GroupID *uuid.UUID
+}
+
+// How many past sessions are to verify (UX5-T01s), with the same group filter.
+func (q *Queries) CountPastToVerifySessions(ctx context.Context, arg CountPastToVerifySessionsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countPastToVerifySessions, arg.OrgID, arg.ClassID, arg.GroupID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const createAttendanceSession = `-- name: CreateAttendanceSession :one
 
 INSERT INTO attendance_sessions (id, org_id, class_id, group_id, status, planned_for, opened_at, ends_at, late_after_minutes, secret, created_by)
 VALUES ($1, $2, $3, $4, $5, $6, $7,
         $8, $9, $10, $11)
-RETURNING id, org_id, class_id, group_id, status, planned_for, opened_at, ends_at, late_after_minutes, secret, created_by, closed_by, closed_at, created_at, updated_at, slot_id, occurs_on
+RETURNING id, org_id, class_id, group_id, status, planned_for, opened_at, ends_at, late_after_minutes, secret, created_by, closed_by, closed_at, created_at, updated_at, slot_id, occurs_on, auto_opened_at, to_verify_at, verified_at
 `
 
 type CreateAttendanceSessionParams struct {
@@ -407,6 +513,9 @@ func (q *Queries) CreateAttendanceSession(ctx context.Context, arg CreateAttenda
 		&i.UpdatedAt,
 		&i.SlotID,
 		&i.OccursOn,
+		&i.AutoOpenedAt,
+		&i.ToVerifyAt,
+		&i.VerifiedAt,
 	)
 	return i, err
 }
@@ -466,6 +575,71 @@ func (q *Queries) DueAttendanceSessions(ctx context.Context, arg DueAttendanceSe
 	return items, nil
 }
 
+const dueAutoOpenSessions = `-- name: DueAutoOpenSessions :many
+SELECT d.id::uuid AS id, d.org_id::uuid AS org_id
+FROM app_auto_open_attendance_sessions($1::timestamptz, $2::integer) AS d (id, org_id)
+`
+
+type DueAutoOpenSessionsParams struct {
+	Now time.Time
+	Lim int32
+}
+
+type DueAutoOpenSessionsRow struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// The sweeper's batch (UX5-T01s): planned sessions of auto-open classes whose
+// start has come, across orgs (SECURITY DEFINER, migration 00129).
+func (q *Queries) DueAutoOpenSessions(ctx context.Context, arg DueAutoOpenSessionsParams) ([]DueAutoOpenSessionsRow, error) {
+	rows, err := q.db.Query(ctx, dueAutoOpenSessions, arg.Now, arg.Lim)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []DueAutoOpenSessionsRow
+	for rows.Next() {
+		var i DueAutoOpenSessionsRow
+		if err := rows.Scan(&i.ID, &i.OrgID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const flagSessionToVerify = `-- name: FlagSessionToVerify :execrows
+UPDATE attendance_sessions s SET to_verify_at = $1::timestamptz, verified_at = NULL, updated_at = now()
+WHERE s.id = $2 AND s.org_id = $3 AND s.status = 'closed' AND s.closed_by IS NULL
+  AND NOT EXISTS (SELECT 1 FROM attendance_records r WHERE r.session_id = s.id AND r.org_id = s.org_id AND r.status IN ('present', 'late'))
+  AND EXISTS (SELECT 1 FROM classes c
+              JOIN orgs o ON o.id = c.org_id
+              JOIN accounts a ON a.id = c.owner_id AND a.org_id IS NULL
+              JOIN org_memberships om ON om.org_id = c.org_id AND om.professor_id = c.owner_id AND om.status = 'active'
+              WHERE c.id = s.class_id AND c.org_id = s.org_id AND c.archived_at IS NULL AND o.archived_at IS NULL AND a.status = 'active')
+`
+
+type FlagSessionToVerifyParams struct {
+	Now   time.Time
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// The sweeper's close flags the session "to verify" when nobody checked in
+// (no present or late record; absent and excused ones do not count) and the
+// class was writable. Called in the close's transaction, the class locked.
+func (q *Queries) FlagSessionToVerify(ctx context.Context, arg FlagSessionToVerifyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, flagSessionToVerify, arg.Now, arg.ID, arg.OrgID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getAttendanceRecord = `-- name: GetAttendanceRecord :one
 SELECT session_id, member_id, class_id, org_id, status, checked_in_at, source, corrected_by, correction_reason, created_at, updated_at, check_in_ip, check_in_user_agent, check_in_device FROM attendance_records WHERE session_id = $1 AND member_id = $2 AND org_id = $3
 `
@@ -500,7 +674,7 @@ func (q *Queries) GetAttendanceRecord(ctx context.Context, arg GetAttendanceReco
 }
 
 const getAttendanceSession = `-- name: GetAttendanceSession :one
-SELECT s.id, s.org_id, s.class_id, s.group_id, s.status, s.planned_for, s.opened_at, s.ends_at, s.late_after_minutes, s.secret, s.created_by, s.closed_by, s.closed_at, s.created_at, s.updated_at, s.slot_id, s.occurs_on, c.qr_step_seconds FROM attendance_sessions s
+SELECT s.id, s.org_id, s.class_id, s.group_id, s.status, s.planned_for, s.opened_at, s.ends_at, s.late_after_minutes, s.secret, s.created_by, s.closed_by, s.closed_at, s.created_at, s.updated_at, s.slot_id, s.occurs_on, s.auto_opened_at, s.to_verify_at, s.verified_at, c.qr_step_seconds FROM attendance_sessions s
 JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
 WHERE s.id = $1 AND s.org_id = $2 AND s.class_id = $3
 `
@@ -529,6 +703,9 @@ type GetAttendanceSessionRow struct {
 	UpdatedAt        time.Time
 	SlotID           *uuid.UUID
 	OccursOn         *time.Time
+	AutoOpenedAt     *time.Time
+	ToVerifyAt       *time.Time
+	VerifiedAt       *time.Time
 	QrStepSeconds    int32
 }
 
@@ -554,13 +731,16 @@ func (q *Queries) GetAttendanceSession(ctx context.Context, arg GetAttendanceSes
 		&i.UpdatedAt,
 		&i.SlotID,
 		&i.OccursOn,
+		&i.AutoOpenedAt,
+		&i.ToVerifyAt,
+		&i.VerifiedAt,
 		&i.QrStepSeconds,
 	)
 	return i, err
 }
 
 const getAttendanceSessionForUpdate = `-- name: GetAttendanceSessionForUpdate :one
-SELECT id, org_id, class_id, group_id, status, planned_for, opened_at, ends_at, late_after_minutes, secret, created_by, closed_by, closed_at, created_at, updated_at, slot_id, occurs_on FROM attendance_sessions WHERE id = $1 AND org_id = $2 AND class_id = $3 FOR NO KEY UPDATE
+SELECT id, org_id, class_id, group_id, status, planned_for, opened_at, ends_at, late_after_minutes, secret, created_by, closed_by, closed_at, created_at, updated_at, slot_id, occurs_on, auto_opened_at, to_verify_at, verified_at FROM attendance_sessions WHERE id = $1 AND org_id = $2 AND class_id = $3 FOR NO KEY UPDATE
 `
 
 type GetAttendanceSessionForUpdateParams struct {
@@ -590,6 +770,9 @@ func (q *Queries) GetAttendanceSessionForUpdate(ctx context.Context, arg GetAtte
 		&i.UpdatedAt,
 		&i.SlotID,
 		&i.OccursOn,
+		&i.AutoOpenedAt,
+		&i.ToVerifyAt,
+		&i.VerifiedAt,
 	)
 	return i, err
 }
@@ -674,7 +857,8 @@ func (q *Queries) GetCheckInContext(ctx context.Context, arg GetCheckInContextPa
 const getProjectorSession = `-- name: GetProjectorSession :one
 SELECT s.id, s.class_id, s.status, s.opened_at, s.ends_at, s.late_after_minutes, s.secret,
        c.title AS class_title, c.qr_step_seconds, c.projector_show_names, coalesce(g.name, '')::text AS group_name,
-       c.archived_at AS class_archived_at
+       c.archived_at AS class_archived_at,
+       (s.auto_opened_at IS NOT NULL)::boolean AS auto_opened, (s.to_verify_at IS NOT NULL AND s.verified_at IS NULL)::boolean AS to_verify
 FROM attendance_sessions s
 JOIN classes c ON c.id = s.class_id AND c.org_id = s.org_id
 LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
@@ -700,6 +884,8 @@ type GetProjectorSessionRow struct {
 	ProjectorShowNames bool
 	GroupName          string
 	ClassArchivedAt    *time.Time
+	AutoOpened         bool
+	ToVerify           bool
 }
 
 // The projector (M1-T12): the owner's session with its class and group.
@@ -719,6 +905,8 @@ func (q *Queries) GetProjectorSession(ctx context.Context, arg GetProjectorSessi
 		&i.ProjectorShowNames,
 		&i.GroupName,
 		&i.ClassArchivedAt,
+		&i.AutoOpened,
+		&i.ToVerify,
 	)
 	return i, err
 }
@@ -802,7 +990,8 @@ func (q *Queries) GridRecords(ctx context.Context, arg GridRecordsParams) ([]Gri
 }
 
 const gridSessions = `-- name: GridSessions :many
-SELECT s.id, s.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, s.status, s.opened_at
+SELECT s.id, s.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, s.status, s.opened_at,
+       (s.auto_opened_at IS NOT NULL)::boolean AS auto_opened, (s.to_verify_at IS NOT NULL AND s.verified_at IS NULL)::boolean AS to_verify
 FROM attendance_sessions s
 LEFT JOIN class_groups g ON g.id = s.group_id AND g.org_id = s.org_id
 WHERE s.org_id = $1 AND s.class_id = $2 AND s.status <> 'planned'
@@ -819,12 +1008,14 @@ type GridSessionsParams struct {
 }
 
 type GridSessionsRow struct {
-	ID        uuid.UUID
-	GroupID   *uuid.UUID
-	GroupName string
-	GroupKind string
-	Status    string
-	OpenedAt  *time.Time
+	ID         uuid.UUID
+	GroupID    *uuid.UUID
+	GroupName  string
+	GroupKind  string
+	Status     string
+	OpenedAt   *time.Time
+	AutoOpened bool
+	ToVerify   bool
 }
 
 // The grid's columns (M1-T18): the latest opened sessions (open or closed).
@@ -849,6 +1040,8 @@ func (q *Queries) GridSessions(ctx context.Context, arg GridSessionsParams) ([]G
 			&i.GroupKind,
 			&i.Status,
 			&i.OpenedAt,
+			&i.AutoOpened,
+			&i.ToVerify,
 		); err != nil {
 			return nil, err
 		}
@@ -968,6 +1161,7 @@ func (q *Queries) GroupAttendanceTotals(ctx context.Context, arg GroupAttendance
 const listCurrentAttendanceSessions = `-- name: ListCurrentAttendanceSessions :many
 SELECT s.id, s.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, s.status, s.planned_for, s.opened_at, s.ends_at,
        s.late_after_minutes, s.closed_at, s.created_at, s.slot_id, coalesce(t.room, '')::text AS room,
+       (s.auto_opened_at IS NOT NULL)::boolean AS auto_opened, (s.to_verify_at IS NOT NULL AND s.verified_at IS NULL)::boolean AS to_verify,
        count(r.member_id) FILTER (WHERE r.status = 'present') AS present,
        count(r.member_id) FILTER (WHERE r.status = 'late') AS late,
        count(r.member_id) FILTER (WHERE r.status = 'absent') AS absent,
@@ -1003,6 +1197,8 @@ type ListCurrentAttendanceSessionsRow struct {
 	CreatedAt        time.Time
 	SlotID           *uuid.UUID
 	Room             string
+	AutoOpened       bool
+	ToVerify         bool
 	Present          int64
 	Late             int64
 	Absent           int64
@@ -1037,6 +1233,8 @@ func (q *Queries) ListCurrentAttendanceSessions(ctx context.Context, arg ListCur
 			&i.CreatedAt,
 			&i.SlotID,
 			&i.Room,
+			&i.AutoOpened,
+			&i.ToVerify,
 			&i.Present,
 			&i.Late,
 			&i.Absent,
@@ -1054,9 +1252,11 @@ func (q *Queries) ListCurrentAttendanceSessions(ctx context.Context, arg ListCur
 
 const listPastAttendanceSessions = `-- name: ListPastAttendanceSessions :many
 SELECT p.id, p.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, p.status, p.planned_for, p.opened_at, p.ends_at,
-       p.late_after_minutes, p.closed_at, p.created_at, p.slot_id, c.present, c.late, c.absent, c.excused
+       p.late_after_minutes, p.closed_at, p.created_at, p.slot_id,
+       (p.auto_opened_at IS NOT NULL)::boolean AS auto_opened, (p.to_verify_at IS NOT NULL AND p.verified_at IS NULL)::boolean AS to_verify,
+       c.present, c.late, c.absent, c.excused
 FROM (
-  SELECT s.id, s.org_id, s.class_id, s.group_id, s.status, s.planned_for, s.opened_at, s.ends_at, s.late_after_minutes, s.secret, s.created_by, s.closed_by, s.closed_at, s.created_at, s.updated_at, s.slot_id, s.occurs_on FROM attendance_sessions s
+  SELECT s.id, s.org_id, s.class_id, s.group_id, s.status, s.planned_for, s.opened_at, s.ends_at, s.late_after_minutes, s.secret, s.created_by, s.closed_by, s.closed_at, s.created_at, s.updated_at, s.slot_id, s.occurs_on, s.auto_opened_at, s.to_verify_at, s.verified_at FROM attendance_sessions s
   WHERE s.org_id = $1 AND s.class_id = $2 AND s.status = 'closed'
     AND ($3::uuid IS NULL OR s.group_id = $3::uuid OR s.group_id IS NULL)
     AND ($4::timestamptz IS NULL OR (s.opened_at, s.id) < ($4::timestamptz, $5::uuid))
@@ -1096,6 +1296,8 @@ type ListPastAttendanceSessionsRow struct {
 	ClosedAt         *time.Time
 	CreatedAt        time.Time
 	SlotID           *uuid.UUID
+	AutoOpened       bool
+	ToVerify         bool
 	Present          int64
 	Late             int64
 	Absent           int64
@@ -1135,6 +1337,112 @@ func (q *Queries) ListPastAttendanceSessions(ctx context.Context, arg ListPastAt
 			&i.ClosedAt,
 			&i.CreatedAt,
 			&i.SlotID,
+			&i.AutoOpened,
+			&i.ToVerify,
+			&i.Present,
+			&i.Late,
+			&i.Absent,
+			&i.Excused,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listPastToVerifySessions = `-- name: ListPastToVerifySessions :many
+SELECT p.id, p.group_id, coalesce(g.name, '')::text AS group_name, coalesce(g.kind, '')::text AS group_kind, p.status, p.planned_for, p.opened_at, p.ends_at,
+       p.late_after_minutes, p.closed_at, p.created_at, p.slot_id,
+       (p.auto_opened_at IS NOT NULL)::boolean AS auto_opened, (p.to_verify_at IS NOT NULL AND p.verified_at IS NULL)::boolean AS to_verify,
+       c.present, c.late, c.absent, c.excused
+FROM (
+  SELECT s.id, s.org_id, s.class_id, s.group_id, s.status, s.planned_for, s.opened_at, s.ends_at, s.late_after_minutes, s.secret, s.created_by, s.closed_by, s.closed_at, s.created_at, s.updated_at, s.slot_id, s.occurs_on, s.auto_opened_at, s.to_verify_at, s.verified_at FROM attendance_sessions s
+  WHERE s.org_id = $1 AND s.class_id = $2 AND s.status = 'closed'
+    AND s.to_verify_at IS NOT NULL AND s.verified_at IS NULL
+    AND ($3::uuid IS NULL OR s.group_id = $3::uuid OR s.group_id IS NULL)
+    AND ($4::timestamptz IS NULL OR (s.opened_at, s.id) < ($4::timestamptz, $5::uuid))
+  ORDER BY s.opened_at DESC, s.id DESC
+  LIMIT $6
+) p
+LEFT JOIN class_groups g ON g.id = p.group_id AND g.org_id = p.org_id
+CROSS JOIN LATERAL (
+  SELECT count(*) FILTER (WHERE r.status = 'present') AS present,
+         count(*) FILTER (WHERE r.status = 'late') AS late,
+         count(*) FILTER (WHERE r.status = 'absent') AS absent,
+         count(*) FILTER (WHERE r.status = 'excused') AS excused
+  FROM attendance_records r WHERE r.session_id = p.id AND r.org_id = p.org_id
+) c
+ORDER BY p.opened_at DESC, p.id DESC
+`
+
+type ListPastToVerifySessionsParams struct {
+	OrgID    uuid.UUID
+	ClassID  uuid.UUID
+	GroupID  *uuid.UUID
+	BeforeAt *time.Time
+	BeforeID *uuid.UUID
+	Lim      int32
+}
+
+type ListPastToVerifySessionsRow struct {
+	ID               uuid.UUID
+	GroupID          *uuid.UUID
+	GroupName        string
+	GroupKind        string
+	Status           string
+	PlannedFor       *time.Time
+	OpenedAt         *time.Time
+	EndsAt           time.Time
+	LateAfterMinutes int32
+	ClosedAt         *time.Time
+	CreatedAt        time.Time
+	SlotID           *uuid.UUID
+	AutoOpened       bool
+	ToVerify         bool
+	Present          int64
+	Late             int64
+	Absent           int64
+	Excused          int64
+}
+
+// The same, only the closed sessions the system acted on that the professor
+// has not confirmed (the "à vérifier" filter; the literal predicate is the
+// partial index's, UX5-T01s).
+func (q *Queries) ListPastToVerifySessions(ctx context.Context, arg ListPastToVerifySessionsParams) ([]ListPastToVerifySessionsRow, error) {
+	rows, err := q.db.Query(ctx, listPastToVerifySessions,
+		arg.OrgID,
+		arg.ClassID,
+		arg.GroupID,
+		arg.BeforeAt,
+		arg.BeforeID,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPastToVerifySessionsRow
+	for rows.Next() {
+		var i ListPastToVerifySessionsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.GroupID,
+			&i.GroupName,
+			&i.GroupKind,
+			&i.Status,
+			&i.PlannedFor,
+			&i.OpenedAt,
+			&i.EndsAt,
+			&i.LateAfterMinutes,
+			&i.ClosedAt,
+			&i.CreatedAt,
+			&i.SlotID,
+			&i.AutoOpened,
+			&i.ToVerify,
 			&i.Present,
 			&i.Late,
 			&i.Absent,
@@ -1227,7 +1535,7 @@ const openAttendanceSession = `-- name: OpenAttendanceSession :one
 UPDATE attendance_sessions SET status = 'open', opened_at = $1::timestamptz,
   ends_at = $1::timestamptz + (ends_at - planned_for), updated_at = now()
 WHERE id = $2 AND org_id = $3 AND class_id = $4 AND status = 'planned'
-RETURNING id, org_id, class_id, group_id, status, planned_for, opened_at, ends_at, late_after_minutes, secret, created_by, closed_by, closed_at, created_at, updated_at, slot_id, occurs_on
+RETURNING id, org_id, class_id, group_id, status, planned_for, opened_at, ends_at, late_after_minutes, secret, created_by, closed_by, closed_at, created_at, updated_at, slot_id, occurs_on, auto_opened_at, to_verify_at, verified_at
 `
 
 type OpenAttendanceSessionParams struct {
@@ -1264,6 +1572,9 @@ func (q *Queries) OpenAttendanceSession(ctx context.Context, arg OpenAttendanceS
 		&i.UpdatedAt,
 		&i.SlotID,
 		&i.OccursOn,
+		&i.AutoOpenedAt,
+		&i.ToVerifyAt,
+		&i.VerifiedAt,
 	)
 	return i, err
 }
@@ -1544,7 +1855,7 @@ const updateAttendanceSession = `-- name: UpdateAttendanceSession :one
 UPDATE attendance_sessions SET group_id = $1, planned_for = $2, ends_at = $3,
   late_after_minutes = $4, updated_at = now()
 WHERE id = $5 AND org_id = $6 AND class_id = $7
-RETURNING id, org_id, class_id, group_id, status, planned_for, opened_at, ends_at, late_after_minutes, secret, created_by, closed_by, closed_at, created_at, updated_at, slot_id, occurs_on
+RETURNING id, org_id, class_id, group_id, status, planned_for, opened_at, ends_at, late_after_minutes, secret, created_by, closed_by, closed_at, created_at, updated_at, slot_id, occurs_on, auto_opened_at, to_verify_at, verified_at
 `
 
 type UpdateAttendanceSessionParams struct {
@@ -1586,6 +1897,58 @@ func (q *Queries) UpdateAttendanceSession(ctx context.Context, arg UpdateAttenda
 		&i.UpdatedAt,
 		&i.SlotID,
 		&i.OccursOn,
+		&i.AutoOpenedAt,
+		&i.ToVerifyAt,
+		&i.VerifiedAt,
+	)
+	return i, err
+}
+
+const verifyAttendanceSession = `-- name: VerifyAttendanceSession :one
+UPDATE attendance_sessions SET verified_at = $1::timestamptz, updated_at = now()
+WHERE id = $2 AND org_id = $3 AND class_id = $4
+  AND to_verify_at IS NOT NULL AND verified_at IS NULL
+RETURNING id, org_id, class_id, group_id, status, planned_for, opened_at, ends_at, late_after_minutes, secret, created_by, closed_by, closed_at, created_at, updated_at, slot_id, occurs_on, auto_opened_at, to_verify_at, verified_at
+`
+
+type VerifyAttendanceSessionParams struct {
+	Now     time.Time
+	ID      uuid.UUID
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+}
+
+// The professor confirms a flagged session (verify, a mark, a correction, a
+// close by hand). Only a flagged, unconfirmed one changes: no row otherwise.
+func (q *Queries) VerifyAttendanceSession(ctx context.Context, arg VerifyAttendanceSessionParams) (AttendanceSession, error) {
+	row := q.db.QueryRow(ctx, verifyAttendanceSession,
+		arg.Now,
+		arg.ID,
+		arg.OrgID,
+		arg.ClassID,
+	)
+	var i AttendanceSession
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.ClassID,
+		&i.GroupID,
+		&i.Status,
+		&i.PlannedFor,
+		&i.OpenedAt,
+		&i.EndsAt,
+		&i.LateAfterMinutes,
+		&i.Secret,
+		&i.CreatedBy,
+		&i.ClosedBy,
+		&i.ClosedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.SlotID,
+		&i.OccursOn,
+		&i.AutoOpenedAt,
+		&i.ToVerifyAt,
+		&i.VerifiedAt,
 	)
 	return i, err
 }

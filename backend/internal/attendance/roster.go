@@ -47,17 +47,20 @@ type RosterRow struct {
 
 // Roster is the live roster's state.
 type Roster struct {
-	SessionID        uuid.UUID   `json:"session_id"`
-	ClassID          uuid.UUID   `json:"class_id"`
-	ClassTitle       string      `json:"class_title"`
-	GroupName        string      `json:"group_name"`
-	Status           string      `json:"status"`
-	OpenedAt         *time.Time  `json:"opened_at"`
-	EndsAt           time.Time   `json:"ends_at"`
-	LateAfterMinutes int32       `json:"late_after_minutes"`
-	ReadOnly         string      `json:"read_only,omitempty"`
-	Members          []RosterRow `json:"members"`
-	Now              time.Time   `json:"now"`
+	SessionID        uuid.UUID  `json:"session_id"`
+	ClassID          uuid.UUID  `json:"class_id"`
+	ClassTitle       string     `json:"class_title"`
+	GroupName        string     `json:"group_name"`
+	Status           string     `json:"status"`
+	OpenedAt         *time.Time `json:"opened_at"`
+	EndsAt           time.Time  `json:"ends_at"`
+	LateAfterMinutes int32      `json:"late_after_minutes"`
+	ReadOnly         string     `json:"read_only,omitempty"`
+	// AutoOpened and ToVerify as on Session (UX5-T01s).
+	AutoOpened bool        `json:"auto_opened"`
+	ToVerify   bool        `json:"to_verify"`
+	Members    []RosterRow `json:"members"`
+	Now        time.Time   `json:"now"`
 }
 
 func (s *Service) rosterSocket(h *realtime.Hub) {
@@ -104,7 +107,8 @@ func (s *Service) roster(ctx context.Context, a auth.Actor, data json.RawMessage
 		}
 		now := s.now()
 		out = Roster{SessionID: x.ID, ClassID: x.ClassID, ClassTitle: x.ClassTitle, GroupName: x.GroupName, Status: x.Status,
-			OpenedAt: x.OpenedAt, EndsAt: x.EndsAt, LateAfterMinutes: x.LateAfterMinutes, Members: []RosterRow{}, Now: now}
+			OpenedAt: x.OpenedAt, EndsAt: x.EndsAt, LateAfterMinutes: x.LateAfterMinutes, AutoOpened: x.AutoOpened, ToVerify: x.ToVerify,
+			Members: []RosterRow{}, Now: now}
 		if x.Status == "open" && !x.EndsAt.After(now) {
 			out.Status = "closed" // due; the sweeper closes it within seconds
 		}
@@ -154,7 +158,7 @@ func (s *Service) mark(w http.ResponseWriter, r *http.Request) error {
 		push    *Tick
 	)
 	err := db.InTx(r.Context(), s.pool, a.Scope(), func(tx pgx.Tx) (err error) {
-		out, session, push, err = s.markTx(r, a, dbq.New(tx), in.MemberID)
+		out, session, push, err = s.markTx(r, a, tx, in.MemberID)
 		return err
 	})
 	if err != nil {
@@ -166,8 +170,9 @@ func (s *Service) mark(w http.ResponseWriter, r *http.Request) error {
 	return httpx.JSON(w, http.StatusOK, map[string]RosterRow{"record": out})
 }
 
-func (s *Service) markTx(r *http.Request, a auth.Actor, q *dbq.Queries, member uuid.UUID) (RosterRow, uuid.UUID, *Tick, error) {
+func (s *Service) markTx(r *http.Request, a auth.Actor, tx pgx.Tx, member uuid.UUID) (RosterRow, uuid.UUID, *Tick, error) {
 	ctx := r.Context()
+	q := dbq.New(tx)
 	c, x, err := locked(ctx, q, a, r)
 	if err != nil {
 		return RosterRow{}, uuid.Nil, nil, err
@@ -198,6 +203,17 @@ func (s *Service) markTx(r *http.Request, a auth.Actor, q *dbq.Queries, member u
 		// The projector counts it but does not announce the name: the room
 		// did not see this student scan.
 		push = &Tick{Status: rec.Status, At: now, member: m.ID, source: rec.Source}
+	}
+	// The professor acted on the session: a flagged one is confirmed (UX5-T01s).
+	if changed, y, err := confirm(ctx, q, x, now); err != nil {
+		return RosterRow{}, uuid.Nil, nil, err
+	} else if changed {
+		if err := audit.Org(ctx, q, a, c.OrgID, "attendance.session_verified", "class", c.ID, map[string]any{"session": x.ID, "by": "mark"}); err != nil {
+			return RosterRow{}, uuid.Nil, nil, err
+		}
+		if err := emit(ctx, tx, y); err != nil {
+			return RosterRow{}, uuid.Nil, nil, err
+		}
 	}
 	return RosterRow{MemberID: m.ID, Name: m.DisplayName, Status: &rec.Status, CheckedInAt: rec.CheckedInAt, Source: &rec.Source}, x.ID, push, nil
 }

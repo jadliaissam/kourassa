@@ -108,6 +108,18 @@ func (s *Service) correct(w http.ResponseWriter, r *http.Request) error {
 			map[string]any{"session": x.ID, "member": m.ID, "from": from, "to": rec.Status}); err != nil {
 			return err
 		}
+		// The professor acted on the session: a flagged one is confirmed
+		// (UX5-T01s); its event comes before the bells.
+		if changed, y, err := confirm(ctx, q, x, s.now()); err != nil {
+			return err
+		} else if changed {
+			if err := audit.Org(ctx, q, a, c.OrgID, "attendance.session_verified", "class", c.ID, map[string]any{"session": x.ID, "by": "correction"}); err != nil {
+				return err
+			}
+			if err := emit(ctx, tx, y); err != nil {
+				return err
+			}
+		}
 		// A closed session's record counts toward the absence alerts
 		// (M7-T07a): the student's are re-evaluated (an open session's
 		// records count once it closes).
