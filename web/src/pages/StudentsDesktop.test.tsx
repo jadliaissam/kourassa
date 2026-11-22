@@ -10,6 +10,7 @@ import type { SchoolClass } from '../workspace/classes-api'
 import { DRAG_TYPE } from '../workspace/students-api'
 
 stubDesktopViewport()
+beforeEach(() => localStorage.clear())
 
 const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
 const CLASS: SchoolClass = {
@@ -156,7 +157,9 @@ test('the screen: heading, summary, groups sidebar, view counts, rows with the s
   expect(screen.getByTestId('students-attendance-m1-value')).toHaveClass('text-danger-fg')
   expect(screen.getByTestId('students-attendance-m1-bar')).toHaveAttribute('aria-valuenow', '44')
   expect(screen.getByTestId('students-attendance-m3')).toHaveTextContent('–')
-  expect(screen.getByTestId('students-average-m2')).toHaveTextContent('14,1 /20')
+  expect(screen.queryByTestId('students-average-m2')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('students-email-m1')).not.toBeInTheDocument()
+  expect(screen.queryByText('m1@uh2.ma')).not.toBeInTheDocument()
   expect(screen.getByTestId('students-participation-m2')).toHaveTextContent('+2 pts')
   expect(screen.getByTestId('students-participation-m3')).toHaveTextContent('-1 pts')
   expect(screen.getByTestId('students-pagination-range')).toHaveTextContent('1–3 sur 3')
@@ -181,7 +184,7 @@ test('the chips and the sidebar filter on the server, with the parameters of the
   fireEvent.click(screen.getByTestId('students-chip-attendance'))
   fireEvent.click(screen.getByTestId('students-chip-unmatched'))
   await waitFor(() => expect(last()).toMatchObject({ unmatched: '1' }))
-  expect(screen.getByTestId('students-unmatched-m1')).toHaveTextContent('Non rapproché')
+  expect(screen.getByTestId('students-status-unmatched-m1-trigger')).toHaveAccessibleName('Non rapproché')
   fireEvent.click(screen.getByTestId('students-chip-unmatched'))
   fireEvent.click(screen.getByTestId('students-filter-no-tp'))
   await waitFor(() => expect(last()).toMatchObject({ no_group: 'tp' }))
@@ -210,6 +213,48 @@ test('the search is sent once typing pauses; an empty result offers the reset', 
   fireEvent.click(await screen.findByTestId('students-empty-reset'))
   expect(await screen.findByTestId('students-name-m1')).toBeInTheDocument()
   expect(screen.getByTestId('students-search')).toHaveValue('')
+})
+
+test('the average column is off until the toggle turns it on, and the choice is remembered', async () => {
+  const { reads } = backend()
+  const first = await open()
+  const toggle = screen.getByTestId('students-toggle-average')
+  expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  expect(toggle).toHaveTextContent('Afficher la moyenne')
+  expect(screen.queryByTestId('students-table-head-average-sort')).not.toBeInTheDocument()
+  fireEvent.click(toggle)
+  expect(screen.getByTestId('students-average-m2')).toHaveTextContent('14,1 /20')
+  expect(screen.getByTestId('students-toggle-average')).toHaveAttribute('aria-pressed', 'true')
+  // The filter chip works on its own.
+  fireEvent.click(screen.getByTestId('students-chip-average'))
+  await waitFor(() => expect(reads.at(-1)!.get('low_average')).toBe('1'))
+  fireEvent.click(screen.getByTestId('students-chip-average'))
+  first.unmount()
+  await open()
+  expect(screen.getByTestId('students-toggle-average')).toHaveAttribute('aria-pressed', 'true')
+  expect(await screen.findByTestId('students-average-m2')).toBeInTheDocument()
+  // Sorted by the average, turning it off falls back to the default sort.
+  fireEvent.click(screen.getByTestId('students-table-head-average-sort'))
+  await waitFor(() => expect(reads.at(-1)!.get('sort')).toBe('average'))
+  fireEvent.click(screen.getByTestId('students-toggle-average'))
+  expect(screen.queryByTestId('students-average-m2')).not.toBeInTheDocument()
+  await waitFor(() => expect(reads.at(-1)!.get('sort')).toBe('name'))
+  expect(localStorage.getItem('kourassa.students.average')).toBe('0')
+})
+
+test('the status shows as icons whose tooltip and accessible name carry the text', async () => {
+  backend({ roster: true })
+  await open()
+  fireEvent.click(screen.getByTestId('students-table-actions-m3'))
+  fireEvent.click(await screen.findByTestId('students-mute-m3'))
+  const muted = await screen.findByTestId('students-status-muted-m3-trigger')
+  expect(muted).toHaveAccessibleName('Muet')
+  expect(muted).toHaveTextContent('')
+  fireEvent.focus(muted)
+  expect(await screen.findByTestId('students-status-muted-m3-panel')).toHaveTextContent('Muet')
+  expect(screen.getByTestId('students-status-no-tp-m1-trigger')).toHaveAccessibleName('Sans TP')
+  expect(screen.getByTestId('students-status-unmatched-m1-trigger')).toHaveAccessibleName('Non rapproché')
+  expect(screen.queryByTestId('students-status-unmatched-m2-trigger')).not.toBeInTheDocument()
 })
 
 test('sorting asks the server, by name and by a figure', async () => {
@@ -311,7 +356,7 @@ test('muting from the row menu is immediate and shows the status; the bulk mute 
   await open()
   fireEvent.click(screen.getByTestId('students-table-actions-m3'))
   fireEvent.click(await screen.findByTestId('students-mute-m3'))
-  expect(await screen.findByTestId('students-muted-m3')).toHaveTextContent('Muet')
+  expect(await screen.findByTestId('students-status-muted-m3-trigger')).toHaveAccessibleName('Muet')
   expect(lastBody(calls('POST /app/classes/k/students/bulk/mute'))).toEqual({ member_ids: ['m3'], muted: true })
   await waitFor(() => expect(screen.getByTestId('students-chip-muted-count')).toHaveTextContent('1'))
 

@@ -8,8 +8,10 @@ import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
 import { Button } from '../ui/Button'
 import { Input } from '../ui/Input'
+import { Icon, type IconName } from '../ui/Icon'
 import { Modal } from '../ui/Modal'
 import { Select } from '../ui/Select'
+import { Tooltip } from '../ui/Tooltip'
 import { useToast } from '../ui/toast-context'
 import { createGroup, deleteGroup, GROUP_KINDS, renameGroup, type ClassGroup, type GroupKind, type Member } from '../workspace/class-members-api'
 import type { MemberRisk } from '../workspace/risk-api'
@@ -145,5 +147,24 @@ export function GroupModal({
         onClose={() => setConfirmDelete(false)}
       />
     </>
+  )
+}
+
+export type StatusTone = 'success' | 'warning' | 'neutral'
+
+const STATUS_TONES: Record<StatusTone, string> = {
+  success: 'border-success-soft bg-success-subtle text-success-fg',
+  warning: 'border-warning/40 bg-warning-subtle text-warning-fg',
+  neutral: 'border-border bg-surface-muted text-fg-muted',
+}
+
+/** A row's status as an icon (its tone as the colour); the text is its tooltip and its accessible name. `legacyId` keeps the testid the text badge had. */
+export function StatusIcon({ id, legacyId, icon, tone, label }: { id: string; legacyId?: string; icon: IconName; tone: StatusTone; label: string }) {
+  return (
+    <span data-testid={legacyId ?? `${id}-wrap`} className="inline-flex">
+      <Tooltip testId={id} label={label} triggerClassName={`size-7 rounded-lg border ${STATUS_TONES[tone]}`} content={<span data-testid={`${id}-text`}>{label}</span>}>
+        <Icon testId={`${id}-icon`} name={icon} size={16} />
+      </Tooltip>
+    </span>
   )
 }

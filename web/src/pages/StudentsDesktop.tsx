@@ -53,7 +53,7 @@ import { RosterImportModal, RosterList } from './RosterImport'
 import { RosterMatches } from './RosterMatches'
 import { SnoozeDialog } from './RiskFlags'
 import { useLiftSnooze, useRiskWritable } from './risk-hooks'
-import { GroupModal, RiskCell } from './StudentsShared'
+import { GroupModal, RiskCell, StatusIcon } from './StudentsShared'
 import { MessageDialog, MoveDialog, PointsDialog, StudentsSidebar } from './StudentsParts'
 
 // The class's Students tab from 768 px (UX4-T02; artboard Students): the
@@ -86,6 +86,17 @@ function bulkErrorText(t: TranslateFn, err: unknown): string {
   return t(errorMessageKey(err, BULK_ERRORS))
 }
 
+const AVERAGE_KEY = 'kourassa.students.average'
+
+/** Whether the list shows its average column: a per-browser choice, off until turned on (storage may be blocked). */
+function readAverage(): boolean {
+  try {
+    return localStorage.getItem(AVERAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
 const KIND_TONE: Record<GroupKind, BadgeTone> = { cours: 'accent', td: 'success', tp: 'todo' }
 
 const ATTENDANCE_LOW = 70
@@ -102,6 +113,7 @@ export function StudentsDesktop({ classId }: { classId: string }) {
   const [filters, setFilters] = useState<StudentsFilters>(NO_FILTERS)
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState<StudentsSort>({ key: 'name', direction: 'asc' })
+  const [showAverage, setShowAverage] = useState(readAverage)
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [dialog, setDialog] = useState<Dialog>(null)
   // The row menu's "Mettre en pause" opens the snooze dialog for one flag; "Réactiver" lifts a live snooze.
@@ -149,6 +161,17 @@ export function StudentsDesktop({ classId }: { classId: string }) {
     for (const r of list.rows) seen.current.set(r.id, r.display_name)
   }, [list.rows])
 
+  const toggleAverage = () => {
+    const next = !showAverage
+    setShowAverage(next)
+    try {
+      localStorage.setItem(AVERAGE_KEY, next ? '1' : '0')
+    } catch {
+      // storage blocked: the choice lasts for this visit
+    }
+    // The column is gone, so it cannot stay the sort.
+    if (!next && sort.key === 'average') setSort({ key: 'name', direction: 'asc' })
+  }
   const narrow = (change: Partial<StudentsFilters>) => {
     setFilters((f) => ({ ...f, ...change }))
   }
@@ -240,7 +263,7 @@ export function StudentsDesktop({ classId }: { classId: string }) {
     e.dataTransfer.effectAllowed = 'move'
   }
 
-  const columns = tableColumns({ t, fmt, orgId, classId, pointsOn, totals, writable: canWrite, riskById, onDragStart, groups: groupList })
+  const columns = tableColumns({ showAverage, t, fmt, orgId, classId, pointsOn, totals, writable: canWrite, riskById, onDragStart, groups: groupList })
   const dialogIds = dialog?.ids ?? []
   const summary = [
     t('students.summary.enrolled', { count: counts?.all ?? 0 }),
@@ -408,6 +431,9 @@ export function StudentsDesktop({ classId }: { classId: string }) {
                     {t('students.chip.unmatched')}
                   </FilterChip>
                 )}
+                <FilterChip testId="students-toggle-average" pressed={showAverage} onClick={toggleAverage}>
+                  {t('students.toggle.average')}
+                </FilterChip>
                 {riskOn && (
                   <FilterChip testId="students-filter-risk" pressed={filters.atRisk} count={counts?.flagged ?? 0} onClick={() => narrow({ atRisk: !filters.atRisk })}>
                     {t('risk.filter')}
@@ -588,6 +614,7 @@ export function StudentsDesktop({ classId }: { classId: string }) {
 }
 
 function tableColumns({
+  showAverage,
   t,
   fmt,
   orgId,
@@ -599,6 +626,7 @@ function tableColumns({
   onDragStart,
   groups,
 }: {
+  showAverage: boolean
   t: TranslateFn
   fmt: ReturnType<typeof useFormat>
   orgId: string
@@ -629,9 +657,6 @@ function tableColumns({
               >
                 {r.display_name}
               </Link>
-              <span data-testid={`students-email-${r.id}`} dir="ltr" className="truncate text-start font-mono text-caption text-fg-muted">
-                {r.email}
-              </span>
             </div>
             <div data-testid={`students-risk-wrap-${r.id}`} className="ms-auto shrink-0 empty:hidden">
               <RiskCell member={r} risk={riskById.get(r.id)} />
@@ -740,28 +765,19 @@ function tableColumns({
     header: t('students.col.status'),
     cell: (r) => (
       <span data-testid={`students-status-${r.id}`} className="flex flex-wrap gap-1">
-        {r.muted && (
-          <Badge testId={`students-muted-${r.id}`} icon="volumeOff">
-            {t('students.status.muted')}
-          </Badge>
+        {r.muted && <StatusIcon id={`students-status-muted-${r.id}`} legacyId={`students-muted-${r.id}`} icon="volumeOff" tone="warning" label={t('students.status.muted')} />}
+        {hasKind('tp') && !r.groups.some((g) => g.kind === 'tp') && (
+          <StatusIcon
+            id={`students-status-no-tp-${r.id}`}
+            legacyId={`students-no-tp-${r.id}`}
+            icon="users"
+            tone="neutral"
+            label={t('students.status.noKind', { kind: t('students.kind.tp') })}
+          />
         )}
-        {(['tp', 'td', 'cours'] as const).map(
-          (k) =>
-            k === 'tp' &&
-            hasKind(k) &&
-            !r.groups.some((g) => g.kind === k) && (
-              <Badge key={k} testId={`students-no-${k}-${r.id}`}>
-                {t('students.status.noKind', { kind: t(`students.kind.${k}`) })}
-              </Badge>
-            ),
-        )}
-        {r.matched === false && (
-          <Badge testId={`students-unmatched-${r.id}`} tone="todo">
-            {t('students.status.unmatched')}
-          </Badge>
-        )}
+        {r.matched === false && <StatusIcon id={`students-status-unmatched-${r.id}`} legacyId={`students-unmatched-${r.id}`} icon="link" tone="warning" label={t('students.status.unmatched')} />}
       </span>
     ),
   })
-  return columns
+  return showAverage ? columns : columns.filter((c) => c.key !== 'average')
 }

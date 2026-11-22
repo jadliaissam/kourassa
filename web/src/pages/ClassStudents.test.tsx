@@ -262,7 +262,8 @@ test('the Students tab shows a member muted in the discussion and mutes or unmut
   const { calls, members } = studentsBackend()
   members[1]!.chat_muted_at = '2026-11-17T10:00:00Z'
   const { container } = renderApp('/workspace/org-a/classes/k?tab=students')
-  expect(await screen.findByTestId('students-muted-m2')).toHaveTextContent('Muet dans la discussion')
+  expect(await screen.findByTestId('students-status-muted-m2-trigger')).toHaveAccessibleName('Muet dans la discussion')
+  expect(screen.queryByTestId('students-email-m2')).not.toBeInTheDocument()
   expect(screen.queryByTestId('students-muted-m1')).not.toBeInTheDocument()
   expect(await screen.findByTestId('students-mute-m2')).toHaveTextContent('Rétablir l’écriture')
   // The accessible name starts with the visible text.

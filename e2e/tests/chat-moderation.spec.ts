@@ -186,7 +186,7 @@ test('moderation: delete, mute (DM still open), report through the bell, a stude
   await prof.goto(`/workspace/${orgId}/classes/${cls.id}?tab=students`)
   await prof.getByTestId(`students-table-actions-${youssefId}`).click()
   await prof.getByTestId(`students-mute-${youssefId}`).click()
-  await expect(prof.getByTestId(`students-muted-${youssefId}`)).toHaveText('Muet')
+  await expect(prof.getByTestId(`students-status-muted-${youssefId}-trigger`)).toHaveAttribute('aria-label', 'Muet')
   await expect(youssef.getByTestId('student-chat-conversation-notice')).toHaveText(/Vous ne pouvez plus écrire dans ce canal/)
   await expect(youssef.getByTestId('student-chat-conversation-composer')).toHaveCount(0)
   await expect(amina.getByTestId('student-chat-conversation-composer-input')).toBeVisible()
