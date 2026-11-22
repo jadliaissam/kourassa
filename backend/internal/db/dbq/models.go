@@ -1067,6 +1067,15 @@ type RosterImport struct {
 	CommittedAt *time.Time
 }
 
+type RosterInvite struct {
+	EntryID   uuid.UUID
+	OrgID     uuid.UUID
+	ClassID   uuid.UUID
+	ImportID  uuid.UUID
+	SentBy    uuid.UUID
+	CreatedAt time.Time
+}
+
 type Rubric struct {
 	ID          uuid.UUID
 	OwnerID     uuid.UUID

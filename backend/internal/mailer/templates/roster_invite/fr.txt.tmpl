@@ -1,0 +1,13 @@
+{{define "content" -}}
+Bonjour,
+
+{{.Data.professor}} vous invite à rejoindre la classe {{.Data.class}} sur Kourassa.
+
+Ouvrez ce lien pour créer votre compte ou vous connecter, puis rejoindre la classe :
+{{.Data.url}}
+
+Code de la classe : {{.Data.code}}
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce que votre professeur a importé la liste officielle de sa classe avec votre adresse. Si vous ne vous y attendiez pas, ignorez-le : rien ne se passera.
+{{- end}}

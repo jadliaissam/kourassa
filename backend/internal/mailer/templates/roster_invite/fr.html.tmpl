@@ -1,0 +1,10 @@
+{{define "title"}}Rejoignez {{.Data.class}}{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">Bonjour,</p>
+<p style="margin:0 0 24px;"><bdi>{{.Data.professor}}</bdi> vous invite à rejoindre la classe <strong><bdi>{{.Data.class}}</bdi></strong> sur Kourassa.</p>
+<p style="margin:0 0 24px;"><a href="{{.Data.url}}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5b4ee6;color:#ffffff;font-weight:bold;text-decoration:none;">Rejoindre la classe</a></p>
+<p style="margin:0;font-size:14px;color:#4b5563;">Code de la classe : <strong dir="ltr">{{.Data.code}}</strong></p>
+{{- end}}
+{{define "footer" -}}
+Vous recevez ce message parce que votre professeur a importé la liste officielle de sa classe avec votre adresse. Si vous ne vous y attendiez pas, ignorez-le : rien ne se passera.
+{{- end}}

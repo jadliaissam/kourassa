@@ -29,7 +29,6 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/httpx"
 	"github.com/jadliaissam/kourassa/backend/internal/participation"
-	"github.com/jadliaissam/kourassa/backend/internal/realtime"
 )
 
 func errMembers() error {
@@ -285,32 +284,20 @@ func (s *Service) bulkRemove(w http.ResponseWriter, r *http.Request, a auth.Acto
 	if err != nil {
 		return err
 	}
-	gone, err := q.StudentsRemoveMembers(ctx, dbq.StudentsRemoveMembersParams{OrgID: c.OrgID, ClassID: c.ID, Ids: ids})
+	gone, err := classes.RemoveMembers(ctx, q, c, ids)
 	if err != nil {
 		return err
 	}
-	if len(gone) > 0 {
-		removed := make([]uuid.UUID, len(gone))
-		topics := make([]string, len(gone))
-		for i, g := range gone {
-			removed[i] = g.ID
-			topics[i] = realtime.UserTopic(g.AccountID)
-		}
-		if err := q.StudentsDeleteMemberGroups(ctx, dbq.StudentsDeleteMemberGroupsParams{OrgID: c.OrgID, ClassID: c.ID, Ids: removed}); err != nil {
-			return err
-		}
-		if err := q.StudentsReleaseRosterClaims(ctx, dbq.StudentsReleaseRosterClaimsParams{OrgID: c.OrgID, ClassID: c.ID, Ids: removed}); err != nil {
-			return err
-		}
-		if err := audit.Org(ctx, q, a, c.OrgID, "class.members_removed_bulk", "class", c.ID, map[string]any{"count": len(removed), "members": removed}); err != nil {
+	if len(gone.IDs) > 0 {
+		if err := audit.Org(ctx, q, a, c.OrgID, "class.members_removed_bulk", "class", c.ID, map[string]any{"count": len(gone.IDs), "members": gone.IDs}); err != nil {
 			return err
 		}
 		// Last: the removed students' topics are recomputed (realtime).
-		if err := realtime.EmitEach(ctx, q, topics, classes.MembershipChanged, map[string]any{"class": c.ID, "status": "removed"}); err != nil {
+		if err := gone.Emit(ctx, q, c); err != nil {
 			return err
 		}
 	}
-	return httpx.JSON(w, http.StatusOK, map[string]int{"removed": len(gone), "unchanged": len(ids) - len(gone)})
+	return httpx.JSON(w, http.StatusOK, map[string]int{"removed": len(gone.IDs), "unchanged": len(ids) - len(gone.IDs)})
 }
 
 // MessageResult is a bulk message's answer.
