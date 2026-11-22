@@ -80,6 +80,9 @@ type Service struct {
 	// beforeTimetableClass runs before each class's timetable transaction
 	// (tests: a change between the batch's read and the class's lock).
 	beforeTimetableClass func(class uuid.UUID)
+	// beforeAutoOpen runs before each session's auto-open transaction (tests:
+	// a manual open or delete between the sweeper's batch and the session).
+	beforeAutoOpen func(session uuid.UUID)
 }
 
 // WithFiles lets students attach a file to a justification (M1-T21).
@@ -114,6 +117,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	s.statsRoutes(reg)
 	s.justificationRoutes(reg)
 	s.timetableRoutes(reg)
+	s.automationRoutes(reg)
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error
@@ -156,8 +160,16 @@ type Session struct {
 	// or whose slot was deleted.
 	SlotID *uuid.UUID `json:"slot_id"`
 	Room   string     `json:"room"`
+	// AutoOpened: the sweeper opened it (UX5-T01s, information only).
+	// ToVerify: the sweeper closed it with nobody checked in and the
+	// professor has not confirmed it yet.
+	AutoOpened bool `json:"auto_opened"`
+	ToVerify   bool `json:"to_verify"`
 	Counts
 }
+
+// toVerify is the "à vérifier" flag of a session row (UX5-T01s).
+func toVerify(x dbq.AttendanceSession) bool { return x.ToVerifyAt != nil && x.VerifiedAt == nil }
 
 func pathID(r *http.Request, name string) (uuid.UUID, error) {
 	id, err := uuid.Parse(r.PathValue(name))
@@ -177,7 +189,8 @@ func notFound(err error) error {
 // view loads what a session's view adds to its row: its group and counts.
 func view(ctx context.Context, q *dbq.Queries, x dbq.AttendanceSession) (Session, error) {
 	v := Session{ID: x.ID, GroupID: x.GroupID, Status: x.Status, PlannedFor: x.PlannedFor, OpenedAt: x.OpenedAt, EndsAt: x.EndsAt,
-		LateAfterMinutes: x.LateAfterMinutes, ClosedAt: x.ClosedAt, SlotID: x.SlotID}
+		LateAfterMinutes: x.LateAfterMinutes, ClosedAt: x.ClosedAt, SlotID: x.SlotID,
+		AutoOpened: x.AutoOpenedAt != nil, ToVerify: toVerify(x)}
 	if x.SlotID != nil {
 		room, err := q.GetTimetableSlotRoom(ctx, dbq.GetTimetableSlotRoomParams{ID: *x.SlotID, OrgID: x.OrgID, ClassID: x.ClassID})
 		if err != nil {
@@ -232,7 +245,7 @@ func (s *Service) list(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	out := make([]Session, 0, len(rows))
 	for _, x := range rows {
 		out = append(out, Session{x.ID, x.GroupID, x.GroupName, x.GroupKind, x.Status, x.PlannedFor, x.OpenedAt, x.EndsAt,
-			x.LateAfterMinutes, x.ClosedAt, x.SlotID, x.Room, Counts{x.Present, x.Late, x.Absent, x.Excused}})
+			x.LateAfterMinutes, x.ClosedAt, x.SlotID, x.Room, x.AutoOpened, x.ToVerify, Counts{x.Present, x.Late, x.Absent, x.Excused}})
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string][]Session{"sessions": out})
@@ -531,18 +544,32 @@ func (s *Service) open(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	if x, err = q.OpenAttendanceSession(ctx, dbq.OpenAttendanceSessionParams{Now: s.now(), ID: x.ID, OrgID: c.OrgID, ClassID: c.ID}); err != nil {
 		return alreadyOpen(err)
 	}
-	if err := audit.Org(ctx, q, a, c.OrgID, "attendance.session_opened", "class", c.ID, map[string]any{"session": x.ID}); err != nil {
+	return s.afterOpen(ctx, tx, w, x, func(q *dbq.Queries) error {
+		return audit.Org(ctx, q, a, c.OrgID, "attendance.session_opened", "class", c.ID, map[string]any{"session": x.ID})
+	}, a.AccountID, true)
+}
+
+// afterOpen is what an opened session writes, the same whoever opened it (the
+// professor's route, the sweeper's auto-open): the audit (written by audit),
+// its open live labs' notifications (M7-T01c; told excludes by, uuid.Nil for
+// the system), the class event and the bells, last. With respond it answers
+// 200 {session} on w; the sweeper passes false and w nil.
+func (s *Service) afterOpen(ctx context.Context, tx pgx.Tx, w http.ResponseWriter, x dbq.AttendanceSession, audited func(q *dbq.Queries) error, by uuid.UUID, respond bool) error {
+	q := dbq.New(tx)
+	if err := audited(q); err != nil {
 		return err
 	}
 	// Its open live labs show now: their students (the session's group) are
 	// told, once each (M7-T01c).
-	told, err := s.tellLabs(ctx, q, x, a.AccountID)
+	told, err := s.tellLabs(ctx, q, x, by)
 	if err != nil {
 		return err
 	}
-	v, err := view(ctx, q, x)
-	if err != nil {
-		return err
+	var v Session
+	if respond {
+		if v, err = view(ctx, q, x); err != nil {
+			return err
+		}
 	}
 	if err := emit(ctx, tx, x); err != nil {
 		return err
@@ -551,6 +578,9 @@ func (s *Service) open(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	// students, so the user: topics are taken once, in sorted order.
 	if err := notify.Tell(ctx, q, told, notify.LabOpened); err != nil {
 		return err
+	}
+	if !respond {
+		return nil
 	}
 	return httpx.JSON(w, http.StatusOK, map[string]Session{"session": v})
 }
@@ -607,6 +637,13 @@ func closeSession(ctx context.Context, tx pgx.Tx, id, org uuid.UUID, by *uuid.UU
 	n, err := q.WriteAbsentRecords(ctx, dbq.WriteAbsentRecordsParams{SessionID: x.ID, OrgID: x.OrgID, ClassID: x.ClassID, GroupID: x.GroupID})
 	if err != nil {
 		return x, false, err
+	}
+	// The sweeper's close of a writable class where nobody checked in is
+	// flagged "to verify" (UX5-T01s): the professor may have forgotten the call.
+	if by == nil {
+		if _, err := q.FlagSessionToVerify(ctx, dbq.FlagSessionToVerifyParams{Now: now, ID: x.ID, OrgID: x.OrgID}); err != nil {
+			return x, false, err
+		}
 	}
 	// Its open live labs close with it (M4-T03), in this transaction: no
 	// answer is taken after the session's close.

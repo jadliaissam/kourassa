@@ -46,9 +46,12 @@ func groupFilter(r *http.Request) (*uuid.UUID, error) {
 	return &id, nil
 }
 
-// past answers GET .../attendance/past?group_id=&before=: {sessions, next},
-// the closed sessions newest first with their counts, 50 a page; next is
-// the cursor (<opened_at unix µs>_<id>) or "".
+// past answers GET .../attendance/past?group_id=&before=&to_verify=true:
+// {sessions, next, to_verify_count}, the closed sessions newest first with
+// their counts, 50 a page; next is the cursor (<opened_at unix µs>_<id>) or "".
+// to_verify=true keeps the sessions the system acted on that the professor has
+// not confirmed (UX5-T01s); to_verify_count counts them whatever the filter
+// (same group filter), for the filter's badge.
 func (s *Service) past(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
 	cid, err := pathID(r, "id")
 	if err != nil {
@@ -79,7 +82,23 @@ func (s *Service) past(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 		return err
 	}
 	p.OrgID, p.ClassID = c.OrgID, c.ID
-	rows, err := q.ListPastAttendanceSessions(ctx, p)
+	var rows []dbq.ListPastAttendanceSessionsRow
+	switch r.URL.Query().Get("to_verify") {
+	case "", "false":
+		rows, err = q.ListPastAttendanceSessions(ctx, p)
+	case "true":
+		var tv []dbq.ListPastToVerifySessionsRow
+		tv, err = q.ListPastToVerifySessions(ctx, dbq.ListPastToVerifySessionsParams(p))
+		for _, x := range tv {
+			rows = append(rows, dbq.ListPastAttendanceSessionsRow(x))
+		}
+	default:
+		return httpx.BadRequest("invalid_to_verify", "to_verify is true or false")
+	}
+	if err != nil {
+		return err
+	}
+	toVerifyCount, err := q.CountPastToVerifySessions(ctx, dbq.CountPastToVerifySessionsParams{OrgID: c.OrgID, ClassID: c.ID, GroupID: group})
 	if err != nil {
 		return err
 	}
@@ -92,10 +111,10 @@ func (s *Service) past(w http.ResponseWriter, r *http.Request, a auth.Actor, tx 
 	out := make([]Session, 0, len(rows))
 	for _, x := range rows {
 		out = append(out, Session{x.ID, x.GroupID, x.GroupName, x.GroupKind, x.Status, x.PlannedFor, x.OpenedAt, x.EndsAt,
-			x.LateAfterMinutes, x.ClosedAt, x.SlotID, "", Counts{x.Present, x.Late, x.Absent, x.Excused}})
+			x.LateAfterMinutes, x.ClosedAt, x.SlotID, "", x.AutoOpened, x.ToVerify, Counts{x.Present, x.Late, x.Absent, x.Excused}})
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	return httpx.JSON(w, http.StatusOK, map[string]any{"sessions": out, "next": next})
+	return httpx.JSON(w, http.StatusOK, map[string]any{"sessions": out, "next": next, "to_verify_count": toVerifyCount})
 }
 
 // GridSession is a column of the grid.
@@ -106,6 +125,9 @@ type GridSession struct {
 	GroupKind string     `json:"group_kind"`
 	Status    string     `json:"status"`
 	OpenedAt  *time.Time `json:"opened_at"`
+	// AutoOpened and ToVerify as on Session (UX5-T01s).
+	AutoOpened bool `json:"auto_opened"`
+	ToVerify   bool `json:"to_verify"`
 }
 
 // GridRow is a student and one character per column: P present, L late,
@@ -175,7 +197,7 @@ func buildGrid(ctx context.Context, q *dbq.Queries, c dbq.Class, group *uuid.UUI
 	col := map[uuid.UUID]int{}
 	for i, x := range sessions {
 		j := len(sessions) - 1 - i
-		cols[j] = GridSession{x.ID, x.GroupID, x.GroupName, x.GroupKind, x.Status, x.OpenedAt}
+		cols[j] = GridSession{x.ID, x.GroupID, x.GroupName, x.GroupKind, x.Status, x.OpenedAt, x.AutoOpened, x.ToVerify}
 		ids[j] = x.ID
 		col[x.ID] = j
 	}

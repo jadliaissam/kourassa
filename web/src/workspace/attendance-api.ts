@@ -30,6 +30,10 @@ export interface AttendanceSession {
   slot_id?: string | null
   /** The slot's room ('' without one, and on past sessions). */
   room?: string
+  /** The sweeper opened it (UX5-T01s). */
+  auto_opened?: boolean
+  /** The system opened or closed it and the professor has not confirmed it (UX5-T01s). */
+  to_verify?: boolean
 }
 
 /** A start or an update: planned_for is a wall-clock `YYYY-MM-DDTHH:MM` in the org's zone. */
@@ -227,6 +231,8 @@ export interface RosterState {
   ends_at: string
   late_after_minutes: number
   read_only?: string
+  auto_opened?: boolean
+  to_verify?: boolean
   members: RosterRow[]
   now: string
 }
@@ -348,7 +354,7 @@ export async function fetchPast(classId: string, groupId: string, before: string
   const q = new URLSearchParams()
   if (groupId) q.set('group_id', groupId)
   if (before) q.set('before', before)
-  return api.get<{ sessions: AttendanceSession[]; next: string }>(`/app/classes/${encodeURIComponent(classId)}/attendance/past?${q}`, { signal })
+  return api.get<{ sessions: AttendanceSession[]; next: string; to_verify_count?: number }>(`/app/classes/${encodeURIComponent(classId)}/attendance/past?${q}`, { signal })
 }
 
 export const pastKey = (classId: string, groupId: string) => [...attendanceKeys.current(classId), 'past', groupId] as const
@@ -360,6 +366,8 @@ export interface GridSession {
   group_kind: string
   status: 'open' | 'closed'
   opened_at: string
+  auto_opened?: boolean
+  to_verify?: boolean
 }
 
 /** cells: one character per session: P present, L late, A absent, E excused, - expected (no record yet), . not in that session. */

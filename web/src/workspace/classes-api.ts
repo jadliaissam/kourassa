@@ -43,6 +43,8 @@ export interface SchoolClass extends ClassSettings {
   ai_language?: ClassAiLanguage
   /** The students see the AI notice (on by default; shown only where AI is set up). Set by PUT …/ai-settings only. */
   ai_notice_enabled?: boolean
+  /** The sweeper opens the class's planned sessions at their start (UX5-T01s, off by default). Set by PUT …/attendance-settings only. */
+  attendance_auto_open?: boolean
 }
 
 /** The languages of a class's AI comments (M9-T07), in display order. */
