@@ -129,12 +129,12 @@ function UpcomingRow({ cls, session: s, readOnly, onEdit }: { cls: SchoolClass; 
   return (
     <li data-testid={`attendance-session-${id}`} className="flex flex-wrap items-center gap-x-3.5 gap-y-2 border-t border-divider py-3">
       {parts && <DayBadge testId={`attendance-session-${id}-day`} tone={days === 0 ? 'accent' : 'default'} {...parts} />}
-      <div data-testid={`attendance-session-${id}-text`} className="min-w-0 flex-[1_1_14rem]">
+      <div data-testid={`attendance-session-${id}-text`} className="min-w-0 flex-[1_1_9rem] md:flex-[1_1_14rem]">
         <p data-testid={`attendance-session-${id}-title`} className="flex flex-wrap items-center gap-1.5">
           <span data-testid={`attendance-session-${id}-when`} className="font-semibold">
             {dayName} · {fmt.time(when)} – {fmt.time(s.ends_at)}
           </span>
-          <Badge testId={`attendance-session-${id}-status`} tone="brand">
+          <Badge testId={`attendance-session-${id}-status`} tone="brand" className="max-md:hidden">
             {t(`attendance.status.${s.status}`)}
           </Badge>
           {autoOpens && (
@@ -162,16 +162,18 @@ function UpcomingRow({ cls, session: s, readOnly, onEdit }: { cls: SchoolClass; 
           )}
           {' · '}
           {t('attendance.minutesShort', { minutes: fmt.number(sessionMinutes(s)) })}
-          {' · '}
-          {t('attendance.lateAfter', { minutes: fmt.number(s.late_after_minutes) })}
+          <span data-testid={`attendance-session-${id}-late-after`} className="max-md:hidden">
+            {' · '}
+            {t('attendance.lateAfter', { minutes: fmt.number(s.late_after_minutes) })}
+          </span>
         </p>
       </div>
       {!readOnly && (
-        <div data-testid={`attendance-session-${id}-actions`} className="flex items-center gap-1.5">
-          <Button testId={`attendance-session-${id}-open`} variant="primary" size="sm" className="bg-inverse text-inverse-fg hover:bg-inverse/90" loading={act.isPending && act.variables === 'open'} onClick={() => act.mutate('open')}>
+        <div data-testid={`attendance-session-${id}-actions`} className="flex items-center gap-1.5 max-md:w-full">
+          <Button testId={`attendance-session-${id}-open`} variant="primary" size="sm" className="bg-inverse text-inverse-fg hover:bg-inverse/90 max-md:flex-1" loading={act.isPending && act.variables === 'open'} onClick={() => act.mutate('open')}>
             {t('attendance.openNow')}
           </Button>
-          <Menu testId={`attendance-session-${id}-menu`} label={t('attendance.actions')} triggerClassName="size-9 text-fg-muted hover:bg-surface-muted" trigger={<Icon testId={`attendance-session-${id}-menu-icon`} name="more" size={18} />} fixed>
+          <Menu testId={`attendance-session-${id}-menu`} label={t('attendance.actions')} triggerClassName="size-11 text-fg-muted hover:bg-surface-muted md:size-9" trigger={<Icon testId={`attendance-session-${id}-menu-icon`} name="more" size={18} />} fixed>
             {(close) => (
               <>
                 <MenuItem testId={`attendance-session-${id}-edit`} icon="pencil" onSelect={() => onEdit(s)} close={close}>

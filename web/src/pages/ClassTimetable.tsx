@@ -13,8 +13,10 @@ import { useAttendanceReadOnly } from '../attendance/useReadOnly'
 import { useI18n } from '../i18n/i18n-context'
 import { INTL_EXTENSION, INTL_TAG, type Locale } from '../i18n/messages'
 import { useFormat } from '../i18n/time-zone'
+import { BottomSheet } from '../ui/BottomSheet'
 import { Button } from '../ui/Button'
 import { Card, CardHeader } from '../ui/Card'
+import { Icon } from '../ui/Icon'
 import { cn } from '../ui/cn'
 import { EmptyState } from '../ui/EmptyState'
 import { IconButton } from '../ui/IconButton'
@@ -23,6 +25,7 @@ import { Modal } from '../ui/Modal'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
+import { useIsPhone } from '../ui/useIsPhone'
 import { currentSessionsQuery, wallClock } from '../workspace/attendance-api'
 import { groupsQuery, type ClassGroup } from '../workspace/class-members-api'
 import type { SchoolClass } from '../workspace/classes-api'
@@ -75,6 +78,7 @@ export function TimetableSection({ cls }: { cls: SchoolClass }) {
   const toast = useToast()
   const queryClient = useQueryClient()
   const readOnly = useAttendanceReadOnly(cls)
+  const phone = useIsPhone()
   const timetable = useQuery(timetableQuery(cls.id))
   const groups = useQuery(groupsQuery(cls.id)).data ?? []
   const current = useQuery(currentSessionsQuery(cls.id)).data
@@ -142,6 +146,44 @@ export function TimetableSection({ cls }: { cls: SchoolClass }) {
         <EmptyState testId="timetable-empty" icon="calendar" title={t('timetable.none')} description={t(readOnly ? 'timetable.noneReadOnly' : 'timetable.noneHint')} />
       ) : (
         <>
+          {phone ? (
+            <div data-testid="timetable-phone-week" role="group" aria-label={t('timetable.weekLabel')} className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }}>
+              {days.map((d) => {
+                const daySlots = slots.filter((s) => s.weekday === d)
+                return (
+                  <div key={d} data-testid={`timetable-day-${d}`} className="flex min-w-0 flex-col gap-1.5">
+                    <span data-testid={`timetable-day-${d}-name`} className="text-center text-caption font-semibold text-fg-muted capitalize">
+                      {weekdayName(locale, d, 'short')}
+                    </span>
+                    <ul data-testid={`timetable-day-${d}-list`} aria-label={weekdayName(locale, d)} className="flex flex-col gap-1.5">
+                      {daySlots.length === 0 && <li data-testid={`timetable-day-${d}-empty`} aria-hidden="true" className="min-h-11 rounded-lg bg-surface-subtle" />}
+                      {daySlots.map((s) => {
+                        const on = s.id === selected?.id
+                        return (
+                          <li key={s.id} data-testid={`timetable-slot-${s.id}`}>
+                            <button
+                              type="button"
+                              data-testid={`timetable-slot-${s.id}-select`}
+                              aria-pressed={on}
+                              aria-label={t('timetable.slotLabel', { day: weekdayName(locale, d), start: s.starts_local, end: slotEnd(s), group: groupName(s.group_id) })}
+                              onClick={() => setPick(s.id)}
+                              className={cn(
+                                'flex min-h-11 w-full flex-col items-center justify-center rounded-lg border px-0.5 py-1 text-micro leading-tight font-semibold tabular-nums focus-visible:shadow-glow focus-visible:outline-hidden',
+                                on ? 'border-accent bg-accent-subtle text-accent-fg-strong' : 'border-border bg-surface text-fg',
+                              )}
+                            >
+                              <span data-testid={`timetable-slot-${s.id}-time`}>{s.starts_local}</span>
+                              <span data-testid={`timetable-slot-${s.id}-end`}>{slotEnd(s)}</span>
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  </div>
+                )
+              })}
+            </div>
+          ) : (
           <div data-testid="timetable-scroll" className="overflow-x-auto">
             <div data-testid="timetable-week" role="group" aria-label={t('timetable.weekLabel')} className="min-w-[22rem] text-caption text-fg-muted">
               <div data-testid="timetable-week-head" className="grid" style={{ gridTemplateColumns: columns }}>
@@ -205,6 +247,7 @@ export function TimetableSection({ cls }: { cls: SchoolClass }) {
               </div>
             </div>
           </div>
+          )}
           {selected && (
             <div data-testid="timetable-selected" className="flex items-center gap-3 rounded-lg bg-surface-subtle p-3">
               <span data-testid="timetable-selected-bar" aria-hidden="true" className="w-1 self-stretch rounded-4xs bg-accent" />
@@ -233,7 +276,10 @@ export function TimetableSection({ cls }: { cls: SchoolClass }) {
                     : t('timetable.activeFrom', { from: fmt.date(selected.active_from) })}
                 </p>
               </div>
-              {!readOnly && (
+              {!readOnly && phone && (
+                <IconButton testId={`timetable-slot-${selected.id}-edit`} label={t('timetable.editSlot')} icon="chevronRight" mirror variant="ghost" size="lg" onClick={() => setEditing(selected)} />
+              )}
+              {!readOnly && !phone && (
                 <div data-testid={`timetable-slot-${selected.id}-actions`} className="flex items-center gap-1.5">
                   <IconButton testId={`timetable-slot-${selected.id}-edit`} label={t('timetable.editSlot')} icon="pencil" variant="secondary" size="sm" onClick={() => setEditing(selected)} />
                   <IconButton testId={`timetable-slot-${selected.id}-delete`} label={t('timetable.deleteSlot')} icon="trash" variant="secondary" size="sm" tone="danger" onClick={() => setDeleting(selected)} />
@@ -259,6 +305,11 @@ export function TimetableSection({ cls }: { cls: SchoolClass }) {
           slot={editing === 'new' ? undefined : editing}
           groups={groups}
           timeZone={timetable.data.timezone}
+          phone={phone}
+          onDelete={(slot) => {
+            setEditing(null)
+            setDeleting(slot)
+          }}
           onClose={() => setEditing(null)}
         />
       )}
@@ -280,7 +331,7 @@ interface Draft {
 }
 
 /** Adds a slot (no slot) or edits one; mounted only while open, so each opening starts from the current values. */
-function SlotModal({ cls, slot, groups, timeZone, onClose }: { cls: SchoolClass; slot?: TimetableSlot; groups: ClassGroup[]; timeZone: string; onClose: () => void }) {
+function SlotModal({ cls, slot, groups, timeZone, phone, onDelete, onClose }: { cls: SchoolClass; slot?: TimetableSlot; groups: ClassGroup[]; timeZone: string; phone: boolean; onDelete: (s: TimetableSlot) => void; onClose: () => void }) {
   const { t, locale } = useI18n()
   const fmt = useFormat()
   const toast = useToast()
@@ -358,99 +409,171 @@ function SlotModal({ cls, slot, groups, timeZone, onClose }: { cls: SchoolClass;
   }
 
   const groupOptions = [{ value: '', label: t('attendance.wholeClass') }, ...groups.map((g) => ({ value: g.id, label: `${t(`students.kind.${g.kind}`)} · ${g.name}` }))]
+  const cancelLabel = t('common.cancel')
+  const submitLabel = slot ? t('common.save') : t('timetable.add')
+  const when = phone ? 'grid grid-cols-2 gap-3' : 'grid gap-4 sm:grid-cols-3'
+  const pair = phone ? 'grid grid-cols-2 gap-3' : 'grid gap-4 sm:grid-cols-2'
+  const weekdayError = fieldError('weekday')
+  const form = (
+    <form id="timetable-form" data-testid="timetable-form" onSubmit={submit} noValidate className={cn('flex flex-col', phone ? 'gap-3.5 pt-1' : 'gap-4')}>
+      <p data-testid="timetable-form-zone" className="text-sm text-fg-muted">
+        {t('timetable.zone', { zone: timeZone })}
+      </p>
+      <div data-testid="timetable-form-when" className={when}>
+        {phone ? (
+          <div data-testid="timetable-weekday-field" className="col-span-2 flex flex-col gap-1.5">
+            <span id="timetable-weekday-label" data-testid="timetable-weekday-label" className="text-body-sm font-medium text-fg-secondary">
+              {t('timetable.weekday')}
+            </span>
+            <div data-testid="timetable-weekday" role="radiogroup" aria-labelledby="timetable-weekday-label" aria-invalid={weekdayError ? true : undefined} className="grid grid-cols-[repeat(auto-fit,minmax(2.5rem,1fr))] gap-1.5">
+              {WEEKDAYS.map((d) => {
+                const on = draft.weekday === String(d)
+                return (
+                  <button
+                    key={d}
+                    type="button"
+                    role="radio"
+                    aria-checked={on}
+                    aria-label={weekdayName(locale, d)}
+                    data-testid={`timetable-weekday-${d}`}
+                    onClick={() => setDraft({ ...draft, weekday: String(d) })}
+                    className={cn(
+                      'min-h-11 rounded-control border px-1 text-body-sm font-semibold capitalize focus-visible:shadow-glow focus-visible:outline-hidden',
+                      on ? 'border-accent bg-accent-subtle text-accent-fg-strong' : 'border-border bg-surface text-fg',
+                    )}
+                  >
+                    {weekdayName(locale, d, 'short')}
+                  </button>
+                )
+              })}
+            </div>
+            {weekdayError && (
+              <p data-testid="timetable-weekday-error" role="alert" className="text-body-sm text-danger-fg">
+                {weekdayError}
+              </p>
+            )}
+          </div>
+        ) : (
+          <Select
+            testId="timetable-weekday"
+            label={t('timetable.weekday')}
+            value={draft.weekday}
+            error={weekdayError}
+            onChange={(e) => setDraft({ ...draft, weekday: e.target.value })}
+            options={WEEKDAYS.map((d) => ({ value: String(d), label: weekdayName(locale, d) }))}
+          />
+        )}
+        <Input
+          testId="timetable-start"
+          label={t('timetable.start')}
+          type="time"
+          required
+          value={draft.start}
+          error={fieldError('starts_local')}
+          onChange={(e) => setDraft({ ...draft, start: e.target.value })}
+        />
+        <Input
+          testId="timetable-minutes"
+          label={t('attendance.minutes')}
+          type="number"
+          inputMode="numeric"
+          min={10}
+          max={480}
+          required
+          value={draft.minutes}
+          error={fieldError('minutes')}
+          onChange={(e) => setDraft({ ...draft, minutes: e.target.value })}
+        />
+      </div>
+      <div data-testid="timetable-form-where" className={pair}>
+        <Select
+          testId="timetable-group"
+          label={t('attendance.group')}
+          value={draft.group}
+          error={fieldError('group_id')}
+          onChange={(e) => setDraft({ ...draft, group: e.target.value })}
+          options={groupOptions}
+        />
+        <Input
+          testId="timetable-room"
+          label={t('timetable.roomLabel')}
+          hint={t('timetable.roomHint', { max: fmt.number(MAX_ROOM) })}
+          value={draft.room}
+          error={fieldError('room')}
+          onChange={(e) => setDraft({ ...draft, room: e.target.value })}
+        />
+      </div>
+      <div data-testid="timetable-form-dates" className={pair}>
+        <Input
+          testId="timetable-from"
+          label={t('timetable.from')}
+          type="date"
+          required
+          value={draft.from}
+          error={fieldError('active_from')}
+          onChange={(e) => setDraft({ ...draft, from: e.target.value })}
+        />
+        <Input
+          testId="timetable-to"
+          label={t('timetable.to')}
+          hint={t('timetable.toHint')}
+          type="date"
+          value={draft.to}
+          error={fieldError('active_to')}
+          onChange={(e) => setDraft({ ...draft, to: e.target.value })}
+        />
+      </div>
+      {err && err.field === null && <FormError testId="timetable-form-error" message={t(err.key)} />}
+    </form>
+  )
+  const title = t(slot ? 'timetable.editTitle' : 'timetable.addTitle')
+  // A phone gets the artboard's bottom sheet (MobileSlot), the rest a dialog; one form and one set of rules.
+  if (phone) {
+    return (
+      <BottomSheet
+        testId="timetable-modal"
+        open
+        onClose={close}
+        busy={save.isPending}
+        title={title}
+        closeLabel={t('common.close')}
+        footer={
+          <>
+            {slot && (
+              <Button testId="timetable-modal-delete" size="lg" variant="danger-outline" disabled={save.isPending} onClick={() => onDelete(slot)}>
+                <Icon testId="timetable-modal-delete-icon" name="trash" size={16} />
+                {t('common.delete')}
+              </Button>
+            )}
+            <Button testId="timetable-modal-submit" size="lg" type="submit" form="timetable-form" loading={save.isPending}>
+              {submitLabel}
+            </Button>
+          </>
+        }
+      >
+        {form}
+      </BottomSheet>
+    )
+  }
   return (
     <Modal
       testId="timetable-modal"
       open
       onClose={close}
-      title={t(slot ? 'timetable.editTitle' : 'timetable.addTitle')}
+      title={title}
       closeLabel={t('common.close')}
       footer={
         <>
           <Button testId="timetable-modal-cancel" variant="ghost" onClick={close}>
-            {t('common.cancel')}
+            {cancelLabel}
           </Button>
           <Button testId="timetable-modal-submit" type="submit" form="timetable-form" loading={save.isPending}>
-            {slot ? t('common.save') : t('timetable.add')}
+            {submitLabel}
           </Button>
         </>
       }
     >
-      <form id="timetable-form" data-testid="timetable-form" onSubmit={submit} noValidate className="flex flex-col gap-4">
-        <p data-testid="timetable-form-zone" className="text-sm text-fg-muted">
-          {t('timetable.zone', { zone: timeZone })}
-        </p>
-        <div data-testid="timetable-form-when" className="grid gap-4 sm:grid-cols-3">
-          <Select
-            testId="timetable-weekday"
-            label={t('timetable.weekday')}
-            value={draft.weekday}
-            error={fieldError('weekday')}
-            onChange={(e) => setDraft({ ...draft, weekday: e.target.value })}
-            options={WEEKDAYS.map((d) => ({ value: String(d), label: weekdayName(locale, d) }))}
-          />
-          <Input
-            testId="timetable-start"
-            label={t('timetable.start')}
-            type="time"
-            required
-            value={draft.start}
-            error={fieldError('starts_local')}
-            onChange={(e) => setDraft({ ...draft, start: e.target.value })}
-          />
-          <Input
-            testId="timetable-minutes"
-            label={t('attendance.minutes')}
-            type="number"
-            inputMode="numeric"
-            min={10}
-            max={480}
-            required
-            value={draft.minutes}
-            error={fieldError('minutes')}
-            onChange={(e) => setDraft({ ...draft, minutes: e.target.value })}
-          />
-        </div>
-        <div data-testid="timetable-form-where" className="grid gap-4 sm:grid-cols-2">
-          <Select
-            testId="timetable-group"
-            label={t('attendance.group')}
-            value={draft.group}
-            error={fieldError('group_id')}
-            onChange={(e) => setDraft({ ...draft, group: e.target.value })}
-            options={groupOptions}
-          />
-          <Input
-            testId="timetable-room"
-            label={t('timetable.roomLabel')}
-            hint={t('timetable.roomHint', { max: fmt.number(MAX_ROOM) })}
-            value={draft.room}
-            error={fieldError('room')}
-            onChange={(e) => setDraft({ ...draft, room: e.target.value })}
-          />
-        </div>
-        <div data-testid="timetable-form-dates" className="grid gap-4 sm:grid-cols-2">
-          <Input
-            testId="timetable-from"
-            label={t('timetable.from')}
-            type="date"
-            required
-            value={draft.from}
-            error={fieldError('active_from')}
-            onChange={(e) => setDraft({ ...draft, from: e.target.value })}
-          />
-          <Input
-            testId="timetable-to"
-            label={t('timetable.to')}
-            hint={t('timetable.toHint')}
-            type="date"
-            value={draft.to}
-            error={fieldError('active_to')}
-            onChange={(e) => setDraft({ ...draft, to: e.target.value })}
-          />
-        </div>
-        {err && err.field === null && <FormError testId="timetable-form-error" message={t(err.key)} />}
-      </form>
+      {form}
     </Modal>
   )
 }

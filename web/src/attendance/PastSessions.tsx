@@ -168,7 +168,7 @@ export function PastSessions({ cls, groupId, orgId, readOnly }: { cls: SchoolCla
                 <span data-testid={`attendance-past-${s.id}-rate`} className={cn('font-bold tabular-nums', rate !== null && rate < LOW_RATE ? 'text-danger-fg' : 'text-fg')}>
                   {rate === null ? '–' : formatPercent(fmt, rate, 0)}
                 </span>
-                <div data-testid={`attendance-past-${s.id}-actions`} className="flex items-center justify-end gap-1.5 justify-self-end">
+                <div data-testid={`attendance-past-${s.id}-actions`} className="flex items-center justify-end gap-1.5 justify-self-end max-md:order-last max-md:col-span-2">
                   {s.to_verify && !readOnly && (
                     <Button testId={`attendance-past-${s.id}-verify`} variant="secondary" size="sm" loading={verify.isPending && verify.variables === s.id} onClick={() => verify.mutate(s.id)}>
                       {t('attendance.verify')}

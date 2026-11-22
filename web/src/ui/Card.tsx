@@ -77,7 +77,7 @@ export function CardHeader({ testId, title, titleId, size = 'md', action, classN
         {title}
       </h2>
       {action && (
-        <div data-testid={`${testId}-action`} className="flex items-center gap-2 text-body-sm font-medium">
+        <div data-testid={`${testId}-action`} className="flex max-w-full flex-wrap items-center gap-2 text-body-sm font-medium">
           {action}
         </div>
       )}

@@ -10,6 +10,9 @@ import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId } from '../test/testids'
 import { ClassTimeZone } from './ClassTimeZone'
+import { stubDesktopViewport } from '../test/viewport'
+
+stubDesktopViewport()
 import type { SchoolClass } from '../workspace/classes-api'
 
 // The org's time zone everywhere (M7-T09, ROADMAP 2.9 rule 13): a

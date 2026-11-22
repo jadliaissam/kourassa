@@ -5,7 +5,7 @@ import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import type { AttendanceSession, Grid } from '../workspace/attendance-api'
 import type { SchoolClass } from '../workspace/classes-api'
-import { ROW_HEIGHT } from './AttendanceGrid'
+import { GRID_VARS, ROW_HEIGHT } from './AttendanceGrid'
 
 // The Attendance tab's history (M1-T18): past sessions a page at a time, the
 // group filter, and the virtualized grid whose cell edit updates the counts.
@@ -117,4 +117,25 @@ test('the grid: 300 × 30 renders only the visible rows, scrolls, and a cell edi
   expect(screen.getByTestId('attendance-grid-col-g0-count')).toHaveTextContent('291/300')
   // Day and month in the header (not a cut short date).
   expect(screen.getByTestId('attendance-grid-col-g0-date')).toHaveTextContent('01/01')
+})
+
+test('the grid: the name column is a variable, narrow on a phone and wide from md, shared by the header, the rows and the width', async () => {
+  backend()
+  renderApp('/workspace/org-a/classes/k?tab=attendance')
+  fireEvent.click(await screen.findByTestId('attendance-view-grid'))
+  const scroller = await screen.findByTestId('attendance-grid-scroller')
+  // The widths are declared once, as variables with a phone value and an md one.
+  expect(GRID_VARS).toContain('[--grid-name:7rem]')
+  expect(GRID_VARS).toContain('md:[--grid-name:16rem]')
+  for (const c of GRID_VARS.split(' ')) expect(scroller).toHaveClass(c)
+  // No fixed 16rem left in the inline widths: every one reads the variables.
+  const head = screen.getByTestId('attendance-grid-head')
+  expect(head.getAttribute('style')).toContain('var(--grid-name)')
+  expect(head.getAttribute('style')).not.toContain('16rem')
+  expect(screen.getByTestId('attendance-grid-body').getAttribute('style')).toContain('var(--grid-name)')
+  expect(await screen.findByTestId('attendance-grid-row-m0')).toHaveAttribute('style', expect.stringContaining('var(--grid-name)'))
+  // The truncated name keeps its full text as the title; the column sticks to the start edge (RTL-safe).
+  const name = screen.getByTestId('attendance-grid-row-m0-name')
+  expect(name).toHaveAttribute('title', 'Étudiant 000')
+  expect(name).toHaveClass('sticky', 'start-0', 'truncate')
 })

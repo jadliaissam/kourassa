@@ -22,6 +22,7 @@ import { Icon } from '../ui/Icon'
 import { InfoBanner } from '../ui/InfoBanner'
 import { StackedProgressBar } from '../ui/ProgressBar'
 import { SearchField } from '../ui/SearchField'
+import { StickyActionBar } from '../ui/StickyActionBar'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
 import { useIsPhone } from '../ui/useIsPhone'
@@ -59,7 +60,7 @@ function matches(row: RosterRow, filter: Filter): boolean {
 const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
 /** The row's grid: student, status, arrival, participation, actions (desktop); stacked on a phone. */
-const ROW_GRID = 'md:grid md:grid-cols-[minmax(0,2fr)_7.5rem_minmax(0,1.4fr)_5rem_13rem] md:items-center md:gap-x-4'
+const ROW_GRID = 'max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:items-center max-md:gap-x-3 max-md:gap-y-1 md:grid md:grid-cols-[minmax(0,2fr)_7.5rem_minmax(0,1.4fr)_5rem_13rem] md:items-center md:gap-x-4'
 
 export function LiveRosterPage() {
   const { t, locale } = useI18n()
@@ -174,9 +175,27 @@ export function LiveRosterPage() {
   const group = r ? r.group_name || t('attendance.wholeClass') : ''
   const pct = (n: number) => (total ? (n / total) * 100 : 0)
   const showStep = phone && stepping
+  // The session's actions: in the header on a laptop, in the bar above the bottom edge on a phone.
+  const projectLink = open && (
+    <Link
+      data-testid="live-project"
+      to="/workspace/$orgId/classes/$classId/sessions/$sessionId/projector"
+      params={{ orgId, classId, sessionId }}
+      className={cn(buttonClasses(phone ? 'secondary' : 'primary', phone ? 'lg' : 'md'), phone && 'flex-1')}
+    >
+      <Icon testId="live-project-icon" name="monitor" size={16} />
+      {t('projector.open')}
+    </Link>
+  )
+  const closeButton = open && (
+    <Button testId="live-close" size={phone ? 'lg' : 'md'} variant={phone ? 'danger' : 'danger-outline'} onClick={() => setConfirming(true)}>
+      <Icon testId="live-close-icon" name="stop" size={15} />
+      {t('attendance.close')}
+    </Button>
+  )
 
   return (
-    <main data-testid="live" className="mx-auto flex min-h-dvh w-full max-w-7xl flex-col bg-canvas p-4 text-fg md:px-7 md:py-6">
+    <main data-testid="live" className="mx-auto flex min-h-dvh w-full max-w-7xl flex-col bg-canvas p-4 text-fg max-md:pb-0 md:px-7 md:py-6">
       <PageHeader
         testId="live-head"
         breadcrumb={
@@ -220,33 +239,7 @@ export function LiveRosterPage() {
               ].filter(Boolean)
             : undefined
         }
-        actions={
-          <>
-            {phone && open && (
-              <Button testId={showStep ? 'live-remote-exit' : 'live-remote'} variant={showStep ? 'secondary' : 'dark'} onClick={() => setStepping(!showStep)}>
-                <Icon testId="live-remote-icon" name={showStep ? 'list' : 'hand'} size={16} />
-                {t(showStep ? 'live.remote.exit' : 'live.remote')}
-              </Button>
-            )}
-            {open && (
-              <Link
-                data-testid="live-project"
-                to="/workspace/$orgId/classes/$classId/sessions/$sessionId/projector"
-                params={{ orgId, classId, sessionId }}
-                className={buttonClasses('primary', 'md')}
-              >
-                <Icon testId="live-project-icon" name="monitor" size={16} />
-                {t('projector.open')}
-              </Link>
-            )}
-            {open && (
-              <Button testId="live-close" variant="danger-outline" onClick={() => setConfirming(true)}>
-                <Icon testId="live-close-icon" name="stop" size={15} />
-                {t('attendance.close')}
-              </Button>
-            )}
-          </>
-        }
+        actions={phone ? undefined : <>{projectLink}{closeButton}</>}
       />
 
       {query.isPending ? (
@@ -280,7 +273,7 @@ export function LiveRosterPage() {
             </InfoBanner>
           )}
           <section data-testid="live-panel" aria-label={t('projector.live')} className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-4">
-            <dl data-testid="live-counts" className="grid grid-cols-2 gap-2 text-start md:grid-cols-4 md:gap-3">
+            <dl data-testid="live-counts" className="grid grid-cols-4 gap-1.5 text-start md:gap-3">
               {(
                 [
                   ['present', 'bg-success-subtle text-success-fg'],
@@ -289,11 +282,11 @@ export function LiveRosterPage() {
                   ['missing', 'bg-neutral-subtle text-fg-secondary'],
                 ] as const
               ).map(([k, tone]) => (
-                <div key={k} data-testid={`live-count-${k}`} className={cn('rounded-xl px-4 py-3', tone)}>
-                  <dd data-testid={`live-count-${k}-value`} className="font-display text-display tabular-nums">
+                <div key={k} data-testid={`live-count-${k}`} className={cn('rounded-xl px-4 py-3 max-md:px-1.5 max-md:py-2 max-md:text-center', tone)}>
+                  <dd data-testid={`live-count-${k}-value`} className="font-display text-display tabular-nums max-md:text-title-2">
                     {fmt.number(counts[k])}
                   </dd>
-                  <dt data-testid={`live-count-${k}-label`} className="text-body-sm font-semibold">
+                  <dt data-testid={`live-count-${k}-label`} className="text-body-sm font-semibold max-md:text-caption max-md:leading-tight">
                     {t(`live.count.${k}`)}
                   </dt>
                 </div>
@@ -309,6 +302,12 @@ export function LiveRosterPage() {
                 { value: pct(counts.excused), tone: 'accent-muted' },
               ]}
             />
+            {phone && open && (
+              <Button testId={showStep ? 'live-remote-exit' : 'live-remote'} variant={showStep ? 'secondary' : 'dark'} size="lg" onClick={() => setStepping(!showStep)}>
+                <Icon testId="live-remote-icon" name={showStep ? 'list' : 'hand'} size={16} />
+                {t(showStep ? 'live.remote.exit' : 'live.remote')}
+              </Button>
+            )}
             <div data-testid="live-tools" className="flex flex-col gap-3 md:flex-row md:items-center">
               <div data-testid="live-filters" role="group" aria-label={t('live.filter')} className="flex flex-wrap gap-2">
                 {FILTERS.map((f) => (
@@ -362,7 +361,7 @@ export function LiveRosterPage() {
               </p>
             ) : (
               <div data-testid="live-table" className="overflow-hidden rounded-xl border border-border">
-                <div data-testid="live-table-head" aria-hidden="true" className={cn('hidden border-b border-border bg-surface-subtle px-4 py-2 text-body-sm font-semibold text-fg-muted', ROW_GRID, 'md:grid')}>
+                <div data-testid="live-table-head" aria-hidden="true" className="hidden border-b border-border bg-surface-subtle px-4 py-2 text-body-sm font-semibold text-fg-muted md:grid md:grid-cols-[minmax(0,2fr)_7.5rem_minmax(0,1.4fr)_5rem_13rem] md:items-center md:gap-x-4">
                   <span data-testid="live-col-student">{t('live.col.student')}</span>
                   <span data-testid="live-col-status">{t('live.col.status')}</span>
                   <span data-testid="live-col-arrival">{t('live.col.arrival')}</span>
@@ -376,7 +375,7 @@ export function LiveRosterPage() {
                     const arrival = [m.checked_in_at ? fmt.time(m.checked_in_at) : null, source].filter(Boolean).join(' · ')
                     const pts = totals.get(m.member_id)
                     return (
-                      <li key={m.member_id} data-testid={id} className={cn('flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2.5', ROW_GRID)}>
+                      <li key={m.member_id} data-testid={id} className={cn('px-4 py-2.5', ROW_GRID)}>
                         <button
                           type="button"
                           data-testid={`${id}-name`}
@@ -389,6 +388,7 @@ export function LiveRosterPage() {
                             {m.name}
                           </span>
                         </button>
+                        <div data-testid={`${id}-facts`} className="flex min-w-0 items-center gap-2 max-md:col-start-1 max-md:row-start-2 md:contents">
                         {m.status ? (
                           <Badge testId={`${id}-status`} tone={TONE[m.status]} className="justify-self-start">
                             {t(`checkIn.status.${m.status}`)}
@@ -398,13 +398,14 @@ export function LiveRosterPage() {
                             {t('live.notYet')}
                           </Badge>
                         )}
-                        <span data-testid={`${id}-arrival`} className="text-body-sm text-fg-muted max-md:hidden">
+                        <span data-testid={`${id}-arrival`} className="truncate text-body-sm text-fg-muted max-md:text-caption">
                           {arrival || '–'}
                         </span>
+                        </div>
                         <span data-testid={`${id}-participation`} dir="ltr" className={cn('text-body-sm tabular-nums text-fg-muted max-md:hidden', 'text-start')}>
                           {pts ?? '–'}
                         </span>
-                        <div data-testid={`${id}-actions`} className="flex shrink-0 items-center justify-end gap-1 pointer-coarse:gap-3">
+                        <div data-testid={`${id}-actions`} className="flex shrink-0 items-center justify-end gap-1 pointer-coarse:gap-3 max-md:col-start-2 max-md:row-span-2 max-md:row-start-1">
                           {!m.status && open && (
                             <Button
                               testId={`${id}-mark`}
@@ -415,11 +416,11 @@ export function LiveRosterPage() {
                               onClick={() => mark.mutate(m.member_id)}
                             >
                               <Icon testId={`${id}-mark-icon`} name="check" size={15} />
-                              {t('live.markPresent')}
+                              <span data-testid={`${id}-mark-text`} className="max-md:sr-only">{t('live.markPresent')}</span>
                             </Button>
                           )}
                           {correctable && (
-                            <Button testId={`${id}-correct`} size="sm" variant="ghost" aria-label={t('correction.open', { name: m.name })} onClick={() => setCorrecting(m)}>
+                            <Button testId={`${id}-correct`} size="sm" variant="ghost" aria-label={t('correction.open', { name: m.name })} className={cn(!m.status && open && 'max-md:hidden')} onClick={() => setCorrecting(m)}>
                               {t('correction.action')}
                             </Button>
                           )}
@@ -440,6 +441,12 @@ export function LiveRosterPage() {
       <div data-testid="live-justifications" className="mt-6 empty:hidden">
         <JustificationsPanel classId={classId} sessionId={sessionId} readOnly={locked} />
       </div>
+      {phone && open && (
+        <StickyActionBar testId="live-actions" label={t('live.actions')} className="-mx-4 mt-4">
+          {projectLink}
+          {closeButton}
+        </StickyActionBar>
+      )}
       <CorrectionModal classId={classId} sessionId={sessionId} row={correcting} onClose={() => setCorrecting(null)} />
       <ParticipationModal classId={classId} sessionId={sessionId} member={marking} onClose={() => setMarking(null)} />
       <ConfirmModal

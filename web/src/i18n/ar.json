@@ -2105,6 +2105,7 @@
   "live.count.missing": "لم يسجلوا بعد",
   "live.count.present": "الحاضرون",
   "live.error.notExpected": "هذا الطالب غير متوقع في هذه الحصة.",
+  "live.actions": "إجراءات الحصة",
   "live.filter": "تصفية القائمة",
   "live.filter.all": "الكل",
   "live.filter.late": "المتأخرون",
