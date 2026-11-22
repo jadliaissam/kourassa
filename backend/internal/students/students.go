@@ -86,6 +86,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("POST /app/classes/{id}/students/bulk/mute", authz.Professor, s.run(authz.Update, s.bulkMute))
 	reg.Handle("POST /app/classes/{id}/students/bulk/remove", authz.Professor, s.run(authz.Update, s.bulkRemove))
 	reg.Handle("POST /app/classes/{id}/students/bulk/message", authz.Professor, s.bulkMessage)
+	s.profileRoutes(reg)
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error

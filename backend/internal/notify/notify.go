@@ -96,6 +96,12 @@ const (
 	// badge}: the catalogue key only. The bell only: no email category
 	// (Category is ""), so it never emails.
 	BadgeEarned = "badge.earned"
+
+	// StudentReminder: the class's professor sent the student a reminder from
+	// the student's profile (UX4-T05s, at most one per student per rolling
+	// 24 hours). {class, class_title}: never a text. The bell only: no email
+	// category (Category is ""), so it never emails.
+	StudentReminder = "student.reminder"
 )
 
 const (
