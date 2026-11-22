@@ -650,6 +650,12 @@
   --projection-fg-muted: var(--color-lilac-300);
   --projection-ring: var(--color-indigo-300);
   --projection-code: var(--color-indigo-200);
+  /* The projection's counts: arrived (green) and late (amber) on dark tints. */
+  --projection-success-bg: var(--color-green-950);
+  --projection-success: var(--color-green-400);
+  --projection-success-fg: var(--color-green-300);
+  --projection-warning-bg: var(--color-amber-950);
+  --projection-warning: var(--color-amber-300);
 
   --scrim: oklch(0.198 0.01 285.46 / 0.45);
 
@@ -768,6 +774,12 @@
   --projection-fg-muted: var(--color-lilac-300);
   --projection-ring: var(--color-indigo-300);
   --projection-code: var(--color-indigo-200);
+  /* The projection's counts: arrived (green) and late (amber) on dark tints. */
+  --projection-success-bg: var(--color-green-950);
+  --projection-success: var(--color-green-400);
+  --projection-success-fg: var(--color-green-300);
+  --projection-warning-bg: var(--color-amber-950);
+  --projection-warning: var(--color-amber-300);
 
   --scrim: oklch(0 0 0 / 0.6);
 
@@ -874,6 +886,11 @@
   --color-projection-fg-muted: var(--projection-fg-muted);
   --color-projection-ring: var(--projection-ring);
   --color-projection-code: var(--projection-code);
+  --color-projection-success-bg: var(--projection-success-bg);
+  --color-projection-success: var(--projection-success);
+  --color-projection-success-fg: var(--projection-success-fg);
+  --color-projection-warning-bg: var(--projection-warning-bg);
+  --color-projection-warning: var(--projection-warning);
   --color-scrim: var(--scrim);
 
   /* Referenced, not copied: Tailwind would otherwise inline the light values

@@ -164,6 +164,16 @@ test('a student signs up from a join link, verifies the address and logs in agai
   // times it from the check-in).
   await expect(projector.getByTestId('projector-present-count')).toHaveText('1', { timeout: 1000 })
   for (const p of [prof, remote]) await expect(p.getByTestId(row)).toContainText('Présent', { timeout: 1000 })
+  // The phone remote steps through the roster one student at a time (UX5-T03):
+  // a participation point, then a correction with a reason.
+  await remote.getByTestId('live-remote').click()
+  await expect(remote.getByTestId('live-step-status')).toContainText('Présent')
+  await remote.getByTestId('live-step-plus').click()
+  await expect(remote.getByTestId('live-step-net')).toContainText('+1')
+  await remote.getByTestId('live-step-set-late').click()
+  await remote.getByTestId('live-step-preset-late').click()
+  await remote.getByTestId('live-step-reason-save').click()
+  await expect(remote.getByTestId('live-step-status')).toContainText('En retard')
   await projector.close()
   await expect(student.getByTestId('checkin-confirmation-class')).toHaveText('L3 Étudiants')
   await student.getByTestId('checkin-confirmation-dismiss').click()

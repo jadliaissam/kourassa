@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { act, screen, waitFor } from '@testing-library/react'
 import type { Account } from '../auth/session'
 import { PROFESSOR, fakeApi, json } from '../test/fakeApi'
 import type { MockSocket } from '../test/mockSocket'
@@ -51,12 +51,12 @@ afterEach(() => vi.useRealTimers())
 test('the projector shows the QR code of the deep link, the typed code, the counts, the countdown and the ticker', async () => {
   const { container } = await open()
   expect(await screen.findByTestId('projector-qr')).toHaveAttribute('data-value', STATE.url)
-  expect(screen.getByTestId('projector-code')).toHaveTextContent('K7P2QX')
+  expect(screen.getByTestId('projector-code')).toHaveAttribute('data-code', 'K7P2QX')
   expect(screen.getByTestId('projector-title')).toHaveTextContent('L3 Info')
   expect(screen.getByTestId('projector-group')).toHaveTextContent('TD1')
   expect(screen.getByTestId('projector-present-count')).toHaveTextContent('3')
   // Late after 09:10:00, server time 09:02:05.
-  expect(screen.getByTestId('projector-countdown')).toHaveTextContent(/^Retard dans 7:5[56]$/)
+  expect(screen.getByTestId('projector-countdown')).toHaveTextContent(/^Retard dans\s*7:5[56]$/)
   expect(screen.getByTestId('projector-tick-0')).toHaveTextContent('Salma K.')
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
@@ -86,13 +86,13 @@ test('the code refreshes when its step ends, even with check-ins pushed meanwhil
     act(() => sockets.last.receive({ type: 'attendance.checked_in', topic: TOPIC, data: { session_id: 's1', tick: { status: 'present', at: STATE.now, name: `S${i}` } } }))
   }
   await act(() => vi.advanceTimersByTimeAsync(16))
-  expect(screen.getByTestId('projector-countdown')).toHaveTextContent(/^Retard dans 7:4[2-4]$/)
+  expect(screen.getByTestId('projector-countdown')).toHaveTextContent(/^Retard dans\s*7:4[2-4]$/)
   expect(sockets.last.lastSent('attendance.projector')!.id).toBe(first)
   // The step ends at 09:02:20 (15 s after the answer): asked again by then.
   await act(() => vi.advanceTimersByTimeAsync(4_000))
   await waitFor(() => expect(sockets.last.lastSent('attendance.projector')!.id).not.toBe(first))
   await answer(sockets.last, { ...STATE, code: { ...STATE.code!, code: 'M9R3TW', valid_until: '2026-10-31T09:02:40Z' }, now: '2026-10-31T09:02:20Z' })
-  expect(await screen.findByText('M9R3TW')).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByTestId('projector-code')).toHaveAttribute('data-code', 'M9R3TW'))
 })
 
 test('after a reconnect the projector asks again (its channel went with the old connection)', async () => {
@@ -119,7 +119,7 @@ test('a failed refresh keeps the last state on screen', async () => {
   await act(() => vi.advanceTimersByTimeAsync(15_300))
   await answer(sockets.last, { error: 'internal' })
   await act(() => vi.advanceTimersByTimeAsync(1_100))
-  expect(screen.getByTestId('projector-code')).toHaveTextContent('K7P2QX')
+  expect(screen.getByTestId('projector-code')).toHaveAttribute('data-code', 'K7P2QX')
   expect(screen.queryByTestId('projector-error')).not.toBeInTheDocument()
 })
 
@@ -133,15 +133,13 @@ test('a read-only class shows why there is no code', async () => {
   expect(await screen.findByTestId('projector-closed')).toHaveTextContent('Cette classe est en lecture seule')
 })
 
-test('hidden names, a closed session and the remote QR code', async () => {
+test('hidden names, a closed session and no remote button', async () => {
   await open({ ...STATE, show_names: false, status: 'closed', code: undefined, url: undefined, ticker: [{ status: 'present', at: STATE.now }] })
   expect(await screen.findByTestId('projector-closed')).toHaveTextContent('Cette séance est close.')
   expect(screen.queryByTestId('projector-qr')).not.toBeInTheDocument()
   expect(screen.queryByTestId('projector-countdown')).not.toBeInTheDocument()
   expect(screen.getByTestId('projector-names-hidden')).toBeInTheDocument()
-  fireEvent.click(screen.getByTestId('projector-remote'))
-  const modal = await screen.findByTestId('projector-remote-modal')
-  expect(await within(modal).findByTestId('projector-remote-qr')).toHaveAttribute('data-value', 'http://localhost:3000/workspace/org-a/classes/k/sessions/s1/live')
+  expect(screen.queryByTestId('projector-remote')).not.toBeInTheDocument()
 })
 
 test('another professor’s session is not found', async () => {

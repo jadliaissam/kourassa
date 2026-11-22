@@ -478,6 +478,10 @@ const workspaceProjectorRoute = createRoute({
 const workspaceLiveRoute = createRoute({
   getParentRoute: () => workspaceOrgRoute,
   path: 'classes/$classId/sessions/$sessionId/live',
+  // `remote`: the phone remote (one student at a time), in the URL so a reload or back keeps it.
+  validateSearch: (search: Record<string, unknown>): { remote?: true } => ({
+    remote: search.remote === true || search.remote === 'true' || search.remote === 1 || search.remote === '1' ? true : undefined,
+  }),
   component: lazyRouteComponent(() => import('./pages/LiveRosterPage'), 'LiveRosterPage'),
 })
 

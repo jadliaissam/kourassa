@@ -154,7 +154,7 @@ test('a professor creates a class, edits it, regenerates its join code and runs 
   await expect(session).toHaveText('En cours')
   // The projector (M1-T12): the QR code and the typed code over the socket.
   await prof.locator('[data-testid^="attendance-session-"][data-testid$="-project"]').click()
-  await expect(prof.getByTestId('projector-code')).toHaveText(/^[A-HJ-NP-Z2-9]{6}$/)
+  await expect(prof.getByTestId('projector-code')).toHaveAttribute('data-code', /^[A-HJ-NP-Z2-9]{6}$/)
   await expect(prof.getByTestId('projector-qr')).toHaveAttribute('data-value', /\/c\/[0-9a-f-]{36}#t=[\w-]{16}$/)
   await prof.getByTestId('projector-back').click()
   await expect(prof).toHaveURL(/tab=attendance$/)

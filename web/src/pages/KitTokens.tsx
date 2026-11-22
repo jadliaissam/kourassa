@@ -77,7 +77,7 @@ const COLOR_GROUPS: { id: string; title: string; names: string[] }[] = [
   {
     id: 'projection',
     title: 'Projection and scrim',
-    names: ['projection-bg', 'projection-surface', 'projection-fg', 'projection-fg-muted', 'projection-ring', 'projection-code', 'scrim'],
+    names: ['projection-bg', 'projection-surface', 'projection-fg', 'projection-fg-muted', 'projection-ring', 'projection-code', 'projection-success-bg', 'projection-success', 'projection-success-fg', 'projection-warning-bg', 'projection-warning', 'scrim'],
   },
   { id: 'live', title: 'Open-session banner', names: ['live', 'live-fg', 'live-bar', 'live-dot'] },
 ]
@@ -107,6 +107,9 @@ const PAIRS: [string, string][] = [
   ['fg-muted', 'segmented-track'],
   ['cyan-fg', 'cyan-subtle'],
   ['projection-fg-muted', 'projection-bg'],
+  ['projection-success', 'projection-success-bg'],
+  ['projection-success-fg', 'projection-success-bg'],
+  ['projection-warning', 'projection-warning-bg'],
 ]
 
 const ELEVATIONS = ['xs', 'sm', 'md', 'lg', 'fab', 'glow']
