@@ -230,6 +230,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"member_badges.member_id":       followsMembership, // M11-T02a; the opt-in is a column of the membership
 		"member_flag_snoozes.member_id": followsMembership, // M11-T03a
 		"roster_entries.claimed_by":     followsMembership,
+		"student_reminders.member_id":   followsMembership, // UX4-T05s
 		// Moved (decision 3).
 		"class_members.account_id": moved, "files.owner_id": moved, "chat_messages.sender_id": moved,
 		"chat_messages.deleted_by": moved, "chat_reads.account_id": moved, "chat_reactions.account_id": moved, "chat_reports.reporter_id": moved, "chat_reports.author_id": moved,
@@ -258,7 +259,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		"lab_feedback.given_by": notStudent, "member_notes.updated_by": notStudent, "org_ai_budgets.updated_by": notStudent,
 		"org_ai_keys.created_by": notStudent, "org_memberships.professor_id": notStudent,
 		"participation_marks.created_by": notStudent, "password_resets.requested_by": notStudent,
-		"professor_ai_keys.owner_id": notStudent, "questions.owner_id": notStudent, "roster_imports.created_by": notStudent, "roster_invites.sent_by": notStudent,
+		"professor_ai_keys.owner_id": notStudent, "questions.owner_id": notStudent, "roster_imports.created_by": notStudent, "roster_invites.sent_by": notStudent, "student_reminders.sent_by": notStudent,
 		"rubrics.owner_id": notStudent, "sessions.impersonator_id": notStudent,
 		// History.
 		"audit_log.actor_id": history, "audit_log.target_id": history,

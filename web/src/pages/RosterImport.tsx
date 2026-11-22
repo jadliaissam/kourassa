@@ -222,7 +222,7 @@ export function RosterImportModal({
         expectedAbsent: preview!.summary.absent,
       }),
     onSuccess: (s) => {
-      setNearCommitted(preview?.rows.filter((r) => r.near_match).length ?? 0)
+      setNearCommitted(preview?.rows?.filter((r) => r.near_match).length ?? 0)
       toast.push({ kind: 'success', message: t('roster.done', { created: s.created, updated: s.updated, skipped: s.skipped }) })
     },
   })
@@ -261,9 +261,9 @@ export function RosterImportModal({
   const options = (headers: string[]) => headers.map((_, i) => ({ value: String(i), label: column(headers, i) }))
   const canPreview = mapping !== null && mapping.name.length > 0 && (mapping.institutional_id !== null || mapping.email !== null)
   const importable = preview ? preview.counts.new + preview.counts.update : 0
-  const needsConfirm = (preview?.unknown_groups.length ?? 0) > 0
-  const errors = preview?.rows.filter((r) => r.status === 'error') ?? []
-  const near = preview?.rows.filter((r) => r.near_match && r.status !== 'error') ?? []
+  const needsConfirm = (preview?.unknown_groups?.length ?? 0) > 0
+  const errors = preview?.rows?.filter((r) => r.status === 'error') ?? []
+  const near = preview?.rows?.filter((r) => r.near_match && r.status !== 'error') ?? []
   const rerun = () => {
     commit.reset()
     setCreateGroups(false)
@@ -496,7 +496,7 @@ export function RosterImportModal({
                 {t('roster.unknownGroups')}
               </p>
               <p data-testid="roster-import-groups-list" className="flex flex-wrap gap-1">
-                {preview.unknown_groups.map((g) => (
+                {(preview.unknown_groups ?? []).map((g) => (
                   <Badge key={`${g.kind}-${g.name}`} testId={`roster-group-${g.kind}-${g.name}`}>
                     {`${t(`students.kind.${g.kind}`)} · ${g.name}${g.students !== undefined ? ` · ${t('roster.groupStudents', { count: g.students })}` : ''}`}
                   </Badge>
@@ -551,7 +551,7 @@ export function RosterImportModal({
                   {t('roster.remove.listTitle', { count: preview.summary.absent })}
                 </p>
                 <ul data-testid="roster-import-absent-list" className="max-h-40 overflow-y-auto rounded-lg border border-border bg-surface text-sm">
-                  {preview.absent.map((a, i) => (
+                  {(preview.absent ?? []).map((a, i) => (
                     <li key={a.entry_id ?? a.member_id ?? i} data-testid={`roster-absent-${i}`} className="flex flex-wrap gap-x-2 border-b border-border px-3 py-1.5 last:border-b-0">
                       <span data-testid={`roster-absent-name-${i}`}>{a.name}</span>
                       {a.institutional_id && (
@@ -562,9 +562,9 @@ export function RosterImportModal({
                     </li>
                   ))}
                 </ul>
-                {preview.summary.absent > preview.absent.length && (
+                {preview.summary.absent > (preview.absent ?? []).length && (
                   <p data-testid="roster-import-absent-more" className="text-xs text-fg-muted">
-                    {t('roster.moreErrors', { count: preview.summary.absent - preview.absent.length })}
+                    {t('roster.moreErrors', { count: preview.summary.absent - (preview.absent ?? []).length })}
                   </p>
                 )}
                 <p data-testid="roster-import-absent-history" className="text-caption text-fg-muted">

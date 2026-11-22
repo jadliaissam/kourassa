@@ -33,7 +33,7 @@ var paramRe = regexp.MustCompile(`sqlc\.narg\((\w+)\)|sqlc\.arg\((\w+)\)|@(\w+)`
 func realQuery(t *testing.T, name string) (string, []string) {
 	t.Helper()
 	var body []string
-	for _, file := range []string{"students_roster.sql", "participation.sql", "roster.sql"} {
+	for _, file := range []string{"students_roster.sql", "participation.sql", "roster.sql", "student_profile.sql"} {
 		b, err := os.ReadFile("../db/queries/" + file)
 		if err != nil {
 			t.Fatal(err)
@@ -218,6 +218,33 @@ func (f *fixture) noise(t *testing.T, org, class, owner uuid.UUID, tag string, n
 		FROM roster_entries WHERE class_id = $2 AND org_id = $1`, org, class, owner)
 }
 
+// noiseProfile adds what the student profile reads to a class that has its
+// members: ten normal labs and five assignments with submissions of half the
+// members, five closed quizzes with an attempt of half, the class channel with
+// five messages per member, and a reminder per member (a twentieth of them in
+// the last day).
+func (f *fixture) noiseProfile(t *testing.T, org, class, owner uuid.UUID) {
+	t.Helper()
+	f.exec(t, `INSERT INTO labs (id, org_id, class_id, kind, title, state) SELECT gen_random_uuid(), $1, $2, 'normal', 'Lab ' || g, 'open' FROM generate_series(1, 10) g`, org, class)
+	f.exec(t, `INSERT INTO lab_exercises (id, org_id, class_id, lab_id, position, title) SELECT gen_random_uuid(), org_id, class_id, id, 0, 'Ex' FROM labs WHERE class_id = $2 AND org_id = $1`, org, class)
+	f.exec(t, `INSERT INTO lab_submissions (id, org_id, class_id, lab_id, exercise_id, member_id, rev)
+		SELECT gen_random_uuid(), e.org_id, e.class_id, e.lab_id, e.id, m.id, 1 FROM lab_exercises e JOIN class_members m ON m.class_id = e.class_id WHERE e.class_id = $2 AND e.org_id = $1 AND random() < 0.5`, org, class)
+	f.exec(t, `INSERT INTO assessments (id, org_id, class_id, kind, title, max_points) SELECT gen_random_uuid(), $1, $2, 'manual', 'Devoir ' || g, 20 FROM generate_series(1, 5) g`, org, class)
+	f.exec(t, `INSERT INTO assignments (assessment_id, org_id, class_id, state) SELECT id, org_id, class_id, 'open' FROM assessments WHERE class_id = $2 AND org_id = $1 AND title LIKE 'Devoir %'`, org, class)
+	f.exec(t, `INSERT INTO assignment_submissions (id, org_id, class_id, assessment_id, member_id, rev)
+		SELECT gen_random_uuid(), a.org_id, a.class_id, a.id, m.id, 1 FROM assessments a JOIN class_members m ON m.class_id = a.class_id WHERE a.class_id = $2 AND a.org_id = $1 AND a.title LIKE 'Devoir %' AND random() < 0.5`, org, class)
+	f.exec(t, `INSERT INTO assessments (id, org_id, class_id, kind, title, state, opens_at, closes_at) SELECT gen_random_uuid(), $1, $2, 'quiz', 'Quiz ' || g, 'closed', now() - interval '10 days', now() - interval '9 days' FROM generate_series(1, 5) g`, org, class)
+	f.exec(t, `INSERT INTO attempts (id, org_id, class_id, assessment_id, member_id, attempt_no, started_at, deadline_at, state, submitted_at, score)
+		SELECT gen_random_uuid(), a.org_id, a.class_id, a.id, m.id, 1, now() - interval '10 days', now() - interval '9 days', 'submitted', now() - interval '10 days', 5
+		FROM assessments a JOIN class_members m ON m.class_id = a.class_id WHERE a.class_id = $2 AND a.org_id = $1 AND a.kind = 'quiz' AND random() < 0.5`, org, class)
+	f.exec(t, `INSERT INTO chat_channels (id, org_id, class_id, kind) VALUES (gen_random_uuid(), $1, $2, 'class')`, org, class)
+	f.exec(t, `INSERT INTO chat_messages (id, org_id, class_id, channel_id, sender_id, client_id, body, created_at)
+		SELECT gen_random_uuid(), m.org_id, m.class_id, ch.id, m.account_id, gen_random_uuid()::text, 'salut', now() - make_interval(hours => g)
+		FROM class_members m JOIN chat_channels ch ON ch.class_id = m.class_id AND ch.kind = 'class', generate_series(1, 5) g WHERE m.class_id = $2 AND m.org_id = $1`, org, class)
+	f.exec(t, `INSERT INTO student_reminders (id, org_id, class_id, member_id, sent_by, sent_at)
+		SELECT gen_random_uuid(), org_id, class_id, id, $3, CASE WHEN random() < 0.05 THEN now() - interval '1 hour' ELSE now() - interval '3 days' END FROM class_members WHERE class_id = $2 AND org_id = $1`, org, class, owner)
+}
+
 // TestStudentsPlans: the class under test holds 300 members and 8 100 attendance
 // records; thirty other classes of the org and a class of another org hold fifty
 // times more. Every real query of the list and of the bulk actions, as the
@@ -232,9 +259,13 @@ func TestStudentsPlans(t *testing.T) {
 	profA, profB := f.world.A.Professor.ID, f.world.B.Professor.ID
 	class := f.class(t)
 	f.noise(t, orgA, class, profA, "Cible", 300, 27)
+	f.noiseProfile(t, orgA, class, profA)
 	for i := range 30 {
 		other := f.class(t)
 		f.noise(t, orgA, other, profA, fmt.Sprintf("Autre%d", i), 300, 27)
+		if i < 10 {
+			f.noiseProfile(t, orgA, other, profA)
+		}
 	}
 	// Another org.
 	y, s := db.NewID(), db.NewID()
@@ -243,7 +274,8 @@ func TestStudentsPlans(t *testing.T) {
 	f.sem = s
 	classB := f.classOf(t, orgB, profB)
 	f.noise(t, orgB, classB, profB, "OrgB", 300, 27)
-	for _, tbl := range []string{"class_members", "accounts", "attendance_sessions", "attendance_records", "participation_marks", "class_groups", "member_groups", "roster_entries", "roster_invites"} {
+	f.noiseProfile(t, orgB, classB, profB)
+	for _, tbl := range []string{"class_members", "accounts", "attendance_sessions", "attendance_records", "participation_marks", "class_groups", "member_groups", "roster_entries", "roster_invites", "labs", "lab_exercises", "lab_submissions", "assessments", "assignments", "assignment_submissions", "attempts", "chat_channels", "chat_messages", "student_reminders"} {
 		f.exec(t, `ANALYZE `+tbl)
 	}
 	// A vacuumed table: the visibility map lets the index-only read skip the heap.
@@ -261,6 +293,15 @@ func TestStudentsPlans(t *testing.T) {
 	rows.Close()
 	t.Logf("class records: %d", f.count(t, `SELECT count(*) FROM attendance_records WHERE class_id = $1`, class))
 
+	// The student profile's member, her account and the class channel.
+	var account, channel uuid.UUID
+	if err := f.owner.QueryRow(context.Background(), `SELECT account_id FROM class_members WHERE id = $1`, members[0]).Scan(&account); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.owner.QueryRow(context.Background(), `SELECT id FROM chat_channels WHERE class_id = $1 AND kind = 'class'`, class).Scan(&channel); err != nil {
+		t.Fatal(err)
+	}
+	f.exec(t, `VACUUM chat_messages`)
 	scope := db.Scope{OrgID: orgA, AccountID: profA, Role: db.RoleProfessor}
 	ro := scope
 	ro.ReadOnly = true
@@ -269,7 +310,7 @@ func TestStudentsPlans(t *testing.T) {
 	// class_groups holds a few groups per class (8 here, 256 rows in all): the
 	// planner reads a table of two pages whole in a generic plan, so it is
 	// checked with sequential scans off, below.
-	big := []string{"class_members", "attendance_records", "attendance_sessions", "participation_marks", "member_groups", "roster_entries", "accounts"}
+	big := []string{"class_members", "attendance_records", "attendance_sessions", "participation_marks", "member_groups", "roster_entries", "accounts", "lab_submissions", "assignment_submissions", "attempts", "chat_messages", "student_reminders"}
 	type tc struct {
 		name    string
 		sc      db.Scope
@@ -308,6 +349,24 @@ func TestStudentsPlans(t *testing.T) {
 			[]string{"class_members_class_id_account_id_key|class_members_pkey"}, map[string]int{"class_members": 320, "accounts": 320}, "the class's members by their class index, accounts by key"},
 		{"CountRosterInvitesSince", scope, map[string]pa{"org_id": org, "sent_by": u(profA), "since": {typ: "timestamptz", val: time.Now().Add(-24 * time.Hour).Format(time.RFC3339)}},
 			[]string{"roster_invites_sender_idx"}, map[string]int{"roster_invites": 700}, "the professor's last day through (sent_by, created_at)"},
+		// The student profile (UX4-T05s).
+		{"StudentProfileMember", ro, map[string]pa{"now": {typ: "timestamptz", val: time.Now().Format(time.RFC3339)}, "member_id": u(members[0]), "class_id": cl, "org_id": org},
+			[]string{"class_members_pkey|class_members_id_class_id_org_id_key"}, map[string]int{"class_members": 3, "accounts": 3, "roster_entries": 320}, "the member by primary key"},
+		{"StudentProfileProgress", ro, map[string]pa{"class_id": cl, "org_id": org, "member_id": u(members[0])},
+			[]string{"attempts_assessment_id_member_id_attempt_no_key"},
+			map[string]int{"lab_submissions": 300, "assignment_submissions": 60, "attempts": 100}, "the member's records by key (the class's works: checked with sequential scans off, below)"},
+		{"StudentProfileActivity", ro, map[string]pa{"member_id": u(members[0]), "account_id": u(account), "class_id": cl, "org_id": org, "owner_id": u(profA), "only_active": {typ: "boolean", val: "false"}, "lim": {typ: "integer", val: "12"}},
+			[]string{"attendance_records_member_idx|attendance_records_pkey", "chat_messages_author_idx"}, map[string]int{"attendance_records": 90, "chat_messages": 60, "lab_submissions": 300, "attempts": 100, "assignment_submissions": 60}, "the member's records by their keys, the newest of each branch"},
+		{"StudentProfileActivity", ro, map[string]pa{"member_id": u(members[0]), "account_id": u(account), "class_id": cl, "org_id": org, "owner_id": u(profA), "only_active": {typ: "boolean", val: "true"}, "lim": {typ: "integer", val: "1"}},
+			[]string{"attendance_records_member_idx|attendance_records_pkey", "chat_messages_author_idx"}, map[string]int{"attendance_records": 90, "chat_messages": 60, "lab_submissions": 300, "attempts": 100, "assignment_submissions": 60}, "the last activity"},
+		{"StudentProfileClassChannel", ro, map[string]pa{"class_id": cl, "org_id": org},
+			nil, map[string]int{"chat_channels": 20}, "the class channel (a small table here: checked with sequential scans off, below)"},
+		{"StudentProfileLastMessage", ro, map[string]pa{"account_id": u(account), "channel_id": u(channel), "org_id": org},
+			[]string{"chat_messages_author_idx|chat_messages_sender_channel_idx"}, map[string]int{"chat_messages": 60}, "the student's messages in the channel"},
+		{"StudentReminderLast", ro, map[string]pa{"member_id": u(members[0]), "class_id": cl, "org_id": org},
+			[]string{"student_reminders_member_idx"}, map[string]int{"student_reminders": 3}, "the student's last reminder"},
+		{"StudentReminderCountSince", ro, map[string]pa{"sent_by": u(profA), "org_id": org, "since": {typ: "timestamptz", val: time.Now().Add(-24 * time.Hour).Format(time.RFC3339)}},
+			[]string{"student_reminders_sender_idx"}, map[string]int{"student_reminders": 700}, "the professor's last day through (sent_by, sent_at)"},
 		{"RemoveRosterEntries", scope, map[string]pa{"org_id": org, "class_id": cl, "import_id": null("uuid"), "ids": uuidArr(members...)},
 			[]string{"roster_entries_pkey|roster_entries_class_idx"}, map[string]int{"roster_entries": 320}, "the selection by primary key (or the class index)"},
 	}
@@ -361,6 +420,22 @@ func TestStudentsPlans(t *testing.T) {
 	p := f.explain(t, ro, "force_generic_plan+noseq", "StudentsRosterGroups", map[string]pa{"org_id": org, "class_id": cl})
 	if n := rowsRead(p.text, "class_groups"); n > 20 || !strings.Contains(p.text, "class_groups_class_id_kind_name_key") {
 		t.Errorf("class groups with sequential scans off: %d rows:\n%s", n, p.text)
+	}
+	// The class's labs and assessments are small tables here (a hundred rows):
+	// with sequential scans off the progress counts and the activity start from
+	// the class's indexes and read only the class's own rows.
+	for _, name := range []string{"StudentProfileProgress", "StudentProfileActivity", "StudentProfileClassChannel"} {
+		args := map[string]pa{"class_id": cl, "org_id": org, "owner_id": u(profA), "channel_id": u(channel), "member_id": u(members[0]), "account_id": u(account), "only_active": {typ: "boolean", val: "false"}, "lim": {typ: "integer", val: "12"}}
+		p := f.explain(t, ro, "force_generic_plan+noseq", name, args)
+		want := map[string]string{"assessments": "assessments_class_idx", "labs": "labs_class_idx"}
+		if name == "StudentProfileClassChannel" {
+			want = map[string]string{"chat_channels": "chat_channels_class_key"}
+		}
+		for tbl, idx := range want {
+			if n := rowsRead(p.text, tbl); n > 40 || !strings.Contains(p.text, idx) {
+				t.Errorf("%s with sequential scans off: %d rows read from %s, no %s:\n%s", name, n, tbl, idx, p.text)
+			}
+		}
 	}
 	// End to end through the service.
 	best := time.Hour

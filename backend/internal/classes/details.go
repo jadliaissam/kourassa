@@ -1,6 +1,7 @@
 package classes
 
 import (
+	"context"
 	"errors"
 	"math"
 	"net/http"
@@ -61,6 +62,45 @@ func rate(came, absent int) *float64 {
 	return &r
 }
 
+// MemberRates is a member's attendance rate over the class's closed sessions
+// and at each group's (the group's sessions and the whole class's, M1-T19's
+// definition), counted in SQL. The student profile (UX4-T05s) reads it too.
+func MemberRates(ctx context.Context, q *dbq.Queries, c dbq.Class, member uuid.UUID) (*float64, []GroupRate, error) {
+	counts, err := q.MemberRates(ctx, dbq.MemberRatesParams{MemberID: member, OrgID: c.OrgID, ClassID: c.ID})
+	if err != nil {
+		return nil, nil, err
+	}
+	var came, absent, wholeCame, wholeAbsent int32
+	for _, x := range counts {
+		came, absent = came+x.Came, absent+x.Absent
+		if x.GroupID == nil {
+			wholeCame, wholeAbsent = x.Came, x.Absent
+		}
+	}
+	rates := make([]GroupRate, 0, len(counts))
+	for _, x := range counts {
+		if x.GroupID != nil {
+			rates = append(rates, GroupRate{*x.GroupID, x.GroupName, x.GroupKind, rate(int(x.Came+wholeCame), int(x.Absent+wholeAbsent))})
+		}
+	}
+	return rate(int(came), int(absent)), rates, nil
+}
+
+// GroupRates maps each group that has closed sessions with a record of the
+// member to her rate there (the fraction 0 to 1 of MemberRates, null with none
+// counted). Groups without a session are absent.
+func GroupRates(ctx context.Context, q *dbq.Queries, c dbq.Class, member uuid.UUID) (map[uuid.UUID]*float64, error) {
+	_, rs, err := MemberRates(ctx, q, c, member)
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[uuid.UUID]*float64, len(rs))
+	for _, g := range rs {
+		out[g.GroupID] = g.Rate
+	}
+	return out, nil
+}
+
 // memberDetails answers GET /app/classes/{id}/members/{memberId}.
 func (s *Service) memberDetails(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
 	ctx := r.Context()
@@ -97,22 +137,9 @@ func (s *Service) memberDetails(w http.ResponseWriter, r *http.Request, a auth.A
 	}
 	// Rates over closed sessions (an open one counts at its close), counted
 	// in SQL (not capped like the history).
-	counts, err := q.MemberRates(ctx, dbq.MemberRatesParams{MemberID: m.MemberID, OrgID: c.OrgID, ClassID: c.ID})
+	overall, rates, err := MemberRates(ctx, q, c, m.MemberID)
 	if err != nil {
 		return err
-	}
-	var came, absent, wholeCame, wholeAbsent int32
-	for _, x := range counts {
-		came, absent = came+x.Came, absent+x.Absent
-		if x.GroupID == nil {
-			wholeCame, wholeAbsent = x.Came, x.Absent
-		}
-	}
-	rates := make([]GroupRate, 0, len(counts))
-	for _, x := range counts {
-		if x.GroupID != nil {
-			rates = append(rates, GroupRate{*x.GroupID, x.GroupName, x.GroupKind, rate(int(x.Came+wholeCame), int(x.Absent+wholeAbsent))})
-		}
 	}
 	pt, err := q.MemberParticipationTotals(ctx, dbq.MemberParticipationTotalsParams{MemberID: m.MemberID, OrgID: c.OrgID, ClassID: c.ID})
 	if err != nil {
@@ -132,7 +159,7 @@ func (s *Service) memberDetails(w http.ResponseWriter, r *http.Request, a auth.A
 			"institutional_email": verifiedEmail(m), "roster_matched": m.RosterMatched, "groups": gs,
 			"chat_muted_at": mutedTime(m.ChatMutedAt), "chat_muted_until": mutedTime(m.ChatMutedUntil),
 		},
-		"attendance":    map[string]any{"rate": rate(int(came), int(absent)), "groups": rates, "records": records},
+		"attendance":    map[string]any{"rate": overall, "groups": rates, "records": records},
 		"participation": map[string]any{"plus": pt.Plus, "minus": pt.Minus, "net": pt.Plus - pt.Minus},
 		"note":          note,
 	})

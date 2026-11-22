@@ -1123,6 +1123,15 @@ type StudentProfile struct {
 	UpdatedAt                    time.Time
 }
 
+type StudentReminder struct {
+	ID       uuid.UUID
+	OrgID    uuid.UUID
+	ClassID  uuid.UUID
+	MemberID uuid.UUID
+	SentBy   uuid.UUID
+	SentAt   time.Time
+}
+
 type TimetableSkip struct {
 	SlotID    uuid.UUID
 	OccursOn  time.Time

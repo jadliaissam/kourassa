@@ -115,6 +115,8 @@ On the professor's page for one student (`StudentDetailsPage`), a "Zone sensible
 - a wrong password keeps the dialog open, field cleared; `confirm_mismatch`, `member_busy`, `class_read_only` show their message; success goes back to the Students tab with a toast.
 fr and ar (`memberDelete.*` keys), `data-testid` on every element; Vitest (`MemberDeleteDialog.test.tsx`); e2e `member-delete.spec.ts` (a student with an attendance record deleted through the UI after a wrong password; the student's home no longer lists the class).
 
+The student profile (UX4-T05s: alert, progress, activity, discussion counts, the reminder) extends this page: `docs/specs/student-profile.md`.
+
 ## The students list (UX4-T01s)
 Code: `backend/internal/students` (`students.go` the read, `bulk.go` the actions), `internal/chat/bulk.go` (the mute and the DM, the chat's rules), `risk.LoadFactsWithBook`, queries `internal/db/queries/students_roster.sql`, migration `00126_students_roster.sql`; web types and helpers in `web/src/workspace/class-members-api.ts` (the screen is UX4-T02). Artboard rows: `docs/ui-redesign/screen-map.md` Students. Nothing here is a second rule: each figure follows the screen it summarises.
 

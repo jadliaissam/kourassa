@@ -320,7 +320,8 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"absence_justifications.member_id": deleted,
 		// Badges (M11-T02a) and the professor's risk snoozes with their notes
 		// (M11-T03a): deleted from the "former" member (M11-T04a, 00119).
-		"member_badges.member_id": deleted, "member_flag_snoozes.member_id": deleted, "ai_suggestions.member_id": deleted, "chat_channels.member_id": deleted,
+		"student_reminders.member_id": kept, // UX4-T05s: ids and a time, the row stays with the "former" member
+		"member_badges.member_id":     deleted, "member_flag_snoozes.member_id": deleted, "ai_suggestions.member_id": deleted, "chat_channels.member_id": deleted,
 		"member_notes.member_id":        deleted,
 		"assignment_feedback.member_id": scrubbed, "attempts.member_id": scrubbed, "attendance_records.member_id": scrubbed,
 		"grade_overrides.member_id": scrubbed, "participation_marks.member_id": scrubbed, "roster_entries.claimed_by": scrubbed,
@@ -351,7 +352,7 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"lab_feedback.given_by": notStudent, "member_notes.updated_by": notStudent, "org_ai_budgets.updated_by": notStudent,
 		"org_ai_keys.created_by": notStudent, "org_memberships.professor_id": notStudent,
 		"participation_marks.created_by": notStudent, "password_resets.requested_by": notStudent,
-		"professor_ai_keys.owner_id": notStudent, "questions.owner_id": notStudent, "roster_imports.created_by": notStudent, "roster_invites.sent_by": notStudent,
+		"professor_ai_keys.owner_id": notStudent, "questions.owner_id": notStudent, "roster_imports.created_by": notStudent, "roster_invites.sent_by": notStudent, "student_reminders.sent_by": notStudent,
 		"rubrics.owner_id": notStudent, "sessions.impersonator_id": notStudent,
 		"audit_log.actor_id": history, "audit_log.target_id": history,
 		"ai_generations.item_ids": notAccount, "grade_publications.assessment_ids": notAccount, "roster_entries.group_ids": notAccount,
