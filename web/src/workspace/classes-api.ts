@@ -45,6 +45,8 @@ export interface SchoolClass extends ClassSettings {
   ai_notice_enabled?: boolean
   /** The sweeper opens the class's planned sessions at their start (UX5-T01s, off by default). Set by PUT …/attendance-settings only. */
   attendance_auto_open?: boolean
+  /** Releasing a section or chapter tells the students (UX6-T01s); on by default. */
+  notify_on_release?: boolean
 }
 
 /** The languages of a class's AI comments (M9-T07), in display order. */

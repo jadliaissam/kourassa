@@ -139,6 +139,10 @@ type View struct {
 	// their start (UX5-T01s); off by default. Set by PUT
 	// /app/classes/{id}/attendance-settings only.
 	AttendanceAutoOpen bool `json:"attendance_auto_open"`
+	// NotifyOnRelease: releasing a section or chapter tells the class's
+	// students (UX6-T01s); on by default (the bell always went out). Set by
+	// PUT /app/classes/{id}/materials/settings only.
+	NotifyOnRelease bool `json:"notify_on_release"`
 }
 
 func settingsOf(c dbq.Class) Settings {
@@ -147,7 +151,7 @@ func settingsOf(c dbq.Class) Settings {
 }
 
 func view(c dbq.Class, course, semester string) View {
-	return View{c.ID, settingsOf(c), course, semester, c.JoinCode, c.ArchivedAt, c.PurgeAt, c.CreatedAt, c.UpdatedAt, emailOf(c), c.AbsenceLimit, c.ChatClassEnabled, c.ChatDmEnabled, c.AiLanguage, c.AiNoticeEnabled, c.AttendanceAutoOpen}
+	return View{c.ID, settingsOf(c), course, semester, c.JoinCode, c.ArchivedAt, c.PurgeAt, c.CreatedAt, c.UpdatedAt, emailOf(c), c.AbsenceLimit, c.ChatClassEnabled, c.ChatDmEnabled, c.AiLanguage, c.AiNoticeEnabled, c.AttendanceAutoOpen, c.NotifyOnRelease}
 }
 
 // Defaults are the settings a new class starts with (ROADMAP 2.6).

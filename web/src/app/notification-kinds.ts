@@ -28,7 +28,7 @@ export interface Shown {
   item: string
   target: Target | null
   /** Numbers for the sentence (the absence alerts' {count} and {limit}). */
-  numbers?: { count: number; limit: number }
+  numbers?: { count: number; limit?: number }
   /** The class member the sentence names ({student}), looked up at display time (absence.limit_reached). */
   member?: string
 }
@@ -89,6 +89,10 @@ export function describe(n: Notification, account: Account): Shown {
     case 'lab.feedback':
       return { icon: 'message', key: 'notifications.kind.labFeedback', item: str(p.lab_title), target: labPage() }
     case 'content.released':
+      // A bulk release of several sections (UX6-T01s) names none: "Nouveaux contenus (3) en L3".
+      if (!str(p.section_title) && num(p.sections) > 1) {
+        return { icon: 'classes', key: 'notifications.kind.contentReleasedMany', item: '', target: classPage, numbers: { count: num(p.sections) } }
+      }
       return { icon: 'classes', key: 'notifications.kind.contentReleased', item: str(p.section_title), target: classPage }
     case 'announcement.published':
       // The class page at its announcements (M7-T02b).

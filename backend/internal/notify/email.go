@@ -225,6 +225,11 @@ func emailEach(ctx context.Context, q *dbq.Queries, org uuid.UUID, class *uuid.U
 			title = "Kourassa"
 		}
 		data := map[string]string{"kind": kind, "class": title, "item": item(p), "url": siteURL() + link(kind, org, p)}
+		if kind == ContentReleased {
+			// A bulk release of several sections names none (UX6-T01s): the
+			// templates then say "new contents (n)".
+			data["sections"] = num(p["sections"])
+		}
 		if strings.HasPrefix(kind, "absence.") {
 			// The alert's numbers.
 			data["count"], data["limit"] = num(p["count"]), num(p["limit"])

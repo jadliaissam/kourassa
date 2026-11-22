@@ -2290,6 +2290,7 @@
   "notifications.kind.assignmentExtension": "تمديد أجل الواجب «{item}» في {class}",
   "notifications.kind.chatReported": "أُبلغ عن رسالة في نقاش {class}",
   "notifications.kind.contentReleased": "محتوى جديد «{item}» في {class}",
+  "notifications.kind.contentReleasedMany": "محتويات جديدة ({count}) في {class}",
   "notifications.kind.gradesPublished": "نُشرت نقط جديدة في {class}",
   "notifications.kind.joinApproved": "تم قبول انضمامك إلى {class}",
   "notifications.kind.joinRejected": "تم رفض طلب انضمامك إلى {class}",

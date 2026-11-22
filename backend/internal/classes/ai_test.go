@@ -23,6 +23,9 @@ func TestClassAISettings(t *testing.T) {
 	if c.AILanguage != "fr" || !c.AINoticeEnabled {
 		t.Fatalf("defaults: %q %v", c.AILanguage, c.AINoticeEnabled)
 	}
+	if !c.NotifyOnRelease { // UX6-T01s: the release bell is on by default; the class read carries the switch
+		t.Error("notify_on_release is off by default")
+	}
 	f.member(t, w.A.Org.ID, c.ID, w.StudentA.ID)
 	mine := func() classes.MyClass {
 		t.Helper()

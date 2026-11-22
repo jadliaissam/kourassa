@@ -2142,6 +2142,7 @@
   "notifications.kind.assignmentExtension": "Délai prolongé pour le devoir « {item} » en {class}",
   "notifications.kind.chatReported": "Un message a été signalé dans la discussion de {class}",
   "notifications.kind.contentReleased": "Nouveau contenu « {item} » en {class}",
+  "notifications.kind.contentReleasedMany": "Nouveaux contenus ({count}) en {class}",
   "notifications.kind.gradesPublished": "Nouvelles notes publiées en {class}",
   "notifications.kind.joinApproved": "Votre inscription en {class} est acceptée",
   "notifications.kind.joinRejected": "Votre demande d’inscription en {class} est refusée",

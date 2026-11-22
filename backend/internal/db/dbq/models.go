@@ -508,6 +508,7 @@ type Class struct {
 	JoinCodeCreatedAt       time.Time
 	JoinCodeUses            int32
 	AttendanceAutoOpen      bool
+	NotifyOnRelease         bool
 }
 
 type ClassEngagement struct {
