@@ -292,7 +292,7 @@ export function StudentsDesktop({ classId }: { classId: string }) {
           {t('roster.import')}
         </Button>
       </div>
-      <RosterImportModal classId={classId} open={importing} onClose={() => setImporting(false)} />
+      <RosterImportModal classId={classId} open={importing} onClose={() => setImporting(false)} onOpenMatches={() => setView('matches')} />
       {snoozeFor && (
         <SnoozeDialog
           classId={classId}
