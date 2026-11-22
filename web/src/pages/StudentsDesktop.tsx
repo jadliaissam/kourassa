@@ -29,7 +29,7 @@ import { Table, type TableColumn } from '../ui/Table'
 import { useToast } from '../ui/toast-context'
 import { groupsQuery, pendingQuery, type BulkMessageResult, type ClassGroup, type GroupKind } from '../workspace/class-members-api'
 import { classPointsQuery, engagementQuery } from '../workspace/engagement-api'
-import { riskQuery } from '../workspace/risk-api'
+import { riskQuery, type RiskRule } from '../workspace/risk-api'
 import { matchesQuery, reviewsQuery } from '../workspace/roster-api'
 import {
   awardPoints,
@@ -48,9 +48,11 @@ import {
   type StudentsSort,
 } from '../workspace/students-api'
 import { JoinQueue } from './JoinQueue'
-import { useRiskWritable } from './risk-hooks'
+
 import { RosterImportModal, RosterList } from './RosterImport'
 import { RosterMatches } from './RosterMatches'
+import { SnoozeDialog } from './RiskFlags'
+import { useLiftSnooze, useRiskWritable } from './risk-hooks'
 import { GroupModal, RiskCell } from './StudentsShared'
 import { MessageDialog, MoveDialog, PointsDialog, StudentsSidebar } from './StudentsParts'
 
@@ -102,6 +104,9 @@ export function StudentsDesktop({ classId }: { classId: string }) {
   const [sort, setSort] = useState<StudentsSort>({ key: 'name', direction: 'asc' })
   const [selected, setSelected] = useState<Set<string>>(new Set())
   const [dialog, setDialog] = useState<Dialog>(null)
+  // The row menu's "Mettre en pause" opens the snooze dialog for one flag; "Réactiver" lifts a live snooze.
+  const [snoozeFor, setSnoozeFor] = useState<{ id: string; rule: RiskRule } | null>(null)
+  const lift = useLiftSnooze(classId)
   const [importing, setImporting] = useState(false)
   const [editing, setEditing] = useState<ClassGroup | 'new' | null>(null)
   const [live, setLive] = useState('')
@@ -235,7 +240,7 @@ export function StudentsDesktop({ classId }: { classId: string }) {
     e.dataTransfer.effectAllowed = 'move'
   }
 
-  const columns = tableColumns({ t, fmt, orgId, classId, pointsOn, totals, writable: canWrite, riskById, canSnooze: writable, onDragStart, groups: groupList })
+  const columns = tableColumns({ t, fmt, orgId, classId, pointsOn, totals, writable: canWrite, riskById, onDragStart, groups: groupList })
   const dialogIds = dialog?.ids ?? []
   const summary = [
     t('students.summary.enrolled', { count: counts?.all ?? 0 }),
@@ -288,6 +293,16 @@ export function StudentsDesktop({ classId }: { classId: string }) {
         </Button>
       </div>
       <RosterImportModal classId={classId} open={importing} onClose={() => setImporting(false)} />
+      {snoozeFor && (
+        <SnoozeDialog
+          classId={classId}
+          memberId={snoozeFor.id}
+          name={list.rows.find((r) => r.id === snoozeFor.id)?.display_name ?? ''}
+          rule={snoozeFor.rule}
+          prefix={`students-risk-${snoozeFor.id}-flag-${snoozeFor.rule}`}
+          onClose={() => setSnoozeFor(null)}
+        />
+      )}
       <GroupModal
         key={editing === null ? 'closed' : editing === 'new' ? 'new' : editing.id}
         classId={classId}
@@ -450,6 +465,21 @@ export function StudentsDesktop({ classId }: { classId: string }) {
                             <MenuItem testId={`students-menu-points-${r.id}`} icon="star" close={close} onSelect={() => setDialog(openDialog('points', [r.id]))}>
                               {t('students.menu.points')}
                             </MenuItem>
+                            {writable && (riskById.get(r.id)?.flags.length || riskById.get(r.id)?.snoozed.length) ? (
+                              <>
+                                <MenuSeparator testId={`students-menu-risk-separator-${r.id}`} />
+                                {riskById.get(r.id)!.flags.map((f) => (
+                                  <MenuItem key={f.rule} testId={`students-menu-snooze-${r.id}-${f.rule}`} icon="clock" close={close} onSelect={() => setSnoozeFor({ id: r.id, rule: f.rule })}>
+                                    {t('students.menu.snooze', { rule: t(`risk.rule.${f.rule}`) })}
+                                  </MenuItem>
+                                ))}
+                                {riskById.get(r.id)!.snoozed.map((sn) => (
+                                  <MenuItem key={sn.rule} testId={`students-menu-lift-${r.id}-${sn.rule}`} icon="refresh" close={close} onSelect={() => lift.mutate({ memberId: r.id, rule: sn.rule })}>
+                                    {t('students.menu.lift', { rule: t(`risk.rule.${sn.rule}`) })}
+                                  </MenuItem>
+                                ))}
+                              </>
+                            ) : null}
                             <MenuSeparator testId={`students-menu-separator-${r.id}`} />
                             {canMute && (
                               <MenuItem testId={`students-mute-${r.id}`} icon="volumeOff" close={close} onSelect={() => muteOne.mutate({ row: r, muted: !r.muted })}>
@@ -566,7 +596,6 @@ function tableColumns({
   totals,
   writable,
   riskById,
-  canSnooze,
   onDragStart,
   groups,
 }: {
@@ -578,7 +607,6 @@ function tableColumns({
   totals: Map<string, number> | undefined
   writable: boolean
   riskById: Map<string, import('../workspace/risk-api').MemberRisk>
-  canSnooze: boolean
   onDragStart: (e: DragEvent, id: string) => void
   groups: ClassGroup[]
 }): TableColumn<StudentRow>[] {
@@ -605,9 +633,9 @@ function tableColumns({
                 {r.email}
               </span>
             </div>
-          </div>
-          <div data-testid={`students-risk-wrap-${r.id}`} className="ps-12 empty:hidden">
-            <RiskCell orgId={orgId} classId={classId} member={r} risk={riskById.get(r.id)} canSnooze={canSnooze} />
+            <div data-testid={`students-risk-wrap-${r.id}`} className="ms-auto shrink-0 empty:hidden">
+              <RiskCell member={r} risk={riskById.get(r.id)} />
+            </div>
           </div>
         </div>
       ),

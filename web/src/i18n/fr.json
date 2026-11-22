@@ -3526,6 +3526,12 @@
   "risk.filter": "À suivre",
   "risk.list.empty": "Aucun étudiant à suivre pour l’instant.",
   "risk.records": "Enregistrements en cause",
+  "risk.records.list": "{title} : {items}",
+  "risk.records.more": {
+    "one": "+{count} autre",
+    "other": "+{count} autres"
+  },
+  "risk.record.value": "{value}/20",
   "risk.record.untitled": "Sans titre",
   "risk.record.session": "Absence non justifiée à la séance du",
   "risk.record.due": "(date limite : {date})",
@@ -3548,6 +3554,8 @@
   "risk.snoozed.badge": "« {rule} » en pause",
   "risk.snoozed.until": "jusqu’au {date}",
   "risk.lift.open": "Réactiver",
+  "students.menu.snooze": "Mettre en pause « {rule} »",
+  "students.menu.lift": "Réactiver « {rule} »",
   "risk.lift.label": "Réactiver le signal « {rule} » de {name}",
   "risk.lifted": "Signal réactivé.",
   "risk.details.title": "À suivre",

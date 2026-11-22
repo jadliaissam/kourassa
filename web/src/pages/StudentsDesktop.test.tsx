@@ -5,6 +5,7 @@ import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import { stubDesktopViewport } from '../test/viewport'
 import type { ClassGroup, StudentList, StudentRow } from '../workspace/class-members-api'
+import type { MemberRisk } from '../workspace/risk-api'
 import type { SchoolClass } from '../workspace/classes-api'
 import { DRAG_TYPE } from '../workspace/students-api'
 
@@ -28,7 +29,7 @@ const student = (id: string, name: string, over: Partial<StudentRow> = {}): Stud
 type Bulk = { member_ids: string[]; [k: string]: unknown }
 
 /** The students server of T01s in memory: filters, sorts, an opaque keyset cursor, counts, and the bulk actions. */
-function backend({ archived = false, many = 0, points = false, dm = true, roster = false } = {}) {
+function backend({ risk = [] as MemberRisk[], archived = false, many = 0, points = false, dm = true, roster = false } = {}) {
   const groups: ClassGroup[] = [
     { id: 'td1', kind: 'td', name: 'TD1', members: 0 },
     { id: 'tp1', kind: 'tp', name: 'TP1', members: 0 },
@@ -127,7 +128,9 @@ function backend({ archived = false, many = 0, points = false, dm = true, roster
       'GET /app/classes/k/roster': () => json(200, { entries: roster ? [{ id: 'e1' }] : [], next: '', total: roster ? 1 : 0, claimed: 0 }),
       'GET /app/classes/k/matches': () => json(200, { matches: [], unmatched: [], truncated: false }),
       'GET /app/classes/k/identity-reviews': () => json(200, { reviews: [] }),
-      'GET /app/classes/k/risk': () => json(200, { enabled: true, rules: {}, server_time: '', members: [] }),
+      'GET /app/classes/k/risk': () => json(200, { enabled: true, rules: {}, server_time: '', members: risk }),
+      'PUT /app/classes/k/members/*/risk/*/snooze': (init) => json(200, { snooze: JSON.parse(String(init!.body)) }),
+      'DELETE /app/classes/k/members/*/risk/*/snooze': () => new Response(null, { status: 204 }),
     },
   })
   return { ...api, groups, reads, fail, rows: () => rows }
@@ -559,4 +562,44 @@ test('the Demandes view cannot decide on an archived class', async () => {
   fireEvent.click(screen.getByTestId('students-view-requests'))
   expect(await screen.findByTestId('join-queue-approve')).toBeDisabled()
   expect(screen.getByTestId('join-queue-approve-p1')).toBeDisabled()
+})
+
+const ABSENCES = { rule: 'absences' as const, reasons: ['count'], numbers: { absent: 2, count: 2 }, records: [{ kind: 'session' as const, id: 's1', at: '2026-11-03T09:00:00Z' }] }
+
+test('risk flags are icons beside the name, and the row menu snoozes a flag with the existing dialog and lifts a snooze', async () => {
+  const { calls } = backend({
+    risk: [
+      { member_id: 'm3', flags: [ABSENCES], snoozed: [{ rule: 'deadlines', until: '2026-12-04T10:00:00Z', note: null }] },
+    ],
+  })
+  await open()
+  // On the identity line, compact: icons only, the text is not in the row.
+  const wrap = screen.getByTestId('students-risk-wrap-m3')
+  expect(screen.getByTestId('students-identity-m3')).toContainElement(wrap)
+  expect(within(wrap).getByTestId('students-risk-m3-flag-absences-trigger')).toHaveAccessibleName(/Absences non justifiées : 2/)
+  expect(within(wrap).getByTestId('students-risk-m3-snoozed-deadlines-trigger')).toBeInTheDocument()
+  expect(wrap).not.toHaveTextContent('Absences non justifiées')
+  fireEvent.click(screen.getByTestId('students-table-actions-m3'))
+  expect(screen.getByTestId('students-menu-snooze-m3-absences')).toHaveTextContent('Mettre en pause « Absences »')
+  expect(screen.getByTestId('students-menu-lift-m3-deadlines')).toHaveTextContent('Réactiver « Travaux dépassés »')
+  fireEvent.click(screen.getByTestId('students-menu-snooze-m3-absences'))
+  fireEvent.change(await screen.findByTestId('students-risk-m3-flag-absences-snooze-dialog-note'), { target: { value: 'Justificatif attendu' } })
+  fireEvent.click(screen.getByTestId('students-risk-m3-flag-absences-snooze-dialog-confirm'))
+  await waitFor(() => expect(lastBody(calls('PUT /app/classes/k/members/m3/risk/absences/snooze'))).toEqual({ note: 'Justificatif attendu' }))
+  fireEvent.click(screen.getByTestId('students-table-actions-m3'))
+  fireEvent.click(await screen.findByTestId('students-menu-lift-m3-deadlines'))
+  await waitFor(() => expect(calls('DELETE /app/classes/k/members/m3/risk/deadlines/snooze')).toHaveLength(1))
+  // A row with no flag has no icons and no risk items.
+  expect(screen.getByTestId('students-risk-wrap-m1')).toBeEmptyDOMElement()
+  fireEvent.click(screen.getByTestId('students-table-actions-m1'))
+  expect(screen.queryByTestId('students-menu-risk-separator-m1')).toBeNull()
+})
+
+test('a class that is read-only: the icons show, the row menu has no snooze items', async () => {
+  backend({ archived: true, risk: [{ member_id: 'm3', flags: [ABSENCES], snoozed: [] }] })
+  await open()
+  expect(screen.getByTestId('students-risk-m3-flag-absences-trigger')).toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('students-table-actions-m3'))
+  expect(screen.getByTestId('students-menu-profile-m3')).toBeInTheDocument()
+  expect(screen.queryByTestId('students-menu-snooze-m3-absences')).toBeNull()
 })

@@ -17,6 +17,7 @@ import { MobileAppHeader } from '../ui/MobileAppHeader'
 import { MobileBottomNav } from '../ui/MobileBottomNav'
 import { RadioCardGroup } from '../ui/RadioCard'
 import { StickyActionBar } from '../ui/StickyActionBar'
+import { Tooltip } from '../ui/Tooltip'
 import { PHONE_NAV, SECTIONS_NAV } from './kit-nav-samples'
 import { Row, ThemePanels } from './KitComponents'
 
@@ -389,7 +390,38 @@ function Headers({ p }: { p: string }) {
   )
 }
 
+function Tooltips({ p }: { p: string }) {
+  return (
+    <Row testId={`${p}-samples`} label="Info-bulle : survol, focus clavier, toucher ; Échap ou toucher ailleurs ferme">
+      <Tooltip
+        testId={`${p}-warning`}
+        label="Absences. Absences non justifiées : 4 (seuil : 2)"
+        triggerClassName="size-7 rounded-lg border border-warning/40 bg-warning-subtle text-warning-fg"
+        content={
+          <div data-testid={`${p}-warning-text`} className="flex flex-col gap-1">
+            <span data-testid={`${p}-warning-title`} className="font-semibold">
+              Absences
+            </span>
+            <span data-testid={`${p}-warning-reason`}>Absences non justifiées : 4 (seuil : 2)</span>
+          </div>
+        }
+      >
+        <Icon testId={`${p}-warning-icon`} name="calendar" size={16} />
+      </Tooltip>
+      <Tooltip
+        testId={`${p}-neutral`}
+        label="Séance en pause"
+        triggerClassName="size-7 rounded-lg border border-dashed border-border-strong bg-surface-muted text-fg-muted"
+        content={<span data-testid={`${p}-neutral-text`}>Séance en pause</span>}
+      >
+        <Icon testId={`${p}-neutral-icon`} name="clock" size={16} />
+      </Tooltip>
+    </Row>
+  )
+}
+
 const KIT_OVERLAYS = [
+  { id: 'tooltips', title: 'Tooltip', render: (p: string) => <Tooltips p={p} /> },
   { id: 'dialogs', title: 'Dialog (Modal)', render: (p: string) => <Dialogs p={p} /> },
   { id: 'sheets', title: 'Bottom sheet', render: (p: string) => <Sheets p={p} /> },
   { id: 'app-headers', title: 'Mobile app header', render: (p: string) => <AppHeaders p={p} /> },

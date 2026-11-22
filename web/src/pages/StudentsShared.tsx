@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useState, type FormEvent } from 'react'
-import { FlagView, SnoozedView } from './RiskFlags'
+import { FlagIcons, SnoozedIcon } from './RiskFlags'
 import { ConfirmModal } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
@@ -26,17 +26,18 @@ const GROUP_ERRORS: Record<string, MessageKey> = {
 
 const groupError = (err: unknown): MessageKey => (isApiError(err) && GROUP_ERRORS[err.code]) || errorMessageKey(err)
 
-/** A member's flags and live snoozes under their name (professor-only; none for a member with neither). */
-export function RiskCell({ orgId, classId, member, risk, canSnooze }: { orgId: string; classId: string; member: Pick<Member, 'id' | 'display_name'>; risk: MemberRisk | undefined; canSnooze: boolean }) {
+/** A member's flags and live snoozes as one row of icons beside their name (professor-only; none for a member with neither). Their text is in each icon's tooltip. */
+export function RiskCell({ member, risk }: { member: Pick<Member, 'id'>; risk: MemberRisk | undefined }) {
   if (!risk || (risk.flags.length === 0 && risk.snoozed.length === 0)) return null
   const prefix = `students-risk-${member.id}`
   return (
-    <div data-testid={prefix} className="mt-2 flex min-w-0 flex-col gap-1.5">
+    // 28px icons: on a touch screen the 48px hit areas sit 48px apart (28 + gap-5), so none overlaps.
+    <div data-testid={prefix} className="flex min-w-0 flex-wrap items-center gap-1.5 pointer-coarse:gap-5">
       {risk.flags.map((f) => (
-        <FlagView key={f.rule} orgId={orgId} classId={classId} memberId={member.id} name={member.display_name} flag={f} prefix={prefix} compact canSnooze={canSnooze} />
+        <FlagIcons key={f.rule} flag={f} prefix={prefix} />
       ))}
       {risk.snoozed.map((s) => (
-        <SnoozedView key={s.rule} classId={classId} memberId={member.id} name={member.display_name} snooze={s} prefix={prefix} canLift={canSnooze} />
+        <SnoozedIcon key={s.rule} snooze={s} prefix={prefix} />
       ))}
     </div>
   )

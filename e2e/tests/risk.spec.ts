@@ -59,9 +59,11 @@ test('risk: two unexcused absences are flagged with their dates; a snooze remove
   await prof.goto(`/workspace/${orgId}/classes/${cls.id}?tab=students`)
   await expect(prof.getByTestId('students-filter-risk-count')).toHaveText('1')
   const flag = prof.getByTestId(`students-risk-${aminaId}-flag-absences`)
+  await expect(flag.getByTestId(`students-risk-${aminaId}-flag-absences-trigger`)).toHaveAccessibleName(/^Absences, Absences non justifiées : 2 \(seuil : 2\)/)
+  // A click on the icon opens the tooltip: the rule, the reason and the records (focus and touch are covered by the unit tests).
+  await flag.getByTestId(`students-risk-${aminaId}-flag-absences-trigger`).click()
   await expect(flag.getByTestId(`students-risk-${aminaId}-flag-absences-rule`)).toHaveText('Absences')
   await expect(flag.getByTestId(`students-risk-${aminaId}-flag-absences-reason-0`)).toHaveText('Absences non justifiées : 2 (seuil : 2)')
-  await flag.getByTestId(`students-risk-${aminaId}-flag-absences-details-summary`).click()
   const risk = ((await (await prof.request.get(`${base}/risk`)).json()) as { members: { member_id: string; flags: { records: { at: string }[] }[] }[] }).members
   expect(risk.map((m) => m.member_id)).toEqual([aminaId])
   expect(risk[0]!.flags[0]!.records).toHaveLength(2)
@@ -87,7 +89,7 @@ test('risk: two unexcused absences are flagged with their dates; a snooze remove
   await expect(prof.getByTestId('student-details-risk-snoozed-absences-note')).toHaveText('Justificatif attendu')
   await prof.goto(`/workspace/${orgId}/classes/${cls.id}?tab=students`)
   await expect(prof.getByTestId('students-filter-risk-count')).toHaveText('0')
-  await expect(prof.getByTestId(`students-risk-${aminaId}-snoozed-absences-badge`)).toBeVisible()
+  await expect(prof.getByTestId(`students-risk-${aminaId}-snoozed-absences-trigger`)).toBeVisible()
   await prof.getByTestId('students-filter-risk').click()
   await expect(prof.getByTestId('students-empty')).toBeVisible()
 
