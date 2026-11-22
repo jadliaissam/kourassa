@@ -24,6 +24,7 @@ function outlineBackend() {
       'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
       'GET /app/courses/c1': () => json(200, { course: COURSE }),
       'GET /app/courses/c1/sections': () => json(200, { sections: tree() }),
+      'GET /app/courses/c1/sections/*/items': () => json(200, { items: [] }),
       'POST /app/courses/c1/sections': (init) => {
         const b = JSON.parse(String(init!.body)) as { title: string; parent_id?: string }
         if (!b.title.trim()) return apiError(400, 'invalid_title')
@@ -52,39 +53,48 @@ function outlineBackend() {
   return api
 }
 
-const add = async (form: string, title: string) => {
-  fireEvent.change(screen.getByTestId(`${form}-title`), { target: { value: title } })
-  fireEvent.click(screen.getByTestId(`${form}-submit`))
-  await waitFor(() => expect(screen.getByTestId(`${form}-title`)).toHaveValue(''))
+const add = async (kind: 'section' | 'chapter', title: string) => {
+  fireEvent.click(screen.getByTestId(`outline-add-${kind}`))
+  fireEvent.change(screen.getByTestId(`outline-add-${kind}-title`), { target: { value: title } })
+  fireEvent.click(screen.getByTestId(`outline-add-${kind}-submit`))
+  await waitFor(() => expect(screen.queryByTestId(`outline-add-${kind}-form`)).not.toBeInTheDocument())
 }
 
 test('the outline: sections and chapters added, moved with the keyboard, renamed and deleted', async () => {
   const { calls } = outlineBackend()
   const { container } = renderApp('/workspace/org-a/courses/c1')
   expect(await screen.findByTestId('outline-empty')).toBeInTheDocument()
-  await add('outline-add-section', 'Introduction')
-  await add('outline-add-section', 'Tris')
-  await add('outline-add-chapter-s1', 'Histoire')
+  expect(screen.getByTestId('outline-add-chapter')).toBeDisabled()
+  await add('section', 'Introduction')
+  await add('section', 'Tris')
+  // The chapter goes to the section of the selection: the new one is selected, so select the first.
+  fireEvent.click(screen.getByTestId('outline-item-s1-select'))
+  await add('chapter', 'Histoire')
   expect(within(screen.getByTestId('outline-chapters-s1')).getByTestId('outline-item-s3-title')).toHaveTextContent('Histoire')
-  expect(screen.getByTestId('outline-item-s1-up')).toBeDisabled()
-  expect(screen.getByTestId('outline-item-s2-down')).toBeDisabled()
+  // The new one is selected: its editor shows where it sits.
+  expect(screen.getByTestId('outline-item-s3-select')).toHaveAttribute('aria-current', 'true')
+  expect(screen.getByTestId('chapter-where')).toHaveTextContent('Section 1 · Introduction')
+  expect(screen.getByTestId('outline-counts')).toHaveTextContent('2 sections · 1 chapitre')
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 
-  // "Tris" up: the order is sent whole, and the focus stays on its row.
-  screen.getByTestId('outline-item-s2-up').focus()
-  fireEvent.click(screen.getByTestId('outline-item-s2-up'))
+  // "Tris" up with the keyboard on its grip: the order is sent whole, and the focus stays on its grip.
+  const grip = screen.getByTestId('outline-item-s2-grip')
+  grip.focus()
+  fireEvent.keyDown(grip, { key: 'ArrowUp' })
   await waitFor(() => expect(screen.getAllByTestId(/^outline-item-s[12]-title$/).map((e) => e.textContent)).toEqual(['Tris', 'Introduction']))
   expect(JSON.parse(String(calls('PUT /app/courses/c1/sections/order')[0]![1]!.body))).toEqual({ parent_id: null, ids: ['s2', 's1'] })
-  await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('outline-item-s2-down')))
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByTestId('outline-item-s2-grip')))
 
-  // Rename in place.
-  fireEvent.click(screen.getByTestId('outline-item-s2-edit'))
-  fireEvent.change(screen.getByTestId('outline-item-s2-title-input'), { target: { value: 'Algorithmes de tri' } })
-  fireEvent.click(screen.getByTestId('outline-item-s2-rename-save'))
-  expect(await screen.findByTestId('outline-item-s2-title')).toHaveTextContent('Algorithmes de tri')
+  // Rename in place, from the selected one's editor: saved on blur.
+  fireEvent.click(screen.getByTestId('outline-item-s2-select'))
+  const title = screen.getByTestId('chapter-title')
+  fireEvent.change(title, { target: { value: 'Algorithmes de tri' } })
+  fireEvent.blur(title)
+  await waitFor(() => expect(screen.getByTestId('outline-item-s2-title')).toHaveTextContent('Algorithmes de tri'))
 
   // Delete "Introduction" and its chapter, after a confirmation that says so.
+  fireEvent.click(screen.getByTestId('outline-item-s1-select'))
   fireEvent.click(screen.getByTestId('outline-item-s1-delete'))
   expect(await screen.findByTestId('outline-delete-message')).toHaveTextContent('Son chapitre et son contenu seront supprimés aussi.')
   // M10-T06b: a section opening after one of its items goes back to hidden.
@@ -92,6 +102,27 @@ test('the outline: sections and chapters added, moved with the keyboard, renamed
   fireEvent.click(screen.getByTestId('outline-delete-submit'))
   await waitFor(() => expect(screen.queryByTestId('outline-section-s1')).not.toBeInTheDocument())
   expect(screen.getByTestId('outline-section-s2')).toBeInTheDocument()
+})
+
+test('a drop reorders the siblings, and only inside their own list', async () => {
+  const { calls } = outlineBackend()
+  renderApp('/workspace/org-a/courses/c1')
+  await screen.findByTestId('outline-empty')
+  await add('section', 'A')
+  await add('section', 'B')
+  const data: Record<string, string> = {}
+  const dataTransfer = { types: ['text/plain'], effectAllowed: '', dropEffect: '', setData: (k: string, v: string) => (data[k] = v), setDragImage: () => {} }
+  const rowB = screen.getByTestId('outline-item-s2')
+  fireEvent.dragStart(screen.getByTestId('outline-item-s2-grip'), { dataTransfer })
+  // Dropped on the upper half of A: before it.
+  rowB.getBoundingClientRect = () => ({ top: 0, height: 10 }) as DOMRect
+  const rowA = screen.getByTestId('outline-item-s1')
+  rowA.getBoundingClientRect = () => ({ top: 0, height: 10 }) as DOMRect
+  fireEvent.dragOver(rowA, { dataTransfer, clientY: 1 })
+  expect(rowA).toHaveAttribute('data-drop', 'before')
+  fireEvent.drop(rowA, { dataTransfer, clientY: 1 })
+  await waitFor(() => expect(JSON.parse(String(calls('PUT /app/courses/c1/sections/order')[0]![1]!.body))).toEqual({ parent_id: null, ids: ['s2', 's1'] }))
+  await waitFor(() => expect(screen.getAllByTestId(/^outline-item-s[12]-title$/).map((e) => e.textContent)).toEqual(['B', 'A']))
 })
 
 test('a stale order refetches the outline; deleting what is already gone says so', async () => {
@@ -105,13 +136,15 @@ test('a stale order refetches the outline; deleting what is already gone says so
       'GET /app/me/orgs': () => json(200, { orgs: [{ id: 'org-a', name: 'UH2', slug: 'uh2', timezone: 'Africa/Casablanca' }] }),
       'GET /app/courses/c1': () => json(200, { course: COURSE }),
       'GET /app/courses/c1/sections': () => json(200, { sections }),
+      'GET /app/courses/c1/sections/*/items': () => json(200, { items: [] }),
       'PUT /app/courses/c1/sections/order': () => apiError(400, 'invalid_order'),
       'DELETE /app/courses/c1/sections/*': () => apiError(404, 'not_found'),
     },
   })
   renderApp('/workspace/org-a/courses/c1')
-  fireEvent.click(await screen.findByTestId('outline-item-b-up'))
-  expect(await screen.findByTestId('outline-item-b-error')).toHaveTextContent('Le plan a changé')
+  const grip = await screen.findByTestId('outline-item-b-grip')
+  fireEvent.keyDown(grip, { key: 'ArrowUp' })
+  expect(await screen.findByTestId('outline-move-error')).toHaveTextContent('Le plan a changé')
   await waitFor(() => expect(calls('GET /app/courses/c1/sections').length).toBeGreaterThan(1))
 
   fireEvent.click(screen.getByTestId('outline-item-a-delete'))

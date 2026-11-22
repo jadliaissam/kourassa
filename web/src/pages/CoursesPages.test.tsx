@@ -84,18 +84,21 @@ test('editing a course stays on its page; an unknown course says so', async () =
   const { bodies, calls } = coursesBackend([course({ id: 'a', title: 'Algo', description: 'Tri' })])
   renderApp('/workspace/org-a/courses/a')
   expect(await screen.findByTestId('course-header')).toHaveTextContent('Algo')
-  expect(screen.getByTestId('course-save')).toBeDisabled()
+  // The settings are in a dialog (UX6-T03).
+  expect(screen.queryByTestId('course-form')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('course-info-open'))
+  expect(await screen.findByTestId('course-save')).toBeDisabled()
 
   fireEvent.change(screen.getByTestId('course-title'), { target: { value: 'Algorithmique' } })
   fireEvent.change(screen.getByTestId('course-description'), { target: { value: 'Tri et graphes' } })
   fireEvent.click(screen.getByTestId('course-save'))
   expect(await screen.findByText('Cours enregistré.')).toBeInTheDocument()
   await waitFor(() => expect(screen.getByTestId('course-header')).toHaveTextContent('Algorithmique'))
-  expect(screen.getByTestId('course-save')).toBeDisabled()
+  await waitFor(() => expect(screen.queryByTestId('course-form')).not.toBeInTheDocument())
   expect(calls('PUT /app/courses/a')).toHaveLength(1)
   expect(bodies).toEqual([])
 
-  fireEvent.click(screen.getByTestId('course-back'))
+  fireEvent.click(screen.getByTestId('course-crumbs-item-courses'))
   expect(await screen.findByTestId('courses-link-a')).toHaveTextContent('Algorithmique')
 })
 

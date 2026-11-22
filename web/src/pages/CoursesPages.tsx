@@ -8,6 +8,7 @@ import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
 import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
+import { Breadcrumb } from '../ui/Breadcrumb'
 import { Button } from '../ui/Button'
 import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
@@ -20,7 +21,7 @@ import { Tabs } from '../ui/Tabs'
 import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
 import { ProfessorShell } from '../workspace/ProfessorShell'
-import { CourseOutline } from './CourseOutline'
+import { CourseContent } from './CourseContent'
 import { QuestionBank } from './QuestionBank'
 import { ShareCourseDialog } from './ShareCourseDialog'
 import { ITEM_ERRORS, uploadCourseFile } from '../workspace/items-api'
@@ -292,9 +293,11 @@ export function CoursePage() {
   const course = useQuery(courseQuery(courseId))
   return (
     <ProfessorShell orgId={orgId} active="courses">
-      <BackLink testId="course-back" to="/workspace/$orgId/courses" params={{ orgId }}>
-        {t('workspace.courses.title')}
-      </BackLink>
+      {!course.isSuccess && (
+        <BackLink testId="course-back" to="/workspace/$orgId/courses" params={{ orgId }}>
+          {t('workspace.courses.title')}
+        </BackLink>
+      )}
       {course.isPending ? (
         <SkeletonText testId="course-loading" lines={4} />
       ) : course.isError ? (
@@ -319,6 +322,7 @@ function CourseDetail({ course }: { course: Course }) {
   const toast = useToast()
   const owner = isOwner(course)
   const [sharing, setSharing] = useState(false)
+  const [info, setInfo] = useState(false)
   const saved = inputOf(course)
   const [draft, setDraft] = useState(saved)
   const dirty = JSON.stringify(draft) !== JSON.stringify(saved)
@@ -327,6 +331,7 @@ function CourseDetail({ course }: { course: Course }) {
     mutationFn: () => updateCourse(queryClient, course.id, draft),
     onSuccess: (c) => {
       setDraft(inputOf(c))
+      setInfo(false)
       toast.push({ kind: 'success', message: t('course.saved') })
     },
   })
@@ -339,42 +344,86 @@ function CourseDetail({ course }: { course: Course }) {
 
   const content = (
     <>
-      <form data-testid="course-form" onSubmit={submit} className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
-        <CourseFields testId="course" value={draft} onChange={setDraft} error={err} readOnly={!owner} />
-        {err && err.field === null && <FormError testId="course-save-error" message={t(err.key)} />}
-        {owner ? (
-          <div data-testid="course-actions" className="flex justify-end gap-2">
-            <Button testId="course-reset" variant="ghost" disabled={!dirty || save.isPending} onClick={() => setDraft(saved)}>
-              {t('common.cancel')}
-            </Button>
-            <Button testId="course-save" type="submit" disabled={!dirty} loading={save.isPending}>
-              {t('common.save')}
-            </Button>
-          </div>
-        ) : (
-          <p data-testid="course-owner-only" className="text-sm text-fg-muted">
-            {t('course.ownerOnlyHint')}
-          </p>
-        )}
-      </form>
-      <CourseOutline courseId={course.id} />
+      <CourseContent courseId={course.id} />
       <SyllabusCard course={course} />
     </>
   )
+  const language = t(`course.language.${course.language}`)
   return (
     <>
       <PageHeader
         testId="course-header"
         title={course.title}
+        breadcrumb={
+          <Breadcrumb
+            testId="course-crumbs"
+            label={t('course.breadcrumb')}
+            items={[
+              { id: 'courses', label: t('workspace.courses.title'), href: `/workspace/${encodeURIComponent(orgId)}/courses` },
+              { id: 'course', label: course.title },
+            ]}
+            onNavigate={() => void navigate({ to: '/workspace/$orgId/courses', params: { orgId } })}
+          />
+        }
+        description={[course.description.trim().split('\n')[0], language].filter(Boolean).join(' · ')}
         actions={
-          owner ? (
-            <Button testId="course-share" variant="secondary" onClick={() => setSharing(true)}>
-              <Icon testId="course-share-icon" name="userPlus" className="size-4" />
-              {t('share.open')}
+          <>
+            <Button testId="course-info-open" variant="secondary" onClick={() => setInfo(true)}>
+              <Icon testId="course-info-open-icon" name="pencil" className="size-4" />
+              {t('course.info.open')}
             </Button>
-          ) : undefined
+            {owner && (
+              <Button testId="course-share" variant="secondary" onClick={() => setSharing(true)}>
+                <Icon testId="course-share-icon" name="userPlus" className="size-4" />
+                {t('share.open')}
+              </Button>
+            )}
+          </>
         }
       />
+      <Modal
+        testId="course-info"
+        open={info}
+        onClose={() => {
+          setInfo(false)
+          setDraft(saved)
+          save.reset()
+        }}
+        title={t('course.info.title')}
+        closeLabel={t('common.close')}
+        busy={save.isPending}
+        footer={
+          owner ? (
+            <>
+              <Button
+                testId="course-reset"
+                variant="ghost"
+                disabled={save.isPending}
+                onClick={() => {
+                  setInfo(false)
+                  setDraft(saved)
+                  save.reset()
+                }}
+              >
+                {t('common.cancel')}
+              </Button>
+              <Button testId="course-save" type="submit" form="course-form" disabled={!dirty} loading={save.isPending}>
+                {t('common.save')}
+              </Button>
+            </>
+          ) : undefined
+        }
+      >
+        <form id="course-form" data-testid="course-form" onSubmit={submit} className="flex flex-col gap-4">
+          <CourseFields testId="course" value={draft} onChange={setDraft} error={err} readOnly={!owner} />
+          {err && err.field === null && <FormError testId="course-save-error" message={t(err.key)} />}
+          {!owner && (
+            <p data-testid="course-owner-only" className="text-sm text-fg-muted">
+              {t('course.ownerOnlyHint')}
+            </p>
+          )}
+        </form>
+      </Modal>
       {!owner && (
         <p data-testid="course-shared-by" role="status" className="mb-4 flex flex-wrap items-center gap-2 rounded-xl bg-brand-subtle px-3 py-2 text-sm text-accent">
           <Icon testId="course-shared-by-icon" name="info" className="size-4 shrink-0" />

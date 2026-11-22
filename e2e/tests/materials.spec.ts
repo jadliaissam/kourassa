@@ -220,6 +220,7 @@ test('a course released differently in two classes is read on a phone and its pr
 
   // Deleting a released section warns and names both classes (cancelled here).
   await prof.goto(`/workspace/${orgId}/courses/${course}`)
+  await prof.getByTestId(`outline-item-${tris}-select`).click()
   await prof.getByTestId(`outline-item-${tris}-delete`).click()
   const body = prof.getByTestId('outline-delete-body')
   await expect(body).toContainText('L3 Groupe A')

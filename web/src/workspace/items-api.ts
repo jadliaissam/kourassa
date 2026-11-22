@@ -68,14 +68,8 @@ export async function updateItem(qc: QueryClient, courseId: string, item: Item, 
   return saved
 }
 
-/** Moves one item up or down: the whole order is sent, as the server wants exactly the section's items. */
-export async function moveItem(qc: QueryClient, courseId: string, items: Item[], id: string, by: -1 | 1) {
-  const ids = items.map((i) => i.id)
-  const i = ids.indexOf(id)
-  const j = i + by
-  if (i < 0 || j < 0 || j >= ids.length) return
-  ;[ids[i], ids[j]] = [ids[j]!, ids[i]!]
-  const sectionId = items[0]!.section_id
+/** Sets the order of a section's items: the whole order is sent, as the server wants exactly the section's items. */
+export async function reorderItems(qc: QueryClient, courseId: string, sectionId: string, ids: string[]) {
   const { items: next } = await api.put<{ items: Item[] }>(`${course(courseId)}/sections/${encodeURIComponent(sectionId)}/items/order`, { ids })
   qc.setQueryData(itemsKey(courseId, sectionId), next)
 }
