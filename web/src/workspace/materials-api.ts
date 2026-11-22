@@ -3,6 +3,7 @@
 // hidden, visible now, or opening on a date in the org's time zone.
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
+import { classKeys } from './classes-api'
 
 export type ReleaseMode = 'hidden' | 'visible' | 'scheduled' | 'after_item'
 
@@ -128,3 +129,92 @@ export const memberProgressQuery = (classId: string, memberId: string) =>
     queryFn: async ({ signal }) =>
       await api.get<MemberProgress>(`/app/classes/${encodeURIComponent(classId)}/members/${encodeURIComponent(memberId)}/progress`, { signal }),
   })
+
+// Supports aggregates and bulk release (UX6-T01s; docs/specs/materials.md).
+// Types and fetchers only: the screen is UX6-T02.
+
+export type SupportsState = 'visible' | 'scheduled' | 'after_item' | 'hidden'
+
+export interface SupportsItem {
+  id: string
+  kind: string
+  title: string
+  position: number
+  done: number
+  /** Null when the class has no active student. */
+  done_pct: number | null
+  last_done_at: string | null
+}
+
+export interface SupportsNode {
+  id: string
+  title: string
+  position: number
+  release: Release
+  /** The section's own setting now; `visible` includes a date that has passed. */
+  state: SupportsState
+  /** Whether the whole class sees it (a chapter needs its section). */
+  visible: boolean
+  /** A chapter released under a section that is not. */
+  held_by_section: boolean
+  items: SupportsItem[]
+  done_pct: number | null
+  completed_students: number | null
+  /** Sections only: students who finished every item of the section and its chapters. */
+  subtree_completed_students?: number | null
+  chapters?: SupportsNode[]
+}
+
+export interface SupportsOverview {
+  course_id: string
+  students: number
+  notify_on_release: boolean
+  counts: Record<SupportsState, number>
+  progress: { percent: number | null; done: number; possible: number; visible_items: number; last_activity_at: string | null }
+  not_finished: { count: number }
+  sections: SupportsNode[]
+}
+
+export interface NotFinishedStudent {
+  id: string
+  account_id: string
+  display_name: string
+  email: string
+}
+
+export const supportsKey = (classId: string) => ['classes', 'materials', classId, 'overview'] as const
+
+export const supportsQuery = (classId: string) =>
+  queryOptions({
+    queryKey: supportsKey(classId),
+    queryFn: async ({ signal }) => await api.get<SupportsOverview>(`/app/classes/${encodeURIComponent(classId)}/materials/overview`, { signal }),
+  })
+
+export async function notFinishedPage(classId: string, cursor?: string, signal?: AbortSignal) {
+  const qs = cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''
+  return await api.get<{ count: number; students: NotFinishedStudent[]; next: string }>(
+    `/app/classes/${encodeURIComponent(classId)}/materials/not-finished${qs}`,
+    { signal },
+  )
+}
+
+/** Shows or hides every section and chapter of the class, or one section with its chapters. */
+export async function bulkRelease(qc: QueryClient, classId: string, mode: 'visible' | 'hidden', sectionId?: string) {
+  const out = await api.post<{ changed: number; sections: string[] }>(`/app/classes/${encodeURIComponent(classId)}/materials/release`, {
+    mode,
+    section_id: sectionId,
+  })
+  await qc.invalidateQueries({ queryKey: materialsKey(classId) })
+  return out
+}
+
+/** Whether releasing a section or chapter tells the class's students (default on). */
+export async function setNotifyOnRelease(qc: QueryClient, classId: string, on: boolean) {
+  await api.put(`/app/classes/${encodeURIComponent(classId)}/materials/settings`, { notify_on_release: on })
+  // The overview carries the switch (materialsKey is its prefix) and so does the class read.
+  await Promise.all([
+    qc.invalidateQueries({ queryKey: materialsKey(classId) }),
+    qc.invalidateQueries({ queryKey: supportsKey(classId) }),
+    qc.invalidateQueries({ queryKey: classKeys.detail(classId) }),
+  ])
+}

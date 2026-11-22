@@ -12,10 +12,92 @@ import (
 	"github.com/google/uuid"
 )
 
+const bulkHideSections = `-- name: BulkHideSections :many
+DELETE FROM class_section_release WHERE class_id = $1 AND org_id = $2 AND section_id = ANY($3::uuid[])
+RETURNING section_id
+`
+
+type BulkHideSectionsParams struct {
+	ClassID    uuid.UUID
+	OrgID      uuid.UUID
+	SectionIds []uuid.UUID
+}
+
+// Bulk hide: the given sections lose their row. Returns the ones that had one.
+func (q *Queries) BulkHideSections(ctx context.Context, arg BulkHideSectionsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, bulkHideSections, arg.ClassID, arg.OrgID, arg.SectionIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var section_id uuid.UUID
+		if err := rows.Scan(&section_id); err != nil {
+			return nil, err
+		}
+		items = append(items, section_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const bulkShowSections = `-- name: BulkShowSections :many
+INSERT INTO class_section_release (class_id, org_id, section_id, mode, opens_at, released_at, prerequisite_item_id, updated_by)
+SELECT $1, $2, s, 'visible', NULL, $3::timestamptz, NULL, $4 FROM unnest($5::uuid[]) AS s
+ON CONFLICT (class_id, section_id) DO UPDATE SET mode = 'visible', opens_at = NULL,
+  released_at = COALESCE(CASE WHEN class_section_release.mode = 'visible' OR (class_section_release.mode = 'scheduled' AND class_section_release.opens_at <= $3::timestamptz)
+                              THEN class_section_release.released_at END, $3::timestamptz),
+  prerequisite_item_id = NULL, updated_by = excluded.updated_by, updated_at = now()
+WHERE class_section_release.mode <> 'visible'
+RETURNING section_id
+`
+
+type BulkShowSectionsParams struct {
+	ClassID    uuid.UUID
+	OrgID      uuid.UUID
+	Now        time.Time
+	UpdatedBy  uuid.UUID
+	SectionIds []uuid.UUID
+}
+
+// Bulk show: every given section gets (or keeps) mode visible. A row already
+// visible is left alone (nothing is written, released_at kept); one that was
+// visible with its stamp or scheduled in the past keeps its stamp. Returns the
+// sections that changed.
+func (q *Queries) BulkShowSections(ctx context.Context, arg BulkShowSectionsParams) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, bulkShowSections,
+		arg.ClassID,
+		arg.OrgID,
+		arg.Now,
+		arg.UpdatedBy,
+		arg.SectionIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var section_id uuid.UUID
+		if err := rows.Scan(&section_id); err != nil {
+			return nil, err
+		}
+		items = append(items, section_id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const classActiveStudents = `-- name: ClassActiveStudents :one
 
-SELECT count(*)::integer AS students FROM class_members
-WHERE class_id = $1 AND org_id = $2 AND status = 'active'
+SELECT count(*)::integer AS students FROM class_members m
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status = 'active'
+WHERE m.class_id = $1 AND m.org_id = $2 AND m.status = 'active'
 `
 
 type ClassActiveStudentsParams struct {
@@ -33,21 +115,29 @@ func (q *Queries) ClassActiveStudents(ctx context.Context, arg ClassActiveStuden
 }
 
 const classItemProgress = `-- name: ClassItemProgress :many
-SELECT i.id, i.section_id, i.kind, i.title, count(m.id)::integer AS done
+WITH act AS MATERIALIZED (
+  SELECT m.id FROM class_members m JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status = 'active'
+  WHERE m.class_id = $3 AND m.org_id = $4 AND m.status = 'active'
+),
+agg AS MATERIALIZED (
+  SELECT p.item_id, count(*) AS done
+  FROM item_progress p JOIN act ON act.id = p.member_id
+  WHERE p.class_id = $3 AND p.org_id = $4
+  GROUP BY p.item_id
+)
+SELECT i.id, i.section_id, i.kind, i.title, COALESCE(agg.done, 0)::integer AS done
 FROM course_items i
-LEFT JOIN item_progress p ON p.item_id = i.id AND p.class_id = $1 AND p.org_id = $2
-LEFT JOIN class_members m ON m.id = p.member_id AND m.org_id = p.org_id AND m.class_id = p.class_id AND m.status = 'active'
-WHERE i.course_id = $3 AND i.owner_id = $4
-GROUP BY i.id
+LEFT JOIN agg ON agg.item_id = i.id
+WHERE i.course_id = $1 AND i.owner_id = $2
 ORDER BY i.section_id, i.position, i.id
 LIMIT 20000
 `
 
 type ClassItemProgressParams struct {
-	ClassID  uuid.UUID
-	OrgID    uuid.UUID
 	CourseID uuid.UUID
 	OwnerID  uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
 }
 
 type ClassItemProgressRow struct {
@@ -59,13 +149,15 @@ type ClassItemProgressRow struct {
 }
 
 // Every item of the class's course (released or not) with how many of the
-// class's active students marked it done, in one query.
+// class's active students (active members of active accounts) marked it done,
+// in one query. The recipients are a hashed set first: the accounts join is
+// never probed per item.
 func (q *Queries) ClassItemProgress(ctx context.Context, arg ClassItemProgressParams) ([]ClassItemProgressRow, error) {
 	rows, err := q.db.Query(ctx, classItemProgress,
-		arg.ClassID,
-		arg.OrgID,
 		arg.CourseID,
 		arg.OwnerID,
+		arg.ClassID,
+		arg.OrgID,
 	)
 	if err != nil {
 		return nil, err
@@ -80,6 +172,79 @@ func (q *Queries) ClassItemProgress(ctx context.Context, arg ClassItemProgressPa
 			&i.Kind,
 			&i.Title,
 			&i.Done,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const classItemStats = `-- name: ClassItemStats :many
+WITH act AS MATERIALIZED (
+  SELECT m.id FROM class_members m JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status = 'active'
+  WHERE m.class_id = $3 AND m.org_id = $4 AND m.status = 'active'
+),
+agg AS MATERIALIZED (
+  SELECT p.item_id, count(*) AS done, max(p.done_at) AS last_done_at
+  FROM item_progress p JOIN act ON act.id = p.member_id
+  WHERE p.class_id = $3 AND p.org_id = $4
+  GROUP BY p.item_id
+)
+SELECT i.id, i.section_id, i.kind, i.title, i.position, COALESCE(agg.done, 0)::integer AS done,
+       COALESCE(agg.last_done_at, 'epoch'::timestamptz)::timestamptz AS last_done_at -- epoch: nobody yet
+FROM course_items i
+LEFT JOIN agg ON agg.item_id = i.id
+WHERE i.course_id = $1 AND i.owner_id = $2
+ORDER BY i.section_id, i.position, i.id
+LIMIT 20000
+`
+
+type ClassItemStatsParams struct {
+	CourseID uuid.UUID
+	OwnerID  uuid.UUID
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+}
+
+type ClassItemStatsRow struct {
+	ID         uuid.UUID
+	SectionID  uuid.UUID
+	Kind       string
+	Title      string
+	Position   int32
+	Done       int32
+	LastDoneAt time.Time
+}
+
+// Every item of the class's course (hidden ones too) with how many of the
+// class's active students (active members of active accounts: the bell's
+// recipients) marked it done and when last, in one query.
+func (q *Queries) ClassItemStats(ctx context.Context, arg ClassItemStatsParams) ([]ClassItemStatsRow, error) {
+	rows, err := q.db.Query(ctx, classItemStats,
+		arg.CourseID,
+		arg.OwnerID,
+		arg.ClassID,
+		arg.OrgID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClassItemStatsRow
+	for rows.Next() {
+		var i ClassItemStatsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.SectionID,
+			&i.Kind,
+			&i.Title,
+			&i.Position,
+			&i.Done,
+			&i.LastDoneAt,
 		); err != nil {
 			return nil, err
 		}
@@ -106,6 +271,25 @@ func (q *Queries) ClassMemberID(ctx context.Context, arg ClassMemberIDParams) (u
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const classNotifyOnRelease = `-- name: ClassNotifyOnRelease :one
+
+SELECT notify_on_release FROM classes WHERE id = $1 AND org_id = $2
+`
+
+type ClassNotifyOnReleaseParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+// UX6-T01s: the Supports aggregates.
+// The class's switch: a release tells its students (default on).
+func (q *Queries) ClassNotifyOnRelease(ctx context.Context, arg ClassNotifyOnReleaseParams) (bool, error) {
+	row := q.db.QueryRow(ctx, classNotifyOnRelease, arg.ID, arg.OrgID)
+	var notify_on_release bool
+	err := row.Scan(&notify_on_release)
+	return notify_on_release, err
 }
 
 const classOutline = `-- name: ClassOutline :many
@@ -243,6 +427,163 @@ func (q *Queries) ClassReadOnlyForMember(ctx context.Context, arg ClassReadOnlyF
 	var i ClassReadOnlyForMemberRow
 	err := row.Scan(&i.ClassArchivedAt, &i.OrgArchivedAt, &i.OwnerStatus)
 	return i, err
+}
+
+const classReleaseRows = `-- name: ClassReleaseRows :many
+SELECT r.section_id, r.mode, r.opens_at, r.released_at, r.prerequisite_item_id, pi.section_id AS prerequisite_section_id
+FROM class_section_release r
+LEFT JOIN course_items pi ON pi.id = r.prerequisite_item_id AND pi.owner_id = $1
+WHERE r.class_id = $2 AND r.org_id = $3
+`
+
+type ClassReleaseRowsParams struct {
+	OwnerID uuid.UUID
+	ClassID uuid.UUID
+	OrgID   uuid.UUID
+}
+
+type ClassReleaseRowsRow struct {
+	SectionID             uuid.UUID
+	Mode                  string
+	OpensAt               *time.Time
+	ReleasedAt            *time.Time
+	PrerequisiteItemID    *uuid.UUID
+	PrerequisiteSectionID *uuid.UUID
+}
+
+// The release rows of the class, with the prerequisite's section when the
+// row is an after_item one (a bulk change's dependents check).
+func (q *Queries) ClassReleaseRows(ctx context.Context, arg ClassReleaseRowsParams) ([]ClassReleaseRowsRow, error) {
+	rows, err := q.db.Query(ctx, classReleaseRows, arg.OwnerID, arg.ClassID, arg.OrgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClassReleaseRowsRow
+	for rows.Next() {
+		var i ClassReleaseRowsRow
+		if err := rows.Scan(
+			&i.SectionID,
+			&i.Mode,
+			&i.OpensAt,
+			&i.ReleasedAt,
+			&i.PrerequisiteItemID,
+			&i.PrerequisiteSectionID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const classSectionCompletion = `-- name: ClassSectionCompletion :many
+WITH act AS MATERIALIZED (
+  SELECT m.id FROM class_members m JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status = 'active'
+  WHERE m.class_id = $1 AND m.org_id = $2 AND m.status = 'active'
+),
+own_d AS MATERIALIZED (
+  SELECT p.member_id, i.section_id, count(*) AS c
+  FROM item_progress p
+  JOIN act ON act.id = p.member_id
+  JOIN course_items i ON i.id = p.item_id AND i.course_id = $3 AND i.owner_id = $4
+  WHERE p.class_id = $1 AND p.org_id = $2
+  GROUP BY p.member_id, i.section_id
+),
+own_n AS MATERIALIZED (
+  SELECT section_id, count(*) AS n FROM course_items WHERE course_id = $3 AND owner_id = $4 GROUP BY section_id
+),
+sec AS MATERIALIZED (
+  SELECT id, COALESCE(parent_id, id) AS root FROM course_sections WHERE course_id = $3 AND owner_id = $4
+),
+root_n AS MATERIALIZED (SELECT sec.root, sum(own_n.n) AS n FROM own_n JOIN sec ON sec.id = own_n.section_id GROUP BY sec.root),
+root_d AS MATERIALIZED (SELECT sec.root, own_d.member_id, sum(own_d.c) AS c FROM own_d JOIN sec ON sec.id = own_d.section_id GROUP BY sec.root, own_d.member_id)
+SELECT 'own'::text AS scope, o.section_id AS section_id, (count(*) FILTER (WHERE od.c = o.n))::integer AS completed
+FROM own_n o LEFT JOIN own_d od ON od.section_id = o.section_id GROUP BY o.section_id
+UNION ALL
+SELECT 'subtree'::text, r.root, (count(*) FILTER (WHERE rd.c = r.n))::integer
+FROM root_n r LEFT JOIN root_d rd ON rd.root = r.root GROUP BY r.root
+`
+
+type ClassSectionCompletionParams struct {
+	ClassID  uuid.UUID
+	OrgID    uuid.UUID
+	CourseID uuid.UUID
+	OwnerID  uuid.UUID
+}
+
+type ClassSectionCompletionRow struct {
+	Scope     string
+	SectionID uuid.UUID
+	Completed int32
+}
+
+// How many active students finished every item of a section (scope 'own':
+// its own items) or of a section and its chapters (scope 'subtree', on the
+// top-level section). A section without items has no row.
+func (q *Queries) ClassSectionCompletion(ctx context.Context, arg ClassSectionCompletionParams) ([]ClassSectionCompletionRow, error) {
+	rows, err := q.db.Query(ctx, classSectionCompletion,
+		arg.ClassID,
+		arg.OrgID,
+		arg.CourseID,
+		arg.OwnerID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClassSectionCompletionRow
+	for rows.Next() {
+		var i ClassSectionCompletionRow
+		if err := rows.Scan(&i.Scope, &i.SectionID, &i.Completed); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const countNotFinished = `-- name: CountNotFinished :one
+WITH seen AS MATERIALIZED (
+  SELECT DISTINCT p.member_id
+  FROM item_progress p JOIN course_items i ON i.id = p.item_id AND i.course_id = $3 AND i.owner_id = $4
+  WHERE p.class_id = $1 AND p.org_id = $2 AND i.section_id = ANY($5::uuid[])
+)
+SELECT count(*)::integer FROM class_members m
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status = 'active'
+WHERE m.class_id = $1 AND m.org_id = $2 AND m.status = 'active'
+  AND NOT EXISTS (SELECT 1 FROM seen WHERE seen.member_id = m.id)
+`
+
+type CountNotFinishedParams struct {
+	ClassID    uuid.UUID
+	OrgID      uuid.UUID
+	CourseID   uuid.UUID
+	OwnerID    uuid.UUID
+	SectionIds []uuid.UUID
+}
+
+// Active students (active members of active accounts: the bell's recipients) who marked no item done among the items the class sees now
+// (section_ids: the sections and chapters the whole class sees; with none, every
+// active student): as many as there are, and a page of them in name order
+// (keyset on (name, id)).
+func (q *Queries) CountNotFinished(ctx context.Context, arg CountNotFinishedParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countNotFinished,
+		arg.ClassID,
+		arg.OrgID,
+		arg.CourseID,
+		arg.OwnerID,
+		arg.SectionIds,
+	)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const deleteRelease = `-- name: DeleteRelease :execrows
@@ -435,6 +776,76 @@ func (q *Queries) GetRelease(ctx context.Context, arg GetReleaseParams) (ClassSe
 		&i.PrerequisiteItemID,
 	)
 	return i, err
+}
+
+const listNotFinished = `-- name: ListNotFinished :many
+WITH seen AS MATERIALIZED (
+  SELECT DISTINCT p.member_id
+  FROM item_progress p JOIN course_items i ON i.id = p.item_id AND i.course_id = $6 AND i.owner_id = $7
+  WHERE p.class_id = $1 AND p.org_id = $2 AND i.section_id = ANY($8::uuid[])
+)
+SELECT m.id, m.account_id, a.display_name, a.email, lower(a.display_name)::text AS sort_name
+FROM class_members m
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status = 'active'
+WHERE m.class_id = $1 AND m.org_id = $2 AND m.status = 'active'
+  AND NOT EXISTS (SELECT 1 FROM seen WHERE seen.member_id = m.id)
+  AND ($3::uuid IS NULL OR (lower(a.display_name), m.id) > ($4::text, $3::uuid))
+ORDER BY lower(a.display_name), m.id
+LIMIT $5
+`
+
+type ListNotFinishedParams struct {
+	ClassID    uuid.UUID
+	OrgID      uuid.UUID
+	AfterID    *uuid.UUID
+	AfterName  *string
+	Lim        int32
+	CourseID   uuid.UUID
+	OwnerID    uuid.UUID
+	SectionIds []uuid.UUID
+}
+
+type ListNotFinishedRow struct {
+	ID          uuid.UUID
+	AccountID   uuid.UUID
+	DisplayName string
+	Email       string
+	SortName    string
+}
+
+func (q *Queries) ListNotFinished(ctx context.Context, arg ListNotFinishedParams) ([]ListNotFinishedRow, error) {
+	rows, err := q.db.Query(ctx, listNotFinished,
+		arg.ClassID,
+		arg.OrgID,
+		arg.AfterID,
+		arg.AfterName,
+		arg.Lim,
+		arg.CourseID,
+		arg.OwnerID,
+		arg.SectionIds,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListNotFinishedRow
+	for rows.Next() {
+		var i ListNotFinishedRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.AccountID,
+			&i.DisplayName,
+			&i.Email,
+			&i.SortName,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const markAfterItemReleased = `-- name: MarkAfterItemReleased :execrows
@@ -884,6 +1295,67 @@ func (q *Queries) SectionVisibleTo(ctx context.Context, arg SectionVisibleToPara
 	var visible bool
 	err := row.Scan(&visible)
 	return visible, err
+}
+
+const setClassNotifyOnRelease = `-- name: SetClassNotifyOnRelease :one
+UPDATE classes SET notify_on_release = $1, updated_at = now()
+WHERE id = $2 AND org_id = $3 AND owner_id = $4
+RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release
+`
+
+type SetClassNotifyOnReleaseParams struct {
+	NotifyOnRelease bool
+	ID              uuid.UUID
+	OrgID           uuid.UUID
+	OwnerID         uuid.UUID
+}
+
+func (q *Queries) SetClassNotifyOnRelease(ctx context.Context, arg SetClassNotifyOnReleaseParams) (Class, error) {
+	row := q.db.QueryRow(ctx, setClassNotifyOnRelease,
+		arg.NotifyOnRelease,
+		arg.ID,
+		arg.OrgID,
+		arg.OwnerID,
+	)
+	var i Class
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.CourseID,
+		&i.SemesterID,
+		&i.OwnerID,
+		&i.Title,
+		&i.JoinCode,
+		&i.JoinEnabled,
+		&i.JoinAutoApprove,
+		&i.ProjectorShowNames,
+		&i.DefaultSessionMinutes,
+		&i.DefaultLateAfterMinutes,
+		&i.QrStepSeconds,
+		&i.GradeRelease,
+		&i.GradingConfig,
+		&i.ArchivedAt,
+		&i.PurgeAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.PurgeNoticeAt,
+		&i.EmailAnnouncements,
+		&i.EmailGrades,
+		&i.EmailAbsence,
+		&i.EmailActivity,
+		&i.EmailJoinDecisions,
+		&i.AbsenceLimit,
+		&i.ChatClassEnabled,
+		&i.ChatDmEnabled,
+		&i.AiOrgKeyEnabled,
+		&i.AiLanguage,
+		&i.AiNoticeEnabled,
+		&i.JoinCodeCreatedAt,
+		&i.JoinCodeUses,
+		&i.AttendanceAutoOpen,
+		&i.NotifyOnRelease,
+	)
+	return i, err
 }
 
 const unmarkItemDone = `-- name: UnmarkItemDone :execrows

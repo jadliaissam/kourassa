@@ -433,3 +433,29 @@ func TestEachChunks(t *testing.T) {
 		t.Errorf("emails: %d, want the professor's 5", len(ms))
 	}
 }
+
+// TestContentReleasedEmailWithoutTitle (UX6-T01s): a bulk release of several
+// sections names none; the email says "new contents (n)" in both languages,
+// with no empty quotes, and a single release still names its section.
+func TestContentReleasedEmailWithoutTitle(t *testing.T) {
+	for _, loc := range []string{"fr", "ar"} {
+		many, err := mailer.Render("notification", loc, map[string]string{"kind": "content.released", "class": "L3", "item": "", "sections": "3", "url": "http://x/y"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for name, body := range map[string]string{"text": many.Text, "html": many.HTML} {
+			for _, bad := range []string{"«  »", "«»", "« »", "« <bdi></bdi> »", "«<bdi></bdi>»", "<no value>"} {
+				if strings.Contains(body, bad) {
+					t.Errorf("%s %s: %q in %q", loc, name, bad, body)
+				}
+			}
+			if !strings.Contains(body, "(3)") || !strings.Contains(body, "L3") {
+				t.Errorf("%s %s: no count or class: %q", loc, name, body)
+			}
+		}
+		one, err := mailer.Render("notification", loc, map[string]string{"kind": "content.released", "class": "L3", "item": "Chapitre 3", "url": "http://x/y"})
+		if err != nil || !strings.Contains(one.Text, "Chapitre 3") || strings.Contains(one.Text, "(") && strings.Contains(one.Text, "()") {
+			t.Errorf("%s single: %v %q", loc, err, one.Text)
+		}
+	}
+}

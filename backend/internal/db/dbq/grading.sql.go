@@ -29,7 +29,7 @@ func (q *Queries) AssignmentHasSubmissions(ctx context.Context, arg AssignmentHa
 }
 
 const autoReleaseClass = `-- name: AutoReleaseClass :one
-SELECT id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open FROM classes WHERE id = $1 AND org_id = $2 AND grade_release = 'auto' AND archived_at IS NULL FOR UPDATE
+SELECT id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release FROM classes WHERE id = $1 AND org_id = $2 AND grade_release = 'auto' AND archived_at IS NULL FOR UPDATE
 `
 
 type AutoReleaseClassParams struct {
@@ -77,6 +77,7 @@ func (q *Queries) AutoReleaseClass(ctx context.Context, arg AutoReleaseClassPara
 		&i.JoinCodeCreatedAt,
 		&i.JoinCodeUses,
 		&i.AttendanceAutoOpen,
+		&i.NotifyOnRelease,
 	)
 	return i, err
 }
@@ -1259,7 +1260,7 @@ func (q *Queries) MyAssignmentFeedback(ctx context.Context, arg MyAssignmentFeed
 }
 
 const myGradesClass = `-- name: MyGradesClass :one
-SELECT c.id, c.org_id, c.course_id, c.semester_id, c.owner_id, c.title, c.join_code, c.join_enabled, c.join_auto_approve, c.projector_show_names, c.default_session_minutes, c.default_late_after_minutes, c.qr_step_seconds, c.grade_release, c.grading_config, c.archived_at, c.purge_at, c.created_at, c.updated_at, c.purge_notice_at, c.email_announcements, c.email_grades, c.email_absence, c.email_activity, c.email_join_decisions, c.absence_limit, c.chat_class_enabled, c.chat_dm_enabled, c.ai_org_key_enabled, c.ai_language, c.ai_notice_enabled, c.join_code_created_at, c.join_code_uses, c.attendance_auto_open, m.id AS member_id
+SELECT c.id, c.org_id, c.course_id, c.semester_id, c.owner_id, c.title, c.join_code, c.join_enabled, c.join_auto_approve, c.projector_show_names, c.default_session_minutes, c.default_late_after_minutes, c.qr_step_seconds, c.grade_release, c.grading_config, c.archived_at, c.purge_at, c.created_at, c.updated_at, c.purge_notice_at, c.email_announcements, c.email_grades, c.email_absence, c.email_activity, c.email_join_decisions, c.absence_limit, c.chat_class_enabled, c.chat_dm_enabled, c.ai_org_key_enabled, c.ai_language, c.ai_notice_enabled, c.join_code_created_at, c.join_code_uses, c.attendance_auto_open, c.notify_on_release, m.id AS member_id
 FROM class_members m
 JOIN classes c ON c.id = m.class_id AND c.org_id = m.org_id
 WHERE m.class_id = $1 AND m.org_id = $2 AND m.account_id = $3 AND m.status = 'active'
@@ -1316,6 +1317,7 @@ func (q *Queries) MyGradesClass(ctx context.Context, arg MyGradesClassParams) (M
 		&i.Class.JoinCodeCreatedAt,
 		&i.Class.JoinCodeUses,
 		&i.Class.AttendanceAutoOpen,
+		&i.Class.NotifyOnRelease,
 		&i.MemberID,
 	)
 	return i, err
@@ -1464,7 +1466,7 @@ func (q *Queries) ReorderGradeCategories(ctx context.Context, arg ReorderGradeCa
 const setClassGrading = `-- name: SetClassGrading :one
 UPDATE classes SET grade_release = $1, grading_config = $2, updated_at = now()
 WHERE id = $3 AND org_id = $4 AND owner_id = $5
-RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open
+RETURNING id, org_id, course_id, semester_id, owner_id, title, join_code, join_enabled, join_auto_approve, projector_show_names, default_session_minutes, default_late_after_minutes, qr_step_seconds, grade_release, grading_config, archived_at, purge_at, created_at, updated_at, purge_notice_at, email_announcements, email_grades, email_absence, email_activity, email_join_decisions, absence_limit, chat_class_enabled, chat_dm_enabled, ai_org_key_enabled, ai_language, ai_notice_enabled, join_code_created_at, join_code_uses, attendance_auto_open, notify_on_release
 `
 
 type SetClassGradingParams struct {
@@ -1520,6 +1522,7 @@ func (q *Queries) SetClassGrading(ctx context.Context, arg SetClassGradingParams
 		&i.JoinCodeCreatedAt,
 		&i.JoinCodeUses,
 		&i.AttendanceAutoOpen,
+		&i.NotifyOnRelease,
 	)
 	return i, err
 }

@@ -153,18 +153,29 @@ WHERE c.id = @class_id AND c.org_id = @org_id;
 -- only count the class's current (active) students.
 
 -- name: ClassActiveStudents :one
-SELECT count(*)::integer AS students FROM class_members
-WHERE class_id = @class_id AND org_id = @org_id AND status = 'active';
+SELECT count(*)::integer AS students FROM class_members m
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status = 'active'
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active';
 
 -- Every item of the class's course (released or not) with how many of the
--- class's active students marked it done, in one query.
+-- class's active students (active members of active accounts) marked it done,
+-- in one query. The recipients are a hashed set first: the accounts join is
+-- never probed per item.
 -- name: ClassItemProgress :many
-SELECT i.id, i.section_id, i.kind, i.title, count(m.id)::integer AS done
+WITH act AS MATERIALIZED (
+  SELECT m.id FROM class_members m JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status = 'active'
+  WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
+),
+agg AS MATERIALIZED (
+  SELECT p.item_id, count(*) AS done
+  FROM item_progress p JOIN act ON act.id = p.member_id
+  WHERE p.class_id = @class_id AND p.org_id = @org_id
+  GROUP BY p.item_id
+)
+SELECT i.id, i.section_id, i.kind, i.title, COALESCE(agg.done, 0)::integer AS done
 FROM course_items i
-LEFT JOIN item_progress p ON p.item_id = i.id AND p.class_id = @class_id AND p.org_id = @org_id
-LEFT JOIN class_members m ON m.id = p.member_id AND m.org_id = p.org_id AND m.class_id = p.class_id AND m.status = 'active'
+LEFT JOIN agg ON agg.item_id = i.id
 WHERE i.course_id = @course_id AND i.owner_id = @owner_id
-GROUP BY i.id
 ORDER BY i.section_id, i.position, i.id
 LIMIT 20000;
 
@@ -190,3 +201,123 @@ LIMIT 20000;
 -- name: ReleaseNotice :one
 SELECT n.class_title::text AS class_title, n.section_title::text AS section_title, n.visible::boolean AS visible
 FROM app_release_notice(@class_id::uuid, @org_id::uuid, @section_id::uuid, @now::timestamptz) AS n (class_title, section_title, visible);
+
+-- UX6-T01s: the Supports aggregates.
+
+-- The class's switch: a release tells its students (default on).
+-- name: ClassNotifyOnRelease :one
+SELECT notify_on_release FROM classes WHERE id = @id AND org_id = @org_id;
+
+-- name: SetClassNotifyOnRelease :one
+UPDATE classes SET notify_on_release = @notify_on_release, updated_at = now()
+WHERE id = @id AND org_id = @org_id AND owner_id = @owner_id
+RETURNING *;
+
+-- Every item of the class's course (hidden ones too) with how many of the
+-- class's active students (active members of active accounts: the bell's
+-- recipients) marked it done and when last, in one query.
+-- name: ClassItemStats :many
+WITH act AS MATERIALIZED (
+  SELECT m.id FROM class_members m JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status = 'active'
+  WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
+),
+agg AS MATERIALIZED (
+  SELECT p.item_id, count(*) AS done, max(p.done_at) AS last_done_at
+  FROM item_progress p JOIN act ON act.id = p.member_id
+  WHERE p.class_id = @class_id AND p.org_id = @org_id
+  GROUP BY p.item_id
+)
+SELECT i.id, i.section_id, i.kind, i.title, i.position, COALESCE(agg.done, 0)::integer AS done,
+       COALESCE(agg.last_done_at, 'epoch'::timestamptz)::timestamptz AS last_done_at -- epoch: nobody yet
+FROM course_items i
+LEFT JOIN agg ON agg.item_id = i.id
+WHERE i.course_id = @course_id AND i.owner_id = @owner_id
+ORDER BY i.section_id, i.position, i.id
+LIMIT 20000;
+
+-- How many active students finished every item of a section (scope 'own':
+-- its own items) or of a section and its chapters (scope 'subtree', on the
+-- top-level section). A section without items has no row.
+-- name: ClassSectionCompletion :many
+WITH act AS MATERIALIZED (
+  SELECT m.id FROM class_members m JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status = 'active'
+  WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
+),
+own_d AS MATERIALIZED (
+  SELECT p.member_id, i.section_id, count(*) AS c
+  FROM item_progress p
+  JOIN act ON act.id = p.member_id
+  JOIN course_items i ON i.id = p.item_id AND i.course_id = @course_id AND i.owner_id = @owner_id
+  WHERE p.class_id = @class_id AND p.org_id = @org_id
+  GROUP BY p.member_id, i.section_id
+),
+own_n AS MATERIALIZED (
+  SELECT section_id, count(*) AS n FROM course_items WHERE course_id = @course_id AND owner_id = @owner_id GROUP BY section_id
+),
+sec AS MATERIALIZED (
+  SELECT id, COALESCE(parent_id, id) AS root FROM course_sections WHERE course_id = @course_id AND owner_id = @owner_id
+),
+root_n AS MATERIALIZED (SELECT sec.root, sum(own_n.n) AS n FROM own_n JOIN sec ON sec.id = own_n.section_id GROUP BY sec.root),
+root_d AS MATERIALIZED (SELECT sec.root, own_d.member_id, sum(own_d.c) AS c FROM own_d JOIN sec ON sec.id = own_d.section_id GROUP BY sec.root, own_d.member_id)
+SELECT 'own'::text AS scope, o.section_id AS section_id, (count(*) FILTER (WHERE od.c = o.n))::integer AS completed
+FROM own_n o LEFT JOIN own_d od ON od.section_id = o.section_id GROUP BY o.section_id
+UNION ALL
+SELECT 'subtree'::text, r.root, (count(*) FILTER (WHERE rd.c = r.n))::integer
+FROM root_n r LEFT JOIN root_d rd ON rd.root = r.root GROUP BY r.root;
+
+-- Active students (active members of active accounts: the bell's recipients) who marked no item done among the items the class sees now
+-- (section_ids: the sections and chapters the whole class sees; with none, every
+-- active student): as many as there are, and a page of them in name order
+-- (keyset on (name, id)).
+-- name: CountNotFinished :one
+WITH seen AS MATERIALIZED (
+  SELECT DISTINCT p.member_id
+  FROM item_progress p JOIN course_items i ON i.id = p.item_id AND i.course_id = @course_id AND i.owner_id = @owner_id
+  WHERE p.class_id = @class_id AND p.org_id = @org_id AND i.section_id = ANY(@section_ids::uuid[])
+)
+SELECT count(*)::integer FROM class_members m
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status = 'active'
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
+  AND NOT EXISTS (SELECT 1 FROM seen WHERE seen.member_id = m.id);
+
+-- name: ListNotFinished :many
+WITH seen AS MATERIALIZED (
+  SELECT DISTINCT p.member_id
+  FROM item_progress p JOIN course_items i ON i.id = p.item_id AND i.course_id = @course_id AND i.owner_id = @owner_id
+  WHERE p.class_id = @class_id AND p.org_id = @org_id AND i.section_id = ANY(@section_ids::uuid[])
+)
+SELECT m.id, m.account_id, a.display_name, a.email, lower(a.display_name)::text AS sort_name
+FROM class_members m
+JOIN accounts a ON a.id = m.account_id AND a.org_id = m.org_id AND a.status = 'active'
+WHERE m.class_id = @class_id AND m.org_id = @org_id AND m.status = 'active'
+  AND NOT EXISTS (SELECT 1 FROM seen WHERE seen.member_id = m.id)
+  AND (sqlc.narg(after_id)::uuid IS NULL OR (lower(a.display_name), m.id) > (sqlc.narg(after_name)::text, sqlc.narg(after_id)::uuid))
+ORDER BY lower(a.display_name), m.id
+LIMIT @lim;
+
+-- The release rows of the class, with the prerequisite's section when the
+-- row is an after_item one (a bulk change's dependents check).
+-- name: ClassReleaseRows :many
+SELECT r.section_id, r.mode, r.opens_at, r.released_at, r.prerequisite_item_id, pi.section_id AS prerequisite_section_id
+FROM class_section_release r
+LEFT JOIN course_items pi ON pi.id = r.prerequisite_item_id AND pi.owner_id = @owner_id
+WHERE r.class_id = @class_id AND r.org_id = @org_id;
+
+-- Bulk show: every given section gets (or keeps) mode visible. A row already
+-- visible is left alone (nothing is written, released_at kept); one that was
+-- visible with its stamp or scheduled in the past keeps its stamp. Returns the
+-- sections that changed.
+-- name: BulkShowSections :many
+INSERT INTO class_section_release (class_id, org_id, section_id, mode, opens_at, released_at, prerequisite_item_id, updated_by)
+SELECT @class_id, @org_id, s, 'visible', NULL, @now::timestamptz, NULL, @updated_by FROM unnest(@section_ids::uuid[]) AS s
+ON CONFLICT (class_id, section_id) DO UPDATE SET mode = 'visible', opens_at = NULL,
+  released_at = COALESCE(CASE WHEN class_section_release.mode = 'visible' OR (class_section_release.mode = 'scheduled' AND class_section_release.opens_at <= @now::timestamptz)
+                              THEN class_section_release.released_at END, @now::timestamptz),
+  prerequisite_item_id = NULL, updated_by = excluded.updated_by, updated_at = now()
+WHERE class_section_release.mode <> 'visible'
+RETURNING section_id;
+
+-- Bulk hide: the given sections lose their row. Returns the ones that had one.
+-- name: BulkHideSections :many
+DELETE FROM class_section_release WHERE class_id = @class_id AND org_id = @org_id AND section_id = ANY(@section_ids::uuid[])
+RETURNING section_id;

@@ -67,6 +67,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("PUT /app/classes/{id}/materials/{sid}", authz.Professor, s.run(authz.Update, s.set))
 	s.studentRoutes(reg)
 	s.progressRoutes(reg)
+	s.supportsRoutes(reg)
 }
 
 type handler func(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error
@@ -408,8 +409,14 @@ func (s *Service) prerequisite(r *http.Request, q *dbq.Queries, c dbq.Class, own
 // when the class's students see it now (a chapter whose section is hidden
 // is not seen: its section's release tells them later, once, for the whole
 // section). Every active student of the class, never by (uuid.Nil: the
-// sweeper). It returns the recipients for notify.Tell, emitted last.
+// sweeper). Unless the class's notify_on_release switch is off (UX6-T01s; default on).
+// It returns the recipients for notify.Tell, emitted last.
 func notifyReleased(ctx context.Context, q *dbq.Queries, org, class, section uuid.UUID, now time.Time, by uuid.UUID) ([]uuid.UUID, error) {
+	// The class's switch (UX6-T01s, default on: the bell always went out): a
+	// release tells nobody once the professor turned it off.
+	if on, err := q.ClassNotifyOnRelease(ctx, dbq.ClassNotifyOnReleaseParams{ID: class, OrgID: org}); err != nil || !on {
+		return nil, err
+	}
 	x, err := q.ReleaseNotice(ctx, dbq.ReleaseNoticeParams{ClassID: class, OrgID: org, SectionID: section, Now: now})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil

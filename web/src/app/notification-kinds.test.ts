@@ -39,6 +39,19 @@ test.each([
   expect(shownOf(x, PROFESSOR).target).toBeNull()
 })
 
+// UX6-T01s: a bulk release of several sections names none (no empty quotes).
+test('content.released with several sections: a title-less sentence with the count, the same link', () => {
+  const shown = shownOf(n('content.released', { sections: 3 }), STUDENT)
+  const params = { class: 'L3 Info', item: shown.item, ...shown.numbers }
+  expect(translate('fr', shown.key, params)).toBe('Nouveaux contenus (3) en L3 Info')
+  expect(translate('ar', shown.key, params)).toBe('محتويات جديدة (3) في L3 Info')
+  expect(translate('fr', shown.key, params)).not.toContain('«')
+  expect(shown.target).toEqual(classPage)
+  expect(shownOf(n('content.released', { sections: 3 }), PROFESSOR).target).toBeNull()
+  // One section, or a title, keeps the single sentence.
+  expect(shownOf(n('content.released', { sections: 1, section_title: 'Chapitre 3' }), STUDENT).key).toBe('notifications.kind.contentReleased')
+})
+
 test('a lab notification without its lab id leads to the class', () => {
   expect(shownOf(n('lab.opened', { lab_title: 'TP 2' }), STUDENT).target).toEqual(classPage)
 })
