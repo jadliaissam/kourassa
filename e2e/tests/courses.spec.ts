@@ -34,22 +34,28 @@ test('a professor creates a course and edits it', async ({ page, browser }) => {
   await expect(link).toBeVisible()
   await link.click()
   await expect(prof.getByTestId('course-header-title')).toHaveText('Algorithmique')
-  await expect(prof.getByTestId('course-language')).toHaveValue('ar')
 
   // Edited: the page stays (owner rule) and shows the new title.
+  await prof.getByTestId('course-info-open').click()
+  await expect(prof.getByTestId('course-language')).toHaveValue('ar')
   await prof.getByTestId('course-title').fill('Algorithmique avancée')
   await prof.getByTestId('course-save').click()
   await expect(prof.getByTestId('course-header-title')).toHaveText('Algorithmique avancée')
   await prof.reload()
+  await prof.getByTestId('course-info-open').click()
   await expect(prof.getByTestId('course-title')).toHaveValue('Algorithmique avancée')
+  await prof.getByTestId('course-info-close').click()
 
   // M2-T09: a section with a chapter, copied into a second course.
+  await prof.getByTestId('outline-add-section').click()
   await prof.getByTestId('outline-add-section-title').fill('Tris')
   await prof.getByTestId('outline-add-section-submit').click()
   const tris = prof.locator('[data-testid^="outline-section-"]', { hasText: 'Tris' })
   await expect(tris).toBeVisible()
-  await tris.locator('[data-testid^="outline-add-chapter-"][data-testid$="-title"]').fill('Tri rapide')
-  await tris.locator('[data-testid^="outline-add-chapter-"][data-testid$="-submit"]').click()
+  // The new section is selected: the chapter goes into it.
+  await prof.getByTestId('outline-add-chapter').click()
+  await prof.getByTestId('outline-add-chapter-title').fill('Tri rapide')
+  await prof.getByTestId('outline-add-chapter-submit').click()
   await expect(tris).toContainText('Tri rapide')
 
   await prof.goto(`/workspace/${orgId}/courses`)

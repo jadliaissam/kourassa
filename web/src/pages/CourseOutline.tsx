@@ -1,302 +1,282 @@
-// The course outline on the course page (M2-T02): sections and one level of
-// chapters. Create, rename in place, move up/down (buttons: keyboard-
-// accessible, focus kept on the moved row), delete after a confirmation.
+// The outline panel of the course content editor (UX6-T03, CourseContent):
+// the sections with their chapters (one level), the item count of each, one
+// selected at a time. Reorder by drag and drop or with the keyboard on the
+// grip (inside one list: sections together, the chapters of a section
+// together), add a section or a chapter, copy from another course. Renaming
+// and deleting are on the selected one, in the chapter editor.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ConfirmModal, FormError } from '../admin/period-ui'
+import { useState, type FormEvent } from 'react'
+import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
-import type { MessageKey } from '../i18n/messages'
 import { Button } from '../ui/Button'
+import { cn } from '../ui/cn'
 import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { SkeletonText } from '../ui/Skeleton'
-import { useToast } from '../ui/toast-context'
+import { flattenOutline, OUTLINE_ERRORS } from '../workspace/outline'
+import { moveId } from '../workspace/reorder'
 import { useCourseAccess } from '../workspace/course-access'
+import { useDragReorder } from '../workspace/use-drag-reorder'
+import { createSection, orderedSections, reorderSections, sectionsKey, sectionsQuery, type Section } from '../workspace/sections-api'
 import { CopySectionsDialog } from './CopySectionsDialog'
-import { SectionItems } from './SectionItems'
-import { createSection, deleteSection, moveSection, renameSection, sectionReleasesQuery, sectionsKey, sectionsQuery, type Section } from '../workspace/sections-api'
+import { Grip } from './CourseGrip'
 
-const ERRORS: Partial<Record<string, MessageKey>> = {
-  invalid_title: 'outline.error.title',
-  invalid_parent: 'outline.error.parent',
-  too_many: 'outline.error.tooMany',
-  invalid_order: 'outline.error.order',
-}
-
-export function CourseOutline({ courseId }: { courseId: string }) {
+export function CourseOutline({ courseId, selectedId, onSelect }: { courseId: string; selectedId: string | null; onSelect: (id: string) => void }) {
   const { t } = useI18n()
+  const qc = useQueryClient()
   const outline = useQuery(sectionsQuery(courseId))
   const { owner, canEdit } = useCourseAccess(courseId)
-  const [deleting, setDeleting] = useState<Section | null>(null)
   const [copying, setCopying] = useState(false)
-  const qc = useQueryClient()
-  const toast = useToast()
-  const remove = useMutation({
-    mutationFn: (s: Section) => deleteSection(qc, courseId, s.id),
-    onSuccess: () => {
-      setDeleting(null)
-      toast.push({ kind: 'success', message: t('outline.deleted') })
+  const [adding, setAdding] = useState<'section' | 'chapter' | null>(null)
+  const sections = outline.data ?? []
+  const chapters = sections.reduce((n, s) => n + (s.chapters?.length ?? 0), 0)
+  // A stale order (another tab changed the siblings): refetch, so a retry sends the current one.
+  const reorder = useMutation({
+    mutationFn: ({ parent, ids }: { parent: string | null; ids: string[] }) => reorderSections(qc, courseId, parent, ids),
+    onMutate: ({ parent, ids }) => {
+      qc.setQueryData<Section[]>(sectionsKey(courseId), (cur) => cur && orderedSections(cur, parent, ids))
     },
-    // Gone already (another tab) or failed: say so, and show the outline as it is.
     onError: () => void qc.invalidateQueries({ queryKey: sectionsKey(courseId) }),
   })
-  const sections = outline.data ?? []
-  // The classes whose students see (or will see) it: the confirmation names them.
-  // Owner only: the classes are the owner's (an editor is told by a 409 when a class uses the content).
-  const releasing = useQuery({ ...sectionReleasesQuery(courseId, deleting?.id ?? ''), enabled: owner && deleting !== null }).data ?? []
-  const releasedIn = releasing.length > 0 ? ' ' + t('outline.deleteReleased', { classes: releasing.map((c) => `${c.title} (${c.org_name})`).join(', ') }) : ''
+  const sectionDrag = useDragReorder(
+    `sections-${courseId}`,
+    sections.map((s) => s.id),
+    canEdit,
+    (ids) => reorder.mutate({ parent: null, ids }),
+  )
+  // The chapter form adds to the section of the selection.
+  const selected = flattenOutline(sections).find((n) => n.section.id === selectedId)
+  const chapterParent = selected ? (selected.parent ?? selected.section) : sections[0]
   return (
-    <section
+    <aside
       data-testid="outline"
       aria-labelledby="outline-title"
-      className="mt-6 flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6"
+      className="flex min-w-0 flex-col gap-3 self-start rounded-3xl border border-border bg-surface p-3.5 max-md:rounded-2xl"
     >
-      <div data-testid="outline-heading" className="flex flex-wrap items-start justify-between gap-3">
-        <div data-testid="outline-heading-text" className="min-w-0 flex-1">
-          <h2 data-testid="outline-title" id="outline-title" className="text-base font-semibold">
-            {t('outline.title')}
-          </h2>
-          <p data-testid="outline-hint" className="text-sm text-fg-muted">
-            {t('outline.hint')}
-          </p>
-        </div>
-        {owner && (
-          <Button testId="outline-copy" variant="secondary" size="sm" onClick={() => setCopying(true)}>
-            {t('copy.open')}
-          </Button>
-        )}
+      <div data-testid="outline-heading" className="flex flex-wrap items-baseline justify-between gap-x-3 px-1.5 pt-1">
+        <h2 data-testid="outline-title" id="outline-title" className="font-display text-title-3">
+          {t('courseContent.outline')}
+        </h2>
+        <span data-testid="outline-counts" className="text-caption text-fg-muted">
+          {t('courseContent.sections', { count: sections.length })} · {t('courseContent.chapters', { count: chapters })}
+        </span>
       </div>
       {outline.isPending ? (
-        <SkeletonText testId="outline-loading" lines={3} />
+        <SkeletonText testId="outline-loading" lines={4} />
       ) : outline.isError ? (
         <FormError testId="outline-error" message={t(errorMessageKey(outline.error))} />
+      ) : sections.length === 0 ? (
+        <p data-testid="outline-empty" className="px-1.5 text-body-sm text-fg-muted">
+          {t('outline.empty')}
+        </p>
       ) : (
+        <ol data-testid="outline-sections" className="flex flex-col gap-0.5">
+          {sections.map((s, i) => (
+            <li key={s.id} data-testid={`outline-section-${s.id}`}>
+              <Row
+                courseId={courseId}
+                node={s}
+                label={`${i + 1}`}
+                index={i}
+                count={sections.length}
+                selected={selectedId === s.id}
+                canEdit={canEdit}
+                drag={sectionDrag}
+                onSelect={() => onSelect(s.id)}
+                onMove={(by) => {
+                  const ids = moveId(sections.map((x) => x.id), s.id, by)
+                  if (ids) reorder.mutate({ parent: null, ids })
+                }}
+              />
+              {(s.chapters?.length ?? 0) > 0 && <Chapters courseId={courseId} section={s} selectedId={selectedId} canEdit={canEdit} onSelect={onSelect} reorder={(ids) => reorder.mutate({ parent: s.id, ids })} />}
+            </li>
+          ))}
+        </ol>
+      )}
+      {reorder.isError && <FormError testId="outline-move-error" message={t(errorMessageKey(reorder.error, OUTLINE_ERRORS))} />}
+      {canEdit && (
         <>
-          {sections.length === 0 ? (
-            <p data-testid="outline-empty" className="text-sm text-fg-muted">
-              {t('outline.empty')}
-            </p>
-          ) : (
-            <ol data-testid="outline-sections" className="flex flex-col gap-3">
-              {sections.map((s, i) => (
-                <li key={s.id} data-testid={`outline-section-${s.id}`} className="rounded-xl border border-border bg-canvas p-3">
-                  <Row courseId={courseId} item={s} siblings={sections} index={i} canEdit={canEdit} onDelete={() => setDeleting(s)} />
-                  {(s.chapters?.length ?? 0) > 0 && (
-                    <ol data-testid={`outline-chapters-${s.id}`} className="mt-2 flex flex-col gap-1 border-s-2 border-border ps-4">
-                      {s.chapters!.map((c, j) => (
-                        <li key={c.id} data-testid={`outline-chapter-${c.id}`}>
-                          <Row courseId={courseId} item={c} siblings={s.chapters!} index={j} canEdit={canEdit} onDelete={() => setDeleting(c)} />
-                        </li>
-                      ))}
-                    </ol>
-                  )}
-                  {canEdit && <AddForm courseId={courseId} parent={s} />}
-                </li>
-              ))}
-            </ol>
+          <div data-testid="outline-add-buttons" className="flex flex-wrap gap-2 px-1">
+            <Button testId="outline-add-section" variant="secondary" size="sm" aria-expanded={adding === 'section'} onClick={() => setAdding(adding === 'section' ? null : 'section')}>
+              <Icon testId="outline-add-section-icon" name="plus" size={15} />
+              {t('courseContent.addSection')}
+            </Button>
+            <Button
+              testId="outline-add-chapter"
+              variant="secondary"
+              size="sm"
+              disabled={sections.length === 0}
+              aria-expanded={adding === 'chapter'}
+              onClick={() => setAdding(adding === 'chapter' ? null : 'chapter')}
+            >
+              <Icon testId="outline-add-chapter-icon" name="plus" size={15} />
+              {t('courseContent.addChapter')}
+            </Button>
+          </div>
+          {adding && (
+            <AddForm
+              key={adding}
+              courseId={courseId}
+              parent={adding === 'chapter' ? (chapterParent ?? null) : null}
+              onDone={(created) => {
+                setAdding(null)
+                if (created) onSelect(created)
+              }}
+            />
           )}
-          {canEdit && <AddForm courseId={courseId} parent={null} />}
         </>
       )}
+      {owner && (
+        <button
+          type="button"
+          data-testid="outline-copy"
+          onClick={() => setCopying(true)}
+          className="flex min-h-9 items-center gap-2 self-start rounded-md px-1.5 text-body-sm font-medium text-link hover:text-link-hover focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <Icon testId="outline-copy-icon" name="copy" size={15} />
+          {t('copy.open')}
+        </button>
+      )}
       <CopySectionsDialog courseId={courseId} open={copying} onClose={() => setCopying(false)} />
-      <ConfirmModal
-        testId="outline-delete"
-        open={deleting !== null}
-        title={deleting ? t(deleting.parent_id ? 'outline.deleteChapter' : 'outline.deleteSection', { title: deleting.title }) : ''}
-        body={
-          (deleting && !deleting.parent_id && (deleting.chapters?.length ?? 0) > 0
-            ? t('outline.deleteBodyChapters', {
-                count: deleting.chapters!.length,
-              })
-            : t('outline.deleteBody')) +
-          releasedIn +
-          ' ' +
-          t('outline.deleteUnlocks')
-        }
-        confirmLabel={t('common.delete')}
-        pending={remove.isPending}
-        onConfirm={() => deleting && remove.mutate(deleting)}
-        error={
-          remove.isError
-            ? t(
-                errorMessageKey(remove.error, {
-                  not_found: 'outline.error.gone',
-                  used_by_classes: 'outline.error.usedByClasses',
-                }),
-              )
-            : undefined
-        }
-        onClose={() => {
-          setDeleting(null)
-          remove.reset()
-        }}
-      />
-    </section>
+    </aside>
   )
 }
 
-/** One section or chapter: its title (renamed in place), move up/down, delete. */
-function Row({ courseId, item, siblings, index, canEdit, onDelete }: { courseId: string; item: Section; siblings: Section[]; index: number; canEdit: boolean; onDelete: () => void }) {
-  const { t } = useI18n()
-  const qc = useQueryClient()
-  const id = `outline-item-${item.id}`
-  const [editing, setEditing] = useState(false)
-  const [title, setTitle] = useState(item.title)
-  const [showItems, setShowItems] = useState(false)
-  // After a move, the same button of the moved row keeps the focus.
-  const focusAfter = useRef<'up' | 'down' | null>(null)
-  const up = useRef<HTMLButtonElement>(null)
-  const down = useRef<HTMLButtonElement>(null)
-  useEffect(() => {
-    const which = focusAfter.current
-    if (!which) return
-    focusAfter.current = null
-    const target = which === 'up' ? (index > 0 ? up.current : down.current) : index < siblings.length - 1 ? down.current : up.current
-    target?.focus()
-  }, [index, siblings.length])
-  const move = useMutation({
-    mutationFn: (by: -1 | 1) => moveSection(qc, courseId, siblings, item.id, by),
-    onMutate: (by) => {
-      focusAfter.current = by === -1 ? 'up' : 'down'
-    },
-    // A stale order (another tab changed the siblings): refetch, so a retry sends the current one.
-    onError: () => {
-      focusAfter.current = null
-      void qc.invalidateQueries({ queryKey: sectionsKey(courseId) })
-    },
-  })
-  const rename = useMutation({
-    mutationFn: () => renameSection(qc, courseId, item.id, title),
-    onSuccess: () => setEditing(false),
-  })
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    if (!rename.isPending) rename.mutate()
-  }
-  const error = rename.error ?? move.error
+function Chapters({
+  courseId,
+  section,
+  selectedId,
+  canEdit,
+  onSelect,
+  reorder,
+}: {
+  courseId: string
+  section: Section
+  selectedId: string | null
+  canEdit: boolean
+  onSelect: (id: string) => void
+  reorder: (ids: string[]) => void
+}) {
+  const list = section.chapters ?? []
+  const ids = list.map((c) => c.id)
+  const drag = useDragReorder(`chapters-${section.id}`, ids, canEdit, reorder)
   return (
-    <div data-testid={id} className="flex flex-col gap-2">
-      {editing ? (
-        <form data-testid={`${id}-rename`} onSubmit={submit} className="flex flex-wrap items-end gap-2">
-          <div data-testid={`${id}-rename-field`} className="min-w-48 flex-1">
-            <Input
-              testId={`${id}-title-input`}
-              label={t('outline.rename')}
-              value={title}
-              maxLength={200}
-              required
-              autoFocus
-              onChange={(e) => setTitle(e.target.value)}
-            />
-          </div>
-          <Button testId={`${id}-rename-save`} type="submit" size="sm" loading={rename.isPending}>
-            {t('common.save')}
-          </Button>
-          <Button
-            testId={`${id}-rename-cancel`}
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              setEditing(false)
-              setTitle(item.title)
-              rename.reset()
+    <ol data-testid={`outline-chapters-${section.id}`} className="flex flex-col gap-0.5">
+      {list.map((c, j) => (
+        <li key={c.id} data-testid={`outline-chapter-${c.id}`}>
+          <Row
+            courseId={courseId}
+            node={c}
+            index={j}
+            count={list.length}
+            selected={selectedId === c.id}
+            canEdit={canEdit}
+            drag={drag}
+            onSelect={() => onSelect(c.id)}
+            onMove={(by) => {
+              const next = moveId(ids, c.id, by)
+              if (next) reorder(next)
             }}
-          >
-            {t('common.cancel')}
-          </Button>
-        </form>
-      ) : (
-        <div data-testid={`${id}-line`} className="flex items-center gap-2">
-          <span data-testid={`${id}-title`} dir="auto" className={item.parent_id ? 'min-w-0 flex-1 text-sm' : 'min-w-0 flex-1 font-medium'}>
-            {item.title}
-          </span>
-          <Button testId={`${id}-content`} variant="ghost" size="sm" aria-expanded={showItems} onClick={() => setShowItems((v) => !v)}>
-            {t('items.toggle', { count: item.items })}
-          </Button>
-          {canEdit && (
-          <div data-testid={`${id}-actions`} className="flex shrink-0 items-center gap-0.5 pointer-coarse:gap-3">
-            <Button
-              ref={up}
-              testId={`${id}-up`}
-              variant="ghost"
-              size="icon"
-              disabled={index === 0 || move.isPending}
-              aria-label={t('outline.up', { title: item.title })}
-              onClick={() => move.mutate(-1)}
-            >
-              <Icon testId={`${id}-up-icon`} name="chevronUp" className="size-4" />
-            </Button>
-            <Button
-              ref={down}
-              testId={`${id}-down`}
-              variant="ghost"
-              size="icon"
-              disabled={index === siblings.length - 1 || move.isPending}
-              aria-label={t('outline.down', { title: item.title })}
-              onClick={() => move.mutate(1)}
-            >
-              <Icon testId={`${id}-down-icon`} name="chevronDown" className="size-4" />
-            </Button>
-            <Button
-              testId={`${id}-edit`}
-              variant="ghost"
-              size="icon"
-              aria-label={t('outline.renameOf', { title: item.title })}
-              onClick={() => {
-                setTitle(item.title)
-                setEditing(true)
-              }}
-            >
-              <Icon testId={`${id}-edit-icon`} name="pencil" className="size-4" />
-            </Button>
-            <Button testId={`${id}-delete`} variant="ghost" size="icon" aria-label={t('outline.deleteOf', { title: item.title })} onClick={onDelete}>
-              <Icon testId={`${id}-delete-icon`} name="trash" className="size-4" />
-            </Button>
-          </div>
-          )}
-        </div>
+          />
+        </li>
+      ))}
+    </ol>
+  )
+}
+
+/** One section or chapter: the grip, its title (selects it) and how many items it holds. */
+function Row({
+  node,
+  label,
+  index,
+  count,
+  selected,
+  canEdit,
+  drag,
+  onSelect,
+  onMove,
+}: {
+  courseId: string
+  node: Section
+  /** A section's number, shown before its title. */
+  label?: string
+  index: number
+  count: number
+  selected: boolean
+  canEdit: boolean
+  drag: ReturnType<typeof useDragReorder>
+  onSelect: () => void
+  onMove: (by: -1 | 1) => void
+}) {
+  const id = `outline-item-${node.id}`
+  return (
+    <div
+      data-testid={id}
+      {...drag.rowProps(node.id)}
+      className={cn(
+        'flex min-h-9.5 items-center gap-1 rounded-lg ps-1 pe-1.5 data-[drop=after]:shadow-[0_2px_0_0_var(--color-accent)] data-[drop=before]:shadow-[0_-2px_0_0_var(--color-accent)]',
+        node.parent_id && 'ms-3.5',
+        selected ? 'bg-row-selected text-accent' : 'hover:bg-surface-muted',
       )}
-      {error && <FormError testId={`${id}-error`} message={t(errorMessageKey(error, ERRORS))} />}
-      {showItems && <SectionItems courseId={courseId} sectionId={item.id} />}
+    >
+      {canEdit ? <Grip testId={`${id}-grip`} title={node.title} index={index} count={count} drag={drag.gripProps(node.id)} onMove={onMove} /> : <span data-testid={`${id}-no-grip`} className="w-1" />}
+      <button
+        type="button"
+        data-testid={`${id}-select`}
+        aria-current={selected ? 'true' : undefined}
+        onClick={onSelect}
+        className={cn('flex min-h-9 min-w-0 flex-1 items-center gap-1.5 rounded-md text-start text-body-sm focus-visible:outline-2 focus-visible:outline-ring', node.parent_id ? 'font-medium' : 'font-semibold')}
+      >
+        {label && (
+          <span data-testid={`${id}-number`} className="shrink-0">
+            {label} ·
+          </span>
+        )}
+        <span data-testid={`${id}-title`} dir="auto" className="min-w-0 flex-1 truncate">
+          {node.title}
+        </span>
+      </button>
+      <span data-testid={`${id}-count`} className={cn('shrink-0 text-caption tabular-nums', selected ? 'text-accent' : 'text-fg-muted')}>
+        {node.items}
+      </span>
     </div>
   )
 }
 
-/** Adds a section (parent null) or a chapter of parent, last. */
-function AddForm({ courseId, parent }: { courseId: string; parent: Section | null }) {
+/** Adds a section (parent null) or a chapter of parent, last; calls onDone with its id (or null when cancelled). */
+function AddForm({ courseId, parent, onDone }: { courseId: string; parent: Section | null; onDone: (createdId: string | null) => void }) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const [title, setTitle] = useState('')
-  const id = parent ? `outline-add-chapter-${parent.id}` : 'outline-add-section'
+  const id = parent ? 'outline-add-chapter' : 'outline-add-section'
   const add = useMutation({
     mutationFn: () => createSection(qc, courseId, title, parent?.id ?? null),
-    onSuccess: () => setTitle(''),
+    onSuccess: (s) => onDone(s.id),
   })
   const submit = (e: FormEvent) => {
     e.preventDefault()
     if (title.trim() && !add.isPending) add.mutate()
   }
   return (
-    <form data-testid={id} onSubmit={submit} className={parent ? 'mt-2 flex flex-wrap items-end gap-2 ps-4' : 'flex flex-wrap items-end gap-2'}>
-      <div data-testid={`${id}-field`} className="min-w-48 flex-1">
-        <Input
-          testId={`${id}-title`}
-          label={parent ? t('outline.newChapter') : t('outline.newSection')}
-          value={title}
-          maxLength={200}
-          onChange={(e) => setTitle(e.target.value)}
-        />
+    <form data-testid={`${id}-form`} onSubmit={submit} className="flex flex-col gap-2 rounded-xl bg-canvas p-2.5">
+      <Input
+        testId={`${id}-title`}
+        label={parent ? t('courseContent.newChapterIn', { title: parent.title }) : t('outline.newSection')}
+        value={title}
+        maxLength={200}
+        autoFocus
+        onChange={(e) => setTitle(e.target.value)}
+      />
+      <div data-testid={`${id}-actions`} className="flex gap-2">
+        <Button testId={`${id}-submit`} type="submit" size="sm" disabled={!title.trim()} loading={add.isPending}>
+          {t('outline.add')}
+        </Button>
+        <Button testId={`${id}-cancel`} variant="ghost" size="sm" onClick={() => onDone(null)}>
+          {t('common.cancel')}
+        </Button>
       </div>
-      <Button testId={`${id}-submit`} type="submit" size="sm" variant={parent ? 'secondary' : 'primary'} disabled={!title.trim()} loading={add.isPending}>
-        <Icon testId={`${id}-icon`} name="plus" className="size-4" />
-        {t('outline.add')}
-      </Button>
-      {add.isError && (
-        <div data-testid={`${id}-error-cell`} className="basis-full">
-          <FormError testId={`${id}-error`} message={t(errorMessageKey(add.error, ERRORS))} />
-        </div>
-      )}
+      {add.isError && <FormError testId={`${id}-error`} message={t(errorMessageKey(add.error, OUTLINE_ERRORS))} />}
     </form>
   )
 }

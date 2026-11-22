@@ -129,11 +129,11 @@ const body = (call: Parameters<typeof fetch> | undefined) => JSON.parse(String(c
 test('the bank tab: empty, then a single-choice question created from its form and listed', async () => {
   const { calls } = backend()
   const { container } = renderApp('/workspace/org-a/courses/c1')
-  expect(await screen.findByTestId('course-form')).toBeVisible()
+  expect(await screen.findByTestId('course-content')).toBeVisible()
   fireEvent.click(screen.getByTestId('course-tabs-tab-questions'))
   expect(await screen.findByTestId('bank-empty')).toHaveTextContent('Pas encore de questions')
-  // The course's form stays mounted (hidden): unsaved text survives the tab switch.
-  expect(screen.getByTestId('course-form')).not.toBeVisible()
+  // The content stays mounted (hidden): unsaved text survives the tab switch.
+  expect(screen.getByTestId('course-content')).not.toBeVisible()
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 

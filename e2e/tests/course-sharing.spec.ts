@@ -33,6 +33,7 @@ test('a professor shares a course with a colleague, then ends the share', async 
   await owner.getByTestId('course-new-title').fill('Cours partagé')
   await owner.getByTestId('course-create-submit').click()
   await owner.locator('[data-testid^="courses-link-"]', { hasText: 'Cours partagé' }).click()
+  await owner.getByTestId('outline-add-section').click()
   await owner.getByTestId('outline-add-section-title').fill('Chapitre partagé')
   await owner.getByTestId('outline-add-section-submit').click()
   await expect(owner.locator('[data-testid^="outline-item-"][data-testid$="-title"]')).toHaveText('Chapitre partagé')
@@ -54,7 +55,9 @@ test('a professor shares a course with a colleague, then ends the share', async 
   await expect(link).toBeVisible()
   await link.click()
   await expect(colleague.getByTestId('course-shared-by')).toContainText('Owner Prof')
+  await colleague.getByTestId('course-info-open').click()
   await expect(colleague.getByTestId('course-title')).toHaveAttribute('readonly', '')
+  await colleague.getByTestId('course-info-close').click()
   await expect(colleague.getByTestId('course-share')).toHaveCount(0)
   // The role's limits: the outline and the bank offer no write controls.
   await expect(colleague.locator('[data-testid^="outline-item-"][data-testid$="-title"]')).toHaveText('Chapitre partagé')

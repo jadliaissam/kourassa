@@ -26,8 +26,9 @@ export const sectionsQuery = (courseId: string) =>
 const base = (courseId: string) => `/app/courses/${encodeURIComponent(courseId)}/sections`
 
 export async function createSection(qc: QueryClient, courseId: string, title: string, parentId: string | null) {
-  await api.post(base(courseId), { title, parent_id: parentId ?? undefined })
+  const { section } = await api.post<{ section: Section }>(base(courseId), { title, parent_id: parentId ?? undefined })
   await qc.invalidateQueries({ queryKey: sectionsKey(courseId) })
+  return section
 }
 
 export async function renameSection(qc: QueryClient, courseId: string, id: string, title: string) {
@@ -35,15 +36,17 @@ export async function renameSection(qc: QueryClient, courseId: string, id: strin
   await qc.invalidateQueries({ queryKey: sectionsKey(courseId) })
 }
 
-/** Moves one sibling up or down: the whole order is sent, as the server wants exactly the siblings. */
-export async function moveSection(qc: QueryClient, courseId: string, siblings: Section[], id: string, by: -1 | 1) {
-  const ids = siblings.map((s) => s.id)
-  const i = ids.indexOf(id)
-  const j = i + by
-  if (i < 0 || j < 0 || j >= ids.length) return
-  ;[ids[i], ids[j]] = [ids[j]!, ids[i]!]
-  const { sections } = await api.put<{ sections: Section[] }>(`${base(courseId)}/order`, { parent_id: siblings[0]!.parent_id, ids })
+/** Sets the order of the siblings under parentId (null: the sections): the whole order is sent, as the server wants exactly the siblings. */
+export async function reorderSections(qc: QueryClient, courseId: string, parentId: string | null, ids: string[]) {
+  const { sections } = await api.put<{ sections: Section[] }>(`${base(courseId)}/order`, { parent_id: parentId, ids })
   qc.setQueryData(sectionsKey(courseId), sections)
+}
+
+/** The outline with the siblings under parentId in the order of ids (the optimistic view of a reorder). */
+export function orderedSections(tree: Section[], parentId: string | null, ids: string[]): Section[] {
+  const sort = (list: Section[]) => ids.map((id) => list.find((s) => s.id === id)).filter((s): s is Section => !!s)
+  if (parentId === null) return sort(tree)
+  return tree.map((s) => (s.id === parentId ? { ...s, chapters: sort(s.chapters ?? []) } : s))
 }
 
 export async function deleteSection(qc: QueryClient, courseId: string, id: string) {

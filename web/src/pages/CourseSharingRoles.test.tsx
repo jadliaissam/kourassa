@@ -67,12 +67,11 @@ test('a read collaborator sees the outline, the items and the bank without write
   const { container } = renderApp('/workspace/org-a/courses/c1')
   expect(await screen.findByTestId('outline-item-s1-title')).toHaveTextContent('Intro')
   // The outline: no add forms, no copy, no move/rename/delete.
-  for (const id of ['outline-add-section', 'outline-copy', 'outline-item-s1-up', 'outline-item-s1-edit', 'outline-item-s1-delete', 'outline-add-chapter-s1']) {
+  for (const id of ['outline-add-section', 'outline-copy', 'outline-add-chapter', 'outline-item-s1-grip', 'outline-item-s1-delete']) {
     expect(screen.queryByTestId(id)).not.toBeInTheDocument()
   }
-  fireEvent.click(screen.getByTestId('outline-item-s1-content'))
   expect(await screen.findByTestId('item-i1-open')).toHaveTextContent('Page 1')
-  for (const id of ['item-i1-up', 'item-i1-delete', 'items-s1-add-page', 'items-s1-add-file']) expect(screen.queryByTestId(id)).not.toBeInTheDocument()
+  for (const id of ['item-i1-grip', 'item-i1-edit', 'item-i1-delete', 'items-s1-add-page', 'items-s1-add-file', 'chapter-title-input']) expect(screen.queryByTestId(id)).not.toBeInTheDocument()
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 
@@ -99,9 +98,8 @@ test('an edit collaborator edits the outline, the items and the bank, but not th
   const { calls } = backend('edit')
   renderApp('/workspace/org-a/courses/c1')
   expect(await screen.findByTestId('outline-add-section')).toBeInTheDocument()
-  expect(screen.getByTestId('outline-item-s1-edit')).toBeInTheDocument()
+  expect(await screen.findByTestId('chapter-title')).toBeInTheDocument()
   expect(screen.queryByTestId('outline-copy')).not.toBeInTheDocument()
-  fireEvent.click(screen.getByTestId('outline-item-s1-content'))
   expect(await screen.findByTestId('items-s1-add-page')).toBeInTheDocument()
   expect(screen.getByTestId('items-s1-add-link')).toBeInTheDocument()
   // Uploads are the owner's.
