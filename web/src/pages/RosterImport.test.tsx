@@ -37,7 +37,7 @@ const PREVIEW: RosterPreview = {
   ],
 }
 
-function backend(over: { preview?: RosterPreview | (() => Response | Promise<Response>); commit?: () => Response; joinEnabled?: boolean } = {}) {
+function backend(over: { preview?: RosterPreview | (() => Response | Promise<Response>); commit?: () => Response; joinEnabled?: boolean; imported?: unknown } = {}) {
   return fakeApi({
     account: PROF,
     routes: {
@@ -51,7 +51,7 @@ function backend(over: { preview?: RosterPreview | (() => Response | Promise<Res
           upload: { method: 'PUT', url: 'http://bucket.test/orgs/f1', headers: { 'Content-Type': 'x' }, expires_at: '' },
         }),
       'PUT /orgs/f1': () => new Response(null, { status: 200 }),
-      'POST /app/classes/k/roster-imports': () => json(201, { import: IMPORT }),
+      'POST /app/classes/k/roster-imports': () => json(201, { import: over.imported ?? IMPORT }),
       'POST /app/classes/k/roster-imports/imp1/preview': () => (typeof over.preview === 'function' ? over.preview() : json(200, { preview: over.preview ?? PREVIEW })),
       'POST /app/classes/k/roster-imports/imp1/commit': over.commit ?? (() => json(200, { summary: { created: 2, updated: 1, skipped: 0, groups_created: 1, removed: 3, removed_members: 2, invited: 2, not_invited: 0, invite_cap_reached: false } })),
       'POST /app/classes/k/roster-imports/imp1/discard': () => new Response(null, { status: 204 }),
@@ -93,6 +93,12 @@ test('the steps follow the import: file, columns, check, import', async () => {
   fireEvent.click(screen.getByTestId('roster-import-commit'))
   await screen.findByTestId('roster-import-result')
   expect(screen.getByTestId('roster-import-step-import')).toHaveAttribute('aria-current', 'step')
+})
+
+test('a server mapping with no name columns (null list) opens the columns step without crashing', async () => {
+  backend({ imported: { ...IMPORT, mapping: { ...IMPORT.mapping, name: null } } })
+  await toColumns()
+  expect(screen.getByTestId('roster-import-preview')).toBeDisabled()
 })
 
 test('columns: "Ne pas importer" unmaps a field and the example shows the first row', async () => {

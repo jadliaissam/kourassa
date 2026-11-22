@@ -192,7 +192,8 @@ export function RosterImportModal({
         return
       }
       setDraft(d)
-      setMapping(d.mapping)
+      // The server can send `name: null` when no column looks like a name (a nil list): read it as none.
+      setMapping({ ...d.mapping, name: d.mapping.name ?? [] })
     },
   })
   const check = useMutation({
