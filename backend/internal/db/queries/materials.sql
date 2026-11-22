@@ -321,3 +321,10 @@ RETURNING section_id;
 -- name: BulkHideSections :many
 DELETE FROM class_section_release WHERE class_id = @class_id AND org_id = @org_id AND section_id = ANY(@section_ids::uuid[])
 RETURNING section_id;
+
+-- The owner's classes that use a course, across their orgs (UX6-T04; SECURITY
+-- DEFINER, migration 00131): the course page's linked classes.
+-- name: CourseClasses :many
+SELECT d.class_id::uuid AS class_id, d.org_id::uuid AS org_id, d.org_name::text AS org_name, d.class_title::text AS class_title,
+       d.semester_label::text AS semester_label, d.students::integer AS students, (d.archived_at IS NOT NULL)::boolean AS archived
+FROM app_course_classes(@course_id::uuid, @owner_id::uuid) AS d (class_id, org_id, org_name, class_title, semester_label, students, archived_at);

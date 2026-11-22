@@ -586,6 +586,57 @@ func (q *Queries) CountNotFinished(ctx context.Context, arg CountNotFinishedPara
 	return column_1, err
 }
 
+const courseClasses = `-- name: CourseClasses :many
+SELECT d.class_id::uuid AS class_id, d.org_id::uuid AS org_id, d.org_name::text AS org_name, d.class_title::text AS class_title,
+       d.semester_label::text AS semester_label, d.students::integer AS students, (d.archived_at IS NOT NULL)::boolean AS archived
+FROM app_course_classes($1::uuid, $2::uuid) AS d (class_id, org_id, org_name, class_title, semester_label, students, archived_at)
+`
+
+type CourseClassesParams struct {
+	CourseID uuid.UUID
+	OwnerID  uuid.UUID
+}
+
+type CourseClassesRow struct {
+	ClassID       uuid.UUID
+	OrgID         uuid.UUID
+	OrgName       string
+	ClassTitle    string
+	SemesterLabel string
+	Students      int32
+	Archived      bool
+}
+
+// The owner's classes that use a course, across their orgs (UX6-T04; SECURITY
+// DEFINER, migration 00131): the course page's linked classes.
+func (q *Queries) CourseClasses(ctx context.Context, arg CourseClassesParams) ([]CourseClassesRow, error) {
+	rows, err := q.db.Query(ctx, courseClasses, arg.CourseID, arg.OwnerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CourseClassesRow
+	for rows.Next() {
+		var i CourseClassesRow
+		if err := rows.Scan(
+			&i.ClassID,
+			&i.OrgID,
+			&i.OrgName,
+			&i.ClassTitle,
+			&i.SemesterLabel,
+			&i.Students,
+			&i.Archived,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteRelease = `-- name: DeleteRelease :execrows
 DELETE FROM class_section_release WHERE class_id = $1 AND org_id = $2 AND section_id = $3
 `

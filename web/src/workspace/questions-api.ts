@@ -3,6 +3,7 @@
 import { infiniteQueryOptions, queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import type { MessageKey } from '../i18n/messages'
+import { courseKeys } from './courses-api'
 import type { AttachedRubric } from './rubrics-api'
 
 export type QuestionKind = 'single' | 'multiple' | 'true_false' | 'numeric' | 'short_text' | 'word_bag' | 'matching' | 'ordering' | 'cloze' | 'essay' | 'code'
@@ -145,6 +146,10 @@ export interface BankFilter {
 }
 
 export const bankKey = (courseId: string) => ['courses', 'questions', courseId] as const
+
+/** The bank changed: its list, and the course (its tab's question count, UX6-T04). */
+export const invalidateBank = (qc: QueryClient, courseId: string) =>
+  Promise.all([qc.invalidateQueries({ queryKey: bankKey(courseId) }), qc.invalidateQueries({ queryKey: courseKeys.detail(courseId), exact: true })])
 export const questionKey = (courseId: string, questionId: string) => ['courses', 'question', courseId, questionId] as const
 
 interface BankPage {
@@ -177,14 +182,14 @@ export const questionQuery = (courseId: string, questionId: string) =>
 
 export async function createQuestion(qc: QueryClient, courseId: string, input: QuestionInput) {
   const { question } = await api.post<{ question: Question }>(bank(courseId), input)
-  await qc.invalidateQueries({ queryKey: bankKey(courseId) })
+  await invalidateBank(qc, courseId)
   return question
 }
 
 export async function updateQuestion(qc: QueryClient, courseId: string, questionId: string, input: QuestionInput) {
   const { question } = await api.put<{ question: Question }>(`${bank(courseId)}/${encodeURIComponent(questionId)}`, input)
   qc.setQueryData(questionKey(courseId, questionId), question)
-  await qc.invalidateQueries({ queryKey: bankKey(courseId) })
+  await invalidateBank(qc, courseId)
   return question
 }
 
@@ -210,7 +215,7 @@ export const questionUsesQuery = (courseId: string, questionId: string) =>
 export async function setQuestionRetired(qc: QueryClient, courseId: string, questionId: string, retire: boolean) {
   const { question } = await api.post<{ question: Question }>(`${bank(courseId)}/${encodeURIComponent(questionId)}/${retire ? 'retire' : 'restore'}`)
   qc.setQueryData(questionKey(courseId, questionId), question)
-  await qc.invalidateQueries({ queryKey: bankKey(courseId) })
+  await invalidateBank(qc, courseId)
   return question
 }
 
@@ -224,7 +229,7 @@ export interface QuestionsCopied {
 /** Copies questions of another course (the caller's own, or one shared at `copy`/`edit`) into this bank. */
 export async function copyQuestions(qc: QueryClient, courseId: string, sourceId: string, ids: string[]): Promise<QuestionsCopied> {
   const out = await api.post<QuestionsCopied>(`${bank(courseId)}/copy`, { source_id: sourceId, question_ids: ids })
-  await qc.invalidateQueries({ queryKey: bankKey(courseId) })
+  await invalidateBank(qc, courseId)
   return out
 }
 
@@ -234,7 +239,7 @@ export const COPY_QUESTIONS_MAX = 200
 export async function deleteQuestion(qc: QueryClient, courseId: string, questionId: string) {
   await api.delete(`${bank(courseId)}/${encodeURIComponent(questionId)}`)
   qc.removeQueries({ queryKey: questionKey(courseId, questionId) })
-  await qc.invalidateQueries({ queryKey: bankKey(courseId) })
+  await invalidateBank(qc, courseId)
 }
 
 /** The messages for the question routes' error codes. */

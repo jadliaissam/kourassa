@@ -22,7 +22,8 @@ import { createSection, orderedSections, reorderSections, sectionsKey, sectionsQ
 import { CopySectionsDialog } from './CopySectionsDialog'
 import { Grip } from './CourseGrip'
 
-export function CourseOutline({ courseId, selectedId, onSelect }: { courseId: string; selectedId: string | null; onSelect: (id: string) => void }) {
+/** `bare`: inside the phone's outline sheet, which draws the frame. */
+export function CourseOutline({ courseId, selectedId, onSelect, bare = false }: { courseId: string; selectedId: string | null; onSelect: (id: string) => void; bare?: boolean }) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const outline = useQuery(sectionsQuery(courseId))
@@ -52,10 +53,10 @@ export function CourseOutline({ courseId, selectedId, onSelect }: { courseId: st
     <aside
       data-testid="outline"
       aria-labelledby="outline-title"
-      className="flex min-w-0 flex-col gap-3 self-start rounded-3xl border border-border bg-surface p-3.5 max-md:rounded-2xl"
+      className={cn('flex min-w-0 flex-col gap-3 self-start', !bare && 'rounded-3xl border border-border bg-surface p-3.5 max-md:rounded-2xl')}
     >
       <div data-testid="outline-heading" className="flex flex-wrap items-baseline justify-between gap-x-3 px-1.5 pt-1">
-        <h2 data-testid="outline-title" id="outline-title" className="font-display text-title-3">
+        <h2 data-testid="outline-title" id="outline-title" className={cn('font-display text-title-3', bare && 'sr-only')}>
           {t('courseContent.outline')}
         </h2>
         <span data-testid="outline-counts" className="text-caption text-fg-muted">

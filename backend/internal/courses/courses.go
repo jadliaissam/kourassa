@@ -85,6 +85,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	reg.Handle("GET /app/courses", authz.Professor, s.run(authz.Read, s.list))
 	reg.Handle("POST /app/courses", authz.Professor, s.run(authz.Create, s.create))
 	reg.Handle("GET /app/courses/{id}", authz.Professor, s.course(needRead, authz.Read, s.get))
+	reg.Handle("GET /app/courses/{id}/classes", authz.Professor, s.course(needOwner, authz.Read, s.linkedClasses))
 	// The title, description and language stay the owner's (M10-T04a).
 	reg.Handle("PUT /app/courses/{id}", authz.Professor, s.course(needOwner, authz.Update, s.update))
 	reg.Handle("PUT /app/courses/{id}/syllabus", authz.Professor, s.course(needEdit, authz.Update, s.setSyllabus))
@@ -114,6 +115,11 @@ type View struct {
 	Access string `json:"access,omitempty"`
 	// Owner is a shared course's owner (absent on one's own courses).
 	Owner *CourseOwner `json:"owner,omitempty"`
+	// QuestionCount (the bank's active questions) and ClassCount (the owner's
+	// classes that use the course, any org; the owner's answer only) are on
+	// GET /app/courses/{id} only (UX6-T04: the tabs' counters).
+	QuestionCount *int32 `json:"question_count,omitempty"`
+	ClassCount    *int   `json:"class_count,omitempty"`
 }
 
 // CourseOwner is the professor who owns a shared course.
@@ -319,8 +325,51 @@ func (s *Service) get(w http.ResponseWriter, r *http.Request, a auth.Actor, ca A
 	if err != nil {
 		return err
 	}
+	n, err := q.CountQuestions(r.Context(), dbq.CountQuestionsParams{CourseID: c.ID, OwnerID: ca.Owner})
+	if err != nil {
+		return err
+	}
+	v.QuestionCount = &n.Active
+	if ca.IsOwner() {
+		rows, err := q.CourseClasses(r.Context(), dbq.CourseClassesParams{CourseID: c.ID, OwnerID: ca.Owner})
+		if err != nil {
+			return err
+		}
+		k := len(rows)
+		v.ClassCount = &k
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, map[string]View{"course": v})
+}
+
+// LinkedClass is a class that uses a course, in any of the owner's orgs.
+type LinkedClass struct {
+	ID            uuid.UUID `json:"id"`
+	OrgID         uuid.UUID `json:"org_id"`
+	OrgName       string    `json:"org_name"`
+	Title         string    `json:"title"`
+	SemesterLabel string    `json:"semester_label"`
+	Students      int       `json:"students"`
+	Archived      bool      `json:"archived"`
+}
+
+// linkedClasses answers GET /app/courses/{id}/classes (the owner's): {classes},
+// the classes that use the course across the owner's orgs, live ones first
+// (UX6-T04). Students are the class's active members.
+func (s *Service) linkedClasses(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
+	if _, err := q.GetCourse(r.Context(), dbq.GetCourseParams{ID: ca.CourseID, OwnerID: ca.Owner}); err != nil {
+		return notFoundIfNoRows(err)
+	}
+	rows, err := q.CourseClasses(r.Context(), dbq.CourseClassesParams{CourseID: ca.CourseID, OwnerID: ca.Owner})
+	if err != nil {
+		return err
+	}
+	out := make([]LinkedClass, 0, len(rows))
+	for _, x := range rows {
+		out = append(out, LinkedClass{x.ClassID, x.OrgID, x.OrgName, x.ClassTitle, x.SemesterLabel, int(x.Students), x.Archived})
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	return httpx.JSON(w, http.StatusOK, map[string][]LinkedClass{"classes": out})
 }
 
 // fullFor is full with the caller's access and, on a shared course, its owner.

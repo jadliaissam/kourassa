@@ -533,8 +533,8 @@ const QUESTION_KINDS: QuestionKind[] = ['single', 'multiple', 'true_false', 'num
 const workspaceCourseRoute = createRoute({
   getParentRoute: () => workspaceCoursesRoute,
   path: '$courseId',
-  validateSearch: (search: Record<string, unknown>): { tab?: 'questions'; tag?: string; kind?: QuestionKind; retired?: boolean } => ({
-    tab: search.tab === 'questions' ? 'questions' : undefined,
+  validateSearch: (search: Record<string, unknown>): { tab?: 'questions' | 'classes'; tag?: string; kind?: QuestionKind; retired?: boolean } => ({
+    tab: search.tab === 'questions' || search.tab === 'classes' ? search.tab : undefined,
     tag: search.tab === 'questions' && typeof search.tag === 'string' && search.tag ? search.tag : undefined,
     kind: search.tab === 'questions' && QUESTION_KINDS.includes(search.kind as QuestionKind) ? (search.kind as QuestionKind) : undefined,
     retired: search.tab === 'questions' && search.retired === true ? true : undefined,

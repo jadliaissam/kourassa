@@ -26,6 +26,20 @@ export interface Course {
   owner?: { id: string; display_name: string }
   /** The syllabus (M2-T01), Markdown: on one course's answers, not in the list. */
   syllabus_md?: string
+  /** On one course's answer only (UX6-T04): the bank's active questions, and (owner only) the owner's classes that use the course. */
+  question_count?: number
+  class_count?: number
+}
+
+/** A class that uses a course, in any of the owner's orgs (UX6-T04). */
+export interface LinkedClass {
+  id: string
+  org_id: string
+  org_name: string
+  title: string
+  semester_label: string
+  students: number
+  archived: boolean
 }
 
 /** The longest syllabus, in characters (the server's limit). */
@@ -67,6 +81,12 @@ export const courseQuery = (id: string) =>
   queryOptions({
     queryKey: courseKeys.detail(id),
     queryFn: async ({ signal }) => (await api.get<{ course: Course }>(`/app/courses/${encodeURIComponent(id)}`, { signal })).course,
+  })
+
+export const courseClassesQuery = (id: string) =>
+  queryOptions({
+    queryKey: [...courseKeys.detail(id), 'classes'] as const,
+    queryFn: async ({ signal }) => (await api.get<{ classes: LinkedClass[] }>(`/app/courses/${encodeURIComponent(id)}/classes`, { signal })).classes,
   })
 
 export async function createCourse(qc: QueryClient, input: CourseInput): Promise<Course> {
