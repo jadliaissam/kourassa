@@ -1,4 +1,6 @@
 {
+  "app.logoLetter": "ك",
+  "app.name": "كراسة",
   "account.devices.confirmBody": {
     "zero": "لن يتم تسجيل خروج أي جهاز.",
     "one": "سيتم تسجيل خروج جهاز واحد.",

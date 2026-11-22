@@ -1,4 +1,5 @@
-import type { ReactNode } from 'react'
+import { useContext, type ReactNode } from 'react'
+import { I18nContext } from '../i18n/i18n-context'
 
 interface AuthLayoutProps {
   /** Parts: `-brand`, `-card`, `-title`, `-subtitle`, `-body`, `-footer`. */
@@ -12,6 +13,8 @@ interface AuthLayoutProps {
 
 /** Centered card for login, invite acceptance and password reset. */
 export function AuthLayout({ testId, title, subtitle, children, footer }: AuthLayoutProps) {
+  // The wordmark follows the language ("كراسة" in Arabic); outside a provider (kit demos) it stays Latin.
+  const brand = useContext(I18nContext)?.t('app.name') ?? 'Kourassa'
   return (
     <div
       data-testid={testId}
@@ -23,8 +26,8 @@ export function AuthLayout({ testId, title, subtitle, children, footer }: AuthLa
         aria-hidden="true"
         className="pointer-events-none absolute top-1/4 -z-10 size-96 -translate-y-1/2 rounded-full bg-brand/15 blur-3xl"
       />
-      <span data-testid={`${testId}-brand`} className="animate-fade-in text-3xl font-semibold tracking-tight text-accent motion-reduce:animate-none">
-        Kourassa
+      <span data-testid={`${testId}-brand`} className="animate-fade-in text-3xl font-semibold tracking-tight text-accent rtl:tracking-normal motion-reduce:animate-none">
+        {brand}
       </span>
       <main
         data-testid={`${testId}-card`}

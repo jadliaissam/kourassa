@@ -48,7 +48,7 @@ export function LandingPage() {
       <div data-testid="landing-glow" aria-hidden="true" className="pointer-events-none absolute -top-32 start-1/2 -z-10 size-[36rem] -translate-x-1/2 rounded-full bg-brand/15 blur-3xl rtl:translate-x-1/2" />
       <header data-testid="landing-header" className="mx-auto flex w-full max-w-6xl items-center justify-between gap-4 px-4 py-4 sm:px-6">
         <span data-testid="landing-brand" className="text-xl font-semibold tracking-tight text-accent">
-          Kourassa <span data-testid="landing-brand-ar" lang="ar" dir="rtl" className="font-normal">· كراسة</span>
+          Kourassa <span data-testid="landing-brand-ar" lang="ar" dir="rtl" className="font-normal tracking-normal">· كراسة</span>
         </span>
         <nav data-testid="landing-nav" aria-label={t('landing.nav')} className="flex items-center gap-2">
           <Preferences testId="landing-preferences" />

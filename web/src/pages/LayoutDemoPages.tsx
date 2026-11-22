@@ -47,6 +47,7 @@ export function AppShellDemoPage() {
     <AppShell
       testId="demo-shell"
       brand="Kourassa"
+      brandMark="K"
       nav={PROFESSOR_NAV}
       activeId="classes"
       labels={SHELL_LABELS}
@@ -68,7 +69,8 @@ export function AppShellDemoPage() {
 /** The same shell with a student's entries. */
 export function StudentShellDemoPage() {
   return (
-    <AppShell testId="demo-student" brand="Kourassa" nav={STUDENT_NAV} activeId="classes" labels={SHELL_LABELS}>
+    <AppShell testId="demo-student" brand="Kourassa"
+      brandMark="K" nav={STUDENT_NAV} activeId="classes" labels={SHELL_LABELS}>
       <PageHeader
         testId="demo-student-header"
         title="Classes"

@@ -28,7 +28,7 @@ function screenIs(kind: 'desktop' | 'phone') {
 afterEach(() => vi.unstubAllGlobals())
 
 const shell = (props: Partial<React.ComponentProps<typeof AppShell>> = {}) => (
-  <AppShell testId="shell" brand="Kourassa" nav={NAV} activeId="grades" labels={LABELS} {...props}>
+  <AppShell testId="shell" brand="Kourassa" brandMark="K" nav={NAV} activeId="grades" labels={LABELS} {...props}>
     <p data-testid="shell-content">Page</p>
   </AppShell>
 )

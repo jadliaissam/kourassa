@@ -27,6 +27,8 @@ interface AppShellProps {
   testId: string
   /** The wordmark; on phones it is only the home link's accessible name. */
   brand: string
+  /** The letter in the 32px logo tile ("K"; "ك" in Arabic). */
+  brandMark: string
   nav: NavItem[]
   activeId: string
   /** Called on a plain click of a nav link; when set, the browser navigation is prevented (SPA routing). */
@@ -160,7 +162,7 @@ function PhoneNav({ testId, nav, activeId, label, onNavigate }: NavProps) {
  * the admin use it with their own entries. A shell without entries (the org
  * picker) has neither rail nor bottom nav.
  */
-export function AppShell({ testId, brand, nav, activeId, onNavigate, labels, headerStart, search, headerActions, children }: AppShellProps) {
+export function AppShell({ testId, brand, brandMark, nav, activeId, onNavigate, labels, headerStart, search, headerActions, children }: AppShellProps) {
   const mainId = `${useId()}-main`
   const phone = useIsPhone()
   const home = nav[0]
@@ -192,9 +194,9 @@ export function AppShell({ testId, brand, nav, activeId, onNavigate, labels, hea
             aria-hidden="true"
             className="flex size-8 items-center justify-center rounded-control-sm bg-inverse font-display text-heading-lg font-bold text-inverse-fg"
           >
-            K
+            {brandMark}
           </span>
-          <span data-testid={`${testId}-topbar-brand-name`} className="font-display text-heading-lg tracking-brand max-md:sr-only">
+          <span data-testid={`${testId}-topbar-brand-name`} className="font-display text-heading-lg tracking-brand rtl:tracking-normal max-md:sr-only">
             {brand}
           </span>
         </a>

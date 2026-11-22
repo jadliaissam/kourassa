@@ -15,6 +15,22 @@ test('initials: first and last word, else the address', () => {
   expect(initials({ display_name: '  ', email: 'zoe@x.test' })).toBe('Z')
 })
 
+// The owner's Arabic brand (2026-11-22): the wordmark and the logo letter follow the language.
+test('the brand is Kourassa / K in French and كراسة / ك in Arabic, switching without a reload', async () => {
+  fakeApi({ account: { ...ADMIN, display_name: 'Aissam Jadli' } })
+  renderApp('/admin')
+  await screen.findByTestId('admin-shell-topbar')
+  expect(screen.getByTestId('admin-shell-topbar-brand-logo')).toHaveTextContent('K')
+  expect(screen.getByTestId('admin-shell-topbar-brand-name')).toHaveTextContent('Kourassa')
+  fireEvent.click(screen.getByTestId('admin-shell-topbar-language'))
+  await waitFor(() => expect(screen.getByTestId('admin-shell-topbar-brand-name')).toHaveTextContent('كراسة'))
+  expect(screen.getByTestId('admin-shell-topbar-brand-logo')).toHaveTextContent('ك')
+  expect(screen.getByTestId('admin-shell-topbar-brand-name').className).toContain('rtl:tracking-normal')
+  fireEvent.click(screen.getByTestId('admin-shell-topbar-language'))
+  await waitFor(() => expect(screen.getByTestId('admin-shell-topbar-brand-name')).toHaveTextContent('Kourassa'))
+  expect(screen.getByTestId('admin-shell-topbar-brand-logo')).toHaveTextContent('K')
+})
+
 test('the header switches language and theme and opens the account menu', async () => {
   fakeApi({ account: { ...ADMIN, display_name: 'Aissam Jadli' } })
   renderApp('/admin')
