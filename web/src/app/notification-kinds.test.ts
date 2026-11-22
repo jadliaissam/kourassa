@@ -116,3 +116,14 @@ test('badge.earned: an unknown or missing badge reads generically, still linking
     expect(shown.target).toEqual(classPage)
   }
 })
+
+// UX4-T05s/T06: a reminder from the professor; bell only, the student's class page.
+test('student.reminder: fr and ar sentence with the class, the class page for a student, nowhere for a professor', () => {
+  const x = n('student.reminder', {})
+  const shown = shownOf(x, STUDENT)
+  expect(shown.icon).toBe('bell')
+  expect(translate('fr', shown.key, { class: 'L3 Info', item: '' })).toBe('Rappel de votre professeur en L3 Info')
+  expect(translate('ar', shown.key, { class: 'L3 Info', item: '' })).toBe('تذكير من أستاذك في L3 Info')
+  expect(shown.target).toEqual(classPage)
+  expect(shownOf(x, { ...PROFESSOR, active_org_id: 'org-a' }).target).toBeNull()
+})

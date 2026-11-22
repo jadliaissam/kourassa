@@ -4,10 +4,9 @@ import { useState, type FormEvent } from 'react'
 import { BackLink, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
-import { useRate } from '../attendance/rate'
+import { formatPercent } from '../i18n/format'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
-import { PageHeader } from '../layouts/PageHeader'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { cn } from '../ui/cn'
@@ -16,7 +15,7 @@ import { SkeletonText } from '../ui/Skeleton'
 import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
 import { memberProgressQuery } from '../workspace/materials-api'
-import { memberDetailsKey, memberDetailsQuery, memberGradesQuery, NOTE_MAX, saveNote, type MemberAttempt, type MemberDetails, type MemberGrades } from '../workspace/member-details-api'
+import { memberDetailsKey, memberDetailsQuery, memberGradesQuery, NOTE_MAX, saveNote, type MemberAttempt, type MemberDetails, type MemberGradeCell, type MemberGrades } from '../workspace/member-details-api'
 import { engagementKeys } from '../engagement/engagement-event'
 import { classKeys, classQuery } from '../workspace/classes-api'
 import { riskQuery } from '../workspace/risk-api'
@@ -34,6 +33,8 @@ import { useRiskWritable } from './risk-hooks'
 import { ParticipationModal } from './ParticipationModal'
 import { JustificationsPanel } from './Justifications'
 import { MemberDeleteSection } from './MemberDeleteDialog'
+import { studentProfileQuery, type StudentProfile } from '../workspace/student-profile-api'
+import { ActivityFeed, AlertBanner, AttendanceStrip, CourseProgress, DiscussionStats, ProfileHeader, ProfileKpis, ProfileLoadError, ReminderHint, RemindButton, SensitiveZone, StudentNav } from './StudentProfileParts'
 
 // The professor's page for one student of a class (M1-T20): identity and
 // profile, attendance with rates, participation (net, history, +/− without a
@@ -45,8 +46,6 @@ import { MemberDeleteSection } from './MemberDeleteDialog'
 
 const route = getRouteApi('/workspace/$orgId/classes/$classId/students/$memberId')
 
-const TONE = { present: 'success', late: 'warning', absent: 'danger', excused: 'brand' } as const
-
 export function StudentDetailsPage() {
   const { t } = useI18n()
   const { orgId, classId, memberId } = route.useParams()
@@ -54,11 +53,19 @@ export function StudentDetailsPage() {
   // The class's chat settings (M8-T02b "Écrire") are read with the details,
   // so the header's actions are drawn once and never shift; a refusal reads as off.
   const chat = useQuery(classChatQuery(classId))
+  // The profile (UX4-T05s) extends the member page; a member who is not active has none (404) and the page shows the member read alone.
+  const profile = useQuery(studentProfileQuery(classId, memberId))
+  // After a 404 (the member left) the profile read before is stale: it is not shown.
+  const profileGone = profile.isError && isApiError(profile.error) && profile.error.status === 404
   return (
     <ProfessorShell orgId={orgId} active="classes">
-      <BackLink testId="student-details-back" to="/workspace/$orgId/classes/$classId" params={{ orgId, classId }} search={{ tab: 'students' }}>
-        {t('details.back')}
-      </BackLink>
+      <div data-testid="student-details-page" className="flex flex-col gap-3 md:gap-4">
+      <div data-testid="student-details-topbar" className="flex flex-wrap items-center justify-between gap-3 [&>a]:mb-0">
+        <BackLink testId="student-details-back" to="/workspace/$orgId/classes/$classId" params={{ orgId, classId }} search={{ tab: 'students' }}>
+          {t('details.back')}
+        </BackLink>
+        <StudentNav orgId={orgId} classId={classId} memberId={memberId} />
+      </div>
       {details.isPending || chat.isPending ? (
         <SkeletonText testId="student-details-loading" lines={6} />
       ) : details.isError ? (
@@ -68,45 +75,105 @@ export function StudentDetailsPage() {
           <FormError testId="student-details-error" message={t(errorMessageKey(details.error))} />
         )
       ) : (
-        <Details orgId={orgId} classId={classId} d={details.data} chat={chat.data} />
+        <Details key={memberId} orgId={orgId} classId={classId} d={details.data} chat={chat.data} profile={profileGone ? undefined : profile.data} profilePending={profile.isPending} profileFailed={profile.isError && !profileGone} onRetry={() => void profile.refetch()} />
       )}
+      </div>
     </ProfessorShell>
   )
 }
 
-function Details({ orgId, classId, d, chat }: { orgId: string; classId: string; d: MemberDetails; chat: ClassChat | undefined }) {
+function Details({
+  orgId,
+  classId,
+  d,
+  chat,
+  profile,
+  profilePending,
+  profileFailed,
+  onRetry,
+}: {
+  orgId: string
+  classId: string
+  d: MemberDetails
+  chat: ClassChat | undefined
+  profile: StudentProfile | undefined
+  profilePending: boolean
+  profileFailed: boolean
+  onRetry: () => void
+}) {
   const { t } = useI18n()
   const fmt = useFormat()
-  const rate = useRate()
   const m = d.member
   const [marking, setMarking] = useState<{ id: string; name: string } | null>(null)
   const [dm, setDm] = useState<ChatChannel | null>(null)
   // The permanent delete (M10-T07c2): never in a read-only class (archived class or org) nor under impersonation; a failed chat read reads as off.
   const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
   const canDelete = chat?.read_only === '' && !impersonating
+  // Writes are off on an archived class and under impersonation; the mute also needs the class channel writable.
+  const writable = useRiskWritable(classId)
+  const cls = useQuery(classQuery(classId))
+  const cause = impersonating ? 'impersonation' : (cls.data !== undefined && cls.data.archived_at !== null) || (chat !== undefined && chat.read_only !== '') ? 'readOnly' : null
+  const canMute = writable && chat?.read_only === ''
+  const active = m.status === 'active'
+  const addNote = () => {
+    const el = document.querySelector<HTMLTextAreaElement>('[data-testid="student-details-note-body"]')
+    el?.scrollIntoView({ block: 'center' })
+    el?.focus()
+  }
   return (
-    <>
-      <PageHeader
-        testId="student-details-header"
-        title={m.name}
-        description={m.email}
+    <div data-testid="student-details-stack" className="flex flex-col gap-3 md:gap-4">
+      <ProfileHeader
+        d={d}
+        profile={profile}
         actions={
           <>
-            {m.status === 'active' && chat && <WriteButton classId={classId} memberId={m.member_id} chat={chat} onOpen={setDm} />}
-            <Badge testId="student-details-status" tone={m.status === 'active' ? 'success' : 'warning'}>
-              {t(`details.status.${m.status}`)}
-            </Badge>
-            {m.chat_muted_at && (
-              <Badge testId="student-details-muted" tone="warning">
-                {t('students.chatMuted')}
-              </Badge>
+            {active && profilePending && <span data-testid="student-details-remind-placeholder" aria-hidden="true" className="inline-block h-8 w-36 animate-pulse rounded-lg bg-neutral-subtle motion-reduce:animate-none" />}
+            {profile && active && <RemindButton testId="student-details-remind" classId={classId} memberId={m.member_id} name={m.name} profile={profile} writable={writable} />}
+            {active && chat && <WriteButton classId={classId} memberId={m.member_id} chat={chat} onOpen={setDm} />}
+            {active && (
+              <Button testId="student-details-points-open" size="sm" variant="secondary" icon="star" disabled={!writable} onClick={() => setMarking({ id: m.member_id, name: m.name })}>
+                {t('profile.points')}
+              </Button>
             )}
+            {profile && active && <ReminderHint profile={profile} cause={cause} />}
           </>
         }
       />
       {dm && <DmPanel classId={classId} channel={dm} name={m.name} onClose={() => setDm(null)} />}
-      <div data-testid="student-details-grid" className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
-        <div data-testid="student-details-side" className="flex flex-col gap-6">
+      {!active && (
+        <p data-testid="student-details-inactive" className="text-sm text-fg-muted">
+          {t('profile.notActive')}
+        </p>
+      )}
+      {profileFailed && <ProfileLoadError onRetry={onRetry} />}
+      {profile && (
+        <AlertBanner
+          profile={profile}
+          actions={
+            <>
+              <RemindButton testId="student-details-alert-remind" classId={classId} memberId={m.member_id} name={m.name} profile={profile} writable={writable} variant="secondary" />
+              <Button testId="student-details-alert-note" size="sm" variant="ghost" icon="pencil" onClick={addNote}>
+                {t('profile.addNote')}
+              </Button>
+            </>
+          }
+        />
+      )}
+      {profile ? (
+        <ProfileKpis classId={classId} memberId={m.member_id} name={m.name} profile={profile} net={d.participation.net} plus={d.participation.plus} minus={d.participation.minus} writable={writable && active} />
+      ) : (
+        profilePending && <SkeletonText testId="student-details-profile-loading" lines={3} />
+      )}
+      <div data-testid="student-details-grid" className="grid gap-3 md:gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div data-testid="student-details-main" className="flex min-w-0 flex-col gap-3 md:gap-4">
+          <JustificationsPanel classId={classId} memberId={m.member_id} />
+          <AttendanceSection d={d} profile={profile} />
+          <GradesSection classId={classId} memberId={m.member_id} profile={profile} />
+          <ProgressSection classId={classId} memberId={m.member_id} />
+          {canDelete && <MemberDeleteSection orgId={orgId} classId={classId} memberId={m.member_id} name={m.name} />}
+        </div>
+        <div data-testid="student-details-side" className="flex min-w-0 flex-col gap-3 md:gap-4">
+          {profile && <CourseProgress profile={profile} />}
           <section data-testid="student-details-identity" aria-labelledby="student-details-identity-title" className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
             <h2 data-testid="student-details-identity-title" id="student-details-identity-title" className="mb-3 text-base font-semibold">
               {t('details.identity')}
@@ -117,7 +184,7 @@ function Details({ orgId, classId, d, chat }: { orgId: string; classId: string; 
                   ['id', m.institutional_id ? `${m.institutional_id} · ${t(m.institutional_id_confirmed ? 'details.confirmed' : 'details.unconfirmed')}` : '–'],
                   ['instEmail', m.institutional_email ?? '–'],
                   ['groups', m.groups.length ? m.groups.map((g) => `${t(`students.kind.${g.kind}`)} ${g.name}`).join(', ') : '–'],
-                  ['roster', t(m.roster_matched ? 'details.rosterMatched' : 'details.rosterNone')],
+                  ['roster', profile && profile.member.matched === null ? t('profile.identity.noRoster') : t(m.roster_matched ? 'details.rosterMatched' : 'details.rosterNone')],
                   ['joined', fmt.date(m.joined_at, 'long')],
                 ] as const
               ).map(([k, v]) => (
@@ -132,12 +199,13 @@ function Details({ orgId, classId, d, chat }: { orgId: string; classId: string; 
               ))}
             </dl>
           </section>
+          {profile && <DiscussionStats profile={profile} />}
           <section data-testid="student-details-participation" aria-labelledby="student-details-participation-title" className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
             <div data-testid="student-details-participation-head" className="mb-2 flex items-center justify-between gap-2">
               <h2 data-testid="student-details-participation-title" id="student-details-participation-title" className="text-base font-semibold">
                 {t('details.participation')}
               </h2>
-              {m.status === 'active' && (
+              {active && (
                 <Button testId="student-details-participation-open" size="sm" variant="secondary" onClick={() => setMarking({ id: m.member_id, name: m.name })}>
                   {t('details.giveMark')}
                 </Button>
@@ -153,72 +221,92 @@ function Details({ orgId, classId, d, chat }: { orgId: string; classId: string; 
             </p>
             <LatestMarks classId={classId} memberId={m.member_id} />
           </section>
-          {m.status === 'active' && <PointsSection classId={classId} memberId={m.member_id} />}
-          {m.status === 'active' && <RiskSection orgId={orgId} classId={classId} memberId={m.member_id} name={m.name} />}
+          {active && <PointsSection classId={classId} memberId={m.member_id} />}
+          {active && <RiskSection orgId={orgId} classId={classId} memberId={m.member_id} name={m.name} />}
           <NoteSection key={d.note?.updated_at ?? 'none'} classId={classId} memberId={m.member_id} note={d.note} />
-        </div>
-        <div data-testid="student-details-main" className="flex flex-col gap-6">
-        <JustificationsPanel classId={classId} memberId={m.member_id} />
-        <section data-testid="student-details-attendance" aria-labelledby="student-details-attendance-title" className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
-          <h2 data-testid="student-details-attendance-title" id="student-details-attendance-title" className="mb-3 text-base font-semibold">
-            {t('details.attendance')}
-          </h2>
-          <dl data-testid="student-details-rates" className="mb-4 flex flex-wrap gap-3">
-            <div data-testid="student-details-rate" className="rounded-xl bg-surface-muted px-3 py-2">
-              <dt data-testid="student-details-rate-label" className="text-xs text-fg-muted">
-                {t('details.rate')}
-              </dt>
-              <dd data-testid="student-details-rate-value" className="text-xl font-semibold tabular-nums">
-                {rate(d.attendance.rate)}
-              </dd>
-            </div>
-            {d.attendance.groups.map((g, i) => (
-              <div key={g.group_id} data-testid={`student-details-rate-${i}`} className="rounded-xl border border-border px-3 py-2">
-                <dt data-testid={`student-details-rate-${i}-label`} className="text-xs text-fg-muted">
-                  {`${t(`students.kind.${g.group_kind as 'cours' | 'td' | 'tp'}`)} ${g.group_name}`}
-                </dt>
-                <dd data-testid={`student-details-rate-${i}-value`} className="text-lg font-semibold tabular-nums">
-                  {rate(g.rate)}
-                </dd>
-              </div>
-            ))}
-          </dl>
-          {d.attendance.records.length === 0 ? (
-            <p data-testid="student-details-records-empty" className="text-sm text-fg-muted">
-              {t('details.noRecords')}
-            </p>
-          ) : (
-            <ul data-testid="student-details-records" className="flex flex-col divide-y divide-border">
-              {d.attendance.records.map((r) => (
-                <li key={r.session_id} data-testid={`student-details-record-${r.session_id}`} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                  <span data-testid={`student-details-record-${r.session_id}-when`}>
-                    {fmt.dateTime(r.opened_at)} · {r.group_name || t('attendance.wholeClass')}
-                    {r.correction_reason && (
-                      <span data-testid={`student-details-record-${r.session_id}-reason`} className="block text-xs text-fg-muted">
-                        {t('details.reason', { reason: r.correction_reason })}
-                      </span>
-                    )}
-                  </span>
-                  <Badge testId={`student-details-record-${r.session_id}-status`} tone={TONE[r.status]}>
-                    {t(`checkIn.status.${r.status}`)}
-                    {r.session_status === 'open' && ` · ${t('attendance.status.open')}`}
-                  </Badge>
-                </li>
-              ))}
-            </ul>
+          {profile && <ActivityFeed profile={profile} />}
+          {profile && active && (
+            <SensitiveZone orgId={orgId} classId={classId} memberId={m.member_id} name={m.name} muted={profile.member.muted} canMute={canMute} canWrite={writable} />
           )}
-        </section>
-        <GradesSection classId={classId} memberId={m.member_id} />
-        <ProgressSection classId={classId} memberId={m.member_id} />
-        {canDelete && <MemberDeleteSection orgId={orgId} classId={classId} memberId={m.member_id} name={m.name} />}
         </div>
       </div>
-      <ParticipationModal
-        classId={classId}
-        member={marking}
-        onClose={() => setMarking(null)}
-      />
-    </>
+      <ParticipationModal classId={classId} member={marking} onClose={() => setMarking(null)} />
+    </div>
+  )
+}
+
+const TONE = { present: 'success', late: 'warning', absent: 'danger', excused: 'brand' } as const
+const RECORDS_SHOWN = 8
+
+/** Attendance: the strip and the rates (profile) or the rates alone (no profile), then the records, the latest first. */
+function AttendanceSection({ d, profile }: { d: MemberDetails; profile: StudentProfile | undefined }) {
+  const { t } = useI18n()
+  const fmt = useFormat()
+  const [all, setAll] = useState(false)
+  const records = all ? d.attendance.records : d.attendance.records.slice(0, RECORDS_SHOWN)
+  return (
+    <section data-testid="student-details-attendance" aria-labelledby="student-details-attendance-title" className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
+      <div data-testid="student-details-attendance-head" className="mb-3 flex items-center justify-between gap-2">
+        <h2 data-testid="student-details-attendance-title" id="student-details-attendance-title" className="text-base font-semibold">
+          {t('details.attendance')}
+        </h2>
+        {d.attendance.records.length > RECORDS_SHOWN && (
+          <Button testId="student-details-records-toggle" variant="ghost" size="sm" onClick={() => setAll((v) => !v)}>
+            {all ? t('profile.attendance.showLess') : t('profile.attendance.showAll', { count: d.attendance.records.length })}
+          </Button>
+        )}
+      </div>
+      {profile ? (
+        <>
+          <AttendanceStrip records={d.attendance.records} profile={profile} />
+        </>
+      ) : (
+        <dl data-testid="student-details-rates" className="mb-4 flex flex-wrap gap-3">
+          <div data-testid="student-details-rate" className="rounded-xl bg-surface-muted px-3 py-2">
+            <dt data-testid="student-details-rate-label" className="text-xs text-fg-muted">
+              {t('details.rate')}
+            </dt>
+            <dd data-testid="student-details-rate-value" className="text-xl font-semibold tabular-nums">
+              {d.attendance.rate === null ? '–' : formatPercent(fmt, d.attendance.rate * 100, 1)}
+            </dd>
+          </div>
+          {d.attendance.groups.map((g, i) => (
+            <div key={g.group_id} data-testid={`student-details-rate-${i}`} className="rounded-xl border border-border px-3 py-2">
+              <dt data-testid={`student-details-rate-${i}-label`} className="text-xs text-fg-muted">
+                {`${t(`students.kind.${g.group_kind as 'cours' | 'td' | 'tp'}`)} ${g.group_name}`}
+              </dt>
+              <dd data-testid={`student-details-rate-${i}-value`} className="text-lg font-semibold tabular-nums">
+                {g.rate === null ? '–' : formatPercent(fmt, g.rate * 100, 1)}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {d.attendance.records.length === 0 ? (
+        <p data-testid="student-details-records-empty" className="text-sm text-fg-muted">
+          {t('details.noRecords')}
+        </p>
+      ) : (
+        <ul data-testid="student-details-records" className="flex flex-col divide-y divide-border">
+          {records.map((r) => (
+            <li key={r.session_id} data-testid={`student-details-record-${r.session_id}`} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+              <span data-testid={`student-details-record-${r.session_id}-when`}>
+                {fmt.dateTime(r.opened_at)} · {r.group_name || t('attendance.wholeClass')}
+                {r.correction_reason && (
+                  <span data-testid={`student-details-record-${r.session_id}-reason`} className="block text-xs text-fg-muted">
+                    {t('details.reason', { reason: r.correction_reason })}
+                  </span>
+                )}
+              </span>
+              <Badge testId={`student-details-record-${r.session_id}-status`} tone={TONE[r.status]}>
+                {t(`checkIn.status.${r.status}`)}
+                {r.session_status === 'open' && ` · ${t('attendance.status.open')}`}
+              </Badge>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }
 
@@ -447,7 +535,7 @@ function DmPanel({ classId, channel, name, onClose }: { classId: string; channel
   const live: ChatChannel = chat.data ? { ...channel, enabled: chat.data.dm_enabled, can_send: chat.data.dm_enabled && chat.data.read_only === '' && !impersonating } : channel
   const notice = chat.data ? chatNotice(chat.data, live, impersonating) : null
   return (
-    <section data-testid="student-details-dm" aria-labelledby="student-details-dm-title" className="mb-6 flex flex-col gap-3 rounded-2xl border border-border bg-surface p-5 shadow-sm">
+    <section data-testid="student-details-dm" aria-labelledby="student-details-dm-title" className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-5 shadow-sm">
       <div data-testid="student-details-dm-head" className="flex items-center justify-between gap-2">
         <h2 data-testid="student-details-dm-title" id="student-details-dm-title" dir="auto" className="text-base font-semibold">
           {t('chat.dm.with', { name })}
@@ -479,7 +567,7 @@ function DmPanel({ classId, channel, name, onClose }: { classId: string; channel
  * gradebook as the professor sees it (drafts included), then their attempts
  * at each quiz with the times, the score and the device log.
  */
-function GradesSection({ classId, memberId }: { classId: string; memberId: string }) {
+function GradesSection({ classId, memberId, profile }: { classId: string; memberId: string; profile: StudentProfile | undefined }) {
   const { t } = useI18n()
   const grades = useQuery(memberGradesQuery(classId, memberId))
   return (
@@ -487,136 +575,183 @@ function GradesSection({ classId, memberId }: { classId: string; memberId: strin
       <h2 data-testid="student-details-grades-title" id="student-details-grades-title" className="mb-3 text-base font-semibold">
         {t('details.gradesTitle')}
       </h2>
-      {grades.isPending ? (
+      {profile ? (
+        <div data-testid="student-details-grades-body-profile" className="flex flex-col gap-4">
+          <GradesList
+            list={{
+              listed: grades.data?.listed ?? true,
+              scale: grades.data?.rules.scale ?? 20,
+              passMark: profile.alert.pass_mark,
+              finalRounded: profile.grades.final_rounded,
+              passed: profile.grades.passed,
+              categories: profile.grades.categories,
+              columns: profile.grades.columns.map((c) => {
+                const extra = grades.data?.columns.find((x) => x.id === c.id)
+                return { id: c.id, title: c.title, categoryId: c.category_id, replacesId: extra?.replaces_id ?? null, publishedAt: c.published_at, cell: c.cell ?? { status: 'pending', value: null } }
+              }),
+            }}
+          />
+          {grades.isPending ? <SkeletonText testId="student-details-grades-loading" lines={2} /> : grades.isError ? <FormError testId="student-details-grades-error" message={t(errorMessageKey(grades.error))} /> : <AttemptsBlock g={grades.data} />}
+        </div>
+      ) : grades.isPending ? (
         <SkeletonText testId="student-details-grades-loading" lines={3} />
       ) : grades.isError ? (
         <FormError testId="student-details-grades-error" message={t(errorMessageKey(grades.error))} />
       ) : (
-        <MemberGradesBody g={grades.data} />
+        <div data-testid="student-details-grades-body" className="flex flex-col gap-4">
+          <GradesList
+            list={{
+              listed: grades.data.listed,
+              scale: grades.data.rules.scale,
+              passMark: grades.data.rules.pass_mark,
+              finalRounded: grades.data.final_rounded,
+              passed: grades.data.passed,
+              categories: grades.data.categories,
+              columns: grades.data.columns.map((c) => ({ id: c.id, title: c.title, categoryId: c.category_id, replacesId: c.replaces_id, publishedAt: c.published_at, cell: c.cell })),
+            }}
+          />
+          <AttemptsBlock g={grades.data} />
+        </div>
       )}
     </section>
   )
 }
 
-function MemberGradesBody({ g }: { g: MemberGrades }) {
+interface GradesListData {
+  listed: boolean
+  scale: number
+  passMark: number
+  finalRounded: number | null
+  passed: boolean | null
+  categories: { id: string; name: string; weight: number; average: number | null }[]
+  columns: { id: string; title: string; categoryId: string | null; replacesId: string | null; publishedAt: string | null; cell: MemberGradeCell }[]
+}
+
+/** The student's line of the gradebook: the final grade, each category's average, each column with its cell and Brouillon / Publiée. */
+function GradesList({ list: g }: { list: GradesListData }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const num = (v: number) => fmt.number(v, { maximumFractionDigits: 2 })
-  const scale = num(g.rules.scale)
+  const scale = num(g.scale)
   const categories = new Map(g.categories.map((k) => [k.id, k.name]))
+  if (!g.listed) {
+    return (
+      <p data-testid="student-details-grades-unlisted" className="text-sm text-fg-muted">
+        {t('details.gradesUnlisted')}
+      </p>
+    )
+  }
+  if (g.columns.length === 0) {
+    return (
+      <p data-testid="student-details-grades-empty" className="text-sm text-fg-muted">
+        {t('details.gradesEmpty')}
+      </p>
+    )
+  }
   return (
-    <div data-testid="student-details-grades-body" className="flex flex-col gap-4">
-      {!g.listed ? (
-        <p data-testid="student-details-grades-unlisted" className="text-sm text-fg-muted">
-          {t('details.gradesUnlisted')}
-        </p>
-      ) : g.columns.length === 0 ? (
-        <p data-testid="student-details-grades-empty" className="text-sm text-fg-muted">
-          {t('details.gradesEmpty')}
+    <>
+      <dl data-testid="student-details-grades-summary" className="flex flex-wrap gap-3">
+        <div data-testid="student-details-grades-final" className="rounded-xl bg-surface-muted px-3 py-2">
+          <dt data-testid="student-details-grades-final-label" className="text-xs text-fg-muted">
+            {t('gradebook.finalGrade')}
+          </dt>
+          <dd data-testid="student-details-grades-final-value" className={cn('text-xl font-semibold tabular-nums', g.passed === false && 'text-danger-fg')}>
+            {g.finalRounded === null ? '–' : t('myGrades.grade', { grade: num(g.finalRounded), max: scale })}
+          </dd>
+        </div>
+        {g.categories.map((k) => (
+          <div key={k.id} data-testid={`student-details-grades-average-${k.id}`} className="rounded-xl border border-border px-3 py-2">
+            <dt data-testid={`student-details-grades-average-${k.id}-label`} dir="auto" className="text-xs text-fg-muted">
+              {k.name}
+            </dt>
+            <dd data-testid={`student-details-grades-average-${k.id}-value`} className="text-lg font-semibold tabular-nums">
+              {k.average === null ? '–' : num(k.average)}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      <ul data-testid="student-details-grades-columns" className="flex flex-col divide-y divide-border">
+        {g.columns.map((c) => {
+          const id = `student-details-grade-${c.id}`
+          const counted = c.cell.counts ?? c.cell.value
+          return (
+            <li key={c.id} data-testid={id} data-status={c.cell.status} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
+              <span data-testid={`${id}-info`} className="min-w-0">
+                <span data-testid={`${id}-title`} dir="auto">
+                  {c.title}
+                </span>
+                <span data-testid={`${id}-category`} dir="auto" className="block text-xs text-fg-muted">
+                  {c.replacesId ? t('details.gradesRattrapage') : c.categoryId ? (categories.get(c.categoryId) ?? '') : t('myGrades.uncategorized')}
+                </span>
+                {c.cell.overridden && (
+                  <span data-testid={`${id}-override`} dir="auto" className="block text-xs text-fg-muted">
+                    {t('gradebook.activeOverride', { reason: c.cell.reason ?? '' })}
+                  </span>
+                )}
+                {c.cell.dropped && (
+                  <span data-testid={`${id}-dropped`} title={t('gradebook.droppedNote')} className="inline-flex items-center gap-1 text-xs text-fg-muted">
+                    <Icon testId={`${id}-dropped-icon`} name="eyeOff" className="size-3.5" />
+                    {t('gradebook.dropped')}
+                  </span>
+                )}
+                {c.cell.counts !== undefined && (
+                  <span data-testid={`${id}-counts`} className="block text-xs text-fg-muted">
+                    {t('myGrades.counts', { grade: num(c.cell.counts), max: scale })}
+                  </span>
+                )}
+              </span>
+              <span data-testid={`${id}-end`} className="flex items-center gap-2">
+                {c.cell.value !== null && c.cell.status === 'graded' ? (
+                  <bdi
+                    data-testid={`${id}-value`}
+                    dir="ltr"
+                    className={cn('font-semibold tabular-nums', counted !== null && counted < g.passMark && 'text-danger-fg', c.cell.dropped && 'text-fg-muted line-through')}
+                  >
+                    {t('myGrades.grade', { grade: num(c.cell.value), max: scale })}
+                  </bdi>
+                ) : (
+                  <Badge testId={`${id}-status`} tone={c.cell.status === 'missing' ? 'danger' : 'neutral'}>
+                    {t(`myGrades.status.${c.cell.status === 'graded' ? 'pending' : c.cell.status}`)}
+                  </Badge>
+                )}
+                <Badge testId={`${id}-published`} tone={c.publishedAt ? 'success' : 'neutral'}>
+                  {t(c.publishedAt ? 'gradebook.publish.published' : 'gradebook.publish.draft')}
+                </Badge>
+              </span>
+            </li>
+          )
+        })}
+      </ul>
+    </>
+  )
+}
+
+/** The student's attempts at each quiz, with the times, the score and the device log. */
+function AttemptsBlock({ g }: { g: MemberGrades }) {
+  const { t } = useI18n()
+  return (
+    <div data-testid="student-details-attempts" className="flex flex-col gap-2">
+      <h3 data-testid="student-details-attempts-title" className="text-sm font-semibold">
+        {t('details.attempts')}
+      </h3>
+      {g.quizzes.length === 0 ? (
+        <p data-testid="student-details-attempts-empty" className="text-sm text-fg-muted">
+          {t('details.attemptsEmpty')}
         </p>
       ) : (
-        <>
-          <dl data-testid="student-details-grades-summary" className="flex flex-wrap gap-3">
-            <div data-testid="student-details-grades-final" className="rounded-xl bg-surface-muted px-3 py-2">
-              <dt data-testid="student-details-grades-final-label" className="text-xs text-fg-muted">
-                {t('gradebook.finalGrade')}
-              </dt>
-              <dd data-testid="student-details-grades-final-value" className={cn('text-xl font-semibold tabular-nums', g.passed === false && 'text-danger-fg')}>
-                {g.final_rounded === null ? '–' : t('myGrades.grade', { grade: num(g.final_rounded), max: scale })}
-              </dd>
-            </div>
-            {g.categories.map((k) => (
-              <div key={k.id} data-testid={`student-details-grades-average-${k.id}`} className="rounded-xl border border-border px-3 py-2">
-                <dt data-testid={`student-details-grades-average-${k.id}-label`} dir="auto" className="text-xs text-fg-muted">
-                  {k.name}
-                </dt>
-                <dd data-testid={`student-details-grades-average-${k.id}-value`} className="text-lg font-semibold tabular-nums">
-                  {k.average === null ? '–' : num(k.average)}
-                </dd>
-              </div>
-            ))}
-          </dl>
-          <ul data-testid="student-details-grades-columns" className="flex flex-col divide-y divide-border">
-            {g.columns.map((c) => {
-              const id = `student-details-grade-${c.id}`
-              const counted = c.cell.counts ?? c.cell.value
-              return (
-                <li key={c.id} data-testid={id} data-status={c.cell.status} className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm">
-                  <span data-testid={`${id}-info`} className="min-w-0">
-                    <span data-testid={`${id}-title`} dir="auto">
-                      {c.title}
-                    </span>
-                    <span data-testid={`${id}-category`} dir="auto" className="block text-xs text-fg-muted">
-                      {c.replaces_id
-                        ? t('details.gradesRattrapage')
-                        : c.category_id
-                          ? (categories.get(c.category_id) ?? '')
-                          : t('myGrades.uncategorized')}
-                    </span>
-                    {c.cell.overridden && (
-                      <span data-testid={`${id}-override`} dir="auto" className="block text-xs text-fg-muted">
-                        {t('gradebook.activeOverride', { reason: c.cell.reason ?? '' })}
-                      </span>
-                    )}
-                    {c.cell.dropped && (
-                      <span data-testid={`${id}-dropped`} title={t('gradebook.droppedNote')} className="inline-flex items-center gap-1 text-xs text-fg-muted">
-                        <Icon testId={`${id}-dropped-icon`} name="eyeOff" className="size-3.5" />
-                        {t('gradebook.dropped')}
-                      </span>
-                    )}
-                    {c.cell.counts !== undefined && (
-                      <span data-testid={`${id}-counts`} className="block text-xs text-fg-muted">
-                        {t('myGrades.counts', { grade: num(c.cell.counts), max: scale })}
-                      </span>
-                    )}
-                  </span>
-                  <span data-testid={`${id}-end`} className="flex items-center gap-2">
-                    {c.cell.value !== null && c.cell.status === 'graded' ? (
-                      <bdi
-                        data-testid={`${id}-value`}
-                        dir="ltr"
-                        className={cn('font-semibold tabular-nums', counted !== null && counted < g.rules.pass_mark && 'text-danger-fg', c.cell.dropped && 'text-fg-muted line-through')}
-                      >
-                        {t('myGrades.grade', { grade: num(c.cell.value), max: scale })}
-                      </bdi>
-                    ) : (
-                      <Badge testId={`${id}-status`} tone={c.cell.status === 'missing' ? 'danger' : 'neutral'}>
-                        {t(`myGrades.status.${c.cell.status === 'graded' ? 'pending' : c.cell.status}`)}
-                      </Badge>
-                    )}
-                    <Badge testId={`${id}-published`} tone={c.published_at ? 'success' : 'neutral'}>
-                      {t(c.published_at ? 'gradebook.publish.published' : 'gradebook.publish.draft')}
-                    </Badge>
-                  </span>
-                </li>
-              )
-            })}
-          </ul>
-        </>
+        g.quizzes.map((q) => (
+          <div key={q.quiz_id} data-testid={`student-details-quiz-${q.quiz_id}`} className="rounded-xl border border-border px-3 py-2">
+            <p data-testid={`student-details-quiz-${q.quiz_id}-title`} dir="auto" className="text-sm font-medium">
+              {q.title}
+            </p>
+            <ul data-testid={`student-details-quiz-${q.quiz_id}-attempts`} className="flex flex-col divide-y divide-border">
+              {q.attempts.map((a) => (
+                <AttemptRow key={a.id} a={a} />
+              ))}
+            </ul>
+          </div>
+        ))
       )}
-      <div data-testid="student-details-attempts" className="flex flex-col gap-2">
-        <h3 data-testid="student-details-attempts-title" className="text-sm font-semibold">
-          {t('details.attempts')}
-        </h3>
-        {g.quizzes.length === 0 ? (
-          <p data-testid="student-details-attempts-empty" className="text-sm text-fg-muted">
-            {t('details.attemptsEmpty')}
-          </p>
-        ) : (
-          g.quizzes.map((q) => (
-            <div key={q.quiz_id} data-testid={`student-details-quiz-${q.quiz_id}`} className="rounded-xl border border-border px-3 py-2">
-              <p data-testid={`student-details-quiz-${q.quiz_id}-title`} dir="auto" className="text-sm font-medium">
-                {q.title}
-              </p>
-              <ul data-testid={`student-details-quiz-${q.quiz_id}-attempts`} className="flex flex-col divide-y divide-border">
-                {q.attempts.map((a) => (
-                  <AttemptRow key={a.id} a={a} />
-                ))}
-              </ul>
-            </div>
-          ))
-        )}
-      </div>
     </div>
   )
 }

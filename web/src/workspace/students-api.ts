@@ -3,7 +3,7 @@
 // sorting, keyset paging and the figures are the server's; the screen only
 // keeps the cursor stack behind its page numbers.
 import { keepPreviousData, useQuery, type QueryClient } from '@tanstack/react-query'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { classChatKey, dmListKey } from '../app/chat-api'
 import {
   bulkGroup,
@@ -26,6 +26,7 @@ import { overviewKey } from './overview-api'
 import { engagementKeys } from '../engagement/engagement-event'
 import { participationKeys } from './participation-api'
 import { progressKey } from './materials-api'
+import { rememberStudentsOrder } from './students-order'
 
 export type { StudentRow }
 export { BULK_MAX, BULK_MESSAGE_MAX } from './class-members-api'
@@ -117,6 +118,12 @@ export function useStudentsList(classId: string, request: StudentsRequest): Stud
   // The page emptied under us (its students left): back one page, never "no students" while others match.
   if (data && !query.isPlaceholderData && data.students.length === 0 && data.total > 0 && page > 1) setState({ shape, cursors, page: page - 1 })
   const next = data?.next
+  // The profile's previous / next arrows follow this order (the page on show, with the request that made it).
+  const shown = query.isPlaceholderData ? undefined : data
+  useEffect(() => {
+    if (!shown || shown.students.length === 0) return
+    rememberStudentsOrder(classId, { params: base, cursors, page, ids: shown.students.map((s) => s.id), from: shown.from, total: shown.total, next: shown.next })
+  }, [classId, base, cursors, page, shown])
   const goTo = (p: number) => {
     if (p === page + 1 && next && !query.isPlaceholderData) setState({ shape, cursors: [...cursors.slice(0, page), next], page: p })
     else if (p >= 1 && p <= page) setState({ shape, cursors, page: p })
