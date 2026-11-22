@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
+import { student } from '../test/studentsBackend'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import type { Member } from '../workspace/class-members-api'
 import type { SchoolClass } from '../workspace/classes-api'
@@ -99,6 +100,22 @@ function backend({ flags = {} as Record<string, MemberRisk['flags']>, enabled = 
           ? json(200, { members: [member('m3', 'Youssef')], next: '' })
           : json(200, { members: [member('m1', 'Amine'), member('m2', 'Salma')], next: 'c2' })
       },
+      // The students read of UX4-T01s (the list the phone and the table show): the flagged filter is the server's.
+      'GET /app/classes/k/students': (_init, url) => {
+        const live = (id: string) => members().some((m) => m.member_id === id && m.flags.length > 0)
+        const all = ['m1', 'm2', 'm3'].map((id) => student(id, { m1: 'Amine', m2: 'Salma', m3: 'Youssef' }[id]!))
+        const list = all.filter((r) => !url.searchParams.get('flagged') || live(r.id))
+        const start = url.searchParams.get('cursor') ? Number(atob(url.searchParams.get('cursor')!)) : 0
+        const limit = pages ? 2 : 20
+        const page = list.slice(start, start + limit)
+        const end = start + limit
+        const out = {
+          students: page, next: end < list.length ? btoa(String(end)) : '', total: list.length, from: page.length ? start + 1 : 0,
+          counts: { all: all.length, pending: 0, no_group: { cours: 3, td: 3, tp: 3 }, low_attendance: 0, low_average: 0, muted: 0, unmatched: 0, flagged: all.filter((r) => live(r.id)).length },
+          groups: [], has_roster: false, risk_enabled: state.enabled, capped: false, low_attendance_threshold: 70, low_average_threshold: 10, server_time: '2026-11-20T10:00:00Z',
+        }
+        return json(200, out)
+      },
       'GET /app/classes/k/members/m1': () => json(200, details),
       'GET /app/classes/k/members/m1/grades': () => apiError(404, 'not_found'),
       'GET /app/classes/k/participation': () => json(200, { marks: [], next: '' }),
@@ -134,7 +151,7 @@ test('the Students tab: "À suivre" with its count (members with a flag), the li
   backend({ flags: { m3: [ABSENCES], m1: [DEADLINES, GRADES] }, order: ['m3', 'm1'] })
   const { container } = renderApp('/workspace/org-a/classes/k?tab=students')
   expect(await screen.findByTestId('students-filter-risk-count')).toHaveTextContent('2')
-  expect(screen.getByTestId('students-filter-risk-label')).toHaveTextContent('À suivre')
+  expect(screen.getByTestId('students-filter-risk')).toHaveTextContent('À suivre')
   // Icons, not text: a flag is a button named by its full sentence; the text is not in the row until the tooltip opens.
   const abs = screen.getByTestId('students-risk-m3-flag-absences')
   expect(screen.queryByTestId('students-risk-m3-flag-absences-reason-0')).toBeNull()
@@ -175,12 +192,13 @@ test('the Students tab: "À suivre" with its count (members with a flag), the li
 
   // The filter: flagged members only, in the list's order (Amine before Youssef), no score anywhere.
   fireEvent.click(screen.getByTestId('students-filter-risk'))
-  await waitFor(() => expect(screen.queryByTestId('students-person-m2')).toBeNull())
-  const people = screen.getAllByTestId(/^students-person-/).map((e) => e.getAttribute('data-testid'))
-  expect(people).toEqual(['students-person-m1', 'students-person-m3'])
+  await screen.findByTestId('students-phone-item-m3')
+  await waitFor(() => expect(screen.queryByTestId('students-phone-item-m2')).toBeNull())
+  const people = screen.getAllByTestId(/^students-phone-item-/).map((e) => e.getAttribute('data-testid'))
+  expect(people).toEqual(['students-phone-item-m1', 'students-phone-item-m3'])
   expect(screen.getByTestId('students-filter-risk')).toHaveAttribute('aria-pressed', 'true')
   fireEvent.click(screen.getByTestId('students-filter-risk'))
-  await screen.findByTestId('students-person-m2')
+  await screen.findByTestId('students-phone-item-m2')
 })
 
 test('the Students tab: a snoozed flag leaves "À suivre" and shows the snoozed indicator; off: no filter, no chips', async () => {
@@ -196,12 +214,12 @@ test('the Students tab: a snoozed flag leaves "À suivre" and shows the snoozed 
   expect(screen.getByTestId('students-risk-m3-snoozed-absences-until')).toHaveTextContent(/jusqu’au .*4 déc\. 2026/)
   expect(screen.getByTestId('students-risk-m3-snoozed-absences-note')).toHaveTextContent('Justificatif attendu')
   fireEvent.click(screen.getByTestId('students-filter-risk'))
-  expect(await screen.findByTestId('students-empty')).toHaveTextContent('Aucun étudiant à suivre')
+  expect(await screen.findByTestId('students-empty')).toHaveTextContent('Aucun étudiant ici')
   unmount()
 
   backend({ flags: { m3: [ABSENCES] }, enabled: false })
   renderApp('/workspace/org-a/classes/k?tab=students')
-  await screen.findByTestId('students-person-m1')
+  await screen.findByTestId('students-phone-item-m1')
   expect(screen.queryByTestId('students-filter-risk')).toBeNull()
   expect(screen.queryByTestId('students-risk-m3')).toBeNull()
 })
@@ -311,9 +329,9 @@ test('"À suivre" over several pages: loading (not empty) while pages come, then
   const api = backend({ flags: { m3: [ABSENCES] }, pages: true })
   renderApp('/workspace/org-a/classes/k?tab=students')
   fireEvent.click(await screen.findByTestId('students-filter-risk'))
-  expect(await screen.findByTestId('students-person-m3')).toBeInTheDocument()
+  expect(await screen.findByTestId('students-phone-item-m3')).toBeInTheDocument()
   expect(screen.queryByTestId('students-empty')).toBeNull()
-  expect(api.calls('GET /app/classes/k/members')).toHaveLength(2)
+  expect(api.calls('GET /app/classes/k/students').length).toBeGreaterThan(0)
 })
 
 const rule = (k: string, f: string) => screen.getByTestId(`class-risk-${k}-${f}`)

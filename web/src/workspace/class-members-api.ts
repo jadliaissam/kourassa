@@ -201,18 +201,21 @@ export interface StudentListParams {
 // Under the members' key, so every change that refreshes the members (a join decision, a move, a removal, a confirmed roster match) refreshes the list too.
 export const studentsKey = (classId: string, params: StudentListParams = {}) => [...memberKeys.members(classId), 'students', params] as const
 
+/** The read's URL (the server's keyset cursor and filters as query parameters). */
+export function studentsPath(classId: string, params: StudentListParams = {}): string {
+  const q = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === false || v === '') continue
+    q.set(k, v === true ? '1' : String(v))
+  }
+  const qs = q.toString()
+  return `${base(classId)}/students${qs ? `?${qs}` : ''}`
+}
+
 export const studentsQuery = (classId: string, params: StudentListParams = {}) =>
   queryOptions({
     queryKey: studentsKey(classId, params),
-    queryFn: ({ signal }) => {
-      const q = new URLSearchParams()
-      for (const [k, v] of Object.entries(params)) {
-        if (v === undefined || v === false || v === '') continue
-        q.set(k, v === true ? '1' : String(v))
-      }
-      const qs = q.toString()
-      return api.get<StudentList>(`${base(classId)}/students${qs ? `?${qs}` : ''}`, { signal })
-    },
+    queryFn: ({ signal }) => api.get<StudentList>(studentsPath(classId, params), { signal }),
   })
 
 /** At most 200 ids per request (100 for a message); each action is all or nothing. */

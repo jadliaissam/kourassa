@@ -2,8 +2,9 @@
 // of UX4-T01s (docs/specs/class-members.md "The students list"): filtering,
 // sorting, keyset paging and the figures are the server's; the screen only
 // keeps the cursor stack behind its page numbers.
-import { keepPreviousData, useQuery, type QueryClient } from '@tanstack/react-query'
-import { useEffect, useMemo, useState } from 'react'
+import { keepPreviousData, useInfiniteQuery, useQuery, type QueryClient } from '@tanstack/react-query'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { api } from '../api/client'
 import { classChatKey, dmListKey } from '../app/chat-api'
 import {
   bulkGroup,
@@ -12,6 +13,7 @@ import {
   bulkPoints as sendBulkPoints,
   bulkRemove as sendBulkRemove,
   memberKeys,
+  studentsPath,
   moveMembers,
   studentsQuery,
   type BulkMessageResult,
@@ -191,4 +193,97 @@ export async function messageStudents(qc: QueryClient, classId: string, ids: str
   const r = await sendBulkMessage(classId, ids, body, clientId)
   refresh(qc, classId, 'chat')
   return r
+}
+
+/** The rows per read of the phone list (it keeps loading as the list scrolls). */
+export const STUDENTS_FEED_SIZE = 20
+/** The pages the phone list keeps at once (200 rows). */
+export const STUDENTS_FEED_MAX_PAGES = 10
+
+export interface StudentsFeed {
+  isPending: boolean
+  isError: boolean
+  error: unknown
+  refetch: () => void
+  /** Every row read so far, in order. */
+  rows: StudentRow[]
+  total: number
+  counts: StudentList['counts'] | undefined
+  hasMore: boolean
+  loadingMore: boolean
+  loadMore: () => void
+  hasOfficialList: boolean
+  riskEnabled: boolean
+  capped: boolean
+}
+
+/**
+ * The phone list: the same server read as the table, taken by keyset cursor
+ * and accumulated. Under the members' key, so a write refreshes it; it records
+ * what it shows for the profile's previous / next arrows, as the page-based
+ * list does (the loaded rows are one "page"; at their end the arrow reads the
+ * next one with the cursor kept).
+ */
+export function useStudentsFeed(classId: string, request: StudentsRequest): StudentsFeed {
+  const shape = JSON.stringify({ ...listParams(request), limit: STUDENTS_FEED_SIZE })
+  const base = useMemo<StudentListParams>(() => JSON.parse(shape) as StudentListParams, [shape])
+  const query = useInfiniteQuery({
+    queryKey: [...memberKeys.members(classId), 'students-feed', base] as const,
+    initialPageParam: '',
+    queryFn: ({ pageParam, signal }) => api.get<StudentList>(studentsPath(classId, { ...base, cursor: pageParam || undefined }), { signal }),
+    getNextPageParam: (last) => last.next || undefined,
+    // A write reads the loaded rows again, page by page: the window is bounded (the oldest rows leave it), and a focus alone reads nothing.
+    maxPages: STUDENTS_FEED_MAX_PAGES,
+    staleTime: 30_000,
+    refetchOnWindowFocus: false,
+  })
+  const { hasNextPage, isFetching, fetchNextPage } = query
+  const pages = query.data?.pages
+  const params = query.data?.pageParams as string[] | undefined
+  const rows = useMemo(() => pages?.flatMap((p) => p.students) ?? [], [pages])
+  const last = pages?.[pages.length - 1]
+  const first = pages?.[0]
+  // The cursor of every page reached (the window may have dropped the first ones: the cursors are kept for the way back), by 1-based page number.
+  const cursors = useRef({ shape, byPage: new Map<number, string>() })
+  const ids = rows.map((r) => r.id).join(',')
+  useEffect(() => {
+    if (!pages || !params || !first || !last || rows.length === 0) return
+    if (cursors.current.shape !== shape) cursors.current = { shape, byPage: new Map() }
+    const byPage = cursors.current.byPage
+    byPage.set(1, '')
+    pages.forEach((p, i) => p.from > 0 && byPage.set(Math.floor((p.from - 1) / STUDENTS_FEED_SIZE) + 1, params[i] ?? ''))
+    const firstPage = Math.floor((first.from - 1) / STUDENTS_FEED_SIZE) + 1
+    const lastPage = firstPage + pages.length - 1
+    // The profile's arrows walk this block (its first page to its last); at its edges the neighbouring page is read with the cursor kept for it.
+    rememberStudentsOrder(classId, {
+      params: base,
+      cursors: Array.from({ length: lastPage }, (_, k) => byPage.get(k + 1) ?? ''),
+      page: lastPage,
+      firstPage,
+      ids: rows.map((r) => r.id),
+      from: first.from,
+      total: first.total,
+      next: last.next,
+    })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [classId, base, shape, ids, first?.from, first?.total, last?.next])
+  const loadMore = useCallback(() => {
+    // Not while a read is running (a write's refresh must finish, never be cancelled by the next page).
+    if (hasNextPage && !isFetching) void fetchNextPage({ cancelRefetch: false })
+  }, [hasNextPage, isFetching, fetchNextPage])
+  return {
+    isPending: query.isPending,
+    isError: query.isError,
+    error: query.error,
+    refetch: () => void query.refetch(),
+    rows,
+    total: first?.total ?? 0,
+    counts: first?.counts,
+    hasMore: query.hasNextPage,
+    loadingMore: query.isFetchingNextPage,
+    loadMore,
+    hasOfficialList: first?.has_roster ?? false,
+    riskEnabled: first?.risk_enabled ?? false,
+    capped: first?.capped ?? false,
+  }
 }

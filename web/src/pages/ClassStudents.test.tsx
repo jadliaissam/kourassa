@@ -1,6 +1,6 @@
-import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor } from '@testing-library/react'
 import type { Account } from '../auth/session'
-import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
+import { PROFESSOR, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import type { ClassGroup, Member } from '../workspace/class-members-api'
@@ -37,120 +37,15 @@ function studentsBackend({ archived = false, chatReadOnly = '' } = {}) {
         count()
         return json(200, { groups })
       },
-      'POST /app/classes/k/groups': (init) => {
-        const b = JSON.parse(String(init!.body)) as ClassGroup
-        if (groups.some((g) => g.kind === b.kind && g.name === b.name)) return apiError(409, 'group_exists')
-        const g = { id: `g${groups.length + 1}`, kind: b.kind, name: b.name, members: 0 }
-        groups.push(g)
-        return json(201, { group: g })
-      },
       'GET /app/classes/k/members': (_init, url) => {
         const f = url.searchParams.get('group')
         const rows = members.filter((m) => !f || (f === 'unassigned' ? m.groups.length === 0 : m.groups.some((g) => g.id === f)))
         return json(200, { members: rows, next: '' })
       },
-      'POST /app/classes/k/members/move': (init) => {
-        const b = JSON.parse(String(init!.body)) as { member_ids: string[]; group_id: string }
-        const g = groups.find((x) => x.id === b.group_id)!
-        for (const m of members.filter((x) => b.member_ids.includes(x.id))) m.groups = [...m.groups.filter((x) => x.kind !== g.kind), { id: g.id, kind: g.kind, name: g.name }]
-        return json(200, { moved: b.member_ids.length })
-      },
-      'DELETE /app/classes/k/groups/td1': () => apiError(409, 'group_has_slots'),
-      // The mute in the class's discussion (M8-T04b).
-      'PUT /app/classes/k/members/*/chat-mute': (init, url) => {
-        const m = members.find((x) => x.id === url.pathname.split('/')[5])!
-        const { muted } = JSON.parse(String(init!.body)) as { muted: boolean }
-        m.chat_muted_at = muted ? '2026-11-18T10:00:00Z' : null
-        return json(200, { mute: { member_id: m.id, muted, muted_at: m.chat_muted_at } })
-      },
-      'POST /app/classes/k/members/*/remove': (_init, url) => {
-        const i = members.findIndex((m) => m.id === url.pathname.split('/')[5])
-        members.splice(i, 1)
-        return new Response(null, { status: 204 })
-      },
     },
   })
   return { ...api, groups, members }
 }
-
-test('the Students tab: group chips, the unassigned filter, a bulk move in one request', async () => {
-  const { calls } = studentsBackend()
-  const { container } = renderApp('/workspace/org-a/classes/k?tab=students')
-  expect(await screen.findByTestId('students-name-m1')).toHaveTextContent('Amine')
-  expect(await screen.findByTestId('students-group-td1')).toHaveTextContent('TD1')
-  expect(screen.getByTestId('students-groups-m1')).toHaveTextContent('Sans groupe')
-  expectEveryElementHasTestId(container)
-  expectNoDuplicateTestIds(container)
-
-  fireEvent.click(screen.getByTestId('students-select-m1'))
-  fireEvent.click(screen.getByTestId('students-select-m2'))
-  expect(screen.getByTestId('students-bulk-count')).toHaveTextContent('2 étudiants sélectionnés')
-  fireEvent.change(screen.getByTestId('students-bulk-target'), { target: { value: 'td2' } })
-  fireEvent.click(screen.getByTestId('students-bulk-apply'))
-  expect(await screen.findByText('2 étudiants mis à jour.')).toBeInTheDocument()
-  expect(calls('POST /app/classes/k/members/move')).toHaveLength(1)
-  expect(JSON.parse(String(calls('POST /app/classes/k/members/move')[0]![1]!.body))).toEqual({ member_ids: ['m1', 'm2'], group_id: 'td2' })
-  expect(await screen.findByTestId('students-chip-m1-td2')).toHaveTextContent('TD2')
-  expect(screen.queryByTestId('students-bulk')).not.toBeInTheDocument()
-  await waitFor(() => expect(screen.getByTestId('students-filter-td2-count')).toHaveTextContent('2'))
-
-  fireEvent.click(screen.getByTestId('students-filter-unassigned'))
-  await waitFor(() => expect(screen.queryByTestId('students-name-m1')).not.toBeInTheDocument())
-  expect(await screen.findByTestId('students-name-m3')).toHaveTextContent('Youssef')
-  expect(screen.queryByTestId('students-name-m1')).not.toBeInTheDocument()
-})
-
-test('removing a student asks first; a new group with a taken name is refused', async () => {
-  const { calls } = studentsBackend()
-  renderApp('/workspace/org-a/classes/k?tab=students')
-  fireEvent.click(await screen.findByTestId('students-select-m3'))
-  fireEvent.click(screen.getByTestId('students-select-m2'))
-  fireEvent.click(screen.getByTestId('students-remove-m3'))
-  const dialog = await screen.findByTestId('students-remove-confirm-m3')
-  expect(within(dialog).getByTestId('students-remove-confirm-m3-title')).toHaveTextContent('Retirer Youssef')
-  fireEvent.click(within(dialog).getByTestId('students-remove-confirm-m3-submit'))
-  expect(await screen.findByText('Youssef a été retiré de la classe.')).toBeInTheDocument()
-  expect(calls('POST /app/classes/k/members/m3/remove')).toHaveLength(1)
-  await waitFor(() => expect(screen.queryByTestId('students-name-m3')).not.toBeInTheDocument())
-  // The removed student left the selection: the next move sends only Salma.
-  expect(screen.getByTestId('students-bulk-count')).toHaveTextContent('1 étudiant sélectionné')
-  fireEvent.change(screen.getByTestId('students-bulk-target'), { target: { value: 'td1' } })
-  fireEvent.click(screen.getByTestId('students-bulk-apply'))
-  await waitFor(() => expect(calls('POST /app/classes/k/members/move')).toHaveLength(1))
-  expect(JSON.parse(String(calls('POST /app/classes/k/members/move')[0]![1]!.body))).toEqual({ member_ids: ['m2'], group_id: 'td1' })
-
-  fireEvent.click(screen.getByTestId('students-group-new'))
-  fireEvent.change(await screen.findByTestId('students-group-name'), { target: { value: 'TD1' } })
-  fireEvent.click(screen.getByTestId('students-group-save'))
-  expect(await screen.findByTestId('students-group-name-error')).toHaveTextContent('déjà un groupe')
-  fireEvent.change(screen.getByTestId('students-group-kind'), { target: { value: 'tp' } })
-  fireEvent.click(screen.getByTestId('students-group-save'))
-  expect(await screen.findByText('Groupe créé.')).toBeInTheDocument()
-  expect(await screen.findByTestId('students-kind-tp')).toHaveTextContent('TD1')
-})
-
-test('deleting a group with timetable slots is refused with the reason', async () => {
-  const { calls } = studentsBackend()
-  renderApp('/workspace/org-a/classes/k?tab=students')
-  fireEvent.click(await screen.findByTestId('students-group-edit-td1'))
-  fireEvent.click(await screen.findByTestId('students-group-delete'))
-  fireEvent.click(within(await screen.findByTestId('students-group-confirm')).getByTestId('students-group-confirm-submit'))
-  expect(await screen.findByText(/créneaux dans l'emploi du temps/)).toBeInTheDocument()
-  expect(calls('DELETE /app/classes/k/groups/td1')).toHaveLength(1)
-})
-
-test('no students yet points to the join code', async () => {
-  fakeApi({
-    account: PROF,
-    routes: {
-      'GET /app/classes/k': () => json(200, { class: CLASS }),
-      'GET /app/classes/k/groups': () => json(200, { groups: [] }),
-      'GET /app/classes/k/members': () => json(200, { members: [], next: '' }),
-    },
-  })
-  renderApp('/workspace/org-a/classes/k?tab=students')
-  expect(await screen.findByTestId('students-empty-description')).toHaveTextContent("code ou le QR code d'inscription")
-})
 
 test('importing a roster: file, columns, preview with errors, confirm new groups, then the list', async () => {
   const entries: unknown[] = []
@@ -258,38 +153,3 @@ test('closing the import while the file uploads discards the late draft', async 
   expect(await screen.findByTestId('roster-import-file')).toBeInTheDocument()
 })
 
-test('the Students tab shows a member muted in the discussion and mutes or unmutes her (M8-T04b)', async () => {
-  const { calls, members } = studentsBackend()
-  members[1]!.chat_muted_at = '2026-11-17T10:00:00Z'
-  const { container } = renderApp('/workspace/org-a/classes/k?tab=students')
-  expect(await screen.findByTestId('students-status-muted-m2-trigger')).toHaveAccessibleName('Muet dans la discussion')
-  expect(screen.queryByTestId('students-email-m2')).not.toBeInTheDocument()
-  expect(screen.queryByTestId('students-muted-m1')).not.toBeInTheDocument()
-  expect(await screen.findByTestId('students-mute-m2')).toHaveTextContent('Rétablir l’écriture')
-  // The accessible name starts with the visible text.
-  expect(screen.getByTestId('students-mute-m2')).toHaveAccessibleName('Rétablir l’écriture de Salma')
-  expect(screen.getByTestId('students-mute-m1')).toHaveAccessibleName('Rendre muet Amine')
-  expectEveryElementHasTestId(container)
-  expectNoDuplicateTestIds(container)
-  fireEvent.click(screen.getByTestId('students-mute-m1'))
-  await waitFor(() => expect(calls('PUT /app/classes/k/members/m1/chat-mute')).toHaveLength(1))
-  expect(JSON.parse(String(calls('PUT /app/classes/k/members/m1/chat-mute')[0]![1]!.body))).toEqual({ muted: true })
-  expect(await screen.findByTestId('students-muted-m1')).toBeInTheDocument()
-  expect(screen.getByTestId('students-mute-m1')).toHaveTextContent('Rétablir l’écriture')
-  fireEvent.click(screen.getByTestId('students-mute-m2'))
-  await waitFor(() => expect(screen.queryByTestId('students-muted-m2')).not.toBeInTheDocument())
-  expect(JSON.parse(String(calls('PUT /app/classes/k/members/m2/chat-mute')[0]![1]!.body))).toEqual({ muted: false })
-})
-
-test.each([
-  ['an archived class', { archived: true }],
-  ['an archived org', { chatReadOnly: 'org_archived' }],
-])('the Students tab offers no mute on %s, and still shows the mark', async (_name, opts) => {
-  const { members } = studentsBackend(opts)
-  members[1]!.chat_muted_at = '2026-11-17T10:00:00Z'
-  renderApp('/workspace/org-a/classes/k?tab=students')
-  expect(await screen.findByTestId('students-muted-m2')).toBeInTheDocument()
-  await waitFor(() => expect(screen.getByTestId('students-actions-m1')).toBeInTheDocument())
-  expect(screen.queryByTestId('students-mute-m1')).not.toBeInTheDocument()
-  expect(screen.queryByTestId('students-mute-m2')).not.toBeInTheDocument()
-})

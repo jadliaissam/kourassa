@@ -2,6 +2,7 @@ import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
+import { student } from '../test/studentsBackend'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import type { Member } from '../workspace/class-members-api'
 import type { SchoolClass } from '../workspace/classes-api'
@@ -212,6 +213,13 @@ function studentsBackend(on: boolean) {
       'GET /app/classes/k/chat': () => json(200, { chat: { class_enabled: true, dm_enabled: false, read_only: '', channels: [] } }),
       'GET /app/classes/k/groups': () => json(200, { groups: [] }),
       'GET /app/classes/k/members': () => json(200, { members: [member('m1', 'Amine'), member('m2', 'Salma'), member('m3', 'Youssef')], next: '' }),
+      'GET /app/classes/k/students': () => {
+        const rows = [student('m1', 'Amine'), student('m2', 'Salma'), student('m3', 'Youssef')]
+        return json(200, {
+          students: rows, next: '', total: 3, from: 1, groups: [], has_roster: false, risk_enabled: false, capped: false, low_attendance_threshold: 70, low_average_threshold: 10, server_time: '2026-11-20T10:00:00Z',
+          counts: { all: 3, pending: 0, no_group: { cours: 3, td: 3, tp: 3 }, low_attendance: 0, low_average: 0, muted: 0, unmatched: 0, flagged: 0 },
+        })
+      },
       'GET /app/classes/k/engagement': () => json(200, { engagement: settings({ enabled: state.on }), preset: ENGAGEMENT_PRESET, kinds: [] }),
       'GET /app/classes/k/engagement/points': () => json(200, { enabled: state.on, rules: ENGAGEMENT_PRESET, members: state.totals }),
     },
@@ -219,12 +227,11 @@ function studentsBackend(on: boolean) {
   return { ...api, data: state }
 }
 
-test('the Students tab: the Points column only where the class has points on; refreshed on engagement.changed', async () => {
+test('the Students tab: the points figure only where the class has points on; refreshed on engagement.changed', async () => {
   const off = studentsBackend(false)
   const first = renderApp('/workspace/org-a/classes/k?tab=students')
   expect(await screen.findByTestId('students-name-m1')).toHaveTextContent('Amine')
   await waitFor(() => expect(off.calls('GET /app/classes/k/engagement')).toHaveLength(1))
-  expect(screen.queryByTestId('students-table-head-points')).toBeNull()
   expect(screen.queryByTestId('students-points-m1')).toBeNull()
   // Nobody reads the points while the class has them off (the professor's preview is the card's).
   expect(off.calls('GET /app/classes/k/engagement/points')).toHaveLength(0)
@@ -233,7 +240,6 @@ test('the Students tab: the Points column only where the class has points on; re
   const on = studentsBackend(true)
   const { container, sockets } = renderApp('/workspace/org-a/classes/k?tab=students')
   await waitFor(() => expect(screen.getByTestId('students-points-m1')).toHaveTextContent('7'))
-  expect(screen.getByTestId('students-table-head-points')).toHaveTextContent('Points')
   expect(screen.getByTestId('students-points-m2')).toHaveTextContent('0')
   // A member the points do not list (pending, removed) shows a dash.
   expect(screen.getByTestId('students-points-m3')).toHaveTextContent('–')
@@ -247,10 +253,10 @@ test('the Students tab: the Points column only where the class has points on; re
   await waitFor(() => expect(screen.getByTestId('students-points-m1')).toHaveTextContent('9'))
   expect(screen.getByTestId('students-points-m2')).toHaveTextContent('1')
 
-  // The class turns points off: the column goes.
+  // The class turns points off: the figures go.
   on.data.on = false
   act(() => sockets.last.receive({ type: 'engagement.changed', topic: 'class:k', seq: 2 }))
-  await waitFor(() => expect(screen.queryByTestId('students-table-head-points')).toBeNull())
+  await waitFor(() => expect(screen.queryByTestId('students-points-m1')).toBeNull())
 })
 
 const DETAILS: MemberDetails = {

@@ -11,8 +11,10 @@ export interface StudentsOrder {
   params: StudentListParams
   /** The cursor of each page reached, the first being ''. */
   cursors: string[]
-  /** 1-based page on show, and the ids of its rows in order. */
+  /** 1-based page on show (the last of the block when `firstPage` is set), and the ids of its rows in order. */
   page: number
+  /** Set when `ids` span several pages (the phone list's loaded block): the first of them. */
+  firstPage?: number
   ids: string[]
   /** 1-based position of the page's first student, and the number matching. */
   from: number
@@ -37,7 +39,7 @@ export function readStudentsOrder(classId: string): StudentsOrder | null {
     if (!raw) return null
     const o = JSON.parse(raw) as Partial<StudentsOrder>
     if (!o || !Array.isArray(o.ids) || !Array.isArray(o.cursors) || typeof o.page !== 'number' || typeof o.from !== 'number' || typeof o.total !== 'number' || !o.params) return null
-    return { params: o.params, cursors: o.cursors, page: o.page, ids: o.ids, from: o.from, total: o.total, next: o.next ?? '' }
+    return { params: o.params, cursors: o.cursors, page: o.page, ...(typeof o.firstPage === 'number' ? { firstPage: o.firstPage } : {}), ids: o.ids, from: o.from, total: o.total, next: o.next ?? '' }
   } catch {
     return null
   }
@@ -61,7 +63,7 @@ export async function neighbour(qc: QueryClient, classId: string, memberId: stri
   if (!order || i < 0) return null
   const j = i + dir
   if (j >= 0 && j < order.ids.length) return order.ids[j]!
-  const page = order.page + dir
+  const page = dir === 1 ? order.page + 1 : (order.firstPage ?? order.page) - 1
   const cursor = dir === 1 ? order.next : order.cursors[page - 1]
   if (page < 1 || (dir === 1 && !order.next) || (dir === -1 && cursor === undefined)) return null
   const data = await qc.fetchQuery({ ...studentsQuery(classId, { ...order.params, cursor: cursor || undefined }), staleTime: 0 })
