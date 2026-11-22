@@ -5,6 +5,7 @@ import { api } from '../api/client'
 import { uploadFile } from '../api/files'
 import type { GroupKind } from './class-members-api'
 import { memberKeys } from './class-members-api'
+import { overviewKey } from './overview-api'
 
 /** The server's roster file rules (files.RosterTypes, RosterMaxBytes). */
 export const ROSTER_TYPES = ['csv', 'xlsx']
@@ -49,12 +50,44 @@ export interface PreviewRow {
   groups: Partial<Record<GroupKind, string>>
   status: 'new' | 'update' | 'error'
   errors: RowError[]
+  /** Already an active member of the class (UX4-T03s). */
+  enrolled?: boolean
+  /** A new row that looks like an existing entry (same ID up to punctuation, or same name): to check. */
+  near_match?: boolean
+}
+
+/** A group the file names; `exists` false: the commit creates it (with create_groups). */
+export interface PreviewGroup {
+  kind: GroupKind
+  name: string
+  exists?: boolean
+  /** How many rows to import name it. */
+  students?: number
+}
+
+/** Someone the file leaves out; the preview lists at most 200 of `summary.absent`. */
+export interface AbsentPerson {
+  entry_id: string | null
+  member_id: string | null
+  institutional_id: string | null
+  name: string
+}
+
+export interface PreviewSummary {
+  already_enrolled: number
+  new: number
+  to_check: number
+  absent: number
+  /** The new rows `invite_new` would mail now (caps applied). */
+  invitable: number
 }
 
 export interface RosterPreview {
   rows: PreviewRow[]
   counts: { new: number; update: number; error: number }
-  unknown_groups: { kind: GroupKind; name: string }[]
+  unknown_groups: PreviewGroup[]
+  summary: PreviewSummary
+  absent: AbsentPerson[]
 }
 
 export interface RosterSummary {
@@ -62,6 +95,20 @@ export interface RosterSummary {
   updated: number
   skipped: number
   groups_created: number
+  removed?: number
+  removed_members?: number
+  invited?: number
+  not_invited?: number
+  invite_cap_reached?: boolean
+}
+
+/** What the professor opted into for this import (all off by default). */
+export interface CommitOptions {
+  createGroups: boolean
+  inviteNew: boolean
+  removeAbsent: boolean
+  /** The preview's `summary.absent`: required by the server with removeAbsent. */
+  expectedAbsent: number
 }
 
 export interface RosterEntry {
@@ -100,9 +147,23 @@ const importPath = (classId: string, importId: string) => `${base(classId)}/rost
 export const previewImport = async (classId: string, importId: string, mapping: RosterMapping) =>
   (await api.post<{ preview: RosterPreview }>(`${importPath(classId, importId)}/preview`, { mapping })).preview
 
-export async function commitImport(qc: QueryClient, classId: string, importId: string, mapping: RosterMapping, createGroups: boolean) {
-  const { summary } = await api.post<{ summary: RosterSummary }>(`${importPath(classId, importId)}/commit`, { mapping, create_groups: createGroups })
-  await Promise.all([qc.invalidateQueries({ queryKey: rosterKeys.list(classId) }), qc.invalidateQueries({ queryKey: memberKeys.groups(classId) })])
+export async function commitImport(qc: QueryClient, classId: string, importId: string, mapping: RosterMapping, o: CommitOptions) {
+  const { summary } = await api.post<{ summary: RosterSummary }>(`${importPath(classId, importId)}/commit`, {
+    mapping,
+    create_groups: o.createGroups,
+    invite_new: o.inviteNew,
+    remove_absent: o.removeAbsent,
+    // Only with the removal: the server compares it with what it recomputes.
+    ...(o.removeAbsent ? { expected_absent: o.expectedAbsent } : {}),
+  })
+  await Promise.all([
+    qc.invalidateQueries({ queryKey: rosterKeys.list(classId) }),
+    // The students list (a removal), the groups, the matches and the class overview all read this.
+    qc.invalidateQueries({ queryKey: memberKeys.members(classId) }),
+    qc.invalidateQueries({ queryKey: memberKeys.groups(classId) }),
+    qc.invalidateQueries({ queryKey: matchKeys.matches(classId) }),
+    qc.invalidateQueries({ queryKey: overviewKey(classId) }),
+  ])
   return summary
 }
 

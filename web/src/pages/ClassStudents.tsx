@@ -134,6 +134,7 @@ function PhoneStudentsTab({ classId }: { classId: string }) {
           onClose={() => {
             setImporting(false)
           }}
+          onOpenMatches={() => setView('matches')}
         />
         {view === 'roster' ? (
           <RosterList classId={classId} />

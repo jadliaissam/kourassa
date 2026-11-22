@@ -181,7 +181,9 @@ test('importing a roster: file, columns, preview with errors, confirm new groups
               { line: 3, institutional_id: '', name: '', email: '', groups: {}, status: 'error', errors: ['missing_name', 'missing_key'] },
             ],
             counts: { new: 1, update: 0, error: 1 },
-            unknown_groups: [{ kind: 'td', name: 'TD3' }],
+            unknown_groups: [{ kind: 'td', name: 'TD3', exists: false, students: 1 }],
+            summary: { already_enrolled: 0, new: 1, to_check: 1, absent: 0, invitable: 1 },
+            absent: [],
           },
         }),
       'POST /app/classes/k/roster-imports/imp1/commit': () => {
@@ -204,7 +206,8 @@ test('importing a roster: file, columns, preview with errors, confirm new groups
 
   fireEvent.click(screen.getByTestId('roster-import-preview'))
   expect(await screen.findByTestId('roster-error-3')).toHaveTextContent('Ligne 3 : nom manquant · ni numéro ni e-mail')
-  expect(screen.getByTestId('roster-count-error')).toHaveTextContent('1 ligne en erreur')
+  expect(screen.getByTestId('roster-summary-check-value')).toHaveTextContent('1')
+  expect(screen.getByTestId('roster-group-td-TD3')).toHaveTextContent('TD · TD3 · 1 étudiant')
   expect(screen.getByTestId('roster-import-commit')).toBeDisabled()
   fireEvent.click(screen.getByTestId('roster-import-create-groups'))
   fireEvent.click(screen.getByTestId('roster-import-commit'))
