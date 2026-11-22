@@ -36,6 +36,8 @@ async function post<T>(req: APIRequestContext, url: string, data: unknown, statu
 
 /** Sets a section's or chapter's release on the class's Supports tab and waits for its badge. */
 async function release(prof: Page, node: string, mode: 'visible' | 'hidden' | 'scheduled', badge: string | RegExp, date?: string) {
+  // The release controls sit behind the row's "Publication" button (UX6-T02).
+  if ((await prof.getByTestId(`materials-node-${node}-mode`).count()) === 0) await prof.getByTestId(`materials-node-${node}-edit`).click()
   await prof.getByTestId(`materials-node-${node}-mode`).selectOption(mode)
   if (date) {
     await prof.getByTestId(`materials-node-${node}-date`).fill(date)
@@ -228,6 +230,8 @@ test('a course released differently in two classes is read on a phone and its pr
   // The professor sees class A's progress (M2-T08): each item's count on the
   // Supports tab, and the student's progress on their page.
   await prof.goto(`/workspace/${orgId}/classes/${clsA.id}?tab=materials`)
+  // Each node's items open on their own button.
+  for (const node of [intro, rapide]) await prof.getByTestId(`materials-node-${node}-items-toggle`).click()
   await expect(prof.getByTestId(`materials-item-${pageItem}-done`)).toHaveText('1 / 1 terminé')
   await expect(prof.getByTestId(`materials-item-${videoItem}-done`)).toHaveText('1 / 1 terminé')
   await expect(prof.getByTestId(`materials-item-${linkItem}-done`)).toHaveText('0 / 1 terminé')
