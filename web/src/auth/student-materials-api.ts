@@ -6,6 +6,7 @@
 import { engagementKeys } from '../engagement/engagement-event'
 import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
+import { materialsKey } from '../workspace/materials-api'
 import { events } from '../realtime/registry'
 import { myClassesKey, mySyllabusQuery } from './student-classes-api'
 
@@ -112,7 +113,12 @@ const classOf = (event: { topic: string; data?: unknown }): string | undefined =
 }
 const refetch = (event: { topic: string; data?: unknown }, queryClient: QueryClient) => {
   const classId = classOf(event)
-  if (classId) void queryClient.invalidateQueries({ queryKey: myMaterialsKey(classId) })
+  if (classId) {
+    void queryClient.invalidateQueries({ queryKey: myMaterialsKey(classId) })
+    // The professor's Supports screen of the class (the overview, the not-finished list): one handler per
+    // event type, so it refetches here too.
+    void queryClient.invalidateQueries({ queryKey: materialsKey(classId) })
+  }
 }
 // The professor edited the course (content.updated, empty payload): the
 // outline, any open item and the syllabus refetch.

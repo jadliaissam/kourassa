@@ -1,6 +1,6 @@
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi, Link, useLocation, useNavigate, useRouter } from '@tanstack/react-router'
-import { useEffect, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react'
 import { BackLink, ConfirmModal, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
@@ -44,7 +44,6 @@ import { StudentsTab } from './ClassStudents'
 import { ClassOverview } from './ClassOverview'
 import { ClassSectionNav } from './ClassSectionNav'
 import { useIsPhone } from '../ui/useIsPhone'
-import { MaterialsTab } from './ClassMaterials'
 import { GradesTab } from './ClassGrades'
 import { LabsTab } from './ClassLabs'
 import { AssignmentsTab } from './ClassAssignments'
@@ -58,6 +57,9 @@ import { myOrgsQuery } from '../workspace/workspace-api'
 import { overviewQuery, useRefreshOverviewOnChange, type ClassOverviewCounts } from '../workspace/overview-api'
 import type { TabItem } from '../ui/Tabs'
 import type { TranslateFn } from '../i18n/translate'
+
+// The Supports tab (UX6-T02) leaves the app shell: it loads when the tab opens.
+const MaterialsTab = lazy(() => import('./ClassMaterials').then((m) => ({ default: m.MaterialsTab })))
 
 const listRoute = getRouteApi('/workspace/$orgId/')
 const detailRoute = getRouteApi('/workspace/$orgId/classes/$classId')
@@ -366,7 +368,9 @@ export function ClassPage() {
     ) : id === 'attendance' ? (
       <AttendanceTab key={c.id} cls={c} />
     ) : id === 'materials' ? (
-      <MaterialsTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
+      <Suspense fallback={<SkeletonText testId="materials-chunk-loading" lines={4} />}>
+        <MaterialsTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
+      </Suspense>
     ) : id === 'quizzes' ? (
       <QuizzesTab key={c.id} classId={c.id} readOnly={c.archived_at !== null} />
     ) : id === 'assignments' ? (
