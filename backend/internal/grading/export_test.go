@@ -5,7 +5,9 @@ import (
 	"bytes"
 	"encoding/csv"
 	"io"
+	"mime"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -41,8 +43,20 @@ func TestGradebookExport(t *testing.T) {
 	f.exec(t, `INSERT INTO student_profiles (account_id, org_id, institutional_id) SELECT account_id, org_id, 'E999999' FROM class_members WHERE id = $1`, bilal)
 
 	path := "/app/classes/" + f.class.String() + "/gradebook/export"
+	// The file name: class, semester, prefix, the export time in the org's zone.
+	f.exec(t, `UPDATE orgs SET timezone = 'Asia/Tokyo' WHERE id = $1`, w.A.Org.ID)
+	f.exec(t, `UPDATE academic_years SET label = '2026-2027' WHERE id = (SELECT year_id FROM semesters s JOIN classes c ON c.semester_id = s.id WHERE c.id = $1)`, f.class)
+	tokyo, _ := time.LoadLocation("Asia/Tokyo")
+	wantName := func(ext string) string {
+		return "L3_S1-2026-2027_notes_" + f.now.In(tokyo).Format("2006-01-02_1504") + "." + ext
+	}
+	nameOK := func(rec *httptest.ResponseRecorder, ext string) bool {
+		cd := rec.Header().Get("Content-Disposition")
+		_, p, err := mime.ParseMediaType(cd)
+		return err == nil && p["filename"] == wantName(ext) && strings.Contains(cd, `filename="`+wantName(ext)+`"; filename*=UTF-8''`+wantName(ext))
+	}
 	rec := f.do("GET", path+"?format=csv", "", w.ProfA)
-	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/csv; charset=utf-8" || !strings.Contains(rec.Header().Get("Content-Disposition"), "attachment") {
+	if rec.Code != http.StatusOK || rec.Header().Get("Content-Type") != "text/csv; charset=utf-8" || !nameOK(rec, "csv") {
 		t.Fatalf("export: %d %v %s", rec.Code, rec.Header(), rec.Body)
 	}
 	body := rec.Body.Bytes()
@@ -79,7 +93,7 @@ func TestGradebookExport(t *testing.T) {
 	// averages and the final are number cells (Excel shows them with the
 	// reader's decimal mark), an absence and an excusal text.
 	x := f.do("GET", path, "", w.ProfA)
-	if x.Code != http.StatusOK || x.Header().Get("Content-Type") != "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" || !strings.Contains(x.Header().Get("Content-Disposition"), "notes.xlsx") {
+	if x.Code != http.StatusOK || x.Header().Get("Content-Type") != "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" || !nameOK(x, "xlsx") {
 		t.Fatalf("xlsx: %d %v", x.Code, x.Header())
 	}
 	z, err := zip.NewReader(bytes.NewReader(x.Body.Bytes()), int64(x.Body.Len()))

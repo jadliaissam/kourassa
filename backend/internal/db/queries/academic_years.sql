@@ -18,6 +18,9 @@ LIMIT 1000;
 -- name: GetAcademicYearForUpdate :one
 SELECT * FROM academic_years WHERE id = @id AND org_id = @org_id FOR UPDATE;
 
+-- name: GetAcademicYearInOrg :one
+SELECT * FROM academic_years WHERE id = @id AND org_id = @org_id;
+
 -- name: CreateAcademicYear :one
 INSERT INTO academic_years (id, org_id, label, starts_on, ends_on)
 VALUES (@id, @org_id, @label, @starts_on, @ends_on)
