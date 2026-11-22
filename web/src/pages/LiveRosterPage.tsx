@@ -1,37 +1,49 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { getRouteApi, Link } from '@tanstack/react-router'
+import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { ConfirmModal, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
+import { LiveStepper } from '../attendance/LiveStepper'
+import { meQuery } from '../auth/session'
+import { PageHeader } from '../layouts/PageHeader'
 import { useI18n } from '../i18n/i18n-context'
 import type { MessageKey } from '../i18n/messages'
 import { useFormat } from '../i18n/time-zone'
 import { useSocket, useSocketState } from '../realtime/socket-context'
 import { SocketError } from '../realtime/socket'
+import { Avatar } from '../ui/Avatar'
 import { Badge } from '../ui/Badge'
+import { Breadcrumb } from '../ui/Breadcrumb'
 import { Button } from '../ui/Button'
 import { buttonClasses } from '../ui/button-styles'
+import { cn } from '../ui/cn'
 import { FilterChip } from '../ui/FilterChip'
 import { Icon } from '../ui/Icon'
-import { Input } from '../ui/Input'
+import { InfoBanner } from '../ui/InfoBanner'
+import { StackedProgressBar } from '../ui/ProgressBar'
+import { SearchField } from '../ui/SearchField'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
+import { useIsPhone } from '../ui/useIsPhone'
 import { totalsQuery } from '../workspace/participation-api'
 import { ParticipationModal } from './ParticipationModal'
 import { CorrectionModal } from './CorrectionModal'
 import { JustificationsPanel } from './Justifications'
-import { cancelLeave, closeSession, flagsQuery, leaveRoster, markPresent, rosterQuery, sessionError, type RosterRow } from '../workspace/attendance-api'
+import { cancelLeave, closeSession, flagsQuery, leaveRoster, markPresent, rosterQuery, sessionError, verifySession, type RosterRow } from '../workspace/attendance-api'
 
-// The live roster (M1-T14): the session's expected students with their
-// status as it happens, "Marquer présent" in one tap, and the close. The
-// same page is the laptop's and the phone remote's (the projector's
-// "Télécommande" QR opens it): every screen is attached to the session's
-// staff channel, so they stay in sync. Spec: docs/specs/attendance.md.
+// The live session (M1-T14, redesigned UX5-T03): the session's expected
+// students with their status as it happens, "Marquer présent" in one tap,
+// the corrections, the close and, for a session the system opened or closed,
+// the confirmation. The same page is the laptop's and the phone remote's
+// (the projector's "Télécommande" QR opens it): every screen is attached to
+// the session's staff channel, so they stay in sync. On a phone the list can
+// be stepped through one student at a time (LiveStepper). Spec:
+// docs/specs/attendance.md.
 
 const route = getRouteApi('/workspace/$orgId/classes/$classId/sessions/$sessionId/live')
 
-type Filter = 'all' | 'missing' | 'present' | 'late'
-const FILTERS: Filter[] = ['all', 'missing', 'present', 'late']
+type Filter = 'all' | 'missing' | 'present' | 'late' | 'excused'
+const FILTERS: Filter[] = ['all', 'missing', 'present', 'late', 'excused']
 
 const MARK_ERRORS: Record<string, MessageKey> = { invalid_member: 'live.error.notExpected' }
 
@@ -46,16 +58,22 @@ function matches(row: RosterRow, filter: Filter): boolean {
 /** Case- and accent-insensitive. */
 const fold = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
 
+/** The row's grid: student, status, arrival, participation, actions (desktop); stacked on a phone. */
+const ROW_GRID = 'md:grid md:grid-cols-[minmax(0,2fr)_7.5rem_minmax(0,1.4fr)_5rem_13rem] md:items-center md:gap-x-4'
+
 export function LiveRosterPage() {
   const { t, locale } = useI18n()
   const fmt = useFormat()
   const { orgId, classId, sessionId } = route.useParams()
+  const navigate = useNavigate()
   const socket = useSocket()
   const qc = useQueryClient()
   const toast = useToast()
+  const phone = useIsPhone()
   const query = useQuery(rosterQuery(socket, sessionId))
   const r = query.data
   const { refetch } = query
+  const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
   // A new connection has no staff channel: ask again, which attaches.
   const { status } = useSocketState()
   const seenOnline = useRef(false)
@@ -78,6 +96,11 @@ export function LiveRosterPage() {
   const [filter, setFilter] = useState<Filter>('all')
   const [search, setSearch] = useState('')
   const [confirming, setConfirming] = useState(false)
+  // The phone remote is in the URL (`?remote=1`): a reload or back keeps it.
+  const stepping = route.useSearch().remote === true
+  const setStepping = (on: boolean) =>
+    void navigate({ to: '/workspace/$orgId/classes/$classId/sessions/$sessionId/live', params: { orgId, classId, sessionId }, search: on ? { remote: true } : {}, replace: true })
+  const [stepIndex, setStepIndex] = useState(0)
   const close = useMutation({
     mutationFn: () => closeSession(qc, classId, sessionId),
     onSuccess: () => {
@@ -85,6 +108,18 @@ export function LiveRosterPage() {
       toast.push({ kind: 'success', message: t('attendance.done.close') })
       void refetch()
     },
+    onError: (err) => {
+      setConfirming(false)
+      toast.push({ kind: 'error', message: t(sessionError(err)?.key ?? 'errors.generic') })
+    },
+  })
+  const verify = useMutation({
+    mutationFn: () => verifySession(qc, classId, sessionId),
+    onSuccess: () => {
+      toast.push({ kind: 'success', message: t('attendance.verified') })
+      void refetch()
+    },
+    onError: (err) => toast.push({ kind: 'error', message: t(sessionError(err)?.key ?? 'errors.generic') }),
   })
   const mark = useMutation({
     mutationFn: (memberId: string) => markPresent(qc, classId, sessionId, memberId),
@@ -98,84 +133,121 @@ export function LiveRosterPage() {
   // Participation (M1-T16): tap a name for +1 / −1; the row shows the totals.
   const [marking, setMarking] = useState<{ id: string; name: string } | null>(null)
   const totalsData = useQuery(totalsQuery(classId)).data
+  const totalsById = useMemo(() => new Map((totalsData ?? []).map((x) => [x.member_id, { plus: x.plus, minus: x.minus }])), [totalsData])
   const totals = useMemo(() => {
     const byMember = new Map<string, string>()
-    for (const x of totalsData ?? []) {
+    for (const [id, x] of totalsById) {
       const parts = [x.plus ? `+${x.plus}` : '', x.minus ? `−${x.minus}` : ''].filter(Boolean)
-      if (parts.length) byMember.set(x.member_id, parts.join(' '))
+      if (parts.length) byMember.set(id, parts.join(' '))
     }
     return byMember
-  }, [totalsData])
+  }, [totalsById])
 
   const counts = useMemo(() => {
-    const c = { present: 0, late: 0, missing: 0 }
+    const c = { present: 0, late: 0, excused: 0, missing: 0 }
     for (const m of r?.members ?? []) {
       if (m.status === 'present') c.present++
       else if (m.status === 'late') c.late++
-      else if (m.status === null || m.status === 'absent') c.missing++
+      else if (m.status === 'excused') c.excused++
+      else c.missing++
     }
     return c
   }, [r])
+  const total = r?.members.length ?? 0
   const rows = useMemo(() => {
     const q = fold(search.trim())
     return (r?.members ?? []).filter((m) => matches(m, filter) && (!q || fold(m.name).includes(q)))
   }, [r, filter, search])
 
-  const open = r?.status === 'open' && !r.read_only
+  const locked = impersonating || !!r?.read_only
+  const open = r?.status === 'open' && !locked
   // Corrections (M1-T17): open or closed, not read-only.
-  const correctable = !!r && r.status !== 'planned' && !r.read_only
+  const correctable = !!r && r.status !== 'planned' && !locked
   const [correcting, setCorrecting] = useState<RosterRow | null>(null)
   const flags = useQuery({ ...flagsQuery(classId, sessionId, r?.status === 'open'), enabled: !!r && r.status !== 'planned' }).data ?? []
   const list = (names: string[]) => new Intl.ListFormat(locale, { style: 'long', type: 'conjunction' }).format(names)
   const notFound = query.error instanceof SocketError && query.error.code === 'not_found'
+  const classHref = `/workspace/${encodeURIComponent(orgId)}/classes/${encodeURIComponent(classId)}`
+  const toClass = (tab?: string) =>
+    void navigate({ to: '/workspace/$orgId/classes/$classId', params: { orgId, classId }, search: tab ? { tab: 'attendance' } : undefined })
+  const day = r ? fmt.shortDate(r.opened_at ?? r.ends_at) : ''
+  const group = r ? r.group_name || t('attendance.wholeClass') : ''
+  const pct = (n: number) => (total ? (n / total) * 100 : 0)
+  const showStep = phone && stepping
 
   return (
-    <main data-testid="live" className="flex min-h-dvh flex-col gap-4 bg-canvas p-4 text-fg sm:p-6">
-      <header data-testid="live-head" className="flex flex-wrap items-start justify-between gap-3">
-        <div data-testid="live-heading" className="min-w-0">
-          <h1 data-testid="live-title" className="truncate text-xl font-semibold sm:text-2xl">
-            {r ? r.class_title : t('live.title')}
-          </h1>
-          {r && (
-            <p data-testid="live-subtitle" className="text-sm text-fg-muted">
-              {r.group_name || t('attendance.wholeClass')}
-              {r.opened_at && ` · ${t('attendance.openWhen', { start: fmt.time(r.opened_at), end: fmt.time(r.ends_at) })}`}
-            </p>
-          )}
-        </div>
-        <div data-testid="live-actions" className="flex flex-wrap gap-2">
-          {r && (
-            <Badge testId="live-status" tone={r.status === 'open' ? 'success' : 'neutral'}>
+    <main data-testid="live" className="mx-auto flex min-h-dvh w-full max-w-7xl flex-col bg-canvas p-4 text-fg md:px-7 md:py-6">
+      <PageHeader
+        testId="live-head"
+        breadcrumb={
+          <Breadcrumb
+            testId="live-crumbs"
+            label={t('class.breadcrumb')}
+            items={[
+              { id: 'class', label: r ? r.class_title : t('live.title'), href: classHref },
+              { id: 'presence', label: t('class.tab.attendance'), href: `${classHref}?tab=attendance` },
+              { id: 'session', label: t('live.crumb.session') },
+            ]}
+            onNavigate={(item) => toClass(item.id === 'presence' ? 'attendance' : undefined)}
+          />
+        }
+        title={r ? `${group} · ${day}` : t('live.title')}
+        titleAside={
+          r && (
+            <Badge testId="live-status" tone={r.status === 'open' ? 'success' : r.status === 'planned' ? 'accent' : 'neutral'} dot={r.status === 'open'}>
               {t(`attendance.status.${r.status}`)}
             </Badge>
-          )}
-          {open && (
-            <Link
-              data-testid="live-project"
-              to="/workspace/$orgId/classes/$classId/sessions/$sessionId/projector"
-              params={{ orgId, classId, sessionId }}
-              className={buttonClasses('secondary', 'sm')}
-            >
-              <Icon testId="live-project-icon" name="monitor" className="size-4" />
-              {t('projector.open')}
-            </Link>
-          )}
-          {open && (
-            <Button testId="live-close" variant="danger" size="sm" onClick={() => setConfirming(true)}>
-              {t('attendance.close')}
-            </Button>
-          )}
-          <Link
-            data-testid="live-back"
-            to="/workspace/$orgId/classes/$classId"
-            params={{ orgId, classId }}
-            search={{ tab: 'attendance' }}
-            className={buttonClasses('ghost', 'sm')}
-          >
-            {t('projector.back')}
-          </Link>
-        </div>
-      </header>
+          )
+        }
+        meta={
+          r?.opened_at
+            ? [
+                <span key="time" data-testid="live-subtitle" className="inline-flex items-center gap-1.5">
+                  <Icon testId="live-subtitle-icon" name="clock" size={15} />
+                  {fmt.time(r.opened_at)} – {fmt.time(r.ends_at)} · {t('attendance.lateAfter', { minutes: fmt.number(r.late_after_minutes) })}
+                </span>,
+                r.auto_opened && (
+                  <span key="auto" data-testid="live-auto-opened" className="inline-flex items-center gap-1.5">
+                    <Icon testId="live-auto-opened-icon" name="repeat" size={15} />
+                    {t('attendance.live.autoOpened')}
+                  </span>
+                ),
+                r.status === 'open' && (
+                  <span key="autoclose" data-testid="live-auto-close">
+                    {t('live.autoClose', { time: fmt.time(r.ends_at) })}
+                  </span>
+                ),
+              ].filter(Boolean)
+            : undefined
+        }
+        actions={
+          <>
+            {phone && open && (
+              <Button testId={showStep ? 'live-remote-exit' : 'live-remote'} variant={showStep ? 'secondary' : 'dark'} onClick={() => setStepping(!showStep)}>
+                <Icon testId="live-remote-icon" name={showStep ? 'list' : 'hand'} size={16} />
+                {t(showStep ? 'live.remote.exit' : 'live.remote')}
+              </Button>
+            )}
+            {open && (
+              <Link
+                data-testid="live-project"
+                to="/workspace/$orgId/classes/$classId/sessions/$sessionId/projector"
+                params={{ orgId, classId, sessionId }}
+                className={buttonClasses('primary', 'md')}
+              >
+                <Icon testId="live-project-icon" name="monitor" size={16} />
+                {t('projector.open')}
+              </Link>
+            )}
+            {open && (
+              <Button testId="live-close" variant="danger-outline" onClick={() => setConfirming(true)}>
+                <Icon testId="live-close-icon" name="stop" size={15} />
+                {t('attendance.close')}
+              </Button>
+            )}
+          </>
+        }
+      />
 
       {query.isPending ? (
         <SkeletonText testId="live-loading" lines={6} />
@@ -184,124 +256,189 @@ export function LiveRosterPage() {
       ) : !r ? (
         <FormError testId="live-error" message={t('projector.error')} />
       ) : (
-        <>
+        <div data-testid="live-body" className="flex flex-col gap-4">
           {!open && (
-            <p data-testid="live-closed" role="status" className="rounded-lg bg-surface-muted px-3 py-2 text-sm text-fg-muted">
-              {r.read_only ? t('projector.readOnly') : r.status === 'planned' ? t('projector.notStarted') : t('projector.closed')}
+            <p data-testid="live-closed" role="status" className="rounded-lg bg-surface-muted px-3 py-2 text-body-sm text-fg-muted">
+              {locked ? t('projector.readOnly') : r.status === 'planned' ? t('projector.notStarted') : t('projector.closed')}
             </p>
           )}
-          <dl data-testid="live-counts" className="grid grid-cols-3 gap-2 text-center">
-            {(['present', 'late', 'missing'] as const).map((k) => (
-              <div key={k} data-testid={`live-count-${k}`} className="rounded-xl border border-border bg-surface px-2 py-3">
-                <dt data-testid={`live-count-${k}-label`} className="text-xs text-fg-muted">
-                  {t(`live.count.${k}`)}
-                </dt>
-                <dd data-testid={`live-count-${k}-value`} className="text-2xl font-semibold tabular-nums">
-                  {fmt.number(counts[k])}
-                </dd>
-              </div>
-            ))}
-          </dl>
-          {flags.length > 0 && (
-            <section data-testid="live-flags" aria-labelledby="live-flags-title" className="rounded-xl border border-warning-fg/30 bg-warning-subtle p-3 text-sm text-warning-fg">
-              <h2 data-testid="live-flags-title" id="live-flags-title" className="font-semibold">
-                {t('flags.title')}
-              </h2>
-              <p data-testid="live-flags-hint" className="mb-2 text-xs">
-                {t('flags.hint')}
-              </p>
-              <ul data-testid="live-flags-list" className="flex flex-col gap-1">
-                {flags.map((f, i) => (
-                  <li key={`${f.kind}-${i}`} data-testid={`live-flag-${i}`}>
-                    {t('flags.line', { kind: t(`flags.kind.${f.kind}`), names: list(f.members.map((m) => m.name)) })}
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-          <div data-testid="live-tools" className="flex flex-col gap-3 sm:flex-row sm:items-end">
-            <div data-testid="live-filters" role="group" aria-label={t('live.filter')} className="flex flex-wrap gap-2">
-              {FILTERS.map((f) => (
-                <FilterChip key={f} testId={`live-filter-${f}`} pressed={filter === f} onClick={() => setFilter(f)}>
-                  {t(`live.filter.${f}`)}
-                </FilterChip>
-              ))}
-            </div>
-            <div data-testid="live-search-wrap" className="sm:ms-auto sm:w-64">
-              <Input testId="live-search" label={t('live.search')} type="search" value={search} onChange={(e) => setSearch(e.target.value)} />
-            </div>
-          </div>
-          {rows.length === 0 ? (
-            <p data-testid="live-empty" className="py-8 text-center text-sm text-fg-muted">
-              {r.members.length === 0 ? t('live.noStudents') : t('live.noMatch')}
-            </p>
-          ) : (
-            <ul data-testid="live-list" className="flex flex-col divide-y divide-border rounded-xl border border-border bg-surface">
-              {rows.map((m) => {
-                const id = `live-row-${m.member_id}`
-                return (
-                  <li key={m.member_id} data-testid={id} className="flex items-center justify-between gap-3 px-3 py-2.5">
-                    <button
-                      type="button"
-                      data-testid={`${id}-name`}
-                      onClick={() => setMarking({ id: m.member_id, name: m.name })}
-                      aria-label={
-                        totals.get(m.member_id)
-                          ? t('participation.openWithTotals', { name: m.name, totals: totals.get(m.member_id)! })
-                          : t('participation.open', { name: m.name })
-                      }
-                      className="flex min-w-0 items-center gap-2 rounded-md text-start font-medium hover:text-accent focus-visible:outline-2 focus-visible:outline-ring"
-                    >
-                      <span data-testid={`${id}-name-text`} className="truncate">
-                        {m.name}
-                      </span>
-                      {totals.get(m.member_id) && (
-                        <span data-testid={`${id}-participation`} className="shrink-0 text-xs font-normal text-fg-muted tabular-nums" dir="ltr">
-                          {totals.get(m.member_id)}
-                        </span>
-                      )}
-                    </button>
-                    <div data-testid={`${id}-actions`} className="flex shrink-0 items-center gap-1 pointer-coarse:gap-3">
-                      {m.status ? (
-                        <Badge testId={`${id}-status`} tone={TONE[m.status]}>
-                          {m.checked_in_at
-                            ? t('checkIn.recordAt', { status: t(`checkIn.status.${m.status}`), time: fmt.time(m.checked_in_at) })
-                            : t(`checkIn.status.${m.status}`)}
-                          {m.source === 'manual' && ` · ${t('live.manual')}`}
-                        </Badge>
-                      ) : open ? (
-                        <Button
-                          testId={`${id}-mark`}
-                          size="sm"
-                          variant="secondary"
-                          loading={mark.isPending && mark.variables === m.member_id}
-                          disabled={mark.isPending}
-                          onClick={() => mark.mutate(m.member_id)}
-                        >
-                          <Icon testId={`${id}-mark-icon`} name="check" className="size-4" />
-                          {t('live.markPresent')}
-                        </Button>
-                      ) : (
-                        <Badge testId={`${id}-status`} tone="neutral">
-                          {t('live.notYet')}
-                        </Badge>
-                      )}
-                      {correctable && (
-                        <Button testId={`${id}-correct`} size="sm" variant="ghost" aria-label={t('correction.open', { name: m.name })} onClick={() => setCorrecting(m)}>
-                          {t('correction.action')}
-                        </Button>
-                      )}
-                    </div>
-                  </li>
+          {r.to_verify && r.status === 'closed' && (
+            <InfoBanner
+              testId="live-verify"
+              tone="warning"
+              title={t('attendance.toVerify')}
+              live="none"
+              actions={
+                !locked && (
+                  <Button testId="live-verify-confirm" size="sm" variant="secondary" loading={verify.isPending} onClick={() => verify.mutate()}>
+                    {t('attendance.verify')}
+                  </Button>
                 )
-              })}
-            </ul>
+              }
+            >
+              {t('live.verify.body')}
+            </InfoBanner>
           )}
-        </>
+          <section data-testid="live-panel" aria-label={t('projector.live')} className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-4">
+            <dl data-testid="live-counts" className="grid grid-cols-2 gap-2 text-start md:grid-cols-4 md:gap-3">
+              {(
+                [
+                  ['present', 'bg-success-subtle text-success-fg'],
+                  ['late', 'bg-warning-subtle text-warning-fg'],
+                  ['excused', 'bg-accent-subtle text-accent-fg-strong'],
+                  ['missing', 'bg-neutral-subtle text-fg-secondary'],
+                ] as const
+              ).map(([k, tone]) => (
+                <div key={k} data-testid={`live-count-${k}`} className={cn('rounded-xl px-4 py-3', tone)}>
+                  <dd data-testid={`live-count-${k}-value`} className="font-display text-display tabular-nums">
+                    {fmt.number(counts[k])}
+                  </dd>
+                  <dt data-testid={`live-count-${k}-label`} className="text-body-sm font-semibold">
+                    {t(`live.count.${k}`)}
+                  </dt>
+                </div>
+              ))}
+            </dl>
+            <StackedProgressBar
+              testId="live-progress"
+              label={t('projector.live')}
+              valueText={t('attendance.live.counts', { present: fmt.number(counts.present), late: fmt.number(counts.late) })}
+              segments={[
+                { value: pct(counts.present), tone: 'success' },
+                { value: pct(counts.late), tone: 'warning-bright' },
+                { value: pct(counts.excused), tone: 'accent-muted' },
+              ]}
+            />
+            <div data-testid="live-tools" className="flex flex-col gap-3 md:flex-row md:items-center">
+              <div data-testid="live-filters" role="group" aria-label={t('live.filter')} className="flex flex-wrap gap-2">
+                {FILTERS.map((f) => (
+                  <FilterChip
+                    key={f}
+                    testId={`live-filter-${f}`}
+                    pressed={filter === f}
+                    count={fmt.number(f === 'all' ? total : f === 'missing' ? counts.missing : counts[f])}
+                    onClick={() => setFilter(f)}
+                  >
+                    {t(`live.filter.${f}`)}
+                  </FilterChip>
+                ))}
+              </div>
+              <div data-testid="live-search-wrap" className="flex items-center gap-2 md:ms-auto md:w-72">
+                <SearchField testId="live-search" label={t('live.search')} placeholder={t('live.search')} variant="filled" value={search} onChange={setSearch} className="flex-1" />
+              </div>
+            </div>
+            {flags.length > 0 && (
+              <section data-testid="live-flags" aria-labelledby="live-flags-title" className="rounded-xl border border-warning-fg/30 bg-warning-subtle p-3 text-sm text-warning-fg">
+                <h2 data-testid="live-flags-title" id="live-flags-title" className="font-semibold">
+                  {t('flags.title')}
+                </h2>
+                <p data-testid="live-flags-hint" className="mb-2 text-xs">
+                  {t('flags.hint')}
+                </p>
+                <ul data-testid="live-flags-list" className="flex flex-col gap-1">
+                  {flags.map((f, i) => (
+                    <li key={`${f.kind}-${i}`} data-testid={`live-flag-${i}`}>
+                      {t('flags.line', { kind: t(`flags.kind.${f.kind}`), names: list(f.members.map((m) => m.name)) })}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            )}
+            {showStep ? (
+              <LiveStepper
+                classId={classId}
+                sessionId={sessionId}
+                rows={rows}
+                index={stepIndex}
+                onIndexChange={setStepIndex}
+                open={open}
+                locked={!correctable}
+                totals={totalsById}
+                counts={counts}
+              />
+            ) : rows.length === 0 ? (
+              <p data-testid="live-empty" className="py-8 text-center text-sm text-fg-muted">
+                {r.members.length === 0 ? t('live.noStudents') : t('live.noMatch')}
+              </p>
+            ) : (
+              <div data-testid="live-table" className="overflow-hidden rounded-xl border border-border">
+                <div data-testid="live-table-head" aria-hidden="true" className={cn('hidden border-b border-border bg-surface-subtle px-4 py-2 text-body-sm font-semibold text-fg-muted', ROW_GRID, 'md:grid')}>
+                  <span data-testid="live-col-student">{t('live.col.student')}</span>
+                  <span data-testid="live-col-status">{t('live.col.status')}</span>
+                  <span data-testid="live-col-arrival">{t('live.col.arrival')}</span>
+                  <span data-testid="live-col-participation">{t('live.col.participation')}</span>
+                  <span data-testid="live-col-actions" />
+                </div>
+                <ul data-testid="live-list" className="flex flex-col divide-y divide-divider">
+                  {rows.map((m) => {
+                    const id = `live-row-${m.member_id}`
+                    const source = m.source === 'manual' ? t('live.manual') : m.source === 'qr' || m.source === 'code' ? t(`live.source.${m.source}`) : null
+                    const arrival = [m.checked_in_at ? fmt.time(m.checked_in_at) : null, source].filter(Boolean).join(' · ')
+                    const pts = totals.get(m.member_id)
+                    return (
+                      <li key={m.member_id} data-testid={id} className={cn('flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-2.5', ROW_GRID)}>
+                        <button
+                          type="button"
+                          data-testid={`${id}-name`}
+                          onClick={() => setMarking({ id: m.member_id, name: m.name })}
+                          aria-label={pts ? t('participation.openWithTotals', { name: m.name, totals: pts }) : t('participation.open', { name: m.name })}
+                          className="flex min-w-0 items-center gap-2.5 rounded-md text-start font-semibold hover:text-accent focus-visible:outline-2 focus-visible:outline-ring"
+                        >
+                          <Avatar testId={`${id}-avatar`} name={m.name} toneKey={m.member_id} size={32} />
+                          <span data-testid={`${id}-name-text`} className="truncate">
+                            {m.name}
+                          </span>
+                        </button>
+                        {m.status ? (
+                          <Badge testId={`${id}-status`} tone={TONE[m.status]} className="justify-self-start">
+                            {t(`checkIn.status.${m.status}`)}
+                          </Badge>
+                        ) : (
+                          <Badge testId={`${id}-status`} tone="neutral" className="justify-self-start">
+                            {t('live.notYet')}
+                          </Badge>
+                        )}
+                        <span data-testid={`${id}-arrival`} className="text-body-sm text-fg-muted max-md:hidden">
+                          {arrival || '–'}
+                        </span>
+                        <span data-testid={`${id}-participation`} dir="ltr" className={cn('text-body-sm tabular-nums text-fg-muted max-md:hidden', 'text-start')}>
+                          {pts ?? '–'}
+                        </span>
+                        <div data-testid={`${id}-actions`} className="flex shrink-0 items-center justify-end gap-1 pointer-coarse:gap-3">
+                          {!m.status && open && (
+                            <Button
+                              testId={`${id}-mark`}
+                              size="sm"
+                              variant="secondary"
+                              loading={mark.isPending && mark.variables === m.member_id}
+                              disabled={mark.isPending}
+                              onClick={() => mark.mutate(m.member_id)}
+                            >
+                              <Icon testId={`${id}-mark-icon`} name="check" size={15} />
+                              {t('live.markPresent')}
+                            </Button>
+                          )}
+                          {correctable && (
+                            <Button testId={`${id}-correct`} size="sm" variant="ghost" aria-label={t('correction.open', { name: m.name })} onClick={() => setCorrecting(m)}>
+                              {t('correction.action')}
+                            </Button>
+                          )}
+                        </div>
+                      </li>
+                    )
+                  })}
+                </ul>
+                <p data-testid="live-shown" className="border-t border-divider px-4 py-2 text-caption text-fg-muted">
+                  {t('live.shown', { shown: fmt.number(rows.length), total: fmt.number(total) })}
+                </p>
+              </div>
+            )}
+          </section>
+        </div>
       )}
       {/* The session's justifications, decided ones included (they leave the Présence tab once decided). */}
       <div data-testid="live-justifications" className="mt-6 empty:hidden">
-        <JustificationsPanel classId={classId} sessionId={sessionId} readOnly={!!r?.read_only} />
+        <JustificationsPanel classId={classId} sessionId={sessionId} readOnly={locked} />
       </div>
       <CorrectionModal classId={classId} sessionId={sessionId} row={correcting} onClose={() => setCorrecting(null)} />
       <ParticipationModal classId={classId} sessionId={sessionId} member={marking} onClose={() => setMarking(null)} />
@@ -318,4 +455,3 @@ export function LiveRosterPage() {
     </main>
   )
 }
-
