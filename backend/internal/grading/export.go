@@ -81,6 +81,8 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 	ctx := r.Context()
 	var book Book
 	truncated := false
+	var info classes.ExportInfo
+	var className string
 	ids := map[uuid.UUID]string{}
 	err = db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
 		q := dbq.New(tx)
@@ -91,6 +93,10 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 		// The class first (another's is 404 for everyone), then the write the
 		// audit row needs: an impersonation is refused here, nothing read.
 		if err := authz.Authorize(a, authz.Resource{Category: authz.OrgData, OrgID: c.OrgID}, authz.Update); err != nil {
+			return err
+		}
+		className = c.Title
+		if info, err = classes.LoadExportInfo(ctx, q, c); err != nil {
 			return err
 		}
 		if book, err = LoadBook(ctx, q, c, s.now()); err != nil {
@@ -203,7 +209,7 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
 	if format == "xlsx" {
 		w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-		w.Header().Set("Content-Disposition", `attachment; filename="notes.xlsx"`)
+		w.Header().Set("Content-Disposition", httpx.ExportDisposition("notes", className, info.Semester, "xlsx", s.now(), info.Zone))
 		x, err := xlsx.New(w, L.sheet)
 		if err != nil {
 			return nil // headers are out: nothing else to answer
@@ -220,7 +226,7 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="notes.csv"`)
+	w.Header().Set("Content-Disposition", httpx.ExportDisposition("notes", className, info.Semester, "csv", s.now(), info.Zone))
 	_, _ = w.Write([]byte{0xEF, 0xBB, 0xBF}) // Excel reads UTF-8 with a BOM
 	cw := csv.NewWriter(w)
 	cw.Comma = ';'

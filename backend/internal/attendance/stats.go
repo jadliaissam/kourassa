@@ -162,7 +162,8 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 	}
 	ctx := r.Context()
 	var g builtGrid
-	var tz *time.Location
+	var info classes.ExportInfo
+	var title string
 	err = db.InTx(ctx, s.pool, a.Scope(), func(tx pgx.Tx) error {
 		q := dbq.New(tx)
 		c, err := classes.Owned(ctx, q, a, cid)
@@ -172,12 +173,9 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 		if g, err = buildGrid(ctx, q, c, group, exportSessions); err != nil {
 			return err
 		}
-		org, err := q.GetOrg(ctx, c.OrgID)
-		if err != nil {
+		title = c.Title
+		if info, err = classes.LoadExportInfo(ctx, q, c); err != nil {
 			return err
-		}
-		if tz, err = time.LoadLocation(org.Timezone); err != nil {
-			tz = time.UTC
 		}
 		return audit.Org(ctx, q, a, c.OrgID, "attendance.exported", "class", c.ID,
 			map[string]any{"format": format, "group": group, "students": len(g.rows), "sessions": len(g.cols),
@@ -201,7 +199,7 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 		if name == "" {
 			name = L.whole
 		}
-		header = append(header, text(col.OpenedAt.In(tz).Format("02/01/2006 15:04")+" · "+name))
+		header = append(header, text(col.OpenedAt.In(info.Zone).Format("02/01/2006 15:04")+" · "+name))
 	}
 	header = append(header, L.present, L.late, L.absent, L.excused, L.rate)
 	line := func(row GridRow) []string {
@@ -240,7 +238,7 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(5 * time.Minute))
 	if format == "csv" {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-		w.Header().Set("Content-Disposition", `attachment; filename="presences.csv"`)
+		w.Header().Set("Content-Disposition", httpx.ExportDisposition("presences", title, info.Semester, "csv", s.now(), info.Zone))
 		_, _ = w.Write([]byte{0xEF, 0xBB, 0xBF}) // Excel reads UTF-8 with a BOM
 		cw := csv.NewWriter(w)
 		cw.Comma = ';'
@@ -255,7 +253,7 @@ func (s *Service) export(w http.ResponseWriter, r *http.Request) error {
 		return nil
 	}
 	w.Header().Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
-	w.Header().Set("Content-Disposition", `attachment; filename="presences.xlsx"`)
+	w.Header().Set("Content-Disposition", httpx.ExportDisposition("presences", title, info.Semester, "xlsx", s.now(), info.Zone))
 	x, err := xlsx.New(w, L.sheet)
 	if err != nil {
 		return nil // headers are out: nothing else to answer

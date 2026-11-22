@@ -141,6 +141,29 @@ func (q *Queries) GetAcademicYearForUpdate(ctx context.Context, arg GetAcademicY
 	return i, err
 }
 
+const getAcademicYearInOrg = `-- name: GetAcademicYearInOrg :one
+SELECT id, org_id, label, starts_on, ends_on, created_at FROM academic_years WHERE id = $1 AND org_id = $2
+`
+
+type GetAcademicYearInOrgParams struct {
+	ID    uuid.UUID
+	OrgID uuid.UUID
+}
+
+func (q *Queries) GetAcademicYearInOrg(ctx context.Context, arg GetAcademicYearInOrgParams) (AcademicYear, error) {
+	row := q.db.QueryRow(ctx, getAcademicYearInOrg, arg.ID, arg.OrgID)
+	var i AcademicYear
+	err := row.Scan(
+		&i.ID,
+		&i.OrgID,
+		&i.Label,
+		&i.StartsOn,
+		&i.EndsOn,
+		&i.CreatedAt,
+	)
+	return i, err
+}
+
 const getSemesterForUpdate = `-- name: GetSemesterForUpdate :one
 SELECT id, org_id, year_id, label, starts_on, ends_on, created_at FROM semesters WHERE id = $1 AND org_id = $2 AND year_id = $3 FOR UPDATE
 `

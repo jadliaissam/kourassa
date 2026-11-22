@@ -2,8 +2,10 @@ package attendance_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/csv"
 	"fmt"
+	"mime"
 	"net/http"
 	"strings"
 	"testing"
@@ -80,11 +82,21 @@ func TestStatsAndExport(t *testing.T) {
 	}
 
 	g := decode[gridResp](t, f.do("GET", "/app/classes/"+class.String()+"/attendance/grid", "", w.ProfA))
+	// The file name: class, semester, prefix, the export time in the org's zone.
+	if _, err := f.owner.Exec(context.Background(), `UPDATE orgs SET timezone = 'Asia/Tokyo' WHERE id = $1`, w.A.Org.ID); err != nil {
+		t.Fatal(err)
+	}
+	tokyo, _ := time.LoadLocation("Asia/Tokyo")
 	export := func(format, lang string) []byte {
 		t.Helper()
 		rec := f.do("GET", "/app/classes/"+class.String()+"/attendance/export?format="+format+"&lang="+lang, "", w.ProfA)
-		if rec.Code != http.StatusOK || !strings.Contains(rec.Header().Get("Content-Disposition"), "attachment") {
+		if rec.Code != http.StatusOK {
 			t.Fatalf("export %s: %d %s", format, rec.Code, rec.Body)
+		}
+		name := "L3_S1-2025-2026_presences_" + f.clock.now().In(tokyo).Format("2006-01-02_1504") + "." + format
+		_, p, err := mime.ParseMediaType(rec.Header().Get("Content-Disposition"))
+		if err != nil || p["filename"] != name || !strings.Contains(rec.Header().Get("Content-Disposition"), `filename="`+name+`"; filename*=UTF-8''`+name) {
+			t.Errorf("export %s disposition: %q %v", format, rec.Header().Get("Content-Disposition"), err)
 		}
 		return rec.Body.Bytes()
 	}
