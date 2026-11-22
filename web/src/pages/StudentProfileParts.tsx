@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
-import { useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ConfirmModal } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
@@ -11,6 +11,7 @@ import { useFormat } from '../i18n/time-zone'
 import { Avatar } from '../ui/Avatar'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
+import { ChipRow, FilterChip } from '../ui/FilterChip'
 import { cn } from '../ui/cn'
 import { Icon, type IconName } from '../ui/Icon'
 import { IconButton } from '../ui/IconButton'
@@ -21,6 +22,7 @@ import { useToast } from '../ui/toast-context'
 import { awardPoints, muteStudents, removeStudents } from '../workspace/students-api'
 import { memberDetailsKey, type MemberDetails } from '../workspace/member-details-api'
 import { sendReminder, type ActivityKind, type StudentProfile } from '../workspace/student-profile-api'
+import { sectionId, type ProfileSection } from './profile-sections'
 import { neighbour, positionOf, readStudentsOrder } from '../workspace/students-order'
 import { FlagIcons } from './RiskFlags'
 
@@ -42,7 +44,7 @@ export function StudentNav({ orgId, classId, memberId }: { orgId: string; classI
   const at = positionOf(order, memberId)
   if (!order || !at) return null
   const i = order.ids.indexOf(memberId)
-  const hasPrev = i > 0 || order.page > 1
+  const hasPrev = i > 0 || (order.firstPage ?? order.page) > 1
   const hasNext = i < order.ids.length - 1 || order.next !== ''
   const go = async (dir: -1 | 1) => {
     if (busy) return
@@ -143,10 +145,10 @@ export function ProfileHeader({ d, profile, actions }: { d: MemberDetails; profi
   const matched = profile ? profile.member.matched : m.roster_matched
   const muted = profile ? profile.member.muted : Boolean(m.chat_muted_at)
   return (
-    <section data-testid="student-details-header" aria-label={m.name} className="flex flex-wrap items-center gap-4 rounded-2xl border border-border bg-surface p-5">
+    <section data-testid="student-details-header" aria-label={m.name} className="flex flex-wrap items-center gap-4 rounded-2xl border border-border bg-surface p-5 max-md:flex-col max-md:border-0 max-md:bg-transparent max-md:p-0 max-md:text-center">
       <Avatar testId="student-details-avatar" name={m.name} toneKey={m.member_id} size={72} />
-      <div data-testid="student-details-heading" className="min-w-0 flex-[1_1_20rem]">
-        <div data-testid="student-details-title-row" className="flex flex-wrap items-center gap-2.5">
+      <div data-testid="student-details-heading" className="min-w-0 flex-[1_1_20rem] max-md:flex-none">
+        <div data-testid="student-details-title-row" className="flex flex-wrap items-center gap-2.5 max-md:justify-center">
           <h1 data-testid="student-details-header-title" dir="auto" className="font-display text-title-1 font-semibold">
             {m.name}
           </h1>
@@ -164,7 +166,7 @@ export function ProfileHeader({ d, profile, actions }: { d: MemberDetails; profi
             </Badge>
           )}
         </div>
-        <div data-testid="student-details-meta" className="mt-1.5 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-body-sm text-fg-muted">
+        <div data-testid="student-details-meta" className="mt-1.5 flex flex-wrap items-center gap-x-3.5 gap-y-1.5 text-body-sm text-fg-muted max-md:justify-center">
           <span data-testid="student-details-header-email" dir="ltr">
             {m.email}
           </span>
@@ -185,8 +187,8 @@ export function ProfileHeader({ d, profile, actions }: { d: MemberDetails; profi
           )}
         </div>
       </div>
-      <div data-testid="student-details-actions" className="flex flex-col items-end gap-1.5">
-        <div data-testid="student-details-actions-row" className="flex flex-wrap items-center justify-end gap-2">
+      <div data-testid="student-details-actions" className="flex flex-col items-end gap-1.5 max-md:w-full max-md:items-stretch">
+        <div data-testid="student-details-actions-row" className="flex flex-wrap items-center justify-end gap-2 max-md:justify-center">
           {actions}
         </div>
       </div>
@@ -529,5 +531,55 @@ export function ProfileLoadError({ onRetry }: { onRetry: () => void }) {
         {t('profile.retry')}
       </Button>
     </div>
+  )
+}
+
+/**
+ * The phone profile's anchored section nav (MobileStudentProfile): chips that
+ * scroll to their section and follow the one on screen. It sticks under the
+ * page's top while the sections scroll; from 768 px the page needs none.
+ */
+export function SectionNav({ sections }: { sections: readonly ProfileSection[] }) {
+  const { t } = useI18n()
+  const [active, setActive] = useState<ProfileSection>(sections[0] ?? 'summary')
+  // A chip's own scroll is not followed by the spy (it would flick through the sections on its way).
+  const locked = useRef(false)
+  const unlock = useRef<ReturnType<typeof setTimeout> | null>(null)
+  useEffect(() => () => (unlock.current ? clearTimeout(unlock.current) : undefined), [])
+  const key = sections.join()
+  useEffect(() => {
+    const spy = () => {
+      if (locked.current) return
+      const atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4
+      let current = sections[0]
+      for (const s of sections) {
+        const top = document.getElementById(sectionId(s))?.getBoundingClientRect().top
+        if (top !== undefined && top <= 140) current = s
+      }
+      if (atEnd && window.scrollY > 0) current = sections[sections.length - 1]
+      if (current) setActive(current)
+    }
+    window.addEventListener('scroll', spy, { passive: true })
+    return () => window.removeEventListener('scroll', spy)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key])
+  const go = (s: ProfileSection) => {
+    setActive(s)
+    locked.current = true
+    if (unlock.current) clearTimeout(unlock.current)
+    unlock.current = setTimeout(() => (locked.current = false), 900)
+    const reduce = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    document.getElementById(sectionId(s))?.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' })
+  }
+  return (
+    <nav data-testid="student-details-sections" aria-label={t('profile.sections.label')} className="sticky top-[var(--banner-h,0px)] z-10 -mx-4 mb-1.5 border-b border-divider bg-canvas md:hidden">
+      <ChipRow testId="student-details-sections-chips" label={t('profile.sections.label')}>
+        {sections.map((s) => (
+          <FilterChip key={s} testId={`student-details-sections-${s}`} pressed={active === s} current={active === s} onClick={() => go(s)}>
+            {t(`profile.sections.${s}`)}
+          </FilterChip>
+        ))}
+      </ChipRow>
+    </nav>
   )
 }

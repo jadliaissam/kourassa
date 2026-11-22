@@ -16,7 +16,7 @@ import { useToast } from '../ui/toast-context'
 import { createGroup, deleteGroup, GROUP_KINDS, renameGroup, type ClassGroup, type GroupKind, type Member } from '../workspace/class-members-api'
 import type { MemberRisk } from '../workspace/risk-api'
 
-// The Students tab's pieces shared by the phone list (ClassStudents) and the
+// The Students tab's pieces shared by the phone list (StudentsPhone) and the
 // desktop one (StudentsDesktop): the group editor and a member's risk flags.
 
 const GROUP_ERRORS: Record<string, MessageKey> = {

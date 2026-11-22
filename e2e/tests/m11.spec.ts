@@ -166,8 +166,8 @@ test('M11 journey: points, leaderboard, flags, badge, data rights', async ({ pag
   await expect(prof.getByTestId(`students-risk-${karimId}`)).toHaveCount(0)
   expect(await noOverflow(prof)).toBe(true)
   await prof.getByTestId('students-filter-risk').click()
-  await expect(prof.getByTestId(`students-person-${saraId}`)).toBeVisible()
-  await expect(prof.getByTestId(`students-person-${aminaId}`)).toHaveCount(0)
+  await expect(prof.getByTestId(`students-phone-item-${saraId}`)).toBeVisible()
+  await expect(prof.getByTestId(`students-phone-item-${aminaId}`)).toHaveCount(0)
 
   // Snooze from her page, with a note; she leaves "À suivre"; lifting brings the flag back.
   await prof.goto(`${classUrl}/students/${saraId}`)

@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
-import { useState, type FormEvent } from 'react'
+import { useState, type FormEvent, type ReactNode } from 'react'
 import { BackLink, FormError } from '../admin/period-ui'
 import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
@@ -34,7 +34,8 @@ import { ParticipationModal } from './ParticipationModal'
 import { JustificationsPanel } from './Justifications'
 import { MemberDeleteSection } from './MemberDeleteDialog'
 import { studentProfileQuery, type StudentProfile } from '../workspace/student-profile-api'
-import { ActivityFeed, AlertBanner, AttendanceStrip, CourseProgress, DiscussionStats, ProfileHeader, ProfileKpis, ProfileLoadError, ReminderHint, RemindButton, SensitiveZone, StudentNav } from './StudentProfileParts'
+import { ActivityFeed, AlertBanner, AttendanceStrip, CourseProgress, DiscussionStats, ProfileHeader, ProfileKpis, ProfileLoadError, ReminderHint, RemindButton, SectionNav, SensitiveZone, StudentNav } from './StudentProfileParts'
+import { sectionId, type ProfileSection } from './profile-sections'
 
 // The professor's page for one student of a class (M1-T20): identity and
 // profile, attendance with rates, participation (net, history, +/− without a
@@ -43,6 +44,19 @@ import { ActivityFeed, AlertBanner, AttendanceStrip, CourseProgress, DiscussionS
 // docs/specs/materials.md). Grades and quiz attempts, with the device log
 // (M3-T17). "Écrire" opens the student's DM in a panel here (M8-T02b,
 // docs/specs/chat.md).
+
+const SECTIONS: readonly ProfileSection[] = ['summary', 'attendance', 'grades', 'progress', 'identity', 'note']
+// Tailwind sees whole class names only: the phone order of a section in the single column.
+const PHONE_ORDER = ['', 'max-md:order-1', 'max-md:order-2', 'max-md:order-3', 'max-md:order-4', 'max-md:order-5', 'max-md:order-6', 'max-md:order-7', 'max-md:order-8', 'max-md:order-9', 'max-md:order-10', 'max-md:order-11', 'max-md:order-12', 'max-md:order-13', 'max-md:order-14']
+
+/** A section's place: its phone order, and the anchor the section nav scrolls to. */
+function Slot({ name, order, anchor, children }: { name: string; order: number; anchor?: ProfileSection; children: ReactNode }) {
+  return (
+    <div data-testid={`student-details-slot-${name}`} id={anchor ? sectionId(anchor) : undefined} className={cn('min-w-0 scroll-mt-28 empty:hidden', PHONE_ORDER[order])}>
+      {children}
+    </div>
+  )
+}
 
 const route = getRouteApi('/workspace/$orgId/classes/$classId/students/$memberId')
 
@@ -145,6 +159,8 @@ function Details({
           {t('profile.notActive')}
         </p>
       )}
+      <SectionNav sections={profile ? SECTIONS : SECTIONS.filter((s) => s !== 'progress')} />
+      <div data-testid="student-details-summary" id={sectionId('summary')} className="flex scroll-mt-28 flex-col gap-3 md:gap-4">
       {profileFailed && <ProfileLoadError onRetry={onRetry} />}
       {profile && (
         <AlertBanner
@@ -164,16 +180,35 @@ function Details({
       ) : (
         profilePending && <SkeletonText testId="student-details-profile-loading" lines={3} />
       )}
-      <div data-testid="student-details-grid" className="grid gap-3 md:gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
-        <div data-testid="student-details-main" className="flex min-w-0 flex-col gap-3 md:gap-4">
-          <JustificationsPanel classId={classId} memberId={m.member_id} />
-          <AttendanceSection d={d} profile={profile} />
-          <GradesSection classId={classId} memberId={m.member_id} profile={profile} />
-          <ProgressSection classId={classId} memberId={m.member_id} />
-          {canDelete && <MemberDeleteSection orgId={orgId} classId={classId} memberId={m.member_id} name={m.name} />}
+      </div>
+      {/* On a phone the two columns are one list, in the artboard's order (the wrappers' order classes); from 768 px they are the columns. */}
+      <div data-testid="student-details-grid" className="grid gap-3 max-md:flex max-md:flex-col md:gap-4 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div data-testid="student-details-main" className="flex min-w-0 flex-col gap-3 max-md:contents md:gap-4">
+          <Slot name="justifications" order={1}>
+            <JustificationsPanel classId={classId} memberId={m.member_id} />
+          </Slot>
+          <Slot name="attendance" order={2} anchor="attendance">
+            <AttendanceSection d={d} profile={profile} />
+          </Slot>
+          <Slot name="grades" order={3} anchor="grades">
+            <GradesSection classId={classId} memberId={m.member_id} profile={profile} />
+          </Slot>
+          <Slot name="materials" order={5}>
+            <ProgressSection classId={classId} memberId={m.member_id} />
+          </Slot>
+          {canDelete && (
+            <Slot name="delete" order={14}>
+              <MemberDeleteSection orgId={orgId} classId={classId} memberId={m.member_id} name={m.name} />
+            </Slot>
+          )}
         </div>
-        <div data-testid="student-details-side" className="flex min-w-0 flex-col gap-3 md:gap-4">
-          {profile && <CourseProgress profile={profile} />}
+        <div data-testid="student-details-side" className="flex min-w-0 flex-col gap-3 max-md:contents md:gap-4">
+          {profile && (
+            <Slot name="course" order={4} anchor="progress">
+              <CourseProgress profile={profile} />
+            </Slot>
+          )}
+          <Slot name="identity" order={6} anchor="identity">
           <section data-testid="student-details-identity" aria-labelledby="student-details-identity-title" className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
             <h2 data-testid="student-details-identity-title" id="student-details-identity-title" className="mb-3 text-base font-semibold">
               {t('details.identity')}
@@ -199,7 +234,13 @@ function Details({
               ))}
             </dl>
           </section>
-          {profile && <DiscussionStats profile={profile} />}
+          </Slot>
+          {profile && (
+            <Slot name="discussion" order={7}>
+              <DiscussionStats profile={profile} />
+            </Slot>
+          )}
+          <Slot name="participation" order={8}>
           <section data-testid="student-details-participation" aria-labelledby="student-details-participation-title" className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
             <div data-testid="student-details-participation-head" className="mb-2 flex items-center justify-between gap-2">
               <h2 data-testid="student-details-participation-title" id="student-details-participation-title" className="text-base font-semibold">
@@ -221,12 +262,29 @@ function Details({
             </p>
             <LatestMarks classId={classId} memberId={m.member_id} />
           </section>
-          {active && <PointsSection classId={classId} memberId={m.member_id} />}
-          {active && <RiskSection orgId={orgId} classId={classId} memberId={m.member_id} name={m.name} />}
-          <NoteSection key={d.note?.updated_at ?? 'none'} classId={classId} memberId={m.member_id} note={d.note} />
-          {profile && <ActivityFeed profile={profile} />}
+          </Slot>
+          {active && (
+            <Slot name="points" order={9}>
+              <PointsSection classId={classId} memberId={m.member_id} />
+            </Slot>
+          )}
+          {active && (
+            <Slot name="risk" order={10}>
+              <RiskSection orgId={orgId} classId={classId} memberId={m.member_id} name={m.name} />
+            </Slot>
+          )}
+          <Slot name="note" order={11} anchor="note">
+            <NoteSection key={d.note?.updated_at ?? 'none'} classId={classId} memberId={m.member_id} note={d.note} />
+          </Slot>
+          {profile && (
+            <Slot name="activity" order={12}>
+              <ActivityFeed profile={profile} />
+            </Slot>
+          )}
           {profile && active && (
-            <SensitiveZone orgId={orgId} classId={classId} memberId={m.member_id} name={m.name} muted={profile.member.muted} canMute={canMute} canWrite={writable} />
+            <Slot name="zone" order={13}>
+              <SensitiveZone orgId={orgId} classId={classId} memberId={m.member_id} name={m.name} muted={profile.member.muted} canMute={canMute} canWrite={writable} />
+            </Slot>
           )}
         </div>
       </div>

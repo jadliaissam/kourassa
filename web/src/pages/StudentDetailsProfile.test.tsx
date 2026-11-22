@@ -292,3 +292,29 @@ test('Arabic: the page renders in RTL with the signs kept left to right', async 
   expect(screen.getByTestId('student-details-remind')).toHaveTextContent('إرسال تذكير')
   expect(within(screen.getByTestId('student-details-kpis')).getByTestId('student-details-kpi-attendance')).toBeInTheDocument()
 })
+
+test('the phone section nav: a chip per section, each scrolls to its anchor and takes the current state', async () => {
+  setup(P)
+  renderApp('/workspace/org-a/classes/k/students/m1')
+  const nav = await screen.findByTestId('student-details-sections')
+  const scroll = vi.fn()
+  const original = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = scroll
+  onTestFinished(() => {
+    Element.prototype.scrollIntoView = original
+  })
+  for (const s of ['summary', 'attendance', 'grades', 'progress', 'identity', 'note']) {
+    expect(within(nav).getByTestId(`student-details-sections-${s}`)).toBeInTheDocument()
+    expect(document.getElementById(`student-details-sec-${s}`)).not.toBeNull()
+  }
+  expect(screen.getByTestId('student-details-sections-summary')).toHaveAttribute('aria-current', 'location')
+  fireEvent.click(screen.getByTestId('student-details-sections-grades'))
+  expect(scroll).toHaveBeenCalledTimes(1)
+  expect(scroll.mock.instances[0]).toBe(document.getElementById('student-details-sec-grades'))
+  expect(screen.getByTestId('student-details-sections-grades')).toHaveAttribute('aria-current', 'location')
+  expect(screen.getByTestId('student-details-sections-summary')).not.toHaveAttribute('aria-current')
+  expect(screen.getByTestId('student-details-sections-grades')).not.toHaveAttribute('aria-pressed')
+  // Each section stays on the page in the artboard's phone order (the order classes), whatever the column it sits in.
+  expect(screen.getByTestId('student-details-slot-attendance')).toHaveClass('max-md:order-2')
+  expect(screen.getByTestId('student-details-slot-note')).toHaveClass('max-md:order-11')
+})

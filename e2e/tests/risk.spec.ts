@@ -76,8 +76,8 @@ test('risk: two unexcused absences are flagged with their dates; a snooze remove
 
   // "À suivre" lists her alone.
   await prof.getByTestId('students-filter-risk').click()
-  await expect(prof.getByTestId(`students-person-${aminaId}`)).toBeVisible()
-  await expect(prof.getByTestId(`students-person-${karimId}`)).toHaveCount(0)
+  await expect(prof.getByTestId(`students-phone-item-${aminaId}`)).toBeVisible()
+  await expect(prof.getByTestId(`students-phone-item-${karimId}`)).toHaveCount(0)
 
   // The student's page: snooze with a note; she leaves "À suivre" and the snooze shows with its note.
   await prof.goto(`/workspace/${orgId}/classes/${cls.id}/students/${aminaId}`)

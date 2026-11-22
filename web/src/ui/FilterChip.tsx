@@ -16,6 +16,8 @@ interface FilterChipProps extends Omit<ComponentProps<'button'>, 'data-testid' |
    * instead of the ink fill. The class goes on the key (`bg-category-tp`).
    */
   swatch?: string
+  /** For a chip that moves along a page (a section nav): the one in view carries aria-current instead of aria-pressed. */
+  current?: boolean
 }
 
 /**
@@ -25,13 +27,14 @@ interface FilterChipProps extends Omit<ComponentProps<'button'>, 'data-testid' |
  * A toggle button (aria-pressed); a single-choice group of chips is still
  * drawn and announced as toggles, so the group needs a name (ChipRow label).
  */
-export function FilterChip({ testId, pressed, count, swatch, type = 'button', className, children, ...rest }: FilterChipProps) {
+export function FilterChip({ testId, pressed, count, swatch, current, type = 'button', className, children, ...rest }: FilterChipProps) {
   return (
     <button
       {...rest}
       data-testid={testId}
       type={type}
-      aria-pressed={pressed}
+      aria-pressed={current === undefined ? pressed : undefined}
+      aria-current={current ? 'location' : undefined}
       className={cn(
         'inline-flex min-h-8.5 shrink-0 select-none items-center gap-1 rounded-pill border px-3 text-body-sm font-medium whitespace-nowrap',
         TOUCH_TARGET,

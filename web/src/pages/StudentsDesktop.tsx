@@ -1,15 +1,11 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { getRouteApi, Link, useNavigate } from '@tanstack/react-router'
 import { useEffect, useRef, useState, type DragEvent } from 'react'
-import { ConfirmModal, FormError } from '../admin/period-ui'
-import { classChatQuery } from '../app/chat-api'
-import { isApiError } from '../api/client'
+import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
-import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { formatNumber, formatPercent, gradeParts, PLACEHOLDER } from '../i18n/format'
 import { useFormat } from '../i18n/time-zone'
-import type { MessageKey } from '../i18n/messages'
 import type { TranslateFn } from '../i18n/translate'
 import { cn } from '../ui/cn'
 import { Avatar } from '../ui/Avatar'
@@ -19,28 +15,22 @@ import { EmptyState } from '../ui/EmptyState'
 import { FilterChip } from '../ui/FilterChip'
 import { MenuItem, MenuSeparator } from '../ui/Menu'
 import { Pagination } from '../ui/Pagination'
-import { ProgressBar, type ProgressTone } from '../ui/ProgressBar'
+import { ProgressBar } from '../ui/ProgressBar'
 import { SearchField } from '../ui/SearchField'
 import { SegmentedControl } from '../ui/SegmentedControl'
 import { Select } from '../ui/Select'
 import { SelectionBar } from '../ui/SelectionBar'
 import { SkeletonText } from '../ui/Skeleton'
 import { Table, type TableColumn } from '../ui/Table'
-import { useToast } from '../ui/toast-context'
-import { groupsQuery, pendingQuery, type BulkMessageResult, type ClassGroup, type GroupKind } from '../workspace/class-members-api'
+import { groupsQuery, pendingQuery, type ClassGroup, type GroupKind } from '../workspace/class-members-api'
 import { classPointsQuery, engagementQuery } from '../workspace/engagement-api'
 import { riskQuery, type RiskRule } from '../workspace/risk-api'
 import { matchesQuery, reviewsQuery } from '../workspace/roster-api'
 import {
-  awardPoints,
   BULK_MAX,
   BULK_MESSAGE_MAX,
   DRAG_TYPE,
-  messageStudents,
-  moveStudents,
-  muteStudents,
   NO_FILTERS,
-  removeStudents,
   STUDENTS_PAGE_SIZE,
   useStudentsList,
   type StudentRow,
@@ -52,92 +42,46 @@ import { JoinQueue } from './JoinQueue'
 import { RosterImportModal, RosterList } from './RosterImport'
 import { RosterMatches } from './RosterMatches'
 import { SnoozeDialog } from './RiskFlags'
-import { useLiftSnooze, useRiskWritable } from './risk-hooks'
+import { useLiftSnooze } from './risk-hooks'
 import { GroupModal, RiskCell, StatusIcon } from './StudentsShared'
-import { MessageDialog, MoveDialog, PointsDialog, StudentsSidebar } from './StudentsParts'
+import { StudentsSidebar } from './StudentsParts'
+import { StudentDialogs } from './StudentDialogs'
+import { ATTENDANCE_LOW, attendanceTone, openDialog, readAverage, useStudentActions, writeAverage } from './students-actions'
 
 // The class's Students tab from 768 px (UX4-T02; artboard Students): the
 // groups sidebar, the four views (Inscrits, Demandes, Liste officielle,
 // Correspondances), the search and filter chips, the table with its
 // selection bar, row menu and pagination. The data comes from
-// workspace/students-api.ts. The phone keeps the earlier list (UX4-T07).
+// workspace/students-api.ts. The phone list is StudentsPhone (UX4-T07); both
+// share the actions of students-actions.
 
 const classRoute = getRouteApi('/workspace/$orgId/classes/$classId')
 
 type View = 'members' | 'requests' | 'roster' | 'matches'
-/** An open dialog; `key` is the idempotency key of its action, made once when it opens (a retry or a double click reuses it). */
-type Dialog = { kind: 'move' | 'points' | 'message' | 'remove' | 'mute'; ids: string[]; key: string; fromBar: boolean } | null
-const openDialog = (kind: NonNullable<Dialog>['kind'], ids: string[], fromBar = false): Dialog => ({ kind, ids, key: crypto.randomUUID(), fromBar })
-
-/** The refusals of the bulk requests, in words of this screen. */
-const BULK_ERRORS: Partial<Record<string, MessageKey>> = {
-  invalid_members: 'students.error.invalidMembers',
-  no_recipients: 'students.error.noRecipients',
-  class_read_only: 'students.error.readOnly',
-  invalid_group: 'students.error.invalidGroup',
-  chat_disabled: 'students.error.dmDisabled',
-  invalid_note: 'students.error.note',
-  invalid_tag: 'students.error.points',
-  invalid_value: 'students.error.points',
-}
-
-function bulkErrorText(t: TranslateFn, err: unknown): string {
-  if (isApiError(err) && err.code === 'rate_limited') return t('chat.error.rateLimited', { seconds: err.retryAfter ?? 10 })
-  return t(errorMessageKey(err, BULK_ERRORS))
-}
-
-const AVERAGE_KEY = 'kourassa.students.average'
-
-/** Whether the list shows its average column: a per-browser choice, off until turned on (storage may be blocked). */
-function readAverage(): boolean {
-  try {
-    return localStorage.getItem(AVERAGE_KEY) === '1'
-  } catch {
-    return false
-  }
-}
-
 const KIND_TONE: Record<GroupKind, BadgeTone> = { cours: 'accent', td: 'success', tp: 'todo' }
-
-const ATTENDANCE_LOW = 70
-const attendanceTone = (pct: number): ProgressTone => (pct < ATTENDANCE_LOW ? 'danger' : pct < 80 ? 'warning' : 'success')
 
 export function StudentsDesktop({ classId }: { classId: string }) {
   const { orgId } = classRoute.useParams()
   const { t } = useI18n()
   const fmt = useFormat()
   const navigate = useNavigate()
-  const queryClient = useQueryClient()
-  const toast = useToast()
   const [view, setView] = useState<View>('members')
   const [filters, setFilters] = useState<StudentsFilters>(NO_FILTERS)
   const [search, setSearch] = useState('')
   const [sort, setSort] = useState<StudentsSort>({ key: 'name', direction: 'asc' })
   const [showAverage, setShowAverage] = useState(readAverage)
   const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [dialog, setDialog] = useState<Dialog>(null)
   // The row menu's "Mettre en pause" opens the snooze dialog for one flag; "Réactiver" lifts a live snooze.
   const [snoozeFor, setSnoozeFor] = useState<{ id: string; rule: RiskRule } | null>(null)
   const lift = useLiftSnooze(classId)
   const [importing, setImporting] = useState(false)
   const [editing, setEditing] = useState<ClassGroup | 'new' | null>(null)
-  const [live, setLive] = useState('')
   const listRef = useRef<HTMLElement>(null)
-  // Every student name seen so far, by id: the selection may hold students that are not on the page, and a result names them.
-  const seen = useRef(new Map<string, string>())
-
   // The search applies a moment after typing (the server read of UX4-T01s is per request).
   useEffect(() => {
     const id = setTimeout(() => setFilters((f) => (f.q === search ? f : { ...f, q: search })), 200)
     return () => clearTimeout(id)
   }, [search])
-
-  // Writes are off on an archived class and under impersonation; the mute also needs the class channel writable.
-  const writable = useRiskWritable(classId)
-  const chat = useQuery(classChatQuery(classId))
-  const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
-  const canMute = writable && chat.data?.read_only === ''
-  const canWrite = writable
 
   const groups = useQuery(groupsQuery(classId))
   const engagement = useQuery(engagementQuery(classId))
@@ -156,19 +100,15 @@ export function StudentsDesktop({ classId }: { classId: string }) {
   const requests = counts?.pending ?? pending.data?.members.length ?? 0
   const riskOn = list.riskEnabled
   const groupList = groups.data ?? []
-  const [messageResult, setMessageResult] = useState<(BulkMessageResult & { names: Map<string, string> }) | null>(null)
-  useEffect(() => {
-    for (const r of list.rows) seen.current.set(r.id, r.display_name)
-  }, [list.rows])
+  // A removed row had the focus: it goes to the list.
+  const a = useStudentActions(classId, list.rows, setSelected, () => setTimeout(() => listRef.current?.focus(), 0))
+  const { setDialog, live, writable, canMute, move, muteOne } = a
+  const canWrite = writable
 
   const toggleAverage = () => {
     const next = !showAverage
     setShowAverage(next)
-    try {
-      localStorage.setItem(AVERAGE_KEY, next ? '1' : '0')
-    } catch {
-      // storage blocked: the choice lasts for this visit
-    }
+    writeAverage(next)
     // The column is gone, so it cannot stay the sort.
     if (!next && sort.key === 'average') setSort({ key: 'name', direction: 'asc' })
   }
@@ -185,78 +125,6 @@ export function StudentsDesktop({ classId }: { classId: string }) {
   const tooMany = picked.length > BULK_MAX
   const tooManyForMessage = picked.length > BULK_MESSAGE_MAX
 
-  const announce = (kind: 'success' | 'error', message: string) => {
-    toast.push({ kind, message })
-    setLive(message)
-  }
-  /** The students an action reached leave the selection: the whole selection after a bar action, only the row's own id after a removal. */
-  const settle = (ids: string[]) =>
-    setSelected((cur) => {
-      const next = new Set(cur)
-      for (const id of ids) next.delete(id)
-      return next
-    })
-  /**
-   * Runs one bulk action and settles on the bulk response (the lists read again in the background). A refusal says why
-   * and leaves the dialog open (its key is kept: a resend is the same action).
-   */
-  const run = useMutation({
-    mutationFn: ({ job }: { job: () => Promise<unknown>; ok: (r: never) => string }) => job(),
-    onError: (err) => announce('error', bulkErrorText(t, err)),
-  })
-  const exec = <R,>(job: () => Promise<R>, ok: (r: R) => string, scope: { ids: string[]; clear: boolean; removal?: boolean }) =>
-    run.mutate(
-      { job, ok: ok as (r: never) => string },
-      {
-        onSuccess: (r) => {
-          announce('success', ok(r as R))
-          if (scope.clear) settle(scope.ids)
-          setDialog(null)
-          // A removed row had the focus: it goes to the list.
-          if (scope.removal) setTimeout(() => listRef.current?.focus(), 0)
-        },
-      },
-    )
-  const inDialog = (d: NonNullable<Dialog>) => ({ ids: d.ids, clear: d.fromBar || d.kind === 'remove', removal: d.kind === 'remove' })
-
-  const move = (ids: string[], to: { group: ClassGroup } | { leave: GroupKind }, scope: { ids: string[]; clear: boolean }) =>
-    exec(
-      () => moveStudents(queryClient, classId, ids, to),
-      (n) => t('students.moved', { count: n }),
-      scope,
-    )
-  const muteOne = useMutation({
-    mutationFn: ({ row, muted }: { row: StudentRow; muted: boolean }) => muteStudents(queryClient, classId, [row.id], muted),
-    onSuccess: (_n, { row, muted }) => announce('success', t(muted ? 'chat.mute.done' : 'chat.mute.undone', { name: row.display_name })),
-    onError: (err) => announce('error', bulkErrorText(t, err)),
-  })
-  const send = useMutation({
-    mutationFn: ({ ids, body, key }: { ids: string[]; body: string; key: string }) => messageStudents(queryClient, classId, ids, body, key),
-    onSuccess: (r, { ids }) => {
-      if (dialog?.fromBar) settle(ids)
-      if (r.skipped.length === 0) {
-        announce('success', t('students.bulk.messaged', { count: r.sent + r.already }))
-        setDialog(null)
-      } else {
-        setMessageResult({ ...r, names: new Map(seen.current) })
-        setLive(t('students.bulk.messageResult', { sent: t('students.bulk.sent', { count: r.sent + r.already }), skipped: t('students.bulk.skipped', { count: r.skipped.length }) }))
-      }
-    },
-    onError: (err) => announce('error', bulkErrorText(t, err)),
-  })
-
-  const dmOff = chat.data
-    ? !chat.data.dm_enabled
-      ? t('chat.dm.offNotice')
-      : chat.data.read_only === 'class_archived'
-        ? t('chat.readOnly.archived')
-        : chat.data.read_only !== ''
-          ? t('chat.readOnly.class')
-          : impersonating
-            ? t('chat.readOnly.impersonation')
-            : null
-    : null
-
   const onDragStart = (e: DragEvent, id: string) => {
     const ids = selected.has(id) ? [...selected] : [id]
     e.dataTransfer.setData(DRAG_TYPE, JSON.stringify(ids))
@@ -264,7 +132,6 @@ export function StudentsDesktop({ classId }: { classId: string }) {
   }
 
   const columns = tableColumns({ showAverage, t, fmt, orgId, classId, pointsOn, totals, writable: canWrite, riskById, onDragStart, groups: groupList })
-  const dialogIds = dialog?.ids ?? []
   const summary = [
     t('students.summary.enrolled', { count: counts?.all ?? 0 }),
     requests > 0 ? t('students.summary.pending', { count: requests }) : null,
@@ -545,70 +412,7 @@ export function StudentsDesktop({ classId }: { classId: string }) {
         </section>
       </div>
 
-      {dialog?.kind === 'move' && (
-        <MoveDialog open count={dialogIds.length} groups={groupList} pending={run.isPending} onClose={() => setDialog(null)} onApply={(to) => move(dialogIds, to, inDialog(dialog))} />
-      )}
-      {dialog?.kind === 'points' && (
-        <PointsDialog
-          open
-          count={dialogIds.length}
-          pending={run.isPending}
-          onClose={() => setDialog(null)}
-          onApply={(value, note) =>
-            exec(
-              () => awardPoints(queryClient, classId, dialogIds, value, note, dialog.key),
-              (n) => t('students.bulk.pointsDone', { count: n }),
-              inDialog(dialog),
-            )
-          }
-        />
-      )}
-      {dialog?.kind === 'message' && (
-        <MessageDialog
-          open
-          count={dialogIds.length}
-          pending={send.isPending}
-          offReason={dmOff}
-          result={messageResult}
-          onClose={() => {
-            setDialog(null)
-            setMessageResult(null)
-          }}
-          onSend={(body) => send.mutate({ ids: dialogIds, body, key: dialog.key })}
-        />
-      )}
-      <ConfirmModal
-        testId="students-remove-confirm"
-        open={dialog?.kind === 'remove'}
-        title={t('students.confirm.removeTitle', { count: dialogIds.length })}
-        body={t('students.removeBody')}
-        confirmLabel={t('students.remove')}
-        pending={run.isPending}
-        onConfirm={() =>
-          exec(
-            () => removeStudents(queryClient, classId, dialogIds),
-            (n) => t('students.bulk.removed', { count: n }),
-            dialog ? inDialog(dialog) : { ids: [], clear: false },
-          )
-        }
-        onClose={() => setDialog(null)}
-      />
-      <ConfirmModal
-        testId="students-mute-confirm"
-        open={dialog?.kind === 'mute'}
-        title={t('students.confirm.muteTitle', { count: dialogIds.length })}
-        body={t('students.confirm.muteBody', { count: dialogIds.length })}
-        confirmLabel={t('students.mute')}
-        pending={run.isPending}
-        onConfirm={() =>
-          exec(
-            () => muteStudents(queryClient, classId, dialogIds, true),
-            (n) => t('students.bulk.muted', { count: n }),
-            dialog ? inDialog(dialog) : { ids: [], clear: false },
-          )
-        }
-        onClose={() => setDialog(null)}
-      />
+      <StudentDialogs classId={classId} groups={groupList} a={a} />
     </div>
   )
 }
