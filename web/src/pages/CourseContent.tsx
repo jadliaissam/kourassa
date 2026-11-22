@@ -1,10 +1,14 @@
 // The course's content tab (UX6-T03, CourseContent): the outline on one side,
 // the editor of the selected section or chapter on the other. The selection
 // is local (the first one with content, until one is picked); a deleted
-// selection falls back to that one.
+// selection falls back to that one. On a phone (UX6-T04, MCourseContent) the
+// outline is a bottom sheet opened from a bar naming the current chapter.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { ConfirmModal } from '../admin/period-ui'
+import { BottomSheet } from '../ui/BottomSheet'
+import { Icon } from '../ui/Icon'
+import { useIsPhone } from '../ui/useIsPhone'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
 import { EmptyState } from '../ui/EmptyState'
@@ -23,6 +27,8 @@ export function CourseContent({ courseId }: { courseId: string }) {
   const outline = useQuery(sectionsQuery(courseId))
   const nodes = flattenOutline(outline.data ?? [])
   const [picked, setPicked] = useState<string | null>(null)
+  const phone = useIsPhone()
+  const [sheet, setSheet] = useState(false)
   const [deleting, setDeleting] = useState<Section | null>(null)
   const index = nodes.findIndex((n) => n.section.id === picked)
   const at = index >= 0 ? index : Math.max(0, nodes.findIndex((n) => n.section.items > 0))
@@ -43,7 +49,42 @@ export function CourseContent({ courseId }: { courseId: string }) {
   const releasedIn = releasing.length > 0 ? ' ' + t('outline.deleteReleased', { classes: releasing.map((c) => `${c.title} (${c.org_name})`).join(', ') }) : ''
   return (
     <div data-testid="course-content" className="grid items-start gap-4 lg:grid-cols-[19rem_minmax(0,1fr)]">
-      <CourseOutline courseId={courseId} selectedId={node?.section.id ?? null} onSelect={setPicked} />
+      {phone ? (
+        <>
+          <button
+            type="button"
+            data-testid="course-outline-open"
+            aria-label={t('courseContent.openOutline')}
+            onClick={() => setSheet(true)}
+            className="flex min-h-14 w-full items-center gap-3 rounded-2xl border border-border bg-surface px-4 py-2 text-start focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <Icon testId="course-outline-open-icon" name="list" size={18} className="shrink-0 text-fg-muted" />
+            <span data-testid="course-outline-open-text" className="flex min-w-0 flex-1 flex-col">
+              <span data-testid="course-outline-open-label" className="text-micro text-fg-muted">
+                {t('courseContent.outline')}
+                {nodes.length > 0 && ` · ${at + 1}/${nodes.length}`}
+              </span>
+              <span data-testid="course-outline-open-current" dir="auto" className="truncate text-body-sm font-semibold">
+                {node?.section.title ?? t('courseContent.emptyTitle')}
+              </span>
+            </span>
+            <Icon testId="course-outline-open-chevron" name="chevronDown" size={18} className="shrink-0 text-fg-muted" />
+          </button>
+          <BottomSheet testId="course-outline-sheet" open={sheet} onClose={() => setSheet(false)} title={t('courseContent.outline')} closeLabel={t('common.close')}>
+            <CourseOutline
+              bare
+              courseId={courseId}
+              selectedId={node?.section.id ?? null}
+              onSelect={(id) => {
+                setPicked(id)
+                setSheet(false)
+              }}
+            />
+          </BottomSheet>
+        </>
+      ) : (
+        <CourseOutline courseId={courseId} selectedId={node?.section.id ?? null} onSelect={setPicked} />
+      )}
       {node ? (
         <CourseChapter
           key={node.section.id}

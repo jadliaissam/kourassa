@@ -21,6 +21,7 @@ import { Tabs } from '../ui/Tabs'
 import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
 import { ProfessorShell } from '../workspace/ProfessorShell'
+import { CourseClasses } from './CourseClasses'
 import { CourseContent } from './CourseContent'
 import { QuestionBank } from './QuestionBank'
 import { ShareCourseDialog } from './ShareCourseDialog'
@@ -365,7 +366,7 @@ function CourseDetail({ course }: { course: Course }) {
             onNavigate={() => void navigate({ to: '/workspace/$orgId/courses', params: { orgId } })}
           />
         }
-        description={[course.description.trim().split('\n')[0], language].filter(Boolean).join(' · ')}
+        description={[course.description.trim().split('\n')[0], language, owner && course.class_count ? t('course.usedBy', { count: course.class_count }) : ''].filter(Boolean).join(' · ')}
         actions={
           <>
             <Button testId="course-info-open" variant="secondary" onClick={() => setInfo(true)}>
@@ -438,12 +439,27 @@ function CourseDetail({ course }: { course: Course }) {
         label={t('course.tabs')}
         value={search.tab ?? 'content'}
         onChange={(id) =>
-          void navigate({ to: '/workspace/$orgId/courses/$courseId', params: { orgId, courseId: course.id }, search: { tab: id === 'questions' ? 'questions' : undefined }, replace: true })
+          void navigate({ to: '/workspace/$orgId/courses/$courseId', params: { orgId, courseId: course.id }, search: { tab: id === 'questions' || id === 'classes' ? id : undefined }, replace: true })
         }
         tabs={[
           // Kept mounted: the course's and the syllabus' unsaved text survives a look at the bank.
           { id: 'content', label: t('course.tab.content'), content, keepMounted: true },
-          { id: 'questions', label: t('course.tab.questions'), content: <QuestionBank orgId={orgId} courseId={course.id} courseLanguage={course.language} filter={{ tag: search.tag, kind: search.kind, retired: search.retired }} /> },
+          {
+            id: 'questions',
+            label: t('course.tab.questions'),
+            badge: course.question_count === undefined ? undefined : { text: String(course.question_count), label: t('course.tab.count', { count: course.question_count }), tone: 'muted' },
+            content: <QuestionBank orgId={orgId} courseId={course.id} courseLanguage={course.language} filter={{ tag: search.tag, kind: search.kind, retired: search.retired }} />,
+          },
+          ...(owner
+            ? [
+                {
+                  id: 'classes',
+                  label: t('course.tab.classes'),
+                  badge: course.class_count === undefined ? undefined : { text: String(course.class_count), label: t('course.tab.count', { count: course.class_count }), tone: 'muted' as const },
+                  content: <CourseClasses courseId={course.id} />,
+                },
+              ]
+            : []),
         ]}
       />
     </>

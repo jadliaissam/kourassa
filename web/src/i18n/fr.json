@@ -975,6 +975,22 @@
   "course.tab.content": "Contenu",
   "course.tab.questions": "Banque de questions",
   "course.tabs": "Parties du cours",
+  "course.tab.classes": "Classes liées",
+  "course.tab.count": {
+    "one": "{count}",
+    "other": "{count}"
+  },
+  "course.usedBy": {
+    "one": "utilisé par {count} classe",
+    "other": "utilisé par {count} classes"
+  },
+  "courseClasses.emptyTitle": "Aucune classe n’utilise ce cours",
+  "courseClasses.emptyHint": "Rattachez ce cours à une classe depuis ses réglages : ses supports lui seront alors proposés.",
+  "courseClasses.archived": "Archivée",
+  "courseClasses.students": {
+    "one": "{count} étudiant",
+    "other": "{count} étudiants"
+  },
   "course.access.owner": "Propriétaire",
   "course.access.read": "Lecture",
   "course.access.copy": "Copie",
@@ -4197,6 +4213,10 @@
   "courseContent.addChapter": "Chapitre",
   "courseContent.newChapterIn": "Nouveau chapitre dans « {title} »",
   "courseContent.grip": "Déplacer « {title} » (glisser, ou flèches haut et bas)",
+  "courseContent.moveUp": "Monter « {title} »",
+  "courseContent.moveDown": "Descendre « {title} »",
+  "courseContent.openOutline": "Ouvrir le plan du cours",
+  "courseContent.current": "Dans le plan",
   "courseContent.where": "Section {n} · {title}",
   "courseContent.whereSection": "Section {n}",
   "courseContent.chapterTitle": "Titre du chapitre",

@@ -19,6 +19,7 @@ import (
 	"github.com/jadliaissam/kourassa/backend/internal/authz/authztest"
 	"github.com/jadliaissam/kourassa/backend/internal/config"
 	"github.com/jadliaissam/kourassa/backend/internal/courses"
+	"github.com/jadliaissam/kourassa/backend/internal/db/dbq"
 	"github.com/jadliaissam/kourassa/backend/internal/testdb"
 )
 
@@ -891,5 +892,53 @@ func TestManualQuestionKinds(t *testing.T) {
 	// Another professor reads nothing of it.
 	if rec := f.do("GET", base+"/"+essay.ID.String(), "", w.ProfB); rec.Code != http.StatusNotFound {
 		t.Errorf("another professor: %d", rec.Code)
+	}
+}
+
+// TestLinkedClasses (UX6-T04): the owner's classes that use the course, with
+// their students, and the tabs' counters on the course; nobody else reads them.
+func TestLinkedClasses(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	c := decode[one](t, f.do("POST", "/app/courses", `{"title":"Algo","language":"fr"}`, w.ProfA)).Course
+	path := "/app/courses/" + c.ID.String()
+	if got := decode[one](t, f.do("GET", path, "", w.ProfA)).Course; got.ClassCount == nil || *got.ClassCount != 0 || got.QuestionCount == nil || *got.QuestionCount != 0 {
+		t.Errorf("empty counters: %+v", got)
+	}
+	class := seedClass(t, f.owner, w.A.Org.ID, w.A.Professor.ID, c.ID)
+	if _, err := dbq.New(f.owner).CreateClassMember(context.Background(), dbq.CreateClassMemberParams{ID: db.NewID(), OrgID: w.A.Org.ID, ClassID: class, AccountID: w.StudentA.ID, Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	type resp struct {
+		Classes []courses.LinkedClass `json:"classes"`
+	}
+	rec := f.do("GET", path+"/classes", "", w.ProfA)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("classes: %d %s", rec.Code, rec.Body)
+	}
+	got := decode[resp](t, rec).Classes
+	if len(got) != 1 || got[0].ID != class || got[0].OrgID != w.A.Org.ID || got[0].Students != 1 || got[0].SemesterLabel != "S1" || got[0].Archived {
+		t.Errorf("classes: %+v", got)
+	}
+	if v := decode[one](t, f.do("GET", path, "", w.ProfA)).Course; v.ClassCount == nil || *v.ClassCount != 1 {
+		t.Errorf("class_count: %+v", v.ClassCount)
+	}
+	// Another professor's course, a student, an admin: nothing.
+	if rec := f.do("GET", path+"/classes", "", w.ProfB); rec.Code != http.StatusNotFound {
+		t.Errorf("other professor: %d", rec.Code)
+	}
+	for name, ck := range map[string]*http.Cookie{"admin": w.AdminC, "student": w.StudentAC} {
+		if rec := f.do("GET", path+"/classes", "", ck); rec.Code != http.StatusForbidden {
+			t.Errorf("%s: %d", name, rec.Code)
+		}
+	}
+	// B's own course lists none of A's classes.
+	cb := decode[one](t, f.do("POST", "/app/courses", `{"title":"B","language":"fr"}`, w.ProfB)).Course
+	if got := decode[resp](t, f.do("GET", "/app/courses/"+cb.ID.String()+"/classes", "", w.ProfB)).Classes; len(got) != 0 {
+		t.Errorf("B's course: %+v", got)
+	}
+	w.EnsureImpersonation(t)
+	if rec := f.do("GET", path+"/classes", "", w.ImpersonatingA); rec.Code != http.StatusOK {
+		t.Errorf("impersonation: %d", rec.Code)
 	}
 }

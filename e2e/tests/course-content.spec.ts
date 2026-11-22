@@ -32,10 +32,18 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['pho
     const tris = await section('Tris')
     const fusion = await section('Tri fusion', tris)
 
+    // On a phone the outline is a sheet opened from the bar of the current chapter (UX6-T04).
+    const phone = viewport.width < 768
+    const pick = async (id: string) => {
+      if (phone) await prof.getByTestId('course-outline-open').click()
+      await prof.getByTestId(`outline-item-${id}-select`).click()
+    }
     await prof.goto(`/workspace/${orgId}/courses/${course}`)
+    if (phone) await prof.getByTestId('course-outline-open').click()
     await expect(prof.getByTestId('outline-counts')).toContainText('2 sections · 1 chapitre')
+    if (phone) await prof.getByTestId('course-outline-sheet-close').click()
     // Select the chapter and add a page: its editor opens in the card.
-    await prof.getByTestId(`outline-item-${fusion}-select`).click()
+    await pick(fusion)
     await expect(prof.getByTestId('chapter-where')).toHaveText('Section 2 · Tris')
     await expect(prof.getByTestId('chapter-title')).toHaveValue('Tri fusion')
     await prof.getByTestId(`items-${fusion}-add-page`).click()
@@ -52,7 +60,7 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['pho
     await expect(status).toHaveAttribute('data-status', 'saved', { timeout: 10_000 })
     await expect(status).toContainText('Enregistré automatiquement')
     await prof.reload()
-    await prof.getByTestId(`outline-item-${fusion}-select`).click()
+    await pick(fusion)
     await expect(prof.locator('textarea[data-testid$="-body"]')).toHaveValue(/diviser pour régner/)
 
     // A link added from its tile.
@@ -66,8 +74,13 @@ for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['pho
 
     // Reordered with the keyboard on the grip: the link goes first, and it stays.
     const itemIds = async () => ((await (await api.get(`/app/courses/${course}/sections/${fusion}/items`)).json()) as { items: (Id & { kind: string })[] }).items.map((i) => i.kind)
-    await cards.nth(1).locator('[data-testid$="-grip"]').focus()
-    await prof.keyboard.press('ArrowUp')
+    if (phone) {
+      // No dragging on a phone: the up button of the row.
+      await cards.nth(1).locator('[data-testid$="-grip-up"]').click()
+    } else {
+      await cards.nth(1).locator('[data-testid$="-grip"]').focus()
+      await prof.keyboard.press('ArrowUp')
+    }
     await expect(cards.nth(0)).toHaveAttribute('data-kind', 'link')
     await expect.poll(itemIds).toEqual(['link', 'page'])
 

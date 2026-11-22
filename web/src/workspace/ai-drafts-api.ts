@@ -8,7 +8,7 @@ import { queryOptions, type QueryClient } from '@tanstack/react-query'
 import { api } from '../api/client'
 import type { Provider, AiRequestStatus } from '../app/ai-api'
 import type { MessageKey } from '../i18n/messages'
-import { bankKey, QUESTION_ERRORS, type Question, type QuestionChoice, type QuestionInput } from './questions-api'
+import { invalidateBank, QUESTION_ERRORS, type Question, type QuestionChoice, type QuestionInput } from './questions-api'
 
 /** The kinds a generation can ask for (word bags, essays and code are not generated). */
 export const GEN_KINDS = ['single', 'multiple', 'true_false', 'numeric', 'short_text'] as const
@@ -102,7 +102,7 @@ export async function acceptDraft(qc: QueryClient, courseId: string, draftId: st
   const path = `${course(courseId)}/drafts/${encodeURIComponent(draftId)}/accept`
   const { question } = await api.post<{ question: Question }>(path, edited)
   qc.setQueryData<AiDraft[]>(draftsKey(courseId), (old) => old?.filter((d) => d.id !== draftId))
-  await Promise.all([qc.invalidateQueries({ queryKey: draftsKey(courseId) }), qc.invalidateQueries({ queryKey: bankKey(courseId) })])
+  await Promise.all([qc.invalidateQueries({ queryKey: draftsKey(courseId) }), invalidateBank(qc, courseId)])
   return question
 }
 
