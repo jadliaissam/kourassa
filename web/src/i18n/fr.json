@@ -1,4 +1,6 @@
 {
+  "app.logoLetter": "K",
+  "app.name": "Kourassa",
   "account.devices.confirmBody": {
     "one": "{count} autre appareil sera déconnecté.",
     "other": "{count} autres appareils seront déconnectés."

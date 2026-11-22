@@ -44,7 +44,8 @@ export function SignedInShell({ testId, nav, activeId, headerStart, search, acti
   return (
     <AppShell
       testId={testId}
-      brand="Kourassa"
+      brand={t('app.name')}
+      brandMark={t('app.logoLetter')}
       nav={nav}
       activeId={activeId}
       onNavigate={(item) => void navigate({ to: item.href })}
