@@ -1,26 +1,29 @@
-// The class's weekly timetable (M7-T06b), a section of the Présence tab: the
-// slots by weekday and start, in the org's zone (named), and their add, edit
-// and delete. Each save generates the planned sessions of the next 14 days
-// (the server's), so the sessions list is read again and the counts shown.
+// The class's weekly timetable (M7-T06b, UX5-T02), a card of the Présence
+// tab: the slots as a week grid (Monday to Saturday, 8h to 20h, the org's
+// zone named), the selected slot's details, and slot add, edit and delete.
+// Each save generates the planned sessions of the next 14 days (the
+// server's), so the sessions list is read again and the counts shown.
 // Read-only on an archived class and under impersonation (the server refuses
 // both). Spec: docs/specs/attendance.md ("Timetable (M7-T06)", Web).
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useState, type FormEvent } from 'react'
+import { useMemo, useState, type FormEvent } from 'react'
 import { ConfirmModal, FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
-import { meQuery } from '../auth/session'
+import { useAttendanceReadOnly } from '../attendance/useReadOnly'
 import { useI18n } from '../i18n/i18n-context'
 import { INTL_EXTENSION, INTL_TAG, type Locale } from '../i18n/messages'
 import { useFormat } from '../i18n/time-zone'
 import { Button } from '../ui/Button'
+import { Card, CardHeader } from '../ui/Card'
+import { cn } from '../ui/cn'
 import { EmptyState } from '../ui/EmptyState'
-import { Icon } from '../ui/Icon'
+import { IconButton } from '../ui/IconButton'
 import { Input } from '../ui/Input'
 import { Modal } from '../ui/Modal'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
-import { wallClock } from '../workspace/attendance-api'
+import { currentSessionsQuery, wallClock } from '../workspace/attendance-api'
 import { groupsQuery, type ClassGroup } from '../workspace/class-members-api'
 import type { SchoolClass } from '../workspace/classes-api'
 import {
@@ -38,10 +41,32 @@ import {
 } from '../workspace/timetable-api'
 
 const WEEKDAYS = [1, 2, 3, 4, 5, 6, 7] as const
+/** The grid's default hours; a slot outside them widens it. */
+const FIRST_HOUR = 8
+const LAST_HOUR = 20
+/** Drawn height of an hour, in rem (a two-hour row is 2.5rem: the mockup's 34px rows, a little taller for three lines). */
+const HOUR_REM = 1.25
 
 /** An ISO weekday's name (1 Monday): 2024-01-01 was a Monday. */
-function weekdayName(locale: Locale, weekday: number): string {
-  return new Intl.DateTimeFormat(INTL_TAG[locale] + INTL_EXTENSION, { weekday: 'long', timeZone: 'UTC' }).format(Date.UTC(2024, 0, weekday))
+function weekdayName(locale: Locale, weekday: number, style: 'long' | 'short' = 'long'): string {
+  return new Intl.DateTimeFormat(INTL_TAG[locale] + INTL_EXTENSION, { weekday: style, timeZone: 'UTC' }).format(Date.UTC(2024, 0, weekday))
+}
+
+const minutesOf = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5))
+
+/** Side-by-side lanes for the slots of one day that overlap (a group's TD beside the whole class's lecture). */
+function lanesOf(daySlots: TimetableSlot[]): Map<string, { lane: number; lanes: number }> {
+  const sorted = [...daySlots].sort((a, b) => minutesOf(a.starts_local) - minutesOf(b.starts_local))
+  const laneEnds: number[] = []
+  const lane = new Map<string, number>()
+  for (const s of sorted) {
+    const start = minutesOf(s.starts_local)
+    let l = laneEnds.findIndex((end) => end <= start)
+    if (l < 0) l = laneEnds.length
+    laneEnds[l] = start + s.minutes
+    lane.set(s.id, l)
+  }
+  return new Map(sorted.map((s) => [s.id, { lane: lane.get(s.id)!, lanes: laneEnds.length }]))
 }
 
 export function TimetableSection({ cls }: { cls: SchoolClass }) {
@@ -49,12 +74,13 @@ export function TimetableSection({ cls }: { cls: SchoolClass }) {
   const fmt = useFormat()
   const toast = useToast()
   const queryClient = useQueryClient()
-  const impersonating = Boolean(useQuery({ ...meQuery, enabled: false }).data?.impersonator_id)
-  const readOnly = impersonating || cls.archived_at !== null
+  const readOnly = useAttendanceReadOnly(cls)
   const timetable = useQuery(timetableQuery(cls.id))
   const groups = useQuery(groupsQuery(cls.id)).data ?? []
+  const current = useQuery(currentSessionsQuery(cls.id)).data
   const [editing, setEditing] = useState<TimetableSlot | 'new' | null>(null)
   const [deleting, setDeleting] = useState<TimetableSlot | null>(null)
+  const [pick, setPick] = useState<string | null>(null)
   const remove = useMutation({
     mutationFn: (slot: TimetableSlot) => deleteSlot(queryClient, cls.id, slot.id),
     onSuccess: () => {
@@ -67,37 +93,44 @@ export function TimetableSection({ cls }: { cls: SchoolClass }) {
     },
   })
 
-  const slots = [...(timetable.data?.slots ?? [])].sort((a, b) => a.weekday - b.weekday || a.starts_local.localeCompare(b.starts_local))
+  const slots = useMemo(() => [...(timetable.data?.slots ?? [])].sort((a, b) => a.weekday - b.weekday || a.starts_local.localeCompare(b.starts_local)), [timetable.data])
   const full = slots.length >= MAX_SLOTS
   const groupName = (id: string | null) => {
     if (!id) return t('attendance.wholeClass')
     const g = groups.find((x) => x.id === id)
     return g ? `${t(`students.kind.${g.kind}`)} ${g.name}` : '…'
   }
-  const days = WEEKDAYS.filter((d) => slots.some((s) => s.weekday === d))
+  const days = WEEKDAYS.filter((d) => d <= 6 || slots.some((s) => s.weekday === d))
+  const first = Math.min(FIRST_HOUR, ...slots.map((s) => Math.floor(minutesOf(s.starts_local) / 60)))
+  const last = Math.min(24, Math.max(LAST_HOUR, ...slots.map((s) => Math.ceil((minutesOf(s.starts_local) + s.minutes) / 60))))
+  const hours = Array.from({ length: Math.ceil((last - first) / 2) }, (_, i) => first + i * 2)
+  const height = (last - first) * HOUR_REM
+  const selected = slots.find((s) => s.id === pick) ?? slots[0]
+  const generated = current && selected ? current.filter((x) => x.status === 'planned' && x.slot_id === selected.id).length : null
+  const columns = `2.5rem repeat(${days.length}, minmax(0, 1fr))`
 
   return (
-    <section data-testid="timetable" aria-labelledby="timetable-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm">
-      <div data-testid="timetable-head" className="flex flex-wrap items-start justify-between gap-2">
-        <div data-testid="timetable-head-text" className="flex min-w-0 flex-col gap-1">
-          <h2 id="timetable-title" data-testid="timetable-title" className="text-base font-semibold">
-            {t('timetable.title')}
-          </h2>
-          {timetable.data && (
-            <p data-testid="timetable-zone" className="text-sm text-fg-muted">
-              {t('timetable.zone', { zone: timetable.data.timezone })}
-            </p>
-          )}
-        </div>
-        {!readOnly && (
-          <Button testId="timetable-add" variant="secondary" size="sm" disabled={!timetable.data || full} aria-describedby={full ? 'timetable-full' : undefined} onClick={() => setEditing('new')}>
-            <Icon testId="timetable-add-icon" name="plus" className="size-4" />
-            {t('timetable.add')}
-          </Button>
-        )}
-      </div>
+    <Card testId="timetable" as="section" variant="panel" aria-labelledby="timetable-title" className="flex flex-col gap-3">
+      <CardHeader
+        testId="timetable-head"
+        titleId="timetable-title"
+        size="lg"
+        title={t('timetable.title')}
+        action={
+          !readOnly && (
+            <Button testId="timetable-add" variant="secondary" size="sm" icon="plus" disabled={!timetable.data || full} aria-describedby={full ? 'timetable-full' : undefined} onClick={() => setEditing('new')}>
+              {t('timetable.add')}
+            </Button>
+          )
+        }
+      />
+      {timetable.data && (
+        <p data-testid="timetable-zone" className="-mt-2 text-caption text-fg-muted">
+          {t('timetable.zone', { zone: timetable.data.timezone })}
+        </p>
+      )}
       {!readOnly && full && (
-        <p id="timetable-full" data-testid="timetable-full" className="text-sm text-fg-muted">
+        <p id="timetable-full" data-testid="timetable-full" className="text-body-sm text-fg-muted">
           {t('timetable.full', { max: fmt.number(MAX_SLOTS) })}
         </p>
       )}
@@ -108,51 +141,107 @@ export function TimetableSection({ cls }: { cls: SchoolClass }) {
       ) : slots.length === 0 ? (
         <EmptyState testId="timetable-empty" icon="calendar" title={t('timetable.none')} description={t(readOnly ? 'timetable.noneReadOnly' : 'timetable.noneHint')} />
       ) : (
-        <div data-testid="timetable-days" className="flex flex-col gap-3">
-          {days.map((d) => (
-            <div key={d} data-testid={`timetable-day-${d}`} className="flex flex-col gap-1">
-              <h3 data-testid={`timetable-day-${d}-name`} className="text-sm font-semibold capitalize">
-                {weekdayName(locale, d)}
-              </h3>
-              <ul data-testid={`timetable-day-${d}-list`} className="flex flex-col divide-y divide-border">
-                {slots
-                  .filter((s) => s.weekday === d)
-                  .map((s) => (
-                    <li key={s.id} data-testid={`timetable-slot-${s.id}`} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-                      <div data-testid={`timetable-slot-${s.id}-text`} className="flex min-w-0 flex-col gap-0.5">
-                        <p data-testid={`timetable-slot-${s.id}-when`} className="font-medium">
-                          {t('timetable.when', { start: s.starts_local, end: slotEnd(s), minutes: fmt.number(s.minutes) })}
-                          {' · '}
-                          <span data-testid={`timetable-slot-${s.id}-group`}>{groupName(s.group_id)}</span>
-                          {s.room && (
-                            <>
-                              {' · '}
-                              <span data-testid={`timetable-slot-${s.id}-room`}>{t('timetable.room', { room: s.room })}</span>
-                            </>
-                          )}
-                        </p>
-                        <p data-testid={`timetable-slot-${s.id}-dates`} className="text-sm text-fg-muted">
-                          {s.active_to
-                            ? t('timetable.activeBetween', { from: fmt.date(s.active_from), to: fmt.date(s.active_to) })
-                            : t('timetable.activeFrom', { from: fmt.date(s.active_from) })}
-                        </p>
-                      </div>
-                      {!readOnly && (
-                        <div data-testid={`timetable-slot-${s.id}-actions`} className="flex flex-wrap gap-2">
-                          <Button testId={`timetable-slot-${s.id}-edit`} variant="secondary" size="sm" onClick={() => setEditing(s)}>
-                            {t('common.edit')}
-                          </Button>
-                          <Button testId={`timetable-slot-${s.id}-delete`} variant="ghost" size="sm" onClick={() => setDeleting(s)}>
-                            {t('common.delete')}
-                          </Button>
-                        </div>
-                      )}
-                    </li>
+        <>
+          <div data-testid="timetable-scroll" className="overflow-x-auto">
+            <div data-testid="timetable-week" role="group" aria-label={t('timetable.weekLabel')} className="min-w-[22rem] text-caption text-fg-muted">
+              <div data-testid="timetable-week-head" className="grid" style={{ gridTemplateColumns: columns }}>
+                <span data-testid="timetable-week-corner" />
+                {days.map((d) => (
+                  <span key={d} data-testid={`timetable-day-${d}-name`} className="pb-1.5 text-center font-semibold capitalize">
+                    {weekdayName(locale, d, 'short')}
+                  </span>
+                ))}
+              </div>
+              <div data-testid="timetable-week-body" className="grid border-t border-divider" style={{ gridTemplateColumns: columns }}>
+                <div data-testid="timetable-hours" aria-hidden="true" className="relative" style={{ blockSize: `${height}rem` }}>
+                  {hours.map((h) => (
+                    <span key={h} data-testid={`timetable-hour-${h}`} className="absolute pt-0.5 text-micro tabular-nums" style={{ insetBlockStart: `${(h - first) * HOUR_REM}rem` }}>
+                      {String(h).padStart(2, '0')}:00
+                    </span>
                   ))}
-              </ul>
+                </div>
+                {days.map((d) => {
+                  const daySlots = slots.filter((s) => s.weekday === d)
+                  const lanes = lanesOf(daySlots)
+                  return (
+                    <ul key={d} data-testid={`timetable-day-${d}-list`} aria-label={weekdayName(locale, d)} className="relative border-s border-divider" style={{ blockSize: `${height}rem` }}>
+                      {hours.map((h) => (
+                        <li key={h} data-testid={`timetable-day-${d}-line-${h}`} aria-hidden="true" className="pointer-events-none absolute inset-x-0 border-b border-divider" style={{ insetBlockStart: `${(h - first) * HOUR_REM}rem`, blockSize: `${2 * HOUR_REM}rem` }} />
+                      ))}
+                      {daySlots.map((s) => {
+                        const { lane, lanes: n } = lanes.get(s.id)!
+                        const top = ((minutesOf(s.starts_local) - first * 60) / 60) * HOUR_REM
+                        const on = s.id === selected?.id
+                        return (
+                          <li
+                            key={s.id}
+                            data-testid={`timetable-slot-${s.id}`}
+                            className="absolute p-0.5"
+                            style={{ insetBlockStart: `${top}rem`, blockSize: `${Math.max((s.minutes / 60) * HOUR_REM, 1.25)}rem`, insetInlineStart: `${(lane / n) * 100}%`, inlineSize: `${100 / n}%` }}
+                          >
+                            <button
+                              type="button"
+                              data-testid={`timetable-slot-${s.id}-select`}
+                              aria-pressed={on}
+                              aria-label={t('timetable.slotLabel', { day: weekdayName(locale, d), start: s.starts_local, end: slotEnd(s), group: groupName(s.group_id) })}
+                              onClick={() => setPick(s.id)}
+                              className={cn(
+                                'block size-full overflow-hidden rounded-tile-sm border-s-3 border-accent px-1 py-0.5 text-start text-[0.625rem] leading-tight focus-visible:shadow-glow focus-visible:outline-hidden',
+                                on ? 'bg-accent text-brand-fg' : 'bg-accent-subtle text-accent-fg-strong hover:bg-accent-soft-strong',
+                              )}
+                            >
+                              <strong data-testid={`timetable-slot-${s.id}-time`} className="block tabular-nums">
+                                {s.starts_local}–{slotEnd(s)}
+                              </strong>
+                              <span data-testid={`timetable-slot-${s.id}-label`} className="block truncate">{groupName(s.group_id)}</span>
+                              {s.room && <span data-testid={`timetable-slot-${s.id}-room-label`} className="block truncate">{s.room}</span>}
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )
+                })}
+              </div>
             </div>
-          ))}
-        </div>
+          </div>
+          {selected && (
+            <div data-testid="timetable-selected" className="flex items-center gap-3 rounded-lg bg-surface-subtle p-3">
+              <span data-testid="timetable-selected-bar" aria-hidden="true" className="w-1 self-stretch rounded-4xs bg-accent" />
+              <div data-testid={`timetable-slot-${selected.id}-text`} className="flex min-w-0 flex-1 flex-col gap-0.5">
+                <p data-testid={`timetable-slot-${selected.id}-when`} className="text-body font-semibold">
+                  <span data-testid={`timetable-slot-${selected.id}-day`} className="capitalize">{weekdayName(locale, selected.weekday)}</span> · {t('timetable.when', { start: selected.starts_local, end: slotEnd(selected), minutes: fmt.number(selected.minutes) })}
+                </p>
+                <p data-testid={`timetable-slot-${selected.id}-meta`} className="text-caption text-fg-muted">
+                  <span data-testid={`timetable-slot-${selected.id}-group`}>{groupName(selected.group_id)}</span>
+                  {selected.room && (
+                    <>
+                      {' · '}
+                      <span data-testid={`timetable-slot-${selected.id}-room`}>{t('timetable.room', { room: selected.room })}</span>
+                    </>
+                  )}
+                  {generated !== null && generated < CAP && (
+                    <>
+                      {' · '}
+                      <span data-testid={`timetable-slot-${selected.id}-generated`}>{t('timetable.generated', { count: generated })}</span>
+                    </>
+                  )}
+                </p>
+                <p data-testid={`timetable-slot-${selected.id}-dates`} className="text-caption text-fg-muted">
+                  {selected.active_to
+                    ? t('timetable.activeBetween', { from: fmt.date(selected.active_from), to: fmt.date(selected.active_to) })
+                    : t('timetable.activeFrom', { from: fmt.date(selected.active_from) })}
+                </p>
+              </div>
+              {!readOnly && (
+                <div data-testid={`timetable-slot-${selected.id}-actions`} className="flex items-center gap-1.5">
+                  <IconButton testId={`timetable-slot-${selected.id}-edit`} label={t('timetable.editSlot')} icon="pencil" variant="secondary" size="sm" onClick={() => setEditing(selected)} />
+                  <IconButton testId={`timetable-slot-${selected.id}-delete`} label={t('timetable.deleteSlot')} icon="trash" variant="secondary" size="sm" tone="danger" onClick={() => setDeleting(selected)} />
+                </div>
+              )}
+            </div>
+          )}
+        </>
       )}
       <ConfirmModal
         testId="timetable-delete"
@@ -173,9 +262,12 @@ export function TimetableSection({ cls }: { cls: SchoolClass }) {
           onClose={() => setEditing(null)}
         />
       )}
-    </section>
+    </Card>
   )
 }
+
+/** The sessions list holds this many at most: a count at the cap would be a lower bound. */
+const CAP = 100
 
 interface Draft {
   weekday: string

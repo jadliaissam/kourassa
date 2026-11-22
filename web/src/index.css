@@ -576,6 +576,10 @@
   --success-fg: var(--color-green-800);
   --success-subtle: var(--color-green-50);
   --success-soft: var(--color-green-100);
+  --live: var(--color-green-950); /* the open-session banner: dark in both themes */
+  --live-fg: var(--color-green-300);
+  --live-bar: var(--color-green-400);
+  --live-dot: var(--color-green-600);
   --warning: var(--color-amber-600);
   --warning-bright: var(--color-amber-500);
   --warning-fg: var(--color-amber-800);
@@ -708,6 +712,10 @@
   --success-fg: var(--color-green-300);
   --success-subtle: var(--color-green-950);
   --success-soft: var(--color-green-900);
+  --live: var(--color-green-950);
+  --live-fg: var(--color-green-300);
+  --live-bar: var(--color-green-400);
+  --live-dot: var(--color-green-600);
   --warning: var(--color-amber-500);
   --warning-bright: var(--color-amber-300);
   --warning-fg: var(--color-amber-300);
@@ -813,6 +821,10 @@
   --color-success-fg: var(--success-fg);
   --color-success-subtle: var(--success-subtle);
   --color-success-soft: var(--success-soft);
+  --color-live: var(--live);
+  --color-live-fg: var(--live-fg);
+  --color-live-bar: var(--live-bar);
+  --color-live-dot: var(--live-dot);
   --color-warning: var(--warning);
   --color-warning-bright: var(--warning-bright);
   --color-warning-fg: var(--warning-fg);

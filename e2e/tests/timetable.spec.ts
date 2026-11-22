@@ -74,7 +74,8 @@ test('two slots plan two weeks of sessions; a deleted generated session stays de
   // Delete the first generated session (the 08:30 slot's, tomorrow's).
   const first = prof.locator('li[data-testid^="attendance-session-"]').first()
   await expect(first.locator('[data-testid$="-room"]')).toHaveText('Salle B12')
-  await first.locator('[data-testid$="-delete"]').click()
+  await first.locator('[data-testid$="-menu"]').click()
+  await prof.locator('[data-testid^="attendance-session-"][data-testid$="-delete"]').click()
   await expect(prof.locator('[data-testid$="-confirm-message"]')).toContainText('ne sera pas recréée')
   await prof.locator('[data-testid^="attendance-session-"][data-testid$="-confirm-submit"]').click()
   await expect(generated).toHaveCount(3)
@@ -83,7 +84,8 @@ test('two slots plan two weeks of sessions; a deleted generated session stays de
 
   // A room change touches no session; the room shows on the slot's sessions.
   const morning = slots.filter({ hasText: '08:30' })
-  await morning.locator('[data-testid$="-edit"]').click()
+  await morning.locator('[data-testid$="-select"]').click()
+  await prof.locator('[data-testid^="timetable-slot-"][data-testid$="-edit"]').click()
   await prof.getByTestId('timetable-room').fill('Amphi A')
   await prof.getByTestId('timetable-modal-submit').click()
   await expect(prof.getByText('Créneau enregistré. Séances planifiées créées : 0.')).toBeVisible()
@@ -91,7 +93,8 @@ test('two slots plan two weeks of sessions; a deleted generated session stays de
   await expect(generated).toHaveCount(3)
 
   // Moving the slot's time recreates its untouched session, not the deleted one.
-  await morning.locator('[data-testid$="-edit"]').click()
+  await morning.locator('[data-testid$="-select"]').click()
+  await prof.locator('[data-testid^="timetable-slot-"][data-testid$="-edit"]').click()
   await prof.getByTestId('timetable-start').fill('09:00')
   await prof.getByTestId('timetable-modal-submit').click()
   await expect(prof.getByText('Créneau enregistré. Séances planifiées créées : 1, retirées : 1.')).toBeVisible()

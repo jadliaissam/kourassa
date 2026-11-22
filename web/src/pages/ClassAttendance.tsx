@@ -1,26 +1,24 @@
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { getRouteApi, Link } from '@tanstack/react-router'
-import { useState, type FormEvent } from 'react'
-import { ConfirmModal, FormError } from '../admin/period-ui'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { getRouteApi } from '@tanstack/react-router'
+import { lazy, Suspense, useState, type FormEvent } from 'react'
+import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
+import { AutoOpenCard } from '../attendance/AutoOpenCard'
+import { LiveBanner } from '../attendance/LiveBanner'
+import { PastSessions } from '../attendance/PastSessions'
+import { UpcomingSessions } from '../attendance/UpcomingSessions'
+import { useAttendanceReadOnly } from '../attendance/useReadOnly'
 import { useI18n } from '../i18n/i18n-context'
-import { useFormat } from '../i18n/time-zone'
 import { WithTimeZone } from '../i18n/WithTimeZone'
-import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
-import { buttonClasses } from '../ui/button-styles'
-import { EmptyState } from '../ui/EmptyState'
-import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { Modal } from '../ui/Modal'
+import { SegmentedControl } from '../ui/SegmentedControl'
 import { Select } from '../ui/Select'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
 import {
-  closeSession,
   currentSessionsQuery,
-  deleteSession,
-  openSession,
   sessionError,
   sessionMinutes,
   startSession,
@@ -29,15 +27,12 @@ import {
   type AttendanceSession,
   type SessionField,
   type SessionInput,
-  fetchPast,
-  pastKey,
 } from '../workspace/attendance-api'
-import { AttendanceGrid } from './AttendanceGrid'
 import { JustificationsPanel } from './Justifications'
-import { AttendanceStats } from './AttendanceStats'
 import { TimetableSection } from './ClassTimetable'
 import { groupsQuery } from '../workspace/class-members-api'
 import type { SchoolClass } from '../workspace/classes-api'
+import { overviewQuery } from '../workspace/overview-api'
 
 // Attendance sessions (M1-T10): the class header's "Start a session" and the
 // Attendance tab's open and planned sessions, with "Projeter" for an open
@@ -58,263 +53,121 @@ export function StartSessionButton({ cls, onStarted, readOnly = false, className
   )
 }
 
+/** The views of the Presence tab, as the segmented control lists them. */
+const VIEWS = ['sessions', 'grid', 'stats'] as const
+type View = (typeof VIEWS)[number]
+
+// The grid and the statistics are only drawn on their own view: their code is
+// a chunk of its own, not part of the class page's.
+const AttendanceGrid = lazy(() => import('./AttendanceGrid').then((m) => ({ default: m.AttendanceGrid })))
+const AttendanceStats = lazy(() => import('./AttendanceStats').then((m) => ({ default: m.AttendanceStats })))
+
 /**
- * The Attendance tab: a group filter and two views (M1-T18). "Séances": the
- * open sessions, then the planned ones (editable), then the past ones with
- * their counts, a page at a time. "Grille": the students × sessions grid.
+ * The Presence tab (M1-T18, redesigned in UX5-T02): the view switch (Séances,
+ * Grille, Statistiques) and the group selector. "Séances": the banner of each
+ * open session, then the planned sessions (editable), the past ones with
+ * their counts, a page at a time, the timetable as a week grid and the
+ * class's auto-open switch. "Grille": the students × sessions grid.
  */
 export function AttendanceTab({ cls }: { cls: SchoolClass }) {
   const { t } = useI18n()
-  const [view, setView] = useState<'sessions' | 'grid' | 'stats'>('sessions')
+  const { orgId } = classRoute.useParams()
+  const [view, setView] = useState<View>('sessions')
   const [groupId, setGroupId] = useState('')
   const groups = useQuery(groupsQuery(cls.id)).data ?? []
+  const readOnly = useAttendanceReadOnly(cls)
   return (
     <div data-testid="attendance-tab" className="flex flex-col gap-4">
-      <div data-testid="attendance-toolbar" className="flex flex-wrap items-end justify-between gap-3">
-        <div data-testid="attendance-views" role="group" aria-label={t('attendance.view')} className="inline-flex rounded-xl border border-border bg-surface p-0.5 shadow-xs">
-          {(['sessions', 'grid', 'stats'] as const).map((v) => (
-            <Button key={v} testId={`attendance-view-${v}`} size="sm" variant={view === v ? 'secondary' : 'ghost'} aria-pressed={view === v} onClick={() => setView(v)}>
-              {t(`attendance.view.${v}`)}
-            </Button>
-          ))}
-        </div>
-        <div data-testid="attendance-group-filter" className="w-56">
-          <Select
-            testId="attendance-group"
-            label={t('attendance.group')}
-            options={[{ value: '', label: t('attendance.wholeClass') }, ...groups.map((g) => ({ value: g.id, label: `${t(`students.kind.${g.kind}`)} ${g.name}` }))]}
-            value={groupId}
-            onChange={(e) => setGroupId(e.target.value)}
-          />
-        </div>
+      <div data-testid="attendance-toolbar" className="flex flex-wrap items-center gap-2">
+        <SegmentedControl
+          testId="attendance-view"
+          label={t('attendance.view')}
+          semantics="tabs"
+          controls={(v) => `attendance-panel-${v}`}
+          options={VIEWS.map((v) => ({ value: v, label: t(`attendance.view.${v}`) }))}
+          value={view}
+          onChange={(v) => setView(v as View)}
+        />
+        <Select
+          testId="attendance-group"
+          variant="chip"
+          label={t('attendance.group')}
+          options={[{ value: '', label: t('attendance.wholeClass') }, ...groups.map((g) => ({ value: g.id, label: `${t(`students.kind.${g.kind}`)} ${g.name}` }))]}
+          value={groupId}
+          onChange={(e) => setGroupId(e.target.value)}
+        />
       </div>
-      {view === 'stats' ? (
-        <section data-testid="attendance-stats-section" aria-label={t('attendance.view.stats')} className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
-          <AttendanceStats classId={cls.id} groupId={groupId} />
-        </section>
-      ) : view === 'grid' ? (
-        <section data-testid="attendance-grid-section" aria-label={t('attendance.view.grid')} className="rounded-2xl border border-border bg-surface p-5 shadow-sm">
-          <AttendanceGrid classId={cls.id} groupId={groupId} readOnly={cls.archived_at !== null} />
-        </section>
-      ) : (
-        <>
-          <JustificationsPanel classId={cls.id} readOnly={cls.archived_at !== null} />
-          <CurrentSessions cls={cls} />
-          <TimetableSection cls={cls} />
-          <PastSessions cls={cls} groupId={groupId} />
-        </>
-      )}
+      <div id={`attendance-panel-${view}`} role="tabpanel" data-testid={`attendance-panel-${view}`}>
+        {view === 'stats' ? (
+          <section data-testid="attendance-stats-section" aria-label={t('attendance.view.stats')} className="rounded-2xl border border-border bg-surface p-5">
+            <Suspense fallback={<SkeletonText testId="attendance-stats-loading" lines={4} />}>
+              <AttendanceStats classId={cls.id} groupId={groupId} />
+            </Suspense>
+          </section>
+        ) : view === 'grid' ? (
+          <section data-testid="attendance-grid-section" aria-label={t('attendance.view.grid')} className="rounded-2xl border border-border bg-surface p-5">
+            <Suspense fallback={<SkeletonText testId="attendance-grid-loading" lines={6} />}>
+              <AttendanceGrid classId={cls.id} groupId={groupId} readOnly={cls.archived_at !== null} />
+            </Suspense>
+          </section>
+        ) : (
+          <SessionsView cls={cls} groupId={groupId} orgId={orgId} readOnly={readOnly} />
+        )}
+      </div>
     </div>
-  )
-}
-
-/** The open sessions, then the planned ones (M1-T10). */
-function CurrentSessions({ cls }: { cls: SchoolClass }) {
-  const { t } = useI18n()
-  const sessions = useQuery(currentSessionsQuery(cls.id))
-  const [starting, setStarting] = useState(false)
-  return (
-    <section data-testid="attendance" aria-labelledby="attendance-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm">
-      <div data-testid="attendance-head" className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="attendance-title" data-testid="attendance-title" className="text-base font-semibold">
-          {t('attendance.current')}
-        </h2>
-        <Button testId="attendance-plan" variant="secondary" size="sm" disabled={cls.archived_at !== null} onClick={() => setStarting(true)}>
-          {t('attendance.startOrPlan')}
-        </Button>
-      </div>
-      {sessions.isPending ? (
-        <SkeletonText testId="attendance-loading" lines={3} />
-      ) : sessions.isError ? (
-        <FormError testId="attendance-error" message={t(errorMessageKey(sessions.error))} />
-      ) : sessions.data.length === 0 ? (
-        <EmptyState testId="attendance-empty" icon="calendar" title={t('attendance.none')} description={t('attendance.noneHint')} />
-      ) : (
-        <ul data-testid="attendance-list" className="flex flex-col divide-y divide-border">
-          {sessions.data.map((s) => (
-            <SessionRow key={s.id} cls={cls} session={s} />
-          ))}
-        </ul>
-      )}
-      {/* The server lists 100 at most (the timetable alone may fill it, M7-T06). */}
-      {sessions.data && sessions.data.length >= CURRENT_CAP && (
-        <p data-testid="attendance-capped" className="text-sm text-fg-muted">
-          {t('attendance.capped', { max: CURRENT_CAP })}
-        </p>
-      )}
-      {starting && <SessionModal cls={cls} onClose={() => setStarting(false)} onSaved={() => undefined} />}
-    </section>
   )
 }
 
 /** The server's bound on the open and planned sessions it lists. */
 const CURRENT_CAP = 100
 
-/** The closed sessions, newest first, with their counts; each opens its roster (to correct). */
-function PastSessions({ cls, groupId }: { cls: SchoolClass; groupId: string }) {
+/** The "Séances" view: open sessions across the top, then two columns (the lists; the timetable and the switch). */
+function SessionsView({ cls, groupId, orgId, readOnly }: { cls: SchoolClass; groupId: string; orgId: string; readOnly: boolean }) {
   const { t } = useI18n()
-  const fmt = useFormat()
-  const { orgId } = classRoute.useParams()
-  const past = useInfiniteQuery({
-    queryKey: pastKey(cls.id, groupId),
-    queryFn: ({ pageParam, signal }) => fetchPast(cls.id, groupId, pageParam, signal),
-    initialPageParam: '',
-    getNextPageParam: (last) => last.next || undefined,
-  })
-  const rows = past.data?.pages.flatMap((p) => p.sessions) ?? []
+  const sessions = useQuery(currentSessionsQuery(cls.id))
+  const groups = useQuery(groupsQuery(cls.id)).data ?? []
+  const students = useQuery(overviewQuery(cls.id)).data?.counts.students
+  const [editing, setEditing] = useState<AttendanceSession | 'new' | null>(null)
+  // A group filter keeps that group's sessions and the whole class's (which concern it too).
+  const shown = (sessions.data ?? []).filter((s) => !groupId || s.group_id === null || s.group_id === groupId)
+  const open = shown.filter((s) => s.status === 'open')
+  const planned = shown.filter((s) => s.status === 'planned')
+  const totalOf = (s: AttendanceSession) => (s.group_id ? (groups.find((g) => g.id === s.group_id)?.members ?? null) : (students ?? null))
   return (
-    <section data-testid="attendance-past" aria-labelledby="attendance-past-title" className="flex flex-col gap-3 rounded-2xl border border-border bg-surface p-5 shadow-sm">
-      <h2 id="attendance-past-title" data-testid="attendance-past-title" className="text-base font-semibold">
-        {t('attendance.past')}
-      </h2>
-      {past.isPending ? (
-        <SkeletonText testId="attendance-past-loading" lines={3} />
-      ) : past.isError ? (
-        <FormError testId="attendance-past-error" message={t(errorMessageKey(past.error))} />
-      ) : rows.length === 0 ? (
-        <p data-testid="attendance-past-empty" className="text-sm text-fg-muted">
-          {t('attendance.pastNone')}
-        </p>
-      ) : (
-        <ul data-testid="attendance-past-list" className="flex flex-col divide-y divide-border">
-          {rows.map((s) => (
-            <li key={s.id} data-testid={`attendance-past-${s.id}`} className="flex flex-wrap items-center justify-between gap-2 py-2.5">
-              <div data-testid={`attendance-past-${s.id}-text`} className="min-w-0">
-                <p data-testid={`attendance-past-${s.id}-when`} className="font-medium">
-                  {fmt.dateTime(s.opened_at!)} · {s.group_name || t('attendance.wholeClass')}
-                </p>
-                <p data-testid={`attendance-past-${s.id}-counts`} className="text-sm text-fg-muted">
-                  {t('attendance.pastCounts', { present: fmt.number(s.present), late: fmt.number(s.late), absent: fmt.number(s.absent), excused: fmt.number(s.excused) })}
-                </p>
-              </div>
-              <Link
-                data-testid={`attendance-past-${s.id}-open`}
-                to="/workspace/$orgId/classes/$classId/sessions/$sessionId/live"
-                params={{ orgId, classId: cls.id, sessionId: s.id }}
-                className={buttonClasses('ghost', 'sm')}
-              >
-                {t('attendance.pastOpen')}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-      {past.hasNextPage && (
-        <Button testId="attendance-past-more" variant="secondary" size="sm" loading={past.isFetchingNextPage} onClick={() => void past.fetchNextPage()}>
-          {t('attendance.pastMore')}
-        </Button>
-      )}
-    </section>
+    <div data-testid="attendance-sessions" className="flex flex-col gap-4">
+      {open.map((s) => (
+        <LiveBanner key={s.id} cls={cls} session={s} total={totalOf(s)} orgId={orgId} readOnly={readOnly} />
+      ))}
+      <div data-testid="attendance-columns" className="flex flex-wrap items-start gap-4">
+        <div data-testid="attendance-main" className="flex min-w-0 flex-[999_1_37.5rem] flex-col gap-4">
+          <JustificationsPanel classId={cls.id} readOnly={cls.archived_at !== null} />
+          {sessions.isPending ? (
+            <SkeletonText testId="attendance-loading" lines={3} />
+          ) : sessions.isError ? (
+            <FormError testId="attendance-error" message={t(errorMessageKey(sessions.error))} />
+          ) : (
+            <UpcomingSessions
+              cls={cls}
+              sessions={planned}
+              capped={sessions.data.length >= CURRENT_CAP ? CURRENT_CAP : null}
+              readOnly={readOnly}
+              onPlan={() => setEditing('new')}
+              onEdit={setEditing}
+            />
+          )}
+          <PastSessions cls={cls} groupId={groupId} orgId={orgId} readOnly={readOnly} />
+        </div>
+        <div data-testid="attendance-aside" className="flex min-w-0 max-w-115 flex-[1_1_26rem] flex-col gap-4">
+          <TimetableSection cls={cls} />
+          <AutoOpenCard cls={cls} orgId={orgId} readOnly={readOnly} />
+        </div>
+      </div>
+      {editing && <SessionModal cls={cls} session={editing === 'new' ? undefined : editing} onClose={() => setEditing(null)} onSaved={() => undefined} />}
+    </div>
   )
 }
 
 const classRoute = getRouteApi('/workspace/$orgId/classes/$classId')
-
-function SessionRow({ cls, session: s }: { cls: SchoolClass; session: AttendanceSession }) {
-  const { orgId } = classRoute.useParams()
-  const { t } = useI18n()
-  const fmt = useFormat()
-  const queryClient = useQueryClient()
-  const toast = useToast()
-  const [editing, setEditing] = useState(false)
-  const [confirming, setConfirming] = useState<'close' | 'delete' | null>(null)
-  const id = s.id
-  const act = useMutation({
-    mutationFn: (what: 'open' | 'close' | 'delete') =>
-      what === 'open' ? openSession(queryClient, cls.id, id) : what === 'close' ? closeSession(queryClient, cls.id, id) : deleteSession(queryClient, cls.id, id),
-    onSuccess: (_, what) => {
-      setConfirming(null)
-      toast.push({ kind: 'success', message: t(`attendance.done.${what}`) })
-    },
-    onError: (err) => {
-      setConfirming(null)
-      toast.push({ kind: 'error', message: t(sessionError(err)!.key) })
-    },
-  })
-  const group = s.group_id ? s.group_name : t('attendance.wholeClass')
-  const open = s.status === 'open'
-  return (
-    <li data-testid={`attendance-session-${id}`} className="flex flex-wrap items-center justify-between gap-3 py-3">
-      <div data-testid={`attendance-session-${id}-text`} className="flex min-w-0 flex-col gap-1">
-        <div data-testid={`attendance-session-${id}-title`} className="flex flex-wrap items-center gap-2">
-          <span data-testid={`attendance-session-${id}-group`} className="font-medium">
-            {group}
-          </span>
-          <Badge testId={`attendance-session-${id}-status`} tone={open ? 'success' : 'brand'}>
-            {t(`attendance.status.${s.status}`)}
-          </Badge>
-          {s.slot_id && (
-            <Badge testId={`attendance-session-${id}-generated`} tone="neutral">
-              {t('attendance.generated')}
-            </Badge>
-          )}
-          {s.room && (
-            <span data-testid={`attendance-session-${id}-room`} className="text-sm text-fg-muted">
-              {t('timetable.room', { room: s.room })}
-            </span>
-          )}
-        </div>
-        <p data-testid={`attendance-session-${id}-when`} className="text-sm text-fg-muted">
-          {open
-            ? t('attendance.openWhen', { start: fmt.time(s.opened_at!), end: fmt.time(s.ends_at) })
-            : t('attendance.plannedWhen', { start: fmt.dateTime(s.planned_for!), minutes: fmt.number(sessionMinutes(s)) })}
-          {' · '}
-          {t('attendance.lateAfter', { minutes: fmt.number(s.late_after_minutes) })}
-        </p>
-        {open && (
-          <p data-testid={`attendance-session-${id}-counts`} className="text-sm text-fg-muted">
-            {t('attendance.counts', { present: fmt.number(s.present), late: fmt.number(s.late) })}
-          </p>
-        )}
-      </div>
-      <div data-testid={`attendance-session-${id}-actions`} className="flex flex-wrap gap-2">
-        {!open && (
-          <Button testId={`attendance-session-${id}-open`} size="sm" loading={act.isPending && act.variables === 'open'} onClick={() => act.mutate('open')}>
-            {t('attendance.openNow')}
-          </Button>
-        )}
-        {open && (
-          <Link
-            data-testid={`attendance-session-${id}-project`}
-            to="/workspace/$orgId/classes/$classId/sessions/$sessionId/projector"
-            params={{ orgId, classId: cls.id, sessionId: s.id }}
-            className={buttonClasses('primary', 'sm')}
-          >
-            <Icon testId={`attendance-session-${id}-project-icon`} name="monitor" className="size-4" />
-            {t('projector.open')}
-          </Link>
-        )}
-        {open && (
-          <Link
-            data-testid={`attendance-session-${id}-live`}
-            to="/workspace/$orgId/classes/$classId/sessions/$sessionId/live"
-            params={{ orgId, classId: cls.id, sessionId: s.id }}
-            className={buttonClasses('secondary', 'sm')}
-          >
-            {t('live.open')}
-          </Link>
-        )}
-        <Button testId={`attendance-session-${id}-edit`} variant="secondary" size="sm" onClick={() => setEditing(true)}>
-          {t('common.edit')}
-        </Button>
-        <Button testId={`attendance-session-${id}-${open ? 'close' : 'delete'}`} variant="ghost" size="sm" onClick={() => setConfirming(open ? 'close' : 'delete')}>
-          {open ? t('attendance.close') : t('common.delete')}
-        </Button>
-      </div>
-      <ConfirmModal
-        testId={`attendance-session-${id}-confirm`}
-        open={confirming !== null}
-        title={confirming === 'close' ? t('attendance.close') : t('attendance.deleteTitle')}
-        body={confirming === 'close' ? t('attendance.closeBody') : t(s.slot_id ? 'attendance.deleteBodyGenerated' : 'attendance.deleteBody')}
-        confirmLabel={confirming === 'close' ? t('attendance.close') : t('common.delete')}
-        pending={act.isPending}
-        onConfirm={() => confirming && act.mutate(confirming)}
-        onClose={() => setConfirming(null)}
-      />
-      {editing && <SessionModal cls={cls} session={s} onClose={() => setEditing(false)} onSaved={() => undefined} />}
-    </li>
-  )
-}
 
 interface Draft {
   group: string // '' = the whole class

@@ -74,7 +74,7 @@ test('starting a session from the class header: the group and the class defaults
   const row = await screen.findByTestId('attendance-session-s1')
   expect(within(row).getByTestId('attendance-session-s1-group')).toHaveTextContent('TD1')
   expect(within(row).getByTestId('attendance-session-s1-status')).toHaveTextContent('En cours')
-  expect(within(row).getByTestId('attendance-session-s1-when')).toHaveTextContent('De 10:00 à 11:30 · retard après 10 min')
+  expect(within(row).getByTestId('attendance-session-s1-when')).toHaveTextContent('10:00 – 11:30 · retard après 10 min')
   // An open session can be projected (M1-T12).
   expect(within(row).getByTestId('attendance-session-s1-project')).toHaveAttribute('href', '/workspace/org-a/classes/k/sessions/s1/projector')
   expectEveryElementHasTestId(container)
@@ -112,7 +112,8 @@ test('planning a session sends a local date and time; a second open session of a
   expect(within(row).getByTestId('attendance-session-s1-open')).toBeInTheDocument()
 
   // Editing sends only what changed: never the start read back through this browser's tzdata.
-  fireEvent.click(within(row).getByTestId('attendance-session-s1-edit'))
+  fireEvent.click(within(row).getByTestId('attendance-session-s1-menu'))
+  fireEvent.click(await screen.findByTestId('attendance-session-s1-edit'))
   dialog = await screen.findByTestId('attendance-modal')
   fireEvent.change(within(dialog).getByTestId('attendance-late'), { target: { value: '5' } })
   fireEvent.click(within(dialog).getByTestId('attendance-modal-submit'))
@@ -152,6 +153,7 @@ test('a planned session in a Pacific/Honolulu org reads 09:00 Honolulu; only wha
     ends_at: '2026-12-01T21:00:00Z', late_after_minutes: 10, closed_at: null, present: 0, late: 0, absent: 0, excused: 0,
   })
   renderApp('/workspace/org-a/classes/k?tab=attendance')
+  fireEvent.click(await screen.findByTestId('attendance-session-s1-menu'))
   fireEvent.click(await screen.findByTestId('attendance-session-s1-edit'))
   const dialog = await screen.findByTestId('attendance-modal')
   expect(within(dialog).getByTestId('attendance-planned-for')).toHaveValue('2026-12-01T09:00')

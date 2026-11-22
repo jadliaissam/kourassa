@@ -349,15 +349,28 @@ export const flagsQuery = (classId: string, sessionId: string, live: boolean) =>
 
 // --- History and grid (M1-T18) ---
 
-/** One page of past (closed) sessions, newest first; `next` is the cursor. */
-export async function fetchPast(classId: string, groupId: string, before: string, signal?: AbortSignal) {
+/** A cursor that sorts after every id: the page starts from the sessions opened before `beforeMs` (`<opened_at unix µs>_<id>`, docs/specs/attendance.md). */
+export const cursorBefore = (beforeMs: number) => `${Math.round(beforeMs) * 1000}_ffffffff-ffff-ffff-ffff-ffffffffffff`
+
+/** One page of past (closed) sessions, newest first; `next` is the cursor; `toVerify` keeps the ones the professor has to confirm. */
+export async function fetchPast(classId: string, groupId: string, before: string, signal?: AbortSignal, toVerify = false) {
   const q = new URLSearchParams()
   if (groupId) q.set('group_id', groupId)
   if (before) q.set('before', before)
+  if (toVerify) q.set('to_verify', 'true')
   return api.get<{ sessions: AttendanceSession[]; next: string; to_verify_count?: number }>(`/app/classes/${encodeURIComponent(classId)}/attendance/past?${q}`, { signal })
 }
 
-export const pastKey = (classId: string, groupId: string) => [...attendanceKeys.current(classId), 'past', groupId] as const
+/** `month` is the filter's `YYYY-MM` ('' for all): a different list, so a different key. */
+export const pastKey = (classId: string, groupId: string, toVerify = false, month = '') =>
+  [...attendanceKeys.current(classId), 'past', groupId, toVerify, month] as const
+
+/** The professor confirms a session the sweeper closed with nobody checked in (idempotent); the lists are read again. */
+export async function verifySession(qc: QueryClient, classId: string, sessionId: string) {
+  const { session } = await api.post<{ session: AttendanceSession }>(`${base(classId)}/${encodeURIComponent(sessionId)}/verify`)
+  await qc.invalidateQueries({ queryKey: attendanceKeys.current(classId) })
+  return session
+}
 
 export interface GridSession {
   id: string

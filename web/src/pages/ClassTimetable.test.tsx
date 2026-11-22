@@ -84,18 +84,26 @@ test('the slots by weekday and start, in the named zone; generated sessions are 
   const { container } = renderApp('/workspace/org-a/classes/k?tab=attendance')
   const section = await screen.findByTestId('timetable')
   expect(await within(section).findByTestId('timetable-zone')).toHaveTextContent('Heures dans le fuseau Africa/Casablanca')
-  expect(within(section).getByTestId('timetable-day-1-name')).toHaveTextContent('lundi')
-  expect(within(section).getByTestId('timetable-day-3-name')).toHaveTextContent('mercredi')
-  expect(within(section).queryByTestId('timetable-day-2')).toBeNull()
-  // Monday's two by start, then Wednesday's.
+  expect(within(section).getByTestId('timetable-day-1-name')).toHaveTextContent('lun.')
+  expect(within(section).getByTestId('timetable-day-3-name')).toHaveTextContent('mer.')
+  // Monday to Saturday always; Sunday only with a slot.
+  expect(within(section).getByTestId('timetable-day-6-name')).toBeInTheDocument()
+  expect(within(section).queryByTestId('timetable-day-7-name')).toBeNull()
+  // The slots as blocks of the week grid, by day then start.
   const rows = [...section.querySelectorAll('li[data-testid^="timetable-slot-"]')].map((el) => el.getAttribute('data-testid'))
   expect(rows).toEqual(['timetable-slot-t1', 'timetable-slot-t3', 'timetable-slot-t2'])
-  expect(screen.getByTestId('timetable-slot-t1-when')).toHaveTextContent('08:30–10:30 (120 min) · Toute la classe')
+  expect(screen.getByTestId('timetable-slot-t3-time')).toHaveTextContent('10:45–12:45')
+  // The first slot is selected: its details with the edit and delete actions.
+  expect(screen.getByTestId('timetable-slot-t1-when')).toHaveTextContent('lundi · 08:30–10:30 (120 min)')
+  expect(screen.getByTestId('timetable-slot-t1-group')).toHaveTextContent('Toute la classe')
   expect(screen.getByTestId('timetable-slot-t1-dates')).toHaveTextContent('À partir du 16 nov. 2026')
+  fireEvent.click(screen.getByTestId('timetable-slot-t2-select'))
   await waitFor(() => expect(screen.getByTestId('timetable-slot-t2-group')).toHaveTextContent('TD TD1'))
-  expect(screen.getByTestId('timetable-slot-t2-when')).toHaveTextContent('14:00–15:30 (90 min)')
+  expect(screen.getByTestId('timetable-slot-t2-when')).toHaveTextContent('mercredi · 14:00–15:30 (90 min)')
   expect(screen.getByTestId('timetable-slot-t2-room')).toHaveTextContent('Salle B12')
   expect(screen.getByTestId('timetable-slot-t2-dates')).toHaveTextContent('Du 16 nov. 2026 au 31 janv. 2027')
+  // Its planned sessions to come, counted from the sessions list.
+  expect(screen.getByTestId('timetable-slot-t2-generated')).toHaveTextContent('1 séance à venir')
 
   // In the sessions list: the generated one is marked, with its room; the hand-planned one is not.
   expect(await screen.findByTestId('attendance-session-g1-generated')).toHaveTextContent('Emploi du temps')
@@ -103,7 +111,8 @@ test('the slots by weekday and start, in the named zone; generated sessions are 
   expect(screen.queryByTestId('attendance-session-h1-generated')).toBeNull()
   expect(screen.queryByTestId('attendance-session-h1-room')).toBeNull()
   // Deleting a generated session says it will not come back.
-  fireEvent.click(screen.getByTestId('attendance-session-g1-delete'))
+  fireEvent.click(screen.getByTestId('attendance-session-g1-menu'))
+  fireEvent.click(await screen.findByTestId('attendance-session-g1-delete'))
   expect(await screen.findByTestId('attendance-session-g1-confirm-message')).toHaveTextContent('ne sera pas recréée')
   fireEvent.click(screen.getByTestId('attendance-session-g1-confirm-cancel'))
   expectEveryElementHasTestId(container)

@@ -151,6 +151,13 @@ export const setClassAi = async (id: string, change: { ai_language?: ClassAiLang
 export const setAbsenceLimit = async (qc: QueryClient, id: string, limit: number | null) =>
   saved(qc, (await api.put<{ class: SchoolClass }>(`/app/classes/${encodeURIComponent(id)}/email-settings`, { absence_limit: limit })).class)
 
+/**
+ * Switches the class's auto-open of planned sessions (UX5-T01s); the answer is the class,
+ * put in the cache (the closing at the end of a session is always on).
+ */
+export const setAttendanceAutoOpen = async (qc: QueryClient, id: string, autoOpen: boolean) =>
+  saved(qc, (await api.put<{ class: SchoolClass }>(`/app/classes/${encodeURIComponent(id)}/attendance-settings`, { attendance_auto_open: autoOpen })).class)
+
 /** Archive (read-only; its open sessions close) or unarchive the class (M1-T22). */
 export const setClassArchived = async (qc: QueryClient, id: string, archive: boolean) =>
   saved(qc, (await api.post<{ class: SchoolClass }>(`/app/classes/${encodeURIComponent(id)}/${archive ? 'archive' : 'unarchive'}`)).class)

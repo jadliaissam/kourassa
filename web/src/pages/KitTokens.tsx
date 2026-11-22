@@ -79,6 +79,7 @@ const COLOR_GROUPS: { id: string; title: string; names: string[] }[] = [
     title: 'Projection and scrim',
     names: ['projection-bg', 'projection-surface', 'projection-fg', 'projection-fg-muted', 'projection-ring', 'projection-code', 'scrim'],
   },
+  { id: 'live', title: 'Open-session banner', names: ['live', 'live-fg', 'live-bar', 'live-dot'] },
 ]
 
 const AVATARS = ['peach', 'green', 'indigo', 'pink', 'blue', 'sand']
