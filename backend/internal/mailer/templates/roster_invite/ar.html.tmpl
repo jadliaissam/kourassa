@@ -1,0 +1,10 @@
+{{define "title"}}انضم إلى {{.Data.class}}{{end}}
+{{define "content" -}}
+<p style="margin:0 0 16px;">مرحبًا،</p>
+<p style="margin:0 0 24px;">يدعوك <bdi>{{.Data.professor}}</bdi> إلى الانضمام إلى القسم <strong><bdi>{{.Data.class}}</bdi></strong> على Kourassa.</p>
+<p style="margin:0 0 24px;"><a href="{{.Data.url}}" style="display:inline-block;padding:12px 22px;border-radius:10px;background:#5b4ee6;color:#ffffff;font-weight:bold;text-decoration:none;">الانضمام إلى القسم</a></p>
+<p style="margin:0;font-size:14px;color:#4b5563;">رمز القسم: <strong dir="ltr">{{.Data.code}}</strong></p>
+{{- end}}
+{{define "footer" -}}
+تتلقى هذه الرسالة لأن أستاذك استورد اللائحة الرسمية لقسمه بعنوانك. إذا لم تكن تتوقعها، تجاهلها: لن يحدث شيء.
+{{- end}}

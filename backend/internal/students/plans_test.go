@@ -33,7 +33,7 @@ var paramRe = regexp.MustCompile(`sqlc\.narg\((\w+)\)|sqlc\.arg\((\w+)\)|@(\w+)`
 func realQuery(t *testing.T, name string) (string, []string) {
 	t.Helper()
 	var body []string
-	for _, file := range []string{"students_roster.sql", "participation.sql"} {
+	for _, file := range []string{"students_roster.sql", "participation.sql", "roster.sql"} {
 		b, err := os.ReadFile("../db/queries/" + file)
 		if err != nil {
 			t.Fatal(err)
@@ -212,6 +212,10 @@ func (f *fixture) noise(t *testing.T, org, class, owner uuid.UUID, tag string, n
 		SELECT m.id, (SELECT id FROM class_groups WHERE class_id = $2 ORDER BY name LIMIT 1 OFFSET (abs(hashtext(m.id::text)) % 8)), $2, $1, 'td' FROM class_members m WHERE m.class_id = $2`, org, class)
 	f.exec(t, `INSERT INTO roster_entries (id, org_id, class_id, institutional_id, name, claimed_by)
 		SELECT gen_random_uuid(), $1, $2, 'I' || row_number() OVER (), 'Entry', CASE WHEN random() < 0.8 THEN id END FROM class_members WHERE class_id = $2`, org, class)
+	// Invitations (UX4-T03s): a twentieth of them in the last day, the rest older.
+	f.exec(t, `INSERT INTO roster_invites (entry_id, org_id, class_id, import_id, sent_by, created_at)
+		SELECT id, org_id, class_id, gen_random_uuid(), $3, CASE WHEN random() < 0.05 THEN now() - interval '1 hour' ELSE now() - interval '3 days' END
+		FROM roster_entries WHERE class_id = $2 AND org_id = $1`, org, class, owner)
 }
 
 // TestStudentsPlans: the class under test holds 300 members and 8 100 attendance
@@ -239,7 +243,7 @@ func TestStudentsPlans(t *testing.T) {
 	f.sem = s
 	classB := f.classOf(t, orgB, profB)
 	f.noise(t, orgB, classB, profB, "OrgB", 300, 27)
-	for _, tbl := range []string{"class_members", "accounts", "attendance_sessions", "attendance_records", "participation_marks", "class_groups", "member_groups", "roster_entries"} {
+	for _, tbl := range []string{"class_members", "accounts", "attendance_sessions", "attendance_records", "participation_marks", "class_groups", "member_groups", "roster_entries", "roster_invites"} {
 		f.exec(t, `ANALYZE `+tbl)
 	}
 	// A vacuumed table: the visibility map lets the index-only read skip the heap.
@@ -297,6 +301,15 @@ func TestStudentsPlans(t *testing.T) {
 			[]string{"member_groups_pkey"}, map[string]int{"member_groups": 210}, "the selection by the (member, kind) key"},
 		{"StudentsReleaseRosterClaims", scope, map[string]pa{"org_id": org, "class_id": cl, "ids": uuidArr(members...)},
 			[]string{"roster_entries_claim_uniq|roster_entries_class_idx"}, map[string]int{"roster_entries": 320}, "the class's entries (or the claims' partial index)"},
+		// The import v2 (UX4-T03s): the class's entries with their claiming member, and the removal of the absent ones.
+		{"ListRosterKeys", scope, map[string]pa{"org_id": org, "class_id": cl},
+			[]string{"roster_entries_class_idx", "class_members_class_id_account_id_key|class_members_pkey"}, map[string]int{"roster_entries": 320, "class_members": 320}, "the class's entries and members by their class index"},
+		{"ListUnclaimedMembers", scope, map[string]pa{"org_id": org, "class_id": cl},
+			[]string{"class_members_class_id_account_id_key|class_members_pkey"}, map[string]int{"class_members": 320, "accounts": 320}, "the class's members by their class index, accounts by key"},
+		{"CountRosterInvitesSince", scope, map[string]pa{"org_id": org, "sent_by": u(profA), "since": {typ: "timestamptz", val: time.Now().Add(-24 * time.Hour).Format(time.RFC3339)}},
+			[]string{"roster_invites_sender_idx"}, map[string]int{"roster_invites": 700}, "the professor's last day through (sent_by, created_at)"},
+		{"RemoveRosterEntries", scope, map[string]pa{"org_id": org, "class_id": cl, "import_id": null("uuid"), "ids": uuidArr(members...)},
+			[]string{"roster_entries_pkey|roster_entries_class_idx"}, map[string]int{"roster_entries": 320}, "the selection by primary key (or the class index)"},
 	}
 	for _, mode := range []string{"force_custom_plan", "force_generic_plan"} {
 		for _, c := range cases {

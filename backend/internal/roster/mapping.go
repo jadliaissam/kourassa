@@ -131,6 +131,13 @@ type Row struct {
 	Groups          map[string]string `json:"groups"` // kind → group name
 	Status          string            `json:"status"` // new, update, error
 	Errors          []string          `json:"errors"`
+	// NearMatch: a new row whose ID (up to punctuation and case) or name is
+	// an existing entry's; to check before importing (UX4-T03s).
+	NearMatch bool `json:"near_match"`
+	// Enrolled: the row is someone already in the class (an entry claimed by
+	// an active member, or a member whose profile ID or verified institutional
+	// email matches); never invited.
+	Enrolled bool `json:"enrolled"`
 }
 
 var idPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._/-]{0,31}$`)

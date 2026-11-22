@@ -475,6 +475,44 @@ func dedupe(ids []uuid.UUID) []uuid.UUID {
 // a removed student loses the class: topic at once.
 const MembershipChanged = realtime.MembershipChanged
 
+// Removed is the members a removal took out of a class.
+type Removed struct {
+	IDs      []uuid.UUID
+	accounts []uuid.UUID
+}
+
+// RemoveMembers is the removal of many members, the path of the bulk removal
+// and of the roster import's "remove the absent": the status becomes
+// removed, the groups and the official-list claims are dropped, the history
+// stays; a member already removed is left alone. The caller holds the class
+// lock, audits, and calls Emit last (the removed students' topics are
+// recomputed, realtime).
+func RemoveMembers(ctx context.Context, q *dbq.Queries, c dbq.Class, ids []uuid.UUID) (Removed, error) {
+	var out Removed
+	gone, err := q.StudentsRemoveMembers(ctx, dbq.StudentsRemoveMembersParams{OrgID: c.OrgID, ClassID: c.ID, Ids: ids})
+	if err != nil || len(gone) == 0 {
+		return out, err
+	}
+	for _, g := range gone {
+		out.IDs = append(out.IDs, g.ID)
+		out.accounts = append(out.accounts, g.AccountID)
+	}
+	if err := q.StudentsDeleteMemberGroups(ctx, dbq.StudentsDeleteMemberGroupsParams{OrgID: c.OrgID, ClassID: c.ID, Ids: out.IDs}); err != nil {
+		return out, err
+	}
+	err = q.StudentsReleaseRosterClaims(ctx, dbq.StudentsReleaseRosterClaimsParams{OrgID: c.OrgID, ClassID: c.ID, Ids: out.IDs})
+	return out, err
+}
+
+// Emit tells the removed students' open pages that they lost the class.
+func (r Removed) Emit(ctx context.Context, q *dbq.Queries, c dbq.Class) error {
+	topics := make([]string, len(r.accounts))
+	for i, a := range r.accounts {
+		topics[i] = realtime.UserTopic(a)
+	}
+	return realtime.EmitEach(ctx, q, topics, MembershipChanged, map[string]any{"class": c.ID, "status": "removed"})
+}
+
 // removeMember answers POST /app/classes/{id}/members/{memberId}/remove: the
 // member leaves the class (status removed, groups dropped); their data stays.
 func (s *Service) removeMember(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {

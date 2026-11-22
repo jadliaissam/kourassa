@@ -7,9 +7,34 @@ package dbq
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
+
+const addRosterInvites = `-- name: AddRosterInvites :exec
+INSERT INTO roster_invites (entry_id, org_id, class_id, import_id, sent_by)
+SELECT e, $1, $2, $3, $4 FROM unnest($5::uuid[]) AS e
+`
+
+type AddRosterInvitesParams struct {
+	OrgID    uuid.UUID
+	ClassID  uuid.UUID
+	ImportID uuid.UUID
+	SentBy   uuid.UUID
+	EntryIds []uuid.UUID
+}
+
+func (q *Queries) AddRosterInvites(ctx context.Context, arg AddRosterInvitesParams) error {
+	_, err := q.db.Exec(ctx, addRosterInvites,
+		arg.OrgID,
+		arg.ClassID,
+		arg.ImportID,
+		arg.SentBy,
+		arg.EntryIds,
+	)
+	return err
+}
 
 const commitRosterImport = `-- name: CommitRosterImport :exec
 UPDATE roster_imports SET state = 'committed', mapping = $1, summary = $2, committed_at = now()
@@ -56,6 +81,24 @@ func (q *Queries) CountRosterEntries(ctx context.Context, arg CountRosterEntries
 	var i CountRosterEntriesRow
 	err := row.Scan(&i.Entries, &i.Claimed)
 	return i, err
+}
+
+const countRosterInvitesSince = `-- name: CountRosterInvitesSince :one
+SELECT count(*) FROM roster_invites WHERE org_id = $1 AND sent_by = $2 AND created_at > $3
+`
+
+type CountRosterInvitesSinceParams struct {
+	OrgID  uuid.UUID
+	SentBy uuid.UUID
+	Since  time.Time
+}
+
+// The professor's invitations of the last 24 hours (the daily allowance).
+func (q *Queries) CountRosterInvitesSince(ctx context.Context, arg CountRosterInvitesSinceParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countRosterInvitesSince, arg.OrgID, arg.SentBy, arg.Since)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
 }
 
 const createRosterEntry = `-- name: CreateRosterEntry :exec
@@ -276,9 +319,12 @@ func (q *Queries) ListRosterEntries(ctx context.Context, arg ListRosterEntriesPa
 }
 
 const listRosterKeys = `-- name: ListRosterKeys :many
-SELECT id, institutional_id, email, group_ids, claimed_by FROM roster_entries
-WHERE org_id = $1 AND class_id = $2
-LIMIT 20000
+SELECT e.id, e.institutional_id, e.name, e.email, e.group_ids, e.claimed_by, e.state, coalesce(m.status, '')::text AS member_status
+FROM roster_entries e
+LEFT JOIN class_members m ON m.id = e.claimed_by AND m.org_id = e.org_id AND m.class_id = e.class_id
+WHERE e.org_id = $1 AND e.class_id = $2
+ORDER BY e.id
+LIMIT 20001
 `
 
 type ListRosterKeysParams struct {
@@ -289,12 +335,17 @@ type ListRosterKeysParams struct {
 type ListRosterKeysRow struct {
 	ID              uuid.UUID
 	InstitutionalID *string
+	Name            string
 	Email           *string
 	GroupIds        []uuid.UUID
 	ClaimedBy       *uuid.UUID
+	State           string
+	MemberStatus    string
 }
 
-// The class's entries, to tell new rows from updates.
+// The class's entries, to tell new rows from updates and the absent from the
+// file (UX4-T03s): the state, and the status of the claiming member. One more
+// than the cap, so the caller can refuse a class that exceeds it.
 func (q *Queries) ListRosterKeys(ctx context.Context, arg ListRosterKeysParams) ([]ListRosterKeysRow, error) {
 	rows, err := q.db.Query(ctx, listRosterKeys, arg.OrgID, arg.ClassID)
 	if err != nil {
@@ -307,9 +358,12 @@ func (q *Queries) ListRosterKeys(ctx context.Context, arg ListRosterKeysParams) 
 		if err := rows.Scan(
 			&i.ID,
 			&i.InstitutionalID,
+			&i.Name,
 			&i.Email,
 			&i.GroupIds,
 			&i.ClaimedBy,
+			&i.State,
+			&i.MemberStatus,
 		); err != nil {
 			return nil, err
 		}
@@ -319,6 +373,97 @@ func (q *Queries) ListRosterKeys(ctx context.Context, arg ListRosterKeysParams) 
 		return nil, err
 	}
 	return items, nil
+}
+
+const listUnclaimedMembers = `-- name: ListUnclaimedMembers :many
+SELECT m.id AS member_id,
+       coalesce((SELECT a.display_name FROM accounts a WHERE a.id = m.account_id AND a.org_id = m.org_id), '')::text AS display_name,
+       coalesce(p.institutional_id, '')::text AS profile_id,
+       CASE WHEN p.institutional_email_verified_at IS NOT NULL THEN lower(p.institutional_email) ELSE '' END::text AS profile_email
+FROM class_members m
+LEFT JOIN student_profiles p ON p.account_id = m.account_id AND p.org_id = m.org_id
+WHERE m.org_id = $1 AND m.class_id = $2 AND m.status = 'active'
+  AND NOT EXISTS (SELECT 1 FROM roster_entries c WHERE c.org_id = m.org_id AND c.class_id = m.class_id AND c.claimed_by = m.id)
+ORDER BY m.id
+LIMIT 20001
+`
+
+type ListUnclaimedMembersParams struct {
+	OrgID   uuid.UUID
+	ClassID uuid.UUID
+}
+
+type ListUnclaimedMembersRow struct {
+	MemberID     uuid.UUID
+	DisplayName  string
+	ProfileID    string
+	ProfileEmail string
+}
+
+// The class's active members without a claimed entry, with what a row can
+// match them by (the profile's ID reduced, the verified institutional email):
+// as RosterMatches (M1-T09).
+func (q *Queries) ListUnclaimedMembers(ctx context.Context, arg ListUnclaimedMembersParams) ([]ListUnclaimedMembersRow, error) {
+	rows, err := q.db.Query(ctx, listUnclaimedMembers, arg.OrgID, arg.ClassID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUnclaimedMembersRow
+	for rows.Next() {
+		var i ListUnclaimedMembersRow
+		if err := rows.Scan(
+			&i.MemberID,
+			&i.DisplayName,
+			&i.ProfileID,
+			&i.ProfileEmail,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockRosterInviteQuota = `-- name: LockRosterInviteQuota :exec
+SELECT pg_advisory_xact_lock(hashtextextended('roster.invites:' || $1::text, 0))
+`
+
+// Serializes one professor's invitations (the allowance is read, then spent).
+// scope-exempt: an advisory lock keyed on the professor's id, reads no table
+func (q *Queries) LockRosterInviteQuota(ctx context.Context, sentBy string) error {
+	_, err := q.db.Exec(ctx, lockRosterInviteQuota, sentBy)
+	return err
+}
+
+const removeRosterEntries = `-- name: RemoveRosterEntries :execrows
+UPDATE roster_entries SET state = 'removed', import_id = $1, updated_at = now()
+WHERE org_id = $2 AND class_id = $3 AND state = 'active' AND id = ANY($4::uuid[])
+`
+
+type RemoveRosterEntriesParams struct {
+	ImportID *uuid.UUID
+	OrgID    uuid.UUID
+	ClassID  uuid.UUID
+	Ids      []uuid.UUID
+}
+
+// The entries the import leaves out (UX4-T03s remove_absent): removed, never
+// deleted; their claims are released by the member removal.
+func (q *Queries) RemoveRosterEntries(ctx context.Context, arg RemoveRosterEntriesParams) (int64, error) {
+	result, err := q.db.Exec(ctx, removeRosterEntries,
+		arg.ImportID,
+		arg.OrgID,
+		arg.ClassID,
+		arg.Ids,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const updateRosterEntry = `-- name: UpdateRosterEntry :exec

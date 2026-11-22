@@ -19,11 +19,50 @@ WHERE id = @id AND org_id = @org_id AND class_id = @class_id;
 UPDATE roster_imports SET state = 'discarded'
 WHERE id = @id AND org_id = @org_id AND class_id = @class_id;
 
--- The class's entries, to tell new rows from updates.
+-- The class's entries, to tell new rows from updates and the absent from the
+-- file (UX4-T03s): the state, and the status of the claiming member. One more
+-- than the cap, so the caller can refuse a class that exceeds it.
 -- name: ListRosterKeys :many
-SELECT id, institutional_id, email, group_ids, claimed_by FROM roster_entries
-WHERE org_id = @org_id AND class_id = @class_id
-LIMIT 20000;
+SELECT e.id, e.institutional_id, e.name, e.email, e.group_ids, e.claimed_by, e.state, coalesce(m.status, '')::text AS member_status
+FROM roster_entries e
+LEFT JOIN class_members m ON m.id = e.claimed_by AND m.org_id = e.org_id AND m.class_id = e.class_id
+WHERE e.org_id = @org_id AND e.class_id = @class_id
+ORDER BY e.id
+LIMIT 20001;
+
+-- The class's active members without a claimed entry, with what a row can
+-- match them by (the profile's ID reduced, the verified institutional email):
+-- as RosterMatches (M1-T09).
+-- name: ListUnclaimedMembers :many
+SELECT m.id AS member_id,
+       coalesce((SELECT a.display_name FROM accounts a WHERE a.id = m.account_id AND a.org_id = m.org_id), '')::text AS display_name,
+       coalesce(p.institutional_id, '')::text AS profile_id,
+       CASE WHEN p.institutional_email_verified_at IS NOT NULL THEN lower(p.institutional_email) ELSE '' END::text AS profile_email
+FROM class_members m
+LEFT JOIN student_profiles p ON p.account_id = m.account_id AND p.org_id = m.org_id
+WHERE m.org_id = @org_id AND m.class_id = @class_id AND m.status = 'active'
+  AND NOT EXISTS (SELECT 1 FROM roster_entries c WHERE c.org_id = m.org_id AND c.class_id = m.class_id AND c.claimed_by = m.id)
+ORDER BY m.id
+LIMIT 20001;
+
+-- The professor's invitations of the last 24 hours (the daily allowance).
+-- name: CountRosterInvitesSince :one
+SELECT count(*) FROM roster_invites WHERE org_id = @org_id AND sent_by = @sent_by AND created_at > @since;
+
+-- name: AddRosterInvites :exec
+INSERT INTO roster_invites (entry_id, org_id, class_id, import_id, sent_by)
+SELECT e, @org_id, @class_id, @import_id, @sent_by FROM unnest(@entry_ids::uuid[]) AS e;
+
+-- Serializes one professor's invitations (the allowance is read, then spent).
+-- name: LockRosterInviteQuota :exec
+-- scope-exempt: an advisory lock keyed on the professor's id, reads no table
+SELECT pg_advisory_xact_lock(hashtextextended('roster.invites:' || @sent_by::text, 0));
+
+-- The entries the import leaves out (UX4-T03s remove_absent): removed, never
+-- deleted; their claims are released by the member removal.
+-- name: RemoveRosterEntries :execrows
+UPDATE roster_entries SET state = 'removed', import_id = @import_id, updated_at = now()
+WHERE org_id = @org_id AND class_id = @class_id AND state = 'active' AND id = ANY(@ids::uuid[]);
 
 -- name: CreateRosterEntry :exec
 INSERT INTO roster_entries (id, org_id, class_id, import_id, institutional_id, name, email, group_ids)

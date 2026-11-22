@@ -143,6 +143,8 @@ var RequiredData = map[string][]string{
 	"join_approved":       {"class", "professor", "url"},
 	"institutional_email": {"code", "minutes"},
 	"join_rejected":       {"class", "professor", "url"},
+	// A student of an imported official list, to join the class (UX4-T03s).
+	"roster_invite": {"class", "professor", "url", "code"},
 	// No grade in it (Round 40): the class, its teacher and the link.
 	"grades_published": {"class", "professor", "url"},
 	// The owner of an archived class, 30 days before its purge (M3-T19c).
