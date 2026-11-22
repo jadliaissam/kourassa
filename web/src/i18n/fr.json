@@ -1952,6 +1952,7 @@
   "live.count.missing": "Pas encore",
   "live.count.present": "Présents",
   "live.error.notExpected": "Cet étudiant n’est pas attendu dans cette séance.",
+  "live.actions": "Actions de la séance",
   "live.filter": "Filtrer la liste",
   "live.filter.all": "Tous",
   "live.filter.late": "En retard",

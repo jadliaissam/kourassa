@@ -15,6 +15,7 @@ import { Input } from '../ui/Input'
 import { Modal } from '../ui/Modal'
 import { SegmentedControl } from '../ui/SegmentedControl'
 import { Select } from '../ui/Select'
+import { useIsPhone } from '../ui/useIsPhone'
 import { SkeletonText } from '../ui/Skeleton'
 import { useToast } from '../ui/toast-context'
 import {
@@ -76,6 +77,7 @@ export function AttendanceTab({ cls }: { cls: SchoolClass }) {
   const [groupId, setGroupId] = useState('')
   const groups = useQuery(groupsQuery(cls.id)).data ?? []
   const readOnly = useAttendanceReadOnly(cls)
+  const phone = useIsPhone()
   return (
     <div data-testid="attendance-tab" className="flex flex-col gap-4">
       <div data-testid="attendance-toolbar" className="flex flex-wrap items-center gap-2">
@@ -86,6 +88,8 @@ export function AttendanceTab({ cls }: { cls: SchoolClass }) {
           controls={(v) => `attendance-panel-${v}`}
           options={VIEWS.map((v) => ({ value: v, label: t(`attendance.view.${v}`) }))}
           value={view}
+          fill={phone}
+          className={phone ? 'w-full' : undefined}
           onChange={(v) => setView(v as View)}
         />
         <Select
@@ -105,7 +109,7 @@ export function AttendanceTab({ cls }: { cls: SchoolClass }) {
             </Suspense>
           </section>
         ) : view === 'grid' ? (
-          <section data-testid="attendance-grid-section" aria-label={t('attendance.view.grid')} className="rounded-2xl border border-border bg-surface p-5">
+          <section data-testid="attendance-grid-section" aria-label={t('attendance.view.grid')} className="rounded-2xl border border-border bg-surface p-2 md:p-5">
             <Suspense fallback={<SkeletonText testId="attendance-grid-loading" lines={6} />}>
               <AttendanceGrid classId={cls.id} groupId={groupId} readOnly={cls.archived_at !== null} />
             </Suspense>

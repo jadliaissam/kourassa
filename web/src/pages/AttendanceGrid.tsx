@@ -22,9 +22,16 @@ export const ROW_HEIGHT = 36
 const OVERSCAN = 8
 /** Without a layout (tests), the viewport is taken as this tall. */
 const FALLBACK_VIEWPORT = 600
-/** Column widths: the sticky name column and each session. */
-const NAME_COL = '16rem'
-const SESSION_COL = '3.25rem'
+/**
+ * Column widths, as CSS variables on the scroller so the header, the rows and
+ * the total width read the same values: the sticky name column is narrow on a
+ * phone (the names truncate; the full one is the cell's title and the
+ * buttons' label) and wide from 768px; a session column is a little narrower
+ * on a phone, so that four or more fit beside the names at 360px.
+ */
+export const GRID_VARS = '[--grid-name:7rem] [--grid-session:3rem] md:[--grid-name:16rem] md:[--grid-session:3.25rem]'
+const NAME_COL = 'var(--grid-name)'
+const SESSION_COL = 'var(--grid-session)'
 
 const TONE: Record<string, string> = {
   P: 'bg-success-subtle text-success-fg',
@@ -126,7 +133,7 @@ export function AttendanceGrid({ classId, groupId, readOnly }: { classId: string
         aria-label={t('grid.label')}
         aria-rowcount={students.length + 1}
         aria-colcount={sessions.length + 1}
-        className="relative max-h-[70dvh] overflow-auto rounded-xl border border-border"
+        className={cn('relative max-h-[70dvh] overflow-auto rounded-xl border border-border', GRID_VARS)}
       >
         <div
           data-testid="attendance-grid-head"
@@ -135,7 +142,7 @@ export function AttendanceGrid({ classId, groupId, readOnly }: { classId: string
           className="sticky top-0 z-20 grid border-b border-border bg-surface"
           style={{ gridTemplateColumns: template, width }}
         >
-          <div data-testid="attendance-grid-corner" role="columnheader" className="sticky start-0 z-10 bg-surface px-3 py-2 text-xs font-semibold text-fg-muted">
+          <div data-testid="attendance-grid-corner" role="columnheader" className="sticky start-0 z-10 bg-surface px-2 py-2 text-xs font-semibold text-fg-muted md:px-3">
             {t('grid.student')}
           </div>
           {columns.map((col, j) => (
@@ -218,7 +225,7 @@ const Row = memo(function Row({
       className="absolute inset-x-0 grid border-b border-border"
       style={{ top: index * ROW_HEIGHT, height: ROW_HEIGHT, gridTemplateColumns: template }}
     >
-      <div data-testid={`attendance-grid-row-${r.member_id}-name`} role="rowheader" className="sticky start-0 z-10 truncate bg-surface px-3 py-2 text-sm">
+      <div data-testid={`attendance-grid-row-${r.member_id}-name`} role="rowheader" title={r.name} className="sticky start-0 z-10 truncate bg-surface px-2 py-2 text-sm max-md:text-xs md:px-3">
         {r.name}
       </div>
       {columns.map((col, j) => {

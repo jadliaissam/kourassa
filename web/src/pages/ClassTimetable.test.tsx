@@ -6,6 +6,9 @@ import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/t
 import type { AttendanceSession } from '../workspace/attendance-api'
 import type { SchoolClass } from '../workspace/classes-api'
 import type { TimetableSlot } from '../workspace/timetable-api'
+import { stubDesktopViewport } from '../test/viewport'
+
+stubDesktopViewport()
 
 // The "Emploi du temps" section of the Présence tab (M7-T06b).
 

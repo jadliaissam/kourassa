@@ -59,9 +59,9 @@ export function LiveBanner({ cls, session: s, total, orgId, readOnly }: { cls: S
     <section
       data-testid={`attendance-session-${id}`}
       aria-label={t('attendance.live.label', { group })}
-      className="flex flex-wrap items-center gap-x-5 gap-y-4 rounded-4xl bg-live px-5 py-4.5 text-brand-fg"
+      className="flex flex-wrap items-center gap-x-5 gap-y-3.5 rounded-4xl bg-live px-4 py-4 text-brand-fg md:px-5 md:py-4.5"
     >
-      <div data-testid={`attendance-session-${id}-text`} className="min-w-0 flex-[1_1_20rem]">
+      <div data-testid={`attendance-session-${id}-text`} className="min-w-0 flex-[1_1_16rem] md:flex-[1_1_20rem]">
         <p data-testid={`attendance-session-${id}-title`} className="flex items-center gap-2.5 text-caption font-bold tracking-[0.08em] text-live-fg uppercase">
           <span aria-hidden="true" data-testid={`attendance-session-${id}-dot`} className="size-2.5 shrink-0 rounded-full bg-live-dot ring-4 ring-live-dot/20" />
           <span data-testid={`attendance-session-${id}-status`}>{t('attendance.status.open')}</span>
@@ -76,7 +76,7 @@ export function LiveBanner({ cls, session: s, total, orgId, readOnly }: { cls: S
           {origin && ` · ${origin}`}
         </p>
       </div>
-      <div data-testid={`attendance-session-${id}-progress`} className="min-w-0 flex-[1_1_16rem]">
+      <div data-testid={`attendance-session-${id}-progress`} className="min-w-0 flex-[1_1_14rem] md:flex-[1_1_16rem]">
         <p data-testid={`attendance-session-${id}-figures`} className="flex flex-wrap items-baseline justify-between gap-x-3 text-body-sm">
           <span data-testid={`attendance-session-${id}-arrived`}>
             <strong data-testid={`attendance-session-${id}-arrived-count`} className="text-heading-lg tabular-nums">{fmt.number(arrived)}</strong>
@@ -95,21 +95,32 @@ export function LiveBanner({ cls, session: s, total, orgId, readOnly }: { cls: S
           {expected !== null && ` · ${t('attendance.live.missing', { count: fmt.number(Math.max(0, expected - arrived)) })}`}
         </p>
       </div>
-      <div data-testid={`attendance-session-${id}-actions`} className="flex flex-wrap items-center gap-2">
+      <div data-testid={`attendance-session-${id}-actions`} className="flex w-full flex-wrap items-center gap-2 md:w-auto">
         <Link
           data-testid={`attendance-session-${id}-live`}
           to="/workspace/$orgId/classes/$classId/sessions/$sessionId/live"
           params={{ orgId, classId: cls.id, sessionId: id }}
-          className={cn(buttonClasses('secondary', 'hero'), 'border-transparent bg-brand-fg font-bold text-live hover:bg-brand-fg/90')}
+          className={cn(buttonClasses('secondary', 'hero'), 'border-transparent bg-brand-fg font-bold text-live hover:bg-brand-fg/90 max-md:flex-1')}
         >
           {t('attendance.live.openCall')}
           <Icon testId={`attendance-session-${id}-live-icon`} name="chevronRight" size={16} mirror />
+        </Link>
+        {/* The phone's own entry: the session screen as a remote (one student at a time). */}
+        <Link
+          data-testid={`attendance-session-${id}-remote`}
+          to="/workspace/$orgId/classes/$classId/sessions/$sessionId/live"
+          params={{ orgId, classId: cls.id, sessionId: id }}
+          search={{ remote: true }}
+          className={cn(buttonClasses('ghost', 'md'), 'text-brand-fg hover:bg-brand-fg/10 md:hidden')}
+        >
+          <Icon testId={`attendance-session-${id}-remote-icon`} name="hand" size={16} />
+          {t('live.remote')}
         </Link>
         <Link
           data-testid={`attendance-session-${id}-project`}
           to="/workspace/$orgId/classes/$classId/sessions/$sessionId/projector"
           params={{ orgId, classId: cls.id, sessionId: id }}
-          className={cn(buttonClasses('ghost', 'md'), 'text-brand-fg hover:bg-brand-fg/10')}
+          className={cn(buttonClasses('ghost', 'md'), 'text-brand-fg hover:bg-brand-fg/10 max-md:hidden')}
         >
           <Icon testId={`attendance-session-${id}-project-icon`} name="monitor" size={16} />
           {t('projector.open')}
