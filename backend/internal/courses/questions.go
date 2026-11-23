@@ -119,6 +119,34 @@ type QuestionRow struct {
 	UpdatedAt time.Time  `json:"updated_at"`
 	// CopiedFrom: as in Question (one join in the list's query).
 	CopiedFrom *CopySource `json:"copied_from"`
+	// Uses: the quizzes (items or draw candidates) holding the question
+	// (UX7-T01s); zero and a null last_used_at when none does.
+	Uses QuestionUses `json:"uses"`
+}
+
+// QuestionUses is a question's use in quizzes, as the bank's list shows it.
+type QuestionUses struct {
+	Quizzes    int        `json:"quizzes"`
+	LastUsedAt *time.Time `json:"last_used_at"`
+}
+
+// TagCount is a bank tag with the questions that carry it.
+type TagCount struct {
+	Tag   string `json:"tag"`
+	Count int    `json:"count"`
+}
+
+// BankCounts are the sidebar's counts (UX7-T01s), of the questions of the
+// list's status (active, or retired with retired=1), whatever its other
+// filters. Total is the sum of Kinds; Active and Retired are the two statuses.
+type BankCounts struct {
+	Total     int            `json:"total"`
+	Active    int            `json:"active"`
+	Retired   int            `json:"retired"`
+	Kinds     map[string]int `json:"kinds"`
+	Untagged  int            `json:"untagged"`
+	NeverUsed int            `json:"never_used"`
+	Tags      []TagCount     `json:"tags"`
 }
 
 // QuestionUse is a quiz that uses a question.
@@ -275,9 +303,9 @@ func (in questionInput) build(kind string, prev *questions.Data) (built, error) 
 	return b, err
 }
 
-// listQuestions answers GET /app/courses/{id}/questions?tag=&kind=&cursor=&limit=:
-// {questions, tags, next}, newest first, QuestionsPage at most per page;
-// tags are the whole bank's, for the filter.
+// listQuestions answers GET /app/courses/{id}/questions?tag=&kind=&untagged=&unused=&retired=&cursor=&limit=:
+// {questions, tags, counts, next}, newest first, QuestionsPage at most per page;
+// tags and counts are the whole bank's status's, for the filter (first page only).
 func (s *Service) listQuestions(w http.ResponseWriter, r *http.Request, a auth.Actor, ca Access, q *dbq.Queries) error {
 	id, err := courseID(r)
 	if err != nil {
@@ -307,6 +335,10 @@ func (s *Service) listQuestions(w http.ResponseWriter, r *http.Request, a auth.A
 		}
 		p.Tag = &tags[0]
 	}
+	// untagged=1 and unused=1 (UX7-T01s): the questions without a tag, those
+	// no quiz or draw holds; with a tag they match nothing together.
+	p.Untagged = qs.Get("untagged") == "1"
+	p.Unused = qs.Get("unused") == "1"
 	if k := qs.Get("kind"); k != "" {
 		if !slices.Contains(questions.Kinds, k) {
 			return httpx.BadRequest("invalid_kind", "kind is single, multiple, true_false, numeric, short_text, word_bag, essay, code, matching, ordering or cloze")
@@ -324,21 +356,43 @@ func (s *Service) listQuestions(w http.ResponseWriter, r *http.Request, a auth.A
 	if err != nil {
 		return err
 	}
-	tags, err := q.QuestionTags(ctx, dbq.QuestionTagsParams{CourseID: id, OwnerID: ca.Owner, Retired: retired})
-	if err != nil {
-		return err
-	}
 	out := struct {
 		Questions []QuestionRow `json:"questions"`
 		Tags      []string      `json:"tags"`
+		Counts    *BankCounts   `json:"counts,omitempty"`
 		Next      string        `json:"next,omitempty"`
-	}{Questions: make([]QuestionRow, 0, len(rows)), Tags: tagsOf(tags)}
+	}{Questions: make([]QuestionRow, 0, len(rows)), Tags: []string{}}
+	// The first page carries the counts and the tags; a page after a cursor
+	// does not (the client has them), so "load more" stays one cheap query.
+	if p.BeforeID == nil {
+		if out.Counts, err = bankCounts(ctx, q, id, ca.Owner, retired); err != nil {
+			return err
+		}
+		for _, t := range out.Counts.Tags {
+			out.Tags = append(out.Tags, t.Tag)
+		}
+	}
+	var uses map[uuid.UUID]dbq.QuestionUseStatsRow
+	if len(rows) > 0 {
+		stats, err := q.QuestionUseStats(ctx, id)
+		if err != nil {
+			return err
+		}
+		uses = make(map[uuid.UUID]dbq.QuestionUseStatsRow, len(stats))
+		for _, u := range stats {
+			uses[u.QuestionID] = u
+		}
+	}
 	for i, x := range rows {
 		if i == lim {
 			out.Next = rows[i-1].ID.String()
 			break
 		}
 		row := QuestionRow{ID: x.ID, Kind: x.Kind, Excerpt: x.Excerpt, Points: pointsOf(x.DefaultPoints), Tags: tagsOf(x.Tags), UpdatedAt: x.UpdatedAt, RetiredAt: x.RetiredAt}
+		if u, ok := uses[x.ID]; ok {
+			last := u.LastUsedAt
+			row.Uses = QuestionUses{Quizzes: int(u.Quizzes), LastUsedAt: &last}
+		}
 		if x.CopiedFromCourseID != nil && x.CopiedFromCourseTitle != nil {
 			row.CopiedFrom = &CopySource{CourseID: *x.CopiedFromCourseID, CourseTitle: *x.CopiedFromCourseTitle}
 		}
@@ -346,6 +400,33 @@ func (s *Service) listQuestions(w http.ResponseWriter, r *http.Request, a auth.A
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	return httpx.JSON(w, http.StatusOK, out)
+}
+
+// bankCounts reads the sidebar's counts of one status of the bank.
+func bankCounts(ctx context.Context, q *dbq.Queries, course, owner uuid.UUID, retired bool) (*BankCounts, error) {
+	n, err := q.CountQuestions(ctx, dbq.CountQuestionsParams{CourseID: course, OwnerID: owner})
+	if err != nil {
+		return nil, err
+	}
+	kinds, err := q.QuestionKindCounts(ctx, dbq.QuestionKindCountsParams{CourseID: course, OwnerID: owner, Retired: retired})
+	if err != nil {
+		return nil, err
+	}
+	tags, err := q.QuestionTagCounts(ctx, dbq.QuestionTagCountsParams{CourseID: course, OwnerID: owner, Retired: retired})
+	if err != nil {
+		return nil, err
+	}
+	c := &BankCounts{Active: int(n.Active), Retired: int(n.Total - n.Active), Kinds: map[string]int{}, Tags: make([]TagCount, 0, len(tags))}
+	for _, k := range kinds {
+		c.Kinds[k.Kind] = int(k.N)
+		c.Total += int(k.N)
+		c.Untagged += int(k.Untagged)
+		c.NeverUsed += int(k.Unused)
+	}
+	for _, t := range tags {
+		c.Tags = append(c.Tags, TagCount{Tag: t.Tag, Count: int(t.N)})
+	}
+	return c, nil
 }
 
 // createQuestion answers POST /app/courses/{id}/questions {kind, prompt_md,

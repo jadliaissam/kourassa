@@ -2,8 +2,9 @@
 -- carries.
 
 -- The bank's list, newest first (keyset on id), without the choices or the
--- key: the start of each prompt only. tag (whatever the case) and kind
--- narrow it; a bank holds 2,000 questions at most, so the tag needs no index.
+-- key: the start of each prompt only. tag (whatever the case), untagged, kind
+-- and unused (no quiz or draw uses it: UX7-T01s) narrow it; a bank holds 2,000
+-- active questions at most, so the tag needs no index.
 -- name: ListQuestions :many
 -- copied_from_*: the course a copy came from (M3-T12), while its source
 -- question is still there and the caller sees it: the professor's own, or
@@ -15,18 +16,42 @@ LEFT JOIN questions s ON s.id = q.copied_from AND (s.owner_id = @owner_id OR s.c
 LEFT JOIN courses c ON c.id = s.course_id AND c.owner_id = s.owner_id
 WHERE q.course_id = @course_id AND q.owner_id = @owner_id AND (q.retired_at IS NOT NULL) = @retired::boolean
   AND (sqlc.narg(tag)::text IS NULL OR EXISTS (SELECT 1 FROM unnest(q.tags) AS t (tag) WHERE lower(t.tag) = lower(sqlc.narg(tag)::text)))
+  AND (NOT @untagged::boolean OR cardinality(q.tags) = 0)
+  AND (NOT @unused::boolean OR q.id NOT IN (SELECT u.question_id FROM app_question_use_stats(@course_id) AS u (question_id, quizzes, last_used_at)))
   AND (sqlc.narg(kind)::text IS NULL OR q.kind = sqlc.narg(kind)::text)
   AND (sqlc.narg(before_id)::uuid IS NULL OR q.id < sqlc.narg(before_id)::uuid)
 ORDER BY q.id DESC
 LIMIT @lim;
 
--- The bank's tags, for the filter: each once whatever the case.
--- name: QuestionTags :many
-SELECT DISTINCT ON (lower(t.tag)) t.tag::text AS tag
+-- The bank's tags with their counts, for the filter chips: each once whatever
+-- the case (the smallest spelling shown), by name. The counts are the whole
+-- status's (active or retired), whatever the list's filters.
+-- name: QuestionTagCounts :many
+SELECT min(t.tag)::text AS tag, count(*)::integer AS n
 FROM questions q CROSS JOIN LATERAL unnest(q.tags) AS t (tag)
 WHERE q.course_id = @course_id AND q.owner_id = @owner_id AND (q.retired_at IS NOT NULL) = @retired::boolean
-ORDER BY lower(t.tag), t.tag
+GROUP BY lower(t.tag)
+ORDER BY lower(t.tag), min(t.tag)
 LIMIT 500;
+
+-- The uses of the course's questions (UX7-T01s): for each one that a quiz or a
+-- draw holds, the number of quizzes and the latest one's date. A question
+-- absent from the result is never used.
+-- name: QuestionUseStats :many
+SELECT d.question_id::uuid AS question_id, d.quizzes::integer AS quizzes, d.last_used_at::timestamptz AS last_used_at
+FROM app_question_use_stats(@course_id::uuid) AS d (question_id, quizzes, last_used_at);
+
+-- The bank's counts for the sidebar: per kind, untagged, never used, of the
+-- same status as the list. One row per kind present; the caller sums the
+-- untagged and never-used columns for the totals.
+-- name: QuestionKindCounts :many
+SELECT q.kind, count(*)::integer AS n,
+       count(*) FILTER (WHERE cardinality(q.tags) = 0)::integer AS untagged,
+       count(*) FILTER (WHERE q.id NOT IN (SELECT u.question_id FROM app_question_use_stats(@course_id) AS u (question_id, quizzes, last_used_at)))::integer AS unused
+FROM questions q
+WHERE q.course_id = @course_id AND q.owner_id = @owner_id AND (q.retired_at IS NOT NULL) = @retired::boolean
+GROUP BY q.kind
+ORDER BY q.kind;
 
 -- The bank's size: its active questions (the cap) and all of them.
 -- name: CountQuestions :one
