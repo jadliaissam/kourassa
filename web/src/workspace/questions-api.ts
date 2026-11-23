@@ -88,6 +88,8 @@ export interface QuestionRow {
   updated_at: string
   retired_at: string | null
   copied_from?: CopySource | null
+  /** The quizzes holding it (as an item or a draw candidate, any state) and the latest of their dates (opening, else creation: it may be ahead). */
+  uses?: { quizzes: number; last_used_at: string | null }
 }
 
 export interface QuestionInput {
@@ -143,6 +145,10 @@ export interface BankFilter {
   retired?: boolean
   tag?: string
   kind?: QuestionKind
+  /** Only the questions without a tag (UX7-T01s); never with `tag`. */
+  untagged?: boolean
+  /** Only the questions no quiz holds (UX7-T01s). */
+  unused?: boolean
 }
 
 export const bankKey = (courseId: string) => ['courses', 'questions', courseId] as const
@@ -152,20 +158,34 @@ export const invalidateBank = (qc: QueryClient, courseId: string) =>
   Promise.all([qc.invalidateQueries({ queryKey: bankKey(courseId) }), qc.invalidateQueries({ queryKey: courseKeys.detail(courseId), exact: true })])
 export const questionKey = (courseId: string, questionId: string) => ['courses', 'question', courseId, questionId] as const
 
+/** The bank's counts (first page only), for the list's status whatever its other filters (UX7-T01s). */
+export interface BankCounts {
+  total: number
+  active: number
+  retired: number
+  kinds: Partial<Record<QuestionKind, number>>
+  untagged: number
+  never_used: number
+  tags: { tag: string; count: number }[]
+}
+
 interface BankPage {
   questions: QuestionRow[]
   tags: string[]
+  counts?: BankCounts
   next?: string
 }
 
 export const bankQuery = (courseId: string, filter: BankFilter) =>
   infiniteQueryOptions({
-    queryKey: [...bankKey(courseId), filter.tag ?? '', filter.kind ?? '', Boolean(filter.retired)] as const,
+    queryKey: [...bankKey(courseId), filter.tag ?? '', filter.kind ?? '', Boolean(filter.retired), Boolean(filter.untagged), Boolean(filter.unused)] as const,
     queryFn: ({ pageParam, signal }) => {
       const qs = new URLSearchParams()
       if (filter.tag) qs.set('tag', filter.tag)
       if (filter.kind) qs.set('kind', filter.kind)
       if (filter.retired) qs.set('retired', '1')
+      if (filter.untagged) qs.set('untagged', '1')
+      if (filter.unused) qs.set('unused', '1')
       if (pageParam) qs.set('cursor', pageParam)
       const s = qs.toString()
       return api.get<BankPage>(`${bank(courseId)}${s ? `?${s}` : ''}`, { signal })

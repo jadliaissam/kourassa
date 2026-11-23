@@ -4250,5 +4250,34 @@
   "courseContent.autosave.saving": "Enregistrement…",
   "courseContent.autosave.savedAt": "Enregistré automatiquement · {time}",
   "courseContent.autosave.error": "Non enregistré.",
-  "courseContent.autosave.retry": "Réessayer"
+  "courseContent.autosave.retry": "Réessayer",
+  "qbank.types": "Types",
+  "qbank.allKinds": "Toutes les questions",
+  "qbank.tags": "Étiquettes",
+  "qbank.untagged": "Sans étiquette",
+  "qbank.kindsLabel": "Types de questions",
+  "qbank.tagsLabel": "Étiquettes de la banque",
+  "qbank.statusLabel": "Questions à afficher",
+  "qbank.unused": "Jamais utilisées",
+  "qbank.uses": {
+    "one": "{count} quiz",
+    "other": "{count} quiz"
+  },
+  "qbank.usesNone": "Non utilisée",
+  "qbank.shownOf": "{shown} sur {total}",
+  "qbank.listLabel": "Questions de la banque",
+  "qbank.headingActive": {
+    "one": "{count} active",
+    "other": "{count} actives"
+  },
+  "qbank.headingRetired": {
+    "one": "{count} retirée",
+    "other": "{count} retirées"
+  },
+  "qbank.headingUnused": {
+    "one": "{count} jamais utilisée",
+    "other": "{count} jamais utilisées"
+  },
+  "qbank.noUnused": "Aucune question inutilisée",
+  "qbank.noUnusedHint": "Toutes les questions de la banque sont dans un quiz."
 }

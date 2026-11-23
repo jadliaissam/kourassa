@@ -4711,5 +4711,50 @@
   "courseContent.autosave.saving": "جارٍ الحفظ…",
   "courseContent.autosave.savedAt": "حُفظ تلقائيًا · {time}",
   "courseContent.autosave.error": "لم يُحفظ.",
-  "courseContent.autosave.retry": "إعادة المحاولة"
+  "courseContent.autosave.retry": "إعادة المحاولة",
+  "qbank.types": "الأنواع",
+  "qbank.allKinds": "كل الأسئلة",
+  "qbank.tags": "الوسوم",
+  "qbank.untagged": "بلا وسم",
+  "qbank.kindsLabel": "أنواع الأسئلة",
+  "qbank.tagsLabel": "وسوم البنك",
+  "qbank.statusLabel": "الأسئلة المعروضة",
+  "qbank.unused": "لم تُستعمل أبدًا",
+  "qbank.uses": {
+    "zero": "{count} اختبار",
+    "one": "اختبار واحد",
+    "two": "اختباران",
+    "few": "{count} اختبارات",
+    "many": "{count} اختبارًا",
+    "other": "{count} اختبار"
+  },
+  "qbank.usesNone": "غير مستعمل",
+  "qbank.shownOf": "{shown} من {total}",
+  "qbank.listLabel": "أسئلة البنك",
+  "qbank.headingActive": {
+    "zero": "{count} نشطة",
+    "one": "سؤال نشط واحد",
+    "two": "سؤالان نشطان",
+    "few": "{count} أسئلة نشطة",
+    "many": "{count} سؤالًا نشطًا",
+    "other": "{count} سؤال نشط"
+  },
+  "qbank.headingRetired": {
+    "zero": "{count} مسحوبة",
+    "one": "سؤال مسحوب واحد",
+    "two": "سؤالان مسحوبان",
+    "few": "{count} أسئلة مسحوبة",
+    "many": "{count} سؤالًا مسحوبًا",
+    "other": "{count} سؤال مسحوب"
+  },
+  "qbank.headingUnused": {
+    "zero": "{count} لم تُستعمل",
+    "one": "سؤال واحد لم يُستعمل",
+    "two": "سؤالان لم يُستعملا",
+    "few": "{count} أسئلة لم تُستعمل",
+    "many": "{count} سؤالًا لم يُستعمل",
+    "other": "{count} سؤال لم يُستعمل"
+  },
+  "qbank.noUnused": "لا سؤال غير مستعمل",
+  "qbank.noUnusedHint": "كل أسئلة البنك موجودة في اختبار."
 }

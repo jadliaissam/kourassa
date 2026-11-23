@@ -448,7 +448,7 @@ function CourseDetail({ course }: { course: Course }) {
             id: 'questions',
             label: t('course.tab.questions'),
             badge: course.question_count === undefined ? undefined : { text: String(course.question_count), label: t('course.tab.count', { count: course.question_count }), tone: 'muted' },
-            content: <QuestionBank orgId={orgId} courseId={course.id} courseLanguage={course.language} filter={{ tag: search.tag, kind: search.kind, retired: search.retired }} />,
+            content: <QuestionBank orgId={orgId} courseId={course.id} courseLanguage={course.language} filter={{ tag: search.tag, kind: search.kind, retired: search.retired, untagged: search.untagged, unused: search.unused }} />,
           },
           ...(owner
             ? [

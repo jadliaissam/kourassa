@@ -132,7 +132,7 @@ test('a professor creates a class, edits it, regenerates its join code and runs 
   await expect(prof.getByTestId('bank-delete-submit')).toBeDisabled()
   await prof.getByTestId('bank-delete-retire').click()
   await expect(rows).toHaveCount(1)
-  await prof.getByTestId('bank-status').selectOption('retired')
+  await prof.getByTestId('bank-status-retired').click()
   await expect(rows).toHaveCount(1)
   await prof.locator('[data-testid^="bank-q-"][data-testid$="-retire"]').click()
   await expect(prof.getByTestId('bank-empty')).toBeVisible()
