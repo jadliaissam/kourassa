@@ -323,7 +323,7 @@ func realBankQuery(t *testing.T, name string) (string, []string) {
 
 // TestBankCountsLarge: a bank of 2,000 active questions (and 150 retired)
 // with 60 tags and about 12,000 uses over 300 quizzes and draws, beside
-// four other courses of 2,000 questions used as much, answers the
+// fourteen other courses of 2,000 questions used as much, answers the
 // list in a bounded time, and the new queries' plans (as the application
 // role, custom and generic) never scan the quiz tables sequentially.
 func TestBankCountsLarge(t *testing.T) {
@@ -410,8 +410,27 @@ func TestBankCountsLarge(t *testing.T) {
 	if r.Counts.NeverUsed != unused || r.Counts.Untagged != untagged {
 		t.Errorf("never used %d (want %d), untagged %d (want %d)", r.Counts.NeverUsed, unused, r.Counts.Untagged, untagged)
 	}
-	if got := decode[countsResp](t, f.do("GET", base+"?unused=1&limit=50", "", w.ProfA)); got.Next == "" && len(got.Questions) != unused {
-		t.Errorf("unused list: %d (want %d)", len(got.Questions), unused)
+	// Page through the whole unused list and compare it with the direct count.
+	seen := map[uuid.UUID]bool{}
+	for cursor := ""; ; {
+		path := base + "?unused=1&limit=50"
+		if cursor != "" {
+			path += "&cursor=" + cursor
+		}
+		pg := decode[countsResp](t, f.do("GET", path, "", w.ProfA))
+		for _, x := range pg.Questions {
+			if seen[x.ID] || x.Uses.Quizzes != 0 {
+				t.Fatalf("unused list: repeated or used question %v (%d uses)", x.ID, x.Uses.Quizzes)
+			}
+			seen[x.ID] = true
+		}
+		if pg.Next == "" {
+			break
+		}
+		cursor = pg.Next
+	}
+	if len(seen) != unused {
+		t.Errorf("unused list: %d questions over all pages (want %d)", len(seen), unused)
 	}
 	t.Logf("unused %d, untagged %d, tags %d", unused, untagged, len(r.Counts.Tags))
 
@@ -458,7 +477,14 @@ func TestBankCountsLarge(t *testing.T) {
 			var out strings.Builder
 			rollback := fmt.Errorf("rollback")
 			start := time.Now()
-			err := db.InTx(ctx, f.api, db.Scope{OrgID: org, AccountID: prof, Role: db.RoleProfessor, ReadOnly: true}, func(tx pgx.Tx) error {
+			run := func(tx pgx.Tx) error {
+				if name == "FunctionBody" {
+					// The definer runs as the function's owner (lookup policies,
+					// no app-role RLS predicates) with the caller's account setting.
+					if _, err := tx.Exec(ctx, "SELECT set_config('app.account_id', $1, true)", prof.String()); err != nil {
+						return err
+					}
+				}
 				for _, s := range []string{"SET LOCAL plan_cache_mode = " + mode, "PREPARE " + stmt + " AS " + sql} {
 					if _, err := tx.Exec(ctx, s); err != nil {
 						return fmt.Errorf("%.60s: %w", s, err)
@@ -477,7 +503,18 @@ func TestBankCountsLarge(t *testing.T) {
 					out.WriteString(l + "\n")
 				}
 				return rollback
-			})
+			}
+			var err error
+			if name == "FunctionBody" {
+				tx, berr := f.owner.Begin(ctx)
+				if berr != nil {
+					t.Fatal(berr)
+				}
+				err = run(tx)
+				_ = tx.Rollback(ctx)
+			} else {
+				err = db.InTx(ctx, f.api, db.Scope{OrgID: org, AccountID: prof, Role: db.RoleProfessor, ReadOnly: true}, run)
+			}
 			if err != nil && err != rollback {
 				t.Fatalf("%s %s: %v", name, mode, err)
 			}
