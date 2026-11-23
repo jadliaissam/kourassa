@@ -17,7 +17,11 @@
 // fixed sentence when there is none); the multiple has no distractor
 // (review); the true/false repeats the single's prompt (duplicate); with
 // cite_source and a page, the short text cites a passage the page does not
-// hold (off_source). A grading suggestion (its schema named
+// hold (off_source). When the request also asks for cloze, essay or code
+// (UX7-T06s), the answer holds only the kinds asked: for those three, a
+// valid question each (a cloze with a typed and a list blank, an essay with
+// its guidance and a word limit, a Python question) and a cloze with no
+// blank, which is dropped. A grading suggestion (its schema named
 // "grading_suggestion", M9-T05) gets, with a rubric, the highest level of
 // each criterion the prompt lists plus one repeat (dropped by the server),
 // else 14.5 points (clamped by the server to the item's points); and a
@@ -102,15 +106,59 @@ func generated(body []byte) string {
 	if m := pageRe.FindSubmatch(body); m != nil {
 		quote = strings.TrimSpace(string(m[1]))
 	}
-	return `{"questions":[` +
-		`{"kind":"single","prompt":"Le principe **FIFO** est-il celui d’une file ?","choices":[{"text":"Oui","correct":true},{"text":"Non","correct":false}],"value":null,"number":null,"tolerance":null,"accepted":[],"source_quote":` + strconv.Quote(quote) + `},` +
-		`{"kind":"single","prompt":"Question sans bonne réponse","choices":[{"text":"A","correct":false},{"text":"B","correct":false}],"value":null,"number":null,"tolerance":null,"accepted":[]},` +
-		`{"kind":"multiple","prompt":"Quelles structures sont linéaires ?","choices":[{"text":"Une liste","correct":true},{"text":"Une pile","correct":true},{"text":"Une file","correct":true}],"value":null,"number":null,"tolerance":null,"accepted":[],"source_quote":null},` +
-		`{"kind":"true_false","prompt":"Le principe **FIFO** est-il celui d’une file ?","choices":[],"value":true,"number":null,"tolerance":null,"accepted":[],"source_quote":null},` +
-		`{"kind":"numeric","prompt":"Combien de comparaisons au pire pour une recherche dichotomique dans 1024 éléments ?","choices":[],"value":null,"number":10,"tolerance":1,"accepted":[],"source_quote":` + strconv.Quote(quote) + `},` +
-		`{"kind":"short_text","prompt":"Comment appelle-t-on une fonction qui s’appelle elle-même ?","choices":[],"value":null,"number":null,"tolerance":null,"accepted":["récursive","une fonction récursive"],"source_quote":"Une fonction récursive est une fonction qui s’appelle elle-même."}` +
-		`]}`
+	old := []struct{ kind, json string }{
+		{"single", `{"kind":"single","prompt":"Le principe **FIFO** est-il celui d’une file ?","choices":[{"text":"Oui","correct":true},{"text":"Non","correct":false}],"value":null,"number":null,"tolerance":null,"accepted":[],"source_quote":` + strconv.Quote(quote) + `}`},
+		{"single", `{"kind":"single","prompt":"Question sans bonne réponse","choices":[{"text":"A","correct":false},{"text":"B","correct":false}],"value":null,"number":null,"tolerance":null,"accepted":[]}`},
+		{"multiple", `{"kind":"multiple","prompt":"Quelles structures sont linéaires ?","choices":[{"text":"Une liste","correct":true},{"text":"Une pile","correct":true},{"text":"Une file","correct":true}],"value":null,"number":null,"tolerance":null,"accepted":[],"source_quote":null}`},
+		{"true_false", `{"kind":"true_false","prompt":"Le principe **FIFO** est-il celui d’une file ?","choices":[],"value":true,"number":null,"tolerance":null,"accepted":[],"source_quote":null}`},
+		{"numeric", `{"kind":"numeric","prompt":"Combien de comparaisons au pire pour une recherche dichotomique dans 1024 éléments ?","choices":[],"value":null,"number":10,"tolerance":1,"accepted":[],"source_quote":` + strconv.Quote(quote) + `}`},
+		{"short_text", `{"kind":"short_text","prompt":"Comment appelle-t-on une fonction qui s’appelle elle-même ?","choices":[],"value":null,"number":null,"tolerance":null,"accepted":["récursive","une fonction récursive"],"source_quote":"Une fonction récursive est une fonction qui s’appelle elle-même."}`},
+	}
+	// UX7-T06s: when cloze, essay or code is asked (the instructions list the
+	// kind), the answer has, for each kind asked, a valid question, and a cloze
+	// with no blank (invalid); the fields essay and code add are always sent.
+	extra := func(kind, rest string) string {
+		return `{"kind":"` + kind + `","choices":[],"value":null,"number":null,"tolerance":null,"accepted":[],"source_quote":null,` + rest + `}`
+	}
+	added := []struct{ kind, json string }{
+		{"cloze", extra("cloze", `"prompt":"Une {{pile|~file|~liste}} suit le principe {{LIFO|dernier entré, premier sorti}}.","guidance":"","max_words":null,"language":null`)},
+		{"cloze", extra("cloze", `"prompt":"Un texte à trous sans aucun trou.","guidance":"","max_words":null,"language":null`)},
+		{"essay", extra("essay", `"prompt":"Comparez une pile et une file : donnez deux usages de chacune.","guidance":"Une bonne réponse cite LIFO et FIFO et un usage de chacune (annuler, file d’impression).","max_words":300,"language":null`)},
+		{"code", extra("code", `"prompt":"Écrivez une fonction qui inverse une liste avec une pile.","guidance":"Empiler chaque élément puis dépiler dans une nouvelle liste.","max_words":null,"language":"python"`)},
+	}
+	asked := func(kind string) bool { return bytes.Contains(body, []byte("- "+kind+":")) }
+	withNew := false
+	for _, k := range []string{"cloze", "essay", "code"} {
+		withNew = withNew || asked(k)
+	}
+	var out []string
+	if !withNew {
+		for _, it := range old {
+			out = append(out, it.json)
+		}
+	} else {
+		// The old kinds' lines are always in the instructions: the line
+		// "Allowed kinds: …" says which were asked.
+		allowed := ""
+		if m := allowedRe.FindSubmatch(body); m != nil {
+			allowed = ", " + string(m[1]) + ","
+		}
+		for _, it := range old {
+			if strings.Contains(allowed, ", "+it.kind+",") {
+				out = append(out, it.json)
+			}
+		}
+		for _, it := range added {
+			if asked(it.kind) {
+				out = append(out, it.json)
+			}
+		}
+	}
+	return `{"questions":[` + strings.Join(out, ",") + `]}`
 }
+
+// allowedRe finds the instructions' "Allowed kinds: a, b, c." line.
+var allowedRe = regexp.MustCompile(`Allowed kinds: ([a-z_, ]+)\.`)
 
 var levelRe = regexp.MustCompile(`C(\d{1,2})-L(\d{1,2})`)
 

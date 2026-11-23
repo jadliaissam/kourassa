@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -44,6 +45,8 @@ const (
 	CheckBankDuplicate    = "bank_duplicate"
 	CheckDraftDuplicate   = "draft_duplicate"
 	CheckLanguage         = "language"
+	CheckGuidance         = "guidance"          // essay, code: notes for grading present
+	CheckBlankNumbers     = "blank_numbers"     // cloze: a typed blank's only answer is its own number
 	CheckSourceQuote      = "source_quote"      // ok: the quote is in the material
 	CheckSourceNotFound   = "source_not_found"  // warn, off_source: the quote is not in it
 	CheckSourceMissing    = "source_missing"    // warn: asked, none came back
@@ -167,6 +170,23 @@ func evaluate(d draft, env *checkEnv) (status string, checks []Check, item *uuid
 		add(CheckRightAnswer, key.Number != nil, "no answer")
 	case questions.ShortText:
 		add(CheckRightAnswer, len(key.Accepted) >= 1, "no accepted answer")
+	case questions.Cloze:
+		// Every blank has its answer (BuildCloze guarantees it for a generated
+		// draft; the check is the same one the other kinds have).
+		add(CheckRightAnswer, len(data.Cloze) >= 1 && len(key.Cloze) == len(data.Cloze), "a blank has no answer")
+		// A typed blank whose only accepted answer is its position (1, 2, ...)
+		// is the numbered marker written back as an answer, not a question.
+		numbered := false
+		for i, kb := range key.Cloze {
+			if len(kb.Accepted) == 1 && strings.TrimSpace(kb.Accepted[0]) == strconv.Itoa(i+1) {
+				numbered = true
+			}
+		}
+		add(CheckBlankNumbers, !numbered, "a blank's only answer is its own number")
+	case questions.Essay, questions.Code:
+		// An essay or a code question is graded by the professor: without
+		// notes there is nothing to grade against, so the draft is for review.
+		add(CheckGuidance, strings.TrimSpace(key.Guidance) != "", "no grading notes: write what to look for")
 	}
 
 	pk := promptHash(firstRunes(d.prompt, activeCut))
@@ -177,6 +197,16 @@ func evaluate(d draft, env *checkEnv) (status string, checks []Check, item *uuid
 	text := d.prompt
 	for _, c := range data.Choices {
 		text += " " + c.Text
+	}
+	for _, b := range data.Cloze {
+		for _, o := range b.Options {
+			text += " " + o.Text
+		}
+	}
+	// An essay's notes are prose; a code question's hold solution code that
+	// the language heuristic would misread, so they are left out.
+	if d.kind == questions.Essay {
+		text += " " + key.Guidance
 	}
 	add(CheckLanguage, languageFits(env.language, text), "the text does not look like the requested language")
 

@@ -342,7 +342,7 @@ LIMIT 20;
 
 -- The chosen style examples: active questions of the course, in the given order.
 -- name: GenerationExamples :many
-SELECT q.id, q.kind, q.prompt_md, q.data FROM questions q
+SELECT q.id, q.kind, q.prompt_md, q.data, q.answer_key FROM questions q
 JOIN unnest(@ids::uuid[]) WITH ORDINALITY AS x (id, n) ON x.id = q.id
 WHERE q.course_id = @course_id AND q.owner_id = @owner_id AND q.retired_at IS NULL
 ORDER BY x.n;

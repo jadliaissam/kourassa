@@ -4,7 +4,8 @@ package ai
 // generation"). From a course's bank, the professor asks for 1 to 10
 // questions on a topic, optionally from chosen material pages (their
 // Markdown, 30,000 characters in all), among single, multiple, true_false,
-// numeric and short_text, in French, Arabic or English. The request goes
+// numeric, short_text, cloze, essay and code (UX7-T06s), in French, Arabic or
+// English. The request goes
 // through the pipeline (requests.go: caps, key, job, worker); the answer's
 // questions are each checked by internal/questions and kept as drafts (an
 // invalid one is dropped and counted). Nothing enters the bank without the
@@ -59,7 +60,7 @@ const (
 )
 
 // GenKinds are the kinds a generation may ask for, in the form's order.
-var GenKinds = []string{questions.Single, questions.Multiple, questions.TrueFalse, questions.Numeric, questions.ShortText}
+var GenKinds = []string{questions.Single, questions.Multiple, questions.TrueFalse, questions.Numeric, questions.ShortText, questions.Cloze, questions.Essay, questions.Code}
 
 var languageName = map[string]string{"fr": "French", "ar": "Modern Standard Arabic", "en": "English"}
 
@@ -141,7 +142,7 @@ func (in *generateIn) check() error {
 		in.counts = map[string]int{}
 		for k, n := range in.Counts {
 			if !slices.Contains(GenKinds, k) || n < 0 || n > maxPerKind {
-				return httpx.BadRequest("invalid_counts", "counts are 0 to 10 for single, multiple, true_false, numeric, short_text")
+				return httpx.BadRequest("invalid_counts", "counts are 0 to 10 for single, multiple, true_false, numeric, short_text, cloze, essay, code")
 			}
 			total += n
 			if n > 0 {
@@ -174,7 +175,7 @@ func (in *generateIn) check() error {
 	kinds := make([]string, 0, len(in.Kinds))
 	for _, k := range in.Kinds {
 		if !slices.Contains(GenKinds, k) {
-			return httpx.BadRequest("invalid_kinds", "kinds are among single, multiple, true_false, numeric, short_text")
+			return httpx.BadRequest("invalid_kinds", "kinds are among single, multiple, true_false, numeric, short_text, cloze, essay, code")
 		}
 		if !slices.Contains(kinds, k) {
 			kinds = append(kinds, k)
@@ -574,6 +575,10 @@ type genItem struct {
 	Tolerance   *float64 `json:"tolerance"`
 	Accepted    []string `json:"accepted"`
 	SourceQuote *string  `json:"source_quote"`
+	// Guidance (essay, code), MaxWords (essay) and Language (code): UX7-T06s.
+	Guidance string  `json:"guidance"`
+	MaxWords *int    `json:"max_words"`
+	Language *string `json:"language"`
 }
 
 type genAnswer struct {
@@ -585,6 +590,23 @@ type genAnswer struct {
 func generateSchema(kinds []string, cite bool) json.RawMessage {
 	enum, _ := json.Marshal(kinds)
 	quote, required := "", `"kind","prompt","choices","value","number","tolerance","accepted"`
+	// The fields of essay and code come only with those kinds, so a request
+	// for the older kinds sends the schema it always did (UX7-T06s).
+	extra := ""
+	essay, code := slices.Contains(kinds, questions.Essay), slices.Contains(kinds, questions.Code)
+	if essay || code {
+		extra += `,"guidance":{"type":"string"}`
+		required += `,"guidance"`
+	}
+	if essay {
+		extra += `,"max_words":{"anyOf":[{"type":"integer"},{"type":"null"}]}`
+		required += `,"max_words"`
+	}
+	if code {
+		langs, _ := json.Marshal(questions.Languages)
+		extra += `,"language":{"anyOf":[{"type":"string","enum":` + string(langs) + `},{"type":"null"}]}`
+		required += `,"language"`
+	}
 	if cite {
 		quote = `,"source_quote":{"anyOf":[{"type":"string"},{"type":"null"}]}`
 		required += `,"source_quote"`
@@ -597,7 +619,7 @@ func generateSchema(kinds []string, cite bool) json.RawMessage {
 		`"value":{"anyOf":[{"type":"boolean"},{"type":"null"}]},` +
 		`"number":{"anyOf":[{"type":"number"},{"type":"null"}]},` +
 		`"tolerance":{"anyOf":[{"type":"number"},{"type":"null"}]},` +
-		`"accepted":{"type":"array","items":{"type":"string"}}` + quote +
+		`"accepted":{"type":"array","items":{"type":"string"}}` + extra + quote +
 		`},"required":[` + required + `],"additionalProperties":false}}},` +
 		`"required":["questions"],"additionalProperties":false}`)
 }
@@ -643,9 +665,34 @@ func generateSystem(g dbq.AiGeneration, fence string, examples, existing bool) s
 - true_false: a statement in "prompt"; "value" says whether it is true.
 - numeric: "number" is the exact answer, "tolerance" the accepted difference (0 for exact).
 - short_text: "accepted" holds 1 to 5 short accepted answers (a word or a few words).
-Leave the fields of other kinds empty: "choices" and "accepted" empty arrays, "value", "number" and "tolerance" null.
-"prompt" is the question in Markdown, without the answer. Choices are distinct, each one line.
 `)
+	if slices.Contains(g.Kinds, questions.Cloze) {
+		b.WriteString(`- cloze: "prompt" is a short text with 1 to 20 blanks written in place. A blank typed by the student is {{answer}}, or {{answer|other accepted answer}}. A blank picked from a list is {{right option|~wrong option|~wrong option}}: exactly one right option, then 1 to 5 wrong ones, each starting with ~. A blank holds one line, no { or }, an answer of a few words at most. Do not number the blanks. The blanks are the answers: write nothing else that gives them away.
+`)
+	}
+	if slices.Contains(g.Kinds, questions.Essay) {
+		b.WriteString(`- essay: "prompt" is an open question or task answered with a written text; "guidance" holds notes for the professor who grades it (a model answer, the points to look for), never shown to students; "max_words" is a reasonable word limit (1 to 1500) or null.
+`)
+	}
+	if slices.Contains(g.Kinds, questions.Code) {
+		b.WriteString(`- code: "prompt" asks the student to write or fix a short piece of code; it may hold fenced code blocks; "language" is the programming language, one of ` + strings.Join(questions.Languages, ", ") + `; "guidance" holds notes for the professor who grades it (a model solution, what to check), never shown to students. The code is never run.
+`)
+	}
+	// The fields of other kinds are listed only as far as the schema has them.
+	nulls := []string{`"value"`, `"number"`, `"tolerance"`}
+	if slices.Contains(g.Kinds, questions.Essay) {
+		nulls = append(nulls, `"max_words"`)
+	}
+	if slices.Contains(g.Kinds, questions.Code) {
+		nulls = append(nulls, `"language"`)
+	}
+	nullList := strings.Join(nulls[:len(nulls)-1], ", ") + " and " + nulls[len(nulls)-1]
+	empty := "Leave the fields of other kinds empty: \"choices\" and \"accepted\" empty arrays, " + nullList + " null"
+	if slices.ContainsFunc(g.Kinds, func(k string) bool { return k == questions.Essay || k == questions.Code }) {
+		empty += ", \"guidance\" an empty string"
+	}
+	b.WriteString(empty + ".\n")
+	b.WriteString("\"prompt\" is the question in Markdown, without the answer. Choices are distinct, each one line.\n")
 	b.WriteString("Difficulty, " + levelText[g.Level] + ".\n")
 	if g.CiteSource {
 		fmt.Fprintf(&b, "\"source_quote\" is the passage of the text or pages given that supports the answer, copied as it is written there, at most %d characters, or null when no passage supports it.\n", maxQuote)
@@ -718,9 +765,18 @@ func generateUser(g dbq.AiGeneration, items []dbq.GenerationItemsRow, examples [
 	}
 	for _, ex := range examples {
 		b.WriteString("\nStyle example (" + ex.Kind + "):\n" + open)
-		b.WriteString(firstRunes(ex.PromptMd, exampleCut))
 		var d questions.Data
-		if json.Unmarshal(ex.Data, &d) == nil {
+		var k questions.Key
+		parsed := json.Unmarshal(ex.Data, &d) == nil
+		if ex.Kind == questions.Cloze && parsed && json.Unmarshal(ex.AnswerKey, &k) == nil {
+			// A cloze is shown with its blanks written out, as the professor
+			// writes them, not as the stored numbered markers.
+			written, _ := questions.AuthoredCloze(ex.PromptMd, d, k)
+			b.WriteString(firstRunes(written, exampleCut))
+		} else {
+			b.WriteString(firstRunes(ex.PromptMd, exampleCut))
+		}
+		if parsed {
 			for _, c := range d.Choices {
 				b.WriteString("\n- " + firstRunes(strings.ReplaceAll(c.Text, "\n", " "), choiceCut))
 			}
@@ -865,14 +921,40 @@ func checkItem(raw json.RawMessage, kinds []string) (draft, bool) {
 	if err != nil {
 		return draft{}, false
 	}
-	in := questions.Input{Value: it.Value, Number: it.Number, Tolerance: it.Tolerance, Accepted: it.Accepted}
-	if it.Kind == questions.Single || it.Kind == questions.Multiple {
-		for _, c := range it.Choices {
-			in.Choices = append(in.Choices, questions.ChoiceInput{Text: c.Text, Correct: c.Correct})
+	newID := func() string { return uuid.NewString() }
+	var (
+		d questions.Data
+		k questions.Key
+	)
+	switch it.Kind {
+	case questions.Cloze:
+		// The blanks are written in the prompt, as the bank's form takes them;
+		// the draft keeps the prompt with numbered markers, as the bank stores it.
+		// Partial credit is on, as the bank's form offers it by default.
+		prompt, d, k, err = questions.BuildCloze(prompt, true, nil, newID)
+	default:
+		in := questions.Input{Value: it.Value, Number: it.Number, Tolerance: it.Tolerance, Accepted: it.Accepted}
+		switch it.Kind {
+		case questions.Single, questions.Multiple:
+			for _, c := range it.Choices {
+				in.Choices = append(in.Choices, questions.ChoiceInput{Text: c.Text, Correct: c.Correct})
+			}
+		case questions.Essay:
+			in.Guidance = it.Guidance
+			if w := it.MaxWords; w != nil && *w > 0 {
+				// A limit over the bank's is brought back to it; none or a non-positive one: no limit.
+				mw := min(*w, questions.MaxWords)
+				in.MaxWords = &mw
+			}
+		case questions.Code:
+			in.Guidance = it.Guidance
+			if it.Language != nil {
+				in.Language = *it.Language
+			}
 		}
+		// Choice IDs are random, as the bank's: their order tells nothing.
+		d, k, err = questions.Build(it.Kind, in, nil, newID)
 	}
-	// Choice IDs are random, as the bank's: their order tells nothing.
-	d, k, err := questions.Build(it.Kind, in, nil, func() string { return uuid.NewString() })
 	if err != nil {
 		return draft{}, false
 	}

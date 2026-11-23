@@ -352,7 +352,7 @@ func (q *Queries) FinishAIRequest(ctx context.Context, arg FinishAIRequestParams
 }
 
 const generationExamples = `-- name: GenerationExamples :many
-SELECT q.id, q.kind, q.prompt_md, q.data FROM questions q
+SELECT q.id, q.kind, q.prompt_md, q.data, q.answer_key FROM questions q
 JOIN unnest($1::uuid[]) WITH ORDINALITY AS x (id, n) ON x.id = q.id
 WHERE q.course_id = $2 AND q.owner_id = $3 AND q.retired_at IS NULL
 ORDER BY x.n
@@ -365,10 +365,11 @@ type GenerationExamplesParams struct {
 }
 
 type GenerationExamplesRow struct {
-	ID       uuid.UUID
-	Kind     string
-	PromptMd string
-	Data     []byte
+	ID        uuid.UUID
+	Kind      string
+	PromptMd  string
+	Data      []byte
+	AnswerKey []byte
 }
 
 // The chosen style examples: active questions of the course, in the given order.
@@ -386,6 +387,7 @@ func (q *Queries) GenerationExamples(ctx context.Context, arg GenerationExamples
 			&i.Kind,
 			&i.PromptMd,
 			&i.Data,
+			&i.AnswerKey,
 		); err != nil {
 			return nil, err
 		}

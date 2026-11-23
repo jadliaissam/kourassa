@@ -188,7 +188,7 @@ func TestGenerateOptionsRefusals(t *testing.T) {
 		{"no source", `{"provider":"openai","kinds":["single"],"count":2,"language":"fr"}`, "invalid_source"},
 		{"counts and kinds", `{"provider":"openai","topic":"x","kinds":["single"],"counts":{"single":1},"language":"fr"}`, "invalid_counts"},
 		{"counts and count", `{"provider":"openai","topic":"x","count":1,"counts":{"single":1},"language":"fr"}`, "invalid_counts"},
-		{"counts unknown kind", `{"provider":"openai","topic":"x","counts":{"essay":1},"language":"fr"}`, "invalid_counts"},
+		{"counts unknown kind", `{"provider":"openai","topic":"x","counts":{"word_bag":1},"language":"fr"}`, "invalid_counts"},
 		{"counts over 10", `{"provider":"openai","topic":"x","counts":{"single":11},"language":"fr"}`, "invalid_counts"},
 		{"counts negative", `{"provider":"openai","topic":"x","counts":{"single":-1,"numeric":2},"language":"fr"}`, "invalid_counts"},
 		{"counts total 0", `{"provider":"openai","topic":"x","counts":{"single":0},"language":"fr"}`, "invalid_counts"},

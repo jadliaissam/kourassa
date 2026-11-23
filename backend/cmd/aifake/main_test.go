@@ -35,3 +35,37 @@ func TestGeneratedQuotes(t *testing.T) {
 		}
 	}
 }
+
+// With cloze, essay or code asked (UX7-T06s), the answer holds the kinds
+// asked only: the new ones each valid, and a cloze with no blank.
+func TestGeneratedNewKinds(t *testing.T) {
+	for _, tc := range []struct {
+		allowed string
+		want    string
+	}{
+		{"cloze, essay, code", "cloze,cloze,essay,code"},
+		{"single, essay", "single,single,essay"},
+		{"short_text, code", "short_text,code"},
+	} {
+		sys := "Allowed kinds: " + tc.allowed + ".\n"
+		for _, k := range strings.Split(tc.allowed, ", ") {
+			sys += "- " + k + ": rule\n"
+		}
+		body, _ := json.Marshal(map[string]any{"messages": []map[string]string{{"role": "system", "content": sys}}})
+		var a struct {
+			Questions []struct {
+				Kind string `json:"kind"`
+			} `json:"questions"`
+		}
+		if err := json.Unmarshal([]byte(generated(body)), &a); err != nil {
+			t.Fatal(err)
+		}
+		var kinds []string
+		for _, q := range a.Questions {
+			kinds = append(kinds, q.Kind)
+		}
+		if got := strings.Join(kinds, ","); got != tc.want {
+			t.Errorf("%s: %s want %s", tc.allowed, got, tc.want)
+		}
+	}
+}

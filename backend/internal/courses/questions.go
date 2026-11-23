@@ -257,6 +257,9 @@ type questionInput struct {
 	questions.Input
 	Points *float64 `json:"points"`
 	Tags   []string `json:"tags"`
+	// partialSet: partial_credit was in the body (set by the draft accept,
+	// which keeps the draft's value when it was not).
+	partialSet bool
 }
 
 // built is a checked input, ready to store.

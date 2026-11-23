@@ -55,7 +55,16 @@ type Draft struct {
 	Number    *float64         `json:"number"`
 	Tolerance float64          `json:"tolerance"`
 	Accepted  []string         `json:"accepted"`
-	Points    float64          `json:"points"`
+	// Blanks (cloze; the prompt is then given as written, as the bank's
+	// question is), MaxWords (essay), Language (code), Guidance (both):
+	// UX7-T06s, the bank's own fields.
+	Blanks []questions.AuthoredBlank `json:"blanks"`
+	// PartialCredit: the draft's, to pre-fill the review (a generated cloze has it on).
+	PartialCredit bool    `json:"partial_credit"`
+	MaxWords      int     `json:"max_words"`
+	Language      string  `json:"language"`
+	Guidance      string  `json:"guidance"`
+	Points        float64 `json:"points"`
 	// Tags are the extra tags chosen for the generation (the accept adds IA
 	// first); SourceQuote the passage cited when it was asked for.
 	Tags        []string  `json:"tags"`
@@ -97,8 +106,9 @@ func draftView(x dbq.AiQuestionDraft) (Draft, error) {
 		return Draft{}, err
 	}
 	v := Draft{ID: x.ID, RequestID: x.RequestID, Kind: x.Kind, PromptMD: x.PromptMd, Choices: []QuestionChoice{},
-		Value: k.Value, Number: k.Number, Tolerance: k.Tolerance, Accepted: k.Accepted, Points: pointsOf(x.DefaultPoints),
-		Tags: tagsOf(x.Tags), SourceQuote: x.SourceQuote, CreatedAt: x.CreatedAt, ExpiresAt: x.ExpiresAt,
+		Value: k.Value, Number: k.Number, Tolerance: k.Tolerance, Accepted: k.Accepted, Blanks: []questions.AuthoredBlank{}, PartialCredit: d.PartialCredit, MaxWords: d.MaxWords, Language: d.Language, Guidance: k.Guidance,
+		Points: pointsOf(x.DefaultPoints),
+		Tags:   tagsOf(x.Tags), SourceQuote: x.SourceQuote, CreatedAt: x.CreatedAt, ExpiresAt: x.ExpiresAt,
 		Status: x.Status, Checks: []DraftCheck{}, SourceItemID: x.SourceItemID}
 	if err := json.Unmarshal(x.Checks, &v.Checks); err != nil {
 		return Draft{}, err
@@ -108,6 +118,9 @@ func draftView(x dbq.AiQuestionDraft) (Draft, error) {
 	}
 	for _, c := range d.Choices {
 		v.Choices = append(v.Choices, QuestionChoice{ID: c.ID, Text: c.Text, Correct: slices.Contains(k.Correct, c.ID)})
+	}
+	if x.Kind == questions.Cloze {
+		v.PromptMD, v.Blanks = questions.AuthoredCloze(x.PromptMd, d, k)
 	}
 	return v, nil
 }
@@ -185,6 +198,10 @@ func (s *Service) acceptDraft(w http.ResponseWriter, r *http.Request, a auth.Act
 		if err := dec.Decode(&x); err != nil || dec.More() {
 			return httpx.BadRequest("bad_request", "the body is not a question")
 		}
+		// An edit that leaves partial_credit out keeps the draft's value.
+		var keys map[string]json.RawMessage
+		_ = json.Unmarshal(body, &keys)
+		_, x.partialSet = keys["partial_credit"]
 		in = &x
 	}
 	c, err := lockedCourse(r, ca, q)
@@ -217,6 +234,9 @@ func acceptTaken(ctx context.Context, q *dbq.Queries, a auth.Actor, course, owne
 		var prev questions.Data
 		if err := json.Unmarshal(d.Data, &prev); err != nil {
 			return Question{}, err
+		}
+		if !in.partialSet {
+			in.PartialCredit = prev.PartialCredit
 		}
 		if b, err = in.build(d.Kind, &prev); err != nil {
 			return Question{}, err

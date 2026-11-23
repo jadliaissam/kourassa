@@ -355,7 +355,7 @@ func TestStudentPurgeCoversEveryAccountReference(t *testing.T) {
 		"professor_ai_keys.owner_id": notStudent, "questions.owner_id": notStudent, "roster_imports.created_by": notStudent, "roster_invites.sent_by": notStudent, "student_reminders.sent_by": notStudent,
 		"rubrics.owner_id": notStudent, "sessions.impersonator_id": notStudent,
 		"audit_log.actor_id": history, "audit_log.target_id": history,
-		"ai_generations.item_ids": notAccount, "grade_publications.assessment_ids": notAccount, "roster_entries.group_ids": notAccount,
+		"ai_generations.item_ids": notAccount, "ai_generations.example_ids": notAccount, "grade_publications.assessment_ids": notAccount, "roster_entries.group_ids": notAccount,
 	}
 	// A not_student FK that does not fail on a deleted account: allowed only
 	// for these (the merge's list, each a professor's or the admin's row).

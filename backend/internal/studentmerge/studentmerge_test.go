@@ -264,7 +264,7 @@ func TestMergeCoversEveryAccountReference(t *testing.T) {
 		// History.
 		"audit_log.actor_id": history, "audit_log.target_id": history,
 		// uuid[] columns: none holds an account.
-		"ai_generations.item_ids": notAccount, "grade_publications.assessment_ids": notAccount, "roster_entries.group_ids": notAccount,
+		"ai_generations.item_ids": notAccount, "ai_generations.example_ids": notAccount, "grade_publications.assessment_ids": notAccount, "roster_entries.group_ids": notAccount,
 	}
 	// A not_student FK whose deletion would not fail on the absorbed id (it
 	// cascades or sets null): allowed only for these, each for a reason.
