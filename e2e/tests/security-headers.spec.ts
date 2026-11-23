@@ -83,7 +83,7 @@ test('Markdown, the editor and the quiz word bag render with no Trusted Types vi
   await expect(preview.locator('table')).toBeVisible()
   await expect(preview).toContainText('<img src=x onerror=alert(1)>')
   await expect(preview.locator('img, script')).toHaveCount(0)
-  await prof.getByTestId('question-kind').selectOption('word_bag')
+  await prof.getByTestId('question-kind-word_bag-option').click()
   await prof.getByTestId('question-prompt').fill('Le tri [[fusion]] est en O(n [[log]] n) ; **gras** [[1]].')
   await prof.getByTestId('question-distractors').fill('bulles, <b>tas</b>')
   await expect(prof.getByTestId('wordbag-blank-2')).toBeVisible()

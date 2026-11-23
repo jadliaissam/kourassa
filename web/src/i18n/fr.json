@@ -4279,5 +4279,38 @@
     "other": "{count} jamais utilisées"
   },
   "qbank.noUnused": "Aucune question inutilisée",
-  "qbank.noUnusedHint": "Toutes les questions de la banque sont dans un quiz."
+  "qbank.noUnusedHint": "Toutes les questions de la banque sont dans un quiz.",
+  "qeditor.kindTitle": "1. Type de question",
+  "qeditor.contentTitleNumbered": "2. Énoncé et réponses",
+  "qeditor.contentTitle": "Énoncé et réponses",
+  "qeditor.createAnother": "Créer et ajouter une autre",
+  "qeditor.rightAnswer": "Bonne réponse",
+  "qeditor.kindHint.single": "Une seule bonne réponse",
+  "qeditor.kindHint.multiple": "Plusieurs bonnes réponses",
+  "qeditor.kindHint.true_false": "Une affirmation à juger",
+  "qeditor.kindHint.numeric": "Nombre avec tolérance",
+  "qeditor.kindHint.short_text": "Mot ou expression attendus",
+  "qeditor.kindHint.word_bag": "Mots à placer depuis une liste",
+  "qeditor.kindHint.matching": "Relier chaque élément à sa réponse",
+  "qeditor.kindHint.ordering": "Remettre des éléments dans l’ordre",
+  "qeditor.kindHint.cloze": "Mots à saisir ou à choisir dans un texte",
+  "qeditor.kindHint.essay": "Réponse libre, corrigée à la main",
+  "qeditor.kindHint.code": "Programme à écrire, corrigé à la main",
+  "qeditor.preview.title": "Aperçu étudiant",
+  "qeditor.preview.device": "Appareil de l’aperçu",
+  "qeditor.preview.desktop": "Ordinateur",
+  "qeditor.preview.phone": "Téléphone",
+  "qeditor.preview.points": {
+    "one": "{count} pt",
+    "other": "{count} pts"
+  },
+  "qeditor.preview.noPrompt": "L’énoncé apparaîtra ici.",
+  "qeditor.preview.number": "Réponse numérique",
+  "qeditor.preview.text": "Réponse courte",
+  "qeditor.preview.essay": "Réponse rédigée par l’étudiant",
+  "qeditor.preview.maxWords": {
+    "one": "{count} mot au maximum",
+    "other": "{count} mots au maximum"
+  },
+  "qeditor.preview.interactive": "L’aperçu interactif de cette question est dans le formulaire."
 }

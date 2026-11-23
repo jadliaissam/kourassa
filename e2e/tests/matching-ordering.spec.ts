@@ -133,7 +133,7 @@ test('matching and ordering: written in the bank, answered on a phone in French 
 
   // The bank: a matching question (extra answer, partial credit left on) and an ordering one.
   await prof.goto(`/workspace/${orgId}/courses/${course.id}/questions/new`)
-  await prof.getByTestId('question-kind').selectOption('matching')
+  await prof.getByTestId('question-kind-matching-option').click()
   await expect(prof.getByTestId('question-partial')).toBeChecked()
   await prof.getByTestId('question-prompt').fill('Associez chaque capitale à son pays.')
   const pairs: [string, string][] = [['Rabat', 'Maroc'], ['Tunis', 'Tunisie'], ['Alger', 'Algérie']]
@@ -151,7 +151,7 @@ test('matching and ordering: written in the bank, answered on a phone in French 
   await expect(prof.locator('[data-testid^="bank-q-"][data-testid$="-open"]')).toHaveCount(1)
 
   await prof.getByTestId('bank-new').click()
-  await prof.getByTestId('question-kind').selectOption('ordering')
+  await prof.getByTestId('question-kind-ordering-option').click()
   await expect(prof.getByTestId('question-partial')).toBeChecked()
   await prof.getByTestId('question-prompt').fill('Remettez les étapes de rédaction dans l’ordre.')
   for (const [i, text] of ORDER.entries()) {

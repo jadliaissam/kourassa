@@ -4756,5 +4756,46 @@
     "other": "{count} سؤال لم يُستعمل"
   },
   "qbank.noUnused": "لا سؤال غير مستعمل",
-  "qbank.noUnusedHint": "كل أسئلة البنك موجودة في اختبار."
+  "qbank.noUnusedHint": "كل أسئلة البنك موجودة في اختبار.",
+  "qeditor.kindTitle": "1. نوع السؤال",
+  "qeditor.contentTitleNumbered": "2. نص السؤال والأجوبة",
+  "qeditor.contentTitle": "نص السؤال والأجوبة",
+  "qeditor.createAnother": "إنشاء وإضافة سؤال آخر",
+  "qeditor.rightAnswer": "الجواب الصحيح",
+  "qeditor.kindHint.single": "جواب صحيح واحد",
+  "qeditor.kindHint.multiple": "عدة أجوبة صحيحة",
+  "qeditor.kindHint.true_false": "عبارة يُحكم عليها",
+  "qeditor.kindHint.numeric": "عدد مع هامش تسامح",
+  "qeditor.kindHint.short_text": "كلمة أو عبارة مطلوبة",
+  "qeditor.kindHint.word_bag": "كلمات تُوضع من قائمة",
+  "qeditor.kindHint.matching": "ربط كل عنصر بجوابه",
+  "qeditor.kindHint.ordering": "ترتيب العناصر",
+  "qeditor.kindHint.cloze": "كلمات تُكتب أو تُختار داخل نص",
+  "qeditor.kindHint.essay": "جواب حر يُصحَّح يدويًا",
+  "qeditor.kindHint.code": "برنامج يُكتب ويُصحَّح يدويًا",
+  "qeditor.preview.title": "معاينة الطالب",
+  "qeditor.preview.device": "جهاز المعاينة",
+  "qeditor.preview.desktop": "حاسوب",
+  "qeditor.preview.phone": "هاتف",
+  "qeditor.preview.points": {
+    "zero": "{count} نقطة",
+    "one": "نقطة واحدة",
+    "two": "نقطتان",
+    "few": "{count} نقاط",
+    "many": "{count} نقطة",
+    "other": "{count} نقطة"
+  },
+  "qeditor.preview.noPrompt": "سيظهر نص السؤال هنا.",
+  "qeditor.preview.number": "جواب رقمي",
+  "qeditor.preview.text": "جواب قصير",
+  "qeditor.preview.essay": "جواب يحرره الطالب",
+  "qeditor.preview.maxWords": {
+    "zero": "الحد الأقصى: {count} كلمة",
+    "one": "الحد الأقصى: كلمة واحدة",
+    "two": "الحد الأقصى: كلمتان",
+    "few": "الحد الأقصى: {count} كلمات",
+    "many": "الحد الأقصى: {count} كلمة",
+    "other": "الحد الأقصى: {count} كلمة"
+  },
+  "qeditor.preview.interactive": "المعاينة التفاعلية لهذا السؤال موجودة في النموذج."
 }

@@ -73,7 +73,7 @@ test('cloze: written in the bank, answered on a phone in French and Arabic, scor
 
   // The bank: the legend, a malformed blank named at once, partial credit on by default.
   await prof.goto(`/workspace/${orgId}/courses/${course.id}/questions/new`)
-  await prof.getByTestId('question-kind').selectOption('cloze')
+  await prof.getByTestId('question-kind-cloze-option').click()
   await expect(prof.getByTestId('question-partial')).toBeChecked()
   await expect(prof.getByTestId('question-cloze-legend')).toContainText('{{Rabat|~Fès|~Tanger}}')
   await expect(prof.getByTestId('question-cloze-syntax-escape')).toContainText('\\{\\{')
