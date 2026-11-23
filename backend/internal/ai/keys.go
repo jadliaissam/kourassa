@@ -114,6 +114,7 @@ func (s *Service) Routes(reg *authz.Registry) {
 	// Question generation (M9-T04a, generate.go); the drafts' routes are the bank's (internal/courses).
 	reg.Handle("POST /app/courses/{id}/ai/generate", authz.Professor, s.ownTx(authz.Create, s.generate))
 	reg.Handle("GET /app/courses/{id}/ai/generations", authz.Professor, s.own(authz.Read, s.generations))
+	reg.Handle("POST /app/courses/{id}/ai/generations/{gid}/cancel", authz.Professor, s.ownTx(authz.Update, s.cancelGeneration))
 	// Grading suggestions (M9-T05a, suggest.go).
 	reg.Handle("POST /app/classes/{id}/assignments/{aid}/grades/{memberId}/ai/suggest", authz.Professor, s.ownTx(authz.Create, s.suggestAssignment))
 	reg.Handle("GET /app/classes/{id}/assignments/{aid}/ai/suggestions", authz.Professor, s.own(authz.Read, s.assignmentSuggestions))

@@ -139,7 +139,9 @@ func TestGenerateRefusals(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, c := range []struct{ body, code string }{
-		{`{"provider":"openai","topic":"","kinds":["single"],"count":3,"language":"fr"}`, "invalid_topic"},
+		{`{"provider":"openai","topic":"","kinds":["single"],"count":3,"language":"fr"}`, "invalid_source"},
+		{`{"provider":"openai","topic":"  ","text":" ","kinds":["single"],"count":3,"language":"fr"}`, "invalid_source"},
+		{`{"provider":"openai","topic":"` + strings.Repeat("x", 501) + `","kinds":["single"],"count":3,"language":"fr"}`, "invalid_topic"},
 		{`{"provider":"openai","topic":"x","kinds":["single"],"count":0,"language":"fr"}`, "invalid_count"},
 		{`{"provider":"openai","topic":"x","kinds":["single"],"count":11,"language":"fr"}`, "invalid_count"},
 		{`{"provider":"openai","topic":"x","kinds":["single"],"count":3,"language":"de"}`, "invalid_language"},

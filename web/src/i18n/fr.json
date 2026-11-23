@@ -222,6 +222,7 @@
   "aiGen.provider": "Fournisseur",
   "aiGen.recent": "Générations récentes",
   "aiGen.rightAnswer": "bonne réponse",
+  "aiGen.canceled": "Annulée",
   "aiGen.running": "Génération en cours…",
   "aiGen.started": "Génération lancée : les brouillons apparaîtront dans la banque.",
   "aiGen.submit": "Générer",

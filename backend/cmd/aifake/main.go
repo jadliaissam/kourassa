@@ -87,7 +87,7 @@ func main() {
 
 // generated is the fake's answer to a question generation.
 const generated = `{"questions":[` +
-	`{"kind":"single","prompt":"Quelle structure suit le principe **FIFO** ?","choices":[{"text":"Une file","correct":true},{"text":"Une pile","correct":false},{"text":"Un arbre","correct":false}],"value":null,"number":null,"tolerance":null,"accepted":[]},` +
+	`{"kind":"single","prompt":"Quelle structure suit le principe **FIFO** ?","choices":[{"text":"Une file","correct":true},{"text":"Une pile","correct":false},{"text":"Un arbre","correct":false}],"value":null,"number":null,"tolerance":null,"accepted":[],"source_quote":"Une file suit le principe FIFO."},` +
 	`{"kind":"single","prompt":"Question sans bonne réponse","choices":[{"text":"A","correct":false},{"text":"B","correct":false}],"value":null,"number":null,"tolerance":null,"accepted":[]},` +
 	`{"kind":"multiple","prompt":"Quelles structures sont linéaires ?","choices":[{"text":"Une liste","correct":true},{"text":"Une pile","correct":true},{"text":"Un graphe","correct":false}],"value":null,"number":null,"tolerance":null,"accepted":[]},` +
 	`{"kind":"true_false","prompt":"Une pile suit le principe LIFO.","choices":[],"value":true,"number":null,"tolerance":null,"accepted":[]},` +

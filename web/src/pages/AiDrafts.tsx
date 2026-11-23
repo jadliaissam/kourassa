@@ -119,7 +119,7 @@ function GenerationRow({ g }: { g: Generation }) {
   const { t } = useI18n()
   const fmt = useFormat()
   const id = `bank-ai-generation-${g.id}`
-  const state = g.status === 'done' ? 'ok' : g.status === 'failed' ? 'failed' : 'running'
+  const state = g.status === 'done' ? 'ok' : g.status === 'failed' ? 'failed' : g.status === 'canceled' ? 'canceled' : 'running'
   return (
     <li data-testid={id} data-state={state} role="status" className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
       <span data-testid={`${id}-topic`} dir="auto" className="min-w-0 max-w-full truncate font-medium">
@@ -134,9 +134,11 @@ function GenerationRow({ g }: { g: Generation }) {
       >
         {state === 'running'
           ? t('aiGen.running')
-          : state === 'ok'
-            ? t('aiGen.done', { drafts: fmt.number(g.drafts), dropped: fmt.number(g.dropped) })
-            : t('aiGen.failed', { reason: t(GENERATION_FAILURES[g.error_code ?? ''] ?? 'ai.test.error.generic') })}
+          : state === 'canceled'
+            ? t('aiGen.canceled')
+            : state === 'ok'
+              ? t('aiGen.done', { drafts: fmt.number(g.drafts), dropped: fmt.number(g.dropped) })
+              : t('aiGen.failed', { reason: t(GENERATION_FAILURES[g.error_code ?? ''] ?? 'ai.test.error.generic') })}
       </span>
       {state === 'failed' && g.provider_code && (
         <span data-testid={`${id}-provider-code`} className="text-xs text-fg-muted">

@@ -158,3 +158,40 @@ func TestAIDrafts(t *testing.T) {
 		t.Errorf("audits: %v", a)
 	}
 }
+
+// TestAIDraftsOptions (UX7-T04s): a draft lists its extra tags and the cited
+// passage (null when none); an accept as generated tags the question IA first
+// and then the draft's tags; another professor's list is 404.
+func TestAIDraftsOptions(t *testing.T) {
+	f := newFixture(t)
+	w := f.world
+	ctx := context.Background()
+	course := decode[one](t, f.do("POST", "/app/courses", `{"title":"Algo","language":"fr"}`, w.ProfA)).Course.ID
+	base := "/app/courses/" + course.String() + "/ai/drafts"
+	plain := f.seedDraft(t, w.A.Professor.ID, course, 0, "true_false", "Sans options", `{}`, `{"value":true}`)
+	rich := f.seedDraft(t, w.A.Professor.ID, course, 1, "true_false", "Avec options", `{}`, `{"value":false}`)
+	if _, err := f.owner.Exec(ctx, `UPDATE ai_question_drafts SET tags = ARRAY['Chapitre 1','tris'], source_quote = 'Une pile suit LIFO.' WHERE id = $1`, rich); err != nil {
+		t.Fatal(err)
+	}
+	var got = map[uuid.UUID]courses.Draft{}
+	for _, d := range decode[draftsResp](t, f.do("GET", base, "", w.ProfA)).Drafts {
+		got[d.ID] = d
+	}
+	if p := got[plain]; p.SourceQuote != nil || p.Tags == nil || len(p.Tags) != 0 {
+		t.Fatalf("plain: %+v", p)
+	}
+	if r := got[rich]; r.SourceQuote == nil || *r.SourceQuote != "Une pile suit LIFO." || strings.Join(r.Tags, "|") != "Chapitre 1|tris" {
+		t.Fatalf("rich: %+v", r)
+	}
+	q := decode[questionOne](t, f.do("POST", base+"/"+rich.String()+"/accept", "", w.ProfA)).Question
+	if strings.Join(q.Tags, "|") != "IA|Chapitre 1|tris" {
+		t.Fatalf("accepted tags: %v", q.Tags)
+	}
+	q = decode[questionOne](t, f.do("POST", base+"/"+plain.String()+"/accept", "", w.ProfA)).Question
+	if strings.Join(q.Tags, "|") != "IA" {
+		t.Fatalf("plain tags: %v", q.Tags)
+	}
+	if rec := f.do("GET", base, "", w.ProfB); rec.Code != http.StatusNotFound {
+		t.Errorf("another professor: %d", rec.Code)
+	}
+}

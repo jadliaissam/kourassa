@@ -234,6 +234,7 @@
   "aiGen.provider": "المزوّد",
   "aiGen.recent": "عمليات التوليد الأخيرة",
   "aiGen.rightAnswer": "إجابة صحيحة",
+  "aiGen.canceled": "أُلغي",
   "aiGen.running": "التوليد جارٍ…",
   "aiGen.started": "بدأ التوليد: ستظهر المسودات في بنك الأسئلة.",
   "aiGen.submit": "توليد",

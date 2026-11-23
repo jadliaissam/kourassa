@@ -225,6 +225,7 @@ test('the bank shows the drafts and the recent generations; a draft is accepted 
         dropped: 0,
       }),
       gen('rr', { status: 'running' }),
+      gen('rc', { status: 'canceled', drafts: 0, dropped: 0 }),
     ],
   })
   const { container } = renderApp('/workspace/org-a/courses/c1?tab=questions')
@@ -240,6 +241,8 @@ test('the bank shows the drafts and the recent generations; a draft is accepted 
   expect(screen.getByTestId('bank-ai-generation-rf-state')).toHaveTextContent('Échec : le fournisseur refuse la clé')
   expect(screen.getByTestId('bank-ai-generation-rf-provider-code-value')).toHaveTextContent('authentication_error')
   expect(screen.getByTestId('bank-ai-generation-rr')).toHaveAttribute('data-state', 'running')
+  expect(screen.getByTestId('bank-ai-generation-rc')).toHaveAttribute('data-state', 'canceled')
+  expect(screen.getByTestId('bank-ai-generation-rc-state')).toHaveTextContent('Annulée')
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
 

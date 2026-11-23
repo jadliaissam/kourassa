@@ -121,7 +121,7 @@ export const setAiClassOrgKey = (orgId: string, classId: string, enabled: boolea
 // request's id, the worker calls the provider, and `ai.request_done {id}` on
 // the professor's user: topic says it settled. Nothing polls: the event (or
 // the socket's refetch after a gap) reads the request again.
-export type AiRequestStatus = 'queued' | 'running' | 'done' | 'failed'
+export type AiRequestStatus = 'queued' | 'running' | 'done' | 'failed' | 'canceled'
 
 export interface AiRequest {
   id: string
@@ -138,7 +138,7 @@ export interface AiRequest {
   finished_at: string | null
 }
 
-export const isSettled = (r: AiRequest | undefined) => r?.status === 'done' || r?.status === 'failed'
+export const isSettled = (r: AiRequest | undefined) => r?.status === 'done' || r?.status === 'failed' || r?.status === 'canceled'
 
 export const aiRequestKey = (id: string) => ['ai', 'requests', id] as const
 
