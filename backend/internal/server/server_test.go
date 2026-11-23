@@ -232,6 +232,7 @@ func TestProductionRoutesFollowAccessRules(t *testing.T) {
 		"POST /public/contact":                                                               authz.Public,
 		"POST /public/reports":                                                               authz.Public,
 		"PUT /app/courses/{id}/syllabus":                                                     authz.Professor,
+		"GET /app/courses/{id}/classes":                                                      authz.Professor,
 		"GET /app/courses/{id}/collaborators":                                                authz.Professor,
 		"POST /app/courses/{id}/collaborators/lookup":                                        authz.Professor,
 		"PUT /app/courses/{id}/collaborators/{professorId}":                                  authz.Professor,
