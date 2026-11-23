@@ -13,6 +13,69 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const activeQuestionPrompts = `-- name: ActiveQuestionPrompts :many
+SELECT left(q.prompt_md, $1::integer)::text AS prompt
+FROM questions q
+WHERE q.course_id = $2 AND q.owner_id = $3 AND q.retired_at IS NULL
+ORDER BY q.id DESC
+LIMIT $4::integer
+`
+
+type ActiveQuestionPromptsParams struct {
+	Cut      int32
+	CourseID uuid.UUID
+	OwnerID  uuid.UUID
+	Lim      int32
+}
+
+// The course's active prompts, newest first (the bank's index: course, id
+// descending), cut to @cut characters: the duplicate check reads them all (the
+// bank holds 2,000 active questions at most), the prompt the latest 100.
+func (q *Queries) ActiveQuestionPrompts(ctx context.Context, arg ActiveQuestionPromptsParams) ([]string, error) {
+	rows, err := q.db.Query(ctx, activeQuestionPrompts,
+		arg.Cut,
+		arg.CourseID,
+		arg.OwnerID,
+		arg.Lim,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var prompt string
+		if err := rows.Scan(&prompt); err != nil {
+			return nil, err
+		}
+		items = append(items, prompt)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const cancelAIGeneration = `-- name: CancelAIGeneration :execrows
+UPDATE ai_requests SET status = 'canceled', finished_at = now()
+WHERE id = $1 AND owner_id = $2 AND course_id = $3 AND kind = 'generate' AND status IN ('queued', 'running')
+`
+
+type CancelAIGenerationParams struct {
+	ID       uuid.UUID
+	OwnerID  uuid.UUID
+	CourseID *uuid.UUID
+}
+
+// Cancel: a generation of this course still queued or running ends canceled.
+func (q *Queries) CancelAIGeneration(ctx context.Context, arg CancelAIGenerationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, cancelAIGeneration, arg.ID, arg.OwnerID, arg.CourseID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const classAllowsOrgKey = `-- name: ClassAllowsOrgKey :one
 SELECT EXISTS (
   SELECT 1 FROM classes c
@@ -84,9 +147,14 @@ func (q *Queries) CountAIRequestsSince(ctx context.Context, arg CountAIRequestsS
 }
 
 const countOpenAIRequests = `-- name: CountOpenAIRequests :one
-SELECT count(*)::integer FROM ai_requests WHERE owner_id = $1 AND status IN ('queued', 'running')
+SELECT ((SELECT count(*) FROM ai_requests a WHERE a.owner_id = $1 AND a.status IN ('queued', 'running'))
+  + (SELECT count(*) FROM ai_requests c WHERE c.owner_id = $1 AND c.status = 'canceled' AND c.started_at IS NOT NULL
+       AND c.tokens_in = 0 AND c.tokens_out = 0 AND c.finished_at > now() - interval '5 minutes'))::integer
 `
 
+// A canceled request whose provider call may still be running (started, no
+// tokens recorded yet, canceled in the last 5 minutes: the sweeper's bound)
+// still holds its slot.
 func (q *Queries) CountOpenAIRequests(ctx context.Context, ownerID uuid.UUID) (int32, error) {
 	row := q.db.QueryRow(ctx, countOpenAIRequests, ownerID)
 	var column_1 int32
@@ -206,6 +274,52 @@ func (q *Queries) FinishAIRequest(ctx context.Context, arg FinishAIRequestParams
 	return result.RowsAffected(), nil
 }
 
+const generationExamples = `-- name: GenerationExamples :many
+SELECT q.id, q.kind, q.prompt_md, q.data FROM questions q
+JOIN unnest($1::uuid[]) WITH ORDINALITY AS x (id, n) ON x.id = q.id
+WHERE q.course_id = $2 AND q.owner_id = $3 AND q.retired_at IS NULL
+ORDER BY x.n
+`
+
+type GenerationExamplesParams struct {
+	Ids      []uuid.UUID
+	CourseID uuid.UUID
+	OwnerID  uuid.UUID
+}
+
+type GenerationExamplesRow struct {
+	ID       uuid.UUID
+	Kind     string
+	PromptMd string
+	Data     []byte
+}
+
+// The chosen style examples: active questions of the course, in the given order.
+func (q *Queries) GenerationExamples(ctx context.Context, arg GenerationExamplesParams) ([]GenerationExamplesRow, error) {
+	rows, err := q.db.Query(ctx, generationExamples, arg.Ids, arg.CourseID, arg.OwnerID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []GenerationExamplesRow
+	for rows.Next() {
+		var i GenerationExamplesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.PromptMd,
+			&i.Data,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const generationItems = `-- name: GenerationItems :many
 SELECT i.id, i.title, i.body_md FROM course_items i
 JOIN unnest($1::uuid[]) WITH ORDINALITY AS x (id, n) ON x.id = i.id
@@ -247,7 +361,7 @@ func (q *Queries) GenerationItems(ctx context.Context, arg GenerationItemsParams
 }
 
 const getAIGeneration = `-- name: GetAIGeneration :one
-SELECT request_id, owner_id, course_id, topic, item_ids, kinds, count, language, drafts, dropped, created_at FROM ai_generations WHERE request_id = $1 AND owner_id = $2
+SELECT request_id, owner_id, course_id, topic, item_ids, kinds, count, language, drafts, dropped, created_at, source_text, source_words, example_ids, level, tags, explain, cite_source, avoid_duplicates, counts, dropped_invalid, dropped_duplicate FROM ai_generations WHERE request_id = $1 AND owner_id = $2
 `
 
 type GetAIGenerationParams struct {
@@ -270,6 +384,17 @@ func (q *Queries) GetAIGeneration(ctx context.Context, arg GetAIGenerationParams
 		&i.Drafts,
 		&i.Dropped,
 		&i.CreatedAt,
+		&i.SourceText,
+		&i.SourceWords,
+		&i.ExampleIds,
+		&i.Level,
+		&i.Tags,
+		&i.Explain,
+		&i.CiteSource,
+		&i.AvoidDuplicates,
+		&i.Counts,
+		&i.DroppedInvalid,
+		&i.DroppedDuplicate,
 	)
 	return i, err
 }
@@ -572,19 +697,30 @@ func (q *Queries) GetProfessorAIKeyForUpdate(ctx context.Context, arg GetProfess
 }
 
 const insertAIGeneration = `-- name: InsertAIGeneration :exec
-INSERT INTO ai_generations (request_id, owner_id, course_id, topic, item_ids, kinds, count, language)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO ai_generations (request_id, owner_id, course_id, topic, item_ids, kinds, count, language,
+  source_text, source_words, example_ids, level, tags, explain, cite_source, avoid_duplicates, counts)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8,
+  $9, $10, $11, $12, $13, $14, $15, $16, $17)
 `
 
 type InsertAIGenerationParams struct {
-	RequestID uuid.UUID
-	OwnerID   uuid.UUID
-	CourseID  uuid.UUID
-	Topic     string
-	ItemIds   []uuid.UUID
-	Kinds     []string
-	Count     int32
-	Language  string
+	RequestID       uuid.UUID
+	OwnerID         uuid.UUID
+	CourseID        uuid.UUID
+	Topic           string
+	ItemIds         []uuid.UUID
+	Kinds           []string
+	Count           int32
+	Language        string
+	SourceText      string
+	SourceWords     int32
+	ExampleIds      []uuid.UUID
+	Level           string
+	Tags            []string
+	Explain         bool
+	CiteSource      bool
+	AvoidDuplicates bool
+	Counts          []byte
 }
 
 func (q *Queries) InsertAIGeneration(ctx context.Context, arg InsertAIGenerationParams) error {
@@ -597,13 +733,22 @@ func (q *Queries) InsertAIGeneration(ctx context.Context, arg InsertAIGeneration
 		arg.Kinds,
 		arg.Count,
 		arg.Language,
+		arg.SourceText,
+		arg.SourceWords,
+		arg.ExampleIds,
+		arg.Level,
+		arg.Tags,
+		arg.Explain,
+		arg.CiteSource,
+		arg.AvoidDuplicates,
+		arg.Counts,
 	)
 	return err
 }
 
 const insertAIQuestionDraft = `-- name: InsertAIQuestionDraft :exec
-INSERT INTO ai_question_drafts (id, owner_id, course_id, request_id, position, kind, prompt_md, data, answer_key, default_points)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+INSERT INTO ai_question_drafts (id, owner_id, course_id, request_id, position, kind, prompt_md, data, answer_key, default_points, tags, source_quote)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
 `
 
 type InsertAIQuestionDraftParams struct {
@@ -617,6 +762,8 @@ type InsertAIQuestionDraftParams struct {
 	Data          []byte
 	AnswerKey     []byte
 	DefaultPoints pgtype.Numeric
+	Tags          []string
+	SourceQuote   *string
 }
 
 func (q *Queries) InsertAIQuestionDraft(ctx context.Context, arg InsertAIQuestionDraftParams) error {
@@ -631,6 +778,8 @@ func (q *Queries) InsertAIQuestionDraft(ctx context.Context, arg InsertAIQuestio
 		arg.Data,
 		arg.AnswerKey,
 		arg.DefaultPoints,
+		arg.Tags,
+		arg.SourceQuote,
 	)
 	return err
 }
@@ -692,7 +841,8 @@ func (q *Queries) InsertAIRequest(ctx context.Context, arg InsertAIRequestParams
 }
 
 const listAIGenerations = `-- name: ListAIGenerations :many
-SELECT g.request_id, g.topic, g.kinds, g.count, g.language, g.drafts, g.dropped, g.created_at,
+SELECT g.request_id, g.topic, g.kinds, g.count, g.language, g.drafts, g.dropped, g.dropped_invalid, g.dropped_duplicate, g.created_at,
+       g.source_words, g.source_text <> '' AS has_text, g.example_ids, g.level, g.tags, g.explain, g.cite_source, g.avoid_duplicates, g.counts,
        r.status, r.error_code, r.provider_code, r.provider
 FROM ai_generations g JOIN ai_requests r ON r.id = g.request_id AND r.owner_id = g.owner_id
 WHERE g.course_id = $1 AND g.owner_id = $2 AND g.created_at > now() - interval '7 days'
@@ -706,18 +856,29 @@ type ListAIGenerationsParams struct {
 }
 
 type ListAIGenerationsRow struct {
-	RequestID    uuid.UUID
-	Topic        string
-	Kinds        []string
-	Count        int32
-	Language     string
-	Drafts       int32
-	Dropped      int32
-	CreatedAt    time.Time
-	Status       string
-	ErrorCode    *string
-	ProviderCode *string
-	Provider     string
+	RequestID        uuid.UUID
+	Topic            string
+	Kinds            []string
+	Count            int32
+	Language         string
+	Drafts           int32
+	Dropped          int32
+	DroppedInvalid   int32
+	DroppedDuplicate int32
+	CreatedAt        time.Time
+	SourceWords      int32
+	HasText          bool
+	ExampleIds       []uuid.UUID
+	Level            string
+	Tags             []string
+	Explain          bool
+	CiteSource       bool
+	AvoidDuplicates  bool
+	Counts           []byte
+	Status           string
+	ErrorCode        *string
+	ProviderCode     *string
+	Provider         string
 }
 
 // The course's recent generations, newest first, with their request's state.
@@ -738,7 +899,18 @@ func (q *Queries) ListAIGenerations(ctx context.Context, arg ListAIGenerationsPa
 			&i.Language,
 			&i.Drafts,
 			&i.Dropped,
+			&i.DroppedInvalid,
+			&i.DroppedDuplicate,
 			&i.CreatedAt,
+			&i.SourceWords,
+			&i.HasText,
+			&i.ExampleIds,
+			&i.Level,
+			&i.Tags,
+			&i.Explain,
+			&i.CiteSource,
+			&i.AvoidDuplicates,
+			&i.Counts,
 			&i.Status,
 			&i.ErrorCode,
 			&i.ProviderCode,
@@ -755,7 +927,7 @@ func (q *Queries) ListAIGenerations(ctx context.Context, arg ListAIGenerationsPa
 }
 
 const listAIQuestionDrafts = `-- name: ListAIQuestionDrafts :many
-SELECT id, owner_id, course_id, request_id, position, kind, prompt_md, data, answer_key, default_points, created_at, expires_at FROM ai_question_drafts
+SELECT id, owner_id, course_id, request_id, position, kind, prompt_md, data, answer_key, default_points, created_at, expires_at, tags, source_quote FROM ai_question_drafts
 WHERE course_id = $1 AND owner_id = $2 AND expires_at > now()
 ORDER BY created_at DESC, position, id
 LIMIT 200
@@ -789,6 +961,8 @@ func (q *Queries) ListAIQuestionDrafts(ctx context.Context, arg ListAIQuestionDr
 			&i.DefaultPoints,
 			&i.CreatedAt,
 			&i.ExpiresAt,
+			&i.Tags,
+			&i.SourceQuote,
 		); err != nil {
 			return nil, err
 		}
@@ -1170,6 +1344,34 @@ func (q *Queries) PurgeAIDrafts(ctx context.Context, now time.Time) (int32, erro
 	return purged, err
 }
 
+const recordCanceledAIUsage = `-- name: RecordCanceledAIUsage :execrows
+UPDATE ai_requests SET model = $1, tokens_in = $2, tokens_out = $3
+WHERE id = $4 AND owner_id = $5 AND status = 'canceled' AND started_at IS NOT NULL AND tokens_in = 0 AND tokens_out = 0
+`
+
+type RecordCanceledAIUsageParams struct {
+	Model     string
+	TokensIn  int32
+	TokensOut int32
+	ID        uuid.UUID
+	OwnerID   uuid.UUID
+}
+
+// A run that finished after its cancel keeps its tokens (once).
+func (q *Queries) RecordCanceledAIUsage(ctx context.Context, arg RecordCanceledAIUsageParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordCanceledAIUsage,
+		arg.Model,
+		arg.TokensIn,
+		arg.TokensOut,
+		arg.ID,
+		arg.OwnerID,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const rekeyOrgAIKey = `-- name: RekeyOrgAIKey :execrows
 UPDATE org_ai_keys SET ciphertext = $1, nonce = $2, key_version = $3
 WHERE id = $4 AND key_version = $5
@@ -1227,20 +1429,24 @@ func (q *Queries) RekeyProfessorAIKey(ctx context.Context, arg RekeyProfessorAIK
 }
 
 const setAIGenerationResult = `-- name: SetAIGenerationResult :exec
-UPDATE ai_generations SET drafts = $1, dropped = $2 WHERE request_id = $3 AND owner_id = $4
+UPDATE ai_generations SET drafts = $1, dropped = $2, dropped_invalid = $3, dropped_duplicate = $4 WHERE request_id = $5 AND owner_id = $6
 `
 
 type SetAIGenerationResultParams struct {
-	Drafts    int32
-	Dropped   int32
-	RequestID uuid.UUID
-	OwnerID   uuid.UUID
+	Drafts           int32
+	Dropped          int32
+	DroppedInvalid   int32
+	DroppedDuplicate int32
+	RequestID        uuid.UUID
+	OwnerID          uuid.UUID
 }
 
 func (q *Queries) SetAIGenerationResult(ctx context.Context, arg SetAIGenerationResultParams) error {
 	_, err := q.db.Exec(ctx, setAIGenerationResult,
 		arg.Drafts,
 		arg.Dropped,
+		arg.DroppedInvalid,
+		arg.DroppedDuplicate,
 		arg.RequestID,
 		arg.OwnerID,
 	)
@@ -1350,7 +1556,7 @@ func (q *Queries) StartAIRequest(ctx context.Context, arg StartAIRequestParams) 
 const takeAIQuestionDraft = `-- name: TakeAIQuestionDraft :one
 DELETE FROM ai_question_drafts
 WHERE id = $1 AND course_id = $2 AND owner_id = $3 AND expires_at > now()
-RETURNING id, owner_id, course_id, request_id, position, kind, prompt_md, data, answer_key, default_points, created_at, expires_at
+RETURNING id, owner_id, course_id, request_id, position, kind, prompt_md, data, answer_key, default_points, created_at, expires_at, tags, source_quote
 `
 
 type TakeAIQuestionDraftParams struct {
@@ -1376,6 +1582,8 @@ func (q *Queries) TakeAIQuestionDraft(ctx context.Context, arg TakeAIQuestionDra
 		&i.DefaultPoints,
 		&i.CreatedAt,
 		&i.ExpiresAt,
+		&i.Tags,
+		&i.SourceQuote,
 	)
 	return i, err
 }

@@ -67,17 +67,28 @@ type Account struct {
 }
 
 type AiGeneration struct {
-	RequestID uuid.UUID
-	OwnerID   uuid.UUID
-	CourseID  uuid.UUID
-	Topic     string
-	ItemIds   []uuid.UUID
-	Kinds     []string
-	Count     int32
-	Language  string
-	Drafts    int32
-	Dropped   int32
-	CreatedAt time.Time
+	RequestID        uuid.UUID
+	OwnerID          uuid.UUID
+	CourseID         uuid.UUID
+	Topic            string
+	ItemIds          []uuid.UUID
+	Kinds            []string
+	Count            int32
+	Language         string
+	Drafts           int32
+	Dropped          int32
+	CreatedAt        time.Time
+	SourceText       string
+	SourceWords      int32
+	ExampleIds       []uuid.UUID
+	Level            string
+	Tags             []string
+	Explain          bool
+	CiteSource       bool
+	AvoidDuplicates  bool
+	Counts           []byte
+	DroppedInvalid   int32
+	DroppedDuplicate int32
 }
 
 type AiQuestionDraft struct {
@@ -93,6 +104,8 @@ type AiQuestionDraft struct {
 	DefaultPoints pgtype.Numeric
 	CreatedAt     time.Time
 	ExpiresAt     time.Time
+	Tags          []string
+	SourceQuote   *string
 }
 
 type AiRequest struct {

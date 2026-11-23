@@ -50,8 +50,12 @@ type Draft struct {
 	Tolerance float64          `json:"tolerance"`
 	Accepted  []string         `json:"accepted"`
 	Points    float64          `json:"points"`
-	CreatedAt time.Time        `json:"created_at"`
-	ExpiresAt time.Time        `json:"expires_at"`
+	// Tags are the extra tags chosen for the generation (the accept adds IA
+	// first); SourceQuote the passage cited when it was asked for.
+	Tags        []string  `json:"tags"`
+	SourceQuote *string   `json:"source_quote"`
+	CreatedAt   time.Time `json:"created_at"`
+	ExpiresAt   time.Time `json:"expires_at"`
 }
 
 func draftView(x dbq.AiQuestionDraft) (Draft, error) {
@@ -65,7 +69,7 @@ func draftView(x dbq.AiQuestionDraft) (Draft, error) {
 	}
 	v := Draft{ID: x.ID, RequestID: x.RequestID, Kind: x.Kind, PromptMD: x.PromptMd, Choices: []QuestionChoice{},
 		Value: k.Value, Number: k.Number, Tolerance: k.Tolerance, Accepted: k.Accepted, Points: pointsOf(x.DefaultPoints),
-		CreatedAt: x.CreatedAt, ExpiresAt: x.ExpiresAt}
+		Tags: tagsOf(x.Tags), SourceQuote: x.SourceQuote, CreatedAt: x.CreatedAt, ExpiresAt: x.ExpiresAt}
 	if v.Accepted == nil {
 		v.Accepted = []string{}
 	}
@@ -152,7 +156,7 @@ func (s *Service) acceptDraft(w http.ResponseWriter, r *http.Request, a auth.Act
 			return err
 		}
 	} else {
-		b = built{prompt: d.PromptMd, data: d.Data, key: d.AnswerKey, points: hundredths(d.DefaultPoints), tags: []string{AITag}}
+		b = built{prompt: d.PromptMd, data: d.Data, key: d.AnswerKey, points: hundredths(d.DefaultPoints), tags: append([]string{AITag}, d.Tags...)}
 	}
 	n, err := q.CountQuestions(ctx, dbq.CountQuestionsParams{CourseID: c.ID, OwnerID: ca.Owner})
 	if err != nil {

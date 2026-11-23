@@ -116,7 +116,12 @@ SELECT EXISTS (
 SELECT pg_advisory_xact_lock(hashtextextended(@lock_key::text, 0));
 
 -- name: CountOpenAIRequests :one
-SELECT count(*)::integer FROM ai_requests WHERE owner_id = @owner_id AND status IN ('queued', 'running');
+-- A canceled request whose provider call may still be running (started, no
+-- tokens recorded yet, canceled in the last 5 minutes: the sweeper's bound)
+-- still holds its slot.
+SELECT ((SELECT count(*) FROM ai_requests a WHERE a.owner_id = @owner_id AND a.status IN ('queued', 'running'))
+  + (SELECT count(*) FROM ai_requests c WHERE c.owner_id = @owner_id AND c.status = 'canceled' AND c.started_at IS NOT NULL
+       AND c.tokens_in = 0 AND c.tokens_out = 0 AND c.finished_at > now() - interval '5 minutes'))::integer;
 
 -- name: InsertAIRequest :one
 INSERT INTO ai_requests (id, owner_id, key_org_id, class_id, course_id, kind, key_source, key_id, provider, model)
@@ -227,14 +232,16 @@ WHERE i.course_id = @course_id AND i.owner_id = @owner_id AND i.kind = 'page'
 ORDER BY x.n;
 
 -- name: InsertAIGeneration :exec
-INSERT INTO ai_generations (request_id, owner_id, course_id, topic, item_ids, kinds, count, language)
-VALUES (@request_id, @owner_id, @course_id, @topic, @item_ids, @kinds, @count, @language);
+INSERT INTO ai_generations (request_id, owner_id, course_id, topic, item_ids, kinds, count, language,
+  source_text, source_words, example_ids, level, tags, explain, cite_source, avoid_duplicates, counts)
+VALUES (@request_id, @owner_id, @course_id, @topic, @item_ids, @kinds, @count, @language,
+  @source_text, @source_words, @example_ids, @level, @tags, @explain, @cite_source, @avoid_duplicates, sqlc.narg(counts));
 
 -- name: GetAIGeneration :one
 SELECT * FROM ai_generations WHERE request_id = @request_id AND owner_id = @owner_id;
 
 -- name: SetAIGenerationResult :exec
-UPDATE ai_generations SET drafts = @drafts, dropped = @dropped WHERE request_id = @request_id AND owner_id = @owner_id;
+UPDATE ai_generations SET drafts = @drafts, dropped = @dropped, dropped_invalid = @dropped_invalid, dropped_duplicate = @dropped_duplicate WHERE request_id = @request_id AND owner_id = @owner_id;
 
 -- A done generation whose drafts could not be stored (its course went
 -- during the call): failed, its tokens kept.
@@ -243,8 +250,8 @@ UPDATE ai_requests SET status = 'failed', error_code = @error_code
 WHERE id = @id AND owner_id = @owner_id AND status = 'done';
 
 -- name: InsertAIQuestionDraft :exec
-INSERT INTO ai_question_drafts (id, owner_id, course_id, request_id, position, kind, prompt_md, data, answer_key, default_points)
-VALUES (@id, @owner_id, @course_id, @request_id, @position, @kind, @prompt_md, @data, @answer_key, @default_points);
+INSERT INTO ai_question_drafts (id, owner_id, course_id, request_id, position, kind, prompt_md, data, answer_key, default_points, tags, source_quote)
+VALUES (@id, @owner_id, @course_id, @request_id, @position, @kind, @prompt_md, @data, @answer_key, @default_points, @tags, sqlc.narg(source_quote));
 
 -- A course's live drafts, newest generation first.
 -- name: ListAIQuestionDrafts :many
@@ -255,12 +262,40 @@ LIMIT 200;
 
 -- The course's recent generations, newest first, with their request's state.
 -- name: ListAIGenerations :many
-SELECT g.request_id, g.topic, g.kinds, g.count, g.language, g.drafts, g.dropped, g.created_at,
+SELECT g.request_id, g.topic, g.kinds, g.count, g.language, g.drafts, g.dropped, g.dropped_invalid, g.dropped_duplicate, g.created_at,
+       g.source_words, g.source_text <> '' AS has_text, g.example_ids, g.level, g.tags, g.explain, g.cite_source, g.avoid_duplicates, g.counts,
        r.status, r.error_code, r.provider_code, r.provider
 FROM ai_generations g JOIN ai_requests r ON r.id = g.request_id AND r.owner_id = g.owner_id
 WHERE g.course_id = @course_id AND g.owner_id = @owner_id AND g.created_at > now() - interval '7 days'
 ORDER BY g.created_at DESC
 LIMIT 20;
+
+-- The chosen style examples: active questions of the course, in the given order.
+-- name: GenerationExamples :many
+SELECT q.id, q.kind, q.prompt_md, q.data FROM questions q
+JOIN unnest(@ids::uuid[]) WITH ORDINALITY AS x (id, n) ON x.id = q.id
+WHERE q.course_id = @course_id AND q.owner_id = @owner_id AND q.retired_at IS NULL
+ORDER BY x.n;
+
+-- The course's active prompts, newest first (the bank's index: course, id
+-- descending), cut to @cut characters: the duplicate check reads them all (the
+-- bank holds 2,000 active questions at most), the prompt the latest 100.
+-- name: ActiveQuestionPrompts :many
+SELECT left(q.prompt_md, @cut::integer)::text AS prompt
+FROM questions q
+WHERE q.course_id = @course_id AND q.owner_id = @owner_id AND q.retired_at IS NULL
+ORDER BY q.id DESC
+LIMIT @lim::integer;
+
+-- Cancel: a generation of this course still queued or running ends canceled.
+-- name: CancelAIGeneration :execrows
+UPDATE ai_requests SET status = 'canceled', finished_at = now()
+WHERE id = @id AND owner_id = @owner_id AND course_id = @course_id AND kind = 'generate' AND status IN ('queued', 'running');
+
+-- A run that finished after its cancel keeps its tokens (once).
+-- name: RecordCanceledAIUsage :execrows
+UPDATE ai_requests SET model = @model, tokens_in = @tokens_in, tokens_out = @tokens_out
+WHERE id = @id AND owner_id = @owner_id AND status = 'canceled' AND started_at IS NOT NULL AND tokens_in = 0 AND tokens_out = 0;
 
 -- Taking a draft (accept or discard): one caller gets it, once.
 -- name: TakeAIQuestionDraft :one

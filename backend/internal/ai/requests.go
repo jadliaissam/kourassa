@@ -490,7 +490,11 @@ func settle(ctx context.Context, tx pgx.Tx, req dbq.AiRequest, out outcome, stor
 		return err
 	}
 	if n == 0 {
-		return nil // the sweeper failed it meanwhile
+		// The sweeper failed it meanwhile, or the professor canceled it: a
+		// canceled request keeps the tokens its run used, and stores nothing.
+		_, err := q.RecordCanceledAIUsage(ctx, dbq.RecordCanceledAIUsageParams{Model: out.model, TokensIn: tokens(out.usage.TokensIn), TokensOut: tokens(out.usage.TokensOut),
+			ID: req.ID, OwnerID: req.OwnerID})
+		return err
 	}
 	if store != nil && out.status == "done" {
 		// In a savepoint: what the result belongs to going during the call (a
