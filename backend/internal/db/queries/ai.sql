@@ -233,9 +233,9 @@ ORDER BY x.n;
 
 -- name: InsertAIGeneration :exec
 INSERT INTO ai_generations (request_id, owner_id, course_id, topic, item_ids, kinds, count, language,
-  source_text, source_words, example_ids, level, tags, explain, cite_source, avoid_duplicates, counts)
+  source_text, source_words, example_ids, level, tags, explain, cite_source, avoid_duplicates, counts, replaces_draft_id)
 VALUES (@request_id, @owner_id, @course_id, @topic, @item_ids, @kinds, @count, @language,
-  @source_text, @source_words, @example_ids, @level, @tags, @explain, @cite_source, @avoid_duplicates, sqlc.narg(counts));
+  @source_text, @source_words, @example_ids, @level, @tags, @explain, @cite_source, @avoid_duplicates, sqlc.narg(counts), sqlc.narg(replaces_draft_id));
 
 -- name: GetAIGeneration :one
 SELECT * FROM ai_generations WHERE request_id = @request_id AND owner_id = @owner_id;
@@ -249,16 +249,86 @@ UPDATE ai_generations SET drafts = @drafts, dropped = @dropped, dropped_invalid 
 UPDATE ai_requests SET status = 'failed', error_code = @error_code
 WHERE id = @id AND owner_id = @owner_id AND status = 'done';
 
+-- A regeneration passes the replaced draft's created_at and expires_at (its
+-- ordering key and its 7 days stay); a new draft takes the defaults.
 -- name: InsertAIQuestionDraft :exec
-INSERT INTO ai_question_drafts (id, owner_id, course_id, request_id, position, kind, prompt_md, data, answer_key, default_points, tags, source_quote)
-VALUES (@id, @owner_id, @course_id, @request_id, @position, @kind, @prompt_md, @data, @answer_key, @default_points, @tags, sqlc.narg(source_quote));
+INSERT INTO ai_question_drafts (id, owner_id, course_id, request_id, position, kind, prompt_md, data, answer_key, default_points, tags, source_quote,
+  status, checks, source_item_id, created_at, expires_at)
+VALUES (@id, @owner_id, @course_id, @request_id, @position, @kind, @prompt_md, @data, @answer_key, @default_points, @tags, sqlc.narg(source_quote),
+  @status, @checks, sqlc.narg(source_item_id), COALESCE(sqlc.narg(created_at)::timestamptz, now()), COALESCE(sqlc.narg(expires_at)::timestamptz, now() + interval '7 days'));
 
--- A course's live drafts, newest generation first.
+-- A course's live drafts, newest generation first, optionally of one status,
+-- with the cited page's title and its section's and parent's, and whether a
+-- regeneration of the draft is in flight.
 -- name: ListAIQuestionDrafts :many
-SELECT * FROM ai_question_drafts
-WHERE course_id = @course_id AND owner_id = @owner_id AND expires_at > now()
-ORDER BY created_at DESC, position, id
+SELECT sqlc.embed(d), it.title AS item_title, sec.title AS section_title, par.title AS parent_title,
+  EXISTS (
+    SELECT 1 FROM ai_generations g JOIN ai_requests r ON r.id = g.request_id AND r.owner_id = g.owner_id
+    WHERE g.replaces_draft_id = d.id AND g.owner_id = d.owner_id AND r.status IN ('queued', 'running')
+  )::boolean AS regenerating
+FROM ai_question_drafts d
+LEFT JOIN course_items it ON it.id = d.source_item_id AND it.course_id = d.course_id AND it.owner_id = d.owner_id
+LEFT JOIN course_sections sec ON sec.id = it.section_id AND sec.course_id = d.course_id AND sec.owner_id = d.owner_id
+LEFT JOIN course_sections par ON par.id = sec.parent_id AND par.course_id = d.course_id AND par.owner_id = d.owner_id
+WHERE d.course_id = @course_id AND d.owner_id = @owner_id AND d.expires_at > now()
+  AND (sqlc.narg(status)::text IS NULL OR d.status = sqlc.narg(status)::text)
+ORDER BY d.created_at DESC, d.position, d.id
 LIMIT 200;
+
+-- Live drafts per status (the review screen's filter counts).
+-- name: CountAIQuestionDraftsByStatus :many
+SELECT status, count(*)::integer AS n FROM ai_question_drafts
+WHERE course_id = @course_id AND owner_id = @owner_id AND expires_at > now()
+GROUP BY status;
+
+-- The live drafts' prompts of a course, newest first, cut to @cut characters:
+-- the duplicate check between drafts (every generation's drafts count).
+-- name: PendingDraftPrompts :many
+SELECT left(prompt_md, @cut::integer)::text AS prompt FROM ai_question_drafts
+WHERE course_id = @course_id AND owner_id = @owner_id AND expires_at > now()
+ORDER BY created_at DESC
+LIMIT @lim::integer;
+
+-- A live draft.
+-- name: GetLiveAIQuestionDraft :one
+SELECT * FROM ai_question_drafts
+WHERE id = @id AND course_id = @course_id AND owner_id = @owner_id AND expires_at > now();
+
+-- name: DraftRegenerating :one
+SELECT EXISTS (
+  SELECT 1 FROM ai_generations g JOIN ai_requests r ON r.id = g.request_id AND r.owner_id = g.owner_id
+  WHERE g.replaces_draft_id = @id AND g.owner_id = @owner_id AND r.status IN ('queued', 'running')
+)::boolean AS busy;
+
+-- name: GetAIQuestionDraftPrompt :one
+SELECT prompt_md FROM ai_question_drafts WHERE id = @id AND owner_id = @owner_id;
+
+-- Bulk accept: the ids of a course's live ready drafts, in the list's order,
+-- leaving those being regenerated.
+-- name: ReadyAIQuestionDraftIDs :many
+SELECT d.id FROM ai_question_drafts d
+WHERE d.course_id = @course_id AND d.owner_id = @owner_id AND d.expires_at > now() AND d.status = 'ready'
+  AND NOT EXISTS (
+    SELECT 1 FROM ai_generations g JOIN ai_requests r ON r.id = g.request_id AND r.owner_id = g.owner_id
+    WHERE g.replaces_draft_id = d.id AND g.owner_id = d.owner_id AND r.status IN ('queued', 'running')
+  )
+ORDER BY d.created_at DESC, d.position, d.id
+LIMIT @lim::integer;
+
+-- name: TakeReadyAIQuestionDraft :one
+DELETE FROM ai_question_drafts d
+WHERE d.id = @id AND d.course_id = @course_id AND d.owner_id = @owner_id AND d.expires_at > now() AND d.status = 'ready'
+  AND NOT EXISTS (
+    SELECT 1 FROM ai_generations g JOIN ai_requests r ON r.id = g.request_id AND r.owner_id = g.owner_id
+    WHERE g.replaces_draft_id = d.id AND g.owner_id = d.owner_id AND r.status IN ('queued', 'running')
+  )
+RETURNING *;
+
+-- Discard all: the course's live drafts, of one generation if given.
+-- name: DiscardAIQuestionDrafts :execrows
+DELETE FROM ai_question_drafts
+WHERE course_id = @course_id AND owner_id = @owner_id AND expires_at > now()
+  AND (sqlc.narg(request_id)::uuid IS NULL OR request_id = sqlc.narg(request_id)::uuid);
 
 -- The course's recent generations, newest first, with their request's state.
 -- name: ListAIGenerations :many

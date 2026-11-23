@@ -11,7 +11,13 @@
 // (its schema names "questions", M9-T04) gets six French questions, one of
 // each kind the bank generates plus an invalid one (a single-choice question
 // with no right choice, second in the list), so a generation of five kinds
-// keeps five drafts and drops one. A grading suggestion (its schema named
+// keeps five drafts and drops one. The five drafts hit each status of
+// UX7-T05s: the single and the numeric are ready (with cite_source, their
+// quote is the first words of the first course page in the request, or a
+// fixed sentence when there is none); the multiple has no distractor
+// (review); the true/false repeats the single's prompt (duplicate); with
+// cite_source and a page, the short text cites a passage the page does not
+// hold (off_source). A grading suggestion (its schema named
 // "grading_suggestion", M9-T05) gets, with a rubric, the highest level of
 // each criterion the prompt lists plus one repeat (dropped by the server),
 // else 14.5 points (clamped by the server to the item's points); and a
@@ -43,8 +49,6 @@ func main() {
 
 	ok := aifake.New()
 	ok.SetDefault(aifake.Reply{Content: `{"ok":true}`, TokensIn: 12, TokensOut: 3})
-	gen := aifake.New()
-	gen.SetDefault(aifake.Reply{Content: generated, TokensIn: 900, TokensOut: 600})
 	// Each provider refuses a key its own way (Gemini: 400 API_KEY_INVALID).
 	rejected := map[string]*aifake.Server{
 		aifake.ShapeOpenAI:    aifake.New(),
@@ -75,6 +79,8 @@ func main() {
 			return
 		}
 		if bytes.Contains(body, []byte(`"questions"`)) {
+			gen := aifake.New()
+			gen.SetDefault(aifake.Reply{Content: generated(body), TokensIn: 900, TokensOut: 600})
 			gen.ServeHTTP(w, r)
 			return
 		}
@@ -85,15 +91,26 @@ func main() {
 	log.Fatal(srv.ListenAndServe())
 }
 
-// generated is the fake's answer to a question generation.
-const generated = `{"questions":[` +
-	`{"kind":"single","prompt":"Quelle structure suit le principe **FIFO** ?","choices":[{"text":"Une file","correct":true},{"text":"Une pile","correct":false},{"text":"Un arbre","correct":false}],"value":null,"number":null,"tolerance":null,"accepted":[],"source_quote":"Une file suit le principe FIFO."},` +
-	`{"kind":"single","prompt":"Question sans bonne réponse","choices":[{"text":"A","correct":false},{"text":"B","correct":false}],"value":null,"number":null,"tolerance":null,"accepted":[]},` +
-	`{"kind":"multiple","prompt":"Quelles structures sont linéaires ?","choices":[{"text":"Une liste","correct":true},{"text":"Une pile","correct":true},{"text":"Un graphe","correct":false}],"value":null,"number":null,"tolerance":null,"accepted":[]},` +
-	`{"kind":"true_false","prompt":"Une pile suit le principe LIFO.","choices":[],"value":true,"number":null,"tolerance":null,"accepted":[]},` +
-	`{"kind":"numeric","prompt":"Combien de comparaisons au pire pour une recherche dichotomique dans 1024 éléments ?","choices":[],"value":null,"number":10,"tolerance":1,"accepted":[]},` +
-	`{"kind":"short_text","prompt":"Comment appelle-t-on une fonction qui s’appelle elle-même ?","choices":[],"value":null,"number":null,"tolerance":null,"accepted":["récursive","une fonction récursive"]}` +
-	`]}`
+// pageRe finds the first course page's text in a request (JSON-escaped: the
+// fence's angle brackets come as \u003c).
+var pageRe = regexp.MustCompile(`Course material page:\\n(?:<<<|\\u003c\\u003c\\u003c)[0-9a-f]+\\n# [^\\]*\\n\\n([^\\"]{12,80})`)
+
+// generated is the fake's answer to a question generation: the quotes of the
+// first and fourth questions come from the first page of the request.
+func generated(body []byte) string {
+	quote := "Une file suit le principe FIFO."
+	if m := pageRe.FindSubmatch(body); m != nil {
+		quote = strings.TrimSpace(string(m[1]))
+	}
+	return `{"questions":[` +
+		`{"kind":"single","prompt":"Le principe **FIFO** est-il celui d’une file ?","choices":[{"text":"Oui","correct":true},{"text":"Non","correct":false}],"value":null,"number":null,"tolerance":null,"accepted":[],"source_quote":` + strconv.Quote(quote) + `},` +
+		`{"kind":"single","prompt":"Question sans bonne réponse","choices":[{"text":"A","correct":false},{"text":"B","correct":false}],"value":null,"number":null,"tolerance":null,"accepted":[]},` +
+		`{"kind":"multiple","prompt":"Quelles structures sont linéaires ?","choices":[{"text":"Une liste","correct":true},{"text":"Une pile","correct":true},{"text":"Une file","correct":true}],"value":null,"number":null,"tolerance":null,"accepted":[],"source_quote":null},` +
+		`{"kind":"true_false","prompt":"Le principe **FIFO** est-il celui d’une file ?","choices":[],"value":true,"number":null,"tolerance":null,"accepted":[],"source_quote":null},` +
+		`{"kind":"numeric","prompt":"Combien de comparaisons au pire pour une recherche dichotomique dans 1024 éléments ?","choices":[],"value":null,"number":10,"tolerance":1,"accepted":[],"source_quote":` + strconv.Quote(quote) + `},` +
+		`{"kind":"short_text","prompt":"Comment appelle-t-on une fonction qui s’appelle elle-même ?","choices":[],"value":null,"number":null,"tolerance":null,"accepted":["récursive","une fonction récursive"],"source_quote":"Une fonction récursive est une fonction qui s’appelle elle-même."}` +
+		`]}`
+}
 
 var levelRe = regexp.MustCompile(`C(\d{1,2})-L(\d{1,2})`)
 

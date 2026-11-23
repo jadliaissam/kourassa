@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math/big"
 	"net/http"
 	"slices"
@@ -359,6 +360,122 @@ func (s *Service) cancelGeneration(w http.ResponseWriter, r *http.Request, a aut
 	return nil
 }
 
+// regenerateIn is the optional body of a regeneration: the key choice, as
+// the start's; left out, the draft's own generation's provider and class.
+type regenerateIn struct {
+	Provider string     `json:"provider"`
+	ClassID  *uuid.UUID `json:"class_id"`
+}
+
+// regenerate answers POST /app/courses/{id}/ai/drafts/{did}/regenerate
+// (UX7-T05s): 202 {id, status}. A new generation request asks for one
+// question of the draft's kind with the same options as the draft's
+// generation (sources, level, language, tags, switches), the draft's prompt
+// among the questions not to repeat. When it settles, the new draft replaces
+// the old one in its place (storeDrafts); a failed or canceled request, or
+// an answer with no valid question, leaves the old draft. The professor's own
+// course and live draft (an expired, taken or another's: 404); one already
+// being regenerated 409 regenerating; its generation gone 409
+// not_regenerable. The key rules and the caps are the start's.
+func (s *Service) regenerate(w http.ResponseWriter, r *http.Request, a auth.Actor, tx pgx.Tx) error {
+	ctx := r.Context()
+	courseID, err1 := uuid.Parse(r.PathValue("id"))
+	did, err2 := uuid.Parse(r.PathValue("did"))
+	if err1 != nil || err2 != nil {
+		return httpx.NotFound("not_found")
+	}
+	var in regenerateIn
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, 4<<10))
+	if err != nil {
+		return httpx.BadRequest("bad_request", "the body is too large")
+	}
+	if strings.TrimSpace(string(body)) != "" {
+		dec := json.NewDecoder(strings.NewReader(string(body)))
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil || dec.More() {
+			return httpx.BadRequest("bad_request", "the body is not {provider, class_id}")
+		}
+		if !slices.Contains(Providers, in.Provider) {
+			return httpx.BadRequest("invalid_provider", "provider is openai, anthropic or gemini")
+		}
+	}
+	q := dbq.New(tx)
+	if _, err := q.GetOwnCourse(ctx, dbq.GetOwnCourseParams{ID: courseID, OwnerID: a.AccountID}); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return httpx.NotFound("not_found")
+		}
+		return err
+	}
+	// The professor's requests are created one at a time (createRequest takes
+	// the same lock): two starts for one draft cannot both find it idle.
+	if err := q.LockAIRequestsOfOwner(ctx, "ai_requests:"+a.AccountID.String()); err != nil {
+		return err
+	}
+	d, err := q.GetLiveAIQuestionDraft(ctx, dbq.GetLiveAIQuestionDraftParams{ID: did, CourseID: courseID, OwnerID: a.AccountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return httpx.NotFound("not_found")
+	}
+	if err != nil {
+		return err
+	}
+	busy, err := q.DraftRegenerating(ctx, dbq.DraftRegeneratingParams{ID: &did, OwnerID: a.AccountID})
+	if err != nil {
+		return err
+	}
+	if busy {
+		return httpx.Conflict("regenerating", "this draft is already being regenerated")
+	}
+	notRegenerable := httpx.Conflict("not_regenerable", "the generation of this draft is gone")
+	if d.RequestID == nil {
+		return notRegenerable
+	}
+	g, err := q.GetAIGeneration(ctx, dbq.GetAIGenerationParams{RequestID: *d.RequestID, OwnerID: a.AccountID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return notRegenerable
+	}
+	if err != nil {
+		return err
+	}
+	prov, classID := in.Provider, in.ClassID
+	if prov == "" {
+		orig, err := q.GetAIRequest(ctx, dbq.GetAIRequestParams{ID: *d.RequestID, OwnerID: a.AccountID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return notRegenerable
+		}
+		if err != nil {
+			return err
+		}
+		prov = orig.Provider
+		if !slices.Contains(Providers, prov) {
+			return notRegenerable
+		}
+		classID = orig.ClassID
+	} else if classID != nil {
+		ok, err := q.ClassOfCourse(ctx, dbq.ClassOfCourseParams{ClassID: *classID, OrgID: a.ActiveOrgID, OwnerID: a.AccountID, CourseID: courseID})
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return httpx.BadRequest("invalid_class", "the class is not one of yours for this course in this organization")
+		}
+	}
+	k, err := resolveKey(ctx, q, a.AccountID, a.ActiveOrgID, classID, prov)
+	if err != nil {
+		return err
+	}
+	req, err := s.createRequest(ctx, tx, a.AccountID, newRequest{kind: KindGenerate, provider: prov, key: k, courseID: &courseID})
+	if err != nil {
+		return err
+	}
+	if err := q.InsertAIGeneration(ctx, dbq.InsertAIGenerationParams{RequestID: req.ID, OwnerID: a.AccountID, CourseID: courseID,
+		Topic: g.Topic, ItemIds: g.ItemIds, Kinds: []string{d.Kind}, Count: 1, Language: g.Language,
+		SourceText: g.SourceText, SourceWords: g.SourceWords, ExampleIds: g.ExampleIds, Level: g.Level, Tags: g.Tags,
+		Explain: g.Explain, CiteSource: g.CiteSource, AvoidDuplicates: g.AvoidDuplicates, ReplacesDraftID: &did}); err != nil {
+		return err
+	}
+	return httpx.JSON(w, http.StatusAccepted, map[string]any{"id": req.ID, "status": req.Status})
+}
+
 // Generation is one of a course's recent generations as the professor sees it.
 type Generation struct {
 	ID       uuid.UUID       `json:"id"`
@@ -553,6 +670,26 @@ Leave the fields of other kinds empty: "choices" and "accepted" empty arrays, "v
 	return b.String()
 }
 
+// cutMaterials is the text and the pages' bodies as sent to the model: the
+// text first, then the pages, cut at the 30,000 characters they share (the
+// pages may have grown since the request).
+func cutMaterials(g dbq.AiGeneration, items []dbq.GenerationItemsRow) (text string, bodies []string) {
+	text = g.SourceText
+	if utf8.RuneCountInString(text) > maxMaterialChars {
+		text = string([]rune(text)[:maxMaterialChars])
+	}
+	n := utf8.RuneCountInString(text)
+	for _, it := range items {
+		body := it.BodyMd
+		if left := maxMaterialChars - n; utf8.RuneCountInString(body) > left {
+			body = string([]rune(body)[:max(left, 0)])
+		}
+		n += utf8.RuneCountInString(body)
+		bodies = append(bodies, body)
+	}
+	return text, bodies
+}
+
 // generateUser frames the topic, the pasted text, each page (its title
 // inside), the style examples and the bank's existing prompts between lines
 // carrying a random fence, chosen per request, that the text cannot know in
@@ -566,28 +703,17 @@ func generateUser(g dbq.AiGeneration, items []dbq.GenerationItemsRow, examples [
 		b.WriteString(g.Topic)
 		b.WriteString(end)
 	}
-	n := 0
+	text, bodies := cutMaterials(g, items)
 	if g.SourceText != "" {
-		text := g.SourceText
-		if utf8.RuneCountInString(text) > maxMaterialChars {
-			text = string([]rune(text)[:maxMaterialChars])
-		}
-		n += utf8.RuneCountInString(text)
 		b.WriteString("\nText pasted by the professor:\n" + open)
 		b.WriteString(text)
 		b.WriteString(end)
 	}
-	for _, it := range items {
-		body := it.BodyMd
-		if left := maxMaterialChars - n; utf8.RuneCountInString(body) > left {
-			// The pages may have grown since the request: cut at the bound.
-			body = string([]rune(body)[:max(left, 0)])
-		}
-		n += utf8.RuneCountInString(body)
+	for i, it := range items {
 		b.WriteString("\nCourse material page:\n" + open + "# ")
 		b.WriteString(strings.ReplaceAll(it.Title, "\n", " "))
 		b.WriteString("\n\n")
-		b.WriteString(body)
+		b.WriteString(bodies[i])
 		b.WriteString(end)
 	}
 	for _, ex := range examples {
@@ -662,6 +788,17 @@ func generateCall(ctx context.Context, q *dbq.Queries, req dbq.AiRequest) (call,
 			return call{}, err
 		}
 	}
+	if g.ReplacesDraftID != nil {
+		// A regeneration: the draft it replaces is among the questions not to
+		// repeat, so the new one differs (it may be gone: nothing to avoid then).
+		old, err := q.GetAIQuestionDraftPrompt(ctx, dbq.GetAIQuestionDraftPromptParams{ID: *g.ReplacesDraftID, OwnerID: g.OwnerID})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return call{}, err
+		}
+		if err == nil {
+			existing = append([]string{firstRunes(old, promptCut)}, existing...)
+		}
+	}
 	fence := strings.ReplaceAll(uuid.NewString(), "-", "")[:16]
 	return call{
 		req: provider.Request{
@@ -681,7 +818,7 @@ func generateCall(ctx context.Context, q *dbq.Queries, req dbq.AiRequest) (call,
 			return nil
 		},
 		store: func(ctx context.Context, q *dbq.Queries, content json.RawMessage) error {
-			err := storeDrafts(ctx, q, req, &g, content)
+			err := storeDrafts(ctx, q, req, &g, items, content)
 			if isForeignKey(err) {
 				// The course went during the call (the drafts' foreign key).
 				return goneErr{CodeCourseGone}
@@ -751,22 +888,57 @@ func checkItem(raw json.RawMessage, kinds []string) (draft, bool) {
 // count asked, per kind for a per-kind request; more are ignored) and records
 // how many were dropped: invalid ones, and with avoid_duplicates those whose
 // normalised prompt is an active bank prompt's or an earlier draft's of the
-// run. q runs in the professor's scope, in the settling transaction.
-func storeDrafts(ctx context.Context, q *dbq.Queries, req dbq.AiRequest, g *dbq.AiGeneration, content json.RawMessage) error {
+// run. Each kept draft gets its status and checks (draftcheck.go). q runs in
+// the professor's scope, in the settling transaction. A regeneration
+// (g.ReplacesDraftID) replaces that draft, in its place, with the first valid
+// question; with the draft gone meanwhile it stores nothing.
+func storeDrafts(ctx context.Context, q *dbq.Queries, req dbq.AiRequest, g *dbq.AiGeneration, items []dbq.GenerationItemsRow, content json.RawMessage) error {
 	var ans genAnswer
 	if err := json.Unmarshal(content, &ans); err != nil {
 		return err
 	}
-	seen := map[string]bool{}
-	if g.AvoidDuplicates {
-		prompts, err := q.ActiveQuestionPrompts(ctx, dbq.ActiveQuestionPromptsParams{CourseID: g.CourseID, OwnerID: g.OwnerID, Cut: activeCut, Lim: activeMax})
+	env := &checkEnv{language: g.Language, cite: g.CiteSource, bank: map[[16]byte]bool{}, pending: map[[16]byte]bool{}}
+	prompts, err := q.ActiveQuestionPrompts(ctx, dbq.ActiveQuestionPromptsParams{CourseID: g.CourseID, OwnerID: g.OwnerID, Cut: activeCut, Lim: activeMax})
+	if err != nil {
+		return err
+	}
+	for _, p := range prompts {
+		env.bank[promptHash(p)] = true
+	}
+	pend, err := q.PendingDraftPrompts(ctx, dbq.PendingDraftPromptsParams{CourseID: g.CourseID, OwnerID: g.OwnerID, Cut: activeCut, Lim: pendingMax})
+	if err != nil {
+		return err
+	}
+	for _, p := range pend {
+		env.pending[promptHash(p)] = true
+	}
+	if g.CiteSource {
+		text, bodies := cutMaterials(*g, items)
+		if text != "" {
+			env.materials = append(env.materials, newMaterial(nil, text))
+		}
+		for i, it := range items {
+			if strings.TrimSpace(bodies[i]) != "" {
+				id := it.ID
+				env.materials = append(env.materials, newMaterial(&id, bodies[i]))
+			}
+		}
+	}
+	var old *dbq.AiQuestionDraft
+	if g.ReplacesDraftID != nil {
+		o, err := q.TakeAIQuestionDraft(ctx, dbq.TakeAIQuestionDraftParams{ID: *g.ReplacesDraftID, CourseID: g.CourseID, OwnerID: g.OwnerID})
+		if errors.Is(err, pgx.ErrNoRows) {
+			// Accepted, discarded or expired meanwhile: the answer is not stored.
+			return q.SetAIGenerationResult(ctx, dbq.SetAIGenerationResultParams{RequestID: req.ID, OwnerID: g.OwnerID})
+		}
 		if err != nil {
 			return err
 		}
-		for _, p := range prompts {
-			seen[dupKey(p)] = true
-		}
+		old = &o
 	}
+	// With avoid_duplicates, a question that repeats the bank or an earlier
+	// one of the run is dropped; otherwise it is kept, status duplicate.
+	runSeen := map[[16]byte]bool{}
 	perKind := genCounts(*g)
 	byKind := map[string]int{}
 	tags := g.Tags
@@ -783,29 +955,50 @@ func storeDrafts(ctx context.Context, q *dbq.Queries, req dbq.AiRequest, g *dbq.
 			invalid++
 			continue
 		}
+		pk := promptHash(firstRunes(d.prompt, activeCut))
 		if g.AvoidDuplicates {
-			k := dupKey(d.prompt)
-			if seen[k] {
+			if env.bank[pk] || runSeen[pk] {
 				dup++
 				continue
 			}
-			seen[k] = true
+			runSeen[pk] = true
 		}
 		if perKind != nil && byKind[d.kind] >= perKind[d.kind] {
 			continue
 		}
 		byKind[d.kind]++
+		status, checks, item := evaluate(d, env)
+		env.pending[pk] = true
+		checksJSON, err := json.Marshal(checks)
+		if err != nil {
+			return err
+		}
 		reqID := req.ID
 		var quote *string
 		if g.CiteSource {
 			quote = d.quote
 		}
-		if err := q.InsertAIQuestionDraft(ctx, dbq.InsertAIQuestionDraftParams{ID: db.NewID(), OwnerID: g.OwnerID, CourseID: g.CourseID, RequestID: &reqID,
+		p := dbq.InsertAIQuestionDraftParams{ID: db.NewID(), OwnerID: g.OwnerID, CourseID: g.CourseID, RequestID: &reqID,
 			Position: int32(kept), Kind: d.kind, PromptMd: d.prompt, Data: d.data, AnswerKey: d.key,
-			DefaultPoints: pgtype.Numeric{Int: big.NewInt(100), Exp: -2, Valid: true}, Tags: tags, SourceQuote: quote}); err != nil {
+			DefaultPoints: pgtype.Numeric{Int: big.NewInt(100), Exp: -2, Valid: true}, Tags: tags, SourceQuote: quote,
+			Status: status, Checks: checksJSON, SourceItemID: item}
+		if old != nil {
+			p.RequestID, p.Position, p.CreatedAt, p.ExpiresAt = old.RequestID, old.Position, &old.CreatedAt, &old.ExpiresAt
+		}
+		if err := q.InsertAIQuestionDraft(ctx, p); err != nil {
 			return err
 		}
 		kept++
+	}
+	if old != nil && kept == 0 {
+		// No valid question: the old draft stays, as it was (taken first, so a
+		// parallel accept or discard of it is settled before this answer lands).
+		if err := q.InsertAIQuestionDraft(ctx, dbq.InsertAIQuestionDraftParams{ID: old.ID, OwnerID: old.OwnerID, CourseID: old.CourseID, RequestID: old.RequestID,
+			Position: old.Position, Kind: old.Kind, PromptMd: old.PromptMd, Data: old.Data, AnswerKey: old.AnswerKey, DefaultPoints: old.DefaultPoints,
+			Tags: old.Tags, SourceQuote: old.SourceQuote, Status: old.Status, Checks: old.Checks, SourceItemID: old.SourceItemID,
+			CreatedAt: &old.CreatedAt, ExpiresAt: &old.ExpiresAt}); err != nil {
+			return err
+		}
 	}
 	return q.SetAIGenerationResult(ctx, dbq.SetAIGenerationResultParams{Drafts: int32(kept), Dropped: int32(invalid + dup),
 		DroppedInvalid: int32(invalid), DroppedDuplicate: int32(dup), RequestID: req.ID, OwnerID: g.OwnerID})
