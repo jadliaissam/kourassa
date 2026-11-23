@@ -89,6 +89,7 @@ type AiGeneration struct {
 	Counts           []byte
 	DroppedInvalid   int32
 	DroppedDuplicate int32
+	ReplacesDraftID  *uuid.UUID
 }
 
 type AiQuestionDraft struct {
@@ -106,6 +107,9 @@ type AiQuestionDraft struct {
 	ExpiresAt     time.Time
 	Tags          []string
 	SourceQuote   *string
+	Status        string
+	Checks        []byte
+	SourceItemID  *uuid.UUID
 }
 
 type AiRequest struct {

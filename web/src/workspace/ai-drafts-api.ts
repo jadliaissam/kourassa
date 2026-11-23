@@ -55,6 +55,20 @@ export interface Generation {
   created_at: string
 }
 
+/** A draft's automatic review (UX7-T05s): the worst of its checks, duplicate over off_source over review over ready. */
+export type AiDraftStatus = 'ready' | 'review' | 'duplicate' | 'off_source'
+export const AI_DRAFT_STATUSES: readonly AiDraftStatus[] = ['ready', 'review', 'duplicate', 'off_source']
+
+/** One automatic check; `code` names it (the UI words it), `detail` is the server's short English note. */
+export interface AiDraftCheck {
+  code: string
+  level: 'ok' | 'warn'
+  detail?: string
+}
+
+/** The live drafts per status, whatever the list's filter. */
+export type AiDraftCounts = Record<AiDraftStatus, number>
+
 export interface AiDraft {
   id: string
   request_id: string | null
@@ -66,8 +80,19 @@ export interface AiDraft {
   tolerance: number
   accepted: string[]
   points: number
+  tags: string[]
+  source_quote: string | null
   created_at: string
   expires_at: string
+  status: AiDraftStatus
+  checks: AiDraftCheck[]
+  /** The course page whose Markdown holds the quote (null: pasted text, a deleted page, or no quote), with its titles. */
+  source_item_id: string | null
+  source_item_title: string | null
+  source_section_title: string | null
+  source_chapter_title: string | null
+  /** A regeneration of this draft is queued or running. */
+  regenerating: boolean
 }
 
 const course = (courseId: string) => `/app/courses/${encodeURIComponent(courseId)}/ai`
@@ -86,6 +111,15 @@ export const draftsQuery = (courseId: string) =>
   queryOptions({
     queryKey: draftsKey(courseId),
     queryFn: async ({ signal }) => (await api.get<{ drafts: AiDraft[] }>(`${course(courseId)}/drafts`, { signal })).drafts,
+    retry: false,
+  })
+
+/** The drafts with the count per status; `status` narrows the list, not the counts. */
+export const draftsWithCountsQuery = (courseId: string, status?: AiDraftStatus) =>
+  queryOptions({
+    queryKey: [...draftsKey(courseId), 'counts', status ?? 'all'] as const,
+    queryFn: async ({ signal }) =>
+      await api.get<{ drafts: AiDraft[]; counts: AiDraftCounts }>(`${course(courseId)}/drafts${status ? `?status=${status}` : ''}`, { signal }),
     retry: false,
   })
 
@@ -176,4 +210,26 @@ export const DRAFT_ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_tags: 'aiGen.error.tags',
   invalid_kind: 'aiGen.error.kind',
   not_found: 'aiGen.error.draftGone',
+}
+
+/** Asks for another version of one draft; it replaces the draft when the request settles (`ai.request_done`). 202 {id, status}. */
+export async function regenerateDraft(qc: QueryClient, courseId: string, draftId: string, key?: { provider: Provider; class_id?: string }) {
+  const res = await api.post<{ id: string; status: AiRequestStatus }>(`${course(courseId)}/drafts/${encodeURIComponent(draftId)}/regenerate`, key)
+  await qc.invalidateQueries({ queryKey: draftsKey(courseId) })
+  void qc.invalidateQueries({ queryKey: ['ai', 'usage'] })
+  return res
+}
+
+/** Accepts the ready drafts as generated (50 at most): the count accepted and the ids that could not be. */
+export async function acceptReadyDrafts(qc: QueryClient, courseId: string) {
+  const res = await api.post<{ accepted: number; failed: string[] }>(`${course(courseId)}/drafts/accept-ready`)
+  await Promise.all([qc.invalidateQueries({ queryKey: draftsKey(courseId) }), invalidateBank(qc, courseId)])
+  return res
+}
+
+/** Discards every live draft of the course, or of one generation. */
+export async function discardAllDrafts(qc: QueryClient, courseId: string, generationId?: string) {
+  const res = await api.delete<{ discarded: number }>(`${course(courseId)}/drafts${generationId ? `?generation=${encodeURIComponent(generationId)}` : ''}`)
+  await qc.invalidateQueries({ queryKey: draftsKey(courseId) })
+  return res
 }

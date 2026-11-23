@@ -47,8 +47,17 @@ const draft = (id: string, over: Partial<AiDraft> = {}): AiDraft => ({
   tolerance: 0,
   accepted: [],
   points: 1,
+  tags: [],
+  source_quote: null,
   created_at: '2026-11-19T10:00:00Z',
   expires_at: '2026-11-26T10:00:00Z',
+  status: 'ready',
+  checks: [],
+  source_item_id: null,
+  source_item_title: null,
+  source_section_title: null,
+  source_chapter_title: null,
+  regenerating: false,
   ...over,
 })
 
