@@ -177,10 +177,12 @@ LEFT JOIN questions s ON s.id = q.copied_from AND (s.owner_id = $1 OR s.course_i
 LEFT JOIN courses c ON c.id = s.course_id AND c.owner_id = s.owner_id
 WHERE q.course_id = $2 AND q.owner_id = $1 AND (q.retired_at IS NOT NULL) = $3::boolean
   AND ($4::text IS NULL OR EXISTS (SELECT 1 FROM unnest(q.tags) AS t (tag) WHERE lower(t.tag) = lower($4::text)))
-  AND ($5::text IS NULL OR q.kind = $5::text)
-  AND ($6::uuid IS NULL OR q.id < $6::uuid)
+  AND (NOT $5::boolean OR cardinality(q.tags) = 0)
+  AND (NOT $6::boolean OR q.id NOT IN (SELECT u.question_id FROM app_question_use_stats($2) AS u (question_id, quizzes, last_used_at)))
+  AND ($7::text IS NULL OR q.kind = $7::text)
+  AND ($8::uuid IS NULL OR q.id < $8::uuid)
 ORDER BY q.id DESC
-LIMIT $7
+LIMIT $9
 `
 
 type ListQuestionsParams struct {
@@ -188,6 +190,8 @@ type ListQuestionsParams struct {
 	CourseID uuid.UUID
 	Retired  bool
 	Tag      *string
+	Untagged bool
+	Unused   bool
 	Kind     *string
 	BeforeID *uuid.UUID
 	Lim      int32
@@ -208,8 +212,9 @@ type ListQuestionsRow struct {
 // Question bank (M3-T01). Owner RLS backs the owner_id filter every query
 // carries.
 // The bank's list, newest first (keyset on id), without the choices or the
-// key: the start of each prompt only. tag (whatever the case) and kind
-// narrow it; a bank holds 2,000 questions at most, so the tag needs no index.
+// key: the start of each prompt only. tag (whatever the case), untagged, kind
+// and unused (no quiz or draw uses it: UX7-T01s) narrow it; a bank holds 2,000
+// active questions at most, so the tag needs no index.
 // copied_from_*: the course a copy came from (M3-T12), while its source
 // question is still there and the caller sees it: the professor's own, or
 // one of a course shared with the caller (M10-T04b).
@@ -219,6 +224,8 @@ func (q *Queries) ListQuestions(ctx context.Context, arg ListQuestionsParams) ([
 		arg.CourseID,
 		arg.Retired,
 		arg.Tag,
+		arg.Untagged,
+		arg.Unused,
 		arg.Kind,
 		arg.BeforeID,
 		arg.Lim,
@@ -269,6 +276,57 @@ func (q *Queries) QuestionGraded(ctx context.Context, arg QuestionGradedParams) 
 	return graded, err
 }
 
+const questionKindCounts = `-- name: QuestionKindCounts :many
+SELECT q.kind, count(*)::integer AS n,
+       count(*) FILTER (WHERE cardinality(q.tags) = 0)::integer AS untagged,
+       count(*) FILTER (WHERE q.id NOT IN (SELECT u.question_id FROM app_question_use_stats($1) AS u (question_id, quizzes, last_used_at)))::integer AS unused
+FROM questions q
+WHERE q.course_id = $1 AND q.owner_id = $2 AND (q.retired_at IS NOT NULL) = $3::boolean
+GROUP BY q.kind
+ORDER BY q.kind
+`
+
+type QuestionKindCountsParams struct {
+	CourseID uuid.UUID
+	OwnerID  uuid.UUID
+	Retired  bool
+}
+
+type QuestionKindCountsRow struct {
+	Kind     string
+	N        int32
+	Untagged int32
+	Unused   int32
+}
+
+// The bank's counts for the sidebar: per kind, untagged, never used, of the
+// same status as the list. One row per kind present; the caller sums the
+// untagged and never-used columns for the totals.
+func (q *Queries) QuestionKindCounts(ctx context.Context, arg QuestionKindCountsParams) ([]QuestionKindCountsRow, error) {
+	rows, err := q.db.Query(ctx, questionKindCounts, arg.CourseID, arg.OwnerID, arg.Retired)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []QuestionKindCountsRow
+	for rows.Next() {
+		var i QuestionKindCountsRow
+		if err := rows.Scan(
+			&i.Kind,
+			&i.N,
+			&i.Untagged,
+			&i.Unused,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const questionSourceCourse = `-- name: QuestionSourceCourse :one
 SELECT c.id, c.title FROM questions s
 JOIN courses c ON c.id = s.course_id AND c.owner_id = s.owner_id
@@ -295,34 +353,76 @@ func (q *Queries) QuestionSourceCourse(ctx context.Context, arg QuestionSourceCo
 	return i, err
 }
 
-const questionTags = `-- name: QuestionTags :many
-SELECT DISTINCT ON (lower(t.tag)) t.tag::text AS tag
+const questionTagCounts = `-- name: QuestionTagCounts :many
+SELECT min(t.tag)::text AS tag, count(*)::integer AS n
 FROM questions q CROSS JOIN LATERAL unnest(q.tags) AS t (tag)
 WHERE q.course_id = $1 AND q.owner_id = $2 AND (q.retired_at IS NOT NULL) = $3::boolean
-ORDER BY lower(t.tag), t.tag
+GROUP BY lower(t.tag)
+ORDER BY lower(t.tag), min(t.tag)
 LIMIT 500
 `
 
-type QuestionTagsParams struct {
+type QuestionTagCountsParams struct {
 	CourseID uuid.UUID
 	OwnerID  uuid.UUID
 	Retired  bool
 }
 
-// The bank's tags, for the filter: each once whatever the case.
-func (q *Queries) QuestionTags(ctx context.Context, arg QuestionTagsParams) ([]string, error) {
-	rows, err := q.db.Query(ctx, questionTags, arg.CourseID, arg.OwnerID, arg.Retired)
+type QuestionTagCountsRow struct {
+	Tag string
+	N   int32
+}
+
+// The bank's tags with their counts, for the filter chips: each once whatever
+// the case (the smallest spelling shown), by name. The counts are the whole
+// status's (active or retired), whatever the list's filters.
+func (q *Queries) QuestionTagCounts(ctx context.Context, arg QuestionTagCountsParams) ([]QuestionTagCountsRow, error) {
+	rows, err := q.db.Query(ctx, questionTagCounts, arg.CourseID, arg.OwnerID, arg.Retired)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []string
+	var items []QuestionTagCountsRow
 	for rows.Next() {
-		var tag string
-		if err := rows.Scan(&tag); err != nil {
+		var i QuestionTagCountsRow
+		if err := rows.Scan(&i.Tag, &i.N); err != nil {
 			return nil, err
 		}
-		items = append(items, tag)
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const questionUseStats = `-- name: QuestionUseStats :many
+SELECT d.question_id::uuid AS question_id, d.quizzes::integer AS quizzes, d.last_used_at::timestamptz AS last_used_at
+FROM app_question_use_stats($1::uuid) AS d (question_id, quizzes, last_used_at)
+`
+
+type QuestionUseStatsRow struct {
+	QuestionID uuid.UUID
+	Quizzes    int32
+	LastUsedAt time.Time
+}
+
+// The uses of the course's questions (UX7-T01s): for each one that a quiz or a
+// draw holds, the number of quizzes and the latest one's date. A question
+// absent from the result is never used.
+func (q *Queries) QuestionUseStats(ctx context.Context, courseID uuid.UUID) ([]QuestionUseStatsRow, error) {
+	rows, err := q.db.Query(ctx, questionUseStats, courseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []QuestionUseStatsRow
+	for rows.Next() {
+		var i QuestionUseStatsRow
+		if err := rows.Scan(&i.QuestionID, &i.Quizzes, &i.LastUsedAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
