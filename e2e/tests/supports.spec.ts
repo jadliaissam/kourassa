@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext } from '@playwright/test'
-import { ensureOrg, ensureSemester, invite, requireAdminEnv, signIn } from './helpers'
+import { ensureOrg, ensureSemester, invite, mailDir, requireAdminEnv, signIn } from './helpers'
 
 test.beforeAll(requireAdminEnv)
 
@@ -14,6 +14,7 @@ async function post<T>(req: APIRequestContext, url: string, data: unknown): Prom
 // release notification switch, at a desktop width and at 390 px.
 for (const [name, viewport] of [['desktop', { width: 1280, height: 800 }], ['phone 390', { width: 390, height: 844 }]] as const) {
   test(`supports: show all, hide all and the notification switch (${name})`, async ({ page, browser }) => {
+    test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir) to create the professor')
     test.setTimeout(90_000)
     await signIn(page, '/admin')
     await expect(page.getByTestId('admin-home-header')).toBeVisible()

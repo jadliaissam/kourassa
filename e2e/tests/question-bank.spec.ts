@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { ensureOrg, ensureSemester, invite, requireAdminEnv, signIn } from './helpers'
+import { ensureOrg, ensureSemester, invite, mailDir, requireAdminEnv, signIn } from './helpers'
 
 test.beforeAll(requireAdminEnv)
 
@@ -7,6 +7,7 @@ test.beforeAll(requireAdminEnv)
 // by type and tag, the never-used view, the uses of a row, retiring, paging.
 for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['phone 390', { width: 390, height: 844 }]] as const) {
   test(`question bank: counts, filters, uses, retired view and paging (${name})`, async ({ page, browser }) => {
+    test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir) to create the professor')
     test.setTimeout(120_000)
     await signIn(page, '/admin')
     await expect(page.getByTestId('admin-home-header')).toBeVisible()

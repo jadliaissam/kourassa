@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { ensureOrg, ensureSemester, invite, requireAdminEnv, signIn } from './helpers'
+import { ensureOrg, ensureSemester, invite, mailDir, requireAdminEnv, signIn } from './helpers'
 
 test.beforeAll(requireAdminEnv)
 
@@ -8,6 +8,7 @@ test.beforeAll(requireAdminEnv)
 // desktop, the bank's counters after each create.
 for (const [name, viewport] of [['desktop', { width: 1280, height: 900 }], ['phone 390', { width: 390, height: 844 }]] as const) {
   test(`question editor: kinds, preview and create (${name})`, async ({ page, browser }) => {
+    test.skip(!mailDir, 'needs E2E_MAIL_DIR (API with MAILER=dir) to create the professor')
     test.setTimeout(120_000)
     const phone = viewport.width < 768
     await signIn(page, '/admin')
