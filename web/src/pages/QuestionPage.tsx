@@ -12,15 +12,20 @@ import { isApiError } from '../api/client'
 import { errorMessageKey } from '../api/messages'
 import { useI18n } from '../i18n/i18n-context'
 import { PageHeader } from '../layouts/PageHeader'
+import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { Checkbox } from '../ui/Checkbox'
+import { cn } from '../ui/cn'
 import { EmptyState } from '../ui/EmptyState'
 import { Icon } from '../ui/Icon'
 import { Input } from '../ui/Input'
 import { Select } from '../ui/Select'
+import { SegmentedControl } from '../ui/SegmentedControl'
 import { Textarea } from '../ui/Textarea'
 import { SkeletonText } from '../ui/Skeleton'
+import { StickyActionBar } from '../ui/StickyActionBar'
 import { useToast } from '../ui/toast-context'
+import { useIsPhone } from '../ui/useIsPhone'
 import { ITEM_ERRORS, uploadCourseFile } from '../workspace/items-api'
 import { ProfessorShell } from '../workspace/ProfessorShell'
 import {
@@ -34,7 +39,6 @@ import {
   GUIDANCE_MAX,
   isManualKind,
   extrasOf,
-  isQuestionKind,
   itemsProblem,
   matchingProblem,
   MAX_WORDS,
@@ -45,7 +49,6 @@ import {
   POINTS_MAX,
   PROMPT_MAX,
   QUESTION_ERRORS,
-  QUESTION_KINDS,
   questionKey,
   questionQuery,
   TAG_MAX,
@@ -65,6 +68,8 @@ import { acceptDraft, DRAFT_ERRORS, draftsQuery, questionOfDraft, withoutAiTag, 
 import { ClozeFields } from './ClozeFields'
 import { clozeProblemText } from './cloze-problem'
 import { MatchingFields, OrderingFields } from './MatchingOrderingFields'
+import { QuestionKindPicker } from './QuestionKindPicker'
+import { QuestionPreview, type PreviewDevice } from './QuestionPreview'
 import { RubricAttach } from './RubricAttach'
 
 const MarkdownEditor = lazy(() => import('../markdown/MarkdownEditor'))
@@ -247,8 +252,7 @@ export function NewQuestionPage() {
   return (
     <ProfessorShell orgId={orgId} active="courses">
       <BankLink orgId={orgId} courseId={courseId} />
-      <PageHeader testId="question-header" title={t('questions.new')} />
-      <QuestionForm orgId={orgId} courseId={courseId} question={null} />
+      <QuestionForm orgId={orgId} courseId={courseId} question={null} title={t('questions.new')} />
     </ProfessorShell>
   )
 }
@@ -272,8 +276,7 @@ export function QuestionPage() {
         )
       ) : (
         <>
-          <PageHeader testId="question-header" title={t('questions.edit')} description={t(`questions.kind.${question.data.kind}`)} />
-          <QuestionForm key={question.data.id} orgId={orgId} courseId={courseId} question={question.data} />
+          <QuestionForm key={question.data.id} orgId={orgId} courseId={courseId} question={question.data} title={t('questions.edit')} description={t(`questions.kind.${question.data.kind}`)} />
           {owner && isManualKind(question.data.kind) && (
             <RubricAttach
               testId="question-rubric"
@@ -313,8 +316,7 @@ export function AiDraftPage() {
         <EmptyState testId="question-draft-missing" icon="inbox" title={t('aiGen.draftMissing')} description={t('aiGen.draftMissingHint')} />
       ) : (
         <>
-          <PageHeader testId="question-header" title={t('aiGen.draftTitle')} description={t(`questions.kind.${draft.kind}`)} />
-          <QuestionForm key={draft.id} orgId={orgId} courseId={courseId} question={null} aiDraft={draft} />
+          <QuestionForm key={draft.id} orgId={orgId} courseId={courseId} question={null} aiDraft={draft} title={t('aiGen.draftTitle')} description={t(`questions.kind.${draft.kind}`)} />
         </>
       )}
     </ProfessorShell>
@@ -330,11 +332,16 @@ function BankLink({ orgId, courseId }: { orgId: string; courseId: string }) {
   )
 }
 
-function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; courseId: string; question: Question | null; aiDraft?: AiDraft }) {
+function QuestionForm({ orgId, courseId, question, aiDraft, title, description }: { orgId: string; courseId: string; question: Question | null; aiDraft?: AiDraft; title: string; description?: string }) {
   const { t } = useI18n()
   const qc = useQueryClient()
   const navigate = useNavigate()
   const toast = useToast()
+  const phone = useIsPhone()
+  const [device, setDevice] = useState<PreviewDevice>('desktop')
+  const [previewOpen, setPreviewOpen] = useState(false)
+  // "Créer et ajouter une autre": the save in flight resets the form instead of leaving the page.
+  const another = useRef(false)
   // An AI draft is saved by an accept: a create of its kind, with the tag IA added by the server.
   const fromAi = aiDraft !== undefined
   const creating = question === null && !fromAi
@@ -365,6 +372,18 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
         void navigate({ to: '/workspace/$orgId/courses/$courseId', params: { orgId, courseId }, search: { tab: 'questions' } })
         return
       }
+      if (creating && another.current) {
+        // A new question of the same kind, keeping the points, the tags and the switches.
+        another.current = false
+        toast.push({ kind: 'success', message: t('questions.created') })
+        const fresh = blank()
+        setDraft((d) => ({ ...fresh, kind: d.kind, partial: d.partial, language: d.language, points: d.points, tags: d.tags }))
+        setTried(false)
+        save.reset()
+        window.scrollTo?.({ top: 0 })
+        form.current?.querySelector<HTMLTextAreaElement>('[data-testid="question-prompt"]')?.focus()
+        return
+      }
       if (creating) {
         // Owner rule: after a create, the list without filters.
         toast.push({ kind: 'success', message: t('questions.created') })
@@ -378,11 +397,21 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
       setTried(false)
       toast.push({ kind: 'success', message: t('questions.saved') })
     },
+    onError: () => {
+      another.current = false
+    },
   })
   const submit = (e: FormEvent) => {
     e.preventDefault()
     setTried(true)
     if (problem || !dirty || save.isPending) return
+    another.current = false
+    save.mutate()
+  }
+  const submitAnother = () => {
+    setTried(true)
+    if (problem || save.isPending) return
+    another.current = true
     save.mutate()
   }
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }))
@@ -430,20 +459,74 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
       : save.isError
         ? t(errorMessageKey(save.error, fromAi ? DRAFT_ERRORS : draft.kind === 'matching' ? { ...QUESTION_ERRORS, invalid_distractors: 'questions.error.matchExtras' } : draft.kind === 'cloze' ? CLOZE_ERRORS : QUESTION_ERRORS))
         : null
+  const cancelTo = () => void navigate({ to: '/workspace/$orgId/courses/$courseId', params: { orgId, courseId }, search: { tab: 'questions' } })
+  const size = phone ? 'lg' : 'md'
+  const buttons = (
+    <>
+      {creating || fromAi ? (
+        <Button testId="question-cancel" variant="secondary" size={size} className={phone ? 'flex-1' : undefined} onClick={cancelTo}>
+          {t('common.cancel')}
+        </Button>
+      ) : (
+        <Button
+          testId="question-reset"
+          variant="secondary"
+          size={size}
+          className={phone ? 'flex-1' : undefined}
+          disabled={!dirty || save.isPending}
+          onClick={() => {
+            setDraft(saved)
+            setTried(false)
+            save.reset()
+          }}
+        >
+          {t('common.cancel')}
+        </Button>
+      )}
+      {creating && !phone && (
+        <Button testId="question-save-another" variant="secondary" disabled={save.isPending} onClick={submitAnother}>
+          {t('qeditor.createAnother')}
+        </Button>
+      )}
+      <Button testId="question-save" type="submit" size={size} className={phone ? 'flex-1' : undefined} disabled={!dirty} loading={save.isPending}>
+        {fromAi ? t('aiGen.acceptToBank') : creating ? t('common.create') : t('common.save')}
+      </Button>
+    </>
+  )
+  const previewQuestion = {
+    kind: draft.kind,
+    prompt: draft.prompt,
+    choices: draft.choices.map((c) => c.text),
+    points: draft.points,
+    maxWords: draft.maxWords,
+    language: draft.language,
+  }
+  const card = 'rounded-2xl border border-border bg-surface shadow-sm max-md:rounded-xl'
   return (
-    <form ref={form} data-testid="question-form" noValidate onSubmit={submit} className="flex flex-col gap-5 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
+    <form ref={form} data-testid="question-form" noValidate onSubmit={submit} className="flex min-w-0 flex-col">
+      <PageHeader testId="question-header" title={title} description={description} actions={!readOnly && !phone ? <div data-testid="question-actions" className="flex flex-wrap items-center gap-2">{buttons}</div> : undefined} />
       <fieldset data-testid="question-fields" disabled={readOnly} className="m-0 contents min-w-0 border-0 p-0">
       {creating && (
-        <div data-testid="question-kind-row" className="max-w-xs">
-          <Select
-            testId="question-kind"
-            label={t('questions.field.kind')}
-            hint={t('questions.field.kindHint')}
-            value={draft.kind}
-            options={QUESTION_KINDS.map((k) => ({ value: k, label: t(`questions.kind.${k}`) }))}
-            onChange={(e) => isQuestionKind(e.target.value) && setKind(e.target.value)}
-          />
-        </div>
+        <section data-testid="question-kind-card" aria-labelledby={phone ? undefined : 'question-kind-title'} className={cn(phone ? '-mx-4 mb-4 min-w-0 border-y border-border bg-surface' : cn(card, 'mb-4 p-5'))}>
+          {!phone && (
+            <div data-testid="question-kind-heading" className="mb-3 flex items-baseline justify-between gap-2">
+              <h2 id="question-kind-title" data-testid="question-kind-title" className="text-heading-lg font-semibold">
+                {t('qeditor.kindTitle')}
+              </h2>
+              <span data-testid="question-kind-hint" className="text-caption text-fg-muted">
+                {t('questions.field.kindHint')}
+              </span>
+            </div>
+          )}
+          <QuestionKindPicker value={draft.kind} onChange={setKind} phone={phone} />
+        </section>
+      )}
+      <div data-testid="question-layout" className="flex flex-wrap items-start gap-4">
+      <section data-testid="question-main" aria-label={t('qeditor.contentTitle')} className={cn(card, 'flex min-w-0 flex-[999_1_32rem] flex-col gap-5 p-5 max-md:p-4')}>
+      {!phone && (
+        <h2 data-testid="question-main-title" className="text-heading-lg font-semibold">
+          {t(creating ? 'qeditor.contentTitleNumbered' : 'qeditor.contentTitle')}
+        </h2>
       )}
       <Suspense fallback={<SkeletonText testId="question-editor-loading" lines={6} />}>
         <MarkdownEditor
@@ -459,7 +542,7 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
         />
       </Suspense>
       {draft.kind === 'true_false' ? (
-        <fieldset data-testid="question-value" className="flex flex-col gap-2">
+        <fieldset data-testid="question-value" className="flex min-w-0 flex-col gap-2">
           <legend data-testid="question-value-legend" className="mb-2 text-sm font-medium">
             {t('questions.field.value')}
           </legend>
@@ -480,7 +563,7 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
           </div>
         </fieldset>
       ) : draft.kind === 'numeric' ? (
-        <fieldset data-testid="question-numeric" className="flex flex-col gap-2">
+        <fieldset data-testid="question-numeric" className="flex min-w-0 flex-col gap-2">
           <legend data-testid="question-numeric-legend" className="mb-2 text-sm font-medium">
             {t('questions.field.value')}
           </legend>
@@ -501,7 +584,7 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
           </p>
         </fieldset>
       ) : draft.kind === 'essay' || draft.kind === 'code' ? (
-        <fieldset data-testid="question-manual" className="flex flex-col gap-4">
+        <fieldset data-testid="question-manual" className="flex min-w-0 flex-col gap-4">
           <legend data-testid="question-manual-legend" className="mb-1 text-sm font-medium">
             {t('questions.field.manual')}
           </legend>
@@ -566,7 +649,7 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
       ) : draft.kind === 'word_bag' ? (
         <WordBagFields key={draft.kind} prompt={draft.prompt} distractors={draft.distractors} onDistractors={(distractors) => set({ distractors })} />
       ) : draft.kind === 'short_text' ? (
-        <fieldset data-testid="question-accepted" className="flex flex-col gap-2">
+        <fieldset data-testid="question-accepted" className="flex min-w-0 flex-col gap-2">
           <legend data-testid="question-accepted-legend" className="text-sm font-medium">
             {t('questions.field.accepted')}
           </legend>
@@ -618,26 +701,33 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
           </div>
         </fieldset>
       ) : (
-        <fieldset data-testid="question-choices" className="flex flex-col gap-2">
+        <fieldset data-testid="question-choices" className="flex min-w-0 flex-col gap-2">
           <legend data-testid="question-choices-legend" className="text-sm font-medium">
             {t('questions.field.choices')}
           </legend>
           <p data-testid="question-choices-hint" className="mb-1 text-sm text-fg-muted">
             {t(draft.kind === 'single' ? 'questions.field.choicesHintSingle' : 'questions.field.choicesHintMultiple')}
           </p>
-          <ol data-testid="question-choices-list" className="flex flex-col gap-2">
+          <ol data-testid="question-choices-list" className="flex min-w-0 flex-col gap-2">
             {draft.choices.map((c, i) => {
               const id = `question-choice-${i}`
               const n = i + 1
               return (
-                <li key={c.key} data-testid={id} className="flex items-center gap-2">
+                <li
+                  key={c.key}
+                  data-testid={id}
+                  className={cn(
+                    'flex min-h-11.5 items-center gap-2.5 rounded-xl border ps-3 pe-1 focus-within:shadow-glow',
+                    c.correct ? 'border-success bg-success-subtle' : 'border-border bg-surface',
+                  )}
+                >
                   <input
                     data-testid={`${id}-correct`}
                     type={draft.kind === 'single' ? 'radio' : 'checkbox'}
                     name="question-correct"
                     aria-label={t('questions.choice.correct', { n })}
                     title={t('questions.choice.correct', { n })}
-                    className="size-5 shrink-0 accent-brand"
+                    className="size-5 shrink-0 accent-success"
                     checked={c.correct}
                     onChange={(e) => markRight(c.key, e.target.checked)}
                   />
@@ -649,8 +739,13 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
                     value={c.text}
                     maxLength={CHOICE_TEXT_MAX}
                     onChange={(e) => setChoice(c.key, { text: e.target.value })}
-                    className="min-h-10 min-w-0 flex-1 rounded-lg border border-border-strong bg-surface px-3 text-sm text-fg max-sm:min-h-12 max-sm:text-base shadow-xs transition-[border-color,box-shadow] duration-150 ease-out placeholder:text-fg-muted hover:border-fg-muted/40 focus-visible:border-ring focus-visible:shadow-glow focus-visible:outline-hidden motion-reduce:transition-none"
+                    className="min-h-10 min-w-0 flex-1 bg-transparent text-body text-fg placeholder:text-fg-muted focus-visible:outline-hidden max-sm:text-base"
                   />
+                  {c.correct && (
+                    <span data-testid={`${id}-badge`} className="shrink-0 text-micro font-semibold text-success-fg max-md:hidden">
+                      {t('qeditor.rightAnswer')}
+                    </span>
+                  )}
                   <div data-testid={`${id}-actions`} className="flex shrink-0 items-center pointer-coarse:gap-3">
                     <Button testId={`${id}-up`} variant="ghost" size="icon" className="size-9" disabled={i === 0} aria-label={t('questions.choice.up', { n })} onClick={() => move(i, -1)}>
                       <Icon testId={`${id}-up-icon`} name="chevronUp" className="size-4" />
@@ -701,7 +796,7 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
           )}
         </fieldset>
       )}
-      <div data-testid="question-extra" className="grid gap-4 sm:grid-cols-[10rem_1fr]">
+      <div data-testid="question-extra" className="grid grid-cols-[7.5rem_minmax(0,1fr)] gap-4 sm:grid-cols-[10rem_minmax(0,1fr)]">
         <Input
           testId="question-points"
           label={t('questions.field.points')}
@@ -711,34 +806,77 @@ function QuestionForm({ orgId, courseId, question, aiDraft }: { orgId: string; c
           maxLength={6}
           onChange={(e) => set({ points: e.target.value })}
         />
-        <Input testId="question-tags" label={t('questions.field.tags')} hint={fromAi ? t('aiGen.tagsHint') : t('questions.field.tagsHint')} dir="auto" value={draft.tags} maxLength={500} onChange={(e) => set({ tags: e.target.value })} />
+        <div data-testid="question-tags-box" className="flex flex-col gap-2">
+          <Input testId="question-tags" label={t('questions.field.tags')} hint={fromAi ? t('aiGen.tagsHint') : t('questions.field.tagsHint')} dir="auto" value={draft.tags} maxLength={500} onChange={(e) => set({ tags: e.target.value })} />
+          {parseTags(draft.tags).length > 0 && (
+            <ul data-testid="question-tags-chips" aria-label={t('questions.field.tags')} className="flex flex-wrap gap-1.5">
+              {parseTags(draft.tags).map((tag, i) => (
+                <li key={`${i}-${tag}`} data-testid={`question-tags-chip-${i}`}>
+                  <Badge testId={`question-tags-chip-${i}-badge`} tone="neutral">
+                    {tag}
+                  </Badge>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      </div>
+      </section>
+      {!phone && (
+        <aside data-testid="question-preview" aria-label={t('qeditor.preview.title')} className="flex min-w-0 flex-[1_1_22rem] flex-col gap-3 rounded-2xl bg-neutral-subtle p-5 lg:sticky lg:top-4 lg:max-w-[28.75rem]">
+          <div data-testid="question-preview-heading" className="flex items-center justify-between gap-2">
+            <h2 data-testid="question-preview-title" className="text-micro font-semibold tracking-wider text-fg-muted uppercase">
+              {t('qeditor.preview.title')}
+            </h2>
+            <SegmentedControl
+              testId="question-preview-device"
+              label={t('qeditor.preview.device')}
+              size="sm"
+              value={device}
+              onChange={(v) => setDevice(v === 'phone' ? 'phone' : 'desktop')}
+              options={[
+                { value: 'desktop', label: t('qeditor.preview.desktop') },
+                { value: 'phone', label: t('qeditor.preview.phone') },
+              ]}
+            />
+          </div>
+          <QuestionPreview question={previewQuestion} device={device} />
+        </aside>
+      )}
+      {phone && (
+        <section data-testid="question-preview-row" className={cn(card, 'w-full')}>
+          <button
+            data-testid="question-preview-toggle"
+            type="button"
+            aria-expanded={previewOpen}
+            aria-controls="question-preview-panel"
+            onClick={() => setPreviewOpen((o) => !o)}
+            className="flex min-h-12 w-full items-center gap-2 rounded-xl px-4 text-start text-body font-semibold"
+          >
+            <Icon testId="question-preview-toggle-icon" name="eye" size={16} />
+            <span data-testid="question-preview-toggle-label" className="flex-1">
+              {t('qeditor.preview.title')}
+            </span>
+            <Icon testId="question-preview-toggle-chevron" name={previewOpen ? 'chevronUp' : 'chevronRight'} size={16} mirror={!previewOpen} />
+          </button>
+          {previewOpen && (
+            <div data-testid="question-preview-panel" id="question-preview-panel" className="bg-neutral-subtle p-3">
+              <QuestionPreview question={previewQuestion} device="phone" />
+            </div>
+          )}
+        </section>
+      )}
       </div>
       </fieldset>
-      {error && <FormError testId="question-save-error" message={error} />}
-      {!readOnly && (
-      <div data-testid="question-actions" className="flex justify-end gap-2">
-        {creating || fromAi ? (
-          <Button testId="question-cancel" variant="ghost" onClick={() => void navigate({ to: '/workspace/$orgId/courses/$courseId', params: { orgId, courseId }, search: { tab: 'questions' } })}>
-            {t('common.cancel')}
-          </Button>
-        ) : (
-          <Button
-            testId="question-reset"
-            variant="ghost"
-            disabled={!dirty || save.isPending}
-            onClick={() => {
-              setDraft(saved)
-              setTried(false)
-              save.reset()
-            }}
-          >
-            {t('common.cancel')}
-          </Button>
-        )}
-        <Button testId="question-save" type="submit" disabled={!dirty} loading={save.isPending}>
-          {fromAi ? t('aiGen.acceptToBank') : creating ? t('common.create') : t('common.save')}
-        </Button>
-      </div>
+      {error && (
+        <div data-testid="question-save-error-slot" className="mt-4">
+          <FormError testId="question-save-error" message={error} />
+        </div>
+      )}
+      {!readOnly && phone && (
+        <StickyActionBar testId="question-actions" className="-mx-4 mt-4">
+          {buttons}
+        </StickyActionBar>
       )}
     </form>
   )

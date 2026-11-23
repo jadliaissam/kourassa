@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { vi } from 'vitest'
 import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
@@ -155,7 +156,7 @@ test('the bank tab: empty, then a single-choice question created from its form a
 
   fireEvent.click(screen.getByTestId('bank-new'))
   const prompt = await screen.findByTestId('question-prompt')
-  expect(screen.getByTestId('question-kind')).toHaveValue('single')
+  expect(screen.getByTestId('question-kind-single')).toBeChecked()
   // Nothing is reported before a first try; then the first problem, one at a time.
   expect(screen.queryByTestId('question-save-error')).not.toBeInTheDocument()
   fireEvent.click(screen.getByTestId('question-save'))
@@ -253,16 +254,16 @@ test('multiple choice with partial credit and true/false: each kind sends its ow
   fireEvent.change(screen.getByTestId('question-choice-0-text'), { target: { value: 'Fusion' } })
   fireEvent.change(screen.getByTestId('question-choice-1-text'), { target: { value: 'Rapide' } })
   fireEvent.click(screen.getByTestId('question-choice-0-correct'))
-  fireEvent.change(screen.getByTestId('question-kind'), { target: { value: 'multiple' } })
+  fireEvent.click(screen.getByTestId('question-kind-multiple'))
   // Multiple: checkboxes, several right choices, and the partial-credit option.
   fireEvent.click(screen.getByTestId('question-choice-1-correct'))
   expect(screen.getByTestId('question-choice-0-correct')).toBeChecked()
   fireEvent.click(screen.getByTestId('question-partial'))
   // Back to single: the first right choice only.
-  fireEvent.change(screen.getByTestId('question-kind'), { target: { value: 'single' } })
+  fireEvent.click(screen.getByTestId('question-kind-single'))
   expect(screen.getByTestId('question-choice-1-correct')).not.toBeChecked()
   expect(screen.queryByTestId('question-partial')).not.toBeInTheDocument()
-  fireEvent.change(screen.getByTestId('question-kind'), { target: { value: 'multiple' } })
+  fireEvent.click(screen.getByTestId('question-kind-multiple'))
   fireEvent.click(screen.getByTestId('question-choice-1-correct'))
   fireEvent.click(screen.getByTestId('question-save'))
   await screen.findByTestId('bank-q-q1')
@@ -276,7 +277,7 @@ test('multiple choice with partial credit and true/false: each kind sends its ow
   })
 
   fireEvent.click(screen.getByTestId('bank-new'))
-  fireEvent.change(await screen.findByTestId('question-kind'), { target: { value: 'true_false' } })
+  fireEvent.click(await screen.findByTestId('question-kind-true_false'))
   expect(screen.queryByTestId('question-choices')).not.toBeInTheDocument()
   fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'Un tas est un arbre binaire complet.' } })
   fireEvent.click(screen.getByTestId('question-save'))
@@ -316,7 +317,7 @@ test('the bank: filtered by tag and by type (kept in the address), a filter clea
 test("a refused save says why; another professor's or a deleted question is missing", async () => {
   backend()
   renderApp('/workspace/org-a/courses/c1/questions/new')
-  fireEvent.change(await screen.findByTestId('question-kind'), { target: { value: 'true_false' } })
+  fireEvent.click(await screen.findByTestId('question-kind-true_false'))
   fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'refusé' } })
   fireEvent.click(screen.getByTestId('question-value-false'))
   fireEvent.click(screen.getByTestId('question-save'))
@@ -326,7 +327,7 @@ test("a refused save says why; another professor's or a deleted question is miss
 test('numeric and short-text questions (M3-T02): the number with its tolerance, the accepted answers', async () => {
   const { calls } = backend()
   const { container } = renderApp('/workspace/org-a/courses/c1/questions/new')
-  fireEvent.change(await screen.findByTestId('question-kind'), { target: { value: 'numeric' } })
+  fireEvent.click(await screen.findByTestId('question-kind-numeric'))
   fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'Valeur de π ?' } })
   fireEvent.click(screen.getByTestId('question-save'))
   expect(screen.getByTestId('question-save-error')).toHaveTextContent('nombre attendu')
@@ -342,7 +343,7 @@ test('numeric and short-text questions (M3-T02): the number with its tolerance, 
   expect(screen.getByTestId('bank-q-q1-kind')).toHaveTextContent('Réponse numérique')
 
   fireEvent.click(screen.getByTestId('bank-new'))
-  fireEvent.change(await screen.findByTestId('question-kind'), { target: { value: 'short_text' } })
+  fireEvent.click(await screen.findByTestId('question-kind-short_text'))
   fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'Capitale du Maroc ?' } })
   fireEvent.click(screen.getByTestId('question-save'))
   expect(screen.getByTestId('question-save-error')).toHaveTextContent('au moins une réponse')
@@ -370,7 +371,7 @@ test('numeric and short-text questions (M3-T02): the number with its tolerance, 
 test('essay and code questions (M5-T01a): a word limit, a language, the grading notes', async () => {
   const { calls } = backend()
   const { container } = renderApp('/workspace/org-a/courses/c1/questions/new')
-  fireEvent.change(await screen.findByTestId('question-kind'), { target: { value: 'essay' } })
+  fireEvent.click(await screen.findByTestId('question-kind-essay'))
   fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'Comparez le tri fusion et le tri rapide.' } })
   expect(screen.getByTestId('question-manual-hint')).toHaveTextContent('vous la corrigez à la main')
   fireEvent.change(screen.getByTestId('question-max-words'), { target: { value: '9000' } })
@@ -390,7 +391,7 @@ test('essay and code questions (M5-T01a): a word limit, a language, the grading 
   expect(screen.getByTestId('bank-q-q1-kind')).toHaveTextContent('Rédaction')
 
   fireEvent.click(screen.getByTestId('bank-new'))
-  fireEvent.change(await screen.findByTestId('question-kind'), { target: { value: 'code' } })
+  fireEvent.click(await screen.findByTestId('question-kind-code'))
   fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'Écrivez tri(t).' } })
   const language = screen.getByTestId('question-language') as HTMLSelectElement
   expect(language).toHaveValue('python')
@@ -413,7 +414,7 @@ test('essay and code questions (M5-T01a): a word limit, a language, the grading 
 test('a word-bag question (M3-T03): blanks written [[mot]], distractors, and the student preview answered by tapping', async () => {
   const { calls } = backend()
   const { container } = renderApp('/workspace/org-a/courses/c1/questions/new')
-  fireEvent.change(await screen.findByTestId('question-kind'), { target: { value: 'word_bag' } })
+  fireEvent.click(await screen.findByTestId('question-kind-word_bag'))
   fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'Le tri fusion.' } })
   expect(await screen.findByTestId('question-wordbag-preview-empty')).toBeInTheDocument()
   fireEvent.click(screen.getByTestId('question-save'))
@@ -476,7 +477,7 @@ test('a word-bag question (M3-T03): blanks written [[mot]], distractors, and the
 test('a matching question (M10-T02b): pairs and extras, partial credit sent explicitly (on by default), the student preview, ids kept on an edit', async () => {
   const { calls } = backend()
   const { container } = renderApp('/workspace/org-a/courses/c1/questions/new')
-  fireEvent.change(await screen.findByTestId('question-kind'), { target: { value: 'matching' } })
+  fireEvent.click(await screen.findByTestId('question-kind-matching'))
   expect(screen.getByTestId('question-partial')).toBeChecked()
   fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'Associez.' } })
   fireEvent.click(screen.getByTestId('question-save'))
@@ -599,7 +600,7 @@ test('an ordering question edited keeps its item ids (moved, reworded) and a hid
 test('an ordering question (M10-T02b): 3 to 10 items in the right order, moved, partial credit sent, a preview that starts scrambled', async () => {
   const { calls } = backend()
   const { container } = renderApp('/workspace/org-a/courses/c1/questions/new')
-  fireEvent.change(await screen.findByTestId('question-kind'), { target: { value: 'ordering' } })
+  fireEvent.click(await screen.findByTestId('question-kind-ordering'))
   expect(screen.getByTestId('question-partial')).toBeChecked()
   fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: 'Classez.' } })
   fireEvent.change(screen.getByTestId('question-item-0-text'), { target: { value: 'Premier' } })
@@ -646,9 +647,7 @@ test('an ordering question (M10-T02b): 3 to 10 items in the right order, moved, 
 test('a cloze question (M10-T03b): the syntax legend, a live summary per blank that names a malformed one, partial credit on by default and sent, the student preview', async () => {
   const { calls } = backend()
   const { container } = renderApp('/workspace/org-a/courses/c1/questions/new')
-  const kind = (await screen.findByTestId('question-kind')) as HTMLSelectElement
-  expect([...kind.options].map((o) => o.value)).toContain('cloze')
-  fireEvent.change(kind, { target: { value: 'cloze' } })
+  fireEvent.click(await screen.findByTestId('question-kind-cloze'))
   // The legend of the syntax, in the form.
   const legend = screen.getByTestId('question-cloze-legend')
   expect(legend).toHaveTextContent('{{Rabat|الرباط}}')
@@ -746,7 +745,7 @@ test('a hidden character in a blank is named before the request; the cloze kind 
 test('word-bag blanks keep their number wherever Markdown puts them: highlighted code, escaped brackets, attributes, links', async () => {
   backend()
   renderApp('/workspace/org-a/courses/c1/questions/new')
-  fireEvent.change(await screen.findByTestId('question-kind'), { target: { value: 'word_bag' } })
+  fireEvent.click(await screen.findByTestId('question-kind-word_bag'))
   // A highlighted fence would split "[[2]]" around its number; the escaped \\[\\[9\\]\\] is text, not a blank.
   const prompt = ['Avant [[un]] et \\[\\[9\\]\\].', '```python', 'x = [[deux]]', 'return a[[trois]]', '```', 'Fin [[quatre]].'].join('\n')
   fireEvent.change(screen.getByTestId('question-prompt'), { target: { value: prompt } })
@@ -856,4 +855,63 @@ test('tags from text and a prompt as a line of text', () => {
   expect(excerptText('## Tri\n\n![schéma](/app/files/x) Quelle est la **complexité** de `sort` ? [doc](https://a.test)')).toBe('Tri Quelle est la complexité de sort ? doc')
   // With the size the editor writes after an upload (M8-T08).
   expect(excerptText('![schéma](/app/files/x){width=800 height=600} Quelle complexité ?')).toBe('Quelle complexité ?')
+})
+
+test('the question editor (UX7-T03): the kind cards, the student preview and its device switch, "Créer et ajouter une autre" keeps the kind, points and tags', async () => {
+  const { calls } = backend()
+  const { container } = renderApp('/workspace/org-a/courses/c1/questions/new')
+  fireEvent.click(await screen.findByTestId('question-kind-multiple'))
+  expect(screen.getByTestId('question-kind-multiple')).toBeChecked()
+  expect(screen.getByTestId('question-kind-multiple-description')).toHaveTextContent('Plusieurs bonnes réponses')
+  // The preview follows the form: statement, points, the typed choices without their key.
+  fireEvent.change(await screen.findByTestId('question-prompt'), { target: { value: 'Quels **tris** sont stables ?' } })
+  fireEvent.change(screen.getByTestId('question-choice-0-text'), { target: { value: 'Fusion' } })
+  fireEvent.change(screen.getByTestId('question-choice-1-text'), { target: { value: 'Rapide' } })
+  fireEvent.change(screen.getByTestId('question-points'), { target: { value: '3' } })
+  fireEvent.change(screen.getByTestId('question-tags'), { target: { value: 'Tris, Stabilité' } })
+  expect(await screen.findByTestId('question-preview-prompt-text')).toHaveTextContent('Quels tris sont stables ?')
+  expect(screen.getByTestId('question-preview-points')).toHaveTextContent('3 pts')
+  expect(screen.getByTestId('question-preview-choice-1')).toHaveTextContent('Rapide')
+  expect(screen.getByTestId('question-preview-card')).toHaveAttribute('data-device', 'desktop')
+  fireEvent.click(screen.getByTestId('question-preview-device-phone'))
+  expect(screen.getByTestId('question-preview-card')).toHaveAttribute('data-device', 'phone')
+  expect(screen.getByTestId('question-tags-chip-1')).toHaveTextContent('Stabilité')
+  // Nothing right is ticked yet: the first problem is said, nothing is sent.
+  fireEvent.click(screen.getByTestId('question-save-another'))
+  expect(screen.getByTestId('question-save-error')).toHaveTextContent('bonne réponse')
+  expect(calls('POST /app/courses/c1/questions')).toHaveLength(0)
+  fireEvent.click(screen.getByTestId('question-choice-0-correct'))
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
+  fireEvent.click(screen.getByTestId('question-save-another'))
+  await waitFor(() => expect(calls('POST /app/courses/c1/questions')).toHaveLength(1))
+  expect(body(calls('POST /app/courses/c1/questions')[0])).toMatchObject({ kind: 'multiple', points: 3, tags: ['Tris', 'Stabilité'] })
+  // The form starts again, on the same kind, with the points and tags kept: no navigation to the bank.
+  await waitFor(() => expect(screen.getByTestId('question-prompt')).toHaveValue(''))
+  expect(screen.getByTestId('question-kind-multiple')).toBeChecked()
+  expect(screen.getByTestId('question-choice-0-text')).toHaveValue('')
+  expect(screen.getByTestId('question-choice-0-correct')).not.toBeChecked()
+  expect(screen.getByTestId('question-points')).toHaveValue('3')
+  expect(screen.getByTestId('question-tags')).toHaveValue('Tris, Stabilité')
+  expect(screen.queryByTestId('bank')).not.toBeInTheDocument()
+})
+
+test('the question editor on a phone (UX7-T03): the kind chips, the preview behind a row, the actions in the sticky bar', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: false, media: query, addEventListener: () => {}, removeEventListener: () => {} }))
+  backend()
+  const { container } = renderApp('/workspace/org-a/courses/c1/questions/new')
+  fireEvent.click(await screen.findByTestId('question-kind-true_false'))
+  expect(screen.getByTestId('question-kind-true_false')).toBeChecked()
+  expect(screen.queryByTestId('question-kind-true_false-description')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('question-preview-device')).not.toBeInTheDocument()
+  expect(screen.queryByTestId('question-save-another')).not.toBeInTheDocument()
+  expect(within(screen.getByTestId('question-actions')).getByTestId('question-save')).toBeInTheDocument()
+  fireEvent.change(await screen.findByTestId('question-prompt'), { target: { value: 'Le tri fusion est stable.' } })
+  expect(screen.queryByTestId('question-preview-card')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByTestId('question-preview-toggle'))
+  expect(screen.getByTestId('question-preview-toggle')).toHaveAttribute('aria-expanded', 'true')
+  expect(await screen.findByTestId('question-preview-prompt-text')).toHaveTextContent('Le tri fusion est stable.')
+  expect(screen.getByTestId('question-preview-true')).toHaveTextContent('Vrai')
+  expectEveryElementHasTestId(container)
+  expectNoDuplicateTestIds(container)
 })

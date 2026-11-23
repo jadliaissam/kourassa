@@ -92,7 +92,7 @@ test('a professor creates a course and edits it', async ({ page, browser }) => {
   await expect(question).toBeVisible()
 
   await prof.getByTestId('bank-new').click()
-  await prof.getByTestId('question-kind').selectOption('true_false')
+  await prof.getByTestId('question-kind-true_false-option').click()
   await prof.getByTestId('question-prompt').fill('Un tas est un arbre binaire complet.')
   await prof.getByTestId('question-value-true').check()
   await prof.getByTestId('question-save').click()
@@ -100,13 +100,13 @@ test('a professor creates a course and edits it', async ({ page, browser }) => {
 
   // M3-T02: a numeric question and a short-text one.
   await prof.getByTestId('bank-new').click()
-  await prof.getByTestId('question-kind').selectOption('numeric')
+  await prof.getByTestId('question-kind-numeric-option').click()
   await prof.getByTestId('question-prompt').fill('log₂(1024) ?')
   await prof.getByTestId('question-number').fill('10')
   await prof.getByTestId('question-save').click()
   await expect(prof.locator('[data-testid^="bank-q-"][data-testid$="-open"]')).toHaveCount(3)
   await prof.getByTestId('bank-new').click()
-  await prof.getByTestId('question-kind').selectOption('short_text')
+  await prof.getByTestId('question-kind-short_text-option').click()
   await prof.getByTestId('question-prompt').fill('Structure « dernier entré, premier sorti » ?')
   await prof.getByTestId('question-accepted-0-text').fill('pile')
   await prof.getByTestId('question-accepted-add').click()
@@ -122,7 +122,7 @@ test('a professor creates a course and edits it', async ({ page, browser }) => {
   // preview is answered by tapping, and nothing overflows.
   await prof.setViewportSize({ width: 360, height: 740 })
   await prof.getByTestId('bank-new').click()
-  await prof.getByTestId('question-kind').selectOption('word_bag')
+  await prof.getByTestId('question-kind-word_bag-option').click()
   await prof.getByTestId('question-prompt').fill('Le tri [[fusion]] est en O(n [[log]] n) ; le tri par [[insertion]] est quadratique.')
   await prof.getByTestId('question-distractors').fill('bulles, tas, linéaire')
   await expect(prof.getByTestId('wordbag-blank-3')).toBeVisible()
