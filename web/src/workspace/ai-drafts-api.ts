@@ -10,8 +10,8 @@ import type { Provider, AiRequestStatus } from '../app/ai-api'
 import type { MessageKey } from '../i18n/messages'
 import { invalidateBank, QUESTION_ERRORS, type Question, type QuestionChoice, type QuestionInput } from './questions-api'
 
-/** The kinds a generation can ask for (word bags, essays and code are not generated). */
-export const GEN_KINDS = ['single', 'multiple', 'true_false', 'numeric', 'short_text'] as const
+/** The kinds a generation can ask for, in the form's order (word bags, matching and ordering are not generated). */
+export const GEN_KINDS = ['single', 'multiple', 'true_false', 'numeric', 'short_text', 'cloze', 'essay', 'code'] as const
 export type GenKind = (typeof GEN_KINDS)[number]
 
 export const GEN_LANGUAGES = ['fr', 'ar', 'en'] as const
@@ -20,6 +20,9 @@ export type GenLanguage = (typeof GEN_LANGUAGES)[number]
 /** The server's bounds. */
 export const TOPIC_MAX = 500
 export const COUNT_MAX = 10
+export const TEXT_MAX = 30000
+export const EXAMPLES_MAX = 3
+export const GEN_TAGS_MAX = 8
 export const PAGES_MAX = 20
 
 /** The tag an accepted draft carries; the server adds it first, so the form leaves one tag less. */
@@ -28,16 +31,35 @@ export const AI_TAG = 'IA'
 /** The tags without IA (whatever its case): the server adds it. */
 export const withoutAiTag = (tags: string[]) => tags.filter((x) => x.toLocaleLowerCase('fr') !== AI_TAG.toLocaleLowerCase('fr'))
 
+export const GEN_LEVELS = ['discovery', 'intermediate', 'advanced', 'mixed'] as const
+export type GenLevel = (typeof GEN_LEVELS)[number]
+
+/** Questions per kind (a zero is the same as absent); the total is 1 to COUNT_MAX. */
+export type GenCounts = Partial<Record<GenKind, number>>
+
 export interface GenerateInput {
   provider: Provider
-  topic: string
-  item_ids: string[]
-  kinds: GenKind[]
-  count: number
+  /** Optional when pages or a text are given. */
+  topic?: string
+  /** Pasted text (UX7-T04s), 30,000 characters with the pages'. */
+  text?: string
+  item_ids?: string[]
+  /** 1 to 3 active bank questions as style examples. */
+  example_ids?: string[]
+  /** Per-kind counts, instead of `kinds` + `count`. */
+  counts: GenCounts
+  level?: GenLevel
   language: GenLanguage
+  /** Extra tags (the server adds IA first). */
+  tags?: string[]
+  cite_source?: boolean
+  avoid_duplicates?: boolean
   /** A class of this course whose org key may serve; left out: only the professor's own key. */
   class_id?: string
 }
+
+/** Where a running generation is: queued, the provider's call, or settled. No streaming: no count of drafts so far. */
+export type GenStage = 'queued' | 'calling' | 'done'
 
 export interface Generation {
   /** The AI request's id. */
@@ -45,13 +67,26 @@ export interface Generation {
   topic: string
   kinds: GenKind[]
   count: number
+  /** Per-kind counts; null for a generation made with the old shape. */
+  counts: GenCounts | null
   language: GenLanguage
+  level: GenLevel
+  tags: string[]
+  has_text: boolean
+  source_words: number
+  example_ids: string[]
+  cite_source: boolean
+  avoid_duplicates: boolean
   provider: Provider
   status: AiRequestStatus
+  stage: GenStage
   error_code: string | null
   provider_code: string | null
   drafts: number
+  /** Dropped in all: invalid answers and duplicates. */
   dropped: number
+  dropped_invalid: number
+  dropped_duplicate: number
   created_at: string
 }
 
@@ -79,6 +114,15 @@ export interface AiDraft {
   number: number | null
   tolerance: number
   accepted: string[]
+  /** cloze: the prompt with its numbered blanks is `prompt_md`; the blanks as the form reads them. */
+  blanks: { kind: 'text' | 'list'; accepted?: string[]; options?: { text: string; correct: boolean }[] }[]
+  partial_credit: boolean
+  /** essay (0: no limit). */
+  max_words: number
+  /** code. */
+  language: string
+  /** essay and code: notes for the grader. */
+  guidance: string
   points: number
   tags: string[]
   source_quote: string | null
@@ -123,6 +167,12 @@ export const draftsWithCountsQuery = (courseId: string, status?: AiDraftStatus) 
     retry: false,
   })
 
+/** Stops a queued or running generation; the provider's call is not interrupted, its drafts are not kept. 409 not_cancelable once settled. */
+export async function cancelGeneration(qc: QueryClient, courseId: string, generationId: string) {
+  await api.post(`${course(courseId)}/generations/${encodeURIComponent(generationId)}/cancel`)
+  await qc.invalidateQueries({ queryKey: generationsKey(courseId) })
+}
+
 export async function generateQuestions(qc: QueryClient, courseId: string, input: GenerateInput) {
   const res = await api.post<{ id: string; status: AiRequestStatus }>(`${course(courseId)}/generate`, input)
   await qc.invalidateQueries({ queryKey: generationsKey(courseId) })
@@ -152,7 +202,8 @@ export const questionOfDraft = (d: AiDraft): Question => ({
   kind: d.kind,
   prompt_md: d.prompt_md,
   choices: d.choices,
-  partial_credit: false,
+  partial_credit: d.partial_credit,
+  blanks: d.blanks,
   value: d.value,
   number: d.number,
   tolerance: d.tolerance,
@@ -160,9 +211,9 @@ export const questionOfDraft = (d: AiDraft): Question => ({
   distractors: [],
   pairs: [],
   items: [],
-  max_words: 0,
-  language: '',
-  guidance: '',
+  max_words: d.max_words,
+  language: d.language,
+  guidance: d.guidance,
   points: d.points,
   tags: [],
   created_at: d.created_at,
@@ -173,6 +224,12 @@ export const questionOfDraft = (d: AiDraft): Question => ({
 /** The start's refusals (POST …/ai/generate). */
 export const GENERATE_ERRORS: Partial<Record<string, MessageKey>> = {
   invalid_topic: 'aiGen.error.topic',
+  invalid_source: 'aiGen.error.source',
+  invalid_examples: 'aiGen.error.examples',
+  invalid_level: 'aiGen.error.level',
+  invalid_counts: 'aiGen.error.count',
+  invalid_tags: 'aiGen.error.genTags',
+  not_cancelable: 'aiGen.error.notCancelable',
   invalid_count: 'aiGen.error.count',
   invalid_kinds: 'aiGen.error.kinds',
   invalid_language: 'aiGen.error.language',
@@ -189,6 +246,9 @@ export const GENERATE_ERRORS: Partial<Record<string, MessageKey>> = {
   ai_unavailable: 'ai.keys.unavailable',
   not_found: 'aiGen.error.courseGone',
 }
+
+/** Cancel errors: a 404 is a generation that is gone, not the course. */
+export const CANCEL_ERRORS: Partial<Record<string, MessageKey>> = { ...GENERATE_ERRORS, not_found: 'aiGen.error.genGone' }
 
 /** Why a generation failed (its error_code). */
 export const GENERATION_FAILURES: Partial<Record<string, MessageKey>> = {

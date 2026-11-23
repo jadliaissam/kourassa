@@ -99,7 +99,7 @@ test('a professor with the three keys generates questions, gets a grading sugges
   await prof.getByTestId('bank-ai-generate').click()
   await prof.getByTestId('bank-ai-dialog-topic').fill('Le tri fusion')
   await prof.getByTestId(`bank-ai-dialog-page-${pageId}`).check()
-  for (const k of ['numeric', 'short_text']) await prof.getByTestId(`bank-ai-dialog-kind-${k}`).check()
+  for (const k of ['numeric', 'short_text']) await prof.getByTestId(`bank-ai-dialog-count-${k}-increment`).click()
   await prof.getByTestId('bank-ai-dialog-provider').selectOption('openai')
   const [started] = await Promise.all([
     prof.waitForResponse((r) => r.url().endsWith(`/app/courses/${course}/ai/generate`) && r.request().method() === 'POST'),
@@ -107,7 +107,7 @@ test('a professor with the three keys generates questions, gets a grading sugges
   ])
   expect(started.status()).toBe(202)
   const { id } = (await started.json()) as { id: string }
-  await expect(prof.getByTestId(`bank-ai-generation-${id}-state`)).toHaveText('Brouillons : 5 · écartées (invalides) : 1')
+  await expect(prof.getByTestId(`bank-ai-generation-${id}-state`)).toHaveText('Brouillons : 5 · écartées automatiquement (réponse invalide) : 1')
   const drafts = prof.getByTestId('bank-ai-drafts').locator(':scope > li')
   await expect(drafts).toHaveCount(5)
   const questions = async () => ((await (await prof.request.get(`/app/courses/${course}/questions`)).json()) as { questions: { tags: string[] }[] }).questions

@@ -46,6 +46,11 @@ const draft = (id: string, over: Partial<AiDraft> = {}): AiDraft => ({
   number: null,
   tolerance: 0,
   accepted: [],
+  blanks: [],
+  partial_credit: false,
+  max_words: 0,
+  language: '',
+  guidance: '',
   points: 1,
   tags: [],
   source_quote: null,
@@ -66,13 +71,24 @@ const gen = (id: string, over: Partial<Generation> = {}): Generation => ({
   topic: 'Les tris',
   kinds: ['single'],
   count: 5,
+  counts: null,
   language: 'fr',
+  level: 'mixed',
+  tags: [],
+  has_text: false,
+  source_words: 0,
+  example_ids: [],
+  cite_source: false,
+  avoid_duplicates: false,
   provider: 'anthropic',
   status: 'done',
+  stage: 'done',
   error_code: null,
   provider_code: null,
   drafts: 2,
   dropped: 1,
+  dropped_invalid: 1,
+  dropped_duplicate: 0,
   created_at: '2026-11-19T10:00:00Z',
   ...over,
 })
@@ -182,8 +198,10 @@ function backend({
         state.generations = [
           gen('r1', {
             status: 'queued',
+            stage: 'queued',
             drafts: 0,
             dropped: 0,
+            dropped_invalid: 0,
             topic: 'Graphes',
           }),
           ...state.generations,
@@ -207,6 +225,11 @@ function backend({
             points: 1,
           },
         })
+      },
+      'POST /app/courses/c1/ai/generations/*/cancel': (_init, url) => {
+        const id = url.pathname.split('/')[6]!
+        state.generations = state.generations.map((g) => (g.id === id ? { ...g, status: 'canceled', stage: 'done' } : g))
+        return new Response(null, { status: 204 })
       },
       'DELETE /app/courses/c1/ai/drafts/*': (_init, url) => {
         state.drafts = state.drafts.filter((d) => d.id !== url.pathname.split('/').pop())
@@ -232,9 +255,10 @@ test('the bank shows the drafts and the recent generations; a draft is accepted 
         provider_code: 'authentication_error',
         drafts: 0,
         dropped: 0,
+        dropped_invalid: 0,
       }),
-      gen('rr', { status: 'running' }),
-      gen('rc', { status: 'canceled', drafts: 0, dropped: 0 }),
+      gen('rr', { status: 'running', stage: 'calling' }),
+      gen('rc', { status: 'canceled', stage: 'done', drafts: 0, dropped: 0, dropped_invalid: 0 }),
     ],
   })
   const { container } = renderApp('/workspace/org-a/courses/c1?tab=questions')
@@ -245,7 +269,7 @@ test('the bank shows the drafts and the recent generations; a draft is accepted 
   expect(within(card).getByTestId('bank-ai-draft-d1-choice-1')).toHaveAttribute('data-correct', 'true')
   expect(screen.getByTestId('bank-ai-draft-d2-answer')).toHaveTextContent('Réponse : Vrai')
   expect(screen.getByTestId('bank-ai-generation-r0')).toHaveAttribute('data-state', 'ok')
-  expect(screen.getByTestId('bank-ai-generation-r0-state')).toHaveTextContent('Brouillons : 2 · écartées (invalides) : 1')
+  expect(screen.getByTestId('bank-ai-generation-r0-state')).toHaveTextContent('Brouillons : 2 · écartées automatiquement (réponse invalide) : 1')
   expect(screen.getByTestId('bank-ai-generation-rf')).toHaveAttribute('data-state', 'failed')
   expect(screen.getByTestId('bank-ai-generation-rf-state')).toHaveTextContent('Échec : le fournisseur refuse la clé')
   expect(screen.getByTestId('bank-ai-generation-rf-provider-code-value')).toHaveTextContent('authentication_error')
@@ -277,7 +301,7 @@ test('a draft taken elsewhere says so on accept', async () => {
   expect(await screen.findByTestId('bank-ai-draft-d1-error')).toHaveTextContent('Ce brouillon n’existe plus')
 })
 
-test('the generate dialog: checked before sending, then the request with the pages, kinds, count, language, provider and class', async () => {
+test('the generate dialog: checked before sending, then the request with the source, counts, level, language, tags, switches, provider and class', async () => {
   const { api, state } = backend()
   const app = renderApp('/workspace/org-a/courses/c1?tab=questions')
   fireEvent.click(await screen.findByTestId('bank-ai-generate'))
@@ -297,52 +321,65 @@ test('the generate dialog: checked before sending, then the request with the pag
     }),
   ).toBeInTheDocument()
   expect(screen.getByTestId('bank-ai-dialog-language')).toHaveValue('fr')
+  // Eight kinds with their counts, the default total of five, and no "explain" switch.
+  expect(within(dialog).getAllByTestId(/^bank-ai-dialog-kind-[a-z_]+$/)).toHaveLength(8)
+  for (const k of ['cloze', 'essay', 'code']) expect(screen.getByTestId(`bank-ai-dialog-count-${k}-value`)).toHaveTextContent('0')
+  expect(screen.getByTestId('bank-ai-dialog-total')).toHaveTextContent('Total : 5 sur 10')
+  expect(screen.getByTestId('bank-ai-dialog-submit')).toHaveTextContent('Générer 5 brouillons')
+  expect(screen.queryByText(/Expliquer/)).toBeNull()
   expectEveryElementHasTestId(app.container)
   expectNoDuplicateTestIds(app.container)
 
-  // No topic: said, nothing sent; no kind: said.
+  // Nothing to build on: said, nothing sent.
   fireEvent.click(screen.getByTestId('bank-ai-dialog-submit'))
-  expect(await screen.findByTestId('bank-ai-dialog-error')).toHaveTextContent('Indiquez un sujet')
-  fireEvent.change(screen.getByTestId('bank-ai-dialog-topic'), {
-    target: { value: '  Graphes  ' },
-  })
-  for (const k of ['single', 'multiple', 'true_false']) fireEvent.click(screen.getByTestId(`bank-ai-dialog-kind-${k}`))
+  expect(await screen.findByTestId('bank-ai-dialog-error')).toHaveTextContent('Choisissez des pages, indiquez un sujet ou collez un texte')
+  // No question at all: said.
+  fireEvent.click(screen.getByTestId('bank-ai-dialog-page-p1'))
+  for (let i = 0; i < 3; i++) fireEvent.click(screen.getByTestId('bank-ai-dialog-count-single-decrement'))
+  for (const k of ['multiple', 'true_false']) fireEvent.click(screen.getByTestId(`bank-ai-dialog-count-${k}-decrement`))
   fireEvent.click(screen.getByTestId('bank-ai-dialog-submit'))
   expect(await screen.findByTestId('bank-ai-dialog-error')).toHaveTextContent('au moins un type')
   expect(api.calls('POST /app/courses/c1/ai/generate')).toHaveLength(0)
 
-  fireEvent.click(screen.getByTestId('bank-ai-dialog-kind-numeric'))
-  fireEvent.click(screen.getByTestId('bank-ai-dialog-kind-single'))
-  fireEvent.click(screen.getByTestId('bank-ai-dialog-page-p1'))
-  fireEvent.change(screen.getByTestId('bank-ai-dialog-count'), {
-    target: { value: '3' },
-  })
-  fireEvent.change(screen.getByTestId('bank-ai-dialog-language'), {
-    target: { value: 'ar' },
-  })
-  fireEvent.change(screen.getByTestId('bank-ai-dialog-provider'), {
-    target: { value: 'openai' },
-  })
-  fireEvent.change(screen.getByTestId('bank-ai-dialog-class'), {
-    target: { value: 'k1' },
-  })
+  // Counts per kind, in the server's order; the new kinds are offered.
+  for (let i = 0; i < 2; i++) fireEvent.click(screen.getByTestId('bank-ai-dialog-count-single-increment'))
+  fireEvent.click(screen.getByTestId('bank-ai-dialog-count-cloze-increment'))
+  fireEvent.click(screen.getByTestId('bank-ai-dialog-count-code-increment'))
+  expect(screen.getByTestId('bank-ai-dialog-submit')).toHaveTextContent('Générer 4 brouillons')
+  fireEvent.change(screen.getByTestId('bank-ai-dialog-topic'), { target: { value: '  Graphes  ' } })
+  fireEvent.change(screen.getByTestId('bank-ai-dialog-level'), { target: { value: 'advanced' } })
+  fireEvent.change(screen.getByTestId('bank-ai-dialog-language'), { target: { value: 'ar' } })
+  fireEvent.change(screen.getByTestId('bank-ai-dialog-tags'), { target: { value: 'Tris, ia, Graphes, tris' } })
+  fireEvent.click(screen.getByTestId('bank-ai-dialog-cite'))
+  fireEvent.click(screen.getByTestId('bank-ai-dialog-avoid'))
+  // A style example from the bank.
+  state.bank.push({ id: 'q9', tags: [] })
+  fireEvent.click(screen.getByTestId('bank-ai-dialog-examples-toggle'))
+  fireEvent.click(await screen.findByTestId('bank-ai-dialog-example-q9'))
+  expect(screen.getByTestId('bank-ai-dialog-examples-count')).toHaveTextContent('1 sur 3')
+  fireEvent.change(screen.getByTestId('bank-ai-dialog-provider'), { target: { value: 'openai' } })
+  fireEvent.change(screen.getByTestId('bank-ai-dialog-class'), { target: { value: 'k1' } })
   fireEvent.click(screen.getByTestId('bank-ai-dialog-submit'))
   await waitFor(() => expect(screen.queryByTestId('bank-ai-dialog')).toBeNull())
-  // Kinds in the server's order, the topic trimmed.
+  // The topic trimmed, IA left to the server, no `explain`.
   expect(bodyOf(api, 'POST /app/courses/c1/ai/generate')).toEqual({
     provider: 'openai',
     topic: 'Graphes',
     item_ids: ['p1'],
-    kinds: ['single', 'numeric'],
-    count: 3,
+    example_ids: ['q9'],
+    counts: { single: 2, cloze: 1, code: 1 },
+    level: 'advanced',
     language: 'ar',
+    tags: ['Tris', 'Graphes'],
+    cite_source: true,
+    avoid_duplicates: true,
     class_id: 'k1',
   })
   expect(await screen.findByText('Génération lancée : les brouillons apparaîtront dans la banque.')).toBeInTheDocument()
   expect(await screen.findByTestId('bank-ai-generation-r1')).toHaveAttribute('data-state', 'running')
 
   // The request settles: the event refetches the generations and the drafts.
-  state.generations = state.generations.map((g) => (g.id === 'r1' ? { ...g, status: 'done', drafts: 1, dropped: 0 } : g))
+  state.generations = state.generations.map((g) => (g.id === 'r1' ? { ...g, status: 'done', stage: 'done', drafts: 1, dropped: 0, dropped_invalid: 0 } : g))
   state.drafts = [
     draft('d3', {
       request_id: 'r1',
@@ -449,4 +486,69 @@ test('a draft that is gone opens on a note', async () => {
   backend()
   renderApp('/workspace/org-a/courses/c1/ai-drafts/nope')
   expect(await screen.findByTestId('question-draft-missing')).toHaveTextContent('Ce brouillon n’existe plus')
+})
+
+test('a pasted text with a topic as the instruction: sent as text, no pages', async () => {
+  const { api } = backend()
+  renderApp('/workspace/org-a/courses/c1?tab=questions')
+  fireEvent.click(await screen.findByTestId('bank-ai-generate'))
+  fireEvent.click(await screen.findByTestId('bank-ai-dialog-source-text'))
+  expect(screen.queryByTestId('bank-ai-dialog-page-p1')).toBeNull()
+  fireEvent.click(screen.getByTestId('bank-ai-dialog-submit'))
+  expect(await screen.findByTestId('bank-ai-dialog-error')).toHaveTextContent('Choisissez des pages')
+  fireEvent.change(screen.getByTestId('bank-ai-dialog-text'), { target: { value: '  Le tri fusion divise.  ' } })
+  fireEvent.click(screen.getByTestId('bank-ai-dialog-submit'))
+  await waitFor(() => expect(screen.queryByTestId('bank-ai-dialog')).toBeNull())
+  expect(bodyOf(api, 'POST /app/courses/c1/ai/generate')).toEqual({
+    provider: 'anthropic',
+    text: 'Le tri fusion divise.',
+    counts: { single: 3, multiple: 1, true_false: 1 },
+    level: 'mixed',
+    language: 'fr',
+    cite_source: false,
+    avoid_duplicates: false,
+  })
+})
+
+test('the topic source needs a topic', async () => {
+  const { api } = backend()
+  renderApp('/workspace/org-a/courses/c1?tab=questions')
+  fireEvent.click(await screen.findByTestId('bank-ai-generate'))
+  fireEvent.click(await screen.findByTestId('bank-ai-dialog-source-topic'))
+  fireEvent.click(screen.getByTestId('bank-ai-dialog-submit'))
+  expect(await screen.findByTestId('bank-ai-dialog-error')).toHaveTextContent('Indiquez un sujet')
+  expect(api.calls('POST /app/courses/c1/ai/generate')).toHaveLength(0)
+})
+
+test('a running generation shows its stage and stops on the button; a done one says what was discarded automatically', async () => {
+  const { api } = backend({
+    generations: [gen('rr', { status: 'running', stage: 'calling', drafts: 0, dropped: 0, dropped_invalid: 0 }), gen('rd', { drafts: 6, dropped: 3, dropped_invalid: 1, dropped_duplicate: 2 })],
+  })
+  renderApp('/workspace/org-a/courses/c1?tab=questions')
+  expect(await screen.findByTestId('bank-ai-generation-rr-state')).toHaveTextContent('L’assistant rédige les questions')
+  expect(screen.getByTestId('bank-ai-generation-rr-progress')).toHaveAttribute('role', 'progressbar')
+  expect(screen.getByTestId('bank-ai-generation-rd-state')).toHaveTextContent(
+    'Brouillons : 6 · écartées automatiquement (réponse invalide) : 1 · écartées automatiquement (doublons) : 2',
+  )
+  fireEvent.click(screen.getByTestId('bank-ai-generation-rr-cancel'))
+  await waitFor(() => expect(screen.getByTestId('bank-ai-generation-rr')).toHaveAttribute('data-state', 'canceled'))
+  expect(api.calls('POST /app/courses/c1/ai/generations/rr/cancel')).toHaveLength(1)
+  expect(screen.queryByTestId('bank-ai-generation-rr-cancel')).toBeNull()
+})
+
+test('the drafts of the new kinds show their blanks, limit, language and notes', async () => {
+  backend({
+    drafts: [
+      draft('c1x', { kind: 'cloze', choices: [], blanks: [{ kind: 'text', accepted: ['fusion', 'merge'] }, { kind: 'list', options: [{ text: 'n', correct: false }, { text: 'n log n', correct: true }] }] }),
+      draft('e1', { kind: 'essay', choices: [], max_words: 300, guidance: 'Stabilité' }),
+      draft('k1x', { kind: 'code', choices: [], language: 'python', guidance: 'Boucle' }),
+    ],
+    generations: [],
+  })
+  renderApp('/workspace/org-a/courses/c1?tab=questions')
+  expect(await screen.findByTestId('bank-ai-draft-c1x-blank-0')).toHaveTextContent('Trou 1 : fusion · merge')
+  expect(screen.getByTestId('bank-ai-draft-c1x-blank-1')).toHaveTextContent('Trou 2 : n log n')
+  expect(screen.getByTestId('bank-ai-draft-e1-max-words')).toHaveTextContent('300 mots au maximum')
+  expect(screen.getByTestId('bank-ai-draft-e1-guidance')).toHaveTextContent('Notes pour la correction : Stabilité')
+  expect(screen.getByTestId('bank-ai-draft-k1x-language')).toHaveTextContent('Langage : python')
 })

@@ -5,7 +5,7 @@ test.beforeAll(requireAdminEnv)
 
 // AI question generation in the bank (M9-T04b; docs/specs/ai.md "Generation
 // screens"), against the local fake provider (cmd/aifake): it answers six
-// questions, one of them invalid, so a five-kind generation of five keeps
+// questions, one of them invalid, so a generation of seven (the dialog defaults plus two kinds) keeps
 // five drafts and drops one. One draft is accepted as is, one edited then
 // accepted (both tagged IA in the bank), one discarded. Needs AI_KEYRING,
 // the fake (E2E_AI_FAKE_URL) and the mail catcher.
@@ -46,7 +46,7 @@ test('a professor generates questions from a page, accepts, edits and discards d
   await prof.getByTestId('bank-ai-generate').click()
   await prof.getByTestId('bank-ai-dialog-topic').fill('Le tri fusion')
   await prof.getByTestId(`bank-ai-dialog-page-${pageId}`).check()
-  for (const k of ['numeric', 'short_text']) await prof.getByTestId(`bank-ai-dialog-kind-${k}`).check()
+  for (const k of ['numeric', 'short_text']) await prof.getByTestId(`bank-ai-dialog-count-${k}-increment`).click()
   await expect(prof.getByTestId('bank-ai-dialog-provider')).toHaveValue('openai')
   const [started] = await Promise.all([
     prof.waitForResponse((r) => r.url().endsWith(`/app/courses/${course.id}/ai/generate`) && r.request().method() === 'POST'),
@@ -58,7 +58,7 @@ test('a professor generates questions from a page, accepts, edits and discards d
   // Live: the generation settles and its drafts appear without a reload.
   const generation = prof.getByTestId(`bank-ai-generation-${id}`)
   await expect(generation).toHaveAttribute('data-state', 'ok')
-  await expect(prof.getByTestId(`bank-ai-generation-${id}-state`)).toHaveText('Brouillons : 5 · écartées (invalides) : 1')
+  await expect(prof.getByTestId(`bank-ai-generation-${id}-state`)).toHaveText('Brouillons : 5 · écartées automatiquement (réponse invalide) : 1')
   const drafts = prof.getByTestId('bank-ai-drafts').locator(':scope > li')
   await expect(drafts).toHaveCount(5)
   // Nothing is in the bank yet.

@@ -1,61 +1,42 @@
 // AI question generation in the bank (M9-T04b; docs/specs/ai.md "Generation
-// screens"). Above the bank's list: "Générer des questions" opens a dialog
-// (topic, the course's pages, kinds, count, language, provider, an optional
-// class for the org's key); the course's recent generations show their state;
-// the drafts wait for the professor: accept as is, edit then accept (the
-// draft's form page), or discard. Live through `ai.request_done` (app/ai-api),
-// no polling. Hidden when AI is off on the server and for an impersonating
-// admin.
-import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+// screens"). Above the bank's list: "Générer des questions" opens the generate
+// dialog (AiGenerateDialog, UX7-T07); the course's recent generations show
+// their state (progress and a stop button while running, the auto-discard
+// summary once done); the drafts wait for the professor: accept as is, edit
+// then accept (the draft's form page), or discard. Live through
+// `ai.request_done` (app/ai-api), no polling. Hidden when AI is off on the
+// server and for an impersonating admin. The drafts' review screen is UX7-T08.
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { lazy, Suspense, useEffect, useState, type FormEvent } from 'react'
+import { lazy, Suspense, useState } from 'react'
 import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
-import { aiKeysQuery, PROVIDER_NAME, PROVIDERS, type Provider } from '../app/ai-api'
+import { aiKeysQuery } from '../app/ai-api'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
-import type { MessageKey } from '../i18n/messages'
 import { useFormat } from '../i18n/time-zone'
 import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { buttonClasses } from '../ui/button-styles'
-import { Checkbox } from '../ui/Checkbox'
 import { Icon } from '../ui/Icon'
-import { Modal } from '../ui/Modal'
-import { Select } from '../ui/Select'
+import { ProgressBar } from '../ui/ProgressBar'
 import { SkeletonText } from '../ui/Skeleton'
-import { Textarea } from '../ui/Textarea'
 import { useToast } from '../ui/toast-context'
 import {
   acceptDraft,
-  COUNT_MAX,
+  cancelGeneration,
   discardDraft,
   DRAFT_ERRORS,
   draftsQuery,
-  GEN_KINDS,
-  GEN_LANGUAGES,
-  generateQuestions,
-  GENERATE_ERRORS,
+  CANCEL_ERRORS,
   GENERATION_FAILURES,
   generationsQuery,
-  PAGES_MAX,
-  TOPIC_MAX,
   type AiDraft,
-  type GenKind,
-  type GenLanguage,
   type Generation,
 } from '../workspace/ai-drafts-api'
-import { classesQuery } from '../workspace/classes-api'
-import { itemsQuery } from '../workspace/items-api'
-import { sectionsQuery, type Section } from '../workspace/sections-api'
+import { AiGenerateDialog } from './AiGenerateDialog'
 
 const Markdown = lazy(() => import('../markdown/Markdown'))
-
-const LANGUAGE: Record<GenLanguage, MessageKey> = {
-  fr: 'classAi.language.fr',
-  ar: 'classAi.language.ar',
-  en: 'classAi.language.en',
-}
 
 /** The bank's AI part; nothing while the keys load, when AI is off, or for an impersonating admin. */
 export function AiBankPanel({ orgId, courseId, courseLanguage }: { orgId: string; courseId: string; courseLanguage?: string }) {
@@ -91,7 +72,7 @@ export function AiBankPanel({ orgId, courseId, courseLanguage }: { orgId: string
       {recent.length > 0 && (
         <ul data-testid="bank-ai-generations" aria-label={t('aiGen.recent')} className="flex flex-col gap-1.5">
           {recent.map((g) => (
-            <GenerationRow key={g.id} g={g} />
+            <GenerationRow key={g.id} courseId={courseId} g={g} />
           ))}
         </ul>
       )}
@@ -110,41 +91,70 @@ export function AiBankPanel({ orgId, courseId, courseLanguage }: { orgId: string
           ))}
         </ul>
       )}
-      {open && <GenerateDialog courseId={courseId} ownProviders={ownProviders} courseLanguage={courseLanguage} onClose={() => setOpen(false)} />}
+      {open && <AiGenerateDialog courseId={courseId} ownProviders={ownProviders} courseLanguage={courseLanguage} onClose={() => setOpen(false)} />}
     </section>
   )
 }
 
-function GenerationRow({ g }: { g: Generation }) {
+function GenerationRow({ courseId, g }: { courseId: string; g: Generation }) {
   const { t } = useI18n()
   const fmt = useFormat()
+  const qc = useQueryClient()
   const id = `bank-ai-generation-${g.id}`
   const state = g.status === 'done' ? 'ok' : g.status === 'failed' ? 'failed' : g.status === 'canceled' ? 'canceled' : 'running'
+  const cancel = useMutation({ mutationFn: () => cancelGeneration(qc, courseId, g.id) })
+  const topic = g.topic || t('aiGen.untitled')
+  const stage = g.stage === 'queued' ? 'aiGen.stage.queued' : 'aiGen.stage.calling'
   return (
-    <li data-testid={id} data-state={state} role="status" className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
-      <span data-testid={`${id}-topic`} dir="auto" className="min-w-0 max-w-full truncate font-medium">
-        {g.topic}
-      </span>
-      <span data-testid={`${id}-when`} className="text-xs text-fg-muted">
-        {fmt.relative(g.created_at)}
-      </span>
-      <span
-        data-testid={`${id}-state`}
-        className={state === 'failed' ? 'text-danger' : state === 'ok' ? 'text-success-fg' : 'text-fg-muted'}
-      >
-        {state === 'running'
-          ? t('aiGen.running')
-          : state === 'canceled'
-            ? t('aiGen.canceled')
-            : state === 'ok'
-              ? t('aiGen.done', { drafts: fmt.number(g.drafts), dropped: fmt.number(g.dropped) })
-              : t('aiGen.failed', { reason: t(GENERATION_FAILURES[g.error_code ?? ''] ?? 'ai.test.error.generic') })}
-      </span>
-      {state === 'failed' && g.provider_code && (
-        <span data-testid={`${id}-provider-code`} className="text-xs text-fg-muted">
-          {t('ai.test.providerCode')} <bdi data-testid={`${id}-provider-code-value`} dir="ltr">{g.provider_code}</bdi>
+    <li data-testid={id} data-state={state} data-stage={g.stage} role="status" className="flex flex-col gap-1.5 text-sm">
+      <div data-testid={`${id}-line`} className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <span data-testid={`${id}-topic`} dir="auto" className="min-w-0 max-w-full truncate font-medium">
+          {topic}
         </span>
+        <span data-testid={`${id}-when`} className="text-xs text-fg-muted">
+          {fmt.relative(g.created_at)}
+        </span>
+        <span data-testid={`${id}-state`} className={state === 'failed' ? 'text-danger' : state === 'ok' ? 'text-success-fg' : 'text-fg-muted'}>
+          {state === 'running'
+            ? t(stage)
+            : state === 'canceled'
+              ? t('aiGen.canceled')
+              : state === 'ok'
+                ? [
+                    t('aiGen.done', { drafts: fmt.number(g.drafts) }),
+                    g.dropped_invalid > 0 ? t('aiGen.doneInvalid', { n: fmt.number(g.dropped_invalid) }) : null,
+                    g.dropped_duplicate > 0 ? t('aiGen.doneDuplicate', { n: fmt.number(g.dropped_duplicate) }) : null,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')
+                : t('aiGen.failed', { reason: t(GENERATION_FAILURES[g.error_code ?? ''] ?? 'ai.test.error.generic') })}
+        </span>
+        {state === 'failed' && g.provider_code && (
+          <span data-testid={`${id}-provider-code`} className="text-xs text-fg-muted">
+            {t('ai.test.providerCode')} <bdi data-testid={`${id}-provider-code-value`} dir="ltr">{g.provider_code}</bdi>
+          </span>
+        )}
+        {state === 'running' && (
+          <Button
+            testId={`${id}-cancel`}
+            variant="ghost"
+            size="sm"
+            loading={cancel.isPending}
+            aria-label={t('aiGen.stopOf', { topic })}
+            onClick={() => {
+              cancel.reset()
+              cancel.mutate()
+            }}
+          >
+            {t('aiGen.stop')}
+          </Button>
+        )}
+      </div>
+      {state === 'running' && (
+        // No count of drafts so far (the answer is checked and stored at once when the call returns): the bar shows the stage.
+        <ProgressBar testId={`${id}-progress`} value={g.stage === 'queued' ? 15 : 60} label={t('aiGen.progress')} valueText={t(stage)} />
       )}
+      {cancel.isError && <FormError testId={`${id}-cancel-error`} message={t(errorMessageKey(cancel.error, CANCEL_ERRORS))} />}
     </li>
   )
 }
@@ -252,6 +262,35 @@ function DraftAnswer({ id, draft }: { id: string; draft: AiDraft }) {
       </ul>
     )
   }
+  if (draft.kind === 'cloze') {
+    return (
+      <ul data-testid={`${id}-blanks`} className="flex flex-col gap-1 text-sm">
+        {draft.blanks.map((b, i) => (
+          <li key={i} data-testid={`${id}-blank-${i}`} dir="auto">
+            {t('aiGen.blank', {
+              n: fmt.number(i + 1),
+              answers: b.kind === 'list' ? (b.options ?? []).filter((o) => o.correct).map((o) => o.text).join(' · ') : (b.accepted ?? []).join(' · '),
+            })}
+          </li>
+        ))}
+      </ul>
+    )
+  }
+  if (draft.kind === 'essay' || draft.kind === 'code') {
+    return (
+      <div data-testid={`${id}-manual`} className="flex flex-col gap-1 text-sm">
+        {draft.kind === 'code' && draft.language && (
+          <p data-testid={`${id}-language`}>{t('aiGen.codeLanguage', { language: draft.language })}</p>
+        )}
+        {draft.kind === 'essay' && draft.max_words > 0 && <p data-testid={`${id}-max-words`}>{t('aiGen.wordLimit', { n: fmt.number(draft.max_words) })}</p>}
+        {draft.guidance && (
+          <p data-testid={`${id}-guidance`} dir="auto">
+            {t('aiGen.notes', { notes: draft.guidance })}
+          </p>
+        )}
+      </div>
+    )
+  }
   const text =
     draft.kind === 'true_false'
       ? t('aiGen.answer', { answer: t(draft.value ? 'questions.true' : 'questions.false') })
@@ -265,178 +304,5 @@ function DraftAnswer({ id, draft }: { id: string; draft: AiDraft }) {
     <p data-testid={`${id}-answer`} dir="auto" className="text-sm">
       {text}
     </p>
-  )
-}
-
-/** A course page the dialog offers as material. */
-interface PageOption {
-  id: string
-  title: string
-  section: string
-}
-
-function GenerateDialog({ courseId, ownProviders, courseLanguage, onClose }: { courseId: string; ownProviders: Provider[]; courseLanguage?: string; onClose: () => void }) {
-  const { t, locale } = useI18n()
-  const qc = useQueryClient()
-  const toast = useToast()
-  const [topic, setTopic] = useState('')
-  const [kinds, setKinds] = useState<GenKind[]>(['single', 'multiple', 'true_false'])
-  const [count, setCount] = useState(5)
-  const startLanguage = GEN_LANGUAGES.find((l) => l === courseLanguage) ?? GEN_LANGUAGES.find((l) => l === locale) ?? 'fr'
-  const [language, setLanguage] = useState<GenLanguage>(startLanguage)
-  const [provider, setProvider] = useState<Provider>(ownProviders[0] ?? 'openai')
-  const [classId, setClassId] = useState('')
-  const [pages, setPages] = useState<string[]>([])
-  const [tried, setTried] = useState(false)
-
-  // The course's pages, section by section (a chapter after its section).
-  const sections = useQuery(sectionsQuery(courseId))
-  const flat: Section[] = (sections.data ?? []).flatMap((s) => [s, ...(s.chapters ?? [])]).filter((s) => s.items > 0)
-  const items = useQueries({ queries: flat.map((s) => itemsQuery(courseId, s.id)) })
-  const pageOptions: PageOption[] = flat.flatMap((s, i) =>
-    (items[i]?.data ?? []).filter((it) => it.kind === 'page').map((it) => ({ id: it.id, title: it.title, section: s.title })),
-  )
-  const pagesLoading = sections.isPending || items.some((q) => q.isPending)
-  const pagesError = sections.error ?? items.find((q) => q.isError)?.error
-
-  // This course's classes in the active org (the org key serves through one).
-  const classes = useInfiniteQuery(classesQuery)
-  // Every page (a professor's classes are few): the course's class may sit past the first.
-  useEffect(() => {
-    if (classes.hasNextPage && !classes.isFetchingNextPage && !classes.isError) void classes.fetchNextPage()
-  }, [classes])
-  const courseClasses = (classes.data?.pages.flatMap((p) => p.classes) ?? []).filter((c) => c.course_id === courseId && c.archived_at === null)
-
-  const start = useMutation({
-    mutationFn: () =>
-      generateQuestions(qc, courseId, {
-        provider,
-        topic: topic.trim(),
-        item_ids: pages,
-        kinds: GEN_KINDS.filter((k) => kinds.includes(k)),
-        count,
-        language,
-        ...(classId ? { class_id: classId } : {}),
-      }),
-    onSuccess: () => {
-      toast.push({ kind: 'success', message: t('aiGen.started') })
-      onClose()
-    },
-  })
-  const problem: MessageKey | null = !topic.trim() ? 'aiGen.error.topic' : kinds.length === 0 ? 'aiGen.error.kinds' : pages.length > PAGES_MAX ? 'aiGen.error.items' : null
-  const submit = (e: FormEvent) => {
-    e.preventDefault()
-    setTried(true)
-    if (problem || start.isPending) return
-    start.reset()
-    start.mutate()
-  }
-  const toggleKind = (k: GenKind, on: boolean) => setKinds((ks) => (on ? [...ks, k] : ks.filter((x) => x !== k)))
-  const togglePage = (pid: string, on: boolean) => setPages((ps) => (on ? [...ps, pid] : ps.filter((x) => x !== pid)))
-  const error = tried && problem ? t(problem) : start.isError ? t(errorMessageKey(start.error, GENERATE_ERRORS)) : null
-
-  return (
-    <Modal
-      testId="bank-ai-dialog"
-      open
-      onClose={onClose}
-      busy={start.isPending}
-      title={t('aiGen.dialogTitle')}
-      closeLabel={t('common.close')}
-      footer={
-        <>
-          <Button testId="bank-ai-dialog-cancel" variant="ghost" disabled={start.isPending} onClick={onClose}>
-            {t('common.cancel')}
-          </Button>
-          <Button testId="bank-ai-dialog-submit" type="submit" form="bank-ai-dialog-form" loading={start.isPending}>
-            {t('aiGen.submit')}
-          </Button>
-        </>
-      }
-    >
-      <form id="bank-ai-dialog-form" data-testid="bank-ai-dialog-form" noValidate onSubmit={submit} className="flex flex-col gap-4">
-        <Textarea
-          testId="bank-ai-dialog-topic"
-          label={t('aiGen.topic')}
-          hint={t('aiGen.topicHint')}
-          dir="auto"
-          rows={3}
-          maxLength={TOPIC_MAX}
-          value={topic}
-          onChange={(e) => setTopic(e.target.value)}
-        />
-        <fieldset data-testid="bank-ai-dialog-pages" className="flex flex-col gap-2">
-          <legend data-testid="bank-ai-dialog-pages-legend" className="mb-1 text-sm font-medium">
-            {t('aiGen.pages')}
-          </legend>
-          <p data-testid="bank-ai-dialog-pages-hint" className="text-sm text-fg-muted">
-            {t('aiGen.pagesHint', { max: PAGES_MAX })}
-          </p>
-          {pagesLoading ? (
-            <SkeletonText testId="bank-ai-dialog-pages-loading" lines={2} />
-          ) : pagesError ? (
-            <FormError testId="bank-ai-dialog-pages-error" message={t(errorMessageKey(pagesError))} />
-          ) : pageOptions.length === 0 ? (
-            <p data-testid="bank-ai-dialog-pages-empty" className="text-sm text-fg-muted">
-              {t('aiGen.noPages')}
-            </p>
-          ) : (
-            <div data-testid="bank-ai-dialog-pages-list" className="flex max-h-48 flex-col gap-1 overflow-y-auto">
-              {pageOptions.map((p) => (
-                <Checkbox
-                  key={p.id}
-                  testId={`bank-ai-dialog-page-${p.id}`}
-                  label={`${p.section} · ${p.title}`}
-                  checked={pages.includes(p.id)}
-                  disabled={!pages.includes(p.id) && pages.length >= PAGES_MAX}
-                  onChange={(e) => togglePage(p.id, e.target.checked)}
-                />
-              ))}
-            </div>
-          )}
-        </fieldset>
-        <fieldset data-testid="bank-ai-dialog-kinds" className="flex flex-col gap-1">
-          <legend data-testid="bank-ai-dialog-kinds-legend" className="mb-1 text-sm font-medium">
-            {t('aiGen.kinds')}
-          </legend>
-          {GEN_KINDS.map((k) => (
-            <Checkbox key={k} testId={`bank-ai-dialog-kind-${k}`} label={t(`questions.kind.${k}`)} checked={kinds.includes(k)} onChange={(e) => toggleKind(k, e.target.checked)} />
-          ))}
-        </fieldset>
-        <div data-testid="bank-ai-dialog-row" className="grid gap-4 sm:grid-cols-2">
-          <Select
-            testId="bank-ai-dialog-count"
-            label={t('aiGen.count')}
-            value={String(count)}
-            options={Array.from({ length: COUNT_MAX }, (_, i) => ({ value: String(i + 1), label: String(i + 1) }))}
-            onChange={(e) => setCount(Number(e.target.value))}
-          />
-          <Select
-            testId="bank-ai-dialog-language"
-            label={t('aiGen.language')}
-            value={language}
-            options={GEN_LANGUAGES.map((l) => ({ value: l, label: t(LANGUAGE[l]) }))}
-            onChange={(e) => setLanguage(e.target.value as GenLanguage)}
-          />
-          <Select
-            testId="bank-ai-dialog-provider"
-            label={t('aiGen.provider')}
-            value={provider}
-            options={PROVIDERS.map((p) => ({ value: p, label: ownProviders.includes(p) ? t('aiGen.ownKey', { provider: t(PROVIDER_NAME[p]) }) : t(PROVIDER_NAME[p]) }))}
-            onChange={(e) => setProvider(e.target.value as Provider)}
-          />
-          <Select
-            testId="bank-ai-dialog-class"
-            label={t('aiGen.class')}
-            hint={ownProviders.includes(provider) ? t('aiGen.classHintOwn') : t('aiGen.classHint')}
-            placeholder={t('aiGen.noClass')}
-            value={classId}
-            options={courseClasses.map((c) => ({ value: c.id, label: c.title }))}
-            onChange={(e) => setClassId(e.target.value)}
-          />
-        </div>
-        {error && <FormError testId="bank-ai-dialog-error" message={error} />}
-      </form>
-    </Modal>
   )
 }
