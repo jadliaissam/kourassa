@@ -182,6 +182,7 @@ func TestNextID(t *testing.T) {
 	for i := range 6 {
 		last[i] = 0xfe
 	}
+	last[15] = 0x10 // not 0xff: the plus one must not carry
 	got := chat.NextID(&last)
 	check("future", last, got)
 	want := last

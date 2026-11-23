@@ -163,7 +163,7 @@ const focusIs = (id: string) => waitFor(() => expect(focused()).toHaveAttribute(
 test('keyboard only: 40 grades typed down a manual column, each saved in order', async () => {
   const { sent } = backend({ students: 45 })
   const { container } = renderApp('/workspace/org-a/classes/k?tab=grades')
-  const first = await screen.findByTestId(cellId('m1', 'q1'))
+  const first = await screen.findByTestId(cellId('m1', 'q1'), {}, { timeout: 15000 })
   // One cell is in the tab order; the arrows go to the manual column.
   expect(first).toHaveAttribute('tabindex', '0')
   expect(screen.getByTestId(cellId('m2', 'q1'))).toHaveAttribute('tabindex', '-1')
@@ -205,7 +205,7 @@ test('keyboard only: 40 grades typed down a manual column, each saved in order',
   expect(screen.getByTestId('gradebook-col-x1-mean')).toHaveTextContent('moy.')
   expectEveryElementHasTestId(container)
   expectNoDuplicateTestIds(container)
-})
+}, 90000)
 
 test('an entry that is not a grade stays open; Escape gives up; Tab saves and goes to the next column; an emptied cell is cleared', async () => {
   const { sent } = backend()

@@ -852,7 +852,7 @@ func TestChatSearchWindow(t *testing.T) {
 	c := f.cohort(t)
 	f.dmSwitch(t, c.class, true)
 	dm := f.dmOf(t, c.class, nil, c.amalC, http.StatusCreated).ID
-	t0 := time.Now().Add(-time.Hour)
+	t0 := time.Now().Add(-time.Hour).Truncate(time.Millisecond) // the database keeps microseconds
 	at := func(i int) time.Time { return t0.Add(time.Duration(i) * time.Second) }
 	// The class channel: 60 messages, the word only in the 5 oldest and the 3 newest.
 	var ids []uuid.UUID
