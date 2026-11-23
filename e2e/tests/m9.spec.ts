@@ -108,18 +108,20 @@ test('a professor with the three keys generates questions, gets a grading sugges
   expect(started.status()).toBe(202)
   const { id } = (await started.json()) as { id: string }
   await expect(prof.getByTestId(`bank-ai-generation-${id}-state`)).toHaveText('Brouillons : 5 · écartées automatiquement (réponse invalide) : 1')
-  const drafts = prof.getByTestId('bank-ai-drafts').locator(':scope > li')
-  await expect(drafts).toHaveCount(5)
+  await expect(prof.getByTestId('bank-ai-drafts-count')).toContainText('5 brouillons à revoir')
   const questions = async () => ((await (await prof.request.get(`/app/courses/${course}/questions`)).json()) as { questions: { tags: string[] }[] }).questions
   expect(await questions()).toHaveLength(0)
-  const ids = await drafts.evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')!.replace('bank-ai-draft-', '')))
+  await prof.getByTestId('bank-ai-review').click()
+  const drafts = prof.getByTestId('drafts-list').locator(':scope > li')
+  await expect(drafts).toHaveCount(5)
+  const ids = await drafts.evaluateAll((els) => els.map((e) => e.getAttribute('data-testid')!.replace('drafts-item-', '')))
   for (const d of ids.slice(0, 2)) {
-    await prof.getByTestId(`bank-ai-draft-${d}-accept`).click()
-    await expect(prof.getByTestId(`bank-ai-draft-${d}`)).toHaveCount(0)
+    await prof.getByTestId('drafts-detail-accept').click()
+    await expect(prof.getByTestId(`drafts-item-${d}`)).toHaveCount(0)
   }
   for (const d of ids.slice(2)) {
-    await prof.getByTestId(`bank-ai-draft-${d}-discard`).click()
-    await expect(prof.getByTestId(`bank-ai-draft-${d}`)).toHaveCount(0)
+    await prof.getByTestId('drafts-detail-discard').click()
+    await expect(prof.getByTestId(`drafts-item-${d}`)).toHaveCount(0)
   }
   const bank = await questions()
   expect(bank).toHaveLength(2)

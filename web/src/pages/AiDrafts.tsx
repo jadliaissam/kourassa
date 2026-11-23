@@ -2,41 +2,33 @@
 // screens"). Above the bank's list: "Générer des questions" opens the generate
 // dialog (AiGenerateDialog, UX7-T07); the course's recent generations show
 // their state (progress and a stop button while running, the auto-discard
-// summary once done); the drafts wait for the professor: accept as is, edit
-// then accept (the draft's form page), or discard. Live through
+// summary once done); the drafts wait for the professor: a count and a link to
+// their review screen (AiDraftsReview, UX7-T08). Live through
 // `ai.request_done` (app/ai-api), no polling. Hidden when AI is off on the
-// server and for an impersonating admin. The drafts' review screen is UX7-T08.
+// server and for an impersonating admin.
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
-import { lazy, Suspense, useState } from 'react'
+import { useState } from 'react'
 import { FormError } from '../admin/period-ui'
 import { errorMessageKey } from '../api/messages'
 import { aiKeysQuery } from '../app/ai-api'
 import { meQuery } from '../auth/session'
 import { useI18n } from '../i18n/i18n-context'
 import { useFormat } from '../i18n/time-zone'
-import { Badge } from '../ui/Badge'
 import { Button } from '../ui/Button'
 import { buttonClasses } from '../ui/button-styles'
 import { Icon } from '../ui/Icon'
 import { ProgressBar } from '../ui/ProgressBar'
 import { SkeletonText } from '../ui/Skeleton'
-import { useToast } from '../ui/toast-context'
 import {
-  acceptDraft,
   cancelGeneration,
-  discardDraft,
-  DRAFT_ERRORS,
-  draftsQuery,
+  draftsWithCountsQuery,
   CANCEL_ERRORS,
   GENERATION_FAILURES,
   generationsQuery,
-  type AiDraft,
   type Generation,
 } from '../workspace/ai-drafts-api'
 import { AiGenerateDialog } from './AiGenerateDialog'
-
-const Markdown = lazy(() => import('../markdown/Markdown'))
 
 /** The bank's AI part; nothing while the keys load, when AI is off, or for an impersonating admin. */
 export function AiBankPanel({ orgId, courseId, courseLanguage }: { orgId: string; courseId: string; courseLanguage?: string }) {
@@ -45,13 +37,14 @@ export function AiBankPanel({ orgId, courseId, courseLanguage }: { orgId: string
   const impersonating = Boolean(me?.impersonator_id)
   const keys = useQuery({ ...aiKeysQuery({ kind: 'own' }), enabled: !impersonating })
   const generations = useQuery({ ...generationsQuery(courseId), enabled: keys.isSuccess })
-  const drafts = useQuery({ ...draftsQuery(courseId), enabled: keys.isSuccess })
+  const drafts = useQuery({ ...draftsWithCountsQuery(courseId), enabled: keys.isSuccess })
   const [open, setOpen] = useState(false)
   // Loading, AI off (503) or a failing read: the bank alone (the AI part is an extra, never in the way).
   if (impersonating || !keys.isSuccess) return null
   const ownProviders = keys.data.map((k) => k.provider)
   const recent = (generations.data ?? []).slice(0, 5)
-  const list = drafts.data ?? []
+  const list = drafts.data?.drafts ?? []
+  const ready = drafts.data?.counts.ready ?? 0
   return (
     <section data-testid="bank-ai" aria-labelledby="bank-ai-title" className="flex flex-col gap-3 rounded-xl border border-border bg-surface-muted p-4">
       <div data-testid="bank-ai-head" className="flex flex-wrap items-start gap-3">
@@ -85,11 +78,20 @@ export function AiBankPanel({ orgId, courseId, courseLanguage }: { orgId: string
           {t('aiGen.noDrafts')}
         </p>
       ) : (
-        <ul data-testid="bank-ai-drafts" aria-label={t('aiGen.drafts')} className="flex flex-col gap-3">
-          {list.map((d, i) => (
-            <DraftCard key={d.id} orgId={orgId} courseId={courseId} draft={d} index={i} />
-          ))}
-        </ul>
+        <div data-testid="bank-ai-drafts" className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg bg-surface px-3 py-2">
+          <p data-testid="bank-ai-drafts-count" className="min-w-0 flex-1 basis-48 text-sm font-medium">
+            {[t('aiDrafts.pending', { count: list.length }), ready > 0 ? t('aiDrafts.readyN', { count: ready }) : null].filter(Boolean).join(' · ')}
+          </p>
+          <Link
+            data-testid="bank-ai-review"
+            to="/workspace/$orgId/courses/$courseId/ai-drafts"
+            params={{ orgId, courseId }}
+            search={{}}
+            className={buttonClasses('primary', 'sm')}
+          >
+            {t('aiDrafts.review')}
+          </Link>
+        </div>
       )}
       {open && <AiGenerateDialog courseId={courseId} ownProviders={ownProviders} courseLanguage={courseLanguage} onClose={() => setOpen(false)} />}
     </section>
@@ -156,153 +158,5 @@ function GenerationRow({ courseId, g }: { courseId: string; g: Generation }) {
       )}
       {cancel.isError && <FormError testId={`${id}-cancel-error`} message={t(errorMessageKey(cancel.error, CANCEL_ERRORS))} />}
     </li>
-  )
-}
-
-function DraftCard({ orgId, courseId, draft, index }: { orgId: string; courseId: string; draft: AiDraft; index: number }) {
-  const { t } = useI18n()
-  const fmt = useFormat()
-  const qc = useQueryClient()
-  const toast = useToast()
-  const accept = useMutation({
-    mutationFn: () => acceptDraft(qc, courseId, draft.id),
-    onSuccess: () => toast.push({ kind: 'success', message: t('aiGen.accepted') }),
-  })
-  const discard = useMutation({
-    mutationFn: () => discardDraft(qc, courseId, draft.id),
-    onSuccess: () => toast.push({ kind: 'success', message: t('aiGen.discarded') }),
-  })
-  const busy = accept.isPending || discard.isPending
-  const failure = accept.error ?? discard.error
-  const id = `bank-ai-draft-${draft.id}`
-  const n = index + 1
-  return (
-    <li data-testid={id} className="flex flex-col gap-3 rounded-xl border border-border bg-surface p-4 shadow-xs motion-safe:animate-fade-in">
-      <div data-testid={`${id}-meta`} className="flex flex-wrap items-center gap-1.5">
-        <Badge testId={`${id}-kind`} tone="brand">
-          {t(`questions.kind.${draft.kind}`)}
-        </Badge>
-        <span data-testid={`${id}-points`} className="text-xs tabular-nums text-fg-muted">
-          {t('questions.pointsValue', { points: fmt.number(draft.points) })}
-        </span>
-        <span data-testid={`${id}-expires`} className="text-xs text-fg-muted">
-          {t('aiGen.expires', { when: fmt.dateTime(draft.expires_at, 'short') })}
-        </span>
-      </div>
-      <Suspense fallback={<SkeletonText testId={`${id}-prompt-loading`} lines={2} />}>
-        <Markdown testId={`${id}-prompt`} source={draft.prompt_md} className="text-sm" />
-      </Suspense>
-      <DraftAnswer id={id} draft={draft} />
-      {failure && <FormError testId={`${id}-error`} message={t(errorMessageKey(failure, DRAFT_ERRORS))} />}
-      <div data-testid={`${id}-actions`} className="flex flex-wrap justify-end gap-2">
-        <Button
-          testId={`${id}-discard`}
-          variant="ghost"
-          size="sm"
-          disabled={busy}
-          loading={discard.isPending}
-          aria-label={t('aiGen.discardOf', { n: fmt.number(n) })}
-          onClick={() => {
-            accept.reset()
-            discard.reset()
-            discard.mutate()
-          }}
-        >
-          <Icon testId={`${id}-discard-icon`} name="trash" className="size-4" />
-          {t('aiGen.discard')}
-        </Button>
-        <Link
-          data-testid={`${id}-edit`}
-          to="/workspace/$orgId/courses/$courseId/ai-drafts/$draftId"
-          params={{ orgId, courseId, draftId: draft.id }}
-          aria-label={t('aiGen.editOf', { n: fmt.number(n) })}
-          className={buttonClasses('secondary', 'sm')}
-        >
-          <Icon testId={`${id}-edit-icon`} name="pencil" className="size-4" />
-          {t('aiGen.edit')}
-        </Link>
-        <Button
-          testId={`${id}-accept`}
-          size="sm"
-          disabled={busy}
-          loading={accept.isPending}
-          aria-label={t('aiGen.acceptOf', { n: fmt.number(n) })}
-          onClick={() => {
-            accept.reset()
-            discard.reset()
-            accept.mutate()
-          }}
-        >
-          <Icon testId={`${id}-accept-icon`} name="check" className="size-4" />
-          {t('aiGen.accept')}
-        </Button>
-      </div>
-    </li>
-  )
-}
-
-/** The draft's answer, as the bank's form would hold it. */
-function DraftAnswer({ id, draft }: { id: string; draft: AiDraft }) {
-  const { t } = useI18n()
-  const fmt = useFormat()
-  if (draft.kind === 'single' || draft.kind === 'multiple') {
-    return (
-      <ul data-testid={`${id}-choices`} className="flex flex-col gap-1 text-sm">
-        {draft.choices.map((c, i) => (
-          <li key={c.id} data-testid={`${id}-choice-${i}`} data-correct={c.correct ? 'true' : 'false'} className="flex items-start gap-2">
-            <span data-testid={`${id}-choice-${i}-mark`} className={c.correct ? 'text-success-fg' : 'text-fg-muted'} aria-hidden="true">
-              {c.correct ? <Icon testId={`${id}-choice-${i}-icon`} name="check" className="mt-0.5 size-4" /> : <span data-testid={`${id}-choice-${i}-blank`} className="inline-block size-4" />}
-            </span>
-            <span data-testid={`${id}-choice-${i}-text`} dir="auto" className={c.correct ? 'font-medium' : ''}>
-              {c.text}
-              {c.correct && <span data-testid={`${id}-choice-${i}-right`} className="sr-only"> ({t('aiGen.rightAnswer')})</span>}
-            </span>
-          </li>
-        ))}
-      </ul>
-    )
-  }
-  if (draft.kind === 'cloze') {
-    return (
-      <ul data-testid={`${id}-blanks`} className="flex flex-col gap-1 text-sm">
-        {draft.blanks.map((b, i) => (
-          <li key={i} data-testid={`${id}-blank-${i}`} dir="auto">
-            {t('aiGen.blank', {
-              n: fmt.number(i + 1),
-              answers: b.kind === 'list' ? (b.options ?? []).filter((o) => o.correct).map((o) => o.text).join(' · ') : (b.accepted ?? []).join(' · '),
-            })}
-          </li>
-        ))}
-      </ul>
-    )
-  }
-  if (draft.kind === 'essay' || draft.kind === 'code') {
-    return (
-      <div data-testid={`${id}-manual`} className="flex flex-col gap-1 text-sm">
-        {draft.kind === 'code' && draft.language && (
-          <p data-testid={`${id}-language`}>{t('aiGen.codeLanguage', { language: draft.language })}</p>
-        )}
-        {draft.kind === 'essay' && draft.max_words > 0 && <p data-testid={`${id}-max-words`}>{t('aiGen.wordLimit', { n: fmt.number(draft.max_words) })}</p>}
-        {draft.guidance && (
-          <p data-testid={`${id}-guidance`} dir="auto">
-            {t('aiGen.notes', { notes: draft.guidance })}
-          </p>
-        )}
-      </div>
-    )
-  }
-  const text =
-    draft.kind === 'true_false'
-      ? t('aiGen.answer', { answer: t(draft.value ? 'questions.true' : 'questions.false') })
-      : draft.kind === 'numeric'
-        ? t(draft.tolerance ? 'aiGen.answerTolerance' : 'aiGen.answer', {
-            answer: draft.number === null ? '—' : fmt.number(draft.number),
-            tolerance: fmt.number(draft.tolerance),
-          })
-        : t('aiGen.acceptedAnswers', { answers: draft.accepted.join(' · ') })
-  return (
-    <p data-testid={`${id}-answer`} dir="auto" className="text-sm">
-      {text}
-    </p>
   )
 }

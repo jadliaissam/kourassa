@@ -557,6 +557,18 @@ const workspaceQuestionRoute = createRoute({
   component: lazyRouteComponent(() => import('./pages/QuestionPage'), 'QuestionPage'),
 })
 
+// The AI drafts' review (UX7-T08): the status filter and the draft in view are in the URL.
+const AI_DRAFT_FILTERS = ['ready', 'review', 'duplicate', 'off_source'] as const
+const workspaceAiDraftsRoute = createRoute({
+  getParentRoute: () => workspaceCoursesRoute,
+  path: '$courseId/ai-drafts',
+  validateSearch: (search: Record<string, unknown>): { status?: (typeof AI_DRAFT_FILTERS)[number]; d?: string } => ({
+    status: AI_DRAFT_FILTERS.find((s) => s === search.status),
+    d: typeof search.d === 'string' && search.d ? search.d : undefined,
+  }),
+  component: lazyRouteComponent(() => import('./pages/AiDraftsReview'), 'AiDraftsReviewPage'),
+})
+
 // An AI draft's form (M9-T04b): edited, then accepted into the bank.
 const workspaceAiDraftRoute = createRoute({
   getParentRoute: () => workspaceCoursesRoute,
@@ -676,7 +688,7 @@ const routeTree = rootRoute.addChildren([
       workspaceStudentRoute,
       workspaceCalendarRoute,
       workspaceSearchRoute,
-      workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute, workspaceCourseItemRoute, workspaceQuestionNewRoute, workspaceQuestionRoute, workspaceAiDraftRoute]),
+      workspaceCoursesRoute.addChildren([workspaceCoursesListRoute, workspaceCourseRoute, workspaceCourseItemRoute, workspaceQuestionNewRoute, workspaceQuestionRoute, workspaceAiDraftsRoute, workspaceAiDraftRoute]),
       workspaceRubricsRoute.addChildren([workspaceRubricsListRoute, workspaceRubricNewRoute, workspaceRubricRoute]),
     ]),
   ]),

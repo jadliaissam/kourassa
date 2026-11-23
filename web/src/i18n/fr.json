@@ -170,7 +170,6 @@
   "ai.usage.tokensIn": "Jetons envoyés",
   "ai.usage.tokensOut": "Jetons reçus",
   "aiGen.accept": "Accepter",
-  "aiGen.acceptOf": "Accepter le brouillon {n}",
   "aiGen.acceptToBank": "Ajouter à la banque",
   "aiGen.accepted": "Question ajoutée à la banque.",
   "aiGen.acceptedAnswers": "Réponses acceptées : {answers}",
@@ -189,7 +188,6 @@
   "aiGen.draftTitle": "Brouillon de question (IA)",
   "aiGen.drafts": "Brouillons en attente",
   "aiGen.edit": "Modifier",
-  "aiGen.editOf": "Modifier le brouillon {n}",
   "aiGen.error.class": "Cette classe ne convient pas : une classe de ce cours, dans cet établissement.",
   "aiGen.error.count": "De 1 à 10 questions.",
   "aiGen.error.genGone": "Cette génération n’existe plus.",
@@ -4362,5 +4360,109 @@
     "one": "{count} mot au maximum",
     "other": "{count} mots au maximum"
   },
-  "qeditor.preview.interactive": "L’aperçu interactif de cette question est dans le formulaire."
+  "qeditor.preview.interactive": "L’aperçu interactif de cette question est dans le formulaire.",
+  "aiDrafts.title": "Revoir les brouillons",
+  "aiDrafts.titlePhone": "Brouillons IA",
+  "aiDrafts.count": {
+    "one": "{count} brouillon",
+    "other": "{count} brouillons"
+  },
+  "aiDrafts.pending": {
+    "one": "{count} brouillon à revoir",
+    "other": "{count} brouillons à revoir"
+  },
+  "aiDrafts.readyN": {
+    "one": "dont {count} prêt",
+    "other": "dont {count} prêts"
+  },
+  "aiDrafts.review": "Revoir les brouillons",
+  "aiDrafts.backToDrafts": "Retour aux brouillons",
+  "aiDrafts.generateMore": "Générer d’autres questions",
+  "aiDrafts.acceptReady": {
+    "one": "Accepter le brouillon prêt",
+    "other": "Accepter les {count} prêts"
+  },
+  "aiDrafts.acceptedN": {
+    "one": "1 question ajoutée à la banque.",
+    "other": "{count} questions ajoutées à la banque."
+  },
+  "aiDrafts.acceptFailed": {
+    "one": "1 brouillon n’a pas pu être ajouté (banque pleine ?).",
+    "other": "{count} brouillons n’ont pas pu être ajoutés (banque pleine ?)."
+  },
+  "aiDrafts.discardedN": {
+    "one": "1 brouillon écarté.",
+    "other": "{count} brouillons écartés."
+  },
+  "aiDrafts.discardAll": "Tout écarter",
+  "aiDrafts.discardAllAsk": {
+    "one": "Écarter le brouillon ?",
+    "other": "Écarter les {count} brouillons ?"
+  },
+  "aiDrafts.discardAllConfirm": "Oui, tout écarter",
+  "aiDrafts.cancel": "Annuler",
+  "aiDrafts.filters": "Filtrer les brouillons",
+  "aiDrafts.filter.all": "Tous",
+  "aiDrafts.status.ready": "Prêt",
+  "aiDrafts.status.review": "À vérifier",
+  "aiDrafts.status.duplicate": "Doublon",
+  "aiDrafts.status.off_source": "Hors supports",
+  "aiDrafts.noneInFilter": "Aucun brouillon avec ce statut.",
+  "aiDrafts.empty": "Aucun brouillon à revoir",
+  "aiDrafts.emptyHint": "Générez des questions depuis la banque : les brouillons arrivent ici, gardés 7 jours.",
+  "aiDrafts.manualNote": {
+    "one": "Parmi les brouillons prêts, 1 est à correction manuelle (rédaction ou code) : « Accepter les prêts » l’ajoute tel quel.",
+    "other": "Parmi les brouillons prêts, {count} sont à correction manuelle (rédaction ou code) : « Accepter les prêts » les ajoute tels quels."
+  },
+  "aiDrafts.goTo": "Brouillon {n} ({status})",
+  "aiDrafts.draftN": "Brouillon {n} sur {total}",
+  "aiDrafts.previous": "Brouillon précédent",
+  "aiDrafts.next": "Brouillon suivant",
+  "aiDrafts.statement": "Énoncé",
+  "aiDrafts.choicesSingle": "Choix · une seule bonne réponse",
+  "aiDrafts.choicesMultiple": "Choix · une ou plusieurs bonnes réponses",
+  "aiDrafts.blanksAnswers": "Réponses attendues, trou par trou",
+  "aiDrafts.blankN": "Trou {n}",
+  "aiDrafts.partialCredit": "Points partiels : un trou juste rapporte une part des points.",
+  "aiDrafts.noGuidance": "Pas de notes pour la correction : à compléter avant d’accepter.",
+  "aiDrafts.manualHint": "Cette question est corrigée à la main, jamais automatiquement.",
+  "aiDrafts.source": "Source citée",
+  "aiDrafts.openPage": "Ouvrir la page →",
+  "aiDrafts.noSource": "Aucun passage source pour ce brouillon.",
+  "aiDrafts.checks": "Vérifications automatiques",
+  "aiDrafts.noChecks": "Ce brouillon n’a pas été vérifié automatiquement : relisez-le.",
+  "aiDrafts.actions": "Actions du brouillon",
+  "aiDrafts.acceptNext": "Accepter et suivante",
+  "aiDrafts.editAccept": "Modifier puis accepter",
+  "aiDrafts.regenerate": "Régénérer cette question",
+  "aiDrafts.regenerateStarted": "Nouvelle version demandée : elle remplacera ce brouillon.",
+  "aiDrafts.regenerating": "Régénération…",
+  "aiDrafts.regeneratingHint": "Une nouvelle version est en préparation ; elle remplacera ce brouillon.",
+  "aiDrafts.error.regenerating": "Une régénération de ce brouillon est déjà en cours.",
+  "aiDrafts.error.notRegenerable": "Ce brouillon ne peut plus être régénéré : sa génération n’existe plus.",
+  "aiDrafts.check.right_answer.ok": "La bonne réponse est définie",
+  "aiDrafts.check.right_answer.warn": "La bonne réponse est absente ou incomplète",
+  "aiDrafts.check.distractors.ok": "Au moins un choix faux",
+  "aiDrafts.check.distractors.warn": "Tous les choix sont corrects",
+  "aiDrafts.check.answers_in_choices.ok": "Les bonnes réponses sont parmi les choix",
+  "aiDrafts.check.answers_in_choices.warn": "Une bonne réponse n’est pas parmi les choix",
+  "aiDrafts.check.bank_duplicate.ok": "Pas de doublon dans la banque",
+  "aiDrafts.check.bank_duplicate.warn": "Cette question existe déjà dans la banque",
+  "aiDrafts.check.draft_duplicate.ok": "Pas de doublon parmi les brouillons",
+  "aiDrafts.check.draft_duplicate.warn": "Un autre brouillon pose déjà cette question",
+  "aiDrafts.check.language.ok": "Langue conforme à la demande",
+  "aiDrafts.check.language.warn": "La langue ne semble pas être celle demandée",
+  "aiDrafts.check.source_quote.ok": "Passage source retrouvé dans les supports",
+  "aiDrafts.check.source_quote.warn": "Passage source à vérifier",
+  "aiDrafts.check.source_not_found.ok": "Passage source retrouvé",
+  "aiDrafts.check.source_not_found.warn": "Le passage cité n’est pas dans vos supports",
+  "aiDrafts.check.source_missing.ok": "Passage source cité",
+  "aiDrafts.check.source_missing.warn": "Aucun passage source cité",
+  "aiDrafts.check.source_unverified.ok": "Passage source vérifié",
+  "aiDrafts.check.source_unverified.warn": "Passage source impossible à vérifier (sujet seul ou passage trop court)",
+  "aiDrafts.check.guidance.ok": "Notes pour la correction présentes",
+  "aiDrafts.check.guidance.warn": "Notes pour la correction absentes",
+  "aiDrafts.check.blank_numbers.ok": "Réponses des trous cohérentes",
+  "aiDrafts.check.blank_numbers.warn": "Une réponse de trou est un simple numéro : à corriger",
+  "aiDrafts.acceptReadyCap": "{max} à la fois : les autres restent à revoir."
 }

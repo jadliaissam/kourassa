@@ -307,7 +307,9 @@ export function AiDraftPage() {
   if (draft && !found) setFound(draft)
   return (
     <ProfessorShell orgId={orgId} active="courses">
-      <BankLink orgId={orgId} courseId={courseId} />
+      <BackLink testId="question-back" to="/workspace/$orgId/courses/$courseId/ai-drafts" params={{ orgId, courseId }} search={{}}>
+        {t('aiDrafts.backToDrafts')}
+      </BackLink>
       {drafts.isPending && !draft ? (
         <SkeletonText testId="question-loading" lines={6} />
       ) : drafts.isError && !draft ? (
@@ -367,9 +369,9 @@ function QuestionForm({ orgId, courseId, question, aiDraft, title, description }
     },
     onSuccess: (q) => {
       if (fromAi) {
-        // An accept is a create: the bank's list, without filters.
+        // An accept leaves the draft's review (the bank's list is read again by the accept).
         toast.push({ kind: 'success', message: t('aiGen.accepted') })
-        void navigate({ to: '/workspace/$orgId/courses/$courseId', params: { orgId, courseId }, search: { tab: 'questions' } })
+        void navigate({ to: '/workspace/$orgId/courses/$courseId/ai-drafts', params: { orgId, courseId }, search: {} })
         return
       }
       if (creating && another.current) {
