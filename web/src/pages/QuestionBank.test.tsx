@@ -2,10 +2,13 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import type { Account } from '../auth/session'
 import { PROFESSOR, apiError, fakeApi, json } from '../test/fakeApi'
 import { renderApp } from '../test/renderApp'
+import { stubDesktopViewport } from '../test/viewport'
 import { expectEveryElementHasTestId, expectNoDuplicateTestIds } from '../test/testids'
 import { excerptText, numberOf, parseTags, wordBagOf, type Question, type QuestionInput, type QuestionUse } from '../workspace/questions-api'
 
 // The question bank (M3-T01): the course page's tab and a question's form.
+
+stubDesktopViewport()
 
 const PROF: Account = { ...PROFESSOR, active_org_id: 'org-a' }
 const COURSE = { id: 'c1', title: 'Algo', description: '', language: 'fr', created_at: '', updated_at: '', syllabus_md: '' }
@@ -52,7 +55,20 @@ function backend(seed: Question[] = [], initialUses: QuestionUse[] = []) {
           .filter((q) => (!tag || q.tags.includes(tag)) && (!kind || q.kind === kind) && Boolean(q.retired_at) === retired)
           .map((q) => ({ id: q.id, kind: q.kind, excerpt: q.prompt_md, points: q.points, tags: q.tags, updated_at: q.updated_at, retired_at: q.retired_at }))
           .reverse()
-        return json(200, { questions: rows, tags: [...new Set(questions.flatMap((q) => q.tags))].sort() })
+        const tags = [...new Set(questions.flatMap((q) => q.tags))].sort()
+        const of = (r: boolean) => questions.filter((q) => Boolean(q.retired_at) === r)
+        const kinds: Record<string, number> = {}
+        for (const q of of(retired)) kinds[q.kind] = (kinds[q.kind] ?? 0) + 1
+        const counts = {
+          total: of(retired).length,
+          active: of(false).length,
+          retired: of(true).length,
+          kinds,
+          untagged: of(retired).filter((q) => q.tags.length === 0).length,
+          never_used: of(retired).length,
+          tags: tags.map((tag) => ({ tag, count: of(retired).filter((q) => q.tags.includes(tag)).length })),
+        }
+        return json(200, { questions: rows, tags, counts })
       },
       'POST /app/courses/c1/questions': (init) => {
         const b = JSON.parse(String(init!.body)) as QuestionInput
@@ -278,10 +294,10 @@ test('the bank: filtered by tag and by type (kept in the address), a filter clea
   const { app } = renderApp('/workspace/org-a/courses/c1?tab=questions')
   expect(await screen.findByTestId('bank-q-q1')).toBeInTheDocument()
   expect(screen.getByTestId('bank-q-q2-kind')).toHaveTextContent('Vrai ou faux')
-  fireEvent.change(screen.getByTestId('bank-tag'), { target: { value: 'Tris' } })
+  fireEvent.click(await screen.findByTestId('bank-tag-1')) // Structures, then Tris
   await waitFor(() => expect(screen.queryByTestId('bank-q-q2')).not.toBeInTheDocument())
   expect(app.router.state.location.search).toEqual({ tab: 'questions', tag: 'Tris' })
-  fireEvent.change(screen.getByTestId('bank-kind'), { target: { value: 'true_false' } })
+  fireEvent.click(screen.getByTestId('bank-kind-true_false'))
   expect(await screen.findByTestId('bank-empty')).toHaveTextContent('Aucune question ne correspond')
   expect(calls('GET /app/courses/c1/questions').some(([u]) => String(u).includes('tag=Tris') && String(u).includes('kind=true_false'))).toBe(true)
   fireEvent.click(screen.getByTestId('bank-clear'))
@@ -720,7 +736,7 @@ test('a hidden character in a blank is named before the request; the cloze kind 
   const CLOZE: Question = { ...SINGLE, id: 'q7', kind: 'cloze', prompt_md: 'A {{1}} et {{2}}', choices: [], partial_credit: true }
   backend([SINGLE, CLOZE])
   renderApp('/workspace/org-a/courses/c1?tab=questions')
-  fireEvent.change(await screen.findByTestId('bank-kind'), { target: { value: 'cloze' } })
+  fireEvent.click(await screen.findByTestId('bank-kind-cloze'))
   await waitFor(() => expect(screen.queryByTestId('bank-q-q1')).not.toBeInTheDocument())
   expect(screen.getByTestId('bank-q-q7-kind')).toHaveTextContent('Texte à trous (saisie ou liste)')
   // The excerpt shows a marker as an ellipsis, as the word bag's.
@@ -761,7 +777,7 @@ test('retiring (M3-T05a): a question leaves the bank for the retired list and co
   fireEvent.click(await screen.findByTestId('bank-q-q1-retire'))
   await waitFor(() => expect(screen.queryByTestId('bank-q-q1')).not.toBeInTheDocument())
   expect(calls('POST /app/courses/c1/questions/q1/retire')).toHaveLength(1)
-  fireEvent.change(screen.getByTestId('bank-status'), { target: { value: 'retired' } })
+  fireEvent.click(screen.getByTestId('bank-status-retired'))
   expect(await screen.findByTestId('bank-q-q1')).toBeInTheDocument()
   expect(screen.queryByTestId('bank-q-q2')).not.toBeInTheDocument()
   expect(app.router.state.location.search).toEqual({ tab: 'questions', retired: true })
@@ -770,7 +786,7 @@ test('retiring (M3-T05a): a question leaves the bank for the retired list and co
   fireEvent.click(screen.getByTestId('bank-q-q1-retire'))
   expect(await screen.findByTestId('bank-empty')).toHaveTextContent('Aucune question retirée')
   expect(calls('POST /app/courses/c1/questions/q1/restore')).toHaveLength(1)
-  fireEvent.change(screen.getByTestId('bank-status'), { target: { value: 'active' } })
+  fireEvent.click(screen.getByTestId('bank-status-active'))
   expect(await screen.findByTestId('bank-q-q1')).toBeInTheDocument()
 })
 

@@ -166,9 +166,9 @@ test('matching and ordering: written in the bank, answered on a phone in French 
   await prof.getByTestId('question-save').click()
   await expect(prof.locator('[data-testid^="bank-q-"][data-testid$="-open"]')).toHaveCount(2)
   // The bank's type filter and labels.
-  await prof.getByTestId('bank-kind').selectOption('matching')
+  await prof.getByTestId('bank-kind-matching').click()
   await expect(prof.locator('[data-testid^="bank-q-"][data-testid$="-kind"]')).toHaveText(['Appariement'])
-  await prof.getByTestId('bank-kind').selectOption('ordering')
+  await prof.getByTestId('bank-kind-ordering').click()
   await expect(prof.locator('[data-testid^="bank-q-"][data-testid$="-kind"]')).toHaveText(['Ordre'])
 
   const bank = (await (await prof.request.get(`/app/courses/${course.id}/questions`)).json()) as { questions: { id: string; kind: string }[] }

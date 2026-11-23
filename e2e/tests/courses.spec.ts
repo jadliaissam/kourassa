@@ -152,7 +152,7 @@ test('a professor creates a course and edits it', async ({ page, browser }) => {
   await expect(prof.getByTestId('question-distractors')).toHaveValue('bulles, linéaire, tas')
   await prof.getByTestId('question-back').click()
 
-  await prof.getByTestId('bank-tag').selectOption('Tris')
+  await prof.getByTestId('bank-tags').getByRole('button', { name: /Tris/ }).click()
   await expect(prof.locator('[data-testid^="bank-q-"][data-testid$="-open"]')).toHaveCount(1)
 
   // Edited: the right choice moved first; after a reload it is still the right one.

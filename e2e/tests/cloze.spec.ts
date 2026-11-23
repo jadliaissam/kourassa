@@ -93,7 +93,7 @@ test('cloze: written in the bank, answered on a phone in French and Arabic, scor
   await expect(prof.locator('[data-testid^="bank-q-"][data-testid$="-open"]')).toHaveCount(1)
   await expect(prof.locator('[data-testid^="bank-q-"][data-testid$="-open"]')).toContainText('Capitale : …. Pays : ….')
   // The bank's type filter and label.
-  await prof.getByTestId('bank-kind').selectOption('cloze')
+  await prof.getByTestId('bank-kind-cloze').click()
   await expect(prof.locator('[data-testid^="bank-q-"][data-testid$="-kind"]')).toHaveText(['Texte à trous (saisie ou liste)'])
 
   const bank = (await (await prof.request.get(`/app/courses/${course.id}/questions`)).json()) as { questions: { id: string }[] }
