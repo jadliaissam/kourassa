@@ -200,6 +200,8 @@ test('once the quiz is open its draws are locked like its questions', async () =
     }),
   )
   const { container } = renderApp('/workspace/org-a/classes/k/quizzes/z1')
+  // An open quiz is its results screen (UX8-T04): its questions are in the "Questions" tab, read only.
+  fireEvent.click(await screen.findByTestId('qres-tabs-tab-questions'))
   expect(await screen.findByTestId('quiz-pool-0')).toBeInTheDocument()
   for (const f of ['title', 'pick', 'points']) expect(screen.getByTestId(`quiz-pool-0-${f}`)).toBeDisabled()
   for (const gone of ['quiz-pool-add', 'quiz-pool-0-up', 'quiz-pool-0-down', 'quiz-pool-0-remove', 'quiz-pool-0-c-0-remove', 'quiz-pool-0-picker-toggle', 'quiz-questions-save']) {

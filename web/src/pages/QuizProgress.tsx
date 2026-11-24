@@ -2,7 +2,8 @@
 // their attempt (not started, answering with the answers given and the time
 // left, submitted, scored), live over the staff channel, and extra time for
 // one student on the spot (also once the quiz is closed, while their attempt
-// runs). Spec: docs/specs/attempts.md (Live progress).
+// runs). On the results screen (UX8-T04) a closed quiz shows it only while an
+// attempt still runs (`hideIdle`). Spec: docs/specs/attempts.md (Live progress).
 import { Link, useParams } from '@tanstack/react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
@@ -37,7 +38,7 @@ function clock(ms: number): string {
   return `${h > 0 ? `${h}:` : ''}${String(m).padStart(h > 0 ? 2 : 1, '0')}:${String(s % 60).padStart(2, '0')}`
 }
 
-export function QuizProgress({ classId, quiz, readOnly }: { classId: string; quiz: Quiz; readOnly: boolean }) {
+export function QuizProgress({ classId, quiz, readOnly, hideIdle = false }: { classId: string; quiz: Quiz; readOnly: boolean; hideIdle?: boolean }) {
   const { t } = useI18n()
   const socket = useSocket()
   const qc = useQueryClient()
@@ -71,6 +72,8 @@ export function QuizProgress({ classId, quiz, readOnly }: { classId: string; qui
     return c
   }, [list.data])
 
+  // A closed quiz keeps the panel only while someone is still answering (their extra time).
+  if (hideIdle && list.data && counts.in_progress === 0) return null
   return (
     <section data-testid="quiz-progress" aria-labelledby="quiz-progress-title" className="flex flex-col gap-4 rounded-2xl border border-border bg-surface p-5 shadow-sm sm:p-6">
       <div data-testid="quiz-progress-heading" className="flex flex-wrap items-baseline justify-between gap-2">

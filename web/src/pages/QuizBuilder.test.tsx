@@ -256,6 +256,8 @@ test('what students see after the publication (M5-T06): changed in a closed quiz
     },
   })
   const { container } = renderApp('/workspace/org-a/classes/k/quizzes/z1')
+  // An open or a closed quiz is its results screen (UX8-T04): the correction is in its "Réglages" tab.
+  fireEvent.click(await screen.findByTestId('qres-tabs-tab-settings'))
   const mode = await screen.findByTestId('quiz-review-settings-mode')
   expect(screen.getByTestId('quiz-review-settings-hint')).toHaveTextContent('Visible une fois le quiz fermé pour tous et les notes publiées.')
   expect(screen.getByTestId('quiz-review-settings-mode-score')).toBeChecked()

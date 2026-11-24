@@ -192,6 +192,8 @@ test('an assignment graded with a rubric, and a quiz essay reviewed with its key
 
   // The quiz in the `key` review mode, set on the quiz's page.
   await prof.goto(`/workspace/${orgId}/classes/${cls.id}/quizzes/${quiz}`)
+  // An open quiz is its results screen (UX8-T04): the correction is in its "Réglages" tab.
+  await prof.getByTestId('qres-tabs-tab-settings').click()
   await prof.getByTestId('quiz-review-settings-mode-key-option').click()
   await expect.poll(async () => ((await (await prof.request.get(`${quizzes}/${quiz}`)).json()) as { quiz: { review_mode: string } }).quiz.review_mode).toBe('key')
 
@@ -209,6 +211,7 @@ test('an assignment graded with a rubric, and a quiz essay reviewed with its key
   await expect(s.getByTestId(`student-result-${quiz}-review`)).toHaveCount(0)
 
   // The professor grades the answer in the question's speed grader: points and a comment, from the keyboard.
+  await prof.getByTestId('qres-tabs-tab-questions').click()
   await prof.getByTestId('quiz-item-0-grade').click()
   await expect(prof.getByTestId('grader-position')).toHaveText('1 / 1')
   await press(prof, 'g')

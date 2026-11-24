@@ -121,7 +121,8 @@ test('a professor builds a draw, two students get different draws of the right s
   await prof.getByTestId('quiz-publish').click()
   await prof.getByTestId('quiz-publish-confirm').click()
   await expect(prof.getByTestId('quiz-state')).toHaveText('Ouvert')
-  // Open: the draw is locked like the questions.
+  // Open: the page is the results screen (UX8-T04); the draw is locked like the questions, in its "Questions" tab.
+  await prof.getByTestId('qres-tabs-tab-questions').click()
   await expect(prof.getByTestId('quiz-pool-0-pick')).toBeDisabled()
   await expect(prof.getByTestId('quiz-pool-add')).toHaveCount(0)
 
